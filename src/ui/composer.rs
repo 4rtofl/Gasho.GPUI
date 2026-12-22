@@ -46,6 +46,7 @@ use super::pickers::{self, Pickers};
 use super::plus_menu::{self, NO_FILES_IN_SHELL};
 use super::reply_card;
 use super::rich_text::{Inlines, Piece, rich_text};
+use super::scrollbar::{Scrollbars, ScrollbarsExt};
 use super::session_pages::{self, ComposerPages};
 use super::tab_stops::{BOX_PLACE, LINK_KEYS, Stop, act, act_on_key_down};
 use super::theme::*;
@@ -322,7 +323,7 @@ fn render_requests(
     tall: Pixels,
     screens: Option<&[MachineInfo]>,
     cx: &Context<Root>,
-) -> gpui::Stateful<gpui::Div> {
+) -> Scrollbars {
     div()
         .id("permissions")
         .min_h_0()
@@ -372,6 +373,8 @@ fn render_requests(
                 _ => render_permission(i, request, detail, prefix, agent, held, cx).into_any_element(),
             }
         }))
+        .scrollbars()
+        .handle(&detail.permission_scroll)
 }
 
 /// What the pages put at the top of the message box, or of the card that takes its place (gasho-web's `paging.top`):
@@ -940,7 +943,8 @@ fn render_terminal_answer(
                                         })),
                                 )
                             })
-                    })),
+                    }))
+                    .scrollbars(),
             )
         })
         .child(
@@ -1175,7 +1179,8 @@ fn render_permission(
                             .text_size(px(11.))
                             .leading_relaxed()
                             .text_color(alpha(FOREGROUND(), 0xcc))
-                            .child(mono_text(clip(&request.input, 20_000))),
+                            .child(mono_text(clip(&request.input, 20_000)))
+                            .scrollbars(),
                     )
                 }),
         )
@@ -1464,7 +1469,9 @@ fn render_questions(
                 .children(
                     (questions.iter().enumerate())
                         .map(|(q, question)| render_question(asks, q, question, form, controls, held, cx)),
-                ),
+                )
+                .scrollbars()
+                .handle(&controls.scroll),
         )
         .child(
             div()
@@ -1713,7 +1720,8 @@ fn render_question(
                             .flex_none()
                             .whitespace_nowrap()
                             .child(mono_text(preview)),
-                    ),
+                    )
+                    .scrollbars(),
             )
         })
 }
@@ -1970,7 +1978,8 @@ fn render_plan(
                 .border_1()
                 .border_color(border())
                 .bg(rgba(0x00000033))
-                .child(render_markdown(&format!("plan-{}", request.id), plan, detail, cx)),
+                .child(render_markdown(&format!("plan-{}", request.id), plan, detail, cx))
+                .scrollbars(),
         )
         .map(|b| {
             if revising {
@@ -2239,7 +2248,9 @@ fn render_background(
                                 ),
                         )
                         .child(stop.button(button, act).ring_color(ring))
-                })),
+                }))
+                .scrollbars()
+                .handle(&detail.background_scroll),
         )
         // What the last stop said (`border-t border-white/[0.06] px-3.5 py-2 text-xs`).
         .children(detail.stop_said.as_ref().map(|(said, error)| {
@@ -3531,7 +3542,7 @@ mod said_tests {
 mod chat_box_tests {
     use std::time::Duration;
 
-    use gasho_gpui::state::{CommandResult, HubToClient};
+    use gasho_gpui::state::{CommandResult, HubToClient, NOT_CONNECTED, RESULT_LOST};
     use gpui::{Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, size};
     use serde_json::{Value, json};
 
@@ -4149,7 +4160,7 @@ mod chat_box_tests {
 
                 // Not connected: why it could not be sent.
                 root.wake(cx);
-                assert_eq!(said(root), (Some("gasho-hub に接続していません".into()), None));
+                assert_eq!(said(root), (Some(NOT_CONNECTED.into()), None));
 
                 let Screen::Connected(live) = &mut root.screen else {
                     unreachable!("the tests' window is connected")
@@ -4188,7 +4199,7 @@ mod chat_box_tests {
                 assert_eq!(detail.waking, None, "no answer comes");
                 assert_eq!(
                     hibernation_note(machine, session, detail.wake_error.as_ref()),
-                    Some(("接続が切れたため、再開できたかを確かめられませんでした".into(), true))
+                    Some((RESULT_LOST.into(), true))
                 );
                 assert_eq!(detail.error.clone().map(|e| e.to_string()), None, "not under the box");
             });
@@ -4196,7 +4207,6 @@ mod chat_box_tests {
         });
     }
 
-    // gasho-web's MessageInput says nothing of a stop that went well, and of one that did not what went wrong.
     // gasho-web's `stop` and `WaitingInputs`: nothing of what went well, and what went wrong as gasho-daemon says it.
     #[test]
     fn a_stop_and_a_taking_back_say_only_what_went_wrong_in_gasho_s_words() {
@@ -4400,9 +4410,8 @@ mod question_tests {
         settle(&root, cx);
         let (frame, text) = (at(cx, "question-preview-0"), at(cx, "question-preview-text-0"));
         assert!(text.size.width > frame.size.width, "{text:?} in {frame:?}");
-        // Three lines of `text-[11px] leading-relaxed` in `py-2`.
-        let lines = px(3. * 11. * 1.625 + 16.);
-        assert!((frame.size.height - lines).abs() < px(1.5), "{frame:?}");
+        // Three lines of `text-[11px] leading-relaxed`.
+        assert!((text.size.height - px(3. * 11. * 1.625)).abs() < px(1.5), "{text:?}");
         // From the frame's corner: the cards' own box may scroll with it.
         let scrolled =
             |cx: &mut VisualTestContext| at(cx, "question-preview-text-0").origin - at(cx, "question-preview-0").origin;

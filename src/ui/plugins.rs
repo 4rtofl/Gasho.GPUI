@@ -16,7 +16,7 @@ use std::rc::Rc;
 use gasho_gpui::plugin::{
     self, PluginCatalog, PluginDaemonState, PluginInfo, PluginSetting, SettingKind, UpdateAll, UpdateTarget,
 };
-use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo};
+use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, NOT_CONNECTED};
 use gpui::{
     AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, Rgba, SharedString, Stateful,
     Subscription, Task, Window, div, prelude::*, px,
@@ -284,7 +284,7 @@ impl Root {
             return None;
         };
         if live.send(&build(request_id.clone())).is_err() {
-            return Some(Err("Gasho サーバーにつながっていません。".into()));
+            return Some(Err(NOT_CONNECTED.into()));
         }
         let id = request_id.clone();
         let timer = cx.background_executor().timer(op.wait());
@@ -1114,7 +1114,7 @@ mod tests {
             root.update(cx, |root, cx| {
                 root.set_plugin_enabled("github", false, cx);
                 assert!(root.plugins.pending.is_empty());
-                assert_eq!(root.plugins.errors["github"], "Gasho サーバーにつながっていません。");
+                assert_eq!(root.plugins.errors["github"], NOT_CONNECTED);
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -1722,7 +1722,7 @@ mod tests {
                 root.update_plugin("b", cx);
                 assert!(!root.plugins.all.as_ref().unwrap().failures.contains_key("b"));
                 // Its own update says on the card why it could not be sent.
-                assert_eq!(root.plugins.errors["b"], "Gasho サーバーにつながっていません。");
+                assert_eq!(root.plugins.errors["b"], NOT_CONNECTED);
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });

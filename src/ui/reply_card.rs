@@ -30,8 +30,8 @@ use egpui::ai_response::{AIResponse, AIResponseActions, AIResponseHeader, AIResp
 use gasho_gpui::markdown::js_space;
 use gasho_gpui::reply_turns::{self, ReplyStatus, Step as TurnStep};
 use gasho_gpui::state::{
-    BackgroundTask, CLAUDE, ClientToHub, CommandResult, MachineInfo, SessionAwaiting, SessionInfo, SessionStatus,
-    TranscriptBlock, TranscriptEntry, TurnTitle, agent_speaker,
+    BackgroundTask, CLAUDE, ClientToHub, CommandResult, MachineInfo, NOT_CONNECTED, SessionAwaiting, SessionInfo,
+    SessionStatus, TranscriptBlock, TranscriptEntry, TurnTitle, agent_speaker,
 };
 use gasho_gpui::transcript_group::{Call, CallState, Item, is_shell_input};
 use gasho_gpui::turns;
@@ -1031,9 +1031,9 @@ impl Root {
             return;
         };
         if sent.is_err() {
-            detail.reply_cards.change(key, |state| {
-                state.error = Some("Gasho サーバーにつながっていません。".to_owned())
-            });
+            detail
+                .reply_cards
+                .change(key, |state| state.error = Some(NOT_CONNECTED.to_owned()));
             cx.notify();
             return;
         }
