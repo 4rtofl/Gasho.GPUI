@@ -63,6 +63,20 @@ fn tab_goes_through_the_list_and_the_heading_of_the_conversation(app: &mut TestA
     assert_eq!(back, gone);
 }
 
+// gasho-web's button is `disabled` while no working server that keeps Reactions is connected: Tab passes it by.
+#[gpui::test]
+fn tab_passes_the_button_that_makes_one_by_while_no_working_server_is_connected(app: &mut TestAppContext) {
+    let (root, cx) = screen(app);
+    for connected in [false, true] {
+        root.update(cx, |root, _| live(root).machines.list[0].connected = connected);
+        settle(&root, cx);
+        tab_to(&root, cx, "automations:reaction-runs");
+        tab(&root, cx, true);
+        let before = at(&root, cx);
+        assert_eq!(before == "automations:reaction-new", connected, "{before}");
+    }
+}
+
 #[gpui::test]
 fn enter_opens_the_conversation_or_the_records_of_the_row_tab_comes_to(app: &mut TestAppContext) {
     let (root, cx) = screen(app);
