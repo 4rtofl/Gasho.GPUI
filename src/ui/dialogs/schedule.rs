@@ -221,6 +221,7 @@ pub(super) fn render(d: &SchedulePick, focus: &DialogFocus, cx: &Context<Root>) 
     let ready = d.ready();
     let confirm = if busy { "変更しています…" } else { "確定" };
     div()
+        .debug_selector(|| "schedule-dialog".into())
         .flex()
         .flex_col()
         .child(title(
