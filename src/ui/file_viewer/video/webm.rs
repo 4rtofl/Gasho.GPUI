@@ -116,19 +116,30 @@ impl Coded {
         (seconds * f64::from(self.tick.denom.get()) / f64::from(self.tick.numer.get())).floor() as i64
     }
 
-    /// Goes to the first packet that ends at `ticks` or after, from the start of the file: without an index of its
-    /// clusters, symphonia goes only on.
+    /// Goes to the first packet that ends at `ticks` or after. Symphonia goes by the index of the clusters when there is
+    /// one, which is not trusted to come to a packet at or before `ticks`: from the start of the file, the packets are
+    /// gone through to it.
     fn read_from(&mut self, ticks: i64) {
         self.held = None;
-        self.reader = reader(&self.file).and_then(|mut reader| {
-            if ticks > 0 {
-                let to = SeekTo::Timestamp {
-                    ts: Timestamp::new(ticks),
-                    track_id: self.track,
-                };
-                reader.seek(SeekMode::Accurate, to).ok()?;
+        self.reader = reader(&self.file).and_then(|mut opened| {
+            if ticks <= 0 {
+                return Some(opened);
             }
-            Some(reader)
+            let to = SeekTo::Timestamp {
+                ts: Timestamp::new(ticks),
+                track_id: self.track,
+            };
+            if matches!(opened.seek(SeekMode::Accurate, to), Ok(at) if at.actual_ts.get() <= ticks) {
+                return Some(opened);
+            }
+            let mut started = reader(&self.file)?;
+            self.held = loop {
+                let packet = started.next_packet().ok()??;
+                if packet.track_id == self.track && packet.pts.get() + packet.dur.get() as i64 >= ticks {
+                    break Some(packet);
+                }
+            };
+            Some(started)
         });
     }
 
@@ -176,6 +187,7 @@ impl movie::Samples for Coded {
                 None => back = if back == 0. { BACK } else { back * 2. },
             }
         };
+        eprintln!("webm go_to {at}: key {key}");
         self.read_from(key);
         while let Some(packet) = self.packet() {
             if packet.pts.get() >= key {
