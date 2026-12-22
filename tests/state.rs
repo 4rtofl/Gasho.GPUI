@@ -2797,8 +2797,18 @@ fn writes_dock_requests_with_protocol_field_names() {
                 machine: "m1".into(),
                 session_id: "s1".into(),
                 path: "src/main.rs".into(),
+                encoding: None,
             },
             json!({"type":"file.get","machine":"m1","sessionId":"s1","path":"src/main.rs"}),
+        ),
+        (
+            ClientToHub::FileGet {
+                machine: "m1".into(),
+                session_id: "s1".into(),
+                path: "a.csv".into(),
+                encoding: Some("Shift_JIS".into()),
+            },
+            json!({"type":"file.get","machine":"m1","sessionId":"s1","path":"a.csv","encoding":"Shift_JIS"}),
         ),
         (
             ClientToHub::FileWrite {
