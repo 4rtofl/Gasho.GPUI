@@ -23,8 +23,9 @@ use gasho_gpui::worktree::{WorktreeEntry, unregister_plan, unregister_problem};
 use super::super::anim::{self, GroupHoverExt, HoverColors, HoverColorsExt, Turn};
 use super::super::dialogs::{Dialog, Menu, RepoUnregister};
 use super::super::icons::icon;
+use super::super::tab_stops::{KeyedExt, act};
 use super::super::theme::{FOREGROUND, RADIUS_MD, SECONDARY, SIDEBAR_BORDER, SUBTLE_FG, TwText, alpha};
-use super::super::{LaunchPlacement, Live, Root, Screen, tooltip};
+use super::super::{LaunchPlacement, Live, Root, Screen, SidebarState, tooltip};
 use super::sorting::SortList;
 use super::{Look, item_row, slot};
 
@@ -56,11 +57,13 @@ pub(super) fn render(
     entries: &[WorktreeEntry],
     live: &Live,
     look: Look,
+    state: &SidebarState,
     cx: &Context<Root>,
 ) -> AnyElement {
     let id = group.id.clone();
     let badge = (group.folded && group.waiting > 0).then(|| format!("確認 {}", group.waiting));
     let row = SharedString::from(format!("group-{id}"));
+    let stop = || state.stops.stop_in(row.clone(), &state.list_scroll, cx);
     if look.collapsed {
         if !group.folded {
             // gasho-web's `my-2` among the list's `space-y-0.5`, whose margins fall together into 8 but at the top of
@@ -86,7 +89,8 @@ pub(super) fn render(
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join(" · ");
-        return item_row(look.row, row, Some(tip.into()))
+        let by_key = id.clone();
+        return item_row(look.row, row.clone(), Some(tip.into()))
             .lit(look.lit)
             .tip_hides_on_press(true)
             .content(|color| slot(icon("folder-git-2", 18., color)).into_any_element())
@@ -94,9 +98,17 @@ pub(super) fn render(
                 this.toggle_fold_group(&id, cx);
                 this.toggle_sidebar(cx);
             }))
+            .keyed(
+                &stop(),
+                act(cx, move |this, _, cx| {
+                    this.toggle_fold_group(&by_key, cx);
+                    this.toggle_sidebar(cx);
+                }),
+            )
             .into_any_element();
     }
     let (fold, press) = (id.clone(), id.clone());
+    let (by_key, sorted) = (id.clone(), id.clone());
     let selector = |part: &'static str| format!("heading-{part}{id}");
     let (title, description, hint) = (group.title.clone(), group.description.clone(), group.hint.clone());
     let (open, selectors) = (
@@ -104,7 +116,7 @@ pub(super) fn render(
         [selector("title-"), selector("description-"), selector("badge-")],
     );
     let hinted = SharedString::from(format!("heading-hint-{id}"));
-    let button = item_row(look.row, row, None)
+    let button = item_row(look.row, row.clone(), None)
         .lit(look.lit)
         .tip_hides_on_press(true)
         .selector(selector(""))
@@ -196,14 +208,16 @@ pub(super) fn render(
                     this.open_menu(menu, event.position, cx);
                 }),
             )
-        });
+        })
+        .on_key_down(cx.listener(move |this, event, _, cx| this.sort_focused(event, &SortList::Groups, &sorted, cx)))
+        .keyed(&stop(), act(cx, move |this, _, cx| this.toggle_fold_group(&by_key, cx)));
     div()
         .flex()
         .items_center()
         .gap(px(2.))
         .pt(px(ABOVE))
         .child(button)
-        .children(launch_button(group, entries, live, look, cx))
+        .children(launch_button(group, entries, live, look, state, cx))
         .into_any_element()
 }
 
@@ -214,6 +228,7 @@ fn launch_button(
     entries: &[WorktreeEntry],
     live: &Live,
     look: Look,
+    state: &SidebarState,
     cx: &Context<Root>,
 ) -> Option<AnyElement> {
     let target = entries.iter().find(|e| Some(&e.key) == group.launch.as_ref())?;
@@ -243,7 +258,8 @@ fn launch_button(
             .group_hover_now(id.clone(), |icon| icon.text_color(FOREGROUND()))
             .into_any_element()
     };
-    let (key, menu_key) = (target.key.clone(), target.key.clone());
+    let (key, menu_key, by_key) = (target.key.clone(), target.key.clone(), target.key.clone());
+    let stop = state.stops.stop_in(id.clone(), &state.list_scroll, cx);
     let has_menu = !launch_menu(machine).is_empty();
     Some(
         div()
@@ -275,6 +291,10 @@ fn launch_button(
                 )
             })
             .hover_colors(HoverColors::default().bg(alpha(SECONDARY(), 0), SECONDARY()))
+            .keyed(
+                &stop,
+                act(cx, move |this, _, cx| this.launch_in(&by_key, None, None, cx)),
+            )
             .into_any_element(),
     )
 }
