@@ -64,11 +64,7 @@ pub(super) fn open(file: &File) -> Result<Movie, String> {
     let length = (info.duration)
         .map(|duration| seconds(duration.get() as i64, tick))
         .filter(|length| *length > 0.)
-        .or_else(|| {
-            let ticks = end(&mut file.clone());
-            eprintln!("webm end: {ticks:?} tick {tick:?}");
-            ticks.map(|ticks| seconds(ticks, tick))
-        })
+        .or_else(|| end(&mut file.clone()).map(|ticks| seconds(ticks, tick)))
         .ok_or(BROKEN)?;
     let voice = sound.map(|(params, packets)| {
         let packets = Box::new(packets);
@@ -90,9 +86,7 @@ fn reader(file: &File) -> Option<MkvReader<'static>> {
     let mut file = file.clone();
     file.seek(SeekFrom::Start(0)).ok()?;
     let source = MediaSourceStream::new(Box::new(file), Default::default());
-    MkvReader::try_new(source, FormatOptions::default())
-        .map_err(|error| eprintln!("webm reader: {error}"))
-        .ok()
+    MkvReader::try_new(source, FormatOptions::default()).ok()
 }
 
 fn seconds(ticks: i64, tick: TimeBase) -> f64 {
@@ -187,7 +181,6 @@ impl movie::Samples for Coded {
                 None => back = if back == 0. { BACK } else { back * 2. },
             }
         };
-        eprintln!("webm go_to {at}: key {key}");
         self.read_from(key);
         while let Some(packet) = self.packet() {
             if packet.pts.get() >= key {
