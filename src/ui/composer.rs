@@ -47,7 +47,7 @@ use super::plus_menu::{self, NO_FILES_IN_SHELL};
 use super::reply_card;
 use super::rich_text::{Inlines, Piece, rich_text};
 use super::session_pages::{self, ComposerPages};
-use super::tab_stops::{LINK_KEYS, Stop, act, act_on_key_down};
+use super::tab_stops::{BOX_PLACE, LINK_KEYS, Stop, act, act_on_key_down};
 use super::theme::*;
 use super::tooltip;
 use super::{
@@ -171,6 +171,8 @@ pub fn render(
             .max_w(px(COLUMN))
             .flex()
             .flex_col()
+            .tab_group()
+            .child(detail.over.stop(BOX_PLACE, cx).mark(BOX_PLACE.into()))
             .child(to_latest(!near_end, &detail.over.stop("to-latest", cx), cx))
             // Just Chat gives its MessageInput `px-3 pb-3`.
             .child(

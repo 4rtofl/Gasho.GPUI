@@ -1074,11 +1074,11 @@ impl TextInput {
     }
 
     /// The box of the clone palette, drawn bare in it: `font-mono text-[15px]`, with a `placeholder:font-sans
-    /// placeholder:text-muted-foreground` placeholder.
+    /// placeholder:text-muted-foreground` placeholder. Tab goes round it and the ×s before it.
     pub fn palette_box(mut self) -> Self {
         self.bare = true;
         self.palette_box = true;
-        self
+        self.tab_stop()
     }
 
     /// Selects the whole text, as a field does once its dialog opens with it (`input.select()`).
