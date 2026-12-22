@@ -133,31 +133,29 @@ interface Token {
 }
 
 const TOKEN =
-  /(?<skipped>\s+|\/\/[^\n]*)|(?<block>\/\*)|[bc]?r(?<hashes>#*)"(?<raw>[\s\S]*?)"\k<hashes>|[bc]?"(?<text>(?:[^"\\]|\\[\s\S])*)"|b?'(?<char>\\(?:u\{[^}]*\}|x..|[\s\S])|[^\\'])'|(?<lifetime>'\w+)|(?<name>[\p{L}\p{N}_]+)|(?<mark>[\s\S])/uy;
+  /((?:\s+|\/\/[^\n]*|[=<>&*+\-?]+)+)|(\/\*)|[bc]?r(#*)"([\s\S]*?)"\3|[bc]?"((?:[^"\\]+|\\[\s\S])*)"|b?'(\\(?:u\{[^}]*\}|x..|[\s\S])|[^\\'])'|('\w+)|([\p{L}\p{N}_]+)|([\s\S])/uy;
 
-/** Rust's source in tokens, without its comments. */
+/** Rust's source in tokens, without its comments, its lifetimes and most of its operators. */
 function readRust(source: string): Token[] {
   const tokens: Token[] = [];
   let line = 1;
+  let newline = source.indexOf("\n");
   TOKEN.lastIndex = 0;
   for (let found; (found = TOKEN.exec(source)) !== null; ) {
-    const { block, raw, text = raw, char = text, name, mark } = found.groups!;
-    if (char !== undefined) tokens.push({ kind: "text", value: char, line });
-    else if (name !== undefined) tokens.push({ kind: "name", value: name, line });
-    else if (mark !== undefined) tokens.push({ kind: "mark", value: mark, line });
-    let end = TOKEN.lastIndex;
+    const [, skipped, block, , raw, text = raw, char = text, lifetime, name, mark] = found;
+    if (skipped !== undefined || lifetime !== undefined) continue;
     if (block !== undefined) {
       // One comment may be inside another.
-      for (let depth = 1; depth > 0 && end < source.length; ) {
-        const next = /\/\*|\*\/|$/g;
-        next.lastIndex = end;
-        const edge = next.exec(source)!;
-        depth += edge[0] === "/*" ? 1 : -1;
-        end = edge.index + edge[0].length;
-      }
+      const edges = /\/\*|\*\/|$/g;
+      edges.lastIndex = TOKEN.lastIndex;
+      for (let depth = 1, edge; depth > 0 && (edge = edges.exec(source))![0] !== ""; ) depth += edge![0] === "/*" ? 1 : -1;
+      TOKEN.lastIndex = edges.lastIndex;
+      continue;
     }
-    line += source.slice(found.index, end).split("\n").length - 1;
-    TOKEN.lastIndex = end;
+    for (; newline !== -1 && newline < found.index; newline = source.indexOf("\n", newline + 1)) line++;
+    if (char !== undefined) tokens.push({ kind: "text", value: char, line });
+    else if (name !== undefined) tokens.push({ kind: "name", value: name, line });
+    else tokens.push({ kind: "mark", value: mark, line });
   }
   return tokens;
 }
