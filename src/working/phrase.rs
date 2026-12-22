@@ -77,13 +77,15 @@ mod tests {
 
     #[test]
     fn on_screens_in_another_language_than_japanese_the_word_is_in_theirs() {
-        use crate::i18n::{ENGLISH, use_language_on_this_thread};
+        use crate::i18n::{ARABIC, ENGLISH, HEBREW, use_language_on_this_thread};
 
         let seeds: Vec<_> = (0..200).map(|i| format!("s{i}/1731580000000")).collect();
         let langs = |seeds: &[String]| -> HashSet<_> { seeds.iter().map(|seed| Phrase::pick(seed).lang).collect() };
         assert_eq!(langs(&seeds).len(), 6);
-        use_language_on_this_thread(&ENGLISH);
-        assert_eq!(langs(&seeds), HashSet::from(["en"]));
+        for language in [&ENGLISH, &ARABIC, &HEBREW] {
+            use_language_on_this_thread(language);
+            assert_eq!(langs(&seeds), HashSet::from([language.tag]));
+        }
     }
 
     #[test]
@@ -124,7 +126,7 @@ mod tests {
             seen.entry(phrase.lang).or_default().insert(phrase.text);
             *counts.entry(phrase.lang).or_default() += 1;
         }
-        for (lang, list) in phrases() {
+        for (lang, list) in &phrases()[..OF_GASHO_WEB] {
             assert_eq!(seen[lang].len(), list.len(), "{lang}");
             // A sixth of 6000 is 1000.
             assert!((800..1200).contains(&counts[lang]), "{counts:?}");
