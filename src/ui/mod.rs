@@ -1384,6 +1384,8 @@ struct Detail {
     reply_cards: reply_card::Cards,
     /// What is picked of the conversation's text, to be copied.
     text_picks: conversation_pick::TextPicks,
+    /// What is picked of the text of the cards over the message box, which does not go on into the conversation.
+    card_picks: conversation_pick::TextPicks,
 }
 
 /// The repository `#123` is of in the replies of `session`: its own on GitHub.
@@ -1513,6 +1515,7 @@ impl Detail {
             transcript_cache: detail::TranscriptCache::default(),
             reply_cards: reply_card::Cards::default(),
             text_picks: conversation_pick::TextPicks::default(),
+            card_picks: conversation_pick::TextPicks::default(),
         }
     }
 
@@ -2571,7 +2574,7 @@ impl Root {
             }),
             cx.new(|cx| launch_field(FOLDER, cx)),
             cx.new(|cx| launch_field(LAUNCH_NAME, cx)),
-            cx.new(|cx| TextInput::new(false, "", "新しい名前", cx).tab_stop()),
+            cx.new(|cx| TextInput::new(false, "", "", cx).chat_name().tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "worktree・セッション・操作を検索", cx).bare()),
             cx.new(|cx| launch_field(FOLDER_NAME, cx)),
             cx.new(|cx| launch_field(CLONE_REPO, cx)),
@@ -5136,6 +5139,8 @@ impl Root {
     /// text is once the focus goes to a field.
     fn back_in_box(&mut self, cx: &mut Context<Self>) {
         self.let_go_of_text(cx);
+        self.let_go_of_card(cx);
+        self.let_go_of_file_text(cx);
         if let Some(detail) = self.detail_mut()
             && detail.left_box
         {
@@ -5152,7 +5157,9 @@ impl Root {
         let Some(detail) = self.detail_ref() else {
             return;
         };
-        if detail
+        if self.on_message_box(event.position) {
+            self.let_go_of_text(cx);
+        } else if detail
             .text_picks
             .press(event.position, event.modifiers.shift, event.click_count)
         {
@@ -5176,8 +5183,9 @@ impl Root {
         }
     }
 
-    /// Ctrl+C (⌘C) copies what is picked of the conversation, before what has the keys takes them: the page's
-    /// selection is the one copied, once the conversation was pressed. The terminal keeps its Ctrl+C, an interrupt.
+    /// Ctrl+C (⌘C) copies what is picked of the conversation, a card or a file's Markdown, before what has the keys
+    /// takes them: the page's selection is the one copied, once its text was pressed. The terminal keeps its Ctrl+C, an
+    /// interrupt.
     fn copy_picked(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
@@ -5190,7 +5198,7 @@ impl Root {
         {
             return;
         }
-        let Some(text) = self.detail_ref().and_then(|detail| detail.text_picks.text()) else {
+        let Some(text) = self.picked_text() else {
             return;
         };
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
@@ -5423,6 +5431,8 @@ impl Render for Root {
         // The fields first: 「登録する」 beside each is a control of the dialog.
         self.sync_repo_fields(cx);
         self.sync_name_fields(cx);
+        #[cfg(feature = "just-chat")]
+        self.sync_chat_name(cx);
         self.blur_waiting_fields(window, cx);
         self.sync_dialog_focus(cx);
         self.sync_offer_lists(window, cx);
@@ -9431,7 +9441,7 @@ mod tests {
             cx.new(|cx| TextInput::new(true, "", "", cx).prompt().tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
-            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx).chat_name()),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),

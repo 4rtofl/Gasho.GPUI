@@ -94,14 +94,14 @@ pub(in crate::ui) fn render(root: &Root, live: &Live, window_width: f32, cx: &Co
                 let waiting = machine(live, &key.machine)
                     .is_some_and(|m| can_start(m) && source_problem(live, m).is_none())
                     && !state.lists.contains_key(&key.machine);
-                notice(if waiting {
+                note(if waiting {
                     "読み込み中…"
                 } else {
                     "このチャットは見つかりません。削除されたか、その working server がオフラインです。"
                 })
             }
             (Page::New, _) => start_screen(live, online, narrow, cx),
-            (Page::Latest | Page::List, _) if !all_read => notice("読み込み中…"),
+            (Page::Latest | Page::List, _) if !all_read => note("読み込み中…"),
             (Page::Latest | Page::List, _) => start_screen(live, online, narrow, cx),
         }
     };
@@ -313,6 +313,17 @@ fn agent_mark(agent: Agent, size: f32, named: bool) -> AnyElement {
     }
 }
 
+/// What gasho-web's Just Chat's `ChatPage` itself says on the right, at its top left (`p-6 text-sm`).
+fn note(text: &'static str) -> AnyElement {
+    div()
+        .debug_selector(|| "chat-note".into())
+        .p_6()
+        .tw_text_sm()
+        .text_color(MUTED_FG())
+        .child(text)
+        .into_any_element()
+}
+
 /// gasho-web's Just Chat's `Notice`: a note in the middle of the right.
 fn notice(text: &'static str) -> AnyElement {
     notice_of(text).into_any_element()
@@ -500,21 +511,7 @@ fn chat_view(
                         .flex()
                         .items_center()
                         .gap(px(6.))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .h_7()
-                                .min_w_0()
-                                .flex_1()
-                                .px_2()
-                                .rounded(px(RADIUS_MD))
-                                .border_1()
-                                .border_color(border())
-                                .bg(BACKGROUND())
-                                .tw_text_sm()
-                                .child(root.inputs[RENAME].clone()),
-                        )
+                        .child(div().min_w_0().flex_1().child(root.inputs[RENAME].clone()))
                         .child(chat_button(
                             "chat-save-name",
                             if saving { "保存しています…" } else { "保存" },

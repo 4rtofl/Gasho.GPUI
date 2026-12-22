@@ -38,7 +38,7 @@ use std::time::{Duration, Instant};
 
 use super::anim::{self, GroupHoverExt, GroupLit, HoverColors, HoverColorsExt, Motion, Slots, TransitionExt, Turn};
 use super::clock::Clock;
-use super::conversation_pick::TextPicks;
+use super::conversation_pick::{Kind, TextPicks};
 use super::enter;
 use super::focus_ring::{FocusRingExt, focus_visible};
 use super::fonts::mono_text;
@@ -546,7 +546,7 @@ pub(super) const RISE: Tween = Tween::new(160, ease::FRAMER_EASE_IN_OUT);
 
 /// The borders and grounds of the folds of tool calls.
 fn fold_border() -> gpui::Rgba {
-    rgba(0xffffff0f)
+    border_60()
 }
 
 fn fold_ground() -> gpui::Rgba {
@@ -2103,10 +2103,11 @@ pub(super) fn render_item(
             ))
             .into_any_element(),
         Item::Shell { entry, command, output } => shell_card(
-            format!("shell-output-{number}").into(),
+            &format!("shell-output-{number}"),
             command.as_deref(),
             output.as_ref(),
             time_of(&entries[*entry], clock),
+            &detail.text_picks,
             scale,
         )
         .into_any_element(),
@@ -2337,19 +2338,19 @@ pub(super) fn user_text(
                     .debug_selector(|| "user-said".into())
                     .flex()
                     .flex_col()
-                    .child(markdown_in(
+                    .child(markdown_body(
                         &key,
                         &detail.transcript_cache.user_markdown(&typed),
                         detail,
                         scale,
-                        Some(&detail.text_picks),
+                        &detail.text_picks,
                         cx,
                     ))
                     .into_any_element(),
                 // A system entry's text, as written (`whitespace-pre-wrap`).
                 MessagePart::Text(typed) => div()
                     .leading_relaxed()
-                    .child(typed.trim_matches('\n').to_owned())
+                    .child((detail.text_picks).text_in(Kind::Paragraph, key, typed.trim_matches('\n').to_owned()))
                     .into_any_element(),
                 MessagePart::Files(sent) => div()
                     .flex()
@@ -2513,10 +2514,11 @@ fn render_pending(key: &str, pending: &Pending, detail: &Detail, scale: f32, cx:
         let text = pending.text.trim_start();
         let command = text.strip_prefix('!').unwrap_or(text);
         return shell_card(
-            "shell-pending".into(),
+            key,
             Some(command),
             None,
             Some(state.to_owned()),
+            &detail.text_picks,
             scale,
         )
         .into_any_element();
@@ -2545,6 +2547,7 @@ fn render_pending(key: &str, pending: &Pending, detail: &Detail, scale: f32, cx:
                         &detail.transcript_cache.user_markdown(&pending.text),
                         detail,
                         scale,
+                        &detail.text_picks,
                         cx,
                     ))
                 })
@@ -2588,14 +2591,15 @@ fn render_pending(key: &str, pending: &Pending, detail: &Detail, scale: f32, cx:
 /// A command run in Claude Code's shell mode ("!") on the person's side, and what it printed under it.
 /// `key` tells the card's output from that of the others, so that each keeps its own scroll.
 fn shell_card(
-    key: SharedString,
+    key: &str,
     command: Option<&str>,
     output: Option<&ShellOutput>,
     footer: Option<String>,
+    picks: &TextPicks,
     scale: f32,
 ) -> impl IntoElement + use<> {
     let has_command = command.is_some();
-    let command = command.map(str::to_owned);
+    let command = command.map(|command| picks.mono_block(format!("{key}-command"), command.to_owned()));
     // What it printed, as a terminal leaves it: without the line ends after it.
     let output = output.map(|output| {
         (
@@ -2631,18 +2635,22 @@ fn shell_card(
                                 .text_color(rgb(AMBER_400))
                                 .child("!"),
                         )
-                        .child(div().flex_1().min_w_0().child(mono_text(command))),
+                        .child(div().flex_1().min_w_0().child(command)),
                 )
             })
             .when_some(output, |b, (stdout, stderr)| {
+                let scroll = picks.scroll_of(key.to_owned());
+                let picks = picks.within(&scroll);
                 b.child(
                     div()
-                        .id(key)
+                        .id(SharedString::from(key.to_owned()))
                         .max_h(px(320.))
                         .overflow_y_scroll()
+                        .track_scroll(&scroll)
                         .px(px(14.))
                         .py(px(10.))
-                        .when(has_command, |b| b.border_t_1().border_color(fold_border()))
+                        // `border-white/[0.06]`, whatever the theme's border is.
+                        .when(has_command, |b| b.border_t_1().border_color(rgba(0xffffff0f)))
                         .bg(alpha(0x000000, 0x40))
                         .font_family(MONO)
                         .tw_text_xs_by(scale)
@@ -2650,11 +2658,15 @@ fn shell_card(
                         .when(stdout.is_empty() && stderr.is_empty(), |b| {
                             b.child(div().text_color(MUTED_FG()).child("（出力なし）"))
                         })
-                        .when(!stdout.is_empty(), |b| b.child(div().child(mono_text(stdout))))
-                        .when(!stderr.is_empty(), |b| {
-                            b.child(div().text_color(rgb(RED_300)).child(mono_text(stderr)))
+                        .when(!stdout.is_empty(), |b| {
+                            b.child(div().child(picks.mono_block(format!("{key}-stdout"), stdout)))
                         })
-                        .scrollbars(),
+                        .when(!stderr.is_empty(), |b| {
+                            let stderr = picks.mono_block(format!("{key}-stderr"), stderr);
+                            b.child(div().text_color(rgb(RED_300)).child(stderr))
+                        })
+                        .scrollbars()
+                        .handle(&scroll),
                 )
             })
             .when_some(footer, |b, footer| {
@@ -2731,12 +2743,14 @@ fn render_compaction(
                 .child(line()),
         )
         .when_some(summary.filter(|_| open), |b, summary| {
+            let scroll = detail.text_picks.scroll_of(format!("{key}-body"));
             b.child(
                 div()
                     .id(SharedString::from(format!("{key}-body")))
                     .debug_selector(|| "compaction-summary".into())
                     .max_h(px(384.))
                     .overflow_y_scroll()
+                    .track_scroll(&scroll)
                     .px(px(14.))
                     .py(px(10.))
                     .rounded(px(RADIUS_MD))
@@ -2750,9 +2764,11 @@ fn render_compaction(
                         &detail.transcript_cache.markdown(summary),
                         detail,
                         scale,
+                        &detail.text_picks.within(&scroll),
                         cx,
                     ))
-                    .scrollbars(),
+                    .scrollbars()
+                    .handle(&scroll),
             )
         })
         .into_any_element()
@@ -3240,7 +3256,7 @@ fn timeline_step(
                                     .child(part.label),
                             )
                             .child(
-                                fold_text(format!("step-body-{key}-{i}"), &part.text, scale)
+                                fold_text(format!("step-body-{key}-{i}"), &part.text, &detail.text_picks, scale)
                                     .p(px(10.))
                                     .rounded(px(RADIUS_MD))
                                     .border_1()
@@ -3253,19 +3269,26 @@ fn timeline_step(
 }
 
 /// The text of a part of a fold, scrolled on its own past 320px (`max-h-80 overflow-auto whitespace-pre-wrap
-/// break-all font-mono leading-relaxed text-foreground/80`).
-pub(super) fn fold_text(id: String, text: &str, scale: f32) -> Scrollbars {
+/// break-all font-mono leading-relaxed text-foreground/80`), and picked from.
+pub(super) fn fold_text(id: String, text: &str, picks: &TextPicks, scale: f32) -> Scrollbars {
+    let id = SharedString::from(id);
+    let scroll = picks.scroll_of(id.clone());
+    let text = picks
+        .within(&scroll)
+        // A very long output would take long to lay out; the start of it says what it was.
+        .mono_block(id.clone(), clip(text, 20_000));
     div()
-        .id(SharedString::from(id))
+        .id(id)
         .max_h(px(320.))
         .overflow_y_scroll()
+        .track_scroll(&scroll)
         .font_family(MONO)
         .text_size(chat_px(11., scale))
         .leading_relaxed()
         .text_color(alpha(FOREGROUND(), 0xcc))
-        // A very long output would take long to lay out; the start of it says what it was.
-        .child(mono_text(clip(text, 20_000)))
+        .child(text)
         .scrollbars()
+        .handle(&scroll)
 }
 
 /// The group of a fold's line, whose icons are drawn in its text's color as it is hovered.
@@ -3362,7 +3385,7 @@ fn fold_box(
                             .child(part.label),
                     )
                     .child(
-                        fold_text(format!("fold-body-{key}-{i}"), &part.text, scale)
+                        fold_text(format!("fold-body-{key}-{i}"), &part.text, &detail.text_picks, scale)
                             .px_3()
                             .pt_1()
                             .pb_2(),
@@ -3372,27 +3395,23 @@ fn fold_box(
 }
 
 /// A plan's Markdown (`MarkdownText`).
-pub(super) fn render_markdown(key: &str, text: &str, detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
-    markdown_body(key, &detail.transcript_cache.markdown(text), detail, 1., cx)
+pub(super) fn render_markdown(
+    key: &str,
+    text: &str,
+    detail: &Detail,
+    picks: &TextPicks,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    markdown_body(key, &detail.transcript_cache.markdown(text), detail, 1., picks, cx)
 }
 
+/// Markdown as gasho-web's `MarkdownText` draws it, its text picked out with the mouse (`picks`).
 pub(super) fn markdown_body(
     key: &str,
     blocks: &[Block],
     detail: &Detail,
     scale: f32,
-    cx: &Context<Root>,
-) -> AnyElement {
-    markdown_in(key, blocks, detail, scale, None, cx)
-}
-
-/// Markdown as gasho-web's `MarkdownText` draws it; in the conversation, its text picked out with the mouse (`picks`).
-fn markdown_in(
-    key: &str,
-    blocks: &[Block],
-    detail: &Detail,
-    scale: f32,
-    picks: Option<&TextPicks>,
+    picks: &TextPicks,
     cx: &Context<Root>,
 ) -> AnyElement {
     markdown_view::body(
@@ -3444,7 +3463,7 @@ pub(super) fn reply_body(
                 window_height: files.window_height,
             }),
             layer,
-            picks: Some(&detail.text_picks),
+            picks: &detail.text_picks,
             cx,
         },
     )
@@ -3575,7 +3594,7 @@ pub(super) fn render_sent(
                     .text_size(chat_px(13., scale))
                     .leading_relaxed()
                     .text_color(alpha(FOREGROUND(), 0xcc))
-                    .child(caption),
+                    .child((detail.text_picks).text_in(Kind::Paragraph, format!("{key}-caption"), caption)),
             )
         })
         // Why the call failed, as its result says.
@@ -3584,7 +3603,11 @@ pub(super) fn render_sent(
                 div()
                     .tw_text_xs_by(scale)
                     .text_color(DESTRUCTIVE())
-                    .child(format!("送れませんでした：{error}")),
+                    .child((detail.text_picks).text_in(
+                        Kind::Paragraph,
+                        format!("{key}-error"),
+                        format!("送れませんでした：{error}"),
+                    )),
             )
         })
 }
@@ -4450,7 +4473,7 @@ pub(super) mod layer_tests {
     use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
     use super::super::Screen;
-    use super::super::parts::window_for_test;
+    use super::super::parts::{painted_boxes, painted_lines, window_for_test};
     use super::super::tests::root_for_test;
     use super::*;
 
@@ -5141,6 +5164,11 @@ pub(super) mod layer_tests {
                 .any(|kept| !kept.is_empty() && text.contains(kept))
         }
 
+        /// Whether `text` was drawn, as a line or as lines cut where it wraps.
+        pub(in crate::ui) fn drew(&self, text: &str) -> bool {
+            self.0.lock().expect("not poisoned").iter().any(|line| line == text)
+        }
+
         /// Forgets what was drawn so far.
         pub(in crate::ui) fn clear(&self) {
             self.0.lock().expect("not poisoned").clear();
@@ -5402,6 +5430,90 @@ pub(super) mod layer_tests {
         let [open, count, errors] = line(cx);
         assert_eq!(count.left() - open.left(), px(count_left), "open");
         assert_eq!(open.right() - errors.right(), px(10.), "open");
+    }
+
+    // 4rtofl/Gasho.Epic#1239 (2-17, 8-13): gasho-web's `border-border/60` and `bg-border/60` are 60% of a theme's
+    // `--border`. What a shell command printed keeps its own line (`border-white/[0.06]`).
+    #[test]
+    fn the_thin_lines_of_the_conversation_are_60_percent_of_the_theme_s_border() {
+        const THEME_60: u32 = 0x33669999;
+        super::super::theme::set(&[("border".to_owned(), "#336699".to_owned())].into());
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        let mut shown = |entries: serde_json::Value, open: Option<&str>| {
+            root.update(cx, |root, cx| {
+                let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+                transcript.loaded = true;
+                transcript.entries = serde_json::from_value(entries).expect("the entries");
+                transcript.revision += 1;
+                if let Some(key) = open {
+                    root.toggle_fold(key, cx);
+                }
+            });
+            redraw(&root, cx);
+            let across: Vec<_> = (painted_lines(cx).into_iter())
+                .filter(|(line, _)| line.size.height == px(1.))
+                .collect();
+            (across, painted_boxes(cx))
+        };
+
+        // The tools folded, open: the box and the line over its calls.
+        let call = |id: &str| serde_json::json!({"type": "tool_use", "id": id, "name": "Read", "input": "{}", "summary": "a.md"});
+        let result = |id: &str| serde_json::json!({"type": "tool_result", "toolUseId": id, "content": "out"});
+        let (lines, boxes) = shown(
+            serde_json::json!([
+                {"uuid": "a", "role": "assistant", "blocks": [call("t1"), call("t2")]},
+                {"uuid": "r", "role": "user", "blocks": [result("t1"), result("t2")]}
+            ]),
+            Some("tools-0-0"),
+        );
+        let fold = boxes.iter().find(|b| b.sides == [true; 4] && b.border == THEME_60);
+        let fold = fold.unwrap_or_else(|| panic!("the fold: {boxes:?}")).bounds;
+        let mut lines = lines.iter().filter(|(line, _)| fold.contains(&line.center()));
+        assert!(lines.any(|(_, color)| *color == THEME_60), "over its calls");
+
+        // A table's rows: a line under each cell.
+        let (lines, _) = shown(
+            serde_json::json!([
+                {"uuid": "q", "role": "user", "blocks": [{"type": "text", "text": "表で"}]},
+                {"uuid": "t", "role": "assistant", "blocks": [
+                    {"type": "text", "text": "| 名前 | 数 |\n| --- | --- |\n| a | 1 |\n| b | 2 |"}
+                ]}
+            ]),
+            None,
+        );
+        let cells: Vec<_> = lines.iter().filter(|(_, color)| *color == THEME_60).collect();
+        let beside = |a: &gpui::Bounds<Pixels>, b: &gpui::Bounds<Pixels>| a.top() == b.top() && a.right() == b.left();
+        assert!(
+            cells.iter().any(|(a, _)| cells.iter().any(|(b, _)| beside(a, b))),
+            "under a row: {lines:?}"
+        );
+
+        // The line where the conversation was summed up, on both sides of its words.
+        let (lines, _) = shown(
+            serde_json::json!([
+                {"uuid": "s", "role": "user", "compaction": "summary", "blocks": [{"type": "text", "text": "ここまで"}]}
+            ]),
+            None,
+        );
+        let sides = lines.iter().filter(|(_, color)| *color == THEME_60).count();
+        assert_eq!(sides, 2, "{lines:?}");
+
+        let (lines, _) = shown(
+            serde_json::json!([
+                {"uuid": "c", "role": "user", "blocks": [{"type": "text", "text": "<bash-input>ls</bash-input>"}]},
+                {"uuid": "o", "role": "user", "blocks": [
+                    {"type": "text", "text": "<bash-stdout>a.md</bash-stdout><bash-stderr></bash-stderr>"}
+                ]}
+            ]),
+            None,
+        );
+        let of = |wanted: u32| lines.iter().filter(|(_, color)| *color == wanted).count();
+        assert!(
+            of(0xffffff0f) > 0 && of(THEME_60) == 0,
+            "over what it printed: {lines:?}"
+        );
     }
 
     // 4rtofl/Gasho.Epic#1239 (V2), as the browser's `line-clamp-2` of an item in gasho-web's `ScrollProgressNav`. The
