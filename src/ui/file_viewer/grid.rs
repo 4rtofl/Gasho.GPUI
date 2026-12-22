@@ -22,8 +22,9 @@ use super::super::theme::{FOREGROUND, MUTED_FG, PRIMARY, SURFACE, SURFACE_RAISED
 use super::table::{Merged, Table, column_name};
 
 const ROW_HEIGHT: f32 = 24.;
-/// How wide a halfwidth character is, about, at [`TEXT_SIZE`].
-const CHARACTER: f32 = 7.2;
+/// How wide a halfwidth character is taken to be at [`TEXT_SIZE`]: a little more than a digit of Gen Interface JP is
+/// (8.105), as a number cut short reads as another.
+const CHARACTER: f32 = 8.2;
 /// What a cell has on each side of its text.
 const PADDING: f32 = 8.;
 const NARROWEST: f32 = 56.;
@@ -531,7 +532,7 @@ mod tests {
     use super::super::table::TableBuilder;
     use super::*;
 
-    /// Two columns, 56 and 125 wide, and `rows` rows beside a gutter.
+    /// Two columns, 56 and 140 wide, and `rows` rows beside a gutter.
     fn places(rows: usize) -> Places {
         let mut table = TableBuilder::default();
         table.put(0, 1, "123456789012345", true);
@@ -543,7 +544,7 @@ mod tests {
     #[test]
     fn only_the_rows_and_columns_in_view_are_made() {
         let places = places(100_000);
-        assert_eq!(places.lefts, [0., 56., 181.]);
+        assert_eq!(places.lefts, [0., 56., 196.]);
         // From the middle of row 50,001 on, 240 high.
         let top = 50_000.5 * f64::from(ROW_HEIGHT);
         assert_eq!(places.rows_between(top, top + 240.), 50_000..50_011);
@@ -569,7 +570,7 @@ mod tests {
         // The name of a column, the number of a row, and past the last cell.
         assert_eq!(places.cell_at(at(10., -1.), scrolled), None);
         assert_eq!(places.cell_at(at(-1., 10.), scrolled), None);
-        assert_eq!(places.cell_at(at(181., 0.), still), None);
+        assert_eq!(places.cell_at(at(196., 0.), still), None);
         assert_eq!(places.cell_at(at(0., 24. * 100_000.), still), None);
     }
 
