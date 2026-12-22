@@ -117,7 +117,12 @@ pub(super) fn render(more: More, look: &SidebarLook, cx: &Context<Root>) -> AnyE
 }
 
 /// The dropdown, at the right of its button, or below it.
-fn menu(hidden: &[Item], below: bool, highlight: Option<usize>, cx: &Context<Root>) -> impl IntoElement + use<> {
+pub(super) fn menu(
+    hidden: &[Item],
+    below: bool,
+    highlight: Option<usize>,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
     let hovered = |at: usize| {
         cx.listener(move |this: &mut Root, _: &gpui::MouseMoveEvent, _, cx| {
             if this.sidebar.more_highlight != Some(at) {
