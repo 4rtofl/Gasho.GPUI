@@ -2277,7 +2277,6 @@ mod history {
     use super::super::parts::window_for_test;
     use super::super::sidebar::heading::tests::{connect, live, machine};
     use super::super::tests::{hub_event, root_for_test};
-    use super::super::tooltip::said_over;
     use super::*;
 
     fn past(id: &str, agent: Option<&str>, cwd: &str) -> PastConversation {
@@ -2369,38 +2368,10 @@ mod history {
         });
     }
 
-    // gasho-web's `title={c.title}` on the row; one without a title has nothing to say.
+    // gasho-web's `sendCommand` answers what it cannot send with the reason alone: the tabs' 「＋」 and a heading's tell
+    // it with no words of their own before it.
     #[test]
-    fn a_past_conversation_s_title_shows_whole_under_the_pointer() {
-        const TITLE: &str = "起動のフォームで打った名前が消える不具合を調べて、直し方を決める会話の続き";
-        let mut app = TestAppContext::single();
-        let (root, cx) = window_for_test(&mut app, |cx| {
-            let mut root = root_for_test("m1", "s1", cx);
-            live(&mut root).machines.list = vec![machine()].into();
-            root.popover = Some(Popover::History);
-            let long = PastConversation {
-                title: Some(TITLE.into()),
-                ..past("c1", None, "/app-wt")
-            };
-            let untitled = PastConversation {
-                title: None,
-                ..past("c2", None, "/app-wt")
-            };
-            history(&mut root).list = Some(vec![long, untitled]);
-            root
-        });
-        cx.simulate_resize(size(px(1440.), px(900.)));
-        root.update(cx, |_, cx| cx.notify());
-        cx.run_until_parked();
-        let (said, _) = said_over(cx, "history-c1").expect("its title");
-        assert_eq!(said, TITLE);
-        assert!(said_over(cx, "history-c2").is_none());
-    }
-
-    // gasho-web's `sendCommand` answers what it cannot send with the reason alone: the past conversations, the tabs'
-    // 「＋」 and a heading's tell it with no words of their own before it.
-    #[test]
-    fn what_cannot_be_sent_says_only_why() {
+    fn a_launch_that_cannot_be_sent_from_a_plus_says_only_why() {
         let mut app = TestAppContext::single();
         let (root, cx) = window_for_test(&mut app, |cx| root_for_test("m1", "s1", cx));
         root.update(cx, |root, cx| {
@@ -2411,12 +2382,6 @@ mod history {
                 .expect_err("no gasho-hub in a test")
                 .to_string();
             let why = Some(why.as_str());
-
-            root.read_tab_history(cx);
-            assert_eq!(history(root).error.take().as_deref(), why);
-            history(root).list = Some(vec![past("c1", None, "/app-wt")]);
-            root.resume_from_tabs("c1", cx);
-            assert_eq!(history(root).error.take().as_deref(), why);
 
             root.launch_in_worktree_as(None, None, cx);
             assert_eq!(live(root).tab_launch_error.as_deref(), why);
@@ -2524,6 +2489,52 @@ mod history {
         let button = cx.debug_bounds("tabs-history").expect("the button");
         let list = cx.debug_bounds("history-popover").expect("the list");
         (button, list)
+    }
+
+    // gasho-web's `title={c.title}`.
+    #[test]
+    fn a_past_conversation_s_whole_title_is_said_under_the_pointer() {
+        let mut app = TestAppContext::single();
+        let title = "入力欄の道具とメニューを揃える ".repeat(8);
+        let mut c1 = past("c1", None, "/app-wt");
+        c1.title = Some(title.clone());
+        let mut c2 = past("c2", None, "/app-wt");
+        c2.title = None;
+        let (root, cx) = window_for_test(&mut app, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            live(&mut root).machines.list = vec![machine()].into();
+            root.popover = Some(Popover::History);
+            history(&mut root).list = Some(vec![c1, c2]);
+            root
+        });
+        history_drawn(&root, cx, 1440., 900.);
+        let said = tooltip::said_over(cx, "history-c1").expect("it says its title");
+        assert_eq!(said.0, title);
+        assert!(tooltip::said_over(cx, "history-c2").is_none(), "it has none");
+    }
+
+    // Nothing before what went wrong.
+    #[test]
+    fn a_past_conversation_that_cannot_be_asked_for_says_why_alone() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                live(root).machines.list = vec![machine()].into();
+                let why = live(root)
+                    .send(&ClientToHub::SessionInterrupt {
+                        request_id: "r".into(),
+                        machine: "m1".into(),
+                        session_id: "s1".into(),
+                    })
+                    .expect_err("the tests' window has no connection")
+                    .to_string();
+                root.resume_from_tabs("c1", cx);
+                assert_eq!(history(root).error.as_ref().map(|e| e.to_string()), Some(why.clone()));
+                root.read_tab_history(cx);
+                assert_eq!(history(root).error.as_ref().map(|e| e.to_string()), Some(why));
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
     }
 
     // The list placed as Radix places it, by where its button is drawn: under it at its left in a wide window; in

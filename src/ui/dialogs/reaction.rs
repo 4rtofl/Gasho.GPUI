@@ -11,10 +11,12 @@ use std::rc::Rc;
 
 use gasho_gpui::automation::initials;
 use gasho_gpui::state::{ClientToHub, CommandResult};
-use gpui::{App, Context, Entity, FocusHandle, FontWeight, SharedString, Window, div, prelude::*, px};
+use gpui::{App, Context, Entity, FontWeight, SharedString, Window, div, prelude::*, px};
 
 use super::super::anim::HoverColorsExt;
+use super::super::focus_ring::FocusRingExt;
 use super::super::input::TextInput;
+use super::super::radios::Radios;
 use super::super::reactions::{self, EMOJIS};
 use super::super::select::{OnPick, SelectOption, select};
 use super::super::theme::*;
@@ -36,8 +38,6 @@ pub struct ReactionDialog {
     /// The `requestId` not answered yet.
     pub busy: Option<String>,
     pub error: Option<SharedString>,
-    /// The working server's select.
-    pub server: FocusHandle,
 }
 
 impl ReactionDialog {
@@ -56,6 +56,11 @@ impl ReactionDialog {
                 .was
                 .as_ref()
                 .is_none_or(|(was, emoji)| was != name || *emoji != self.emoji)
+    }
+
+    /// Whether the working server it is made on is picked: one is made, and two or more keep Reactions.
+    pub(super) fn picks_server(&self, live: &Live) -> bool {
+        self.editing.is_none() && servers(live).len() > 1
     }
 
     /// The answer to `request_id`, if it is its: the Reaction made (and its conversation's session), or none for one
@@ -96,6 +101,10 @@ fn servers(live: &Live) -> Vec<(String, String)> {
         .map(|m| (m.id.clone(), m.name.clone()))
         .collect()
 }
+
+/// The emoji, 「絵文字なし」 first: a group of radio buttons in rows of [`COLUMNS`].
+pub(super) const EMOJI: Control = Control::Choices(0);
+const COLUMNS: usize = 8;
 
 pub(super) fn render(
     live: &Live,
@@ -148,8 +157,9 @@ pub(super) fn render(
         .font_weight(FontWeight::MEDIUM)
         .text_color(MUTED_FG())
         .child(glyph);
-    let servers = servers(live);
-    let server = (servers.len() > 1 && d.editing.is_none()).then(|| {
+    let server_focus = focus.get(&Control::ReactionServer).filter(|_| d.picks_server(live));
+    let server = server_focus.map(|focus| {
+        let servers = servers(live);
         let options = servers
             .iter()
             .map(|(_, name)| SelectOption::new(name.clone()))
@@ -167,14 +177,33 @@ pub(super) fn render(
         let pick = Rc::new(move |i, window: &mut Window, cx: &mut App| listener(&i, window, cx)) as OnPick;
         div().mt_4().child(field_label("working server").child(select(
             "reaction-server",
-            d.server.clone(),
+            focus.handle.clone(),
             options,
             at,
-            Some(pick),
+            (!busy).then_some(pick),
         )))
     });
-    let cell = |id: SharedString, label: SharedString, on: bool, pick: Option<String>| {
-        div()
+    let picked = match &d.emoji {
+        None => Some(0),
+        Some(emoji) => EMOJIS.iter().position(|e| e == emoji).map(|i| i + 1),
+    };
+    let emojis = Radios::new(
+        vec![!busy; EMOJIS.len() + 1],
+        picked,
+        focus.get(&EMOJI),
+        &focus.panel,
+        cx,
+        |this, i, cx| {
+            if let Some(Dialog::Reaction(d)) = this.live_mut().and_then(|l| l.dialog.as_mut()) {
+                d.emoji = i.checked_sub(1).map(|i| EMOJIS[i].to_owned());
+                cx.notify();
+            }
+        },
+    )
+    .in_rows(COLUMNS);
+    let cell = |i: usize, id: SharedString, label: SharedString| {
+        let on = picked == Some(i);
+        let cell = div()
             .id(id.clone())
             .debug_selector(move || id.to_string())
             .h_10()
@@ -188,38 +217,23 @@ pub(super) fn render(
             })
             .when(!on, |b| b.border_1().border_color(gpui::transparent_black()))
             .hover_now(|b| b.bg(rgb(0x1b1b1b)))
-            .tooltip(super::super::tooltip::text(label))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(Dialog::Reaction(d)) = this.live_mut().and_then(|l| l.dialog.as_mut()) {
-                    d.emoji = pick.clone();
-                    cx.notify();
-                }
-            }))
+            .tooltip(super::super::tooltip::text(label));
+        emojis.option(i, cell).focus_ring(emojis.focus(i)).inset()
     };
-    let none = cell(
-        "reaction-emoji-none".into(),
-        "絵文字なし（名前の頭文字）".into(),
-        d.emoji.is_none(),
-        None,
-    )
-    .text_size(px(13.))
-    .font_weight(FontWeight::MEDIUM)
-    .text_color(MUTED_FG())
-    .child(initial);
+    let none = cell(0, "reaction-emoji-none".into(), "絵文字なし（名前の頭文字）".into())
+        .text_size(px(13.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(MUTED_FG())
+        .child(initial);
     let cells = EMOJIS.iter().enumerate().map(|(i, e)| {
-        cell(
-            format!("reaction-emoji-{i}").into(),
-            (*e).into(),
-            d.emoji.as_deref() == Some(*e),
-            Some((*e).to_owned()),
-        )
-        .text_size(px(20.))
-        .child(*e)
+        cell(i + 1, format!("reaction-emoji-{i}").into(), (*e).into())
+            .text_size(px(20.))
+            .child(*e)
     });
     let rows: Vec<gpui::Div> = std::iter::once(none.into_any_element())
         .chain(cells.map(IntoElement::into_any_element))
         .collect::<Vec<_>>()
-        .chunks_mut(8)
+        .chunks_mut(COLUMNS)
         .map(|row| {
             div().flex().gap_1().children(row.iter_mut().map(|cell| {
                 let cell = std::mem::replace(cell, div().into_any_element());
@@ -322,7 +336,6 @@ impl Root {
             emoji,
             busy: None,
             error: None,
-            server: cx.focus_handle(),
         };
         let opener = self.dialog_opener_now(window, cx);
         self.set_value(REACTION_NAME, &name, cx);
@@ -397,8 +410,7 @@ impl Root {
 mod tests {
     use super::*;
 
-    fn dialog(cx: &mut gpui::TestAppContext, was: Option<(&str, Option<&str>)>) -> ReactionDialog {
-        let server = cx.update(|cx| cx.focus_handle());
+    fn dialog(was: Option<(&str, Option<&str>)>) -> ReactionDialog {
         ReactionDialog {
             editing: was.map(|_| "a1".into()),
             machine: "m1".into(),
@@ -406,16 +418,15 @@ mod tests {
             was: was.map(|(n, e)| (n.to_owned(), e.map(str::to_owned))),
             busy: None,
             error: None,
-            server,
         }
     }
 
-    #[gpui::test]
-    fn a_new_one_needs_a_name_and_a_change_needs_something_changed(cx: &mut gpui::TestAppContext) {
-        let new = dialog(cx, None);
+    #[test]
+    fn a_new_one_needs_a_name_and_a_change_needs_something_changed() {
+        let new = dialog(None);
         assert!(!new.ready("  "));
         assert!(new.ready("ci-fix"));
-        let mut edit = dialog(cx, Some(("ci-fix", Some("🩹"))));
+        let mut edit = dialog(Some(("ci-fix", Some("🩹"))));
         assert!(!edit.ready(" ci-fix "), "nothing changed");
         assert!(edit.ready("ci-fix2"));
         edit.emoji = None;
@@ -424,9 +435,9 @@ mod tests {
         assert!(!edit.ready("ci-fix"));
     }
 
-    #[gpui::test]
-    fn the_answer_names_the_reaction_made_and_its_conversation(cx: &mut gpui::TestAppContext) {
-        let mut new = dialog(cx, None);
+    #[test]
+    fn the_answer_names_the_reaction_made_and_its_conversation() {
+        let mut new = dialog(None);
         new.busy = Some("r1".into());
         assert!(new.answered("other", &CommandResult::default()).is_none());
         let made = new
