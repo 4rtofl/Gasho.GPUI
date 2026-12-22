@@ -655,4 +655,69 @@ mod window_tests {
             Some((false, Some(NO_REPLY.into())))
         );
     }
+
+    /// `keys` pressed one after another, and the control of the dialog that has the focus then.
+    fn press(root: &Entity<Root>, cx: &mut VisualTestContext, keys: &str) -> Option<Control> {
+        for key in keys.split(' ') {
+            cx.simulate_keystrokes(key);
+            draw(root, cx);
+        }
+        cx.update(|window, cx| {
+            let mut controls = root.read(cx).dialog_focus.controls.iter();
+            controls
+                .find(|(_, focus)| focus.handle.is_focused(window))
+                .map(|(control, _)| control.clone())
+        })
+    }
+
+    // 4rtofl/Gasho.Epic#1236, 3-22: gasho-web's radio buttons, a browser's: Tab comes to the accounts once, at the one
+    // picked, and ↑↓ pick the one before or after it, round the ends. Only 「切り替える」 switches.
+    #[gpui::test]
+    fn the_accounts_are_one_stop_and_the_arrows_pick_among_them(app: &mut TestAppContext) {
+        let accounts = json!({"accounts": {"claude": {"accounts": [
+            {"id": "home", "status": "available", "email": "home@example.com", "default": true},
+            {"id": "work", "status": "available", "email": "work@example.com", "default": false},
+            {"id": "side", "status": "available", "email": "side@example.com", "default": false}
+        ]}}});
+        let (root, cx, next) = window(app, session(json!({})), accounts);
+        click(&root, cx, "plus-menu-button");
+        click(&root, cx, "plus-switch-account");
+        let picked = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            dialog(root, cx, |d| (d.account.clone(), d.busy.is_some() || d.error.is_some()))
+        };
+        let one = |account: &str| Some((Some(account.to_owned()), false));
+        assert_eq!(picked(&root, cx), one("work"));
+        for (key, account) in [
+            ("down", "side"),
+            ("down", "work"),
+            ("up", "side"),
+            ("up", "work"),
+            ("down", "side"),
+        ] {
+            assert_eq!(press(&root, cx, key), Some(Control::Choices(0)), "{key}");
+            assert_eq!(picked(&root, cx), one(account), "{key}");
+        }
+        press(&root, cx, "enter space");
+        assert_eq!(picked(&root, cx), one("side"), "nothing is sent");
+
+        assert_eq!(press(&root, cx, "tab"), Some(Control::Cancel));
+        assert_eq!(press(&root, cx, "tab"), Some(Control::Confirm));
+        assert_eq!(press(&root, cx, "tab"), Some(Control::Choices(0)));
+        press(&root, cx, "shift-tab enter");
+        assert_eq!(next()["account"], "side");
+    }
+
+    // 8-16: closed, the focus goes back to the 「＋」 it was opened from (gasho-web's `lib/focus-back.ts`).
+    #[gpui::test]
+    fn closed_it_gives_the_focus_back_to_the_plus(app: &mut TestAppContext) {
+        let (root, cx, _next) = window(app, session(json!({})), json!({}));
+        click(&root, cx, "plus-menu-button");
+        click(&root, cx, "plus-switch-account");
+        let on_plus =
+            |cx: &mut VisualTestContext| cx.update(|window, cx| root.read(cx).toolbar_focus.attach.is_focused(window));
+        assert!(!on_plus(cx), "the keys are the dialog's");
+        press(&root, cx, "escape");
+        assert!(dialog(&root, cx, |_| ()).is_none());
+        assert!(on_plus(cx));
+    }
 }

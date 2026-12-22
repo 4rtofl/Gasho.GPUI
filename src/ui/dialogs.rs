@@ -50,6 +50,8 @@ use super::{
 
 pub(super) mod account_add;
 mod bulk_remove;
+#[cfg(all(test, target_os = "linux"))]
+mod key_tests;
 mod plugin_confirm;
 mod reaction;
 mod remove_in_turn;
