@@ -6,9 +6,7 @@
 
 use std::time::Duration;
 
-use gpui::{
-    Bounds, Entity, Pixels, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px, size,
-};
+use gpui::{Bounds, Entity, Pixels, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px, size};
 use serde_json::{Value, json};
 
 use crate::ui::parts::window_for_test;
