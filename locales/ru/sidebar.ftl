@@ -17,13 +17,26 @@ sidebar-more-settings = Настроить боковую панель
 sidebar-settings = Настройки
 sidebar-accounts = Аккаунты
 sidebar-accounts-login = Войти
+sidebar-mark-updates = { $count ->
+    [one] Доступно { $count } обновление
+    [few] Доступны { $count } обновления
+    [many] Доступно { $count } обновлений
+   *[other] Доступно { $count } обновлений
+}
+sidebar-mark-notices = { $count ->
+    [one] { $count } уведомление
+    [few] { $count } уведомления
+    [many] { $count } уведомлений
+   *[other] { $count } уведомлений
+}
+sidebar-mark-update = Доступно обновление
 sidebar-reconnecting = Переподключение…
 
 ## The Reactions
 
 sidebar-reactions-none = Reactions пока нет
-sidebar-reactions-unfold = Развернуть Reactions
-sidebar-reactions-fold = Свернуть Reactions
+sidebar-reactions-unfold = Развернуть
+sidebar-reactions-fold = Свернуть
 sidebar-reactions-by-run = По последнему запуску
 sidebar-reactions-not-run = Ещё не запускалась
 
@@ -31,6 +44,8 @@ sidebar-reactions-not-run = Ещё не запускалась
 
 sidebar-worktrees = Worktree
 sidebar-worktrees-of = Worktree · { $repos }
+sidebar-clone = Клонировать репозиторий
+sidebar-order-reset = Вернуть порядок по последнему использованию
 sidebar-worktree-deleting = Удаляется
 sidebar-worktree-waiting = Ждёт вас
 sidebar-worktree-unfold = Развернуть
@@ -49,6 +64,10 @@ sidebar-filter-by-hand = Свои статусы
 sidebar-filter-view = Вид
 sidebar-filter-nest = Вложенные worktree
 sidebar-filter-manage = Управлять репозиториями…
+sidebar-filter-button = Фильтр и группировка
+sidebar-filter-button-on = Фильтр и группировка ({ $states })
+sidebar-filter-on-repos = фильтр: { $repos }
+sidebar-filter-on-grouping = группировка: { $grouping }
 
 ## The headings the worktrees are grouped under, and what each gathers
 
@@ -73,7 +92,6 @@ sidebar-launch-in = Запустить новый сеанс в «{ $group }»
 sidebar-launch-with-agent = Запустить, выбрав агента
 sidebar-launch-with-account = Запустить, выбрав агента и аккаунт
 sidebar-launch-failed = Не удалось запустить сеанс.
-sidebar-launch-failed-why = Не удалось запустить сеанс: { $error }
 
 ## A session's state in a badge (src/ui/badge.rs)
 

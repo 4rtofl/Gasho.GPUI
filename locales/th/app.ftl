@@ -12,13 +12,17 @@ app-notification-question = { $session } มีคำถามถึงคุณ
 app-notification-plan = { $session } รอให้คุณอนุมัติแผน
 app-notification-permission = { $session } รอให้คุณอนุญาต
 app-notification-idle = { $session } พร้อมรับคำสั่ง
+app-notice-done = ตอบเสร็จแล้ว
+app-notice-permission = รอคุณตอบ
+app-notice-idle = พร้อมรับคำสั่ง
+app-notice-error = หยุดเพราะเกิดข้อผิดพลาด
 app-notification-open = เปิด
 
 ## Before the connection (src/ui/auth.rs)
 
-app-connecting = กำลังเชื่อมต่อกับ gasho-hub…
-app-connect-failed = เชื่อมต่อกับ gasho-hub ไม่ได้
-app-connect-failed-note = ตรวจสอบ URL ของเซิร์ฟเวอร์ แล้วเชื่อมต่ออีกครั้ง
+app-connecting = กำลังเชื่อมต่อกับเซิร์ฟเวอร์ Gasho…
+app-connect-failed = เชื่อมต่อกับเซิร์ฟเวอร์ Gasho ไม่ได้
+app-connect-failed-note = กำลังลองใหม่โดยอัตโนมัติ ถ้าเปลี่ยน URL แล้ว ให้กด “เชื่อมต่อใหม่”
 app-server-url = URL ของเซิร์ฟเวอร์
 app-reconnect = เชื่อมต่อใหม่
 app-register-again = ลงทะเบียนใหม่
@@ -81,7 +85,6 @@ app-palette-folder = โฟลเดอร์ { $folder }
 
 ## The fields made with the window (src/ui/mod.rs): what each says while it is empty
 
-app-new-name = ชื่อใหม่
 app-new-heading-name = ชื่อหัวข้อใหม่
 app-heading-name = ชื่อหัวข้อ
 app-filter-conversations = กรองด้วยพรอมต์หรือบรรทัดแรก
@@ -102,12 +105,9 @@ app-agent-needs-model = หากต้องการใช้ ให้ตั�
 app-agent-needs-login = หากต้องการใช้ ให้รัน { $command } ใน { $server }
 app-agent-not-checked = ตรวจสอบ { $agent } ใน { $server } ไม่ได้
 app-launch-tip = { $action }: { $agent } (คลิกขวาหรือกดค้างเพื่อเลือกเอเจนต์)
-app-no-server-launches = ไม่มีเครื่องรันงานที่เริ่มเซสชันได้
 app-folder-missing = ป้อนโฟลเดอร์
 app-launched = เริ่มแล้ว
 app-launched-warning = เริ่มแล้ว ({ $warning })
-app-launch-failed = เริ่มไม่ได้
-app-launch-failed-why = เริ่มไม่ได้: { $error }
 app-not-launched = เริ่มไม่ได้
 app-not-launched-in = เซสชันใหม่ใน “{ $worktree }”: { $why }
 app-unknown-reason = ไม่ทราบสาเหตุ
@@ -116,19 +116,11 @@ app-register-folder-in-menu = เพิ่มโฟลเดอร์นี้�
 
 ## The open session (src/ui/mod.rs)
 
-app-result-lost = การเชื่อมต่อขาดหาย จึงยืนยันผลลัพธ์ไม่ได้ ถ้ายังส่งไม่ถึง ให้ส่งอีกครั้ง
-app-refused = gasho-hub ไม่รับ: { $error }
 app-send-failed = ส่งไม่ได้
-app-send-failed-why = ส่งไม่ได้: { $error }
 app-not-sent = ส่งไม่ได้
 app-sent-unknown = การเชื่อมต่อกับเซิร์ฟเวอร์ Gasho ขาดหาย พรอมต์จึงอาจยังไม่ได้ส่ง พรอมต์ที่ไปถึงระหว่างที่ Claude ทำงาน จะแสดงในบทสนทนา หลังจากทำงานเสร็จ ถ้าไม่แสดง ให้นำกลับมาใส่ช่องข้อความ แล้วส่งอีกครั้ง
 app-sent-unknown-unread = การเชื่อมต่อกับเซิร์ฟเวอร์ Gasho ขาดหาย พรอมต์จึงอาจยังไม่ได้ส่ง พรอมต์ที่ไปถึงระหว่างที่ Claude ทำงาน จะแสดงในบทสนทนา หลังจากทำงานเสร็จ เลื่อนขึ้นเพื่อโหลดบทสนทนา ในช่วงที่ขาดการเชื่อมต่อ ถ้าไม่มีในนั้นด้วย ให้นำกลับมาใส่ช่องข้อความ แล้วส่งอีกครั้ง
-app-hub-connection-lost = การเชื่อมต่อกับ gasho-hub ขาดหาย
-app-resume-unknown = การเชื่อมต่อขาดหาย เซสชันจึงอาจยังไม่ได้ทำต่อ
-app-stopped = หยุดกลางคันแล้ว
-app-stop-failed = หยุดไม่ได้
 app-task-not-stopped = หยุดไม่ได้
-app-task-stop-failed = หยุดไม่ได้
 app-not-answered = ส่งคำตอบไม่ได้
 app-cancel-failed = ยกเลิกไม่ได้
 app-background-not-kept = บันทึกการเปิดปิดรายการเบื้องหลังไม่ได้ { $error }
@@ -151,14 +143,13 @@ app-file-not-saved = บันทึกไม่ได้: { $error }
 
 app-history-not-loaded = โหลดบทสนทนาที่ผ่านมาไม่ได้
 app-history-not-reopened = เปิดบทสนทนาอีกครั้งไม่ได้
-app-history-read-failed = โหลดประวัติไม่ได้ { $error }
-app-history-resume-failed = ทำต่อไม่ได้ { $error }
 
 ## Told over the page (src/ui/mod.rs)
 
 app-log-out-failed = ออกจากระบบไม่ได้: { $error }
-app-not-marked-read = ทำเครื่องหมายว่าอ่านแล้วไม่ได้: { $error }
-app-worktree-not-moved = ย้าย “{ $worktree }” ไม่ได้ ({ $reason })
+app-worktree-not-moved = ย้าย { $worktrees } ไม่ได้ ({ $reason })
+app-worktree-not-moved-first = “{ $worktree }”
+app-worktree-not-moved-next = { $worktrees }, “{ $worktree }”
 app-sidebar-not-kept = บันทึกสถานะของแถบข้างไม่ได้ { $error }
 
 ## An agent on a working server (src/state.rs)
@@ -206,22 +197,24 @@ app-config-failed = อ่านหรือเขียนไฟล์การ
 
 ## Errors of gasho-hub's answers (src/hub.rs)
 
-app-hub-unauthorized = การลงทะเบียนของอุปกรณ์นี้ใช้ไม่ได้แล้ว โปรดลงทะเบียนใหม่
+app-hub-unauthorized = อุปกรณ์นี้ไม่ได้ลงทะเบียนไว้
 app-hub-too-old = gasho-hub นี้เก่าเกินไป ใช้โปรโตคอล { $protocol } แต่แอปนี้รองรับ { $from }–{ $to }
 app-hub-too-new = แอป GPUI นี้เก่าเกินไป gasho-hub ใช้โปรโตคอล { $protocol } แต่แอปนี้รองรับ { $from }–{ $to }
 app-hub-url = URL ต้องขึ้นต้นด้วย http:// หรือ https://: { $url }
-app-hub-not-there = { $url } ไม่ได้ตอบแบบ gasho-hub ({ $why }) { $then }
-app-hub-not-where-told = { $hub } ที่ { $url } ชี้ไป ไม่ได้ตอบแบบ gasho-hub ({ $why })
-app-hub-no-answer = เชื่อมต่อไม่ได้: { $error }
-app-hub-unreachable = เชื่อมต่อกับ gasho-hub ไม่ได้: { $error }
-app-hub-status = { $what } ส่งกลับ { $status }
-app-hub-status-why = gasho-hub ส่งกลับ { $status }: { $why }
-app-hub-odd-answer = คำตอบจาก { $path } ไม่ใช่รูปแบบของ gasho-hub
+app-hub-not-there = { $url } ไม่ได้ตอบแบบเซิร์ฟเวอร์ Gasho ({ $why }) { $then }
+app-hub-not-where-told = { $hub } ที่ { $url } ชี้ไป ไม่ได้ตอบแบบเซิร์ฟเวอร์ Gasho ({ $why })
+app-hub-unreachable = เชื่อมต่อกับเซิร์ฟเวอร์ Gasho ไม่ได้
+app-hub-status = { $path } ส่งกลับ { $status }
+app-hub-status-alone = เซิร์ฟเวอร์ Gasho ส่งกลับ { $status }
+app-hub-status-why = เซิร์ฟเวอร์ Gasho ส่งกลับ { $status }: { $why }
+app-hub-odd-answer = คำตอบจาก { $path } ไม่ใช่รูปแบบของเซิร์ฟเวอร์ Gasho
 app-hub-not-ok = { $path } ส่งกลับ ok: false
-app-hub-path-unread = อ่าน { $path } ไม่ได้: { $error }
 app-hub-not-json = คำตอบจาก { $path } ไม่ใช่ JSON ที่มี { "{" }"hub"{ "}" }
 app-hub-not-url = hub ใน { $path } ไม่ใช่ URL: { $value }
-app-hub-no-cookie = คำตอบของ gasho-hub ไม่มีคุกกี้ gasho_device
+app-hub-no-cookie = คำตอบของเซิร์ฟเวอร์ Gasho ไม่มีคุกกี้ gasho_device
+app-hub-refused-too-often = ลองหลายครั้งเกินไป โปรดรอสักสองสามนาที แล้วป้อนรหัสอีกครั้ง
+app-hub-refused-code = รหัสไม่ถูกต้อง ถูกใช้ไปแล้ว หรือหมดอายุแล้ว
+app-hub-refused = ข้อผิดพลาด ({ $status }): { $why }
 app-hub-answer-unread = อ่านคำตอบไม่ได้: { $error }
 app-hub-file-unread = อ่านไฟล์ไม่ได้ ({ $status })
 app-hub-file-unread-why = อ่านไฟล์ไม่ได้ ({ $status }): { $why }
@@ -242,7 +235,6 @@ app-ws-url = เชื่อมต่อกับ { $url } ไม่ได้: {
 app-ws-cookie = ใส่โทเค็นที่บันทึกไว้ลงในคุกกี้ไม่ได้
 app-ws-no-wait = ตั้งค่าการรอ WebSocket ไม่ได้: { $error }
 app-ws-no-thread = เริ่มเธรดของ WebSocket ไม่ได้: { $error }
-app-ws-over = การเชื่อมต่อกับ gasho-hub ปิดไปแล้ว
 app-ws-handshake = แฮนด์เชกหมดเวลา
 app-ws-ping = gasho-hub ไม่ตอบ ping
 app-ws-closed = gasho-hub ปิดการเชื่อมต่อ

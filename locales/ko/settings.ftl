@@ -48,12 +48,13 @@ settings-sample-tested = `LoginForm` 테스트를 1개 추가했습니다
 settings-notifications = 알림
 settings-notifications-on = 켬 · { $count }가지
 settings-notifications-off = 끔
-settings-notifications-words = 데스크톱 알림 이 기기에서 알림 받기 홈에 표시할 알림 완료 확인 대기 입력 대기 오류
+settings-notifications-words = 벨 종 데스크톱 알림 이 기기에서 알림 받기 홈에 표시할 알림 완료 확인 대기 입력 대기 오류
 
 settings-notify = 이 기기에서 알림 받기
 settings-notify-description = Gasho가 실행되는 동안 세션 이름과 알림 종류만 시스템 알림으로 표시합니다. 대화 내용은 표시하지 않습니다. Gasho가 맨 앞에 있는 동안에는 이 기기에 알리지 않습니다.
 settings-notify-choose = 켜면 알림 종류를 선택할 수 있습니다.
 settings-notify-not-saved = 알림 설정을 저장하지 못했습니다. { $error }
+settings-notify-not-shown = 이 기기에 알림을 표시하지 못했습니다: { $why }
 
 settings-home-notify = 홈에 표시할 알림
 settings-home-notify-description = 홈의 알림 목록, ‘홈’ 옆의 숫자, 사이드바와 탭의 종 아이콘에 표시할 종류입니다. 모든 기기에 동일하게 적용됩니다. 끈 종류의 알림도 계속 보관됩니다. 이 기기에서 받을 알림은 ‘이 기기에서 알림 받기’에서 정합니다.
@@ -86,7 +87,7 @@ settings-agent-model-description-near = 화면, 플러그인, gasho-daemon sessi
 
 settings-model-own = 작업 서버의 { $agent } 설정대로
 settings-model-not-listed = 목록에 없음
-settings-model-not-listed-claude = 이 작업 서버의 Claude Code 목록에 없음
+settings-model-not-anywhere = 어떤 작업 서버의 목록에도 없음
 settings-model-not-on-pro = Pro 요금제에서는 사용할 수 없음
 settings-more-models = 다른 모델
 settings-no-fable-on-pro = Pro 요금제를 사용하는 작업 서버에서는 Fable을 사용할 수 없습니다. 기본 모델이 Fable이어도 Claude Code의 기본 모델로 시작합니다.
@@ -113,6 +114,13 @@ settings-sidebar-value-no-headings = worktree 섹션 없음
 settings-sidebar-value-headings = worktree 섹션 { $count }개
 settings-sidebar-value-items = 항목 { $count }개 · 숨김 { $hidden }개
 settings-sidebar-words = worktree 섹션 직접 정한 상태 사이드바 항목 순서 변경 기타 도구 원래 순서로 되돌리기
+settings-item-look = 사이드바 항목 표시 방식
+settings-item-look-description = 사이드바 위쪽에 있는 홈부터 설정까지의 항목을 표시하는 방식입니다.
+settings-item-look-names = 이름도 표시
+settings-item-look-standard = (기본값)
+settings-item-look-tiles = 아이콘만
+settings-item-look-not-saved = 사이드바 항목 표시 방식을 저장하지 못했습니다. { $error }
+settings-item-look-words = 사이드바 항목 표시 방식 이름도 표시 아이콘만 타일
 
 settings-items = 사이드바 항목
 settings-items-description = 드래그하거나 ↑↓로 순서를 변경합니다. 플러그인이 추가한 항목은 끄면 사이드바에서 숨겨지며, ‘설정’ 위의 ‘기타 도구’에서 계속 열 수 있습니다.
@@ -147,7 +155,7 @@ settings-plugin-description = 플러그인 설정입니다.
 ## バージョン
 
 settings-versions = 버전
-settings-versions-words = 버전 gasho-hub gasho-daemon gasho-gpui 복사 업데이트
+settings-versions-words = 버전 gasho-hub gasho-daemon gasho-gpui 플러그인 API 복사 업데이트
 settings-versions-description = 지금 실행 중인 Gasho의 버전입니다. 문제를 알릴 때는 모두 복사하여 붙여넣으세요.
 settings-versions-hub = Gasho 서버(gasho-hub)
 settings-versions-build = 앱 빌드
@@ -164,10 +172,6 @@ settings-versions-open-updates = ‘기기’ 화면의 업데이트 항목 열�
 ## Errors
 
 settings-file-missing = 설정 파일을 찾을 수 없습니다.
-settings-not-changed = 설정을 변경하지 못했습니다
-settings-not-changed-because = 설정을 변경하지 못했습니다. { $error }
-settings-change-timed-out = 설정 변경 시간이 초과되었습니다.
-settings-change-connection-lost = 설정을 변경하는 동안 연결이 끊어졌습니다.
 settings-not-saved = 저장하지 못했습니다: { $error }
 settings-refused = Gasho 서버가 거부했습니다.
 settings-no-answer = 응답이 없었습니다.

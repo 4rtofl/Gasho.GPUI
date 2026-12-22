@@ -10,6 +10,7 @@ reactions-automations = Automasi
 reactions-automations-list = Semua automasi
 reactions-automations-none = Tiada automasi. Untuk membuatnya, minta dalam sesi, contohnya “Apabila PR disemak, jalankan /auto-review-triage.”
 reactions-with-chrome = Dengan Chrome
+reactions-with-chrome-tip = Sesi yang dimulakan boleh menggunakan Claude in Chrome
 reactions-draft = Draf (tugas dan masanya belum ditentukan)
 reactions-conditions = Syarat: { $conditions }
 reactions-folder-undecided = Belum ditentukan
@@ -35,6 +36,7 @@ reactions-older-daemon = gasho-daemon pada { $names } sudah usang, jadi automasi
 reactions-not-found = Reaction ini tidak ditemui. Reaction sudah dipadamkan, atau pelayan kerjanya berada di luar talian.
 reactions-chat-preparing = Menyediakan perbualan…
 reactions-chat-failed = Tidak dapat menyediakan perbualan.
+reactions-offline = { $server } berada di luar talian. Anda boleh meneruskan perbualan setelah pelayan ini kembali dalam talian.
 reactions-intro-draft = Tentukan tugas dan masanya dalam perbualan ini. Contohnya, tulis “Apabila semakan meminta perubahan pada PR dalam 4rtofl/Gasho.Epic, jalankan /auto-review-triage dalam worktree PR itu.”
 reactions-intro = Dalam perbualan ini, anda boleh menukar peristiwa, syarat dan gesaannya, atau menjedanya. Hasilnya disiarkan di sini setiap kali Reaction dijalankan.
 reactions-pause = Jeda
@@ -58,6 +60,7 @@ reactions-name-empty = Masukkan nama.
 reactions-name-long = Nama tidak boleh melebihi { $max } aksara.
 reactions-name-taken = Pelayan kerja ini sudah mempunyai Reaction dengan nama itu.
 reactions-not-created = Tidak dapat menciptanya.
+reactions-not-run = Tidak dapat menjalankannya.
 
 ## What starts it (src/automation.rs)
 
@@ -135,7 +138,7 @@ reactions-sort-automation = Isih: Automasi
 reactions-sort-reaction = Isih: Reaction
 reactions-name-deleted = { $name } (dipadamkan)
 reactions-history-not-loaded = Tidak dapat memuatkan sejarah.
-reactions-failed = Tidak berjaya.
+reactions-history-failed = { $server }: { $why }
 
 ## A post in its conversation
 

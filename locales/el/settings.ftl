@@ -51,12 +51,13 @@ settings-notifications-on = { $count ->
    *[other] Ενεργές · { $count } είδη
 }
 settings-notifications-off = Ανενεργές
-settings-notifications-words = ειδοποιήσεις επιφάνειας εργασίας ειδοποίηση σε αυτή τη συσκευή ειδοποιήσεις στην Αρχική ολοκληρώθηκε σας περιμένει έτοιμη για προτροπή σφάλμα
+settings-notifications-words = καμπανάκι ειδοποιήσεις επιφάνειας εργασίας ειδοποίηση σε αυτή τη συσκευή ειδοποιήσεις στην Αρχική ολοκληρώθηκε σας περιμένει έτοιμη για προτροπή σφάλμα
 
 settings-notify = Ειδοποίηση σε αυτή τη συσκευή
 settings-notify-description = Όσο εκτελείται το Gasho, οι ειδοποιήσεις συστήματος δείχνουν μόνο το όνομα της συνεδρίας και το είδος της ειδοποίησης, ποτέ το περιεχόμενο της συνομιλίας. Αυτή η συσκευή δεν ειδοποιείται όσο το Gasho είναι σε πρώτο πλάνο.
 settings-notify-choose = Ενεργοποιήστε το για να επιλέξετε για τι θα λαμβάνετε ειδοποιήσεις.
 settings-notify-not-saved = Δεν ήταν δυνατή η αποθήκευση των ρυθμίσεων ειδοποιήσεων. { $error }
+settings-notify-not-shown = Δεν ήταν δυνατή η εμφάνιση ειδοποίησης σε αυτή τη συσκευή: { $why }
 
 settings-home-notify = Ειδοποιήσεις στην Αρχική
 settings-home-notify-description = Τα είδη που εμφανίζονται στη λίστα της Αρχικής, στον αριθμό δίπλα στην «Αρχική» και στα καμπανάκια της πλαϊνής γραμμής και των καρτελών. Ισχύουν σε κάθε συσκευή. Οι ειδοποιήσεις των ειδών που απενεργοποιείτε διατηρούνται. Ποιες φτάνουν σε αυτή τη συσκευή ορίζεται στην «Ειδοποίηση σε αυτή τη συσκευή».
@@ -89,7 +90,7 @@ settings-agent-model-description-near = Το μοντέλο και το Effort �
 
 settings-model-own = Όπως έχει οριστεί στο { $agent } στον διακομιστή εργασίας
 settings-model-not-listed = Δεν είναι στη λίστα
-settings-model-not-listed-claude = Δεν είναι στη λίστα του Claude Code σε αυτόν τον διακομιστή εργασίας
+settings-model-not-anywhere = Δεν είναι στη λίστα κανενός διακομιστή εργασίας
 settings-model-not-on-pro = Δεν διατίθεται στο πρόγραμμα Pro
 settings-more-models = Άλλα μοντέλα
 settings-no-fable-on-pro = Το Fable δεν μπορεί να χρησιμοποιηθεί σε διακομιστή εργασίας με πρόγραμμα Pro. Ακόμη και αν το προεπιλεγμένο μοντέλο είναι το Fable, οι συνεδρίες εκεί ξεκινούν με το προεπιλεγμένο μοντέλο του Claude Code.
@@ -122,6 +123,13 @@ settings-sidebar-value-items = { $count ->
    *[other] { $count } στοιχεία · κρυφά: { $hidden }
 }
 settings-sidebar-words = επικεφαλίδες worktree δικές σας καταστάσεις στοιχεία πλαϊνής γραμμής αναδιάταξη άλλα εργαλεία επαναφορά αρχικής σειράς
+settings-item-look = Εμφάνιση στοιχείων πλαϊνής γραμμής
+settings-item-look-description = Πώς εμφανίζονται τα στοιχεία στο πάνω μέρος της πλαϊνής γραμμής, από την «Αρχική» έως τις «Ρυθμίσεις».
+settings-item-look-names = Με ονόματα
+settings-item-look-standard = (προεπιλογή)
+settings-item-look-tiles = Μόνο εικονίδια
+settings-item-look-not-saved = Δεν ήταν δυνατή η αποθήκευση της εμφάνισης των στοιχείων της πλαϊνής γραμμής. { $error }
+settings-item-look-words = εμφάνιση στοιχείων πλαϊνής γραμμής με ονόματα μόνο εικονίδια πλακίδια
 
 settings-items = Στοιχεία πλαϊνής γραμμής
 settings-items-description = Αναδιατάξτε με σύρσιμο ή με τα ↑↓. Απενεργοποιήστε ένα στοιχείο που πρόσθεσε κάποιο πρόσθετο για να το κρύψετε από την πλαϊνή γραμμή· θα το ανοίγετε από τα «Άλλα εργαλεία», πάνω από τις «Ρυθμίσεις».
@@ -162,7 +170,7 @@ settings-plugin-description = Οι ρυθμίσεις του προσθέτου.
 ## バージョン
 
 settings-versions = Εκδόσεις
-settings-versions-words = εκδόσεις gasho-hub gasho-daemon gasho-gpui αντιγραφή ενημέρωση
+settings-versions-words = εκδόσεις gasho-hub gasho-daemon gasho-gpui API προσθέτων αντιγραφή ενημέρωση
 settings-versions-description = Οι εκδόσεις του Gasho που εκτελούνται τώρα. Όταν αναφέρετε ένα πρόβλημα, αντιγράψτε τις όλες μαζί και επικολλήστε τις.
 settings-versions-hub = Διακομιστής Gasho (gasho-hub)
 settings-versions-build = Build εφαρμογής
@@ -179,10 +187,6 @@ settings-versions-open-updates = Άνοιγμα των ενημερώσεων σ
 ## Errors
 
 settings-file-missing = Το αρχείο ρυθμίσεων δεν βρέθηκε.
-settings-not-changed = Δεν ήταν δυνατή η αλλαγή της ρύθμισης
-settings-not-changed-because = Δεν ήταν δυνατή η αλλαγή της ρύθμισης. { $error }
-settings-change-timed-out = Έληξε ο χρόνος για την αλλαγή της ρύθμισης.
-settings-change-connection-lost = Η σύνδεση χάθηκε κατά την αλλαγή της ρύθμισης.
 settings-not-saved = Η αποθήκευση απέτυχε: { $error }
 settings-refused = Ο διακομιστής Gasho το απέρριψε.
 settings-no-answer = Δεν ήρθε απάντηση.

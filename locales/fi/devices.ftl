@@ -9,6 +9,8 @@
 devices-title = Laitteet
 devices-machines = Työpalvelimet
 devices-browsers = Selaimet
+devices-add-machine = Rekisteröi työpalvelin
+devices-add-browser = Rekisteröi selain
 devices-shown-once-connected = Näkyy, kun yhteys Gasho-palvelimeen on muodostettu.
 devices-no-machines = Ei vielä työpalvelimia
 devices-no-senju = Ei vielä Senjua
@@ -48,6 +50,7 @@ devices-check-failed = Uusimpien versioiden tarkistus ei onnistunut
 devices-latest-unknown = Uusimmat versiot eivät ole vielä tiedossa
 devices-all-latest = Kaikki on ajan tasalla
 devices-checked = Tarkistettu { $ago }
+devices-check-now = Tarkista nyt
 
 ## The steps of an update
 
@@ -78,6 +81,7 @@ devices-hub-version-unknown = gasho-hub · versio ei tiedossa
 devices-version-unknown = versio ei tiedossa
 devices-not-connected-yet = Ei vielä yhteydessä
 devices-this-device = Tämä laite
+devices-last-seen = Viimeksi yhteydessä
 devices-queued = Jonossa
 
 ## What a card says when something is to be done about it
@@ -111,12 +115,17 @@ devices-update-hub-title = Päivitetäänkö Gasho-palvelin versioon { $version 
 devices-revert-hub-title = Palautetaanko Gasho-palvelimen versio { $version }?
 devices-update-all-title = { $count ->
     [one] Päivitetäänkö { $count } kohde?
-   *[other] Päivitetäänkö { $count } kohdetta järjestyksessä?
+   *[other] Päivitetäänkö { $count } kohdetta?
+}
+devices-update-all-title-to = { $count ->
+    [one] Päivitetäänkö { $count } kohde versioon { $version }?
+   *[other] Päivitetäänkö { $count } kohdetta versioon { $version }?
 }
 devices-update-run = Päivitä
 devices-revert-run = Palauta
 devices-update-starting = Aloitetaan…
 devices-changes-since = Katso GitHubista muutokset versiosta { $version } lähtien
+devices-changes-tip = Katso muutokset GitHubista
 devices-machine-switches = Vaihtaa jo asennettuun versioon { $version } ja käynnistää gasho-daemonin uudelleen.
 devices-machine-installs = Asentaa version { $version }, tarkistaa, että se käynnistyy, vaihtaa siihen ja käynnistää gasho-daemonin uudelleen. Jos tämä ei onnistu, mitään ei muuteta.
 devices-machine-restart = Istunnot jatkuvat. Uudelleenkäynnistyksen aikana (noin 10 sekuntia) Gasho ei saa tietoja tältä työpalvelimelta.
@@ -139,7 +148,7 @@ devices-hub-drains = Ennen uudelleenkäynnistystä odotetaan, että käynnissä 
 devices-hub-restart = Uudelleenkäynnistyksen aikana (muutama sekunti) Gashoon ei saa yhteyttä. Istunnot jatkuvat työpalvelimilla.
 devices-hub-goes-back = Jos uusi versio ei käynnisty kunnolla (eli pysähtyy, ennen kuin 1 minuutti on kulunut), edellinen versio palautuu automaattisesti.
 devices-hub-reloads = Avoimet sivut latautuvat uudelleen uusina versioina, kun yhteys palaa. Jos sivun viestikentässä on lähettämätön luonnos, sivu kysyy ennen latausta.
-devices-update-all-note = Päivitykset tehdään ylhäältä alas yksi kerrallaan. Jos jokin ei onnistu, se jätetään ennalleen ja muut jatkuvat. Jos poistut tältä sivulta, loppuja ei päivitetä.
+devices-update-all-note = Päivitykset tehdään ylhäältä alas. Istunnot jatkuvat. Jos poistut tältä sivulta, loppuja ei päivitetä.
 
 ## Why an update did not go
 
@@ -148,7 +157,6 @@ devices-start-unconfirmed = Päivityksen alkamista ei voitu varmistaa.
 devices-start-failed = Päivityksen aloitus ei onnistunut.
 devices-start-failed-why = Päivityksen aloitus ei onnistunut
 devices-not-started = Päivityksen aloitus versioon { $version } ei onnistunut. { $why }
-devices-result-unknown = Yhteys Gasho-palvelimeen katkesi, joten tulos ei ole tiedossa.
 devices-gave-up = Päivitys versioon { $version } ei valmistunut 10 minuutissa, joten muut jatkoivat odottamatta sitä.
 
 ## The dialogs that rename a device and take its registration back
@@ -177,6 +185,7 @@ devices-code-expired = Vanhentunut
 devices-code-again = Hanki uusi koodi
 devices-register-browser = Avaa Gasho uudella laitteella ja anna tämä koodi.
 devices-register-machine = Suorita tämä komento koneella, jonka haluat rekisteröidä.
+devices-register-copy = Kopioi rekisteröintikoodi
 
 ## Claude Codes started outside Gasho (src/outside.rs)
 

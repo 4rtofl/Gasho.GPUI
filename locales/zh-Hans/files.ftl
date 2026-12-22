@@ -58,7 +58,6 @@ files-empty-file = 此文件为空。
 ## Saving a file
 
 files-not-saved = 无法保存文件。
-files-write-uncertain = 连接已断开，无法确认文件是否已写入。
 files-conflict = 开始编辑后，此文件已被更改（可能是 Claude 更改的）。如果覆盖保存，这些更改将会丢失。
 files-conflict-refused = 文件未保存。开始编辑后，此文件已被更改（可能是 Claude 更改的）。如果覆盖保存，这些更改将会丢失。
 files-overwrite = 覆盖保存

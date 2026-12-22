@@ -9,6 +9,8 @@
 devices-title = Enheder
 devices-machines = Arbejdsservere
 devices-browsers = Browsere
+devices-add-machine = Registrer en arbejdsserver
+devices-add-browser = Registrer en browser
 devices-shown-once-connected = Vises, når der er forbindelse til Gasho-serveren.
 devices-no-machines = Ingen arbejdsservere endnu
 devices-no-senju = Ingen Senju endnu
@@ -48,6 +50,7 @@ devices-check-failed = Kunne ikke søge efter de nyeste versioner
 devices-latest-unknown = De nyeste versioner kendes ikke endnu
 devices-all-latest = Alt er opdateret
 devices-checked = Tjekket { $ago }
+devices-check-now = Tjek nu
 
 ## The steps of an update
 
@@ -78,6 +81,7 @@ devices-hub-version-unknown = gasho-hub · ukendt version
 devices-version-unknown = ukendt version
 devices-not-connected-yet = Ikke forbundet endnu
 devices-this-device = Denne enhed
+devices-last-seen = Sidst forbundet
 devices-queued = I kø
 
 ## What a card says when something is to be done about it
@@ -111,12 +115,17 @@ devices-update-hub-title = Vil du opdatere Gasho-serveren til { $version }?
 devices-revert-hub-title = Vil du rulle Gasho-serveren tilbage til { $version }?
 devices-update-all-title = { $count ->
     [one] Vil du opdatere { $count } element?
-   *[other] Vil du opdatere { $count } elementer i rækkefølge?
+   *[other] Vil du opdatere { $count } elementer?
+}
+devices-update-all-title-to = { $count ->
+    [one] Vil du opdatere { $count } element til { $version }?
+   *[other] Vil du opdatere { $count } elementer til { $version }?
 }
 devices-update-run = Opdater
 devices-revert-run = Rul tilbage
 devices-update-starting = Starter…
 devices-changes-since = Se ændringerne siden { $version } på GitHub
+devices-changes-tip = Se ændringerne på GitHub
 devices-machine-switches = Skifter til { $version }, som allerede er installeret, og genstarter gasho-daemon.
 devices-machine-installs = Installerer { $version }, tjekker, at den kan starte, skifter så til den og genstarter gasho-daemon. Hvis det ikke lykkes, bliver intet ændret.
 devices-machine-restart = Sessionerne kører videre. Under genstarten (ca. 10 sekunder) hører Gasho intet fra denne arbejdsserver.
@@ -139,7 +148,7 @@ devices-hub-drains = Før genstarten ventes der på, at igangværende kommandoer
 devices-hub-restart = Under genstarten (nogle få sekunder) kan du ikke oprette forbindelse til Gasho. Sessionerne kører videre på arbejdsserverne.
 devices-hub-goes-back = Hvis den nye version ikke starter korrekt (stopper inden for 1 minut), rulles der automatisk tilbage til den forrige version.
 devices-hub-reloads = Åbne sider genindlæses i den nye version, når der er forbindelse igen. En side med en usendt kladde i beskedfeltet spørger, før den genindlæses.
-devices-update-all-note = De opdateres oppefra og ned, og den næste begynder først, når den forrige er færdig. Hvis en ikke lykkes, forbliver den uændret, og resten fortsætter. Hvis du forlader denne side, opdateres resten ikke.
+devices-update-all-note = De opdateres oppefra og ned. Sessionerne kører videre. Hvis du forlader denne side, opdateres resten ikke.
 
 ## Why an update did not go
 
@@ -148,7 +157,6 @@ devices-start-unconfirmed = Kunne ikke bekræfte, at opdateringen er startet.
 devices-start-failed = Kunne ikke starte opdateringen.
 devices-start-failed-why = Kunne ikke starte opdateringen
 devices-not-started = Kunne ikke starte opdateringen til { $version }. { $why }
-devices-result-unknown = Forbindelsen til Gasho-serveren blev afbrudt, så resultatet er ukendt.
 devices-gave-up = Opdateringen til { $version } var ikke færdig efter 10 minutter, så resten fortsatte uden at vente på den.
 
 ## The dialogs that rename a device and take its registration back
@@ -177,6 +185,7 @@ devices-code-expired = Udløbet
 devices-code-again = Få en ny kode
 devices-register-browser = Åbn Gasho på den nye enhed, og indtast denne kode.
 devices-register-machine = Kør denne kommando på den maskine, du vil registrere.
+devices-register-copy = Kopiér registreringskoden
 
 ## Claude Codes started outside Gasho (src/outside.rs)
 

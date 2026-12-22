@@ -37,6 +37,7 @@ tabs-history-open = 열기
 
 tabs-home = 홈
 tabs-session-account = 이 세션의 계정(기본 계정이 아님)
+tabs-session-api = 이 세션의 API 연결({ $model })
 tabs-waiting = 확인 대기
 tabs-files = 파일
 tabs-files-tip = 이 세션의 폴더에 있는 파일 열기

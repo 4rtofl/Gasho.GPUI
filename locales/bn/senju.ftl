@@ -37,7 +37,6 @@ senju-ask-refuse-tip = প্রত্যাখ্যান করে, আর �
 senju-revoke = অনুমতি তুলে নিন
 senju-grant = স্ক্রিনের অনুমতি দিন
 senju-not-revoked = অনুমতি তুলে নেওয়া যায়নি।
-senju-connection-lost = সংযোগ বিচ্ছিন্ন হয়ে গেছে, তাই ফলাফল জানা যায়নি।
 
 ## The dialog that allows a session a screen
 

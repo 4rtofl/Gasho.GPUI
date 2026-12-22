@@ -51,12 +51,13 @@ settings-notifications-on = { $count ->
    *[other] Aan · { $count } soorten
 }
 settings-notifications-off = Uit
-settings-notifications-words = bureaubladmeldingen melding op dit apparaat meldingen op Home voltooid wacht op jou klaar voor invoer fout
+settings-notifications-words = bel bureaubladmeldingen melding op dit apparaat meldingen op Home voltooid wacht op jou klaar voor invoer fout
 
 settings-notify = Meldingen op dit apparaat
 settings-notify-description = Zolang Gasho draait, tonen systeemmeldingen alleen de naam van de sessie en het soort melding, nooit wat er in het gesprek staat. Dit apparaat krijgt geen meldingen terwijl Gasho op de voorgrond staat.
 settings-notify-choose = Zet dit aan om te kiezen waarover je meldingen krijgt.
 settings-notify-not-saved = Kon de instellingen voor meldingen niet opslaan. { $error }
+settings-notify-not-shown = Kon geen melding tonen op dit apparaat: { $why }
 
 settings-home-notify = Meldingen op Home
 settings-home-notify-description = De soorten die op Home in de lijst staan, in het getal naast “Home” en op de bellen in de zijbalk en de tabbladen. Hetzelfde op elk apparaat. Meldingen van soorten die je uitzet, blijven wel bewaard. Welke meldingen dit apparaat bereiken, bepaal je met “Meldingen op dit apparaat”.
@@ -89,7 +90,7 @@ settings-agent-model-description-near = Het model en de Effort voor nieuwe sessi
 
 settings-model-own = Zoals ingesteld in { $agent } op de werkserver
 settings-model-not-listed = Staat niet in de lijst
-settings-model-not-listed-claude = Staat niet in de lijst van Claude Code op deze werkserver
+settings-model-not-anywhere = Staat op geen enkele werkserver in de lijst
 settings-model-not-on-pro = Niet beschikbaar met het Pro-abonnement
 settings-more-models = Andere modellen
 settings-no-fable-on-pro = Op een werkserver met het Pro-abonnement kan Fable niet worden gebruikt. Ook als Fable het standaardmodel is, starten sessies daar met het standaardmodel van Claude Code.
@@ -122,6 +123,13 @@ settings-sidebar-value-items = { $count ->
    *[other] { $count } onderdelen · { $hidden } verborgen
 }
 settings-sidebar-words = koppen voor worktrees eigen statussen onderdelen van de zijbalk volgorde wijzigen meer tools oorspronkelijke volgorde herstellen
+settings-item-look = Weergave van de zijbalkonderdelen
+settings-item-look-description = Hoe de onderdelen boven in de zijbalk worden getoond, van “Home” tot en met “Instellingen”.
+settings-item-look-names = Met naam
+settings-item-look-standard = (standaard)
+settings-item-look-tiles = Alleen pictogrammen
+settings-item-look-not-saved = Kon de weergave van de zijbalkonderdelen niet opslaan. { $error }
+settings-item-look-words = weergave van de zijbalkonderdelen onderdelen van de zijbalk met naam alleen pictogrammen iconen tegels
 
 settings-items = Onderdelen van de zijbalk
 settings-items-description = Sleep of gebruik ↑↓ om de volgorde te wijzigen. Zet een onderdeel van een plug-in uit om het in de zijbalk te verbergen. Je kunt het dan nog openen via “Meer tools” boven “Instellingen”.
@@ -162,7 +170,7 @@ settings-plugin-description = De instellingen van de plug-in.
 ## バージョン
 
 settings-versions = Versies
-settings-versions-words = versies gasho-hub gasho-daemon gasho-gpui kopiëren bijwerken update
+settings-versions-words = versies gasho-hub gasho-daemon gasho-gpui plug-in-API kopiëren bijwerken update
 settings-versions-description = De versies van Gasho die nu draaien. Kopieer ze allemaal en plak ze erbij als je een probleem meldt.
 settings-versions-hub = Gasho-server (gasho-hub)
 settings-versions-build = Build van de app
@@ -179,10 +187,6 @@ settings-versions-open-updates = De updates openen op het scherm Apparaten
 ## Errors
 
 settings-file-missing = Het instellingenbestand is niet gevonden.
-settings-not-changed = Kon de instelling niet wijzigen
-settings-not-changed-because = Kon de instelling niet wijzigen. { $error }
-settings-change-timed-out = Er is een time-out opgetreden bij het wijzigen van de instelling.
-settings-change-connection-lost = De verbinding is verbroken tijdens het wijzigen van de instelling.
 settings-not-saved = Opslaan mislukt: { $error }
 settings-refused = De Gasho-server heeft het geweigerd.
 settings-no-answer = Er kwam geen antwoord.

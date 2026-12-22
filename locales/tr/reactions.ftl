@@ -10,6 +10,7 @@ reactions-automations = Otomasyonlar
 reactions-automations-list = Tüm otomasyonlar
 reactions-automations-none = Otomasyon yok. Oluşturmak için bir oturumda isteyin; örneğin “Bir PR incelendiğinde /auto-review-triage çalıştır.”
 reactions-with-chrome = Chrome ile
+reactions-with-chrome-tip = Başlattığı oturumlarda Claude in Chrome kullanılabilir
 reactions-draft = Taslak (ne yapacağı ve ne zaman yapacağı henüz belirlenmedi)
 reactions-conditions = Koşullar: { $conditions }
 reactions-folder-undecided = Henüz belirlenmedi
@@ -35,6 +36,7 @@ reactions-older-daemon = { $names } üzerindeki gasho-daemon eski olduğundan or
 reactions-not-found = Bu Reaction bulunamıyor. Reaction silinmiş veya iş sunucusu çevrimdışı.
 reactions-chat-preparing = Konuşma hazırlanıyor…
 reactions-chat-failed = Konuşma hazırlanamadı.
+reactions-offline = { $server } çevrimdışı. Yeniden bağlanınca konuşmaya kaldığınız yerden devam edebilirsiniz.
 reactions-intro-draft = Ne yapacağını ve ne zaman yapacağını bu konuşmada belirleyin. Örneğin şunu yazın: “4rtofl/Gasho.Epic deposundaki bir PR için incelemede değişiklik istendiğinde, PR’ın worktree’sinde /auto-review-triage çalıştır.”
 reactions-intro = Bu konuşmada Reaction’ın olayını, koşullarını ve istemini değiştirebilir veya Reaction’ı duraklatabilirsiniz. Her çalıştığında ne yaptığı buraya yazılır.
 reactions-pause = Duraklat
@@ -58,6 +60,7 @@ reactions-name-empty = Bir ad girin.
 reactions-name-long = Ad en fazla { $max } karakter olabilir.
 reactions-name-taken = Bu iş sunucusunda aynı adda bir Reaction zaten var.
 reactions-not-created = Oluşturulamadı.
+reactions-not-run = Çalıştırılamadı.
 
 ## What starts it (src/automation.rs)
 
@@ -135,7 +138,7 @@ reactions-sort-automation = Sıralama: Otomasyon
 reactions-sort-reaction = Sıralama: Reaction
 reactions-name-deleted = { $name } (silindi)
 reactions-history-not-loaded = Geçmiş yüklenemedi.
-reactions-failed = İşlem yapılamadı.
+reactions-history-failed = { $server }: { $why }
 
 ## A post in its conversation
 

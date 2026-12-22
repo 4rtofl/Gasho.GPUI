@@ -58,7 +58,6 @@ files-empty-file = 빈 파일입니다.
 ## Saving a file
 
 files-not-saved = 파일을 저장하지 못했습니다.
-files-write-uncertain = 연결이 끊어져 파일이 저장되었는지 알 수 없습니다.
 files-conflict = 편집을 시작한 뒤에 이 파일이 변경되었습니다(Claude가 변경했을 수 있습니다). 덮어쓰면 그 변경 사항은 사라집니다.
 files-conflict-refused = 파일을 저장하지 않았습니다. 편집을 시작한 뒤에 이 파일이 변경되었습니다(Claude가 변경했을 수 있습니다). 덮어쓰면 그 변경 사항은 사라집니다.
 files-overwrite = 덮어쓰기

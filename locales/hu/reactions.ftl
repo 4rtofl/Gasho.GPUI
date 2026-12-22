@@ -10,6 +10,7 @@ reactions-automations = Automatizálások
 reactions-automations-list = Összes automatizálás
 reactions-automations-none = Nincs automatizálás. Létrehozni egy munkamenetben lehet, például ezzel a kéréssel: „Ha egy PR-hez véleményezés érkezik, futtasd: /auto-review-triage”.
 reactions-with-chrome = Chrome-mal
+reactions-with-chrome-tip = Az általa indított munkamenetekben használható a Claude in Chrome
 reactions-draft = Piszkozat (még nem dőlt el, mit tegyen és mikor)
 reactions-conditions = Feltételek: { $conditions }
 reactions-folder-undecided = Még nem dőlt el
@@ -35,6 +36,7 @@ reactions-older-daemon = Elavult a gasho-daemon itt: { $names }, ezért az ottan
 reactions-not-found = Ez a Reaction nem található. Törölték, vagy offline a munkaszervere.
 reactions-chat-preparing = Beszélgetés előkészítése…
 reactions-chat-failed = Nem sikerült előkészíteni a beszélgetést.
+reactions-offline = { $server } offline. Ha újra csatlakozik, onnan folytathatja a beszélgetést, ahol abbahagyta.
 reactions-intro-draft = Ebben a beszélgetésben döntse el, mit tegyen és mikor. Írja be például: „Ha a 4rtofl/Gasho.Epic egyik PR-jén a véleményező módosítást kér, futtasd a worktree-jében: /auto-review-triage”.
 reactions-intro = Ebben a beszélgetésben módosíthatja a kiváltó eseményt, a feltételeket és az utasítást, vagy szüneteltetheti a futását. Minden futás után itt jelenik meg, mit végzett.
 reactions-pause = Szüneteltetés
@@ -58,6 +60,7 @@ reactions-name-empty = Adjon meg egy nevet.
 reactions-name-long = A név legfeljebb { $max } karakter lehet.
 reactions-name-taken = Ezen a munkaszerveren már van ilyen nevű Reaction.
 reactions-not-created = Nem sikerült létrehozni.
+reactions-not-run = Nem sikerült futtatni.
 
 ## What starts it (src/automation.rs)
 
@@ -135,7 +138,7 @@ reactions-sort-automation = Rendezés: automatizálás
 reactions-sort-reaction = Rendezés: Reaction
 reactions-name-deleted = { $name } (törölve)
 reactions-history-not-loaded = Nem sikerült betölteni az előzményeket.
-reactions-failed = Nem sikerült.
+reactions-history-failed = { $server }: { $why }
 
 ## A post in its conversation
 

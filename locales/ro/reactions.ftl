@@ -10,6 +10,7 @@ reactions-automations = Automatizări
 reactions-automations-list = Toate automatizările
 reactions-automations-none = Nu există automatizări. Pentru a crea una, cereți-o într-o sesiune, de exemplu: „Când un PR primește o recenzie, rulează /auto-review-triage.”
 reactions-with-chrome = Cu Chrome
+reactions-with-chrome-tip = Sesiunile pe care le pornește includ Claude in Chrome
 reactions-draft = Ciornă (încă nu s-a stabilit ce face și când)
 reactions-conditions = Condiții: { $conditions }
 reactions-folder-undecided = Încă nestabilit
@@ -35,6 +36,7 @@ reactions-older-daemon = gasho-daemon este învechit pe { $names }, așa că aut
 reactions-not-found = Acest Reaction nu a fost găsit. A fost șters sau serverul lui de lucru este offline.
 reactions-chat-preparing = Se pregătește conversația…
 reactions-chat-failed = Nu s-a putut pregăti conversația.
+reactions-offline = { $server } este offline. Când revine, puteți continua conversația.
 reactions-intro-draft = Stabiliți în această conversație ce face și când. De exemplu, scrieți „Când o recenzie cere modificări la un PR din 4rtofl/Gasho.Epic, rulează /auto-review-triage în worktree-ul lui.”
 reactions-intro = În această conversație puteți modifica evenimentul, condițiile și promptul sau îl puteți pune în pauză. Rezultatul fiecărei rulări se publică aici.
 reactions-pause = Pune în pauză
@@ -58,6 +60,7 @@ reactions-name-empty = Introduceți un nume.
 reactions-name-long = Numele poate avea cel mult { $max } de caractere.
 reactions-name-taken = Pe acest server de lucru există deja un Reaction cu acest nume.
 reactions-not-created = Nu s-a putut crea.
+reactions-not-run = Nu s-a putut rula.
 
 ## What starts it (src/automation.rs)
 
@@ -139,7 +142,7 @@ reactions-sort-automation = Sortare: automatizare
 reactions-sort-reaction = Sortare: Reaction
 reactions-name-deleted = { $name } (șters)
 reactions-history-not-loaded = Nu s-a putut încărca istoricul.
-reactions-failed = Operațiunea nu a reușit.
+reactions-history-failed = { $server }: { $why }
 
 ## A post in its conversation
 

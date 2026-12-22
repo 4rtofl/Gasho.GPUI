@@ -17,13 +17,16 @@ sidebar-more-settings = Kenar çubuğunu özelleştir
 sidebar-settings = Ayarlar
 sidebar-accounts = Hesaplar
 sidebar-accounts-login = Giriş gerekli
+sidebar-mark-updates = { $count } güncelleme var
+sidebar-mark-notices = { $count } bildirim
+sidebar-mark-update = Güncelleme var
 sidebar-reconnecting = Yeniden bağlanılıyor…
 
 ## The Reactions
 
 sidebar-reactions-none = Henüz Reaction yok
-sidebar-reactions-unfold = Reactions bölümünü genişlet
-sidebar-reactions-fold = Reactions bölümünü daralt
+sidebar-reactions-unfold = Genişlet
+sidebar-reactions-fold = Daralt
 sidebar-reactions-by-run = En son çalışan başta
 sidebar-reactions-not-run = Henüz çalışmadı
 
@@ -31,6 +34,8 @@ sidebar-reactions-not-run = Henüz çalışmadı
 
 sidebar-worktrees = Worktree’ler
 sidebar-worktrees-of = Worktree · { $repos }
+sidebar-clone = Depo klonla
+sidebar-order-reset = Son kullanılma sırasına dön
 sidebar-worktree-deleting = Siliniyor
 sidebar-worktree-waiting = Bekliyor
 sidebar-worktree-unfold = Genişlet
@@ -49,6 +54,10 @@ sidebar-filter-by-hand = Kendi durumlarınız
 sidebar-filter-view = Görünüm
 sidebar-filter-nest = Worktree’leri iç içe göster
 sidebar-filter-manage = Depo ekle veya kaldır…
+sidebar-filter-button = Filtrele ve grupla
+sidebar-filter-button-on = Filtrele ve grupla ({ $states })
+sidebar-filter-on-repos = filtre: { $repos }
+sidebar-filter-on-grouping = gruplama: { $grouping }
 
 ## The headings the worktrees are grouped under, and what each gathers
 
@@ -73,7 +82,6 @@ sidebar-launch-in = { $group } içinde yeni oturum başlat
 sidebar-launch-with-agent = Ajan seçerek başlat
 sidebar-launch-with-account = Ajan ve hesap seçerek başlat
 sidebar-launch-failed = Oturum başlatılamadı.
-sidebar-launch-failed-why = Oturum başlatılamadı: { $error }
 
 ## A session's state in a badge (src/ui/badge.rs)
 

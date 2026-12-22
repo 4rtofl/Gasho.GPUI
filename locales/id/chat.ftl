@@ -62,8 +62,11 @@ chat-no-session-id = ID sesi tidak diterima.
 chat-session-missing = Sesi yang dilanjutkan tidak ditemukan.
 chat-session-ended = Sesi chat ini sudah diakhiri.
 chat-session-not-ended = Gagal mengakhiri sesi: { $error }
-chat-session-not-kept = Gagal menyimpan sesi ke daftar chat. { $error }
-chat-result-lost = Koneksi terputus, jadi hasilnya tidak diketahui.
+chat-session-not-kept = Gagal menyimpan sesi ke daftar chat: { $error }
+chat-launched-not-kept = Sesi sudah dimulai, tetapi gagal disimpan ke daftar chat: { $error }
+chat-resumed-not-kept = Percakapan sudah dilanjutkan, tetapi gagal disimpan ke daftar chat: { $error }
+chat-setting-not-kept = Gagal menyimpan: { $why }
+chat-value-not-saved = Nilai gagal disimpan.
 chat-answer-unread = Gagal membaca respons Just Chat. { $error }
 
 ## What gasho-daemon's log of operations says was done

@@ -8,7 +8,7 @@
 
 clone-launch-title = เริ่มเซสชันใหม่
 clone-launch-note = เริ่มเซสชันในเครื่องรันงาน แล้วพิมพ์จาก Gasho ได้
-clone-launch-note-claude = เริ่ม claude --remote-control ในเครื่องรันงาน พิมพ์จาก Gasho ได้ และใช้จากแอปทางการได้ด้วย
+clone-launch-note-claude = เริ่ม { $command } ในเครื่องรันงาน พิมพ์จาก Gasho ได้ และใช้จากแอปทางการได้ด้วย
 clone-launch-no-server = ไม่มีเครื่องรันงานที่เริ่มเซสชันได้ ต้องมีเครื่องที่เชื่อมต่ออยู่ และเปิดเทอร์มินัลให้เซสชันได้ (ดูบรรทัดเกี่ยวกับเทอร์มินัลใน gasho-daemon doctor)
 clone-launch-server = เครื่องรันงาน
 clone-launch-name = ชื่อ (ไม่บังคับ)
@@ -41,7 +41,7 @@ clone-launch-repo = รีโพ (owner/name หรือ URL ของ GitHub)
 clone-launch-repo-example = ตัวอย่าง: owner/repo
 clone-launch-clone-name = ชื่อโฟลเดอร์ (ไม่บังคับ ถ้าเว้นว่าง จะใช้ชื่อรีโพ)
 clone-launch-clone-name-empty = ป้อนชื่อโฟลเดอร์สำหรับโคลน
-clone-launch-clone-note = รัน gh repo clone ด้วย GitHub CLI ใน { $server } โดย gh ต้องเข้าสู่ระบบไว้แล้ว รีโพขนาดใหญ่ใช้เวลาหลายนาที
+clone-launch-clone-note = รัน { $command } ด้วย GitHub CLI ใน { $server } โดย gh ต้องเข้าสู่ระบบไว้แล้ว รีโพขนาดใหญ่ใช้เวลาหลายนาที
 clone-launch-clone = โคลน
 clone-launch-cloning = กำลังโคลน…
 clone-launch-cloned = โคลน { $repo } แล้ว

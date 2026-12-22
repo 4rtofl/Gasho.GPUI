@@ -17,13 +17,22 @@ sidebar-more-settings = Zijbalk aanpassen
 sidebar-settings = Instellingen
 sidebar-accounts = Accounts
 sidebar-accounts-login = Inloggen
+sidebar-mark-updates = { $count ->
+    [one] { $count } update beschikbaar
+   *[other] { $count } updates beschikbaar
+}
+sidebar-mark-notices = { $count ->
+    [one] { $count } melding
+   *[other] { $count } meldingen
+}
+sidebar-mark-update = Update beschikbaar
 sidebar-reconnecting = Opnieuw verbinden…
 
 ## The Reactions
 
 sidebar-reactions-none = Nog geen Reactions
-sidebar-reactions-unfold = Reactions uitklappen
-sidebar-reactions-fold = Reactions inklappen
+sidebar-reactions-unfold = Uitklappen
+sidebar-reactions-fold = Inklappen
 sidebar-reactions-by-run = Laatst uitgevoerd eerst
 sidebar-reactions-not-run = Nog niet uitgevoerd
 
@@ -31,6 +40,8 @@ sidebar-reactions-not-run = Nog niet uitgevoerd
 
 sidebar-worktrees = Worktrees
 sidebar-worktrees-of = Worktrees · { $repos }
+sidebar-clone = Repository klonen
+sidebar-order-reset = Weer sorteren op laatst gebruikt
 sidebar-worktree-deleting = Verwijderen…
 sidebar-worktree-waiting = Wacht op jou
 sidebar-worktree-unfold = Uitklappen
@@ -49,6 +60,10 @@ sidebar-filter-by-hand = Eigen statussen
 sidebar-filter-view = Weergave
 sidebar-filter-nest = Worktrees nesten
 sidebar-filter-manage = Repository’s beheren…
+sidebar-filter-button = Filteren en groeperen
+sidebar-filter-button-on = Filteren en groeperen ({ $states })
+sidebar-filter-on-repos = filter: { $repos }
+sidebar-filter-on-grouping = groepering: { $grouping }
 
 ## The headings the worktrees are grouped under, and what each gathers
 
@@ -73,7 +88,6 @@ sidebar-launch-in = Nieuwe sessie starten in { $group }
 sidebar-launch-with-agent = Starten met een agent
 sidebar-launch-with-account = Starten met een agent en account
 sidebar-launch-failed = Kon de sessie niet starten.
-sidebar-launch-failed-why = Kon de sessie niet starten: { $error }
 
 ## A session's state in a badge (src/ui/badge.rs)
 

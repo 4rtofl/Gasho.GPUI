@@ -9,6 +9,8 @@
 devices-title = Пристрої
 devices-machines = Робочі сервери
 devices-browsers = Браузери
+devices-add-machine = Зареєструвати робочий сервер
+devices-add-browser = Зареєструвати браузер
 devices-shown-once-connected = З’явиться після підключення до сервера Gasho.
 devices-no-machines = Робочих серверів ще немає
 devices-no-senju = Senju ще немає
@@ -50,6 +52,7 @@ devices-check-failed = Не вдалося перевірити наявніст
 devices-latest-unknown = Найновіші версії ще невідомі
 devices-all-latest = Усі версії найновіші
 devices-checked = Перевірено { $ago }
+devices-check-now = Перевірити зараз
 
 ## The steps of an update
 
@@ -74,6 +77,7 @@ devices-hub-version-unknown = gasho-hub · версія невідома
 devices-version-unknown = версія невідома
 devices-not-connected-yet = Ще не підключено
 devices-this-device = Цей пристрій
+devices-last-seen = Останнє підключення
 devices-queued = У черзі
 
 ## What a card says when something is to be done about it
@@ -107,14 +111,21 @@ devices-update-hub-title = Оновити сервер Gasho до { $version }?
 devices-revert-hub-title = Повернути сервер Gasho до { $version }?
 devices-update-all-title = { $count ->
     [one] Оновити { $count } сервер?
-    [few] Оновити { $count } сервери по черзі?
-    [many] Оновити { $count } серверів по черзі?
-   *[other] Оновити { $count } серверів по черзі?
+    [few] Оновити { $count } сервери?
+    [many] Оновити { $count } серверів?
+   *[other] Оновити { $count } серверів?
+}
+devices-update-all-title-to = { $count ->
+    [one] Оновити { $count } сервер до { $version }?
+    [few] Оновити { $count } сервери до { $version }?
+    [many] Оновити { $count } серверів до { $version }?
+   *[other] Оновити { $count } серверів до { $version }?
 }
 devices-update-run = Оновити
 devices-revert-run = Повернути
 devices-update-starting = Запуск…
 devices-changes-since = Переглянути на GitHub зміни після { $version }
+devices-changes-tip = Переглянути зміни на GitHub
 devices-machine-switches = Перемикає на вже встановлену версію { $version } і перезапускає gasho-daemon.
 devices-machine-installs = Встановлює { $version }, перевіряє, чи ця версія запускається, потім перемикає на неї й перезапускає gasho-daemon. Якщо щось піде не так, нічого не зміниться.
 devices-machine-restart = Сеанси працюватимуть далі. Під час перезапуску (близько 10 секунд) Gasho не отримуватиме даних від цього робочого сервера.
@@ -143,7 +154,7 @@ devices-hub-drains = Перезапуск почнеться, коли заве�
 devices-hub-restart = Під час перезапуску (кілька секунд) підключитися до Gasho не можна. Сеанси на робочих серверах працюватимуть далі.
 devices-hub-goes-back = Якщо нова версія не запуститься як слід (зупиниться менш ніж за 1 хвилину), автоматично повернеться попередня.
 devices-hub-reloads = Коли з’єднання відновиться, відкриті сторінки завантажать нові екрани. Сторінка з ненадісланою чернеткою в полі повідомлення спершу запитає, чи перезавантажитися.
-devices-update-all-note = Оновлення йдуть згори вниз, кожне — після завершення попереднього. Те, що не вдасться оновити, лишиться без змін, а решта оновлюватиметься далі. Якщо залишити цей екран, решту не буде оновлено.
+devices-update-all-note = Оновлення йдуть згори вниз. Сеанси не зупиняться. Якщо залишити цей екран, решту не буде оновлено.
 
 ## Why an update did not go
 
@@ -152,7 +163,6 @@ devices-start-unconfirmed = Не вдалося підтвердити, що о�
 devices-start-failed = Не вдалося почати оновлення.
 devices-start-failed-why = Не вдалося почати оновлення
 devices-not-started = Не вдалося почати оновлення до { $version }. { $why }
-devices-result-unknown = З’єднання із сервером Gasho втрачено, тож результат невідомий.
 devices-gave-up = Оновлення до { $version } не завершилося за 10 хвилин, тож наступні оновлення почалися, не чекаючи на нього.
 
 ## The dialogs that rename a device and take its registration back
@@ -181,6 +191,7 @@ devices-code-expired = Термін дії минув
 devices-code-again = Отримати новий код
 devices-register-browser = Відкрийте Gasho на новому пристрої та введіть цей код.
 devices-register-machine = Виконайте цю команду на машині, яку хочете зареєструвати.
+devices-register-copy = Копіювати код реєстрації
 
 ## Claude Codes started outside Gasho (src/outside.rs)
 

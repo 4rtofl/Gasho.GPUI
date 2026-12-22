@@ -62,8 +62,11 @@ chat-no-session-id = ไม่ได้รับ ID ของเซสชัน�
 chat-session-missing = ไม่พบเซสชันที่ทำต่อ
 chat-session-ended = เซสชันของแชทสิ้นสุดแล้ว
 chat-session-not-ended = สิ้นสุดเซสชันไม่ได้: { $error }
-chat-session-not-kept = บันทึกเซสชันลงในรายการแชทไม่ได้ { $error }
-chat-result-lost = การเชื่อมต่อขาดหาย จึงไม่ทราบผลลัพธ์
+chat-session-not-kept = บันทึกเซสชันลงในรายการแชทไม่ได้: { $error }
+chat-launched-not-kept = เริ่มเซสชันแล้ว แต่บันทึกลงในรายการแชทไม่ได้: { $error }
+chat-resumed-not-kept = ทำบทสนทนาต่อแล้ว แต่บันทึกลงในรายการแชทไม่ได้: { $error }
+chat-setting-not-kept = บันทึกไม่ได้: { $why }
+chat-value-not-saved = บันทึกค่าไม่ได้
 chat-answer-unread = อ่านการตอบกลับของ Just Chat ไม่ได้ { $error }
 
 ## What gasho-daemon's log of operations says was done

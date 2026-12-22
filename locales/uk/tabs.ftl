@@ -47,6 +47,7 @@ tabs-history-open = Відкрити
 
 tabs-home = Головна
 tabs-session-account = Акаунт цього сеансу (не типовий)
+tabs-session-api = Підключення API цього сеансу ({ $model })
 tabs-waiting = Чекає на вас
 tabs-files = Файли
 tabs-files-tip = Відкрити файли в папці цього сеансу

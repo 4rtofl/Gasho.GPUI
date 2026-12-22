@@ -37,7 +37,6 @@ senju-ask-refuse-tip = Menolaknya dan tidak bertanya lagi dalam sesi ini. { $age
 senju-revoke = Tarik balik
 senju-grant = Benarkan skrin
 senju-not-revoked = Tidak dapat menarik baliknya.
-senju-connection-lost = Sambungan terputus, jadi hasilnya tidak diketahui.
 
 ## The dialog that allows a session a screen
 

@@ -17,13 +17,16 @@ sidebar-more-settings = Oldalsáv testreszabása
 sidebar-settings = Beállítások
 sidebar-accounts = Fiókok
 sidebar-accounts-login = Bejelentkezés
+sidebar-mark-updates = { $count } frissítés érhető el
+sidebar-mark-notices = { $count } értesítés
+sidebar-mark-update = Frissítés érhető el
 sidebar-reconnecting = Újracsatlakozás…
 
 ## The Reactions
 
 sidebar-reactions-none = Még nincs Reaction
-sidebar-reactions-unfold = Reactions kibontása
-sidebar-reactions-fold = Reactions összecsukása
+sidebar-reactions-unfold = Kibontás
+sidebar-reactions-fold = Összecsukás
 sidebar-reactions-by-run = Legutóbb futott elöl
 sidebar-reactions-not-run = Még nem futott
 
@@ -31,6 +34,8 @@ sidebar-reactions-not-run = Még nem futott
 
 sidebar-worktrees = Worktree-k
 sidebar-worktrees-of = Worktree · { $repos }
+sidebar-clone = Adattár klónozása
+sidebar-order-reset = Sorrend visszaállítása (legutóbb használt elöl)
 sidebar-worktree-deleting = Törlődik
 sidebar-worktree-waiting = Önre vár
 sidebar-worktree-unfold = Kibontás
@@ -49,6 +54,10 @@ sidebar-filter-by-hand = Saját állapotok
 sidebar-filter-view = Nézet
 sidebar-filter-nest = Worktree-k egymásba ágyazása
 sidebar-filter-manage = Adattárak kezelése…
+sidebar-filter-button = Szűrés és csoportosítás
+sidebar-filter-button-on = Szűrés és csoportosítás ({ $states })
+sidebar-filter-on-repos = szűrés: { $repos }
+sidebar-filter-on-grouping = csoportosítás: { $grouping }
 
 ## The headings the worktrees are grouped under, and what each gathers
 
@@ -73,7 +82,6 @@ sidebar-launch-in = Új munkamenet indítása itt: { $group }
 sidebar-launch-with-agent = Indítás választott ügynökkel
 sidebar-launch-with-account = Indítás választott ügynökkel és fiókkal
 sidebar-launch-failed = Nem sikerült elindítani a munkamenetet.
-sidebar-launch-failed-why = Nem sikerült elindítani a munkamenetet: { $error }
 
 ## A session's state in a badge (src/ui/badge.rs)
 

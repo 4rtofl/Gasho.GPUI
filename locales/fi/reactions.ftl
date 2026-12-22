@@ -10,6 +10,7 @@ reactions-automations = Automaatiot
 reactions-automations-list = Kaikki automaatiot
 reactions-automations-none = Automaatioita ei ole. Voit luoda sellaisen pyytämällä sitä istunnossa, esimerkiksi ”Kun PR katselmoidaan, aja /auto-review-triage.”
 reactions-with-chrome = Käyttää Chromea
+reactions-with-chrome-tip = Sen käynnistämissä istunnoissa on Claude in Chrome
 reactions-draft = Luonnos (tehtävää ja ajankohtaa ei ole vielä päätetty)
 reactions-conditions = Ehdot: { $conditions }
 reactions-folder-undecided = Ei vielä päätetty
@@ -35,6 +36,7 @@ reactions-older-daemon = gasho-daemon on vanhentunut ({ $names }), joten siellä
 reactions-not-found = Reactionia ei löydy. Se on poistettu, tai sen työpalvelin on offline-tilassa.
 reactions-chat-preparing = Valmistellaan keskustelua…
 reactions-chat-failed = Keskustelun valmistelu ei onnistunut.
+reactions-offline = Työpalvelin { $server } on offline-tilassa. Voit jatkaa keskustelua, kun yhteys palaa.
 reactions-intro-draft = Päätä tässä keskustelussa, mitä se tekee ja milloin. Kirjoita esimerkiksi ”Kun katselmoinnissa pyydetään muutoksia repon 4rtofl/Gasho.Epic PR:ään, aja /auto-review-triage sen worktreessä.”
 reactions-intro = Tässä keskustelussa voit muuttaa sen tapahtumaa, ehtoja ja kehotetta tai tauottaa sen. Jokaisen ajon tulos julkaistaan täällä.
 reactions-pause = Tauota
@@ -58,6 +60,7 @@ reactions-name-empty = Anna nimi.
 reactions-name-long = Nimessä voi olla enintään { $max } merkkiä.
 reactions-name-taken = Tällä työpalvelimella on jo samanniminen Reaction.
 reactions-not-created = Luonti ei onnistunut.
+reactions-not-run = Ajo ei onnistunut.
 
 ## What starts it (src/automation.rs)
 
@@ -138,7 +141,7 @@ reactions-sort-automation = Lajittelu: automaatio
 reactions-sort-reaction = Lajittelu: Reaction
 reactions-name-deleted = { $name } (poistettu)
 reactions-history-not-loaded = Historian lataus ei onnistunut.
-reactions-failed = Toiminto ei onnistunut.
+reactions-history-failed = { $server }: { $why }
 
 ## A post in its conversation
 

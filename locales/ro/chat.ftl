@@ -62,8 +62,11 @@ chat-no-session-id = Nu s-a primit niciun ID de sesiune.
 chat-session-missing = Sesiunea reluată nu a fost găsită.
 chat-session-ended = Sesiunea chatului s-a încheiat.
 chat-session-not-ended = Nu s-a putut încheia sesiunea: { $error }
-chat-session-not-kept = Nu s-a putut salva sesiunea în lista de chaturi. { $error }
-chat-result-lost = Conexiunea s-a pierdut, așa că rezultatul este necunoscut.
+chat-session-not-kept = Nu s-a putut salva sesiunea în lista de chaturi: { $error }
+chat-launched-not-kept = Sesiunea a pornit, dar nu a putut fi salvată în lista de chaturi: { $error }
+chat-resumed-not-kept = Conversația a fost reluată, dar nu a putut fi salvată în lista de chaturi: { $error }
+chat-setting-not-kept = Nu s-a putut salva: { $why }
+chat-value-not-saved = Nu s-a putut salva valoarea.
 chat-answer-unread = Nu s-a putut citi răspunsul Just Chat. { $error }
 
 ## What gasho-daemon's log of operations says was done

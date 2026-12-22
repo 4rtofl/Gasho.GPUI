@@ -17,13 +17,16 @@ sidebar-more-settings = ปรับแต่งแถบข้าง
 sidebar-settings = การตั้งค่า
 sidebar-accounts = บัญชี
 sidebar-accounts-login = เข้าสู่ระบบ
+sidebar-mark-updates = มีอัปเดต { $count } รายการ
+sidebar-mark-notices = มีการแจ้งเตือน { $count } รายการ
+sidebar-mark-update = มีอัปเดต
 sidebar-reconnecting = กำลังเชื่อมต่อใหม่…
 
 ## The Reactions
 
 sidebar-reactions-none = ยังไม่มี Reaction
-sidebar-reactions-unfold = ขยาย Reactions
-sidebar-reactions-fold = ยุบ Reactions
+sidebar-reactions-unfold = ขยาย
+sidebar-reactions-fold = ยุบ
 sidebar-reactions-by-run = รันล่าสุดก่อน
 sidebar-reactions-not-run = ยังไม่เคยรัน
 
@@ -31,6 +34,8 @@ sidebar-reactions-not-run = ยังไม่เคยรัน
 
 sidebar-worktrees = Worktree
 sidebar-worktrees-of = Worktree · { $repos }
+sidebar-clone = โคลนรีโพ
+sidebar-order-reset = คืนลำดับตามการใช้งานล่าสุด
 sidebar-worktree-deleting = กำลังลบ
 sidebar-worktree-waiting = รอคุณ
 sidebar-worktree-unfold = ขยาย
@@ -49,6 +54,10 @@ sidebar-filter-by-hand = สถานะที่กำหนดเอง
 sidebar-filter-view = มุมมอง
 sidebar-filter-nest = ซ้อน worktree เป็นชั้น
 sidebar-filter-manage = เพิ่มหรือนำรีโพออก…
+sidebar-filter-button = กรองและจัดกลุ่ม
+sidebar-filter-button-on = กรองและจัดกลุ่ม ({ $states })
+sidebar-filter-on-repos = กรอง: { $repos }
+sidebar-filter-on-grouping = จัดกลุ่มตาม: { $grouping }
 
 ## The headings the worktrees are grouped under, and what each gathers
 
@@ -73,7 +82,6 @@ sidebar-launch-in = เริ่มเซสชันใหม่ใน { $group
 sidebar-launch-with-agent = เลือกเอเจนต์แล้วเริ่ม
 sidebar-launch-with-account = เลือกเอเจนต์และบัญชีแล้วเริ่ม
 sidebar-launch-failed = เริ่มเซสชันไม่ได้
-sidebar-launch-failed-why = เริ่มเซสชันไม่ได้: { $error }
 
 ## A session's state in a badge (src/ui/badge.rs)
 

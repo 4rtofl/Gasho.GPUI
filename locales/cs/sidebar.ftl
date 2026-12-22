@@ -17,13 +17,24 @@ sidebar-more-settings = Přizpůsobit boční panel
 sidebar-settings = Nastavení
 sidebar-accounts = Účty
 sidebar-accounts-login = Přihlásit se
+sidebar-mark-updates = { $count ->
+    [one] { $count } dostupná aktualizace
+    [few] { $count } dostupné aktualizace
+   *[other] { $count } dostupných aktualizací
+}
+sidebar-mark-notices = { $count ->
+    [one] { $count } oznámení
+    [few] { $count } oznámení
+   *[other] { $count } oznámení
+}
+sidebar-mark-update = Dostupná aktualizace
 sidebar-reconnecting = Obnovuje se spojení…
 
 ## The Reactions
 
 sidebar-reactions-none = Zatím žádné Reactions
-sidebar-reactions-unfold = Rozbalit Reactions
-sidebar-reactions-fold = Sbalit Reactions
+sidebar-reactions-unfold = Rozbalit
+sidebar-reactions-fold = Sbalit
 sidebar-reactions-by-run = Od naposledy spuštěné
 sidebar-reactions-not-run = Zatím nespuštěná
 
@@ -31,6 +42,8 @@ sidebar-reactions-not-run = Zatím nespuštěná
 
 sidebar-worktrees = Worktree
 sidebar-worktrees-of = Worktree · { $repos }
+sidebar-clone = Klonovat repozitář
+sidebar-order-reset = Obnovit řazení podle posledního použití
 sidebar-worktree-deleting = Maže se
 sidebar-worktree-waiting = Čeká
 sidebar-worktree-unfold = Rozbalit
@@ -49,6 +62,10 @@ sidebar-filter-by-hand = Vlastní stavy
 sidebar-filter-view = Zobrazení
 sidebar-filter-nest = Vnořovat worktree
 sidebar-filter-manage = Přidat nebo odebrat repozitáře…
+sidebar-filter-button = Filtrovat a seskupit
+sidebar-filter-button-on = Filtrovat a seskupit ({ $states })
+sidebar-filter-on-repos = filtr: { $repos }
+sidebar-filter-on-grouping = seskupení: { $grouping }
 
 ## The headings the worktrees are grouped under, and what each gathers
 
@@ -73,7 +90,6 @@ sidebar-launch-in = Spustit novou relaci: { $group }
 sidebar-launch-with-agent = Spustit s vybraným agentem
 sidebar-launch-with-account = Spustit s vybraným agentem a účtem
 sidebar-launch-failed = Relaci se nepodařilo spustit.
-sidebar-launch-failed-why = Relaci se nepodařilo spustit: { $error }
 
 ## A session's state in a badge (src/ui/badge.rs)
 

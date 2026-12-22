@@ -37,7 +37,6 @@ senju-ask-refuse-tip = Reddeder ve bu oturumda yeniden sormaz. Eklediğiniz not 
 senju-revoke = İzni kaldır
 senju-grant = Ekran izni ver
 senju-not-revoked = İzin kaldırılamadı.
-senju-connection-lost = Bağlantı kesildiğinden sonuç bilinmiyor.
 
 ## The dialog that allows a session a screen
 

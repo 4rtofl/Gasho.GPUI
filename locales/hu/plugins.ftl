@@ -35,6 +35,7 @@ plugins-confirm-update = Frissítés
 
 plugins-actions = { $count } művelet
 plugins-asks = Amit a Gashótól kér
+plugins-runs = Futtatott parancsok
 plugins-install = Telepítés
 plugins-installing = Telepítés…
 plugins-installed = Telepítve
@@ -51,6 +52,7 @@ plugins-may-remove-session = Munkamenetek törlése
 plugins-may-remove-worktree = Worktree-k törlése
 plugins-may-notification = Munkamenetek értesítéseinek fogadása
 plugins-may-terminal = Terminálok megnyitása
+plugins-may-process = Parancsok futtatása
 plugins-permissions = Engedélyek: { $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
@@ -117,8 +119,6 @@ plugins-not-updated = Nem sikerült frissíteni.
 plugins-not-updated-to = Nem sikerült erre frissíteni: { $version }.
 plugins-not-removed = Nem sikerült eltávolítani.
 plugins-failed-why = { $failed } { $why }
-plugins-waiting = Egy másik módosítás még folyamatban van.
 plugins-is-missing = A bővítmény nincs telepítve.
 plugins-is-disabled = A bővítmény ki van kapcsolva.
 plugins-api-unsupported = A bővítmény-API ezen verziója nem támogatott.
-plugins-result-unknown = Megszakadt a kapcsolat a Gasho-szerverrel, ezért az eredmény ismeretlen.

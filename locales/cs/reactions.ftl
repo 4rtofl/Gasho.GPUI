@@ -10,6 +10,7 @@ reactions-automations = Automatizace
 reactions-automations-list = Všechny automatizace
 reactions-automations-none = Nejsou žádné automatizace. Vytvoříte je tak, že o ně požádáte v relaci, například: „Když PR dostane review, spusť /auto-review-triage.“
 reactions-with-chrome = S Chromem
+reactions-with-chrome-tip = Relace, které spouští, mají Claude in Chrome
 reactions-draft = Koncept (zatím není určeno, co a kdy má dělat)
 reactions-conditions = Podmínky: { $conditions }
 reactions-folder-undecided = Zatím neurčeno
@@ -35,6 +36,7 @@ reactions-older-daemon = Na těchto pracovních serverech je gasho-daemon zastar
 reactions-not-found = Tuto Reaction nelze najít. Buď byla smazána, nebo je její pracovní server offline.
 reactions-chat-preparing = Připravuje se konverzace…
 reactions-chat-failed = Konverzaci se nepodařilo připravit.
+reactions-offline = Pracovní server { $server } je offline. Až se připojí, můžete v konverzaci pokračovat.
 reactions-intro-draft = V této konverzaci určete, co a kdy má dělat. Napište třeba: „Když review u PR v 4rtofl/Gasho.Epic požaduje změny, spusť v jeho worktree /auto-review-triage.“
 reactions-intro = V této konverzaci můžete změnit její událost, podmínky a prompt nebo ji pozastavit. Po každém spuštění se sem zapíše, co udělala.
 reactions-pause = Pozastavit
@@ -58,6 +60,7 @@ reactions-name-empty = Zadejte název.
 reactions-name-long = Název může mít nejvýše { $max } znaků.
 reactions-name-taken = Na tomto pracovním serveru už Reaction s tímto názvem je.
 reactions-not-created = Vytvoření se nezdařilo.
+reactions-not-run = Spuštění se nezdařilo.
 
 ## What starts it (src/automation.rs)
 
@@ -135,7 +138,7 @@ reactions-sort-automation = Řazení: automatizace
 reactions-sort-reaction = Řazení: Reaction
 reactions-name-deleted = { $name } (smazáno)
 reactions-history-not-loaded = Historii se nepodařilo načíst.
-reactions-failed = Nepodařilo se to.
+reactions-history-failed = { $server }: { $why }
 
 ## A post in its conversation
 

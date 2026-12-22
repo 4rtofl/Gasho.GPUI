@@ -62,8 +62,11 @@ chat-no-session-id = Nevrátilo se žádné ID relace.
 chat-session-missing = Obnovenou relaci nelze najít.
 chat-session-ended = Relace chatu byla ukončena.
 chat-session-not-ended = Relaci se nepodařilo ukončit: { $error }
-chat-session-not-kept = Relaci se nepodařilo uložit do seznamu chatů. { $error }
-chat-result-lost = Spojení se přerušilo, takže výsledek není známý.
+chat-session-not-kept = Relaci se nepodařilo uložit do seznamu chatů: { $error }
+chat-launched-not-kept = Relace byla spuštěna, ale nepodařilo se ji uložit do seznamu chatů: { $error }
+chat-resumed-not-kept = Konverzace byla obnovena, ale nepodařilo se ji uložit do seznamu chatů: { $error }
+chat-setting-not-kept = Uložení se nezdařilo: { $why }
+chat-value-not-saved = Hodnotu se nepodařilo uložit.
 chat-answer-unread = Odpověď Just Chat se nepodařilo přečíst. { $error }
 
 ## What gasho-daemon's log of operations says was done

@@ -51,12 +51,13 @@ settings-notifications-on = { $count ->
    *[other] Til · { $count } typer
 }
 settings-notifications-off = Fra
-settings-notifications-words = skrivebordsnotifikationer vis notifikationer på denne enhed notifikationer på Hjem færdig venter på dig klar til input fejl
+settings-notifications-words = klokke skrivebordsnotifikationer vis notifikationer på denne enhed notifikationer på Hjem færdig venter på dig klar til input fejl
 
 settings-notify = Vis notifikationer på denne enhed
 settings-notify-description = Mens Gasho kører, viser systemets notifikationer kun sessionens navn og typen af notifikation, aldrig, hvad der står i samtalen. Denne enhed får ingen notifikationer, mens Gasho er i forgrunden.
 settings-notify-choose = Slå dette til for at vælge, hvad du får notifikationer om.
 settings-notify-not-saved = Kunne ikke gemme indstillingerne for notifikationer. { $error }
+settings-notify-not-shown = Kunne ikke vise en notifikation på denne enhed: { $why }
 
 settings-home-notify = Notifikationer på Hjem
 settings-home-notify-description = De typer, der vises på listen på Hjem, i tallet ved siden af “Hjem” og på klokkerne i sidepanelet og på fanerne. Ens på alle enheder. Notifikationer af de typer, du slår fra, gemmes stadig. “Vis notifikationer på denne enhed” bestemmer, hvilke der når denne enhed.
@@ -89,7 +90,7 @@ settings-agent-model-description-near = Model og Effort til nye { $agent }-sessi
 
 settings-model-own = Som indstillet i { $agent } på arbejdsserveren
 settings-model-not-listed = Ikke på listen
-settings-model-not-listed-claude = Ikke på Claude Codes liste på denne arbejdsserver
+settings-model-not-anywhere = Ikke på listen på nogen arbejdsserver
 settings-model-not-on-pro = Ikke tilgængelig med Pro-abonnementet
 settings-more-models = Andre modeller
 settings-no-fable-on-pro = Fable kan ikke bruges på en arbejdsserver med Pro-abonnementet. Selvom Fable er standardmodellen, starter sessioner der med Claude Codes egen standardmodel.
@@ -122,6 +123,13 @@ settings-sidebar-value-items = { $count ->
    *[other] { $count } elementer · { $hidden } skjult
 }
 settings-sidebar-words = worktree-overskrifter dine egne statusser elementer i sidepanelet rækkefølge flere værktøjer gendan oprindelig rækkefølge
+settings-item-look = Visning af elementer i sidepanelet
+settings-item-look-description = Sådan vises elementerne øverst i sidepanelet, fra “Hjem” til “Indstillinger”.
+settings-item-look-names = Med navne
+settings-item-look-standard = (standard)
+settings-item-look-tiles = Kun ikoner
+settings-item-look-not-saved = Kunne ikke gemme visningen af elementer i sidepanelet. { $error }
+settings-item-look-words = visning af elementer i sidepanelet med navne kun ikoner fliser
 
 settings-items = Elementer i sidepanelet
 settings-items-description = Træk, eller brug ↑↓ for at ændre rækkefølgen. Slå et element fra, som et plugin har tilføjet, for at skjule det i sidepanelet; du kan stadig åbne det fra “Flere værktøjer” over “Indstillinger”.
@@ -162,7 +170,7 @@ settings-plugin-description = Pluginets indstillinger.
 ## バージョン
 
 settings-versions = Versioner
-settings-versions-words = versioner gasho-hub gasho-daemon gasho-gpui kopiér opdater
+settings-versions-words = versioner gasho-hub gasho-daemon gasho-gpui plugin-API kopiér opdater
 settings-versions-description = De versioner af Gasho, der kører nu. Når du rapporterer et problem, så kopiér dem alle, og sæt dem ind.
 settings-versions-hub = Gasho-server (gasho-hub)
 settings-versions-build = App-build
@@ -179,10 +187,6 @@ settings-versions-open-updates = Åbn opdateringerne under Enheder
 ## Errors
 
 settings-file-missing = Indstillingsfilen blev ikke fundet.
-settings-not-changed = Kunne ikke ændre indstillingen
-settings-not-changed-because = Kunne ikke ændre indstillingen. { $error }
-settings-change-timed-out = Ændringen af indstillingen fik timeout.
-settings-change-connection-lost = Forbindelsen blev afbrudt, mens indstillingen blev ændret.
 settings-not-saved = Kunne ikke gemme: { $error }
 settings-refused = Gasho-serveren afviste det.
 settings-no-answer = Der kom intet svar.

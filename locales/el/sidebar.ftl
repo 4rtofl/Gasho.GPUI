@@ -17,13 +17,22 @@ sidebar-more-settings = Προσαρμογή πλαϊνής γραμμής
 sidebar-settings = Ρυθμίσεις
 sidebar-accounts = Λογαριασμοί
 sidebar-accounts-login = Σύνδεση
+sidebar-mark-updates = { $count ->
+    [one] { $count } διαθέσιμη ενημέρωση
+   *[other] { $count } διαθέσιμες ενημερώσεις
+}
+sidebar-mark-notices = { $count ->
+    [one] { $count } ειδοποίηση
+   *[other] { $count } ειδοποιήσεις
+}
+sidebar-mark-update = Διαθέσιμη ενημέρωση
 sidebar-reconnecting = Επανασύνδεση…
 
 ## The Reactions
 
 sidebar-reactions-none = Δεν υπάρχουν ακόμη Reactions
-sidebar-reactions-unfold = Ανάπτυξη των Reactions
-sidebar-reactions-fold = Σύμπτυξη των Reactions
+sidebar-reactions-unfold = Ανάπτυξη
+sidebar-reactions-fold = Σύμπτυξη
 sidebar-reactions-by-run = Κατά τελευταία εκτέλεση
 sidebar-reactions-not-run = Δεν έχει εκτελεστεί ακόμη
 
@@ -31,6 +40,8 @@ sidebar-reactions-not-run = Δεν έχει εκτελεστεί ακόμη
 
 sidebar-worktrees = Worktree
 sidebar-worktrees-of = Worktree · { $repos }
+sidebar-clone = Κλωνοποίηση αποθετηρίου
+sidebar-order-reset = Επαναφορά σειράς τελευταίας χρήσης
 sidebar-worktree-deleting = Διαγράφεται
 sidebar-worktree-waiting = Αναμονή
 sidebar-worktree-unfold = Ανάπτυξη
@@ -49,6 +60,10 @@ sidebar-filter-by-hand = Δικές σας καταστάσεις
 sidebar-filter-view = Προβολή
 sidebar-filter-nest = Ένθεση των worktree
 sidebar-filter-manage = Διαχείριση αποθετηρίων…
+sidebar-filter-button = Φιλτράρισμα και ομαδοποίηση
+sidebar-filter-button-on = Φιλτράρισμα και ομαδοποίηση ({ $states })
+sidebar-filter-on-repos = φιλτράρισμα: { $repos }
+sidebar-filter-on-grouping = ομαδοποίηση: { $grouping }
 
 ## The headings the worktrees are grouped under, and what each gathers
 
@@ -73,7 +88,6 @@ sidebar-launch-in = Έναρξη νέας συνεδρίας στο { $group }
 sidebar-launch-with-agent = Έναρξη με πράκτορα
 sidebar-launch-with-account = Έναρξη με πράκτορα και λογαριασμό
 sidebar-launch-failed = Δεν ήταν δυνατή η έναρξη της συνεδρίας.
-sidebar-launch-failed-why = Δεν ήταν δυνατή η έναρξη της συνεδρίας: { $error }
 
 ## A session's state in a badge (src/ui/badge.rs)
 

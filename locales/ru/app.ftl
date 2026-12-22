@@ -12,13 +12,17 @@ app-notification-question = { $session }: есть вопрос к вам
 app-notification-plan = { $session }: план ждёт вашего одобрения
 app-notification-permission = { $session }: нужно ваше разрешение
 app-notification-idle = { $session }: готов к вводу
+app-notice-done = Ответ готов
+app-notice-permission = Ждёт вас
+app-notice-idle = Готов к вводу
+app-notice-error = Остановка из-за ошибки
 app-notification-open = Открыть
 
 ## Before the connection (src/ui/auth.rs)
 
-app-connecting = Подключение к gasho-hub…
-app-connect-failed = Не удаётся подключиться к gasho-hub
-app-connect-failed-note = Проверьте URL сервера и повторите попытку.
+app-connecting = Подключение к серверу Gasho…
+app-connect-failed = Не удаётся подключиться к серверу Gasho
+app-connect-failed-note = Попытки подключения повторяются автоматически. Если вы изменили URL, нажмите «Повторить».
 app-server-url = URL сервера
 app-reconnect = Повторить
 app-register-again = Зарегистрировать заново
@@ -81,7 +85,6 @@ app-palette-folder = Папка { $folder }
 
 ## The fields made with the window (src/ui/mod.rs): what each says while it is empty
 
-app-new-name = Новое имя
 app-new-heading-name = Название нового раздела
 app-heading-name = Название раздела
 app-filter-conversations = Фильтр по промпту или первой строке
@@ -102,12 +105,9 @@ app-agent-needs-model = Чтобы использовать, укажите мо
 app-agent-needs-login = Чтобы использовать, выполните { $command } на { $server }.
 app-agent-not-checked = Не удаётся проверить { $agent } на { $server }.
 app-launch-tip = { $action }: { $agent } (другого агента можно выбрать правой кнопкой мыши или долгим нажатием)
-app-no-server-launches = Нет рабочего сервера, на котором можно запустить сеанс.
 app-folder-missing = Укажите папку.
 app-launched = Запущено
 app-launched-warning = Запущено ({ $warning })
-app-launch-failed = Не удалось запустить
-app-launch-failed-why = Не удалось запустить: { $error }
 app-not-launched = Не удалось запустить.
 app-not-launched-in = Новый сеанс в «{ $worktree }»: { $why }
 app-unknown-reason = причина неизвестна
@@ -116,21 +116,13 @@ app-register-folder-in-menu = Эту папку можно добавить че
 
 ## The open session (src/ui/mod.rs)
 
-app-result-lost = Соединение прервалось до получения результата. Если отправка не прошла, повторите её.
-app-refused = gasho-hub отклонил запрос: { $error }
 app-send-failed = Не удалось отправить
-app-send-failed-why = Не удалось отправить: { $error }
 app-not-sent = Не удалось отправить.
 app-sent-unknown = Соединение с сервером Gasho прервалось, поэтому промпт мог не отправиться. Если он пришёл, пока Claude работает, то появится в беседе после завершения работы. Если не появится, верните его в поле ввода и отправьте ещё раз.
 app-sent-unknown-unread = Соединение с сервером Gasho прервалось, поэтому промпт мог не отправиться. Если он пришёл, пока Claude работает, то появится в беседе после завершения работы. Прокрутите вверх, чтобы загрузить то, что было в беседе, пока не было связи. Если промпта нет и там, верните его в поле ввода и отправьте ещё раз.
-app-hub-connection-lost = Соединение с gasho-hub прервалось.
-app-resume-unknown = Соединение прервалось, поэтому сеанс мог не возобновиться.
-app-stopped = Прервано
-app-stop-failed = Не удалось прервать
 app-task-not-stopped = Не удалось остановить.
-app-task-stop-failed = Не удалось остановить
 app-not-answered = Не удалось отправить ответ.
-app-cancel-failed = Не удалось отменить
+app-cancel-failed = Не удалось отменить.
 app-background-not-kept = Не удалось сохранить, открыт ли список фоновых задач. { $error }
 app-skills-outdated = gasho-daemon на этом рабочем сервере слишком старый и не может предлагать навыки. Обновите gasho-daemon.
 app-skills-failed = Не удалось загрузить навыки: { $error }
@@ -151,14 +143,13 @@ app-file-not-saved = Не удалось сохранить: { $error }
 
 app-history-not-loaded = Не удалось загрузить прошлые беседы.
 app-history-not-reopened = Не удалось снова открыть беседу.
-app-history-read-failed = Не удалось загрузить историю. { $error }
-app-history-resume-failed = Не удалось возобновить. { $error }
 
 ## Told over the page (src/ui/mod.rs)
 
 app-log-out-failed = Не удалось выйти из аккаунта: { $error }
-app-not-marked-read = Не удалось отметить как прочитанное: { $error }
-app-worktree-not-moved = Не удалось переместить «{ $worktree }» ({ $reason }).
+app-worktree-not-moved = Не удалось переместить { $worktrees } ({ $reason }).
+app-worktree-not-moved-first = «{ $worktree }»
+app-worktree-not-moved-next = { $worktrees }, «{ $worktree }»
 app-sidebar-not-kept = Не удалось сохранить состояние боковой панели. { $error }
 
 ## An agent on a working server (src/state.rs)
@@ -221,22 +212,24 @@ app-config-failed = Не удаётся прочитать или записат
 
 ## Errors of gasho-hub's answers (src/hub.rs)
 
-app-hub-unauthorized = Регистрация этого устройства больше не действует. Зарегистрируйте его заново.
+app-hub-unauthorized = Это устройство не зарегистрировано.
 app-hub-too-old = Этот gasho-hub слишком старый. Его протокол — { $protocol }, а это приложение поддерживает { $from }–{ $to }.
 app-hub-too-new = Это приложение GPUI слишком старое. Протокол gasho-hub — { $protocol }, а это приложение поддерживает { $from }–{ $to }.
 app-hub-url = URL должен начинаться с http:// или https://: { $url }
-app-hub-not-there = { $url } не отвечает как gasho-hub ({ $why }). { $then }
-app-hub-not-where-told = { $hub }, куда указывает { $url }, не отвечает как gasho-hub ({ $why })
-app-hub-no-answer = Не удаётся подключиться: { $error }
-app-hub-unreachable = Не удаётся подключиться к gasho-hub: { $error }
-app-hub-status = Ответ от { $what }: { $status }
-app-hub-status-why = gasho-hub вернул { $status }: { $why }
-app-hub-odd-answer = Ответ от { $path } не похож на ответ gasho-hub
+app-hub-not-there = { $url } не отвечает как сервер Gasho ({ $why }). { $then }
+app-hub-not-where-told = { $hub }, куда указывает { $url }, не отвечает как сервер Gasho ({ $why })
+app-hub-unreachable = Не удаётся подключиться к серверу Gasho.
+app-hub-status = Ответ от { $path }: { $status }
+app-hub-status-alone = Сервер Gasho вернул { $status }
+app-hub-status-why = Сервер Gasho вернул { $status }: { $why }
+app-hub-odd-answer = Ответ от { $path } не похож на ответ сервера Gasho
 app-hub-not-ok = В ответе от { $path } указано ok: false
-app-hub-path-unread = Не удаётся прочитать { $path }: { $error }
 app-hub-not-json = Ответ от { $path } — не JSON с { "{" }"hub"{ "}" }
 app-hub-not-url = Значение hub в { $path } — не URL: { $value }
-app-hub-no-cookie = В ответе gasho-hub нет cookie gasho_device
+app-hub-no-cookie = В ответе сервера Gasho нет cookie gasho_device
+app-hub-refused-too-often = Слишком много попыток. Подождите несколько минут и введите код ещё раз.
+app-hub-refused-code = Код неверен, уже использован или истёк.
+app-hub-refused = Ошибка ({ $status }): { $why }
 app-hub-answer-unread = Не удаётся прочитать ответ: { $error }
 app-hub-file-unread = Не удалось прочитать файл ({ $status })
 app-hub-file-unread-why = Не удалось прочитать файл ({ $status }): { $why }
@@ -257,7 +250,6 @@ app-ws-url = Не удаётся подключиться к { $url }: { $error 
 app-ws-cookie = Не удаётся записать сохранённый токен в cookie
 app-ws-no-wait = Не удаётся настроить ожидание WebSocket: { $error }
 app-ws-no-thread = Не удаётся запустить поток WebSocket: { $error }
-app-ws-over = Соединение с gasho-hub закрыто
 app-ws-handshake = Истекло время ожидания рукопожатия
 app-ws-ping = gasho-hub не отвечает на ping
 app-ws-closed = gasho-hub закрыл соединение

@@ -61,7 +61,6 @@ files-empty-file = Questo file è vuoto.
 ## Saving a file
 
 files-not-saved = Impossibile salvare il file.
-files-write-uncertain = La connessione si è interrotta, quindi non si sa se il file sia stato scritto.
 files-conflict = Questo file è cambiato da quando hai iniziato a modificarlo (potrebbe essere stato Claude). Se lo sovrascrivi, quelle modifiche andranno perse.
 files-conflict-refused = Il file non è stato salvato. È cambiato da quando hai iniziato a modificarlo (potrebbe essere stato Claude). Se lo sovrascrivi, quelle modifiche andranno perse.
 files-overwrite = Sovrascrivi

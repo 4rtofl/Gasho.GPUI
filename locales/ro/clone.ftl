@@ -8,7 +8,7 @@
 
 clone-launch-title = Pornește o sesiune nouă
 clone-launch-note = Pornește o sesiune pe un server de lucru. Puteți scrie în ea din Gasho.
-clone-launch-note-claude = Pornește claude --remote-control pe un server de lucru. Puteți scrie în sesiune din Gasho și o puteți folosi și din aplicația oficială.
+clone-launch-note-claude = Pornește { $command } pe un server de lucru. Puteți scrie în sesiune din Gasho și o puteți folosi și din aplicația oficială.
 clone-launch-no-server = Niciun server de lucru nu poate porni o sesiune. Este nevoie de unul conectat, care să poată deschide terminale pentru sesiuni (vedeți linia despre terminale din gasho-daemon doctor).
 clone-launch-server = Server de lucru
 clone-launch-name = Nume (opțional)
@@ -36,12 +36,12 @@ clone-launch-new-folder-name = Numele folderului de creat în cel selectat
 clone-launch-make = Creează
 clone-launch-making = Se creează…
 clone-launch-made = Folderul a fost creat și selectat
-clone-launch-not-made = Nu s-a putut crea folderul
+clone-launch-not-made = Nu s-a putut crea folderul.
 clone-launch-repo = Depozit (owner/name sau un URL GitHub)
 clone-launch-repo-example = Exemplu: owner/repo
 clone-launch-clone-name = Numele folderului (opțional; dacă e gol, numele depozitului)
 clone-launch-clone-name-empty = Introduceți un nume pentru folderul în care se clonează.
-clone-launch-clone-note = Rulează gh repo clone cu GitHub CLI pe { $server }. gh trebuie să fie autentificat. Pentru depozitele mari durează câteva minute.
+clone-launch-clone-note = Rulează { $command } cu GitHub CLI pe { $server }. gh trebuie să fie autentificat. Pentru depozitele mari durează câteva minute.
 clone-launch-clone = Clonează
 clone-launch-cloning = Se clonează…
 clone-launch-cloned = S-a clonat { $repo }

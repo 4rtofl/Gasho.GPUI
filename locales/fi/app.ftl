@@ -12,13 +12,17 @@ app-notification-question = { $session } esitti kysymyksen
 app-notification-plan = { $session } odottaa suunnitelman hyväksyntää
 app-notification-permission = { $session } odottaa lupaa
 app-notification-idle = { $session } on valmis uuteen kehotteeseen
+app-notice-done = Valmis
+app-notice-permission = Odottaa sinua
+app-notice-idle = Valmis uuteen kehotteeseen
+app-notice-error = Pysähtyi virheeseen
 app-notification-open = Avaa
 
 ## Before the connection (src/ui/auth.rs)
 
-app-connecting = Yhdistetään gasho-hubiin…
-app-connect-failed = Yhteys gasho-hubiin ei onnistu
-app-connect-failed-note = Tarkista palvelimen URL ja yhdistä uudelleen.
+app-connecting = Yhdistetään Gasho-palvelimeen…
+app-connect-failed = Yhteys Gasho-palvelimeen ei onnistu
+app-connect-failed-note = Yritetään automaattisesti uudelleen. Jos vaihdoit URL:n, paina ”Yhdistä uudelleen”.
 app-server-url = Palvelimen URL
 app-reconnect = Yhdistä uudelleen
 app-register-again = Rekisteröi uudelleen
@@ -81,7 +85,6 @@ app-palette-folder = Kansio { $folder }
 
 ## The fields made with the window (src/ui/mod.rs): what each says while it is empty
 
-app-new-name = Uusi nimi
 app-new-heading-name = Uuden otsikon nimi
 app-heading-name = Otsikon nimi
 app-filter-conversations = Suodata kehotteen tai ensimmäisen rivin mukaan
@@ -102,12 +105,9 @@ app-agent-needs-model = Käyttö edellyttää mallia ja API-avainta: määritä 
 app-agent-needs-login = Ota käyttöön suorittamalla { $command } työpalvelimella { $server }.
 app-agent-not-checked = Agentin { $agent } tilaa ei voi tarkistaa työpalvelimella { $server }.
 app-launch-tip = { $action }: { $agent } (valitse agentti napsauttamalla hiiren oikealla painikkeella tai painamalla pitkään)
-app-no-server-launches = Mikään työpalvelin ei voi käynnistää istuntoa.
 app-folder-missing = Anna kansio.
 app-launched = Käynnistetty
 app-launched-warning = Käynnistetty ({ $warning })
-app-launch-failed = Käynnistys ei onnistunut
-app-launch-failed-why = Käynnistys ei onnistunut: { $error }
 app-not-launched = Käynnistys ei onnistunut.
 app-not-launched-in = Uusi istunto worktreessä ”{ $worktree }”: { $why }
 app-unknown-reason = syy ei tiedossa
@@ -116,21 +116,13 @@ app-register-folder-in-menu = Voit lisätä tämän kansion suodatusvalikon kohd
 
 ## The open session (src/ui/mod.rs)
 
-app-result-lost = Yhteys katkesi ennen tuloksen saapumista. Jos tämä ei mennyt perille, lähetä se uudelleen.
-app-refused = gasho-hub ei hyväksynyt tätä: { $error }
 app-send-failed = Lähetys ei onnistunut
-app-send-failed-why = Lähetys ei onnistunut: { $error }
 app-not-sent = Lähetys ei onnistunut.
 app-sent-unknown = Yhteys Gasho-palvelimeen katkesi, joten kehote ei ehkä lähtenyt. Jos kehote saapuu Clauden työskennellessä, se näkyy keskustelussa vasta työn valmistuttua. Jos sitä ei näy, palauta se viestikenttään ja lähetä uudelleen.
 app-sent-unknown-unread = Yhteys Gasho-palvelimeen katkesi, joten kehote ei ehkä lähtenyt. Jos kehote saapuu Clauden työskennellessä, se näkyy keskustelussa vasta työn valmistuttua. Yhteyskatkon aikainen keskustelu latautuu, kun vierität ylöspäin. Jos kehotetta ei näy sielläkään, palauta se viestikenttään ja lähetä uudelleen.
-app-hub-connection-lost = Yhteys gasho-hubiin katkesi.
-app-resume-unknown = Yhteys katkesi, joten istunto ei ehkä jatkunut.
-app-stopped = Keskeytetty
-app-stop-failed = Keskeytys ei onnistunut
 app-task-not-stopped = Pysäytys ei onnistunut.
-app-task-stop-failed = Pysäytys ei onnistunut
 app-not-answered = Vastauksen lähetys ei onnistunut.
-app-cancel-failed = Peruutus ei onnistunut
+app-cancel-failed = Peruutus ei onnistunut.
 app-background-not-kept = Ei voitu tallentaa, onko taustaluettelo auki. { $error }
 app-skills-outdated = Tämän työpalvelimen gasho-daemon on liian vanha ehdottamaan taitoja. Päivitä gasho-daemon.
 app-skills-failed = Taitojen lataus ei onnistunut: { $error }
@@ -151,14 +143,13 @@ app-file-not-saved = Tallennus ei onnistunut: { $error }
 
 app-history-not-loaded = Aiempien keskustelujen lataus ei onnistunut.
 app-history-not-reopened = Keskustelun avaus ei onnistunut.
-app-history-read-failed = Historian lataus ei onnistunut. { $error }
-app-history-resume-failed = Jatkaminen ei onnistunut. { $error }
 
 ## Told over the page (src/ui/mod.rs)
 
 app-log-out-failed = Uloskirjautuminen ei onnistunut: { $error }
-app-not-marked-read = Luetuksi merkitseminen ei onnistunut: { $error }
-app-worktree-not-moved = Worktreen ”{ $worktree }” siirto ei onnistunut ({ $reason }).
+app-worktree-not-moved = Siirto ei onnistunut: { $worktrees } ({ $reason }).
+app-worktree-not-moved-first = ”{ $worktree }”
+app-worktree-not-moved-next = { $worktrees }, ”{ $worktree }”
 app-sidebar-not-kept = Sivupalkin tilan tallennus ei onnistunut. { $error }
 
 ## An agent on a working server (src/state.rs)
@@ -215,22 +206,24 @@ app-config-failed = Asetustiedostoa ei voi lukea tai kirjoittaa: { $error }
 
 ## Errors of gasho-hub's answers (src/hub.rs)
 
-app-hub-unauthorized = Tämän laitteen rekisteröinti ei ole enää voimassa. Rekisteröi laite uudelleen.
+app-hub-unauthorized = Tätä laitetta ei ole rekisteröity.
 app-hub-too-old = Tämä gasho-hub on liian vanha. Sen protokolla on { $protocol }, ja tämä sovellus tukee versioita { $from }–{ $to }.
 app-hub-too-new = Tämä GPUI-sovellus on liian vanha. gasho-hubin protokolla on { $protocol }, ja tämä sovellus tukee versioita { $from }–{ $to }.
 app-hub-url = URL:n alussa on oltava http:// tai https://: { $url }
-app-hub-not-there = { $url } ei vastaa niin kuin gasho-hub ({ $why }). { $then }
-app-hub-not-where-told = { $hub }, johon { $url } ohjaa, ei vastaa niin kuin gasho-hub ({ $why })
-app-hub-no-answer = Yhteys ei onnistu: { $error }
-app-hub-unreachable = Yhteys gasho-hubiin ei onnistu: { $error }
-app-hub-status = { $what } palautti tilakoodin { $status }
-app-hub-status-why = gasho-hub palautti tilakoodin { $status }: { $why }
-app-hub-odd-answer = Polun { $path } vastaus ei ole gasho-hubin muodossa
+app-hub-not-there = { $url } ei vastaa niin kuin Gasho-palvelin ({ $why }). { $then }
+app-hub-not-where-told = { $hub }, johon { $url } ohjaa, ei vastaa niin kuin Gasho-palvelin ({ $why })
+app-hub-unreachable = Yhteys Gasho-palvelimeen ei onnistu.
+app-hub-status = { $path } palautti tilakoodin { $status }
+app-hub-status-alone = Gasho-palvelin palautti tilakoodin { $status }
+app-hub-status-why = Gasho-palvelin palautti tilakoodin { $status }: { $why }
+app-hub-odd-answer = Polun { $path } vastaus ei ole Gasho-palvelimen muodossa
 app-hub-not-ok = { $path } palautti ok: false
-app-hub-path-unread = Polkua { $path } ei voi lukea: { $error }
 app-hub-not-json = Polun { $path } vastaus ei ole JSON, jossa on { "{" }"hub"{ "}" }
 app-hub-not-url = Polun { $path } hub-arvo ei ole URL: { $value }
-app-hub-no-cookie = gasho-hubin vastauksessa ei ole gasho_device-evästettä
+app-hub-no-cookie = Gasho-palvelimen vastauksessa ei ole gasho_device-evästettä
+app-hub-refused-too-often = Liian monta yritystä. Odota muutama minuutti ja anna koodi sitten uudelleen.
+app-hub-refused-code = Koodi on virheellinen, jo käytetty tai vanhentunut.
+app-hub-refused = Virhe ({ $status }): { $why }
 app-hub-answer-unread = Vastausta ei voi lukea: { $error }
 app-hub-file-unread = Tiedoston luku ei onnistunut ({ $status })
 app-hub-file-unread-why = Tiedoston luku ei onnistunut ({ $status }): { $why }
@@ -251,7 +244,6 @@ app-ws-url = Yhteys osoitteeseen { $url } ei onnistu: { $error }
 app-ws-cookie = Tallennettua tunnistetta ei voi lisätä evästeeseen
 app-ws-no-wait = WebSocketin odotusta ei voi valmistella: { $error }
 app-ws-no-thread = WebSocketin säiettä ei voi käynnistää: { $error }
-app-ws-over = Yhteys gasho-hubiin on suljettu
 app-ws-handshake = Kättely aikakatkaistiin
 app-ws-ping = gasho-hub ei vastaa pingiin
 app-ws-closed = gasho-hub sulki yhteyden

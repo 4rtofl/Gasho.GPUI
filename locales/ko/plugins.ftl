@@ -35,6 +35,7 @@ plugins-confirm-update = 업데이트
 
 plugins-actions = 동작 { $count }개
 plugins-asks = Gasho에 요청하는 동작
+plugins-runs = 실행하는 명령
 plugins-install = 설치
 plugins-installing = 설치 중…
 plugins-installed = 설치 완료
@@ -51,6 +52,7 @@ plugins-may-remove-session = 세션 삭제
 plugins-may-remove-worktree = worktree 삭제
 plugins-may-notification = 세션 알림 받기
 plugins-may-terminal = 터미널 열기
+plugins-may-process = 명령 실행
 plugins-permissions = 권한: { $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
@@ -117,8 +119,6 @@ plugins-not-updated = 업데이트하지 못했습니다.
 plugins-not-updated-to = { $version } 버전으로 업데이트하지 못했습니다.
 plugins-not-removed = 제거하지 못했습니다.
 plugins-failed-why = { $failed } { $why }
-plugins-waiting = 다른 변경이 끝나기를 기다리고 있습니다.
 plugins-is-missing = 플러그인이 설치되어 있지 않습니다.
 plugins-is-disabled = 플러그인이 비활성화되어 있습니다.
 plugins-api-unsupported = 이 버전의 플러그인 API는 지원하지 않습니다.
-plugins-result-unknown = Gasho 서버와의 연결이 끊어져 결과를 알 수 없습니다.

@@ -6,7 +6,6 @@
 
 ## Several of the dialogs
 
-dialogs-lost = সংযোগ বিচ্ছিন্ন হয়ে গেছে, তাই ফলাফল জানা যায়নি। না পৌঁছে থাকলে আবার পাঠান।
 dialogs-daemon-too-old = এটি ব্যবহার করতে { $name }-এর gasho-daemon 0.9.0 বা তার পরের ভার্সনে আপডেট করুন।
 dialogs-working-server = ওয়ার্কিং সার্ভার
 dialogs-sessions = { $count }টি সেশন
@@ -79,7 +78,6 @@ dialogs-changes-unpushed = { $count }টি পুশ না করা কমি
 dialogs-worktree-kept = এটি মোছা হয়নি, কারণ এতে { $changes } আছে। মুছলে এগুলো হারিয়ে যাবে।
 dialogs-worktree-removing = এটি মোছা হচ্ছে।
 dialogs-worktree-server-gone = এর ওয়ার্কিং সার্ভার আর তালিকায় নেই।
-dialogs-worktree-remove-not-sent = মোছার অনুরোধ পাঠানোর আগেই সংযোগ বিচ্ছিন্ন হয়ে গেছে।
 dialogs-bulk-remove-title = { $count }টি worktree মুছবেন?
 dialogs-bulk-remove-kept = কথোপকথনগুলো নিজ নিজ ওয়ার্কিং সার্ভারে থেকে যাবে।
 dialogs-bulk-remove-left-out = যেসব worktree মোছা হবে না
@@ -157,5 +155,6 @@ dialogs-menu-account-add = { $server }-এ যোগ করুন
 dialogs-menu-account-add-old = ব্যবহার করতে gasho-daemon আপডেট করুন
 dialogs-menu-account-default = { $provider }-এর ডিফল্ট করুন
 dialogs-menu-account-cvp = CVP চালু
+dialogs-menu-account-cvp-note = Opus, Sonnet ও Mythos সেশনে মডেলের নামের পাশে “CVP” দেখান
 dialogs-menu-account-remove = সরান…
 dialogs-menu-account-logout = লগ আউট করুন…

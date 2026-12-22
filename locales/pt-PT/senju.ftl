@@ -37,7 +37,6 @@ senju-ask-refuse-tip = Recusa e não volta a perguntar nesta sessão. O { $agent
 senju-revoke = Revogar
 senju-grant = Permitir um ecrã
 senju-not-revoked = Não foi possível revogar.
-senju-connection-lost = A ligação foi perdida, por isso o resultado é desconhecido.
 
 ## The dialog that allows a session a screen
 

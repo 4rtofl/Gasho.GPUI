@@ -9,6 +9,8 @@
 devices-title = 设备
 devices-machines = 工作服务器
 devices-browsers = 浏览器
+devices-add-machine = 注册工作服务器
+devices-add-browser = 注册浏览器
 devices-shown-once-connected = 连接到 Gasho 服务器后显示。
 devices-no-machines = 还没有工作服务器
 devices-no-senju = 还没有 Senju
@@ -45,6 +47,7 @@ devices-check-failed = 无法检查最新版本
 devices-latest-unknown = 尚不清楚最新版本
 devices-all-latest = 全部均为最新版本
 devices-checked = 上次检查：{ $ago }
+devices-check-now = 立即检查
 
 ## The steps of an update
 
@@ -69,6 +72,7 @@ devices-hub-version-unknown = gasho-hub · 版本未知
 devices-version-unknown = 版本未知
 devices-not-connected-yet = 尚未连接
 devices-this-device = 此设备
+devices-last-seen = 上次连接
 devices-queued = 等待更新
 
 ## What a card says when something is to be done about it
@@ -100,11 +104,13 @@ devices-update-machine-title = 要将“{ $name }”上的 gasho-daemon 更新�
 devices-revert-machine-title = 要将“{ $name }”上的 gasho-daemon 回退到 { $version } 吗？
 devices-update-hub-title = 要将 Gasho 服务器更新到 { $version } 吗？
 devices-revert-hub-title = 要将 Gasho 服务器回退到 { $version } 吗？
-devices-update-all-title = 要依次更新 { $count } 项吗？
+devices-update-all-title = 要更新 { $count } 项吗？
+devices-update-all-title-to = 要将 { $count } 项更新到 { $version } 吗？
 devices-update-run = 更新
 devices-revert-run = 回退
 devices-update-starting = 正在开始…
 devices-changes-since = 在 GitHub 上查看自 { $version } 以来的更改
+devices-changes-tip = 在 GitHub 上查看更改
 devices-machine-switches = 切换到已安装的 { $version }，并重启 gasho-daemon。
 devices-machine-installs = 安装 { $version }，确认可以启动后切换到该版本，并重启 gasho-daemon。如果不成功，不会作任何更改。
 devices-machine-restart = 会话会继续运行。重启期间（约 10 秒），Gasho 收不到此工作服务器的状态。
@@ -118,7 +124,7 @@ devices-hub-drains = 重启前，会等待处理中的命令完成（向会话�
 devices-hub-restart = 重启期间（几秒钟）无法连接到 Gasho。会话会在工作服务器上继续运行。
 devices-hub-goes-back = 如果新版本未能正常启动（在 1 分钟内停止），会自动恢复到之前的版本。
 devices-hub-reloads = 已打开的页面重新连接后，会重新加载为新界面。如果输入框中有未发送的草稿，会先询问是否重新加载。
-devices-update-all-note = 从上到下依次更新，前一项完成后再更新下一项。未成功的项目保持不变，其余的继续更新。离开此页面后，剩余的不再更新。
+devices-update-all-note = 从上到下依次更新。会话会继续运行。离开此页面后，剩余的不再更新。
 
 ## Why an update did not go
 
@@ -127,7 +133,6 @@ devices-start-unconfirmed = 无法确认更新是否已开始。
 devices-start-failed = 无法开始更新。
 devices-start-failed-why = 无法开始更新
 devices-not-started = 无法开始更新到 { $version }。{ $why }
-devices-result-unknown = 与 Gasho 服务器的连接已断开，结果未知。
 devices-gave-up = 更新到 { $version } 超过 10 分钟仍未完成，因此不再等待，继续更新了其余项目。
 
 ## The dialogs that rename a device and take its registration back
@@ -156,6 +161,7 @@ devices-code-expired = 已过期
 devices-code-again = 获取新的注册码
 devices-register-browser = 在新设备上打开 Gasho，然后输入此注册码。
 devices-register-machine = 在要注册的机器上运行此命令。
+devices-register-copy = 复制注册码
 
 ## Claude Codes started outside Gasho (src/outside.rs)
 

@@ -8,7 +8,7 @@
 
 clone-launch-title = 새 세션 시작
 clone-launch-note = 작업 서버에서 세션을 시작합니다. Gasho에서 입력할 수 있습니다.
-clone-launch-note-claude = 작업 서버에서 claude --remote-control을 시작합니다. Gasho에서 입력할 수 있고, 공식 앱에서도 사용할 수 있습니다.
+clone-launch-note-claude = 작업 서버에서 { $command }을 시작합니다. Gasho에서 입력할 수 있고, 공식 앱에서도 사용할 수 있습니다.
 clone-launch-no-server = 세션을 시작할 수 있는 작업 서버가 없습니다. 연결되어 있고 세션용 터미널을 열 수 있는 작업 서버가 필요합니다(gasho-daemon doctor에서 터미널 항목을 확인하세요).
 clone-launch-server = 작업 서버
 clone-launch-name = 이름(선택 사항)
@@ -36,12 +36,12 @@ clone-launch-new-folder-name = 선택한 폴더 안에 만들 폴더의 이름
 clone-launch-make = 만들기
 clone-launch-making = 만드는 중…
 clone-launch-made = 폴더를 만들고 선택했습니다
-clone-launch-not-made = 폴더를 만들지 못했습니다
+clone-launch-not-made = 폴더를 만들지 못했습니다.
 clone-launch-repo = 저장소(owner/name 또는 GitHub URL)
 clone-launch-repo-example = 예: owner/repo
 clone-launch-clone-name = 폴더 이름(선택 사항, 비워 두면 저장소 이름)
 clone-launch-clone-name-empty = 복제할 폴더의 이름을 입력하세요.
-clone-launch-clone-note = { $server }의 GitHub CLI로 gh repo clone을 실행합니다. gh에 로그인되어 있어야 합니다. 큰 저장소는 몇 분 정도 걸립니다.
+clone-launch-clone-note = { $server }의 GitHub CLI로 { $command }을 실행합니다. gh에 로그인되어 있어야 합니다. 큰 저장소는 몇 분 정도 걸립니다.
 clone-launch-clone = 복제
 clone-launch-cloning = 복제하는 중…
 clone-launch-cloned = { $repo } 저장소를 복제했습니다

@@ -6,7 +6,6 @@
 
 ## Several of the dialogs
 
-dialogs-lost = Yhteys katkesi, joten tulos ei ole tiedossa. Jos tämä ei mennyt perille, lähetä se uudelleen.
 dialogs-daemon-too-old = Käyttö edellyttää, että päivität työpalvelimen { $name } gasho-daemonin vähintään versioon 0.9.0.
 dialogs-working-server = Työpalvelin
 dialogs-sessions = { $count ->
@@ -103,7 +102,6 @@ dialogs-changes-unpushed = { $count ->
 dialogs-worktree-kept = Ei poistettu, koska siinä on { $changes }. Poistaminen hävittäisi ne.
 dialogs-worktree-removing = Poisto on käynnissä.
 dialogs-worktree-server-gone = Sen työpalvelin ei ole enää luettelossa.
-dialogs-worktree-remove-not-sent = Yhteys katkesi, ennen kuin poistopyyntö lähetettiin.
 dialogs-bulk-remove-title = { $count ->
     [one] Poistetaanko { $count } worktree?
    *[other] Poistetaanko { $count } worktreetä?
@@ -196,5 +194,6 @@ dialogs-menu-account-add = Lisää työpalvelimelle { $server }
 dialogs-menu-account-add-old = Päivitä ensin gasho-daemon
 dialogs-menu-account-default = Aseta oletukseksi ({ $provider })
 dialogs-menu-account-cvp = CVP käytössä
+dialogs-menu-account-cvp-note = Näytä ”CVP” mallin nimen vieressä Opus-, Sonnet- ja Mythos-istunnoissa
 dialogs-menu-account-remove = Poista…
 dialogs-menu-account-logout = Kirjaudu ulos…

@@ -37,7 +37,6 @@ senju-ask-refuse-tip = Refuză și nu mai întreabă în această sesiune. { $ag
 senju-revoke = Revocă
 senju-grant = Permite un ecran
 senju-not-revoked = Nu s-a putut revoca.
-senju-connection-lost = Conexiunea s-a pierdut, așa că rezultatul este necunoscut.
 
 ## The dialog that allows a session a screen
 

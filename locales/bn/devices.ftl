@@ -9,6 +9,8 @@
 devices-title = ডিভাইস
 devices-machines = ওয়ার্কিং সার্ভার
 devices-browsers = ব্রাউজার
+devices-add-machine = ওয়ার্কিং সার্ভার নিবন্ধন করুন
+devices-add-browser = ব্রাউজার নিবন্ধন করুন
 devices-shown-once-connected = Gasho সার্ভারের সঙ্গে সংযুক্ত হলে দেখা যাবে।
 devices-no-machines = এখনও কোনো ওয়ার্কিং সার্ভার নেই
 devices-no-senju = এখনও কোনো Senju নেই
@@ -45,6 +47,7 @@ devices-check-failed = সর্বশেষ ভার্সন খোঁজা 
 devices-latest-unknown = সর্বশেষ ভার্সন এখনও জানা যায়নি
 devices-all-latest = সবকিছু আপ-টু-ডেট আছে
 devices-checked = { $ago } যাচাই করা হয়েছে
+devices-check-now = এখনই যাচাই করুন
 
 ## The steps of an update
 
@@ -69,6 +72,7 @@ devices-hub-version-unknown = gasho-hub · ভার্সন অজানা
 devices-version-unknown = ভার্সন অজানা
 devices-not-connected-yet = এখনও সংযুক্ত হয়নি
 devices-this-device = এই ডিভাইস
+devices-last-seen = শেষ সংযোগ
 devices-queued = সারিতে আছে
 
 ## What a card says when something is to be done about it
@@ -100,11 +104,13 @@ devices-update-machine-title = “{ $name }”-এর gasho-daemon { $version }-
 devices-revert-machine-title = “{ $name }”-এর gasho-daemon { $version }-এ ফেরাবেন?
 devices-update-hub-title = Gasho সার্ভার { $version }-এ আপডেট করবেন?
 devices-revert-hub-title = Gasho সার্ভার { $version }-এ ফেরাবেন?
-devices-update-all-title = { $count }টি পরপর আপডেট করবেন?
+devices-update-all-title = { $count }টি আপডেট করবেন?
+devices-update-all-title-to = { $count }টি { $version }-এ আপডেট করবেন?
 devices-update-run = আপডেট করুন
 devices-revert-run = ফেরান
 devices-update-starting = শুরু হচ্ছে…
 devices-changes-since = { $version }-এর পর থেকে কী বদলেছে GitHub-এ দেখুন
+devices-changes-tip = GitHub-এ পরিবর্তন দেখুন
 devices-machine-switches = ভার্সন বদলে { $version } করে (এটি আগে থেকেই ইনস্টল করা আছে) এবং gasho-daemon রিস্টার্ট করে।
 devices-machine-installs = { $version } ইনস্টল করে এবং চালু হতে পারে কি না দেখে। তারপর ভার্সন বদলে gasho-daemon রিস্টার্ট করে। এতে সমস্যা হলে কিছুই বদলানো হয় না।
 devices-machine-restart = সেশনগুলো চলতে থাকে। রিস্টার্টের সময় (প্রায় 10 সেকেন্ড) Gasho এই ওয়ার্কিং সার্ভার থেকে কোনো খবর পায় না।
@@ -118,7 +124,7 @@ devices-hub-drains = রিস্টার্টের আগে চলমান
 devices-hub-restart = রিস্টার্টের সময় (কয়েক সেকেন্ড) Gasho-র সঙ্গে সংযোগ করা যায় না। ওয়ার্কিং সার্ভারে সেশনগুলো চলতে থাকে।
 devices-hub-goes-back = নতুন ভার্সন ঠিকমতো চালু না হলে (1 মিনিটের মধ্যে থেমে গেলে) আগের ভার্সন স্বয়ংক্রিয়ভাবে ফিরে আসে।
 devices-hub-reloads = খোলা পেজগুলো আবার সংযুক্ত হলে রিলোড হয়ে নতুন স্ক্রিন দেখায়। মেসেজ বক্সে না পাঠানো খসড়া থাকলে পেজটি রিলোডের আগে জিজ্ঞেস করে।
-devices-update-all-note = উপর থেকে নিচে, আগেরটি শেষ হলে পরেরটি আপডেট হয়। কোনোটিতে সমস্যা হলে সেটি যেমন ছিল তেমনই থাকে, আর বাকিগুলোর আপডেট চলতে থাকে। এই স্ক্রিন ছেড়ে গেলে বাকিগুলো আর আপডেট হয় না।
+devices-update-all-note = উপর থেকে নিচে একে একে আপডেট হয়। সেশনগুলো বন্ধ হয় না। এই স্ক্রিন ছেড়ে গেলে বাকিগুলো আর আপডেট হয় না।
 
 ## Why an update did not go
 
@@ -127,7 +133,6 @@ devices-start-unconfirmed = আপডেট শুরু হয়েছে ক�
 devices-start-failed = আপডেট শুরু করা যায়নি।
 devices-start-failed-why = আপডেট শুরু করা যায়নি
 devices-not-started = { $version }-এ আপডেট শুরু করা যায়নি। { $why }
-devices-result-unknown = Gasho সার্ভারের সঙ্গে সংযোগ বিচ্ছিন্ন হয়ে গেছে, তাই ফলাফল জানা যায়নি।
 devices-gave-up = { $version }-এ আপডেট 10 মিনিট পরেও শেষ হয়নি, তাই এর অপেক্ষা না করে বাকিগুলোর আপডেট চালিয়ে যাওয়া হয়েছে।
 
 ## The dialogs that rename a device and take its registration back
@@ -156,6 +161,7 @@ devices-code-expired = মেয়াদ শেষ
 devices-code-again = নতুন কোড নিন
 devices-register-browser = নতুন ডিভাইসে Gasho খুলে এই কোডটি লিখুন।
 devices-register-machine = যে মেশিন নিবন্ধন করতে চান, সেখানে এই কমান্ডটি চালান।
+devices-register-copy = নিবন্ধন কোড কপি করুন
 
 ## Claude Codes started outside Gasho (src/outside.rs)
 

@@ -62,8 +62,11 @@ chat-no-session-id = Nenhum ID de sessão foi retornado.
 chat-session-missing = Não foi possível encontrar a sessão retomada.
 chat-session-ended = A sessão do chat foi encerrada.
 chat-session-not-ended = Não foi possível encerrar a sessão: { $error }
-chat-session-not-kept = Não foi possível salvar a sessão na lista de chats. { $error }
-chat-result-lost = A conexão caiu, então o resultado é desconhecido.
+chat-session-not-kept = Não foi possível salvar a sessão na lista de chats: { $error }
+chat-launched-not-kept = A sessão foi iniciada, mas não foi possível salvá-la na lista de chats: { $error }
+chat-resumed-not-kept = A conversa foi retomada, mas não foi possível salvá-la na lista de chats: { $error }
+chat-setting-not-kept = Não foi possível salvar: { $why }
+chat-value-not-saved = Não foi possível salvar o valor.
 chat-answer-unread = Não foi possível ler a resposta do Just Chat. { $error }
 
 ## What gasho-daemon's log of operations says was done

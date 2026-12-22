@@ -17,13 +17,16 @@ sidebar-more-settings = 自訂側邊欄
 sidebar-settings = 設定
 sidebar-accounts = 帳號
 sidebar-accounts-login = 需要登入
+sidebar-mark-updates = 有 { $count } 項更新
+sidebar-mark-notices = 有 { $count } 則通知
+sidebar-mark-update = 有可用的更新
 sidebar-reconnecting = 重新連線中…
 
 ## The Reactions
 
 sidebar-reactions-none = 還沒有 Reaction
-sidebar-reactions-unfold = 展開 Reactions
-sidebar-reactions-fold = 收合 Reactions
+sidebar-reactions-unfold = 展開
+sidebar-reactions-fold = 收合
 sidebar-reactions-by-run = 最近執行的在前
 sidebar-reactions-not-run = 尚未執行過
 
@@ -31,6 +34,8 @@ sidebar-reactions-not-run = 尚未執行過
 
 sidebar-worktrees = worktree
 sidebar-worktrees-of = worktree · { $repos }
+sidebar-clone = Clone 存放庫
+sidebar-order-reset = 恢復為最近使用的順序
 sidebar-worktree-deleting = 刪除中
 sidebar-worktree-waiting = 待回應
 sidebar-worktree-unfold = 展開
@@ -49,6 +54,10 @@ sidebar-filter-by-hand = 自訂狀態
 sidebar-filter-view = 顯示方式
 sidebar-filter-nest = 以巢狀顯示 worktree
 sidebar-filter-manage = 新增或移除存放庫…
+sidebar-filter-button = 篩選和分組
+sidebar-filter-button-on = 篩選和分組（{ $states }）
+sidebar-filter-on-repos = 篩選：{ $repos }
+sidebar-filter-on-grouping = 分組方式：{ $grouping }
 
 ## The headings the worktrees are grouped under, and what each gathers
 
@@ -73,7 +82,6 @@ sidebar-launch-in = 在 { $group } 啟動新的工作階段
 sidebar-launch-with-agent = 選擇代理程式並啟動
 sidebar-launch-with-account = 選擇代理程式和帳號並啟動
 sidebar-launch-failed = 無法啟動工作階段。
-sidebar-launch-failed-why = 無法啟動工作階段：{ $error }
 
 ## A session's state in a badge (src/ui/badge.rs)
 

@@ -62,8 +62,11 @@ chat-no-session-id = 세션 ID를 받지 못했습니다.
 chat-session-missing = 재개한 세션을 찾을 수 없습니다.
 chat-session-ended = 채팅 세션을 종료했습니다.
 chat-session-not-ended = 세션을 종료하지 못했습니다: { $error }
-chat-session-not-kept = 세션을 채팅 목록에 저장하지 못했습니다. { $error }
-chat-result-lost = 연결이 끊어져 결과를 알 수 없습니다.
+chat-session-not-kept = 세션을 채팅 목록에 저장하지 못했습니다: { $error }
+chat-launched-not-kept = 세션은 시작했지만 채팅 목록에 저장하지 못했습니다: { $error }
+chat-resumed-not-kept = 대화는 재개했지만 채팅 목록에 저장하지 못했습니다: { $error }
+chat-setting-not-kept = 저장하지 못했습니다: { $why }
+chat-value-not-saved = 값을 저장하지 못했습니다.
 chat-answer-unread = Just Chat의 응답을 읽지 못했습니다. { $error }
 
 ## What gasho-daemon's log of operations says was done

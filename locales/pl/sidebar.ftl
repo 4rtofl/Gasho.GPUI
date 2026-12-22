@@ -17,13 +17,26 @@ sidebar-more-settings = Dostosuj pasek boczny
 sidebar-settings = Ustawienia
 sidebar-accounts = Konta
 sidebar-accounts-login = Zaloguj się
+sidebar-mark-updates = { $count ->
+    [one] { $count } dostępna aktualizacja
+    [few] { $count } dostępne aktualizacje
+    [many] { $count } dostępnych aktualizacji
+   *[other] { $count } dostępnych aktualizacji
+}
+sidebar-mark-notices = { $count ->
+    [one] { $count } powiadomienie
+    [few] { $count } powiadomienia
+    [many] { $count } powiadomień
+   *[other] { $count } powiadomień
+}
+sidebar-mark-update = Dostępna aktualizacja
 sidebar-reconnecting = Ponowne łączenie…
 
 ## The Reactions
 
 sidebar-reactions-none = Nie ma jeszcze Reactions
-sidebar-reactions-unfold = Rozwiń Reactions
-sidebar-reactions-fold = Zwiń Reactions
+sidebar-reactions-unfold = Rozwiń
+sidebar-reactions-fold = Zwiń
 sidebar-reactions-by-run = Od ostatnio uruchomionej
 sidebar-reactions-not-run = Jeszcze nie uruchomiono
 
@@ -31,6 +44,8 @@ sidebar-reactions-not-run = Jeszcze nie uruchomiono
 
 sidebar-worktrees = Worktree
 sidebar-worktrees-of = Worktree · { $repos }
+sidebar-clone = Sklonuj repozytorium
+sidebar-order-reset = Przywróć kolejność od ostatnio używanych
 sidebar-worktree-deleting = Usuwanie
 sidebar-worktree-waiting = Czeka
 sidebar-worktree-unfold = Rozwiń
@@ -49,6 +64,10 @@ sidebar-filter-by-hand = Własne statusy
 sidebar-filter-view = Widok
 sidebar-filter-nest = Zagnieżdżaj worktree
 sidebar-filter-manage = Zarządzaj repozytoriami…
+sidebar-filter-button = Filtruj i grupuj
+sidebar-filter-button-on = Filtruj i grupuj ({ $states })
+sidebar-filter-on-repos = filtr: { $repos }
+sidebar-filter-on-grouping = grupowanie: { $grouping }
 
 ## The headings the worktrees are grouped under, and what each gathers
 
@@ -78,7 +97,6 @@ sidebar-launch-in = Uruchom nową sesję w { $group }
 sidebar-launch-with-agent = Uruchom z wybranym agentem
 sidebar-launch-with-account = Uruchom z wybranym agentem i kontem
 sidebar-launch-failed = Nie udało się uruchomić sesji.
-sidebar-launch-failed-why = Nie udało się uruchomić sesji: { $error }
 
 ## A session's state in a badge (src/ui/badge.rs)
 

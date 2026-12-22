@@ -17,13 +17,16 @@ sidebar-more-settings = Sesuaikan bar sisi
 sidebar-settings = Tetapan
 sidebar-accounts = Akaun
 sidebar-accounts-login = Log masuk
+sidebar-mark-updates = { $count } kemas kini tersedia
+sidebar-mark-notices = { $count } pemberitahuan
+sidebar-mark-update = Kemas kini tersedia
 sidebar-reconnecting = Menyambung semula…
 
 ## The Reactions
 
 sidebar-reactions-none = Belum ada Reaction
-sidebar-reactions-unfold = Kembangkan Reactions
-sidebar-reactions-fold = Runtuhkan Reactions
+sidebar-reactions-unfold = Kembangkan
+sidebar-reactions-fold = Runtuhkan
 sidebar-reactions-by-run = Terbaharu dijalankan dahulu
 sidebar-reactions-not-run = Belum pernah dijalankan
 
@@ -31,6 +34,8 @@ sidebar-reactions-not-run = Belum pernah dijalankan
 
 sidebar-worktrees = Worktree
 sidebar-worktrees-of = Worktree · { $repos }
+sidebar-clone = Klon repositori
+sidebar-order-reset = Pulihkan susunan mengikut penggunaan terakhir
 sidebar-worktree-deleting = Memadamkan
 sidebar-worktree-waiting = Menunggu
 sidebar-worktree-unfold = Kembangkan
@@ -49,6 +54,10 @@ sidebar-filter-by-hand = Status anda sendiri
 sidebar-filter-view = Paparan
 sidebar-filter-nest = Susun worktree bertingkat
 sidebar-filter-manage = Urus repositori…
+sidebar-filter-button = Tapis dan kumpulkan
+sidebar-filter-button-on = Tapis dan kumpulkan ({ $states })
+sidebar-filter-on-repos = tapisan: { $repos }
+sidebar-filter-on-grouping = kumpulkan mengikut: { $grouping }
 
 ## The headings the worktrees are grouped under, and what each gathers
 
@@ -73,7 +82,6 @@ sidebar-launch-in = Mulakan sesi baharu dalam { $group }
 sidebar-launch-with-agent = Mulakan dengan ejen pilihan
 sidebar-launch-with-account = Mulakan dengan ejen dan akaun pilihan
 sidebar-launch-failed = Tidak dapat memulakan sesi.
-sidebar-launch-failed-why = Tidak dapat memulakan sesi: { $error }
 
 ## A session's state in a badge (src/ui/badge.rs)
 

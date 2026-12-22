@@ -43,6 +43,7 @@ plugins-actions = { $count ->
    *[other] { $count } de acțiuni
 }
 plugins-asks = Ce cere de la Gasho
+plugins-runs = Comenzi pe care le rulează
 plugins-install = Instalează
 plugins-installing = Se instalează…
 plugins-installed = Instalat
@@ -59,6 +60,7 @@ plugins-may-remove-session = Șterge sesiuni
 plugins-may-remove-worktree = Șterge worktree-uri
 plugins-may-notification = Primește notificările sesiunilor
 plugins-may-terminal = Deschide terminale
+plugins-may-process = Rulează comenzi
 plugins-permissions = Permisiuni: { $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
@@ -125,8 +127,6 @@ plugins-not-updated = Nu s-a putut actualiza.
 plugins-not-updated-to = Nu s-a putut actualiza la { $version }.
 plugins-not-removed = Nu s-a putut elimina.
 plugins-failed-why = { $failed } { $why }
-plugins-waiting = O altă modificare este încă în curs.
 plugins-is-missing = Pluginul nu este instalat.
 plugins-is-disabled = Pluginul este dezactivat.
 plugins-api-unsupported = Această versiune a API-ului de pluginuri nu este acceptată.
-plugins-result-unknown = Conexiunea la serverul Gasho s-a pierdut, așa că rezultatul este necunoscut.

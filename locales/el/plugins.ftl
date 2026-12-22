@@ -41,6 +41,7 @@ plugins-actions = { $count ->
    *[other] { $count } ενέργειες
 }
 plugins-asks = Τι ζητά από το Gasho
+plugins-runs = Εντολές που εκτελεί
 plugins-install = Εγκατάσταση
 plugins-installing = Εγκατάσταση…
 plugins-installed = Εγκαταστάθηκε
@@ -57,6 +58,7 @@ plugins-may-remove-session = Διαγραφή συνεδριών
 plugins-may-remove-worktree = Διαγραφή worktree
 plugins-may-notification = Λήψη ειδοποιήσεων συνεδριών
 plugins-may-terminal = Άνοιγμα τερματικών
+plugins-may-process = Εκτέλεση εντολών
 plugins-permissions = Άδειες: { $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
@@ -123,8 +125,6 @@ plugins-not-updated = Η ενημέρωση απέτυχε.
 plugins-not-updated-to = Η ενημέρωση στην { $version } απέτυχε.
 plugins-not-removed = Η αφαίρεση απέτυχε.
 plugins-failed-why = { $failed } { $why }
-plugins-waiting = Μια άλλη αλλαγή είναι ακόμη σε εξέλιξη.
 plugins-is-missing = Το πρόσθετο δεν είναι εγκατεστημένο.
 plugins-is-disabled = Το πρόσθετο είναι απενεργοποιημένο.
 plugins-api-unsupported = Αυτή η έκδοση του API προσθέτων δεν υποστηρίζεται.
-plugins-result-unknown = Η σύνδεση με τον διακομιστή Gasho χάθηκε και το αποτέλεσμα είναι άγνωστο.

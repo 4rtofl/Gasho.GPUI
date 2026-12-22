@@ -8,7 +8,7 @@
 
 clone-launch-title = Avvia una nuova sessione
 clone-launch-note = Avvia una sessione su un server di lavoro. Puoi scriverle da Gasho.
-clone-launch-note-claude = Avvia claude --remote-control su un server di lavoro. Puoi scrivere alla sessione da Gasho e usarla anche dall’app ufficiale.
+clone-launch-note-claude = Avvia { $command } su un server di lavoro. Puoi scrivere alla sessione da Gasho e usarla anche dall’app ufficiale.
 clone-launch-no-server = Nessun server di lavoro può avviare una sessione. Ne serve uno connesso e in grado di aprire terminali per le sessioni (vedi la riga sui terminali in gasho-daemon doctor).
 clone-launch-server = Server di lavoro
 clone-launch-name = Nome (opzionale)
@@ -36,12 +36,12 @@ clone-launch-new-folder-name = Nome della cartella da creare in quella seleziona
 clone-launch-make = Crea
 clone-launch-making = Creazione in corso…
 clone-launch-made = Cartella creata e selezionata
-clone-launch-not-made = Impossibile creare la cartella
+clone-launch-not-made = Impossibile creare la cartella.
 clone-launch-repo = Repository (owner/name o un URL di GitHub)
 clone-launch-repo-example = Es.: owner/repo
 clone-launch-clone-name = Nome della cartella (opzionale; se vuoto, il nome del repository)
 clone-launch-clone-name-empty = Inserisci un nome per la cartella in cui clonare.
-clone-launch-clone-note = Esegue gh repo clone con la GitHub CLI su { $server }. gh deve aver effettuato l’accesso. I repository grandi richiedono qualche minuto.
+clone-launch-clone-note = Esegue { $command } con la GitHub CLI su { $server }. gh deve aver effettuato l’accesso. I repository grandi richiedono qualche minuto.
 clone-launch-clone = Clona
 clone-launch-cloning = Clonazione in corso…
 clone-launch-cloned = { $repo } clonato

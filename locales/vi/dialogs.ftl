@@ -6,7 +6,6 @@
 
 ## Several of the dialogs
 
-dialogs-lost = Đã mất kết nối nên không rõ kết quả. Nếu chưa gửi được, hãy gửi lại.
 dialogs-daemon-too-old = Cập nhật gasho-daemon trên { $name } lên 0.9.0 trở lên để dùng.
 dialogs-working-server = Máy chủ làm việc
 dialogs-sessions = { $count } phiên
@@ -79,7 +78,6 @@ dialogs-changes-unpushed = { $count } commit chưa push
 dialogs-worktree-kept = Worktree chưa bị xóa vì còn { $changes }. Nếu xóa, những thay đổi này sẽ mất.
 dialogs-worktree-removing = Đang được xóa.
 dialogs-worktree-server-gone = Máy chủ làm việc của worktree này không còn trong danh sách.
-dialogs-worktree-remove-not-sent = Đã mất kết nối trước khi gửi yêu cầu xóa.
 dialogs-bulk-remove-title = Xóa { $count } worktree?
 dialogs-bulk-remove-kept = Các cuộc trò chuyện vẫn được giữ trên máy chủ làm việc của chúng.
 dialogs-bulk-remove-left-out = Các worktree sẽ không bị xóa
@@ -157,5 +155,6 @@ dialogs-menu-account-add = Thêm vào { $server }
 dialogs-menu-account-add-old = Cập nhật gasho-daemon để dùng
 dialogs-menu-account-default = Đặt mặc định cho { $provider }
 dialogs-menu-account-cvp = Đã bật CVP
+dialogs-menu-account-cvp-note = Hiện “CVP” bên cạnh tên mô hình trong các phiên Opus, Sonnet và Mythos
 dialogs-menu-account-remove = Gỡ…
 dialogs-menu-account-logout = Đăng xuất…

@@ -9,6 +9,8 @@
 devices-title = Perangkat
 devices-machines = Server kerja
 devices-browsers = Browser
+devices-add-machine = Daftarkan server kerja
+devices-add-browser = Daftarkan browser
 devices-shown-once-connected = Ditampilkan setelah terhubung ke server Gasho.
 devices-no-machines = Belum ada server kerja
 devices-no-senju = Belum ada Senju
@@ -45,6 +47,7 @@ devices-check-failed = Gagal memeriksa versi terbaru
 devices-latest-unknown = Versi terbaru belum diketahui
 devices-all-latest = Semua sudah versi terbaru
 devices-checked = Diperiksa { $ago }
+devices-check-now = Periksa sekarang
 
 ## The steps of an update
 
@@ -69,6 +72,7 @@ devices-hub-version-unknown = gasho-hub · versi tidak diketahui
 devices-version-unknown = versi tidak diketahui
 devices-not-connected-yet = Belum terhubung
 devices-this-device = Perangkat ini
+devices-last-seen = Terakhir terhubung
 devices-queued = Dalam antrean
 
 ## What a card says when something is to be done about it
@@ -100,11 +104,13 @@ devices-update-machine-title = Perbarui gasho-daemon di “{ $name }” ke { $ve
 devices-revert-machine-title = Kembalikan gasho-daemon di “{ $name }” ke { $version }?
 devices-update-hub-title = Perbarui server Gasho ke { $version }?
 devices-revert-hub-title = Kembalikan server Gasho ke { $version }?
-devices-update-all-title = Perbarui { $count } item secara berurutan?
+devices-update-all-title = Perbarui { $count } item?
+devices-update-all-title-to = Perbarui { $count } item ke { $version }?
 devices-update-run = Perbarui
 devices-revert-run = Kembalikan
 devices-update-starting = Memulai…
 devices-changes-since = Lihat perubahan sejak { $version } di GitHub
+devices-changes-tip = Lihat perubahan di GitHub
 devices-machine-switches = Beralih ke { $version } yang sudah terinstal, lalu memulai ulang gasho-daemon.
 devices-machine-installs = Menginstal { $version }, memeriksa apakah versi itu dapat dijalankan, lalu beralih ke versi itu dan memulai ulang gasho-daemon. Jika tidak berhasil, tidak ada yang diubah.
 devices-machine-restart = Sesi tetap berjalan. Selama dimulai ulang (sekitar 10 detik), Gasho tidak menerima kabar apa pun dari server kerja ini.
@@ -118,7 +124,7 @@ devices-hub-drains = Sebelum dimulai ulang, server Gasho menunggu perintah yang 
 devices-hub-restart = Selama dimulai ulang (beberapa detik), Anda tidak dapat terhubung ke Gasho. Sesi tetap berjalan di server kerja.
 devices-hub-goes-back = Jika versi baru tidak berjalan dengan baik (berhenti dalam 1 menit), versi sebelumnya dikembalikan secara otomatis.
 devices-hub-reloads = Halaman yang terbuka dimuat ulang ke tampilan baru setelah terhubung lagi. Halaman dengan tulisan yang belum dikirim di kotak pesan bertanya dahulu sebelum dimuat ulang.
-devices-update-all-note = Pembaruan dilakukan dari atas ke bawah, masing-masing setelah yang sebelumnya selesai. Yang tidak berhasil dibiarkan tanpa perubahan, dan sisanya dilanjutkan. Jika Anda meninggalkan halaman ini, sisanya tidak diperbarui.
+devices-update-all-note = Pembaruan dilakukan berurutan dari atas ke bawah. Sesi tidak berhenti. Jika Anda meninggalkan halaman ini, sisanya tidak diperbarui.
 
 ## Why an update did not go
 
@@ -127,7 +133,6 @@ devices-start-unconfirmed = Gagal memastikan bahwa pembaruan sudah dimulai.
 devices-start-failed = Gagal memulai pembaruan.
 devices-start-failed-why = Gagal memulai pembaruan
 devices-not-started = Gagal memulai pembaruan ke { $version }. { $why }
-devices-result-unknown = Koneksi ke server Gasho terputus, jadi hasilnya tidak diketahui.
 devices-gave-up = Pembaruan ke { $version } belum selesai setelah 10 menit, jadi sisanya dilanjutkan tanpa menunggunya.
 
 ## The dialogs that rename a device and take its registration back
@@ -156,6 +161,7 @@ devices-code-expired = Kedaluwarsa
 devices-code-again = Dapatkan kode baru
 devices-register-browser = Buka Gasho di perangkat baru, lalu masukkan kode ini.
 devices-register-machine = Jalankan perintah ini di mesin yang ingin Anda daftarkan.
+devices-register-copy = Salin kode pendaftaran
 
 ## Claude Codes started outside Gasho (src/outside.rs)
 

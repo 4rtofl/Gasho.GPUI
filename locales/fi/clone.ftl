@@ -8,7 +8,7 @@
 
 clone-launch-title = Käynnistä uusi istunto
 clone-launch-note = Käynnistää istunnon työpalvelimella. Voit kirjoittaa sille Gashosta.
-clone-launch-note-claude = Käynnistää työpalvelimella komennon claude --remote-control. Voit kirjoittaa istunnolle Gashosta ja käyttää sitä myös virallisesta sovelluksesta.
+clone-launch-note-claude = Käynnistää työpalvelimella komennon { $command }. Voit kirjoittaa istunnolle Gashosta ja käyttää sitä myös virallisesta sovelluksesta.
 clone-launch-no-server = Mikään työpalvelin ei voi käynnistää istuntoa. Tarvitset työpalvelimen, joka on yhteydessä ja voi avata istunnoille päätteitä (katso päätteitä koskeva rivi komennon gasho-daemon doctor tulosteesta).
 clone-launch-server = Työpalvelin
 clone-launch-name = Nimi (valinnainen)
@@ -36,12 +36,12 @@ clone-launch-new-folder-name = Valittuun kansioon luotavan kansion nimi
 clone-launch-make = Luo
 clone-launch-making = Luodaan…
 clone-launch-made = Kansio luotiin ja valittiin
-clone-launch-not-made = Kansion luonti ei onnistunut
+clone-launch-not-made = Kansion luonti ei onnistunut.
 clone-launch-repo = Repo (owner/name tai GitHubin URL)
 clone-launch-repo-example = Esim. owner/repo
 clone-launch-clone-name = Kansion nimi (valinnainen, tyhjänä käytetään repon nimeä)
 clone-launch-clone-name-empty = Anna nimi kansiolle, johon kloonataan.
-clone-launch-clone-note = Suorittaa komennon gh repo clone GitHub CLI:llä työpalvelimella { $server }. gh:n on oltava kirjautuneena. Suurten repojen kloonaus kestää muutaman minuutin.
+clone-launch-clone-note = Suorittaa komennon { $command } GitHub CLI:llä työpalvelimella { $server }. gh:n on oltava kirjautuneena. Suurten repojen kloonaus kestää muutaman minuutin.
 clone-launch-clone = Kloonaa
 clone-launch-cloning = Kloonataan…
 clone-launch-cloned = { $repo } kloonattiin

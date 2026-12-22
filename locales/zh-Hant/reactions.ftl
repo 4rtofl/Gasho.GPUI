@@ -10,6 +10,7 @@ reactions-automations = 自動化
 reactions-automations-list = 所有自動化
 reactions-automations-none = 還沒有自動化。在工作階段中提出要求就能建立，例如「PR 收到審查時，執行 /auto-review-triage」。
 reactions-with-chrome = 搭配 Chrome
+reactions-with-chrome-tip = 啟動的工作階段可以使用 Claude in Chrome
 reactions-draft = 草稿（尚未決定什麼時候做什麼）
 reactions-conditions = 條件：{ $conditions }
 reactions-folder-undecided = 尚未決定
@@ -35,6 +36,7 @@ reactions-older-daemon = { $names } 的 gasho-daemon 版本過舊，因此這裡
 reactions-not-found = 找不到這個 Reaction。它可能已被刪除，或所在的工作伺服器目前離線。
 reactions-chat-preparing = 正在準備對話…
 reactions-chat-failed = 無法準備對話。
+reactions-offline = { $server } 目前離線。恢復連線後，就能從上次的地方繼續對話。
 reactions-intro-draft = 在這個對話中決定什麼時候做什麼。例如，你可以寫「4rtofl/Gasho.Epic 的 PR 收到要求變更的審查時，在它的 worktree 中執行 /auto-review-triage」。
 reactions-intro = 在這個對話中，你可以變更事件、條件和提示詞，也可以暫停執行。每次執行的結果都會張貼在這裡。
 reactions-pause = 暫停
@@ -58,6 +60,7 @@ reactions-name-empty = 請輸入名稱。
 reactions-name-long = 名稱最多 { $max } 個字元。
 reactions-name-taken = 這台工作伺服器上已有同名的 Reaction。
 reactions-not-created = 無法建立。
+reactions-not-run = 無法執行。
 
 ## What starts it (src/automation.rs)
 
@@ -135,7 +138,7 @@ reactions-sort-automation = 排序：自動化
 reactions-sort-reaction = 排序：Reaction
 reactions-name-deleted = { $name }（已刪除）
 reactions-history-not-loaded = 無法載入執行記錄。
-reactions-failed = 操作失敗。
+reactions-history-failed = { $server }：{ $why }
 
 ## A post in its conversation
 

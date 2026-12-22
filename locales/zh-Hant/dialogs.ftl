@@ -6,7 +6,6 @@
 
 ## Several of the dialogs
 
-dialogs-lost = 連線已中斷，結果不明。如果沒有送達，請再傳送一次。
 dialogs-daemon-too-old = 將 { $name } 的 gasho-daemon 更新到 0.9.0 以上的版本即可使用。
 dialogs-working-server = 工作伺服器
 dialogs-sessions = { $count } 個工作階段
@@ -79,7 +78,6 @@ dialogs-changes-unpushed = { $count } 個未 push 的 commit
 dialogs-worktree-kept = 因為有 { $changes }，所以沒有刪除。如果刪除，這些內容就會遺失。
 dialogs-worktree-removing = 正在刪除。
 dialogs-worktree-server-gone = 所在的工作伺服器已不在清單中。
-dialogs-worktree-remove-not-sent = 連線已中斷，因此沒有送出刪除要求。
 dialogs-bulk-remove-title = 要刪除 { $count } 個 worktree 嗎？
 dialogs-bulk-remove-kept = 對話會保留在各自的工作伺服器上。
 dialogs-bulk-remove-left-out = 不會刪除的 worktree
@@ -157,5 +155,6 @@ dialogs-menu-account-add = 新增到 { $server }
 dialogs-menu-account-add-old = 更新 gasho-daemon 即可使用
 dialogs-menu-account-default = 設為 { $provider } 的預設
 dialogs-menu-account-cvp = 啟用 CVP
+dialogs-menu-account-cvp-note = 在 Opus、Sonnet、Mythos 工作階段的模型名稱旁顯示「CVP」
 dialogs-menu-account-remove = 移除…
 dialogs-menu-account-logout = 登出…

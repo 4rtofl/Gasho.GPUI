@@ -6,7 +6,6 @@
 
 ## Several of the dialogs
 
-dialogs-lost = Koneksi terputus, jadi hasilnya tidak diketahui. Jika belum terkirim, kirim lagi.
 dialogs-daemon-too-old = Perbarui gasho-daemon di { $name } ke 0.9.0 atau yang lebih baru untuk menggunakan ini.
 dialogs-working-server = Server kerja
 dialogs-sessions = { $count } sesi
@@ -79,7 +78,6 @@ dialogs-changes-unpushed = { $count } commit yang belum di-push
 dialogs-worktree-kept = Worktree tidak dihapus karena memiliki { $changes }. Jika dihapus, semua itu akan hilang.
 dialogs-worktree-removing = Sedang dihapus.
 dialogs-worktree-server-gone = Server kerjanya sudah tidak ada di daftar.
-dialogs-worktree-remove-not-sent = Koneksi terputus sebelum permintaan penghapusan dikirim.
 dialogs-bulk-remove-title = Hapus { $count } worktree?
 dialogs-bulk-remove-kept = Percakapannya tetap ada di server kerja masing-masing.
 dialogs-bulk-remove-left-out = Worktree yang tidak akan dihapus
@@ -157,5 +155,6 @@ dialogs-menu-account-add = Tambahkan ke { $server }
 dialogs-menu-account-add-old = Perbarui gasho-daemon untuk memakainya
 dialogs-menu-account-default = Jadikan default { $provider }
 dialogs-menu-account-cvp = CVP aktif
+dialogs-menu-account-cvp-note = Tampilkan “CVP” di samping nama model pada sesi Opus, Sonnet, dan Mythos
 dialogs-menu-account-remove = Hapus…
 dialogs-menu-account-logout = Logout…

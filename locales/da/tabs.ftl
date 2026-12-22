@@ -43,6 +43,7 @@ tabs-history-open = Åbn
 
 tabs-home = Hjem
 tabs-session-account = Sessionens konto (ikke standardkontoen)
+tabs-session-api = Sessionens API-forbindelse ({ $model })
 tabs-waiting = Venter på dig
 tabs-files = Filer
 tabs-files-tip = Åbn filerne i sessionens mappe

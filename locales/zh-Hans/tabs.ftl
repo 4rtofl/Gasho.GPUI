@@ -37,6 +37,7 @@ tabs-history-open = 打开
 
 tabs-home = 首页
 tabs-session-account = 此会话的账号（非默认）
+tabs-session-api = 此会话的 API 连接（{ $model }）
 tabs-waiting = 等待确认
 tabs-files = 文件
 tabs-files-tip = 打开此会话文件夹中的文件

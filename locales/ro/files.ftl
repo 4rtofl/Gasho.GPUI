@@ -62,7 +62,6 @@ files-empty-file = Acest fișier este gol.
 ## Saving a file
 
 files-not-saved = Nu s-a putut salva fișierul.
-files-write-uncertain = Conexiunea s-a pierdut, așa că nu se știe dacă fișierul a fost scris.
 files-conflict = Acest fișier s-a schimbat de când ați început editarea (poate l-a modificat Claude). Dacă îl suprascrieți, acele modificări se pierd.
 files-conflict-refused = Fișierul nu a fost salvat. S-a schimbat de când ați început editarea (poate l-a modificat Claude). Dacă îl suprascrieți, acele modificări se pierd.
 files-overwrite = Suprascrie

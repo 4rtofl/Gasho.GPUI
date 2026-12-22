@@ -12,13 +12,17 @@ app-notification-question = { $session } ada soalan untuk anda
 app-notification-plan = { $session } menunggu anda meluluskan rancangannya
 app-notification-permission = { $session } menunggu kebenaran anda
 app-notification-idle = { $session } sedia untuk input
+app-notice-done = Telah selesai
+app-notice-permission = Menunggu anda
+app-notice-idle = Sedia untuk input
+app-notice-error = Terhenti kerana ralat
 app-notification-open = Buka
 
 ## Before the connection (src/ui/auth.rs)
 
-app-connecting = Menyambung ke gasho-hub…
-app-connect-failed = Tidak dapat menyambung ke gasho-hub
-app-connect-failed-note = Semak URL pelayan, kemudian sambung semula.
+app-connecting = Menyambung ke pelayan Gasho…
+app-connect-failed = Tidak dapat menyambung ke pelayan Gasho
+app-connect-failed-note = Sedang mencuba lagi secara automatik. Jika anda telah menukar URL, tekan “Sambung semula”.
 app-server-url = URL pelayan
 app-reconnect = Sambung semula
 app-register-again = Daftar semula
@@ -81,7 +85,6 @@ app-palette-folder = Folder { $folder }
 
 ## The fields made with the window (src/ui/mod.rs): what each says while it is empty
 
-app-new-name = Nama baharu
 app-new-heading-name = Nama bagi tajuk baharu
 app-heading-name = Nama tajuk
 app-filter-conversations = Tapis mengikut gesaan atau baris pertama
@@ -102,12 +105,9 @@ app-agent-needs-model = Untuk menggunakannya, tetapkan model dan kunci API dalam
 app-agent-needs-login = Untuk menggunakannya, jalankan { $command } pada { $server }.
 app-agent-not-checked = Tidak dapat menyemak { $agent } pada { $server }.
 app-launch-tip = { $action }: { $agent } (klik kanan atau tekan lama untuk memilih ejen)
-app-no-server-launches = Tiada pelayan kerja yang boleh memulakan sesi.
 app-folder-missing = Masukkan folder.
 app-launched = Telah dimulakan
 app-launched-warning = Telah dimulakan ({ $warning })
-app-launch-failed = Tidak dapat memulakannya
-app-launch-failed-why = Tidak dapat memulakannya: { $error }
 app-not-launched = Tidak dapat memulakannya.
 app-not-launched-in = Sesi baharu dalam “{ $worktree }”: { $why }
 app-unknown-reason = sebab tidak diketahui
@@ -116,21 +116,13 @@ app-register-folder-in-menu = Anda boleh menambah folder ini melalui “Urus rep
 
 ## The open session (src/ui/mod.rs)
 
-app-result-lost = Sambungan terputus sebelum hasilnya diterima. Jika tidak sampai, hantar sekali lagi.
-app-refused = gasho-hub tidak menerimanya: { $error }
 app-send-failed = Tidak dapat menghantarnya
-app-send-failed-why = Tidak dapat menghantarnya: { $error }
 app-not-sent = Tidak dapat menghantarnya.
 app-sent-unknown = Sambungan ke pelayan Gasho terputus, jadi gesaan anda mungkin tidak dihantar. Gesaan yang tiba semasa Claude bekerja akan muncul dalam perbualan setelah kerja selesai. Jika tidak muncul, letakkannya semula dalam kotak mesej dan hantar sekali lagi.
 app-sent-unknown-unread = Sambungan ke pelayan Gasho terputus, jadi gesaan anda mungkin tidak dihantar. Gesaan yang tiba semasa Claude bekerja akan muncul dalam perbualan setelah kerja selesai. Tatal ke atas untuk memuatkan perbualan yang berlaku semasa sambungan terputus. Jika tiada di situ juga, letakkannya semula dalam kotak mesej dan hantar sekali lagi.
-app-hub-connection-lost = Sambungan ke gasho-hub terputus.
-app-resume-unknown = Sambungan terputus, jadi sesi mungkin tidak diteruskan.
-app-stopped = Dihentikan
-app-stop-failed = Tidak dapat menghentikannya
 app-task-not-stopped = Tidak dapat menghentikannya.
-app-task-stop-failed = Tidak dapat menghentikannya
 app-not-answered = Tidak dapat menghantar jawapan.
-app-cancel-failed = Tidak dapat membatalkannya
+app-cancel-failed = Tidak dapat membatalkannya.
 app-background-not-kept = Tidak dapat menyimpan sama ada senarai latar belakang dibuka. { $error }
 app-skills-outdated = Versi gasho-daemon pada pelayan kerja ini terlalu lama untuk mencadangkan kemahiran. Kemas kini gasho-daemon.
 app-skills-failed = Tidak dapat memuatkan kemahiran: { $error }
@@ -151,14 +143,13 @@ app-file-not-saved = Tidak dapat menyimpannya: { $error }
 
 app-history-not-loaded = Tidak dapat memuatkan perbualan lalu.
 app-history-not-reopened = Tidak dapat membuka semula perbualan.
-app-history-read-failed = Tidak dapat memuatkan sejarah. { $error }
-app-history-resume-failed = Tidak dapat meneruskannya. { $error }
 
 ## Told over the page (src/ui/mod.rs)
 
 app-log-out-failed = Tidak dapat log keluar: { $error }
-app-not-marked-read = Tidak dapat menandakannya sebagai dibaca: { $error }
-app-worktree-not-moved = Tidak dapat memindahkan “{ $worktree }” ({ $reason }).
+app-worktree-not-moved = Tidak dapat memindahkan { $worktrees } ({ $reason }).
+app-worktree-not-moved-first = “{ $worktree }”
+app-worktree-not-moved-next = { $worktrees }, “{ $worktree }”
 app-sidebar-not-kept = Tidak dapat menyimpan keadaan bar sisi. { $error }
 
 ## An agent on a working server (src/state.rs)
@@ -206,22 +197,24 @@ app-config-failed = Tidak dapat membaca atau menulis fail tetapan: { $error }
 
 ## Errors of gasho-hub's answers (src/hub.rs)
 
-app-hub-unauthorized = Pendaftaran peranti ini tidak lagi sah. Daftarkannya semula.
+app-hub-unauthorized = Peranti ini tidak didaftarkan.
 app-hub-too-old = Versi gasho-hub ini terlalu lama. Protokolnya ialah { $protocol }, sedangkan aplikasi ini berfungsi dengan { $from }–{ $to }.
 app-hub-too-new = Versi aplikasi GPUI ini terlalu lama. Protokol gasho-hub ialah { $protocol }, sedangkan aplikasi ini berfungsi dengan { $from }–{ $to }.
 app-hub-url = URL mesti bermula dengan http:// atau https://: { $url }
-app-hub-not-there = { $url } tidak menjawab sebagai gasho-hub ({ $why }). { $then }
-app-hub-not-where-told = { $hub }, yang ditunjukkan oleh { $url }, tidak menjawab sebagai gasho-hub ({ $why })
-app-hub-no-answer = Tidak dapat menyambung: { $error }
-app-hub-unreachable = Tidak dapat menyambung ke gasho-hub: { $error }
-app-hub-status = { $what } memulangkan { $status }
-app-hub-status-why = gasho-hub memulangkan { $status }: { $why }
-app-hub-odd-answer = Jawapan daripada { $path } bukan dalam bentuk jawapan gasho-hub
+app-hub-not-there = { $url } tidak menjawab sebagai pelayan Gasho ({ $why }). { $then }
+app-hub-not-where-told = { $hub }, yang ditunjukkan oleh { $url }, tidak menjawab sebagai pelayan Gasho ({ $why })
+app-hub-unreachable = Tidak dapat menyambung ke pelayan Gasho.
+app-hub-status = { $path } memulangkan { $status }
+app-hub-status-alone = Pelayan Gasho memulangkan { $status }
+app-hub-status-why = Pelayan Gasho memulangkan { $status }: { $why }
+app-hub-odd-answer = Jawapan daripada { $path } bukan dalam bentuk jawapan pelayan Gasho
 app-hub-not-ok = { $path } memulangkan ok: false
-app-hub-path-unread = Tidak dapat membaca { $path }: { $error }
 app-hub-not-json = Jawapan daripada { $path } bukan JSON dengan { "{" }"hub"{ "}" }
 app-hub-not-url = Nilai hub dalam { $path } bukan URL: { $value }
-app-hub-no-cookie = Jawapan gasho-hub tidak mengandungi kuki gasho_device
+app-hub-no-cookie = Jawapan pelayan Gasho tidak mengandungi kuki gasho_device
+app-hub-refused-too-often = Terlalu banyak percubaan. Tunggu beberapa minit, kemudian masukkan kod sekali lagi.
+app-hub-refused-code = Kod ini salah, sudah digunakan atau sudah tamat tempoh.
+app-hub-refused = Ralat ({ $status }): { $why }
 app-hub-answer-unread = Tidak dapat membaca jawapan: { $error }
 app-hub-file-unread = Tidak dapat membaca fail ({ $status })
 app-hub-file-unread-why = Tidak dapat membaca fail ({ $status }): { $why }
@@ -242,7 +235,6 @@ app-ws-url = Tidak dapat menyambung ke { $url }: { $error }
 app-ws-cookie = Tidak dapat memasukkan token yang disimpan ke dalam kuki
 app-ws-no-wait = Tidak dapat menyediakan mekanisme menunggu WebSocket: { $error }
 app-ws-no-thread = Tidak dapat memulakan bebenang WebSocket: { $error }
-app-ws-over = Sambungan ke gasho-hub sudah ditutup
 app-ws-handshake = Jabat tangan tamat masa
 app-ws-ping = gasho-hub tidak menjawab ping
 app-ws-closed = gasho-hub menutup sambungan

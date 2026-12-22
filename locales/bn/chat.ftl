@@ -62,8 +62,11 @@ chat-no-session-id = কোনো সেশন ID ফেরত আসেনি�
 chat-session-missing = আবার চালু করা সেশনটি খুঁজে পাওয়া যাচ্ছে না।
 chat-session-ended = চ্যাটের সেশনটি শেষ হয়েছে।
 chat-session-not-ended = সেশনটি শেষ করা যায়নি: { $error }
-chat-session-not-kept = সেশনটি চ্যাটের তালিকায় সেভ করা যায়নি। { $error }
-chat-result-lost = সংযোগ বিচ্ছিন্ন হয়ে গেছে, তাই ফলাফল জানা যায়নি।
+chat-session-not-kept = সেশনটি চ্যাটের তালিকায় সেভ করা যায়নি: { $error }
+chat-launched-not-kept = সেশন শুরু হয়েছে, কিন্তু সেটি চ্যাটের তালিকায় সেভ করা যায়নি: { $error }
+chat-resumed-not-kept = কথোপকথন আবার চালু হয়েছে, কিন্তু সেটি চ্যাটের তালিকায় সেভ করা যায়নি: { $error }
+chat-setting-not-kept = সেভ করা যায়নি: { $why }
+chat-value-not-saved = মানটি সেভ করা যায়নি।
 chat-answer-unread = Just Chat-এর সাড়া পড়া যায়নি। { $error }
 
 ## What gasho-daemon's log of operations says was done

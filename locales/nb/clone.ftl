@@ -8,7 +8,7 @@
 
 clone-launch-title = Start en ny økt
 clone-launch-note = Starter en økt på en arbeidsserver. Du kan skrive til den fra Gasho.
-clone-launch-note-claude = Starter claude --remote-control på en arbeidsserver. Du kan skrive til den fra Gasho, og også bruke den fra den offisielle appen.
+clone-launch-note-claude = Starter { $command } på en arbeidsserver. Du kan skrive til den fra Gasho, og også bruke den fra den offisielle appen.
 clone-launch-no-server = Ingen arbeidsserver kan starte en økt. Du trenger en som er tilkoblet og kan åpne terminaler for økter (se linjen om terminaler i gasho-daemon doctor).
 clone-launch-server = Arbeidsserver
 clone-launch-name = Navn (valgfritt)
@@ -36,12 +36,12 @@ clone-launch-new-folder-name = Navn på mappen som skal opprettes i den valgte m
 clone-launch-make = Opprett
 clone-launch-making = Oppretter …
 clone-launch-made = Mappen er opprettet og valgt
-clone-launch-not-made = Kunne ikke opprette mappen
+clone-launch-not-made = Kunne ikke opprette mappen.
 clone-launch-repo = Repo (owner/name eller en GitHub-URL)
 clone-launch-repo-example = Eksempel: owner/repo
 clone-launch-clone-name = Mappenavn (valgfritt; hvis tomt brukes navnet på repoet)
 clone-launch-clone-name-empty = Skriv inn et navn på mappen det skal klones til.
-clone-launch-clone-note = Kjører gh repo clone med GitHub CLI på { $server }. gh må være logget inn. Store repoer tar noen minutter.
+clone-launch-clone-note = Kjører { $command } med GitHub CLI på { $server }. gh må være logget inn. Store repoer tar noen minutter.
 clone-launch-clone = Klon
 clone-launch-cloning = Kloner …
 clone-launch-cloned = Klonet { $repo }

@@ -35,6 +35,7 @@ plugins-confirm-update = 更新
 
 plugins-actions = { $count } 种操作
 plugins-asks = 它会请求 Gasho 执行的操作
+plugins-runs = 它会运行的命令
 plugins-install = 安装
 plugins-installing = 正在安装…
 plugins-installed = 已安装
@@ -51,6 +52,7 @@ plugins-may-remove-session = 删除会话
 plugins-may-remove-worktree = 删除 worktree
 plugins-may-notification = 接收会话通知
 plugins-may-terminal = 打开终端
+plugins-may-process = 运行命令
 plugins-permissions = 权限：{ $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
@@ -117,8 +119,6 @@ plugins-not-updated = 更新失败。
 plugins-not-updated-to = 无法更新到 { $version }。
 plugins-not-removed = 卸载失败。
 plugins-failed-why = { $failed }{ $why }
-plugins-waiting = 另一项更改仍在进行中。
 plugins-is-missing = 未安装该插件。
 plugins-is-disabled = 该插件已禁用。
 plugins-api-unsupported = 不支持此版本的插件 API。
-plugins-result-unknown = 与 Gasho 服务器的连接已断开，结果未知。

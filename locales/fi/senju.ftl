@@ -37,7 +37,6 @@ senju-ask-refuse-tip = Kieltää eikä kysy uudelleen tässä istunnossa. Mukaan
 senju-revoke = Peru lupa
 senju-grant = Salli näyttö
 senju-not-revoked = Luvan peruminen ei onnistunut.
-senju-connection-lost = Yhteys katkesi, joten tulos ei ole tiedossa.
 
 ## The dialog that allows a session a screen
 

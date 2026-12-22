@@ -12,13 +12,17 @@ app-notification-question = Relace { $session } má na vás otázku
 app-notification-plan = Relace { $session } čeká, až schválíte plán
 app-notification-permission = Relace { $session } čeká na vaše povolení
 app-notification-idle = Relace { $session } je připravená na další prompt
+app-notice-done = Odpověď je hotová
+app-notice-permission = Čeká na vás
+app-notice-idle = Připraveno na prompt
+app-notice-error = Zastaveno kvůli chybě
 app-notification-open = Otevřít
 
 ## Before the connection (src/ui/auth.rs)
 
-app-connecting = Připojuje se k serveru gasho-hub…
-app-connect-failed = Nelze se připojit k serveru gasho-hub
-app-connect-failed-note = Zkontrolujte URL serveru a připojte se znovu.
+app-connecting = Připojuje se k serveru Gasho…
+app-connect-failed = Nelze se připojit k serveru Gasho
+app-connect-failed-note = Připojení se automaticky zkouší znovu. Pokud jste změnili URL, stiskněte „Znovu připojit“.
 app-server-url = URL serveru
 app-reconnect = Znovu připojit
 app-register-again = Znovu zaregistrovat
@@ -81,7 +85,6 @@ app-palette-folder = Složka { $folder }
 
 ## The fields made with the window (src/ui/mod.rs): what each says while it is empty
 
-app-new-name = Nový název
 app-new-heading-name = Název nové sekce
 app-heading-name = Název sekce
 app-filter-conversations = Filtrovat podle promptu nebo prvního řádku
@@ -102,12 +105,9 @@ app-agent-needs-model = Chcete-li ho používat, nastavte model a klíč API v ~
 app-agent-needs-login = Chcete-li ho používat, spusťte { $command } na pracovním serveru { $server }.
 app-agent-not-checked = Nelze ověřit stav agenta { $agent } na pracovním serveru { $server }.
 app-launch-tip = { $action }: { $agent } (agenta vyberete kliknutím pravým tlačítkem nebo dlouhým stisknutím)
-app-no-server-launches = Relaci nemůže spustit žádný pracovní server.
 app-folder-missing = Zadejte složku.
 app-launched = Spuštěno
 app-launched-warning = Spuštěno ({ $warning })
-app-launch-failed = Spuštění se nezdařilo
-app-launch-failed-why = Spuštění se nezdařilo: { $error }
 app-not-launched = Spuštění se nezdařilo.
 app-not-launched-in = Nová relace ve worktree „{ $worktree }“: { $why }
 app-unknown-reason = neznámý důvod
@@ -116,21 +116,13 @@ app-register-folder-in-menu = Tuto složku můžete přidat příkazem „Přida
 
 ## The open session (src/ui/mod.rs)
 
-app-result-lost = Spojení se přerušilo dřív, než přišel výsledek. Pokud se nic neodeslalo, odešlete to znovu.
-app-refused = gasho-hub požadavek nepřijal: { $error }
 app-send-failed = Odeslání se nezdařilo
-app-send-failed-why = Odeslání se nezdařilo: { $error }
 app-not-sent = Odeslání se nezdařilo.
 app-sent-unknown = Spojení se serverem Gasho se přerušilo, takže prompt možná nebyl odeslán. Prompt, který dorazí, když Claude pracuje, se v konverzaci objeví až po dokončení práce. Pokud se neobjeví, vraťte ho do pole pro zprávu a odešlete znovu.
 app-sent-unknown-unread = Spojení se serverem Gasho se přerušilo, takže prompt možná nebyl odeslán. Prompt, který dorazí, když Claude pracuje, se v konverzaci objeví až po dokončení práce. Posunutím nahoru načtete, co v konverzaci během odpojení přibylo. Pokud prompt není ani tam, vraťte ho do pole pro zprávu a odešlete znovu.
-app-hub-connection-lost = Spojení se serverem gasho-hub se přerušilo.
-app-resume-unknown = Spojení se přerušilo, takže se relace možná neobnovila.
-app-stopped = Přerušeno
-app-stop-failed = Přerušení se nezdařilo
 app-task-not-stopped = Zastavení se nezdařilo.
-app-task-stop-failed = Zastavení se nezdařilo
 app-not-answered = Odpověď se nepodařilo odeslat.
-app-cancel-failed = Zrušení se nezdařilo
+app-cancel-failed = Zrušení se nezdařilo.
 app-background-not-kept = Nepodařilo se uložit, jestli je seznam úloh na pozadí rozbalený. { $error }
 app-skills-outdated = gasho-daemon na tomto pracovním serveru je na navrhování dovedností příliš starý. Aktualizujte gasho-daemon.
 app-skills-failed = Nepodařilo se načíst dovednosti: { $error }
@@ -151,14 +143,13 @@ app-file-not-saved = Uložení se nezdařilo: { $error }
 
 app-history-not-loaded = Nepodařilo se načíst minulé konverzace.
 app-history-not-reopened = Konverzaci se nepodařilo znovu otevřít.
-app-history-read-failed = Nepodařilo se načíst historii. { $error }
-app-history-resume-failed = Obnovení se nezdařilo. { $error }
 
 ## Told over the page (src/ui/mod.rs)
 
 app-log-out-failed = Odhlášení se nezdařilo: { $error }
-app-not-marked-read = Nepodařilo se označit jako přečtené: { $error }
-app-worktree-not-moved = Nepodařilo se přesunout „{ $worktree }“ ({ $reason }).
+app-worktree-not-moved = Nepodařilo se přesunout { $worktrees } ({ $reason }).
+app-worktree-not-moved-first = „{ $worktree }“
+app-worktree-not-moved-next = { $worktrees }, „{ $worktree }“
 app-sidebar-not-kept = Nepodařilo se uložit stav bočního panelu. { $error }
 
 ## An agent on a working server (src/state.rs)
@@ -218,22 +209,24 @@ app-config-failed = Soubor nastavení nelze číst nebo zapisovat: { $error }
 
 ## Errors of gasho-hub's answers (src/hub.rs)
 
-app-hub-unauthorized = Registrace tohoto zařízení už neplatí. Zaregistrujte ho znovu.
+app-hub-unauthorized = Toto zařízení není zaregistrované.
 app-hub-too-old = Tento gasho-hub je příliš starý. Jeho protokol je { $protocol }, tato aplikace podporuje { $from }–{ $to }.
 app-hub-too-new = Tato aplikace GPUI je příliš stará. Protokol gasho-hub je { $protocol }, tato aplikace podporuje { $from }–{ $to }.
 app-hub-url = URL musí začínat http:// nebo https://: { $url }
-app-hub-not-there = { $url } neodpovídá jako gasho-hub ({ $why }). { $then }
-app-hub-not-where-told = { $hub }, kam odkazuje { $url }, neodpovídá jako gasho-hub ({ $why })
-app-hub-no-answer = Nelze se připojit: { $error }
-app-hub-unreachable = Nelze se připojit k serveru gasho-hub: { $error }
-app-hub-status = { $what } vrací { $status }
-app-hub-status-why = gasho-hub vrací { $status }: { $why }
-app-hub-odd-answer = Odpověď z { $path } nemá podobu odpovědi gasho-hub
+app-hub-not-there = { $url } neodpovídá jako server Gasho ({ $why }). { $then }
+app-hub-not-where-told = { $hub }, kam odkazuje { $url }, neodpovídá jako server Gasho ({ $why })
+app-hub-unreachable = Nelze se připojit k serveru Gasho.
+app-hub-status = { $path } vrací { $status }
+app-hub-status-alone = Server Gasho vrací { $status }
+app-hub-status-why = Server Gasho vrací { $status }: { $why }
+app-hub-odd-answer = Odpověď z { $path } nemá podobu odpovědi serveru Gasho
 app-hub-not-ok = { $path } vrací ok: false
-app-hub-path-unread = Nelze přečíst { $path }: { $error }
 app-hub-not-json = Odpověď z { $path } není JSON s { "{" }"hub"{ "}" }
 app-hub-not-url = Hodnota hub v { $path } není URL: { $value }
-app-hub-no-cookie = V odpovědi gasho-hub chybí cookie gasho_device
+app-hub-no-cookie = V odpovědi serveru Gasho chybí cookie gasho_device
+app-hub-refused-too-often = Příliš mnoho pokusů. Počkejte několik minut a zadejte kód znovu.
+app-hub-refused-code = Kód je nesprávný, už použitý, nebo mu vypršela platnost.
+app-hub-refused = Chyba ({ $status }): { $why }
 app-hub-answer-unread = Nelze přečíst odpověď: { $error }
 app-hub-file-unread = Soubor se nepodařilo přečíst ({ $status })
 app-hub-file-unread-why = Soubor se nepodařilo přečíst ({ $status }): { $why }
@@ -254,7 +247,6 @@ app-ws-url = Nelze se připojit k { $url }: { $error }
 app-ws-cookie = Uložený token nelze vložit do cookie
 app-ws-no-wait = Nelze připravit čekání na WebSocket: { $error }
 app-ws-no-thread = Nelze spustit vlákno pro WebSocket: { $error }
-app-ws-over = Spojení se serverem gasho-hub je uzavřené
 app-ws-handshake = Vypršel časový limit pro handshake
 app-ws-ping = gasho-hub neodpovídá na ping
 app-ws-closed = gasho-hub uzavřel spojení

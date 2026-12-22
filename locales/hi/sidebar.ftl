@@ -17,13 +17,16 @@ sidebar-more-settings = साइडबार कस्टमाइज़ कर
 sidebar-settings = सेटिंग
 sidebar-accounts = अकाउंट
 sidebar-accounts-login = लॉग इन करें
+sidebar-mark-updates = { $count } अपडेट उपलब्ध
+sidebar-mark-notices = { $count } नोटिफ़िकेशन
+sidebar-mark-update = अपडेट उपलब्ध
 sidebar-reconnecting = फिर से कनेक्ट हो रहा है…
 
 ## The Reactions
 
 sidebar-reactions-none = अभी कोई Reaction नहीं है
-sidebar-reactions-unfold = Reactions फैलाएँ
-sidebar-reactions-fold = Reactions समेटें
+sidebar-reactions-unfold = फैलाएँ
+sidebar-reactions-fold = समेटें
 sidebar-reactions-by-run = हाल में चले पहले
 sidebar-reactions-not-run = अभी तक नहीं चला
 
@@ -31,6 +34,8 @@ sidebar-reactions-not-run = अभी तक नहीं चला
 
 sidebar-worktrees = Worktree
 sidebar-worktrees-of = Worktree · { $repos }
+sidebar-clone = रिपॉज़िटरी क्लोन करें
+sidebar-order-reset = आखिरी इस्तेमाल का क्रम वापस लाएँ
 sidebar-worktree-deleting = मिट रहा है
 sidebar-worktree-waiting = इंतज़ार
 sidebar-worktree-unfold = फैलाएँ
@@ -49,6 +54,10 @@ sidebar-filter-by-hand = आपके बनाए स्टेटस
 sidebar-filter-view = व्यू
 sidebar-filter-nest = worktree नेस्ट करें
 sidebar-filter-manage = रिपॉज़िटरी जोड़ें या हटाएँ…
+sidebar-filter-button = फ़िल्टर और ग्रुप करें
+sidebar-filter-button-on = फ़िल्टर और ग्रुप करें ({ $states })
+sidebar-filter-on-repos = फ़िल्टर: { $repos }
+sidebar-filter-on-grouping = ग्रुप का आधार: { $grouping }
 
 ## The headings the worktrees are grouped under, and what each gathers
 
@@ -73,7 +82,6 @@ sidebar-launch-in = { $group } में नया सेशन शुरू क
 sidebar-launch-with-agent = एजेंट चुनकर शुरू करें
 sidebar-launch-with-account = एजेंट और अकाउंट चुनकर शुरू करें
 sidebar-launch-failed = सेशन शुरू नहीं हो सका।
-sidebar-launch-failed-why = सेशन शुरू नहीं हो सका: { $error }
 
 ## A session's state in a badge (src/ui/badge.rs)
 

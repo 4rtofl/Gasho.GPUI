@@ -6,7 +6,6 @@
 
 ## Several of the dialogs
 
-dialogs-lost = Utracono połączenie, więc wynik jest nieznany. Jeśli się nie powiodło, wyślij ponownie.
 dialogs-daemon-too-old = Aby z tego korzystać, zaktualizuj gasho-daemon na { $name } do wersji 0.9.0 lub nowszej.
 dialogs-working-server = Serwer roboczy
 dialogs-sessions = { $count ->
@@ -119,7 +118,6 @@ dialogs-changes-unpushed = { $count ->
 dialogs-worktree-kept = Nie usunięto, bo są tu: { $changes }. Usunięcie spowoduje ich utratę.
 dialogs-worktree-removing = Trwa usuwanie.
 dialogs-worktree-server-gone = Jego serwera roboczego nie ma już na liście.
-dialogs-worktree-remove-not-sent = Utracono połączenie, zanim wysłano żądanie usunięcia.
 dialogs-bulk-remove-title = Usunąć { $count } worktree?
 dialogs-bulk-remove-kept = Rozmowy pozostaną na swoich serwerach roboczych.
 dialogs-bulk-remove-left-out = Worktree, które nie zostaną usunięte
@@ -207,5 +205,6 @@ dialogs-menu-account-add = Dodaj na { $server }
 dialogs-menu-account-add-old = Wymaga aktualizacji gasho-daemon
 dialogs-menu-account-default = Ustaw domyślne dla { $provider }
 dialogs-menu-account-cvp = CVP włączone
+dialogs-menu-account-cvp-note = Pokazuje „CVP” obok nazwy modelu w sesjach Opus, Sonnet i Mythos
 dialogs-menu-account-remove = Usuń…
 dialogs-menu-account-logout = Wyloguj…

@@ -8,7 +8,7 @@
 
 clone-launch-title = Yeni oturum başlat
 clone-launch-note = Bir iş sunucusunda oturum başlatır. Oturuma Gasho’dan yazabilirsiniz.
-clone-launch-note-claude = Bir iş sunucusunda claude --remote-control başlatır. Oturuma Gasho’dan yazabilir, oturumu resmî uygulamadan da kullanabilirsiniz.
+clone-launch-note-claude = Bir iş sunucusunda { $command } başlatır. Oturuma Gasho’dan yazabilir, oturumu resmî uygulamadan da kullanabilirsiniz.
 clone-launch-no-server = Oturum başlatabilecek iş sunucusu yok. Bağlı olan ve oturumlar için terminal açabilen bir iş sunucusu gerekir (gasho-daemon doctor çıktısındaki terminal satırına bakın).
 clone-launch-server = İş sunucusu
 clone-launch-name = Ad (isteğe bağlı)
@@ -36,12 +36,12 @@ clone-launch-new-folder-name = Seçilen klasörde oluşturulacak klasörün adı
 clone-launch-make = Oluştur
 clone-launch-making = Oluşturuluyor…
 clone-launch-made = Klasör oluşturuldu ve seçildi
-clone-launch-not-made = Klasör oluşturulamadı
+clone-launch-not-made = Klasör oluşturulamadı.
 clone-launch-repo = Depo (owner/name veya GitHub URL’si)
 clone-launch-repo-example = Örnek: owner/repo
 clone-launch-clone-name = Klasör adı (isteğe bağlı, boşsa deponun adı)
 clone-launch-clone-name-empty = Deponun klonlanacağı klasör için bir ad girin.
-clone-launch-clone-note = { $server } üzerindeki GitHub CLI ile gh repo clone komutunu çalıştırır. gh ile giriş yapılmış olmalıdır. Büyük depolar birkaç dakika sürer.
+clone-launch-clone-note = { $server } üzerindeki GitHub CLI ile { $command } komutunu çalıştırır. gh ile giriş yapılmış olmalıdır. Büyük depolar birkaç dakika sürer.
 clone-launch-clone = Klonla
 clone-launch-cloning = Klonlanıyor…
 clone-launch-cloned = { $repo } klonlandı

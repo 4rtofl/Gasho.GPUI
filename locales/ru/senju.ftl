@@ -37,7 +37,6 @@ senju-ask-refuse-tip = Отклоняет и больше не спрашива�
 senju-revoke = Отозвать
 senju-grant = Дать доступ к экрану
 senju-not-revoked = Не удалось отозвать.
-senju-connection-lost = Соединение прервалось, поэтому результат неизвестен.
 
 ## The dialog that allows a session a screen
 

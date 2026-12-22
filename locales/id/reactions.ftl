@@ -10,6 +10,7 @@ reactions-automations = Otomatisasi
 reactions-automations-list = Semua otomatisasi
 reactions-automations-none = Belum ada otomatisasi. Untuk membuatnya, minta di sebuah sesi, misalnya “Jika PR di-review, jalankan /auto-review-triage.”
 reactions-with-chrome = Dengan Chrome
+reactions-with-chrome-tip = Sesi yang dimulainya dilengkapi Claude in Chrome
 reactions-draft = Draf (apa yang dilakukan dan kapan belum ditentukan)
 reactions-conditions = Syarat: { $conditions }
 reactions-folder-undecided = Belum ditentukan
@@ -35,6 +36,7 @@ reactions-older-daemon = gasho-daemon di { $names } sudah usang, jadi otomatisas
 reactions-not-found = Reaction ini tidak ditemukan. Reaction sudah dihapus, atau server kerjanya sedang offline.
 reactions-chat-preparing = Menyiapkan percakapan…
 reactions-chat-failed = Gagal menyiapkan percakapan.
+reactions-offline = { $server } sedang offline. Setelah terhubung lagi, Anda dapat melanjutkan percakapan ini.
 reactions-intro-draft = Tentukan di percakapan ini apa yang dilakukan dan kapan. Misalnya, tulis “Jika ada review yang meminta perubahan pada PR di 4rtofl/Gasho.Epic, jalankan /auto-review-triage di worktree-nya.”
 reactions-intro = Di percakapan ini, Anda dapat mengubah peristiwa, syarat, dan prompt-nya, atau menjedanya. Hasilnya diposting di sini setiap kali Reaction berjalan.
 reactions-pause = Jeda
@@ -58,6 +60,7 @@ reactions-name-empty = Masukkan nama.
 reactions-name-long = Nama maksimal { $max } karakter.
 reactions-name-taken = Server kerja ini sudah memiliki Reaction dengan nama itu.
 reactions-not-created = Gagal membuat.
+reactions-not-run = Gagal menjalankan.
 
 ## What starts it (src/automation.rs)
 
@@ -135,7 +138,7 @@ reactions-sort-automation = Urutkan: Otomatisasi
 reactions-sort-reaction = Urutkan: Reaction
 reactions-name-deleted = { $name } (dihapus)
 reactions-history-not-loaded = Gagal memuat riwayat.
-reactions-failed = Tidak berhasil.
+reactions-history-failed = { $server }: { $why }
 
 ## A post in its conversation
 

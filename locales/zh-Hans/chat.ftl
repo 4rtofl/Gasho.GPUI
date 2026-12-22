@@ -62,8 +62,11 @@ chat-no-session-id = 未返回会话 ID。
 chat-session-missing = 找不到已恢复的会话。
 chat-session-ended = 聊天的会话已结束。
 chat-session-not-ended = 无法结束会话：{ $error }
-chat-session-not-kept = 无法将会话保存到聊天列表。{ $error }
-chat-result-lost = 连接已断开，结果未知。
+chat-session-not-kept = 无法将会话保存到聊天列表：{ $error }
+chat-launched-not-kept = 会话已启动，但无法将其保存到聊天列表：{ $error }
+chat-resumed-not-kept = 对话已恢复，但无法将其保存到聊天列表：{ $error }
+chat-setting-not-kept = 保存失败：{ $why }
+chat-value-not-saved = 无法保存该值。
 chat-answer-unread = 无法读取 Just Chat 的响应。{ $error }
 
 ## What gasho-daemon's log of operations says was done

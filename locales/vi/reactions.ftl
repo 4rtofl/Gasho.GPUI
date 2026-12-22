@@ -10,6 +10,7 @@ reactions-automations = Tác vụ tự động
 reactions-automations-list = Tất cả tác vụ tự động
 reactions-automations-none = Chưa có tác vụ tự động nào. Để tạo, hãy yêu cầu trong một phiên, chẳng hạn “Khi có PR được review, hãy chạy /auto-review-triage”.
 reactions-with-chrome = Có Chrome
+reactions-with-chrome-tip = Các phiên được khởi chạy sẽ có Claude in Chrome
 reactions-draft = Bản nháp (chưa quyết định làm gì và khi nào)
 reactions-conditions = Điều kiện: { $conditions }
 reactions-folder-undecided = Chưa quyết định
@@ -35,6 +36,7 @@ reactions-older-daemon = gasho-daemon trên { $names } đã cũ nên các tác v
 reactions-not-found = Không tìm thấy Reaction này. Reaction đã bị xóa, hoặc máy chủ làm việc của nó đang ngoại tuyến.
 reactions-chat-preparing = Đang chuẩn bị cuộc trò chuyện…
 reactions-chat-failed = Không thể chuẩn bị cuộc trò chuyện.
+reactions-offline = { $server } đang ngoại tuyến. Bạn có thể trò chuyện tiếp khi máy chủ kết nối lại.
 reactions-intro-draft = Hãy quyết định trong cuộc trò chuyện này Reaction sẽ làm gì và khi nào. Ví dụ, hãy viết “Khi có review yêu cầu thay đổi trên một PR trong 4rtofl/Gasho.Epic, hãy chạy /auto-review-triage trong worktree của PR đó”.
 reactions-intro = Trong cuộc trò chuyện này, bạn có thể đổi sự kiện, điều kiện và prompt, hoặc tạm dừng Reaction. Kết quả mỗi lần chạy sẽ được đăng ở đây.
 reactions-pause = Tạm dừng
@@ -58,6 +60,7 @@ reactions-name-empty = Hãy nhập tên.
 reactions-name-long = Tên chỉ được dài tối đa { $max } ký tự.
 reactions-name-taken = Máy chủ làm việc này đã có một Reaction trùng tên.
 reactions-not-created = Không thể tạo.
+reactions-not-run = Không thể chạy.
 
 ## What starts it (src/automation.rs)
 
@@ -135,7 +138,7 @@ reactions-sort-automation = Sắp xếp: Tác vụ tự động
 reactions-sort-reaction = Sắp xếp: Reaction
 reactions-name-deleted = { $name } (đã xóa)
 reactions-history-not-loaded = Không thể tải lịch sử.
-reactions-failed = Không thực hiện được.
+reactions-history-failed = { $server }: { $why }
 
 ## A post in its conversation
 

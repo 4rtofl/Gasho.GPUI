@@ -8,7 +8,7 @@
 
 clone-launch-title = Bắt đầu phiên mới
 clone-launch-note = Bắt đầu một phiên trên máy chủ làm việc. Bạn có thể nhập prompt từ Gasho.
-clone-launch-note-claude = Khởi chạy claude --remote-control trên máy chủ làm việc. Bạn có thể nhập prompt từ Gasho và cũng có thể dùng từ ứng dụng chính thức.
+clone-launch-note-claude = Khởi chạy { $command } trên máy chủ làm việc. Bạn có thể nhập prompt từ Gasho và cũng có thể dùng từ ứng dụng chính thức.
 clone-launch-no-server = Không có máy chủ làm việc nào có thể bắt đầu phiên. Cần có một máy chủ làm việc đã kết nối và mở được terminal cho phiên (xem dòng về terminal trong gasho-daemon doctor).
 clone-launch-server = Máy chủ làm việc
 clone-launch-name = Tên (tùy chọn)
@@ -36,12 +36,12 @@ clone-launch-new-folder-name = Tên thư mục sẽ tạo trong thư mục đã 
 clone-launch-make = Tạo
 clone-launch-making = Đang tạo…
 clone-launch-made = Đã tạo và chọn thư mục
-clone-launch-not-made = Không thể tạo thư mục
+clone-launch-not-made = Không thể tạo thư mục.
 clone-launch-repo = Kho lưu trữ (owner/name hoặc URL GitHub)
 clone-launch-repo-example = Ví dụ: owner/repo
 clone-launch-clone-name = Tên thư mục (tùy chọn; để trống sẽ dùng tên kho lưu trữ)
 clone-launch-clone-name-empty = Hãy nhập tên thư mục để clone vào.
-clone-launch-clone-note = Chạy gh repo clone bằng GitHub CLI trên { $server }. gh phải đang đăng nhập. Kho lưu trữ lớn sẽ mất vài phút.
+clone-launch-clone-note = Chạy { $command } bằng GitHub CLI trên { $server }. gh phải đang đăng nhập. Kho lưu trữ lớn sẽ mất vài phút.
 clone-launch-clone = Clone
 clone-launch-cloning = Đang clone…
 clone-launch-cloned = Đã clone { $repo }

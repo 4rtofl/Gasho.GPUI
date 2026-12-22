@@ -51,12 +51,13 @@ settings-notifications-on = { $count ->
    *[other] Attive · { $count } tipi
 }
 settings-notifications-off = Disattivate
-settings-notifications-words = notifiche desktop notifica su questo dispositivo notifiche in Home completato in attesa di te pronta per l’input errore
+settings-notifications-words = campanella notifiche desktop notifica su questo dispositivo notifiche in Home completato in attesa di te pronta per l’input errore
 
 settings-notify = Notifica su questo dispositivo
 settings-notify-description = Mentre Gasho è in esecuzione, le notifiche di sistema mostrano solo il nome della sessione e il tipo di notifica, mai il contenuto della conversazione. Questo dispositivo non riceve notifiche mentre Gasho è in primo piano.
 settings-notify-choose = Attiva questa opzione per scegliere cosa notificare.
 settings-notify-not-saved = Impossibile salvare le impostazioni delle notifiche. { $error }
+settings-notify-not-shown = Impossibile mostrare una notifica su questo dispositivo: { $why }
 
 settings-home-notify = Notifiche in Home
 settings-home-notify-description = I tipi mostrati nell’elenco in Home, nel numero accanto a “Home” e sulle campanelle della barra laterale e delle schede. Uguali su tutti i dispositivi. Le notifiche dei tipi che disattivi vengono comunque conservate. “Notifica su questo dispositivo” decide quali arrivano a questo dispositivo.
@@ -89,7 +90,7 @@ settings-agent-model-description-near = Il modello e l’Effort delle nuove sess
 
 settings-model-own = Come impostato in { $agent } sul server di lavoro
 settings-model-not-listed = Non in elenco
-settings-model-not-listed-claude = Non è nell’elenco di Claude Code su questo server di lavoro
+settings-model-not-anywhere = Non è nell’elenco di nessun server di lavoro
 settings-model-not-on-pro = Non disponibile con il piano Pro
 settings-more-models = Altri modelli
 settings-no-fable-on-pro = Fable non si può usare su un server di lavoro con il piano Pro. Anche se Fable è il modello predefinito, lì le sessioni si avviano con il modello predefinito di Claude Code.
@@ -122,6 +123,13 @@ settings-sidebar-value-items = { $count ->
    *[other] { $count } elementi · nascosti: { $hidden }
 }
 settings-sidebar-words = intestazioni dei worktree stati personalizzati elementi della barra laterale riordina altri strumenti ripristina ordine originale
+settings-item-look = Visualizzazione degli elementi della barra laterale
+settings-item-look-description = Come vengono mostrati gli elementi nella parte alta della barra laterale, da Home a Impostazioni.
+settings-item-look-names = Con i nomi
+settings-item-look-standard = (predefinita)
+settings-item-look-tiles = Solo icone
+settings-item-look-not-saved = Impossibile salvare la visualizzazione degli elementi della barra laterale. { $error }
+settings-item-look-words = visualizzazione degli elementi della barra laterale con i nomi solo icone riquadri
 
 settings-items = Elementi della barra laterale
 settings-items-description = Trascina o usa ↑↓ per riordinare. Disattiva un elemento aggiunto da un plugin per nasconderlo dalla barra laterale; potrai comunque aprirlo da “Altri strumenti”, sopra “Impostazioni”.
@@ -162,7 +170,7 @@ settings-plugin-description = Le impostazioni del plugin.
 ## バージョン
 
 settings-versions = Versioni
-settings-versions-words = versioni gasho-hub gasho-daemon gasho-gpui copia aggiorna
+settings-versions-words = versioni gasho-hub gasho-daemon gasho-gpui API dei plugin copia aggiorna
 settings-versions-description = Le versioni di Gasho in esecuzione ora. Quando segnali un problema, copiale tutte e incollale nella segnalazione.
 settings-versions-hub = Server Gasho (gasho-hub)
 settings-versions-build = Build dell’app
@@ -179,10 +187,6 @@ settings-versions-open-updates = Apri gli aggiornamenti nella schermata Disposit
 ## Errors
 
 settings-file-missing = Impossibile trovare il file delle impostazioni.
-settings-not-changed = Impossibile modificare l’impostazione
-settings-not-changed-because = Impossibile modificare l’impostazione. { $error }
-settings-change-timed-out = Tempo scaduto durante la modifica dell’impostazione.
-settings-change-connection-lost = La connessione si è interrotta durante la modifica dell’impostazione.
 settings-not-saved = Salvataggio non riuscito: { $error }
 settings-refused = Il server Gasho ha rifiutato la richiesta.
 settings-no-answer = Nessuna risposta ricevuta.

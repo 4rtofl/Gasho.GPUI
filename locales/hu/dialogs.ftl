@@ -6,7 +6,6 @@
 
 ## Several of the dialogs
 
-dialogs-lost = Megszakadt a kapcsolat, ezért az eredmény ismeretlen. Ha nem ment el, küldje el újra.
 dialogs-daemon-too-old = A használatához frissítse a gasho-daemont legalább a 0.9.0-s verzióra itt: { $name }.
 dialogs-working-server = Munkaszerver
 dialogs-sessions = { $count } munkamenet
@@ -85,7 +84,6 @@ dialogs-changes-unpushed = { $count } nem pusholt commit
 dialogs-worktree-kept = Nem lett törölve, mert ez van benne: { $changes }. A törléssel ezek elvesznének.
 dialogs-worktree-removing = Törlés folyamatban.
 dialogs-worktree-server-gone = A munkaszervere már nincs a listán.
-dialogs-worktree-remove-not-sent = A kapcsolat még a törlési kérés elküldése előtt megszakadt.
 dialogs-bulk-remove-title = Töröl { $count } worktree-t?
 dialogs-bulk-remove-kept = A beszélgetések megmaradnak a saját munkaszerverükön.
 dialogs-bulk-remove-left-out = Nem törlendő worktree-k
@@ -166,5 +164,6 @@ dialogs-menu-account-add = Hozzáadás ide: { $server }
 dialogs-menu-account-add-old = Használatához frissítse a gasho-daemont
 dialogs-menu-account-default = Legyen alap ehhez: { $provider }
 dialogs-menu-account-cvp = CVP bekapcsolva
+dialogs-menu-account-cvp-note = „CVP” megjelenítése a modell neve mellett az Opus-, Sonnet- és Mythos-munkamenetekben
 dialogs-menu-account-remove = Eltávolítás…
 dialogs-menu-account-logout = Kijelentkezés…

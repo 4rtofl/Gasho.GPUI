@@ -58,7 +58,6 @@ files-empty-file = Tệp này trống.
 ## Saving a file
 
 files-not-saved = Không thể lưu tệp.
-files-write-uncertain = Đã mất kết nối nên không rõ tệp đã được ghi hay chưa.
 files-conflict = Tệp này đã thay đổi kể từ khi bạn bắt đầu chỉnh sửa (có thể Claude đã sửa). Nếu bạn ghi đè, những thay đổi đó sẽ mất.
 files-conflict-refused = Tệp chưa được lưu. Tệp đã thay đổi kể từ khi bạn bắt đầu chỉnh sửa (có thể Claude đã sửa). Nếu bạn ghi đè, những thay đổi đó sẽ mất.
 files-overwrite = Ghi đè

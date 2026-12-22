@@ -48,12 +48,13 @@ settings-sample-tested = `LoginForm`-এর একটি টেস্ট যো�
 settings-notifications = বিজ্ঞপ্তি
 settings-notifications-on = চালু · { $count }টি ধরন
 settings-notifications-off = বন্ধ
-settings-notifications-words = ডেস্কটপ বিজ্ঞপ্তি নোটিফিকেশন এই ডিভাইসে জানান হোমের বিজ্ঞপ্তি সম্পন্ন আপনার অপেক্ষায় ইনপুটের জন্য তৈরি ত্রুটি
+settings-notifications-words = ঘণ্টা বেল ডেস্কটপ বিজ্ঞপ্তি নোটিফিকেশন এই ডিভাইসে জানান হোমের বিজ্ঞপ্তি সম্পন্ন আপনার অপেক্ষায় ইনপুটের জন্য তৈরি ত্রুটি
 
 settings-notify = এই ডিভাইসে জানান
 settings-notify-description = Gasho চলার সময় সিস্টেমের বিজ্ঞপ্তিতে শুধু সেশনের নাম ও বিজ্ঞপ্তির ধরন দেখা যায়, কথোপকথনের লেখা কখনও নয়। Gasho সামনে খোলা থাকলে এই ডিভাইসে বিজ্ঞপ্তি আসে না।
 settings-notify-choose = কোন কোন বিষয়ে জানানো হবে তা বেছে নিতে এটি চালু করুন।
 settings-notify-not-saved = বিজ্ঞপ্তির সেটিংস সেভ করা যায়নি। { $error }
+settings-notify-not-shown = এই ডিভাইসে বিজ্ঞপ্তি দেখানো যায়নি: { $why }
 
 settings-home-notify = হোমের বিজ্ঞপ্তি
 settings-home-notify-description = হোমের তালিকায়, “হোম”-এর পাশের সংখ্যায় এবং সাইডবার ও ট্যাবের ঘণ্টায় যে ধরনের বিজ্ঞপ্তি দেখা যায়। সব ডিভাইসে একই। বন্ধ করা ধরনের বিজ্ঞপ্তিও জমা থাকে। এই ডিভাইসে কোনগুলো আসবে তা “এই ডিভাইসে জানান” দিয়ে ঠিক হয়।
@@ -86,7 +87,7 @@ settings-agent-model-description-near = নতুন { $agent } সেশনে�
 
 settings-model-own = ওয়ার্কিং সার্ভারের { $agent }-এ যা সেট করা আছে
 settings-model-not-listed = তালিকায় নেই
-settings-model-not-listed-claude = এই ওয়ার্কিং সার্ভারে Claude Code-এর তালিকায় নেই
+settings-model-not-anywhere = কোনো ওয়ার্কিং সার্ভারের তালিকাতেই নেই
 settings-model-not-on-pro = Pro প্ল্যানে পাওয়া যায় না
 settings-more-models = অন্যান্য মডেল
 settings-no-fable-on-pro = Pro প্ল্যানের ওয়ার্কিং সার্ভারে Fable ব্যবহার করা যায় না। Fable ডিফল্ট মডেল হলেও সেখানে Claude Code-এর ডিফল্ট মডেল দিয়ে সেশন শুরু হয়।
@@ -113,6 +114,13 @@ settings-sidebar-value-no-headings = worktree-র শিরোনাম নে�
 settings-sidebar-value-headings = worktree-র { $count }টি শিরোনাম
 settings-sidebar-value-items = { $count }টি আইটেম · { $hidden }টি লুকানো
 settings-sidebar-words = worktree-র শিরোনাম নিজের স্ট্যাটাস সাইডবারের আইটেম ক্রম বদলান আরও টুল শুরুর ক্রমে ফেরান
+settings-item-look = সাইডবারের আইটেম কীভাবে দেখাবে
+settings-item-look-description = সাইডবারের উপরের দিকে “হোম” থেকে “সেটিংস” পর্যন্ত আইটেমগুলো যেভাবে দেখায়।
+settings-item-look-names = নামসহ
+settings-item-look-standard = (ডিফল্ট)
+settings-item-look-tiles = শুধু আইকন
+settings-item-look-not-saved = সাইডবারের আইটেম কীভাবে দেখাবে তা সেভ করা যায়নি। { $error }
+settings-item-look-words = সাইডবারের আইটেম কীভাবে দেখাবে নামসহ শুধু আইকন টাইল
 
 settings-items = সাইডবারের আইটেম
 settings-items-description = ক্রম বদলাতে টেনে আনুন বা ↑↓ ব্যবহার করুন। প্লাগইনের যোগ করা আইটেম বন্ধ করলে সেটি সাইডবার থেকে লুকানো হয়; তারপরও “সেটিংস”-এর উপরের “আরও টুল” থেকে খুলতে পারবেন।
@@ -147,7 +155,7 @@ settings-plugin-description = প্লাগইনটির সেটিংস�
 ## バージョン
 
 settings-versions = ভার্সন
-settings-versions-words = ভার্সন সংস্করণ gasho-hub gasho-daemon gasho-gpui কপি আপডেট
+settings-versions-words = ভার্সন সংস্করণ gasho-hub gasho-daemon gasho-gpui প্লাগইন API কপি আপডেট
 settings-versions-description = এখন চালু থাকা Gasho-র ভার্সন। কোনো সমস্যা জানানোর সময় সব একসঙ্গে কপি করে পেস্ট করুন।
 settings-versions-hub = Gasho সার্ভার (gasho-hub)
 settings-versions-build = অ্যাপের বিল্ড
@@ -164,10 +172,6 @@ settings-versions-open-updates = “ডিভাইস” স্ক্রিন�
 ## Errors
 
 settings-file-missing = সেটিংস ফাইলটি পাওয়া যায়নি।
-settings-not-changed = সেটিং বদলানো যায়নি
-settings-not-changed-because = সেটিং বদলানো যায়নি। { $error }
-settings-change-timed-out = সেটিং বদলানোর সময় পেরিয়ে গেছে।
-settings-change-connection-lost = সেটিং বদলানোর সময় সংযোগ বিচ্ছিন্ন হয়ে গেছে।
 settings-not-saved = সেভ করা যায়নি: { $error }
 settings-refused = Gasho সার্ভার প্রত্যাখ্যান করেছে।
 settings-no-answer = কোনো উত্তর আসেনি।

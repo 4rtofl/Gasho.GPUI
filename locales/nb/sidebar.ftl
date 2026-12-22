@@ -17,13 +17,22 @@ sidebar-more-settings = Tilpass sidepanelet
 sidebar-settings = Innstillinger
 sidebar-accounts = Kontoer
 sidebar-accounts-login = Logg inn
+sidebar-mark-updates = { $count ->
+    [one] { $count } oppdatering tilgjengelig
+   *[other] { $count } oppdateringer tilgjengelig
+}
+sidebar-mark-notices = { $count ->
+    [one] { $count } varsel
+   *[other] { $count } varsler
+}
+sidebar-mark-update = Oppdatering tilgjengelig
 sidebar-reconnecting = Kobler til på nytt …
 
 ## The Reactions
 
 sidebar-reactions-none = Ingen Reactions ennå
-sidebar-reactions-unfold = Utvid Reactions
-sidebar-reactions-fold = Skjul Reactions
+sidebar-reactions-unfold = Utvid
+sidebar-reactions-fold = Skjul
 sidebar-reactions-by-run = Sist kjørt først
 sidebar-reactions-not-run = Har ikke kjørt ennå
 
@@ -31,6 +40,8 @@ sidebar-reactions-not-run = Har ikke kjørt ennå
 
 sidebar-worktrees = Worktreer
 sidebar-worktrees-of = Worktreer · { $repos }
+sidebar-clone = Klon et repo
+sidebar-order-reset = Gjenopprett rekkefølgen (sist brukt først)
 sidebar-worktree-deleting = Sletter
 sidebar-worktree-waiting = Venter
 sidebar-worktree-unfold = Utvid
@@ -49,6 +60,10 @@ sidebar-filter-by-hand = Egne statuser
 sidebar-filter-view = Visning
 sidebar-filter-nest = Nøst worktreer
 sidebar-filter-manage = Legg til eller fjern repoer …
+sidebar-filter-button = Filtrer og grupper
+sidebar-filter-button-on = Filtrer og grupper ({ $states })
+sidebar-filter-on-repos = filter: { $repos }
+sidebar-filter-on-grouping = gruppering: { $grouping }
 
 ## The headings the worktrees are grouped under, and what each gathers
 
@@ -73,7 +88,6 @@ sidebar-launch-in = Start en ny økt i { $group }
 sidebar-launch-with-agent = Start med en agent
 sidebar-launch-with-account = Start med en agent og en konto
 sidebar-launch-failed = Kunne ikke starte økten.
-sidebar-launch-failed-why = Kunne ikke starte økten: { $error }
 
 ## A session's state in a badge (src/ui/badge.rs)
 

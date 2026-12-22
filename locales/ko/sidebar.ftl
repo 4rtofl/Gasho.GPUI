@@ -17,13 +17,16 @@ sidebar-more-settings = 사이드바 항목 설정
 sidebar-settings = 설정
 sidebar-accounts = 계정
 sidebar-accounts-login = 로그인 필요
+sidebar-mark-updates = 업데이트 { $count }개 있음
+sidebar-mark-notices = 알림 { $count }개 있음
+sidebar-mark-update = 업데이트 있음
 sidebar-reconnecting = 다시 연결 중…
 
 ## The Reactions
 
 sidebar-reactions-none = 아직 Reaction이 없습니다
-sidebar-reactions-unfold = Reactions 펼치기
-sidebar-reactions-fold = Reactions 접기
+sidebar-reactions-unfold = 펼치기
+sidebar-reactions-fold = 접기
 sidebar-reactions-by-run = 최근 실행순
 sidebar-reactions-not-run = 아직 실행되지 않음
 
@@ -31,6 +34,8 @@ sidebar-reactions-not-run = 아직 실행되지 않음
 
 sidebar-worktrees = worktree
 sidebar-worktrees-of = worktree · { $repos }
+sidebar-clone = 저장소 복제
+sidebar-order-reset = 최근 사용순으로 되돌리기
 sidebar-worktree-deleting = 삭제 중
 sidebar-worktree-waiting = 확인 대기
 sidebar-worktree-unfold = 펼치기
@@ -49,6 +54,10 @@ sidebar-filter-by-hand = 직접 정한 상태
 sidebar-filter-view = 보기
 sidebar-filter-nest = worktree 중첩 표시
 sidebar-filter-manage = 저장소 추가 또는 제거…
+sidebar-filter-button = 필터 및 그룹화
+sidebar-filter-button-on = 필터 및 그룹화({ $states })
+sidebar-filter-on-repos = 필터: { $repos }
+sidebar-filter-on-grouping = 그룹화 기준: { $grouping }
 
 ## The headings the worktrees are grouped under, and what each gathers
 
@@ -73,7 +82,6 @@ sidebar-launch-in = { $group }에서 새 세션 시작
 sidebar-launch-with-agent = 에이전트를 선택하여 시작
 sidebar-launch-with-account = 에이전트와 계정을 선택하여 시작
 sidebar-launch-failed = 세션을 시작하지 못했습니다.
-sidebar-launch-failed-why = 세션을 시작하지 못했습니다: { $error }
 
 ## A session's state in a badge (src/ui/badge.rs)
 

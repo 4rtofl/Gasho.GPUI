@@ -9,6 +9,8 @@
 devices-title = Συσκευές
 devices-machines = Διακομιστές εργασίας
 devices-browsers = Προγράμματα περιήγησης
+devices-add-machine = Καταχώριση διακομιστή εργασίας
+devices-add-browser = Καταχώριση προγράμματος περιήγησης
 devices-shown-once-connected = Εμφανίζονται μόλις γίνει σύνδεση με τον διακομιστή Gasho.
 devices-no-machines = Δεν υπάρχουν ακόμη διακομιστές εργασίας
 devices-no-senju = Δεν υπάρχουν ακόμη Senju
@@ -51,6 +53,7 @@ devices-check-failed = Δεν ήταν δυνατός ο έλεγχος για �
 devices-latest-unknown = Οι πιο πρόσφατες εκδόσεις δεν είναι ακόμη γνωστές
 devices-all-latest = Όλα είναι ενημερωμένα
 devices-checked = Ελέγχθηκε { $ago }
+devices-check-now = Έλεγχος τώρα
 
 ## The steps of an update
 
@@ -81,6 +84,7 @@ devices-hub-version-unknown = gasho-hub · άγνωστη έκδοση
 devices-version-unknown = άγνωστη έκδοση
 devices-not-connected-yet = Δεν έχει συνδεθεί ακόμη
 devices-this-device = Αυτή η συσκευή
+devices-last-seen = Τελευταία σύνδεση
 devices-queued = Στην ουρά
 
 ## What a card says when something is to be done about it
@@ -114,12 +118,17 @@ devices-update-hub-title = Ενημέρωση του διακομιστή Gasho 
 devices-revert-hub-title = Επαναφορά του διακομιστή Gasho στην έκδοση { $version };
 devices-update-all-title = { $count ->
     [one] Ενημέρωση { $count } στοιχείου;
-   *[other] Ενημέρωση { $count } στοιχείων με τη σειρά;
+   *[other] Ενημέρωση { $count } στοιχείων;
+}
+devices-update-all-title-to = { $count ->
+    [one] Ενημέρωση { $count } στοιχείου στην έκδοση { $version };
+   *[other] Ενημέρωση { $count } στοιχείων στην έκδοση { $version };
 }
 devices-update-run = Ενημέρωση
 devices-revert-run = Επαναφορά
 devices-update-starting = Έναρξη…
 devices-changes-since = Δείτε στο GitHub τι άλλαξε από την έκδοση { $version }
+devices-changes-tip = Προβολή των αλλαγών στο GitHub
 devices-machine-switches = Μεταβαίνει στην έκδοση { $version }, που είναι ήδη εγκατεστημένη, και επανεκκινεί το gasho-daemon.
 devices-machine-installs = Εγκαθιστά την έκδοση { $version }, ελέγχει ότι μπορεί να ξεκινήσει, μεταβαίνει σε αυτήν και επανεκκινεί το gasho-daemon. Αν κάτι δεν πάει καλά, δεν αλλάζει τίποτα.
 devices-machine-restart = Οι συνεδρίες συνεχίζουν να εκτελούνται. Κατά την επανεκκίνηση (περίπου 10 δευτερόλεπτα) το Gasho δεν λαμβάνει τίποτα από αυτόν τον διακομιστή εργασίας.
@@ -142,7 +151,7 @@ devices-hub-drains = Πριν από την επανεκκίνηση περιμ�
 devices-hub-restart = Κατά την επανεκκίνηση (λίγα δευτερόλεπτα) δεν μπορείτε να συνδεθείτε με το Gasho. Οι συνεδρίες συνεχίζουν να εκτελούνται στους διακομιστές εργασίας.
 devices-hub-goes-back = Αν η νέα έκδοση δεν ξεκινήσει σωστά (σταματήσει μέσα σε 1 λεπτό), επανέρχεται αυτόματα η προηγούμενη έκδοση.
 devices-hub-reloads = Οι ανοιχτές σελίδες επαναφορτώνονται με τις νέες οθόνες μόλις συνδεθούν ξανά. Μια σελίδα με κείμενο που δεν έχει σταλεί στο πλαίσιο μηνύματος ρωτά πριν από την επαναφόρτωση.
-devices-update-all-note = Η ενημέρωση γίνεται από πάνω προς τα κάτω, κάθε στοιχείο αφού ολοκληρωθεί το προηγούμενο. Όποιο αποτύχει μένει ως έχει και τα υπόλοιπα συνεχίζουν. Αν φύγετε από αυτή την οθόνη, τα υπόλοιπα δεν ενημερώνονται.
+devices-update-all-note = Η ενημέρωση γίνεται από πάνω προς τα κάτω. Οι συνεδρίες δεν σταματούν. Αν φύγετε από αυτή την οθόνη, τα υπόλοιπα δεν ενημερώνονται.
 
 ## Why an update did not go
 
@@ -151,7 +160,6 @@ devices-start-unconfirmed = Δεν ήταν δυνατό να επιβεβαιω
 devices-start-failed = Δεν ήταν δυνατή η έναρξη της ενημέρωσης.
 devices-start-failed-why = Δεν ήταν δυνατή η έναρξη της ενημέρωσης
 devices-not-started = Δεν ήταν δυνατή η έναρξη της ενημέρωσης στην έκδοση { $version }. { $why }
-devices-result-unknown = Η σύνδεση με τον διακομιστή Gasho χάθηκε και το αποτέλεσμα είναι άγνωστο.
 devices-gave-up = Η ενημέρωση στην έκδοση { $version } δεν είχε ολοκληρωθεί μετά από 10 λεπτά, οπότε τα υπόλοιπα συνέχισαν χωρίς να την περιμένουν.
 
 ## The dialogs that rename a device and take its registration back
@@ -180,6 +188,7 @@ devices-code-expired = Έληξε
 devices-code-again = Λήψη νέου κωδικού
 devices-register-browser = Ανοίξτε το Gasho στη νέα συσκευή και πληκτρολογήστε αυτόν τον κωδικό.
 devices-register-machine = Εκτελέστε αυτή την εντολή στο μηχάνημα που θέλετε να καταχωρίσετε.
+devices-register-copy = Αντιγραφή κωδικού καταχώρισης
 
 ## Claude Codes started outside Gasho (src/outside.rs)
 

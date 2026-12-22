@@ -62,8 +62,11 @@ chat-no-session-id = 沒有收到工作階段的 ID。
 chat-session-missing = 找不到恢復的工作階段。
 chat-session-ended = 聊天的工作階段已結束。
 chat-session-not-ended = 無法結束工作階段：{ $error }
-chat-session-not-kept = 無法將工作階段儲存到聊天清單。{ $error }
-chat-result-lost = 連線已中斷，結果不明。
+chat-session-not-kept = 無法將工作階段儲存到聊天清單：{ $error }
+chat-launched-not-kept = 工作階段已啟動，但無法儲存到聊天清單：{ $error }
+chat-resumed-not-kept = 對話已恢復，但無法儲存到聊天清單：{ $error }
+chat-setting-not-kept = 無法儲存：{ $why }
+chat-value-not-saved = 無法儲存這個值。
 chat-answer-unread = 無法讀取 Just Chat 的回應。{ $error }
 
 ## What gasho-daemon's log of operations says was done

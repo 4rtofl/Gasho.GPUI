@@ -17,13 +17,22 @@ sidebar-more-settings = Personnaliser la barre latérale
 sidebar-settings = Paramètres
 sidebar-accounts = Comptes
 sidebar-accounts-login = Se connecter
+sidebar-mark-updates = { $count ->
+    [one] { $count } mise à jour disponible
+   *[other] { $count } mises à jour disponibles
+}
+sidebar-mark-notices = { $count ->
+    [one] { $count } notification
+   *[other] { $count } notifications
+}
+sidebar-mark-update = Mise à jour disponible
 sidebar-reconnecting = Reconnexion…
 
 ## The Reactions
 
 sidebar-reactions-none = Aucune Reaction pour le moment
-sidebar-reactions-unfold = Développer Reactions
-sidebar-reactions-fold = Réduire Reactions
+sidebar-reactions-unfold = Développer
+sidebar-reactions-fold = Réduire
 sidebar-reactions-by-run = Dernières exécutées en premier
 sidebar-reactions-not-run = Pas encore exécutée
 
@@ -31,6 +40,8 @@ sidebar-reactions-not-run = Pas encore exécutée
 
 sidebar-worktrees = Worktrees
 sidebar-worktrees-of = Worktrees · { $repos }
+sidebar-clone = Cloner un dépôt
+sidebar-order-reset = Rétablir l’ordre de dernière utilisation
 sidebar-worktree-deleting = Suppression
 sidebar-worktree-waiting = En attente
 sidebar-worktree-unfold = Développer
@@ -49,6 +60,10 @@ sidebar-filter-by-hand = Vos propres statuts
 sidebar-filter-view = Affichage
 sidebar-filter-nest = Imbriquer les worktrees
 sidebar-filter-manage = Ajouter ou retirer des dépôts…
+sidebar-filter-button = Filtrer et regrouper
+sidebar-filter-button-on = Filtrer et regrouper ({ $states })
+sidebar-filter-on-repos = filtre : { $repos }
+sidebar-filter-on-grouping = regroupement : { $grouping }
 
 ## The headings the worktrees are grouped under, and what each gathers
 
@@ -73,7 +88,6 @@ sidebar-launch-in = Démarrer une nouvelle session dans { $group }
 sidebar-launch-with-agent = Démarrer avec un agent
 sidebar-launch-with-account = Démarrer avec un agent et un compte
 sidebar-launch-failed = Impossible de démarrer la session.
-sidebar-launch-failed-why = Impossible de démarrer la session : { $error }
 
 ## A session's state in a badge (src/ui/badge.rs)
 

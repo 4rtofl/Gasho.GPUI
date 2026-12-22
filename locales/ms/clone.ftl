@@ -8,7 +8,7 @@
 
 clone-launch-title = Mulakan sesi baharu
 clone-launch-note = Memulakan sesi pada pelayan kerja. Anda boleh memasukkan input daripada Gasho.
-clone-launch-note-claude = Memulakan claude --remote-control pada pelayan kerja. Anda boleh memasukkan input daripada Gasho, dan mengendalikan sesi ini daripada aplikasi rasmi juga.
+clone-launch-note-claude = Memulakan { $command } pada pelayan kerja. Anda boleh memasukkan input daripada Gasho, dan mengendalikan sesi ini daripada aplikasi rasmi juga.
 clone-launch-no-server = Tiada pelayan kerja yang boleh memulakan sesi. Anda memerlukan pelayan kerja yang disambungkan dan boleh membuka terminal untuk sesi (lihat baris tentang terminal dalam gasho-daemon doctor).
 clone-launch-server = Pelayan kerja
 clone-launch-name = Nama (pilihan)
@@ -36,12 +36,12 @@ clone-launch-new-folder-name = Nama folder untuk dicipta dalam folder yang dipil
 clone-launch-make = Cipta
 clone-launch-making = Mencipta…
 clone-launch-made = Folder telah dicipta dan dipilih
-clone-launch-not-made = Tidak dapat mencipta folder
+clone-launch-not-made = Tidak dapat mencipta folder.
 clone-launch-repo = Repositori (owner/name atau URL GitHub)
 clone-launch-repo-example = Contoh: owner/repo
 clone-launch-clone-name = Nama folder (pilihan; jika kosong, nama repositori digunakan)
 clone-launch-clone-name-empty = Masukkan nama folder tempat repositori akan diklon.
-clone-launch-clone-note = Menjalankan gh repo clone dengan GitHub CLI pada { $server }. Anda perlu log masuk ke gh terlebih dahulu. Repositori yang besar mengambil masa beberapa minit.
+clone-launch-clone-note = Menjalankan { $command } dengan GitHub CLI pada { $server }. Anda perlu log masuk ke gh terlebih dahulu. Repositori yang besar mengambil masa beberapa minit.
 clone-launch-clone = Klon
 clone-launch-cloning = Mengklon…
 clone-launch-cloned = { $repo } telah diklon

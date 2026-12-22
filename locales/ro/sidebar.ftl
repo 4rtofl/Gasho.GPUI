@@ -17,13 +17,24 @@ sidebar-more-settings = Personalizează bara laterală
 sidebar-settings = Setări
 sidebar-accounts = Conturi
 sidebar-accounts-login = Autentificare
+sidebar-mark-updates = { $count ->
+    [one] { $count } actualizare disponibilă
+    [few] { $count } actualizări disponibile
+   *[other] { $count } de actualizări disponibile
+}
+sidebar-mark-notices = { $count ->
+    [one] { $count } notificare
+    [few] { $count } notificări
+   *[other] { $count } de notificări
+}
+sidebar-mark-update = Actualizare disponibilă
 sidebar-reconnecting = Se reconectează…
 
 ## The Reactions
 
 sidebar-reactions-none = Niciun Reaction deocamdată
-sidebar-reactions-unfold = Extinde Reactions
-sidebar-reactions-fold = Restrânge Reactions
+sidebar-reactions-unfold = Extinde
+sidebar-reactions-fold = Restrânge
 sidebar-reactions-by-run = După ultima rulare
 sidebar-reactions-not-run = Încă nu a rulat
 
@@ -31,6 +42,8 @@ sidebar-reactions-not-run = Încă nu a rulat
 
 sidebar-worktrees = Worktree-uri
 sidebar-worktrees-of = Worktree · { $repos }
+sidebar-clone = Clonează un depozit
+sidebar-order-reset = Revino la ordinea ultimei utilizări
 sidebar-worktree-deleting = Se șterge
 sidebar-worktree-waiting = Vă așteaptă
 sidebar-worktree-unfold = Extinde
@@ -49,6 +62,10 @@ sidebar-filter-by-hand = Stări proprii
 sidebar-filter-view = Afișare
 sidebar-filter-nest = Imbrică worktree-urile
 sidebar-filter-manage = Adaugă sau elimină depozite…
+sidebar-filter-button = Filtrează și grupează
+sidebar-filter-button-on = Filtrează și grupează ({ $states })
+sidebar-filter-on-repos = filtru: { $repos }
+sidebar-filter-on-grouping = grupare: { $grouping }
 
 ## The headings the worktrees are grouped under, and what each gathers
 
@@ -73,7 +90,6 @@ sidebar-launch-in = Pornește o sesiune nouă în { $group }
 sidebar-launch-with-agent = Pornește cu un agent
 sidebar-launch-with-account = Pornește cu un agent și un cont
 sidebar-launch-failed = Nu s-a putut porni sesiunea.
-sidebar-launch-failed-why = Nu s-a putut porni sesiunea: { $error }
 
 ## A session's state in a badge (src/ui/badge.rs)
 

@@ -12,13 +12,17 @@ app-notification-question = { $session } 有问题要问你
 app-notification-plan = { $session } 正在等你批准计划
 app-notification-permission = { $session } 正在等你答复权限请求
 app-notification-idle = { $session } 正在等待输入
+app-notice-done = 已完成回复
+app-notice-permission = 正在等待你确认
+app-notice-idle = 正在等待输入
+app-notice-error = 因错误停止
 app-notification-open = 打开
 
 ## Before the connection (src/ui/auth.rs)
 
-app-connecting = 正在连接到 gasho-hub…
-app-connect-failed = 无法连接到 gasho-hub
-app-connect-failed-note = 请检查服务器 URL，然后重新连接。
+app-connecting = 正在连接到 Gasho 服务器…
+app-connect-failed = 无法连接到 Gasho 服务器
+app-connect-failed-note = 正在自动重试。如果更改了 URL，请点击“重新连接”。
 app-server-url = 服务器 URL
 app-reconnect = 重新连接
 app-register-again = 重新注册
@@ -81,7 +85,6 @@ app-palette-folder = 文件夹 { $folder }
 
 ## The fields made with the window (src/ui/mod.rs): what each says while it is empty
 
-app-new-name = 新名称
 app-new-heading-name = 新分组的名称
 app-heading-name = 分组名称
 app-filter-conversations = 按提示词或首行筛选
@@ -102,12 +105,9 @@ app-agent-needs-model = 要使用它，请在 { $server } 的 ~/.qwen/ 中设置
 app-agent-needs-login = 要使用它，请在 { $server } 上运行 { $command }。
 app-agent-not-checked = 无法检查 { $server } 上 { $agent } 的状态。
 app-launch-tip = { $action }：{ $agent }（右键点击或长按可选择智能体）
-app-no-server-launches = 没有可启动会话的工作服务器。
 app-folder-missing = 请输入文件夹。
 app-launched = 已启动
 app-launched-warning = 已启动（{ $warning }）
-app-launch-failed = 启动失败
-app-launch-failed-why = 启动失败：{ $error }
 app-not-launched = 启动失败。
 app-not-launched-in = “{ $worktree }”中的新会话：{ $why }
 app-unknown-reason = 原因未知
@@ -116,21 +116,13 @@ app-register-folder-in-menu = 你可以通过筛选菜单中的“添加或移�
 
 ## The open session (src/ui/mod.rs)
 
-app-result-lost = 连接已断开，无法确认结果。如果没有送达，请重新发送。
-app-refused = gasho-hub 拒绝了请求：{ $error }
 app-send-failed = 发送失败
-app-send-failed-why = 发送失败：{ $error }
 app-not-sent = 发送失败。
 app-sent-unknown = 与 Gasho 服务器的连接已断开，你的提示词可能未发送。Claude 工作期间送达的提示词，会在工作完成后显示在对话中。如果没有显示，请将其放回输入框，然后重新发送。
 app-sent-unknown-unread = 与 Gasho 服务器的连接已断开，你的提示词可能未发送。Claude 工作期间送达的提示词，会在工作完成后显示在对话中。向上滚动可加载断开期间的对话。如果那里也没有，请将其放回输入框，然后重新发送。
-app-hub-connection-lost = 与 gasho-hub 的连接已断开。
-app-resume-unknown = 连接已断开，无法确认会话是否已恢复。
-app-stopped = 已中断
-app-stop-failed = 中断失败
 app-task-not-stopped = 停止失败。
-app-task-stop-failed = 停止失败
 app-not-answered = 无法发送回答。
-app-cancel-failed = 取消失败
+app-cancel-failed = 取消失败。
 app-background-not-kept = 无法保存后台列表的展开状态。{ $error }
 app-skills-outdated = 此工作服务器上的 gasho-daemon 版本过旧，无法提供技能建议。请更新 gasho-daemon。
 app-skills-failed = 无法加载技能：{ $error }
@@ -151,14 +143,13 @@ app-file-not-saved = 保存失败：{ $error }
 
 app-history-not-loaded = 无法加载历史对话。
 app-history-not-reopened = 无法重新打开对话。
-app-history-read-failed = 无法加载历史记录。{ $error }
-app-history-resume-failed = 恢复失败。{ $error }
 
 ## Told over the page (src/ui/mod.rs)
 
 app-log-out-failed = 无法退出登录：{ $error }
-app-not-marked-read = 无法标为已读：{ $error }
-app-worktree-not-moved = 无法移动“{ $worktree }”（{ $reason }）。
+app-worktree-not-moved = 无法移动{ $worktrees }（{ $reason }）。
+app-worktree-not-moved-first = “{ $worktree }”
+app-worktree-not-moved-next = { $worktrees }、“{ $worktree }”
 app-sidebar-not-kept = 无法保存侧边栏的状态。{ $error }
 
 ## An agent on a working server (src/state.rs)
@@ -206,22 +197,24 @@ app-config-failed = 无法读写设置文件：{ $error }
 
 ## Errors of gasho-hub's answers (src/hub.rs)
 
-app-hub-unauthorized = 此设备的注册已失效。请重新注册。
+app-hub-unauthorized = 此设备未注册。
 app-hub-too-old = 此 gasho-hub 版本过旧。其协议版本为 { $protocol }，此应用支持 { $from }–{ $to }。
 app-hub-too-new = 此 GPUI 应用版本过旧。gasho-hub 的协议版本为 { $protocol }，此应用支持 { $from }–{ $to }。
 app-hub-url = URL 必须以 http:// 或 https:// 开头：{ $url }
-app-hub-not-there = { $url } 没有返回 gasho-hub 的响应（{ $why }）。{ $then }
-app-hub-not-where-told = { $url } 指向的 { $hub } 没有返回 gasho-hub 的响应（{ $why }）
-app-hub-no-answer = 无法连接：{ $error }
-app-hub-unreachable = 无法连接到 gasho-hub：{ $error }
-app-hub-status = { $what } 返回了 { $status }
-app-hub-status-why = gasho-hub 返回了 { $status }：{ $why }
-app-hub-odd-answer = { $path } 的响应不是 gasho-hub 的格式
+app-hub-not-there = { $url } 没有返回 Gasho 服务器的响应（{ $why }）。{ $then }
+app-hub-not-where-told = { $url } 指向的 { $hub } 没有返回 Gasho 服务器的响应（{ $why }）
+app-hub-unreachable = 无法连接到 Gasho 服务器。
+app-hub-status = { $path } 返回了 { $status }
+app-hub-status-alone = Gasho 服务器返回了 { $status }
+app-hub-status-why = Gasho 服务器返回了 { $status }：{ $why }
+app-hub-odd-answer = { $path } 的响应不是 Gasho 服务器的格式
 app-hub-not-ok = { $path } 返回了 ok: false
-app-hub-path-unread = 无法读取 { $path }：{ $error }
 app-hub-not-json = { $path } 的响应不是包含 { "{" }"hub"{ "}" } 的 JSON
 app-hub-not-url = { $path } 中的 hub 不是 URL：{ $value }
-app-hub-no-cookie = gasho-hub 的响应中没有 gasho_device Cookie
+app-hub-no-cookie = Gasho 服务器的响应中没有 gasho_device Cookie
+app-hub-refused-too-often = 尝试次数过多。请等待几分钟，然后重新输入注册码。
+app-hub-refused-code = 注册码不正确、已被使用或已过期。
+app-hub-refused = 错误（{ $status }）：{ $why }
 app-hub-answer-unread = 无法读取响应：{ $error }
 app-hub-file-unread = 无法读取文件（{ $status }）
 app-hub-file-unread-why = 无法读取文件（{ $status }）：{ $why }
@@ -242,7 +235,6 @@ app-ws-url = 无法连接到 { $url }：{ $error }
 app-ws-cookie = 无法将已保存的令牌写入 Cookie
 app-ws-no-wait = 无法创建 WebSocket 的等待机制：{ $error }
 app-ws-no-thread = 无法创建 WebSocket 线程：{ $error }
-app-ws-over = 与 gasho-hub 的连接已关闭
 app-ws-handshake = 握手超时
 app-ws-ping = gasho-hub 未响应 ping
 app-ws-closed = gasho-hub 关闭了连接

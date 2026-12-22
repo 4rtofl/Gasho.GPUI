@@ -37,7 +37,6 @@ senju-ask-refuse-tip = Lehnt ab und fragt in dieser Sitzung nicht erneut. { $age
 senju-revoke = Entziehen
 senju-grant = Bildschirm freigeben
 senju-not-revoked = Der Zugriff konnte nicht entzogen werden.
-senju-connection-lost = Die Verbindung wurde unterbrochen. Das Ergebnis ist unbekannt.
 
 ## The dialog that allows a session a screen
 

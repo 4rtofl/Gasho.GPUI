@@ -17,13 +17,16 @@ sidebar-more-settings = সাইডবার কাস্টমাইজ কর
 sidebar-settings = সেটিংস
 sidebar-accounts = অ্যাকাউন্ট
 sidebar-accounts-login = লগ ইন করুন
+sidebar-mark-updates = { $count }টি আপডেট আছে
+sidebar-mark-notices = { $count }টি বিজ্ঞপ্তি আছে
+sidebar-mark-update = আপডেট আছে
 sidebar-reconnecting = আবার সংযোগ করা হচ্ছে…
 
 ## The Reactions
 
 sidebar-reactions-none = এখনও কোনো Reaction নেই
-sidebar-reactions-unfold = Reactions খুলুন
-sidebar-reactions-fold = Reactions গুটিয়ে রাখুন
+sidebar-reactions-unfold = খুলুন
+sidebar-reactions-fold = গুটিয়ে রাখুন
 sidebar-reactions-by-run = সম্প্রতি চলাগুলো আগে
 sidebar-reactions-not-run = এখনও চলেনি
 
@@ -31,6 +34,8 @@ sidebar-reactions-not-run = এখনও চলেনি
 
 sidebar-worktrees = worktree
 sidebar-worktrees-of = worktree · { $repos }
+sidebar-clone = রিপোজিটরি ক্লোন করুন
+sidebar-order-reset = শেষ ব্যবহারের ক্রমে ফেরান
 sidebar-worktree-deleting = মোছা হচ্ছে
 sidebar-worktree-waiting = অপেক্ষায়
 sidebar-worktree-unfold = খুলুন
@@ -49,6 +54,10 @@ sidebar-filter-by-hand = নিজের স্ট্যাটাস
 sidebar-filter-view = ভিউ
 sidebar-filter-nest = worktree নেস্ট করে দেখান
 sidebar-filter-manage = রিপোজিটরি যোগ করুন বা সরান…
+sidebar-filter-button = ফিল্টার ও গ্রুপ করুন
+sidebar-filter-button-on = ফিল্টার ও গ্রুপ করুন ({ $states })
+sidebar-filter-on-repos = ফিল্টার: { $repos }
+sidebar-filter-on-grouping = গ্রুপ করার ধরন: { $grouping }
 
 ## The headings the worktrees are grouped under, and what each gathers
 
@@ -73,7 +82,6 @@ sidebar-launch-in = { $group }-এ নতুন সেশন শুরু কর
 sidebar-launch-with-agent = এজেন্ট বেছে শুরু করুন
 sidebar-launch-with-account = এজেন্ট ও অ্যাকাউন্ট বেছে শুরু করুন
 sidebar-launch-failed = সেশন শুরু করা যায়নি।
-sidebar-launch-failed-why = সেশন শুরু করা যায়নি: { $error }
 
 ## A session's state in a badge (src/ui/badge.rs)
 

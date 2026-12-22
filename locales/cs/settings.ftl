@@ -52,12 +52,13 @@ settings-notifications-on = { $count ->
    *[other] Zapnuto · { $count } druhů
 }
 settings-notifications-off = Vypnuto
-settings-notifications-words = oznámení na ploše upozorňovat na tomto zařízení oznámení na obrazovce Domů hotovo čeká na vás připraveno na prompt chyba
+settings-notifications-words = zvoneček oznámení na ploše upozorňovat na tomto zařízení oznámení na obrazovce Domů hotovo čeká na vás připraveno na prompt chyba
 
 settings-notify = Upozorňovat na tomto zařízení
 settings-notify-description = Když Gasho běží, systémová oznámení ukazují jen název relace a druh oznámení, nikdy obsah konverzace. Dokud je Gasho v popředí, na tomto zařízení se neupozorňuje.
 settings-notify-choose = Po zapnutí si můžete vybrat, na co chcete upozorňovat.
 settings-notify-not-saved = Nastavení oznámení se nepodařilo uložit. { $error }
+settings-notify-not-shown = Na tomto zařízení se nepodařilo zobrazit oznámení: { $why }
 
 settings-home-notify = Oznámení na obrazovce Domů
 settings-home-notify-description = Druhy, které se objeví v seznamu na obrazovce Domů, v čísle vedle „Domů“ a na zvonečcích v bočním panelu a na kartách. Na všech zařízeních stejné. Oznámení druhů, které vypnete, se dál uchovávají. O tom, která dorazí na toto zařízení, rozhoduje „Upozorňovat na tomto zařízení“.
@@ -90,7 +91,7 @@ settings-agent-model-description-near = Model a Effort pro nové relace agenta {
 
 settings-model-own = Podle nastavení agenta { $agent } na pracovním serveru
 settings-model-not-listed = Není v seznamu
-settings-model-not-listed-claude = Není v seznamu Claude Code na tomto pracovním serveru
+settings-model-not-anywhere = Není v seznamu žádného pracovního serveru
 settings-model-not-on-pro = V plánu Pro není k dispozici
 settings-more-models = Další modely
 settings-no-fable-on-pro = Na pracovním serveru s plánem Pro nelze používat Fable. I když je Fable výchozí model, relace se tam spustí s výchozím modelem Claude Code.
@@ -125,6 +126,13 @@ settings-sidebar-value-items = { $count ->
    *[other] { $count } položek · skryto { $hidden }
 }
 settings-sidebar-words = sekce worktree vlastní stavy položky bočního panelu změnit pořadí další nástroje obnovit původní pořadí
+settings-item-look = Zobrazení položek bočního panelu
+settings-item-look-description = Jak se zobrazují položky v horní části bočního panelu, od „Domů“ po „Nastavení“.
+settings-item-look-names = S názvy
+settings-item-look-standard = (výchozí)
+settings-item-look-tiles = Jen ikony
+settings-item-look-not-saved = Zobrazení položek bočního panelu se nepodařilo uložit. { $error }
+settings-item-look-words = zobrazení položek bočního panelu s názvy jen ikony dlaždice
 
 settings-items = Položky bočního panelu
 settings-items-description = Pořadí změníte přetažením nebo pomocí ↑↓. Když vypnete položku přidanou pluginem, skryje se z bočního panelu, ale dál ji otevřete přes „Další nástroje“ nad „Nastavení“.
@@ -167,7 +175,7 @@ settings-plugin-description = Nastavení pluginu.
 ## バージョン
 
 settings-versions = Verze
-settings-versions-words = verze gasho-hub gasho-daemon gasho-gpui kopírovat aktualizovat
+settings-versions-words = verze gasho-hub gasho-daemon gasho-gpui API pluginů kopírovat aktualizovat
 settings-versions-description = Verze Gasho, které právě běží. Když hlásíte problém, zkopírujte je všechny a vložte je do hlášení.
 settings-versions-hub = Server Gasho (gasho-hub)
 settings-versions-build = Sestavení aplikace
@@ -184,10 +192,6 @@ settings-versions-open-updates = Otevřít aktualizace na obrazovce Zařízení
 ## Errors
 
 settings-file-missing = Soubor nastavení nebyl nalezen.
-settings-not-changed = Nastavení se nepodařilo změnit
-settings-not-changed-because = Nastavení se nepodařilo změnit. { $error }
-settings-change-timed-out = Vypršel časový limit pro změnu nastavení.
-settings-change-connection-lost = Během změny nastavení se přerušilo spojení.
 settings-not-saved = Uložení se nezdařilo: { $error }
 settings-refused = Server Gasho změnu odmítl.
 settings-no-answer = Nepřišla žádná odpověď.

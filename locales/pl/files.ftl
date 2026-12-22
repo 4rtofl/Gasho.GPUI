@@ -68,7 +68,6 @@ files-empty-file = Ten plik jest pusty.
 ## Saving a file
 
 files-not-saved = Nie udało się zapisać pliku.
-files-write-uncertain = Utracono połączenie, więc nie wiadomo, czy plik został zapisany.
 files-conflict = Ten plik zmienił się od rozpoczęcia edycji (mógł go zmienić Claude). Jeśli go nadpiszesz, te zmiany przepadną.
 files-conflict-refused = Pliku nie zapisano. Zmienił się od rozpoczęcia edycji (mógł go zmienić Claude). Jeśli go nadpiszesz, te zmiany przepadną.
 files-overwrite = Nadpisz

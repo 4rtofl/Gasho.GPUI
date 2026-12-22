@@ -62,8 +62,11 @@ chat-no-session-id = सेशन की ID नहीं मिली।
 chat-session-missing = फिर से शुरू किया गया सेशन नहीं मिला।
 chat-session-ended = चैट का सेशन खत्म हो गया है।
 chat-session-not-ended = सेशन खत्म नहीं किया जा सका: { $error }
-chat-session-not-kept = सेशन को चैट की सूची में सेव नहीं किया जा सका। { $error }
-chat-result-lost = कनेक्शन टूट गया, इसलिए नतीजा पता नहीं है।
+chat-session-not-kept = सेशन को चैट की सूची में सेव नहीं किया जा सका: { $error }
+chat-launched-not-kept = सेशन शुरू हो गया, लेकिन उसे चैट की सूची में सेव नहीं किया जा सका: { $error }
+chat-resumed-not-kept = बातचीत फिर से शुरू हो गई, लेकिन उसे चैट की सूची में सेव नहीं किया जा सका: { $error }
+chat-setting-not-kept = सेव नहीं हो सका: { $why }
+chat-value-not-saved = वैल्यू सेव नहीं हो सकी।
 chat-answer-unread = Just Chat से मिला जवाब नहीं पढ़ा जा सका। { $error }
 
 ## What gasho-daemon's log of operations says was done

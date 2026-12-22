@@ -8,7 +8,7 @@
 
 clone-launch-title = 啟動新的工作階段
 clone-launch-note = 在工作伺服器上啟動工作階段。你可以從 Gasho 輸入。
-clone-launch-note-claude = 在工作伺服器上啟動 claude --remote-control。你可以從 Gasho 輸入，也可以從官方應用程式操作。
+clone-launch-note-claude = 在工作伺服器上啟動 { $command }。你可以從 Gasho 輸入，也可以從官方應用程式操作。
 clone-launch-no-server = 沒有可以啟動工作階段的工作伺服器。需要一台已連線，而且能為工作階段開啟終端機的工作伺服器（請查看 gasho-daemon doctor 中關於終端機的項目）。
 clone-launch-server = 工作伺服器
 clone-launch-name = 名稱（選填）
@@ -36,12 +36,12 @@ clone-launch-new-folder-name = 要在所選資料夾中建立的資料夾名稱
 clone-launch-make = 建立
 clone-launch-making = 建立中…
 clone-launch-made = 已建立並選取資料夾
-clone-launch-not-made = 無法建立資料夾
+clone-launch-not-made = 無法建立資料夾。
 clone-launch-repo = 存放庫（owner/name 或 GitHub 的 URL）
 clone-launch-repo-example = 例如：owner/repo
 clone-launch-clone-name = 資料夾名稱（選填，留空則使用存放庫的名稱）
 clone-launch-clone-name-empty = 請輸入要 clone 到的資料夾名稱。
-clone-launch-clone-note = 會用 { $server } 上的 GitHub CLI 執行 gh repo clone。gh 必須已登入。大型存放庫需要幾分鐘。
+clone-launch-clone-note = 會用 { $server } 上的 GitHub CLI 執行 { $command }。gh 必須已登入。大型存放庫需要幾分鐘。
 clone-launch-clone = Clone
 clone-launch-cloning = 正在 clone…
 clone-launch-cloned = 已 clone { $repo }

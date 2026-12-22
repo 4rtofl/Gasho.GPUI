@@ -37,7 +37,6 @@ senju-ask-refuse-tip = Zamítne žádost a v této relaci se už nezeptá. { $ag
 senju-revoke = Odvolat
 senju-grant = Povolit obrazovku
 senju-not-revoked = Odvolání se nezdařilo.
-senju-connection-lost = Spojení se přerušilo, takže výsledek není známý.
 
 ## The dialog that allows a session a screen
 

@@ -35,6 +35,7 @@ plugins-confirm-update = Cập nhật
 
 plugins-actions = { $count } thao tác
 plugins-asks = Các thao tác plugin nhờ Gasho thực hiện
+plugins-runs = Các lệnh plugin chạy
 plugins-install = Cài
 plugins-installing = Đang cài…
 plugins-installed = Đã cài
@@ -51,6 +52,7 @@ plugins-may-remove-session = Xóa phiên
 plugins-may-remove-worktree = Xóa worktree
 plugins-may-notification = Nhận thông báo của phiên
 plugins-may-terminal = Mở terminal
+plugins-may-process = Chạy lệnh
 plugins-permissions = Quyền: { $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
@@ -117,8 +119,6 @@ plugins-not-updated = Không thể cập nhật.
 plugins-not-updated-to = Không thể cập nhật lên { $version }.
 plugins-not-removed = Không thể gỡ.
 plugins-failed-why = { $failed } { $why }
-plugins-waiting = Một thay đổi khác vẫn đang được thực hiện.
 plugins-is-missing = Plugin chưa được cài.
 plugins-is-disabled = Plugin đang tắt.
 plugins-api-unsupported = Phiên bản API plugin này không được hỗ trợ.
-plugins-result-unknown = Đã mất kết nối với máy chủ Gasho nên không rõ kết quả.

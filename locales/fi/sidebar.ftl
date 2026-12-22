@@ -17,13 +17,22 @@ sidebar-more-settings = Mukauta sivupalkkia
 sidebar-settings = Asetukset
 sidebar-accounts = Tilit
 sidebar-accounts-login = Kirjaudu
+sidebar-mark-updates = { $count ->
+    [one] { $count } päivitys saatavilla
+   *[other] { $count } päivitystä saatavilla
+}
+sidebar-mark-notices = { $count ->
+    [one] { $count } ilmoitus
+   *[other] { $count } ilmoitusta
+}
+sidebar-mark-update = Päivitys saatavilla
 sidebar-reconnecting = Yhdistetään uudelleen…
 
 ## The Reactions
 
 sidebar-reactions-none = Ei vielä Reactioneja
-sidebar-reactions-unfold = Laajenna Reactions
-sidebar-reactions-fold = Tiivistä Reactions
+sidebar-reactions-unfold = Laajenna
+sidebar-reactions-fold = Tiivistä
 sidebar-reactions-by-run = Viimeksi ajettu ensin
 sidebar-reactions-not-run = Ei vielä ajettu
 
@@ -31,6 +40,8 @@ sidebar-reactions-not-run = Ei vielä ajettu
 
 sidebar-worktrees = Worktreet
 sidebar-worktrees-of = Worktreet · { $repos }
+sidebar-clone = Kloonaa repo
+sidebar-order-reset = Palauta järjestys viimeisimmän käytön mukaan
 sidebar-worktree-deleting = Poistetaan
 sidebar-worktree-waiting = Odottaa
 sidebar-worktree-unfold = Laajenna
@@ -49,6 +60,10 @@ sidebar-filter-by-hand = Omat tilat
 sidebar-filter-view = Näkymä
 sidebar-filter-nest = Sisäkkäiset worktreet
 sidebar-filter-manage = Lisää tai poista repoja…
+sidebar-filter-button = Suodatus ja ryhmittely
+sidebar-filter-button-on = Suodatus ja ryhmittely ({ $states })
+sidebar-filter-on-repos = suodatus: { $repos }
+sidebar-filter-on-grouping = ryhmittely: { $grouping }
 
 ## The headings the worktrees are grouped under, and what each gathers
 
@@ -73,7 +88,6 @@ sidebar-launch-in = Käynnistä uusi istunto: { $group }
 sidebar-launch-with-agent = Valitse käynnistettävä agentti
 sidebar-launch-with-account = Valitse käynnistettävä agentti ja tili
 sidebar-launch-failed = Istunnon käynnistys ei onnistunut.
-sidebar-launch-failed-why = Istunnon käynnistys ei onnistunut: { $error }
 
 ## A session's state in a badge (src/ui/badge.rs)
 

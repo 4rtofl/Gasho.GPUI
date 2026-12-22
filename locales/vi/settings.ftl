@@ -48,12 +48,13 @@ settings-sample-tested = Đã thêm một bài kiểm thử cho `LoginForm`
 settings-notifications = Thông báo
 settings-notifications-on = Bật · { $count } loại
 settings-notifications-off = Tắt
-settings-notifications-words = thông báo trên máy tính thông báo trên thiết bị này thông báo trên trang chủ xong chờ bạn sẵn sàng nhận prompt lỗi
+settings-notifications-words = chuông thông báo trên máy tính thông báo trên thiết bị này thông báo trên trang chủ xong chờ bạn sẵn sàng nhận prompt lỗi
 
 settings-notify = Thông báo trên thiết bị này
 settings-notify-description = Khi Gasho đang chạy, thông báo của hệ thống chỉ hiển thị tên phiên và loại thông báo, không hiển thị nội dung cuộc trò chuyện. Thiết bị này không nhận thông báo khi Gasho đang ở phía trước.
 settings-notify-choose = Bật để chọn những loại bạn muốn được thông báo.
 settings-notify-not-saved = Không thể lưu cài đặt thông báo. { $error }
+settings-notify-not-shown = Không thể hiện thông báo trên thiết bị này: { $why }
 
 settings-home-notify = Thông báo trên Trang chủ
 settings-home-notify-description = Các loại hiển thị trong danh sách trên Trang chủ, trong con số bên cạnh “Trang chủ” và trên biểu tượng chuông trong thanh bên và các tab. Giống nhau trên mọi thiết bị. Thông báo thuộc loại bạn tắt vẫn được giữ lại. “Thông báo trên thiết bị này” quyết định loại nào được gửi đến thiết bị này.
@@ -86,7 +87,7 @@ settings-agent-model-description-near = Mô hình và Effort cho các phiên { $
 
 settings-model-own = Theo cài đặt trong { $agent } trên máy chủ làm việc
 settings-model-not-listed = Không có trong danh sách
-settings-model-not-listed-claude = Không có trong danh sách của Claude Code trên máy chủ làm việc này
+settings-model-not-anywhere = Không có trong danh sách của máy chủ làm việc nào
 settings-model-not-on-pro = Không dùng được với gói Pro
 settings-more-models = Mô hình khác
 settings-no-fable-on-pro = Không thể dùng Fable trên máy chủ làm việc thuộc gói Pro. Dù mô hình mặc định là Fable, các phiên ở đó vẫn bắt đầu với mô hình mặc định của Claude Code.
@@ -113,6 +114,13 @@ settings-sidebar-value-no-headings = Không có đề mục worktree
 settings-sidebar-value-headings = { $count } đề mục worktree
 settings-sidebar-value-items = { $count } mục · { $hidden } mục ẩn
 settings-sidebar-words = đề mục worktree trạng thái tự đặt mục trong thanh bên đổi thứ tự công cụ khác khôi phục thứ tự ban đầu
+settings-item-look = Cách hiển thị các mục trong thanh bên
+settings-item-look-description = Cách hiển thị các mục ở phần trên của thanh bên, từ “Trang chủ” đến “Cài đặt”.
+settings-item-look-names = Kèm tên
+settings-item-look-standard = (mặc định)
+settings-item-look-tiles = Chỉ biểu tượng
+settings-item-look-not-saved = Không thể lưu cách hiển thị các mục trong thanh bên. { $error }
+settings-item-look-words = cách hiển thị các mục trong thanh bên kèm tên chỉ biểu tượng ô
 
 settings-items = Các mục trong thanh bên
 settings-items-description = Kéo hoặc dùng ↑↓ để đổi thứ tự. Tắt một mục do plugin thêm để ẩn mục đó khỏi thanh bên; bạn vẫn có thể mở từ “Công cụ khác” phía trên “Cài đặt”.
@@ -147,7 +155,7 @@ settings-plugin-description = Cài đặt của plugin.
 ## バージョン
 
 settings-versions = Phiên bản
-settings-versions-words = phiên bản gasho-hub gasho-daemon gasho-gpui sao chép cập nhật
+settings-versions-words = phiên bản gasho-hub gasho-daemon gasho-gpui API plugin sao chép cập nhật
 settings-versions-description = Các phiên bản Gasho đang chạy. Khi báo lỗi, hãy sao chép tất cả và dán vào.
 settings-versions-hub = Máy chủ Gasho (gasho-hub)
 settings-versions-build = Bản dựng ứng dụng
@@ -164,10 +172,6 @@ settings-versions-open-updates = Mở phần cập nhật trong màn hình “Th
 ## Errors
 
 settings-file-missing = Không tìm thấy tệp cài đặt.
-settings-not-changed = Không thể thay đổi cài đặt
-settings-not-changed-because = Không thể thay đổi cài đặt. { $error }
-settings-change-timed-out = Đã hết thời gian chờ khi thay đổi cài đặt.
-settings-change-connection-lost = Đã mất kết nối trong khi thay đổi cài đặt.
 settings-not-saved = Không thể lưu: { $error }
 settings-refused = Máy chủ Gasho đã từ chối.
 settings-no-answer = Không nhận được phản hồi.

@@ -17,13 +17,26 @@ sidebar-more-settings = Налаштувати бічну панель
 sidebar-settings = Налаштування
 sidebar-accounts = Акаунти
 sidebar-accounts-login = Увійти
+sidebar-mark-updates = { $count ->
+    [one] Доступне { $count } оновлення
+    [few] Доступні { $count } оновлення
+    [many] Доступно { $count } оновлень
+   *[other] Доступно { $count } оновлень
+}
+sidebar-mark-notices = { $count ->
+    [one] { $count } сповіщення
+    [few] { $count } сповіщення
+    [many] { $count } сповіщень
+   *[other] { $count } сповіщень
+}
+sidebar-mark-update = Доступне оновлення
 sidebar-reconnecting = Відновлення з’єднання…
 
 ## The Reactions
 
 sidebar-reactions-none = Reactions ще немає
-sidebar-reactions-unfold = Розгорнути Reactions
-sidebar-reactions-fold = Згорнути Reactions
+sidebar-reactions-unfold = Розгорнути
+sidebar-reactions-fold = Згорнути
 sidebar-reactions-by-run = Спершу останні запуски
 sidebar-reactions-not-run = Ще не запускалася
 
@@ -31,6 +44,8 @@ sidebar-reactions-not-run = Ще не запускалася
 
 sidebar-worktrees = Worktree
 sidebar-worktrees-of = Worktree · { $repos }
+sidebar-clone = Клонувати репозиторій
+sidebar-order-reset = Відновити порядок за останнім використанням
 sidebar-worktree-deleting = Видалення
 sidebar-worktree-waiting = Чекає
 sidebar-worktree-unfold = Розгорнути
@@ -49,6 +64,10 @@ sidebar-filter-by-hand = Власні статуси
 sidebar-filter-view = Вигляд
 sidebar-filter-nest = Вкладати worktree
 sidebar-filter-manage = Керувати репозиторіями…
+sidebar-filter-button = Фільтр і групування
+sidebar-filter-button-on = Фільтр і групування ({ $states })
+sidebar-filter-on-repos = фільтр: { $repos }
+sidebar-filter-on-grouping = групування: { $grouping }
 
 ## The headings the worktrees are grouped under, and what each gathers
 
@@ -73,7 +92,6 @@ sidebar-launch-in = Запустити новий сеанс у «{ $group }»
 sidebar-launch-with-agent = Вибрати агента й запустити
 sidebar-launch-with-account = Вибрати агента й акаунт і запустити
 sidebar-launch-failed = Не вдалося запустити сеанс.
-sidebar-launch-failed-why = Не вдалося запустити сеанс: { $error }
 
 ## A session's state in a badge (src/ui/badge.rs)
 

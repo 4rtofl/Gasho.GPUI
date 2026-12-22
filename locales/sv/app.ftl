@@ -12,13 +12,17 @@ app-notification-question = { $session } har en fråga till dig
 app-notification-plan = { $session } väntar på att du ska godkänna planen
 app-notification-permission = { $session } väntar på din tillåtelse
 app-notification-idle = { $session } är redo för en ny prompt
+app-notice-done = Klar
+app-notice-permission = Väntar på dig
+app-notice-idle = Redo för ny prompt
+app-notice-error = Stoppades av ett fel
 app-notification-open = Öppna
 
 ## Before the connection (src/ui/auth.rs)
 
-app-connecting = Ansluter till gasho-hub…
-app-connect-failed = Kan inte ansluta till gasho-hub
-app-connect-failed-note = Kontrollera serverns URL och anslut sedan igen.
+app-connecting = Ansluter till Gasho-servern…
+app-connect-failed = Kan inte ansluta till Gasho-servern
+app-connect-failed-note = Nya försök görs automatiskt. Om du har ändrat URL:en trycker du på ”Återanslut”.
 app-server-url = Serverns URL
 app-reconnect = Återanslut
 app-register-again = Registrera igen
@@ -81,7 +85,6 @@ app-palette-folder = Mapp { $folder }
 
 ## The fields made with the window (src/ui/mod.rs): what each says while it is empty
 
-app-new-name = Nytt namn
 app-new-heading-name = Den nya rubrikens namn
 app-heading-name = Rubrikens namn
 app-filter-conversations = Filtrera på prompt eller första raden
@@ -102,12 +105,9 @@ app-agent-needs-model = Ange en modell och en API-nyckel i ~/.qwen/ på { $serve
 app-agent-needs-login = Kör { $command } på { $server } för att använda agenten.
 app-agent-not-checked = Kan inte kontrollera { $agent } på { $server }.
 app-launch-tip = { $action }: { $agent } (högerklicka eller håll ned för att välja agent)
-app-no-server-launches = Ingen arbetsserver kan starta en session.
 app-folder-missing = Ange en mapp.
 app-launched = Sessionen har startats
 app-launched-warning = Sessionen har startats ({ $warning })
-app-launch-failed = Kunde inte starta sessionen
-app-launch-failed-why = Kunde inte starta sessionen: { $error }
 app-not-launched = Kunde inte starta sessionen.
 app-not-launched-in = Ny session i ”{ $worktree }”: { $why }
 app-unknown-reason = okänd orsak
@@ -116,21 +116,13 @@ app-register-folder-in-menu = Du kan lägga till mappen via ”Lägg till eller 
 
 ## The open session (src/ui/mod.rs)
 
-app-result-lost = Anslutningen bröts innan resultatet kom tillbaka. Skicka igen om det inte gick fram.
-app-refused = gasho-hub godtog det inte: { $error }
 app-send-failed = Kunde inte skicka
-app-send-failed-why = Kunde inte skicka: { $error }
 app-not-sent = Kunde inte skicka.
 app-sent-unknown = Anslutningen till Gasho-servern bröts, så det är osäkert om din prompt skickades. En prompt som kommer fram medan Claude arbetar visas i konversationen när arbetet är klart. Om den inte visas lägger du tillbaka den i meddelandefältet och skickar den igen.
 app-sent-unknown-unread = Anslutningen till Gasho-servern bröts, så det är osäkert om din prompt skickades. En prompt som kommer fram medan Claude arbetar visas i konversationen när arbetet är klart. Bläddra uppåt för att ladda det som hände medan du var frånkopplad. Om den inte finns där heller lägger du tillbaka den i meddelandefältet och skickar den igen.
-app-hub-connection-lost = Anslutningen till gasho-hub bröts.
-app-resume-unknown = Anslutningen bröts, så det är osäkert om sessionen återupptogs.
-app-stopped = Avbrutet
-app-stop-failed = Kunde inte avbryta arbetet
 app-task-not-stopped = Kunde inte stoppa uppgiften.
-app-task-stop-failed = Kunde inte stoppa uppgiften
 app-not-answered = Kunde inte skicka svaret.
-app-cancel-failed = Kunde inte avbryta sändningen
+app-cancel-failed = Kunde inte avbryta sändningen.
 app-background-not-kept = Kunde inte spara om bakgrundslistan är öppen eller stängd. { $error }
 app-skills-outdated = gasho-daemon på den här arbetsservern är för gammal för att föreslå färdigheter. Uppdatera gasho-daemon.
 app-skills-failed = Kunde inte ladda färdigheterna: { $error }
@@ -151,14 +143,13 @@ app-file-not-saved = Kunde inte spara filen: { $error }
 
 app-history-not-loaded = Kunde inte ladda de tidigare konversationerna.
 app-history-not-reopened = Kunde inte öppna konversationen igen.
-app-history-read-failed = Kunde inte ladda historiken. { $error }
-app-history-resume-failed = Kunde inte återuppta konversationen. { $error }
 
 ## Told over the page (src/ui/mod.rs)
 
 app-log-out-failed = Kunde inte logga ut: { $error }
-app-not-marked-read = Kunde inte markera som läst: { $error }
-app-worktree-not-moved = Kunde inte flytta ”{ $worktree }” ({ $reason }).
+app-worktree-not-moved = Kunde inte flytta { $worktrees } ({ $reason }).
+app-worktree-not-moved-first = ”{ $worktree }”
+app-worktree-not-moved-next = { $worktrees }, ”{ $worktree }”
 app-sidebar-not-kept = Kunde inte spara sidofältets läge. { $error }
 
 ## An agent on a working server (src/state.rs)
@@ -215,22 +206,24 @@ app-config-failed = Kan inte läsa eller skriva till inställningsfilen: { $erro
 
 ## Errors of gasho-hub's answers (src/hub.rs)
 
-app-hub-unauthorized = Enhetens registrering gäller inte längre. Registrera den igen.
+app-hub-unauthorized = Den här enheten är inte registrerad.
 app-hub-too-old = Den här versionen av gasho-hub är för gammal. Den använder protokoll { $protocol }, och appen fungerar med { $from }–{ $to }.
 app-hub-too-new = Den här GPUI-appen är för gammal. gasho-hub använder protokoll { $protocol }, och appen fungerar med { $from }–{ $to }.
 app-hub-url = URL:en måste börja med http:// eller https://: { $url }
-app-hub-not-there = { $url } svarar inte som gasho-hub ({ $why }). { $then }
-app-hub-not-where-told = { $hub }, som { $url } hänvisar till, svarar inte som gasho-hub ({ $why })
-app-hub-no-answer = Kan inte ansluta: { $error }
-app-hub-unreachable = Kan inte ansluta till gasho-hub: { $error }
-app-hub-status = { $what } returnerade { $status }
-app-hub-status-why = gasho-hub returnerade { $status }: { $why }
-app-hub-odd-answer = Svaret från { $path } har inte gasho-hubs format
+app-hub-not-there = { $url } svarar inte som en Gasho-server ({ $why }). { $then }
+app-hub-not-where-told = { $hub }, som { $url } hänvisar till, svarar inte som en Gasho-server ({ $why })
+app-hub-unreachable = Kan inte ansluta till Gasho-servern.
+app-hub-status = { $path } returnerade { $status }
+app-hub-status-alone = Gasho-servern returnerade { $status }
+app-hub-status-why = Gasho-servern returnerade { $status }: { $why }
+app-hub-odd-answer = Svaret från { $path } har inte Gasho-serverns format
 app-hub-not-ok = { $path } returnerade ok: false
-app-hub-path-unread = Kan inte läsa { $path }: { $error }
 app-hub-not-json = Svaret från { $path } är inte JSON med { "{" }"hub"{ "}" }
 app-hub-not-url = hub i { $path } är inte en URL: { $value }
-app-hub-no-cookie = Svaret från gasho-hub saknar cookien gasho_device
+app-hub-no-cookie = Svaret från Gasho-servern saknar cookien gasho_device
+app-hub-refused-too-often = För många försök. Vänta några minuter och ange sedan koden igen.
+app-hub-refused-code = Koden är felaktig, har redan använts eller har gått ut.
+app-hub-refused = Fel ({ $status }): { $why }
 app-hub-answer-unread = Kan inte läsa svaret: { $error }
 app-hub-file-unread = Kunde inte läsa filen ({ $status })
 app-hub-file-unread-why = Kunde inte läsa filen ({ $status }): { $why }
@@ -251,7 +244,6 @@ app-ws-url = Kan inte ansluta till { $url }: { $error }
 app-ws-cookie = Kan inte skapa en cookie av sparad token
 app-ws-no-wait = Kan inte förbereda väntan på WebSocket: { $error }
 app-ws-no-thread = Kan inte starta WebSocket-tråden: { $error }
-app-ws-over = Anslutningen till gasho-hub är stängd
 app-ws-handshake = Tidsgränsen för handskakningen överskreds
 app-ws-ping = gasho-hub svarar inte på ping
 app-ws-closed = gasho-hub stängde anslutningen

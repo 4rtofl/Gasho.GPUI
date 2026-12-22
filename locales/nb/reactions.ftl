@@ -10,6 +10,7 @@ reactions-automations = Automatiseringer
 reactions-automations-list = Alle automatiseringer
 reactions-automations-none = Det finnes ingen automatiseringer. Du lager en ved å be om den i en økt, for eksempel «Når en PR får en gjennomgang, kjør /auto-review-triage».
 reactions-with-chrome = Med Chrome
+reactions-with-chrome-tip = Øktene den starter, har Claude in Chrome
 reactions-draft = Utkast (hva den gjør og når, er ikke bestemt ennå)
 reactions-conditions = Betingelser: { $conditions }
 reactions-folder-undecided = Ikke bestemt ennå
@@ -35,6 +36,7 @@ reactions-older-daemon = gasho-daemon er utdatert på { $names }, så automatise
 reactions-not-found = Fant ikke denne Reaction-en. Den er slettet, eller arbeidsserveren er frakoblet.
 reactions-chat-preparing = Klargjør samtalen …
 reactions-chat-failed = Kunne ikke klargjøre samtalen.
+reactions-offline = { $server } er frakoblet. Du kan fortsette samtalen der du slapp når serveren er tilbake.
 reactions-intro-draft = Bestem i denne samtalen hva den gjør og når. Skriv for eksempel «Når en gjennomgang ber om endringer i en PR i 4rtofl/Gasho.Epic, kjør /auto-review-triage i worktreet til PR-en».
 reactions-intro = I denne samtalen kan du endre hendelsen, betingelsene og prompten, eller sette den på pause. Det den gjorde, legges ut her hver gang den kjører.
 reactions-pause = Sett på pause
@@ -58,6 +60,7 @@ reactions-name-empty = Skriv inn et navn.
 reactions-name-long = Navn kan ha opptil { $max } tegn.
 reactions-name-taken = Denne arbeidsserveren har allerede en Reaction med det navnet.
 reactions-not-created = Kunne ikke opprette den.
+reactions-not-run = Kunne ikke kjøre den.
 
 ## What starts it (src/automation.rs)
 
@@ -138,7 +141,7 @@ reactions-sort-automation = Sorter: Automatisering
 reactions-sort-reaction = Sorter: Reaction
 reactions-name-deleted = { $name } (slettet)
 reactions-history-not-loaded = Kunne ikke laste inn historikken.
-reactions-failed = Det gikk ikke.
+reactions-history-failed = { $server }: { $why }
 
 ## A post in its conversation
 

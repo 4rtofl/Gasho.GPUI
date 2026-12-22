@@ -12,13 +12,17 @@ app-notification-question = { $session } size bir soru soruyor
 app-notification-plan = { $session } planını onaylamanızı bekliyor
 app-notification-permission = { $session } izninizi bekliyor
 app-notification-idle = { $session } yeni istem için hazır
+app-notice-done = Tamamlandı
+app-notice-permission = Sizi bekliyor
+app-notice-idle = Yeni istem için hazır
+app-notice-error = Bir hatayla durdu
 app-notification-open = Aç
 
 ## Before the connection (src/ui/auth.rs)
 
-app-connecting = gasho-hub’a bağlanılıyor…
-app-connect-failed = gasho-hub’a bağlanılamıyor
-app-connect-failed-note = Sunucunun URL’sini denetleyip yeniden bağlanın.
+app-connecting = Gasho sunucusuna bağlanılıyor…
+app-connect-failed = Gasho sunucusuna bağlanılamıyor
+app-connect-failed-note = Otomatik olarak yeniden deneniyor. URL’yi değiştirdiyseniz “Yeniden bağlan” düğmesine basın.
 app-server-url = Sunucu URL’si
 app-reconnect = Yeniden bağlan
 app-register-again = Yeniden kaydet
@@ -81,7 +85,6 @@ app-palette-folder = Klasör: { $folder }
 
 ## The fields made with the window (src/ui/mod.rs): what each says while it is empty
 
-app-new-name = Yeni ad
 app-new-heading-name = Yeni başlığın adı
 app-heading-name = Başlığın adı
 app-filter-conversations = İsteme veya ilk satıra göre filtrele
@@ -102,12 +105,9 @@ app-agent-needs-model = Kullanmak için { $server } üzerindeki ~/.qwen/ içinde
 app-agent-needs-login = Kullanmak için { $server } üzerinde { $command } komutunu çalıştırın.
 app-agent-not-checked = { $server } üzerindeki { $agent } denetlenemiyor.
 app-launch-tip = { $action }: { $agent } (ajan seçmek için sağ tıklayın veya basılı tutun)
-app-no-server-launches = Oturum başlatabilecek iş sunucusu yok.
 app-folder-missing = Bir klasör girin.
 app-launched = Başlatıldı
 app-launched-warning = Başlatıldı ({ $warning })
-app-launch-failed = Başlatılamadı
-app-launch-failed-why = Başlatılamadı: { $error }
 app-not-launched = Başlatılamadı.
 app-not-launched-in = “{ $worktree }” içinde yeni oturum: { $why }
 app-unknown-reason = nedeni bilinmiyor
@@ -116,21 +116,13 @@ app-register-folder-in-menu = Bu klasörü filtre menüsündeki “Depo ekle vey
 
 ## The open session (src/ui/mod.rs)
 
-app-result-lost = Sonuç gelmeden bağlantı kesildi. İletilmediyse yeniden gönderin.
-app-refused = gasho-hub kabul etmedi: { $error }
 app-send-failed = Gönderilemedi
-app-send-failed-why = Gönderilemedi: { $error }
 app-not-sent = Gönderilemedi.
 app-sent-unknown = Gasho sunucusuyla bağlantı kesildiğinden isteminiz gönderilmemiş olabilir. Claude çalışırken ulaşan bir istem, iş bitince konuşmada görünür. Görünmezse mesaj kutusuna geri koyup yeniden gönderin.
 app-sent-unknown-unread = Gasho sunucusuyla bağlantı kesildiğinden isteminiz gönderilmemiş olabilir. Claude çalışırken ulaşan bir istem, iş bitince konuşmada görünür. Bağlantı yokken konuşulanları yüklemek için yukarı kaydırın. Orada da yoksa mesaj kutusuna geri koyup yeniden gönderin.
-app-hub-connection-lost = gasho-hub ile bağlantı kesildi.
-app-resume-unknown = Bağlantı kesildiğinden oturum sürdürülememiş olabilir.
-app-stopped = Yarıda kesildi
-app-stop-failed = Yarıda kesilemedi
 app-task-not-stopped = Durdurulamadı.
-app-task-stop-failed = Durdurulamadı
 app-not-answered = Cevap gönderilemedi.
-app-cancel-failed = İptal edilemedi
+app-cancel-failed = İptal edilemedi.
 app-background-not-kept = Arka plan listesinin açık olup olmadığı kaydedilemedi. { $error }
 app-skills-outdated = Bu iş sunucusundaki gasho-daemon, beceri öneremeyecek kadar eski. gasho-daemon’u güncelleyin.
 app-skills-failed = Beceriler yüklenemedi: { $error }
@@ -151,14 +143,13 @@ app-file-not-saved = Kaydedilemedi: { $error }
 
 app-history-not-loaded = Geçmiş konuşmalar yüklenemedi.
 app-history-not-reopened = Konuşma yeniden açılamadı.
-app-history-read-failed = Geçmiş yüklenemedi. { $error }
-app-history-resume-failed = Sürdürülemedi. { $error }
 
 ## Told over the page (src/ui/mod.rs)
 
 app-log-out-failed = Çıkış yapılamadı: { $error }
-app-not-marked-read = Okundu olarak işaretlenemedi: { $error }
-app-worktree-not-moved = “{ $worktree }” taşınamadı ({ $reason }).
+app-worktree-not-moved = { $worktrees } taşınamadı ({ $reason }).
+app-worktree-not-moved-first = “{ $worktree }”
+app-worktree-not-moved-next = { $worktrees }, “{ $worktree }”
 app-sidebar-not-kept = Kenar çubuğunun durumu kaydedilemedi. { $error }
 
 ## An agent on a working server (src/state.rs)
@@ -206,22 +197,24 @@ app-config-failed = Ayar dosyası okunamıyor veya yazılamıyor: { $error }
 
 ## Errors of gasho-hub's answers (src/hub.rs)
 
-app-hub-unauthorized = Bu cihazın kaydı artık geçerli değil. Cihazı yeniden kaydedin.
+app-hub-unauthorized = Bu cihaz kayıtlı değil.
 app-hub-too-old = Bu gasho-hub çok eski. Protokolü { $protocol }; bu uygulama { $from }–{ $to } ile çalışır.
 app-hub-too-new = Bu GPUI uygulaması çok eski. gasho-hub protokolü { $protocol }; bu uygulama { $from }–{ $to } ile çalışır.
 app-hub-url = URL, http:// veya https:// ile başlamalıdır: { $url }
-app-hub-not-there = { $url } gasho-hub olarak yanıt vermiyor ({ $why }). { $then }
-app-hub-not-where-told = { $url } adresinin yönlendirdiği { $hub } gasho-hub olarak yanıt vermiyor ({ $why })
-app-hub-no-answer = Bağlanılamıyor: { $error }
-app-hub-unreachable = gasho-hub’a bağlanılamıyor: { $error }
-app-hub-status = { $what } şunu döndürdü: { $status }
-app-hub-status-why = gasho-hub { $status } döndürdü: { $why }
-app-hub-odd-answer = { $path } adresinden gelen yanıt gasho-hub’a ait değil
+app-hub-not-there = { $url } bir Gasho sunucusu olarak yanıt vermiyor ({ $why }). { $then }
+app-hub-not-where-told = { $url } adresinin yönlendirdiği { $hub } bir Gasho sunucusu olarak yanıt vermiyor ({ $why })
+app-hub-unreachable = Gasho sunucusuna bağlanılamıyor.
+app-hub-status = { $path } şunu döndürdü: { $status }
+app-hub-status-alone = Gasho sunucusu şunu döndürdü: { $status }
+app-hub-status-why = Gasho sunucusu { $status } döndürdü: { $why }
+app-hub-odd-answer = { $path } adresinden gelen yanıt, Gasho sunucusu yanıtı biçiminde değil
 app-hub-not-ok = { $path } şunu döndürdü: ok: false
-app-hub-path-unread = { $path } okunamıyor: { $error }
 app-hub-not-json = { $path } adresinden gelen yanıt, { "{" }"hub"{ "}" } içeren bir JSON değil
 app-hub-not-url = { $path } içindeki hub bir URL değil: { $value }
-app-hub-no-cookie = gasho-hub’ın yanıtında gasho_device çerezi yok
+app-hub-no-cookie = Gasho sunucusunun yanıtında gasho_device çerezi yok
+app-hub-refused-too-often = Çok fazla deneme yapıldı. Birkaç dakika bekleyip kodu yeniden girin.
+app-hub-refused-code = Kod yanlış, daha önce kullanılmış veya süresi dolmuş.
+app-hub-refused = Hata ({ $status }): { $why }
 app-hub-answer-unread = Yanıt okunamıyor: { $error }
 app-hub-file-unread = Dosya okunamadı ({ $status })
 app-hub-file-unread-why = Dosya okunamadı ({ $status }): { $why }
@@ -242,7 +235,6 @@ app-ws-url = { $url } adresine bağlanılamıyor: { $error }
 app-ws-cookie = Kayıtlı erişim belirteci çereze konulamıyor
 app-ws-no-wait = WebSocket için bekleme kurulamıyor: { $error }
 app-ws-no-thread = WebSocket iş parçacığı başlatılamıyor: { $error }
-app-ws-over = gasho-hub bağlantısı kapalı
 app-ws-handshake = El sıkışma zaman aşımına uğradı
 app-ws-ping = gasho-hub ping isteklerine yanıt vermiyor
 app-ws-closed = gasho-hub bağlantıyı kapattı

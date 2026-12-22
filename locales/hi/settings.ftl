@@ -48,12 +48,13 @@ settings-sample-tested = `LoginForm` का एक टेस्ट जोड़�
 settings-notifications = नोटिफ़िकेशन
 settings-notifications-on = चालू · { $count } तरह के
 settings-notifications-off = बंद
-settings-notifications-words = डेस्कटॉप नोटिफ़िकेशन सूचना इस डिवाइस पर सूचित करें होम पर नोटिफ़िकेशन पूरा हुआ आपका इंतज़ार इनपुट के लिए तैयार गड़बड़ी
+settings-notifications-words = घंटी डेस्कटॉप नोटिफ़िकेशन सूचना इस डिवाइस पर सूचित करें होम पर नोटिफ़िकेशन पूरा हुआ आपका इंतज़ार इनपुट के लिए तैयार गड़बड़ी
 
 settings-notify = इस डिवाइस पर सूचित करें
 settings-notify-description = Gasho के चलते समय, सिस्टम नोटिफ़िकेशन में सिर्फ़ सेशन का नाम और नोटिफ़िकेशन का प्रकार दिखता है, बातचीत की सामग्री कभी नहीं। जब Gasho सामने खुला हो, तब इस डिवाइस पर सूचित नहीं किया जाता।
 settings-notify-choose = इसे चालू करके चुनें कि आपको किन चीज़ों की सूचना चाहिए।
 settings-notify-not-saved = नोटिफ़िकेशन की सेटिंग सेव नहीं हो सकीं। { $error }
+settings-notify-not-shown = इस डिवाइस पर नोटिफ़िकेशन नहीं दिखाया जा सका: { $why }
 
 settings-home-notify = होम पर नोटिफ़िकेशन
 settings-home-notify-description = वे प्रकार जो होम की सूची में, “होम” के बगल की संख्या में और साइडबार व टैब की घंटियों पर दिखते हैं। यह हर डिवाइस पर एक जैसा रहता है। जो प्रकार आप बंद करते हैं, उनके नोटिफ़िकेशन भी रखे जाते हैं। इस डिवाइस पर कौन-से नोटिफ़िकेशन आएँगे, यह “इस डिवाइस पर सूचित करें” से तय होता है।
@@ -86,7 +87,7 @@ settings-agent-model-description-near = नए { $agent } सेशन का �
 
 settings-model-own = जो वर्किंग सर्वर के { $agent } में सेट है
 settings-model-not-listed = सूची में नहीं है
-settings-model-not-listed-claude = इस वर्किंग सर्वर के Claude Code की सूची में नहीं है
+settings-model-not-anywhere = किसी भी वर्किंग सर्वर की सूची में नहीं है
 settings-model-not-on-pro = Pro प्लान में उपलब्ध नहीं है
 settings-more-models = अन्य मॉडल
 settings-no-fable-on-pro = Pro प्लान वाले वर्किंग सर्वर पर Fable इस्तेमाल नहीं किया जा सकता। डिफ़ॉल्ट मॉडल Fable होने पर भी, वहाँ सेशन Claude Code के डिफ़ॉल्ट मॉडल से शुरू होते हैं।
@@ -113,6 +114,13 @@ settings-sidebar-value-no-headings = worktree की कोई हेडिं�
 settings-sidebar-value-headings = worktree की { $count } हेडिंग
 settings-sidebar-value-items = { $count } आइटम · छिपे: { $hidden }
 settings-sidebar-words = worktree की हेडिंग आपके बनाए स्टेटस साइडबार के आइटम क्रम बदलें अन्य टूल मूल क्रम वापस लाएँ
+settings-item-look = साइडबार के आइटम कैसे दिखें
+settings-item-look-description = साइडबार में ऊपर, “होम” से “सेटिंग” तक के आइटम किस तरह दिखते हैं।
+settings-item-look-names = नाम के साथ
+settings-item-look-standard = (डिफ़ॉल्ट)
+settings-item-look-tiles = सिर्फ़ आइकॉन
+settings-item-look-not-saved = यह सेव नहीं हो सका कि साइडबार के आइटम कैसे दिखें। { $error }
+settings-item-look-words = साइडबार के आइटम कैसे दिखें नाम के साथ सिर्फ़ आइकॉन टाइल
 
 settings-items = साइडबार के आइटम
 settings-items-description = क्रम बदलने के लिए ड्रैग करें या ↑↓ इस्तेमाल करें। प्लगइन के जोड़े आइटम को साइडबार से छिपाने के लिए उसे बंद करें; वह “सेटिंग” के ऊपर “अन्य टूल” से खोला जा सकता है।
@@ -150,7 +158,7 @@ settings-plugin-description = इस प्लगइन की सेटिं�
 ## バージョン
 
 settings-versions = वर्शन
-settings-versions-words = वर्शन संस्करण gasho-hub gasho-daemon gasho-gpui कॉपी अपडेट
+settings-versions-words = वर्शन संस्करण gasho-hub gasho-daemon gasho-gpui प्लगइन API कॉपी अपडेट
 settings-versions-description = Gasho के अभी चल रहे वर्शन। कोई समस्या बताते समय, इन सभी को कॉपी करके पेस्ट करें।
 settings-versions-hub = Gasho सर्वर (gasho-hub)
 settings-versions-build = ऐप का बिल्ड
@@ -167,10 +175,6 @@ settings-versions-open-updates = “डिवाइस” स्क्रीन 
 ## Errors
 
 settings-file-missing = सेटिंग फ़ाइल नहीं मिली।
-settings-not-changed = सेटिंग नहीं बदली जा सकी
-settings-not-changed-because = सेटिंग नहीं बदली जा सकी। { $error }
-settings-change-timed-out = सेटिंग बदलने का समय खत्म हो गया।
-settings-change-connection-lost = सेटिंग बदलते समय कनेक्शन टूट गया।
 settings-not-saved = सेव नहीं हो सका: { $error }
 settings-refused = Gasho सर्वर ने इसे अस्वीकार कर दिया।
 settings-no-answer = कोई जवाब नहीं आया।

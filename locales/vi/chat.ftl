@@ -62,8 +62,11 @@ chat-no-session-id = Không nhận được ID phiên.
 chat-session-missing = Không tìm thấy phiên đã tiếp tục.
 chat-session-ended = Phiên của đoạn chat đã kết thúc.
 chat-session-not-ended = Không thể kết thúc phiên: { $error }
-chat-session-not-kept = Không thể lưu phiên vào danh sách đoạn chat. { $error }
-chat-result-lost = Đã mất kết nối nên không rõ kết quả.
+chat-session-not-kept = Không thể lưu phiên vào danh sách đoạn chat: { $error }
+chat-launched-not-kept = Phiên đã bắt đầu nhưng không thể lưu vào danh sách đoạn chat: { $error }
+chat-resumed-not-kept = Cuộc trò chuyện đã được tiếp tục nhưng không thể lưu vào danh sách đoạn chat: { $error }
+chat-setting-not-kept = Không thể lưu: { $why }
+chat-value-not-saved = Không thể lưu giá trị.
 chat-answer-unread = Không thể đọc phản hồi của Just Chat. { $error }
 
 ## What gasho-daemon's log of operations says was done

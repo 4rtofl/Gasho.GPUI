@@ -62,8 +62,11 @@ chat-no-session-id = Nem érkezett munkamenet-azonosító.
 chat-session-missing = A folytatott munkamenet nem található.
 chat-session-ended = A csevegés munkamenete véget ért.
 chat-session-not-ended = Nem sikerült befejezni a munkamenetet: { $error }
-chat-session-not-kept = Nem sikerült menteni a munkamenetet a csevegések listájára. { $error }
-chat-result-lost = Megszakadt a kapcsolat, ezért az eredmény ismeretlen.
+chat-session-not-kept = Nem sikerült menteni a munkamenetet a csevegések listájára: { $error }
+chat-launched-not-kept = A munkamenet elindult, de nem sikerült menteni a csevegések listájára: { $error }
+chat-resumed-not-kept = A beszélgetés folytatódott, de nem sikerült menteni a csevegések listájára: { $error }
+chat-setting-not-kept = Nem sikerült menteni: { $why }
+chat-value-not-saved = Az értéket nem sikerült menteni.
 chat-answer-unread = Nem sikerült beolvasni a Just Chat válaszát. { $error }
 
 ## What gasho-daemon's log of operations says was done

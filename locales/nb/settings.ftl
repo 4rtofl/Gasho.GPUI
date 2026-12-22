@@ -51,12 +51,13 @@ settings-notifications-on = { $count ->
    *[other] På · { $count } typer
 }
 settings-notifications-off = Av
-settings-notifications-words = skrivebordsvarsler varsle på denne enheten varsler på Hjem ferdig venter på deg klar for ny prompt feil
+settings-notifications-words = bjelle skrivebordsvarsler varsle på denne enheten varsler på Hjem ferdig venter på deg klar for ny prompt feil
 
 settings-notify = Varsle på denne enheten
 settings-notify-description = Mens Gasho kjører, viser systemvarsler bare navnet på økten og typen varsel, aldri hva som står i samtalen. Denne enheten varsles ikke mens Gasho ligger fremst.
 settings-notify-choose = Slå på dette for å velge hva du blir varslet om.
 settings-notify-not-saved = Kunne ikke lagre varselinnstillingene. { $error }
+settings-notify-not-shown = Kunne ikke vise varsler på denne enheten: { $why }
 
 settings-home-notify = Varsler på Hjem
 settings-home-notify-description = Typene som vises på listen på Hjem, i tallet ved siden av «Hjem» og på bjellene i sidepanelet og fanene. Likt på alle enheter. Varsler av typene du slår av, beholdes likevel. «Varsle på denne enheten» bestemmer hvilke som når denne enheten.
@@ -89,7 +90,7 @@ settings-agent-model-description-near = Modellen og Effort for nye { $agent }-ø
 
 settings-model-own = Som angitt i { $agent } på arbeidsserveren
 settings-model-not-listed = Ikke på listen
-settings-model-not-listed-claude = Ikke på listen til Claude Code på denne arbeidsserveren
+settings-model-not-anywhere = Ikke på listen til noen arbeidsserver
 settings-model-not-on-pro = Ikke tilgjengelig med Pro-abonnementet
 settings-more-models = Andre modeller
 settings-no-fable-on-pro = Fable kan ikke brukes på en arbeidsserver med Pro-abonnementet. Selv om Fable er standardmodellen, starter økter der med standardmodellen til Claude Code.
@@ -122,6 +123,13 @@ settings-sidebar-value-items = { $count ->
    *[other] { $count } elementer · { $hidden } skjult
 }
 settings-sidebar-words = worktree-overskrifter egne statuser elementer i sidepanelet endre rekkefølge flere verktøy gjenopprett opprinnelig rekkefølge
+settings-item-look = Visning av elementer i sidepanelet
+settings-item-look-description = Hvordan elementene øverst i sidepanelet vises, fra Hjem til Innstillinger.
+settings-item-look-names = Med navn
+settings-item-look-standard = (standard)
+settings-item-look-tiles = Bare ikoner
+settings-item-look-not-saved = Kunne ikke lagre hvordan elementene i sidepanelet vises. { $error }
+settings-item-look-words = visning av elementer i sidepanelet med navn bare ikoner fliser
 
 settings-items = Elementer i sidepanelet
 settings-items-description = Dra eller bruk ↑↓ for å endre rekkefølgen. Slå av et element en plugin har lagt til, for å skjule det fra sidepanelet; du kan fortsatt åpne det fra «Flere verktøy» over «Innstillinger».
@@ -162,7 +170,7 @@ settings-plugin-description = Innstillingene for pluginen.
 ## バージョン
 
 settings-versions = Versjoner
-settings-versions-words = versjoner gasho-hub gasho-daemon gasho-gpui kopier oppdater
+settings-versions-words = versjoner gasho-hub gasho-daemon gasho-gpui plugin-API kopier oppdater
 settings-versions-description = Versjonene av Gasho som kjører nå. Når du melder fra om et problem, kopierer du alle og limer dem inn.
 settings-versions-hub = Gasho-server (gasho-hub)
 settings-versions-build = Appbygg
@@ -179,10 +187,6 @@ settings-versions-open-updates = Åpne oppdateringene under Enheter
 ## Errors
 
 settings-file-missing = Fant ikke innstillingsfilen.
-settings-not-changed = Kunne ikke endre innstillingen
-settings-not-changed-because = Kunne ikke endre innstillingen. { $error }
-settings-change-timed-out = Endringen av innstillingen fikk tidsavbrudd.
-settings-change-connection-lost = Tilkoblingen ble brutt mens innstillingen ble endret.
 settings-not-saved = Kunne ikke lagre: { $error }
 settings-refused = Gasho-serveren avviste det.
 settings-no-answer = Det kom ikke noe svar.

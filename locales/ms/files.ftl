@@ -58,7 +58,6 @@ files-empty-file = Fail ini kosong.
 ## Saving a file
 
 files-not-saved = Tidak dapat menyimpan fail.
-files-write-uncertain = Sambungan terputus, jadi tidak diketahui sama ada fail telah ditulis.
 files-conflict = Fail ini telah berubah sejak anda mula mengedit (mungkin diubah oleh Claude). Jika anda menulis ganti fail ini, perubahan itu akan hilang.
 files-conflict-refused = Fail tidak disimpan. Fail ini telah berubah sejak anda mula mengedit (mungkin diubah oleh Claude). Jika anda menulis ganti fail ini, perubahan itu akan hilang.
 files-overwrite = Tulis ganti

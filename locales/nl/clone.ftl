@@ -8,7 +8,7 @@
 
 clone-launch-title = Nieuwe sessie starten
 clone-launch-note = Start een sessie op een werkserver. Je kunt er vanuit Gasho in typen.
-clone-launch-note-claude = Start claude --remote-control op een werkserver. Je kunt er vanuit Gasho in typen en de sessie ook vanuit de officiële app gebruiken.
+clone-launch-note-claude = Start { $command } op een werkserver. Je kunt er vanuit Gasho in typen en de sessie ook vanuit de officiële app gebruiken.
 clone-launch-no-server = Geen enkele werkserver kan een sessie starten. Je hebt een verbonden werkserver nodig die terminals voor sessies kan openen (zie de regel over terminals in gasho-daemon doctor).
 clone-launch-server = Werkserver
 clone-launch-name = Naam (optioneel)
@@ -36,12 +36,12 @@ clone-launch-new-folder-name = Naam van de map die in de gekozen map wordt gemaa
 clone-launch-make = Maken
 clone-launch-making = Maken…
 clone-launch-made = De map is gemaakt en gekozen
-clone-launch-not-made = Kon de map niet maken
+clone-launch-not-made = Kon de map niet maken.
 clone-launch-repo = Repository (owner/name of een GitHub-URL)
 clone-launch-repo-example = Voorbeeld: owner/repo
 clone-launch-clone-name = Mapnaam (optioneel; indien leeg de naam van de repository)
 clone-launch-clone-name-empty = Voer een naam in voor de map waarin je kloont.
-clone-launch-clone-note = Voert gh repo clone uit met de GitHub CLI op { $server }. gh moet ingelogd zijn. Bij grote repository’s duurt dit een paar minuten.
+clone-launch-clone-note = Voert { $command } uit met de GitHub CLI op { $server }. gh moet ingelogd zijn. Bij grote repository’s duurt dit een paar minuten.
 clone-launch-clone = Klonen
 clone-launch-cloning = Klonen…
 clone-launch-cloned = { $repo } is gekloond

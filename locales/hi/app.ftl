@@ -12,13 +12,17 @@ app-notification-question = { $session } का आपसे एक सवाल
 app-notification-plan = { $session } को योजना पर आपकी मंज़ूरी का इंतज़ार है
 app-notification-permission = { $session } को आपकी अनुमति का इंतज़ार है
 app-notification-idle = { $session } इनपुट के लिए तैयार है
+app-notice-done = जवाब पूरा हुआ
+app-notice-permission = आपका इंतज़ार है
+app-notice-idle = इनपुट के लिए तैयार है
+app-notice-error = गड़बड़ी की वजह से रुक गया
 app-notification-open = खोलें
 
 ## Before the connection (src/ui/auth.rs)
 
-app-connecting = gasho-hub से कनेक्ट हो रहा है…
-app-connect-failed = gasho-hub से कनेक्ट नहीं हो पा रहा है
-app-connect-failed-note = सर्वर का URL जाँचें, फिर दोबारा कनेक्ट करें।
+app-connecting = Gasho सर्वर से कनेक्ट हो रहा है…
+app-connect-failed = Gasho सर्वर से कनेक्ट नहीं हो पा रहा है
+app-connect-failed-note = अपने-आप फिर से कोशिश की जा रही है। अगर आपने URL बदला है, तो “फिर से कनेक्ट करें” दबाएँ।
 app-server-url = सर्वर का URL
 app-reconnect = फिर से कनेक्ट करें
 app-register-again = फिर से रजिस्टर करें
@@ -81,7 +85,6 @@ app-palette-folder = फ़ोल्डर { $folder }
 
 ## The fields made with the window (src/ui/mod.rs): what each says while it is empty
 
-app-new-name = नया नाम
 app-new-heading-name = नई हेडिंग का नाम
 app-heading-name = हेडिंग का नाम
 app-filter-conversations = प्रॉम्प्ट या पहली लाइन से फ़िल्टर करें
@@ -102,12 +105,9 @@ app-agent-needs-model = इसे इस्तेमाल करने के �
 app-agent-needs-login = इसे इस्तेमाल करने के लिए, { $server } पर { $command } चलाएँ।
 app-agent-not-checked = { $server } पर { $agent } की स्थिति की जाँच नहीं हो पा रही है।
 app-launch-tip = { $action }: { $agent } (एजेंट चुनने के लिए राइट-क्लिक करें या देर तक दबाएँ)
-app-no-server-launches = कोई भी वर्किंग सर्वर सेशन शुरू नहीं कर सकता।
 app-folder-missing = फ़ोल्डर डालें।
 app-launched = शुरू हो गया
 app-launched-warning = शुरू हो गया ({ $warning })
-app-launch-failed = शुरू नहीं हो सका
-app-launch-failed-why = शुरू नहीं हो सका: { $error }
 app-not-launched = शुरू नहीं हो सका।
 app-not-launched-in = “{ $worktree }” में नया सेशन: { $why }
 app-unknown-reason = वजह पता नहीं है
@@ -116,21 +116,13 @@ app-register-folder-in-menu = यह फ़ोल्डर फ़िल्टर
 
 ## The open session (src/ui/mod.rs)
 
-app-result-lost = नतीजा आने से पहले कनेक्शन टूट गया। अगर यह नहीं पहुँचा है, तो फिर से भेजें।
-app-refused = gasho-hub ने इसे स्वीकार नहीं किया: { $error }
 app-send-failed = भेजा नहीं जा सका
-app-send-failed-why = भेजा नहीं जा सका: { $error }
 app-not-sent = भेजा नहीं जा सका।
 app-sent-unknown = Gasho सर्वर से कनेक्शन टूट गया, इसलिए हो सकता है कि आपका प्रॉम्प्ट न भेजा गया हो। Claude के काम करते समय पहुँचा प्रॉम्प्ट, काम पूरा होने के बाद बातचीत में दिखता है। अगर वह न दिखे, तो उसे वापस मैसेज बॉक्स में डालकर फिर से भेजें।
 app-sent-unknown-unread = Gasho सर्वर से कनेक्शन टूट गया, इसलिए हो सकता है कि आपका प्रॉम्प्ट न भेजा गया हो। Claude के काम करते समय पहुँचा प्रॉम्प्ट, काम पूरा होने के बाद बातचीत में दिखता है। कनेक्शन टूटे रहने के दौरान हुई बातचीत लोड करने के लिए ऊपर स्क्रोल करें। अगर वह वहाँ भी न हो, तो उसे वापस मैसेज बॉक्स में डालकर फिर से भेजें।
-app-hub-connection-lost = gasho-hub से कनेक्शन टूट गया।
-app-resume-unknown = कनेक्शन टूट गया, इसलिए हो सकता है कि सेशन फिर से शुरू न हुआ हो।
-app-stopped = बीच में रोका गया
-app-stop-failed = बीच में नहीं रोका जा सका
 app-task-not-stopped = रोका नहीं जा सका।
-app-task-stop-failed = रोका नहीं जा सका
 app-not-answered = जवाब नहीं भेजा जा सका।
-app-cancel-failed = रद्द नहीं किया जा सका
+app-cancel-failed = रद्द नहीं किया जा सका।
 app-background-not-kept = यह सेव नहीं हो सका कि बैकग्राउंड की सूची खुली है या बंद। { $error }
 app-skills-outdated = इस वर्किंग सर्वर का gasho-daemon पुराना है, इसलिए स्किल के सुझाव नहीं दिखाए जा सकते। gasho-daemon अपडेट करें।
 app-skills-failed = स्किल लोड नहीं हो सकीं: { $error }
@@ -151,14 +143,13 @@ app-file-not-saved = सेव नहीं हो सकी: { $error }
 
 app-history-not-loaded = पिछली बातचीत लोड नहीं हो सकी।
 app-history-not-reopened = बातचीत फिर से नहीं खोली जा सकी।
-app-history-read-failed = इतिहास लोड नहीं हो सका। { $error }
-app-history-resume-failed = फिर से शुरू नहीं हो सका। { $error }
 
 ## Told over the page (src/ui/mod.rs)
 
 app-log-out-failed = लॉग आउट नहीं हो सका: { $error }
-app-not-marked-read = पढ़ा हुआ मार्क नहीं किया जा सका: { $error }
-app-worktree-not-moved = “{ $worktree }” को दूसरी जगह नहीं ले जाया जा सका ({ $reason })।
+app-worktree-not-moved = { $worktrees } को दूसरी जगह नहीं ले जाया जा सका ({ $reason })।
+app-worktree-not-moved-first = “{ $worktree }”
+app-worktree-not-moved-next = { $worktrees }, “{ $worktree }”
 app-sidebar-not-kept = साइडबार की स्थिति सेव नहीं हो सकी। { $error }
 
 ## An agent on a working server (src/state.rs)
@@ -209,22 +200,24 @@ app-config-failed = सेटिंग फ़ाइल पढ़ी या ल�
 
 ## Errors of gasho-hub's answers (src/hub.rs)
 
-app-hub-unauthorized = इस डिवाइस का रजिस्ट्रेशन अब मान्य नहीं है। इसे फिर से रजिस्टर करें।
+app-hub-unauthorized = यह डिवाइस रजिस्टर नहीं है।
 app-hub-too-old = यह gasho-hub बहुत पुराना है। इसका प्रोटोकॉल { $protocol } है और यह ऐप { $from }–{ $to } के साथ काम करता है।
 app-hub-too-new = यह GPUI ऐप बहुत पुराना है। gasho-hub का प्रोटोकॉल { $protocol } है और यह ऐप { $from }–{ $to } के साथ काम करता है।
 app-hub-url = URL http:// या https:// से शुरू होना चाहिए: { $url }
-app-hub-not-there = { $url } gasho-hub की तरह जवाब नहीं देता ({ $why })। { $then }
-app-hub-not-where-told = { $url } ने { $hub } का पता दिया, लेकिन वह gasho-hub की तरह जवाब नहीं देता ({ $why })
-app-hub-no-answer = कनेक्ट नहीं हो पा रहा है: { $error }
-app-hub-unreachable = gasho-hub से कनेक्ट नहीं हो पा रहा है: { $error }
-app-hub-status = { $what } से { $status } मिला
-app-hub-status-why = gasho-hub से { $status } मिला: { $why }
-app-hub-odd-answer = { $path } का जवाब gasho-hub के जवाब जैसा नहीं है
+app-hub-not-there = { $url } Gasho सर्वर की तरह जवाब नहीं देता ({ $why })। { $then }
+app-hub-not-where-told = { $url } ने { $hub } का पता दिया, लेकिन वह Gasho सर्वर की तरह जवाब नहीं देता ({ $why })
+app-hub-unreachable = Gasho सर्वर से कनेक्ट नहीं हो पा रहा है।
+app-hub-status = { $path } से { $status } मिला
+app-hub-status-alone = Gasho सर्वर से { $status } मिला
+app-hub-status-why = Gasho सर्वर से { $status } मिला: { $why }
+app-hub-odd-answer = { $path } का जवाब Gasho सर्वर के जवाब जैसा नहीं है
 app-hub-not-ok = { $path } से ok: false मिला
-app-hub-path-unread = { $path } नहीं पढ़ा जा सकता: { $error }
 app-hub-not-json = { $path } का जवाब { "{" }"hub"{ "}" } वाला JSON नहीं है
 app-hub-not-url = { $path } में hub कोई URL नहीं है: { $value }
-app-hub-no-cookie = gasho-hub के जवाब में gasho_device कुकी नहीं है
+app-hub-no-cookie = Gasho सर्वर के जवाब में gasho_device कुकी नहीं है
+app-hub-refused-too-often = बहुत ज़्यादा बार कोशिश की गई। कुछ मिनट रुकें, फिर कोड दोबारा डालें।
+app-hub-refused-code = कोड गलत है, पहले ही इस्तेमाल हो चुका है या उसका समय खत्म हो गया है।
+app-hub-refused = गड़बड़ी ({ $status }): { $why }
 app-hub-answer-unread = जवाब नहीं पढ़ा जा सकता: { $error }
 app-hub-file-unread = फ़ाइल नहीं पढ़ी जा सकी ({ $status })
 app-hub-file-unread-why = फ़ाइल नहीं पढ़ी जा सकी ({ $status }): { $why }
@@ -245,7 +238,6 @@ app-ws-url = { $url } से कनेक्ट नहीं हो पा र�
 app-ws-cookie = सेव किया गया टोकन कुकी में नहीं डाला जा सकता
 app-ws-no-wait = WebSocket के इंतज़ार की व्यवस्था नहीं बनाई जा सकती: { $error }
 app-ws-no-thread = WebSocket का थ्रेड शुरू नहीं किया जा सकता: { $error }
-app-ws-over = gasho-hub से कनेक्शन बंद है
 app-ws-handshake = हैंडशेक का समय खत्म हो गया
 app-ws-ping = gasho-hub ping का जवाब नहीं देता
 app-ws-closed = gasho-hub ने कनेक्शन बंद कर दिया

@@ -8,7 +8,7 @@
 
 clone-launch-title = Запустить новый сеанс
 clone-launch-note = Запускает сеанс на рабочем сервере. Писать в него можно из Gasho.
-clone-launch-note-claude = Запускает claude --remote-control на рабочем сервере. Писать в него можно из Gasho, а управлять — ещё и из официального приложения.
+clone-launch-note-claude = Запускает { $command } на рабочем сервере. Писать в него можно из Gasho, а управлять — ещё и из официального приложения.
 clone-launch-no-server = Нет рабочего сервера, на котором можно запустить сеанс. Нужен подключённый сервер, который может открывать терминалы для сеансов (см. строку о терминале в gasho-daemon doctor).
 clone-launch-server = Рабочий сервер
 clone-launch-name = Имя (необязательно)
@@ -36,12 +36,12 @@ clone-launch-new-folder-name = Имя папки, которая будет со
 clone-launch-make = Создать
 clone-launch-making = Создание…
 clone-launch-made = Папка создана и выбрана
-clone-launch-not-made = Не удалось создать папку
+clone-launch-not-made = Не удалось создать папку.
 clone-launch-repo = Репозиторий (owner/name или URL на GitHub)
 clone-launch-repo-example = Например: owner/repo
 clone-launch-clone-name = Имя папки (необязательно; если пусто — имя репозитория)
 clone-launch-clone-name-empty = Введите имя папки, в которую клонировать.
-clone-launch-clone-note = Выполняет gh repo clone через GitHub CLI на { $server }. В gh должен быть выполнен вход. Большие репозитории клонируются несколько минут.
+clone-launch-clone-note = Выполняет { $command } через GitHub CLI на { $server }. В gh должен быть выполнен вход. Большие репозитории клонируются несколько минут.
 clone-launch-clone = Клонировать
 clone-launch-cloning = Клонирование…
 clone-launch-cloned = Клонировано: { $repo }

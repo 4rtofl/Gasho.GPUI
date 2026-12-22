@@ -62,8 +62,11 @@ chat-no-session-id = Istunnon ID:tä ei saatu.
 chat-session-missing = Jatkettua istuntoa ei löydy.
 chat-session-ended = Chatin istunto on päättynyt.
 chat-session-not-ended = Istunnon päättäminen ei onnistunut: { $error }
-chat-session-not-kept = Istunnon tallennus chattien luetteloon ei onnistunut. { $error }
-chat-result-lost = Yhteys katkesi, joten tulos ei ole tiedossa.
+chat-session-not-kept = Istunnon tallennus chattien luetteloon ei onnistunut: { $error }
+chat-launched-not-kept = Istunto käynnistyi, mutta sen tallennus chattien luetteloon ei onnistunut: { $error }
+chat-resumed-not-kept = Keskustelua jatkettiin, mutta sen tallennus chattien luetteloon ei onnistunut: { $error }
+chat-setting-not-kept = Tallennus ei onnistunut: { $why }
+chat-value-not-saved = Arvoa ei voitu tallentaa.
 chat-answer-unread = Just Chatin vastauksen luku ei onnistunut. { $error }
 
 ## What gasho-daemon's log of operations says was done

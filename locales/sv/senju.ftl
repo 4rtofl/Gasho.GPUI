@@ -37,7 +37,6 @@ senju-ask-refuse-tip = Nekar och frågar inte igen i den här sessionen. { $agen
 senju-revoke = Återkalla
 senju-grant = Tillåt en skärm
 senju-not-revoked = Kunde inte återkalla tillåtelsen.
-senju-connection-lost = Anslutningen bröts, så resultatet är okänt.
 
 ## The dialog that allows a session a screen
 

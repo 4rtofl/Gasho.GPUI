@@ -41,6 +41,7 @@ plugins-actions = { $count ->
    *[other] { $count } handlinger
 }
 plugins-asks = Hva den ber Gasho om å gjøre
+plugins-runs = Kommandoer den kjører
 plugins-install = Installer
 plugins-installing = Installerer …
 plugins-installed = Installert
@@ -57,6 +58,7 @@ plugins-may-remove-session = Slette økter
 plugins-may-remove-worktree = Slette worktreer
 plugins-may-notification = Motta varsler fra økter
 plugins-may-terminal = Åpne terminaler
+plugins-may-process = Kjøre kommandoer
 plugins-permissions = Tillatelser: { $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
@@ -123,8 +125,6 @@ plugins-not-updated = Kunne ikke oppdatere den.
 plugins-not-updated-to = Kunne ikke oppdatere til { $version }.
 plugins-not-removed = Kunne ikke fjerne den.
 plugins-failed-why = { $failed } { $why }
-plugins-waiting = En annen endring pågår fortsatt.
 plugins-is-missing = Pluginen er ikke installert.
 plugins-is-disabled = Pluginen er deaktivert.
 plugins-api-unsupported = Denne versjonen av plugin-API-et støttes ikke.
-plugins-result-unknown = Tilkoblingen til Gasho-serveren ble brutt, så resultatet er ukjent.

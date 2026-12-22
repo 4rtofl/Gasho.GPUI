@@ -9,6 +9,8 @@
 devices-title = Enheter
 devices-machines = Arbetsservrar
 devices-browsers = Webbläsare
+devices-add-machine = Registrera en arbetsserver
+devices-add-browser = Registrera en webbläsare
 devices-shown-once-connected = Visas när du är ansluten till Gasho-servern.
 devices-no-machines = Inga arbetsservrar än
 devices-no-senju = Ingen Senju än
@@ -48,6 +50,7 @@ devices-check-failed = Kunde inte söka efter de senaste versionerna
 devices-latest-unknown = De senaste versionerna är inte kända än
 devices-all-latest = Allt är uppdaterat
 devices-checked = Kontrollerades { $ago }
+devices-check-now = Kontrollera nu
 
 ## The steps of an update
 
@@ -78,6 +81,7 @@ devices-hub-version-unknown = gasho-hub · okänd version
 devices-version-unknown = okänd version
 devices-not-connected-yet = Inte ansluten än
 devices-this-device = Den här enheten
+devices-last-seen = Senast ansluten
 devices-queued = I kö
 
 ## What a card says when something is to be done about it
@@ -109,14 +113,13 @@ devices-update-machine-title = Vill du uppdatera gasho-daemon på ”{ $name }�
 devices-revert-machine-title = Vill du återgå till { $version } av gasho-daemon på ”{ $name }”?
 devices-update-hub-title = Vill du uppdatera Gasho-servern till { $version }?
 devices-revert-hub-title = Vill du återgå till { $version } på Gasho-servern?
-devices-update-all-title = { $count ->
-    [one] Vill du uppdatera { $count } objekt?
-   *[other] Vill du uppdatera { $count } objekt i tur och ordning?
-}
+devices-update-all-title = Vill du uppdatera { $count } objekt?
+devices-update-all-title-to = Vill du uppdatera { $count } objekt till { $version }?
 devices-update-run = Uppdatera
 devices-revert-run = Återgå
 devices-update-starting = Startar…
 devices-changes-since = Visa vad som har ändrats sedan { $version } på GitHub
+devices-changes-tip = Visa ändringarna på GitHub
 devices-machine-switches = Byter till { $version }, som redan är installerad, och startar om gasho-daemon.
 devices-machine-installs = Installerar { $version }, kontrollerar att den kan starta, byter sedan till den och startar om gasho-daemon. Om det inte fungerar ändras inget.
 devices-machine-restart = Sessionerna fortsätter att köras. Under omstarten (cirka 10 sekunder) får Gasho ingen information från den här arbetsservern.
@@ -139,7 +142,7 @@ devices-hub-drains = Före omstarten väntar Gasho-servern på att pågående ko
 devices-hub-restart = Under omstarten (några sekunder) kan du inte ansluta till Gasho. Sessionerna fortsätter att köras på arbetsservrarna.
 devices-hub-goes-back = Om den nya versionen inte startar som den ska (stannar inom 1 minut) återställs den tidigare versionen automatiskt.
 devices-hub-reloads = Sidor som är öppna laddas om till den nya versionen när de är anslutna igen. En sida med ett oskickat utkast i meddelandefältet frågar innan den laddas om.
-devices-update-all-note = De uppdateras uppifrån och ned, en i taget. Om någon inte går att uppdatera lämnas den oförändrad och resten fortsätter. Om du lämnar den här sidan uppdateras inte resten.
+devices-update-all-note = De uppdateras uppifrån och ned. Sessionerna fortsätter att köras. Om du lämnar den här sidan uppdateras inte resten.
 
 ## Why an update did not go
 
@@ -148,7 +151,6 @@ devices-start-unconfirmed = Kunde inte bekräfta att uppdateringen har startat.
 devices-start-failed = Kunde inte starta uppdateringen.
 devices-start-failed-why = Kunde inte starta uppdateringen
 devices-not-started = Kunde inte starta uppdateringen till { $version }. { $why }
-devices-result-unknown = Anslutningen till Gasho-servern bröts, så resultatet är okänt.
 devices-gave-up = Uppdateringen till { $version } var inte klar efter 10 minuter, så resten fortsatte utan att vänta på den.
 
 ## The dialogs that rename a device and take its registration back
@@ -177,6 +179,7 @@ devices-code-expired = Koden har gått ut
 devices-code-again = Hämta en ny kod
 devices-register-browser = Öppna Gasho på den nya enheten och ange den här koden.
 devices-register-machine = Kör det här kommandot på maskinen du vill registrera.
+devices-register-copy = Kopiera registreringskoden
 
 ## Claude Codes started outside Gasho (src/outside.rs)
 

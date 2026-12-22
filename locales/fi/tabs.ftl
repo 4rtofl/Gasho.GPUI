@@ -43,6 +43,7 @@ tabs-history-open = Avaa
 
 tabs-home = Etusivu
 tabs-session-account = Tämän istunnon tili (ei oletus)
+tabs-session-api = Tämän istunnon API-yhteys ({ $model })
 tabs-waiting = Odottaa sinua
 tabs-files = Tiedostot
 tabs-files-tip = Avaa tämän istunnon kansion tiedostot

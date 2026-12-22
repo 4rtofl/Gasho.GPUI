@@ -10,6 +10,7 @@ reactions-automations = Automatisations
 reactions-automations-list = Toutes les automatisations
 reactions-automations-none = Aucune automatisation. Pour en créer une, demandez-la dans une session, par exemple « Quand une PR reçoit une revue, exécute /auto-review-triage ».
 reactions-with-chrome = Avec Chrome
+reactions-with-chrome-tip = Les sessions qu’elle démarre disposent de Claude in Chrome
 reactions-draft = Brouillon (l’action et le moment restent à définir)
 reactions-conditions = Conditions : { $conditions }
 reactions-folder-undecided = Pas encore défini
@@ -35,6 +36,7 @@ reactions-older-daemon = gasho-daemon est trop ancien sur { $names } : les auto
 reactions-not-found = Cette Reaction est introuvable. Elle a été supprimée, ou son serveur d’exécution est hors ligne.
 reactions-chat-preparing = Préparation de la conversation…
 reactions-chat-failed = Impossible de préparer la conversation.
+reactions-offline = { $server } est hors ligne. Vous pourrez poursuivre la conversation dès sa reconnexion.
 reactions-intro-draft = Définissez dans cette conversation ce qu’elle fait et quand. Par exemple, écrivez « Quand une revue demande des modifications sur une PR de 4rtofl/Gasho.Epic, exécute /auto-review-triage dans son worktree ».
 reactions-intro = Dans cette conversation, vous pouvez modifier son événement, ses conditions et son prompt, ou la mettre en pause. Le résultat de chaque exécution est publié ici.
 reactions-pause = Mettre en pause
@@ -58,6 +60,7 @@ reactions-name-empty = Saisissez un nom.
 reactions-name-long = Un nom peut contenir jusqu’à { $max } caractères.
 reactions-name-taken = Ce serveur d’exécution a déjà une Reaction de ce nom.
 reactions-not-created = Échec de la création.
+reactions-not-run = Échec de l’exécution.
 
 ## What starts it (src/automation.rs)
 
@@ -138,7 +141,7 @@ reactions-sort-automation = Tri : automatisation
 reactions-sort-reaction = Tri : Reaction
 reactions-name-deleted = { $name } (supprimée)
 reactions-history-not-loaded = Impossible de charger l’historique.
-reactions-failed = L’opération a échoué.
+reactions-history-failed = { $server } : { $why }
 
 ## A post in its conversation
 

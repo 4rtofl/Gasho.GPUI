@@ -6,7 +6,6 @@
 
 ## Several of the dialogs
 
-dialogs-lost = การเชื่อมต่อขาดหาย จึงไม่ทราบผลลัพธ์ ถ้ายังส่งไม่ถึง ให้ส่งอีกครั้ง
 dialogs-daemon-too-old = อัปเดต gasho-daemon ใน { $name } เป็น 0.9.0 ขึ้นไป จึงจะใช้ได้
 dialogs-working-server = เครื่องรันงาน
 dialogs-sessions = { $count } เซสชัน
@@ -79,7 +78,6 @@ dialogs-changes-unpushed = คอมมิตที่ยังไม่ได�
 dialogs-worktree-kept = ไม่ได้ลบ เพราะมี{ $changes } ถ้าลบ สิ่งเหล่านี้จะหายไป
 dialogs-worktree-removing = กำลังลบอยู่
 dialogs-worktree-server-gone = เครื่องรันงานไม่อยู่ในรายการแล้ว
-dialogs-worktree-remove-not-sent = การเชื่อมต่อขาดหาย จึงยังไม่ได้ส่งคำขอลบ
 dialogs-bulk-remove-title = ลบ { $count } worktree ไหม
 dialogs-bulk-remove-kept = บทสนทนาจะยังอยู่ ในเครื่องรันงานแต่ละเครื่อง
 dialogs-bulk-remove-left-out = worktree ที่จะไม่ลบ
@@ -157,5 +155,6 @@ dialogs-menu-account-add = เพิ่มใน { $server }
 dialogs-menu-account-add-old = อัปเดต gasho-daemon เพื่อใช้งาน
 dialogs-menu-account-default = ตั้งเป็นค่าเริ่มต้นของ { $provider }
 dialogs-menu-account-cvp = เปิดใช้ CVP
+dialogs-menu-account-cvp-note = แสดง “CVP” ข้างชื่อโมเดลของเซสชัน Opus, Sonnet และ Mythos
 dialogs-menu-account-remove = นำออก…
 dialogs-menu-account-logout = ออกจากระบบ…

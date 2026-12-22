@@ -45,6 +45,7 @@ plugins-actions = { $count ->
    *[other] { $count } działań
 }
 plugins-asks = Działania zlecane Gasho
+plugins-runs = Uruchamiane polecenia
 plugins-install = Zainstaluj
 plugins-installing = Instalowanie…
 plugins-installed = Zainstalowano
@@ -61,6 +62,7 @@ plugins-may-remove-session = Usuwanie sesji
 plugins-may-remove-worktree = Usuwanie worktree
 plugins-may-notification = Odbieranie powiadomień z sesji
 plugins-may-terminal = Otwieranie terminali
+plugins-may-process = Uruchamianie poleceń
 plugins-permissions = Uprawnienia: { $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
@@ -127,8 +129,6 @@ plugins-not-updated = Nie udało się zaktualizować.
 plugins-not-updated-to = Nie udało się zaktualizować do { $version }.
 plugins-not-removed = Nie udało się odinstalować.
 plugins-failed-why = { $failed } { $why }
-plugins-waiting = Trwa jeszcze inna zmiana.
 plugins-is-missing = Wtyczka nie jest zainstalowana.
 plugins-is-disabled = Wtyczka jest wyłączona.
 plugins-api-unsupported = Ta wersja API wtyczek nie jest obsługiwana.
-plugins-result-unknown = Utracono połączenie z serwerem Gasho, więc wynik jest nieznany.

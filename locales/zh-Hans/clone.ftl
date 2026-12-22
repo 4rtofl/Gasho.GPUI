@@ -8,7 +8,7 @@
 
 clone-launch-title = 启动新会话
 clone-launch-note = 在工作服务器上启动会话。你可以在 Gasho 中输入内容。
-clone-launch-note-claude = 在工作服务器上启动 claude --remote-control。你可以在 Gasho 中输入内容，也可以在官方应用中操作。
+clone-launch-note-claude = 在工作服务器上启动 { $command }。你可以在 Gasho 中输入内容，也可以在官方应用中操作。
 clone-launch-no-server = 没有可启动会话的工作服务器。需要一台已连接、且能为会话创建终端的工作服务器（请查看 gasho-daemon doctor 中关于终端的一项）。
 clone-launch-server = 工作服务器
 clone-launch-name = 名称（可选）
@@ -36,12 +36,12 @@ clone-launch-new-folder-name = 要在所选文件夹中创建的文件夹名称
 clone-launch-make = 创建
 clone-launch-making = 正在创建…
 clone-launch-made = 已创建并选中该文件夹
-clone-launch-not-made = 无法创建文件夹
+clone-launch-not-made = 无法创建文件夹。
 clone-launch-repo = 仓库（owner/name 或 GitHub URL）
 clone-launch-repo-example = 例如：owner/repo
 clone-launch-clone-name = 文件夹名称（可选，留空则使用仓库名称）
 clone-launch-clone-name-empty = 请输入克隆目标文件夹的名称。
-clone-launch-clone-note = 使用 { $server } 上的 GitHub CLI 运行 gh repo clone。需要先登录 gh。较大的仓库需要几分钟。
+clone-launch-clone-note = 使用 { $server } 上的 GitHub CLI 运行 { $command }。需要先登录 gh。较大的仓库需要几分钟。
 clone-launch-clone = 克隆
 clone-launch-cloning = 正在克隆…
 clone-launch-cloned = 已克隆 { $repo }

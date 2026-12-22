@@ -12,13 +12,17 @@ app-notification-question = { $session } có câu hỏi cho bạn
 app-notification-plan = { $session } đang chờ bạn phê duyệt kế hoạch
 app-notification-permission = { $session } đang chờ bạn cấp quyền
 app-notification-idle = { $session } đã sẵn sàng nhận prompt
+app-notice-done = Đã phản hồi xong
+app-notice-permission = Đang chờ bạn
+app-notice-idle = Sẵn sàng nhận prompt
+app-notice-error = Đã dừng vì lỗi
 app-notification-open = Mở
 
 ## Before the connection (src/ui/auth.rs)
 
-app-connecting = Đang kết nối với gasho-hub…
-app-connect-failed = Không thể kết nối với gasho-hub
-app-connect-failed-note = Hãy kiểm tra URL của máy chủ rồi kết nối lại.
+app-connecting = Đang kết nối với máy chủ Gasho…
+app-connect-failed = Không thể kết nối với máy chủ Gasho
+app-connect-failed-note = Đang tự động thử lại. Nếu bạn đã đổi URL, hãy nhấn “Kết nối lại”.
 app-server-url = URL máy chủ
 app-reconnect = Kết nối lại
 app-register-again = Đăng ký lại
@@ -81,7 +85,6 @@ app-palette-folder = Thư mục { $folder }
 
 ## The fields made with the window (src/ui/mod.rs): what each says while it is empty
 
-app-new-name = Tên mới
 app-new-heading-name = Tên đề mục mới
 app-heading-name = Tên đề mục
 app-filter-conversations = Lọc theo prompt hoặc dòng đầu tiên
@@ -102,12 +105,9 @@ app-agent-needs-model = Để dùng, hãy đặt mô hình và khóa API trong ~
 app-agent-needs-login = Để dùng, hãy chạy { $command } trên { $server }.
 app-agent-not-checked = Không thể kiểm tra { $agent } trên { $server }.
 app-launch-tip = { $action }: { $agent } (nhấp chuột phải hoặc nhấn giữ để chọn agent)
-app-no-server-launches = Không có máy chủ làm việc nào có thể bắt đầu phiên.
 app-folder-missing = Hãy nhập thư mục.
 app-launched = Đã bắt đầu
 app-launched-warning = Đã bắt đầu ({ $warning })
-app-launch-failed = Không thể bắt đầu
-app-launch-failed-why = Không thể bắt đầu: { $error }
 app-not-launched = Không thể bắt đầu.
 app-not-launched-in = Phiên mới trong “{ $worktree }”: { $why }
 app-unknown-reason = không rõ lý do
@@ -116,21 +116,13 @@ app-register-folder-in-menu = Bạn có thể thêm thư mục này từ “Thê
 
 ## The open session (src/ui/mod.rs)
 
-app-result-lost = Mất kết nối trước khi nhận được kết quả. Nếu chưa gửi được, hãy gửi lại.
-app-refused = gasho-hub không chấp nhận: { $error }
 app-send-failed = Không thể gửi
-app-send-failed-why = Không thể gửi: { $error }
 app-not-sent = Không thể gửi.
 app-sent-unknown = Đã mất kết nối với máy chủ Gasho nên có thể prompt của bạn chưa được gửi. Prompt đến khi Claude đang làm việc sẽ xuất hiện trong cuộc trò chuyện sau khi xong việc. Nếu không thấy, hãy đưa prompt lại vào ô nhập và gửi lại.
 app-sent-unknown-unread = Đã mất kết nối với máy chủ Gasho nên có thể prompt của bạn chưa được gửi. Prompt đến khi Claude đang làm việc sẽ xuất hiện trong cuộc trò chuyện sau khi xong việc. Hãy cuộn lên để tải phần trò chuyện diễn ra trong lúc mất kết nối. Nếu ở đó cũng không thấy, hãy đưa prompt lại vào ô nhập và gửi lại.
-app-hub-connection-lost = Đã mất kết nối với gasho-hub.
-app-resume-unknown = Đã mất kết nối nên có thể phiên chưa được tiếp tục.
-app-stopped = Đã ngắt
-app-stop-failed = Không thể ngắt
 app-task-not-stopped = Không thể dừng.
-app-task-stop-failed = Không thể dừng
 app-not-answered = Không thể gửi câu trả lời.
-app-cancel-failed = Không thể hủy
+app-cancel-failed = Không thể hủy.
 app-background-not-kept = Không thể lưu trạng thái đóng/mở của danh sách chạy trong nền. { $error }
 app-skills-outdated = gasho-daemon trên máy chủ làm việc này quá cũ để gợi ý kỹ năng. Hãy cập nhật gasho-daemon.
 app-skills-failed = Không thể tải kỹ năng: { $error }
@@ -151,14 +143,13 @@ app-file-not-saved = Không thể lưu: { $error }
 
 app-history-not-loaded = Không thể tải các cuộc trò chuyện trước đây.
 app-history-not-reopened = Không thể mở lại cuộc trò chuyện.
-app-history-read-failed = Không thể tải lịch sử. { $error }
-app-history-resume-failed = Không thể tiếp tục. { $error }
 
 ## Told over the page (src/ui/mod.rs)
 
 app-log-out-failed = Không thể đăng xuất: { $error }
-app-not-marked-read = Không thể đánh dấu là đã đọc: { $error }
-app-worktree-not-moved = Không thể chuyển “{ $worktree }” ({ $reason }).
+app-worktree-not-moved = Không thể chuyển { $worktrees } ({ $reason }).
+app-worktree-not-moved-first = “{ $worktree }”
+app-worktree-not-moved-next = { $worktrees }, “{ $worktree }”
 app-sidebar-not-kept = Không thể lưu trạng thái của thanh bên. { $error }
 
 ## An agent on a working server (src/state.rs)
@@ -206,22 +197,24 @@ app-config-failed = Không thể đọc hoặc ghi tệp cài đặt: { $error }
 
 ## Errors of gasho-hub's answers (src/hub.rs)
 
-app-hub-unauthorized = Đăng ký của thiết bị này không còn hiệu lực. Hãy đăng ký lại.
+app-hub-unauthorized = Thiết bị này chưa được đăng ký.
 app-hub-too-old = gasho-hub này quá cũ. Giao thức của gasho-hub là { $protocol }, còn ứng dụng này hỗ trợ { $from }–{ $to }.
 app-hub-too-new = Ứng dụng GPUI này quá cũ. Giao thức của gasho-hub là { $protocol }, còn ứng dụng này hỗ trợ { $from }–{ $to }.
 app-hub-url = URL phải bắt đầu bằng http:// hoặc https://: { $url }
-app-hub-not-there = { $url } không phản hồi như một gasho-hub ({ $why }). { $then }
-app-hub-not-where-told = { $hub }, nơi { $url } trỏ đến, không phản hồi như một gasho-hub ({ $why })
-app-hub-no-answer = Không thể kết nối: { $error }
-app-hub-unreachable = Không thể kết nối với gasho-hub: { $error }
-app-hub-status = { $what } trả về { $status }
-app-hub-status-why = gasho-hub trả về { $status }: { $why }
-app-hub-odd-answer = Phản hồi từ { $path } không đúng dạng của gasho-hub
+app-hub-not-there = { $url } không phản hồi như một máy chủ Gasho ({ $why }). { $then }
+app-hub-not-where-told = { $hub }, nơi { $url } trỏ đến, không phản hồi như một máy chủ Gasho ({ $why })
+app-hub-unreachable = Không thể kết nối với máy chủ Gasho.
+app-hub-status = { $path } trả về { $status }
+app-hub-status-alone = Máy chủ Gasho trả về { $status }
+app-hub-status-why = Máy chủ Gasho trả về { $status }: { $why }
+app-hub-odd-answer = Phản hồi từ { $path } không đúng dạng của máy chủ Gasho
 app-hub-not-ok = { $path } trả về ok: false
-app-hub-path-unread = Không thể đọc { $path }: { $error }
 app-hub-not-json = Phản hồi từ { $path } không phải là JSON có { "{" }"hub"{ "}" }
 app-hub-not-url = hub trong { $path } không phải là URL: { $value }
-app-hub-no-cookie = Phản hồi của gasho-hub không có cookie gasho_device
+app-hub-no-cookie = Phản hồi của máy chủ Gasho không có cookie gasho_device
+app-hub-refused-too-often = Bạn đã thử quá nhiều lần. Hãy chờ vài phút rồi nhập lại mã.
+app-hub-refused-code = Mã không đúng, đã được sử dụng hoặc đã hết hạn.
+app-hub-refused = Lỗi ({ $status }): { $why }
 app-hub-answer-unread = Không thể đọc phản hồi: { $error }
 app-hub-file-unread = Không thể đọc tệp ({ $status })
 app-hub-file-unread-why = Không thể đọc tệp ({ $status }): { $why }
@@ -242,7 +235,6 @@ app-ws-url = Không thể kết nối với { $url }: { $error }
 app-ws-cookie = Không thể đưa token đã lưu vào cookie
 app-ws-no-wait = Không thể thiết lập việc chờ WebSocket: { $error }
 app-ws-no-thread = Không thể khởi chạy luồng của WebSocket: { $error }
-app-ws-over = Kết nối với gasho-hub đã đóng
 app-ws-handshake = Handshake đã quá thời gian chờ
 app-ws-ping = gasho-hub không phản hồi ping
 app-ws-closed = gasho-hub đã đóng kết nối

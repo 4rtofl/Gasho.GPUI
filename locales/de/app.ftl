@@ -12,13 +12,17 @@ app-notification-question = { $session } hat eine Frage an Sie
 app-notification-plan = { $session } wartet auf die Genehmigung des Plans
 app-notification-permission = { $session } wartet auf Ihre Erlaubnis
 app-notification-idle = { $session } ist eingabebereit
+app-notice-done = Fertig
+app-notice-permission = Wartet auf Sie
+app-notice-idle = Eingabebereit
+app-notice-error = Durch einen Fehler gestoppt
 app-notification-open = Öffnen
 
 ## Before the connection (src/ui/auth.rs)
 
-app-connecting = Verbindung mit gasho-hub wird hergestellt …
-app-connect-failed = Keine Verbindung zu gasho-hub möglich
-app-connect-failed-note = Bitte die Server-URL prüfen und erneut verbinden.
+app-connecting = Verbindung zum Gasho-Server wird hergestellt …
+app-connect-failed = Keine Verbindung zum Gasho-Server möglich
+app-connect-failed-note = Gasho versucht es automatisch erneut. Wenn Sie die URL geändert haben, klicken Sie auf „Neu verbinden“.
 app-server-url = Server-URL
 app-reconnect = Neu verbinden
 app-register-again = Neu registrieren
@@ -81,7 +85,6 @@ app-palette-folder = Ordner { $folder }
 
 ## The fields made with the window (src/ui/mod.rs): what each says while it is empty
 
-app-new-name = Neuer Name
 app-new-heading-name = Name der neuen Überschrift
 app-heading-name = Name der Überschrift
 app-filter-conversations = Nach Prompt oder erster Zeile filtern
@@ -102,12 +105,9 @@ app-agent-needs-model = Zur Nutzung bitte in ~/.qwen/ auf { $server } ein Modell
 app-agent-needs-login = Zur Nutzung bitte { $command } auf { $server } ausführen.
 app-agent-not-checked = Der Status von { $agent } auf { $server } kann nicht geprüft werden.
 app-launch-tip = { $action }: { $agent } (Agent wählen: Rechtsklick oder langes Drücken)
-app-no-server-launches = Kein Arbeitsserver kann eine Sitzung starten.
 app-folder-missing = Bitte einen Ordner eingeben.
 app-launched = Gestartet
 app-launched-warning = Gestartet ({ $warning })
-app-launch-failed = Start fehlgeschlagen
-app-launch-failed-why = Start fehlgeschlagen: { $error }
 app-not-launched = Start fehlgeschlagen.
 app-not-launched-in = Neue Sitzung in „{ $worktree }“: { $why }
 app-unknown-reason = Grund unbekannt
@@ -116,21 +116,13 @@ app-register-folder-in-menu = Sie können diesen Ordner über „Repositorys ver
 
 ## The open session (src/ui/mod.rs)
 
-app-result-lost = Die Verbindung wurde unterbrochen, bevor das Ergebnis eintraf. Falls nichts angekommen ist, bitte erneut senden.
-app-refused = gasho-hub hat die Anfrage nicht angenommen: { $error }
 app-send-failed = Senden fehlgeschlagen
-app-send-failed-why = Senden fehlgeschlagen: { $error }
 app-not-sent = Senden fehlgeschlagen.
 app-sent-unknown = Die Verbindung zum Gasho-Server wurde unterbrochen. Ihr Prompt wurde möglicherweise nicht gesendet. Ein Prompt, der eintrifft, während Claude arbeitet, erscheint erst in der Unterhaltung, wenn die Arbeit fertig ist. Falls er nicht erscheint, holen Sie ihn ins Eingabefeld zurück und senden Sie ihn erneut.
 app-sent-unknown-unread = Die Verbindung zum Gasho-Server wurde unterbrochen. Ihr Prompt wurde möglicherweise nicht gesendet. Ein Prompt, der eintrifft, während Claude arbeitet, erscheint erst in der Unterhaltung, wenn die Arbeit fertig ist. Scrollen Sie nach oben, um zu laden, was während der Unterbrechung dazugekommen ist. Falls er auch dort fehlt, holen Sie ihn ins Eingabefeld zurück und senden Sie ihn erneut.
-app-hub-connection-lost = Die Verbindung zu gasho-hub wurde unterbrochen.
-app-resume-unknown = Die Verbindung wurde unterbrochen. Die Sitzung wurde möglicherweise nicht fortgesetzt.
-app-stopped = Unterbrochen
-app-stop-failed = Unterbrechen fehlgeschlagen
 app-task-not-stopped = Stoppen fehlgeschlagen.
-app-task-stop-failed = Stoppen fehlgeschlagen
 app-not-answered = Die Antwort konnte nicht gesendet werden.
-app-cancel-failed = Abbrechen fehlgeschlagen
+app-cancel-failed = Abbrechen fehlgeschlagen.
 app-background-not-kept = Es konnte nicht gespeichert werden, ob die Hintergrundliste ausgeklappt ist. { $error }
 app-skills-outdated = gasho-daemon auf diesem Arbeitsserver ist zu alt, um Skills vorzuschlagen. Bitte gasho-daemon aktualisieren.
 app-skills-failed = Die Skills konnten nicht geladen werden: { $error }
@@ -151,14 +143,13 @@ app-file-not-saved = Speichern fehlgeschlagen: { $error }
 
 app-history-not-loaded = Die früheren Unterhaltungen konnten nicht geladen werden.
 app-history-not-reopened = Die Unterhaltung konnte nicht wieder geöffnet werden.
-app-history-read-failed = Der Verlauf konnte nicht geladen werden. { $error }
-app-history-resume-failed = Fortsetzen fehlgeschlagen. { $error }
 
 ## Told over the page (src/ui/mod.rs)
 
 app-log-out-failed = Abmelden fehlgeschlagen: { $error }
-app-not-marked-read = Konnte nicht als gelesen markiert werden: { $error }
-app-worktree-not-moved = „{ $worktree }“ konnte nicht verschoben werden ({ $reason }).
+app-worktree-not-moved = Verschieben fehlgeschlagen: { $worktrees } ({ $reason }).
+app-worktree-not-moved-first = „{ $worktree }“
+app-worktree-not-moved-next = { $worktrees }, „{ $worktree }“
 app-sidebar-not-kept = Der Zustand der Seitenleiste konnte nicht gespeichert werden. { $error }
 
 ## An agent on a working server (src/state.rs)
@@ -215,22 +206,24 @@ app-config-failed = Die Einstellungsdatei kann nicht gelesen oder geschrieben we
 
 ## Errors of gasho-hub's answers (src/hub.rs)
 
-app-hub-unauthorized = Die Registrierung dieses Geräts ist nicht mehr gültig. Bitte neu registrieren.
+app-hub-unauthorized = Dieses Gerät ist nicht registriert.
 app-hub-too-old = Dieser gasho-hub ist zu alt. Er verwendet das Protokoll { $protocol }, diese App unterstützt { $from }–{ $to }.
 app-hub-too-new = Diese GPUI-App ist zu alt. gasho-hub verwendet das Protokoll { $protocol }, diese App unterstützt { $from }–{ $to }.
 app-hub-url = Die URL muss mit http:// oder https:// beginnen: { $url }
-app-hub-not-there = { $url } antwortet nicht als gasho-hub ({ $why }). { $then }
-app-hub-not-where-told = { $hub }, die von { $url } genannte Adresse, antwortet nicht als gasho-hub ({ $why })
-app-hub-no-answer = Keine Verbindung möglich: { $error }
-app-hub-unreachable = Keine Verbindung zu gasho-hub möglich: { $error }
-app-hub-status = { $what } hat { $status } zurückgegeben
-app-hub-status-why = gasho-hub hat { $status } zurückgegeben: { $why }
-app-hub-odd-answer = Die Antwort von { $path } hat nicht das Format von gasho-hub
+app-hub-not-there = { $url } antwortet nicht als Gasho-Server ({ $why }). { $then }
+app-hub-not-where-told = { $hub }, die von { $url } genannte Adresse, antwortet nicht als Gasho-Server ({ $why })
+app-hub-unreachable = Keine Verbindung zum Gasho-Server möglich.
+app-hub-status = { $path } hat { $status } zurückgegeben
+app-hub-status-alone = Der Gasho-Server hat { $status } zurückgegeben
+app-hub-status-why = Der Gasho-Server hat { $status } zurückgegeben: { $why }
+app-hub-odd-answer = Die Antwort von { $path } hat nicht das Format eines Gasho-Servers
 app-hub-not-ok = { $path } hat ok: false zurückgegeben
-app-hub-path-unread = { $path } kann nicht gelesen werden: { $error }
 app-hub-not-json = Die Antwort von { $path } ist kein JSON mit { "{" }"hub"{ "}" }
 app-hub-not-url = Der Wert hub in { $path } ist keine URL: { $value }
-app-hub-no-cookie = Die Antwort von gasho-hub enthält kein Cookie gasho_device
+app-hub-no-cookie = Die Antwort des Gasho-Servers enthält kein Cookie gasho_device
+app-hub-refused-too-often = Zu viele Versuche. Bitte einige Minuten warten und den Code dann erneut eingeben.
+app-hub-refused-code = Der Code ist falsch, bereits verwendet oder abgelaufen.
+app-hub-refused = Fehler ({ $status }): { $why }
 app-hub-answer-unread = Die Antwort kann nicht gelesen werden: { $error }
 app-hub-file-unread = Die Datei konnte nicht gelesen werden ({ $status })
 app-hub-file-unread-why = Die Datei konnte nicht gelesen werden ({ $status }): { $why }
@@ -251,7 +244,6 @@ app-ws-url = Keine Verbindung zu { $url } möglich: { $error }
 app-ws-cookie = Das gespeicherte Token kann nicht in ein Cookie geschrieben werden
 app-ws-no-wait = Das Warten auf den WebSocket kann nicht eingerichtet werden: { $error }
 app-ws-no-thread = Der Thread des WebSockets kann nicht gestartet werden: { $error }
-app-ws-over = Die Verbindung zu gasho-hub ist geschlossen
 app-ws-handshake = Zeitüberschreitung beim Handshake
 app-ws-ping = gasho-hub antwortet nicht auf Pings
 app-ws-closed = gasho-hub hat die Verbindung geschlossen

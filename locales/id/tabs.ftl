@@ -37,6 +37,7 @@ tabs-history-open = Buka
 
 tabs-home = Beranda
 tabs-session-account = Akun sesi ini (bukan default)
+tabs-session-api = Koneksi API sesi ini ({ $model })
 tabs-waiting = Menunggu Anda
 tabs-files = File
 tabs-files-tip = Buka file di folder sesi ini

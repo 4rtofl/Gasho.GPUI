@@ -58,7 +58,6 @@ files-empty-file = Ez a fájl üres.
 ## Saving a file
 
 files-not-saved = Nem sikerült menteni a fájlt.
-files-write-uncertain = Megszakadt a kapcsolat, ezért nem tudni, hogy a fájl mentése megtörtént-e.
 files-conflict = Ez a fájl a szerkesztés megkezdése óta megváltozott (lehet, hogy Claude módosította). Ha felülírja, ezek a változások elvesznek.
 files-conflict-refused = A fájl nem lett mentve. A szerkesztés megkezdése óta megváltozott (lehet, hogy Claude módosította). Ha felülírja, ezek a változások elvesznek.
 files-overwrite = Felülírás

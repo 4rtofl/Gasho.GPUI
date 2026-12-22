@@ -62,8 +62,11 @@ chat-no-session-id = Oturum kimliği gelmedi.
 chat-session-missing = Sürdürülen oturum bulunamıyor.
 chat-session-ended = Sohbetin oturumu sona erdi.
 chat-session-not-ended = Oturum sonlandırılamadı: { $error }
-chat-session-not-kept = Oturum, sohbet listesine kaydedilemedi. { $error }
-chat-result-lost = Bağlantı kesildiğinden sonuç bilinmiyor.
+chat-session-not-kept = Oturum, sohbet listesine kaydedilemedi: { $error }
+chat-launched-not-kept = Oturum başlatıldı ama sohbet listesine kaydedilemedi: { $error }
+chat-resumed-not-kept = Konuşma sürdürüldü ama sohbet listesine kaydedilemedi: { $error }
+chat-setting-not-kept = Kaydedilemedi: { $why }
+chat-value-not-saved = Değer kaydedilemedi.
 chat-answer-unread = Just Chat’in yanıtı okunamadı. { $error }
 
 ## What gasho-daemon's log of operations says was done

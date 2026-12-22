@@ -12,13 +12,17 @@ app-notification-question = { $session } kérdést tett fel
 app-notification-plan = { $session } a terv jóváhagyására vár
 app-notification-permission = { $session } engedélyre vár
 app-notification-idle = { $session } utasításra kész
+app-notice-done = Kész
+app-notice-permission = Önre vár
+app-notice-idle = Utasításra kész
+app-notice-error = Hiba miatt leállt
 app-notification-open = Megnyitás
 
 ## Before the connection (src/ui/auth.rs)
 
-app-connecting = Csatlakozás a gasho-hubhoz…
-app-connect-failed = Nem lehet csatlakozni a gasho-hubhoz
-app-connect-failed-note = Ellenőrizze a szerver URL-címét, majd csatlakozzon újra.
+app-connecting = Csatlakozás a Gasho-szerverhez…
+app-connect-failed = Nem lehet csatlakozni a Gasho-szerverhez
+app-connect-failed-note = Az újrapróbálkozás automatikus. Ha módosította az URL-címet, kattintson az „Újracsatlakozás” gombra.
 app-server-url = Szerver URL-címe
 app-reconnect = Újracsatlakozás
 app-register-again = Új regisztráció
@@ -81,7 +85,6 @@ app-palette-folder = Mappa: { $folder }
 
 ## The fields made with the window (src/ui/mod.rs): what each says while it is empty
 
-app-new-name = Új név
 app-new-heading-name = Az új címsor neve
 app-heading-name = A címsor neve
 app-filter-conversations = Szűrés utasítás vagy első sor alapján
@@ -102,12 +105,9 @@ app-agent-needs-model = A használathoz állítson be modellt és API-kulcsot a 
 app-agent-needs-login = A használathoz futtassa ezt: { $command } (itt: { $server }).
 app-agent-not-checked = Nem ellenőrizhető: { $agent } (itt: { $server }).
 app-launch-tip = { $action }: { $agent } (ügynökválasztás: jobb kattintás vagy hosszú lenyomás)
-app-no-server-launches = Egyik munkaszerver sem tud munkamenetet indítani.
 app-folder-missing = Adjon meg egy mappát.
 app-launched = Elindítva
 app-launched-warning = Elindítva ({ $warning })
-app-launch-failed = Nem sikerült elindítani
-app-launch-failed-why = Nem sikerült elindítani: { $error }
 app-not-launched = Nem sikerült elindítani.
 app-not-launched-in = Új munkamenet („{ $worktree }”): { $why }
 app-unknown-reason = ismeretlen ok
@@ -116,21 +116,13 @@ app-register-folder-in-menu = Ezt a mappát a szűrőmenü „Adattárak kezelé
 
 ## The open session (src/ui/mod.rs)
 
-app-result-lost = A kapcsolat még az eredmény megérkezése előtt megszakadt. Ha nem ment el, küldje el újra.
-app-refused = A gasho-hub nem fogadta el: { $error }
 app-send-failed = Nem sikerült elküldeni
-app-send-failed-why = Nem sikerült elküldeni: { $error }
 app-not-sent = Nem sikerült elküldeni.
 app-sent-unknown = Megszakadt a kapcsolat a Gasho-szerverrel, ezért lehet, hogy az utasítás nem ment el. A Claude munkája közben érkező utasítás csak a munka végeztével jelenik meg a beszélgetésben. Ha nem jelenik meg, tegye vissza az üzenetmezőbe, és küldje el újra.
 app-sent-unknown-unread = Megszakadt a kapcsolat a Gasho-szerverrel, ezért lehet, hogy az utasítás nem ment el. A Claude munkája közben érkező utasítás csak a munka végeztével jelenik meg a beszélgetésben. A kapcsolat kiesése alatt történtek betöltéséhez görgessen fel. Ha ott sincs, tegye vissza az üzenetmezőbe, és küldje el újra.
-app-hub-connection-lost = Megszakadt a kapcsolat a gasho-hubbal.
-app-resume-unknown = Megszakadt a kapcsolat, ezért lehet, hogy a munkamenet nem folytatódott.
-app-stopped = Megszakítva
-app-stop-failed = Nem sikerült megszakítani
 app-task-not-stopped = Nem sikerült leállítani.
-app-task-stop-failed = Nem sikerült leállítani
 app-not-answered = Nem sikerült elküldeni a választ.
-app-cancel-failed = Nem sikerült visszavonni
+app-cancel-failed = Nem sikerült visszavonni.
 app-background-not-kept = Nem sikerült menteni, hogy nyitva van-e a háttérfeladatok listája. { $error }
 app-skills-outdated = Ennek a munkaszervernek a gasho-daemonja túl régi ahhoz, hogy készségeket ajánljon. Frissítse a gasho-daemont.
 app-skills-failed = Nem sikerült betölteni a készségeket: { $error }
@@ -151,14 +143,13 @@ app-file-not-saved = Nem sikerült menteni: { $error }
 
 app-history-not-loaded = Nem sikerült betölteni a korábbi beszélgetéseket.
 app-history-not-reopened = Nem sikerült újra megnyitni a beszélgetést.
-app-history-read-failed = Nem sikerült betölteni az előzményeket. { $error }
-app-history-resume-failed = Nem sikerült folytatni. { $error }
 
 ## Told over the page (src/ui/mod.rs)
 
 app-log-out-failed = Nem sikerült kijelentkezni: { $error }
-app-not-marked-read = Nem sikerült olvasottnak jelölni: { $error }
-app-worktree-not-moved = Nem sikerült áthelyezni: „{ $worktree }” ({ $reason }).
+app-worktree-not-moved = Nem sikerült áthelyezni: { $worktrees } ({ $reason }).
+app-worktree-not-moved-first = „{ $worktree }”
+app-worktree-not-moved-next = { $worktrees }, „{ $worktree }”
 app-sidebar-not-kept = Nem sikerült menteni az oldalsáv állapotát. { $error }
 
 ## An agent on a working server (src/state.rs)
@@ -206,22 +197,24 @@ app-config-failed = Nem lehet olvasni vagy írni a beállításfájlt: { $error 
 
 ## Errors of gasho-hub's answers (src/hub.rs)
 
-app-hub-unauthorized = Ennek az eszköznek a regisztrációja már nem érvényes. Regisztrálja újra.
+app-hub-unauthorized = Ez az eszköz nincs regisztrálva.
 app-hub-too-old = Ez a gasho-hub túl régi. A protokollja: { $protocol }, ez az alkalmazás pedig ezeket támogatja: { $from }–{ $to }.
 app-hub-too-new = Ez a GPUI-alkalmazás túl régi. A gasho-hub protokollja: { $protocol }, ez az alkalmazás pedig ezeket támogatja: { $from }–{ $to }.
 app-hub-url = Az URL elején http:// vagy https:// álljon: { $url }
-app-hub-not-there = { $url } nem gasho-hubként válaszol ({ $why }). { $then }
-app-hub-not-where-told = { $hub }, amelyre { $url } mutat, nem gasho-hubként válaszol ({ $why })
-app-hub-no-answer = Nem lehet csatlakozni: { $error }
-app-hub-unreachable = Nem lehet csatlakozni a gasho-hubhoz: { $error }
-app-hub-status = { $what } ezt adta vissza: { $status }
-app-hub-status-why = A gasho-hub ezt adta vissza: { $status } ({ $why })
-app-hub-odd-answer = { $path } válasza nem a gasho-hubtól várt formátumú
+app-hub-not-there = { $url } nem Gasho-szerverként válaszol ({ $why }). { $then }
+app-hub-not-where-told = { $hub }, amelyre { $url } mutat, nem Gasho-szerverként válaszol ({ $why })
+app-hub-unreachable = Nem lehet csatlakozni a Gasho-szerverhez.
+app-hub-status = { $path } ezt adta vissza: { $status }
+app-hub-status-alone = A Gasho-szerver ezt adta vissza: { $status }
+app-hub-status-why = A Gasho-szerver ezt adta vissza: { $status } ({ $why })
+app-hub-odd-answer = { $path } válasza nem a Gasho-szervertől várt formátumú
 app-hub-not-ok = { $path } ezt adta vissza: ok: false
-app-hub-path-unread = { $path } nem olvasható: { $error }
 app-hub-not-json = { $path } válasza nem { "{" }"hub"{ "}" } alakú JSON
 app-hub-not-url = { $path } hub értéke nem URL: { $value }
-app-hub-no-cookie = A gasho-hub válaszában nincs gasho_device cookie
+app-hub-no-cookie = A Gasho-szerver válaszában nincs gasho_device cookie
+app-hub-refused-too-often = Túl sok próbálkozás. Várjon néhány percet, majd írja be újra a kódot.
+app-hub-refused-code = A kód hibás, már felhasználták, vagy lejárt.
+app-hub-refused = Hiba ({ $status }): { $why }
 app-hub-answer-unread = A válasz nem olvasható: { $error }
 app-hub-file-unread = Nem sikerült beolvasni a fájlt ({ $status })
 app-hub-file-unread-why = Nem sikerült beolvasni a fájlt ({ $status }): { $why }
@@ -242,7 +235,6 @@ app-ws-url = Nem lehet csatlakozni ide: { $url } ({ $error })
 app-ws-cookie = A mentett token nem tehető cookie-ba
 app-ws-no-wait = Nem sikerült előkészíteni a WebSocketre való várakozást: { $error }
 app-ws-no-thread = Nem sikerült elindítani a WebSocket szálát: { $error }
-app-ws-over = A kapcsolat a gasho-hubbal le van zárva
 app-ws-handshake = A kézfogás túllépte az időkorlátot
 app-ws-ping = A gasho-hub nem válaszol a pingekre
 app-ws-closed = A gasho-hub lezárta a kapcsolatot

@@ -61,7 +61,6 @@ files-empty-file = Tämä tiedosto on tyhjä.
 ## Saving a file
 
 files-not-saved = Tiedoston tallennus ei onnistunut.
-files-write-uncertain = Yhteys katkesi, joten ei tiedetä, kirjoitettiinko tiedosto.
 files-conflict = Tiedosto on muuttunut sen jälkeen, kun aloitit muokkaamisen (Claude on ehkä muuttanut sitä). Jos korvaat sen, nämä muutokset häviävät.
 files-conflict-refused = Tiedostoa ei tallennettu. Se on muuttunut sen jälkeen, kun aloitit muokkaamisen (Claude on ehkä muuttanut sitä). Jos korvaat sen, nämä muutokset häviävät.
 files-overwrite = Korvaa

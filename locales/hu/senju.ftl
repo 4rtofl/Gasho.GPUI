@@ -37,7 +37,6 @@ senju-ask-refuse-tip = Elutasítja, és ebben a munkamenetben nem kérdez újra.
 senju-revoke = Visszavonás
 senju-grant = Képernyőengedély
 senju-not-revoked = Nem sikerült visszavonni.
-senju-connection-lost = Megszakadt a kapcsolat, ezért az eredmény ismeretlen.
 
 ## The dialog that allows a session a screen
 

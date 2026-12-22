@@ -35,6 +35,7 @@ plugins-confirm-update = আপডেট করুন
 
 plugins-actions = { $count }টি অ্যাকশন
 plugins-asks = Gasho-কে যা করতে বলে
+plugins-runs = যেসব কমান্ড চালায়
 plugins-install = ইনস্টল করুন
 plugins-installing = ইনস্টল হচ্ছে…
 plugins-installed = ইনস্টল হয়েছে
@@ -51,6 +52,7 @@ plugins-may-remove-session = সেশন মোছা
 plugins-may-remove-worktree = worktree মোছা
 plugins-may-notification = সেশনের বিজ্ঞপ্তি পাওয়া
 plugins-may-terminal = টার্মিনাল খোলা
+plugins-may-process = কমান্ড চালানো
 plugins-permissions = অনুমতি: { $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
@@ -117,8 +119,6 @@ plugins-not-updated = আপডেট করা যায়নি।
 plugins-not-updated-to = { $version }-এ আপডেট করা যায়নি।
 plugins-not-removed = সরানো যায়নি।
 plugins-failed-why = { $failed } { $why }
-plugins-waiting = অন্য একটি পরিবর্তন এখনও চলছে।
 plugins-is-missing = প্লাগইনটি ইনস্টল করা নেই।
 plugins-is-disabled = প্লাগইনটি নিষ্ক্রিয় আছে।
 plugins-api-unsupported = প্লাগইন API-র এই ভার্সন সমর্থিত নয়।
-plugins-result-unknown = Gasho সার্ভারের সঙ্গে সংযোগ বিচ্ছিন্ন হয়ে গেছে, তাই ফলাফল জানা যায়নি।

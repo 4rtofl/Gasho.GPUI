@@ -37,7 +37,6 @@ senju-ask-refuse-tip = ปฏิเสธ และไม่ถามอีก�
 senju-revoke = เพิกถอน
 senju-grant = อนุญาตให้ใช้หน้าจอ
 senju-not-revoked = เพิกถอนไม่ได้
-senju-connection-lost = การเชื่อมต่อขาดหาย จึงไม่ทราบผลลัพธ์
 
 ## The dialog that allows a session a screen
 

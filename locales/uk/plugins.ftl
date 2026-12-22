@@ -45,6 +45,7 @@ plugins-actions = { $count ->
    *[other] { $count } дій
 }
 plugins-asks = Дії, які виконує через Gasho
+plugins-runs = Команди, які запускає
 plugins-install = Встановити
 plugins-installing = Встановлення…
 plugins-installed = Встановлено
@@ -61,6 +62,7 @@ plugins-may-remove-session = Видаляти сеанси
 plugins-may-remove-worktree = Видаляти worktree
 plugins-may-notification = Отримувати сповіщення сеансів
 plugins-may-terminal = Відкривати термінали
+plugins-may-process = Запускати команди
 plugins-permissions = Дозволи: { $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
@@ -127,8 +129,6 @@ plugins-not-updated = Не вдалося оновити.
 plugins-not-updated-to = Не вдалося оновити до { $version }.
 plugins-not-removed = Не вдалося вилучити.
 plugins-failed-why = { $failed } { $why }
-plugins-waiting = Ще триває інша зміна.
 plugins-is-missing = Плагін не встановлено.
 plugins-is-disabled = Плагін вимкнено.
 plugins-api-unsupported = Ця версія API плагінів не підтримується.
-plugins-result-unknown = З’єднання із сервером Gasho втрачено, тож результат невідомий.

@@ -43,6 +43,7 @@ tabs-history-open = Άνοιγμα
 
 tabs-home = Αρχική
 tabs-session-account = Ο λογαριασμός αυτής της συνεδρίας (όχι ο προεπιλεγμένος)
+tabs-session-api = Η σύνδεση API αυτής της συνεδρίας ({ $model })
 tabs-waiting = Σας περιμένει
 tabs-files = Αρχεία
 tabs-files-tip = Άνοιγμα των αρχείων στον φάκελο αυτής της συνεδρίας

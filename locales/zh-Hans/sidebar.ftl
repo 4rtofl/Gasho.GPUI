@@ -17,13 +17,16 @@ sidebar-more-settings = 自定义侧边栏
 sidebar-settings = 设置
 sidebar-accounts = 账号
 sidebar-accounts-login = 需登录
+sidebar-mark-updates = 有 { $count } 个更新
+sidebar-mark-notices = 有 { $count } 条通知
+sidebar-mark-update = 有可用更新
 sidebar-reconnecting = 正在重新连接…
 
 ## The Reactions
 
 sidebar-reactions-none = 还没有 Reaction
-sidebar-reactions-unfold = 展开 Reactions
-sidebar-reactions-fold = 收起 Reactions
+sidebar-reactions-unfold = 展开
+sidebar-reactions-fold = 收起
 sidebar-reactions-by-run = 按最近运行排序
 sidebar-reactions-not-run = 尚未运行
 
@@ -31,6 +34,8 @@ sidebar-reactions-not-run = 尚未运行
 
 sidebar-worktrees = worktree
 sidebar-worktrees-of = worktree · { $repos }
+sidebar-clone = 克隆仓库
+sidebar-order-reset = 恢复为最近使用的顺序
 sidebar-worktree-deleting = 正在删除
 sidebar-worktree-waiting = 待确认
 sidebar-worktree-unfold = 展开
@@ -49,6 +54,10 @@ sidebar-filter-by-hand = 自定义状态
 sidebar-filter-view = 显示
 sidebar-filter-nest = 嵌套显示 worktree
 sidebar-filter-manage = 添加或移除仓库…
+sidebar-filter-button = 筛选和分组
+sidebar-filter-button-on = 筛选和分组（{ $states }）
+sidebar-filter-on-repos = 筛选：{ $repos }
+sidebar-filter-on-grouping = 分组方式：{ $grouping }
 
 ## The headings the worktrees are grouped under, and what each gathers
 
@@ -73,7 +82,6 @@ sidebar-launch-in = 在 { $group } 中启动新会话
 sidebar-launch-with-agent = 选择智能体并启动
 sidebar-launch-with-account = 选择智能体和账号并启动
 sidebar-launch-failed = 无法启动会话。
-sidebar-launch-failed-why = 无法启动会话：{ $error }
 
 ## A session's state in a badge (src/ui/badge.rs)
 

@@ -9,6 +9,8 @@
 devices-title = Eszközök
 devices-machines = Munkaszerverek
 devices-browsers = Böngészők
+devices-add-machine = Munkaszerver regisztrálása
+devices-add-browser = Böngésző regisztrálása
 devices-shown-once-connected = A Gasho-szerverhez való csatlakozás után jelenik meg.
 devices-no-machines = Még nincs munkaszerver
 devices-no-senju = Még nincs Senju
@@ -45,6 +47,7 @@ devices-check-failed = Nem sikerült megkeresni a legújabb verziókat
 devices-latest-unknown = A legújabb verziók még nem ismertek
 devices-all-latest = Minden naprakész
 devices-checked = Ellenőrizve: { $ago }
+devices-check-now = Ellenőrzés most
 
 ## The steps of an update
 
@@ -69,6 +72,7 @@ devices-hub-version-unknown = gasho-hub · ismeretlen verzió
 devices-version-unknown = ismeretlen verzió
 devices-not-connected-yet = Még nem csatlakozott
 devices-this-device = Ez az eszköz
+devices-last-seen = Utolsó csatlakozás
 devices-queued = Sorban áll
 
 ## What a card says when something is to be done about it
@@ -100,14 +104,13 @@ devices-update-machine-title = Frissíti a gasho-daemont { $version } verzióra 
 devices-revert-machine-title = Visszaállítja a gasho-daemont { $version } verzióra itt: „{ $name }”?
 devices-update-hub-title = Frissíti a Gasho-szervert { $version } verzióra?
 devices-revert-hub-title = Visszaállítja a Gasho-szervert { $version } verzióra?
-devices-update-all-title = { $count ->
-    [one] Frissít { $count } elemet?
-   *[other] Sorban frissít { $count } elemet?
-}
+devices-update-all-title = Frissít { $count } elemet?
+devices-update-all-title-to = Frissít { $count } elemet { $version } verzióra?
 devices-update-run = Frissítés
 devices-revert-run = Visszaállítás
 devices-update-starting = Indítás…
 devices-changes-since = Változások a GitHubon ({ $version } óta)
+devices-changes-tip = A változások megtekintése a GitHubon
 devices-machine-switches = Átvált a már telepített verzióra ({ $version }), és újraindítja a gasho-daemont.
 devices-machine-installs = Telepíti az új verziót ({ $version }), ellenőrzi, hogy el tud-e indulni, majd átvált rá, és újraindítja a gasho-daemont. Ha ez nem sikerül, semmi sem változik.
 devices-machine-restart = A munkamenetek tovább futnak. Az újraindítás alatt (kb. 10 másodperc) a Gasho nem kap adatot erről a munkaszerverről.
@@ -130,7 +133,7 @@ devices-hub-drains = Az újraindítás előtt megvárja, amíg a folyamatban lé
 devices-hub-restart = Az újraindítás alatt (néhány másodperc) nem lehet a Gashóhoz csatlakozni. A munkamenetek tovább futnak a munkaszervereken.
 devices-hub-goes-back = Ha az új verzió nem indul el rendesen (1 percen belül leáll), automatikusan visszaáll az előző verzió.
 devices-hub-reloads = A megnyitott oldalak az újracsatlakozás után az új képernyőkkel töltődnek be újra. Ha az üzenetmezőben elküldetlen szöveg van, az oldal az újratöltés előtt rákérdez.
-devices-update-all-note = A frissítés fentről lefelé, egyenként halad. Amelyik nem sikerül, változatlan marad, és a többi folytatódik. Ha elhagyja ezt a képernyőt, a hátralévők nem frissülnek.
+devices-update-all-note = A frissítés fentről lefelé halad. A munkamenetek tovább futnak. Ha elhagyja ezt a képernyőt, a hátralévők nem frissülnek.
 
 ## Why an update did not go
 
@@ -139,7 +142,6 @@ devices-start-unconfirmed = Nem sikerült megerősíteni, hogy a frissítés eli
 devices-start-failed = Nem sikerült elindítani a frissítést.
 devices-start-failed-why = Nem sikerült elindítani a frissítést
 devices-not-started = Nem sikerült elindítani a frissítést erre: { $version }. { $why }
-devices-result-unknown = Megszakadt a kapcsolat a Gasho-szerverrel, ezért az eredmény ismeretlen.
 devices-gave-up = A frissítés ({ $version }) 10 perc után sem fejeződött be, ezért a többi nem várta meg.
 
 ## The dialogs that rename a device and take its registration back
@@ -168,6 +170,7 @@ devices-code-expired = Lejárt
 devices-code-again = Új kód kérése
 devices-register-browser = Nyissa meg a Gashót az új eszközön, és írja be ezt a kódot.
 devices-register-machine = Futtassa ezt a parancsot a regisztrálni kívánt gépen.
+devices-register-copy = Regisztrációs kód másolása
 
 ## Claude Codes started outside Gasho (src/outside.rs)
 

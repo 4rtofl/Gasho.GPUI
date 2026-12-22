@@ -8,7 +8,7 @@
 
 clone-launch-title = Spustit novou relaci
 clone-launch-note = Spustí relaci na pracovním serveru. Psát do ní můžete z Gasho.
-clone-launch-note-claude = Spustí na pracovním serveru claude --remote-control. Do relace můžete psát z Gasho a používat ji i z oficiální aplikace.
+clone-launch-note-claude = Spustí na pracovním serveru { $command }. Do relace můžete psát z Gasho a používat ji i z oficiální aplikace.
 clone-launch-no-server = Relaci nemůže spustit žádný pracovní server. Potřebujete takový, který je připojený a umí pro relace otevírat terminály (viz řádek o terminálech ve výstupu gasho-daemon doctor).
 clone-launch-server = Pracovní server
 clone-launch-name = Název (nepovinné)
@@ -36,12 +36,12 @@ clone-launch-new-folder-name = Název složky, která se vytvoří ve vybrané s
 clone-launch-make = Vytvořit
 clone-launch-making = Vytváří se…
 clone-launch-made = Složka byla vytvořena a vybrána
-clone-launch-not-made = Složku se nepodařilo vytvořit
+clone-launch-not-made = Složku se nepodařilo vytvořit.
 clone-launch-repo = Repozitář (owner/name nebo URL na GitHubu)
 clone-launch-repo-example = Příklad: owner/repo
 clone-launch-clone-name = Název složky (nepovinné; když je prázdný, použije se název repozitáře)
 clone-launch-clone-name-empty = Zadejte název složky, do které se má klonovat.
-clone-launch-clone-note = Na pracovním serveru { $server } spustí pomocí GitHub CLI příkaz gh repo clone. Nástroj gh musí být přihlášený. U velkých repozitářů to trvá několik minut.
+clone-launch-clone-note = Na pracovním serveru { $server } spustí pomocí GitHub CLI příkaz { $command }. Nástroj gh musí být přihlášený. U velkých repozitářů to trvá několik minut.
 clone-launch-clone = Klonovat
 clone-launch-cloning = Klonuje se…
 clone-launch-cloned = Naklonováno: { $repo }

@@ -62,8 +62,11 @@ chat-no-session-id = Er kwam geen sessie-ID terug.
 chat-session-missing = De hervatte sessie is niet te vinden.
 chat-session-ended = De sessie van de chat is beëindigd.
 chat-session-not-ended = Kon de sessie niet beëindigen: { $error }
-chat-session-not-kept = Kon de sessie niet in de lijst met chats opslaan. { $error }
-chat-result-lost = De verbinding is verbroken, dus het resultaat is onbekend.
+chat-session-not-kept = Kon de sessie niet in de lijst met chats opslaan: { $error }
+chat-launched-not-kept = De sessie is gestart, maar kon niet in de lijst met chats worden opgeslagen: { $error }
+chat-resumed-not-kept = Het gesprek is hervat, maar kon niet in de lijst met chats worden opgeslagen: { $error }
+chat-setting-not-kept = Opslaan mislukt: { $why }
+chat-value-not-saved = Kon de waarde niet opslaan.
 chat-answer-unread = Kon het antwoord van Just Chat niet lezen. { $error }
 
 ## What gasho-daemon's log of operations says was done

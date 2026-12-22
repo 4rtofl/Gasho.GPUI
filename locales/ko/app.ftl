@@ -12,13 +12,17 @@ app-notification-question = { $session } 세션에 답변할 질문이 있습니
 app-notification-plan = { $session } 세션이 계획 승인을 기다리고 있습니다
 app-notification-permission = { $session } 세션이 권한 확인을 기다리고 있습니다
 app-notification-idle = { $session } 세션이 입력을 기다리고 있습니다
+app-notice-done = 응답이 끝났습니다
+app-notice-permission = 확인을 기다리고 있습니다
+app-notice-idle = 입력을 기다리고 있습니다
+app-notice-error = 오류로 중지되었습니다
 app-notification-open = 열기
 
 ## Before the connection (src/ui/auth.rs)
 
-app-connecting = gasho-hub에 연결하는 중…
-app-connect-failed = gasho-hub에 연결할 수 없습니다
-app-connect-failed-note = 서버 URL을 확인하고 다시 연결하세요.
+app-connecting = Gasho 서버에 연결하는 중…
+app-connect-failed = Gasho 서버에 연결할 수 없습니다
+app-connect-failed-note = 자동으로 다시 시도하고 있습니다. URL을 변경했다면 ‘다시 연결’을 누르세요.
 app-server-url = 서버 URL
 app-reconnect = 다시 연결
 app-register-again = 다시 등록
@@ -81,7 +85,6 @@ app-palette-folder = 폴더 { $folder }
 
 ## The fields made with the window (src/ui/mod.rs): what each says while it is empty
 
-app-new-name = 새 이름
 app-new-heading-name = 새 섹션 이름
 app-heading-name = 섹션 이름
 app-filter-conversations = 프롬프트 또는 첫 줄로 필터
@@ -102,12 +105,9 @@ app-agent-needs-model = 사용하려면 { $server }의 ~/.qwen/에 모델과 API
 app-agent-needs-login = 사용하려면 { $server }에서 { $command } 명령을 실행하세요.
 app-agent-not-checked = { $server }의 { $agent } 상태를 확인할 수 없습니다.
 app-launch-tip = { $action }: { $agent }(오른쪽 클릭하거나 길게 누르면 에이전트를 선택할 수 있습니다)
-app-no-server-launches = 세션을 시작할 수 있는 작업 서버가 없습니다.
 app-folder-missing = 폴더를 입력하세요.
 app-launched = 시작했습니다
 app-launched-warning = 시작했습니다({ $warning })
-app-launch-failed = 시작하지 못했습니다
-app-launch-failed-why = 시작하지 못했습니다: { $error }
 app-not-launched = 시작하지 못했습니다.
 app-not-launched-in = ‘{ $worktree }’의 새 세션: { $why }
 app-unknown-reason = 알 수 없는 이유
@@ -116,21 +116,13 @@ app-register-folder-in-menu = 필터 메뉴의 ‘저장소 추가 또는 제거
 
 ## The open session (src/ui/mod.rs)
 
-app-result-lost = 결과를 받기 전에 연결이 끊어졌습니다. 전달되지 않았다면 다시 보내세요.
-app-refused = gasho-hub가 요청을 받아들이지 않았습니다: { $error }
 app-send-failed = 보내지 못했습니다
-app-send-failed-why = 보내지 못했습니다: { $error }
 app-not-sent = 보내지 못했습니다.
 app-sent-unknown = Gasho 서버와의 연결이 끊어져 프롬프트가 전송되었는지 알 수 없습니다. Claude가 작업하는 동안 도착한 프롬프트는 작업이 끝난 뒤 대화에 표시됩니다. 표시되지 않으면 입력창으로 되돌려 다시 보내세요.
 app-sent-unknown-unread = Gasho 서버와의 연결이 끊어져 프롬프트가 전송되었는지 알 수 없습니다. Claude가 작업하는 동안 도착한 프롬프트는 작업이 끝난 뒤 대화에 표시됩니다. 연결이 끊긴 동안 진행된 대화는 위로 스크롤하면 불러옵니다. 거기에도 없으면 입력창으로 되돌려 다시 보내세요.
-app-hub-connection-lost = gasho-hub와의 연결이 끊어졌습니다.
-app-resume-unknown = 연결이 끊어져 세션이 재개되었는지 확인하지 못했습니다.
-app-stopped = 중단했습니다
-app-stop-failed = 중단하지 못했습니다
 app-task-not-stopped = 중지하지 못했습니다.
-app-task-stop-failed = 중지하지 못했습니다
 app-not-answered = 답변을 보내지 못했습니다.
-app-cancel-failed = 취소하지 못했습니다
+app-cancel-failed = 취소하지 못했습니다.
 app-background-not-kept = 백그라운드 목록의 펼침 상태를 저장하지 못했습니다. { $error }
 app-skills-outdated = 이 작업 서버의 gasho-daemon이 오래되어 스킬을 추천할 수 없습니다. gasho-daemon을 업데이트하세요.
 app-skills-failed = 스킬을 불러오지 못했습니다: { $error }
@@ -151,14 +143,13 @@ app-file-not-saved = 저장하지 못했습니다: { $error }
 
 app-history-not-loaded = 지난 대화를 불러오지 못했습니다.
 app-history-not-reopened = 대화를 다시 열지 못했습니다.
-app-history-read-failed = 기록을 불러오지 못했습니다. { $error }
-app-history-resume-failed = 재개하지 못했습니다. { $error }
 
 ## Told over the page (src/ui/mod.rs)
 
 app-log-out-failed = 로그아웃하지 못했습니다: { $error }
-app-not-marked-read = 읽음으로 표시하지 못했습니다: { $error }
-app-worktree-not-moved = ‘{ $worktree }’을(를) 옮기지 못했습니다({ $reason }).
+app-worktree-not-moved = { $worktrees }을(를) 옮기지 못했습니다({ $reason }).
+app-worktree-not-moved-first = ‘{ $worktree }’
+app-worktree-not-moved-next = { $worktrees }, ‘{ $worktree }’
 app-sidebar-not-kept = 사이드바 상태를 저장하지 못했습니다. { $error }
 
 ## An agent on a working server (src/state.rs)
@@ -206,22 +197,24 @@ app-config-failed = 설정 파일을 읽거나 쓸 수 없습니다: { $error }
 
 ## Errors of gasho-hub's answers (src/hub.rs)
 
-app-hub-unauthorized = 이 기기의 등록이 더 이상 유효하지 않습니다. 다시 등록하세요.
+app-hub-unauthorized = 이 기기는 등록되어 있지 않습니다.
 app-hub-too-old = 연결한 gasho-hub가 너무 오래되었습니다. gasho-hub의 프로토콜은 { $protocol }이고, 이 앱이 지원하는 범위는 { $from }~{ $to }입니다.
 app-hub-too-new = 이 GPUI 앱이 너무 오래되었습니다. gasho-hub의 프로토콜은 { $protocol }이고, 이 앱이 지원하는 범위는 { $from }~{ $to }입니다.
 app-hub-url = URL은 http:// 또는 https://로 시작해야 합니다: { $url }
-app-hub-not-there = { $url }에서 gasho-hub가 응답하지 않습니다({ $why }). { $then }
-app-hub-not-where-told = { $url }에서 안내한 { $hub }에서 gasho-hub가 응답하지 않습니다({ $why })
-app-hub-no-answer = 연결할 수 없습니다: { $error }
-app-hub-unreachable = gasho-hub에 연결할 수 없습니다: { $error }
-app-hub-status = { $what }에서 { $status } 상태를 반환했습니다
-app-hub-status-why = gasho-hub에서 { $status } 상태를 반환했습니다: { $why }
-app-hub-odd-answer = { $path }의 응답이 gasho-hub의 형식이 아닙니다
+app-hub-not-there = { $url }에서 Gasho 서버가 응답하지 않습니다({ $why }). { $then }
+app-hub-not-where-told = { $url }에서 안내한 { $hub }에서 Gasho 서버가 응답하지 않습니다({ $why })
+app-hub-unreachable = Gasho 서버에 연결할 수 없습니다.
+app-hub-status = { $path }에서 { $status } 상태를 반환했습니다
+app-hub-status-alone = Gasho 서버에서 { $status } 상태를 반환했습니다
+app-hub-status-why = Gasho 서버에서 { $status } 상태를 반환했습니다: { $why }
+app-hub-odd-answer = { $path }의 응답이 Gasho 서버의 형식이 아닙니다
 app-hub-not-ok = { $path }에서 ok: false를 반환했습니다
-app-hub-path-unread = { $path } 경로를 읽을 수 없습니다: { $error }
 app-hub-not-json = { $path }의 응답이 { "{" }"hub"{ "}" } 형식의 JSON이 아닙니다
 app-hub-not-url = { $path }의 hub가 URL이 아닙니다: { $value }
-app-hub-no-cookie = gasho-hub의 응답에 gasho_device 쿠키가 없습니다
+app-hub-no-cookie = Gasho 서버의 응답에 gasho_device 쿠키가 없습니다
+app-hub-refused-too-often = 시도 횟수가 너무 많습니다. 몇 분 뒤에 코드를 다시 입력하세요.
+app-hub-refused-code = 코드가 올바르지 않거나, 이미 사용되었거나, 만료되었습니다.
+app-hub-refused = 오류({ $status }): { $why }
 app-hub-answer-unread = 응답을 읽을 수 없습니다: { $error }
 app-hub-file-unread = 파일을 읽지 못했습니다({ $status })
 app-hub-file-unread-why = 파일을 읽지 못했습니다({ $status }): { $why }
@@ -242,7 +235,6 @@ app-ws-url = { $url }에 연결할 수 없습니다: { $error }
 app-ws-cookie = 저장된 토큰을 쿠키에 넣을 수 없습니다
 app-ws-no-wait = WebSocket 대기를 준비할 수 없습니다: { $error }
 app-ws-no-thread = WebSocket 스레드를 시작할 수 없습니다: { $error }
-app-ws-over = gasho-hub와의 연결이 닫혀 있습니다
 app-ws-handshake = 핸드셰이크 시간이 초과되었습니다
 app-ws-ping = gasho-hub가 ping에 응답하지 않습니다
 app-ws-closed = gasho-hub가 연결을 닫았습니다

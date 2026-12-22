@@ -9,6 +9,8 @@
 devices-title = Thiết bị
 devices-machines = Máy chủ làm việc
 devices-browsers = Trình duyệt
+devices-add-machine = Đăng ký máy chủ làm việc
+devices-add-browser = Đăng ký trình duyệt
 devices-shown-once-connected = Sẽ hiển thị khi đã kết nối với máy chủ Gasho.
 devices-no-machines = Chưa có máy chủ làm việc nào
 devices-no-senju = Chưa có Senju nào
@@ -45,6 +47,7 @@ devices-check-failed = Không thể kiểm tra phiên bản mới nhất
 devices-latest-unknown = Chưa biết phiên bản mới nhất
 devices-all-latest = Tất cả đều là phiên bản mới nhất
 devices-checked = Kiểm tra gần nhất: { $ago }
+devices-check-now = Kiểm tra ngay
 
 ## The steps of an update
 
@@ -69,6 +72,7 @@ devices-hub-version-unknown = gasho-hub · không rõ phiên bản
 devices-version-unknown = không rõ phiên bản
 devices-not-connected-yet = Chưa kết nối
 devices-this-device = Thiết bị này
+devices-last-seen = Lần kết nối gần nhất
 devices-queued = Đang chờ
 
 ## What a card says when something is to be done about it
@@ -100,11 +104,13 @@ devices-update-machine-title = Cập nhật gasho-daemon trên “{ $name }” l
 devices-revert-machine-title = Hoàn nguyên gasho-daemon trên “{ $name }” về { $version }?
 devices-update-hub-title = Cập nhật máy chủ Gasho lên { $version }?
 devices-revert-hub-title = Hoàn nguyên máy chủ Gasho về { $version }?
-devices-update-all-title = Cập nhật lần lượt { $count } mục?
+devices-update-all-title = Cập nhật { $count } mục?
+devices-update-all-title-to = Cập nhật { $count } mục lên { $version }?
 devices-update-run = Cập nhật
 devices-revert-run = Hoàn nguyên
 devices-update-starting = Đang bắt đầu…
 devices-changes-since = Xem những thay đổi kể từ { $version } trên GitHub
+devices-changes-tip = Xem các thay đổi trên GitHub
 devices-machine-switches = Chuyển sang { $version } đã được cài sẵn và khởi động lại gasho-daemon.
 devices-machine-installs = Cài { $version }, kiểm tra khả năng khởi động, rồi chuyển sang phiên bản đó và khởi động lại gasho-daemon. Nếu không thành công, sẽ không có gì thay đổi.
 devices-machine-restart = Các phiên vẫn tiếp tục chạy. Trong khi khởi động lại (khoảng 10 giây), Gasho không nhận được gì từ máy chủ làm việc này.
@@ -118,7 +124,7 @@ devices-hub-drains = Trước khi khởi động lại, máy chủ chờ các l�
 devices-hub-restart = Trong khi khởi động lại (vài giây), bạn không thể kết nối với Gasho. Các phiên vẫn tiếp tục chạy trên các máy chủ làm việc.
 devices-hub-goes-back = Nếu phiên bản mới không khởi động đúng cách (dừng trong vòng 1 phút), phiên bản trước sẽ tự động được khôi phục.
 devices-hub-reloads = Các trang đang mở sẽ tải lại màn hình mới khi kết nối lại. Trang nào có nội dung chưa gửi trong ô nhập sẽ hỏi trước khi tải lại.
-devices-update-all-note = Các mục được cập nhật từ trên xuống dưới, mục trước xong mới đến mục sau. Mục nào không thành công sẽ được giữ nguyên và các mục còn lại vẫn tiếp tục. Nếu bạn rời màn hình này, các mục còn lại sẽ không được cập nhật.
+devices-update-all-note = Các mục được cập nhật từ trên xuống dưới. Các phiên không bị dừng. Nếu bạn rời màn hình này, các mục còn lại sẽ không được cập nhật.
 
 ## Why an update did not go
 
@@ -127,7 +133,6 @@ devices-start-unconfirmed = Không thể xác nhận việc cập nhật đã b�
 devices-start-failed = Không thể bắt đầu cập nhật.
 devices-start-failed-why = Không thể bắt đầu cập nhật
 devices-not-started = Không thể bắt đầu cập nhật lên { $version }. { $why }
-devices-result-unknown = Đã mất kết nối với máy chủ Gasho nên không rõ kết quả.
 devices-gave-up = Sau 10 phút việc cập nhật lên { $version } vẫn chưa xong, nên các mục còn lại đã tiếp tục mà không chờ.
 
 ## The dialogs that rename a device and take its registration back
@@ -156,6 +161,7 @@ devices-code-expired = Đã hết hạn
 devices-code-again = Lấy mã mới
 devices-register-browser = Mở Gasho trên thiết bị mới và nhập mã này.
 devices-register-machine = Chạy lệnh này trên máy bạn muốn đăng ký.
+devices-register-copy = Sao chép mã đăng ký
 
 ## Claude Codes started outside Gasho (src/outside.rs)
 

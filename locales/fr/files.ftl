@@ -61,7 +61,6 @@ files-empty-file = Ce fichier est vide.
 ## Saving a file
 
 files-not-saved = Impossible d’enregistrer le fichier.
-files-write-uncertain = La connexion a été perdue : impossible de savoir si le fichier a été écrit.
 files-conflict = Ce fichier a été modifié (peut-être par Claude) depuis que vous avez commencé à l’éditer. Si vous l’écrasez, ces changements seront perdus.
 files-conflict-refused = Le fichier n’a pas été enregistré. Il a été modifié (peut-être par Claude) depuis que vous avez commencé à l’éditer. Si vous l’écrasez, ces changements seront perdus.
 files-overwrite = Écraser

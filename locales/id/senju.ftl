@@ -37,7 +37,6 @@ senju-ask-refuse-tip = Menolaknya dan tidak bertanya lagi di sesi ini. Teks yang
 senju-revoke = Cabut
 senju-grant = Izinkan layar
 senju-not-revoked = Gagal mencabut izin.
-senju-connection-lost = Koneksi terputus, jadi hasilnya tidak diketahui.
 
 ## The dialog that allows a session a screen
 

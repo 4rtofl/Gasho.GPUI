@@ -10,6 +10,7 @@ reactions-automations = Automatiseringar
 reactions-automations-list = Alla automatiseringar
 reactions-automations-none = Det finns inga automatiseringar. Skapa en genom att be om den i en session, till exempel: ”När en PR granskas, kör /auto-review-triage.”
 reactions-with-chrome = Med Chrome
+reactions-with-chrome-tip = Sessionerna den startar har Claude in Chrome
 reactions-draft = Utkast (vad som ska göras och när är inte bestämt än)
 reactions-conditions = Villkor: { $conditions }
 reactions-folder-undecided = Inte bestämt än
@@ -35,6 +36,7 @@ reactions-older-daemon = gasho-daemon är för gammal på { $names }, så automa
 reactions-not-found = Denna Reaction hittades inte. Den har raderats, eller så är dess arbetsserver offline.
 reactions-chat-preparing = Förbereder konversationen…
 reactions-chat-failed = Kunde inte förbereda konversationen.
+reactions-offline = { $server } är offline. Du kan fortsätta konversationen där du slutade när den är ansluten igen.
 reactions-intro-draft = Bestäm i den här konversationen vad som ska göras och när. Skriv till exempel ”När en granskning begär ändringar i en PR i 4rtofl/Gasho.Epic, kör /auto-review-triage i dess worktree.”
 reactions-intro = I den här konversationen kan du ändra händelse, villkor och prompt, eller pausa. Resultatet av varje körning publiceras här.
 reactions-pause = Pausa
@@ -58,6 +60,7 @@ reactions-name-empty = Ange ett namn.
 reactions-name-long = Namnet får vara högst { $max } tecken långt.
 reactions-name-taken = Den här arbetsservern har redan en Reaction med det namnet.
 reactions-not-created = Kunde inte skapa den.
+reactions-not-run = Kunde inte köra den.
 
 ## What starts it (src/automation.rs)
 
@@ -138,7 +141,7 @@ reactions-sort-automation = Sortering: automatisering
 reactions-sort-reaction = Sortering: Reaction
 reactions-name-deleted = { $name } (raderad)
 reactions-history-not-loaded = Kunde inte ladda historiken.
-reactions-failed = Det fungerade inte.
+reactions-history-failed = { $server }: { $why }
 
 ## A post in its conversation
 

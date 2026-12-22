@@ -9,6 +9,8 @@
 devices-title = Peranti
 devices-machines = Pelayan kerja
 devices-browsers = Penyemak imbas
+devices-add-machine = Daftarkan pelayan kerja
+devices-add-browser = Daftarkan penyemak imbas
 devices-shown-once-connected = Dipaparkan setelah disambungkan ke pelayan Gasho.
 devices-no-machines = Belum ada pelayan kerja
 devices-no-senju = Belum ada Senju
@@ -45,6 +47,7 @@ devices-check-failed = Tidak dapat menyemak versi terkini
 devices-latest-unknown = Versi terkini belum diketahui
 devices-all-latest = Semuanya terkini
 devices-checked = Disemak { $ago }
+devices-check-now = Semak sekarang
 
 ## The steps of an update
 
@@ -69,6 +72,7 @@ devices-hub-version-unknown = gasho-hub · versi tidak diketahui
 devices-version-unknown = versi tidak diketahui
 devices-not-connected-yet = Belum disambungkan
 devices-this-device = Peranti ini
+devices-last-seen = Terakhir disambungkan
 devices-queued = Dalam baris gilir
 
 ## What a card says when something is to be done about it
@@ -100,11 +104,13 @@ devices-update-machine-title = Kemas kini gasho-daemon pada “{ $name }” kepa
 devices-revert-machine-title = Kembalikan gasho-daemon pada “{ $name }” kepada { $version }?
 devices-update-hub-title = Kemas kini pelayan Gasho kepada { $version }?
 devices-revert-hub-title = Kembalikan pelayan Gasho kepada { $version }?
-devices-update-all-title = Kemas kini { $count } item mengikut urutan?
+devices-update-all-title = Kemas kini { $count } item?
+devices-update-all-title-to = Kemas kini { $count } item kepada { $version }?
 devices-update-run = Kemas kini
 devices-revert-run = Kembalikan
 devices-update-starting = Memulakan…
 devices-changes-since = Lihat perubahan sejak { $version } di GitHub
+devices-changes-tip = Lihat perubahan di GitHub
 devices-machine-switches = Bertukar kepada { $version } yang sudah dipasang, kemudian memulakan semula gasho-daemon.
 devices-machine-installs = Memasang { $version }, menyemak sama ada versi itu boleh dimulakan, kemudian bertukar kepadanya dan memulakan semula gasho-daemon. Jika tidak berjaya, tiada apa-apa yang diubah.
 devices-machine-restart = Sesi terus berjalan. Semasa dimulakan semula (kira-kira 10 saat), Gasho tidak menerima apa-apa daripada pelayan kerja ini.
@@ -118,7 +124,7 @@ devices-hub-drains = Sebelum dimulakan semula, pelayan menunggu perintah yang se
 devices-hub-restart = Semasa dimulakan semula (beberapa saat), anda tidak boleh menyambung ke Gasho. Sesi terus berjalan pada pelayan kerja.
 devices-hub-goes-back = Jika versi baharu tidak dapat dimulakan dengan betul (berhenti dalam masa 1 minit), versi sebelumnya dikembalikan secara automatik.
 devices-hub-reloads = Halaman yang terbuka akan dimuat semula dengan skrin baharu setelah disambungkan semula. Halaman yang mempunyai draf belum dihantar dalam kotak mesej akan bertanya sebelum dimuat semula.
-devices-update-all-note = Kemas kini dibuat dari atas ke bawah, satu demi satu. Yang tidak berjaya dibiarkan tanpa perubahan, dan yang lain diteruskan. Jika anda meninggalkan skrin ini, yang selebihnya tidak akan dikemas kini.
+devices-update-all-note = Kemas kini dibuat dari atas ke bawah. Sesi terus berjalan. Jika anda meninggalkan skrin ini, yang selebihnya tidak akan dikemas kini.
 
 ## Why an update did not go
 
@@ -127,7 +133,6 @@ devices-start-unconfirmed = Tidak dapat mengesahkan bahawa kemas kini telah dimu
 devices-start-failed = Tidak dapat memulakan kemas kini.
 devices-start-failed-why = Tidak dapat memulakan kemas kini
 devices-not-started = Tidak dapat memulakan kemas kini kepada { $version }. { $why }
-devices-result-unknown = Sambungan ke pelayan Gasho terputus, jadi hasilnya tidak diketahui.
 devices-gave-up = Kemas kini kepada { $version } belum selesai selepas 10 minit, jadi yang lain diteruskan tanpa menunggunya.
 
 ## The dialogs that rename a device and take its registration back
@@ -156,6 +161,7 @@ devices-code-expired = Tamat tempoh
 devices-code-again = Dapatkan kod baharu
 devices-register-browser = Buka Gasho pada peranti baharu, kemudian masukkan kod ini.
 devices-register-machine = Jalankan perintah ini pada mesin yang ingin anda daftarkan.
+devices-register-copy = Salin kod pendaftaran
 
 ## Claude Codes started outside Gasho (src/outside.rs)
 

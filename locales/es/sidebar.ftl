@@ -17,13 +17,22 @@ sidebar-more-settings = Personalizar la barra lateral
 sidebar-settings = Ajustes
 sidebar-accounts = Cuentas
 sidebar-accounts-login = Iniciar sesión
+sidebar-mark-updates = { $count ->
+    [one] { $count } actualización disponible
+   *[other] { $count } actualizaciones disponibles
+}
+sidebar-mark-notices = { $count ->
+    [one] { $count } notificación
+   *[other] { $count } notificaciones
+}
+sidebar-mark-update = Actualización disponible
 sidebar-reconnecting = Reconectando…
 
 ## The Reactions
 
 sidebar-reactions-none = Aún no hay Reactions
-sidebar-reactions-unfold = Expandir Reactions
-sidebar-reactions-fold = Contraer Reactions
+sidebar-reactions-unfold = Expandir
+sidebar-reactions-fold = Contraer
 sidebar-reactions-by-run = Última ejecución primero
 sidebar-reactions-not-run = Aún no se ha ejecutado
 
@@ -31,6 +40,8 @@ sidebar-reactions-not-run = Aún no se ha ejecutado
 
 sidebar-worktrees = Worktrees
 sidebar-worktrees-of = Worktrees · { $repos }
+sidebar-clone = Clonar un repositorio
+sidebar-order-reset = Restaurar el orden por último uso
 sidebar-worktree-deleting = Eliminando
 sidebar-worktree-waiting = Te espera
 sidebar-worktree-unfold = Expandir
@@ -49,6 +60,10 @@ sidebar-filter-by-hand = Tus propios estados
 sidebar-filter-view = Vista
 sidebar-filter-nest = Anidar worktrees
 sidebar-filter-manage = Añadir o quitar repositorios…
+sidebar-filter-button = Filtrar y agrupar
+sidebar-filter-button-on = Filtrar y agrupar ({ $states })
+sidebar-filter-on-repos = filtro: { $repos }
+sidebar-filter-on-grouping = agrupación: { $grouping }
 
 ## The headings the worktrees are grouped under, and what each gathers
 
@@ -76,7 +91,6 @@ sidebar-launch-in = Crear una sesión nueva en { $group }
 sidebar-launch-with-agent = Elegir un agente e iniciar
 sidebar-launch-with-account = Elegir agente y cuenta e iniciar
 sidebar-launch-failed = No se pudo crear la sesión.
-sidebar-launch-failed-why = No se pudo crear la sesión: { $error }
 
 ## A session's state in a badge (src/ui/badge.rs)
 

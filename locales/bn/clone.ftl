@@ -8,7 +8,7 @@
 
 clone-launch-title = নতুন সেশন শুরু করুন
 clone-launch-note = ওয়ার্কিং সার্ভারে একটি সেশন শুরু করে। Gasho থেকে এতে লিখতে পারবেন।
-clone-launch-note-claude = ওয়ার্কিং সার্ভারে claude --remote-control শুরু করে। Gasho থেকে এতে লিখতে পারবেন, অফিশিয়াল অ্যাপ থেকেও ব্যবহার করতে পারবেন।
+clone-launch-note-claude = ওয়ার্কিং সার্ভারে { $command } শুরু করে। Gasho থেকে এতে লিখতে পারবেন, অফিশিয়াল অ্যাপ থেকেও ব্যবহার করতে পারবেন।
 clone-launch-no-server = সেশন শুরু করার মতো কোনো ওয়ার্কিং সার্ভার নেই। এমন একটি দরকার যেটি সংযুক্ত আছে এবং সেশনের জন্য টার্মিনাল খুলতে পারে (gasho-daemon doctor-এ টার্মিনালের লাইনটি দেখুন)।
 clone-launch-server = ওয়ার্কিং সার্ভার
 clone-launch-name = নাম (ঐচ্ছিক)
@@ -36,12 +36,12 @@ clone-launch-new-folder-name = বেছে নেওয়া ফোল্ড�
 clone-launch-make = তৈরি করুন
 clone-launch-making = তৈরি হচ্ছে…
 clone-launch-made = ফোল্ডারটি তৈরি করে বেছে নেওয়া হয়েছে
-clone-launch-not-made = ফোল্ডার তৈরি করা যায়নি
+clone-launch-not-made = ফোল্ডার তৈরি করা যায়নি।
 clone-launch-repo = রিপোজিটরি (owner/name বা GitHub URL)
 clone-launch-repo-example = যেমন: owner/repo
 clone-launch-clone-name = ফোল্ডারের নাম (ঐচ্ছিক; খালি রাখলে রিপোজিটরির নাম)
 clone-launch-clone-name-empty = যে ফোল্ডারে ক্লোন হবে তার নাম লিখুন।
-clone-launch-clone-note = { $server }-এর GitHub CLI দিয়ে gh repo clone চালায়। gh-এ লগ ইন করা থাকতে হবে। বড় রিপোজিটরিতে কয়েক মিনিট লাগে।
+clone-launch-clone-note = { $server }-এর GitHub CLI দিয়ে { $command } চালায়। gh-এ লগ ইন করা থাকতে হবে। বড় রিপোজিটরিতে কয়েক মিনিট লাগে।
 clone-launch-clone = ক্লোন করুন
 clone-launch-cloning = ক্লোন হচ্ছে…
 clone-launch-cloned = { $repo } ক্লোন হয়েছে

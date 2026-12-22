@@ -51,12 +51,13 @@ settings-notifications-on = { $count ->
    *[other] Päällä · { $count } lajia
 }
 settings-notifications-off = Pois päältä
-settings-notifications-words = työpöytäilmoitukset ilmoita tällä laitteella etusivun ilmoitukset valmis odottaa sinua valmis uuteen kehotteeseen virhe
+settings-notifications-words = kello työpöytäilmoitukset ilmoita tällä laitteella etusivun ilmoitukset valmis odottaa sinua valmis uuteen kehotteeseen virhe
 
 settings-notify = Ilmoita tällä laitteella
 settings-notify-description = Kun Gasho on käynnissä, järjestelmän ilmoituksissa näkyvät vain istunnon nimi ja ilmoituksen laji, ei koskaan keskustelun sisältöä. Tämä laite ei ilmoita, kun Gasho on edustalla.
 settings-notify-choose = Kun otat tämän käyttöön, voit valita, mistä ilmoitetaan.
 settings-notify-not-saved = Ilmoitusasetusten tallennus ei onnistunut. { $error }
+settings-notify-not-shown = Ilmoitusta ei voitu näyttää tällä laitteella: { $why }
 
 settings-home-notify = Etusivun ilmoitukset
 settings-home-notify-description = Lajit, jotka näkyvät etusivun luettelossa, ”Etusivu”-kohdan vieressä olevassa luvussa sekä sivupalkin ja välilehtien kelloissa. Sama kaikilla laitteilla. Myös pois päältä otettujen lajien ilmoitukset säilyvät. Tälle laitteelle tulevat ilmoitukset määrää ”Ilmoita tällä laitteella”.
@@ -89,7 +90,7 @@ settings-agent-model-description-near = Uusien istuntojen malli ja Effort ({ $ag
 
 settings-model-own = Työpalvelimen asetuksen mukaan ({ $agent })
 settings-model-not-listed = Ei luettelossa
-settings-model-not-listed-claude = Ei tämän työpalvelimen Claude Coden luettelossa
+settings-model-not-anywhere = Ei minkään työpalvelimen luettelossa
 settings-model-not-on-pro = Ei saatavilla Pro-tilauksessa
 settings-more-models = Muut mallit
 settings-no-fable-on-pro = Fablea ei voi käyttää työpalvelimella, jolla on Pro-tilaus. Vaikka oletusmalli olisi Fable, istunnot käynnistyvät siellä Claude Coden oletusmallilla.
@@ -122,6 +123,13 @@ settings-sidebar-value-items = { $count ->
    *[other] { $count } kohdetta · { $hidden } piilossa
 }
 settings-sidebar-words = worktree-otsikot omat tilat sivupalkin kohteet järjestys muut työkalut palauta alkuperäinen järjestys
+settings-item-look = Sivupalkin kohteiden näyttötapa
+settings-item-look-description = Miten sivupalkin yläosan kohteet Etusivusta Asetuksiin näytetään.
+settings-item-look-names = Nimien kanssa
+settings-item-look-standard = (oletus)
+settings-item-look-tiles = Vain kuvakkeet
+settings-item-look-not-saved = Sivupalkin kohteiden näyttötavan tallennus ei onnistunut. { $error }
+settings-item-look-words = sivupalkin kohteiden näyttötapa nimien kanssa vain kuvakkeet ikonit ruudut laatat
 
 settings-items = Sivupalkin kohteet
 settings-items-description = Muuta järjestystä vetämällä tai painikkeilla ↑↓. Kun poistat lisäosan lisäämän kohteen käytöstä, se piilotetaan sivupalkista. Voit silti avata sen kohdasta ”Muut työkalut”, joka on ”Asetukset”-kohdan yläpuolella.
@@ -162,7 +170,7 @@ settings-plugin-description = Lisäosan asetukset.
 ## バージョン
 
 settings-versions = Versiot
-settings-versions-words = versiot gasho-hub gasho-daemon gasho-gpui kopioi päivitä
+settings-versions-words = versiot gasho-hub gasho-daemon gasho-gpui lisäosa-API kopioi päivitä
 settings-versions-description = Nyt käynnissä olevat Gashon versiot. Kun ilmoitat ongelmasta, kopioi ne kaikki ja liitä ne mukaan.
 settings-versions-hub = Gasho-palvelin (gasho-hub)
 settings-versions-build = Sovellusversio
@@ -179,10 +187,6 @@ settings-versions-open-updates = Avaa päivitykset Laitteet-sivulla
 ## Errors
 
 settings-file-missing = Asetustiedostoa ei löytynyt.
-settings-not-changed = Asetuksen muutos ei onnistunut
-settings-not-changed-because = Asetuksen muutos ei onnistunut. { $error }
-settings-change-timed-out = Asetuksen muutos aikakatkaistiin.
-settings-change-connection-lost = Yhteys katkesi asetusta muutettaessa.
 settings-not-saved = Tallennus ei onnistunut: { $error }
 settings-refused = Gasho-palvelin ei hyväksynyt muutosta.
 settings-no-answer = Vastausta ei saatu.

@@ -10,6 +10,7 @@ reactions-automations = งานอัตโนมัติ
 reactions-automations-list = งานอัตโนมัติทั้งหมด
 reactions-automations-none = ไม่มีงานอัตโนมัติ สร้างได้โดยขอในเซสชัน เช่น “เมื่อ PR ได้รับรีวิว ให้รัน /auto-review-triage”
 reactions-with-chrome = พร้อม Chrome
+reactions-with-chrome-tip = เซสชันที่เริ่มจะมี Claude in Chrome ให้ใช้
 reactions-draft = แบบร่าง (ยังไม่ได้กำหนดว่าจะทำอะไรเมื่อไร)
 reactions-conditions = เงื่อนไข: { $conditions }
 reactions-folder-undecided = ยังไม่ได้กำหนด
@@ -35,6 +36,7 @@ reactions-older-daemon = gasho-daemon ใน { $names } เก่าเกิน
 reactions-not-found = ไม่พบ Reaction นี้ อาจถูกลบไปแล้ว หรือเครื่องรันงานของ Reaction นี้ออฟไลน์อยู่
 reactions-chat-preparing = กำลังเตรียมบทสนทนา…
 reactions-chat-failed = เตรียมบทสนทนาไม่ได้
+reactions-offline = { $server } ออฟไลน์อยู่ คุยต่อจากเดิมได้เมื่อกลับมาเชื่อมต่อ
 reactions-intro-draft = กำหนดในบทสนทนานี้ว่าจะทำอะไรเมื่อไร เช่น เขียนว่า “เมื่อรีวิวขอให้แก้ไข PR ใน 4rtofl/Gasho.Epic ให้รัน /auto-review-triage ใน worktree ของ PR นั้น”
 reactions-intro = ในบทสนทนานี้ คุณเปลี่ยนเหตุการณ์ เงื่อนไข และพรอมต์ หรือพักไว้ได้ ผลของการรันแต่ละครั้งจะโพสต์ที่นี่
 reactions-pause = พัก
@@ -58,6 +60,7 @@ reactions-name-empty = ป้อนชื่อ
 reactions-name-long = ชื่อยาวได้ไม่เกิน { $max } อักขระ
 reactions-name-taken = เครื่องรันงานนี้มี Reaction ชื่อนี้อยู่แล้ว
 reactions-not-created = สร้างไม่ได้
+reactions-not-run = รันไม่ได้
 
 ## What starts it (src/automation.rs)
 
@@ -135,7 +138,7 @@ reactions-sort-automation = เรียง: งานอัตโนมัต�
 reactions-sort-reaction = เรียง: Reaction
 reactions-name-deleted = { $name } (ลบแล้ว)
 reactions-history-not-loaded = โหลดประวัติไม่ได้
-reactions-failed = ทำไม่สำเร็จ
+reactions-history-failed = { $server }: { $why }
 
 ## A post in its conversation
 

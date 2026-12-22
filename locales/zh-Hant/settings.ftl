@@ -48,12 +48,13 @@ settings-sample-tested = 已新增一個 `LoginForm` 的測試
 settings-notifications = 通知
 settings-notifications-on = 開啟 · { $count } 種
 settings-notifications-off = 關閉
-settings-notifications-words = 桌面通知 在這台裝置上通知 首頁的通知 已完成 等你回應 可以輸入 錯誤
+settings-notifications-words = 鈴鐺 桌面通知 在這台裝置上通知 首頁的通知 已完成 等你回應 可以輸入 錯誤
 
 settings-notify = 在這台裝置上通知
 settings-notify-description = Gasho 執行時，系統通知只會顯示工作階段的名稱和通知的種類，不會顯示對話的內容。Gasho 顯示在最上層時，不會在這台裝置上通知。
 settings-notify-choose = 開啟後，就能選擇要通知的種類。
 settings-notify-not-saved = 無法儲存通知設定。{ $error }
+settings-notify-not-shown = 無法在這台裝置上顯示通知：{ $why }
 
 settings-home-notify = 首頁的通知
 settings-home-notify-description = 決定要在首頁的通知清單、「首頁」旁的數字，以及側邊欄和分頁的鈴鐺顯示哪些種類。所有裝置都相同。關閉的種類仍會保留通知。這台裝置會收到哪些通知，由「在這台裝置上通知」決定。
@@ -86,7 +87,7 @@ settings-agent-model-description-near = 新的 { $agent } 工作階段（從畫�
 
 settings-model-own = 沿用工作伺服器上 { $agent } 的設定
 settings-model-not-listed = 不在清單中
-settings-model-not-listed-claude = 不在這台工作伺服器上 Claude Code 的清單中
+settings-model-not-anywhere = 不在任何工作伺服器的清單中
 settings-model-not-on-pro = Pro 方案無法使用
 settings-more-models = 其他模型
 settings-no-fable-on-pro = 使用 Pro 方案的工作伺服器無法使用 Fable。即使預設模型是 Fable，也會以 Claude Code 的預設模型啟動。
@@ -113,6 +114,13 @@ settings-sidebar-value-no-headings = 沒有 worktree 分組
 settings-sidebar-value-headings = { $count } 個 worktree 分組
 settings-sidebar-value-items = { $count } 個項目 · 已隱藏 { $hidden } 個
 settings-sidebar-words = worktree 分組 自訂狀態 側邊欄項目 調整順序 更多工具 恢復原本的順序
+settings-item-look = 側邊欄項目的顯示方式
+settings-item-look-description = 側邊欄上方從「首頁」到「設定」各個項目的顯示方式。
+settings-item-look-names = 顯示名稱
+settings-item-look-standard = （預設）
+settings-item-look-tiles = 只顯示圖示
+settings-item-look-not-saved = 無法儲存側邊欄項目的顯示方式。{ $error }
+settings-item-look-words = 側邊欄項目的顯示方式 顯示名稱 只顯示圖示 圖磚
 
 settings-items = 側邊欄項目
 settings-items-description = 拖曳或使用 ↑↓ 調整順序。關閉外掛程式新增的項目後，它就會從側邊欄隱藏；你仍可從「設定」上方的「更多工具」開啟。
@@ -147,7 +155,7 @@ settings-plugin-description = 這個外掛程式的設定。
 ## バージョン
 
 settings-versions = 版本
-settings-versions-words = 版本 gasho-hub gasho-daemon gasho-gpui 複製 更新
+settings-versions-words = 版本 gasho-hub gasho-daemon gasho-gpui 外掛程式 API 複製 更新
 settings-versions-description = 目前執行中的 Gasho 版本。回報問題時，請複製所有版本並貼上。
 settings-versions-hub = Gasho 伺服器（gasho-hub）
 settings-versions-build = 應用程式組建
@@ -164,10 +172,6 @@ settings-versions-open-updates = 開啟「裝置」畫面中的更新
 ## Errors
 
 settings-file-missing = 找不到設定檔。
-settings-not-changed = 無法變更設定
-settings-not-changed-because = 無法變更設定。{ $error }
-settings-change-timed-out = 變更設定逾時。
-settings-change-connection-lost = 變更設定時連線中斷。
 settings-not-saved = 無法儲存：{ $error }
 settings-refused = 遭到 Gasho 伺服器拒絕。
 settings-no-answer = 沒有收到回應。

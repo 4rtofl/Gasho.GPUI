@@ -37,7 +37,6 @@ senju-ask-refuse-tip = Từ chối và không hỏi lại trong phiên này. { $
 senju-revoke = Thu hồi
 senju-grant = Cho dùng màn hình
 senju-not-revoked = Không thể thu hồi.
-senju-connection-lost = Đã mất kết nối nên không rõ kết quả.
 
 ## The dialog that allows a session a screen
 

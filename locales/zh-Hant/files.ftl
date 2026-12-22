@@ -58,7 +58,6 @@ files-empty-file = 這個檔案是空的。
 ## Saving a file
 
 files-not-saved = 無法儲存檔案。
-files-write-uncertain = 連線已中斷，無法確認檔案是否已寫入。
 files-conflict = 在你開始編輯之後，這個檔案已有變更（可能是 Claude 改的）。如果覆寫，那些變更就會遺失。
 files-conflict-refused = 檔案未儲存。在你開始編輯之後，這個檔案已有變更（可能是 Claude 改的）。如果覆寫，那些變更就會遺失。
 files-overwrite = 覆寫並儲存

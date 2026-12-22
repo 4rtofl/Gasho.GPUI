@@ -9,6 +9,8 @@
 devices-title = Zařízení
 devices-machines = Pracovní servery
 devices-browsers = Prohlížeče
+devices-add-machine = Zaregistrovat pracovní server
+devices-add-browser = Zaregistrovat prohlížeč
 devices-shown-once-connected = Zobrazí se po připojení k serveru Gasho.
 devices-no-machines = Zatím žádné pracovní servery
 devices-no-senju = Zatím žádné Senju
@@ -53,6 +55,7 @@ devices-check-failed = Nejnovější verze se nepodařilo zjistit
 devices-latest-unknown = Nejnovější verze zatím nejsou známé
 devices-all-latest = Vše je aktuální
 devices-checked = Zkontrolováno { $ago }
+devices-check-now = Zkontrolovat teď
 
 ## The steps of an update
 
@@ -85,6 +88,7 @@ devices-hub-version-unknown = gasho-hub · neznámá verze
 devices-version-unknown = neznámá verze
 devices-not-connected-yet = Zatím nepřipojeno
 devices-this-device = Toto zařízení
+devices-last-seen = Poslední připojení
 devices-queued = Ve frontě
 
 ## What a card says when something is to be done about it
@@ -118,13 +122,19 @@ devices-update-hub-title = Aktualizovat server Gasho na verzi { $version }?
 devices-revert-hub-title = Vrátit server Gasho na verzi { $version }?
 devices-update-all-title = { $count ->
     [one] Aktualizovat { $count } položku?
-    [few] Postupně aktualizovat { $count } položky?
-   *[other] Postupně aktualizovat { $count } položek?
+    [few] Aktualizovat { $count } položky?
+   *[other] Aktualizovat { $count } položek?
+}
+devices-update-all-title-to = { $count ->
+    [one] Aktualizovat { $count } položku na verzi { $version }?
+    [few] Aktualizovat { $count } položky na verzi { $version }?
+   *[other] Aktualizovat { $count } položek na verzi { $version }?
 }
 devices-update-run = Aktualizovat
 devices-revert-run = Vrátit
 devices-update-starting = Zahajuje se…
 devices-changes-since = Zobrazit na GitHubu změny od verze { $version }
+devices-changes-tip = Zobrazit změny na GitHubu
 devices-machine-switches = Přepne na verzi { $version }, která už je nainstalovaná, a restartuje gasho-daemon.
 devices-machine-installs = Nainstaluje verzi { $version }, ověří, že ji lze spustit, a pak na ni přepne a restartuje gasho-daemon. Pokud se to nepodaří, nic se nezmění.
 devices-machine-restart = Relace běží dál. Během restartu (asi 10 sekund) Gasho z tohoto pracovního serveru nic nedostává.
@@ -150,7 +160,7 @@ devices-hub-drains = Před restartem se čeká na dokončení probíhajících p
 devices-hub-restart = Během restartu (několik sekund) se ke Gasho nelze připojit. Relace na pracovních serverech běží dál.
 devices-hub-goes-back = Pokud se nová verze nespustí správně (nevydrží běžet 1 minutu), automaticky se vrátí předchozí.
 devices-hub-reloads = Otevřené stránky se po opětovném připojení znovu načtou s novými obrazovkami. Stránka s rozepsanou zprávou v poli se před načtením zeptá.
-devices-update-all-note = Aktualizují se shora dolů, vždy až po dokončení předchozí aktualizace. Co se nepodaří, zůstane beze změny a pokračuje se dál. Pokud tuto obrazovku opustíte, zbytek se neaktualizuje.
+devices-update-all-note = Aktualizují se shora dolů. Relace běží dál. Pokud tuto obrazovku opustíte, zbytek se neaktualizuje.
 
 ## Why an update did not go
 
@@ -159,7 +169,6 @@ devices-start-unconfirmed = Nepodařilo se ověřit, že aktualizace začala.
 devices-start-failed = Aktualizaci se nepodařilo zahájit.
 devices-start-failed-why = Aktualizaci se nepodařilo zahájit
 devices-not-started = Aktualizaci na { $version } se nepodařilo zahájit. { $why }
-devices-result-unknown = Spojení se serverem Gasho se přerušilo, takže výsledek není známý.
 devices-gave-up = Aktualizace na { $version } neskončila ani po 10 minutách, takže se pokračovalo bez čekání na ni.
 
 ## The dialogs that rename a device and take its registration back
@@ -188,6 +197,7 @@ devices-code-expired = Platnost vypršela
 devices-code-again = Získat nový kód
 devices-register-browser = Na novém zařízení otevřete Gasho a zadejte tento kód.
 devices-register-machine = Spusťte tento příkaz na počítači, který chcete zaregistrovat.
+devices-register-copy = Kopírovat registrační kód
 
 ## Claude Codes started outside Gasho (src/outside.rs)
 

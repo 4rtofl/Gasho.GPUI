@@ -48,12 +48,13 @@ settings-sample-tested = เพิ่มเทสต์ของ `LoginForm` 1 �
 settings-notifications = การแจ้งเตือน
 settings-notifications-on = เปิด · { $count } ประเภท
 settings-notifications-off = ปิด
-settings-notifications-words = การแจ้งเตือนบนเดสก์ท็อป แจ้งเตือนในอุปกรณ์นี้ การแจ้งเตือนในหน้าแรก เสร็จแล้ว รอคุณตอบ พร้อมรับคำสั่ง ข้อผิดพลาด
+settings-notifications-words = กระดิ่ง การแจ้งเตือนบนเดสก์ท็อป แจ้งเตือนในอุปกรณ์นี้ การแจ้งเตือนในหน้าแรก เสร็จแล้ว รอคุณตอบ พร้อมรับคำสั่ง ข้อผิดพลาด
 
 settings-notify = แจ้งเตือนในอุปกรณ์นี้
 settings-notify-description = ระหว่างที่ Gasho ทำงาน การแจ้งเตือนของระบบ จะแสดงเฉพาะชื่อเซสชัน และประเภทการแจ้งเตือน ไม่แสดงเนื้อหาในบทสนทนา ถ้าเปิด Gasho อยู่ด้านหน้า จะไม่แจ้งเตือนในอุปกรณ์นี้
 settings-notify-choose = เปิดเพื่อเลือกประเภทที่จะแจ้งเตือน
 settings-notify-not-saved = บันทึกการตั้งค่าการแจ้งเตือนไม่ได้ { $error }
+settings-notify-not-shown = แสดงการแจ้งเตือนในอุปกรณ์นี้ไม่ได้: { $why }
 
 settings-home-notify = การแจ้งเตือนในหน้าแรก
 settings-home-notify-description = ประเภทที่จะแสดง ในรายการแจ้งเตือนของหน้าแรก ในตัวเลขข้าง “หน้าแรก” และที่กระดิ่งในแถบข้างและแท็บ เหมือนกันทุกอุปกรณ์ การแจ้งเตือนประเภทที่ปิดไว้ จะยังเก็บอยู่ ส่วนการแจ้งเตือนที่ส่งถึงอุปกรณ์นี้ กำหนดได้ที่ “แจ้งเตือนในอุปกรณ์นี้”
@@ -86,7 +87,7 @@ settings-agent-model-description-near = โมเดลและ Effort ขอ�
 
 settings-model-own = ตามที่ตั้งไว้ใน { $agent } ของเครื่องรันงาน
 settings-model-not-listed = ไม่มีในรายการ
-settings-model-not-listed-claude = ไม่มีในรายการของ Claude Code ในเครื่องรันงานนี้
+settings-model-not-anywhere = ไม่มีในรายการของเครื่องรันงานใดเลย
 settings-model-not-on-pro = ใช้ในแพ็กเกจ Pro ไม่ได้
 settings-more-models = โมเดลอื่นๆ
 settings-no-fable-on-pro = เครื่องรันงานที่ใช้แพ็กเกจ Pro ใช้ Fable ไม่ได้ ถึงโมเดลเริ่มต้นจะเป็น Fable เซสชันในเครื่องนั้น จะเริ่มด้วยโมเดลเริ่มต้นของ Claude Code
@@ -113,6 +114,13 @@ settings-sidebar-value-no-headings = ไม่มีหัวข้อ worktree
 settings-sidebar-value-headings = หัวข้อ worktree { $count } รายการ
 settings-sidebar-value-items = { $count } รายการ · ซ่อน { $hidden }
 settings-sidebar-words = หัวข้อ worktree สถานะที่กำหนดเอง รายการในแถบข้าง สลับลำดับ เครื่องมือเพิ่มเติม คืนลำดับเดิม
+settings-item-look = การแสดงรายการในแถบข้าง
+settings-item-look-description = วิธีแสดงรายการด้านบนของแถบข้าง ตั้งแต่ “หน้าแรก” ถึง “การตั้งค่า”
+settings-item-look-names = แสดงชื่อด้วย
+settings-item-look-standard = (ค่าเริ่มต้น)
+settings-item-look-tiles = เฉพาะไอคอน
+settings-item-look-not-saved = บันทึกการแสดงรายการในแถบข้างไม่ได้ { $error }
+settings-item-look-words = การแสดงรายการในแถบข้าง แสดงชื่อด้วย เฉพาะไอคอน ไทล์
 
 settings-items = รายการในแถบข้าง
 settings-items-description = ลากหรือใช้ ↑↓ เพื่อสลับลำดับ ปิดรายการที่ปลั๊กอินเพิ่มไว้ เพื่อซ่อนจากแถบข้าง แต่ยังเปิดได้จาก “เครื่องมือเพิ่มเติม” เหนือ “การตั้งค่า”
@@ -147,7 +155,7 @@ settings-plugin-description = การตั้งค่าของปลั�
 ## バージョン
 
 settings-versions = เวอร์ชัน
-settings-versions-words = เวอร์ชัน gasho-hub gasho-daemon gasho-gpui คัดลอก อัปเดต
+settings-versions-words = เวอร์ชัน gasho-hub gasho-daemon gasho-gpui API ปลั๊กอิน คัดลอก อัปเดต
 settings-versions-description = เวอร์ชันของ Gasho ที่ใช้อยู่ตอนนี้ เมื่อแจ้งปัญหา ให้คัดลอกทั้งหมดแล้ววางไปด้วย
 settings-versions-hub = เซิร์ฟเวอร์ Gasho (gasho-hub)
 settings-versions-build = บิลด์ของแอป
@@ -164,10 +172,6 @@ settings-versions-open-updates = เปิดส่วนการอัปเ�
 ## Errors
 
 settings-file-missing = ไม่พบไฟล์การตั้งค่า
-settings-not-changed = เปลี่ยนการตั้งค่าไม่ได้
-settings-not-changed-because = เปลี่ยนการตั้งค่าไม่ได้ { $error }
-settings-change-timed-out = การเปลี่ยนการตั้งค่าหมดเวลา
-settings-change-connection-lost = การเชื่อมต่อขาดหาย ระหว่างเปลี่ยนการตั้งค่า
 settings-not-saved = บันทึกไม่ได้: { $error }
 settings-refused = เซิร์ฟเวอร์ Gasho ปฏิเสธ
 settings-no-answer = ไม่มีคำตอบกลับมา

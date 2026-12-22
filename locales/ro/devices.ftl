@@ -9,6 +9,8 @@
 devices-title = Dispozitive
 devices-machines = Servere de lucru
 devices-browsers = Browsere
+devices-add-machine = Înregistrează un server de lucru
+devices-add-browser = Înregistrează un browser
 devices-shown-once-connected = Se afișează după conectarea la serverul Gasho.
 devices-no-machines = Niciun server de lucru deocamdată
 devices-no-senju = Niciun Senju deocamdată
@@ -53,6 +55,7 @@ devices-check-failed = Nu s-au putut căuta cele mai noi versiuni
 devices-latest-unknown = Cele mai noi versiuni nu sunt încă cunoscute
 devices-all-latest = Totul este actualizat
 devices-checked = Verificat { $ago }
+devices-check-now = Verifică acum
 
 ## The steps of an update
 
@@ -85,6 +88,7 @@ devices-hub-version-unknown = gasho-hub · versiune necunoscută
 devices-version-unknown = versiune necunoscută
 devices-not-connected-yet = Încă neconectat
 devices-this-device = Acest dispozitiv
+devices-last-seen = Ultima conectare
 devices-queued = În așteptare
 
 ## What a card says when something is to be done about it
@@ -118,13 +122,19 @@ devices-update-hub-title = Actualizați serverul Gasho la { $version }?
 devices-revert-hub-title = Reveniți la { $version } pentru serverul Gasho?
 devices-update-all-title = { $count ->
     [one] Actualizați { $count } element?
-    [few] Actualizați { $count } elemente, pe rând?
-   *[other] Actualizați { $count } de elemente, pe rând?
+    [few] Actualizați { $count } elemente?
+   *[other] Actualizați { $count } de elemente?
+}
+devices-update-all-title-to = { $count ->
+    [one] Actualizați { $count } element la { $version }?
+    [few] Actualizați { $count } elemente la { $version }?
+   *[other] Actualizați { $count } de elemente la { $version }?
 }
 devices-update-run = Actualizează
 devices-revert-run = Revino
 devices-update-starting = Se începe…
 devices-changes-since = Vezi pe GitHub ce s-a schimbat de la { $version }
+devices-changes-tip = Vezi modificările pe GitHub
 devices-machine-switches = Trece la { $version }, care este deja instalată, și repornește gasho-daemon.
 devices-machine-installs = Instalează { $version }, verifică dacă poate porni, apoi trece la ea și repornește gasho-daemon. Dacă nu reușește, nu se modifică nimic.
 devices-machine-restart = Sesiunile rulează în continuare. În timpul repornirii (circa 10 secunde), Gasho nu primește nimic de la acest server de lucru.
@@ -150,7 +160,7 @@ devices-hub-drains = Înainte de repornire, așteaptă terminarea comenzilor în
 devices-hub-restart = În timpul repornirii (câteva secunde) nu vă puteți conecta la Gasho. Sesiunile rulează în continuare pe serverele de lucru.
 devices-hub-goes-back = Dacă versiunea nouă nu pornește corect (se oprește în mai puțin de 1 minut), se revine automat la versiunea anterioară.
 devices-hub-reloads = Paginile deschise se reîncarcă cu ecranele noi după reconectare. O pagină cu un text netrimis în caseta de mesaj întreabă înainte de reîncărcare.
-devices-update-all-note = Se actualizează de sus în jos, fiecare după ce se termină cel dinainte. Ce nu reușește rămâne neschimbat, iar restul continuă. Dacă părăsiți acest ecran, restul nu se mai actualizează.
+devices-update-all-note = Se actualizează de sus în jos. Sesiunile rulează în continuare. Dacă părăsiți acest ecran, elementele rămase nu se mai actualizează.
 
 ## Why an update did not go
 
@@ -159,7 +169,6 @@ devices-start-unconfirmed = Nu s-a putut confirma că actualizarea a început.
 devices-start-failed = Nu s-a putut începe actualizarea.
 devices-start-failed-why = Nu s-a putut începe actualizarea
 devices-not-started = Nu s-a putut începe actualizarea la { $version }. { $why }
-devices-result-unknown = Conexiunea la serverul Gasho s-a pierdut, așa că rezultatul este necunoscut.
 devices-gave-up = Actualizarea la { $version } nu s-a terminat după 10 minute, așa că s-a trecut mai departe fără a o mai aștepta.
 
 ## The dialogs that rename a device and take its registration back
@@ -188,6 +197,7 @@ devices-code-expired = Expirat
 devices-code-again = Obține un cod nou
 devices-register-browser = Deschideți Gasho pe noul dispozitiv și introduceți acest cod.
 devices-register-machine = Rulați această comandă pe computerul pe care doriți să îl înregistrați.
+devices-register-copy = Copiază codul de înregistrare
 
 ## Claude Codes started outside Gasho (src/outside.rs)
 

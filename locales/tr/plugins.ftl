@@ -35,6 +35,7 @@ plugins-confirm-update = Güncelle
 
 plugins-actions = { $count } işlem
 plugins-asks = Gasho’dan yapmasını istediği işlemler
+plugins-runs = Çalıştırdığı komutlar
 plugins-install = Yükle
 plugins-installing = Yükleniyor…
 plugins-installed = Yüklendi
@@ -51,6 +52,7 @@ plugins-may-remove-session = Oturum silme
 plugins-may-remove-worktree = Worktree silme
 plugins-may-notification = Oturum bildirimlerini alma
 plugins-may-terminal = Terminal açma
+plugins-may-process = Komut çalıştırma
 plugins-permissions = İzinler: { $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
@@ -117,8 +119,6 @@ plugins-not-updated = Güncellenemedi.
 plugins-not-updated-to = { $version } sürümüne güncellenemedi.
 plugins-not-removed = Kaldırılamadı.
 plugins-failed-why = { $failed } { $why }
-plugins-waiting = Başka bir değişiklik hâlâ sürüyor.
 plugins-is-missing = Eklenti yüklü değil.
 plugins-is-disabled = Eklenti devre dışı.
 plugins-api-unsupported = Eklenti API’sinin bu sürümü desteklenmiyor.
-plugins-result-unknown = Gasho sunucusuyla bağlantı kesildiğinden sonuç bilinmiyor.

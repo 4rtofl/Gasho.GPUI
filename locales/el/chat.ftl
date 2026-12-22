@@ -62,8 +62,11 @@ chat-no-session-id = Δεν επιστράφηκε αναγνωριστικό σ
 chat-session-missing = Η συνεδρία που συνεχίστηκε δεν βρέθηκε.
 chat-session-ended = Η συνεδρία της συζήτησης τερματίστηκε.
 chat-session-not-ended = Δεν ήταν δυνατός ο τερματισμός της συνεδρίας: { $error }
-chat-session-not-kept = Δεν ήταν δυνατή η αποθήκευση της συνεδρίας στη λίστα συζητήσεων. { $error }
-chat-result-lost = Η σύνδεση χάθηκε και το αποτέλεσμα είναι άγνωστο.
+chat-session-not-kept = Δεν ήταν δυνατή η αποθήκευση της συνεδρίας στη λίστα συζητήσεων: { $error }
+chat-launched-not-kept = Η συνεδρία ξεκίνησε, αλλά δεν ήταν δυνατή η αποθήκευσή της στη λίστα συζητήσεων: { $error }
+chat-resumed-not-kept = Η συνομιλία συνεχίστηκε, αλλά δεν ήταν δυνατή η αποθήκευσή της στη λίστα συζητήσεων: { $error }
+chat-setting-not-kept = Η αποθήκευση απέτυχε: { $why }
+chat-value-not-saved = Δεν ήταν δυνατή η αποθήκευση της τιμής.
 chat-answer-unread = Δεν ήταν δυνατή η ανάγνωση της απόκρισης του Just Chat. { $error }
 
 ## What gasho-daemon's log of operations says was done

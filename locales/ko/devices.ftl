@@ -9,6 +9,8 @@
 devices-title = 기기
 devices-machines = 작업 서버
 devices-browsers = 브라우저
+devices-add-machine = 작업 서버 등록
+devices-add-browser = 브라우저 등록
 devices-shown-once-connected = Gasho 서버에 연결되면 표시됩니다.
 devices-no-machines = 아직 작업 서버가 없습니다
 devices-no-senju = 아직 Senju가 없습니다
@@ -45,6 +47,7 @@ devices-check-failed = 최신 버전을 확인하지 못했습니다
 devices-latest-unknown = 아직 최신 버전을 알 수 없습니다
 devices-all-latest = 모두 최신 버전입니다
 devices-checked = { $ago } 확인함
+devices-check-now = 지금 확인
 
 ## The steps of an update
 
@@ -69,6 +72,7 @@ devices-hub-version-unknown = gasho-hub · 버전 알 수 없음
 devices-version-unknown = 버전 알 수 없음
 devices-not-connected-yet = 아직 연결되지 않음
 devices-this-device = 이 기기
+devices-last-seen = 마지막 연결
 devices-queued = 순서 대기 중
 
 ## What a card says when something is to be done about it
@@ -100,11 +104,13 @@ devices-update-machine-title = ‘{ $name }’의 gasho-daemon을 { $version } �
 devices-revert-machine-title = ‘{ $name }’의 gasho-daemon을 { $version } 버전으로 되돌리시겠습니까?
 devices-update-hub-title = Gasho 서버를 { $version } 버전으로 업데이트하시겠습니까?
 devices-revert-hub-title = Gasho 서버를 { $version } 버전으로 되돌리시겠습니까?
-devices-update-all-title = { $count }개를 순서대로 업데이트하시겠습니까?
+devices-update-all-title = { $count }개를 업데이트하시겠습니까?
+devices-update-all-title-to = { $count }개를 { $version } 버전으로 업데이트하시겠습니까?
 devices-update-run = 업데이트
 devices-revert-run = 되돌리기
 devices-update-starting = 시작하는 중…
 devices-changes-since = { $version } 이후의 변경 사항을 GitHub에서 보기
+devices-changes-tip = 변경 사항을 GitHub에서 보기
 devices-machine-switches = 이미 설치된 { $version } 버전으로 전환하고 gasho-daemon을 다시 시작합니다.
 devices-machine-installs = { $version } 버전을 설치하고 시작할 수 있는지 확인한 다음, 새 버전으로 전환하고 gasho-daemon을 다시 시작합니다. 문제가 생기면 아무것도 변경하지 않습니다.
 devices-machine-restart = 세션은 중지되지 않습니다. 다시 시작하는 동안(약 10초)에는 이 작업 서버의 상태를 받을 수 없습니다.
@@ -118,7 +124,7 @@ devices-hub-drains = 진행 중인 명령(세션으로 보내기, 세션 시작,
 devices-hub-restart = 다시 시작하는 동안(몇 초)에는 Gasho에 연결할 수 없습니다. 세션은 작업 서버에서 계속 실행됩니다.
 devices-hub-goes-back = 새 버전이 제대로 시작되지 않으면(1분 안에 중지되면) 자동으로 이전 버전으로 돌아갑니다.
 devices-hub-reloads = 열려 있는 페이지는 다시 연결되면 새로 고침되어 새 화면이 표시됩니다. 입력창에 작성 중인 내용이 있는 페이지는 새로 고칠지 먼저 묻습니다.
-devices-update-all-note = 위에서부터 순서대로, 앞의 업데이트가 끝나면 다음을 업데이트합니다. 문제가 생긴 항목은 변경하지 않고 나머지를 계속합니다. 이 화면을 벗어나면 나머지는 업데이트하지 않습니다.
+devices-update-all-note = 위에서부터 순서대로 업데이트합니다. 세션은 중지되지 않습니다. 이 화면을 벗어나면 나머지는 업데이트하지 않습니다.
 
 ## Why an update did not go
 
@@ -127,7 +133,6 @@ devices-start-unconfirmed = 업데이트가 시작되었는지 확인하지 못�
 devices-start-failed = 업데이트를 시작하지 못했습니다.
 devices-start-failed-why = 업데이트를 시작하지 못했습니다
 devices-not-started = { $version } 버전으로의 업데이트를 시작하지 못했습니다. { $why }
-devices-result-unknown = Gasho 서버와의 연결이 끊어져 결과를 알 수 없습니다.
 devices-gave-up = { $version } 버전으로의 업데이트가 10분이 지나도 끝나지 않아, 기다리지 않고 다음으로 넘어갔습니다.
 
 ## The dialogs that rename a device and take its registration back
@@ -156,6 +161,7 @@ devices-code-expired = 만료됨
 devices-code-again = 새 코드 발급
 devices-register-browser = 새 기기에서 Gasho를 열고 이 코드를 입력하세요.
 devices-register-machine = 등록할 머신에서 이 명령을 실행하세요.
+devices-register-copy = 등록 코드 복사
 
 ## Claude Codes started outside Gasho (src/outside.rs)
 

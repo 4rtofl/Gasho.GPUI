@@ -8,7 +8,7 @@
 
 clone-launch-title = Új munkamenet indítása
 clone-launch-note = Munkamenetet indít egy munkaszerveren. A Gashóból írhat neki.
-clone-launch-note-claude = Elindítja a claude --remote-control parancsot egy munkaszerveren. A Gashóból írhat neki, és a hivatalos alkalmazásból is kezelheti.
+clone-launch-note-claude = Ezt indítja el egy munkaszerveren: { $command }. A Gashóból írhat neki, és a hivatalos alkalmazásból is kezelheti.
 clone-launch-no-server = Egyik munkaszerver sem tud munkamenetet indítani. Olyan csatlakozott munkaszerver kell, amely terminált tud nyitni a munkameneteknek (lásd a terminálokról szóló sort a gasho-daemon doctor kimenetében).
 clone-launch-server = Munkaszerver
 clone-launch-name = Név (opcionális)
@@ -36,12 +36,12 @@ clone-launch-new-folder-name = A kiválasztott mappában létrehozandó mappa ne
 clone-launch-make = Létrehozás
 clone-launch-making = Létrehozás…
 clone-launch-made = A mappa létrejött, és ki van választva
-clone-launch-not-made = Nem sikerült létrehozni a mappát
+clone-launch-not-made = Nem sikerült létrehozni a mappát.
 clone-launch-repo = Adattár (owner/name vagy GitHub-URL)
 clone-launch-repo-example = Például: owner/repo
 clone-launch-clone-name = Mappanév (opcionális; ha üres, az adattár neve)
 clone-launch-clone-name-empty = Adja meg a klón mappájának nevét.
-clone-launch-clone-note = A GitHub CLI gh repo clone parancsát futtatja itt: { $server }. Ehhez be kell jelentkezni a gh-ba. Nagy adattáraknál ez néhány percig tart.
+clone-launch-clone-note = A GitHub CLI { $command } parancsát futtatja itt: { $server }. Ehhez be kell jelentkezni a gh-ba. Nagy adattáraknál ez néhány percig tart.
 clone-launch-clone = Klónozás
 clone-launch-cloning = Klónozás…
 clone-launch-cloned = Klónozva: { $repo }

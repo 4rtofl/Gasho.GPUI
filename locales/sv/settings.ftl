@@ -51,12 +51,13 @@ settings-notifications-on = { $count ->
    *[other] På · { $count } typer
 }
 settings-notifications-off = Av
-settings-notifications-words = skrivbordsnotiser notiser på den här enheten notiser på Hem klar väntar på dig redo för ny prompt fel aviseringar
+settings-notifications-words = klocka klocksymbol skrivbordsnotiser notiser på den här enheten notiser på Hem klar väntar på dig redo för ny prompt fel aviseringar
 
 settings-notify = Visa notiser på den här enheten
 settings-notify-description = När Gasho körs visar systemets notiser bara sessionens namn och typen av notis, aldrig vad som står i konversationen. Den här enheten får inga notiser medan Gasho ligger överst.
 settings-notify-choose = Slå på det här för att välja vad du får notiser om.
 settings-notify-not-saved = Kunde inte spara notisinställningarna. { $error }
+settings-notify-not-shown = Kunde inte visa notiser på den här enheten: { $why }
 
 settings-home-notify = Notiser på Hem
 settings-home-notify-description = Typerna som visas i listan på Hem, i siffran bredvid ”Hem” och på klocksymbolerna i sidofältet och flikarna. Samma på alla enheter. Notiser av de typer du slår av sparas ändå. ”Visa notiser på den här enheten” avgör vilka som når den här enheten.
@@ -89,7 +90,7 @@ settings-agent-model-description-near = Modell och Effort för nya { $agent }-se
 
 settings-model-own = Enligt inställningen i { $agent } på arbetsservern
 settings-model-not-listed = Finns inte i listan
-settings-model-not-listed-claude = Finns inte i Claude Codes lista på den här arbetsservern
+settings-model-not-anywhere = Finns inte i listan på någon arbetsserver
 settings-model-not-on-pro = Inte tillgänglig med Pro-abonnemanget
 settings-more-models = Andra modeller
 settings-no-fable-on-pro = Fable kan inte användas på en arbetsserver med Pro-abonnemanget. Även om Fable är standardmodellen startas sessioner där med Claude Codes standardmodell.
@@ -119,6 +120,13 @@ settings-sidebar-value-headings = { $count ->
 }
 settings-sidebar-value-items = { $count } objekt · dolda: { $hidden }
 settings-sidebar-words = worktree-rubriker egna statusar sidofältets objekt ändra ordning fler verktyg återställ ursprunglig ordning
+settings-item-look = Visning av objekt i sidofältet
+settings-item-look-description = Hur objekten överst i sidofältet visas, från Hem till Inställningar.
+settings-item-look-names = Med namn
+settings-item-look-standard = (standard)
+settings-item-look-tiles = Bara ikoner
+settings-item-look-not-saved = Kunde inte spara hur objekten i sidofältet visas. { $error }
+settings-item-look-words = visning av objekt i sidofältet med namn bara ikoner rutor brickor
 
 settings-items = Objekt i sidofältet
 settings-items-description = Dra eller använd ↑↓ för att ändra ordningen. Slå av ett objekt som ett tillägg har lagt till för att dölja det i sidofältet. Du kan fortfarande öppna det från ”Fler verktyg” ovanför ”Inställningar”.
@@ -159,7 +167,7 @@ settings-plugin-description = Tilläggets inställningar.
 ## バージョン
 
 settings-versions = Versioner
-settings-versions-words = versioner gasho-hub gasho-daemon gasho-gpui kopiera uppdatera
+settings-versions-words = versioner gasho-hub gasho-daemon gasho-gpui tilläggs-API plugin-API kopiera uppdatera
 settings-versions-description = Versionerna av Gasho som körs nu. Kopiera alla och klistra in dem när du rapporterar ett problem.
 settings-versions-hub = Gasho-server (gasho-hub)
 settings-versions-build = Appens build
@@ -176,10 +184,6 @@ settings-versions-open-updates = Öppna uppdateringarna på sidan Enheter
 ## Errors
 
 settings-file-missing = Inställningsfilen hittades inte.
-settings-not-changed = Kunde inte ändra inställningen
-settings-not-changed-because = Kunde inte ändra inställningen. { $error }
-settings-change-timed-out = Tidsgränsen för att ändra inställningen överskreds.
-settings-change-connection-lost = Anslutningen bröts medan inställningen ändrades.
 settings-not-saved = Kunde inte spara: { $error }
 settings-refused = Gasho-servern nekade ändringen.
 settings-no-answer = Fick inget svar.

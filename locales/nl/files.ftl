@@ -61,7 +61,6 @@ files-empty-file = Dit bestand is leeg.
 ## Saving a file
 
 files-not-saved = Kon het bestand niet opslaan.
-files-write-uncertain = De verbinding is verbroken, dus het is niet bekend of het bestand is geschreven.
 files-conflict = Dit bestand is gewijzigd sinds je begon met bewerken (misschien door Claude). Als je het overschrijft, gaan die wijzigingen verloren.
 files-conflict-refused = Het bestand is niet opgeslagen. Het is gewijzigd sinds je begon met bewerken (misschien door Claude). Als je het overschrijft, gaan die wijzigingen verloren.
 files-overwrite = Overschrijven

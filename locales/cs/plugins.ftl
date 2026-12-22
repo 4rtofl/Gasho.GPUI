@@ -43,6 +43,7 @@ plugins-actions = { $count ->
    *[other] { $count } akcí
 }
 plugins-asks = Co po Gasho požaduje
+plugins-runs = Příkazy, které spouští
 plugins-install = Nainstalovat
 plugins-installing = Instaluje se…
 plugins-installed = Nainstalováno
@@ -59,6 +60,7 @@ plugins-may-remove-session = Mazat relace
 plugins-may-remove-worktree = Mazat worktree
 plugins-may-notification = Dostávat oznámení o relacích
 plugins-may-terminal = Otevírat terminály
+plugins-may-process = Spouštět příkazy
 plugins-permissions = Oprávnění: { $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
@@ -125,8 +127,6 @@ plugins-not-updated = Aktualizace se nezdařila.
 plugins-not-updated-to = Aktualizace na { $version } se nezdařila.
 plugins-not-removed = Odebrání se nezdařilo.
 plugins-failed-why = { $failed } { $why }
-plugins-waiting = Ještě probíhá jiná změna.
 plugins-is-missing = Plugin není nainstalovaný.
 plugins-is-disabled = Plugin je vypnutý.
 plugins-api-unsupported = Tato verze API pluginů není podporovaná.
-plugins-result-unknown = Spojení se serverem Gasho se přerušilo, takže výsledek není známý.

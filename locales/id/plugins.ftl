@@ -35,6 +35,7 @@ plugins-confirm-update = Perbarui
 
 plugins-actions = { $count } tindakan
 plugins-asks = Tindakan yang diminta dari Gasho
+plugins-runs = Perintah yang dijalankan
 plugins-install = Instal
 plugins-installing = Menginstal…
 plugins-installed = Terinstal
@@ -51,6 +52,7 @@ plugins-may-remove-session = Menghapus sesi
 plugins-may-remove-worktree = Menghapus worktree
 plugins-may-notification = Menerima notifikasi sesi
 plugins-may-terminal = Membuka terminal
+plugins-may-process = Menjalankan perintah
 plugins-permissions = Izin: { $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
@@ -117,8 +119,6 @@ plugins-not-updated = Gagal memperbarui.
 plugins-not-updated-to = Gagal memperbarui ke { $version }.
 plugins-not-removed = Gagal mencopot.
 plugins-failed-why = { $failed } { $why }
-plugins-waiting = Perubahan lain masih berlangsung.
 plugins-is-missing = Plugin belum terinstal.
 plugins-is-disabled = Plugin dinonaktifkan.
 plugins-api-unsupported = Versi API plugin ini tidak didukung.
-plugins-result-unknown = Koneksi ke server Gasho terputus, jadi hasilnya tidak diketahui.

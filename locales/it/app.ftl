@@ -12,13 +12,17 @@ app-notification-question = { $session } ha una domanda per te
 app-notification-plan = { $session } attende che tu approvi il piano
 app-notification-permission = { $session } attende la tua autorizzazione
 app-notification-idle = { $session } attende il prossimo prompt
+app-notice-done = Risposta completata
+app-notice-permission = In attesa di te
+app-notice-idle = Pronta per l’input
+app-notice-error = Interrotta da un errore
 app-notification-open = Apri
 
 ## Before the connection (src/ui/auth.rs)
 
-app-connecting = Connessione a gasho-hub in corso…
-app-connect-failed = Impossibile connettersi a gasho-hub
-app-connect-failed-note = Verifica l’URL del server, poi riprova a connetterti.
+app-connecting = Connessione al server Gasho in corso…
+app-connect-failed = Impossibile connettersi al server Gasho
+app-connect-failed-note = Gasho riprova automaticamente. Se hai cambiato l’URL, premi “Riconnetti”.
 app-server-url = URL del server
 app-reconnect = Riconnetti
 app-register-again = Registra di nuovo
@@ -81,7 +85,6 @@ app-palette-folder = Cartella { $folder }
 
 ## The fields made with the window (src/ui/mod.rs): what each says while it is empty
 
-app-new-name = Nuovo nome
 app-new-heading-name = Nome della nuova intestazione
 app-heading-name = Nome dell’intestazione
 app-filter-conversations = Filtra per prompt o prima riga
@@ -102,12 +105,9 @@ app-agent-needs-model = Per usarlo, imposta un modello e una chiave API in ~/.qw
 app-agent-needs-login = Per usarlo, esegui { $command } su { $server }.
 app-agent-not-checked = Impossibile verificare { $agent } su { $server }.
 app-launch-tip = { $action }: { $agent } (clic destro o pressione prolungata per scegliere un agente)
-app-no-server-launches = Nessun server di lavoro può avviare una sessione.
 app-folder-missing = Inserisci una cartella.
 app-launched = Sessione avviata
 app-launched-warning = Sessione avviata ({ $warning })
-app-launch-failed = Avvio non riuscito
-app-launch-failed-why = Avvio non riuscito: { $error }
 app-not-launched = Avvio non riuscito.
 app-not-launched-in = Nuova sessione in “{ $worktree }”: { $why }
 app-unknown-reason = motivo sconosciuto
@@ -116,21 +116,13 @@ app-register-folder-in-menu = Puoi aggiungere questa cartella da “Aggiungi o r
 
 ## The open session (src/ui/mod.rs)
 
-app-result-lost = La connessione si è interrotta prima che arrivasse il risultato. Se l’invio non è andato a buon fine, riprova.
-app-refused = gasho-hub ha rifiutato la richiesta: { $error }
 app-send-failed = Invio non riuscito
-app-send-failed-why = Invio non riuscito: { $error }
 app-not-sent = Invio non riuscito.
 app-sent-unknown = La connessione al server Gasho si è interrotta, quindi il prompt potrebbe non essere stato inviato. Un prompt che arriva mentre Claude è al lavoro appare nella conversazione al termine del lavoro. Se non appare, rimettilo nella casella del messaggio e invialo di nuovo.
 app-sent-unknown-unread = La connessione al server Gasho si è interrotta, quindi il prompt potrebbe non essere stato inviato. Un prompt che arriva mentre Claude è al lavoro appare nella conversazione al termine del lavoro. Scorri verso l’alto per caricare ciò che è stato detto durante l’interruzione. Se non è nemmeno lì, rimettilo nella casella del messaggio e invialo di nuovo.
-app-hub-connection-lost = La connessione a gasho-hub si è interrotta.
-app-resume-unknown = La connessione si è interrotta, quindi la sessione potrebbe non essere stata ripresa.
-app-stopped = Interrotto
-app-stop-failed = Interruzione non riuscita
 app-task-not-stopped = Impossibile interrompere l’attività.
-app-task-stop-failed = Impossibile interrompere l’attività
 app-not-answered = Impossibile inviare la risposta.
-app-cancel-failed = Annullamento non riuscito
+app-cancel-failed = Annullamento non riuscito.
 app-background-not-kept = Impossibile salvare lo stato (aperto o chiuso) dell’elenco delle attività in background. { $error }
 app-skills-outdated = La versione di gasho-daemon su questo server di lavoro è troppo vecchia per suggerire le skill. Aggiorna gasho-daemon.
 app-skills-failed = Impossibile caricare le skill: { $error }
@@ -151,14 +143,13 @@ app-file-not-saved = Salvataggio non riuscito: { $error }
 
 app-history-not-loaded = Impossibile caricare le conversazioni passate.
 app-history-not-reopened = Impossibile riaprire la conversazione.
-app-history-read-failed = Impossibile caricare la cronologia. { $error }
-app-history-resume-failed = Ripresa non riuscita. { $error }
 
 ## Told over the page (src/ui/mod.rs)
 
 app-log-out-failed = Impossibile uscire dall’account: { $error }
-app-not-marked-read = Impossibile segnare le notifiche come lette: { $error }
-app-worktree-not-moved = Impossibile spostare “{ $worktree }” ({ $reason }).
+app-worktree-not-moved = Impossibile spostare { $worktrees } ({ $reason }).
+app-worktree-not-moved-first = “{ $worktree }”
+app-worktree-not-moved-next = { $worktrees }, “{ $worktree }”
 app-sidebar-not-kept = Impossibile salvare lo stato della barra laterale. { $error }
 
 ## An agent on a working server (src/state.rs)
@@ -212,22 +203,24 @@ app-config-failed = Impossibile leggere o scrivere il file delle impostazioni: {
 
 ## Errors of gasho-hub's answers (src/hub.rs)
 
-app-hub-unauthorized = La registrazione di questo dispositivo non è più valida. Registralo di nuovo.
+app-hub-unauthorized = Questo dispositivo non è registrato.
 app-hub-too-old = Questo gasho-hub è troppo vecchio. Usa il protocollo { $protocol }, mentre questa app supporta le versioni { $from }–{ $to }.
 app-hub-too-new = Questa app GPUI è troppo vecchia. gasho-hub usa il protocollo { $protocol }, mentre questa app supporta le versioni { $from }–{ $to }.
 app-hub-url = L’URL deve iniziare con http:// o https://: { $url }
-app-hub-not-there = { $url } non risponde come gasho-hub ({ $why }). { $then }
-app-hub-not-where-told = { $hub }, indicato da { $url }, non risponde come gasho-hub ({ $why })
-app-hub-no-answer = Impossibile connettersi: { $error }
-app-hub-unreachable = Impossibile connettersi a gasho-hub: { $error }
-app-hub-status = { $what } ha restituito { $status }
-app-hub-status-why = gasho-hub ha restituito { $status }: { $why }
-app-hub-odd-answer = La risposta di { $path } non è nel formato di gasho-hub
+app-hub-not-there = { $url } non risponde come server Gasho ({ $why }). { $then }
+app-hub-not-where-told = { $hub }, indicato da { $url }, non risponde come server Gasho ({ $why })
+app-hub-unreachable = Impossibile connettersi al server Gasho.
+app-hub-status = { $path } ha restituito { $status }
+app-hub-status-alone = Il server Gasho ha restituito { $status }
+app-hub-status-why = Il server Gasho ha restituito { $status }: { $why }
+app-hub-odd-answer = La risposta di { $path } non è nel formato di un server Gasho
 app-hub-not-ok = { $path } ha restituito ok: false
-app-hub-path-unread = Impossibile leggere { $path }: { $error }
 app-hub-not-json = La risposta di { $path } non è un JSON con { "{" }"hub"{ "}" }
 app-hub-not-url = Il valore di hub in { $path } non è un URL: { $value }
-app-hub-no-cookie = Nella risposta di gasho-hub manca il cookie gasho_device
+app-hub-no-cookie = Nella risposta del server Gasho manca il cookie gasho_device
+app-hub-refused-too-often = Troppi tentativi. Attendi qualche minuto, poi inserisci di nuovo il codice.
+app-hub-refused-code = Il codice è errato, già usato o scaduto.
+app-hub-refused = Errore ({ $status }): { $why }
 app-hub-answer-unread = Impossibile leggere la risposta: { $error }
 app-hub-file-unread = Impossibile leggere il file ({ $status })
 app-hub-file-unread-why = Impossibile leggere il file ({ $status }): { $why }
@@ -248,7 +241,6 @@ app-ws-url = Impossibile connettersi a { $url }: { $error }
 app-ws-cookie = Impossibile inserire il token salvato in un cookie
 app-ws-no-wait = Impossibile predisporre l’attesa del WebSocket: { $error }
 app-ws-no-thread = Impossibile avviare il thread del WebSocket: { $error }
-app-ws-over = La connessione a gasho-hub è chiusa
 app-ws-handshake = Tempo scaduto per l’handshake
 app-ws-ping = gasho-hub non risponde ai ping
 app-ws-closed = gasho-hub ha chiuso la connessione

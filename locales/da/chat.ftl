@@ -62,8 +62,11 @@ chat-no-session-id = Der kom intet sessions-id retur.
 chat-session-missing = Den genoptagne session blev ikke fundet.
 chat-session-ended = Chattens session er afsluttet.
 chat-session-not-ended = Kunne ikke afslutte sessionen: { $error }
-chat-session-not-kept = Kunne ikke gemme sessionen på listen over chats. { $error }
-chat-result-lost = Forbindelsen blev afbrudt, så resultatet er ukendt.
+chat-session-not-kept = Kunne ikke gemme sessionen på listen over chats: { $error }
+chat-launched-not-kept = Sessionen er startet, men kunne ikke gemmes på listen over chats: { $error }
+chat-resumed-not-kept = Samtalen er genoptaget, men kunne ikke gemmes på listen over chats: { $error }
+chat-setting-not-kept = Kunne ikke gemme: { $why }
+chat-value-not-saved = Værdien blev ikke gemt.
 chat-answer-unread = Kunne ikke læse svaret fra Just Chat. { $error }
 
 ## What gasho-daemon's log of operations says was done

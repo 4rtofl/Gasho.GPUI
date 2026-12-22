@@ -62,8 +62,11 @@ chat-no-session-id = Не получен ID сеанса.
 chat-session-missing = Возобновлённый сеанс не найден.
 chat-session-ended = Сеанс чата завершён.
 chat-session-not-ended = Не удалось завершить сеанс: { $error }
-chat-session-not-kept = Не удалось сохранить сеанс в списке чатов. { $error }
-chat-result-lost = Соединение прервалось, поэтому результат неизвестен.
+chat-session-not-kept = Не удалось сохранить сеанс в списке чатов: { $error }
+chat-launched-not-kept = Сеанс запущен, но сохранить его в списке чатов не удалось: { $error }
+chat-resumed-not-kept = Беседа возобновлена, но сохранить её в списке чатов не удалось: { $error }
+chat-setting-not-kept = Не удалось сохранить: { $why }
+chat-value-not-saved = Не удалось сохранить значение.
 chat-answer-unread = Не удалось прочитать ответ Just Chat. { $error }
 
 ## What gasho-daemon's log of operations says was done

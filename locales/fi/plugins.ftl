@@ -41,6 +41,7 @@ plugins-actions = { $count ->
    *[other] { $count } toimintoa
 }
 plugins-asks = Mitä se pyytää Gashoa tekemään
+plugins-runs = Komennot, jotka se suorittaa
 plugins-install = Asenna
 plugins-installing = Asennetaan…
 plugins-installed = Asennettu
@@ -57,6 +58,7 @@ plugins-may-remove-session = Istuntojen poisto
 plugins-may-remove-worktree = Worktreiden poisto
 plugins-may-notification = Istuntojen ilmoitusten vastaanotto
 plugins-may-terminal = Päätteiden avaus
+plugins-may-process = Komentojen suoritus
 plugins-permissions = Luvat: { $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
@@ -123,8 +125,6 @@ plugins-not-updated = Päivitys ei onnistunut.
 plugins-not-updated-to = Päivitys versioon { $version } ei onnistunut.
 plugins-not-removed = Poisto ei onnistunut.
 plugins-failed-why = { $failed } { $why }
-plugins-waiting = Toinen muutos on vielä kesken.
 plugins-is-missing = Lisäosaa ei ole asennettu.
 plugins-is-disabled = Lisäosa on pois käytöstä.
 plugins-api-unsupported = Tätä lisäosa-API:n versiota ei tueta.
-plugins-result-unknown = Yhteys Gasho-palvelimeen katkesi, joten tulos ei ole tiedossa.

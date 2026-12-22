@@ -10,6 +10,7 @@ reactions-automations = 자동화
 reactions-automations-list = 모든 자동화
 reactions-automations-none = 자동화가 없습니다. 세션에서 ‘PR에 리뷰가 달리면 /auto-review-triage를 실행해 줘’처럼 요청하면 만들어집니다.
 reactions-with-chrome = Chrome 사용
+reactions-with-chrome-tip = 시작하는 세션에서 Claude in Chrome을 사용할 수 있습니다
 reactions-draft = 초안(언제 무엇을 할지 아직 정하지 않음)
 reactions-conditions = 조건: { $conditions }
 reactions-folder-undecided = 아직 정하지 않음
@@ -35,6 +36,7 @@ reactions-older-daemon = { $names }의 gasho-daemon이 오래되어 해당 자�
 reactions-not-found = 이 Reaction을 찾을 수 없습니다. 삭제되었거나 해당 작업 서버가 오프라인입니다.
 reactions-chat-preparing = 대화를 준비하는 중…
 reactions-chat-failed = 대화를 준비하지 못했습니다.
+reactions-offline = { $server }이(가) 오프라인입니다. 다시 연결되면 이어서 대화할 수 있습니다.
 reactions-intro-draft = 이 대화에서 언제 무엇을 할지 정합니다. 예를 들어 ‘4rtofl/Gasho.Epic의 PR에 변경 요청 리뷰가 달리면, 그 worktree에서 /auto-review-triage를 실행해 줘’라고 적어 보세요.
 reactions-intro = 이 대화에서 이벤트, 조건, 프롬프트를 변경하거나 일시 중지할 수 있습니다. 실행 결과는 매번 여기에 게시됩니다.
 reactions-pause = 일시 중지
@@ -58,6 +60,7 @@ reactions-name-empty = 이름을 입력하세요.
 reactions-name-long = 이름은 { $max }자까지 입력할 수 있습니다.
 reactions-name-taken = 이 작업 서버에 같은 이름의 Reaction이 이미 있습니다.
 reactions-not-created = 만들지 못했습니다.
+reactions-not-run = 실행하지 못했습니다.
 
 ## What starts it (src/automation.rs)
 
@@ -135,7 +138,7 @@ reactions-sort-automation = 정렬: 자동화
 reactions-sort-reaction = 정렬: Reaction
 reactions-name-deleted = { $name }(삭제됨)
 reactions-history-not-loaded = 기록을 불러오지 못했습니다.
-reactions-failed = 완료하지 못했습니다.
+reactions-history-failed = { $server }: { $why }
 
 ## A post in its conversation
 

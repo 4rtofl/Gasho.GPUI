@@ -48,12 +48,13 @@ settings-sample-tested = 为 `LoginForm` 添加了 1 个测试
 settings-notifications = 通知
 settings-notifications-on = 开 · { $count } 种
 settings-notifications-off = 关
-settings-notifications-words = 桌面通知 在此设备上通知 首页通知 已完成 等待确认 等待输入 错误
+settings-notifications-words = 铃铛 桌面通知 在此设备上通知 首页通知 已完成 等待确认 等待输入 错误
 
 settings-notify = 在此设备上通知
 settings-notify-description = Gasho 运行期间，系统通知只显示会话名称和通知类型，不会显示对话内容。Gasho 位于前台时，不会在此设备上通知。
 settings-notify-choose = 开启后，可以选择要通知的类型。
 settings-notify-not-saved = 无法保存通知设置。{ $error }
+settings-notify-not-shown = 无法在此设备上显示通知：{ $why }
 
 settings-home-notify = 首页上的通知
 settings-home-notify-description = 选择在首页的通知列表、“首页”旁的数字，以及侧边栏和标签页的铃铛上显示的类型。所有设备相同。已关闭类型的通知仍会保留。此设备收到哪些通知，由“在此设备上通知”决定。
@@ -86,7 +87,7 @@ settings-agent-model-description-near = 新启动的 { $agent } 会话（从界�
 
 settings-model-own = 沿用工作服务器上 { $agent } 的设置
 settings-model-not-listed = 不在列表中
-settings-model-not-listed-claude = 不在此工作服务器上 Claude Code 的列表中
+settings-model-not-anywhere = 不在任何工作服务器的列表中
 settings-model-not-on-pro = 在 Pro 套餐中不可用
 settings-more-models = 其他模型
 settings-no-fable-on-pro = 在使用 Pro 套餐的工作服务器上无法使用 Fable。即使默认模型是 Fable，那里的会话也会使用 Claude Code 的默认模型启动。
@@ -113,6 +114,13 @@ settings-sidebar-value-no-headings = 无 worktree 分组
 settings-sidebar-value-headings = { $count } 个 worktree 分组
 settings-sidebar-value-items = { $count } 项 · 已隐藏 { $hidden } 项
 settings-sidebar-words = worktree 分组 自定义状态 侧边栏项目 调整顺序 更多工具 恢复初始顺序
+settings-item-look = 侧边栏项目的显示方式
+settings-item-look-description = 侧边栏上方从“首页”到“设置”各项目的显示方式。
+settings-item-look-names = 显示名称
+settings-item-look-standard = （默认）
+settings-item-look-tiles = 仅显示图标
+settings-item-look-not-saved = 无法保存侧边栏项目的显示方式。{ $error }
+settings-item-look-words = 侧边栏项目的显示方式 显示名称 仅显示图标 磁贴
 
 settings-items = 侧边栏项目
 settings-items-description = 拖动或使用 ↑↓ 调整顺序。关闭插件添加的项目后，它会从侧边栏中隐藏，但仍可从“设置”上方的“更多工具”中打开。
@@ -147,7 +155,7 @@ settings-plugin-description = 插件的设置。
 ## バージョン
 
 settings-versions = 版本
-settings-versions-words = 版本 gasho-hub gasho-daemon gasho-gpui 复制 更新
+settings-versions-words = 版本 gasho-hub gasho-daemon gasho-gpui 插件 API 复制 更新
 settings-versions-description = 当前运行的 Gasho 各部分的版本。报告问题时，请全部复制并粘贴。
 settings-versions-hub = Gasho 服务器（gasho-hub）
 settings-versions-build = 应用构建版本
@@ -164,10 +172,6 @@ settings-versions-open-updates = 在“设备”页面查看更新
 ## Errors
 
 settings-file-missing = 找不到设置文件。
-settings-not-changed = 无法更改设置
-settings-not-changed-because = 无法更改设置。{ $error }
-settings-change-timed-out = 更改设置超时。
-settings-change-connection-lost = 更改设置时连接断开了。
 settings-not-saved = 保存失败：{ $error }
 settings-refused = Gasho 服务器拒绝了请求。
 settings-no-answer = 未收到响应。

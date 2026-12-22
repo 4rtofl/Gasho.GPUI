@@ -17,13 +17,22 @@ sidebar-more-settings = Seitenleiste anpassen
 sidebar-settings = Einstellungen
 sidebar-accounts = Konten
 sidebar-accounts-login = Anmelden
+sidebar-mark-updates = { $count ->
+    [one] { $count } Update verfügbar
+   *[other] { $count } Updates verfügbar
+}
+sidebar-mark-notices = { $count ->
+    [one] { $count } Benachrichtigung
+   *[other] { $count } Benachrichtigungen
+}
+sidebar-mark-update = Update verfügbar
 sidebar-reconnecting = Verbindet neu …
 
 ## The Reactions
 
 sidebar-reactions-none = Noch keine Reactions
-sidebar-reactions-unfold = Reactions ausklappen
-sidebar-reactions-fold = Reactions einklappen
+sidebar-reactions-unfold = Ausklappen
+sidebar-reactions-fold = Einklappen
 sidebar-reactions-by-run = Zuletzt ausgeführt
 sidebar-reactions-not-run = Noch nie ausgeführt
 
@@ -31,6 +40,8 @@ sidebar-reactions-not-run = Noch nie ausgeführt
 
 sidebar-worktrees = Worktrees
 sidebar-worktrees-of = Worktrees · { $repos }
+sidebar-clone = Repository klonen
+sidebar-order-reset = Wieder nach letzter Verwendung sortieren
 sidebar-worktree-deleting = Wird gelöscht
 sidebar-worktree-waiting = Wartet
 sidebar-worktree-unfold = Ausklappen
@@ -49,6 +60,10 @@ sidebar-filter-by-hand = Eigene Status
 sidebar-filter-view = Ansicht
 sidebar-filter-nest = Worktrees verschachteln
 sidebar-filter-manage = Repositorys verwalten …
+sidebar-filter-button = Filtern und gruppieren
+sidebar-filter-button-on = Filtern und gruppieren ({ $states })
+sidebar-filter-on-repos = Filter: { $repos }
+sidebar-filter-on-grouping = Gruppierung: { $grouping }
 
 ## The headings the worktrees are grouped under, and what each gathers
 
@@ -73,7 +88,6 @@ sidebar-launch-in = Neue Sitzung in { $group } starten
 sidebar-launch-with-agent = Agent wählen und starten
 sidebar-launch-with-account = Agent und Konto wählen und starten
 sidebar-launch-failed = Die Sitzung konnte nicht gestartet werden.
-sidebar-launch-failed-why = Die Sitzung konnte nicht gestartet werden: { $error }
 
 ## A session's state in a badge (src/ui/badge.rs)
 

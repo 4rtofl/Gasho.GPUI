@@ -6,7 +6,6 @@
 
 ## Several of the dialogs
 
-dialogs-lost = Anslutningen bröts, så resultatet är okänt. Skicka igen om det inte gick fram.
 dialogs-daemon-too-old = Uppdatera gasho-daemon på { $name } till 0.9.0 eller senare för att använda det här.
 dialogs-working-server = Arbetsserver
 dialogs-sessions = { $count ->
@@ -106,7 +105,6 @@ dialogs-changes-unpushed = { $count ->
 dialogs-worktree-kept = Den raderades inte eftersom den har { $changes }. Om du raderar den går detta förlorat.
 dialogs-worktree-removing = Den håller på att raderas.
 dialogs-worktree-server-gone = Dess arbetsserver finns inte längre i listan.
-dialogs-worktree-remove-not-sent = Anslutningen bröts innan begäran om att radera skickades.
 dialogs-bulk-remove-title = { $count ->
     [one] Vill du radera { $count } worktree?
    *[other] Vill du radera { $count } worktrees?
@@ -199,5 +197,6 @@ dialogs-menu-account-add = Lägg till på { $server }
 dialogs-menu-account-add-old = Kräver uppdatering av gasho-daemon
 dialogs-menu-account-default = Gör till standard för { $provider }
 dialogs-menu-account-cvp = CVP aktiverat
+dialogs-menu-account-cvp-note = Visa ”CVP” vid modellnamnet i sessioner med Opus, Sonnet och Mythos
 dialogs-menu-account-remove = Ta bort…
 dialogs-menu-account-logout = Logga ut…

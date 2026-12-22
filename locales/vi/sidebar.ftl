@@ -17,13 +17,16 @@ sidebar-more-settings = Tùy chỉnh thanh bên
 sidebar-settings = Cài đặt
 sidebar-accounts = Tài khoản
 sidebar-accounts-login = Đăng nhập
+sidebar-mark-updates = Có { $count } bản cập nhật
+sidebar-mark-notices = Có { $count } thông báo
+sidebar-mark-update = Có bản cập nhật
 sidebar-reconnecting = Đang kết nối lại…
 
 ## The Reactions
 
 sidebar-reactions-none = Chưa có Reaction nào
-sidebar-reactions-unfold = Mở rộng Reactions
-sidebar-reactions-fold = Thu gọn Reactions
+sidebar-reactions-unfold = Mở rộng
+sidebar-reactions-fold = Thu gọn
 sidebar-reactions-by-run = Chạy gần đây nhất trước
 sidebar-reactions-not-run = Chưa chạy lần nào
 
@@ -31,6 +34,8 @@ sidebar-reactions-not-run = Chưa chạy lần nào
 
 sidebar-worktrees = Worktree
 sidebar-worktrees-of = Worktree · { $repos }
+sidebar-clone = Clone kho lưu trữ
+sidebar-order-reset = Khôi phục thứ tự theo lần dùng gần nhất
 sidebar-worktree-deleting = Đang xóa
 sidebar-worktree-waiting = Chờ bạn
 sidebar-worktree-unfold = Mở rộng
@@ -49,6 +54,10 @@ sidebar-filter-by-hand = Trạng thái tự đặt
 sidebar-filter-view = Hiển thị
 sidebar-filter-nest = Lồng các worktree
 sidebar-filter-manage = Thêm hoặc gỡ kho lưu trữ…
+sidebar-filter-button = Lọc và nhóm
+sidebar-filter-button-on = Lọc và nhóm ({ $states })
+sidebar-filter-on-repos = lọc: { $repos }
+sidebar-filter-on-grouping = nhóm theo: { $grouping }
 
 ## The headings the worktrees are grouped under, and what each gathers
 
@@ -73,7 +82,6 @@ sidebar-launch-in = Bắt đầu phiên mới trong { $group }
 sidebar-launch-with-agent = Chọn agent để bắt đầu
 sidebar-launch-with-account = Chọn agent và tài khoản để bắt đầu
 sidebar-launch-failed = Không thể bắt đầu phiên.
-sidebar-launch-failed-why = Không thể bắt đầu phiên: { $error }
 
 ## A session's state in a badge (src/ui/badge.rs)
 

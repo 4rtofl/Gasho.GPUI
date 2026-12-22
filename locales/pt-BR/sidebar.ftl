@@ -17,13 +17,22 @@ sidebar-more-settings = Personalizar a barra lateral
 sidebar-settings = Configurações
 sidebar-accounts = Contas
 sidebar-accounts-login = Fazer login
+sidebar-mark-updates = { $count ->
+    [one] { $count } atualização disponível
+   *[other] { $count } atualizações disponíveis
+}
+sidebar-mark-notices = { $count ->
+    [one] { $count } notificação
+   *[other] { $count } notificações
+}
+sidebar-mark-update = Atualização disponível
 sidebar-reconnecting = Reconectando…
 
 ## The Reactions
 
 sidebar-reactions-none = Nenhuma Reaction ainda
-sidebar-reactions-unfold = Expandir Reactions
-sidebar-reactions-fold = Recolher Reactions
+sidebar-reactions-unfold = Expandir
+sidebar-reactions-fold = Recolher
 sidebar-reactions-by-run = Por última execução
 sidebar-reactions-not-run = Ainda não foi executada
 
@@ -31,6 +40,8 @@ sidebar-reactions-not-run = Ainda não foi executada
 
 sidebar-worktrees = Worktrees
 sidebar-worktrees-of = Worktrees · { $repos }
+sidebar-clone = Clonar um repositório
+sidebar-order-reset = Restaurar a ordem de uso recente
 sidebar-worktree-deleting = Excluindo
 sidebar-worktree-waiting = Aguardando
 sidebar-worktree-unfold = Expandir
@@ -49,6 +60,10 @@ sidebar-filter-by-hand = Status personalizados
 sidebar-filter-view = Exibição
 sidebar-filter-nest = Aninhar worktrees
 sidebar-filter-manage = Adicionar/remover repositórios…
+sidebar-filter-button = Filtrar e agrupar
+sidebar-filter-button-on = Filtrar e agrupar ({ $states })
+sidebar-filter-on-repos = filtro: { $repos }
+sidebar-filter-on-grouping = agrupamento: { $grouping }
 
 ## The headings the worktrees are grouped under, and what each gathers
 
@@ -73,7 +88,6 @@ sidebar-launch-in = Iniciar uma nova sessão em { $group }
 sidebar-launch-with-agent = Iniciar com um agente
 sidebar-launch-with-account = Iniciar com um agente e uma conta
 sidebar-launch-failed = Não foi possível iniciar a sessão.
-sidebar-launch-failed-why = Não foi possível iniciar a sessão: { $error }
 
 ## A session's state in a badge (src/ui/badge.rs)
 

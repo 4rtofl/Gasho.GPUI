@@ -51,12 +51,13 @@ settings-notifications-on = { $count ->
    *[other] Ativadas · { $count } tipos
 }
 settings-notifications-off = Desativadas
-settings-notifications-words = notificações da área de trabalho notificar neste dispositivo notificações na tela Início concluída aguardando você pronta para o próximo prompt erro
+settings-notifications-words = sino notificações da área de trabalho notificar neste dispositivo notificações na tela Início concluída aguardando você pronta para o próximo prompt erro
 
 settings-notify = Notificar neste dispositivo
 settings-notify-description = Enquanto o Gasho está aberto, as notificações do sistema mostram só o nome da sessão e o tipo de notificação, nunca o conteúdo da conversa. Este dispositivo não é notificado enquanto o Gasho está em primeiro plano.
 settings-notify-choose = Ative para escolher sobre o que quer receber notificações.
 settings-notify-not-saved = Não foi possível salvar as configurações de notificação. { $error }
+settings-notify-not-shown = Não foi possível mostrar uma notificação neste dispositivo: { $why }
 
 settings-home-notify = Notificações na tela Início
 settings-home-notify-description = Os tipos mostrados na lista da tela Início, no número ao lado de “Início” e nos sinos da barra lateral e das abas. São os mesmos em todos os dispositivos. As notificações dos tipos que você desativa continuam guardadas. “Notificar neste dispositivo” define quais chegam a este dispositivo.
@@ -89,7 +90,7 @@ settings-agent-model-description-near = O modelo e o Effort das novas sessões d
 
 settings-model-own = Conforme configurado no { $agent } do servidor de trabalho
 settings-model-not-listed = Não está na lista
-settings-model-not-listed-claude = Não está na lista do Claude Code neste servidor de trabalho
+settings-model-not-anywhere = Não está na lista de nenhum servidor de trabalho
 settings-model-not-on-pro = Não disponível no plano Pro
 settings-more-models = Outros modelos
 settings-no-fable-on-pro = Não é possível usar o Fable em um servidor de trabalho com o plano Pro. Mesmo que o Fable seja o modelo padrão, as sessões nesse servidor são iniciadas com o modelo padrão do Claude Code.
@@ -125,6 +126,13 @@ settings-sidebar-value-items = { $count ->
    *[other] { $hidden } ocultos
 }
 settings-sidebar-words = grupos de worktrees status personalizados itens da barra lateral reordenar mais ferramentas restaurar ordem original
+settings-item-look = Exibição dos itens da barra lateral
+settings-item-look-description = Como aparecem os itens no topo da barra lateral, de “Início” a “Configurações”.
+settings-item-look-names = Com nomes
+settings-item-look-standard = (padrão)
+settings-item-look-tiles = Só ícones
+settings-item-look-not-saved = Não foi possível salvar a exibição dos itens da barra lateral. { $error }
+settings-item-look-words = exibição dos itens da barra lateral com nomes só ícones blocos
 
 settings-items = Itens da barra lateral
 settings-items-description = Arraste ou use ↑↓ para reordenar. Desative um item adicionado por um plugin para ocultá-lo da barra lateral; você ainda pode abri-lo em “Mais ferramentas”, acima de “Configurações”.
@@ -165,7 +173,7 @@ settings-plugin-description = As configurações do plugin.
 ## バージョン
 
 settings-versions = Versões
-settings-versions-words = versões gasho-hub gasho-daemon gasho-gpui copiar atualizar
+settings-versions-words = versões gasho-hub gasho-daemon gasho-gpui API de plugins copiar atualizar
 settings-versions-description = As versões do Gasho em execução agora. Ao relatar um problema, copie todas e cole no relato.
 settings-versions-hub = Servidor Gasho (gasho-hub)
 settings-versions-build = Build do app
@@ -182,10 +190,6 @@ settings-versions-open-updates = Abrir as atualizações na tela Dispositivos
 ## Errors
 
 settings-file-missing = O arquivo de configurações não foi encontrado.
-settings-not-changed = Não foi possível alterar a configuração
-settings-not-changed-because = Não foi possível alterar a configuração. { $error }
-settings-change-timed-out = A alteração da configuração excedeu o tempo limite.
-settings-change-connection-lost = A conexão caiu durante a alteração da configuração.
 settings-not-saved = Não foi possível salvar: { $error }
 settings-refused = O servidor Gasho recusou.
 settings-no-answer = Não houve resposta.

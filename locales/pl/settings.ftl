@@ -53,12 +53,13 @@ settings-notifications-on = { $count ->
    *[other] Włączone · { $count } rodzajów
 }
 settings-notifications-off = Wyłączone
-settings-notifications-words = powiadomienia systemowe powiadamiaj na tym urządzeniu powiadomienia na stronie głównej ukończono czeka na Ciebie gotowość na prompt błąd
+settings-notifications-words = dzwonek powiadomienia systemowe powiadamiaj na tym urządzeniu powiadomienia na stronie głównej ukończono czeka na Ciebie gotowość na prompt błąd
 
 settings-notify = Powiadamiaj na tym urządzeniu
 settings-notify-description = Gdy Gasho działa, powiadomienia systemowe pokazują tylko nazwę sesji i rodzaj powiadomienia, nigdy treść rozmowy. To urządzenie nie dostaje powiadomień, gdy Gasho jest na pierwszym planie.
 settings-notify-choose = Włącz, aby wybrać, o czym chcesz dostawać powiadomienia.
 settings-notify-not-saved = Nie udało się zapisać ustawień powiadomień. { $error }
+settings-notify-not-shown = Nie udało się pokazać powiadomienia na tym urządzeniu: { $why }
 
 settings-home-notify = Powiadomienia na stronie głównej
 settings-home-notify-description = Rodzaje widoczne na liście na stronie głównej, w liczbie obok „Strona główna” oraz przy dzwonkach na pasku bocznym i na kartach. Wspólne dla wszystkich urządzeń. Powiadomienia wyłączonych rodzajów też są przechowywane. O tym, które docierają na to urządzenie, decyduje „Powiadamiaj na tym urządzeniu”.
@@ -91,7 +92,7 @@ settings-agent-model-description-near = Model i Effort dla nowych sesji { $agent
 
 settings-model-own = Jak ustawiono w { $agent } na serwerze roboczym
 settings-model-not-listed = Nie ma na liście
-settings-model-not-listed-claude = Nie ma na liście Claude Code na tym serwerze roboczym
+settings-model-not-anywhere = Nie występuje na liście żadnego serwera roboczego
 settings-model-not-on-pro = Niedostępny w planie Pro
 settings-more-models = Inne modele
 settings-no-fable-on-pro = Na serwerze roboczym z planem Pro nie można używać Fable. Nawet jeśli Fable jest modelem domyślnym, sesje uruchamiają się tam z domyślnym modelem Claude Code.
@@ -128,6 +129,13 @@ settings-sidebar-value-items = { $count ->
    *[other] { $count } pozycji · ukryte: { $hidden }
 }
 settings-sidebar-words = nagłówki worktree własne statusy pozycje paska bocznego zmień kolejność więcej narzędzi przywróć pierwotną kolejność
+settings-item-look = Wygląd pozycji paska bocznego
+settings-item-look-description = Jak wyglądają pozycje u góry paska bocznego, od „Strona główna” do „Ustawienia”.
+settings-item-look-names = Z nazwami
+settings-item-look-standard = (domyślnie)
+settings-item-look-tiles = Same ikony
+settings-item-look-not-saved = Nie udało się zapisać wyglądu pozycji paska bocznego. { $error }
+settings-item-look-words = wygląd pozycji paska bocznego z nazwami same ikony kafelki
 
 settings-items = Pozycje paska bocznego
 settings-items-description = Przeciągnij lub użyj ↑↓, aby zmienić kolejność. Wyłącz pozycję dodaną przez wtyczkę, aby ukryć ją na pasku bocznym. Nadal będzie dostępna w „Więcej narzędzi”, nad pozycją „Ustawienia”.
@@ -172,7 +180,7 @@ settings-plugin-description = Ustawienia wtyczki.
 ## バージョン
 
 settings-versions = Wersje
-settings-versions-words = wersje gasho-hub gasho-daemon gasho-gpui kopiuj aktualizacja
+settings-versions-words = wersje gasho-hub gasho-daemon gasho-gpui API wtyczek kopiuj aktualizacja
 settings-versions-description = Działające teraz wersje Gasho. Gdy zgłaszasz problem, skopiuj je wszystkie i wklej.
 settings-versions-hub = Serwer Gasho (gasho-hub)
 settings-versions-build = Kompilacja aplikacji
@@ -189,10 +197,6 @@ settings-versions-open-updates = Otwiera aktualizacje na ekranie „Urządzenia�
 ## Errors
 
 settings-file-missing = Nie znaleziono pliku ustawień.
-settings-not-changed = Nie udało się zmienić ustawienia
-settings-not-changed-because = Nie udało się zmienić ustawienia. { $error }
-settings-change-timed-out = Upłynął limit czasu zmiany ustawienia.
-settings-change-connection-lost = Podczas zmiany ustawienia utracono połączenie.
 settings-not-saved = Nie udało się zapisać: { $error }
 settings-refused = Serwer Gasho odmówił.
 settings-no-answer = Nie otrzymano odpowiedzi.

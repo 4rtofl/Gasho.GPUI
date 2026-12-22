@@ -48,12 +48,13 @@ settings-sample-tested = Új teszt készült a `LoginForm` komponenshez
 settings-notifications = Értesítések
 settings-notifications-on = Be · { $count } típus
 settings-notifications-off = Ki
-settings-notifications-words = asztali értesítések értesítés ezen az eszközön értesítések a kezdőlapon kész Önre vár utasításra kész hiba
+settings-notifications-words = csengő asztali értesítések értesítés ezen az eszközön értesítések a kezdőlapon kész Önre vár utasításra kész hiba
 
 settings-notify = Értesítés ezen az eszközön
 settings-notify-description = Amíg a Gasho fut, a rendszerértesítések csak a munkamenet nevét és az értesítés típusát mutatják, a beszélgetés tartalmát soha. Amíg a Gasho az előtérben van, ezen az eszközön nem jelenik meg értesítés.
 settings-notify-choose = Bekapcsolás után kiválaszthatja, miről kapjon értesítést.
 settings-notify-not-saved = Nem sikerült menteni az értesítési beállításokat. { $error }
+settings-notify-not-shown = Nem sikerült értesítést megjeleníteni ezen az eszközön: { $why }
 
 settings-home-notify = Értesítések a Kezdőlapon
 settings-home-notify-description = A Kezdőlap listáján, a „Kezdőlap” melletti számban, valamint az oldalsáv és a lapok csengőin megjelenő típusok. Minden eszközön azonos. A kikapcsolt típusú értesítések is megmaradnak. Azt, hogy melyik érkezik meg erre az eszközre, az „Értesítés ezen az eszközön” beállítás dönti el.
@@ -86,7 +87,7 @@ settings-agent-model-description-near = Az új { $agent }-munkamenetek modellje 
 
 settings-model-own = A munkaszerveren beállítottak szerint ({ $agent })
 settings-model-not-listed = Nincs a listán
-settings-model-not-listed-claude = Nincs a Claude Code listáján ezen a munkaszerveren
+settings-model-not-anywhere = Egyik munkaszerver listáján sem szerepel
 settings-model-not-on-pro = Pro csomagban nem érhető el
 settings-more-models = További modellek
 settings-no-fable-on-pro = Pro csomagot használó munkaszerveren a Fable nem használható. Ott a munkamenetek akkor is a Claude Code alapértelmezett modelljével indulnak, ha a Fable az alapértelmezett.
@@ -113,6 +114,13 @@ settings-sidebar-value-no-headings = Nincs worktree-címsor
 settings-sidebar-value-headings = { $count } worktree-címsor
 settings-sidebar-value-items = { $count } elem · { $hidden } rejtett
 settings-sidebar-words = worktree-címsorok saját állapotok az oldalsáv elemei átrendezés további funkciók eredeti sorrend visszaállítása
+settings-item-look = Az oldalsáv elemeinek megjelenése
+settings-item-look-description = Hogyan jelenjenek meg az oldalsáv tetején lévő elemek a Kezdőlaptól a Beállításokig.
+settings-item-look-names = Névvel együtt
+settings-item-look-standard = (alapértelmezett)
+settings-item-look-tiles = Csak ikonok
+settings-item-look-not-saved = Nem sikerült menteni az oldalsáv elemeinek megjelenését. { $error }
+settings-item-look-words = az oldalsáv elemeinek megjelenése névvel együtt csak ikonok csempék
 
 settings-items = Az oldalsáv elemei
 settings-items-description = Átrendezés húzással vagy a ↑↓ gombokkal. Ha egy bővítmény által hozzáadott elemet kikapcsol, eltűnik az oldalsávról, de a „Beállítások” fölötti „További funkciók” alatt továbbra is megnyitható.
@@ -147,7 +155,7 @@ settings-plugin-description = A bővítmény beállításai.
 ## バージョン
 
 settings-versions = Verziók
-settings-versions-words = verziók gasho-hub gasho-daemon gasho-gpui másolás frissítés
+settings-versions-words = verziók gasho-hub gasho-daemon gasho-gpui bővítmény-API másolás frissítés
 settings-versions-description = A Gasho most futó verziói. Hibabejelentéskor másolja ki mindet, és illessze be a bejelentésbe.
 settings-versions-hub = Gasho-szerver (gasho-hub)
 settings-versions-build = Alkalmazásbuild
@@ -164,10 +172,6 @@ settings-versions-open-updates = A frissítések megnyitása az Eszközök képe
 ## Errors
 
 settings-file-missing = A beállításfájl nem található.
-settings-not-changed = Nem sikerült módosítani a beállítást
-settings-not-changed-because = Nem sikerült módosítani a beállítást. { $error }
-settings-change-timed-out = A beállítás módosítása túllépte az időkorlátot.
-settings-change-connection-lost = A beállítás módosítása közben megszakadt a kapcsolat.
 settings-not-saved = Nem sikerült menteni: { $error }
 settings-refused = A Gasho-szerver elutasította.
 settings-no-answer = Nem érkezett válasz.

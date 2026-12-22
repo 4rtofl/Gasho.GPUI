@@ -6,7 +6,6 @@
 
 ## Several of the dialogs
 
-dialogs-lost = Sambungan terputus, jadi hasilnya tidak diketahui. Jika tidak sampai, hantar sekali lagi.
 dialogs-daemon-too-old = Kemas kini gasho-daemon pada { $name } kepada 0.9.0 atau lebih baharu untuk menggunakan ciri ini.
 dialogs-working-server = Pelayan kerja
 dialogs-sessions = { $count } sesi
@@ -79,7 +78,6 @@ dialogs-changes-unpushed = { $count } commit belum di-push
 dialogs-worktree-kept = Worktree ini tidak dipadamkan kerana mempunyai { $changes }. Jika dipadamkan, semua itu akan hilang.
 dialogs-worktree-removing = Sedang dipadamkan.
 dialogs-worktree-server-gone = Pelayan kerjanya tiada lagi dalam senarai.
-dialogs-worktree-remove-not-sent = Sambungan terputus sebelum permintaan memadamkannya dihantar.
 dialogs-bulk-remove-title = Padam { $count } worktree?
 dialogs-bulk-remove-kept = Rekod perbualan kekal pada pelayan kerja masing-masing.
 dialogs-bulk-remove-left-out = Worktree yang tidak akan dipadamkan
@@ -157,5 +155,6 @@ dialogs-menu-account-add = Tambah pada { $server }
 dialogs-menu-account-add-old = Perlu kemas kini gasho-daemon
 dialogs-menu-account-default = Jadikan lalai { $provider }
 dialogs-menu-account-cvp = CVP didayakan
+dialogs-menu-account-cvp-note = Paparkan “CVP” di sebelah nama model bagi sesi Opus, Sonnet dan Mythos
 dialogs-menu-account-remove = Alih keluar…
 dialogs-menu-account-logout = Log keluar…

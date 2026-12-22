@@ -10,6 +10,7 @@ reactions-automations = অটোমেশন
 reactions-automations-list = সব অটোমেশন
 reactions-automations-none = কোনো অটোমেশন নেই। তৈরি করতে কোনো সেশনে বলুন, যেমন “PR-এ রিভিউ এলে /auto-review-triage চালাও।”
 reactions-with-chrome = Chrome-সহ
+reactions-with-chrome-tip = এর শুরু করা সেশনে Claude in Chrome থাকে
 reactions-draft = খসড়া (কী করবে ও কখন করবে, এখনও ঠিক হয়নি)
 reactions-conditions = শর্ত: { $conditions }
 reactions-folder-undecided = এখনও ঠিক হয়নি
@@ -35,6 +36,7 @@ reactions-older-daemon = { $names }-এর gasho-daemon পুরোনো, ত�
 reactions-not-found = এই Reaction খুঁজে পাওয়া যাচ্ছে না। এটি মুছে ফেলা হয়েছে, অথবা এর ওয়ার্কিং সার্ভার অফলাইনে আছে।
 reactions-chat-preparing = কথোপকথন তৈরি করা হচ্ছে…
 reactions-chat-failed = কথোপকথন তৈরি করা যায়নি।
+reactions-offline = { $server } অফলাইনে আছে। আবার সংযুক্ত হলে যেখানে থেমেছিলেন সেখান থেকেই চালিয়ে যেতে পারবেন।
 reactions-intro-draft = এটি কী করবে ও কখন করবে, তা এই কথোপকথনে ঠিক করুন। যেমন লিখুন, “4rtofl/Gasho.Epic-এর কোনো PR-এর রিভিউতে পরিবর্তন চাওয়া হলে, তার worktree-তে /auto-review-triage চালাও।”
 reactions-intro = এই কথোপকথনে এর ইভেন্ট, শর্ত ও প্রম্পট বদলাতে পারবেন, বা এটি পজ করতে পারবেন। প্রতিবার চলার পর কী করেছে, তা এখানে পোস্ট হয়।
 reactions-pause = পজ করুন
@@ -58,6 +60,7 @@ reactions-name-empty = একটি নাম লিখুন।
 reactions-name-long = নাম সর্বোচ্চ { $max } অক্ষরের হতে পারে।
 reactions-name-taken = এই ওয়ার্কিং সার্ভারে এই নামের একটি Reaction আগে থেকেই আছে।
 reactions-not-created = তৈরি করা যায়নি।
+reactions-not-run = চালানো যায়নি।
 
 ## What starts it (src/automation.rs)
 
@@ -135,7 +138,7 @@ reactions-sort-automation = সাজান: অটোমেশন
 reactions-sort-reaction = সাজান: Reaction
 reactions-name-deleted = { $name } (মুছে ফেলা হয়েছে)
 reactions-history-not-loaded = ইতিহাস লোড করা যায়নি।
-reactions-failed = কাজটি করা যায়নি।
+reactions-history-failed = { $server }: { $why }
 
 ## A post in its conversation
 

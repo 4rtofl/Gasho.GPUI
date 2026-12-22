@@ -10,6 +10,7 @@ reactions-automations = Automações
 reactions-automations-list = Todas as automações
 reactions-automations-none = Não há automações. Para criar uma, peça em uma sessão, por exemplo: “Quando um PR receber uma revisão, execute /auto-review-triage”.
 reactions-with-chrome = Com o Chrome
+reactions-with-chrome-tip = As sessões que ela inicia têm o Claude in Chrome
 reactions-draft = Rascunho (ainda não foi definido o que ela faz nem quando)
 reactions-conditions = Condições: { $conditions }
 reactions-folder-undecided = Ainda não definida
@@ -35,6 +36,7 @@ reactions-older-daemon = O gasho-daemon está desatualizado em { $names }, entã
 reactions-not-found = Não foi possível encontrar esta Reaction. Ela foi excluída, ou o servidor de trabalho dela está offline.
 reactions-chat-preparing = Preparando a conversa…
 reactions-chat-failed = Não foi possível preparar a conversa.
+reactions-offline = { $server } está offline. Quando a conexão voltar, você poderá continuar a conversa.
 reactions-intro-draft = Defina nesta conversa o que ela faz e quando. Por exemplo, escreva: “Quando uma revisão solicitar alterações em um PR de 4rtofl/Gasho.Epic, execute /auto-review-triage na worktree dele”.
 reactions-intro = Nesta conversa, você pode alterar o evento, as condições e o prompt dela, ou pausá-la. O que ela fez é publicado aqui a cada execução.
 reactions-pause = Pausar
@@ -58,6 +60,7 @@ reactions-name-empty = Digite um nome.
 reactions-name-long = O nome pode ter até { $max } caracteres.
 reactions-name-taken = Este servidor de trabalho já tem uma Reaction com esse nome.
 reactions-not-created = Não foi possível criar.
+reactions-not-run = Não foi possível executar.
 
 ## What starts it (src/automation.rs)
 
@@ -138,7 +141,7 @@ reactions-sort-automation = Ordenar: automação
 reactions-sort-reaction = Ordenar: Reaction
 reactions-name-deleted = { $name } (excluída)
 reactions-history-not-loaded = Não foi possível carregar o histórico.
-reactions-failed = Não deu certo.
+reactions-history-failed = { $server }: { $why }
 
 ## A post in its conversation
 

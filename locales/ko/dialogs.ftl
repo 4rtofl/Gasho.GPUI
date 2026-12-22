@@ -6,7 +6,6 @@
 
 ## Several of the dialogs
 
-dialogs-lost = 연결이 끊어져 결과를 알 수 없습니다. 전달되지 않았다면 다시 보내세요.
 dialogs-daemon-too-old = 사용하려면 { $name }의 gasho-daemon을 0.9.0 이상으로 업데이트하세요.
 dialogs-working-server = 작업 서버
 dialogs-sessions = 세션 { $count }개
@@ -79,7 +78,6 @@ dialogs-changes-unpushed = 푸시하지 않은 커밋 { $count }개
 dialogs-worktree-kept = { $changes }가 있어 삭제하지 않았습니다. 삭제하면 이 내용은 사라집니다.
 dialogs-worktree-removing = 삭제하고 있습니다.
 dialogs-worktree-server-gone = 해당 작업 서버가 목록에서 제거되었습니다.
-dialogs-worktree-remove-not-sent = 삭제 요청을 보내기 전에 연결이 끊어졌습니다.
 dialogs-bulk-remove-title = worktree { $count }개를 삭제하시겠습니까?
 dialogs-bulk-remove-kept = 대화 기록은 각 작업 서버에 남습니다.
 dialogs-bulk-remove-left-out = 삭제하지 않는 worktree
@@ -157,5 +155,6 @@ dialogs-menu-account-add = { $server }에 추가
 dialogs-menu-account-add-old = 사용하려면 gasho-daemon을 업데이트하세요
 dialogs-menu-account-default = { $provider }의 기본 계정으로 설정
 dialogs-menu-account-cvp = CVP 켜짐
+dialogs-menu-account-cvp-note = Opus, Sonnet, Mythos 세션의 모델 이름에 ‘CVP’ 표시
 dialogs-menu-account-remove = 제거…
 dialogs-menu-account-logout = 로그아웃…

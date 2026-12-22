@@ -37,7 +37,6 @@ senju-ask-refuse-tip = Weigert het en vraagt het niet opnieuw in deze sessie. { 
 senju-revoke = Intrekken
 senju-grant = Scherm toestaan
 senju-not-revoked = Intrekken is niet gelukt.
-senju-connection-lost = De verbinding is verbroken, dus het resultaat is onbekend.
 
 ## The dialog that allows a session a screen
 

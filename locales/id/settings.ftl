@@ -48,12 +48,13 @@ settings-sample-tested = Satu pengujian untuk `LoginForm` ditambahkan
 settings-notifications = Notifikasi
 settings-notifications-on = Aktif · { $count } jenis
 settings-notifications-off = Nonaktif
-settings-notifications-words = notifikasi desktop beri tahu di perangkat ini notifikasi di Beranda selesai menunggu Anda siap menerima prompt error
+settings-notifications-words = lonceng bel notifikasi desktop beri tahu di perangkat ini notifikasi di Beranda selesai menunggu Anda siap menerima prompt error
 
 settings-notify = Beri tahu di perangkat ini
 settings-notify-description = Selama Gasho berjalan, notifikasi sistem hanya menampilkan nama sesi dan jenis notifikasi, bukan isi percakapan. Perangkat ini tidak diberi tahu saat Gasho berada di depan.
 settings-notify-choose = Aktifkan untuk memilih jenis notifikasi yang Anda terima.
 settings-notify-not-saved = Gagal menyimpan pengaturan notifikasi. { $error }
+settings-notify-not-shown = Gagal menampilkan notifikasi di perangkat ini: { $why }
 
 settings-home-notify = Notifikasi di Beranda
 settings-home-notify-description = Jenis yang ditampilkan dalam daftar di Beranda, pada angka di samping “Beranda”, dan pada lonceng di bar samping dan tab. Sama di semua perangkat. Notifikasi dari jenis yang dinonaktifkan tetap disimpan. “Beri tahu di perangkat ini” menentukan jenis yang sampai ke perangkat ini.
@@ -86,7 +87,7 @@ settings-agent-model-description-near = Model dan Effort untuk sesi { $agent } b
 
 settings-model-own = Sesuai pengaturan { $agent } di server kerja
 settings-model-not-listed = Tidak ada di daftar
-settings-model-not-listed-claude = Tidak ada di daftar Claude Code di server kerja ini
+settings-model-not-anywhere = Tidak ada di daftar server kerja mana pun
 settings-model-not-on-pro = Tidak tersedia di paket Pro
 settings-more-models = Model lain
 settings-no-fable-on-pro = Fable tidak dapat digunakan di server kerja dengan paket Pro. Meskipun Fable adalah model default, sesi di sana dimulai dengan model default Claude Code.
@@ -113,6 +114,13 @@ settings-sidebar-value-no-headings = Tidak ada grup worktree
 settings-sidebar-value-headings = { $count } grup worktree
 settings-sidebar-value-items = { $count } item · { $hidden } tersembunyi
 settings-sidebar-words = grup worktree status buatan sendiri item bar samping ubah urutan alat lainnya kembalikan urutan semula
+settings-item-look = Tampilan item bar samping
+settings-item-look-description = Cara menampilkan item di bagian atas bar samping, dari “Beranda” hingga “Pengaturan”.
+settings-item-look-names = Dengan nama
+settings-item-look-standard = (default)
+settings-item-look-tiles = Hanya ikon
+settings-item-look-not-saved = Gagal menyimpan tampilan item bar samping. { $error }
+settings-item-look-words = tampilan item bar samping dengan nama hanya ikon petak
 
 settings-items = Item bar samping
 settings-items-description = Seret atau gunakan ↑↓ untuk mengubah urutan. Nonaktifkan item yang ditambahkan plugin untuk menyembunyikannya dari bar samping; item itu tetap dapat dibuka dari “Alat lainnya” di atas “Pengaturan”.
@@ -147,7 +155,7 @@ settings-plugin-description = Pengaturan plugin ini.
 ## バージョン
 
 settings-versions = Versi
-settings-versions-words = versi gasho-hub gasho-daemon gasho-gpui salin perbarui
+settings-versions-words = versi gasho-hub gasho-daemon gasho-gpui API plugin salin perbarui
 settings-versions-description = Versi Gasho yang sedang berjalan. Saat melaporkan masalah, salin semuanya dan tempelkan di laporan.
 settings-versions-hub = Server Gasho (gasho-hub)
 settings-versions-build = Build aplikasi
@@ -164,10 +172,6 @@ settings-versions-open-updates = Buka pembaruan di halaman Perangkat
 ## Errors
 
 settings-file-missing = File pengaturan tidak ditemukan.
-settings-not-changed = Gagal mengubah pengaturan
-settings-not-changed-because = Gagal mengubah pengaturan. { $error }
-settings-change-timed-out = Waktu untuk mengubah pengaturan habis.
-settings-change-connection-lost = Koneksi terputus saat mengubah pengaturan.
 settings-not-saved = Gagal menyimpan: { $error }
 settings-refused = Server Gasho menolaknya.
 settings-no-answer = Tidak ada jawaban.

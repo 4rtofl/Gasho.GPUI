@@ -48,12 +48,13 @@ settings-sample-tested = `LoginForm` için bir test eklendi
 settings-notifications = Bildirimler
 settings-notifications-on = Açık · { $count } tür
 settings-notifications-off = Kapalı
-settings-notifications-words = masaüstü bildirimleri bu cihazda bildirim göster ana sayfadaki bildirimler tamamlandı sizi bekliyor yeni istem için hazır hata
+settings-notifications-words = zil masaüstü bildirimleri bu cihazda bildirim göster ana sayfadaki bildirimler tamamlandı sizi bekliyor yeni istem için hazır hata
 
 settings-notify = Bu cihazda bildirim göster
 settings-notify-description = Gasho çalışırken sistem bildirimlerinde yalnızca oturumun adı ve bildirimin türü gösterilir, konuşmanın içeriği gösterilmez. Gasho öndeyken bu cihaza bildirim gönderilmez.
 settings-notify-choose = Hangi bildirimleri alacağınızı seçmek için bunu açın.
 settings-notify-not-saved = Bildirim ayarları kaydedilemedi. { $error }
+settings-notify-not-shown = Bu cihazda bildirim gösterilemedi: { $why }
 
 settings-home-notify = Ana sayfadaki bildirimler
 settings-home-notify-description = Ana sayfadaki listede, “Ana sayfa” yanındaki sayıda ve kenar çubuğu ile sekmelerdeki zillerde gösterilen türler. Tüm cihazlarda aynıdır. Kapattığınız türlerdeki bildirimler yine de saklanır. Bu cihaza hangilerinin ulaşacağını “Bu cihazda bildirim göster” belirler.
@@ -86,7 +87,7 @@ settings-agent-model-description-near = Yeni { $agent } oturumlarının modeli v
 
 settings-model-own = İş sunucusundaki { $agent } ayarı
 settings-model-not-listed = Listede yok
-settings-model-not-listed-claude = Bu iş sunucusundaki Claude Code’un listesinde yok
+settings-model-not-anywhere = Hiçbir iş sunucusunun listesinde yok
 settings-model-not-on-pro = Pro planında kullanılamaz
 settings-more-models = Diğer modeller
 settings-no-fable-on-pro = Pro planındaki bir iş sunucusunda Fable kullanılamaz. Varsayılan model Fable olsa bile oradaki oturumlar Claude Code’un varsayılan modeliyle başlar.
@@ -113,6 +114,13 @@ settings-sidebar-value-no-headings = Worktree başlığı yok
 settings-sidebar-value-headings = { $count } worktree başlığı
 settings-sidebar-value-items = { $count } öğe · { $hidden } gizli
 settings-sidebar-words = worktree başlıkları kendi durumlarınız kenar çubuğu öğeleri yeniden sırala diğer araçlar ilk sırayı geri yükle
+settings-item-look = Kenar çubuğu öğelerinin görünümü
+settings-item-look-description = Kenar çubuğunun üst kısmındaki, Ana sayfadan Ayarlar’a kadar olan öğelerin nasıl gösterileceğini belirler.
+settings-item-look-names = Adlarıyla
+settings-item-look-standard = (varsayılan)
+settings-item-look-tiles = Yalnızca simgeler
+settings-item-look-not-saved = Kenar çubuğu öğelerinin görünümü kaydedilemedi. { $error }
+settings-item-look-words = kenar çubuğu öğelerinin görünümü adlarıyla yalnızca simgeler kutucuklar
 
 settings-items = Kenar çubuğu öğeleri
 settings-items-description = Yeniden sıralamak için sürükleyin veya ↑↓ kullanın. Bir eklentinin eklediği öğeyi kenar çubuğunda gizlemek için kapatın; öğeyi yine “Ayarlar” üstündeki “Diğer araçlar” içinden açabilirsiniz.
@@ -147,7 +155,7 @@ settings-plugin-description = Eklentinin ayarları.
 ## バージョン
 
 settings-versions = Sürümler
-settings-versions-words = sürümler gasho-hub gasho-daemon gasho-gpui kopyala güncelle
+settings-versions-words = sürümler gasho-hub gasho-daemon gasho-gpui eklenti API kopyala güncelle
 settings-versions-description = Gasho’nun şu anda çalışan sürümleri. Bir sorun bildirirken tümünü kopyalayıp yapıştırın.
 settings-versions-hub = Gasho sunucusu (gasho-hub)
 settings-versions-build = Uygulama derlemesi
@@ -164,10 +172,6 @@ settings-versions-open-updates = Cihazlar ekranındaki güncellemeleri aç
 ## Errors
 
 settings-file-missing = Ayar dosyası bulunamadı.
-settings-not-changed = Ayar değiştirilemedi
-settings-not-changed-because = Ayar değiştirilemedi. { $error }
-settings-change-timed-out = Ayarın değiştirilmesi zaman aşımına uğradı.
-settings-change-connection-lost = Ayar değiştirilirken bağlantı kesildi.
 settings-not-saved = Kaydedilemedi: { $error }
 settings-refused = Gasho sunucusu reddetti.
 settings-no-answer = Yanıt gelmedi.

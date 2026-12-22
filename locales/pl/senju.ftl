@@ -37,7 +37,6 @@ senju-ask-refuse-tip = Odmawia i nie pyta ponownie w tej sesji. Dopisany przez C
 senju-revoke = Cofnij zgodę
 senju-grant = Udostępnij ekran
 senju-not-revoked = Nie udało się cofnąć zgody.
-senju-connection-lost = Utracono połączenie, więc wynik jest nieznany.
 
 ## The dialog that allows a session a screen
 

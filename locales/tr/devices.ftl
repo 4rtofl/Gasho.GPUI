@@ -9,6 +9,8 @@
 devices-title = Cihazlar
 devices-machines = İş sunucuları
 devices-browsers = Tarayıcılar
+devices-add-machine = İş sunucusu kaydet
+devices-add-browser = Tarayıcı kaydet
 devices-shown-once-connected = Gasho sunucusuna bağlanınca gösterilir.
 devices-no-machines = Henüz iş sunucusu yok
 devices-no-senju = Henüz Senju yok
@@ -45,6 +47,7 @@ devices-check-failed = En son sürümler denetlenemedi
 devices-latest-unknown = En son sürümler henüz bilinmiyor
 devices-all-latest = Her şey güncel
 devices-checked = Son denetim: { $ago }
+devices-check-now = Şimdi denetle
 
 ## The steps of an update
 
@@ -69,6 +72,7 @@ devices-hub-version-unknown = gasho-hub · sürüm bilinmiyor
 devices-version-unknown = sürüm bilinmiyor
 devices-not-connected-yet = Henüz bağlanmadı
 devices-this-device = Bu cihaz
+devices-last-seen = Son bağlantı
 devices-queued = Sırada
 
 ## What a card says when something is to be done about it
@@ -100,11 +104,13 @@ devices-update-machine-title = “{ $name }” üzerindeki gasho-daemon { $versi
 devices-revert-machine-title = “{ $name }” üzerindeki gasho-daemon { $version } sürümüne geri döndürülsün mü?
 devices-update-hub-title = Gasho sunucusu { $version } sürümüne güncellensin mi?
 devices-revert-hub-title = Gasho sunucusu { $version } sürümüne geri döndürülsün mü?
-devices-update-all-title = { $count } öğe sırayla güncellensin mi?
+devices-update-all-title = { $count } öğe güncellensin mi?
+devices-update-all-title-to = { $count } öğe { $version } sürümüne güncellensin mi?
 devices-update-run = Güncelle
 devices-revert-run = Geri döndür
 devices-update-starting = Başlatılıyor…
 devices-changes-since = { $version } sonrasındaki değişiklikleri GitHub’da gör
+devices-changes-tip = Değişiklikleri GitHub’da gör
 devices-machine-switches = Zaten yüklü olan { $version } sürümüne geçer ve gasho-daemon’u yeniden başlatır.
 devices-machine-installs = { $version } sürümünü yükler, başlatılabildiğini denetler, ardından bu sürüme geçip gasho-daemon’u yeniden başlatır. Bu başarısız olursa hiçbir şey değiştirilmez.
 devices-machine-restart = Oturumlar çalışmaya devam eder. Yeniden başlatma sırasında (yaklaşık 10 saniye) Gasho bu iş sunucusundan bilgi alamaz.
@@ -118,7 +124,7 @@ devices-hub-drains = Yeniden başlatmadan önce, süren komutların bitmesi bekl
 devices-hub-restart = Yeniden başlatma sırasında (birkaç saniye) Gasho’ya bağlanamazsınız. Oturumlar iş sunucularında çalışmaya devam eder.
 devices-hub-goes-back = Yeni sürüm düzgün başlamazsa (1 dakika içinde durursa) otomatik olarak önceki sürüme dönülür.
 devices-hub-reloads = Açık sayfalar, yeniden bağlanınca yeni ekranlarla yeniden yüklenir. Mesaj kutusunda gönderilmemiş taslak olan sayfa, yeniden yüklemeden önce sorar.
-devices-update-all-note = Yukarıdan aşağıya, her biri bir önceki bitince güncellenir. Güncellenemeyen değiştirilmeden bırakılır ve kalanlarla devam edilir. Bu ekrandan ayrılırsanız kalanlar güncellenmez.
+devices-update-all-note = Yukarıdan aşağıya sırayla güncellenir. Oturumlar çalışmaya devam eder. Bu ekrandan ayrılırsanız kalanlar güncellenmez.
 
 ## Why an update did not go
 
@@ -127,7 +133,6 @@ devices-start-unconfirmed = Güncellemenin başladığı doğrulanamadı.
 devices-start-failed = Güncelleme başlatılamadı.
 devices-start-failed-why = Güncelleme başlatılamadı
 devices-not-started = { $version } sürümüne güncelleme başlatılamadı. { $why }
-devices-result-unknown = Gasho sunucusuyla bağlantı kesildiğinden sonuç bilinmiyor.
 devices-gave-up = { $version } sürümüne güncelleme 10 dakika sonra hâlâ bitmediğinden beklenmeden sonrakine geçildi.
 
 ## The dialogs that rename a device and take its registration back
@@ -156,6 +161,7 @@ devices-code-expired = Süresi doldu
 devices-code-again = Yeni kod al
 devices-register-browser = Yeni cihazda Gasho’yu açıp bu kodu girin.
 devices-register-machine = Kaydetmek istediğiniz makinede bu komutu çalıştırın.
+devices-register-copy = Kayıt kodunu kopyala
 
 ## Claude Codes started outside Gasho (src/outside.rs)
 

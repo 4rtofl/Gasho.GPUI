@@ -51,12 +51,13 @@ settings-notifications-on = { $count ->
    *[other] An · { $count } Arten
 }
 settings-notifications-off = Aus
-settings-notifications-words = Desktop-Benachrichtigungen auf diesem Gerät benachrichtigen Benachrichtigungen auf der Startseite fertig wartet auf Sie eingabebereit bereit für Eingabe Fehler
+settings-notifications-words = Glocke Desktop-Benachrichtigungen auf diesem Gerät benachrichtigen Benachrichtigungen auf der Startseite fertig wartet auf Sie eingabebereit bereit für Eingabe Fehler
 
 settings-notify = Auf diesem Gerät benachrichtigen
 settings-notify-description = Solange Gasho läuft, zeigen Systembenachrichtigungen nur den Namen der Sitzung und die Art der Benachrichtigung, nie den Inhalt der Unterhaltung. Solange Gasho im Vordergrund ist, wird auf diesem Gerät nicht benachrichtigt.
 settings-notify-choose = Einschalten, um die Arten der Benachrichtigung auszuwählen.
 settings-notify-not-saved = Die Einstellungen für Benachrichtigungen konnten nicht gespeichert werden. { $error }
+settings-notify-not-shown = Auf diesem Gerät konnte keine Benachrichtigung angezeigt werden: { $why }
 
 settings-home-notify = Benachrichtigungen auf der Startseite
 settings-home-notify-description = Die Arten, die in der Liste auf der Startseite, in der Zahl neben „Startseite“ und an den Glocken in der Seitenleiste und den Tabs erscheinen. Gleich auf allen Geräten. Benachrichtigungen der ausgeschalteten Arten bleiben trotzdem erhalten. Welche dieses Gerät erreichen, legt „Auf diesem Gerät benachrichtigen“ fest.
@@ -89,7 +90,7 @@ settings-agent-model-description-near = Modell und Effort für neue Sitzungen mi
 
 settings-model-own = Wie in { $agent } auf dem Arbeitsserver eingestellt
 settings-model-not-listed = Nicht in der Liste
-settings-model-not-listed-claude = Nicht in der Liste von Claude Code auf diesem Arbeitsserver
+settings-model-not-anywhere = Auf keinem Arbeitsserver in der Liste
 settings-model-not-on-pro = Im Pro-Abo nicht verfügbar
 settings-more-models = Andere Modelle
 settings-no-fable-on-pro = Auf einem Arbeitsserver mit Pro-Abo kann Fable nicht verwendet werden. Auch wenn Fable das Standardmodell ist, starten Sitzungen dort mit dem Standardmodell von Claude Code.
@@ -122,6 +123,13 @@ settings-sidebar-value-items = { $count ->
    *[other] { $count } Elemente · { $hidden } ausgeblendet
 }
 settings-sidebar-words = Worktree-Überschriften Eigene Status Elemente der Seitenleiste neu anordnen Weitere Tools Reihenfolge zurücksetzen ursprüngliche Reihenfolge wiederherstellen
+settings-item-look = Darstellung der Elemente in der Seitenleiste
+settings-item-look-description = So werden die Elemente oben in der Seitenleiste angezeigt, von „Startseite“ bis „Einstellungen“.
+settings-item-look-names = Mit Namen
+settings-item-look-standard = (Standard)
+settings-item-look-tiles = Nur Symbole
+settings-item-look-not-saved = Die Darstellung der Elemente in der Seitenleiste konnte nicht gespeichert werden. { $error }
+settings-item-look-words = Darstellung der Elemente in der Seitenleiste mit Namen nur Symbole Icons Kacheln
 
 settings-items = Elemente der Seitenleiste
 settings-items-description = Zum Anordnen ziehen oder ↑↓ verwenden. Ein von einem Plugin hinzugefügtes Element können Sie ausschalten, um es in der Seitenleiste auszublenden. Es lässt sich dann über „Weitere Tools“ oberhalb von „Einstellungen“ öffnen.
@@ -162,7 +170,7 @@ settings-plugin-description = Die Einstellungen des Plugins.
 ## バージョン
 
 settings-versions = Versionen
-settings-versions-words = Versionen gasho-hub gasho-daemon gasho-gpui kopieren Update aktualisieren
+settings-versions-words = Versionen gasho-hub gasho-daemon gasho-gpui Plugin-API kopieren Update aktualisieren
 settings-versions-description = Die derzeit laufenden Versionen von Gasho. Wenn Sie ein Problem melden, kopieren Sie bitte alle und fügen Sie sie ein.
 settings-versions-hub = Gasho-Server (gasho-hub)
 settings-versions-build = App-Build
@@ -179,10 +187,6 @@ settings-versions-open-updates = Updates auf der Seite „Geräte“ öffnen
 ## Errors
 
 settings-file-missing = Die Einstellungsdatei wurde nicht gefunden.
-settings-not-changed = Die Einstellung konnte nicht geändert werden
-settings-not-changed-because = Die Einstellung konnte nicht geändert werden. { $error }
-settings-change-timed-out = Zeitüberschreitung beim Ändern der Einstellung.
-settings-change-connection-lost = Die Verbindung wurde beim Ändern der Einstellung unterbrochen.
 settings-not-saved = Speichern fehlgeschlagen: { $error }
 settings-refused = Der Gasho-Server hat es abgelehnt.
 settings-no-answer = Es kam keine Antwort.

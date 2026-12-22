@@ -12,13 +12,17 @@ app-notification-question = { $session } har et spørgsmål til dig
 app-notification-plan = { $session } venter på, at du godkender planen
 app-notification-permission = { $session } venter på din tilladelse
 app-notification-idle = { $session } er klar til input
+app-notice-done = Færdig
+app-notice-permission = Venter på dig
+app-notice-idle = Klar til input
+app-notice-error = Stoppede med en fejl
 app-notification-open = Åbn
 
 ## Before the connection (src/ui/auth.rs)
 
-app-connecting = Opretter forbindelse til gasho-hub…
-app-connect-failed = Kan ikke oprette forbindelse til gasho-hub
-app-connect-failed-note = Tjek serverens URL, og opret forbindelse igen.
+app-connecting = Opretter forbindelse til Gasho-serveren…
+app-connect-failed = Kan ikke oprette forbindelse til Gasho-serveren
+app-connect-failed-note = Gasho prøver automatisk igen. Hvis du har ændret URL’en, så tryk på “Opret forbindelse igen”.
 app-server-url = Serverens URL
 app-reconnect = Opret forbindelse igen
 app-register-again = Registrer igen
@@ -81,7 +85,6 @@ app-palette-folder = Mappe { $folder }
 
 ## The fields made with the window (src/ui/mod.rs): what each says while it is empty
 
-app-new-name = Nyt navn
 app-new-heading-name = Navn på ny overskrift
 app-heading-name = Overskriftens navn
 app-filter-conversations = Filtrer efter prompt eller første linje
@@ -102,12 +105,9 @@ app-agent-needs-model = For at bruge den skal du angive en model og en API-nøgl
 app-agent-needs-login = For at bruge den skal du køre { $command } på { $server }.
 app-agent-not-checked = Kan ikke tjekke { $agent } på { $server }.
 app-launch-tip = { $action }: { $agent } (højreklik eller hold nede for at vælge en agent)
-app-no-server-launches = Ingen arbejdsserver kan starte en session.
 app-folder-missing = Angiv en mappe.
 app-launched = Startet
 app-launched-warning = Startet ({ $warning })
-app-launch-failed = Kunne ikke starte sessionen
-app-launch-failed-why = Kunne ikke starte sessionen: { $error }
 app-not-launched = Kunne ikke starte sessionen.
 app-not-launched-in = Ny session i “{ $worktree }”: { $why }
 app-unknown-reason = ukendt årsag
@@ -116,21 +116,13 @@ app-register-folder-in-menu = Du kan tilføje mappen via “Tilføj eller fjern 
 
 ## The open session (src/ui/mod.rs)
 
-app-result-lost = Forbindelsen blev afbrudt, før resultatet kom. Hvis det ikke gik igennem, så send det igen.
-app-refused = gasho-hub accepterede det ikke: { $error }
 app-send-failed = Kunne ikke sende
-app-send-failed-why = Kunne ikke sende: { $error }
 app-not-sent = Kunne ikke sende.
 app-sent-unknown = Forbindelsen til Gasho-serveren blev afbrudt, så din prompt er måske ikke sendt. En prompt, der når frem, mens Claude arbejder, vises i samtalen, når arbejdet er færdigt. Hvis den ikke dukker op, så læg den tilbage i beskedfeltet, og send den igen.
 app-sent-unknown-unread = Forbindelsen til Gasho-serveren blev afbrudt, så din prompt er måske ikke sendt. En prompt, der når frem, mens Claude arbejder, vises i samtalen, når arbejdet er færdigt. Rul op for at indlæse det, der blev sagt, mens forbindelsen var afbrudt. Hvis den heller ikke er der, så læg den tilbage i beskedfeltet, og send den igen.
-app-hub-connection-lost = Forbindelsen til gasho-hub blev afbrudt.
-app-resume-unknown = Forbindelsen blev afbrudt, så sessionen er måske ikke genoptaget.
-app-stopped = Afbrudt
-app-stop-failed = Kunne ikke afbryde
 app-task-not-stopped = Kunne ikke stoppe det.
-app-task-stop-failed = Kunne ikke stoppe det
 app-not-answered = Kunne ikke sende svaret.
-app-cancel-failed = Kunne ikke annullere
+app-cancel-failed = Kunne ikke annullere.
 app-background-not-kept = Kunne ikke gemme, om baggrundslisten er åben. { $error }
 app-skills-outdated = gasho-daemon på denne arbejdsserver er for gammel til at foreslå skills. Opdater gasho-daemon.
 app-skills-failed = Kunne ikke indlæse skills: { $error }
@@ -151,14 +143,13 @@ app-file-not-saved = Kunne ikke gemme: { $error }
 
 app-history-not-loaded = Kunne ikke indlæse de tidligere samtaler.
 app-history-not-reopened = Kunne ikke genåbne samtalen.
-app-history-read-failed = Kunne ikke indlæse historikken. { $error }
-app-history-resume-failed = Kunne ikke genoptage den. { $error }
 
 ## Told over the page (src/ui/mod.rs)
 
 app-log-out-failed = Kunne ikke logge ud: { $error }
-app-not-marked-read = Kunne ikke markere som læst: { $error }
-app-worktree-not-moved = Kunne ikke flytte “{ $worktree }” ({ $reason }).
+app-worktree-not-moved = Kunne ikke flytte { $worktrees } ({ $reason }).
+app-worktree-not-moved-first = “{ $worktree }”
+app-worktree-not-moved-next = { $worktrees }, “{ $worktree }”
 app-sidebar-not-kept = Kunne ikke gemme sidepanelets tilstand. { $error }
 
 ## An agent on a working server (src/state.rs)
@@ -215,22 +206,24 @@ app-config-failed = Kan ikke læse eller skrive til indstillingsfilen: { $error 
 
 ## Errors of gasho-hub's answers (src/hub.rs)
 
-app-hub-unauthorized = Enhedens registrering er ikke længere gyldig. Registrer enheden igen.
+app-hub-unauthorized = Denne enhed er ikke registreret.
 app-hub-too-old = Denne gasho-hub er for gammel. Dens protokol er { $protocol }, og denne app fungerer med { $from }–{ $to }.
 app-hub-too-new = Denne GPUI-app er for gammel. Protokollen i gasho-hub er { $protocol }, og denne app fungerer med { $from }–{ $to }.
 app-hub-url = URL’en skal starte med http:// eller https://: { $url }
-app-hub-not-there = { $url } svarer ikke som gasho-hub ({ $why }). { $then }
-app-hub-not-where-told = { $hub }, som { $url } peger på, svarer ikke som gasho-hub ({ $why })
-app-hub-no-answer = Kan ikke oprette forbindelse: { $error }
-app-hub-unreachable = Kan ikke oprette forbindelse til gasho-hub: { $error }
-app-hub-status = { $what } returnerede { $status }
-app-hub-status-why = gasho-hub returnerede { $status }: { $why }
-app-hub-odd-answer = Svaret fra { $path } er ikke i gasho-hubs format
+app-hub-not-there = { $url } svarer ikke som en Gasho-server ({ $why }). { $then }
+app-hub-not-where-told = { $hub }, som { $url } peger på, svarer ikke som en Gasho-server ({ $why })
+app-hub-unreachable = Kan ikke oprette forbindelse til Gasho-serveren.
+app-hub-status = { $path } returnerede { $status }
+app-hub-status-alone = Gasho-serveren returnerede { $status }
+app-hub-status-why = Gasho-serveren returnerede { $status }: { $why }
+app-hub-odd-answer = Svaret fra { $path } er ikke i det format, en Gasho-server bruger
 app-hub-not-ok = { $path } returnerede ok: false
-app-hub-path-unread = Kan ikke læse { $path }: { $error }
 app-hub-not-json = Svaret fra { $path } er ikke JSON med { "{" }"hub"{ "}" }
 app-hub-not-url = hub i { $path } er ikke en URL: { $value }
-app-hub-no-cookie = Svaret fra gasho-hub har ingen gasho_device-cookie
+app-hub-no-cookie = Svaret fra Gasho-serveren har ingen gasho_device-cookie
+app-hub-refused-too-often = For mange forsøg. Vent nogle minutter, og indtast så koden igen.
+app-hub-refused-code = Koden er forkert, allerede brugt eller udløbet.
+app-hub-refused = Fejl ({ $status }): { $why }
 app-hub-answer-unread = Kan ikke læse svaret: { $error }
 app-hub-file-unread = Kunne ikke læse filen ({ $status })
 app-hub-file-unread-why = Kunne ikke læse filen ({ $status }): { $why }
@@ -251,7 +244,6 @@ app-ws-url = Kan ikke oprette forbindelse til { $url }: { $error }
 app-ws-cookie = Kan ikke lægge det gemte token i en cookie
 app-ws-no-wait = Kan ikke gøre klar til at vente på WebSocket: { $error }
 app-ws-no-thread = Kan ikke starte tråden til WebSocket: { $error }
-app-ws-over = Forbindelsen til gasho-hub er lukket
 app-ws-handshake = Der opstod timeout under handshake
 app-ws-ping = gasho-hub svarer ikke på ping
 app-ws-closed = gasho-hub lukkede forbindelsen

@@ -9,6 +9,8 @@
 devices-title = Urządzenia
 devices-machines = Serwery robocze
 devices-browsers = Przeglądarki
+devices-add-machine = Zarejestruj serwer roboczy
+devices-add-browser = Zarejestruj przeglądarkę
 devices-shown-once-connected = Pojawi się po połączeniu z serwerem Gasho.
 devices-no-machines = Nie ma jeszcze serwerów roboczych
 devices-no-senju = Nie ma jeszcze Senju
@@ -55,6 +57,7 @@ devices-check-failed = Nie udało się sprawdzić najnowszych wersji
 devices-latest-unknown = Najnowsze wersje nie są jeszcze znane
 devices-all-latest = Wszystko jest aktualne
 devices-checked = Sprawdzono { $ago }
+devices-check-now = Sprawdź teraz
 
 ## The steps of an update
 
@@ -89,6 +92,7 @@ devices-hub-version-unknown = gasho-hub · wersja nieznana
 devices-version-unknown = wersja nieznana
 devices-not-connected-yet = Jeszcze nie połączono
 devices-this-device = To urządzenie
+devices-last-seen = Ostatnie połączenie
 devices-queued = W kolejce
 
 ## What a card says when something is to be done about it
@@ -122,14 +126,21 @@ devices-update-hub-title = Zaktualizować serwer Gasho do { $version }?
 devices-revert-hub-title = Przywrócić wersję { $version } serwera Gasho?
 devices-update-all-title = { $count ->
     [one] Zaktualizować { $count } element?
-    [few] Zaktualizować po kolei { $count } elementy?
-    [many] Zaktualizować po kolei { $count } elementów?
-   *[other] Zaktualizować po kolei { $count } elementów?
+    [few] Zaktualizować { $count } elementy?
+    [many] Zaktualizować { $count } elementów?
+   *[other] Zaktualizować { $count } elementów?
+}
+devices-update-all-title-to = { $count ->
+    [one] Zaktualizować { $count } element do { $version }?
+    [few] Zaktualizować { $count } elementy do { $version }?
+    [many] Zaktualizować { $count } elementów do { $version }?
+   *[other] Zaktualizować { $count } elementów do { $version }?
 }
 devices-update-run = Zaktualizuj
 devices-revert-run = Przywróć
 devices-update-starting = Rozpoczynanie…
 devices-changes-since = Zobacz w GitHub zmiany od wersji { $version }
+devices-changes-tip = Zobacz zmiany w GitHub
 devices-machine-switches = Przełącza na zainstalowaną już wersję { $version } i ponownie uruchamia gasho-daemon.
 devices-machine-installs = Instaluje { $version }, sprawdza, czy może się uruchomić, a potem przełącza na tę wersję i ponownie uruchamia gasho-daemon. Jeśli to się nie uda, nic się nie zmieni.
 devices-machine-restart = Sesje działają dalej. Podczas ponownego uruchamiania (około 10 sekund) Gasho nie otrzymuje danych z tego serwera roboczego.
@@ -158,7 +169,7 @@ devices-hub-drains = Przed ponownym uruchomieniem czeka na zakończenie trwając
 devices-hub-restart = Podczas ponownego uruchamiania (kilka sekund) nie można połączyć się z Gasho. Sesje na serwerach roboczych działają dalej.
 devices-hub-goes-back = Jeśli nowa wersja nie uruchomi się prawidłowo (zatrzyma się w ciągu 1 minuty), automatycznie wróci poprzednia.
 devices-hub-reloads = Otwarte strony po ponownym połączeniu wczytają nowe ekrany. Strona z niewysłanym tekstem w polu wiadomości najpierw o to zapyta.
-devices-update-all-note = Aktualizacje przebiegają od góry do dołu, każda po zakończeniu poprzedniej. To, czego nie uda się zaktualizować, pozostanie bez zmian, a reszta będzie dalej aktualizowana. Po opuszczeniu tego ekranu reszta nie zostanie zaktualizowana.
+devices-update-all-note = Aktualizacje przebiegają od góry do dołu. Sesje działają dalej. Po opuszczeniu tego ekranu reszta nie zostanie zaktualizowana.
 
 ## Why an update did not go
 
@@ -167,7 +178,6 @@ devices-start-unconfirmed = Nie udało się potwierdzić rozpoczęcia aktualizac
 devices-start-failed = Nie udało się rozpocząć aktualizacji.
 devices-start-failed-why = Nie udało się rozpocząć aktualizacji
 devices-not-started = Nie udało się rozpocząć aktualizacji do { $version }. { $why }
-devices-result-unknown = Utracono połączenie z serwerem Gasho, więc wynik jest nieznany.
 devices-gave-up = Aktualizacja do { $version } nie zakończyła się w ciągu 10 minut, więc rozpoczęto następne bez czekania na nią.
 
 ## The dialogs that rename a device and take its registration back
@@ -196,6 +206,7 @@ devices-code-expired = Wygasł
 devices-code-again = Uzyskaj nowy kod
 devices-register-browser = Otwórz Gasho na nowym urządzeniu i wpisz ten kod.
 devices-register-machine = Uruchom to polecenie na maszynie, którą chcesz zarejestrować.
+devices-register-copy = Kopiuj kod rejestracyjny
 
 ## Claude Codes started outside Gasho (src/outside.rs)
 

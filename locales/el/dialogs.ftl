@@ -6,7 +6,6 @@
 
 ## Several of the dialogs
 
-dialogs-lost = Η σύνδεση χάθηκε και το αποτέλεσμα είναι άγνωστο. Αν δεν έφτασε, στείλτε το ξανά.
 dialogs-daemon-too-old = Για να το χρησιμοποιήσετε, ενημερώστε το gasho-daemon στον { $name } στην έκδοση 0.9.0 ή νεότερη.
 dialogs-working-server = Διακομιστής εργασίας
 dialogs-sessions = { $count ->
@@ -97,7 +96,6 @@ dialogs-changes-unpushed = { $count } commit χωρίς push
 dialogs-worktree-kept = Δεν διαγράφηκε, επειδή έχει { $changes }. Αν το διαγράψετε, θα χαθούν.
 dialogs-worktree-removing = Διαγράφεται.
 dialogs-worktree-server-gone = Ο διακομιστής εργασίας του δεν είναι πια στη λίστα.
-dialogs-worktree-remove-not-sent = Η σύνδεση χάθηκε πριν σταλεί το αίτημα διαγραφής.
 dialogs-bulk-remove-title = Διαγραφή { $count } worktree;
 dialogs-bulk-remove-kept = Οι συνομιλίες παραμένουν στους διακομιστές εργασίας τους.
 dialogs-bulk-remove-left-out = Worktree που δεν θα διαγραφούν
@@ -184,5 +182,6 @@ dialogs-menu-account-add = Προσθήκη στον { $server }
 dialogs-menu-account-add-old = Ενημερώστε πρώτα το gasho-daemon
 dialogs-menu-account-default = Ως προεπιλογή για { $provider }
 dialogs-menu-account-cvp = CVP ενεργό
+dialogs-menu-account-cvp-note = Εμφάνιση της ένδειξης «CVP» δίπλα στο όνομα του μοντέλου στις συνεδρίες Opus, Sonnet και Mythos
 dialogs-menu-account-remove = Αφαίρεση…
 dialogs-menu-account-logout = Αποσύνδεση…

@@ -62,7 +62,6 @@ files-empty-file = Tento soubor je prázdný.
 ## Saving a file
 
 files-not-saved = Soubor se nepodařilo uložit.
-files-write-uncertain = Spojení se přerušilo, takže není známo, zda se soubor zapsal.
 files-conflict = Tento soubor se od začátku vašich úprav změnil (mohl ho změnit Claude). Pokud ho přepíšete, tyto změny se ztratí.
 files-conflict-refused = Soubor nebyl uložen. Od začátku vašich úprav se změnil (mohl ho změnit Claude). Pokud ho přepíšete, tyto změny se ztratí.
 files-overwrite = Přepsat

@@ -9,6 +9,8 @@
 devices-title = Apparaten
 devices-machines = Werkservers
 devices-browsers = Browsers
+devices-add-machine = Werkserver registreren
+devices-add-browser = Browser registreren
 devices-shown-once-connected = Zichtbaar zodra er verbinding is met de Gasho-server.
 devices-no-machines = Nog geen werkservers
 devices-no-senju = Nog geen Senju
@@ -51,6 +53,7 @@ devices-check-failed = Kon niet naar de nieuwste versies zoeken
 devices-latest-unknown = De nieuwste versies zijn nog niet bekend
 devices-all-latest = Alles is up-to-date
 devices-checked = Laatst gecontroleerd: { $ago }
+devices-check-now = Nu controleren
 
 ## The steps of an update
 
@@ -81,6 +84,7 @@ devices-hub-version-unknown = gasho-hub · versie onbekend
 devices-version-unknown = versie onbekend
 devices-not-connected-yet = Nog niet verbonden
 devices-this-device = Dit apparaat
+devices-last-seen = Laatst verbonden
 devices-queued = In wachtrij
 
 ## What a card says when something is to be done about it
@@ -114,12 +118,17 @@ devices-update-hub-title = Gasho-server bijwerken naar { $version }?
 devices-revert-hub-title = Gasho-server terugzetten naar { $version }?
 devices-update-all-title = { $count ->
     [one] { $count } onderdeel bijwerken?
-   *[other] { $count } onderdelen op volgorde bijwerken?
+   *[other] { $count } onderdelen bijwerken?
+}
+devices-update-all-title-to = { $count ->
+    [one] { $count } onderdeel bijwerken naar { $version }?
+   *[other] { $count } onderdelen bijwerken naar { $version }?
 }
 devices-update-run = Bijwerken
 devices-revert-run = Terugzetten
 devices-update-starting = Starten…
 devices-changes-since = Bekijk op GitHub wat er sinds { $version } is gewijzigd
+devices-changes-tip = Wijzigingen bekijken op GitHub
 devices-machine-switches = Schakelt over naar de al geïnstalleerde { $version } en start gasho-daemon opnieuw.
 devices-machine-installs = Installeert { $version }, controleert of die kan starten, schakelt dan over en start gasho-daemon opnieuw. Als dat niet lukt, verandert er niets.
 devices-machine-restart = Sessies blijven draaien. Tijdens het herstarten (ongeveer 10 seconden) krijgt Gasho niets door van deze werkserver.
@@ -142,7 +151,7 @@ devices-hub-drains = Vóór het herstarten wacht de server tot lopende opdrachte
 devices-hub-restart = Tijdens het herstarten (een paar seconden) kun je geen verbinding maken met Gasho. Sessies blijven draaien op de werkservers.
 devices-hub-goes-back = Als de nieuwe versie niet goed start (binnen 1 minuut stopt), komt de vorige versie automatisch terug.
 devices-hub-reloads = Geopende pagina’s laden de nieuwe schermen zodra er weer verbinding is. Een pagina met niet-verstuurde tekst in het berichtveld vraagt het eerst.
-devices-update-all-note = Ze worden van boven naar beneden bijgewerkt, elk zodra de vorige klaar is. Wat niet lukt, blijft ongewijzigd en de rest gaat door. Als je dit scherm verlaat, wordt de rest niet bijgewerkt.
+devices-update-all-note = Ze worden van boven naar beneden bijgewerkt. Sessies blijven draaien. Als je dit scherm verlaat, wordt de rest niet bijgewerkt.
 
 ## Why an update did not go
 
@@ -151,7 +160,6 @@ devices-start-unconfirmed = Kon niet bevestigen dat de update is gestart.
 devices-start-failed = Kon de update niet starten.
 devices-start-failed-why = Kon de update niet starten
 devices-not-started = Kon de update naar { $version } niet starten. { $why }
-devices-result-unknown = De verbinding met de Gasho-server is verbroken, dus het resultaat is niet bekend.
 devices-gave-up = De update naar { $version } was na 10 minuten nog niet klaar, dus de rest is zonder te wachten doorgegaan.
 
 ## The dialogs that rename a device and take its registration back
@@ -180,6 +188,7 @@ devices-code-expired = Verlopen
 devices-code-again = Nieuwe code ophalen
 devices-register-browser = Open Gasho op het nieuwe apparaat en voer deze code in.
 devices-register-machine = Voer deze opdracht uit op de machine die je wilt registreren.
+devices-register-copy = Registratiecode kopiëren
 
 ## Claude Codes started outside Gasho (src/outside.rs)
 

@@ -17,13 +17,22 @@ sidebar-more-settings = Personalizza la barra laterale
 sidebar-settings = Impostazioni
 sidebar-accounts = Account
 sidebar-accounts-login = Accedi
+sidebar-mark-updates = { $count ->
+    [one] { $count } aggiornamento disponibile
+   *[other] { $count } aggiornamenti disponibili
+}
+sidebar-mark-notices = { $count ->
+    [one] { $count } notifica
+   *[other] { $count } notifiche
+}
+sidebar-mark-update = Aggiornamento disponibile
 sidebar-reconnecting = Riconnessione in corso…
 
 ## The Reactions
 
 sidebar-reactions-none = Ancora nessuna Reaction
-sidebar-reactions-unfold = Espandi Reactions
-sidebar-reactions-fold = Comprimi Reactions
+sidebar-reactions-unfold = Espandi
+sidebar-reactions-fold = Comprimi
 sidebar-reactions-by-run = Ultime eseguite
 sidebar-reactions-not-run = Mai eseguita
 
@@ -31,6 +40,8 @@ sidebar-reactions-not-run = Mai eseguita
 
 sidebar-worktrees = Worktree
 sidebar-worktrees-of = Worktree · { $repos }
+sidebar-clone = Clona un repository
+sidebar-order-reset = Ripristina ordine per ultimo utilizzo
 sidebar-worktree-deleting = Eliminazione
 sidebar-worktree-waiting = In attesa
 sidebar-worktree-unfold = Espandi
@@ -49,6 +60,10 @@ sidebar-filter-by-hand = Stati personalizzati
 sidebar-filter-view = Visualizzazione
 sidebar-filter-nest = Annida i worktree
 sidebar-filter-manage = Aggiungi o rimuovi repository…
+sidebar-filter-button = Filtra e raggruppa
+sidebar-filter-button-on = Filtra e raggruppa ({ $states })
+sidebar-filter-on-repos = filtro: { $repos }
+sidebar-filter-on-grouping = raggruppamento: { $grouping }
 
 ## The headings the worktrees are grouped under, and what each gathers
 
@@ -73,7 +88,6 @@ sidebar-launch-in = Avvia una nuova sessione in { $group }
 sidebar-launch-with-agent = Avvia scegliendo l’agente
 sidebar-launch-with-account = Avvia scegliendo agente e account
 sidebar-launch-failed = Impossibile avviare la sessione.
-sidebar-launch-failed-why = Impossibile avviare la sessione: { $error }
 
 ## A session's state in a badge (src/ui/badge.rs)
 

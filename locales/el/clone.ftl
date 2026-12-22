@@ -8,7 +8,7 @@
 
 clone-launch-title = Έναρξη νέας συνεδρίας
 clone-launch-note = Ξεκινά μια συνεδρία σε διακομιστή εργασίας. Μπορείτε να γράφετε σε αυτήν από το Gasho.
-clone-launch-note-claude = Ξεκινά το claude --remote-control σε διακομιστή εργασίας. Μπορείτε να γράφετε σε αυτό από το Gasho και να το χειρίζεστε και από την επίσημη εφαρμογή.
+clone-launch-note-claude = Ξεκινά το { $command } σε διακομιστή εργασίας. Μπορείτε να γράφετε σε αυτό από το Gasho και να το χειρίζεστε και από την επίσημη εφαρμογή.
 clone-launch-no-server = Κανένας διακομιστής εργασίας δεν μπορεί να ξεκινήσει συνεδρία. Χρειάζεται ένας που να είναι συνδεδεμένος και να μπορεί να ανοίγει τερματικά για συνεδρίες (δείτε τη γραμμή για τα τερματικά στο gasho-daemon doctor).
 clone-launch-server = Διακομιστής εργασίας
 clone-launch-name = Όνομα (προαιρετικό)
@@ -36,12 +36,12 @@ clone-launch-new-folder-name = Όνομα του φακέλου που θα δη
 clone-launch-make = Δημιουργία
 clone-launch-making = Δημιουργία…
 clone-launch-made = Ο φάκελος δημιουργήθηκε και επιλέχθηκε
-clone-launch-not-made = Δεν ήταν δυνατή η δημιουργία του φακέλου
+clone-launch-not-made = Δεν ήταν δυνατή η δημιουργία του φακέλου.
 clone-launch-repo = Αποθετήριο (owner/name ή URL του GitHub)
 clone-launch-repo-example = Παράδειγμα: owner/repo
 clone-launch-clone-name = Όνομα φακέλου (προαιρετικό· αν μείνει κενό, το όνομα του αποθετηρίου)
 clone-launch-clone-name-empty = Πληκτρολογήστε όνομα για τον φάκελο της κλωνοποίησης.
-clone-launch-clone-note = Εκτελεί gh repo clone με το GitHub CLI στον { $server }. Το gh πρέπει να είναι συνδεδεμένο σε λογαριασμό. Τα μεγάλα αποθετήρια χρειάζονται λίγα λεπτά.
+clone-launch-clone-note = Εκτελεί { $command } με το GitHub CLI στον { $server }. Το gh πρέπει να είναι συνδεδεμένο σε λογαριασμό. Τα μεγάλα αποθετήρια χρειάζονται λίγα λεπτά.
 clone-launch-clone = Κλωνοποίηση
 clone-launch-cloning = Κλωνοποίηση…
 clone-launch-cloned = Κλωνοποιήθηκε το { $repo }

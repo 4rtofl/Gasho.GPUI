@@ -10,6 +10,7 @@ reactions-automations = Automatisierungen
 reactions-automations-list = Alle Automatisierungen
 reactions-automations-none = Es gibt keine Automatisierungen. Bitten Sie in einer Sitzung darum, um eine zu erstellen, zum Beispiel: „Wenn ein PR ein Review erhält, führe /auto-review-triage aus.“
 reactions-with-chrome = Mit Chrome
+reactions-with-chrome-tip = Startet Sitzungen mit Claude in Chrome
 reactions-draft = Entwurf (was sie wann tut, steht noch nicht fest)
 reactions-conditions = Bedingungen: { $conditions }
 reactions-folder-undecided = Noch nicht festgelegt
@@ -35,6 +36,7 @@ reactions-older-daemon = gasho-daemon ist veraltet auf: { $names }. Die Automati
 reactions-not-found = Diese Reaction wurde nicht gefunden. Sie wurde gelöscht, oder ihr Arbeitsserver ist offline.
 reactions-chat-preparing = Unterhaltung wird vorbereitet …
 reactions-chat-failed = Die Unterhaltung konnte nicht vorbereitet werden.
+reactions-offline = { $server } ist offline. Sobald die Verbindung wieder steht, können Sie die Unterhaltung fortsetzen.
 reactions-intro-draft = Legen Sie in dieser Unterhaltung fest, was sie wann tut. Schreiben Sie zum Beispiel: „Wenn ein Review bei einem PR in 4rtofl/Gasho.Epic Änderungen anfordert, führe /auto-review-triage in dessen Worktree aus.“
 reactions-intro = In dieser Unterhaltung können Sie Ereignis, Bedingungen und Prompt ändern oder die Reaction pausieren. Nach jeder Ausführung wird das Ergebnis hier gepostet.
 reactions-pause = Pausieren
@@ -58,6 +60,7 @@ reactions-name-empty = Bitte einen Namen eingeben.
 reactions-name-long = Namen dürfen höchstens { $max } Zeichen lang sein.
 reactions-name-taken = Auf diesem Arbeitsserver gibt es bereits eine Reaction mit diesem Namen.
 reactions-not-created = Erstellen fehlgeschlagen.
+reactions-not-run = Ausführung fehlgeschlagen.
 
 ## What starts it (src/automation.rs)
 
@@ -138,7 +141,7 @@ reactions-sort-automation = Sortierung: Name
 reactions-sort-reaction = Sortierung: Reaction
 reactions-name-deleted = { $name } (gelöscht)
 reactions-history-not-loaded = Der Verlauf konnte nicht geladen werden.
-reactions-failed = Das hat nicht funktioniert.
+reactions-history-failed = { $server }: { $why }
 
 ## A post in its conversation
 

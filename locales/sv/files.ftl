@@ -61,7 +61,6 @@ files-empty-file = Filen är tom.
 ## Saving a file
 
 files-not-saved = Kunde inte spara filen.
-files-write-uncertain = Anslutningen bröts, så det är osäkert om filen sparades.
 files-conflict = Filen har ändrats sedan du började redigera (det kan vara Claude som har ändrat den). Om du skriver över den går ändringarna förlorade.
 files-conflict-refused = Filen sparades inte. Den har ändrats sedan du började redigera (det kan vara Claude som har ändrat den). Om du skriver över den går ändringarna förlorade.
 files-overwrite = Skriv över

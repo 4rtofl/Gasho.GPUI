@@ -53,12 +53,13 @@ settings-notifications-on = { $count ->
    *[other] Увімкнено · { $count } видів
 }
 settings-notifications-off = Вимкнено
-settings-notifications-words = системні сповіщення сповіщати на цьому пристрої сповіщення на головній готово чекає на вас готовий до промпту помилка
+settings-notifications-words = дзвіночок системні сповіщення сповіщати на цьому пристрої сповіщення на головній готово чекає на вас готовий до промпту помилка
 
 settings-notify = Сповіщати на цьому пристрої
 settings-notify-description = Поки Gasho працює, системні сповіщення показують лише назву сеансу й вид сповіщення, але не зміст розмови. Коли Gasho на передньому плані, сповіщень на цьому пристрої немає.
 settings-notify-choose = Увімкніть, щоб вибрати, про що сповіщати.
 settings-notify-not-saved = Не вдалося зберегти налаштування сповіщень. { $error }
+settings-notify-not-shown = Не вдалося показати сповіщення на цьому пристрої: { $why }
 
 settings-home-notify = Сповіщення на екрані «Головна»
 settings-home-notify-description = Види сповіщень, які враховуються в списку на екрані «Головна», у числі біля пункту «Головна» та на дзвіночках бічної панелі й вкладок. Однаково на всіх пристроях. Сповіщення вимкнених видів усе одно зберігаються. Які з них надходять на цей пристрій, визначає «Сповіщати на цьому пристрої».
@@ -91,7 +92,7 @@ settings-agent-model-description-near = Модель і Effort для нових
 
 settings-model-own = Як налаштовано в { $agent } на робочому сервері
 settings-model-not-listed = Немає в списку
-settings-model-not-listed-claude = Немає в списку Claude Code на цьому робочому сервері
+settings-model-not-anywhere = Немає в списку на жодному робочому сервері
 settings-model-not-on-pro = Недоступно в плані Pro
 settings-more-models = Інші моделі
 settings-no-fable-on-pro = Fable недоступна на робочому сервері з планом Pro. Навіть якщо Fable — типова модель, сеанси там запускаються з типовою моделлю Claude Code.
@@ -128,6 +129,13 @@ settings-sidebar-value-items = { $count ->
    *[other] { $count } пунктів · сховано { $hidden }
 }
 settings-sidebar-words = заголовки worktree власні статуси пункти бічної панелі змінити порядок інші інструменти відновити початковий порядок
+settings-item-look = Вигляд пунктів бічної панелі
+settings-item-look-description = Як показувати пункти вгорі бічної панелі, від «Головна» до «Налаштування».
+settings-item-look-names = З назвами
+settings-item-look-standard = (типово)
+settings-item-look-tiles = Лише значки
+settings-item-look-not-saved = Не вдалося зберегти вигляд пунктів бічної панелі. { $error }
+settings-item-look-words = вигляд пунктів бічної панелі з назвами лише значки плитки
 
 settings-items = Пункти бічної панелі
 settings-items-description = Щоб змінити порядок, перетягуйте або натискайте ↑↓. Вимкніть пункт, доданий плагіном, щоб сховати його з бічної панелі; відкрити його можна буде в меню «Інші інструменти» над пунктом «Налаштування».
@@ -172,7 +180,7 @@ settings-plugin-description = Налаштування плагіна.
 ## バージョン
 
 settings-versions = Версії
-settings-versions-words = версії gasho-hub gasho-daemon gasho-gpui копіювати оновити
+settings-versions-words = версії gasho-hub gasho-daemon gasho-gpui API плагінів копіювати оновити
 settings-versions-description = Версії Gasho, які зараз працюють. Повідомляючи про проблему, скопіюйте їх усі й вставте у свій опис.
 settings-versions-hub = Сервер Gasho (gasho-hub)
 settings-versions-build = Збірка застосунку
@@ -189,10 +197,6 @@ settings-versions-open-updates = Відкрити оновлення на екр
 ## Errors
 
 settings-file-missing = Файл налаштувань не знайдено.
-settings-not-changed = Не вдалося змінити налаштування
-settings-not-changed-because = Не вдалося змінити налаштування. { $error }
-settings-change-timed-out = Час на зміну налаштування вичерпано.
-settings-change-connection-lost = З’єднання втрачено під час зміни налаштування.
 settings-not-saved = Не вдалося зберегти: { $error }
 settings-refused = Сервер Gasho відмовив.
 settings-no-answer = Відповідь не надійшла.

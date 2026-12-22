@@ -10,6 +10,7 @@ reactions-automations = Αυτοματισμοί
 reactions-automations-list = Όλοι οι αυτοματισμοί
 reactions-automations-none = Δεν υπάρχουν αυτοματισμοί. Για να δημιουργήσετε έναν, ζητήστε τον σε μια συνεδρία, π.χ. «Όταν γίνεται αξιολόγηση σε PR, εκτέλεσε το /auto-review-triage».
 reactions-with-chrome = Με Chrome
+reactions-with-chrome-tip = Οι συνεδρίες που ξεκινά έχουν το Claude in Chrome
 reactions-draft = Πρόχειρο (δεν έχει αποφασιστεί ακόμη τι κάνει και πότε)
 reactions-conditions = Συνθήκες: { $conditions }
 reactions-folder-undecided = Δεν έχει αποφασιστεί
@@ -35,6 +36,7 @@ reactions-older-daemon = Παλιό gasho-daemon σε: { $names }. Οι αυτο
 reactions-not-found = Αυτό το Reaction δεν βρέθηκε. Είτε διαγράφηκε είτε ο διακομιστής εργασίας του είναι offline.
 reactions-chat-preparing = Προετοιμασία της συνομιλίας…
 reactions-chat-failed = Δεν ήταν δυνατή η προετοιμασία της συνομιλίας.
+reactions-offline = Ο { $server } είναι offline. Μόλις συνδεθεί ξανά, μπορείτε να συνεχίσετε από εκεί που σταματήσατε.
 reactions-intro-draft = Αποφασίστε σε αυτή τη συνομιλία τι κάνει και πότε. Για παράδειγμα, γράψτε «Όταν μια αξιολόγηση ζητά αλλαγές σε PR του 4rtofl/Gasho.Epic, εκτέλεσε το /auto-review-triage στο worktree του».
 reactions-intro = Σε αυτή τη συνομιλία μπορείτε να αλλάξετε το συμβάν, τις συνθήκες και την προτροπή του ή να το βάλετε σε παύση. Κάθε φορά που εκτελείται, εδώ δημοσιεύεται τι έκανε.
 reactions-pause = Παύση
@@ -58,6 +60,7 @@ reactions-name-empty = Πληκτρολογήστε ένα όνομα.
 reactions-name-long = Το όνομα μπορεί να έχει έως { $max } χαρακτήρες.
 reactions-name-taken = Αυτός ο διακομιστής εργασίας έχει ήδη Reaction με αυτό το όνομα.
 reactions-not-created = Η δημιουργία απέτυχε.
+reactions-not-run = Η εκτέλεση απέτυχε.
 
 ## What starts it (src/automation.rs)
 
@@ -138,7 +141,7 @@ reactions-sort-automation = Ταξινόμηση: αυτοματισμός
 reactions-sort-reaction = Ταξινόμηση: Reaction
 reactions-name-deleted = { $name } (διαγράφηκε)
 reactions-history-not-loaded = Δεν ήταν δυνατή η φόρτωση του ιστορικού.
-reactions-failed = Η ενέργεια απέτυχε.
+reactions-history-failed = { $server }: { $why }
 
 ## A post in its conversation
 

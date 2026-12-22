@@ -45,6 +45,7 @@ tabs-history-open = Deschide
 
 tabs-home = Acasă
 tabs-session-account = Contul acestei sesiuni (nu cel implicit)
+tabs-session-api = Conexiunea API a acestei sesiuni ({ $model })
 tabs-waiting = Vă așteaptă
 tabs-files = Fișiere
 tabs-files-tip = Deschide fișierele din folderul acestei sesiuni

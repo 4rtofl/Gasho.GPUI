@@ -58,7 +58,6 @@ files-empty-file = Bu dosya boş.
 ## Saving a file
 
 files-not-saved = Dosya kaydedilemedi.
-files-write-uncertain = Bağlantı kesildiğinden dosyanın yazılıp yazılmadığı bilinmiyor.
 files-conflict = Bu dosya, siz düzenlemeye başladıktan sonra değişti (Claude değiştirmiş olabilir). Üzerine yazarsanız bu değişiklikler kaybolur.
 files-conflict-refused = Dosya kaydedilmedi. Siz düzenlemeye başladıktan sonra değişti (Claude değiştirmiş olabilir). Üzerine yazarsanız bu değişiklikler kaybolur.
 files-overwrite = Üzerine yaz

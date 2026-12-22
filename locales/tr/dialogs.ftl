@@ -6,7 +6,6 @@
 
 ## Several of the dialogs
 
-dialogs-lost = Bağlantı kesildiğinden sonuç bilinmiyor. İletilmediyse yeniden gönderin.
 dialogs-daemon-too-old = Bunu kullanmak için { $name } üzerindeki gasho-daemon’u 0.9.0 veya sonraki bir sürüme güncelleyin.
 dialogs-working-server = İş sunucusu
 dialogs-sessions = { $count } oturum
@@ -79,7 +78,6 @@ dialogs-changes-unpushed = { $count } push edilmemiş commit
 dialogs-worktree-kept = Şunları içerdiğinden silinmedi: { $changes }. Silerseniz bunlar kaybolur.
 dialogs-worktree-removing = Siliniyor.
 dialogs-worktree-server-gone = İş sunucusu artık listede değil.
-dialogs-worktree-remove-not-sent = Silme isteği gönderilmeden bağlantı kesildi.
 dialogs-bulk-remove-title = { $count } worktree silinsin mi?
 dialogs-bulk-remove-kept = Konuşmalar kendi iş sunucularında kalır.
 dialogs-bulk-remove-left-out = Silinmeyecek worktree’ler
@@ -157,5 +155,6 @@ dialogs-menu-account-add = { $server } üzerine ekle
 dialogs-menu-account-add-old = Bunun için gasho-daemon’u güncelleyin
 dialogs-menu-account-default = { $provider } için varsayılan yap
 dialogs-menu-account-cvp = CVP etkin
+dialogs-menu-account-cvp-note = Opus, Sonnet ve Mythos oturumlarında model adının yanında “CVP” göster
 dialogs-menu-account-remove = Kaldır…
 dialogs-menu-account-logout = Çıkış yap…

@@ -9,6 +9,8 @@
 devices-title = อุปกรณ์
 devices-machines = เครื่องรันงาน
 devices-browsers = เบราว์เซอร์
+devices-add-machine = ลงทะเบียนเครื่องรันงาน
+devices-add-browser = ลงทะเบียนเบราว์เซอร์
 devices-shown-once-connected = จะแสดงเมื่อเชื่อมต่อกับเซิร์ฟเวอร์ Gasho แล้ว
 devices-no-machines = ยังไม่มีเครื่องรันงาน
 devices-no-senju = ยังไม่มี Senju
@@ -45,6 +47,7 @@ devices-check-failed = ตรวจหาเวอร์ชันล่าสุ
 devices-latest-unknown = ยังไม่ทราบเวอร์ชันล่าสุด
 devices-all-latest = ทุกรายการเป็นเวอร์ชันล่าสุด
 devices-checked = ตรวจสอบล่าสุด { $ago }
+devices-check-now = ตรวจสอบเลย
 
 ## The steps of an update
 
@@ -69,6 +72,7 @@ devices-hub-version-unknown = gasho-hub · ไม่ทราบเวอร์�
 devices-version-unknown = ไม่ทราบเวอร์ชัน
 devices-not-connected-yet = ยังไม่ได้เชื่อมต่อ
 devices-this-device = อุปกรณ์นี้
+devices-last-seen = เชื่อมต่อล่าสุด
 devices-queued = รอคิวอยู่
 
 ## What a card says when something is to be done about it
@@ -100,11 +104,13 @@ devices-update-machine-title = อัปเดต gasho-daemon ใน “{ $name
 devices-revert-machine-title = ย้อน gasho-daemon ใน “{ $name }” กลับเป็น { $version } ไหม
 devices-update-hub-title = อัปเดตเซิร์ฟเวอร์ Gasho เป็น { $version } ไหม
 devices-revert-hub-title = ย้อนเซิร์ฟเวอร์ Gasho กลับเป็น { $version } ไหม
-devices-update-all-title = อัปเดต { $count } รายการตามลำดับไหม
+devices-update-all-title = อัปเดต { $count } รายการไหม
+devices-update-all-title-to = อัปเดต { $count } รายการเป็น { $version } ไหม
 devices-update-run = อัปเดต
 devices-revert-run = ย้อนกลับ
 devices-update-starting = กำลังเริ่ม…
 devices-changes-since = ดูการเปลี่ยนแปลงตั้งแต่ { $version } ใน GitHub
+devices-changes-tip = ดูการเปลี่ยนแปลงใน GitHub
 devices-machine-switches = สลับไปใช้ { $version } ที่ติดตั้งไว้แล้ว และรีสตาร์ต gasho-daemon
 devices-machine-installs = ติดตั้ง { $version } ตรวจสอบว่าเริ่มทำงานได้ แล้วจึงสลับและรีสตาร์ต gasho-daemon ถ้าไม่สำเร็จ จะไม่มีอะไรเปลี่ยนแปลง
 devices-machine-restart = เซสชันจะทำงานต่อโดยไม่หยุด ระหว่างรีสตาร์ต (ประมาณ 10 วินาที) Gasho จะไม่ได้รับข้อมูลจากเครื่องรันงานนี้
@@ -118,7 +124,7 @@ devices-hub-drains = ก่อนรีสตาร์ต จะรอให้�
 devices-hub-restart = ระหว่างรีสตาร์ต (ไม่กี่วินาที) จะเชื่อมต่อกับ Gasho ไม่ได้ เซสชันยังทำงานต่อในเครื่องรันงาน
 devices-hub-goes-back = ถ้าเวอร์ชันใหม่เริ่มไม่ถูกต้อง (หยุดภายใน 1 นาที) จะกลับไปใช้เวอร์ชันก่อนหน้าโดยอัตโนมัติ
 devices-hub-reloads = หน้าที่เปิดอยู่จะโหลดหน้าจอใหม่ เมื่อกลับมาเชื่อมต่อ หน้าที่มีข้อความค้างในช่องข้อความ จะถามก่อนโหลดใหม่
-devices-update-all-note = อัปเดตจากบนลงล่าง ทีละรายการเมื่อรายการก่อนหน้าเสร็จ รายการที่ไม่สำเร็จจะคงเดิม แล้วทำรายการที่เหลือต่อ ถ้าออกจากหน้านี้ จะไม่อัปเดตรายการที่เหลือ
+devices-update-all-note = อัปเดตตามลำดับจากบนลงล่าง เซสชันจะไม่หยุด ถ้าออกจากหน้านี้ จะไม่อัปเดตรายการที่เหลือ
 
 ## Why an update did not go
 
@@ -127,7 +133,6 @@ devices-start-unconfirmed = ยืนยันไม่ได้ว่าเร�
 devices-start-failed = เริ่มอัปเดตไม่ได้
 devices-start-failed-why = เริ่มอัปเดตไม่ได้
 devices-not-started = เริ่มอัปเดตเป็น { $version } ไม่ได้ { $why }
-devices-result-unknown = การเชื่อมต่อกับเซิร์ฟเวอร์ Gasho ขาดหาย จึงไม่ทราบผลลัพธ์
 devices-gave-up = การอัปเดตเป็น { $version } ไม่เสร็จภายใน 10 นาที จึงทำรายการถัดไปโดยไม่รอ
 
 ## The dialogs that rename a device and take its registration back
@@ -156,6 +161,7 @@ devices-code-expired = หมดอายุ
 devices-code-again = ขอรหัสใหม่
 devices-register-browser = เปิด Gasho ในอุปกรณ์ใหม่ แล้วป้อนรหัสนี้
 devices-register-machine = รันคำสั่งนี้ในเครื่องที่จะลงทะเบียน
+devices-register-copy = คัดลอกรหัสลงทะเบียน
 
 ## Claude Codes started outside Gasho (src/outside.rs)
 

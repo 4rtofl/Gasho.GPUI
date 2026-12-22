@@ -10,6 +10,7 @@ reactions-automations = Automatiseringen
 reactions-automations-list = Alle automatiseringen
 reactions-automations-none = Er zijn geen automatiseringen. Vraag er in een sessie om, bijvoorbeeld met “Voer /auto-review-triage uit als een PR een review krijgt.”
 reactions-with-chrome = Met Chrome
+reactions-with-chrome-tip = Gestarte sessies hebben Claude in Chrome
 reactions-draft = Concept (wat er gebeurt en wanneer staat nog niet vast)
 reactions-conditions = Voorwaarden: { $conditions }
 reactions-folder-undecided = Staat nog niet vast
@@ -35,6 +36,7 @@ reactions-older-daemon = gasho-daemon is verouderd op { $names }, dus de automat
 reactions-not-found = Deze Reaction is niet te vinden. De Reaction is verwijderd of de werkserver ervan is offline.
 reactions-chat-preparing = Het gesprek wordt voorbereid…
 reactions-chat-failed = Kon het gesprek niet voorbereiden.
+reactions-offline = { $server } is offline. Zodra de verbinding er weer is, kun je het gesprek voortzetten.
 reactions-intro-draft = Bepaal in dit gesprek wat de Reaction doet en wanneer. Schrijf bijvoorbeeld “Als een review wijzigingen vraagt in een PR in 4rtofl/Gasho.Epic, voer dan /auto-review-triage uit in de worktree ervan.”
 reactions-intro = In dit gesprek kun je de gebeurtenis, de voorwaarden en de prompt wijzigen of de Reaction pauzeren. Elke keer dat de Reaction wordt uitgevoerd, verschijnt het resultaat hier.
 reactions-pause = Pauzeren
@@ -58,6 +60,7 @@ reactions-name-empty = Voer een naam in.
 reactions-name-long = Namen mogen maximaal { $max } tekens lang zijn.
 reactions-name-taken = Deze werkserver heeft al een Reaction met die naam.
 reactions-not-created = Maken is niet gelukt.
+reactions-not-run = Uitvoeren is niet gelukt.
 
 ## What starts it (src/automation.rs)
 
@@ -138,7 +141,7 @@ reactions-sort-automation = Sorteren: automatisering
 reactions-sort-reaction = Sorteren: Reaction
 reactions-name-deleted = { $name } (verwijderd)
 reactions-history-not-loaded = Kon de geschiedenis niet laden.
-reactions-failed = Dat is niet gelukt.
+reactions-history-failed = { $server }: { $why }
 
 ## A post in its conversation
 

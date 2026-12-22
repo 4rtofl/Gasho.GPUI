@@ -6,7 +6,6 @@
 
 ## Several of the dialogs
 
-dialogs-lost = Spojení se přerušilo, takže výsledek není známý. Pokud se nic neodeslalo, odešlete to znovu.
 dialogs-daemon-too-old = Chcete-li tuto funkci používat, aktualizujte gasho-daemon na pracovním serveru { $name } na verzi 0.9.0 nebo novější.
 dialogs-working-server = Pracovní server
 dialogs-sessions = { $count ->
@@ -103,7 +102,6 @@ dialogs-changes-unpushed = { $count ->
 dialogs-worktree-kept = Nesmazáno, protože worktree obsahuje: { $changes }. Smazáním byste o ně přišli.
 dialogs-worktree-removing = Právě se maže.
 dialogs-worktree-server-gone = Jeho pracovní server už není v seznamu.
-dialogs-worktree-remove-not-sent = Spojení se přerušilo dřív, než se odeslal požadavek na smazání.
 dialogs-bulk-remove-title = Smazat { $count } worktree?
 dialogs-bulk-remove-kept = Konverzace zůstanou na svých pracovních serverech.
 dialogs-bulk-remove-left-out = Worktree, které se nesmažou
@@ -189,5 +187,6 @@ dialogs-menu-account-add = Přidat na pracovní server { $server }
 dialogs-menu-account-add-old = Nejdřív aktualizujte gasho-daemon
 dialogs-menu-account-default = Nastavit výchozí pro { $provider }
 dialogs-menu-account-cvp = CVP zapnuto
+dialogs-menu-account-cvp-note = Zobrazuje „CVP“ u názvu modelu v relacích Opus, Sonnet a Mythos
 dialogs-menu-account-remove = Odebrat…
 dialogs-menu-account-logout = Odhlásit…

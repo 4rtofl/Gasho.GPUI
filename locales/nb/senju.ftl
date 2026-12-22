@@ -37,7 +37,6 @@ senju-ask-refuse-tip = Avslår og spør ikke igjen i denne økten. { $agent } f�
 senju-revoke = Trekk tilbake
 senju-grant = Gi skjermtilgang
 senju-not-revoked = Kunne ikke trekke det tilbake.
-senju-connection-lost = Tilkoblingen ble brutt, så resultatet er ukjent.
 
 ## The dialog that allows a session a screen
 

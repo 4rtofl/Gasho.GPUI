@@ -12,13 +12,17 @@ app-notification-question = Η συνεδρία { $session } έχει μια ε�
 app-notification-plan = Η συνεδρία { $session } περιμένει να εγκρίνετε το σχέδιό της
 app-notification-permission = Η συνεδρία { $session } περιμένει την άδειά σας
 app-notification-idle = Η συνεδρία { $session } είναι έτοιμη για προτροπή
+app-notice-done = Η απάντηση ολοκληρώθηκε
+app-notice-permission = Σας περιμένει
+app-notice-idle = Έτοιμη για προτροπή
+app-notice-error = Σταμάτησε με σφάλμα
 app-notification-open = Άνοιγμα
 
 ## Before the connection (src/ui/auth.rs)
 
-app-connecting = Σύνδεση με το gasho-hub…
-app-connect-failed = Δεν είναι δυνατή η σύνδεση με το gasho-hub
-app-connect-failed-note = Ελέγξτε το URL του διακομιστή και συνδεθείτε ξανά.
+app-connecting = Σύνδεση με τον διακομιστή Gasho…
+app-connect-failed = Δεν είναι δυνατή η σύνδεση με τον διακομιστή Gasho
+app-connect-failed-note = Γίνονται αυτόματα νέες προσπάθειες σύνδεσης. Αν αλλάξατε το URL, πατήστε «Επανασύνδεση».
 app-server-url = URL διακομιστή
 app-reconnect = Επανασύνδεση
 app-register-again = Νέα καταχώριση
@@ -81,7 +85,6 @@ app-palette-folder = Φάκελος { $folder }
 
 ## The fields made with the window (src/ui/mod.rs): what each says while it is empty
 
-app-new-name = Νέο όνομα
 app-new-heading-name = Όνομα νέας επικεφαλίδας
 app-heading-name = Όνομα επικεφαλίδας
 app-filter-conversations = Φιλτράρισμα ανά προτροπή ή πρώτη γραμμή
@@ -102,12 +105,9 @@ app-agent-needs-model = Για να το χρησιμοποιήσετε, ορί�
 app-agent-needs-login = Για να το χρησιμοποιήσετε, εκτελέστε { $command } στον { $server }.
 app-agent-not-checked = Δεν είναι δυνατός ο έλεγχος του { $agent } στον { $server }.
 app-launch-tip = { $action }: { $agent } (δεξί κλικ ή παρατεταμένο πάτημα για επιλογή πράκτορα)
-app-no-server-launches = Κανένας διακομιστής εργασίας δεν μπορεί να ξεκινήσει συνεδρία.
 app-folder-missing = Πληκτρολογήστε έναν φάκελο.
 app-launched = Ξεκίνησε
 app-launched-warning = Ξεκίνησε ({ $warning })
-app-launch-failed = Η έναρξη απέτυχε
-app-launch-failed-why = Η έναρξη απέτυχε: { $error }
 app-not-launched = Η έναρξη απέτυχε.
 app-not-launched-in = Νέα συνεδρία στο «{ $worktree }»: { $why }
 app-unknown-reason = άγνωστη αιτία
@@ -116,21 +116,13 @@ app-register-folder-in-menu = Μπορείτε να προσθέσετε αυτ�
 
 ## The open session (src/ui/mod.rs)
 
-app-result-lost = Η σύνδεση χάθηκε πριν επιστραφεί το αποτέλεσμα. Αν δεν έφτασε, στείλτε το ξανά.
-app-refused = Το gasho-hub δεν το δέχτηκε: { $error }
 app-send-failed = Η αποστολή απέτυχε
-app-send-failed-why = Η αποστολή απέτυχε: { $error }
 app-not-sent = Η αποστολή απέτυχε.
 app-sent-unknown = Η σύνδεση με τον διακομιστή Gasho χάθηκε, οπότε η προτροπή σας ίσως δεν στάλθηκε. Μια προτροπή που φτάνει ενώ εργάζεται το Claude εμφανίζεται στη συνομιλία μόλις ολοκληρωθεί η εργασία. Αν δεν εμφανιστεί, επαναφέρετέ την στο πλαίσιο μηνύματος και στείλτε την ξανά.
 app-sent-unknown-unread = Η σύνδεση με τον διακομιστή Gasho χάθηκε, οπότε η προτροπή σας ίσως δεν στάλθηκε. Μια προτροπή που φτάνει ενώ εργάζεται το Claude εμφανίζεται στη συνομιλία μόλις ολοκληρωθεί η εργασία. Κάντε κύλιση προς τα πάνω για να φορτωθούν όσα ειπώθηκαν όσο δεν υπήρχε σύνδεση. Αν δεν είναι ούτε εκεί, επαναφέρετέ την στο πλαίσιο μηνύματος και στείλτε την ξανά.
-app-hub-connection-lost = Η σύνδεση με το gasho-hub χάθηκε.
-app-resume-unknown = Η σύνδεση χάθηκε, οπότε η συνεδρία ίσως δεν συνεχίστηκε.
-app-stopped = Διακόπηκε
-app-stop-failed = Η διακοπή απέτυχε
 app-task-not-stopped = Η διακοπή απέτυχε.
-app-task-stop-failed = Η διακοπή απέτυχε
 app-not-answered = Δεν ήταν δυνατή η αποστολή της απάντησης.
-app-cancel-failed = Η ακύρωση απέτυχε
+app-cancel-failed = Η ακύρωση απέτυχε.
 app-background-not-kept = Δεν ήταν δυνατό να αποθηκευτεί αν η λίστα παρασκηνίου είναι ανοιχτή. { $error }
 app-skills-outdated = Το gasho-daemon αυτού του διακομιστή εργασίας είναι πολύ παλιό και δεν μπορεί να προτείνει δεξιότητες. Ενημερώστε το gasho-daemon.
 app-skills-failed = Δεν ήταν δυνατή η φόρτωση των δεξιοτήτων: { $error }
@@ -151,14 +143,13 @@ app-file-not-saved = Η αποθήκευση απέτυχε: { $error }
 
 app-history-not-loaded = Δεν ήταν δυνατή η φόρτωση των προηγούμενων συνομιλιών.
 app-history-not-reopened = Δεν ήταν δυνατό να ανοίξει ξανά η συνομιλία.
-app-history-read-failed = Δεν ήταν δυνατή η φόρτωση του ιστορικού. { $error }
-app-history-resume-failed = Η συνέχιση απέτυχε. { $error }
 
 ## Told over the page (src/ui/mod.rs)
 
 app-log-out-failed = Η αποσύνδεση απέτυχε: { $error }
-app-not-marked-read = Δεν ήταν δυνατή η σήμανση των ειδοποιήσεων ως διαβασμένων: { $error }
-app-worktree-not-moved = Δεν ήταν δυνατή η μετακίνηση του «{ $worktree }» ({ $reason }).
+app-worktree-not-moved = Δεν ήταν δυνατή η μετακίνηση: { $worktrees } ({ $reason }).
+app-worktree-not-moved-first = «{ $worktree }»
+app-worktree-not-moved-next = { $worktrees }, «{ $worktree }»
 app-sidebar-not-kept = Δεν ήταν δυνατή η αποθήκευση της κατάστασης της πλαϊνής γραμμής. { $error }
 
 ## An agent on a working server (src/state.rs)
@@ -215,22 +206,24 @@ app-config-failed = Δεν είναι δυνατή η ανάγνωση ή η ε�
 
 ## Errors of gasho-hub's answers (src/hub.rs)
 
-app-hub-unauthorized = Η καταχώριση αυτής της συσκευής δεν ισχύει πια. Καταχωρίστε την ξανά.
+app-hub-unauthorized = Αυτή η συσκευή δεν είναι καταχωρισμένη.
 app-hub-too-old = Αυτό το gasho-hub είναι πολύ παλιό. Το πρωτόκολλό του είναι το { $protocol } και αυτή η εφαρμογή λειτουργεί με τα { $from }–{ $to }.
 app-hub-too-new = Αυτή η εφαρμογή GPUI είναι πολύ παλιά. Το πρωτόκολλο του gasho-hub είναι το { $protocol } και αυτή η εφαρμογή λειτουργεί με τα { $from }–{ $to }.
 app-hub-url = Το URL πρέπει να αρχίζει με http:// ή https://: { $url }
-app-hub-not-there = Το { $url } δεν απαντά ως gasho-hub ({ $why }). { $then }
-app-hub-not-where-told = Το { $hub }, στο οποίο παραπέμπει το { $url }, δεν απαντά ως gasho-hub ({ $why })
-app-hub-no-answer = Δεν είναι δυνατή η σύνδεση: { $error }
-app-hub-unreachable = Δεν είναι δυνατή η σύνδεση με το gasho-hub: { $error }
-app-hub-status = Το { $what } επέστρεψε { $status }
-app-hub-status-why = Το gasho-hub επέστρεψε { $status }: { $why }
-app-hub-odd-answer = Η απάντηση από το { $path } δεν έχει τη μορφή του gasho-hub
+app-hub-not-there = Το { $url } δεν απαντά ως διακομιστής Gasho ({ $why }). { $then }
+app-hub-not-where-told = Το { $hub }, στο οποίο παραπέμπει το { $url }, δεν απαντά ως διακομιστής Gasho ({ $why })
+app-hub-unreachable = Δεν είναι δυνατή η σύνδεση με τον διακομιστή Gasho.
+app-hub-status = Το { $path } επέστρεψε { $status }
+app-hub-status-alone = Ο διακομιστής Gasho επέστρεψε { $status }
+app-hub-status-why = Ο διακομιστής Gasho επέστρεψε { $status }: { $why }
+app-hub-odd-answer = Η απάντηση από το { $path } δεν έχει τη μορφή απάντησης διακομιστή Gasho
 app-hub-not-ok = Το { $path } επέστρεψε ok: false
-app-hub-path-unread = Δεν είναι δυνατή η ανάγνωση του { $path }: { $error }
 app-hub-not-json = Η απάντηση από το { $path } δεν είναι JSON με { "{" }"hub"{ "}" }
 app-hub-not-url = Το hub στο { $path } δεν είναι URL: { $value }
-app-hub-no-cookie = Η απάντηση του gasho-hub δεν έχει cookie gasho_device
+app-hub-no-cookie = Η απάντηση του διακομιστή Gasho δεν έχει cookie gasho_device
+app-hub-refused-too-often = Έγιναν πάρα πολλές προσπάθειες. Περιμένετε λίγα λεπτά και πληκτρολογήστε ξανά τον κωδικό.
+app-hub-refused-code = Ο κωδικός είναι λανθασμένος, έχει ήδη χρησιμοποιηθεί ή έχει λήξει.
+app-hub-refused = Σφάλμα ({ $status }): { $why }
 app-hub-answer-unread = Δεν είναι δυνατή η ανάγνωση της απάντησης: { $error }
 app-hub-file-unread = Δεν ήταν δυνατή η ανάγνωση του αρχείου ({ $status })
 app-hub-file-unread-why = Δεν ήταν δυνατή η ανάγνωση του αρχείου ({ $status }): { $why }
@@ -251,7 +244,6 @@ app-ws-url = Δεν είναι δυνατή η σύνδεση με το { $url }
 app-ws-cookie = Δεν είναι δυνατή η τοποθέτηση του αποθηκευμένου token σε cookie
 app-ws-no-wait = Δεν είναι δυνατή η προετοιμασία της αναμονής για το WebSocket: { $error }
 app-ws-no-thread = Δεν είναι δυνατή η έναρξη του νήματος του WebSocket: { $error }
-app-ws-over = Η σύνδεση με το gasho-hub είναι κλειστή
 app-ws-handshake = Έληξε ο χρόνος αναμονής της χειραψίας
 app-ws-ping = Το gasho-hub δεν απαντά στα ping
 app-ws-closed = Το gasho-hub έκλεισε τη σύνδεση

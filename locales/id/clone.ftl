@@ -8,7 +8,7 @@
 
 clone-launch-title = Mulai sesi baru
 clone-launch-note = Memulai sesi di server kerja. Anda dapat mengetik ke sesi itu dari Gasho.
-clone-launch-note-claude = Menjalankan claude --remote-control di server kerja. Anda dapat mengetik ke sesi itu dari Gasho, dan juga menggunakannya dari aplikasi resmi.
+clone-launch-note-claude = Menjalankan { $command } di server kerja. Anda dapat mengetik ke sesi itu dari Gasho, dan juga menggunakannya dari aplikasi resmi.
 clone-launch-no-server = Tidak ada server kerja yang dapat memulai sesi. Diperlukan server kerja yang terhubung dan dapat membuka terminal untuk sesi (lihat baris tentang terminal di gasho-daemon doctor).
 clone-launch-server = Server kerja
 clone-launch-name = Nama (opsional)
@@ -36,12 +36,12 @@ clone-launch-new-folder-name = Nama folder yang akan dibuat di dalam folder terp
 clone-launch-make = Buat
 clone-launch-making = Membuat…
 clone-launch-made = Folder dibuat dan dipilih
-clone-launch-not-made = Gagal membuat folder
+clone-launch-not-made = Gagal membuat folder.
 clone-launch-repo = Repositori (owner/name atau URL GitHub)
 clone-launch-repo-example = Contoh: owner/repo
 clone-launch-clone-name = Nama folder (opsional; jika kosong, nama repositori digunakan)
 clone-launch-clone-name-empty = Masukkan nama folder tujuan clone.
-clone-launch-clone-note = Menjalankan gh repo clone dengan GitHub CLI di { $server }. gh harus sudah login. Repositori besar memerlukan beberapa menit.
+clone-launch-clone-note = Menjalankan { $command } dengan GitHub CLI di { $server }. gh harus sudah login. Repositori besar memerlukan beberapa menit.
 clone-launch-clone = Clone
 clone-launch-cloning = Meng-clone…
 clone-launch-cloned = { $repo } sudah di-clone

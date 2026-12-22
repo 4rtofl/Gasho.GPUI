@@ -38,6 +38,7 @@ plugins-actions = { $count ->
    *[other] { $count } åtgärder
 }
 plugins-asks = Vad tillägget ber Gasho göra
+plugins-runs = Kommandon som tillägget kör
 plugins-install = Installera
 plugins-installing = Installerar…
 plugins-installed = Installerat
@@ -54,6 +55,7 @@ plugins-may-remove-session = Radera sessioner
 plugins-may-remove-worktree = Radera worktrees
 plugins-may-notification = Ta emot notiser från sessioner
 plugins-may-terminal = Öppna terminaler
+plugins-may-process = Köra kommandon
 plugins-permissions = Behörigheter: { $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
@@ -120,8 +122,6 @@ plugins-not-updated = Kunde inte uppdatera tillägget.
 plugins-not-updated-to = Kunde inte uppdatera till { $version }.
 plugins-not-removed = Kunde inte ta bort tillägget.
 plugins-failed-why = { $failed } { $why }
-plugins-waiting = En annan ändring pågår fortfarande.
 plugins-is-missing = Tillägget är inte installerat.
 plugins-is-disabled = Tillägget är inaktiverat.
 plugins-api-unsupported = Den här versionen av tilläggs-API:et stöds inte.
-plugins-result-unknown = Anslutningen till Gasho-servern bröts, så resultatet är okänt.

@@ -10,6 +10,7 @@ reactions-automations = Автоматизації
 reactions-automations-list = Усі автоматизації
 reactions-automations-none = Автоматизацій немає. Щоб створити, попросіть про це в сеансі, наприклад: «Коли PR отримає рев’ю, запусти /auto-review-triage».
 reactions-with-chrome = Із Chrome
+reactions-with-chrome-tip = У сеансах, які вона запускає, доступний Claude in Chrome
 reactions-draft = Чернетка (ще не вирішено, що й коли робити)
 reactions-conditions = Умови: { $conditions }
 reactions-folder-undecided = Ще не вирішено
@@ -35,6 +36,7 @@ reactions-older-daemon = На { $names } старий gasho-daemon, тож ав�
 reactions-not-found = Цю Reaction не знайдено. Її видалено, або її робочий сервер офлайн.
 reactions-chat-preparing = Підготовка розмови…
 reactions-chat-failed = Не вдалося підготувати розмову.
+reactions-offline = { $server } офлайн. Коли з’єднання відновиться, розмову можна буде продовжити.
 reactions-intro-draft = Вирішіть у цій розмові, що й коли робити. Наприклад, напишіть: «Коли рев’ю PR у 4rtofl/Gasho.Epic вимагає змін, запусти /auto-review-triage в його worktree».
 reactions-intro = У цій розмові можна змінити подію, умови й промпт або призупинити Reaction. Після кожного запуску тут з’являється допис про те, що зроблено.
 reactions-pause = Призупинити
@@ -58,6 +60,7 @@ reactions-name-empty = Введіть назву.
 reactions-name-long = Назва може містити до { $max } символів.
 reactions-name-taken = На цьому робочому сервері вже є Reaction із такою назвою.
 reactions-not-created = Не вдалося створити.
+reactions-not-run = Не вдалося запустити.
 
 ## What starts it (src/automation.rs)
 
@@ -140,7 +143,7 @@ reactions-sort-automation = Сортування: автоматизація
 reactions-sort-reaction = Сортування: Reaction
 reactions-name-deleted = { $name } (видалено)
 reactions-history-not-loaded = Не вдалося завантажити історію.
-reactions-failed = Не вдалося виконати.
+reactions-history-failed = { $server }: { $why }
 
 ## A post in its conversation
 

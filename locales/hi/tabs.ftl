@@ -43,6 +43,7 @@ tabs-history-open = खोलें
 
 tabs-home = होम
 tabs-session-account = इस सेशन का अकाउंट (डिफ़ॉल्ट नहीं)
+tabs-session-api = इस सेशन का API कनेक्शन ({ $model })
 tabs-waiting = आपका इंतज़ार
 tabs-files = फ़ाइलें
 tabs-files-tip = इस सेशन के फ़ोल्डर की फ़ाइलें खोलें

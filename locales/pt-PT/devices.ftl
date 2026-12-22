@@ -9,6 +9,8 @@
 devices-title = Dispositivos
 devices-machines = Servidores de trabalho
 devices-browsers = Browsers
+devices-add-machine = Registar um servidor de trabalho
+devices-add-browser = Registar um browser
 devices-shown-once-connected = Aparece quando houver ligação ao servidor Gasho.
 devices-no-machines = Ainda não há servidores de trabalho
 devices-no-senju = Ainda não há nenhum Senju
@@ -51,6 +53,7 @@ devices-check-failed = Não foi possível procurar as versões mais recentes
 devices-latest-unknown = As versões mais recentes ainda não são conhecidas
 devices-all-latest = Está tudo atualizado
 devices-checked = Verificado { $ago }
+devices-check-now = Verificar agora
 
 ## The steps of an update
 
@@ -81,6 +84,7 @@ devices-hub-version-unknown = gasho-hub · versão desconhecida
 devices-version-unknown = versão desconhecida
 devices-not-connected-yet = Ainda sem ligação
 devices-this-device = Este dispositivo
+devices-last-seen = Última ligação
 devices-queued = Em fila
 
 ## What a card says when something is to be done about it
@@ -114,12 +118,17 @@ devices-update-hub-title = Atualizar o servidor Gasho para { $version }?
 devices-revert-hub-title = Reverter o servidor Gasho para { $version }?
 devices-update-all-title = { $count ->
     [one] Atualizar { $count } item?
-   *[other] Atualizar { $count } itens por ordem?
+   *[other] Atualizar { $count } itens?
+}
+devices-update-all-title-to = { $count ->
+    [one] Atualizar { $count } item para { $version }?
+   *[other] Atualizar { $count } itens para { $version }?
 }
 devices-update-run = Atualizar
 devices-revert-run = Reverter
 devices-update-starting = A começar…
 devices-changes-since = Ver no GitHub o que mudou desde { $version }
+devices-changes-tip = Ver as alterações no GitHub
 devices-machine-switches = Muda para a versão { $version }, que já está instalada, e reinicia o gasho-daemon.
 devices-machine-installs = Instala a versão { $version }, verifica se consegue iniciar, muda para ela e reinicia o gasho-daemon. Se algo falhar, nada é alterado.
 devices-machine-restart = As sessões continuam a funcionar. Durante o reinício (cerca de 10 segundos), o Gasho não recebe nada deste servidor de trabalho.
@@ -142,7 +151,7 @@ devices-hub-drains = Antes de reiniciar, espera que os comandos em curso termine
 devices-hub-restart = Durante o reinício (alguns segundos), não é possível ligar ao Gasho. As sessões continuam a funcionar nos servidores de trabalho.
 devices-hub-goes-back = Se a nova versão não iniciar corretamente (se parar em menos de 1 minuto), a versão anterior é reposta automaticamente.
 devices-hub-reloads = As páginas abertas recarregam com os novos ecrãs quando a ligação for restabelecida. Uma página com um rascunho por enviar na caixa de mensagem pergunta antes de recarregar.
-devices-update-all-note = São atualizados de cima para baixo, cada um depois de o anterior terminar. Se um falhar, fica como estava e os restantes continuam. Se sair deste ecrã, os restantes não são atualizados.
+devices-update-all-note = São atualizados de cima para baixo. As sessões continuam a funcionar. Se sair deste ecrã, os restantes não são atualizados.
 
 ## Why an update did not go
 
@@ -151,7 +160,6 @@ devices-start-unconfirmed = Não foi possível confirmar que a atualização com
 devices-start-failed = Não foi possível começar a atualização.
 devices-start-failed-why = Não foi possível começar a atualização
 devices-not-started = Não foi possível começar a atualização para { $version }. { $why }
-devices-result-unknown = A ligação ao servidor Gasho foi perdida, por isso o resultado é desconhecido.
 devices-gave-up = A atualização para { $version } não terminou em 10 minutos, por isso as restantes avançaram sem esperar por ela.
 
 ## The dialogs that rename a device and take its registration back
@@ -180,6 +188,7 @@ devices-code-expired = Expirado
 devices-code-again = Obter novo código
 devices-register-browser = Abra o Gasho no novo dispositivo e introduza este código.
 devices-register-machine = Execute este comando na máquina que quer registar.
+devices-register-copy = Copiar o código de registo
 
 ## Claude Codes started outside Gasho (src/outside.rs)
 

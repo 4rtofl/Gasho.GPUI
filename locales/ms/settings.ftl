@@ -48,12 +48,13 @@ settings-sample-tested = Menambah satu ujian untuk `LoginForm`
 settings-notifications = Pemberitahuan
 settings-notifications-on = Hidup · { $count } jenis
 settings-notifications-off = Mati
-settings-notifications-words = pemberitahuan desktop beritahu pemberitahuan pada peranti ini pemberitahuan pada Laman utama selesai menunggu anda sedia untuk input ralat
+settings-notifications-words = loceng pemberitahuan desktop beritahu pemberitahuan pada peranti ini pemberitahuan pada Laman utama selesai menunggu anda sedia untuk input ralat
 
 settings-notify = Pemberitahuan pada peranti ini
 settings-notify-description = Semasa Gasho berjalan, pemberitahuan sistem hanya memaparkan nama sesi dan jenis pemberitahuan, bukan kandungan perbualan. Peranti ini tidak menerima pemberitahuan semasa Gasho berada di hadapan.
 settings-notify-choose = Hidupkan untuk memilih jenis pemberitahuan yang anda terima.
 settings-notify-not-saved = Tidak dapat menyimpan tetapan pemberitahuan. { $error }
+settings-notify-not-shown = Tidak dapat memaparkan pemberitahuan pada peranti ini: { $why }
 
 settings-home-notify = Pemberitahuan pada Laman utama
 settings-home-notify-description = Jenis yang dipaparkan dalam senarai pada Laman utama, dalam nombor di sebelah “Laman utama”, dan pada loceng dalam bar sisi dan tab. Sama pada setiap peranti. Pemberitahuan bagi jenis yang anda matikan tetap disimpan. “Pemberitahuan pada peranti ini” menentukan jenis yang sampai ke peranti ini.
@@ -86,7 +87,7 @@ settings-agent-model-description-near = Model dan Effort untuk sesi { $agent } b
 
 settings-model-own = Seperti yang ditetapkan dalam { $agent } pada pelayan kerja
 settings-model-not-listed = Tiada dalam senarai
-settings-model-not-listed-claude = Tiada dalam senarai Claude Code pada pelayan kerja ini
+settings-model-not-anywhere = Tiada dalam senarai mana-mana pelayan kerja
 settings-model-not-on-pro = Tidak tersedia dengan pelan Pro
 settings-more-models = Model lain
 settings-no-fable-on-pro = Fable tidak boleh digunakan pada pelayan kerja dengan pelan Pro. Walaupun Fable ialah model lalai, sesi di sana dimulakan dengan model lalai Claude Code.
@@ -113,6 +114,13 @@ settings-sidebar-value-no-headings = Tiada tajuk worktree
 settings-sidebar-value-headings = { $count } tajuk worktree
 settings-sidebar-value-items = { $count } item · { $hidden } disembunyikan
 settings-sidebar-words = tajuk worktree status anda sendiri item bar sisi susun semula alat lain pulihkan susunan asal
+settings-item-look = Paparan item bar sisi
+settings-item-look-description = Cara item di bahagian atas bar sisi dipaparkan, dari Laman utama hingga Tetapan.
+settings-item-look-names = Dengan nama
+settings-item-look-standard = (lalai)
+settings-item-look-tiles = Ikon sahaja
+settings-item-look-not-saved = Tidak dapat menyimpan paparan item bar sisi. { $error }
+settings-item-look-words = paparan item bar sisi dengan nama ikon sahaja jubin
 
 settings-items = Item bar sisi
 settings-items-description = Seret atau gunakan ↑↓ untuk menyusun semula. Matikan item yang ditambah oleh pemalam untuk menyembunyikannya daripada bar sisi; anda masih boleh membukanya daripada “Alat lain” di atas “Tetapan”.
@@ -147,7 +155,7 @@ settings-plugin-description = Tetapan pemalam ini.
 ## バージョン
 
 settings-versions = Versi
-settings-versions-words = versi gasho-hub gasho-daemon gasho-gpui salin kemas kini
+settings-versions-words = versi gasho-hub gasho-daemon gasho-gpui API pemalam salin kemas kini
 settings-versions-description = Versi Gasho yang sedang berjalan. Apabila anda melaporkan masalah, salin semuanya dan tampalkan dalam laporan.
 settings-versions-hub = Pelayan Gasho (gasho-hub)
 settings-versions-build = Binaan aplikasi
@@ -164,10 +172,6 @@ settings-versions-open-updates = Buka kemas kini pada skrin Peranti
 ## Errors
 
 settings-file-missing = Fail tetapan tidak ditemui.
-settings-not-changed = Tidak dapat menukar tetapan
-settings-not-changed-because = Tidak dapat menukar tetapan. { $error }
-settings-change-timed-out = Pertukaran tetapan tamat masa.
-settings-change-connection-lost = Sambungan terputus semasa menukar tetapan.
 settings-not-saved = Tidak dapat menyimpannya: { $error }
 settings-refused = Pelayan Gasho menolaknya.
 settings-no-answer = Tiada jawapan diterima.

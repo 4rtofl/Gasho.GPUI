@@ -52,12 +52,13 @@ settings-notifications-on = { $count ->
    *[other] Activate · { $count } de tipuri
 }
 settings-notifications-off = Dezactivate
-settings-notifications-words = notificări pe desktop notifică pe acest dispozitiv notificări în Acasă finalizat vă așteaptă gata de un nou prompt eroare
+settings-notifications-words = clopoțel notificări pe desktop notifică pe acest dispozitiv notificări în Acasă finalizat vă așteaptă gata de un nou prompt eroare
 
 settings-notify = Notifică pe acest dispozitiv
 settings-notify-description = Cât timp rulează Gasho, notificările de sistem afișează doar numele sesiunii și tipul notificării, niciodată conținutul conversației. Acest dispozitiv nu primește notificări cât timp Gasho este în prim-plan.
 settings-notify-choose = Activați această opțiune pentru a alege despre ce primiți notificări.
 settings-notify-not-saved = Nu s-au putut salva setările pentru notificări. { $error }
+settings-notify-not-shown = Nu s-a putut afișa o notificare pe acest dispozitiv: { $why }
 
 settings-home-notify = Notificări în Acasă
 settings-home-notify-description = Tipurile afișate în lista din Acasă, în numărul de lângă „Acasă” și pe clopoțeii din bara laterală și de pe file. La fel pe toate dispozitivele. Notificările de tipurile dezactivate se păstrează totuși. „Notifică pe acest dispozitiv” stabilește care dintre ele ajung pe acest dispozitiv.
@@ -90,7 +91,7 @@ settings-agent-model-description-near = Modelul și nivelul Effort pentru sesiun
 
 settings-model-own = Ca în setările { $agent } de pe serverul de lucru
 settings-model-not-listed = Nu este în listă
-settings-model-not-listed-claude = Nu este în lista Claude Code de pe acest server de lucru
+settings-model-not-anywhere = Nu este în lista niciunui server de lucru
 settings-model-not-on-pro = Indisponibil în planul Pro
 settings-more-models = Alte modele
 settings-no-fable-on-pro = Fable nu poate fi folosit pe un server de lucru cu planul Pro. Chiar dacă Fable este modelul implicit, sesiunile de acolo pornesc cu modelul implicit al Claude Code.
@@ -125,6 +126,13 @@ settings-sidebar-value-items = { $count ->
    *[other] { $count } de elemente · ascunse: { $hidden }
 }
 settings-sidebar-words = secțiuni de worktree-uri stări proprii elementele barei laterale reordonare alte instrumente ordinea inițială
+settings-item-look = Afișarea elementelor barei laterale
+settings-item-look-description = Cum apar elementele din partea de sus a barei laterale, de la Acasă la Setări.
+settings-item-look-names = Cu nume
+settings-item-look-standard = (implicit)
+settings-item-look-tiles = Doar pictograme
+settings-item-look-not-saved = Nu s-a putut salva modul de afișare a elementelor barei laterale. { $error }
+settings-item-look-words = afișarea elementelor barei laterale cu nume doar pictograme dale
 
 settings-items = Elementele barei laterale
 settings-items-description = Trageți sau folosiți ↑↓ pentru a reordona. Dezactivați un element adăugat de un plugin pentru a-l ascunde din bara laterală; îl puteți deschide în continuare din „Alte instrumente”, deasupra „Setări”.
@@ -167,7 +175,7 @@ settings-plugin-description = Setările pluginului.
 ## バージョン
 
 settings-versions = Versiuni
-settings-versions-words = versiuni gasho-hub gasho-daemon gasho-gpui copiază actualizare
+settings-versions-words = versiuni gasho-hub gasho-daemon gasho-gpui API de pluginuri copiază actualizare
 settings-versions-description = Versiunile Gasho care rulează acum. Când raportați o problemă, copiați-le pe toate și lipiți-le în mesaj.
 settings-versions-hub = Serverul Gasho (gasho-hub)
 settings-versions-build = Build-ul aplicației
@@ -184,10 +192,6 @@ settings-versions-open-updates = Deschide actualizările din ecranul Dispozitive
 ## Errors
 
 settings-file-missing = Fișierul de setări nu a fost găsit.
-settings-not-changed = Nu s-a putut modifica setarea
-settings-not-changed-because = Nu s-a putut modifica setarea. { $error }
-settings-change-timed-out = Modificarea setării a expirat.
-settings-change-connection-lost = Conexiunea s-a pierdut în timpul modificării setării.
 settings-not-saved = Nu s-a putut salva: { $error }
 settings-refused = Serverul Gasho a refuzat cererea.
 settings-no-answer = Nu a venit niciun răspuns.

@@ -10,6 +10,7 @@ reactions-automations = Automatizaciones
 reactions-automations-list = Todas las automatizaciones
 reactions-automations-none = No hay automatizaciones. Para crear una, pídela en una sesión; por ejemplo: “Cuando se revise un PR, ejecuta /auto-review-triage”.
 reactions-with-chrome = Con Chrome
+reactions-with-chrome-tip = Las sesiones que crea incluyen Claude in Chrome
 reactions-draft = Borrador (aún no se ha decidido qué hace ni cuándo)
 reactions-conditions = Condiciones: { $conditions }
 reactions-folder-undecided = Aún sin decidir
@@ -35,6 +36,7 @@ reactions-older-daemon = gasho-daemon está desactualizado en { $names }, así q
 reactions-not-found = No se encuentra esta Reaction. Se eliminó o su servidor de trabajo está sin conexión.
 reactions-chat-preparing = Preparando la conversación…
 reactions-chat-failed = No se pudo preparar la conversación.
+reactions-offline = { $server } está sin conexión. Cuando vuelva, podrás continuar la conversación.
 reactions-intro-draft = Decide en esta conversación qué hace y cuándo. Por ejemplo, escribe: “Cuando una revisión pida cambios en un PR de 4rtofl/Gasho.Epic, ejecuta /auto-review-triage en su worktree”.
 reactions-intro = En esta conversación puedes cambiar su evento, sus condiciones y su prompt, o pausarla. Cada vez que se ejecuta, aquí se publica lo que hizo.
 reactions-pause = Pausar
@@ -58,6 +60,7 @@ reactions-name-empty = Escribe un nombre.
 reactions-name-long = Los nombres pueden tener hasta { $max } caracteres.
 reactions-name-taken = Este servidor de trabajo ya tiene una Reaction con ese nombre.
 reactions-not-created = No se pudo crear.
+reactions-not-run = No se pudo ejecutar.
 
 ## What starts it (src/automation.rs)
 
@@ -138,7 +141,7 @@ reactions-sort-automation = Ordenar: Nombre
 reactions-sort-reaction = Ordenar: Reaction
 reactions-name-deleted = { $name } (eliminada)
 reactions-history-not-loaded = No se pudo cargar el historial.
-reactions-failed = No funcionó.
+reactions-history-failed = { $server }: { $why }
 
 ## A post in its conversation
 

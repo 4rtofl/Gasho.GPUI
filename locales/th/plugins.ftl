@@ -35,6 +35,7 @@ plugins-confirm-update = อัปเดต
 
 plugins-actions = ทำได้ { $count } อย่าง
 plugins-asks = สิ่งที่ขอให้ Gasho ทำ
+plugins-runs = คำสั่งที่รัน
 plugins-install = ติดตั้ง
 plugins-installing = กำลังติดตั้ง…
 plugins-installed = ติดตั้งแล้ว
@@ -51,6 +52,7 @@ plugins-may-remove-session = ลบเซสชัน
 plugins-may-remove-worktree = ลบ worktree
 plugins-may-notification = รับการแจ้งเตือนของเซสชัน
 plugins-may-terminal = เปิดเทอร์มินัล
+plugins-may-process = รันคำสั่ง
 plugins-permissions = สิทธิ์: { $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
@@ -117,8 +119,6 @@ plugins-not-updated = อัปเดตไม่ได้
 plugins-not-updated-to = อัปเดตเป็น { $version } ไม่ได้
 plugins-not-removed = นำออกไม่ได้
 plugins-failed-why = { $failed } { $why }
-plugins-waiting = กำลังรอให้การเปลี่ยนแปลงอื่นเสร็จ
 plugins-is-missing = ยังไม่ได้ติดตั้งปลั๊กอินนี้
 plugins-is-disabled = ปลั๊กอินนี้ปิดใช้อยู่
 plugins-api-unsupported = ไม่รองรับ API ปลั๊กอินเวอร์ชันนี้
-plugins-result-unknown = การเชื่อมต่อกับเซิร์ฟเวอร์ Gasho ขาดหาย จึงไม่ทราบผลลัพธ์
