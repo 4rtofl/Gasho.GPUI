@@ -27,7 +27,7 @@ use gasho_gpui::config::Device;
 use gasho_gpui::file_text::{format_bytes, is_markdown};
 use gasho_gpui::hub;
 use gasho_gpui::image_view::is_previewed_image;
-use gpui::{AnyElement, Context, FontWeight, Pixels, SharedString, Size, Task, div, prelude::*, px, rgba};
+use gpui::{AnyElement, Context, FontWeight, Pixels, SharedString, Size, Task, Window, div, prelude::*, px, rgba};
 
 use self::formats::{Contents, Format, kind};
 use self::text::TextPane;
@@ -179,6 +179,11 @@ impl Remote {
 /// Whether a file is open in the Viewer.
 pub(super) fn is_open(detail: &Detail) -> bool {
     detail.file_viewing.open.is_some()
+}
+
+/// Whether the text of the file open in the Viewer has the keys.
+pub(super) fn text_focused(detail: &Detail, window: &Window) -> bool {
+    matches!(&detail.file_viewing.open, Some(FileViewer { stage: Stage::Text(pane), .. }) if pane.is_focused(window))
 }
 
 pub(super) fn close(detail: &mut Detail) {
@@ -386,12 +391,9 @@ impl Root {
         if self.panel_file(path, PanelFileAt::Asked).is_none() {
             return;
         }
-        let full = match &self.screen {
-            Screen::Connected(live) if !shown && !is_previewed_image(path) => live
-                .open_session()
-                .map(|(_, session)| format!("{}/{path}", session.cwd.trim_end_matches('/'))),
-            _ => None,
-        };
+        let full = (!shown && !is_previewed_image(path))
+            .then(|| self.in_session_folder(path))
+            .flatten();
         let Some(remote) = full.and_then(|full| self.remote(&full)) else {
             // Read again, it opens nothing.
             self.forget_panel_file();
@@ -432,6 +434,15 @@ impl Root {
         .detach();
     }
 
+    /// Where the file at `path` of the open session's folder is on the working server.
+    fn in_session_folder(&self, path: &str) -> Option<String> {
+        let Screen::Connected(live) = &self.screen else {
+            return None;
+        };
+        let (_, session) = live.open_session()?;
+        Some(format!("{}/{path}", session.cwd.trim_end_matches('/')))
+    }
+
     fn panel_file(&mut self, path: &str, at: PanelFileAt) -> Option<&mut PanelFile> {
         self.detail_mut()?
             .file_viewing
@@ -461,8 +472,10 @@ pub(super) fn panel_file_button(detail: &Detail, path: &str, cx: &Context<Root>)
             .child(icon("maximize", 14., MUTED_FG()))
             .child("ビューアーで開く")
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.panel_file_asked(&path);
-                this.panel_file_read(&path, false, cx);
+                // The Viewer says why, when the file cannot be read any more.
+                if let Some(full) = this.in_session_folder(&path) {
+                    this.open_file_viewer(full, remote_file_name(&path).to_owned(), None, cx);
+                }
             }))
             .into_any_element(),
     )

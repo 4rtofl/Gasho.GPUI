@@ -5439,6 +5439,7 @@ impl Render for Root {
             && !self.screen_control_focused(window, cx)
             && !self.edge_focus.has(window)
             && !self.in_docked_panel(window, cx)
+            && !self.detail_ref().is_some_and(|d| trial::file_text_focused(d, window))
             // The list of the messages sent, the effort level's slider, the model list or the effort menu took the keys
             // from the field as it opened.
             && !(matches!(

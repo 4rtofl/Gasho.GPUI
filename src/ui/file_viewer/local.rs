@@ -16,6 +16,7 @@ use super::formats::extension;
 /// every OS: a file is no safer to open for being made for another.
 const PROGRAMS: &[&str] = &[
     // Windows
+    "ahk",
     "appinstaller",
     "application",
     "appref-ms",
@@ -26,6 +27,7 @@ const PROGRAMS: &[&str] = &[
     "cmd",
     "com",
     "cpl",
+    "diagcab",
     "exe",
     "gadget",
     "hta",
@@ -39,6 +41,7 @@ const PROGRAMS: &[&str] = &[
     "msixbundle",
     "msp",
     "mst",
+    "msu",
     "pif",
     "ps1",
     "psd1",
@@ -102,6 +105,7 @@ const PROGRAMS: &[&str] = &[
     "pyc",
     "pyw",
     "pyz",
+    "pyzw",
     "rb",
     "sh",
     "tcl",

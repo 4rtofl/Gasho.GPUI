@@ -10,7 +10,7 @@ use std::ops::Range;
 use gasho_gpui::file_text::is_markdown;
 use gpui::{
     AnyElement, App, ClipboardItem, Context, CursorStyle, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, ScrollHandle, SharedString, div, prelude::*, px,
+    MouseMoveEvent, ScrollHandle, SharedString, Window, div, prelude::*, px,
 };
 
 use super::super::detail::markdown_body;
@@ -40,6 +40,11 @@ impl TextPane {
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
         }
+    }
+
+    /// Whether the text pressed has the keys, which copy what is picked of it.
+    pub(super) fn is_focused(&self, window: &Window) -> bool {
+        self.focus.is_focused(window)
     }
 
     /// The text in one piece, as the panel shows one of too many lines to number, wrapped.
@@ -98,6 +103,7 @@ impl TextPane {
         let pick = &self.picks[at];
         let view = div()
             .id("file-viewer-lines")
+            .debug_selector(|| "file-viewer-lines".into())
             .track_focus(&self.focus)
             .relative()
             .min_w_0()
