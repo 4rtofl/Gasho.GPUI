@@ -1067,6 +1067,9 @@ pub fn modal(
 /// Where a dialog is drawn among what is deferred: over the popovers (1), under the menus (3) and the palette (4).
 pub(super) const MODAL_PRIORITY: usize = 2;
 
+/// Where a menu is drawn, and the list of a [`select`](super::select): over the dialogs, as one can be opened in them.
+pub(super) const MENU_PRIORITY: usize = MODAL_PRIORITY + 1;
+
 /// The black at 50% a dialog or a palette dims the window with (`bg-black/50`, `DIALOG_OVERLAY`). gasho-web's also
 /// blurs what is under it by 2px (`backdrop-blur-[2px]`), which GPUI 0.3.0 cannot: its renderer draws each thing
 /// over what is drawn and never reads that back (it blurs only shadows).
@@ -2943,7 +2946,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                     .child(content),
             )),
     )
-    .with_priority(3)
+    .with_priority(MENU_PRIORITY)
     .into_any_element()
 }
 

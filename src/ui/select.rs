@@ -15,6 +15,7 @@ use gpui::{
     AnyElement, App, FocusHandle, KeyDownEvent, MouseButton, SharedString, Window, deferred, div, prelude::*, px,
 };
 
+use super::dialogs::MENU_PRIORITY;
 use super::icons::icon;
 use super::theme::{
     BACKGROUND, FOREGROUND, MUTED_FG, RADIUS_LG, RADIUS_MD, SURFACE_RAISED, TwShadow, TwText, border, border_hover,
@@ -116,7 +117,6 @@ impl RenderOnce for Select {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = window.use_keyed_state(self.id.clone(), cx, |_, _| Open::default());
         let Open { open, highlight } = *state.read(cx);
-        let open = open && self.pick.is_some();
         let enabled: Rc<[bool]> = self.options.iter().map(|option| option.enabled).collect();
         let selected = self.selected;
         let label = selected
@@ -125,6 +125,8 @@ impl RenderOnce for Select {
             .unwrap_or_default();
         let id = self.id.clone();
         let focused = self.focus.is_focused(window);
+        // Not left over a dialog that opened meanwhile and took the focus.
+        let open = open && focused && self.pick.is_some();
         let opening = {
             let state = state.clone();
             let enabled = enabled.clone();
@@ -313,7 +315,7 @@ impl RenderOnce for Select {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .children(options),
             )
-            .with_priority(1)
+            .with_priority(MENU_PRIORITY)
         });
         div().id(self.id).relative().w_full().child(field).children(list)
     }
