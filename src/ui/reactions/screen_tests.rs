@@ -1145,7 +1145,7 @@ fn a_record_s_event_takes_no_one_back_who_went_elsewhere_before_the_turns_came(a
             root.open_reaction_post("m1", "a1", "p1", cx);
         });
         redraw(&root, cx);
-        root.update(cx, |root, cx| away(root, cx));
+        root.update(cx, away);
         redraw(&root, cx);
         c1_turns_come(&root, cx);
         assert_eq!(post_shown(&root, cx), (Some("p2".to_owned()), 4), "{way}");
