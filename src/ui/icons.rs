@@ -15,6 +15,7 @@
 
 use std::borrow::Cow;
 
+use gasho_gpui::i18n;
 use gpui::{AssetSource, Hsla, SharedString, Styled, Svg, px, svg};
 
 /// lucide-react's `<svg>`: lines 2 wide, round at their ends and joins.
@@ -689,7 +690,25 @@ const ICONS: &[(&str, &str)] = &[
 /// blurs, where `svg()` draws one color.
 pub const ANTIGRAVITY_COLOR: &str = "marks/antigravity-color.svg";
 
-/// The icons, at `icons/<name>.svg`, and [`ANTIGRAVITY_COLOR`].
+/// The icons that point along the line, back, on, or in and out of what is beside, and those that draw a side of the
+/// window or where lines start: the other way round where the screens are read from right to left.
+const ALONG_THE_LINE: &[&str] = &[
+    "arrow-left",
+    "arrow-right",
+    "arrow-up-right",
+    "chevron-left",
+    "chevron-right",
+    "external-link",
+    "list",
+    "log-in",
+    "log-out",
+    "panel-left",
+    "send",
+    "undo-2",
+];
+
+/// The icons, at `icons/<name>.svg`, those of [`ALONG_THE_LINE`] the other way round at `icons/mirrored/<name>.svg`, and
+/// [`ANTIGRAVITY_COLOR`].
 pub struct Icons;
 
 impl AssetSource for Icons {
@@ -703,26 +722,48 @@ impl AssetSource for Icons {
                 "../../assets/marks/antigravity-color.svg"
             ))));
         }
-        let name = path.strip_prefix("icons/").and_then(|p| p.strip_suffix(".svg"));
-        Ok(name
-            .and_then(|name| ICONS.iter().find(|(n, _)| *n == name))
-            .map(|(_, body)| Cow::Owned(format!("{OPEN}{body}</svg>").into_bytes())))
+        let Some(name) = path.strip_prefix("icons/").and_then(|p| p.strip_suffix(".svg")) else {
+            return Ok(None);
+        };
+        let (name, mirrored) = match name.strip_prefix("mirrored/") {
+            Some(name) => (name, true),
+            None => (name, false),
+        };
+        Ok(ICONS.iter().find(|(n, _)| *n == name).map(|(_, body)| {
+            let svg = if mirrored {
+                format!(r#"{OPEN}<g transform="matrix(-1 0 0 1 24 0)">{body}</g></svg>"#)
+            } else {
+                format!("{OPEN}{body}</svg>")
+            };
+            Cow::Owned(svg.into_bytes())
+        }))
     }
 
     fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
         Ok(ICONS
             .iter()
-            .map(|(name, _)| SharedString::from(format!("icons/{name}.svg")))
-            .chain([SharedString::from(ANTIGRAVITY_COLOR)])
+            .map(|(name, _)| format!("icons/{name}.svg"))
+            .chain(ALONG_THE_LINE.iter().map(|name| format!("icons/mirrored/{name}.svg")))
+            .chain([ANTIGRAVITY_COLOR.to_owned()])
+            .map(SharedString::from)
             .filter(|p| p.starts_with(path))
             .collect())
+    }
+}
+
+/// Where [`Icons`] has the icon `name`, turned to the way the screens are read.
+pub fn path(name: &str) -> String {
+    if i18n::reads_right_to_left() && ALONG_THE_LINE.contains(&name) {
+        format!("icons/mirrored/{name}.svg")
+    } else {
+        format!("icons/{name}.svg")
     }
 }
 
 /// The icon `name`, `size_px` square, in `color`.
 pub fn icon(name: &'static str, size_px: f32, color: impl Into<Hsla>) -> Svg {
     svg()
-        .path(format!("icons/{name}.svg"))
+        .path(path(name))
         .flex_none()
         .size(px(size_px))
         .text_color(color.into())
