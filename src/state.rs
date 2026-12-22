@@ -20,6 +20,13 @@ use crate::bulk_update::version_key;
 use crate::plugin::{PluginCatalog, PluginInfo};
 use crate::worktree::{self, WorktreeEntry};
 
+/// What was asked for while the app was not connected, so that nothing was sent (gasho-web's `sendCommand`).
+pub const NOT_CONNECTED: &str = "Gasho サーバーにつながっていません。";
+
+/// What was sent on a connection lost before its answer came (gasho-web's `endWaits`). It may have been done all the
+/// same, so no one is told to send it again.
+pub const RESULT_LOST: &str = "Gasho サーバーとの接続が切れたので、結果が分かりません。";
+
 /// The messages this app sends to gasho-hub, besides the ping the connection sends itself.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type")]
@@ -1793,6 +1800,9 @@ pub struct GashoNotification {
     pub title: String,
     #[serde(default)]
     pub body: Option<String>,
+    /// The plugin that said its title and body.
+    #[serde(default)]
+    pub plugin: Option<String>,
     #[serde(default, deserialize_with = "null_as_default")]
     pub read: bool,
 }
@@ -3170,6 +3180,8 @@ impl Machines {
             HubToClient::Machine { machine } => {
                 self.asked_again.remove(&machine.id);
                 self.upsert(*machine);
+                // By name, as the snapshot lists them: one registered or renamed takes its place at once.
+                self.list.sort_by(|a, b| crate::worktree::by_name(&a.name, &b.name));
             }
             HubToClient::MachineSessions {
                 machine,
@@ -3475,11 +3487,14 @@ fn reorder_sessions(
     Some(changed)
 }
 
-/// The name to list a session by: its `name`, its `title`, the last folder of its `cwd`, else what there is.
+/// The name to list a session by, as gasho-web's `sessionLabel`: the `name` given to one Gasho started, else its
+/// `title`, its `name`, the last folder of its `cwd`, or the head of its ID.
 pub fn display_name(session: &SessionInfo) -> String {
     let given = |v: &Option<String>| v.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned);
     given(&session.name)
+        .filter(|_| session.managed)
         .or_else(|| given(&session.title))
+        .or_else(|| given(&session.name))
         .or_else(|| {
             session
                 .cwd
@@ -3490,7 +3505,7 @@ pub fn display_name(session: &SessionInfo) -> String {
                 .map(str::to_owned)
         })
         .or_else(|| Some(session.cwd.trim().to_owned()).filter(|cwd| !cwd.is_empty()))
-        .unwrap_or_else(|| session.session_id.clone())
+        .unwrap_or_else(|| session.session_id.chars().take(8).collect())
 }
 
 /// The transcript of the session the screen has open, as the pages and appends so far leave it.
