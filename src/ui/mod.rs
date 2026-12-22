@@ -54,6 +54,7 @@ mod plus_menu;
 mod question_bubble;
 mod range;
 mod reactions;
+mod reconnect;
 mod ref_card;
 mod reply_card;
 mod reply_visuals;
@@ -132,9 +133,10 @@ use gasho_gpui::session::{self, Connected};
 use gasho_gpui::slash;
 use gasho_gpui::state::{
     ANTIGRAVITY, CLAUDE, CODEX, CatalogModel, ClientToHub, CommandResult, FEATURES, GashoNotification,
-    HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode,
-    QuestionAnswer, SentFileKind, SessionInfo, SessionProfile, SessionStatus, SkillInfo, Transcript, TranscriptBlock,
-    TranscriptEntry, TranscriptRole, Watching, WorktreeHeading, agent_of, agent_speaker, display_name,
+    HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineInfo, Machines, NOT_CONNECTED, PastConversation,
+    PermissionDecision, PlanMode, QuestionAnswer, RESULT_LOST, SentFileKind, SessionInfo, SessionProfile,
+    SessionStatus, SkillInfo, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole, Watching, WorktreeHeading,
+    agent_of, agent_speaker, display_name,
 };
 use gasho_gpui::transcript_group;
 use gasho_gpui::turns;
@@ -11593,7 +11595,7 @@ mod tests {
                         .unwrap()
                         .error
                         .as_ref()
-                        .is_some_and(|e| e.starts_with("中断できませんでした"))
+                        .is_some_and(|e| e == NOT_CONNECTED)
                 };
 
                 // Beside the conversation: Esc in its message box stops the work, and the panel stays.

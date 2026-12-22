@@ -24,7 +24,7 @@ use gasho_gpui::{
     },
     local_time,
     markdown::{Block, Html, parse},
-    state::{ClientToHub, CommandResult, DirEntry, DirListing, FileContent, FileImage},
+    state::{ClientToHub, CommandResult, DirEntry, DirListing, FileContent, FileImage, RESULT_LOST},
     usage::{now_ms, relative_time},
     worktree::basename,
 };
@@ -2597,8 +2597,21 @@ mod tests {
                     "counted again once edited"
                 );
 
-                // Saved, the text written is shown.
+                // The connection lost while it is saved, whether it was is not known: the text written stays.
                 let key = root.files.key(false).unwrap().clone();
+                root.files.writes.insert(
+                    "lost".into(),
+                    Write::Save {
+                        key: key.clone(),
+                        value: "1\n2\n3\n4".into(),
+                    },
+                );
+                root.panel_file_connection_lost(cx);
+                let draft = root.files.draft().unwrap();
+                assert_eq!(draft.error.as_deref(), Some(RESULT_LOST));
+                assert_eq!(draft.input.read(cx).text(), "1\n2\n3\n4");
+
+                // Saved, the text written is shown.
                 root.files.writes.insert(
                     "save".into(),
                     Write::Save {

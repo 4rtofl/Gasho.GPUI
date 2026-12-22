@@ -19,7 +19,7 @@ use gasho_gpui::notify;
 use gasho_gpui::plugin::PluginInfo;
 use gasho_gpui::state::{
     ANTIGRAVITY, AgentDefault, AgentDefaultField, AgentModel, CLAUDE, CODEX, CatalogModel, ClientToHub, CommandResult,
-    MAX_HEADING_TITLE, MachineInfo, OTHER_AGENTS, QWEN, TranscriptEntry, WorktreeHeading, agent_name,
+    MAX_HEADING_TITLE, MachineInfo, OTHER_AGENTS, QWEN, RESULT_LOST, TranscriptEntry, WorktreeHeading, agent_name,
 };
 use gasho_gpui::transcript_group;
 use gasho_gpui::usage::now_ms;
@@ -3206,7 +3206,7 @@ mod tests {
                 assert_eq!(shown(root), ["permission", "idle"]);
                 assert_eq!(
                     root.settings.home_kinds.error.as_ref().map(SharedString::as_str),
-                    Some("設定の変更中に接続が切れました。")
+                    Some(RESULT_LOST)
                 );
 
                 if let Screen::Connected(live) = &mut root.screen
@@ -3274,10 +3274,7 @@ mod tests {
 
         for change in [&settings.model, &settings.effort] {
             assert!(change.pending.is_none());
-            assert_eq!(
-                change.error.as_ref().map(SharedString::as_str),
-                Some("設定の変更中に接続が切れました。")
-            );
+            assert_eq!(change.error.as_ref().map(SharedString::as_str), Some(RESULT_LOST));
         }
         assert!(!settings.timeout("model"));
         assert!(!settings.timeout("effort"));

@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use gasho_gpui::state::{
     ANTIGRAVITY, AccountLogin, AgentAccount, AgentAccounts, CLAUDE, CODEX, ClientToHub, CommandResult, MachineInfo,
-    Machines, SessionStatus, agent_name, display_name,
+    Machines, RESULT_LOST, SessionStatus, agent_name, display_name,
 };
 use gasho_gpui::usage::{account_usage_line, antigravity_usage_lines, now_ms};
 use gpui::{
@@ -1600,6 +1600,12 @@ mod tests {
         let row = accounts.machines.get_mut("first").unwrap().get_mut(CODEX).unwrap();
         assert!(row.pending.is_none());
         assert_eq!(row.notice, Some(Err("アカウントが見つかりません。".into())));
+
+        row.pending = Some(("lost".into(), switch()));
+        accounts.connection_lost();
+        let row = accounts.machines.get_mut("first").unwrap().get_mut(CODEX).unwrap();
+        assert!(row.pending.is_none());
+        assert_eq!(row.notice, Some(Err(RESULT_LOST.into())));
 
         row.pending = Some(("retry".into(), switch()));
         accounts.result(

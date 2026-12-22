@@ -4006,6 +4006,8 @@ mod sent_tests {
 
 #[cfg(test)]
 mod history_tests {
+    use gasho_gpui::state::RESULT_LOST;
+
     use super::*;
 
     #[test]
@@ -4243,13 +4245,10 @@ mod history_tests {
         detail.connection_lost();
 
         assert!(detail.loading.is_none());
-        assert_eq!(
-            detail.older_error.as_ref().map(SharedString::as_str),
-            Some("gasho-hub との接続が切れました")
-        );
+        assert_eq!(detail.older_error.as_ref().map(SharedString::as_str), Some(RESULT_LOST));
         assert_eq!(
             failed_message(&detail).as_deref(),
-            Some("会話を読み込めませんでした：gasho-hub との接続が切れました")
+            Some(format!("会話を読み込めませんでした：{RESULT_LOST}").as_str())
         );
         assert!(detail.error.is_none());
     }

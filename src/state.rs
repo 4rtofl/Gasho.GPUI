@@ -20,6 +20,13 @@ use crate::bulk_update::version_key;
 use crate::plugin::{PluginCatalog, PluginInfo};
 use crate::worktree::{self, WorktreeEntry};
 
+/// What was asked for while the app was not connected, so that nothing was sent (gasho-web's `sendCommand`).
+pub const NOT_CONNECTED: &str = "Gasho サーバーにつながっていません。";
+
+/// What was sent on a connection lost before its answer came (gasho-web's `endWaits`). It may have been done all the
+/// same, so no one is told to send it again.
+pub const RESULT_LOST: &str = "Gasho サーバーとの接続が切れたので、結果が分かりません。";
+
 /// The messages this app sends to gasho-hub, besides the ping the connection sends itself.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type")]

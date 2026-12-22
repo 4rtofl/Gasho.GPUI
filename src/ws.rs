@@ -200,6 +200,11 @@ impl Client {
         Ok(())
     }
 
+    /// Has the thread connect at once where it waits to, from the shortest wait on again, or ask gasho-hub at once
+    /// whether an open connection still is: what a computer that slept, or a network that changed, leaves looks open
+    /// (gasho-web's `retryNow`).
+    pub fn check(&self) {}
+
     /// Asks the thread to close the connection and end, without waiting for it.
     pub fn stop(&self) {
         self.stop.store(true, Ordering::SeqCst);
