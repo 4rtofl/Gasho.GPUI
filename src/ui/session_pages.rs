@@ -1575,25 +1575,44 @@ fn page_view(
             .children(answered)
             .child(match older_error {
                 Some(error) => div()
+                    .debug_selector(|| "page-failed".into())
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap_3()
-                    .text_size(chat_px(13., scale))
+                    .text_size(px(13.))
                     .child(
                         div()
+                            .debug_selector(|| "page-error".into())
+                            .min_w_0()
+                            .max_w_full()
                             .text_color(DESTRUCTIVE())
                             .child(format!("会話を読み込めませんでした：{error}")),
                     )
                     .child(
-                        quiet_button("page-retry", "もう一度", true).on_click(cx.listener(|this, _, _, cx| {
-                            if let Screen::Connected(live) = &mut this.screen {
-                                if let Some(detail) = &mut live.detail {
-                                    detail.older_error = None;
+                        div()
+                            .id("page-retry")
+                            .debug_selector(|| "page-retry".into())
+                            .flex_none()
+                            .rounded_full()
+                            .border_1()
+                            .border_color(border())
+                            .px(px(10.))
+                            .py(px(2.))
+                            .tw_text_xs()
+                            .text_color(MUTED_FG())
+                            .cursor_pointer()
+                            .hover_now(|b| b.text_color(FOREGROUND()))
+                            .child("もう一度")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Screen::Connected(live) = &mut this.screen {
+                                    if let Some(detail) = &mut live.detail {
+                                        detail.older_error = None;
+                                    }
+                                    live.load_for_page();
                                 }
-                                live.load_for_page();
-                            }
-                            cx.notify();
-                        })),
+                                cx.notify();
+                            })),
                     ),
                 None => div()
                     .flex()
@@ -1618,6 +1637,7 @@ fn page_view(
             .filter(|item| shown(item.entry()))
             .map(|item| {
                 let number = first + item.entry() as u64;
+                let files = detail::Files { skills: true, ..files };
                 detail::render_item(item, number, entries, first, clock, detail, files, layer, scale, cx)
             })
             .collect()
@@ -4001,6 +4021,21 @@ mod layer_tests {
         );
     }
 
+    // `ml-auto min-h-9` in a row `px-1 pt-2`, in the box's `p-2` and its line.
+    #[test]
+    fn the_button_to_write_under_a_card_is_36px_high_at_the_foot_of_the_box() {
+        let mut app = TestAppContext::single();
+        let (_root, cx) = paged_with(
+            &mut app,
+            json!({"status": "waiting", "permissionRequests": [{"id": "p1", "toolName": "Bash", "input": "{}"}]}),
+        );
+        let card = cx.debug_bounds("carded-box").expect("the card");
+        let write = cx.debug_bounds("write-instead").expect("the button");
+        assert_eq!(write.size.height, px(36.));
+        assert_eq!(write.bottom(), card.bottom() - px(8. + 1.));
+        assert_eq!(write.right(), card.right() - px(4. + 8. + 1.));
+    }
+
     // A swipe of the trackpad sideways over the page flips it, as a finger does gasho-web's (`SWIPE_PX`): 60px or more
     // across, more than twice as far as up or down; to the right, the page before. Its momentum flips no more.
     #[test]
@@ -5314,6 +5349,92 @@ mod content_tests {
             cx.notify();
         });
         cx.run_until_parked();
+    }
+
+    // `flex flex-wrap` and `break-words`, 13px at any size of the chat's text; もう一度 is `rounded-full border px-2.5
+    // py-0.5 text-xs`.
+    #[test]
+    fn why_a_page_could_not_be_read_goes_on_in_lines_over_a_round_button_to_read_it_again() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(
+            &mut app,
+            json!([{"uuid": "e9", "role": "user", "blocks": [{"type": "text", "text": "次"}]}]),
+            json!([
+                {"index": 0, "uuid": "e0", "prompt": "最初", "endTs": "2026-12-13T03:10:00Z"},
+                {"index": 9, "uuid": "e9", "prompt": "次"}
+            ]),
+            json!([]),
+            20,
+        );
+        let mut read_wrong = |why: String| {
+            root.update(cx, |root, cx| {
+                let detail = root.detail_mut().unwrap();
+                detail.transcript.start = 9;
+                detail.older_error = Some(why.into());
+                root.go_page(0, cx);
+            });
+            // Until the page has come in.
+            for _ in 0..2 {
+                root.update(cx, |root, cx| {
+                    root.parts.conversation.update(cx, |_, cx| cx.notify());
+                    cx.notify();
+                });
+                cx.run_until_parked();
+                cx.executor().advance_clock(Duration::from_secs(1));
+            }
+            ["page-failed", "page-error", "page-retry"].map(|part| cx.debug_bounds(part).expect(part))
+        };
+        let [_, error, retry] = read_wrong("切れました".into());
+        assert!((error.center().y - retry.center().y).abs() <= px(1.), "on one line");
+        assert_eq!(retry.size.height, px(16. + 4. + 2.));
+        let [row, error, retry] = read_wrong("接続が切れたため、会話の続きを読み込めませんでした。".repeat(8));
+        assert!(error.size.height >= px(2. * 13. * 1.8), "in lines: {error:?}");
+        assert!(
+            error.right() <= row.right() && retry.top() >= error.bottom(),
+            "{row:?} {error:?} {retry:?}"
+        );
+        // Its frame is drawn, with no ground.
+        let frame = cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let place = retry.scale(scale);
+            let near = |a: gpui::ScaledPixels, b: gpui::ScaledPixels| (a.0 - b.0).abs() <= 1.;
+            (window.painted_quads().into_iter())
+                .find(|quad| {
+                    near(quad.bounds.origin.x, place.origin.x)
+                        && near(quad.bounds.origin.y, place.origin.y)
+                        && near(quad.bounds.size.width, place.size.width)
+                })
+                .expect("its frame")
+        });
+        assert!(frame.border_widths.top.0 > 0. && frame.corner_radii.top_left.0 * 2. >= frame.bounds.size.height.0);
+    }
+
+    // gasho-web's `TranscriptEntries` with `skills`: a page of a command typed, which shows its entries as they are.
+    #[test]
+    fn a_skill_used_on_the_page_of_a_command_typed_shows_its_arguments() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(
+            &mut app,
+            json!([
+                {"uuid": "e0", "role": "system", "blocks": [
+                    {"type": "text", "text": "<command-name>/check</command-name>"}
+                ]},
+                {"uuid": "e1", "role": "assistant", "blocks": [
+                    {"type": "tool_use", "id": "t1", "name": "Skill", "input": "{\"skill\":\"pdf\",\"args\":\"a.pdf\"}"}
+                ]},
+                {"uuid": "e2", "role": "user", "blocks": [
+                    {"type": "tool_result", "toolUseId": "t1", "content": "Launching skill: pdf"}
+                ]}
+            ]),
+            json!([{"index": 0, "uuid": "e0", "prompt": "/check", "endTs": "2026-12-13T03:40:00Z"}]),
+            json!([]),
+            16,
+        );
+        assert!(cx.debug_bounds("page-prompt").is_none(), "its entries as they are");
+        click(&root, cx, "fold-1-0");
+        assert!(cx.debug_bounds("fold-part-引数").is_some());
+        assert!(cx.debug_bounds("fold-part-結果").is_some());
+        assert!(cx.debug_bounds("fold-part-入力").is_none());
     }
 
     // gasho-web's `PageAnswers` and `answeredLines`: the instruction with its image said, what was answered from Gasho
