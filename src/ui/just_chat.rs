@@ -31,20 +31,36 @@ pub(super) struct ChatPage {
     page: Page,
     pub(super) editing: bool,
     confirm_remove: bool,
-    /// The agent of the chat the first screen is starting, until its session started or could not.
-    starting: Option<Agent>,
+    /// The chat the first screen is starting, until its session started or could not.
+    starting: Option<Starting>,
     calls: PluginCalls,
     lists: HashMap<String, Result<Vec<Chat>, String>>,
     requested: HashSet<String>,
     snapshot: bool,
     pending: HashMap<String, Operation>,
-    working: bool,
-    conversation: Conversation,
+    chats: HashMap<Key, Opened>,
     fresh: HashMap<(String, String), Instant>,
     unattached: HashMap<Key, String>,
     start_errors: HashMap<Key, String>,
+    /// Why the first screen could not make a chat.
+    error: Option<String>,
+}
+
+/// What a chat opened is at, and what it said. Each has its own: another can be opened while it waits, and its answer
+/// changes nothing of that one's.
+#[derive(Default)]
+struct Opened {
+    conversation: Conversation,
     error: Option<String>,
     warning: Option<String>,
+}
+
+struct Starting {
+    agent: Agent,
+    /// The request that makes the chat.
+    request: String,
+    /// The chat, once made.
+    chat: Option<Key>,
 }
 
 #[derive(Default, PartialEq, Eq)]
@@ -73,6 +89,22 @@ enum Operation {
     Remove(Key),
 }
 
+impl Operation {
+    /// The chat it is of: none for a list, and for a chat not made yet.
+    fn chat(&self) -> Option<&Key> {
+        match self {
+            Self::List(_) | Self::Create(_) => None,
+            Self::Open(key)
+            | Self::Launch(key)
+            | Self::Resume(key)
+            | Self::Attach(key, _)
+            | Self::Rename(key)
+            | Self::End(key)
+            | Self::Remove(key) => Some(key),
+        }
+    }
+}
+
 impl ChatPage {
     fn chat(&self, key: &Key) -> Option<&Chat> {
         self.lists
@@ -98,19 +130,51 @@ impl ChatPage {
     }
 
     fn select(&mut self, page: Page) {
+        // A chat opened again starts over, unless it waits for an answer. Why its session could not be kept in the list
+        // is still said, with the button that tries again.
+        if let Page::Chat(key) = &page
+            && !self.busy(key)
+            && let Some(before) = self.chats.remove(key)
+            && self.unattached.contains_key(key)
+        {
+            self.opened(key).error = before.error;
+        }
         self.page = page;
         self.editing = false;
         self.confirm_remove = false;
-        self.conversation = Conversation::default();
+        self.starting = None;
         self.error = None;
-        self.warning = None;
     }
 
     pub(super) fn enter(&mut self) {
-        if !self.working {
+        if self.starting.is_none() && !self.selected().is_some_and(|key| self.busy(key)) {
             self.requested.clear();
+            // The latest is picked from the lists read now. Those known are all there is while not connected.
+            if self.snapshot {
+                self.lists.clear();
+            }
             self.select(Page::Latest);
         }
+    }
+
+    /// Whether an operation of the chat waits for its answer.
+    fn busy(&self, key: &Key) -> bool {
+        self.pending.values().any(|operation| operation.chat() == Some(key))
+    }
+
+    /// Whether the working server's list waits to be read, the one known showing meanwhile.
+    fn listing(&self, machine: &str) -> bool {
+        (self.pending.values()).any(|operation| matches!(operation, Operation::List(id) if id == machine))
+    }
+
+    fn opened(&mut self, key: &Key) -> &mut Opened {
+        self.chats.entry(key.clone()).or_default()
+    }
+
+    fn phase(&self, key: &Key) -> &Phase {
+        self.chats
+            .get(key)
+            .map_or(&Phase::Unopened, |chat| &chat.conversation.phase)
     }
 
     pub(super) fn hub_message(&mut self, message: &HubToClient, snapshot: bool) -> Option<(String, CallOutcome)> {
@@ -125,9 +189,7 @@ impl ChatPage {
     }
 
     pub(super) fn conversation_visible(&self, live: &Live) -> bool {
-        self.snapshot
-            && matches!(live.link, Link::Online)
-            && JUST_CHAT.installed(&live.machines.plugins).is_some()
+        JUST_CHAT.installed(&live.machines.plugins).is_some()
             && live.open_session().is_some_and(|(m, s)| m.connected && s.managed)
     }
 
@@ -141,7 +203,7 @@ impl ChatPage {
     /// The chat the first screen started opens, once its session started or could not, as gasho-web's opens it then.
     /// Its conversation goes on as the start left it.
     fn open_started(&mut self, key: &Key) {
-        if self.starting.take().is_some() && self.on_first_screen() {
+        if self.starting.take_if(|s| s.chat.as_ref() == Some(key)).is_some() {
             self.page = Page::Chat(key.clone());
         }
     }
@@ -328,9 +390,14 @@ impl Root {
             Outbound::Plugin(call) => live.chat.calls.start(&request_id, &call, Instant::now()),
             Outbound::Session(command) => command,
         };
-        if !matches!(operation, Operation::List(_)) {
-            live.chat.working = true;
-            live.chat.error = None;
+        match &operation {
+            Operation::List(_) | Operation::Open(_) => {}
+            Operation::Create(_) => live.chat.error = None,
+            operation => {
+                if let Some(key) = operation.chat() {
+                    live.chat.opened(key).error = None;
+                }
+            }
         }
         let sent = live.send(&message);
         live.chat.pending.insert(request_id.clone(), operation);
@@ -375,14 +442,13 @@ impl Root {
 
     pub(super) fn chat_command_result(&mut self, id: &str, result: &CommandResult, cx: &mut Context<Self>) {
         if let Some(live) = self.chat_live() {
-            if !matches!(
-                live.chat.pending.get(id),
-                Some(Operation::Launch(_) | Operation::Resume(_) | Operation::End(_))
-            ) {
+            let Some(Operation::Launch(key) | Operation::Resume(key) | Operation::End(key)) = live.chat.pending.get(id)
+            else {
                 return;
-            }
+            };
             if result.ok {
-                live.chat.warning.clone_from(&result.warning);
+                let key = key.clone();
+                live.chat.opened(&key).warning.clone_from(&result.warning);
             }
         }
         self.chat_result(
@@ -408,7 +474,6 @@ impl Root {
             return;
         }
         let state = &mut live.chat;
-        state.working = false;
         match operation {
             Operation::List(_) => unreachable!(),
             // Made, its session starts at once, as the first screen waits.
@@ -416,16 +481,22 @@ impl Root {
                 Ok(chat) => {
                     let key = Key::new(&machine, &chat.id);
                     state.put(&machine, chat.clone());
+                    if let Some(starting) = state.starting.as_mut().filter(|s| s.request == id) {
+                        starting.chat = Some(key.clone());
+                    }
                     self.chat_launch(key, chat, cx);
                 }
                 Err(error) => {
-                    state.starting = None;
-                    state.error = Some(error);
+                    if state.starting.take_if(|s| s.request == id).is_some() {
+                        state.error = Some(error);
+                    }
                 }
             },
             Operation::Open(key) => match decode::<Chat>(result) {
                 Ok(chat) => state.put(&key.machine, chat),
-                Err(error) => state.conversation.phase = Phase::OpenFailed(error),
+                // Its session came to be listed meanwhile: its conversation shows already.
+                Err(_) if *state.phase(&key) == Phase::Open => {}
+                Err(error) => state.opened(&key).conversation.phase = Phase::OpenFailed(error),
             },
             operation @ (Operation::Launch(_) | Operation::Resume(_)) => {
                 let (key, starting) = match operation {
@@ -445,7 +516,7 @@ impl Root {
                         state
                             .fresh
                             .insert((key.machine.clone(), session_id.clone()), Instant::now() + FRESH_FOR);
-                        state.conversation.started(Ok(()), Instant::now());
+                        state.opened(&key).conversation.started(Ok(()), Instant::now());
                         self.chat_attach(key, session_id, cx);
                         cx.spawn(async move |this, cx| {
                             cx.background_executor().timer(FRESH_FOR).await;
@@ -455,10 +526,13 @@ impl Root {
                     }
                     Err(error) => {
                         state.open_started(&key);
+                        state
+                            .opened(&key)
+                            .conversation
+                            .started(Err(error.clone()), Instant::now());
                         if starting {
-                            state.start_errors.insert(key, error.clone());
+                            state.start_errors.insert(key, error);
                         }
-                        state.conversation.started(Err(error), Instant::now());
                     }
                 }
             }
@@ -470,24 +544,28 @@ impl Root {
                         state.put(&key.machine, chat);
                     }
                     Err(error) => {
+                        state.opened(&key).error =
+                            Some(format!("セッションをチャットの一覧に保存できませんでした。{error}"));
                         state.unattached.insert(key, session_id);
-                        state.error = Some(format!("セッションをチャットの一覧に保存できませんでした。{error}"));
                     }
                 }
             }
             Operation::Rename(key) => match decode::<Chat>(result) {
                 Ok(chat) => {
-                    state.editing = false;
+                    if state.selected() == Some(&key) {
+                        state.editing = false;
+                    }
                     state.put(&key.machine, chat);
                 }
-                Err(error) => state.error = Some(error),
+                Err(error) => state.opened(&key).error = Some(error),
             },
             Operation::End(key) => match result {
                 Ok(_) => {
-                    state.conversation.phase = Phase::OpenFailed("チャットのセッションを終了しました。".into());
+                    state.opened(&key).conversation.phase =
+                        Phase::OpenFailed("チャットのセッションを終了しました。".into());
                     self.chat_remove(key, cx);
                 }
-                Err(error) => state.error = Some(format!("セッションを終了できませんでした：{error}")),
+                Err(error) => state.opened(&key).error = Some(format!("セッションを終了できませんでした：{error}")),
             },
             Operation::Remove(key) => match result {
                 Ok(_) => {
@@ -496,9 +574,12 @@ impl Root {
                     }
                     state.start_errors.remove(&key);
                     state.unattached.remove(&key);
-                    state.select(Page::Latest);
+                    state.chats.remove(&key);
+                    if state.selected() == Some(&key) {
+                        state.select(Page::Latest);
+                    }
                 }
-                Err(error) => state.error = Some(error),
+                Err(error) => state.opened(&key).error = Some(error),
             },
         }
         cx.notify();
@@ -507,6 +588,10 @@ impl Root {
     pub(super) fn chat_disconnected(&mut self, cx: &mut Context<Self>) {
         let Some(live) = self.chat_live() else { return };
         live.chat.reset_requests();
+        // Reads: asked again on the next connection.
+        live.chat
+            .pending
+            .retain(|_, operation| !matches!(operation, Operation::List(_) | Operation::Open(_)));
         let ids: Vec<_> = live.chat.pending.keys().cloned().collect();
         for id in ids {
             self.chat_result(&id, Err("接続が切れたため、結果が分かりません。".into()), cx);
@@ -539,8 +624,8 @@ impl Root {
         live.chat.requested.retain(|m| ready.contains(m));
         let mut read = Vec::new();
         for machine in ready {
+            // The list known shows until the new one takes its place.
             if live.chat.requested.insert(machine.clone()) {
-                live.chat.lists.remove(&machine);
                 read.push(machine);
             }
         }
@@ -552,11 +637,9 @@ impl Root {
             );
         }
         let Some(live) = self.chat_live() else { return };
-        if live.chat.working {
-            return;
-        }
-        if live.chat.page == Page::Latest {
-            if live.chat.requested.iter().any(|id| !live.chat.lists.contains_key(id)) {
+        if live.chat.page == Page::Latest && live.chat.starting.is_none() {
+            let read = |id: &String| live.chat.lists.contains_key(id) && !live.chat.listing(id);
+            if !live.chat.requested.iter().all(read) {
                 return;
             }
             if let Some((machine, chat, _)) = listed(live).first() {
@@ -581,6 +664,13 @@ impl Root {
         let online = machine.connected;
         let now = Instant::now();
         let chat_state = &mut live.chat;
+        let busy = chat_state.busy(&key);
+        let starts = (chat_state.pending.values())
+            .any(|o| matches!(o, Operation::Launch(chat) | Operation::Resume(chat) if *chat == key));
+        // One listed shows without waiting for the chat to be read. One that is not may have another id in what is read.
+        if starts || (current.is_none() && (busy || chat_state.listing(&key.machine))) {
+            return;
+        }
         chat_state.fresh.retain(|_, until| *until > now);
         if current.is_none()
             && let Some(id) = chat_state.unattached.get(&key).or(chat.session_id.as_ref())
@@ -592,10 +682,15 @@ impl Root {
             self.chat_hide_detail(cx);
             return;
         }
-        match chat_state.conversation.next(&chat, online, current.is_some(), now) {
+        match chat_state
+            .opened(&key)
+            .conversation
+            .next(&chat, online, current.is_some(), now)
+        {
             Next::Show => {
                 if let Some(id) = current {
-                    let attach = chat.session_id.as_deref() != Some(&id) && !chat_state.unattached.contains_key(&key);
+                    let attach =
+                        !busy && chat.session_id.as_deref() != Some(&id) && !chat_state.unattached.contains_key(&key);
                     let need_detail = live
                         .detail
                         .as_ref()
@@ -644,33 +739,43 @@ impl Root {
 
     fn chat_select(&mut self, key: Key, cx: &mut Context<Self>) {
         let Some(live) = self.chat_live() else { return };
-        if live.chat.working || !matches!(live.link, Link::Online) {
+        if !matches!(live.link, Link::Online) {
             return;
         }
+        let again = live.chat.selected() == Some(&key);
         live.chat.select(Page::Chat(key.clone()));
-        self.chat_hide_detail(cx);
-        self.chat_call(
-            Operation::Open(key.clone()),
-            call(&key.machine, "open", json!({"id": key.chat}), None),
-            cx,
-        );
+        let listed = live
+            .chat
+            .chat(&key)
+            .is_some_and(|chat| chat_session(live, &key, chat).is_some());
+        let read = !listed && !live.chat.busy(&key);
+        if !again {
+            self.chat_hide_detail(cx);
+        }
+        if read {
+            self.chat_call(
+                Operation::Open(key.clone()),
+                call(&key.machine, "open", json!({"id": key.chat}), None),
+                cx,
+            );
+        }
+        self.chat_sync(cx);
         cx.notify();
     }
 
     fn chat_page(&mut self, page: Page, cx: &mut Context<Self>) {
         let Some(live) = self.chat_live() else { return };
-        if !live.chat.working {
-            live.chat.select(page);
-            self.chat_sync(cx);
-            cx.notify();
-        }
+        live.chat.select(page);
+        self.chat_hide_detail(cx);
+        self.chat_sync(cx);
+        cx.notify();
     }
 
     /// The first screen's button of `agent`: makes a chat of it on the working server of the settings, and starts its
     /// session there.
     fn chat_start(&mut self, agent: Agent, cx: &mut Context<Self>) {
         let Some(live) = self.chat_live() else { return };
-        if live.chat.working || !live.chat.on_first_screen() || !matches!(live.link, Link::Online) {
+        if live.chat.starting.is_some() || !live.chat.on_first_screen() || !matches!(live.link, Link::Online) {
             return;
         }
         let Some(machine) = live_chat_machine(live)
@@ -679,13 +784,15 @@ impl Root {
         else {
             return;
         };
-        live.chat.starting = Some(agent);
-        live.chat.error = None;
-        self.chat_call(
-            Operation::Create(machine.clone()),
-            call(&machine, "create", json!(agent.new_chat()), Some("チャットを作る")),
-            cx,
-        );
+        let request = self.request_id();
+        let Some(live) = self.chat_live() else { return };
+        live.chat.starting = Some(Starting {
+            agent,
+            request: request.clone(),
+            chat: None,
+        });
+        let create = call(&machine, "create", json!(agent.new_chat()), Some("チャットを作る"));
+        self.chat_send(Operation::Create(machine), request, Outbound::Plugin(create), cx);
     }
 
     /// 「設定で変える」: Just Chat's settings, on the settings screen.
@@ -705,10 +812,10 @@ impl Root {
                 .is_none_or(|m| machine_problem(live, m).is_some() || agent_problem(m, chat.options.agent).is_some())
         {
             live.chat.open_started(&key);
-            live.chat.error = Some("この working server ではチャットを起動できません。".into());
+            live.chat.opened(&key).error = Some("この working server ではチャットを起動できません。".into());
             return;
         }
-        live.chat.conversation.phase = Phase::Starting;
+        live.chat.opened(&key).conversation.phase = Phase::Starting;
         let tables = gasho_gpui::trial::asks_for_tables(machine(live, &key.machine));
         self.chat_command(
             Operation::Launch(key.clone()),
@@ -732,8 +839,8 @@ impl Root {
 
     fn chat_retry_launch(&mut self, cx: &mut Context<Self>) {
         let Some(live) = self.chat_live() else { return };
-        if !live.chat.working
-            && let Some(key) = live.chat.selected().cloned()
+        if let Some(key) = live.chat.selected().cloned()
+            && !live.chat.busy(&key)
             && !live.chat.unattached.contains_key(&key)
             && let Some(chat) = live.chat.chat(&key).filter(|chat| chat.session_id.is_none()).cloned()
         {
@@ -749,8 +856,8 @@ impl Root {
 
     fn chat_retry_attach(&mut self, cx: &mut Context<Self>) {
         if let Some(live) = self.chat_live()
-            && !live.chat.working
             && let Some(key) = live.chat.selected().cloned()
+            && !live.chat.busy(&key)
             && let Some(id) = live.chat.unattached.get(&key).cloned()
         {
             self.chat_attach(key, id, cx);
@@ -759,8 +866,8 @@ impl Root {
 
     fn chat_rename(&mut self, cx: &mut Context<Self>) {
         let Some(live) = self.chat_live() else { return };
-        if !live.chat.working
-            && let Some(key) = live.chat.selected()
+        if let Some(key) = live.chat.selected()
+            && !live.chat.busy(key)
             && let Some(chat) = live.chat.chat(key)
         {
             let title = chat.title.clone().unwrap_or_default();
@@ -774,7 +881,7 @@ impl Root {
         if self.chat_open()
             && let Some(live) = self.chat_live()
             && live.chat.editing
-            && !live.chat.working
+            && !live.chat.selected().is_some_and(|key| live.chat.busy(key))
         {
             live.chat.editing = false;
             cx.notify();
@@ -786,8 +893,8 @@ impl Root {
     pub(super) fn chat_save_name(&mut self, cx: &mut Context<Self>) {
         let Some(live) = self.chat_live() else { return };
         if live.chat.editing
-            && !live.chat.working
             && let Some(key) = live.chat.selected().cloned()
+            && !live.chat.busy(&key)
             && matches!(live.link, Link::Online)
             && machine(live, &key.machine).is_some_and(|m| source_problem(live, m).is_none())
         {
@@ -814,7 +921,7 @@ impl Root {
 
     fn chat_confirm_remove(&mut self, confirm: bool, cx: &mut Context<Self>) {
         if let Some(live) = self.chat_live()
-            && !live.chat.working
+            && !live.chat.selected().is_some_and(|key| live.chat.busy(key))
         {
             live.chat.confirm_remove = confirm;
             cx.notify();
@@ -823,10 +930,10 @@ impl Root {
 
     fn chat_end(&mut self, cx: &mut Context<Self>) {
         let Some(live) = self.chat_live() else { return };
-        if !live.chat.confirm_remove || live.chat.working || !matches!(live.link, Link::Online) {
+        if !live.chat.confirm_remove || !matches!(live.link, Link::Online) {
             return;
         }
-        let Some(key) = live.chat.selected().cloned() else {
+        let Some(key) = live.chat.selected().filter(|key| !live.chat.busy(key)).cloned() else {
             return;
         };
         let Some(chat) = live.chat.chat(&key) else { return };

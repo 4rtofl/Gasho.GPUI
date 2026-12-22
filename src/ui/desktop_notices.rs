@@ -5,6 +5,80 @@
 //! The desktop notifications of what gasho-hub tells ([`gasho_gpui::notify`]): the news as it comes, what came while
 //! the connection was lost once it is back, and why the OS did not show one, told in the settings.
 
+use std::cell::LazyCell;
+use std::collections::HashSet;
+
+use gasho_gpui::notify::{self, Notice};
+use gasho_gpui::state::{GashoNotification, HubToClient, Machines};
+use gasho_gpui::usage::now_ms;
+use gpui::Context;
+
+use super::Root;
+
+/// Shows a notification on the desktop, and calls back once it is clicked. The tests keep what they are given instead.
+pub(super) type Show = Box<dyn Fn(Notice, Box<dyn FnOnce() + Send>)>;
+
+/// The OS's notifications, asked for from the first one on.
+pub(super) fn os(cx: &mut Context<Root>) -> Show {
+    let (tell, told) = async_channel::unbounded();
+    cx.spawn(async move |this, cx| {
+        while let Ok(told) = told.recv().await {
+            if this.update(cx, |this, cx| this.notice_told(told, cx)).is_err() {
+                return;
+            }
+        }
+    })
+    .detach();
+    let desktop = LazyCell::new(move || {
+        notify::Desktop::start(move |told| {
+            tell.send_blocking(told).ok();
+        })
+    });
+    Box::new(move |notice, clicked| desktop.show(notice, clicked))
+}
+
+/// The ids of the notifications known as `message` comes, for [`Root::show_missed`]: none unless it is the snapshot of
+/// a connection made again. The first of a sign-in tells what came before the app was there to miss it.
+pub(super) fn known_before(message: &HubToClient, machines: &Machines) -> Option<HashSet<String>> {
+    (matches!(message, HubToClient::Snapshot { .. }) && machines.received)
+        .then(|| machines.notifications.iter().map(|n| n.id.clone()).collect())
+}
+
+impl Root {
+    pub(super) fn show_notification(
+        show: &Show,
+        notification: &GashoNotification,
+        machines: &Machines,
+        cx: &mut Context<Self>,
+    ) {
+        let clicked = Self::on_notification_clicked(notification, cx);
+        show(notify::notice(notification, machines), Box::new(clicked));
+    }
+
+    /// Shows what came while the connection was lost: `machines` as the new one's snapshot left them, `known` from
+    /// before it ([`known_before`]).
+    pub(super) fn show_missed(
+        show: &Show,
+        settings: &gasho_gpui::config::Notify,
+        known: &HashSet<String>,
+        machines: &Machines,
+        cx: &mut Context<Self>,
+    ) {
+        let in_front = cx.active_window().is_some();
+        for notification in notify::missed(machines, known, settings, in_front, now_ms()) {
+            Self::show_notification(show, notification, machines, cx);
+        }
+    }
+
+    /// The OS showed a notification, or why it did not.
+    pub(super) fn notice_told(&mut self, told: Result<(), String>, cx: &mut Context<Self>) {
+        self.settings.notify_failed = told
+            .err()
+            .map(|why| format!("この端末に通知を出せませんでした：{why}").into());
+        cx.notify();
+    }
+}
+
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use std::cell::RefCell;

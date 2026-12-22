@@ -2480,6 +2480,7 @@ pub struct Root {
     plugins: plugins::Plugins,
     /// How many sessions wait for a confirmation, on the app icon.
     app_badge: AppBadge,
+    desktop: desktop_notices::Show,
     settings: settings::Settings,
     accounts: accounts::Accounts,
     automations: automations::Automations,
@@ -2708,6 +2709,7 @@ impl Root {
             devices: devices::Devices::new(),
             plugins: plugins::Plugins::new(cx),
             app_badge: AppBadge::default(),
+            desktop: desktop_notices::os(cx),
             settings,
             accounts: accounts::Accounts::default(),
             automations: automations::Automations::new(cx),
@@ -3223,13 +3225,16 @@ impl Root {
                     && live.machines.notification_is_listed(notification)
                     && notify::should_show(&self.notify, notification, cx.active_window().is_some())
                 {
-                    let clicked = Self::on_notification_clicked(notification, cx);
-                    notify::show(notification.title.clone(), clicked);
+                    Self::show_notification(&self.desktop, notification, &live.machines, cx);
                 }
+                let known = desktop_notices::known_before(&message, &live.machines);
                 after.plugins_changed |= matches!(message, HubToClient::Plugins { .. } | HubToClient::Snapshot { .. });
                 // What the machines did not take: of the open session, and the answers.
                 let version = live.machines.list.version();
                 let message = live.machines.apply(message);
+                if let Some(known) = known {
+                    Self::show_missed(&self.desktop, &self.notify, &known, &live.machines, cx);
+                }
                 after.machines_changed |= live.machines.list.version() != version;
                 // A Reaction's run, as it starts and as it ends: kept while the Reactions are shown, else left as the
                 // 「自動処理」 screen reads its records itself (4rtofl/Gasho.Epic#823).
@@ -9452,6 +9457,7 @@ mod tests {
             devices: devices::Devices::new(),
             plugins: plugins::Plugins::new(cx),
             app_badge: AppBadge::default(),
+            desktop: desktop_notices::os(cx),
             settings: settings::Settings::default(),
             accounts: accounts::Accounts::default(),
             automations: automations::Automations::new(cx),
