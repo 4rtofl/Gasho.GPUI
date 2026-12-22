@@ -50,8 +50,8 @@ use super::sortable::{Mode, Sorter};
 use super::stat_card::{self, CHART_BLUE, CardTrend, StatCard, stat_card, tile_surface};
 use super::tab_stops;
 use super::theme::{
-    AMBER, AMBER_300, AMBER_400, EMERALD, FOREGROUND, MUTED_FG, NEUTRAL_400, PRIMARY, PRIMARY_FG, RADIUS_2XL,
-    RADIUS_LG, RADIUS_XL, RING, SURFACE, TwShadow, TwText, VIOLET, VIOLET_200, alpha, with_ring,
+    AMBER, AMBER_300, AMBER_400, BACKGROUND, EMERALD, FOREGROUND, MUTED_FG, NEUTRAL_400, PRIMARY, PRIMARY_FG,
+    RADIUS_2XL, RADIUS_LG, RADIUS_XL, RING, SURFACE, TwShadow, TwText, VIOLET, VIOLET_200, alpha, with_ring,
 };
 use super::theme::{CYAN, CYAN_200, NEUTRAL_200, NEUTRAL_500, NEUTRAL_600, NEUTRAL_800};
 use super::tooltip;
@@ -1292,12 +1292,31 @@ impl Root {
         } else {
             stops[0].clone()
         };
+        // The sidebar's items come before the home's own, where they are tiles the keys come to: Tab goes from the last
+        // of them on to the home, and past the home's last tile, or back from its first control, round to them.
+        let items = super::trial::item_tile_stops(self, cx);
+        let on_item = items.iter().position(|focus| focus.is_focused(window));
+        if let Some(at) = on_item {
+            let next = if m.shift { at.checked_sub(1) } else { Some(at + 1) };
+            if let Some(focus) = next.and_then(|i| items.get(i)) {
+                window.focus(focus, cx);
+                return true;
+            }
+        }
+        let round = match on_item {
+            Some(_) => None,
+            None if m.shift => items.last(),
+            None => items.first(),
+        };
         if self.notifications.focus.contains_focused(window, cx) {
             // egpui's buttons and cards are stops of the window: Tab goes among them by its order, and leaves them for
             // the tiles.
             tab_stops::step(m.shift, window, cx);
             if !self.notifications.focus.contains_focused(window, cx) {
-                edge.focus(None, &self.home_scroll, window, cx);
+                match round.filter(|_| m.shift) {
+                    Some(item) => window.focus(item, cx),
+                    None => edge.focus(None, &self.home_scroll, window, cx),
+                }
             }
             focus_ring::moved_by_key(window, cx);
             return true;
@@ -1312,6 +1331,10 @@ impl Root {
             window.focus(&self.focus, cx);
             left_tiles = true;
         }
+        if let Some(item) = round.filter(|_| !m.shift) {
+            window.focus(item, cx);
+            return true;
+        }
 
         // The notifications come before the tiles: Tab comes into them first, at the first of their stops, and Shift+Tab
         // from the first tile at the last.
@@ -1322,7 +1345,10 @@ impl Root {
             left_tiles && stops.focus_last(window, cx)
         };
         if !entered {
-            edge.focus(None, &self.home_scroll, window, cx);
+            match round.filter(|_| left_tiles) {
+                Some(item) => window.focus(item, cx),
+                None => edge.focus(None, &self.home_scroll, window, cx),
+            }
         }
         true
     }
@@ -1592,6 +1618,8 @@ fn render_notifications(
         .track_focus(&state.focus)
         // Let the enclosing tile receive the drop when a tile is dragged over the cards.
         .when(!cx.has_active_drag(), |b| b.block_mouse_except_scroll())
+        // For what a notification says, which inherits it: egpui's `description_lines` cuts it without 「…」.
+        .text_ellipsis()
         .child(stack)
         .into_any_element()
 }
@@ -1612,6 +1640,7 @@ fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
         tokens.by_kind.cache_read,
     ];
     let whole = div()
+        .relative()
         .flex()
         .h(px(8.))
         .gap(px(2.))
@@ -1628,7 +1657,9 @@ fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
                         .flex_basis(px(*n as f32 / tokens.total as f32 * width))
                         .bg(rgb(color))
                 }),
-        );
+        )
+        // gpui cuts to a rectangle only: the tile's ground over the corners `rounded-full` cuts.
+        .child(egpui::focus::outline(px(4.), 4., 0., BACKGROUND().into()));
     let legend = div()
         .flex()
         .flex_col()
@@ -2446,9 +2477,10 @@ mod tests {
 
 #[cfg(all(test, target_os = "linux"))]
 mod home_window_tests {
-    use gpui::{Entity, TestAppContext, VisualTestContext};
+    use gpui::{Entity, TestAppContext, VisualTestContext, size};
     use serde_json::json;
 
+    use super::super::detail::layer_tests::Written;
     use super::super::parts::window_for_test;
     use super::super::tests::root_for_test;
     use super::*;
@@ -2666,6 +2698,57 @@ mod home_window_tests {
                 (busy.size.width - column).abs() <= px(0.5),
                 "{width}: {busy:?}, {column:?} wide"
             );
+        }
+    }
+
+    // 4rtofl/Gasho.Epic#1239 (V2), as the browser's `line-clamp-2` of what a notification says in gasho-web. Nothing
+    // else of the notifications is cut, in the smallest window either.
+    #[test]
+    fn what_a_notification_says_past_two_lines_is_cut_with_an_ellipsis_and_nothing_else_is() {
+        const SHORT: &str = "直しました";
+        let long = "ログインの画面を直し、試験を足しました。".repeat(40);
+        for window in [size(px(1280.), px(800.)), size(px(720.), px(480.))] {
+            let written = std::sync::Arc::new(Written::default());
+            let mut app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
+            let (root, cx) = home(&mut app, true);
+            cx.simulate_resize(window);
+            let at = now() - 5.5 * HOUR;
+            let show = |notifications: &[(&str, &str)], cx: &mut VisualTestContext| {
+                let notifications = notifications
+                    .iter()
+                    .map(|(id, body)| {
+                        serde_json::from_value(json!({
+                            "id": id, "machine": "m1", "sessionId": "s1", "at": at, "kind": "done",
+                            "title": "終わりました", "body": body
+                        }))
+                        .unwrap()
+                    })
+                    .collect();
+                root.update(cx, |root, _| {
+                    root.chat_text_size = gasho_gpui::config::CHAT_TEXT_MAX;
+                    let Screen::Connected(live) = &mut root.screen else {
+                        panic!("expected connected screen");
+                    };
+                    live.machines.notifications = notifications;
+                });
+                redraw(&root, cx);
+            };
+            show(&[], cx);
+            show(&[("n1", SHORT), ("n2", &long)], cx);
+            assert!(cx.debug_bounds("notification-n2").is_some(), "the cards are drawn");
+            assert!(written.cut(&long), "{window:?}");
+            let time = relative_time(at, now());
+            for whole in [
+                SHORT,
+                "終わりました",
+                time.as_str(),
+                "新しい通知はありません",
+                "通知（2）",
+                "すべて既読",
+                "すべて表示",
+            ] {
+                assert!(!written.cut(whole), "{whole} in {window:?}");
+            }
         }
     }
 

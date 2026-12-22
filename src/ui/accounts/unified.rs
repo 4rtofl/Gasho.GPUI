@@ -198,7 +198,7 @@ pub(super) fn render_machine(
     let triggers = &root.accounts.triggers;
     let list = listed(m);
     let usage = m.can_read_account_usage;
-    let agy_usage = m.can_read_antigravity_usage && gasho_gpui::trial::ANTIGRAVITY_USAGE;
+    let agy_usage = m.can_read_antigravity_usage;
     let machine_id = m.id.clone();
     let add = manages.then(|| {
         let enabled = !offline;
