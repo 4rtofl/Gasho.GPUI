@@ -2,11 +2,13 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! ↑ and ↓ in the field of a plugin's number setting, as in gasho-web's `<input type="number">`.
+//! The keys in the fields of a plugin's settings: ↑ and ↓ in a number's, as in gasho-web's `<input type="number">`, and
+//! Tab, which goes on from each.
 
-use gpui::{Entity, Focusable, TestAppContext, VisualTestContext, px, size};
+use gpui::{Entity, FocusHandle, Focusable, TestAppContext, VisualTestContext, px, size};
 use serde_json::json;
 
+use super::super::anim::set_motion_reduced;
 use super::super::parts::window_for_test;
 use super::super::sidebar::heading::tests::connect;
 use super::super::tests::root_for_test;
@@ -30,7 +32,11 @@ fn window(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
         root.open_plugin_settings("word", cx);
         root
     });
-    cx.update(|window, _| window.activate_window());
+    cx.update(|window, cx| {
+        window.activate_window();
+        // The section is open at once.
+        set_motion_reduced(cx, true);
+    });
     cx.simulate_resize(size(px(1400.), px(900.)));
     redraw(&root, cx);
     (root, cx)
@@ -41,12 +47,23 @@ fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
+fn handle(root: &Entity<Root>, cx: &mut VisualTestContext, key: &str) -> FocusHandle {
+    let at = ("word".to_owned(), key.to_owned());
+    root.read_with(cx, |root, cx| root.plugins.fields[&at].input.read(cx).focus_handle(cx))
+}
+
+/// Whether the field of the setting `key` has the focus, once the screen is drawn again.
+fn focused(root: &Entity<Root>, cx: &mut VisualTestContext, key: &str) -> bool {
+    redraw(root, cx);
+    let field = handle(root, cx, key);
+    cx.update(|window, _| field.is_focused(window))
+}
+
 /// The field of the setting `key` with the focus.
 fn focus(root: &Entity<Root>, cx: &mut VisualTestContext, key: &str) {
-    let at = ("word".to_owned(), key.to_owned());
-    let focus = root.read_with(cx, |root, cx| root.plugins.fields[&at].input.read(cx).focus_handle(cx));
-    cx.update(|window, cx| window.focus(&focus, cx));
-    redraw(root, cx);
+    let field = handle(root, cx, key);
+    cx.update(|window, cx| window.focus(&field, cx));
+    assert!(focused(root, cx, key), "{key} keeps the focus");
 }
 
 /// What the field of the setting `key` says once `keys` is pressed.
@@ -92,4 +109,17 @@ fn the_arrows_leave_a_text_as_it_is(app: &mut TestAppContext) {
     for keys in ["up", "down"] {
         assert_eq!(press(&root, cx, "token", keys), "5", "{keys}");
     }
+}
+
+// The screen gives the keys back to the window as it is drawn, but for a field it shows.
+#[gpui::test]
+fn a_field_has_the_keys_until_tab_goes_on_or_another_category_shows(app: &mut TestAppContext) {
+    let (root, cx) = window(app);
+    focus(&root, cx, "size");
+    cx.simulate_keystrokes("tab");
+    assert!(focused(&root, cx, "token"), "the next one");
+    cx.simulate_keystrokes("shift-tab");
+    assert!(focused(&root, cx, "size"));
+    root.update(cx, |root, _| root.settings.show_sidebar());
+    assert!(!focused(&root, cx, "size"), "it is no longer there");
 }

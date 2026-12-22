@@ -5,6 +5,7 @@
 //! The cards of the plugins by the keys, as gasho-web's: Tab goes through each card, its 「操作 N」 and its button, and
 //! what the plugin asks for shows while the focus is on 「操作 N」.
 
+use gasho_gpui::plugin::PluginTab;
 use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
 use serde_json::json;
 
@@ -30,6 +31,7 @@ fn window(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
         ]))
         .unwrap();
         root.go(Route::Plugins, cx);
+        root.plugins.grid.tab = PluginTab::Installed;
         root
     });
     cx.update(|window, _| window.activate_window());
