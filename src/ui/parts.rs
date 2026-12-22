@@ -762,7 +762,8 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
         .and_then(|d| match (&d.viewer, &d.attached) {
             (Some(v), _) => Some(detail::render_viewer(d, v, viewer_online, cx).into_any_element()),
             (None, Some(a)) => {
-                Some(attached_image::render(d.media.get(&a.path), a, viewer_online, window_size, cx).into_any_element())
+                let (entry, stops) = (d.media.get(&a.path), &d.viewer_stops);
+                Some(attached_image::render(entry, a, viewer_online, window_size, stops, cx).into_any_element())
             }
             (None, None) => None,
         });
