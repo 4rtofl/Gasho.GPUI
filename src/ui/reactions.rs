@@ -405,6 +405,8 @@ pub(super) struct Reactions {
     chat_failed: HashMap<String, String>,
     /// The Reaction whose 「削除」 is being confirmed, by its key.
     pub(super) confirm_remove: Option<String>,
+    /// Scrolls the rows of the screen's list.
+    list_scroll: ScrollHandle,
     /// The dropdown of "+N" is open, the row highlighted, and the press under way began on its button.
     pub(super) more_open: bool,
     pub(super) more_highlight: Option<usize>,

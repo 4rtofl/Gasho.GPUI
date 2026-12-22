@@ -25,6 +25,8 @@ pub(super) const BUTTON_KEYS: &[&str] = &["enter", "space"];
 pub(super) const LINK_KEYS: &[&str] = &["enter"];
 /// The id of the stop around the buttons at the right of a chat's name, on the Chat page.
 pub(super) const CHAT_ACTIONS: &str = "chat-actions";
+/// The id of the stop around the switch and the buttons at the right of a Reaction's name.
+pub(super) const REACTION_ACTIONS: &str = "reaction-actions";
 
 /// A control the keys come to: its focus, and where it was drawn last ([`Stop::drawn`]), to bring it into view as they
 /// do.
@@ -336,8 +338,8 @@ impl Root {
             || m.alt
             || m.platform
             || m.function
-            // From the sidebar, which every screen has, to the screen beside it.
-            || !(tabs_controls(&live.route) || self.sidebar.stops.focused(window))
+            // From the sidebar, which every screen has, to the screen beside it. The Reactions' goes as a session's.
+            || !((tabs_controls(&live.route) && !self.reactions_open()) || self.sidebar.stops.focused(window))
             || self.modal_open()
             || self.palette.is_some()
             || self.menu.is_some()
@@ -440,8 +442,11 @@ impl Root {
             || match live.route {
                 Route::Devices => self.devices.stops.focused(window),
                 Route::Accounts => self.accounts.has_focus(window, cx),
+                // A Reaction's conversation is beside their list.
                 Route::Automations => {
-                    self.automations.stops.focused(window) || self.automations.sort_focus.is_focused(window)
+                    self.automations.stops.focused(window)
+                        || self.automations.sort_focus.is_focused(window)
+                        || conversation()
                 }
                 Route::Plugins => {
                     // The detail's are among them, and gone with it.
@@ -488,6 +493,20 @@ impl Root {
             return Some(&live.chat.stops);
         }
         None
+    }
+
+    /// What is around the buttons at the right of a chat's or a Reaction's name, while one that comes and goes has the
+    /// focus: as they ask whether to remove it, or as they wait for what a Reaction's asked.
+    pub(super) fn around_actions(&self, window: &Window, cx: &App) -> Option<FocusHandle> {
+        if let Some(chat) = self.chat_stops() {
+            let removes = chat.focused_id(window)?.starts_with("chat-remove");
+            return removes.then(|| chat.get(CHAT_ACTIONS, cx));
+        }
+        let stops = self.reactions_open().then_some(&self.automations.stops)?;
+        let id = stops.focused_id(window)?;
+        let of_the_name =
+            matches!(&*id, "reaction-switch" | "reaction-run" | "reaction-edit") || id.starts_with("reaction-remove");
+        of_the_name.then(|| stops.get(REACTION_ACTIONS, cx))
     }
 
     /// The past conversations, while their list is open.
@@ -727,13 +746,14 @@ impl Root {
     /// Takes Tab (Shift+Tab back) on the open session's screen, as a browser's goes through its page: through the
     /// sidebar, the tabs, the controls of the conversation, the cards of what it asks, the message box and the buttons
     /// under it, and the panel beside them, in the order they are drawn, bringing the one it comes to into view. On the
-    /// Chat page too, with a chat's conversation or without one. True where it did.
+    /// Chat page and the Reactions' too, with a conversation or without one. True where it did.
     pub(super) fn tab_session(&self, back: bool, window: &mut Window, cx: &mut App) -> bool {
         let Screen::Connected(live) = &self.screen else {
             return false;
         };
         let there = match live.route {
             Route::Session { .. } => live.detail.is_some(),
+            Route::Automations => self.reactions_open(),
             _ => self.chat_stops().is_some(),
         };
         if !there

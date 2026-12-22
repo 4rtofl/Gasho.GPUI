@@ -3613,7 +3613,8 @@ impl Root {
         if let Some(stop) = self.files.stops.focused_stop(window) {
             tab_stops::reveal(stop.bounds(), &stop.within);
         }
-        if let Some(stop) = self.chat_stops().and_then(|chat| chat.focused_stop(window)) {
+        let page = self.chat_stops().unwrap_or(&self.automations.stops);
+        if let Some(stop) = page.focused_stop(window) {
             tab_stops::reveal(stop.bounds(), &stop.within);
         }
         let Some(detail) = &live.detail else {
