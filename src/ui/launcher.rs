@@ -1114,7 +1114,8 @@ impl Root {
                 Tool::Folder => "フォルダーを作れませんでした。",
                 Tool::Clone => "clone できませんでした。",
             };
-            launcher.tool_error = Some(result.error.clone().map_or(otherwise.into(), Into::into));
+            let said = result.error.as_deref().unwrap_or(otherwise);
+            launcher.tool_error = Some(said.to_owned().into());
             cx.notify();
             return;
         };
