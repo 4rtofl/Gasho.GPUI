@@ -81,6 +81,17 @@ impl.Bind(ref.component("local_config")) {
     owns = [impl.glob("src/config.rs")]
 }
 
+ael.Component("edition") {
+    title = "どちらのアプリか"
+    statement = "このビルドが Gasho か Gasho Canary かで決まる、名前・ID・アイコン・設定のファイル名を、定数として一か所に持つ。"
+    description = "cargo の feature `canary` で選ぶ（src/edition.rs。4rtofl/Gasho.Epic#1016、docs/canary.md）。ライブラリのほかのファイルを使わない。local_config と platform が読むので、platform を使う screen_state には入れず、分けて置く。ui は `gasho_gpui::edition` で読む（component.library_crate）。trial の機能を持つかは src/trial.rs（component.screen_state）が答える。"
+    parent = ref.component("library")
+}
+
+impl.Bind(ref.component("edition")) {
+    owns = [impl.glob("src/edition.rs")]
+}
+
 ael.Component("screen_state") {
     title = "画面に出す状態"
     statement = "gasho-hub から届いたメッセージを当てて、マシン・セッション・会話・ホームの各カードに出す状態を組み立てる。"
@@ -234,6 +245,7 @@ ael.Component("self_update") {
     uses = [
         ael.Use(ref.component("hub_client")) {purpose = "リリースを読んで落とす（hub.rs の Releases）。HTTP の crate は直に使わない。"}
         ael.Use(ref.component("platform")) {purpose = "利用者のデータのフォルダーの場所を聞く。"}
+        ael.Use(ref.component("edition")) {purpose = "アプリの ID と、自分のリリースの場所とタグを読む。"}
     ]
     forbids = [
         ael.Forbid(ref.component("gpui")) {per = [ref.decision("self_update_reads_releases")]}
