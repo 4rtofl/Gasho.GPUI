@@ -71,13 +71,13 @@ UI は、Web 版と同じ Gen Interface JP（Inter と Noto Sans JP を合わせ
 
 ### アイコンと Windows の exe、macOS の Dock、Linux のタスクバー
 
-アプリのアイコンは、Web 版のホーム画面のアイコンと同じ Noto Emoji の 🙏（SIL OFL 1.1）です。元の絵 `assets/icon/icon-512.png` は Gasho.Web の `apps/web/public/icons/icon-512.png` そのままで、Windows の `assets/icon/gasho.ico` は、それを手の所で切り詰め、16・32・48・256 px で描いたものです（作り方は `assets/windows/gasho.rc` にある）。使用許諾の文面は `assets/licenses/noto-emoji-OFL.txt` にあり、リリースのアーカイブにも入ります。Gasho Canary のアイコン（`assets/icon-canary/`）は、同じ絵の色相を回した仮のものです（作り方は `REUSE.toml` にある）。`Gasho Canary.app` のアイコン `assets/icon-canary/gasho.icns` も、同じ絵を 32〜512 px で描いて `scripts/icns.ts` でまとめたものです。
+アプリのアイコンは、Web 版のホーム画面のアイコンと同じ Noto Emoji の 🙏（SIL OFL 1.1）です。元の絵 `assets/icon/icon-512.png` は Gasho.Web の `apps/web/public/icons/icon-512.png` そのままで、Windows の `assets/icon/gasho.ico` は、それを手の所で切り詰め、16・32・48・256 px で描いたものです（作り方は `assets/windows/gasho.rc` にある）。使用許諾の文面は `assets/licenses/noto-emoji-OFL.txt` にあり、リリースのアーカイブにも入ります。Gasho Canary のアイコン（`assets/icon-canary/`）は、同じ絵の色相を回した仮のものです（作り方は `REUSE.toml` にある）。`Gasho.app` と `Gasho Canary.app` のアイコン（それぞれのフォルダーの `gasho.icns`）も、同じ絵を 32〜512 px で描いて `scripts/icns.ts` でまとめたものです。
 
 Windows では、`build.rs` が `assets/windows/gasho.rc` を `embed-resource` で exe にリンクします。ID 1 のアイコン（GPUI がウィンドウとタスクバーに使う）と、エクスプローラーのプロパティの「詳細」に出る版の情報（製品名 `Gasho`、Gasho Canary では `Gasho Canary`。版は `Cargo.toml` の `gasho-gpui` のもの）が入ります。Gasho Canary のアイコンは `assets/icon-canary/gasho.ico` です。リリースのビルド（`--release`）はコンソール窓を出さない GUI のアプリになり、`cargo run` の開発時は今までどおりコンソールに出します。macOS と Linux では、`build.rs` は何もしません。
 
 macOS と Linux では、起動したときにアプリがアイコンを出します（`src/app_icon.rs`）。手の所で切り詰めた絵を、Linux 用の `assets/icon/icon-256.png` と、Apple のアイコンの余白（1024 の中に 824）に合わせて 205 px で真ん中に置いた macOS 用の `assets/icon/icon-mac-256.png` にしてあります（作り方は `REUSE.toml` の注にある）。
 
-- macOS：`NSApplication` の `setApplicationIconImage:` で、Dock とアプリの切り替えのアイコンを `icon-mac-256.png` にします。リリースの `Gasho Canary.app` は、Finder と、起動する前の Dock でも、中の `gasho.icns` のアイコンで出ます。裸の実行ファイル（tar.gz と `cargo build` のもの）の Finder でのアイコンは標準のままです
+- macOS：`NSApplication` の `setApplicationIconImage:` で、Dock とアプリの切り替えのアイコンを `icon-mac-256.png` にします。リリースの `Gasho.app` と `Gasho Canary.app` は、Finder と、起動する前の Dock でも、中の `gasho.icns` のアイコンで出ます。裸の実行ファイル（tar.gz と `cargo build` のもの）の Finder でのアイコンは標準のままです
 - Linux：窓の `app_id`（Wayland）と `WM_CLASS`（X11）は `gasho-gpui` です。シェルがそれに合う `.desktop` からアイコンを引けるよう、`$XDG_DATA_HOME`（無ければ `~/.local/share`）の `applications/gasho-gpui.desktop`（`Exec` は今の実行ファイルの場所、`Icon=gasho-gpui`、`StartupWMClass=gasho-gpui`）と `icons/hicolor/256x256/apps/gasho-gpui.png` を書きます。どちらも、無いときと中身が違うとき（実行ファイルを動かしたときなど）だけ書きます。書けなくても、アプリはそのまま動きます。`.desktop` が入ると、アプリの一覧にも Gasho が出ます。消すときは、この 2 つのファイルを消します
 
 ### libc と mio を留めている理由
@@ -91,6 +91,8 @@ macOS と Linux では、起動したときにアプリがアイコンを出し�
 
 ## 配り方
 
+リリースは 2 つあります。15 分ごとに出る Gasho Canary（タグ `gpui-v<版>`。すぐ下）と、人が Canary の版を選んで切り出す Gasho（Stable。タグ `gpui-stable-v<版>`。下の「[Gasho（Stable）を出す](#gashostableを出す)」）です。ファイルの名前と作り方は同じで、plan のあとのビルドと公開の job も共有します（`.github/workflows/release-build.yml`）。
+
 4rtofl/Gasho.Daemon と同じ形で、4rtofl/Gasho.Epic の main の submodule `Gasho.GPUI` が指すコミット（gitlink）から GitHub Releases に公開します（4rtofl/Gasho.Epic#232）。main に PR が入っても、Gasho.Epic の PR がマージされて gitlink が進むまでは公開しません。公開したリリースは、`https://gasho.4rtofl.org/gpui/` の Worker（[infra/install](infra/install/README.md)）が返します。`/gpui/latest.json` が最新のリリースの `manifest.json`、`/gpui/<版>/manifest.json` がその版のもの、`/gpui/<版>/<アーカイブ>` がその版のアーカイブです。
 
 - `.github/workflows/release.yml` は `workflow_dispatch` で起動します（4rtofl/Gasho.Epic の `infra/release-trigger` の Worker が 15 分ごとに起動する。Actions の画面から手でも起動できる）。`scripts/release.ts` が gitlink を読み、版を決めます。gitlink が読めないときは止まります
@@ -100,7 +102,7 @@ macOS と Linux では、起動したときにアプリがアイコンを出し�
 - gitlink のコミットがこの仕組みより前のとき（その `scripts/release.ts` が `GASHO_GITLINK_URL` を読まないとき）も、何も公開せずに成功で終わります。plan のあとの job は gitlink のコミットのスクリプトを動かすので、古いものだと版を main にコミットしてしまうためです
 - リリースの本文には、前のタグからの PR と、わかれば gitlink を進めた Gasho.Epic の PR とその Issue を書きます
 - タグを push したのに公開できなかった版は、次の起動でその版だけを公開します
-- マシンごとに、その OS のランナーで `scripts/native.ts` が `cargo build --release --locked --features canary` します。2 つのアプリを別々に出す [4rtofl/Gasho.Epic#1017](https://github.com/4rtofl/Gasho.Epic/issues/1017) まで、リリースは Gasho Canary です（`GASHO_NATIVE_FEATURES=canary`、[docs/canary.md](docs/canary.md)）。darwin-arm64 の `gasho-gpui` は、そのあと Developer ID で署名し、公証に通します（下の「署名」）。同じ `gasho-gpui` から `scripts/app.ts` が `Gasho Canary.app` を組み、同じように署名と公証をして、Mac の上で zip にします。`scripts/pack.ts` が `dist/release/` に次のファイルを作り、`scripts/check-release.ts` が大きさ・SHA-256・中身を確かめます。`gasho-gpui.exe` は PE のヘッダーとリソースを読み、サブシステムが GUI であること、版の情報（製品名 `Gasho Canary` と版）と ID 1 のアイコンがあることも確かめます
+- マシンごとに、その OS のランナーで `scripts/native.ts` が `cargo build --release --locked --features canary` します（`GASHO_NATIVE_FEATURES=canary`、[docs/canary.md](docs/canary.md)。Gasho（Stable）は `canary` なしで組みます）。darwin-arm64 の `gasho-gpui` は、そのあと Developer ID で署名し、公証に通します（下の「署名」）。同じ `gasho-gpui` から `scripts/app.ts` が `Gasho Canary.app` を組み、同じように署名と公証をして、Mac の上で zip にします。`scripts/pack.ts` が `dist/release/` に次のファイルを作り、`scripts/check-release.ts` が大きさ・SHA-256・中身を確かめます。`gasho-gpui.exe` は PE のヘッダーとリソースを読み、サブシステムが GUI であること、版の情報（製品名 `Gasho Canary` と版）と ID 1 のアイコンがあることも確かめます。どのアーカイブも、出すほうのアプリのものかを確かめます。macOS と Linux の `gasho-gpui` は中に埋めたアイコンの絵で、Windows は製品名で、`.app` は名前と bundle id でも見分け、もう片方のアプリのものが混じると通しません
   - `gasho-gpui-darwin-arm64.tar.gz`・`gasho-gpui-linux-x64.tar.gz`（`gasho-gpui` と、同梱のフォントとアイコンの使用許諾 `licenses/gen-interface-jp-OFL.txt`・`licenses/noto-emoji-OFL.txt` が入る）
   - `gasho-gpui-darwin-arm64.zip`（`Gasho Canary.app` が 1 つ入る。`manifest.json` の `platforms` では `darwin-arm64-app`）。Mac では、これを使います
   - `gasho-gpui-windows-x64.zip`（`gasho-gpui.exe` と、同じ 2 つの使用許諾が入る）
@@ -109,7 +111,7 @@ macOS と Linux では、起動したときにアプリがアイコンを出し�
 - `Gasho Canary.app` の実行ファイルは `Contents/MacOS/gasho-gpui`、`CFBundleIdentifier` は `src/edition.rs` の `BUNDLE_ID`（`org.4rtofl.gasho-gpui-canary`）、版はリリースの版です。アイコンと 2 つの使用許諾は `Contents/Resources/` に入ります。`scripts/check-release.ts` は、`Info.plist` の値、実行ファイルとその実行の権限、アイコン、使用許諾、署名のどれかが欠けたか違う `.app` を通しません
 - アーカイブには provenance（artifact attestations）を付けます。`gh attestation verify <アーカイブ> -R 4rtofl/Gasho.GPUI` で確かめられます
 
-要る設定は、次の Variable と、署名の secret（下の「公開に要る設定」）です（タグは `GITHUB_TOKEN` で push するので、deploy key は要りません）。
+Gasho Canary のリリースに要る設定は、次の Variable と、署名の secret（下の「公開に要る設定」）です（タグは `GITHUB_TOKEN` で push するので、deploy key は要りません）。
 
 - Variable `GPUI_PRERELEASE`：`true` の間は pre-release として公開します
 
@@ -122,7 +124,95 @@ node scripts/pack.ts              # native/ の分から dist/release/ を作る
 node scripts/check-release.ts     # dist/release/ を確かめる（GASHO_NATIVE_REQUIRED=1 で 3 つのマシンの分と .app を求める）
 node scripts/check-launch.ts <gasho-gpui>   # 偽の gasho-hub につないで起動し、つなぎ、窓を開き、動き続けるかを確かめる
 node scripts/release.ts plan      # 次に公開する版を見る（gh が要る。GASHO_GITLINK_URL で gitlink を、GASHO_VERSIONS_URL で versions.json を差し替えられる）
+WHAT=cut CANARY=1.122.3 node scripts/stable.ts plan   # その Canary を切り出せるか、出る版は何かを見る（何も変えない。先に git fetch --tags origin）
+WHAT=fix node scripts/stable.ts plan                  # stable の直しから出る版を見る
 ```
+
+### Gasho（Stable）を出す
+
+Gasho（Stable）は、公開済みの Gasho Canary の版を人が選び、手で動かす `.github/workflows/stable.yml` で出します（4rtofl/Gasho.GPUI#776）。`stable` ブランチは 1 本だけで、切り出すたびに、選んだ Canary のタグのコミットへ付け替えます。版の計算と断る条件は `scripts/stable.ts` にあります。
+
+版は、Canary の `z` に 1 を足して 100 倍した番号です。`1.122.0` を切り出すと `1.122.100`、`1.122.3` なら `1.122.400` で、その直しは `1.122.401` から `1.122.499` までです。`z` が 100 以上の版はいつも Stable なので、Canary の番号とは重なりません。
+
+#### 切り出す
+
+```sh
+gh workflow run stable.yml -R 4rtofl/Gasho.GPUI -f what=cut -f canary=1.122.3
+```
+
+1. 版を確かめ、だめなら何も変えずに失敗します。断るのは、公開されていない版、コミットが 4rtofl/Gasho.Epic の main の gitlink の履歴に無い版、今の Stable より古い版（同じ版も）、`z` が 100 以上の版、`scripts/stable.ts` が無かったころの版（ビルドの job は、切り出すコミットのスクリプトを動かすため）です
+2. `stable` を、選んだ版のコミットへ付け替えます。前の Stable に直しが入っていて早送りできないときも付け替えます。前の Stable のコミットは、`gpui-stable-v…` のタグに残ります。`stable` にマージしたのにまだ出していない直しがあると、run に warning が出ます
+3. Gasho を 3 つの OS でビルドし、タグ `gpui-stable-v<版>` を付けて公開します。GitHub の latest の印は付けません（アプリ・Installer・Worker が、latest を Gasho Canary として読むため）
+4. 出たものを確かめてから、4rtofl/Gasho.Epic の `stable.json` の `gpui` に版を書く PR を人がマージします
+
+`stable` を付け替えたあとのビルドで失敗したときは、「Re-run failed jobs」か、同じ版の `cut` をもう一度流します。
+
+#### 急ぎの直しを出す
+
+1. 直しを先に main に入れます
+2. それを `stable` へ cherry-pick する PR を出します。自動ではマージされないので、必須のチェックが通ったら人がマージします
+
+   ```sh
+   git fetch origin
+   git switch -c fix/<sub-issue の番号>-<短い名前>-stable origin/stable
+   git cherry-pick -x <main に入ったコミット>
+   git push -u origin HEAD
+   gh pr create -R 4rtofl/Gasho.GPUI --base stable --assignee @me
+   ```
+
+3. 直しを出します。前の Stable のあとに `stable` に入った直しから、`z` を 1 上げた版が出ます。直しが無ければ、何も出さずに成功で終わります
+
+   ```sh
+   gh workflow run stable.yml -R 4rtofl/Gasho.GPUI -f what=fix
+   ```
+
+4. 切り出しと同じように、`stable.json` の `gpui` を新しい版にします
+
+1 つの切り出しから出せる直しは 99 回までです。100 回目は、次の Canary の番号に届くので断ります。タグは付いたのに公開できなかった版は、同じ版の `cut` か、次の `fix` が、先にその版を公開します。
+
+#### 人が設定するもの
+
+最初の切り出しの前に、リポジトリの管理者が次の 3 つを設定します。エージェントは鍵の値を扱いません。`stable` ブランチは、最初の切り出しが作るので、先に作りません。
+
+1. **main のルールセットの bypass から Deploy keys を外す。** ルールセットの bypass は「どれかの deploy key」にまとめて効きます。外さないと、次に作る鍵で main にも直に push できてしまいます。Canary のリリースは deploy key を使いません
+2. **`stable` を付け替える鍵を作る。** 書き込みのできる deploy key を作り、秘密鍵を Actions の secret `STABLE_DEPLOY_KEY` に入れます。`stable.yml` の、`stable` を付け替える job だけが使います。無いと、切り出しは `stable` を変える前に止まります
+
+   ```sh
+   dir=$(mktemp -d)
+   ssh-keygen -q -t ed25519 -N '' -C gasho-gpui-stable -f "$dir/key"
+   gh repo deploy-key add "$dir/key.pub" -R 4rtofl/Gasho.GPUI --title "stable を付け替える" --allow-write
+   gh secret set STABLE_DEPLOY_KEY -R 4rtofl/Gasho.GPUI < "$dir/key"
+   rm -r "$dir"
+   ```
+
+3. **`stable` のルールセットを作る。** main と同じく、PR（squash だけ）と必須のチェック（`fmt`・`clippy (linux-x64)`・`test (linux-x64)`・`darwin-arm64`・`windows-x64`）を求め、削除と早送りでない push を止めます。`epic-approved` は求めません（sub PR の bot は、既定のブランチへの PR だけを見るため）。bypass は Deploy keys だけにします
+
+   ```sh
+   gh api -X POST repos/4rtofl/Gasho.GPUI/rulesets --input - <<'JSON'
+   {
+     "name": "stable",
+     "target": "branch",
+     "enforcement": "active",
+     "conditions": { "ref_name": { "include": ["refs/heads/stable"], "exclude": [] } },
+     "bypass_actors": [{ "actor_id": null, "actor_type": "DeployKey", "bypass_mode": "always" }],
+     "rules": [
+       { "type": "creation" },
+       { "type": "deletion" },
+       { "type": "non_fast_forward" },
+       { "type": "pull_request", "parameters": { "allowed_merge_methods": ["squash"], "dismiss_stale_reviews_on_push": true, "require_code_owner_review": false, "require_last_push_approval": false, "required_approving_review_count": 0, "required_review_thread_resolution": false } },
+       { "type": "required_status_checks", "parameters": { "strict_required_status_checks_policy": false, "required_status_checks": [
+         { "context": "fmt", "integration_id": 15368 },
+         { "context": "clippy (linux-x64)", "integration_id": 15368 },
+         { "context": "test (linux-x64)", "integration_id": 15368 },
+         { "context": "darwin-arm64", "integration_id": 15368 },
+         { "context": "windows-x64", "integration_id": 15368 }
+       ] } }
+     ]
+   }
+   JSON
+   ```
+
+署名の secret（下の「公開に要る設定」）は、Gasho Canary と同じものを使います。
 
 ### 署名
 
@@ -131,12 +221,12 @@ node scripts/release.ts plan      # 次に公開する版を見る（gh が要�
 - 署名：`scripts/native.ts` が、ビルドのあとに `scripts/sign.ts` で、使い捨てのキーチェーンに証明書を入れ、`codesign --force --options runtime --timestamp --identifier org.4rtofl.gasho-gpui` で署名する。hardened runtime と Apple のタイムスタンプが付く
 - 署名の条件（`codesign -d -r-`）は、識別子と Team ID で決まる形（`identifier "org.4rtofl.gasho-gpui" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = <Team ID>`）になる。版をまたいで同じで、証明書を作り直しても変わらない。`sign.ts` は、この形（Team ID は `APPLE_TEAM_ID`）と、`codesign -dv --verbose=4` の `flags=0x10000(runtime)`・`Authority=Developer ID Application: …`・`Timestamp=…` を確かめ、違えば止まる
 - 公証：gasho-gpui を zip にまとめて `xcrun notarytool submit --wait`（App Store Connect API のキー）に出し、Accepted でなければ `notarytool log` を出して止まる。単体のプログラムには公証の ticket を staple できないので、Gatekeeper は起動のときにネットで公証を確かめる。tarball の名前と中身は変わらない
-- `Gasho Canary.app`：gasho-gpui と一緒に、同じ証明書・hardened runtime・タイムスタンプで署名する。識別子は `org.4rtofl.gasho-gpui-canary` で、署名の条件も同じ形になる。公証は gasho-gpui と 1 つの提出にまとめ、`.app` には `xcrun stapler staple` で ticket を付けるので、ネットにつながらない Mac でも開ける。zip は `ditto` で作り、release の job（Linux）はその zip をそのまま写す（署名と権限が崩れない）
-- release.yml の native の job（darwin-arm64）は、6 つの secret を、ビルドして署名する step にだけ渡す。署名したものは、同じ job でリリースと同じ形の tarball と `.app` の zip にし、`scripts/check-release.ts`（`GASHO_SIGNING_REQUIRED=developer-id`）で確かめる。`.app` は、zip から出したものが `codesign --verify --strict`・`stapler validate`・`spctl --assess` を通ることも確かめる。release の job は Linux で、codesign が無いため
+- `Gasho Canary.app`（Stable では `Gasho.app`）：gasho-gpui と一緒に、同じ証明書・hardened runtime・タイムスタンプで署名する。識別子は `org.4rtofl.gasho-gpui-canary`（`Gasho.app` は `org.4rtofl.gasho-gpui`）で、署名の条件も同じ形になる。公証は gasho-gpui と 1 つの提出にまとめ、`.app` には `xcrun stapler staple` で ticket を付けるので、ネットにつながらない Mac でも開ける。zip は `ditto` で作り、release の job（Linux）はその zip をそのまま写す（署名と権限が崩れない）
+- release-build.yml の native の job（darwin-arm64）は、6 つの secret を、ビルドして署名する step にだけ渡す。署名したものは、同じ job でリリースと同じ形の tarball と `.app` の zip にし、`scripts/check-release.ts`（`GASHO_SIGNING_REQUIRED=developer-id`）で確かめる。`.app` は、zip から出したものが `codesign --verify --strict`・`stapler validate`・`spctl --assess` を通ることも確かめる。release の job は Linux で、codesign が無いため
 - secret（下の「公開に要る設定」）が 1 つでも無いと、gasho-gpui はリンカーが付けた ad-hoc 署名のまま、`Gasho Canary.app` は `codesign --sign -` の ad-hoc 署名で出て（リンカーの署名は実行ファイルだけのもので、そのまま `.app` に入れると壊れた署名になるため）、native の job に `gasho-gpui is not signed with Developer ID` の warning が出る（足りない secret の名前だけを出す）。6 つがそろっているのに署名か公証に失敗すると、リリースは止まる
 - entitlement は付けない。gasho-gpui は実行時にコードを作らず（JIT を使わない。Metal のシェーダーはビルドのときに作る）、システムのほかのライブラリを読み込まず、`DYLD_*` の環境変数を使わない。窓を開くこと、gasho-hub への通信（外への接続は App Sandbox でないので entitlement が要らない）、通知（notify-rust が macOS の通知センターに出す）も、hardened runtime のままできる
-- PR の CI（`darwin-arm64` の job）には Apple の secret を渡さない。`GASHO_SIGNING=trial` で、その場で作って捨てる証明書を使い、同じく hardened runtime を付けて（タイムスタンプなし、公証なし）署名し、tarball にして `GASHO_SIGNING_REQUIRED=trial` で確かめる。その tarball から出した gasho-gpui を `scripts/check-launch.ts` で起動し、偽の gasho-hub に `/api/health`・`/api/me`・`/ws/client` でつなぎ、窓を開き、動き続けることを確かめる。`Gasho Canary.app` も同じように署名して zip にし、`codesign --verify --strict` で確かめ、zip から出した `.app` の中の実行ファイルを起動する。`GASHO_SIGNING=ad-hoc` なら、secret が無いときと同じ ad-hoc 署名にし、warning も出さない
-- PR の CI は、cargo test の分を使って数分で作れるよう、`GASHO_NATIVE_PROFILE=dev` の dev ビルドに署名する。署名と確かめの道は release と同じで、違うのはビルドの profile だけ。`GASHO_NATIVE_PROFILE` は CI の darwin-arm64 だけが使い、release.yml では付けない（release ビルドに署名する）
+- PR の CI（`darwin-arm64` の job）には Apple の secret を渡さない。`GASHO_SIGNING=trial` で、その場で作って捨てる証明書を使い、同じく hardened runtime を付けて（タイムスタンプなし、公証なし）署名し、tarball にして `GASHO_SIGNING_REQUIRED=trial` で確かめる。その tarball から出した gasho-gpui を `scripts/check-launch.ts` で起動し、偽の gasho-hub に `/api/health`・`/api/me`・`/ws/client` でつなぎ、窓を開き、動き続けることを確かめる。`Gasho Canary.app` も同じように署名して zip にし、`codesign --verify --strict` で確かめ、zip から出した `.app` の中の実行ファイルを起動する。そのあと、`Gasho.app` でも同じことをする。`GASHO_SIGNING=ad-hoc` なら、secret が無いときと同じ ad-hoc 署名にし、warning も出さない
+- PR の CI は、cargo test の分を使って数分で作れるよう、`GASHO_NATIVE_PROFILE=dev` の dev ビルドに署名する。署名と確かめの道は release と同じで、違うのはビルドの profile だけ。`GASHO_NATIVE_PROFILE` は CI の darwin-arm64 だけが使い、release-build.yml では付けない（release ビルドに署名する）
 
 出たものは、Mac で次のように確かめます。
 
@@ -144,7 +234,7 @@ node scripts/release.ts plan      # 次に公開する版を見る（gh が要�
 codesign -dv --verbose=4 gasho-gpui     # Authority=Developer ID Application: …・flags=0x10000(runtime)・Timestamp=…
 codesign -d -r- gasho-gpui              # 上の条件
 spctl -a -vvv -t install gasho-gpui     # ブラウザーで落として展開したものを、Gatekeeper が受け入れる
-codesign --verify --strict --verbose=2 "Gasho Canary.app"        # .app の署名が崩れていない
+codesign --verify --strict --verbose=2 "Gasho Canary.app"        # .app の署名が崩れていない（Stable は Gasho.app）
 xcrun stapler validate "Gasho Canary.app"                        # 公証の ticket が付いている
 spctl --assess --type execute --verbose=4 "Gasho Canary.app"     # accepted・source=Notarized Developer ID
 xcrun notarytool history --key AuthKey_<Key ID>.p8 --key-id <Key ID> --issuer <Issuer ID>   # 提出が Accepted
@@ -152,7 +242,7 @@ xcrun notarytool history --key AuthKey_<Key ID>.p8 --key-id <Key ID> --issuer <I
 
 ### 公開に要る設定
 
-署名と公証には、次の 6 つの Actions の secret が要ります。4rtofl の組織の secret で、Gasho.Hub・Gasho.Daemon・Gasho.Senju・Gasho.GPUI に渡します（4 つで同じ secret を使う）。release.yml は、darwin-arm64 の native の job の、ビルドして署名する step にだけ渡します。入れるのは人です（エージェントは鍵の値を扱わない）。
+署名と公証には、次の 6 つの Actions の secret が要ります。4rtofl の組織の secret で、Gasho.Hub・Gasho.Daemon・Gasho.Senju・Gasho.GPUI に渡します（4 つで同じ secret を使う）。release-build.yml（Gasho Canary と Gasho の両方が使う）は、darwin-arm64 の native の job の、ビルドして署名する step にだけ渡します。入れるのは人です（エージェントは鍵の値を扱わない）。
 
 | secret | 中身 |
 |---|---|
