@@ -59,14 +59,14 @@ impl ItemChanges {
     }
 
     /// Takes the answer to `id`, if it is one of these changes; a failure shows gasho-hub's again and says why.
-    pub(super) fn answered(&mut self, id: &str, error: Option<SharedString>) -> bool {
+    pub(super) fn answered(&mut self, id: &str, error: Option<&str>) -> bool {
         let Some(at) = self.pending.iter().position(|(pending, _)| pending == id) else {
             return false;
         };
         drop(self.pending.remove(at));
-        if error.is_some() {
+        if let Some(error) = error {
             self.sent = None;
-            self.error = error;
+            self.error = Some(not_kept(error));
         }
         true
     }
@@ -75,9 +75,14 @@ impl ItemChanges {
         if !self.pending.is_empty() {
             self.pending.clear();
             self.sent = None;
-            self.error = Some("設定の変更中に接続が切れました。".into());
+            self.error = Some(not_kept("設定の変更中に接続が切れました。"));
         }
     }
+}
+
+/// What the card says of a change that was not made, and why.
+fn not_kept(why: &str) -> SharedString {
+    format!("保存できませんでした：{why}").into()
 }
 
 /// The ids of the items this app shows, in their first order.
@@ -139,7 +144,7 @@ impl Root {
                 });
                 changes.pending.push((request_id, timeout));
             }
-            Err(e) => changes.error = Some(format!("設定を変更できませんでした。{e}").into()),
+            Err(e) => changes.error = Some(not_kept(&e.to_string())),
         }
         cx.notify();
     }

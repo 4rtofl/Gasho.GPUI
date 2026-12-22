@@ -394,7 +394,7 @@ impl Settings {
 
     fn result(&mut self, id: &str, result: &CommandResult) -> bool {
         let refused = (!result.ok).then(|| result.error.as_deref().unwrap_or("Gasho サーバーが断りました。"));
-        if self.headings.answered(id, refused) {
+        if self.headings.answered(id, refused) || self.items.answered(id, refused) {
             return false;
         }
         let why = || {
@@ -404,7 +404,7 @@ impl Settings {
                 .map_or("変えられませんでした。".into(), SharedString::from)
         };
         let error = (!result.ok).then(why);
-        if self.home_kinds.answered(id, error.clone()) || self.items.answered(id, error.clone()) {
+        if self.home_kinds.answered(id, error.clone()) {
             return false;
         }
         self.finish(id, error)
@@ -415,7 +415,7 @@ impl Settings {
         let error = Some(SharedString::from("応答がありませんでした。"));
         self.headings.answered(id, Some("答えが来ませんでした。"))
             || self.home_kinds.answered(id, error.clone())
-            || self.items.answered(id, error.clone())
+            || self.items.answered(id, Some("応答がありませんでした。"))
             || self.finish(id, error).is_some()
     }
 
