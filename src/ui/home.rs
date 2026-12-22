@@ -1547,18 +1547,23 @@ fn render_notifications(
     let (before, after) = i18n::around("home-notifications-count", "count", []);
     let button = |text: &str| BUTTON + text_width(text, 11., FontWeight::NORMAL, window);
     let count = unread.len();
-    let mut taken = BELL + button(&read_all);
-    taken += text_width(
-        &format!("{heading}{before}{count}{after}"),
-        12.,
-        FontWeight::MEDIUM,
-        window,
-    );
+    let mut taken = BELL
+        + text_width(
+            &format!("{heading}{before}{count}{after}"),
+            12.,
+            FontWeight::MEDIUM,
+            window,
+        );
+    // The buttons egpui draws for as many.
+    if count >= 1 {
+        taken += button(&read_all);
+    }
     if count >= 2 {
         taken += 12. + button(&spread).max(button(&stacked));
     }
     // egpui would lay the buttons out past the tile's padding: the bell and the number say as much as the heading.
-    let (heading, before) = if taken > width + 8. {
+    // Gasho, in Japanese alone, keeps it as it was.
+    let (heading, before) = if gasho_gpui::trial::LANGUAGES.len() > 1 && taken > width + 8. {
         (SharedString::default(), before.trim_start().to_owned())
     } else {
         (heading, before)
