@@ -23,7 +23,7 @@ use gpui::{
 };
 
 use super::anim::{Slots, motion_reduced};
-use super::dialogs::BACKDROP;
+use super::dialogs::{BACKDROP, MENU_PRIORITY};
 use super::enter;
 use super::icons::icon;
 use super::input::TextInput;
@@ -34,7 +34,7 @@ use super::theme::{
 use super::{PaletteEntry, Root};
 
 /// The priority the palette is deferred at: over the menus, and over the dialogs.
-pub(super) const PRIORITY: usize = 4;
+pub(super) const PRIORITY: usize = MENU_PRIORITY + 1;
 
 /// `w-[min(36rem,calc(100vw-2rem))]`.
 const WIDTH: f32 = 576.;

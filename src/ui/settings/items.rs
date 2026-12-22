@@ -12,7 +12,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
 use gasho_gpui::sidebar_items;
-use gasho_gpui::state::{ClientToHub, SidebarItems};
+use gasho_gpui::state::{ClientToHub, RESULT_LOST, SidebarItems};
 use gpui::{
     AnyElement, App, Context, CursorStyle, Div, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Window, div,
     prelude::*, px,
@@ -75,7 +75,7 @@ impl ItemChanges {
         if !self.pending.is_empty() {
             self.pending.clear();
             self.sent = None;
-            self.error = Some(not_kept("設定の変更中に接続が切れました。"));
+            self.error = Some(not_kept(RESULT_LOST));
         }
     }
 }
@@ -662,13 +662,17 @@ mod tests {
                 .as_deref(),
                 Some("保存できませんでした：応答がありませんでした。")
             );
-            let lost = said(&Settings::connection_lost).expect("the connection was lost");
-            assert!(lost.starts_with("保存できませんでした："), "{lost}");
+            assert_eq!(
+                said(&Settings::connection_lost).as_deref(),
+                Some("保存できませんでした：Gasho サーバーとの接続が切れたので、結果が分かりません。")
+            );
 
             // Not connected: it is not sent.
             root.switch_sidebar_item(CHAT, true, cx);
-            let error = root.settings.items.error.take().expect("why it was not sent");
-            assert!(error.starts_with("保存できませんでした："), "{error}");
+            assert_eq!(
+                root.settings.items.error.take().as_deref(),
+                Some("保存できませんでした：Gasho サーバーにつながっていません。")
+            );
         });
     }
 

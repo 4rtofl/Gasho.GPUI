@@ -5,7 +5,7 @@
 use crate::ui::theme::rgb;
 use std::collections::VecDeque;
 
-use gasho_gpui::state::{CommandResult, MachineInfo, MachineList, WorktreeChanges};
+use gasho_gpui::state::{CommandResult, MachineInfo, MachineList, NOT_CONNECTED, WorktreeChanges};
 use gasho_gpui::worktree::{self, WorktreeEntry, is_inside, remove_problem};
 use gpui::{Context, FontWeight, SharedString, div, prelude::*, px};
 
@@ -185,7 +185,7 @@ impl BulkRemove {
             self.targets[i].outcome = Outcome::Failed(LOST.into(), None);
         }
         for i in self.pending.drain(..) {
-            self.targets[i].outcome = Outcome::Failed("接続が切れたため、削除要求を送っていません。".into(), None);
+            self.targets[i].outcome = Outcome::Failed(NOT_CONNECTED.into(), None);
         }
     }
 }

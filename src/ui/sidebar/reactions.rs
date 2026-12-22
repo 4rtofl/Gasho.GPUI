@@ -306,7 +306,6 @@ fn menu(rest: &[Listed<'_>], reactions: &Reactions, offset: i64, cx: &Context<Ro
             .rounded(px(RADIUS_XL))
             .cursor_pointer()
             .when(reactions.more_highlight == Some(at), |b| b.bg(SURFACE_RAISED()))
-            .hover_now(|b| b.bg(SURFACE_RAISED()))
             .on_mouse_move(cx.listener(move |this, _: &gpui::MouseMoveEvent, _, cx| {
                 if this.reactions.more_highlight != Some(at) {
                     this.reactions.more_highlight = Some(at);
@@ -401,6 +400,7 @@ fn menu(rest: &[Listed<'_>], reactions: &Reactions, offset: i64, cx: &Context<Ro
                 .pb(px(6.))
                 .max_h(px(360.))
                 .overflow_y_scroll()
+                .track_scroll(&reactions.more_scroll)
                 .children(rows),
         );
     deferred(

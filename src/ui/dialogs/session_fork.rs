@@ -291,7 +291,7 @@ impl Root {
         let dialog = SessionFork::new(m, session);
         self.set_value(FORK_NAME, &name, cx);
         self.inputs[FORK_NAME].update(cx, |field, cx| field.select_all(cx));
-        let opener = window.focused(cx);
+        let opener = self.dialog_opener_now(window, cx);
         self.open_dialog(Dialog::SessionFork(dialog), cx);
         self.dialog_opener = opener;
         window.focus(&self.focus(FORK_NAME, cx), cx);

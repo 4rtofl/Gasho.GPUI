@@ -19,7 +19,7 @@ use gasho_gpui::notify;
 use gasho_gpui::plugin::PluginInfo;
 use gasho_gpui::state::{
     ANTIGRAVITY, AgentDefault, AgentDefaultField, AgentModel, CLAUDE, CODEX, CatalogModel, ClientToHub, CommandResult,
-    MAX_HEADING_TITLE, MachineInfo, OTHER_AGENTS, QWEN, TranscriptEntry, WorktreeHeading, agent_name,
+    MAX_HEADING_TITLE, MachineInfo, OTHER_AGENTS, QWEN, RESULT_LOST, TranscriptEntry, WorktreeHeading, agent_name,
 };
 use gasho_gpui::transcript_group;
 use gasho_gpui::usage::now_ms;
@@ -33,6 +33,7 @@ use super::badge::{Tone, badge};
 use super::clock::Clock;
 use super::composer::EFFORTS;
 use super::detail::{Files, chat_scale, render_item};
+use super::focus_ring::focus_visible;
 use super::fonts::mono_text;
 use super::gauge::{GaugeStep, Pick};
 use super::icons::icon;
@@ -45,6 +46,8 @@ use super::theme::*;
 use super::tooltip;
 use super::{Detail, HEADING_NEW, HEADING_TITLE, Link, Live, Root, Screen, headings};
 
+#[cfg(all(test, target_os = "linux"))]
+mod heading_tests;
 #[cfg(feature = "canary")]
 pub(super) mod item_look;
 mod items;
@@ -279,6 +282,8 @@ impl HeadingChanges {
 pub(super) struct Settings {
     text_error: Option<SharedString>,
     notify_error: Option<SharedString>,
+    /// Why the OS did not show the last desktop notification: none once it shows one.
+    pub(super) notify_failed: Option<SharedString>,
     ctrl_enter_send_error: Option<SharedString>,
     agent: Change,
     model: Change,
@@ -446,21 +451,21 @@ impl Settings {
             &mut self.qwen,
         ] {
             if change.pending.take().is_some() {
-                change.error = Some("設定の変更中に接続が切れました。".into());
+                change.error = Some(RESULT_LOST.into());
             }
         }
         let headings = &mut self.headings;
         if !headings.pending.is_empty() {
             headings.pending.clear();
             headings.renamed = None;
-            headings.error = Some("保存できませんでした：Gasho サーバーとの接続が切れました。".into());
+            headings.error = Some(format!("保存できませんでした：{RESULT_LOST}").into());
         }
         self.items.connection_lost();
         let home = &mut self.home_kinds;
         if !home.pending.is_empty() {
             home.pending.clear();
             home.sent = None;
-            home.error = Some("設定の変更中に接続が切れました。".into());
+            home.error = Some(RESULT_LOST.into());
         }
     }
 }
@@ -730,6 +735,24 @@ impl Root {
         cx.notify();
     }
 
+    /// Where Tab came to a heading's name, puts its field in its place, all of the name chosen: as a browser's Tab
+    /// comes to an `input`.
+    pub(super) fn write_heading_tabbed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let there = |h: &&WorktreeHeading| {
+            let stop = self.settings.stops.get(heading_name_stop(&h.id), cx);
+            stop.is_focused(window)
+        };
+        let heading = headings(live).and_then(|hs| hs.iter().find(there));
+        let Some((id, title)) = heading.map(|h| (h.id.clone(), self.settings.headings.title(h).to_owned())) else {
+            return;
+        };
+        self.start_heading_rename(&id, &title, window, cx);
+        self.inputs[HEADING_TITLE].update(cx, |field, cx| field.select_all(cx));
+    }
+
     /// Esc in the field of a heading's name: back to the name it has (gasho-web's `setDraft(heading.title)`).
     pub(super) fn revert_heading_title(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.settings.renaming.clone() else {
@@ -812,7 +835,7 @@ impl Root {
     }
 
     /// The 端末 screen, at its updates (gasho-web's `go({ name: "devices", section: "updates" })`).
-    fn open_updates(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn open_updates(&mut self, cx: &mut Context<Self>) {
         self.devices.show_updates();
         self.go(super::Route::Devices, cx);
     }
@@ -1016,7 +1039,11 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
             Section::Notify,
             Section::Notify.heading().2.into(),
             notify_switch(notify, settings, cx),
-            notes(error(settings.notify_error.as_ref())),
+            notes(
+                notify_problem(notify, settings)
+                    .into_iter()
+                    .chain(error(settings.notify_error.as_ref())),
+            ),
             || notify_choices(notify, settings, cx),
         );
         // Not shown with an older gasho-hub, which shows them all.
@@ -1944,11 +1971,21 @@ fn heading_button(
     pressable(button, &settings.stops.get(stop, cx), BUTTON_KEYS, act)
 }
 
+/// The field of a heading's name, which takes no more than its `maxLength` (gasho-web's `HeadingSettingsSection`).
+pub(super) fn heading_field(placeholder: &'static str, cx: &mut Context<TextInput>) -> TextInput {
+    TextInput::new(false, "", placeholder, cx)
+        .field()
+        .tab_stop()
+        .max_len(MAX_HEADING_TITLE)
+}
+
 /// A heading's name as a field (gasho-web's `FIELD`: `rounded-lg border border-border bg-background px-2.5 py-1.5
 /// text-sm`), which a press or Enter puts the field to write it over in place of.
 fn heading_name(heading: &WorktreeHeading, settings: &Settings, cx: &Context<Root>) -> AnyElement {
     let title = settings.headings.title(heading).to_owned();
     let id = heading.id.clone();
+    let stop = settings.stops.get(heading_name_stop(&heading.id), cx);
+    let focus = stop.clone();
     let field = div()
         .id(SharedString::from(format!("heading-name-{}", heading.id)))
         .debug_selector({
@@ -1969,10 +2006,15 @@ fn heading_name(heading: &WorktreeHeading, settings: &Settings, cx: &Context<Roo
         .child(title.clone());
     pressable(
         field,
-        &settings.stops.get(heading_name_stop(&heading.id), cx),
+        &stop,
         LINK_KEYS,
         Some(act(cx, move |this, window, cx| {
-            this.start_heading_rename(&id, &title, window, cx)
+            let pressed = !focus_visible(&focus, window, cx);
+            this.start_heading_rename(&id, &title, window, cx);
+            if pressed {
+                let at = window.mouse_position();
+                this.inputs[HEADING_TITLE].update(cx, |field, _| field.press_once_drawn(at));
+            }
         })),
     )
 }
@@ -2097,6 +2139,18 @@ fn heading_list(
 
 fn error(error: Option<&SharedString>) -> Option<Div> {
     error.map(|e| div().tw_text_xs().text_color(DESTRUCTIVE()).child(e.clone()))
+}
+
+/// Why this device's notifications do not show, while they are on, as gasho-web says it (`text-xs text-amber-400`).
+fn notify_problem(notify: &config::Notify, settings: &Settings) -> Option<Div> {
+    let why = settings.notify_failed.clone().filter(|_| notify.enabled)?;
+    Some(
+        div()
+            .debug_selector(|| "notify-problem".into())
+            .tw_text_xs()
+            .text_color(rgb(AMBER_400))
+            .child(why),
+    )
 }
 
 /// The switch beside 「この端末に通知する」, which turns this device's notifications on and off folded too
@@ -2453,6 +2507,7 @@ fn sample(detail: &Detail, size: u16, cx: &Context<Root>) -> Div {
         pictures: false,
         window_height: px(0.),
         in_card: false,
+        skills: false,
         data_table: false,
         github_refs: false,
         visual_turn: super::detail::VisualTurn::Past,
@@ -3316,7 +3371,7 @@ mod tests {
                 assert_eq!(shown(root), ["permission", "idle"]);
                 assert_eq!(
                     root.settings.home_kinds.error.as_ref().map(SharedString::as_str),
-                    Some("設定の変更中に接続が切れました。")
+                    Some(RESULT_LOST)
                 );
 
                 if let Screen::Connected(live) = &mut root.screen
@@ -3412,7 +3467,7 @@ mod tests {
                 root.set_home_kind("permission", true, cx);
                 assert_eq!(
                     root.settings.home_kinds.error.as_ref().map(SharedString::as_str),
-                    Some("gasho-hub に接続していません")
+                    Some(gasho_gpui::state::NOT_CONNECTED)
                 );
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
@@ -3429,10 +3484,7 @@ mod tests {
 
         for change in [&settings.model, &settings.effort] {
             assert!(change.pending.is_none());
-            assert_eq!(
-                change.error.as_ref().map(SharedString::as_str),
-                Some("設定の変更中に接続が切れました。")
-            );
+            assert_eq!(change.error.as_ref().map(SharedString::as_str), Some(RESULT_LOST));
         }
         assert!(!settings.timeout("model"));
         assert!(!settings.timeout("effort"));
@@ -3801,6 +3853,33 @@ mod screen_tests {
             cx.notify();
         });
         cx.run_until_parked();
+    }
+
+    // gasho-web's 「通知」 says why this device cannot be told (`push-settings.tsx`), under its switch.
+    #[gpui::test]
+    fn why_the_os_did_not_show_a_notification_is_told_until_it_shows_one(app: &mut TestAppContext) {
+        let (root, cx) = screen(app, json!({}), machine(&[], &json!([])));
+        root.update(cx, |root, cx| {
+            root.notify.enabled = true;
+            root.notice_told(Err("no notification service".into()), cx);
+        });
+        show(&root, cx, Category::Notify);
+        let (switch, why) = (at(cx, "notify-enabled"), at(cx, "notify-problem"));
+        assert!(why.top() > switch.top());
+
+        root.update(cx, |root, cx| {
+            let told = |root: &Root| notify_problem(&root.notify, &root.settings).is_some();
+            assert_eq!(
+                root.settings.notify_failed.as_ref().map(SharedString::as_str),
+                Some("この端末に通知を出せませんでした：no notification service")
+            );
+            assert!(told(root));
+            root.notify.enabled = false;
+            assert!(!told(root), "nothing is to be shown while they are off");
+            root.notify.enabled = true;
+            root.notice_told(Ok(()), cx);
+            assert!(!told(root));
+        });
     }
 
     /// The control the keys are at, by its id among the screen's.
