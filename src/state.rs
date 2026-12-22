@@ -1793,6 +1793,9 @@ pub struct GashoNotification {
     pub title: String,
     #[serde(default)]
     pub body: Option<String>,
+    /// The plugin that said its title and body.
+    #[serde(default)]
+    pub plugin: Option<String>,
     #[serde(default, deserialize_with = "null_as_default")]
     pub read: bool,
 }
@@ -3170,6 +3173,8 @@ impl Machines {
             HubToClient::Machine { machine } => {
                 self.asked_again.remove(&machine.id);
                 self.upsert(*machine);
+                // By name, as the snapshot lists them: one registered or renamed takes its place at once.
+                self.list.sort_by(|a, b| crate::worktree::by_name(&a.name, &b.name));
             }
             HubToClient::MachineSessions {
                 machine,
