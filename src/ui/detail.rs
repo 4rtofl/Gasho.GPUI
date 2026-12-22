@@ -5194,7 +5194,8 @@ pub(super) mod layer_tests {
             self.0.lock().expect("not poisoned").iter().any(|line| line == text)
         }
 
-        /// How many times it was given fonts.
+        /// How many times it was given fonts, which the test of the Viewer asks.
+        #[cfg(feature = "canary")]
         pub(in crate::ui) fn fonts_added(&self) -> usize {
             self.1.load(std::sync::atomic::Ordering::Relaxed)
         }
