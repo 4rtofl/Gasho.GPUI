@@ -2720,6 +2720,112 @@ mod window_tests {
         bounds(&root, "model-picker", cx).expect("the list is open");
         assert!(cx.debug_bounds("model-row-4").is_some());
     }
+
+    // `ModelPicker`'s rows: 「その他のモデル」 has a › and says the model picked among those it opens, with no check;
+    // 戻る is lower (`min-h-[40px]`), with a ‹ and its name alone.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn the_row_of_the_other_models_and_the_row_back_from_them_are_gasho_web_s() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, None);
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            let mut machine = live.machines.list[0].clone();
+            machine.model_catalog = serde_json::from_value(catalog_json()).expect("the catalog");
+            live.machines.list = vec![machine].into();
+            root.pick(Pick::Model(Some("claude-opus-4-8".into())), true, cx);
+        });
+        let model = bounds(&root, "pick-model", cx).expect("the model button is drawn");
+        click(model, cx);
+        let more = bounds(&root, "model-row-4", cx).expect("その他のモデル is the last row");
+        assert!(more.size.height >= px(48.), "{more:?}");
+        assert!(cx.debug_bounds("model-note-4-Opus 4.8").is_some(), "the model picked");
+        let into = cx.debug_bounds("model-more-4").expect("a › at its right");
+        assert_eq!((into.size.width, into.right()), (px(16.), more.right() - px(12.)));
+        for row in 0..5 {
+            let check = format!("model-check-{row}").leak();
+            assert!(cx.debug_bounds(check).is_none(), "no check on the row {row}");
+        }
+
+        click(more, cx);
+        let back = bounds(&root, "model-row-0", cx).expect("戻る is the first row");
+        assert_eq!(back.size.height, px(40.));
+        let out = cx.debug_bounds("model-back-0").expect("a ‹ at its left");
+        assert_eq!((out.size.width, out.left()), (px(16.), back.left() + px(12.)));
+        assert!(
+            cx.debug_bounds("model-note-0-その他のモデル").is_none(),
+            "its name alone"
+        );
+        assert!(cx.debug_bounds("model-check-1").is_some(), "the model picked, Opus 4.8");
+    }
+
+    /// [`window`] of Codex with ten models, `height` high.
+    fn low_window(app: &mut TestAppContext, height: f32) -> (Entity<Root>, &mut VisualTestContext) {
+        let (root, cx) = window(app, None);
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            let models: Vec<_> = (0..10)
+                .map(|i| json!({"id": format!("m{i}"), "name": format!("モデル {i}"), "efforts": ["low", "medium", "high", "xhigh", "max"]}))
+                .collect();
+            let mut machine = live.machines.list[0].clone();
+            machine.agents = serde_json::from_value(json!({"codex": {
+                "status": "available", "canLaunch": true, "operations": ["model", "effort"], "models": models
+            }}))
+            .expect("the agents");
+            machine.sessions[0].agent = Some("codex".into());
+            machine.sessions[0].model = Some("m0".into());
+            live.machines.list = vec![machine].into();
+            cx.notify();
+        });
+        cx.simulate_resize(size(px(1200.), px(height)));
+        cx.run_until_parked();
+        (root, cx)
+    }
+
+    // The smallest window is 480px high (`window_min_size`): the lists stay in it, and the keys bring the rows that do
+    // not show into them.
+    #[test]
+    fn a_list_longer_than_its_room_stays_in_the_window_and_the_keys_bring_its_rows_into_it() {
+        let shown =
+            |row: Bounds<Pixels>, list: Bounds<Pixels>| row.top() >= list.top() && row.bottom() <= list.bottom();
+        let mut app = TestAppContext::single();
+        let (root, cx) = low_window(&mut app, 480.);
+        let model = bounds(&root, "pick-model", cx).expect("the model button is drawn");
+        click(model, cx);
+        let list = bounds(&root, "model-picker", cx).expect("the list is open");
+        assert!(list.top() >= px(8.) && list.size.height <= px(360.), "{list:?}");
+        assert_eq!(list.bottom(), model.top() - px(8.));
+        let last = cx.debug_bounds("model-row-9").expect("the last row is laid out");
+        assert!(!shown(last, list), "{last:?} in {list:?}");
+        cx.simulate_keystrokes("end");
+        let last = bounds(&root, "model-row-9", cx).expect("the last row is drawn");
+        assert!(shown(last, list), "{last:?} in {list:?}");
+        cx.simulate_keystrokes("down");
+        let first = bounds(&root, "model-row-0", cx).expect("the first row is drawn");
+        assert!(shown(first, list), "round to {first:?} in {list:?}");
+        cx.simulate_keystrokes("escape");
+
+        // Radix's menu of the effort levels, with its title over them.
+        let mut app = TestAppContext::single();
+        let (root, cx) = low_window(&mut app, 320.);
+        let effort = bounds(&root, "pick-effort", cx).expect("the effort button is drawn");
+        click(effort, cx);
+        let menu = bounds(&root, "effort-picker", cx).expect("the menu is open");
+        assert!(menu.top() >= px(12.), "{menu:?}");
+        assert_eq!(menu.bottom(), effort.top() - px(8.));
+        let last = cx.debug_bounds("effort-row-4").expect("the last level is laid out");
+        assert!(!shown(last, menu), "{last:?} in {menu:?}");
+        cx.simulate_keystrokes("end");
+        let last = bounds(&root, "effort-row-4", cx).expect("the last level is drawn");
+        assert!(shown(last, menu), "{last:?} in {menu:?}");
+        cx.simulate_keystrokes("home");
+        let first = bounds(&root, "effort-row-0", cx).expect("the first level is drawn");
+        assert!(shown(first, menu), "{first:?} in {menu:?}");
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]

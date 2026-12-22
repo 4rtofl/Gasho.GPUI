@@ -4982,11 +4982,12 @@ mod details_tests {
     use std::time::Duration;
 
     use gasho_gpui::state::SkillInfo;
-    use gpui::{App, Entity, TestAppContext, VisualTestContext, size};
+    use gpui::{App, CursorStyle, Entity, TestAppContext, VisualTestContext, size};
     use serde_json::{Value, json};
 
-    use super::super::parts::window_for_test;
+    use super::super::parts::{cursor_at, window_for_test};
     use super::super::tests::root_for_test;
+    use super::super::tooltip::said_over;
     use super::super::{INPUT, Screen};
     use super::*;
 
@@ -5120,6 +5121,84 @@ mod details_tests {
         assert!(!shown(cx));
         cx.simulate_keystrokes("a");
         assert!(shown(cx), "typed in again");
+    }
+
+    /// What `selector` says under the pointer.
+    fn said(cx: &mut VisualTestContext, selector: &'static str) -> Option<String> {
+        said_over(cx, selector).map(|(said, _)| said)
+    }
+
+    // The `title`s of `prompt-input.tsx`'s attach button and of the mark of a shell command.
+    #[test]
+    fn the_attach_button_and_the_shell_s_mark_say_what_they_are_under_the_pointer() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({"features": ["files"]}));
+        let typed = |text: &str, cx: &mut VisualTestContext| {
+            root.update(cx, |root, cx| {
+                root.inputs[INPUT].update(cx, |input, cx| input.set_text(text, cx));
+                cx.notify();
+            });
+            cx.run_until_parked();
+        };
+        typed("ls", cx);
+        assert!(cx.debug_bounds("shell-mark").is_none());
+        assert_eq!(said(cx, "attach-files").as_deref(), Some("ファイルを添付"));
+        typed("!ls", cx);
+        assert_eq!(
+            said(cx, "shell-mark").as_deref(),
+            Some("「!」で始まる入力は、Claude Code のシェルモードで、そのままシェルのコマンドとして実行します")
+        );
+        assert_eq!(
+            said(cx, "attach-files").as_deref(),
+            Some("シェルのコマンドには添付できません"),
+            "disabled, it says why"
+        );
+    }
+
+    // `prompt-input.tsx`'s `title` of a skill's description, which its row cuts.
+    #[test]
+    fn the_whole_description_of_a_skill_is_said_under_the_pointer() {
+        let description = "差分を読んで、直すところを重い順に挙げる。".repeat(20);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({"canListSkills": true}));
+        cx.update(|window, cx| {
+            window.focus(&root.read(cx).focus(INPUT, cx), cx);
+            root.update(cx, |root, cx| {
+                let skill = json!({"name": "review", "description": description});
+                root.detail_mut().expect("the session is open").skills =
+                    Some(vec![serde_json::from_value(skill).expect("a skill")]);
+                root.inputs[INPUT].update(cx, |input, cx| input.set_text("/", cx));
+                cx.notify();
+            });
+        });
+        cx.executor().advance_clock(Duration::from_secs(1));
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let (said, tip) = said_over(cx, "slash-description-0").expect("it says something");
+        assert_eq!(said, description);
+        // Wrapped, all of it is in the window.
+        assert!(tip.left() >= px(0.) && tip.right() <= px(1200.), "{tip:?}");
+        assert!(tip.top() >= px(0.) && tip.bottom() <= px(900.), "{tip:?}");
+        assert!(tip.size.height > px(16. * 4.), "{tip:?}");
+    }
+
+    // `disabled:cursor-not-allowed` of the send button.
+    #[test]
+    fn the_pointer_is_not_allowed_over_the_send_button_while_there_is_nothing_to_send() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({}));
+        let over = |text: &str, cx: &mut VisualTestContext| {
+            root.update(cx, |root, cx| {
+                root.inputs[INPUT].update(cx, |input, cx| input.set_text(text, cx));
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let send = cx.debug_bounds("send").expect("the send button is drawn");
+            cursor_at(cx, send.center())
+        };
+        assert_eq!(over("", cx), CursorStyle::OperationNotAllowed);
+        assert_eq!(over("こんにちは", cx), CursorStyle::PointingHand);
+        assert_eq!(over("", cx), CursorStyle::OperationNotAllowed);
     }
 
     // gasho-web's `flashError`: 5 seconds, from the last one.

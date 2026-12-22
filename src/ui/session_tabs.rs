@@ -3475,6 +3475,7 @@ mod header_tests {
     use super::super::parts::window_for_test;
     use super::super::test_hub::temp_dir;
     use super::super::tests::root_for_test;
+    use super::super::tooltip::said_over;
     use super::*;
 
     /// A window `width` by `height` on s1 of the working server `machine` (m1), keeping its settings in `path`.
@@ -3657,6 +3658,34 @@ mod header_tests {
             assert!(titled(cx, selector), "{selector}");
         }
         assert!(!titled(cx, "meta-repo"), "the repository has none");
+    }
+
+    // The `title` of the header's account (`views/session.tsx`): of an API connection, with its model.
+    #[test]
+    fn the_header_s_account_says_whether_it_is_an_api_connection() {
+        for (account, says) in [
+            ("q1", "このセッションの API 接続（qwen3）"),
+            ("a1", "このセッションのアカウント（既定でないもの）"),
+        ] {
+            let mut app = TestAppContext::single();
+            let mut m1 = machine("0.11.0", json!({"account": account}));
+            m1.as_object_mut().unwrap().extend(
+                json!({
+                    "canPickAccount": true,
+                    "accounts": {"claude": {"accounts": [
+                        {"id": "home", "status": "available", "default": true},
+                        {"id": "a1", "status": "available", "default": false, "email": "work@example.com"},
+                        {"id": "q1", "status": "available", "default": false, "api": {"name": "社内", "model": "qwen3"}}
+                    ]}}
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            );
+            let (_, cx) = on(&mut app, WIDE, m1, None);
+            let (said, _) = said_over(cx, "header-account").expect("not its agent's default");
+            assert_eq!(said, says);
+        }
     }
 
     // gasho-web's `BackLink` is an `inline-flex` button on a line of the header's own text (16px, `leading-normal`):

@@ -8,6 +8,7 @@
 mod accordion;
 mod accounts;
 mod agent_activity;
+mod anchored_list;
 mod anim;
 mod attached_image;
 mod auth;
