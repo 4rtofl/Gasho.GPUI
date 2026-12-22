@@ -282,6 +282,8 @@ impl HeadingChanges {
 pub(super) struct Settings {
     text_error: Option<SharedString>,
     notify_error: Option<SharedString>,
+    /// Why the OS did not show the last desktop notification: none once it shows one.
+    pub(super) notify_failed: Option<SharedString>,
     ctrl_enter_send_error: Option<SharedString>,
     agent: Change,
     model: Change,
@@ -833,7 +835,7 @@ impl Root {
     }
 
     /// The 端末 screen, at its updates (gasho-web's `go({ name: "devices", section: "updates" })`).
-    fn open_updates(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn open_updates(&mut self, cx: &mut Context<Self>) {
         self.devices.show_updates();
         self.go(super::Route::Devices, cx);
     }
@@ -1037,7 +1039,11 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
             Section::Notify,
             Section::Notify.heading().2.into(),
             notify_switch(notify, settings, cx),
-            notes(error(settings.notify_error.as_ref())),
+            notes(
+                notify_problem(notify, settings)
+                    .into_iter()
+                    .chain(error(settings.notify_error.as_ref())),
+            ),
             || notify_choices(notify, settings, cx),
         );
         // Not shown with an older gasho-hub, which shows them all.
@@ -2133,6 +2139,18 @@ fn heading_list(
 
 fn error(error: Option<&SharedString>) -> Option<Div> {
     error.map(|e| div().tw_text_xs().text_color(DESTRUCTIVE()).child(e.clone()))
+}
+
+/// Why this device's notifications do not show, while they are on, as gasho-web says it (`text-xs text-amber-400`).
+fn notify_problem(notify: &config::Notify, settings: &Settings) -> Option<Div> {
+    let why = settings.notify_failed.clone().filter(|_| notify.enabled)?;
+    Some(
+        div()
+            .debug_selector(|| "notify-problem".into())
+            .tw_text_xs()
+            .text_color(rgb(AMBER_400))
+            .child(why),
+    )
 }
 
 /// The switch beside 「この端末に通知する」, which turns this device's notifications on and off folded too
@@ -3838,6 +3856,33 @@ mod screen_tests {
             cx.notify();
         });
         cx.run_until_parked();
+    }
+
+    // gasho-web's 「通知」 says why this device cannot be told (`push-settings.tsx`), under its switch.
+    #[gpui::test]
+    fn why_the_os_did_not_show_a_notification_is_told_until_it_shows_one(app: &mut TestAppContext) {
+        let (root, cx) = screen(app, json!({}), machine(&[], &json!([])));
+        root.update(cx, |root, cx| {
+            root.notify.enabled = true;
+            root.notice_told(Err("no notification service".into()), cx);
+        });
+        show(&root, cx, Category::Notify);
+        let (switch, why) = (at(cx, "notify-enabled"), at(cx, "notify-problem"));
+        assert!(why.top() > switch.top());
+
+        root.update(cx, |root, cx| {
+            let told = |root: &Root| notify_problem(&root.notify, &root.settings).is_some();
+            assert_eq!(
+                root.settings.notify_failed.as_ref().map(SharedString::as_str),
+                Some("この端末に通知を出せませんでした：no notification service")
+            );
+            assert!(told(root));
+            root.notify.enabled = false;
+            assert!(!told(root), "nothing is to be shown while they are off");
+            root.notify.enabled = true;
+            root.notice_told(Ok(()), cx);
+            assert!(!told(root));
+        });
     }
 
     /// The control the keys are at, by its id among the screen's.
