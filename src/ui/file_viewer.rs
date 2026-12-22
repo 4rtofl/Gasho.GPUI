@@ -44,6 +44,9 @@ use super::files_panel::view_options;
 use super::theme::{MUTED_FG, RADIUS_XL, RED_400, SURFACE, TwText, border, rgb};
 use super::{Detail, Root, Screen, SidePanel, enter, icons::icon, tooltip};
 
+/// What writes the file to the path it is given, once it is moved to a thread of its own.
+type SaveTo = Box<dyn FnOnce(&Path) -> Result<u64, hub::Error> + Send>;
+
 /// The largest file whose contents are read, whatever its format.
 const MAX_BYTES: u64 = 50 * 1024 * 1024;
 const TOO_LARGE: &str = "大きすぎるので、中身は表示しません。表示できるのは 50MB までです。";
@@ -399,7 +402,7 @@ impl Root {
         }
         let (name, stop) = (viewer.name.clone(), viewer.stop.clone());
         let (machine, session_id) = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
-        let save: Box<dyn FnOnce(&Path) -> Result<u64, hub::Error> + Send> = match &viewer.inner {
+        let save: SaveTo = match &viewer.inner {
             Some(file) => Box::new(file.saving()),
             None => {
                 let Some(remote) = self.remote(&viewer.path) else {
