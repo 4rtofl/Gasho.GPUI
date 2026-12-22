@@ -29,6 +29,7 @@ use std::rc::Rc;
 use gasho_gpui::dashboard::waiting_label;
 use gasho_gpui::folders::daemon_at_least;
 use gasho_gpui::hub;
+use gasho_gpui::i18n;
 use gasho_gpui::launch::{account_choices, launch_menu, launch_title};
 use gasho_gpui::motion::Tween;
 use gasho_gpui::state::{
@@ -344,7 +345,7 @@ impl Root {
         };
         let order = self.tab_sort.order.clone();
         if let Err(e) = self.save_config(|saved| saved.tab_order = order) {
-            self.notice = Some(format!("タブの並びを保存できませんでした。{e}").into());
+            self.notice = Some(i18n::text_with("tabs-order-not-saved", [("error", e.into())]).into());
         }
     }
 
@@ -404,11 +405,12 @@ impl Root {
         }
         self.keep_tab_order(pinning.worktree, pinning.before);
         let failed = if pinning.pinned {
-            "タブを固定できませんでした。"
+            "tabs-not-pinned"
         } else {
-            "タブの固定を解除できませんでした。"
+            "tabs-not-unpinned"
         };
-        self.notice = Some(result.error.as_deref().unwrap_or(failed).to_owned().into());
+        let error = result.error.clone();
+        self.notice = Some(error.map_or_else(|| i18n::text(failed).into(), Into::into));
         cx.notify();
     }
 
@@ -436,7 +438,7 @@ impl Root {
 pub(super) fn render_outside_banner(banner: OutsideBanner, room: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
     let text: SharedString = match banner.notice.clone() {
         Some(notice) => notice,
-        None => format!("Gasho の外で {} 件の会話が開いています", banner.outside_ids.len()).into(),
+        None => i18n::text_with("tabs-outside", [("count", i18n::plain(banner.outside_ids.len()))]).into(),
     };
     let is_notice = banner.notice.is_some();
     let usable = banner.usable;
@@ -490,7 +492,7 @@ pub(super) fn render_outside_banner(banner: OutsideBanner, room: bool, cx: &Cont
                             )
                         })
                         .when(!usable, |b| b.opacity(0.4))
-                        .child("Gasho に移す"),
+                        .child(i18n::text("tabs-outside-move")),
                 )
                 .child(
                     dismiss_button("outside-dismiss").on_click(cx.listener(move |this, _, _, cx| {
@@ -754,11 +756,11 @@ pub fn render_tabs(
 /// text-muted-foreground transition-colors hover:bg-surface-raised hover:text-foreground`). Its icon turns as the header
 /// goes; under the pointer, the bright one shows over the muted one as the ground comes.
 pub(super) fn header_toggle(id: &'static str, header_open: bool, cx: &Context<Root>) -> Hovered<Stateful<Div>> {
-    let label = if header_open {
-        "ヘッダーを隠す"
+    let label = i18n::text(if header_open {
+        "tabs-header-hide"
     } else {
-        "ヘッダーを表示"
-    };
+        "tabs-header-show"
+    });
     let icon = |id: &'static str, color: gpui::Rgba| {
         anim::morphing_icon(
             id,
@@ -869,7 +871,7 @@ fn tab_bar(
             .map(|(_, s)| s.worktree.as_ref().map_or(&s.cwd, |w| &w.path).clone()),
     };
     let default = live.machines.server.as_ref().and_then(|s| s.default_agent.as_deref());
-    let launch_title = machine.map(|m| launch_title(m, default, "この worktree で新しいセッションを起動"));
+    let launch_title = machine.map(|m| launch_title(m, default, &i18n::text("tabs-launch")));
     // The menu of agents and accounts to start with, on a right-click, where there is a choice.
     let menu = worktree.filter(|_| can_launch && machine.is_some_and(|m| !launch_menu(m).is_empty()));
     let launch = if launching {
@@ -914,7 +916,7 @@ fn tab_bar(
                     })
                     .debug_selector(|| "tabs-history".into())
                     .when(can_resume, |b| {
-                        b.tooltip(super::tooltip::text("過去の会話を開き直す"))
+                        b.tooltip(super::tooltip::text(i18n::text("tabs-history-tip")))
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_popover(Popover::History, cx)))
                     }),
                 )
@@ -1072,19 +1074,22 @@ fn render_tab(
     let can_close = session.managed && unavailable.is_none() && !removing;
     let close_opacity = if can_close || removing { 0.6 } else { 0.25 };
     let close_title = unavailable.unwrap_or_else(|| {
-        if removing {
-            "削除しています…"
+        i18n::text(if removing {
+            "common-deleting"
         } else if worktree::removal_asks(session) {
-            "削除…"
+            "tabs-delete-asks"
         } else {
-            "削除"
-        }
-        .to_owned()
+            "common-delete"
+        })
+        .into()
     });
     let account = other_account(machine, session).map(account_name);
     let label = display_name(session);
-    let title = match account {
-        Some(account) => format!("{label}（{account}）"),
+    let title = match &account {
+        Some(account) => i18n::text_with(
+            "tabs-session-of-account",
+            [("session", label.as_str().into()), ("account", account.as_ref().into())],
+        ),
         None => label.clone(),
     };
     let background = session.background.len();
@@ -1151,7 +1156,10 @@ fn render_tab(
                         .debug_selector(|| format!("tab-account-{id}"))
                         .flex_none()
                         .child(icon("circle-user-round", 14., MUTED_FG()))
-                        .tooltip(super::tooltip::text(format!("アカウント：{account}")))
+                        .tooltip(super::tooltip::text(i18n::text_with(
+                            "tabs-account",
+                            [("account", account.into())],
+                        )))
                 }))
                 .when(!short, |b| {
                     b.child(
@@ -1175,8 +1183,9 @@ fn render_tab(
                                 1.,
                                 over,
                             ))
-                            .tooltip(super::tooltip::text(format!(
-                                "バックグラウンドで {background} 件実行中"
+                            .tooltip(super::tooltip::text(i18n::text_with(
+                                "tabs-background",
+                                [("count", i18n::plain(background))],
                             ))),
                     )
                 }),
@@ -1335,7 +1344,7 @@ fn history_pickers<'a>(
 /// The options of an agent's field above the past conversations: the account each ran with, then those offered, named as
 /// among those to pick from (gasho-web's `<option>`s of `SessionHistory`).
 fn history_options(choices: &[&gasho_gpui::state::AgentAccount]) -> Vec<SelectOption> {
-    std::iter::once(SelectOption::new("会話のときのアカウント"))
+    std::iter::once(SelectOption::new(i18n::text("tabs-history-own-account")))
         .chain(choices.iter().map(|a| SelectOption::new(account_choice_name(a))))
         .collect()
 }
@@ -1418,7 +1427,7 @@ fn render_history(
             )
             .child(
                 div().flex().justify_end().child(
-                    button("history-notice-open", "開く", true)
+                    button("history-notice-open", i18n::text("tabs-history-open"), true)
                         .debug_selector(|| "history-notice-open".into())
                         .on_click(cx.listener(|this, _, _, cx| this.open_history_notice(cx))),
                 ),
@@ -1433,7 +1442,7 @@ fn render_history(
             .py(px(6.))
             .text_color(MUTED_FG())
             .child(loader("history-reading", 16., MUTED_FG(), 1., over))
-            .child("読み込んでいます…")
+            .child(i18n::text("tabs-history-loading"))
             .into_any_element()
     } else if let Some(list) = history.list.as_ref().filter(|l| !l.is_empty()) {
         let pickers = machine.map(|m| history_pickers(list, m)).unwrap_or_default();
@@ -1455,9 +1464,9 @@ fn render_history(
                 });
                 let id = SharedString::from(format!("history-account-{agent}"));
                 let label = if named {
-                    format!("{} のアカウント", agent_name(agent))
+                    i18n::text_with("tabs-history-agent-account", [("agent", agent_name(agent).into())])
                 } else {
-                    "アカウント".to_owned()
+                    i18n::text("common-account").into()
                 };
                 div()
                     .flex()
@@ -1524,12 +1533,9 @@ fn render_history(
                                             .then(|| agent_mark("agent", agent_of(c.agent.as_deref())))
                                             .flatten(),
                                     )
-                                    .child(
-                                        div()
-                                            .min_w_0()
-                                            .truncate()
-                                            .child(c.title.clone().unwrap_or_else(|| "（題のない会話）".into())),
-                                    ),
+                                    .child(div().min_w_0().truncate().child(
+                                        (c.title.clone()).unwrap_or_else(|| i18n::text("tabs-history-untitled").into()),
+                                    )),
                             )
                             .child(div().truncate().tw_text_xs().text_color(MUTED_FG()).child(second)),
                     )
@@ -1556,7 +1562,7 @@ fn render_history(
             .px_2()
             .py(px(6.))
             .text_color(MUTED_FG())
-            .child("開いていない過去の会話はありません。")
+            .child(i18n::text("tabs-history-empty"))
             .into_any_element()
     } else {
         div().into_any_element()
@@ -1582,7 +1588,7 @@ fn render_history(
                 .pb(px(6.))
                 .tw_text_xs()
                 .text_color(MUTED_FG())
-                .child("過去の会話"),
+                .child(i18n::text("tabs-history")),
         )
         .child(body)
         .when_some(history.error.clone(), |b, error| {
@@ -1613,7 +1619,7 @@ pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context
         .and_then(|(_, s)| agent_mark("header-agent", s.agent()));
     let account = open
         .and_then(|(m, s)| other_account(m, s))
-        .map(|a| account_name(a).to_owned());
+        .map(|a| account_name(a).into_owned());
     div()
         .debug_selector(|| "session-header".into())
         .flex_none()
@@ -1640,7 +1646,7 @@ pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context
                     .hover_now(|b| b.text_color(FOREGROUND()))
                     .on_click(cx.listener(|this, _, _, cx| this.close_session(cx)))
                     .child(icon("arrow-left", 14., MUTED_FG()))
-                    .child("ホーム"),
+                    .child(i18n::text("tabs-home")),
             ),
         )
         .child(
@@ -1689,7 +1695,7 @@ pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context
                                         .flex()
                                         .items_center()
                                         .gap_1()
-                                        .tooltip(tooltip::text("このセッションのアカウント（既定でないもの）"))
+                                        .tooltip(tooltip::text(i18n::text("tabs-session-account")))
                                         .child(icon("circle-user-round", 12., MUTED_FG()))
                                         .child(div().max_w(px(224.)).truncate().child(name))
                                 })),
@@ -1733,7 +1739,7 @@ pub(super) fn status_badge(id: &'static str, machine: &MachineInfo, session: &Se
             .whitespace_nowrap()
             .tw_text_xs()
             .text_color(MUTED_FG())
-            .child("オフライン")
+            .child(i18n::text("common-offline"))
             .into_any_element();
     }
     badge::status_badge(id, session, over)
@@ -1791,20 +1797,18 @@ fn render_meta(
         .tw_text_xs()
         .text_color(MUTED_FG())
         .when(session.status == SessionStatus::Waiting, |b| {
-            b.child(
-                div()
-                    .text_color(rgb(AMBER_400))
-                    .child(waiting_label(session.waiting_for.as_deref()).unwrap_or_else(|| "確認待ち".into())),
-            )
+            b.child(div().text_color(rgb(AMBER_400)).child(
+                waiting_label(session.waiting_for.as_deref()).unwrap_or_else(|| i18n::text("tabs-waiting").into()),
+            ))
         })
         .map(|b| {
             if several {
                 b.child(repo_picker(&session.repos, repos_open, cx)).child(
                     item().child(icon("git-branch", 14., MUTED_FG())).child(
                         link("meta-branches", graph_open)
-                            .tooltip(tooltip::text("ブランチグラフを開き、リポジトリを切り替えて見る"))
+                            .tooltip(tooltip::text(i18n::text("tabs-branches-tip")))
                             .on_click(cx.listener(|this, _, _, cx| this.open_graph(None, cx)))
-                            .child("ブランチ…"),
+                            .child(i18n::text("tabs-branches")),
                     ),
                 )
             } else if let Some(url) = github.as_ref().map(|g| g.url.clone()).filter(|url| !url.is_empty()) {
@@ -1832,7 +1836,7 @@ fn render_meta(
                     .child(icon("git-branch", 14., MUTED_FG()))
                     .child(
                         link("meta-branch-graph", graph_open)
-                            .tooltip(tooltip::text("ブランチグラフを開く"))
+                            .tooltip(tooltip::text(i18n::text("tabs-branch-tip")))
                             .on_click(cx.listener(move |this, _, _, cx| this.open_graph(repo.clone(), cx)))
                             .child(branch),
                     )
@@ -1847,7 +1851,7 @@ fn render_meta(
                                 .justify_center()
                                 .rounded(px(4.))
                                 .cursor_pointer()
-                                .tooltip(tooltip::text("GitHub で開く"))
+                                .tooltip(tooltip::text(i18n::text("tabs-branch-on-github")))
                                 .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
                                 .hover_group("meta-branch-link")
                                 .hover_now(|b| b.bg(SURFACE_RAISED()))
@@ -1863,13 +1867,13 @@ fn render_meta(
         .when(daemon_at_least(machine.daemon_version.as_deref(), 0, 11), |b| {
             b.child(
                 link("meta-files", files_open)
-                    .tooltip(tooltip::text("このセッションのフォルダーのファイルを開く"))
+                    .tooltip(tooltip::text(i18n::text("tabs-files-tip")))
                     .on_click(cx.listener(|this, _, _, cx| this.open_folder(String::new(), cx)))
                     .child(
                         icon("folder-open", 14., if files_open { FOREGROUND() } else { MUTED_FG() })
                             .group_hover_now("meta-files", |icon| icon.text_color(FOREGROUND())),
                     )
-                    .child("ファイル"),
+                    .child(i18n::text("tabs-files")),
             )
         })
         .children(session.pr_links.iter().enumerate().map(|(i, pr)| {
@@ -1897,10 +1901,13 @@ fn render_meta(
                 .child(format!("#{}", pr.number))
         }))
         .when_some(session.last_activity_at, |b, at| {
-            b.child(item().child(format!("最終更新 {}", relative_time(at, now_ms()))))
+            b.child(item().child(i18n::text_with(
+                "tabs-last-active",
+                [("ago", relative_time(at, now_ms()).into())],
+            )))
         })
         .when_some(session.cost_usd, |b, cost| {
-            b.child(item().child(format!("費用 ${cost:.2}")))
+            b.child(item().child(i18n::text_with("tabs-cost", [("cost", format!("{cost:.2}").into())])))
         })
 }
 
@@ -1956,14 +1963,14 @@ fn repo_picker(repos: &[SessionRepo], open: bool, cx: &Context<Root>) -> impl In
             None => row
                 .id(("repo-pick", i))
                 .debug_selector(move || format!("repo-pick-{i}"))
-                .tooltip(tooltip::text("GitHub のリモート（origin）がありません"))
+                .tooltip(tooltip::text(i18n::text("tabs-repo-without-github-tip")))
                 .child(text(repo, true))
                 .child(
                     div()
                         .flex_none()
                         .tw_text_xs()
                         .text_color(MUTED_FG())
-                        .child("GitHub なし"),
+                        .child(i18n::text("tabs-repo-without-github")),
                 )
                 .into_any_element(),
         }
@@ -1977,10 +1984,10 @@ fn repo_picker(repos: &[SessionRepo], open: bool, cx: &Context<Root>) -> impl In
                 .debug_selector(|| "meta-repos".into())
                 .cursor_pointer()
                 .when(open, |b| b.text_color(FOREGROUND()))
-                .tooltip(tooltip::text("リポジトリを選んで GitHub で開く"))
+                .tooltip(tooltip::text(i18n::text("tabs-repos-tip")))
                 .hover_now(|b| b.text_color(FOREGROUND()).underline())
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_popover(Popover::Repos, cx)))
-                .child("複数のリポジトリ…"),
+                .child(i18n::text("tabs-repos")),
         )
         .when(open, |b| {
             b.child(
@@ -2011,7 +2018,10 @@ fn repo_picker(repos: &[SessionRepo], open: bool, cx: &Context<Root>) -> impl In
                                 .pb(px(6.))
                                 .tw_text_xs()
                                 .text_color(MUTED_FG())
-                                .child(format!("リポジトリ（{}）", repos.len())),
+                                .child(i18n::text_with(
+                                    "tabs-repos-count",
+                                    [("count", i18n::plain(repos.len()))],
+                                )),
                         )
                         .child(
                             div()

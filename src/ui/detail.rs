@@ -141,12 +141,14 @@ pub(super) struct TranscriptCache {
     page: RefCell<Option<PageItems>>,
 }
 
-/// The entries as they were grouped: [`Transcript::revision`] goes up with each page taken and each entry added.
+/// The entries as they were grouped: [`Transcript::revision`] goes up with each page taken and each entry added. And
+/// the language they were in, by its tag: an image among the messages sent is in words.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Version {
     revision: u64,
     start: u64,
     len: usize,
+    language: &'static str,
 }
 
 impl Version {
@@ -155,6 +157,7 @@ impl Version {
             revision: transcript.revision,
             start: transcript.start,
             len: transcript.entries.len(),
+            language: i18n::in_use().tag,
         }
     }
 }
@@ -289,8 +292,9 @@ struct MarkdownCache {
     /// The frame the conversation was last drawn in: what it drew then is drawn again from GPUI's cache while it is
     /// not drawn anew.
     held: u64,
-    /// The `gasho-ui` blocks of the replies read, by whether a `data-table` is read, the code's length and its hash.
-    visuals: HashMap<(bool, usize, u64), ReadVisual>,
+    /// The `gasho-ui` blocks of the replies read, by the language they were read in (what is wrong with one is said in
+    /// it), whether a `data-table` is read, the code's length and its hash.
+    visuals: HashMap<(&'static str, bool, usize, u64), ReadVisual>,
     // Like Web's useSeenGenerating, remember a turn only while its card, page or list stays mounted.
     seen: HashMap<VisualScope, u64>,
 }
@@ -347,7 +351,7 @@ impl TranscriptCache {
     /// only with `data_table` (the trial feature `reply-data-table`).
     pub(super) fn visual(&self, code: &str, data_table: bool) -> Rc<reply_visual::Read> {
         let mut cache = self.markdown.borrow_mut();
-        let key = (data_table, code.len(), cache.hasher.hash_one(code));
+        let key = (i18n::in_use().tag, data_table, code.len(), cache.hasher.hash_one(code));
         let frame = cache.frame;
         let (read, drawn) = cache
             .visuals
@@ -930,27 +934,31 @@ fn glide_frames(glide: Rc<Cell<Option<Glide>>>, scroll: ScrollHandle) -> impl In
 enum InPlace {
     /// Why the latest page could not be read, with a button to ask for it again.
     Failed(String),
-    Note(&'static str),
+    Note(Cow<'static, str>),
 }
 
 fn in_place_of_entries(detail: &Detail, online: bool, pending: bool) -> Option<InPlace> {
     let transcript = &detail.transcript;
     let none = transcript.entries.is_empty();
     if let Some(error) = detail.transcript_error.as_ref().filter(|_| none) {
-        return Some(InPlace::Failed(format!("会話を読み込めませんでした：{error}")));
+        return Some(InPlace::Failed(not_loaded(error)));
     }
-    Some(InPlace::Note(
+    Some(InPlace::Note(i18n::text(
         if !transcript.loaded && detail.loading.is_none() && !online {
             // Not asked for while offline: it is read once the working server connects.
-            "working server がオフラインなので、会話を読めません。つながったら読み込みます。"
+            "conversation-offline"
         } else if !transcript.loaded || (detail.loading.is_some() && none) {
-            "読み込み中…"
+            "common-loading"
         } else if none && !pending {
-            "まだ会話がありません"
+            "conversation-empty"
         } else {
             return None;
         },
-    ))
+    )))
+}
+
+fn not_loaded(error: &str) -> String {
+    i18n::text_with("conversation-not-loaded", [("error", error.into())])
 }
 
 /// Why the conversation could not be read, while entries are on screen: an older page, or the conversation read again.
@@ -960,7 +968,7 @@ fn failed_message(detail: &Detail) -> Option<String> {
         .as_ref()
         .or(detail.transcript_error.as_ref())
         .filter(|_| !detail.transcript.entries.is_empty())
-        .map(|error| format!("会話を読み込めませんでした：{error}"))
+        .map(|error| not_loaded(error))
 }
 
 pub(super) fn prepend_anchor(
@@ -1009,7 +1017,7 @@ fn render_transcript(
         .take()
         .map(|(index, top)| (index, top, Rc::new(Cell::new(None))));
     // `text-center text-sm text-muted-foreground`.
-    let note = |text: &'static str| {
+    let note = |text: Cow<'static, str>| {
         div()
             .text_center()
             .tw_text_sm_by(scale)
@@ -1033,7 +1041,7 @@ fn render_transcript(
             row.child(div().min_w_0().truncate().text_color(DESTRUCTIVE()).child(error))
                 .when(transcript.start > 0, |row| {
                     row.child(pill_button(
-                        ("retry-older", "もう一度"),
+                        ("retry-older", i18n::text("common-retry")),
                         scale,
                         detail,
                         cx,
@@ -1046,7 +1054,7 @@ fn render_transcript(
                 anim::spinner("older-loading", "loader-circle", 14., MUTED_FG()),
                 view.layer,
             ))
-            .child("前の会話を読み込んでいます…")
+            .child(i18n::text("conversation-loading-older"))
         } else {
             row
         }
@@ -1063,7 +1071,7 @@ fn render_transcript(
                 .text_color(DESTRUCTIVE())
                 .child(said)
                 .child(pill_button(
-                    ("reload", "もう一度"),
+                    ("reload", i18n::text("common-retry")),
                     scale,
                     detail,
                     cx,
@@ -1293,6 +1301,7 @@ fn sent_entry(item: &Item, entries: &[TranscriptEntry]) -> bool {
 }
 
 fn sent_prompts(items: &[Item], rows: &[Row], entries: &[TranscriptEntry]) -> Vec<SentPrompt> {
+    let image = i18n::text("conversation-image");
     rows.iter()
         .enumerate()
         .filter_map(|(index, row)| {
@@ -1311,7 +1320,7 @@ fn sent_prompts(items: &[Item], rows: &[Row], entries: &[TranscriptEntry]) -> Ve
                 .iter()
                 .flat_map(|block| match block {
                     TranscriptBlock::Text { text } => text.lines(),
-                    TranscriptBlock::Image => "画像".lines(),
+                    TranscriptBlock::Image => image.lines(),
                     _ => "".lines(),
                 })
                 .flat_map(|line| match sent_attachment(line) {
@@ -1527,7 +1536,7 @@ fn render_sent_prompts(
                             .pt_1()
                             .pb_1p5()
                             .text_color(MUTED_FG())
-                            .child("送った文"),
+                            .child(i18n::text("conversation-sent")),
                     )
                     .children(sent.iter().enumerate().rev().enumerate().map(|(shown, (index, item))| {
                         let root = root.clone();
@@ -1976,7 +1985,7 @@ fn centered_column(content: gpui::Div) -> gpui::Div {
 /// A `button` of the conversation (`rounded-full border px-2.5 py-0.5`), which the keys come to, with the browser's
 /// ring.
 fn pill_button(
-    (id, label): (&'static str, &'static str),
+    (id, label): (&'static str, Cow<'static, str>),
     scale: f32,
     detail: &Detail,
     cx: &Context<Root>,
@@ -2079,7 +2088,7 @@ fn sidechain_label(scale: f32) -> impl IntoElement {
     div()
         .text_size(chat_px(10., scale))
         .text_color(MUTED_FG())
-        .child("サブエージェント")
+        .child(i18n::text("conversation-subagent"))
 }
 
 /// Whether an entry is what the person sent, shown in a bubble of their own: not the results of Claude's tool calls,
@@ -2124,12 +2133,12 @@ fn render_entry(
     };
     if entry.unreadable {
         return line(DESTRUCTIVE(), "circle-alert")
-            .child("この行を表示できません")
+            .child(i18n::text("conversation-unreadable"))
             .into_any_element();
     }
     if entry.interrupted {
         return line(rgb(AMBER_400), "triangle-alert")
-            .child("割り込まれました")
+            .child(i18n::text("conversation-interrupted"))
             .children(time_of(entry, clock).map(|t| div().text_color(MUTED_FG()).child(t)))
             .into_any_element();
     }
@@ -2178,12 +2187,13 @@ fn render_entry(
                 TranscriptBlock::ToolUse { sent: Some(sent), .. } => {
                     let error = error.and_then(|at| match &entries[at.entry].blocks[at.block] {
                         TranscriptBlock::ToolResult { content, .. } if content.is_empty() => {
-                            Some("（理由は記録されていません）")
+                            Some(i18n::text("conversation-no-reason"))
                         }
-                        TranscriptBlock::ToolResult { content, .. } => Some(content.as_str()),
+                        TranscriptBlock::ToolResult { content, .. } => Some(content.as_str().into()),
                         _ => None,
                     });
-                    render_sent(&fold_key(number, block), sent, error, detail, files, scale, cx).into_any_element()
+                    let key = fold_key(number, block);
+                    render_sent(&key, sent, error.as_deref(), detail, files, scale, cx).into_any_element()
                 }
                 _ => div().into_any_element(),
             },
@@ -2359,7 +2369,7 @@ fn attachment_thumbnail(
         act(cx, move |this, _, cx| open(this, cx)),
     )
     .debug_selector(|| "attachment-thumbnail".into())
-    .tooltip(tooltip::text(format!("{path}（押すと表示）")))
+    .tooltip(tooltip::text(press_to("conversation-press-to-show", path)))
     // A flex box, for the picture to be as high as it: in a block, gpui sizes an image by its own shape.
     .flex()
     .flex_none()
@@ -2391,6 +2401,11 @@ fn attachment_thumbnail(
     .into_any_element()
 }
 
+/// The file `name`, and what pressing it does: `id`, one of the texts `conversation-press-to-…`.
+fn press_to(id: &str, name: &str) -> String {
+    i18n::text_with(id, [("name", name.into())])
+}
+
 /// What a click on an image the user sent does, from its picture or its chip: it opens over the whole window. Apart
 /// from the click, which needs a window, so that a test can do what a click does.
 fn open_attachment(path: &str, name: &str) -> impl Fn(&mut Root, &mut Context<Root>) + 'static {
@@ -2419,7 +2434,7 @@ fn attachment_chip(
         })
         .debug_selector(|| "attachment-chip".into())
         .tooltip(tooltip::text(if image {
-            format!("{path}（押すと表示）")
+            press_to("conversation-press-to-show", path)
         } else {
             path.to_owned()
         }))
@@ -2440,14 +2455,14 @@ fn attachment_chip(
 }
 
 /// How far an input sent has got, under it (gasho-web's `PendingView`).
-fn pending_state(pending: &Pending, shell: bool) -> &'static str {
-    match (pending.state, shell) {
-        (PendingState::Queued, true) => "送信待ち（作業が終わったら実行します）",
-        (PendingState::Sent, true) => "実行中…",
-        (PendingState::Queued, false) => "送信待ち（作業が終わったら送ります）",
-        (_, false) if pending.while_working => "送信待ち（今の手順が終わったら届きます）",
-        _ => "送信中…",
-    }
+fn pending_state(pending: &Pending, shell: bool) -> Cow<'static, str> {
+    i18n::text(match (pending.state, shell) {
+        (PendingState::Queued, true) => "conversation-pending-command",
+        (PendingState::Sent, true) => "conversation-pending-running",
+        (PendingState::Queued, false) => "conversation-pending-message",
+        (_, false) if pending.while_working => "conversation-pending-step",
+        _ => "common-sending",
+    })
 }
 
 /// An input sent and not in the transcript yet, in the place and look of what the person sent.
@@ -2457,14 +2472,7 @@ fn render_pending(key: &str, pending: &Pending, detail: &Detail, scale: f32, cx:
     if shell {
         let text = pending.text.trim_start();
         let command = text.strip_prefix('!').unwrap_or(text);
-        return shell_card(
-            "shell-pending".into(),
-            Some(command),
-            None,
-            Some(state.to_owned()),
-            scale,
-        )
-        .into_any_element();
+        return shell_card("shell-pending".into(), Some(command), None, Some(state.into()), scale).into_any_element();
     }
     div()
         .w_full()
@@ -2593,7 +2601,11 @@ fn shell_card(
                         .tw_text_xs_by(scale)
                         .leading_relaxed()
                         .when(stdout.is_empty() && stderr.is_empty(), |b| {
-                            b.child(div().text_color(MUTED_FG()).child("（出力なし）"))
+                            b.child(
+                                div()
+                                    .text_color(MUTED_FG())
+                                    .child(i18n::text("conversation-tool-no-output")),
+                            )
                         })
                         .when(!stdout.is_empty(), |b| b.child(div().child(mono_text(stdout))))
                         .when(!stderr.is_empty(), |b| {
@@ -2667,7 +2679,7 @@ fn render_compaction(
                         .items_center()
                         .gap(px(6.))
                         .child(line_icon("fold-vertical", MUTED_FG()))
-                        .child("会話を要約しました")
+                        .child(i18n::text("conversation-summarized"))
                         .children(time.map(|time| div().tabular_nums().child(time)))
                         .when(summary.is_some(), |b| b.child(fold_chevron(open))),
                 )
@@ -2752,7 +2764,7 @@ impl<'a> FoldPart<'a> {
         Self {
             label: result_label(content, is_error),
             text: if content.is_empty() {
-                "（出力なし）".into()
+                i18n::text("conversation-tool-no-output")
             } else {
                 content.into()
             },
@@ -2825,8 +2837,8 @@ impl<'a> CallShown<'a> {
             match self.result {
                 Some((content, is_error)) => FoldPart::result(content, is_error),
                 None => FoldPart {
-                    label: "結果".into(),
-                    text: "（まだありません）".into(),
+                    label: i18n::text("conversation-tool-result-label").into(),
+                    text: i18n::text("conversation-tool-no-result"),
                     error: false,
                 },
             },
@@ -2858,7 +2870,13 @@ fn tool_fold(
         .child(line_icon("wrench", if error { DESTRUCTIVE() } else { MUTED_FG() }))
         .children(tool_label(shown.name, &shown.summary))
         .when(error, |b| {
-            b.child(div().ml_auto().flex_none().text_color(DESTRUCTIVE()).child("エラー"))
+            b.child(
+                div()
+                    .ml_auto()
+                    .flex_none()
+                    .text_color(DESTRUCTIVE())
+                    .child(i18n::text("conversation-tool-failed")),
+            )
         });
     fold_box(
         key,
@@ -2980,7 +2998,10 @@ fn tools_fold(
                             .ml_auto()
                             .flex_none()
                             .text_color(DESTRUCTIVE())
-                            .child(format!("エラー {errors} 回")),
+                            .child(i18n::text_with(
+                                "conversation-tools-failed",
+                                [("count", i18n::plain(errors))],
+                            )),
                     )
                 }),
         )
@@ -3371,12 +3392,12 @@ fn sent_layout(sent: &SentFiles) -> (Vec<&SentFile>, Vec<&SentFile>, Vec<String>
 
 /// Why the files of a call are neither shown nor saved while the working server is offline (gasho-web's `notReadable`):
 /// `media`, there are images or videos to show; `files`, other files to save.
-fn not_readable(media: bool, files: bool) -> &'static str {
-    match (media, files) {
-        (true, true) => "working server がオフラインのため、画像と動画の表示とファイルの保存ができません。",
-        (true, false) => "working server がオフラインのため、画像と動画を表示できません。",
-        _ => "working server がオフラインのため、ファイルを保存できません。",
-    }
+fn not_readable(media: bool, files: bool) -> Cow<'static, str> {
+    i18n::text(match (media, files) {
+        (true, true) => "conversation-media-files-offline",
+        (true, false) => "conversation-media-offline",
+        _ => "conversation-files-offline",
+    })
 }
 
 /// An image the person sent, which the conversation does not show: said so (gasho-web's `image` block).
@@ -3389,7 +3410,7 @@ pub(super) fn image_mark(scale: f32) -> Div {
         .tw_text_xs_by(scale)
         .text_color(MUTED_FG())
         .child(icon("image", 14., MUTED_FG()))
-        .child("画像")
+        .child(i18n::text("conversation-image"))
 }
 
 /// The files Claude sent with SendUserFile, as gasho-web's `SentFiles` (`sent-files.tsx`): its images (one alone large,
@@ -3488,7 +3509,10 @@ pub(super) fn render_sent(
                 div()
                     .tw_text_xs_by(scale)
                     .text_color(DESTRUCTIVE())
-                    .child(format!("送れませんでした：{error}")),
+                    .child(i18n::text_with(
+                        "conversation-files-not-sent",
+                        [("error", error.into())],
+                    )),
             )
         })
 }
@@ -3541,7 +3565,7 @@ fn file_chip(
                     BUTTON_KEYS,
                     act(cx, move |this, _, cx| this.open_viewer(paths.clone(), index, cx)),
                 )
-                .tooltip(tooltip::text(format!("{}（押すと表示）", file.path)))
+                .tooltip(tooltip::text(press_to("conversation-press-to-show", &file.path)))
                 .cursor_pointer(),
             Some(ChipPress::Save { saving: None }) => stop
                 .presses(
@@ -3549,7 +3573,7 @@ fn file_chip(
                     LINK_KEYS,
                     act(cx, move |this, _, cx| this.save_sent_file(target.clone(), cx)),
                 )
-                .tooltip(tooltip::text(format!("{}（押すと保存）", file.path)))
+                .tooltip(tooltip::text(press_to("conversation-press-to-save", &file.path)))
                 .cursor_pointer(),
             Some(ChipPress::Save { .. }) | None => b.tooltip(tooltip::text(file.path.clone())),
         })
@@ -3565,7 +3589,7 @@ fn file_chip(
                     .whitespace_nowrap()
                     .text_size(chat_px(11., scale))
                     .text_color(MUTED_FG())
-                    .child("保存中…"),
+                    .child(i18n::text("common-saving")),
             )
         })
 }
@@ -3623,7 +3647,10 @@ fn sent_picture(
             // The slot is a `<button>`, ringed at its picture (`[&:focus-visible>img]:ring-2 ring-ring/60`).
             let ringed = open.is_some().then(|| stop.focus.clone());
             slot.id(SharedString::from(format!("picture-{id}")))
-                .tooltip(tooltip::text(format!("{}（押すと大きく表示）", file_name(path))))
+                .tooltip(tooltip::text(press_to(
+                    "conversation-press-to-enlarge",
+                    file_name(path),
+                )))
                 .cursor_pointer()
                 .when_some(open, |b, (paths, index)| {
                     stop.presses(
@@ -3677,31 +3704,42 @@ fn sent_picture(
                 .into_any_element()
         }
         Some(MediaEntry::Unsupported(mime)) => {
-            let mime = if mime.is_empty() { "種類不明" } else { mime.as_str() };
-            unavailable(
-                id,
-                path,
-                &format!("：この形式は表示できません（{mime}）"),
-                cell,
-                narrow,
-                scale,
-            )
+            let said = i18n::around(
+                "conversation-image-unsupported",
+                "name",
+                [("type", type_said(mime).into())],
+            );
+            unavailable(id, path, said, cell, narrow, scale)
         }
-        Some(MediaEntry::Failed) => unavailable(
-            id,
-            path,
-            "：表示できません（ファイルが消えたか、移された可能性があります）",
-            cell,
-            narrow,
-            scale,
-        ),
+        Some(MediaEntry::Failed) => {
+            let said = i18n::around("conversation-image-missing", "name", []);
+            unavailable(id, path, said, cell, narrow, scale)
+        }
     }
 }
 
-/// Says that an image could not be shown (gasho-web's `Unavailable`): on a line, or in its cell of a grid.
-fn unavailable(id: &str, path: &str, why: &str, cell: bool, narrow: bool, scale: f32) -> AnyElement {
+/// An image's type in words, when the working server did not say it.
+fn type_said(mime: &str) -> Cow<'_, str> {
+    if mime.is_empty() {
+        i18n::text("conversation-type-unknown")
+    } else {
+        mime.into()
+    }
+}
+
+/// Says that an image could not be shown (gasho-web's `Unavailable`), in what comes before its name and after it: on a
+/// line, or in its cell of a grid.
+fn unavailable(
+    id: &str,
+    path: &str,
+    (before, after): (String, String),
+    cell: bool,
+    narrow: bool,
+    scale: f32,
+) -> AnyElement {
     let name = file_name(path);
-    let text = format!("{name}{why}");
+    let at = before.len()..before.len() + name.len();
+    let text = format!("{before}{name}{after}");
     let named = HighlightStyle {
         color: Some(alpha(FOREGROUND(), 0xcc).into()),
         font_weight: Some(FontWeight::MEDIUM),
@@ -3735,7 +3773,7 @@ fn unavailable(id: &str, path: &str, why: &str, cell: bool, narrow: bool, scale:
         .child(
             div()
                 .min_w_0()
-                .child(StyledText::new(text).with_highlights([(0..name.len(), named)])),
+                .child(StyledText::new(text).with_highlights([(at, named)])),
         )
         .into_any_element()
 }
@@ -3746,7 +3784,7 @@ fn unavailable(id: &str, path: &str, why: &str, cell: bool, narrow: bool, scale:
 pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
     let path = viewer.paths.get(viewer.index).cloned().unwrap_or_default();
     let several = viewer.paths.len() > 1;
-    let round = |id: &'static str, name: &'static str, size_px: f32, title: &'static str| {
+    let round = |id: &'static str, name: &'static str, size_px: f32, title: Cow<'static, str>| {
         div()
             .id(id)
             .tooltip(tooltip::text(title))
@@ -3847,17 +3885,15 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
                 )
             }
         }
-        (Some(MediaEntry::Failed), _) => stage.child(said(
-            "表示できません（ファイルが消えたか、移された可能性があります）".into(),
-        )),
-        (Some(MediaEntry::Unsupported(mime)), _) => {
-            let mime = if mime.is_empty() { "種類不明" } else { mime.as_str() };
-            stage.child(said(format!("この形式は表示できません（{mime}）")))
-        }
+        (Some(MediaEntry::Failed), _) => stage.child(said(i18n::text("conversation-viewer-missing").into())),
+        (Some(MediaEntry::Unsupported(mime)), _) => stage.child(said(i18n::text_with(
+            "conversation-viewer-unsupported",
+            [("type", type_said(mime).into())],
+        ))),
         _ => stage,
     };
     // In the middle of the window, over the image whether it fits or scrolls (gasho-web's `fixed top-1/2`).
-    let side = |id: &'static str, name: &'static str, by: isize, title: &'static str| {
+    let side = |id: &'static str, name: &'static str, by: isize, title: Cow<'static, str>| {
         div().absolute().top_0().bottom_0().flex().items_center().child(
             round(id, name, 20., title)
                 .debug_selector(move || id.into())
@@ -3909,7 +3945,7 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
                     let save_path = path.clone();
                     let saving = detail.saving_file.is_some();
                     b.child(
-                        round("viewer-download", "download", 18., "保存")
+                        round("viewer-download", "download", 18., i18n::text("common-save"))
                             .when(saving, |b| b.opacity(0.5))
                             .when(!saving, |b| {
                                 b.on_click(
@@ -3919,14 +3955,16 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
                     )
                 })
                 .child(
-                    round("viewer-close", "x", 20., "閉じる（Esc）")
+                    round("viewer-close", "x", 20., i18n::text("common-close-esc"))
                         .on_click(cx.listener(|this, _, _, cx| this.close_viewer(cx))),
                 ),
         )
         .child(stage)
         .when(several, |b| {
-            b.child(side("viewer-previous", "chevron-left", -1, "前へ（←）").left_2())
-                .child(side("viewer-next", "chevron-right", 1, "次へ（→）").right_2())
+            let previous = i18n::text("conversation-viewer-previous");
+            let next = i18n::text("conversation-viewer-next");
+            b.child(side("viewer-previous", "chevron-left", -1, previous).left_2())
+                .child(side("viewer-next", "chevron-right", 1, next).right_2())
         });
     enter::backdrop(
         "viewer-backdrop",
@@ -4210,7 +4248,7 @@ mod history_tests {
     fn without_entries_the_conversation_says_why_in_their_place() {
         let mut detail = Detail::new("m1", "s1", false);
         let said = |detail: &Detail, online, pending| in_place_of_entries(detail, online, pending);
-        let note = |text| Some(InPlace::Note(text));
+        let note = |text: &'static str| Some(InPlace::Note(text.into()));
         assert_eq!(
             said(&detail, false, false),
             note("working server がオフラインなので、会話を読めません。つながったら読み込みます。")

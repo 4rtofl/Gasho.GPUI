@@ -7,6 +7,7 @@
 //! image-preview.tsx). It is read through gasho-hub's `/media/` and kept with the images Claude sent, so that once read
 //! it opens again while the working server is away. Closing it leaves the conversation where it was.
 
+use gasho_gpui::i18n;
 use gasho_gpui::image_view::{Point, Size, View, WHEEL_LINE, changed, fit_view, movable, move_view, wheel_factor};
 use gpui::{
     Bounds, Context, CursorStyle, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, PinchEvent,
@@ -17,10 +18,6 @@ use super::anim::HoverColorsExt;
 use super::dock_panel::panel_button;
 use super::theme::{MUTED_FG, RADIUS_XL, TwText, border};
 use super::{MediaEntry, Root, Screen, enter, icons::icon, tooltip};
-
-/// What is said when the image cannot be shown (gasho-web's `AttachedImage`).
-const UNREADABLE: &str =
-    "画像を読めませんでした。ファイルが消えたか、working server につながっていない可能性があります。";
 
 /// The image open over the whole window, by its path on the working server.
 pub struct AttachedViewer {
@@ -284,7 +281,7 @@ pub(super) fn render(
                 .text_center()
                 .tw_text_sm()
                 .text_color(MUTED_FG())
-                .child(UNREADABLE),
+                .child(i18n::text("conversation-viewer-unreadable")),
         ),
         (None, _) => stage,
     };
@@ -317,16 +314,16 @@ pub(super) fn render(
                     .child(
                         div()
                             .id("attached-viewer-scale")
-                            .tooltip(tooltip::text("倍率"))
+                            .tooltip(tooltip::text(i18n::text("conversation-viewer-scale")))
                             .child(format!("{}%", (view.scale * 100.).round())),
                     )
                     .child(
                         // In the colour of the line it is in.
                         panel_button("attached-viewer-fit", true)
                             .debug_selector(|| "attached-viewer-fit".into())
-                            .tooltip(tooltip::text("画像の全体が収まる大きさに戻す"))
+                            .tooltip(tooltip::text(i18n::text("conversation-viewer-fit-tip")))
                             .child(icon("maximize", 14., MUTED_FG()))
-                            .child("全体を表示")
+                            .child(i18n::text("conversation-viewer-fit"))
                             .on_click(cx.listener(|this, _, _, cx| this.fit_attached_image(cx))),
                     ),
             )
@@ -359,7 +356,7 @@ pub(super) fn render(
                 .child(
                     div()
                         .id("attached-viewer-close")
-                        .tooltip(tooltip::text("閉じる（Esc）"))
+                        .tooltip(tooltip::text(i18n::text("common-close-esc")))
                         .size(px(36.))
                         .flex()
                         .items_center()

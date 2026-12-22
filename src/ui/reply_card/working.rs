@@ -10,8 +10,10 @@
 //! calls of `gasho-daemon session wait` are neither shown nor counted.
 
 use crate::ui::theme::rgb;
+use std::borrow::Cow;
 use std::time::Instant;
 
+use gasho_gpui::i18n;
 use gasho_gpui::reply_turns::{self, Step as TurnStep};
 use gasho_gpui::state::{BackgroundTask, SessionAwaiting};
 use gasho_gpui::transcript_group::CallState;
@@ -148,7 +150,7 @@ pub(super) fn render(
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(MUTED_FG())
                             .children(
-                                "いまの様子"
+                                i18n::text("turns-now")
                                     .chars()
                                     .map(|c| div().mr(px(0.025 * 11.)).child(SharedString::from(c.to_string()))),
                             ),
@@ -170,20 +172,26 @@ pub(super) fn render(
                 .gap_3()
                 .children(now_box)
                 .child(activity)
-                .children(background_list(&turn.key, live, "バックグラウンドで実行中", drawn, cx)),
+                .children(background_list(
+                    &turn.key,
+                    live,
+                    i18n::text("turns-background"),
+                    drawn,
+                    cx,
+                )),
         )
         .children(body)
         .into_any_element()
 }
 
 /// What a call's state is called on its row in a step (`STEP_STATUS_WORDS`), as its circle's `title` says.
-fn call_word(status: Status) -> &'static str {
-    match status {
-        Status::Running => "実行中",
-        Status::Success => "成功",
-        Status::Error => "エラー",
-        Status::Cancelled => "止まりました",
-    }
+fn call_word(status: Status) -> Cow<'static, str> {
+    i18n::text(match status {
+        Status::Running => "turns-step-running",
+        Status::Success => "turns-step-success",
+        Status::Error => "turns-step-error",
+        Status::Cancelled => "turns-step-stopped",
+    })
 }
 
 fn call_status(call: &WorkCall<'_>) -> Status {
@@ -198,7 +206,7 @@ fn call_status(call: &WorkCall<'_>) -> Status {
 /// What a call worked on, for its row in a step (`callTarget`): a skill's name, else the call's summary.
 fn call_target(call: &WorkCall<'_>) -> (String, String) {
     match turns::skill_line(call.name, call.input) {
-        Some(line) => ("スキル".to_owned(), line),
+        Some(line) => (i18n::text("turns-skill").into(), line),
         None => (
             call.name.to_owned(),
             call.summary
@@ -225,10 +233,20 @@ fn step_count(calls: usize, errors: usize, scale: f32) -> gpui::Div {
         .line_height(relative(RELAXED))
         .text_color(MUTED_FG())
         .tabular_nums()
-        .child(format!("ツール {calls} 件"))
+        .child(tools_said(calls))
         .when(errors > 0, |b| {
-            b.child(div().text_color(rgb(RED)).child(format!(" · エラー {errors} 件")))
+            b.child(div().text_color(rgb(RED)).child(format!(" · {}", errors_said(errors))))
         })
+}
+
+/// 「ツール 3 件」.
+fn tools_said(calls: usize) -> String {
+    i18n::text_with("turns-step-tools", [("count", i18n::plain(calls))])
+}
+
+/// 「エラー 1 件」.
+fn errors_said(errors: usize) -> String {
+    i18n::text_with("turns-step-errors", [("count", i18n::plain(errors))])
 }
 
 /// The step now, while it is closed (`data-step-now`): the ring while its latest call runs, how many calls it made,
@@ -257,7 +275,7 @@ fn step_now(key: &str, calls: &[WorkCall<'_>], drawn: &Drawn<'_>) -> Option<gpui
                 div()
                     .flex_none()
                     .tabular_nums()
-                    .child(format!("ツール {} 件 ·", calls.len())),
+                    .child(format!("{} ·", tools_said(calls.len()))),
             )
             .child(div().flex_none().max_w(relative(0.4)).truncate().child(tool))
             .child(
@@ -394,7 +412,7 @@ fn work_steps_view(
                         .text_size(chat_px(13., drawn.scale))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(FOREGROUND())
-                        .child("作業の工程"),
+                        .child(i18n::text("turns-steps")),
                 )
                 .child(
                     div()
@@ -402,7 +420,10 @@ fn work_steps_view(
                         .tw_text_xs_by(drawn.scale)
                         .text_color(MUTED_FG())
                         .tabular_nums()
-                        .child(format!("{} 件中 {done} 件完了", steps.len())),
+                        .child(i18n::text_with(
+                            "turns-steps-done",
+                            [("count", i18n::plain(steps.len())), ("done", i18n::plain(done))],
+                        )),
                 )
                 .when(errors > 0, |b| {
                     b.child(
@@ -410,7 +431,7 @@ fn work_steps_view(
                             .debug_selector(|| "work-steps-errors".into())
                             .tw_text_xs_by(drawn.scale)
                             .text_color(rgb(RED))
-                            .child(format!("エラー {errors} 件")),
+                            .child(errors_said(errors)),
                     )
                 }),
         )
@@ -460,7 +481,7 @@ fn activity_of(
 /// What the agent waits for and what it does then, as a list of two terms (`grid-cols-[auto_1fr] gap-x-2 gap-y-0.5`):
 /// the terms' column as wide as the wider of them.
 fn awaited(awaiting: &SessionAwaiting, scale: f32) -> gpui::Div {
-    const TERMS: [&str; 2] = ["待っているもの", "終わったら"];
+    let terms = ["turns-awaiting-what", "turns-awaiting-then"].map(i18n::text);
     let row = |at: usize, what: &str| {
         div()
             .flex()
@@ -472,8 +493,8 @@ fn awaited(awaiting: &SessionAwaiting, scale: f32) -> gpui::Div {
                     .flex_col()
                     .flex_none()
                     .text_color(MUTED_FG())
-                    .child(TERMS[at])
-                    .child(div().h_0().overflow_hidden().invisible().child(TERMS[1 - at])),
+                    .child(terms[at].clone())
+                    .child(div().h_0().overflow_hidden().invisible().child(terms[1 - at].clone())),
             )
             .child(div().flex_1().min_w_0().text_color(FOREGROUND()).child(what.to_owned()))
     };
@@ -493,7 +514,7 @@ fn awaited(awaiting: &SessionAwaiting, scale: f32) -> gpui::Div {
 fn told_fold(key: &str, told: &str, open: bool, drawn: &Drawn<'_>, cx: &Context<Root>) -> impl IntoElement {
     let title = reply_turns::first_plain_line(told);
     let title = if title.is_empty() {
-        "書いた文".to_owned()
+        i18n::text("turns-told").into_owned()
     } else {
         title
     };
@@ -545,7 +566,7 @@ fn told_fold(key: &str, told: &str, open: bool, drawn: &Drawn<'_>, cx: &Context<
 pub(super) fn background_list(
     key: &str,
     live: &LiveTurn,
-    title: &'static str,
+    title: Cow<'static, str>,
     drawn: &Drawn<'_>,
     cx: &Context<Root>,
 ) -> Option<AnyElement> {
@@ -670,9 +691,7 @@ fn stop_button(
         .text_size(px(12.5))
         .font_weight(FontWeight::MEDIUM)
         .whitespace_nowrap()
-        .tooltip(tooltip::text(
-            "Claude Code のタスクの一覧で止めます。止めたことは Claude に伝わります",
-        ))
+        .tooltip(tooltip::text(i18n::text("turns-task-stop-tip")))
         // `ring-1 ring-border`: a line outside it, which takes no room.
         .child(
             div()
@@ -702,7 +721,11 @@ fn stop_button(
             let along = if enabled { along } else { 0. };
             b.bg(mix_oklab(gpui::transparent_black(), alpha(RED_500, 0x1a).into(), along))
                 .text_color(mix_oklab(FOREGROUND().into(), DESTRUCTIVE().into(), along))
-                .child(if stopping { "止めています…" } else { "止める" })
+                .child(i18n::text(if stopping {
+                    "turns-task-stopping"
+                } else {
+                    "turns-task-stop"
+                }))
         })
         // `focus-visible:ring-2 focus-visible:ring-ring`.
         .focus_ring(enabled.then_some(&stop.focus))
@@ -738,15 +761,19 @@ pub(in crate::ui) fn task_line(task: &BackgroundTask, drawn: &Drawn<'_>) -> gpui
 /// What a task's second line says, `now`: its kind and since when (with ` · ` after them when its command follows), and
 /// its command when that is not its title.
 pub(in crate::ui) fn task_words(task: &BackgroundTask, now: f64) -> (String, Option<String>) {
-    let kind = match task.kind.as_str() {
-        "monitor" => "監視",
-        "agent" => "サブエージェント",
-        "workflow" => "ワークフロー",
-        _ => "シェル",
-    };
-    let mut said = kind.to_owned();
+    let kind = i18n::text(match task.kind.as_str() {
+        "monitor" => "turns-task-monitor",
+        "agent" => "turns-task-agent",
+        "workflow" => "turns-task-workflow",
+        _ => "turns-task-shell",
+    });
+    let mut said = kind.into_owned();
     if let Some(at) = task.started_at {
-        said.push_str(&format!(" · {}前から", elapsed_time(at, now)));
+        said.push_str(" · ");
+        said.push_str(&i18n::text_with(
+            "turns-task-since",
+            [("time", elapsed_time(at, now).into())],
+        ));
     }
     let command = task.command.clone().filter(|c| *c != task.title);
     if command.is_some() {

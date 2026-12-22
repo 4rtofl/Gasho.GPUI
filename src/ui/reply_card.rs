@@ -22,11 +22,13 @@ mod working;
 pub(super) use working::task_words;
 
 use crate::ui::theme::rgb;
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use egpui::ai_response::{AIResponse, AIResponseActions, AIResponseHeader, AIResponseStatus};
+use gasho_gpui::i18n;
 use gasho_gpui::markdown::js_space;
 use gasho_gpui::reply_turns::{self, ReplyStatus, Step as TurnStep};
 use gasho_gpui::state::{
@@ -220,7 +222,7 @@ pub(super) struct Turn<'a> {
     pub(super) latest: bool,
     pub(super) at_work: bool,
     /// What the header says in place of the status's own words, and at its right (a page's state, and when it ended).
-    pub(super) label: Option<&'static str>,
+    pub(super) label: Option<Cow<'static, str>>,
     pub(super) timestamp: Option<String>,
     /// The heading under the header (a page's).
     pub(super) title: Option<&'a TurnTitle>,
@@ -452,7 +454,7 @@ pub(super) fn render(turn: &Turn<'_>, body: Vec<AnyElement>, drawn: &Drawn<'_>, 
     // `statusLabel ?? STATUS_LABELS[status]`.
     let label: SharedString = match waiting {
         Some((_, awaiting)) => waiting::label(awaiting, drawn.clock).into(),
-        None => turn.label.unwrap_or_else(|| status_label(shown)).into(),
+        None => (turn.label.clone()).unwrap_or_else(|| status_label(shown)).into(),
     };
     let ai_status = match shown {
         ReplyStatus::Generating => AIResponseStatus::Generating,
@@ -537,7 +539,10 @@ pub(super) fn render(turn: &Turn<'_>, body: Vec<AnyElement>, drawn: &Drawn<'_>, 
     }
     // The work that runs on once the turn is done, in the latest card (`still`).
     let still = (turn.latest && status != ReplyStatus::Generating)
-        .then(|| working::background_list(&turn.key, &drawn.cards.live, "動き続けているもの", drawn, cx))
+        .then(|| {
+            let title = i18n::text("turns-background-still");
+            working::background_list(&turn.key, &drawn.cards.live, title, drawn, cx)
+        })
         .flatten();
     if let Some(list) = still {
         card = card.child(div().mt_3().child(list).into_any_element());
@@ -554,7 +559,7 @@ pub(super) fn render(turn: &Turn<'_>, body: Vec<AnyElement>, drawn: &Drawn<'_>, 
             .focus_outline(false)
             .copy_focus_handle(&copy_stop.focus)
             .copy_scroll_handle(copy_stop.scroll())
-            .copy_tooltip(tooltip::text("コピー"))
+            .copy_tooltip(tooltip::text(i18n::text("common-copy")))
             .copy_icon(|copied, side, press, color| {
                 // Drawn whole and shrunk by a transformation, as `pressed_icon` does: drawn smaller, its lines would
                 // be thinner.
@@ -564,7 +569,7 @@ pub(super) fn render(turn: &Turn<'_>, body: Vec<AnyElement>, drawn: &Drawn<'_>, 
             })
             .regenerate_focus_handle(&regenerate_stop.focus)
             .regenerate_scroll_handle(regenerate_stop.scroll())
-            .regenerate_tooltip(tooltip::text("再生成"))
+            .regenerate_tooltip(tooltip::text(i18n::text("turns-reply-regenerate")))
             .regenerate_icon(move |busy, side, press, color| {
                 if busy {
                     // egpui dims the button as a whole while it is busy, which is the `alpha(MUTED_FG(), 0x4d)` the
@@ -592,7 +597,10 @@ pub(super) fn render(turn: &Turn<'_>, body: Vec<AnyElement>, drawn: &Drawn<'_>, 
                 .mt_1()
                 .tw_text_xs_by(scale)
                 .text_color(DESTRUCTIVE())
-                .child(format!("再生成できませんでした：{error}"))
+                .child(i18n::text_with(
+                    "turns-reply-not-regenerated",
+                    [("error", error.into())],
+                ))
                 .into_any_element(),
         );
     }
@@ -742,18 +750,21 @@ fn step_parts(step: &TurnStep, entries: &[TranscriptEntry]) -> Vec<Part> {
         error: false,
     };
     let call = match step {
-        TurnStep::Said(_) => return vec![part("途中の発言", said_text(step, entries))],
+        TurnStep::Said(_) => return vec![part(&i18n::text("turns-step-said"), said_text(step, entries))],
         TurnStep::Call(call) => call_of(call, entries),
     };
     let or_none = |text: &str| {
         if text.is_empty() {
-            "（出力なし）".to_owned()
+            i18n::text("conversation-tool-no-output").into_owned()
         } else {
             text.to_owned()
         }
     };
     let result = |shown: &dyn Fn(&str) -> (String, String)| match call.result {
-        None => part("結果", "（まだありません）"),
+        None => part(
+            &i18n::text("conversation-tool-result-label"),
+            &i18n::text("conversation-tool-no-result"),
+        ),
         Some((content, true)) => Part {
             label: result_label(content, true),
             text: or_none(content),
@@ -771,13 +782,23 @@ fn step_parts(step: &TurnStep, entries: &[TranscriptEntry]) -> Vec<Part> {
     if call.name == turns::SKILL_TOOL
         && let Some((_, args)) = turns::skill_call(call.input)
     {
+        let args = if args.is_empty() {
+            i18n::text("turns-step-no-args").into_owned()
+        } else {
+            args
+        };
         return vec![
-            part("引数", if args.is_empty() { "（なし）" } else { &args }),
-            result(&|content| ("結果".to_owned(), or_none(&turns::skill_result_text(content)))),
+            part(&i18n::text("turns-step-args"), &args),
+            result(&|content| {
+                (
+                    i18n::text("conversation-tool-result-label").into(),
+                    or_none(&turns::skill_result_text(content)),
+                )
+            }),
         ];
     }
     vec![
-        part("入力", &pretty(call.input)),
+        part(&i18n::text("conversation-tool-input"), &pretty(call.input)),
         result(&|content| (result_label(content, false), or_none(content))),
     ]
 }
@@ -839,20 +860,20 @@ fn heading(key: &str, title: &TurnTitle, scale: f32) -> impl IntoElement + use<>
                     .flex_none()
                     .text_size(chat_px(18. * 0.7, scale))
                     .text_color(MUTED_FG())
-                    .tooltip(tooltip::text("Haiku が付けた見出し"))
+                    .tooltip(tooltip::text(i18n::text("turns-reply-haiku")))
                     .child("✦"),
             )
         })
         .child(div().min_w_0().child(title.text.clone()))
 }
 
-fn status_label(status: ReplyStatus) -> &'static str {
-    match status {
-        ReplyStatus::Generating => "生成中",
-        ReplyStatus::Complete => "完了",
-        ReplyStatus::Error => "エラー",
-        ReplyStatus::Cancelled => "中断",
-    }
+fn status_label(status: ReplyStatus) -> Cow<'static, str> {
+    i18n::text(match status {
+        ReplyStatus::Generating => "turns-reply-generating",
+        ReplyStatus::Complete => "turns-reply-complete",
+        ReplyStatus::Error => "turns-reply-error",
+        ReplyStatus::Cancelled => "turns-reply-cancelled",
+    })
 }
 
 /// The orb's size (`h-[18px] w-[18px]`).
@@ -1072,7 +1093,7 @@ impl Root {
         };
         if sent.is_err() {
             detail.reply_cards.change(key, |state| {
-                state.error = Some("Gasho サーバーにつながっていません。".to_owned())
+                state.error = Some(i18n::text("common-not-connected").into())
             });
             cx.notify();
             return;
@@ -1098,7 +1119,7 @@ impl Root {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(RESEND_WAIT).await;
             this.update(cx, |this, cx| {
-                this.resend_failed(&request_id, "応答がありませんでした。", cx)
+                this.resend_failed(&request_id, &i18n::text("common-no-reply"), cx)
             })
             .ok();
         })
@@ -1113,8 +1134,11 @@ impl Root {
             return;
         }
         if !result.ok {
-            let error = result.error.as_deref().unwrap_or("送れませんでした。");
-            self.resend_failed(request_id, error, cx);
+            let error = result
+                .error
+                .clone()
+                .map_or_else(|| i18n::text("turns-reply-not-sent"), Cow::Owned);
+            self.resend_failed(request_id, &error, cx);
             return;
         }
         let Some((session, card)) = self.resends.remove(request_id) else {
@@ -1146,11 +1170,7 @@ impl Root {
     pub(super) fn resends_lost(&mut self, cx: &mut Context<Self>) {
         let lost: Vec<String> = self.resends.keys().cloned().collect();
         for request_id in lost {
-            self.resend_failed(
-                &request_id,
-                "送れたかどうか分かりません。会話に出ていなければ、もう一度押してください。",
-                cx,
-            );
+            self.resend_failed(&request_id, &i18n::text("turns-reply-maybe-sent"), cx);
         }
     }
 
