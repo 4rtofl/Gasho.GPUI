@@ -1917,6 +1917,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "hayro",
+ "icu_normalizer",
  "icu_segmenter",
  "image",
  "indexmap",

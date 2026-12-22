@@ -102,6 +102,8 @@ pub enum SettingKind {
         min: Option<f64>,
         #[serde(default)]
         max: Option<f64>,
+        #[serde(default)]
+        step: Option<f64>,
     },
     String {
         #[serde(default)]
@@ -595,6 +597,44 @@ pub fn parse_number(text: &str) -> Result<Value, &'static str> {
             .ok_or("数を入れてください。")?
     };
     Ok(value)
+}
+
+/// What ↑ (`up`) or ↓ makes of the `typed` number of a setting, as the browser takes them in gasho-web's `<input
+/// type="number">` (HTML's `stepUp` and `stepDown`): the next of the steps from the least it can be, or from the number
+/// `saved` where it has none, and none past the least and the most. None where it stays as it is.
+pub fn step_number(kind: &SettingKind, typed: &str, saved: &str, up: bool) -> Option<String> {
+    let SettingKind::Number { min, max, step, .. } = kind else {
+        return None;
+    };
+    let number = |text: &str| text.trim().parse::<f64>().ok().filter(|n| n.is_finite());
+    let step = step.filter(|step| *step > 0.).unwrap_or(1.);
+    let base = min.or_else(|| number(saved)).unwrap_or(0.);
+    let from = number(typed).unwrap_or(0.);
+    // How many steps a number is from the first: a whole number though a tenth is none in binary.
+    let steps = |n: f64| {
+        let steps = (n - base) / step;
+        if (steps - steps.round()).abs() < 1e-9 {
+            steps.round()
+        } else {
+            steps
+        }
+    };
+    let mut to = if up {
+        steps(from).floor() + 1.
+    } else {
+        steps(from).ceil() - 1.
+    };
+    if let Some(min) = min {
+        to = to.max(steps(*min).ceil());
+    }
+    if let Some(max) = max {
+        to = to.min(steps(*max).floor());
+    }
+    let digits = |n: f64| n.to_string().split_once('.').map_or(0, |(_, part)| part.len());
+    let places = digits(base).max(digits(step));
+    let to: f64 = format!("{:.places$}", base + to * step).parse().ok()?;
+    let moves = if up { to > from } else { to < from };
+    (moves && min.is_none_or(|min| to >= min)).then(|| to.to_string())
 }
 
 /// One plugin 「すべて更新」 updates: the version it has and the catalog's it is updated to, and the permissions that

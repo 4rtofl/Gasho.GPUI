@@ -29,7 +29,7 @@ use gasho_gpui::usage::now_ms;
 use gpui::{
     AnyElement, AnyView, App, Bounds, Canvas, ContentMask, Context, Element, ElementId, Empty, Entity, GlobalElementId,
     InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection,
-    Pixels, Render, SharedString, Size, Style, StyleRefinement, Task, WeakEntity, Window, canvas, deferred, div,
+    Pixels, Point, Render, SharedString, Size, Style, StyleRefinement, Task, WeakEntity, Window, canvas, deferred, div,
     prelude::*, px, rems,
 };
 
@@ -285,6 +285,8 @@ impl Parts {
         div()
             .absolute()
             .inset_0()
+            // Drawn before [`Root`], Tab goes through it after the sidebar and the tabs ([`Root::tab_session`]).
+            .tab_group()
             .child(drawn_at(move || {
                 let place = spot.get()?;
                 let view = AnyView::from(conversation).cached(StyleRefinement::default().size_full());
@@ -316,7 +318,7 @@ impl Parts {
         let spot = self.dock_spot.clone();
         let dock = self.dock.clone();
         let over_dock = (self.dock_spot.clone(), self.over_dock.clone());
-        div()
+        let dock = div()
             .absolute()
             .inset_0()
             .child(drawn_at(move || {
@@ -328,7 +330,9 @@ impl Parts {
                 let (spot, layer) = over_dock;
                 let place = spot.get()?;
                 Some((AnyView::from(layer).into_any_element(), place.bounds, place.mask))
-            }))
+            }));
+        // Two groups deep, as the message box, which it comes after ([`Root::tab_session`]).
+        div().absolute().inset_0().tab_group().child(dock.tab_group())
     }
 }
 
@@ -391,7 +395,6 @@ impl Render for Shell {
                 this.drag_edges(event, cx);
                 this.drag_panel_image(event, cx);
                 this.drag_attached_image(event, cx);
-                this.drag_sorted(event.position, cx);
                 this.drag_tab(event.position, cx);
                 this.drag_home_tile(event.position, cx);
                 this.drag_sidebar_item(event.position, cx);
@@ -414,7 +417,6 @@ impl Render for Shell {
                     this.release_edges(cx);
                     this.stop_panel_image_drag(cx);
                     this.stop_attached_image_drag(cx);
-                    this.release_sorted(cx);
                     this.release_tab(cx);
                     this.release_home_tile(cx);
                     this.release_sidebar_item(cx);
@@ -424,6 +426,8 @@ impl Render for Shell {
             .size_full()
             .bg(BACKGROUND())
             .map(window_text)
+            // Before all the rest, for a click to know the drag it ends: gpui tells the last drawn of the mouse first.
+            .child(follow_sorted(&self.root))
             .child(Beneath {
                 over: AnyView::from(self.root.clone())
                     .cached(StyleRefinement::default().size_full())
@@ -473,6 +477,29 @@ impl Render for Shell {
                 )
             })
     }
+}
+
+/// Follows the row of the sidebar held wherever the mouse goes in the window, as gasho-web's listeners on `window`: the
+/// drawer of a narrow window and its backdrop keep the mouse from what they are drawn over, the window's view too.
+fn follow_sorted(root: &Entity<Root>) -> impl IntoElement {
+    let (moved, released) = (root.clone(), root.clone());
+    canvas(
+        |_, _, _| {},
+        move |_, (), window, _| {
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                if phase.bubble() {
+                    moved.update(cx, |this, cx| this.drag_sorted(event.position, cx));
+                }
+            });
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                if phase.bubble() && event.button == MouseButton::Left {
+                    released.update(cx, |this, cx| this.release_sorted(cx));
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
 }
 
 /// `over` laid out and prepainted first, and `under` after it, once `over` has laid out where it goes; `under` painted
@@ -739,7 +766,8 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
         .and_then(|d| match (&d.viewer, &d.attached) {
             (Some(v), _) => Some(detail::render_viewer(d, v, viewer_online, cx).into_any_element()),
             (None, Some(a)) => {
-                Some(attached_image::render(d.media.get(&a.path), a, viewer_online, window_size, cx).into_any_element())
+                let (entry, stops) = (d.media.get(&a.path), &d.viewer_stops);
+                Some(attached_image::render(entry, a, viewer_online, window_size, stops, cx).into_any_element())
             }
             (None, None) => super::trial::file_viewer(root, viewer_online, window_size, cx),
         });
@@ -754,6 +782,18 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
 }
 
 impl Root {
+    /// Whether `position` is on what is drawn over the end of a conversation shown whole, the message box and the cards
+    /// over it: the mouse finds the conversation there first ([`Beneath`]). The pages end above it
+    /// ([`detail::hit_above`]).
+    pub(super) fn on_message_box(&self, position: Point<Pixels>) -> bool {
+        let Screen::Connected(live) = &self.screen else {
+            return false;
+        };
+        live.shown_turns().is_none()
+            && (live.detail.as_ref().zip(self.parts.conversation_spot.get()))
+                .is_some_and(|(detail, place)| position.y >= place.bounds.bottom() - detail.composer_height)
+    }
+
     /// A second of the work going on has passed: what it says is drawn again, and the transcript is not. The next
     /// second is waited for here, as [`Root`] is not drawn again for it.
     pub(super) fn tick_working(&mut self, cx: &mut Context<Self>) {
@@ -806,6 +846,67 @@ pub(super) fn cursor_at(cx: &mut gpui::VisualTestContext, at: gpui::Point<Pixels
         .unwrap_or_else(|| panic!("window {id} in {state}"));
     serde_json::from_value(window["cursor_style"].clone())
         .unwrap_or_else(|e| panic!("a pointer over {at:?}: {e}, in {window}"))
+}
+
+/// A box the window painted: its ground and the color of its border as 0xRRGGBBAA, 0 without one, and the sides its
+/// border is on (the top, the right, the bottom and the left).
+#[cfg(all(test, target_os = "linux"))]
+#[derive(Debug, PartialEq)]
+pub(super) struct PaintedBox {
+    pub(super) bounds: gpui::Bounds<Pixels>,
+    pub(super) ground: u32,
+    pub(super) border: u32,
+    pub(super) sides: [bool; 4],
+}
+
+/// `color` as 0xRRGGBBAA.
+#[cfg(all(test, target_os = "linux"))]
+fn painted_hex(color: gpui::Hsla) -> u32 {
+    let color = gpui::Rgba::from(color);
+    (super::theme::to_hex(color) << 8) | (color.a * 255.).round() as u32
+}
+
+/// The boxes the window painted last, each once: gpui paints one with round corners in pieces, each masked to its part
+/// of the whole.
+#[cfg(all(test, target_os = "linux"))]
+pub(super) fn painted_boxes(cx: &mut gpui::VisualTestContext) -> Vec<PaintedBox> {
+    let (scale, quads) = cx.update(|window, _| (window.scale_factor(), window.painted_quads()));
+    let mut boxes = Vec::new();
+    for quad in quads {
+        let widths = quad.border_widths;
+        let sides = [widths.top, widths.right, widths.bottom, widths.left].map(|width| width.0 > 0.);
+        let painted = PaintedBox {
+            bounds: quad.bounds.map(|at| px(at.0 / scale)),
+            ground: quad.background.as_solid().map_or(0, painted_hex),
+            border: if sides.contains(&true) {
+                painted_hex(quad.border_color)
+            } else {
+                0
+            },
+            sides,
+        };
+        if !boxes.contains(&painted) {
+            boxes.push(painted);
+        }
+    }
+    boxes
+}
+
+/// The lines 1 wide the window painted last, with their colors as 0xRRGGBBAA: a box as thin as that, and a side of the
+/// border of a box without round corners, which gpui paints as the box in the border's color, masked to that side.
+#[cfg(all(test, target_os = "linux"))]
+pub(super) fn painted_lines(cx: &mut gpui::VisualTestContext) -> Vec<(gpui::Bounds<Pixels>, u32)> {
+    let (scale, quads) = cx.update(|window, _| (window.scale_factor(), window.painted_quads()));
+    quads
+        .into_iter()
+        .filter(|quad| quad.corner_radii == gpui::Corners::default() && quad.border_widths == gpui::Edges::default())
+        .filter_map(|quad| {
+            let seen = quad.bounds.intersect(&quad.content_mask.bounds);
+            let seen = seen.map(|at| px(at.0 / scale));
+            let thin = seen.size.width == px(1.) || seen.size.height == px(1.);
+            thin.then(|| (seen, quad.background.as_solid().map_or(0, painted_hex)))
+        })
+        .collect()
 }
 
 /// How many times each view was drawn, for the tests to tell a view drawn anew from one gpui drew from its cache.
@@ -1600,6 +1701,27 @@ mod tests {
         assert!(scroll.bounds_for_item(0).is_some());
         root.update(cx, |root, cx| root.set_value(PALETTE, "no-match", cx));
         assert_eq!(root.read_with(cx, |root, _| root.palette_scroll.item_count()), 0);
+    }
+
+    // gasho-web's `title` of a row's second line, which is cut at the palette's width.
+    #[test]
+    fn a_row_of_the_palette_tells_its_second_line_in_full_under_the_pointer() {
+        let folder = format!("/home/me/{}", "とても長い名前のフォルダー".repeat(6));
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| {
+            let mut session = idle();
+            session["cwd"] = json!(folder);
+            session["name"] = json!("会話の名前");
+            serving(root, session);
+            root.palette = Some(0);
+        });
+        root.update(cx, |root, cx| root.set_value(PALETTE, "会話の名前", cx));
+        cx.run_until_parked();
+        let shown = cx.debug_bounds("palette-row-0").expect("the session's row");
+        let (said, _) = super::super::tooltip::said_over(cx, "palette-note-0").expect("its second line in full");
+        assert!(said.contains(gasho_gpui::worktree::basename(&folder)), "{said}");
+        let note = cx.debug_bounds("palette-note-0").expect("drawn");
+        assert!(note.right() <= shown.right(), "cut in the row: {note:?} in {shown:?}");
     }
 
     #[test]
@@ -2612,6 +2734,34 @@ mod tests {
                 |root, _| matches!(&root.screen, Screen::Connected(live) if live.protocol.is_some())
             ),
             "told until a connection says otherwise"
+        );
+    }
+
+    // gasho-web's `go({ name: "devices", section: "updates" })`, which the band's button does.
+    #[test]
+    fn the_band_s_button_opens_the_devices_at_their_updates() {
+        let mut app = TestAppContext::single();
+        // Low, so that the screen has more than it shows.
+        let (root, cx) = window(&mut app, 1400., |root| {
+            serving(root, idle());
+            live(root).protocol = Some(ProtocolMismatch::HubTooOld(0));
+        });
+        cx.simulate_resize(size(px(1400.), px(400.)));
+        root.update(cx, |root, cx| root.go(Route::Devices, cx));
+        cx.run_until_parked();
+        let top = cx.debug_bounds("devices-summary").expect("the updates are drawn").top();
+
+        root.update(cx, |root, cx| root.go(Route::Home, cx));
+        cx.run_until_parked();
+        let action = cx.debug_bounds("protocol-action").expect("the band has its button");
+        cx.simulate_click(action.center(), gpui::Modifiers::none());
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert_eq!(route(&root, cx), Route::Devices);
+        let updates = cx.debug_bounds("devices-summary").expect("the updates are drawn").top();
+        assert!(
+            updates < top,
+            "{updates:?}, and {top:?} where the screen opens at its top"
         );
     }
 
