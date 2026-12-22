@@ -8,6 +8,7 @@
 mod accordion;
 mod accounts;
 mod agent_activity;
+mod anchored_list;
 mod anim;
 mod attached_image;
 mod auth;
@@ -1831,9 +1832,10 @@ impl Live {
     }
 
     /// Asks for the usage of every account of the working servers that read it per account (only of `machine`, when
-    /// given), for the account list and the launch's account picker.
+    /// given), for the account list and the launch's account picker: Antigravity's only where the list has their rows
+    /// ([`accounts::unified()`]).
     fn read_account_usage(&mut self, machine: Option<&str>) {
-        let agy = gasho_gpui::trial::ANTIGRAVITY_USAGE;
+        let agy = accounts::unified();
         let messages: Vec<_> = self
             .machines
             .list
@@ -1918,8 +1920,7 @@ impl Live {
         })
     }
 
-    /// Whether the open session's footer shows the limits of its account of Antigravity, which its machine reads while
-    /// the trial feature [`ANTIGRAVITY_USAGE`](gasho_gpui::trial::ANTIGRAVITY_USAGE) is enabled.
+    /// Whether the open session's footer shows the limits of its account of Antigravity, which its machine reads.
     fn reads_agy_usage(&self) -> bool {
         self.open_session()
             .is_some_and(|(machine, session)| machine.connected && reads_agy_usage(machine, session))
@@ -5551,6 +5552,7 @@ impl Render for Root {
                     tall: window.viewport_size().height,
                     toolbar: &self.toolbar_focus,
                     list_active: self.list_keys.active,
+                    list_scroll: &self.list_keys.scroll,
                     plus: self.plus_items(),
                     focus_within,
                     panel: &self.panel,
@@ -8936,9 +8938,9 @@ fn default_download_dir() -> PathBuf {
 }
 
 /// Whether a session's footer shows the limits of its account of Antigravity: one of Antigravity, on a machine that
-/// reads them, in Gasho Canary (antigravity-usage, [`gasho_gpui::trial::ANTIGRAVITY_USAGE`]).
+/// reads them.
 pub(crate) fn reads_agy_usage(machine: &MachineInfo, session: &SessionInfo) -> bool {
-    session.agent() == ANTIGRAVITY && machine.can_read_antigravity_usage && gasho_gpui::trial::ANTIGRAVITY_USAGE
+    session.agent() == ANTIGRAVITY && machine.can_read_antigravity_usage
 }
 
 #[cfg(test)]
