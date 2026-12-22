@@ -806,6 +806,69 @@ mod tests {
         assert_eq!(next()["policy"], "operate");
     }
 
+    // gasho-web's policies are the radio buttons of one name for each Senju: Tab comes to them once, at the one it has,
+    // and an arrow picks the next, round the ends.
+    #[cfg(feature = "canary")]
+    #[gpui::test]
+    fn tab_comes_once_to_a_senjus_policies_and_the_arrows_pick_among_them(app: &mut TestAppContext) {
+        use super::super::tab_stops::session_tests::{at, press_and_let_go, tab, tab_to};
+
+        let (root, cx, next) = window(app, Route::Devices, json!({}));
+        cx.update(|window, _| window.activate_window());
+        cx.simulate_resize(size(px(1200.), px(2400.)));
+        draw(&root, cx);
+        let sending = |root: &Entity<Root>, cx: &mut VisualTestContext, device: &str| {
+            root.read_with(cx, |root, _| match &root.screen {
+                Screen::Connected(live) => live.senju.policy_sending(device),
+                _ => unreachable!("connected"),
+            })
+        };
+        // With the focus on none of them, the keys pick none.
+        for key in ["enter", "space", "down"] {
+            press_and_let_go(&root, cx, key);
+            assert_eq!(sending(&root, cx, "d1"), None, "{key}");
+            assert_eq!(sending(&root, cx, "d2"), None, "{key}");
+        }
+
+        tab(&root, cx, false);
+        let first = at(&root, cx);
+        let mut gone = vec![first.clone()];
+        loop {
+            tab(&root, cx, false);
+            let now = at(&root, cx);
+            if now == first {
+                break;
+            }
+            gone.push(now);
+            assert!(gone.len() < 100, "Tab does not come round: {gone:?}");
+        }
+        let groups: Vec<&String> = gone
+            .iter()
+            .filter(|at| at.starts_with("devices:senju-policy-"))
+            .collect();
+        assert_eq!(
+            groups,
+            ["devices:senju-policy-d1", "devices:senju-policy-d2"],
+            "{gone:?}"
+        );
+
+        tab_to(&root, cx, "devices:senju-policy-d1");
+        press_and_let_go(&root, cx, "down");
+        assert_eq!(
+            fields(&next()),
+            json!({"type": "senju.policy.set", "device": "d1", "policy": "view"})
+        );
+        assert_eq!(sending(&root, cx, "d1"), Some(SenjuPolicy::View));
+        assert_eq!(at(&root, cx), "devices:senju-policy-d1", "on the one picked");
+        tab_to(&root, cx, "devices:senju-policy-d2");
+        press_and_let_go(&root, cx, "up");
+        assert_eq!(
+            fields(&next()),
+            json!({"type": "senju.policy.set", "device": "d2", "policy": "operate"}),
+            "round from the first to the last"
+        );
+    }
+
     #[cfg(feature = "canary")]
     /// The 端末 screen of [`window`], tall enough for the Senjus' cards under the pairing and the updates.
     fn devices_screen(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
