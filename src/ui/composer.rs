@@ -37,6 +37,7 @@ use super::anim::{
     HoverColors, HoverColorsExt, Hovered, Listeners, Slots, TransitionExt as _, Turn, chevron, motion_reduced,
     pinging_dot, spinner,
 };
+use super::conversation_pick::{Kind, TextPicks};
 use super::detail::{COLUMN, FADE, RISE, SlashView, View, render_markdown};
 use super::focus_ring::{FocusRingExt, Ringed};
 use super::fonts::mono_text;
@@ -74,6 +75,7 @@ pub fn render(
     view: &View<'_>,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
+    detail.card_picks.forget_drawn();
     // The pages have their own way to the latest (the pill over the ticks).
     let pages = view.page_query.as_ref().and_then(|_| live.composer_pages());
     let near_end = detail.near_end() || pages.is_some();
@@ -344,7 +346,8 @@ fn render_requests(
             match (permission_card(request, screens.is_some()), form) {
                 (PermissionCard::Terminal(reason), _) => {
                     let app = card_stop("open-official-app", request, detail, cx);
-                    render_terminal_answer(i, request, reason, session, prefix, tall, &app).into_any_element()
+                    render_terminal_answer(i, request, reason, session, &detail.card_picks, prefix, tall, &app)
+                        .into_any_element()
                 }
                 (PermissionCard::Questions(questions), Some(form)) => {
                     let asks = Asks {
@@ -376,6 +379,9 @@ fn render_requests(
                 _ => render_permission(i, request, detail, prefix, agent, held, cx).into_any_element(),
             }
         }))
+        .on_mouse_down(MouseButton::Left, cx.listener(Root::press_card_text))
+        .on_mouse_down_out(cx.listener(Root::press_out_of_card))
+        .child(detail.card_picks.over(detail.permission_scroll.clone()))
         .scrollbars()
         .handle(&detail.permission_scroll)
 }
@@ -827,11 +833,13 @@ pub(super) fn permission_card(request: &PermissionRequestInfo, screens: bool) ->
 /// A question to answer in the session's terminal (gasho-web's `TerminalAnswerCard`): why, what it asks, read only, and
 /// how to open the terminal (the command that attaches to it on the working server) or the official app, a link which
 /// the keys come to by `app`.
+#[allow(clippy::too_many_arguments)]
 fn render_terminal_answer(
     index: usize,
     request: &PermissionRequestInfo,
     reason: &str,
     session: &SessionInfo,
+    picks: &TextPicks,
     prefix: &str,
     tall: Pixels,
     app: &Stop,
@@ -881,6 +889,8 @@ fn render_terminal_answer(
         )
         .child(div().px_3().pt_1().tw_text_xs().child(reason))
         .when(!questions.is_empty(), |b| {
+            let scroll = picks.scroll_of(format!("terminal-questions-{}", request.id));
+            let picks = picks.within(&scroll);
             b.child(
                 div()
                     .id(("terminal-questions", index))
@@ -889,6 +899,7 @@ fn render_terminal_answer(
                     .mt_2()
                     .max_h(tall * 0.3)
                     .overflow_y_scroll()
+                    .track_scroll(&scroll)
                     .flex()
                     .flex_col()
                     .gap_3()
@@ -898,7 +909,7 @@ fn render_terminal_answer(
                     .bg(rgba(0x00000033))
                     .px_3()
                     .py_2()
-                    .children(questions.iter().map(|question| {
+                    .children(questions.iter().enumerate().map(|(q, question)| {
                         div()
                             .min_w_0()
                             .flex()
@@ -923,7 +934,11 @@ fn render_terminal_answer(
                                     .w_full()
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(FOREGROUND())
-                                    .child(question.question.clone()),
+                                    .child(picks.text_in(
+                                        Kind::Paragraph,
+                                        format!("question-{}-{q}", request.id),
+                                        question.question.clone(),
+                                    )),
                             )
                             // `list-disc pl-5`: each option after its disc, in the room on the left.
                             .when(!question.options.is_empty(), |b| {
@@ -947,7 +962,8 @@ fn render_terminal_answer(
                                 )
                             })
                     }))
-                    .scrollbars(),
+                    .scrollbars()
+                    .handle(&scroll),
             )
         })
         .child(
@@ -1168,12 +1184,16 @@ fn render_permission(
                         .button_outline(),
                 )
                 .when(input_open, |b| {
+                    let key = format!("perm-input-{}", request.id);
+                    let scroll = detail.card_picks.scroll_of(key.clone());
+                    let input = (detail.card_picks.within(&scroll)).mono_block(key, clip(&request.input, 20_000));
                     b.child(
                         div()
                             .id(("perm-input-body", index))
                             .mt_1()
                             .max_h(px(240.))
                             .overflow_y_scroll()
+                            .track_scroll(&scroll)
                             .px(px(10.))
                             .py_2()
                             .rounded(px(RADIUS_SM))
@@ -1182,8 +1202,9 @@ fn render_permission(
                             .text_size(px(11.))
                             .leading_relaxed()
                             .text_color(alpha(FOREGROUND(), 0xcc))
-                            .child(mono_text(clip(&request.input, 20_000)))
-                            .scrollbars(),
+                            .child(input)
+                            .scrollbars()
+                            .handle(&scroll),
                     )
                 }),
         )
@@ -1330,6 +1351,7 @@ fn render_questions(
     let composing = form.fields.iter().any(|f| f.read(cx).is_composing());
     let ready = idle && form.question_ready(detail, cx);
     let controls = form.question.as_ref().expect("question controls");
+    let picks = detail.card_picks.within(&controls.scroll);
     let can_stop = idle && !composing;
     let (answer_id, answer_key_id, stop_id, stop_key_id) = (
         request.id.clone(),
@@ -1471,7 +1493,7 @@ fn render_questions(
                 .pb(px(6.))
                 .children(
                     (questions.iter().enumerate())
-                        .map(|(q, question)| render_question(asks, q, question, form, controls, held, cx)),
+                        .map(|(q, question)| render_question(asks, q, question, form, controls, &picks, held, cx)),
                 )
                 .scrollbars()
                 .handle(&controls.scroll),
@@ -1518,12 +1540,14 @@ fn render_questions(
 
 /// One question (`QuestionField`): its header, what it asks, and its rows: each option, and the answer written; the
 /// preview of the option chosen of a question that takes one, under them.
+#[allow(clippy::too_many_arguments)]
 fn render_question(
     asks: &Asks<'_>,
     q: usize,
     question: &AskedQuestion,
     form: &PermissionForm,
     controls: &QuestionControls,
+    picks: &TextPicks,
     held: bool,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
@@ -1685,7 +1709,11 @@ fn render_question(
                         .text_size(px(13.5))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(NEUTRAL_100())
-                        .child(question.question.clone()),
+                        .child(picks.text_in(
+                            Kind::Block,
+                            format!("question-{permission_id}-{q}"),
+                            question.question.clone(),
+                        )),
                 )
                 .when(multi, |b| {
                     b.child(
@@ -1699,6 +1727,9 @@ fn render_question(
         .children(options)
         .children(own)
         .when_some(preview, |b, preview| {
+            let key = format!("preview-{permission_id}-{q}");
+            let scroll = picks.scroll_of(key.clone());
+            let preview = picks.within(&scroll).mono_block(key, preview);
             b.child(
                 div()
                     .id(SharedString::from(format!("preview-{index}-{q}")))
@@ -1707,6 +1738,7 @@ fn render_question(
                     .mt_1()
                     .max_h(px(240.))
                     .overflow_scroll()
+                    .track_scroll(&scroll)
                     .flex()
                     .items_start()
                     .px(px(10.))
@@ -1722,9 +1754,10 @@ fn render_question(
                             .debug_selector(move || format!("question-preview-text-{q}"))
                             .flex_none()
                             .whitespace_nowrap()
-                            .child(mono_text(preview)),
+                            .child(preview),
                     )
-                    .scrollbars(),
+                    .scrollbars()
+                    .handle(&scroll),
             )
         })
 }
@@ -1952,6 +1985,9 @@ fn render_plan(
     };
     let (back, stop) = (request.id.clone(), request.id.clone());
     let (open_revise, close_revise) = (request.id.clone(), request.id.clone());
+    let plan_key = format!("plan-{}", request.id);
+    let plan_scroll = detail.card_picks.scroll_of(plan_key.clone());
+    let plan_picks = detail.card_picks.within(&plan_scroll);
     card(VIOLET)
         .child(card_title(
             "clipboard-list",
@@ -1975,14 +2011,16 @@ fn render_plan(
                 .mt_2()
                 .max_h(tall * 0.4)
                 .overflow_y_scroll()
+                .track_scroll(&plan_scroll)
                 .px_3()
                 .py_2()
                 .rounded(px(RADIUS_LG))
                 .border_1()
                 .border_color(border())
                 .bg(rgba(0x00000033))
-                .child(render_markdown(&format!("plan-{}", request.id), plan, detail, cx))
-                .scrollbars(),
+                .child(render_markdown(&plan_key, plan, detail, &plan_picks, cx))
+                .scrollbars()
+                .handle(&plan_scroll),
         )
         .map(|b| {
             if revising {

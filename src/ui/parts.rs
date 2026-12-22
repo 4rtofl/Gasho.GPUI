@@ -29,7 +29,7 @@ use gasho_gpui::usage::now_ms;
 use gpui::{
     AnyElement, AnyView, App, Bounds, Canvas, ContentMask, Context, Element, ElementId, Empty, Entity, GlobalElementId,
     InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection,
-    Pixels, Render, SharedString, Size, Style, StyleRefinement, Task, WeakEntity, Window, canvas, deferred, div,
+    Pixels, Point, Render, SharedString, Size, Style, StyleRefinement, Task, WeakEntity, Window, canvas, deferred, div,
     prelude::*, px, rems,
 };
 
@@ -782,6 +782,18 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
 }
 
 impl Root {
+    /// Whether `position` is on what is drawn over the end of a conversation shown whole, the message box and the cards
+    /// over it: the mouse finds the conversation there first ([`Beneath`]). The pages end above it
+    /// ([`detail::hit_above`]).
+    pub(super) fn on_message_box(&self, position: Point<Pixels>) -> bool {
+        let Screen::Connected(live) = &self.screen else {
+            return false;
+        };
+        live.shown_turns().is_none()
+            && (live.detail.as_ref().zip(self.parts.conversation_spot.get()))
+                .is_some_and(|(detail, place)| position.y >= place.bounds.bottom() - detail.composer_height)
+    }
+
     /// A second of the work going on has passed: what it says is drawn again, and the transcript is not. The next
     /// second is waited for here, as [`Root`] is not drawn again for it.
     pub(super) fn tick_working(&mut self, cx: &mut Context<Self>) {
