@@ -6,10 +6,15 @@
 
 use gasho_gpui::state::{MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
-use gpui::{AnyElement, Context, Div, Entity, InteractiveElement, Window};
+use gasho_gpui::worktree::grouping::Grouping;
+use gpui::{
+    AnyElement, Context, Div, Entity, InteractiveElement, IntoElement, ScrollHandle, StatefulInteractiveElement, Window,
+};
 
+use super::super::dialogs::Menu;
+use super::super::input::TextInput;
 use super::super::plus_menu::PlusItem;
-use super::super::{Detail, Live, Root};
+use super::super::{Detail, Live, Root, SidebarState, sidebar};
 
 /// The open session's 「＋」 has no items beyond 「ファイルを添付」: the box keeps its attach button.
 pub(in crate::ui) fn plus_items(_live: &Live) -> Vec<PlusItem> {
@@ -50,6 +55,60 @@ pub(in crate::ui) fn take_keys<E: InteractiveElement>(shell: E, _: &Entity<Root>
 /// The message written is sent at once.
 pub(in crate::ui) fn sends_later(_: &Detail) -> bool {
     false
+}
+
+/// Where the clone's screen says a repository it could not register can be.
+pub(in crate::ui) const REGISTER_HINT: &str =
+    "絞り込みのメニューの「リポジトリを登録・解除…」から、このフォルダーを登録できます。";
+
+/// The button beside the worktrees' title that brings a repository in: it clones one from GitHub.
+pub(in crate::ui) fn repo_button(_: &Root, _: &Live, _ordered: bool, cx: &Context<Root>) -> AnyElement {
+    sidebar::section_button("repo-clone", "book-open", false, false)
+        .debug_selector(|| "repo-clone".into())
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.close_drawer(cx);
+            this.open_clone(window, cx);
+        }))
+        .into_any_element()
+}
+
+/// The filter's menu has 「リポジトリを登録・解除…」 (no add-repo).
+pub(in crate::ui) fn registers_in_filter() -> bool {
+    true
+}
+
+/// The command palette's 「リポジトリを登録・解除…」 opens the dialog.
+pub(in crate::ui) fn register_repos(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
+    root.open_repos(window, cx);
+}
+
+pub(in crate::ui) fn sidebar_panel_open(_: &SidebarState) -> bool {
+    false
+}
+
+pub(in crate::ui) fn close_sidebar_panel(_: &mut SidebarState) {}
+
+pub(in crate::ui) fn sidebar_field(_: &SidebarState) -> Option<&Entity<TextInput>> {
+    None
+}
+
+/// The list says nothing with no repository in it.
+pub(in crate::ui) fn no_repos(_: &Live, _collapsed: bool, _: &Context<Root>) -> Option<AnyElement> {
+    None
+}
+
+/// No repository is lit in the list.
+pub(in crate::ui) fn lit_repo(_: &SidebarState, _machine: &str, _folder: Option<&str>, _top: f32, body: Div) -> Div {
+    body
+}
+
+pub(in crate::ui) fn lit_repo_in_view(_: &SidebarState, _: &ScrollHandle) -> Option<AnyElement> {
+    None
+}
+
+/// The menu of the worktree `key`'s row renames and removes it alone.
+pub(in crate::ui) fn worktree_menu(_: &Live, _: Grouping, key: &str) -> Menu {
+    Menu::Worktree(key.to_owned())
 }
 
 /// A weekly limit's bar in the usage details is its share alone (no week-pace)…
