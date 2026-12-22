@@ -5,6 +5,141 @@
 //! What waits for gasho-hub's answer as the connection is lost, or as the launch form that asked goes: it is told all
 //! the same.
 
+use gasho_gpui::launch::{LaunchFlow, LaunchOutcome};
+use gasho_gpui::state::{CommandResult, HubToClient, RESULT_LOST};
+use gasho_gpui::worktree::basename;
+use gasho_gpui::ws;
+use gpui::Context;
+
+use super::sidebar::Launching;
+use super::{AfterEvents, LaunchPlacement, Launcher, Live, Root, Screen, Tool};
+
+impl Live {
+    /// Another screen takes the launch form's place, and that of the home's under a dialog: one that waits for its
+    /// answer is kept for it.
+    pub(super) fn leave_launcher(&mut self) {
+        let left = [self.launcher.take(), self.home_kept.take()];
+        self.launch_left
+            .extend(left.into_iter().flatten().filter(Launcher::busy));
+    }
+}
+
+impl Root {
+    /// The connection is lost: the commands that wait, but for those whose own screens say so, are answered with it, as
+    /// gasho-web's `endWaits` does. Each is then told, and taken back, as where gasho-hub refuses it.
+    pub(super) fn answers_lost(&mut self, after: &mut AfterEvents, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let launches = (live.tab_launch.iter().map(|l| l.request_id.as_str()))
+            .chain(live.heading_launch.iter().map(Launching::request_id))
+            .chain(live.launch_left.iter().filter_map(Launcher::waiting));
+        // Those taken back to how it was before them: the newest first.
+        let moves =
+            (self.sidebar.placing.iter().rev().map(|p| p.request_id.as_str())).chain(self.tab_sort.pinning().rev());
+        let removals = (live.removing.iter())
+            .filter(|r| !r.asked)
+            .map(|r| r.request_id.as_str());
+        let waiting: Vec<String> = removals.chain(launches).chain(moves).map(str::to_owned).collect();
+        for request_id in waiting {
+            let answer = HubToClient::CommandResult {
+                request_id,
+                machine: String::new(),
+                result: CommandResult {
+                    error: Some(RESULT_LOST.into()),
+                    ..CommandResult::default()
+                },
+            };
+            self.take_event(ws::Event::Message(answer), after, cx);
+        }
+        self.after_messages(after, cx);
+    }
+
+    /// The answer to what a launch form waited for as it was left: the home's under a dialog takes it as while it
+    /// shows; for one that is gone, the session started opens, and the rest is told at the top of the screen.
+    pub(super) fn left_launcher_result(&mut self, request_id: &str, result: &CommandResult, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        let waits = |l: &Launcher| l.waiting() == Some(request_id);
+        if live.home_kept.as_ref().is_some_and(waits) {
+            std::mem::swap(&mut live.launcher, &mut live.home_kept);
+            let started = live.launcher.as_mut().and_then(|l| l.result(request_id, result));
+            self.swap_launch_fields();
+            self.tool_result(request_id, result, cx);
+            self.swap_launch_fields();
+            if let Screen::Connected(live) = &mut self.screen {
+                std::mem::swap(&mut live.launcher, &mut live.home_kept);
+            }
+            if let Some((machine, session_id)) = started {
+                self.open_under_launcher(&machine, &session_id, cx);
+            }
+        } else if let Some(at) = live.launch_left.iter().position(waits) {
+            let form = live.launch_left.remove(at);
+            self.gone_launcher_result(form, request_id, result, cx);
+        }
+    }
+
+    fn gone_launcher_result(
+        &mut self,
+        mut form: Launcher,
+        request_id: &str,
+        result: &CommandResult,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((tool, _)) = form.working {
+            let (made, failed) = match tool {
+                Tool::Folder => ("フォルダーを作りました", "フォルダーを作れませんでした"),
+                Tool::Clone => ("clone しました", "clone できませんでした"),
+            };
+            let said = match result.path.as_deref().filter(|_| result.ok) {
+                Some(path) => format!("{made}：{path}"),
+                None => format!("{failed}：{}", result.error.as_deref().unwrap_or("理由は不明です")),
+            };
+            self.notice = Some(said.into());
+            return cx.notify();
+        }
+        let LaunchFlow::Sending { launch, .. } = form.flow.clone() else {
+            return;
+        };
+        let why = match form.flow.result(request_id, result) {
+            Some(LaunchOutcome::Started {
+                machine,
+                session_id: Some(session_id),
+            }) => {
+                self.open_under_launcher(&machine, &session_id, cx);
+                if let Some(warning) = result.warning.clone() {
+                    self.notice = Some(warning.into());
+                }
+                return;
+            }
+            Some(LaunchOutcome::NeedsTrust) if !self.modal_open() => {
+                return self.open_failed_launch(launch, None, result.trust_warnings.clone(), cx);
+            }
+            // Asked over what is being written in the dialog open, it would take its place.
+            Some(LaunchOutcome::NeedsTrust) => {
+                "Claude Code が、フォルダーを信頼するか確かめています。もう一度起動して、答えてください。".to_owned()
+            }
+            Some(LaunchOutcome::Failed(why)) => why,
+            Some(LaunchOutcome::Started { session_id: None, .. }) | None => return,
+        };
+        self.notice = Some(format!("「{}」の新しいセッション：{why}", basename(&launch.cwd)).into());
+        cx.notify();
+    }
+
+    /// Opens the session a launch form started, under the launcher open meanwhile, which stays.
+    fn open_under_launcher(&mut self, machine: &str, session_id: &str, cx: &mut Context<Self>) {
+        let over = match &mut self.screen {
+            Screen::Connected(live) => live.launcher.take_if(|l| l.placement == LaunchPlacement::Modal),
+            _ => None,
+        };
+        self.open_session(machine, session_id, cx);
+        if let Screen::Connected(live) = &mut self.screen {
+            live.launcher = over;
+        }
+    }
+}
+
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use gasho_gpui::state::RESULT_LOST;
@@ -73,8 +208,9 @@ mod tests {
                 lost(root, cx);
                 assert!(live(root).tab_launch.is_none(), "the + no longer spins");
                 let at_the_top = format!("「wt」の新しいセッション：{RESULT_LOST}");
+                let by_the_tabs = live(root).tab_launch_error.clone();
                 assert_eq!(
-                    (live(root).tab_launch_error.as_deref(), root.notice.as_deref()),
+                    (by_the_tabs.as_deref(), root.notice.as_deref()),
                     if closed {
                         (None, Some(at_the_top.as_str()))
                     } else {
@@ -299,13 +435,9 @@ mod tests {
             answer(root, &wire, json!({"ok": true, "path": "/app/hello"}), cx);
             assert_eq!(root.value(CLONE_REPO, cx), "acme/other");
             root.close_modal(cx);
-            let said = |l: &Launcher| {
-                l.made_notice
-                    .as_ref()
-                    .map(|(text, path, _)| (text.to_string(), path.clone()))
-            };
+            let made = root.launcher_mut().and_then(|l| l.made_notice.take());
             assert_eq!(
-                root.launcher_mut().and_then(|l| said(&*l)),
+                made.map(|(text, path, _)| (text.to_string(), path)),
                 Some(("acme/hello を clone しました".into(), "/app/hello".into()))
             );
             assert_eq!(root.value(CLONE_REPO, cx), "");

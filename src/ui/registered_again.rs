@@ -5,6 +5,41 @@
 //! What was written, as this device's registration ends: kept where gasho-hub ended it, for the device registered
 //! there again, and forgotten where the person signed out, as another may use the machine next (4rtofl/Gasho.Epic#1235).
 
+use gpui::Context;
+
+use super::{Root, Screen};
+
+impl Root {
+    /// gasho-hub ended this device's registration: the drafts stay, and the inputs whose results did not come are kept
+    /// to be put back.
+    pub(super) fn keep_written(&mut self, cx: &mut Context<Self>) {
+        self.keep_draft(cx);
+        self.clear_inflight_inputs();
+        self.pending_inputs.clear();
+        self.panel_file_connection_lost(cx);
+        if let Screen::Connected(live) = &self.screen {
+            self.written_on = Some(live.connected.server.clone());
+        }
+    }
+
+    /// This device is registered with `server`: what was kept of another one's sessions is forgotten.
+    pub(super) fn written_belongs_to(&mut self, server: &str) {
+        if self.written_on.take().is_some_and(|on| on != server) {
+            self.forget_written();
+        }
+    }
+
+    pub(super) fn forget_written(&mut self) {
+        self.drafts.clear();
+        self.kept_picks.clear();
+        self.sending_inputs.clear();
+        self.unsent.clear();
+        self.pending_inputs.clear();
+        self.prompt_histories.clear();
+        self.files.forget_drafts();
+    }
+}
+
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use gasho_gpui::hub::Me;

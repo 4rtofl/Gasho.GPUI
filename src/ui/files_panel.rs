@@ -304,6 +304,10 @@ impl Files {
             .collect();
     }
 
+    pub(super) fn forget_drafts(&mut self) {
+        self.drafts.clear();
+    }
+
     fn prune_draft(&mut self, key: &FileKey, cx: &App) {
         if self.drafts.get(key).is_some_and(|draft| !draft.dirty(cx)) && !self.saving(key) {
             self.drafts.remove(key);
@@ -688,6 +692,7 @@ impl Root {
         .detach();
     }
 
+    /// The registration ended: what is written in the files stays, until [`Files::forget_drafts`].
     pub(super) fn panel_file_logout(&mut self, cx: &mut Context<Self>) {
         self.files.release_image(cx);
         // The graphs read are the account's; how its branches are shown is this machine's.
@@ -696,6 +701,7 @@ impl Root {
         self.files = Files {
             wrap: self.files.wrap,
             source: self.files.source,
+            drafts: std::mem::take(&mut self.files.drafts),
             ..Files::default()
         };
     }

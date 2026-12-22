@@ -44,6 +44,10 @@ impl Launching {
     pub(in crate::ui) fn answers(&self, request_id: &str) -> bool {
         self.request_id == request_id
     }
+
+    pub(in crate::ui) fn request_id(&self) -> &str {
+        &self.request_id
+    }
 }
 
 /// The room over a heading.

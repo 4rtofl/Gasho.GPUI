@@ -94,9 +94,9 @@ impl TabSort {
         self.order.get(key).map_or(&[], Vec::as_slice)
     }
 
-    /// The connection was lost: the `session.pin`s sent are not answered.
-    pub(super) fn connection_lost(&mut self) {
-        self.pinning.clear();
+    /// The `requestId`s of the `session.pin`s not answered yet, the oldest first.
+    pub(super) fn pinning(&self) -> impl DoubleEndedIterator<Item = &str> {
+        self.pinning.iter().map(|p| p.request_id.as_str())
     }
 }
 

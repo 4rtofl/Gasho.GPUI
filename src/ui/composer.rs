@@ -123,16 +123,22 @@ pub fn render(
                 // Over the card that takes the box's place too, as gasho-web's `ScheduledMessages`.
                 .children(super::trial::scheduled_messages(machine, session, detail, carded, cx))
                 .map(|b| match (pages, top) {
-                    (Some(pages), Some(top)) if carded => b.child(render_carded(
-                        machine,
-                        session,
-                        detail,
-                        top,
-                        pages,
-                        view.tall,
-                        screen_cards(live),
-                        cx,
-                    )),
+                    (Some(pages), Some(top)) if carded => {
+                        // The error and the notice are in the card.
+                        let said = detail.error.is_some() || detail.notice.is_some();
+                        b.child(render_carded(
+                            machine,
+                            session,
+                            detail,
+                            top,
+                            pages,
+                            view.tall,
+                            screen_cards(live),
+                            cx,
+                        ))
+                        .when(!said, |b| b.children(render_status(machine, session, detail, true)))
+                        .children(view.unsent.map(|unsent| render_unsent(unsent, cx)))
+                    }
                     (_, top) => {
                         let toolbar = Toolbar {
                             buttons,
