@@ -188,6 +188,9 @@ fn save<'a>(name: &'a str) {
 }
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+#[path = "elsewhere/cases.rs"]
+mod cases;
 #[cfg(all(test, target_os = "linux"))]
 mod more_tests {
     const TEXT: &str = "保存";
@@ -196,11 +199,11 @@ mod more_tests {
 const TEXT: [&str; 2] = ["保存", "}"];
 `,
   );
-  project.write("src/new/tests.rs", 'const TEXT: &str = "保存";\n');
+  for (const file of ["src/new/tests.rs", "src/elsewhere/cases.rs"]) project.write(file, 'const TEXT: &str = "保存";\n');
   assert.deepEqual(project.problems(), []);
 
   project.write("src/new.rs", `${project.read("src/new.rs")}const AFTER: &str = "保存";\n`);
-  only(project.problems(), "src/new.rs:15");
+  only(project.problems(), "src/new.rs:18");
 });
 
 test("a file added to the list of those not moved fails", () => {

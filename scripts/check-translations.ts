@@ -187,7 +187,7 @@ function withoutTests(file: string, tokens: Token[]): { app: Token[]; tests: str
     }
     let at: string | undefined;
     for (let next; (next = attribute(end + 1)) !== null; end = next) {
-      if (tokens[end + 3].value === "path") at = tokens[end + 5].value;
+      if (tokens[end + 3].value === "path") at = tokens[end + 4].value;
     }
     const item = end + 1;
     for (i = item; i < tokens.length && !is(tokens[i], ";") && !is(tokens[i], ",") && !is(tokens[i], "{"); i++) {
