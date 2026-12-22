@@ -18,9 +18,11 @@ use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, prelude::*, 
 
 use super::anim::{HoverColorsExt, Slots};
 use super::devices::{self, cards};
+use super::focus_ring::FocusRingExt;
 use super::icons::icon;
+use super::radios::Radios;
 use super::theme::*;
-use super::{Live, Root, Screen};
+use super::{Live, Root, Screen, ScrollFocus};
 
 /// What was sent of the Senjus and is not answered yet, and what went wrong.
 #[derive(Default)]
@@ -318,11 +320,25 @@ pub(super) fn senju_card(
         words.push('・');
     }
     let id = s.id.clone();
+    let stop = devices.stops.stop(format!("senju-policy-{id}"), cx);
+    let focus = ScrollFocus {
+        handle: stop.focus.clone(),
+        layout: stop.scroll().clone(),
+    };
+    let device = id.clone();
+    let radios = Radios::new(
+        // While one is sent, another is not taken ([`Root::set_senju_policy`]), but the keys stay on it.
+        vec![true; POLICIES.len()],
+        POLICIES.iter().position(|policy| policy.id == shown),
+        Some(&focus),
+        &devices.scroll,
+        cx,
+        move |this, at, cx| this.set_senju_policy(&device, POLICIES[at].id, cx),
+    );
     let option = |at: usize, policy: &senju::Policy| {
         let on = shown == policy.id;
         let enabled = sending.is_none();
-        let (device, chosen) = (id.clone(), policy.id);
-        div()
+        let card = div()
             .id(SharedString::from(format!("senju-policy-{}-{at}", s.id)))
             .debug_selector({
                 let id = id.clone();
@@ -338,11 +354,8 @@ pub(super) fn senju_card(
             .border_color(if on { alpha(PRIMARY(), 0xb3) } else { border() })
             .when(on, |b| b.bg(alpha(PRIMARY(), 0x0f)))
             .when(!enabled, |b| b.opacity(0.6))
-            .when(enabled, |b| {
-                b.cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| this.set_senju_policy(&device, chosen, cx)))
-            })
-            .child(radio(on))
+            .when(enabled, |b| b.cursor_pointer())
+            .child(radio(on).focus_ring(radios.focus(at)).browser_outline())
             .child(
                 div()
                     .flex_1()
@@ -368,7 +381,8 @@ pub(super) fn senju_card(
                             }),
                     )
                     .child(div().tw_text_xs().text_color(MUTED_FG()).child(policy.note)),
-            )
+            );
+        radios.option(at, card)
     };
     let error = live.senju.policy_errors.get(&s.id).cloned();
     let status = div()

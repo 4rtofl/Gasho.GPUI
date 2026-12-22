@@ -2577,7 +2577,7 @@ impl Root {
             }),
             cx.new(|cx| launch_field(FOLDER, cx)),
             cx.new(|cx| launch_field(LAUNCH_NAME, cx)),
-            cx.new(|cx| TextInput::new(false, "", "新しい名前", cx)),
+            cx.new(|cx| TextInput::new(false, "", "新しい名前", cx).tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "worktree・セッション・操作を検索", cx).bare()),
             cx.new(|cx| launch_field(FOLDER_NAME, cx)),
             cx.new(|cx| launch_field(CLONE_REPO, cx)),
@@ -3613,6 +3613,9 @@ impl Root {
         if let Some(stop) = self.files.stops.focused_stop(window) {
             tab_stops::reveal(stop.bounds(), &stop.within);
         }
+        if let Some(stop) = self.chat_stops().and_then(|chat| chat.focused_stop(window)) {
+            tab_stops::reveal(stop.bounds(), &stop.within);
+        }
         let Some(detail) = &live.detail else {
             return;
         };
@@ -3678,8 +3681,8 @@ impl Root {
                 if self.tab_dialog(*back, window, cx) || self.tab_held(*back, window, cx) {
                     return;
                 }
-                // Through the open session's screen, as a browser's Tab goes through its page.
-                if matches!(index, INPUT | PAGE_QUERY) && self.tab_session(*back, window, cx) {
+                // Through the open session's screen or the Chat page, as a browser's Tab goes through its page.
+                if matches!(index, INPUT | PAGE_QUERY | RENAME) && self.tab_session(*back, window, cx) {
                     return;
                 }
                 // From the message box, to the buttons under it (gasho-web's order).

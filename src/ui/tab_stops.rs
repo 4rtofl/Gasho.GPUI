@@ -23,6 +23,8 @@ use super::{History, Popover, Root, Route, Screen};
 pub(super) const BUTTON_KEYS: &[&str] = &["enter", "space"];
 /// Enter, as a link takes it.
 pub(super) const LINK_KEYS: &[&str] = &["enter"];
+/// The id of the stop around the buttons at the right of a chat's name, on the Chat page.
+pub(super) const CHAT_ACTIONS: &str = "chat-actions";
 
 /// A control the keys come to: its focus, and where it was drawn last ([`Stop::drawn`]), to bring it into view as they
 /// do.
@@ -415,6 +417,15 @@ impl Root {
         };
         let grid = &self.plugins.grid;
         let plugin_detail = matches!(live.dialog, Some(Dialog::PluginDetail(_)));
+        // The conversation's controls, those around it, egpui's steps in it, and the cards of questions'.
+        let conversation = || {
+            live.detail.as_ref().is_some_and(|detail| {
+                detail.stops.focused(window)
+                    || detail.over.focused(window)
+                    || self.marked_focused(detail, window, cx).is_some()
+                    || detail.focused_question(window).is_some()
+            })
+        };
         (self.accounts.open && self.accounts.has_focus(window, cx))
             || (!self.sidebar.narrow && self.sidebar.stops.focused(window))
             || (matches!(live.route, Route::Session { .. } | Route::Worktree { .. })
@@ -439,14 +450,8 @@ impl Root {
                     (grid.stops.focused(window) && !in_closed_detail)
                         || grid.tab_focus.as_ref().is_some_and(|f| f.is_focused(window))
                 }
-                // The conversation's controls, those around it, egpui's steps in it, and the cards of questions'.
-                Route::Session { .. } => live.detail.as_ref().is_some_and(|detail| {
-                    detail.stops.focused(window)
-                        || detail.over.focused(window)
-                        || self.marked_focused(detail, window, cx).is_some()
-                        || detail.focused_question(window).is_some()
-                }),
-                _ => false,
+                Route::Session { .. } => conversation(),
+                _ => (self.chat_stops()).is_some_and(|chat| chat.focused(window) || conversation()),
             }
     }
 
@@ -472,6 +477,17 @@ impl Root {
         if self.accounts.open {
             focus_into(window, cx, |window, cx| self.accounts.has_focus(window, cx));
         }
+    }
+
+    /// The controls of the Chat page, while it is open.
+    pub(super) fn chat_stops(&self) -> Option<&Stops> {
+        #[cfg(feature = "just-chat")]
+        if let Screen::Connected(live) = &self.screen
+            && live.route == Route::JustChat
+        {
+            return Some(&live.chat.stops);
+        }
+        None
     }
 
     /// The past conversations, while their list is open.
@@ -567,7 +583,7 @@ impl Root {
                 return format!("{name}:{id}");
             }
         }
-        if let Some(id) = self.chat_stops().and_then(|stops| stops.focused_id(window)) {
+        if let Some(id) = self.chat_stops().and_then(|chat| chat.focused_id(window)) {
             return format!("chat:{id}");
         }
         let history = self.open_history().and_then(|history| history.stops.focused_id(window));
@@ -710,14 +726,18 @@ pub(super) fn step(back: bool, window: &mut Window, cx: &mut App) {
 impl Root {
     /// Takes Tab (Shift+Tab back) on the open session's screen, as a browser's goes through its page: through the
     /// sidebar, the tabs, the controls of the conversation, the cards of what it asks, the message box and the buttons
-    /// under it, and the panel beside them, in the order they are drawn, bringing the one it comes to into view. True
-    /// where it did.
+    /// under it, and the panel beside them, in the order they are drawn, bringing the one it comes to into view. On the
+    /// Chat page too, with a chat's conversation or without one. True where it did.
     pub(super) fn tab_session(&self, back: bool, window: &mut Window, cx: &mut App) -> bool {
         let Screen::Connected(live) = &self.screen else {
             return false;
         };
-        if !matches!(live.route, Route::Session { .. })
-            || live.detail.as_ref().is_none_or(|detail| detail.viewing())
+        let there = match live.route {
+            Route::Session { .. } => live.detail.is_some(),
+            _ => self.chat_stops().is_some(),
+        };
+        if !there
+            || live.detail.as_ref().is_some_and(|detail| detail.viewing())
             || self.palette.is_some()
             || self.menu.is_some()
             // A list open over it has the keys, as Radix's menu keeps Tab; the usage details only show.

@@ -28,6 +28,7 @@ use gpui::{App, FocusHandle, Keystroke, Window};
 
 use super::focus_ring::focus_by_last_input;
 use super::pickers::{BACK, MORE, Pick, Pickers, Tool};
+use super::tab_stops::CHAT_ACTIONS;
 use super::{History, INPUT, Popover, Root, Screen};
 
 /// The buttons of the toolbar that take the focus.
@@ -78,11 +79,19 @@ impl Root {
     /// sends.
     pub(super) fn focus_lost(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
         // What is around it takes the keys as a control in it goes, as Radix's popover does: a conversation of the list
-        // while one opens again. The panel does as a folder opens from its list, whose rows go.
+        // while one opens again. The panel does as a folder opens from its list, whose rows go. So does what is around the
+        // buttons that ask whether to remove a chat, as they come and go: Tab goes on from there, as a browser's does
+        // from where a button was.
         let history = self.open_history().filter(|history| history.stops.focused(window));
         let around = match history {
             Some(history) => Some(history.stops.get(History::LIST, cx)),
-            None => (self.files.stops.focused(window)).then(|| self.panel_focus.clone()),
+            None => (self.files.stops.focused(window))
+                .then(|| self.panel_focus.clone())
+                .or_else(|| {
+                    let chat = self.chat_stops()?;
+                    let removes = chat.focused_id(window)?.starts_with("chat-remove");
+                    removes.then(|| chat.get(CHAT_ACTIONS, cx))
+                }),
         };
         if let Some(around) = around.filter(|around| self.focus.contains(around, window)) {
             window.focus(&around, cx);
@@ -100,6 +109,7 @@ impl Root {
             || self.sidebar.stops.focused(window)
             || self.tab_sort.stops.focused(window)
             || self.files.stops.focused(window)
+            || self.chat_stops().is_some_and(|chat| chat.focused(window))
         {
             window.blur(cx);
             // gpui draws nothing anew for what its focus-lost listeners do: the field takes the keys on the next frame.
