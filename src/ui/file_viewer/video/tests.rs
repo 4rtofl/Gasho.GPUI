@@ -461,7 +461,9 @@ mod window {
     fn shown(root: &Entity<Root>, cx: &mut VisualTestContext) -> &'static str {
         root.update(cx, |root, _| {
             let pane = root.viewed_video().expect("a video is open");
-            color(pane.shown.as_ref().expect("it shows a picture"))
+            let shown = pane.shown.as_ref().expect("it shows a picture");
+            eprintln!("shown at {} is {}", shown.at, color(shown));
+            color(shown)
         })
     }
 

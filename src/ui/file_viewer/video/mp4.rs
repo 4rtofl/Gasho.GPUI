@@ -5,6 +5,8 @@
 //! An mp4 or a mov, by `re_mp4`: where each coded picture and each packet of the sound is, all told at its start or at
 //! its end, and none of what is in them read before it is asked for.
 
+use std::io::{Seek, SeekFrom};
+
 use re_mp4::{Mp4, StsdBoxContent, Track};
 use symphonia::core::codecs::audio::AudioCodecParameters;
 use symphonia::core::codecs::audio::well_known::CODEC_ID_AAC;
@@ -24,7 +26,10 @@ const AAC_RATES: [u32; 13] = [
 const AAC: &str = "この種類の AAC の音";
 
 pub(super) fn open(file: &File) -> Result<Movie, String> {
-    let mp4 = Mp4::read(file.clone(), file.size()).map_err(|_| BROKEN)?;
+    // It is read from the start, where the clone of a file that was read a little is not.
+    let mut start = file.clone();
+    start.seek(SeekFrom::Start(0)).map_err(|_| BROKEN)?;
+    let mp4 = Mp4::read(start, file.size()).map_err(|_| BROKEN)?;
     // A cover comes beside the pictures as a track of its own: the first that can be decoded is shown.
     let mut why = NO_PICTURE.to_owned();
     let mut shown = None;
