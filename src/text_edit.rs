@@ -508,6 +508,21 @@ impl TextBuffer {
         });
     }
 
+    /// Deletes the selection, or from the cursor to the UTF-8 `offset`.
+    pub fn delete_to(&mut self, offset: usize) {
+        let kind = if offset < self.cursor() {
+            Kind::DeleteBackward
+        } else {
+            Kind::DeleteForward
+        };
+        self.recorded(kind, |b| {
+            if b.selected_range.is_empty() {
+                b.move_to(offset, true);
+            }
+            b.put("");
+        });
+    }
+
     /// Deletes the selection, or from the cursor to the end of its line, or there the line break (NSTextView's
     /// `deleteToEndOfParagraph:`, Ctrl+K on macOS), giving back what it deleted.
     pub fn delete_to_paragraph_end(&mut self) -> Option<String> {

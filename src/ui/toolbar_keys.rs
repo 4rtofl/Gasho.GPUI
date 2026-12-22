@@ -27,7 +27,7 @@ use gasho_gpui::transcript_group::is_shell_input;
 use gpui::{App, FocusHandle, Keystroke, Window};
 
 use super::focus_ring::focus_by_last_input;
-use super::pickers::{Pickers, Tool};
+use super::pickers::{BACK, MORE, Pick, Pickers, Tool};
 use super::{INPUT, Popover, Root, Screen};
 
 /// The buttons of the toolbar that take the focus.
@@ -374,11 +374,20 @@ impl Root {
             return false;
         }
         let at = self.list_keys.active.unwrap_or(0).min(n - 1);
+        let within = pickers.models[0].id == BACK;
         let to = match key {
             "down" => (at + 1) % n,
             "up" => (at + n - 1) % n,
             "home" => 0,
             "end" => n - 1,
+            "right" if pickers.models[at].id == MORE => {
+                self.pick_in_list(Pick::More(true), window, cx);
+                return true;
+            }
+            "left" | "escape" if within => {
+                self.pick_in_list(Pick::More(false), window, cx);
+                return true;
+            }
             "enter" | "space" => {
                 let pick = pickers.pick_model(&pickers.models[at].id);
                 self.pick_in_list(pick, window, cx);
