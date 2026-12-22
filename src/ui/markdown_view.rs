@@ -1396,6 +1396,7 @@ mod tests {
     use gpui::TextStyle;
 
     use super::*;
+    use crate::ui::rich_text::{CODE_CLOSE, CODE_OPEN, CODE_ROOM};
 
     fn spans_of(text: &str) -> Vec<Inline> {
         match parse(text, Html::Skip).as_slice() {
@@ -1412,6 +1413,20 @@ mod tests {
             (vec![8., 16., 16.], 20., 16.)
         );
         assert_eq!(collapse([]), (vec![], 0., 0.));
+    }
+
+    // 4rtofl/Gasho.Epic#1310: as a browser's `dir="auto"`.
+    #[test]
+    fn a_block_is_read_from_the_side_its_first_letter_is_read_from() {
+        let sides = |text: &str| -> Vec<_> { parse(text, Html::Skip).iter().map(read_from).collect() };
+        let (left, right) = (Some(LayoutDirection::LeftToRight), Some(LayoutDirection::RightToLeft));
+        assert_eq!(sides("Hello\n\nمرحبا Hello\n\n`cargo` مرحبا"), [left, right, left]);
+        assert_eq!(
+            sides("# שלום\n\n- 1.\n- שלום\n\n> **日本語** שלום"),
+            [right, right, left]
+        );
+        assert_eq!(sides("| 1 | شيء |\n|--|--|\n| a | b |"), [right]);
+        assert_eq!(sides("123\n\n---\n\n```\nlet a;\n```"), [None, None, None]);
     }
 
     #[test]
@@ -1472,6 +1487,29 @@ mod tests {
             marker(&list(false, 1, vec![item(Some(false)), item(None)]), 1, false),
             None
         );
+    }
+
+    // Its brackets would go to its left, as those of a word of the text's language.
+    #[test]
+    fn inline_code_is_from_left_to_right_in_a_text_read_from_the_right() {
+        let built = inlines(&spans_of("يحذف `f()` الآن"));
+        assert_eq!(built.text.as_ref(), format!("يحذف {CODE_OPEN}f(){CODE_CLOSE} الآن"));
+        assert_eq!(
+            &built.text[built.grounds[0].clone()],
+            format!("{CODE_OPEN}f(){CODE_CLOSE}")
+        );
+        assert_eq!(&built.text[built.pieces[0].range.clone()], "f()");
+    }
+
+    #[test]
+    fn the_number_of_an_item_goes_as_its_list_is_read() {
+        i18n::use_language_on_this_thread(&i18n::ARABIC);
+        let numbers = |text: &str| match &parse(text, Html::Skip)[0] {
+            Block::List(list) => marker(list, 0, false).unwrap().0,
+            _ => panic!("a list"),
+        };
+        assert_eq!(numbers("1. افتح الملف"), "\u{200f}1. ");
+        assert_eq!(numbers("1. Open the file"), "1. ");
     }
 
     #[test]

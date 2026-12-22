@@ -1680,6 +1680,25 @@ mod tests {
         });
     }
 
+    // 4rtofl/Gasho.Epic#1310: its columns go from the left still.
+    #[gpui::test]
+    fn the_terminal_stays_from_left_to_right_where_the_language_is_read_from_the_right(app: &mut TestAppContext) {
+        gasho_gpui::i18n::use_language_on_this_thread(&gasho_gpui::i18n::ARABIC);
+        let (_root, cx) = terminal_window(app, "hello world");
+        let host = at("terminal-host", cx);
+        assert!(host.right() < px(700.), "in the panel on the left: {host:?}");
+        let cell = cx.update(|window, _| cell_size(window));
+        let cell_at = |col: f32| host.origin + point(px(4.) + cell.width * (col + 0.25), px(4.) + cell.height * 0.5);
+        cx.simulate_mouse_down(cell_at(0.), MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(cell_at(5.), MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(cell_at(5.), MouseButton::Left, Modifiers::none());
+        cx.simulate_keystrokes("ctrl-shift-c");
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()).as_deref(),
+            Some("hello")
+        );
+    }
+
     // gasho-web's terminal's scrollbar (xterm's): on the right of the rows and as high, it shows as the lines scroll and
     // while the pointer is over them, coming in over 100ms and going over 800ms half a second after; its thumb is lit
     // under the pointer and more while held, and a drag on it, or a press on its track, scrolls the lines and selects

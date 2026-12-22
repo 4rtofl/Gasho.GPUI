@@ -2912,6 +2912,53 @@ mod tests {
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
+    // 4rtofl/Gasho.Epic#1310: the sidebar on the right, the panel on the left, and the edge between each and the
+    // conversation dragged as the mouse goes.
+    #[test]
+    fn the_sidebar_is_on_the_right_where_the_language_is_read_from_the_right() {
+        use gasho_gpui::i18n::{ARABIC, use_language_on_this_thread};
+        use_language_on_this_thread(&ARABIC);
+        let path = config_path();
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1600., |root| {
+            serving(root, idle());
+            root.path = Ok(path.clone());
+        });
+        let none = gpui::Modifiers::none();
+        let dock = dock_now(&root, cx);
+        let (logo, conversation) = (
+            cx.debug_bounds("sidebar-logo").expect("drawn"),
+            cx.debug_bounds("conversation").expect("drawn"),
+        );
+        assert!(logo.left() > conversation.right(), "{logo:?} {conversation:?}");
+        assert_eq!(dock.left(), px(0.));
+        assert!(dock.right() <= conversation.left(), "{dock:?} {conversation:?}");
+
+        let sidebar = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.sidebar.width);
+        let edge = cx.debug_bounds("sidebar-resize").expect("drawn").center();
+        assert!(
+            edge.x > conversation.right() - px(8.) && edge.x < logo.left(),
+            "{edge:?}"
+        );
+        let was = sidebar(cx);
+        cx.simulate_mouse_down(edge, MouseButton::Left, none);
+        cx.simulate_mouse_move(edge - point(px(40.), px(0.)), MouseButton::Left, none);
+        cx.simulate_mouse_up(edge - point(px(40.), px(0.)), MouseButton::Left, none);
+        assert_eq!(sidebar(cx), was + 40.);
+        dock_now(&root, cx);
+        let edge = cx.debug_bounds("sidebar-resize").expect("drawn").center();
+        cx.simulate_click(edge, none);
+        cx.simulate_keystrokes("right");
+        assert_eq!(sidebar(cx), was + 32.);
+
+        let edge = cx.debug_bounds("dock-resize").expect("drawn").center();
+        cx.simulate_mouse_down(edge, MouseButton::Left, none);
+        cx.simulate_mouse_move(edge - point(px(30.), px(0.)), MouseButton::Left, none);
+        cx.simulate_mouse_up(edge - point(px(30.), px(0.)), MouseButton::Left, none);
+        assert_eq!(dock_now(&root, cx).size.width, dock.size.width - px(30.));
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
     // gasho-web's `ResizeHandle`: a 2px line along the edge, neutral-700 under the pointer, as it stays while dragged,
     // and neutral-600 with the focus the keyboard brought, each over `transition-colors`.
     #[test]

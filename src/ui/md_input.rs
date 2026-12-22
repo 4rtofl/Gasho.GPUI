@@ -289,6 +289,7 @@ mod tests {
     use gasho_gpui::md_looks;
 
     use super::*;
+    use crate::ui::rich_text::{CODE_CLOSE, CODE_OPEN, CODE_ROOM};
 
     fn lines(text: &str, cursor: Option<usize>) -> Vec<DisplayLine> {
         let tree = md_looks::parse(text).unwrap();
@@ -318,6 +319,14 @@ mod tests {
                 .iter()
                 .any(|(r, m)| m.bullet && &lines[1].shown[r.clone()] == "•")
         );
+    }
+
+    #[test]
+    fn inline_code_is_from_left_to_right_in_a_line_read_from_the_right() {
+        let text = "يحذف `f()` الآن\nand `g()` too";
+        let lines = lines(text, None);
+        assert_eq!(lines[0].shown, format!("يحذف {CODE_OPEN}f(){CODE_CLOSE} الآن"));
+        assert_eq!(lines[1].shown, format!("and {CODE_ROOM}g(){CODE_ROOM} too"));
     }
 
     #[test]

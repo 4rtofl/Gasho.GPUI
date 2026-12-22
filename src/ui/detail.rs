@@ -5261,12 +5261,62 @@ pub(super) mod layer_tests {
 
         fn layout_line(&self, text: &str, font_size: Pixels, runs: &[gpui::FontRun]) -> gpui::LineLayout {
             self.0.lock().expect("not poisoned").push(text.to_owned());
-            gpui::NoopTextSystem.layout_line(text, font_size, runs)
+            as_shown(text, gpui::NoopTextSystem.layout_line(text, font_size, runs))
         }
 
         fn recommended_rendering_mode(&self, font_id: gpui::FontId, font_size: Pixels) -> gpui::TextRenderingMode {
             gpui::NoopTextSystem.recommended_rendering_mode(font_id, font_size)
         }
+    }
+
+    /// `layout`, the letters of `text` in its order, in the order a platform shows them: those read from right to left
+    /// that way, and the pieces of the line from the side its first letter is read from.
+    fn as_shown(text: &str, mut layout: gpui::LineLayout) -> gpui::LineLayout {
+        use gpui::LayoutDirection::{self, LeftToRight, RightToLeft};
+        let line = LayoutDirection::of_text(text).unwrap_or_default();
+        let read = |c: char| match LayoutDirection::of_text(c.encode_utf8(&mut [0; 4])) {
+            None if c.is_ascii_digit() => LeftToRight,
+            read => read.unwrap_or(line),
+        };
+        let runs = layout
+            .runs
+            .iter_mut()
+            .filter(|_| text.chars().any(|c| read(c) == RightToLeft));
+        for run in runs {
+            let mut at = Pixels::ZERO;
+            let glyphs = std::mem::take(&mut run.glyphs).into_vec();
+            let ends = glyphs
+                .iter()
+                .skip(1)
+                .map(|glyph| glyph.position.x)
+                .chain([layout.width]);
+            let widths: Vec<_> = glyphs
+                .iter()
+                .zip(ends)
+                .map(|(glyph, end)| end - glyph.position.x)
+                .collect();
+            let mut letters: Vec<_> = glyphs.into_iter().zip(widths).collect();
+            let direction =
+                |(glyph, _): &(gpui::ShapedGlyph, Pixels)| read(text[glyph.index..].chars().next().expect("a letter"));
+            if line == RightToLeft {
+                letters.reverse();
+            }
+            // The pieces read the other way than the line.
+            for piece in letters.chunk_by_mut(|a, b| direction(a) == direction(b)) {
+                if direction(&piece[0]) != line {
+                    piece.reverse();
+                }
+            }
+            run.glyphs = letters
+                .into_iter()
+                .map(|(mut glyph, width)| {
+                    glyph.position.x = at;
+                    at += width;
+                    glyph
+                })
+                .collect();
+        }
+        layout
     }
 
     // 4rtofl/Gasho.Epic#1073: a candlestick chart names the company and the exchange its block writes, and no others

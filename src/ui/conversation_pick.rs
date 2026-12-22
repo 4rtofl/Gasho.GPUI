@@ -1131,6 +1131,7 @@ mod window_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::rich_text::{CODE_CLOSE, CODE_ROOM};
 
     fn path(nodes: &[(&'static str, Kind)]) -> Path {
         Path(
@@ -1294,6 +1295,13 @@ mod tests {
         };
         let copied = Copied::of(&inlines);
         assert_eq!(copied.text(&drawn, 0, drawn.len()), "axb");
+        let marked = format!("ا{CODE_OPEN}x{CODE_CLOSE}ب");
+        let inlines = Inlines {
+            text: marked.clone().into(),
+            grounds: std::iter::once("ا".len()..marked.len() - "ب".len()).collect(),
+            ..Inlines::default()
+        };
+        assert_eq!(Copied::of(&inlines).text(&marked, 0, marked.len()), "اxب");
         // From inside the room: what is after it.
         assert_eq!(copied.text(&drawn, 4, drawn.len() - 1), "x");
         assert_eq!(Copied::of(&Inlines::default()), Copied::Drawn);
@@ -1372,6 +1380,7 @@ mod tests {
                 clip: Bounds::default(),
                 boxes: Rc::default(),
                 in_button: buttons.contains(key),
+                maps: Default::default(),
             });
         }
         picks

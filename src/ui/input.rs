@@ -2589,10 +2589,16 @@ mod tests {
             field.update(cx, |field, cx| {
                 let shape = |field: &TextInput| {
                     let shaped = std::cell::RefCell::new(None);
-                    field.shaped_with(gpui::font("monospace"), px(14.), Some(px(200.)), |text, _, _, _| {
-                        *shaped.borrow_mut() = Some(text.to_string());
-                        unwrapped(&text)
-                    });
+                    field.shaped_with(
+                        gpui::font("monospace"),
+                        px(14.),
+                        Some(px(200.)),
+                        LayoutDirection::LeftToRight,
+                        |text, _, _, _| {
+                            *shaped.borrow_mut() = Some(text.to_string());
+                            unwrapped(&text)
+                        },
+                    );
                     shaped.into_inner()
                 };
                 assert_eq!(shape(field).as_deref(), Some("続けて指示する"));
@@ -2624,6 +2630,7 @@ mod tests {
                         gpui::font("monospace"),
                         px(size),
                         width.map(px),
+                        LayoutDirection::LeftToRight,
                         move |text, _, _, _| {
                             log.borrow_mut().push((text.to_string(), text.as_ptr() as usize));
                             unwrapped(&text)
@@ -2684,14 +2691,19 @@ mod tests {
             field.update(cx, |field, cx| {
                 let shape = |field: &TextInput| {
                     let shaped = RefCell::new(Vec::new());
-                    let lines =
-                        field.shaped_with(gpui::font("monospace"), px(16.), Some(px(400.)), |text, size, _, _| {
+                    let lines = field.shaped_with(
+                        gpui::font("monospace"),
+                        px(16.),
+                        Some(px(400.)),
+                        LayoutDirection::LeftToRight,
+                        |text, size, _, _| {
                             shaped.borrow_mut().push((text.to_string(), f32::from(size)));
                             unwrapped(&text)
-                        });
+                        },
+                    );
                     (shaped.into_inner(), lines)
                 };
-                let room = md_input::CODE_ROOM;
+                let room = super::super::rich_text::CODE_ROOM;
                 field.focused = false;
                 let (shaped, lines) = shape(field);
                 assert_eq!(
@@ -2699,6 +2711,7 @@ mod tests {
                     [(format!("太字 と {room}code{room}"), 16.), ("見出し".into(), 20.)]
                 );
                 let layout = Layout {
+                    flow: Flow::default(),
                     lines: lines.lines,
                     origin: point(px(0.), px(0.)),
                     line_height: px(24.),
@@ -2733,6 +2746,7 @@ mod tests {
         };
         let layout = Layout {
             lines: lines.into(),
+            flow: Flow::default(),
             origin: point(px(0.), px(0.)),
             line_height: px(20.),
             placeholder: false,
@@ -3201,12 +3215,15 @@ mod tests {
             assert!(total_rows >= 3, "expected >= 3 wrapped visual rows, got {total_rows}");
             // Sanity-check: GPUI's raw `position_for_index` maps wrap boundary 0 to row 0's end (the bug we guard).
             let b0 = Layout::wrap_boundary_offset(&wrapped, 0).unwrap();
-            let raw_b0 = wrapped.position_for_index(b0, line_height).unwrap();
+            let raw_b0 = wrapped
+                .position_for_index(b0, line_height, LayoutDirection::LeftToRight)
+                .unwrap();
             assert_eq!(raw_b0.y, px(0.));
 
             prompt.update(cx, |p, cx| {
                 p.set_text_at(text, 0, cx);
                 p.layout = Some(Layout {
+                    flow: Flow::default(),
                     lines: vec![wrapped].into(),
                     origin: point(px(0.), px(0.)),
                     line_height,
@@ -3312,6 +3329,7 @@ mod tests {
             events.borrow_mut().clear();
             prompt.update(cx, |p, cx| {
                 p.layout = Some(Layout {
+                    flow: Flow::default(),
                     lines: Vec::new().into(),
                     origin: point(px(0.), px(0.)),
                     line_height,
@@ -3359,6 +3377,7 @@ mod tests {
             };
             prompt.update(cx, |p, cx| {
                 p.last_paint = Some(PaintMetrics {
+                    flow: Flow::default(),
                     origin: point(px(0.), px(0.)),
                     width: glyph_w * 8.,
                     font_size: px(15.),

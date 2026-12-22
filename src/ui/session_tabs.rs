@@ -2820,6 +2820,27 @@ mod dragging {
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
+    // 4rtofl/Gasho.Epic#1310: the first tab on the right, and a tab dragged over the others there.
+    #[test]
+    fn the_tabs_lie_from_the_right_and_are_dragged_so_where_the_language_is_read_from_the_right() {
+        gasho_gpui::i18n::use_language_on_this_thread(&gasho_gpui::i18n::HEBREW);
+        let path = config_file(BTreeMap::new());
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &path, &S, 1400.);
+        assert_eq!(shown(cx, &S), ["s3", "s2", "s1"]);
+        let (s1, s3) = (tab(cx, "s1"), tab(cx, "s3"));
+        let none = Modifiers::none();
+        cx.simulate_mouse_down(s3.center(), MouseButton::Left, none);
+        let to = s1.center() + point(px(10.), px(0.));
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), none);
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), none);
+        assert_eq!(tab(cx, "s3").origin, s1.origin, "no further than the first");
+        cx.simulate_mouse_up(to, MouseButton::Left, none);
+        assert!(!root.read_with(cx, |root, _| root.tab_sort.sort.dragging()));
+        assert_eq!(saved(&path), BTreeMap::from([(repo(), ids(&["s3", "s1", "s2"]))]));
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
     // gasho-web's tab keeps its `:hover` color as keys are pressed; gpui's `hover` dropped it from a key's press until
     // the pointer moved.
     #[test]
