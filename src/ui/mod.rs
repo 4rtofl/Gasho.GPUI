@@ -4488,7 +4488,7 @@ impl Root {
             }
             if is_open {
                 if let Some(detail) = self.detail_mut() {
-                    detail.result(result, "");
+                    detail.said(result, "");
                     detail.picks.unapplied(&sending.picks, &result.unapplied);
                 }
                 self.settle_open_pending();

@@ -4344,7 +4344,7 @@ mod question_tests {
         let (root, cx) = asked(&mut app, json!([{"question": "どちら", "options": options}]), 900.);
         let scroll = |cx: &mut VisualTestContext, x: f32, y: f32| {
             let position = at(cx, "question-preview-0").center();
-            cx.simulate_event(gpui::ScrollWheelEvent {
+            cx.simulate_event(gpui::ScrollEvent {
                 position,
                 delta: gpui::ScrollDelta::Pixels(gpui::point(px(x), px(y))),
                 ..Default::default()
