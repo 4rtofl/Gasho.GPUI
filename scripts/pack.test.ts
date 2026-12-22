@@ -27,6 +27,7 @@ function source(platforms = Object.keys(RELEASE_TARGETS)): string {
   for (const f of ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "build.rs"]) fs.copyFileSync(path.join(ROOT, f), path.join(root, f));
   fs.writeFileSync(path.join(root, "src/main.rs"), "fn main() {}\n");
   fs.cpSync(path.join(ROOT, "plugins"), path.join(root, "plugins"), { recursive: true });
+  fs.mkdirSync(path.join(root, "vendor"));
   for (const l of LICENSES) fs.cpSync(path.join(ROOT, "assets", l), path.join(root, "assets", l));
   writeVersion("1.8.0", root);
   for (const platform of platforms) {
@@ -111,6 +112,12 @@ test("pack builds a .tar.gz for macOS and Linux, a .zip for Windows, and manifes
     "licenses/foxit-fonts-BSD.txt",
     "licenses/adobe-cmaps-BSD.txt",
     "licenses/jpeg-encoder-IJG.txt",
+    "licenses/carlito-OFL.txt",
+    "licenses/caladea-Apache.txt",
+    "licenses/gelasio-OFL.txt",
+    "licenses/liberation-OFL.txt",
+    "licenses/selawik-OFL.txt",
+    "licenses/noto-OFL.txt",
   ]);
   assert.deepEqual(entries[0].data, fs.readFileSync(path.join(root, "native/windows-x64/gasho-gpui.exe")));
   for (const [i, l] of LICENSES.entries()) assert.deepEqual(entries[1 + i].data, fs.readFileSync(path.join(ROOT, "assets", l)));

@@ -20,6 +20,9 @@ docboss-model = { version = "0.3.0", optional = true }
 docxide-pdf = { version = "0.23.3", default-features = false, optional = true }
 # EasyUI's components (src/ui), themed in Gasho's colors.
 egpui = "0.3.5"
+# This machine's fonts, by their names, for the PowerPoint files below: the version gpui 0.3.0 already brings in
+# Cargo.lock.
+fontdb = { version = "0.23", default-features = false, features = ["memmap"], optional = true }
 gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", features = ["x11", "wayland", "font-kit"] }
 # The pages of a PDF, drawn by Gasho Canary's Viewer (src/ui/file_viewer/pdf.rs).
@@ -38,6 +41,9 @@ notify-rust = { version = "4.19.0", default-features = false, features = ["z"] }
 # The WebSocket thread waits on its socket and on what is queued to send at once (src/ws.rs): the version gpui 0.3.0
 # already brings in Cargo.lock.
 polling = "3.12"
+# A PowerPoint file (pptx) made into a PDF, for Gasho Canary's Viewer (src/ui/file_viewer/powerpoint.rs). It brings
+# `oxml-layout`, taken from vendor/ (see [patch.crates-io] below).
+rpptx = { version = "0.16.0", default-features = false, features = ["render"], optional = true }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 # The check of a reply's `gasho-ui` block (src/reply_visual/check.rs) reads its JSON as JavaScript does: the keys in their
@@ -95,8 +101,10 @@ canary = [
     "dep:docboss-doc",
     "dep:docboss-model",
     "dep:docxide-pdf",
+    "dep:fontdb",
     "dep:hayro",
     "dep:image",
+    "dep:rpptx",
     "dep:zip",
 ]
 
@@ -106,6 +114,12 @@ optional = true
 
 [workspace]
 members = ["plugins/just-chat"]
+
+# rpptx's `oxml-layout` 0.16.0 asks for `icu_segmenter` "=2.3.0": Cargo.lock would then have 2.3.0 for gpui too, and Gasho
+# with it. This is that crate as crates.io has it but for that line of its Cargo.toml ("2.3") and its fonts/*.ttf, which
+# only its own tests read. To be taken out once a version of it asks for no exact one.
+[patch.crates-io]
+oxml-layout = { path = "vendor/oxml-layout" }
 
 [profile.release.package.gasho-gpui]
 strip = "symbols"

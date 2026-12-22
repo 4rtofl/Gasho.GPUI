@@ -9,8 +9,8 @@
 //!
 //! The file is read through gasho-hub's `/media/`: its size first, then its bytes when a format may read that many. The
 //! bytes are read into what is shown by a process of its own (`reader.rs`), which for a PDF, or a file a PDF is made of
-//! (`word.rs`), goes on to draw its pages as they come into view (`pages.rs`, `page_pane.rs`). Closing the Viewer stops
-//! both.
+//! (`word.rs`, `powerpoint.rs`), goes on to draw its pages as they come into view (`pages.rs`, `page_pane.rs`). Closing
+//! the Viewer stops both.
 
 mod doc;
 mod formats;
@@ -21,6 +21,8 @@ mod page_layout;
 mod page_pane;
 mod pages;
 mod pdf;
+mod powerpoint;
+mod ppt;
 mod reader;
 #[cfg(test)]
 mod tests;
@@ -330,7 +332,10 @@ impl Root {
             Ok(ReadFile::Whole(Contents::Text(text))) if text.is_empty() => Stage::Said("空のファイルです。".into()),
             Ok(ReadFile::Whole(Contents::Text(text))) => Stage::Text(Box::new(TextPane::new(&text, cx))),
             Ok(ReadFile::Whole(Contents::Unknown)) => Stage::Said(NOT_SHOWN.into()),
-            Ok(ReadFile::Pages(pages, sizes)) => Stage::Pages(Box::new(PagePane::new(pages, sizes))),
+            Ok(ReadFile::Pages(pages, sizes)) => {
+                let slides = Format::of(&viewer.name).is_some_and(Format::has_slides);
+                Stage::Pages(Box::new(PagePane::new(pages, sizes, slides)))
+            }
             Err(why) => Stage::Said(why.into()),
         };
         cx.notify();

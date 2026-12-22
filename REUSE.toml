@@ -66,12 +66,61 @@ precedence = "override"
 SPDX-FileCopyrightText = "1990-2023 Adobe"
 SPDX-License-Identifier = "BSD-3-Clause"
 
-# The license of what jpeg-encoder 0.7.1, by docxide-pdf (Cargo.toml), puts in it of the Independent JPEG Group's.
+# The license of what jpeg-encoder 0.7.1, by docxide-pdf (Cargo.toml), and 0.6.0, by rpptx, put in it of the Independent
+# JPEG Group's.
 [[annotations]]
 path = "assets/licenses/jpeg-encoder-IJG.txt"
 precedence = "override"
 SPDX-FileCopyrightText = "1991-2020 Thomas G. Lane, Guido Vollbeding"
 SPDX-License-Identifier = "IJG"
+
+# oxml-layout 0.16.0 as crates.io has it, but for a line of its Cargo.toml (Cargo.toml here tells which, and why).
+[[annotations]]
+path = "vendor/oxml-layout/**"
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Atul Sharma and the rdocx contributors (https://github.com/tensorbee/rdocx)"
+SPDX-License-Identifier = "MIT OR Apache-2.0"
+
+# Its fonts, which it puts in Gasho Canary's program, and their licenses: with the NOTICE of each before it in
+# assets/licenses.
+[[annotations]]
+path = ["vendor/oxml-layout/fonts/*Caladea*", "assets/licenses/caladea-Apache.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "2012 Huerta Tipografia"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = ["vendor/oxml-layout/fonts/*Carlito*", "assets/licenses/carlito-OFL.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "2010-2013 tyPoland Lukasz Dziedzic with Reserved Font Name 'Carlito'"
+SPDX-License-Identifier = "OFL-1.1"
+
+[[annotations]]
+path = ["vendor/oxml-layout/fonts/*Gelasio*", "assets/licenses/gelasio-OFL.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "2022 The Gelasio Project Authors (https://github.com/SorkinType/Gelasio)"
+SPDX-License-Identifier = "OFL-1.1"
+
+[[annotations]]
+path = ["vendor/oxml-layout/fonts/*Liberation*", "assets/licenses/liberation-OFL.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = [
+  "2010 Google Corporation with Reserved Font Arimo, Tinos and Cousine",
+  "2012 Red Hat, Inc. with Reserved Font Name Liberation",
+]
+SPDX-License-Identifier = "OFL-1.1"
+
+[[annotations]]
+path = ["vendor/oxml-layout/fonts/*Selawik*", "assets/licenses/selawik-OFL.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "2015 Microsoft Corporation (www.microsoft.com), with Reserved Font Name Selawik"
+SPDX-License-Identifier = "OFL-1.1"
+
+[[annotations]]
+path = ["vendor/oxml-layout/fonts/*Noto*", "assets/licenses/noto-OFL.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "2022 The Noto Project Authors (https://github.com/notofonts)"
+SPDX-License-Identifier = "OFL-1.1"
 
 # gemoji 8.1.0's names (src/emoji.rs).
 [[annotations]]

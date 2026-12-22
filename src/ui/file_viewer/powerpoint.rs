@@ -1,0 +1,154 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! A PowerPoint file made into a PDF of a page for each slide, which the Viewer shows ([`Reads::Pages`]). rpptx lays a
+//! pptx out much as PowerPoint does. Nothing does that for a ppt, the format of PowerPoint 97 to 2003: the text of each
+//! of its slides alone is laid out (`ppt.rs`), by what lays a Word file out.
+//!
+//! [`Reads::Pages`]: super::formats::Reads::Pages
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::io::Cursor;
+use std::sync::Arc;
+
+use rpptx::{OpcPackage, Presentation};
+
+use super::office::LAST_RESORT;
+use super::pdf::LOCKED;
+use super::{office, ppt, word};
+
+pub(super) const BROKEN: &str =
+    "ファイルを開けませんでした。PowerPoint のファイルとして読めません。壊れている可能性があります。";
+const EMPTY: &str = "スライドが 1 枚もありません。";
+
+/// The scripts of East Asia other than the Japanese one: how the languages written in it begin, what a theme calls it,
+/// and the fonts that draw it on a machine that does not have the theme's.
+static SCRIPTS: [(&str, &str, &[&str]); 4] = [
+    (
+        "ko",
+        "Hang",
+        &["Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans CJK KR"],
+    ),
+    ("zh-TW", "Hant", TRADITIONAL),
+    ("zh-HK", "Hant", TRADITIONAL),
+    (
+        "zh",
+        "Hans",
+        &["Microsoft YaHei", "Hiragino Sans GB", "Noto Sans CJK SC"],
+    ),
+];
+const NONE: &[&str] = &[];
+const TRADITIONAL: &[&str] = &["Microsoft JhengHei", "Heiti TC", "Noto Sans CJK TC"];
+
+/// The PDF of a pptx, or why it cannot be opened. The hidden slides are in it too.
+pub(super) fn pdf_of_pptx(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+    if office::is_locked(&bytes) {
+        return Err(LOCKED.into());
+    }
+    let mut deck = Presentation::from_bytes(&bytes).map_err(|_| BROKEN)?;
+    if deck.slides().next().is_none() {
+        return Err(EMPTY.into());
+    }
+    let package = OpcPackage::from_reader(Cursor::new(&bytes)).map_err(|_| BROKEN)?;
+    let fonts = fonts(&package.parts);
+    let fonts: Vec<(&str, &[u8])> = fonts
+        .iter()
+        .map(|(name, font)| (name.as_str(), font.as_slice()))
+        .collect();
+    // With these fonts and its own stand-ins for Office's, and not all those of the machine, which it would keep whole.
+    deck.to_pdf_deterministic_with_fonts(&fonts)
+        .or_else(|_| {
+            // One font kept in the file that cannot be read is enough for that to fail: without those.
+            deck.set_embed_true_type_fonts(None)?;
+            deck.to_pdf_deterministic_with_fonts(&fonts)
+        })
+        .map_err(|_| BROKEN.into())
+}
+
+/// The PDF of the text of each slide of a ppt, or why it cannot be opened.
+pub(super) fn pdf_of_ppt(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+    let deck = ppt::read(&bytes)?;
+    if deck.slides.is_empty() {
+        return Err(EMPTY.into());
+    }
+    word::pdf_of_docx(deck.docx().map_err(|_| BROKEN)?).map_err(|_| BROKEN.into())
+}
+
+/// The fonts to draw a pptx of `parts` in, each with a name it is asked for by: this machine's that it names, and the
+/// app's own for the Japanese whose font the machine does not have.
+fn fonts(parts: &HashMap<String, Arc<Vec<u8>>>) -> Vec<(String, Vec<u8>)> {
+    let named = Named::by(parts);
+    let machine = office::Fonts::of_machine();
+    let mut files = BTreeMap::new();
+    for font in &named.fonts {
+        for file in machine.files(font) {
+            files.entry(file).or_insert(font);
+        }
+    }
+
+    // A theme most often names no font for the text of East Asia but one for each of its scripts, by the language of the
+    // text. rpptx does not look at that, and asks for the font 「」.
+    let written = |language: &str| named.languages.iter().any(|its| its.starts_with(language));
+    let script = SCRIPTS
+        .iter()
+        .find(|(language, ..)| !written("ja") && written(language));
+    let (script, others) = script.map_or(("Jpan", NONE), |(_, script, others)| (*script, *others));
+    let of_theme = named.of_scripts.get(script).map(String::as_str);
+    let east_asian = of_theme
+        .into_iter()
+        .chain(others.iter().copied())
+        .map(|font| machine.files(font))
+        .find(|files| !files.is_empty());
+    let east_asian: Vec<Vec<u8>> = match east_asian {
+        Some(files) => files.iter().filter_map(|file| std::fs::read(file).ok()).collect(),
+        None => office::last_resort().into(),
+    };
+
+    files
+        .into_iter()
+        .filter_map(|(file, font)| Some((font.clone(), std::fs::read(file).ok()?)))
+        .chain(east_asian.into_iter().map(|font| (String::new(), font)))
+        .chain(office::last_resort().map(|font| (LAST_RESORT.to_owned(), font)))
+        .collect()
+}
+
+/// What the parts of a pptx name.
+#[derive(Default)]
+struct Named {
+    fonts: BTreeSet<String>,
+    /// The font its theme has for each script.
+    of_scripts: BTreeMap<String, String>,
+    /// The languages of the text on its slides.
+    languages: BTreeSet<String>,
+}
+
+impl Named {
+    fn by(parts: &HashMap<String, Arc<Vec<u8>>>) -> Self {
+        let mut named = Self::default();
+        // In an order that does not change: of the fonts of a script, the last one is kept, that of the body.
+        let parts: BTreeMap<_, _> = parts.iter().filter(|(part, _)| part.ends_with(".xml")).collect();
+        for (part, xml) in parts {
+            for tag in String::from_utf8_lossy(xml).split('<') {
+                if let Some(font) = attribute(tag, " typeface=\"") {
+                    if let Some(script) = attribute(tag, " script=\"") {
+                        named.of_scripts.insert(script.into(), font.into());
+                    } else {
+                        named.fonts.insert(font.into());
+                    }
+                }
+                if part.contains("/slides/")
+                    && let Some(language) = attribute(tag, " lang=\"")
+                {
+                    named.languages.insert(language.into());
+                }
+            }
+        }
+        named
+    }
+}
+
+/// What follows `start`, the name of an attribute as far as its quote, in `tag`.
+fn attribute<'a>(tag: &'a str, start: &str) -> Option<&'a str> {
+    tag.split_once(start)?.1.split('"').next()
+}
