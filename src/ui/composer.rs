@@ -43,7 +43,7 @@ use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
 use super::pickers::{self, Pickers};
-use super::plus_menu;
+use super::plus_menu::{self, NO_FILES_IN_SHELL};
 use super::reply_card;
 use super::rich_text::{Inlines, Piece, rich_text};
 use super::session_pages::{self, ComposerPages};
@@ -2430,6 +2430,9 @@ pub(super) const PROMPT_PLACEHOLDER: &str = "Agent への指示を入力…";
 /// What a chat's box says while it is empty (gasho-web's MessageInput).
 pub(super) const CHAT_PLACEHOLDER: &str = "メッセージを入力…";
 
+/// The `title` of the mark that what is written is a shell command.
+const SHELL_TITLE: &str = "「!」で始まる入力は、Claude Code のシェルモードで、そのままシェルのコマンドとして実行します";
+
 /// The pages' parts at the top of a box of [`RADIUS_COMPOSER`] (`-mx-2 -mt-2`): over its padding, to its sides.
 fn top_edge(top: AnyElement) -> Div {
     div().mx(px(-8.)).mt(px(-8.)).flex().flex_col().child(top)
@@ -2497,6 +2500,11 @@ fn render_prompt(
     // send button once near the limit.
     let count = input_len(&text);
     let near_limit = (!session_buttons || view.narrow) && count > MAX_INPUT * 85 / 100;
+    let keys = pickers::Keys {
+        focus: view.toolbar,
+        active: view.list_active,
+        scroll: view.list_scroll,
+    };
     // The model and effort buttons: the session screen's (gasho-web's `Composer`, with the effort level in a menu), or
     // a chat's. Neither is pressed while the working server is offline (`disabled={offline}`).
     let pickers = match &toolbar.buttons {
@@ -2505,10 +2513,7 @@ fn render_prompt(
             managed && machine.connected,
             view.popover,
             view.wide,
-            pickers::Keys {
-                focus: view.toolbar,
-                active: view.list_active,
-            },
+            keys,
             &Listeners::of(cx),
         ),
         _ => Vec::new(),
@@ -2563,6 +2568,9 @@ fn render_prompt(
                 .when(shell, |b| {
                     b.child(
                         div()
+                            .id("shell-mark")
+                            .debug_selector(|| "shell-mark".into())
+                            .tooltip(tooltip::text(SHELL_TITLE))
                             .flex_none()
                             .h(px(32.))
                             .flex()
@@ -2583,31 +2591,40 @@ fn render_prompt(
                         plus_menu::rows(allow_attachments, shell, attachments_len, &view.plus),
                         managed && machine.connected,
                         view.popover == Some(Popover::Plus),
-                        view.list_active,
-                        &view.toolbar.attach,
+                        keys,
                         &on,
                     ))
                 })
                 .when(allow_attachments && view.plus.is_empty(), |b| {
+                    let title = if shell {
+                        NO_FILES_IN_SHELL
+                    } else {
+                        "ファイルを添付"
+                    };
+                    let holder = div().id("attach-files-tip").flex_none().tooltip(tooltip::text(title));
                     b.child(
-                        PromptToolButton::new("attach-files")
-                            .disabled(!can_attach)
-                            .focus_handle(&view.toolbar.attach)
-                            .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
-                                // Enter and Space are the window's keys ([`Root::toolbar_key`]).
-                                if !event.is_keyboard() {
-                                    this.pick_attachments(cx);
-                                }
-                            }))
-                            .colors(tool_colors)
-                            .metrics(|m| {
-                                m.height = px(36.);
-                                m.width = Some(px(36.));
-                                m.radius = Some(px(12.));
-                                m.press_scale = Some(0.94);
-                            })
-                            .selectors(|s| s.button = Some("attach-files".into()))
-                            .content(|state| vec![icon("paperclip", 18. * state.scale, state.ink).into_any_element()]),
+                        holder.child(
+                            PromptToolButton::new("attach-files")
+                                .disabled(!can_attach)
+                                .focus_handle(&view.toolbar.attach)
+                                .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                                    // Enter and Space are the window's keys ([`Root::toolbar_key`]).
+                                    if !event.is_keyboard() {
+                                        this.pick_attachments(cx);
+                                    }
+                                }))
+                                .colors(tool_colors)
+                                .metrics(|m| {
+                                    m.height = px(36.);
+                                    m.width = Some(px(36.));
+                                    m.radius = Some(px(12.));
+                                    m.press_scale = Some(0.94);
+                                })
+                                .selectors(|s| s.button = Some("attach-files".into()))
+                                .content(|state| {
+                                    vec![icon("paperclip", 18. * state.scale, state.ink).into_any_element()]
+                                }),
+                        ),
                     )
                 })
                 .children(pickers)
@@ -2808,7 +2825,6 @@ fn send_button(
                 // Tab comes to it while it can be pressed (`disabled={!sendReady}`).
                 .focusable(stop || ready)
                 .focus_handle(&view.toolbar.send)
-                .cursor_not_allowed(false)
                 .arrow(|ink, scale| icon("arrow-up", 18. * scale, ink).into_any_element())
                 .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
                     // Enter and Space act as they go down ([`act_on_key_down`]).
@@ -2902,7 +2918,7 @@ fn render_slash(list: Option<SlashList>, scroll: &ScrollHandle, on: &Listeners<R
         .enumerate()
         .map(|(i, (skill, at))| {
             let picked = skill.clone();
-            PromptSuggestionRow::new(("slash", i), move || slash_row(&skill, at, typed))
+            PromptSuggestionRow::new(("slash", i), move || slash_row(&skill, i, at, typed))
                 .on_mouse_move(on.listener(move |this, _: &MouseMoveEvent, _, cx| this.hover_slash(i, cx)))
                 .on_click(on.listener(move |this, _: &ClickEvent, _, cx| this.pick_skill(&picked, cx)))
         })
@@ -2910,8 +2926,9 @@ fn render_slash(list: Option<SlashList>, scroll: &ScrollHandle, on: &Listeners<R
     suggestions("slash-list", scroll, rows, list.active)
 }
 
-/// What a row of the "/" list holds: the skill's name, with what was typed underlined, and what it does.
-fn slash_row(skill: &SkillInfo, at: usize, typed: usize) -> AnyElement {
+/// What the `row`th row of the "/" list holds: the skill's name, with what was typed underlined, and what it does, all
+/// of which it says under the pointer.
+fn slash_row(skill: &SkillInfo, row: usize, at: usize, typed: usize) -> AnyElement {
     let name = format!("/{}", skill.name);
     div()
         .flex_1()
@@ -2939,6 +2956,9 @@ fn slash_row(skill: &SkillInfo, at: usize, typed: usize) -> AnyElement {
         .when_some(skill.description.clone(), |b, description| {
             b.child(
                 div()
+                    .id(("slash-description", row))
+                    .debug_selector(move || format!("slash-description-{row}"))
+                    .tooltip(tooltip::wrapped(description.clone()))
                     .flex_1()
                     .min_w_0()
                     .truncate()

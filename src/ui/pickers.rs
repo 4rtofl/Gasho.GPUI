@@ -12,18 +12,20 @@
 //! [`PROMPT_TOOLS`](gasho_gpui::state::PROMPT_TOOLS)); without it, Ultracode is in the effort menu.
 
 use crate::ui::theme::rgb;
-use egpui::{PromptModelList, PromptModelListPlacement, PromptModelRow, PromptToolButton};
+use egpui::PromptToolButton;
+use egpui::motion::animate_from;
 use gasho_gpui::model::{self, Choice, Current, KEEP, OwnSwitch};
-use gasho_gpui::motion::Tween;
+use gasho_gpui::motion::{Tween, ease};
 use gasho_gpui::reply_turns::{cvp_model_label, cvp_tip, model_cvp};
 use gasho_gpui::state::{ApiConnection, CLAUDE, CatalogModel, MachineInfo, SessionCvp, SessionInfo};
 use gpui::{
-    AnyElement, ClickEvent, FocusHandle, FontWeight, Hsla, SharedString, Transformation, Window, deferred, div,
-    percentage, prelude::*, px, rgba,
+    AnyElement, App, ClickEvent, FocusHandle, FontWeight, HoverListenerMode, Hsla, MouseButton, ScrollHandle,
+    SharedString, Transformation, Window, div, percentage, prelude::*, px, relative, rgba,
 };
 
-use super::anim::{Listeners, TransitionExt as _};
-use super::composer::{EFFORTS, picker_face};
+use super::anchored_list::{AnchoredList, Look, Side};
+use super::anim::{Listeners, TransitionExt as _, motion_reduced};
+use super::composer::EFFORTS;
 use super::effort_slider::{self, Change, Level, Slider};
 use super::icons::icon;
 use super::theme::*;
@@ -193,7 +195,7 @@ impl Pickers {
             let back = Choice {
                 id: BACK.into(),
                 name: "戻る".into(),
-                description: Some("その他のモデル".into()),
+                description: None,
                 now: false,
             };
             let opened = std::iter::once(back).chain(self.more.iter().cloned()).collect();
@@ -636,11 +638,13 @@ fn note(model: Option<String>, effort: Option<String>) -> String {
     format!("送るときに {} に切り替えます", names.join("・"))
 }
 
-/// What the keys need of the buttons: the focus they take, and the row of their open list that is lit.
+/// What the keys need of the buttons: the focus they take, and the row of their open list that is lit, and how far
+/// that list is scrolled.
 #[derive(Clone, Copy)]
 pub(super) struct Keys<'a> {
     pub(super) focus: &'a ToolbarFocus,
     pub(super) active: Option<usize>,
+    pub(super) scroll: &'a ScrollHandle,
 }
 
 /// The buttons, as gasho-web's `ModelPicker` (`components/ui/prompt-input.tsx`) and `EffortSlider` draw them: lower
@@ -692,7 +696,7 @@ pub(super) fn render(
                             content
                         }),
                 )
-                .child(model_list(pickers, open, wide, keys.active, on))
+                .child(model_list(pickers, open, wide, keys, on))
                 .into_any_element(),
         );
     }
@@ -825,39 +829,23 @@ fn tools_button(
                 content
             }),
         ))
-        .when(open, |b| b.child(tools_menu(tools, keys.active, on)))
+        .when(open, |b| b.child(tools_menu(tools, keys, on)))
         .into_any_element()
 }
 
-/// The menu of the tools over its button, as the effort menu but wider (`w-72 p-1.5 text-sm`): the title ツール, and
+/// The menu of the tools by its button, as the effort menu but wider (`w-72 p-1.5 text-sm`): the title ツール, and
 /// a switch of each tool, which keeps the menu open.
-fn tools_menu(tools: Tools, active: Option<usize>, on: &Listeners<Root>) -> impl IntoElement + use<> {
+fn tools_menu(tools: Tools, keys: Keys<'_>, on: &Listeners<Root>) -> impl IntoElement + use<> {
     let rows = tools
         .rows()
         .enumerate()
-        .map(|(i, (tool, switch))| tool_row(tool, switch, i, active == Some(i), on));
-    deferred(
-        picker_face()
-            .id("tools-picker")
-            .debug_selector(|| "tools-picker".into())
-            .absolute()
-            .bottom_full()
-            .left_0()
-            .mb_2()
-            // `w-72` inside its ring, drawn outside it: the border here is inside.
-            .w(px(288. + 2.))
-            .p(px(6.))
-            .flex()
-            .flex_col()
-            .rounded(px(16.))
-            .text_size(px(14.))
-            .line_height(px(20.))
-            .occlude()
-            .on_mouse_down_out(on.listener(|this: &mut Root, _, _, cx| this.dismiss_popover(cx)))
-            .child(menu_title("ツール"))
-            .children(rows),
-    )
-    .with_priority(1)
+        .map(|(i, (tool, switch))| tool_row(tool, switch, i, keys.active == Some(i), on).into_any_element());
+    let rows = std::iter::once(menu_title("ツール").into_any_element())
+        .chain(rows)
+        .collect();
+    // `w-72` inside its ring, drawn outside it: the border here is inside.
+    AnchoredList::new("tools-picker", Side::Over, 288. + 2., keys.scroll, rows)
+        .on_mouse_down_out(on.listener(|this: &mut Root, _, _, cx| this.dismiss_popover(cx)))
 }
 
 /// The title of a menu of the toolbar (`text-[12px] text-neutral-500`).
@@ -971,20 +959,16 @@ fn effort_menu_button(
                 content
             }),
         ))
-        .when(open, |b| b.child(effort_menu(pickers, slider, keys.active, on)))
+        .when(open, |b| b.child(effort_menu(pickers, slider, keys, on)))
         .into_any_element()
 }
 
-/// The effort menu over its button (gasho-web's `EffortPicker`'s `DropdownMenu.Content`, `w-64 p-1.5 text-sm`, its
+/// The effort menu by its button (gasho-web's `EffortPicker`'s `DropdownMenu.Content`, `w-64 p-1.5 text-sm`, its
 /// `ring-1` outside those 256px, as wide inside its border here): the
 /// title Effort, the levels with what each does (いま on the session's, a check on the one picked), and ultracode
 /// under a line, which keeps the menu open.
-fn effort_menu(
-    pickers: &Pickers,
-    slider: &Slider,
-    active: Option<usize>,
-    on: &Listeners<Root>,
-) -> impl IntoElement + use<> {
+fn effort_menu(pickers: &Pickers, slider: &Slider, keys: Keys<'_>, on: &Listeners<Root>) -> impl IntoElement + use<> {
+    let active = keys.active;
     let levels = slider.levels.iter().enumerate().map(|(i, level)| {
         let pick = pickers.pick_effort(level.id.clone());
         let picked = slider.value.as_ref() == Some(&level.id);
@@ -1013,10 +997,12 @@ fn effort_menu(
                     this.pick_in_list(pick.clone(), window, cx)
                 }),
             )
+            .into_any_element()
     });
     let ultracode_row = slider.levels.len();
     let ultracode = pickers.ultracode.map(|u| {
         div()
+            .w_full()
             .child(div().mx_1().my(px(6.)).h(px(1.)).bg(rgba(0xffffff14)))
             // Stays open: the effort level can be picked after it.
             .child(tool_row(
@@ -1026,30 +1012,15 @@ fn effort_menu(
                 active == Some(ultracode_row),
                 on,
             ))
+            .into_any_element()
     });
-    deferred(
-        picker_face()
-            .id("effort-picker")
-            .debug_selector(|| "effort-picker".into())
-            .absolute()
-            .bottom_full()
-            .left_0()
-            .mb_2()
-            // `w-64` inside its ring, drawn outside it: the border here is inside.
-            .w(px(256. + 2.))
-            .p(px(6.))
-            .flex()
-            .flex_col()
-            .rounded(px(16.))
-            .text_size(px(14.))
-            .line_height(px(20.))
-            .occlude()
-            .on_mouse_down_out(on.listener(|this: &mut Root, _, _, cx| this.dismiss_popover(cx)))
-            .child(menu_title("Effort"))
-            .children(levels)
-            .children(ultracode),
-    )
-    .with_priority(1)
+    let rows = std::iter::once(menu_title("Effort").into_any_element())
+        .chain(levels)
+        .chain(ultracode)
+        .collect();
+    // `w-64` inside its ring, drawn outside it: the border here is inside.
+    AnchoredList::new("effort-picker", Side::Over, 256. + 2., keys.scroll, rows)
+        .on_mouse_down_out(on.listener(|this: &mut Root, _, _, cx| this.dismiss_popover(cx)))
 }
 
 /// The text of the menu's names (`text-neutral-100`).
@@ -1201,81 +1172,227 @@ fn tipped(id: &'static str, tip: impl Into<SharedString>, button: impl IntoEleme
         .child(button)
 }
 
-/// The model list over its button, which opens and closes as gasho-web's `ModelPicker` (egpui's [`PromptModelList`]): it
-/// holds no focus nor keys, which are the window's ([`Root::toolbar_key`]).
-fn model_list(
-    pickers: &Pickers,
-    open: bool,
-    wide: bool,
-    active: Option<usize>,
-    on: &Listeners<Root>,
-) -> PromptModelList {
-    // 「その他のモデル」 is checked and names the model picked or used where that is among them.
+/// A row of the model list.
+#[derive(Clone, Debug, PartialEq)]
+struct ModelRow {
+    kind: RowKind,
+    name: String,
+    /// Under the name: what the model is, or on 「その他のモデル」, the one of its models that is picked.
+    note: Option<String>,
+    /// The session uses it now.
+    now: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RowKind {
+    Model {
+        picked: bool,
+    },
+    /// 「その他のモデル」 ([`MORE`]).
+    More,
+    /// 戻る ([`BACK`]).
+    Back,
+}
+
+/// The rows of the list, as `pickers.models` has them.
+fn model_rows(pickers: &Pickers) -> Vec<ModelRow> {
     let behind = pickers.more.iter().find(|m| m.id == pickers.model);
-    let rows: Vec<PromptModelRow> = (pickers.models.iter())
+    (pickers.models.iter())
         .zip(row_names(pickers))
         .map(|(m, name)| {
-            let more = m.id == MORE;
-            let mut row = PromptModelRow::new(name).picked(m.id == pickers.model || more && behind.is_some());
-            let description = if more {
-                behind.map(|b| cvp_name(&b.name, pickers.cvp.as_ref()).0)
-            } else {
-                m.description.clone()
+            let (kind, note) = match m.id.as_str() {
+                MORE => (RowKind::More, behind.map(|b| cvp_name(&b.name, pickers.cvp.as_ref()).0)),
+                BACK => (RowKind::Back, None),
+                id => (
+                    RowKind::Model {
+                        picked: id == pickers.model,
+                    },
+                    m.description.clone(),
+                ),
             };
-            if let Some(description) = description {
-                row = row.description(description);
-            }
-            if m.now {
-                row = row.badge("いま");
-            }
-            row
-        })
-        .collect();
-    let picks: Vec<Pick> = pickers.models.iter().map(|m| pickers.pick_model(&m.id)).collect();
-    let (picker, hoverer) = (on.weak(), on.weak());
-    PromptModelList::new("model-list")
-        .shown(open)
-        .rows(rows)
-        .lit(active)
-        .check_icon(|color| icon("check", 16., color).into_any_element())
-        .on_click(move |row, _, window, cx| {
-            if let Some(pick) = picks.get(row).cloned() {
-                picker.update(cx, |this, cx| this.pick_in_list(pick, window, cx)).ok();
+            ModelRow {
+                kind,
+                name,
+                note,
+                now: m.now,
             }
         })
-        .on_hover(move |row, hovered, _, cx| {
-            hoverer
-                .update(cx, |this, cx| this.hover_list_row(row, *hovered, cx))
-                .ok();
+        .collect()
+}
+
+/// The model list by its button (gasho-web's `ModelPicker`): it holds no focus nor keys, which are the window's
+/// ([`Root::toolbar_key`]).
+fn model_list(pickers: &Pickers, open: bool, wide: bool, keys: Keys<'_>, on: &Listeners<Root>) -> ModelList {
+    ModelList {
+        open,
+        rows: model_rows(pickers),
+        picks: pickers.models.iter().map(|m| pickers.pick_model(&m.id)).collect(),
+        lit: keys.active,
+        width: if wide { 320. } else { 288. },
+        scroll: keys.scroll.clone(),
+        on: on.clone(),
+    }
+}
+
+/// What [`model_list`] draws: it comes and goes as gasho-web's `motion.div`, and goes with the rows it had last.
+#[derive(IntoElement)]
+struct ModelList {
+    open: bool,
+    rows: Vec<ModelRow>,
+    picks: Vec<Pick>,
+    lit: Option<usize>,
+    width: f32,
+    scroll: ScrollHandle,
+    on: Listeners<Root>,
+}
+
+/// `transition={{ duration: 0.16, ease: EASE_OUT }}` of the list coming, and `{ duration: 0.12 }` of it going.
+const LIST_ENTER: Tween = Tween::new(160, ease::WEB_EASE_OUT);
+const LIST_EXIT: Tween = Tween::new(120, ease::FRAMER_EASE_IN_OUT);
+
+impl ModelList {
+    /// How it is drawn `shown` of the way in: from 0.96 of its size and 6px nearer to its button, and out to 0.97 of
+    /// its size. Where the OS asks for less motion, it only fades.
+    fn look(&self, shown: f32, still: bool) -> Look {
+        let shown = shown.clamp(0., 1.);
+        let from = if self.open { 0.96 } else { 0.97 };
+        Look {
+            opacity: shown,
+            scale: if still { 1. } else { from + (1. - from) * shown },
+            nearer: if still || !self.open { 0. } else { 6. * (1. - shown) },
+        }
+    }
+}
+
+impl RenderOnce for ModelList {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let last = window.use_keyed_state("model-list-last", cx, |_, _| (Vec::new(), None));
+        let (to, tween) = if self.open { (1., LIST_ENTER) } else { (0., LIST_EXIT) };
+        let shown = animate_from(
+            window,
+            cx,
+            "model-list-shown",
+            0.,
+            to,
+            egpui::motion::Tween::from(tween),
+        );
+        if self.open {
+            let now = (self.rows.clone(), self.lit);
+            last.update(cx, |last, _| *last = now);
+        } else if shown <= 0. {
+            return gpui::Empty.into_any_element();
+        } else {
+            (self.rows, self.lit) = last.read(cx).clone();
+        }
+        let look = self.look(shown, motion_reduced(cx));
+        let (picks, on, lit) = (self.picks, self.on, self.lit);
+        let rows = (self.rows.into_iter().enumerate())
+            .map(|(i, row)| {
+                let pick = picks.get(i).filter(|_| self.open).cloned();
+                model_row(row, i, lit == Some(i), &on)
+                    .when_some(pick, |b, pick| {
+                        b.on_click(
+                            on.listener(move |this: &mut Root, _: &ClickEvent, window: &mut Window, cx| {
+                                this.pick_in_list(pick.clone(), window, cx)
+                            }),
+                        )
+                    })
+                    .into_any_element()
+            })
+            .collect();
+        AnchoredList::new("model-picker", Side::Roomier, self.width, &self.scroll, rows)
+            .look(look)
+            .on_mouse_down_out(on.listener(|this: &mut Root, _, _, cx| this.dismiss_popover(cx)))
+            .into_any_element()
+    }
+}
+
+/// The `at`th row of the model list: its name with いま on the session's, its note, and a check on the one picked; a ›
+/// on 「その他のモデル」, and on 戻る a ‹ and its name alone, gray, in a lower row.
+fn model_row(row: ModelRow, at: usize, lit: bool, on: &Listeners<Root>) -> gpui::Stateful<gpui::Div> {
+    let ModelRow { kind, name, note, now } = row;
+    let back = kind == RowKind::Back;
+    let mark = |what: &'static str, name: &'static str, ink: Hsla| {
+        div()
+            .debug_selector(move || format!("model-{what}-{at}"))
+            .flex_none()
+            .size(px(16.))
+            .child(icon(name, 16., ink))
+    };
+    let gray: Hsla = NEUTRAL_500().into();
+    let ink: Hsla = NEUTRAL_100().into();
+    div()
+        .id(("model-row", at))
+        .debug_selector(move || format!("model-row-{at}"))
+        .w_full()
+        .min_h(px(if back { 40. } else { 48. }))
+        .flex()
+        .items_center()
+        .gap_3()
+        .rounded(px(12.))
+        .px_3()
+        .py_2()
+        .cursor_pointer()
+        .when(lit, |b| b.bg(rgba(0xffffff12)))
+        .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
+        .on_hover(on.listener(move |this: &mut Root, hovered: &bool, _, cx| this.hover_list_row(at, *hovered, cx)))
+        // The keys stay the window's.
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+        .when(back, |b| b.child(mark("back", "chevron-left", gray)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(13.5))
+                                .line_height(relative(1.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(if back { gray } else { ink })
+                                .child(name),
+                        )
+                        .when(now, |b| {
+                            b.child(
+                                div()
+                                    .flex_none()
+                                    .rounded_full()
+                                    .bg(rgba(0xffffff14))
+                                    .px(px(6.))
+                                    .py(px(1.))
+                                    .text_size(px(10.5))
+                                    .line_height(relative(1.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(gray)
+                                    .child("いま"),
+                            )
+                        }),
+                )
+                .when_some(note, |b, note| {
+                    let selector = format!("model-note-{at}-{note}");
+                    b.child(
+                        div()
+                            .debug_selector(move || selector)
+                            .mt(px(2.))
+                            .text_size(px(12.))
+                            .line_height(relative(1.375))
+                            .text_color(gray)
+                            .child(note),
+                    )
+                }),
+        )
+        .when(kind == RowKind::Model { picked: true }, |b| {
+            b.child(mark("check", "check", ink))
         })
-        .on_mouse_down_out(on.listener(|this: &mut Root, _, _, cx| this.dismiss_popover(cx)))
-        .colors(|c| {
-            c.background = CARD().into();
-            c.ring = None;
-            c.border = Some(border().into());
-            c.highlight = rgba(0xffffff12).into();
-            c.name = NEUTRAL_100().into();
-            c.description = NEUTRAL_500().into();
-            c.badge_background = rgba(0xffffff14).into();
-            c.badge = NEUTRAL_500().into();
-        })
-        .metrics(move |m| {
-            m.placement = PromptModelListPlacement::Above;
-            m.width = if wide { 320. } else { 288. };
-            m.radius = Some(16.);
-            m.row_radius = Some(12.);
-            m.inset = 1.;
-            m.row_min_height = wide.then_some(48.);
-            m.description_line_height = 16. / 12.;
-            // The row under the keys or the pointer is lit at once.
-            m.highlight_transition = None;
-            m.enter_scale = Some(0.96);
-            m.exit_scale = 0.97;
-        })
-        .selectors(|s| {
-            s.list = Some("model-picker".into());
-            s.row = Some("model-row".into());
-        })
+        .when(kind == RowKind::More, |b| b.child(mark("more", "chevron-right", gray)))
 }
 
 /// A model's name in the list or on the button, with 「CVP」 after the model while the session runs in the program

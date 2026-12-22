@@ -6,34 +6,129 @@
 //! placed by their button as gasho-web places them: on the side with the room for them, within the window, and scrolled
 //! where they do not fit.
 
-use gpui::{AnyElement, App, IntoElement, MouseDownEvent, RenderOnce, ScrollHandle, Window, deferred, prelude::*, px};
+use gpui::{
+    AnyElement, App, AvailableSpace, Bounds, IntoElement, MouseDownEvent, Pixels, RenderOnce, ScrollHandle, Size,
+    Window, canvas, div, point, prelude::*, px, relative, size,
+};
 
 use super::composer::picker_face;
+use super::scrollbar::ScrollbarsExt as _;
+
+/// How far a list is from its button.
+const GAP: Pixels = px(8.);
+const RADIUS: f32 = 16.;
 
 /// Which side of its button a list opens on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Side {
+    /// gasho-web's `useAnchoredList` (`components/ui/prompt-input.tsx`): under the button where there are 300px for it,
+    /// or more than over it, else over it; 120 to 360px high, and 8px from the window's edges.
     Roomier,
+    /// A menu of Radix's with `side="top"` and `collisionPadding={12}` (`components/session-controls.tsx`): over the
+    /// button where it fits, else under it. Where it fits on neither side, gasho-web's goes out of the window; here it
+    /// is as high as the larger room and scrolls.
     Over,
 }
 
-/// A list by the button that opened it: a child of an element the size of the button.
+/// Where a list goes by its button, once its height is known.
+#[derive(Clone, Copy, Debug)]
+struct Room {
+    left: Pixels,
+    width: Pixels,
+    max_height: Pixels,
+    /// How high a list may be over the button, and under it.
+    over: Pixels,
+    under: Pixels,
+}
+
+impl Side {
+    /// The room for a list `width` wide by the button drawn at `button`, in a window `viewport` large.
+    fn room(self, button: Bounds<Pixels>, viewport: Size<Pixels>, width: Pixels) -> Room {
+        let edge = match self {
+            Self::Roomier => px(8.),
+            Self::Over => px(12.),
+        };
+        let over = button.top() - GAP - edge;
+        let under = viewport.height - button.bottom() - GAP - edge;
+        let width = width.min(viewport.width - edge * 2.);
+        let room = Room {
+            left: button.left().min(viewport.width - width - edge).max(edge),
+            width,
+            max_height: over.max(under).max(px(0.)),
+            over,
+            under,
+        };
+        match self {
+            Self::Roomier => {
+                let side = if self.opens_over(&room, px(0.)) { over } else { under };
+                Room {
+                    max_height: side.clamp(px(120.), px(360.)),
+                    ..room
+                }
+            }
+            Self::Over => room,
+        }
+    }
+
+    /// Whether a list `height` high opens over its button.
+    fn opens_over(self, room: &Room, height: Pixels) -> bool {
+        match self {
+            Self::Roomier => room.under < px(300.) && room.under <= room.over,
+            Self::Over => height <= room.over,
+        }
+    }
+}
+
+/// How a list is drawn while it comes or goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Look {
+    pub(super) opacity: f32,
+    /// Its size, about its corner at the button.
+    pub(super) scale: f32,
+    /// How much nearer to the button it is than at rest.
+    pub(super) nearer: f32,
+}
+
+impl Look {
+    const AT_REST: Self = Self {
+        opacity: 1.,
+        scale: 1.,
+        nearer: 0.,
+    };
+}
+
+type OnOut = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
+
+/// A list by the button that opened it: a child of an element the size of the button. Its rows are `w_full()`: where
+/// they scroll, the bar takes its room from them.
 #[derive(IntoElement)]
 pub(super) struct AnchoredList {
     id: &'static str,
+    side: Side,
     width: f32,
+    scroll: ScrollHandle,
     rows: Vec<AnyElement>,
-    on_out: Option<Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>>,
+    look: Look,
+    on_out: Option<OnOut>,
 }
 
 impl AnchoredList {
-    pub(super) fn new(id: &'static str, _: Side, width: f32, _: &ScrollHandle, rows: Vec<AnyElement>) -> Self {
+    /// `id` is its debug selector too. `width` is that of its face, its border inside it.
+    pub(super) fn new(id: &'static str, side: Side, width: f32, scroll: &ScrollHandle, rows: Vec<AnyElement>) -> Self {
         Self {
             id,
+            side,
             width,
+            scroll: scroll.clone(),
             rows,
+            look: Look::AT_REST,
             on_out: None,
         }
+    }
+
+    pub(super) fn look(mut self, look: Look) -> Self {
+        self.look = look;
+        self
     }
 
     pub(super) fn on_mouse_down_out(
@@ -43,36 +138,90 @@ impl AnchoredList {
         self.on_out = Some(Box::new(handler));
         self
     }
+
+    /// The list in `room`, `over` its button if it is told which side it opens on.
+    fn draw(self, room: &Room, over: bool) -> AnyElement {
+        let id = self.id;
+        let Look { opacity, scale, .. } = self.look;
+        // gpui cannot scale what a div holds: its face is drawn short of its far edges by what the scale takes off.
+        let short = relative(1. - scale);
+        let face = picker_face()
+            .absolute()
+            .left_0()
+            .right(short)
+            .map(|face| {
+                if over {
+                    face.bottom_0().top(short)
+                } else {
+                    face.top_0().bottom(short)
+                }
+            })
+            .rounded(px(RADIUS * scale));
+        div()
+            .id(id)
+            .debug_selector(move || id.into())
+            .w(room.width)
+            .max_h(room.max_height)
+            // Its face's border.
+            .p(px(1.))
+            .flex()
+            .flex_col()
+            .text_size(px(14.))
+            .line_height(px(20.))
+            .opacity(opacity)
+            .occlude()
+            .when_some(self.on_out, |list, out| list.on_mouse_down_out(out))
+            .child(face)
+            .child(
+                div()
+                    .id("rows")
+                    .min_h_0()
+                    .p(px(6.))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .children(self.rows)
+                    .scrollbars()
+                    .handle(&self.scroll),
+            )
+            .into_any_element()
+    }
 }
 
 impl RenderOnce for AnchoredList {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let id = self.id;
-        deferred(
-            picker_face()
-                .id(id)
-                .debug_selector(move || id.into())
-                .absolute()
-                .bottom_full()
-                .left_0()
-                .mb_2()
-                .w(px(self.width))
-                .p(px(6.))
-                .flex()
-                .flex_col()
-                .occlude()
-                .when_some(self.on_out, |b, out| b.on_mouse_down_out(out))
-                .children(self.rows),
+        canvas(
+            move |button, window, cx| {
+                let (side, nearer) = (self.side, px(self.look.nearer));
+                let room = side.room(button, window.viewport_size(), px(self.width));
+                // Only the list that comes and goes minds the side its face is drawn from, which its height does not
+                // decide (`Side::Roomier`).
+                let mut list = self.draw(&room, side.opens_over(&room, px(0.)));
+                let height = list
+                    .layout_as_root(
+                        size(AvailableSpace::Definite(room.width), AvailableSpace::MaxContent),
+                        window,
+                        cx,
+                    )
+                    .height;
+                let top = if side.opens_over(&room, height) {
+                    button.top() - GAP - height + nearer
+                } else {
+                    button.bottom() + GAP - nearer
+                };
+                window.defer_draw(list, point(room.left, top), 1, None);
+            },
+            |_, (), _, _| {},
         )
-        .with_priority(1)
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
     }
 }
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use gpui::{
-        Bounds, Context, Div, Pixels, Point, Render, Size, TestAppContext, VisualTestContext, div, point, size,
-    };
+    use gpui::{Context, Div, Point, Render, TestAppContext, VisualTestContext};
 
     use super::*;
 

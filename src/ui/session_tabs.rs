@@ -1611,9 +1611,13 @@ pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context
     let mark = open
         .filter(|_| live.machines.shows_agents())
         .and_then(|(_, s)| agent_mark("header-agent", s.agent()));
-    let account = open
-        .and_then(|(m, s)| other_account(m, s))
-        .map(|a| account_name(a).to_owned());
+    let account = open.and_then(|(m, s)| other_account(m, s)).map(|a| {
+        let title = match &a.api {
+            Some(api) => format!("このセッションの API 接続（{}）", api.model),
+            None => "このセッションのアカウント（既定でないもの）".to_owned(),
+        };
+        (account_name(a).to_owned(), title)
+    });
     div()
         .debug_selector(|| "session-header".into())
         .flex_none()
@@ -1680,7 +1684,7 @@ pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context
                                         .truncate()
                                         .child(place),
                                 )
-                                .children(account.map(|name| {
+                                .children(account.map(|(name, title)| {
                                     div()
                                         .id("header-account")
                                         .debug_selector(|| "header-account".into())
@@ -1689,7 +1693,7 @@ pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context
                                         .flex()
                                         .items_center()
                                         .gap_1()
-                                        .tooltip(tooltip::text("このセッションのアカウント（既定でないもの）"))
+                                        .tooltip(tooltip::text(title))
                                         .child(icon("circle-user-round", 12., MUTED_FG()))
                                         .child(div().max_w(px(224.)).truncate().child(name))
                                 })),
