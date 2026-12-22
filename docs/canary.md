@@ -64,7 +64,6 @@ trial の機能（gasho-hub の Beta の機能だったもの）は、Gasho Cana
 | reply-data-table | `asks_for_tables`・定数 `DATA_TABLES` | 表を `data-table` で書かせ（`session.launch` の `tables`。`canLaunchTables` を言う gasho-daemon にだけ送る）、表として描く |
 | qwen-code | 定数 `OTHER_AGENTS`・`offers_agent` | Qwen Code のセッション |
 | chat-attachments | 定数 `CHAT_ATTACHMENTS` | Just Chat の入力欄へのファイルの添付 |
-| antigravity-usage | 定数 `ANTIGRAVITY_USAGE` | Antigravity のプランの使用量 |
 | ctrl-enter-send | 定数 `CTRL_ENTER_SEND` | 設定の「一般」の「Ctrl+Enter で送信する」 |
 | github-ref-cards | 定数 `GITHUB_REF_CARDS` | 返答の Issue・PR の番号のリンクと、ポインターを置くと出るカード |
 | cvp-model-label | 定数 `CVP_MODEL_LABEL` | Cyber Verification Program のセッションのモデル名の後ろの「CVP」と、アカウントの一覧の「CVP が有効」 |

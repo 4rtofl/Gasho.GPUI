@@ -393,9 +393,9 @@ impl Accounts {
 }
 
 /// The logged-in accounts whose usage the list shows, as gasho-web's `usageTargets`: of the connected working servers
-/// whose gasho-daemon reads it; Antigravity's too in Gasho Canary ([`gasho_gpui::trial::ANTIGRAVITY_USAGE`]).
+/// whose gasho-daemon reads it; Antigravity's too in the one list ([`unified()`]), which alone has their rows.
 fn usage_targets(machines: &Machines) -> Vec<(String, &'static str, String)> {
-    let agy = gasho_gpui::trial::ANTIGRAVITY_USAGE;
+    let agy = unified();
     machines
         .list
         .iter()
