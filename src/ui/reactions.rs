@@ -17,6 +17,8 @@
 //! then) and which conversation was opened last.
 
 mod at_work;
+#[cfg(all(test, target_os = "linux", feature = "canary"))]
+mod more_tests;
 mod post;
 mod screen;
 #[cfg(all(test, target_os = "linux"))]

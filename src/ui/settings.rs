@@ -45,6 +45,8 @@ use super::theme::*;
 use super::tooltip;
 use super::{Detail, HEADING_NEW, HEADING_TITLE, Link, Live, Root, Screen, failed, headings};
 
+#[cfg(all(test, target_os = "linux"))]
+mod heading_tests;
 mod items;
 mod nav;
 
