@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{MAX_BYTES, TOO_LARGE};
+use super::{MAX_BYTES, TOO_LARGE, word};
 
 /// What the bytes of a file are read into, by the process that reads them (`reader.rs`), for the window to draw.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -44,10 +44,24 @@ pub(super) struct Format {
 static FORMATS: &[Format] = &[
     Format {
         id: "pdf",
-        takes: |name| extension(name).is_some_and(|extension| extension.eq_ignore_ascii_case("pdf")),
+        takes: |name| has_extension(name, "pdf"),
         max_bytes: MAX_BYTES,
         too_large: TOO_LARGE,
         reads: Reads::Pages(Ok),
+    },
+    Format {
+        id: "docx",
+        takes: |name| has_extension(name, "docx"),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Pages(word::pdf_of_docx),
+    },
+    Format {
+        id: "doc",
+        takes: |name| has_extension(name, "doc"),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Pages(word::pdf_of_doc),
     },
     Format {
         id: "text",
@@ -67,6 +81,12 @@ impl Format {
     pub(super) fn by_id(id: &str) -> Option<&'static Format> {
         FORMATS.iter().find(|format| format.id == id)
     }
+
+    /// What is said under the pages of a file that do not look as in the app that made it.
+    pub(super) fn note(&self) -> Option<&'static str> {
+        (self.id == "doc")
+            .then_some("古い形式の Word ファイルなので、本文の文字と表だけを表示しています。元の見た目とは違います。")
+    }
 }
 
 /// A text as gasho-daemon tells one for the file panel: UTF-8, with no NUL.
@@ -82,6 +102,10 @@ pub(super) fn extension(name: &str) -> Option<&str> {
     name.rsplit_once('.')
         .map(|(_, extension)| extension)
         .filter(|extension| !extension.is_empty())
+}
+
+fn has_extension(name: &str, its: &str) -> bool {
+    extension(name).is_some_and(|extension| extension.eq_ignore_ascii_case(its))
 }
 
 /// What kind of file `name` is, by its extension: 「ZIP ファイル」.

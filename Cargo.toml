@@ -12,6 +12,12 @@ license = "MPL-2.0"
 
 [dependencies]
 async-channel = "2"
+# A Word 97-2003 file (doc), read by Gasho Canary's Viewer for its text and its tables (src/ui/file_viewer/word.rs).
+docboss-cfb = { version = "0.3.0", optional = true }
+docboss-doc = { version = "0.3.0", optional = true }
+docboss-model = { version = "0.3.0", optional = true }
+# A Word file (docx) made into a PDF, for the same Viewer.
+docxide-pdf = { version = "0.23.3", default-features = false, optional = true }
 # EasyUI's components (src/ui), themed in Gasho's colors.
 egpui = "0.3.5"
 gpui = "0.3.0"
@@ -42,6 +48,8 @@ ureq = "3"
 url = "2.5"
 vt100 = "0.18.1"
 webpki-roots = "1"
+# The docx a doc's text and tables are written into: the version docxide-pdf reads one with.
+zip = { version = "9.4", default-features = false, optional = true }
 
 # Whether the OS asks for less motion (src/reduced_motion.rs), read by the crates gpui 0.3.0 already reads the OS with,
 # at its versions and features: gpui reads nothing of it.
@@ -82,7 +90,15 @@ usvg = { version = "0.49", default-features = false }
 default = ["just-chat"]
 just-chat = ["dep:gasho-gpui-just-chat"]
 # Gasho Canary (docs/canary.md): its own name, ids, icon and settings, and the trial features. Without it, Gasho.
-canary = ["dep:hayro", "dep:image"]
+canary = [
+    "dep:docboss-cfb",
+    "dep:docboss-doc",
+    "dep:docboss-model",
+    "dep:docxide-pdf",
+    "dep:hayro",
+    "dep:image",
+    "dep:zip",
+]
 
 [dependencies.gasho-gpui-just-chat]
 path = "plugins/just-chat"

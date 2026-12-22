@@ -20,7 +20,7 @@ use super::super::fonts::GEN_INTERFACE_JP_FILES;
 use super::pages::{MAX_SIDE, PageSize, Part};
 
 const BROKEN: &str = "ファイルを開けませんでした。PDF として読めません。壊れている可能性があります。";
-const LOCKED: &str = "パスワードが付いているので、開けません。";
+pub(super) const LOCKED: &str = "パスワードが付いているので、開けません。";
 const UNKNOWN_LOCK: &str = "この PDF の暗号化の方式には対応していないので、開けません。";
 
 /// The longest side of a page, in points: 200 inches, the most Acrobat gives one.

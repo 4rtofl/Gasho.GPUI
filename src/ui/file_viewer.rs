@@ -8,12 +8,15 @@
 //! has for it.
 //!
 //! The file is read through gasho-hub's `/media/`: its size first, then its bytes when a format may read that many. The
-//! bytes are read into what is shown by a process of its own (`reader.rs`), which for a PDF goes on to draw its pages as
-//! they come into view (`pages.rs`, `page_pane.rs`). Closing the Viewer stops both.
+//! bytes are read into what is shown by a process of its own (`reader.rs`), which for a PDF, or a file a PDF is made of
+//! (`word.rs`), goes on to draw its pages as they come into view (`pages.rs`, `page_pane.rs`). Closing the Viewer stops
+//! both.
 
+mod doc;
 mod formats;
 mod local;
 mod memory;
+mod office;
 mod page_layout;
 mod page_pane;
 mod pages;
@@ -22,6 +25,7 @@ mod reader;
 #[cfg(test)]
 mod tests;
 mod text;
+mod word;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -565,6 +569,7 @@ pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Conte
                         .flex_col()
                         .gap_2()
                         .child(render_stage(root, detail, viewer, window, cx))
+                        .children(render_note(viewer))
                         .child(render_info(root, detail, viewer, online, cx))
                         .children(render_outcome(detail, viewer)),
                 ),
@@ -629,6 +634,25 @@ fn render_stage(
         .text_color(MUTED_FG())
         .child(icon("file-text", 40., MUTED_FG()))
         .child(div().debug_selector(move || selector).child(said))
+}
+
+/// Right under the box: how the pages in it differ from the file as the app that made it shows it.
+fn render_note(viewer: &FileViewer) -> Option<impl IntoElement + use<>> {
+    let Stage::Pages(_) = viewer.stage else {
+        return None;
+    };
+    let note = Format::of(&viewer.name)?.note()?;
+    let color = rgba(0xffffffd9);
+    Some(
+        div()
+            .debug_selector(move || format!("file-viewer-note {note}"))
+            .flex()
+            .gap(px(6.))
+            .tw_text_xs()
+            .text_color(color)
+            .child(icon("info", 14., color).mt(px(1.)))
+            .child(div().flex_1().min_w_0().child(note)),
+    )
 }
 
 /// Under the box: the file's kind and size, how its text or its pages are shown, 「別のアプリで開く」 and 「保存」.
