@@ -316,12 +316,38 @@ mod tests {
     }
 
     #[test]
-    fn a_sent_image_opens_zoomed_and_an_svg_is_a_picture_but_an_ico_is_not() {
+    fn a_sent_image_opens_zoomed_and_an_svg_is_a_picture() {
         assert!(is_attached_image("shot.PNG"));
         assert!(is_attached_image("logo.svg"));
-        assert!(!is_attached_image("favicon.ico"));
         assert!(!is_attached_image("notes.txt"));
         assert!(!is_attached_image("png"));
+    }
+
+    /// 完了の条件 5 of 4rtofl/Gasho.GPUI#695.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn gasho_canary_shows_an_ico_a_tiff_and_a_heic_as_images_and_goes_between_them() {
+        let names = ["a.avif", "b.ICO", "c.tif", "d.TIFF", "e.heic", "f.HEIF"];
+        let entries = names.map(|name| entry(name, "file"));
+        let (paths, index) = folder_images("pics/d.TIFF", &entries);
+        assert_eq!(paths, names.map(|name| format!("pics/{name}")));
+        assert_eq!(index, Some(3));
+        for name in names {
+            assert!(is_attached_image(name), "{name}");
+        }
+        assert!(!is_previewed_image("a.tiff/notes"));
+    }
+
+    /// 完了の条件 8 of 4rtofl/Gasho.GPUI#695.
+    #[cfg(not(feature = "canary"))]
+    #[test]
+    fn gasho_shows_an_ico_in_the_panel_alone_and_neither_a_tiff_nor_a_heic() {
+        assert!(is_previewed_image("favicon.ico"));
+        assert!(!is_attached_image("favicon.ico"));
+        for name in ["b.ico", "c.tif", "d.tiff", "e.heic", "f.heif"] {
+            assert_eq!(is_previewed_image(name), name == "b.ico", "{name}");
+            assert!(!is_attached_image(name), "{name}");
+        }
     }
 
     #[test]

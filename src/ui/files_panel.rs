@@ -2781,6 +2781,115 @@ mod tests {
         cx.run_until_parked();
     }
 
+    /// The file `path` opened in the panel and read, its `bytes` as gasho-daemon gives them in `field`.
+    fn open_bytes(
+        root: &Entity<Root>,
+        cx: &mut VisualTestContext,
+        path: &str,
+        (field, mime, bytes): (&str, &str, &[u8]),
+    ) {
+        let data = gasho_gpui::attachment::base64_encode(bytes);
+        let mut file = json!({"path": path, "size": bytes.len(), "mtime": 0, "writable": true});
+        file[field] = json!({"mime": mime, "data": data});
+        if field == "otherImage" {
+            file["binary"] = json!(true);
+        }
+        let file = serde_json::from_value(file).unwrap();
+        root.update(cx, |root, cx| {
+            root.open_file(path.into(), cx);
+            root.panel_file_received(file, cx);
+        });
+        for _ in 0..2 {
+            cx.run_until_parked();
+            root.update(cx, |_, cx| cx.notify());
+        }
+        cx.run_until_parked();
+    }
+
+    /// What the panel says in the place of the image it could not draw.
+    fn image_error(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
+        root.read_with(cx, |root, _| match &root.files.image {
+            Some(PreviewImage::Failed(error)) => Some(error.clone()),
+            _ => None,
+        })
+    }
+
+    const AVIF: &[u8] = include_bytes!("../../tests/fixtures/images/turned.avif");
+    const HEIC: &[u8] = include_bytes!("../../tests/fixtures/images/upright.heic");
+    const ICO: &[u8] = include_bytes!("../../tests/fixtures/images/sizes.ico");
+    const TIFF: &[u8] = include_bytes!("../../tests/fixtures/images/two-pages.tiff");
+
+    /// 完了の条件 1, 2 and 3 of 4rtofl/Gasho.GPUI#695: each is drawn at its size and zoomed, and a TIFF of two pages
+    /// says so.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn gasho_canary_draws_an_avif_an_ico_and_a_tiff_to_be_zoomed() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = panel_window(&mut app, false);
+        for (path, file, natural, pages) in [
+            ("a.avif", ("image", "image/avif", AVIF), (32., 48.), false),
+            ("b.ico", ("image", "image/x-icon", ICO), (48., 48.), false),
+            ("c.tiff", ("otherImage", "image/tiff", TIFF), (24., 16.), true),
+        ] {
+            open_bytes(&root, cx, path, file);
+            let shown = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+                let geometry = root.read_with(cx, |root, _| root.files.image_geometry());
+                geometry.unwrap_or_else(|| panic!("{path} is drawn"))
+            };
+            let (size, stage, view) = shown(&root, cx);
+            assert_eq!((size.width, size.height), natural, "{path}");
+            root.update(cx, |root, cx| {
+                root.move_panel_image(2., stage.center(), Point::default(), cx);
+            });
+            assert_eq!(shown(&root, cx).2.scale, view.scale * 2., "{path} is zoomed");
+            assert_eq!(cx.debug_bounds("panel-image-pages").is_some(), pages, "{path}");
+        }
+    }
+
+    /// 完了の条件 6 and 7 of 4rtofl/Gasho.GPUI#695, on this OS (Linux).
+    #[cfg(feature = "canary")]
+    #[test]
+    fn gasho_canary_says_why_it_draws_no_heic_here_and_no_broken_image() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = panel_window(&mut app, false);
+        open_bytes(&root, cx, "a.heic", ("otherImage", "image/heic", HEIC));
+        let said = image_error(&root, cx).expect("why");
+        assert!(said.contains("この OS では表示できません"), "{said}");
+        for (path, (field, mime, bytes)) in [
+            ("a.avif", ("image", "image/avif", AVIF)),
+            ("b.ico", ("image", "image/x-icon", ICO)),
+            ("c.tiff", ("otherImage", "image/tiff", TIFF)),
+        ] {
+            open_bytes(&root, cx, path, (field, mime, &bytes[..bytes.len() / 5]));
+            let said = image_error(&root, cx).unwrap_or_else(|| panic!("{path} is not drawn"));
+            assert!(said.starts_with("画像を読めませんでした"), "{path}: {said}");
+        }
+    }
+
+    /// 完了の条件 8 of 4rtofl/Gasho.GPUI#695: Gasho says what it did of each, whatever gasho-daemon gives.
+    #[cfg(not(feature = "canary"))]
+    #[test]
+    fn gasho_draws_no_avif_ico_tiff_nor_heic() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = panel_window(&mut app, false);
+        for (path, file) in [
+            ("a.avif", ("image", "image/avif", AVIF)),
+            ("b.ico", ("image", "image/x-icon", ICO)),
+        ] {
+            open_bytes(&root, cx, path, file);
+            let said = format!("この画像形式は表示できません（{}）。", file.1);
+            assert_eq!(image_error(&root, cx), Some(said), "{path}");
+        }
+        for (path, file) in [
+            ("c.tiff", ("otherImage", "image/tiff", TIFF)),
+            ("d.heic", ("otherImage", "image/heic", HEIC)),
+        ] {
+            open_bytes(&root, cx, path, file);
+            assert!(root.read_with(cx, |root, _| root.files.image.is_none()), "{path}");
+            assert!(cx.debug_bounds("panel-image").is_none(), "{path}");
+        }
+    }
+
     fn focus_image(root: &Entity<Root>, cx: &mut VisualTestContext) {
         cx.update(|window, cx| {
             let focus = root.read(cx).files.image_focus.clone().expect("the image's focus");

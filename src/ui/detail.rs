@@ -4476,6 +4476,60 @@ mod layer_tests {
         assert_eq!(viewer(&root, cx), None, "pressed beside it, it closes");
     }
 
+    /// 完了の条件 1, 3 and 7 of 4rtofl/Gasho.GPUI#695, for the files Claude sends and the user attaches: gasho-daemon
+    /// lists a TIFF and a HEIC as files.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn gasho_canary_shows_a_tiff_claude_sent_as_an_image_and_one_not_drawn_as_a_file_to_save_too() {
+        const TIFF: &[u8] = include_bytes!("../../tests/fixtures/images/two-pages.tiff");
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        // As an older gasho-daemon tells its type.
+        let entry = cx.update(|_, cx| trial::read_image("application/octet-stream", TIFF, &cx.svg_renderer()));
+        let entry = entry.expect("a TIFF");
+        root.update(cx, |root, _| {
+            sending(root, true, &[("/repo/a.tiff", "file")], vec![("/repo/a.tiff", entry)]);
+        });
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("sent-slot").is_some());
+        assert!(cx.debug_bounds("file-chip").is_none());
+        root.update(cx, |root, cx| root.open_viewer(vec!["/repo/a.tiff".into()], 0, cx));
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("viewer-pages").is_some());
+        root.update(cx, |root, cx| {
+            root.close_viewer(cx);
+            root.open_attached_image("/repo/a.tiff".into(), "a.tiff".into(), cx);
+        });
+        for _ in 0..2 {
+            redraw(&root, cx);
+        }
+        assert!(cx.debug_bounds("attached-viewer-pages").is_some());
+
+        root.update(cx, |root, cx| {
+            root.close_viewer(cx);
+            let heic = MediaEntry::Unsupported("image/heic".into());
+            sending(root, true, &[("/repo/b.heic", "file")], vec![("/repo/b.heic", heic)]);
+        });
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("sent-slot").is_none());
+        assert!(cx.debug_bounds("file-chip").is_some(), "it is still saved");
+        assert!(not_drawn("image/heic").contains("この OS では表示できません"));
+        assert_eq!(not_drawn("image/jxl"), "この形式は表示できません（image/jxl）");
+    }
+
+    /// 完了の条件 8 of 4rtofl/Gasho.GPUI#695.
+    #[cfg(not(feature = "canary"))]
+    #[test]
+    fn gasho_lists_a_tiff_claude_sent_as_a_file_to_save() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        root.update(cx, |root, _| sending(root, true, &[("/repo/a.tiff", "file")], vec![]));
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("sent-slot").is_none());
+        assert!(cx.debug_bounds("file-chip").is_some());
+    }
+
     // As gasho-web's `sentFilesLayout`: an image Claude offered as a file is read once the viewer shows it.
     #[test]
     fn an_image_offered_as_a_file_is_read_as_the_viewer_opens_it() {
