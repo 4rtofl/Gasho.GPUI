@@ -570,6 +570,13 @@ impl Root {
                 return format!("{name}:{id}");
             }
         }
+        // egpui's button, which keeps its focus to itself.
+        let held = (self.sidebar.stops.0.borrow().iter())
+            .find(|(_, stop)| stop.focus != focused && stop.focus.contains(&focused, window))
+            .map(|(id, _)| id.clone());
+        if let Some(id) = held {
+            return format!("sidebar:{id}");
+        }
         let history = self.open_history().and_then(|history| history.stops.focused_id(window));
         if let Some(id) = history {
             return format!("history:{id}");

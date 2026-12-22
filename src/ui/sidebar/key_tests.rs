@@ -14,7 +14,7 @@ use super::super::tab_stops::session_tests::{
     at, hub, press_and_let_go, redraw, round_from_the_box, session, settle, tab, tab_to,
 };
 use super::super::test_hub::temp_dir;
-use super::super::{Root, Route, Screen};
+use super::super::{INPUT, Root, Route, Screen};
 
 /// The window of [`session`] on s1, which runs in /r1 of m1. s2 runs in /r1-wt, a worktree started from /r1, and s3 in
 /// /r2, another repository, all of them listed in the sidebar as `grouping` has them.
@@ -341,5 +341,103 @@ fn tab_brings_the_rows_out_of_view_into_it(app: &mut TestAppContext) {
         }
         redraw(&root, cx);
         assert!(bounds(cx, 0).top() >= view.top(), "back at the top");
+    }
+}
+
+/// The button of a narrow window's top bar that opens the sidebar.
+const OPENER: &str = "sidebar:sidebar-open";
+
+fn drawer(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
+    root.read_with(cx, |root, _| root.sidebar.drawer)
+}
+
+/// The window 600 wide, whose sidebar opens over the page.
+fn narrowed(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    cx.simulate_resize(size(px(600.), px(900.)));
+    settle(root, cx);
+}
+
+// gasho-web's `SidebarTrigger` is a `button`, the first of a narrow window's page: Tab goes on from it.
+#[gpui::test]
+fn tab_goes_on_from_the_button_that_opens_the_sidebar_of_a_narrow_window(app: &mut TestAppContext) {
+    let (root, cx) = window(app, Grouping::Flat);
+    root.update(cx, |root, cx| root.go(Route::Settings, cx));
+    narrowed(&root, cx);
+    let before = at(&root, cx);
+    tab(&root, cx, false);
+    assert_eq!(at(&root, cx), OPENER);
+    tab(&root, cx, false);
+    let next = at(&root, cx);
+    assert!(next.starts_with("settings:"), "{next}");
+    tab(&root, cx, true);
+    assert_eq!(at(&root, cx), OPENER);
+
+    // Beside the page again, the sidebar has no such button: the window has the keys.
+    cx.simulate_resize(size(px(1400.), px(900.)));
+    settle(&root, cx);
+    assert_eq!(at(&root, cx), before);
+}
+
+#[gpui::test]
+fn tab_goes_round_a_narrow_window_s_session_past_the_button_that_opens_the_sidebar(app: &mut TestAppContext) {
+    let entries = json!([
+        {"uuid": "u1", "role": "user", "blocks": [{"type": "text", "text": "直して"}]},
+        {"uuid": "a1", "role": "assistant", "blocks": [
+            {"type": "text", "text": "直しました。\n\n```rust\nfn main() {}\n```"}
+        ]}
+    ]);
+    let (root, cx) = session(app, true, entries, json!([]));
+    narrowed(&root, cx);
+    let gone = round_from_the_box(&root, cx, false);
+    let opener = gone.iter().position(|at| at == OPENER);
+    let after = &gone[opener.unwrap_or_else(|| panic!("not in {gone:?}"))..];
+    assert!(after.iter().any(|at| at.starts_with("session:")), "{gone:?}");
+    let mut back = round_from_the_box(&root, cx, true);
+    back.reverse();
+    assert_eq!(back, gone);
+
+    let message = at(&root, cx);
+    tab_to(&root, cx, OPENER);
+    cx.simulate_resize(size(px(1400.), px(900.)));
+    settle(&root, cx);
+    assert_eq!(at(&root, cx), message, "the button is gone");
+}
+
+// Open, the sidebar leaves the keys where it did before Tab came to its button.
+#[gpui::test]
+fn enter_on_the_button_that_opens_the_sidebar_opens_it_as_a_click_does(app: &mut TestAppContext) {
+    let (root, cx) = window(app, Grouping::Flat);
+    narrowed(&root, cx);
+    let message = at(&root, cx);
+    for key in ["enter", "space"] {
+        press_and_let_go(&root, cx, key);
+        assert!(!drawer(&root, cx), "{key} in the message box");
+    }
+    // Where Tab goes while it is open, and Esc closes it.
+    let gone = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+        assert!(drawer(root, cx));
+        settle(root, cx);
+        assert_eq!(at(root, cx), message);
+        let gone: Vec<String> = (0..4)
+            .map(|_| {
+                tab(root, cx, false);
+                at(root, cx)
+            })
+            .collect();
+        assert!(!gone.iter().any(|at| at == OPENER), "{gone:?}");
+        cx.simulate_keystrokes("escape");
+        settle(root, cx);
+        assert!(!drawer(root, cx), "Esc");
+        gone
+    };
+    root.update(cx, |root, cx| root.open_drawer(cx));
+    let opened = gone(&root, cx);
+    for key in ["enter", "space"] {
+        let message = root.read_with(cx, |root, cx| root.focus(INPUT, cx));
+        cx.update(|window, cx| window.focus(&message, cx));
+        settle(&root, cx);
+        tab_to(&root, cx, OPENER);
+        press_and_let_go(&root, cx, key);
+        assert_eq!(gone(&root, cx), opened, "{key}");
     }
 }
