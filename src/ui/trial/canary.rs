@@ -144,6 +144,11 @@ pub(in crate::ui) fn file_encoding(root: &Root) -> Option<String> {
     encoding::asked(root)
 }
 
+/// …whether the open session's working server takes one…
+pub(in crate::ui) fn file_encodings_taken(live: &Live) -> bool {
+    encoding::taken(live)
+}
+
 /// …whether its text is not UTF-8, which is not edited…
 pub(in crate::ui) fn file_view_only(files: &Files) -> bool {
     encoding::view_only(files)

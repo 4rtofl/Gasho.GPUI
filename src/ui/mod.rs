@@ -3215,6 +3215,7 @@ impl Root {
                 );
                 let check_panel_connection = machines_changed && self.panel != SidePanel::None;
                 let panel_was_connected = check_panel_connection && live.panel_machine_connected();
+                let encodings_were_taken = check_panel_connection && trial::file_encodings_taken(live);
                 let device_count = live.machines.list.len();
                 // A notification gasho-hub sends again is not news.
                 if let HubToClient::Notification { notification } = &message
@@ -3267,6 +3268,7 @@ impl Root {
                 let reload_devices =
                     matches!(live.route, Route::Devices) && (snapshot || device_count != live.machines.list.len());
                 let panel_connected = check_panel_connection && live.panel_machine_connected();
+                let encodings_told = panel_connected && !encodings_were_taken && trial::file_encodings_taken(live);
                 if machines_changed && self.menu.as_ref().is_some_and(|open| !open.menu.target_exists(live)) {
                     self.menu = None;
                 }
@@ -3454,6 +3456,11 @@ impl Root {
                     self.devices_reload(cx);
                 }
                 if panel_connected && (snapshot || !panel_was_connected) {
+                    self.reload_panel(cx);
+                } else if encodings_told && matches!(self.panel, SidePanel::File { .. }) {
+                    // gasho-hub, just started, tells that a working server is back before what its gasho-daemon can do:
+                    // the file, read again in between, was asked for in no encoding.
+                    self.files.loading = false;
                     self.reload_panel(cx);
                 }
             }

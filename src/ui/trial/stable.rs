@@ -127,6 +127,11 @@ pub(in crate::ui) fn file_encoding(_: &Root) -> Option<String> {
     None
 }
 
+/// …wherever it is…
+pub(in crate::ui) fn file_encodings_taken(_: &Live) -> bool {
+    false
+}
+
 /// …so any text shown is UTF-8…
 pub(in crate::ui) fn file_view_only(_: &Files) -> bool {
     false

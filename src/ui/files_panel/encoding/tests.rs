@@ -156,6 +156,33 @@ fn what_is_not_told_to_be_a_text_can_be_read_in_an_encoding_picked() {
     assert!(!drawn(cx, "file-encoding-field"), "one that is not read");
 }
 
+/// gasho-hub, started again, tells that a working server is back before what its gasho-daemon can do.
+#[test]
+fn a_file_read_before_its_working_server_says_it_takes_encodings_is_read_again_once_it_does() {
+    let (url, next) = ws_hub(&["file.get"]);
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, &url, true);
+    next();
+    answer(&root, cx, json!({"text": "日本語", "encoding": "Shift_JIS"}));
+    let told = |cx: &mut VisualTestContext, connected: bool, can: bool| {
+        let event = hub_event(json!({"type": "machine", "machine": {
+            "id": "m1", "name": "box", "connected": connected, "canReadFileEncodings": can,
+            "sessions": [{"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle"}]
+        }}));
+        root.update(cx, |root, cx| root.ws_event(event, cx));
+        cx.run_until_parked();
+    };
+    told(cx, false, false);
+    told(cx, true, false);
+    assert_eq!(next().get("encoding"), None);
+    told(cx, true, true);
+    assert_eq!(next()["encoding"], "auto");
+    // The answer to the first, then to the second.
+    answer(&root, cx, json!({"binary": true}));
+    answer(&root, cx, json!({"text": "日本語", "encoding": "Shift_JIS"}));
+    assert_eq!(text(&root, cx).as_deref(), Some("日本語"));
+}
+
 #[test]
 fn a_working_server_that_takes_no_encoding_is_asked_for_none_and_offers_none() {
     let (url, next) = ws_hub(&["file.get"]);

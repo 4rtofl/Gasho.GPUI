@@ -12,7 +12,7 @@ use gpui::{AnyElement, App, Context, FocusHandle, Window, div, prelude::*, px};
 
 use super::super::select::{OnPick, Select, SelectOption};
 use super::super::theme::{AMBER_400, rgb};
-use super::super::{Root, Screen, tooltip};
+use super::super::{Live, Root, Screen, tooltip};
 use super::{FileKey, Files, is_previewed_image};
 
 /// What `file.get` asks for (`encoding`), and what the field calls it.
@@ -66,14 +66,19 @@ impl Root {
     }
 }
 
+/// Whether the working server of the session open has a gasho-daemon that reads a file in the encoding asked for.
+pub(in crate::ui) fn taken(live: &Live) -> bool {
+    live.open_session()
+        .is_some_and(|(machine, _)| machine.can_read_file_encodings)
+}
+
 /// The encoding the file open in the panel is asked for in; none on a working server whose gasho-daemon takes none.
 pub(in crate::ui) fn asked(root: &Root) -> Option<String> {
     let Screen::Connected(live) = &root.screen else {
         return None;
     };
-    let (machine, _) = live.open_session()?;
     let choice = root.files.picked_encoding().unwrap_or(AUTO);
-    machine.can_read_file_encodings.then(|| CHOICES[choice].0.to_owned())
+    taken(live).then(|| CHOICES[choice].0.to_owned())
 }
 
 /// Whether the text shown is not UTF-8.
