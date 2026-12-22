@@ -12,8 +12,10 @@ use crate::ui::theme::NEUTRAL_300;
 use crate::ui::theme::rgb;
 use egpui::{SidebarLook, SidebarRow};
 use gasho_gpui::config;
+use gasho_gpui::i18n;
 use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, CODEX, OTHER_AGENTS, QWEN, agent_name};
 use gpui::{AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, SharedString, Window, div, prelude::*, px};
+use std::borrow::Cow;
 use std::rc::Rc;
 
 use super::super::anim::HoverColorsExt;
@@ -60,10 +62,10 @@ impl Category {
 
     /// The names of its settings, which it is found by besides its own name and what its row says, as gasho-web's
     /// `CATEGORY_WORDS` with this app's settings.
-    fn words(self) -> &'static str {
-        match self {
+    fn words(self) -> Cow<'static, str> {
+        let words = match self {
             Self::General => "Ctrl+Enter で送信する Enter 改行 送信",
-            Self::Display => "会話の文字の大きさ 見本 標準に戻す",
+            Self::Display => return i18n::text("settings-display-words"),
             Self::Notify => "デスクトップ通知 この端末に通知する ホームに出す通知 完了 確認待ち 入力待ち エラー",
             Self::Claude => "既定のエージェント 既定のモデル 既定の Effort Opus Fable Sonnet Haiku",
             Self::Codex => "既定のエージェント モデル Effort",
@@ -75,12 +77,15 @@ impl Category {
             // Found by the plugins' names and their settings' too (`Row::words`).
             Self::Plugins => "プラグインの設定",
             Self::About => "バージョン gasho-hub gasho-daemon gasho-gpui コピー 更新",
-        }
+        };
+        words.into()
     }
 }
 
 /// Where a category's settings are kept, beside its heading: this device only, or gasho-hub (the same for every one).
-pub(super) const THIS_DEVICE: &str = "この端末だけ";
+pub(super) fn this_device() -> SharedString {
+    i18n::text("settings-this-device").into()
+}
 pub(super) const EVERY_DEVICE: &str = "どの端末でも同じ";
 
 /// neutral-600: the tiles of 「一般」 and 「バージョン」.
@@ -108,7 +113,7 @@ const GROUPS: [(Option<&str>, &[Category]); 4] = [
 /// A category as listed.
 pub(super) struct Row {
     pub(super) id: Category,
-    name: &'static str,
+    pub(super) name: SharedString,
     icon: &'static str,
     /// The color of its icon's tile.
     tile: u32,
@@ -116,7 +121,7 @@ pub(super) struct Row {
     pub(super) value: String,
     /// 「既定」 on the default agent's row.
     default: bool,
-    scope: Option<&'static str>,
+    pub(super) scope: Option<SharedString>,
     /// What else it is found by, besides its settings' names: the plugins' names and settings.
     words: String,
 }
@@ -146,7 +151,7 @@ impl Nav {
 
     /// The category shown: the one picked when it is listed, otherwise the first on a wide window and none (the list)
     /// on a narrow one, as gasho-web's `shownCategory`.
-    fn shown<'a>(&self, rows: &'a [Row], narrow: bool) -> Option<&'a Row> {
+    pub(super) fn shown<'a>(&self, rows: &'a [Row], narrow: bool) -> Option<&'a Row> {
         rows.iter()
             .find(|row| Some(row.id) == self.category)
             .or_else(|| rows.first().filter(|_| !narrow))
@@ -163,29 +168,29 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
     // It has only 「Ctrl+Enter で送信する」, so it is there only where the trial feature ctrl-enter-send is Gasho's.
     let general = gasho_gpui::trial::CTRL_ENTER_SEND.then(|| Row {
         id: Category::General,
-        name: "一般",
+        name: "一般".into(),
         icon: "settings",
         tile: NEUTRAL_600,
         value: format!("Ctrl+Enter で送信 {}", if ctrl_enter_send { "オン" } else { "オフ" }),
         default: false,
-        scope: Some(THIS_DEVICE),
+        scope: Some(this_device()),
         words: String::new(),
     });
     let mut rows: Vec<Row> = general.into_iter().collect();
     rows.extend([
         Row {
             id: Category::Display,
-            name: "表示",
+            name: i18n::text("settings-display").into(),
             icon: "type",
             tile: SKY_600,
-            value: format!("会話の文字 {size}px"),
+            value: i18n::text_with("settings-display-value", [("size", size.into())]),
             default: false,
-            scope: Some(THIS_DEVICE),
-            words: String::new(),
+            scope: Some(this_device()),
+            words: super::super::trial::language_words(),
         },
         Row {
             id: Category::Notify,
-            name: "通知",
+            name: "通知".into(),
             icon: "bell",
             tile: ROSE_600,
             value: if notify.enabled {
@@ -206,12 +211,12 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
             .map(|(_, name, _)| *name);
         rows.push(Row {
             id: Category::Claude,
-            name: agent_name(CLAUDE),
+            name: agent_name(CLAUDE).into(),
             icon: "square-terminal",
             tile: ORANGE_700,
             value: defaults_text(CLAUDE, model.map(|_| model_name), effort),
             default: default_agent == Some(CLAUDE),
-            scope: Some(EVERY_DEVICE),
+            scope: Some(EVERY_DEVICE.into()),
             words: String::new(),
         });
     }
@@ -234,7 +239,7 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
                     };
                     Row {
                         id: Category::of_agent(agent),
-                        name: agent_name(agent),
+                        name: agent_name(agent).into(),
                         icon: "code-xml",
                         tile: match agent {
                             ANTIGRAVITY => INDIGO_600,
@@ -243,7 +248,7 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
                         },
                         value: defaults_text(agent, listed.map(|m| m.name.as_str()).or(model), effort),
                         default: default_agent == Some(agent),
-                        scope: Some(EVERY_DEVICE),
+                        scope: Some(EVERY_DEVICE.into()),
                         words: String::new(),
                     }
                 }),
@@ -259,12 +264,12 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
         };
         rows.push(Row {
             id: Category::Sidebar,
-            name: "サイドバー",
+            name: "サイドバー".into(),
             icon: "panel-left",
             tile: VIOLET_600,
             value,
             default: false,
-            scope: Some(EVERY_DEVICE),
+            scope: Some(EVERY_DEVICE.into()),
             words: String::new(),
         });
     }
@@ -272,7 +277,7 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
     if !plugins.is_empty() {
         rows.push(Row {
             id: Category::Plugins,
-            name: "プラグイン",
+            name: "プラグイン".into(),
             icon: "puzzle",
             tile: FUCHSIA_700,
             value: plugins.iter().map(|p| p.name()).collect::<Vec<_>>().join("・"),
@@ -289,7 +294,7 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
     }
     rows.push(Row {
         id: Category::About,
-        name: "バージョン",
+        name: "バージョン".into(),
         icon: "info",
         tile: NEUTRAL_600,
         value: format!("gasho-gpui {}", env!("CARGO_PKG_VERSION")),
@@ -366,7 +371,7 @@ fn fold(text: &str) -> String {
 }
 
 /// Whether every word of `query` is in one of `texts`, as gasho-web's `matchesQuery`. An empty query finds all.
-fn matches_query(query: &str, texts: &[&str]) -> bool {
+pub(super) fn matches_query(query: &str, texts: &[&str]) -> bool {
     let hay = fold(&texts.join(" "));
     fold(query).split_whitespace().all(|word| hay.contains(word))
 }
@@ -374,7 +379,7 @@ fn matches_query(query: &str, texts: &[&str]) -> bool {
 /// The categories found by `query`: by their names, what they are set to, and their settings' names.
 fn search<'a>(rows: &'a [Row], query: &str) -> Vec<&'a Row> {
     rows.iter()
-        .filter(|row| matches_query(query, &[row.name, &row.value, row.id.words(), &row.words]))
+        .filter(|row| matches_query(query, &[&row.name, &row.value, &row.id.words(), &row.words]))
         .collect()
 }
 
@@ -474,8 +479,13 @@ pub(super) fn render(page: &Page, cx: &Context<Root>) -> AnyElement {
             .items_center()
             .gap_x_3()
             .gap_y_1()
-            .child(div().tw_text_xl().font_weight(FontWeight::SEMIBOLD).child(shown.name))
-            .children(shown.scope.map(scope_chip)),
+            .child(
+                div()
+                    .tw_text_xl()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(shown.name.clone()),
+            )
+            .children(shown.scope.clone().map(scope_chip)),
     );
     let before = items.len();
     items.extend(sections(page, shown.id, cx));
@@ -683,7 +693,7 @@ pub(super) fn render_sidebar_list(page: &Page, look: &SidebarLook, cx: &Context<
                         .flex_1()
                         .min_w_0()
                         .opacity(labels)
-                        .child(div().truncate().child(row.name))
+                        .child(div().truncate().child(row.name.clone()))
                         .child(
                             div()
                                 .truncate()
@@ -736,7 +746,7 @@ fn name(row: &Row) -> Div {
         .flex()
         .items_center()
         .gap(px(6.))
-        .child(div().truncate().child(row.name))
+        .child(div().truncate().child(row.name.clone()))
         .when(row.default, |b| b.child(default_badge()))
 }
 
@@ -786,7 +796,7 @@ fn none_found() -> Div {
 
 /// Where a category's settings are kept, as a chip beside its heading, or beside a section's title where its category's
 /// sections are kept in different places (gasho-web's `ScopeChip`).
-pub(super) fn scope_chip(scope: &'static str) -> Div {
+pub(super) fn scope_chip(scope: SharedString) -> Div {
     div()
         .flex_none()
         .font_weight(FontWeight::NORMAL)
@@ -838,7 +848,7 @@ mod tests {
     fn row(id: Category, name: &'static str, value: &str) -> Row {
         Row {
             id,
-            name,
+            name: name.into(),
             icon: "info",
             tile: 0,
             value: value.to_owned(),
@@ -1451,7 +1461,7 @@ mod tests {
                     .find(|row| row.id == Category::Qwen)
                     .expect("Qwen Code's row");
                 assert_eq!(
-                    (qwen.name, qwen.tile, qwen.value.as_str()),
+                    (qwen.name.as_str(), qwen.tile, qwen.value.as_str()),
                     ("Qwen Code", 0x7008e7, "Qwen3 Coder Plus・思考なし")
                 );
                 let at = |id| rows.iter().position(|row| row.id == id);

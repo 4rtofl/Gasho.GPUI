@@ -14,6 +14,7 @@ use gpui::{
 use super::super::dialogs::Menu;
 use super::super::input::TextInput;
 use super::super::plus_menu::PlusItem;
+use super::super::settings::Page;
 use super::super::{Detail, Live, Root, SidebarState, sidebar};
 
 /// The open session's 「＋」 has no items beyond 「ファイルを添付」: the box keeps its attach button.
@@ -119,4 +120,21 @@ pub(in crate::ui) fn limit_meter(_: &LimitRow, _now: f64, meter: Div) -> Div {
 /// …and only when it starts again is under it.
 pub(in crate::ui) fn limit_reset(_: &LimitRow, _now: f64, reset: Div) -> Div {
     reset
+}
+
+/// 設定 › 表示 has no languages to pick from (no display-language).
+pub(in crate::ui) fn language_card(_: &Page, _: &Context<Root>) -> Option<Div> {
+    None
+}
+
+pub(in crate::ui) fn language_words() -> String {
+    String::new()
+}
+
+pub(in crate::ui) fn language_field(_: &Root) -> Option<&Entity<TextInput>> {
+    None
+}
+
+pub(in crate::ui) fn leave_language_field(_: &Root, _: &mut Window, _: &mut Context<Root>) -> bool {
+    false
 }

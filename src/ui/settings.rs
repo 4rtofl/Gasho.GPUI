@@ -13,6 +13,7 @@ use std::time::Duration;
 use egpui::{SidebarLook, UnfoldAccordion, UnfoldAccordionItem, UnfoldAccordionVariant};
 use gasho_gpui::bulk_update;
 use gasho_gpui::config::{self, CHAT_TEXT_DEFAULT, CHAT_TEXT_MAX, CHAT_TEXT_MIN};
+use gasho_gpui::i18n;
 use gasho_gpui::model;
 use gasho_gpui::motion::Spring;
 use gasho_gpui::notify;
@@ -46,6 +47,8 @@ use super::tooltip;
 use super::{Detail, HEADING_NEW, HEADING_TITLE, Link, Live, Root, Screen, failed, headings};
 
 mod items;
+#[cfg(feature = "canary")]
+pub(super) mod language;
 mod nav;
 
 pub(super) use nav::Category;
@@ -79,15 +82,17 @@ enum Section {
 
 impl Section {
     /// Its icon (none for the default agent's, as gasho-web's), title and description.
-    fn heading(self) -> (Option<&'static str>, &'static str, &'static str) {
+    fn heading(self) -> (Option<&'static str>, SharedString, SharedString) {
         let (glyph, title, description) = match self {
-            Self::Text => (
-                "type",
-                "会話の文字の大きさ",
-                "セッション画面の会話の文字です。入力欄の文字は変わりません。",
-            ),
+            Self::Text => {
+                return (
+                    Some("type"),
+                    i18n::text("settings-text-size").into(),
+                    i18n::text("settings-text-size-description").into(),
+                );
+            }
             // Said by `agent_description`, by the agents to pick from.
-            Self::Agent => return (None, "既定のエージェント", ""),
+            Self::Agent => return (None, "既定のエージェント".into(), "".into()),
             Self::Model => (
                 "cpu",
                 "Claude Code の既定のモデル",
@@ -177,15 +182,15 @@ impl Section {
                 "いま動いている Gasho のバージョンです。不具合を伝えるときは、まとめてコピーして貼ってください。",
             ),
         };
-        (Some(glyph), title, description)
+        (Some(glyph), title.into(), description.into())
     }
 
     /// Where it is kept, said beside its title in a category whose sections are kept in different places (gasho-web's
     /// `scope` of `SettingsSection`): none for the versions, which are not kept.
-    fn scope(self) -> Option<&'static str> {
+    fn scope(self) -> Option<SharedString> {
         match self {
-            Self::Notify => Some(nav::THIS_DEVICE),
-            Self::Home => Some(nav::EVERY_DEVICE),
+            Self::Notify => Some(nav::this_device()),
+            Self::Home => Some(nav::EVERY_DEVICE.into()),
             _ => None,
         }
     }
@@ -462,7 +467,7 @@ impl Root {
         let path = self.path.as_ref().map_err(Clone::clone)?;
         let mut saved = config::load(path)
             .map_err(|e| e.to_string())?
-            .ok_or_else(|| "設定ファイルが見つかりません。".to_owned())?;
+            .ok_or_else(|| i18n::text("settings-file-missing").into_owned())?;
         update(&mut saved);
         config::save(path, &saved).map_err(|e| e.to_string())
     }
@@ -475,7 +480,7 @@ impl Root {
         self.settings.text_error = self
             .save_config(|saved| saved.chat_text_size = (size != CHAT_TEXT_DEFAULT).then_some(size))
             .err()
-            .map(|e| format!("文字の大きさを保存できませんでした。{e}").into());
+            .map(|e| i18n::text_with("settings-text-size-not-saved", [("error", e.into())]).into());
         cx.notify();
     }
 
@@ -866,6 +871,9 @@ pub(super) struct Page<'a> {
     pub(super) notify: &'a config::Notify,
     /// 「Ctrl+Enter で送信する」 as chosen.
     pub(super) ctrl_enter_send: bool,
+    /// The language set, and the one looked at (display-language).
+    #[cfg(feature = "canary")]
+    pub(super) language: &'a language::Picker,
     pub(super) settings: &'a Settings,
     pub(super) inputs: &'a [Entity<TextInput>],
     /// The window is narrower than [`super::sidebar::NARROW`].
@@ -943,12 +951,13 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
     if wanted(Category::General) {
         shown.push(unbodied(
             Section::CtrlEnterSend,
-            Section::CtrlEnterSend.heading().2.into(),
+            Section::CtrlEnterSend.heading().2,
             ctrl_enter_send_switch(page.ctrl_enter_send, settings, cx),
             notes(error(settings.ctrl_enter_send_error.as_ref())),
         ));
     }
     if wanted(Category::Display) {
+        shown.extend(super::trial::language_card(page, cx));
         shown.push(accordion(
             Section::Text,
             div()
@@ -961,7 +970,11 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
                         .tabular_nums()
                         .child(format!("{size}px"))
                         .when(size == CHAT_TEXT_DEFAULT, |b| {
-                            b.child(div().text_color(MUTED_FG()).child("（標準）"))
+                            b.child(
+                                div()
+                                    .text_color(MUTED_FG())
+                                    .child(SharedString::from(i18n::text("settings-text-size-standard"))),
+                            )
                         })
                         .flex(),
                 )
@@ -974,7 +987,7 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
     if wanted(Category::Sidebar) && super::sidebar::items::kept(live).is_some() {
         shown.push(accordion_described(
             Section::SidebarItems,
-            Section::SidebarItems.heading().2.into(),
+            Section::SidebarItems.heading().2,
             items::reset_action(live, settings, cx),
             None,
             || items::body(live, settings, cx),
@@ -999,7 +1012,7 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
     if wanted(Category::Notify) {
         let desktop = accordion_described(
             Section::Notify,
-            Section::Notify.heading().2.into(),
+            Section::Notify.heading().2,
             notify_switch(notify, settings, cx),
             notes(error(settings.notify_error.as_ref())),
             || notify_choices(notify, settings, cx),
@@ -1010,7 +1023,7 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
             let kinds = settings.home_kinds.shown(told);
             accordion_described(
                 Section::Home,
-                Section::Home.heading().2.into(),
+                Section::Home.heading().2,
                 div().child(home_kinds_summary(kinds)).into_any_element(),
                 notes(error(settings.home_kinds.error.as_ref())),
                 || home_kinds(kinds, online, settings, cx),
@@ -1186,10 +1199,14 @@ struct ModelCard {
 /// How many columns the model cards are laid in on `page` (gasho-web's `grid-cols-[repeat(auto-fill,minmax(min(13rem,
 /// 100%),1fr))] gap-2`): as many 208px ones as the card's body has room for, 8px apart.
 fn card_columns(page: &Page) -> u16 {
+    (((body_width(page) + 8.) / 216.).floor() as u16).max(1)
+}
+
+/// The width of a card's body on `page`.
+fn body_width(page: &Page) -> f32 {
     let padding = if page.narrow { 32. } else { 64. };
     // The page's column (`max-w-3xl`), and the card's border and padding.
-    let body = page.width.min(768.) - padding - 34.;
-    (((body + 8.) / 216.).floor() as u16).max(1)
+    page.width.min(768.) - padding - 34.
 }
 
 /// What picking the card at an index does.
@@ -1722,7 +1739,7 @@ fn offers(machines: &[MachineInfo], agent: &str) -> bool {
 }
 
 fn accordion(section: Section, action: AnyElement, body_of: impl FnOnce() -> Div) -> Div {
-    let description = section.heading().2.into();
+    let description = section.heading().2;
     accordion_described(section, description, action, None, body_of)
 }
 
@@ -2216,7 +2233,7 @@ fn home_kinds_summary(kinds: &[String]) -> String {
 /// it is disabled, and the keys do not come to it.
 fn text_step(
     id: &'static str,
-    title: &'static str,
+    title: SharedString,
     glyph: (f32, f32),
     next: Option<u16>,
     settings: &Settings,
@@ -2270,7 +2287,7 @@ fn text_size_reset(settings: &Settings, cx: &Context<Root>) -> AnyElement {
             .cursor_pointer()
             .hover_now(|b| b.border_color(border_hover()))
             .child(icon("rotate-ccw", 14., FOREGROUND()))
-            .child("標準に戻す"),
+            .child(SharedString::from(i18n::text("settings-text-size-reset"))),
         &settings.stops.get("chat-text-reset", cx),
         BUTTON_KEYS,
         Some(act(cx, |this, _, cx| this.set_text_size(CHAT_TEXT_DEFAULT, cx))),
@@ -2295,7 +2312,7 @@ fn text_size(size: u16, settings: &Settings, cx: &Context<Root>) -> Div {
                 .gap_3()
                 .child(text_step(
                     "chat-text-smaller",
-                    "小さくする",
+                    i18n::text("settings-text-size-smaller").into(),
                     (12., 16.),
                     (size > CHAT_TEXT_MIN).then(|| size - 1),
                     settings,
@@ -2311,7 +2328,7 @@ fn text_size(size: u16, settings: &Settings, cx: &Context<Root>) -> Div {
                 ))
                 .child(text_step(
                     "chat-text-larger",
-                    "大きくする",
+                    i18n::text("settings-text-size-larger").into(),
                     (18., 28.),
                     (size < CHAT_TEXT_MAX).then(|| size + 1),
                     settings,
@@ -2328,7 +2345,12 @@ fn text_size(size: u16, settings: &Settings, cx: &Context<Root>) -> Div {
                 .border_color(border())
                 .bg(BACKGROUND())
                 .p_4()
-                .child(div().tw_text_xs().text_color(MUTED_FG()).child("見本"))
+                .child(
+                    div()
+                        .tw_text_xs()
+                        .text_color(MUTED_FG())
+                        .child(SharedString::from(i18n::text("settings-text-size-sample"))),
+                )
                 .child(sample(settings.sample(), size, cx)),
         )
 }
@@ -2336,17 +2358,12 @@ fn text_size(size: u16, settings: &Settings, cx: &Context<Root>) -> Div {
 /// A request, the tools Claude used for it (Read and Edit, in one fold, as in a session), and its answer, in bold, a
 /// block of code and a list (gasho-web's `SAMPLE`, `views/settings.tsx`).
 fn sample_entries() -> Vec<TranscriptEntry> {
-    let answer = [
-        "原因は、ボタンを押せなくする条件でした。メールアドレスの前後に**空白**が入っていると、形式が正しくないと判定されていました。",
-        "",
-        "```ts",
-        "const valid = EMAIL.test(email.trim());",
-        "```",
-        "",
-        "- 前後の空白を除いてから判定するように直しました",
-        "- `LoginForm` のテストを1件足しました",
-    ]
-    .join("\n");
+    let answer = format!(
+        "{}\n\n```ts\nconst valid = EMAIL.test(email.trim());\n```\n\n- {}\n- {}",
+        i18n::text("settings-sample-cause"),
+        i18n::text("settings-sample-trimmed"),
+        i18n::text("settings-sample-tested"),
+    );
     let read = serde_json::json!({ "file_path": "src/LoginForm.tsx" }).to_string();
     let edit = serde_json::json!({
         "file_path": "src/LoginForm.tsx",
@@ -2359,7 +2376,7 @@ fn sample_entries() -> Vec<TranscriptEntry> {
             "uuid": "sample-request",
             "ts": "2026-11-14T00:41:00.000Z",
             "role": "user",
-            "blocks": [{ "type": "text", "text": "ログインのボタンが押せないことがある。原因を調べて直して" }],
+            "blocks": [{ "type": "text", "text": i18n::text("settings-sample-request") }],
         },
         {
             "uuid": "sample-tools",
