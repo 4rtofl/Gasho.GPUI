@@ -38,7 +38,7 @@ fn redraw(field: &Entity<TextInput>, cx: &mut VisualTestContext) {
 }
 
 /// Presses `keys` as on macOS, the field drawn after each.
-fn mac(field: &Entity<TextInput>, cx: &mut VisualTestContext, keys: &str) {
+fn mac(field: &Entity<TextInput>, cx: &mut VisualTestContext, keys: &'static str) {
     for key in keys.split(' ') {
         let event = KeyDownEvent {
             keystroke: Keystroke::parse(key).unwrap(),

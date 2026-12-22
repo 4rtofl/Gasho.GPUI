@@ -1084,13 +1084,13 @@ impl TextInput {
         self
     }
 
-    /// Selects the whole text, as a field does once its dialog opens with it (`input.select()`).
     /// Puts the cursor where the mouse pressed, `at`, once the text is painted: the field comes in the place of what was
     /// pressed.
     pub fn press_once_drawn(&mut self, at: Point<Pixels>) {
         self.pressed = Some(at);
     }
 
+    /// Selects the whole text, as a field does once its dialog opens with it (`input.select()`).
     pub fn select_all(&mut self, cx: &mut Context<Self>) {
         self.buffer.select_all();
         self.changed(cx);
