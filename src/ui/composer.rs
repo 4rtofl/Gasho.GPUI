@@ -3213,6 +3213,8 @@ fn render_hints(
             .flex_1()
             .min_w_0()
             .truncate()
+            // The page's lines of 1.5, as high as the hint's keys: the box stays where it is.
+            .line_height(px(18.))
             .text_color(rgb(ROSE_500))
             .child(said)
             .into_any_element()

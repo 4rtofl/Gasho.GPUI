@@ -118,29 +118,24 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn windows_tells_the_offset_of_the_time_asked_of() {
-        use windows::Win32::Foundation::SYSTEMTIME;
-        use windows::Win32::System::Time::DYNAMIC_TIME_ZONE_INFORMATION;
+        use windows::Win32::System::Time::{DYNAMIC_TIME_ZONE_INFORMATION, EnumDynamicTimeZoneInformation};
 
-        // The first Sunday of November and the second of March, at 2:00.
-        let change = |month: u16, week: u16| SYSTEMTIME {
-            wMonth: month,
-            wDay: week,
-            wHour: 2,
-            ..SYSTEMTIME::default()
-        };
-        let new_york = DYNAMIC_TIME_ZONE_INFORMATION {
-            Bias: 300,
-            StandardDate: change(11, 1),
-            DaylightDate: change(3, 2),
-            DaylightBias: -60,
-            DynamicDaylightTimeDisabled: true,
-            ..DYNAMIC_TIME_ZONE_INFORMATION::default()
-        };
         // 2027-03-14 7:00 UTC.
         let change = 1_805_007_600;
+        assert!(offset_in(None, change).is_some(), "the system's");
+        // Windows reads a zone's rules by its name in the registry: one of those it lists.
+        let new_york = (0..)
+            .map_while(|index| {
+                let mut zone = DYNAMIC_TIME_ZONE_INFORMATION::default();
+                // SAFETY: it writes only the struct given, which lives through the call.
+                (unsafe { EnumDynamicTimeZoneInformation(index, &mut zone) } == 0).then_some(zone)
+            })
+            .find(|zone| {
+                String::from_utf16_lossy(&zone.TimeZoneKeyName).trim_end_matches('\0') == "Eastern Standard Time"
+            })
+            .expect("New York's zone");
         assert_eq!(offset_in(Some(&new_york), change - 1), Some(-5 * 3600));
         assert_eq!(offset_in(Some(&new_york), change), Some(-4 * 3600));
-        assert!(offset_in(None, change).is_some());
     }
 
     #[test]
