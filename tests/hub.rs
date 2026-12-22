@@ -552,10 +552,10 @@ fn tells_401_from_other_failures() {
         Err(Error::Other(message)) => assert!(message.contains("502"), "{message}"),
         other => panic!("{other:?}"),
     }
-    assert!(matches!(
+    assert_eq!(
         hub::fetch_media(&hub::agent(), &closed_url(), &device(), "m1", "s1", "/a.png"),
-        Err(Error::Other(_))
-    ));
+        Err(Error::Unreachable)
+    );
 }
 
 #[test]
