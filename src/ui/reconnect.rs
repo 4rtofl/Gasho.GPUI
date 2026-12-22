@@ -7,8 +7,94 @@
 
 use std::time::Duration;
 
+use gasho_gpui::hub::Error;
+use gasho_gpui::session;
+use gpui::{App, Context, Task};
+
+use super::{Root, Screen, URL};
+
 /// How long the Gasho server is left alone between two tries (gasho-web's `retryLater(start, 5000)`).
-const RETRY_EVERY: Duration = Duration::from_secs(5);
+pub(super) const RETRY_EVERY: Duration = Duration::from_secs(5);
+
+/// The server tried again by itself while [`Screen::Retry`] shows. Dropped, it no longer is.
+pub(super) struct Retrying {
+    /// The URL tried, which the screen's field held when it could not be reached.
+    url: String,
+    /// Between two tries, not during one.
+    waiting: bool,
+    _task: Task<()>,
+}
+
+impl Root {
+    /// Tries the server at `url` with the saved registration once `wait` is over, then every [`RETRY_EVERY`] until it
+    /// answers. The screen stays, for its URL to be changed: only 「再接続」 connects to another one.
+    pub(super) fn retry_later(&mut self, url: String, wait: Duration, cx: &mut Context<Self>) {
+        let tried = url.clone();
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let trying = this.update(cx, |this, cx| this.try_again(&tried, cx));
+            let result = match trying {
+                Ok(Some(trying)) => Some(trying.await),
+                Ok(None) => None,
+                Err(_) => return,
+            };
+            this.update(cx, |this, cx| {
+                match result {
+                    // What came of a URL changed meanwhile would take the one being written away.
+                    Some(result) if this.url_is(&tried, cx) => this.connect_done(result, cx),
+                    _ => this.retry_later(tried, RETRY_EVERY, cx),
+                }
+                cx.notify();
+            })
+            .ok();
+        });
+        self.retrying = Some(Retrying {
+            url,
+            waiting: true,
+            _task: task,
+        });
+    }
+
+    /// Tries `url`, unless it was changed.
+    fn try_again(
+        &mut self,
+        url: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<Task<Result<Option<session::Connected>, Error>>> {
+        if !self.url_is(url, cx) {
+            return None;
+        }
+        self.retrying.as_mut()?.waiting = false;
+        let (agent, path, url) = (self.agent.clone(), self.path.clone(), url.to_owned());
+        Some(
+            cx.background_executor()
+                .spawn(async move { session::reconnect(&agent, &path.map_err(Error::Other)?, &url) }),
+        )
+    }
+
+    /// Whether the field of the server's URL holds `url`, and nothing is being converted in it.
+    fn url_is(&self, url: &str, cx: &App) -> bool {
+        !self.composing(&[URL], cx) && self.value(URL, cx) == url
+    }
+
+    /// The window is come back to, perhaps after a sleep or on another network: what waits to connect again does at
+    /// once, and a connection that looks open is asked whether it is (gasho-web's `retryNow`).
+    pub(super) fn reconnect_now(&mut self, cx: &mut Context<Self>) {
+        match &self.screen {
+            Screen::Connected(live) => {
+                if let Some((client, _)) = &live.ws {
+                    client.check();
+                }
+            }
+            Screen::Retry => {
+                if let Some(retrying) = self.retrying.take_if(|r| r.waiting) {
+                    self.retry_later(retrying.url, Duration::ZERO, cx);
+                }
+            }
+            Screen::Connecting | Screen::Pair => {}
+        }
+    }
+}
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
@@ -19,14 +105,14 @@ mod tests {
 
     use gasho_gpui::state::{HubToClient, NOT_CONNECTED, RESULT_LOST};
     use gasho_gpui::ws;
-    use gpui::{Context, Entity, SharedString, TestAppContext, VisualTestContext, prelude::*};
+    use gpui::{Entity, SharedString, TestAppContext, VisualTestContext, prelude::*};
     use serde_json::json;
     use tungstenite::Message;
 
     use super::super::parts::window_for_test;
     use super::super::test_hub::{Reply, Request, Server, closed_url, health, not_found, temp_dir};
     use super::super::tests::root_for_test;
-    use super::super::{History, INPUT, LaunchPlacement, Launcher, Loading, NAME, Root, Screen, Tool, URL, auth};
+    use super::super::{History, INPUT, LaunchPlacement, Launcher, Loading, NAME, Tool, auth};
     use super::*;
 
     /// A Gasho server that knows the device [`started`] has saved.

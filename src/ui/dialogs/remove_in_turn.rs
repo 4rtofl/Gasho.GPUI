@@ -190,10 +190,7 @@ impl RemoveInTurn {
             .into_values()
             .flat_map(|turn| {
                 let sent = turn.sent.map(|(q, ..)| (q, LOST));
-                let waiting = turn
-                    .waiting
-                    .into_iter()
-                    .map(|q| (q, "接続が切れたため、削除要求を送っていません。"));
+                let waiting = turn.waiting.into_iter().map(|q| (q, NOT_CONNECTED));
                 sent.into_iter().chain(waiting)
             })
             .filter_map(|(q, error)| self.over(q.press, q.index, Done::Failed(failed_text(&q.what.title, error))))

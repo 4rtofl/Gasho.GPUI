@@ -527,10 +527,10 @@ impl Root {
         }
         let request_id = self.request_id();
         let Screen::Connected(live) = &self.screen else {
-            return Err("gasho-hub に接続していません".into());
+            return Err(NOT_CONNECTED.into());
         };
         if !matches!(live.link, Link::Online) {
-            return Err("gasho-hub に接続していません".into());
+            return Err(NOT_CONNECTED.into());
         }
         let message = match &target.machine {
             Some(machine) => ClientToHub::DaemonUpdate {

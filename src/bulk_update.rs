@@ -10,7 +10,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
-use crate::state::{LatestVersions, MachineInfo, Machines, ServerInfo};
+use crate::state::{LatestVersions, MachineInfo, Machines, RESULT_LOST, ServerInfo};
 
 /// How long to wait for one working server's update before going on to the next.
 pub const WAIT: Duration = Duration::from_secs(10 * 60);
@@ -409,7 +409,7 @@ impl UpdateAll {
     /// connected again.
     pub fn connection_lost(&mut self) {
         if self.running.as_ref().is_some_and(|r| r.request.is_some()) {
-            self.fail_to_start("Gasho サーバーとの接続が切れたので、結果が分かりません。");
+            self.fail_to_start(RESULT_LOST);
         }
     }
 

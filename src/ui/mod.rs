@@ -697,8 +697,7 @@ impl Launcher {
         let waited = self.flow.connection_lost() | self.working.take().is_some();
         if waited {
             self.notice = None;
-            self.error =
-                Some("接続が切れたため、結果を確かめられませんでした。届いていない場合はもう一度送ってください".into());
+            self.error = Some(RESULT_LOST.into());
         }
     }
 
@@ -991,7 +990,7 @@ impl History {
     fn connection_lost(&mut self) {
         let reading = self.reading.take().is_some();
         if self.resuming.take().is_some() || reading {
-            self.error = Some("接続が切れました。".into());
+            self.error = Some(RESULT_LOST.into());
         }
     }
 
@@ -1536,7 +1535,7 @@ impl Detail {
     /// An input whose result was lost is not said here: it is kept to put back ([`Unsent`]).
     fn connection_lost(&mut self) {
         if self.loading == Some(Loading::Older) {
-            self.older_error = Some("gasho-hub との接続が切れました".into());
+            self.older_error = Some(RESULT_LOST.into());
         }
         let waited = self.loading == Some(Loading::Last)
             || self.answers.values().any(|a| matches!(a, Answer::Sending { .. }))
@@ -1555,8 +1554,7 @@ impl Detail {
         self.history.connection_lost();
         if waited {
             self.notice = None;
-            self.error =
-                Some("接続が切れたため、結果を確かめられませんでした。届いていない場合はもう一度送ってください".into());
+            self.error = Some(RESULT_LOST.into());
         }
     }
 
@@ -1720,10 +1718,9 @@ impl Live {
         self.worktree_history.connection_lost();
         // gasho-web's HibernationNotice: a wake left without its answer is said in the session's note, not under the box.
         let wake_lost = match (&self.detail, self.open_session()) {
-            (Some(detail), Some((_, session))) if detail.waking.is_some() => Some(composer::WakeError::new(
-                "接続が切れたため、再開できたかを確かめられませんでした".into(),
-                session,
-            )),
+            (Some(detail), Some((_, session))) if detail.waking.is_some() => {
+                Some(composer::WakeError::new(RESULT_LOST.into(), session))
+            }
             _ => None,
         };
         if let Some(detail) = &mut self.detail {
@@ -1820,7 +1817,7 @@ impl Live {
     fn send(&self, message: &ClientToHub) -> Result<(), Error> {
         match &self.ws {
             Some((client, _)) => client.send(message),
-            None => Err(Error::Other("gasho-hub に接続していません".into())),
+            None => Err(Error::Other(NOT_CONNECTED.into())),
         }
     }
 
@@ -1828,7 +1825,7 @@ impl Live {
     fn send_with(&self, build: impl FnOnce() -> ClientToHub + Send + 'static) -> Result<(), Error> {
         match &self.ws {
             Some((client, _)) => client.send_with(build),
-            None => Err(Error::Other("gasho-hub に接続していません".into())),
+            None => Err(Error::Other(NOT_CONNECTED.into())),
         }
     }
 
@@ -2397,6 +2394,8 @@ pub struct Root {
     notice: Option<SharedString>,
     /// The request in flight: while there is one, the buttons and Enter do nothing.
     task: Option<Task<()>>,
+    /// The server tried again by itself, while it cannot be reached ([`Screen::Retry`]).
+    retrying: Option<reconnect::Retrying>,
     /// The work going on in the open session, as the window was last drawn.
     working: Option<Working>,
     working_tick: Option<Task<()>>,
@@ -2662,6 +2661,7 @@ impl Root {
             message: None,
             notice: None,
             task: None,
+            retrying: None,
             working: None,
             working_tick: None,
             usage_tick: None,
@@ -2806,6 +2806,7 @@ impl Root {
     }
 
     fn connect_done(&mut self, result: Result<Option<Connected>, Error>, cx: &mut Context<Self>) {
+        self.retrying = None;
         match result {
             Ok(Some(connected)) => self.connected(connected, cx),
             Ok(None) => self.screen = Screen::Pair,
@@ -2814,8 +2815,10 @@ impl Root {
                 self.screen = Screen::Pair;
             }
             Err(e) => {
-                self.message = Some(e.to_string().into());
+                // The screen's heading says that nothing answers.
+                self.message = (e != Error::Unreachable).then(|| e.to_string().into());
                 self.screen = Screen::Retry;
+                self.retry_later(self.value(URL, cx), reconnect::RETRY_EVERY, cx);
             }
         }
     }
@@ -2829,6 +2832,7 @@ impl Root {
             return;
         }
         let url = self.value(URL, cx);
+        self.retrying = None;
         self.message = None;
         self.screen = Screen::Connecting;
         self.run(
@@ -2842,6 +2846,7 @@ impl Root {
         if self.task.is_some() {
             return;
         }
+        self.retrying = None;
         self.message = None;
         self.screen = Screen::Pair;
         cx.notify();
@@ -2873,8 +2878,8 @@ impl Root {
                 }
                 Err(e) => {
                     this.message = Some(e.to_string().into());
-                    // The server may be the one wrong: its URL is shown to check.
-                    this.show_server = true;
+                    // The server may be the one wrong, unless it answered: its URL is shown to check.
+                    this.show_server |= !matches!(e, Error::Refused(_));
                 }
             },
         );
@@ -4283,7 +4288,7 @@ impl Root {
         };
         detail.notice = None;
         if let Err(e) = sent {
-            detail.error = Some(format!("送信できませんでした: {e}").into());
+            detail.error = Some(e.to_string().into());
             cx.notify();
             return;
         }
@@ -5745,6 +5750,7 @@ impl Root {
         self.window_active = active;
         if active {
             anim::read_reduced_motion(cx);
+            self.reconnect_now(cx);
         } else {
             // What is dragged is let go where it is, as gasho-web's `onBlur`: the button's release may go elsewhere.
             self.release_sorted(cx);
@@ -5776,7 +5782,7 @@ impl Root {
         match live.send(&ClientToHub::NotificationRead { ids }) {
             Ok(()) => true,
             Err(e) => {
-                self.notice = Some(format!("既読にできませんでした: {e}").into());
+                self.notice = Some(e.to_string().into());
                 false
             }
         }
@@ -7544,18 +7550,16 @@ impl Root {
     /// Sends what `build` makes of a new `requestId`, the machine and the open session: the `requestId`, once sent.
     fn send_for_session(
         &mut self,
-        what: &str,
         build: impl FnOnce(String, String, String) -> ClientToHub,
         cx: &mut Context<Self>,
     ) -> Option<String> {
-        self.send_to_session(what, None, build, cx)
+        self.send_to_session(None, build, cx)
     }
 
     /// [`Self::send_for_session`] for the session `to` (its working server and id), or the open one; what went wrong is
     /// said on the open session's screen.
     fn send_to_session(
         &mut self,
-        what: &str,
         to: Option<(String, String)>,
         build: impl FnOnce(String, String, String) -> ClientToHub,
         cx: &mut Context<Self>,
@@ -7577,7 +7581,7 @@ impl Root {
                 Some(request_id)
             }
             Err(e) => {
-                detail.error = Some(format!("{what}: {e}").into());
+                detail.error = Some(e.to_string().into());
                 None
             }
         }
@@ -7594,7 +7598,6 @@ impl Root {
             return;
         }
         let sent = self.send_for_session(
-            "中断できませんでした",
             |request_id, machine, session_id| ClientToHub::SessionInterrupt {
                 request_id,
                 machine,
@@ -7614,7 +7617,6 @@ impl Root {
         }
         let input = input_id.to_owned();
         let sent = self.send_for_session(
-            "取り消せませんでした",
             |request_id, machine, session_id| ClientToHub::SessionCancelInput {
                 request_id,
                 machine,
@@ -8247,7 +8249,6 @@ impl Root {
         }
         let task = task_id.clone();
         let sent = self.send_to_session(
-            "止められませんでした",
             to,
             |request_id, machine, session_id| ClientToHub::SessionStopTask {
                 request_id,
@@ -9403,6 +9404,7 @@ mod tests {
             message: None,
             notice: None,
             task: None,
+            retrying: None,
             working: None,
             working_tick: None,
             usage_tick: None,

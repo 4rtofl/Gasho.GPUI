@@ -337,7 +337,7 @@ impl Accounts {
         self.usage_read = None;
         for row in self.machines.values_mut().flat_map(|agents| agents.values_mut()) {
             if row.pending.take().is_some() {
-                row.notice = Some(Err("Gasho サーバーとの接続が切れました。".into()));
+                row.notice = Some(Err(RESULT_LOST.into()));
             }
             row.code = None;
             row.confirm = None;

@@ -713,17 +713,16 @@ impl Root {
 
     pub(super) fn panel_file_connection_lost(&mut self, cx: &mut Context<Self>) {
         self.files.loading = false;
-        let uncertain = "接続が切れたため、書き込み結果を確認できませんでした。";
         for (_, write) in std::mem::take(&mut self.files.writes) {
             match write {
                 Write::Create { folder, .. } if self.files.key(true) == Some(&folder) => {
                     if let Some(form) = &mut self.files.create {
-                        form.error = Some(uncertain.into());
+                        form.error = Some(RESULT_LOST.into());
                     }
                 }
                 Write::Save { key, .. } => {
                     if let Some(draft) = self.files.drafts.get_mut(&key) {
-                        draft.error = Some(uncertain.into());
+                        draft.error = Some(RESULT_LOST.into());
                     }
                 }
                 _ => {}

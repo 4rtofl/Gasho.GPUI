@@ -79,14 +79,10 @@ impl SenjuOps {
     /// The connection is lost: what was sent is not answered.
     pub(super) fn connection_lost(&mut self) {
         for (_, (machine, session_id, _)) in self.revoking.drain() {
-            self.errors.insert(
-                (machine, session_id),
-                "接続が切れたため、確かめられませんでした。".into(),
-            );
+            self.errors.insert((machine, session_id), RESULT_LOST.into());
         }
         for (_, (device, _)) in self.policies.drain() {
-            self.policy_errors
-                .insert(device, "接続が切れたため、確かめられませんでした。".into());
+            self.policy_errors.insert(device, RESULT_LOST.into());
         }
     }
 }

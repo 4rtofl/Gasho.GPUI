@@ -437,21 +437,21 @@ impl Settings {
             &mut self.qwen,
         ] {
             if change.pending.take().is_some() {
-                change.error = Some("設定の変更中に接続が切れました。".into());
+                change.error = Some(RESULT_LOST.into());
             }
         }
         let headings = &mut self.headings;
         if !headings.pending.is_empty() {
             headings.pending.clear();
             headings.renamed = None;
-            headings.error = Some("保存できませんでした：Gasho サーバーとの接続が切れました。".into());
+            headings.error = Some(format!("保存できませんでした：{RESULT_LOST}").into());
         }
         self.items.connection_lost();
         let home = &mut self.home_kinds;
         if !home.pending.is_empty() {
             home.pending.clear();
             home.sent = None;
-            home.error = Some("設定の変更中に接続が切れました。".into());
+            home.error = Some(RESULT_LOST.into());
         }
     }
 }

@@ -509,7 +509,7 @@ impl Root {
         live.chat.reset_requests();
         let ids: Vec<_> = live.chat.pending.keys().cloned().collect();
         for id in ids {
-            self.chat_result(&id, Err("接続が切れたため、結果が分かりません。".into()), cx);
+            self.chat_result(&id, Err(RESULT_LOST.into()), cx);
         }
     }
 }
