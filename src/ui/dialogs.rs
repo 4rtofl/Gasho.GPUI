@@ -351,11 +351,12 @@ impl Dialog {
         match self {
             Self::ClonePalette(d) if d.step.in_input() => &[CLONE_QUERY],
             Self::WorktreeName(_) => &[WORKTREE_NAME],
-            Self::DeviceRename(_) => &[DEVICE_NAME],
-            Self::SessionRename(d) if d.notice.is_none() => &[SESSION_NAME],
+            // The name sent is passed over while it waits (gasho-web's `disabled={busy}`).
+            Self::DeviceRename(d) if !d.busy => &[DEVICE_NAME],
+            Self::SessionRename(d) if d.notice.is_none() && d.busy.is_none() => &[SESSION_NAME],
             Self::Reaction(_) => &[REACTION_NAME],
             Self::WorktreeNames(_) => &[NAMES_SEARCH, NAMES_REPLACE],
-            Self::SessionFork(d) if d.notice.is_none() => &[FORK_NAME],
+            Self::SessionFork(d) if d.notice.is_none() && d.busy.is_none() => &[FORK_NAME],
             Self::AccountAdd(d) => d.fields(),
             _ => &[],
         }
@@ -677,6 +678,9 @@ fn folder_repo_name(path: &str) -> &str {
 /// Whether 「登録する」 registers the folder typed in.
 /// Whether 「登録する」 of `machine` can be pressed: a folder typed in its field, the IME done with it, and the working
 /// server busy with no other.
+/// The names the dialogs send, typed in their fields: renaming a session, forking it and renaming a device.
+const SENT_NAMES: [usize; 3] = [SESSION_NAME, FORK_NAME, DEVICE_NAME];
+
 fn repos_ready(d: &Repos, machine: &str, field: &Entity<TextInput>, cx: &App) -> bool {
     let field = field.read(cx);
     d.busy_with(machine).is_none() && !field.text().trim().is_empty() && !field.is_composing()
@@ -802,14 +806,14 @@ impl Dialog {
                 stops.push(control(Control::Confirm, worktree_name_ready(d, inputs, cx)));
             }
             Self::DeviceRename(d) => {
-                stops.push((Stop::Field(DEVICE_NAME), true));
+                stops.push((Stop::Field(DEVICE_NAME), !d.busy));
                 stops.push(control(Control::Cancel, !d.busy));
                 stops.push(control(Control::Confirm, devices::rename_ready(d, inputs, cx)));
             }
             Self::SessionRename(d) if d.notice.is_some() => stops.push(control(Control::Cancel, true)),
             Self::SessionRename(d) => {
                 let field = inputs[SESSION_NAME].read(cx);
-                stops.push((Stop::Field(SESSION_NAME), true));
+                stops.push((Stop::Field(SESSION_NAME), d.busy.is_none()));
                 stops.push(control(Control::Cancel, d.busy.is_none()));
                 stops.push(control(
                     Control::Confirm,
@@ -3364,7 +3368,12 @@ impl Root {
             let field = match self.dialog_focus.repo_fields.get(&machine) {
                 Some(field) => field.clone(),
                 None => {
-                    let field = cx.new(|cx| TextInput::new(false, "", super::launcher::FOLDER_PLACEHOLDER, cx));
+                    // gasho-web's `FIELD` with `font-mono`.
+                    let field = cx.new(|cx| {
+                        TextInput::new(false, "", super::launcher::FOLDER_PLACEHOLDER, cx)
+                            .form()
+                            .font_mono()
+                    });
                     let id = machine.clone();
                     cx.subscribe(&field, move |this, _, event, cx| {
                         if matches!(event, super::input::InputEvent::Submit) {
@@ -3382,13 +3391,41 @@ impl Root {
         }
     }
 
-    /// A field of the registering dialog whose working server waits lets the focus go, as Chromium's does a field
-    /// disabled.
-    pub(super) fn blur_waiting_repo_field(&self, window: &mut Window, cx: &mut App) {
-        let waiting = self.dialog_focus.repo_fields.values().any(|field| {
-            let field = field.read(cx);
-            field.is_read_only() && field.focus_handle(cx).is_focused(window)
-        });
+    /// Nothing is typed in the name a dialog sent while it waits for the answer (gasho-web's `disabled={busy}`), and
+    /// the names of the others can be typed in.
+    pub(super) fn sync_name_fields(&mut self, cx: &mut Context<Self>) {
+        let waiting = match &self.screen {
+            Screen::Connected(live) => match &live.dialog {
+                Some(Dialog::SessionRename(d)) if d.busy.is_some() => Some(SESSION_NAME),
+                Some(Dialog::SessionFork(d)) if d.busy.is_some() => Some(FORK_NAME),
+                Some(Dialog::DeviceRename(d)) if d.busy => Some(DEVICE_NAME),
+                _ => None,
+            },
+            _ => None,
+        };
+        for index in SENT_NAMES {
+            let read_only = waiting == Some(index);
+            if self.inputs[index].read(cx).is_read_only() != read_only {
+                self.inputs[index].update(cx, |field, cx| {
+                    field.set_read_only(read_only);
+                    cx.notify();
+                });
+            }
+        }
+    }
+
+    /// A field that waits lets the focus go, as Chromium's does a field disabled: that of a working server waiting in
+    /// the registering dialog, or the name a dialog sent.
+    pub(super) fn blur_waiting_fields(&self, window: &mut Window, cx: &mut App) {
+        let waiting = self
+            .dialog_focus
+            .repo_fields
+            .values()
+            .chain(SENT_NAMES.iter().map(|&index| &self.inputs[index]))
+            .any(|field| {
+                let field = field.read(cx);
+                field.is_read_only() && field.focus_handle(cx).is_focused(window)
+            });
         if waiting {
             window.blur(cx);
         }

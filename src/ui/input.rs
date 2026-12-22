@@ -199,6 +199,8 @@ pub struct TextInput {
     form: bool,
     /// `font-mono text-xs`.
     mono: bool,
+    /// `font-mono` at the size it has.
+    font_mono: bool,
     /// Room kept at its right for a button over it (`pr-9`).
     right_room: f32,
     /// Its text is drawn as dots, and not copied (`type="password"`).
@@ -213,7 +215,7 @@ pub struct TextInput {
     /// `PromptInput` on a desktop (`enter = enterToSend ?? finePointer`).
     enter_sends: bool,
     /// Nothing can be typed or chosen in it (gasho-web's `disabled`: CodeMirror's `editable` off, while the working
-    /// server is offline).
+    /// server is offline, and an `input`'s while its dialog waits).
     read_only: bool,
     // The question card owns the Tab order because it also contains buttons and choices.
     question: bool,
@@ -863,6 +865,7 @@ impl TextInput {
             field: false,
             form: false,
             mono: false,
+            font_mono: false,
             right_room: 0.,
             masked: false,
             prompt: false,
@@ -973,7 +976,8 @@ impl TextInput {
         self.intercept = on;
     }
 
-    /// Whether nothing can be typed in it: it takes no focus, keys nor text then.
+    /// Whether nothing can be typed in it: it takes no focus, keys nor text then, and the pointer over it is the
+    /// arrow.
     pub fn set_read_only(&mut self, on: bool) {
         self.read_only = on;
     }
@@ -1012,6 +1016,12 @@ impl TextInput {
     /// In monospace, `text-xs` (`font-mono text-xs`).
     pub fn mono(mut self) -> Self {
         self.mono = true;
+        self
+    }
+
+    /// In monospace at the size it has (`font-mono`).
+    pub fn font_mono(mut self) -> Self {
+        self.font_mono = true;
         self
     }
 
@@ -1919,7 +1929,12 @@ impl Render for TextInput {
             .id(ElementId::from(("text-input", cx.entity_id().as_u64() as usize)))
             .key_context("TextInput")
             .track_focus(&self.focus)
-            .cursor(CursorStyle::IBeam)
+            // Chromium's `input:disabled { cursor: default }`.
+            .cursor(if self.read_only {
+                CursorStyle::Arrow
+            } else {
+                CursorStyle::IBeam
+            })
             .on_key_down(cx.listener(Self::on_key_down))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
@@ -1961,6 +1976,7 @@ impl Render for TextInput {
                     .border_color(if focused { border_hover() } else { border() })
             })
             .when(self.mono, |b| b.font_family(MONO).tw_text_xs())
+            .when(self.font_mono, |b| b.font_family(MONO))
             .when(self.right_room > 0., |b| b.pr(px(self.right_room)))
             // The field of a question's own answer (`min-h-8 rounded-lg bg-black/30 px-2.5 py-1.5 text-[13.5px]
             // ring-1 ring-white/[0.08] focus:ring-white/20`).

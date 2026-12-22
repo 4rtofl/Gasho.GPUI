@@ -678,7 +678,14 @@ pub(super) fn render_rename(
         .child(
             div()
                 .mt_4()
-                .child(field_label("名前").child(inputs[DEVICE_NAME].clone())),
+                // `disabled:opacity-60`, while the name sent waits.
+                .child(
+                    field_label("名前").child(
+                        div()
+                            .when(d.busy, |b| b.opacity(0.6))
+                            .child(inputs[DEVICE_NAME].clone()),
+                    ),
+                ),
         )
         .children(error_text(d.error.clone()).map(|e| div().mt_2().child(e)))
         .child(
