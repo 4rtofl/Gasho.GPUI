@@ -694,6 +694,28 @@ fn enter_stops_the_background_task_whose_button_tab_comes_to(app: &mut TestAppCo
     assert_eq!(wire.get("taskId"), None, "all of them");
 }
 
+// As a browser brings the control the focus comes to into view, in the box the tasks scroll in.
+#[gpui::test]
+fn tab_brings_the_stop_button_of_a_background_task_out_of_view_into_it(app: &mut TestAppContext) {
+    let (root, cx) = session(app, true, json!([]), json!([]));
+    let tasks: Vec<Value> = (0..8)
+        .map(|i| json!({"id": format!("b{i}"), "kind": "shell", "title": "試験を見張る", "command": "npm test"}))
+        .collect();
+    change(&root, cx, json!({"background": tasks}));
+    let in_view = |root: &Entity<Root>, cx: &mut VisualTestContext, button: &'static str| {
+        redraw(root, cx);
+        let list = cx.debug_bounds("background-tasks").expect("the list");
+        let button = cx.debug_bounds(button).expect("the button");
+        button.top() >= list.top() && button.bottom() <= list.bottom()
+    };
+    assert!(!in_view(&root, cx, "stop-task-7"), "more than the box shows");
+    tab_to(&root, cx, "over:stop-task-b7");
+    assert!(in_view(&root, cx, "stop-task-7"));
+    assert!(!in_view(&root, cx, "stop-task-0"));
+    tab_to(&root, cx, "over:stop-task-b0");
+    assert!(in_view(&root, cx, "stop-task-0"));
+}
+
 // gasho-web's `ScrollProgressNav`, a trigger of Radix's menu: Enter opens the list at its first message, whose keys it
 // then takes, and Esc closes it with the focus on the pill. Pressed by the mouse, the list has the keys at once.
 #[gpui::test]
