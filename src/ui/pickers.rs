@@ -142,13 +142,6 @@ impl Tool {
         }
     }
 
-    fn description(self) -> &'static str {
-        match self {
-            Self::Ultracode => "どの作業も複数のエージェントで進める（このセッションだけ）",
-            Self::Fast => "出力を速くする（このセッションだけ。使用量のクレジットを使う）",
-        }
-    }
-
     fn id(self) -> &'static str {
         match self {
             Self::Ultracode => "ultracode",
@@ -195,8 +188,9 @@ impl Pickers {
             let back = Choice {
                 id: BACK.into(),
                 name: "戻る".into(),
-                description: None,
+                note: None,
                 now: false,
+                default: false,
             };
             let opened = std::iter::once(back).chain(self.more.iter().cloned()).collect();
             self.upper = std::mem::replace(&mut self.models, opened);
@@ -283,11 +277,22 @@ fn with_more(listed: model::Listed) -> (Vec<Choice>, Vec<Choice>) {
         top.push(Choice {
             id: MORE.into(),
             name: "その他のモデル".into(),
-            description: None,
+            note: None,
             now: false,
+            default: false,
         });
     }
     (top, listed.more)
+}
+
+/// The id of the row of the model `id` in Claude Code's list `models` and `more`: the default's is that of the model it
+/// stands for, where the list marks one ([`Choice::default`]).
+fn row_of(id: &str, models: &[Choice], more: &[Choice]) -> String {
+    let marked = || models.iter().chain(more).find(|m| m.default);
+    match (id == "default").then(marked).flatten() {
+        Some(model) => model.id.clone(),
+        None => id.to_owned(),
+    }
 }
 
 /// The buttons of `session`'s message box, with what is `picks`ed: none for an agent that neither is Claude Code nor
@@ -296,6 +301,7 @@ pub(super) fn pickers(
     machine: &MachineInfo,
     session: &SessionInfo,
     picks: &Picks,
+    now: f64,
     catalog: Option<&[CatalogModel]>,
 ) -> Option<Pickers> {
     let agent = session.agent();
@@ -322,10 +328,6 @@ pub(super) fn pickers(
             current
         }
     });
-    let current_id = match &current {
-        Some(Current::Model(id)) => Some(id.clone()),
-        _ => None,
-    };
     let api = api_connection(machine, session);
     let picked = picks.model.as_deref().filter(|m| {
         api.is_none()
@@ -345,6 +347,8 @@ pub(super) fn pickers(
             None => (
                 model::claude_choices(
                     &machine.models,
+                    machine.models_at,
+                    now,
                     current.as_ref(),
                     session.model.as_deref(),
                     can_pick_fable,
@@ -354,6 +358,10 @@ pub(super) fn pickers(
             ),
         },
         None => (Vec::new(), Vec::new()),
+    };
+    let current_id = match &current {
+        Some(Current::Model(id)) => Some(row_of(id, &models, &more)),
+        _ => None,
     };
     let listed = |id: &str| models.iter().chain(&more).find(|m| m.id == id);
     let shown = picked
@@ -391,10 +399,11 @@ pub(super) fn pickers(
 }
 
 /// The buttons of the session screen's message box (gasho-web's `Composer`, `views/session.tsx`): for Claude Code, its
-/// models with the default among them ([`model::session_choices`]), the one picked or used shown (the default while
-/// that is not known), its effort levels, and Ultracode and Fast on the button of the `tools` (the trial feature
-/// [`PROMPT_TOOLS`](gasho_gpui::state::PROMPT_TOOLS)), or else Ultracode in the effort menu; for an agent that lists
-/// its own models, as in a chat. None for another agent, or one whose list did not come through.
+/// models with the default among them, or marked on the model it stands for ([`model::session_choices`]), the one
+/// picked or used shown (the default while that is not known), its effort levels, and Ultracode and Fast on the button
+/// of the `tools` (the trial feature [`PROMPT_TOOLS`](gasho_gpui::state::PROMPT_TOOLS)), or else Ultracode in the
+/// effort menu; for an agent that lists its own models, as in a chat. None for another agent, or one whose list did not
+/// come through.
 pub(super) fn session_pickers(
     machine: &MachineInfo,
     session: &SessionInfo,
@@ -433,10 +442,6 @@ pub(super) fn session_pickers(
             current
         }
     });
-    let current_id = match &current {
-        Some(Current::Model(id)) => Some(id.clone()),
-        _ => None,
-    };
     let api = api_connection(machine, session);
     let picked = picks.model.as_deref().filter(|m| {
         api.is_none()
@@ -467,18 +472,19 @@ pub(super) fn session_pickers(
         },
         None => (Vec::new(), Vec::new()),
     };
+    let current_id = match &current {
+        Some(Current::Model(id)) => Some(row_of(id, &models, &more)),
+        _ => None,
+    };
     let shown = if api.is_some() {
         KEEP.into()
     } else {
-        picked
-            .map(str::to_owned)
-            .or_else(|| {
-                current.as_ref().map(|c| match c {
-                    Current::Model(id) => id.clone(),
-                    Current::Keep => KEEP.into(),
-                })
-            })
-            .unwrap_or_else(|| "default".into())
+        match (picked, &current) {
+            (Some(id), _) => row_of(id, &models, &more),
+            (None, Some(Current::Model(id))) => row_of(id, &models, &more),
+            (None, Some(Current::Keep)) => KEEP.into(),
+            (None, None) => row_of("default", &models, &more),
+        }
     };
     let effort = picks.effort.clone().or_else(|| session.effort.clone());
     let efforts = offers("effort")
@@ -525,8 +531,8 @@ pub(super) fn session_pickers(
 }
 
 /// The id of the model of the session screen's list that the next message runs on: the one picked, else the one the
-/// session uses ([`KEEP`] where the list does not have it), else the default. [`KEEP`] for a session of an API
-/// connection, which runs its own.
+/// session uses ([`KEEP`] where the list does not have it), else the default; the model the default stands for where
+/// the `catalog` has it, as the list shows it. [`KEEP`] for a session of an API connection, which runs its own.
 pub(super) fn next_claude_model(
     machine: &MachineInfo,
     session: &SessionInfo,
@@ -536,13 +542,19 @@ pub(super) fn next_claude_model(
     if api_connection(machine, session).is_some() {
         return KEEP.into();
     }
-    picks.model.clone().unwrap_or_else(|| {
-        match model::current(&model_names(machine, catalog), session.model.as_deref()) {
+    let label = session.model.as_deref();
+    let next = picks
+        .model
+        .clone()
+        .unwrap_or_else(|| match model::current(&model_names(machine, catalog), label) {
             Some(Current::Model(id)) => id,
             Some(Current::Keep) => KEEP.into(),
             None => "default".into(),
-        }
-    })
+        });
+    match catalog.and_then(|c| model::catalog_default(c, label)) {
+        Some(model) if next == "default" => model.to_owned(),
+        _ => next,
+    }
 }
 
 /// The API connection `session` runs with (gasho-web's `otherAccount(…)?.api`): its model is the only one offered, and
@@ -861,14 +873,8 @@ fn menu_title(title: &'static str) -> impl IntoElement {
 }
 
 /// The item of `tool`, the `row`th of its menu, which itself is the checkbox (gasho-web's `DropdownMenu.CheckboxItem`):
-/// its icon, its name with いまオン while the session uses it, what it does or 送るときに切り替えます while what is
-/// picked differs, and the switch. It keeps the menu open.
+/// its icon, its name and the switch. It keeps the menu open.
 fn tool_row(tool: Tool, switch: Switch, row: usize, lit: bool, on: &Listeners<Root>) -> gpui::Stateful<gpui::Div> {
-    let description = if switch.pending() {
-        "送るときに切り替えます"
-    } else {
-        tool.description()
-    };
     let now = switch.current;
     let icon_color = tool.colors().0;
     menu_item((tool.id(), row), lit, on)
@@ -878,22 +884,7 @@ fn tool_row(tool: Tool, switch: Switch, row: usize, lit: bool, on: &Listeners<Ro
             16.,
             if switch.value { rgb(icon_color) } else { SUBTLE_FG() },
         ))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(menu_name(tool.name().into()))
-                        .when(now, |b| b.child(now_badge("いまオン"))),
-                )
-                .child(menu_description(description.into())),
-        )
+        .child(menu_name(tool.name().into()).flex_1())
         .child(switch_look(tool, switch.value))
         .on_click(on.listener(move |this: &mut Root, _: &ClickEvent, _, cx| this.toggle_prompt_tool(tool, now, cx)))
 }
@@ -964,33 +955,16 @@ fn effort_menu_button(
 }
 
 /// The effort menu by its button (gasho-web's `EffortPicker`'s `DropdownMenu.Content`, `w-64 p-1.5 text-sm`, its
-/// `ring-1` outside those 256px, as wide inside its border here): the
-/// title Effort, the levels with what each does (いま on the session's, a check on the one picked), and ultracode
-/// under a line, which keeps the menu open.
+/// `ring-1` outside those 256px, as wide inside its border here): the title Effort, the names of the levels with a check
+/// on the one picked, and ultracode under a line, which keeps the menu open.
 fn effort_menu(pickers: &Pickers, slider: &Slider, keys: Keys<'_>, on: &Listeners<Root>) -> impl IntoElement + use<> {
     let active = keys.active;
     let levels = slider.levels.iter().enumerate().map(|(i, level)| {
         let pick = pickers.pick_effort(level.id.clone());
         let picked = slider.value.as_ref() == Some(&level.id);
-        let now = slider.current.as_ref() == Some(&level.id);
         menu_item(("effort", i), active == Some(i), on)
             .debug_selector(move || format!("effort-row-{i}"))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(menu_name(level.name.clone()))
-                            .when(now, |b| b.child(now_badge("いま"))),
-                    )
-                    .when_some(level.description.clone(), |b, d| b.child(menu_description(d.into()))),
-            )
+            .child(menu_name(level.name.clone()).flex_1())
             .when(picked, |b| b.child(icon("check", 16., rgb(MENU_FG))))
             .on_click(
                 on.listener(move |this: &mut Root, _: &ClickEvent, window: &mut Window, cx| {
@@ -1052,7 +1026,7 @@ pub(super) fn menu_item(id: (&'static str, usize), lit: bool, on: &Listeners<Roo
         .on_hover(on.listener(move |this: &mut Root, hovered: &bool, _, cx| this.hover_list_row(row, *hovered, cx)))
 }
 
-pub(super) fn menu_name(name: String) -> impl IntoElement {
+pub(super) fn menu_name(name: String) -> gpui::Div {
     div()
         .min_w_0()
         .truncate()
@@ -1067,20 +1041,6 @@ pub(super) fn menu_description(text: SharedString) -> impl IntoElement {
         .text_size(px(12.))
         .line_height(px(12. * 20. / 14.))
         .text_color(SUBTLE_FG())
-        .child(text)
-}
-
-/// The effort menu's mark of what the session uses now (gasho-web's `NowBadge`): いま, or いまオン on ultracode.
-fn now_badge(text: &'static str) -> impl IntoElement {
-    div()
-        .flex_none()
-        .rounded_full()
-        .bg(rgba(0xffffff14))
-        .px(px(6.))
-        .py(px(1.))
-        .text_size(px(10.5))
-        .line_height(px(10.5 * 20. / 14.))
-        .text_color(NEUTRAL_400())
         .child(text)
 }
 
@@ -1177,10 +1137,11 @@ fn tipped(id: &'static str, tip: impl Into<SharedString>, button: impl IntoEleme
 struct ModelRow {
     kind: RowKind,
     name: String,
-    /// Under the name: what the model is, or on 「その他のモデル」, the one of its models that is picked.
+    /// Under the name: that the model of an API connection cannot be switched, or on 「その他のモデル」, the one of its
+    /// models that is picked.
     note: Option<String>,
-    /// The session uses it now.
-    now: bool,
+    /// The default stands for it: it has the badge 「既定」.
+    default: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1207,14 +1168,14 @@ fn model_rows(pickers: &Pickers) -> Vec<ModelRow> {
                     RowKind::Model {
                         picked: id == pickers.model,
                     },
-                    m.description.clone(),
+                    m.note.clone(),
                 ),
             };
             ModelRow {
                 kind,
                 name,
                 note,
-                now: m.now,
+                default: m.default,
             }
         })
         .collect()
@@ -1307,10 +1268,16 @@ impl RenderOnce for ModelList {
     }
 }
 
-/// The `at`th row of the model list: its name with いま on the session's, its note, and a check on the one picked; a ›
-/// on 「その他のモデル」, and on 戻る a ‹ and its name alone, gray, in a lower row.
+/// The `at`th row of the model list: its name, with 「既定」 on the model the default stands for, its note, and a check
+/// on the one picked; a › on 「その他のモデル」, and on 戻る a ‹ and its name alone, gray. A row with nothing under its
+/// name is lower.
 fn model_row(row: ModelRow, at: usize, lit: bool, on: &Listeners<Root>) -> gpui::Stateful<gpui::Div> {
-    let ModelRow { kind, name, note, now } = row;
+    let ModelRow {
+        kind,
+        name,
+        note,
+        default,
+    } = row;
     let back = kind == RowKind::Back;
     let mark = |what: &'static str, name: &'static str, ink: Hsla| {
         div()
@@ -1325,7 +1292,7 @@ fn model_row(row: ModelRow, at: usize, lit: bool, on: &Listeners<Root>) -> gpui:
         .id(("model-row", at))
         .debug_selector(move || format!("model-row-{at}"))
         .w_full()
-        .min_h(px(if back { 40. } else { 48. }))
+        .min_h(px(if note.is_none() { 40. } else { 48. }))
         .flex()
         .items_center()
         .gap_3()
@@ -1360,9 +1327,10 @@ fn model_row(row: ModelRow, at: usize, lit: bool, on: &Listeners<Root>) -> gpui:
                                 .text_color(if back { gray } else { ink })
                                 .child(name),
                         )
-                        .when(now, |b| {
+                        .when(default, |b| {
                             b.child(
                                 div()
+                                    .debug_selector(move || format!("model-default-{at}"))
                                     .flex_none()
                                     .rounded_full()
                                     .bg(rgba(0xffffff14))
@@ -1372,7 +1340,7 @@ fn model_row(row: ModelRow, at: usize, lit: bool, on: &Listeners<Root>) -> gpui:
                                     .line_height(relative(1.5))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(gray)
-                                    .child("いま"),
+                                    .child("既定"),
                             )
                         }),
                 )
@@ -1396,8 +1364,8 @@ fn model_row(row: ModelRow, at: usize, lit: bool, on: &Listeners<Root>) -> gpui:
 }
 
 /// A model's name in the list or on the button, with 「CVP」 after the model while the session runs in the program
-/// and the program reaches the model ([`cvp_model_label`]), and the state that says why: the default by the model it
-/// runs ("既定（Sonnet 5.5 CVP）"), none where that is not known ("既定").
+/// and the program reaches the model ([`cvp_model_label`]), and the state that says why: the default's own row by the
+/// model it runs ("既定（Sonnet 5.5 CVP）"), none where that is not known ("既定").
 fn cvp_name<'a>(name: &str, cvp: Option<&'a SessionCvp>) -> (String, Option<&'a SessionCvp>) {
     match name.strip_prefix("既定（").and_then(|rest| rest.strip_suffix('）')) {
         Some(model) => (
@@ -1429,6 +1397,7 @@ fn model_chevron(open: bool, ink: Hsla) -> impl IntoElement {
 /// The dot on a button whose pick differs from what the session uses now (gasho-web's `PendingDot`).
 fn pending_dot() -> impl IntoElement {
     div()
+        .debug_selector(|| "pending-dot".into())
         .absolute()
         .top(px(6.))
         .right(px(4.))
