@@ -1566,7 +1566,14 @@ fn render_sent_prompts(
                             .on_click(move |_, _, cx| {
                                 let _ = root.update(cx, |this, cx| this.pick_sent_prompt(row, cx));
                             })
-                            .child(div().flex_1().min_w_0().line_clamp(2).child(item.label.clone()))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .line_clamp(2)
+                                    .text_ellipsis()
+                                    .child(item.label.clone()),
+                            )
                             .children(
                                 times[index]
                                     .clone()
@@ -4321,7 +4328,7 @@ mod motion_tests {
 }
 
 #[cfg(all(test, target_os = "linux"))]
-mod layer_tests {
+pub(super) mod layer_tests {
     use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
     use super::super::Screen;
@@ -4973,7 +4980,23 @@ mod layer_tests {
 
     /// The test platform's text system, which writes down each line it is asked to lay out: what the window draws.
     #[derive(Default)]
-    struct Written(std::sync::Mutex<Vec<String>>);
+    pub(in crate::ui) struct Written(std::sync::Mutex<Vec<String>>);
+
+    impl Written {
+        /// Whether a line of `text` was drawn cut short, with 「…」 at its end.
+        pub(in crate::ui) fn cut(&self, text: &str) -> bool {
+            let lines = self.0.lock().expect("not poisoned");
+            lines
+                .iter()
+                .filter_map(|line| line.strip_suffix('…'))
+                .any(|kept| !kept.is_empty() && text.contains(kept))
+        }
+
+        /// Forgets what was drawn so far.
+        pub(in crate::ui) fn clear(&self) {
+            self.0.lock().expect("not poisoned").clear();
+        }
+    }
 
     impl gpui::PlatformTextSystem for Written {
         fn add_fonts(&self, fonts: Vec<std::borrow::Cow<'static, [u8]>>) -> gpui::Result<()> {
@@ -5230,6 +5253,44 @@ mod layer_tests {
         let [open, count, errors] = line(cx);
         assert_eq!(count.left() - open.left(), px(count_left), "open");
         assert_eq!(open.right() - errors.right(), px(10.), "open");
+    }
+
+    // 4rtofl/Gasho.Epic#1239 (V2), as the browser's `line-clamp-2` of an item in gasho-web's `ScrollProgressNav`. The
+    // line breaks of a message are spaces there.
+    #[test]
+    fn a_message_of_the_list_of_those_sent_past_two_lines_is_cut_with_an_ellipsis() {
+        const SHORT: &str = "直して";
+        let long = "ログインの画面を直し、試験を足してください。".repeat(12);
+        let written = std::sync::Arc::new(Written::default());
+        let mut cx = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        root.update(cx, |root, cx| {
+            sending(root, true, &[], vec![]);
+            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            let said = |i: usize| serde_json::json!({"uuid": format!("a{i}"), "role": "assistant", "blocks": [{"type": "text", "text": format!("{i} 行目")}]});
+            let sent = |id: &str, text: &str| serde_json::json!({"uuid": id, "role": "user", "blocks": [{"type": "text", "text": text}]});
+            let entries: Vec<_> = [sent("u0", &long), sent("u1", SHORT)]
+                .into_iter()
+                .chain((0..100).map(said))
+                .collect();
+            transcript.entries = serde_json::from_value(entries.into()).expect("the entries");
+            transcript.revision += 1;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        // Read at its end, the messages sent are above, and the pill is there.
+        root.update(cx, |root, cx| {
+            root.detail_mut().expect("the session is open").scroll_to_bottom();
+            root.parts.conversation.update(cx, |_, cx| cx.notify());
+        });
+        cx.run_until_parked();
+        // The pill says the last message sent, the short one.
+        written.clear();
+        root.update_in(cx, |root, window, cx| root.toggle_sent_prompts(window, cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("sent-prompt-1").is_some(), "both are listed");
+        assert!(written.cut(&long));
+        assert!(!written.cut(SHORT), "it fits");
     }
 
     // As Radix's menu takes the focus from the field that had it.
