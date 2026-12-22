@@ -1,0 +1,27 @@
+state first = 1
+state factor = 2
+state cap = 30
+state jitter = true
+state place = ""
+let waits = range(0, 10).map(i => min(cap, first * pow(factor, i)))
+let points = waits.map((w, i) => ({ x: `${i + 1}`, y: round(w, 1) }))
+let before = count(waits.filter(w => w < cap))
+
+<Card title="再接続の待ち方" theme="ink" source="下の 3 つの値からの計算。実測ではない">
+  <Plot height={170} min={0} unit="秒" label="1〜10 回目の再接続の前に待つ秒数。上限に届くと、それ以上は伸びない">
+    <Series points={points} kind="bar" color="accent" label="待ち時間" />
+  </Plot>
+  <Slider bind={first} label="はじめの待ち時間" min={0.1} max={5} step={0.1} unit="秒" assumed />
+  <Slider bind={factor} label="伸ばす割合" min={1} max={3} step={0.1} unit="倍" assumed />
+  <Slider bind={cap} label="上限" min={5} max={120} step={5} unit="秒" assumed />
+  <Checkbox bind={jitter} label="待ち時間をばらつかせる（0 秒〜計算値の間で乱数）" switch />
+  <Stack direction="row">
+    <Value label="5 回目までの待ちの合計" value={round(sum(waits.filter((w, i) => i < 5)), 1)} format={{ unit: "秒", digits: 1 }} />
+    <Value label="10 回目までの待ちの合計" value={round(sum(waits), 1)} format={{ unit: "秒", digits: 1 }} />
+    <Value label="上限に届く回" value={before < 10 ? `${before + 1} 回目` : "11 回目以降"} />
+  </Stack>
+  <Text style="small">n 回目の待ち = min(上限, はじめ × 割合^(n−1))。図と合計は、ばらつかせる前の値で、接続を試す時間は含まない。</Text>
+  <Field bind={place} label="実装する場所（言語やファイルのパス）" placeholder="例：TypeScript、src/connection.ts" />
+  <Send text={`再接続の待ち方を次の値で実装してください。はじめの待ち時間 ${round(first, 1)} 秒、伸ばす割合 ${round(factor, 1)} 倍、上限 ${cap} 秒。n 回目の待ちは min(上限, はじめ × 割合^(n−1))。${jitter ? "実際の待ちは 0 秒から計算値の間の乱数にする。" : "ばらつきは付けない。"}接続に成功したら 1 回目の待ちに戻す。実装する場所：${place}`} when={place != ""} starts>この値で実装を頼む</Send>
+  <Reset>初めの値に戻す</Reset>
+</Card>

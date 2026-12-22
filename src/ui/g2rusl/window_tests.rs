@@ -10,7 +10,9 @@ use std::time::Duration;
 
 use gasho_gpui::config;
 use gasho_gpui::state::CommandResult;
-use gpui::{Bounds, Entity, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext, point, px, size};
+use gpui::{
+    Bounds, Entity, Modifiers, MouseButton, MouseDownEvent, Pixels, TestAppContext, VisualTestContext, point, px, size,
+};
 use serde_json::{Value, json};
 
 use super::card::{self, Card};
@@ -28,6 +30,7 @@ const HELIX: &str = include_str!("../../../tests/fixtures/g2rusl/helix.g2");
 const LIVE: &str = include_str!("../../../tests/fixtures/g2rusl/live.g2");
 const PARTS: &str = include_str!("../../../tests/fixtures/g2rusl/parts.g2");
 const PEOPLE: &str = include_str!("../../../tests/fixtures/g2rusl/people.g2");
+const RECONNECT: &str = include_str!("../../../tests/fixtures/g2rusl/reconnect.g2");
 const RETRY: &str = include_str!("../../../tests/fixtures/g2rusl/retry.g2");
 const SUN: &str = include_str!("../../../tests/fixtures/g2rusl/sun.g2");
 
@@ -36,6 +39,28 @@ const STARTS: &str = r#"state many = 3
 <Card title="始める">
   <Step bind={many} label="台数" min={1} max={5} />
   <Send text={`${many} 台で始めてください。`} starts>始める</Send>
+</Card>"#;
+
+/// A card with one of each control, low enough for all to be seen.
+const CONTROLS: &str = r#"state many = 3
+state name = ""
+state tone = "all"
+state look = "line"
+state plan = "A"
+state on = true
+state page = 2
+<Card title="操作">
+  <Slider bind={many} label="数" min={1} max={5} step={1} />
+  <Field bind={name} label="名前" />
+  <Select bind={tone} label="絞る"><Option value="all" label="すべて" /><Option value="done" label="済み" /></Select>
+  <Segment bind={look} label="形"><Option value="line" label="線" /><Option value="bar" label="棒" /></Segment>
+  <Choice bind={plan} label="案"><Option value="A" /></Choice>
+  <Checkbox bind={on} label="出す" switch />
+  <Step bind={page} label="ページ" min={1} max={5} />
+  <Disclosure summary="ほか">中身</Disclosure>
+  <Link href="https://example.com/">外の頁</Link>
+  <Send text={`${many}`}>送る</Send>
+  <Reset>戻す</Reset>
 </Card>"#;
 
 /// A reply with the card of `source` between two lines, as gasho-daemon sends it.
@@ -142,7 +167,9 @@ fn a_card_is_drawn_in_place_of_its_ticket_and_the_words_around_it_stay() {
 // 完了の条件 1: every kind of part is drawn, and none makes the window fail, on every ground.
 #[test]
 fn every_part_and_every_kind_of_drawing_is_drawn() {
-    for source in [BEATS, CHECKLIST, CHOOSE, GEAR, HELIX, PARTS, PEOPLE, RETRY, SUN] {
+    for source in [
+        BEATS, CHECKLIST, CHOOSE, GEAR, HELIX, PARTS, PEOPLE, RECONNECT, RETRY, SUN,
+    ] {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, source);
         assert!(is_shown(cx, "g2-card"), "{source}");
@@ -323,6 +350,74 @@ fn what_starts_work_is_pulled_to_its_end_or_sent_with_enter() {
     assert_eq!(next()["text"], "3 台で始めてください。");
 }
 
+/// The mouse pressed on `selector` with `clicks` clicks, moved to the end of the reply, and what is picked of the text
+/// then.
+fn picked_from(
+    root: &Entity<Root>,
+    cx: &mut VisualTestContext,
+    selector: &'static str,
+    clicks: usize,
+) -> Option<String> {
+    let from = shown(cx, selector).center();
+    let picks = root.read_with(cx, |root, _| root.detail_ref().expect("open").text_picks.clone());
+    let last = "後の文です。";
+    let to = picks.place_in(last, last.len()).expect("the last line is drawn");
+    cx.simulate_mouse_move(from, None, Modifiers::none());
+    cx.simulate_event(MouseDownEvent {
+        button: MouseButton::Left,
+        position: from,
+        modifiers: Modifiers::none(),
+        click_count: clicks,
+        first_mouse: false,
+    });
+    let pressed = picks.text();
+    cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+    let picked = picks.text().or(pressed);
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    picked
+}
+
+// 完了の条件 2: a control moved or pressed twice picks nothing of the text near it, and lets go of what was picked.
+#[test]
+fn a_drag_from_a_control_picks_no_text() {
+    let controls = [
+        "g2-slider-many",
+        "g2-name",
+        "g2-tone",
+        "g2-look-1",
+        "g2-plan-0",
+        "g2-on",
+        "g2-page-next",
+        "g2-open-0",
+        "g2-link",
+        "g2-send",
+        "g2-reset",
+        "g2-show-words",
+        "g2-copy",
+    ];
+    for (source, controls) in [
+        (CONTROLS, &controls[..]),
+        (STARTS, &["g2-pull"]),
+        (SUN, &["g2-moving", "g2-press-pick-4"]),
+    ] {
+        for control in controls {
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, source);
+            wide(&root, cx, 1400.);
+            cx.simulate_resize(size(px(1400.), px(1600.)));
+            settle(&root, cx);
+            assert!(
+                picked_from(&root, cx, "g2-title", 1).is_some(),
+                "the text of a card is picked"
+            );
+            for clicks in [1, 2] {
+                assert_eq!(picked_from(&root, cx, control, clicks), None, "{control}, {clicks}");
+                settle(&root, cx);
+            }
+        }
+    }
+}
+
 // 完了の条件 6: what is picked, moved and sent with the keys alone.
 #[test]
 fn a_card_is_worked_with_the_keys_alone() {
@@ -412,6 +507,45 @@ fn a_picture_is_beside_the_rest_where_there_is_room_and_nothing_goes_out_of_a_na
     wide(&root, cx, 480.);
     let (picture, rest) = (shown(cx, "g2-picture"), shown(cx, "g2-rest"));
     assert!(picture.bottom() <= rest.top(), "{picture:?} over {rest:?}");
+}
+
+// 完了の条件 7: beside many controls, the picture is where it is seen as the conversation is scrolled.
+#[test]
+fn the_picture_of_a_high_card_stays_in_sight() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, RECONNECT);
+    cx.simulate_resize(size(px(1400.), px(700.)));
+    settle(&root, cx);
+    let scroll = root.read_with(cx, |root, _| root.detail_ref().expect("open").paging.scroll.clone());
+    let to = |cx: &mut VisualTestContext, y: Pixels| {
+        scroll.set_offset(point(px(0.), y));
+        settle(&root, cx);
+        (shown(cx, "g2-picture"), shown(cx, "g2-rest"))
+    };
+    let (picture, rest) = to(cx, px(0.));
+    let view = scroll.bounds();
+    assert!(rest.size.height > view.size.height, "{rest:?} in {view:?}");
+    assert!(
+        (picture.top() - rest.top()).abs() < px(1.),
+        "{picture:?} beside {rest:?}"
+    );
+
+    // Its top 100 over what is seen.
+    let away = view.top() - rest.top() - px(100.);
+    let (picture, rest) = to(cx, away);
+    assert!(
+        (rest.top() - view.top() + px(100.)).abs() < px(1.),
+        "{rest:?} in {view:?}"
+    );
+    assert!(
+        (picture.top() - view.top() - px(20.)).abs() < px(1.),
+        "{picture:?} in {view:?}"
+    );
+    let (picture, rest) = to(cx, px(-9999.));
+    assert!(
+        picture.bottom() <= rest.bottom() + px(0.5),
+        "{picture:?} beside {rest:?}"
+    );
 }
 
 /// How often the conversation and its layer were drawn.

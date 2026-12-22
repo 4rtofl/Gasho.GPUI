@@ -238,6 +238,23 @@ fn the_sides_and_the_sliders_fit_their_room() {
     assert_eq!(layout::value_size(1, true, false), 44.);
 }
 
+// 完了の条件 7: in the middle of a card not much higher than it is; in one that is, where it can be seen.
+#[test]
+fn a_picture_is_in_the_middle_or_where_it_is_seen_in_a_high_card() {
+    let edge = 20.;
+    // Whatever is seen of it.
+    assert_eq!(layout::picture_top(460., 230., (-20., 480.), edge), 115.);
+    assert_eq!(layout::picture_top(460., 230., (200., 480.), edge), 115.);
+    assert_eq!(layout::picture_top(200., 200., (-20., 220.), edge), 0.);
+    // At the top, then under the edge of what is seen, and no further than the end of the card.
+    assert_eq!(layout::picture_top(900., 200., (-20., 400.), edge), 0.);
+    assert_eq!(layout::picture_top(900., 200., (300., 720.), edge), 320.);
+    assert_eq!(layout::picture_top(900., 200., (850., 920.), edge), 700.);
+    // Higher than what is seen, its end comes before it stays.
+    assert_eq!(layout::picture_top(1500., 600., (100., 500.), edge), 0.);
+    assert_eq!(layout::picture_top(1500., 600., (400., 800.), edge), 180.);
+}
+
 // 完了の条件 9: a frame of a drawing leaves the conversation as it is, and a change of what it lays out does not.
 #[test]
 fn a_tree_whose_drawing_alone_moved_is_laid_out_alike() {
