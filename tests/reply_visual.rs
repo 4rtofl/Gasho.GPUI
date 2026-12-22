@@ -11,6 +11,7 @@
 //! `fixtures/reply_visuals_format.json` what its `lib/reply-visuals/format.ts` (`formatters(format).full`) writes of
 //! numbers: both written by running them, at 4rtofl/Gasho.Web@9027947.
 
+use gasho_gpui::i18n::{ENGLISH, use_language_on_this_thread};
 use gasho_gpui::markdown::{Block, Html, parse};
 use gasho_gpui::reply_visual::{self, COMPONENTS, DATA_TABLE, Format, Table};
 use serde_json::{Value, json};
@@ -391,4 +392,16 @@ fn ticks_omit_units_compact_currency_and_keep_seconds() {
     assert_eq!(time(59.5), "1:00");
     assert_eq!(time(500.), "8:20");
     assert_eq!(time(3601.), "1:00:01");
+}
+
+#[test]
+fn numbers_and_lengths_are_written_as_the_language_writes_them() {
+    let full = |format: Value, n| Format::read(Some(&format)).unwrap().full(n);
+    let tick = |format: Value, n| Format::read(Some(&format)).unwrap().tick(n);
+    assert_eq!(full(json!({"style":"duration"}), 500.), "8 分 20 秒");
+    use_language_on_this_thread(&ENGLISH);
+    assert_eq!(full(json!({"style":"duration"}), 500.), "8 min 20 sec");
+    assert_eq!(full(json!({"style":"duration"}), 3900.), "1 hr 5 min");
+    assert_eq!(tick(json!({"digits":0}), 12_345.), "12.3K");
+    assert_eq!(tick(json!({"digits":0}), 999_960.), "1M");
 }

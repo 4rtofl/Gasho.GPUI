@@ -2409,6 +2409,25 @@ mod tests {
         &live.route
     }
 
+    // 4rtofl/Gasho.Epic#1290
+    #[test]
+    fn the_count_of_the_sessions_waiting_is_lit_whatever_the_language() {
+        let of = |count| dashboard::StateCount {
+            count,
+            ..Default::default()
+        };
+        let lit = |state: State, count| state.card(&of(count), 1, false).value_color.is_some();
+        for language in [&i18n::JAPANESE, &i18n::ENGLISH] {
+            i18n::use_language_on_this_thread(language);
+            assert!(lit(State::Waiting, 1), "{language:?}");
+            assert!(!lit(State::Waiting, 0) && !lit(State::Busy, 1) && !lit(State::Idle, 1));
+        }
+        i18n::use_language_on_this_thread(&i18n::ENGLISH);
+        assert_eq!(State::Waiting.card(&of(1), 1, false).label, "Waiting for you");
+        i18n::use_language_on_this_thread(&i18n::JAPANESE);
+        assert_eq!(State::Waiting.card(&of(1), 1, false).label, "確認待ち");
+    }
+
     #[test]
     fn a_notification_selected_opens_its_session_and_every_one_is_read_at_once() {
         gpui_platform::headless().run(|cx| {

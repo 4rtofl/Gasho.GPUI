@@ -7,6 +7,7 @@ use gasho_gpui::dashboard::{
     recent_operations, sent_trend, session_tokens_title, share, status_summary, token_day_of, token_trend,
     tokens_period, waiting_count, waiting_label, waiting_text,
 };
+use gasho_gpui::i18n::{ENGLISH, use_language_on_this_thread};
 use gasho_gpui::state::{
     BackgroundTask, MAX_OPERATIONS, MachineHookEvent, MachineInfo, MachineMemory, PermissionRequestInfo, SessionInfo,
     SessionProfile, SessionStatus, TokenUsage,
@@ -251,6 +252,40 @@ fn writes_numbers_in_japanese_at_a_glance() {
     assert_eq!(compact(99_999_999), "1億");
     assert_eq!(compact(120_000_000), "1.2億");
     assert_eq!(compact(3_000_000_000_000), "3兆");
+}
+
+#[test]
+fn numbers_at_a_glance_are_in_the_units_of_the_language() {
+    use_language_on_this_thread(&ENGLISH);
+    for (n, said) in [
+        (999, "999"),
+        (1_847, "1.8K"),
+        (75_808, "75.8K"),
+        (999_999, "1M"),
+        (12_345_678, "12.3M"),
+        (1_200_000_000, "1.2B"),
+        (3_000_000_000_000, "3T"),
+    ] {
+        assert_eq!(compact(n), said);
+    }
+}
+
+// What gasho-daemon marks an answer with chooses the words: a mark this app does not know has no text after it, in any
+// language.
+#[test]
+fn an_operation_is_told_by_its_mark_in_either_language() {
+    let told = |summary: &str| {
+        operation_text(&MachineHookEvent {
+            event: "Gasho:permission.answer".into(),
+            summary: Some(summary.into()),
+            ..MachineHookEvent::default()
+        })
+    };
+    assert_eq!(told("[allow] Bash npm test"), "許可：Bash npm test");
+    assert_eq!(told("[new] Bash npm test"), "権限の確認に回答");
+    use_language_on_this_thread(&ENGLISH);
+    assert_eq!(told("[allow] Bash npm test"), "Allowed: Bash npm test");
+    assert_eq!(told("[new] Bash npm test"), "Answered a permission request");
 }
 
 #[test]

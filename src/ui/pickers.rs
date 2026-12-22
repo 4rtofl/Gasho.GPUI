@@ -2548,16 +2548,34 @@ mod window_tests {
 
         // The default by the model it runs, and the button by the model shown.
         let sonnet = Some(&account);
+        let model = |name: &str| Choice {
+            name: name.into(),
+            ..Choice::default()
+        };
+        let default_on = |model: &str| Choice {
+            name: model::default_name(Some(model)),
+            default_on: Some(model.into()),
+            ..Choice::default()
+        };
         assert_eq!(
-            cvp_name("既定（Sonnet 5.5）", sonnet),
+            cvp_name(&default_on("Sonnet 5.5"), sonnet),
             ("既定（Sonnet 5.5 CVP）".to_owned(), sonnet)
         );
         assert_eq!(
-            cvp_name("既定（Fable 5.2）", sonnet),
+            cvp_name(&default_on("Fable 5.2"), sonnet),
             ("既定（Fable 5.2）".to_owned(), None)
         );
-        assert_eq!(cvp_name("Mythos 5.2", sonnet), ("Mythos 5.2 CVP".to_owned(), sonnet));
-        assert_eq!(cvp_name("Haiku 4.5", sonnet), ("Haiku 4.5".to_owned(), None));
+        assert_eq!(
+            cvp_name(&model("Mythos 5.2"), sonnet),
+            ("Mythos 5.2 CVP".to_owned(), sonnet)
+        );
+        assert_eq!(cvp_name(&model("Haiku 4.5"), sonnet), ("Haiku 4.5".to_owned(), None));
+        i18n::use_language_on_this_thread(&i18n::ENGLISH);
+        assert_eq!(
+            cvp_name(&default_on("Sonnet 5.5"), sonnet),
+            ("Default (Sonnet 5.5 CVP)".to_owned(), sonnet)
+        );
+        i18n::use_language_on_this_thread(&i18n::JAPANESE);
 
         let mut app = TestAppContext::single();
         let off = SessionCvp {

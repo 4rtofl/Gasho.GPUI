@@ -170,6 +170,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn on_screens_in_another_language_than_japanese_the_word_is_in_theirs() {
+        use crate::i18n::{ENGLISH, use_language_on_this_thread};
+
+        let seeds: Vec<_> = (0..200).map(|i| format!("s{i}/1731580000000")).collect();
+        let langs = |seeds: &[String]| -> HashSet<_> { seeds.iter().map(|seed| Phrase::pick(seed).lang).collect() };
+        assert_eq!(langs(&seeds).len(), 6);
+        use_language_on_this_thread(&ENGLISH);
+        assert_eq!(langs(&seeds), HashSet::from(["en"]));
+    }
+
+    #[test]
     fn the_hash_is_gasho_webs() {
         // gasho-web's `hash` gives these (Node 24).
         for (s, want) in [

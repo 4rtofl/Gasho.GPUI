@@ -1040,6 +1040,41 @@ mod tests {
         });
     }
 
+    // 4rtofl/Gasho.Epic#1290
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_settings_are_found_by_their_names_in_the_language_used() {
+        use gasho_gpui::i18n::{ENGLISH, JAPANESE, use_language_on_this_thread};
+
+        use super::super::super::{Screen, tests::root_for_test};
+
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, _| {
+                let Screen::Connected(live) = &root.screen else {
+                    panic!("expected connected screen");
+                };
+                let found = |query: &str| {
+                    let rows = categories(live, root.chat_text_size, &root.notify, root.ctrl_enter_send);
+                    ids(&search(&rows, query))
+                };
+                use_language_on_this_thread(&ENGLISH);
+                for (query, category) in [
+                    ("notifications", Category::Notify),
+                    ("default model", Category::Claude),
+                    ("headings", Category::Sidebar),
+                    ("version", Category::About),
+                ] {
+                    assert!(found(query).contains(&category), "{query}: {:?}", found(query));
+                }
+                assert!(found("通知").is_empty());
+                use_language_on_this_thread(&JAPANESE);
+                assert!(found("通知").contains(&Category::Notify) && found("headings").is_empty());
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
     /// Draws every category of the settings on a wide and a narrow window, and checks that what is in each card
     /// takes the card's width and stays in it (4rtofl/Gasho.GPUI#227).
     #[cfg(target_os = "linux")]

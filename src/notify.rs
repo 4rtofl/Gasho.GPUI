@@ -108,6 +108,43 @@ mod tests {
         assert!(should_show(&settings, &done, false));
     }
 
+    // The Gasho server puts the title together in Japanese (Gasho.Hub's `notificationFor`).
+    #[test]
+    fn a_notification_is_in_the_language_the_screens_are_in() {
+        let title = |title: &str| {
+            title_of(&GashoNotification {
+                title: title.into(),
+                ..Default::default()
+            })
+        };
+        let sent = [
+            ("Fix the login の応答が終わりました", "Fix the login has finished"),
+            (
+                "Fix the login がエラーで止まりました",
+                "Fix the login stopped with an error",
+            ),
+            ("Fix the login が質問しています", "Fix the login has a question for you"),
+            (
+                "Fix the login が計画の承認を待っています",
+                "Fix the login is waiting for you to approve its plan",
+            ),
+            (
+                "Fix the login が権限の確認を待っています",
+                "Fix the login is waiting for your permission",
+            ),
+            ("Fix the login が入力を待っています", "Fix the login is ready for input"),
+        ];
+        for (japanese, _) in sent {
+            assert_eq!(title(japanese), japanese);
+        }
+        crate::i18n::use_language_on_this_thread(&crate::i18n::ENGLISH);
+        for (japanese, english) in sent {
+            assert_eq!(title(japanese), english);
+        }
+        // A plugin's own, or one of a newer Gasho server: as it is.
+        assert_eq!(title("テストが通りました"), "テストが通りました");
+    }
+
     #[test]
     fn turns_on_the_default_kinds_of_the_web() {
         let settings = Notify::default();
