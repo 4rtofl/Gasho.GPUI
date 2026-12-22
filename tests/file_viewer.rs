@@ -33,23 +33,56 @@ fn answers_a_text_and_that_another_file_is_none() {
         (&b"PK\x03\x04\x00\x00"[..], r#""unknown""#),
         (&b""[..], r#"{"text":""}"#),
     ] {
-        let read = read(&["text", GIB], bytes);
+        let read = read(&["text", GIB, "0"], bytes);
         assert!(read.status.success(), "{read:?}");
         assert_eq!(String::from_utf8(read.stdout).unwrap(), answer);
+    }
+}
+
+// Conditions 1 and 5 of 4rtofl/Gasho.GPUI#729; what is read is tried in `src/ui/file_viewer/audio/tests.rs`.
+#[test]
+fn answers_the_part_asked_for_of_a_sound_and_that_a_broken_one_is_refused() {
+    for tone in [
+        &include_bytes!("fixtures/audio/tone.mp3")[..],
+        include_bytes!("fixtures/audio/tone.wav"),
+        include_bytes!("fixtures/audio/tone.m4a"),
+        include_bytes!("fixtures/audio/tone.flac"),
+    ] {
+        for (part, bytes, answer) in [
+            ("0", tone, r#"{"sound":{"rate":"#),
+            ("1", tone, r#"{"samples":["#),
+            ("0", &tone[..40], r#"{"refused":""#),
+        ] {
+            let read = read(&["audio", GIB, part], bytes);
+            assert!(read.status.success(), "{read:?}");
+            let said = String::from_utf8(read.stdout).unwrap();
+            assert!(
+                said.starts_with(answer),
+                "{}",
+                said.chars().take(80).collect::<String>()
+            );
+        }
     }
 }
 
 #[test]
 fn a_file_that_takes_more_memory_than_it_may_ends_the_process() {
     let text = vec![b'a'; 8 * 1024 * 1024];
-    let read = read(&["text", "4194304"], &text);
+    let read = read(&["text", "4194304", "0"], &text);
     assert!(!read.status.success(), "{:?}", read.status);
     assert!(read.stdout.len() < text.len());
 }
 
 #[test]
 fn a_format_it_does_not_have_is_an_error_and_opens_no_window() {
-    for args in [&["nothing", GIB][..], &["text"], &["text", "much"], &[]] {
+    for args in [
+        &["nothing", GIB, "0"][..],
+        &["text"],
+        &["text", GIB],
+        &["text", "much", "0"],
+        &["text", GIB, "first"],
+        &[],
+    ] {
         let read = read(args, b"a");
         assert_eq!(read.status.code(), Some(1), "{args:?}");
         assert!(read.stdout.is_empty(), "{args:?}");
