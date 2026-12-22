@@ -19,6 +19,7 @@ mod clock;
 mod clone_palette;
 mod composer;
 mod conversation_pick;
+mod desktop_notices;
 mod detail;
 mod devices;
 mod dialogs;

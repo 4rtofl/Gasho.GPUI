@@ -3656,6 +3656,33 @@ mod screen_tests {
         cx.run_until_parked();
     }
 
+    // gasho-web's 「通知」 says why this device cannot be told (`push-settings.tsx`), under its switch.
+    #[gpui::test]
+    fn why_the_os_did_not_show_a_notification_is_told_until_it_shows_one(app: &mut TestAppContext) {
+        let (root, cx) = screen(app, json!({}), machine(&[], &json!([])));
+        root.update(cx, |root, cx| {
+            root.notify.enabled = true;
+            root.notice_told(Err("no notification service".into()), cx);
+        });
+        show(&root, cx, Category::Notify);
+        let (switch, why) = (at(cx, "notify-enabled"), at(cx, "notify-problem"));
+        assert!(why.top() > switch.top());
+
+        root.update(cx, |root, cx| {
+            let told = |root: &Root| notify_problem(&root.notify, &root.settings).is_some();
+            assert_eq!(
+                root.settings.notify_failed.as_ref().map(SharedString::as_str),
+                Some("この端末に通知を出せませんでした：no notification service")
+            );
+            assert!(told(root));
+            root.notify.enabled = false;
+            assert!(!told(root), "nothing is to be shown while they are off");
+            root.notify.enabled = true;
+            root.notice_told(Ok(()), cx);
+            assert!(!told(root));
+        });
+    }
+
     /// The control the keys are at, by its id among the screen's.
     fn focused_stop(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
         cx.update(|window, cx| root.read(cx).settings.stops.focused_id(window).map(|id| id.to_string()))

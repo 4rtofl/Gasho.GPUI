@@ -1196,7 +1196,7 @@ mod tests {
                 // The first screen waits, saying so on the button, while the chat is made and its session starts.
                 let live = root.chat_live().unwrap();
                 assert!(live.chat.page == Page::New);
-                assert_eq!(live.chat.starting, Some(Agent::Claude));
+                assert_eq!(live.chat.starting.as_ref().map(|s| s.agent), Some(Agent::Claude));
                 let mut made = chat();
                 made["agent"] = json!("claude");
                 made["model"] = json!("opus");
@@ -1228,9 +1228,9 @@ mod tests {
                 let live = root.chat_live().unwrap();
                 let key = Key::new("machine", "chat");
                 assert!(live.chat.page == Page::Chat(key.clone()));
-                assert_eq!(live.chat.starting, None);
+                assert!(live.chat.starting.is_none());
                 assert_eq!(live.chat.chat(&key).unwrap().session_id.as_deref(), Some("session"));
-                assert!(matches!(live.chat.conversation.phase, Phase::Waiting(_)));
+                assert!(matches!(live.chat.phase(&key), Phase::Waiting(_)));
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -1415,7 +1415,11 @@ mod tests {
             root.update(cx, |root, cx| {
                 let live = prepare(root);
                 live.chat.page = Page::New;
-                live.chat.starting = Some(Agent::Codex);
+                live.chat.starting = Some(Starting {
+                    agent: Agent::Codex,
+                    request: "create".into(),
+                    chat: None,
+                });
                 live.chat
                     .pending
                     .insert("create".into(), Operation::Create("machine".into()));
@@ -1426,7 +1430,7 @@ mod tests {
                 assert!(live.chat.page == Page::Chat(key.clone()));
                 let retained = live.chat.chat(&key).unwrap();
                 assert!(retained.session_id.is_none());
-                assert!(matches!(&live.chat.conversation.phase, Phase::StartFailed(reason) if !reason.is_empty()));
+                assert!(matches!(live.chat.phase(&key), Phase::StartFailed(reason) if !reason.is_empty()));
                 assert_eq!(
                     serde_json::to_value(launch_command("retry".into(), &key, retained, false)).unwrap(),
                     json!({
@@ -1472,7 +1476,7 @@ mod tests {
                 root.chat_sync(cx);
                 assert_eq!(root.next_request, before + 1);
                 assert!(matches!(
-                    root.chat_live().unwrap().chat.conversation.phase,
+                    root.chat_live().unwrap().chat.phase(&key),
                     Phase::OpenFailed(_)
                 ));
                 root.chat_sync(cx);
@@ -1517,6 +1521,217 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(session(&machine, chat.session_id.as_deref()).unwrap().session_id, "new");
+    }
+
+    /// The snapshot of a connection made again, with what [`open_chat_taking_files`] has.
+    #[cfg(target_os = "linux")]
+    fn snapshot_again() -> ws::Event {
+        super::super::tests::hub_event(json!({
+            "type": "snapshot",
+            "machines": [{
+                "id": "machine", "name": "Working server", "connected": true, "profiles": ["chat"],
+                "agents": { "claude": { "status": "available", "canLaunch": true } },
+                "sessions": [{
+                    "sessionId": "session", "cwd": "/just-chat/chats/chat", "managed": true, "status": "idle",
+                    "agent": "claude", "profile": "chat"
+                }]
+            }],
+            "plugins": [{
+                "id": "just-chat", "enabled": true, "manifest": { "api": "1.30" },
+                "daemon": { "machine": { "state": "running" } }
+            }]
+        }))
+    }
+
+    // gasho-web's keeps its page while the connection is lost: the list, and the chat open.
+    #[cfg(target_os = "linux")]
+    #[gpui::test]
+    fn the_list_and_the_chat_open_go_on_showing_while_the_connection_is_lost(app: &mut gpui::TestAppContext) {
+        // Lost before the first frame: gpui keeps the bounds of what it drew before.
+        let (root, cx) = crate::ui::parts::window_for_test(app, |cx| {
+            let mut root = super::super::tests::root_for_test("", "", cx);
+            open_chat_taking_files(&mut root);
+            root.chat_sync(cx);
+            root.ws_event(ws::Event::Reconnecting { error: "lost".into() }, cx);
+            root
+        });
+        cx.simulate_resize(gpui::size(px(1200.), px(900.)));
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let drawn = |cx: &mut gpui::VisualTestContext, id: &'static str| cx.debug_bounds(id).is_some();
+        assert!(drawn(cx, "chat-row/machine/chat"));
+        assert!(!drawn(cx, "chat-none") && !drawn(cx, "chat-reading"));
+        assert!(drawn(cx, "chat-rename"), "the chat's header");
+        assert!(drawn(cx, "composer-column"), "its conversation's box");
+        root.read_with(cx, |root, _| {
+            assert_eq!(root.detail_ref().unwrap().transcript.session_id, "session");
+        });
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn connected_again_the_list_is_read_in_its_place_and_the_chat_stays_open() {
+        let (url, next) = super::super::test_hub::ws_hub(&["plugin.request"]);
+        gpui_platform::headless().run(move |cx| {
+            let root = cx.new(|cx| super::super::tests::root_for_test("", "", cx));
+            root.update(cx, |root, cx| {
+                super::super::tests::connect_for_test(root, &url, cx);
+                open_chat_taking_files(root);
+                root.chat_sync(cx);
+                // A conversation opened anew has it as the app does, true.
+                root.detail_mut().unwrap().background_open = false;
+                let kept = |root: &mut Root| {
+                    let key = Key::new("machine", "chat");
+                    let detail = root.detail_ref().expect("the conversation is open");
+                    assert_eq!(
+                        (detail.transcript.session_id.as_str(), detail.background_open),
+                        ("session", false)
+                    );
+                    let live = root.chat_live().unwrap();
+                    assert!(live.chat.page == Page::Chat(key.clone()));
+                    assert_eq!(listed(live).len(), 1);
+                };
+
+                root.ws_event(ws::Event::Reconnecting { error: "lost".into() }, cx);
+                kept(root);
+                root.ws_event(ws::Event::Connected, cx);
+                root.ws_event(snapshot_again(), cx);
+                let list = next();
+                assert_eq!(list["method"], json!("list"));
+                kept(root);
+
+                let mut read = chat();
+                read["agent"] = json!("claude");
+                read["sessionId"] = json!("session");
+                read["title"] = json!("renamed meanwhile");
+                root.chat_result(list["requestId"].as_str().unwrap(), Ok(json!({ "chats": [read] })), cx);
+                root.chat_sync(cx);
+                kept(root);
+                let live = root.chat_live().unwrap();
+                let read = live.chat.chat(&Key::new("machine", "chat")).unwrap();
+                assert_eq!(read.title.as_deref(), Some("renamed meanwhile"));
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    /// [`open_chat_taking_files`] with another chat, "ended", whose session is no longer listed. None is open.
+    #[cfg(target_os = "linux")]
+    fn with_an_ended_chat(root: &mut Root) -> (Key, Key) {
+        open_chat_taking_files(root);
+        let live = root.chat_live().unwrap();
+        let mut ended: Chat = serde_json::from_value(chat()).unwrap();
+        ended.id = "ended".into();
+        ended.session_id = Some("gone".into());
+        live.chat.put("machine", ended);
+        live.chat.select(Page::New);
+        (Key::new("machine", "chat"), Key::new("machine", "ended"))
+    }
+
+    // gasho-web's list is pressed whatever the chat open waits for.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn another_chat_opens_while_one_opens_and_the_answer_of_the_one_before_changes_nothing() {
+        let (url, next) = super::super::test_hub::ws_hub(&["plugin.request", "session.launch"]);
+        gpui_platform::headless().run(move |cx| {
+            let root = cx.new(|cx| super::super::tests::root_for_test("", "", cx));
+            root.update(cx, |root, cx| {
+                super::super::tests::connect_for_test(root, &url, cx);
+                let (running, ended) = with_an_ended_chat(root);
+                let shows_running = |root: &mut Root| {
+                    assert_eq!(root.detail_ref().unwrap().transcript.session_id, "session");
+                    let chat = &root.chat_live().unwrap().chat;
+                    assert!(chat.page == Page::Chat(running.clone()));
+                    assert_eq!(*chat.phase(&running), Phase::Open);
+                    assert!(chat.chats[&running].error.is_none());
+                };
+
+                // One that opens: another, then a new one, before its answer.
+                root.chat_select(ended.clone(), cx);
+                let open = next();
+                assert_eq!(open["method"], json!("open"));
+                root.chat_select(running.clone(), cx);
+                shows_running(root);
+                root.chat_result(open["requestId"].as_str().unwrap(), Err("cannot be read".into()), cx);
+                root.chat_sync(cx);
+                shows_running(root);
+                root.chat_select(ended, cx);
+                let open = next();
+                root.chat_page(Page::New, cx);
+                root.chat_result(open["requestId"].as_str().unwrap(), Err("cannot be read".into()), cx);
+                root.chat_sync(cx);
+                let live = root.chat_live().unwrap();
+                assert!(live.chat.page == Page::New && live.chat.error.is_none());
+                assert!(root.detail_ref().is_none());
+
+                // One that starts.
+                root.chat_start(Agent::Claude, cx);
+                let create = next();
+                root.chat_select(running.clone(), cx);
+                shows_running(root);
+                let mut made = chat();
+                made["id"] = json!("made");
+                made["agent"] = json!("claude");
+                root.chat_result(create["requestId"].as_str().unwrap(), Ok(made.clone()), cx);
+                let launch = next();
+                shows_running(root);
+                let launched = CommandResult {
+                    ok: true,
+                    session_id: Some("started".into()),
+                    ..CommandResult::default()
+                };
+                root.chat_command_result(launch["requestId"].as_str().unwrap(), &launched, cx);
+                let attach = next();
+                made["sessionId"] = json!("started");
+                root.chat_result(attach["requestId"].as_str().unwrap(), Ok(made), cx);
+                root.chat_sync(cx);
+                shows_running(root);
+                // It is in the list all the same.
+                assert_eq!(listed(root.chat_live().unwrap()).len(), 3);
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    #[cfg(target_os = "linux")]
+    #[gpui::test]
+    fn the_other_chats_and_a_new_one_are_pressed_while_the_chat_open_waits(app: &mut gpui::TestAppContext) {
+        let open = Key::new("machine", "new");
+        let (root, cx) = chat_window(app, 1200., Page::Chat(open.clone()));
+        for (pressed, page) in [
+            ("chat-row/machine/named", Page::Chat(Key::new("machine", "named"))),
+            ("chat-new", Page::New),
+        ] {
+            root.update(cx, |root, cx| {
+                let live = root.chat_live().unwrap();
+                live.chat.select(Page::Chat(open.clone()));
+                live.chat.pending.insert("open".into(), Operation::Open(open.clone()));
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let at = cx.debug_bounds(pressed).expect("drawn").center();
+            cx.simulate_click(at, gpui::Modifiers::none());
+            root.update(cx, |root, _| {
+                assert!(root.chat_live().unwrap().chat.page == page, "{pressed}")
+            });
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_chat_whose_session_runs_shows_its_conversation_without_waiting() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| super::super::tests::root_for_test("", "", cx));
+            root.update(cx, |root, cx| {
+                let (running, _) = with_an_ended_chat(root);
+                root.chat_select(running.clone(), cx);
+                assert_eq!(root.detail_ref().unwrap().transcript.session_id, "session");
+                let chat = &root.chat_live().unwrap().chat;
+                assert_eq!(*chat.phase(&running), Phase::Open);
+                assert!(chat.pending.is_empty());
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
     }
 
     /// Just Chat with its chat open on the session of Claude Code, on a working server that takes files.

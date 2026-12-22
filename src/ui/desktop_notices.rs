@@ -1,0 +1,113 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! The desktop notifications of what gasho-hub tells ([`gasho_gpui::notify`]): the news as it comes, what came while
+//! the connection was lost once it is back, and why the OS did not show one, told in the settings.
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use gpui::{AppContext, Entity, TestAppContext};
+    use serde_json::{Value, json};
+
+    use super::super::tests::{hub_event, root_for_test};
+    use super::super::{Screen, ws};
+    use super::*;
+
+    /// What was shown, as `(title, body)`.
+    type Shown = Rc<RefCell<Vec<(String, String)>>>;
+
+    /// The app's state with the notifications on, keeping what it shows.
+    fn recording(app: &mut TestAppContext) -> (Entity<Root>, Shown) {
+        let shown = Shown::default();
+        let root = app.new(|cx| {
+            let mut root = root_for_test("", "", cx);
+            root.notify.enabled = true;
+            root.desktop = Box::new({
+                let shown = shown.clone();
+                move |notice, _| shown.borrow_mut().push((notice.title, notice.body))
+            });
+            root
+        });
+        (root, shown)
+    }
+
+    fn told(id: &str, session: &str, read: bool) -> Value {
+        json!({
+            "id": id, "machine": "m1", "sessionId": session, "at": now_ms() - 60_000., "kind": "done", "title": id,
+            "read": read
+        })
+    }
+
+    /// The snapshot of a connection: the sessions 設計 (s1) and 実装 (s2) on m1, and `notifications`.
+    fn snapshot(notifications: &[Value]) -> ws::Event {
+        hub_event(json!({
+            "type": "snapshot",
+            "machines": [{"id": "m1", "name": "box", "connected": true, "sessions": [
+                {"sessionId": "s1", "managed": true, "cwd": "/repo", "status": "idle", "title": "設計"},
+                {"sessionId": "s2", "managed": true, "cwd": "/repo", "status": "idle", "title": "実装"}
+            ]}],
+            "notifications": notifications
+        }))
+    }
+
+    fn connect_again(root: &mut Root, notifications: &[Value], cx: &mut Context<Root>) {
+        root.ws_event(ws::Event::Reconnecting { error: "lost".into() }, cx);
+        root.ws_event(ws::Event::Connected, cx);
+        root.ws_event(snapshot(notifications), cx);
+    }
+
+    fn done(session: &str) -> (String, String) {
+        (session.into(), "応答が終わりました".into())
+    }
+
+    #[gpui::test]
+    fn what_came_while_the_connection_was_lost_shows_once_as_it_is_back(app: &mut TestAppContext) {
+        let (root, shown) = recording(app);
+        root.update(app, |root, cx| {
+            let before = told("before", "s1", false);
+            // The first connection: what it has came before the app was there to miss it.
+            root.ws_event(snapshot(std::slice::from_ref(&before)), cx);
+            assert!(shown.borrow().is_empty());
+            // One told as it comes.
+            let live = told("live", "s1", false);
+            root.ws_event(hub_event(json!({"type": "notification", "notification": live})), cx);
+            assert_eq!(shown.take(), [done("設計")]);
+
+            // Known before, or read elsewhere meanwhile: not again.
+            let known = [before, live];
+            connect_again(root, &known, cx);
+            assert!(shown.borrow().is_empty());
+            let mut all = known.to_vec();
+            all.extend([told("missed", "s2", false), told("read", "s1", true)]);
+            connect_again(root, &all, cx);
+            assert_eq!(shown.take(), [done("実装")]);
+            // The connection lost again and again: each shows once.
+            connect_again(root, &all, cx);
+            connect_again(root, &all, cx);
+            assert!(shown.borrow().is_empty());
+        });
+    }
+
+    #[gpui::test]
+    fn the_first_connection_after_registering_again_shows_nothing(app: &mut TestAppContext) {
+        let (root, shown) = recording(app);
+        root.update(app, |root, cx| {
+            root.ws_event(snapshot(&[]), cx);
+            let Screen::Connected(live) = &root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            let mut registered = live.connected.clone();
+            // Nowhere to connect to: the test tells what comes.
+            registered.server.clear();
+            root.ws_event(ws::Event::Unauthorized, cx);
+            assert!(matches!(root.screen, Screen::Pair));
+            root.connected(registered, cx);
+            root.ws_event(snapshot(&[told("meanwhile", "s1", false)]), cx);
+            assert!(shown.borrow().is_empty(), "{shown:?}");
+        });
+    }
+}
