@@ -57,6 +57,7 @@ fn missing(line: &Line) -> usize {
 fn a_ttf_an_otf_and_a_woff2_are_read_into_what_they_say_of_themselves_and_their_outlines() {
     for (kind, file) in [("ttf", TTF), ("otf", OTF), ("woff2", WOFF2)] {
         let read = font(file, "AC");
+        // Its name in Japanese is said twice, first for the Mac in Shift_JIS, which is not read.
         assert_eq!(read.name, "ガショー見本 Bold（Gasho Sample Bold）", "{kind}");
         assert_eq!(read.weight, "Bold（700）", "{kind}");
         assert_eq!(read.maker.as_deref(), Some("見本の作者・4rtofl"), "{kind}");
