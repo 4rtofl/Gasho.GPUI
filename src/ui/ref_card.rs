@@ -233,6 +233,7 @@ fn item(card: &ItemCard, avatar: Option<Arc<RenderImage>>) -> AnyElement {
                 .line_height(relative(1.5))
                 .font_weight(FontWeight::MEDIUM)
                 .line_clamp(3)
+                .text_ellipsis()
                 .child(card.title.clone()),
         )
         .child(
@@ -441,5 +442,45 @@ impl Detail {
     /// The connection to gasho-hub was lost: the numbers asked for fail, and are asked for again as their cards open.
     pub(super) fn github_refs_lost(&mut self) {
         Rc::make_mut(&mut self.github_refs).connection_lost();
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use gpui::{AvailableSpace, TestAppContext, point, size};
+    use serde_json::json;
+
+    use super::super::detail::layer_tests::Written;
+    use super::*;
+
+    // 4rtofl/Gasho.Epic#1239 (V2): a title longer than the card's three lines says so.
+    #[test]
+    fn a_title_past_three_lines_is_cut_with_an_ellipsis() {
+        let long = "プラグインの画面に残った見た目と文言の差を、Gasho.Web に揃える。".repeat(8);
+        for (title, cut) in [("差を揃える", false), (long.as_str(), true)] {
+            let key = GitHubRefKey {
+                owner: "4rtofl".into(),
+                repo: "Gasho.Epic".into(),
+                number: 1,
+            };
+            let mut cache = RefCache::default();
+            cache.asked(std::slice::from_ref(&key), "r1");
+            let answer: CommandResult = serde_json::from_value(json!({"ok": true, "githubRefs": [{
+                "owner": "4rtofl", "repo": "Gasho.Epic", "number": 1, "item": {
+                    "kind": "issue", "title": title, "url": "https://github.com/4rtofl/Gasho.Epic/issues/1",
+                    "state": "open", "author": {"login": "octocat"}, "createdAt": "2026-12-20T00:00:00Z"
+                }
+            }]}))
+            .expect("an answer");
+            assert!(cache.answered("r1", &answer));
+            let written = Arc::new(Written::default());
+            let mut app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
+            app.add_empty_window().draw(
+                point(px(0.), px(0.)),
+                size(AvailableSpace::Definite(px(320.)), AvailableSpace::MinContent),
+                |_, cx| div().w(px(320.)).child(content(&key, &cache, &Default::default(), cx)),
+            );
+            assert_eq!(written.cut(title), cut, "{title}");
+        }
     }
 }
