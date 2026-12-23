@@ -7,7 +7,7 @@
 
 use gasho_gpui::attachment::IncomingFile;
 use gasho_gpui::browser::address;
-use gpui::{Context, prelude::*};
+use gpui::Context;
 
 use super::super::{Root, decode_thumbnail};
 

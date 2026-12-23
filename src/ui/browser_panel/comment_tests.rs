@@ -770,7 +770,9 @@ fn the_console_s_errors_are_counted_and_listed_and_go_in_the_message_box() {
     tell(&root, cx, list(&asked, &["一つ目"]));
     let shown = |root: &Entity<Root>, cx: &mut VisualTestContext| {
         root.read_with(cx, |root, _| {
-            root.console_entries()
+            root.browser
+                .console
+                .entries
                 .iter()
                 .map(|entry| entry.text.clone())
                 .collect::<Vec<_>>()

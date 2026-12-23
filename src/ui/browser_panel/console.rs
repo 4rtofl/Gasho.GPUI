@@ -31,7 +31,7 @@ pub(super) struct Console {
     again: bool,
     /// The page read, and how many errors it had: its tab, its address.
     of: Option<(String, String, u32)>,
-    entries: Vec<Entry>,
+    pub(super) entries: Vec<Entry>,
     error: Option<String>,
     scroll: ScrollHandle,
     reading: Option<Task<()>>,
@@ -57,10 +57,6 @@ impl Root {
     /// How many errors the Console of the page shown has.
     pub(super) fn console_errors(&self) -> u32 {
         (self.browser.open().and_then(|open| open.page())).map_or(0, |tab| tab.errors)
-    }
-
-    pub(super) fn console_entries(&self) -> &[Entry] {
-        &self.browser.console.entries
     }
 
     pub(super) fn toggle_console(&mut self, cx: &mut Context<Self>) {
