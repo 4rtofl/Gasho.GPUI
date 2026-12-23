@@ -5,9 +5,11 @@
 //! The conditions of 4rtofl/Gasho.GPUI#661, tried on Gasho Canary's window through a gasho-hub of the test's own
 //! (Linux), and on the parts under it.
 
+use merman::svg::TextStyle;
+
 use super::formats::{Contents, Format, kind};
 use super::local::{is_program, keep, local_name};
-use super::{MAX_BYTES, TOO_LARGE, format_for};
+use super::{MAX_BYTES, TOO_LARGE, format_for, mermaid};
 
 // Condition 3, whose list is the same on every OS.
 #[test]
@@ -117,6 +119,35 @@ fn a_text_is_told_by_its_bytes_and_any_other_file_is_not_read_as_one() {
     assert_eq!(kind("第 1 章. はじめに"), "ファイル");
 }
 
+// Condition 8 of 4rtofl/Gasho.GPUI#740: the frames of a diagram are laid out around its letters as they are measured,
+// and the letters drawn are no wider.
+#[test]
+fn the_letters_of_a_diagram_take_the_room_they_are_measured_to() {
+    for text in [
+        "注文を受け付ける",
+        "「確認」・（例）、終わり。",
+        "Ready for review にする",
+        "AVATAR To Wa.",
+        "ｶﾅ １２３",
+    ] {
+        for weight in ["400", "500", "600", "bold"] {
+            let style = TextStyle {
+                font_size: 14.,
+                font_weight: Some(weight.into()),
+                ..TextStyle::default()
+            };
+            let measured = mermaid::width(text, &style);
+            let svg = format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 40"><text y="20" font-size="14" font-family="sans-serif" font-weight="{weight}">{text}</text></svg>"#
+            );
+            let drawn = mermaid::shaped(&svg).unwrap().root().abs_bounding_box().width();
+            let drawn = f64::from(drawn);
+            assert!(drawn <= measured + 0.5, "{text} {weight}: {drawn} in {measured}");
+            assert!(drawn >= measured * 0.9, "{text} {weight}: {drawn} in {measured}");
+        }
+    }
+}
+
 /// What reads a file apart from the app: conditions 5, 6 and 7. The app itself, started to read one, is tried in
 /// `tests/file_viewer.rs`.
 #[cfg(unix)]
@@ -221,18 +252,20 @@ mod window {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
 
-    use gasho_gpui::state::{TranscriptBlock, TranscriptEntry, TranscriptRole};
-    use gpui::{Entity, Focusable, Modifiers, TestAppContext, VisualTestContext, px, size};
+    use gasho_gpui::state::{MachineInfo, TranscriptBlock, TranscriptEntry, TranscriptRole};
+    use gpui::{
+        Entity, Focusable, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px, size,
+    };
     use serde_json::json;
 
     use super::super::super::parts::window_for_test;
     use super::super::super::test_hub::{Reply, Server};
     use super::super::super::tests::root_for_test;
     use super::super::super::tooltip;
-    use super::super::super::{Root, Screen};
+    use super::super::super::{Root, Screen, SidePanel};
     use super::super::formats::Contents;
     use super::super::reader::READER;
-    use super::super::{MAX_BYTES, Stage, field, json};
+    use super::super::{MAX_BYTES, Stage, field, json, mermaid};
 
     const ATTACHED: &str = "/home/me/gasho/attachments/s1/20261222T123456-1-";
 
@@ -272,6 +305,15 @@ mod window {
         sh(r#"cat > /dev/null; printf '"unknown"'"#)
     }
 
+    /// The working server of the session s1 in /repo, which is `status`.
+    fn machine(status: &str) -> MachineInfo {
+        serde_json::from_value(json!({
+            "id": "m1", "name": "box", "connected": true,
+            "sessions": [{"sessionId": "s1", "cwd": "/repo", "status": status}]
+        }))
+        .expect("a machine")
+    }
+
     /// A window on the session s1 in /repo, through `hub`, whose files are read by `reader`.
     fn window<'a>(
         app: &'a mut TestAppContext,
@@ -286,14 +328,7 @@ mod window {
                 unreachable!("the tests' window is connected")
             };
             live.connected.server = url;
-            live.machines.list = vec![
-                serde_json::from_value(json!({
-                    "id": "m1", "name": "box", "connected": true,
-                    "sessions": [{"sessionId": "s1", "cwd": "/repo", "status": "idle"}]
-                }))
-                .expect("a machine"),
-            ]
-            .into();
+            live.machines.list = vec![machine("idle")].into();
             root
         });
         cx.simulate_resize(size(px(1400.), px(900.)));
@@ -904,6 +939,257 @@ mod window {
         click(&root, cx, "attachment-chip");
         assert!(drawn(cx, "json-row 1: = [1]"));
         assert!(!drawn(cx, "file-source-0"));
+    }
+
+    // The conditions of 4rtofl/Gasho.GPUI#740. What a text is read into is tried in `tests/file_viewer.rs`.
+
+    const FLOW: &str = "flowchart LR\n  A[a] --> B[b]\n";
+    const PIE: &str = "pie\n  \"a\" : 1\n";
+    const NO_PIE: &str =
+        "file-only-text 図にできるのは、フローチャートとシーケンス図です。この図（pie）は、テキストで表示しています。";
+
+    /// Claude says `text`.
+    fn replied(root: &Entity<Root>, cx: &mut VisualTestContext, text: &str) {
+        let entry = json!({"uuid": "a", "role": "assistant", "blocks": [{"type": "text", "text": text}]});
+        said(root, cx, serde_json::from_value(entry).expect("an entry"));
+    }
+
+    /// Claude says `text` with a file it sends. While it works, what it says alone is on a line of what it does; this is
+    /// drawn as a reply all along.
+    fn replied_with_a_file(root: &Entity<Root>, cx: &mut VisualTestContext, text: &str) {
+        let entry = json!({"uuid": "a", "role": "assistant", "blocks": [
+            {"type": "text", "text": text},
+            {"type": "tool_use", "id": "t1", "name": "SendUserFile", "sent": {"files": [{"path": "/repo/a.txt", "kind": "file"}]}}
+        ]});
+        said(root, cx, serde_json::from_value(entry).expect("an entry"));
+    }
+
+    fn fenced(code: &str) -> String {
+        format!("図です。\n\n```mermaid\n{code}```\n\n以上です。")
+    }
+
+    /// The person picks where the picture is saved: what is there then.
+    fn saved(root: &Entity<Root>, cx: &mut VisualTestContext, button: &'static str) -> Vec<u8> {
+        let folder = std::env::temp_dir().join(format!("gasho-diagram-{}-{button}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("a.png");
+        click(root, cx, button);
+        cx.simulate_new_path_selection(|_| Some(file.clone()));
+        redraw(root, cx);
+        let bytes = std::fs::read(&file).unwrap();
+        let _ = std::fs::remove_dir_all(folder);
+        bytes
+    }
+
+    // Conditions 1 and 5.
+    #[test]
+    fn a_mermaid_file_opens_as_its_diagram_which_is_zoomed_and_saved_as_a_picture() {
+        let hub = hub(&[("a.mmd", FLOW)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(mermaid::read, FLOW));
+        sent(&root, cx, "/repo/a.mmd");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "diagram-drawn"));
+        assert!(!drawn(cx, "file-viewer-text"));
+        assert!(drawn(cx, "diagram-scale 100%"), "as large as it is");
+
+        let stage = cx.debug_bounds("diagram-stage").unwrap();
+        cx.simulate_event(ScrollEvent {
+            position: stage.center(),
+            delta: ScrollDelta::Lines(point(0., 30.)),
+            ..Default::default()
+        });
+        redraw(&root, cx);
+        assert!(drawn(cx, "diagram-scale 200%"));
+        assert!(drawn(cx, "diagram-part"), "what is seen of it is painted as large");
+        click(&root, cx, "diagram-fit");
+        assert!(drawn(cx, "diagram-scale 100%"));
+
+        let png = saved(&root, cx, "diagram-save");
+        assert!(png.starts_with(b"\x89PNG\r\n"));
+        assert!(drawn(cx, "diagram-saved"));
+
+        click(&root, cx, "file-source-1");
+        assert!(drawn(cx, "file-viewer-text"));
+        assert!(!drawn(cx, "diagram-stage"));
+        click(&root, cx, "file-source-0");
+        assert!(drawn(cx, "diagram-drawn"));
+    }
+
+    #[test]
+    fn a_mermaid_in_the_file_panel_is_its_diagram_and_opens_over_the_window() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(mermaid::read, FLOW));
+        read_in_panel(&root, cx, "a.mmd", FLOW);
+        assert!(drawn(cx, "panel-file-view"));
+        assert!(drawn(cx, "diagram-drawn"));
+        assert!(!drawn(cx, "panel-file-text"));
+        click(&root, cx, "file-source-1");
+        assert!(drawn(cx, "panel-file-text"));
+        click(&root, cx, "file-source-0");
+
+        click(&root, cx, "diagram-large");
+        assert!(drawn(cx, "file-viewer"));
+        assert!(drawn(cx, "diagram-drawn"));
+        assert_eq!(hub.routes(), Vec::<String>::new(), "it is not read again");
+        close(&root, cx);
+        assert!(drawn(cx, "panel-file-view"));
+    }
+
+    // The tools of a diagram say what they do where they can be seen: also over the Viewer, which hides the tooltips of
+    // what lies under it.
+    #[test]
+    fn the_tools_of_a_diagram_in_the_viewer_say_what_they_do() {
+        let hub = hub(&[("a.md", "# a")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(mermaid::read, FLOW));
+        let says = |cx: &mut VisualTestContext, part| tooltip::said_over(cx, part).map(|(said, _)| said);
+        replied(&root, cx, &fenced(FLOW));
+        assert_eq!(says(cx, "diagram-large").as_deref(), Some("ウィンドウ全体で見る"));
+
+        click(&root, cx, "diagram-large");
+        assert!(drawn(cx, "file-viewer"));
+        assert_eq!(says(cx, "diagram-fit").as_deref(), Some("図の全体が収まる大きさに戻す"));
+        close(&root, cx);
+
+        // Those of a diagram in a Markdown's file there too.
+        READER.set(Some(|| reads(super::super::formats::text, &fenced(FLOW))));
+        sent(&root, cx, "/repo/a.md");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "file-viewer-text"));
+        assert_eq!(says(cx, "diagram-large").as_deref(), Some("ウィンドウ全体で見る"));
+    }
+
+    // Conditions 2 and 5.
+    #[test]
+    fn a_mermaid_block_of_the_conversation_is_its_diagram_or_its_text() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(mermaid::read, FLOW));
+        replied(&root, cx, &fenced(FLOW));
+        assert!(drawn(cx, "diagram-picture"));
+        assert!(!drawn(cx, "code-copy"));
+        click(&root, cx, "diagram-source-1");
+        assert!(drawn(cx, "code-copy"), "its text, as any block of code");
+        assert!(!drawn(cx, "diagram-picture"));
+        click(&root, cx, "diagram-source-0");
+        assert!(drawn(cx, "diagram-picture"));
+
+        let png = saved(&root, cx, "diagram-save");
+        assert!(png.starts_with(b"\x89PNG\r\n"));
+        root.read_with(cx, |root, _| {
+            let detail = root.detail_ref().unwrap();
+            let notice = detail.notice.as_deref().unwrap_or_default();
+            assert!(notice.starts_with("保存しました: "), "{notice}");
+        });
+
+        click(&root, cx, "diagram-large");
+        assert!(drawn(cx, "file-viewer"));
+        assert!(drawn(cx, "diagram-stage"));
+        assert!(drawn(cx, "file-source-1"), "its text is there too");
+        assert!(!drawn(cx, "file-viewer-save"), "it is no file");
+        close(&root, cx);
+
+        // A block of another language is as it was.
+        replied(&root, cx, "```sh\nls\n```");
+        assert!(drawn(cx, "code-copy"));
+        assert!(!drawn(cx, "diagram-source-0"));
+    }
+
+    // Condition 3.
+    #[test]
+    fn a_diagram_that_cannot_be_drawn_is_its_text_under_why() {
+        let hub = hub(&[("a.mmd", PIE)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(mermaid::read, PIE));
+        replied(&root, cx, &fenced(PIE));
+        assert!(drawn(cx, NO_PIE));
+        assert!(drawn(cx, "code-copy"));
+        assert!(!drawn(cx, "diagram-source-0"), "there is no other way to show it");
+
+        sent(&root, cx, "/repo/a.mmd");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, NO_PIE), "in the Viewer");
+        assert!(drawn(cx, "file-viewer-text"));
+        close(&root, cx);
+
+        read_in_panel(&root, cx, "a.mmd", PIE);
+        assert!(drawn(cx, NO_PIE), "in the panel");
+        assert!(drawn(cx, "panel-file-text"));
+
+        // Nor does one whose reading crashes take the text away.
+        READER.set(Some(|| sh("kill -SEGV $$")));
+        replied(&root, cx, &fenced("flowchart LR\n  C --> D\n"));
+        assert!(drawn(
+            cx,
+            "file-only-text 図にできませんでした。テキストで表示しています。"
+        ));
+        assert!(drawn(cx, "code-copy"));
+    }
+
+    // Condition 4.
+    #[test]
+    fn a_mermaid_block_being_written_is_its_text_until_it_is_closed() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(mermaid::read, FLOW));
+        let status = |root: &Entity<Root>, cx: &mut VisualTestContext, status: &str| {
+            root.update(cx, |root, _| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    unreachable!("the tests' window is connected")
+                };
+                live.machines.list = vec![machine(status)].into();
+            });
+            redraw(root, cx);
+        };
+        let unread = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| root.detail_ref().unwrap().file_viewing.fences.is_empty())
+        };
+        let written = "図です。\n\n```mermaid\nflowchart LR\n  A[a] --> ";
+        status(&root, cx, "busy");
+        replied(&root, cx, written);
+        assert!(drawn(cx, "working-said"));
+        assert!(!drawn(cx, "diagram-picture"));
+        assert!(unread(&root, cx), "nothing is read of it yet");
+
+        replied_with_a_file(&root, cx, written);
+        assert!(drawn(cx, "code-copy"));
+        assert!(!drawn(cx, "diagram-picture"));
+        assert!(unread(&root, cx), "nor of one drawn as a block of code");
+
+        replied_with_a_file(&root, cx, &fenced(FLOW));
+        assert!(drawn(cx, "diagram-picture"), "though Claude goes on");
+        assert!(!drawn(cx, "code-copy"));
+
+        // One never closed is all there once Claude is done, as Markdown reads it.
+        replied_with_a_file(&root, cx, "```mermaid\nflowchart LR\n  C --> D");
+        assert!(drawn(cx, "code-copy"));
+        status(&root, cx, "idle");
+        assert!(drawn(cx, "diagram-picture"));
+    }
+
+    // Condition 6: a diagram is read by a process of its own and painted away from the window, which goes on meanwhile.
+    #[test]
+    fn the_window_goes_on_while_a_diagram_is_read() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(mermaid::read, FLOW));
+        root.update(cx, |root, cx| {
+            root.read_fence(FLOW.into(), cx);
+            root.read_fence("flowchart LR\n  C --> D\n".into(), cx);
+            let fences = &root.detail_ref().unwrap().file_viewing.fences;
+            assert!(fences.is_reading(FLOW), "one at a time");
+            assert!(fences.is_empty());
+            // What the person does meanwhile is done at once.
+            root.open_file("a.txt".into(), cx);
+            assert!(matches!(&root.panel, SidePanel::File { path } if path == "a.txt"));
+        });
+        redraw(&root, cx);
+        root.read_with(cx, |root, _| {
+            let fences = &root.detail_ref().unwrap().file_viewing.fences;
+            assert!(!fences.is_reading(FLOW) && !fences.is_empty());
+        });
     }
 
     // A tooltip comes by where its part is, whatever lies over the part: the one of a file pressed before it came

@@ -13,8 +13,10 @@ use gpui::{
     Size, Window,
 };
 
+use super::super::conversation_pick::Path;
 use super::super::dialogs::Menu;
 use super::super::input::TextInput;
+use super::super::markdown_view::Md;
 use super::super::plus_menu::PlusItem;
 use super::super::settings::{Settings, item_look};
 use super::super::sidebar::{add_repo, tiles};
@@ -24,7 +26,8 @@ use super::super::{
 };
 use super::OpenFile;
 
-/// What the file panel draws the text of a JSON as, in place of its lines (file-viewer, 4rtofl/Gasho.Epic#1275).
+/// What the file panel draws the text of a JSON or a Mermaid as, in place of its lines (file-viewer,
+/// 4rtofl/Gasho.Epic#1275 and 4rtofl/Gasho.Epic#1278).
 pub(in crate::ui) use super::super::file_viewer::PanelView;
 
 /// The items the trial features add to the open session's 「＋」 after 「ファイルを添付」, each where the working server
@@ -198,6 +201,18 @@ pub(in crate::ui) fn panel_file_read(root: &mut Root, path: &str, shown: bool, c
 /// …and opens it again, once closed, from under what the panel says of it.
 pub(in crate::ui) fn panel_file_button(detail: &Detail, path: &str, cx: &Context<Root>) -> Option<AnyElement> {
     viewer::panel_file_button(detail, path, cx)
+}
+
+/// The block of code `code` of a Markdown, in `lang`, as the diagram it says (file-viewer, 4rtofl/Gasho.Epic#1278).
+pub(in crate::ui) fn diagram(
+    key: &str,
+    lang: &str,
+    code: &str,
+    open: Option<bool>,
+    md: &Md,
+    path: &Path,
+) -> Option<AnyElement> {
+    viewer::render_fence(key, lang, code, open, md, path)
 }
 
 /// The sidebar's items as tiles with their icon alone, while they are picked so and it is not folded to its icons

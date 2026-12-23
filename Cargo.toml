@@ -34,16 +34,33 @@ icu_normalizer = { version = "2.4", default-features = false, features = ["compi
 # The check of a reply's `gasho-ui` block (src/reply_visual/check.rs, copied from gasho-daemon) keeps keys in the order
 # they come: the version gpui 0.3.0 already brings in Cargo.lock.
 indexmap = "2.14"
+# A diagram painted (src/ui/file_viewer/diagram.rs) is handed to gpui as this crate's: the version it already brings in
+# Cargo.lock.
+image = { version = "0.25", default-features = false, optional = true }
 markdown = "1.0.0"
+# A Mermaid's text drawn as an SVG (src/ui/file_viewer/mermaid.rs), with no JavaScript: flowcharts and sequence
+# diagrams alone, each other kind adding to the app's size.
+merman = { version = "0.13.1", default-features = false, features = [
+    "diagram-flowchart",
+    "diagram-sequence",
+    "layout-shoal",
+    "parity-svg",
+    "svg",
+], optional = true }
 notify-rust = { version = "4.19.0", default-features = false, features = ["z"] }
 # The WebSocket thread waits on its socket and on what is queued to send at once (src/ws.rs): the version gpui 0.3.0
 # already brings in Cargo.lock.
 polling = "3.12"
+# Its letters made shapes, and it painted at the size it is zoomed to: the version gpui 0.3.0 already draws the icons
+# with.
+resvg = { version = "0.49", default-features = false, features = ["system-fonts", "text"], optional = true }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 # The check of a reply's `gasho-ui` block (src/reply_visual/check.rs) reads its JSON as JavaScript does: the keys in their
 # order, the numbers to the last bit. gpui 0.3.0 already has `preserve_order` on.
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+# How wide its letters are: the version gpui 0.3.0 already brings in Cargo.lock.
+ttf-parser = { version = "0.25", optional = true }
 tungstenite = { version = "0.30", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
 # The runtime an app part's store runs on, a thread of its own each (src/app_part.rs): wasmtime-wasi's files, sockets
 # and timers need tokio's. The version and the features gasho-wasm-host already brings in Cargo.lock. Gasho Canary's
@@ -94,7 +111,15 @@ default = ["just-chat"]
 just-chat = ["dep:gasho-gpui-just-chat"]
 # Gasho Canary (docs/canary.md): its own name, ids, icon and settings, and the trial features. Without it, Gasho.
 # wasm-plugins' app parts run with gasho-wasm-host (wasmtime), which Gasho is built without.
-canary = ["dep:gasho-wasm-host", "dep:futures", "dep:tokio"]
+canary = [
+    "dep:futures",
+    "dep:gasho-wasm-host",
+    "dep:image",
+    "dep:merman",
+    "dep:resvg",
+    "dep:tokio",
+    "dep:ttf-parser",
+]
 
 [dependencies.gasho-gpui-just-chat]
 path = "plugins/just-chat"

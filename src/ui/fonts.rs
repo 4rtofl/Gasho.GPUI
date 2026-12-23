@@ -17,10 +17,11 @@ use gpui::{
     TextRun, Window,
 };
 
-const GEN_INTERFACE_JP: &str = "Gen Interface JP";
+pub(super) const GEN_INTERFACE_JP: &str = "Gen Interface JP";
 
-/// 400, 500 and 600: bold text is shown in 600, as in gasho-web.
-const GEN_INTERFACE_JP_FILES: [&[u8]; 3] = [
+/// 400, 500 and 600: bold text is shown in 600, as in gasho-web. Of a `const`, each place it is used in could have the
+/// files of its own in the program.
+pub(super) static GEN_INTERFACE_JP_FILES: [&[u8]; 3] = [
     include_bytes!("../../assets/fonts/GenInterfaceJP-Regular.ttf"),
     include_bytes!("../../assets/fonts/GenInterfaceJP-Medium.ttf"),
     include_bytes!("../../assets/fonts/GenInterfaceJP-SemiBold.ttf"),

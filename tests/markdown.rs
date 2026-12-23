@@ -494,3 +494,42 @@ fn names_an_image_by_its_description_or_else_its_address() {
     );
     assert_eq!(image_label("", "javascript:x"), "画像：");
 }
+
+// A diagram is drawn once its text is all there (4rtofl/Gasho.GPUI#740): a block of another language is as it was.
+#[test]
+fn a_mermaid_block_is_open_until_the_fence_that_closes_it() {
+    fn open(blocks: &[Block]) -> Option<bool> {
+        blocks
+            .iter()
+            .find_map(|block| match block {
+                Block::CodeBlock { open, .. } => Some(*open),
+                Block::Quote(blocks) => Some(open(blocks)),
+                Block::List(list) => list.items.iter().map(|item| open(&item.blocks)).next(),
+                _ => None,
+            })
+            .expect("a block of code")
+    }
+    for text in [
+        "```mermaid",
+        "```mermaid\nflowchart TD\n  A --> B",
+        "```mermaid\nflowchart TD\n",
+        "図です。\n\n```mermaid\nflowchart TD\n\n",
+        "```mermaid\nflowchart TD\n``",
+        "````mermaid\nflowchart TD\n```",
+        "~~~mermaid\nflowchart TD\n```",
+        "> ```mermaid\n> flowchart TD",
+        "- 図\n\n  ```mermaid\n  flowchart TD",
+    ] {
+        assert_eq!(open(&claude(text)), Some(true), "{text:?}");
+    }
+    for text in [
+        "```mermaid\nflowchart TD\n```",
+        "図です。\n\n```mermaid\nflowchart TD\n```\n\n続きです。",
+        "図です。\n\n~~~~Mermaid\nflowchart TD\n~~~~~ ",
+        "> ```mermaid\n> flowchart TD\n> ```",
+        "- 図\n\n  ```mermaid\n  flowchart TD\n  ```\n- 次",
+        "```sh\nls",
+    ] {
+        assert_eq!(open(&claude(text)), None, "{text:?}");
+    }
+}

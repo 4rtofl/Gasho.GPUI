@@ -116,6 +116,51 @@ fn gasho_shows_a_json_as_its_text_alone() {
     }
 }
 
+/// Gasho: a Mermaid is its text, in the file panel as any other file's and in the conversation as any other block of
+/// code, with nothing said of it (4rtofl/Gasho.GPUI#740).
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_shows_a_mermaid_as_its_text_alone() {
+    const PARTS: [&str; 5] = [
+        "panel-file-view",
+        "file-source-0",
+        "diagram-stage",
+        "diagram-picture",
+        "diagram-source-0",
+    ];
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    let settle = |cx: &mut VisualTestContext| {
+        for _ in 0..2 {
+            cx.executor().advance_clock(Duration::from_secs(1));
+            root.update(cx, |root, cx| {
+                root.parts.conversation.update(cx, |_, cx| cx.notify());
+                cx.notify();
+            });
+            cx.run_until_parked();
+        }
+    };
+    for text in ["flowchart LR\n  A --> B\n", "pie\n"] {
+        let entry = json!({"uuid": "a", "role": "assistant", "blocks": [
+            {"type": "text", "text": format!("```mermaid\n{text}```")}
+        ]});
+        let file = json!({"path": "a.mmd", "size": text.len(), "mtime": 1, "text": text, "writable": true});
+        root.update(cx, |root, cx| {
+            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            transcript.entries = vec![serde_json::from_value(entry).expect("an entry")];
+            transcript.revision += 1;
+            root.open_file("a.mmd".into(), cx);
+            root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+        });
+        settle(cx);
+        assert!(drawn(cx, "panel-file-text"), "{text}");
+        assert!(drawn(cx, "code-copy"), "{text}");
+        for part in PARTS {
+            assert!(!drawn(cx, part), "{text}: {part}");
+        }
+    }
+}
+
 /// The route and whether the launch form is open, after `key` is pressed in the message box.
 fn after_key(root: &Entity<Root>, cx: &mut VisualTestContext, key: &str) -> (Route, bool) {
     cx.update(|window, cx| root.update(cx, |root, cx| window.focus(&root.focus(INPUT, cx), cx)));

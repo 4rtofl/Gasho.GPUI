@@ -13,8 +13,10 @@ use gpui::{
     SharedString, Size, StatefulInteractiveElement, Window,
 };
 
+use super::super::conversation_pick::Path;
 use super::super::dialogs::Menu;
 use super::super::input::TextInput;
+use super::super::markdown_view::Md;
 use super::super::plus_menu::PlusItem;
 use super::super::settings::Settings;
 use super::super::tab_stops::{KeyedExt, act};
@@ -166,6 +168,18 @@ pub(in crate::ui) fn panel_file_asked(_: &mut Root, _path: &str) {}
 pub(in crate::ui) fn panel_file_read(_: &mut Root, _path: &str, _shown: bool, _: &mut Context<Root>) {}
 
 pub(in crate::ui) fn panel_file_button(_: &Detail, _path: &str, _: &Context<Root>) -> Option<AnyElement> {
+    None
+}
+
+/// A block of code is its text, whatever it says.
+pub(in crate::ui) fn diagram(
+    _key: &str,
+    _lang: &str,
+    _code: &str,
+    _open: Option<bool>,
+    _: &Md,
+    _: &Path,
+) -> Option<AnyElement> {
     None
 }
 
