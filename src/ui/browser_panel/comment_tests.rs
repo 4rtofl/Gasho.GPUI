@@ -390,6 +390,131 @@ fn comments_that_could_not_be_sent_stay_in_the_stack() {
     });
 }
 
+// 5: while the card of what Claude asks is in the place of the message box, no comment is sent either.
+#[test]
+fn comments_wait_in_the_stack_while_a_card_takes_the_place_of_the_message_box() {
+    let mut app = TestAppContext::single();
+    let waiting = json!({"sessions": [
+        {"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "waiting", "startedAt": 1,
+            "permissionRequests": [{"id": "p1", "toolName": "Bash", "input": "{}"}]}
+    ]});
+    let (root, cx) = window(&mut app, waiting);
+    let hub = hub(&root, cx, &["browser.open", "browser.element.get", "session.input"]);
+    page_open(&root, cx, &hub);
+    pick(&root, cx, &hub, "a", (100., 70.));
+    write(&root, cx, "一つ目");
+    let not_sent = |root: &Entity<Root>, cx: &mut VisualTestContext, kept: usize| {
+        root.read_with(cx, |root, _| {
+            assert!(root.sending_inputs.is_empty());
+            assert_eq!(root.comments_kept(), kept);
+            let said = root.notice.as_ref().unwrap();
+            assert!(said.contains("答えてから"), "{said}");
+        });
+    };
+    post_all(&root, cx);
+    not_sent(&root, cx, 1);
+    // With 即時投稿 too: it is kept in the stack.
+    root.update(cx, |root, _| {
+        root.notice = None;
+        root.browser.comments.post_now = true;
+    });
+    pick(&root, cx, &hub, "b", (100., 170.));
+    write(&root, cx, "二つ目");
+    not_sent(&root, cx, 2);
+    // 指示を書く: the message box is back, and sends.
+    root.update(cx, |root, _| root.detail_mut().unwrap().paging.put_card_aside("p1"));
+    post_all(&root, cx);
+    assert!(hub()["text"].as_str().unwrap().contains("> 二つ目"));
+}
+
+// 5: more than a message takes is not sent, and it is said what to do for it to be.
+#[test]
+fn comments_too_long_for_a_message_stay_and_go_once_there_are_fewer() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, json!({}));
+    let hub = hub(&root, cx, &["browser.open", "browser.element.get", "session.input"]);
+    page_open(&root, cx, &hub);
+    let long = "あ".repeat(3900);
+    for i in 0..6 {
+        pick(&root, cx, &hub, "a", (100., 40. + 40. * i as f32));
+        root.update(cx, |root, cx| {
+            let field = root.browser.comments.field.clone();
+            field.update(cx, |field, cx| field.set_text(&long, cx));
+        });
+        cx.simulate_keystrokes("enter");
+        redraw(&root, cx);
+    }
+    post_all(&root, cx);
+    root.read_with(cx, |root, _| {
+        assert!(root.sending_inputs.is_empty());
+        assert_eq!((root.comments_shown().len(), root.comments_kept()), (6, 6));
+        let said = root.notice.as_ref().unwrap();
+        assert!(said.contains("20000 文字") && said.contains("減らす"), "{said}");
+    });
+    root.update(cx, |root, cx| {
+        root.delete_comment("c6", cx);
+        root.delete_comment("c5", cx);
+    });
+    redraw(&root, cx);
+    post_all(&root, cx);
+    let sent = hub();
+    answer(&root, cx, &sent, true);
+    assert!(stack(&root, cx).is_empty());
+}
+
+// What is picked in the message box goes with comments, and stays or goes after them, as with what is written there.
+#[test]
+fn what_is_picked_in_the_message_box_is_the_same_after_comments_as_after_a_message() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, json!({}));
+    let hub = hub(&root, cx, &["browser.open", "browser.element.get", "session.input"]);
+    page_open(&root, cx, &hub);
+    let mut after = Vec::new();
+    for comments in [false, true] {
+        let picked = root.update(cx, |root, _| {
+            let picks = &mut root.detail_mut().unwrap().picks;
+            (picks.ultracode, picks.fast) = (Some(true), Some(true));
+            picks.clone()
+        });
+        let send = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.update(cx, |root, cx| {
+                if comments {
+                    root.post_all_comments(cx);
+                } else {
+                    root.send_input(cx);
+                }
+            });
+            redraw(root, cx);
+            hub()
+        };
+        if comments {
+            pick(&root, cx, &hub, "a", (100., 70.));
+            write(&root, cx, "一つ目");
+        } else {
+            root.update(cx, |root, cx| {
+                root.inputs[super::super::INPUT].update(cx, |input, cx| input.set_text("直して", cx));
+            });
+        }
+        let picks = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| root.detail_ref().unwrap().picks.clone())
+        };
+        // Refused, all of it stays.
+        let sent = send(&root, cx);
+        answer(&root, cx, &sent, false);
+        assert!(picks(&root, cx) == picked);
+        // Taken, what the working server could not switch is no more picked.
+        let sent = send(&root, cx);
+        let result = json!({"type": "command.result", "requestId": sent["requestId"], "ok": true,
+            "unapplied": ["fast"]});
+        tell(&root, cx, result);
+        let left = picks(&root, cx);
+        assert_eq!((left.ultracode, left.fast), (Some(true), None));
+        let switched = ["model", "effort", "ultracode", "fast"].map(|key| sent[key].clone());
+        after.push((switched, left));
+    }
+    assert!(after[0] == after[1]);
+}
+
 // 7
 #[test]
 fn the_marks_go_with_their_elements_and_a_comment_stays_without_its_own() {
