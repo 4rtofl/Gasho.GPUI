@@ -159,6 +159,10 @@ struct Open {
     over: bool,
     /// The cursor of the agent that operates the browser.
     pointer: Option<agent::Pointer>,
+    /// The agent as gasho-daemon last told it, and whether the person had its tab before they last pressed the button
+    /// that changes that: how it is again if that is refused.
+    agent_was: Option<browser::Agent>,
+    taken_was: bool,
     /// A tab was asked for, and is not there yet; the address to open in it, if one was given.
     adding: bool,
     then: Option<String>,
@@ -216,6 +220,8 @@ impl Open {
             pressed: None,
             over: false,
             pointer: None,
+            agent_was: None,
+            taken_was: false,
             adding: false,
             then: None,
         }

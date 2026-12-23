@@ -80,6 +80,7 @@ impl Root {
     pub(super) fn agent_told(&mut self, first: bool, cx: &mut Context<Self>) {
         let Some(of) = self.browser.of.clone() else { return };
         let Some(open) = self.browser.open_mut() else { return };
+        open.agent_was = open.agent().cloned();
         let agent = open.agent().map(|agent| agent.state);
         open.pointer.take_if(|pointer| {
             !open
@@ -139,41 +140,40 @@ impl Root {
         if !self.send_control(to) {
             return;
         }
-        let now = match to {
+        let (taken, now) = match to {
             Control::User => {
-                self.browser.taken.insert(of);
                 self.browser.focus_page = true;
-                AgentState::Held
+                (!self.browser.taken.insert(of), AgentState::Held)
             }
-            Control::Agent => {
-                self.browser.taken.remove(&of);
-                AgentState::Acting
-            }
+            Control::Agent => (self.browser.taken.remove(&of), AgentState::Acting),
         };
-        self.agent_is(now);
-        self.leave_page_to_agent(cx);
-        self.browser_changed(cx);
-    }
-
-    /// What was asked of who has the tab was refused: it is as it was.
-    pub(super) fn control_refused(&mut self, cx: &mut Context<Self>) {
-        let was = (self.browser.open().and_then(Open::agent)).map(|agent| match agent.state {
-            AgentState::Held => AgentState::Acting,
-            AgentState::Acting => AgentState::Held,
-        });
-        if let Some(was) = was {
-            self.agent_is(was);
-            self.leave_page_to_agent(cx);
-            self.browser_changed(cx);
-        }
-    }
-
-    fn agent_is(&mut self, now: AgentState) {
         let Some(open) = self.browser.open_mut() else { return };
+        open.taken_was = taken;
         open.pointer = None;
         if let Some(agent) = open.state.as_mut().and_then(|state| state.agent.as_mut()) {
             agent.state = now;
         }
+        self.leave_page_to_agent(cx);
+        self.browser_changed(cx);
+    }
+
+    /// What was asked of who has the tab was refused: it is as gasho-daemon last told, which may be after it was asked.
+    pub(super) fn control_refused(&mut self, cx: &mut Context<Self>) {
+        let Some(of) = self.browser.of.clone() else { return };
+        let Some(open) = self.browser.open_mut() else { return };
+        let agent = open.agent_was.clone();
+        let held = (agent.as_ref()).is_some_and(|agent| agent.state == AgentState::Held);
+        let taken = open.taken_was && held;
+        if let Some(state) = open.state.as_mut() {
+            state.agent = agent;
+        }
+        if taken {
+            self.browser.taken.insert(of);
+        } else {
+            self.browser.taken.remove(&of);
+        }
+        self.leave_page_to_agent(cx);
+        self.browser_changed(cx);
     }
 
     /// Where the agent's cursor goes next. One of another tab than the agent's is passed over.
