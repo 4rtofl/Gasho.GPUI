@@ -4,9 +4,9 @@
 
 //! gasho-web's scrollbars (`packages/plugin-sdk/theme.css`, `::-webkit-scrollbar`), which gpui does not draw: a round
 //! thumb 6px thick in the color of the borders, lighter under the pointer or while held, on no track. They are laid out
-//! and moved as Chromium does them: the content gives up the bar's 6px only while it overflows, and a press on the
-//! track pages toward the pointer and goes on while held, a press with Shift or the middle button brings the thumb's
-//! middle under the pointer, and the thumb is dragged.
+//! and moved as Chromium does them: the content gives up the bar's 6px only while it overflows, or would without, and a
+//! press on the track pages toward the pointer and goes on while held, a press with Shift or the middle button brings
+//! the thumb's middle under the pointer, and the thumb is dragged.
 //!
 //! A scroller is a [`Stateful<Div>`] that scrolls on its own ([`ScrollbarsExt::scrollbars`]), or a list that makes only
 //! the rows in view ([`gpui::list`]) and knows how tall they all are ([`list_scrollbars`]).
@@ -43,7 +43,8 @@ const FIRST_REPEAT: Duration = Duration::from_millis(250);
 const REPEAT: Duration = Duration::from_millis(50);
 
 /// The room a scroller tracking `handle` gave up to its vertical bar as it was laid out last: the bar's 6px while it
-/// overflowed, else none. What measures the scroller's width as gasho-web's container queries do takes it off.
+/// overflowed, else none: not the 6px it goes without while it shows no bar ([`gives_up`]). What measures the scroller's
+/// width as gasho-web's container queries do takes it off.
 pub(super) fn vertical_bar_room(handle: &ScrollHandle) -> f32 {
     if handle.max_offset().y > px(0.) { THICKNESS } else { 0. }
 }
@@ -139,6 +140,20 @@ impl Source {
             Source::List(list) => point(px(0.), (px(list.height()) - shown.height).max(px(0.))),
         }
     }
+
+    /// How large its content is, also while it fits, where a handle tells no more than its children's bounds.
+    fn content(&self) -> Size<Pixels> {
+        match self {
+            Source::Handle(handle) => {
+                (0..handle.children_count())
+                    .filter_map(|child| handle.bounds_for_item(child))
+                    .reduce(|all, child| all.union(&child))
+                    .unwrap_or_default()
+                    .size
+            }
+            Source::List(list) => size(px(0.), px(list.height())),
+        }
+    }
 }
 
 /// The scrollbars of a scroller, laid out as its own element. See [`ScrollbarsExt::scrollbars`].
@@ -192,13 +207,42 @@ struct Layout {
 struct State {
     /// The handle the bars scroll with when not given one.
     own: ScrollHandle,
-    /// The axes whose room the content gave up as it was laid out: those it overflowed on, as drawn before.
+    /// The axes whose room the content gave up as it was laid out, as [`gives_up`] told when it was drawn before.
     gutter: Point<bool>,
+    /// What [`gives_up`] goes by on each axis.
+    fitted: Point<Vec<Fitted>>,
     /// The thumb under the pointer.
     hovered: Option<Axis>,
     grab: Option<Grab>,
     paging: Option<Paging>,
     glide: Option<Glide>,
+}
+
+/// How large a scroller and its content were as the content fitted with a bar's room given up.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Fitted {
+    frame: Size<Pixels>,
+    content: Size<Pixels>,
+}
+
+/// Whether the content gives up a bar's room as it is laid out next: while it `overflows`, and while it fits only
+/// because it `gave` the room up, as a picture as wide as the content is lower once that is narrower. Whether it fits
+/// without is seen by giving the room back once: `fitted` has the sizes it was given back at since it last did. They may
+/// be several of one content, in which another scroller gives up its own room and takes it back.
+fn gives_up(overflows: bool, gave: bool, fitted: &mut Vec<Fitted>, now: impl FnOnce() -> Fitted) -> bool {
+    if overflows {
+        return true;
+    }
+    if !gave {
+        fitted.clear();
+        return false;
+    }
+    let now = now();
+    let seen = fitted.contains(&now);
+    if !seen {
+        fitted.push(now);
+    }
+    seen
 }
 
 /// The thumb, held where it was pressed: that far from its start.
@@ -447,9 +491,17 @@ impl Element for Scrollbars {
         let max = source.max(bounds.size);
         let overflows = point(axes.x && max.x > px(0.), axes.y && max.y > px(0.));
         let gutter = state.gutter;
-        if overflows != gutter {
+        let fitted = || Fitted {
+            frame: bounds.size,
+            content: source.content(),
+        };
+        let room = point(
+            gives_up(overflows.x, gutter.x, &mut state.fitted.x, fitted),
+            gives_up(overflows.y, gutter.y, &mut state.fitted.y, fitted),
+        );
+        if room != gutter {
             // Laid out again, with the room or without.
-            state.gutter = overflows;
+            state.gutter = room;
             window.request_animation_frame();
         }
         let borders = borders.to_pixels(window.rem_size());
