@@ -84,6 +84,7 @@ fn gasho_has_none_of_the_trial_features() {
     assert!(drawn(cx, "tab-label-s2"), "session-tab-pin: s2 shows as any other tab");
     assert!(drawn(cx, "tab-close-s2"));
     assert!(!drawn(cx, "reactions-heading"), "reactions");
+    assert!(!drawn(cx, "header-browser"), "integrated-browser");
 }
 
 /// The route and whether the launch form is open, after `key` is pressed in the message box.
