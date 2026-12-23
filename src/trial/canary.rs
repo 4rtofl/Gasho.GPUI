@@ -77,3 +77,28 @@ pub const GITHUB_REF_CARDS: bool = true;
 /// more-images (4rtofl/Gasho.Epic#1272): the files shown as images besides those of [`crate::image_view`], by their
 /// extension, in the file panel, sent by Claude and attached by the user.
 pub const MORE_IMAGES: [&str; 5] = ["ico", "tif", "tiff", "heic", "heif"];
+
+/// wasm-plugins (4rtofl/Gasho.Epic#1177): the views of plugins of plugin API 2, drawn from their trees (for now, the
+/// bubble of a reply's text picked), and their app parts run in this app ([`crate::app_part`], [`crate::plugin_views`]),
+/// are Gasho Canary's modules alone. `gasho-gpui wasm-check <app.wasm>` runs a component as an app part, with no window, and says as JSON what it
+/// drew ([`crate::app_part::check_main`]): CI checks with it that the signed build of macOS runs the code wasmtime
+/// compiles. The code to exit with, when `args` are that command's; none, when the app is to start.
+pub fn wasm_check(args: &[String]) -> Option<i32> {
+    if args.get(1).map(String::as_str) != Some("wasm-check") {
+        return None;
+    }
+    let Some(file) = args.get(2) else {
+        eprintln!("usage: gasho-gpui wasm-check <app.wasm>");
+        return Some(2);
+    };
+    match crate::app_part::check_main(file) {
+        Ok(drawn) => {
+            println!("{drawn}");
+            Some(0)
+        }
+        Err(why) => {
+            eprintln!("wasm-check: {why}");
+            Some(1)
+        }
+    }
+}

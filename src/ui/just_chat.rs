@@ -19,9 +19,12 @@ use serde_json::{Value, json};
 use super::anim::{GroupHoverExt, HoverColorsExt};
 use super::builtin_plugins::JUST_CHAT;
 use super::icons::icon;
+use super::tab_stops::Stops;
 use super::theme::*;
 use super::*;
 
+#[cfg(all(test, target_os = "linux"))]
+mod key_tests;
 mod view;
 
 pub(super) use view::render;
@@ -44,6 +47,10 @@ pub(super) struct ChatPage {
     start_errors: HashMap<Key, String>,
     /// Why the first screen could not make a chat.
     error: Option<String>,
+    /// The page's controls, which Tab comes to.
+    pub(super) stops: Stops,
+    /// What the list of the chats scrolls in.
+    list_scroll: ScrollHandle,
 }
 
 /// What a chat opened is at, and what it said. Each has its own: another can be opened while it waits, and its answer

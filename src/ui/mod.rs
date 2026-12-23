@@ -51,6 +51,10 @@ mod parts;
 mod peek_card;
 mod pick_text;
 mod pickers;
+#[cfg(feature = "canary")]
+mod plugin_tree_view;
+#[cfg(feature = "canary")]
+mod plugin_view;
 mod plugins;
 mod plugins_grid;
 mod plus_menu;
@@ -61,6 +65,7 @@ mod range;
 mod reactions;
 mod reconnect;
 mod ref_card;
+mod registered_again;
 mod reply_card;
 mod reply_visuals;
 mod resize_edge;
@@ -97,6 +102,7 @@ mod toolbar_keys;
 mod tooltip;
 mod trail;
 mod trial;
+mod unanswered;
 mod undo_toast;
 #[cfg(feature = "canary")]
 mod week_pace;
@@ -603,6 +609,8 @@ struct Live {
     launcher: Option<Launcher>,
     /// The home's form, put away while a dialog is open over it ([`Root::keep_home_launcher`]).
     home_kept: Option<Launcher>,
+    /// The launch forms left while they waited for an answer, which is told all the same ([`unanswered`]).
+    launch_left: Vec<Launcher>,
     /// The `session.remove`s not answered yet, kept after their sessions are closed, for a failure that comes after
     /// the list no longer has the session (and to drop its draft on success).
     removing: Vec<dialogs::Removal>,
@@ -633,6 +641,8 @@ struct Live {
     /// Which sessions owe the bubble 「✋質問」 under their tabs (the trial feature tab-question-bubble, Gasho Canary's).
     #[cfg(feature = "canary")]
     question_bubbles: QuestionBubbles,
+    /// The plugins' views (plugin API 2) and the app parts that draw them (the trial feature wasm-plugins).
+    plugin_views: trial::PluginViews,
 }
 
 /// What the launcher makes in the folder picked before starting there.
@@ -721,6 +731,14 @@ impl Launcher {
     /// Whether a launch, a resume or a tool waits for its answer: the form stays open to show it.
     fn busy(&self) -> bool {
         self.flow.is_sending() || self.working.is_some()
+    }
+
+    /// The `requestId` of what waits for its answer.
+    fn waiting(&self) -> Option<&str> {
+        match (&self.flow, &self.working) {
+            (LaunchFlow::Sending { request_id, .. }, _) | (_, Some((_, request_id))) => Some(request_id),
+            _ => None,
+        }
     }
 
     fn connection_lost(&mut self) {
@@ -1103,21 +1121,23 @@ fn settle_pending_list(pending: &mut Vec<Pending>, transcript: &Transcript) {
 /// Drops the inputs that may not have been sent once the conversation shows them (gasho-web's `notRecordedYet`).
 fn settle_unsent_list(unsent: &mut Vec<Unsent>, transcript: &Transcript) {
     let names: Vec<Vec<String>> = unsent.iter().map(|u| u.attachments.names()).collect();
-    let refs: Vec<pending::PendingRef<'_>> = unsent
+    let sent: Vec<pending::SentAs<'_>> = unsent
         .iter()
         .zip(&names)
-        .map(|(u, files)| pending::PendingRef {
+        .map(|(u, files)| pending::SentAs {
             text: &u.text,
             files,
             after: u.after,
+            at: u.at,
         })
         .collect();
-    let matched = pending::match_recorded(&refs, &transcript.entries, transcript.start);
-    let mut idx = 0;
-    unsent.retain(|_| {
-        let recorded = matched.get(idx).copied().unwrap_or(false);
-        idx += 1;
-        !recorded
+    let mut left = pending::not_recorded_yet(&sent, &transcript.entries, transcript.start).into_iter();
+    unsent.retain_mut(|u| match left.next().flatten() {
+        Some(after) => {
+            u.after = after;
+            true
+        }
+        None => false,
     });
 }
 
@@ -1136,6 +1156,8 @@ struct Sending {
     picks: Picks,
     /// How many entries the conversation had when it was sent.
     after: u64,
+    /// When it was sent (ms).
+    at: f64,
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -1151,6 +1173,7 @@ impl Sending {
             thumbs: HashMap::new(),
             picks: Picks::default(),
             after: 0,
+            at: now_ms(),
         }
     }
 }
@@ -1163,6 +1186,8 @@ struct Unsent {
     attachments: AttachmentQueue,
     thumbs: HashMap<u64, Arc<gpui::RenderImage>>,
     after: u64,
+    /// When it was sent (ms).
+    at: f64,
 }
 
 /// What the message box says of the inputs that may not have been sent ([`Unsent`]): gasho-web's `UNKNOWN_SENT`.
@@ -1602,6 +1627,8 @@ impl Detail {
             || self.waking.is_some()
             || self.cancelling.is_some()
             || self.history.resuming.is_some();
+        #[cfg(feature = "canary")]
+        let waited = !std::mem::take(&mut self.scheduling).is_empty() || waited;
         self.loading = None;
         self.answers.retain(|_, a| !matches!(a, Answer::Sending { .. }));
         self.interrupting = None;
@@ -1690,7 +1717,8 @@ impl Live {
     }
 
     fn modal_busy(&self) -> bool {
-        self.dialog.as_ref().is_some_and(dialogs::Dialog::busy) || self.launcher.as_ref().is_some_and(Launcher::busy)
+        self.dialog.as_ref().is_some_and(dialogs::Dialog::busy)
+            || self.launcher_at(LaunchPlacement::Modal).is_some_and(Launcher::busy)
     }
 
     fn launcher_at(&self, placement: LaunchPlacement) -> Option<&Launcher> {
@@ -1750,9 +1778,8 @@ impl Live {
     }
 
     fn connection_lost(&mut self) {
+        // The dialog open tells how it went.
         self.removing.clear();
-        self.tab_launch = None;
-        self.heading_launch = None;
         self.worktree_history.connection_lost();
         // gasho-web's HibernationNotice: a wake left without its answer is said in the session's note, not under the box.
         let wake_lost = match (&self.detail, self.open_session()) {
@@ -1769,7 +1796,7 @@ impl Live {
             detail.connection_lost();
             detail.github_refs_lost();
         }
-        if let Some(launcher) = &mut self.launcher {
+        for launcher in [&mut self.launcher, &mut self.home_kept].into_iter().flatten() {
             launcher.connection_lost();
         }
         if let Some(dialog) = &mut self.dialog {
@@ -2463,6 +2490,9 @@ pub struct Root {
     sending_inputs: Vec<Sending>,
     /// The inputs of each session `(machine, session_id)` whose results were lost with the connection, oldest first.
     unsent: HashMap<(String, String), Vec<Unsent>>,
+    /// The server the drafts and the inputs kept are of, once it ended this device's registration
+    /// ([`registered_again`]).
+    written_on: Option<String>,
     /// Pending user messages keyed by `(machine, session_id)`, surviving tab switches.
     pending_inputs: HashMap<(String, String), Vec<Pending>>,
     /// The messages a reply card sent again, unanswered, by their `requestId`: their sessions and cards, surviving tab
@@ -2576,7 +2606,7 @@ impl Root {
             }),
             cx.new(|cx| launch_field(FOLDER, cx)),
             cx.new(|cx| launch_field(LAUNCH_NAME, cx)),
-            cx.new(|cx| TextInput::new(false, "", "", cx).chat_name()),
+            cx.new(|cx| TextInput::new(false, "", "", cx).chat_name().tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "worktree・セッション・操作を検索", cx).bare()),
             cx.new(|cx| launch_field(FOLDER_NAME, cx)),
             cx.new(|cx| launch_field(CLONE_REPO, cx)),
@@ -2712,6 +2742,7 @@ impl Root {
             kept_picks: HashMap::new(),
             sending_inputs: Vec::new(),
             unsent: HashMap::new(),
+            written_on: None,
             pending_inputs: HashMap::new(),
             resends: HashMap::new(),
             prompt_histories: HashMap::new(),
@@ -2959,12 +2990,7 @@ impl Root {
             Ok(()) => {
                 this.palette = None;
                 this.notice = None;
-                this.drafts.clear();
-                this.kept_picks.clear();
-                this.sending_inputs.clear();
-                this.unsent.clear();
-                this.pending_inputs.clear();
-                this.prompt_histories.clear();
+                this.forget_written();
                 this.outside_notices.clear();
                 this.close_panel(cx);
                 this.panel_file_logout(cx);
@@ -2987,6 +3013,7 @@ impl Root {
     }
 
     fn connected(&mut self, connected: Connected, cx: &mut Context<Self>) {
+        self.written_belongs_to(&connected.server);
         self.set_value(URL, &connected.server, cx);
         self.devices_reset();
         self.plugins_reset(cx);
@@ -3008,6 +3035,7 @@ impl Root {
             trail: trail::Trail::default(),
             launcher: None,
             home_kept: None,
+            launch_left: Vec::new(),
             removing: Vec::new(),
             remove_in_turn: dialogs::RemoveInTurn::default(),
             tab_launch: None,
@@ -3022,6 +3050,7 @@ impl Root {
             at_work: reactions::AtWork::default(),
             #[cfg(feature = "canary")]
             question_bubbles: QuestionBubbles::default(),
+            plugin_views: trial::PluginViews::default(),
         }));
         self.restoring = true;
         self.open_ws(cx);
@@ -3086,6 +3115,9 @@ impl Root {
         if after.plugins_changed {
             self.apply_theme(cx);
             self.plugin_fields(cx);
+        }
+        if after.plugins_changed || after.machines_changed {
+            trial::plugin_views_changed(self, cx);
         }
         if after.machines_changed {
             #[cfg(feature = "canary")]
@@ -3163,6 +3195,9 @@ impl Root {
     }
 
     fn take_event(&mut self, event: ws::Event, after: &mut AfterEvents, cx: &mut Context<Self>) {
+        if matches!(event, ws::Event::Connected | ws::Event::Reconnecting { .. }) {
+            self.answers_lost(after, cx);
+        }
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
@@ -3197,6 +3232,7 @@ impl Root {
             ws::Event::Reconnecting { .. } => {
                 live.link = Link::Reconnecting;
                 live.senju.connection_lost();
+                live.plugin_views.connection_lost();
                 live.connection_lost();
                 self.remove_in_turn_lost();
                 #[cfg(feature = "canary")]
@@ -3212,10 +3248,22 @@ impl Root {
                 self.reactions_connection_lost();
                 #[cfg(feature = "just-chat")]
                 self.chat_disconnected(cx);
-                self.sidebar.placing.clear();
-                self.tab_sort.connection_lost();
             }
             ws::Event::Message(message) => {
+                // The plugins' views' trees and answers, and the answers to their app parts' calls.
+                if matches!(
+                    message,
+                    HubToClient::PluginViewTree { .. }
+                        | HubToClient::PluginViewResult { .. }
+                        | HubToClient::PluginViewInvalidate { .. }
+                        | HubToClient::PluginViewRefresh { .. }
+                ) {
+                    trial::plugin_view_message(self, &message, cx);
+                    return;
+                }
+                if live.plugin_views.answer(&message) {
+                    return;
+                }
                 if matches!(
                     message,
                     HubToClient::GitGraph { .. } | HubToClient::Dir { .. } | HubToClient::File { .. }
@@ -3469,6 +3517,7 @@ impl Root {
                     self.handle_input_result(&request_id, &result, cx);
                     self.resend_result(&request_id, &result, cx);
                     self.tool_result(&request_id, &result, cx);
+                    self.left_launcher_result(&request_id, &result, cx);
                     self.dialog_result(&request_id, &result, cx);
                     self.remove_in_turn_result(&request_id, &result, cx);
                     self.senju_result(&request_id, &result, cx);
@@ -3506,12 +3555,7 @@ impl Root {
                 self.sidebar.placing.clear();
                 self.palette = None;
                 self.notice = None;
-                self.drafts.clear();
-                self.kept_picks.clear();
-                self.sending_inputs.clear();
-                self.unsent.clear();
-                self.pending_inputs.clear();
-                self.prompt_histories.clear();
+                self.keep_written(cx);
                 self.outside_notices.clear();
                 self.close_panel(cx);
                 self.panel_file_logout(cx);
@@ -3618,6 +3662,10 @@ impl Root {
         if let Some(stop) = self.files.stops.focused_stop(window) {
             tab_stops::reveal(stop.bounds(), &stop.within);
         }
+        let page = self.chat_stops().unwrap_or(&self.automations.stops);
+        if let Some(stop) = page.focused_stop(window) {
+            tab_stops::reveal(stop.bounds(), &stop.within);
+        }
         let Some(detail) = &live.detail else {
             return;
         };
@@ -3687,8 +3735,8 @@ impl Root {
                 {
                     return;
                 }
-                // Through the open session's screen, as a browser's Tab goes through its page.
-                if matches!(index, INPUT | PAGE_QUERY) && self.tab_session(*back, window, cx) {
+                // Through the open session's screen or the Chat page, as a browser's Tab goes through its page.
+                if matches!(index, INPUT | PAGE_QUERY | RENAME) && self.tab_session(*back, window, cx) {
                     return;
                 }
                 // From the message box, to the buttons under it (gasho-web's order).
@@ -3826,9 +3874,6 @@ impl Root {
     }
 
     fn show_session(&mut self, machine: &str, session_id: &str, route: Route, cx: &mut Context<Self>) {
-        if self.home_launch_busy() {
-            return;
-        }
         let ordinary = matches!(route, Route::Session { .. });
         if ordinary {
             self.reactions.show_run = None;
@@ -3849,8 +3894,8 @@ impl Root {
         };
         live.tab_launch_error = None;
         live.drop_hidden_launch(&route);
+        live.leave_launcher();
         if same {
-            live.launcher = None;
             live.route = route;
             self.reload(cx);
             self.mark_open_session_read(cx);
@@ -3867,7 +3912,6 @@ impl Root {
             remembered = before.as_deref() != Some(session_id);
         }
         live.route = route;
-        live.launcher = None;
         let hid = live.hide_detail();
         let mut opened = Detail::new(machine, session_id, awaiting);
         opened.background_open = self.background_open;
@@ -4395,6 +4439,7 @@ impl Root {
             thumbs: sent_thumbs,
             picks: sent_picks,
             after,
+            at: now_ms(),
         });
         cx.notify();
     }
@@ -4414,6 +4459,7 @@ impl Root {
                 attachments: sending.attachments,
                 thumbs: sending.thumbs,
                 after: sending.after,
+                at: sending.at,
             });
         }
     }
@@ -4429,14 +4475,26 @@ impl Root {
             return;
         };
         let text = std::mem::take(&mut first.text);
+        let mut over = None;
         if let Screen::Connected(live) = &mut self.screen
             && let Some(detail) = &mut live.detail
-            && !first.attachments.is_empty()
             && can_attach
-            && detail.attachments.is_empty()
         {
-            detail.attachments = std::mem::take(&mut first.attachments);
-            detail.attachment_thumbs = std::mem::take(&mut first.thumbs);
+            for (was, now) in detail.attachments.take_fitting(&mut first.attachments) {
+                if let Some(thumb) = first.thumbs.remove(&was) {
+                    detail.attachment_thumbs.insert(now, thumb);
+                }
+            }
+            if !first.attachments.is_empty() {
+                over = Some(if detail.attachments.len() < attachment::MAX_FILES {
+                    format!(
+                        "添付できるのは、合わせて {} MB までです",
+                        attachment::MAX_TOTAL_BYTES / (1024 * 1024)
+                    )
+                } else {
+                    format!("添付できるファイルは {} 個までです", attachment::MAX_FILES)
+                });
+            }
         }
         if let Some(list) = self.unsent.get_mut(&key) {
             if list
@@ -4458,6 +4516,9 @@ impl Root {
             };
             self.history_edited();
             self.inputs[INPUT].update(cx, |input, cx| input.set_text_at(&value, value.len(), cx));
+        }
+        if let Some(over) = over {
+            self.flash_attach_error(over.into(), cx);
         }
         window.focus(&self.focus(INPUT, cx), cx);
         cx.notify();
@@ -4509,7 +4570,7 @@ impl Root {
     }
 
     fn settle_open_pending(&mut self) {
-        if self.pending_inputs.is_empty() {
+        if self.pending_inputs.is_empty() && self.unsent.is_empty() {
             return;
         }
         let Screen::Connected(live) = &self.screen else {
@@ -5152,6 +5213,7 @@ impl Root {
     /// pressed, for Ctrl+C to copy what is picked and not to interrupt; what else has it keeps it, as what is pressed
     /// may have just taken it (a field, a link).
     fn press_text(&mut self, event: &gpui::MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        trial::close_plugin_views(self, cx);
         let Some(detail) = self.detail_ref() else {
             return;
         };
@@ -5166,6 +5228,12 @@ impl Root {
         if self.terminal_focused(window) {
             window.focus(&self.focus, cx);
         }
+    }
+
+    /// The pick of the conversation's text let go of: the plugins' views offered for it (the trial feature
+    /// wasm-plugins).
+    fn release_text(&mut self, event: &gpui::MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        trial::text_picked(self, event.position, cx);
     }
 
     /// A press out of the conversation lets go of what was picked of it, as a press elsewhere in a page does.
@@ -6380,9 +6448,6 @@ impl Root {
     }
 
     fn show_route(&mut self, route: Route, cx: &mut Context<Self>) {
-        if self.home_launch_busy() {
-            return;
-        }
         if let Route::Session { machine, session_id } = &route {
             let (machine, session_id) = (machine.clone(), session_id.clone());
             self.show_session(&machine, &session_id, route, cx);
@@ -6396,9 +6461,10 @@ impl Root {
         };
         // The home's own form goes with the home, as gasho-web's goes once another page shows in its place.
         if route != Route::Home || live.route != Route::Home {
-            live.home_kept = None;
+            live.leave_launcher();
+        } else {
+            live.launcher.take_if(|l| !l.busy());
         }
-        live.launcher = None;
         let hid = live.hide_detail();
         live.sync_watch();
         if hid {
@@ -6808,6 +6874,7 @@ impl Root {
 
     fn additional_fields(&self) -> impl Iterator<Item = &Entity<TextInput>> {
         let unobscured = self.palette.is_none() && !self.modal_open() && self.detail_ref().is_none_or(|d| !d.viewing());
+        let settings = matches!(&self.screen, Screen::Connected(live) if live.route == Route::Settings);
         self.form_fields()
             .chain(trial::sidebar_field(&self.sidebar))
             .chain(self.accounts.inputs().filter(move |_| unobscured))
@@ -6815,6 +6882,12 @@ impl Root {
             .chain(
                 (unobscured && self.plugins_open())
                     .then(|| self.plugins.inputs())
+                    .into_iter()
+                    .flatten(),
+            )
+            .chain(
+                (unobscured && settings)
+                    .then(|| self.plugins.setting_inputs(&self.settings))
                     .into_iter()
                     .flatten(),
             )
@@ -7369,11 +7442,6 @@ impl Root {
         }
     }
 
-    fn home_launch_busy(&self) -> bool {
-        matches!(&self.screen, Screen::Connected(live)
-            if live.launcher_at(LaunchPlacement::Home).is_some_and(Launcher::busy))
-    }
-
     fn launcher_mut(&mut self) -> Option<&mut Launcher> {
         match &mut self.screen {
             Screen::Connected(live) => live.launcher.as_mut(),
@@ -7435,19 +7503,20 @@ impl Root {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
-        if live
-            .launcher
-            .as_ref()
-            .is_none_or(|l| l.placement != LaunchPlacement::Home || l.busy())
-        {
+        if live.launcher_at(LaunchPlacement::Home).is_none() {
             return;
         }
         live.home_kept = live.launcher.take();
-        for (k, &i) in LAUNCH_FIELDS.iter().enumerate() {
-            std::mem::swap(&mut self.inputs[i], &mut self.home_inputs[k]);
-        }
+        self.swap_launch_fields();
         for i in LAUNCH_FIELDS {
             self.set_value(i, "", cx);
+        }
+    }
+
+    /// The fields of the home's form in those of the launcher, and back.
+    fn swap_launch_fields(&mut self) {
+        for (k, &i) in LAUNCH_FIELDS.iter().enumerate() {
+            std::mem::swap(&mut self.inputs[i], &mut self.home_inputs[k]);
         }
     }
 
@@ -7474,9 +7543,7 @@ impl Root {
             return;
         }
         live.launcher = kept;
-        for (k, &i) in LAUNCH_FIELDS.iter().enumerate() {
-            std::mem::swap(&mut self.inputs[i], &mut self.home_inputs[k]);
-        }
+        self.swap_launch_fields();
         cx.notify();
     }
 
@@ -9494,6 +9561,7 @@ mod tests {
             trail: trail::Trail::default(),
             launcher: None,
             home_kept: None,
+            launch_left: Vec::new(),
             removing: Vec::new(),
             remove_in_turn: dialogs::RemoveInTurn::default(),
             tab_launch: None,
@@ -9508,6 +9576,7 @@ mod tests {
             at_work: reactions::AtWork::default(),
             #[cfg(feature = "canary")]
             question_bubbles: QuestionBubbles::default(),
+            plugin_views: trial::PluginViews::default(),
         };
         cx.observe_self(Root::parts_changed).detach();
         Root {
@@ -9562,6 +9631,7 @@ mod tests {
             kept_picks: HashMap::new(),
             sending_inputs: Vec::new(),
             unsent: HashMap::new(),
+            written_on: None,
             pending_inputs: HashMap::new(),
             resends: HashMap::new(),
             prompt_histories: HashMap::new(),
@@ -10922,16 +10992,24 @@ mod tests {
                 root.unsent.get_mut(&key).unwrap().remove(0);
             });
             root.update(cx, |root, _| {
-                let list = root.unsent.get_mut(&key).unwrap();
-                let mut transcript = Transcript::new("m1", "s1");
-                transcript.entries = vec![
-                    serde_json::from_value(serde_json::json!({
-                        "uuid": "u1", "role": "user", "blocks": [{"type": "text", "text": "third"}]
-                    }))
-                    .unwrap(),
-                ];
-                settle_unsent_list(list, &transcript);
-                assert!(list.is_empty(), "the conversation shows it");
+                // Nothing else waits: the conversation is looked through all the same.
+                assert!(root.pending_inputs.is_empty());
+                let mut show = |uuid: &str, ts: &str, text: &str| {
+                    let entry = serde_json::json!({
+                        "uuid": uuid, "ts": ts, "role": "user", "blocks": [{"type": "text", "text": text}]
+                    });
+                    let transcript = &mut root.detail_mut().unwrap().transcript;
+                    transcript.entries.push(serde_json::from_value(entry).unwrap());
+                    root.settle_open_pending();
+                    root.unsent.get(&key).map_or(0, Vec::len)
+                };
+                assert_eq!(show("u1", "2020-01-01T00:00:00Z", "third"), 1, "of before it was sent");
+                assert_eq!(show("u2", "2100-01-01T00:00:00Z", "third time"), 1, "another");
+                assert_eq!(
+                    show("u3", "2100-01-01T00:00:00Z", "third"),
+                    0,
+                    "the conversation shows it"
+                );
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -11560,11 +11638,6 @@ mod tests {
 
                     root.close_launcher(cx);
                     assert!(root.launcher_mut().unwrap().busy());
-                    if placement == LaunchPlacement::Home {
-                        root.go(Route::Devices, cx);
-                        root.open_session("m1", "s2", cx);
-                        assert_eq!(route_of(root), Route::Home);
-                    }
                     root.ws_event(
                         ws::Event::Message(HubToClient::CommandResult {
                             request_id: "launch".into(),

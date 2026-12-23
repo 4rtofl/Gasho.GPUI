@@ -218,6 +218,26 @@ impl AttachmentQueue {
         }
     }
 
+    /// Takes the files of `from` that fit beside those here, and leaves it the others: the ids those taken had, and
+    /// have now. One that is here already is not left either.
+    pub fn take_fitting(&mut self, from: &mut Self) -> Vec<(u64, u64)> {
+        let mut taken = Vec::new();
+        for mut file in std::mem::take(&mut from.items) {
+            if file.dedup.is_some() && self.items.iter().any(|f| f.dedup == file.dedup) {
+                continue;
+            }
+            if self.items.len() >= MAX_FILES || self.total_bytes().saturating_add(file.size) > MAX_TOTAL_BYTES {
+                from.items.push(file);
+                continue;
+            }
+            self.next_id += 1;
+            taken.push((file.id, self.next_id));
+            file.id = self.next_id;
+            self.items.push(file);
+        }
+        taken
+    }
+
     /// Encodes all queued files into protocol `InputFile` payloads.
     pub fn to_input_files(&self) -> Vec<InputFile> {
         self.items

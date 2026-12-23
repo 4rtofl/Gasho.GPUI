@@ -3194,7 +3194,7 @@ impl Root {
     }
 
     pub(super) fn open_dialog(&mut self, dialog: Dialog, cx: &mut Context<Self>) {
-        if self.home_launch_busy() || !matches!(self.screen, Screen::Connected(_)) {
+        if !matches!(self.screen, Screen::Connected(_)) {
             return;
         }
         self.dialog_opener = None;
