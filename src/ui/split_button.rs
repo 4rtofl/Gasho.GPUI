@@ -39,7 +39,7 @@ pub(super) fn menu_open() -> bool {
     OPEN.with(|open| open.get().is_some())
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 thread_local! {
     /// egpui's buttons, by the `id` they were drawn with last.
     static DRAWN: RefCell<std::collections::HashMap<&'static str, gpui::WeakEntity<EgpuiSplitButton>>> =
@@ -47,7 +47,7 @@ thread_local! {
 }
 
 /// The focus of the main action of the button `id` drawn last.
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 pub(super) fn main_focus(id: &str, cx: &App) -> Option<gpui::FocusHandle> {
     let button = DRAWN.with(|drawn| drawn.borrow().get(id).and_then(|button| button.upgrade()));
     button.map(|button| gpui::Focusable::focus_handle(button.read(cx), cx))
@@ -231,7 +231,7 @@ impl RenderOnce for Host {
             (kept.button.clone(), kept.actions.clone(), kept.shown.clone())
         };
         *cell.borrow_mut() = actions;
-        #[cfg(test)]
+        #[cfg(all(test, target_os = "linux"))]
         DRAWN.with(|drawn| drawn.borrow_mut().insert(id, entity.downgrade()));
         if drawn.as_ref() != Some(&shown) {
             let options: Vec<_> = shown
