@@ -672,11 +672,9 @@ impl Root {
             return;
         };
         let instance = open.instance.clone();
-        let plugin = plugin(live, &open.plugin).map_or_else(|| open.plugin.clone(), |p| p.name().to_owned());
         self.open_dialog(
             Dialog::PluginButton(PluginButtonAsk {
                 instance,
-                plugin,
                 text,
                 label,
                 danger,
