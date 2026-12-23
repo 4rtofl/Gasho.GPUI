@@ -23,6 +23,11 @@ ael.Requirement("same_answers_as_gasho_web") {
     statement = "同じ入力に対して、画面の計算（Markdown の読み・照合・検査など）は gasho-web と同じ答えを返す。"
 }
 
+ael.Requirement("runs_in_a_page") {
+    title = "同じ画面をページで動かす"
+    statement = "利用者は、デスクトップの Gasho Canary と同じ画面を、wasm32 に組んだアプリとして、ページ（Gasho.iOS の WKWebView）の中で使える。"
+}
+
 ael.Constraint("hub_only") {
     title = "gasho-hub にだけつなぐ"
     category = "compatibility"
@@ -39,6 +44,25 @@ ael.Constraint("three_platforms") {
     scope = [ref.component("library"), ref.component("ui")]
 }
 
+ael.Constraint("builds_for_wasm32") {
+    title = "wasm32 でも組める"
+    category = "platform"
+    statement = "Gasho Canary（feature canary）は、wasm32-unknown-unknown でも、警告なしで組める。"
+    description = "CI の Wasm（.github/workflows/wasm.yml）が確かめる。必須のチェックには入れていない（4rtofl/Gasho.Epic#1661、4rtofl/Gasho.GPUI#828）。"
+    scope = [ref.component("library"), ref.component("ui")]
+}
+
+ael.Invariant("starts_only_with_a_known_host") {
+    title = "知らない約束のページでは始めない"
+    category = "compatibility"
+    statement = "gashoHost の version がアプリの知らない番号のとき、アプリは始めずに、理由を failed で伝える。"
+    scope = [ref.component("web_host")]
+}
+
+impl.Bind(ref.invariant("starts_only_with_a_known_host")) {
+    unverified = [impl.Gap {reason = "cargo の試験では確かめられない（wasm32 だけのコード）。CI の Chromium で、scripts/check-web.ts の version が、failed に理由が渡り、画面が描かれないことを確かめる。"}]
+}
+
 ael.Invariant("stop_when_unauthorized") {
     title = "認められなければ止まる"
     category = "security"
@@ -51,6 +75,7 @@ impl.Bind(ref.invariant("stop_when_unauthorized")) {
     verified_by = [
         impl.symbol("stops_at_close_4401", file = "tests/ws.rs", purpose = "close 4401 のあと Unauthorized が届き、300ms のあいだ次の接続が来ないことを確かめる。")
         impl.symbol("stops_at_401_from_the_handshake", file = "tests/ws.rs", purpose = "ハンドシェイクの 401 で Unauthorized が届き、1 秒のうちにスレッドが終わり、/ws/client を 1 回しか聞かないことを確かめる。")
+        impl.symbol("stops_at_close_4401_and_at_401_from_the_handshake", file = "src/ws/link/tests.rs", purpose = "wasm32 のつなぎ直しの決まりが、close 4401 と 401 のどちらでも Unauthorized を知らせ、そのあと何もしないことを確かめる。")
     ]
     unverified = [impl.Gap {reason = "画面が Unauthorized を受けて登録の画面に戻ることは、ライブラリの試験では確かめていない。"}]
 }
@@ -65,6 +90,7 @@ ael.Invariant("no_stale_commands_after_reconnect") {
 impl.Bind(ref.invariant("no_stale_commands_after_reconnect")) {
     verified_by = [
         impl.symbol("a_command_queued_on_a_lost_connection_is_not_sent_on_the_next", file = "tests/ws.rs", purpose = "pong を待つあいだに積んだ入力が、切れた接続にも次の接続にも出ず、再接続待ちの send が Err になることを確かめる。")
+        impl.symbol("what_was_queued_for_a_connection_that_ended_is_not_taken_by_the_next", file = "src/ws/link/tests.rs", purpose = "wasm32 で、終わった接続に積んだものを、次の接続が取らないことを確かめる。")
     ]
 }
 
@@ -93,19 +119,19 @@ impl.Bind(ref.invariant("config_readable_only_by_the_user")) {
     verified_by = [
         impl.symbol("only_the_user_can_read_it", file = "tests/config.rs", purpose = "保存したファイルが 0600、フォルダーが 0700 になり、0644 にしたあと保存し直すと 0600 に戻ることを確かめる。")
     ]
-    unverified = [impl.Gap {reason = "Windows（%APPDATA%）では、ファイルの権限を変えず、試験も無い。"}]
+    unverified = [impl.Gap {reason = "Windows（%APPDATA%）では、ファイルの権限を変えず、試験も無い。wasm32 では、ページの gashoHost に渡すまでで、しまい方はホスト（Gasho.iOS）が守る。"}]
 }
 
 ael.Invariant("only_hub_client_speaks_http") {
     title = "HTTP の crate は接続だけが使う"
     category = "consistency"
     statement = "HTTP・WebSocket の crate（ureq・tungstenite など）を使うのは gasho-hub との接続の component だけにする。"
-    description = "ライブラリの中と ui は forbids で確かめる。ui の 3 つのファイルは今これを破っていて、.ael/changes/ui_uses_http_crates.k の Waiver（scope は component.ui）で見送っている。"
+    description = "ライブラリの中と ui は forbids で確かめる。"
     scope = [ref.component("hub_client"), ref.component("ui")]
 }
 
 impl.Bind(ref.invariant("only_hub_client_speaks_http")) {
     unverified = [
-        impl.Gap {reason = "試験ではなく forbids の import の検査だけで確かめる。ui の 3 つのファイルの破れを Waiver で見送っているあいだは、ui の中で新しく足した import も落ちない。"}
+        impl.Gap {reason = "試験ではなく forbids の import の検査だけで確かめる。wasm32 の通信（ページの gashoHost の http と webSocket）は crate ではないので、この検査に掛からない。"}
     ]
 }
