@@ -135,7 +135,7 @@ impl Root {
         self.browser_changed(cx);
     }
 
-    pub(super) fn select_open(&self) -> bool {
+    pub(super) fn page_select_open(&self) -> bool {
         self.browser.open().is_some_and(|open| open.select.is_some())
     }
 

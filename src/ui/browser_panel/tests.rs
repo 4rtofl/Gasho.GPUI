@@ -649,13 +649,13 @@ fn the_list_of_a_select_is_drawn_by_the_app_and_told_as_it_is_picked() {
         cx,
         json!({"type": "browser.select", "view": "v1", "tab": "t1", "id": "s4"}),
     );
-    assert!(root.read_with(cx, |root, _| root.select_open()));
+    assert!(root.read_with(cx, |root, _| root.page_select_open()));
     tell(
         &root,
         cx,
         json!({"type": "browser.select", "view": "v1", "tab": "t1", "id": "s5"}),
     );
-    assert!(!root.read_with(cx, |root, _| root.select_open()));
+    assert!(!root.read_with(cx, |root, _| root.page_select_open()));
 }
 
 /// The panel takes the conversation's place in a narrow window, with the way back in its own bar.

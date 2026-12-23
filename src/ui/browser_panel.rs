@@ -27,8 +27,8 @@ use gasho_gpui::browser::{
 use gasho_gpui::file_text::decode_base64;
 use gasho_gpui::state::{ClientToHub, HubToClient};
 use gpui::{
-    App, Bounds, ClipboardItem, Context, Entity, FocusHandle, Pixels, RenderImage, ScrollHandle, Task, Window,
-    WindowVisibility, prelude::*,
+    App, Bounds, ClipboardItem, Context, Entity, FocusHandle, Focusable, Pixels, RenderImage, ScrollHandle, Task,
+    Window, WindowVisibility, prelude::*,
 };
 
 use super::dialogs::{BrowserData, Dialog};
@@ -983,7 +983,7 @@ impl Root {
         if std::mem::take(&mut self.browser.focus_page) {
             window.focus(&self.browser.focus, cx);
         }
-        if self.select_open() && !self.browser.focus.is_focused(window) {
+        if self.page_select_open() && !self.browser.focus.is_focused(window) {
             self.end_select(false, cx);
         }
         if self.browser.editing && !self.browser.address.focus_handle(cx).is_focused(window) {

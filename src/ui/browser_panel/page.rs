@@ -315,7 +315,7 @@ impl Root {
 
     /// The mouse moved, `over` the page's place or out of it: a drag from the page goes on out of it.
     fn page_moved(&mut self, event: &MouseMoveEvent, over: bool, cx: &mut Context<Self>) {
-        if self.select_open() {
+        if self.page_select_open() {
             return;
         }
         let Some(space) = self.browser_space() else { return };
@@ -347,7 +347,7 @@ impl Root {
     }
 
     fn page_scrolled(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
-        if self.select_open() {
+        if self.page_select_open() {
             return;
         }
         let Some(space) = self.browser_space().filter(|space| space.holds(at(event.position))) else {
@@ -376,7 +376,7 @@ impl Root {
             return;
         }
         // The list of a `<select>` has them all, but the app's own.
-        if self.select_open() {
+        if self.page_select_open() {
             if !event.keystroke.modifiers.platform {
                 self.select_key(event, cx);
                 cx.stop_propagation();
@@ -466,7 +466,7 @@ impl Root {
 
     /// `text` is put in the page, in place of what an IME composes there; empty, that goes.
     fn page_text(&mut self, text: String, cx: &mut Context<Self>) {
-        if self.select_open() {
+        if self.page_select_open() {
             return;
         }
         let Some(open) = self.browser.open_mut() else { return };
@@ -480,7 +480,7 @@ impl Root {
 
     /// What an IME composes in the page, and what it selects of it, in UTF-16 units.
     fn page_compose(&mut self, text: &str, selected: Option<Range<usize>>, cx: &mut Context<Self>) {
-        if self.select_open() {
+        if self.page_select_open() {
             return;
         }
         let Some(open) = self.browser.open_mut() else { return };
