@@ -70,6 +70,15 @@ pub enum Request {
         request_id: String,
         tab: String,
     },
+    /// What was chosen of the list `id` of a `<select>`, all of it; none, it was given up.
+    #[serde(rename = "browser.select.choose")]
+    SelectChoose {
+        view: String,
+        tab: String,
+        id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        selected: Option<Vec<usize>>,
+    },
     #[serde(rename = "browser.ports.get", rename_all = "camelCase")]
     PortsGet { view: String, request_id: String },
     #[serde(rename = "browser.data.clear", rename_all = "camelCase")]
@@ -207,6 +216,51 @@ pub struct Focus {
     pub tab: String,
     pub editable: bool,
     pub rect: Option<Rect>,
+}
+
+/// The list of a `<select>` opened by this view's input, which the app draws: no frame has it. Without `list`, it closed.
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct Select {
+    pub view: String,
+    pub tab: String,
+    pub id: String,
+    pub list: Option<SelectList>,
+}
+
+// Not what the page offers, which no log keeps.
+impl std::fmt::Debug for Select {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Select")
+            .field("view", &self.view)
+            .field("id", &self.id)
+            .field("options", &self.list.as_ref().map(|list| list.options.len()))
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct SelectList {
+    /// The `<select>`.
+    pub rect: Rect,
+    /// An option's number is its place here, from 0.
+    pub options: Vec<SelectOption>,
+    #[serde(default)]
+    pub selected: Vec<usize>,
+    /// Any number of them may be selected.
+    #[serde(default)]
+    pub multiple: bool,
+    /// There are more options than these.
+    #[serde(default)]
+    pub truncated: bool,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct SelectOption {
+    pub label: String,
+    /// The name of its `<optgroup>`.
+    pub group: Option<String>,
+    #[serde(default)]
+    pub disabled: bool,
 }
 
 /// The view ended: another is to be opened.

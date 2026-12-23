@@ -1046,6 +1046,9 @@ pub enum HubToClient {
     #[serde(rename = "browser.focus")]
     BrowserFocus(browser::Focus),
     #[cfg(feature = "canary")]
+    #[serde(rename = "browser.select")]
+    BrowserSelect(browser::Select),
+    #[cfg(feature = "canary")]
     #[serde(rename = "browser.closed")]
     BrowserClosed(browser::Closed),
     #[cfg(feature = "canary")]
@@ -1074,6 +1077,7 @@ impl HubToClient {
                 | Self::BrowserState(_)
                 | Self::BrowserFrame(_)
                 | Self::BrowserFocus(_)
+                | Self::BrowserSelect(_)
                 | Self::BrowserClosed(_)
                 | Self::BrowserRefused(_)
                 | Self::BrowserSelection(_)
@@ -3427,6 +3431,7 @@ impl Machines {
             | HubToClient::BrowserState(_)
             | HubToClient::BrowserFrame(_)
             | HubToClient::BrowserFocus(_)
+            | HubToClient::BrowserSelect(_)
             | HubToClient::BrowserClosed(_)
             | HubToClient::BrowserRefused(_)
             | HubToClient::BrowserSelection(_)

@@ -20,7 +20,7 @@ use super::super::icons::icon;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::*;
 use super::super::{Root, tooltip, window_controls};
-use super::{Open, View, page};
+use super::{Open, View, page, select};
 
 /// The width of 「その他」 and, at the least, of the pages offered under the address.
 const MENU: f32 = 264.;
@@ -189,6 +189,7 @@ pub(in crate::ui) fn render(root: &mut Root, window: &mut Window, cx: &mut Conte
                 .on_key_down(cx.listener(Root::page_key_down))
                 .on_key_up(cx.listener(|root, event, _, cx| root.page_key_up(event, cx)))
                 .child(page::render(root, shows_page, cx))
+                .children(shows_page.then(|| select::render(root, cx)).flatten())
                 .children(over.map(|over| {
                     div().absolute().inset_0().flex().flex_col().child(
                         div()

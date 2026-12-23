@@ -10,6 +10,7 @@
 
 mod look;
 mod page;
+mod select;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
 
@@ -113,6 +114,8 @@ struct Open {
     /// What an IME composes in the page, and what it selects of it, in UTF-16 units.
     composing: Option<(String, Range<usize>)>,
     caret: Option<browser::Focus>,
+    /// The list of a `<select>` of the page.
+    select: Option<select::Menu>,
     /// The keys held in the page, by gpui's name.
     held: Vec<String>,
     /// The button held in the page, and where it was last.
@@ -164,6 +167,7 @@ impl Open {
             pacing: None,
             composing: None,
             caret: None,
+            select: None,
             held: Vec::new(),
             pressed: None,
             over: false,
@@ -534,6 +538,7 @@ impl Root {
                 open.caret = Some(focus);
                 self.browser_changed(cx);
             }
+            HubToClient::BrowserSelect(select) => self.browser_select(select, cx),
             HubToClient::BrowserClosed(closed) => {
                 if self.browser.view_mut(&closed.view).is_none() {
                     return;
@@ -597,6 +602,7 @@ impl Root {
             dropped = open.next.take().map(|frame| frame.seq);
             open.composing = None;
             open.caret = None;
+            open.select = None;
             open.held.clear();
             open.pressed = None;
             open.pace = Pace::default();
@@ -976,6 +982,9 @@ impl Root {
     fn sync_browser_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.browser.focus_page) {
             window.focus(&self.browser.focus, cx);
+        }
+        if self.select_open() && !self.browser.focus.is_focused(window) {
+            self.end_select(false, cx);
         }
         if self.browser.editing && !self.browser.address.focus_handle(cx).is_focused(window) {
             self.browser.editing = false;

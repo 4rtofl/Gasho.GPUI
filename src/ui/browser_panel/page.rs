@@ -315,6 +315,9 @@ impl Root {
 
     /// The mouse moved, `over` the page's place or out of it: a drag from the page goes on out of it.
     fn page_moved(&mut self, event: &MouseMoveEvent, over: bool, cx: &mut Context<Self>) {
+        if self.select_open() {
+            return;
+        }
         let Some(space) = self.browser_space() else { return };
         let over = over && space.holds(at(event.position));
         let (x, y) = space.to_page(at(event.position));
@@ -344,6 +347,9 @@ impl Root {
     }
 
     fn page_scrolled(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
+        if self.select_open() {
+            return;
+        }
         let Some(space) = self.browser_space().filter(|space| space.holds(at(event.position))) else {
             return;
         };
@@ -367,6 +373,14 @@ impl Root {
 
     pub(super) fn page_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if !self.page_focused(window) {
+            return;
+        }
+        // The list of a `<select>` has them all, but the app's own.
+        if self.select_open() {
+            if !event.keystroke.modifiers.platform {
+                self.select_key(event, cx);
+                cx.stop_propagation();
+            }
             return;
         }
         let Some(open) = self.browser.open_mut() else { return };
@@ -452,6 +466,9 @@ impl Root {
 
     /// `text` is put in the page, in place of what an IME composes there; empty, that goes.
     fn page_text(&mut self, text: String, cx: &mut Context<Self>) {
+        if self.select_open() {
+            return;
+        }
         let Some(open) = self.browser.open_mut() else { return };
         let composing = open.composing.take().is_some();
         if !text.is_empty() {
@@ -463,6 +480,9 @@ impl Root {
 
     /// What an IME composes in the page, and what it selects of it, in UTF-16 units.
     fn page_compose(&mut self, text: &str, selected: Option<Range<usize>>, cx: &mut Context<Self>) {
+        if self.select_open() {
+            return;
+        }
         let Some(open) = self.browser.open_mut() else { return };
         if text.is_empty() && open.composing.is_none() {
             return;
