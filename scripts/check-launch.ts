@@ -6,7 +6,8 @@
 // gasho-gpui asks as it connects: /api/health, /api/me and the WebSocket /ws/client), and checks that it connects,
 // opens its window (on macOS, and on Linux with X11) and keeps running. CI's darwin-arm64 runs it on the program it
 // signed with the hardened runtime (4rtofl/Gasho.Epic#1161), unpacked from its archive: what is released starts under the
-// hardened runtime with no entitlement. CI's launch runs it on the program built for linux-x64, on Ubuntu 22.04 and
+// hardened runtime with the one entitlement it has (allow-jit, for the app parts of plugin API 2:
+// scripts/gasho-gpui.entitlements). CI's launch runs it on the program built for linux-x64, on Ubuntu 22.04 and
 // 24.04, in Xvfb (4rtofl/Gasho.GPUI#775).
 //
 // gasho-gpui reads the file GASHO_GPUI_CONFIG names (src/config.rs): one with the stand-in's URL and a device it knows

@@ -21,6 +21,8 @@ main のルールセットは、PR に次のチェックを求めます。すべ
 
 `clippy (linux-x64)`・`test (linux-x64)`・`darwin-arm64`・`windows-x64` は、Gasho（既定のビルド）と Gasho Canary（`--features canary`）の両方を clippy と test にかけます（[docs/canary.md](docs/canary.md)）。
 
+`darwin-arm64` は、Draft の PR では流れません（チェックも付きません）。macOS のランナーが少ないためです。Draft を外すと、push し直さなくても流れ、通るまでマージできません（[4rtofl/Gasho.Epic#1435](https://github.com/4rtofl/Gasho.Epic/issues/1435)）。
+
 `epic-approved` は CI の job ではなく、Gasho.Epic の bot が PR の head に付けるコミットのステータスです（[4rtofl/Gasho.Epic#894](https://github.com/4rtofl/Gasho.Epic/issues/894)）。承認の要る Epic（Epic の bot が、その Epic の PR に承認を求めるもの）の sub PR には pending が付き、その Epic の PR が承認されると、Epic の bot が success にします。それまでは、ほかのチェックが通っても、自動でも人の手でもマージできません。ほかの PR（承認の要らない Epic の sub PR と、sub PR でない PR）には、`.github/workflows/sub-pr-auto-merge.yml` から動く Gasho.Epic の sub PR の bot（Gasho Triage の App）が、すぐ success を付けます。fork からの PR には付かないので、マージできません（fork からは PR を出さない決まりと同じです）。どの Epic が承認を要るかと、付け方の詳しいことは、[Gasho.Epic の README の「承認の要る Epic の sub PR」](https://github.com/4rtofl/Gasho.Epic/blob/main/README.md#承認の要る-epic-の-sub-prepic-approved)にあります。
 
 linux-x64 は、リリースと同じ ubuntu:22.04 のコンテナで組みます。`test (linux-x64)` は、Gasho Canary の dev ビルドをリリースと同じアーカイブにして、要る glibc の版（2.35 まで）も `scripts/check-release.ts` で確かめます。そのアーカイブの `gasho-gpui` を、`launch (ubuntu-22.04)`・`launch (ubuntu-24.04)` が、それぞれの Ubuntu の素のコンテナで起動し、偽の gasho-hub につなぎ、窓を開き、動き続けることを確かめます（`scripts/check-launch.ts`）。`launch` の 2 つは、必須のチェックに入っていません。
@@ -39,7 +41,7 @@ pipx run reuse==6.3.0 lint
 (cd infra/install && npm test)   # infra/install の Worker を変えたとき（Node.js 24。CI の install-worker と同じ）
 ```
 
-`cargo build`・`cargo clippy`・`cargo test` は手元で流しません。clippy と test は PR の CI（`ci.yml`）に任せ、落ちたら `gh run view <run> --log-failed` で読んで直します。試す前にマージされたくないときは、Draft の PR で CI を回します。sub PR の自動マージは Draft を対象にせず、CI は Draft でも走ります。
+`cargo build`・`cargo clippy`・`cargo test` は手元で流しません。clippy と test は PR の CI（`ci.yml`）に任せ、落ちたら `gh run view <run> --log-failed` で読んで直します。試す前にマージされたくないときは、Draft の PR で CI を回します。sub PR の自動マージは Draft を対象にせず、CI は Draft でも走ります（`darwin-arm64` だけは、Draft を外すと流れます）。
 
 ### バイナリを受け取る
 
@@ -91,7 +93,7 @@ gh api repos/4rtofl/Gasho.GPUI/actions/caches -q '.actions_caches[] | [.key, .re
 
 CI の `ael`（`.github/workflows/ael.yml`）は、`ael check` で、`.ael/` とコードを構文木で突き合わせます。LLM は呼びません。禁じた依存を破る import を足すと、理由の Decision を添えて落ちます。
 
-- PR では、base の先端とのマージを `ael check --allow-spec-edit --incremental --base origin/<base> --strict` と `ael diff --base origin/<base> --fail-on-breaking HEAD` で確かめます。base に無かった指摘だけで落ちます。base に `.ael/kcl.mod` が無い PR（初めて `.ael/` を入れる PR）では、`ael diff` は表示だけにします（`[ael] ignore` が「足した ignore」と数えられて必ず落ちるため。初稿の受け入れは、Epic の PR の人のレビューで決めます）。`--allow-spec-edit` は、`.ael/` の変更をコードと一緒に確かめるためのもので、変更を受け入れることではありません
+- PR では、checkout したマージのコミットを、その 1 つめの親（`HEAD^1`。マージのコミットを作ったときの base）と比べ、`ael check --allow-spec-edit --incremental --base <HEAD^1 のコミット> --strict` と `ael diff --base <HEAD^1 のコミット> --fail-on-breaking HEAD` で確かめます。base に無かった指摘だけで落ちます。base のブランチの今の先端とは比べないので、CI を待つあいだに base が進んでも、結果は変わりません（[4rtofl/Gasho.Epic#1456](https://github.com/4rtofl/Gasho.Epic/issues/1456)）。base に `.ael/kcl.mod` が無い PR（初めて `.ael/` を入れる PR）では、`ael diff` は表示だけにします（`[ael] ignore` が「足した ignore」と数えられて必ず落ちるため。初稿の受け入れは、Epic の PR の人のレビューで決めます）。`--allow-spec-edit` は、`.ael/` の変更をコードと一緒に確かめるためのもので、変更を受け入れることではありません
 - main への push では、`ael check --strict` で全体を確かめます
 - 使う版は、`ael.yml` の `AEL_VERSION` の 1 か所です。リリースの `ael-x86_64-unknown-linux-gnu.tar.gz` を、同じリリースの `SHA256SUMS` で確かめてから使い、合わなければ落ちます。版を上げるのは、それだけの PR にします
 - 必須のチェックには、まだ入れていません。2 週の様子見のあとに、別の Issue で決めます
