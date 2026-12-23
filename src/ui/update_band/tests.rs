@@ -14,7 +14,7 @@ use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
 use serde_json::{Value, json};
 
 use super::super::accounts::unified::Provider;
-use super::super::dialogs::{AccountAdd, Dialog, account_add::Added};
+use super::super::dialogs::{AccountAdd, account_add::Added};
 use super::super::parts::window_for_test;
 use super::super::tab_stops::session_tests::{redraw, tab_to};
 use super::super::tests::root_for_test;

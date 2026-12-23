@@ -16,6 +16,7 @@ use gasho_gpui::self_update::{self, Back, How, Identity, Offer, Ready, Step};
 use gpui::{App, Context, FontWeight, SharedString, Task, Window, div, prelude::*, px, rgba};
 
 use super::anim::HoverColorsExt;
+use super::dialogs::Dialog;
 use super::icons::icon;
 use super::pages::{BAND_BG, BAND_BUTTON, BAND_BUTTON_BORDER, BAND_TEXT, band};
 use super::tab_stops::{KeyedExt, Stops, act};
@@ -228,12 +229,14 @@ impl Root {
     }
 
     /// Whether something is written and not sent or saved, which the app does not keep as it ends: a message, an answer,
-    /// what a plugin's view asks for, a file. Not looked at are the searches, and the names, places and codes of the
-    /// dialogs and the settings (docs/self-update.md).
+    /// what a plugin's view asks for, an API connection's form, a file. Not looked at are the searches, the names,
+    /// places and codes of the other dialogs and the settings, and what is picked rather than written
+    /// (docs/self-update.md).
     fn something_written(&self, cx: &App) -> bool {
         let on_the_screen = match &self.screen {
             Screen::Connected(live) => {
                 live.plugin_views.written(cx)
+                    || matches!(&live.dialog, Some(Dialog::AccountAdd(d)) if d.form_written(&self.inputs, cx))
                     || (live.detail.as_ref())
                         .is_some_and(|detail| !detail.attachments.is_empty() || detail.answer_written(cx))
             }
