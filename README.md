@@ -144,11 +144,23 @@ gh workflow run stable.yml -R 4rtofl/Gasho.GPUI -f what=cut -f canary=1.122.3
 
 1. 版を確かめ、だめなら何も変えずに失敗します。断るのは、公開されていない版、コミットが 4rtofl/Gasho.Epic の main の gitlink の履歴に無い版、今の Stable より古い版（同じ版も）、`z` が 100 以上の版、`scripts/stable.ts` が無かったころの版（ビルドの job は、切り出すコミットのスクリプトを動かすため）です
 2. 出すコミットの macOS の確かめが通っていることを、Gasho Canary のリリースと同じ `macos-gate.yml` で確かめます（[CONTRIBUTING.md の「macOS の確かめ」](CONTRIBUTING.md#macos-の確かめ)）。まだ終わっていなければ、何も変えずに失敗するので、終わってから同じ版でもう一度動かします。落ちていれば止まり、結果が無ければ、この run の中で確かめます
-3. `stable` を、選んだ版のコミットへ付け替えます。前の Stable に直しが入っていて早送りできないときも付け替えます。前の Stable のコミットは、`gpui-stable-v…` のタグに残ります。`stable` にマージしたのにまだ出していない直しがあると、run に warning が出ます
+3. `stable` を、選んだ版のコミットへ付け替えます。前の Stable に直しが入っていて早送りできないときも付け替えます。前の Stable のコミットは、`gpui-stable-v…` のタグに残ります。`stable` にマージしたのにまだ出していない直しがあると、run に warning が出ます。今の Stable で出した直しがあるときも、その題を並べた warning が出ます（すぐ下の「出した直しの warning が出たら」）
 4. Gasho を 3 つの OS でビルドし、タグ `gpui-stable-v<版>` を付けて公開します。GitHub の latest の印だけを付けません（アプリ・Installer・Worker が、latest を Gasho Canary として読むため）。下書きにも pre-release にもせず、Variable `GPUI_PRERELEASE` は効きません
 5. 出たアプリを確かめてから、4rtofl/Gasho.Epic の `stable.json` の `gpui` にその版（`"gpui": "1.122.400"`）を書く PR を人が出し、マージします。それまで、`https://gasho.4rtofl.org/gpui/stable/latest.json` は前の Stable を返します（[Gasho.Epic の「リリース」](https://github.com/4rtofl/Gasho.Epic/blob/main/docs/release.md)）
 
 `stable` を付け替えたあとのビルドで失敗したときは、「Re-run failed jobs」か、同じ版の `cut` をもう一度流します。
+
+**出した直しの warning が出たら。** 並んだ直しが、選んだ Canary に入っているかを 1 つずつ確かめます。入っていない直しは、新しい Stable から消えます。`stable` の直しは main の直しとは別のコミットで、同じ直しかを確かに見分けられないので、入っている直しも並びます。切り出しは止まりません。動かす前に手元で `WHAT=cut CANARY=1.122.3 node scripts/stable.ts plan` を流すと、同じ warning を先に見られます。
+
+1. 題の番号の PR（`stable` への PR）を開き、本文に書いてある main の PR の番号を見ます
+2. その番号が、選んだ Canary の履歴にあるかを見ます。何か出れば、入っています
+
+   ```sh
+   git fetch --tags origin
+   git log --oneline --fixed-strings --grep='(#<main の PR の番号>)' gpui-v1.122.3
+   ```
+
+3. 入っていない直しがあれば、`stable` を付け替える前（`move` の job の前）なら run を取り消し、その直しが入った Canary を選び直します。付け替えたあとなら、切り出しを終わりまで流し、下の「急ぎの直しを出す」の手順で同じ直しを出し直して、`stable.json` には直しの入った版を書きます
 
 #### 急ぎの直しを出す
 

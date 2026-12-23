@@ -28,6 +28,10 @@
 //   WHAT=fix node scripts/stable.ts plan
 //   node scripts/stable.ts move                             moves `stable` as the plan in $PLAN says, and pushes it
 //
+// A cut leaves behind the fixes of the last Stable that its Canary does not have, and only says so: a fix on `stable` is
+// another commit than the one in main, and nothing sure tells that they are the same, so every fix is listed for the
+// person to look for.
+//
 // The jobs after them are those of Gasho Canary's release (.github/workflows/release-build.yml), with release.ts.
 import { execFileSync, spawnSync } from "node:child_process";
 import { ROOT } from "./native.ts";
@@ -114,12 +118,22 @@ async function canaryCommit(root: string, canary: string, options: StableOptions
   return commit;
 }
 
-/** The changes of `range`, the newest first, as a release says them: the subject of each commit has its pull request. */
+/** The subjects of the commits of `range`, the newest first: each has its pull request. */
+function subjectsOf(root: string, range: string): string[] {
+  return git(root, "log", "--first-parent", "--format=%s", range).split("\n").filter(Boolean);
+}
+
+/** The changes of `range`, as a release says them. */
 function changes(root: string, range: string): string {
-  const subjects = git(root, "log", "--first-parent", "--format=%s", range).split("\n").filter(Boolean);
+  const subjects = subjectsOf(root, range);
   const lines = subjects.slice(0, MOST_CHANGES).map((s) => `- ${s}`);
   if (subjects.length > MOST_CHANGES) lines.push(`- ほか ${subjects.length - MOST_CHANGES} 件`);
   return `\n## 入った変更\n\n${lines.length ? lines.join("\n") : "なし"}\n`;
+}
+
+/** Shows a warning of several lines on the run. */
+function warn(text: string): void {
+  console.log(`::warning::${text.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A")}`);
 }
 
 /** The plan that publishes the last Stable's tag, pushed by a run that failed before its release was published. */
@@ -152,6 +166,11 @@ export async function planCut(canary: string, options: StableOptions = {}): Prom
 
   if (branch && tagsOf(root, STABLE_TAG_PREFIX, "--contains", branch).length === 0 && !isAncestor(root, branch, commit)) {
     console.log(`::warning::${BRANCH} の ${branch.slice(0, 7)} には、まだ出していない直しがあります。${BRANCH} を ${TAG_PREFIX}${canary} に付け替えるので、その直しは Stable に残りません（main に入っているかを確かめてください）`);
+  }
+  // At most STEP - 1 of them were released, and what to do comes first, should GitHub cut the warning short.
+  const fixes = last ? subjectsOf(root, `${TAG_PREFIX}${canaryOf(from)}..refs/tags/${last}`) : [];
+  if (fixes.length > 0) {
+    warn(`今の Stable ${from} で出した次の直しは、${TAG_PREFIX}${canary} に入っていないかもしれません。入っていない直しは、${version} から消えます。1 つずつ、入っているかを確かめてください（README.md「切り出す」）\n${fixes.map((s) => `- ${s}`).join("\n")}`);
   }
   const why = `Gasho Canary ${canary} から切り出し`;
   const notes = last ? `Gasho ${from} → ${version}（${why}）\n${changes(root, `${TAG_PREFIX}${canaryOf(from)}..${commit}`)}` : `Gasho ${version}（${why}）\n`;
