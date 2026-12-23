@@ -1813,4 +1813,35 @@ mod tests {
         assert_eq!(waiting.as_deref(), Some("a"), "a waits to be removed");
         assert!(written.drew("元に戻す"), "「元に戻す」 is offered");
     }
+
+    // 4rtofl/Gasho.GPUI#809 (7), by the keys as by Radix's menu: on the menu the ▾ opened, ↓ goes to 「無効にする」 and on
+    // to 「外す」, and Enter picks it: the detail closes, and 「元に戻す」 is offered.
+    #[test]
+    fn remove_in_the_detail_s_menu_is_picked_by_the_keys() {
+        let written = std::sync::Arc::new(Written::default());
+        let mut app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
+        let (root, cx) = window(&mut app);
+        cx.update(|window, _| window.activate_window());
+        cx.update(|_, cx| anim::set_motion_reduced(cx, true));
+        cx.update(|window, cx| root.update(cx, |root, cx| root.open_plugin_detail("a", window, cx)));
+        redraw(&root, cx);
+        let button = cx.debug_bounds("plugin-detail-actions").expect("the button is drawn");
+        cx.simulate_click(
+            gpui::point(button.right() - px(12.), button.center().y),
+            gpui::Modifiers::none(),
+        );
+        redraw(&root, cx);
+        written.clear();
+        for key in ["down", "down", "enter"] {
+            cx.simulate_keystrokes(key);
+            redraw(&root, cx);
+        }
+        let (open, waiting) = root.read_with(cx, |root, _| {
+            let waiting = root.plugins.grid.removal.waiting.as_ref().map(|(id, _)| id.clone());
+            (root.modal_open(), waiting)
+        });
+        assert!(!open, "the detail closes");
+        assert_eq!(waiting.as_deref(), Some("a"), "a waits to be removed");
+        assert!(written.drew("元に戻す"), "「元に戻す」 is offered");
+    }
 }
