@@ -1385,9 +1385,14 @@ fn render_sent_prompts(
     let center = detail.sent_center.clone();
     let root = cx.entity().downgrade();
     let stop = detail.over.stop("sent-prompts", cx);
+    // The pill is drawn over what the page draws, the Viewer of a file too: it is not drawn while the Viewer is open.
+    let under_viewer = super::trial::viewing_file(detail);
     // The scroll handle has the current frame's row bounds only after the scroll box's prepaint.
     gpui::canvas(
         move |bounds, window, cx| {
+            if under_viewer {
+                return;
+            }
             let viewport = transcript.bounds();
             let reading = reading_prompt(&sent, -transcript.offset().y, open, |row| {
                 let row = transcript
@@ -5009,6 +5014,23 @@ pub(super) mod layer_tests {
         let read = cx.debug_bounds("reply-image:./docs/a.png").expect("a picture");
         assert_eq!(read.size, size(px(40.), px(30.)));
         root.read_with(cx, |root, _| assert!(root.detail_ref().unwrap().asked_files.is_empty()));
+    }
+
+    // The name has a character across its 7th byte, as long as "file://" is (4rtofl/Gasho.Epic#1347).
+    #[test]
+    fn an_image_with_a_japanese_name_is_a_picture() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        let shot = picture(40, 30, cx);
+        root.update(cx, |root, _| {
+            sending(root, true, &[], vec![("/repo/スクショ.png", shot)]);
+            replied(root, "![図](スクショ.png)");
+            follow(root);
+        });
+        redraw(&root, cx);
+        let shown = cx.debug_bounds("reply-image:スクショ.png").expect("a picture");
+        assert_eq!(shown.size, size(px(40.), px(30.)));
     }
 
     // As gasho-web's `VisualError`: a reply's gasho-ui block that cannot be drawn says why on amber (`p-3.5`), with a
