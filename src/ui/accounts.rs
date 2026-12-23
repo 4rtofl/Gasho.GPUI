@@ -1365,7 +1365,7 @@ fn login_steps<F>(
 where
     F: Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 {
-    let link = account_add::opens(l);
+    let link = super::dialogs::account_add::opens(l);
     let url = l.url.clone();
     let copy = l.url.clone();
     let sending = doing(|op| matches!(op, Operation::Code(_)));

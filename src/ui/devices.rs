@@ -2,11 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-use std::{
-    cell::Cell,
-    collections::HashMap,
-    time::{Duration, Instant},
-};
+use std::{cell::Cell, collections::HashMap, time::Duration};
 
 use gasho_gpui::{
     bulk_update::{self, UpdateAll, UpdateTarget},
@@ -18,6 +14,7 @@ use gpui::{
     App, Context, Div, ElementId, Entity, FontWeight, ScrollHandle, SharedString, Stateful, Task, Window, div,
     prelude::*, px,
 };
+use web_time::Instant;
 
 use super::accounts::unified::Triggers;
 use super::anim::{HoverColorsExt, Hovered};
