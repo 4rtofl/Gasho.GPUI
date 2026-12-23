@@ -18,7 +18,7 @@ use egpui::split_button::{
     SplitButton as EgpuiSplitButton, SplitButtonColors, SplitButtonMenuSide, SplitButtonMetrics, SplitButtonMotion,
     SplitButtonOption, SplitButtonVariant,
 };
-use gpui::{App, Div, Entity, FontWeight, IntoElement, RenderOnce, SharedString, Window, div, prelude::*};
+use gpui::{App, Div, Entity, FontWeight, IntoElement, RenderOnce, SharedString, Window, div, prelude::*, px};
 
 use super::theme::{
     DESTRUCTIVE, EMERALD_400, FOREGROUND, SURFACE, SURFACE_RAISED, TwShadow, alpha, border, border_hover, rgb,
@@ -52,6 +52,9 @@ pub(super) fn main_focus(id: &str, cx: &App) -> Option<gpui::FocusHandle> {
     let button = DRAWN.with(|drawn| drawn.borrow().get(id).and_then(|button| button.upgrade()));
     button.map(|button| gpui::Focusable::focus_handle(button.read(cx), cx))
 }
+
+/// The width of the ▾ (egpui's `chevron_width`, given in [`metrics`]).
+const CHEVRON: f32 = 36.;
 
 /// The menu of `id` is closed.
 fn closed(id: &'static str) {
@@ -111,6 +114,22 @@ impl SplitButton {
             // egpui's disabled button names no cursor.
             .when(!enabled, |b| b.cursor_not_allowed())
             .child(Host { id, button: self })
+            // Over the ▾, taking no press from it: a press that opens the menu leaves it the keys, as Radix's. egpui
+            // gives the menu the focus as the ▾ goes down, and gpui would then give it to the ▾ it was pressed on
+            // (`track_focus`), unless the press is `prevent_default`. One that closes the menu leaves them on the ▾.
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right_0()
+                    .w(px(CHEVRON))
+                    .capture_any_mouse_down(move |_, window, _| {
+                        if OPEN.with(|open| open.get() != Some(id)) {
+                            window.prevent_default();
+                        }
+                    }),
+            )
     }
 }
 
@@ -255,6 +274,8 @@ fn metrics(m: &mut SplitButtonMetrics) {
     m.menu_padding = 6.;
     m.menu_offset = 8.;
     m.window_margin = Some(12.);
+    // egpui's, as high as the button (`size-9`).
+    m.chevron_width = Some(CHEVRON);
     // `gap-2.5 px-2.5 py-1.5`.
     m.item_padding_x = 10.;
     m.item_padding_y = 6.;
