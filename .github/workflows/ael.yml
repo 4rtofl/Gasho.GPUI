@@ -6,8 +6,10 @@
 # components and the files they own, the dependencies they forbid and why, the tests bound to what they promise
 # (4rtofl/Gasho.Epic#1200). Not among main's required checks (CONTRIBUTING.md, "AEL").
 #
-# On a pull request, the merge with the base's tip is checked, and only the findings the base does not already have fail
-# it. `--allow-spec-edit` lets a change to .ael/ be checked with the code: whether the change is accepted is decided by
+# On a pull request, the merge commit GitHub made for the run is checked against its first parent, the base it was made
+# with, and only the findings that base does not already have fail it. The base's tip of now is not used: while the run
+# waits for its turn the base moves on, and the merge commit does not have the new commits (4rtofl/Gasho.Epic#1456).
+# `--allow-spec-edit` lets a change to .ael/ be checked with the code: whether the change is accepted is decided by
 # a person, in the review of the Epic's pull request, not by this job. On main, the whole check.
 #
 # Last, whatever the check said, `ael pin` writes .ael/ael.pins again and the job uploads it as the Artifact `ael-pins`:
@@ -59,21 +61,19 @@ jobs:
 
       - name: Check the pull request against its base
         if: github.event_name == 'pull_request'
-        env:
-          BASE: ${{ github.base_ref }}
         run: |
-          git fetch --no-tags origin "refs/heads/$BASE:refs/remotes/origin/$BASE"
-          git merge-base --is-ancestor "origin/$BASE" HEAD
-          ael check --allow-spec-edit --incremental --base "origin/$BASE" --strict </dev/null
+          # HEAD is the merge commit of the pull request: its first parent is the base, its second the branch.
+          base=$(git rev-parse --verify 'HEAD^1^{commit}')
+          ael check --allow-spec-edit --incremental --base "$base" --strict </dev/null
           # The first pull request that brings .ael/ has no design at its base to compare with: there `ael diff` always
           # fails on breaking (the `[ael] ignore` of kcl.mod counts as an added ignore pattern), so it only shows the
           # diff, and whether the first design is accepted is decided by a person in the review of the Epic's pull
           # request (4rtofl/Gasho.Epic#1200). Once the base has .ael/kcl.mod, a breaking change fails the job.
-          if git cat-file -e "origin/$BASE:.ael/kcl.mod" 2>/dev/null; then
-            ael diff --base "origin/$BASE" --fail-on-breaking HEAD </dev/null
+          if git cat-file -e "$base:.ael/kcl.mod" 2>/dev/null; then
+            ael diff --base "$base" --fail-on-breaking HEAD </dev/null
           else
             echo "::notice::The base has no .ael/: ael diff is shown, not enforced"
-            ael diff --base "origin/$BASE" HEAD </dev/null || true
+            ael diff --base "$base" HEAD </dev/null || true
           fi
 
       - name: Check main

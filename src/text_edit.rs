@@ -9,6 +9,8 @@ use std::borrow::Cow;
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
+use icu_segmenter::GraphemeClusterSegmenter;
+
 /// The text of a field, its selection and the IME's text not committed yet.
 ///
 /// Offsets inside are UTF-8 bytes, always on a character boundary; those from and to the IME are UTF-16 units.
@@ -110,7 +112,7 @@ fn utf16_len(text: &str) -> usize {
 }
 
 impl TextBuffer {
-    /// An empty buffer. A multiline one keeps the line breaks it is given; another drops them.
+    /// An empty buffer. A multiline one keeps the line breaks and tabs it is given; another drops them.
     pub fn new(multiline: bool) -> Self {
         Self {
             multiline,
@@ -746,7 +748,8 @@ impl TextBuffer {
         self.insert(text);
     }
 
-    /// Puts `text` in place of the selection, the cursor after it. A line break stays only in a multiline buffer.
+    /// Puts `text` in place of the selection, the cursor after it. Line breaks and tabs stay only in a multiline
+    /// buffer.
     pub fn insert(&mut self, text: &str) {
         self.recorded(Kind::Other, |b| b.put(text));
     }
@@ -809,7 +812,7 @@ impl TextBuffer {
         } else {
             Cow::Borrowed(text)
         };
-        let keep = |c: char| !c.is_control() || (self.multiline && c == '\n');
+        let keep = |c: char| !c.is_control() || (self.multiline && matches!(c, '\n' | '\t'));
         if !self.keep_controls && text.chars().any(|c| !keep(c)) {
             text.to_mut().retain(keep);
         }
@@ -924,15 +927,33 @@ impl TextBuffer {
         self.selected_range = anchor.min(offset)..anchor.max(offset);
     }
 
+    /// Where the character before `offset` starts, or the line break at the start of a line. A character is one as it
+    /// is seen (a grapheme cluster): an emoji or a letter with its marks may be several `char`s. Where one starts can
+    /// hang on all that is before it (a row of flags), but never on another line: a long text is not gone through.
     fn previous_boundary(&self, offset: usize) -> usize {
-        self.text[..offset].char_indices().next_back().map_or(0, |(at, _)| at)
+        let (start, _) = self.line_at(offset);
+        if offset == start {
+            return start.saturating_sub(1);
+        }
+        GraphemeClusterSegmenter::new()
+            .segment_str(&self.text[start..offset])
+            .map(|at| start + at)
+            .take_while(|&at| at < offset)
+            .last()
+            .unwrap_or(start)
     }
 
+    /// Where the character after `offset` ends, as [`Self::previous_boundary`] tells characters.
     fn next_boundary(&self, offset: usize) -> usize {
-        self.text[offset..]
-            .chars()
-            .next()
-            .map_or(self.text.len(), |c| offset + c.len_utf8())
+        let (start, end) = self.line_at(offset);
+        if offset == end {
+            return (end + 1).min(self.text.len());
+        }
+        GraphemeClusterSegmenter::new()
+            .segment_str(&self.text[start..end])
+            .map(|at| start + at)
+            .find(|&at| at > offset)
+            .unwrap_or(end)
     }
 }
 

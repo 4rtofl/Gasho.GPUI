@@ -13,6 +13,12 @@ use gasho_gpui::self_update::{self, Identity};
 use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
 
 fn main() -> ExitCode {
+    // `gasho-gpui wasm-check <app.wasm>` in Gasho Canary: runs a component as an app part and says what it drew, with
+    // no window (src/trial's `wasm_check`). Gasho has no such command, and starts as ever.
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(code) = gasho_gpui::trial::wasm_check(&args) {
+        return ExitCode::from(u8::try_from(code).unwrap_or(1));
+    }
     let me = Identity::of_this_build();
     let opened = match self_update::command(std::env::args_os().skip(1), &me) {
         self_update::Command::Done(code) => return code.into(),
