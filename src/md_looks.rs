@@ -297,8 +297,8 @@ impl Walk<'_> {
                 self.children(node);
             }
             Node::Code(_) => {
-                let line = &self.text[from..self.line_end(from)];
-                let open = line.trim_start_matches(' ');
+                // A fenced block starts at its fence, an indented one at its indent.
+                let open = &self.text[from..to];
                 let fence = open.chars().next().filter(|c| *c == '`' || *c == '~');
                 let Some(fence) = fence else {
                     // Indented code.
@@ -310,8 +310,9 @@ impl Walk<'_> {
                     });
                 };
                 let n = open.chars().take_while(|c| *c == fence).count();
-                let close_at = self.line_start(to.saturating_sub(1).max(from));
-                let close_line = self.text[close_at..self.line_end(close_at)].trim();
+                let close_at = self.line_starts(from, to).last().copied().unwrap_or(from);
+                // A full-width space after the marks is code: they close nothing.
+                let close_line = self.text[close_at..self.line_end(close_at)].trim_ascii();
                 let closed = close_at > from && close_line.len() >= n && close_line.chars().all(|c| c == fence);
                 let hidden = !self.on_lines(from, to);
                 self.lines(from, to, |i, last| LineStyle {
@@ -416,6 +417,17 @@ mod tests {
                 Look::Mark(r, style) => Some((&text[r], style)),
                 _ => None,
             })
+            .collect()
+    }
+
+    /// The lines of code blocks: where each starts, and whether it is the first, the last and a hidden fence.
+    fn code_lines(text: &str, cursor: Option<usize>) -> Vec<(usize, bool, bool, bool)> {
+        let tree = parse(text).unwrap();
+        let selection = cursor.map(|at| at..at);
+        line_styles(&looks(&tree, text, selection.as_ref().map(std::slice::from_ref)))
+            .into_iter()
+            .filter(|(_, s)| s.code_block)
+            .map(|(at, s)| (at, s.code_first, s.code_last, s.fence))
             .collect()
     }
 
@@ -537,6 +549,51 @@ mod tests {
                 (true, false, true, true)
             ]
         );
+    }
+
+    #[test]
+    fn an_unclosed_code_block_may_end_in_a_letter_of_many_bytes() {
+        // Each text, what is drawn of it without the focus and with the cursor at its end, and where its lines start.
+        for (text, away, inside, starts) in [
+            ("```\n日本", "\n日本", "```\n日本", vec![0, 4]),
+            ("```あ", "", "```あ", vec![0]),
+            ("~~~なるほど", "", "~~~なるほど", vec![0]),
+            ("> ```\n> あ", "\nあ", "```\n> あ", vec![0, 6]),
+            ("```\n😀", "\n😀", "```\n😀", vec![0, 4]),
+            // A full-width space after the fence: the fence closes nothing, and is code.
+            (
+                "```\na\n```\u{3000}",
+                "\na\n```\u{3000}",
+                "```\na\n```\u{3000}",
+                vec![0, 4, 6],
+            ),
+        ] {
+            assert_eq!(shown(text, None), away, "{text}");
+            assert_eq!(shown(text, Some(text.len())), inside, "{text}");
+            let last = starts.len() - 1;
+            let lines = |hidden: bool| -> Vec<_> {
+                (starts.iter().enumerate())
+                    .map(|(i, at)| (*at, i == 0, i == last, hidden && i == 0))
+                    .collect()
+            };
+            assert_eq!(code_lines(text, None), lines(true), "{text}");
+            assert_eq!(code_lines(text, Some(text.len())), lines(false), "{text}");
+        }
+    }
+
+    #[test]
+    fn an_indented_code_block_that_starts_with_a_fence_s_mark_stays_as_typed() {
+        for text in ["前\n\n    ~/bin/run.sh\n    ls", "前\n\n    ```js\n    ls"] {
+            let second = text.find("    ls").unwrap();
+            for cursor in [None, Some(0), Some(text.len())] {
+                assert_eq!(shown(text, cursor), text);
+                assert_eq!(
+                    code_lines(text, cursor),
+                    [(5, true, false, false), (second, false, true, false)],
+                    "{text}"
+                );
+            }
+        }
     }
 
     #[test]
