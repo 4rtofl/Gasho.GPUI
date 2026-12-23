@@ -37,9 +37,10 @@ pub(super) fn server_field(saved: Option<&str>, cx: &mut Context<TextInput>) -> 
     TextInput::new(false, saved.unwrap_or(first), sample, cx).tab_stop()
 }
 
-/// Whether the registration's form shows that field from the start: where it has nothing to say of the server.
+/// Whether the registration's form shows that field from the start: where it holds nothing, for want of a server `saved`
+/// or as the one saved is empty (as the sample app of Gasho.iOS left it).
 pub(super) fn asks_server(saved: Option<&str>) -> bool {
-    saved.is_none() && touch::on()
+    touch::on() && saved.is_none_or(|server| server.trim().is_empty())
 }
 
 /// The boxes of a registration code, a character each (gasho-web's `components/ui/otp-input.tsx`, EasyUI's OTP Input
