@@ -16,6 +16,8 @@
 pub mod cards;
 pub mod check;
 mod js;
+#[cfg(feature = "canary")]
+pub mod model;
 pub mod table;
 
 use serde_json::{Map, Value};
