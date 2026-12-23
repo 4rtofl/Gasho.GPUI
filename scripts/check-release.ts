@@ -5,30 +5,38 @@
 // Checks the files of a release that pack.ts built (or that were downloaded from one), as what reads them will:
 //
 //   - manifest.json has the version in Cargo.toml; with GASHO_NATIVE_REQUIRED=1 (the release job), an archive for each
-//     of RELEASE_TARGETS
+//     of RELEASE_TARGETS and the one of macOS's app
 //   - each archive is there, with the name, size and SHA-256 manifest.json says
 //   - each archive has the program of its machine (gasho-gpui, or gasho-gpui.exe on Windows) at its top and the licenses
-//     of pack.ts's LICENSES, and nothing else; a .zip has each entry's CRC-32 checked too
+//     of pack.ts's LICENSES, and nothing else, but darwin-arm64-app's, which has Gasho Canary.app alone: its Info.plist,
+//     its program (executable), its icon, the licenses and a signature (app.ts, appProblems); a .zip has each entry's
+//     CRC-32 checked too
 //   - gasho-gpui.exe, read as Windows reads it (its PE headers and resources), opens no console window, and has the
 //     version and the icon build.rs links: ProductName Gasho (Gasho Canary with GASHO_NATIVE_FEATURES=canary, as the
 //     release builds it until 4rtofl/Gasho.Epic#1017) and the version in Cargo.toml, and an icon of ID 1
+//   - linux-x64's gasho-gpui needs no glibc newer than 2.35, Ubuntu 22.04's (elf.ts)
 //   - on macOS, darwin-arm64's gasho-gpui, unpacked, has its designated requirement (`codesign -d -r-`) and flags said;
 //     with GASHO_SIGNING_REQUIRED, its signature must be as sign.ts signs it: trial (CI's: the identifier, a certificate
 //     and the hardened runtime) or developer-id (the release's, with APPLE_TEAM_ID: Developer ID of that team, the
-//     identifier, the hardened runtime and Apple's timestamp, the same in every version)
+//     identifier, the hardened runtime and Apple's timestamp, the same in every version). So has the app, unpacked from
+//     its zip, which must pass `codesign --verify --strict` too, and for developer-id have the notarization's ticket
+//     stapled to it (`stapler validate`) and be let through by Gatekeeper (`spctl --assess`)
 //
 //   node scripts/check-release.ts [dir]      dir: dist/release by default
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { APP, APP_IDENTIFIER, APP_PLATFORM, appProblems } from "./app.ts";
+import { glibcProblems } from "./elf.ts";
 import { binaryName, featuresOf, RELEASE_TARGETS, ROOT } from "./native.ts";
-import { designated, details, IDENTIFIER, signedProblems } from "./sign.ts";
-import { archiveEntries, archiveName, gpuiVersion, MANIFEST, type Manifest, OUT, readManifest, readZip, sha256 } from "./pack.ts";
+import { designated, details, IDENTIFIER, type SignedCode, signedProblems, staplerArgs } from "./sign.ts";
+import { archiveEntries, archiveName, gpuiVersion, LICENSES, MANIFEST, type Manifest, OUT, readManifest, readZip, sha256 } from "./pack.ts";
 
 const WINDOWS_PROGRAM = binaryName("windows-x64");
 
 const MAC = "darwin-arm64";
+const LINUX = "linux-x64";
 
 /** What is wrong with the release in `dir`, against the source in `root`, as `env` asks: nothing when it is empty. */
 export function check(dir: string, root = ROOT, env: NodeJS.ProcessEnv = process.env): string[] {
@@ -46,7 +54,7 @@ export function check(dir: string, root = ROOT, env: NodeJS.ProcessEnv = process
   const version = gpuiVersion(root);
   if (manifest.version !== version) problems.push(`${MANIFEST} says ${manifest.version}, not ${version}`);
   const platforms = Object.keys(manifest.platforms ?? {}).sort();
-  const missing = Object.keys(RELEASE_TARGETS).filter((p) => !platforms.includes(p));
+  const missing = [...Object.keys(RELEASE_TARGETS), APP_PLATFORM].filter((p) => !platforms.includes(p));
   if (env.GASHO_NATIVE_REQUIRED === "1" && missing.length > 0) problems.push(`no archive for ${missing.join(", ")}`);
 
   for (const platform of platforms) {
@@ -61,8 +69,20 @@ export function check(dir: string, root = ROOT, env: NodeJS.ProcessEnv = process
     const hash = sha256(file);
     if (size !== p.size) problems.push(`${platform}: ${p.file} is ${size} bytes, ${MANIFEST} says ${p.size}`);
     if (hash !== p.sha256) problems.push(`${platform}: ${p.file} has sha256 ${hash}, ${MANIFEST} says ${p.sha256}`);
+    if (platform === APP_PLATFORM) {
+      try {
+        problems.push(...appProblems(readZip(fs.readFileSync(file)), version, LICENSES).map((problem) => `${platform}: ${problem}`));
+      } catch (e) {
+        problems.push(`${platform}: ${p.file} cannot be read: ${(e as Error).message.split("\n")[0]}`);
+        continue;
+      }
+      console.log(`${platform}: ${p.file} ${size} bytes, sha256 ${hash}`);
+      if (process.platform === "darwin") problems.push(...appSignatureProblems(file, required, env.APPLE_TEAM_ID?.trim()));
+      continue;
+    }
     let names: string[];
     let exe: Buffer | undefined;
+    let elf: Buffer | undefined;
     try {
       if (p.file.endsWith(".zip")) {
         const entries = readZip(fs.readFileSync(file));
@@ -70,6 +90,7 @@ export function check(dir: string, root = ROOT, env: NodeJS.ProcessEnv = process
         exe = entries.find((e) => e.name === WINDOWS_PROGRAM)?.data;
       } else {
         names = execFileSync("tar", ["-tzf", file], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).split("\n").filter(Boolean).map((e) => e.replace(/^\.\//, ""));
+        if (platform === LINUX && names.includes(binaryName(LINUX))) elf = execFileSync("tar", ["-xOzf", file, binaryName(LINUX)], { maxBuffer: Infinity, stdio: ["ignore", "pipe", "pipe"] });
       }
     } catch (e) {
       problems.push(`${platform}: ${p.file} cannot be read: ${(e as Error).message.split("\n")[0]}`);
@@ -78,10 +99,13 @@ export function check(dir: string, root = ROOT, env: NodeJS.ProcessEnv = process
     const want = archiveEntries(platform);
     if (names.join(" ") !== want.join(" ")) problems.push(`${platform}: ${p.file} has ${names.join(", ") || "nothing"}, not ${want.join(", ")}`);
     if (exe) for (const problem of windowsProgramProblems(exe, version, productOf(featuresOf(env)))) problems.push(`${platform}: ${WINDOWS_PROGRAM}: ${problem}`);
+    if (elf) for (const problem of glibcProblems(elf)) problems.push(`${platform}: ${binaryName(LINUX)}: ${problem}`);
     console.log(`${platform}: ${p.file} ${size} bytes, sha256 ${hash}`);
     if (platform === MAC && process.platform === "darwin") problems.push(...macSignatureProblems(file, required, env.APPLE_TEAM_ID?.trim()));
   }
-  if ((required === "trial" || required === "developer-id") && process.platform === "darwin" && !platforms.includes(MAC)) problems.push(`GASHO_SIGNING_REQUIRED=${required}, but there is no archive for ${MAC}`);
+  if ((required === "trial" || required === "developer-id") && process.platform === "darwin") {
+    for (const platform of [MAC, APP_PLATFORM]) if (!platforms.includes(platform)) problems.push(`GASHO_SIGNING_REQUIRED=${required}, but there is no archive for ${platform}`);
+  }
   return problems;
 }
 
@@ -90,22 +114,49 @@ function macSignatureProblems(archive: string, required: string, team: string | 
   const into = fs.mkdtempSync(path.join(os.tmpdir(), "gasho-gpui-release-"));
   try {
     execFileSync("tar", ["-xzf", archive, "-C", into]);
-    const program = path.join(into, binaryName(MAC));
-    try {
-      console.log(`${MAC}: gasho-gpui ${designated(program) ?? "has no designated requirement"}`);
-      console.log(`${MAC}: gasho-gpui ${details(program).split("\n").filter((l) => /^(CodeDirectory|Authority|Timestamp|TeamIdentifier)/.test(l)).join("; ")}`);
-    } catch (e) {
-      if (required === "") {
-        console.log(`${MAC}: gasho-gpui's signature cannot be read: ${(e as Error).message.split("\n")[0]}`);
-        return [];
-      }
-      return [`${MAC}: gasho-gpui's signature cannot be read: ${(e as Error).message.split("\n")[0]}`];
-    }
-    if (required !== "trial" && required !== "developer-id") return [];
-    return signedProblems(program, IDENTIFIER, required, { team }).map((p) => `${MAC}: gasho-gpui is not signed as ${required}: ${p}`);
+    return codeProblems(MAC, { file: path.join(into, binaryName(MAC)), identifier: IDENTIFIER }, required, team);
   } finally {
     fs.rmSync(into, { recursive: true, force: true });
   }
+}
+
+/** Unpacks the zip of macOS's app as Finder does, and says its signature; with required, what is wrong with it. */
+export function appSignatureProblems(zip: string, required: string, team: string | undefined): string[] {
+  const into = fs.mkdtempSync(path.join(os.tmpdir(), "gasho-gpui-release-"));
+  try {
+    execFileSync("ditto", ["-x", "-k", zip, into]);
+    const app = path.join(into, APP);
+    const problems = codeProblems(APP_PLATFORM, { file: app, identifier: APP_IDENTIFIER }, required, team);
+    if (required !== "trial" && required !== "developer-id") return problems;
+    const checks: [string, string[]][] = [["codesign", ["--verify", "--strict", "--verbose=2", app]]];
+    if (required === "developer-id") checks.push(["xcrun", staplerArgs("validate", app)], ["spctl", ["--assess", "--type", "execute", "--verbose=4", app]]);
+    for (const [command, args] of checks) {
+      const r = spawnSync(command, args, { encoding: "utf8" });
+      const said = `${r.stdout ?? ""}${r.stderr ?? ""}`.trim().replaceAll("\n", "; ");
+      const ran = [command, ...args.slice(0, -1)].join(" ");
+      if (r.status === 0) console.log(`${APP_PLATFORM}: ${ran}: ${said}`);
+      else problems.push(`${APP_PLATFORM}: ${ran} refuses ${APP}: ${said || r.error?.message || `exit ${r.status}`}`);
+    }
+    return problems;
+  } finally {
+    fs.rmSync(into, { recursive: true, force: true });
+  }
+}
+
+/** Says the signature of a program or an app of the archive of `platform`; with required, what is wrong with it. */
+function codeProblems(platform: string, { file, identifier }: SignedCode, required: string, team: string | undefined): string[] {
+  const name = path.basename(file);
+  try {
+    console.log(`${platform}: ${name} ${designated(file) ?? "has no designated requirement"}`);
+    console.log(`${platform}: ${name} ${details(file).split("\n").filter((l) => /^(CodeDirectory|Authority|Timestamp|TeamIdentifier)/.test(l)).join("; ")}`);
+  } catch (e) {
+    const problem = `${platform}: ${name}'s signature cannot be read: ${(e as Error).message.split("\n")[0]}`;
+    if (required !== "") return [problem];
+    console.log(problem);
+    return [];
+  }
+  if (required !== "trial" && required !== "developer-id") return [];
+  return signedProblems(file, identifier, required, { team }).map((p) => `${platform}: ${name} is not signed as ${required}: ${p}`);
 }
 
 /** The subsystem of a Windows program that opens no console window (IMAGE_SUBSYSTEM_WINDOWS_GUI), and the one that does. */

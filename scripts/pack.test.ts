@@ -10,18 +10,24 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
+import { APP_ARCHIVE, APP_PLATFORM, APP_ZIP, appProblems } from "./app.ts";
 import { check } from "./check-release.ts";
+import { fakeApp, type FakeEntry } from "./fake-app.ts";
+import { fakeElf } from "./fake-elf.ts";
 import { fakeExe } from "./fake-exe.ts";
 import { binaryName, RELEASE_TARGETS, ROOT, SOURCE_FILE, sourceHash } from "./native.ts";
-import { archiveName, gpuiVersion, LICENSES, MANIFEST, outDir, pack, readCargoVersion, readManifest, readZip, sha256, writeCargoVersion, writeLockVersion, writeVersion, zip } from "./pack.ts";
+import { archiveName, gpuiVersion, LICENSES, MANIFEST, outDir, pack, readCargoVersion, readManifest, readZip, releaseFiles, sha256, writeCargoVersion, writeLockVersion, writeVersion, zip } from "./pack.ts";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gpui-pack-"));
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 let roots = 0;
 
-/** A copy of the sources (Cargo.toml and Cargo.lock as they are here), with a stand-in program built for `platforms`. */
-function source(platforms = Object.keys(RELEASE_TARGETS)): string {
+/**
+ * A copy of the sources (Cargo.toml and Cargo.lock as they are here), with a stand-in program built for `platforms`, and
+ * of Gasho Canary.app for macOS's (`app`: another one, or none for a build of Gasho).
+ */
+function source(platforms = Object.keys(RELEASE_TARGETS), app: FakeEntry[] | null = fakeApp()): string {
   const root = path.join(dir, `root-${roots++}`);
   fs.mkdirSync(path.join(root, "src"), { recursive: true });
   for (const f of ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "build.rs"]) fs.copyFileSync(path.join(ROOT, f), path.join(root, f));
@@ -32,8 +38,9 @@ function source(platforms = Object.keys(RELEASE_TARGETS)): string {
   for (const platform of platforms) {
     const native = path.join(root, "native", platform);
     fs.mkdirSync(native, { recursive: true });
-    const program = platform.startsWith("windows-") ? fakeExe() : Buffer.from(`the program for ${platform}\n`.repeat(100));
+    const program = platform.startsWith("windows-") ? fakeExe() : platform.startsWith("linux-") ? fakeElf() : Buffer.from(`the program for ${platform}\n`.repeat(100));
     fs.writeFileSync(path.join(native, binaryName(platform)), program);
+    if (platform === "darwin-arm64" && app) fs.writeFileSync(path.join(native, APP_ZIP), zip(app));
     fs.writeFileSync(path.join(native, SOURCE_FILE), `${sourceHash(root)}\n`);
   }
   return root;
@@ -58,7 +65,9 @@ test("apply writes the version of gasho-gpui only, in Cargo.toml and Cargo.lock"
     if (f === "Cargo.lock") assert.equal(now[changed[0] - 1], 'name = "gasho-gpui"');
   }
   const lock = fs.readFileSync(path.join(root, "Cargo.lock"), "utf8");
-  assert.match(lock, /name = "libc"\nversion = "0\.2\.189"\n/);
+  // The versions Cargo.lock holds libc and mio at stay: libc 0.2.192, the least wasmtime 51 takes (^0.2.190), and
+  // mio 1.2.4.
+  assert.match(lock, /name = "libc"\nversion = "0\.2\.192"\n/);
   assert.match(lock, /name = "mio"\nversion = "1\.2\.4"\n/);
 });
 
@@ -76,15 +85,15 @@ test("the version is read and written in a Cargo.toml and Cargo.lock with CRLF, 
   assert.ok(!/[^\r]\n/.test(tomlNow) && !/[^\r]\n/.test(lockNow), "a line end lost its CR");
 });
 
-test("pack builds a .tar.gz for macOS and Linux, a .zip for Windows, and manifest.json; check-release accepts them", () => {
+test("pack builds a .tar.gz for macOS and Linux, a .zip for Windows and of macOS's app, and manifest.json; check-release accepts them", () => {
   const root = source();
   const manifest = pack(root);
   const out = outDir(root);
   assert.equal(manifest.version, "1.8.0");
-  assert.deepEqual(Object.keys(manifest.platforms).sort(), ["darwin-arm64", "linux-x64", "windows-x64"]);
+  assert.deepEqual(Object.keys(manifest.platforms).sort(), ["darwin-arm64", "darwin-arm64-app", "linux-x64", "windows-x64"]);
   assert.deepEqual(
     fs.readdirSync(out).sort(),
-    ["gasho-gpui-darwin-arm64.tar.gz", "gasho-gpui-linux-x64.tar.gz", "gasho-gpui-windows-x64.zip", MANIFEST].sort(),
+    ["gasho-gpui-darwin-arm64.tar.gz", "gasho-gpui-darwin-arm64.zip", "gasho-gpui-linux-x64.tar.gz", "gasho-gpui-windows-x64.zip", MANIFEST].sort(),
   );
   assert.deepEqual(readManifest(out), manifest);
   for (const [platform, p] of Object.entries(manifest.platforms)) {
@@ -200,7 +209,73 @@ test("with GASHO_NATIVE_REQUIRED=1, pack fails when one machine has no program",
   } finally {
     delete process.env.GASHO_NATIVE_REQUIRED;
   }
-  assert.deepEqual(Object.keys(pack(root).platforms), ["darwin-arm64", "linux-x64"]);
+  assert.deepEqual(Object.keys(pack(root).platforms), ["darwin-arm64", "darwin-arm64-app", "linux-x64"]);
+});
+
+// 4rtofl/Gasho.GPUI#766, 1: the app in a zip of its own, as the Mac that signed it zipped it.
+test("pack puts macOS's app in gasho-gpui-darwin-arm64.zip as it was zipped, and in manifest.json as darwin-arm64-app", () => {
+  const root = source();
+  const manifest = pack(root);
+  const file = path.join(outDir(root), "gasho-gpui-darwin-arm64.zip");
+  assert.deepEqual(fs.readFileSync(file), fs.readFileSync(path.join(root, "native/darwin-arm64", APP_ZIP)));
+  assert.equal(APP_PLATFORM, "darwin-arm64-app");
+  assert.equal(archiveName(APP_PLATFORM), "gasho-gpui-darwin-arm64.zip");
+  assert.equal(APP_ARCHIVE, "gasho-gpui-darwin-arm64.zip");
+  assert.deepEqual(manifest.platforms["darwin-arm64-app"], { file: "gasho-gpui-darwin-arm64.zip", sha256: sha256(file), size: fs.statSync(file).size });
+  assert.ok(releaseFiles(manifest).includes("gasho-gpui-darwin-arm64.zip"), "release.ts puts it on the release");
+  const entries = readZip(fs.readFileSync(file));
+  assert.deepEqual([...new Set(entries.map((e) => e.name.split("/")[0]))], ["Gasho Canary.app"]);
+  assert.deepEqual(appProblems(entries, "1.8.0", LICENSES), []);
+  assert.equal(entries.find((e) => e.name.endsWith("/MacOS/gasho-gpui"))!.mode! & 0o777, 0o755);
+});
+
+// 4rtofl/Gasho.GPUI#766, 2: the installers already out look for gasho-gpui at the top of darwin-arm64's archive.
+test("darwin-arm64's .tar.gz and its entry in manifest.json are the same with the app or without it", () => {
+  const with_ = pack(source());
+  const root = source(undefined, null);
+  const without = pack(root);
+  assert.deepEqual(Object.keys(without.platforms), ["darwin-arm64", "linux-x64", "windows-x64"]);
+  const { "darwin-arm64-app": app, ...others } = with_.platforms;
+  assert.ok(app);
+  assert.deepEqual(others, without.platforms);
+  assert.deepEqual(Object.keys(others["darwin-arm64"]), ["file", "sha256", "size"]);
+  assert.equal(others["darwin-arm64"].file, "gasho-gpui-darwin-arm64.tar.gz");
+  // A build of Gasho has no app (it is Gasho Canary's until 4rtofl/Gasho.Epic#1017), and is checked without one.
+  assert.deepEqual(check(outDir(root), root, {}), []);
+});
+
+// 4rtofl/Gasho.GPUI#766, 4.
+test("check-release refuses an app without its Info.plist, its program or its icon, with another value, or that cannot be run", () => {
+  const without = (name: string) => fakeApp().filter((e) => !e.name.endsWith(name));
+  for (const [app, want] of [
+    [without("/Info.plist"), /has no Contents\/Info\.plist/],
+    [without("/MacOS/gasho-gpui"), /has no Contents\/MacOS\/gasho-gpui/],
+    [without("/gasho.icns"), /has no Contents\/Resources\/gasho\.icns/],
+    [fakeApp("1.7.9"), /CFBundleShortVersionString is "1\.7\.9", not "1\.8\.0"/],
+    [fakeApp().map((e) => ({ ...e, mode: 0o644 })), /gasho-gpui is not executable/],
+  ] as const) {
+    const root = source(undefined, [...app]);
+    pack(root);
+    const problems = check(outDir(root), root);
+    assert.match(problems.join("\n"), want);
+    assert.ok(problems.every((p) => p.startsWith("darwin-arm64-app: ")), problems.join("\n"));
+  }
+});
+
+// 4rtofl/Gasho.GPUI#766, 5.
+test("with GASHO_NATIVE_REQUIRED=1 (the release), pack and check-release refuse a release without the app", () => {
+  const root = source(undefined, null);
+  pack(root);
+  assert.deepEqual(check(outDir(root), root, { GASHO_NATIVE_REQUIRED: "1" }), ["no archive for darwin-arm64-app"]);
+  process.env.GASHO_NATIVE_REQUIRED = "1";
+  try {
+    assert.throws(() => pack(root), /no Gasho Canary\.app built for darwin-arm64/);
+    const whole = source();
+    pack(whole);
+    assert.deepEqual(check(outDir(whole), whole, { GASHO_NATIVE_REQUIRED: "1" }), []);
+  } finally {
+    delete process.env.GASHO_NATIVE_REQUIRED;
+  }
 });
 
 test("pack refuses a program built before a built-in plugin changed", () => {
@@ -230,4 +305,17 @@ test("check-release refuses a gasho-gpui.exe that opens a console window or has 
     "windows-x64: gasho-gpui.exe: its subsystem is 3 (console), not 2 (GUI): it opens a console window",
     "windows-x64: gasho-gpui.exe: it has no version information (VERSIONINFO)",
   ]);
+});
+
+// 4rtofl/Gasho.GPUI#775, 2.
+test("check-release refuses a linux-x64 program that needs a glibc newer than 2.35, Ubuntu 22.04's", () => {
+  const root = source();
+  const program = path.join(root, "native/linux-x64/gasho-gpui");
+  // What 1.122.0 asked for, built on Ubuntu 26.04.
+  fs.writeFileSync(program, fakeElf({ "libm.so.6": ["GLIBC_2.35", "GLIBC_2.38"], "libc.so.6": ["GLIBC_2.2.5", "GLIBC_2.39", "GLIBC_2.43"] }));
+  pack(root);
+  assert.deepEqual(check(outDir(root), root), ["linux-x64: gasho-gpui: it asks glibc for GLIBC_2.38, GLIBC_2.39, GLIBC_2.43, newer than 2.35: it does not start on Ubuntu 22.04"]);
+  fs.writeFileSync(program, "not a program\n");
+  pack(root);
+  assert.match(check(outDir(root), root).join("\n"), /^linux-x64: gasho-gpui: it cannot be read as a Linux program/);
 });

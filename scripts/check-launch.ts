@@ -4,13 +4,16 @@
 
 // Starts gasho-gpui as a person would, paired with a gasho-hub of its own (a stand-in on 127.0.0.1 that answers what
 // gasho-gpui asks as it connects: /api/health, /api/me and the WebSocket /ws/client), and checks that it connects,
-// opens its window (on macOS) and keeps running. CI's darwin-arm64 runs it on the program it signed with the hardened
-// runtime (4rtofl/Gasho.Epic#1161), unpacked from its archive: what is released starts under the hardened runtime with
-// no entitlement.
+// opens its window (on macOS, and on Linux with X11) and keeps running. CI's darwin-arm64 runs it on the program it
+// signed with the hardened runtime (4rtofl/Gasho.Epic#1161), unpacked from its archive: what is released starts under the
+// hardened runtime with the one entitlement it has (allow-jit, for the app parts of plugin API 2:
+// scripts/gasho-gpui.entitlements). CI's launch runs it on the program built for linux-x64, on Ubuntu 22.04 and
+// 24.04, in Xvfb (4rtofl/Gasho.GPUI#775).
 //
 // gasho-gpui reads the file GASHO_GPUI_CONFIG names (src/config.rs): one with the stand-in's URL and a device it knows
 // is written for the run, and removed afterwards. The window is looked for with CoreGraphics' list of the windows on
-// screen (a small Swift program built for the run), by the program's process.
+// screen (a small Swift program built for the run), by the program's process, or in X11's tree of windows (xwininfo), by
+// its WM_CLASS.
 //
 //   node scripts/check-launch.ts <program>
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
@@ -101,12 +104,33 @@ let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as
 print(list.filter { ($0[kCGWindowOwnerPID as String] as? Int32) == pid && ($0[kCGWindowLayer as String] as? Int) == 0 }.count)
 `;
 
+/** The ids of gasho-gpui's windows (Gasho's and Gasho Canary's) in what `xwininfo -root -tree` printed, by the WM_CLASS
+ * src/edition.rs gives them (APP_ID). */
+export function windowIds(tree: string): string[] {
+  return [...tree.matchAll(/^\s*(0x[0-9a-f]+) .*: \("gasho-gpui(?:-canary)?" "[^"]*"\) /gm)].map((m) => m[1]);
+}
+
+/** Says how many windows of the process are on screen; what it needs is made in `tmp`. */
+function windowCounter(tmp: string): (pid: number) => number {
+  if (process.platform === "linux") {
+    const xwininfo = (...args: string[]) => execFileSync("xwininfo", args, { encoding: "utf8" });
+    return () => windowIds(xwininfo("-root", "-tree")).filter((id) => xwininfo("-id", id).includes("Map State: IsViewable")).length;
+  }
+  const lister = path.join(tmp, "windows");
+  fs.writeFileSync(`${lister}.swift`, WINDOWS_SWIFT);
+  execFileSync("swiftc", ["-O", "-o", lister, `${lister}.swift`], { stdio: "inherit" });
+  return (pid) => Number(execFileSync(lister, [String(pid)], { encoding: "utf8" }).trim());
+}
+
+/** Whether a window can be looked for here: on macOS, and on Linux with an X11 display. */
+const SEES_WINDOWS = process.platform === "darwin" || (process.platform === "linux" && !!process.env.DISPLAY);
+
 export interface LaunchOptions {
   /** How long it may take to connect, and then to open its window. */
   timeoutMs?: number;
   /** How long it must keep running once it connected and opened its window. */
   settleMs?: number;
-  /** Whether its window is looked for (macOS only). */
+  /** Whether its window is looked for (by default, where it can be). */
   window?: boolean;
 }
 
@@ -123,7 +147,7 @@ export interface LaunchResult {
 export async function launch(program: string, opts: LaunchOptions = {}): Promise<LaunchResult> {
   const timeoutMs = opts.timeoutMs ?? 90_000;
   const settleMs = opts.settleMs ?? 5_000;
-  const window = opts.window ?? process.platform === "darwin";
+  const window = opts.window ?? SEES_WINDOWS;
   const device = { deviceId: "check-launch", token: crypto.randomBytes(16).toString("hex"), name: "check-launch" };
   const hub = await startFakeHub(device);
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gasho-gpui-launch-"));
@@ -158,13 +182,11 @@ export async function launch(program: string, opts: LaunchOptions = {}): Promise
       problems.push(`it did not ask the hub for ${missing().join(", ")} in ${timeoutMs / 1000} s`);
     } else {
       if (window && closed === undefined) {
-        const lister = path.join(tmp, "windows");
-        fs.writeFileSync(`${lister}.swift`, WINDOWS_SWIFT);
-        execFileSync("swiftc", ["-O", "-o", lister, `${lister}.swift`], { stdio: "inherit" });
+        const count = windowCounter(tmp);
         const windowDeadline = Math.max(deadline, Date.now() + 30_000);
         let windows = 0;
         while (closed === undefined && Date.now() < windowDeadline) {
-          windows = Number(execFileSync(lister, [String(child.pid)], { encoding: "utf8" }).trim());
+          windows = count(child.pid!);
           if (windows > 0) break;
           await sleep(500);
         }
@@ -203,5 +225,5 @@ if (import.meta.main) {
     for (const p of result.problems) console.error(`✗ ${p}`);
     process.exit(1);
   }
-  console.log(`✓ ${args[0]} connected to the hub${process.platform === "darwin" ? ", opened its window" : ""} and kept running`);
+  console.log(`✓ ${args[0]} connected to the hub${SEES_WINDOWS ? ", opened its window" : ""} and kept running`);
 }

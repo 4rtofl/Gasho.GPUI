@@ -9,20 +9,28 @@
 // certificate. Gatekeeper takes it from a browser's download once Apple has notarized it (a lone program cannot have
 // the ticket stapled to it: Gatekeeper asks Apple over the network).
 //
+// Gasho Canary.app (app.ts) is signed and notarized with it, the same way, with its own identifier (native.ts gives it).
+// The ticket is stapled to the app, so that Gatekeeper opens it without the network.
+//
 // How it is signed (GASHO_SIGNING; native.ts signs darwin's build so):
 //
 //   (not set)   with every one of APPLE_SECRETS: Developer ID and notarized; a failure stops the build. Without one of
 //               them, gasho-gpui is left as the linker signed it (ad hoc), with a warning that names what is missing
-//               (never a value): the release goes out all the same
+//               (never a value): the release goes out all the same. The app is signed ad hoc by codesign: the linker's
+//               signature is of the program alone, and an app with it is broken
 //   trial       with a certificate made for this run (signed by itself) and thrown away with the keychain, with the
 //               hardened runtime and no timestamp, not notarized: CI's (pull requests have none of the secrets). It
 //               goes the same way as Developer ID's (codesignArgs, signedProblems): only the certificate, the timestamp
 //               and the notarization differ
-//   ad-hoc      left as the linker signed it, with no warning
+//   ad-hoc      as without the secrets, with no warning
 //
-// No entitlement is given: gasho-gpui makes no code as it runs (no JIT; Metal's shaders are built with it), loads no
-// library but the system's, and reads no DYLD_* variable. Its window, its connection to gasho-hub and its notifications
-// (notify-rust) ask for none under the hardened runtime (README.md, 署名).
+// Two entitlements are given (ENTITLEMENTS): com.apple.security.cs.allow-jit and allow-unsigned-executable-memory, for
+// wasmtime to run the code it compiles of the plugins' app parts (plugin API 2, 4rtofl/Gasho.Epic#1177): wasmtime maps
+// its code without MAP_JIT, which a Mac with System Integrity Protection on refuses without the second
+// (4rtofl/Gasho.Epic#1319), as gasho-daemon has them (Gasho.Daemon#382). Otherwise
+// gasho-gpui makes no code as it runs (Metal's shaders are built with it), loads no library but the system's, and reads
+// no DYLD_* variable. Its window, its connection to gasho-hub and its notifications (notify-rust) ask for none under the
+// hardened runtime (README.md, 署名).
 //
 //   node scripts/sign.ts <dir>     signs <dir>/gasho-gpui so. One at a time: it changes the keychain search list while
 //                                  it signs
@@ -35,6 +43,25 @@ import path from "node:path";
 export const IDENTIFIER = "org.4rtofl.gasho-gpui";
 /** The programs signed, and the identifier of each. */
 export const SIGNED: Record<string, string> = { "gasho-gpui": IDENTIFIER };
+/** The entitlements of the programs that need any: gasho-gpui runs the code wasmtime compiles (the plugins' app parts
+ * of plugin API 2), which the hardened runtime refuses without com.apple.security.cs.allow-jit and
+ * allow-unsigned-executable-memory. */
+export const ENTITLEMENTS: Record<string, string> = {
+  "gasho-gpui": path.join(import.meta.dirname, "gasho-gpui.entitlements"),
+};
+/** What codesign signs: a program or an app, its identifier, and its entitlements (a plist) when it needs any. */
+export interface SignedCode {
+  file: string;
+  identifier: string;
+  entitlements?: string;
+}
+
+/** What is signed of the build in dir: the programs of SIGNED, and the app made of them, if there is one. The app runs
+ * gasho-gpui: it has the same entitlements. */
+export function signedCode(dir: string, app?: SignedCode): SignedCode[] {
+  return [...Object.entries(SIGNED).map(([name, identifier]) => ({ file: path.join(dir, name), identifier, entitlements: ENTITLEMENTS[name] })), ...(app ? [{ ...app, entitlements: ENTITLEMENTS["gasho-gpui"] }] : [])];
+}
+
 /** The Actions secrets of Developer ID and of Apple's notary service (README.md「公開に要る設定」), as Gasho.Hub,
  * Gasho.Daemon and Gasho.Senju name them: the organization's, the same for all. */
 export const APPLE_SECRETS = [
@@ -157,9 +184,23 @@ export function signedProblems(file: string, identifier: string, mode: "trial" |
   return [...(problem ? [problem] : []), ...signatureProblems(details(file), mode === "developer-id", opts.team)];
 }
 
-/** codesign's arguments to sign file: the hardened runtime, the identifier, and Apple's timestamp or none. */
-export function codesignArgs(file: string, identifier: string, hash: string, keychain: string, timestamp: boolean): string[] {
-  return ["--force", "--options", "runtime", timestamp ? "--timestamp" : "--timestamp=none", "--identifier", identifier, "--keychain", keychain, "--sign", hash, file];
+/** codesign's arguments to sign file: the hardened runtime, the identifier, Apple's timestamp or none, and the
+ * `entitlements` (a plist) when it needs any. */
+export function codesignArgs(file: string, identifier: string, hash: string, keychain: string, timestamp: boolean, entitlements?: string): string[] {
+  return [
+    "--force",
+    "--options",
+    "runtime",
+    timestamp ? "--timestamp" : "--timestamp=none",
+    "--identifier",
+    identifier,
+    ...(entitlements ? ["--entitlements", entitlements] : []),
+    "--keychain",
+    keychain,
+    "--sign",
+    hash,
+    file,
+  ];
 }
 
 /** The App Store Connect API key notarytool signs in with: the .p8's file, its ID and its issuer's. */
@@ -177,6 +218,11 @@ export function notarytoolArgs(command: "submit" | "log", what: string, auth: No
   const keys = ["--key", auth.key, "--key-id", auth.keyId, "--issuer", auth.issuer];
   if (command === "log") return ["notarytool", "log", what, ...keys];
   return ["notarytool", "submit", what, ...keys, "--wait", "--timeout", NOTARY_TIMEOUT, "--output-format", "json"];
+}
+
+/** xcrun's arguments for stapler: staple the notarization's ticket to the app, or check the one stapled to it. */
+export function staplerArgs(command: "staple" | "validate", app: string): string[] {
+  return ["stapler", command, app];
 }
 
 /** The submission's ID and status, from what `notarytool submit --output-format json` printed. */
@@ -220,11 +266,11 @@ function trialKey(dir: string): SigningKey {
 }
 
 /**
- * Signs each of SIGNED in dir with key ("developer-id": the AppleKeys, with Apple's timestamp; "trial": a certificate
- * made here), in a keychain of its own that is removed afterwards, and checks each signature (signedProblems). Throws
- * on any failure.
+ * Signs each of SIGNED in dir, and the app, with key ("developer-id": the AppleKeys, with Apple's timestamp; "trial": a
+ * certificate made here), in a keychain of its own that is removed afterwards, and checks each signature
+ * (signedProblems). Throws on any failure.
  */
-export function sign(dir: string, how: { kind: "developer-id"; keys: AppleKeys } | { kind: "trial" }): void {
+export function sign(dir: string, how: { kind: "developer-id"; keys: AppleKeys } | { kind: "trial" }, app?: SignedCode): void {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gasho-signing-"));
   const keychain = path.join(tmp, "signing.keychain-db");
   const pass = crypto.randomBytes(16).toString("hex");
@@ -259,15 +305,14 @@ export function sign(dir: string, how: { kind: "developer-id"; keys: AppleKeys }
     process.on("SIGINT", wait).on("SIGTERM", wait);
     try {
       security("list-keychains", "-d", "user", "-s", keychain, ...saved);
-      for (const [name, identifier] of Object.entries(SIGNED)) {
-        execFileSync("codesign", codesignArgs(path.join(dir, name), identifier, hash, keychain, how.kind === "developer-id"), { stdio: "inherit" });
+      for (const { file, identifier, entitlements } of signedCode(dir, app)) {
+        execFileSync("codesign", codesignArgs(file, identifier, hash, keychain, how.kind === "developer-id", entitlements), { stdio: "inherit" });
       }
     } finally {
       security("list-keychains", "-d", "user", "-s", ...saved);
       process.off("SIGINT", wait).off("SIGTERM", wait);
     }
-    for (const [name, identifier] of Object.entries(SIGNED)) {
-      const file = path.join(dir, name);
+    for (const { file, identifier } of signedCode(dir, app)) {
       execFileSync("codesign", ["--verify", "--strict", "--verbose=2", file], { stdio: "inherit" });
       const problems = signedProblems(file, identifier, how.kind, how.kind === "developer-id" ? { team: how.keys.team } : { hash });
       if (problems.length > 0) throw new Error(`${file} was signed, but ${problems.join("; ")}`);
@@ -283,9 +328,12 @@ export function sign(dir: string, how: { kind: "developer-id"; keys: AppleKeys }
   }
 }
 
-/** Has Apple notarize the programs of SIGNED in dir (signed with Developer ID): throws, with Apple's log, unless it is
- * Accepted. The programs are not changed (nothing can be stapled to them). */
-export function notarize(dir: string, keys: AppleKeys): void {
+/** Has Apple notarize the programs of SIGNED in dir and the app (signed with Developer ID), in one submission: throws,
+ * with Apple's log, unless it is Accepted. The ticket is stapled to the app; the programs are not changed (nothing can be
+ * stapled to them). */
+export function notarize(dir: string, keys: AppleKeys, app?: SignedCode): void {
+  const code = signedCode(dir, app);
+  const names = code.map(({ file }) => path.basename(file)).join(", ");
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gasho-notary-"));
   try {
     const keyFile = path.join(tmp, "AuthKey.p8");
@@ -293,29 +341,35 @@ export function notarize(dir: string, keys: AppleKeys): void {
     fs.writeFileSync(keyFile, keys.notaryKey.endsWith("\n") ? keys.notaryKey : `${keys.notaryKey}\n`, { mode: 0o600 });
     const programs = path.join(tmp, "programs");
     fs.mkdirSync(programs);
-    for (const name of Object.keys(SIGNED)) fs.copyFileSync(path.join(dir, name), path.join(programs, name));
+    for (const { file } of code) execFileSync("ditto", [file, path.join(programs, path.basename(file))], { stdio: "inherit" });
     const zip = path.join(tmp, "notarize.zip");
     execFileSync("ditto", ["-c", "-k", "--keepParent", programs, zip], { stdio: "inherit" });
-    console.log(`sign.ts: submitting ${Object.keys(SIGNED).join(", ")} to Apple's notary service (this takes some minutes)`);
+    console.log(`sign.ts: submitting ${names} to Apple's notary service (this takes some minutes)`);
     const r = spawnSync("xcrun", notarytoolArgs("submit", zip, auth), { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
     const result = notaryResult(r.stdout ?? "");
     if (result.status !== "Accepted") {
       console.error(r.stdout);
       if (result.id) spawnSync("xcrun", notarytoolArgs("log", result.id, auth), { stdio: ["ignore", "inherit", "inherit"] });
-      throw new Error(`Apple did not notarize ${Object.keys(SIGNED).join(", ")}: ${result.status}${result.id ? ` (${result.id})` : ""}`);
+      throw new Error(`Apple did not notarize ${names}: ${result.status}${result.id ? ` (${result.id})` : ""}`);
     }
-    console.log(`notarized ${Object.keys(SIGNED).join(", ")}: ${result.id}`);
+    console.log(`notarized ${names}: ${result.id}`);
+    if (app) execFileSync("xcrun", staplerArgs("staple", app.file), { stdio: "inherit" });
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 }
 
-/** Signs darwin's build in dir as GASHO_SIGNING says (above), and says how it was signed. On another machine than a
- * Mac it is left as the linker signed it, unless Developer ID's keys are given (a release needs a Mac). */
-export function signRelease(dir: string, env: NodeJS.ProcessEnv = process.env): Signing["kind"] {
+/** Signs darwin's build in dir, and the app made of it, as GASHO_SIGNING says (above), and says how it was signed. On
+ * another machine than a Mac it is left as the linker signed it, unless Developer ID's keys are given (a release needs a
+ * Mac). */
+export function signRelease(dir: string, env: NodeJS.ProcessEnv = process.env, app?: SignedCode): Signing["kind"] {
   const how = signingOf(env);
   if (how.kind === "ad-hoc") {
     if (how.warning) console.log(how.warning);
+    if (app) {
+      execFileSync("codesign", ["--force", "--identifier", app.identifier, "--sign", "-", app.file], { stdio: "inherit" });
+      execFileSync("codesign", ["--verify", "--strict", "--verbose=2", app.file], { stdio: "inherit" });
+    }
     return "ad-hoc";
   }
   if (process.platform !== "darwin") {
@@ -323,8 +377,8 @@ export function signRelease(dir: string, env: NodeJS.ProcessEnv = process.env): 
     console.log("sign.ts: gasho-gpui is left signed ad hoc: codesign is macOS's");
     return "ad-hoc";
   }
-  sign(dir, how);
-  if (how.kind === "developer-id") notarize(dir, how.keys);
+  sign(dir, how, app);
+  if (how.kind === "developer-id") notarize(dir, how.keys, app);
   else console.log("sign.ts: a trial: signed with a certificate made for this run, and not notarized");
   return how.kind;
 }

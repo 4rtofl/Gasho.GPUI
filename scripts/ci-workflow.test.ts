@@ -39,6 +39,17 @@ test("macOS's and Windows's jobs check both apps too", () => {
   }
 });
 
+// 4rtofl/Gasho.GPUI#766: the app is Gasho Canary's, so CI signs the build the release signs.
+test("macOS's job signs Gasho Canary, checks its app as the release does, and starts it from its zip", () => {
+  const steps = job("other").split(/\n(?= {6}- )/);
+  const step = (run: string) => steps.find((s) => s.includes(run)) ?? "";
+  assert.match(step("node scripts/native.ts"), /\n {10}GASHO_NATIVE_FEATURES: canary\b/);
+  assert.match(step("node scripts/check-release.ts"), /\n {10}GASHO_NATIVE_FEATURES: canary\b/);
+  const launch = step("node scripts/check-launch.ts");
+  assert.ok(launch.includes("ditto -x -k dist/release/gasho-gpui-darwin-arm64.zip dist/launch"));
+  assert.ok(launch.includes('node scripts/check-launch.ts "dist/launch/Gasho Canary.app/Contents/MacOS/gasho-gpui"'));
+});
+
 test("A draft pull request makes no job on macOS, and leaving draft makes it", () => {
   // GitHub counts a job skipped by `if` as a success, so the matrix itself must leave darwin-arm64 out.
   const m = job("other").match(/include: >-\s+\$\{\{ fromJSON\(github\.event\.pull_request\.draft\s+&& '(.*)'\s+\|\| '(.*)'\) \}\}/);

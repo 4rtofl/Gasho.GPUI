@@ -28,8 +28,8 @@
 export const VERSION_RE = /^\d{1,9}\.\d{1,9}\.\d{1,9}$/;
 /** The least z of a Stable version. */
 const STABLE_Z = 100;
-/** The archives of a release (scripts/pack.ts): a tarball for macOS and Linux, a zip for Windows. */
-export const ARCHIVES = ["gasho-gpui-darwin-arm64.tar.gz", "gasho-gpui-linux-x64.tar.gz", "gasho-gpui-windows-x64.zip"];
+/** The archives of a release (scripts/pack.ts): a tarball for macOS and Linux, a zip for macOS's app and for Windows. */
+export const ARCHIVES = ["gasho-gpui-darwin-arm64.tar.gz", "gasho-gpui-darwin-arm64.zip", "gasho-gpui-linux-x64.tar.gz", "gasho-gpui-windows-x64.zip"];
 
 /** How long an answer from GitHub is kept, in seconds: a file, and the 404 of one that is not there (yet). */
 export const FOUND_TTL = 300;

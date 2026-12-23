@@ -10,7 +10,7 @@ const RELEASES = "https://github.com/4rtofl/Gasho.GPUI/releases";
 const STABLE = "https://raw.githubusercontent.com/4rtofl/Gasho.Epic/main/stable.json";
 const env: Env = { RELEASES, STABLE };
 const BASE = "https://gasho.4rtofl.org";
-const ARCHIVES = ["gasho-gpui-darwin-arm64.tar.gz", "gasho-gpui-linux-x64.tar.gz", "gasho-gpui-windows-x64.zip"];
+const ARCHIVES = ["gasho-gpui-darwin-arm64.tar.gz", "gasho-gpui-darwin-arm64.zip", "gasho-gpui-linux-x64.tar.gz", "gasho-gpui-windows-x64.zip"];
 
 /** Answers GitHub's URLs from the files given (404 for the rest), and records the URLs fetched. */
 function github(files: Record<string, string | number> = {}) {
@@ -74,7 +74,7 @@ test("anything else is not routed", () => {
 		"/gpui/1.0.0/gasho-gpui-darwin-x64.tar.gz",
 		"/gpui/1.0.0/gasho-gpui-windows-x64.tar.gz",
 		"/gpui/1.0.0/gasho-gpui-linux-x64.zip",
-		"/gpui/1.0.0/gasho-gpui-darwin-arm64.zip",
+		"/gpui/1.0.0/gasho-gpui-darwin-x64.zip",
 		"/gpui/1.0.0/gasho-gpui-linux-x64.tar",
 		"/gpui/1.0.0/manifest.json/x",
 		"/gpui/1.0/manifest.json",
