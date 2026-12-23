@@ -5,6 +5,8 @@
 //! Messages sent from here that the conversation does not show yet, as gasho-web's `lib/pending.ts` tells when it does.
 
 use crate::state::{TranscriptBlock, TranscriptEntry, TranscriptRole};
+use crate::transcript_group::shell_command;
+use crate::usage::parse_iso;
 
 /// The first characters of a message, spaces aside, that its entry in the conversation must hold.
 const HEAD: usize = 24;
@@ -59,6 +61,12 @@ pub fn saved_name(name: &str) -> String {
     if out.is_empty() { "file".to_owned() } else { out }
 }
 
+/// Whether `path` is under the folder gasho-daemon saves the files sent in.
+fn is_attachment(path: &str) -> bool {
+    let norm = path.replace('\\', "/");
+    norm.contains("/gasho/attachments/") || norm.contains("/.gasho/attachments/")
+}
+
 /// Extracts basenames of `@.../gasho/attachments/...` mentions written by gasho-daemon into a user transcript entry.
 fn attachment_basenames(entry: &TranscriptEntry) -> Vec<String> {
     let mut out = Vec::new();
@@ -70,9 +78,8 @@ fn attachment_basenames(entry: &TranscriptEntry) -> Vec<String> {
             let Some(path) = token.strip_prefix('@') else {
                 continue;
             };
-            let norm = path.replace('\\', "/");
-            if (norm.contains("/gasho/attachments/") || norm.contains("/.gasho/attachments/"))
-                && let Some(base) = norm.rsplit('/').next()
+            if is_attachment(path)
+                && let Some(base) = path.rsplit(['/', '\\']).next()
                 && !base.is_empty()
             {
                 out.push(base.to_owned());
@@ -86,11 +93,15 @@ fn attachments_match(expected_files: &[String], entry: &TranscriptEntry) -> bool
     if expected_files.is_empty() {
         return true;
     }
-    let found = attachment_basenames(entry);
-    if found.len() != expected_files.len() {
+    saved_as(expected_files, &attachment_basenames(entry))
+}
+
+/// Whether `found` are the names gasho-daemon saves the files `sent` as, in their order.
+fn saved_as(sent: &[String], found: &[String]) -> bool {
+    if found.len() != sent.len() {
         return false;
     }
-    expected_files.iter().enumerate().all(|(k, name)| {
+    sent.iter().enumerate().all(|(k, name)| {
         let suffix = format!("{}-{}", k + 1, saved_name(name));
         found[k] == suffix || found[k].ends_with(&format!("-{suffix}"))
     })
@@ -135,6 +146,67 @@ pub fn match_recorded(pending: &[PendingRef<'_>], entries: &[TranscriptEntry], s
                 }
             }
             false
+        })
+        .collect()
+}
+
+/// A message as it was sent: how many entries the conversation had then, and when (ms, this machine's clock).
+pub struct SentAs<'a> {
+    pub text: &'a str,
+    pub files: &'a [String],
+    pub after: u64,
+    pub at: f64,
+}
+
+/// Whether `entry` is the message as it was sent: its whole text (spaces aside) and nothing else, and its files
+/// (gasho-web's `isAsSent`).
+fn is_as_sent(m: &SentAs<'_>, entry: &TranscriptEntry) -> bool {
+    if entry.is_sidechain {
+        return false;
+    }
+    let raw: String = (entry.blocks.iter())
+        .filter_map(|b| match b {
+            TranscriptBlock::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    match entry.role {
+        TranscriptRole::System => m.text.starts_with('/') && m.files.is_empty() && squeeze(&raw) == squeeze(m.text),
+        TranscriptRole::User => {
+            if let Some(command) = m.text.strip_prefix('!') {
+                return shell_command(&raw).is_some_and(|ran| squeeze(ran) == squeeze(command));
+            }
+            // The files gasho-daemon mentions after the text: "@<attachments>/<session>/<time>-<n>-<name>".
+            let mut text = String::new();
+            for word in raw.split_whitespace() {
+                let mention = word.split_once('@').filter(|(_, path)| is_attachment(path));
+                text.push_str(mention.map_or(word, |(before, _)| before));
+            }
+            text == squeeze(m.text) && saved_as(m.files, &attachment_basenames(entry))
+        }
+        _ => false,
+    }
+}
+
+/// Which of the messages whose results never came (oldest first) the conversation does not show yet (gasho-web's
+/// `notRecordedYet`): each one's `after` from then on, or `None` for one it shows. Stricter than [`match_recorded`], as
+/// the text of one it shows is let go: the entry is the message as it was sent, was not recorded before it, and comes
+/// after the entry of an older one. The same short text (「はい」, 「続けて」) is often sent again.
+pub fn not_recorded_yet(list: &[SentAs<'_>], entries: &[TranscriptEntry], start: u64) -> Vec<Option<u64>> {
+    let mut past = 0;
+    list.iter()
+        .map(|m| {
+            let after = m.after.max(past);
+            let from = after.saturating_sub(start) as usize;
+            // The working server's clock: should this machine's be ahead, a message that reached the session stays.
+            let before = |e: &TranscriptEntry| e.ts.as_deref().and_then(parse_iso).is_some_and(|ts| ts < m.at);
+            match (entries.iter().enumerate().skip(from)).find(|(_, e)| !before(e) && is_as_sent(m, e)) {
+                Some((i, _)) => {
+                    past = start + i as u64 + 1;
+                    None
+                }
+                None => Some(after),
+            }
         })
         .collect()
 }

@@ -74,7 +74,7 @@ fn local_image(src: &str, cwd: Option<&str>) -> Option<(String, Option<String>)>
     if p.is_empty() {
         return None;
     }
-    if p.len() >= 7 && p[..7].eq_ignore_ascii_case("file://") {
+    if p.get(..7).is_some_and(|head| head.eq_ignore_ascii_case("file://")) {
         p = &p[7..];
         if !p.starts_with('/') {
             return None;
@@ -198,7 +198,21 @@ mod tests {
             reply_image("a%2Fb.png", cwd),
             local("/home/me/repo/a%2Fb.png", Some("a%2Fb.png"))
         );
+        assert_eq!(
+            reply_image("画面.png", cwd),
+            local("/home/me/repo/画面.png", Some("画面.png"))
+        );
         assert_eq!(reply_image("/x.png", Some("/")), local("/x.png", Some("x.png")));
+    }
+
+    #[test]
+    fn a_name_with_a_character_across_its_seventh_byte_is_read_from_the_session_s_folder() {
+        for name in ["スクショ.png", "docs/図.png"] {
+            assert_eq!(
+                reply_image(name, Some("/repo")),
+                local(&format!("/repo/{name}"), Some(name))
+            );
+        }
     }
 
     #[test]
