@@ -704,3 +704,35 @@ impl Drawing<'_> {
 pub(super) fn named(name: &str) -> Option<&'static str> {
     icons::ICONS.iter().find(|(n, _)| *n == name).map(|(n, _)| *n)
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use gpui::{Context, Render, TestAppContext};
+
+    use super::*;
+
+    /// A button of a plugin's view, with the icon 「home」 and a label.
+    struct Shown;
+
+    impl Render for Shown {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().p_10().flex().child(small_button(
+                "b".into(),
+                "消す".into(),
+                Some("home"),
+                ButtonStyle::Danger,
+                true,
+            ))
+        }
+    }
+
+    // 4rtofl/Gasho.GPUI#809 (3), as gasho-web's: a button's icon is drawn left of its label.
+    #[gpui::test]
+    fn a_button_s_icon_is_left_of_its_label(app: &mut TestAppContext) {
+        let (_, cx) = app.add_window_view(|_, _| Shown);
+        cx.run_until_parked();
+        let icon = cx.debug_bounds("b-icon").expect("its icon is drawn");
+        let label = cx.debug_bounds("b-label").expect("its label is drawn");
+        assert!(icon.right() <= label.left(), "the icon {icon:?}, the label {label:?}");
+    }
+}
