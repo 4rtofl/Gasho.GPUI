@@ -348,6 +348,7 @@ impl BookPane {
                     .id(("file-viewer-book-entry", i))
                     .debug_selector(move || selector)
                     .tooltip(tooltip::text(label.clone()))
+                    .w_full()
                     .h(px(ENTRY))
                     .pl(px(16. + 14. * entry.depth.min(MAX_DEPTH) as f32))
                     .pr_3()
