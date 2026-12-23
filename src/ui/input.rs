@@ -2054,7 +2054,9 @@ impl Render for TextInput {
         if self.blur.is_none() {
             self.blur = Some(cx.on_blur(&self.focus, window, |this, _, cx| {
                 this.touched = false;
-                this.touch_menu = None;
+                if this.touch_menu.take().is_some() {
+                    cx.notify();
+                }
                 cx.emit(InputEvent::Blur);
             }));
         }
