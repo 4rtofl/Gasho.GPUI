@@ -67,6 +67,13 @@ precedence = "override"
 SPDX-FileCopyrightText = "1990-2023 Adobe"
 SPDX-License-Identifier = "BSD-3-Clause"
 
+# The license of what jpeg-encoder 0.7.1, by docxide-pdf (Cargo.toml), puts in it of the Independent JPEG Group's.
+[[annotations]]
+path = "assets/licenses/jpeg-encoder-IJG.txt"
+precedence = "override"
+SPDX-FileCopyrightText = "1991-2020 Thomas G. Lane, Guido Vollbeding"
+SPDX-License-Identifier = "IJG"
+
 # gemoji 8.1.0's names (src/emoji.rs).
 [[annotations]]
 path = "src/emoji.tsv"

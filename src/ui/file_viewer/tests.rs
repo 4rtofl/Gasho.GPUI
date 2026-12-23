@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The conditions of 4rtofl/Gasho.GPUI#661, tried on Gasho Canary's window through a gasho-hub of the test's own
-//! (Linux), and on the parts under it; and of 4rtofl/Gasho.GPUI#708, in the modules named `pages`.
+//! (Linux), and on the parts under it; and of 4rtofl/Gasho.GPUI#708 and of 4rtofl/Gasho.GPUI#726, in the modules named
+//! `pages`.
 
 use super::formats::{Contents, Format, Reads, kind};
 use super::local::{is_program, keep, local_name};
@@ -114,6 +115,44 @@ fn a_text_is_told_by_its_bytes_and_any_other_file_is_not_read_as_one() {
     assert_eq!(kind("a.tar.gz"), "GZ ファイル");
     assert_eq!(kind("Makefile"), "ファイル");
     assert_eq!(kind("第 1 章. はじめに"), "ファイル");
+}
+
+// Condition 2 of 4rtofl/Gasho.GPUI#726: how it is drawn is tried in `tests/file_viewer.rs`.
+#[test]
+fn the_text_and_the_tables_of_a_doc_are_kept_without_what_word_hides() {
+    let document = docboss_doc::read(include_bytes!("../../../tests/fixtures/word/plain.doc")).unwrap();
+    let body = super::doc::body(&document);
+    let said: Vec<String> = body
+        .split("</w:p>")
+        .map(|paragraph| {
+            let parts = paragraph.split('<').filter_map(|part| part.split_once('>'));
+            parts.map(|(_, text)| text).collect()
+        })
+        .filter(|text: &String| !text.is_empty())
+        .collect();
+    assert_eq!(
+        said,
+        [
+            "日",
+            "本",
+            "中",
+            "品目",
+            "金額",
+            "りんご",
+            "赤",
+            "120 円",
+            "見出し",
+            "1.一つめ",
+            "2.二つめ",
+            "残る文字 &lt;&amp;&gt; ",
+        ]
+    );
+    assert_eq!(body.matches("<w:tr>").count(), 2);
+    assert_eq!(
+        body.matches(r#"<w:gridSpan w:val="2"/>"#).count(),
+        1,
+        "品目 is over two columns"
+    );
 }
 
 /// What reads a file apart from the app: conditions 5, 6 and 7. The app itself, started to read one, is tried in
@@ -985,6 +1024,23 @@ mod window {
                 "the others are drawn"
             );
             close(&root, cx);
+        }
+
+        // Condition 2 of 4rtofl/Gasho.GPUI#726.
+        #[test]
+        fn only_a_doc_is_said_not_to_look_as_it_does_in_word() {
+            let hub = hub(&[("a.doc", "DOC"), ("a.docx", "DOCX")]);
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, &hub, || drawer("word", 1, 0));
+            let note = "file-viewer-note 古い形式の Word ファイルなので、本文の文字と表だけを表示しています。元の見た目とは違います。";
+            for (file, said) in [("/repo/a.doc", true), ("/repo/a.docx", false)] {
+                sent(&root, cx, file);
+                click(&root, cx, "sent-file-chip");
+                assert!(drawn(cx, "file-viewer-page 1"), "{file}");
+                assert_eq!(drawn(cx, note), said, "{file}");
+                close(&root, cx);
+            }
+            asked("word");
         }
     }
 }
