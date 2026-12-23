@@ -221,18 +221,21 @@ mod window {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
 
+    use gasho_gpui::attachment::base64_encode;
     use gasho_gpui::state::{TranscriptBlock, TranscriptEntry, TranscriptRole};
-    use gpui::{Entity, Focusable, Modifiers, TestAppContext, VisualTestContext, px, size};
+    use gpui::{
+        Entity, Focusable, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px, size,
+    };
     use serde_json::json;
 
     use super::super::super::parts::window_for_test;
     use super::super::super::test_hub::{Reply, Server};
-    use super::super::super::tests::root_for_test;
+    use super::super::super::tests::{bmp, root_for_test};
     use super::super::super::tooltip;
     use super::super::super::{Root, Screen};
     use super::super::formats::Contents;
     use super::super::reader::READER;
-    use super::super::{MAX_BYTES, Stage, field, json};
+    use super::super::{MAX_BYTES, Stage, field, json, notebook};
 
     const ATTACHED: &str = "/home/me/gasho/attachments/s1/20261222T123456-1-";
 
@@ -904,6 +907,177 @@ mod window {
         click(&root, cx, "attachment-chip");
         assert!(drawn(cx, "json-row 1: = [1]"));
         assert!(!drawn(cx, "file-source-0"));
+    }
+
+    // The conditions of 4rtofl/Gasho.GPUI#741, whose cells and results are tried in `notebook/tests.rs`.
+
+    /// A cell of code run as `number`, and what it put out.
+    fn code(number: Option<u64>, source: &str, output: serde_json::Value) -> serde_json::Value {
+        json!({
+            "cell_type": "code", "metadata": {}, "execution_count": number, "source": source, "outputs": [output],
+        })
+    }
+
+    /// A notebook with a cell of Markdown, and cells whose results are a text, a picture, an error and HTML.
+    fn some_cells() -> String {
+        let result = |data| json!({"output_type": "display_data", "metadata": {}, "data": data});
+        let picture = base64_encode(&bmp(32, 16));
+        let error = json!({
+            "output_type": "error", "ename": "ZeroDivisionError", "evalue": "division by zero",
+            "traceback": ["\u{1b}[0;31mZeroDivisionError\u{1b}[0m: division by zero"],
+        });
+        json!({
+            "nbformat": 4, "nbformat_minor": 5, "metadata": {"language_info": {"name": "python"}},
+            "cells": [
+                {"cell_type": "markdown", "metadata": {}, "source": ["# 売上の集計\n", "\n", "月ごとに見る。"]},
+                code(Some(3), "df", result(json!({"text/html": "<table></table>", "text/plain": "a  b\n1  2"}))),
+                code(Some(4), "plot()", result(json!({"image/bmp": picture, "text/plain": "<Figure>"}))),
+                code(Some(5), "1 / 0", error),
+                code(None, "HTML('<b>1</b>')", result(json!({"text/html": "<b>1</b>"}))),
+            ],
+        })
+        .to_string()
+    }
+
+    /// The parts of [`some_cells`], from the top.
+    const CELLS: [&str; 9] = [
+        "notebook-cell 1 markdown",
+        "notebook-cell 2 code",
+        "notebook-output 2.1 text: a  b",
+        "notebook-cell 3 code",
+        "notebook-output 3.1 picture",
+        "notebook-cell 4 code",
+        "notebook-output 4.1 error: ZeroDivisionError: division by zero",
+        "notebook-cell 5 code",
+        "notebook-output 5.1 said: この結果は HTML なので、ここでは表示できません。",
+    ];
+
+    // Conditions 1, 2, 3 and 4.
+    #[test]
+    fn a_notebook_opens_as_its_cells_in_their_order_each_with_its_number_and_results() {
+        let hub = hub(&[("a.ipynb", "{}")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(notebook::read, &some_cells()));
+        let shows = |cx: &mut VisualTestContext, at: &str| {
+            let tops: Vec<_> = CELLS
+                .into_iter()
+                .map(|part| {
+                    let bounds = cx.debug_bounds(part);
+                    bounds.unwrap_or_else(|| panic!("{at}: {part} is drawn")).top()
+                })
+                .collect();
+            assert!(tops.is_sorted(), "{at}: {tops:?}");
+            for number in [
+                "notebook-number 2 [3]",
+                "notebook-number 3 [4]",
+                "notebook-number 4 [5]",
+                "notebook-number 5 [ ]",
+            ] {
+                assert!(drawn(cx, number), "{at}: {number}");
+            }
+        };
+        sent(&root, cx, "/repo/a.ipynb");
+        click(&root, cx, "sent-file-chip");
+        shows(cx, "the Viewer");
+        close(&root, cx);
+        read_in_panel(&root, cx, "a.ipynb", &some_cells());
+        shows(cx, "the panel");
+    }
+
+    #[test]
+    fn the_code_of_a_cell_is_copied_by_its_button() {
+        let hub = hub(&[("a.ipynb", "{}")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || {
+            let cell = code(
+                Some(1),
+                "x = 1\nx",
+                json!({"output_type": "stream", "name": "stdout", "text": ""}),
+            );
+            reads(notebook::read, &json!({"cells": [cell]}).to_string())
+        });
+        sent(&root, cx, "/repo/a.ipynb");
+        click(&root, cx, "sent-file-chip");
+        click(&root, cx, "code-copy");
+        assert_eq!(copied(cx).as_deref(), Some("x = 1\nx"));
+    }
+
+    // Condition 5.
+    #[test]
+    fn a_notebook_is_shown_and_edited_as_the_text_it_was() {
+        let hub = hub(&[("a.ipynb", "{}")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(notebook::read, &some_cells()));
+        let text = some_cells();
+        read_in_panel(&root, cx, "a.ipynb", &text);
+        assert!(drawn(cx, "notebook"));
+        assert!(!drawn(cx, "panel-file-text"));
+        click(&root, cx, "file-source-1");
+        assert!(drawn(cx, "panel-file-text"));
+        assert!(!drawn(cx, "notebook"));
+        // The Viewer follows the panel's 「テキスト」.
+        sent(&root, cx, "/repo/a.ipynb");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "file-viewer-text"));
+        assert!(!drawn(cx, "notebook"));
+        close(&root, cx);
+
+        root.update(cx, |root, cx| root.edit_panel_file(cx));
+        redraw(&root, cx);
+        let edited = root.read_with(cx, |root, cx| {
+            let input = root.panel_file_input().expect("the text is edited");
+            input.read(cx).text().to_owned()
+        });
+        assert_eq!(edited, text);
+    }
+
+    // Condition 6.
+    #[test]
+    fn a_broken_notebook_is_shown_as_its_text_and_why() {
+        const BROKEN: &str = "{\n \"cells\": [\n  {\"cell_type\": \"code\",\n  }\n ]\n}\n";
+        const WHY: &str = "file-only-text JSON の文法が間違っています（4 行目）。テキストで表示しています。";
+        let hub = hub(&[("a.ipynb", BROKEN)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(notebook::read, BROKEN));
+        attached(&root, cx, "a.ipynb");
+        click(&root, cx, "attachment-chip");
+        assert!(drawn(cx, WHY));
+        assert!(drawn(cx, "file-viewer-text"));
+        assert!(!drawn(cx, "file-source-0"), "there is no other way to show it");
+        close(&root, cx);
+        read_in_panel(&root, cx, "a.ipynb", BROKEN);
+        assert!(drawn(cx, WHY), "in the panel too");
+        assert!(drawn(cx, "panel-file-text"));
+        assert!(!drawn(cx, "notebook"));
+    }
+
+    // Laid out each frame, the cells of a long notebook would hold the window up.
+    #[test]
+    fn only_the_cells_of_a_long_notebook_near_the_view_are_drawn() {
+        let hub = hub(&[("a.ipynb", "{}")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || {
+            let output = json!({"output_type": "stream", "name": "stdout", "text": "1\n2\n3\n"});
+            let cells: Vec<_> = (1..=200).map(|n| code(Some(n), "x", output.clone())).collect();
+            reads(notebook::read, &json!({"cells": cells}).to_string())
+        });
+        sent(&root, cx, "/repo/a.ipynb");
+        click(&root, cx, "sent-file-chip");
+        let (first, last) = ("notebook-cell 1 code", "notebook-cell 200 code");
+        assert!(drawn(cx, first));
+        assert!(!drawn(cx, last));
+        let stage = cx.debug_bounds("file-viewer-stage").expect("the box is drawn");
+        let mut scroll = |by: f32| {
+            cx.simulate_event(ScrollEvent {
+                position: stage.center(),
+                delta: ScrollDelta::Pixels(point(px(0.), px(by))),
+                ..Default::default()
+            });
+            redraw(&root, cx);
+            [first, last].map(|cell| cx.debug_bounds(cell).is_some_and(|cell| stage.intersects(&cell)))
+        };
+        assert_eq!(scroll(-1_000_000.), [false, true], "to the end");
+        assert_eq!(scroll(1_000_000.), [true, false], "and back");
     }
 
     // A tooltip comes by where its part is, whatever lies over the part: the one of a file pressed before it came

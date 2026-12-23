@@ -1107,7 +1107,7 @@ impl From<&vt100::Cell> for CellStyle {
     }
 }
 
-fn color(color: vt100::Color, default: u32) -> u32 {
+pub(super) fn color(color: vt100::Color, default: u32) -> u32 {
     let pack = |r: u32, g: u32, b: u32| (r << 16) | (g << 8) | b;
     match color {
         vt100::Color::Default => default,

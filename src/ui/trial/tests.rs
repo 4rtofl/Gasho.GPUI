@@ -91,28 +91,43 @@ fn gasho_has_none_of_the_trial_features() {
 #[cfg(not(feature = "canary"))]
 #[test]
 fn gasho_shows_a_json_as_its_text_alone() {
+    for text in ["{\"a\":[1]}", "{\"a\":"] {
+        is_its_text_alone("a.json", text, "json-tree");
+    }
+}
+
+/// Gasho: so is a Jupyter Notebook (file-viewer, 4rtofl/Gasho.GPUI#741).
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_shows_a_notebook_as_its_text_alone() {
+    for text in [r#"{"cells":[{"cell_type":"markdown","source":"a"}]}"#, "{\"cells\":"] {
+        is_its_text_alone("a.ipynb", text, "notebook");
+    }
+}
+
+/// The file panel shows the file at `path` as its `text`, and not as `view`, which Gasho Canary draws it as.
+#[cfg(not(feature = "canary"))]
+fn is_its_text_alone(path: &str, text: &str, view: &'static str) {
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app);
-    for text in ["{\"a\":[1]}", "{\"a\":"] {
-        let file = json!({"path": "a.json", "size": text.len(), "mtime": 1, "text": text, "writable": true});
-        root.update(cx, |root, cx| {
-            root.open_file("a.json".into(), cx);
-            root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
-        });
-        for _ in 0..2 {
-            cx.executor().advance_clock(Duration::from_secs(1));
-            root.update(cx, |_, cx| cx.notify());
-            cx.run_until_parked();
-        }
-        assert!(drawn(cx, "panel-file-text"), "{text}");
-        for part in [
-            "panel-file-view",
-            "json-tree",
-            "file-source-0",
-            "file-only-text JSON の文法が間違っています（1 行目）。テキストで表示しています。",
-        ] {
-            assert!(!drawn(cx, part), "{text}: {part}");
-        }
+    let file = json!({"path": path, "size": text.len(), "mtime": 1, "text": text, "writable": true});
+    root.update(cx, |root, cx| {
+        root.open_file(path.into(), cx);
+        root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+    });
+    for _ in 0..2 {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+    }
+    assert!(drawn(cx, "panel-file-text"), "{text}");
+    for part in [
+        "panel-file-view",
+        view,
+        "file-source-0",
+        "file-only-text JSON の文法が間違っています（1 行目）。テキストで表示しています。",
+    ] {
+        assert!(!drawn(cx, part), "{text}: {part}");
     }
 }
 

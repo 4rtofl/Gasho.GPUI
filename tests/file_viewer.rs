@@ -65,6 +65,23 @@ fn answers_where_the_values_of_a_json_and_of_each_line_of_a_jsonl_are() {
 }
 
 #[test]
+fn answers_the_cells_of_a_notebook() {
+    let text = r#"{"cells":[{"cell_type":"code","execution_count":3,"source":"1","outputs":[]}]}"#;
+    let read = read(&["notebook", GIB], text.as_bytes());
+    assert!(read.status.success(), "{read:?}");
+    let answer: serde_json::Value = serde_json::from_slice(&read.stdout).unwrap();
+    assert_eq!(
+        answer,
+        serde_json::json!({"notebook": {
+            "text": text,
+            "language": "text",
+            "cells": [{"kind": {"code": {"number": 3}}, "source": "1", "outputs": []}],
+            "leftOut": 0,
+        }})
+    );
+}
+
+#[test]
 fn a_file_that_takes_more_memory_than_it_may_ends_the_process() {
     let text = vec![b'a'; 8 * 1024 * 1024];
     let read = read(&["text", "4194304"], &text);

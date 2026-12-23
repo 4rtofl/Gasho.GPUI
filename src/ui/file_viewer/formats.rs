@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::json;
+use super::{MAX_BYTES, TOO_LARGE, json, notebook};
 
 /// The largest text shown as one, as gasho-daemon reads one for the file panel.
 pub(super) const MAX_TEXT: usize = 1024 * 1024;
@@ -24,6 +24,8 @@ pub(super) enum Contents {
     },
     /// A JSON, or a JSON on each line, to be drawn as a tree.
     Json(json::Document),
+    /// A Jupyter Notebook, to be drawn as its cells.
+    Notebook(notebook::Notebook),
     /// Why the file cannot be read: it has a password, or is broken.
     Refused(String),
     /// The bytes are not of the format.
@@ -60,6 +62,14 @@ static FORMATS: &[Format] = &[
         max_bytes: MAX_JSON,
         too_large: JSON_TOO_LARGE,
         read: json::read_lines,
+    },
+    // What it is read into is about as long as it is: most of a large one is its pictures, kept as they are.
+    Format {
+        id: "notebook",
+        takes: |name| has_extension(name, &["ipynb"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        read: notebook::read,
     },
     Format {
         id: "text",
