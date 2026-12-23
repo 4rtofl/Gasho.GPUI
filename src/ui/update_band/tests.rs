@@ -13,10 +13,12 @@ use gasho_gpui::self_update::feed::Archive;
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
 use serde_json::{Value, json};
 
+use super::super::accounts::unified::Provider;
+use super::super::dialogs::{AccountAdd, Dialog, account_add::Added};
 use super::super::parts::window_for_test;
 use super::super::tab_stops::session_tests::{redraw, tab_to};
 use super::super::tests::root_for_test;
-use super::super::{Answer, Pressed};
+use super::super::{API_KEY, API_MODEL, API_NAME, API_TOKENS, API_URL, Answer, Pressed};
 use super::*;
 
 const NEW: &str = "999.0.0";
@@ -387,4 +389,66 @@ fn a_field_of_a_plugin_s_view_nobody_wrote_in_is_not_seen_when_its_value_changes
         redraw(&root, cx);
         assert!(!written(&root, cx), "{note}");
     }
+}
+
+#[test]
+fn what_is_written_in_the_form_of_an_api_connection_is_seen_while_it_is_open() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, Updates::default());
+    let write = |cx: &mut VisualTestContext, field: usize, text: &str| {
+        root.update(cx, |root, cx| root.set_value(field, text, cx));
+        redraw(&root, cx);
+    };
+    let form = |cx: &mut VisualTestContext, change: fn(&mut AccountAdd)| {
+        root.update(cx, |root, _| {
+            match root.live_mut().and_then(|live| live.dialog.as_mut()) {
+                Some(Dialog::AccountAdd(d)) => change(d),
+                _ => panic!("the form is open"),
+            }
+        });
+    };
+    let open = |cx: &mut VisualTestContext| {
+        root.update_in(cx, |root, window, cx| {
+            let live = root.live_mut().expect("connected");
+            live.machines.list =
+                serde_json::from_value(json!([{"id": "m1", "name": "box", "connected": true, "sessions": []}]))
+                    .unwrap();
+            root.open_account_add("m1", Provider::Api, window, cx);
+        });
+        redraw(&root, cx);
+    };
+
+    // Left in a field while no form is open, it is nothing being written.
+    write(cx, API_NAME, "社内");
+    assert!(!written(&root, cx), "no form is open");
+    open(cx);
+    assert!(!written(&root, cx), "it opens empty");
+    for (field, text) in [
+        (API_NAME, "社内"),
+        (API_URL, "https://api.example.com"),
+        (API_MODEL, "qwen3"),
+        (API_TOKENS, "200000"),
+        (API_KEY, "k-1"),
+    ] {
+        write(cx, field, text);
+        assert!(written(&root, cx), "{text}");
+        write(cx, field, " ");
+        assert!(!written(&root, cx), "{text} taken away");
+    }
+
+    // Added: what the fields still hold is the working server's.
+    write(cx, API_NAME, "社内");
+    assert!(written(&root, cx));
+    form(cx, |d| {
+        d.added = Some(Added {
+            name: "社内".into(),
+            detail: "API".into(),
+        });
+    });
+    assert!(!written(&root, cx), "added");
+    // Given up: the form is closed with the name in it.
+    form(cx, |d| d.added = None);
+    assert!(written(&root, cx));
+    root.update(cx, |root, cx| root.close_modal(cx));
+    assert!(!written(&root, cx), "closed");
 }
