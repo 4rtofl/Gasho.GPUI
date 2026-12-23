@@ -1,0 +1,346 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+// Opens the web's Gasho Canary (web.ts) in Chromium at the size of an iPhone, with a gashoHost of Node.js's and a
+// stand-in for gasho-hub (web-host.ts), and checks what 4rtofl/Gasho.GPUI#828 says of it: it registers, connects, tells
+// the list of sessions, connects again after a cut and not once its token is refused, and starts only with a gashoHost
+// it knows. It is worked with the keyboard and taps, as a person would. What each check showed is kept as a picture.
+//
+//   node scripts/check-web.ts [--web dist/web] [--out dist/web-shots] [--size 402x874] [--scale 1] [--only pair,sessions]
+//
+// It needs playwright-core and a Chromium, which PLAYWRIGHT_CORE (the package's folder; else node_modules') and CHROMIUM
+// (the program; else Playwright's own) name.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import http from "node:http";
+import { createRequire } from "node:module";
+import type net from "node:net";
+import path from "node:path";
+import { parseArgs } from "node:util";
+import { type HostSocket, type HttpRequest, type SocketEvent, type SocketRequest, type WebHub, hostHttp, hostSocket, startWebHub } from "./web-host.ts";
+
+const ROOT = path.resolve(import.meta.dirname, "..");
+const { values: args } = parseArgs({
+  options: {
+    web: { type: "string", default: path.join(ROOT, "dist", "web") },
+    out: { type: "string", default: path.join(ROOT, "dist", "web-shots") },
+    size: { type: "string", default: "402x874" },
+    scale: { type: "string", default: "1" },
+    only: { type: "string" },
+  },
+});
+const [width, height] = args.size.split("x").map(Number);
+assert.ok(width > 0 && height > 0, "--size is <width>x<height>");
+
+/** The software renderer: a runner has no GPU. */
+const CHROMIUM_ARGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"];
+const CODE = "ABCD-2345";
+const NOW = Date.now();
+
+const PAGE = `<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<style>html, body { margin: 0; height: 100%; overflow: hidden; background: #000 }</style></head>
+<body><script type="module">
+import init from "./gasho-gpui.js";
+init({ module_or_path: "./gasho-gpui_bg.wasm" }).catch((e) => gashoPageError(String(e)));
+</script></body></html>`;
+
+const session = (id: string, title: string, status: string, minutes: number) => ({
+  sessionId: id,
+  cwd: "/home/a/web",
+  title,
+  status,
+  gitBranch: "main",
+  rcMode: "none",
+  prLinks: [],
+  lastActivityAt: NOW - minutes * 60_000,
+  startedAt: NOW - 3_600_000,
+});
+const SNAPSHOT = {
+  type: "snapshot",
+  machines: [
+    {
+      id: "m1",
+      name: "desk",
+      connected: true,
+      lastSeen: NOW,
+      daemonVersion: "0.9.0",
+      sessions: [session("s1", "ビルドを直す", "busy", 1), session("s2", "一覧を並べ替える", "idle", 20), session("s3", "試験を足す", "idle", 90)],
+    },
+  ],
+  notifications: [],
+  events: [],
+  heartbeat: true,
+};
+const ENTRIES = [
+  { uuid: "u1", ts: new Date(NOW - 120_000).toISOString(), role: "user", blocks: [{ type: "text", text: "ビルドが落ちています。直してください。" }] },
+  { uuid: "a1", ts: new Date(NOW - 60_000).toISOString(), role: "assistant", blocks: [{ type: "text", text: "原因は `Cargo.lock` の版の違いでした。\n\n- 版を合わせました\n- CI を流し直しています" }] },
+];
+
+/** What the page told its gashoHost. */
+interface Told {
+  ready: number;
+  failed: string[];
+  saved: Record<string, unknown>[];
+  badge: number[];
+  /** What the page's console said, and what it threw. */
+  console: string[];
+}
+
+// Playwright's types are not here: only what this file uses of them.
+interface Page {
+  exposeFunction(name: string, f: (...args: never[]) => unknown): Promise<void>;
+  addInitScript(script: string): Promise<void>;
+  goto(url: string): Promise<unknown>;
+  evaluate(script: string): Promise<unknown>;
+  screenshot(options: { path?: string }): Promise<Buffer>;
+  waitForTimeout(ms: number): Promise<void>;
+  on(event: string, f: (e: never) => void): void;
+  keyboard: { press(key: string): Promise<void>; type(text: string, options?: { delay?: number }): Promise<void> };
+  touchscreen: { tap(x: number, y: number): Promise<void> };
+  close(): Promise<void>;
+}
+
+const require = createRequire(import.meta.url);
+const { chromium } = require(process.env.PLAYWRIGHT_CORE ?? "playwright-core");
+
+const files = http.createServer((req, res) => {
+  const name = new URL(req.url ?? "/", "http://x").pathname.slice(1);
+  if (name === "") return void res.writeHead(200, { "content-type": "text/html" }).end(PAGE);
+  if (name !== "gasho-gpui.js" && name !== "gasho-gpui_bg.wasm") return void res.writeHead(404).end();
+  res.writeHead(200, { "content-type": name.endsWith(".js") ? "text/javascript" : "application/wasm" });
+  fs.createReadStream(path.join(args.web, name)).pipe(res);
+});
+await new Promise<void>((r) => files.listen(0, "127.0.0.1", r));
+const pageUrl = `http://127.0.0.1:${(files.address() as net.AddressInfo).port}/`;
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, args: CHROMIUM_ARGS });
+fs.mkdirSync(args.out, { recursive: true });
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+async function until(what: string, ok: () => boolean, ms = 30_000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!ok()) {
+    assert.ok(Date.now() < end, `not in ${ms / 1000} s: ${what}`);
+    await sleep(50);
+  }
+}
+
+/** Opens the page with a gashoHost of this version that kept `config`. */
+async function open(config: unknown, version = 1): Promise<{ page: Page; told: Told }> {
+  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: Number(args.scale), isMobile: true, hasTouch: true, locale: "ja-JP" });
+  const page = (await context.newPage()) as Page;
+  const told: Told = { ready: 0, failed: [], saved: [], badge: [], console: [] };
+  const sockets = new Map<number, HostSocket>();
+  let telling = Promise.resolve<unknown>(undefined);
+  const expose = (name: string, f: (...a: never[]) => unknown) => page.exposeFunction(name, f);
+  await expose("gashoPageError", (text: string) => void told.console.push(text));
+  await expose("gashoReady", () => void told.ready++);
+  await expose("gashoFailed", (why: string) => void told.failed.push(why));
+  await expose("gashoSave", (json: string) => void told.saved.push(JSON.parse(json)));
+  await expose("gashoBadge", (n: number) => void told.badge.push(n));
+  await expose("gashoHttp", async (request: Omit<HttpRequest, "body"> & { body: number[] | null }) => {
+    const { status, headers, body } = await hostHttp({ ...request, body: request.body && Uint8Array.from(request.body) });
+    return { status, headers, body: [...body] };
+  });
+  await expose("gashoOpen", (id: number, request: SocketRequest) => {
+    const tell = (event: SocketEvent) => {
+      telling = telling.then(() => page.evaluate(`gashoSocketEvent(${id}, ${JSON.stringify(event)})`)).catch(() => {});
+    };
+    sockets.set(id, hostSocket(request, tell));
+  });
+  await expose("gashoSend", (id: number, text: string) => sockets.get(id)?.send(text));
+  await expose("gashoClose", (id: number) => sockets.get(id)?.close());
+  await page.addInitScript(`{
+    const sockets = new Map();
+    let next = 0;
+    globalThis.gashoSocketEvent = (id, event) => sockets.get(id)?.(event);
+    globalThis.gashoHost = {
+      version: ${JSON.stringify(version)},
+      deviceName: "iPhone",
+      config: () => ${JSON.stringify(config === null ? null : JSON.stringify(config))},
+      saveConfig: (json) => gashoSave(json),
+      http: async (request) => {
+        const answer = await gashoHttp({ ...request, body: request.body && [...request.body] });
+        return { ...answer, body: new Uint8Array(answer.body) };
+      },
+      webSocket: (request, on) => {
+        const id = ++next;
+        sockets.set(id, on);
+        gashoOpen(id, request);
+        return { send: (text) => void gashoSend(id, text), close: () => { sockets.delete(id); gashoClose(id); } };
+      },
+      pickFiles: async () => [],
+      shareFile: async () => false,
+      notify: async () => {},
+      onNotificationOpened: () => {},
+      setBadge: (count) => void gashoBadge(count),
+      ready: () => void gashoReady(),
+      failed: (message) => void gashoFailed(message),
+    };
+  }`);
+  page.on("console", (m: { type(): string; text(): string }) => void told.console.push(`[${m.type()}] ${m.text().slice(0, 400)}`));
+  page.on("pageerror", (e: Error) => void told.console.push(`[thrown] ${e.message.slice(0, 400)}`));
+  current = { page, told };
+  await page.goto(pageUrl);
+  return { page, told };
+}
+let current: { page: Page; told: Told } | undefined;
+
+async function shot(page: Page, name: string): Promise<void> {
+  await page.screenshot({ path: path.join(args.out, `${name}.png`) });
+}
+
+/** Opens the page and waits until its first screen is drawn. */
+async function opened(config: unknown): Promise<{ page: Page; told: Told }> {
+  const at = Date.now();
+  const { page, told } = await open(config);
+  await until("the first screen is drawn", () => told.ready > 0 || told.failed.length > 0, 60_000);
+  assert.deepEqual(told.failed, []);
+  console.log(`  the first screen in ${Date.now() - at} ms`);
+  await page.waitForTimeout(1000);
+  return { page, told };
+}
+
+const device = () => ({ deviceId: "phone", token: `t-${Math.random().toString(36).slice(2)}`, name: "iPhone" });
+type Device = ReturnType<typeof device>;
+
+async function hubOf(of: Device): Promise<WebHub> {
+  return startWebHub({
+    device: { ...of },
+    code: CODE,
+    snapshot: SNAPSHOT,
+    answer: (m) =>
+      m.type === "transcript.get"
+        ? { type: "transcript.page", machine: m.machine, sessionId: m.sessionId, entries: ENTRIES, start: 0, total: ENTRIES.length }
+        : undefined,
+  });
+}
+const routes = (hub: WebHub) => hub.asked.map((a) => a.route);
+const count = (hub: WebHub, route: string) => routes(hub).filter((r) => r === route).length;
+const CONNECT = "GET /ws/client";
+
+/** Registers on the registration screen, with the keys alone: its first field, the code, has them as it comes. Only
+ * that screen does this with them. `url`: the server is changed to it. */
+async function register(page: Page, url?: string): Promise<void> {
+  await page.keyboard.type(CODE.replace("-", ""), { delay: 40 });
+  await page.waitForTimeout(300);
+  if (url !== undefined) {
+    // The keys are in the name: 「登録する」, then 「変更」, which shows the server's URL and gives it the keys.
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(300);
+    await page.keyboard.press("Control+a");
+    await page.keyboard.type(url, { delay: 10 });
+    await page.waitForTimeout(300);
+  }
+  await page.keyboard.press("Enter");
+}
+
+/** The registration screen is back: it registers from there. */
+async function backAtRegistration(page: Page, hub: WebHub): Promise<void> {
+  const before = count(hub, "POST /api/pair");
+  await register(page);
+  await until("it registers again", () => count(hub, "POST /api/pair") > before);
+}
+
+const checks: Record<string, () => Promise<void>> = {
+  // 完了の条件 7
+  async version() {
+    const { page, told } = await open(null, 2);
+    await until("failed is told", () => told.failed.length > 0);
+    assert.match(told.failed[0], /version/);
+    await page.waitForTimeout(1000);
+    assert.equal(told.ready, 0, "it did not start");
+    assert.equal(await page.evaluate("document.querySelectorAll('canvas').length"), 0, "it drew nothing");
+  },
+
+  // 完了の条件 2 と 3
+  async pair() {
+    const of = device();
+    const hub = await hubOf(of);
+    const { page, told } = await opened(null);
+    await shot(page, "pair");
+    assert.deepEqual(told.saved, []);
+    await register(page, hub.url);
+    await until("the hub is asked to register it", () => count(hub, "POST /api/pair") > 0);
+    await shot(page, "pair-filled");
+    const asked = JSON.parse(hub.asked.find((a) => a.route === "POST /api/pair")!.body);
+    assert.deepEqual(asked, { kind: "browser", name: "iPhone", code: CODE });
+    await until("the token is handed to saveConfig", () => told.saved.some((c) => c.token === of.token));
+    const saved = told.saved.find((c) => c.token === of.token)!;
+    assert.equal(saved.server, hub.url);
+    assert.equal(saved.deviceId, of.deviceId);
+    await until("it connects", () => hub.connections.length > 0);
+    await hub.close();
+  },
+
+  // 完了の条件 4
+  async sessions() {
+    const of = device();
+    const hub = await hubOf(of);
+    const { page } = await opened({ server: hub.url, ...of });
+    await until("it connects", () => hub.connections.length > 0);
+    const asked = routes(hub);
+    for (const route of ["GET /api/health", "GET /api/me", CONNECT]) assert.ok(asked.includes(route), `${route}: ${asked.join(", ")}`);
+    await page.waitForTimeout(2000);
+    await shot(page, "sessions");
+    await hub.close();
+  },
+
+  // 完了の条件 5
+  async reconnect() {
+    const of = device();
+    const hub = await hubOf(of);
+    const { page, told } = await opened({ server: hub.url, ...of });
+    await until("it connects", () => hub.connections.length === 1);
+    await page.waitForTimeout(1000);
+    const cut = Date.now();
+    hub.end();
+    await until("it connects again", () => hub.connections.length === 2);
+    const waited = hub.asked.filter((a) => a.route === CONNECT)[1].at - cut;
+    assert.ok(waited >= 500, `it waited ${waited} ms to connect again`);
+    await page.waitForTimeout(1000);
+
+    hub.end(4401);
+    await page.waitForTimeout(5000);
+    assert.equal(count(hub, CONNECT), 2, "it does not connect again after 4401");
+    await shot(page, "after-4401");
+    await backAtRegistration(page, hub);
+    assert.ok(told.saved.length > 0);
+    await until("it connects once registered", () => hub.connections.length === 3);
+    await page.waitForTimeout(1000);
+
+    hub.refuses = true;
+    hub.end();
+    await until("it tries to connect again", () => count(hub, CONNECT) === 4);
+    await page.waitForTimeout(5000);
+    assert.equal(count(hub, CONNECT), 4, "it does not connect again after a 401");
+    await shot(page, "after-401");
+    await backAtRegistration(page, hub);
+    await hub.close();
+  },
+};
+
+const wanted = args.only?.split(",") ?? Object.keys(checks);
+for (const name of wanted) assert.ok(checks[name], `--only knows ${Object.keys(checks).join(", ")}, not ${name}`);
+let failed = false;
+for (const name of wanted) {
+  console.log(`check-web: ${name}`);
+  try {
+    await checks[name]();
+    assert.deepEqual(current?.told.console.filter((l) => l.includes("panicked")), []);
+    console.log(`✓ ${name}`);
+  } catch (e) {
+    failed = true;
+    console.error(`✗ ${name}: ${e instanceof Error ? e.message : e}`);
+    if (current) await shot(current.page, `${name}-failed`).catch(() => {});
+  }
+  if (current?.told.console.length) console.log(current.told.console.slice(0, 40).map((l) => `  ${l}`).join("\n"));
+  await current?.page.close().catch(() => {});
+}
+await browser.close();
+files.close();
+process.exit(failed ? 1 : 0);
