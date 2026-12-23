@@ -218,11 +218,11 @@ pub async fn notify(id: &str, title: &str, body: &str) -> Result<(), String> {
 
 /// Has `opened` called with the id of each notification pressed, for as long as the app runs: at once with one pressed
 /// before it started.
-pub fn on_notification_opened(mut opened: impl FnMut(String) + 'static) {
+pub fn on_notification_opened(opened: impl FnMut(String) + 'static) {
     let Ok(host) = host() else {
         return;
     };
-    let callback = Closure::<dyn FnMut(String)>::new(move |id| opened(id));
+    let callback = Closure::<dyn FnMut(String)>::new(opened);
     host.on_notification_opened(callback.as_ref().unchecked_ref()).ok();
     callback.forget();
 }

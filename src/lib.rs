@@ -7,6 +7,7 @@
 
 pub mod api_account;
 pub mod app_badge;
+#[cfg(not(target_family = "wasm"))]
 pub mod app_icon;
 // The app parts of plugins of plugin API 2, run with wasmtime: Gasho Canary's alone (the trial feature wasm-plugins,
 // docs/canary.md), and not on the web, which has no wasmtime.

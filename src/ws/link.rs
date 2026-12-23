@@ -16,6 +16,7 @@ use crate::state::HubToClient;
 
 /// What is to be done, in order.
 #[derive(Debug, PartialEq)]
+#[allow(clippy::large_enum_variant, reason = "a few are made at a time, and taken at once")]
 pub(super) enum Step {
     Tell(Event),
     /// Ask gasho-hub's `/api/health`, and hand its answer to [`Link::health`] with [`Link::attempt`].

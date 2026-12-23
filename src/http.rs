@@ -29,7 +29,8 @@ const MAX_BODY_BYTES: u64 = 10 * 1024 * 1024;
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Times {
     pub connect: Duration,
-    /// From the request to the head of its answer.
+    /// From the request to the head of its answer. The page has no such time, only the two others.
+    #[cfg_attr(target_family = "wasm", expect(dead_code))]
     pub response: Option<Duration>,
     /// From the start to the end of the answer's body.
     pub total: Option<Duration>,
