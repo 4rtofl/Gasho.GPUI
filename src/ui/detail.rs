@@ -1385,9 +1385,14 @@ fn render_sent_prompts(
     let center = detail.sent_center.clone();
     let root = cx.entity().downgrade();
     let stop = detail.over.stop("sent-prompts", cx);
+    // The pill is drawn over what the page draws, the Viewer of a file too: it is not drawn while the Viewer is open.
+    let under_viewer = super::trial::viewing_file(detail);
     // The scroll handle has the current frame's row bounds only after the scroll box's prepaint.
     gpui::canvas(
         move |bounds, window, cx| {
+            if under_viewer {
+                return;
+            }
             let viewport = transcript.bounds();
             let reading = reading_prompt(&sent, -transcript.offset().y, open, |row| {
                 let row = transcript

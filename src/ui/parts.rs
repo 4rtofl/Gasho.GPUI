@@ -759,6 +759,7 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
     };
     let viewer_online = live.open_session().is_some_and(|(m, _)| m.connected);
     let window_size = window.viewport_size();
+    let mut file_viewer_drawn = false;
     let viewer = live
         .detail
         .as_ref()
@@ -769,8 +770,13 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
                 let (entry, stops) = (d.media.get(&a.path), &d.viewer_stops);
                 Some(attached_image::render(entry, a, viewer_online, window_size, stops, cx).into_any_element())
             }
-            (None, None) => super::trial::file_viewer(root, viewer_online, window_size, cx),
+            (None, None) => {
+                let file = super::trial::file_viewer(root, viewer_online, window_size, cx);
+                file_viewer_drawn = file.is_some();
+                file
+            }
         });
+    super::tooltip::cover(file_viewer_drawn, cx);
     div()
         .relative()
         .size_full()

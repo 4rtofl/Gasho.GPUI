@@ -8,7 +8,9 @@
 //! part that has an id: `.tooltip(tooltip::text("…"))`.
 
 use crate::ui::theme::rgb;
-use gpui::{AnyView, App, Context, Div, FontWeight, IntoElement, Render, SharedString, Window, div, prelude::*, px};
+use gpui::{
+    AnyView, App, Context, Div, FontWeight, Global, IntoElement, Render, SharedString, Window, div, prelude::*, px,
+};
 
 use super::theme::*;
 
@@ -50,10 +52,50 @@ impl Render for Tip {
     }
 }
 
-/// gasho-web's `title`: `label` by the pointer once it rests on the part.
+/// Whether the Viewer of a file lies over the whole window. A tooltip comes by the bounds of its part, whatever lies over
+/// the part: one waiting to come as the Viewer opens (the pointer rested on the file for less than 500ms) would be drawn
+/// over the Viewer.
+struct Covered(bool);
+
+impl Global for Covered {}
+
+/// Tells that the Viewer lies over the window, or no more: [`text`] says nothing then.
+pub(in crate::ui) fn cover(covered: bool, cx: &mut App) {
+    if covered != is_covered(cx) {
+        cx.set_global(Covered(covered));
+    }
+}
+
+fn is_covered(cx: &App) -> bool {
+    cx.try_global::<Covered>().is_some_and(|covered| covered.0)
+}
+
+/// What a tooltip that has nothing to say draws.
+struct Nothing;
+
+impl Render for Nothing {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+/// gasho-web's `title`: `label` by the pointer once it rests on the part. Nothing, while the Viewer lies over the part.
 pub(in crate::ui) fn text(label: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    let label = label.into();
+    said(label.into(), false)
+}
+
+/// [`text`] for a part of the Viewer, which says it over the Viewer.
+pub(in crate::ui) fn text_on_viewer(
+    label: impl Into<SharedString>,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    said(label.into(), true)
+}
+
+fn said(label: SharedString, on_viewer: bool) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     move |_, cx| {
+        if !on_viewer && is_covered(cx) {
+            return cx.new(|_| Nothing).into();
+        }
         #[cfg(all(test, target_os = "linux"))]
         SAID.set(Some(label.clone()));
         cx.new(|_| Tip(label.clone())).into()
