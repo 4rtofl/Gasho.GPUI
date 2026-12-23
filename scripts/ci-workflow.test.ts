@@ -16,13 +16,13 @@ const read = (file: string) => fs.readFileSync(new URL(file, WORKFLOWS), "utf8")
 const code = (file: string) => read(file).replace(/^\s*#.*\n/gm, "");
 const ci = read("ci.yml");
 
-/** The text of the job `name` of a workflow: from its key to the next job's. */
+/** The text of the job `name` of a workflow: from its key to the next job's, its last line whole. */
 function job(name: string, workflow = ci): string {
   const jobs = workflow.slice(workflow.indexOf("\njobs:\n"));
   const start = jobs.indexOf(`\n  ${name}:\n`);
   assert.notEqual(start, -1, `the workflow has the job ${name}`);
   const next = jobs.slice(start + 1).search(/\n  [a-z-]+:\n/);
-  return next === -1 ? jobs.slice(start) : jobs.slice(start, start + 1 + next);
+  return next === -1 ? jobs.slice(start) : jobs.slice(start, start + 2 + next);
 }
 
 test("Linux's clippy and test check Gasho and Gasho Canary, under the names the ruleset requires", () => {

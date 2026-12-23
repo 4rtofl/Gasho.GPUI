@@ -25,9 +25,11 @@
 # Gasho Canary.app is signed and notarized with it, with the ticket stapled to it (without the secrets, ad hoc too), and
 # zipped there: the release job carries the zip as it is.
 #
-# The plan job decides what to release, the native job builds the program on a runner of each machine (it carries the
-# version, so after it is written), and the release job packs them and publishes. All build from the commit the plan
-# chose (ref): the gitlink, or a tag of an earlier run still to publish.
+# The plan job decides what to release, the macos job lets it go on only when the macOS check of that commit passed (on
+# main, or here when it has no result: macos-gate.yml; while main still checks it, nothing is released, and the next run
+# looks again), the native job builds the program on a runner of each machine (it carries the version, so after it is
+# written), and the release job packs them and publishes. All build from the commit the plan chose (ref): the gitlink, or a
+# tag of an earlier run still to publish.
 name: Release
 
 on:
@@ -66,9 +68,22 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  native:
+  macos:
     needs: plan
     if: needs.plan.outputs.todo == 'true'
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      statuses: write # the result of the check, when it runs here
+    uses: ./.github/workflows/macos-gate.yml
+    with:
+      ref: ${{ needs.plan.outputs.ref }}
+
+  native:
+    needs: [plan, macos]
+    # Not success(), which the check left out of macos-gate.yml (a result was there) could make false.
+    if: ${{ !cancelled() && needs.macos.result == 'success' && needs.macos.outputs.ready == 'true' }}
     strategy:
       matrix:
         include:

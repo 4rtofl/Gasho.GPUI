@@ -80,7 +80,7 @@ cargo build                       # Gasho
 cargo build --features canary     # Gasho Canary
 ```
 
-CI（`ci.yml`）は、`clippy (linux-x64)`・`test (linux-x64)`・`darwin-arm64`・`windows-x64` のそれぞれで、Gasho と Gasho Canary の両方を clippy と test にかけます。チェックの名前は変わりません。試験のうち、片方のアプリだけのものは `#[cfg(feature = "canary")]` か `#[cfg(not(feature = "canary"))]` で分け、同じ窓を 2 つのアプリで描いて違いを確かめる試験は `src/ui/trial/tests.rs` にあります。
+CI は、`ci.yml` の `clippy (linux-x64)`・`test (linux-x64)`・`windows-x64` と、`macos.yml`（main への push で流れる）の `darwin-arm64` のそれぞれで、Gasho と Gasho Canary の両方を clippy と test にかけます。チェックの名前は変わりません。試験のうち、片方のアプリだけのものは `#[cfg(feature = "canary")]` か `#[cfg(not(feature = "canary"))]` で分け、同じ窓を 2 つのアプリで描いて違いを確かめる試験は `src/ui/trial/tests.rs` にあります。
 
 `build.yml` は、Artifact `build-linux-x64`（Gasho）と `build-linux-x64-canary`（Gasho Canary）を作ります。
 
