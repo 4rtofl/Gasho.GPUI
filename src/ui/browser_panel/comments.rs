@@ -18,7 +18,7 @@ use gasho_gpui::browser::{Element, MAX_MARKS, Mark, Rect, Request, same_page, sh
 use gpui::{Context, Entity, Focusable, ScrollHandle, Window, prelude::*};
 
 use super::super::input::{InputEvent, TextInput};
-use super::super::{NotSent, Root, failed};
+use super::super::{MAX_INPUT, NotSent, Root, Screen, failed, over_limit};
 use super::{Of, stack};
 use gasho_gpui::attachment::AttachmentQueue;
 use gasho_gpui::state::CommandResult;
@@ -387,7 +387,9 @@ impl Root {
             (AttachmentQueue::default(), Vec::new())
         };
         let text = message(&comments, &names);
-        let sent = (self.sendable(&text, &files)).and_then(|()| self.deliver(text, files.clone(), cx));
+        let sent = (self.comments_sendable(&text))
+            .and_then(|()| self.sendable(&text, &files))
+            .and_then(|()| self.deliver(text, files.clone(), cx));
         match sent {
             Ok(mut sending) => {
                 sending.attachments = files;
@@ -406,6 +408,21 @@ impl Root {
             }
         }
         cx.notify();
+    }
+
+    /// What keeps `text`, of comments, from being sent, that the message box is not there to say.
+    fn comments_sendable(&self, text: &str) -> Result<(), NotSent> {
+        // The card of what Claude asks is in the place of the message box: nothing can be sent there either.
+        if let Screen::Connected(live) = &self.screen
+            && live.keyed_card().is_some()
+        {
+            return Err(NotSent::Said("質問か許可の確認に答えてから、投稿してください。".into()));
+        }
+        if over_limit(text) {
+            let why = format!("一度に送れるのは {MAX_INPUT} 文字までです。コメントを減らすか、短くしてください。");
+            return Err(NotSent::Said(why.into()));
+        }
+        Ok(())
     }
 
     /// Whether the message `request`, sent to the session `of`, was taken (`sent`); whether it was of comments. Those
