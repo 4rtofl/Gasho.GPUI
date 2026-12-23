@@ -31,6 +31,7 @@ use gpui::{
 use serde_json::Value;
 
 use super::anim::HoverColorsExt;
+use super::dialogs::{Dialog, PluginButtonAsk};
 use super::icons::icon;
 use super::input::{InputEvent, TextInput};
 use super::plugin_tree_view::{Act, Drawing};
@@ -647,12 +648,24 @@ impl Root {
     }
 
     fn view_act(&mut self, act: Act, cx: &mut Context<Self>) {
+        if let Act::Ask {
+            text,
+            label,
+            danger,
+            event,
+        } = act
+        {
+            self.ask_before_button(text, label, danger, event, cx);
+            return;
+        }
         let Some(open) = self.live_mut().and_then(|l| l.plugin_views.open.as_mut()) else {
             return;
         };
         let Some(tree) = open.tree.clone() else { return };
         let event = match act {
             Act::Event(e) => Some(e),
+            // Asked above.
+            Act::Ask { .. } => None,
             Act::PickTab(id, tab) => open.state.pick_tab(&tree, id, &tab),
             Act::Toggle(id) => {
                 open.state.toggle(&tree, id);
@@ -671,6 +684,41 @@ impl Root {
         match event {
             Some(e) => self.send_view_event(e, cx),
             None => self.redraw_views(cx),
+        }
+    }
+
+    /// A button with `confirm` pressed: the person is asked first ([`super::dialogs::PluginButtonAsk`]).
+    fn ask_before_button(&mut self, text: String, label: String, danger: bool, event: Value, cx: &mut Context<Self>) {
+        let Some(live) = self.live_mut() else { return };
+        let Some(open) = live.plugin_views.open.as_ref() else {
+            return;
+        };
+        let instance = open.instance.clone();
+        self.open_dialog(
+            Dialog::PluginButton(PluginButtonAsk {
+                instance,
+                text,
+                label,
+                danger,
+                event,
+            }),
+            cx,
+        );
+    }
+
+    /// The person said yes to a button's `confirm`: its event goes to the view, if it is still the one open.
+    pub(in crate::ui) fn plugin_button_yes(&mut self, cx: &mut Context<Self>) {
+        let Some(Dialog::PluginButton(d)) = self.live_mut().and_then(|l| l.dialog.as_ref()) else {
+            return;
+        };
+        let (instance, event) = (d.instance.clone(), d.event.clone());
+        self.close_modal(cx);
+        let open = self
+            .live_mut()
+            .and_then(|l| l.plugin_views.open.as_ref())
+            .is_some_and(|o| o.instance == instance);
+        if open {
+            self.send_view_event(event, cx);
         }
     }
 
@@ -940,4 +988,109 @@ pub(super) fn bubble(live: &Live, window: &Window, cx: &mut Context<Root>) -> Op
         .with_priority(1)
         .into_any_element(),
     )
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use gpui::{TestAppContext, VisualTestContext};
+    use serde_json::json;
+
+    use super::super::detail::layer_tests::Written;
+    use super::super::parts::window_for_test;
+    use super::super::sidebar::heading::tests::connect;
+    use super::super::tests::root_for_test;
+    use super::*;
+
+    /// The view `instance` open in the bubble, drawn by the plugin p's hub part.
+    fn open(instance: &str) -> Open {
+        Open {
+            plugin: "p".into(),
+            label: "p".into(),
+            open: ViewOpen {
+                slot: "answerSelection".into(),
+                id: "v".into(),
+                session: None,
+                pick: None,
+                narrow: false,
+            },
+            parts: ViewParts::new(vec![Source::Hub]),
+            instance: instance.into(),
+            generation: 0,
+            at: Point::default(),
+            tree: None,
+            error: None,
+            loading: false,
+            state: ViewState::default(),
+            inputs: HashMap::new(),
+            given: HashMap::new(),
+            _subscriptions: Vec::new(),
+            notes: Vec::new(),
+        }
+    }
+
+    // 4rtofl/Gasho.GPUI#809 (4): a button with `confirm` asks first, as gasho-web's `ButtonPart`: the button's label
+    // over the text of its `confirm`, its lines kept, and 「やめる」 beside a button that says the label again (「確かめる」
+    // and 「続ける」 for a button with none). Its event goes to the view's part once when the person says yes, and not
+    // when they cancel, nor once the view they were asked of has closed.
+    #[test]
+    fn a_button_s_event_is_sent_once_the_person_says_yes_to_its_confirm() {
+        let written = std::sync::Arc::new(Written::default());
+        let mut app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
+        let (root, cx) = window_for_test(&mut app, |cx| root_for_test("", "", cx));
+        let event = json!({"action": "remove", "key": "b1", "value": {"tag": "none"}});
+        let sent = root.update(cx, |root, cx| {
+            root.live_mut().unwrap().plugin_views.open = Some(open("i1"));
+            connect(root, "plugin.view.event", cx)
+        });
+        let redraw = |cx: &mut VisualTestContext| {
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        };
+        let ask = |label: &str, cx: &mut VisualTestContext| {
+            let label = label.to_owned();
+            let event = event.clone();
+            // Before: gpui draws the window as the update ends, and reuses the lines of the frame before after that.
+            written.clear();
+            root.update(cx, |root, cx| {
+                root.ask_before_button("本当に消しますか？\n元には戻せません。".into(), label, true, event, cx);
+                assert!(
+                    matches!(root.live_mut().unwrap().dialog, Some(Dialog::PluginButton(_))),
+                    "it asks first"
+                );
+            });
+            redraw(cx);
+        };
+
+        ask("消す", cx);
+        for drawn in ["消す", "本当に消しますか？", "元には戻せません。", "やめる"] {
+            assert!(written.drew(drawn), "{drawn}");
+        }
+        assert!(
+            !written.drew("確かめる") && !written.drew("続ける"),
+            "the label is the button's"
+        );
+        assert_eq!(sent(), None, "nothing is sent before the answer");
+        root.update(cx, |root, cx| root.close_modal(cx));
+        assert_eq!(sent(), None, "cancelled");
+
+        ask("", cx);
+        for drawn in ["確かめる", "続ける", "やめる"] {
+            assert!(written.drew(drawn), "{drawn}, of a button with no label");
+        }
+        root.update(cx, |root, cx| root.plugin_button_yes(cx));
+        assert!(
+            root.update(cx, |root, _| root.live_mut().unwrap().dialog.is_none()),
+            "the dialog closes"
+        );
+        let wire = sent().expect("sent as the person says yes");
+        assert_eq!((&wire["instance"], &wire["event"]), (&json!("i1"), &event));
+        assert_eq!(sent(), None, "once");
+
+        ask("消す", cx);
+        root.update(cx, |root, cx| {
+            root.live_mut().unwrap().plugin_views.open = Some(open("i2"));
+            root.plugin_button_yes(cx);
+        });
+        assert_eq!(sent(), None, "not to another view");
+    }
 }
