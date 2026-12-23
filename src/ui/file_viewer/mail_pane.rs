@@ -179,6 +179,7 @@ impl MailPane {
         div()
             .id(("file-viewer-attachment", at))
             .debug_selector(move || format!("file-viewer-attachment {name}"))
+            .w_full()
             .h(px(ROW_HEIGHT))
             .flex()
             .items_center()
