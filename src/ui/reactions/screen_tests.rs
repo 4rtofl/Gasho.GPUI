@@ -12,6 +12,7 @@
 use gasho_gpui::automation::AutomationRun;
 use gasho_gpui::state::{RESULT_LOST, TranscriptTurn};
 use gasho_gpui::usage::iso_time;
+use gasho_gpui::ws;
 use gpui::{Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, size};
 use serde_json::json;
 
@@ -861,6 +862,204 @@ fn the_conversation_of_an_offline_working_server_says_so_in_its_place(app: &mut 
     assert!(at(cx, "reaction-offline").is_none());
     assert!(at(cx, "composer-column").is_some());
     root.update(cx, |root, cx| assert_eq!(root.value(INPUT, cx), "書きかけ"));
+}
+
+/// Sends `text` in the conversation open, on a connection lost before its result comes, then back. What was sent.
+#[cfg(feature = "canary")]
+fn send_on_a_connection_lost(root: &Entity<Root>, cx: &mut VisualTestContext, text: &str) -> serde_json::Value {
+    let sent = root.update(cx, |root, cx| {
+        let sent = connect(root, "session.input", cx);
+        root.set_value(INPUT, text, cx);
+        root.send_input(cx);
+        sent
+    });
+    let wire = sent().expect("session.input");
+    assert_eq!(wire["text"], text);
+    root.update(cx, |root, cx| {
+        root.ws_event(ws::Event::Reconnecting { error: "lost".into() }, cx);
+        root.ws_event(ws::Event::Connected, cx);
+        assert_eq!(root.value(INPUT, cx), "", "it left the box as it was sent");
+    });
+    redraw(root, cx);
+    wire
+}
+
+#[cfg(feature = "canary")]
+fn put_back(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
+    cx.update(|window, cx| root.update(cx, |root, cx| root.put_back_unsent(window, cx)));
+    redraw(root, cx);
+    root.read_with(cx, |root, cx| root.value(INPUT, cx))
+}
+
+// 4rtofl/Gasho.Epic#1543: gasho-web's Reaction conversation has the session screen's `unsent`.
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn an_input_of_a_reaction_the_connection_was_lost_in_is_told_and_put_back(app: &mut TestAppContext) {
+    for width in [1280., 600.] {
+        let (root, cx) = window(app, width, true, Route::Automations);
+        root.update(cx, |root, cx| root.open_reaction("m1", "a1", cx));
+        redraw(&root, cx);
+        assert!(at(cx, "composer-column").is_some(), "{width}: its conversation is open");
+        assert!(at(cx, "composer-unsent").is_none(), "{width}: nothing was sent");
+
+        send_on_a_connection_lost(&root, cx, "直して");
+        assert!(
+            at(cx, "composer-unsent").is_some(),
+            "{width}: it may not have been sent"
+        );
+        assert_eq!(put_back(&root, cx), "直して", "{width}");
+        assert!(at(cx, "composer-unsent").is_none(), "{width}: it is in the box");
+    }
+}
+
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn what_tells_of_an_input_of_a_reaction_goes_as_it_is_closed(app: &mut TestAppContext) {
+    let (root, cx) = window(app, 1280., true, Route::Automations);
+    send_on_a_connection_lost(&root, cx, "直して");
+    assert!(at(cx, "composer-unsent").is_some());
+    root.update(cx, |root, cx| root.dismiss_unsent(cx));
+    redraw(&root, cx);
+    assert!(at(cx, "composer-unsent").is_none());
+    root.update(cx, |root, cx| assert_eq!(root.value(INPUT, cx), ""));
+}
+
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn each_reaction_tells_of_its_own_input_and_puts_that_back(app: &mut TestAppContext) {
+    let (root, cx) = window(app, 1280., true, Route::Automations);
+    let open = |cx: &mut VisualTestContext, id: &str| {
+        root.update(cx, |root, cx| root.open_reaction("m1", id, cx));
+        redraw(&root, cx);
+    };
+    send_on_a_connection_lost(&root, cx, "a1 へ");
+    open(cx, "a2");
+    assert_eq!(open_session(&root, cx).as_deref(), Some("c2"));
+    assert!(at(cx, "composer-unsent").is_none(), "that was sent to the other");
+    send_on_a_connection_lost(&root, cx, "a2 へ");
+    assert!(at(cx, "composer-unsent").is_some());
+    assert_eq!(put_back(&root, cx), "a2 へ");
+    assert!(at(cx, "composer-unsent").is_none());
+
+    open(cx, "a1");
+    assert!(at(cx, "composer-unsent").is_some(), "still there on the way back");
+    assert_eq!(put_back(&root, cx), "a1 へ");
+    assert!(at(cx, "composer-unsent").is_none());
+}
+
+/// The files `names` to attach, in a folder of their own.
+#[cfg(feature = "canary")]
+fn files_to_attach<const N: usize>(test: &str, names: [&str; N]) -> [std::path::PathBuf; N] {
+    let dir = std::env::temp_dir().join(format!("gasho-gpui-{test}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    names.map(|name| {
+        let path = dir.join(name);
+        std::fs::write(&path, "hello").unwrap();
+        path
+    })
+}
+
+/// Drops `file` on the message box, then pastes a picture in it.
+#[cfg(feature = "canary")]
+fn drop_and_paste(root: &Entity<Root>, cx: &mut VisualTestContext, file: &std::path::Path) {
+    root.update(cx, |root, cx| root.drop_paths(vec![file.to_owned()], cx));
+    redraw(root, cx);
+    root.update(cx, |root, cx| {
+        root.paste_images(vec![gpui::Image::from_bytes(gpui::ImageFormat::Png, vec![1, 2, 3])], cx);
+    });
+    redraw(root, cx);
+}
+
+/// The files in the box of the conversation open.
+#[cfg(feature = "canary")]
+fn attached(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<String> {
+    root.read_with(cx, |root, _| {
+        let detail = root.detail_ref().expect("a conversation is open");
+        detail.attachments.names()
+    })
+}
+
+// 4rtofl/Gasho.Epic#1543: gasho-web's Reaction conversation takes files as the session screen does.
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn files_attached_in_a_reaction_s_box_are_sent_and_put_back_with_its_text(app: &mut TestAppContext) {
+    let (root, cx) = window(app, 1280., true, Route::Automations);
+    root.update(cx, |root, _| live(root).machines.list[0].can_schedule_messages = true);
+    let [chosen, dropped] = files_to_attach("reaction-files", ["chosen.txt", "dropped.txt"]);
+    for selector in ["plus-menu-button", "plus-attach"] {
+        redraw(&root, cx);
+        let on = at(cx, selector).unwrap_or_else(|| panic!("{selector} is drawn"));
+        cx.simulate_click(on.center(), Modifiers::none());
+    }
+    assert!(cx.did_prompt_for_paths(), "the files are asked for");
+    cx.simulate_path_prompt_response(|_| Some(vec![chosen.clone()]));
+    redraw(&root, cx);
+    drop_and_paste(&root, cx, &dropped);
+    let names = ["chosen.txt", "dropped.txt", "image.png"];
+    assert_eq!(attached(&root, cx), names);
+
+    let wire = send_on_a_connection_lost(&root, cx, "見て");
+    let sent = wire["files"].as_array().expect("its files");
+    assert_eq!(
+        sent.iter().map(|f| f["name"].as_str().unwrap()).collect::<Vec<_>>(),
+        names
+    );
+    assert!(attached(&root, cx).is_empty(), "they left the box as they were sent");
+
+    assert_eq!(put_back(&root, cx), "見て");
+    assert_eq!(attached(&root, cx), names);
+    assert!(at(cx, "composer-unsent").is_none());
+    std::fs::remove_dir_all(chosen.parent().unwrap()).ok();
+}
+
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn a_reaction_s_box_takes_files_only_while_it_shows(app: &mut TestAppContext) {
+    let (root, cx) = window(app, 1280., true, Route::Automations);
+    let [note] = files_to_attach("reaction-hidden", ["note.txt"]);
+    let attach = |cx: &mut VisualTestContext| {
+        redraw(&root, cx);
+        root.update(cx, |root, cx| root.pick_attachments(cx));
+        let asked = cx.did_prompt_for_paths();
+        if asked {
+            cx.simulate_path_prompt_response(|_| None);
+        }
+        drop_and_paste(&root, cx, &note);
+        (at(cx, "composer-column").is_some(), asked)
+    };
+    root.update(cx, |root, cx| root.open_reaction_runs(cx));
+    assert_eq!(attach(cx), (false, false), "the records");
+    root.update(cx, |root, cx| root.open_reaction("m1", "a1", cx));
+    redraw(&root, cx);
+    assert!(attached(&root, cx).is_empty());
+
+    cx.simulate_resize(size(gpui::px(600.), gpui::px(900.)));
+    redraw(&root, cx);
+    let back = at(cx, "reactions-back").expect("back to the list");
+    cx.simulate_click(back.center(), Modifiers::none());
+    assert_eq!(attach(cx), (false, false), "the list alone");
+    root.update(cx, |root, cx| root.open_reaction("m1", "a1", cx));
+    redraw(&root, cx);
+    assert!(attached(&root, cx).is_empty());
+
+    // Just made: its session is listed before it is, and the screen still says that it is being prepared.
+    root.update(cx, |root, cx| {
+        let session = json!({"sessionId": "c9", "cwd": "/repo", "status": "idle", "managed": true});
+        (live(root).machines.list[0].sessions).push(serde_json::from_value(session).unwrap());
+        root.reactions.chats.insert(super::key("m1", "a9"), "c9".into());
+        root.open_reaction("m1", "a9", cx);
+    });
+    assert_eq!(attach(cx), (false, false), "being prepared");
+    assert_eq!(open_session(&root, cx).as_deref(), Some("c9"));
+    assert!(attached(&root, cx).is_empty());
+    root.update(cx, |root, _| {
+        let made = json!({"id": "a9", "name": "new", "draft": true, "enabled": false, "chatSessionId": "c9"});
+        let automations = live(root).machines.list[0].automations.as_mut().unwrap();
+        automations.push(serde_json::from_value(made).unwrap());
+    });
+    assert_eq!(attach(cx), (true, true), "once it shows");
+    assert_eq!(attached(&root, cx), ["note.txt", "image.png"]);
+    std::fs::remove_dir_all(note.parent().unwrap()).ok();
 }
 
 // The parent's 「`automation.chat` の失敗に「もう一度」を出す」 (gasho-web's `Conversation`): a conversation that could not
