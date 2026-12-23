@@ -785,6 +785,38 @@ fn what_is_to_know_of_a_plugin_comes_most_pressing_first() {
     );
 }
 
+#[test]
+fn a_plugin_of_plugin_api_2_is_read_with_its_components_and_contributions() {
+    let i = info(json!({
+        "id": "word-meaning", "enabled": true,
+        "manifest": {"id": "word-meaning", "version": "1.2.0", "api": "1.21",
+            "wasm": {"api": "2.0", "daemon": "daemon.wasm", "app": "app.wasm",
+                "contributes": {"answerSelection": [{"id": "meaning", "label": "意味を調べる", "icon": "book-open", "parts": ["app", "daemon", "hologram"]}]}}},
+        "components": [{"part": "app", "sha256": "ab", "size": 12}],
+        "daemon": {"m1": {"state": "running", "wasm": true}},
+        "hub": {"state": "running"},
+    }));
+    let wasm = i.manifest.wasm.as_ref().unwrap();
+    assert_eq!(wasm.app.as_deref(), Some("app.wasm"));
+    let c = &wasm.contributes["answerSelection"][0];
+    assert_eq!(
+        c.parts,
+        Some(vec![
+            gasho_gpui::plugin::PartKind::App,
+            gasho_gpui::plugin::PartKind::Daemon,
+            gasho_gpui::plugin::PartKind::Unknown
+        ])
+    );
+    assert_eq!(i.components[0].sha256, "ab");
+    assert_eq!(i.components[0].size, 12);
+    assert!(i.daemon["m1"].wasm);
+    assert_eq!(i.hub.as_ref().unwrap().state, PluginDaemonState::Running);
+    // A plugin of plugin API 1 only has none of them.
+    let old = info(json!({"id": "x", "daemon": {"m1": {"state": "running"}}}));
+    assert!(old.manifest.wasm.is_none() && old.components.is_empty() && old.hub.is_none());
+    assert!(!old.daemon["m1"].wasm);
+}
+
 // 4rtofl/Gasho.Epic#1239 (6-5), as gasho-web's `PLUGIN_API`: a plugin for plugin API 1.31 is added and updated as any
 // other, and the card of one for 1.32 says that this Gasho cannot use it.
 #[test]

@@ -51,6 +51,10 @@ mod parts;
 mod peek_card;
 mod pick_text;
 mod pickers;
+#[cfg(feature = "canary")]
+mod plugin_tree_view;
+#[cfg(feature = "canary")]
+mod plugin_view;
 mod plugins;
 mod plugins_grid;
 mod plus_menu;
@@ -637,6 +641,8 @@ struct Live {
     /// Which sessions owe the bubble 「✋質問」 under their tabs (the trial feature tab-question-bubble, Gasho Canary's).
     #[cfg(feature = "canary")]
     question_bubbles: QuestionBubbles,
+    /// The plugins' views (plugin API 2) and the app parts that draw them (the trial feature wasm-plugins).
+    plugin_views: trial::PluginViews,
 }
 
 /// What the launcher makes in the folder picked before starting there.
@@ -3056,6 +3062,7 @@ impl Root {
             at_work: reactions::AtWork::default(),
             #[cfg(feature = "canary")]
             question_bubbles: QuestionBubbles::default(),
+            plugin_views: trial::PluginViews::default(),
         }));
         self.restoring = true;
         self.open_ws(cx);
@@ -3120,6 +3127,9 @@ impl Root {
         if after.plugins_changed {
             self.apply_theme(cx);
             self.plugin_fields(cx);
+        }
+        if after.plugins_changed || after.machines_changed {
+            trial::plugin_views_changed(self, cx);
         }
         if after.machines_changed {
             #[cfg(feature = "canary")]
@@ -3234,6 +3244,7 @@ impl Root {
             ws::Event::Reconnecting { .. } => {
                 live.link = Link::Reconnecting;
                 live.senju.connection_lost();
+                live.plugin_views.connection_lost();
                 live.connection_lost();
                 self.remove_in_turn_lost();
                 #[cfg(feature = "canary")]
@@ -3251,6 +3262,20 @@ impl Root {
                 self.chat_disconnected(cx);
             }
             ws::Event::Message(message) => {
+                // The plugins' views' trees and answers, and the answers to their app parts' calls.
+                if matches!(
+                    message,
+                    HubToClient::PluginViewTree { .. }
+                        | HubToClient::PluginViewResult { .. }
+                        | HubToClient::PluginViewInvalidate { .. }
+                        | HubToClient::PluginViewRefresh { .. }
+                ) {
+                    trial::plugin_view_message(self, &message, cx);
+                    return;
+                }
+                if live.plugin_views.answer(&message) {
+                    return;
+                }
                 if matches!(
                     message,
                     HubToClient::GitGraph { .. } | HubToClient::Dir { .. } | HubToClient::File { .. }
@@ -5200,6 +5225,7 @@ impl Root {
     /// pressed, for Ctrl+C to copy what is picked and not to interrupt; what else has it keeps it, as what is pressed
     /// may have just taken it (a field, a link).
     fn press_text(&mut self, event: &gpui::MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        trial::close_plugin_views(self, cx);
         let Some(detail) = self.detail_ref() else {
             return;
         };
@@ -5214,6 +5240,12 @@ impl Root {
         if self.terminal_focused(window) {
             window.focus(&self.focus, cx);
         }
+    }
+
+    /// The pick of the conversation's text let go of: the plugins' views offered for it (the trial feature
+    /// wasm-plugins).
+    fn release_text(&mut self, event: &gpui::MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        trial::text_picked(self, event.position, cx);
     }
 
     /// A press out of the conversation lets go of what was picked of it, as a press elsewhere in a page does.
@@ -9565,6 +9597,7 @@ mod tests {
             at_work: reactions::AtWork::default(),
             #[cfg(feature = "canary")]
             question_bubbles: QuestionBubbles::default(),
+            plugin_views: trial::PluginViews::default(),
         };
         cx.observe_self(Root::parts_changed).detach();
         Root {
