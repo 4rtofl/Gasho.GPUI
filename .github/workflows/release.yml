@@ -12,8 +12,8 @@
 # with nothing to release (the gitlink did not move, is behind the last tag, or is a commit from before this way of
 # releasing, whose scripts the jobs after plan would run) does nothing and succeeds.
 #
-# A release has gasho-gpui-darwin-arm64.tar.gz, gasho-gpui-linux-x64.tar.gz, gasho-gpui-windows-x64.zip and
-# manifest.json with the SHA-256 and size of each (scripts/pack.ts), and the provenance of each archive (artifact
+# A release has gasho-gpui-darwin-arm64.tar.gz, gasho-gpui-darwin-arm64.zip (Gasho Canary.app, scripts/app.ts),
+# gasho-gpui-linux-x64.tar.gz, gasho-gpui-windows-x64.zip and manifest.json with the SHA-256 and size of each (scripts/pack.ts), and the provenance of each archive (artifact
 # attestations: gh attestation verify <archive> -R 4rtofl/Gasho.GPUI). While the Actions variable GPUI_PRERELEASE is
 # true, it is a pre-release.
 #
@@ -22,6 +22,8 @@
 # APPLE_TEAM_ID, APPLE_NOTARY_KEY, APPLE_NOTARY_KEY_ID and APPLE_NOTARY_ISSUER_ID (README.md「公開に要る設定」), given to
 # the step of that job that builds and signs it alone. Without one of them it is released all the same, signed ad hoc
 # as the linker signs it, with a warning; with all of them, a signature or a notarization that fails stops the release.
+# Gasho Canary.app is signed and notarized with it, with the ticket stapled to it (without the secrets, ad hoc too), and
+# zipped there: the release job carries the zip as it is.
 #
 # linux-x64's is built in a container of ubuntu:22.04, for it to start on Ubuntu 22.04 and newer: a program built on a
 # newer one asks for its newer glibc, and does not start on an older one. scripts/check-release.ts refuses a program that
@@ -129,7 +131,8 @@ jobs:
           APPLE_NOTARY_ISSUER_ID: ${{ matrix.platform == 'darwin-arm64' && secrets.APPLE_NOTARY_ISSUER_ID || '' }}
       # Signed with Developer ID: the archive of it, as the release job packs it, is checked here, on a Mac (the release
       # job runs on Linux, which has no codesign): Developer ID of APPLE_TEAM_ID, the identifier, the hardened runtime and
-      # Apple's timestamp (scripts/check-release.ts). dist/ is not uploaded: the release job packs its own.
+      # Apple's timestamp, and of the app's zip the ticket stapled to it and Gatekeeper's assessment too
+      # (scripts/check-release.ts). dist/ is not uploaded: the release job packs its own.
       - if: steps.native.outputs.signing == 'developer-id'
         run: node scripts/pack.ts && node scripts/check-release.ts
         env:
