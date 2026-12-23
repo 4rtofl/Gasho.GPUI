@@ -12,6 +12,12 @@ use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*
 fn main() {
     #[cfg(feature = "canary")]
     ui::file_viewer::read_if_asked();
+    // `gasho-gpui wasm-check <app.wasm>` in Gasho Canary: runs a component as an app part and says what it drew, with
+    // no window (src/trial's `wasm_check`). Gasho has no such command, and starts as ever.
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(code) = gasho_gpui::trial::wasm_check(&args) {
+        std::process::exit(code);
+    }
     gpui_platform::application()
         .with_assets(ui::icons::Icons)
         .run(|cx: &mut App| {

@@ -22,6 +22,7 @@ use gpui::{
     WeakEntity, Window, canvas, div, img, prelude::*, px,
 };
 
+use super::super::conversation_pick::TextPicks;
 use super::super::detail::markdown_body;
 use super::super::files_panel::{LINE_HEIGHT, TEXT_SIZE, sideways};
 use super::super::fonts::is_cjk;
@@ -59,6 +60,8 @@ pub(super) struct NotebookPane {
     left_out: usize,
     /// The pictures near what is seen, by the places of their cell and of theirs among its outputs.
     pictures: HashMap<(usize, usize), Shown>,
+    /// Where the Markdown and the code were drawn, as what draws them asks for: nothing is picked of them.
+    picks: TextPicks,
     scroll: ScrollHandle,
     laid: Rc<RefCell<Laid>>,
 }
@@ -127,6 +130,7 @@ impl NotebookPane {
             cells,
             left_out,
             pictures: HashMap::new(),
+            picks: TextPicks::default(),
             scroll: ScrollHandle::new(),
             laid: Rc::new(RefCell::new(laid)),
         }
@@ -197,7 +201,7 @@ impl NotebookPane {
             let selector = format!("notebook-number {n} {number}");
             div().debug_selector(move || selector).child(number)
         });
-        let source = (!cell.blocks.is_empty()).then(|| markdown_body(&key, &cell.blocks, detail, 1., cx));
+        let source = (!cell.blocks.is_empty()).then(|| markdown_body(&key, &cell.blocks, detail, 1., &self.picks, cx));
         let outputs = cell
             .outputs
             .iter()
@@ -280,7 +284,7 @@ impl NotebookPane {
             }
             DrawnOutput::Markdown(blocks) => {
                 let key = format!("{cell_key}-output-{}", at.1);
-                part("markdown".to_owned()).child(markdown_body(&key, blocks, detail, 1., cx))
+                part("markdown".to_owned()).child(markdown_body(&key, blocks, detail, 1., &self.picks, cx))
             }
             DrawnOutput::Picture { size, .. } => {
                 let image = match self.pictures.get(&at) {
@@ -306,6 +310,7 @@ impl NotebookPane {
 impl Render for NotebookPane {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.read_pictures(cx);
+        self.picks.forget_drawn();
         let all = 0..self.cells.len();
         let drawn = self.around(DRAWN).unwrap_or_else(|| all.clone());
         let room = |cells: Range<usize>| {
