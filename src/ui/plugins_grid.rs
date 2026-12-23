@@ -1816,8 +1816,9 @@ mod tests {
         assert!(written.drew("元に戻す"), "「元に戻す」 is offered");
     }
 
-    // 4rtofl/Gasho.GPUI#809 (7), by the keys as by Radix's menu: on the menu the ▾ opened, ↓ goes to 「無効にする」 and on
-    // to 「外す」, and Enter picks it: the detail closes, and 「元に戻す」 is offered.
+    // 4rtofl/Gasho.GPUI#809 (7), by the keys as by Radix's menu: the menu the ▾ opened has the keys, though gpui counts
+    // its focus in the detail only once it is drawn. Esc closes it alone; ↓ goes to 「無効にする」 and on to 「外す」, and
+    // Enter picks it: the detail closes, and 「元に戻す」 is offered.
     #[test]
     fn remove_in_the_detail_s_menu_is_picked_by_the_keys() {
         let written = std::sync::Arc::new(Written::default());
@@ -1828,11 +1829,22 @@ mod tests {
         cx.update(|window, cx| root.update(cx, |root, cx| root.open_plugin_detail("a", window, cx)));
         redraw(&root, cx);
         let button = cx.debug_bounds("plugin-detail-actions").expect("the button is drawn");
-        cx.simulate_click(
-            gpui::point(button.right() - px(12.), button.center().y),
-            gpui::Modifiers::none(),
-        );
+        let open_menu = |cx: &mut VisualTestContext| {
+            cx.simulate_click(
+                gpui::point(button.right() - px(12.), button.center().y),
+                gpui::Modifiers::none(),
+            );
+            redraw(&root, cx);
+        };
+        // Esc closes the menu alone: the detail stays.
+        open_menu(cx);
+        cx.simulate_keystrokes("escape");
         redraw(&root, cx);
+        assert!(
+            root.read_with(cx, |root, _| root.modal_open()),
+            "Esc leaves the detail open"
+        );
+        open_menu(cx);
         written.clear();
         for key in ["down", "down", "enter"] {
             cx.simulate_keystrokes(key);
