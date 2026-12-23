@@ -105,7 +105,6 @@ pub(super) fn stepper(id: &str, steps: Vec<Step>, reduced: bool, scale: f32) -> 
             }
         })
         .animated(!reduced)
-        .focusable(false)
         .metrics(move |m| {
             m.step_gap = 22.;
             m.title_size = 14. * scale;

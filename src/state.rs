@@ -20,6 +20,13 @@ use crate::bulk_update::version_key;
 use crate::plugin::{PluginCatalog, PluginInfo};
 use crate::worktree::{self, WorktreeEntry};
 
+/// What was asked for while the app was not connected, so that nothing was sent (gasho-web's `sendCommand`).
+pub const NOT_CONNECTED: &str = "Gasho サーバーにつながっていません。";
+
+/// What was sent on a connection lost before its answer came (gasho-web's `endWaits`). It may have been done all the
+/// same, so no one is told to send it again.
+pub const RESULT_LOST: &str = "Gasho サーバーとの接続が切れたので、結果が分かりません。";
+
 /// The messages this app sends to gasho-hub, besides the ping the connection sends itself.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type")]
@@ -622,10 +629,12 @@ pub enum ClientToHub {
     },
     /// Calls a method of a plugin's daemon part on a working server, answered with `plugin.response`. `summary` is what
     /// the operations log records for a `write` method.
+    /// With no `machine` (empty), a method of its hub part beside gasho-hub (4rtofl/Gasho.Epic#1176).
     #[serde(rename = "plugin.request", rename_all = "camelCase")]
     PluginRequest {
         request_id: String,
         plugin: String,
+        #[serde(skip_serializing_if = "String::is_empty")]
         machine: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         session_id: Option<String>,
@@ -658,6 +667,36 @@ pub enum ClientToHub {
         plugin: String,
         key: String,
         value: Value,
+    },
+    /// The tree of a view of a plugin's component (plugin API 2), answered with `plugin.view.tree`: of its daemon part on
+    /// `machine`, or of its hub part with none. `instance`: the view's id on this app, which gasho-hub keeps apart from
+    /// other screens'; `view`: protocol's `PluginViewContext`.
+    #[serde(rename = "plugin.view.render", rename_all = "camelCase")]
+    PluginViewRender {
+        request_id: String,
+        plugin: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        machine: Option<String>,
+        instance: String,
+        view: Value,
+    },
+    /// What the person did in a view (`event`: protocol's `PluginUiEvent`), answered with `plugin.view.result`.
+    #[serde(rename = "plugin.view.event", rename_all = "camelCase")]
+    PluginViewEvent {
+        request_id: String,
+        plugin: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        machine: Option<String>,
+        instance: String,
+        event: Value,
+    },
+    /// The view is no longer shown.
+    #[serde(rename = "plugin.view.close", rename_all = "camelCase")]
+    PluginViewClose {
+        plugin: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        machine: Option<String>,
+        instance: String,
     },
     /// Adds a plugin of the catalog and enables it.
     #[serde(rename = "plugin.install", rename_all = "camelCase")]
@@ -946,6 +985,44 @@ pub enum HubToClient {
         result: Option<Value>,
         #[serde(default)]
         error: Option<String>,
+    },
+    /// The tree `plugin.view.render` asked for (protocol's `PluginTree`, in jco's shape), with the revision of its
+    /// parts, or why there is none.
+    #[serde(rename = "plugin.view.tree", rename_all = "camelCase")]
+    PluginViewTree {
+        request_id: String,
+        #[serde(default)]
+        revision: Option<u32>,
+        #[serde(default)]
+        tree: Option<Value>,
+        #[serde(default)]
+        error: Option<String>,
+    },
+    /// How `plugin.view.event` was handled: what to do on the screen (protocol's `PluginScreenAction`, in order), or why
+    /// it failed.
+    #[serde(rename = "plugin.view.result", rename_all = "camelCase")]
+    PluginViewResult {
+        request_id: String,
+        #[serde(default, deserialize_with = "null_as_default")]
+        screen: Vec<Value>,
+        #[serde(default)]
+        error: Option<String>,
+    },
+    /// A view to be drawn again: of the daemon part on `machine`, or of the hub part with none.
+    #[serde(rename = "plugin.view.invalidate", rename_all = "camelCase")]
+    PluginViewInvalidate {
+        plugin: String,
+        #[serde(default)]
+        machine: Option<String>,
+        instance: String,
+    },
+    /// A plugin's views and contributions to be read again: its daemon part (on `machine`) or its hub part changed what
+    /// they show.
+    #[serde(rename = "plugin.view.refresh", rename_all = "camelCase")]
+    PluginViewRefresh {
+        plugin: String,
+        #[serde(default)]
+        machine: Option<String>,
     },
     /// A run of an automation, as it was added or as its summary came (where [`MachineInfo::can_reactions`]).
     #[serde(rename = "automationRun")]
@@ -1793,6 +1870,9 @@ pub struct GashoNotification {
     pub title: String,
     #[serde(default)]
     pub body: Option<String>,
+    /// The plugin that said its title and body.
+    #[serde(default)]
+    pub plugin: Option<String>,
     #[serde(default, deserialize_with = "null_as_default")]
     pub read: bool,
 }
@@ -3170,6 +3250,8 @@ impl Machines {
             HubToClient::Machine { machine } => {
                 self.asked_again.remove(&machine.id);
                 self.upsert(*machine);
+                // By name, as the snapshot lists them: one registered or renamed takes its place at once.
+                self.list.sort_by(|a, b| crate::worktree::by_name(&a.name, &b.name));
             }
             HubToClient::MachineSessions {
                 machine,
@@ -3278,6 +3360,10 @@ impl Machines {
             | HubToClient::ServerResult { .. }
             | HubToClient::PluginResult { .. }
             | HubToClient::PluginResponse { .. }
+            | HubToClient::PluginViewTree { .. }
+            | HubToClient::PluginViewResult { .. }
+            | HubToClient::PluginViewInvalidate { .. }
+            | HubToClient::PluginViewRefresh { .. }
             | HubToClient::AutomationRun { .. }
             | HubToClient::Unrecognized => return Some(message),
         }
@@ -3475,11 +3561,14 @@ fn reorder_sessions(
     Some(changed)
 }
 
-/// The name to list a session by: its `name`, its `title`, the last folder of its `cwd`, else what there is.
+/// The name to list a session by, as gasho-web's `sessionLabel`: the `name` given to one Gasho started, else its
+/// `title`, its `name`, the last folder of its `cwd`, or the head of its ID.
 pub fn display_name(session: &SessionInfo) -> String {
     let given = |v: &Option<String>| v.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned);
     given(&session.name)
+        .filter(|_| session.managed)
         .or_else(|| given(&session.title))
+        .or_else(|| given(&session.name))
         .or_else(|| {
             session
                 .cwd
@@ -3490,7 +3579,7 @@ pub fn display_name(session: &SessionInfo) -> String {
                 .map(str::to_owned)
         })
         .or_else(|| Some(session.cwd.trim().to_owned()).filter(|cwd| !cwd.is_empty()))
-        .unwrap_or_else(|| session.session_id.clone())
+        .unwrap_or_else(|| session.session_id.chars().take(8).collect())
 }
 
 /// The transcript of the session the screen has open, as the pages and appends so far leave it.

@@ -5,11 +5,11 @@
 //! Gasho's side of [`super`]: none of the trial features.
 
 use egpui::SidebarLook;
-use gasho_gpui::state::{MachineInfo, SessionInfo};
+use gasho_gpui::state::{HubToClient, MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, Pixels, ScrollHandle,
+    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, Pixels, Point, ScrollHandle,
     SharedString, Size, StatefulInteractiveElement, Window,
 };
 
@@ -19,7 +19,8 @@ use super::super::input::TextInput;
 use super::super::markdown_view::Md;
 use super::super::plus_menu::PlusItem;
 use super::super::settings::Settings;
-use super::super::{Detail, Live, Root, SidebarState, sidebar};
+use super::super::tab_stops::{KeyedExt, act};
+use super::super::{Detail, Live, Root, SidebarState, sidebar, tooltip};
 use super::OpenFile;
 
 /// The open session's 「＋」 has no items beyond 「ファイルを添付」: the box keeps its attach button.
@@ -68,13 +69,19 @@ pub(in crate::ui) const REGISTER_HINT: &str =
     "絞り込みのメニューの「リポジトリを登録・解除…」から、このフォルダーを登録できます。";
 
 /// The button beside the worktrees' title that brings a repository in: it clones one from GitHub.
-pub(in crate::ui) fn repo_button(_: &Root, _: &Live, _ordered: bool, cx: &Context<Root>) -> AnyElement {
+pub(in crate::ui) fn repo_button(root: &Root, _: &Live, _ordered: bool, cx: &Context<Root>) -> AnyElement {
+    let state = &root.sidebar;
     sidebar::section_button("repo-clone", "book-open", false, false)
         .debug_selector(|| "repo-clone".into())
+        .tooltip(tooltip::text("リポジトリを clone"))
         .on_click(cx.listener(|this, _, window, cx| {
             this.close_drawer(cx);
             this.open_clone(window, cx);
         }))
+        .keyed(
+            &state.stops.stop("repo-clone", cx),
+            act(cx, |this, window, cx| this.open_clone(window, cx)),
+        )
         .into_any_element()
 }
 
@@ -202,6 +209,39 @@ pub(in crate::ui) fn tab_item_tiles(_: &Root, _back: bool, _: &mut Window, _: &m
 pub(in crate::ui) const ITEM_LOOK: bool = false;
 
 pub(in crate::ui) fn item_look_card(_: &SidebarState, _: &Settings, _: &Context<Root>) -> Option<Div> {
+    None
+}
+
+/// No plugin's view of plugin API 2 is drawn, and no app part runs (no wasm-plugins): nothing is kept for them.
+#[derive(Default)]
+pub(in crate::ui) struct PluginViews {
+    _none: (),
+}
+
+impl PluginViews {
+    /// No app part waits for an answer of gasho-hub's.
+    pub(in crate::ui) fn answer(&self, _: &HubToClient) -> bool {
+        false
+    }
+
+    pub(in crate::ui) fn connection_lost(&self) {}
+}
+
+/// The plugins or the working servers changed: no app part follows them.
+pub(in crate::ui) fn plugin_views_changed(_: &mut Root, _: &mut Context<Root>) {}
+
+/// What gasho-hub says of plugins' views is none of this app's, which asks for none: it goes on its way.
+pub(in crate::ui) fn plugin_view_message(_: &mut Root, _: &HubToClient, _: &mut Context<Root>) -> bool {
+    false
+}
+
+/// The conversation's text picked offers no plugin's view.
+pub(in crate::ui) fn text_picked(_: &mut Root, _: Point<Pixels>, _: &mut Context<Root>) {}
+
+pub(in crate::ui) fn close_plugin_views(_: &mut Root, _: &mut Context<Root>) {}
+
+/// Nothing over the conversation.
+pub(in crate::ui) fn plugin_bubble(_: &Live, _: &Window, _: &mut Context<Root>) -> Option<AnyElement> {
     None
 }
 
