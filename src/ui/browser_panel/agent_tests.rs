@@ -41,12 +41,19 @@ fn presses((x, y): (f32, f32), in_ms: u32) -> Value {
         "name": "借りる"})
 }
 
-/// The page of t1 open with an agent at work in it, drawn once; what was asked to open it.
+/// The page of t1 open with an agent at work in it, drawn once; the size it has then.
 fn at_work(root: &Entity<Root>, cx: &mut VisualTestContext, hub: &impl Fn() -> Value) -> Value {
-    let asked = open(root, cx, hub);
+    open(root, cx, hub);
     tell(root, cx, tabs("t1", acting()));
-    tell(root, cx, frame(1, &asked));
-    asked
+    let fits = fits(root, cx);
+    tell(root, cx, frame(1, &fits));
+    fits
+}
+
+/// The size a page has in the room there is for it now: the line over it takes some.
+fn fits(root: &Entity<Root>, cx: &mut VisualTestContext) -> Value {
+    let size = root.read_with(cx, |root, _| root.browser_size().unwrap());
+    json!({"width": size.width, "height": size.height})
 }
 
 fn wait(root: &Entity<Root>, cx: &mut VisualTestContext, ms: u64) {
@@ -111,6 +118,10 @@ fn the_cursor_at_rest_draws_nothing_again() {
     let (root, cx) = window(&mut app, json!({}));
     let hub = hub(&root, cx, &["browser.open"]);
     at_work(&root, cx, &hub);
+    // What moves as the panel opens is done.
+    for _ in 0..5 {
+        wait(&root, cx, 1000);
+    }
     // How many ask for the next frame, once drawn: the band's turning mark goes on asking.
     let asking = |cx: &mut VisualTestContext| {
         cx.update(|window, cx| window.simulate_next_frame(cx));
@@ -244,6 +255,8 @@ fn the_page_is_the_person_s_only_between_taking_over_and_giving_back() {
     assert_eq!(hub(), json!({"type": "browser.control", "view": "v1", "to": "user"}));
     assert!(!drawn(cx, "browser-edge") && drawn(cx, "browser-give"));
     tell(&root, cx, tabs("t1", held()));
+    let fits = fits(&root, cx);
+    tell(&root, cx, frame(2, &fits));
     cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
     let pressed = loop {
         let told = hub();
@@ -272,9 +285,11 @@ fn the_page_is_the_person_s_only_between_taking_over_and_giving_back() {
 
 /// The connection is lost and back, and the view opened again finds the tab taken over; what is sent from then.
 fn again(root: &Entity<Root>, cx: &mut VisualTestContext) -> impl Fn() -> Value + use<> {
-    root.update(cx, |root, cx| root.browser_disconnected(cx));
     let sent = hub(root, cx, &["browser.open", "browser.control"]);
-    root.update(cx, |root, cx| root.reload_browser(cx));
+    root.update(cx, |root, cx| {
+        root.browser_disconnected(cx);
+        root.reload_browser(cx);
+    });
     redraw(root, cx);
     let asked = sent();
     assert_eq!(asked["type"], "browser.open");
