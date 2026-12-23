@@ -293,7 +293,7 @@ fn a_character_typed_in_the_page_goes_as_its_key_alone() {
     tell(&root, cx, frame(1, &asked));
     cx.update(|window, cx| window.focus(&root.read(cx).browser.focus.clone(), cx));
     redraw(&root, cx);
-    cx.simulate_input("a");
+    cx.simulate_keystrokes("a");
     let told = hub();
     assert_eq!(
         (&told["input"]["type"], &told["input"]["text"]),
