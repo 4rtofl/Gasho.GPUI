@@ -2730,6 +2730,34 @@ mod tests {
         );
     }
 
+    // Each of the two apps is got from its own releases (docs/canary.md): the one marked latest is Gasho Canary's.
+    #[test]
+    fn the_band_of_an_app_that_is_too_old_opens_its_own_releases() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| {
+            serving(root, idle());
+            live(root).protocol = Some(ProtocolMismatch::HubTooNew(2));
+        });
+        let action = cx.debug_bounds("protocol-action").expect("the band has its button");
+        cx.simulate_click(action.center(), gpui::Modifiers::none());
+        let releases = "https://github.com/4rtofl/Gasho.GPUI/releases";
+        let own = if cfg!(feature = "canary") {
+            format!("{releases}/latest")
+        } else {
+            // GitHub finds a tag by its start only up to a whole number: "gpui-stable-v" alone finds none.
+            let major = env!("CARGO_PKG_VERSION").split('.').next().unwrap();
+            format!("{releases}?q=tag%3Agpui-stable-v{major}")
+        };
+        assert_eq!(cx.opened_url(), Some(own));
+        assert!(
+            root.read_with(
+                cx,
+                |root, _| matches!(&root.screen, Screen::Connected(live) if live.protocol.is_some())
+            ),
+            "told until a connection says otherwise"
+        );
+    }
+
     // gasho-web's `go({ name: "devices", section: "updates" })`, which the band's button does.
     #[test]
     fn the_band_s_button_opens_the_devices_at_their_updates() {
