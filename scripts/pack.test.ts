@@ -58,7 +58,9 @@ test("apply writes the version of gasho-gpui only, in Cargo.toml and Cargo.lock"
     if (f === "Cargo.lock") assert.equal(now[changed[0] - 1], 'name = "gasho-gpui"');
   }
   const lock = fs.readFileSync(path.join(root, "Cargo.lock"), "utf8");
-  assert.match(lock, /name = "libc"\nversion = "0\.2\.189"\n/);
+  // The versions Cargo.lock holds libc and mio at stay: libc 0.2.192, the least wasmtime 51 takes (^0.2.190), and
+  // mio 1.2.4.
+  assert.match(lock, /name = "libc"\nversion = "0\.2\.192"\n/);
   assert.match(lock, /name = "mio"\nversion = "1\.2\.4"\n/);
 });
 
