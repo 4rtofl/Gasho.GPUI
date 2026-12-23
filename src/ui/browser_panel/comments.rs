@@ -414,7 +414,7 @@ impl Root {
     }
 
     /// What keeps `text`, of comments, from being sent, that the message box is not there to say.
-    fn comments_sendable(&self, text: &str) -> Result<(), NotSent> {
+    pub(super) fn comments_sendable(&self, text: &str) -> Result<(), NotSent> {
         // The card of what Claude asks is in the place of the message box: nothing can be sent there either.
         if let Screen::Connected(live) = &self.screen
             && live.keyed_card().is_some()

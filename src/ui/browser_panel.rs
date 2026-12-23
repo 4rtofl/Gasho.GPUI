@@ -12,6 +12,8 @@
 //! `comments`, which keeps and sends them, and `bubble` and `stack`, which draw them; `attach` puts the page's image in
 //! the message box, and `console` shows its Console.
 
+#[cfg(all(test, target_os = "linux"))]
+mod agent_tests;
 mod attach;
 mod bubble;
 #[cfg(all(test, target_os = "linux"))]

@@ -55,6 +55,7 @@ fn the_first_launch_carries_no_trust_and_the_agreed_one_trust_true() {
             effort: None,
             profile: None,
             tables: false,
+            browser: false,
         }
     );
     let ClientToHub::SessionLaunch { trust, .. } = web().message("r2", true, &Machines::default()) else {
@@ -547,4 +548,35 @@ fn a_launch_asks_for_tables_in_gasho_canary_only_where_gasho_daemon_takes_them()
             .get("tables")
             .is_none()
     );
+}
+
+// integrated-browser (4rtofl/Gasho.GPUI#818's conditions 7, 9): Gasho Canary starts its sessions asking gasho-daemon for
+// the tools of the session's browser (`browser`), on a working server whose gasho-daemon says it takes it
+// (`canLaunchBrowser`): an older one refuses the launch. Gasho asks nothing, and the message is as before.
+#[test]
+fn a_launch_asks_for_the_browser_s_tools_in_gasho_canary_only_where_gasho_daemon_takes_them() {
+    let on = |more: Value| {
+        let mut machine = json!({"id": "m1", "name": "box", "connected": true, "canBrowser": true});
+        (machine.as_object_mut().unwrap()).extend(more.as_object().unwrap().clone());
+        let mut machines = Machines::default();
+        machines.list = vec![serde_json::from_value(machine).unwrap()].into();
+        serde_json::to_value(web().message("r1", false, &machines)).unwrap()
+    };
+    let takes = on(json!({"canLaunchBrowser": true}));
+    if cfg!(feature = "canary") {
+        assert_eq!(takes["browser"], true);
+    } else {
+        assert!(takes.get("browser").is_none());
+    }
+    for older in [
+        json!({}),
+        json!({"canLaunchBrowser": false}),
+        json!({"canLaunchBrowser": null}),
+    ] {
+        assert_eq!(
+            on(older.clone()),
+            serde_json::to_value(web().message("r1", false, &Machines::default())).unwrap(),
+            "{older}: as on a working server not known, which is asked for nothing"
+        );
+    }
 }

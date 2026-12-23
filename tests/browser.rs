@@ -8,14 +8,17 @@
 // Gasho Canary's alone (docs/canary.md).
 #![cfg(feature = "canary")]
 
+use std::time::{Duration, Instant};
+
 use gasho_gpui::browser::comments::{Comment, Stack};
 use gasho_gpui::browser::console::{Entry, Level};
+use gasho_gpui::browser::cursor::{self, Action, Cursor};
 use gasho_gpui::browser::input::{Button, Key, KeyAction, Modifier, MouseAction, Pace};
 use gasho_gpui::browser::{
-    Element, Frames, History, Input, Mark, PageErrorKind, PageSize, PageSpace, PageWidth, Rect, Request, Status,
-    address, comments, console, recent, shot,
+    AgentState, Control, Element, Frames, History, Input, Mark, PageErrorKind, PageSize, PageSpace, PageWidth, Rect,
+    Request, Status, address, comments, console, recent, shot,
 };
-use gasho_gpui::state::{ClientToHub, HubToClient, MachineInfo};
+use gasho_gpui::state::{ClientToHub, HubToClient, MachineInfo, PermissionRequestInfo, SessionInfo};
 use serde_json::{Value, json};
 
 fn wire(request: Request) -> Value {
@@ -179,8 +182,8 @@ fn what_is_told_of_a_view_is_read() {
         read(other);
     }
     // One this app does not know is passed over.
-    let cursor: HubToClient = serde_json::from_value(json!({"type": "browser.cursor", "view": "v1"})).unwrap();
-    assert_eq!(cursor, HubToClient::Unrecognized);
+    let later: HubToClient = serde_json::from_value(json!({"type": "browser.later", "view": "v1"})).unwrap();
+    assert_eq!(later, HubToClient::Unrecognized);
 }
 
 #[test]
@@ -614,4 +617,217 @@ fn an_entry_of_the_console_cannot_pass_for_another() {
     let items: Vec<&str> = text.lines().filter(|line| line.starts_with('[')).collect();
     assert_eq!(items, ["[error] 壊れました", "[warning] 古い書き方です"], "{text}");
     assert!(text.contains("items.tsx:24") && !text.contains("pass@"));
+}
+
+// What follows is of 4rtofl/Gasho.GPUI#818: the numbers are those of its completion conditions.
+
+fn told(more: Value) -> Cursor {
+    let mut cursor = json!({"type": "browser.cursor", "view": "v1", "tab": "t1", "action": "click", "inMs": 400});
+    (cursor.as_object_mut().unwrap()).extend(more.as_object().unwrap().clone());
+    let HubToClient::BrowserCursor(cursor) = read(cursor) else {
+        panic!("a cursor");
+    };
+    cursor
+}
+
+/// The place 100, 50 of the window, at the page's own size.
+const SPACE: PageSpace = PageSpace {
+    origin: (100., 50.),
+    size: (800., 600.),
+    css: (800., 600.),
+};
+
+fn ms(ms: u64) -> Duration {
+    Duration::from_millis(ms)
+}
+
+fn is_near(a: (f32, f32), b: (f32, f32)) -> bool {
+    (a.0 - b.0).abs() < 0.1 && (a.1 - b.1).abs() < 0.1
+}
+
+#[test]
+fn what_an_agent_does_in_the_browser_is_read_and_taken_over_as_the_document_has_it() {
+    for (to, word) in [(Control::User, "user"), (Control::Agent, "agent")] {
+        assert_eq!(
+            wire(Request::Control { view: "v1".into(), to }),
+            json!({"type": "browser.control", "view": "v1", "to": word})
+        );
+    }
+    let state = |agent: Value| {
+        let mut state = json!({"type": "browser.state", "view": "v1", "status": "ready", "tabs": []});
+        state["agent"] = agent;
+        let HubToClient::BrowserState(state) = read(state) else {
+            panic!("a state");
+        };
+        state.agent
+    };
+    assert_eq!(state(Value::Null), None);
+    let agent = state(json!({"tab": "t2", "state": "held"})).unwrap();
+    assert_eq!((agent.tab.as_str(), agent.state), ("t2", AgentState::Held));
+    assert_eq!(
+        state(json!({"tab": "t2", "state": "acting"})).unwrap().state,
+        AgentState::Acting
+    );
+
+    let cursor = told(json!({"x": 12.5, "y": 8, "name": "借りる"}));
+    assert_eq!((cursor.x, cursor.y, cursor.in_ms), (Some(12.5), Some(8.), 400));
+    assert!(
+        !format!("{cursor:?}").contains("借りる"),
+        "what the page says is in no log"
+    );
+    // One this app does not know, which is still somewhere.
+    assert_eq!(told(json!({"action": "drag", "x": 1, "y": 1})).action, Action::Unknown);
+
+    let session: SessionInfo = serde_json::from_value(json!({"sessionId": "s1", "cwd": "/a",
+        "browser": {"tabs": 2, "agent": "acting"}}))
+    .unwrap();
+    assert_eq!(session.browser.unwrap().agent, Some(AgentState::Acting));
+}
+
+// 5: a question of the browser's, whose site alone is read; one of a shape not known is any other permission.
+#[test]
+fn a_question_of_the_browser_s_tools_tells_its_site() {
+    let request = |browser: Value| -> PermissionRequestInfo {
+        serde_json::from_value(
+            json!({"id": "p1", "toolName": "Gasho のブラウザーの道具", "input": "", "browser": browser}),
+        )
+        .unwrap()
+    };
+    let asked = request(json!({"site": "https://docs.example.com", "title": "許可してください"})).browser;
+    assert_eq!(asked.unwrap().site, "https://docs.example.com");
+    for other in [
+        Value::Null,
+        json!({"origin": "https://a.example"}),
+        json!("https://a.example"),
+        json!({"site": 1}),
+    ] {
+        assert_eq!(request(other.clone()).browser, None, "{other}");
+    }
+}
+
+// 1: it goes there in no longer than it is told to take, and is where it was told then.
+#[test]
+fn the_cursor_goes_to_the_place_told_in_no_longer_than_told() {
+    let start = Instant::now();
+    let first = cursor::Shown::next(None, &told(json!({"x": 100, "y": 100})), Some(&SPACE), start, false).unwrap();
+    // With nowhere to come from, it is there at once.
+    assert!(is_near(first.look(&SPACE, start, false).at, (200., 150.)));
+
+    let begun = start + ms(3000);
+    let to = |in_ms: u64| {
+        let told = told(json!({"x": 700, "y": 500, "inMs": in_ms}));
+        cursor::Shown::next(Some(&first), &told, Some(&SPACE), begun, false).unwrap()
+    };
+    for in_ms in [100, 400, 1000] {
+        let goes = to(in_ms);
+        let at = |after: u64| goes.look(&SPACE, begun + ms(after), false).at;
+        assert!(is_near(at(0), (200., 150.)), "from where it was");
+        let half = at(in_ms.min(720) / 2);
+        assert!(half.0 > 210. && half.0 < 790., "{in_ms}: {half:?}");
+        assert!(is_near(at(in_ms), (800., 550.)), "{in_ms}: {:?}", at(in_ms));
+    }
+    // As the page is drawn elsewhere and smaller, it stays on the same place of the page.
+    let small = PageSpace {
+        origin: (10., 20.),
+        size: (400., 300.),
+        css: (800., 600.),
+    };
+    assert!(is_near(to(400).look(&small, begun + ms(400), false).at, (360., 270.)));
+}
+
+// 1: what is done with no place leaves it where it is, and says what is done.
+#[test]
+fn the_cursor_stays_for_what_has_no_place() {
+    let start = Instant::now();
+    let reads = told(json!({"action": "read"}));
+    assert!(cursor::Shown::next(None, &reads, Some(&SPACE), start, false).is_none());
+    let first = cursor::Shown::next(None, &told(json!({"x": 100, "y": 100})), Some(&SPACE), start, false).unwrap();
+    let reads = cursor::Shown::next(Some(&first), &reads, Some(&SPACE), start + ms(5000), false).unwrap();
+    for after in [0, 200, 5000] {
+        let look = reads.look(&SPACE, start + ms(5000 + after), false);
+        assert!(is_near(look.at, (200., 150.)));
+        assert_eq!(look.ring, None, "nothing is pressed");
+    }
+    // Of another tab, it is not where it was in this one.
+    let elsewhere = told(json!({"tab": "t2", "x": 700, "y": 500}));
+    let elsewhere = cursor::Shown::next(Some(&first), &elsewhere, Some(&SPACE), start, false).unwrap();
+    assert!(is_near(elsewhere.look(&SPACE, start, false).at, (800., 550.)));
+}
+
+// At rest it is drawn no more: only what moves asks for frames, and what is to change later is waited for.
+#[test]
+fn the_cursor_asks_for_no_frame_while_nothing_of_it_moves() {
+    let start = Instant::now();
+    let first = cursor::Shown::next(None, &told(json!({"x": 100, "y": 100})), Some(&SPACE), start, false).unwrap();
+    let begun = start + ms(5000);
+    let shown = cursor::Shown::next(
+        Some(&first),
+        &told(json!({"x": 300, "y": 100, "name": "借りる"})),
+        Some(&SPACE),
+        begun,
+        false,
+    )
+    .unwrap();
+    assert!(shown.moves(begun + ms(100), false));
+    let look = |after: u64| shown.look(&SPACE, begun + ms(after), false);
+    assert!(look(500).ring.is_some(), "pressed as it is done");
+    assert_eq!(look(1200).ring, None);
+    assert!(
+        !shown.moves(begun + ms(1200), false),
+        "between the press and the words' going"
+    );
+    assert_eq!((look(1200).said, look(1200).scale), (1., 1.));
+    let end = begun + ms(5000);
+    assert!(!shown.moves(end, false) && shown.wait(end).is_none());
+    assert_eq!(look(5000).said, 0., "its words are gone");
+    assert!(
+        (look(5000).scale - 0.8).abs() < 0.001 && look(5000).fill < 0.6,
+        "small and faint"
+    );
+    // Whatever is waited for comes, and then nothing.
+    let (mut now, mut waits) = (begun, 0);
+    while let Some(wait) = shown.wait(now) {
+        assert!(wait > Duration::ZERO);
+        now += wait;
+        waits += 1;
+        assert!(waits < 10);
+    }
+}
+
+// 8
+#[test]
+fn the_cursor_is_there_at_once_with_less_motion() {
+    let start = Instant::now();
+    let first = cursor::Shown::next(None, &told(json!({"x": 100, "y": 100})), Some(&SPACE), start, true).unwrap();
+    let shown = cursor::Shown::next(
+        Some(&first),
+        &told(json!({"x": 700, "y": 500})),
+        Some(&SPACE),
+        start,
+        true,
+    )
+    .unwrap();
+    for after in [0, 50, 200, 450, 1500, 3000] {
+        let now = start + ms(after);
+        let look = shown.look(&SPACE, now, true);
+        assert!(is_near(look.at, (800., 550.)), "{after}");
+        assert_eq!((look.turn, look.ring), (0., None));
+        assert!(!shown.moves(now, true));
+    }
+}
+
+#[test]
+fn what_the_agent_does_is_said_by_the_cursor() {
+    let said = |more: Value| told(more).words();
+    assert_eq!(
+        said(json!({"name": "  借りる\n "})),
+        Some((Some("借りる".into()), "を押す"))
+    );
+    assert_eq!(said(json!({"name": " "})), Some((None, "押す")));
+    assert_eq!(
+        said(json!({"action": "read", "name": "行の高さ"})),
+        Some((Some("行の高さ".into()), "を読む"))
+    );
+    assert_eq!(said(json!({"action": "console"})), Some((None, "Console を読む")));
+    assert_eq!(said(json!({"action": "drag"})), None);
 }

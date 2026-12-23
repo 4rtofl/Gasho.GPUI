@@ -771,6 +771,7 @@ fn the_status_is_that_of_the_most_pressing_session_and_waits_are_counted() {
         answer_as_message: false,
         unanswerable: None,
         screen: None,
+        browser: None,
     }];
     let mut busy = session("s2", "/w", Some(2.));
     busy.status = SessionStatus::Busy;
