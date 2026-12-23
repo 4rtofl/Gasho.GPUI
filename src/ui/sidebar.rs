@@ -3334,6 +3334,15 @@ pub(super) mod tests {
         (root, cx, sent)
     }
 
+    /// Once what slides in the sidebar, or the drawer, is where it goes.
+    fn settle(root: &Entity<Root>, cx: &mut gpui::VisualTestContext) {
+        for _ in 0..2 {
+            cx.run_until_parked();
+            cx.executor().advance_clock(Duration::from_millis(800));
+            root.update(cx, |_, cx| cx.notify());
+        }
+    }
+
     /// The item `id` of the sidebar's list held at `grab` by the mouse, moved until its top is to show at `top`, and let
     /// go. Where its top showed before that.
     fn dragged(
@@ -3493,6 +3502,8 @@ pub(super) mod tests {
             let mut app = gpui::TestAppContext::single();
             let (root, cx, sent) = manual_window(&mut app, 1400.);
             root.update(cx, |root, cx| root.toggle_fold_group("h1", cx));
+            // The headings under it slide up.
+            settle(&root, cx);
             let shown = |root: &Entity<Root>, cx: &mut gpui::VisualTestContext| {
                 root.read_with(cx, |root, _| shown_groups(root))
             };
@@ -3555,12 +3566,7 @@ pub(super) mod tests {
                     root.open_drawer(cx);
                 }
             });
-            // Once it has slid in, or folded.
-            for _ in 0..2 {
-                cx.run_until_parked();
-                cx.executor().advance_clock(Duration::from_millis(800));
-                root.update(cx, |_, cx| cx.notify());
-            }
+            settle(&root, cx);
             root.read_with(cx, |root, _| {
                 assert_eq!((root.sidebar.collapsed, root.sidebar.drawer), (icons, !icons));
             });
