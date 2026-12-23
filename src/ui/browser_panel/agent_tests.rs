@@ -270,6 +270,80 @@ fn the_page_is_the_person_s_only_between_taking_over_and_giving_back() {
     assert_eq!(hub()["type"], "browser.control", "nothing went to the page before it");
 }
 
+/// The connection is lost and back, and the view opened again finds the tab taken over; what is sent from then.
+fn again(root: &Entity<Root>, cx: &mut VisualTestContext) -> impl Fn() -> Value + use<> {
+    root.update(cx, |root, cx| root.browser_disconnected(cx));
+    let sent = hub(root, cx, &["browser.open", "browser.control"]);
+    root.update(cx, |root, cx| root.reload_browser(cx));
+    redraw(root, cx);
+    let asked = sent();
+    assert_eq!(asked["type"], "browser.open");
+    let opened = json!({"type": "browser.opened", "requestId": asked["requestId"], "machine": "m1", "view": "v2"});
+    tell(root, cx, opened);
+    let mut state = tabs("t1", held());
+    state["view"] = "v2".into();
+    tell(root, cx, state);
+    sent
+}
+
+// 4: refused, the tab is whose gasho-daemon last told, even when it told so after the button was pressed; and one that
+// was not taken over is not asked for as the connection is back.
+#[test]
+fn the_tab_is_as_last_told_when_taking_it_over_or_giving_it_back_is_refused() {
+    let refused = || {
+        json!({"type": "browser.refused", "machine": "m1", "view": "v1", "message": "browser.control",
+            "error": "代われませんでした"})
+    };
+    // What is told between the press and the refusal, and whose the tab is then.
+    for (told, button) in [
+        (None, "browser-take"),
+        (Some(acting()), "browser-take"),
+        (Some(held()), "browser-give"),
+    ] {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({}));
+        let sent = hub(&root, cx, &["browser.open", "browser.control"]);
+        at_work(&root, cx, &sent);
+        click(&root, cx, "browser-take");
+        assert_eq!(sent()["to"], "user");
+        if let Some(agent) = told {
+            tell(&root, cx, tabs("t1", agent));
+        }
+        tell(&root, cx, refused());
+        assert!(drawn(cx, button));
+        assert_eq!(drawn(cx, "browser-edge"), button == "browser-take");
+        let sent = again(&root, cx);
+        click(&root, cx, "browser-give");
+        assert_eq!(sent()["to"], "agent", "nothing was asked before");
+    }
+    for (told, button) in [
+        (None, "browser-give"),
+        (Some(held()), "browser-give"),
+        (Some(acting()), "browser-take"),
+    ] {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({}));
+        let sent = hub(&root, cx, &["browser.open", "browser.control"]);
+        at_work(&root, cx, &sent);
+        click(&root, cx, "browser-take");
+        assert_eq!(sent()["to"], "user");
+        tell(&root, cx, tabs("t1", held()));
+        click(&root, cx, "browser-give");
+        assert_eq!(sent()["to"], "agent");
+        if let Some(agent) = told {
+            tell(&root, cx, tabs("t1", agent));
+        }
+        tell(&root, cx, refused());
+        assert!(drawn(cx, button));
+        let sent = again(&root, cx);
+        if button == "browser-give" {
+            assert_eq!(sent()["to"], "user", "it is still the person's");
+        }
+        click(&root, cx, "browser-give");
+        assert_eq!(sent()["to"], "agent");
+    }
+}
+
 // 4: a view that opens again within the time says that the person still has the tab.
 #[test]
 fn the_tab_taken_over_stays_so_as_the_connection_is_back() {
@@ -281,26 +355,12 @@ fn the_tab_taken_over_stays_so_as_the_connection_is_back() {
     assert_eq!(sent()["to"], "user");
     tell(&root, cx, tabs("t1", held()));
 
-    let again = |cx: &mut VisualTestContext, state: Value| {
-        root.update(cx, |root, cx| root.browser_disconnected(cx));
-        let sent = hub(&root, cx, &["browser.open", "browser.control"]);
-        root.update(cx, |root, cx| root.reload_browser(cx));
-        redraw(&root, cx);
-        let asked = sent();
-        assert_eq!(asked["type"], "browser.open");
-        let opened = json!({"type": "browser.opened", "requestId": asked["requestId"], "machine": "m1", "view": "v2"});
-        tell(&root, cx, opened);
-        let mut state = state;
-        state["view"] = "v2".into();
-        tell(&root, cx, state);
-        sent
-    };
-    let sent = again(cx, tabs("t1", held()));
+    let sent = again(&root, cx);
     assert_eq!(sent(), json!({"type": "browser.control", "view": "v2", "to": "user"}));
     // Given back, it is the agent's at the next: the first word of this view is the button's.
     click(&root, cx, "browser-give");
     assert_eq!(sent()["to"], "agent");
-    let sent = again(cx, tabs("t1", held()));
+    let sent = again(&root, cx);
     click(&root, cx, "browser-give");
     assert_eq!(sent()["to"], "agent");
 }
