@@ -143,16 +143,17 @@ gh workflow run stable.yml -R 4rtofl/Gasho.GPUI -f what=cut -f canary=1.122.3
 ```
 
 1. 版を確かめ、だめなら何も変えずに失敗します。断るのは、公開されていない版、コミットが 4rtofl/Gasho.Epic の main の gitlink の履歴に無い版、今の Stable より古い版（同じ版も）、`z` が 100 以上の版、`scripts/stable.ts` が無かったころの版（ビルドの job は、切り出すコミットのスクリプトを動かすため）です
-2. `stable` を、選んだ版のコミットへ付け替えます。前の Stable に直しが入っていて早送りできないときも付け替えます。前の Stable のコミットは、`gpui-stable-v…` のタグに残ります。`stable` にマージしたのにまだ出していない直しがあると、run に warning が出ます
-3. Gasho を 3 つの OS でビルドし、タグ `gpui-stable-v<版>` を付けて公開します。GitHub の latest の印だけを付けません（アプリ・Installer・Worker が、latest を Gasho Canary として読むため）。下書きにも pre-release にもせず、Variable `GPUI_PRERELEASE` は効きません
-4. 出たアプリを確かめてから、4rtofl/Gasho.Epic の `stable.json` の `gpui` にその版（`"gpui": "1.122.400"`）を書く PR を人が出し、マージします。それまで、`https://gasho.4rtofl.org/gpui/stable/latest.json` は前の Stable を返します（[Gasho.Epic の「リリース」](https://github.com/4rtofl/Gasho.Epic/blob/main/docs/release.md)）
+2. 出すコミットの macOS の確かめが通っていることを、Gasho Canary のリリースと同じ `macos-gate.yml` で確かめます（[CONTRIBUTING.md の「macOS の確かめ」](CONTRIBUTING.md#macos-の確かめ)）。まだ終わっていなければ、何も変えずに失敗するので、終わってから同じ版でもう一度動かします。落ちていれば止まり、結果が無ければ、この run の中で確かめます
+3. `stable` を、選んだ版のコミットへ付け替えます。前の Stable に直しが入っていて早送りできないときも付け替えます。前の Stable のコミットは、`gpui-stable-v…` のタグに残ります。`stable` にマージしたのにまだ出していない直しがあると、run に warning が出ます
+4. Gasho を 3 つの OS でビルドし、タグ `gpui-stable-v<版>` を付けて公開します。GitHub の latest の印だけを付けません（アプリ・Installer・Worker が、latest を Gasho Canary として読むため）。下書きにも pre-release にもせず、Variable `GPUI_PRERELEASE` は効きません
+5. 出たアプリを確かめてから、4rtofl/Gasho.Epic の `stable.json` の `gpui` にその版（`"gpui": "1.122.400"`）を書く PR を人が出し、マージします。それまで、`https://gasho.4rtofl.org/gpui/stable/latest.json` は前の Stable を返します（[Gasho.Epic の「リリース」](https://github.com/4rtofl/Gasho.Epic/blob/main/docs/release.md)）
 
 `stable` を付け替えたあとのビルドで失敗したときは、「Re-run failed jobs」か、同じ版の `cut` をもう一度流します。
 
 #### 急ぎの直しを出す
 
 1. 直しを先に main に入れます
-2. それを `stable` へ cherry-pick する PR を出します。sub-issue は main の PR で閉じるので、本文には `Closes` でなく、main に入った PR の番号を書きます。自動ではマージされないので、必須のチェックが通ったら人がマージします
+2. それを `stable` へ cherry-pick する PR を出します。sub-issue は main の PR で閉じるので、本文には `Closes` でなく、main に入った PR の番号を書きます。自動ではマージされないので、必須のチェックが通ったら人がマージします。macOS に関わる直しなら、マージの前に、そのブランチで `macos.yml` を流して確かめます（`gh workflow run macos.yml -R 4rtofl/Gasho.GPUI --ref <ブランチ>`）
 
    ```sh
    git fetch origin
@@ -162,13 +163,13 @@ gh workflow run stable.yml -R 4rtofl/Gasho.GPUI -f what=cut -f canary=1.122.3
    gh pr create -R 4rtofl/Gasho.GPUI --base stable --assignee @me
    ```
 
-3. 直しを出します。前の Stable のあとに `stable` に入った直しから、`z` を 1 上げた版が出ます。直しが無ければ、何も出さずに成功で終わります
+3. 直しを出します。前の Stable のあとに `stable` に入った直しから、`z` を 1 上げた版が出ます。直しが無ければ、何も出さずに成功で終わります。`ci.yml` も `macos.yml` も `stable` への push では流れず、直しのコミットには macOS の結果が無いので、出す前に、この run の中で確かめます。落ちたら、何も出しません
 
    ```sh
    gh workflow run stable.yml -R 4rtofl/Gasho.GPUI -f what=fix
    ```
 
-4. 切り出しの 4 と同じように、確かめてから、`stable.json` の `gpui` を新しい版にする PR を人が出し、マージします
+4. 切り出しの 5 と同じように、確かめてから、`stable.json` の `gpui` を新しい版にする PR を人が出し、マージします
 
 1 つの切り出しから出せる直しは 99 回までです。100 回目は、次の Canary の番号に届くので断ります。タグは付いたのに公開できなかった版は、同じ版の `cut` か、次の `fix` が、先にその版を公開します。
 
@@ -187,7 +188,7 @@ gh workflow run stable.yml -R 4rtofl/Gasho.GPUI -f what=cut -f canary=1.122.3
    rm -r "$dir"
    ```
 
-3. **`stable` のルールセットを作る。** main と同じく、PR（squash だけ）と必須のチェック（`fmt`・`clippy (linux-x64)`・`test (linux-x64)`・`darwin-arm64`・`windows-x64`）を求め、削除と早送りでない push を止めます。`epic-approved` は求めません（sub PR の bot は、既定のブランチへの PR だけを見るため）。bypass は Deploy keys だけにします
+3. **`stable` のルールセットを作る。** main と同じく、PR（squash だけ）と必須のチェック（`fmt`・`clippy (linux-x64)`・`test (linux-x64)`・`windows-x64`）を求め、削除と早送りでない push を止めます。`epic-approved` は求めません（sub PR の bot は、既定のブランチへの PR だけを見るため）。bypass は Deploy keys だけにします。macOS のチェックは入れません。PR では流れないので、入れると `stable` への PR がマージできなくなります。代わりに、出す前に `stable.yml` が確かめます
 
    ```sh
    gh api -X POST repos/4rtofl/Gasho.GPUI/rulesets --input - <<'JSON'
@@ -206,7 +207,6 @@ gh workflow run stable.yml -R 4rtofl/Gasho.GPUI -f what=cut -f canary=1.122.3
          { "context": "fmt", "integration_id": 15368 },
          { "context": "clippy (linux-x64)", "integration_id": 15368 },
          { "context": "test (linux-x64)", "integration_id": 15368 },
-         { "context": "darwin-arm64", "integration_id": 15368 },
          { "context": "windows-x64", "integration_id": 15368 }
        ] } }
      ]

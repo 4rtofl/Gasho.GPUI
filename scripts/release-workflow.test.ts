@@ -21,12 +21,12 @@ const darwin = code("darwin-check.yml");
 /** What every job after the gate asks of it. */
 const READY = "needs.macos.result == 'success' && needs.macos.outputs.ready == 'true'";
 
-/** The text of the job `name`: from its key to the next job's. */
+/** The text of the job `name`: from its key to the next job's, its last line whole. */
 function job(text: string, name: string): string {
   const start = text.indexOf(`\n  ${name}:\n`, text.indexOf("\njobs:\n"));
   assert.notEqual(start, -1, `the job ${name}`);
   const next = text.slice(start + 1).search(/\n  [a-z-]+:\n/);
-  return next === -1 ? text.slice(start) : text.slice(start, start + 1 + next);
+  return next === -1 ? text.slice(start) : text.slice(start, start + 2 + next);
 }
 
 /** The scripts of the `run:` steps, those of several lines too. */

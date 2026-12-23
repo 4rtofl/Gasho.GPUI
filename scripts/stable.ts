@@ -17,10 +17,11 @@
 // today, or from before this file: the jobs after the plan run the scripts of the commit they build. The plan gives them
 // the SHA it checked, not the name of a tag.
 //
-// `stable` is moved before anything is built, by a push of its own that replaces what it was even when it cannot be
-// fast-forwarded (a Stable with fixes on it stays in its tag), unless someone moved it after the plan. When a later job
-// fails, the version has no tag yet, and cutting the same Canary again makes it; a fix is refused until then. A tag pushed
-// without a published release is published by the next run for that version, or by the next fix.
+// `stable` is moved once the macOS check of the commit passed (macos-gate.yml) and before anything is built, by a push of
+// its own that replaces what it was even when it cannot be fast-forwarded (a Stable with fixes on it stays in its tag),
+// unless someone moved it after the plan. When a later job fails, the version has no tag yet, and cutting the same Canary
+// again makes it; a fix is refused until then. A tag pushed without a published release is published by the next run for
+// that version, or by the next fix, when the macOS check of its commit passed too.
 //
 //   WHAT=cut CANARY=1.122.3 node scripts/stable.ts plan     what to release (also fine to run by hand)
 //   WHAT=fix node scripts/stable.ts plan

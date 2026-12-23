@@ -24,7 +24,7 @@ macOS の確かめは、PR では流れません。main への push とリリー
 
 `epic-approved` は CI の job ではなく、Gasho.Epic の bot が PR の head に付けるコミットのステータスです（[4rtofl/Gasho.Epic#894](https://github.com/4rtofl/Gasho.Epic/issues/894)）。承認の要る Epic（Epic の bot が、その Epic の PR に承認を求めるもの）の sub PR には pending が付き、その Epic の PR が承認されると、Epic の bot が success にします。それまでは、ほかのチェックが通っても、自動でも人の手でもマージできません。ほかの PR（承認の要らない Epic の sub PR と、sub PR でない PR）には、`.github/workflows/sub-pr-auto-merge.yml` から動く Gasho.Epic の sub PR の bot（Gasho Triage の App）が、すぐ success を付けます。fork からの PR には付かないので、マージできません（fork からは PR を出さない決まりと同じです）。どの Epic が承認を要るかと、付け方の詳しいことは、[Gasho.Epic の README の「承認の要る Epic の sub PR」](https://github.com/4rtofl/Gasho.Epic/blob/main/README.md#承認の要る-epic-の-sub-prepic-approved)にあります。
 
-Gasho（Stable）の `stable` ブランチのルールセットは、`epic-approved` のほかの 5 つを、同じように求めます。`ci.yml` は、どのブランチへの PR でも走ります。`stable` への PR は、main に入った急ぎの直しの cherry-pick だけで、自動ではマージされず、人がマージします（[README の「Gasho（Stable）を出す」](README.md#gashostableを出す)）。
+Gasho（Stable）の `stable` ブランチのルールセットは、`epic-approved` のほかの 4 つを、同じように求めます。`ci.yml` は、どのブランチへの PR でも走ります。`stable` への PR は、main に入った急ぎの直しの cherry-pick だけで、自動ではマージされず、人がマージします（[README の「Gasho（Stable）を出す」](README.md#gashostableを出す)）。
 
 linux-x64 は、リリースと同じ ubuntu:22.04 のコンテナで組みます。`test (linux-x64)` は、Gasho Canary の dev ビルドをリリースと同じアーカイブにして、要る glibc の版（2.35 まで）も `scripts/check-release.ts` で確かめます。そのアーカイブの `gasho-gpui` を、`launch (ubuntu-22.04)`・`launch (ubuntu-24.04)` が、それぞれの Ubuntu の素のコンテナで起動し、偽の gasho-hub につなぎ、窓を開き、動き続けることを確かめます（`scripts/check-launch.ts`）。`launch` の 2 つは、必須のチェックに入っていません。
 
@@ -58,7 +58,7 @@ macOS のランナーが少なく、PR が空き待ちで止まるので、macOS
 - main で落ちたら、`gh run view <run> --log-failed` で読み、直す PR を出します。たまたま落ちたもの（ネットワークなど）は、`gh run rerun <run> --failed` で流し直します
 - リリースは、出すコミットの macOS の確かめが通っているときだけ公開します（`.github/workflows/macos-gate.yml` と `scripts/macos-ci.ts`）
   - 通っている：そのまま公開へ進みます
-  - 待っている・動いている：その回は公開せず、次の起動（15 分ごと）で見直します
+  - 待っている・動いている：その回は公開せず、次の起動（15 分ごと）で見直します。Gasho（Stable）の `stable.yml` は人が動かすものなので、何も変えずに失敗し、終わってから人がもう一度動かします
   - 落ちている：リリースは失敗で終わります。流し直して通るか、直しが入るまで公開しません
   - 結果が無い：リリースの中で同じ確かめ（`.github/workflows/darwin-check.yml`）を流し、通れば公開します。結果はコミットのステータス `macOS (release)` に残し、次のリリースで同じコミットを流し直しません。たまたま落ちたときは、そのリリースの run を `gh run rerun <run> --failed` で流し直します
 

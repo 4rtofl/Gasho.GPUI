@@ -12,6 +12,8 @@
 # newer one asks for its newer glibc, and does not start on an older one. scripts/check-release.ts refuses a program that
 # needs a glibc newer than 22.04's (2.35).
 #
+# The caller asks macos-gate.yml first whether the macOS check of the commit passed, and calls this only then.
+#
 # What a release has, how macOS's is signed and with which secrets: release.yml and README.md「リリース」.
 name: Release build
 
@@ -60,6 +62,8 @@ permissions:
 
 jobs:
   native:
+    # Here and below not success(), which a job skipped before the caller's could make false.
+    if: ${{ !cancelled() }}
     strategy:
       matrix:
         include:
@@ -135,6 +139,7 @@ jobs:
 
   release:
     needs: native
+    if: ${{ !cancelled() && needs.native.result == 'success' }}
     runs-on: ubuntu-latest
     env:
       PLAN: ${{ inputs.plan }}
