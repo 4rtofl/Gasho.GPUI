@@ -1,0 +1,114 @@
+<!--
+SPDX-FileCopyrightText: 2026 4rtofl
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
+# ページの約束事（`globalThis.gashoHost`）
+
+Gasho Canary のアプリは、wasm32 にも組めます。iPhone のアプリ（[Gasho.iOS](https://github.com/4rtofl/Gasho.iOS)）は、組んだものを WKWebView で表示します（[4rtofl/Gasho.Epic#1661](https://github.com/4rtofl/Gasho.Epic/issues/1661)）。
+
+wasm32 のアプリは、通信・設定の保存・ファイルの選択と共有・通知・バッジを、ページが `globalThis.gashoHost` に置いたもの（ホスト）に頼みます。ページの JavaScript は Cookie のヘッダーを付けられず、ページのオリジンも gasho-hub と違うので、アプリから gasho-hub へ直接はつなげないためです。
+
+この文書を、アプリ（Gasho.GPUI）とホスト（Gasho.iOS など）の約束の正とします。変えるときは、両方のリポジトリの作業の Issue に書いてからにします。
+
+## 形
+
+```ts
+// ページが、アプリを始める前に globalThis.gashoHost に置く。
+interface GashoHost {
+  /** この約束事の番号。アプリの知っている番号と違えば、アプリは始めずに failed を呼ぶ */
+  version: 1;
+  /** 登録のときに gasho-hub に送る、端末の名前（例: "iPhone"） */
+  deviceName: string;
+
+  // 設定
+  /** 最後に保存した JSON の文字列。無ければ null。端末のトークンを含む */
+  config(): string | null;
+  /** 保存する。呼んだ順に処理し、最後に渡したものが残る。保存できなければ reject する */
+  saveConfig(json: string): Promise<void>;
+
+  // 通信
+  /** HTTP の要求を 1 つ送る。応答が返れば、4xx と 5xx でも resolve する。
+   *  つながらない・時間切れ・maxBytes を超えたときは reject する */
+  http(request: HttpRequest): Promise<HttpResponse>;
+  /** WebSocket を開く。返したものの close() を呼んだあとは、on を呼ばない */
+  webSocket(request: SocketRequest, on: (event: SocketEvent) => void): HostSocket;
+
+  // ファイル
+  /** 写真かファイルを選んでもらう。取り消したら空の配列 */
+  pickFiles(): Promise<PickedFile[]>;
+  /** url のファイルを取り、name の名前で共有の画面を出す。取り消したら false */
+  shareFile(request: { url: string; headers: Header[]; name: string }): Promise<boolean>;
+
+  // 通知
+  /** 通知を出す。許されていないなどで出せなければ、理由の文で reject する */
+  notify(notice: { id: string; title: string; body: string }): Promise<void>;
+  /** 通知が押されたら、その id で callback を呼ぶ。アプリが始まる前に押されたものは、登録したときに 1 回渡す */
+  onNotificationOpened(callback: (id: string) => void): void;
+  /** アイコンのバッジの数。0 で消す */
+  setBadge(count: number): void;
+
+  // 起動
+  /** 最初の画面を描いた */
+  ready(): void;
+  /** アプリが始められない、または止まった。message は原因の文 */
+  failed(message: string): void;
+}
+
+type Header = [name: string, value: string];
+
+interface HttpRequest {
+  method: string;
+  url: string;
+  /** Cookie もここに入れる。ホストは、ここに無い Cookie と Origin を付けない */
+  headers: Header[];
+  body: Uint8Array | null;
+  /** manual は 3xx をそのまま返す。follow は 10 回までたどり、ホスト名が変わったら Cookie を付けない */
+  redirects: "follow" | "manual";
+  connectTimeoutMs: number;
+  /** 本文を読み終えるまでの全体の時間。null なら限らない */
+  timeoutMs: number | null;
+  /** 応答の本文の大きさの上限 */
+  maxBytes: number;
+}
+interface HttpResponse {
+  status: number;
+  /** 名前は小文字。Set-Cookie は 1 つずつ別の要素 */
+  headers: Header[];
+  body: Uint8Array;
+}
+
+interface SocketRequest { url: string; headers: Header[]; connectTimeoutMs: number }
+type SocketEvent =
+  | { type: "open" }
+  | { type: "text"; data: string }
+  /** 開いたあとに閉じた、または切れた。切れたときの code は 1006 */
+  | { type: "close"; code: number; reason: string }
+  /** 開けなかった。相手が HTTP で断ったら、status にその番号が入る */
+  | { type: "failed"; status: number | null; message: string };
+interface HostSocket { send(text: string): void; close(): void }
+
+interface PickedFile { name: string; mime: string; bytes: Uint8Array }
+```
+
+## 始まり方
+
+- `gasho-gpui.js` は ES モジュール（`wasm-bindgen --target web`）です。ページは、`globalThis.gashoHost` を置いてから読み込み、既定の export（`init()`）を呼びます。アプリは、それだけで始まります
+- `version` がアプリの知らない番号なら、アプリは始めずに `failed` を呼びます
+
+```html
+<script type="module">
+  import init from "./gasho-gpui.js";
+  globalThis.gashoHost = host;
+  await init({ module_or_path: "./gasho-gpui_bg.wasm" });
+</script>
+```
+
+## ホストを通さないもの
+
+クリップボードは `navigator.clipboard`、リンクは `window.open`、画面が見えているかは `document.visibilityState` と `document.hasFocus()` を使います。どれも gpui_platform_web が直に使っています。WKWebView で動かない所は、ページの側で差し替えます。
+
+## 端末のトークン
+
+`config()`・`saveConfig()` の JSON と、`http`・`webSocket`・`shareFile` の `cookie` のヘッダーには、端末のトークンが入ります。ホストは、これらをログや記録に書きません。
