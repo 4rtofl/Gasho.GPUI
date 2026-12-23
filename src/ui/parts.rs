@@ -720,8 +720,10 @@ fn draw_conversation(root: &mut Root, window: &mut Window, cx: &mut Context<Root
         .flex()
         .flex_col()
         .on_mouse_down(MouseButton::Left, cx.listener(Root::press_text))
+        .on_mouse_up(MouseButton::Left, cx.listener(Root::release_text))
         .on_mouse_down_out(cx.listener(Root::press_out_of_text))
-        .child(area);
+        .child(area)
+        .children(super::trial::plugin_bubble(live, window, cx));
     // The pages go on under the message box's top corners, which takes the pointer there.
     detail::hit_above(conversation.into_any_element(), detail::under_composer(live))
 }
@@ -759,6 +761,7 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
     };
     let viewer_online = live.open_session().is_some_and(|(m, _)| m.connected);
     let window_size = window.viewport_size();
+    let mut file_viewer_drawn = false;
     let viewer = live
         .detail
         .as_ref()
@@ -769,8 +772,13 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
                 let (entry, stops) = (d.media.get(&a.path), &d.viewer_stops);
                 Some(attached_image::render(entry, a, viewer_online, window_size, stops, cx).into_any_element())
             }
-            (None, None) => super::trial::file_viewer(root, viewer_online, window_size, cx),
+            (None, None) => {
+                let file = super::trial::file_viewer(root, viewer_online, window_size, cx);
+                file_viewer_drawn = file.is_some();
+                file
+            }
         });
+    super::tooltip::cover(file_viewer_drawn, cx);
     div()
         .relative()
         .size_full()
