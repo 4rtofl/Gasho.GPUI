@@ -165,9 +165,6 @@ use input::{HistoryNav, InputEvent, Nav, TextInput};
 use parts::Versioned;
 use theme::StatusDot;
 
-/// gasho-hub's own port on this machine: what a person running everything on one machine pairs with.
-const DEFAULT_SERVER: &str = "http://localhost:7742";
-
 /// How many transcript entries to ask for at a time.
 const PAGE: u64 = 50;
 
@@ -2591,12 +2588,10 @@ impl Root {
             roomy: !saved.as_ref().is_some_and(|c| c.session_header_hidden),
             small: false,
         };
-        let (server, kept) = saved.map_or_else(
-            || (DEFAULT_SERVER.into(), config::Sidebar::default()),
-            |c| (c.server, c.sidebar),
-        );
+        let (server, kept) = saved.map(|c| (c.server, c.sidebar)).unzip();
+        let kept: config::Sidebar = kept.unwrap_or_default();
         let inputs = [
-            cx.new(|cx| TextInput::new(false, &server, DEFAULT_SERVER, cx).tab_stop()),
+            cx.new(|cx| auth::server_field(server.as_deref(), cx)),
             cx.new(|cx| TextInput::new(false, &default_name(), "", cx).max_len(60).tab_stop()),
             cx.new(|cx| {
                 TextInput::new(true, "", composer::PROMPT_PLACEHOLDER, cx)
@@ -2713,7 +2708,7 @@ impl Root {
             palette_opener: None,
             dialog_opener: None,
             dialog_focus: dialogs::DialogFocus::default(),
-            show_server: false,
+            show_server: auth::asks_server(server.as_deref()),
             last_opened: HashMap::new(),
             selected: None,
             kept_sidebar: None,
@@ -2949,7 +2944,10 @@ impl Root {
 
     /// Whether every box of the code and the name are filled, for 「登録する」.
     fn pair_ready(&self, cx: &App) -> bool {
-        self.code_value(cx).len() == CODE_GROUPS.iter().sum::<usize>() && !self.value(NAME, cx).is_empty()
+        self.code_value(cx).len() == CODE_GROUPS.iter().sum::<usize>()
+            && !self.value(NAME, cx).is_empty()
+            // A device used by touch starts with no server ([`auth::server_field`]).
+            && !(touch::on() && self.value(URL, cx).is_empty())
     }
 
     /// Opens the server's URL on the pairing form, to change it.

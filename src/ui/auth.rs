@@ -13,12 +13,34 @@ use gpui::{AnyElement, Context, Entity, FontWeight, Hsla, Window, div, prelude::
 
 use super::anim::HoverColorsExt;
 use super::icons::icon;
+use super::input::TextInput;
 use super::tab_stops::focusable;
 use super::theme::{
     BACKGROUND, DESTRUCTIVE, FOREGROUND, MONO, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_2XL, RADIUS_LG, RADIUS_MD, TwText,
     border, border_hover, button, quiet_button,
 };
-use super::{CODE_GROUPS, NAME, Root, Screen, URL};
+use super::{CODE_GROUPS, NAME, Root, Screen, URL, touch};
+
+/// gasho-hub's own port on this machine: what a person running everything on one machine pairs with.
+const DEFAULT_SERVER: &str = "http://localhost:7742";
+/// What a server's URL looks like, as Gasho.Mobile's registration shows it: an address in a Tailscale network.
+const SAMPLE_SERVER: &str = "http://100.64.0.1:7742";
+
+/// The field of the server's URL, holding the one `saved`. With none, it holds this machine's; on a device used by touch,
+/// which runs no gasho-hub, nothing, under a sample.
+pub(super) fn server_field(saved: Option<&str>, cx: &mut Context<TextInput>) -> TextInput {
+    let (first, sample) = if touch::on() {
+        ("", SAMPLE_SERVER)
+    } else {
+        (DEFAULT_SERVER, DEFAULT_SERVER)
+    };
+    TextInput::new(false, saved.unwrap_or(first), sample, cx).tab_stop()
+}
+
+/// Whether the registration's form shows that field from the start: where it has nothing to say of the server.
+pub(super) fn asks_server(saved: Option<&str>) -> bool {
+    saved.is_none() && touch::on()
+}
 
 /// The boxes of a registration code, a character each (gasho-web's `components/ui/otp-input.tsx`, EasyUI's OTP Input
 /// changed for Gasho's codes): the characters of the Gasho server's `codeAlphabet` alone, in capitals, a "-" between
