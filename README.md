@@ -31,7 +31,7 @@ SPDX-License-Identifier: MPL-2.0
 
 ### 接続と設定の保存
 
-アプリは gasho-hub の `/api/` と `/ws/client` に直接つなぎます。覚えた URL で gasho-hub が見つからない場合は、`/.well-known/gasho-hub` で接続先を探します。起動時に保存した登録を確認し、無効になっていれば登録画面に戻ります。最後に開いていた worktree とそのセッションは、次に起動したときに開き直します。その worktree が無くなっていたり、working server がつながっていなかったりするときは、ホームを開きます。ログアウト後も URL と会話の文字サイズ、サイドバーの状態（最後に開いていた worktree を含む）は残ります。
+アプリは gasho-hub の `/api/` と `/ws/client` に直接つなぎます。覚えた URL で gasho-hub が見つからない場合は、`/.well-known/gasho-hub` で接続先を探します。自動で切り替えるのは、同じホストの中と、`http` から `https` への変更だけです。ほかの URL へ移したときは、新しい URL で登録し直します。起動時に保存した登録を確認し、無効になっていれば登録画面に戻ります。最後に開いていた worktree とそのセッションは、次に起動したときに開き直します。その worktree が無くなっていたり、working server がつながっていなかったりするときは、ホームを開きます。ログアウト後も URL と会話の文字サイズ、サイドバーの状態（最後に開いていた worktree を含む）は残ります。
 
 設定ファイルは次の場所に保存します。環境変数 `GASHO_GPUI_CONFIG` にパスを指定すると、そのファイルを使います。
 
@@ -130,7 +130,7 @@ node scripts/release.ts plan      # 次に公開する版を見る（gh が要�
 - 公証：gasho-gpui を zip にまとめて `xcrun notarytool submit --wait`（App Store Connect API のキー）に出し、Accepted でなければ `notarytool log` を出して止まる。単体のプログラムには公証の ticket を staple できないので、Gatekeeper は起動のときにネットで公証を確かめる。tarball の名前と中身は変わらない
 - release.yml の native の job（darwin-arm64）は、6 つの secret を、ビルドして署名する step にだけ渡す。署名したものは、同じ job でリリースと同じ形の tarball にし、`scripts/check-release.ts`（`GASHO_SIGNING_REQUIRED=developer-id`）で確かめる。release の job は Linux で、codesign が無いため
 - secret（下の「公開に要る設定」）が 1 つでも無いと、gasho-gpui はリンカーが付けた ad-hoc 署名のまま出て、native の job に `gasho-gpui is not signed with Developer ID` の warning が出る（足りない secret の名前だけを出す）。6 つがそろっているのに署名か公証に失敗すると、リリースは止まる
-- entitlement は付けない。gasho-gpui は実行時にコードを作らず（JIT を使わない。Metal のシェーダーはビルドのときに作る）、システムのほかのライブラリを読み込まず、`DYLD_*` の環境変数を使わない。窓を開くこと、gasho-hub への通信（外への接続は App Sandbox でないので entitlement が要らない）、通知（notify-rust が macOS の通知センターに出す）も、hardened runtime のままできる
+- entitlement は、プラグインの app の部分を wasmtime で動かすための `com.apple.security.cs.allow-jit` と `com.apple.security.cs.allow-unsigned-executable-memory` だけを付ける（`scripts/gasho-gpui.entitlements`。wasmtime を含むのは Gasho Canary だけ）。wasmtime はコードを置くメモリを `MAP_JIT` なしで確保するので、`allow-jit` だけだと、SIP が有効な Mac では、component を動かしたときに macOS が gasho-gpui を止める（4rtofl/Gasho.Epic#1319）。そのほかは、gasho-gpui は実行時にコードを作らず（Metal のシェーダーはビルドのときに作る）、システムのほかのライブラリを読み込まず、`DYLD_*` の環境変数を使わない。窓を開くこと、gasho-hub への通信（外への接続は App Sandbox でないので entitlement が要らない）、通知（notify-rust が macOS の通知センターに出す）も、hardened runtime のままできる
 - PR の CI（`darwin-arm64` の job）には Apple の secret を渡さない。`GASHO_SIGNING=trial` で、その場で作って捨てる証明書を使い、同じく hardened runtime を付けて（タイムスタンプなし、公証なし）署名し、tarball にして `GASHO_SIGNING_REQUIRED=trial` で確かめる。その tarball から出した gasho-gpui を `scripts/check-launch.ts` で起動し、偽の gasho-hub に `/api/health`・`/api/me`・`/ws/client` でつなぎ、窓を開き、動き続けることを確かめる。`GASHO_SIGNING=ad-hoc` なら署名せず、warning も出さない
 - PR の CI は、cargo test の分を使って数分で作れるよう、`GASHO_NATIVE_PROFILE=dev` の dev ビルドに署名する。署名と確かめの道は release と同じで、違うのはビルドの profile だけ。`GASHO_NATIVE_PROFILE` は CI の darwin-arm64 だけが使い、release.yml では付けない（release ビルドに署名する）
 

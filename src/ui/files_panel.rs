@@ -50,6 +50,7 @@ use super::{
     lazy_rows::lazy_rows,
     pick_text::Pick,
     scrollbar::{ScrollbarsExt, vertical_bar_room},
+    tab_stops::{LINK_KEYS, Stops, act},
     theme::{
         AMBER, AMBER_200, AMBER_400, BACKGROUND, EMERALD_400, FOREGROUND, MONO, MUTED_FG, PRIMARY, PRIMARY_FG,
         RADIUS_LG, RADIUS_SM, RADIUS_XL, RED_400, SKY_400, SURFACE, SURFACE_RAISED, alpha, border, border_hover, edge,
@@ -258,6 +259,8 @@ pub(super) struct Files {
     picks: TextPicks,
     /// The text shown, which takes Ctrl+C once it is clicked.
     text_focus: Option<FocusHandle>,
+    /// The folders over the list or the file, and the rows of the list.
+    pub(super) stops: Stops,
 }
 
 impl Files {
@@ -268,6 +271,13 @@ impl Files {
             source: flags.files_source,
             ..Self::default()
         }
+    }
+
+    /// The row of the list of the folder at `path` that has the focus.
+    fn focused_entry(&self, path: &str, window: &Window) -> Option<usize> {
+        let focused = self.stops.focused_id(window)?;
+        let entry = focused.strip_prefix(ENTRY)?;
+        (self.dir.as_ref()?.entries.iter()).position(|e| join_path(path, &e.name) == entry)
     }
 
     /// What is picked of the Markdown shown.
@@ -312,6 +322,10 @@ impl Files {
                 (key, draft)
             })
             .collect();
+    }
+
+    pub(super) fn forget_drafts(&mut self) {
+        self.drafts.clear();
     }
 
     fn prune_draft(&mut self, key: &FileKey, cx: &App) {
@@ -375,6 +389,17 @@ impl Files {
 impl Root {
     pub(super) fn open_folder(&mut self, path: String, cx: &mut Context<Self>) {
         self.open_panel(SidePanel::Folder { path }, cx);
+    }
+
+    /// Opens the file or the `folder` at `path` from its row.
+    fn open_entry(&mut self, path: &str, folder: bool, cx: &mut Context<Self>) {
+        if folder {
+            self.open_folder(path.to_owned(), cx);
+        } else {
+            // As on gasho-web, ← → then go on to the next image.
+            self.files.focus_image = is_previewed_image(path);
+            self.open_file(path.to_owned(), cx);
+        }
     }
 
     pub(super) fn open_file(&mut self, path: String, cx: &mut Context<Self>) {
@@ -699,6 +724,7 @@ impl Root {
         .detach();
     }
 
+    /// The registration ended: what is written in the files stays, until [`Files::forget_drafts`].
     pub(super) fn panel_file_logout(&mut self, cx: &mut Context<Self>) {
         self.files.release_image(cx);
         // The graphs read are the account's; how its branches are shown is this machine's.
@@ -707,8 +733,31 @@ impl Root {
         self.files = Files {
             wrap: self.files.wrap,
             source: self.files.source,
+            drafts: std::mem::take(&mut self.files.drafts),
             ..Files::default()
         };
+    }
+
+    /// Edits the file at `path` of the session s1 of m1 into `text`, not saved.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn write_file_for_test(&mut self, path: &str, text: &str, cx: &mut Context<Self>) {
+        let key = FileKey {
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            path: path.into(),
+        };
+        self.start_draft(key.clone(), EditableText::new(""), None, cx);
+        self.files.drafts[&key]
+            .input
+            .update(cx, |input, cx| input.set_text(text, cx));
+    }
+
+    /// What the file at `path` of the session s1 of m1 was edited into, while it is not saved.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn file_written_for_test(&self, path: &str, cx: &App) -> Option<String> {
+        (self.files.drafts.iter())
+            .find(|(key, _)| key.machine == "m1" && key.session_id == "s1" && key.path == path)
+            .map(|(_, draft)| draft.input.read(cx).text().to_owned())
     }
 
     /// Writes how the file panel shows its text into `gpui.json`.
@@ -1345,7 +1394,13 @@ fn reload_button(online: bool, loading: bool, layer: &Slots, cx: &Context<Root>)
 
 /// Where the folder (and the file) is (gasho-web's `Breadcrumbs`): the session's folder, then each folder on the way,
 /// each opening its folder, but the one shown.
-fn breadcrumbs(root: &str, folder: &str, file: Option<&str>, cx: &Context<Root>) -> impl IntoElement + use<> {
+fn breadcrumbs(
+    files: &Files,
+    root: &str,
+    folder: &str,
+    file: Option<&str>,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
     let mut crumbs = vec![(root, "")];
     crumbs.extend(path_steps(folder));
     let separator = || icon("chevron-right", 14., MUTED_FG());
@@ -1362,6 +1417,7 @@ fn breadcrumbs(root: &str, folder: &str, file: Option<&str>, cx: &Context<Root>)
             let current = file.is_none() && path == folder;
             let path = path.to_owned();
             let group = SharedString::from(format!("files-crumb/{path}"));
+            let stop = files.stops.stop_in(group.clone(), &files.scroll, cx);
             let color = if current { FOREGROUND() } else { MUTED_FG() };
             div()
                 .flex_none()
@@ -1397,10 +1453,17 @@ fn breadcrumbs(root: &str, folder: &str, file: Option<&str>, cx: &Context<Root>)
                             }
                         })
                         .when(!current, |b| {
+                            let by_key = path.clone();
                             b.cursor_pointer()
                                 .on_click(cx.listener(move |this, _, _, cx| this.open_folder(path.clone(), cx)))
+                                .child(stop.holder(
+                                    LINK_KEYS,
+                                    act(cx, move |this, _, cx| this.open_folder(by_key.clone(), cx)),
+                                ))
                         })
-                        .child(div().min_w_0().child(name.to_owned())),
+                        .child(div().min_w_0().child(name.to_owned()))
+                        .focus_ring(Some(&stop.focus))
+                        .button_outline(),
                 )
         }))
         .when_some(file, |b, file| {
@@ -1419,7 +1482,7 @@ fn breadcrumbs(root: &str, folder: &str, file: Option<&str>, cx: &Context<Root>)
 }
 
 fn render_folder(files: &Files, path: &str, root: &str, shows: &Shows, cx: &Context<Root>) -> AnyElement {
-    let mut body = div().flex().flex_col().child(breadcrumbs(root, path, None, cx));
+    let mut body = div().flex().flex_col().child(breadcrumbs(files, root, path, None, cx));
     if let Some(form) = &files.create {
         let busy = files.creating();
         // As gasho-web's, 作る waits for a name.
@@ -1483,6 +1546,7 @@ fn render_folder(files: &Files, path: &str, root: &str, shows: &Shows, cx: &Cont
         } else {
             let path = path.to_owned();
             let (now, times) = (shows.now, shows.times);
+            let (listed, view) = (path.clone(), cx.entity());
             list = list.child(
                 div()
                     .debug_selector(|| "folder-list".into())
@@ -1490,20 +1554,23 @@ fn render_folder(files: &Files, path: &str, root: &str, shows: &Shows, cx: &Cont
                     .border_1()
                     .border_color(border())
                     .overflow_hidden()
-                    .child(lazy_rows(
-                        dir.entries.len(),
-                        cx.processor(move |root: &mut Root, rows: Range<usize>, _, cx| {
-                            let Some(dir) = &root.files.dir else {
-                                return Vec::new();
-                            };
-                            let first = rows.start;
-                            dir.entries[rows]
-                                .iter()
-                                .enumerate()
-                                .map(|(i, entry)| folder_row(&root.files, &path, entry, first + i, now, times, cx))
-                                .collect()
-                        }),
-                    )),
+                    .child(
+                        lazy_rows(
+                            dir.entries.len(),
+                            cx.processor(move |root: &mut Root, rows: Range<usize>, _, cx| {
+                                let Some(dir) = &root.files.dir else {
+                                    return Vec::new();
+                                };
+                                let first = rows.start;
+                                dir.entries[rows]
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(i, entry)| folder_row(&root.files, &path, entry, first + i, now, times, cx))
+                                    .collect()
+                            }),
+                        )
+                        .focused_from(move |window, cx| view.read(cx).files.focused_entry(&listed, window)),
+                    ),
             );
         }
         if dir.truncated {
@@ -1525,6 +1592,9 @@ fn clock(at: f64) -> String {
     local_time::clock_time(at, local_time::offset_seconds((at / 1000.) as i64))
 }
 
+/// What the id of a row of a folder's list begins with, before where its entry is.
+const ENTRY: &str = "file-tree-entry/";
+
 /// The row `index` of the list of the folder at `path` (gasho-web's `EntryRow`).
 /// `times`: the row says when the file was changed.
 fn folder_row(
@@ -1539,6 +1609,7 @@ fn folder_row(
     let folder = entry.kind == "dir";
     let file = entry.kind == "file";
     let next_path = join_path(path, &entry.name);
+    let stop = (files.stops).stop_in(format!("{ENTRY}{next_path}"), &files.scroll, cx);
     let dirty = files.key(true).is_some_and(|origin| {
         let key = FileKey {
             path: next_path.clone(),
@@ -1569,7 +1640,7 @@ fn folder_row(
         _ => "file-question-mark",
     };
     div()
-        .id(SharedString::from(format!("file-tree-entry/{next_path}")))
+        .id(SharedString::from(format!("{ENTRY}{next_path}")))
         .relative()
         // `divide-y`: a line between the rows, the rows all as high (as the list measures them by the first).
         .pt(px(1.))
@@ -1617,16 +1688,16 @@ fn folder_row(
         })
         .hover_now(move |b| if open { b.bg(SURFACE_RAISED()) } else { b })
         .when(open, |b| {
-            b.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
-                if folder {
-                    this.open_folder(next_path.clone(), cx);
-                } else {
-                    // As on gasho-web, ← → then go on to the next image.
-                    this.files.focus_image = is_previewed_image(&next_path);
-                    this.open_file(next_path.clone(), cx);
-                }
-            }))
+            let by_key = next_path.clone();
+            b.cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| this.open_entry(&next_path, folder, cx)))
+                .child(stop.holder(
+                    LINK_KEYS,
+                    act(cx, move |this, _, cx| this.open_entry(&by_key, folder, cx)),
+                ))
         })
+        .focus_ring(Some(&stop.focus))
+        .button_outline()
         .into_any_element()
 }
 
@@ -1659,10 +1730,11 @@ fn render_file(
     let file = files.file.as_ref();
     let draft = files.draft();
     let dirty = draft.is_some_and(|draft| draft.dirty(cx));
-    let mut body = div()
-        .flex()
-        .flex_col()
-        .child(breadcrumbs(root, parent_path(path), Some(base_name(path)), cx));
+    let mut body =
+        div()
+            .flex()
+            .flex_col()
+            .child(breadcrumbs(files, root, parent_path(path), Some(base_name(path)), cx));
 
     if let Some(file) = file {
         let shown = files.shown.as_ref();
@@ -2177,6 +2249,8 @@ fn line_number(i: usize, width: f32) -> gpui::Div {
         .child((i + 1).to_string())
 }
 
+#[cfg(all(test, target_os = "linux"))]
+mod key_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod picked;
 

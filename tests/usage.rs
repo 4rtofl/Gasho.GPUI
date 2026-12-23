@@ -310,8 +310,21 @@ fn a_day_is_said_until_midnight() {
 fn reads_iso_times() {
     assert_eq!(parse_iso("1970-01-01T00:00:00Z"), Some(0.));
     assert_eq!(parse_iso("2026-01-02T03:04:05.5Z"), Some(1_767_323_045_500.));
-    assert_eq!(parse_iso("2026-01-02T12:04:05+09:00"), Some(1_767_323_045_000.));
+    for offset in ["+09:00", "+0900", "+9"] {
+        assert_eq!(
+            parse_iso(&format!("2026-01-02T12:04:05{offset}")),
+            Some(1_767_323_045_000.),
+            "{offset}"
+        );
+    }
     assert_eq!(parse_iso("nope"), None);
+}
+
+#[test]
+fn a_time_with_japanese_in_its_offset_is_not_read() {
+    for offset in ["+日本", "+9時", "+09時", "+09:0分", "Z日本"] {
+        assert_eq!(parse_iso(&format!("2026-01-02T12:04:05{offset}")), None, "{offset}");
+    }
 }
 
 // The page of an instruction just sent has the time it was sent, as gasho-web's `new Date(at).toISOString()`.

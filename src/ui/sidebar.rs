@@ -19,22 +19,24 @@ use gasho_gpui::worktree::{RepoChoice, Row, WorktreeEntry, WorktreeStatus};
 use std::time::Duration;
 
 use gpui::{
-    Anchor, Animation, AnimationExt, AnyElement, Bounds, Context, Div, ElementId, Entity, FontWeight,
-    HoverListenerMode, Hsla, MouseButton, MouseDownEvent, Pixels, ScrollHandle, SharedString, Stateful, anchored,
-    canvas, deferred, div, point, prelude::*, px, rgba,
+    Anchor, Animation, AnimationExt, AnyElement, App, Bounds, Context, Div, ElementId, Entity, FocusHandle, FontWeight,
+    HoverListenerMode, Hsla, MouseButton, MouseDownEvent, Pixels, ScrollHandle, SharedString, Stateful, Window,
+    anchored, canvas, deferred, div, point, prelude::*, px, rgba,
 };
 
 use gasho_gpui::motion::{Tween, ease};
 
 use super::anim::{self, GroupHoverExt, HoverColors, HoverColorsExt, Hovered, Slots, Turn};
 use super::dialogs::RemoveInTurn;
+use super::focus_ring::FocusRingExt;
 use super::icons::icon;
 use super::session_tabs::Unread;
+use super::tab_stops::{self, BUTTON_KEYS, KeyedExt, Stop, Stops, act, on_keys};
 use super::theme::{
     AMBER, CARD, DESTRUCTIVE, EMERALD, FOREGROUND, NEUTRAL_400, NEUTRAL_DOT, Ping, RADIUS_LG, RADIUS_MD, RING,
     SECONDARY, SIDEBAR_BG, SIDEBAR_BORDER, SUBTLE_FG, StatusDot, TwShadow, TwText, UNKNOWN_DOT, alpha, dot, status_dot,
 };
-use super::{Live, Root, Route, Screen, SidebarState, settings, trial, window_controls};
+use super::{Command, Live, Root, Route, Screen, SidebarState, settings, trial, window_controls};
 use sorting::SortList;
 
 #[cfg(feature = "canary")]
@@ -42,6 +44,8 @@ pub(super) mod add_repo;
 mod filter;
 pub(super) mod heading;
 pub(super) mod items;
+#[cfg(all(test, target_os = "linux"))]
+mod key_tests;
 pub(super) mod more;
 
 pub(super) use heading::{Launching, launch_menu_items};
@@ -302,6 +306,7 @@ fn sortable(
             )
         })
         .when(press, |b| {
+            let keyed = pressed.clone();
             b.on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -309,6 +314,7 @@ fn sortable(
                     this.keep_from_drawer(cx);
                 }),
             )
+            .on_key_down(cx.listener(move |this, event, _, cx| this.sort_focused(event, &keyed.0, &keyed.1, cx)))
         });
     state.sort.item(sorted, id, generation, body).into_any_element()
 }
@@ -363,6 +369,16 @@ fn pages(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
     let state = &root.sidebar;
     let (collapsed, labels, labelled) = (look.collapsed, look.labels, look.labelled());
     let open_page = route_page(&live.route);
+    // Each does what it does pressed by the keys too.
+    let keyed = |row: SidebarRow, id: String, open: Command| {
+        let by_key = open.clone();
+        let stop = state.stops.stop(id, cx);
+        row.on_click(cx.listener(move |this, _, _, cx| this.open_sidebar_item(open.clone(), cx)))
+            .keyed(
+                &stop,
+                act(cx, move |this, _, cx| this.open_sidebar_item(by_key.clone(), cx)),
+            )
+    };
     let row = |id: String, label: &'static str, name: &'static str, badge: Option<String>| {
         item_row(look, id, collapsed.then(|| label.into()))
             .content(lit_icon(name))
@@ -374,9 +390,12 @@ fn pages(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
     // In the order set, without those hidden in 「その他のツール」 (the trial feature `sidebar-items`).
     let items = items::items(live);
     let page = |item: &items::Item| {
-        let open = item.open.clone();
-        row(format!("nav-{}", item.page), item.label, item.icon, item.badge.clone())
-            .on_click(cx.listener(move |this, _, _, cx| this.open_sidebar_item(open.clone(), cx)))
+        let id = format!("nav-{}", item.page);
+        keyed(
+            row(id.clone(), item.label, item.icon, item.badge.clone()),
+            id,
+            item.open.clone(),
+        )
     };
     let more = (!items.hidden.is_empty()).then(|| {
         more::render(
@@ -390,6 +409,7 @@ fn pages(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
                 labels,
             },
             look,
+            &state.stops.stop("nav-more", cx),
             cx,
         )
     });
@@ -400,10 +420,11 @@ fn pages(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
         .gap(px(2.))
         .children(items.shown.iter().map(page))
         .children(more)
-        .child(
-            row("nav-settings".into(), "設定", "settings", None)
-                .on_click(cx.listener(|this, _, _, cx| this.pick_page(Route::Settings, cx))),
-        )
+        .child(keyed(
+            row("nav-settings".into(), "設定", "settings", None),
+            "nav-settings".into(),
+            Command::Go(Route::Settings),
+        ))
         // The drawer has no foot: アカウント is the last of its pages, and opens the accounts' screen (gasho-web's on a
         // phone).
         .when(state.narrow, |b| {
@@ -428,6 +449,7 @@ fn pages(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
                 r,
                 open_page == Some("automations"),
                 look,
+                &state.stops.stop("nav-reactions", cx),
                 cx,
             ))
         })
@@ -440,13 +462,7 @@ fn reactions_section(root: &Root, live: &Live, _: &SidebarLook, cx: &Context<Roo
     let open = route_page(&live.route) == Some("automations");
     div()
         .mx(px(-8.))
-        .child(reactions::section(
-            live,
-            &root.reactions,
-            open,
-            root.sidebar.reactions_folded,
-            cx,
-        ))
+        .child(reactions::section(live, &root.reactions, open, &root.sidebar, cx))
         .into_any_element()
 }
 
@@ -510,6 +526,7 @@ fn title(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
                 !list.narrowed.is_empty() || list.grouping != Grouping::Flat,
                 filter::label(list.repos, list.narrowed, list.grouping),
                 filter,
+                &state.stops.stop("repo-filter", cx),
                 cx,
             ))
             .child(trial::repo_button(root, live, list.ordered, cx))
@@ -518,7 +535,11 @@ fn title(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
                     section_button("order-reset", "list-restart", false, false)
                         .debug_selector(|| "order-reset".into())
                         .tooltip(super::tooltip::text("最後に使った順に戻す"))
-                        .on_click(cx.listener(|this, _, _, cx| this.reset_order(cx))),
+                        .on_click(cx.listener(|this, _, _, cx| this.reset_order(cx)))
+                        .keyed(
+                            &state.stops.stop("order-reset", cx),
+                            act(cx, |this, _, cx| this.reset_order(cx)),
+                        ),
                 )
             })
             .into_any_element()
@@ -582,12 +603,14 @@ fn rows(root: &Root, live: &Live, sidebar_look: &SidebarLook, cx: &Context<Root>
             .flex_col()
             .gap(px(2.))
             .children(nest(rows, list.entries, look.collapsed, &mut |r| {
-                let row = render_row(&list, r, look, several, &unread, cx);
-                if list.open == Some(list.entries[r.index].key.as_str()) {
+                let row = render_row(&list, r, look, several, &unread, state, cx);
+                let key = &list.entries[r.index].key;
+                let row = if list.open == Some(key.as_str()) {
                     state.reveal.at_open_row(row)
                 } else {
                     row
-                }
+                };
+                keyed_row(state, key, r.parent && !look.collapsed, row, cx)
             }));
         // Under its heading, the repository is lit whole.
         let folder = entry.repo_folder.as_deref().filter(|_| list.grouping != Grouping::Repo);
@@ -634,7 +657,7 @@ fn rows(root: &Root, live: &Live, sidebar_look: &SidebarLook, cx: &Context<Root>
                     .flex()
                     .flex_col()
                     .gap(px(2.))
-                    .child(heading::render(group, first, list.entries, live, look, cx))
+                    .child(heading::render(group, first, list.entries, live, look, state, cx))
                     // The pointer holds the heading: the rows under it, as gasho-web's, are not lit by it.
                     .children(
                         rows.iter()
@@ -655,6 +678,8 @@ fn rows(root: &Root, live: &Live, sidebar_look: &SidebarLook, cx: &Context<Root>
         .into_any_element()
 }
 
+/// How high the sidebar's header is.
+const HEADER: f32 = 56.;
 /// The space at the left and right of the sidebar's header, which holds [`logo`].
 const HEADER_PADDING: f32 = 18.;
 
@@ -694,6 +719,9 @@ fn logo(collapsed: bool) -> impl IntoElement {
     }
 }
 
+/// The id of the button the foot holds.
+const FOOT: &str = "sidebar-accounts";
+
 /// What the foot holds: gasho-web's foot holds the アカウント button alone (the sidebar folds with ⌘B and ⌘K's palette),
 /// its name beside it while the sidebar is folded, and `tip` is that.
 fn accounts_button(
@@ -703,12 +731,20 @@ fn accounts_button(
     login: bool,
     at: Rc<Cell<Option<Bounds<Pixels>>>>,
     tip: Option<AnyElement>,
+    stop: &Stop,
 ) -> AnyElement {
     let hovered = entity.clone();
+    let toggle = move |cx: &mut App| {
+        entity.update(cx, |this, cx| {
+            this.sidebar.tip.go();
+            this.toggle_accounts(cx);
+        });
+    };
+    let by_key = toggle.clone();
     div()
         .child(
-            button_row("sidebar-accounts", open)
-                .debug_selector(|| "sidebar-accounts".into())
+            button_row(FOOT, open)
+                .debug_selector(|| FOOT.into())
                 .relative()
                 .child(
                     canvas(move |bounds, _, _| at.set(Some(bounds)), |_, _, _, _| {})
@@ -755,12 +791,8 @@ fn accounts_button(
                         }),
                 )
                 .when(!collapsed, |b| b.child("アカウント"))
-                .on_click(move |_, _, cx| {
-                    entity.update(cx, |this, cx| {
-                        this.sidebar.tip.go();
-                        this.toggle_accounts(cx);
-                    });
-                }),
+                .on_click(move |_, _, cx| toggle(cx))
+                .keyed(stop, move |_, cx| by_key(cx)),
         )
         .children(tip)
         .into_any_element()
@@ -796,6 +828,7 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
     let width = state.shown_width();
     let login = super::accounts::needs_login(&live.machines.list, super::accounts::unified());
     let (tip, at) = (state.tip.render(), state.tip.accounts.clone());
+    let foot = state.stops.stop(FOOT, cx);
     let sidebar = Sidebar::new("sidebar")
         .collapsed(state.collapsed)
         .mobile_open(state.drawer)
@@ -815,7 +848,7 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
         .metrics(move |m| {
             m.expanded_width = width;
             m.collapsed_width = COLLAPSED;
-            m.header_height = 56.;
+            m.header_height = HEADER;
             m.header_padding_x = Some(HEADER_PADDING);
             m.radius = Some(RADIUS_LG);
             m.radius_small = Some(RADIUS_MD);
@@ -870,7 +903,7 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
             tests::TIP_SAID.with(|said| said.borrow_mut().push(label.to_string()));
             super::tooltip::face(label.clone()).into_any_element()
         })
-        .footer_with(move |look, _, _| accounts_button(entity, look.collapsed, accounts_open, login, at, tip));
+        .footer_with(move |look, _, _| accounts_button(entity, look.collapsed, accounts_open, login, at, tip, &foot));
     if in_settings { sidebar } else { sidebar.header(logo) }
 }
 
@@ -891,7 +924,7 @@ pub enum TopBar {
 /// sidebar over the page, what `shows`, and 「再接続中…」 while the connection is down (`connected`: up). While the
 /// window has the app's titlebar, the window's buttons are at its right, and it drags the window where nothing is
 /// pressed.
-pub fn render_top_bar(connected: bool, shows: TopBar, cx: &Context<Root>) -> impl IntoElement + use<> {
+pub fn render_top_bar(connected: bool, shows: TopBar, stops: &Stops, cx: &Context<Root>) -> impl IntoElement + use<> {
     let controls = window_controls::shown();
     let trigger =
             // `dark:text-neutral-400 transition-colors dark:hover:bg-neutral-800 dark:hover:text-white`.
@@ -906,6 +939,12 @@ pub fn render_top_bar(connected: bool, shows: TopBar, cx: &Context<Root>) -> imp
                 })
                 .icon(|size, color| icon("panel-left", f32::from(size), color).into_any_element())
                 .on_click(cx.listener(|this, _, _, cx| this.open_drawer(cx)));
+    // egpui's keeps the focus of its button to itself: what is around it tells that it has the keys.
+    let around = stops
+        .stop("sidebar-open", cx)
+        .around(div().id("sidebar-opener"))
+        .flex_none();
+    let trigger = on_keys(around, BUTTON_KEYS, act(cx, |this, _, cx| this.open_drawer(cx))).child(trigger);
     let bar = div()
         .debug_selector(|| "top-bar".into())
         .relative()
@@ -1029,10 +1068,15 @@ pub(super) fn button_row(id: impl Into<ElementId>, active: bool) -> Hovered<Stat
 }
 
 /// A row of the sidebar that egpui's grounds glide to, `id`, with `tip` beside it under the pointer while the sidebar is
-/// folded, or if it tells something besides. It takes no focus of its own: the keys stay with [`Root`].
+/// folded, or if it tells something besides. It takes no focus of its own: Tab comes to it by its
+/// [`KeyedExt`].
 pub(super) fn item_row(look: &SidebarLook, id: impl Into<SharedString>, tip: Option<SharedString>) -> SidebarRow {
     let id = id.into();
-    SidebarRow::new(look, id.clone()).selector(id).tip(tip).focusable(false)
+    SidebarRow::new(look, id.clone())
+        .selector(id)
+        .tip(tip)
+        .focusable(false)
+        .rounded(px(RADIUS_LG))
 }
 
 /// gasho-web's sidebar tooltip (`tip`): 10 to the right of the row the pointer came over and level with its middle,
@@ -1189,7 +1233,58 @@ pub(super) fn worktree_dot(entry: &WorktreeEntry, unread: &Unread) -> StatusDot 
     }
 }
 
-fn render_row(list: &List, row: &Row, look: Look, several: bool, unread: &Unread, cx: &Context<Root>) -> AnyElement {
+impl SidebarState {
+    /// Brings the control that has the focus into view: one of the list in it, and one of the part that stays where that
+    /// scrolls with the list, from the header down ([`LIST_MIN`]). The foot is always in view.
+    pub(super) fn reveal_focused(&self, window: &Window, cx: &App) {
+        let Some(stop) = self.stops.focused_stop(window) else {
+            return;
+        };
+        let as_one = self.list_scroll.bounds().top() <= px(HEADER);
+        if stop.within.is_some() || as_one && stop.focus != self.stops.get(FOOT, cx) {
+            tab_stops::reveal(stop.bounds(), [&self.list_scroll]);
+        }
+    }
+}
+
+/// The worktree `key`'s `row` with what gives it the keys, and, when it folds those nested under it (`folds`), what gives
+/// them to the mark that does: over the row itself, which is drawn only while it is in view.
+fn keyed_row(state: &SidebarState, key: &str, folds: bool, row: AnyElement, cx: &Context<Root>) -> AnyElement {
+    let stop = |id: String| state.stops.stop_in(id, &state.list_scroll, cx);
+    let (open, fold) = (key.to_owned(), key.to_owned());
+    let row_stop = stop(format!("worktree-{key}"));
+    div()
+        .relative()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .rounded(px(RADIUS_LG))
+        .child(row_stop.holder(BUTTON_KEYS, act(cx, move |this, _, cx| this.pick_worktree(&open, cx))))
+        .child(row)
+        .when(folds, |b| {
+            b.child(stop(fold_id(key)).holder(
+                BUTTON_KEYS,
+                act(cx, move |this, _, cx| this.toggle_fold_worktree(&fold, cx)),
+            ))
+        })
+        .focus_ring(Some(&row_stop.focus))
+        .into_any_element()
+}
+
+/// The id of the mark that folds those nested under the worktree `key`.
+fn fold_id(key: &str) -> String {
+    format!("fold-{key}")
+}
+
+fn render_row(
+    list: &List,
+    row: &Row,
+    look: Look,
+    several: bool,
+    unread: &Unread,
+    state: &SidebarState,
+    cx: &Context<Root>,
+) -> AnyElement {
     let entry = &list.entries[row.index];
     let style = RowStyle {
         open: list.open == Some(entry.key.as_str()),
@@ -1198,6 +1293,8 @@ fn render_row(list: &List, row: &Row, look: Look, several: bool, unread: &Unread
         dot: worktree_dot(entry, unread),
         several,
         grouping: list.grouping,
+        fold: (row.parent && !look.collapsed)
+            .then(|| state.stops.stop_in(fold_id(&entry.key), &state.list_scroll, cx).focus),
     };
     // Sorting and keyboard navigation need every row's bounds. The sliding highlight also needs the open
     // row's contents, even before it scrolls into view.
@@ -1248,6 +1345,8 @@ struct RowStyle {
     dot: StatusDot,
     several: bool,
     grouping: Grouping,
+    /// The focus of the mark that folds those nested under it, where it has one.
+    fold: Option<FocusHandle>,
 }
 
 /// What a worktree's row tells at its right (gasho-web's `worktreeRow`): that it is removed in the background, that its
@@ -1272,6 +1371,7 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
         dot,
         several,
         grouping,
+        fold: fold_focus,
         ..
     } = style;
     let description = (grouping != Grouping::Repo)
@@ -1374,13 +1474,14 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
             .items_center()
             .child(
                 div()
-                    .id(SharedString::from(format!("fold-{}", entry.key)))
+                    .id(SharedString::from(fold_id(&entry.key)))
                     .debug_selector({
                         let key = entry.key.clone();
-                        move || format!("fold-{key}")
+                        move || fold_id(&key)
                     })
                     .w(px(16.))
                     .h(px(24.))
+                    .rounded(px(4.))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -1393,7 +1494,8 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
                             this.toggle_fold_worktree(&key, cx);
                         }
                         cx.stop_propagation();
-                    })),
+                    }))
+                    .focus_ring(fold_focus.as_ref()),
             )
     });
     div().relative().child(button).children(fold).into_any_element()

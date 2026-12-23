@@ -69,7 +69,11 @@ pub(super) fn focus_by_last_input(handle: &FocusHandle, window: &mut Window, cx:
 
 /// Whether the focus that `focus` has came by the keyboard, as `:focus-visible` finds it of a button.
 pub(super) fn focus_visible(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
-    focus.is_focused(window) && cx.try_global::<LastInput>() == Some(&LastInput::Keyboard)
+    focus.is_focused(window) && by_keyboard(cx)
+}
+
+fn by_keyboard(cx: &App) -> bool {
+    cx.try_global::<LastInput>() == Some(&LastInput::Keyboard)
 }
 
 /// The ring around a control within `bounds`, with corners of `radii`: its outer edge and its corners.
@@ -182,6 +186,8 @@ pub(super) struct Ringed<E> {
     outline: Option<f32>,
     /// Inside the control's edge (`ring-inset`), not outside it.
     inset: bool,
+    /// While the focus is anywhere in the element ([`Ringed::around`]), not on it alone.
+    around: bool,
 }
 
 /// gasho-web's `focus-visible:ring-2 focus-visible:ring-ring/50`.
@@ -195,6 +201,7 @@ pub(super) trait FocusRingExt: Styled + IntoElement + Sized {
             color: alpha(RING(), 0x80).into(),
             outline: None,
             inset: false,
+            around: false,
         }
     }
 }
@@ -217,6 +224,12 @@ impl<E> Ringed<E> {
     /// The ring inside the control's edge (`focus-visible:ring-inset`).
     pub(super) fn inset(mut self) -> Self {
         self.inset = true;
+        self
+    }
+
+    /// The ring of a control of egpui's inside, whose focus is its own: while the focus is anywhere in the element.
+    pub(super) fn around(mut self) -> Self {
+        self.around = true;
         self
     }
 
@@ -302,11 +315,9 @@ impl<E: Styled + IntoElement + 'static> Element for Ringed<E> {
         cx: &mut App,
     ) {
         element.paint(window, cx);
-        if self
-            .focus
-            .as_ref()
-            .is_some_and(|focus| focus_visible(focus, window, cx))
-        {
+        if self.focus.as_ref().is_some_and(|focus| {
+            focus_visible(focus, window, cx) || (self.around && by_keyboard(cx) && focus.contains_focused(window, cx))
+        }) {
             let radii = Corners {
                 top_left: radii.top_left.unwrap_or_default(),
                 top_right: radii.top_right.unwrap_or_default(),
