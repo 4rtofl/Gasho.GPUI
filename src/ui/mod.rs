@@ -98,6 +98,7 @@ mod test_hub;
 mod theme;
 mod toolbar_keys;
 mod tooltip;
+mod touch;
 mod trail;
 mod trial;
 mod unanswered;

@@ -51,6 +51,9 @@ pub const REACTIONS: bool = false;
 /// ctrl-enter-send: neither the settings' 「一般」 nor the choice saved is seen, and Enter sends.
 pub const CTRL_ENTER_SEND: bool = false;
 
+/// touch: a device used by touch is drawn and pressed as any other.
+pub const TOUCH: bool = false;
+
 /// cvp-model-label: no 「CVP」 after a model, and no account is set as in the Cyber Verification Program from the list.
 pub const CVP_MODEL_LABEL: bool = false;
 

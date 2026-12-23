@@ -2104,7 +2104,8 @@ impl Render for TextInput {
                     .line_height(px(20.))
             })
             .when(self.prompt, |b| {
-                b.px(px(12.))
+                b.debug_selector(|| "message-input".into())
+                    .px(px(12.))
                     .py(px(8.))
                     .border_0()
                     .bg(gpui::transparent_black())

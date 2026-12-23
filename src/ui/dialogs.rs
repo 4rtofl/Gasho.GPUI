@@ -3045,6 +3045,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                     .shadow(TwShadow::Xl.layers()),
                 div()
                     .id("context-menu")
+                    .debug_selector(|| "context-menu".into())
                     .occlude()
                     .p(px(6.))
                     .border_1()

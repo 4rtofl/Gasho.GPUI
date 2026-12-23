@@ -1,0 +1,605 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! The window as on an iPhone (4rtofl/Gasho.GPUI#829): 402 by 874, its top 62 and its foot 34 out of what is seen, and
+//! more of its foot once the keyboard is up.
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use gasho_gpui::worktree;
+use gpui::{
+    Autocapitalize, Bounds, ClipboardItem, Context, Entity, EntityInputHandler, Focusable, Pixels, Point, Render,
+    ScrollHandle, TestAppContext, TouchEvent, TouchId, TouchPhase, VisualTestContext, Window, div, point, prelude::*,
+    px, size,
+};
+use serde_json::{Value, json};
+
+use super::super::anchored_list::{AnchoredList, Side};
+use super::super::anim::hover_seen;
+use super::super::auth::code_input;
+use super::super::dialogs::Menu;
+use super::super::input::{InputEvent, TextInput};
+use super::super::parts::window_for_test;
+use super::super::tests::root_for_test;
+use super::super::{INPUT, Root, Route, Screen, URL, WORKTREE_NAME};
+use super::set_for_test;
+
+const WIDTH: f32 = 402.;
+const HEIGHT: f32 = 874.;
+/// What the status bar takes, and the home indicator.
+const TOP: f32 = 62.;
+const FOOT: f32 = 34.;
+/// Where the keyboard starts.
+const KEYBOARD: f32 = 538.;
+
+/// The window on s1 of m1, whose worktree /r1 runs s1 and s2, and /r2 s3; `touch`: used by touch. `turns` instructions
+/// were sent in s1.
+fn window(app: &mut TestAppContext, touch: bool, turns: usize) -> (Entity<Root>, &mut VisualTestContext) {
+    set_for_test(touch);
+    let session = |id: &str, path: &str, last: f64| {
+        json!({
+            "sessionId": id, "managed": true, "cwd": path, "status": "idle", "lastActivityAt": last, "startedAt": last,
+            "worktree": {"path": path, "repo": path, "branch": id},
+            "github": {"owner": "o", "name": path.trim_start_matches('/')},
+        })
+    };
+    let machines = json!([{
+        "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.60.0",
+        "sessions": [session("s1", "/r1", 300.), session("s2", "/r1", 250.), session("s3", "/r2", 200.)]
+    }]);
+    let entries: Vec<Value> = (0..turns)
+        .map(|i| {
+            json!({"uuid": format!("e{i}"), "role": "user", "blocks": [{"type": "text", "text": format!("{i} 番目の指示")}]})
+        })
+        .collect();
+    let (root, cx) = window_for_test(app, move |cx| {
+        let mut root = root_for_test("m1", "s1", cx);
+        root.sidebar.grouping = worktree::grouping::Grouping::Repo;
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        live.machines.list = serde_json::from_value(machines).expect("a machine");
+        live.follow_open_session();
+        let transcript = &mut live.detail.as_mut().expect("the session is open").transcript;
+        transcript.entries = serde_json::from_value(json!(entries)).expect("entries");
+        root
+    });
+    root.update(cx, |root, cx| root.sync_forms(cx));
+    cx.update(|window, _| window.activate_window());
+    cx.simulate_resize(size(px(WIDTH), px(HEIGHT)));
+    see(&root, cx, HEIGHT - FOOT);
+    (root, cx)
+}
+
+/// The window is seen from under the status bar down to `foot`.
+fn see(root: &Entity<Root>, cx: &mut VisualTestContext, foot: f32) {
+    let window = cx.update(|window, _| window.window_handle());
+    let seen = Bounds::from_corners(point(px(0.), px(TOP)), point(px(WIDTH), px(foot)));
+    cx.simulate_window_visual_viewport_change(window, seen);
+    settle(root, cx);
+}
+
+/// Drawn again once what moves has come to rest.
+fn settle(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    for _ in 0..2 {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        root.update(cx, |root, cx| {
+            root.parts.conversation.update(cx, |_, cx| cx.notify());
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+}
+
+fn laid(cx: &mut VisualTestContext, selector: &str) -> Bounds<Pixels> {
+    let selector: &'static str = selector.to_owned().leak();
+    cx.debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is not drawn"))
+}
+
+/// That `selector` lies in what is seen of the window, down to `foot`.
+#[track_caller]
+fn assert_seen(cx: &mut VisualTestContext, selector: &str, foot: f32) {
+    let bounds = laid(cx, selector);
+    assert!(
+        bounds.top() >= px(TOP)
+            && bounds.bottom() <= px(foot)
+            && bounds.left() >= px(0.)
+            && bounds.right() <= px(WIDTH),
+        "{selector} at {bounds:?}, seen from {TOP} to {foot}"
+    );
+}
+
+thread_local! {
+    static TOUCHES: Cell<u64> = const { Cell::new(0) };
+}
+
+fn send(cx: &mut VisualTestContext, phase: TouchPhase, position: Point<Pixels>) {
+    if phase == TouchPhase::Started {
+        TOUCHES.set(TOUCHES.get() + 1);
+    }
+    cx.simulate_event(TouchEvent {
+        id: TouchId(TOUCHES.get()),
+        phase,
+        position,
+        predicted_position: None,
+        force: None,
+    });
+}
+
+fn tap(cx: &mut VisualTestContext, at: Point<Pixels>) {
+    send(cx, TouchPhase::Started, at);
+    send(cx, TouchPhase::Ended, at);
+}
+
+/// The finger rests at `at` until it is taken for a long press, and is still down.
+fn press_long(cx: &mut VisualTestContext, at: Point<Pixels>) {
+    send(cx, TouchPhase::Started, at);
+    cx.executor().advance_clock(Duration::from_millis(600));
+    cx.run_until_parked();
+}
+
+fn input(root: &Entity<Root>, cx: &mut VisualTestContext) -> Entity<TextInput> {
+    root.read_with(cx, |root, _| root.inputs[INPUT].clone())
+}
+
+/// Whether the platform has the keyboard up: the field with the focus takes text.
+fn keyboard_up(field: &Entity<TextInput>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| {
+        field.update(cx, |field, cx| {
+            field.focus_handle(cx).is_focused(window) && field.accepts_text_input(window, cx)
+        })
+    })
+}
+
+fn open_session(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
+    root.read_with(cx, |root, _| match &root.screen {
+        Screen::Connected(live) => match &live.route {
+            Route::Session { session_id, .. } => Some(session_id.clone()),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+fn scrolled(root: &Entity<Root>, cx: &mut VisualTestContext) -> (Pixels, Pixels) {
+    root.read_with(cx, |root, _| {
+        let scroll = &root.detail_ref().expect("the session is open").scroll;
+        (scroll.offset().y, scroll.max_offset().y)
+    })
+}
+
+// 完了の条件 1.
+#[test]
+fn the_bar_the_drawer_the_message_box_and_a_dialog_lie_in_what_is_seen_of_the_window() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, true, 0);
+    let foot = HEIGHT - FOOT;
+    for selector in ["top-bar", "composer-column", "send"] {
+        assert_seen(cx, selector, foot);
+    }
+    assert_eq!(laid(cx, "top-bar").top(), px(TOP), "right under the status bar");
+
+    root.update(cx, |root, cx| root.open_drawer(cx));
+    settle(&root, cx);
+    for selector in ["sidebar-logo", "list-title", "sidebar-list"] {
+        assert_seen(cx, selector, foot);
+    }
+    let drawer = laid(cx, "drawer");
+    assert_eq!(
+        (drawer.top(), drawer.bottom()),
+        (px(0.), px(HEIGHT)),
+        "its ground goes on to the window's edges"
+    );
+    root.update(cx, |root, cx| root.close_drawer(cx));
+    settle(&root, cx);
+
+    see(&root, cx, 330.);
+    cx.update(|window, cx| {
+        root.update(cx, |root, cx| {
+            root.open_worktree_name(&worktree::key("m1", "/r1"), window, cx)
+        })
+    });
+    settle(&root, cx);
+    for selector in ["worktree-name-place", "worktree-name-cancel", "worktree-name-save"] {
+        assert_seen(cx, selector, 330.);
+    }
+}
+
+// 完了の条件 2.
+#[test]
+fn the_message_box_rises_over_the_keyboard_and_goes_back_the_conversation_staying_at_its_end() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, true, 60);
+    root.update(cx, |root, _| root.detail_mut().expect("open").scroll_to_bottom());
+    settle(&root, cx);
+    let before = ["top-bar", "composer-column", "send"].map(|selector| laid(cx, selector));
+    let (end, most) = scrolled(&root, cx);
+    assert!(
+        most > px(400.) && (end + most).abs() < px(1.),
+        "at its end: {end} of {most}"
+    );
+
+    see(&root, cx, KEYBOARD);
+    assert_seen(cx, "composer-column", KEYBOARD);
+    assert_seen(cx, "send", KEYBOARD);
+    let (at, most) = scrolled(&root, cx);
+    assert!((at + most).abs() < px(1.), "still at its end: {at} of {most}");
+
+    see(&root, cx, HEIGHT - FOOT);
+    let after = ["top-bar", "composer-column", "send"].map(|selector| laid(cx, selector));
+    assert_eq!(after, before);
+
+    // Read further up, it stays where it is read.
+    root.update(cx, |root, _| {
+        let scroll = &root.detail_ref().expect("open").scroll;
+        scroll.set_offset(point(px(0.), px(-200.)));
+    });
+    settle(&root, cx);
+    see(&root, cx, KEYBOARD);
+    assert_eq!(scrolled(&root, cx).0, px(-200.));
+}
+
+/// A button low in the window, and the list it opened.
+struct Opened {
+    scroll: ScrollHandle,
+}
+
+impl Render for Opened {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let rows = (0..20)
+            .map(|_| div().flex_none().w_full().h(px(48.)).into_any_element())
+            .collect();
+        div().size_full().child(
+            div()
+                .absolute()
+                .left(px(20.))
+                .top(px(440.))
+                .size(px(36.))
+                .child(AnchoredList::new("list", Side::Roomier, 280., &self.scroll, rows)),
+        )
+    }
+}
+
+// 完了の条件 3.
+#[test]
+fn a_menu_and_a_popover_open_in_what_the_keyboard_leaves_of_the_window() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, true, 0);
+    see(&root, cx, KEYBOARD);
+    for at in [point(px(380.), px(KEYBOARD - 10.)), point(px(380.), px(TOP - 40.))] {
+        root.update(cx, |root, cx| {
+            root.open_worktree_menu(&worktree::key("m1", "/r1"), at, cx)
+        });
+        settle(&root, cx);
+        assert_seen(cx, "context-menu", KEYBOARD);
+    }
+
+    let mut app = TestAppContext::single();
+    let (_, cx) = app.add_window_view(|_, _| Opened {
+        scroll: ScrollHandle::new(),
+    });
+    cx.simulate_resize(size(px(WIDTH), px(HEIGHT)));
+    let window = cx.update(|window, _| window.window_handle());
+    let seen = Bounds::from_corners(point(px(0.), px(TOP)), point(px(WIDTH), px(KEYBOARD)));
+    cx.simulate_window_visual_viewport_change(window, seen);
+    cx.run_until_parked();
+    assert_seen(cx, "list", KEYBOARD);
+    assert!(
+        laid(cx, "list").bottom() <= px(440.),
+        "over its button, where the room is"
+    );
+}
+
+#[test]
+fn what_runs_out_of_the_seen_part_is_moved_in_by_its_margin() {
+    let seen = Bounds::from_corners(point(px(0.), px(62.)), point(px(402.), px(538.)));
+    let moved = |left: f32, top: f32, width: f32, height: f32| {
+        let by = super::shift(
+            Bounds::new(point(px(left), px(top)), size(px(width), px(height))),
+            seen,
+            px(8.),
+        );
+        (left + f32::from(by.x), top + f32::from(by.y))
+    };
+    assert_eq!(moved(50., 100., 200., 100.), (50., 100.), "in it, it stays");
+    assert_eq!(moved(300., 500., 200., 100.), (194., 430.));
+    assert_eq!(moved(-20., 10., 200., 100.), (8., 70.));
+    assert_eq!(moved(10., 100., 200., 900.), (10., 70.), "too high, its top is seen");
+}
+
+// 完了の条件 4.
+#[test]
+fn a_long_press_on_a_row_a_heading_and_a_tab_opens_its_menu_and_presses_nothing_as_the_finger_lifts() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, true, 0);
+    let opened = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+        root.read_with(cx, |root, _| {
+            root.menu.as_ref().map(|open| match &open.menu {
+                Menu::Worktree(key) | Menu::WorktreeInRepo { key, .. } => format!("row {key}"),
+                Menu::Repo { path, .. } => format!("heading {path}"),
+                Menu::Session { session_id, .. } => format!("tab {session_id}"),
+                _ => "another".to_owned(),
+            })
+        })
+    };
+    let hold = |root: &Entity<Root>, cx: &mut VisualTestContext, selector: &str| {
+        let at = laid(cx, selector).center();
+        press_long(cx, at);
+        let while_down = opened(root, cx);
+        send(cx, TouchPhase::Ended, at);
+        settle(root, cx);
+        let after = opened(root, cx);
+        assert_eq!(while_down, after, "{selector}: the menu stays as the finger lifts");
+        root.update(cx, |root, cx| root.close_menu(cx));
+        settle(root, cx);
+        after
+    };
+
+    assert_eq!(hold(&root, cx, "tab-s2").as_deref(), Some("tab s2"));
+    assert_eq!(open_session(&root, cx).as_deref(), Some("s1"), "the tab is not pressed");
+
+    root.update(cx, |root, cx| root.open_drawer(cx));
+    settle(&root, cx);
+    let row = worktree::key("m1", "/r2");
+    assert_eq!(hold(&root, cx, &format!("worktree-{row}")), Some(format!("row {row}")));
+    assert_eq!(open_session(&root, cx).as_deref(), Some("s1"), "the row is not pressed");
+    assert!(
+        root.read_with(cx, |root, _| root.sidebar.drawer),
+        "nor the drawer closed"
+    );
+    assert_eq!(hold(&root, cx, "heading-m1\u{1f}/r2").as_deref(), Some("heading /r2"));
+    laid(cx, &format!("worktree-{row}"));
+
+    // Touched and let go at once, each is pressed as before.
+    let at = laid(cx, &format!("worktree-{row}")).center();
+    tap(cx, at);
+    settle(&root, cx);
+    assert_eq!(open_session(&root, cx).as_deref(), Some("s3"));
+}
+
+// 完了の条件 5.
+#[test]
+fn a_long_press_on_a_field_pastes_copies_cuts_and_selects_all() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, true, 0);
+    let field = input(&root, cx);
+    let text = |cx: &mut VisualTestContext| field.read_with(cx, |field, _| field.text().to_owned());
+    let hold = |cx: &mut VisualTestContext| {
+        let at = laid(cx, "message-input").center();
+        press_long(cx, at);
+        send(cx, TouchPhase::Ended, at);
+        settle(&root, cx);
+    };
+    let pick = |cx: &mut VisualTestContext, item: &str| {
+        let at = laid(cx, item).center();
+        tap(cx, at);
+        settle(&root, cx);
+    };
+    let kept = |cx: &mut VisualTestContext| cx.read_from_clipboard().and_then(|item| item.text());
+
+    field.update(cx, |field, cx| field.set_text_at("前後", "前".len(), cx));
+    cx.write_to_clipboard(ClipboardItem::new_string("中".into()));
+    settle(&root, cx);
+    hold(cx);
+    assert_seen(cx, "input-menu", HEIGHT - FOOT);
+    pick(cx, "input-menu-paste");
+    assert_eq!(text(cx), "前中後", "where the cursor is");
+    assert!(cx.debug_bounds("input-menu").is_none(), "the menu closes");
+
+    hold(cx);
+    pick(cx, "input-menu-select-all");
+    pick(cx, "input-menu-copy");
+    assert_eq!((kept(cx).as_deref(), text(cx).as_str()), (Some("前中後"), "前中後"));
+
+    cx.write_to_clipboard(ClipboardItem::new_string("ほか".into()));
+    hold(cx);
+    pick(cx, "input-menu-select-all");
+    pick(cx, "input-menu-cut");
+    assert_eq!((kept(cx).as_deref(), text(cx).as_str()), (Some("前中後"), ""));
+}
+
+/// How many times the message box asked to be sent.
+fn submits(field: &Entity<TextInput>, cx: &mut VisualTestContext) -> Rc<Cell<usize>> {
+    let sent = Rc::new(Cell::new(0));
+    let count = sent.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(field, move |_, event: &InputEvent, _| {
+            if matches!(event, InputEvent::Submit) {
+                count.set(count.get() + 1);
+            }
+        })
+        .detach();
+    });
+    sent
+}
+
+// 完了の条件 6.
+#[test]
+fn the_return_key_breaks_the_line_and_ctrl_or_command_with_it_sends() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, true, 0);
+    let field = input(&root, cx);
+    let sent = submits(&field, cx);
+    let at = laid(cx, "message-input").center();
+    tap(cx, at);
+    field.update(cx, |field, cx| field.set_text("一行目", cx));
+    settle(&root, cx);
+    cx.simulate_keystrokes("enter");
+    assert_eq!(sent.get(), 0);
+    assert_eq!(field.read_with(cx, |field, _| field.text().to_owned()), "一行目\n");
+    cx.simulate_keystrokes("ctrl-enter");
+    assert_eq!(sent.get(), 1);
+    cx.simulate_keystrokes("cmd-enter");
+    assert_eq!(sent.get(), 2);
+    assert_eq!(field.read_with(cx, |field, _| field.text().to_owned()), "一行目\n");
+}
+
+// 完了の条件 7.
+#[test]
+fn the_keyboard_comes_as_a_field_is_touched_and_not_as_a_screen_opens() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, true, 0);
+    let field = input(&root, cx);
+    assert!(!keyboard_up(&field, cx), "as the app opens");
+    let at = laid(cx, "message-input").center();
+    tap(cx, at);
+    assert!(keyboard_up(&field, cx), "touched");
+
+    let tab = laid(cx, "tab-s2").center();
+    tap(cx, tab);
+    settle(&root, cx);
+    assert_eq!(open_session(&root, cx).as_deref(), Some("s2"));
+    assert!(!keyboard_up(&field, cx), "on another screen");
+    let at = laid(cx, "message-input").center();
+    tap(cx, at);
+    assert!(keyboard_up(&field, cx), "touched there");
+
+    cx.update(|window, cx| {
+        root.update(cx, |root, cx| {
+            root.open_worktree_name(&worktree::key("m1", "/r1"), window, cx)
+        })
+    });
+    settle(&root, cx);
+    let name = root.read_with(cx, |root, _| root.inputs[WORKTREE_NAME].clone());
+    assert!(
+        cx.update(|window, cx| name.focus_handle(cx).is_focused(window)),
+        "it takes the keys of a keyboard"
+    );
+    assert!(!keyboard_up(&name, cx), "a dialog opened");
+}
+
+// 完了の条件 7: the registration's code is a field of egpui's.
+#[test]
+fn the_registration_s_code_takes_the_keys_as_it_is_touched_and_its_fields_are_typed_as_they_are() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, true, 0);
+    cx.update(|window, cx| {
+        root.update(cx, |root, cx| {
+            root.screen = Screen::Pair;
+            root.code = Some(code_input(window, cx));
+        })
+    });
+    settle(&root, cx);
+    let typing = |cx: &mut VisualTestContext| cx.update(|window, cx| root.read(cx).code_focused(window, cx));
+    assert!(!typing(cx), "as the screen opens");
+    let at = laid(cx, "register-code").center();
+    tap(cx, at);
+    settle(&root, cx);
+    assert!(typing(cx), "touched");
+
+    let url = root.read_with(cx, |root, _| root.inputs[URL].clone());
+    let how = cx.update(|window, cx| url.update(cx, |url, cx| url.text_input_configuration(window, cx)));
+    assert_eq!((how.autocapitalize, how.autocorrect), (Autocapitalize::None, false));
+}
+
+/// How far the conversation went as a finger moved 120px to the left over it.
+fn swiped_across(root: &Entity<Root>, cx: &mut VisualTestContext) -> Pixels {
+    root.update(cx, |root, _| {
+        let scroll = &root.detail_ref().expect("open").scroll;
+        scroll.set_offset(point(px(0.), px(-300.)));
+    });
+    settle(root, cx);
+    let from = scrolled(root, cx).0;
+    let at = laid(cx, "conversation").center();
+    send(cx, TouchPhase::Started, at);
+    for x in [40., 80., 120.] {
+        send(cx, TouchPhase::Moved, at - point(px(x), px(0.)));
+    }
+    send(cx, TouchPhase::Cancelled, at - point(px(120.), px(0.)));
+    scrolled(root, cx).0 - from
+}
+
+// 完了の条件 8.
+#[test]
+fn a_finger_moved_across_a_list_does_not_scroll_it_down() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, true, 60);
+    assert_eq!(swiped_across(&root, cx), px(0.));
+    // Down, it scrolls.
+    let from = scrolled(&root, cx).0;
+    let at = laid(cx, "conversation").center();
+    send(cx, TouchPhase::Started, at);
+    send(cx, TouchPhase::Moved, at - point(px(0.), px(60.)));
+    send(cx, TouchPhase::Cancelled, at - point(px(0.), px(60.)));
+    assert_eq!(scrolled(&root, cx).0, from - px(60.));
+}
+
+/// Whether the tab s2 is lit as under the pointer, once it was touched and let go.
+fn lit_after_a_tap(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
+    let at = laid(cx, "tab-s2").center();
+    tap(cx, at);
+    settle(root, cx);
+    hover_seen::get("tab-s2").expect("the tab is laid out").0
+}
+
+// 完了の条件 9.
+#[test]
+fn what_was_touched_is_not_left_lit_nor_its_tooltip_shown() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, true, 0);
+    assert!(!lit_after_a_tap(&root, cx));
+    assert!(cx.debug_bounds("tooltip").is_none());
+
+    let at = laid(cx, "tab-s1").center();
+    press_long(cx, at);
+    send(cx, TouchPhase::Ended, at);
+    root.update(cx, |root, cx| root.close_menu(cx));
+    settle(&root, cx);
+    assert!(
+        !hover_seen::get("tab-s1").expect("the tab is laid out").0,
+        "after a long press"
+    );
+    assert!(cx.debug_bounds("tooltip").is_none());
+}
+
+// 完了の条件 10: the same window, 402 across, on a device not used by touch.
+#[test]
+fn a_narrow_window_not_used_by_touch_is_drawn_and_pressed_as_before() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, false, 60);
+    let bar = laid(cx, "top-bar");
+    let column = laid(cx, "composer-column");
+    assert_eq!(bar.top(), px(0.), "at the window's top");
+    assert!(column.bottom() > px(HEIGHT - FOOT), "down to its foot: {column:?}");
+    see(&root, cx, KEYBOARD);
+    assert_eq!((laid(cx, "top-bar"), laid(cx, "composer-column")), (bar, column));
+
+    let field = input(&root, cx);
+    assert!(
+        keyboard_up(&field, cx),
+        "the message box takes the keys as the session opens"
+    );
+    let sent = submits(&field, cx);
+    field.update(cx, |field, cx| field.set_text("一行目", cx));
+    settle(&root, cx);
+    cx.simulate_keystrokes("enter");
+    assert_eq!(sent.get(), 1, "Enter sends");
+    assert_eq!(field.read_with(cx, |field, _| field.text().to_owned()), "一行目");
+
+    assert_ne!(swiped_across(&root, cx), px(0.), "as gpui scrolls a list across");
+
+    let at = laid(cx, "message-input").center();
+    press_long(cx, at);
+    send(cx, TouchPhase::Ended, at);
+    assert!(cx.debug_bounds("input-menu").is_none());
+    let at = laid(cx, "tab-s2").center();
+    press_long(cx, at);
+    send(cx, TouchPhase::Ended, at);
+    settle(&root, cx);
+    assert!(root.read_with(cx, |root, _| root.menu.is_none()));
+    assert!(lit_after_a_tap(&root, cx), "lit under where the pointer is left");
+
+    root.update(cx, |root, cx| {
+        root.open_worktree_menu(&worktree::key("m1", "/r1"), point(px(300.), px(HEIGHT - 10.)), cx)
+    });
+    settle(&root, cx);
+    assert_eq!(
+        laid(cx, "context-menu").bottom(),
+        px(HEIGHT - 8.),
+        "by the window's edge"
+    );
+}
