@@ -4,6 +4,7 @@
 
 use crate::ui::theme::Tint;
 use crate::ui::theme::rgb;
+use crate::ui::touch::ScrollsDown as _;
 use std::{
     cell::{Cell, OnceCell, RefCell},
     collections::HashMap,
@@ -1253,7 +1254,7 @@ pub(super) fn render(
                 .debug_selector(|| "panel-content".into())
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
+                .scroll_down()
                 // A sideways wheel moves the text and the image it is over, never the panel up and down, as Web's.
                 .restrict_scroll_to_axis()
                 .track_scroll(&root.files.scroll)

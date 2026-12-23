@@ -4,6 +4,7 @@
 
 use crate::ui::theme::Tint;
 use crate::ui::theme::rgb;
+use crate::ui::touch::ScrollsDown as _;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
@@ -219,7 +220,7 @@ pub(super) fn render(
                 .id("graph-body")
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
+                .scroll_down()
                 .restrict_scroll_to_axis()
                 .child(
                     div()

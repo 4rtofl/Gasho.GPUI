@@ -10,6 +10,7 @@
 //! (`views/devices.tsx`), which `devices` opens and answers.
 
 use crate::ui::theme::rgb;
+use crate::ui::touch::ScrollsDown as _;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -45,7 +46,7 @@ use super::session_tabs::{pings, session_dot};
 use super::theme::*;
 use super::{
     CLONE_QUERY, DEVICE_NAME, FORK_NAME, LaunchPlacement, Live, NAMES_REPLACE, NAMES_SEARCH, REACTION_NAME, Root,
-    Route, SESSION_NAME, Screen, ScrollFocus, WORKTREE_NAME, failed, trial,
+    Route, SESSION_NAME, Screen, ScrollFocus, WORKTREE_NAME, failed, touch, trial,
 };
 
 pub(super) mod account_add;
@@ -1078,7 +1079,7 @@ pub fn modal_at(
                 .id(id)
                 .occlude()
                 .min_h_0()
-                .overflow_y_scroll()
+                .scroll_down()
                 .when_some(scroll, |b, scroll| b.track_scroll(scroll))
                 .p_5()
                 // The face draws the border: this keeps its place.
@@ -1093,7 +1094,7 @@ pub fn modal_at(
         ));
     deferred(enter::backdrop(
         SharedString::from(format!("{id}-backdrop")),
-        overlay,
+        touch::to_edges(overlay, px(16.)),
         rgba(BACKDROP),
     ))
     .with_priority(priority)
@@ -1546,7 +1547,7 @@ fn render_repos(live: &Live, d: &Repos, focus: &DialogFocus, layer: &Slots, cx: 
                             move || id
                         })
                         .max_h(px(184.))
-                        .overflow_y_scroll()
+                        .scroll_down()
                         .flex()
                         .flex_col()
                         .rounded(px(RADIUS_XL))
@@ -1888,7 +1889,7 @@ fn render_worktree_names(
                 .id("worktree-names-plan")
                 .mt_3()
                 .max_h(px(256.))
-                .overflow_y_scroll()
+                .scroll_down()
                 .p_1()
                 .flex()
                 .flex_col()
@@ -2026,7 +2027,7 @@ fn render_worktree_remove(
                     .flex_col()
                     // gasho-web's `max-h-48`: the rest scrolls.
                     .max_h(px(192.))
-                    .overflow_y_scroll()
+                    .scroll_down()
                     .p_1()
                     .rounded(px(RADIUS_LG))
                     .border_1()
@@ -2150,7 +2151,7 @@ fn render_end_outside(d: &EndOutside, focus: &DialogFocus, layer: &Slots, cx: &C
                 .id("end-outside-list")
                 .mt_3()
                 .max_h(px(240.))
-                .overflow_y_scroll()
+                .scroll_down()
                 .flex()
                 .flex_col()
                 .p_1()
@@ -3034,33 +3035,36 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
             .anchor(open.anchor)
             .position(open.at)
             .snap_to_window_with_margin(px(8.))
-            .child(enter::panel(
-                open.entrance(),
-                div().min_w(px(208.)).max_w(px(288.)).flex().flex_col(),
-                div()
-                    .rounded(px(RADIUS_XL))
-                    .border_1()
-                    .border_color(border())
-                    .bg(SURFACE())
-                    .shadow(TwShadow::Xl.layers()),
-                div()
-                    .id("context-menu")
-                    .debug_selector(|| "context-menu".into())
-                    .occlude()
-                    .p(px(6.))
-                    .border_1()
-                    .border_color(gpui::transparent_black())
-                    .tw_text_sm()
-                    .text_color(FOREGROUND())
-                    .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_menu(cx)))
-                    // The pointer leaving the items leaves none highlighted (Radix's `onPointerLeave`).
-                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                        if !*hovered && let Some(open) = this.menu.as_mut().filter(|o| o.highlight.is_some()) {
-                            open.highlight = None;
-                            cx.notify();
-                        }
-                    }))
-                    .child(content),
+            .child(touch::fit(
+                enter::panel(
+                    open.entrance(),
+                    div().min_w(px(208.)).max_w(px(288.)).flex().flex_col(),
+                    div()
+                        .rounded(px(RADIUS_XL))
+                        .border_1()
+                        .border_color(border())
+                        .bg(SURFACE())
+                        .shadow(TwShadow::Xl.layers()),
+                    div()
+                        .id("context-menu")
+                        .debug_selector(|| "context-menu".into())
+                        .occlude()
+                        .p(px(6.))
+                        .border_1()
+                        .border_color(gpui::transparent_black())
+                        .tw_text_sm()
+                        .text_color(FOREGROUND())
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_menu(cx)))
+                        // The pointer leaving the items leaves none highlighted (Radix's `onPointerLeave`).
+                        .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                            if !*hovered && let Some(open) = this.menu.as_mut().filter(|o| o.highlight.is_some()) {
+                                open.highlight = None;
+                                cx.notify();
+                            }
+                        }))
+                        .child(content),
+                ),
+                8.,
             )),
     )
     .with_priority(MENU_PRIORITY)

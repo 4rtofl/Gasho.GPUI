@@ -6,6 +6,7 @@
 //! the IME its text, selection and where to show its window through `gpui::EntityInputHandler`.
 
 use crate::ui::theme::rgb;
+use crate::ui::touch::ScrollsDown as _;
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
 use gasho_gpui::md_looks::{self, LineStyle, Look};
@@ -26,6 +27,8 @@ use super::theme::{
     BACKGROUND, FOREGROUND, MONO, MUTED_FG, RADIUS_LG, RADIUS_MD, RADIUS_XL, RING, SUBTLE_FG, SURFACE, SURFACE_RAISED,
     TwText, alpha, border, border_hover, input_border, with_ring,
 };
+
+mod touch_menu;
 
 pub(super) fn clipboard_images(item: ClipboardItem) -> Vec<Image> {
     item.into_entries()
@@ -236,6 +239,11 @@ pub struct TextInput {
     /// Whether a Ctrl+K adds what it deletes to what the one before it kept: nothing but deleting came between them,
     /// as NSTextView's.
     kill_appends: bool,
+    /// Touched since it took the focus or another screen opened: until then, a device used by touch keeps its keyboard
+    /// down ([`super::touch`]).
+    touched: bool,
+    /// Where a long press opened its menu ([`touch_menu`]).
+    touch_menu: Option<Point<Pixels>>,
 }
 
 /// A shaped logical line inside [`Layout`]: painted by GPUI in production, or a faithful GPUI wrap-boundary model in
@@ -886,7 +894,14 @@ impl TextInput {
             focused: false,
             blur: None,
             kill_appends: false,
+            touched: false,
+            touch_menu: None,
         }
+    }
+
+    /// Whether a device used by touch has its keyboard up for the field while it has the focus.
+    pub(super) fn set_touched(&mut self, touched: bool) {
+        self.touched = touched;
     }
 
     /// The message box of the session screen: no box of its own; Enter sends, Shift+Enter puts in a line break.
@@ -1347,7 +1362,12 @@ impl TextInput {
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
         let shift = modifiers.shift;
-        let secondary = if mac { modifiers.platform } else { modifiers.control };
+        // An iPhone's keyboard has both ⌘ and Ctrl.
+        let secondary = if mac {
+            modifiers.platform
+        } else {
+            modifiers.control || (super::touch::on() && modifiers.platform)
+        };
         let plain = !modifiers.modified();
         let plain_or_shift = !(Modifiers {
             shift: false,
@@ -1756,6 +1776,7 @@ impl TextInput {
         if self.read_only {
             return;
         }
+        self.touched = true;
         window.focus(&self.focus, cx);
         self.ensure_layout(window);
         self.selecting = true;
@@ -2019,6 +2040,10 @@ impl EntityInputHandler for TextInput {
         let offset = layout.offset(point - layout.origin);
         Some(self.buffer.offset_to_utf16(offset))
     }
+
+    fn accepts_text_input(&self, _: &mut Window, _: &mut Context<Self>) -> bool {
+        self.touched || !super::touch::on()
+    }
 }
 
 impl Render for TextInput {
@@ -2027,10 +2052,14 @@ impl Render for TextInput {
         // Away from the field, every mark of its Markdown is hidden (gasho-web's `view.hasFocus`).
         self.focused = focused;
         if self.blur.is_none() {
-            self.blur = Some(cx.on_blur(&self.focus, window, |_, _, cx| cx.emit(InputEvent::Blur)));
+            self.blur = Some(cx.on_blur(&self.focus, window, |this, _, cx| {
+                this.touched = false;
+                this.touch_menu = None;
+                cx.emit(InputEvent::Blur);
+            }));
         }
         let multiline = self.buffer.is_multiline();
-        div()
+        let field = div()
             .id(ElementId::from(("text-input", cx.entity_id().as_u64() as usize)))
             .key_context("TextInput")
             .track_focus(&self.focus)
@@ -2114,7 +2143,7 @@ impl Render for TextInput {
             })
             .when(multiline && self.editor_wrap.is_none(), |b| {
                 b.max_h(px(if self.prompt { PROMPT_MAX_HEIGHT } else { 160. }))
-                    .overflow_y_scroll()
+                    .scroll_down()
                     .track_scroll(&self.scroll)
             })
             // A file's editor (gasho-web's `Editor`): as high as its text, so that the panel scrolls rather than the
@@ -2130,7 +2159,8 @@ impl Render for TextInput {
                     .when(!wrap, |b| b.overflow_x_scroll())
             })
             .child(TextElement { input: cx.entity() })
-            .into_any_element()
+            .into_any_element();
+        self.held(field, cx)
     }
 }
 

@@ -9,6 +9,7 @@
 //! (`plugins/conversation.tsx`), with no hints but a line of what became of the last input under it.
 
 use crate::ui::theme::rgb;
+use crate::ui::touch::ScrollsDown as _;
 use std::rc::Rc;
 
 use egpui::{
@@ -341,7 +342,7 @@ fn render_requests(
     div()
         .id("permissions")
         .min_h_0()
-        .overflow_y_scroll()
+        .scroll_down()
         .track_scroll(&detail.permission_scroll)
         .flex()
         .flex_col()
@@ -907,7 +908,7 @@ fn render_terminal_answer(
                     .mx_3()
                     .mt_2()
                     .max_h(tall * 0.3)
-                    .overflow_y_scroll()
+                    .scroll_down()
                     .track_scroll(&scroll)
                     .flex()
                     .flex_col()
@@ -1201,7 +1202,7 @@ fn render_permission(
                             .id(("perm-input-body", index))
                             .mt_1()
                             .max_h(px(240.))
-                            .overflow_y_scroll()
+                            .scroll_down()
                             .track_scroll(&scroll)
                             .px(px(10.))
                             .py_2()
@@ -1493,7 +1494,7 @@ fn render_questions(
                 .debug_selector(|| "questions".into())
                 .min_h_0()
                 .max_h(tall * 0.45)
-                .overflow_y_scroll()
+                .scroll_down()
                 .track_scroll(&controls.scroll)
                 .flex()
                 .flex_col()
@@ -2019,7 +2020,7 @@ fn render_plan(
                 .mx_3()
                 .mt_2()
                 .max_h(tall * 0.4)
-                .overflow_y_scroll()
+                .scroll_down()
                 .track_scroll(&plan_scroll)
                 .px_3()
                 .py_2()
@@ -2227,7 +2228,7 @@ fn render_background(
                 .id("background-tasks")
                 .debug_selector(|| "background-tasks".into())
                 .max_h(px(176.))
-                .overflow_y_scroll()
+                .scroll_down()
                 .track_scroll(&detail.background_scroll)
                 .px(px(6.))
                 .pb(px(6.))

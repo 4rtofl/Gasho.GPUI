@@ -27,10 +27,10 @@ use std::time::Duration;
 
 use gasho_gpui::usage::now_ms;
 use gpui::{
-    AnyElement, AnyView, App, Bounds, Canvas, ContentMask, Context, Element, ElementId, Empty, Entity, GlobalElementId,
-    InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection,
-    Pixels, Render, SharedString, Size, Style, StyleRefinement, Task, WeakEntity, Window, canvas, deferred, div,
-    prelude::*, px, rems,
+    AnyElement, AnyView, App, Bounds, Canvas, ContentMask, Context, Div, Element, ElementId, Empty, Entity,
+    GlobalElementId, InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    NavigationDirection, Pixels, Render, SharedString, Size, Style, StyleRefinement, Task, WeakEntity, Window, canvas,
+    deferred, div, prelude::*, px, rems,
 };
 
 use super::anim::{self, Layer, Slots};
@@ -42,7 +42,7 @@ use super::theme::{BACKGROUND, FOREGROUND, TwText};
 use super::trail::Way;
 use super::{
     Loading, PAGE_QUERY, PendingState, Popover, Root, Route, Screen, accounts, attached_image, conversation_pick,
-    dialogs, fonts, palette, sidebar, terminal, window_controls,
+    dialogs, fonts, palette, sidebar, terminal, touch, window_controls,
 };
 
 /// A value with how many times it was taken to be changed, for what is drawn from it to tell whether it changed.
@@ -383,9 +383,9 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        touch::measure(window);
         let root = self.root.read(cx);
-        let parts = &root.parts;
-        focus_ring::watch_input(div())
+        let shell = focus_ring::watch_input(div())
             .key_context("Gasho")
             .track_focus(&root.focus)
             .capture_key_down(window.listener_for(&self.root, Root::copy_picked))
@@ -425,7 +425,33 @@ impl Render for Shell {
             .relative()
             .size_full()
             .bg(BACKGROUND())
-            .map(window_text)
+            .map(window_text);
+        if touch::on() {
+            // In what is seen of the window, whose ground goes on to its edges.
+            let seen = touch::visible(window);
+            shell.child(touch::unlight()).child(
+                self.layers(
+                    div()
+                        .absolute()
+                        .left(seen.left())
+                        .top(seen.top())
+                        .w(seen.size.width)
+                        .h(seen.size.height),
+                    root,
+                    window,
+                ),
+            )
+        } else {
+            self.layers(shell, root, window)
+        }
+    }
+}
+
+impl Shell {
+    /// All the window shows, in `el`, which is as large as what is seen of it.
+    fn layers(&self, el: Div, root: &Root, window: &Window) -> Div {
+        let parts = &root.parts;
+        el
             // Before all the rest, for a click to know the drag it ends: gpui tells the last drawn of the mouse first.
             .child(follow_sorted(&self.root))
             .child(Beneath {
@@ -446,7 +472,7 @@ impl Render for Shell {
             .when(window_controls::shown(), |b| {
                 // The top bar over a narrow window's page is as high as the buttons at its right.
                 let connected = matches!(root.screen, Screen::Connected(_));
-                let narrow = connected && sidebar::is_narrow(f32::from(window.viewport_size().width));
+                let narrow = connected && sidebar::is_narrow(f32::from(touch::room(window).width));
                 let height = if narrow {
                     sidebar::TOP_BAR
                 } else {
@@ -710,7 +736,7 @@ fn draw_conversation(root: &mut Root, window: &mut Window, cx: &mut Context<Root
         window_height: gpui::px(root.sidebar.window_height),
         layer: Some(&root.parts.conversation_motion),
         cards: reply_card::cards_of(live),
-        wide: window.viewport_size().width >= gpui::px(reply_card::WIDE),
+        wide: super::touch::room(window).width >= gpui::px(reply_card::WIDE),
     };
     let clock = Clock::new(now_ms());
     let area = detail::render_transcript_area(live, detail, &view, &clock, cx);
@@ -761,7 +787,7 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
         return Empty.into_any_element();
     };
     let viewer_online = live.open_session().is_some_and(|(m, _)| m.connected);
-    let window_size = window.viewport_size();
+    let window_size = super::touch::room(window);
     let viewer = live
         .detail
         .as_ref()

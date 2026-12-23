@@ -9,6 +9,7 @@
 //! `FIELD` (`views/settings.tsx`); the list is drawn here, where a browser has the OS draw it.
 
 use crate::ui::theme::rgb;
+use crate::ui::touch::ScrollsDown as _;
 use std::rc::Rc;
 
 use gpui::{
@@ -297,7 +298,7 @@ impl RenderOnce for Select {
                     .w_full()
                     .mt_1()
                     .max_h(px(320.))
-                    .overflow_y_scroll()
+                    .scroll_down()
                     .p_1()
                     .flex()
                     .flex_col()

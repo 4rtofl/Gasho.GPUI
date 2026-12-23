@@ -67,7 +67,11 @@ pub(super) fn code_input(window: &mut Window, cx: &mut Context<Root>) -> Entity<
             })
             .on_complete(move |_, window, cx| {
                 filled
-                    .update(cx, |this, cx| window.focus(&this.focus(NAME, cx), cx))
+                    .update(cx, |this, cx| {
+                        // Typed on into it: the keyboard of a device used by touch stays.
+                        this.inputs[NAME].update(cx, |name, _| name.set_touched(true));
+                        window.focus(&this.focus(NAME, cx), cx)
+                    })
                     .ok();
             })
             .on_submit(move |_, _, cx| {

@@ -5,6 +5,7 @@
 //! Settings shared with gasho-hub and the conversation text size for this device.
 
 use crate::ui::theme::rgb;
+use crate::ui::touch::ScrollsDown as _;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -941,7 +942,7 @@ fn scrolled_page(
         .flex_1()
         .min_w_0()
         .h_full()
-        .overflow_y_scroll()
+        .scroll_down()
         .track_scroll(&settings.scroll)
         .py(px(pad_y))
         .flex()

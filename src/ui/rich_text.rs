@@ -433,14 +433,14 @@ impl RichText {
         );
         let line_height = layout.line_height();
         let (first, last) = (lines.first()?, lines.last()?);
-        let viewport = window.viewport_size();
-        let room_above = first.top;
-        let room_below = viewport.height - (last.top + line_height);
+        let seen = super::touch::visible(window);
+        let room_above = first.top - seen.top();
+        let room_below = seen.bottom() - (last.top + line_height);
         let below = room_below >= px(PEEK_ROOM_BELOW) || room_above < room_below;
         let left = first
             .left
-            .min(viewport.width - px(PEEK_WIDTH + PEEK_GAP))
-            .max(px(PEEK_GAP));
+            .min(seen.right() - px(PEEK_WIDTH + PEEK_GAP))
+            .max(seen.left() + px(PEEK_GAP));
         let (travel, scale) = if reduced {
             (0., 1.)
         } else {

@@ -10,6 +10,7 @@
 //! enable it, with removing beside it. A removal waits while 「元に戻す」 is offered and is never sent if it is pressed.
 
 use crate::ui::theme::rgb;
+use crate::ui::touch::ScrollsDown as _;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
@@ -354,7 +355,7 @@ pub(super) fn render(
         .collect()
     };
     if let Some(toast) = &plugins.grid.removal.toast {
-        let beside = f32::from(window.viewport_size().width) - width;
+        let beside = f32::from(super::touch::room(window).width) - width;
         toast.update(cx, |toast, cx| toast.set_beside(beside, cx));
     }
     let cx: &Context<Root> = cx;
@@ -366,7 +367,7 @@ pub(super) fn render(
     let targets = plugins.update_targets(live);
     let (all_label, running) = update_all_label(plugins, targets.len());
     let all_enabled = online && !running;
-    let desktop = window.viewport_size().width >= px(DESKTOP);
+    let desktop = super::touch::room(window).width >= px(DESKTOP);
     // `max-w-[1080px] md:px-7`.
     let inner = width.min(1080.) - if desktop { 56. } else { 32. };
     let columns = columns(inner, desktop);
@@ -392,7 +393,7 @@ pub(super) fn render(
         .size_full()
         .flex_1()
         .min_w_0()
-        .overflow_y_scroll()
+        .scroll_down()
         .child(
             div()
                 .w_full()

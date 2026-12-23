@@ -39,6 +39,8 @@ pub(super) fn sheet(id: &'static str, body: impl IntoElement, priority: usize, o
                 on_dismiss(window, cx);
             }
         })
+        // egpui's sheet stands on the window's foot, which a device used by touch does not show.
+        .pb(super::touch::hidden().bottom)
         // The caller's body brings its own padding.
         .child(SheetBody::new().flex().flex_col().px_0().py_0().child(body))
         .into_any_element()

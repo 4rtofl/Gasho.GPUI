@@ -10,6 +10,7 @@
 
 use crate::ui::theme::NEUTRAL_300;
 use crate::ui::theme::rgb;
+use crate::ui::touch::ScrollsDown as _;
 use egpui::{SidebarLook, SidebarRow};
 use gasho_gpui::config;
 use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, CODEX, OTHER_AGENTS, QWEN, agent_name};
@@ -498,7 +499,7 @@ fn list(page: &Page, rows: &[Row], cx: &Context<Root>) -> AnyElement {
         .flex_1()
         .min_w_0()
         .h_full()
-        .overflow_y_scroll()
+        .scroll_down()
         .child(
             div()
                 .mx_auto()

@@ -11,6 +11,7 @@
 //! ran in its tooltip; under the pointer it rises and grows. Pressed, it opens its conversation. Folded to its icons,
 //! the sidebar has a row of its own in their place, with the same dot.
 
+use crate::ui::touch::ScrollsDown as _;
 use egpui::SidebarLook;
 use egpui::motion::{Easing, Tween};
 use egpui::{AvatarStack, AvatarStackItem, AvatarStackOverlap, AvatarStackSize, AvatarStackTooltipMotion};
@@ -31,7 +32,7 @@ use super::super::theme::{
     FOREGROUND, MUTED_FG, NEUTRAL_100, NEUTRAL_400, NEUTRAL_500, RADIUS_2XL, RADIUS_MD, RADIUS_XL, SECONDARY,
     SIDEBAR_BG, SIDEBAR_BORDER, SKY_400, SUBTLE_FG, SURFACE, SURFACE_RAISED, TwShadow, TwText, alpha, border, rgb,
 };
-use super::super::{Live, Root, SidebarState, tooltip};
+use super::super::{Live, Root, SidebarState, tooltip, touch};
 use super::{item_row, row_text, slot};
 
 /// An avatar's size (`md`, `h-9 w-9`).
@@ -407,7 +408,7 @@ fn menu(rest: &[Listed<'_>], reactions: &Reactions, offset: i64, cx: &Context<Ro
                 .px(px(6.))
                 .pb(px(6.))
                 .max_h(px(360.))
-                .overflow_y_scroll()
+                .scroll_down()
                 .track_scroll(&reactions.more_scroll)
                 .children(rows),
         );
@@ -416,16 +417,19 @@ fn menu(rest: &[Listed<'_>], reactions: &Reactions, offset: i64, cx: &Context<Ro
             .anchor(Anchor::TopLeft)
             .offset(point(px(0.), px(MENU_GAP)))
             .snap_to_window_with_margin(px(EDGE))
-            .child(enter::panel(
-                "reactions-more-enter",
-                div().w(px(MENU_WIDTH)).flex().flex_col(),
-                div()
-                    .rounded(px(RADIUS_2XL))
-                    .border_1()
-                    .border_color(border())
-                    .bg(SURFACE())
-                    .shadow(TwShadow::Xl.layers()),
-                body,
+            .child(touch::fit(
+                enter::panel(
+                    "reactions-more-enter",
+                    div().w(px(MENU_WIDTH)).flex().flex_col(),
+                    div()
+                        .rounded(px(RADIUS_2XL))
+                        .border_1()
+                        .border_color(border())
+                        .bg(SURFACE())
+                        .shadow(TwShadow::Xl.layers()),
+                    body,
+                ),
+                EDGE,
             )),
     )
     .with_priority(1)

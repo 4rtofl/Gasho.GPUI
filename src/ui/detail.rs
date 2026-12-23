@@ -6,6 +6,7 @@
 //! column in the middle, the message box floating under it, and the footer.
 
 use crate::ui::theme::rgb;
+use crate::ui::touch::ScrollsDown as _;
 use gasho_gpui::attachment::{MessagePart, message_parts, sent_attachment};
 use gasho_gpui::emoji;
 use gasho_gpui::image_view::{self, is_attached_image};
@@ -1136,7 +1137,7 @@ fn render_transcript(
         .track_scroll(&detail.scroll)
         .flex_1()
         .min_h_0()
-        .overflow_y_scroll()
+        .scroll_down()
         .flex()
         .flex_col()
         .items_center()
@@ -1511,13 +1512,13 @@ fn render_sent_prompts(
             // Radix's menu, `sideOffset={6}` under the pill and `align="center"` on it, kept 12px inside the window
             // (`collisionPadding={12}`): `w-[min(36rem,calc(100vw-24px))]`,
             // `max-h-[min(24rem,var(--radix-dropdown-menu-content-available-height))]`.
-            let window_size = window.viewport_size();
-            let menu_width = px(576.).min(window_size.width - px(24.)).max(px(0.));
+            let seen = super::touch::visible(window);
+            let menu_width = px(576.).min(seen.size.width - px(24.)).max(px(0.));
             let menu_top = pill_top + pill_height + px(6.);
-            let max_height = px(384.).min(window_size.height - menu_top - px(12.)).max(px(0.));
+            let max_height = px(384.).min(seen.bottom() - menu_top - px(12.)).max(px(0.));
             let menu_left = (bounds.left() + (bounds.size.width - menu_width) / 2.)
-                .min(window_size.width - px(12.) - menu_width)
-                .max(px(12.));
+                .min(seen.right() - px(12.) - menu_width)
+                .max(seen.left() + px(12.));
             let current = sent.len() - 1 - active;
             let dismiss_root = root.clone();
             let face = div()
@@ -1546,7 +1547,7 @@ fn render_sent_prompts(
                     .flex()
                     .flex_col()
                     .max_h(max_height)
-                    .overflow_y_scroll()
+                    .scroll_down()
                     .track_scroll(&list)
                     .p_1p5()
                     // The face draws the border: this keeps its place.
@@ -2646,7 +2647,7 @@ fn shell_card(
                     div()
                         .id(SharedString::from(key.to_owned()))
                         .max_h(px(320.))
-                        .overflow_y_scroll()
+                        .scroll_down()
                         .track_scroll(&scroll)
                         .px(px(14.))
                         .py(px(10.))
@@ -2750,7 +2751,7 @@ fn render_compaction(
                     .id(SharedString::from(format!("{key}-body")))
                     .debug_selector(|| "compaction-summary".into())
                     .max_h(px(384.))
-                    .overflow_y_scroll()
+                    .scroll_down()
                     .track_scroll(&scroll)
                     .px(px(14.))
                     .py(px(10.))
@@ -3281,7 +3282,7 @@ pub(super) fn fold_text(id: String, text: &str, picks: &TextPicks, scale: f32) -
     div()
         .id(id)
         .max_h(px(320.))
-        .overflow_y_scroll()
+        .scroll_down()
         .track_scroll(&scroll)
         .font_family(MONO)
         .text_size(chat_px(11., scale))
@@ -4077,15 +4078,18 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
         });
     enter::backdrop(
         "viewer-backdrop",
-        div()
-            .id("viewer")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .flex()
-            .flex_col()
-            .text_color(rgb(0xffffff))
-            .child(enter::fade_in("viewer-enter", shown)),
+        super::touch::to_edges(
+            div()
+                .id("viewer")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .flex()
+                .flex_col()
+                .text_color(rgb(0xffffff))
+                .child(enter::fade_in("viewer-enter", shown)),
+            px(0.),
+        ),
         rgba(0x000000e6),
     )
 }

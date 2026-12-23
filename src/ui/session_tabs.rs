@@ -21,6 +21,7 @@
 //! sessions a Reaction started.
 
 use crate::ui::theme::rgb;
+use crate::ui::touch::ScrollsDown as _;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -60,6 +61,7 @@ use super::sortable::{Mode, Sorter};
 use super::tab_stops::{KeyedExt, Stops, act};
 use super::theme::*;
 use super::tooltip;
+use super::touch;
 use super::{Detail, History, Live, OutsideBanner, Popover, Root, Route, Screen, SidePanel};
 
 /// The tabs put in another order by dragging them, as gasho-web's (`useSortable` with `mode: "row"`), and the order
@@ -941,10 +943,17 @@ fn tab_bar(
             .when_some(launch_title, |b, title| b.tooltip(super::tooltip::text(title)))
     })
     .when_some(menu, |b, key| {
-        b.on_mouse_down(
+        let held = key.clone();
+        let b = b.on_mouse_down(
             MouseButton::Right,
             cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                 this.open_menu(Menu::TabLaunch(key.clone()), event.position, cx);
+            }),
+        );
+        touch::held(
+            b,
+            cx.listener(move |this, at: &Point<Pixels>, _, cx| {
+                this.open_menu(Menu::TabLaunch(held.clone()), *at, cx);
             }),
         )
     })
@@ -1132,6 +1141,7 @@ fn render_tab(
 ) -> Hovered<Stateful<gpui::Div>> {
     let (open_m, open_s) = (machine.id.clone(), session.session_id.clone());
     let (menu_m, menu_s) = (open_m.clone(), open_s.clone());
+    let (held_m, held_s) = (open_m.clone(), open_s.clone());
     let (close_m, close_s) = (machine.id.clone(), session.session_id.clone());
     let keyed = (machine.id.clone(), session.session_id.clone());
     let (open_key, close_key) = (keyed.clone(), keyed);
@@ -1193,6 +1203,18 @@ fn render_tab(
                 );
             }),
         )
+        .map(|tab| {
+            touch::held(
+                tab,
+                cx.listener(move |this, at: &Point<Pixels>, _, cx| {
+                    let menu = Menu::Session {
+                        machine: held_m.clone(),
+                        session_id: held_s.clone(),
+                    };
+                    this.open_menu(menu, *at, cx);
+                }),
+            )
+        })
         .child(
             div()
                 .id(SharedString::from(format!("tab-open-{}", session.session_id)))
@@ -1463,10 +1485,12 @@ fn history_frame(button: Bounds<Pixels>, viewport: Size<Pixels>) -> Bounds<Pixel
 fn place_history(list: Stateful<Div>) -> impl IntoElement {
     canvas(
         move |button, window, cx| {
-            let frame = history_frame(button, window.viewport_size());
+            let seen = touch::visible(window);
+            let button = Bounds::new(button.origin - seen.origin, button.size);
+            let frame = history_frame(button, seen.size);
             let mut list = list.w(frame.size.width).max_h(frame.size.height).into_any_element();
             list.layout_as_root(size(AvailableSpace::MaxContent, AvailableSpace::MaxContent), window, cx);
-            window.defer_draw(list, frame.origin, 1, None);
+            window.defer_draw(list, frame.origin + seen.origin, 1, None);
         },
         |_, _, _, _| {},
     )
@@ -1573,7 +1597,7 @@ fn render_history(
             .max_h(px(384.))
             .min_h_0()
             .track_scroll(&history.scroll)
-            .overflow_y_scroll()
+            .scroll_down()
             .flex()
             .flex_col()
             .children(list.iter().map(|c| {
@@ -2118,7 +2142,7 @@ fn repo_picker(repos: &[SessionRepo], open: bool, cx: &Context<Root>) -> impl In
                             div()
                                 .id("repos-list")
                                 .max_h(px(320.))
-                                .overflow_y_scroll()
+                                .scroll_down()
                                 .flex()
                                 .flex_col()
                                 .children(rows),
