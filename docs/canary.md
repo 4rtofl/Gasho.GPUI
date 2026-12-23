@@ -25,6 +25,7 @@ Gasho.GPUI は、1 つのコミットから 2 つのアプリを組みます（[
 | 設定ファイル（`gasho/` の下） | `gpui.json` | `gpui-canary.json` |
 | 自分の新しいリリースを調べる先（[自己更新](self-update.md)） | `/gpui/stable/latest.json` | `/gpui/latest.json` |
 | リリースのタグ | `gpui-stable-v<版>` | `gpui-v<版>` |
+| 「GPUI アプリのリリースを開く」が開くページ（アプリが Gasho サーバーより古いとき） | タグが `gpui-stable-v<メジャー版>` で始まるリリースの一覧 | `releases/latest` |
 | アイコン | `assets/icon/` | `assets/icon-canary/`（色相を回した仮の絵） |
 
 値は `src/edition.rs` にまとまっています。Windows の exe の名前とアイコンは、`build.rs` が `CARGO_FEATURE_CANARY` を見て選びます。

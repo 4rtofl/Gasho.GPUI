@@ -6,6 +6,7 @@
 //! the pages.
 
 use crate::ui::theme::rgb;
+use gasho_gpui::edition;
 use gasho_gpui::hub::ProtocolMismatch;
 use gasho_gpui::worktree::WorktreeEntry;
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, prelude::*, px, rgba};
@@ -221,8 +222,6 @@ pub(super) const BAND_BG: u32 = 0xfe9a001a;
 pub(super) const BAND_TEXT: u32 = 0xfee685;
 /// amber-100: a band's buttons.
 pub(super) const BAND_BUTTON: u32 = 0xfef3c6;
-/// The releases of this app, where a newer one is got.
-const RELEASES: &str = "https://github.com/4rtofl/Gasho.GPUI/releases/latest";
 
 /// A band above the page, as gasho-web's notices (`App.tsx`): 16 from the sides, 12 while the window is `narrow`.
 pub(super) fn band(narrow: bool) -> Div {
@@ -284,7 +283,7 @@ pub(super) fn render_protocol(
         ProtocolMismatch::HubTooOld(_) => (*route != Route::Devices)
             .then(|| button("端末の画面を開く").on_click(cx.listener(|this, _, _, cx| this.open_updates(cx)))),
         ProtocolMismatch::HubTooNew(_) => {
-            Some(button("GPUI アプリのリリースを開く").on_click(|_, _, cx| cx.open_url(RELEASES)))
+            Some(button("GPUI アプリのリリースを開く").on_click(|_, _, cx| cx.open_url(edition::RELEASES)))
         }
     };
     band(narrow)

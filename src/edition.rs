@@ -26,6 +26,13 @@ mod this {
     pub const LATEST: &str = "stable/latest.json";
     /// What the tag of a release has before its version.
     pub const RELEASE_TAG: &str = "gpui-stable-v";
+    /// The page of this app's releases, where a newer one is got while its version is not known. The one GitHub marks
+    /// as the latest is Gasho Canary's, so these are found by their tag: with the major version, since GitHub finds
+    /// none by [`RELEASE_TAG`] alone.
+    pub const RELEASES: &str = concat!(
+        "https://github.com/4rtofl/Gasho.GPUI/releases?q=tag%3Agpui-stable-v",
+        env!("CARGO_PKG_VERSION_MAJOR")
+    );
     /// The picture for Linux: Noto Emoji's 🙏 cut to the hands, at 256 px (REUSE.toml says how).
     pub const LINUX_ICON: &[u8] = include_bytes!("../assets/icon/icon-256.png");
     /// The picture for the Dock: the same hands at about 80% of the side, in the margin Apple's icons keep.
@@ -45,6 +52,7 @@ mod this {
     pub const REPLACES_APP_ID: Option<&str> = Some("gasho-gpui");
     pub const LATEST: &str = "latest.json";
     pub const RELEASE_TAG: &str = "gpui-v";
+    pub const RELEASES: &str = "https://github.com/4rtofl/Gasho.GPUI/releases/latest";
     /// Gasho's pictures with the hue turned half round, until Canary's own is drawn (REUSE.toml says how).
     pub const LINUX_ICON: &[u8] = include_bytes!("../assets/icon-canary/icon-256.png");
     pub const MAC_ICON: &[u8] = include_bytes!("../assets/icon-canary/icon-mac-256.png");
