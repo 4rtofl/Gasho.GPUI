@@ -1712,4 +1712,98 @@ mod tests {
             "coming, 50ms in",
         );
     }
+
+    // 4rtofl/Gasho.GPUI#809 (5, 6), as gasho-web's: 「動く場所」 says where a plugin's parts run. An installed one's
+    // manifest tells: on the working servers its `daemon` or `wasm.daemon` (as gasho-hub's `HasDaemonPart`), on gasho-hub
+    // its `wasm.hub`. The catalog says `daemon` alone, not where the parts of plugin API 2 (`wasm`) run, so of one only it
+    // has, with `wasm` and no `daemon`, it is not said that it runs in the screen alone.
+    #[test]
+    fn where_a_plugin_runs_is_said_by_its_parts() {
+        let written = std::sync::Arc::new(Written::default());
+        let mut app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
+        let (root, cx) = window(&mut app);
+        root.update(cx, |root, _| {
+            let live = live(root);
+            live.machines.plugins = serde_json::from_value(json!([
+                {"id": "screen", "enabled": true, "manifest": {"name": "screen", "version": "1.0.0"}},
+                {"id": "app", "enabled": true, "manifest": {"name": "app", "version": "1.0.0",
+                    "wasm": {"api": "2.0", "app": "app.wasm"}}},
+                {"id": "daemon", "enabled": true, "manifest": {"name": "daemon", "version": "1.0.0",
+                    "daemon": {"entry": "daemon.js"}}},
+                {"id": "wasm-daemon", "enabled": true, "manifest": {"name": "wasm-daemon", "version": "1.0.0",
+                    "wasm": {"api": "2.0", "daemon": "daemon.wasm"}}},
+                {"id": "hub", "enabled": true, "manifest": {"name": "hub", "version": "1.0.0",
+                    "wasm": {"api": "2.0", "hub": "hub.wasm", "app": "app.wasm"}}},
+                {"id": "both", "enabled": true, "manifest": {"name": "both", "version": "1.0.0",
+                    "wasm": {"api": "2.0", "hub": "hub.wasm", "daemon": "daemon.wasm"}}}
+            ]))
+            .unwrap();
+            live.machines.catalog = serde_json::from_value(json!({"repo": "r", "checkedAt": 1, "plugins": [
+                {"id": "listed", "version": "1.0.0", "api": "1.0"},
+                {"id": "listed-daemon", "version": "1.0.0", "api": "1.0", "daemon": true},
+                {"id": "listed-wasm", "version": "1.0.0", "api": "1.0", "daemon": false,
+                    "wasm": {"api": "2.0", "permissions": [], "commands": []}}]}))
+            .unwrap();
+        });
+        redraw(&root, cx);
+        const SCREEN: &str = "画面の中だけ";
+        for (id, said) in [
+            ("screen", SCREEN),
+            ("app", SCREEN),
+            ("daemon", "画面と、すべての working server"),
+            ("wasm-daemon", "画面と、すべての working server"),
+            ("hub", "画面と、Gasho サーバー"),
+            ("both", "画面と、Gasho サーバーと、すべての working server"),
+            ("listed", SCREEN),
+            ("listed-daemon", "画面と、すべての working server"),
+            ("listed-wasm", "画面のほかでも動くことがあります"),
+        ] {
+            written.clear();
+            cx.update(|window, cx| root.update(cx, |root, cx| root.open_plugin_detail(id, window, cx)));
+            redraw(&root, cx);
+            assert!(root.read_with(cx, |root, _| root.modal_open()), "{id}'s detail is open");
+            assert!(written.drew(said), "{id}: {said}");
+            assert_eq!(written.drew(SCREEN), said == SCREEN, "{id}: {SCREEN}");
+            root.update(cx, |root, cx| root.close_modal(cx));
+            redraw(&root, cx);
+        }
+    }
+
+    // 4rtofl/Gasho.GPUI#809 (7), 4rtofl/Gasho.Epic#1546 (5): the detail's ▾ opens its menu over the dialog, where the
+    // pointer presses 「外す」: the detail closes, and 「元に戻す」 is offered. A menu drawn under the dialog is not pressed:
+    // the dialog's panel, drawn over it, takes the press.
+    #[test]
+    fn remove_in_the_detail_s_menu_is_pressed_over_the_dialog() {
+        let written = std::sync::Arc::new(Written::default());
+        let mut app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
+        let (root, cx) = window(&mut app);
+        // The menu comes at once.
+        cx.update(|_, cx| anim::set_motion_reduced(cx, true));
+        cx.update(|window, cx| root.update(cx, |root, cx| root.open_plugin_detail("a", window, cx)));
+        redraw(&root, cx);
+        let button = cx.debug_bounds("plugin-detail-actions").expect("the button is drawn");
+        // The ▾, at the button's right end.
+        cx.simulate_click(
+            gpui::point(button.right() - px(12.), button.center().y),
+            gpui::Modifiers::none(),
+        );
+        redraw(&root, cx);
+        assert!(
+            root.read_with(cx, |root, _| root.modal_open()),
+            "the ▾ leaves the detail open"
+        );
+        // a has an update: the menu, above the button with its right edge on the button's (`align="end"`,
+        // `sideOffset={8}`), has 「無効にする」 and then 「外す」, each 32 high (`py-1.5`, 20 a line), in 6 of padding.
+        let remove = gpui::point(button.right() - px(40.), button.top() - px(8. + 6. + 16.));
+        written.clear();
+        cx.simulate_click(remove, gpui::Modifiers::none());
+        redraw(&root, cx);
+        let (open, waiting) = root.read_with(cx, |root, _| {
+            let waiting = root.plugins.grid.removal.waiting.as_ref().map(|(id, _)| id.clone());
+            (root.modal_open(), waiting)
+        });
+        assert!(!open, "the detail closes");
+        assert_eq!(waiting.as_deref(), Some("a"), "a waits to be removed");
+        assert!(written.drew("元に戻す"), "「元に戻す」 is offered");
+    }
 }
