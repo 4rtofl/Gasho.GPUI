@@ -4442,7 +4442,8 @@ impl Root {
         cx.notify();
     }
 
-    /// The inputs whose results the connection took with it: kept to be put back when asked ([`Unsent`]).
+    /// The inputs whose results the connection took with it: kept to be put back when asked ([`Unsent`]), but for a
+    /// chat's, which its box says may not have been sent (gasho-web's `MessageInput`) while the chat is open.
     fn clear_inflight_inputs(&mut self) {
         let inflight = std::mem::take(&mut self.sending_inputs);
         for sending in inflight {
@@ -4451,6 +4452,18 @@ impl Root {
                 if list.is_empty() {
                     self.pending_inputs.remove(&sending.key);
                 }
+            }
+            if let Screen::Connected(live) = &mut self.screen
+                && let Some((_, session)) = live.machines.session(&sending.key.0, &sending.key.1)
+                && session.profile == Some(SessionProfile::Chat)
+            {
+                if let Some(detail) = &mut live.detail
+                    && detail.transcript.is_for(&sending.key.0, &sending.key.1)
+                {
+                    detail.notice = None;
+                    detail.error = Some(format!("送れたかが分かりません：{RESULT_LOST}").into());
+                }
+                continue;
             }
             self.unsent.entry(sending.key).or_default().push(Unsent {
                 text: sending.text,
