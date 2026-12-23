@@ -167,7 +167,7 @@ impl MailPane {
         let (name, saved) = (file.name.clone(), file.name.clone());
         let save = panel_button(("file-viewer-attachment-save", at), can_save)
             .debug_selector(move || format!("file-viewer-attachment-save {saved}"))
-            .tooltip(tooltip::text("この端末に保存する"))
+            .tooltip(tooltip::text_on_viewer("この端末に保存する"))
             .child("保存")
             .on_click(cx.listener(move |this, _, _, cx| {
                 // Its row would open it, also while another file is saved.
