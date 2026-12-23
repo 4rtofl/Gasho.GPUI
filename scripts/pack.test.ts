@@ -13,6 +13,7 @@ import { after, test } from "node:test";
 import { APP_ARCHIVE, APP_PLATFORM, APP_ZIP, appProblems, GASHO, GASHO_CANARY, macApp, type MacApp } from "./app.ts";
 import { check } from "./check-release.ts";
 import { fakeApp, type FakeEntry } from "./fake-app.ts";
+import { fakeElf } from "./fake-elf.ts";
 import { fakeExe } from "./fake-exe.ts";
 import { binaryName, RELEASE_TARGETS, ROOT, SOURCE_FILE, sourceHash } from "./native.ts";
 import { archiveName, gpuiVersion, LICENSES, MANIFEST, outDir, pack, readCargoVersion, readManifest, readZip, releaseFiles, sha256, writeCargoVersion, writeLockVersion, writeVersion, zip } from "./pack.ts";
@@ -26,13 +27,15 @@ let roots = 0;
 const CANARY = { GASHO_NATIVE_FEATURES: "canary" };
 const STABLE = {};
 
-/** A stand-in for the program of `platform` as `app` is built: it carries the app's own icon, as src/app_icon.rs has it. */
-function programOf(platform: string, app: MacApp): Buffer {
+/** A stand-in for the program of `platform` as `app` is built: it carries the app's own icon, as src/app_icon.rs has it.
+ * Linux's asks each library of `needs` for the versions beside it (fake-elf.ts). */
+function programOf(platform: string, app: MacApp, needs?: Record<string, string[]>): Buffer {
   if (platform.startsWith("windows-")) {
     return fakeExe({ strings: { ProductName: app.name, FileVersion: "1.8.0", ProductVersion: "1.8.0" } });
   }
   const icon = platform.startsWith("darwin-") ? "icon-mac-256.png" : "icon-256.png";
-  return Buffer.concat([Buffer.from(`the program for ${platform}\n`.repeat(100)), fs.readFileSync(path.join(ROOT, app.icons, icon))]);
+  const program = platform.startsWith("linux-") ? fakeElf(needs) : Buffer.from(`the program for ${platform}\n`.repeat(100));
+  return Buffer.concat([program, fs.readFileSync(path.join(ROOT, app.icons, icon))]);
 }
 
 /** Its app for macOS, with that program in it. */
@@ -361,4 +364,17 @@ test("a program with neither app's icon is refused: which app it is cannot be to
   fs.writeFileSync(path.join(root, "native/linux-x64/gasho-gpui"), "another program\n");
   pack(root);
   assert.match(check(outDir(root), root, CANARY).join("\n"), /^linux-x64: gasho-gpui does not have the icon of Gasho Canary/);
+});
+
+// 4rtofl/Gasho.GPUI#775, 2.
+test("check-release refuses a linux-x64 program that needs a glibc newer than 2.35, Ubuntu 22.04's", () => {
+  const root = source();
+  const program = path.join(root, "native/linux-x64/gasho-gpui");
+  // What 1.122.0 asked for, built on Ubuntu 26.04.
+  fs.writeFileSync(program, programOf("linux-x64", GASHO_CANARY, { "libm.so.6": ["GLIBC_2.35", "GLIBC_2.38"], "libc.so.6": ["GLIBC_2.2.5", "GLIBC_2.39", "GLIBC_2.43"] }));
+  pack(root);
+  assert.deepEqual(check(outDir(root), root, CANARY), ["linux-x64: gasho-gpui: it asks glibc for GLIBC_2.38, GLIBC_2.39, GLIBC_2.43, newer than 2.35: it does not start on Ubuntu 22.04"]);
+  fs.writeFileSync(program, "not a program\n");
+  pack(root);
+  assert.match(check(outDir(root), root, CANARY).join("\n"), /^linux-x64: gasho-gpui: it cannot be read as a Linux program/m);
 });

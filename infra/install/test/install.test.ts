@@ -4,10 +4,11 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type CacheLike, type Env, handle, route } from "../src/install.ts";
+import { type CacheLike, type Env, handle, route, stableVersion } from "../src/install.ts";
 
 const RELEASES = "https://github.com/4rtofl/Gasho.GPUI/releases";
-const env: Env = { RELEASES };
+const STABLE = "https://raw.githubusercontent.com/4rtofl/Gasho.Epic/main/stable.json";
+const env: Env = { RELEASES, STABLE };
 const BASE = "https://gasho.4rtofl.org";
 const ARCHIVES = ["gasho-gpui-darwin-arm64.tar.gz", "gasho-gpui-darwin-arm64.zip", "gasho-gpui-linux-x64.tar.gz", "gasho-gpui-windows-x64.zip"];
 
@@ -86,7 +87,10 @@ test("anything else is not routed", () => {
 		"/gpui/1.0.0%2Fmanifest.json",
 		"/gpui/1.0.0/gasho-hub-linux-x64.tar.gz",
 		"/gpui/1.0.0/gasho-senju-linux-x64.tar.gz",
-		"/gpui/stable/latest.json",
+		"/gpui/stable",
+		"/gpui/stable/",
+		"/gpui/stable/manifest.json",
+		"/gpui/stable/gasho-gpui-linux-x64.tar.gz",
 		"/gpui/stable/1.0.0/manifest.json",
 		"/hub/latest.json",
 		"/senju/latest.json",
@@ -208,6 +212,130 @@ test("HEAD answers like GET without the body; other methods are 405", async () =
 });
 
 test("a trailing slash on RELEASES makes no difference", async () => {
-	const res = await handle(get("/gpui/1.0.0/gasho-gpui-windows-x64.zip"), { RELEASES: `${RELEASES}/` });
+	const res = await handle(get("/gpui/1.0.0/gasho-gpui-windows-x64.zip"), { RELEASES: `${RELEASES}/`, STABLE });
 	assert.equal(res.headers.get("Location"), `${RELEASES}/download/gpui-v1.0.0/gasho-gpui-windows-x64.zip`);
+});
+
+// ---- Gasho (Stable), Gasho.Epic#1017 ----
+
+/** stable.json naming gpui 1.122.300, and the manifests of that release and of the latest (Gasho Canary, 1.123.0). */
+function stableGitHub(stable: string | number = '{"epic":"abc","daemon":"1.42.0","hub":"1.42.0","web":"1.42.0","gpui":"1.122.300"}') {
+	return github({
+		[STABLE]: stable,
+		[`${RELEASES}/download/gpui-stable-v1.122.300/manifest.json`]: '{"version":"1.122.300"}',
+		[`${RELEASES}/latest/download/manifest.json`]: '{"version":"1.123.0"}',
+	});
+}
+
+test("/gpui/stable/latest.json is the manifest.json of the version stable.json names", async () => {
+	assert.deepEqual(route("/gpui/stable/latest.json", RELEASES), { kind: "stable" });
+	const gh = stableGitHub();
+	const c = memoryCache();
+	const deps = { fetcher: gh.fetcher, cache: c.cache, waitUntil: c.waitUntil };
+	const res = await handle(get("/gpui/stable/latest.json"), env, deps);
+	await c.settled();
+	assert.equal(res.status, 200);
+	assert.equal(res.headers.get("Content-Type"), "application/json");
+	assert.equal(res.headers.get("Cache-Control"), "public, max-age=300");
+	assert.equal(await res.text(), '{"version":"1.122.300"}');
+	assert.deepEqual(gh.urls, [STABLE, `${RELEASES}/download/gpui-stable-v1.122.300/manifest.json`]);
+	// Kept like the rest: neither stable.json nor the manifest is asked for again.
+	assert.equal(await (await handle(get("/gpui/stable/latest.json"), env, deps)).text(), '{"version":"1.122.300"}');
+	assert.equal(gh.urls.length, 2);
+});
+
+test("/gpui/latest.json stays the latest release, without reading stable.json", async () => {
+	const gh = stableGitHub();
+	const res = await handle(get("/gpui/latest.json"), env, { fetcher: gh.fetcher });
+	assert.equal(res.status, 200);
+	assert.equal(res.headers.get("Content-Type"), "application/json");
+	assert.equal(res.headers.get("Cache-Control"), "public, max-age=300");
+	assert.equal(await res.text(), '{"version":"1.123.0"}');
+	assert.deepEqual(gh.urls, [`${RELEASES}/latest/download/manifest.json`]);
+});
+
+test("a version whose z is 100 or more is taken from gpui-stable-v, any other from gpui-v", async () => {
+	for (const [version, tag] of [
+		["1.122.0", "gpui-v1.122.0"],
+		["1.122.3", "gpui-v1.122.3"],
+		["1.122.99", "gpui-v1.122.99"],
+		["100.100.99", "gpui-v100.100.99"],
+		["1.122.100", "gpui-stable-v1.122.100"],
+		["1.122.400", "gpui-stable-v1.122.400"],
+		["1.122.401", "gpui-stable-v1.122.401"],
+		["1.0.123456789", "gpui-stable-v1.0.123456789"],
+	]) {
+		assert.deepEqual(route(`/gpui/${version}/manifest.json`, RELEASES), { kind: "fetch", url: `${RELEASES}/download/${tag}/manifest.json`, type: "application/json" });
+		for (const file of ARCHIVES) {
+			const res = await handle(get(`/gpui/${version}/${file}`), env, { fetcher: github().fetcher });
+			assert.equal(res.status, 302, version);
+			assert.equal(res.headers.get("Location"), `${RELEASES}/download/${tag}/${file}`);
+		}
+	}
+});
+
+test("stable.json's gpui: a version of Stable (z of 100 or more), none (undefined), or not one (null)", () => {
+	assert.equal(stableVersion('{"epic":"abc","daemon":"1.2.3","gpui":"1.122.300"}'), "1.122.300");
+	for (const text of ["{}", '{"epic":"abc","daemon":"1.42.0","hub":"1.42.0","web":"1.42.0"}']) {
+		assert.equal(stableVersion(text), undefined, text);
+	}
+	for (const text of ["", "<html>", "null", "[]", '"1.122.300"', '{"gpui":null}', '{"gpui":""}', '{"gpui":"v1.122.300"}', '{"gpui":"1.122"}', '{"gpui":122}', '{"gpui":"1.122.300/../x"}', '{"gpui":"1.122.3"}', '{"gpui":"1.122.99"}']) {
+		assert.equal(stableVersion(text), null, text);
+	}
+});
+
+test("while stable.json has no gpui, or is not there, /gpui/stable/latest.json is 404 for a minute", async () => {
+	for (const stable of ['{"epic":"abc","daemon":"1.42.0","hub":"1.42.0","web":"1.42.0"}', 404]) {
+		const gh = stableGitHub(stable);
+		const c = memoryCache();
+		const res = await handle(get("/gpui/stable/latest.json"), env, { fetcher: gh.fetcher, cache: c.cache, waitUntil: c.waitUntil });
+		await c.settled();
+		assert.equal(res.status, 404);
+		assert.equal(res.headers.get("Cache-Control"), "public, max-age=60");
+		assert.deepEqual(gh.urls, [STABLE]);
+		assert.equal(c.entries.size, 1);
+	}
+});
+
+test("a stable.json that cannot be read, or whose gpui is not a version of Stable, is 502 and not cached", async () => {
+	const down = (async () => {
+		throw new Error("network down");
+	}) as typeof fetch;
+	const cases: [string, typeof fetch][] = [
+		["unreadable", stableGitHub(503).fetcher],
+		["network down", down],
+		["not JSON", stableGitHub("<html>").fetcher],
+		["not an object", stableGitHub("[]").fetcher],
+		["not a version", stableGitHub('{"gpui":"latest"}').fetcher],
+		["a version of Gasho Canary", stableGitHub('{"gpui":"1.122.3"}').fetcher],
+		["not a string", stableGitHub('{"gpui":null}').fetcher],
+	];
+	for (const [what, fetcher] of cases) {
+		const c = memoryCache();
+		const logs: string[] = [];
+		const res = await handle(get("/gpui/stable/latest.json"), env, { fetcher, cache: c.cache, waitUntil: c.waitUntil }, (s) => logs.push(s));
+		await c.settled();
+		assert.equal(res.status, 502, what);
+		assert.equal(res.headers.get("Cache-Control"), "no-store", what);
+		assert.equal(c.entries.size, 0, what);
+		assert.equal(logs.length, 1, what);
+	}
+});
+
+test("stable.json naming a version without a release is 404", async () => {
+	const res = await handle(get("/gpui/stable/latest.json"), env, { fetcher: stableGitHub('{"gpui":"9.9.900"}').fetcher });
+	assert.equal(res.status, 404);
+});
+
+test("stable.json is read without a token", async () => {
+	let init: RequestInit | undefined;
+	await handle(get("/gpui/stable/latest.json"), env, {
+		fetcher: (async (url: string, i: RequestInit) => {
+			if (url === STABLE) init = i;
+			return new Response(url === STABLE ? '{"gpui":"1.0.100"}' : "{}");
+		}) as typeof fetch,
+	});
+	const headers = init?.headers as Record<string, string>;
+	assert.ok(headers["User-Agent"]);
+	assert.equal(headers.Authorization, undefined);
 });

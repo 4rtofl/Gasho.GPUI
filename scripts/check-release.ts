@@ -17,6 +17,7 @@
 //   - gasho-gpui.exe, read as Windows reads it (its PE headers and resources), opens no console window, and has the
 //     version and the icon build.rs links: ProductName Gasho or Gasho Canary and the version in Cargo.toml, and
 //     an icon of ID 1
+//   - linux-x64's gasho-gpui needs no glibc newer than 2.35, Ubuntu 22.04's (elf.ts)
 //   - on macOS, darwin-arm64's gasho-gpui, unpacked, has its designated requirement (`codesign -d -r-`) and flags said;
 //     with GASHO_SIGNING_REQUIRED, its signature must be as sign.ts signs it: trial (CI's: the identifier, a certificate
 //     and the hardened runtime) or developer-id (the release's, with APPLE_TEAM_ID: Developer ID of that team, the
@@ -30,6 +31,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { APP_PLATFORM, appProblems, GASHO, GASHO_CANARY, macApp, type MacApp } from "./app.ts";
+import { glibcProblems } from "./elf.ts";
 import { binaryName, featuresOf, RELEASE_TARGETS, ROOT } from "./native.ts";
 import { designated, details, IDENTIFIER, type SignedCode, signedProblems, staplerArgs } from "./sign.ts";
 import { archiveEntries, archiveName, gpuiVersion, LICENSES, MANIFEST, type Manifest, OUT, readManifest, readZip, sha256 } from "./pack.ts";
@@ -37,6 +39,7 @@ import { archiveEntries, archiveName, gpuiVersion, LICENSES, MANIFEST, type Mani
 const WINDOWS_PROGRAM = binaryName("windows-x64");
 
 const MAC = "darwin-arm64";
+const LINUX = "linux-x64";
 
 /** What is wrong with the release in `dir`, against the source in `root`, as `env` asks: nothing when it is empty. */
 export function check(dir: string, root = ROOT, env: NodeJS.ProcessEnv = process.env): string[] {
@@ -96,7 +99,7 @@ export function check(dir: string, root = ROOT, env: NodeJS.ProcessEnv = process
       } else {
         names = execFileSync("tar", ["-tzf", file], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).split("\n").filter(Boolean).map((e) => e.replace(/^\.\//, ""));
         const name = binaryName(platform);
-        if (names.includes(name)) program = execFileSync("tar", ["-xOzf", file, name], { maxBuffer: 1 << 30 });
+        if (names.includes(name)) program = execFileSync("tar", ["-xOzf", file, name], { maxBuffer: Infinity, stdio: ["ignore", "pipe", "pipe"] });
       }
     } catch (e) {
       problems.push(`${platform}: ${p.file} cannot be read: ${(e as Error).message.split("\n")[0]}`);
@@ -106,6 +109,7 @@ export function check(dir: string, root = ROOT, env: NodeJS.ProcessEnv = process
     if (names.join(" ") !== want.join(" ")) problems.push(`${platform}: ${p.file} has ${names.join(", ") || "nothing"}, not ${want.join(", ")}`);
     if (exe) for (const problem of windowsProgramProblems(exe, version, app.name)) problems.push(`${platform}: ${WINDOWS_PROGRAM}: ${problem}`);
     if (program) for (const problem of editionProblems(program, platform, app, root)) problems.push(`${platform}: ${problem}`);
+    if (program && platform === LINUX) for (const problem of glibcProblems(program)) problems.push(`${platform}: ${binaryName(LINUX)}: ${problem}`);
     console.log(`${platform}: ${p.file} ${size} bytes, sha256 ${hash}`);
     if (platform === MAC && process.platform === "darwin") problems.push(...macSignatureProblems(file, required, env.APPLE_TEAM_ID?.trim()));
   }

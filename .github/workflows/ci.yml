@@ -11,6 +11,9 @@
 # Each job lints and tests both apps one commit builds (docs/canary.md): Gasho, the default build, then Gasho Canary,
 # with the cargo feature canary. The checks keep their names, which the ruleset requires.
 #
+# Linux's are built in a container of ubuntu:22.04, as the release builds linux-x64 (release-build.yml), and the program they
+# build is started on Ubuntu 22.04 and 24.04 (launch).
+#
 # The jobs keep their target/ with Swatinem/rust-cache: only a run on main saves it, and a pull request reads main's. After
 # a run on main, cache-cleanup deletes each job's older caches, so that only the newest stays.
 name: CI
@@ -44,6 +47,7 @@ jobs:
   linux:
     name: ${{ matrix.command }} (linux-x64)
     runs-on: ubuntu-latest
+    container: ubuntu:22.04
     strategy:
       fail-fast: false
       matrix:
@@ -58,13 +62,24 @@ jobs:
               cargo test --locked
               cargo test --locked --features canary
     steps:
+      # The same as the release's (.github/workflows/release-build.yml, scripts/linux-build.test.ts).
+      - name: Ubuntu 22.04's libraries and Rust
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential ca-certificates curl git pkg-config \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig-dev libfreetype-dev
+          curl -fsSL --retry 3 -o /tmp/rustup-init https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-unknown-linux-gnu/rustup-init
+          echo "dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13  /tmp/rustup-init" | sha256sum -c
+          chmod +x /tmp/rustup-init
+          /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+        env:
+          DEBIAN_FRONTEND: noninteractive
       - uses: actions/checkout@v4
-      - run: >-
-          sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
-          libx11-xcb-dev libfontconfig-dev libfreetype-dev
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.command }}
+          # With the system: what the runner's own Ubuntu built (aws-lc's C) is not for the container's older glibc.
+          key: ${{ matrix.command }}-ubuntu-22.04
           save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: |
             .
@@ -79,6 +94,60 @@ jobs:
         name: the tests' component
         run: node scripts/wasm-probe.ts >>"$GITHUB_ENV"
       - run: ${{ matrix.run }}
+      # linux-x64's gasho-gpui, Gasho Canary as the release builds it, but a dev build with the dependencies the test
+      # built, in its archive, checked as the release's: it needs no glibc newer than Ubuntu 22.04's
+      # (scripts/check-release.ts). The job launch starts it.
+      - if: matrix.command == 'test'
+        name: native
+        run: node scripts/native.ts
+        env:
+          GASHO_NATIVE_PROFILE: dev
+          GASHO_NATIVE_FEATURES: canary
+      - if: matrix.command == 'test'
+        name: archive
+        run: node scripts/pack.ts && node scripts/check-release.ts
+        env:
+          GASHO_NATIVE_FEATURES: canary
+      - if: matrix.command == 'test'
+        uses: actions/upload-artifact@v4
+        with:
+          name: launch-linux-x64
+          path: dist/release/gasho-gpui-linux-x64.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  # The program the job linux built, started on each Ubuntu it is for, in a bare container with only the libraries it
+  # runs with: paired with a stand-in gasho-hub, in Xvfb with Mesa's software Vulkan, it must connect, open its window
+  # and keep running (scripts/check-launch.ts).
+  launch:
+    name: launch (ubuntu-${{ matrix.ubuntu }})
+    needs: linux
+    runs-on: ubuntu-latest
+    container: ubuntu:${{ matrix.ubuntu }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        ubuntu: ["22.04", "24.04"]
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends libxkbcommon-x11-0 mesa-vulkan-drivers xvfb xauth x11-utils
+        env:
+          DEBIAN_FRONTEND: noninteractive
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: launch-linux-x64
+          path: dist/release
+      - run: |
+          mkdir -p dist/launch
+          tar -xzf dist/release/gasho-gpui-linux-x64.tar.gz -C dist/launch
+          xvfb-run -a -s "-screen 0 1600x1000x24" node scripts/check-launch.ts dist/launch/gasho-gpui
 
   other:
     name: ${{ matrix.platform }}
