@@ -285,6 +285,8 @@ impl Parts {
         div()
             .absolute()
             .inset_0()
+            // Drawn before [`Root`], Tab goes through it after the sidebar and the tabs ([`Root::tab_session`]).
+            .tab_group()
             .child(drawn_at(move || {
                 let place = spot.get()?;
                 let view = AnyView::from(conversation).cached(StyleRefinement::default().size_full());
@@ -316,7 +318,7 @@ impl Parts {
         let spot = self.dock_spot.clone();
         let dock = self.dock.clone();
         let over_dock = (self.dock_spot.clone(), self.over_dock.clone());
-        div()
+        let dock = div()
             .absolute()
             .inset_0()
             .child(drawn_at(move || {
@@ -328,7 +330,9 @@ impl Parts {
                 let (spot, layer) = over_dock;
                 let place = spot.get()?;
                 Some((AnyView::from(layer).into_any_element(), place.bounds, place.mask))
-            }))
+            }));
+        // Two groups deep, as the message box, which it comes after ([`Root::tab_session`]).
+        div().absolute().inset_0().tab_group().child(dock.tab_group())
     }
 }
 
@@ -716,8 +720,10 @@ fn draw_conversation(root: &mut Root, window: &mut Window, cx: &mut Context<Root
         .flex()
         .flex_col()
         .on_mouse_down(MouseButton::Left, cx.listener(Root::press_text))
+        .on_mouse_up(MouseButton::Left, cx.listener(Root::release_text))
         .on_mouse_down_out(cx.listener(Root::press_out_of_text))
-        .child(area);
+        .child(area)
+        .children(super::trial::plugin_bubble(live, window, cx));
     // The pages go on under the message box's top corners, which takes the pointer there.
     detail::hit_above(conversation.into_any_element(), detail::under_composer(live))
 }
@@ -762,7 +768,8 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
         .and_then(|d| match (&d.viewer, &d.attached) {
             (Some(v), _) => Some(detail::render_viewer(d, v, viewer_online, cx).into_any_element()),
             (None, Some(a)) => {
-                Some(attached_image::render(d.media.get(&a.path), a, viewer_online, window_size, cx).into_any_element())
+                let (entry, stops) = (d.media.get(&a.path), &d.viewer_stops);
+                Some(attached_image::render(entry, a, viewer_online, window_size, stops, cx).into_any_element())
             }
             (None, None) => None,
         });
@@ -841,6 +848,67 @@ pub(super) fn cursor_at(cx: &mut gpui::VisualTestContext, at: gpui::Point<Pixels
         .unwrap_or_else(|| panic!("window {id} in {state}"));
     serde_json::from_value(window["cursor_style"].clone())
         .unwrap_or_else(|e| panic!("a pointer over {at:?}: {e}, in {window}"))
+}
+
+/// A box the window painted: its ground and the color of its border as 0xRRGGBBAA, 0 without one, and the sides its
+/// border is on (the top, the right, the bottom and the left).
+#[cfg(all(test, target_os = "linux"))]
+#[derive(Debug, PartialEq)]
+pub(super) struct PaintedBox {
+    pub(super) bounds: gpui::Bounds<Pixels>,
+    pub(super) ground: u32,
+    pub(super) border: u32,
+    pub(super) sides: [bool; 4],
+}
+
+/// `color` as 0xRRGGBBAA.
+#[cfg(all(test, target_os = "linux"))]
+fn painted_hex(color: gpui::Hsla) -> u32 {
+    let color = gpui::Rgba::from(color);
+    (super::theme::to_hex(color) << 8) | (color.a * 255.).round() as u32
+}
+
+/// The boxes the window painted last, each once: gpui paints one with round corners in pieces, each masked to its part
+/// of the whole.
+#[cfg(all(test, target_os = "linux"))]
+pub(super) fn painted_boxes(cx: &mut gpui::VisualTestContext) -> Vec<PaintedBox> {
+    let (scale, quads) = cx.update(|window, _| (window.scale_factor(), window.painted_quads()));
+    let mut boxes = Vec::new();
+    for quad in quads {
+        let widths = quad.border_widths;
+        let sides = [widths.top, widths.right, widths.bottom, widths.left].map(|width| width.0 > 0.);
+        let painted = PaintedBox {
+            bounds: quad.bounds.map(|at| px(at.0 / scale)),
+            ground: quad.background.as_solid().map_or(0, painted_hex),
+            border: if sides.contains(&true) {
+                painted_hex(quad.border_color)
+            } else {
+                0
+            },
+            sides,
+        };
+        if !boxes.contains(&painted) {
+            boxes.push(painted);
+        }
+    }
+    boxes
+}
+
+/// The lines 1 wide the window painted last, with their colors as 0xRRGGBBAA: a box as thin as that, and a side of the
+/// border of a box without round corners, which gpui paints as the box in the border's color, masked to that side.
+#[cfg(all(test, target_os = "linux"))]
+pub(super) fn painted_lines(cx: &mut gpui::VisualTestContext) -> Vec<(gpui::Bounds<Pixels>, u32)> {
+    let (scale, quads) = cx.update(|window, _| (window.scale_factor(), window.painted_quads()));
+    quads
+        .into_iter()
+        .filter(|quad| quad.corner_radii == gpui::Corners::default() && quad.border_widths == gpui::Edges::default())
+        .filter_map(|quad| {
+            let seen = quad.bounds.intersect(&quad.content_mask.bounds);
+            let seen = seen.map(|at| px(at.0 / scale));
+            let thin = seen.size.width == px(1.) || seen.size.height == px(1.);
+            thin.then(|| (seen, quad.background.as_solid().map_or(0, painted_hex)))
+        })
+        .collect()
 }
 
 /// How many times each view was drawn, for the tests to tell a view drawn anew from one gpui drew from its cache.

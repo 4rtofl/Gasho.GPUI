@@ -13,7 +13,9 @@ use gasho_gpui::state::agent_name;
 use gpui::Div;
 
 use super::*;
+use crate::ui::focus_ring::{FocusRingExt, Ringed};
 use crate::ui::sidebar;
+use crate::ui::tab_stops::{CHAT_ACTIONS, KeyedExt, LINK_KEYS, Stop, act};
 use crate::ui::window_controls;
 
 /// The day a chat was last used, as the list groups them (gasho-web's Just Chat's `Day`).
@@ -92,14 +94,14 @@ pub(in crate::ui) fn render(root: &Root, live: &Live, window_width: f32, cx: &Co
                 let waiting = machine(live, &key.machine)
                     .is_some_and(|m| can_start(m) && source_problem(live, m).is_none())
                     && !state.lists.contains_key(&key.machine);
-                notice(if waiting {
+                note(if waiting {
                     "読み込み中…"
                 } else {
                     "このチャットは見つかりません。削除されたか、その working server がオフラインです。"
                 })
             }
             (Page::New, _) => start_screen(live, online, narrow, cx),
-            (Page::Latest | Page::List, _) if !all_read => notice("読み込み中…"),
+            (Page::Latest | Page::List, _) if !all_read => note("読み込み中…"),
             (Page::Latest | Page::List, _) => start_screen(live, online, narrow, cx),
         }
     };
@@ -180,7 +182,11 @@ fn chat_list(
                     .cursor_pointer()
                     .on_click(cx.listener(|root, _, _, cx| root.chat_page(Page::New, cx)))
                     .child(icon("square-pen", 16., FOREGROUND()))
-                    .child("新しいチャット"),
+                    .child("新しいチャット")
+                    .keyed(
+                        &state.stops.stop("chat-new", cx),
+                        act(cx, |root, _, cx| root.chat_page(Page::New, cx)),
+                    ),
             ),
         )
         .child(
@@ -191,6 +197,7 @@ fn chat_list(
                 .min_h_0()
                 .flex_1()
                 .overflow_y_scroll()
+                .track_scroll(&state.list_scroll)
                 .px_2()
                 .pb_2()
                 .children(errors)
@@ -246,7 +253,9 @@ fn chat_row(
     let key = Key::new(&machine.id, &chat.id);
     let current = live.chat.selected() == Some(&key);
     let id = format!("chat-row/{}/{}", key.machine, key.chat);
-    div()
+    let stop = live.chat.stops.stop_in(id.clone(), &live.chat.list_scroll, cx);
+    let by_key = key.clone();
+    let row = div()
         .id(SharedString::from(id.clone()))
         .debug_selector(move || id.clone())
         .flex()
@@ -272,7 +281,24 @@ fn chat_row(
                 .min_w_0()
                 .truncate()
                 .child(title(chat, session).to_owned()),
-        )
+        );
+    link(
+        row,
+        &stop,
+        act(cx, move |root, _, cx| root.chat_select(by_key.clone(), cx)),
+    )
+}
+
+/// `control`, a link (gasho-web's `<a>`), which the keys come to at `stop` too, doing `act`.
+fn link<E: ParentElement + Styled + IntoElement + 'static>(
+    control: E,
+    stop: &Stop,
+    act: impl Fn(&mut Window, &mut App) + 'static,
+) -> Ringed<E> {
+    control
+        .child(stop.holder(LINK_KEYS, act))
+        .focus_ring(Some(&stop.focus))
+        .button_outline()
 }
 
 /// The agent's mark, in its color (gasho-web's Just Chat's `AgentMark`): named on hover unless beside its name.
@@ -285,6 +311,17 @@ fn agent_mark(agent: Agent, size: f32, named: bool) -> AnyElement {
     } else {
         mark.into_any_element()
     }
+}
+
+/// What gasho-web's Just Chat's `ChatPage` itself says on the right, at its top left (`p-6 text-sm`).
+fn note(text: &'static str) -> AnyElement {
+    div()
+        .debug_selector(|| "chat-note".into())
+        .p_6()
+        .tw_text_sm()
+        .text_color(MUTED_FG())
+        .child(text)
+        .into_any_element()
 }
 
 /// gasho-web's Just Chat's `Notice`: a note in the middle of the right.
@@ -319,9 +356,12 @@ fn chat_button(
     label: &'static str,
     kind: Kind,
     enabled: bool,
+    stops: &Stops,
     cx: &Context<Root>,
     press: impl Fn(&mut Root, &mut Context<Root>) + 'static,
 ) -> impl IntoElement {
+    let press = Rc::new(press);
+    let by_key = press.clone();
     let base = div()
         .id(id)
         .debug_selector(move || id.into())
@@ -352,6 +392,11 @@ fn chat_button(
                 .on_click(cx.listener(move |root, _, _, cx| press(root, cx)))
         })
         .child(label)
+        .keyed_if(
+            &stops.stop(id, cx),
+            enabled.then(|| act(cx, move |root, _, cx| by_key(root, cx))),
+        )
+        .button_outline()
 }
 
 /// gasho-web's Just Chat's `ICON_BUTTON`: an icon in a square of 28, named on hover, that brightens under the pointer.
@@ -360,9 +405,12 @@ fn icon_button(
     name: &'static str,
     label: &'static str,
     enabled: bool,
+    stops: &Stops,
     cx: &Context<Root>,
     press: impl Fn(&mut Root, &mut Context<Root>) + 'static,
 ) -> impl IntoElement {
+    let press = Rc::new(press);
+    let by_key = press.clone();
     let icon = icon(name, 16., MUTED_FG());
     div()
         .id(id)
@@ -387,18 +435,27 @@ fn icon_button(
         } else {
             icon.into_any_element()
         })
+        .keyed_if(
+            &stops.stop(id, cx),
+            enabled.then(|| act(cx, move |root, _, cx| by_key(root, cx))),
+        )
 }
 
 /// The arrow back to the list, on a narrow window (`md:hidden`).
-fn back(id: &'static str, cx: &Context<Root>) -> impl IntoElement {
-    div()
+fn back(id: &'static str, stops: &Stops, cx: &Context<Root>) -> impl IntoElement {
+    let arrow = div()
         .id(id)
         .debug_selector(move || id.into())
         .flex_none()
         .cursor_pointer()
         .hover_group(id)
         .child(icon("arrow-left", 16., MUTED_FG()).group_hover_now(id, |s| s.text_color(FOREGROUND())))
-        .on_click(cx.listener(|root, _, _, cx| root.chat_page(Page::List, cx)))
+        .on_click(cx.listener(|root, _, _, cx| root.chat_page(Page::List, cx)));
+    link(
+        arrow,
+        &stops.stop(id, cx),
+        act(cx, |root, _, cx| root.chat_page(Page::List, cx)),
+    )
 }
 
 /// A chat open on the right (gasho-web's Just Chat's `ChatView`): its name (which can be changed), its working server
@@ -429,6 +486,8 @@ fn chat_view(
     let repair = state.unattached.contains_key(key);
     let editing = state.editing;
     let confirming = state.confirm_remove;
+    let stops = &state.stops;
+    let actions = stops.stop(CHAT_ACTIONS, cx);
     let header = div()
         .flex()
         .items_center()
@@ -441,7 +500,7 @@ fn chat_view(
         .py_2()
         .border_b_1()
         .border_color(border())
-        .when(narrow, |b| b.child(back("chat-back", cx)))
+        .when(narrow, |b| b.child(back("chat-back", stops, cx)))
         .child(
             div()
                 .flex_1()
@@ -452,26 +511,13 @@ fn chat_view(
                         .flex()
                         .items_center()
                         .gap(px(6.))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .h_7()
-                                .min_w_0()
-                                .flex_1()
-                                .px_2()
-                                .rounded(px(RADIUS_MD))
-                                .border_1()
-                                .border_color(border())
-                                .bg(BACKGROUND())
-                                .tw_text_sm()
-                                .child(root.inputs[RENAME].clone()),
-                        )
+                        .child(div().min_w_0().flex_1().child(root.inputs[RENAME].clone()))
                         .child(chat_button(
                             "chat-save-name",
                             if saving { "保存しています…" } else { "保存" },
                             Kind::Plain,
                             ready && !busy,
+                            stops,
                             cx,
                             |root, cx| root.chat_save_name(cx),
                         ))
@@ -480,6 +526,7 @@ fn chat_view(
                             "やめる",
                             Kind::Plain,
                             !busy,
+                            stops,
                             cx,
                             |root, cx| {
                                 root.chat_cancel_rename(cx);
@@ -514,7 +561,8 @@ fn chat_view(
         .when(!editing && !confirming, |b| {
             let enabled = ready && connected && !busy;
             b.child(
-                div()
+                actions
+                    .around(div().id(CHAT_ACTIONS))
                     .flex()
                     .flex_none()
                     .items_center()
@@ -524,6 +572,7 @@ fn chat_view(
                         "pencil",
                         "名前を変える",
                         enabled,
+                        stops,
                         cx,
                         |root, cx| root.chat_rename(cx),
                     ))
@@ -532,6 +581,7 @@ fn chat_view(
                         "trash-2",
                         "削除",
                         enabled,
+                        stops,
                         cx,
                         |root, cx| root.chat_confirm_remove(true, cx),
                     )),
@@ -540,7 +590,8 @@ fn chat_view(
         .when(confirming, |b| {
             let removing = pending(|o| matches!(o, Operation::End(_) | Operation::Remove(_)));
             b.child(
-                div()
+                actions
+                    .around(div().id(CHAT_ACTIONS))
                     .flex()
                     .flex_none()
                     .items_center()
@@ -560,6 +611,7 @@ fn chat_view(
                         },
                         Kind::Danger,
                         ready && !busy,
+                        stops,
                         cx,
                         |root, cx| root.chat_end(cx),
                     ))
@@ -568,6 +620,7 @@ fn chat_view(
                         "やめる",
                         Kind::Plain,
                         !busy,
+                        stops,
                         cx,
                         |root, cx| root.chat_confirm_remove(false, cx),
                     )),
@@ -617,6 +670,7 @@ fn chat_view(
                     },
                     Kind::Primary,
                     ready && !busy,
+                    stops,
                     cx,
                     |root, cx| root.chat_retry_launch(cx),
                 ))),
@@ -640,6 +694,7 @@ fn chat_view(
                             "もう一度開く",
                             Kind::Primary,
                             ready && !busy,
+                            stops,
                             cx,
                             |root, cx| root.chat_retry_open(cx),
                         ))
@@ -648,6 +703,7 @@ fn chat_view(
                             "新しいチャットを始める",
                             Kind::Plain,
                             true,
+                            stops,
                             cx,
                             |root, cx| root.chat_page(Page::New, cx),
                         )),
@@ -679,6 +735,7 @@ fn chat_view(
                     "セッションを一覧に覚える",
                     Kind::Plain,
                     ready && !busy,
+                    stops,
                     cx,
                     |root, cx| root.chat_retry_attach(cx),
                 ))
@@ -771,7 +828,7 @@ fn start_screen(live: &Live, online: bool, narrow: bool, cx: &Context<Root>) -> 
                 .gap_2()
                 .children(problems.iter().map(|&(agent, agent_problem)| {
                     let enabled = online && !loading && problem.is_none() && agent_problem.is_none() && starting.is_none();
-                    start_button(agent, starting == Some(agent), enabled, cx)
+                    start_button(agent, starting == Some(agent), enabled, &state.stops, cx)
                 }));
             let place = div()
                 .debug_selector(|| "chat-start-place".into())
@@ -781,7 +838,7 @@ fn start_screen(live: &Live, online: bool, narrow: bool, cx: &Context<Root>) -> 
                 .tw_text_xs()
                 .text_color(MUTED_FG())
                 .child(format!("{} で動きます · ", machine.name))
-                .child(
+                .child(link(
                     div()
                         .id("chat-settings")
                         .cursor_pointer()
@@ -789,7 +846,9 @@ fn start_screen(live: &Live, online: bool, narrow: bool, cx: &Context<Root>) -> 
                         .hover_now(|b| b.text_color(FOREGROUND()))
                         .on_click(cx.listener(|root, _, _, cx| root.chat_settings(cx)))
                         .child("設定で変える"),
-                );
+                    &state.stops.stop("chat-settings", cx),
+                    act(cx, |root, _, cx| root.chat_settings(cx)),
+                ));
             let reasons: Vec<String> = match &problem {
                 Some(problem) => vec![problem.clone()],
                 None => problems
@@ -828,7 +887,7 @@ fn start_screen(live: &Live, online: bool, narrow: bool, cx: &Context<Root>) -> 
         .flex_1()
         .min_h_0()
         .when(narrow, |b| {
-            b.child(div().m_3().self_start().child(back("chat-new-back", cx)))
+            b.child(div().m_3().self_start().child(back("chat-new-back", &state.stops, cx)))
         })
         .child(
             div()
@@ -871,9 +930,16 @@ fn start_screen(live: &Live, online: bool, narrow: bool, cx: &Context<Root>) -> 
 }
 
 /// The first screen's button that starts a chat of `agent` (gasho-web's Just Chat's `START`), saying so while it does.
-fn start_button(agent: Agent, starting: bool, enabled: bool, cx: &Context<Root>) -> impl IntoElement {
+fn start_button(
+    agent: Agent,
+    starting: bool,
+    enabled: bool,
+    stops: &Stops,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let id = SharedString::from(format!("chat-start-{}", agent.id()));
     div()
-        .id(SharedString::from(format!("chat-start-{}", agent.id())))
+        .id(id.clone())
         .debug_selector(move || format!("chat-start-{}", agent.id()))
         .flex()
         .flex_none()
@@ -899,4 +965,8 @@ fn start_button(agent: Agent, starting: bool, enabled: bool, cx: &Context<Root>)
         } else {
             format!("{} でチャットを始める", agent.start_name())
         })
+        .keyed_if(
+            &stops.stop(id, cx),
+            enabled.then(|| act(cx, move |root, _, cx| root.chat_start(agent, cx))),
+        )
 }
