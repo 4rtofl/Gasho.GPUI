@@ -20,8 +20,9 @@
 // `stable` is moved once the macOS check of the commit passed (macos-gate.yml) and before anything is built, by a push of
 // its own that replaces what it was even when it cannot be fast-forwarded (a Stable with fixes on it stays in its tag),
 // unless someone moved it after the plan. When a later job fails, the version has no tag yet, and cutting the same Canary
-// again makes it; a fix is refused until then. A tag pushed without a published release is published by the next run for
-// that version, or by the next fix, when the macOS check of its commit passed too.
+// again makes it; until then a fix is refused, or has nothing to release when that Canary is on the last Stable's own
+// commit. A tag pushed without a published release is published by the next run for that version, or by the next fix, when
+// the macOS check of its commit passed too.
 //
 //   WHAT=cut CANARY=1.122.3 node scripts/stable.ts plan     what to release (also fine to run by hand)
 //   WHAT=fix node scripts/stable.ts plan
@@ -167,10 +168,13 @@ export async function planFix(options: StableOptions = {}): Promise<StablePlan> 
   const cutFrom = await canaryCommit(root, canary, options);
   const at = commitOf(root, `refs/tags/${last}`) ?? fail(`${last} のタグがありません`);
 
-  // `stable` holds the Canary it was cut from and the fixes merged into it: a newer Canary in it was cut, and has no tag.
+  // `stable` holds the Canary it was cut from and the fixes merged into it. A newer Canary in it was cut, and has no tag,
+  // unless it is in the last Stable already and `stable` goes on from that: when the series goes up, the same commit gets
+  // the next version of Gasho Canary too, with nothing changed.
   const newest = latestTag(tagsOf(root, TAG_PREFIX, "--merged", branch), TAG_PREFIX)?.slice(TAG_PREFIX.length);
-  if (newest && compareVersions(newest, canary) > 0) fail(`Gasho Canary ${newest} の切り出しが途中です（${BRANCH} は進みましたが、まだ出ていません）。もう一度 ${newest} を切り出してください（cut）`);
-  if (!isAncestor(root, cutFrom, at) || !isAncestor(root, at, branch)) fail(`${BRANCH} の ${branch.slice(0, 7)} は、${TAG_PREFIX}${canary} から切り出した ${last} の続きではありません`);
+  const goesOn = isAncestor(root, at, branch);
+  if (newest && compareVersions(newest, canary) > 0 && !(goesOn && isAncestor(root, `refs/tags/${TAG_PREFIX}${newest}`, at))) fail(`Gasho Canary ${newest} の切り出しが途中です（${BRANCH} は進みましたが、まだ出ていません）。もう一度 ${newest} を切り出してください（cut）`);
+  if (!isAncestor(root, cutFrom, at) || !goesOn) fail(`${BRANCH} の ${branch.slice(0, 7)} は、${TAG_PREFIX}${canary} から切り出した ${last} の続きではありません`);
 
   if (!(options.publishedStable ?? publishedVersions(root, STABLE_TAG_PREFIX)).includes(from)) return pending(last, at);
   if (git(root, "diff", "--name-only", at, branch) === "") {
