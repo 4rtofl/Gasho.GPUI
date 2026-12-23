@@ -252,6 +252,11 @@ test("a Stable tagged but not published is published by the next run, from the t
   const cut = await planCut("1.122.0", r.options({ publishedStable }));
   assert.equal(cut.pending, "gpui-stable-v1.122.100");
   assert.equal(cut.move, undefined, "stable already has a fix on it");
+  // Both go through the macOS check as a new version does (stable.yml's macos), of the commit of the tag.
+  for (const plan of [again, cut]) {
+    const { todo, ref } = planOutputs(plan);
+    assert.deepEqual({ todo, ref }, { todo: "true", ref: r.at["1.122.0"] });
+  }
   // A newer Canary does not wait for it.
   assert.equal((await planCut("1.122.3", r.options({ publishedStable }))).release?.version, "1.122.400");
 

@@ -216,11 +216,11 @@ test("darwin's build is signed with Developer ID only when the six secrets reach
   }
   // CI signs a build of its own (dev) with a trial's certificate, and checks it so, and that it starts.
   const ci = fs.readFileSync(path.join(ROOT, ".github/workflows/darwin-check.yml"), "utf8");
-  const build = step(ci, "darwin", "node scripts/native.ts");
+  const build = step(ci, "darwin", "node scripts/native.ts", 2);
   assert.match(build, /GASHO_SIGNING: trial/);
   assert.match(build, /GASHO_NATIVE_PROFILE: dev/);
-  assert.match(step(ci, "darwin", "node scripts/check-release.ts"), /GASHO_SIGNING_REQUIRED: trial/);
-  assert.ok(step(ci, "darwin", "node scripts/check-launch.ts"));
+  assert.match(step(ci, "darwin", "node scripts/check-release.ts", 2), /GASHO_SIGNING_REQUIRED: trial/);
+  assert.ok(step(ci, "darwin", "node scripts/check-launch.ts", 2));
   assert.ok(step(ci, "darwin", "node --test scripts/sign.test.ts"));
 });
 
