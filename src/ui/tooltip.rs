@@ -84,7 +84,8 @@ pub(in crate::ui) fn text(label: impl Into<SharedString>) -> impl Fn(&mut Window
     said(label.into(), false)
 }
 
-/// [`text`] for a part of the Viewer, which says it over the Viewer.
+/// [`text`] for a part of the Viewer, which says it over the Viewer. Only Gasho Canary has a Viewer of files.
+#[cfg(feature = "canary")]
 pub(in crate::ui) fn text_on_viewer(
     label: impl Into<SharedString>,
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
