@@ -418,6 +418,37 @@ fn an_agent_at_work_with_the_panel_closed_marks_the_button_that_opens_it() {
     assert!(!drawn(cx, "header-browser-agent"), "it is seen in the panel");
 }
 
+// The same with the session's header hidden, as a narrow window has it: the button is by the one that shows the header.
+#[test]
+fn with_the_header_hidden_the_button_is_there_only_while_the_agent_is_at_work() {
+    for (width, close) in [(1400., "browser-close"), (390., "browser-back-to-session")] {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({}));
+        cx.simulate_resize(size(px(width), px(900.)));
+        redraw(&root, cx);
+        if width > 1000. {
+            root.update(cx, |root, cx| root.toggle_header(cx));
+            redraw(&root, cx);
+        }
+        assert!(!drawn(cx, "header-browser"));
+        let machine = |browser: Value| {
+            json!({"type": "machine", "machine": {
+                "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.99.0", "canBrowser": true,
+                "sessions": [{"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "busy", "startedAt": 1,
+                    "browser": browser}]
+            }})
+        };
+        tell(&root, cx, machine(json!({"tabs": 1, "agent": "acting"})));
+        assert!(drawn(cx, "header-browser-agent"));
+        click(&root, cx, "header-browser");
+        assert!(root.read_with(cx, |root, _| root.browser_shown()));
+        click(&root, cx, close);
+        assert!(drawn(cx, "header-browser-agent"));
+        tell(&root, cx, machine(json!({"tabs": 1, "agent": "held"})));
+        assert!(!drawn(cx, "header-browser"));
+    }
+}
+
 // 8
 #[test]
 fn with_less_motion_the_cursor_is_at_the_next_place_at_once() {
