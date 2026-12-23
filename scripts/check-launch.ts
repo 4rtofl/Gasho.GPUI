@@ -5,8 +5,9 @@
 // Starts gasho-gpui as a person would, paired with a gasho-hub of its own (a stand-in on 127.0.0.1 that answers what
 // gasho-gpui asks as it connects: /api/health, /api/me and the WebSocket /ws/client), and checks that it connects,
 // opens its window (on macOS) and keeps running. CI's darwin-arm64 runs it on the program it signed with the hardened
-// runtime (4rtofl/Gasho.Epic#1161), unpacked from its archive: what is released starts under the hardened runtime with
-// the one entitlement it has (allow-jit, for the app parts of plugin API 2: scripts/gasho-gpui.entitlements).
+// runtime (4rtofl/Gasho.Epic#1161), unpacked from its archive, and on Gasho Canary.app's, from its zip: what is
+// released starts under the hardened runtime with the two entitlements it has (allow-jit and
+// allow-unsigned-executable-memory, for the app parts of plugin API 2: scripts/gasho-gpui.entitlements).
 //
 // gasho-gpui reads the file GASHO_GPUI_CONFIG names (src/config.rs): one with the stand-in's URL and a device it knows
 // is written for the run, and removed afterwards. The window is looked for with CoreGraphics' list of the windows on
