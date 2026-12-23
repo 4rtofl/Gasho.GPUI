@@ -70,6 +70,7 @@ pub fn looks(tree: &Node, text: &str, selection: Option<&[Range<usize>]>) -> Vec
     let mut walk = Walk {
         text,
         selection,
+        quotes: 0,
         looks: Vec::new(),
     };
     walk.node(tree);
@@ -99,6 +100,8 @@ pub fn line_styles(looks: &[Look]) -> Vec<(usize, LineStyle)> {
 struct Walk<'a> {
     text: &'a str,
     selection: Option<&'a [Range<usize>]>,
+    /// How many quotes the node walked is in.
+    quotes: usize,
     looks: Vec<Look>,
 }
 
@@ -131,6 +134,14 @@ impl Walk<'_> {
         if from < to {
             self.looks.push(Look::Mark(from..to, style));
         }
+    }
+
+    /// The ">" on the line after `from` that `passed` others are before, with only spaces between them.
+    fn quote_mark(&self, from: usize, passed: usize) -> Option<usize> {
+        let mut marks = (self.text[from..].bytes().enumerate())
+            .take_while(|(_, b)| matches!(b, b'>' | b' ' | b'\t'))
+            .filter(|(_, b)| *b == b'>');
+        marks.nth(passed).map(|(i, _)| from + i)
     }
 
     /// The start of each line from the one `from` is on to the one `to` is on.
@@ -255,19 +266,22 @@ impl Walk<'_> {
                     quote: true,
                     ..LineStyle::default()
                 });
-                for at in self.line_starts(from, to) {
-                    let end = self.line_end(at);
-                    let line = &self.text[at..end];
-                    let indent = line.len() - line.trim_start_matches(' ').len();
-                    if !line[indent..].starts_with('>') {
-                        continue;
-                    }
-                    let mark = at + indent;
+                // On its first line it may be after a list's mark; on the others, after those of the quotes it is in.
+                // A line that goes on without its mark has none to hide.
+                let marks: Vec<usize> = (self.line_starts(from, to).into_iter().enumerate())
+                    .filter_map(|(i, start)| match i {
+                        0 => self.quote_mark(from, 0),
+                        _ => self.quote_mark(start, self.quotes),
+                    })
+                    .collect();
+                for mark in marks {
                     if !self.on_lines(mark, mark + 1) {
-                        self.hide(at, mark + 1 + usize::from(self.space(mark + 1)));
+                        self.hide(mark, mark + 1 + usize::from(self.space(mark + 1)));
                     }
                 }
+                self.quotes += 1;
                 self.children(node);
+                self.quotes -= 1;
             }
             Node::List(list) => {
                 if !list.ordered {
@@ -283,8 +297,8 @@ impl Walk<'_> {
                 self.children(node);
             }
             Node::Code(_) => {
-                let line = &self.text[from..self.line_end(from)];
-                let open = line.trim_start_matches(' ');
+                // A fenced block starts at its fence, an indented one at its indent.
+                let open = &self.text[from..to];
                 let fence = open.chars().next().filter(|c| *c == '`' || *c == '~');
                 let Some(fence) = fence else {
                     // Indented code.
@@ -296,8 +310,9 @@ impl Walk<'_> {
                     });
                 };
                 let n = open.chars().take_while(|c| *c == fence).count();
-                let close_at = self.line_start(to.saturating_sub(1).max(from));
-                let close_line = self.text[close_at..self.line_end(close_at)].trim();
+                let close_at = self.line_starts(from, to).last().copied().unwrap_or(from);
+                // A full-width space after the marks is code: they close nothing.
+                let close_line = self.text[close_at..self.line_end(close_at)].trim_ascii();
                 let closed = close_at > from && close_line.len() >= n && close_line.chars().all(|c| c == fence);
                 let hidden = !self.on_lines(from, to);
                 self.lines(from, to, |i, last| LineStyle {
@@ -405,6 +420,17 @@ mod tests {
             .collect()
     }
 
+    /// The lines of code blocks: where each starts, and whether it is the first, the last and a hidden fence.
+    fn code_lines(text: &str, cursor: Option<usize>) -> Vec<(usize, bool, bool, bool)> {
+        let tree = parse(text).unwrap();
+        let selection = cursor.map(|at| at..at);
+        line_styles(&looks(&tree, text, selection.as_ref().map(std::slice::from_ref)))
+            .into_iter()
+            .filter(|(_, s)| s.code_block)
+            .map(|(at, s)| (at, s.code_first, s.code_last, s.fence))
+            .collect()
+    }
+
     #[test]
     fn the_inline_marks_are_hidden_away_from_the_cursor() {
         let text = "**太字** と `code` と *斜め* と ~~消し~~";
@@ -486,6 +512,26 @@ mod tests {
         assert_eq!(shown(text, Some(at + 1)), "引用\n続き\n\n• 一つ\n- 二つ\n\n1. 番号");
     }
 
+    // gasho-web hides each `QuoteMark` with the space after it.
+    #[test]
+    fn a_quote_in_a_quote_or_in_a_list_is_drawn_without_its_marks_too() {
+        for (text, drawn) in [
+            ("> > a\n> > b", "a\nb"),
+            (">> a\n>>b", "a\nb"),
+            ("> > > a", "a"),
+            ("- > a\n  > b", "• a\n  b"),
+            ("1. > a", "1. a"),
+            ("> - > a\n>   > b", "• a\n  b"),
+            // Lines that go on without the marks, or with one of them.
+            ("> > a\n> b\nc", "a\nb\nc"),
+        ] {
+            assert_eq!(shown(text, None), drawn, "{text}");
+        }
+        // The cursor on a line shows its marks alone.
+        assert_eq!(shown("> > a\n> > b", Some(0)), "> > a\nb");
+        assert_eq!(shown("- > a\n  > b", Some(9)), "• a\n  > b");
+    }
+
     #[test]
     fn a_fenced_code_block_hides_its_fences_off_its_lines() {
         let text = "前\n```rust\nlet a = 1;\n```\n後";
@@ -503,6 +549,51 @@ mod tests {
                 (true, false, true, true)
             ]
         );
+    }
+
+    #[test]
+    fn an_unclosed_code_block_may_end_in_a_letter_of_many_bytes() {
+        // Each text, what is drawn of it without the focus and with the cursor at its end, and where its lines start.
+        for (text, away, inside, starts) in [
+            ("```\n日本", "\n日本", "```\n日本", vec![0, 4]),
+            ("```あ", "", "```あ", vec![0]),
+            ("~~~なるほど", "", "~~~なるほど", vec![0]),
+            ("> ```\n> あ", "\nあ", "```\n> あ", vec![0, 6]),
+            ("```\n😀", "\n😀", "```\n😀", vec![0, 4]),
+            // A full-width space after the fence: the fence closes nothing, and is code.
+            (
+                "```\na\n```\u{3000}",
+                "\na\n```\u{3000}",
+                "```\na\n```\u{3000}",
+                vec![0, 4, 6],
+            ),
+        ] {
+            assert_eq!(shown(text, None), away, "{text}");
+            assert_eq!(shown(text, Some(text.len())), inside, "{text}");
+            let last = starts.len() - 1;
+            let lines = |hidden: bool| -> Vec<_> {
+                (starts.iter().enumerate())
+                    .map(|(i, at)| (*at, i == 0, i == last, hidden && i == 0))
+                    .collect()
+            };
+            assert_eq!(code_lines(text, None), lines(true), "{text}");
+            assert_eq!(code_lines(text, Some(text.len())), lines(false), "{text}");
+        }
+    }
+
+    #[test]
+    fn an_indented_code_block_that_starts_with_a_fence_s_mark_stays_as_typed() {
+        for text in ["前\n\n    ~/bin/run.sh\n    ls", "前\n\n    ```js\n    ls"] {
+            let second = text.find("    ls").unwrap();
+            for cursor in [None, Some(0), Some(text.len())] {
+                assert_eq!(shown(text, cursor), text);
+                assert_eq!(
+                    code_lines(text, cursor),
+                    [(5, true, false, false), (second, false, true, false)],
+                    "{text}"
+                );
+            }
+        }
     }
 
     #[test]

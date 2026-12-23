@@ -85,6 +85,90 @@ pub struct DaemonState {
     pub state: PluginDaemonState,
     #[serde(default)]
     pub error: Option<String>,
+    /// What runs there is its component (plugin API 2), whose views the screens draw from their trees; false: its
+    /// daemon.js.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub wasm: bool,
+}
+
+/// How a plugin's hub part (plugin API 2) stands beside gasho-hub (`PluginInfo.hub`): only while gasho-hub runs its
+/// hub.wasm (4rtofl/Gasho.Epic#1176).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct HubState {
+    pub state: PluginDaemonState,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+/// A part of a plugin of plugin API 2 (`PluginPartKind`): where its component runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PartKind {
+    /// daemon.wasm, on every working server.
+    Daemon,
+    /// hub.wasm, beside gasho-hub.
+    Hub,
+    /// app.wasm, run by this app.
+    App,
+    /// One a newer Gasho has: never drawn.
+    #[serde(other)]
+    Unknown,
+}
+
+/// A view a plugin of plugin API 2 adds to a place (`PluginContribution`).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Contribution {
+    pub id: String,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub icon: Option<String>,
+    /// The parts that draw it, in the order an app tries them; none: the part its place belongs to.
+    #[serde(default)]
+    pub parts: Option<Vec<PartKind>>,
+}
+
+/// The parts of plugin API 2 of a plugin (gasho-plugin.json `wasm`, `PluginWasmSpec`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct WasmSpec {
+    /// The plugin API 2 its components are built for ("2.0").
+    #[serde(default)]
+    pub api: String,
+    #[serde(default)]
+    pub daemon: Option<String>,
+    #[serde(default)]
+    pub hub: Option<String>,
+    #[serde(default)]
+    pub app: Option<String>,
+    /// What they ask besides [`PluginManifest::permissions`] ("process" among them).
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub permissions: Vec<String>,
+    /// What the permission "process" may run.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub commands: Vec<String>,
+    /// What it adds to Gasho's screens, by place ("answerSelection", …), in the manifest's order.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub contributes: HashMap<String, Vec<Contribution>>,
+}
+
+/// A component of a plugin (`PluginComponent`), as gasho-hub serves it: by its SHA-256.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct PluginComponent {
+    pub part: PartKind,
+    pub sha256: String,
+    #[serde(default)]
+    pub size: u64,
+}
+
+/// What the catalog says of a plugin's parts of plugin API 2 (`CatalogPlugin.wasm`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct CatalogWasm {
+    #[serde(default)]
+    pub api: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub permissions: Vec<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub commands: Vec<String>,
 }
 
 /// The kind of a setting and what bounds its value.
@@ -102,6 +186,8 @@ pub enum SettingKind {
         min: Option<f64>,
         #[serde(default)]
         max: Option<f64>,
+        #[serde(default)]
+        step: Option<f64>,
     },
     String {
         #[serde(default)]
@@ -171,27 +257,6 @@ fn settings_in_order<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<(
         }
     }
     deserializer.deserialize_any(Settings)
-}
-
-/// The parts of plugin API 2 of a plugin (gasho-plugin.json `wasm`, `PluginWasmSpec`), as far as this app reads it:
-/// what they ask, and not what they do, which is not run here.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-pub struct WasmSpec {
-    /// What they ask besides [`PluginManifest::permissions`].
-    #[serde(default, deserialize_with = "null_as_default")]
-    pub permissions: Vec<String>,
-    /// What the permission "process" may run.
-    #[serde(default, deserialize_with = "null_as_default")]
-    pub commands: Vec<String>,
-}
-
-/// What the catalog says of a plugin's parts of plugin API 2 (`CatalogPlugin.wasm`).
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-pub struct CatalogWasm {
-    #[serde(default, deserialize_with = "null_as_default")]
-    pub permissions: Vec<String>,
-    #[serde(default, deserialize_with = "null_as_default")]
-    pub commands: Vec<String>,
 }
 
 /// What a plugin asks Gasho to do, by [`permission_name`]'s names: `own`, and what its parts of plugin API 2 ask
@@ -270,6 +335,12 @@ pub struct PluginInfo {
     /// By machine id: only a plugin with a daemon part has it.
     #[serde(default, deserialize_with = "null_as_default")]
     pub daemon: HashMap<String, DaemonState>,
+    /// Its components (plugin API 2), for an app that runs a part itself: this app runs the one of part "app".
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub components: Vec<PluginComponent>,
+    /// Its hub part beside gasho-hub, while it runs one.
+    #[serde(default)]
+    pub hub: Option<HubState>,
 }
 
 impl PluginInfo {
@@ -595,6 +666,44 @@ pub fn parse_number(text: &str) -> Result<Value, &'static str> {
             .ok_or("数を入れてください。")?
     };
     Ok(value)
+}
+
+/// What ↑ (`up`) or ↓ makes of the `typed` number of a setting, as the browser takes them in gasho-web's `<input
+/// type="number">` (HTML's `stepUp` and `stepDown`): the next of the steps from the least it can be, or from the number
+/// `saved` where it has none, and none past the least and the most. None where it stays as it is.
+pub fn step_number(kind: &SettingKind, typed: &str, saved: &str, up: bool) -> Option<String> {
+    let SettingKind::Number { min, max, step, .. } = kind else {
+        return None;
+    };
+    let number = |text: &str| text.trim().parse::<f64>().ok().filter(|n| n.is_finite());
+    let step = step.filter(|step| *step > 0.).unwrap_or(1.);
+    let base = min.or_else(|| number(saved)).unwrap_or(0.);
+    let from = number(typed).unwrap_or(0.);
+    // How many steps a number is from the first: a whole number though a tenth is none in binary.
+    let steps = |n: f64| {
+        let steps = (n - base) / step;
+        if (steps - steps.round()).abs() < 1e-9 {
+            steps.round()
+        } else {
+            steps
+        }
+    };
+    let mut to = if up {
+        steps(from).floor() + 1.
+    } else {
+        steps(from).ceil() - 1.
+    };
+    if let Some(min) = min {
+        to = to.max(steps(*min).ceil());
+    }
+    if let Some(max) = max {
+        to = to.min(steps(*max).floor());
+    }
+    let digits = |n: f64| n.to_string().split_once('.').map_or(0, |(_, part)| part.len());
+    let places = digits(base).max(digits(step));
+    let to: f64 = format!("{:.places$}", base + to * step).parse().ok()?;
+    let moves = if up { to > from } else { to < from };
+    (moves && min.is_none_or(|min| to >= min)).then(|| to.to_string())
 }
 
 /// One plugin 「すべて更新」 updates: the version it has and the catalog's it is updated to, and the permissions that

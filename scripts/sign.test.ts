@@ -10,7 +10,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { APPLE_SECRETS, appleSigning, codesignArgs, designated, developerIdProblem, developerIdRequirement, IDENTIFIER, notarytoolArgs, notaryResult, SIGNED, signatureProblems, signedProblems, signingOf, signRelease, trialProblem, unsignedWarning } from "./sign.ts";
+import { APPLE_SECRETS, appleSigning, codesignArgs, designated, ENTITLEMENTS, developerIdProblem, developerIdRequirement, IDENTIFIER, notarytoolArgs, notaryResult, SIGNED, signatureProblems, signedProblems, signingOf, signRelease, trialProblem, unsignedWarning } from "./sign.ts";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const TEAM = "ABCDE12345";
@@ -139,6 +139,20 @@ test("codesign -dv says the hardened runtime, Developer ID's certificate, the te
 test("codesign signs with the hardened runtime and the identifier, with Apple's timestamp for Developer ID and none for a trial", () => {
   assert.deepEqual(codesignArgs("/d/gasho-gpui", IDENTIFIER, "ABC", "/k/signing.keychain-db", true), ["--force", "--options", "runtime", "--timestamp", "--identifier", IDENTIFIER, "--keychain", "/k/signing.keychain-db", "--sign", "ABC", "/d/gasho-gpui"]);
   assert.deepEqual(codesignArgs("/d/gasho-gpui", IDENTIFIER, "ABC", "/k/signing.keychain-db", false), ["--force", "--options", "runtime", "--timestamp=none", "--identifier", IDENTIFIER, "--keychain", "/k/signing.keychain-db", "--sign", "ABC", "/d/gasho-gpui"]);
+});
+
+// 4rtofl/Gasho.GPUI#631 完了の条件 11: the signed gasho-gpui may run the code wasmtime compiles (the app parts).
+test("gasho-gpui is signed with the entitlements to run the code wasmtime compiles", () => {
+  const args = codesignArgs("/d/gasho-gpui", IDENTIFIER, "ABC", "/k/signing.keychain-db", false, ENTITLEMENTS["gasho-gpui"]);
+  const i = args.indexOf("--entitlements");
+  assert.ok(i > 0 && args[i + 1].endsWith(path.join("scripts", "gasho-gpui.entitlements")), args.join(" "));
+  assert.equal(args.at(-1), "/d/gasho-gpui");
+  assert.deepEqual(Object.keys(ENTITLEMENTS), Object.keys(SIGNED));
+  const plist = fs.readFileSync(ENTITLEMENTS["gasho-gpui"], "utf8");
+  assert.match(plist, /<key>com\.apple\.security\.cs\.allow-jit<\/key>\s*<true\/>/);
+  // CI's Mac runs a component without this one too (ci.yml): a Mac with System Integrity Protection on kills gasho-gpui
+  // as a component runs (4rtofl/Gasho.Epic#1319, as gasho-daemon's: Gasho.Daemon#382).
+  assert.match(plist, /<key>com\.apple\.security\.cs\.allow-unsigned-executable-memory<\/key>\s*<true\/>/);
 });
 
 test("notarytool is given the App Store Connect API key as a file, its ID and issuer, and waits for Apple's answer", () => {
