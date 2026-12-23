@@ -5,7 +5,7 @@
 //! Gasho's side of [`super`]: none of the trial features.
 
 use egpui::SidebarLook;
-use gasho_gpui::state::{HubToClient, MachineInfo, SessionInfo};
+use gasho_gpui::state::{CommandResult, HubToClient, MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
@@ -234,3 +234,24 @@ pub(in crate::ui) fn page_focused(_: &Root, _: &Window) -> bool {
 pub(in crate::ui) fn panel_escape(_: &mut Root, _: &mut Window, _: &mut Context<Root>) -> bool {
     false
 }
+
+pub(in crate::ui) fn panel_extra(_: &Root) -> f32 {
+    0.
+}
+
+/// No message is of comments on a page: each is of the message box.
+pub(in crate::ui) fn input_answered(
+    _: &mut Root,
+    _: &(String, String),
+    _request: &str,
+    _sent: bool,
+    _: &mut Context<Root>,
+) -> bool {
+    false
+}
+
+pub(in crate::ui) fn input_recorded(_: &mut Root, _: &(String, String), _request: &str) {}
+
+pub(in crate::ui) fn input_lost(_: &mut Root, _: &(String, String), _request: &str) {}
+
+pub(in crate::ui) fn input_refused(_: &mut Root, _: &CommandResult, _: &mut Context<Root>) {}

@@ -198,6 +198,7 @@ pub struct TextInput {
     /// placeholder `text-muted-foreground`.
     search: bool,
     address: bool,
+    comment: bool,
     /// gasho-web's `FIELD` of the settings: `rounded-lg border border-border px-2.5 py-1.5`.
     field: bool,
     /// The `INPUT` of gasho-web's dialogs that add an account: `rounded-lg border border-border px-3 py-2`.
@@ -870,6 +871,7 @@ impl TextInput {
             bare: false,
             search: false,
             address: false,
+            comment: false,
             field: false,
             form: false,
             mono: false,
@@ -915,10 +917,10 @@ impl TextInput {
         self
     }
 
-    /// Whether the message box sends only with Ctrl+Enter (⌘+Enter), Enter putting in a line break (「Ctrl+Enter で
+    /// Whether the message box, or a comment's, sends only with Ctrl+Enter (⌘+Enter), Enter putting in a line break (「Ctrl+Enter で
     /// 送信する」), rather than with Enter too (gasho-web's `enterToSend`).
     pub fn set_ctrl_enter_send(&mut self, on: bool) {
-        if self.prompt {
+        if self.prompt || self.comment {
             self.send_with_modifier = on;
             self.enter_sends = !on;
         }
@@ -1012,6 +1014,15 @@ impl TextInput {
     pub fn address(mut self) -> Self {
         self.bare = true;
         self.address = true;
+        self
+    }
+
+    /// A comment on a page of the IntegratedBrowser, drawn bare in its bubble: 14px, 20 a line, and scrolled in the 52px
+    /// it has there.
+    #[cfg(feature = "canary")]
+    pub fn comment(mut self) -> Self {
+        self.bare = true;
+        self.comment = true;
         self
     }
 
@@ -2126,6 +2137,9 @@ impl Render for TextInput {
                 b.max_h(px(if self.prompt { PROMPT_MAX_HEIGHT } else { 160. }))
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
+            })
+            .when(self.comment, |b| {
+                b.h(px(52.)).py_0().text_size(px(14.)).line_height(px(20.))
             })
             // A file's editor (gasho-web's `Editor`): as high as its text, so that the panel scrolls rather than the
             // box (`rounded-xl bg-surface font-mono text-[12.5px] leading-[1.6]`); long lines not wrapped scroll

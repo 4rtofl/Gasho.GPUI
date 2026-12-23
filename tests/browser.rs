@@ -526,19 +526,19 @@ fn a_comment_stays_in_the_stack_until_it_is_known_to_be_sent() {
     }
     let ids = |stack: &Stack| stack.shown().map(|c| c.id.clone()).collect::<Vec<_>>();
     let kept = |stack: &Stack| stack.kept().map(|c| c.id.clone()).collect::<Vec<_>>();
-    stack.send(&["c1".into(), "c2".into()], "r1");
+    stack.send(&["c1".into(), "c2".into()], "r1", false);
     assert_eq!((ids(&stack), kept(&stack)), (vec!["c1".into(), "c2".into()], vec![]));
     assert!(!stack.remove("c1") && !stack.edit("c1", "別の文"), "it is on its way");
     stack.put(comment("c3", "借りる", "あとから"));
     assert!(stack.answered("r1", false));
     assert_eq!(kept(&stack), ["c1", "c2", "c3"]);
-    stack.send(&["c1".into(), "c2".into()], "r2");
+    stack.send(&["c1".into(), "c2".into()], "r2", false);
     assert!(!stack.answered("r1", true), "an answer to what was sent before");
     assert!(stack.answered("r2", true));
     assert_eq!(ids(&stack), ["c3"]);
 
     // It may have been sent, as the connection was lost.
-    stack.send(&["c3".into()], "r3");
+    stack.send(&["c3".into()], "r3", false);
     assert!(stack.lost("r3"));
     assert_eq!((ids(&stack), kept(&stack)), (vec!["c3".to_owned()], vec![]));
     assert!(stack.answered("r3", false));
@@ -549,8 +549,8 @@ fn a_comment_stays_in_the_stack_until_it_is_known_to_be_sent() {
 #[test]
 fn a_comment_sent_at_once_is_shown_only_once_it_could_not_be() {
     let mut stack = Stack::default();
-    stack.put(comment("c1", "借りる", "すぐ").at_once());
-    stack.send(&["c1".into()], "r1");
+    stack.put(comment("c1", "借りる", "すぐ"));
+    stack.send(&["c1".into()], "r1", true);
     assert_eq!(stack.shown().count(), 0);
     stack.answered("r1", false);
     assert_eq!(stack.shown().count(), 1);

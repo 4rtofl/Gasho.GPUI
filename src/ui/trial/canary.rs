@@ -5,7 +5,7 @@
 //! Gasho Canary's side of [`super`]: the trial features the screens have, each in a module of its own.
 
 use egpui::SidebarLook;
-use gasho_gpui::state::{HubToClient, MachineInfo, SessionInfo};
+use gasho_gpui::state::{CommandResult, HubToClient, MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
@@ -266,4 +266,44 @@ pub(in crate::ui) fn page_focused(root: &Root, window: &Window) -> bool {
 /// Esc in the browser's bars, before it closes the panel; whether it did anything.
 pub(in crate::ui) fn panel_escape(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> bool {
     root.browser_escape(window, cx)
+}
+
+/// How much wider the panel is than it was given: the stack of the comments is beside the page.
+pub(in crate::ui) fn panel_extra(root: &Root) -> f32 {
+    if root.browser_shown() {
+        root.browser.beside_page()
+    } else {
+        0.
+    }
+}
+
+/// Whether the message `request`, sent to the session `key`, was taken (`sent`) is known now; whether it was of
+/// comments on a page, which are in their stack until then.
+pub(in crate::ui) fn input_answered(
+    root: &mut Root,
+    key: &(String, String),
+    request: &str,
+    sent: bool,
+    cx: &mut Context<Root>,
+) -> bool {
+    let of_page = root.comments_answered(key, request, sent);
+    if of_page {
+        root.comments_changed(cx);
+    }
+    of_page
+}
+
+/// The conversation shows the message `request`, whose result was lost.
+pub(in crate::ui) fn input_recorded(root: &mut Root, key: &(String, String), request: &str) {
+    root.comments_recorded(key, request);
+}
+
+/// The result of the message `request` was lost with the connection.
+pub(in crate::ui) fn input_lost(root: &mut Root, key: &(String, String), request: &str) {
+    root.comments_lost(key, request);
+}
+
+/// The message of comments was refused, as `result` says.
+pub(in crate::ui) fn input_refused(root: &mut Root, result: &CommandResult, cx: &mut Context<Root>) {
+    root.comments_refused(result, cx);
 }

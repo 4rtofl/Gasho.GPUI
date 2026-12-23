@@ -228,6 +228,8 @@ fn the_picking_gives_up_a_select_s_list_and_what_is_composed() {
             "rect": {"x": 40, "y": 40, "width": 120, "height": 24}, "selected": [0], "options": [{"label": "赤"}]}})
     };
     let given_up = |id: &str| json!({"type": "browser.select.choose", "view": "v1", "tab": "t1", "id": id});
+    click(&root, cx, "browser-body");
+    while hub()["input"]["action"] != "up" {}
     let page = root.read_with(cx, |root, _| root.browser.page.clone());
     page.update_in(cx, |page, window, cx| {
         page.replace_and_mark_text_in_range(None, "にほん", None, window, cx);
@@ -585,6 +587,11 @@ fn in_a_narrow_window_the_stack_lies_over_the_page() {
     assert_eq!(bounds(cx, "browser-stack").right(), page.right());
 }
 
+/// What a working server says for files to be attached.
+fn takes_files() -> Value {
+    json!({"features": ["files"]})
+}
+
 /// The files of the message box, by their name, with their bytes.
 fn attached(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<(String, Vec<u8>)> {
     root.read_with(cx, |root, _| {
@@ -598,7 +605,7 @@ fn attached(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<(String, Vec
 #[test]
 fn the_camera_puts_the_page_s_image_in_the_message_box_and_sends_nothing() {
     let mut app = TestAppContext::single();
-    let (root, cx) = window(&mut app, json!({}));
+    let (root, cx) = window(&mut app, takes_files());
     let hub = hub(&root, cx, &["browser.open", "session.input", "browser.history"]);
     page_open(&root, cx, &hub);
     click(&root, cx, "browser-camera");
@@ -616,7 +623,7 @@ fn the_camera_puts_the_page_s_image_in_the_message_box_and_sends_nothing() {
 #[test]
 fn the_console_s_errors_are_counted_and_listed_and_go_in_the_message_box() {
     let mut app = TestAppContext::single();
-    let (root, cx) = window(&mut app, json!({}));
+    let (root, cx) = window(&mut app, takes_files());
     let hub = hub(&root, cx, &["browser.open", "browser.console.get", "session.input"]);
     page_open(&root, cx, &hub);
     let errors = |n: u32| state(json!([{"id": "t1", "url": PAGE, "title": "", "errors": n}]), "t1");

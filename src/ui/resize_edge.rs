@@ -225,7 +225,9 @@ impl Root {
                 self.keep_sidebar();
             }
             Pane::Panel => {
-                self.panel_width = width;
+                // What it has for a while beside what it shows is not the width it was given.
+                let extra = super::trial::panel_extra(self);
+                self.panel_width = width.map(|width| (width - extra).max(super::dock_panel::MIN_WIDTH.min(width)));
                 self.keep_panel_width();
             }
         }

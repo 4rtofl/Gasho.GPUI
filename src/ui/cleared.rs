@@ -64,6 +64,8 @@ impl Root {
                 self.keep_draft(cx);
                 (cursor, picks)
             });
+            #[cfg(feature = "canary")]
+            self.move_comments(&from, &to, cx);
             self.move_session_state(&from, &to);
             if let Some((cursor, picks)) = kept {
                 self.replacing(cx, |this, cx| {

@@ -1181,10 +1181,20 @@ impl Sending {
     }
 }
 
+/// Why a message cannot be sent now ([`Root::sendable`]).
+enum NotSent {
+    /// There is nothing to send, or no session that takes it: nothing is said.
+    Nothing,
+    /// Of its files: said for a while, as of files not attached.
+    Files(&'static str),
+    Said(SharedString),
+}
+
 /// An input sent when the connection closed before its result came: it may have been typed into the session, so it is
 /// not put back in the box until asked (gasho-web's `unsent`, `views/session.tsx`), and goes once the conversation
 /// shows it.
 struct Unsent {
+    request_id: String,
     text: String,
     attachments: AttachmentQueue,
     thumbs: HashMap<u64, Arc<gpui::RenderImage>>,
@@ -2796,7 +2806,10 @@ impl Root {
             parts: parts::Parts::new(cx),
         };
         #[cfg(feature = "canary")]
-        root.read_recent_pages();
+        {
+            root.read_recent_pages();
+            root.browser.posts_at_once(panel_flags.browser_post_now);
+        }
         root.restore_sidebar(kept);
         root.connect(cx);
         root
@@ -3473,9 +3486,13 @@ impl Root {
                     self.sending_inputs.retain(|s| s.key != key);
                     self.unsent.remove(&key);
                     self.prompt_histories.remove(&key);
+                    #[cfg(feature = "canary")]
+                    self.forget_comments(&key);
                 }
                 if transcript_changed {
                     self.settle_open_pending();
+                    #[cfg(feature = "canary")]
+                    self.drop_recorded_comments(cx);
                     self.show_asked_post(cx);
                 }
                 if self.sync_pending_for_machines() {
@@ -4311,47 +4328,103 @@ impl Root {
             return;
         }
         let raw_text = self.inputs[INPUT].read(cx).text().to_owned();
-        let text = raw_text.trim().to_owned();
-        let over = over_limit(&raw_text);
-        let request_id = self.request_id();
-        let key = match self.detail_ref() {
-            Some(detail) => (detail.transcript.machine.clone(), detail.transcript.session_id.clone()),
-            None => return,
-        };
-        let Screen::Connected(live) = &mut self.screen else {
+        let Some(attachments) = self.detail_ref().map(|detail| detail.attachments.clone()) else {
             return;
         };
-        let (Some((machine, session)), Some(detail)) = (live.open_session(), &live.detail) else {
-            return;
-        };
-        if !session.managed || !machine.connected {
-            return;
-        }
-        if !detail.attachments.is_empty() && !attachment::allows_attachments(machine, session) {
-            if let Some(detail) = &mut live.detail {
-                detail.notice = None;
-                detail.error = Some("このセッションではファイルを添付できません。添付を外してください。".into());
-                cx.notify();
+        match self.sendable(&raw_text, &attachments) {
+            Ok(()) => {}
+            Err(NotSent::Nothing) => return,
+            Err(NotSent::Files(why)) => {
+                self.flash_attach_error(why.into(), cx);
+                return;
             }
-            return;
-        }
-        if let Err(err) = attachment::validate_send(&raw_text, &detail.attachments, over) {
-            if err == attachment::SHELL_TAKES_NO_FILES {
-                self.flash_attach_error(err.into(), cx);
-            } else if !err.is_empty()
-                && let Some(detail) = &mut live.detail
-            {
-                detail.notice = None;
-                detail.error = Some(err.into());
-                cx.notify();
+            Err(NotSent::Said(why)) => {
+                if let Some(detail) = self.detail_mut() {
+                    detail.notice = None;
+                    detail.error = Some(why);
+                    cx.notify();
+                }
+                return;
             }
-            return;
         }
         #[cfg(feature = "canary")]
-        if trial::sends_later(detail) {
-            self.schedule_input(&text, cx);
+        if self.detail_ref().is_some_and(trial::sends_later) {
+            self.schedule_input(raw_text.trim(), cx);
             return;
         }
+        let sent = self.deliver(raw_text, attachments, cx);
+        let Some(detail) = self.detail_mut() else {
+            return;
+        };
+        detail.notice = None;
+        let mut sending = match sent {
+            Ok(sending) => sending,
+            Err(why) => {
+                if let NotSent::Said(why) = why {
+                    detail.error = Some(why);
+                }
+                cx.notify();
+                return;
+            }
+        };
+        detail.error = None;
+        detail.send_failed = None;
+        detail.attach_error = None;
+        // Emptied at once, and in the history at once (gasho-web's `submit`): another can be written and sent while this
+        // one's result is awaited, and what it held comes back should it not be taken.
+        sending.attachments = std::mem::take(&mut detail.attachments);
+        sending.thumbs = std::mem::take(&mut detail.attachment_thumbs);
+        if !sending.text.is_empty() {
+            let history = self.prompt_histories.entry(sending.key.clone()).or_default();
+            history.on_edit();
+            history.push(&sending.text);
+        }
+        self.inputs[INPUT].update(cx, |input, cx| input.set_text("", cx));
+        self.sending_inputs.push(sending);
+        cx.notify();
+    }
+
+    /// Whether `raw_text` with `attachments` can be sent now to the session open.
+    fn sendable(&self, raw_text: &str, attachments: &AttachmentQueue) -> Result<(), NotSent> {
+        let Screen::Connected(live) = &self.screen else {
+            return Err(NotSent::Nothing);
+        };
+        let (Some((machine, session)), Some(_)) = (live.open_session(), &live.detail) else {
+            return Err(NotSent::Nothing);
+        };
+        if !session.managed || !machine.connected {
+            return Err(NotSent::Nothing);
+        }
+        if !attachments.is_empty() && !attachment::allows_attachments(machine, session) {
+            return Err(NotSent::Said(
+                "このセッションではファイルを添付できません。添付を外してください。".into(),
+            ));
+        }
+        attachment::validate_send(raw_text, attachments, over_limit(raw_text)).map_err(|why| match why {
+            "" => NotSent::Nothing,
+            attachment::SHELL_TAKES_NO_FILES => NotSent::Files(why),
+            why => NotSent::Said(why.into()),
+        })
+    }
+
+    /// Sends `raw_text` with `attachments` to the session open, which is to be [`Self::sendable`], with what is picked
+    /// in its message box: what it is shown as in the conversation, and what is to be kept until its result comes
+    /// ([`Self::sending_inputs`]), without the files, which whoever sends them gives.
+    fn deliver(
+        &mut self,
+        raw_text: String,
+        attachments: AttachmentQueue,
+        cx: &mut Context<Self>,
+    ) -> Result<Sending, NotSent> {
+        let text = raw_text.trim().to_owned();
+        let request_id = self.request_id();
+        let Screen::Connected(live) = &mut self.screen else {
+            return Err(NotSent::Nothing);
+        };
+        let (Some((machine, session)), Some(detail)) = (live.open_session(), &live.detail) else {
+            return Err(NotSent::Nothing);
+        };
+        let key = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
         // Only what differs from what the session uses now is switched; a session of an API connection keeps its model.
         let picks = &detail.picks;
         let catalog = pickers::catalog_of(machine, session);
@@ -4394,8 +4467,8 @@ impl Root {
                 );
                 OwnSwitch::of(&next, session)
             });
-        let attachments = (!detail.attachments.is_empty()).then(|| detail.attachments.clone());
-        let file_names = detail.attachments.names();
+        let file_names = attachments.names();
+        let attachments = (!attachments.is_empty()).then_some(attachments);
         let sent_picks = detail.picks.clone();
         let after = detail.transcript.start + detail.transcript.entries.len() as u64;
         // Sent while Claude is stopped, it shows at once as the newest page (gasho-web's `newPage`).
@@ -4422,23 +4495,12 @@ impl Root {
             files: attachments.map(|a| a.to_input_files()),
             via,
         });
-        let Some(detail) = &mut live.detail else {
-            return;
-        };
-        detail.notice = None;
         if let Err(e) = sent {
-            detail.error = Some(e.to_string().into());
-            cx.notify();
-            return;
+            return Err(NotSent::Said(e.to_string().into()));
         }
-        detail.error = None;
-        detail.send_failed = None;
-        detail.attach_error = None;
-        detail.scroll_to_bottom();
-        // Emptied at once, and in the history at once (gasho-web's `submit`): another can be written and sent while this
-        // one's result is awaited, and what it held comes back should it not be taken.
-        let sent_attachments = std::mem::take(&mut detail.attachments);
-        let sent_thumbs = std::mem::take(&mut detail.attachment_thumbs);
+        if let Some(detail) = &mut live.detail {
+            detail.scroll_to_bottom();
+        }
         self.pending_inputs.entry(key.clone()).or_default().push(Pending {
             text: text.clone(),
             files: file_names,
@@ -4450,24 +4512,18 @@ impl Root {
             page,
             at: now_ms(),
         });
-        if !text.is_empty() {
-            let history = self.prompt_histories.entry(key.clone()).or_default();
-            history.on_edit();
-            history.push(&text);
-        }
-        self.inputs[INPUT].update(cx, |input, cx| input.set_text("", cx));
-        self.sending_inputs.push(Sending {
+        cx.notify();
+        Ok(Sending {
             key,
             request_id,
             text,
             typed: raw_text,
-            attachments: sent_attachments,
-            thumbs: sent_thumbs,
+            attachments: AttachmentQueue::default(),
+            thumbs: HashMap::new(),
             picks: sent_picks,
             after,
             at: now_ms(),
-        });
-        cx.notify();
+        })
     }
 
     /// The inputs whose results the connection took with it: kept to be put back when asked ([`Unsent`]), but for a
@@ -4475,6 +4531,7 @@ impl Root {
     fn clear_inflight_inputs(&mut self) {
         let inflight = std::mem::take(&mut self.sending_inputs);
         for sending in inflight {
+            trial::input_lost(self, &sending.key, &sending.request_id);
             if let Some(list) = self.pending_inputs.get_mut(&sending.key) {
                 list.retain(|p| p.request_id != sending.request_id);
                 if list.is_empty() {
@@ -4494,6 +4551,7 @@ impl Root {
                 continue;
             }
             self.unsent.entry(sending.key).or_default().push(Unsent {
+                request_id: sending.request_id,
                 text: sending.text,
                 attachments: sending.attachments,
                 thumbs: sending.thumbs,
@@ -4528,6 +4586,7 @@ impl Root {
             return;
         };
         let text = std::mem::take(&mut first.text);
+        let request_id = first.request_id.clone();
         let mut over = None;
         if let Screen::Connected(live) = &mut self.screen
             && let Some(detail) = &mut live.detail
@@ -4573,6 +4632,8 @@ impl Root {
         if let Some(over) = over {
             self.flash_attach_error(over.into(), cx);
         }
+        // It is in the box, and nowhere else.
+        trial::input_answered(self, &key, &request_id, true, cx);
         window.focus(&self.focus(INPUT, cx), cx);
         cx.notify();
     }
@@ -4583,13 +4644,17 @@ impl Root {
         let Some(key) = self.open_key() else {
             return;
         };
+        let mut dismissed = None;
         if let Some(list) = self.unsent.get_mut(&key) {
             if !list.is_empty() {
-                list.remove(0);
+                dismissed = Some(list.remove(0).request_id);
             }
             if list.is_empty() {
                 self.unsent.remove(&key);
             }
+        }
+        if let Some(request_id) = dismissed {
+            trial::input_answered(self, &key, &request_id, false, cx);
         }
         cx.notify();
     }
@@ -4639,11 +4704,17 @@ impl Root {
                 self.pending_inputs.remove(&key);
             }
         }
+        let mut recorded = Vec::new();
         if let Some(list) = self.unsent.get_mut(&key) {
+            recorded.extend(list.iter().map(|unsent| unsent.request_id.clone()));
             settle_unsent_list(list, transcript);
+            recorded.retain(|request| !list.iter().any(|unsent| unsent.request_id == *request));
             if list.is_empty() {
                 self.unsent.remove(&key);
             }
+        }
+        for request_id in recorded {
+            trial::input_recorded(self, &key, &request_id);
         }
     }
 
@@ -4692,6 +4763,7 @@ impl Root {
             _ => false,
         };
         let is_open = self.detail_ref().is_some_and(|d| d.transcript.is_for(&key.0, &key.1));
+        let of_page = trial::input_answered(self, &key, request_id, result.ok, cx);
         if result.ok {
             let shell = transcript_group::is_shell_input(&sending.text);
             let mut page = false;
@@ -4723,6 +4795,11 @@ impl Root {
             if list.is_empty() {
                 self.pending_inputs.remove(&key);
             }
+        }
+        // What was not written in the box does not go there.
+        if of_page {
+            trial::input_refused(self, result, cx);
+            return;
         }
         // Everything is put back, so that nothing typed is lost: the text into an empty box, the files where none are.
         if is_open {
