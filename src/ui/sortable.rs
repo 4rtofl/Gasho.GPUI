@@ -906,13 +906,21 @@ mod tests {
         assert!(near(y(&back, 1060), Spring::SORT.set_off(25., 0., 0.).value(0.05)));
     }
 
+    /// `ids` drawn anew, each 36 long and 2 from the one before it the way the items of `sorter` lie: a grid's as its
+    /// only column.
+    fn draw(sorter: &Sorter<()>, ids: &[String]) {
+        sorter.drawing();
+        let places = rows(&vec![36.; ids.len()]);
+        let mut shared = sorter.shared.borrow_mut();
+        for (id, place) in ids.iter().zip(places) {
+            shared.places.insert(((), id.clone()), sorter.mode.turned(place));
+        }
+    }
+
     /// A sorter whose list `()` of `n` rows 36 high and 2 apart was laid out.
     fn laid_out(n: usize) -> Sorter<()> {
         let sorter = Sorter::new(Mode::List);
-        let heights = vec![36.; n];
-        for (i, r) in rows(&heights).into_iter().enumerate() {
-            sorter.shared.borrow_mut().places.insert(((), format!("{i}")), r);
-        }
+        draw(&sorter, &all(n));
         sorter
     }
 
@@ -987,5 +995,134 @@ mod tests {
         sorter.press((), "9", ids(&["0", "9"]), 0, point(px(10.), px(10.)));
         sorter.pointer(point(px(10.), px(80.)));
         assert!(!sorter.dragging());
+    }
+
+    /// How far along the way its items lie the one dragged shows.
+    fn followed(sorter: &Sorter<()>) -> Option<f32> {
+        let shared = sorter.shared.borrow();
+        shared
+            .follow
+            .as_ref()
+            .map(|(_, at)| f32::from(sorter.mode.along(*at).y))
+    }
+
+    const MODES: [Mode; 3] = [Mode::List, Mode::Row, Mode::Grid];
+
+    // 4rtofl/Gasho.Epic#1524: a session ended elsewhere, or a worktree removed, while another item is held.
+    #[test]
+    fn an_item_gone_while_another_is_dragged_is_left_out_and_the_drag_goes_on_among_the_rest() {
+        let t0 = Instant::now();
+        // The pointer past the middle of 2, and how far 1 shows: a grid goes by where its tiles were as 1 was lifted.
+        for (mode, over, shows) in [(Mode::List, 60., 50.), (Mode::Row, 60., 50.), (Mode::Grid, 100., 76.)] {
+            let at = |y: f32| mode.along(point(px(10.), px(y)));
+            let mut sorter = Sorter::new(mode);
+            draw(&sorter, &all(4));
+            sorter.press((), "1", all(4), 0, at(48.));
+            sorter.pointer(at(54.));
+            sorter.frame(t0);
+            assert_eq!(sorter.order(&()), Some(all(4).as_slice()), "{mode:?}");
+
+            draw(&sorter, &ids(&["1", "2", "3"]));
+            sorter.pointer(at(over));
+            assert!(!sorter.frame(t0), "{mode:?}");
+            assert_eq!(followed(&sorter), Some(shows), "{mode:?}");
+            assert_eq!(sorter.order(&()), Some(ids(&["2", "1", "3"]).as_slice()), "{mode:?}");
+
+            // Another gone, and the button let go before the next frame.
+            draw(&sorter, &ids(&["2", "1"]));
+            let dropped = sorter.release().expect("dragged");
+            assert_eq!(dropped.before, ids(&["1", "2"]), "{mode:?}");
+            assert_eq!(dropped.order, ids(&["2", "1"]), "{mode:?}");
+            // One that came meanwhile goes into the order now.
+            assert_eq!(dropped.next(&ids(&["n", "1", "2"])), Some(ids(&["n", "2", "1"])));
+        }
+    }
+
+    #[test]
+    fn an_item_gone_between_the_press_and_the_lift_is_left_out_too() {
+        for mode in MODES {
+            let at = |y: f32| mode.along(point(px(10.), px(y)));
+            let mut sorter = Sorter::new(mode);
+            draw(&sorter, &all(4));
+            sorter.press((), "1", all(4), 0, at(48.));
+            draw(&sorter, &ids(&["1", "2", "3"]));
+            sorter.pointer(at(60.));
+            sorter.frame(Instant::now());
+            assert_eq!(followed(&sorter), Some(50.), "{mode:?}");
+            assert_eq!(sorter.order(&()), Some(ids(&["2", "1", "3"]).as_slice()), "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn the_item_dragged_gone_ends_the_drag_and_nothing_is_dropped() {
+        let t0 = Instant::now();
+        for mode in MODES {
+            // Let go once it was drawn again, or before.
+            for drawn in [true, false] {
+                let at = |y: f32| mode.along(point(px(10.), px(y)));
+                let mut sorter = Sorter::new(mode);
+                draw(&sorter, &all(4));
+                sorter.press((), "1", all(4), 0, at(48.));
+                sorter.pointer(at(100.));
+                sorter.frame(t0);
+                assert_eq!(
+                    sorter.order(&()),
+                    Some(ids(&["0", "2", "1", "3"]).as_slice()),
+                    "{mode:?}"
+                );
+
+                draw(&sorter, &ids(&["0", "2", "3"]));
+                if drawn {
+                    sorter.pointer(at(90.));
+                    assert!(!sorter.frame(t0 + MOVE_INTERVAL), "{mode:?}");
+                    assert!(!sorter.dragging(), "{mode:?}");
+                    assert_eq!(sorter.order(&()), None, "{mode:?}");
+                    assert_eq!(followed(&sorter), None, "{mode:?}");
+                }
+                assert_eq!(sorter.release(), None, "{mode:?}, drawn: {drawn}");
+                assert!(sorter.swallows_click(), "{mode:?}: the button was held for the drag");
+            }
+        }
+    }
+
+    // The headings of the sidebar's 「手で決めた状態」 are in its order and never laid out: taken for gone, they would
+    // leave every row under the last of them.
+    #[test]
+    fn an_item_not_laid_out_yet_is_not_taken_for_one_gone() {
+        let t0 = Instant::now();
+        for mode in [Mode::List, Mode::Row] {
+            let at = |y: f32| mode.along(point(px(10.), px(y)));
+            let mut sorter = Sorter::new(mode);
+            draw(&sorter, &all(2));
+            sorter.press((), "1", all(3), 0, at(48.));
+            sorter.pointer(at(20.));
+            sorter.frame(t0);
+            assert_eq!(sorter.order(&()), Some(all(3).as_slice()), "{mode:?}");
+            // Once it is, the drag goes on with it, and it can go as any other.
+            draw(&sorter, &all(3));
+            sorter.frame(t0);
+            assert_eq!(sorter.order(&()), Some(ids(&["1", "0", "2"]).as_slice()), "{mode:?}");
+            draw(&sorter, &ids(&["1", "0"]));
+            let dropped = sorter.release().expect("dragged");
+            assert_eq!(dropped.order, ids(&["1", "0"]), "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn a_press_after_esc_is_a_click_though_the_release_between_was_not_heard() {
+        for mode in MODES {
+            let at = |y: f32| mode.along(point(px(10.), px(y)));
+            let mut sorter = Sorter::new(mode);
+            draw(&sorter, &all(3));
+            sorter.press((), "0", all(3), 0, at(10.));
+            sorter.pointer(at(80.));
+            sorter.frame(Instant::now());
+            assert!(sorter.cancel());
+            assert!(sorter.swallows_click(), "{mode:?}: the click of the button held");
+            sorter.press((), "1", all(3), 0, at(48.));
+            assert!(!sorter.swallows_click(), "{mode:?}");
+            assert_eq!(sorter.release(), None, "{mode:?}");
+            assert!(!sorter.swallows_click(), "{mode:?}");
+        }
     }
 }
