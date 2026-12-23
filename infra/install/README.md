@@ -20,8 +20,8 @@ SPDX-License-Identifier: MPL-2.0
 - アーカイブは Worker を通さない。Worker は GitHub に問い合わせずに 302 を返し、GitHub がさらにファイルの置き場（`release-assets.githubusercontent.com`）へ 302 する。取る側は 2 段のリダイレクトをたどる。無い版・無いファイルは、たどった先で GitHub が 404 を返す
 - 受け付けるのは、`x.y.z`（`/^\d{1,9}\.\d{1,9}\.\d{1,9}$/`）の版と、上のファイル名（`gasho-gpui-darwin-arm64.tar.gz`・`gasho-gpui-darwin-arm64.zip`・`gasho-gpui-linux-x64.tar.gz`・`gasho-gpui-windows-x64.zip`）だけ。ほかは 404。メソッドは GET と HEAD だけ（ほかは 405）
 - GitHub が 404 を返したものは 404。GitHub の `releases/latest` は pre-release を返さないので、pre-release しか無いあいだ（`GPUI_PRERELEASE=true`）、`/gpui/latest.json` は 404 になる。無い版も 404
-- GitHub が 404 のほかの失敗を返したとき・つながらないときは 502（キャッシュしない）
-- キャッシュ：GitHub から取ったものは、Cloudflare の Cache API に、200 は 5 分、404 は 1 分置く（キーはパス。クエリは見ない）。応答の `Cache-Control` も同じ長さ（`public, max-age=300`・`max-age=60`）。302 と、受け付けないパスの 404 は `max-age=300`。そのため、新しいリリースを公開してから `/gpui/latest.json` に出るまで、最長 5 分（それまで 404 だったものは 1 分）かかる
+- GitHub が 404 のほかの失敗を返したとき・つながらないとき・5 秒のうちにファイルを送り終えないときは、GitHub の同じファイルへの 302 を返す（`Cache-Control: no-store`。キャッシュしない）。取る側は、GitHub から直接取る。取れなかった理由はログに出す
+- キャッシュ：GitHub から取ったものは、Cloudflare の Cache API に、200 は 5 分、404 は 1 分置く（キーはパス。クエリは見ない）。応答の `Cache-Control` も同じ長さ（`public, max-age=300`・`max-age=60`）。アーカイブの 302 と、受け付けないパスの 404 は `max-age=300`。そのため、新しいリリースを公開してから `/gpui/latest.json` に出るまで、最長 5 分（それまで 404 だったものは 1 分）かかる
 - GitHub のトークンも secret も持たない（このリポジトリは公開）
 - `install.sh` は無い。Gasho.GPUI は、インストーラーが自分のコンピューターに置く
 
@@ -30,7 +30,8 @@ SPDX-License-Identifier: MPL-2.0
 - Stable の版は、4rtofl/Gasho.Epic の main の `stable.json`（`wrangler.jsonc` の `vars.STABLE`）の `gpui` を読む（[4rtofl/Gasho.Epic#1017](https://github.com/4rtofl/Gasho.Epic/issues/1017)）。トークンは持たない（Gasho.Epic は公開）。Stable のリリースを確かめてから、人が `gpui` に版を書く PR をマージすると、その版に切り替わる
 - 答えは、ほかと同じくパスをキーに Cache API に置く（200 は 5 分、404 は 1 分）。`stable.json` が書き換わってから新しい版を返すまで、raw.githubusercontent.com のキャッシュ（5 分ほど）と合わせて、最長 10 分ほどかかる
 - `stable.json` に `gpui` が無いあいだ・`stable.json` が無いとき・`gpui` の版のリリースが無いときは 404（1 分キャッシュ）
-- `stable.json` が読めない（404 のほかの失敗・つながらない）、JSON のオブジェクトでない、`gpui` が `x.y.z` の版でない、z が 100 未満（Canary の版）のときは 502（キャッシュしない）。ログに理由を出す
+- `stable.json` が読めない（404 のほかの失敗・つながらない・5 秒のうちに読み終えない）、JSON のオブジェクトでない、`gpui` が `x.y.z` の版でない、z が 100 未満（Canary の版）のときは 502（キャッシュしない）。`stable.json` へは転送しない。ログに理由を出す
+- 版が分かったあとに、その版の `manifest.json` を GitHub から取れないときは、上と同じく、GitHub のその版の `manifest.json` への 302 を返す
 - `/gpui/latest.json` は `stable.json` を読まない。GitHub の `releases/latest` を返すので、Stable のリリースには latest の印を付けない
 
 ## デプロイの手順
