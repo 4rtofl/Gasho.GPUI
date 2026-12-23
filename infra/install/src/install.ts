@@ -16,14 +16,18 @@
 // 404, and so is what GitHub has not got: the latest release while there are only pre-releases (GitHub's
 // releases/latest leaves them out), or a version not published. No token: the repository is public.
 //
+// When GitHub fails, cannot be reached, or has not sent the file within 5 seconds, it is a 302 to the same file on
+// GitHub (not cached): the one asking may well reach GitHub when this Worker does not (Gasho.Epic#1526).
+//
 // A Stable version has the z of the Canary it was cut from, plus 1, times 100 (1.122.0 -> 1.122.100, and 1.122.101 for
 // a fix to it): 100 or more, while that of a Canary version is less, so the version alone tells the tag.
 //
 // stable.json is the main branch's of 4rtofl/Gasho.Epic, read without a token (that repository is public too):
 // {"epic": "<commit>", …, "gpui": "x.y.z"}. People make a release the Stable one by writing its version there. While it
-// has no gpui, or is not there (404), /gpui/stable/latest.json is 404; when it cannot be read within 5
-// seconds, or its gpui is not a version of Stable, it is 502 (not cached): never a redirect to stable.json, which is no
-// manifest.json, nor Gasho Canary answered as Gasho.
+// has no gpui, or is not there (404), /gpui/stable/latest.json is 404; when it cannot be read within 5 seconds, or its
+// gpui is not a version of Stable, it is 502 (not cached): never a redirect to stable.json, which is no manifest.json,
+// nor Gasho Canary answered as Gasho. Once the version is known, its manifest.json is answered like the other files, a
+// 302 to it included.
 
 /** The versions: x.y.z, the way scripts/release.ts makes them. */
 export const VERSION_RE = /^\d{1,9}\.\d{1,9}\.\d{1,9}$/;
@@ -138,26 +142,24 @@ async function fromStable(env: Env, releases: string, fetcher: typeof fetch, log
 	return fromGitHub({ kind: "fetch", url: `${releaseFiles(version, releases)}/manifest.json`, type: JSON_TYPE }, fetcher, log);
 }
 
-/** Fetches the file from GitHub (which redirects to its storage): 200 with it, 404 when GitHub has none, 502 otherwise. */
+/** Fetches the file from GitHub (which redirects to its storage): 200 with it, 404 when GitHub has none, a 302 to it otherwise. */
 async function fromGitHub(r: Extract<Route, { kind: "fetch" }>, fetcher: typeof fetch, log: (s: string) => void): Promise<Response> {
-	let res: Response;
 	try {
-		res = await fetcher(r.url, { headers: { "User-Agent": "gasho-gpui-install" }, redirect: "follow" });
+		const res = await fetcher(r.url, { headers: { "User-Agent": "gasho-gpui-install" }, redirect: "follow", signal: AbortSignal.timeout(TIMEOUT_MS) });
+		if (res.status === 200) {
+			const body = await res.arrayBuffer();
+			return new Response(body, {
+				status: 200,
+				headers: { "Content-Type": r.type, "Cache-Control": cacheControl(FOUND_TTL), "X-Content-Type-Options": "nosniff" },
+			});
+		}
+		await res.body?.cancel();
+		if (res.status === 404) return notFound();
+		log(`GET ${r.url}: HTTP ${res.status}`);
 	} catch (e) {
 		log(`GET ${r.url} failed: ${e instanceof Error ? e.message : String(e)}`);
-		return badGateway();
 	}
-	if (res.status === 200) {
-		const body = await res.arrayBuffer();
-		return new Response(body, {
-			status: 200,
-			headers: { "Content-Type": r.type, "Cache-Control": cacheControl(FOUND_TTL), "X-Content-Type-Options": "nosniff" },
-		});
-	}
-	await res.body?.cancel();
-	if (res.status === 404) return notFound();
-	log(`GET ${r.url}: HTTP ${res.status}`);
-	return badGateway();
+	return new Response(null, { status: 302, headers: { Location: r.url, "Cache-Control": "no-store" } });
 }
 
 /** Answers a request to the Worker. */
