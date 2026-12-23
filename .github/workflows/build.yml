@@ -40,7 +40,7 @@ jobs:
     runs-on: ubuntu-latest
     container: ubuntu:22.04
     steps:
-      # The same as the release's (.github/workflows/release.yml, scripts/linux-build.test.ts).
+      # The same as the release's (.github/workflows/release-build.yml, scripts/linux-build.test.ts).
       - name: Ubuntu 22.04's libraries and Rust
         run: |
           apt-get update

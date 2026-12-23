@@ -100,10 +100,10 @@ test("A release builds and publishes only a commit whose macOS check passed", ()
   assert.match(macos, /\n    needs: plan\n/);
   assert.match(macos, /\n    uses: \.\/\.github\/workflows\/macos-gate\.yml\n/);
   assert.match(macos, /\n      ref: \$\{\{ needs\.plan\.outputs\.ref \}\}\n/);
-  const native = job("native", release);
-  assert.match(native, /\n    needs: \[plan, macos\]\n/);
-  assert.match(native, /\n    if: .*needs\.macos\.result == 'success' && needs\.macos\.outputs\.ready == 'true'/);
-  assert.match(job("release", release), /\n    if: .*needs\.native\.result == 'success'/);
+  // The jobs that build and publish are release-build.yml's, for stable.yml too (release-workflow.test.ts).
+  const build = job("build", release);
+  assert.match(build, /\n    needs: \[plan, macos\]\n/);
+  assert.match(build, /\n    if: .*needs\.macos\.result == 'success' && needs\.macos\.outputs\.ready == 'true'/);
 
   const gate = code("macos-gate.yml");
   const check = job("check", gate);
@@ -122,7 +122,7 @@ test("The macOS check is given no secret and may only read", () => {
   assert.doesNotMatch(darwin, /secrets/);
   assert.match(darwin, /\npermissions:\n  contents: read\n\n/);
   assert.equal(darwin.match(/permissions:/g)?.length, 1);
-  for (const text of [job("check", code("macos.yml")), job("check", code("macos-gate.yml")), job("macos", code("release.yml"))]) {
+  for (const text of [job("check", code("macos.yml")), job("check", code("macos-gate.yml")), job("macos", code("release.yml")), job("macos", code("stable.yml"))]) {
     assert.doesNotMatch(text, /secrets/);
   }
   assert.match(job("check", code("macos-gate.yml")), /\n    permissions:\n      contents: read\n/);

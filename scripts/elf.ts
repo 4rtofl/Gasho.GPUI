@@ -6,7 +6,7 @@
 // for the versions of the symbols it was linked with, and one linked on a newer Linux asks for versions an older glibc
 // does not have, and does not start there. check-release.ts refuses such a gasho-gpui (4rtofl/Gasho.GPUI#775).
 
-/** The newest glibc gasho-gpui may need: Ubuntu 22.04's, which it is built on (.github/workflows/release.yml). */
+/** The newest glibc gasho-gpui may need: Ubuntu 22.04's, which it is built on (.github/workflows/release-build.yml). */
 export const GLIBC_MAX = "2.35";
 
 /** SHT_GNU_verneed: the section of the versions asked of each library. */

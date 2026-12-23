@@ -21,7 +21,7 @@ Gasho.GPUI は、1 つのコミットから 2 つのアプリを組みます（[
 | --- | --- | --- |
 | 名前（窓の題、通知、デスクトップのエントリー、Windows の製品名） | `Gasho` | `Gasho Canary` |
 | 窓の `app_id`（Wayland）・`WM_CLASS`（X11）、デスクトップのエントリーとアイコンの名前 | `gasho-gpui` | `gasho-gpui-canary` |
-| macOS の bundle id（`Gasho Canary.app` の `CFBundleIdentifier` と署名の identifier。tar.gz の裸の `gasho-gpui` の署名の identifier は [#1017](https://github.com/4rtofl/Gasho.Epic/issues/1017) まで `org.4rtofl.gasho-gpui` のまま。Gasho の `.app` はまだ無い） | `org.4rtofl.gasho-gpui` | `org.4rtofl.gasho-gpui-canary` |
+| macOS の bundle id（`.app` の `CFBundleIdentifier` と署名の identifier。`Gasho.app` と `Gasho Canary.app` のもの。tar.gz の裸の `gasho-gpui` の署名の identifier は、どちらも `org.4rtofl.gasho-gpui`） | `org.4rtofl.gasho-gpui` | `org.4rtofl.gasho-gpui-canary` |
 | 設定ファイル（`gasho/` の下） | `gpui.json` | `gpui-canary.json` |
 | アイコン | `assets/icon/` | `assets/icon-canary/`（色相を回した仮の絵） |
 
@@ -84,4 +84,9 @@ CI は、`ci.yml` の `clippy (linux-x64)`・`test (linux-x64)`・`windows-x64` 
 
 `build.yml` は、Artifact `build-linux-x64`（Gasho）と `build-linux-x64-canary`（Gasho Canary）を作ります。
 
-リリース（`release.yml`）は、2 つのアプリを別々に出す [4rtofl/Gasho.Epic#1017](https://github.com/4rtofl/Gasho.Epic/issues/1017) まで、Gasho Canary を組みます（`GASHO_NATIVE_FEATURES=canary`）。これまでのリリースでは Beta の機能をみなが使えたので、trial の機能を持たない Gasho に替えると、使っていた機能が消えるためです。macOS では、裸の `gasho-gpui` の tar.gz のほかに、`Gasho Canary.app` の zip も出します（`scripts/app.ts`。README の「配り方」）。`.app` を作るのは Gasho Canary だけで、Gasho の `.app` は #1017 で作ります。
+リリースは、アプリごとに別です（README の「リリース」）。
+
+- Gasho Canary：`release.yml` が 15 分ごとに出します（タグ `gpui-v<版>`、`GASHO_NATIVE_FEATURES=canary`）。2 つのアプリに分ける前のリリースでは Beta の機能をみなが使えたので、同じ名前のファイルを Gasho に替えると、使っていた機能が消えます。そのため、これまでのタグとファイルの名前は Gasho Canary が使います
+- Gasho：人が Gasho Canary の版を選び、`stable.yml` で切り出します（タグ `gpui-stable-v<版>`）
+
+macOS では、裸の `gasho-gpui` の tar.gz のほかに、`Gasho Canary.app` か `Gasho.app` の zip も出します（`scripts/app.ts`）。`scripts/check-release.ts` は、もう片方のアプリのものが混じったリリースを通しません。

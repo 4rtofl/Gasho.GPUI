@@ -9,7 +9,8 @@
 // certificate. Gatekeeper takes it from a browser's download once Apple has notarized it (a lone program cannot have
 // the ticket stapled to it: Gatekeeper asks Apple over the network).
 //
-// Gasho Canary.app (app.ts) is signed and notarized with it, the same way, with its own identifier (native.ts gives it).
+// Its app (Gasho.app or Gasho Canary.app, app.ts) is signed and notarized with it, the same way, with its own identifier
+// (native.ts gives it).
 // The ticket is stapled to the app, so that Gatekeeper opens it without the network.
 //
 // How it is signed (GASHO_SIGNING; native.ts signs darwin's build so):

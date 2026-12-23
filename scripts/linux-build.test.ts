@@ -28,8 +28,9 @@ function setup(text: string): string {
   return step.replace(/\n {8}if: .*/, "").replace(/\n {6}#.*/g, "").trimEnd();
 }
 
+// Gasho Canary's release and Gasho's are both built by release-build.yml (release-workflow.test.ts).
 test("the release builds linux-x64, and it alone, in a container of ubuntu:22.04", () => {
-  const native = job(workflow("release"), "native");
+  const native = job(workflow("release-build"), "native");
   assert.match(native, /\n {10}- platform: linux-x64\n {12}runner: ubuntu-latest\n {12}container: ubuntu:22\.04\n/);
   assert.equal(native.match(/container: ubuntu/g)?.length, 1);
   assert.match(native, /\n {4}container: \$\{\{ matrix\.container \}\}\n/);
@@ -39,7 +40,7 @@ test("the release builds linux-x64, and it alone, in a container of ubuntu:22.04
 });
 
 test("CI and build.yml build linux-x64 in a container of ubuntu:22.04, made ready as the release's", () => {
-  const want = setup(job(workflow("release"), "native"));
+  const want = setup(job(workflow("release-build"), "native"));
   for (const text of [job(workflow("ci"), "linux"), job(workflow("build"), "build")]) {
     assert.match(text, /\n {4}container: ubuntu:22\.04\n/);
     assert.equal(setup(text), want);

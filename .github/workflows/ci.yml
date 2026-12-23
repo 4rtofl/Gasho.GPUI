@@ -12,7 +12,7 @@
 # Each job lints and tests both apps one commit builds (docs/canary.md): Gasho, the default build, then Gasho Canary,
 # with the cargo feature canary. The checks keep their names, which the ruleset requires.
 #
-# Linux's are built in a container of ubuntu:22.04, as the release builds linux-x64 (release.yml), and the program they
+# Linux's are built in a container of ubuntu:22.04, as the release builds linux-x64 (release-build.yml), and the program they
 # build is started on Ubuntu 22.04 and 24.04 (launch).
 #
 # The jobs keep their target/ with Swatinem/rust-cache: only a run on main saves it, and a pull request reads main's. After
@@ -62,7 +62,7 @@ jobs:
               cargo test --locked
               cargo test --locked --features canary
     steps:
-      # The same as the release's (.github/workflows/release.yml, scripts/linux-build.test.ts).
+      # The same as the release's (.github/workflows/release-build.yml, scripts/linux-build.test.ts).
       - name: Ubuntu 22.04's libraries and Rust
         run: |
           apt-get update
