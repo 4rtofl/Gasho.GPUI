@@ -15,11 +15,13 @@ use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px};
 use super::super::anim::{self, GroupHoverExt, HoverColorsExt, Slots};
 use super::super::badge::{Tone, badge};
 use super::super::detail::{self, chat_px};
+use super::super::focus_ring::FocusRingExt;
 use super::super::icons::icon;
 use super::super::markdown_view::COPIED_FOR;
 use super::super::reply_card;
 use super::super::session_tabs::mark_of;
-use super::super::theme::{AMBER_400, EMERALD, FOREGROUND, MUTED_FG, Ping, TwText, alpha, rgb};
+use super::super::tab_stops::{LINK_KEYS, Stops, act};
+use super::super::theme::{AMBER_400, EMERALD, FOREGROUND, MUTED_FG, Ping, RING, TwText, alpha, rgb};
 use super::super::{Detail, Root};
 
 /// What a post's page shows of its run.
@@ -63,7 +65,7 @@ pub(in crate::ui) fn post_page(
                 .child(div().text_color(MUTED_FG()).child("出来事："))
                 .flex()
                 .flex_wrap()
-                .child(event_link(run, post.offset, cx)),
+                .child(event_link(run, post.offset, &detail.stops, cx)),
         );
     let page = div()
         .debug_selector(|| "post-page".into())
@@ -103,17 +105,23 @@ pub(in crate::ui) fn post_page(
 }
 
 /// The event, a link to it where it has one (a PR, a comment), as gasho-web's.
-fn event_link(run: &AutomationRun, offset: i64, cx: &Context<Root>) -> AnyElement {
+fn event_link(run: &AutomationRun, offset: i64, stops: &Stops, cx: &Context<Root>) -> AnyElement {
     let text = event_text(&run.event, offset);
     match run.event.url.clone() {
-        Some(url) => div()
-            .id(SharedString::from(format!("post-event-link-{}", run.id)))
-            .underline()
-            .cursor_pointer()
-            .hover_now(|s| s.text_color(FOREGROUND()))
-            .child(text)
-            .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
-            .into_any_element(),
+        Some(url) => {
+            let id = SharedString::from(format!("post-event-link-{}", run.id));
+            let stop = stops.stop(id.clone(), cx);
+            let link = div()
+                .id(id)
+                .underline()
+                .cursor_pointer()
+                .hover_now(|s| s.text_color(FOREGROUND()))
+                .child(text);
+            stop.presses(link, LINK_KEYS, move |_, cx| cx.open_url(&url))
+                .focus_ring(Some(&stop.focus))
+                .button_outline()
+                .into_any_element()
+        }
         None => div().child(text).into_any_element(),
     }
 }
@@ -207,37 +215,37 @@ fn answer(post: &Post<'_>, detail: &Detail, scale: f32, cx: &Context<Root>) -> i
         .gap(px(2.))
         .pt_3()
         .when_some(copied, |b, text| {
-            b.child(
-                card_button(copy_id.clone())
-                    .debug_selector(|| "post-copy".into())
-                    .tooltip(super::super::tooltip::text("コピー"))
-                    .child(if was_copied {
-                        div()
-                            .debug_selector(|| "post-copied".into())
-                            .child(icon("code-check", 15., rgb(EMERALD)))
-                    } else {
-                        div().child(
-                            icon("code-copy", 15., MUTED_FG())
-                                .group_hover_now(copy_id.clone(), |s| s.text_color(FOREGROUND())),
-                        )
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| this.copy_code(&copy_id, &text, COPIED_FOR, cx))),
-            )
+            let stop = detail.stops.stop(copy_id.clone(), cx);
+            let button = card_button(copy_id.clone())
+                .debug_selector(|| "post-copy".into())
+                .tooltip(super::super::tooltip::text("コピー"))
+                .child(if was_copied {
+                    div()
+                        .debug_selector(|| "post-copied".into())
+                        .child(icon("code-check", 15., rgb(EMERALD)))
+                } else {
+                    div().child(
+                        icon("code-copy", 15., MUTED_FG())
+                            .group_hover_now(copy_id.clone(), |s| s.text_color(FOREGROUND())),
+                    )
+                });
+            let copy = act(cx, move |this, _, cx| this.copy_code(&copy_id, &text, COPIED_FOR, cx));
+            b.child(stop.button(button, Some(copy)).ring_color(RING()))
         })
         .when_some(open, |b, (machine, session)| {
             let id = SharedString::from(format!("post-session-{}", run.id));
-            b.child(
-                card_button(id.clone())
-                    .debug_selector(|| "post-session".into())
-                    .gap(px(6.))
-                    .px_2()
-                    .text_size(px(13.))
-                    .text_color(MUTED_FG())
-                    .hover_now(|s| s.text_color(FOREGROUND()))
-                    .child("セッションを開く")
-                    .child(icon("arrow-up-right", 14., MUTED_FG()).group_hover_now(id, |s| s.text_color(FOREGROUND())))
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_session(&machine, &session, cx))),
-            )
+            let stop = detail.stops.stop(id.clone(), cx);
+            let button = card_button(id.clone())
+                .debug_selector(|| "post-session".into())
+                .gap(px(6.))
+                .px_2()
+                .text_size(px(13.))
+                .text_color(MUTED_FG())
+                .hover_now(|s| s.text_color(FOREGROUND()))
+                .child("セッションを開く")
+                .child(icon("arrow-up-right", 14., MUTED_FG()).group_hover_now(id, |s| s.text_color(FOREGROUND())));
+            let open = act(cx, move |this, _, cx| this.open_session(&machine, &session, cx));
+            b.child(stop.button(button, Some(open)))
         })
         .when(ended, |b| {
             b.child(

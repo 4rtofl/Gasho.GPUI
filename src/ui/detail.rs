@@ -24,8 +24,8 @@ use gasho_gpui::working::Working;
 use gpui::{
     Animation, AnyElement, App, AvailableSpace, BorderStyle, Bounds, ContentMask, Context, Corners, Div, Element,
     ElementId, Entity, FontWeight, GlobalElementId, HighlightStyle, HoverListenerMode, Hsla, InspectorElementId,
-    LayoutId, MouseButton, ObjectFit, Pixels, Rgba, ScrollHandle, SharedString, StyledText, TextRun, Window, canvas,
-    checkerboard, div, fill, img, outline, point, prelude::*, px, quad, relative, rgba, size,
+    KeyDownEvent, LayoutId, MouseButton, ObjectFit, Pixels, Rgba, ScrollHandle, SharedString, StyledText, TextRun,
+    Window, canvas, checkerboard, div, fill, img, outline, point, prelude::*, px, quad, relative, rgba, size,
 };
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
@@ -626,6 +626,8 @@ pub(super) fn render_conversation(
         .min_h_0()
         .flex()
         .flex_col()
+        // As the conversation ([`super::parts`]): the box's own group in it comes after ([`Root::tab_session`]).
+        .tab_group()
         // A click in the conversation, as its rows or its pages draw it, leaves the message box, as it takes a page's
         // focus from gasho-web's. Caught on the way in, as the box's own click is (see `composer`): that one comes
         // after, the box being inside, and takes it back.
@@ -1381,6 +1383,7 @@ fn render_sent_prompts(
     let highlight = detail.sent_highlight;
     let center = detail.sent_center.clone();
     let root = cx.entity().downgrade();
+    let stop = detail.over.stop("sent-prompts", cx);
     // The scroll handle has the current frame's row bounds only after the scroll box's prepaint.
     gpui::canvas(
         move |bounds, window, cx| {
@@ -1408,11 +1411,13 @@ fn render_sent_prompts(
             let width = (bounds.size.width - px(24.)).clamp(px(0.), px(COLUMN));
             let pill_height = chat_px(20., scale);
             let toggle_root = root.clone();
+            let key_root = root.clone();
             // `border-border`, `hover:border-border-hover` and `data-[state=open]:border-border-hover`.
             let rest = if open { border_hover() } else { border() };
             // Drawn while it is hidden as well, for it to come in from there: it takes no pointer then.
             let pill = div()
                 .id("sent-prompts-pill")
+                .debug_selector(|| "sent-prompts-pill".into())
                 .flex()
                 .max_w_full()
                 .h(pill_height)
@@ -1439,7 +1444,20 @@ fn render_sent_prompts(
                             if event.modifiers.control {
                                 return;
                             }
+                            // The list has the keys, not the pill: a press gives it no focus.
+                            window.prevent_default();
                             let _ = toggle_root.update(cx, |this, cx| this.toggle_sent_prompts(window, cx));
+                        })
+                        .track_focus(&stop.focus)
+                        .on_key_down(move |event: &KeyDownEvent, _, cx| {
+                            // Open, the list takes the keys (`Root::sent_prompts_key`).
+                            let key = &event.keystroke;
+                            let opens = matches!(key.key.as_str(), "enter" | "space" | "down");
+                            if open || !opens || event.is_held || key.modifiers.modified() {
+                                return;
+                            }
+                            cx.stop_propagation();
+                            let _ = key_root.update(cx, |this, cx| this.open_sent_prompts_by_key(cx));
                         })
                 })
                 .hover_colors(HoverColors::default().border(rest, if active.is_some() { border_hover() } else { rest }))
@@ -1453,6 +1471,7 @@ fn render_sent_prompts(
                     MUTED_FG(),
                     Tween::TRANSITION,
                 )))
+                .focus_ring(Some(&stop.focus))
                 .with_transition(
                     "sent-prompts-fade",
                     if shown { 1. } else { 0. },
@@ -3970,17 +3989,20 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
         }
         _ => stage.into_any_element(),
     };
+    // `focus-visible:ring-white/60`.
+    let ring = rgba(0xffffff99);
     // In the middle of the window, over the image whether it fits or scrolls (gasho-web's `fixed top-1/2`).
-    let side = |id: &'static str, name: &'static str, by: isize, title: &'static str| {
-        div().absolute().top_0().bottom_0().flex().items_center().child(
-            round(id, name, 20., title)
-                .debug_selector(move || id.into())
-                .bg(rgba(0x00000066))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.step_viewer(by, cx);
-                })),
-        )
+    let side = |id: &'static str, stop: &'static str, name: &'static str, by: isize, title: &'static str| {
+        let button = round(id, name, 20., title)
+            .debug_selector(move || id.into())
+            .bg(rgba(0x00000066));
+        let step = act(cx, move |this, _, cx| {
+            cx.stop_propagation();
+            this.step_viewer(by, cx);
+        });
+        let stop = detail.viewer_stops.stop(stop, cx);
+        (div().absolute().top_0().bottom_0().flex().items_center())
+            .child(stop.button(button, Some(step)).ring_color(ring))
     };
     let shown = div()
         .relative()
@@ -4022,25 +4044,35 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
                 .when(!path.is_empty() && online, |b| {
                     let save_path = path.clone();
                     let saving = detail.saving_file.is_some();
+                    let stop = detail.viewer_stops.stop("save", cx);
+                    let button = round("viewer-download", "download", 18., "保存").when(saving, |b| b.opacity(0.5));
+                    // gasho-web's is a link, which can always be pressed: it keeps the focus while the image is saved.
+                    let save = act(cx, move |this, _, cx| {
+                        if !saving {
+                            this.save_sent_file(save_path.clone(), cx);
+                        }
+                    });
                     b.child(
-                        round("viewer-download", "download", 18., "保存")
-                            .when(saving, |b| b.opacity(0.5))
-                            .when(!saving, |b| {
-                                b.on_click(
-                                    cx.listener(move |this, _, _, cx| this.save_sent_file(save_path.clone(), cx)),
-                                )
-                            }),
+                        stop.presses(button, LINK_KEYS, save)
+                            .focus_ring(Some(&stop.focus))
+                            .ring_color(ring),
                     )
                 })
                 .child(
-                    round("viewer-close", "x", 20., "閉じる（Esc）")
-                        .on_click(cx.listener(|this, _, _, cx| this.close_viewer(cx))),
+                    detail
+                        .viewer_stops
+                        .stop("close", cx)
+                        .button(
+                            round("viewer-close", "x", 20., "閉じる（Esc）"),
+                            Some(act(cx, |this, _, cx| this.close_viewer(cx))),
+                        )
+                        .ring_color(ring),
                 ),
         )
         .child(stage)
         .when(several, |b| {
-            b.child(side("viewer-previous", "chevron-left", -1, "前へ（←）").left_2())
-                .child(side("viewer-next", "chevron-right", 1, "次へ（→）").right_2())
+            b.child(side("viewer-previous", "previous", "chevron-left", -1, "前へ（←）").left_2())
+                .child(side("viewer-next", "next", "chevron-right", 1, "次へ（→）").right_2())
         });
     enter::backdrop(
         "viewer-backdrop",
@@ -4953,6 +4985,23 @@ pub(super) mod layer_tests {
         let read = cx.debug_bounds("reply-image:./docs/a.png").expect("a picture");
         assert_eq!(read.size, size(px(40.), px(30.)));
         root.read_with(cx, |root, _| assert!(root.detail_ref().unwrap().asked_files.is_empty()));
+    }
+
+    // The name has a character across its 7th byte, as long as "file://" is (4rtofl/Gasho.Epic#1347).
+    #[test]
+    fn an_image_with_a_japanese_name_is_a_picture() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        let shot = picture(40, 30, cx);
+        root.update(cx, |root, _| {
+            sending(root, true, &[], vec![("/repo/スクショ.png", shot)]);
+            replied(root, "![図](スクショ.png)");
+            follow(root);
+        });
+        redraw(&root, cx);
+        let shown = cx.debug_bounds("reply-image:スクショ.png").expect("a picture");
+        assert_eq!(shown.size, size(px(40.), px(30.)));
     }
 
     // As gasho-web's `VisualError`: a reply's gasho-ui block that cannot be drawn says why on amber (`p-3.5`), with a

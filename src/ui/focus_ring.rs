@@ -69,7 +69,11 @@ pub(super) fn focus_by_last_input(handle: &FocusHandle, window: &mut Window, cx:
 
 /// Whether the focus that `focus` has came by the keyboard, as `:focus-visible` finds it of a button.
 pub(super) fn focus_visible(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
-    focus.is_focused(window) && cx.try_global::<LastInput>() == Some(&LastInput::Keyboard)
+    focus.is_focused(window) && by_keyboard(cx)
+}
+
+fn by_keyboard(cx: &App) -> bool {
+    cx.try_global::<LastInput>() == Some(&LastInput::Keyboard)
 }
 
 /// The ring around a control within `bounds`, with corners of `radii`: its outer edge and its corners.
@@ -182,6 +186,8 @@ pub(super) struct Ringed<E> {
     outline: Option<f32>,
     /// Inside the control's edge (`ring-inset`), not outside it.
     inset: bool,
+    /// While the focus is anywhere in the element ([`Ringed::around`]), not on it alone.
+    around: bool,
 }
 
 /// gasho-web's `focus-visible:ring-2 focus-visible:ring-ring/50`.
@@ -195,6 +201,7 @@ pub(super) trait FocusRingExt: Styled + IntoElement + Sized {
             color: alpha(RING(), 0x80).into(),
             outline: None,
             inset: false,
+            around: false,
         }
     }
 }
@@ -217,6 +224,12 @@ impl<E> Ringed<E> {
     /// The ring inside the control's edge (`focus-visible:ring-inset`).
     pub(super) fn inset(mut self) -> Self {
         self.inset = true;
+        self
+    }
+
+    /// The ring of a control of egpui's inside, whose focus is its own: while the focus is anywhere in the element.
+    pub(super) fn around(mut self) -> Self {
+        self.around = true;
         self
     }
 
@@ -302,11 +315,9 @@ impl<E: Styled + IntoElement + 'static> Element for Ringed<E> {
         cx: &mut App,
     ) {
         element.paint(window, cx);
-        if self
-            .focus
-            .as_ref()
-            .is_some_and(|focus| focus_visible(focus, window, cx))
-        {
+        if self.focus.as_ref().is_some_and(|focus| {
+            focus_visible(focus, window, cx) || (self.around && by_keyboard(cx) && focus.contains_focused(window, cx))
+        }) {
             let radii = Corners {
                 top_left: radii.top_left.unwrap_or_default(),
                 top_right: radii.top_right.unwrap_or_default(),
@@ -327,6 +338,8 @@ impl<E: Styled + IntoElement + 'static> Element for Ringed<E> {
                 vec![(outer, corners, self.color)]
             };
             for (outer, corners, color) in rings {
+                #[cfg(test)]
+                drawn::rounded(corners);
                 window.paint_quad(quad(
                     outer,
                     corners,
@@ -340,23 +353,32 @@ impl<E: Styled + IntoElement + 'static> Element for Ringed<E> {
     }
 }
 
-/// How many rings were drawn, and in what color the last: the tests' measure of them.
+/// How many rings were drawn, and in what color and how round the last: the tests' measure of them.
 #[cfg(test)]
 pub(super) mod drawn {
     use std::cell::Cell;
 
-    use gpui::Hsla;
+    use gpui::{Corners, Hsla, Pixels};
 
     thread_local! {
         static TIMES: Cell<usize> = const { Cell::new(0) };
         static LAST: Cell<Option<Hsla>> = const { Cell::new(None) };
         static OUTLINE: Cell<bool> = const { Cell::new(false) };
+        static CORNERS: Cell<Option<Corners<Pixels>>> = const { Cell::new(None) };
     }
 
     pub(super) fn count(color: Hsla, outline: bool) {
         OUTLINE.set(outline);
         TIMES.set(TIMES.get() + 1);
         LAST.set(Some(color));
+    }
+
+    pub(super) fn rounded(corners: Corners<Pixels>) {
+        CORNERS.set(Some(corners));
+    }
+
+    pub(super) fn last_corners() -> Option<Corners<Pixels>> {
+        CORNERS.get()
     }
 
     pub(in crate::ui) fn times() -> usize {
@@ -506,6 +528,7 @@ mod tests {
 
     struct Button {
         focus: FocusHandle,
+        radius: Pixels,
     }
 
     impl Render for Button {
@@ -515,7 +538,7 @@ mod tests {
                     .id("button")
                     .debug_selector(|| "button".into())
                     .size_20()
-                    .rounded(px(10.))
+                    .rounded(self.radius)
                     .track_focus(&self.focus)
                     .focus_ring(Some(&self.focus)),
             )
@@ -527,6 +550,7 @@ mod tests {
         let mut app = TestAppContext::single();
         let (button, cx) = app.add_window_view(|_, cx| Button {
             focus: cx.focus_handle(),
+            radius: px(10.),
         });
         let rings = |cx: &mut gpui::VisualTestContext| {
             let before = drawn::times();
@@ -549,5 +573,22 @@ mod tests {
 
         cx.simulate_click(at, Modifiers::none());
         assert_eq!(rings(cx), 0, "clicked again");
+    }
+
+    // `rounded_full` is a radius of 9999px, which gpui cuts to the control's own as it draws it: a ring with corners
+    // larger than itself is not seen.
+    #[test]
+    fn the_ring_of_a_round_button_is_as_round_as_the_button_is_drawn() {
+        let mut app = TestAppContext::single();
+        let (button, cx) = app.add_window_view(|_, cx| Button {
+            focus: cx.focus_handle(),
+            radius: px(9999.),
+        });
+        cx.update(|window, cx| window.focus(&button.read(cx).focus.clone(), cx));
+        // Heard only with the focus in the window.
+        cx.simulate_keystrokes("tab");
+        cx.update(|_, cx| cx.notify(button.entity_id()));
+        let size = cx.debug_bounds("button").expect("drawn").size;
+        assert_eq!(drawn::last_corners(), Some(Corners::all(size.height / 2. + px(2.))));
     }
 }
