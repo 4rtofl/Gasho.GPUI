@@ -227,11 +227,19 @@ impl Root {
         }));
     }
 
-    /// Whether something is written and not sent or saved, which the app does not keep as it ends.
+    /// Whether something is written and not sent or saved, which the app does not keep as it ends: a message, an answer,
+    /// what a plugin's view asks for, a file. Not looked at are the searches, and the names, places and codes of the
+    /// dialogs and the settings (docs/self-update.md).
     fn something_written(&self, cx: &App) -> bool {
-        let in_the_box = matches!(&self.screen, Screen::Connected(live)
-            if live.detail.as_ref().is_some_and(|detail| !detail.attachments.is_empty()));
-        in_the_box
+        let on_the_screen = match &self.screen {
+            Screen::Connected(live) => {
+                live.plugin_views.written(cx)
+                    || (live.detail.as_ref())
+                        .is_some_and(|detail| !detail.attachments.is_empty() || detail.answer_written(cx))
+            }
+            _ => false,
+        };
+        on_the_screen
             || !self.inputs[INPUT].read(cx).text().trim().is_empty()
             || !self.drafts.is_empty()
             || !self.sending_inputs.is_empty()

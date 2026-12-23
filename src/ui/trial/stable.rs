@@ -173,6 +173,11 @@ impl PluginViews {
     }
 
     pub(in crate::ui) fn connection_lost(&self) {}
+
+    /// Nothing is written in a view.
+    pub(in crate::ui) fn written(&self, _: &App) -> bool {
+        false
+    }
 }
 
 /// The plugins or the working servers changed: no app part follows them.

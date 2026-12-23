@@ -1654,6 +1654,16 @@ impl Detail {
             .is_some_and(|a| !matches!(a, Answer::Failed(_)))
     }
 
+    /// Whether something is written in the card of a permission request (an answer to a question, what to change in a
+    /// plan, why a screen tool is refused) that was not taken yet.
+    fn answer_written(&self, cx: &App) -> bool {
+        self.forms
+            .iter()
+            .filter(|form| !matches!(self.answers.get(&form.permission_id), Some(Answer::Sent { .. })))
+            .flat_map(|form| &form.fields)
+            .any(|field| !field.read(cx).text().trim().is_empty())
+    }
+
     /// What gasho-web says of a command's result under the box: the error as the working server gave it, else `failed`,
     /// or the warning.
     fn said(&mut self, result: &CommandResult, failed: &'static str) {
