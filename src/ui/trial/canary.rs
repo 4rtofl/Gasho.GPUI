@@ -231,7 +231,7 @@ pub(in crate::ui) fn panel_max_width(root: &Root) -> f32 {
 /// The panel's width as it was kept, which the browser may have had wider than the other panels are
 /// ([`panel_max_width`]).
 pub(in crate::ui) fn kept_panel_width(width: f32) -> f32 {
-    width.max(dock_panel::MIN_WIDTH)
+    dock_panel::clamp_panel_width(width, f32::INFINITY, f32::INFINITY)
 }
 
 /// Whether the panel beside the conversation takes its place.

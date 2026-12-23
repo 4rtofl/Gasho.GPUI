@@ -204,7 +204,7 @@ pub(in crate::ui) fn panel_max_width(_: &Root) -> f32 {
 
 /// The panel's width as it was kept, brought within what a panel takes.
 pub(in crate::ui) fn kept_panel_width(width: f32) -> f32 {
-    dock_panel::clamp_panel_width(width, f32::INFINITY)
+    dock_panel::clamp_panel_width(width, f32::INFINITY, dock_panel::MAX_WIDTH)
 }
 
 pub(in crate::ui) fn panel_is_full(_: &Root) -> bool {

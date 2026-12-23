@@ -642,6 +642,15 @@ fn the_list_of_a_select_is_drawn_by_the_app_and_told_as_it_is_picked() {
     cx.simulate_click(body.bottom_right() - point(px(20.), px(20.)), Modifiers::default());
     assert_eq!(hub(), given_up("s4"));
 
+    // What was picked could not be: the person is told why.
+    tell(
+        &root,
+        cx,
+        json!({"type": "browser.refused", "message": "browser.select.choose", "view": "v1", "error": "もう選べません"}),
+    );
+    let notice = root.read_with(cx, |root, _| root.notice.clone());
+    assert_eq!(notice.as_deref(), Some("もう選べません"));
+
     // Closed by the page, nothing is told; and one not open is passed over.
     tell(&root, cx, list("s5", json!({})));
     tell(

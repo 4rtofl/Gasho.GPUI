@@ -47,14 +47,9 @@ fn panel_is_overlay(room: f32) -> bool {
     room < CONVERSATION_WIDTH + MIN_WIDTH
 }
 
-/// `width` as the panel takes it in `room` (the window but the sidebar), as gasho-web's `clampPanelWidth`: a whole
-/// number of px, narrower where the room leaves the conversation too little.
-pub(super) fn clamp_panel_width(width: f32, room: f32) -> f32 {
-    clamp_width_to(MAX_WIDTH, width, room)
-}
-
-/// [`clamp_panel_width`], `most` wide at the most.
-fn clamp_width_to(most: f32, width: f32, room: f32) -> f32 {
+/// `width` as a panel `most` wide at the most takes it in `room` (the window but the sidebar), as gasho-web's
+/// `clampPanelWidth`: a whole number of px, narrower where the room leaves the conversation too little.
+pub(super) fn clamp_panel_width(width: f32, room: f32, most: f32) -> f32 {
     let max = if panel_is_overlay(room) {
         (room - CONVERSATION_MIN).max(MIN_WIDTH)
     } else {
@@ -411,7 +406,7 @@ impl Root {
 
     /// `width` as the panel open takes it in `room`.
     pub(super) fn fit_panel_width(&self, width: f32, room: f32) -> f32 {
-        clamp_width_to(trial::panel_max_width(self), width, room)
+        clamp_panel_width(width, room, trial::panel_max_width(self))
     }
 
     /// Writes the width the panel was given into `gpui.json`; none, as it was not given one.
@@ -712,9 +707,9 @@ mod tests {
 
     #[test]
     fn panel_width_fits_the_room_in_both_layouts() {
-        assert_eq!(clamp_panel_width(620., 600.), 460.);
-        assert_eq!(clamp_panel_width(620., 800.), 440.);
-        assert_eq!(clamp_panel_width(700., 1200.), 620.);
+        assert_eq!(clamp_panel_width(620., 600., MAX_WIDTH), 460.);
+        assert_eq!(clamp_panel_width(620., 800., MAX_WIDTH), 440.);
+        assert_eq!(clamp_panel_width(700., 1200., MAX_WIDTH), 620.);
     }
 
     // gasho-web's `SidePanel`'s `h2`: `text-base font-semibold`, on text-base's lines of 24px (which its tests measure).
@@ -760,7 +755,7 @@ mod tests {
 
     #[test]
     fn panel_minimum_yields_to_a_window_narrower_than_the_panel() {
-        assert_eq!(clamp_panel_width(420., 300.), 300.);
-        assert_eq!(clamp_panel_width(300., 800.), 380.);
+        assert_eq!(clamp_panel_width(420., 300., MAX_WIDTH), 300.);
+        assert_eq!(clamp_panel_width(300., 800., MAX_WIDTH), 380.);
     }
 }

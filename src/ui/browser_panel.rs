@@ -753,7 +753,8 @@ impl Root {
             | "browser.tab.select"
             | "browser.history"
             | "browser.install"
-            | "browser.selection.get" => {
+            | "browser.selection.get"
+            | "browser.select.choose" => {
                 if let Some(open) = self.browser.open_mut() {
                     open.adding = false;
                     open.then = None;
