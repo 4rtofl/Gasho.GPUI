@@ -727,7 +727,7 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Cont
             .zip(root.emoji_typed.as_ref().map(|t| t.name.len()))
             .filter(|_| !detail.left_box),
         pending,
-        unsent: None,
+        unsent: root.unsent_view(detail),
         outside_banner: None,
         page_query: Some(root.inputs[PAGE_QUERY].clone()),
         layers: root.parts.layers(),

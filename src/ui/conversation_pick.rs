@@ -1045,6 +1045,18 @@ impl<E: Laid> Element for Picked<E> {
 }
 
 impl Root {
+    /// A press on what lies over the conversation, which the mouse finds first ([`super::parts`]): the message box, the
+    /// cards over it and the way to the latest message. gpui tells what is painted last of a press first, so the press
+    /// is stopped here before what is hidden under them takes it, and does what one in the conversation does besides.
+    pub(super) fn press_over_conversation(&mut self, _: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        super::trial::close_plugin_views(self, cx);
+        self.let_go_of_text(cx);
+        if self.terminal_focused(window) {
+            window.focus(&self.focus, cx);
+        }
+    }
+
     /// A press in the cards over the message box starts picking their text, as [`Root::press_text`] does the
     /// conversation's; in a field of theirs, the field picks its own.
     pub(super) fn press_card_text(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {

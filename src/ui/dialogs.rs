@@ -54,6 +54,8 @@ mod browser_data;
 mod bulk_remove;
 #[cfg(all(test, target_os = "linux"))]
 mod key_tests;
+#[cfg(feature = "canary")]
+mod plugin_button;
 mod plugin_confirm;
 mod reaction;
 mod remove_in_turn;
@@ -73,6 +75,8 @@ pub use account_add::AccountAdd;
 #[cfg(feature = "canary")]
 pub use browser_data::BrowserData;
 use bulk_remove::BulkRemove;
+#[cfg(feature = "canary")]
+pub use plugin_button::PluginButtonAsk;
 pub use plugin_confirm::{PluginAsk, PluginConfirm};
 pub use reaction::ReactionDialog;
 pub use remove_in_turn::RemoveInTurn;
@@ -143,6 +147,10 @@ pub enum Dialog {
     /// Clearing what the IntegratedBrowser of a session keeps (integrated-browser, 4rtofl/Gasho.Epic#1554).
     #[cfg(feature = "canary")]
     BrowserData(BrowserData),
+    /// Asking the person before a button of a plugin's view with `confirm` does what it does (the trial feature
+    /// wasm-plugins, 4rtofl/Gasho.Epic#1177).
+    #[cfg(feature = "canary")]
+    PluginButton(PluginButtonAsk),
 }
 
 /// Registering repositories with each working server and taking them off.
@@ -399,6 +407,8 @@ impl Dialog {
             Self::SwitchAccount(d) => d.busy.is_some(),
             #[cfg(feature = "canary")]
             Self::BrowserData(d) => d.busy.is_some(),
+            #[cfg(feature = "canary")]
+            Self::PluginButton(_) => false,
             Self::Plugin(_) | Self::PluginDetail(_) => false,
         }
     }
@@ -455,6 +465,9 @@ impl Dialog {
             Self::SwitchAccount(d) => d.connection_lost(),
             #[cfg(feature = "canary")]
             Self::BrowserData(d) => d.connection_lost(),
+            // Nothing is asked of gasho-hub until the person says yes.
+            #[cfg(feature = "canary")]
+            Self::PluginButton(_) => {}
             Self::Plugin(_) | Self::PluginDetail(_) => {}
         }
     }
@@ -735,7 +748,7 @@ impl Dialog {
     /// Whether it asks to confirm what was picked (gasho-web's `AlertDialog`): its cancel has the focus as it opens.
     fn confirms(&self) -> bool {
         #[cfg(feature = "canary")]
-        if matches!(self, Self::BrowserData(_)) {
+        if matches!(self, Self::BrowserData(_) | Self::PluginButton(_)) {
             return true;
         }
         matches!(
@@ -909,6 +922,11 @@ impl Dialog {
                 stops.push(control(Control::Cancel, true));
                 stops.push(control(Control::Confirm, true));
             }
+            #[cfg(feature = "canary")]
+            Self::PluginButton(_) => {
+                stops.push(control(Control::Cancel, true));
+                stops.push(control(Control::Confirm, true));
+            }
             Self::ScreenGrant(d) => stops.extend(d.stops(live).into_iter().map(|(c, usable)| control(c, usable))),
             #[cfg(feature = "canary")]
             Self::SwitchAccount(d) => stops.extend(d.stops(live).into_iter().map(|(c, usable)| control(c, usable))),
@@ -1039,6 +1057,18 @@ pub fn modal(
     scroll: Option<&ScrollHandle>,
     cx: &Context<Root>,
 ) -> AnyElement {
+    modal_at(id, width, panel, scroll, MODAL_PRIORITY, cx)
+}
+
+/// A [`modal`] drawn at `priority` among what is deferred.
+pub fn modal_at(
+    id: &'static str,
+    width: f32,
+    panel: impl IntoElement,
+    scroll: Option<&ScrollHandle>,
+    priority: usize,
+    cx: &Context<Root>,
+) -> AnyElement {
     let overlay = div()
         .id(SharedString::from(format!("{id}-overlay")))
         .occlude()
@@ -1082,12 +1112,23 @@ pub fn modal(
         overlay,
         rgba(BACKDROP),
     ))
-    .with_priority(MODAL_PRIORITY)
+    .with_priority(priority)
     .into_any_element()
 }
 
 /// Where a dialog is drawn among what is deferred: over the popovers (1), under the menus (3) and the palette (4).
 pub(super) const MODAL_PRIORITY: usize = 2;
+
+/// Where a plugin's detail (its dialog, or its sheet) is drawn among what is deferred: with the popovers (1), not
+/// over them as the other dialogs are. Its 「外す」 is in the menu of egpui's split button, which draws it at 1 and
+/// cannot be told otherwise (egpui 0.3.5). gpui 0.3.0 draws what is deferred by its priority, a menu deferred in a
+/// dialog among the rest, so at 2 the dialog would hide it and take the presses on it (4rtofl/Gasho.Epic#1546). Of one
+/// priority, gpui draws them in the order they were deferred: the menu, deferred as the detail is drawn, is drawn
+/// after it, over it. What else is deferred at 1 on the plugins screen is deferred before the detail, under it: the
+/// popovers of Root and the cards' peek cards. The layer drawn after Root at 1 holds what moves in the popover of the
+/// past conversations of a session's tabs, which are not on that screen. Once egpui's split button can be given the
+/// priority of its menu, this can be [`MODAL_PRIORITY`] again, with [`MENU_PRIORITY`] given to the menu.
+pub(super) const PLUGIN_DETAIL_PRIORITY: usize = 1;
 
 /// Where a menu is drawn, and the list of a [`select`](super::select): over the dialogs, as one can be opened in them.
 pub(super) const MENU_PRIORITY: usize = MODAL_PRIORITY + 1;
@@ -1413,6 +1454,8 @@ pub fn render(
         // Drawn by [`super::clone_palette::render`], over the screen as the command palette is.
         Dialog::ClonePalette(_) => gpui::Empty.into_any_element(),
         Dialog::Plugin(d) => modal("plugin-confirm", 448., plugin_confirm::render(d, focus, cx), None, cx),
+        #[cfg(feature = "canary")]
+        Dialog::PluginButton(d) => modal("plugin-button", 448., plugin_button::render(d, focus, cx), None, cx),
         // Drawn by `plugins_grid`, which knows how its plugin stands.
         Dialog::PluginDetail(_) => div().into_any_element(),
         Dialog::SessionRemove(d) => modal(
@@ -4420,6 +4463,9 @@ impl Root {
             },
             // Answered in `plugins`, which waits for every plugin's command.
             Dialog::Plugin(_) | Dialog::PluginDetail(_) => return,
+            // Answered in `plugin_view`, as the view's other events.
+            #[cfg(feature = "canary")]
+            Dialog::PluginButton(_) => return,
             #[cfg(feature = "canary")]
             Dialog::Schedule(d) => match d.answered(request_id, result) {
                 None => return,
