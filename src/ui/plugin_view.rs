@@ -725,6 +725,41 @@ impl Root {
     }
 }
 
+#[cfg(all(test, target_os = "linux"))]
+impl Root {
+    /// Draws `tree` in the view open, or in one opened for it, as a part's answer.
+    pub(super) fn show_view_for_test(&mut self, tree: Value, cx: &mut Context<Self>) {
+        const INSTANCE: &str = "test";
+        let live = self.live_mut().expect("connected");
+        live.plugin_views.open.get_or_insert_with(|| Open {
+            plugin: "p".into(),
+            label: "P".into(),
+            open: ViewOpen::default(),
+            parts: ViewParts::new(Vec::new()),
+            instance: INSTANCE.into(),
+            generation: 0,
+            at: Point::default(),
+            tree: None,
+            error: None,
+            loading: true,
+            state: ViewState::default(),
+            inputs: HashMap::new(),
+            _subscriptions: Vec::new(),
+            notes: Vec::new(),
+        });
+        self.view_tree(INSTANCE, 0, Ok(tree), cx);
+    }
+
+    /// The input of the field `key` of the view open.
+    pub(super) fn view_input_for_test(&self, key: &str) -> Entity<TextInput> {
+        let super::Screen::Connected(live) = &self.screen else {
+            panic!("connected");
+        };
+        let open = live.plugin_views.open.as_ref().expect("a view is open");
+        open.inputs[&format!("k:{key}")].clone()
+    }
+}
+
 /// The view is no longer shown: its part forgets it.
 fn close(live: &Live, open: &Open) {
     match open.parts.current() {
