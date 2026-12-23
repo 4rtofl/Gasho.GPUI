@@ -146,6 +146,8 @@ pub(super) struct Ui<'a> {
     /// How far rows go out to the card's edges: not at all beside a picture.
     pub(super) pad: f32,
     pub(super) beside: bool,
+    /// How far the card's edges are from what it holds.
+    pub(super) edge: f32,
     /// Its sliders are in two columns.
     pub(super) columns: bool,
     pub(super) narrow: bool,
@@ -351,18 +353,10 @@ impl Ui<'_> {
             Part::Reset(reset) => send::reset(self, reset),
             Part::Canvas(canvas) => picture::canvas(self, id, canvas),
             Part::Plot(plot) => picture::plot(self, id, plot),
-            Part::Scene(_) => scene::scene(self, id),
+            Part::Scene(solids) => scene::scene(self, id, solids),
             Part::Sound(played) => sound::sound(self, played),
             Part::Figure(spec) => self.figure(spec),
         }
-    }
-
-    /// The part `id` in words, for one that is not drawn yet.
-    pub(super) fn in_words(&self, id: NodeId) -> AnyElement {
-        // What a part has in it comes before it, and the last one is the root.
-        let nodes = self.tree.nodes.get(..=id as usize).unwrap_or_default().to_vec();
-        self.text(&g2rusl::describe(&Tree { nodes }), 13., self.colors.soft)
-            .into_any_element()
     }
 
     fn column(&self, children: &[NodeId], gap: f32) -> Div {

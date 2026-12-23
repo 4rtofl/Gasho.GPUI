@@ -25,6 +25,7 @@ use gpui::{App, EntityId, SharedString, WeakEntity, Window};
 use super::controls::Written;
 use super::player;
 use super::pull::Pulled;
+use super::scene;
 use crate::ui::Root;
 use crate::ui::anim::motion_reduced;
 
@@ -120,6 +121,8 @@ pub(in crate::ui) struct Card {
     pub(super) chases: RefCell<HashMap<(NodeId, usize), Chase>>,
     /// What the mouse went down on in a drawing.
     pub(super) pressing: RefCell<Option<Press>>,
+    /// Its scenes, as they are turned and drawn.
+    pub(super) scenes: RefCell<HashMap<scene::Key, scene::Stage>>,
     /// The fields that are written in, and what is pulled.
     pub(super) written: RefCell<HashMap<SharedString, Written>>,
     pub(super) pulled: RefCell<HashMap<SharedString, Pulled>>,
@@ -182,6 +185,7 @@ impl Card {
             unfolded: RefCell::default(),
             chases: RefCell::default(),
             pressing: RefCell::default(),
+            scenes: RefCell::default(),
             written: RefCell::default(),
             pulled: RefCell::default(),
             live: Default::default(),

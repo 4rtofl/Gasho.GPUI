@@ -8,13 +8,16 @@
 //! - this: the lines of a paragraph that are tickets.
 //! - [`layout`]: what of a card goes beside what, and whether two of its trees are laid out alike.
 //! - [`path`]: a path as SVG writes it.
+//! - [`scene`]: its solids as triangles, and where they are on their picture; [`pace`]: how finely that is drawn.
 //! - [`ticks`]: the numbers along the sides of a plot.
 //! - [`follow`]: numbers that go to where they are set little by little.
 //! - [`sound`]: the waves of its sound.
 
 pub mod follow;
 pub mod layout;
+pub mod pace;
 pub mod path;
+pub mod scene;
 pub mod sound;
 #[cfg(test)]
 mod tests;

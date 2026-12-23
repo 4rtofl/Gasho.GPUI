@@ -562,7 +562,7 @@ impl Look {
 }
 
 /// How wide `text` is about, to its size.
-fn wide(text: &str) -> f64 {
+pub(super) fn wide(text: &str) -> f64 {
     text.chars().map(|c| if c as u32 > 255 { 1. } else { 0.6 }).sum()
 }
 
@@ -571,19 +571,19 @@ fn tag_width(text: &str) -> f64 {
 }
 
 /// `text` on one line: gpui shapes no other.
-fn one_line(text: &str) -> SharedString {
+pub(super) fn one_line(text: &str) -> SharedString {
     text.split(['\n', '\r']).collect::<Vec<_>>().join(" ").into()
 }
 
 /// Where a drawing is on the screen.
-struct Seat {
+pub(super) struct Seat {
     origin: Point<Pixels>,
     scale: f32,
 }
 
 impl Seat {
     /// As large as goes in `bounds`, in its middle.
-    fn within(bounds: Bounds<Pixels>, (w, h): At) -> Self {
+    pub(super) fn within(bounds: Bounds<Pixels>, (w, h): At) -> Self {
         let scale = (f32::from(bounds.size.width) / w.max(1.) as f32)
             .min(f32::from(bounds.size.height) / h.max(1.) as f32)
             .max(0.);
@@ -594,7 +594,7 @@ impl Seat {
         }
     }
 
-    fn at(&self, (x, y): At) -> Point<Pixels> {
+    pub(super) fn at(&self, (x, y): At) -> Point<Pixels> {
         self.origin + point(self.long(x), self.long(y))
     }
 
@@ -603,7 +603,7 @@ impl Seat {
     }
 
     /// The box `[left, top, right, bottom]`, no smaller than is pressed.
-    fn bounds(&self, [left, top, right, bottom]: [f64; 4]) -> Bounds<Pixels> {
+    pub(super) fn bounds(&self, [left, top, right, bottom]: [f64; 4]) -> Bounds<Pixels> {
         let bounds = Bounds::from_corners(self.at((left, top)), self.at((right, bottom)));
         let more = |long: Pixels| ((px(PRESSED) - long) / 2.).max(px(0.));
         let more = point(more(bounds.size.width), more(bounds.size.height));
@@ -613,7 +613,7 @@ impl Seat {
 
 /// Writes `text` on one line, `at` its middle from top to bottom and its `align` side.
 #[allow(clippy::too_many_arguments)]
-fn write(
+pub(super) fn write(
     text: &SharedString,
     at: Point<Pixels>,
     size: Pixels,

@@ -34,6 +34,9 @@ icu_segmenter = { version = "2.3", default-features = false, features = ["compil
 # What the command palette compares texts by (src/palette.rs), NFKC as gasho-web's: the version and the data the url
 # crate already brings in Cargo.lock, through idna.
 icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
+# What gpui draws a picture of a card's solids from (src/ui/g2rusl/scene.rs): the version gpui 0.3.0 already brings in
+# Cargo.lock, with none of its formats. Gasho Canary's alone.
+image = { version = "0.25", default-features = false, optional = true }
 # The check of a reply's `gasho-ui` block (src/reply_visual/check.rs, copied from gasho-daemon) keeps keys in the order
 # they come: the version gpui 0.3.0 already brings in Cargo.lock.
 indexmap = "2.14"
@@ -102,7 +105,7 @@ default = ["just-chat"]
 just-chat = ["dep:gasho-gpui-just-chat"]
 # Gasho Canary (docs/canary.md): its own name, ids, icon and settings, and the trial features. Without it, Gasho.
 # wasm-plugins' app parts run with gasho-wasm-host (wasmtime), which Gasho is built without.
-canary = ["dep:cpal", "dep:g2rusl", "dep:gasho-wasm-host", "dep:futures", "dep:tokio"]
+canary = ["dep:cpal", "dep:g2rusl", "dep:gasho-wasm-host", "dep:futures", "dep:image", "dep:tokio"]
 
 [dependencies.gasho-gpui-just-chat]
 path = "plugins/just-chat"

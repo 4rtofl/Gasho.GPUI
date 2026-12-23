@@ -8,6 +8,8 @@
 use g2rusl::Tree;
 use g2rusl::tree::{Card, Look, NodeId, Part, SeriesKind, Shape};
 
+use super::scene;
+
 /// A card at least this wide has its picture at the left of the rest, or without one its sliders in two columns.
 pub const WIDE: f32 = 540.;
 /// The room between the picture and the rest, and how much wider the picture is.
@@ -160,8 +162,8 @@ fn presses(shapes: &[Shape], out: &mut Vec<g2rusl::tree::Press>) {
     }
 }
 
-/// Whether `a` and `b` are drawn alike but for what moves on its own: the drawings, the plots and the figures of the
-/// values, which are drawn over the conversation. While they are, the conversation need not be drawn again.
+/// Whether `a` and `b` are drawn alike but for what moves on its own: the drawings, the solids, the plots and the
+/// figures of the values, which are drawn over the conversation. While they are, the conversation need not be drawn again.
 pub fn alike(a: &Tree, b: &Tree) -> bool {
     a.nodes.len() == b.nodes.len()
         && a.nodes.iter().zip(&b.nodes).all(|(a, b)| match (&a.part, &b.part) {
@@ -170,6 +172,13 @@ pub fn alike(a: &Tree, b: &Tree) -> bool {
                 presses(&a.shapes, &mut on);
                 presses(&b.shapes, &mut of);
                 a.width == b.width && a.height == b.height && a.label == b.label && on == of
+            }
+            (Part::Scene(a), Part::Scene(b)) => {
+                a.width == b.width
+                    && a.height == b.height
+                    && a.label == b.label
+                    && a.omitted == b.omitted
+                    && scene::presses(a) == scene::presses(b)
             }
             (Part::Plot(a), Part::Plot(b)) => {
                 a.height == b.height
