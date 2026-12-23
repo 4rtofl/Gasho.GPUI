@@ -198,6 +198,15 @@ pub(in crate::ui) fn browser_button(_: &SidePanel, _: &SessionInfo, _: &Context<
     None
 }
 
+pub(in crate::ui) fn hidden_browser_button(
+    _header_open: bool,
+    _: &SidePanel,
+    _: Option<&SessionInfo>,
+    _: &Context<Root>,
+) -> Option<AnyElement> {
+    None
+}
+
 pub(in crate::ui) fn panel_max_width(_: &Root) -> f32 {
     dock_panel::MAX_WIDTH
 }

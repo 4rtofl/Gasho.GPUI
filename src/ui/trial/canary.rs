@@ -221,9 +221,25 @@ pub(in crate::ui) fn browser_button(
     session: &SessionInfo,
     cx: &Context<Root>,
 ) -> Option<AnyElement> {
-    let acting = (session.browser.as_ref()).is_some_and(|browser| browser.agent == Some(AgentState::Acting));
-    let acting = acting.then(|| session.agent());
+    let acting = browser_operated(session).then(|| session.agent());
     Some(browser_panel::header_button(*panel == SidePanel::Browser, acting, cx).into_any_element())
+}
+
+/// [`browser_button`] beside the button that shows the header, while the header is hidden and `session`'s agent operates
+/// the browser unseen: there is no other way to it.
+pub(in crate::ui) fn hidden_browser_button(
+    header_open: bool,
+    panel: &SidePanel,
+    session: Option<&SessionInfo>,
+    cx: &Context<Root>,
+) -> Option<AnyElement> {
+    session
+        .filter(|session| !header_open && *panel != SidePanel::Browser && browser_operated(session))
+        .and_then(|session| browser_button(panel, session, cx))
+}
+
+fn browser_operated(session: &SessionInfo) -> bool {
+    (session.browser.as_ref()).is_some_and(|browser| browser.agent == Some(AgentState::Acting))
 }
 
 /// How wide the panel open is at the most: a page has more to show than the rest, and has what the conversation leaves.

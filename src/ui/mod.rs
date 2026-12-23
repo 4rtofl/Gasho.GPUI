@@ -6943,8 +6943,17 @@ impl Root {
                 sidebar::TopBar::Session {
                     name: gasho_gpui::state::display_name(session).into(),
                     state: session_tabs::status_badge("top-bar-ping", machine, session, &self.parts.root_motion),
-                    toggle: session_tabs::header_toggle("top-bar-header", self.header_open(), &self.tab_sort.stops, cx)
-                        .into_any_element(),
+                    toggle: {
+                        let open = self.header_open();
+                        let toggle = session_tabs::header_toggle("top-bar-header", open, &self.tab_sort.stops, cx);
+                        match trial::hidden_browser_button(open, &self.panel, Some(session), cx) {
+                            None => toggle.into_any_element(),
+                            Some(button) => (div().flex_none().flex().items_center())
+                                .child(button)
+                                .child(toggle)
+                                .into_any_element(),
+                        }
+                    },
                 }
             }
             _ => sidebar::TopBar::Logo,
