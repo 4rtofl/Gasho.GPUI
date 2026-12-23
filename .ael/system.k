@@ -226,6 +226,50 @@ impl.Bind(ref.component("platform")) {
     ]
 }
 
+ael.Component("app_parts") {
+    title = "プラグインの app の部分と view の木"
+    statement = "plugin API 2 のプラグインの app の部分（app.wasm）を wasmtime で動かし、app・daemon・hub の部分が返す view の木を読み、どの部分で描くかを選ぶ。"
+    description = "Gasho Canary だけの trial の機能 wasm-plugins（4rtofl/Gasho.Epic#1177、docs/canary.md）。src/app_part.rs と src/app_part/ が app の部分を動かす host（gasho-wasm-host）、src/plugin_tree.rs が revision 1 の木の読み方とタブ・開閉・打った文字の保ち方、src/plugin_views.rs が場所と部分の選び方。cargo の feature canary のときだけ組む。"
+    parent = ref.component("library")
+    uses = [
+        ael.Use(ref.component("screen_state")) {purpose = "プラグインの情報と /ws/client の型（plugin.request・plugin.view.*）を使う。"}
+        ael.Use(ref.component("platform")) {purpose = "木の時刻を、UTC からのずれで出す。"}
+        ael.Use(ref.component("wasm_host")) {purpose = "app.wasm を wasmtime で動かし、木を確かめる。"}
+    ]
+    forbids = [
+        ael.Forbid(ref.component("gpui")) {per = [ref.decision("state_without_io")]}
+    ]
+}
+
+impl.Bind(ref.component("app_parts")) {
+    owns = [
+        impl.glob("src/app_part.rs")
+        impl.glob("src/app_part/**")
+        impl.glob("src/plugin_tree.rs")
+        impl.glob("src/plugin_views.rs")
+    ]
+}
+
+ael.Component("wasm_host") {
+    title = "WebAssembly の component の host"
+    statement = "gasho-daemon が daemon の部分を動かすのと同じ wasmtime・WASI の囲い・上限・木の確かめを持つ外の crate（Gasho.Daemon の wasm-host）。"
+    external = True
+}
+
+impl.Bind(ref.component("wasm_host")) {
+    packages = ["gasho_wasm_host"]
+}
+
+ael.Component("wasm_probe") {
+    title = "試験の app の部分"
+    statement = "app-plugin の world で作る試験用の component（wasm-probe）として、app の部分の試験と、署名した macOS の版の確かめに使う。"
+    description = "wasm32-wasip3 向けに scripts/wasm-probe.ts が組み、tests/app_part.rs と CI の wasm-check が動かす。"
+}
+
+impl.Bind(ref.component("wasm_probe")) {
+    owns = [impl.glob("wasm-probe/**")]
+}
+
 # バイナリ（src/main.rs と src/ui/）。
 
 ael.Component("ui") {

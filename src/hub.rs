@@ -588,6 +588,47 @@ pub fn fetch_media_with_limit(
     read_media(&mut response, max_bytes)
 }
 
+/// A plugin's component (plugin API 2) gasho-hub keeps, by its SHA-256 (`PluginInfo.components`): the bytes, at most
+/// `max_bytes`. The caller checks them against the SHA-256.
+pub fn fetch_component(
+    agent: &ureq::Agent,
+    server: &str,
+    device: &Device,
+    plugin: &str,
+    sha256: &str,
+    max_bytes: u64,
+) -> Result<Vec<u8>, Error> {
+    let url = format!(
+        "{server}/plugins/{}/components/{}",
+        encode_uri_component(plugin),
+        encode_uri_component(sha256)
+    );
+    let mut response = agent
+        .get(url)
+        .header("cookie", cookie(device))
+        .call()
+        .map_err(|e| other(format!("gasho-hub につながりません: {e}")))?;
+    let status = response.status().as_u16();
+    if status == 401 {
+        return Err(Error::Unauthorized);
+    }
+    if status != 200 {
+        let why = read_body(&mut response).unwrap_or_default();
+        let why = why.trim();
+        return Err(other(if why.is_empty() {
+            format!("component を取れませんでした（{status}）")
+        } else {
+            format!("component を取れませんでした（{status}）: {}", clip(why, 200))
+        }));
+    }
+    response
+        .body_mut()
+        .with_config()
+        .limit(max_bytes)
+        .read_to_vec()
+        .map_err(|e| other(format!("component を取れませんでした: {e}")))
+}
+
 /// An image on the web, at `url`, for a picture of Claude's Markdown: asked for as a
 /// browser asks for it with no referrer, which gasho-web does, and with nothing of gasho-hub's.
 pub fn fetch_web_image(agent: &ureq::Agent, url: &str) -> Result<Media, Error> {
