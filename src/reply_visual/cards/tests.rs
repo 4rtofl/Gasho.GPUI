@@ -238,6 +238,44 @@ fn the_sides_and_the_sliders_fit_their_room() {
     assert_eq!(layout::value_size(1, true, false), 44.);
 }
 
+#[test]
+fn a_unit_is_large_enough_to_read_beside_a_small_value() {
+    // 「17.5 組」: its digits and the room around its unit, and its unit.
+    let (numbers, units) = (4. * 0.62 + 0.35, 1.);
+    for size in [52f32, 44., 42., 40., 32., 30., 28.] {
+        let figures = layout::figures(numbers, units, size, 600.);
+        assert_eq!((figures.size, figures.unit), (size, size * 0.44), "as it was");
+        assert!((figures.wide - size * (numbers + units * 0.44)).abs() < 0.01);
+    }
+    for size in [24f32, 22.] {
+        let figures = layout::figures(numbers, units, size, 600.);
+        assert_eq!((figures.size, figures.unit), (size, 12.));
+        assert!((figures.wide - (size * numbers + 12.)).abs() < 0.01);
+    }
+}
+
+#[test]
+fn a_value_and_its_unit_fit_their_room() {
+    for size in [52f32, 42., 28., 24., 22.] {
+        for room in [120f32, 190., 240., 280.] {
+            for (digits, units) in [(1., 0.), (4., 1.), (9., 3.), (12., 8.), (3., 14.), (1., 40.)] {
+                let numbers = digits * 0.62 + if units > 0. { 0.35 } else { 0. };
+                if numbers * 12. + units * 12. * 0.44 > room {
+                    continue; // No size of it that is read fits.
+                }
+                let figures = layout::figures(numbers, units, size, room);
+                let wide = figures.size * numbers + figures.unit * units;
+                let of = format!("{digits} digits and {units} letters at {size} in {room}: {figures:?}");
+                assert!(wide <= room + 0.01, "{of}");
+                assert!((figures.wide - wide).abs() < 0.01, "{of}");
+                assert!(figures.size >= 12. && figures.size <= size, "{of}");
+                // A unit is smaller only where the smallest value leaves it no more room.
+                assert!(figures.unit >= 11.99 || figures.size <= 12.01, "{of}");
+            }
+        }
+    }
+}
+
 // 完了の条件 7: in the middle of a card not much higher than it is; in one that is, where it can be seen.
 #[test]
 fn a_picture_is_in_the_middle_or_where_it_is_seen_in_a_high_card() {

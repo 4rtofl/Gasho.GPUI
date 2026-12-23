@@ -515,6 +515,26 @@ fn a_picture_is_beside_the_rest_where_there_is_room_and_nothing_goes_out_of_a_na
     assert!(picture.bottom() <= rest.top(), "{picture:?} over {rest:?}");
 }
 
+#[test]
+fn the_units_of_small_values_are_12px_and_inside_a_narrow_card() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, SUN);
+    for width in [1400., 320.] {
+        wide(&root, cx, width);
+        let card = shown(cx, "g2-card").dilate(px(0.5));
+        for (figures, unit) in [("g2-figures-0", "g2-unit-0"), ("g2-figures-2", "g2-unit-2")] {
+            let (figures, unit) = (shown(cx, figures), shown(cx, unit));
+            // As high as a line of 12px.
+            assert!((unit.size.height - px(12. * 1.15)).abs() < px(1.), "{width}: {unit:?}");
+            assert!(unit.left() >= figures.left() && unit.right() <= figures.right() + px(0.5));
+            assert!(
+                figures.left() >= card.left() && figures.right() <= card.right(),
+                "{width}: {figures:?} in {card:?}"
+            );
+        }
+    }
+}
+
 // 完了の条件 7: beside many controls, the picture is where it is seen as the conversation is scrolled.
 #[test]
 fn the_picture_of_a_high_card_stays_in_sight() {
