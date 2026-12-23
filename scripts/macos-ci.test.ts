@@ -136,39 +136,61 @@ test("a result that cannot be read stops the release", async () => {
   assert.deepEqual(r.outputs, {});
 });
 
-const gate = (result: string, checked: string) => run(["gate"], { SHA, RESULT: result, CHECK: checked }, () => [201, {}]);
+/** The gate of a release whose own check ended so (null: it has not ended); undefined when it made none. */
+const gate = (result: string, checked?: string | null) =>
+  run(["gate"], { SHA, RESULT: result, GITHUB_RUN_ID: "77", GITHUB_SERVER_URL: "https://github.com" }, ({ method, url }) => {
+    if (method === "POST") return [201, {}];
+    assert.equal(url.pathname, "/repos/4rtofl/Gasho.GPUI/actions/runs/77/jobs");
+    const others = [
+      { name: "plan", status: "completed", conclusion: "success" },
+      { name: "macos / result", status: "completed", conclusion: "success" },
+      { name: "native (darwin-arm64, macos-15)", status: "completed", conclusion: "success" },
+    ];
+    const own = { name: "macos / check / darwin-arm64", status: checked === null ? "queued" : "completed", conclusion: checked };
+    return [200, { jobs: checked === undefined ? others : [...others, own] }];
+  });
 
 test("a release goes on from a commit whose macOS check passed on main, and stops at one whose check failed", async () => {
-  const passed = await gate("success", "skipped");
+  const passed = await gate("success");
   assert.equal(passed.code, 0, passed.log);
   assert.deepEqual(passed.outputs, { ready: "true" });
-  const failed = await gate("failure", "skipped");
+  const failed = await gate("failure");
   assert.notEqual(failed.code, 0);
   assert.notEqual(failed.outputs.ready, "true");
   assert.deepEqual([...passed.posts, ...failed.posts], []);
 });
 
 test("while main still checks the commit, the release makes nothing and succeeds", async () => {
-  const r = await gate("waiting", "skipped");
+  const r = await gate("waiting");
   assert.equal(r.code, 0, r.log);
   assert.deepEqual(r.outputs, { ready: "false" });
 });
 
 test("without a result, the release's own check decides, and is kept on the commit", async () => {
-  for (const conclusion of ["success", "failure"]) {
+  for (const conclusion of ["success", "failure", "timed_out"]) {
     const r = await gate("none", conclusion);
     assert.equal(r.code === 0, conclusion === "success", r.log);
     assert.equal(r.outputs.ready === "true", conclusion === "success");
     assert.deepEqual(r.posts.map((p) => p.url.pathname), [`/repos/4rtofl/Gasho.GPUI/statuses/${SHA}`]);
     const body = JSON.parse(r.posts[0].body);
-    assert.deepEqual([body.context, body.state], [RELEASE_STATUS, conclusion]);
+    assert.deepEqual([body.context, body.state], [RELEASE_STATUS, conclusion === "success" ? "success" : "failure"]);
   }
 });
 
-test("a check of the release that did not run to its end, or anything unknown, stops it and is not kept", async () => {
-  for (const [result, checked] of [["none", "cancelled"], ["none", "skipped"], ["", "success"], ["odd", "success"]]) {
-    const r = await gate(result, checked);
-    assert.notEqual(r.code, 0, `${result} ${checked}`);
+test("a check of the release that no runner took, or that did not run to its end, stops it and is not kept", async () => {
+  // GitHub ends the job as cancelled when no runner takes it, but the run as a failure: only the job says which.
+  for (const checked of ["cancelled", "skipped", null, undefined]) {
+    const r = await gate("none", checked);
+    assert.notEqual(r.code, 0, String(checked));
+    assert.notEqual(r.outputs.ready, "true");
+    assert.deepEqual(r.posts, []);
+  }
+});
+
+test("an unknown result stops the release, whatever its own check says", async () => {
+  for (const result of ["", "odd"]) {
+    const r = await gate(result, "success");
+    assert.notEqual(r.code, 0, result);
     assert.notEqual(r.outputs.ready, "true");
     assert.deepEqual(r.posts, []);
   }
