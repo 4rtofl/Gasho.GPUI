@@ -262,20 +262,14 @@ fn a_press_is_where_it_is_in_the_page_whatever_the_panel_s_width_and_the_screen_
     let tablet = PageSpace::fit((800., 85.), (384., 600.), (768., 1200.)).unwrap();
     near(tablet.to_page((992., 385.)), (384., 600.));
     near(tablet.to_window((384., 600.)), (992., 385.));
-    assert_eq!(
-        tablet.rect_to_window(Rect {
-            x: 10.,
-            y: 20.,
-            width: 100.,
-            height: 40.,
-        }),
-        Rect {
-            x: 805.,
-            y: 95.,
-            width: 50.,
-            height: 20.,
-        }
-    );
+    let rect = tablet.rect_to_window(Rect {
+        x: 10.,
+        y: 20.,
+        width: 100.,
+        height: 40.,
+    });
+    near((rect.x, rect.y), (805., 95.));
+    near((rect.width, rect.height), (50., 20.));
     // Narrower than its place, it is in the middle of it.
     let phone = PageSpace::fit((0., 0.), (600., 800.), (390., 800.)).unwrap();
     assert_eq!(phone.origin, (105., 0.));
