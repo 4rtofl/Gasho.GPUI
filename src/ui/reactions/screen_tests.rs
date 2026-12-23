@@ -1534,3 +1534,57 @@ fn a_post_at_work_stops_the_work_its_own_session_runs_in_the_background(app: &mu
         (&json!("m1"), &json!("r1"), &json!("b1"))
     );
 }
+
+// A Reaction's conversation is drawn before its message box, which keeps the mouse from it, and not after, as the
+// session screen's (4rtofl/Gasho.Epic#1541): what lies under the box is not pressed, and in sight it is.
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn a_link_of_a_reaction_s_conversation_is_opened_in_sight_and_not_under_the_message_box(app: &mut TestAppContext) {
+    use gpui::{ScrollDelta, ScrollEvent, point, px};
+
+    let (root, cx) = window(app, 1280., true, Route::Automations);
+    let said = |uuid: &str, role: &str, text: &str| json!({"uuid": uuid, "role": role, "blocks": [{"type": "text", "text": text}]});
+    let reply = "一つの段落。\n\n".repeat(60) + "[手順の頁](https://a.example/steps)";
+    root.update(cx, |root, _| {
+        let detail = live(root).detail.as_mut().expect("the conversation is open");
+        detail.transcript.loaded = true;
+        detail.transcript.entries = serde_json::from_value(json!([
+            said("u0", "user", "調べて"),
+            said("a0", "assistant", &reply),
+            said("u1", "user", "続けて"),
+            said("a1", "assistant", "終わりました。"),
+        ]))
+        .unwrap();
+    });
+    redraw(&root, cx);
+    redraw(&root, cx);
+    let message_box = at(cx, "message-box").expect("the message box");
+    let link = |cx: &mut VisualTestContext| {
+        root.read_with(cx, |root, _| {
+            let picks = &root.detail_ref().expect("the conversation is open").text_picks;
+            picks.place_in("手順の頁", "手順".len()).expect("the link is drawn")
+        })
+    };
+    // Scrolled with the wheel until the link is `y` down the window, then pressed there.
+    let press = |cx: &mut VisualTestContext, y: Pixels| {
+        let from = link(cx);
+        cx.simulate_event(ScrollEvent {
+            position: point(message_box.left() - px(10.), message_box.top() - px(200.)),
+            delta: ScrollDelta::Pixels(point(px(0.), y - from.y)),
+            ..Default::default()
+        });
+        redraw(&root, cx);
+        redraw(&root, cx);
+        let to = link(cx);
+        assert!((to.y - y).abs() <= px(1.), "at {to:?} from {from:?}, not {y:?} down");
+        cx.simulate_mouse_move(to, None, Modifiers::none());
+        cx.simulate_click(to, Modifiers::none());
+        cx.run_until_parked();
+        cx.opened_url()
+    };
+    assert_eq!(press(cx, message_box.top() + px(24.)), None, "under the box");
+    assert_eq!(
+        press(cx, message_box.top() - px(80.)).as_deref(),
+        Some("https://a.example/steps")
+    );
+}
