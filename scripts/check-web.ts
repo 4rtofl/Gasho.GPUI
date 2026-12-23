@@ -127,8 +127,15 @@ async function until(what: string, ok: () => boolean, ms = 30_000): Promise<void
   }
 }
 
+interface Opened {
+  page: Page;
+  told: Told;
+}
+/** What a check opened, for what it shows and says once it ends: the checks run at the same time. */
+type Of = (opened: Opened) => void;
+
 /** Opens the page with a gashoHost of this version that kept `config`. */
-async function open(config: unknown, version = 1): Promise<{ page: Page; told: Told }> {
+async function open(of: Of, config: unknown, version = 1): Promise<Opened> {
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: Number(args.scale), isMobile: true, hasTouch: true, locale: "ja-JP" });
   const page = (await context.newPage()) as Page;
   const told: Told = { ready: 0, failed: [], saved: [], badge: [], console: [] };
@@ -182,23 +189,22 @@ async function open(config: unknown, version = 1): Promise<{ page: Page; told: T
   }`);
   page.on("console", (m: { type(): string; text(): string }) => void told.console.push(`[${m.type()}] ${m.text().slice(0, 400)}`));
   page.on("pageerror", (e: Error) => void told.console.push(`[thrown] ${e.message.slice(0, 400)}`));
-  current = { page, told };
+  of({ page, told });
   await page.goto(pageUrl);
   return { page, told };
 }
-let current: { page: Page; told: Told } | undefined;
 
 async function shot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: path.join(args.out, `${name}.png`) });
 }
 
 /** Opens the page and waits until its first screen is drawn. */
-async function opened(config: unknown): Promise<{ page: Page; told: Told }> {
+async function opened(of: Of, config: unknown): Promise<Opened> {
   const at = Date.now();
-  const { page, told } = await open(config);
+  const { page, told } = await open(of, config);
   await until("the first screen is drawn", () => told.ready > 0 || told.failed.length > 0, 60_000);
   assert.deepEqual(told.failed, []);
-  console.log(`  the first screen in ${Date.now() - at} ms`);
+  told.console.push(`the first screen in ${Date.now() - at} ms`);
   await page.waitForTimeout(1000);
   return { page, told };
 }
@@ -246,10 +252,10 @@ async function backAtRegistration(page: Page, hub: WebHub): Promise<void> {
   await until("it registers again", () => count(hub, "POST /api/pair") > before);
 }
 
-const checks: Record<string, () => Promise<void>> = {
+const checks: Record<string, (of: Of) => Promise<void>> = {
   // 完了の条件 7
-  async version() {
-    const { page, told } = await open(null, 2);
+  async version(of) {
+    const { page, told } = await open(of, null, 2);
     await until("failed is told", () => told.failed.length > 0);
     assert.match(told.failed[0], /version/);
     await page.waitForTimeout(1000);
@@ -258,10 +264,10 @@ const checks: Record<string, () => Promise<void>> = {
   },
 
   // 完了の条件 2 と 3
-  async pair() {
-    const of = device();
-    const hub = await hubOf(of);
-    const { page, told } = await opened(null);
+  async pair(of) {
+    const phone = device();
+    const hub = await hubOf(phone);
+    const { page, told } = await opened(of, null);
     await shot(page, "pair");
     assert.deepEqual(told.saved, []);
     await register(page, hub.url);
@@ -269,19 +275,19 @@ const checks: Record<string, () => Promise<void>> = {
     await shot(page, "pair-filled");
     const asked = JSON.parse(hub.asked.find((a) => a.route === "POST /api/pair")!.body);
     assert.deepEqual(asked, { kind: "browser", name: "iPhone", code: CODE });
-    await until("the token is handed to saveConfig", () => told.saved.some((c) => c.token === of.token));
-    const saved = told.saved.find((c) => c.token === of.token)!;
+    await until("the token is handed to saveConfig", () => told.saved.some((c) => c.token === phone.token));
+    const saved = told.saved.find((c) => c.token === phone.token)!;
     assert.equal(saved.server, hub.url);
-    assert.equal(saved.deviceId, of.deviceId);
+    assert.equal(saved.deviceId, phone.deviceId);
     await until("it connects", () => hub.connections.length > 0);
     await hub.close();
   },
 
   // 完了の条件 4
-  async sessions() {
-    const of = device();
-    const hub = await hubOf(of);
-    const { page } = await opened({ server: hub.url, ...of });
+  async sessions(of) {
+    const phone = device();
+    const hub = await hubOf(phone);
+    const { page } = await opened(of, { server: hub.url, ...phone });
     await until("it connects", () => hub.connections.length > 0);
     const asked = routes(hub);
     for (const route of ["GET /api/health", "GET /api/me", CONNECT]) assert.ok(asked.includes(route), `${route}: ${asked.join(", ")}`);
@@ -291,10 +297,10 @@ const checks: Record<string, () => Promise<void>> = {
   },
 
   // 完了の条件 5
-  async reconnect() {
-    const of = device();
-    const hub = await hubOf(of);
-    const { page, told } = await opened({ server: hub.url, ...of });
+  async reconnect(of) {
+    const phone = device();
+    const hub = await hubOf(phone);
+    const { page, told } = await opened(of, { server: hub.url, ...phone });
     await until("it connects", () => hub.connections.length === 1);
     await page.waitForTimeout(1000);
     const cut = Date.now();
@@ -326,21 +332,23 @@ const checks: Record<string, () => Promise<void>> = {
 
 const wanted = args.only?.split(",") ?? Object.keys(checks);
 for (const name of wanted) assert.ok(checks[name], `--only knows ${Object.keys(checks).join(", ")}, not ${name}`);
-let failed = false;
-for (const name of wanted) {
-  console.log(`check-web: ${name}`);
-  try {
-    await checks[name]();
-    assert.deepEqual(current?.told.console.filter((l) => l.includes("panicked")), []);
-    console.log(`✓ ${name}`);
-  } catch (e) {
-    failed = true;
-    console.error(`✗ ${name}: ${e instanceof Error ? e.message : e}`);
-    if (current) await shot(current.page, `${name}-failed`).catch(() => {});
-  }
-  if (current?.told.console.length) console.log(current.told.console.slice(0, 40).map((l) => `  ${l}`).join("\n"));
-  await current?.page.close().catch(() => {});
-}
+/** The checks need nothing of each other, and mostly wait: each has a page and a hub of its own, all at once. */
+const results = await Promise.all(
+  wanted.map(async (name) => {
+    let shown: Opened | undefined;
+    let why: string | undefined;
+    try {
+      await checks[name]((o) => (shown = o));
+      assert.deepEqual(shown?.told.console.filter((l) => l.includes("panicked")), []);
+    } catch (e) {
+      why = e instanceof Error ? e.message : String(e);
+      if (shown) await shot(shown.page, `${name}-failed`).catch(() => {});
+    }
+    console.log([why === undefined ? `✓ ${name}` : `✗ ${name}: ${why}`, ...(shown?.told.console.slice(0, 40) ?? []).map((l) => `  ${l}`)].join("\n"));
+    await shown?.page.close().catch(() => {});
+    return why === undefined;
+  }),
+);
 await browser.close();
 files.close();
-process.exit(failed ? 1 : 0);
+process.exit(results.every(Boolean) ? 0 : 1);

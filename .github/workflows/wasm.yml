@@ -18,6 +18,17 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  scripts:
+    name: scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node --test --test-timeout=15000 --test-force-exit scripts/web.test.ts scripts/web-host.test.ts
+
   clippy:
     name: clippy (wasm32)
     runs-on: ubuntu-latest
@@ -27,7 +38,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: node --test scripts/web.test.ts scripts/web-host.test.ts
       - uses: Swatinem/rust-cache@v2
         with:
           key: wasm-clippy

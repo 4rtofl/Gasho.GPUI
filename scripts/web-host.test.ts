@@ -81,12 +81,16 @@ test("a socket opens, tells the snapshot, sends, and says how it was closed or c
   assert.deepEqual(await events(url, []).next(), { type: "failed", status: 401, message: "HTTP 401" });
 });
 
-test("a redirect is followed when asked, without the cookie on another host, and a large body refused", async () => {
+test("a redirect is followed when asked, without the cookie on another host, and a large body refused", async (t) => {
   const seen: string[] = [];
   const server = http.createServer((req, res) => {
     seen.push(`${req.headers.host?.split(":")[0]} ${req.headers.cookie ?? "-"}`);
     if (req.url === "/a") res.writeHead(302, { location: `http://localhost:${port}/b` }).end();
     else res.end("0123456789");
+  });
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const port = (server.address() as net.AddressInfo).port;
@@ -96,5 +100,4 @@ test("a redirect is followed when asked, without the cookie on another host, and
   assert.equal(Buffer.from(followed.body).toString(), "0123456789");
   assert.deepEqual(seen.slice(-2), [`127.0.0.1 ${cookie[1]}`, "localhost -"]);
   await assert.rejects(ask(`http://127.0.0.1:${port}/b`, { maxBytes: 5 }), /maxBytes/);
-  server.close();
 });

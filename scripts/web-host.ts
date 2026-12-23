@@ -243,15 +243,18 @@ export async function hostHttp(request: HttpRequest): Promise<HttpResponse> {
   const until = request.timeoutMs === null ? undefined : Date.now() + request.timeoutMs;
   for (let step = 0; ; step++) {
     const response = await new Promise<HttpResponse>((resolve, reject) => {
-      const req = http.request(url, { method, headers: headersOf(headers) }, (res) => {
+      const req = http.request(url, { method, headers: headersOf(headers), agent: false }, (res) => {
         const chunks: Buffer[] = [];
         let size = 0;
         res.on("data", (c: Buffer) => {
           size += c.length;
-          if (size > request.maxBytes) req.destroy(new Error("the body is larger than maxBytes"));
           chunks.push(c);
+          if (size <= request.maxBytes) return;
+          reject(new Error("the body is larger than maxBytes"));
+          req.destroy();
         });
         res.on("error", reject);
+        res.on("close", () => reject(new Error("the answer was cut")));
         res.on("end", () => resolve({ status: res.statusCode ?? 0, headers: answered(res.rawHeaders), body: Buffer.concat(chunks) }));
       });
       const connect = setTimeout(() => req.destroy(new Error("no connection in time")), request.connectTimeoutMs);
