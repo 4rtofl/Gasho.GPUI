@@ -15,7 +15,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gasho_gpui::motion::Spring;
-use gasho_gpui::plugin::{self, PluginCatalog, PluginEntry, PluginInfo, PluginTab, Tone};
+use gasho_gpui::plugin::{self, PluginCatalog, PluginEntry, PluginInfo, PluginTab, RunsOn, Tone};
 use gasho_gpui::state::{ClientToHub, MachineInfo};
 use gpui::Focusable;
 use gpui::{
@@ -1068,11 +1068,7 @@ fn detail_body(
                         .border_t_1()
                         .border_color(border())
                         .child(div().mb_0p5().tw_text_xs().text_color(MUTED_FG()).child("動く場所"))
-                        .child(if e.daemon {
-                            "画面と、すべての working server"
-                        } else {
-                            "画面の中だけ"
-                        }),
+                        .child(runs_on_text(e.runs_on)),
                 )
                 .when_some(info.filter(|_| e.daemon), |b, info| {
                     b.child(machine_states(info, machines))
@@ -1207,6 +1203,17 @@ fn detail_actions(e: &PluginEntry, info: &PluginInfo, state: &CardState, cx: &Co
         enabled: state.busy.is_none() && !(update.is_some() && state.updating_all),
     }
     .render("plugin-detail-actions")
+}
+
+/// The detail's 「動く場所」, in gasho-web's words.
+fn runs_on_text(runs_on: RunsOn) -> &'static str {
+    match runs_on {
+        RunsOn::Screens => "画面の中だけ",
+        RunsOn::Machines => "画面と、すべての working server",
+        RunsOn::Hub => "画面と、Gasho サーバー",
+        RunsOn::HubAndMachines => "画面と、Gasho サーバーと、すべての working server",
+        RunsOn::Unknown => "画面のほかでも動くことがあります",
+    }
 }
 
 /// How the part on the working servers stands on each of them: it runs on every one while the plugin is enabled.
