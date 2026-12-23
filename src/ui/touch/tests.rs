@@ -9,6 +9,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
+use gasho_gpui::config::Config;
 use gasho_gpui::worktree;
 use gpui::{
     Autocapitalize, Bounds, ClipboardItem, Context, Entity, EntityInputHandler, Focusable, Pixels, Point, Render,
@@ -571,6 +572,17 @@ fn the_registration_asks_for_the_server_with_a_sample_where_none_is_kept() {
     let (root, cx) = registering(&mut app, true, Some("http://hub:7742"));
     assert_eq!(server(&root, cx).0, "http://hub:7742", "the one kept");
     assert!(!root.read_with(cx, |root, _| root.show_server));
+}
+
+// 完了の条件 12: the sample app of Gasho.iOS (4rtofl/Gasho.iOS#15) kept a config of no server where the app keeps its own.
+#[test]
+fn the_registration_asks_for_the_server_where_the_one_kept_is_empty() {
+    let kept: Config = serde_json::from_str(r#"{"server": "", "sample": {"opened": 1}}"#).expect("it is read");
+    assert_eq!(kept.device, None, "the registration opens");
+    let mut app = TestAppContext::single();
+    let (root, cx) = registering(&mut app, true, Some(&kept.server));
+    assert_eq!(server(&root, cx), (String::new(), "http://100.64.0.1:7742".to_owned()));
+    assert!(root.read_with(cx, |root, _| root.show_server), "the field shows");
 }
 
 // 完了の条件 10, of 12.
