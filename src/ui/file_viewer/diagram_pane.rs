@@ -12,9 +12,9 @@ use gasho_gpui::image_view::{
     Point, Size, View, WHEEL_LINE, changed, fit_scale, fit_view, movable, move_view, wheel_factor,
 };
 use gpui::{
-    App, Bounds, Context, CursorStyle, DispatchPhase, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ObjectFit, PinchEvent, Pixels, Render, RenderImage, ScrollEvent, SharedString, Task, WeakEntity, Window, canvas,
-    div, img, prelude::*, px,
+    AnyView, App, Bounds, Context, CursorStyle, DispatchPhase, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ObjectFit, PinchEvent, Pixels, Render, RenderImage, ScrollEvent, SharedString, Task, WeakEntity,
+    Window, canvas, div, img, prelude::*, px,
 };
 
 use super::super::Root;
@@ -256,10 +256,12 @@ impl DiagramPane {
             Ok(said) => (said, MUTED_FG()),
             Err(said) => (said, rgb(RED_400)),
         });
+        let on_viewer = self.large.is_none();
+        let tip = |label: &'static str| tool_tip(label, on_viewer);
         let large = self.large.clone().map(|root| {
             panel_button("diagram-large", true)
                 .debug_selector(|| "diagram-large".into())
-                .tooltip(tooltip::text("ウィンドウ全体で見る"))
+                .tooltip(tip("ウィンドウ全体で見る"))
                 .child(icon("maximize", 14., MUTED_FG()))
                 .child("大きく見る")
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -301,13 +303,13 @@ impl DiagramPane {
                         div()
                             .id("diagram-scale")
                             .debug_selector(move || selector)
-                            .tooltip(tooltip::text("倍率"))
+                            .tooltip(tip("倍率"))
                             .child(scale)
                     }))
                     .child(
                         panel_button("diagram-fit", true)
                             .debug_selector(|| "diagram-fit".into())
-                            .tooltip(tooltip::text("図の全体が収まる大きさに戻す"))
+                            .tooltip(tip("図の全体が収まる大きさに戻す"))
                             .child(icon("maximize", 14., MUTED_FG()))
                             .child("全体を表示")
                             .on_click(cx.listener(|this, _, _, cx| this.fit(cx))),
@@ -316,7 +318,7 @@ impl DiagramPane {
                     .child(
                         panel_button("diagram-save", can_save)
                             .debug_selector(|| "diagram-save".into())
-                            .tooltip(tooltip::text("図を PNG の画像で、この端末に保存する"))
+                            .tooltip(tip("図を PNG の画像で、この端末に保存する"))
                             .child(icon("download", 14., MUTED_FG()))
                             .child("画像で保存")
                             .when(can_save, |b| b.on_click(cx.listener(|this, _, _, cx| this.save(cx)))),
@@ -434,6 +436,18 @@ impl Render for DiagramPane {
             .flex_col()
             .child(self.render_tools(cx))
             .child(self.render_stage(cx))
+    }
+}
+
+/// What a tool of a diagram says of itself: over the Viewer where it is `on_viewer`, and nothing under it elsewhere.
+pub(super) fn tool_tip(label: &'static str, on_viewer: bool) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let (elsewhere, over) = (tooltip::text(label), tooltip::text_on_viewer(label));
+    move |window, cx| {
+        if on_viewer {
+            over(window, cx)
+        } else {
+            elsewhere(window, cx)
+        }
     }
 }
 

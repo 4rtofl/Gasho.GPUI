@@ -1037,6 +1037,30 @@ mod window {
         assert!(drawn(cx, "panel-file-view"));
     }
 
+    // The tools of a diagram say what they do where they can be seen: also over the Viewer, which hides the tooltips of
+    // what lies under it.
+    #[test]
+    fn the_tools_of_a_diagram_in_the_viewer_say_what_they_do() {
+        let hub = hub(&[("a.md", "# a")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(mermaid::read, FLOW));
+        let says = |cx: &mut VisualTestContext, part| tooltip::said_over(cx, part).map(|(said, _)| said);
+        replied(&root, cx, &fenced(FLOW));
+        assert_eq!(says(cx, "diagram-large").as_deref(), Some("ウィンドウ全体で見る"));
+
+        click(&root, cx, "diagram-large");
+        assert!(drawn(cx, "file-viewer"));
+        assert_eq!(says(cx, "diagram-fit").as_deref(), Some("図の全体が収まる大きさに戻す"));
+        close(&root, cx);
+
+        // Those of a diagram in a Markdown's file there too.
+        READER.set(Some(|| reads(super::super::formats::text, &fenced(FLOW))));
+        sent(&root, cx, "/repo/a.md");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "file-viewer-text"));
+        assert_eq!(says(cx, "diagram-large").as_deref(), Some("ウィンドウ全体で見る"));
+    }
+
     // Conditions 2 and 5.
     #[test]
     fn a_mermaid_block_of_the_conversation_is_its_diagram_or_its_text() {

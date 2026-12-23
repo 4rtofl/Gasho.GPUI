@@ -27,8 +27,8 @@ use super::super::icons::icon;
 use super::super::markdown_view::Md;
 use super::super::tab_stops::{BUTTON_KEYS, act};
 use super::super::theme::{MUTED_FG, RADIUS_XL, border, rgb};
-use super::super::tooltip;
 use super::diagram::{self, Drawing, Reading, read_apart};
+use super::diagram_pane::tool_tip;
 use super::mermaid::GROUND;
 use super::views::only_text;
 
@@ -195,10 +195,12 @@ fn tools(key: &str, code: &str, source: bool, drawing: &Arc<Drawing>, md: &Md) -
         let id = format!("{key}-diagram-source-{source}");
         pressed(half, id, md, move |root, cx| root.show_fence(&code, source, cx))
     });
+    // The Viewer's Markdown is `file-viewer` (`text.rs`).
+    let on_viewer = key.starts_with("file-viewer-");
     let button = |name: &'static str, tip: &'static str, mark: &'static str, label: &'static str| {
         panel_button(SharedString::from(format!("{key}-{name}")), true)
             .debug_selector(move || name.into())
-            .tooltip(tooltip::text(tip))
+            .tooltip(tool_tip(tip, on_viewer))
             .child(icon(mark, 14., MUTED_FG()))
             .child(label)
     };
