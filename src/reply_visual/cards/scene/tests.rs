@@ -11,7 +11,7 @@ use g2rusl::tree::Part as TreePart;
 use g2rusl::{Now, Tree, check};
 
 use super::*;
-use crate::reply_visual::model::draw::{Frame, draw};
+use crate::reply_visual::model::draw::{Frame, draw, spread_colors};
 
 const HELIX: &str = include_str!("../../../../tests/fixtures/g2rusl/helix.g2");
 const PLANE: &str = include_str!("../../../../tests/fixtures/g2rusl/plane.g2");
@@ -591,6 +591,24 @@ fn an_outline_is_round_and_a_thin_tube_is_whole() {
     for x in 25..175 {
         assert!((80..120).any(|y| !picture.is_empty(x, y)), "broken at {x}");
     }
+}
+
+// 完了の条件 7: drawn larger than it is as it moves, a picture has no dark edge around what is in it.
+#[test]
+fn the_color_of_an_outline_goes_on_beside_it() {
+    let scene = scene(r##"<Box x={0} y={0} z={0} w={4} h={4} d={4} color="#ff0000" />"##);
+    let mut picture = drawn(&scene, front(&scene));
+    let row = 100;
+    let edge = (0..200).find(|&x| !picture.is_empty(x, row)).expect("a box");
+    assert_eq!(picture.at(edge - 1, row), [0; 4]);
+    let before = picture.at(edge, row);
+    spread_colors(&mut picture.pixels, picture.width);
+    let [red, _, _, hides] = picture.at(edge - 1, row);
+    assert_eq!((red, hides), (before[0], 0));
+    assert_eq!(picture.at(edge, row), before);
+    assert_eq!(picture.at(edge - 2, row), [0; 4]);
+    // None at all is left as it is.
+    spread_colors(&mut [], 0);
 }
 
 #[test]

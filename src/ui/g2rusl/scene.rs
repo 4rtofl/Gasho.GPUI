@@ -20,7 +20,7 @@ use g2rusl::Tree;
 use g2rusl::tree::{Anchor, NodeId, Part, Press, Scene, Theme};
 use gasho_gpui::reply_visual::cards::pace::{self, Pace};
 use gasho_gpui::reply_visual::cards::scene::{self as solids, Made, Marked};
-use gasho_gpui::reply_visual::model::draw::{Camera, Frame, View, draw};
+use gasho_gpui::reply_visual::model::draw::{Camera, Frame, View, draw, spread_colors};
 use gpui::{
     Animation, AnyElement, App, BorderStyle, Bounds, Corners, CursorStyle, EntityId, FocusHandle, FontWeight, Hitbox,
     HitboxBehavior, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
@@ -222,7 +222,10 @@ fn drawn(want: &Want, frame: Frame, unwanted: &AtomicBool) -> Option<Drawn> {
     let began = Instant::now();
     let width = frame.width as f32 * want.view.zoom;
     let made = Made::new(&want.scene, want.theme, want.view, width);
-    let pixels = draw(&made.model, want.view, frame, unwanted)?;
+    let mut pixels = draw(&made.model, want.view, frame, unwanted)?;
+    if (frame.width as f32) < want.size[0] {
+        spread_colors(&mut pixels, frame.width);
+    }
     let picture = RgbaImage::from_raw(frame.width as u32, frame.height as u32, pixels)?;
     Some(Drawn {
         made,
@@ -392,6 +395,8 @@ struct Of {
     colors: Palette,
     /// How far out of its room it is drawn, to the left and to the right: to the card's edges.
     edge: f32,
+    /// The rest of the card is at its right, and it does not go out there.
+    beside: bool,
     picks: TextPicks,
     /// Its focus and those of what is pressed in it, in the order of the text.
     focus: Option<FocusHandle>,
@@ -596,7 +601,11 @@ impl Mark {
 fn paint(of: &Rc<Of>, ready: Ready, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     if let Some(picture) = ready.picture {
         // One the GPU does not take is not shown: the rest of the card goes on.
-        (window.paint_image(ready.at, ready.at, Corners::default(), picture, 0, false)).ok();
+        let mut within = ready.at;
+        if of.beside {
+            within.size.width = bounds.right() - within.left();
+        }
+        (window.paint_image(within, ready.at, Corners::default(), picture, 0, false)).ok();
     }
     for mark in &ready.marks {
         mark.paint(&of.colors, window, cx);
@@ -764,6 +773,7 @@ pub(super) fn scene(ui: &Ui, id: NodeId, scene: &Scene) -> AnyElement {
         key,
         colors: ui.colors,
         edge: if outer { ui.edge } else { 0. },
+        beside: ui.beside,
         picks: ui.md.picks.clone(),
         focus: stop.map(|stop| stop.focus),
         stops,

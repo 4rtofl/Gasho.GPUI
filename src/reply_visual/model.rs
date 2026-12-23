@@ -16,6 +16,7 @@
 //!   side.
 //! - [`draw::View`] is not panned, nor zoomed by the wheel.
 //! - [`draw::Camera`] is also asked where a point is seen, for what is pressed and written on the picture.
+//! - [`draw::spread_colors`], for a picture drawn larger than it is as the solids move.
 //! - It is looked whether a picture is still wanted by the samples gone over too: a few triangles may be as large as
 //!   the picture, one over another.
 //!

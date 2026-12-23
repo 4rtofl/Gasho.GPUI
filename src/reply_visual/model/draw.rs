@@ -147,6 +147,40 @@ pub fn draw(model: &Model, view: View, frame: Frame, unwanted: &AtomicBool) -> O
     drawn.then_some(picture)
 }
 
+/// Gives the pixels where nothing is, of a picture `width` wide, the color of one beside them, for what is drawn larger
+/// than it is not to have the black of those mixed in at its outline.
+pub fn spread_colors(pixels: &mut [u8], width: usize) {
+    let pixels = pixels.as_chunks_mut::<4>().0;
+    let height = pixels.len() / width.max(1);
+    for y in 0..height {
+        for x in 0..width {
+            let at = y * width + x;
+            if pixels[at][3] != 0 {
+                continue;
+            }
+            let (left, right) = (x.saturating_sub(1), (x + 1).min(width - 1));
+            let (over, under) = (y.saturating_sub(1), (y + 1).min(height - 1));
+            // It still hides nothing, and so is not taken for something by the next.
+            let beside = [
+                (left, y),
+                (right, y),
+                (x, over),
+                (x, under),
+                (left, over),
+                (right, over),
+                (left, under),
+                (right, under),
+            ];
+            if let Some([blue, green, red, _]) = (beside.into_iter())
+                .map(|(x, y)| pixels[y * width + x])
+                .find(|pixel| pixel[3] != 0)
+            {
+                pixels[at] = [blue, green, red, 0];
+            }
+        }
+    }
+}
+
 /// Rows of samples.
 struct Band {
     width: usize,
