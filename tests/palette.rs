@@ -105,3 +105,17 @@ fn the_first_matching_row_determines_the_order_of_the_groups_for_each_search() {
     assert_eq!(index.shown("ＰｉＣｋ"), [1, 3, 2]);
     assert_eq!(index.shown("skip"), [0]);
 }
+
+// gasho-web's `fold` (`normalize("NFKC")`).
+#[test]
+fn half_width_kana_circled_digits_and_marks_apart_match_the_letters_they_stand_for() {
+    assert_eq!(fold("ｶﾞｲﾄﾞ"), "ガイド");
+    let found = |label: &str, query: &str| matches(&item("操作", label, ""), query);
+    assert!(found("プラグインのガイド", "ｶﾞ"));
+    assert!(found("①設定を開く", "1"));
+    // As macOS writes the names of files: カ and its mark apart.
+    let apart = "\u{30ab}\u{3099}";
+    assert!(found(&format!("{apart}イド.md"), "ガイド"));
+    assert!(found("ガイド.md", apart));
+    assert!(!found("カイド", "ガイド"));
+}
