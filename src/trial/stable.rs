@@ -65,3 +65,9 @@ pub const GITHUB_REF_CARDS: bool = false;
 pub fn wasm_check(_args: &[String]) -> Option<i32> {
     None
 }
+
+/// wasm-plugins: no view of a plugin's parts of plugin API 2 is drawn, so a card says as before that what it adds to
+/// the screens does not run here ([`crate::plugin::WEB_PART_NOTE`]).
+pub fn draws_plugin_views(_info: &crate::plugin::PluginInfo) -> bool {
+    false
+}
