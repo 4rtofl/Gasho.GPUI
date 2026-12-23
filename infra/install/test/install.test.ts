@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { type CacheLike, type Env, handle, route, stableVersion } from "../src/install.ts";
 
 const RELEASES = "https://github.com/4rtofl/Gasho.GPUI/releases";
@@ -41,6 +41,43 @@ function memoryCache() {
 
 function get(path: string, method = "GET"): Request {
 	return new Request(`${BASE}${path}`, { method });
+}
+
+/** A GitHub that cannot be reached. */
+const unreachable = (async () => {
+	throw new Error("network down");
+}) as typeof fetch;
+
+/** Answers GitHub's URLs from the files given; the rest stop before the answer, or in the middle of the file, until the signal. */
+function stalledGitHub(part: "answer" | "file", files: Record<string, string> = {}) {
+	return (async (url: string, init: RequestInit) => {
+		if (files[url] !== undefined) return new Response(files[url]);
+		const givenUp = new Promise<never>((_, reject) => init.signal!.addEventListener("abort", () => reject(init.signal!.reason)));
+		if (part === "answer") return givenUp;
+		return new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode("{")), pull: () => givenUp }));
+	}) as typeof fetch;
+}
+
+/** Lets the time GitHub is waited for run out at once, and records how long it was to be. */
+function noWaiting(t: TestContext): number[] {
+	const waits: number[] = [];
+	t.mock.method(AbortSignal, "timeout", (ms: number) => {
+		waits.push(ms);
+		const c = new AbortController();
+		setTimeout(() => c.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError")));
+		return c.signal;
+	});
+	return waits;
+}
+
+/** Asks for the path with an empty cache, and gives what was logged and cached with the answer. */
+async function ask(path: string, fetcher: typeof fetch) {
+	const c = memoryCache();
+	const logs: string[] = [];
+	const deps = { fetcher, cache: c.cache, waitUntil: c.waitUntil };
+	const res = await handle(get(path), env, deps, (s) => logs.push(s));
+	await c.settled();
+	return { res, logs, cached: c.entries.size, deps };
 }
 
 test("routes the paths of the table in the issue", () => {
@@ -297,29 +334,32 @@ test("while stable.json has no gpui, or is not there, /gpui/stable/latest.json i
 	}
 });
 
-test("a stable.json that cannot be read, or whose gpui is not a version of Stable, is 502 and not cached", async () => {
-	const down = (async () => {
-		throw new Error("network down");
-	}) as typeof fetch;
+/** Checks that the answer is a 502 which leads nowhere else and which nothing keeps, and that why was logged. */
+function assertNoStable({ res, logs, cached }: Awaited<ReturnType<typeof ask>>, what: string) {
+	assert.equal(res.status, 502, what);
+	assert.equal(res.headers.get("Location"), null, what);
+	assert.equal(res.headers.get("Cache-Control"), "no-store", what);
+	assert.equal(cached, 0, what);
+	assert.equal(logs.length, 1, what);
+}
+
+test("a stable.json that cannot be read, or whose gpui is not a version of Stable, is 502, not cached, and never a redirect to it", async () => {
 	const cases: [string, typeof fetch][] = [
 		["unreadable", stableGitHub(503).fetcher],
-		["network down", down],
+		["unreachable", unreachable],
 		["not JSON", stableGitHub("<html>").fetcher],
 		["not an object", stableGitHub("[]").fetcher],
 		["not a version", stableGitHub('{"gpui":"latest"}').fetcher],
 		["a version of Gasho Canary", stableGitHub('{"gpui":"1.122.3"}').fetcher],
 		["not a string", stableGitHub('{"gpui":null}').fetcher],
 	];
-	for (const [what, fetcher] of cases) {
-		const c = memoryCache();
-		const logs: string[] = [];
-		const res = await handle(get("/gpui/stable/latest.json"), env, { fetcher, cache: c.cache, waitUntil: c.waitUntil }, (s) => logs.push(s));
-		await c.settled();
-		assert.equal(res.status, 502, what);
-		assert.equal(res.headers.get("Cache-Control"), "no-store", what);
-		assert.equal(c.entries.size, 0, what);
-		assert.equal(logs.length, 1, what);
-	}
+	for (const [what, fetcher] of cases) assertNoStable(await ask("/gpui/stable/latest.json", fetcher), what);
+});
+
+test("stable.json is waited for 5 seconds, for the answer and for the whole of it: then the same 502", async (t) => {
+	const waits = noWaiting(t);
+	for (const part of ["answer", "file"] as const) assertNoStable(await ask("/gpui/stable/latest.json", stalledGitHub(part)), part);
+	assert.deepEqual(waits, [5000, 5000]);
 });
 
 test("stable.json naming a version without a release is 404", async () => {
