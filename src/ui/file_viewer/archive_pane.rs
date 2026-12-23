@@ -173,6 +173,7 @@ impl ArchivePane {
         div()
             .id(("file-viewer-entry", at))
             .debug_selector(move || format!("file-viewer-entry {name}"))
+            .w_full()
             .h(px(ROW_HEIGHT))
             .flex()
             .items_center()
