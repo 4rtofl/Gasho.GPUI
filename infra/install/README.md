@@ -18,8 +18,8 @@ SPDX-License-Identifier: MPL-2.0
 - アーカイブは Worker を通さない。Worker は GitHub に問い合わせずに 302 を返し、GitHub がさらにファイルの置き場（`release-assets.githubusercontent.com`）へ 302 する。取る側は 2 段のリダイレクトをたどる。無い版・無いファイルは、たどった先で GitHub が 404 を返す
 - 受け付けるのは、`x.y.z`（`/^\d{1,9}\.\d{1,9}\.\d{1,9}$/`）の版と、上のファイル名（`gasho-gpui-darwin-arm64.tar.gz`・`gasho-gpui-darwin-arm64.zip`・`gasho-gpui-linux-x64.tar.gz`・`gasho-gpui-windows-x64.zip`）だけ。ほかは 404。メソッドは GET と HEAD だけ（ほかは 405）
 - GitHub が 404 を返したものは 404。GitHub の `releases/latest` は pre-release を返さないので、pre-release しか無いあいだ（`GPUI_PRERELEASE=true`）、`/gpui/latest.json` は 404 になる。無い版も 404
-- GitHub が 404 のほかの失敗を返したとき・つながらないときは 502（キャッシュしない）
-- キャッシュ：GitHub から取ったものは、Cloudflare の Cache API に、200 は 5 分、404 は 1 分置く（キーはパス。クエリは見ない）。応答の `Cache-Control` も同じ長さ（`public, max-age=300`・`max-age=60`）。302 と、受け付けないパスの 404 は `max-age=300`。そのため、新しいリリースを公開してから `/gpui/latest.json` に出るまで、最長 5 分（それまで 404 だったものは 1 分）かかる
+- GitHub が 404 のほかの失敗を返したとき・つながらないとき・5 秒のうちにファイルを送り終えないときは、GitHub の同じファイルへの 302 を返す（`Cache-Control: no-store`。キャッシュしない）。取る側は、GitHub から直接取る。取れなかった理由はログに出す
+- キャッシュ：GitHub から取ったものは、Cloudflare の Cache API に、200 は 5 分、404 は 1 分置く（キーはパス。クエリは見ない）。応答の `Cache-Control` も同じ長さ（`public, max-age=300`・`max-age=60`）。アーカイブの 302 と、受け付けないパスの 404 は `max-age=300`。そのため、新しいリリースを公開してから `/gpui/latest.json` に出るまで、最長 5 分（それまで 404 だったものは 1 分）かかる
 - GitHub のトークンも secret も持たない（このリポジトリは公開）
 - Stable のパス（`/gpui/stable/`）は無い。Gasho.Epic の `stable.json` に gpui が無いため。`install.sh` も無い。Gasho.GPUI は、インストーラーが自分のコンピューターに置く
 
