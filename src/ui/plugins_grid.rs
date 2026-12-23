@@ -1858,4 +1858,55 @@ mod tests {
         assert_eq!(waiting.as_deref(), Some("a"), "a waits to be removed");
         assert!(written.drew("元に戻す"), "「元に戻す」 is offered");
     }
+
+    // 4rtofl/Gasho.GPUI#809 (7), by the keys alone: Tab comes to the ▾ after the main action, Enter opens the menu on its
+    // first row, which has the keys though it is not drawn yet, ↓ goes on to 「外す」, and Enter picks it.
+    #[test]
+    fn remove_in_the_detail_s_menu_is_reached_by_tab() {
+        let written = std::sync::Arc::new(Written::default());
+        let mut app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
+        let (root, cx) = window(&mut app);
+        cx.update(|window, _| window.activate_window());
+        cx.update(|_, cx| anim::set_motion_reduced(cx, true));
+        cx.update(|window, cx| root.update(cx, |root, cx| root.open_plugin_detail("a", window, cx)));
+        redraw(&root, cx);
+        let main = cx
+            .update(|_, cx| super::super::split_button::main_focus("plugin-detail-actions", cx))
+            .expect("the button is drawn");
+        for _ in 0..6 {
+            if cx.update(|window, _| main.is_focused(window)) {
+                break;
+            }
+            cx.simulate_keystrokes("tab");
+            redraw(&root, cx);
+        }
+        assert!(
+            cx.update(|window, _| main.is_focused(window)),
+            "Tab comes to the main action"
+        );
+        cx.simulate_keystrokes("tab");
+        redraw(&root, cx);
+        // gpui clicks the ▾ as Enter is let go.
+        cx.simulate_keystrokes("enter");
+        cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse("enter").unwrap(),
+        });
+        redraw(&root, cx);
+        assert!(
+            root.read_with(cx, |root, _| root.modal_open()),
+            "the ▾ leaves the detail open"
+        );
+        written.clear();
+        for key in ["down", "enter"] {
+            cx.simulate_keystrokes(key);
+            redraw(&root, cx);
+        }
+        let (open, waiting) = root.read_with(cx, |root, _| {
+            let waiting = root.plugins.grid.removal.waiting.as_ref().map(|(id, _)| id.clone());
+            (root.modal_open(), waiting)
+        });
+        assert!(!open, "the detail closes");
+        assert_eq!(waiting.as_deref(), Some("a"), "a waits to be removed");
+        assert!(written.drew("元に戻す"), "「元に戻す」 is offered");
+    }
 }
