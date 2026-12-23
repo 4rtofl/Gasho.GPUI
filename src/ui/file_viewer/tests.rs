@@ -276,6 +276,7 @@ mod window {
     use std::process::Command;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
 
     use gasho_gpui::state::{TranscriptBlock, TranscriptEntry, TranscriptRole};
     use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
@@ -284,6 +285,7 @@ mod window {
     use super::super::super::parts::window_for_test;
     use super::super::super::test_hub::{Reply, Server};
     use super::super::super::tests::root_for_test;
+    use super::super::super::tooltip;
     use super::super::super::{Root, Screen};
     use super::super::reader::READER;
     use super::super::{MAX_BYTES, Stage};
@@ -851,5 +853,68 @@ mod window {
         let notice = root.read_with(cx, |root, _| root.detail_ref().unwrap().notice.clone());
         assert_eq!(notice.as_deref(), Some(&*format!("保存しました: {}", picked.display())));
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    // A tooltip comes by where its part is, whatever lies over the part: the one of a file pressed before it came
+    // (under 500 ms) is not drawn over the Viewer that the press opened.
+    #[test]
+    fn a_file_pressed_before_its_tooltip_comes_has_none_over_the_viewer() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        sent(&root, cx, "/repo/a.zip");
+        let chip = cx.debug_bounds("sent-file-chip").expect("the chip is drawn").center();
+        cx.simulate_mouse_move(chip, None, Modifiers::none());
+        cx.executor().advance_clock(Duration::from_millis(100));
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "file-viewer"));
+        cx.executor().advance_clock(Duration::from_millis(600));
+        cx.run_until_parked();
+        assert!(!drawn(cx, "tooltip"), "the chip's, under the Viewer, says nothing");
+        // The parts of the Viewer say theirs.
+        assert_eq!(
+            tooltip::said_over(cx, "file-viewer-close").map(|(said, _)| said),
+            Some("閉じる（Esc）".to_owned())
+        );
+    }
+
+    // The button that lists the messages sent comes over the conversation read to its end, and is not drawn over the
+    // Viewer.
+    #[test]
+    fn the_button_of_the_messages_sent_is_not_drawn_over_the_viewer() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        let entry = |value: serde_json::Value| -> TranscriptEntry { serde_json::from_value(value).expect("an entry") };
+        let said = |i: usize| {
+            entry(
+                json!({"uuid": format!("a{i}"), "role": "assistant", "blocks": [{"type": "text", "text": format!("{i} 行目")}]}),
+            )
+        };
+        let file = entry(json!({"uuid": "f", "role": "assistant", "blocks": [
+            {"type": "tool_use", "id": "t1", "name": "SendUserFile", "sent": {"files": [{"path": "/repo/a.zip", "kind": "file"}]}}
+        ]}));
+        root.update(cx, |root, _| {
+            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            transcript.entries = std::iter::once(entry(
+                json!({"uuid": "u", "role": "user", "blocks": [{"type": "text", "text": "直して"}]}),
+            ))
+            .chain((0..100).map(said))
+            .chain(std::iter::once(file))
+            .collect();
+            transcript.revision += 1;
+        });
+        redraw(&root, cx);
+        root.update(cx, |root, _| {
+            root.detail_mut().expect("the session is open").scroll_to_bottom()
+        });
+        redraw(&root, cx);
+        assert!(
+            drawn(cx, "sent-prompts-pill"),
+            "read at its end, the message sent is above"
+        );
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "file-viewer"));
+        assert!(!drawn(cx, "sent-prompts-pill"));
     }
 }

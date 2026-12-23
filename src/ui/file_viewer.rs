@@ -574,7 +574,7 @@ pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Conte
                 .child(
                     div()
                         .id("file-viewer-title")
-                        .tooltip(tooltip::text(viewer.path.clone()))
+                        .tooltip(tooltip::text_on_viewer(viewer.path.clone()))
                         .flex_1()
                         .min_w_0()
                         .truncate()
@@ -587,7 +587,7 @@ pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Conte
                     div()
                         .id("file-viewer-close")
                         .debug_selector(|| "file-viewer-close".into())
-                        .tooltip(tooltip::text("閉じる（Esc）"))
+                        .tooltip(tooltip::text_on_viewer("閉じる（Esc）"))
                         .size(px(36.))
                         .flex()
                         .items_center()
@@ -698,7 +698,7 @@ fn render_info(
     let open = viewer.opens_elsewhere().then(|| {
         panel_button("file-viewer-open-elsewhere", can_open)
             .debug_selector(|| "file-viewer-open-elsewhere".into())
-            .tooltip(tooltip::text(
+            .tooltip(tooltip::text_on_viewer(
                 "この端末に読み取り専用で保存して、OS が決めているアプリで開く",
             ))
             .child(icon("external-link", 14., MUTED_FG()))
@@ -715,7 +715,7 @@ fn render_info(
     let can_save = online && !saving;
     let save = panel_button("file-viewer-save", can_save)
         .debug_selector(|| "file-viewer-save".into())
-        .tooltip(tooltip::text("この端末に保存する"))
+        .tooltip(tooltip::text_on_viewer("この端末に保存する"))
         .child(icon("download", 14., MUTED_FG()))
         .child(if saving { "保存中…" } else { "保存" })
         .when(can_save, |b| {

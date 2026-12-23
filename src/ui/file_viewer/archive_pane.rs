@@ -159,7 +159,7 @@ impl ArchivePane {
             let name = row.name.clone();
             panel_button(("file-viewer-entry-save", at), can_save)
                 .debug_selector(move || format!("file-viewer-entry-save {name}"))
-                .tooltip(tooltip::text("この端末に保存する"))
+                .tooltip(tooltip::text_on_viewer("この端末に保存する"))
                 .child("保存")
                 .on_click(cx.listener(move |this, _, _, cx| {
                     // Its row would open it, also while another file is saved.
