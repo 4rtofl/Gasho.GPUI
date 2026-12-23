@@ -25,7 +25,7 @@ use gpui::{
 
 use super::anim::{self, HoverColorsExt, Hovered, Slots, Timing, Way, swap};
 use super::devices::row;
-use super::dialogs::{Dialog, PluginAsk, modal};
+use super::dialogs::{Dialog, PLUGIN_DETAIL_PRIORITY, PluginAsk, modal_at};
 use super::focus_ring::FocusRingExt;
 use super::gauge::Pick;
 use super::icons::icon;
@@ -940,13 +940,15 @@ pub(super) fn detail(live: &Live, plugins: &Plugins, id: &str, desktop: bool, cx
         Some(focus) => body.track_focus(focus),
         None => body,
     };
+    // At the priority of the menu of its split button, which holds 「外す」.
     if desktop {
-        modal("plugin-detail", 560., body, None, cx)
+        modal_at("plugin-detail", 560., body, None, PLUGIN_DETAIL_PRIORITY, cx)
     } else {
         let close = cx.weak_entity();
         sheet(
             "plugin-detail",
             div().p_5().child(body),
+            PLUGIN_DETAIL_PRIORITY,
             Rc::new(move |_, cx| {
                 close.update(cx, |this, cx| this.close_modal(cx)).ok();
             }),
