@@ -402,6 +402,8 @@ fn launch_command(request_id: String, key: &Key, chat: &Chat, tables: bool) -> C
         profile: Some(SessionProfile::Chat),
         account: None,
         tables,
+        // A chat has no browser beside it.
+        browser: false,
     }
 }
 

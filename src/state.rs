@@ -347,6 +347,11 @@ pub enum ClientToHub {
         /// gasho-daemon refuses a launch that has it.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         tables: bool,
+        /// Asks gasho-daemon to give the session the tools of its browser, kept with the session
+        /// ([`crate::trial::asks_for_browser`]): Gasho Canary's only, where gasho-daemon says it takes it. An older one
+        /// refuses a launch that has it.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        browser: bool,
     },
     #[serde(rename = "session.interrupt", rename_all = "camelCase")]
     SessionInterrupt {
@@ -1046,6 +1051,9 @@ pub enum HubToClient {
     #[serde(rename = "browser.focus")]
     BrowserFocus(browser::Focus),
     #[cfg(feature = "canary")]
+    #[serde(rename = "browser.cursor")]
+    BrowserCursor(browser::cursor::Cursor),
+    #[cfg(feature = "canary")]
     #[serde(rename = "browser.select")]
     BrowserSelect(browser::Select),
     #[cfg(feature = "canary")]
@@ -1083,6 +1091,7 @@ impl HubToClient {
                 | Self::BrowserState(_)
                 | Self::BrowserFrame(_)
                 | Self::BrowserFocus(_)
+                | Self::BrowserCursor(_)
                 | Self::BrowserSelect(_)
                 | Self::BrowserClosed(_)
                 | Self::BrowserRefused(_)
@@ -1165,6 +1174,11 @@ pub struct MachineInfo {
     #[cfg(feature = "canary")]
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_browser: bool,
+    /// Whether gasho-daemon takes `session.launch`'s `browser`: an older one refuses a launch that has it. Absent from
+    /// an older one.
+    #[cfg(feature = "canary")]
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_launch_browser: bool,
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_remove_worktree: bool,
     #[serde(default, deserialize_with = "null_as_default")]
@@ -2348,6 +2362,10 @@ pub struct SessionInfo {
     /// gasho-daemon before them; a grant this app cannot read is left out.
     #[serde(default, deserialize_with = "readable_list")]
     pub screen_grants: Vec<ScreenGrant>,
+    /// The session's browser (the trial feature integrated-browser), while it has one.
+    #[cfg(feature = "canary")]
+    #[serde(default, deserialize_with = "readable_option")]
+    pub browser: Option<browser::Summary>,
     /// The automation whose conversation it is ([`crate::automation::Automation::chat_session_id`]).
     #[serde(default, deserialize_with = "empty_as_none")]
     pub automation_id: Option<String>,
@@ -2429,11 +2447,31 @@ pub struct PermissionRequestInfo {
     /// Absent for the rest, and when this app cannot read it (it is then shown as any other permission).
     #[serde(default, deserialize_with = "readable_option")]
     pub screen: Option<ScreenAsk>,
+    /// A question gasho-daemon asks itself before a session's browser tool opens or operates a page of a site (the trial
+    /// feature integrated-browser): "allow" this call only, "always" the site for the rest of the session, "deny" refuses
+    /// it, with a `message` told to the agent. Absent for the rest, and when this app cannot read it (it is then shown as
+    /// any other permission).
+    #[serde(default, deserialize_with = "readable_option")]
+    pub browser: Option<BrowserAsk>,
 }
 
 impl PermissionRequestInfo {
     pub fn unanswerable_reason(&self) -> Option<&str> {
         self.unanswerable.as_deref().filter(|reason| !reason.is_empty())
+    }
+}
+
+/// The page a session's browser tool is to open or operate, as a question about it tells: nothing of what the page says.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct BrowserAsk {
+    /// The scheme, the host (in Punycode) and the port, if it is not the scheme's own.
+    pub site: String,
+}
+
+impl BrowserAsk {
+    /// The site as the question names it: an `https` one by its host alone.
+    pub fn name(&self) -> &str {
+        self.site.strip_prefix("https://").unwrap_or(&self.site)
     }
 }
 
@@ -3439,6 +3477,7 @@ impl Machines {
             | HubToClient::BrowserState(_)
             | HubToClient::BrowserFrame(_)
             | HubToClient::BrowserFocus(_)
+            | HubToClient::BrowserCursor(_)
             | HubToClient::BrowserSelect(_)
             | HubToClient::BrowserClosed(_)
             | HubToClient::BrowserRefused(_)

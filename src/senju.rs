@@ -196,26 +196,38 @@ pub fn screen_answers(ask: &ScreenAsk, always: Option<&str>) -> Vec<ScreenAnswer
             label: "このセッションに移す",
             title: always.map_or_else(|| "操作する許可を、このセッションに移します".to_owned(), str::to_owned),
         }],
-        None => vec![
-            ScreenAnswer {
-                decision: PermissionDecision::Allow,
-                label: "今回だけ",
-                title: "この 1 回だけ許します".to_owned(),
-            },
-            ScreenAnswer {
-                decision: PermissionDecision::Always,
-                label: "このセッションのあいだ",
-                title: always.map_or_else(|| format!("このセッションのあいだ、画面を{level}"), str::to_owned),
-            },
-        ],
+        None => once_or_for_the_session(
+            always.map_or_else(|| format!("このセッションのあいだ、画面を{level}"), str::to_owned),
+        ),
     }
+}
+
+/// This once, or for the rest of the session, which `always` says in full: also what a question about a site offers.
+pub fn once_or_for_the_session(always: String) -> Vec<ScreenAnswer> {
+    vec![
+        ScreenAnswer {
+            decision: PermissionDecision::Allow,
+            label: "今回だけ",
+            title: "この 1 回だけ許します".to_owned(),
+        },
+        ScreenAnswer {
+            decision: PermissionDecision::Always,
+            label: "このセッションのあいだ",
+            title: always,
+        },
+    ]
 }
 
 /// The answer a key gives to a question with `screen` (gasho-web's `useCardKeys`): 1 this once (not while another
 /// session operates the Senju), 2 for the rest of the session (or moving it), 3 and Esc refuse it.
 pub fn screen_key(ask: &ScreenAsk, key: &str) -> Option<PermissionDecision> {
+    answer_key(ask.holder.is_none(), key)
+}
+
+/// As [`screen_key`]; `once`, this once is offered.
+pub fn answer_key(once: bool, key: &str) -> Option<PermissionDecision> {
     match key {
-        "1" if ask.holder.is_none() => Some(PermissionDecision::Allow),
+        "1" if once => Some(PermissionDecision::Allow),
         "2" => Some(PermissionDecision::Always),
         "3" | "escape" => Some(PermissionDecision::Deny),
         _ => None,

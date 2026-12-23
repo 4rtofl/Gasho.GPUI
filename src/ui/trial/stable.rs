@@ -194,7 +194,7 @@ pub(in crate::ui) fn plugin_bubble(_: &Live, _: &Window, _: &mut Context<Root>) 
 }
 
 /// The session's header opens no browser (no integrated-browser), and no panel has one.
-pub(in crate::ui) fn browser_button(_: &SidePanel, _: &Context<Root>) -> Option<AnyElement> {
+pub(in crate::ui) fn browser_button(_: &SidePanel, _: &SessionInfo, _: &Context<Root>) -> Option<AnyElement> {
     None
 }
 

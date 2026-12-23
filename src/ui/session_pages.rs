@@ -898,7 +898,12 @@ impl Root {
         let decision = match permission_card(request, gasho_gpui::trial::SENJU) {
             PermissionCard::Terminal(_) => return false,
             // Not while what to tell the agent is being written.
-            PermissionCard::Screen(_) if self.revising(&id) => return false,
+            PermissionCard::Screen(_) | PermissionCard::Browser(_) if self.revising(&id) => return false,
+            PermissionCard::Browser(_) => match senju::answer_key(true, key) {
+                Some(PermissionDecision::Always) if request.always.is_none() => return false,
+                Some(decision) => decision,
+                None => return false,
+            },
             PermissionCard::Screen(ask) => match senju::screen_key(ask, key) {
                 Some(decision) => decision,
                 None => return false,

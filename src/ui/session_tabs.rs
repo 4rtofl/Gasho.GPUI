@@ -1803,7 +1803,7 @@ pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context
                             .flex()
                             .items_center()
                             .gap_1()
-                            .children(super::trial::browser_button(view.panel, cx))
+                            .children(super::trial::browser_button(view.panel, session, cx))
                             .when(super::terminal::added(TERMINAL_TEST, &live.machines.plugins), |b| {
                                 b.child(icon_button("header-terminal-test", "terminal", 28., 14.).on_click(
                                     cx.listener(|root, _, window, cx| root.open_terminal(TERMINAL_TEST, window, cx)),

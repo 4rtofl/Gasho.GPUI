@@ -194,6 +194,16 @@ pub(super) const ICONS: &[(&str, &str)] = &[
         "mouse",
         r#"<rect x="5" y="2" width="14" height="20" rx="7"/><path d="M12 6v4"/>"#,
     ),
+    // The cursor of an agent that operates a page: Lucide's mouse-pointer-2, filled, and the line about it, which are
+    // drawn over one another in their colors.
+    (
+        "agent-cursor",
+        r#"<path fill="currentColor" stroke="none" d="M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z"/>"#,
+    ),
+    (
+        "agent-cursor-line",
+        r#"<path stroke-width="1.6" d="M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z"/>"#,
+    ),
     (
         "mouse-pointer-2",
         r#"<path d="M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z"/>"#,

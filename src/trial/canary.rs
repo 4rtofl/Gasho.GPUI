@@ -52,6 +52,15 @@ pub const SESSION_TAB_PIN: bool = true;
 /// screen tools, its grants on its card, and each Senju on the 端末 screen with its policy.
 pub const SENJU: bool = true;
 
+/// integrated-browser (4rtofl/Gasho.Epic#1554): sessions are started with the tools of their browser (`session.launch`'s
+/// `browser`), on a working server whose gasho-daemon says it takes it ([`MachineInfo::can_launch_browser`])…
+pub fn asks_for_browser(machine: Option<&MachineInfo>) -> bool {
+    machine.is_some_and(|machine| machine.can_launch_browser)
+}
+
+/// …and the question about a site such a tool is to open has a card of its own.
+pub const INTEGRATED_BROWSER: bool = true;
+
 /// reactions (4rtofl/Gasho.Epic#823): the automations as Reactions, each with its conversation, where gasho-daemon
 /// keeps them ([`crate::state::MachineInfo::can_reactions`]).
 pub const REACTIONS: bool = true;

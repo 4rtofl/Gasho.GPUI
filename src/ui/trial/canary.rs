@@ -5,6 +5,7 @@
 //! Gasho Canary's side of [`super`]: the trial features the screens have, each in a module of its own.
 
 use egpui::SidebarLook;
+use gasho_gpui::browser::AgentState;
 use gasho_gpui::state::{CommandResult, HubToClient, MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
@@ -214,9 +215,15 @@ pub(in crate::ui) fn plugin_bubble(live: &Live, window: &Window, cx: &mut Contex
 }
 
 /// The button of the session's header that opens the IntegratedBrowser beside the conversation (integrated-browser,
-/// 4rtofl/Gasho.Epic#1554).
-pub(in crate::ui) fn browser_button(panel: &SidePanel, cx: &Context<Root>) -> Option<AnyElement> {
-    Some(browser_panel::header_button(*panel == SidePanel::Browser, cx).into_any_element())
+/// 4rtofl/Gasho.Epic#1554), with a mark while `session`'s agent operates it unseen.
+pub(in crate::ui) fn browser_button(
+    panel: &SidePanel,
+    session: &SessionInfo,
+    cx: &Context<Root>,
+) -> Option<AnyElement> {
+    let acting = (session.browser.as_ref()).is_some_and(|browser| browser.agent == Some(AgentState::Acting));
+    let acting = acting.then(|| session.agent());
+    Some(browser_panel::header_button(*panel == SidePanel::Browser, acting, cx).into_any_element())
 }
 
 /// How wide the panel open is at the most: a page has more to show than the rest, and has what the conversation leaves.
