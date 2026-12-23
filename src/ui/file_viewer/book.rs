@@ -347,7 +347,7 @@ impl BookPane {
                 div()
                     .id(("file-viewer-book-entry", i))
                     .debug_selector(move || selector)
-                    .tooltip(tooltip::text(label.clone()))
+                    .tooltip(tooltip::text_on_viewer(label.clone()))
                     .w_full()
                     .h(px(ENTRY))
                     .pl(px(16. + 14. * entry.depth.min(MAX_DEPTH) as f32))
@@ -450,7 +450,7 @@ impl BookPane {
         let way = |id: &'static str, label: &'static str, to: Option<usize>| {
             panel_button(id, to.is_some())
                 .debug_selector(move || id.into())
-                .when(!wide, |b| b.tooltip(tooltip::text(label)))
+                .when(!wide, |b| b.tooltip(tooltip::text_on_viewer(label)))
                 .when_some(to, |b, to| {
                     b.on_click(cx.listener(move |this, _, _, cx| this.show_viewed_chapter(to, None, cx)))
                 })
@@ -465,7 +465,7 @@ impl BookPane {
         let size = |id: &'static str, label: &'static str, glyph: f32, to: Option<u16>| {
             panel_button(id, to.is_some())
                 .debug_selector(move || id.into())
-                .tooltip(tooltip::text(label))
+                .tooltip(tooltip::text_on_viewer(label))
                 .child(
                     div()
                         .text_size(px(glyph))
