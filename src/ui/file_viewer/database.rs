@@ -126,6 +126,7 @@ fn table_row(table: &DatabaseTable, i: usize, picked: bool, pane: &WeakEntity<Da
         .id(("file-viewer-database-table", i))
         .debug_selector(move || selector)
         .tooltip(tooltip::text(table.name.clone()))
+        .w_full()
         .h(px(32.))
         .flex()
         .items_center()
