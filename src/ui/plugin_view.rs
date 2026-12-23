@@ -990,6 +990,8 @@ mod tests {
         let ask = |label: &str, cx: &mut VisualTestContext| {
             let label = label.to_owned();
             let event = event.clone();
+            // Before: gpui draws the window as the update ends, and reuses the lines of the frame before after that.
+            written.clear();
             root.update(cx, |root, cx| {
                 root.ask_before_button("本当に消しますか？\n元には戻せません。".into(), label, true, event, cx);
                 assert!(
@@ -997,7 +999,6 @@ mod tests {
                     "it asks first"
                 );
             });
-            written.clear();
             redraw(cx);
         };
 
