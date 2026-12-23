@@ -4475,6 +4475,20 @@ impl Root {
         }
     }
 
+    /// What is said under the box of `detail`'s inputs whose results were lost.
+    fn unsent_view(&self, detail: &Detail) -> Option<detail::UnsentView> {
+        let transcript = &detail.transcript;
+        let list = self
+            .unsent
+            .get(&(transcript.machine.clone(), transcript.session_id.clone()))?;
+        let first = list.first()?;
+        Some(detail::UnsentView {
+            count: list.len(),
+            can_put_back: !first.text.is_empty() || self.can_attach_open() && !first.attachments.is_empty(),
+            unread: first.after < transcript.start,
+        })
+    }
+
     /// Puts the oldest input that may not have been sent back in the message box, after what was typed since: each goes
     /// back as it was sent, to be sent again on its own. Files the box does not take now stay to put back.
     fn put_back_unsent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -4926,14 +4940,15 @@ impl Root {
             && transcript_group::is_shell_input(self.inputs[INPUT].read(cx).text())
     }
 
-    /// Whether the currently open session accepts file attachments, where its box is shown: on its screen, or on Just
-    /// Chat's.
+    /// Whether the currently open session accepts file attachments, where its box is shown: on its screen, on the
+    /// Reactions', or on Just Chat's.
     fn can_attach_open(&self) -> bool {
         let Screen::Connected(live) = &self.screen else {
             return false;
         };
         let shown = match live.route {
             Route::Session { .. } => true,
+            Route::Automations => self.reactions.conversation_visible(live, self.sidebar.narrow),
             #[cfg(feature = "just-chat")]
             Route::JustChat => live.chat.conversation_visible(live),
             _ => false,
@@ -5228,9 +5243,7 @@ impl Root {
         let Some(detail) = self.detail_ref() else {
             return;
         };
-        if self.on_message_box(event.position) {
-            self.let_go_of_text(cx);
-        } else if detail
+        if detail
             .text_picks
             .press(event.position, event.modifiers.shift, event.click_count)
         {
@@ -5661,16 +5674,6 @@ impl Render for Root {
             (Route::Session { .. }, Some(detail), None) => {
                 let key = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
                 let pending = self.pending_inputs.get(&key).map_or(&[][..], Vec::as_slice);
-                let can_attach = self.can_attach_open();
-                let unsent = self
-                    .unsent
-                    .get(&key)
-                    .and_then(|list| list.first().map(|first| (list.len(), first)));
-                let unsent = unsent.map(|(count, first)| detail::UnsentView {
-                    count,
-                    can_put_back: !first.text.is_empty() || can_attach && !first.attachments.is_empty(),
-                    unread: first.after < detail.transcript.start,
-                });
                 let outside_banner = live.open_session().and_then(|(m, s)| {
                     let folder = s.worktree.as_ref().map_or(s.cwd.as_str(), |w| w.path.as_str());
                     self.outside_banner_for(live, &m.id, folder)
@@ -5691,7 +5694,7 @@ impl Render for Root {
                         .zip(self.emoji_typed.as_ref().map(|t| t.name.len()))
                         .filter(|_| typing),
                     pending,
-                    unsent,
+                    unsent: self.unsent_view(detail),
                     outside_banner,
                     page_query: Some(self.inputs[PAGE_QUERY].clone()),
                     layers: self.parts.layers(),
