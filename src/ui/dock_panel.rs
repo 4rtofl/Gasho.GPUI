@@ -16,14 +16,14 @@ use super::icons::icon;
 use super::theme::{
     BACKGROUND, FOREGROUND, MUTED_FG, RADIUS_LG, RADIUS_MD, SURFACE_RAISED, TwShadow, TwText, border, border_hover,
 };
-use super::{Link, Root, Route, Screen, SidePanel, files_panel, graph_panel, resize_edge, terminal, tooltip};
+use super::{Link, Root, Route, Screen, SidePanel, files_panel, graph_panel, resize_edge, terminal, tooltip, trial};
 
 pub(super) const MIN_WIDTH: f32 = 380.;
 /// What a panel says when the Gasho server said no more of why it could not read it (gasho-web's store).
 const UNREAD: &str = "読み込めませんでした。";
 /// What a panel says when it is read while the app is not connected to the Gasho server (gasho-web's store).
 const UNCONNECTED: &str = NOT_CONNECTED;
-const MAX_WIDTH: f32 = 620.;
+pub(super) const MAX_WIDTH: f32 = 620.;
 /// What the panel leaves the conversation beside it, at the least, for it to be read.
 const CONVERSATION_WIDTH: f32 = 360.;
 /// What the panel leaves of the conversation at the left as it lies over it.
@@ -50,18 +50,23 @@ fn panel_is_overlay(room: f32) -> bool {
 /// `width` as the panel takes it in `room` (the window but the sidebar), as gasho-web's `clampPanelWidth`: a whole
 /// number of px, narrower where the room leaves the conversation too little.
 pub(super) fn clamp_panel_width(width: f32, room: f32) -> f32 {
+    clamp_width_to(MAX_WIDTH, width, room)
+}
+
+/// [`clamp_panel_width`], `most` wide at the most.
+fn clamp_width_to(most: f32, width: f32, room: f32) -> f32 {
     let max = if panel_is_overlay(room) {
         (room - CONVERSATION_MIN).max(MIN_WIDTH)
     } else {
         room - CONVERSATION_WIDTH
     };
-    let max = max.min(MAX_WIDTH).min(room.max(0.));
+    let max = max.min(most).min(room.max(0.));
     width.round().clamp(MIN_WIDTH.min(max), max)
 }
 
 /// The panel's width when none was given, as gasho-web's `defaultPanelWidth`: 40% of the window.
 fn default_width(window_width: f32) -> f32 {
-    clamp_panel_width(window_width * DEFAULT_SHARE, f32::INFINITY)
+    window_width * DEFAULT_SHARE
 }
 
 impl Root {
@@ -109,6 +114,10 @@ impl Root {
             if self.panel == SidePanel::Terminal {
                 self.detach_terminal();
             }
+            #[cfg(feature = "canary")]
+            if self.panel == SidePanel::Browser {
+                self.browser_left(cx);
+            }
             self.panel = panel;
             self.graph.open(self.graph_key());
             self.panel_file_changed(cx);
@@ -129,6 +138,10 @@ impl Root {
     pub(super) fn close_panel(&mut self, cx: &mut Context<Self>) {
         if self.panel != SidePanel::None {
             self.detach_terminal();
+            #[cfg(feature = "canary")]
+            if self.panel == SidePanel::Browser {
+                self.browser_left(cx);
+            }
             self.panel = SidePanel::None;
             self.panel_edge.cancel();
             self.graph.open(None);
@@ -147,6 +160,12 @@ impl Root {
             SidePanel::None => return,
             SidePanel::Terminal => {
                 self.sync_terminal(cx);
+                cx.notify();
+                return;
+            }
+            #[cfg(feature = "canary")]
+            SidePanel::Browser => {
+                self.reload_browser(cx);
                 cx.notify();
                 return;
             }
@@ -199,6 +218,8 @@ impl Root {
 
     pub(super) fn panel_connection_lost(&mut self, cx: &mut Context<Self>) {
         self.terminal_disconnected();
+        #[cfg(feature = "canary")]
+        self.browser_disconnected(cx);
         self.cancel_panel_loads(UNCONNECTED);
         self.panel_file_connection_lost(cx);
     }
@@ -333,6 +354,8 @@ impl Root {
         let body = match (&self.panel, live.machines.session(machine, session_id)) {
             (SidePanel::None, _) => return None,
             (SidePanel::Terminal, _) => AnyView::from(self.parts.terminal.clone()).into_any_element(),
+            #[cfg(feature = "canary")]
+            (SidePanel::Browser, _) => AnyView::from(self.parts.browser.clone()).into_any_element(),
             (SidePanel::Graph { repo }, Some((machine, session))) => graph_panel::render(
                 session,
                 machine.connected && matches!(live.link, Link::Online),
@@ -383,7 +406,12 @@ impl Root {
             .dragged()
             .or(self.panel_width)
             .unwrap_or_else(|| default_width(self.sidebar.window_width));
-        clamp_panel_width(width, room)
+        self.fit_panel_width(width, room)
+    }
+
+    /// `width` as the panel open takes it in `room`.
+    pub(super) fn fit_panel_width(&self, width: f32, room: f32) -> f32 {
+        clamp_width_to(trial::panel_max_width(self), width, room)
     }
 
     /// Writes the width the panel was given into `gpui.json`; none, as it was not given one.
@@ -396,9 +424,10 @@ impl Root {
 
     /// How the panel beside the conversation is laid out in `room`, while one is open beside it: the window is wide.
     pub(super) fn dock_layout(&self, room: f32) -> Option<Dock> {
+        let full = trial::panel_is_full(self);
         (!self.sidebar.narrow && self.panel != SidePanel::None && self.panel_session().is_some()).then(|| Dock {
-            width: self.panel_width_in(room),
-            overlay: panel_is_overlay(room),
+            width: if full { room } else { self.panel_width_in(room) },
+            overlay: full || panel_is_overlay(room),
         })
     }
 
@@ -406,16 +435,17 @@ impl Root {
     pub(super) fn docked_panel(&self, room: f32, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
         let Dock { width, overlay } = self.dock_layout(room)?;
         let body = self.panel_body(false, width, cx)?;
+        let full = trial::panel_is_full(self);
         Some(
             div()
                 .debug_selector(|| "dock".into())
                 .relative()
-                .when(overlay, |b| b.shadow(overlay_shadow()).occlude())
+                .when(overlay, |b| b.occlude())
+                .when(overlay && !full, |b| b.shadow(overlay_shadow()))
                 .flex()
                 .flex_col()
                 .size_full()
-                .border_l_1()
-                .border_color(border())
+                .when(!full, |b| b.border_l_1().border_color(border()))
                 .bg(BACKGROUND())
                 .child(
                     div()
@@ -426,7 +456,9 @@ impl Root {
                         .flex_col()
                         .child(body),
                 )
-                .child(resize_edge::render(resize_edge::Pane::Panel, self, window, cx))
+                .when(!full, |b| {
+                    b.child(resize_edge::render(resize_edge::Pane::Panel, self, window, cx))
+                })
                 .into_any_element(),
         )
     }
@@ -616,6 +648,9 @@ impl Root {
         let heading = match (&self.panel, live.machines.session(machine, session_id)) {
             (SidePanel::None, _) => return None,
             (SidePanel::Terminal, _) => terminal::heading(self, cx),
+            // It has bars of its own.
+            #[cfg(feature = "canary")]
+            (SidePanel::Browser, _) => return None,
             (SidePanel::Graph { repo }, Some((machine, session))) => graph_panel::heading(
                 session,
                 machine.connected && matches!(live.link, Link::Online),

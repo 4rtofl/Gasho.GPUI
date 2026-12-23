@@ -213,7 +213,7 @@ impl Root {
     fn fit_pane(&self, pane: Pane, width: f32) -> f32 {
         match pane {
             Pane::Sidebar => sidebar::clamp_width(width, self.sidebar.window_width),
-            Pane::Panel => super::dock_panel::clamp_panel_width(width, self.room()),
+            Pane::Panel => self.fit_panel_width(width, self.room()),
         }
     }
 

@@ -139,6 +139,9 @@ pub(super) struct Parts {
     working_slot: WorkingSlot,
     /// The terminal of the side panel: its output draws it again, and not the rest of the window's state.
     pub(super) terminal: Entity<Part>,
+    /// The IntegratedBrowser of the side panel: a frame of its page draws it again, and not the rest.
+    #[cfg(feature = "canary")]
+    pub(super) browser: Entity<Part>,
     /// The parts of [`Root`] that go on moving, drawn over it: their frames draw it, and not [`Root`]. In [`Root`], a
     /// [`super::anim::Motion`] is laid out `.over(&root.parts.root_motion)`.
     pub(super) over_root: Entity<Layer>,
@@ -204,6 +207,8 @@ impl Parts {
             working: part(draw_working, cx),
             working_slot: WorkingSlot::default(),
             terminal: part(draw_terminal, cx),
+            #[cfg(feature = "canary")]
+            browser: part(super::browser_panel::render, cx),
             over_root: cx.new(|_| Layer::new(root_motion.clone())),
             root_motion,
             beneath_root: cx.new(|_| Layer::new(beneath_motion.clone())),
@@ -447,7 +452,7 @@ impl Render for Shell {
                 // The top bar over a narrow window's page is as high as the buttons at its right.
                 let connected = matches!(root.screen, Screen::Connected(_));
                 let narrow = connected && sidebar::is_narrow(f32::from(window.viewport_size().width));
-                let height = if narrow {
+                let height = if narrow && !super::trial::panel_has_bar(root) {
                     sidebar::TOP_BAR
                 } else {
                     window_controls::HEIGHT

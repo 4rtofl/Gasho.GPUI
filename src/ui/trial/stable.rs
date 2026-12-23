@@ -18,7 +18,7 @@ use super::super::input::TextInput;
 use super::super::plus_menu::PlusItem;
 use super::super::settings::Settings;
 use super::super::tab_stops::{KeyedExt, act};
-use super::super::{Detail, Live, Root, SidebarState, sidebar, tooltip};
+use super::super::{Detail, Live, Root, SidePanel, SidebarState, dock_panel, sidebar, tooltip};
 
 /// The open session's 「＋」 has no items beyond 「ファイルを添付」: the box keeps its attach button.
 pub(in crate::ui) fn plus_items(_live: &Live) -> Vec<PlusItem> {
@@ -191,4 +191,42 @@ pub(in crate::ui) fn close_plugin_views(_: &mut Root, _: &mut Context<Root>) {}
 /// Nothing over the conversation.
 pub(in crate::ui) fn plugin_bubble(_: &Live, _: &Window, _: &mut Context<Root>) -> Option<AnyElement> {
     None
+}
+
+/// The session's header opens no browser (no integrated-browser), and no panel has one.
+pub(in crate::ui) fn browser_button(_: &SidePanel, _: &Context<Root>) -> Option<AnyElement> {
+    None
+}
+
+pub(in crate::ui) fn panel_max_width(_: &Root) -> f32 {
+    dock_panel::MAX_WIDTH
+}
+
+/// The panel's width as it was kept, brought within what a panel takes.
+pub(in crate::ui) fn kept_panel_width(width: f32) -> f32 {
+    dock_panel::clamp_panel_width(width, f32::INFINITY)
+}
+
+pub(in crate::ui) fn panel_is_full(_: &Root) -> bool {
+    false
+}
+
+pub(in crate::ui) fn panel_has_bar(_: &Root) -> bool {
+    false
+}
+
+pub(in crate::ui) fn panel_field(_: &Root) -> Option<&Entity<TextInput>> {
+    None
+}
+
+pub(in crate::ui) fn panel_keeps_focus(_: &Root, _: &Window, _: &App) -> bool {
+    false
+}
+
+pub(in crate::ui) fn page_focused(_: &Root, _: &Window) -> bool {
+    false
+}
+
+pub(in crate::ui) fn panel_escape(_: &mut Root, _: &mut Window, _: &mut Context<Root>) -> bool {
+    false
 }

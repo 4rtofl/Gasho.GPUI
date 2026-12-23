@@ -91,7 +91,7 @@ impl Root {
         }
         if self.keys_owned()
             || self.detail_ref().is_some_and(|d| d.viewing())
-            || (self.terminal_focused(window) && !event.keystroke.modifiers.platform)
+            || (self.keys_go_out(window) && !event.keystroke.modifiers.platform)
             || self.composing_in_focus(window, cx)
         {
             return;

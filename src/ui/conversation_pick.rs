@@ -1064,7 +1064,7 @@ impl Root {
             };
             (detail.card_picks).press(event.position, event.modifiers.shift, clicks);
         }
-        if self.terminal_focused(window) {
+        if self.keys_go_out(window) {
             window.focus(&self.focus, cx);
         }
         cx.notify();

@@ -256,10 +256,14 @@ pub fn load(path: &Path) -> io::Result<Option<Config>> {
 
 /// Writes `config`, readable by the user alone on Unix: the token lets anyone holding it act as this device.
 pub fn save(path: &Path, config: &Config) -> io::Result<()> {
+    write_private(path, &serde_json::to_vec_pretty(config)?)
+}
+
+/// Writes `json` at `path`, readable by the user alone on Unix.
+pub(crate) fn write_private(path: &Path, json: &[u8]) -> io::Result<()> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         create_dir(dir)?;
     }
-    let json = serde_json::to_vec_pretty(config)?;
     let mut options = fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -269,10 +273,10 @@ pub fn save(path: &Path, config: &Config) -> io::Result<()> {
         let file = options.open(path)?;
         // `mode` applies only to a file it creates: one written before keeps its own until set here.
         file.set_permissions(fs::Permissions::from_mode(0o600))?;
-        io::Write::write_all(&mut &file, &json)
+        io::Write::write_all(&mut &file, json)
     }
     #[cfg(not(unix))]
-    io::Write::write_all(&mut options.open(path)?, &json)
+    io::Write::write_all(&mut options.open(path)?, json)
 }
 
 // Only the folders it creates get 0700: one that is there already (a GASHO_GPUI_CONFIG in /tmp) belongs to others too.

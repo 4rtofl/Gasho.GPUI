@@ -49,6 +49,8 @@ use super::{
 };
 
 pub(super) mod account_add;
+#[cfg(feature = "canary")]
+mod browser_data;
 mod bulk_remove;
 #[cfg(all(test, target_os = "linux"))]
 mod key_tests;
@@ -68,6 +70,8 @@ pub(super) mod switch_account;
 mod text_tests;
 use super::accounts::unified::{self, Provider};
 pub use account_add::AccountAdd;
+#[cfg(feature = "canary")]
+pub use browser_data::BrowserData;
 use bulk_remove::BulkRemove;
 pub use plugin_confirm::{PluginAsk, PluginConfirm};
 pub use reaction::ReactionDialog;
@@ -136,6 +140,9 @@ pub enum Dialog {
     /// 「アカウントを切り替え」 of a session's 「＋」 (the trial feature session-account-switch, 4rtofl/Gasho.Epic#994).
     #[cfg(feature = "canary")]
     SwitchAccount(SwitchAccount),
+    /// Clearing what the IntegratedBrowser of a session keeps (integrated-browser, 4rtofl/Gasho.Epic#1554).
+    #[cfg(feature = "canary")]
+    BrowserData(BrowserData),
 }
 
 /// Registering repositories with each working server and taking them off.
@@ -390,6 +397,8 @@ impl Dialog {
             Self::ScreenGrant(d) => d.busy.is_some(),
             #[cfg(feature = "canary")]
             Self::SwitchAccount(d) => d.busy.is_some(),
+            #[cfg(feature = "canary")]
+            Self::BrowserData(d) => d.busy.is_some(),
             Self::Plugin(_) | Self::PluginDetail(_) => false,
         }
     }
@@ -444,6 +453,8 @@ impl Dialog {
             Self::ScreenGrant(d) => d.connection_lost(),
             #[cfg(feature = "canary")]
             Self::SwitchAccount(d) => d.connection_lost(),
+            #[cfg(feature = "canary")]
+            Self::BrowserData(d) => d.connection_lost(),
             Self::Plugin(_) | Self::PluginDetail(_) => {}
         }
     }
@@ -723,6 +734,10 @@ impl Dialog {
 
     /// Whether it asks to confirm what was picked (gasho-web's `AlertDialog`): its cancel has the focus as it opens.
     fn confirms(&self) -> bool {
+        #[cfg(feature = "canary")]
+        if matches!(self, Self::BrowserData(_)) {
+            return true;
+        }
         matches!(
             self,
             Self::WorktreeRemove(_)
@@ -897,6 +912,11 @@ impl Dialog {
             Self::ScreenGrant(d) => stops.extend(d.stops(live).into_iter().map(|(c, usable)| control(c, usable))),
             #[cfg(feature = "canary")]
             Self::SwitchAccount(d) => stops.extend(d.stops(live).into_iter().map(|(c, usable)| control(c, usable))),
+            #[cfg(feature = "canary")]
+            Self::BrowserData(d) => {
+                let free = d.busy.is_none();
+                stops.extend([control(Control::Cancel, free), control(Control::Confirm, free)]);
+            }
             _ => return None,
         }
         Some(stops)
@@ -1409,6 +1429,8 @@ pub fn render(
             None,
             cx,
         ),
+        #[cfg(feature = "canary")]
+        Dialog::BrowserData(d) => modal("browser-data", 448., browser_data::render(d, focus, cx), None, cx),
         #[cfg(feature = "canary")]
         Dialog::Schedule(d) => modal("schedule-dialog", 352., schedule::render(d, focus, cx), None, cx),
         Dialog::Reaction(d) => modal(
@@ -4363,6 +4385,9 @@ impl Root {
             }
             // Answered over HTTP, in `devices`.
             Dialog::DeviceRename(_) | Dialog::DeviceRevoke(_) => return,
+            // Answered in `browser_panel`.
+            #[cfg(feature = "canary")]
+            Dialog::BrowserData(_) => return,
             // Answered in `devices`.
             Dialog::DeviceUpdate(_) | Dialog::DeviceRegister(_) => return,
             Dialog::RepoUnregister(d) => match d.answered(request_id, result) {
