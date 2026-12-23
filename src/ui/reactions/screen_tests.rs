@@ -1547,7 +1547,10 @@ fn a_link_of_a_reaction_s_conversation_is_opened_in_sight_and_not_under_the_mess
     let reply = "一つの段落。\n\n".repeat(60) + "[手順の頁](https://a.example/steps)";
     root.update(cx, |root, _| {
         let detail = live(root).detail.as_mut().expect("the conversation is open");
+        // Its turns asked for, and none told: the conversation shown whole.
+        detail.transcript_error = None;
         detail.transcript.loaded = true;
+        detail.transcript.asked_turns = true;
         detail.transcript.entries = serde_json::from_value(json!([
             said("u0", "user", "調べて"),
             said("a0", "assistant", &reply),
@@ -1569,7 +1572,7 @@ fn a_link_of_a_reaction_s_conversation_is_opened_in_sight_and_not_under_the_mess
     let press = |cx: &mut VisualTestContext, y: Pixels| {
         let from = link(cx);
         cx.simulate_event(ScrollEvent {
-            position: point(message_box.left() - px(10.), message_box.top() - px(200.)),
+            position: message_box.origin + point(px(10.), px(-200.)),
             delta: ScrollDelta::Pixels(point(px(0.), y - from.y)),
             ..Default::default()
         });
