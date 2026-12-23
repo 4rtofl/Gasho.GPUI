@@ -354,14 +354,26 @@ fn a_single_line_buffer_drops_line_breaks_and_controls() {
     assert_eq!(buffer.text(), "abcdexy");
     buffer.replace_text_in_range(None, "\r\n");
     assert_eq!(buffer.text(), "abcdexy");
+    buffer.paste("A1\tB1\u{1b}");
+    assert_eq!(buffer.text(), "abcdexyA1B1");
 }
 
 #[test]
-fn a_multiline_buffer_keeps_line_breaks_as_newlines() {
+fn a_multiline_buffer_keeps_line_breaks_as_newlines_and_tabs() {
     let mut buffer = multi("a\r\nb\rc\nd\te\u{7}");
-    assert_eq!(buffer.text(), "a\nb\nc\nde");
+    assert_eq!(buffer.text(), "a\nb\nc\nd\te");
     buffer.paste("x\r\ny");
-    assert_eq!(buffer.text(), "a\nb\nc\ndex\ny");
+    assert_eq!(buffer.text(), "a\nb\nc\nd\tex\ny");
+}
+
+// Two cells of a spreadsheet, and lines indented with tabs.
+#[test]
+fn a_multiline_buffer_takes_pasted_tabs_as_they_are() {
+    let mut buffer = multi("");
+    buffer.paste("A1\tB1");
+    assert_eq!(buffer.text(), "A1\tB1");
+    buffer.paste("\nall:\n\tgo build\u{1b}\u{7f}");
+    assert_eq!(buffer.text(), "A1\tB1\nall:\n\tgo build");
 }
 
 #[test]
@@ -498,6 +510,81 @@ fn moving_and_deleting_cross_line_breaks() {
     buffer.move_left(false);
     buffer.delete();
     assert_eq!(buffer.text(), "あい");
+}
+
+// --- characters of several `char`s ---
+
+/// A flag, a heart, a family, a thumb with its skin tone, and "が" with its mark apart.
+const CLUSTERS: [&str; 5] = [
+    "\u{1f1ef}\u{1f1f5}",
+    "\u{2764}\u{fe0f}",
+    "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}",
+    "\u{1f44d}\u{1f3fd}",
+    "か\u{3099}",
+];
+
+#[test]
+fn backspace_and_delete_take_a_character_of_several_chars_whole() {
+    for cluster in CLUSTERS {
+        let text = format!("a{cluster}b");
+        let mut buffer = multi_at(&text, 1 + cluster.len());
+        buffer.backspace();
+        assert_eq!(buffer.text(), "ab", "Backspace after {cluster}");
+        assert_eq!(buffer.cursor(), 1);
+        let mut buffer = multi_at(&text, 1);
+        buffer.delete();
+        assert_eq!(buffer.text(), "ab", "Delete before {cluster}");
+        assert_eq!(buffer.cursor(), 1);
+    }
+}
+
+// Flags are pairs of the same kind of `char`: which two make one is told only from the start of their row.
+#[test]
+fn flags_in_a_row_are_deleted_one_at_a_time() {
+    let (japan, france) = ("\u{1f1ef}\u{1f1f5}", "\u{1f1eb}\u{1f1f7}");
+    let mut buffer = multi(&[japan, france, japan].concat());
+    buffer.backspace();
+    assert_eq!(buffer.text(), [japan, france].concat());
+    buffer.move_left(false);
+    assert_eq!(buffer.cursor(), japan.len());
+    buffer.delete();
+    assert_eq!(buffer.text(), japan);
+}
+
+#[test]
+fn an_arrow_steps_over_a_character_of_several_chars_once() {
+    for cluster in CLUSTERS {
+        // From the end of a line to the start of the next, the line break is one step of its own.
+        let text = format!("{cluster}\n{cluster}");
+        let stops = [0, cluster.len(), cluster.len() + 1, text.len()];
+        let mut buffer = multi_at(&text, 0);
+        for stop in &stops[1..] {
+            buffer.move_right(false);
+            assert_eq!(buffer.cursor(), *stop, "→ over {cluster}");
+        }
+        for stop in stops[..3].iter().rev() {
+            buffer.move_left(false);
+            assert_eq!(buffer.cursor(), *stop, "← over {cluster}");
+        }
+        buffer.move_right(true);
+        assert_eq!(buffer.selected_text(), Some(cluster), "Shift+→ over {cluster}");
+    }
+}
+
+#[test]
+fn undo_puts_a_deleted_character_of_several_chars_back_whole() {
+    for cluster in CLUSTERS {
+        let mut buffer = multi("見て :name");
+        let text = format!("見て {cluster}");
+        buffer.edit_text_at(&text, text.len());
+        buffer.backspace();
+        assert_eq!(buffer.text(), "見て ");
+        assert!(buffer.undo());
+        assert_eq!(buffer.text(), text);
+        assert_eq!(buffer.cursor(), text.len());
+        assert!(buffer.redo());
+        assert_eq!(buffer.text(), "見て ");
+    }
 }
 
 // --- edges ---

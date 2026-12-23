@@ -13,7 +13,7 @@ import { test } from "node:test";
 import { APP, APP_IDENTIFIER, APP_ZIP, appProblems, makeApp, zipApp } from "./app.ts";
 import { appSignatureProblems } from "./check-release.ts";
 import { LICENSES, readZip } from "./pack.ts";
-import { APPLE_SECRETS, appleSigning, codesignArgs, designated, developerIdProblem, developerIdRequirement, IDENTIFIER, notarytoolArgs, notaryResult, SIGNED, signatureProblems, signedCode, signedProblems, signingOf, signRelease, staplerArgs, trialProblem, unsignedWarning } from "./sign.ts";
+import { APPLE_SECRETS, appleSigning, codesignArgs, designated, ENTITLEMENTS, developerIdProblem, developerIdRequirement, IDENTIFIER, notarytoolArgs, notaryResult, SIGNED, signatureProblems, signedCode, signedProblems, signingOf, signRelease, staplerArgs, trialProblem, unsignedWarning } from "./sign.ts";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const TEAM = "ABCDE12345";
@@ -144,6 +144,20 @@ test("codesign signs with the hardened runtime and the identifier, with Apple's 
   assert.deepEqual(codesignArgs("/d/gasho-gpui", IDENTIFIER, "ABC", "/k/signing.keychain-db", false), ["--force", "--options", "runtime", "--timestamp=none", "--identifier", IDENTIFIER, "--keychain", "/k/signing.keychain-db", "--sign", "ABC", "/d/gasho-gpui"]);
 });
 
+// 4rtofl/Gasho.GPUI#631 完了の条件 11: the signed gasho-gpui may run the code wasmtime compiles (the app parts).
+test("gasho-gpui is signed with the entitlements to run the code wasmtime compiles", () => {
+  const args = codesignArgs("/d/gasho-gpui", IDENTIFIER, "ABC", "/k/signing.keychain-db", false, ENTITLEMENTS["gasho-gpui"]);
+  const i = args.indexOf("--entitlements");
+  assert.ok(i > 0 && args[i + 1].endsWith(path.join("scripts", "gasho-gpui.entitlements")), args.join(" "));
+  assert.equal(args.at(-1), "/d/gasho-gpui");
+  assert.deepEqual(Object.keys(ENTITLEMENTS), Object.keys(SIGNED));
+  const plist = fs.readFileSync(ENTITLEMENTS["gasho-gpui"], "utf8");
+  assert.match(plist, /<key>com\.apple\.security\.cs\.allow-jit<\/key>\s*<true\/>/);
+  // CI's Mac runs a component without this one too (ci.yml): a Mac with System Integrity Protection on kills gasho-gpui
+  // as a component runs (4rtofl/Gasho.Epic#1319, as gasho-daemon's: Gasho.Daemon#382).
+  assert.match(plist, /<key>com\.apple\.security\.cs\.allow-unsigned-executable-memory<\/key>\s*<true\/>/);
+});
+
 test("notarytool is given the App Store Connect API key as a file, its ID and issuer, and waits for Apple's answer", () => {
   const auth = { key: "/t/AuthKey.p8", keyId: "KEY1234567", issuer: "issuer" };
   assert.deepEqual(notarytoolArgs("submit", "/t/notarize.zip", auth), ["notarytool", "submit", "/t/notarize.zip", "--key", "/t/AuthKey.p8", "--key-id", "KEY1234567", "--issuer", "issuer", "--wait", "--timeout", "30m", "--output-format", "json"]);
@@ -203,8 +217,11 @@ test("darwin's build is signed with Developer ID only when the six secrets reach
 
 test("the notarization's ticket is stapled to the app, once Apple has notarized it, and to nothing else", () => {
   const app = { file: `/t/${APP}`, identifier: APP_IDENTIFIER };
-  assert.deepEqual(signedCode("/d", app), [{ file: path.join("/d", "gasho-gpui"), identifier: IDENTIFIER }, app]);
-  assert.deepEqual(signedCode("/d"), [{ file: path.join("/d", "gasho-gpui"), identifier: IDENTIFIER }]);
+  // The app runs gasho-gpui, and so the code wasmtime compiles: it has gasho-gpui's entitlements.
+  const entitlements = ENTITLEMENTS["gasho-gpui"];
+  const program = { file: path.join("/d", "gasho-gpui"), identifier: IDENTIFIER, entitlements };
+  assert.deepEqual(signedCode("/d", app), [program, { ...app, entitlements }]);
+  assert.deepEqual(signedCode("/d"), [program]);
   assert.deepEqual(staplerArgs("staple", app.file), ["stapler", "staple", app.file]);
   assert.deepEqual(staplerArgs("validate", app.file), ["stapler", "validate", app.file]);
 });
@@ -246,6 +263,9 @@ test("on macOS, the app is signed as a trial and ad hoc, and its signature holds
       execFileSync("ditto", ["-x", "-k", zip, opened]);
       execFileSync("codesign", ["--verify", "--strict", "--verbose=2", path.join(opened, APP)], { stdio: "inherit" });
       assert.equal(execFileSync(path.join(opened, APP, "Contents/MacOS/gasho-gpui"), { encoding: "utf8" }), "runs\n");
+      // The hardened runtime (a trial's) asks for gasho-gpui's entitlements; an ad hoc signature is without either.
+      const given = execFileSync("codesign", ["-d", "--entitlements", "-", path.join(opened, APP)], { encoding: "utf8" });
+      for (const key of ["allow-jit", "allow-unsigned-executable-memory"]) assert.equal(given.includes(`com.apple.security.cs.${key}`), how === "trial", `${how}: ${key}`);
       // check-release.ts takes a trial's as a trial's, and neither as Developer ID's (no ticket is stapled to it).
       assert.deepEqual(appSignatureProblems(zip, "", undefined), [], how);
       assert.equal(appSignatureProblems(zip, "trial", undefined).length === 0, how === "trial", how);
