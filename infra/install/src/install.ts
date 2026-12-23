@@ -21,8 +21,9 @@
 //
 // stable.json is the main branch's of 4rtofl/Gasho.Epic, read without a token (that repository is public too):
 // {"epic": "<commit>", …, "gpui": "x.y.z"}. People make a release the Stable one by writing its version there. While it
-// has no gpui, or is not there (404), /gpui/stable/latest.json is 404; when it cannot be read, or its gpui is not a
-// version of Stable, it is 502 (not cached), so that Gasho Canary is never answered as Gasho.
+// has no gpui, or is not there (404), /gpui/stable/latest.json is 404; when it cannot be read within 5
+// seconds, or its gpui is not a version of Stable, it is 502 (not cached): never a redirect to stable.json, which is no
+// manifest.json, nor Gasho Canary answered as Gasho.
 
 /** The versions: x.y.z, the way scripts/release.ts makes them. */
 export const VERSION_RE = /^\d{1,9}\.\d{1,9}\.\d{1,9}$/;
@@ -34,6 +35,8 @@ export const ARCHIVES = ["gasho-gpui-darwin-arm64.tar.gz", "gasho-gpui-darwin-ar
 /** How long an answer from GitHub is kept, in seconds: a file, and the 404 of one that is not there (yet). */
 export const FOUND_TTL = 300;
 export const MISSING_TTL = 60;
+/** How long GitHub is waited for, until the whole file is here, in milliseconds. */
+const TIMEOUT_MS = 5_000;
 
 export const TEXT = "text/plain; charset=utf-8";
 export const JSON_TYPE = "application/json";
@@ -112,9 +115,21 @@ export function stableVersion(text: string): string | undefined | null {
 
 /** Answers /gpui/stable/latest.json: reads stable.json, then the manifest.json of the release it names. */
 async function fromStable(env: Env, releases: string, fetcher: typeof fetch, log: (s: string) => void): Promise<Response> {
-	const res = await fromGitHub({ kind: "fetch", url: env.STABLE, type: JSON_TYPE }, fetcher, log);
-	if (res.status !== 200) return res;
-	const version = stableVersion(await res.text());
+	let text: string;
+	try {
+		const res = await fetcher(env.STABLE, { headers: { "User-Agent": "gasho-gpui-install" }, redirect: "follow", signal: AbortSignal.timeout(TIMEOUT_MS) });
+		if (res.status !== 200) {
+			await res.body?.cancel();
+			if (res.status === 404) return notFound();
+			log(`GET ${env.STABLE}: HTTP ${res.status}`);
+			return badGateway();
+		}
+		text = await res.text();
+	} catch (e) {
+		log(`GET ${env.STABLE} failed: ${e instanceof Error ? e.message : String(e)}`);
+		return badGateway();
+	}
+	const version = stableVersion(text);
 	if (version === undefined) return notFound();
 	if (version === null) {
 		log(`${env.STABLE} names no version of Gasho (Stable) in gpui`);

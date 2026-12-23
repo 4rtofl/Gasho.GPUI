@@ -30,7 +30,7 @@ SPDX-License-Identifier: MPL-2.0
 - Stable の版は、4rtofl/Gasho.Epic の main の `stable.json`（`wrangler.jsonc` の `vars.STABLE`）の `gpui` を読む（[4rtofl/Gasho.Epic#1017](https://github.com/4rtofl/Gasho.Epic/issues/1017)）。トークンは持たない（Gasho.Epic は公開）。Stable のリリースを確かめてから、人が `gpui` に版を書く PR をマージすると、その版に切り替わる
 - 答えは、ほかと同じくパスをキーに Cache API に置く（200 は 5 分、404 は 1 分）。`stable.json` が書き換わってから新しい版を返すまで、raw.githubusercontent.com のキャッシュ（5 分ほど）と合わせて、最長 10 分ほどかかる
 - `stable.json` に `gpui` が無いあいだ・`stable.json` が無いとき・`gpui` の版のリリースが無いときは 404（1 分キャッシュ）
-- `stable.json` が読めない（404 のほかの失敗・つながらない）、JSON のオブジェクトでない、`gpui` が `x.y.z` の版でない、z が 100 未満（Canary の版）のときは 502（キャッシュしない）。ログに理由を出す
+- `stable.json` が読めない（404 のほかの失敗・つながらない・5 秒のうちに読み終えない）、JSON のオブジェクトでない、`gpui` が `x.y.z` の版でない、z が 100 未満（Canary の版）のときは 502（キャッシュしない）。`stable.json` へは転送しない。ログに理由を出す
 - `/gpui/latest.json` は `stable.json` を読まない。GitHub の `releases/latest` を返すので、Stable のリリースには latest の印を付けない
 
 ## デプロイの手順
