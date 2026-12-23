@@ -594,6 +594,8 @@ struct ConversationKey {
     pending: Vec<(String, PendingState, bool)>,
     chat_text_size: u16,
     sent_prompts: bool,
+    /// A panel lies over it.
+    covered: bool,
     sent_highlight: Option<usize>,
     composer_height: Pixels,
     files: Files,
@@ -644,6 +646,7 @@ impl Root {
             pending,
             chat_text_size: self.chat_text_size,
             sent_prompts: self.popover == Some(Popover::SentPrompts),
+            covered: super::trial::panel_over_conversation(self),
             sent_highlight: detail.sent_highlight,
             composer_height: detail.composer_height,
             files: Files {
@@ -715,6 +718,7 @@ fn draw_conversation(root: &mut Root, window: &mut Window, cx: &mut Context<Root
         layer: Some(&root.parts.conversation_motion),
         cards: reply_card::cards_of(live),
         wide: window.viewport_size().width >= gpui::px(reply_card::WIDE),
+        covered: super::trial::panel_over_conversation(root),
     };
     let clock = Clock::new(now_ms());
     let area = detail::render_transcript_area(live, detail, &view, &clock, cx);

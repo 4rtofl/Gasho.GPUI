@@ -244,17 +244,24 @@ fn an_address_shows_its_host_apart_from_the_rest() {
 // 2 and 12.
 #[test]
 fn a_press_is_where_it_is_in_the_page_whatever_the_panel_s_width_and_the_screen_s_scale() {
+    // As near as f32 has it.
+    let near = |found: (f32, f32), at: (f32, f32)| {
+        assert!(
+            (found.0 - at.0).abs() < 0.001 && (found.1 - at.1).abs() < 0.001,
+            "{found:?} is not at {at:?}"
+        );
+    };
     // As large as the panel: a CSS px is one of the window's, however many pixels the image has.
     let same = PageSpace::fit((800., 85.), (560., 700.), (560., 700.)).unwrap();
-    assert_eq!(same.to_page((900., 185.)), (100., 100.));
+    near(same.to_page((900., 185.)), (100., 100.));
     // The panel has narrowed since the page was laid out.
     let shrunk = PageSpace::fit((800., 85.), (280., 700.), (560., 700.)).unwrap();
     assert_eq!(shrunk.size, (280., 350.));
-    assert_eq!(shrunk.to_page((900., 185.)), (200., 200.));
+    near(shrunk.to_page((900., 185.)), (200., 200.));
     // A page 768 wide in a panel of 384.
     let tablet = PageSpace::fit((800., 85.), (384., 600.), (768., 1200.)).unwrap();
-    assert_eq!(tablet.to_page((992., 385.)), (384., 600.));
-    assert_eq!(tablet.to_window((384., 600.)), (992., 385.));
+    near(tablet.to_page((992., 385.)), (384., 600.));
+    near(tablet.to_window((384., 600.)), (992., 385.));
     assert_eq!(
         tablet.rect_to_window(Rect {
             x: 10.,

@@ -207,7 +207,7 @@ pub(in crate::ui) fn render(root: &mut Root, window: &mut Window, cx: &mut Conte
         .into_any_element()
 }
 
-/// A button of an icon, `size` across, `lit` while what it opens is open.
+/// A button of an icon, `size` across, `lit` while what it opens is open. Without a `title`, it says nothing of itself.
 fn tool(
     id: &'static str,
     name: &'static str,
@@ -229,7 +229,7 @@ fn tool(
         .when(lit, |b| b.bg(SURFACE_RAISED()))
         .when(enabled, |b| b.cursor_pointer())
         .when(!enabled, |b| b.opacity(0.4))
-        .tooltip(tooltip::text(title))
+        .when(!title.is_empty(), |b| b.tooltip(tooltip::text(title)))
         .hover_group(id)
         .hover_now(move |b| if enabled { b.bg(SURFACE_RAISED()) } else { b })
         .child(icon(name, icon_size, color).group_hover_now(id, move |icon| {
@@ -311,13 +311,13 @@ fn tabs(root: &Root, alone: bool, layer: &Slots, cx: &Context<Root>) -> impl Int
         })
         .child(div().flex_1())
         .when(!alone, |b| {
-            let (name, title) = if full {
-                ("minimize", "会話の横に戻す")
+            let (id, name, title) = if full {
+                ("browser-beside", "minimize", "会話の横に戻す")
             } else {
-                ("maximize", "会話の場所まで広げる")
+                ("browser-full", "maximize", "会話の場所まで広げる")
             };
             b.child(
-                tool("browser-full", name, (32., 16., RADIUS_LG), title, false, true)
+                tool(id, name, (32., 16., RADIUS_LG), title, false, true)
                     .on_click(cx.listener(|root, _, _, cx| root.toggle_browser_full(cx))),
             )
             .child(
@@ -432,6 +432,8 @@ fn bar(root: &Root, alone: bool, cx: &Context<Root>) -> impl IntoElement + use<>
     let has_page = tab.is_some_and(|tab| !tab.url.is_empty());
     let button = (28., 16., RADIUS_MD);
     let small = (28., 15., RADIUS_MD);
+    // The menu opens where the button says what it is.
+    let more = if root.browser.menu { "" } else { "その他" };
     let history = |action: History| cx.listener(move |root: &mut Root, _, _, _| root.browser_history(action));
     let (name, title, action) = if loading {
         ("x", "止める", History::Stop)
@@ -465,7 +467,7 @@ fn bar(root: &Root, alone: bool, cx: &Context<Root>) -> impl IntoElement + use<>
                 .relative()
                 .flex_none()
                 .child(
-                    tool("browser-more", "ellipsis", button, "その他", root.browser.menu, ready).when(ready, |b| {
+                    tool("browser-more", "ellipsis", button, more, root.browser.menu, ready).when(ready, |b| {
                         b.on_click(cx.listener(|root, _, _, cx| root.toggle_browser_menu(cx)))
                     }),
                 )

@@ -33,6 +33,10 @@ enum Row {
     More,
 }
 
+fn more(list: &SelectList) -> String {
+    format!("はじめの {} 件だけを出しています", list.options.len())
+}
+
 /// The list open.
 pub(super) struct Menu {
     id: String,
@@ -63,8 +67,10 @@ impl Menu {
         }
         // About as wide as the longest text: a letter of a script written wide takes twice another's.
         let wide = |text: &str| text.chars().map(|c| if c.is_ascii() { 7.5 } else { 14. }).sum::<f32>();
-        let longest = (list.options.iter())
-            .map(|option| wide(&option.label))
+        let more = list.truncated.then(|| more(&list));
+        let longest = (list.options.iter().map(|option| option.label.as_str()))
+            .chain(more.as_deref())
+            .map(wide)
             .fold(0., f32::max);
         let mut chosen = list.selected.clone();
         chosen.retain(|&i| i < list.options.len());
@@ -287,7 +293,7 @@ fn render_row(menu: &Menu, row: Row, cx: &Context<Root>) -> AnyElement {
     };
     match row {
         Row::Group(i) => note(menu.list.options[i].group.clone().unwrap_or_default().into()),
-        Row::More => note(format!("はじめの {} 件だけを出しています", menu.list.options.len()).into()),
+        Row::More => note(more(&menu.list).into()),
         Row::Option(i) => {
             let option = &menu.list.options[i];
             let picked = menu.chosen.binary_search(&i).is_ok();

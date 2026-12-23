@@ -239,6 +239,11 @@ pub(in crate::ui) fn panel_is_full(root: &Root) -> bool {
     root.browser_shown() && root.browser.is_full()
 }
 
+/// Whether the panel lies over the conversation, and over what the conversation has over itself.
+pub(in crate::ui) fn panel_over_conversation(root: &Root) -> bool {
+    root.browser_shown() && root.dock_layout(root.room()).is_some_and(|dock| dock.overlay)
+}
+
 /// Whether the panel alone in a narrow window has a bar of its own in place of the top bar.
 pub(in crate::ui) fn panel_has_bar(root: &Root) -> bool {
     root.browser_shown() && root.panel_alone()

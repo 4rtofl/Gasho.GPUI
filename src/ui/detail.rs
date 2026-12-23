@@ -528,6 +528,8 @@ pub struct TranscriptView<'a> {
     pub(super) cards: Option<reply_card::CardsOf>,
     /// The window is at least 640px wide (Tailwind's `sm:`).
     pub(super) wide: bool,
+    /// A panel lies over the transcript, which has nothing over the panel.
+    pub(super) covered: bool,
 }
 
 /// A part of the transcript that goes on moving, where it is laid out.
@@ -1282,14 +1284,16 @@ fn render_transcript(
         .child(glide_frames(detail.glide.clone(), detail.scroll.clone()))
         .child(detail.text_picks.autoscroll_frames(detail.scroll.clone()))
         .child(rows)
-        .child(render_sent_prompts(
-            grouped.sent.clone(),
-            clock,
-            detail,
-            view.popover == Some(Popover::SentPrompts),
-            scale,
-            cx,
-        ))
+        .when(!view.covered, |b| {
+            b.child(render_sent_prompts(
+                grouped.sent.clone(),
+                clock,
+                detail,
+                view.popover == Some(Popover::SentPrompts),
+                scale,
+                cx,
+            ))
+        })
 }
 
 const READING_LINE: Pixels = px(120.);

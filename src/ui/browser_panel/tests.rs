@@ -667,6 +667,25 @@ fn the_list_of_a_select_is_drawn_by_the_app_and_told_as_it_is_picked() {
     assert!(!root.read_with(cx, |root, _| root.page_select_open()));
 }
 
+/// The panel over the conversation, as wide as it goes: what the conversation has over itself is not over the page.
+#[test]
+fn nothing_of_the_conversation_lies_over_the_panel_made_as_wide_as_it_goes() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, json!({}));
+    let hub = hub(&root, cx, &["browser.open"]);
+    let asked = open(&root, cx, &hub);
+    tell(&root, cx, on_page());
+    tell(&root, cx, frame(1, &asked));
+    let beside = bounds(cx, "browser-panel");
+    assert!(cx.debug_bounds("sent-prompts-pill").is_some());
+    click(&root, cx, "browser-full");
+    assert!(bounds(cx, "browser-panel").left() < beside.left() - px(300.));
+    assert_eq!(cx.debug_bounds("sent-prompts-pill"), None);
+    click(&root, cx, "browser-beside");
+    assert_eq!(bounds(cx, "browser-panel"), beside);
+    assert!(cx.debug_bounds("sent-prompts-pill").is_some());
+}
+
 /// The panel takes the conversation's place in a narrow window, with the way back in its own bar.
 #[test]
 fn in_a_narrow_window_the_browser_takes_the_conversation_s_place() {

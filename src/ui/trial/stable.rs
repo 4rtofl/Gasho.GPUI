@@ -211,6 +211,10 @@ pub(in crate::ui) fn panel_is_full(_: &Root) -> bool {
     false
 }
 
+pub(in crate::ui) fn panel_over_conversation(_: &Root) -> bool {
+    false
+}
+
 pub(in crate::ui) fn panel_has_bar(_: &Root) -> bool {
     false
 }
