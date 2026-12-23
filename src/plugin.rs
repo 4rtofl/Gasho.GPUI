@@ -85,6 +85,90 @@ pub struct DaemonState {
     pub state: PluginDaemonState,
     #[serde(default)]
     pub error: Option<String>,
+    /// What runs there is its component (plugin API 2), whose views the screens draw from their trees; false: its
+    /// daemon.js.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub wasm: bool,
+}
+
+/// How a plugin's hub part (plugin API 2) stands beside gasho-hub (`PluginInfo.hub`): only while gasho-hub runs its
+/// hub.wasm (4rtofl/Gasho.Epic#1176).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct HubState {
+    pub state: PluginDaemonState,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+/// A part of a plugin of plugin API 2 (`PluginPartKind`): where its component runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PartKind {
+    /// daemon.wasm, on every working server.
+    Daemon,
+    /// hub.wasm, beside gasho-hub.
+    Hub,
+    /// app.wasm, run by this app.
+    App,
+    /// One a newer Gasho has: never drawn.
+    #[serde(other)]
+    Unknown,
+}
+
+/// A view a plugin of plugin API 2 adds to a place (`PluginContribution`).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Contribution {
+    pub id: String,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub icon: Option<String>,
+    /// The parts that draw it, in the order an app tries them; none: the part its place belongs to.
+    #[serde(default)]
+    pub parts: Option<Vec<PartKind>>,
+}
+
+/// The parts of plugin API 2 of a plugin (gasho-plugin.json `wasm`, `PluginWasmSpec`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct WasmSpec {
+    /// The plugin API 2 its components are built for ("2.0").
+    #[serde(default)]
+    pub api: String,
+    #[serde(default)]
+    pub daemon: Option<String>,
+    #[serde(default)]
+    pub hub: Option<String>,
+    #[serde(default)]
+    pub app: Option<String>,
+    /// What they ask besides [`PluginManifest::permissions`] ("process" among them).
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub permissions: Vec<String>,
+    /// What the permission "process" may run.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub commands: Vec<String>,
+    /// What it adds to Gasho's screens, by place ("answerSelection", …), in the manifest's order.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub contributes: HashMap<String, Vec<Contribution>>,
+}
+
+/// A component of a plugin (`PluginComponent`), as gasho-hub serves it: by its SHA-256.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct PluginComponent {
+    pub part: PartKind,
+    pub sha256: String,
+    #[serde(default)]
+    pub size: u64,
+}
+
+/// What the catalog says of a plugin's parts of plugin API 2 (`CatalogPlugin.wasm`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct CatalogWasm {
+    #[serde(default)]
+    pub api: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub permissions: Vec<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub commands: Vec<String>,
 }
 
 /// The kind of a setting and what bounds its value.
@@ -175,27 +259,6 @@ fn settings_in_order<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<(
     deserializer.deserialize_any(Settings)
 }
 
-/// The parts of plugin API 2 of a plugin (gasho-plugin.json `wasm`, `PluginWasmSpec`), as far as this app reads it:
-/// what they ask, and not what they do, which is not run here.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-pub struct WasmSpec {
-    /// What they ask besides [`PluginManifest::permissions`].
-    #[serde(default, deserialize_with = "null_as_default")]
-    pub permissions: Vec<String>,
-    /// What the permission "process" may run.
-    #[serde(default, deserialize_with = "null_as_default")]
-    pub commands: Vec<String>,
-}
-
-/// What the catalog says of a plugin's parts of plugin API 2 (`CatalogPlugin.wasm`).
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-pub struct CatalogWasm {
-    #[serde(default, deserialize_with = "null_as_default")]
-    pub permissions: Vec<String>,
-    #[serde(default, deserialize_with = "null_as_default")]
-    pub commands: Vec<String>,
-}
-
 /// What a plugin asks Gasho to do, by [`permission_name`]'s names: `own`, and what its parts of plugin API 2 ask
 /// (`wasm`) that is not among it.
 fn asked(own: &[String], wasm: &[String]) -> Vec<String> {
@@ -272,6 +335,12 @@ pub struct PluginInfo {
     /// By machine id: only a plugin with a daemon part has it.
     #[serde(default, deserialize_with = "null_as_default")]
     pub daemon: HashMap<String, DaemonState>,
+    /// Its components (plugin API 2), for an app that runs a part itself: this app runs the one of part "app".
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub components: Vec<PluginComponent>,
+    /// Its hub part beside gasho-hub, while it runs one.
+    #[serde(default)]
+    pub hub: Option<HubState>,
 }
 
 impl PluginInfo {
