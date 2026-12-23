@@ -936,8 +936,11 @@ pub(super) fn bubble(live: &Live, window: &Window, cx: &mut Context<Root>) -> Op
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
+    use gpui::{TestAppContext, VisualTestContext};
     use serde_json::json;
 
+    use super::super::detail::layer_tests::Written;
+    use super::super::parts::window_for_test;
     use super::super::sidebar::heading::tests::connect;
     use super::super::tests::root_for_test;
     use super::*;
@@ -968,44 +971,68 @@ mod tests {
         }
     }
 
-    // 4rtofl/Gasho.GPUI#809 (4): a button with `confirm` asks with its text first; its event goes to the view's part
-    // once when the person says yes, and not when they cancel, nor once the view they were asked of has closed.
+    // 4rtofl/Gasho.GPUI#809 (4): a button with `confirm` asks first, as gasho-web's `ButtonPart`: the button's label
+    // over the text of its `confirm`, its lines kept, and 「やめる」 beside a button that says the label again (「確かめる」
+    // and 「続ける」 for a button with none). Its event goes to the view's part once when the person says yes, and not
+    // when they cancel, nor once the view they were asked of has closed.
     #[test]
     fn a_button_s_event_is_sent_once_the_person_says_yes_to_its_confirm() {
-        let mut app = gpui::TestAppContext::single();
-        let root = app.new(|cx| root_for_test("", "", cx));
+        let written = std::sync::Arc::new(Written::default());
+        let mut app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
+        let (root, cx) = window_for_test(&mut app, |cx| root_for_test("", "", cx));
         let event = json!({"action": "remove", "key": "b1", "value": {"tag": "none"}});
-        root.update(&mut app, |root, cx| {
+        let sent = root.update(cx, |root, cx| {
             root.live_mut().unwrap().plugin_views.open = Some(open("i1"));
-            let sent = connect(root, "plugin.view.event", cx);
-            let ask = |root: &mut Root, cx: &mut Context<Root>| {
-                root.ask_before_button("本当に消しますか？".into(), "消す".into(), true, event.clone(), cx);
-                let dialog = root.live_mut().unwrap().dialog.as_ref();
-                let Some(Dialog::PluginButton(d)) = dialog else {
-                    panic!("it asks first");
-                };
-                assert_eq!(
-                    (d.text.as_str(), d.label.as_str(), d.danger),
-                    ("本当に消しますか？", "消す", true)
+            connect(root, "plugin.view.event", cx)
+        });
+        let redraw = |cx: &mut VisualTestContext| {
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        };
+        let ask = |label: &str, cx: &mut VisualTestContext| {
+            let label = label.to_owned();
+            let event = event.clone();
+            root.update(cx, |root, cx| {
+                root.ask_before_button("本当に消しますか？\n元には戻せません。".into(), label, true, event, cx);
+                assert!(
+                    matches!(root.live_mut().unwrap().dialog, Some(Dialog::PluginButton(_))),
+                    "it asks first"
                 );
-            };
+            });
+            written.clear();
+            redraw(cx);
+        };
 
-            ask(root, cx);
-            assert_eq!(sent(), None, "nothing is sent before the answer");
-            root.close_modal(cx);
-            assert_eq!(sent(), None, "cancelled");
+        ask("消す", cx);
+        for drawn in ["消す", "本当に消しますか？", "元には戻せません。", "やめる"] {
+            assert!(written.drew(drawn), "{drawn}");
+        }
+        assert!(
+            !written.drew("確かめる") && !written.drew("続ける"),
+            "the label is the button's"
+        );
+        assert_eq!(sent(), None, "nothing is sent before the answer");
+        root.update(cx, |root, cx| root.close_modal(cx));
+        assert_eq!(sent(), None, "cancelled");
 
-            ask(root, cx);
-            root.plugin_button_yes(cx);
-            assert!(root.live_mut().unwrap().dialog.is_none(), "the dialog closes");
-            let wire = sent().expect("sent as the person says yes");
-            assert_eq!((&wire["instance"], &wire["event"]), (&json!("i1"), &event));
-            assert_eq!(sent(), None, "once");
+        ask("", cx);
+        for drawn in ["確かめる", "続ける", "やめる"] {
+            assert!(written.drew(drawn), "{drawn}, of a button with no label");
+        }
+        root.update(cx, |root, cx| root.plugin_button_yes(cx));
+        assert!(
+            root.update(cx, |root, _| root.live_mut().unwrap().dialog.is_none()),
+            "the dialog closes"
+        );
+        let wire = sent().expect("sent as the person says yes");
+        assert_eq!((&wire["instance"], &wire["event"]), (&json!("i1"), &event));
+        assert_eq!(sent(), None, "once");
 
-            ask(root, cx);
+        ask("消す", cx);
+        root.update(cx, |root, cx| {
             root.live_mut().unwrap().plugin_views.open = Some(open("i2"));
             root.plugin_button_yes(cx);
-            assert_eq!(sent(), None, "not to another view");
         });
+        assert_eq!(sent(), None, "not to another view");
     }
 }
