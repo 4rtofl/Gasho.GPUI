@@ -594,6 +594,70 @@ fn the_text_selected_in_the_page_is_copied() {
     assert_eq!(copied.as_deref(), Some("備品の一覧"));
 }
 
+// 2: the list of a `<select>`, which no frame has, is the app's: what is done in it goes to no page.
+#[test]
+fn the_list_of_a_select_is_drawn_by_the_app_and_told_as_it_is_picked() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, json!({}));
+    let hub = hub(&root, cx, &["browser.open", "browser.input", "browser.select.choose"]);
+    let asked = open(&root, cx, &hub);
+    tell(&root, cx, on_page());
+    tell(&root, cx, frame(1, &asked));
+    let body = bounds(cx, "browser-body");
+    cx.simulate_click(body.origin + point(px(60.), px(50.)), Modifiers::default());
+    assert_eq!(pressed(&hub)["input"]["type"], "mouse");
+    assert_eq!(hub()["input"]["action"], "up");
+    let list = |id: &str, more: Value| {
+        let mut list = json!({"rect": {"x": 40, "y": 40, "width": 120, "height": 24}, "selected": [0], "options": [
+            {"label": "赤"}, {"label": "青", "disabled": true}, {"label": "緑", "group": "ほか"}]});
+        list.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        json!({"type": "browser.select", "view": "v1", "tab": "t1", "id": id, "list": list})
+    };
+    tell(&root, cx, list("s1", json!({})));
+    assert!(
+        bounds(cx, "browser-select").top() >= body.top() + px(64.),
+        "under the select"
+    );
+    // One that cannot be picked is not.
+    click(&root, cx, "browser-option-1");
+    click(&root, cx, "browser-option-2");
+    assert_eq!(
+        hub(),
+        json!({"type": "browser.select.choose", "view": "v1", "tab": "t1", "id": "s1", "selected": [2]})
+    );
+    assert_eq!(cx.debug_bounds("browser-select"), None);
+
+    // By the keys, past the one that cannot be picked; any number of them, told at once.
+    tell(&root, cx, list("s2", json!({"multiple": true})));
+    cx.simulate_keystrokes("down space enter");
+    let told = hub();
+    assert_eq!((&told["id"], &told["selected"]), (&json!("s2"), &json!([0, 2])));
+
+    // Given up, by Esc and by a press out of it, which is no press in the page.
+    tell(&root, cx, list("s3", json!({})));
+    cx.simulate_keystrokes("escape");
+    let given_up = |id: &str| json!({"type": "browser.select.choose", "view": "v1", "tab": "t1", "id": id});
+    assert_eq!(hub(), given_up("s3"));
+    tell(&root, cx, list("s4", json!({})));
+    cx.simulate_click(body.bottom_right() - point(px(20.), px(20.)), Modifiers::default());
+    assert_eq!(hub(), given_up("s4"));
+
+    // Closed by the page, nothing is told; and one not open is passed over.
+    tell(&root, cx, list("s5", json!({})));
+    tell(
+        &root,
+        cx,
+        json!({"type": "browser.select", "view": "v1", "tab": "t1", "id": "s4"}),
+    );
+    assert!(root.read_with(cx, |root, _| root.select_open()));
+    tell(
+        &root,
+        cx,
+        json!({"type": "browser.select", "view": "v1", "tab": "t1", "id": "s5"}),
+    );
+    assert!(!root.read_with(cx, |root, _| root.select_open()));
+}
+
 /// The panel takes the conversation's place in a narrow window, with the way back in its own bar.
 #[test]
 fn in_a_narrow_window_the_browser_takes_the_conversation_s_place() {

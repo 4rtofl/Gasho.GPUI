@@ -170,6 +170,7 @@ fn what_is_told_of_a_view_is_read() {
         json!({"type": "browser.focus", "view": "v1", "tab": "t1", "editable": false}),
         json!({"type": "browser.selection", "view": "v1", "requestId": "r1", "tab": "t1", "text": "a"}),
         json!({"type": "browser.data.cleared", "view": "v1", "requestId": "r1"}),
+        json!({"type": "browser.select", "view": "v1", "tab": "t1", "id": "s1"}),
     ] {
         read(other);
     }
