@@ -903,10 +903,59 @@ pub struct PluginEntry<'a> {
     pub permissions: Vec<String>,
     /// Whether it has a part that runs on the working servers.
     pub daemon: bool,
+    /// Where it runs besides the screens.
+    pub runs_on: RunsOn,
     pub info: Option<&'a PluginInfo>,
     pub catalog: Option<&'a CatalogPlugin>,
     /// The catalog's newer version of the installed one.
     pub update: Option<&'a CatalogPlugin>,
+}
+
+/// Where a plugin runs besides Gasho's screens (gasho-web's 「動く場所」 of the detail).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunsOn {
+    /// Nowhere else: no part runs on the working servers nor on gasho-hub.
+    Screens,
+    /// On every working server: a `daemon` or a `wasm.daemon` (as gasho-hub's `HasDaemonPart`).
+    Machines,
+    /// On gasho-hub: a `wasm.hub`.
+    Hub,
+    /// On gasho-hub and on every working server.
+    HubAndMachines,
+    /// Not known: a plugin the catalog alone has, with parts of plugin API 2 (`wasm`) but no `daemon`, which may run
+    /// on gasho-hub or the working servers (the catalog does not say which parts it has).
+    Unknown,
+}
+
+impl RunsOn {
+    /// Where the parts in its manifest run.
+    pub fn of_manifest(manifest: &PluginManifest) -> Self {
+        let wasm = manifest.wasm.as_ref();
+        let machines = manifest.daemon.is_some() || wasm.is_some_and(|w| w.daemon.is_some());
+        let hub = wasm.is_some_and(|w| w.hub.is_some());
+        match (hub, machines) {
+            (true, true) => Self::HubAndMachines,
+            (true, false) => Self::Hub,
+            (false, true) => Self::Machines,
+            (false, false) => Self::Screens,
+        }
+    }
+
+    /// Where the catalog says it runs.
+    pub fn of_catalog(plugin: &CatalogPlugin) -> Self {
+        if plugin.daemon {
+            Self::Machines
+        } else if plugin.wasm.is_some() {
+            Self::Unknown
+        } else {
+            Self::Screens
+        }
+    }
+
+    /// Whether it runs on the working servers.
+    pub fn on_machines(self) -> bool {
+        matches!(self, Self::Machines | Self::HubAndMachines)
+    }
 }
 
 impl PluginEntry<'_> {
@@ -946,6 +995,11 @@ pub fn plugin_entries<'a>(
             let info = installed.iter().copied().find(|i| i.id == id);
             let c = listed.iter().find(|p| p.id == id);
             let m = info.map(|i| &i.manifest);
+            let runs_on = match (m, c) {
+                (Some(m), _) => RunsOn::of_manifest(m),
+                (None, Some(c)) => RunsOn::of_catalog(c),
+                (None, None) => RunsOn::Screens,
+            };
             let pick = |own: Option<&str>, theirs: Option<&str>| {
                 own.filter(|s| !s.is_empty())
                     .or(theirs.filter(|s| !s.is_empty()))
@@ -968,11 +1022,8 @@ pub fn plugin_entries<'a>(
                     (None, Some(c)) => c.asks(),
                     (None, None) => Vec::new(),
                 },
-                daemon: match (m, c) {
-                    (Some(m), _) => m.daemon.is_some(),
-                    (None, Some(c)) => c.daemon,
-                    (None, None) => false,
-                },
+                daemon: runs_on.on_machines(),
+                runs_on,
                 info,
                 catalog: c,
                 update: info.and_then(|i| updates.get(&i.id).copied()),
