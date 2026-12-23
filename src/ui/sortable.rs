@@ -6,6 +6,7 @@
 //! Pressed, an item is lifted once the pointer has moved [`DRAG_THRESHOLD`], and follows it along its list (up and
 //! down, or left and right in a row: [`Mode`]) within the area the items take up, drawn over the others; the others make room for it by [`Spring::SORT`], and let go, it settles into
 //! its place by the same spring. Esc puts the order back. Near an end of the list it is dragged in, the list scrolls.
+//! An item gone from the list meanwhile is left out; the one dragged gone, the drag ends and the order goes back.
 //!
 //! The tiles of a grid ([`Mode::Grid`]) follow the pointer every way, and go where [`grid_index`] puts them.
 //!
@@ -189,12 +190,33 @@ struct Drag<L> {
     before: Vec<String>,
     /// The order shown.
     order: Vec<String>,
+    /// Those of them not laid out yet: any other is gone from the list once it is not laid out.
+    unlaid: HashSet<String>,
     /// The first place it can go to: below the items it cannot go above.
     first: usize,
     /// When the order last changed.
     moved: Option<Instant>,
     /// A grid's tiles when it was lifted.
     grid: Option<GridPlaces>,
+}
+
+impl<L: Clone + Eq + Hash> Drag<L> {
+    /// Leaves out the items gone, by where those of the list are now laid out. Whether the item dragged is still there.
+    fn leave_out_gone(&mut self, places: &HashMap<(L, String), Bounds<Pixels>>) -> bool {
+        let laid = |id: &String| places.contains_key(&(self.list.clone(), id.clone()));
+        self.unlaid.retain(|id| !laid(id));
+        let stays = |id: &String| laid(id) || self.unlaid.contains(id);
+        if !stays(&self.id) {
+            return false;
+        }
+        if let Some(grid) = &mut self.grid {
+            let mut ids = self.before.iter();
+            grid.places.retain(|_| ids.next().is_some_and(stays));
+        }
+        self.before.retain(stays);
+        self.order.retain(stays);
+        true
+    }
 }
 
 /// A grid's tiles when one was lifted (gasho-web's `d.grid`), which [`grid_index`] judges the order by.
@@ -271,12 +293,22 @@ impl<L: Clone + Eq + Hash + 'static> Sorter<L> {
     /// The item `id` of `list` pressed at `at`, the items of `list` being `order`, of which it cannot go above the
     /// first `first`. Only an item laid out already can be.
     pub(super) fn press(&mut self, list: L, id: &str, order: Vec<String>, first: usize, at: Point<Pixels>) {
+        if !self.dragging() {
+            // The release after Esc is not always heard: this press's click is one on the item.
+            self.swallow = false;
+        }
         if self.drag.is_some() || !order.iter().any(|i| i == id) {
             return;
         }
-        let Some(place) = self.shared.borrow().places.get(&(list.clone(), id.to_owned())).copied() else {
+        let shared = self.shared.borrow();
+        let Some(place) = shared.places.get(&(list.clone(), id.to_owned())) else {
             return;
         };
+        let unlaid = order
+            .iter()
+            .filter(|&id| !shared.places.contains_key(&(list.clone(), id.clone())))
+            .cloned()
+            .collect();
         self.drag = Some(Drag {
             list,
             id: id.to_owned(),
@@ -286,6 +318,7 @@ impl<L: Clone + Eq + Hash + 'static> Sorter<L> {
             started: false,
             before: order.clone(),
             order,
+            unlaid,
             first,
             moved: None,
             grid: None,
@@ -303,8 +336,12 @@ impl<L: Clone + Eq + Hash + 'static> Sorter<L> {
             if f32::from(gone.x).hypot(f32::from(gone.y)) < DRAG_THRESHOLD {
                 return false;
             }
-            d.started = true;
             let mut shared = self.shared.borrow_mut();
+            if !d.leave_out_gone(&shared.places) {
+                self.drag = None;
+                return false;
+            }
+            d.started = true;
             shared.active = Some((d.list.clone(), d.id.clone()));
             if self.mode == Mode::Grid {
                 let places: Option<Vec<Bounds<Pixels>>> = d
@@ -331,12 +368,19 @@ impl<L: Clone + Eq + Hash + 'static> Sorter<L> {
 
     /// Follows the pointer, as the view draws the items again: scrolls the list near its ends, shows the item dragged
     /// under the pointer, and changes the order where it is over another place. Whether to draw them again at the next
-    /// frame (it scrolls, or the order is to change once [`MOVE_INTERVAL`] has passed).
+    /// frame (it scrolls, or the order is to change once [`MOVE_INTERVAL`] has passed). The item dragged gone, the drag
+    /// ends.
     pub(super) fn frame(&mut self, now: Instant) -> bool {
         let Some(d) = self.drag.as_mut().filter(|d| d.started) else {
             return false;
         };
         let mut shared = self.shared.borrow_mut();
+        if !d.leave_out_gone(&shared.places) {
+            drop(shared);
+            self.drag = None;
+            self.end();
+            return false;
+        }
         let mut again = false;
         // Worked out as a list's: a row's turned to lie as one, and what shows turned back.
         let mode = self.mode;
@@ -419,17 +463,20 @@ impl<L: Clone + Eq + Hash + 'static> Sorter<L> {
         self.shared.borrow_mut().places.clear();
     }
 
-    /// The button was let go: the drop, once the item was dragged.
+    /// The button was let go: the drop, once the item was dragged and unless it is gone.
     pub(super) fn release(&mut self) -> Option<Dropped<L>> {
-        let d = self.drag.take()?;
-        d.started.then(|| {
-            self.end();
-            Dropped {
-                list: d.list,
-                id: d.id,
-                before: d.before,
-                order: d.order,
-            }
+        let mut d = self.drag.take()?;
+        if !d.started {
+            return None;
+        }
+        self.end();
+        // Items may have gone since the last frame.
+        let there = d.leave_out_gone(&self.shared.borrow().places);
+        there.then(|| Dropped {
+            list: d.list,
+            id: d.id,
+            before: d.before,
+            order: d.order,
         })
     }
 
