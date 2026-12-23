@@ -153,7 +153,7 @@ test("gasho-gpui is signed with the entitlements to run the code wasmtime compil
   assert.deepEqual(Object.keys(ENTITLEMENTS), Object.keys(SIGNED));
   const plist = fs.readFileSync(ENTITLEMENTS["gasho-gpui"], "utf8");
   assert.match(plist, /<key>com\.apple\.security\.cs\.allow-jit<\/key>\s*<true\/>/);
-  // CI's Mac runs a component without this one too (ci.yml): a Mac with System Integrity Protection on kills gasho-gpui
+  // CI's Mac runs a component without this one too (darwin-check.yml): a Mac with System Integrity Protection on kills gasho-gpui
   // as a component runs (4rtofl/Gasho.Epic#1319, as gasho-daemon's: Gasho.Daemon#382).
   assert.match(plist, /<key>com\.apple\.security\.cs\.allow-unsigned-executable-memory<\/key>\s*<true\/>/);
 });
@@ -215,14 +215,13 @@ test("darwin's build is signed with Developer ID only when the six secrets reach
     assert.ok(!/APPLE_/.test(text), `${f} has no secret of Apple`);
   }
   // CI signs a build of its own (dev) with a trial's certificate, and checks it so, and that it starts.
-  const ci = fs.readFileSync(path.join(ROOT, ".github/workflows/ci.yml"), "utf8");
-  const build = step(ci, "other", "node scripts/native.ts", 2);
+  const ci = fs.readFileSync(path.join(ROOT, ".github/workflows/darwin-check.yml"), "utf8");
+  const build = step(ci, "darwin", "node scripts/native.ts");
   assert.match(build, /GASHO_SIGNING: trial/);
   assert.match(build, /GASHO_NATIVE_PROFILE: dev/);
-  assert.match(build, /if: matrix\.platform == 'darwin-arm64'/);
-  assert.match(step(ci, "other", "node scripts/check-release.ts", 2), /GASHO_SIGNING_REQUIRED: trial/);
-  assert.match(step(ci, "other", "node scripts/check-launch.ts", 2), /if: matrix\.platform == 'darwin-arm64'/);
-  assert.match(step(ci, "other", "node --test scripts/sign.test.ts"), /if: matrix\.platform == 'darwin-arm64'/);
+  assert.match(step(ci, "darwin", "node scripts/check-release.ts"), /GASHO_SIGNING_REQUIRED: trial/);
+  assert.ok(step(ci, "darwin", "node scripts/check-launch.ts"));
+  assert.ok(step(ci, "darwin", "node --test scripts/sign.test.ts"));
 });
 
 test("the notarization's ticket is stapled to the app, once Apple has notarized it, and to nothing else", () => {

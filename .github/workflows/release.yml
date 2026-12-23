@@ -26,8 +26,10 @@
 # zipped there: the release job carries the zip as it is.
 #
 # This is Gasho Canary's release. Gasho's (Stable) is cut from its versions by hand (stable.yml). The plan job decides what
-# to release, and the jobs that build and publish are the same for both (release-build.yml). They build from the commit the
-# plan chose (ref): the gitlink, or a tag of an earlier run still to publish.
+# to release, the macos job lets it go on only when the macOS check of that commit passed (on main, or here when it has no
+# result: macos-gate.yml; while main still checks it, nothing is released, and the next run looks again), and the jobs that
+# build and publish are the same for both (release-build.yml). All build from the commit the plan chose (ref): the gitlink,
+# or a tag of an earlier run still to publish.
 name: Release
 
 on:
@@ -66,11 +68,24 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+  macos:
+    needs: plan
+    if: needs.plan.outputs.todo == 'true'
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      statuses: write # the result of the check, when it runs here
+    uses: ./.github/workflows/macos-gate.yml
+    with:
+      ref: ${{ needs.plan.outputs.ref }}
+
   # Gasho Canary: the release had the Beta features on for everyone before the two apps were released apart, and Gasho (the
   # default build) has none of them (docs/canary.md).
   build:
-    needs: plan
-    if: needs.plan.outputs.todo == 'true'
+    needs: [plan, macos]
+    # Not success(), which the check left out of macos-gate.yml (a result was there) could make false.
+    if: ${{ !cancelled() && needs.macos.result == 'success' && needs.macos.outputs.ready == 'true' }}
     uses: ./.github/workflows/release-build.yml
     with:
       features: canary
