@@ -10,7 +10,7 @@
 //!
 //! egpui's button is an entity, kept here by the `id` it is drawn with: what it is given is set on it as it changes.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use egpui::motion::{Spring, Tween};
@@ -26,6 +26,27 @@ use super::theme::{
 
 /// An action of the button or its menu.
 pub(super) type Act = Rc<dyn Fn(&mut Window, &mut App)>;
+
+thread_local! {
+    /// The button whose menu is open, by its `id`.
+    static OPEN: Cell<Option<&'static str>> = const { Cell::new(None) };
+}
+
+/// Whether the menu of a split button is open, which has the keys from the frame it opens in: gpui counts a focus in
+/// what it is drawn in by the frame drawn last, so its own only once it is drawn (4rtofl/Gasho.Epic#1546). As it
+/// opens, [`super::Root`] is drawn, and would give the keys to another field.
+pub(super) fn menu_open() -> bool {
+    OPEN.with(|open| open.get().is_some())
+}
+
+/// The menu of `id` is closed.
+fn closed(id: &'static str) {
+    OPEN.with(|open| {
+        if open.get() == Some(id) {
+            open.set(None);
+        }
+    });
+}
 
 /// An action of the menu (`SplitButtonOption`).
 #[derive(Clone)]
@@ -101,9 +122,17 @@ struct Actions {
 }
 
 struct Kept {
+    id: &'static str,
     button: Entity<EgpuiSplitButton>,
     actions: Rc<RefCell<Actions>>,
     shown: Option<Shown>,
+}
+
+/// A button no longer drawn has no menu open.
+impl Drop for Kept {
+    fn drop(&mut self) {
+        closed(self.id);
+    }
 }
 
 impl RenderOnce for Host {
@@ -145,12 +174,20 @@ impl RenderOnce for Host {
                     .highlight_on_pointer_open(false)
                     .metrics(metrics)
                     .motion(motion)
+                    .on_open_change(move |open, _, _| {
+                        if *open {
+                            OPEN.with(|o| o.set(Some(id)));
+                        } else {
+                            closed(id);
+                        }
+                    })
                     .on_click(move |_, window, cx| {
                         let main = run.borrow().main.clone();
                         main(window, cx);
                     })
             });
             Kept {
+                id,
                 button,
                 actions,
                 shown: None,
@@ -186,6 +223,7 @@ impl RenderOnce for Host {
                 button.set_colors(move |c| colors(look, c), cx);
                 if !enabled {
                     button.set_open(false, window, cx);
+                    closed(id);
                 }
             });
             kept.update(cx, |kept, _| kept.shown = Some(shown));
