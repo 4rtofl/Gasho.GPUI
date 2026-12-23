@@ -429,6 +429,8 @@ fn comments_wait_in_the_stack_while_a_card_takes_the_place_of_the_message_box() 
         root.notice = None;
         root.browser.comments.post_now = true;
     });
+    // The band of the notice is gone from over the panel.
+    redraw(&root, cx);
     pick(&root, cx, &hub, "b", (100., 170.));
     write(&root, cx, "二つ目");
     not_sent(&root, cx, 2);
