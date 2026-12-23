@@ -139,7 +139,7 @@ impl Root {
         if !self.send_control(to) {
             return;
         }
-        self.agent_is(match to {
+        let now = match to {
             Control::User => {
                 self.browser.taken.insert(of);
                 self.browser.focus_page = true;
@@ -149,7 +149,8 @@ impl Root {
                 self.browser.taken.remove(&of);
                 AgentState::Acting
             }
-        });
+        };
+        self.agent_is(now);
         self.leave_page_to_agent(cx);
         self.browser_changed(cx);
     }
