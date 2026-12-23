@@ -22,7 +22,7 @@ use super::*;
 const PIXEL: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
 /// A window on the session s1 of box, which `machine` says more of, with s2 beside it.
-fn window(app: &mut TestAppContext, machine: Value) -> (Entity<Root>, &mut VisualTestContext) {
+pub(super) fn window(app: &mut TestAppContext, machine: Value) -> (Entity<Root>, &mut VisualTestContext) {
     let mut m1 = json!({
         "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.99.0", "canBrowser": true,
         "sessions": [
@@ -46,7 +46,7 @@ fn window(app: &mut TestAppContext, machine: Value) -> (Entity<Root>, &mut Visua
     (root, cx)
 }
 
-fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
+pub(super) fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
     for _ in 0..3 {
         root.update(cx, |root, cx| {
             cx.notify();
@@ -56,17 +56,17 @@ fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
     }
 }
 
-fn tell(root: &Entity<Root>, cx: &mut VisualTestContext, message: Value) {
+pub(super) fn tell(root: &Entity<Root>, cx: &mut VisualTestContext, message: Value) {
     let event = ws::Event::Message(serde_json::from_value(message).unwrap());
     root.update(cx, |root, cx| root.ws_event(event, cx));
     redraw(root, cx);
 }
 
-fn bounds(cx: &mut VisualTestContext, name: &'static str) -> Bounds<Pixels> {
+pub(super) fn bounds(cx: &mut VisualTestContext, name: &'static str) -> Bounds<Pixels> {
     cx.debug_bounds(name).unwrap_or_else(|| panic!("{name} is drawn"))
 }
 
-fn click(root: &Entity<Root>, cx: &mut VisualTestContext, name: &'static str) {
+pub(super) fn click(root: &Entity<Root>, cx: &mut VisualTestContext, name: &'static str) {
     let at = bounds(cx, name).center();
     cx.simulate_mouse_move(at, None, Modifiers::default());
     cx.simulate_click(at, Modifiers::default());
@@ -74,7 +74,7 @@ fn click(root: &Entity<Root>, cx: &mut VisualTestContext, name: &'static str) {
 }
 
 /// The panel opened, and the view v1 on the browser with it; what was asked to open it.
-fn open(root: &Entity<Root>, cx: &mut VisualTestContext, hub: &impl Fn() -> Value) -> Value {
+pub(super) fn open(root: &Entity<Root>, cx: &mut VisualTestContext, hub: &impl Fn() -> Value) -> Value {
     click(root, cx, "header-browser");
     let asked = hub();
     assert_eq!(asked["type"], "browser.open", "{asked}");
@@ -83,12 +83,12 @@ fn open(root: &Entity<Root>, cx: &mut VisualTestContext, hub: &impl Fn() -> Valu
     asked
 }
 
-fn state(tabs: Value, tab: &str) -> Value {
+pub(super) fn state(tabs: Value, tab: &str) -> Value {
     json!({"type": "browser.state", "view": "v1", "status": "ready", "tabs": tabs, "tab": tab})
 }
 
 /// The tab t1 on a page.
-fn on_page() -> Value {
+pub(super) fn on_page() -> Value {
     state(
         json!([{"id": "t1", "url": "http://localhost:3000/list?key=secret#top", "title": "一覧"}]),
         "t1",
@@ -96,7 +96,7 @@ fn on_page() -> Value {
 }
 
 /// The page of t1 as large as `asked` has it.
-fn frame(seq: u64, asked: &Value) -> Value {
+pub(super) fn frame(seq: u64, asked: &Value) -> Value {
     json!({"type": "browser.frame", "view": "v1", "tab": "t1", "seq": seq, "mime": "image/png", "width": 1, "height": 1,
         "cssWidth": asked["width"], "cssHeight": asked["height"], "data": PIXEL})
 }

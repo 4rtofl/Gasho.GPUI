@@ -1,0 +1,665 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+// The comments on the page's elements, the camera and the Console, as gasho-hub hears them and tells of them. The
+// numbers are those of 4rtofl/Gasho.GPUI#817's completion conditions.
+
+use gpui::{Entity, EntityInputHandler, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size};
+use serde_json::{Value, json};
+
+use super::super::tab_stops::session_tests::hub;
+use super::tests::{bounds, click, frame, on_page, open, redraw, state, tell, window};
+use super::*;
+
+const PAGE: &str = "http://localhost:3000/list?key=secret#top";
+
+/// A page of t1 whose browser is open, drawn once; what was asked to open it.
+fn page_open(root: &Entity<Root>, cx: &mut VisualTestContext, hub: &impl Fn() -> Value) -> Value {
+    let asked = open(root, cx, hub);
+    tell(root, cx, on_page());
+    tell(root, cx, frame(1, &asked));
+    asked
+}
+
+/// A frame with the rectangles `marks` ([id, x, y], or [id] for one that is not in the page).
+fn marked(seq: u64, asked: &Value, marks: &[(&str, Option<(f32, f32)>)]) -> Value {
+    let mut frame = frame(seq, asked);
+    let marks: Vec<Value> = marks
+        .iter()
+        .map(|(id, at)| match at {
+            Some((x, y)) => json!({"id": id, "rect": {"x": x, "y": y, "width": 80, "height": 30}}),
+            None => json!({"id": id}),
+        })
+        .collect();
+    frame["marks"] = marks.into();
+    frame
+}
+
+/// The answer to `asked`: the button `name` at `x`, `y` of the page.
+fn found(asked: &Value, name: &str, (x, y): (f32, f32)) -> Value {
+    assert_eq!(asked["type"], "browser.element.get", "{asked}");
+    json!({"type": "browser.element", "view": "v1", "requestId": asked["requestId"], "tab": asked["tab"],
+        "element": {"label": "button.btn", "role": "button", "name": name, "selector": [format!("#{name}")],
+            "url": PAGE, "rect": {"x": x, "y": y, "width": 80, "height": 30}}})
+}
+
+/// Presses the page at `x`, `y` of it.
+fn press(root: &Entity<Root>, cx: &mut VisualTestContext, (x, y): (f32, f32)) {
+    let at = bounds(cx, "browser-body").origin + point(px(x), px(y));
+    cx.simulate_click(at, Modifiers::default());
+    redraw(root, cx);
+}
+
+/// Picks the element at `x`, `y` of the page, which is `name`, for a comment. `hub` tells of the elements asked for.
+fn pick(root: &Entity<Root>, cx: &mut VisualTestContext, hub: &impl Fn() -> Value, name: &str, at: (f32, f32)) {
+    if !root.read_with(cx, |root, _| root.picking()) {
+        click(root, cx, "browser-comment");
+    }
+    press(root, cx, (at.0 + 5., at.1 + 5.));
+    let asked = loop {
+        let told = hub();
+        if told["type"] == "browser.element.get" {
+            break told;
+        }
+    };
+    tell(root, cx, found(&asked, name, at));
+    bounds(cx, "browser-bubble");
+}
+
+/// Writes `text` in the bubble and adds it.
+fn write(root: &Entity<Root>, cx: &mut VisualTestContext, text: &str) {
+    cx.simulate_input(text);
+    cx.simulate_keystrokes("enter");
+    redraw(root, cx);
+}
+
+/// The texts of the comments in the stack of the session shown.
+fn stack(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<String> {
+    root.read_with(cx, |root, _| {
+        root.comments_shown()
+            .iter()
+            .map(|comment| comment.text.clone())
+            .collect()
+    })
+}
+
+/// What was typed into the bubble.
+fn written(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
+    root.read_with(cx, |root, cx| root.browser.comments.field.read(cx).text().to_owned())
+}
+
+fn post_all(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    click(root, cx, "browser-comment-more");
+    click(root, cx, "browser-comment-post-all");
+}
+
+fn answer(root: &Entity<Root>, cx: &mut VisualTestContext, asked: &Value, ok: bool) {
+    let mut result = json!({"type": "command.result", "requestId": asked["requestId"], "ok": ok});
+    if !ok {
+        result["error"] = "セッションが応答しません。".into();
+    }
+    tell(root, cx, result);
+}
+
+// 1: what is under the mouse has an edge; pressed, it has a bubble; and the page hears of none of it.
+#[test]
+fn an_element_picked_has_a_bubble_and_the_page_hears_nothing_of_the_picking() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, json!({}));
+    let hub = hub(
+        &root,
+        cx,
+        &[
+            "browser.open",
+            "browser.input",
+            "browser.element.get",
+            "browser.marks.set",
+        ],
+    );
+    let asked = page_open(&root, cx, &hub);
+    click(&root, cx, "browser-comment");
+    let body = bounds(cx, "browser-body");
+    let at = |x: f32, y: f32| body.origin + point(px(x), px(y));
+    cx.simulate_mouse_move(at(120., 80.), None, Modifiers::default());
+    let first = hub();
+    assert!(
+        (first["x"].as_f64().unwrap() - 120.).abs() < 0.6 && (first["y"].as_f64().unwrap() - 80.).abs() < 0.6,
+        "{first}"
+    );
+    // One is waited for at a time: of the moves meanwhile only the last is asked for.
+    cx.simulate_mouse_move(at(130., 80.), None, Modifiers::default());
+    cx.simulate_mouse_move(at(140., 80.), None, Modifiers::default());
+    tell(&root, cx, found(&first, "a", (100., 70.)));
+    let edge = bounds(cx, "browser-picked");
+    assert!((edge.left() - at(100., 70.).x).abs() < px(1.) && (edge.size.width - px(80.)).abs() < px(1.));
+    let second = hub();
+    assert!((second["x"].as_f64().unwrap() - 140.).abs() < 0.6, "{second}");
+
+    // The press waits for the answer before it, and is asked for whatever the mouse does then.
+    cx.simulate_click(at(140., 80.), Modifiers::default());
+    cx.simulate_mouse_move(at(300., 300.), None, Modifiers::default());
+    // Nothing typed meanwhile goes to the page.
+    cx.simulate_keystrokes("a");
+    tell(&root, cx, found(&second, "a", (100., 70.)));
+    let third = hub();
+    assert_eq!(third["type"], "browser.element.get");
+    assert!((third["x"].as_f64().unwrap() - 140.).abs() < 0.6, "{third}");
+    tell(&root, cx, found(&third, "a", (100., 70.)));
+    let bubble = bounds(cx, "browser-bubble");
+    assert!(bubble.top() > at(0., 100.).y, "under the element");
+    // The element's place is asked for with each frame.
+    let marks = hub();
+    assert_eq!(
+        (&marks["type"], &marks["marks"][0]["selector"]),
+        (&json!("browser.marks.set"), &json!(["#a"]))
+    );
+    let id = marks["marks"][0]["id"].as_str().unwrap();
+    tell(&root, cx, marked(2, &asked, &[(id, Some((100., 270.)))]));
+    assert!(
+        bounds(cx, "browser-bubble").top() > bubble.top() + px(150.),
+        "it goes with it"
+    );
+    cx.simulate_input("変わらない");
+    assert_eq!(written(&root, cx), "変わらない");
+
+    // Esc closes the bubble, then ends the picking, then the mouse is the page's again.
+    cx.simulate_keystrokes("escape");
+    redraw(&root, cx);
+    assert_eq!(cx.debug_bounds("browser-bubble"), None);
+    assert!(root.read_with(cx, |root, _| root.picking()));
+    assert_eq!(hub()["marks"], json!([]));
+    cx.simulate_keystrokes("escape");
+    redraw(&root, cx);
+    assert!(root.read_with(cx, |root, _| !root.picking() && root.browser_shown()));
+    cx.simulate_mouse_down(at(50., 60.), MouseButton::Left, Modifiers::default());
+    assert_eq!(hub()["type"], "browser.input", "the first the page hears");
+}
+
+// 1: an answer to what was asked before, or of another tab, gives no bubble.
+#[test]
+fn an_answer_that_comes_late_gives_no_bubble_to_another_element() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, json!({}));
+    let hub = hub(&root, cx, &["browser.open", "browser.element.get"]);
+    page_open(&root, cx, &hub);
+    click(&root, cx, "browser-comment");
+    press(&root, cx, (120., 80.));
+    let asked = hub();
+    let mut other = found(&asked, "a", (100., 70.));
+    other["requestId"] = "gpui-0".into();
+    tell(&root, cx, other);
+    assert_eq!(cx.debug_bounds("browser-bubble"), None);
+    // Nothing is there: nothing comes of it, and the picking goes on.
+    tell(
+        &root,
+        cx,
+        json!({"type": "browser.element", "view": "v1", "requestId": asked["requestId"], "tab": "t1"}),
+    );
+    assert_eq!(cx.debug_bounds("browser-bubble"), None);
+    press(&root, cx, (120., 80.));
+    let asked = hub();
+    let tabs = json!([{"id": "t1", "url": PAGE, "title": ""}, {"id": "t2", "url": PAGE, "title": ""}]);
+    tell(&root, cx, state(tabs, "t2"));
+    tell(&root, cx, found(&asked, "a", (100., 70.)));
+    assert_eq!(cx.debug_bounds("browser-bubble"), None);
+    assert!(!root.read_with(cx, |root, _| root.picking()), "of the tab left");
+}
+
+// 1: of the picking, the list of a `<select>` and what an IME composes, the picking has the keys and the mouse: it
+// gives up the other two as it begins, and a list that comes then.
+#[test]
+fn the_picking_gives_up_a_select_s_list_and_what_is_composed() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, json!({}));
+    let hub = hub(
+        &root,
+        cx,
+        &[
+            "browser.open",
+            "browser.input",
+            "browser.select.choose",
+            "browser.element.get",
+        ],
+    );
+    page_open(&root, cx, &hub);
+    let list = |id: &str| {
+        json!({"type": "browser.select", "view": "v1", "tab": "t1", "id": id, "list": {
+            "rect": {"x": 40, "y": 40, "width": 120, "height": 24}, "selected": [0], "options": [{"label": "赤"}]}})
+    };
+    let given_up = |id: &str| json!({"type": "browser.select.choose", "view": "v1", "tab": "t1", "id": id});
+    let page = root.read_with(cx, |root, _| root.browser.page.clone());
+    page.update_in(cx, |page, window, cx| {
+        page.replace_and_mark_text_in_range(None, "にほん", None, window, cx);
+    });
+    assert_eq!(hub()["input"]["text"], "にほん");
+    tell(&root, cx, list("s1"));
+    root.update(cx, |root, cx| root.toggle_picking(cx));
+    redraw(&root, cx);
+    let first = [hub(), hub()];
+    assert!(first.contains(&given_up("s1")), "{first:?}");
+    assert!(
+        first
+            .iter()
+            .any(|told| told["input"]["type"] == "compose" && told["input"]["text"] == ""),
+        "{first:?}"
+    );
+    tell(&root, cx, list("s2"));
+    assert_eq!(hub(), given_up("s2"));
+    assert_eq!(cx.debug_bounds("browser-select"), None);
+    // An IME has nowhere to write, and what it writes all the same goes nowhere.
+    page.update_in(cx, |page, window, cx| {
+        assert!(!page.accepts_text_input(window, cx));
+        page.replace_text_in_range(None, "日本", window, cx);
+    });
+    press(&root, cx, (120., 80.));
+    assert_eq!(hub()["type"], "browser.element.get");
+}
+
+// 2, 4, 6: with 即時投稿 off, comments are kept, and sent together in one message in their order.
+#[test]
+fn comments_are_kept_in_the_stack_and_sent_together() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, json!({}));
+    let hub = hub(&root, cx, &["browser.open", "browser.element.get", "session.input"]);
+    page_open(&root, cx, &hub);
+    // 6: nothing is sent of an empty stack.
+    post_all(&root, cx);
+    assert!(root.read_with(cx, |root, _| root.sending_inputs.is_empty()));
+    cx.simulate_keystrokes("escape");
+    redraw(&root, cx);
+
+    pick(&root, cx, &hub, "a", (100., 70.));
+    write(&root, cx, "一つ目");
+    assert_eq!(stack(&root, cx), ["一つ目"]);
+    assert_eq!(cx.debug_bounds("browser-bubble"), None);
+    // The picking goes on.
+    pick(&root, cx, &hub, "b", (100., 170.));
+    // An empty one is none.
+    write(&root, cx, "  ");
+    assert_eq!(stack(&root, cx).len(), 1);
+    cx.simulate_keystrokes("backspace backspace");
+    write(&root, cx, "二つ目");
+    assert_eq!(stack(&root, cx), ["一つ目", "二つ目"]);
+    assert!(
+        root.read_with(cx, |root, _| root.sending_inputs.is_empty()),
+        "2: nothing is sent"
+    );
+
+    post_all(&root, cx);
+    let sent = hub();
+    assert_eq!(
+        (&sent["type"], &sent["sessionId"]),
+        (&json!("session.input"), &json!("s1"))
+    );
+    let text = sent["text"].as_str().unwrap();
+    let place = |of: &str| text.find(of).unwrap_or_else(|| panic!("{of} is not in {text}"));
+    assert!(place("> 一つ目") < place("> 二つ目"));
+    assert!(place("#a") < place("> 一つ目") && place("#b") > place("> 一つ目"));
+    assert!(text.contains(PAGE));
+    // Not sent again as the button is pressed again; and still there until it is known to be sent.
+    root.update(cx, |root, cx| root.post_all_comments(cx));
+    assert_eq!(root.read_with(cx, |root, _| root.sending_inputs.len()), 1);
+    assert_eq!(stack(&root, cx).len(), 2);
+    answer(&root, cx, &sent, true);
+    assert!(stack(&root, cx).is_empty());
+    // It shows in the conversation as what is sent from the message box does.
+    root.read_with(cx, |root, _| {
+        let key = ("m1".to_owned(), "s1".to_owned());
+        assert_eq!(root.pending_inputs[&key].len(), 1);
+    });
+}
+
+// 3
+#[test]
+fn a_comment_goes_at_once_with_the_switch_on() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, json!({}));
+    let hub = hub(&root, cx, &["browser.open", "browser.element.get", "session.input"]);
+    page_open(&root, cx, &hub);
+    pick(&root, cx, &hub, "a", (100., 70.));
+    cx.simulate_input("すぐ直して");
+    click(&root, cx, "browser-bubble-now");
+    assert_eq!(written(&root, cx), "すぐ直して");
+    click(&root, cx, "browser-bubble-add");
+    let sent = hub();
+    assert!(sent["text"].as_str().unwrap().contains("> すぐ直して"), "{sent}");
+    assert!(stack(&root, cx).is_empty());
+    assert!(!root.read_with(cx, |root, _| root.picking()));
+    answer(&root, cx, &sent, true);
+    assert!(stack(&root, cx).is_empty());
+
+    // The switch stays as it was left. 5: one that could not be sent is kept in the stack.
+    pick(&root, cx, &hub, "b", (100., 170.));
+    write(&root, cx, "もう一つ");
+    let sent = hub();
+    answer(&root, cx, &sent, false);
+    assert_eq!(stack(&root, cx), ["もう一つ"]);
+    root.read_with(cx, |root, cx| {
+        assert!(
+            root.notice.as_ref().unwrap().contains("セッションが応答しません。"),
+            "{:?}",
+            root.notice
+        );
+        assert_eq!(
+            root.inputs[super::super::INPUT].read(cx).text(),
+            "",
+            "not in the message box"
+        );
+    });
+}
+
+// 5
+#[test]
+fn comments_that_could_not_be_sent_stay_in_the_stack() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, json!({}));
+    let hub = hub(&root, cx, &["browser.open", "browser.element.get", "session.input"]);
+    page_open(&root, cx, &hub);
+    pick(&root, cx, &hub, "a", (100., 70.));
+    write(&root, cx, "一つ目");
+    let kept = |root: &Entity<Root>, cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.comments_kept());
+    post_all(&root, cx);
+    let sent = hub();
+    assert_eq!((stack(&root, cx).len(), kept(&root, cx)), (1, 0));
+    answer(&root, cx, &sent, false);
+    assert_eq!((stack(&root, cx).len(), kept(&root, cx)), (1, 1));
+
+    // The connection was lost before the answer: it may have been sent, so it is not sent again by itself.
+    let lost = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+        root.update(cx, |root, cx| {
+            root.post_all_comments(cx);
+            root.clear_inflight_inputs();
+        });
+        redraw(root, cx);
+    };
+    lost(&root, cx);
+    hub();
+    assert_eq!((stack(&root, cx).len(), kept(&root, cx)), (1, 0));
+    // The person says it was not: it is to be sent again.
+    root.update(cx, |root, cx| root.dismiss_unsent(cx));
+    assert_eq!(kept(&root, cx), 1);
+    // Put back in the message box, it is there and no more in the stack.
+    lost(&root, cx);
+    cx.update(|window, cx| root.update(cx, |root, cx| root.put_back_unsent(window, cx)));
+    assert!(stack(&root, cx).is_empty());
+    root.read_with(cx, |root, cx| {
+        assert!(root.inputs[super::super::INPUT].read(cx).text().contains("> 一つ目"));
+    });
+}
+
+// 7
+#[test]
+fn the_marks_go_with_their_elements_and_a_comment_stays_without_its_own() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, json!({}));
+    let hub = hub(&root, cx, &["browser.open", "browser.element.get"]);
+    let asked = page_open(&root, cx, &hub);
+    pick(&root, cx, &hub, "a", (100., 70.));
+    write(&root, cx, "一つ目");
+    let body = bounds(cx, "browser-body");
+    tell(&root, cx, marked(2, &asked, &[("c1", Some((100., 270.)))]));
+    let first = bounds(cx, "browser-pin-c1");
+    assert!((first.top() - body.top() - px(255.)).abs() < px(1.), "{first:?}");
+    tell(&root, cx, marked(3, &asked, &[("c1", Some((100., 170.)))]));
+    assert!((bounds(cx, "browser-pin-c1").top() - first.top() + px(100.)).abs() < px(1.));
+    // Pressed, it is to be written again.
+    click(&root, cx, "browser-pin-c1");
+    bounds(cx, "browser-bubble");
+    assert_eq!(written(&root, cx), "一つ目");
+    cx.simulate_input("、直した");
+    cx.simulate_keystrokes("enter");
+    redraw(&root, cx);
+    assert_eq!(stack(&root, cx), ["一つ目、直した"]);
+    // The element is gone, and the comment is not.
+    tell(&root, cx, marked(4, &asked, &[("c1", None)]));
+    assert_eq!(cx.debug_bounds("browser-pin-c1"), None);
+    assert_eq!(stack(&root, cx), ["一つ目、直した"]);
+}
+
+// 8
+#[test]
+fn comments_on_other_pages_are_in_the_same_stack_and_take_there() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, json!({}));
+    let hub = hub(
+        &root,
+        cx,
+        &[
+            "browser.open",
+            "browser.element.get",
+            "browser.element.reveal",
+            "browser.tab.select",
+            "browser.navigate",
+        ],
+    );
+    let asked = page_open(&root, cx, &hub);
+    pick(&root, cx, &hub, "a", (100., 70.));
+    write(&root, cx, "一つ目");
+    let other = "http://localhost:3000/records";
+    let tabs = |first: &str| json!([{"id": "t1", "url": first, "title": ""}, {"id": "t2", "url": other, "title": ""}]);
+    tell(&root, cx, state(tabs(PAGE), "t2"));
+    let mut second = frame(2, &asked);
+    second["tab"] = "t2".into();
+    tell(&root, cx, second.clone());
+    click(&root, cx, "browser-comment");
+    press(&root, cx, (100., 70.));
+    let mut told = found(&hub(), "b", (100., 70.));
+    told["element"]["url"] = other.into();
+    tell(&root, cx, told);
+    write(&root, cx, "二つ目");
+    assert_eq!(stack(&root, cx), ["一つ目", "二つ目"]);
+
+    click(&root, cx, "browser-comment-more");
+    click(&root, cx, "browser-comment-stack");
+    click(&root, cx, "browser-stack-c1");
+    assert_eq!(
+        hub(),
+        json!({"type": "browser.tab.select", "view": "v1", "tab": "t1"}),
+        "the tab that is on its page"
+    );
+    tell(&root, cx, state(tabs(PAGE), "t1"));
+    let told = hub();
+    assert_eq!(
+        (&told["type"], &told["selector"]),
+        (&json!("browser.element.reveal"), &json!(["#a"]))
+    );
+    tell(&root, cx, marked(3, &asked, &[("c1", Some((100., 170.)))]));
+    bounds(cx, "browser-bubble");
+    assert_eq!(written(&root, cx), "一つ目");
+    cx.simulate_keystrokes("escape");
+    redraw(&root, cx);
+
+    // No tab is on its page any more: the one shown goes there.
+    tell(&root, cx, state(tabs(other), "t1"));
+    root.update(cx, |root, cx| root.open_comment("c1", cx));
+    let told = hub();
+    assert_eq!(
+        (&told["type"], &told["tab"], &told["url"]),
+        (&json!("browser.navigate"), &json!("t1"), &json!(PAGE))
+    );
+}
+
+// 9
+#[test]
+fn enter_while_an_ime_composes_adds_no_comment() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, json!({}));
+    let hub = hub(&root, cx, &["browser.open", "browser.element.get"]);
+    page_open(&root, cx, &hub);
+    pick(&root, cx, &hub, "a", (100., 70.));
+    let field = root.read_with(cx, |root, _| root.browser.comments.field.clone());
+    field.update_in(cx, |field, window, cx| {
+        field.replace_and_mark_text_in_range(None, "なおして", None, window, cx);
+    });
+    cx.simulate_keystrokes("enter");
+    redraw(&root, cx);
+    assert!(stack(&root, cx).is_empty());
+    // Nor does the button, and Esc is the IME's.
+    click(&root, cx, "browser-bubble-add");
+    assert!(stack(&root, cx).is_empty());
+    cx.simulate_keystrokes("escape");
+    redraw(&root, cx);
+    bounds(cx, "browser-bubble");
+    field.update_in(cx, |field, window, cx| {
+        field.replace_text_in_range(None, "直して", window, cx);
+    });
+    cx.simulate_keystrokes("enter");
+    redraw(&root, cx);
+    assert_eq!(stack(&root, cx), ["直して"]);
+}
+
+/// Each session has a stack of its own, which stays as the panel closes and as another is opened; what was being
+/// written goes into it.
+#[test]
+fn a_session_s_comments_stay_as_it_is_left_and_are_no_other_s() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, json!({}));
+    let hub = hub(&root, cx, &["browser.open", "browser.element.get"]);
+    page_open(&root, cx, &hub);
+    pick(&root, cx, &hub, "a", (100., 70.));
+    write(&root, cx, "一つ目");
+    pick(&root, cx, &hub, "b", (100., 170.));
+    cx.simulate_input("書きかけ");
+    root.update(cx, |root, cx| root.open_session("m1", "s2", cx));
+    redraw(&root, cx);
+    root.update(cx, |root, cx| root.toggle_browser(cx));
+    redraw(&root, cx);
+    assert!(stack(&root, cx).is_empty());
+    root.update(cx, |root, cx| root.open_session("m1", "s1", cx));
+    redraw(&root, cx);
+    assert_eq!(stack(&root, cx), ["一つ目", "書きかけ"]);
+}
+
+/// The stack beside the page makes the panel wider by itself, and one is taken out of it.
+#[test]
+fn the_stack_is_beside_the_page_and_a_comment_is_taken_out_of_it() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, json!({}));
+    let hub = hub(&root, cx, &["browser.open", "browser.element.get"]);
+    cx.simulate_resize(size(px(1800.), px(900.)));
+    redraw(&root, cx);
+    page_open(&root, cx, &hub);
+    pick(&root, cx, &hub, "a", (100., 70.));
+    write(&root, cx, "一つ目");
+    let before = bounds(cx, "browser-body");
+    click(&root, cx, "browser-comment-more");
+    click(&root, cx, "browser-comment-stack");
+    let (page, beside) = (bounds(cx, "browser-body"), bounds(cx, "browser-stack"));
+    assert!(
+        (page.size.width - before.size.width).abs() < px(2.),
+        "the page is as wide"
+    );
+    assert_eq!(beside.size.width, px(264.));
+    assert!(beside.left() >= page.right() - px(1.));
+    click(&root, cx, "browser-stack-delete-c1");
+    assert!(stack(&root, cx).is_empty());
+    click(&root, cx, "browser-stack-close");
+    assert_eq!(cx.debug_bounds("browser-stack"), None);
+    assert_eq!(bounds(cx, "browser-body"), before);
+}
+
+/// In a narrow window the stack lies over the page, and the bubble is in the window whole.
+#[test]
+fn in_a_narrow_window_the_stack_lies_over_the_page() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, json!({}));
+    let hub = hub(&root, cx, &["browser.open", "browser.element.get"]);
+    cx.simulate_resize(size(px(390.), px(800.)));
+    redraw(&root, cx);
+    root.update(cx, |root, cx| root.toggle_browser(cx));
+    redraw(&root, cx);
+    let asked = hub();
+    let opened = json!({"type": "browser.opened", "requestId": asked["requestId"], "machine": "m1", "view": "v1"});
+    tell(&root, cx, opened);
+    tell(&root, cx, on_page());
+    tell(&root, cx, frame(1, &asked));
+    pick(&root, cx, &hub, "a", (300., 70.));
+    let bubble = bounds(cx, "browser-bubble");
+    assert!(bubble.left() >= px(8.) && bubble.right() <= px(382.), "{bubble:?}");
+    write(&root, cx, "一つ目");
+    let page = bounds(cx, "browser-body");
+    click(&root, cx, "browser-comment-more");
+    click(&root, cx, "browser-comment-stack");
+    assert_eq!(bounds(cx, "browser-body"), page);
+    assert_eq!(bounds(cx, "browser-stack").right(), page.right());
+}
+
+/// The files of the message box, by their name, with their bytes.
+fn attached(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<(String, Vec<u8>)> {
+    root.read_with(cx, |root, _| {
+        (root.detail_ref().unwrap().attachments.items().iter())
+            .map(|file| (file.name.clone(), file.bytes.to_vec()))
+            .collect()
+    })
+}
+
+// 13
+#[test]
+fn the_camera_puts_the_page_s_image_in_the_message_box_and_sends_nothing() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, json!({}));
+    let hub = hub(&root, cx, &["browser.open", "session.input", "browser.history"]);
+    page_open(&root, cx, &hub);
+    click(&root, cx, "browser-camera");
+    click(&root, cx, "browser-camera");
+    let files = attached(&root, cx);
+    let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["localhost-3000.png", "localhost-3000-2.png"]);
+    assert!(files[0].1.starts_with(b"\x89PNG"));
+    // What comes next is this, and no message.
+    click(&root, cx, "browser-reload");
+    assert_eq!(hub()["type"], "browser.history");
+}
+
+// 14
+#[test]
+fn the_console_s_errors_are_counted_and_listed_and_go_in_the_message_box() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, json!({}));
+    let hub = hub(&root, cx, &["browser.open", "browser.console.get", "session.input"]);
+    page_open(&root, cx, &hub);
+    let errors = |n: u32| state(json!([{"id": "t1", "url": PAGE, "title": "", "errors": n}]), "t1");
+    let count = |root: &Entity<Root>, cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.console_errors());
+    assert_eq!(count(&root, cx), 0);
+    tell(&root, cx, errors(1));
+    assert_eq!(count(&root, cx), 1);
+    bounds(cx, "browser-console-count");
+    click(&root, cx, "browser-console-button");
+    let list = |asked: &Value, texts: &[&str]| {
+        assert_eq!(asked["type"], "browser.console.get", "{asked}");
+        let entries: Vec<Value> = (texts.iter().enumerate())
+            .map(|(i, text)| json!({"level": "error", "text": text, "source": "items.tsx:24", "at": i}))
+            .collect();
+        json!({"type": "browser.console", "view": "v1", "requestId": asked["requestId"], "tab": "t1",
+            "entries": entries})
+    };
+    let asked = hub();
+    tell(&root, cx, list(&asked, &["一つ目"]));
+    let shown = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+        root.read_with(cx, |root, _| {
+            root.console_entries()
+                .iter()
+                .map(|entry| entry.text.clone())
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(shown(&root, cx), ["一つ目"]);
+    // Another error: it is read again, to the newest.
+    tell(&root, cx, errors(2));
+    assert_eq!(count(&root, cx), 2);
+    let asked = hub();
+    tell(&root, cx, list(&asked, &["一つ目", "二つ目"]));
+    assert_eq!(shown(&root, cx), ["一つ目", "二つ目"]);
+    click(&root, cx, "browser-console-attach");
+    let files = attached(&root, cx);
+    assert_eq!(files[0].0, "console.txt");
+    let text = String::from_utf8(files[0].1.clone()).unwrap();
+    assert!(
+        text.contains("[error] 一つ目") && text.contains("[error] 二つ目"),
+        "{text}"
+    );
+    assert!(root.read_with(cx, |root, _| root.sending_inputs.is_empty()));
+    click(&root, cx, "browser-console-close");
+    assert_eq!(cx.debug_bounds("browser-console"), None);
+}

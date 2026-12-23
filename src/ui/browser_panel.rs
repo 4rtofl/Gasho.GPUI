@@ -8,6 +8,8 @@
 //! This module opens the view on it and keeps what gasho-hub tells of it; `look` draws the panel, and `page` the page
 //! itself and what is done in it. Where a place of the window is in the page is told by [`Root::browser_space`] alone.
 
+#[cfg(all(test, target_os = "linux"))]
+mod comment_tests;
 mod look;
 mod page;
 mod select;
