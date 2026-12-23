@@ -295,6 +295,7 @@ fn comments_are_kept_in_the_stack_and_sent_together() {
     );
 
     post_all(&root, cx);
+    assert!(!root.read_with(cx, |root, _| root.picking()));
     let sent = hub();
     assert_eq!(
         (&sent["type"], &sent["sessionId"]),

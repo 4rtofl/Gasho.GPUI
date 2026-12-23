@@ -360,6 +360,9 @@ impl Root {
     pub(super) fn post_all_comments(&mut self, cx: &mut Context<Self>) {
         self.browser.menu = None;
         self.settle_bubble(cx);
+        if self.picking() {
+            self.end_picking(cx);
+        }
         let ids = self.stack().map_or_else(Vec::new, |stack| {
             stack.kept().map(|comment| comment.id.clone()).collect()
         });

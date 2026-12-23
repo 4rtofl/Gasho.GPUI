@@ -198,7 +198,7 @@ pub fn message(comments: &[&Comment], images: &[Option<String>]) -> String {
     for (i, comment) in comments.iter().enumerate() {
         let element = &comment.element;
         text.push_str(&format!(
-            "\n{}.\nページ: {}\n要素: {}",
+            "\nコメント {}\nページ: {}\n要素: {}",
             i + 1,
             quoted(&address::shown(&element.url), MAX_URL),
             quoted(&element.label, MAX_LABEL)
