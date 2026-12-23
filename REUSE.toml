@@ -34,23 +34,26 @@ SPDX-License-Identifier = "OFL-1.1"
 #   convert hands.png -filter Lanczos -resize 205x205 -background none -gravity center -extent 256x256 -strip \
 #     PNG32:icon-mac-256.png
 #
+# gasho.icns (Gasho.app's, scripts/app.ts) is icon-mac-256.png and the same hands drawn at the other sizes, about 80% of
+# the side too, from hands.png made as above:
+#   for p in 32:26 64:52 128:103 512:412; do n=${p%:*}; h=${p#*:}
+#     convert hands.png -filter Lanczos -resize ${h}x$h -background none -gravity center -extent ${n}x$n -strip \
+#       PNG32:mac-$n.png; done
+#   node scripts/icns.ts assets/icon/gasho.icns mac-32.png mac-64.png mac-128.png assets/icon/icon-mac-256.png mac-512.png
+#
 # Gasho Canary's (assets/icon-canary, src/edition.rs) are the same files with the hue turned half round, a stand-in until
 # its own is drawn: for each PNG, and for each size of gasho.ico taken apart and put together again,
 #   convert assets/icon/<file> -modulate 100,100,200 -strip PNG32:assets/icon-canary/<file>
 #
-# assets/icon-canary/gasho.icns (Gasho Canary.app's, scripts/app.ts) is icon-mac-256.png and the same hands drawn at the
-# other sizes, about 80% of the side too, from hands.png made as above of icon-canary's icon-512.png:
-#   for p in 32:26 64:52 128:103 512:412; do n=${p%:*}; h=${p#*:}
-#     convert hands.png -filter Lanczos -resize ${h}x$h -background none -gravity center -extent ${n}x$n -strip \
-#       PNG32:mac-$n.png; done
-#   node scripts/icns.ts assets/icon-canary/gasho.icns mac-32.png mac-64.png mac-128.png \
-#     assets/icon-canary/icon-mac-256.png mac-512.png
+# assets/icon-canary/gasho.icns (Gasho Canary.app's) is made as Gasho.app's, from icon-canary's icon-512.png and
+# icon-mac-256.png.
 [[annotations]]
 path = [
   "assets/icon/icon-512.png",
   "assets/icon/icon-256.png",
   "assets/icon/icon-mac-256.png",
   "assets/icon/gasho.ico",
+  "assets/icon/gasho.icns",
   "assets/icon-canary/icon-512.png",
   "assets/icon-canary/icon-256.png",
   "assets/icon-canary/icon-mac-256.png",

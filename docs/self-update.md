@@ -10,7 +10,7 @@ SPDX-License-Identifier: MPL-2.0
 
 ## 流れ
 
-1. **調べる**：起動したときと 1 時間ごとに、最新のリリースの `manifest.json` を読みます。Gasho は `https://gasho.4rtofl.org/gpui/stable/latest.json`、Gasho Canary は `https://gasho.4rtofl.org/gpui/latest.json` です。今の版より新しければ帯を出します。同じ版・古い版・形の崩れた版と、読めなかったとき（404、オフライン）は何も出さず、次の回でまた調べます
+1. **調べる**：起動したときと 1 時間ごとに、最新のリリースの `manifest.json` を読みます。Gasho は `https://gasho.4rtofl.org/gpui/stable/latest.json`、Gasho Canary は `https://gasho.4rtofl.org/gpui/latest.json` です。Gasho のものは、4rtofl/Gasho.Epic の `stable.json` の `gpui` が指すリリースで、`gpui` が無いあいだは 404 です（[infra/install](../infra/install/README.md)）。今の版より新しければ帯を出します。同じ版・古い版・形の崩れた版と、読めなかったとき（404、オフライン）は何も出さず、次の回でまた調べます
 2. **落として確かめる**：「更新して開き直す」を押すと、アプリの横の `.gasho-gpui-update/`（Gasho Canary は `.gasho-gpui-canary-update/`）に落とします。大きさと SHA-256 を確かめてから展開し、中の実行ファイルに、どのアプリのどの版かを答えさせます（60 秒まで）。アーカイブの外を指すパスとリンクは断ります。どれかが合わなければ、置き換えずに帯で伝えます
 3. **置き換える**：同じ実行ファイルを更新用のプロセスとして起動し、アプリは終わります。更新用のプロセスは、今の版を `.gasho-gpui-update/` の下に移し、新しい版を置いて起動します。macOS の `.app` は、まるごと入れ替えます
 4. **見届ける**：新しい版は、ウィンドウを開いたら更新用のプロセスに知らせます。60 秒のうちに知らせが来ないとき、知らせてから 5 秒のうちに落ちたときは、前の版に戻して開き直します。前の版は、次に開いたアプリが消します

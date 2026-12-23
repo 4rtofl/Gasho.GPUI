@@ -2,10 +2,10 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-# The macOS check of a commit: the lints and the tests of both apps, as ci.yml's on Linux and Windows, then Gasho Canary
-# signed, packed and started. Called for every push to main and for a branch when asked (macos.yml), and by a release of a
-# commit that has no result (macos-gate.yml); never for a pull request, whose checks would then wait for a macOS runner
-# (4rtofl/Gasho.Epic#1549).
+# The macOS check of a commit: the lints and the tests of both apps, as ci.yml's on Linux and Windows, then Gasho
+# Canary and Gasho signed, packed and started. Called for every push to main and for a branch when asked (macos.yml),
+# and by a release of a commit that has no result (macos-gate.yml); never for a pull request, whose checks would then
+# wait for a macOS runner (4rtofl/Gasho.Epic#1549).
 #
 # It runs the scripts of the commit it checks: for a release that is an older commit than this file's, so a step added
 # here must work with those of the commits still to be released.
@@ -57,12 +57,12 @@ jobs:
         run: cargo test --locked --features canary
       # darwin-arm64's gasho-gpui, and Gasho Canary.app made of it (scripts/app.ts), signed as the release signs them
       # (scripts/sign.ts), with the hardened runtime, but with a certificate made for the run (a trial): Developer ID's
-      # is a secret of the release alone (release.yml). A dev build, with the dependencies the test built, in a few
+      # is a secret of the release alone (release-build.yml). A dev build, with the dependencies the test built, in a few
       # minutes: only the profile differs from the release's, and it is signed and checked the same way
       # (scripts/native.ts). Unpacked from its archive, it is started paired with a stand-in gasho-hub, and must connect,
       # open its window and keep running under the hardened runtime (scripts/check-launch.ts); so is the app, from its
-      # zip. It is Gasho Canary, as the release builds it until 4rtofl/Gasho.Epic#1017 (only it has an app) and as the
-      # app parts of plugin API 2 need (the trial feature wasm-plugins): its dependencies are the canary test's.
+      # zip. First Gasho Canary, as the release of every 15 minutes builds it (release.yml) and as the app parts of plugin
+      # API 2 need (the trial feature wasm-plugins): its dependencies are the canary test's.
       - name: sign
         run: node --test scripts/sign.test.ts
       - name: native (trial)
@@ -97,3 +97,21 @@ jobs:
             echo "$out"
             node -e 'const v = JSON.parse(process.argv[1]); if (!v.tree?.nodes?.length) throw new Error("no tree");' "$out"
           done
+      # Then Gasho, the same way, as stable.yml builds it: with its app, Gasho.app. It has no wasmtime, and so no app part
+      # to run (docs/canary.md). Last: it takes the place of Gasho Canary's in dist/. A commit from before Gasho could be
+      # released has no Gasho.app, and may still be one that Gasho Canary's release checks here.
+      - name: Gasho.app
+        run: |
+          if [ ! -f scripts/stable.ts ]; then
+            echo "::notice::a commit from before Gasho (Stable) could be released: there is no Gasho.app to check"
+            exit 0
+          fi
+          node scripts/native.ts
+          node scripts/pack.ts && node scripts/check-release.ts
+          rm -rf dist/launch && mkdir -p dist/launch
+          ditto -x -k dist/release/gasho-gpui-darwin-arm64.zip dist/launch
+          node scripts/check-launch.ts "dist/launch/Gasho.app/Contents/MacOS/gasho-gpui"
+        env:
+          GASHO_SIGNING: trial
+          GASHO_SIGNING_REQUIRED: trial
+          GASHO_NATIVE_PROFILE: dev

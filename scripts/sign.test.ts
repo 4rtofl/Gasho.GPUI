@@ -10,7 +10,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { APP, APP_IDENTIFIER, APP_ZIP, appProblems, makeApp, zipApp } from "./app.ts";
+import { APP_ZIP, appProblems, GASHO, GASHO_CANARY, makeApp, zipApp } from "./app.ts";
 import { appSignatureProblems } from "./check-release.ts";
 import { LICENSES, readZip } from "./pack.ts";
 import { APPLE_SECRETS, appleSigning, codesignArgs, designated, ENTITLEMENTS, developerIdProblem, developerIdRequirement, IDENTIFIER, notarytoolArgs, notaryResult, SIGNED, signatureProblems, signedCode, signedProblems, signingOf, signRelease, staplerArgs, trialProblem, unsignedWarning } from "./sign.ts";
@@ -171,20 +171,22 @@ test("notarytool's result is Accepted, or anything else stops the release", () =
   assert.deepEqual(notaryResult("Error: HTTP status code: 401"), { status: "unknown" });
 });
 
-/** The lines of the step of `job` in the workflow `text` whose `run` has `run`, up to the next step. */
-function step(text: string, job: string, run: string): string {
+/** The lines of the first step of `job` in the workflow `text` whose `run` has `run`, up to the next step; the only one,
+ * unless CI's, which does the same for Gasho after Gasho Canary (release-workflow.test.ts). */
+function step(text: string, job: string, run: string, count = 1): string {
   const start = text.indexOf(`\n  ${job}:\n`);
   assert.ok(start >= 0, `the job ${job}`);
   const next = text.slice(start + 1).search(/\n {2}[a-z-]+:\n/);
   const body = text.slice(start, next < 0 ? undefined : start + 1 + next);
   const steps = body.split(/\n(?= {6}- )/);
   const found = steps.filter((s) => s.includes(run));
-  assert.equal(found.length, 1, `one step of ${job} runs ${run}`);
+  assert.equal(found.length, count, `${count} of ${job}'s steps run ${run}`);
   return found[0];
 }
 
 test("darwin's build is signed with Developer ID only when the six secrets reach the step of the release's darwin-arm64 that signs, and never in CI", () => {
-  const release = fs.readFileSync(path.join(ROOT, ".github/workflows/release.yml"), "utf8");
+  // The jobs both releases build in (4rtofl/Gasho.GPUI#776).
+  const release = fs.readFileSync(path.join(ROOT, ".github/workflows/release-build.yml"), "utf8");
   const native = step(release, "native", "node scripts/native.ts ${{ matrix.platform }}");
   for (const name of APPLE_SECRETS) {
     const line = `          ${name}: \${{ matrix.platform == 'darwin-arm64' && secrets.${name} || '' }}`;
@@ -194,28 +196,36 @@ test("darwin's build is signed with Developer ID only when the six secrets reach
     assert.deepEqual(uses, name === "APPLE_TEAM_ID" ? [line, line] : [line], `${name} goes nowhere else`);
   }
   // The release's build is not CI's: it is built for release, and a failure of the signature or the notarization stops it.
-  assert.ok(!/GASHO_NATIVE_PROFILE|GASHO_SIGNING:/.test(release), "release.yml builds for release and signs as the secrets say");
+  assert.ok(!/GASHO_NATIVE_PROFILE|GASHO_SIGNING:/.test(release), "release-build.yml builds for release and signs as the secrets say");
   assert.ok(!/continue-on-error/.test(release), "nothing in the release goes on after a failure");
   const checked = step(release, "native", "node scripts/check-release.ts");
   assert.match(checked, /if: steps\.native\.outputs\.signing == 'developer-id'/);
   assert.match(checked, /GASHO_SIGNING_REQUIRED: developer-id/);
   assert.match(native, /id: native/);
   for (const f of fs.readdirSync(path.join(ROOT, ".github/workflows"))) {
-    if (f === "release.yml") continue;
-    assert.ok(!/APPLE_/.test(fs.readFileSync(path.join(ROOT, ".github/workflows", f), "utf8")), `${f} has no secret of Apple`);
+    if (f === "release-build.yml") continue;
+    const text = fs.readFileSync(path.join(ROOT, ".github/workflows", f), "utf8");
+    if (f === "release.yml" || f === "stable.yml") {
+      // Each hands them to that workflow, by name, and to nothing else.
+      const handed = text.split("\n").filter((l) => /secrets\.APPLE_/.test(l));
+      assert.deepEqual(handed, APPLE_SECRETS.map((name) => `      ${name}: \${{ secrets.${name} }}`), f);
+      assert.ok(!/secrets: inherit/.test(text), f);
+      continue;
+    }
+    assert.ok(!/APPLE_/.test(text), `${f} has no secret of Apple`);
   }
   // CI signs a build of its own (dev) with a trial's certificate, and checks it so, and that it starts.
   const ci = fs.readFileSync(path.join(ROOT, ".github/workflows/darwin-check.yml"), "utf8");
-  const build = step(ci, "darwin", "node scripts/native.ts");
+  const build = step(ci, "darwin", "node scripts/native.ts", 2);
   assert.match(build, /GASHO_SIGNING: trial/);
   assert.match(build, /GASHO_NATIVE_PROFILE: dev/);
-  assert.match(step(ci, "darwin", "node scripts/check-release.ts"), /GASHO_SIGNING_REQUIRED: trial/);
-  assert.ok(step(ci, "darwin", "node scripts/check-launch.ts"));
+  assert.match(step(ci, "darwin", "node scripts/check-release.ts", 2), /GASHO_SIGNING_REQUIRED: trial/);
+  assert.ok(step(ci, "darwin", "node scripts/check-launch.ts", 2));
   assert.ok(step(ci, "darwin", "node --test scripts/sign.test.ts"));
 });
 
 test("the notarization's ticket is stapled to the app, once Apple has notarized it, and to nothing else", () => {
-  const app = { file: `/t/${APP}`, identifier: APP_IDENTIFIER };
+  const app = { file: `/t/${GASHO_CANARY.bundle}`, identifier: GASHO_CANARY.identifier };
   // The app runs gasho-gpui, and so the code wasmtime compiles: it has gasho-gpui's entitlements.
   const entitlements = ENTITLEMENTS["gasho-gpui"];
   const program = { file: path.join("/d", "gasho-gpui"), identifier: IDENTIFIER, entitlements };
@@ -244,31 +254,31 @@ test("on macOS, a trial signs gasho-gpui with the hardened runtime and the ident
   }
 });
 
-// 4rtofl/Gasho.GPUI#766, 6: Gasho Canary.app, put together, signed and zipped as native.ts does, and opened again. Signed
-// ad hoc too, as a release without Apple's secrets is.
-test("on macOS, the app is signed as a trial and ad hoc, and its signature holds once it is zipped and opened again", { skip: process.platform !== "darwin" }, () => {
+// 4rtofl/Gasho.GPUI#766, 6, and 4rtofl/Gasho.GPUI#776, 6: each app, put together, signed and zipped as native.ts does, and
+// opened again. Signed ad hoc too, as a release without Apple's secrets is.
+for (const mac of [GASHO_CANARY, GASHO]) test(`on macOS, ${mac.bundle} is signed as a trial and ad hoc, and its signature holds once it is zipped and opened again`, { skip: process.platform !== "darwin" }, () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gasho-gpui-app-"));
   try {
     fs.writeFileSync(path.join(dir, "main.c"), '#include <stdio.h>\nint main(void) { puts("runs"); return 0; }\n');
     const program = path.join(dir, "gasho-gpui");
     execFileSync("cc", ["-o", program, path.join(dir, "main.c")], { stdio: "inherit" });
     for (const how of ["ad-hoc", "trial"] as const) {
-      const app = makeApp({ program, dir: path.join(dir, how), version: "1.8.0", root: ROOT });
-      assert.equal(signRelease(dir, { GASHO_SIGNING: how }, { file: app, identifier: APP_IDENTIFIER }), how);
+      const app = makeApp({ app: mac, program, dir: path.join(dir, how), version: "1.8.0", root: ROOT });
+      assert.equal(signRelease(dir, { GASHO_SIGNING: how }, { file: app, identifier: mac.identifier }), how);
       const zip = path.join(dir, how, APP_ZIP);
       zipApp(app, zip);
-      assert.deepEqual(appProblems(readZip(fs.readFileSync(zip)), "1.8.0", LICENSES), [], how);
+      assert.deepEqual(appProblems(mac, readZip(fs.readFileSync(zip)), "1.8.0", LICENSES), [], how);
       const opened = path.join(dir, how, "opened");
       execFileSync("ditto", ["-x", "-k", zip, opened]);
-      execFileSync("codesign", ["--verify", "--strict", "--verbose=2", path.join(opened, APP)], { stdio: "inherit" });
-      assert.equal(execFileSync(path.join(opened, APP, "Contents/MacOS/gasho-gpui"), { encoding: "utf8" }), "runs\n");
+      execFileSync("codesign", ["--verify", "--strict", "--verbose=2", path.join(opened, mac.bundle)], { stdio: "inherit" });
+      assert.equal(execFileSync(path.join(opened, mac.bundle, "Contents/MacOS/gasho-gpui"), { encoding: "utf8" }), "runs\n");
       // The hardened runtime (a trial's) asks for gasho-gpui's entitlements; an ad hoc signature is without either.
-      const given = execFileSync("codesign", ["-d", "--entitlements", "-", path.join(opened, APP)], { encoding: "utf8" });
+      const given = execFileSync("codesign", ["-d", "--entitlements", "-", path.join(opened, mac.bundle)], { encoding: "utf8" });
       for (const key of ["allow-jit", "allow-unsigned-executable-memory"]) assert.equal(given.includes(`com.apple.security.cs.${key}`), how === "trial", `${how}: ${key}`);
       // check-release.ts takes a trial's as a trial's, and neither as Developer ID's (no ticket is stapled to it).
-      assert.deepEqual(appSignatureProblems(zip, "", undefined), [], how);
-      assert.equal(appSignatureProblems(zip, "trial", undefined).length === 0, how === "trial", how);
-      const developerId = appSignatureProblems(zip, "developer-id", TEAM).join("\n");
+      assert.deepEqual(appSignatureProblems(mac, zip, "", undefined), [], how);
+      assert.equal(appSignatureProblems(mac, zip, "trial", undefined).length === 0, how === "trial", how);
+      const developerId = appSignatureProblems(mac, zip, "developer-id", TEAM).join("\n");
       assert.match(developerId, /is not signed as developer-id/, how);
       assert.match(developerId, /stapler validate/, how);
     }
@@ -283,12 +293,12 @@ test("on macOS, an app changed after it was signed is refused", { skip: process.
     fs.writeFileSync(path.join(dir, "main.c"), "int main(void) { return 0; }\n");
     const program = path.join(dir, "gasho-gpui");
     execFileSync("cc", ["-o", program, path.join(dir, "main.c")], { stdio: "inherit" });
-    const app = makeApp({ program, dir, version: "1.8.0", root: ROOT });
-    signRelease(dir, { GASHO_SIGNING: "trial" }, { file: app, identifier: APP_IDENTIFIER });
+    const app = makeApp({ app: GASHO_CANARY, program, dir, version: "1.8.0", root: ROOT });
+    signRelease(dir, { GASHO_SIGNING: "trial" }, { file: app, identifier: GASHO_CANARY.identifier });
     fs.appendFileSync(path.join(app, "Contents/Resources", LICENSES[0]), "changed\n");
     const zip = path.join(dir, APP_ZIP);
     zipApp(app, zip);
-    assert.match(appSignatureProblems(zip, "trial", undefined).join("\n"), /codesign --verify --strict/);
+    assert.match(appSignatureProblems(GASHO_CANARY, zip, "trial", undefined).join("\n"), /codesign --verify --strict/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
