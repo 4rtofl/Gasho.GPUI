@@ -152,6 +152,38 @@ pub fn value_size(count: usize, beside_picture: bool, narrow: bool) -> f32 {
     sizes[count.clamp(1, 3) - 1]
 }
 
+/// How large a value is written, and how wide that is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Figures {
+    pub size: f32,
+    /// The size of its units.
+    pub unit: f32,
+    pub wide: f32,
+}
+
+/// A unit's size to its value's.
+pub const UNIT: f32 = 0.44;
+
+/// A value of `size`, smaller where it would go out of `room`: `numbers` is how wide its numbers and the room around its
+/// units are to its size, `units` how wide its units are to theirs.
+pub fn figures(numbers: f32, units: f32, size: f32, room: f32) -> Figures {
+    /// The least of either, as large as a card's smallest words.
+    const LEAST: f32 = 12.;
+    let mut fits = room / (numbers + units * UNIT).max(1.);
+    if fits * UNIT < LEAST && units > 0. {
+        fits = (room - units * LEAST) / numbers.max(0.1);
+    }
+    let size = size.min(fits).max(LEAST);
+    // Smaller than that, a unit is only where the smallest value leaves it no more room.
+    let left = (room - size * numbers) / units.max(0.1);
+    let unit = (size * UNIT).max(LEAST.min(left));
+    Figures {
+        size,
+        unit,
+        wide: size * numbers + unit * units,
+    }
+}
+
 /// The presses of a drawing, in the order they are drawn.
 fn presses(shapes: &[Shape], out: &mut Vec<g2rusl::tree::Press>) {
     for shape in shapes {
