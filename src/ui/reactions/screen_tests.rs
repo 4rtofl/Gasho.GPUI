@@ -12,6 +12,7 @@
 use gasho_gpui::automation::AutomationRun;
 use gasho_gpui::state::{RESULT_LOST, TranscriptTurn};
 use gasho_gpui::usage::iso_time;
+use gasho_gpui::ws;
 use gpui::{Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, size};
 use serde_json::json;
 
@@ -861,6 +862,87 @@ fn the_conversation_of_an_offline_working_server_says_so_in_its_place(app: &mut 
     assert!(at(cx, "reaction-offline").is_none());
     assert!(at(cx, "composer-column").is_some());
     root.update(cx, |root, cx| assert_eq!(root.value(INPUT, cx), "書きかけ"));
+}
+
+/// Sends `text` in the conversation open, on a connection lost before its result comes, then back.
+#[cfg(feature = "canary")]
+fn send_on_a_connection_lost(root: &Entity<Root>, cx: &mut VisualTestContext, text: &str) {
+    let sent = root.update(cx, |root, cx| {
+        let sent = connect(root, "session.input", cx);
+        root.set_value(INPUT, text, cx);
+        root.send_input(cx);
+        sent
+    });
+    assert_eq!(sent().expect("session.input")["text"], text);
+    root.update(cx, |root, cx| {
+        root.ws_event(ws::Event::Reconnecting { error: "lost".into() }, cx);
+        root.ws_event(ws::Event::Connected, cx);
+        assert_eq!(root.value(INPUT, cx), "", "it left the box as it was sent");
+    });
+    redraw(root, cx);
+}
+
+#[cfg(feature = "canary")]
+fn put_back(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
+    cx.update(|window, cx| root.update(cx, |root, cx| root.put_back_unsent(window, cx)));
+    redraw(root, cx);
+    root.read_with(cx, |root, cx| root.value(INPUT, cx))
+}
+
+// 4rtofl/Gasho.Epic#1543: gasho-web's Reaction conversation has the session screen's `unsent`.
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn an_input_of_a_reaction_the_connection_was_lost_in_is_told_and_put_back(app: &mut TestAppContext) {
+    for width in [1280., 600.] {
+        let (root, cx) = window(app, width, true, Route::Automations);
+        root.update(cx, |root, cx| root.open_reaction("m1", "a1", cx));
+        redraw(&root, cx);
+        assert!(at(cx, "composer-column").is_some(), "{width}: its conversation is open");
+        assert!(at(cx, "composer-unsent").is_none(), "{width}: nothing was sent");
+
+        send_on_a_connection_lost(&root, cx, "直して");
+        assert!(
+            at(cx, "composer-unsent").is_some(),
+            "{width}: it may not have been sent"
+        );
+        assert_eq!(put_back(&root, cx), "直して", "{width}");
+        assert!(at(cx, "composer-unsent").is_none(), "{width}: it is in the box");
+    }
+}
+
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn what_tells_of_an_input_of_a_reaction_goes_as_it_is_closed(app: &mut TestAppContext) {
+    let (root, cx) = window(app, 1280., true, Route::Automations);
+    send_on_a_connection_lost(&root, cx, "直して");
+    assert!(at(cx, "composer-unsent").is_some());
+    root.update(cx, |root, cx| root.dismiss_unsent(cx));
+    redraw(&root, cx);
+    assert!(at(cx, "composer-unsent").is_none());
+    root.update(cx, |root, cx| assert_eq!(root.value(INPUT, cx), ""));
+}
+
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn each_reaction_tells_of_its_own_input_and_puts_that_back(app: &mut TestAppContext) {
+    let (root, cx) = window(app, 1280., true, Route::Automations);
+    let open = |cx: &mut VisualTestContext, id: &str| {
+        root.update(cx, |root, cx| root.open_reaction("m1", id, cx));
+        redraw(&root, cx);
+    };
+    send_on_a_connection_lost(&root, cx, "a1 へ");
+    open(cx, "a2");
+    assert_eq!(open_session(&root, cx).as_deref(), Some("c2"));
+    assert!(at(cx, "composer-unsent").is_none(), "that was sent to the other");
+    send_on_a_connection_lost(&root, cx, "a2 へ");
+    assert!(at(cx, "composer-unsent").is_some());
+    assert_eq!(put_back(&root, cx), "a2 へ");
+    assert!(at(cx, "composer-unsent").is_none());
+
+    open(cx, "a1");
+    assert!(at(cx, "composer-unsent").is_some(), "still there on the way back");
+    assert_eq!(put_back(&root, cx), "a1 へ");
+    assert!(at(cx, "composer-unsent").is_none());
 }
 
 // The parent's 「`automation.chat` の失敗に「もう一度」を出す」 (gasho-web's `Conversation`): a conversation that could not
