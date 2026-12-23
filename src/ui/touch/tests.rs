@@ -19,12 +19,12 @@ use serde_json::{Value, json};
 
 use super::super::anchored_list::{AnchoredList, Side};
 use super::super::anim::hover_seen;
-use super::super::auth::code_input;
+use super::super::auth::{asks_server, code_input, server_field};
 use super::super::dialogs::Menu;
 use super::super::input::{InputEvent, TextInput};
 use super::super::parts::window_for_test;
 use super::super::tests::root_for_test;
-use super::super::{INPUT, Root, Route, Screen, URL, WORKTREE_NAME};
+use super::super::{INPUT, NAME, Root, Route, Screen, URL, WORKTREE_NAME};
 use super::set_for_test;
 
 const WIDTH: f32 = 402.;
@@ -47,7 +47,11 @@ fn window(app: &mut TestAppContext, touch: bool, turns: usize) -> (Entity<Root>,
         })
     };
     let machines = json!([{
-        "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.60.0",
+        "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.60.0", "canLaunch": true,
+        "agents": {
+            "claude": {"status": "available", "canLaunch": true},
+            "codex": {"status": "available", "canLaunch": true}
+        },
         "sessions": [session("s1", "/r1", 300.), session("s2", "/r1", 250.), session("s3", "/r2", 200.)]
     }]);
     let entries: Vec<Value> = (0..turns)
@@ -322,6 +326,8 @@ fn a_long_press_on_a_row_a_heading_and_a_tab_opens_its_menu_and_presses_nothing_
                 Menu::Worktree(key) | Menu::WorktreeInRepo { key, .. } => format!("row {key}"),
                 Menu::Repo { path, .. } => format!("heading {path}"),
                 Menu::Session { session_id, .. } => format!("tab {session_id}"),
+                Menu::Launch(key) => format!("plus {key}"),
+                Menu::TabLaunch(key) => format!("tabs' plus {key}"),
                 _ => "another".to_owned(),
             })
         })
@@ -341,6 +347,15 @@ fn a_long_press_on_a_row_a_heading_and_a_tab_opens_its_menu_and_presses_nothing_
 
     assert_eq!(hold(&root, cx, "tab-s2").as_deref(), Some("tab s2"));
     assert_eq!(open_session(&root, cx).as_deref(), Some("s1"), "the tab is not pressed");
+    assert_eq!(
+        hold(&root, cx, "tabs-launch"),
+        Some(format!("tabs' plus {}", worktree::key("m1", "/r1")))
+    );
+    let launching = root.read_with(cx, |root, _| match &root.screen {
+        Screen::Connected(live) => live.tab_launching() || live.heading_launch.is_some(),
+        _ => false,
+    });
+    assert!(!launching, "nothing is started");
 
     root.update(cx, |root, cx| root.open_drawer(cx));
     settle(&root, cx);
@@ -353,6 +368,11 @@ fn a_long_press_on_a_row_a_heading_and_a_tab_opens_its_menu_and_presses_nothing_
     );
     assert_eq!(hold(&root, cx, "heading-m1\u{1f}/r2").as_deref(), Some("heading /r2"));
     laid(cx, &format!("worktree-{row}"));
+    assert_eq!(
+        hold(&root, cx, "group-launch-m1\u{1f}/r2"),
+        Some(format!("plus {row}")),
+        "of the 「＋」, not of the heading it is in"
+    );
 
     // Touched and let go at once, each is pressed as before.
     let at = laid(cx, &format!("worktree-{row}")).center();
@@ -494,6 +514,73 @@ fn the_registration_s_code_takes_the_keys_as_it_is_touched_and_its_fields_are_ty
     let url = root.read_with(cx, |root, _| root.inputs[URL].clone());
     let how = cx.update(|window, cx| url.update(cx, |url, cx| url.text_input_configuration(window, cx)));
     assert_eq!((how.autocapitalize, how.autocorrect), (Autocapitalize::None, false));
+}
+
+/// The registration's form where the server `saved` is kept, or none is.
+fn registering<'a>(
+    app: &'a mut TestAppContext,
+    touch: bool,
+    saved: Option<&str>,
+) -> (Entity<Root>, &'a mut VisualTestContext) {
+    let (root, cx) = window(app, touch, 0);
+    cx.update(|window, cx| {
+        root.update(cx, |root, cx| {
+            root.screen = Screen::Pair;
+            root.inputs[URL] = cx.new(|cx| server_field(saved, cx));
+            root.show_server = asks_server(saved);
+            root.code = Some(code_input(window, cx));
+        })
+    });
+    settle(&root, cx);
+    (root, cx)
+}
+
+/// What the server's field holds, and the sample shown while it holds nothing.
+fn server(root: &Entity<Root>, cx: &mut VisualTestContext) -> (String, String) {
+    root.read_with(cx, |root, cx| {
+        let field = root.inputs[URL].read(cx);
+        (field.text().to_owned(), field.placeholder().to_owned())
+    })
+}
+
+// 完了の条件 12.
+#[test]
+fn the_registration_asks_for_the_server_with_a_sample_where_none_is_kept() {
+    const SAMPLE: &str = "http://100.64.0.1:7742";
+    let mut app = TestAppContext::single();
+    let (root, cx) = registering(&mut app, true, None);
+    assert_eq!(server(&root, cx), (String::new(), SAMPLE.to_owned()));
+    assert!(
+        root.read_with(cx, |root, _| root.show_server),
+        "the field shows, for the sample to"
+    );
+    // Without a server, there is nothing to register with.
+    let ready = |cx: &mut VisualTestContext| root.read_with(cx, |root, cx| root.pair_ready(cx));
+    root.update(cx, |root, cx| {
+        root.inputs[NAME].update(cx, |name, cx| name.set_text("iPhone", cx));
+        let code = root.code.clone().expect("the form has a code");
+        code.update(cx, |code, cx| code.set_value("ABCDEF23", cx));
+    });
+    assert!(!ready(cx));
+    root.update(cx, |root, cx| {
+        root.inputs[URL].update(cx, |url, cx| url.set_text("http://hub:7742", cx))
+    });
+    assert!(ready(cx));
+
+    let mut app = TestAppContext::single();
+    let (root, cx) = registering(&mut app, true, Some("http://hub:7742"));
+    assert_eq!(server(&root, cx).0, "http://hub:7742", "the one kept");
+    assert!(!root.read_with(cx, |root, _| root.show_server));
+}
+
+// 完了の条件 10, of 12.
+#[test]
+fn the_registration_of_a_device_not_used_by_touch_starts_with_its_own_server() {
+    const LOCAL: &str = "http://localhost:7742";
+    let mut app = TestAppContext::single();
+    let (root, cx) = registering(&mut app, false, None);
+    assert_eq!(server(&root, cx), (LOCAL.to_owned(), LOCAL.to_owned()));
+    assert!(!root.read_with(cx, |root, _| root.show_server), "folded, as before");
 }
 
 /// How far the conversation went as a finger moved 120px to the left over it.
