@@ -94,12 +94,18 @@ fn post_all(root: &Entity<Root>, cx: &mut VisualTestContext) {
     click(root, cx, "browser-comment-post-all");
 }
 
+/// `result` as the answer to the message `asked`.
+fn answered(asked: &Value, result: Value) -> Value {
+    json!({"type": "command.result", "requestId": asked["requestId"], "machine": "m1", "result": result})
+}
+
 fn answer(root: &Entity<Root>, cx: &mut VisualTestContext, asked: &Value, ok: bool) {
-    let mut result = json!({"type": "command.result", "requestId": asked["requestId"], "ok": ok});
-    if !ok {
-        result["error"] = "セッションが応答しません。".into();
-    }
-    tell(root, cx, result);
+    let result = if ok {
+        json!({"ok": true})
+    } else {
+        json!({"ok": false, "error": "セッションが応答しません。"})
+    };
+    tell(root, cx, answered(asked, result));
 }
 
 // 1: what is under the mouse has an edge; pressed, it has a bubble; and the page hears of none of it.
@@ -399,6 +405,10 @@ fn comments_wait_in_the_stack_while_a_card_takes_the_place_of_the_message_box() 
             "permissionRequests": [{"id": "p1", "toolName": "Bash", "input": "{}"}]}
     ]});
     let (root, cx) = window(&mut app, waiting);
+    // The conversation is shown a page at a time.
+    root.update(cx, |root, _| {
+        root.detail_mut().unwrap().transcript.turns = Some(Vec::new())
+    });
     let hub = hub(&root, cx, &["browser.open", "browser.element.get", "session.input"]);
     page_open(&root, cx, &hub);
     pick(&root, cx, &hub, "a", (100., 70.));
@@ -504,9 +514,7 @@ fn what_is_picked_in_the_message_box_is_the_same_after_comments_as_after_a_messa
         assert!(picks(&root, cx) == picked);
         // Taken, what the working server could not switch is no more picked.
         let sent = send(&root, cx);
-        let result = json!({"type": "command.result", "requestId": sent["requestId"], "ok": true,
-            "unapplied": ["fast"]});
-        tell(&root, cx, result);
+        tell(&root, cx, answered(&sent, json!({"ok": true, "unapplied": ["fast"]})));
         let left = picks(&root, cx);
         assert_eq!((left.ultracode, left.fast), (Some(true), None));
         let switched = ["model", "effort", "ultracode", "fast"].map(|key| sent[key].clone());
