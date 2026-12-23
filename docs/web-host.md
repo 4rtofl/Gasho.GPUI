@@ -64,7 +64,7 @@ interface HttpRequest {
   /** Cookie もここに入れる。ホストは、ここに無い Cookie と Origin を付けない */
   headers: Header[];
   body: Uint8Array | null;
-  /** manual は 3xx をそのまま返す。follow は 10 回までたどり、ホスト名が変わったら Cookie を付けない */
+  /** manual は 3xx をそのまま返す。follow は 10 回までたどり、ホスト名が変わるか、https から http に下がったら、Cookie を付けない */
   redirects: "follow" | "manual";
   connectTimeoutMs: number;
   /** 本文を読み終えるまでの全体の時間。null なら限らない */
