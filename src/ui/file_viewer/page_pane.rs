@@ -332,7 +332,7 @@ impl PagePane {
                 panel_button(id, enabled)
                     .debug_selector(move || id.into())
                     .px(px(5.))
-                    .tooltip(tooltip::text(tip))
+                    .tooltip(tooltip::text_on_viewer(tip))
                     .child(icon(name, 14., MUTED_FG()))
                     .when(enabled, |b| {
                         b.on_click(cx.listener(move |this, _, _, cx| {
@@ -346,7 +346,7 @@ impl PagePane {
             panel_button(id, enabled)
                 .debug_selector(move || id.into())
                 .px(px(5.))
-                .tooltip(tooltip::text(tip))
+                .tooltip(tooltip::text_on_viewer(tip))
                 .child(icon(if larger { "zoom-in" } else { "zoom-out" }, 14., MUTED_FG()))
                 .when(enabled, |b| {
                     b.on_click(cx.listener(move |this, _, _, cx| {
@@ -357,7 +357,7 @@ impl PagePane {
         let fit = |id: &'static str, zoom: Zoom, name: &'static str, label: &'static str, tip: &'static str| {
             panel_button(id, true)
                 .debug_selector(move || id.into())
-                .tooltip(tooltip::text(tip))
+                .tooltip(tooltip::text_on_viewer(tip))
                 .child(icon(name, 14., MUTED_FG()))
                 .child(label)
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -394,7 +394,7 @@ impl PagePane {
                 div()
                     .id("file-viewer-zoom")
                     .debug_selector(move || percent)
-                    .tooltip(tooltip::text("倍率"))
+                    .tooltip(tooltip::text_on_viewer("倍率"))
                     .min_w(px(36.))
                     .text_center()
                     .child(shown),

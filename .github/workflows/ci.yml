@@ -4,8 +4,9 @@
 
 # Checks every pull request and every push to main on the three platforms the app is for: the format once, then the
 # lints and the tests on Linux (each a check of its own), macOS and Windows. macOS and Windows run both in one job, since
-# their runners are few. GPUI links with each platform's own libraries (Wayland and X11 on Linux, Metal on macOS,
-# DirectX on Windows), so a build on one says little about the others.
+# their runners are few. Each builds the tests' app part of plugin API 2 (wasm-probe) for the tests first. GPUI links
+# with each platform's own libraries (Wayland and X11 on Linux, Metal on macOS, DirectX on Windows), so a build on one
+# says little about the others.
 #
 # Each job lints and tests both apps one commit builds (docs/canary.md): Gasho, the default build, then Gasho Canary,
 # with the cargo feature canary. The checks keep their names, which the ruleset requires.
@@ -16,6 +17,7 @@ name: CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
 
@@ -64,6 +66,18 @@ jobs:
         with:
           key: ${{ matrix.command }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
+          workspaces: |
+            .
+            wasm-probe
+      # The tests' app part of plugin API 2 (wasm-probe), for wasm32-wasip3, with the WIT of the gasho-wasm-host that
+      # Cargo.lock pins: tests/app_part.rs runs it (GASHO_APP_PROBE), and fails without it in CI.
+      - if: matrix.command == 'test'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - if: matrix.command == 'test'
+        name: the tests' component
+        run: node scripts/wasm-probe.ts >>"$GITHUB_ENV"
       - run: ${{ matrix.run }}
 
   other:
@@ -71,21 +85,34 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
+      # A draft pull request leaves darwin-arm64 out, since macOS runners are few; leaving draft (ready_for_review) runs
+      # it. Out of the matrix, not skipped by `if`: GitHub counts a skipped required check as a success, and the sub PR's
+      # auto-merge would then merge without macOS.
       matrix:
-        include:
-          - platform: darwin-arm64
-            os: macos-15
-          - platform: windows-x64
-            os: windows-latest
+        include: >-
+          ${{ fromJSON(github.event.pull_request.draft
+          && '[{"platform":"windows-x64","os":"windows-latest"}]'
+          || '[{"platform":"darwin-arm64","os":"macos-15"},{"platform":"windows-x64","os":"windows-latest"}]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
+          workspaces: |
+            .
+            wasm-probe
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - name: clippy
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: clippy (canary)
         run: cargo clippy --all-targets --locked --features canary -- -D warnings
+      # The tests' app part (wasm-probe), as on Linux: the app parts run with the code wasmtime compiles for each
+      # platform (4rtofl/Gasho.GPUI#631's completion condition 11).
+      - name: the tests' component
+        shell: bash
+        run: node scripts/wasm-probe.ts >>"$GITHUB_ENV"
       - name: test
         run: cargo test --locked
       - name: test (canary)
@@ -95,11 +122,8 @@ jobs:
       # with the dependencies the test built, in a few minutes: only the profile differs from the release's, and it is
       # signed and checked the same way (scripts/native.ts). Unpacked from its archive, it is started paired with a
       # stand-in gasho-hub, and must connect, open its window and keep running under the hardened runtime
-      # (scripts/check-launch.ts).
-      - if: matrix.platform == 'darwin-arm64'
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24
+      # (scripts/check-launch.ts). It is Gasho Canary, as the release builds it until 4rtofl/Gasho.Epic#1017 and as the
+      # app parts of plugin API 2 need (the trial feature wasm-plugins): its dependencies are the canary test's.
       - if: matrix.platform == 'darwin-arm64'
         name: sign
         run: node --test scripts/sign.test.ts
@@ -109,17 +133,32 @@ jobs:
         env:
           GASHO_SIGNING: trial
           GASHO_NATIVE_PROFILE: dev
+          GASHO_NATIVE_FEATURES: canary
       - if: matrix.platform == 'darwin-arm64'
         name: archive
         run: node scripts/pack.ts && node scripts/check-release.ts
         env:
           GASHO_SIGNING_REQUIRED: trial
+          GASHO_NATIVE_FEATURES: canary
       - if: matrix.platform == 'darwin-arm64'
         name: launch
         run: |
           mkdir -p dist/launch
           tar -xzf dist/release/gasho-gpui-darwin-arm64.tar.gz -C dist/launch
           node scripts/check-launch.ts dist/launch/gasho-gpui
+      # The signed gasho-gpui (Gasho Canary) runs an app part, with the code wasmtime compiles, under the hardened
+      # runtime: its entitlements let it (scripts/gasho-gpui.entitlements). It draws the tests' component's view and
+      # handles an event of it (`gasho-gpui wasm-check`). This Mac runs it without allow-unsigned-executable-memory too,
+      # which a Mac with System Integrity Protection on does not (4rtofl/Gasho.Epic#1319): csrutil says which this one
+      # is, and sign.test.ts checks the entitlements.
+      - if: matrix.platform == 'darwin-arm64'
+        name: wasm (signed)
+        run: |
+          csrutil status
+          codesign -d --entitlements - dist/launch/gasho-gpui
+          out=$(dist/launch/gasho-gpui wasm-check "$GASHO_APP_PROBE")
+          echo "$out"
+          node -e 'const v = JSON.parse(process.argv[1]); if (!v.tree?.nodes?.length) throw new Error("no tree");' "$out"
 
   # The Cloudflare Worker of gasho.4rtofl.org/gpui/ (infra/install): its tests, on Node.js 24's own test runner, need
   # no npm install.
