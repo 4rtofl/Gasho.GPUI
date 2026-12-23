@@ -79,6 +79,30 @@ chmod +x build-linux-x64/gasho-gpui  # Artifact では実行の権限が落ち�
 
 `build.yml` を変えた PR では、`pull_request` でも走ります（その PR の run から同じように受け取れます）。Artifact は、リリースと同じ ubuntu:22.04 のコンテナ（glibc 2.35）で作るので、それより古い glibc の機械では動きません。動かすには、Ubuntu なら `libxkbcommon-x11-0` が要ります（`sudo apt-get install libxkbcommon-x11-0`）。画面を撮るコンテナ `gasho-senju-spike:xvfb` には、もう入っています。
 
+### ページで動くアプリ（wasm32）
+
+Gasho Canary は、ページで動く wasm32 のアプリにも組みます。iPhone のアプリ（Gasho.iOS）が WKWebView で表示します。アプリがページに頼むことは [docs/web-host.md](docs/web-host.md) にあります。
+
+次の 1 つのコマンドで、`dist/web/`（`--out` で変えられる）に `gasho-gpui.js` と `gasho-gpui_bg.wasm` ができます。wasm-bindgen と wasm-opt は、台本が決まった版を取り、SHA-256 を確かめて使います。
+
+```sh
+node scripts/web.ts
+```
+
+手元では流しません。PR と main への push の `.github/workflows/wasm.yml` が、次を確かめます。必須のチェックには入っていないので、結果は自分で確かめます。
+
+- `clippy (wasm32)`：警告なしで組めること（`node scripts/web.ts clippy`）。ページで動かすと止まる `std::time::Instant`・`std::time::SystemTime`・`std::thread::spawn` なども、ここで落ちます。時計は `web_time` のものを使います
+- `app (Chromium)`：組んだものを、iPhone の大きさ（402×874）の Chromium で開き、偽の gasho-hub に登録・接続・つなぎ直しをさせること（`scripts/check-web.ts`）
+
+組んだものは Artifact `web`、画面の画像は Artifact `web-shots` にあります。
+
+```sh
+gh run download <run> -R 4rtofl/Gasho.GPUI -n web-shots -D web-shots
+node scripts/check-web.ts --web web --size 440x956 --scale 3 --only sessions   # Artifact web を、別の大きさで撮る
+```
+
+egpui 0.3.5 は `std::time::Instant` を使い、wasm32 では動きません。`scripts/web.ts` は、組むときだけ、`web_time` の `Instant` に書き換えた写しを使います。egpui の版を上げたら、この書き換えがまだ要るかを確かめ、`scripts/web.ts` の版を合わせます。wasm-bindgen の版を上げたときも、同じ所の版と SHA-256 を合わせます（`scripts/web.test.ts` が、版の食い違いで落ちます）。
+
 ### 前の会話を読み込んだときの表示位置
 
 前の範囲を先頭に足したときに表示位置を合わせる処理（`src/ui/detail.rs` の `AnchorElement` と `prepend_anchor`）は、ウィンドウを描かない試験では確かめられません。この処理や会話の行の組み立てを変えたときは、上のコマンドに加えて、アプリで次を確かめます。
