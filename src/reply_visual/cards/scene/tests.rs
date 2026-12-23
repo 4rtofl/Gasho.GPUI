@@ -20,7 +20,7 @@ const VALLEY: &str = include_str!("../../../../tests/fixtures/g2rusl/valley.g2")
 /// The tree of a text, with `values` set.
 fn tree(source: &str, values: &[(&str, f64)]) -> Tree {
     let checked = check(source);
-    let program = checked.program.expect("a text with no error");
+    let program = (checked.program).unwrap_or_else(|| panic!("a text with no error: {:?}", checked.diagnostics));
     let mut state = program.start();
     for (name, value) in values {
         state.set(name, *value).expect("a value of it");
@@ -43,6 +43,7 @@ fn scene(solids: &str) -> Scene {
         r#"state on = "none"
 <Card title="x">
   <Scene width={{200}} height={{200}} size={{10}} yaw={{0}} pitch={{0}} label="立体">{solids}</Scene>
+  <Text>{{`今は ${{on}}`}}</Text>
 </Card>"#
     );
     scene_of(&tree(&source, &[]))
@@ -316,7 +317,7 @@ fn the_nearest_solid_is_pressed() {
     let text = |value: &str| Some(format!("{:?}", g2rusl::Scalar::Text(value.into())));
     assert_eq!(says([100., 100.]), text("near"));
     assert_eq!(says([100., 70.]), text("far"), "beside the near one");
-    assert_eq!(says([30., 100.]), Some(String::new()), "the box is in front of it");
+    assert_eq!(says([20., 100.]), Some(String::new()), "the box is in front of it");
     assert_eq!(says([30., 86.]), text("hidden"), "beside the box");
     assert_eq!(says([170., 80.]), text("body"));
     assert_eq!(says([170., 120.]), text("own"));
@@ -351,7 +352,7 @@ fn each_press_is_seen_in_a_box() {
     }
     // Out of the picture, there is no place for them.
     let mut far = scene;
-    far.size = 1e-3;
+    far.size = 1.;
     assert!(super::around(&far, front(&far)).iter().skip(2).all(Option::is_none));
 }
 
