@@ -10,7 +10,8 @@ use gasho_gpui::plugin::{
     ABSORBED_NOTE, CatalogPlugin, PluginCatalog, PluginDaemonState, PluginGenre, PluginInfo, PluginTab, SettingKind,
     Tone, UpdateAll, UpdateTarget, WEB_PART_NOTE, api_supported, available, by_genre, compare_versions, enabled_themes,
     filter_entries, genre_name, genre_of, installed, monogram, not_in_catalog, parse_number, permissions_text,
-    plugin_entries, plugin_note, setting_text, setting_value, status_of, tab_counts, update_targets, updates_of,
+    plugin_entries, plugin_note, setting_text, setting_value, status_of, step_number, tab_counts, update_targets,
+    updates_of,
 };
 use gasho_gpui::state::{ClientToHub, HubToClient, Machines};
 use serde_json::{Value, json};
@@ -119,6 +120,54 @@ fn a_typed_number_is_sent_as_a_whole_number_when_it_is_one() {
     assert!(parse_number("abc").is_err());
     assert!(parse_number("NaN").is_err());
     assert!(parse_number("inf").is_err());
+}
+
+// HTML's `stepUp` and `stepDown`, by which the browser takes ↑ and ↓ in gasho-web's `<input type="number">`.
+#[test]
+fn an_arrow_steps_a_typed_number_as_a_browser_does() {
+    let kind = |bounds: Value| -> SettingKind { serde_json::from_value(bounds).unwrap() };
+    // The field, what was saved, what ↑ makes of it and what ↓ does (None: as it is).
+    type Case = (&'static str, &'static str, Option<&'static str>, Option<&'static str>);
+    let check = |kind: &SettingKind, cases: &[Case]| {
+        for (typed, saved, up, down) in cases {
+            assert_eq!(step_number(kind, typed, saved, true).as_deref(), *up, "↑ {typed:?}");
+            assert_eq!(step_number(kind, typed, saved, false).as_deref(), *down, "↓ {typed:?}");
+        }
+    };
+    check(
+        &kind(json!({"type": "number", "min": 100, "max": 1050, "step": 100})),
+        &[
+            ("800", "800", Some("900"), Some("700")),
+            // Between two steps, to the one on that side.
+            ("850", "800", Some("900"), Some("800")),
+            // None past the least and the most, and the most is not on a step.
+            ("1000", "800", None, Some("900")),
+            ("100", "800", Some("200"), None),
+            ("50", "800", Some("100"), None),
+            ("5000", "800", None, Some("1000")),
+            // Nothing typed, or no number, is 0.
+            ("", "800", Some("100"), None),
+            ("x", "800", Some("100"), None),
+        ],
+    );
+    // By 1 where it says none, from the number saved where it has no least.
+    check(
+        &kind(json!({"type": "number"})),
+        &[
+            ("5", "5", Some("6"), Some("4")),
+            ("2.5", "2.5", Some("3.5"), Some("1.5")),
+            ("0", "0", Some("1"), Some("-1")),
+        ],
+    );
+    // No more digits than the step has: 0.2 and 0.1 are 0.3.
+    check(
+        &kind(json!({"type": "number", "min": 0, "max": 1, "step": 0.1})),
+        &[
+            ("0.2", "0.2", Some("0.3"), Some("0.1")),
+            ("0.9", "0.2", Some("1"), Some("0.8")),
+        ],
+    );
+    check(&kind(json!({"type": "string"})), &[("5", "5", None, None)]);
 }
 
 #[test]
@@ -734,6 +783,38 @@ fn what_is_to_know_of_a_plugin_comes_most_pressing_first() {
             Tone::Warning
         )]
     );
+}
+
+#[test]
+fn a_plugin_of_plugin_api_2_is_read_with_its_components_and_contributions() {
+    let i = info(json!({
+        "id": "word-meaning", "enabled": true,
+        "manifest": {"id": "word-meaning", "version": "1.2.0", "api": "1.21",
+            "wasm": {"api": "2.0", "daemon": "daemon.wasm", "app": "app.wasm",
+                "contributes": {"answerSelection": [{"id": "meaning", "label": "意味を調べる", "icon": "book-open", "parts": ["app", "daemon", "hologram"]}]}}},
+        "components": [{"part": "app", "sha256": "ab", "size": 12}],
+        "daemon": {"m1": {"state": "running", "wasm": true}},
+        "hub": {"state": "running"},
+    }));
+    let wasm = i.manifest.wasm.as_ref().unwrap();
+    assert_eq!(wasm.app.as_deref(), Some("app.wasm"));
+    let c = &wasm.contributes["answerSelection"][0];
+    assert_eq!(
+        c.parts,
+        Some(vec![
+            gasho_gpui::plugin::PartKind::App,
+            gasho_gpui::plugin::PartKind::Daemon,
+            gasho_gpui::plugin::PartKind::Unknown
+        ])
+    );
+    assert_eq!(i.components[0].sha256, "ab");
+    assert_eq!(i.components[0].size, 12);
+    assert!(i.daemon["m1"].wasm);
+    assert_eq!(i.hub.as_ref().unwrap().state, PluginDaemonState::Running);
+    // A plugin of plugin API 1 only has none of them.
+    let old = info(json!({"id": "x", "daemon": {"m1": {"state": "running"}}}));
+    assert!(old.manifest.wasm.is_none() && old.components.is_empty() && old.hub.is_none());
+    assert!(!old.daemon["m1"].wasm);
 }
 
 // 4rtofl/Gasho.Epic#1239 (6-5), as gasho-web's `PLUGIN_API`: a plugin for plugin API 1.31 is added and updated as any

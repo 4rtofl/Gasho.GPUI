@@ -641,8 +641,10 @@ pub fn parse_iso(ts: &str) -> Option<f64> {
         o => {
             let sign = if o.starts_with('-') { -1 } else { 1 };
             let o = o[1..].replace(':', "");
-            let (oh, om) = o.split_at(o.len().min(2));
-            sign * (oh.parse::<i64>().ok()? * 60 + om.parse::<i64>().unwrap_or(0))
+            let hours = o.len().min(2);
+            let (oh, om) = (o.get(..hours)?, o.get(hours..)?);
+            let om = if om.is_empty() { 0 } else { om.parse::<i64>().ok()? };
+            sign * (oh.parse::<i64>().ok()? * 60 + om)
         }
     };
     // Days from the civil date (Howard Hinnant's algorithm).
