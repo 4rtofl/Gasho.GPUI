@@ -15,13 +15,12 @@ main のルールセットは、PR に次のチェックを求めます。すべ
 - `fmt`（`reuse lint` も流す。下の「著作権とライセンスの表示」）
 - `clippy (linux-x64)`
 - `test (linux-x64)`
-- `darwin-arm64`
 - `windows-x64`
 - `epic-approved`（承認の要る Epic の sub PR を、その Epic の PR の承認まで main に入れない。下）
 
-`clippy (linux-x64)`・`test (linux-x64)`・`darwin-arm64`・`windows-x64` は、Gasho（既定のビルド）と Gasho Canary（`--features canary`）の両方を clippy と test にかけます（[docs/canary.md](docs/canary.md)）。
+`clippy (linux-x64)`・`test (linux-x64)`・`windows-x64` は、Gasho（既定のビルド）と Gasho Canary（`--features canary`）の両方を clippy と test にかけます（[docs/canary.md](docs/canary.md)）。
 
-`darwin-arm64` は、Draft の PR では流れません（チェックも付きません）。macOS のランナーが少ないためです。Draft を外すと、push し直さなくても流れ、通るまでマージできません（[4rtofl/Gasho.Epic#1435](https://github.com/4rtofl/Gasho.Epic/issues/1435)）。
+macOS の確かめは、PR では流れません。main への push とリリースの前に流します（下の「macOS の確かめ」）。
 
 `epic-approved` は CI の job ではなく、Gasho.Epic の bot が PR の head に付けるコミットのステータスです（[4rtofl/Gasho.Epic#894](https://github.com/4rtofl/Gasho.Epic/issues/894)）。承認の要る Epic（Epic の bot が、その Epic の PR に承認を求めるもの）の sub PR には pending が付き、その Epic の PR が承認されると、Epic の bot が success にします。それまでは、ほかのチェックが通っても、自動でも人の手でもマージできません。ほかの PR（承認の要らない Epic の sub PR と、sub PR でない PR）には、`.github/workflows/sub-pr-auto-merge.yml` から動く Gasho.Epic の sub PR の bot（Gasho Triage の App）が、すぐ success を付けます。fork からの PR には付かないので、マージできません（fork からは PR を出さない決まりと同じです）。どの Epic が承認を要るかと、付け方の詳しいことは、[Gasho.Epic の README の「承認の要る Epic の sub PR」](https://github.com/4rtofl/Gasho.Epic/blob/main/README.md#承認の要る-epic-の-sub-prepic-approved)にあります。
 
@@ -41,7 +40,25 @@ pipx run reuse==6.3.0 lint
 (cd infra/install && npm test)   # infra/install の Worker を変えたとき（Node.js 24。CI の install-worker と同じ）
 ```
 
-`cargo build`・`cargo clippy`・`cargo test` は手元で流しません。clippy と test は PR の CI（`ci.yml`）に任せ、落ちたら `gh run view <run> --log-failed` で読んで直します。試す前にマージされたくないときは、Draft の PR で CI を回します。sub PR の自動マージは Draft を対象にせず、CI は Draft でも走ります（`darwin-arm64` だけは、Draft を外すと流れます）。
+`cargo build`・`cargo clippy`・`cargo test` は手元で流しません。clippy と test は PR の CI（`ci.yml`）に任せ、落ちたら `gh run view <run> --log-failed` で読んで直します。試す前にマージされたくないときは、Draft の PR で CI を回します。sub PR の自動マージは Draft を対象にせず、CI は Draft でも走ります。macOS だけは PR では流れないので、macOS に関わる変更は、下の「macOS の確かめ」のとおりブランチを選んで流します。
+
+### macOS の確かめ
+
+macOS のランナーが少なく、PR が空き待ちで止まるので、macOS の clippy・test・試しの署名・起動の確かめは、PR では流しません（[4rtofl/Gasho.Epic#1549](https://github.com/4rtofl/Gasho.Epic/issues/1549)）。`.github/workflows/macos.yml` が、main への push で流します。API や PR の画面に出るチェックの名前は `macOS / darwin-arm64` です。
+
+- macOS に関わる変更（`#[cfg(target_os = "macos")]` のコード、Metal、署名、`.app` の組み立てなど）をした PR では、マージの前に、ブランチを選んで手で流します。必須のチェックではないので、結果は自分で確かめます
+
+  ```sh
+  gh workflow run macos.yml -R 4rtofl/Gasho.GPUI --ref feat/123-example
+  ```
+
+- main では、動いている run と、ランナーの空きを待っている run を止めません。そのあいだに push が続くと、次に控えるのは最新のコミットの 1 つだけになり、ほかは取り消されます。そのため、macOS の結果が無いコミットもあります
+- main で落ちたら、`gh run view <run> --log-failed` で読み、直す PR を出します。たまたま落ちたもの（ネットワークなど）は、`gh run rerun <run> --failed` で流し直します
+- リリースは、出すコミットの macOS の確かめが通っているときだけ公開します（`.github/workflows/macos-gate.yml` と `scripts/macos-ci.ts`）
+  - 通っている：そのまま公開へ進みます
+  - 待っている・動いている：その回は公開せず、次の起動（15 分ごと）で見直します
+  - 落ちている：リリースは失敗で終わります。流し直して通るか、直しが入るまで公開しません
+  - 結果が無い：リリースの中で同じ確かめ（`.github/workflows/darwin-check.yml`）を流し、通れば公開します。結果はコミットのステータス `macOS (release)` に残し、次のリリースで同じコミットを流し直しません。たまたま落ちたときは、そのリリースの run を `gh run rerun <run> --failed` で流し直します
 
 ### バイナリを受け取る
 
@@ -71,9 +88,9 @@ chmod +x build-linux-x64/gasho-gpui  # Artifact では実行の権限が落ち�
 
 ## CI のキャッシュ
 
-`ci.yml` の `clippy (linux-x64)`・`test (linux-x64)`・`darwin-arm64`・`windows-x64` は、`target/` を [Swatinem/rust-cache](https://github.com/Swatinem/rust-cache) でキャッシュします。キャッシュを保存するのは main への push の CI だけで、PR の CI は main のキャッシュを読むだけです。リポジトリのキャッシュの上限は 10 GB で、1 つが 0.5〜1.7 GB あります。
+`ci.yml` の `clippy (linux-x64)`・`test (linux-x64)`・`windows-x64` と、`macos.yml` の `macOS / darwin-arm64` は、`target/` を [Swatinem/rust-cache](https://github.com/Swatinem/rust-cache) でキャッシュします。キャッシュを保存するのは main への push の CI だけで、PR の CI は main のキャッシュを読むだけです。リポジトリのキャッシュの上限は 10 GB で、1 つが 0.5〜1.7 GB あります。
 
-main への push の CI では、この 4 つの job のあとに `cache-cleanup` が動き、main のキャッシュのうち、job ごとに最新の 1 つだけを残して、古いものを消します（`scripts/cache-cleanup.ts`。試験は `scripts/cache-cleanup.test.ts`）。job は、rust-cache のキーから末尾の 2 つのハッシュを除いた前置き（`v0-rust-test-linux-Linux-x64` など）で見分けます。main 以外の ref のキャッシュと、rust-cache 以外のキャッシュ（`setup-node` のものなど）は消しません。キャッシュを消せる権限（`actions: write`）は、この job にだけ付けます。PR の CI では `cache-cleanup` は skipped になり、何も消しません。
+main への push の CI では、`ci.yml` でも `macos.yml` でも、これらの job のあとに `cache-cleanup` が動き、main のキャッシュのうち、job ごとに最新の 1 つだけを残して、古いものを消します（`scripts/cache-cleanup.ts`。試験は `scripts/cache-cleanup.test.ts`）。job は、rust-cache のキーから末尾の 2 つのハッシュを除いた前置き（`v0-rust-test-linux-Linux-x64` など）で見分けます。main 以外の ref のキャッシュと、rust-cache 以外のキャッシュ（`setup-node` のものなど）は消しません。キャッシュを消せる権限（`actions: write`）は、`cache-cleanup` の job にだけ付けます。PR の CI では `cache-cleanup` は skipped になり、何も消しません。
 
 消すものを、消さずに確かめるには、`--dry-run` を付けて流します。
 
