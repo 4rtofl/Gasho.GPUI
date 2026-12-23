@@ -652,12 +652,23 @@ fn rows(root: &Root, live: &Live, sidebar_look: &SidebarLook, cx: &Context<Root>
                     (!group.folded && rows.len() > 1).then(|| SortList::Rows(id.clone()))
                 };
                 let look = look.raised(state.sort.raised(&SortList::Groups, &id), state.sort.dragging());
+                let heading = heading::render(group, first, list.entries, live, look, state, cx);
+                // Not dragged as a row is, but its place among the rows counts (gasho-web's `movable.heading`).
+                let heading = if manual {
+                    let id = sorting::heading_id(&id);
+                    state
+                        .sort
+                        .item(SortList::Moving, id, generation, heading)
+                        .into_any_element()
+                } else {
+                    heading
+                };
                 let body = div()
                     .flex_none()
                     .flex()
                     .flex_col()
                     .gap(px(2.))
-                    .child(heading::render(group, first, list.entries, live, look, state, cx))
+                    .child(heading)
                     // The pointer holds the heading: the rows under it, as gasho-web's, are not lit by it.
                     .children(
                         rows.iter()
