@@ -177,9 +177,17 @@ impl Stage {
         self.picture.borrow().is_some()
     }
 
+    /// Whether a value of its is on its way.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn is_moving(&self) -> bool {
+        self.chase.last.is_some()
+    }
+
     #[cfg(all(test, target_os = "linux"))]
     pub(super) fn is_settled(&self) -> bool {
-        self.drawing.is_none() && self.shown.as_ref().map(|shown| &shown.want) == self.want.as_ref()
+        !self.is_moving()
+            && self.drawing.is_none()
+            && self.shown.as_ref().map(|shown| &shown.want) == self.want.as_ref()
     }
 }
 
@@ -288,8 +296,9 @@ fn look(card: &Rc<Card>, key: &Key, picture: Rc<RefCell<Option<Arc<RenderImage>>
             let done = cx.update(|cx| {
                 let card = card.upgrade();
                 if let Some(card) = &card {
+                    let open = card.is_open(cx);
                     let needed = with(card, &key, |stage| {
-                        let needed = stage.placed.strong_count() > 0;
+                        let needed = open && stage.placed.strong_count() > 0;
                         if !needed {
                             stage.drawing = None;
                             stage.shown = None;

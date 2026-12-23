@@ -196,7 +196,7 @@ fn a_slider_moves_the_solids() {
     let slider = shown(cx, "g2-slider-up");
     cx.simulate_click(point(slider.right() - px(1.), slider.center().y), Modifiers::none());
     frame(cx, 16);
-    assert!(!stage(Stage::is_settled), "on their way");
+    assert!(stage(Stage::is_moving), "on their way");
     until_still(cx);
     settle(&root, cx);
     assert!(words().contains("高さ：2"), "{}", words());
@@ -244,7 +244,7 @@ fn the_nearest_solid_under_the_pointer_is_pressed() {
 fn the_conversation_goes_on_as_the_solids_turn() {
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app, HELIX);
-    cx.simulate_resize(size(px(1400.), px(300.)));
+    cx.simulate_resize(size(px(1400.), px(600.)));
     settle(&root, cx);
     for _ in 0..30 {
         frame(cx, 16);

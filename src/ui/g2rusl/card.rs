@@ -342,6 +342,15 @@ impl Card {
         }
     }
 
+    /// Whether the conversation it is in is the one open.
+    pub(super) fn is_open(&self, cx: &App) -> bool {
+        let root = self.root.borrow().as_ref().and_then(WeakEntity::upgrade);
+        root.is_some_and(|root| {
+            (root.read(cx).detail_ref())
+                .is_some_and(|detail| detail.transcript.is_for(&self.key.machine, &self.key.session))
+        })
+    }
+
     /// Has the conversation it is in drawn again.
     pub(super) fn redraw(&self, cx: &mut App) {
         if let Some(view) = self.view.get() {
