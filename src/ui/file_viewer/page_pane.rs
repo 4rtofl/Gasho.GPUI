@@ -312,7 +312,7 @@ impl PagePane {
             panel_button(id, enabled)
                 .debug_selector(move || id.into())
                 .px(px(5.))
-                .tooltip(tooltip::text(tip))
+                .tooltip(tooltip::text_on_viewer(tip))
                 .child(icon(if larger { "zoom-in" } else { "zoom-out" }, 14., MUTED_FG()))
                 .when(enabled, |b| {
                     b.on_click(cx.listener(move |this, _, _, cx| {
@@ -336,7 +336,7 @@ impl PagePane {
                 div()
                     .id("file-viewer-zoom")
                     .debug_selector(move || percent)
-                    .tooltip(tooltip::text("倍率"))
+                    .tooltip(tooltip::text_on_viewer("倍率"))
                     .min_w(px(36.))
                     .text_center()
                     .child(shown),
@@ -345,7 +345,7 @@ impl PagePane {
             .child(
                 panel_button("file-viewer-zoom-width", true)
                     .debug_selector(|| "file-viewer-zoom-width".into())
-                    .tooltip(tooltip::text("ページの幅を、枠の幅に合わせる"))
+                    .tooltip(tooltip::text_on_viewer("ページの幅を、枠の幅に合わせる"))
                     .child(icon("move-horizontal", 14., MUTED_FG()))
                     .child("幅に合わせる")
                     .on_click(cx.listener(|this, _, _, cx| {
