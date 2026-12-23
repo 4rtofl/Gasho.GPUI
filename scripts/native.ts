@@ -15,8 +15,9 @@
 // native/<platform>/app.zip: the zip carries the app's modes and signature to the release job, which runs on Linux.
 //
 // It is built for release (cargo build --release), unless GASHO_NATIVE_PROFILE=dev: CI's darwin-arm64 builds it so,
-// with the dependencies cargo test built, to sign it as the release does in a few minutes. Only the profile differs: it
-// is signed and checked the same way. release.yml never sets it.
+// with the dependencies cargo test built, to sign it as the release does in a few minutes, and so does its test
+// (linux-x64), for the job launch to start. Only the profile differs: it is signed and checked the same way. release.yml
+// never sets it.
 //
 // It is Gasho, unless GASHO_NATIVE_FEATURES=canary builds Gasho Canary (the cargo feature canary, docs/canary.md):
 // release.yml sets it until 4rtofl/Gasho.Epic#1017 releases the two apps apart.
