@@ -3504,8 +3504,18 @@ pub(super) mod tests {
             root.update(cx, |root, cx| root.toggle_fold_group("h1", cx));
             // The headings under it slide up.
             settle(&root, cx);
-            let shown = |root: &Entity<Root>, cx: &mut gpui::VisualTestContext| {
-                root.read_with(cx, |root, _| shown_groups(root))
+            // The open row among them, which [`shown_groups`] knows nothing of.
+            let shown = |root: &Entity<Root>, cx: &mut gpui::VisualTestContext| -> Vec<(String, Vec<String>)> {
+                root.read_with(cx, |root, _| {
+                    let Screen::Connected(live) = &root.screen else {
+                        panic!("expected connected screen");
+                    };
+                    let lists = root.lists(live);
+                    let paths = |g: &Group| -> Vec<String> {
+                        g.rows.iter().map(|r| lists.entries[r.index].path.clone()).collect()
+                    };
+                    lists.groups.iter().map(|g| (g.id.clone(), paths(g))).collect()
+                })
             };
             assert!(shown(&root, cx)[0].1.is_empty(), "/a is hidden");
             let top = heading_middle(&root, cx, "h2") - px(2.);
