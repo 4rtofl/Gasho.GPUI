@@ -109,6 +109,7 @@ macOS と Linux では、起動したときにアプリがアイコンを出し�
 - Mac では、`gasho-gpui-darwin-arm64.zip` を展開し、`Gasho Canary.app` をアプリケーションフォルダに入れて開きます。`gasho-gpui-darwin-arm64.tar.gz` の裸の `gasho-gpui` を Finder から開くと、アプリのウィンドウと一緒に Terminal のウィンドウが開きます（4rtofl/Gasho.Epic#1441）。tar.gz は、すでに配った Gasho.Installer のために残しています。その Installer は、展開した先の一番上に `gasho-gpui` があることを当てにしているので、中身の形を変えません
 - `Gasho Canary.app` の実行ファイルは `Contents/MacOS/gasho-gpui`、`CFBundleIdentifier` は `src/edition.rs` の `BUNDLE_ID`（`org.4rtofl.gasho-gpui-canary`）、版はリリースの版です。アイコンと 2 つの使用許諾は `Contents/Resources/` に入ります。`scripts/check-release.ts` は、`Info.plist` の値、実行ファイルとその実行の権限、アイコン、使用許諾、署名のどれかが欠けたか違う `.app` を通しません
 - アーカイブには provenance（artifact attestations）を付けます。`gh attestation verify <アーカイブ> -R 4rtofl/Gasho.GPUI` で確かめられます
+- linux-x64 は、Ubuntu 22.04 とそれより新しい Ubuntu で動きます（要るライブラリーは `libxkbcommon-x11-0` と Vulkan のドライバー）。新しい Ubuntu で組んだ実行ファイルは、その glibc の版を要し、古い Ubuntu では起動しないので、ubuntu:22.04 のコンテナ（glibc 2.35）で組みます。glibc 2.35 より新しい版を要する `gasho-gpui` は、`scripts/check-release.ts` が通しません（`scripts/elf.ts`）。PR の CI も同じコンテナで組み、できた `gasho-gpui` を Ubuntu 22.04 と 24.04 で起動して確かめます（`ci.yml` の `launch`）
 
 要る設定は、次の Variable と、署名の secret（下の「公開に要る設定」）です（タグは `GITHUB_TOKEN` で push するので、deploy key は要りません）。
 
@@ -141,7 +142,7 @@ node scripts/release.ts plan      # 次に公開する版を見る（gh が要�
 - secret（下の「公開に要る設定」）が 1 つでも無いと、gasho-gpui はリンカーが付けた ad-hoc 署名のまま、`Gasho Canary.app` は `codesign --sign -` の ad-hoc 署名で出て（リンカーの署名は実行ファイルだけのもので、そのまま `.app` に入れると壊れた署名になるため）、native の job に `gasho-gpui is not signed with Developer ID` の warning が出る（足りない secret の名前だけを出す）。6 つがそろっているのに署名か公証に失敗すると、リリースは止まる
 - entitlement は、プラグインの app の部分を wasmtime で動かすための `com.apple.security.cs.allow-jit` と `com.apple.security.cs.allow-unsigned-executable-memory` だけを、gasho-gpui と `Gasho Canary.app` の両方に付ける（`scripts/gasho-gpui.entitlements`。wasmtime を含むのは Gasho Canary だけ）。wasmtime はコードを置くメモリを `MAP_JIT` なしで確保するので、`allow-jit` だけだと、SIP が有効な Mac では、component を動かしたときに macOS が gasho-gpui を止める（4rtofl/Gasho.Epic#1319）。そのほかは、gasho-gpui は実行時にコードを作らず（Metal のシェーダーはビルドのときに作る）、システムのほかのライブラリを読み込まず、`DYLD_*` の環境変数を使わない。窓を開くこと、gasho-hub への通信（外への接続は App Sandbox でないので entitlement が要らない）、通知（notify-rust が macOS の通知センターに出す）も、hardened runtime のままできる
 - macOS の CI（`darwin-check.yml` の `darwin-arm64` の job。main への push と、リリースの前に流れる）には Apple の secret を渡さない。`GASHO_SIGNING=trial` で、その場で作って捨てる証明書を使い、同じく hardened runtime を付けて（タイムスタンプなし、公証なし）署名し、tarball にして `GASHO_SIGNING_REQUIRED=trial` で確かめる。その tarball から出した gasho-gpui を `scripts/check-launch.ts` で起動し、偽の gasho-hub に `/api/health`・`/api/me`・`/ws/client` でつなぎ、窓を開き、動き続けることを確かめる。`Gasho Canary.app` も同じように署名して zip にし、`codesign --verify --strict` で確かめ、zip から出した `.app` の中の実行ファイルを起動する。`GASHO_SIGNING=ad-hoc` なら、secret が無いときと同じ ad-hoc 署名にし、warning も出さない
-- その CI は、cargo test の分を使って数分で作れるよう、`GASHO_NATIVE_PROFILE=dev` の dev ビルドに署名する。署名と確かめの道は release と同じで、違うのはビルドの profile だけ。`GASHO_NATIVE_PROFILE` は CI の darwin-arm64 だけが使い、release.yml では付けない（release ビルドに署名する）
+- その CI は、cargo test の分を使って数分で作れるよう、`GASHO_NATIVE_PROFILE=dev` の dev ビルドに署名する。署名と確かめの道は release と同じで、違うのはビルドの profile だけ。`GASHO_NATIVE_PROFILE` は CI（`darwin-arm64` と、起動を確かめる linux-x64 を作る `test (linux-x64)`）だけが使い、release.yml では付けない（release ビルドに署名する）
 
 出たものは、Mac で次のように確かめます。
 

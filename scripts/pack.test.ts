@@ -13,6 +13,7 @@ import { after, test } from "node:test";
 import { APP_ARCHIVE, APP_PLATFORM, APP_ZIP, appProblems } from "./app.ts";
 import { check } from "./check-release.ts";
 import { fakeApp, type FakeEntry } from "./fake-app.ts";
+import { fakeElf } from "./fake-elf.ts";
 import { fakeExe } from "./fake-exe.ts";
 import { binaryName, RELEASE_TARGETS, ROOT, SOURCE_FILE, sourceHash } from "./native.ts";
 import { archiveName, gpuiVersion, LICENSES, MANIFEST, outDir, pack, readCargoVersion, readManifest, readZip, releaseFiles, sha256, writeCargoVersion, writeLockVersion, writeVersion, zip } from "./pack.ts";
@@ -37,7 +38,7 @@ function source(platforms = Object.keys(RELEASE_TARGETS), app: FakeEntry[] | nul
   for (const platform of platforms) {
     const native = path.join(root, "native", platform);
     fs.mkdirSync(native, { recursive: true });
-    const program = platform.startsWith("windows-") ? fakeExe() : Buffer.from(`the program for ${platform}\n`.repeat(100));
+    const program = platform.startsWith("windows-") ? fakeExe() : platform.startsWith("linux-") ? fakeElf() : Buffer.from(`the program for ${platform}\n`.repeat(100));
     fs.writeFileSync(path.join(native, binaryName(platform)), program);
     if (platform === "darwin-arm64" && app) fs.writeFileSync(path.join(native, APP_ZIP), zip(app));
     fs.writeFileSync(path.join(native, SOURCE_FILE), `${sourceHash(root)}\n`);
@@ -304,4 +305,17 @@ test("check-release refuses a gasho-gpui.exe that opens a console window or has 
     "windows-x64: gasho-gpui.exe: its subsystem is 3 (console), not 2 (GUI): it opens a console window",
     "windows-x64: gasho-gpui.exe: it has no version information (VERSIONINFO)",
   ]);
+});
+
+// 4rtofl/Gasho.GPUI#775, 2.
+test("check-release refuses a linux-x64 program that needs a glibc newer than 2.35, Ubuntu 22.04's", () => {
+  const root = source();
+  const program = path.join(root, "native/linux-x64/gasho-gpui");
+  // What 1.122.0 asked for, built on Ubuntu 26.04.
+  fs.writeFileSync(program, fakeElf({ "libm.so.6": ["GLIBC_2.35", "GLIBC_2.38"], "libc.so.6": ["GLIBC_2.2.5", "GLIBC_2.39", "GLIBC_2.43"] }));
+  pack(root);
+  assert.deepEqual(check(outDir(root), root), ["linux-x64: gasho-gpui: it asks glibc for GLIBC_2.38, GLIBC_2.39, GLIBC_2.43, newer than 2.35: it does not start on Ubuntu 22.04"]);
+  fs.writeFileSync(program, "not a program\n");
+  pack(root);
+  assert.match(check(outDir(root), root).join("\n"), /^linux-x64: gasho-gpui: it cannot be read as a Linux program/);
 });
