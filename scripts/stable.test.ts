@@ -239,6 +239,50 @@ test("a fix is released only from a stable that goes on from the last Stable", a
   await assert.rejects(planFix(r.options()), /gpui-stable-v1\.122\.100 の続きではありません/);
 });
 
+// When the series goes up, the commit of the last Gasho Canary gets the first version of the new one too, with nothing
+// changed (gpui-v1.122.0 and gpui-v1.123.0 are on one commit): a tag newer than the Canary Stable was cut from is then no
+// sign of a newer cut.
+for (const when of ["after", "before"]) {
+  test(`a fix is released when the commit Stable was cut from has a newer Canary's tag too, put there ${when} the cut`, async () => {
+    const r = repo(["1.125.0"]);
+    const newer = () => r.git("tag", "gpui-v1.126.0", r.at["1.125.0"]);
+    if (when === "before") newer();
+    await r.cut("1.125.0");
+    if (when === "after") newer();
+    assert.equal(planOutputs(await planFix(r.options())).todo, "false", "there is no fix yet");
+
+    for (const version of ["1.125.101", "1.125.102"]) {
+      const fixed = r.fix(`${version} の直し (#90)`);
+      const plan = await planFix(r.options());
+      assert.equal(plan.release?.version, version);
+      assert.equal(plan.ref, fixed);
+      r.git("tag", `gpui-stable-v${version}`, fixed);
+    }
+  });
+}
+
+test("a cut of the newer Canary on the same commit that failed after stable was moved makes no fix of the wrong source", async () => {
+  const r = repo(["1.125.0"]);
+  r.git("tag", "gpui-v1.126.0", r.at["1.125.0"]);
+  const published = ["1.125.0", "1.126.0"];
+  await r.cut("1.125.0");
+
+  // stable is where the last Stable is: there is nothing to release, and a fix merged now goes on from that Stable.
+  r.stableAt((await planCut("1.126.0", r.options({ published }))).move!.to);
+  assert.equal(planOutputs(await planFix(r.options({ published }))).todo, "false");
+  const fixed = r.fix("急ぎの直し (#90)");
+  assert.equal((await planFix(r.options({ published }))).release?.version, "1.125.101");
+  r.git("tag", "gpui-stable-v1.125.101", fixed);
+
+  // stable went back from a fix that was released: neither it nor a fix merged into it since is 1.125.102, which would
+  // lose the first fix.
+  r.stableAt((await planCut("1.126.0", r.options({ published }))).move!.to);
+  await assert.rejects(planFix(r.options({ published })), /1\.126\.0 の切り出しが途中/);
+  r.fix("次の直し (#91)");
+  await assert.rejects(planFix(r.options({ published })), /1\.126\.0 の切り出しが途中/);
+  assert.equal((await planCut("1.126.0", r.options({ published }))).release?.version, "1.126.100");
+});
+
 test("a Stable tagged but not published is published by the next run, from the tag's commit", async () => {
   const r = repo(["1.122.0", "1.122.3"]);
   await r.cut("1.122.0");
