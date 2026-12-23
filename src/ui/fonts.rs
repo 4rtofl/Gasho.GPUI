@@ -26,6 +26,14 @@ const GEN_INTERFACE_JP_FILES: [&[u8]; 3] = [
     include_bytes!("../../assets/fonts/GenInterfaceJP-SemiBold.ttf"),
 ];
 
+/// [`MONO`](super::theme::MONO) on the web, where the app has no fonts but its own: Liberation Mono 2.1.5's
+/// (<https://github.com/liberationfonts/liberation-fonts>; SIL OFL 1.1, `assets/licenses/liberation-fonts-OFL.txt`).
+#[cfg(target_family = "wasm")]
+const LIBERATION_MONO_FILES: [&[u8]; 2] = [
+    include_bytes!("../../assets/fonts/LiberationMono-Regular.ttf"),
+    include_bytes!("../../assets/fonts/LiberationMono-Bold.ttf"),
+];
+
 /// What gasho-web's `--font-sans` falls back to after Gen Interface JP, in its order.
 const STAND_INS: [&str; 3] = ["Hiragino Sans", "Noto Sans JP", "Yu Gothic UI"];
 
@@ -45,6 +53,13 @@ pub fn load(cx: &App) {
         }
     };
     SANS.get_or_init(|| family);
+    #[cfg(target_family = "wasm")]
+    {
+        let files = LIBERATION_MONO_FILES.iter().map(|&file| Cow::Borrowed(file)).collect();
+        if let Err(e) = cx.text_system().add_fonts(files) {
+            eprintln!("Liberation Mono を読み込めませんでした: {e:#}");
+        }
+    }
 }
 
 /// The family of the UI's text: Gen Interface JP once [`load`] added it.

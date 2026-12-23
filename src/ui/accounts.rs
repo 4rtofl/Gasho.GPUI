@@ -1365,12 +1365,7 @@ fn login_steps<F>(
 where
     F: Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 {
-    let link = l
-        .url
-        .parse::<tungstenite::http::Uri>()
-        .ok()
-        .filter(|u| u.scheme_str() == Some("https") && u.host().is_some())
-        .is_some();
+    let link = account_add::opens(l);
     let url = l.url.clone();
     let copy = l.url.clone();
     let sending = doing(|op| matches!(op, Operation::Code(_)));
