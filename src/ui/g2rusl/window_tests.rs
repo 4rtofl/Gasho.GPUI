@@ -4,7 +4,7 @@
 
 //! The cards of G2RUSL in the window (4rtofl/Gasho.GPUI#785): each test names the condition of the issue it is for
 //! (完了の条件). The texts are gasho-daemon's own (`tests/fixtures/g2rusl`). Those of 4rtofl/Gasho.GPUI#787 are in
-//! `window_tests/sound.rs`.
+//! `window_tests/sound.rs`, and those of 4rtofl/Gasho.GPUI#788 in `window_tests/scene.rs`.
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -22,6 +22,7 @@ use crate::ui::parts::drawn;
 use crate::ui::tab_stops::session_tests::{self as keys, at, hub, press_and_let_go, redraw, tab_until};
 use crate::ui::{Root, Screen};
 
+mod scene;
 mod sound;
 
 const BEATS: &str = include_str!("../../../tests/fixtures/g2rusl/beats.g2");
