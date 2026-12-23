@@ -24,6 +24,13 @@ use super::theme::*;
 pub(super) enum Act {
     /// An event for the part (protocol's `PluginUiEvent`).
     Event(serde_json::Value),
+    /// A button's event, sent once the person says yes to `text` (its `confirm`): `label` and `danger` are the button's.
+    Ask {
+        text: String,
+        label: String,
+        danger: bool,
+        event: serde_json::Value,
+    },
     /// The tab `tab` of the tabs `id` picked.
     PickTab(NodeId, String),
     /// The disclosure (or group) `id` opened or closed.
@@ -86,7 +93,14 @@ fn framed() -> Div {
         .py(px(8.))
 }
 
-fn small_button(id: SharedString, label: String, style: ButtonStyle, enabled: bool) -> Hovered<gpui::Stateful<Div>> {
+/// A button of a tree: its icon (a name of [`named`]) left of its label, as gasho-web's and this app's other buttons.
+fn small_button(
+    id: SharedString,
+    label: String,
+    icon: Option<&str>,
+    style: ButtonStyle,
+    enabled: bool,
+) -> Hovered<gpui::Stateful<Div>> {
     let (ground, words) = match style {
         ButtonStyle::Primary => (Some(PRIMARY()), PRIMARY_FG()),
         ButtonStyle::Secondary => (Some(SECONDARY()), FOREGROUND()),
@@ -94,7 +108,7 @@ fn small_button(id: SharedString, label: String, style: ButtonStyle, enabled: bo
         ButtonStyle::Danger => (Some(rgb(RED_600)), rgb(0xffffff)),
     };
     div()
-        .id(id)
+        .id(id.clone())
         .flex()
         .flex_none()
         .items_center()
@@ -111,7 +125,17 @@ fn small_button(id: SharedString, label: String, style: ButtonStyle, enabled: bo
             _ => s.opacity(0.9),
         })
         .when_else(enabled, |b| b.cursor_pointer(), |b| b.opacity(0.5))
-        .when(!label.is_empty(), |b| b.child(label))
+        .children(icon.and_then(|i| plugin_icon(i, 14., words)).map(|i| {
+            let id = id.clone();
+            div()
+                .flex()
+                .flex_none()
+                .debug_selector(move || format!("{id}-icon"))
+                .child(i)
+        }))
+        .when(!label.is_empty(), |b| {
+            b.child(div().debug_selector(move || format!("{id}-label")).child(label))
+        })
 }
 
 impl Drawing<'_> {
@@ -333,14 +357,27 @@ impl Drawing<'_> {
                 ..
             } => {
                 let event = self.state.button_event(self.tree, id, None);
-                let color = match style {
-                    ButtonStyle::Primary => PRIMARY_FG(),
-                    _ => FOREGROUND(),
-                };
-                small_button(self.id("button", id), label.clone(), *style, !*disabled)
-                    .children(icon.as_deref().and_then(|i| plugin_icon(i, 14., color)))
-                    .when_some(event, |b, e| b.on_click(self.act(move || Act::Event(e.clone()))))
-                    .into_any_element()
+                let ask = self.tree.confirm_of(id).map(str::to_owned);
+                let (asked, danger) = (label.clone(), matches!(style, ButtonStyle::Danger));
+                small_button(
+                    self.id("button", id),
+                    label.clone(),
+                    icon.as_deref(),
+                    *style,
+                    !*disabled,
+                )
+                .when_some(event, |b, e| {
+                    b.on_click(self.act(move || match &ask {
+                        Some(text) => Act::Ask {
+                            text: text.clone(),
+                            label: asked.clone(),
+                            danger,
+                            event: e.clone(),
+                        },
+                        None => Act::Event(e.clone()),
+                    }))
+                })
+                .into_any_element()
             }
             Part::Link { label, url } => {
                 let url = url.clone();
@@ -373,6 +410,7 @@ impl Drawing<'_> {
                     small_button(
                         self.id(&format!("menu{i}"), id),
                         item.label.clone(),
+                        item.icon.as_deref(),
                         style,
                         !item.disabled,
                     )
@@ -451,8 +489,14 @@ impl Drawing<'_> {
                 .gap(px(8.))
                 .children(self.children(children))
                 .child(
-                    small_button(self.id("submit", id), submit_label.clone(), ButtonStyle::Primary, true)
-                        .on_click(self.act(move || Act::Submit(id))),
+                    small_button(
+                        self.id("submit", id),
+                        submit_label.clone(),
+                        None,
+                        ButtonStyle::Primary,
+                        true,
+                    )
+                    .on_click(self.act(move || Act::Submit(id))),
                 )
                 .into_any_element(),
             Part::Field {
@@ -502,6 +546,7 @@ impl Drawing<'_> {
                                 small_button(
                                     self.id(&format!("option{i}"), id),
                                     o.label.clone(),
+                                    None,
                                     if on { ButtonStyle::Secondary } else { ButtonStyle::Ghost },
                                     true,
                                 )
@@ -703,4 +748,36 @@ impl Drawing<'_> {
 /// The icon of `name` (a plugin's, given as text), when this app has one of that name.
 pub(super) fn named(name: &str) -> Option<&'static str> {
     icons::ICONS.iter().find(|(n, _)| *n == name).map(|(n, _)| *n)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use gpui::{Context, Render, TestAppContext};
+
+    use super::*;
+
+    /// A button of a plugin's view, with the icon 「home」 and a label.
+    struct Shown;
+
+    impl Render for Shown {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().p_10().flex().child(small_button(
+                "b".into(),
+                "消す".into(),
+                Some("home"),
+                ButtonStyle::Danger,
+                true,
+            ))
+        }
+    }
+
+    // 4rtofl/Gasho.GPUI#809 (3), as gasho-web's: a button's icon is drawn left of its label.
+    #[gpui::test]
+    fn a_button_s_icon_is_left_of_its_label(app: &mut TestAppContext) {
+        let (_, cx) = app.add_window_view(|_, _| Shown);
+        cx.run_until_parked();
+        let icon = cx.debug_bounds("b-icon").expect("its icon is drawn");
+        let label = cx.debug_bounds("b-label").expect("its label is drawn");
+        assert!(icon.right() <= label.left(), "the icon {icon:?}, the label {label:?}");
+    }
 }

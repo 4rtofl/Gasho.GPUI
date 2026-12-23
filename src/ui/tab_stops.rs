@@ -441,10 +441,12 @@ impl Root {
                 && self.tab_sort.stops.focused(window))
             || self.open_history().is_some_and(|history| history.stops.focused(window))
             || (plugin_detail
-                && grid
+                && (grid
                     .detail_focus
                     .as_ref()
-                    .is_some_and(|f| f.contains_focused(window, cx)))
+                    .is_some_and(|f| f.contains_focused(window, cx))
+                    // The menu of its split button, before it is drawn.
+                    || super::split_button::menu_open()))
             || (live.detail.as_ref()).is_some_and(|detail| detail.viewing() && detail.viewer_stops.focused(window))
             || match live.route {
                 Route::Devices => self.devices.stops.focused(window),
