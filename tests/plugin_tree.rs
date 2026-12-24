@@ -337,9 +337,10 @@ fn a_button_with_confirm_says_what_to_ask_before_its_event_is_sent() {
         text("ボタンでない"),
         column(&[0, 1, 2, 3, 4]),
     ]);
-    assert_eq!(t.confirm_of(0), Some("本当に消しますか？"));
+    let asked = |id| t.confirm_of(id, None).map(|confirm| confirm.text.as_str());
+    assert_eq!(asked(0), Some("本当に消しますか？"));
     for id in [1, 2, 3, 4, 5, 6] {
-        assert_eq!(t.confirm_of(id), None, "node {id}");
+        assert_eq!(asked(id), None, "node {id}");
     }
     // The event sent once the person says yes is the button's own.
     assert_eq!(
@@ -573,14 +574,14 @@ fn a_value_the_plugin_changes_takes_the_place_of_the_person_s() {
     };
     let made = ("b".to_owned(), true, true, "en".to_owned(), "打った".to_owned());
     let same = of_values("a", false, false, "ja", "");
-    state.follow(&first, &same);
+    state.follow(&same);
     assert_eq!(shown(&state, &same), made);
     // Given what the person made of it, it is the plugin's from there on.
     let given = of_values("b", true, true, "en", "打った");
-    state.follow(&same, &given);
+    state.follow(&given);
     assert_eq!(shown(&state, &given), made);
     let other = of_values("a", false, false, "fr", "消した");
-    state.follow(&given, &other);
+    state.follow(&other);
     assert_eq!(
         shown(&state, &other),
         ("a".to_owned(), false, false, "fr".to_owned(), "消した".to_owned())
@@ -600,12 +601,12 @@ fn a_text_only_given_back_does_not_undo_what_was_typed_since() {
     let mut last = first;
     for given in ["が", "がっ"] {
         let next = of(given);
-        state.follow(&last, &next);
+        state.follow(&next);
         assert_eq!(state.text(&next, 6), "がっしょう", "{given}");
         last = next;
     }
     let cleared = of("");
-    state.follow(&last, &cleared);
+    state.follow(&cleared);
     assert_eq!(state.text(&cleared, 6), "");
 }
 
@@ -626,10 +627,10 @@ fn a_text_given_after_a_press_is_the_part_s_even_one_typed_before() {
     state.press_answered();
     let mut later = state.clone();
     let again = of("gasho 2");
-    later.follow(&first, &again);
+    later.follow(&again);
     assert_eq!(later.text(&again, 6), "gasho 23");
     let picked = of("ga");
-    state.follow(&first, &picked);
+    state.follow(&picked);
     assert_eq!(state.text(&picked, 6), "ga");
 }
 

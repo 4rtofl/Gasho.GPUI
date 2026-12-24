@@ -16,7 +16,9 @@ use super::super::tab_stops::session_tests::redraw;
 use super::super::tests::bmp;
 use super::super::{MediaEntry, Root};
 use super::PluginView;
-use super::tests::{bubble_open, button, control, draws, in_bubble, invalidate, opened, place, says, window, written};
+use super::tests::{
+    bubble_open, button, control, draws, in_bubble, invalidate, kept_by, opened, place, says, window, written,
+};
 
 /// The part `tag` of `val`, kept by `key`.
 pub(super) fn part(key: &str, tag: &str, val: Value) -> Value {
@@ -495,8 +497,9 @@ fn in_a_scroller(before: usize, count: usize) -> Value {
 fn how_far_a_part_is_scrolled_stays_as_parts_come_before_it(app: &mut TestAppContext) {
     let (root, cx, sent) = window(app);
     let view = showing(&root, &sent, in_a_scroller(0, 30), cx);
-    let scrolled = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.kept.scroll_of("k:s", 0).offset().y);
-    let position = view.read_with(cx, |view, _| view.kept.scroll_of("k:s", 0).bounds().center());
+    let kept = kept_by(&view, "s", cx);
+    let scrolled = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.kept.scroll_of(&kept, 0).offset().y);
+    let position = view.read_with(cx, |view, _| view.kept.scroll_of(&kept, 0).bounds().center());
     cx.simulate_event(ScrollEvent {
         position,
         delta: ScrollDelta::Pixels(point(px(0.), px(-150.))),
@@ -513,7 +516,8 @@ fn how_far_a_part_is_scrolled_stays_as_parts_come_before_it(app: &mut TestAppCon
 fn of_many_rows_only_those_in_view_are_made(app: &mut TestAppContext) {
     let (root, cx, sent) = window(app);
     let view = showing(&root, &sent, in_a_scroller(0, 3000), cx);
-    let scroll = view.read_with(cx, |view, _| view.kept.scroll_of("k:s", 0));
+    let kept = kept_by(&view, "s", cx);
+    let scroll = view.read_with(cx, |view, _| view.kept.scroll_of(&kept, 0));
     // 200px in view, 200px on either side of them, the first and the last: the rows are at least 20px high.
     let most = 600 / 20 + 4;
     let made = |cx: &mut VisualTestContext| {
@@ -641,21 +645,22 @@ fn a_key_of_what_a_row_holds_does_not_press_the_row(app: &mut TestAppContext) {
         part("r", "row", row),
     ]);
     let view = showing(&root, &sent, shown, cx);
-    let focus = |stop: &str, cx: &mut VisualTestContext| {
+    let focus = |what: &str, key: &str, cx: &mut VisualTestContext| {
+        let stop = format!("{what}-{}", kept_by(&view, key, cx));
         cx.update(|window, cx| {
-            let focus = view.read(cx).stops.stop(stop.to_owned(), cx).focus.clone();
+            let focus = view.read(cx).stops.stop(stop, cx).focus.clone();
             window.focus(&focus, cx);
         });
         redraw(&root, cx);
     };
-    focus("link-k:l", cx);
+    focus("link", "l", cx);
     cx.simulate_keystrokes("space");
     assert_eq!(sent(), None);
     focus_field(&root, &view, cx);
     cx.simulate_keystrokes("a space b");
     assert_eq!(typed(&view, cx), "a b");
     assert_eq!(sent(), None);
-    focus("row-k:r", cx);
+    focus("row", "r", cx);
     cx.simulate_keystrokes("space");
     assert_eq!(event(&root, &sent, cx).0, "row");
 }
