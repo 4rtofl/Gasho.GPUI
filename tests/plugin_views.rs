@@ -11,6 +11,7 @@
 #![cfg(feature = "canary")]
 
 use gasho_gpui::plugin::{PartKind, PluginInfo};
+use gasho_gpui::plugin_host::Ran;
 use gasho_gpui::plugin_views::{
     AnswerPick, DrawnOn, Events, Moves, NO_PART, Notice, NoticeButton, Renders, ScreenAction, Source, Tone,
     ViewAttachment, ViewFor, ViewKey, ViewOpen, ViewParts, contributed, drawn_on, latest_reply, no_part, slot, sources,
@@ -554,7 +555,7 @@ fn with_page(more: Value, wasm: Value) -> PluginInfo {
 /// Where a plugin's page is drawn.
 fn page_on(info: &PluginInfo, machines: &[MachineInfo]) -> DrawnOn {
     let c = &contributed(std::slice::from_ref(info), "page", true)[0];
-    drawn_on(info, &c.contribution, c.place_part, machines)
+    drawn_on(info, &c.contribution, c.place_part, machines, &Ran::default())
 }
 
 /// 4rtofl/Gasho.GPUI#843 (7): a page belongs to the hub part, which draws it with no working server; of a plugin with
@@ -697,4 +698,24 @@ fn the_latest_reply_is_of_the_last_message() {
     };
     assert_ne!(ViewKey::new("ok", &open("u1")), ViewKey::new("ok", &open("u2")));
     assert_eq!(ViewKey::new("ok", &open("u1")), ViewKey::new("ok", &open("u1")));
+}
+
+/// 4rtofl/Gasho.GPUI#861 (7): what changed while the part was away is sent once it is back, and what was pressed is not.
+#[test]
+fn what_changed_waits_for_a_part_that_is_away() {
+    let mut events = Events::default();
+    events.change(json!({"action": "typed", "key": "f", "value": 1}));
+    assert!(events.press(json!({"action": "go"})));
+    assert_eq!(
+        events.next_to_send(),
+        Some((1, json!({"action": "typed", "key": "f", "value": 1})))
+    );
+    events.interrupted();
+    assert!(!events.pressing());
+    events.change(json!({"action": "typed", "key": "f", "value": 2}));
+    assert_eq!(
+        events.next_to_send(),
+        Some((2, json!({"action": "typed", "key": "f", "value": 2})))
+    );
+    assert_eq!(events.next_to_send(), None);
 }

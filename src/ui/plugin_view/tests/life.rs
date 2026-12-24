@@ -1,0 +1,310 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! How a view goes on while it shows (4rtofl/Gasho.GPUI#861, 5 to 8): as what it is for changes, as its session goes on
+//! under another id, while its working server is away, and with nothing in it.
+
+use super::super::super::trail::Way;
+use super::pages::{go, page, render, two_machines, view_of, with};
+use super::panels::{on_session, on_tab, placed, plugin_at, route, screen};
+use super::told::draws_2_2;
+use super::*;
+
+/// The next event sent, past the rest.
+fn event(sent: &impl Fn() -> Option<Value>) -> Value {
+    loop {
+        let wire = sent().expect("an event is sent");
+        if wire["type"] == "plugin.view.event" {
+            return wire;
+        }
+    }
+}
+
+/// Everything sent that is not told yet: no render, no event and no view closed among them.
+fn quiet(sent: &impl Fn() -> Option<Value>) {
+    while let Some(wire) = sent() {
+        let kind = wire["type"].as_str().unwrap_or_default();
+        assert!(!kind.starts_with("plugin.view."), "{wire}");
+    }
+}
+
+fn open_panel(root: &Entity<Root>, n: &str, cx: &mut VisualTestContext) {
+    root.update(cx, |root, cx| {
+        root.open_panel(
+            super::super::super::SidePanel::Plugin(plugin_at("panel", &[("n", n)])),
+            cx,
+        );
+    });
+    redraw(root, cx);
+}
+
+/// logs, whose page its daemon part draws, on the working servers as `machines` says; m1 as `on_m1` has it.
+fn logs(machines: &str, on_m1: Value) -> Value {
+    json!({"id": "logs", "enabled": true, "daemon": {"m1": on_m1, "m2": {"state": "running", "wasm": true}},
+        "manifest": {"id": "logs", "name": "ログ", "version": "1.0.0", "api": "1.21", "wasm": {"api": "2.2",
+            "daemon": "daemon.wasm", "contributes": {"page": [{"id": "all", "label": "ログ", "machines": machines}]}}}})
+}
+
+/// 4rtofl/Gasho.GPUI#861 (5): a page is the same view with other params, scrolled as it was, also as it is gone back to.
+/// One of the first parts, which is told of them as it is made alone, is another.
+#[gpui::test]
+fn a_page_with_other_params_is_the_same_view(app: &mut TestAppContext) {
+    let (root, cx, sent) = with(app, json!([super::pages::kanban()]));
+    go(&root, page("kanban", "board", &[("n", "1")]), cx);
+    let first = render(&sent);
+    draws_2_2(&root, &first, cx);
+    let view = view_of(&root, &first, cx);
+    let scroll = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.scroll.clone());
+    let before = scroll(cx);
+    before.set_offset(point(px(0.), px(-30.)));
+
+    go(&root, page("kanban", "board", &[("n", "2")]), cx);
+    let second = sent().unwrap();
+    assert_eq!(
+        (&second["type"], &second["instance"]),
+        (&json!("plugin.view.render"), &first["instance"])
+    );
+    assert_eq!(second["view"]["params"], json!({"n": "2"}));
+    assert_eq!(scroll(cx).offset(), before.offset());
+    assert!(
+        view.read_with(cx, |view, _| view.tree.is_some()),
+        "the tree before stays until then"
+    );
+    draws_2_2(&root, &second, cx);
+    root.update(cx, |root, cx| root.travel(Way::Back, cx));
+    redraw(&root, cx);
+    let back = sent().unwrap();
+    assert_eq!(
+        (&back["type"], &back["instance"]),
+        (&json!("plugin.view.render"), &first["instance"])
+    );
+    assert_eq!(back["view"]["params"], json!({"n": "1"}));
+
+    draws(&root, &back, tree("はじめの組", &[]), cx);
+    go(&root, page("kanban", "board", &[("n", "3")]), cx);
+    assert_ne!(render(&sent)["instance"], first["instance"]);
+}
+
+/// 4rtofl/Gasho.GPUI#861 (5): so are the panel beside a session, and a plugin's screen of a worktree.
+#[gpui::test]
+fn a_panel_and_a_worktree_s_screen_with_other_params_are_the_same_views(app: &mut TestAppContext) {
+    let (root, cx, sent) = screen(app, json!([placed("p", on_m1())]));
+    open_panel(&root, "1", cx);
+    let first = render(&sent);
+    draws_2_2(&root, &first, cx);
+    open_panel(&root, "2", cx);
+    let second = sent().unwrap();
+    assert_eq!(
+        (&second["type"], &second["instance"]),
+        (&json!("plugin.view.render"), &first["instance"])
+    );
+    assert_eq!(second["view"]["params"], json!({"n": "2"}));
+
+    go(&root, on_tab("m1", "/repo", plugin_at("ci", &[("n", "1")])), cx);
+    let first = render(&sent);
+    draws_2_2(&root, &first, cx);
+    go(&root, on_tab("m1", "/repo", plugin_at("ci", &[("n", "2")])), cx);
+    let second = sent().unwrap();
+    assert_eq!(
+        (&second["type"], &second["instance"]),
+        (&json!("plugin.view.render"), &first["instance"])
+    );
+    // Another worktree's is another.
+    go(&root, on_tab("m1", "/other", plugin_at("ci", &[("n", "2")])), cx);
+    assert_ne!(render(&sent)["instance"], first["instance"]);
+}
+
+/// 4rtofl/Gasho.GPUI#861 (6): the panel goes on as its session does under the id /clear gave it, with what is typed in it;
+/// beside another session it is another view.
+#[gpui::test]
+fn the_panel_goes_on_as_its_session_is_cleared(app: &mut TestAppContext) {
+    let (root, cx, sent) = screen(app, json!([placed("p", on_m1())]));
+    open_panel(&root, "1", cx);
+    let first = render(&sent);
+    let shown = json!({"type": "plugin.view.tree", "requestId": first["requestId"], "revision": 2,
+        "tree": tree("画面", &[field("note"), button("押す", "go")])});
+    says(&root, shown.clone(), cx);
+    redraw(&root, cx);
+    let view = view_of(&root, &first, cx);
+    let input = view.read_with(cx, |view, _| view.fields()[0].clone());
+    input.update(cx, |input, cx| input.set_text("書きかけ", cx));
+
+    root.update(cx, |root, cx| {
+        let session = &mut root.live_mut().unwrap().machines.list[0].sessions[0];
+        session.session_id = "s9".into();
+        session.previous_session_ids = vec!["s1".into()];
+        root.follow_cleared(cx);
+    });
+    redraw(&root, cx);
+    assert_eq!(route(&root, cx), on_session("m1", "s9"));
+    let again = loop {
+        let wire = sent().expect("it is asked for again");
+        assert_ne!(wire["type"], "plugin.view.close", "{wire}");
+        if wire["type"] == "plugin.view.render" {
+            break wire;
+        }
+    };
+    assert_eq!(again["instance"], first["instance"]);
+    assert_eq!(again["view"]["sessionId"], "s9");
+    let mut answer = shown;
+    answer["requestId"] = again["requestId"].clone();
+    says(&root, answer, cx);
+    let (same, text) = view.read_with(cx, |view, cx| {
+        let now = view.fields()[0].clone();
+        (now == input, now.read(cx).text().to_owned())
+    });
+    assert!(same);
+    assert_eq!(text, "書きかけ");
+    redraw(&root, cx);
+    cx.simulate_click(control(&view, "button", "go", cx).center(), Modifiers::none());
+    let pressed = event(&sent);
+    assert_eq!(
+        (&pressed["instance"], &pressed["sessionId"]),
+        (&first["instance"], &json!("s9"))
+    );
+
+    go(&root, on_session("m1", "s2"), cx);
+    open_panel(&root, "1", cx);
+    assert_ne!(render(&sent)["instance"], first["instance"]);
+}
+
+/// 4rtofl/Gasho.GPUI#861 (7): while the working server is away, the last tree and what was typed stay, marked offline, and
+/// nothing is pressed; then the view goes on, and what the person changed meanwhile is told.
+#[test]
+fn a_view_stays_while_its_working_server_is_away() {
+    let (written, mut app) = written();
+    let (root, cx, sent) = screen(&mut app, json!([placed("p", on_m1())]));
+    says(&root, json!({"type": "plugins", "plugins": [placed("p", on_m1())]}), cx);
+    redraw(&root, cx);
+    open_panel(&root, "1", cx);
+    let first = render(&sent);
+    let shown = |text: &str, wire: &Value| {
+        json!({"type": "plugin.view.tree", "requestId": wire["requestId"], "revision": 2,
+            "tree": tree(text, &[field("note"), button("押す", "go")])})
+    };
+    says(&root, shown("前の木", &first), cx);
+    redraw(&root, cx);
+    let view = view_of(&root, &first, cx);
+
+    written.clear();
+    let plugins = |state: &str| json!({"type": "plugins", "plugins": [placed("p", json!({"m1": {"state": state}}))]});
+    says(&root, plugins("offline"), cx);
+    redraw(&root, cx);
+    assert!(written.drew("working server がオフラインです。つながると、続きから使えます。"));
+    let kept = view.read_with(cx, |view, _| format!("{:?}", view.tree));
+    assert!(kept.contains("前の木"), "{kept}");
+    let input = view.read_with(cx, |view, _| view.fields()[0].clone());
+    cx.update(|window, cx| window.focus(&input.read(cx).focus_handle(cx), cx));
+    cx.simulate_input("書きかけ");
+    cx.simulate_keystrokes("tab");
+    cx.simulate_click(control(&view, "button", "go", cx).center(), Modifiers::none());
+    says(&root, plugins("old"), cx);
+    says(&root, plugins("stopped"), cx);
+    redraw(&root, cx);
+    quiet(&sent);
+
+    says(&root, json!({"type": "plugins", "plugins": [placed("p", on_m1())]}), cx);
+    let again = sent().unwrap();
+    assert_eq!(
+        (&again["type"], &again["instance"]),
+        (&json!("plugin.view.render"), &first["instance"])
+    );
+    quiet(&sent);
+    written.clear();
+    says(&root, shown("新しい木", &again), cx);
+    redraw(&root, cx);
+    assert!(
+        written.drew("新しい木") && !written.drew("working server がオフラインです。つながると、続きから使えます。")
+    );
+    assert_eq!(input.read_with(cx, |input, _| input.text().to_owned()), "書きかけ");
+    let told = event(&sent);
+    assert_eq!(told["event"]["action"], "typed");
+    assert_eq!(told["event"]["value"]["val"], "書きかけ");
+}
+
+/// 4rtofl/Gasho.GPUI#861 (7): a page of one working server of several stays on it while it is away.
+#[gpui::test]
+fn a_page_stays_on_the_working_server_that_is_away(app: &mut TestAppContext) {
+    let on = json!({"state": "running", "wasm": true});
+    let (root, cx, sent) = with(app, json!([logs("pick", on)]));
+    two_machines(&root, cx);
+    go(&root, page("logs", "all", &[]), cx);
+    let first = render(&sent);
+    assert_eq!(first["machine"], "m1");
+    draws_2_2(&root, &first, cx);
+    says(
+        &root,
+        json!({"type": "plugins", "plugins": [logs("pick", json!({"state": "offline"}))]}),
+        cx,
+    );
+    redraw(&root, cx);
+    redraw(&root, cx);
+    quiet(&sent);
+    assert!(view_of(&root, &first, cx).read_with(cx, |view, _| view.tree.is_some()));
+}
+
+/// 4rtofl/Gasho.GPUI#861 (8): with nothing in its tree, a view leaves no room, nor the name of its working server over
+/// it, and does not keep the tree before.
+#[gpui::test]
+fn a_view_with_an_empty_tree_leaves_nothing(app: &mut TestAppContext) {
+    let on = json!({"state": "running", "wasm": true});
+    let (root, cx, sent) = with(app, json!([logs("each", on)]));
+    two_machines(&root, cx);
+    go(&root, page("logs", "all", &[]), cx);
+    let (on_box, on_rack) = (render(&sent), render(&sent));
+    draws_2_2(&root, &on_box, cx);
+    draws_2_2(&root, &on_rack, cx);
+    redraw(&root, cx);
+    assert!(cx.debug_bounds("plugin-page-on-box").is_some());
+    let view = view_of(&root, &on_box, cx);
+    let refresh =
+        json!({"type": "plugin.view.invalidate", "machine": "m1", "plugin": "logs", "instance": on_box["instance"]});
+    says(&root, refresh.clone(), cx);
+    let empty = |wire: &Value| json!({"type": "plugin.view.tree", "requestId": wire["requestId"], "revision": 2, "tree": {"nodes": []}});
+    says(&root, empty(&render(&sent)), cx);
+    redraw(&root, cx);
+    redraw(&root, cx);
+    assert!(cx.debug_bounds("plugin-page-on-box").is_none(), "its name goes too");
+    assert!(cx.debug_bounds("plugin-page-on-rack").is_some());
+    let shows = view.read_with(cx, |view, _| (view.shows(), view.trouble.clone()));
+    assert_eq!(shows, (false, None));
+    says(&root, refresh, cx);
+    draws_2_2(&root, &render(&sent), cx);
+    redraw(&root, cx);
+    redraw(&root, cx);
+    assert!(
+        cx.debug_bounds("plugin-page-on-box").is_some(),
+        "there again with something in it"
+    );
+}
+
+/// 4rtofl/Gasho.GPUI#861: the views are drawn again as the state of their session changes, and as the window becomes
+/// narrow, but for one of the first parts.
+#[gpui::test]
+fn a_view_is_told_of_its_session_and_of_the_width(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let (new, old) = (opened(&root, "p", cx), opened(&root, "q", cx));
+    let (p, q) = (sent().unwrap(), sent().unwrap());
+    draws_2_2(&root, &p, cx);
+    draws(&root, &q, tree("q", &[]), cx);
+    root.update(cx, |root, cx| root.plugin_views_changed(cx));
+    assert_eq!(sent(), None, "nothing changed");
+    root.update(cx, |root, cx| {
+        root.live_mut().unwrap().machines.list[0].sessions[0].title = Some("題".into());
+        root.plugin_views_changed(cx);
+    });
+    let wire = sent().unwrap();
+    assert_eq!(wire["instance"], new.read_with(cx, |view, _| json!(view.instance)));
+    assert_eq!(sent(), None);
+    draws_2_2(&root, &wire, cx);
+    root.update(cx, |root, cx| {
+        root.sidebar.narrow = !root.sidebar.narrow;
+        root.follow_plugin_places(cx);
+    });
+    let wire = sent().unwrap();
+    assert_eq!(wire["instance"], p["instance"]);
+    assert_ne!(wire["view"]["app"]["narrow"], p["view"]["app"]["narrow"]);
+    assert_eq!(sent(), None);
+    assert!(old.read_with(cx, |view, _| view.tree.is_some()));
+}

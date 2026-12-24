@@ -16,7 +16,9 @@ use common::{Reply, Server};
 use gasho_gpui::config::{Config, Device};
 use gasho_gpui::http::block_on;
 use gasho_gpui::hub;
-use gasho_gpui::plugin_host::{Kept, MOST_KEPT, Now, asset_of, keep, relays};
+use gasho_gpui::plugin::PluginInfo;
+use gasho_gpui::plugin_host::{Kept, MOST_KEPT, Now, Ran, asset_of, keep, relays};
+use gasho_gpui::state::MachineInfo;
 use serde_json::{Value, json};
 
 /// 4rtofl/Gasho.GPUI#861 (4): the minor version is a number, not a text: "2.10" is after "2.2".
@@ -163,4 +165,46 @@ fn a_picture_is_read_from_gasho_hub_with_the_device_cookie() {
     assert_eq!(request.route(), format!("GET /plugin-assets/my%20machine/a%20b/{sha}"));
     assert_eq!(request.header("cookie"), Some("gasho_device=dev1.tok1"));
     assert!(read("gone").is_err());
+}
+
+/// The plugin p, whose daemon part stands as `daemon` on m1; `web`: it has a web part too.
+fn on_m1(daemon: Value, web: bool) -> Vec<PluginInfo> {
+    let mut info = json!({"id": "p", "enabled": true, "manifest": {"id": "p", "name": "p"}, "daemon": {"m1": daemon}});
+    if web {
+        info["manifest"]["web"] = json!({"js": "web.js"});
+    }
+    vec![serde_json::from_value(info).unwrap()]
+}
+
+/// 4rtofl/Gasho.GPUI#861 (7): a component is away while its working server is, and until its gasho-daemon has started it
+/// again; one that is not a component any more, or failed, is not.
+#[test]
+fn a_component_that_ran_is_away_until_it_is_back() {
+    let m1 = |connected: bool| -> MachineInfo {
+        serde_json::from_value(json!({"id": "m1", "name": "box", "connected": connected, "sessions": []})).unwrap()
+    };
+    let running = json!({"state": "running", "wasm": true});
+    let mut ran = Ran::default();
+    let mut stands = |daemon: Value, web: bool, connected: bool| {
+        let plugins = on_m1(daemon, web);
+        ran.told(&plugins);
+        ran.away(&plugins[0], &m1(connected))
+    };
+    assert!(!stands(running.clone(), true, true));
+    // The machine's message comes before the plugins'.
+    assert!(stands(running.clone(), true, false));
+    for state in ["offline", "old", "stopped"] {
+        assert!(stands(json!({"state": state}), true, state != "offline"), "{state}");
+    }
+    assert!(!stands(running, true, true));
+    assert!(!stands(json!({"state": "failed"}), true, true));
+    assert!(
+        !stands(json!({"state": "stopped"}), true, true),
+        "it was not there before"
+    );
+    // Its daemon.js runs there again.
+    assert!(!stands(json!({"state": "running"}), true, true));
+    assert!(!stands(json!({"state": "offline"}), true, false));
+    // Seen first while it is away, a plugin with no web part has nothing else to run there.
+    assert!(stands(json!({"state": "offline"}), false, false));
 }

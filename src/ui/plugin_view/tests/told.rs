@@ -41,7 +41,7 @@ fn settings(name: &str) -> PathBuf {
 }
 
 /// Answers the render `wire` asked for with a tree of the parts of plugin API 2.2.
-fn draws_2_2(root: &Entity<Root>, wire: &Value, cx: &mut VisualTestContext) {
+pub(super) fn draws_2_2(root: &Entity<Root>, wire: &Value, cx: &mut VisualTestContext) {
     assert_eq!(wire["type"], "plugin.view.render", "{wire}");
     let message = json!({"type": "plugin.view.tree", "requestId": wire["requestId"], "revision": 2,
         "tree": tree("画面", &[])});
