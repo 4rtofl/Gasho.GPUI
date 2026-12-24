@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use gasho_gpui::plugin::PluginAt;
 use gasho_gpui::plugin_tree::{Params, Target};
-use gasho_gpui::plugin_views::{PagePanel, PagePlace, ScreenAction, ViewFor, ViewKey};
+use gasho_gpui::plugin_views::{PagePanel, PagePlace, SESSION_HEADER, ScreenAction, ViewFor, ViewKey};
 use gpui::{App, Context, WeakEntity};
 
 use super::super::plugin_tree_view::OnScreen;
@@ -37,10 +37,46 @@ pub(super) fn on_screen(root: WeakEntity<Root>, key: ViewKey) -> OnScreen {
 }
 
 impl Root {
-    /// The person pressed what leads to `to` in a view of `from`. What leads to the panel open closes it.
+    /// The person pressed what leads to `to` in a view of `from`. Beside a page, what leads to the panel open closes it,
+    /// and another panel takes its place, with no step to go back. Beside a session, nothing closes: what is open already
+    /// takes no step more, and neither does what a button in the session's header opens in the place of another panel.
     pub(super) fn go_to_target(&mut self, from: &ViewKey, to: &Target, cx: &mut Context<Self>) {
+        let here = self.is_on_screen(from, to);
+        let in_place = match to {
+            Target::Panel { .. } if pages::on_page(from) => {
+                if here {
+                    self.leave_page_panel(from, cx);
+                    return;
+                }
+                matches!(&self.screen, Screen::Connected(live)
+                    if matches!(&live.route, Route::Plugin(place) if place.panel.is_some()))
+            }
+            Target::Panel { .. } | Target::SessionPanel { .. } => {
+                here || (from.slot == SESSION_HEADER && self.is_panel_beside(from, to))
+            }
+            _ => false,
+        };
+        if in_place {
+            self.replacing(cx, |root, cx| root.open_target(from, to, cx));
+        } else {
+            self.open_target(from, to, cx);
+        }
+    }
+
+    /// Whether a panel, whichever, is open beside the session whose panel `to` names.
+    fn is_panel_beside(&self, from: &ViewKey, to: &Target) -> bool {
+        let Screen::Connected(live) = &self.screen else {
+            return false;
+        };
+        self.panel != SidePanel::None
+            && self
+                .target_place(from, to)
+                .is_some_and(|(route, _)| live.route == route)
+    }
+
+    /// Opens what `to` names, seen from a view of `from`.
+    fn open_target(&mut self, from: &ViewKey, to: &Target, cx: &mut Context<Self>) {
         let action = match to {
-            Target::Panel { .. } if self.is_on_screen(from, to) => ScreenAction::ClosePanel,
             Target::Page { id, params } => ScreenAction::OpenPage {
                 page: id.clone(),
                 params: named(params),
@@ -78,11 +114,11 @@ impl Root {
     }
 
     /// The way back of a view of `from` leads to `to`: over what was gone through, where that is what was open just
-    /// before.
+    /// before; else it opens there, and never closes what is open.
     pub(super) fn return_to_target(&mut self, from: &ViewKey, to: &Target, cx: &mut Context<Self>) {
         let place = (self.target_place(from, to)).map(|(route, panel)| Place::new(route, panel));
         if !place.is_some_and(|place| self.return_to(&place, cx)) {
-            self.go_to_target(from, to, cx);
+            self.open_target(from, to, cx);
             return;
         }
         if let SidePanel::Plugin(_) = self.panel {

@@ -614,6 +614,11 @@ impl Root {
         self.show_page_panel(from, None, true, cx);
     }
 
+    /// The panel beside the page that `from` is on closes, as the person pressed what leads to it: a step to go back.
+    pub(super) fn leave_page_panel(&mut self, from: &ViewKey, cx: &mut Context<Self>) {
+        self.show_page_panel(from, None, false, cx);
+    }
+
     fn show_page_panel(&mut self, from: &ViewKey, panel: Option<PagePanel>, replace: bool, cx: &mut Context<Self>) {
         let Some(Route::Plugin(place)) = self.live_mut().map(|live| &live.route) else {
             return;
