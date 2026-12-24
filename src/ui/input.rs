@@ -899,6 +899,15 @@ impl TextInput {
         }
     }
 
+    /// Where it was last drawn: the box of a field of several lines, the text of one of one line.
+    pub(super) fn bounds(&self) -> Option<Bounds<Pixels>> {
+        if self.buffer.is_multiline() {
+            return Some(self.scroll.bounds());
+        }
+        let text = self.last_paint.as_ref()?;
+        Some(Bounds::new(text.origin, size(text.width, text.line_height)))
+    }
+
     /// Whether a device used by touch has its keyboard up for the field while it has the focus.
     pub(super) fn set_touched(&mut self, touched: bool) {
         self.touched = touched;

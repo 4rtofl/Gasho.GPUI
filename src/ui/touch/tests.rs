@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gasho_gpui::config::Config;
-use gasho_gpui::state::MachineMemory;
+use gasho_gpui::state::{MachineMemory, SessionStatus};
 use gasho_gpui::worktree;
 use gpui::{
     Autocapitalize, Bounds, ClipboardItem, Context, Entity, EntityInputHandler, FocusHandle, Focusable, Pixels, Point,
@@ -27,9 +27,13 @@ use super::super::input::{InputEvent, TextInput};
 use super::super::parts::window_for_test;
 use super::super::plus_menu::PlusItem;
 use super::super::select::{OnPick, SelectOption, select};
+use super::super::settings::Category;
 use super::super::test_hub::{Reply, Server, temp_dir};
 use super::super::tests::root_for_test;
-use super::super::{INPUT, NAME, Popover, Root, Route, Screen, URL, WORKTREE_NAME};
+use super::super::{
+    FOLDER_NAME, HEADING_NEW, INPUT, LaunchPlacement, Launcher, NAME, Popover, Root, Route, Screen, Tool, URL,
+    WORKTREE_NAME,
+};
 use super::set_for_test;
 
 const WIDTH: f32 = 402.;
@@ -532,6 +536,194 @@ fn the_emoji_to_pick_open_over_the_instruction_being_read() {
     assert_eq!(popover(cx), None);
     let text = input(&root, cx).read_with(cx, |field, _| field.text().to_owned());
     assert_ne!(text, ":sm", "an emoji is picked");
+}
+
+/// The window on a session that asks `request` before anything was said in it.
+fn window_asking(app: &mut TestAppContext, touch: bool, request: Value) -> (Entity<Root>, &mut VisualTestContext) {
+    let (root, cx) = window(app, touch, 0);
+    root.update(cx, |root, cx| {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        let session = &mut live.machines.list[0].sessions[0];
+        session.status = SessionStatus::Waiting;
+        session.permission_requests = serde_json::from_value(json!([request])).expect("a request");
+        root.sync_forms(cx);
+    });
+    settle(&root, cx);
+    (root, cx)
+}
+
+/// Two questions, whose card is higher than what the keyboard leaves of the conversation.
+fn questions() -> Value {
+    let options = json!([{"label": "一つめ"}, {"label": "二つめ"}, {"label": "三つめ"}]);
+    let question = |text: &str| json!({"question": text, "options": options});
+    json!({
+        "id": "p1", "toolName": "AskUserQuestion", "input": "{}",
+        "questions": [question("どこに保存しますか？"), question("どの画面に効かせますか？")]
+    })
+}
+
+/// What the list of the questions and the list of the cards scroll in.
+fn question_scrolls(root: &Entity<Root>, cx: &mut VisualTestContext) -> [ScrollHandle; 2] {
+    root.read_with(cx, |root, _| {
+        let detail = root.detail_ref().expect("the session is open");
+        let controls = detail.forms[0].question.as_ref().expect("questions");
+        [controls.scroll.clone(), detail.permission_scroll.clone()]
+    })
+}
+
+/// What is seen of the questions of the card.
+fn questions_seen(root: &Entity<Root>, cx: &mut VisualTestContext) -> Bounds<Pixels> {
+    let [questions, cards] = question_scrolls(root, cx);
+    questions.bounds().intersect(&cards.bounds())
+}
+
+/// `scroll` at its end.
+fn to_end(root: &Entity<Root>, cx: &mut VisualTestContext, scroll: &ScrollHandle) {
+    scroll.set_offset(point(px(0.), -scroll.max_offset().y));
+    settle(root, cx);
+}
+
+/// That `inner` is neither cut at its top nor at its foot by `outer`.
+#[track_caller]
+fn assert_within(inner: Bounds<Pixels>, outer: Bounds<Pixels>) {
+    assert!(
+        inner.top() >= outer.top() && inner.bottom() <= outer.bottom(),
+        "{inner:?} in {outer:?}"
+    );
+}
+
+// 完了の条件 2: what is typed in is not left behind the keyboard, as it comes and as another field is touched then.
+#[test]
+fn the_answer_written_to_a_question_is_brought_over_the_keyboard() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window_asking(&mut app, true, questions());
+    let [list, _] = question_scrolls(&root, cx);
+    to_end(&root, cx, &list);
+    let second = laid(cx, "question-other-1").center();
+    tap(cx, second);
+    settle(&root, cx);
+    let field = root.read_with(cx, |root, _| root.detail_ref().unwrap().forms[0].fields[1].clone());
+    assert!(keyboard_up(&field, cx));
+
+    see(&root, cx, KEYBOARD);
+    let seen = questions_seen(&root, cx);
+    assert!(seen.bottom() <= px(KEYBOARD), "{seen:?}");
+    assert_within(laid(cx, "question-other-1"), seen);
+
+    // The first's, cut at the top of the list, touched while the keyboard is up.
+    let up = laid(cx, "question-other-0").top() - (seen.top() - px(14.));
+    list.set_offset(list.offset() - point(px(0.), up));
+    settle(&root, cx);
+    let (first, seen) = (laid(cx, "question-other-0"), questions_seen(&root, cx));
+    assert!(
+        first.top() < seen.top() && first.bottom() < seen.bottom(),
+        "{first:?} in {seen:?}"
+    );
+    tap(cx, point(first.center().x, first.bottom() - px(14.)));
+    settle(&root, cx);
+    let field = root.read_with(cx, |root, _| root.detail_ref().unwrap().forms[0].fields[0].clone());
+    assert!(keyboard_up(&field, cx));
+    assert_within(laid(cx, "question-other-0"), questions_seen(&root, cx));
+}
+
+// 完了の条件 10, of 2: elsewhere nothing scrolls by itself as the window gets lower.
+#[test]
+fn the_answer_written_stays_where_it_is_on_a_device_not_used_by_touch() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window_asking(&mut app, false, questions());
+    let scrolls = question_scrolls(&root, cx);
+    to_end(&root, cx, &scrolls[0]);
+    let second = laid(cx, "question-other-1").center();
+    cx.simulate_click(second, gpui::Modifiers::none());
+    settle(&root, cx);
+    let offsets = || [scrolls[0].offset(), scrolls[1].offset()];
+    let before = offsets();
+    cx.simulate_resize(size(px(WIDTH), px(KEYBOARD - TOP)));
+    settle(&root, cx);
+    assert_eq!(offsets(), before);
+    let (other, seen) = (laid(cx, "question-other-1"), questions_seen(&root, cx));
+    assert!(other.bottom() > seen.bottom(), "{other:?} in {seen:?}");
+}
+
+/// `field` touched where the keyboard is to come is seen in `scroll` once it is up.
+#[track_caller]
+fn assert_brought_over(
+    root: &Entity<Root>,
+    cx: &mut VisualTestContext,
+    field: &Entity<TextInput>,
+    scroll: &ScrollHandle,
+) {
+    let at = |cx: &mut VisualTestContext| field.read_with(cx, |field, _| field.bounds()).expect("it is drawn");
+    let low = at(cx);
+    assert!(low.top() > px(KEYBOARD), "{low:?} is where the keyboard comes");
+    tap(cx, low.center());
+    settle(root, cx);
+    assert!(keyboard_up(field, cx));
+    see(root, cx, KEYBOARD);
+    assert!(scroll.bounds().bottom() <= px(KEYBOARD));
+    assert_within(at(cx), scroll.bounds());
+}
+
+// 完了の条件 2.
+#[test]
+fn what_is_to_change_of_a_plan_is_written_over_the_keyboard() {
+    let steps: Vec<String> = (1..60).map(|i| format!("{i}. 手順 {i}")).collect();
+    let plan = json!({"id": "p1", "toolName": "ExitPlanMode", "input": "{}", "plan": steps.join("\n")});
+    let mut app = TestAppContext::single();
+    let (root, cx) = window_asking(&mut app, true, plan);
+    root.update_in(cx, |root, window, cx| root.open_revise("p1", window, cx));
+    settle(&root, cx);
+    let (field, scroll) = root.read_with(cx, |root, _| {
+        let detail = root.detail_ref().expect("the session is open");
+        (detail.forms[0].fields[0].clone(), detail.permission_scroll.clone())
+    });
+    to_end(&root, cx, &scroll);
+    assert_brought_over(&root, cx, &field, &scroll);
+}
+
+// 完了の条件 2.
+#[test]
+fn a_new_folder_is_named_over_the_keyboard_on_the_home() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, true, 0);
+    let (field, scroll) = root.update(cx, |root, cx| {
+        root.go(Route::Home, cx);
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        live.launcher = Some(Launcher {
+            tool: Some(Tool::Folder),
+            ..Launcher::new("m1", LaunchPlacement::Home)
+        });
+        (root.inputs[FOLDER_NAME].clone(), root.home_scroll.clone())
+    });
+    settle(&root, cx);
+    assert_brought_over(&root, cx, &field, &scroll);
+}
+
+// 完了の条件 2.
+#[test]
+fn a_heading_of_the_sidebar_is_named_over_the_keyboard_in_the_settings() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, true, 0);
+    let (field, scroll) = root.update(cx, |root, cx| {
+        root.go(Route::Settings, cx);
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        let headings: Vec<Value> = (0..12)
+            .map(|i| json!({"id": format!("h{i}"), "title": format!("見出し {i}")}))
+            .collect();
+        let server = json!({"version": "1.60.0", "headings": headings});
+        live.machines.server = Some(serde_json::from_value(server).expect("a server"));
+        root.settings.nav.show(Category::Sidebar);
+        (root.inputs[HEADING_NEW].clone(), root.settings.scroll.clone())
+    });
+    settle(&root, cx);
+    to_end(&root, cx, &scroll);
+    assert_brought_over(&root, cx, &field, &scroll);
 }
 
 // 完了の条件 10, of 3: what is moved or made lower on a device used by touch is where it was elsewhere.
