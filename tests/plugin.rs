@@ -785,6 +785,38 @@ fn what_is_to_know_of_a_plugin_comes_most_pressing_first() {
     );
 }
 
+#[test]
+fn a_plugin_of_plugin_api_2_is_read_with_its_components_and_contributions() {
+    let i = info(json!({
+        "id": "word-meaning", "enabled": true,
+        "manifest": {"id": "word-meaning", "version": "1.2.0", "api": "1.21",
+            "wasm": {"api": "2.0", "daemon": "daemon.wasm", "app": "app.wasm",
+                "contributes": {"answerSelection": [{"id": "meaning", "label": "意味を調べる", "icon": "book-open", "parts": ["app", "daemon", "hologram"]}]}}},
+        "components": [{"part": "app", "sha256": "ab", "size": 12}],
+        "daemon": {"m1": {"state": "running", "wasm": true}},
+        "hub": {"state": "running"},
+    }));
+    let wasm = i.manifest.wasm.as_ref().unwrap();
+    assert_eq!(wasm.app.as_deref(), Some("app.wasm"));
+    let c = &wasm.contributes["answerSelection"][0];
+    assert_eq!(
+        c.parts,
+        Some(vec![
+            gasho_gpui::plugin::PartKind::App,
+            gasho_gpui::plugin::PartKind::Daemon,
+            gasho_gpui::plugin::PartKind::Unknown
+        ])
+    );
+    assert_eq!(i.components[0].sha256, "ab");
+    assert_eq!(i.components[0].size, 12);
+    assert!(i.daemon["m1"].wasm);
+    assert_eq!(i.hub.as_ref().unwrap().state, PluginDaemonState::Running);
+    // A plugin of plugin API 1 only has none of them.
+    let old = info(json!({"id": "x", "daemon": {"m1": {"state": "running"}}}));
+    assert!(old.manifest.wasm.is_none() && old.components.is_empty() && old.hub.is_none());
+    assert!(!old.daemon["m1"].wasm);
+}
+
 // 4rtofl/Gasho.Epic#1239 (6-5), as gasho-web's `PLUGIN_API`: a plugin for plugin API 1.31 is added and updated as any
 // other, and the card of one for 1.32 says that this Gasho cannot use it.
 #[test]
@@ -812,4 +844,56 @@ fn a_plugin_for_plugin_api_1_31_can_be_used_and_one_for_1_32_cannot() {
     .unwrap();
     let targets = update_targets(&infos, Some(&catalog));
     assert_eq!(targets.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["new"]);
+}
+
+// 4rtofl/Gasho.GPUI#631's completion condition 10, as gasho-web's install dialog: the commands the parts of plugin API 2
+// may run are said before the plugin is added, and only when they ask to run commands ("process").
+#[test]
+fn the_commands_of_the_parts_of_plugin_api_2_are_said_only_when_they_ask_to_run_them() {
+    let catalog: PluginCatalog = serde_json::from_value(json!({"repo": "r", "checkedAt": 1, "plugins": [
+        {"id": "word", "version": "1.2.0", "api": "1.0", "wasm": {"api": "2.0", "permissions": ["process"],
+            "commands": ["claude", "git"]}},
+        {"id": "quiet", "version": "1.0.0", "api": "1.0", "wasm": {"api": "2.0", "permissions": ["session.input"],
+            "commands": ["git"]}},
+        {"id": "null", "version": "1.0.0", "api": "1.0", "wasm": {"permissions": ["process"], "commands": null}},
+        {"id": "old", "version": "1.0.0", "api": "1.0"}]}))
+    .unwrap();
+    let runs: Vec<(&str, Vec<&str>)> = catalog
+        .plugins
+        .iter()
+        .map(|p| (p.id.as_str(), p.runs().iter().map(String::as_str).collect()))
+        .collect();
+    assert_eq!(
+        runs,
+        [
+            ("word", vec!["claude", "git"]),
+            ("quiet", vec![]),
+            ("null", vec![]),
+            ("old", vec![]),
+        ]
+    );
+}
+
+// Gasho Canary draws the views of a plugin's parts of plugin API 2 (the trial feature wasm-plugins): its card does not
+// say that what it adds to the screens does not run here (WEB_PART_NOTE). Gasho draws none, and says it as before.
+#[test]
+fn only_gasho_canary_draws_the_views_of_the_parts_of_plugin_api_2() {
+    let plugin = |wasm: Value| {
+        info(
+            json!({"id": "word-meaning", "enabled": true, "manifest": {"name": "言葉の意味", "version": "1.2.0",
+            "api": "1.21", "web": {"answerSelection": []}, "wasm": wasm}}),
+        )
+    };
+    let drawn = plugin(json!({"api": "2.0", "daemon": "daemon.wasm", "app": "app.wasm",
+        "contributes": {"answerSelection": [{"id": "meaning", "label": "意味を調べる", "parts": ["app", "daemon"]}]}}));
+    assert_eq!(gasho_gpui::trial::draws_plugin_views(&drawn), cfg!(feature = "canary"));
+    // Nothing for a place this app draws in, or no parts of plugin API 2: nothing drawn, in either build.
+    let elsewhere = plugin(json!({"api": "2.0", "daemon": "daemon.wasm",
+        "contributes": {"sessionPanel": [{"id": "panel", "label": "パネル"}]}}));
+    assert!(!gasho_gpui::trial::draws_plugin_views(&elsewhere));
+    assert!(!gasho_gpui::trial::draws_plugin_views(&plugin(Value::Null)));
+    // A disabled plugin's views are not offered.
+    let mut disabled = drawn.clone();
+    disabled.enabled = false;
+    assert!(!gasho_gpui::trial::draws_plugin_views(&disabled));
 }

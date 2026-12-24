@@ -7,13 +7,23 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
+#[cfg(not(target_family = "wasm"))]
 use std::fs;
+#[cfg(not(target_family = "wasm"))]
 use std::io;
-use std::path::{Path, PathBuf};
+#[cfg(not(target_family = "wasm"))]
+use std::path::Path;
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
 use crate::worktree::grouping::Grouping;
+
+/// On the web, the page keeps the settings in place of a file.
+#[cfg(target_family = "wasm")]
+mod page;
+#[cfg(target_family = "wasm")]
+pub use page::{inherit, load, path, save, store, tell_unsaved};
 
 /// Names the file in place of the one under the platform's configuration folder.
 pub const PATH_VAR: &str = "GASHO_GPUI_CONFIG";
@@ -224,6 +234,7 @@ pub fn resolve_path(os: &str, var: impl Fn(&str) -> Option<OsString>) -> Option<
 }
 
 /// The file for this machine.
+#[cfg(not(target_family = "wasm"))]
 pub fn path() -> io::Result<PathBuf> {
     resolve_path(std::env::consts::OS, |name| std::env::var_os(name)).ok_or_else(|| {
         io::Error::new(
@@ -236,6 +247,7 @@ pub fn path() -> io::Result<PathBuf> {
 /// Gasho Canary's first run on a machine where Gasho was used: while it has no file of its own at `own`, it starts from
 /// a copy of Gasho's beside it ([`crate::edition::INHERITS`]), so that it is paired with the same gasho-hub. Once its
 /// own is there, nothing is copied again, and Gasho's file is never changed. Gasho copies nothing. Whether it copied.
+#[cfg(not(target_family = "wasm"))]
 pub fn inherit(own: &Path) -> io::Result<bool> {
     let Some(from) = crate::edition::INHERITS else {
         return Ok(false);
@@ -251,6 +263,7 @@ pub fn inherit(own: &Path) -> io::Result<bool> {
 }
 
 /// `None` when there is no file yet.
+#[cfg(not(target_family = "wasm"))]
 pub fn load(path: &Path) -> io::Result<Option<Config>> {
     match fs::read(path) {
         Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
@@ -260,6 +273,7 @@ pub fn load(path: &Path) -> io::Result<Option<Config>> {
 }
 
 /// Writes `config`, readable by the user alone on Unix: the token lets anyone holding it act as this device.
+#[cfg(not(target_family = "wasm"))]
 pub fn save(path: &Path, config: &Config) -> io::Result<()> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         create_dir(dir)?;
@@ -281,10 +295,18 @@ pub fn save(path: &Path, config: &Config) -> io::Result<()> {
 }
 
 // Only the folders it creates get 0700: one that is there already (a GASHO_GPUI_CONFIG in /tmp) belongs to others too.
+#[cfg(not(target_family = "wasm"))]
 fn create_dir(dir: &Path) -> io::Result<()> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
     builder.create(dir)
+}
+
+/// [`save`] for the steps that go on once `config` is kept: written on return, or why it could not be, on the web too,
+/// where [`save`] does not wait for the page.
+#[cfg(not(target_family = "wasm"))]
+pub async fn store(path: &Path, config: &Config) -> io::Result<()> {
+    save(path, config)
 }

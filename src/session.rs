@@ -7,7 +7,7 @@
 use std::path::Path;
 
 use crate::config::{self, Config};
-use crate::hub::{self, Error};
+use crate::hub::{self, Agent, Error};
 
 /// A device gasho-hub knows.
 #[derive(Debug, Clone, PartialEq)]
@@ -23,38 +23,39 @@ fn file_error(e: std::io::Error) -> Error {
 }
 
 /// Checks the saved token with gasho-hub. `Ok(None)` when the device has not paired. When the saved URL now leads
-/// elsewhere (through `/.well-known/gasho-hub`), the new one is saved and the token kept. A gasho-hub whose protocol
-/// this app cannot use is connected to all the same ([`hub::resolve`]).
-pub fn connect(agent: &ureq::Agent, path: &Path) -> Result<Option<Connected>, Error> {
-    connect_via(agent, path, None)
+/// elsewhere (through `/.well-known/gasho-hub`), the new one is saved and the token kept, if it is on the same host and
+/// not from https back to http. A gasho-hub whose protocol this app cannot use is connected to all the same
+/// ([`hub::resolve`]).
+pub async fn connect(agent: &Agent, path: &Path) -> Result<Option<Connected>, Error> {
+    connect_via(agent, path, None).await
 }
 
 /// [`connect`] at `url` in place of the saved URL, which `url` replaces once gasho-hub answers there.
-pub fn reconnect(agent: &ureq::Agent, path: &Path, url: &str) -> Result<Option<Connected>, Error> {
-    connect_via(agent, path, Some(url))
+pub async fn reconnect(agent: &Agent, path: &Path, url: &str) -> Result<Option<Connected>, Error> {
+    connect_via(agent, path, Some(url)).await
 }
 
-fn connect_via(agent: &ureq::Agent, path: &Path, url: Option<&str>) -> Result<Option<Connected>, Error> {
+async fn connect_via(agent: &Agent, path: &Path, url: Option<&str>) -> Result<Option<Connected>, Error> {
     let Some(mut config) = config::load(path).map_err(file_error)? else {
         return Ok(None);
     };
     let Some(device) = config.device.clone() else {
         return Ok(None);
     };
-    let server = hub::resolve(agent, url.unwrap_or(&config.server))?;
+    let server = hub::resolve(agent, url.unwrap_or(&config.server)).await?;
     // Only a hub that knows the token replaces the saved one: another that answers while ours is down must not.
-    let me = hub::me(agent, &server, &device)?;
+    let me = hub::me(agent, &server, &device).await?;
     if server != config.server {
         config.server = server.clone();
-        config::save(path, &config).map_err(file_error)?;
+        config::store(path, &config).await.map_err(file_error)?;
     }
     Ok(Some(Connected { server, me, device }))
 }
 
 /// Pairs with the gasho-hub `url` leads to and saves the token.
-pub fn pair(agent: &ureq::Agent, path: &Path, url: &str, name: &str, code: &str) -> Result<Connected, Error> {
-    let server = hub::resolve(agent, url)?;
-    let device = hub::pair(agent, &server, name, code)?;
+pub async fn pair(agent: &Agent, path: &Path, url: &str, name: &str, code: &str) -> Result<Connected, Error> {
+    let server = hub::resolve_to_pair(agent, url).await?;
+    let device = hub::pair(agent, &server, name, code).await?;
     let me = hub::Me {
         id: device.device_id.clone(),
         name: device.name.clone(),
@@ -80,24 +81,24 @@ pub fn pair(agent: &ureq::Agent, path: &Path, url: &str, name: &str, code: &str)
         ctrl_enter_send: saved.as_ref().is_some_and(|c| c.ctrl_enter_send),
         sidebar: saved.map(|c| c.sidebar).unwrap_or_default(),
     };
-    config::save(path, &config).map_err(file_error)?;
+    config::store(path, &config).await.map_err(file_error)?;
     Ok(Connected { server, me, device })
 }
 
 /// Revokes the token at gasho-hub and forgets it, keeping the URL to pair again. A token gasho-hub no longer knows is
 /// forgotten too; one it could not be asked about stays, so that it is not left valid with no one holding it.
-pub fn logout(agent: &ureq::Agent, path: &Path) -> Result<(), Error> {
+pub async fn logout(agent: &Agent, path: &Path) -> Result<(), Error> {
     let Some(mut config) = config::load(path).map_err(file_error)? else {
         return Ok(());
     };
     let Some(device) = config.device.take() else {
         return Ok(());
     };
-    match hub::logout(agent, &config.server, &device) {
+    match hub::logout(agent, &config.server, &device).await {
         Ok(()) | Err(Error::Unauthorized) => {}
         Err(e) => return Err(e),
     }
-    config::save(path, &config).map_err(file_error)
+    config::store(path, &config).await.map_err(file_error)
 }
 
 /// The URL to show in the pairing form: the saved one, or gasho-hub's own port on this machine.
