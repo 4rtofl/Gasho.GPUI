@@ -31,6 +31,8 @@ mod deeds;
 mod ends;
 /// The views as high as their places, and the margins of a full page (4rtofl/Gasho.GPUI#852).
 mod fills;
+/// The views on a device used by touch (4rtofl/Gasho.GPUI#852).
+mod fingers;
 /// The header of a view's tree since plugin API 2.2 (4rtofl/Gasho.GPUI#852).
 mod heads;
 /// What the places of the views know of the screen for them (4rtofl/Gasho.GPUI#852).
