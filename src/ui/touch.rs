@@ -5,8 +5,9 @@
 //! What a device used by touch, an iPhone, asks of the screens (4rtofl/Gasho.Epic#1662, the trial feature touch): they
 //! lie in what is seen of the window, which the status bar, the home indicator and the keyboard hide the edges of
 //! ([`visible`]); the field typed in is brought into it ([`typed`]); a long press opens what a right click opens
-//! ([`held`]), and on a field its menu ([`menu`]); a list scrolls down only as the finger moves down ([`ScrollsDown`], and [`across`] for egpui's); and
-//! nothing is left lit where the finger was ([`unlight`]).
+//! ([`held`]), and on a field its menu ([`menu`]); a list scrolls down only as the finger moves down ([`ScrollsDown`],
+//! and [`across`] for egpui's); and nothing is left lit where the finger was ([`unlight`]), but for what tells more where
+//! it was touched ([`stays`]).
 //!
 //! Whether the app is on such a device is decided in [`on`] alone: elsewhere, all here leaves the screens as they are,
 //! however narrow the window.
@@ -310,8 +311,38 @@ pub(super) fn held<E: ParentElement + Styled>(
     )
 }
 
+thread_local! {
+    /// Whether the tap told of now is on what [`stays`].
+    static STAYS: Cell<bool> = const { Cell::new(false) };
+}
+
+/// `el`, a figure of egpui's which tells more where the pointer is, and no more once it has gone: on a device used by
+/// touch the pointer stays where a tap on it was ([`unlight`]), until something else is touched or scrolled.
+pub(super) fn stays<E: ParentElement + Styled>(el: E) -> E {
+    if !on() {
+        return el;
+    }
+    el.relative().child(
+        canvas(
+            |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+            |_, hitbox, window, _| {
+                window.on_mouse_event(move |_: &MouseUpEvent, phase, window, _| {
+                    if phase.capture() && window.last_input_was_touch() && hitbox.is_hovered(window) {
+                        STAYS.set(true);
+                    }
+                });
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full(),
+    )
+}
+
 /// Leaves nothing lit where a finger was, nor its tooltip shown: gpui keeps the pointer where it was last, and egpui
-/// lights what is under it. Drawn before all the rest of the window, to be told of each touch.
+/// lights what is under it. What [`stays`] alone keeps it as it is tapped. Drawn before all the rest of the window, to
+/// be told of each touch.
 pub(super) fn unlight() -> impl IntoElement {
     let over = |phase: TouchPhase| matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled);
     canvas(
@@ -322,7 +353,12 @@ pub(super) fn unlight() -> impl IntoElement {
             }
             window.on_mouse_event(|_: &MouseUpEvent, phase, window, cx| {
                 if phase.capture() && window.last_input_was_touch() {
-                    leave(window, cx);
+                    // Once what the finger was on is told, too.
+                    window.defer(cx, |window, cx| {
+                        if !STAYS.take() {
+                            leave(window, cx);
+                        }
+                    });
                 }
             });
             window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {

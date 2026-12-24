@@ -713,8 +713,10 @@ fn plugin_card(
     let permissions = permission_names(&e.permissions);
     let count = permissions.len();
     let peek = (count > 0).then(|| {
+        let selector = SharedString::from(format!("plugin-card-peek-{}", e.id));
         let chip = row()
-            .id(SharedString::from(format!("plugin-card-peek-{}", e.id)))
+            .id(selector.clone())
+            .debug_selector(move || selector.to_string())
             .h_6()
             .gap_1()
             .px_2()

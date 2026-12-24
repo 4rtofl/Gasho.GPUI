@@ -95,7 +95,9 @@ pub(in crate::ui) fn section(
             .into_any_element();
         Some(none)
     } else {
-        Some(stack(&list, reactions, cx).into_any_element())
+        let stack = stack(&list, reactions, cx);
+        // The name of the one touched; the drawer goes as one is, for the Reaction to be seen.
+        Some(if state.narrow { stack } else { touch::stays(stack) }.into_any_element())
     };
     div().flex().flex_col().child(heading).children(body).into_any_element()
 }
@@ -179,7 +181,7 @@ fn unread_dot(size: f32) -> gpui::Div {
 
 /// EasyUI's AvatarStack (`size="md" overlap="md"`, `justify-start px-2 pt-2 pb-1.5`), egpui's: the Reactions of
 /// `list`, five at most and "+N" for the rest.
-fn stack(list: &[Listed<'_>], reactions: &Reactions, cx: &Context<Root>) -> impl IntoElement + use<> {
+fn stack(list: &[Listed<'_>], reactions: &Reactions, cx: &Context<Root>) -> gpui::Div {
     let rest = &list[list.len().min(STACK_MAX)..];
     let offset = local_time::offset_seconds((now_ms() / 1000.) as i64);
     let items: Vec<AvatarStackItem> = list

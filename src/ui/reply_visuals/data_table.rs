@@ -27,7 +27,7 @@ use serde_json::Value;
 use super::body::SERIES;
 use crate::ui::conversation_pick::{Copied, Kind, Mark, Path, Picked, TextPicks};
 use crate::ui::input::{InputEvent, TextInput};
-use crate::ui::theme::{BACKGROUND, MUTED_FG, NEUTRAL_400, rgb};
+use crate::ui::theme::{BACKGROUND, MUTED_FG, NEUTRAL_400, quiet_button, rgb};
 use crate::ui::touch;
 
 /// The rows shown at first, and more each time.
@@ -37,6 +37,8 @@ const SEARCH_FROM: usize = 10;
 
 /// What the search box says while empty.
 const SEARCH: &str = "行を検索…";
+/// What the button that empties it says, where no row says what is typed in it.
+const CLEAR: &str = "検索を解除";
 
 /// A row as the table takes it: its place in the block as its id (a column may be keyed "id").
 #[derive(Clone)]
@@ -141,7 +143,7 @@ fn table(
             l.no_results = "該当するものがありません".into();
             l.empty = "まだ何もありません。".into();
             l.no_matches = |query| format!("「{query}」に当たる行はありません。");
-            l.clear_search = "検索を解除".into();
+            l.clear_search = CLEAR.into();
             l.showing = |shown, total| format!("{total} 件中 {shown} 件を表示");
             l.show_more = |n| format!("さらに {n} 件を表示");
         })
@@ -200,10 +202,25 @@ fn searched_by(table: DataTable<Row>, search: Entity<TextInput>) -> DataTable<Ro
                 .child(search.clone())
         })
         .empty_state(move |_, cx| {
+            let search = typed.clone();
             div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_3()
                 .tw_text_sm()
                 .text_color(MUTED_FG())
                 .child(format!("「{}」に当たる行はありません。", typed.read(cx).text().trim()))
+                .child(
+                    quiet_button("table-search-clear", CLEAR, true)
+                        .debug_selector(|| "table-search-clear".into())
+                        .on_click(move |_, _, cx| {
+                            search.update(cx, |search, cx| {
+                                search.set_text("", cx);
+                                cx.emit(InputEvent::Edited);
+                            })
+                        }),
+                )
         })
 }
 

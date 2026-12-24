@@ -22,7 +22,7 @@ use crate::ui::detail::VisualTurn;
 use crate::ui::markdown_view::{Md, sideways_only};
 use crate::ui::theme::{BACKGROUND, alpha, css_shadow, rgb, with_ring};
 use crate::ui::touch::ScrollsAcross as _;
-use crate::ui::{anim, focus_ring, heatmap, stat_card, tooltip};
+use crate::ui::{anim, focus_ring, heatmap, stat_card, tooltip, touch};
 
 pub(super) const SERIES: [u32; MAX_SERIES] = [
     0x338ced, 0xe76624, 0x00a888, 0xd28e05, 0xe24d8b, 0x0aac23, 0x9887ef, 0xeb6263,
@@ -356,13 +356,13 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
         _ => return None,
     };
     let component = text(spec, "component");
-    Some(
-        div()
-            .debug_selector(move || format!("figure-{component}"))
-            .min_w_0()
-            .child(part)
-            .into_any_element(),
-    )
+    // The rows of a table are lit under the pointer, and tell nothing more.
+    let tells = component != "data-table";
+    let figure = div()
+        .debug_selector(move || format!("figure-{component}"))
+        .min_w_0()
+        .child(part);
+    Some(if tells { touch::stays(figure) } else { figure }.into_any_element())
 }
 
 /// A category of a bar chart: its name, and the value of each series the check found in it.
