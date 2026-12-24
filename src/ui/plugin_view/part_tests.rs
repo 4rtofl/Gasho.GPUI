@@ -137,6 +137,25 @@ fn a_view_s_markdown_is_drawn_as_a_reply_is_with_no_session_open() {
     );
 }
 
+/// A Markdown that takes long to read is shown as it is written meanwhile, and so is one given in its place.
+#[test]
+fn a_markdown_not_read_yet_is_shown_as_it_is_written() {
+    let (written, mut app) = written();
+    let (root, cx, sent) = window(&mut app);
+    let view = in_bubble(&root, "p", cx);
+    view.read_with(cx, |view, _| view.kept.slow.set(true));
+    draws(
+        &root,
+        &sent().unwrap(),
+        of(&[part("m", "markdown", json!("# 見出し"))]),
+        cx,
+    );
+    assert!(written.drew("# 見出し") && written.drew("見出し"));
+    let next = of(&[part("m", "markdown", json!("## 次の見出し"))]);
+    shows(&root, &view, &sent, next, cx);
+    assert!(written.drew("## 次の見出し") && written.drew("次の見出し"));
+}
+
 /// 4rtofl/Gasho.GPUI#840 (2): an image is as large as it is, within its `max-width`; one that cannot be read says its
 /// `alt`.
 #[test]
