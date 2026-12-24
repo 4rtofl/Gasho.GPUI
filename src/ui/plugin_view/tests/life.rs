@@ -393,14 +393,16 @@ fn what_tells_of_a_change_is_not_picked_while_the_working_server_is_away(app: &m
     redraw(&root, cx);
     assert!(!lists(cx));
     quiet(&sent);
+    // The next is sent once the one before is answered.
+    let answered = |cx: &mut VisualTestContext| part_tests::event(&root, &sent, cx);
     press("submit0", "f", cx);
     let form = json!([["own", {"tag": "text", "val": "y"}], ["mine", {"tag": "flag", "val": true}]]);
-    assert_eq!(event(&sent)["event"]["value"], json!({"tag": "form", "val": form}));
+    assert_eq!(answered(cx), ("send".into(), json!({"tag": "form", "val": form})));
     press("checkbox", "on", cx);
-    assert_eq!(event(&sent)["event"]["value"], json!({"tag": "flag", "val": true}));
+    assert_eq!(answered(cx), ("on".into(), json!({"tag": "flag", "val": true})));
     press("select", "lang", cx);
     cx.simulate_keystrokes("down enter");
-    assert_eq!(event(&sent)["event"]["value"], json!({"tag": "text", "val": "y"}));
+    assert_eq!(answered(cx), ("lang".into(), json!({"tag": "text", "val": "y"})));
 }
 
 /// 4rtofl/Gasho.Epic#1677: a page whose part starts says so, says why once it failed, and shows as it runs, not opened
