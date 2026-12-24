@@ -35,7 +35,7 @@ use sha2::{Digest, Sha256};
 
 use crate::edition;
 use crate::hub::Releases;
-use feed::{Archive, Feed, Release, Version};
+use feed::{Archive, Feed, Malformed, Release, Version};
 use place::{ByHand, Place};
 use replace::{Limits, Plan};
 
@@ -196,8 +196,9 @@ pub enum How {
     ByHand(ByHand),
 }
 
-/// The newer release than the version `current`, if there is one. A release that is not newer, or has not its form, is
-/// none; one that cannot be read (there is none yet, the machine is offline) is an error, to look again later.
+/// The newer release than the version `current`, if there is one. A release that is not newer, or has not its form, or
+/// whose archive for this app has not, is none; one that cannot be read (there is none yet, the machine is offline) is
+/// an error, to look again later.
 pub fn look(feed: &Feed, place: Option<&Place>, current: &str) -> Result<Option<Offer>, Error> {
     let text = Releases::new(feed.https_only())
         .text(&feed.latest())
@@ -205,23 +206,24 @@ pub fn look(feed: &Feed, place: Option<&Place>, current: &str) -> Result<Option<
     let newer = Version::parse(current)
         .zip(Release::read(&text))
         .filter(|(current, release)| release.version > *current);
-    Ok(newer.map(|(_, release)| Offer {
-        version: release.version,
-        how: how(&release, place),
+    Ok(newer.and_then(|(_, release)| {
+        Some(Offer {
+            version: release.version,
+            how: how(&release, place).ok()?,
+        })
     }))
 }
 
-fn how(release: &Release, place: Option<&Place>) -> How {
-    let Some(place) = place else {
-        return How::ByHand(ByHand::Elsewhere);
+fn how(release: &Release, place: Option<&Place>) -> Result<How, Malformed> {
+    let archive = match place.and_then(Place::platform) {
+        Some(platform) => release.archive(&platform)?,
+        None => None,
     };
-    if let Some(why) = place.by_hand() {
-        return How::ByHand(why);
-    }
-    match place.platform().and_then(|platform| release.archive(&platform)) {
-        Some(archive) => How::Replace(archive.clone()),
-        None => How::ByHand(ByHand::Elsewhere),
-    }
+    Ok(match (place.and_then(Place::by_hand), archive) {
+        (Some(why), _) => How::ByHand(why),
+        (None, Some(archive)) => How::Replace(archive),
+        (None, None) => How::ByHand(ByHand::Elsewhere),
+    })
 }
 
 /// How far [`prepare`] is.

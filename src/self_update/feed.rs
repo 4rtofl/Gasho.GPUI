@@ -3,12 +3,15 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Where this app's releases are told of, and what is told: `manifest.json` of the newest release (scripts/pack.ts),
-//! which infra/install answers. It comes from outside, so what has not its form is no release at all.
+//! which infra/install answers. It comes from outside, so what has not its form is no release at all; but of the archives,
+//! only this app's own is looked at: a later release may have others, of kinds this version does not know
+//! (docs/self-update.md).
 
 use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::Deserialize;
+use serde_json::Value;
 
 use crate::edition;
 
@@ -68,27 +71,40 @@ impl Archive {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Release {
     pub version: Version,
-    archives: BTreeMap<String, Archive>,
+    /// As they came: only the one asked for is read ([`Self::archive`]).
+    archives: BTreeMap<String, Value>,
 }
 
+/// What a release says of an archive has not its form.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Malformed;
+
 impl Release {
-    /// What `manifest.json` says. `None` when it has not its form.
+    /// What `manifest.json` says. `None` when it has not its form, whatever its archives are.
     pub fn read(text: &str) -> Option<Self> {
         #[derive(Deserialize)]
         struct Manifest {
             version: String,
-            platforms: BTreeMap<String, Archive>,
+            platforms: BTreeMap<String, Value>,
         }
         let manifest: Manifest = serde_json::from_str(text).ok()?;
-        manifest.platforms.values().all(Archive::well_formed).then_some(Self {
+        Some(Self {
             version: Version::parse(&manifest.version)?,
             archives: manifest.platforms,
         })
     }
 
-    /// The archive for `platform`, as `manifest.json` names them (`linux-x64`, `darwin-arm64-app`).
-    pub fn archive(&self, platform: &str) -> Option<&Archive> {
-        self.archives.get(platform)
+    /// The archive for `platform`, as `manifest.json` names them (`linux-x64`, `darwin-arm64-app`), if the release has
+    /// one.
+    pub fn archive(&self, platform: &str) -> Result<Option<Archive>, Malformed> {
+        let Some(told) = self.archives.get(platform) else {
+            return Ok(None);
+        };
+        Archive::deserialize(told)
+            .ok()
+            .filter(Archive::well_formed)
+            .map(Some)
+            .ok_or(Malformed)
     }
 }
 
