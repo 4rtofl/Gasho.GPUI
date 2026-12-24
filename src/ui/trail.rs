@@ -135,6 +135,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn what_was_left_last_is_told_from_the_rest() {
+        let at = |route: Route| Place {
+            route,
+            panel: SidePanel::None,
+        };
+        let trail = Trail {
+            back: vec![at(Route::Home), at(Route::Plugins)],
+            forward: vec![at(Route::Settings)],
+        };
+        assert!(trail.left_last(&at(Route::Plugins)));
+        assert!(!trail.left_last(&at(Route::Home)) && !trail.left_last(&at(Route::Settings)));
+        assert!(!Trail::default().left_last(&at(Route::Home)));
+    }
+
+    #[test]
     fn a_browser_s_keys_go_back_and_forward() {
         let key = |key: &'static str| Way::of_key(&Keystroke::parse(key).unwrap());
         if cfg!(target_os = "macos") {

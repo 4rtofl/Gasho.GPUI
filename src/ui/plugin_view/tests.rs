@@ -28,6 +28,8 @@ mod asks;
 mod deeds;
 /// The ends of the latest reply's card and of the conversation (4rtofl/Gasho.GPUI#844).
 mod ends;
+/// The header of a view's tree since plugin API 2.2 (4rtofl/Gasho.GPUI#852).
+mod heads;
 /// How a view goes on while it shows (4rtofl/Gasho.GPUI#861).
 mod life;
 /// The sidebar's sessions in a plugin's categories (4rtofl/Gasho.GPUI#845).
