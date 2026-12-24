@@ -9,7 +9,7 @@
 use gasho_gpui::reply_visual::model::draw::View;
 use gpui::{ScrollDelta, ScrollEvent};
 
-use super::super::scene::{Stage, in_shape};
+use super::super::scene::{Stage, in_shape, inside};
 use super::*;
 use crate::ui::Route;
 
@@ -122,6 +122,14 @@ fn a_picture_for_another_room_keeps_its_shape() {
     let high = place(160., 200.);
     assert_eq!(high.size, size(px(300.), px(375.)));
     assert_eq!(high.center(), room.center());
+}
+
+// 完了の条件 7: gpui keeps the pictures side by side, and one drawn larger than it is has the next one's at its edge.
+#[test]
+fn a_picture_is_shown_without_its_outermost_pixels() {
+    let place = Bounds::new(point(px(10.), px(20.)), size(px(300.), px(200.)));
+    let shown = inside(place, [75., 50.]);
+    assert_eq!(shown, Bounds::new(point(px(14.), px(24.)), size(px(292.), px(192.))));
 }
 
 // 完了の条件 2
