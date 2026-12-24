@@ -55,6 +55,15 @@ struct Field {
     _said: Subscription,
 }
 
+/// How a view is drawn in its room ([`room`]).
+#[derive(Clone, Copy, Default)]
+pub(super) struct Within {
+    /// Around what it shows, and scrolled with it.
+    pub(super) padding: f32,
+    /// How many tab groups deep it is: Tab comes to it after what is in fewer ([`Root::tab_session`](super::super::Root)).
+    pub(super) groups: usize,
+}
+
 pub(in crate::ui) struct PluginView {
     pub(super) key: ViewKey,
     /// The view's id on this app, by which its part knows it.
@@ -80,6 +89,8 @@ pub(in crate::ui) struct PluginView {
     pub(super) focus: FocusHandle,
     /// Where it was laid out in [`Root`](super::super::Root) last ([`room`]).
     pub(super) room: Spot,
+    /// How it is drawn there, as its place has it.
+    pub(super) within: Within,
     /// What scrolls it there, or in the bubble.
     pub(super) scroll: ScrollHandle,
     /// How high what it shows is, as laid out last.
@@ -114,6 +125,7 @@ impl PluginView {
             stops: Stops::default(),
             focus: cx.focus_handle(),
             room: Spot::default(),
+            within: Within::default(),
             scroll: ScrollHandle::new(),
             height: Rc::default(),
         }
@@ -478,8 +490,6 @@ pub(in crate::ui) fn fitted(view: &Entity<PluginView>, cx: &App) -> AnyElement {
 
 /// The room of `view` in [`Root`](super::super::Root)'s drawing, for the place to style as any element (`flex_1`,
 /// `h`…): the views' layer draws the view there, over [`Root`](super::super::Root), scrolled in it.
-// Its places come with 4rtofl/Gasho.GPUI#842 and 4rtofl/Gasho.GPUI#843.
-#[allow(dead_code)]
 pub(in crate::ui) fn room(view: &Entity<PluginView>, cx: &App) -> Canvas<()> {
     view.read(cx).room.hold()
 }

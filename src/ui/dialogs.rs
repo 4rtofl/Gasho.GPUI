@@ -4470,7 +4470,10 @@ impl Root {
 
 fn shows_removed_worktree(route: &Route, machine: &str, path: &str, ended: &[String]) -> bool {
     match route {
-        Route::Worktree { machine: m, path: p } => m == machine && p == path,
+        Route::Worktree { machine: m, path: p }
+        | Route::PluginTab {
+            machine: m, path: p, ..
+        } => m == machine && p == path,
         Route::Session { machine: m, session_id } => m == machine && ended.contains(session_id),
         _ => false,
     }

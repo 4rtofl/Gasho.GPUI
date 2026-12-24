@@ -21,7 +21,10 @@ use super::super::tests::hub_event;
 use super::super::{INPUT, Route};
 use super::*;
 
+/// The pages, the panels beside them and the settings (4rtofl/Gasho.GPUI#843).
 mod pages;
+/// The panels beside a session and the tabs of a worktree (4rtofl/Gasho.GPUI#842).
+mod panels;
 
 const KINDS: [&str; 4] = [
     "plugin.view.render",
@@ -504,6 +507,41 @@ fn a_button_pressed_twice_sends_one_event_until_it_is_answered(app: &mut TestApp
     redraw(&root, cx);
     click(cx);
     assert_eq!(sent().unwrap()["type"], "plugin.view.event");
+}
+
+/// A button pressed twice, its view smaller by the second press, which is then over the conversation: the view stays
+/// open. A press of the conversation alone closes it.
+#[gpui::test]
+fn the_rest_of_a_button_s_presses_does_not_close_its_view(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    in_bubble(&root, "p", cx);
+    draws(&root, &sent().unwrap(), tree("p", &[]), cx);
+    redraw(&root, cx);
+    let bubble = cx.debug_bounds("plugin-view").expect("the bubble");
+    let beside = point(bubble.left() + px(20.), bubble.bottom() + px(20.));
+    let press = |click_count: usize, cx: &mut VisualTestContext| {
+        cx.simulate_event(gpui::MouseDownEvent {
+            button: gpui::MouseButton::Left,
+            position: beside,
+            modifiers: Modifiers::none(),
+            click_count,
+            first_mouse: false,
+        });
+        cx.simulate_event(gpui::MouseUpEvent {
+            button: gpui::MouseButton::Left,
+            position: beside,
+            modifiers: Modifiers::none(),
+            click_count,
+        });
+        redraw(&root, cx);
+    };
+    press(2, cx);
+    press(3, cx);
+    assert!(bubble_open(&root, cx));
+    assert_eq!(sent(), None);
+    press(1, cx);
+    assert!(!bubble_open(&root, cx));
+    assert_eq!(sent().unwrap()["type"], "plugin.view.close");
 }
 
 /// 4rtofl/Gasho.GPUI#846 (10): the bubble of a session closes as another is gone to.

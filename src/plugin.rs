@@ -8,10 +8,10 @@
 //! plugin's web part and daemon part are not run by this app (4rtofl/Gasho.GPUI#53).
 
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use serde::de::{MapAccess, Visitor};
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
 use crate::palette::fold;
@@ -141,6 +141,17 @@ pub enum OnMachines {
     /// One of them, which the person picks; so is a way a newer Gasho has.
     #[serde(other)]
     Pick,
+}
+
+/// A view of a plugin that is a place of the screen of its own (the panel beside a session, a tab of a worktree): the
+/// contribution `id` of `plugin`, opened with `params`. Kept in the history of the places gone through and in
+/// [`crate::config::Sidebar`]; only Gasho Canary goes to one (the trial feature wasm-plugins).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginAt {
+    pub plugin: String,
+    pub id: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub params: BTreeMap<String, String>,
 }
 
 /// The parts of plugin API 2 of a plugin (gasho-plugin.json `wasm`, `PluginWasmSpec`).

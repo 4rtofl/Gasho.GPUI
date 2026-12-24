@@ -196,6 +196,10 @@ impl Root {
     /// The pick of the conversation's text was let go of at `at`: what the plugins add to it is offered there.
     pub(in crate::ui) fn text_picked(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(live) = self.live_mut() else { return };
+        // A press in the conversation closes the view: with one open, what is let go of was pressed in it.
+        if live.plugin_views.bubble.view().is_some() {
+            return;
+        }
         let picked = (live.detail.as_ref())
             .and_then(|detail| detail.text_picks.text())
             .filter(|text| !text.trim().is_empty());
@@ -217,6 +221,18 @@ impl Root {
         };
         self.close_bubble(cx);
         self.show_menu(items, open, point(at.x, at.y + px(BELOW)), cx);
+    }
+
+    /// The conversation is pressed, the `clicks`th time in a row: the bubble closes. Not by the rest of the presses of a
+    /// button in its view, which may be smaller once the first is answered, and no longer under them: the first of them
+    /// would have closed it, had it been in the conversation. Whether the press is such a one.
+    pub(in crate::ui) fn press_beside_bubble(&mut self, clicks: usize, cx: &mut Context<Self>) -> bool {
+        let of_view = (self.live_mut()).is_some_and(|live| live.plugin_views.bubble.view().is_some());
+        if of_view && clicks > 1 {
+            return true;
+        }
+        self.close_bubble(cx);
+        false
     }
 
     /// Offers `items` at `at`, one of which opens with `open`.

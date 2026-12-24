@@ -887,9 +887,9 @@ fn only_gasho_canary_draws_the_views_of_the_parts_of_plugin_api_2() {
     let drawn = plugin(json!({"api": "2.0", "daemon": "daemon.wasm", "app": "app.wasm",
         "contributes": {"answerSelection": [{"id": "meaning", "label": "意味を調べる", "parts": ["app", "daemon"]}]}}));
     assert_eq!(gasho_gpui::trial::draws_plugin_views(&drawn), cfg!(feature = "canary"));
-    // Nothing for a place this app draws in, or no parts of plugin API 2: nothing drawn, in either build.
+    // Nothing for a place this app draws in (one it does not know), or no parts of plugin API 2: nothing drawn, in either build.
     let elsewhere = plugin(json!({"api": "2.0", "daemon": "daemon.wasm",
-        "contributes": {"sessionPanel": [{"id": "panel", "label": "パネル"}]}}));
+        "contributes": {"placeOfANewerGasho": [{"id": "panel", "label": "パネル"}]}}));
     assert!(!gasho_gpui::trial::draws_plugin_views(&elsewhere));
     assert!(!gasho_gpui::trial::draws_plugin_views(&plugin(Value::Null)));
     // A disabled plugin's views are not offered.

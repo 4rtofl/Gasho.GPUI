@@ -24,6 +24,8 @@ use crate::state::MachineInfo;
 /// (`view-context.slot`) and the part it belongs to (what draws it when its `parts` are left out).
 pub const PLACES: &[(&str, &str, PartKind)] = &[
     ("answerSelection", "answer-selection", PartKind::Daemon),
+    ("sessionPanel", "session-panel", PartKind::Daemon),
+    ("worktreeView", "worktree-view", PartKind::Daemon),
     ("page", "page", PartKind::Hub),
     ("pagePanel", "page-panel", PartKind::Hub),
     ("settings", "settings", PartKind::Hub),

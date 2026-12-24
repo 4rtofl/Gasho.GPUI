@@ -5,7 +5,8 @@
 //! The host of the views of plugins of plugin API 2 in Gasho Canary (the trial feature wasm-plugins,
 //! 4rtofl/Gasho.Epic#1177): any number of them open at once, each a gpui view of its own ([`PluginView`]) with its tree,
 //! what the person did in it, its fields and its focus, drawn again by itself alone. gasho-gpui's screens put them where
-//! gasho-plugin.json `wasm.contributes` says; the bubble of a reply's text picked ([`bubble`]) is the first such place.
+//! gasho-plugin.json `wasm.contributes` says: the bubble of a reply's text picked ([`bubble`]), and the panel beside a
+//! session and the tabs of a worktree ([`panels`]).
 //!
 //! A place of the screen:
 //!
@@ -25,12 +26,13 @@
 //! 4. closes it once it is no longer shown: [`Root::close_plugin_view`] (its part is told, `plugin.view.close`).
 //!
 //! What a handler asks of the screen is done in `screen.rs`: a place that is where one of `ScreenAction` leads fills in
-//! its arm there. The keys: a view's buttons and fields are reached by Tab where the place is, Esc closes the bubble, and
-//! a list open in a view first ([`PluginView::close_inner`]).
+//! its arm there. The keys: a view's buttons and fields are reached by Tab where the place is, Esc closes the bubble
+//! or the panel, and a list open in a view first ([`PluginView::close_inner`]).
 
 mod bubble;
 mod layer;
 pub(super) mod pages;
+mod panels;
 mod screen;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
@@ -86,6 +88,9 @@ struct Held {
     _said: Subscription,
 }
 
+/// The buttons and the tabs that open the views of their places, and what is drawn around them.
+pub(super) use panels::{buttons, heading, panel, tab_page, tabs};
+
 /// The plugins' views open on the screen, by instance, and what draws them.
 #[derive(Default)]
 pub(super) struct Views {
@@ -97,6 +102,7 @@ pub(super) struct Views {
     bubble: bubble::Bubble,
     pages: pages::Pages,
     toasts: screen::Toasts,
+    places: panels::Places,
     layer: Option<Entity<Layer>>,
 }
 
@@ -133,8 +139,11 @@ impl Views {
 
     /// [`Root`] is being drawn again, which lays out again the rooms it still keeps ([`room`]).
     pub(super) fn forget_rooms(&self, cx: &App) {
-        for view in self.all() {
-            view.read(cx).room.forget();
+        for view in self.all().map(|view| view.read(cx)) {
+            // The panel's room is not in what is drawn again: it lasts as long as the panel's view.
+            if !self.places.is_panel(&view.instance) {
+                view.room.forget();
+            }
         }
         self.pages.forget_rooms();
     }
@@ -605,7 +614,8 @@ impl Root {
         }
     }
 
-    /// Esc: closes the list open in the view that has the keys, or else the bubble, or the panel beside a plugin's page.
+    /// Esc: closes the list open in the view that has the keys, or else the bubble, or else the panel with the keys, or the
+    /// panel beside a plugin's page.
     /// Whether it did.
     pub(super) fn escape_plugin_views(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
         let Some(views) = self.plugin_views() else {
@@ -617,6 +627,7 @@ impl Root {
             .cloned();
         keyed.is_some_and(|view| view.update(cx, |view, cx| view.close_inner(cx)))
             || self.close_bubble(cx)
+            || self.escape_plugin_panel(window, cx)
             || (!self.keys_owned() && self.close_page_panel(cx))
     }
 

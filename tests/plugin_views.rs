@@ -72,6 +72,36 @@ fn the_contributions_of_a_place_are_read_from_the_manifest() {
     assert!(contributed(&[info(json!({"enabled": false}))], "answerSelection", true).is_empty());
 }
 
+/// 4rtofl/Gasho.GPUI#842: the panels beside a session, with a label or without, and the tabs of a worktree.
+#[test]
+fn the_panels_of_a_session_and_the_tabs_of_a_worktree_are_read_from_the_manifest() {
+    let mut plugin = info(json!({}));
+    let wasm = plugin.manifest.wasm.as_mut().unwrap();
+    wasm.contributes = serde_json::from_value(json!({
+        "sessionPanel": [{"id": "runs", "label": "CI", "icon": "list"}, {"id": "run"}],
+        "worktreeView": [{"id": "ci", "label": "CI"}],
+    }))
+    .unwrap();
+    let plugins = [plugin];
+    let of = |place| -> Vec<(String, Option<String>, PartKind)> {
+        contributed(&plugins, place, true)
+            .into_iter()
+            .map(|item| (item.contribution.id, item.contribution.label, item.place_part))
+            .collect()
+    };
+    let label = Some("CI".to_owned());
+    assert_eq!(
+        of("sessionPanel"),
+        [
+            ("runs".to_owned(), label.clone(), PartKind::Daemon),
+            ("run".to_owned(), None, PartKind::Daemon)
+        ]
+    );
+    assert_eq!(of("worktreeView"), [("ci".to_owned(), label, PartKind::Daemon)]);
+    assert_eq!(slot("sessionPanel"), Some("session-panel"));
+    assert_eq!(slot("worktreeView"), Some("worktree-view"));
+}
+
 #[test]
 fn the_app_part_draws_first_when_it_can_run() {
     let i = info(json!({}));

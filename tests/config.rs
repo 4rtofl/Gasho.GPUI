@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use gasho_gpui::config::{self, Config, Device, PATH_VAR, PanelFlags, Sidebar, resolve_path};
 use gasho_gpui::edition;
+use gasho_gpui::plugin::PluginAt;
 
 fn env<'a>(vars: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> + 'a {
     move |name| vars.iter().find(|(n, _)| *n == name).map(|(_, v)| OsString::from(v))
@@ -286,6 +287,39 @@ fn no_worktree_selected_is_not_written_and_a_sidebar_without_it_selects_none() {
         loaded.sidebar.last_opened.get("m\u{1f}/a").map(String::as_str),
         Some("s1")
     );
+}
+
+/// 4rtofl/Gasho.GPUI#842 (6): the plugin's tab open in the worktree open last is kept with it.
+#[test]
+fn the_plugin_s_tab_open_last_is_saved_and_read_again() {
+    let dir = common::temp_dir("sidebar-selected-tab");
+    let path = dir.join("gpui.json");
+    let tab = |params: &[(&str, &str)]| PluginAt {
+        plugin: "ci".into(),
+        id: "runs".into(),
+        params: (params.iter())
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect(),
+    };
+    for (tab, written) in [
+        (tab(&[]), serde_json::json!({"plugin": "ci", "id": "runs"})),
+        (
+            tab(&[("run", "7")]),
+            serde_json::json!({"plugin": "ci", "id": "runs", "params": {"run": "7"}}),
+        ),
+    ] {
+        let config = Config {
+            sidebar: Sidebar {
+                selected_tab: Some(tab),
+                ..arranged()
+            },
+            ..paired()
+        };
+        config::save(&path, &config).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(json["sidebar"]["selectedTab"], written);
+        assert_eq!(config::load(&path).unwrap(), Some(config));
+    }
 }
 
 #[test]

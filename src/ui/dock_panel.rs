@@ -16,7 +16,7 @@ use super::icons::icon;
 use super::theme::{
     BACKGROUND, FOREGROUND, MUTED_FG, RADIUS_LG, RADIUS_MD, SURFACE_RAISED, TwShadow, TwText, border, border_hover,
 };
-use super::{Link, Root, Route, Screen, SidePanel, files_panel, graph_panel, resize_edge, terminal, tooltip};
+use super::{Link, Root, Route, Screen, SidePanel, files_panel, graph_panel, resize_edge, terminal, tooltip, trial};
 
 pub(super) const MIN_WIDTH: f32 = 380.;
 /// What a panel says when the Gasho server said no more of why it could not read it (gasho-web's store).
@@ -147,6 +147,11 @@ impl Root {
             SidePanel::None => return,
             SidePanel::Terminal => {
                 self.sync_terminal(cx);
+                cx.notify();
+                return;
+            }
+            // Its view is opened as the screen is told of the panel, and asked for by itself.
+            SidePanel::Plugin(_) => {
                 cx.notify();
                 return;
             }
@@ -348,6 +353,7 @@ impl Root {
             (SidePanel::Folder { .. } | SidePanel::File { .. }, Some(_)) => {
                 files_panel::render(self, detail, alone, width, layer, cx)
             }
+            (SidePanel::Plugin(at), Some(_)) => trial::plugin_panel(self, at, alone, cx),
             // gasho-web's `Missing` of the graph and of the files: why, in place of what the panel shows.
             (panel, None) => {
                 let name = live
@@ -360,7 +366,7 @@ impl Root {
                     .flex()
                     .flex_col()
                     .size_full()
-                    .when(!alone, |b| b.child(not_found_heading(panel).beside(cx)))
+                    .when(!alone, |b| b.child(self.not_found_heading(panel).beside(cx)))
                     .child(
                         div()
                             .debug_selector(|| "panel-not-found".into())
@@ -644,9 +650,17 @@ impl Root {
                 cx,
             ),
             (SidePanel::Folder { .. } | SidePanel::File { .. }, Some(_)) => files_panel::heading(self, layer, cx)?,
-            (panel, None) => not_found_heading(panel),
+            (SidePanel::Plugin(at), Some(_)) => trial::plugin_panel_heading(self, at),
+            (panel, None) => self.not_found_heading(panel),
         };
         Some(heading.in_top_bar(cx))
+    }
+
+    fn not_found_heading(&self, panel: &SidePanel) -> Heading {
+        match panel {
+            SidePanel::Plugin(at) => trial::plugin_panel_heading(self, at),
+            _ => not_found_heading(panel),
+        }
     }
 }
 

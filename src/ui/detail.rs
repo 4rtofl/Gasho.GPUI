@@ -582,7 +582,7 @@ pub fn render(
         })
         .child(session_tabs::render_tabs(
             live,
-            detail,
+            Some(detail),
             view.tabs,
             (!view.narrow).then_some(view.header_open),
             view.popover,
