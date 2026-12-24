@@ -333,6 +333,76 @@ fn what_is_looked_for_in_a_picker_is_again_once_the_part_is_back(app: &mut TestA
     assert_eq!(again["event"]["value"], json!({"tag": "text", "val": "x"}));
 }
 
+/// 4rtofl/Gasho.GPUI#861 (12): a select or a box that tells its part of a change is not picked while the working server is
+/// away, for nothing to be done long after; one that tells nothing is, and is sent with its form once it is back.
+#[gpui::test]
+fn what_tells_of_a_change_is_not_picked_while_the_working_server_is_away(app: &mut TestAppContext) {
+    let (root, cx, sent) = screen(app, json!([placed("p", on_m1())]));
+    let has = |on_m1: Value, cx: &mut VisualTestContext| {
+        says(&root, json!({"type": "plugins", "plugins": [placed("p", on_m1)]}), cx);
+        redraw(&root, cx);
+    };
+    has(on_m1(), cx);
+    let select = |name: &str, more: Value| {
+        let options = ["x", "y"].map(|value| json!({"value": value, "label": value, "disabled": false}));
+        let val = json!({"name": name, "label": name, "options": options, "value": "x", "disabled": false});
+        part(name, "select", typing_tests::with(val, more))
+    };
+    let checkbox = |name: &str, more: Value| {
+        let val = json!({"name": name, "label": name, "checked": false, "switch": false, "disabled": false});
+        part(name, "checkbox", typing_tests::with(val, more))
+    };
+    let shown = of(&[
+        select("own", json!({})),
+        checkbox("mine", json!({})),
+        typing_tests::form(2, &[typing_tests::submit("send", json!({}))], json!({})),
+        select("lang", json!({"onChange": "lang"})),
+        checkbox("on", json!({"onChange": "on"})),
+        row(&[2, 3, 4]),
+    ]);
+    open_panel(&root, "1", cx);
+    let first = render(&sent);
+    draws(&root, &first, shown.clone(), cx);
+    redraw(&root, cx);
+    let view = view_of(&root, &first, cx);
+    let press = |what: &str, key: &str, cx: &mut VisualTestContext| {
+        let at = control(&view, what, key, cx);
+        part_tests::click(&root, at, cx);
+    };
+    let lists = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.kept.open.borrow().is_some());
+
+    // The list open as the working server goes goes with it, and neither the mouse nor the keys open it.
+    press("select", "lang", cx);
+    assert!(lists(cx));
+    has(json!({"m1": {"state": "offline"}}), cx);
+    assert!(!lists(cx));
+    cx.simulate_keystrokes("enter down enter");
+    press("select", "lang", cx);
+    assert!(!lists(cx));
+    press("checkbox", "on", cx);
+    cx.simulate_keystrokes("space");
+    press("checkbox", "mine", cx);
+    press("select", "own", cx);
+    assert!(lists(cx));
+    cx.simulate_keystrokes("down enter");
+    redraw(&root, cx);
+    quiet(&sent);
+
+    has(on_m1(), cx);
+    draws(&root, &render(&sent), shown, cx);
+    redraw(&root, cx);
+    assert!(!lists(cx));
+    quiet(&sent);
+    press("submit0", "f", cx);
+    let form = json!([["own", {"tag": "text", "val": "y"}], ["mine", {"tag": "flag", "val": true}]]);
+    assert_eq!(event(&sent)["event"]["value"], json!({"tag": "form", "val": form}));
+    press("checkbox", "on", cx);
+    assert_eq!(event(&sent)["event"]["value"], json!({"tag": "flag", "val": true}));
+    press("select", "lang", cx);
+    cx.simulate_keystrokes("down enter");
+    assert_eq!(event(&sent)["event"]["value"], json!({"tag": "text", "val": "y"}));
+}
+
 /// 4rtofl/Gasho.Epic#1677: a page whose part starts says so, says why once it failed, and shows as it runs, not opened
 /// again.
 #[test]
