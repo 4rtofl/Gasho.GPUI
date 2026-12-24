@@ -190,6 +190,23 @@ impl Root {
                 |view| view.key.plugin == plugin && view.parts.current() == Some(&Source::App),
                 cx,
             ),
+            Said::Ask {
+                plugin,
+                instance,
+                actions,
+            } => {
+                let view = self
+                    .live_mut()
+                    .and_then(|live| live.plugin_views.get(&instance).cloned());
+                // The one still open, that this app draws with the part that asks.
+                let key = view.and_then(|view| {
+                    let view = view.read(cx);
+                    (view.key.plugin == plugin && view.parts.current() == Some(&Source::App)).then(|| view.key.clone())
+                });
+                if let Some(key) = key {
+                    self.do_on_screen(&key, &actions, cx);
+                }
+            }
         }
     }
 
