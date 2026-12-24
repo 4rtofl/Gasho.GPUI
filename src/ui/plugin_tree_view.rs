@@ -23,6 +23,7 @@ mod texts;
 
 use std::rc::Rc;
 
+use gasho_gpui::markdown::Block;
 pub(super) use gasho_gpui::plugin_tree::ButtonStyle;
 use gasho_gpui::plugin_tree::{Align, Gap, NodeId, Part, Tone, Tree, UNKNOWN_PART, ViewState};
 use gpui::{AnyElement, App, Div, FontWeight, Pixels, Rgba, SharedString, Window, div, prelude::*, px};
@@ -59,6 +60,8 @@ pub(super) enum Act {
     CopyCode(String, String),
     /// The image at this `src` is drawn, and was not read yet.
     ReadImage(String),
+    /// The Markdown of the node kept by a key was read.
+    MarkdownRead(String, Vec<Block>),
 }
 
 pub(super) type OnAct = Rc<dyn Fn(Act, &mut App)>;

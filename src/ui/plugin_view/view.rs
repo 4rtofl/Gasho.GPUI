@@ -549,6 +549,10 @@ impl PluginView {
             }
             Act::CopyCode(key, code) => self.copy_code(key, code, cx),
             Act::ReadImage(src) => self.read_image(src, cx),
+            Act::MarkdownRead(key, blocks) => {
+                self.kept.markdown_read(&key, blocks);
+                cx.notify();
+            }
         }
     }
 
@@ -708,6 +712,7 @@ impl Render for PluginView {
         self.kept.picks.forget_drawn();
         self.kept.moving.clear();
         self.kept.next.set(None);
+        self.kept.waits_until.set(None);
         #[cfg(test)]
         self.kept.made.set(0);
         let drawn = match (&self.tree, &self.trouble) {

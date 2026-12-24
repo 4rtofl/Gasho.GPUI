@@ -135,14 +135,50 @@ pub fn parse(text: &str, html: Html) -> Vec<Block> {
             open: None,
         }];
     }
+    if text.split(['\n', '\r']).any(|line| marks(line) > MOST_MARKS) {
+        return as_written(text);
+    }
     parse_gfm(text, html)
 }
 
-/// How many quotes and lists hold one another as they are read, and, in a line of text, how many emphases and links.
+/// `text` as it is written, not read as Markdown.
+pub fn as_written(text: &str) -> Vec<Block> {
+    vec![Block::Paragraph(vec![Inline::Text(text.to_owned())])]
+}
+
+/// A line that starts with more marks than these is no Markdown anyone writes, and markdown-rs takes the longer to read
+/// the more there are.
+const MOST_MARKS: usize = 100;
+
+/// How many marks of quotes, lists and footnotes `line` starts with, one after another.
+fn marks(line: &str) -> usize {
+    std::iter::successors(Some(line), |rest| after_mark(rest.trim_start_matches([' ', '\t']))).count() - 1
+}
+
+/// What follows the mark `text` starts with, if it does with one.
+fn after_mark(text: &str) -> Option<&str> {
+    if let Some(after) = text.strip_prefix('>') {
+        return Some(after);
+    }
+    if let Some(note) = text.strip_prefix("[^") {
+        let (label, after) = note.split_once("]:")?;
+        return (!label.contains(['[', ']', ' ', '\t'])).then_some(after);
+    }
+    let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+    let after = match digits {
+        0 => text.strip_prefix(['-', '+', '*'])?,
+        1..=9 => text[digits..].strip_prefix(['.', ')'])?,
+        _ => return None,
+    };
+    (after.is_empty() || after.starts_with([' ', '\t'])).then_some(after)
+}
+
+/// How many quotes, lists and footnotes hold one another as they are read, and, in a line of text, how many emphases and
+/// links.
 const DEEPEST: usize = 32;
 
-/// `nodes`, `deep` quotes and lists in, without those deeper than [`DEEPEST`]: what they hold is in their place. What
-/// reads and draws the nodes goes into them as deep as they go, on the stack.
+/// `nodes`, `deep` of them in, without those deeper than [`DEEPEST`]: what they hold is in their place. What reads
+/// and draws the nodes goes into them as deep as they go, on the stack.
 fn shallow(mut nodes: Vec<mdast::Node>, deep: usize) -> Vec<mdast::Node> {
     let mut out = Vec::with_capacity(nodes.len());
     // The next one last.
@@ -151,6 +187,7 @@ fn shallow(mut nodes: Vec<mdast::Node>, deep: usize) -> Vec<mdast::Node> {
         let deeper = match &node {
             mdast::Node::Blockquote(_)
             | mdast::Node::List(_)
+            | mdast::Node::FootnoteDefinition(_)
             | mdast::Node::Emphasis(_)
             | mdast::Node::Strong(_)
             | mdast::Node::Delete(_)
@@ -186,7 +223,7 @@ fn parse_gfm(text: &str, html: Html) -> Vec<Block> {
     loop {
         // Only MDX's syntax can fail to parse.
         let Ok(mdast::Node::Root(root)) = ::markdown::to_mdast(&source, &options) else {
-            return vec![Block::Paragraph(vec![Inline::Text(text.to_owned())])];
+            return as_written(text);
         };
         let nodes = shallow(root.children, 0);
         let mut cut = Vec::new();
@@ -647,6 +684,24 @@ mod tests {
         assert_eq!(host_of("mailto:me@example.com"), "email");
         assert_eq!(host_of("./notes.md"), "");
         assert_eq!(host_of("#top"), "");
+    }
+
+    /// 4rtofl/Gasho.GPUI#840: footnotes defined in one another are read as deep as quotes and lists are.
+    #[test]
+    fn footnotes_in_one_another_are_read_32_deep() {
+        fn deep(nodes: &[mdast::Node]) -> usize {
+            let of = |node: &mdast::Node| {
+                let own = usize::from(matches!(node, mdast::Node::FootnoteDefinition(_)));
+                own + node.children().map_or(0, |children| deep(children))
+            };
+            nodes.iter().map(of).max().unwrap_or(0)
+        }
+        let source = "[^a]: ".repeat(300) + "底";
+        let Ok(mdast::Node::Root(root)) = ::markdown::to_mdast(&source, &ParseOptions::gfm()) else {
+            panic!("it is read");
+        };
+        assert!(deep(&root.children) > DEEPEST);
+        assert_eq!(deep(&shallow(root.children, 0)), DEEPEST);
     }
 
     #[test]
