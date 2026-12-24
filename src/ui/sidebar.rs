@@ -880,7 +880,9 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
             m.fade = SidebarTween::new(0.15, Easing::EASE_OUT);
             m.tip = SidebarTween::new(0.12, Easing::EASE_OUT);
             m.tip_slide = Some(Easing::EASE_IN_OUT);
-            m.drawer_drag = true;
+            // A finger's move scrolls, and drags nothing. A tap is let go before the drawer, pressed, listens for it:
+            // the drawer would go on following the pointer.
+            m.drawer_drag = !touch::on();
             m.drawer_closes_on_press = true;
             m.tabular_nums = true;
             m.drawer_footer = hidden.bottom > px(0.);
