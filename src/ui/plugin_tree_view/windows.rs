@@ -8,10 +8,11 @@
 
 use std::rc::Rc;
 
-use gasho_gpui::plugin_tree::{Align, Part, Picker, PickerOption, Picking, Pointed};
+use gasho_gpui::plugin_tree::{Align, Part, Picker, PickerOption, Picking, Pointed, ViewState};
 use gpui::{
-    Anchor, AnyElement, App, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, Pixels,
-    ScrollHandle, Stateful, Subscription, Task, Window, anchored, deferred, div, prelude::*, px,
+    Anchor, AnyElement, App, Div, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent, MouseButton,
+    MouseDownEvent, Pixels, ScrollHandle, Stateful, Subscription, Task, Window, anchored, deferred, div, prelude::*,
+    px,
 };
 
 use super::super::anim::{self, HoverColorsExt, Hovered};
@@ -121,6 +122,15 @@ impl Kept {
             Part::Dialog { .. } => self.dialog.borrow().as_deref() == Some(key),
             _ => self.popovers.borrow().iter().any(|open| open == key),
         }
+    }
+
+    /// Whether the node `id` of `tree` is drawn, with what `state` has open; `opens`: as the window that is about to open
+    /// does.
+    pub(in crate::ui) fn shows(&self, tree: &Tree, state: &ViewState, id: NodeId, opens: Option<NodeId>) -> bool {
+        tree.shows(id, state, &|at, child| match tree.nodes[at].part {
+            Part::Split { .. } => self.has_side(tree, at, child),
+            _ => opens == Some(at) || self.is_window_open(tree, at),
+        })
     }
 
     /// Whether the small window `id` of `tree` is drawn while it is open: not under the dialog it is not in.
@@ -452,15 +462,16 @@ impl Drawing {
         let keys = {
             let (act, input, picker, picking) =
                 (self.act.clone(), pick.input.clone(), picker.clone(), self.kept.clone());
-            move |event: &KeyDownEvent, _: &mut Window, cx: &mut App| {
-                if input.read(cx).is_composing() {
+            move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
+                // The buttons under the list have their own keys.
+                let typing = input.read(cx);
+                if !typing.focus_handle(cx).is_focused(window) || typing.is_composing() {
                     return;
                 }
                 let modifiers = event.keystroke.modifiers;
                 let does = match event.keystroke.key.as_str() {
                     "up" => Some(Act::StepPick(true)),
                     "down" => Some(Act::StepPick(false)),
-                    "enter" if event.is_held => None,
                     "enter" if modifiers.control || modifiers.platform => Some(Act::ClosePicker(true)),
                     "enter" => (picking.pick.borrow().as_ref())
                         .filter(|pick| pick.picking.settled(&picker))

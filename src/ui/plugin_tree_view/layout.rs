@@ -56,6 +56,18 @@ impl Kept {
         self.width.get().is_some_and(|width| width < least(tree, id))
     }
 
+    /// Whether the split `id` shows its part `child`, as it is drawn now: one with no room for both may leave one out.
+    pub(super) fn has_side(&self, tree: &Tree, id: NodeId, child: NodeId) -> bool {
+        match &tree.nodes[id].part {
+            Part::Split { main, narrow, .. } if self.narrow(tree, id) => match narrow {
+                SplitNarrow::MainOnly => child == *main,
+                SplitNarrow::SideOnly => child != *main,
+                SplitNarrow::SideAbove | SplitNarrow::SideBelow => true,
+            },
+            _ => true,
+        }
+    }
+
     /// Whether the parts of the split `id` are one over the other, which scroll together.
     fn stacked(&self, tree: &Tree, id: NodeId) -> bool {
         matches!(

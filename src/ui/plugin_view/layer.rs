@@ -46,6 +46,10 @@ pub(super) struct Showing {
     pub(super) focus: FocusHandle,
     /// What had the keys before it.
     before: Option<FocusHandle>,
+    /// What is the app's own and has the keys (the command palette, a dialog) is over it.
+    covered: bool,
+    /// It had the keys: not where it came under that.
+    entered: bool,
 }
 
 impl Showing {
@@ -86,8 +90,8 @@ impl Layer {
         Self { root, dialogs }
     }
 
-    /// The dialog that shows follows the views in their places (`placed`), of `all` that are open. What had the keys
-    /// before it has them again once it closes.
+    /// The dialog that shows follows the views in their places (`placed`), of `all` that are open. It has the keys, but
+    /// while what has them is over it; what had them before it has them again once it closes.
     fn follow_dialogs(
         &self,
         all: &[Entity<PluginView>],
@@ -111,12 +115,23 @@ impl Layer {
             }
         }
         let next = (turns.waiting.first()).and_then(|first| asks.iter().find(|(instance, ..)| instance == first));
+        let covered = (self.root.upgrade()).is_some_and(|root| root.read(cx).own_keys());
         let same = match (&turns.showing, next) {
             (Some(showing), Some((instance, key, _))) => showing.instance == *instance && showing.key == *key,
             (None, None) => true,
             _ => false,
         };
         if same {
+            if let (Some(showing), Some((.., view))) = (&mut turns.showing, next)
+                && std::mem::replace(&mut showing.covered, covered)
+                && !covered
+            {
+                if !std::mem::replace(&mut showing.entered, true) {
+                    showing.since = cx.background_executor().now();
+                    showing.before = showing.before.take().or_else(|| window.focused(cx));
+                }
+                hand_keys(view, window, cx);
+            }
             return;
         }
         let last = turns.showing.take();
@@ -128,27 +143,29 @@ impl Layer {
                 window.focus(before, cx);
             }
             tell(all, None, cx);
+            // What waited behind it for the keys takes them as it is drawn.
+            let root = self.root.clone();
+            window.defer(cx, move |_, cx| {
+                root.update(cx, |_, cx| cx.notify()).ok();
+            });
             return;
         };
-        let focus = view.read(cx).dialog_focus.clone();
         turns.showing = Some(Showing {
             instance: instance.clone(),
             key: key.clone(),
             since: cx.background_executor().now(),
-            focus: focus.clone(),
+            focus: view.read(cx).dialog_focus.clone(),
             before: match last {
                 Some(last) => last.before,
-                None => window.focused(cx),
+                None => window.focused(cx).filter(|_| !covered),
             },
+            covered,
+            entered: !covered,
         });
         tell(all, Some((instance, key)), cx);
-        let first = {
-            let of = view.read(cx);
-            (of.tree.as_ref()).and_then(|tree| of.first_field(tree, tree.dialog()?, false, cx))
-        };
-        // To what is typed in, or else to the dialog itself: never to a button that does something.
-        let to = first.unwrap_or_else(|| focus.clone());
-        window.defer(cx, move |window, cx| give_keys(&focus, Some(to), window, cx));
+        if !covered {
+            hand_keys(view, window, cx);
+        }
     }
 
     /// The dialog that shows, over all the rest.
@@ -172,10 +189,8 @@ impl Layer {
 
         let early = {
             let showing = showing.clone();
-            move |event: &KeyDownEvent, _: &mut Window, cx: &mut App| {
-                // A key held from before goes on repeating: Enter held down answers nothing.
-                let presses = matches!(event.keystroke.key.as_str(), "enter" | "space");
-                if showing.is_shut(cx) || event.is_held && presses {
+            move |_: &KeyDownEvent, _: &mut Window, cx: &mut App| {
+                if showing.is_shut(cx) {
                     cx.stop_propagation();
                 }
             }
@@ -245,6 +260,20 @@ impl Layer {
         let whole = enter::backdrop(named("backdrop"), overlay, rgba(BACKDROP));
         Some(deferred(whole).with_priority(WINDOW_PRIORITY).into_any_element())
     }
+}
+
+/// The keys go to the dialog of `view`, unless something in it has them: to what is typed in, or else to the dialog
+/// itself, never to a button that does something.
+fn hand_keys(view: &Entity<PluginView>, window: &mut Window, cx: &mut Context<Layer>) {
+    let of = view.read(cx);
+    let focus = of.dialog_focus.clone();
+    let first = (of.tree.as_ref()).and_then(|tree| of.first_field(tree, tree.dialog()?, false, cx));
+    let to = first.unwrap_or_else(|| focus.clone());
+    window.defer(cx, move |window, cx| {
+        if !focus.contains_focused(window, cx) {
+            give_keys(&focus, Some(to), window, cx);
+        }
+    });
 }
 
 /// `all` the views know which of their dialogs shows: that of the view `shown` says. A key held down counts for nothing
