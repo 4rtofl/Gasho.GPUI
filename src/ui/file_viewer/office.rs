@@ -7,10 +7,12 @@
 //!
 //! [`Reads::Pages`]: super::formats::Reads::Pages
 
+use std::collections::BTreeSet;
 use std::env;
 use std::path::PathBuf;
 
 use docboss_cfb::CompoundFile;
+use fontdb::{Database, Family, Query, Source, Style, Weight};
 
 use super::super::fonts::GEN_INTERFACE_JP_FILES;
 
@@ -48,8 +50,54 @@ pub(super) fn font_folders() -> Vec<PathBuf> {
     folders.into_iter().flatten().collect()
 }
 
-/// The family that docxide-pdf looks for after every other one, for Chinese, Japanese and Korean text whose font the
-/// machine does not have.
+/// The fonts of this machine, by the names in them.
+pub(super) struct Fonts(Database);
+
+impl Fonts {
+    pub(super) fn of_machine() -> Self {
+        let mut fonts = Database::new();
+        for folder in font_folders() {
+            fonts.load_fonts_dir(folder);
+        }
+        Self(fonts)
+    }
+
+    /// The files of the font `name`, each with which of the fonts in it that is: its regular, its bold and their
+    /// italics. None if the machine does not have it.
+    pub(super) fn files(&self, name: &str) -> BTreeSet<(PathBuf, u32)> {
+        [Weight::NORMAL, Weight::BOLD]
+            .into_iter()
+            .flat_map(|weight| [(weight, Style::Normal), (weight, Style::Italic)])
+            .filter_map(|(weight, style)| {
+                let face = self.0.query(&Query {
+                    families: &[Family::Name(name)],
+                    weight,
+                    style,
+                    ..Query::default()
+                })?;
+                let face = self.0.face(face)?;
+                match &face.source {
+                    Source::File(file) => Some((file.clone(), face.index)),
+                    _ => None,
+                }
+            })
+            .collect()
+    }
+}
+
+/// The font at `index` of those in `file`, without the others: a file of more than one begins with 「ttcf」, and has how
+/// many they are at 8 and where each is from 12 on, in 4 bytes each.
+pub(super) fn alone(mut file: Vec<u8>, index: u32) -> Vec<u8> {
+    let at = 12 + 4 * index as usize;
+    if file.starts_with(b"ttcf") && file.len() >= at + 4 {
+        file.copy_within(at..at + 4, 12);
+        file[8..12].copy_from_slice(&1u32.to_be_bytes());
+    }
+    file
+}
+
+/// A family that docxide-pdf and rpptx look for after every other one, for Chinese, Japanese and Korean text whose font
+/// the machine does not have.
 pub(super) const LAST_RESORT: &str = "Arial Unicode MS";
 
 /// The app's own font, regular and bold, under the name [`LAST_RESORT`]: what draws Japanese on a machine that has no
@@ -65,17 +113,24 @@ pub(super) fn last_resort() -> [Vec<u8>; 2] {
 /// The TrueType font `font` as the regular or the bold one of `family`.
 fn renamed(font: &[u8], family: &str, bold: bool) -> Vec<u8> {
     let mut font = font.to_vec();
-    // The table of names, with this one alone: version 0, of 1 name, the text at 18; for Windows (3) in Unicode (1) and
-    // English (0x409), the family (1), as long as it is, from the start of the text.
-    let name: Vec<u8> = family.encode_utf16().flat_map(u16::to_be_bytes).collect();
-    let head: [u16; 9] = [0, 1, 18, 3, 1, 0x409, 1, name.len() as u16, 0];
+    // The table of names, version 0, with these two alone and their text at 30: for Windows (3) in Unicode (1) and English
+    // (0x409), the family (1) and the name for PostScript (6), without which fontdb takes no font.
+    let style = if bold { "Bold" } else { "Regular" };
+    let postscript = format!("{}-{style}", family.replace(' ', ""));
+    let (mut head, mut text) = (vec![0u16, 2, 30], Vec::<u8>::new());
+    for (id, name) in [(1, family), (6, postscript.as_str())] {
+        let from = text.len();
+        text.extend(name.encode_utf16().flat_map(u16::to_be_bytes));
+        head.extend([3, 1, 0x409, id, (text.len() - from) as u16, from as u16]);
+    }
     font.resize(font.len().next_multiple_of(4), 0);
-    let at = font.len() as u32;
+    let at = font.len();
     font.extend(head.into_iter().flat_map(u16::to_be_bytes));
-    font.extend_from_slice(&name);
+    font.extend(text);
+    let long = font.len() - at;
     let names = record(&font, b"name");
-    font[names + 8..names + 12].copy_from_slice(&at.to_be_bytes());
-    font[names + 12..names + 16].copy_from_slice(&(18 + name.len() as u32).to_be_bytes());
+    font[names + 8..names + 12].copy_from_slice(&(at as u32).to_be_bytes());
+    font[names + 12..names + 16].copy_from_slice(&(long as u32).to_be_bytes());
     // `fsSelection` of the table OS/2: bold (bit 5) or regular (bit 6).
     let metrics = record(&font, b"OS/2") + 8;
     let metrics = u32::from_be_bytes([font[metrics], font[metrics + 1], font[metrics + 2], font[metrics + 3]]) as usize;

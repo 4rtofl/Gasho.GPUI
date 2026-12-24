@@ -168,6 +168,11 @@ pub(in crate::ui) fn close_file(detail: &mut Detail) {
     viewer::close(detail);
 }
 
+/// The slides open in the Viewer go `by` on, or back.
+pub(in crate::ui) fn step_file(root: &mut Root, by: isize, cx: &mut Context<Root>) {
+    root.step_viewed_slides(by, cx);
+}
+
 pub(in crate::ui) fn file_viewer(
     root: &Root,
     online: bool,

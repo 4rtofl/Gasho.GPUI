@@ -48,5 +48,5 @@ pub(super) fn pdf_of_doc(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
     if !document.diagnostics.is_empty() && !body.contains(doc::TEXT) {
         return Err(BROKEN.into());
     }
-    pdf_of_docx(doc::docx(&body).map_err(|_| BROKEN)?)
+    pdf_of_docx(doc::docx(&body, &doc::A4).map_err(|_| BROKEN)?)
 }

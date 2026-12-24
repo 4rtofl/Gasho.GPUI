@@ -8622,6 +8622,7 @@ impl Root {
     }
 
     fn step_viewer(&mut self, by: isize, cx: &mut Context<Self>) {
+        trial::step_file(self, by, cx);
         if let Some(viewer) = self.detail_mut().and_then(|d| d.viewer.as_mut()) {
             let len = viewer.paths.len() as isize;
             viewer.index = (viewer.index as isize + by).rem_euclid(len.max(1)) as usize;

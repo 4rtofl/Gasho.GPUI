@@ -147,6 +147,8 @@ pub(in crate::ui) fn file_text_focused(_: &Detail, _: &Window) -> bool {
 
 pub(in crate::ui) fn close_file(_: &mut Detail) {}
 
+pub(in crate::ui) fn step_file(_: &mut Root, _by: isize, _: &mut Context<Root>) {}
+
 pub(in crate::ui) fn file_viewer(
     _: &Root,
     _online: bool,

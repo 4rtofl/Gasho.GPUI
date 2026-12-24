@@ -23,21 +23,37 @@ pub(super) const TEXT: &str = r#"<w:t xml:space="preserve">"#;
 
 const NAMESPACE: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main""#;
 
-/// A4 with an inch around, in twentieths of a point, as every length here.
-const PAGE: &str = r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>"#;
+/// The size of a page, and what is left around what is on it, in twentieths of a point, as every length here.
+pub(super) struct Page {
+    pub(super) width: i32,
+    pub(super) height: i32,
+    pub(super) margin: i32,
+}
+
+/// A4 with an inch around.
+pub(super) const A4: Page = Page {
+    width: 11906,
+    height: 16838,
+    margin: 1440,
+};
 /// How wide the text of a page is.
-const WIDTH: i32 = 11906 - 2 * 1440;
+const WIDTH: i32 = A4.width - 2 * A4.margin;
 /// How far each level of a list is from the one it is in, and its text from its number.
 const LEVEL: i32 = 360;
 /// What is left on each side of the text of a cell.
 const CELL_MARGIN: i32 = 108;
 
-/// A docx of `body` ([`body`]), with the parts docxide-pdf reads.
-pub(super) fn docx(body: &str) -> ZipResult<Vec<u8>> {
+/// A docx of `body` ([`body`]) on pages of `page`, with the parts docxide-pdf reads.
+pub(super) fn docx(body: &str, page: &Page) -> ZipResult<Vec<u8>> {
     let styles = format!(
         r#"<w:styles {NAMESPACE}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="{LAST_RESORT}" w:hAnsi="{LAST_RESORT}" w:eastAsia="{LAST_RESORT}" w:cs="{LAST_RESORT}"/><w:sz w:val="20"/><w:lang w:eastAsia="ja-JP"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="0"/></w:pPr></w:pPrDefault></w:docDefaults></w:styles>"#
     );
-    let document = format!("<w:document {NAMESPACE}><w:body>{body}{PAGE}</w:body></w:document>");
+    let Page { width, height, margin } = page;
+    let edge = margin / 2;
+    let page = format!(
+        r#"<w:sectPr><w:pgSz w:w="{width}" w:h="{height}"/><w:pgMar w:top="{margin}" w:right="{margin}" w:bottom="{margin}" w:left="{margin}" w:header="{edge}" w:footer="{edge}" w:gutter="0"/></w:sectPr>"#
+    );
+    let document = format!("<w:document {NAMESPACE}><w:body>{body}{page}</w:body></w:document>");
     let mut file = ZipWriter::new(Cursor::new(Vec::new()));
     // It is read at once, and goes nowhere.
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
@@ -221,7 +237,7 @@ fn columns(table: &Table, width: i32) -> Vec<i32> {
 }
 
 /// `text` within XML, without the characters XML does not take.
-fn escaped(text: &str) -> String {
+pub(super) fn escaped(text: &str) -> String {
     let mut escaped = String::with_capacity(text.len());
     for character in text.chars() {
         match character {

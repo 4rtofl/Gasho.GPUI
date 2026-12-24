@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{MAX_BYTES, TOO_LARGE, word};
+use super::{MAX_BYTES, TOO_LARGE, powerpoint, word};
 
 /// What the bytes of a file are read into, by the process that reads them (`reader.rs`), for the window to draw.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -64,6 +64,20 @@ static FORMATS: &[Format] = &[
         reads: Reads::Pages(word::pdf_of_doc),
     },
     Format {
+        id: "pptx",
+        takes: |name| has_extension(name, "pptx"),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Pages(powerpoint::pdf_of_pptx),
+    },
+    Format {
+        id: "ppt",
+        takes: |name| has_extension(name, "ppt"),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Pages(powerpoint::pdf_of_ppt),
+    },
+    Format {
         id: "text",
         takes: |_| true,
         // As gasho-daemon reads one for the file panel.
@@ -84,8 +98,20 @@ impl Format {
 
     /// What is said under the pages of a file that do not look as in the app that made it.
     pub(super) fn note(&self) -> Option<&'static str> {
-        (self.id == "doc")
-            .then_some("古い形式の Word ファイルなので、本文の文字と表だけを表示しています。元の見た目とは違います。")
+        match self.id {
+            "doc" => {
+                Some("古い形式の Word ファイルなので、本文の文字と表だけを表示しています。元の見た目とは違います。")
+            }
+            "ppt" => Some(
+                "古い形式の PowerPoint ファイルなので、スライドの文字だけを表示しています。元の見た目とは違います。",
+            ),
+            _ => None,
+        }
+    }
+
+    /// Whether its pages are slides, which are shown one at a time.
+    pub(super) fn has_slides(&self) -> bool {
+        matches!(self.id, "pptx" | "ppt")
     }
 }
 

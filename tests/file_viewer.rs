@@ -368,3 +368,109 @@ fn a_word_file_that_does_not_open_is_told_why() {
         drawer.close();
     }
 }
+
+// Conditions 1 and 7 of 4rtofl/Gasho.GPUI#747. On a machine that has no Japanese font, as Linux in CI, the text is drawn
+// in the app's own.
+#[test]
+fn what_is_on_the_slides_of_a_pptx_is_drawn_where_it_is_on_them() {
+    let (mut drawer, opened) = Drawer::open_as("pptx", include_bytes!("fixtures/slides/deck.pptx"));
+    let size = json!({"width": 960., "height": 540.});
+    assert_eq!(opened, json!({"Ok": vec![size; 5]}));
+    let first = drawer.colors(0, 2., [0, 0, 1920, 1080]);
+    // Each is in a color of its own, given by its blue, green and red: its left, top, right and bottom, in points.
+    let sides = |what: &str, color: [u8; 3]| -> [f32; 4] {
+        let on = |pixel: &[u8; 4]| pixel.iter().zip(color).all(|(is, its)| is.abs_diff(its) < 40);
+        let rows = |row: &Vec<[u8; 4]>| row.iter().any(on);
+        let lefts = first.iter().filter_map(|row| row.iter().position(on));
+        let rights = first.iter().filter_map(|row| row.iter().rposition(on));
+        [
+            lefts.min().unwrap_or_else(|| panic!("no {what}")),
+            first.iter().position(rows).unwrap(),
+            rights.max().unwrap() + 1,
+            first.iter().rposition(rows).unwrap() + 1,
+        ]
+        .map(|pixels| pixels as f32 / 2.)
+    };
+    for (what, color, its) in [
+        ("picture", [255, 0, 255], [60., 60., 300., 180.]),
+        ("shape", [255, 0, 0], [480., 60., 600., 180.]),
+        ("table", [0, 192, 0], [60., 300., 300., 420.]),
+    ] {
+        let drawn = sides(what, color);
+        assert!(
+            drawn
+                .iter()
+                .zip(its)
+                .all(|(is, its): (&f32, f32)| (is - its).abs() <= 2.),
+            "{what}: {drawn:?}"
+        );
+    }
+    // Three characters of 40 points, from the top left corner of their box.
+    let [left, top, right, bottom] = sides("text", [0, 0, 255]);
+    assert!(
+        (480. ..490.).contains(&left) && (570. ..602.).contains(&right) && top >= 300. && bottom <= 365.,
+        "text: {left} {top} {right} {bottom}"
+    );
+
+    // 日, 本, 中 and 語, each on a slide at the same place: not the same box in place of each.
+    let slides = [1, 2, 3, 4].map(|slide| drawer.draw(slide, 1., [0, 0, 960, 540]).concat());
+    for (at, slide) in slides.iter().enumerate() {
+        assert!(slide.iter().filter(|dark| **dark > 128).count() > 1000, "{at}");
+        assert!(slides[..at].iter().all(|other| other != slide), "{at}");
+    }
+    drawer.close();
+}
+
+// Condition 2.
+#[test]
+fn the_text_of_each_slide_of_a_ppt_is_drawn_on_a_page_of_its_own() {
+    let (mut drawer, opened) = Drawer::open_as("ppt", include_bytes!("fixtures/slides/plain.ppt"));
+    let size = json!({"width": 720., "height": 540.});
+    assert_eq!(opened, json!({"Ok": vec![size; 5]}));
+    let slides = [0, 1, 2, 3, 4].map(|slide| drawer.draw(slide, 2., [0, 0, 1440, 1080]).concat());
+    drawer.close();
+    let dark = |slide: &Vec<u8>| slide.iter().filter(|dark| **dark > 128).count();
+    // The third has no text; the last two are 日 and 本.
+    assert_eq!(
+        slides.each_ref().map(|slide| dark(slide) > 100),
+        [true, true, false, true, true]
+    );
+    assert_eq!(dark(&slides[2]), 0);
+    assert!(slides[3] != slides[4], "the same in place of each");
+}
+
+// Conditions 3 and 4.
+#[test]
+fn a_powerpoint_file_that_does_not_open_is_told_why() {
+    let broken = "ファイルを開けませんでした。PowerPoint のファイルとして読めません。壊れている可能性があります。";
+    let locked = "パスワードが付いているので、開けません。";
+    let pptx = include_bytes!("fixtures/slides/deck.pptx");
+    let ppt = include_bytes!("fixtures/slides/plain.ppt");
+    // What tells one with a password, in its stream 「Current User」 (MS-PPT 2.3.2).
+    let locked_ppt = {
+        let token = |token: u32| token.to_le_bytes();
+        let at = ppt.windows(4).position(|four| four == token(0xE391_C05F)).unwrap();
+        let mut file = ppt.to_vec();
+        file[at..at + 4].copy_from_slice(&token(0xF3D1_C4DF));
+        file
+    };
+    let files: [(&str, &[u8], &str); 11] = [
+        ("pptx", include_bytes!("fixtures/slides/locked.pptx"), locked),
+        ("ppt", &locked_ppt, locked),
+        ("pptx", b"", broken),
+        ("pptx", b"PK\x03\x04\x00\x00", broken),
+        ("pptx", &pptx[..pptx.len() / 2], broken),
+        // The one named as the other, and those of Word.
+        ("pptx", ppt, broken),
+        ("ppt", pptx, broken),
+        ("pptx", include_bytes!("fixtures/word/plain.docx"), broken),
+        ("ppt", include_bytes!("fixtures/word/plain.doc"), broken),
+        ("ppt", b"", broken),
+        ("ppt", &ppt[..ppt.len() / 2], broken),
+    ];
+    for (format, file, why) in files {
+        let (drawer, opened) = Drawer::open_as(format, file);
+        assert_eq!(opened, json!({"Err": why}), "{format} of {} bytes", file.len());
+        drawer.close();
+    }
+}

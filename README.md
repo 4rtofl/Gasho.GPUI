@@ -71,7 +71,9 @@ UI は、Web 版と同じ Gen Interface JP（Inter と Noto Sans JP を合わせ
 
 Gasho Canary の Viewer は、フォントを埋め込んでいない PDF の日本語も、どの OS でも Gen Interface JP で描きます（`src/ui/file_viewer/pdf.rs`）。日本語・中国語・韓国語のほかの文字は、PDF を描くライブラリの hayro が持つ Foxit の書体で描きます。hayro が持つ Foxit の書体と Adobe の CMap（どちらも BSD-3-Clause）の使用許諾の文面は、`assets/licenses/foxit-fonts-BSD.txt` と `assets/licenses/adobe-cmaps-BSD.txt` にあり、リリースのアーカイブにも入ります。
 
-Word のファイルは PDF に変えてから描きます（`src/ui/file_viewer/word.rs`）。docx の文字は、ファイルが指す書体か、それに近い書体を、その端末に入っているものから選びます。日本語の書体が端末に無ければ、Gen Interface JP を使います。doc の文字は、どの OS でも Gen Interface JP です。docx を PDF に変える docxide-pdf は jpeg-encoder を使い、その一部は Independent JPEG Group のソフトウェアを元にしています（this software is based in part on the work of the Independent JPEG Group）。使用許諾の文面は `assets/licenses/jpeg-encoder-IJG.txt` にあり、リリースのアーカイブにも入ります。
+Word のファイルは PDF に変えてから描きます（`src/ui/file_viewer/word.rs`）。docx の文字は、ファイルが指す書体か、それに近い書体を、その端末に入っているものから選びます。日本語の書体が端末に無ければ、Gen Interface JP を使います。doc の文字は、どの OS でも Gen Interface JP です。docx を PDF に変える docxide-pdf と、pptx を PDF に変える rpptx は jpeg-encoder を使い、その一部は Independent JPEG Group のソフトウェアを元にしています（this software is based in part on the work of the Independent JPEG Group）。使用許諾の文面は `assets/licenses/jpeg-encoder-IJG.txt` にあり、リリースのアーカイブにも入ります。
+
+PowerPoint のファイルも PDF に変えてから描きます（`src/ui/file_viewer/powerpoint.rs`）。pptx の文字は、ファイルが指す書体が端末にあれば、それで描きます。無ければ、日本語は Gen Interface JP で、Calibri や Arial などは、字の幅を合わせて作られた Carlito・Liberation などで描きます。これらの書体は、pptx を PDF に変える rpptx の `oxml-layout` が持ちます。Caladea が Apache-2.0、Carlito・Gelasio・Liberation・Selawik・Noto が SIL OFL 1.1 です。使用許諾の文面は `assets/licenses/` の `caladea-Apache.txt`・`carlito-OFL.txt`・`gelasio-OFL.txt`・`liberation-OFL.txt`・`selawik-OFL.txt`・`noto-OFL.txt` にあり、リリースのアーカイブにも入ります。ppt の文字は、どの OS でも Gen Interface JP です。
 
 ### アイコンと Windows の exe、macOS の Dock、Linux のタスクバー
 
@@ -93,6 +95,14 @@ macOS と Linux では、起動したときにアプリがアイコンを出し�
 
 `cargo update` のあとは、この 2 つが上がっていないかを確かめてください。
 
+### oxml-layout の写しを置いている理由
+
+`vendor/oxml-layout` は、rpptx が使う crate `oxml-layout` 0.16.0 の写しです。`Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。
+
+- `oxml-layout` 0.16.0 は、`icu_segmenter` を `=2.3.0` と指定しています。Gasho が直接使う `icu_normalizer` 2.4 は ICU の crate の 2.4 を求めるので、そのまま足すと、両方に合う版が無く、依存が決まりません（`cargo` がエラーで止まります）
+- 変えたのは、写しの `Cargo.toml` の `icu_segmenter` の版（`=2.3.0` を `2.3` に）だけです。`fonts/*.ttf` は、その crate の試験だけが読むので入れていません（プログラムに入るのは `fonts/*.ttf.zlib`）
+- rpptx を上げるときは、同じ版の `oxml-layout` で写しを作り直します。版を `=` で留めない `oxml-layout` が出たら、写しと `[patch.crates-io]` を消します
+
 ## 配り方
 
 4rtofl/Gasho.Daemon と同じ形で、4rtofl/Gasho.Epic の main の submodule `Gasho.GPUI` が指すコミット（gitlink）から GitHub Releases に公開します（4rtofl/Gasho.Epic#232）。main に PR が入っても、Gasho.Epic の PR がマージされて gitlink が進むまでは公開しません。公開したリリースは、`https://gasho.4rtofl.org/gpui/` の Worker（[infra/install](infra/install/README.md)）が返します。`/gpui/latest.json` が最新のリリースの `manifest.json`、`/gpui/<版>/manifest.json` がその版のもの、`/gpui/<版>/<アーカイブ>` がその版のアーカイブです。
@@ -105,8 +115,8 @@ macOS と Linux では、起動したときにアプリがアイコンを出し�
 - リリースの本文には、前のタグからの PR と、わかれば gitlink を進めた Gasho.Epic の PR とその Issue を書きます
 - タグを push したのに公開できなかった版は、次の起動でその版だけを公開します
 - マシンごとに、その OS のランナーで `scripts/native.ts` が `cargo build --release --locked --features canary` します。2 つのアプリを別々に出す [4rtofl/Gasho.Epic#1017](https://github.com/4rtofl/Gasho.Epic/issues/1017) まで、リリースは Gasho Canary です（`GASHO_NATIVE_FEATURES=canary`、[docs/canary.md](docs/canary.md)）。darwin-arm64 の `gasho-gpui` は、そのあと Developer ID で署名し、公証に通します（下の「署名」）。`scripts/pack.ts` が `dist/release/` に次のファイルを作り、`scripts/check-release.ts` が大きさ・SHA-256・中身を確かめます。`gasho-gpui.exe` は PE のヘッダーとリソースを読み、サブシステムが GUI であること、版の情報（製品名 `Gasho Canary` と版）と ID 1 のアイコンがあることも確かめます
-  - `gasho-gpui-darwin-arm64.tar.gz`・`gasho-gpui-linux-x64.tar.gz`（`gasho-gpui` と、同梱のフォントとアイコンなどの使用許諾 `licenses/gen-interface-jp-OFL.txt`・`licenses/noto-emoji-OFL.txt`・`licenses/foxit-fonts-BSD.txt`・`licenses/adobe-cmaps-BSD.txt`・`licenses/jpeg-encoder-IJG.txt` が入る）
-  - `gasho-gpui-windows-x64.zip`（`gasho-gpui.exe` と、同じ 5 つの使用許諾が入る）
+  - `gasho-gpui-darwin-arm64.tar.gz`・`gasho-gpui-linux-x64.tar.gz`（`gasho-gpui` と、同梱のフォントとアイコンなどの使用許諾 `licenses/gen-interface-jp-OFL.txt`・`licenses/noto-emoji-OFL.txt`・`licenses/foxit-fonts-BSD.txt`・`licenses/adobe-cmaps-BSD.txt`・`licenses/jpeg-encoder-IJG.txt`・`licenses/carlito-OFL.txt`・`licenses/caladea-Apache.txt`・`licenses/gelasio-OFL.txt`・`licenses/liberation-OFL.txt`・`licenses/selawik-OFL.txt`・`licenses/noto-OFL.txt` が入る）
+  - `gasho-gpui-windows-x64.zip`（`gasho-gpui.exe` と、同じ 11 の使用許諾が入る）
   - `manifest.json`（版と、ファイルごとの名前・SHA-256・大きさ）
 - アーカイブには provenance（artifact attestations）を付けます。`gh attestation verify <アーカイブ> -R 4rtofl/Gasho.GPUI` で確かめられます
 
