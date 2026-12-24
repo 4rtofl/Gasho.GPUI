@@ -1,0 +1,513 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! What a view holds of the app's own (terminals, conversations, the rows of sessions and worktrees), and the parts
+//! things are dragged to (4rtofl/Gasho.GPUI#841).
+
+use gasho_gpui::state::ServerInfo;
+use gpui::{
+    Bounds, Entity, EntityInputHandler, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext,
+    point, px,
+};
+use serde_json::{Value, json};
+
+use super::super::detail::layer_tests::Written;
+use super::super::sidebar::heading::tests::connect_to;
+use super::super::tab_stops::session_tests::redraw;
+use super::super::{INPUT, Root, Route, terminal, trial};
+use super::PluginView;
+use super::part_tests::{click, column, event, of, part, showing, shows, text};
+use super::tests::{bubble_open, control, draws, says, window, written};
+
+const KINDS: [&str; 9] = [
+    "plugin.view.render",
+    "plugin.view.event",
+    "terminal.open",
+    "terminal.input",
+    "terminal.close",
+    "transcript.watch",
+    "transcript.get",
+    "session.input",
+    "session.interrupt",
+];
+
+/// A window on the session s1 of the working server m1, which has the session s2 in a worktree besides, with the plugin
+/// p, which may open terminals and send to sessions; and what is sent to gasho-hub of [`KINDS`].
+fn embedding(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext, impl Fn() -> Option<Value> + use<>) {
+    let (root, cx, _) = window(app);
+    let sent = root.update(cx, |root, cx| {
+        let live = root.live_mut().unwrap();
+        let machine = &mut live.machines.list[0];
+        machine.can_terminal = true;
+        machine.sessions[0].status = serde_json::from_value(json!("idle")).unwrap();
+        machine.sessions.push(
+            serde_json::from_value(
+                json!({"sessionId": "s2", "cwd": "/app-wt", "status": "waiting", "managed": true,
+                "name": "ログインを直す", "agent": "codex",
+                "worktree": {"path": "/app-wt", "repo": "/app", "branch": "fix/login"}}),
+            )
+            .unwrap(),
+        );
+        live.machines.plugins = serde_json::from_value(json!([{"id": "p", "enabled": true,
+            "daemon": {"m1": {"state": "running", "wasm": true}},
+            "manifest": {"id": "p", "name": "p", "version": "1.0.0", "api": "1.21",
+                "wasm": {"api": "2.0", "daemon": "daemon.wasm", "permissions": ["terminal", "session.input"],
+                    "contributes": {"answerSelection": [{"id": "v", "label": "p の画面"}]}}}}]))
+        .unwrap();
+        live.machines.server = Some(ServerInfo {
+            plugin_api: Some("2.0".into()),
+            ..serde_json::from_value(json!({})).unwrap()
+        });
+        let sent = connect_to(root, KINDS.to_vec(), cx);
+        // The session open is watched from the first.
+        root.live_mut().unwrap().sync_watch();
+        sent
+    });
+    redraw(&root, cx);
+    while sent().is_some() {}
+    (root, cx, sent)
+}
+
+/// The next message of `kind` sent.
+fn next(sent: &impl Fn() -> Option<Value>, kind: &str) -> Value {
+    loop {
+        let wire = sent().unwrap_or_else(|| panic!("{kind} is sent"));
+        if wire["type"] == kind {
+            return wire;
+        }
+    }
+}
+
+fn session_ref(id: &str) -> Value {
+    json!({"machine": "m1", "sessionId": id})
+}
+
+fn on_session(key: &str, tag: &str, id: &str) -> Value {
+    part(key, tag, session_ref(id))
+}
+
+fn message_input(key: &str, id: &str) -> Value {
+    part(
+        key,
+        "message-input",
+        json!({"session": session_ref(id), "placeholder": "続けて頼む"}),
+    )
+}
+
+fn terminal_of(root: &Entity<Root>, cx: &mut VisualTestContext) -> Entity<terminal::Panel> {
+    root.read_with(cx, |root, _| {
+        trial::plugin_terminals(root).next().expect("a terminal").0.clone()
+    })
+}
+
+/// The bubble on a view with a terminal of s2, whose shell is open.
+fn with_terminal(
+    root: &Entity<Root>,
+    sent: &impl Fn() -> Option<Value>,
+    cx: &mut VisualTestContext,
+) -> Entity<PluginView> {
+    let view = showing(root, sent, of(&[on_session("t", "terminal", "s2")]), cx);
+    let open = next(sent, "terminal.open");
+    assert_eq!(
+        (&open["plugin"], &open["machine"], &open["sessionId"]),
+        (&json!("p"), &json!("m1"), &json!("s2"))
+    );
+    says(
+        root,
+        json!({"type": "terminal.opened", "requestId": open["requestId"], "machine": "m1", "terminal": "t1"}),
+        cx,
+    );
+    view
+}
+
+/// 4rtofl/Gasho.GPUI#841 (1): a view's terminal shows what the shell its plugin opened prints, and what is typed in it,
+/// by an IME too, goes to the shell.
+#[gpui::test]
+fn a_view_s_terminal_shows_its_shell_and_takes_what_is_typed(app: &mut TestAppContext) {
+    let (root, cx, sent) = embedding(app);
+    let view = with_terminal(&root, &sent, cx);
+    says(
+        &root,
+        json!({"type": "terminal.output", "terminal": "t1", "data": "$ hello"}),
+        cx,
+    );
+    let panel = terminal_of(&root, cx);
+    let shown = panel.read_with(cx, |panel, _| panel.shown());
+    assert!(shown.contains("$ hello"), "{shown}");
+
+    let host = cx.debug_bounds("terminal-host").expect("it is drawn");
+    click(&root, host, cx);
+    assert!(root.update_in(cx, |root, window, _| root.terminal_focused(window)));
+    cx.simulate_input("l");
+    let typed = next(&sent, "terminal.input");
+    assert_eq!((&typed["terminal"], &typed["data"]), (&json!("t1"), &json!("l")));
+    cx.update(|window, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.replace_and_mark_text_in_range(None, "にほん", None, window, cx);
+            panel.replace_text_in_range(None, "日本", window, cx);
+        });
+    });
+    assert_eq!(next(&sent, "terminal.input")["data"], "日本");
+    let own = root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).text().to_owned());
+    assert_eq!(own, "", "the message box has none of it");
+
+    // The same terminal goes on as its view is drawn again, and is left once the view has none.
+    shows(&root, &view, &sent, of(&[on_session("t", "terminal", "s2")]), cx);
+    assert_eq!(terminal_of(&root, cx), panel);
+    shows(&root, &view, &sent, of(&[text("x", "なし")]), cx);
+    assert_eq!(next(&sent, "terminal.close")["terminal"], "t1");
+}
+
+/// 4rtofl/Gasho.GPUI#841 (2): the end of its shell is said.
+#[test]
+fn a_view_s_terminal_says_its_shell_ended() {
+    let (written, mut app) = written();
+    let (root, cx, sent) = embedding(&mut app);
+    with_terminal(&root, &sent, cx);
+    says(&root, json!({"type": "terminal.exit", "terminal": "t1", "code": 0}), cx);
+    redraw(&root, cx);
+    assert!(written.drew("シェルが終了しました（終了コード 0）。"));
+}
+
+fn said(uuid: &str, role: &str, text: &str) -> Value {
+    json!({"uuid": uuid, "role": role, "blocks": [{"type": "text", "text": text}]})
+}
+
+fn page(session: &str, entries: &[Value], start: usize, total: usize) -> Value {
+    json!({"type": "transcript.page", "machine": "m1", "sessionId": session, "entries": entries, "start": start,
+        "total": total})
+}
+
+/// 4rtofl/Gasho.GPUI#841 (3): a view's transcript shows the conversation of its session, and what is said since; its
+/// older pages are read as the person scrolls up to them.
+#[test]
+fn a_view_s_transcript_shows_its_session_s_conversation_as_it_grows() {
+    let (written, mut app) = written();
+    let (root, cx, sent) = embedding(&mut app);
+    showing(&root, &sent, of(&[on_session("c", "transcript", "s2")]), cx);
+    let watch = next(&sent, "transcript.watch");
+    let watched: Vec<_> = (watch["sessions"].as_array().unwrap().iter())
+        .map(|session| session["sessionId"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(watched.contains(&"s2".to_owned()), "{watched:?}");
+    let get = next(&sent, "transcript.get");
+    assert_eq!((&get["sessionId"], &get["before"]), (&json!("s2"), &Value::Null));
+    let entries = [said("u", "user", "直して"), said("a", "assistant", "直しました")];
+    says(&root, page("s2", &entries, 7, 9), cx);
+    redraw(&root, cx);
+    assert!(written.drew("直して") && written.drew("直しました"));
+
+    // All of it fits: the page before it is read at once.
+    let get = next(&sent, "transcript.get");
+    assert_eq!((&get["sessionId"], &get["before"]), (&json!("s2"), &json!(7)));
+    says(&root, page("s2", &[said("o", "user", "前の頼み")], 0, 9), cx);
+    redraw(&root, cx);
+    assert!(written.drew("前の頼み"));
+
+    written.clear();
+    says(
+        &root,
+        json!({"type": "transcript.append", "machine": "m1", "sessionId": "s2",
+            "entries": [said("b", "assistant", "試しました")]}),
+        cx,
+    );
+    redraw(&root, cx);
+    assert!(written.drew("試しました"));
+}
+
+fn typed(view: &Entity<PluginView>, cx: &mut VisualTestContext) -> String {
+    view.read_with(cx, |view, cx| view.fields()[0].read(cx).text().to_owned())
+}
+
+/// 4rtofl/Gasho.GPUI#841 (4): what is sent from a view's message box goes to its session, and the box is empty; it comes
+/// back with why when it could not be sent.
+#[test]
+fn a_view_s_message_box_sends_to_its_session() {
+    let (written, mut app) = written();
+    let (root, cx, sent) = embedding(&mut app);
+    let view = showing(&root, &sent, of(&[message_input("i", "s2")]), cx);
+    let at = control(&view, "field", "i", cx);
+    click(&root, at, cx);
+    cx.simulate_input("進めて");
+    cx.simulate_keystrokes("enter");
+    let wire = next(&sent, "session.input");
+    assert_eq!(
+        (&wire["machine"], &wire["sessionId"], &wire["text"], &wire["via"]),
+        (&json!("m1"), &json!("s2"), &json!("進めて"), &json!("p"))
+    );
+    assert_eq!(typed(&view, cx), "");
+    let answer = |wire: &Value, result: Value| json!({"type": "command.result", "machine": "m1", "requestId": wire["requestId"], "result": result});
+    says(&root, answer(&wire, json!({"ok": true})), cx);
+    assert_eq!(typed(&view, cx), "");
+
+    cx.simulate_input("もう一つ");
+    cx.simulate_keystrokes("enter");
+    let wire = next(&sent, "session.input");
+    says(
+        &root,
+        answer(&wire, json!({"ok": false, "error": "受け取れません"})),
+        cx,
+    );
+    redraw(&root, cx);
+    assert_eq!(typed(&view, cx), "もう一つ");
+    assert!(written.drew("受け取れません"));
+}
+
+/// 4rtofl/Gasho.GPUI#841 (5): the conversation of a view, and what is being written in its message box, are apart from
+/// those of the session's own screen, open on the same session.
+#[test]
+fn a_view_s_conversation_is_apart_from_the_open_session_s() {
+    let (written, mut app) = written();
+    let (root, cx, sent) = embedding(&mut app);
+    let read = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+        root.read_with(cx, |root, cx| {
+            let transcript = &root.detail_ref().unwrap().transcript;
+            (transcript.entries.len(), root.inputs[INPUT].read(cx).text().to_owned())
+        })
+    };
+    let (own, _) = read(&root, cx);
+    root.update(cx, |root, cx| {
+        root.inputs[INPUT].update(cx, |input, cx| input.set_text("書きかけ", cx));
+    });
+    let nodes = [
+        on_session("c", "transcript", "s1"),
+        message_input("i", "s1"),
+        column("all", 0..2),
+    ];
+    let view = showing(&root, &sent, of(&nodes), cx);
+    next(&sent, "transcript.get");
+    let entries: Vec<_> = (0..5)
+        .map(|n| said(&format!("v{n}"), "assistant", "読み直し"))
+        .collect();
+    says(&root, page("s1", &entries, 0, 5), cx);
+    redraw(&root, cx);
+    assert!(written.drew("読み直し"));
+    let at = control(&view, "field", "i", cx);
+    click(&root, at, cx);
+    cx.simulate_input("別の頼み");
+    assert_eq!(typed(&view, cx), "別の頼み");
+    assert_eq!(read(&root, cx), (own, "書きかけ".into()));
+    // What the session says since is in both.
+    says(
+        &root,
+        json!({"type": "transcript.append", "machine": "m1", "sessionId": "s1",
+            "entries": [said("n", "assistant", "両方に出る")]}),
+        cx,
+    );
+    assert_eq!(read(&root, cx).0, own + 1);
+}
+
+/// One conversation is all a view shows: a second one says why it is not shown.
+#[test]
+fn a_second_conversation_in_a_view_says_why_it_is_not_shown() {
+    let (written, mut app) = written();
+    let (root, cx, sent) = embedding(&mut app);
+    let nodes = [
+        on_session("a", "transcript", "s2"),
+        on_session("b", "transcript", "s1"),
+        message_input("i", "s1"),
+        column("all", 0..3),
+    ];
+    let view = showing(&root, &sent, of(&nodes), cx);
+    assert!(written.drew("1 つの画面に出せる会話は 1 つだけです。"));
+    assert_eq!(view.read_with(cx, |view, _| view.fields().len()), 0);
+    assert_eq!(next(&sent, "transcript.get")["sessionId"], "s2");
+}
+
+fn open_session(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
+    root.update(cx, |root, _| match &root.live_mut().unwrap().route {
+        Route::Session { session_id, .. } => Some(session_id.clone()),
+        _ => None,
+    })
+}
+
+/// 4rtofl/Gasho.GPUI#841 (6): a session's row shows its name, its state and its agent, and opens it when pressed.
+#[test]
+fn a_session_s_row_shows_it_and_opens_it() {
+    let (written, mut app) = written();
+    let (root, cx, sent) = embedding(&mut app);
+    let view = showing(&root, &sent, of(&[on_session("s", "session-item", "s2")]), cx);
+    for piece in ["ログインを直す", "確認待ち", "Codex"] {
+        assert!(written.drew(piece), "{piece}");
+    }
+    assert_eq!(open_session(&root, cx).as_deref(), Some("s1"));
+    let at = control(&view, "session", "s", cx);
+    click(&root, at, cx);
+    assert_eq!(open_session(&root, cx).as_deref(), Some("s2"));
+}
+
+fn worktree_item(key: &str, path: &str) -> Value {
+    part(key, "worktree-item", json!({"machine": "m1", "path": path}))
+}
+
+/// 4rtofl/Gasho.GPUI#841 (7): a worktree's row shows its branch and its repository, and opens it when pressed.
+#[test]
+fn a_worktree_s_row_shows_it_and_opens_it() {
+    let (written, mut app) = written();
+    let (root, cx, sent) = embedding(&mut app);
+    let view = showing(&root, &sent, of(&[worktree_item("w", "/app-wt")]), cx);
+    assert!(written.drew("fix/login") && written.drew("app"));
+    let at = control(&view, "worktree", "w", cx);
+    click(&root, at, cx);
+    assert_eq!(open_session(&root, cx).as_deref(), Some("s2"));
+}
+
+/// A board of the columns 「やる」, with the cards a and b, and 「済み」, with the card c.
+fn a_board() -> Value {
+    let columns =
+        json!([{"id": "todo", "title": "やる", "cards": [0, 1]}, {"id": "done", "title": "済み", "cards": [2]}]);
+    of(&[
+        text("a", "カード a"),
+        text("b", "カード b"),
+        text("c", "カード c"),
+        part("bd", "board", json!({"columns": columns, "onMove": "moved"})),
+    ])
+}
+
+/// Drags from `from` to `to`, a little at first, and lets go there.
+fn drag(root: &Entity<Root>, from: Point<Pixels>, to: Point<Pixels>, cx: &mut VisualTestContext) {
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    for at in [from + point(px(4.), px(4.)), to, to + point(px(1.), px(0.)), to] {
+        cx.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::none());
+        cx.run_until_parked();
+    }
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    redraw(root, cx);
+}
+
+fn moved(card: &str, from: &str, to: &str, index: u32) -> (String, Value) {
+    let val = json!({"card": card, "fromColumn": from, "toColumn": to, "index": index});
+    ("moved".into(), json!({"tag": "move", "val": val}))
+}
+
+fn card(view: &Entity<PluginView>, key: &str, cx: &mut VisualTestContext) -> Bounds<Pixels> {
+    control(view, "card", key, cx)
+}
+
+/// 4rtofl/Gasho.GPUI#841 (8): a card dragged to a place of another column sends the move once, and is back where it was
+/// when its part changes nothing.
+#[gpui::test]
+fn a_card_dragged_to_another_column_sends_its_move_once(app: &mut TestAppContext) {
+    let (root, cx, sent) = embedding(app);
+    let view = showing(&root, &sent, a_board(), cx);
+    let (a, c) = (card(&view, "a", cx), card(&view, "c", cx));
+    assert!(c.left() > a.right(), "beside each other: {a:?}, {c:?}");
+    // Under the card c, of which the bubble shows the left end.
+    drag(&root, a.center(), point(c.left() + px(12.), c.bottom() - px(2.)), cx);
+    assert!(
+        card(&view, "a", cx).top() > card(&view, "c", cx).top(),
+        "it stays there meanwhile"
+    );
+    assert_eq!(event(&root, &sent, cx), moved("a", "todo", "done", 1));
+    draws(&root, &next(&sent, "plugin.view.render"), a_board(), cx);
+    redraw(&root, cx);
+    assert_eq!(card(&view, "a", cx), a);
+    assert_eq!(sent(), None, "once");
+
+    // Let go of where it was, or over no column, it goes nowhere.
+    drag(&root, a.center(), a.center() + point(px(0.), px(3.)), cx);
+    drag(&root, a.center(), point(px(5.), px(5.)), cx);
+    assert_eq!(sent(), None);
+    assert_eq!(card(&view, "a", cx), a);
+}
+
+/// 4rtofl/Gasho.GPUI#841 (8): the same by the keys: Space lifts a card, the arrows carry it, Enter puts it down, and Esc
+/// has it back without closing the view.
+#[gpui::test]
+fn a_card_is_carried_to_another_column_by_the_keys(app: &mut TestAppContext) {
+    let (root, cx, sent) = embedding(app);
+    let view = showing(&root, &sent, a_board(), cx);
+    let focus = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let stop = view.read(cx).stops.get("card-k:b", cx);
+            window.focus(&stop, cx);
+        });
+        redraw(&root, cx);
+    };
+    let beside = |other: &str, cx: &mut VisualTestContext| card(&view, "b", cx).left() == card(&view, other, cx).left();
+    assert!(beside("a", cx) && !beside("c", cx));
+    focus(cx);
+    for key in ["space", "right"] {
+        cx.simulate_keystrokes(key);
+        redraw(&root, cx);
+    }
+    assert!(beside("c", cx));
+    cx.simulate_keystrokes("escape");
+    redraw(&root, cx);
+    assert!(bubble_open(&root, cx), "Esc only puts the card back");
+    assert!(beside("a", cx));
+    assert_eq!(sent(), None);
+
+    focus(cx);
+    for key in ["space", "right", "up", "enter"] {
+        cx.simulate_keystrokes(key);
+        redraw(&root, cx);
+    }
+    assert_eq!(event(&root, &sent, cx), moved("b", "todo", "done", 0));
+}
+
+/// 4rtofl/Gasho.GPUI#841 (9): what is let go of in a group is told to its part.
+#[gpui::test]
+fn a_row_dropped_in_a_group_sends_the_drop(app: &mut TestAppContext) {
+    let (root, cx, sent) = embedding(app);
+    let nodes = [
+        on_session("s", "session-item", "s2"),
+        worktree_item("w", "/app-wt"),
+        text("x", "中"),
+        part(
+            "g",
+            "group",
+            json!({"id": "g1", "title": "まとまり", "icon": null, "collapsed": false, "children": [2], "onDrop": "dropped"}),
+        ),
+        column("all", [0, 1, 3]),
+    ];
+    let view = showing(&root, &sent, of(&nodes), cx);
+    let group = control(&view, "group", "g", cx);
+    let session = control(&view, "session", "s", cx);
+    drag(&root, session.center(), group.center(), cx);
+    assert_eq!(
+        event(&root, &sent, cx),
+        (
+            "dropped".into(),
+            json!({"tag": "drop", "val": {"tag": "session", "val": {"machine": "m1", "sessionId": "s2"}}})
+        )
+    );
+    assert_eq!(
+        open_session(&root, cx).as_deref(),
+        Some("s1"),
+        "a row dragged is not pressed"
+    );
+    draws(&root, &next(&sent, "plugin.view.render"), of(&nodes), cx);
+    redraw(&root, cx);
+    let worktree = control(&view, "worktree", "w", cx);
+    drag(&root, worktree.center(), group.center(), cx);
+    assert_eq!(
+        event(&root, &sent, cx).1,
+        json!({"tag": "drop", "val": {"tag": "worktree", "val": {"machine": "m1", "path": "/app-wt"}}})
+    );
+}
+
+/// 4rtofl/Gasho.GPUI#841 (10): a session there is none of is said not to be found, by each part of a session.
+#[test]
+fn a_session_there_is_none_of_is_said_not_to_be_found() {
+    let gone = "このセッション（s9）は見つかりません。終了したか、working server の gasho-daemon が接続していません。";
+    let says_so = |node: Value, words: &str| {
+        let (written, mut app): (std::sync::Arc<Written>, _) = written();
+        let (root, cx, sent) = embedding(&mut app);
+        let tag = node["part"]["tag"].clone();
+        showing(&root, &sent, of(&[node]), cx);
+        assert!(written.drew(words), "{tag}");
+    };
+    says_so(on_session("c", "transcript", "s9"), gone);
+    says_so(message_input("i", "s9"), gone);
+    says_so(on_session("s", "session-item", "s9"), gone);
+    says_so(
+        on_session("t", "terminal", "s9"),
+        "このセッションは working server にありません。",
+    );
+    says_so(
+        worktree_item("w", "/none"),
+        "このワークツリー（/none）は見つかりません。",
+    );
+}

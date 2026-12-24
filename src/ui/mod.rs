@@ -36,6 +36,7 @@ mod graph_panel;
 mod heatmap;
 mod home;
 pub mod icons;
+mod image_size;
 mod input;
 #[cfg(feature = "just-chat")]
 mod just_chat;
@@ -1845,18 +1846,25 @@ impl Live {
     }
 
     /// Tells gasho-hub which conversations are shown, when it was not told that yet: the open one, and those of the
-    /// sessions the posts at work are in ([`Self::posts_at_work`]); it sends the appends of those only. Then asks for what
-    /// is to be read of those sessions.
+    /// sessions the posts at work are in ([`Self::posts_at_work`]), and those the plugins' views show; it sends the
+    /// appends of those only. Then asks for what is to be read of the posts' sessions.
     fn sync_watch(&mut self) {
         let at_work = self.posts_at_work();
         let open = (self.detail.as_ref()).map(|d| (d.transcript.machine.as_str(), d.transcript.session_id.as_str()));
-        let shown: Vec<(&str, &str)> = (open.into_iter())
+        let mut shown: Vec<(&str, &str)> = (open.into_iter())
             .chain(
                 at_work
                     .iter()
                     .map(|(machine, session_id)| (machine.as_str(), session_id.as_str())),
             )
             .collect();
+        let talks = trial::plugin_talks(&self.plugin_views);
+        for (machine, session_id) in &talks {
+            let talk = (machine.as_str(), session_id.as_str());
+            if !shown.contains(&talk) {
+                shown.push(talk);
+            }
+        }
         if let Some(message) = self.watching.tell(&shown)
             && self.send(&message).is_err()
         {
@@ -2340,13 +2348,21 @@ enum Picture {
 fn decoded(key: &str, mime: &str, bytes: Vec<u8>, svg_renderer: gpui::SvgRenderer) -> (String, MediaEntry) {
     let entry = match gpui::ImageFormat::from_mime_type(mime) {
         None => MediaEntry::Unsupported(mime.to_owned()),
-        Some(format) => match gpui::Image::from_bytes(format, bytes).to_image_data(svg_renderer) {
-            Ok(image) => MediaEntry::Loaded(image),
-            Err(e) => {
-                eprintln!("画像をデコードできませんでした（{key}）: {e}");
-                MediaEntry::Failed
+        Some(format) => {
+            let image = image_size::bounded(format, bytes)
+                .ok_or_else(|| "大きすぎるか、大きさを読めません".to_owned())
+                .and_then(|bytes| {
+                    let image = gpui::Image::from_bytes(format, bytes);
+                    image.to_image_data(svg_renderer).map_err(|e| e.to_string())
+                });
+            match image {
+                Ok(image) => MediaEntry::Loaded(image),
+                Err(e) => {
+                    eprintln!("画像をデコードできませんでした（{key}）: {e}");
+                    MediaEntry::Failed
+                }
             }
-        },
+        }
     };
     (key.to_owned(), entry)
 }
@@ -2543,7 +2559,7 @@ pub struct Root {
     /// A menu has taken the keys ([`Root::sync_menu_focus`]).
     menu_keys: bool,
     panel: SidePanel,
-    terminal: Option<terminal::Panel>,
+    terminal: Option<Entity<terminal::Panel>>,
     terminal_focus: FocusHandle,
     /// What the panel beside the conversation holds, which takes the keys as it is clicked, as a page's element does:
     /// Esc pressed in it closes it ([`Self::in_docked_panel`]).
@@ -3248,6 +3264,11 @@ impl Root {
         if matches!(event, ws::Event::Connected | ws::Event::Reconnecting { .. }) {
             self.answers_lost(after, cx);
         }
+        if let ws::Event::Message(message) = &event
+            && trial::plugin_talk_message(self, message, cx)
+        {
+            return;
+        }
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
@@ -3594,7 +3615,7 @@ impl Root {
                 }
                 self.update_all_step(cx);
                 if snapshot {
-                    self.terminal_snapshot();
+                    self.terminal_snapshot(cx);
                 }
                 if reload_devices {
                     self.devices_reload(cx);
@@ -5365,7 +5386,7 @@ impl Root {
         {
             return;
         }
-        let Some(text) = self.picked_text() else {
+        let Some(text) = self.picked_text(cx) else {
             return;
         };
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));

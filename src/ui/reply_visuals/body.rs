@@ -19,7 +19,7 @@ use serde_json::Value;
 use super::data_table;
 use crate::ui::conversation_pick::{Kind, Path};
 use crate::ui::detail::VisualTurn;
-use crate::ui::markdown_view::{Md, sideways_only};
+use crate::ui::markdown_view::{Md, Reply, sideways_only};
 use crate::ui::theme::{BACKGROUND, alpha, css_shadow, rgb, with_ring};
 use crate::ui::{anim, focus_ring, heatmap, stat_card, tooltip};
 
@@ -34,8 +34,8 @@ fn animated(turn: VisualTurn, reduced: bool) -> bool {
     turn != VisualTurn::Past && !reduced
 }
 
-pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyElement> {
-    let animate = animated(md.visual_turn, anim::motion_reduced(md.cx));
+pub(super) fn draw(key: &str, spec: &Value, md: &Md, reply: &Reply, path: &Path) -> Option<AnyElement> {
+    let animate = animated(reply.visual_turn, anim::motion_reduced(md.cx));
     let id = SharedString::from(format!("{key}-part"));
     let part = match spec["component"].as_str()? {
         "stat-card" => {
@@ -49,7 +49,7 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
                 StatGrid {
                     id,
                     cards,
-                    wide: md.wide,
+                    wide: reply.wide,
                 }
                 .into_any_element(),
             );
@@ -186,7 +186,7 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
                 .unit(unit)
                 .format(move |n| format.full(total_or_part(n, &numbers)))
                 .height(200.)
-                .value_size(if md.wide { 40. } else { 36. })
+                .value_size(if reply.wide { 40. } else { 36. })
                 .background(BACKGROUND())
                 .ring(alpha(0xffffff, 0x12))
                 .empty_label("データが足りません")
@@ -220,7 +220,7 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
                     Some("neither") => AreaGoodWhen::Neither,
                     _ => AreaGoodWhen::Up,
                 })
-                .stacked_header(!md.wide)
+                .stacked_header(!reply.wide)
                 .animated(animate);
             match spec["defaultRange"].as_str() {
                 Some(range) => chart.default_range(range.to_owned()),
@@ -270,7 +270,7 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
                     1.,
                     alpha(0xffffff, 0x12),
                 ))
-                .compact(!md.wide)
+                .compact(!reply.wide)
                 .animated(animate)
                 .into_any_element()
         }
@@ -326,7 +326,7 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
                         "ダブルクリックで戻す".into(),
                     ];
                 })
-                .compact(!md.wide)
+                .compact(!reply.wide)
                 // The theme's, where gasho-web keeps `#0a0a0a`: its canvas cannot read a CSS variable.
                 .background(BACKGROUND());
             let all = frames.iter().any(|(_, bars)| bars.is_none());

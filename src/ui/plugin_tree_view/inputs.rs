@@ -1,0 +1,348 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! The parts of a plugin's view the person presses, opens and types in.
+
+use std::rc::Rc;
+
+use gasho_gpui::plugin_tree::{Align, FieldKind, MenuEntry, Part, Press};
+use gpui::{AnyElement, App, Div, div, prelude::*, px};
+
+use super::super::anim::HoverColorsExt;
+use super::super::icons::icon;
+use super::super::tab_stops::LINK_KEYS;
+use super::super::theme::*;
+use super::super::tooltip;
+use super::choices::{Choice, Opens};
+use super::{Act, ButtonStyle, Drawing, NodeId, field_stop, framed, plugin_icon, small_button, tone_color};
+
+/// `control` under its `label`.
+fn labelled(label: &str, control: impl IntoElement) -> Div {
+    div()
+        .min_w_0()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .when(!label.is_empty(), |b| {
+            b.child(div().tw_text_xs().text_color(MUTED_FG()).child(label.to_owned()))
+        })
+        .child(control)
+}
+
+impl Drawing {
+    pub(super) fn input_part(self: &Rc<Self>, id: NodeId, part: &Part, cx: &App) -> AnyElement {
+        match part {
+            Part::Button {
+                label,
+                press,
+                style,
+                icon,
+                tooltip,
+                disabled,
+                ..
+            } => {
+                let waits = self.busy && matches!(press, Press::Action(_));
+                let says = tooltip.clone().or_else(|| icon.clone().filter(|_| label.is_empty()));
+                let button = small_button(
+                    self.id("button", id),
+                    label.clone(),
+                    icon.as_deref(),
+                    *style,
+                    !*disabled && !waits,
+                )
+                .when_some(says, |b, says| b.tooltip(tooltip::text(says)));
+                if *disabled {
+                    button.into_any_element()
+                } else if matches!(press, Press::Action(_)) {
+                    self.sends(button, ("button", id), move || Act::Press(id, None), cx)
+                } else {
+                    self.changes(button, ("button", id), move || Act::Press(id, None), cx)
+                }
+            }
+            Part::Link { label, press } => {
+                if let Press::Open(target) = press
+                    && target.url().is_none()
+                {
+                    // Nowhere this app goes.
+                    return div()
+                        .tw_text_sm()
+                        .text_color(MUTED_FG())
+                        .child(label.clone())
+                        .into_any_element();
+                }
+                let link = div()
+                    .id(self.id("link", id))
+                    .tw_text_sm()
+                    .text_color(rgb(SKY_400))
+                    .cursor_pointer()
+                    .hover_now(|s| s.underline())
+                    .child(label.clone());
+                self.keyed(link, ("link", id), LINK_KEYS, Some(move || Act::Press(id, None)), cx)
+            }
+            Part::Menu {
+                label,
+                icon,
+                tooltip,
+                disabled,
+                entries,
+            } => {
+                let usable = !*disabled && !self.busy;
+                let (style, drawn) = if label.is_empty() {
+                    (ButtonStyle::Ghost, icon.as_deref().or(Some("ellipsis")))
+                } else {
+                    (ButtonStyle::Secondary, icon.as_deref())
+                };
+                let says = (tooltip.clone()).or_else(|| label.is_empty().then(|| "メニュー".to_owned()));
+                let button = small_button(self.id("menu", id), label.clone(), drawn, style, usable)
+                    .when_some(says, |b, says| b.tooltip(tooltip::text(says)));
+                let choices = (entries.iter())
+                    .map(|entry| match entry {
+                        MenuEntry::Item(item) => Choice::Item {
+                            label: item.label.clone(),
+                            hint: item.hint.clone(),
+                            icon: item.icon.clone(),
+                            danger: item.danger,
+                            enabled: !item.disabled,
+                            picked: false,
+                        },
+                        MenuEntry::Heading(text) => Choice::Heading(text.clone()),
+                        MenuEntry::Divider => Choice::Divider,
+                    })
+                    .collect();
+                let opens = Opens {
+                    what: "menu",
+                    node: id,
+                    choices,
+                    at_end: true,
+                    usable,
+                };
+                let menu = self.opens(button, opens, move |i| Act::Press(id, Some(i)), cx);
+                div().flex_none().flex().child(menu).into_any_element()
+            }
+            Part::Tabs { tabs, .. } => {
+                let shown = self.state.tab(&self.tree, id);
+                let child = tabs.iter().find(|t| Some(&t.id) == shown.as_ref()).map(|t| t.child);
+                let heads = tabs.iter().enumerate().map(|(i, tab)| {
+                    let on = Some(&tab.id) == shown.as_ref();
+                    let picks = tab.id.clone();
+                    let what = format!("tab{i}");
+                    let head = div()
+                        .id(self.id(&what, id))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .px(px(10.))
+                        .py(px(6.))
+                        .tw_text_xs()
+                        .cursor_pointer()
+                        .border_b_2()
+                        .border_color(if on { FOREGROUND() } else { alpha(FOREGROUND(), 0) })
+                        .text_color(if on { FOREGROUND() } else { MUTED_FG() })
+                        .hover_now(|s| s.text_color(FOREGROUND()))
+                        .child(tab.label.clone())
+                        .children(tab.badge.clone().map(|badge| {
+                            div()
+                                .px(px(4.))
+                                .rounded(px(RADIUS_SM))
+                                .bg(SURFACE_RAISED())
+                                .text_size(px(10.))
+                                .child(badge)
+                        }));
+                    self.changes(head, (&what, id), move || Act::PickTab(id, picks.clone()), cx)
+                });
+                div()
+                    .min_w_0()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(2.))
+                            .border_b_1()
+                            .border_color(border())
+                            .children(heads),
+                    )
+                    .children(child.map(|child| self.node(child, cx)))
+                    .into_any_element()
+            }
+            Part::Disclosure {
+                summary,
+                icon: named,
+                trailing,
+                children,
+                ..
+            } => {
+                let open = self.state.is_open(&self.tree, id);
+                let heading = div()
+                    .id(self.id("disclosure", id))
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .cursor_pointer()
+                    .tw_text_sm()
+                    .text_color(MUTED_FG())
+                    .hover_now(|s| s.text_color(FOREGROUND()))
+                    .child(icon(
+                        if open { "chevron-down" } else { "chevron-right" },
+                        14.,
+                        MUTED_FG(),
+                    ))
+                    .children(
+                        (named.as_ref())
+                            .and_then(|named| plugin_icon(&named.name, 14., named.tone.map_or(MUTED_FG(), tone_color))),
+                    )
+                    .child(div().min_w_0().child(summary.clone()));
+                div()
+                    .min_w_0()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.))
+                            .child(self.changes(heading, ("disclosure", id), move || Act::Toggle(id), cx))
+                            .when(!trailing.is_empty(), |b| b.child(self.at_the_end(trailing, cx))),
+                    )
+                    .when(open, |b| {
+                        b.child(
+                            div()
+                                .min_w_0()
+                                .pl(px(18.))
+                                .child(self.column(id, children, 6., Align::Stretch, cx)),
+                        )
+                    })
+                    .into_any_element()
+            }
+            Part::Form {
+                submit_label, children, ..
+            } => {
+                let submit = small_button(
+                    self.id("submit", id),
+                    submit_label.clone(),
+                    None,
+                    ButtonStyle::Primary,
+                    !self.busy,
+                );
+                div()
+                    .min_w_0()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(self.column(id, children, 8., Align::Stretch, cx))
+                    .child(
+                        div()
+                            .flex()
+                            .child(self.sends(submit, ("submit", id), move || Act::Submit(id), cx)),
+                    )
+                    .into_any_element()
+            }
+            Part::Field { label, kind, .. } => {
+                let key = self.tree.state_key(id);
+                let Some(input) = self.kept.inputs.borrow().get(key).cloned() else {
+                    return div().into_any_element();
+                };
+                let stop = self.kept.stops.stop(field_stop(key), cx);
+                let control = stop
+                    .drawn(framed().id(self.id("field", id)))
+                    .bg(BACKGROUND())
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .when(matches!(kind, FieldKind::Multiline), |b| b.min_h(px(64.)).items_start())
+                    .when(matches!(kind, FieldKind::Search), |b| {
+                        b.child(icon("search", 14., MUTED_FG()))
+                    })
+                    .child(div().flex_1().min_w_0().child(input));
+                labelled(label, control).into_any_element()
+            }
+            Part::Select { label, options, .. } => {
+                let value = self.state.text(&self.tree, id);
+                // A value none of the options has shows none, as it is.
+                let shown = options.iter().find(|option| option.value == value);
+                let control = framed()
+                    .id(self.id("select", id))
+                    .py(px(6.))
+                    .bg(BACKGROUND())
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .cursor_pointer()
+                    .tw_text_sm()
+                    .text_color(FOREGROUND())
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .min_h(px(20.))
+                            .truncate()
+                            .child(shown.map_or(String::new(), |option| option.label.clone())),
+                    )
+                    .child(icon("chevron-down", 14., MUTED_FG()));
+                let values: Rc<[String]> = options.iter().map(|option| option.value.clone()).collect();
+                let opens = Opens {
+                    what: "select",
+                    node: id,
+                    choices: (options.iter())
+                        .map(|option| Choice::Item {
+                            label: option.label.clone(),
+                            hint: None,
+                            icon: None,
+                            danger: false,
+                            enabled: true,
+                            picked: option.value == value,
+                        })
+                        .collect(),
+                    at_end: false,
+                    usable: !options.is_empty(),
+                };
+                let pick = move |i: usize| match values.get(i) {
+                    Some(value) => Act::Pick(id, value.clone()),
+                    None => Act::CloseList,
+                };
+                labelled(label, self.opens(control, opens, pick, cx)).into_any_element()
+            }
+            Part::Checkbox { label, switch, .. } => {
+                let checked = self.state.checked(&self.tree, id);
+                let mark = if *switch {
+                    super::super::theme::switch(self.id("switch", id), checked, true).into_any_element()
+                } else {
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .size(px(16.))
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(if checked { PRIMARY() } else { input_border() })
+                        .when(checked, |b| b.bg(PRIMARY()).child(icon("check", 12., PRIMARY_FG())))
+                        .into_any_element()
+                };
+                let checkbox = div()
+                    .id(self.id("checkbox", id))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .cursor_pointer()
+                    .tw_text_sm()
+                    .text_color(FOREGROUND())
+                    .child(mark)
+                    .child(div().min_w_0().child(label.clone()));
+                self.changes(checkbox, ("checkbox", id), move || Act::Check(id), cx)
+            }
+            _ => div().into_any_element(),
+        }
+    }
+}

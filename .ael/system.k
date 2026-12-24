@@ -269,7 +269,7 @@ impl.Bind(ref.component("web_host")) {
 ael.Component("app_parts") {
     title = "プラグインの app の部分と view の木"
     statement = "plugin API 2 のプラグインの app の部分（app.wasm）を wasmtime で動かし、app・daemon・hub の部分が返す view の木を読み、どの部分で描くかを選ぶ。"
-    description = "Gasho Canary だけの trial の機能 wasm-plugins（4rtofl/Gasho.Epic#1177、docs/canary.md）。src/app_part.rs と src/app_part/ が app の部分を動かす host（gasho-wasm-host）、src/plugin_tree.rs が revision 1 の木の読み方とタブ・開閉・打った文字の保ち方、src/plugin_views.rs が場所と部分の選び方。cargo の feature canary のときだけ組む。"
+    description = "Gasho Canary だけの trial の機能 wasm-plugins（4rtofl/Gasho.Epic#1177、docs/canary.md）。src/app_part.rs と src/app_part/ が app の部分を動かす host（gasho-wasm-host）、src/plugin_tree.rs が revision 1 の木の読み方とタブ・開閉・打った文字の保ち方、src/unified_diff.rs が部品 diff の差分の読み方、src/plugin_views.rs が場所と部分の選び方。cargo の feature canary のときだけ組む。"
     parent = ref.component("library")
     uses = [
         ael.Use(ref.component("screen_state")) {purpose = "プラグインの情報と /ws/client の型（plugin.request・plugin.view.*）を使う。"}
@@ -286,6 +286,7 @@ impl.Bind(ref.component("app_parts")) {
         impl.glob("src/app_part.rs")
         impl.glob("src/app_part/**")
         impl.glob("src/plugin_tree.rs")
+        impl.glob("src/unified_diff.rs")
         impl.glob("src/plugin_views.rs")
     ]
 }
