@@ -11,10 +11,7 @@ use super::*;
 
 /// The view of p, drawn with the parts of `revision` by its app part from now on. That part cannot run in the test, so
 /// the view says why as it is drawn again.
-fn by_app_part<'a>(
-    app: &'a mut TestAppContext,
-    revision: u32,
-) -> (Entity<Root>, Entity<PluginView>, &'a mut VisualTestContext) {
+fn by_app_part(app: &mut TestAppContext, revision: u32) -> (Entity<Root>, Entity<PluginView>, &mut VisualTestContext) {
     let (root, cx, sent) = window(app);
     let dir = std::env::temp_dir().join(format!("gasho-gpui-in-app-{revision}-{}", std::process::id()));
     root.update(cx, |root, _| {
