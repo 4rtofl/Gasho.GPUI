@@ -146,8 +146,7 @@ impl PluginView {
         let pick = self.kept.pick.borrow();
         let popovers = self.kept.popovers.borrow();
         (popovers.iter().chain(pick.as_ref().map(|pick| &pick.key)))
-            .filter(|key| tree.node_of(key).is_some_and(|id| self.kept.is_window_drawn(tree, id)))
-            .next_back()
+            .rfind(|key| tree.node_of(key).is_some_and(|id| self.kept.is_window_drawn(tree, id)))
             .cloned()
     }
 
