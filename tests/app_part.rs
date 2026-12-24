@@ -17,8 +17,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use futures::channel::oneshot;
-use gasho_gpui::app_part::{AppHub, AppPartOptions, AppParts, PartStatus, app_info, servers_of};
+use gasho_gpui::app_part::{AppHub, AppPartOptions, AppParts, PartStatus, app_info, servers_of, tell};
 use gasho_gpui::plugin::PluginInfo;
+use gasho_gpui::plugin_host::Now;
 use gasho_gpui::state::{ClientToHub, HubToClient, MachineInfo, SessionInfo, SessionStatus};
 use gasho_wasm_host::cache::{SHA256_MISMATCH, sha256_hex};
 use gasho_wasm_host::core::{AppInfo, ViewContext};
@@ -584,6 +585,28 @@ fn a_view_is_told_what_changed_once_before_it_is_drawn_again() {
         assert_eq!(pair[0]["update"][what], value, "{what}");
         assert_eq!(pair[1], &render);
     }
+}
+
+/// #853 の完了の条件 2：アプリが覚えていること（時計・見えているか・`screen.keep` で覚えたもの・下書き）が、そのまま view に届く。
+#[test]
+fn what_the_app_knows_reaches_the_view() {
+    let Some(bytes) = probe() else { return };
+    let sha = sha256_hex(&bytes);
+    let run = run_in(dir("told"), bytes);
+    run.parts.ensure(&info(&sha)).unwrap();
+    let mut context = view("ok", &[]);
+    let now = Now {
+        utc_offset: -210,
+        visible: false,
+        kept: [("sort".to_owned(), "new".to_owned())].into(),
+    };
+    tell(&mut context, now, vec!["b".into(), "a".into()]);
+    wait(run.parts.render("probe", "v1", context)).unwrap();
+    let made = &says(&run, "v1", "seen")[0]["new"];
+    assert_eq!(made["utcOffset"], json!(-210));
+    assert_eq!(made["visible"], json!(false));
+    assert_eq!(made["kept"], json!("new"));
+    assert_eq!(made["drafts"], json!(["b", "a"]));
 }
 
 /// #853 の完了の条件 3：`handle` のあとの頼みは、その view が開いているあいだだけ、画面に届く。
