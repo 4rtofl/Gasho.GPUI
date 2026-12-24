@@ -508,6 +508,16 @@ impl Reactions {
             && (self.chats.get(&r.key()) == Some(session) || r.chat_session().is_some_and(|s| s.session_id == *session))
     }
 
+    /// Whether the conversation open is the one the screen shows, in a window `narrow` or not: not beside the records,
+    /// behind the list, or before its Reaction is listed.
+    pub(super) fn conversation_visible(&self, live: &Live, narrow: bool) -> bool {
+        shown(live)
+            && self
+                .picked(&listed(live), narrow)
+                .zip(live.detail.as_ref())
+                .is_some_and(|(r, detail)| self.shows(&r, detail))
+    }
+
     /// The Reactions seen for the first time are taken as read now: what they posted before is not new. Whether that
     /// changed what is kept.
     fn see(&mut self, keys: impl IntoIterator<Item = String>, now: f64) -> bool {

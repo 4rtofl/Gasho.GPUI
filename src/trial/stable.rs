@@ -78,9 +78,3 @@ pub const STOPPED_FOLDER: &str = PR_WORKTREE;
 pub fn stopped_event(_state: Option<&str>, _name: Option<&str>) -> Option<String> {
     None
 }
-
-/// wasm-plugins: no plugin's view is offered nor drawn, no app part is run (Gasho is built without wasmtime), and no
-/// command runs a component: the app starts, whatever its arguments.
-pub fn wasm_check(_args: &[String]) -> Option<i32> {
-    None
-}
