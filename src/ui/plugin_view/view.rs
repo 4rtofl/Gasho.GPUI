@@ -154,6 +154,7 @@ impl PluginView {
         cx: &mut Context<Self>,
     ) -> Self {
         let kept = Rc::new(Kept::default());
+        let scroll = kept.scroll.borrow().clone();
         let moving = kept.moving.clone();
         cx.on_release(|view, cx| {
             let images = view.kept.images.take().into_values();
@@ -177,7 +178,7 @@ impl PluginView {
             state: Rc::default(),
             fields: HashMap::new(),
             stops: kept.stops.clone(),
-            scroll: kept.scroll.borrow().clone(),
+            scroll,
             kept,
             root,
             embeds: false,
