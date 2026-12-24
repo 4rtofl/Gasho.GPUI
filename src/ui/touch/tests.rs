@@ -38,6 +38,7 @@ use super::set_for_test;
 
 mod field_tests;
 mod list_tests;
+mod session_tests;
 
 const WIDTH: f32 = 402.;
 const HEIGHT: f32 = 874.;

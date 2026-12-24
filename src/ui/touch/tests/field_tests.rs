@@ -11,7 +11,7 @@ use super::*;
 
 /// That the field typed in lies in what is seen of what it is in.
 #[track_caller]
-fn assert_typed_in_view(cx: &mut VisualTestContext) {
+pub(super) fn assert_typed_in_view(cx: &mut VisualTestContext) {
     let (field, seen) = cx.update(|window, cx| {
         let typed = super::super::typed_in(window, cx).expect("a field is typed in");
         (typed.bounds, typed.seen(window))
@@ -190,14 +190,176 @@ fn a_repository_is_searched_and_typed_over_the_keyboard_in_the_dialog_that_regis
     }
 }
 
-// 完了の条件 2: of a field added later too. The app's own tells where it is by itself.
+/// The finger rests on `selector` until the menu of the field there opens, and `item` of it is touched.
+fn pick_held(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &str, item: &str) {
+    let at = laid(cx, selector).center();
+    press_long(cx, at);
+    send(cx, TouchPhase::Ended, at);
+    settle(root, cx);
+    let at = laid(cx, item).center();
+    tap(cx, at);
+    settle(root, cx);
+}
+
+// 完了の条件 5: of the registration's code, copied from the device that made it.
 #[test]
-fn every_field_of_egpui_tells_where_it_is_typed_in() {
-    for field in ["OTPInput", "Combobox", "egpui::TextInput"] {
-        let files = without(&format!("{field}::new("), "touch::typed");
-        assert!(
-            files.is_empty(),
-            "`{field}` is to be drawn in `touch::typed()`: {files:?}"
-        );
+fn a_long_press_on_the_registration_s_code_pastes_it() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = registering(&mut app, true, None);
+    let code = root.read_with(cx, |root, _| root.code.clone().expect("the boxes"));
+    let typed = |cx: &mut VisualTestContext| code.read_with(cx, |code, _| code.code());
+
+    cx.write_to_clipboard(ClipboardItem::new_string("、。".into()));
+    pick_held(&root, cx, "register-code", "input-menu-paste");
+    assert_eq!(typed(cx), "", "nothing of a code in it");
+    assert!(cx.debug_bounds("input-menu").is_none(), "the menu closes");
+
+    cx.write_to_clipboard(ClipboardItem::new_string(" abcd-2345\n".into()));
+    pick_held(&root, cx, "register-code", "input-menu-paste");
+    assert_eq!(typed(cx), "ABCD2345");
+    let name = root.read_with(cx, |root, _| root.inputs[NAME].clone());
+    assert!(
+        keyboard_up(&name, cx),
+        "the name is typed next, as once the code is typed"
+    );
+}
+
+// 完了の条件 10, of 5.
+#[test]
+fn a_long_press_on_the_registration_s_code_opens_nothing_on_a_device_not_used_by_touch() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = registering(&mut app, false, None);
+    let at = laid(cx, "register-code").center();
+    press_long(cx, at);
+    settle(&root, cx);
+    assert!(cx.debug_bounds("input-menu").is_none());
+}
+
+/// The window with a reply's table of 30 rows low in it, far down a page.
+fn with_table(app: &mut TestAppContext, touch: bool) -> (Entity<Root>, &mut VisualTestContext) {
+    let rows: Vec<Value> = (0..30).map(|i| json!({"name": format!("行 {i}"), "n": i})).collect();
+    let block = json!({"component": "data-table", "rows": rows, "columns": [
+        {"key": "name", "label": "名前", "type": "text"}, {"key": "n", "label": "数", "type": "number"},
+    ]});
+    let above: String = (0..40).map(|i| format!("段落 {i}\n\n")).collect();
+    let below: String = (0..40).map(|i| format!("\n段落 {i}\n")).collect();
+    let reply = format!("{above}```gasho-ui\n{block}\n```\n{below}");
+    let entries = vec![
+        json!({"uuid": "e0", "role": "user", "blocks": [{"type": "text", "text": "表にして"}]}),
+        json!({"uuid": "e1", "role": "assistant", "blocks": [{"type": "text", "text": reply}]}),
+    ];
+    let (root, cx) = window_saying(app, touch, entries);
+    root.update(cx, |root, _| {
+        let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+        transcript.loaded = true;
+        transcript.turns =
+            serde_json::from_value(json!([{"index": 0, "uuid": "e0", "prompt": "表にして"}])).expect("a turn");
+    });
+    settle(&root, cx);
+    (root, cx)
+}
+
+/// The page scrolled for `selector` to be at `top`.
+fn page_to(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &str, top: f32) {
+    let by = px(top) - laid(cx, selector).top();
+    root.read_with(cx, |root, _| {
+        let scroll = &root.detail_ref().expect("the session is open").paging.scroll;
+        scroll.set_offset(scroll.offset() + point(px(0.), by));
+    });
+    settle(root, cx);
+}
+
+// 完了の条件 2 and 5: of the search of a reply's table, under which the message box is.
+#[test]
+fn a_reply_s_table_is_searched_over_the_keyboard_and_pasted_into_by_a_long_press() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = with_table(&mut app, true);
+    page_to(&root, cx, "table-search", 600.);
+    let high = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+        root.read_with(cx, |root, _| {
+            root.detail_ref().expect("open").paging.scroll.max_offset().y
+        })
+    };
+    let all = high(&root, cx);
+    let at = laid(cx, "table-search").center();
+    assert!(
+        at.y > px(KEYBOARD) && at.y < laid(cx, "composer-column").top(),
+        "{at:?}"
+    );
+    tap(cx, at);
+    settle(&root, cx);
+    see(&root, cx, KEYBOARD);
+    assert_typed_in_view(cx);
+    let [search, column] = ["table-search", "composer-column"].map(|selector| laid(cx, selector));
+    assert!(search.bottom() <= column.top(), "{search:?}, under {column:?}");
+
+    see(&root, cx, HEIGHT - FOOT);
+    page_to(&root, cx, "table-search", 400.);
+    cx.write_to_clipboard(ClipboardItem::new_string("行 17".into()));
+    pick_held(&root, cx, "table-search", "input-menu-paste");
+    assert!(high(&root, cx) < all - px(200.), "the row 17 alone is left");
+    pick_held(&root, cx, "table-search", "input-menu-select-all");
+    let at = laid(cx, "input-menu-cut").center();
+    tap(cx, at);
+    settle(&root, cx);
+    assert!((high(&root, cx) - all).abs() < px(20.), "every row is back");
+}
+
+// 完了の条件 10, of 2 and 5: egpui's own search.
+#[test]
+fn a_reply_s_table_has_the_search_it_had_on_a_device_not_used_by_touch() {
+    let mut app = TestAppContext::single();
+    let (_, cx) = with_table(&mut app, false);
+    assert!(cx.debug_bounds("table-search").is_none());
+}
+
+// 完了の条件 5: of egpui's field to search the repositories offered.
+#[test]
+fn a_long_press_on_the_search_of_the_repositories_offered_pastes_copies_and_cuts() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, true, 0);
+    let folders: Vec<Value> = (0..30)
+        .map(|i| json!({"path": format!("/r/{i}"), "worktreeCount": 1}))
+        .collect();
+    let machine = json!([{"id": "m1", "name": "box", "connected": true, "repos": [], "folderRepos": folders}]);
+    cx.update(|window, cx| {
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.machines.list = serde_json::from_value(machine).expect("a machine");
+            root.open_repos(window, cx);
+        })
+    });
+    settle(&root, cx);
+    let typed = |cx: &mut VisualTestContext| {
+        root.read_with(cx, |root, cx| {
+            let search = root.dialog_focus.searches(cx).next().expect("a list");
+            search.read(cx).value().to_owned()
+        })
+    };
+    cx.write_to_clipboard(ClipboardItem::new_string("r/2".into()));
+    pick_held(&root, cx, "repos-search", "input-menu-paste");
+    assert_eq!(typed(cx), "r/2");
+    pick_held(&root, cx, "repos-search", "input-menu-select-all");
+    let at = laid(cx, "input-menu-cut").center();
+    tap(cx, at);
+    settle(&root, cx);
+    assert_eq!(typed(cx), "");
+    let kept = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(kept.as_deref(), Some("r/2"));
+}
+
+// 完了の条件 2 and 5: of a field added later too. The app's own does both by itself.
+#[test]
+fn every_field_of_egpui_tells_where_it_is_typed_in_and_opens_its_menu() {
+    for field in ["OTPInput::new(", "Combobox::new(", "egpui::TextInput::new("] {
+        for with in ["touch::typed(", "menu::field("] {
+            let files = without(field, with);
+            assert!(files.is_empty(), "`{field}` is to be drawn in `{with}`: {files:?}");
+        }
     }
+    // A table's own search can be told neither: the app's field takes its place.
+    let files = without("DataTable::new(", ".searchable(many && !touch::on())");
+    assert!(files.is_empty(), "a table's search is to be the app's: {files:?}");
 }

@@ -12,6 +12,7 @@ use gpui::{ScrollDelta, ScrollEvent, SharedString};
 
 use super::super::super::dialogs::{Dialog, Repos};
 use super::super::super::sheet::sheet;
+use super::super::ScrollsAcross as _;
 use super::*;
 
 const LEFT: Point<Pixels> = Point {
@@ -272,6 +273,43 @@ pub(super) fn without(what: &str, with: &str) -> Vec<String> {
     missing.map(|(file, _)| file).collect()
 }
 
+/// What scrolls sideways alone.
+struct Wide {
+    line: ScrollHandle,
+}
+
+impl Render for Wide {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("wide")
+            .size_full()
+            .scroll_across()
+            .track_scroll(&self.line)
+            .child(div().w(px(2000.)).h(px(20.)))
+    }
+}
+
+// 完了の条件 8, of the other way: a file's editor, a reply's code and tables.
+#[test]
+fn a_finger_moved_down_what_scrolls_sideways_does_not_move_it() {
+    for touch in [true, false] {
+        set_for_test(touch);
+        let mut app = TestAppContext::single();
+        let line = ScrollHandle::new();
+        let (_, cx) = app.add_window_view({
+            let line = line.clone();
+            move |_, _| Wide { line }
+        });
+        cx.simulate_resize(size(px(WIDTH), px(HEIGHT)));
+        cx.run_until_parked();
+        let at = point(px(WIDTH / 2.), px(HEIGHT / 2.));
+        moved(cx, touch, at, UP);
+        assert_eq!(line.offset().x == px(0.), touch, "{:?}", line.offset());
+        moved(cx, touch, at, LEFT);
+        assert!(line.offset().x < px(-60.), "{:?}", line.offset());
+    }
+}
+
 // 完了の条件 8: of a list added later too.
 #[test]
 fn every_list_that_scrolls_down_is_kept_from_a_move_across() {
@@ -279,6 +317,8 @@ fn every_list_that_scrolls_down_is_kept_from_a_move_across() {
         let files = without(down, "fn scroll_down");
         assert!(files.is_empty(), "`{down}` is to be `scroll_down()`: {files:?}");
     }
+    let files = without("overflow_x_scroll(", "fn scroll_across");
+    assert!(files.is_empty(), "it is to be `scroll_across()`: {files:?}");
     // What scrolls down of egpui's (0.3.5), which has no way to be told.
     let lists = [
         "Sidebar",

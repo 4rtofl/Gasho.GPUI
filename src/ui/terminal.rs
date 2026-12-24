@@ -1448,7 +1448,7 @@ mod tests {
         Subscription, TestAppContext, VisualTestContext, point, px, size,
     };
     #[cfg(feature = "canary")]
-    use gpui::{FocusHandle, TouchEvent, TouchId, TouchPhase};
+    use gpui::{FocusHandle, ScrollDelta, ScrollEvent, TouchEvent, TouchId, TouchPhase};
     use serde_json::json;
 
     use super::super::builtin_plugins::TERMINAL_TEST;
@@ -1694,6 +1694,30 @@ mod tests {
         focus(message, cx);
         focus(terminal, cx);
         assert_eq!(typed_in(&root, cx), (true, false), "the focus came back");
+    }
+
+    // 4rtofl/Gasho.GPUI#829: moved slowly, less than half a row at a time, a finger scrolls the rows as far as it goes.
+    #[cfg(feature = "canary")]
+    #[gpui::test]
+    fn on_a_device_used_by_touch_the_terminal_follows_a_finger_moved_slowly(app: &mut TestAppContext) {
+        let lines: String = (0..200).map(|i| format!("line {i}\r\n")).collect();
+        let (root, cx) = terminal_window(app, &lines);
+        let middle = at("terminal-host", cx).center();
+        let height = cx.update(|window, _| cell_size(window).height);
+        for touch in [false, true] {
+            set_for_test(touch);
+            for _ in 0..15 {
+                cx.simulate_event(ScrollEvent {
+                    position: middle,
+                    delta: ScrollDelta::Pixels(point(px(0.), height * 0.4)),
+                    ..Default::default()
+                });
+            }
+            let back = root.read_with(cx, |root, _| {
+                root.terminal.as_ref().unwrap().terminal.screen().scrollback()
+            });
+            assert_eq!(back, if touch { 6 } else { 0 }, "used by touch: {touch}");
+        }
     }
 
     // 4rtofl/Gasho.GPUI#829's 完了の条件 10.
