@@ -95,8 +95,8 @@ pub(super) enum Act {
     CarryCard(NodeId, Way),
     /// The card carried on the board put down where it is.
     PutCard(NodeId),
-    /// The Markdown of the node kept by a key was read.
-    MarkdownRead(String, Vec<Block>),
+    /// The Markdown of this key was read.
+    MarkdownRead(kept::MarkdownKey, Vec<Block>),
 }
 
 pub(super) type OnAct = Rc<dyn Fn(Act, &mut App)>;

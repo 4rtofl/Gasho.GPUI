@@ -78,6 +78,9 @@ struct Markdown {
     _reading: Option<Task<()>>,
 }
 
+/// The key of a node, and which of its Markdowns: the node's own is the one of no name, a conversation's are its messages'.
+pub(in crate::ui) type MarkdownKey = (String, String);
+
 /// A Markdown still being read.
 type Reading = Pin<Box<dyn Future<Output = Vec<Block>>>>;
 
@@ -94,7 +97,8 @@ pub(in crate::ui) struct Kept {
     /// The scrollers in it: by their node, and which of the node's.
     scrolls: RefCell<HashMap<(String, usize), ScrollHandle>>,
     heights: RefCell<HashMap<String, Rc<RefCell<Heights>>>>,
-    markdowns: RefCell<HashMap<String, Markdown>>,
+    /// The Markdowns in it: by their node, and which of the node's.
+    markdowns: RefCell<HashMap<MarkdownKey, Markdown>>,
     /// Until when the drawing going on waits for its Markdowns to be read, once it has one to wait for.
     pub(in crate::ui) waits_until: Cell<Option<Instant>>,
     /// No Markdown is read in time.
@@ -131,7 +135,7 @@ impl Kept {
         let there = |key: &str| tree.node_of(key).is_some();
         self.scrolls.borrow_mut().retain(|(key, _), _| there(key));
         self.heights.borrow_mut().retain(|key, _| there(key));
-        self.markdowns.borrow_mut().retain(|key, _| there(key));
+        self.markdowns.borrow_mut().retain(|(key, _), _| there(key));
         self.diffs.borrow_mut().retain(|key, _| there(key));
         self.widths.borrow_mut().clear();
         let mut open = self.open.borrow_mut();
@@ -158,10 +162,13 @@ impl Kept {
                 // Written otherwise there, as with `&amp;`, it is told once the text is read.
                 Part::Markdown(text) => {
                     text.contains(src)
-                        || (self.markdowns.borrow().get(tree.state_key(id)))
-                            .filter(|markdown| markdown.of == *text)
-                            .and_then(|markdown| markdown.read.as_ref())
-                            .is_some_and(|blocks| markdown::shows_image(blocks, src))
+                        || (self
+                            .markdowns
+                            .borrow()
+                            .get(&(tree.state_key(id).to_owned(), String::new())))
+                        .filter(|markdown| markdown.of == *text)
+                        .and_then(|markdown| markdown.read.as_ref())
+                        .is_some_and(|blocks| markdown::shows_image(blocks, src))
                 }
                 _ => false,
             })
@@ -205,21 +212,21 @@ impl Kept {
         self.heights.borrow_mut().entry(key.to_owned()).or_default().clone()
     }
 
-    /// `text`, the Markdown of the node kept by `key`, read: once for as long as it is the same. As it is written while
+    /// `text`, the Markdown `key`, read: once for as long as it is the same. As it is written while
     /// it is being read, which `act` is told the end of.
-    pub(super) fn blocks_of(&self, key: &str, text: &str, act: &OnAct, cx: &App) -> Rc<[Block]> {
-        if let Some(markdown) = self.markdowns.borrow().get(key) {
+    pub(super) fn blocks_of(&self, key: MarkdownKey, text: &str, act: &OnAct, cx: &App) -> Rc<[Block]> {
+        if let Some(markdown) = self.markdowns.borrow().get(&key) {
             match &markdown.read {
                 Some(blocks) if markdown.of == text => return blocks.clone(),
                 Some(_) => {}
-                // One text of a node at a time: another given meanwhile is read once this one, then let go of, is.
+                // One text at a time: another given meanwhile is read once this one, then let go of, is.
                 None => return markdown::as_written(text).into(),
             }
         }
         let (read, reading) = match self.read_soon(text, cx) {
             Ok(blocks) => (Some(Rc::from(blocks)), None),
             Err(rest) => {
-                let (act, key) = (act.clone(), key.to_owned());
+                let (act, key) = (act.clone(), key.clone());
                 let reading = cx.spawn(async move |cx| {
                     let blocks = rest.await;
                     cx.update(|cx| act(Act::MarkdownRead(key, blocks), cx));
@@ -233,12 +240,12 @@ impl Kept {
             read,
             _reading: reading,
         };
-        self.markdowns.borrow_mut().insert(key.to_owned(), markdown);
+        self.markdowns.borrow_mut().insert(key, markdown);
         blocks
     }
 
-    /// The Markdown being read of the node kept by `key` is `blocks`.
-    pub(in crate::ui) fn markdown_read(&self, key: &str, blocks: Vec<Block>) {
+    /// The Markdown `key`, which was being read, is `blocks`.
+    pub(in crate::ui) fn markdown_read(&self, key: &MarkdownKey, blocks: Vec<Block>) {
         if let Some(markdown) = self.markdowns.borrow_mut().get_mut(key) {
             markdown.read = Some(blocks.into());
         }
