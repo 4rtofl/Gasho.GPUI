@@ -8,6 +8,7 @@
 //! first colour of the figures, a delta as a pill green, red or grey as its goodWhen says. It grows with its rows, its
 //! text wrapping, in place of scrolling in the reply's own scroll.
 
+use std::cell::RefCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use egpui::TailwindText;
@@ -17,7 +18,10 @@ use egpui::data_table::{
 };
 use gasho_gpui::reply_visual::Format;
 use gasho_gpui::reply_visual::table::{SortValue, cell_text, sort_value};
-use gpui::{App, Entity, IntoElement, RenderOnce, SharedString, StyledText, Window, div, prelude::*, px};
+use gpui::{
+    App, Entity, Focusable as _, IntoElement, RenderOnce, SharedString, StyledText, WeakFocusHandle, Window, div,
+    prelude::*, px,
+};
 use serde_json::Value;
 
 use super::body::SERIES;
@@ -164,7 +168,25 @@ fn search_box(rows: &[Row], columns: &[Value], cx: &mut gpui::Context<DataTable<
         }
     })
     .detach();
+    SEARCHES.with_borrow_mut(|searches| {
+        searches.retain(|search| search.upgrade().is_some());
+        searches.push(search.read(cx).focus_handle(cx).downgrade());
+    });
     search
+}
+
+thread_local! {
+    /// The search boxes there are ([`search_box`]).
+    static SEARCHES: RefCell<Vec<WeakFocusHandle>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Whether a table's own search box has the focus, which [`Root`](crate::ui::Root) is to leave there.
+pub(in crate::ui) fn searched(window: &Window) -> bool {
+    SEARCHES.with_borrow(|searches| {
+        (searches.iter())
+            .filter_map(WeakFocusHandle::upgrade)
+            .any(|search| search.is_focused(window))
+    })
 }
 
 /// `table` with `search` on the right of its bar.

@@ -38,7 +38,7 @@ impl Name {
     /// The name `text`, cut, or left out where next to nothing of it is seen.
     pub(in crate::ui) fn cut(&self, text: impl Into<SharedString>) -> Option<AnyElement> {
         /// What a name needs to tell anything.
-        const LEAST: Pixels = px(28.);
+        const LEAST: Pixels = px(40.);
 
         let (text, room) = (text.into(), self.0.get());
         if room == Pixels::MAX {

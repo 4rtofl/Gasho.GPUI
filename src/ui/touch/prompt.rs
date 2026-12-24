@@ -16,6 +16,8 @@ use super::super::input::TextInput;
 const LEAST: Pixels = px(40.);
 /// What the cards of what is asked over the message box are left of it, which take the rest while there is any.
 const CARDS: Pixels = px(120.);
+/// The way to the latest over the message box, and the room under it.
+const SAID: Pixels = px(56.);
 
 thread_local! {
     /// Where the conversation is, the message box in it.
@@ -30,9 +32,10 @@ thread_local! {
     static LISTS: Cell<usize> = const { Cell::new(0) };
 }
 
-/// The top of the message box and what is over it, as they were last drawn: what is under is not seen.
+/// Where what is seen of the conversation ends, as it was last drawn: at the way to the latest, or, with no room for
+/// that, at the top of the message box and what is over it.
 pub(super) fn top() -> Pixels {
-    TOP.get()
+    if FILLS.get() { TOP.get() } else { TOP.get() - SAID }
 }
 
 /// Which of the lists over the message are shown as it is drawn next: they share the room there is for them ([`share`]).
@@ -69,9 +72,6 @@ pub(in crate::ui) fn fills() -> bool {
 
 /// Drawn first in what holds the message box and what is over it, over all of that.
 pub(in crate::ui) fn column() -> Option<AnyElement> {
-    /// The way to the latest, and the room under it.
-    const SAID: Pixels = px(56.);
-
     super::on().then(|| {
         let measured = |bounds: Bounds<Pixels>, _: &mut Window, cx: &mut App| {
             TOP.set(bounds.top());
