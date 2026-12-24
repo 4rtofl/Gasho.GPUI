@@ -114,17 +114,17 @@ just-chat = ["dep:gasho-gpui-just-chat"]
 # Gasho Canary (docs/canary.md): its own name, ids, icon and settings, and the trial features. Without it, Gasho.
 # wasm-plugins' app parts run with gasho-wasm-host (wasmtime), which Gasho is built without.
 canary = [
+    "dep:gasho-wasm-host",
+    "dep:futures",
+    "dep:tokio",
     "dep:docboss-cfb",
     "dep:docboss-doc",
     "dep:docboss-model",
     "dep:docxide-pdf",
     "dep:fontdb",
-    "dep:futures",
-    "dep:gasho-wasm-host",
     "dep:hayro",
     "dep:image",
     "dep:rpptx",
-    "dep:tokio",
     "dep:zip",
 ]
 
