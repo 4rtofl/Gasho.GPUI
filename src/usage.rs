@@ -685,7 +685,7 @@ pub fn iso_time(at: f64) -> String {
 
 /// Now, in ms since the epoch.
 pub fn now_ms() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
         .map_or(0., |d| d.as_millis() as f64)
 }

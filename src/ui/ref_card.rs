@@ -81,8 +81,8 @@ pub(super) fn content(
     avatars: &std::collections::HashMap<String, Arc<RenderImage>>,
     cx: &App,
 ) -> AnyElement {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let now = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
     let card = github_refs::card(key, cache.get(key), local_time::offset_seconds(now));
     let repo = format!("{}/{}", key.owner, key.repo);
@@ -412,7 +412,7 @@ impl Root {
         let agent = self.agent.clone();
         let svg_renderer = cx.svg_renderer();
         let work = cx.background_executor().spawn(async move {
-            match hub::fetch_web_image(&agent, &url) {
+            match hub::fetch_web_image(&agent, &url).await {
                 Ok(media) => super::decoded(&url, &media.mime, media.bytes, svg_renderer),
                 Err(e) => {
                     eprintln!("GitHub のアイコンを読めませんでした（{url}）: {e}");
