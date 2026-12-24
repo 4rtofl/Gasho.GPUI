@@ -11,7 +11,7 @@
 //! over the view, which draws it.
 
 use gasho_gpui::plugin_tree::Target;
-use gpui::{AnyElement, App, Entity, FontWeight, SharedString, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, Div, Entity, FontWeight, SharedString, Window, div, prelude::*, px};
 
 use super::super::anim::HoverColorsExt;
 use super::super::dock_panel::OwnHead;
@@ -114,14 +114,17 @@ impl RenderOnce for Head {
             return head.children(end);
         };
         let mark = (header.icon.as_ref()).and_then(header_icon);
-        let title = div().truncate().child(header.title.clone());
+        // Over a page and a view, a line longer than the room goes on in the next, as gasho-web's; a bar has one line.
+        let wraps = matches!(self.look, Look::Page | Look::View);
+        let line = move || div().when(!wraps, |line| line.truncate());
+        let title = line().child(header.title.clone());
         let title = match self.look {
             Look::Panel | Look::View => title.tw_text_base(),
             Look::Page => title.tw_text_xl(),
             Look::TopBar | Look::Bar | Look::Tile => title.tw_text_sm(),
         };
         let subtitle = header.subtitle.clone().map(|said| {
-            let line = div().truncate().text_color(MUTED_FG()).child(said);
+            let line = line().text_color(MUTED_FG()).child(said);
             match self.look {
                 Look::TopBar => line.text_size(px(11.)).line_height(px(11. * 1.25)),
                 Look::Page => line.tw_text_sm(),
@@ -141,12 +144,17 @@ impl RenderOnce for Head {
                     .child(title.font_weight(FontWeight::SEMIBOLD))
                     .children(subtitle),
             );
+        // Beside its session or page, all of a panel's have their top where the × has it.
+        let top = wraps || self.look == Look::Panel;
+        let at_top = move |line: Div| {
+            if top { line.items_start() } else { line.items_center() }
+        };
         let row = div()
             .flex_1()
             .min_w_0()
             .flex()
             .flex_wrap()
-            .items_center()
+            .map(at_top)
             .gap_x(px(8.))
             .gap_y(px(4.))
             .child(words)
@@ -157,10 +165,7 @@ impl RenderOnce for Head {
                 Look::Panel => head.flex_1(),
                 _ => head.w_full(),
             })
-            .map(|head| match self.look {
-                Look::Panel | Look::View => head.items_start(),
-                _ => head.items_center(),
-            })
+            .map(at_top)
             .gap_2()
             .children(self.back(cx))
             .children(mark.map(|mark| div().flex_none().min_h(px(24.)).flex().items_center().child(mark)))
