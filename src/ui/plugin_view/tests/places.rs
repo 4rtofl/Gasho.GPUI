@@ -472,6 +472,58 @@ fn the_buttons_of_the_panels_for_an_agent_are_over_its_sessions_alone(app: &mut 
     assert_eq!(shown(cx), "abcdef");
 }
 
+/// 4rtofl/Gasho.GPUI#852 (4): a panel goes on beside another session where its button is over that one too: not to one of
+/// another agent or of no repository on GitHub, nor to one that is not told of yet. Before 2.2 it does as before.
+#[gpui::test]
+fn a_panel_goes_on_beside_the_sessions_its_button_is_over(app: &mut TestAppContext) {
+    let panels = |api: &str| {
+        let mut plugin = kit(
+            "kit",
+            json!({"sessionPanel": [{"id": "claude", "label": "A", "agents": ["claude"]},
+                {"id": "github", "label": "B", "when": "github"}, {"id": "any", "label": "C"}]}),
+        );
+        plugin["manifest"]["wasm"]["api"] = json!(api);
+        json!([plugin])
+    };
+    let (root, cx, _) = screen(app, json!({"github": github()}), panels("2.2"));
+    let sessions = |s2: Value| {
+        let mut machine = m1(json!({"github": github()}));
+        machine["sessions"][1]
+            .as_object_mut()
+            .unwrap()
+            .extend(s2.as_object().unwrap().clone());
+        json!({"type": "machine", "machine": machine})
+    };
+    let goes_on = |id: &str, to: &str, cx: &mut VisualTestContext| {
+        root.update(cx, |root, cx| root.open_session("m1", "s1", cx));
+        redraw(&root, cx);
+        let panel = SidePanel::Plugin(PluginAt {
+            plugin: "kit".into(),
+            id: id.into(),
+            params: Default::default(),
+        });
+        root.update(cx, |root, cx| {
+            root.open_panel(panel.clone(), cx);
+            root.open_session("m1", to, cx);
+        });
+        redraw(&root, cx);
+        root.read_with(cx, |root, _| root.panel == panel)
+    };
+    for (s2, on) in [
+        (json!({"agent": "codex"}), [false, false, true]),
+        (json!({"agent": "claude"}), [true, false, true]),
+        (json!({"agent": "codex", "github": github()}), [false, true, true]),
+    ] {
+        says(&root, sessions(s2.clone()), cx);
+        assert_eq!(["claude", "github", "any"].map(|id| goes_on(id, "s2", cx)), on, "{s2}");
+    }
+    assert!(!goes_on("any", "s9", cx), "started just now");
+
+    has(&root, panels("2.1"), cx);
+    says(&root, sessions(json!({"agent": "codex"})), cx);
+    assert_eq!(["claude", "github", "any"].map(|id| goes_on(id, "s2", cx)), [true; 3]);
+}
+
 /// 4rtofl/Gasho.GPUI#852 (8): the buttons of a plugin for a plugin API before 2.2 are at the end of the header, and it
 /// adds nothing to it.
 #[gpui::test]
