@@ -422,8 +422,9 @@ fn is_small(bounds: &Bounds<Pixels>) -> bool {
 
 /// A frame of a scene, ready to be painted.
 struct Ready {
-    picture: Option<Arc<RenderImage>>,
-    /// Where that is.
+    /// And where it is.
+    picture: Option<(Arc<RenderImage>, Bounds<Pixels>)>,
+    /// Where one of what is to be seen is.
     at: Bounds<Pixels>,
     marks: Vec<Mark>,
     presses: Rc<Presses>,
@@ -455,6 +456,13 @@ fn on_pixels(bounds: Bounds<Pixels>, scale: f32) -> (Bounds<Pixels>, [f32; 2]) {
         size(px(wide / scale), px(high / scale)),
     );
     (on, [wide, high])
+}
+
+/// Where in `room` a picture of `size` pixels is, which may have been drawn for a room of another shape: as wide, as
+/// that is what the solids are as large by, and in its middle.
+pub(super) fn in_shape(room: Bounds<Pixels>, [wide, high]: [f32; 2]) -> Bounds<Pixels> {
+    let size = size(room.size.width, room.size.width * (high / wide.max(1.)));
+    Bounds::centered_at(room.center(), size)
 }
 
 fn ready(of: &Of, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Option<Ready> {
@@ -550,8 +558,12 @@ fn ready(of: &Of, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> 
     };
     stage.over = hitbox.as_ref().is_some_and(|hitbox| hitbox.is_hovered(window))
         && presses.at(stage, at, window.mouse_position()).is_some();
+    let place = match &stage.shown {
+        Some(shown) if shown.want.size != size => in_shape(at, shown.want.size),
+        _ => at,
+    };
     Some(Ready {
-        picture: stage.picture.borrow().clone(),
+        picture: stage.picture.borrow().clone().map(|picture| (picture, place)),
         at,
         marks,
         presses: Rc::new(presses),
@@ -641,13 +653,13 @@ impl Mark {
 }
 
 fn paint(of: &Rc<Of>, ready: Ready, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-    if let Some(picture) = ready.picture {
+    if let Some((picture, place)) = ready.picture {
         // One the GPU does not take is not shown: the rest of the card goes on.
         let mut within = ready.at;
         if of.beside {
             within.size.width = bounds.right() - within.left();
         }
-        (window.paint_image(within, ready.at, Corners::default(), picture, 0, false)).ok();
+        (window.paint_image(within, place, Corners::default(), picture, 0, false)).ok();
     }
     for mark in &ready.marks {
         mark.paint(&of.colors, window, cx);
@@ -857,7 +869,8 @@ pub(super) fn scene(ui: &Ui, id: NodeId, scene: &Scene) -> AnyElement {
             .into_any_element()
     })
     .reduced_to(1.);
-    let layer = div().absolute().inset_0().child(place(drawing, ui.md.layer));
+    // A card is laid out before it is known how wide it is: there is no room yet to draw them for.
+    let layer = (ui.room.get() > 0.).then(|| div().absolute().inset_0().child(place(drawing, ui.md.layer)));
     div()
         .min_w_0()
         .flex()
@@ -869,7 +882,7 @@ pub(super) fn scene(ui: &Ui, id: NodeId, scene: &Scene) -> AnyElement {
                 .w_full()
                 .h(px(high))
                 .child(whole)
-                .child(layer)
+                .children(layer)
                 .children(presses),
         )
         .children(controls::omitted(ui, scene.omitted))
