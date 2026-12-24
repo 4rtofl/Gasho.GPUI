@@ -1,0 +1,470 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! The parts of revision 2 in a window: how they are laid out, and what they show (4rtofl/Gasho.GPUI#851).
+
+use std::time::Duration;
+
+use gpui::{Bounds, Entity, Image, ImageFormat, Pixels, TestAppContext, VisualTestContext, point, px, size};
+use serde_json::{Value, json};
+
+use super::super::plugin_tree_view::Placed;
+use super::super::tab_stops::session_tests::redraw;
+use super::super::tests::bmp;
+use super::super::{MediaEntry, Root};
+use super::PluginView;
+use super::part_tests::{click, event, part, showing, shows, text};
+use super::tests::{control, draws, in_bubble, kept_by, opened, place, says, window, written};
+
+/// A tree of revision 2 of `nodes`, the last of them its root.
+fn of(nodes: &[Value]) -> Value {
+    json!({"nodes": nodes, "fill": false})
+}
+
+/// One that is as high as its place.
+fn filling(nodes: &[Value]) -> Value {
+    json!({"nodes": nodes, "fill": true})
+}
+
+/// A button that sends its key.
+fn button(key: &str) -> Value {
+    let press = json!({"tag": "action", "val": key});
+    part(
+        key,
+        "button",
+        json!({"label": key, "press": press, "style": "secondary", "busy": false, "disabled": false}),
+    )
+}
+
+fn stack(key: &str, align: &str, children: &[usize]) -> Value {
+    part(
+        key,
+        "stack",
+        json!({"direction": "column", "gap": "none", "align": align, "spread": false, "children": children}),
+    )
+}
+
+fn lines(count: usize) -> String {
+    (0..count).map(|n| format!("行 {n}")).collect::<Vec<_>>().join("\n")
+}
+
+/// The view of the plugin q beside the bubble, 300 px wide and 600 px high, that shows `shown`.
+fn beside(
+    root: &Entity<Root>,
+    sent: &impl Fn() -> Option<Value>,
+    shown: Value,
+    cx: &mut VisualTestContext,
+) -> Entity<PluginView> {
+    let view = opened(root, "q", cx);
+    draws(root, &sent().unwrap(), shown, cx);
+    place(root, &view, cx);
+    place(root, &view, cx);
+    view
+}
+
+fn changes(
+    root: &Entity<Root>,
+    view: &Entity<PluginView>,
+    sent: &impl Fn() -> Option<Value>,
+    shown: Value,
+    cx: &mut VisualTestContext,
+) {
+    shows(root, view, sent, shown, cx);
+    place(root, view, cx);
+    place(root, view, cx);
+}
+
+/// Whether the button `key` is drawn.
+fn drawn(view: &Entity<PluginView>, key: &str, cx: &mut VisualTestContext) -> bool {
+    let kept = kept_by(view, key, cx);
+    let instance = view.read_with(cx, |view, _| view.instance.clone());
+    let name = format!("plugin-view-{instance}-button-{kept}-label");
+    cx.debug_bounds(Box::leak(name.into_boxed_str())).is_some()
+}
+
+/// 4rtofl/Gasho.GPUI#851 (3): a split has its side beside its main part where there is room for both, and otherwise as
+/// its `narrow` says.
+#[gpui::test]
+fn a_split_is_side_by_side_where_there_is_room(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let split = |main_width: u32, narrow: &str, first: bool| {
+        let split = json!({"main": 0, "side": 1, "sideFirst": first, "sideWidth": 100, "mainWidth": main_width,
+            "narrow": narrow});
+        of(&[button("main"), button("side"), part("s", "split", split)])
+    };
+    let view = beside(&root, &sent, split(150, "side-above", false), cx);
+    let at = |key: &str, cx: &mut VisualTestContext| control(&view, "button", key, cx).origin;
+    assert_eq!(at("main", cx).x, px(900.));
+    assert_eq!(at("side", cx), at("main", cx) + point(px(200.), px(0.)));
+
+    changes(&root, &view, &sent, split(150, "side-above", true), cx);
+    assert_eq!(at("main", cx), at("side", cx) + point(px(116.), px(0.)));
+
+    // 350 px, of the 300 there are.
+    changes(&root, &view, &sent, split(250, "side-above", false), cx);
+    assert!(at("side", cx).y < at("main", cx).y);
+    assert_eq!(at("side", cx).x, at("main", cx).x);
+    changes(&root, &view, &sent, split(250, "side-below", true), cx);
+    assert!(at("side", cx).y > at("main", cx).y);
+
+    for (narrow, shown) in [("main-only", [true, false]), ("side-only", [false, true])] {
+        changes(&root, &view, &sent, split(250, narrow, false), cx);
+        assert_eq!([drawn(&view, "main", cx), drawn(&view, "side", cx)], shown, "{narrow}");
+    }
+}
+
+/// 4rtofl/Gasho.GPUI#851 (3): a split that goes to the edges of its place has the room around its parts in their widths.
+#[gpui::test]
+fn a_split_at_the_edges_has_the_room_in_its_parts(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let split = json!({"main": 0, "side": 1, "sideFirst": false, "sideWidth": 100, "mainWidth": 200,
+        "narrow": "side-below"});
+    let tree = filling(&[button("main"), button("side"), part("s", "split", split)]);
+    let view = opened(&root, "q", cx);
+    view.update(cx, |view, _| {
+        view.placed = Placed {
+            high: true,
+            edged: true,
+        }
+    });
+    draws(&root, &sent().unwrap(), tree, cx);
+    place(&root, &view, cx);
+    place(&root, &view, cx);
+    assert!(view.read_with(cx, |view, _| view.edges() && view.fills()));
+    let (main, side) = (
+        control(&view, "button", "main", cx),
+        control(&view, "button", "side", cx),
+    );
+    assert_eq!(main.origin, point(px(916.), px(116.)));
+    // The line between them is the side's.
+    assert_eq!(side.origin, point(px(1117.), px(116.)));
+}
+
+/// 4rtofl/Gasho.GPUI#851 (3): a view that fills its place is as high as that, and what scrolls in it takes the height the
+/// others leave; in a place of no height of its own it is as high as what it shows.
+#[gpui::test]
+fn a_view_that_fills_its_place_scrolls_in_itself(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let scroll = json!({"followEnd": false, "child": 1});
+    let tree = filling(&[
+        button("first"),
+        text("t", &lines(100)),
+        part("s", "scroll", scroll),
+        button("last"),
+        stack("all", "stretch", &[0, 2, 3]),
+    ]);
+    let view = beside(&root, &sent, tree.clone(), cx);
+    assert!(!view.read_with(cx, |view, _| view.fills()));
+    assert!(control(&view, "button", "last", cx).top() > px(700.));
+
+    view.update(cx, |view, cx| {
+        view.placed.high = true;
+        cx.notify();
+    });
+    changes(&root, &view, &sent, tree, cx);
+    assert_eq!(control(&view, "button", "first", cx).top(), px(100.));
+    assert_eq!(control(&view, "button", "last", cx).bottom(), px(700.));
+    let key = kept_by(&view, "s", cx);
+    let scroll = view.read_with(cx, |view, _| view.kept.scroll_of(&key, 0));
+    assert!(scroll.max_offset().y > px(0.));
+}
+
+/// 4rtofl/Gasho.GPUI#851 (3): one that follows its end shows that first, and stays at it as it grows, until it is
+/// scrolled away from it.
+#[gpui::test]
+fn what_follows_its_end_stays_there_until_it_is_scrolled(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let tree = |count: usize| {
+        let scroll = json!({"maxHeight": 100, "followEnd": true, "child": 0});
+        of(&[text("t", &lines(count)), part("s", "scroll", scroll)])
+    };
+    let view = showing(&root, &sent, tree(30), cx);
+    redraw(&root, cx);
+    let key = kept_by(&view, "s", cx);
+    let scroll = view.read_with(cx, |view, _| view.kept.scroll_of(&key, 0));
+    let end = scroll.max_offset().y;
+    assert!(end > px(100.));
+    assert_eq!(scroll.offset().y, -end);
+    shows(&root, &view, &sent, tree(40), cx);
+    redraw(&root, cx);
+    assert!(scroll.max_offset().y > end);
+    assert_eq!(scroll.offset().y, -scroll.max_offset().y);
+    scroll.set_offset(point(px(0.), px(-50.)));
+    shows(&root, &view, &sent, tree(50), cx);
+    redraw(&root, cx);
+    assert_eq!(scroll.offset().y, px(-50.));
+}
+
+/// 4rtofl/Gasho.GPUI#851 (15): in a column at its start, what is a place for others is as wide as the column, and a badge
+/// as its words.
+#[gpui::test]
+fn a_column_at_its_start_has_its_cards_as_wide_as_itself(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let press = |action: &str| json!({"tag": "action", "val": action});
+    let card = json!({"tone": "neutral", "press": press("card"), "selected": true, "children": [0]});
+    let badge = json!({"label": "b", "tone": "neutral", "press": press("badge")});
+    for align in ["start", "end", "stretch"] {
+        let tree = of(&[
+            text("t", "中"),
+            part("c", "card", card.clone()),
+            part("b", "badge", badge.clone()),
+            stack("all", align, &[1, 2]),
+        ]);
+        let view = beside(&root, &sent, tree, cx);
+        assert_eq!(control(&view, "tile", "c", cx).size.width, px(300.), "{align}");
+        assert!(control(&view, "badge", "b", cx).size.width < px(100.), "{align}");
+        click(&root, control(&view, "tile", "c", cx), cx);
+        assert_eq!(event(&root, &sent, cx).0, "card");
+        let instance = view.read_with(cx, |view, _| view.instance.clone());
+        root.update(cx, |root, cx| root.close_plugin_view(&instance, cx));
+        cx.run_until_parked();
+        while sent().is_some() {}
+    }
+}
+
+/// What is pressed in a card is pressed alone.
+#[gpui::test]
+fn a_button_in_a_card_is_pressed_alone(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let card = json!({"tone": "accent", "press": {"tag": "action", "val": "card"}, "selected": false, "children": [0]});
+    let tree = of(&[button("in"), part("c", "card", card)]);
+    let view = showing(&root, &sent, tree.clone(), cx);
+    let at = control(&view, "button", "in", cx);
+    click(&root, at, cx);
+    assert_eq!(event(&root, &sent, cx).0, "in");
+    draws(&root, &sent().unwrap(), tree, cx);
+    assert_eq!(sent(), None);
+}
+
+/// 4rtofl/Gasho.GPUI#851 (18): a dot is a filled one, half as large as the icon, in revision 2 alone.
+#[gpui::test]
+fn a_dot_is_filled_and_half_as_large(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let dot = part("i", "icon", json!({"name": "dot", "tone": "success"}));
+    let view = showing(&root, &sent, of(std::slice::from_ref(&dot)), cx);
+    let drawn = cx.debug_bounds("filled-dot").expect("it is drawn");
+    assert_eq!(drawn.size, size(px(8.), px(8.)));
+    shows(&root, &view, &sent, json!({"nodes": [dot]}), cx);
+    assert!(cx.debug_bounds("filled-dot").is_none());
+}
+
+/// 4rtofl/Gasho.GPUI#851 (4): a code that shows its end has the lines before it over a button, and its lines set off are
+/// told by their place in the whole of it.
+#[test]
+fn a_code_shows_its_last_lines_and_those_set_off() {
+    let (written, mut app) = written();
+    let (root, cx, sent) = window(&mut app);
+    let code = json!({"text": lines(9), "language": "text", "maxLines": 4, "fromEnd": true,
+        "tones": [[8, "danger"], [6, "warning"], [0, "neutral"]]});
+    let view = showing(&root, &sent, of(&[part("c", "code", code)]), cx);
+    for n in 5..9 {
+        assert!(written.drew(&format!("行 {n}")), "{n}");
+    }
+    assert!(!written.drew("行 4") && written.drew("前の 5 行を表示"));
+    let toned = |name: &'static str, cx: &mut VisualTestContext| cx.debug_bounds(name);
+    let (warned, failed) = (toned("code-line-1", cx).unwrap(), toned("code-line-3", cx).unwrap());
+    assert!(warned.bottom() < failed.top());
+    assert_eq!(warned.size, failed.size);
+    let more = control(&view, "more", "c", cx);
+    assert!(more.bottom() <= warned.top());
+    click(&root, more, cx);
+    assert!(written.drew("行 0") && written.drew("行 4"));
+    assert!(toned("code-line-6", cx).is_some() && toned("code-line-8", cx).is_some());
+    assert!(toned("code-line-0", cx).is_none() && toned("code-line-1", cx).is_none());
+}
+
+/// 4rtofl/Gasho.GPUI#851 (4): a badge is pressed, and its × takes it off.
+#[gpui::test]
+fn a_badge_is_pressed_and_taken_off(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let badge = json!({"label": "bug", "tone": "neutral", "color": "#d73a4a", "tooltip": "不具合",
+        "press": {"tag": "action", "val": "label"}, "onRemove": "unlabel"});
+    let tree = of(&[part("b", "badge", badge)]);
+    let view = showing(&root, &sent, tree.clone(), cx);
+    let (words, remove) = (control(&view, "badge", "b", cx), control(&view, "remove", "b", cx));
+    assert!(words.right() <= remove.left());
+    click(&root, words, cx);
+    assert_eq!(event(&root, &sent, cx).0, "label");
+    draws(&root, &sent().unwrap(), tree, cx);
+    redraw(&root, cx);
+    click(&root, remove, cx);
+    assert_eq!(event(&root, &sent, cx), ("unlabel".into(), json!({"tag": "none"})));
+}
+
+const FACE: &str = "https://a.example/face.png";
+
+/// The image at [`FACE`], 200 by 80, read already: the test asks the web for nothing.
+fn face(view: &Entity<PluginView>, cx: &mut VisualTestContext) {
+    view.update(cx, |view, cx| {
+        let face = Image::from_bytes(ImageFormat::Bmp, bmp(200, 80)).to_image_data(cx.svg_renderer());
+        (view.kept.images.borrow_mut()).insert(FACE.into(), MediaEntry::Loaded(face.unwrap()));
+    });
+}
+
+/// 4rtofl/Gasho.GPUI#851 (4): a round image is as high as it is wide, and one with a press is pressed.
+#[gpui::test]
+fn a_round_image_is_as_high_as_wide_and_is_pressed(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let image = json!({"src": FACE, "alt": "顔", "maxWidth": 32, "round": true,
+        "press": {"tag": "action", "val": "who"}});
+    let view = in_bubble(&root, "p", cx);
+    face(&view, cx);
+    draws(&root, &sent().unwrap(), of(&[part("i", "image", image)]), cx);
+    redraw(&root, cx);
+    let at: Bounds<Pixels> = control(&view, "image", "i", cx);
+    assert_eq!(at.size, size(px(32.), px(32.)));
+    click(&root, at, cx);
+    assert_eq!(event(&root, &sent, cx).0, "who");
+}
+
+/// 4rtofl/Gasho.GPUI#851 (4): what a callout and an empty place hold is drawn under their words, and pressed there.
+#[test]
+fn a_callout_and_an_empty_place_hold_what_they_are_given() {
+    let (written, mut app) = written();
+    let (root, cx, sent) = window(&mut app);
+    let icon = json!({"name": "dot", "tone": "neutral"});
+    let callout =
+        json!({"tone": "warning", "title": "気をつけて", "body": "消えます", "children": [0], "actions": [1]});
+    let empty = json!({"title": "まだありません", "body": "足してください", "icon": icon, "actions": [3]});
+    let tree = of(&[
+        text("t", "くわしく"),
+        button("undo"),
+        part("c", "callout", callout),
+        button("add"),
+        part("e", "empty", empty),
+        stack("all", "stretch", &[2, 4]),
+    ]);
+    let view = showing(&root, &sent, tree, cx);
+    for said in ["気をつけて", "消えます", "くわしく", "まだありません", "足してください"] {
+        assert!(written.drew(said), "{said}");
+    }
+    let dot = cx.debug_bounds("filled-dot").expect("the icon of the empty place");
+    assert_eq!(dot.size.width, px(12.));
+    let (undo, add) = (
+        control(&view, "button", "undo", cx),
+        control(&view, "button", "add", cx),
+    );
+    assert!(undo.bottom() < dot.top() && dot.bottom() < add.top());
+    click(&root, add, cx);
+    assert_eq!(event(&root, &sent, cx).0, "add");
+}
+
+/// 4rtofl/Gasho.GPUI#851 (4): the time left goes on by itself.
+#[test]
+fn the_time_left_goes_on_by_itself() {
+    let (written, mut app) = written();
+    let (root, cx, sent) = window(&mut app);
+    let at = gasho_gpui::usage::now_ms() as u64 + 90_000;
+    let view = showing(
+        &root,
+        &sent,
+        of(&[part("t", "time", json!({"at": at, "format": "remaining"}))]),
+        cx,
+    );
+    // The clock is the machine's: a slow one is some seconds on.
+    let drew = |last: u32| (last - 20..=last).any(|n| written.drew(&format!("{}:{:02}", n / 60, n % 60)));
+    assert!(drew(90));
+    written.clear();
+    view.update(cx, |view, _| view.late = 60_000.);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
+    assert!(drew(30));
+    assert_eq!(sent(), None);
+}
+
+/// 4rtofl/Gasho.GPUI#851 (4): a task of a Markdown is checked where it is written, once until its part answers, and is
+/// not where that fails.
+#[test]
+fn a_task_of_a_markdown_is_checked() {
+    let (written, mut app) = written();
+    let (root, cx, sent) = window(&mut app);
+    let markdown = |text: &str| {
+        let markdown = json!({"text": text, "images": [], "links": [], "onTask": "task"});
+        of(&[part("m", "markdown", markdown)])
+    };
+    let view = showing(&root, &sent, markdown("- [x] 済み\n- [ ] まだ"), cx);
+    let now =
+        |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.state.text(view.tree.as_ref().unwrap(), 0));
+    let (first, second) = (cx.debug_bounds("task-2").unwrap(), cx.debug_bounds("task-15").unwrap());
+    click(&root, second, cx);
+    assert_eq!(now(cx), "- [x] 済み\n- [x] まだ");
+    // Not one more meanwhile.
+    click(&root, first, cx);
+    assert_eq!(now(cx), "- [x] 済み\n- [x] まだ");
+    let value = json!({"tag": "task", "val": {"index": 1, "checked": true}});
+    assert_eq!(event(&root, &sent, cx), ("task".into(), value));
+    draws(&root, &sent().unwrap(), markdown("- [x] 済み\n- [x] まだ"), cx);
+    redraw(&root, cx);
+    assert_eq!(sent(), None);
+
+    click(&root, first, cx);
+    assert_eq!(now(cx), "- [ ] 済み\n- [x] まだ");
+    let wire = sent().unwrap();
+    assert_eq!(wire["event"]["value"]["val"], json!({"index": 0, "checked": false}));
+    says(
+        &root,
+        json!({"type": "plugin.view.result", "requestId": wire["requestId"], "error": "書けません"}),
+        cx,
+    );
+    redraw(&root, cx);
+    assert_eq!(now(cx), "- [x] 済み\n- [x] まだ");
+    assert!(written.drew("書けません"));
+}
+
+/// 4rtofl/Gasho.GPUI#851 (4): the links and the images of a Markdown that others are in the place of; a number alone is
+/// no link.
+#[test]
+fn the_links_and_images_of_a_markdown_are_those_in_their_place() {
+    let (written, mut app) = written();
+    let (root, cx, sent) = window(&mut app);
+    let markdown = json!({
+        "text": "[続き](https://a.example/17) と #18\n\n![図](https://a.example/private.png)",
+        "images": [["https://a.example/private.png", FACE]],
+        "links": [["https://a.example/17", {"tag": "action", "val": "item"}]],
+    });
+    let view = in_bubble(&root, "p", cx);
+    face(&view, cx);
+    draws(&root, &sent().unwrap(), of(&[part("m", "markdown", markdown)]), cx);
+    redraw(&root, cx);
+    assert!(written.drew("続き と #18"));
+    assert!(cx.debug_bounds("reply-image:https://a.example/face.png").is_some());
+    let picks = view.read_with(cx, |view, _| view.kept.picks.clone());
+    let link = picks.place_in("続き と #18", "続".len()).expect("it is drawn");
+    click(&root, Bounds::new(link, size(px(0.), px(0.))), cx);
+    assert_eq!(event(&root, &sent, cx), ("item".into(), json!({"tag": "none"})));
+    assert_eq!(cx.opened_url(), None);
+}
+
+/// 4rtofl/Gasho.GPUI#851 (12): why a press failed is said by the part pressed, until it is pressed again; what else is
+/// pressed meanwhile goes on.
+#[test]
+fn why_a_press_failed_is_said_by_what_was_pressed() {
+    let (written, mut app) = written();
+    let (root, cx, sent) = window(&mut app);
+    let tree = of(&[button("one"), button("two"), stack("all", "stretch", &[0, 1])]);
+    let view = showing(&root, &sent, tree.clone(), cx);
+    let (one, two) = (control(&view, "button", "one", cx), control(&view, "button", "two", cx));
+    click(&root, one, cx);
+    // The same one waits for its answer; another is told in its turn.
+    click(&root, one, cx);
+    click(&root, two, cx);
+    let wire = sent().unwrap();
+    assert_eq!(wire["event"]["action"], "one");
+    says(
+        &root,
+        json!({"type": "plugin.view.result", "requestId": wire["requestId"], "error": "できません"}),
+        cx,
+    );
+    assert_eq!(event(&root, &sent, cx).0, "two");
+    draws(&root, &sent().unwrap(), tree, cx);
+    redraw(&root, cx);
+    assert_eq!(sent(), None);
+    assert!(written.drew("できません"));
+    // It is between the two.
+    let moved = control(&view, "button", "two", cx);
+    assert!(moved.top() > two.top());
+    click(&root, one, cx);
+    assert_eq!(control(&view, "button", "two", cx), two);
+    assert_eq!(event(&root, &sent, cx).0, "one");
+}
