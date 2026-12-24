@@ -1,0 +1,91 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# Checks that Gasho Canary builds for the web (wasm32-unknown-unknown), which the app of the iPhone shows (docs/web-host.md,
+# 4rtofl/Gasho.GPUI#828). Not a required check.
+name: Wasm
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# As ci.yml's: a newer push to a pull request makes its older run useless, and on main each commit has its own.
+concurrency:
+  group: wasm-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  clippy:
+    name: clippy (wasm32)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: wasm-clippy
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: node scripts/web.ts clippy
+
+  # Built as Gasho.iOS builds it (scripts/web.ts), then opened in Chromium at the size of an iPhone. The pictures of what
+  # it showed are in the Artifact web-shots, also when a check fails; what was built is in web.
+  app:
+    name: app (Chromium)
+    # What does not lint does not build either: no runner is taken for it.
+    needs: clippy
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # What was built of the same source: a change to the check alone builds nothing.
+      - uses: actions/cache@v4
+        id: built
+        with:
+          path: dist/web
+          key: web-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'build.rs', 'src/**', 'plugins/**', 'assets/**', 'scripts/web.ts') }}
+      - if: steps.built.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: wasm-app
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # While it builds, what the checks need: Chromium, and a font for the Japanese that the page draws with its own.
+      - name: build
+        run: |
+          (
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+            npm install --no-save --prefix "$RUNNER_TEMP/playwright" playwright-core@1.66.1
+            "$RUNNER_TEMP/playwright/node_modules/.bin/playwright-core" install --with-deps chromium
+          ) >"$RUNNER_TEMP/chromium.log" 2>&1 &
+          chromium=$!
+          [ "$BUILT" = true ] || node scripts/web.ts
+          wait "$chromium" || { cat "$RUNNER_TEMP/chromium.log"; exit 1; }
+        env:
+          BUILT: ${{ steps.built.outputs.cache-hit }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: dist/web
+          if-no-files-found: error
+          retention-days: 7
+      - run: node scripts/check-web.ts
+        timeout-minutes: 5
+        env:
+          PLAYWRIGHT_CORE: ${{ runner.temp }}/playwright/node_modules/playwright-core
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-shots
+          path: dist/web-shots
+          retention-days: 14

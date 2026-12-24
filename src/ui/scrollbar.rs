@@ -4,9 +4,9 @@
 
 //! gasho-web's scrollbars (`packages/plugin-sdk/theme.css`, `::-webkit-scrollbar`), which gpui does not draw: a round
 //! thumb 6px thick in the color of the borders, lighter under the pointer or while held, on no track. They are laid out
-//! and moved as Chromium does them: the content gives up the bar's 6px only while it overflows, and a press on the
-//! track pages toward the pointer and goes on while held, a press with Shift or the middle button brings the thumb's
-//! middle under the pointer, and the thumb is dragged.
+//! and moved as Chromium does them: the content gives up the bar's 6px only while it overflows, or would without, and a
+//! press on the track pages toward the pointer and goes on while held, a press with Shift or the middle button brings
+//! the thumb's middle under the pointer, and the thumb is dragged.
 //!
 //! A scroller is a [`Stateful<Div>`] that scrolls on its own ([`ScrollbarsExt::scrollbars`]), or a list that makes only
 //! the rows in view ([`gpui::list`]) and knows how tall they all are ([`list_scrollbars`]).
@@ -16,7 +16,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::{
     AbsoluteLength, Along, AnyElement, App, Axis, Bounds, CursorStyle, Div, Edges, Element, ElementId, EntityId,
@@ -24,6 +24,7 @@ use gpui::{
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Overflow, Pixels, Point, ScrollHandle, Size, Stateful,
     StatefulInteractiveElement, StyleRefinement, Styled, Window, fill, point, px, size,
 };
+use web_time::Instant;
 
 use super::anim::motion_reduced;
 use super::theme::{MUTED_FG, border_hover};
@@ -43,7 +44,8 @@ const FIRST_REPEAT: Duration = Duration::from_millis(250);
 const REPEAT: Duration = Duration::from_millis(50);
 
 /// The room a scroller tracking `handle` gave up to its vertical bar as it was laid out last: the bar's 6px while it
-/// overflowed, else none. What measures the scroller's width as gasho-web's container queries do takes it off.
+/// overflowed, else none: not the 6px it goes without while it shows no bar ([`gives_up`]). What measures the scroller's
+/// width as gasho-web's container queries do takes it off.
 pub(super) fn vertical_bar_room(handle: &ScrollHandle) -> f32 {
     if handle.max_offset().y > px(0.) { THICKNESS } else { 0. }
 }
@@ -139,6 +141,20 @@ impl Source {
             Source::List(list) => point(px(0.), (px(list.height()) - shown.height).max(px(0.))),
         }
     }
+
+    /// How large its content is, also while it fits, where a handle tells no more than its children's bounds.
+    fn content(&self) -> Size<Pixels> {
+        match self {
+            Source::Handle(handle) => {
+                (0..handle.children_count())
+                    .filter_map(|child| handle.bounds_for_item(child))
+                    .reduce(|all, child| all.union(&child))
+                    .unwrap_or_default()
+                    .size
+            }
+            Source::List(list) => size(px(0.), px(list.height())),
+        }
+    }
 }
 
 /// The scrollbars of a scroller, laid out as its own element. See [`ScrollbarsExt::scrollbars`].
@@ -192,13 +208,42 @@ struct Layout {
 struct State {
     /// The handle the bars scroll with when not given one.
     own: ScrollHandle,
-    /// The axes whose room the content gave up as it was laid out: those it overflowed on, as drawn before.
+    /// The axes whose room the content gave up as it was laid out, as [`gives_up`] told when it was drawn before.
     gutter: Point<bool>,
+    /// What [`gives_up`] goes by on each axis.
+    fitted: Point<Vec<Fitted>>,
     /// The thumb under the pointer.
     hovered: Option<Axis>,
     grab: Option<Grab>,
     paging: Option<Paging>,
     glide: Option<Glide>,
+}
+
+/// How large a scroller and its content were as the content fitted with a bar's room given up.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Fitted {
+    frame: Size<Pixels>,
+    content: Size<Pixels>,
+}
+
+/// Whether the content gives up a bar's room as it is laid out next: while it `overflows`, and while it fits only
+/// because it `gave` the room up, as a picture as wide as the content is lower once that is narrower. Whether it fits
+/// without is seen by giving the room back once: `fitted` has the sizes it was given back at since it last did. They may
+/// be several of one content, in which another scroller gives up its own room and takes it back.
+fn gives_up(overflows: bool, gave: bool, fitted: &mut Vec<Fitted>, now: impl FnOnce() -> Fitted) -> bool {
+    if overflows {
+        return true;
+    }
+    if !gave {
+        fitted.clear();
+        return false;
+    }
+    let now = now();
+    let seen = fitted.contains(&now);
+    if !seen {
+        fitted.push(now);
+    }
+    seen
 }
 
 /// The thumb, held where it was pressed: that far from its start.
@@ -447,9 +492,17 @@ impl Element for Scrollbars {
         let max = source.max(bounds.size);
         let overflows = point(axes.x && max.x > px(0.), axes.y && max.y > px(0.));
         let gutter = state.gutter;
-        if overflows != gutter {
+        let fitted = || Fitted {
+            frame: bounds.size,
+            content: source.content(),
+        };
+        let room = point(
+            gives_up(overflows.x, gutter.x, &mut state.fitted.x, fitted),
+            gives_up(overflows.y, gutter.y, &mut state.fitted.y, fitted),
+        );
+        if room != gutter {
             // Laid out again, with the room or without.
-            state.gutter = overflows;
+            state.gutter = room;
             window.request_animation_frame();
         }
         let borders = borders.to_pixels(window.rem_size());
@@ -739,68 +792,101 @@ mod tests {
     /// A list's row, in [`Probe`].
     const ROW: f32 = 20.;
 
-    /// A 300×400 scroller with bars, of `content` px of content: a div scrolled with `handle`, or a list of rows
-    /// [`ROW`] tall.
+    /// A scroller with bars, 300px wide and `height` high, of `content` px of content: a div scrolled with `handle`, or a
+    /// list of rows [`ROW`] tall.
     struct Probe {
+        height: f32,
         content: f32,
+        /// The content is 4px lower once it is 6px narrower, as a picture of 3:2 as wide as it is.
+        narrows: bool,
         handle: ScrollHandle,
         list: Option<ListState>,
     }
 
     /// The probe's list, by its rows.
-    struct Rows(ListState);
+    struct Rows {
+        list: ListState,
+        content: f32,
+        narrows: bool,
+    }
 
     impl ListScroll for Rows {
         fn height(&self) -> f32 {
-            self.0.item_count() as f32 * ROW
+            if !self.narrows {
+                return self.content;
+            }
+            let narrower = 300. - f32::from(self.list.viewport_bounds().size.width);
+            self.content - narrower / 1.5
         }
 
         fn scrolled(&self) -> f32 {
-            let top = self.0.logical_scroll_top();
+            let top = self.list.logical_scroll_top();
             top.item_ix as f32 * ROW + f32::from(top.offset_in_item)
         }
 
         fn scroll_to(&self, to: f32) {
             let row = (to / ROW).floor();
-            self.0.scroll_to(ListOffset {
+            self.list.scroll_to(ListOffset {
                 item_ix: row as usize,
                 offset_in_item: px(to - row * ROW),
             });
         }
     }
 
+    impl Probe {
+        fn rows(&self) -> Option<Rows> {
+            Some(Rows {
+                list: self.list.clone()?,
+                content: self.content,
+                narrows: self.narrows,
+            })
+        }
+    }
+
     impl Render for Probe {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             let probe = div().size_full();
-            let Some(list) = &self.list else {
+            let Some(scroll) = self.rows() else {
+                // 200px high in the 300.
+                let picture = self.narrows.then(|| div().w_full().aspect_ratio(1.5));
+                let rest = self.content - if self.narrows { 200. } else { 0. };
                 let scroller = div()
                     .id("probe")
                     .w(px(300.))
-                    .h(px(400.))
+                    .h(px(self.height))
                     .overflow_y_scroll()
-                    .child(div().debug_selector(|| "content".into()).w_full().h(px(self.content)));
+                    .children(picture)
+                    .child(div().debug_selector(|| "content".into()).w_full().h(px(rest)));
                 return probe.child(scroller.track_scroll(&self.handle).scrollbars().handle(&self.handle));
             };
+            let list = scroll.list.clone();
             let rows = (self.content / ROW) as usize;
             if list.item_count() != rows {
                 list.reset(rows);
             }
-            let list_element = gpui::list(list.clone(), |row, _, _| {
+            let list_element = gpui::list(list, |row, _, _| {
                 div()
                     .h(px(ROW))
                     .when(row == 0, |b| b.debug_selector(|| "content".into()))
                     .into_any_element()
             })
             .flex_1();
-            let frame = div().w(px(300.)).h(px(400.)).flex().flex_col().child(list_element);
-            probe.child(list_scrollbars("probe", frame, Rows(list.clone())))
+            let frame = div()
+                .w(px(300.))
+                .h(px(self.height))
+                .flex()
+                .flex_col()
+                .child(list_element);
+            probe.child(list_scrollbars("probe", frame, scroll))
         }
     }
 
     /// The probe drawn as it settles: once more after it finds whether it overflows. A list's with `list`.
     fn probe(app: &mut TestAppContext, content: f32, list: bool) -> (Entity<Probe>, &mut VisualTestContext) {
         let (probe, cx) = app.add_window_view(|_, _| Probe {
+            height: 400.,
             content,
+            narrows: false,
             handle: ScrollHandle::new(),
             list: list.then(|| ListState::new(0, ListAlignment::Top, px(0.))),
         });
@@ -814,9 +900,39 @@ mod tests {
         cx.run_until_parked();
     }
 
+    /// Draws the probe as `change` leaves it.
+    fn change(probe: &Entity<Probe>, cx: &mut VisualTestContext, change: impl FnOnce(&mut Probe)) {
+        probe.update(cx, |probe, cx| {
+            change(probe);
+            cx.notify()
+        });
+        cx.run_until_parked();
+    }
+
+    /// Draws the frames the probe asks for, until it asks for none: how many.
+    #[track_caller]
+    fn frames(cx: &mut VisualTestContext) -> usize {
+        for frames in 0..20 {
+            if cx.update(|window, cx| window.simulate_next_frame(cx)) == 0 {
+                return frames;
+            }
+            cx.run_until_parked();
+        }
+        panic!("it goes on asking for frames")
+    }
+
+    /// How wide the content is drawn: 300px, or 294 with the bar's room given up.
+    fn content_width(cx: &mut VisualTestContext) -> f32 {
+        f32::from(cx.debug_bounds("content").expect("the content is drawn").size.width)
+    }
+
+    fn no_thumb() -> bool {
+        PAINTED.with_borrow(Vec::is_empty)
+    }
+
     fn scrolled(probe: &Entity<Probe>, cx: &mut VisualTestContext) -> f32 {
-        probe.read_with(cx, |probe, _| match &probe.list {
-            Some(list) => Rows(list.clone()).scrolled(),
+        probe.read_with(cx, |probe, _| match probe.rows() {
+            Some(rows) => rows.scrolled(),
             None => -f32::from(probe.handle.offset().y),
         })
     }
@@ -920,6 +1036,74 @@ mod tests {
             redraw(&probe, cx);
             assert_eq!(cx.debug_bounds("content").unwrap().size.width, px(300.));
             assert!(PAINTED.with_borrow(Vec::is_empty), "no thumb");
+        }
+    }
+
+    // It overflows by 2px, and 6px narrower it fits by 2.
+    #[test]
+    fn content_that_fits_only_with_the_bar_s_room_given_up_comes_to_rest_without_a_thumb() {
+        // The bar on a div, and on a list.
+        for list in [false, true] {
+            let mut app = TestAppContext::single();
+            let (probe, cx) = probe(&mut app, 300., list);
+            change(&probe, cx, |probe| {
+                probe.content = 402.;
+                probe.narrows = true;
+            });
+            frames(cx);
+            assert_eq!(content_width(cx), 294., "the room stays given up");
+            assert!(no_thumb());
+            // Drawn again for something else, it stays so.
+            redraw(&probe, cx);
+            assert_eq!((content_width(cx), frames(cx)), (294., 0));
+        }
+    }
+
+    #[test]
+    fn the_room_kept_is_given_back_once_the_scroller_is_taller_or_the_content_shorter() {
+        // The bar on a div, and on a list.
+        for list in [false, true] {
+            let mut app = TestAppContext::single();
+            let (probe, cx) = probe(&mut app, 300., list);
+            change(&probe, cx, |probe| {
+                probe.content = 402.;
+                probe.narrows = true;
+            });
+            frames(cx);
+            change(&probe, cx, |probe| probe.height = 500.);
+            frames(cx);
+            assert_eq!(content_width(cx), 300., "in a taller scroller");
+
+            change(&probe, cx, |probe| probe.height = 400.);
+            frames(cx);
+            assert_eq!(content_width(cx), 294.);
+            change(&probe, cx, |probe| probe.content = 380.);
+            frames(cx);
+            assert_eq!(content_width(cx), 300., "with shorter content");
+            assert!(no_thumb());
+        }
+    }
+
+    #[test]
+    fn content_as_high_at_any_width_gives_up_the_room_and_takes_it_back_a_frame_after() {
+        // The bar on a div, and on a list.
+        for list in [false, true] {
+            let mut app = TestAppContext::single();
+            let (probe, cx) = probe(&mut app, 300., list);
+            change(&probe, cx, |probe| probe.content = 402.);
+            assert_eq!((content_width(cx), frames(cx)), (300., 1));
+            assert_eq!((content_width(cx), painted()), (294., (0., 398., false)));
+
+            change(&probe, cx, |probe| probe.content = 398.);
+            assert_eq!((content_width(cx), frames(cx)), (294., 1));
+            assert_eq!(content_width(cx), 300.);
+            assert!(no_thumb());
+
+            // Too high for one drawing only, as an image over the window is before its stage is measured again.
+            change(&probe, cx, |probe| probe.content = 402.);
+            change(&probe, cx, |probe| probe.content = 398.);
+            frames(cx);
+            assert_eq!(content_width(cx), 300.);
         }
     }
 

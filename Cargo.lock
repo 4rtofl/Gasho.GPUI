@@ -2112,9 +2112,12 @@ dependencies = [
  "gasho-wasm-host",
  "gpui",
  "gpui_platform",
+ "gpui_platform_web",
+ "http",
  "icu_normalizer",
  "icu_segmenter",
  "indexmap",
+ "js-sys",
  "libc",
  "markdown",
  "notify-rust",
@@ -2125,12 +2128,17 @@ dependencies = [
  "serde_json",
  "syntect",
  "tokio",
+ "ttf-parser",
  "tungstenite",
  "two-face",
  "ureq",
  "url",
  "usvg",
  "vt100",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-time",
  "webpki-roots 1.0.12",
  "windows 0.61.3",
 ]
@@ -2140,6 +2148,7 @@ name = "gasho-gpui-just-chat"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "web-time",
 ]
 
 [[package]]
@@ -2600,7 +2609,6 @@ dependencies = [
  "uuid",
  "wasm-bindgen",
  "wasm-bindgen-futures",
- "wasm_thread",
  "web-sys",
  "web-time",
 ]
@@ -2700,7 +2708,6 @@ dependencies = [
  "futures",
  "parking_lot",
  "rand 0.9.5",
- "wasm_thread",
  "web-time",
 ]
 
@@ -6449,18 +6456,6 @@ dependencies = [
  "indexmap",
  "wasm-encoder",
  "wasmparser",
-]
-
-[[package]]
-name = "wasm_thread"
-version = "0.3.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b7516db7f32decdadb1c3b8deb1b7d78b9df7606c5cc2f6241737c2ab3a0258e"
-dependencies = [
- "futures",
- "js-sys",
- "wasm-bindgen",
- "web-sys",
 ]
 
 [[package]]
