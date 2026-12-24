@@ -166,6 +166,18 @@ fn it_is_told_until_a_list_can_be_read_or_the_connection_ends() {
 }
 
 #[test]
+fn no_band_tells_of_a_message_that_is_not_the_list() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, 1400.);
+    // A type this app does not know, and one it knows without its field.
+    let mut events = told(&[r#"{"type":"future.message"}"#, r#"{"type":"machine.removed"}"#]);
+    events.pop();
+    take(&root, cx, events);
+    assert_eq!(drawn(cx, ["list-unread"]), [false]);
+    assert_eq!(drawn(cx, HOME), [false; 3]);
+}
+
+#[test]
 fn beside_the_band_of_another_protocol_what_to_update_is_left_to_it() {
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app, 1400.);
