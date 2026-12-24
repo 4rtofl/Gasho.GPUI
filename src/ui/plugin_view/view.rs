@@ -374,8 +374,21 @@ impl PluginView {
         self.presses_lost();
         self.follow_holding();
         self.kept.carried.take();
+        self.close_what_waits();
         self.trouble = None;
         cx.notify();
+    }
+
+    /// Closes the list open in it, unless what is picked in it is only kept: that goes on while its part is away.
+    fn close_what_waits(&self) {
+        let kept = |open: &Open| {
+            let tree = self.tree.as_ref()?;
+            Some(matches!(
+                tree.nodes[tree.node_of(open.key())?].part,
+                Part::Select { on_change: None, .. }
+            ))
+        };
+        self.kept.open.borrow_mut().take_if(|open| kept(open) != Some(true));
     }
 
     /// `parts` draw it from now on; none of them, and why.
@@ -1454,9 +1467,14 @@ impl PluginView {
         }
     }
 
-    /// Whether the select or the box `id` waits for its part to have taken what was picked before.
+    /// Whether the select or the box `id` waits for its part to have taken what was picked before, or, where it tells it
+    /// of what is picked, to be back.
     fn waits_to_change(&self, tree: &Tree, id: NodeId) -> bool {
-        tree.revision >= 2 && self.events.telling(tree.state_key(id))
+        let tells = matches!(
+            &tree.nodes[id].part,
+            Part::Select { on_change: Some(_), .. } | Part::Checkbox { on_change: Some(_), .. }
+        );
+        self.away && tells || tree.revision >= 2 && self.events.telling(tree.state_key(id))
     }
 
     /// The node `id` pressed where it sends its part `action` with nothing more: whether it does.

@@ -772,10 +772,13 @@ fn part_of(tag: &str, val: &Value, first: bool) -> Option<Part> {
         "group" => Part::Group {
             id: s(val, "id"),
             title: s(val, "title"),
+            subtitle: opt_s(val, "subtitle").filter(|_| !first),
+            tooltip: opt_s(val, "tooltip").filter(|_| !first),
             icon: icon_of(val),
             collapsed: b(val, "collapsed"),
             children: ids_of(val, "children")?,
             on_drop: opt_s(val, "onDrop"),
+            launch: some(val, "launch").filter(|_| !first).map(worktree_ref),
         },
         "session-item" => Part::SessionItem(session_ref(val)),
         "worktree-item" => Part::WorktreeItem(worktree_ref(val)),

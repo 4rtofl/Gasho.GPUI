@@ -267,6 +267,21 @@ fn a_tree_of_revision_1_is_read_as_one_of_revision_2_that_says_the_same() {
     assert!(matches!(Tree::read(&card, 2).unwrap().nodes[0].part, Part::Card { .. }));
 }
 
+/// 4rtofl/Gasho.GPUI#852 (16): what revision 2 adds to a group is not read of one of revision 1.
+#[test]
+fn a_group_of_revision_1_has_nothing_of_what_revision_2_adds() {
+    let group = |more: Value| {
+        let mut val = json!({"id": "g", "title": "まとまり", "collapsed": false, "children": []});
+        val.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        json!({"nodes": [part("group", val)]})
+    };
+    let more = group(json!({"subtitle": "box", "tooltip": "/repo", "launch": {"machine": "m1", "path": "/repo"}}));
+    let plain = group(json!({}));
+    let of = |tree: &Value, revision: u32| Tree::read(tree, revision).unwrap().nodes.remove(0).part;
+    assert_eq!(of(&more, 1), of(&plain, 1));
+    assert_ne!(of(&more, 2), of(&plain, 2));
+}
+
 /// 4rtofl/Gasho.GPUI#851 (2): the samples of every part of revision 2 are read whole.
 #[test]
 fn the_samples_of_revision_2_are_read() {

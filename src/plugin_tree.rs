@@ -646,10 +646,16 @@ pub enum Part {
     Group {
         id: String,
         title: String,
+        /// Dimmer, after the title.
+        subtitle: Option<String>,
+        /// Told when its heading is pointed at.
+        tooltip: Option<String>,
         icon: Option<Icon>,
         collapsed: bool,
         children: Vec<NodeId>,
         on_drop: Option<String>,
+        /// The worktree the 「＋」 of its heading starts a session in, in the sidebar's lists alone.
+        launch: Option<WorktreeRef>,
     },
     SessionItem(SessionRef),
     WorktreeItem(WorktreeRef),
@@ -921,6 +927,26 @@ impl Tree {
     pub fn holding(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
         let parent = |id: NodeId| self.parents.get(id).copied().flatten();
         std::iter::successors(parent(id), move |&at| parent(at))
+    }
+
+    /// Whether what holds the node `id` has it beside others, in a line: a stack that is a row, the end of a heading or of
+    /// a row, what is under the title of a row, the buttons of a part.
+    pub fn is_beside(&self, id: NodeId) -> bool {
+        let Some(at) = self.holding(id).next() else {
+            return (self.header.as_ref()).is_some_and(|header| header.actions.contains(&id));
+        };
+        match &self.nodes[at].part {
+            Part::Stack { row, .. } => *row,
+            Part::Row { meta, trailing, .. } => meta.contains(&id) || trailing.contains(&id),
+            Part::Section { trailing, .. } | Part::Disclosure { trailing, .. } | Part::Form { trailing, .. } => {
+                trailing.contains(&id)
+            }
+            Part::Callout { actions, .. } | Part::Dialog { actions, .. } | Part::Empty { actions, .. } => {
+                actions.contains(&id)
+            }
+            Part::Board { columns, .. } => columns.iter().any(|column| column.trailing.contains(&id)),
+            _ => false,
+        }
     }
 
     /// The child of `holder` that is `id` or holds it.
@@ -1239,7 +1265,7 @@ pub fn texts_of(part: &Part, time_text: &dyn Fn(u64, TimeFormat) -> String) -> V
             .collect()
     };
     match part {
-        Part::Section { title, .. } | Part::Dialog { title, .. } | Part::Group { title, .. } => vec![title.clone()],
+        Part::Section { title, .. } | Part::Dialog { title, .. } => vec![title.clone()],
         Part::Text { text, .. } | Part::Markdown { text, .. } | Part::Diff(text) | Part::Code { text, .. } => {
             vec![text.clone()]
         }
@@ -1266,7 +1292,9 @@ pub fn texts_of(part: &Part, time_text: &dyn Fn(u64, TimeFormat) -> String) -> V
             of_control(label, hint, error)
         }
         Part::Checkbox { label, hint, .. } => of_control(label, hint, &None),
-        Part::Row { title, subtitle, .. } => std::iter::once(title.clone()).chain(some(subtitle)).collect(),
+        Part::Row { title, subtitle, .. } | Part::Group { title, subtitle, .. } => {
+            std::iter::once(title.clone()).chain(some(subtitle)).collect()
+        }
         Part::Table { columns, .. } => columns.iter().map(|c| c.label.clone()).collect(),
         Part::Board { columns, .. } => columns.iter().map(|c| c.title.clone()).collect(),
         Part::Unknown(_) => vec![UNKNOWN_PART.to_owned()],

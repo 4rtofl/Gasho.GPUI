@@ -315,8 +315,14 @@ impl Root {
         .detach();
     }
 
-    /// The request `request_id` was answered with the tree, or why there is none: whether it was the list's.
-    fn session_list_said(&mut self, request_id: &str, tree: Result<Value, String>, cx: &mut Context<Self>) -> bool {
+    /// The request `request_id` was answered with the tree and the revision of its parts, or why there is none: whether it
+    /// was the list's.
+    fn session_list_said(
+        &mut self,
+        request_id: &str,
+        tree: Result<(Value, u32), String>,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Some(live) = self.live_mut() else { return false };
         let list = &mut live.plugin_views.list;
         let Some((_, n)) = list.asked.take_if(|(id, _)| id.as_str() == request_id) else {
@@ -327,7 +333,7 @@ impl Root {
             list.said = Some(Said {
                 plugin: of.plugin.clone(),
                 hash: of.hash.clone(),
-                tree: tree.and_then(|tree| gasho_gpui::plugin_tree::Tree::from_json(&tree)),
+                tree: tree.and_then(|(tree, revision)| gasho_gpui::plugin_tree::Tree::read(&tree, revision)),
             });
             list.times += 1;
         }
@@ -349,13 +355,13 @@ impl Root {
         match message {
             HubToClient::PluginViewTree {
                 request_id,
+                revision,
                 tree,
                 error,
-                ..
             } => {
                 let tree = match (tree, error) {
                     (_, Some(why)) => Err(why.clone()),
-                    (Some(tree), None) => Ok(tree.clone()),
+                    (Some(tree), None) => Ok((tree.clone(), revision.unwrap_or(1))),
                     (None, None) => Err(gasho_gpui::plugin_tree::BAD_TREE.into()),
                 };
                 self.session_list_said(request_id, tree, cx)

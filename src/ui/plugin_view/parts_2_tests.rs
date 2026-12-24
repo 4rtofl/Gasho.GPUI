@@ -393,6 +393,98 @@ fn what_is_beside_a_title_leaves_it_its_width(app: &mut TestAppContext) {
     assert_eq!(d.center().y, title.center().y);
 }
 
+/// A row of `children`, beside each other.
+fn line(key: &str, children: &[usize]) -> Value {
+    part(
+        key,
+        "stack",
+        json!({"direction": "row", "gap": "none", "align": "start", "spread": false, "children": children}),
+    )
+}
+
+/// 4rtofl/Gasho.GPUI#851 (23): a row of parts that is beside others is as wide as what is in it, whatever holds it.
+#[gpui::test]
+fn a_row_beside_others_is_as_wide_as_what_is_in_it(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let two = [2, 3];
+    let row = |meta: &[usize], trailing: &[usize]| json!({"title": "題", "wrap": false, "meta": meta, "trailing": trailing, "children": [], "selected": false});
+    let holders = [
+        ("row", row(&two, &[])),
+        ("row", row(&[], &two)),
+        ("section", json!({"title": "題", "trailing": two, "children": []})),
+        (
+            "disclosure",
+            json!({"summary": "題", "open": false, "trailing": two, "children": []}),
+        ),
+        (
+            "callout",
+            json!({"tone": "accent", "body": "本文", "children": [], "actions": two}),
+        ),
+        ("empty", json!({"title": "題", "actions": two})),
+        (
+            "form",
+            json!({"children": [], "submits": [], "trailing": two, "submitOn": "enter", "disabled": false,
+                "busy": false, "reset": false}),
+        ),
+    ];
+    let tree = |(tag, val): &(&str, Value)| {
+        of(&[
+            button("a"),
+            button("b"),
+            line("first", &[0]),
+            line("second", &[1]),
+            part("holder", tag, val.clone()),
+        ])
+    };
+    let view = beside(&root, &sent, tree(&holders[0]), cx);
+    for holder in &holders {
+        changes(&root, &view, &sent, tree(holder), cx);
+        let [a, b] = ["a", "b"].map(|key| control(&view, "button", key, cx));
+        assert!(a.top() == b.top() && a.right() < b.left(), "{holder:?}: {a:?}, {b:?}");
+        assert!(b.right() < a.left() + px(100.), "{holder:?}: {a:?}, {b:?}");
+    }
+}
+
+/// 4rtofl/Gasho.GPUI#851 (24): a card in a row is as wide as what is in it, and at most as the row; one with a press and
+/// one without.
+#[gpui::test]
+fn a_card_in_a_row_is_as_wide_as_what_is_in_it(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let press = json!({"tag": "action", "val": "card"});
+    let tree = |says: &str| {
+        let card = json!({"tone": "neutral", "press": press, "selected": false, "children": [0]});
+        let plain = json!({"tone": "neutral", "selected": false, "children": [2]});
+        of(&[
+            text("t", says),
+            part("c", "card", card),
+            button("in"),
+            part("plain", "card", plain),
+            button("b"),
+            line("all", &[1, 3, 4]),
+        ])
+    };
+    let bounds = |view: &Entity<PluginView>, cx: &mut VisualTestContext| {
+        let card = control(view, "tile", "c", cx);
+        (card, ["in", "b"].map(|key| control(view, "button", key, cx)))
+    };
+    let view = beside(&root, &sent, tree("短い"), cx);
+    let (card, [inner, after]) = bounds(&view, cx);
+    let low = card.size.height;
+    assert!(card.size.width < px(80.), "{card:?}");
+    // The plain one is right after it, and has 12 px and a border around what is in it, as the other.
+    let apart = |left: Pixels, right: Pixels| (right - left - px(13.)).abs() < px(1.);
+    assert!(apart(card.right(), inner.left()) && apart(inner.right(), after.left()));
+
+    changes(&root, &view, &sent, tree(&"長い文が続く。".repeat(12)), cx);
+    let (card, [inner, _]) = bounds(&view, cx);
+    assert_eq!((card.left(), card.size.width), (px(900.), px(300.)));
+    assert!(
+        card.size.height > low + px(20.),
+        "it goes on in the next lines: {card:?}"
+    );
+    assert!(inner.top() > card.bottom());
+}
+
 /// 4rtofl/Gasho.GPUI#851 (11): how far a view is scrolled belongs to its root: another starts at its top, and the one before
 /// comes back where it was.
 #[gpui::test]

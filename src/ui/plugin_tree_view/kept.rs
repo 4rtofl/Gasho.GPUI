@@ -58,6 +58,11 @@ impl Open {
         Self { at, ..open }
     }
 
+    /// What the node it is of is kept by.
+    pub(in crate::ui) fn key(&self) -> &str {
+        &self.key
+    }
+
     /// Whether it is the list `part` of the node kept by `key`.
     pub(super) fn is(&self, key: &str, part: &str) -> bool {
         self.key == key && self.part == part

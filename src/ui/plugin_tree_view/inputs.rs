@@ -620,8 +620,10 @@ impl Drawing {
                 hint,
                 error,
                 disabled,
+                on_change,
                 ..
             } => {
+                let disabled = *disabled || self.holds(on_change.as_ref());
                 let value = self.state.text(&self.tree, id);
                 let newer = self.tree.revision >= 2;
                 // A value none of the options has shows none, as it is: in revision 2, that there is one to pick.
@@ -646,7 +648,7 @@ impl Drawing {
                     .tw_text_sm()
                     .text_color(if shown.is_some() { FOREGROUND() } else { MUTED_FG() })
                     .when(error.is_some(), |b| b.border_color(alpha(rgb(RED_500), 0x99)))
-                    .when_else(*disabled, |b| b.opacity(0.5), |b| b.cursor_pointer())
+                    .when_else(disabled, |b| b.opacity(0.5), |b| b.cursor_pointer())
                     .child(div().flex_1().min_w_0().min_h(px(20.)).truncate().child(says))
                     .child(icon("chevron-down", 14., MUTED_FG()));
                 let (choices, values) = select_choices(options, &value);
@@ -658,7 +660,7 @@ impl Drawing {
                     choices,
                     at_end: false,
                     wide: true,
-                    usable: !options.is_empty() && !*disabled,
+                    usable: !options.is_empty() && !disabled,
                 };
                 let pick = move |i: usize| match values.get(i) {
                     Some(Some(value)) => Act::Pick(id, value.clone()),
@@ -673,6 +675,7 @@ impl Drawing {
                 switch,
                 hint,
                 disabled,
+                on_change,
                 ..
             } => {
                 let checked = self.state.checked(&self.tree, id);
@@ -708,6 +711,16 @@ impl Drawing {
                     .when(hint.is_some(), |b| b.items_start());
                 if *disabled {
                     return checkbox.opacity(0.5).into_any_element();
+                }
+                if self.holds(on_change.as_ref()) {
+                    // The focus stays on it meanwhile.
+                    return self.keyed(
+                        checkbox.opacity(0.5),
+                        ("checkbox", id),
+                        BUTTON_KEYS,
+                        None::<fn() -> Act>,
+                        cx,
+                    );
                 }
                 self.changes(checkbox.cursor_pointer(), ("checkbox", id), move || Act::Check(id), cx)
             }
