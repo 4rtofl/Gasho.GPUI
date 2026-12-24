@@ -194,8 +194,6 @@ mod tests {
     #[test]
     fn a_notification_pressed_before_the_list_came_opens_its_session_once_it_did() {
         run(|root, _, cx| {
-            root.pressed_notification = Some("n2".into());
-            root.open_pressed_notification(cx);
             let opened = |root: &Root| match &root.screen {
                 Screen::Connected(live) => match &live.route {
                     Route::Session { session_id, .. } => Some(session_id.clone()),
@@ -203,7 +201,11 @@ mod tests {
                 },
                 _ => None,
             };
-            assert_eq!(opened(root), None);
+            let before = opened(root);
+            root.pressed_notification = Some("n2".into());
+            root.open_pressed_notification(cx);
+            assert_eq!(opened(root), before, "the list has not come");
+            assert_eq!(root.pressed_notification.as_deref(), Some("n2"));
             root.ws_event(snapshot(&[told("n1", "s1", false), told("n2", "s2", false)]), cx);
             assert_eq!(opened(root).as_deref(), Some("s2"));
             assert_eq!(root.pressed_notification, None);
