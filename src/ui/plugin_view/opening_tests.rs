@@ -65,7 +65,7 @@ fn keys(root: &Entity<Root>, keys: &str, cx: &mut VisualTestContext) {
 }
 
 /// The key `key` goes down, and does not go up.
-fn goes_down(root: &Entity<Root>, key: &str, again: bool, cx: &mut VisualTestContext) {
+fn goes_down(root: &Entity<Root>, key: &'static str, again: bool, cx: &mut VisualTestContext) {
     cx.simulate_event(KeyDownEvent {
         keystroke: Keystroke::parse(key).unwrap(),
         is_held: again,
@@ -74,7 +74,7 @@ fn goes_down(root: &Entity<Root>, key: &str, again: bool, cx: &mut VisualTestCon
     redraw(root, cx);
 }
 
-fn goes_up(root: &Entity<Root>, key: &str, cx: &mut VisualTestContext) {
+fn goes_up(root: &Entity<Root>, key: &'static str, cx: &mut VisualTestContext) {
     cx.simulate_event(KeyUpEvent {
         keystroke: Keystroke::parse(key).unwrap(),
     });
