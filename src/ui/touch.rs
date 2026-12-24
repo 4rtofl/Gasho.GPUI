@@ -14,9 +14,10 @@
 use std::cell::{Cell, RefCell};
 
 use gpui::{
-    AnyElement, App, Bounds, Edges, Element, ElementId, GlobalElementId, HitboxBehavior, InspectorElementId, LayoutId,
-    LongPressEvent, Modifiers, MouseMoveEvent, MouseUpEvent, OngoingScroll, Pixels, PlatformInput, Point, ScrollDelta,
-    ScrollEvent, ScrollSource, Size, TouchPhase, WeakFocusHandle, Window, canvas, point, prelude::*, px,
+    AnyElement, App, Bounds, Edges, Element, ElementId, GlobalElementId, HitboxBehavior, InspectorElementId,
+    IsZero as _, LayoutId, LongPressEvent, Modifiers, MouseMoveEvent, MouseUpEvent, OngoingScroll, Pixels,
+    PlatformInput, Point, ScrollDelta, ScrollEvent, ScrollSource, Size, TouchPhase, WeakFocusHandle, Window, canvas,
+    point, prelude::*, px,
 };
 
 #[cfg(all(test, target_os = "linux", feature = "canary"))]
