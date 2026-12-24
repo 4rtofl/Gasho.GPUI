@@ -28,6 +28,10 @@ ael.Requirement("runs_in_a_page") {
     statement = "利用者は、デスクトップの Gasho Canary と同じ画面を、wasm32 に組んだアプリとして、ページ（Gasho.iOS の WKWebView）の中で使える。"
 }
 
+impl.Bind(ref.requirement("runs_in_a_page")) {
+    unverified = [impl.Gap {reason = "ページとの本当のやりとりは、cargo の試験ではなく、CI の Chromium（.github/workflows/wasm.yml の scripts/check-web.ts）で、Node.js の代わりのホストを相手に確かめる。ファイルの選択と共有・通知は、そこでも確かめていない。"}]
+}
+
 ael.Constraint("hub_only") {
     title = "gasho-hub にだけつなぐ"
     category = "compatibility"

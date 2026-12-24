@@ -252,7 +252,6 @@ ael.Component("web_host") {
 
 impl.Bind(ref.component("web_host")) {
     owns = [impl.glob("src/web_host.rs")]
-    unverified = [impl.Gap {reason = "ページとの本当のやりとりは、cargo の試験ではなく、CI の Chromium（.github/workflows/wasm.yml の scripts/check-web.ts）で、Node.js の代わりのホストを相手に確かめる。ファイルの選択と共有・通知は、そこでも確かめていない。"}]
 }
 
 ael.Component("app_parts") {
