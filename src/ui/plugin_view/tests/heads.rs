@@ -7,6 +7,7 @@
 //! way back. The plugins' parts are answered for by the test.
 
 use gasho_gpui::plugin::PluginAt;
+use gasho_gpui::plugin_views::PagePanel;
 
 use super::super::super::SidePanel;
 use super::super::super::trail::Way;
@@ -153,6 +154,154 @@ fn the_header_of_a_tree_heads_its_panel_and_leads_back() {
     root.update(cx, |root, cx| root.travel(Way::Back, cx));
     redraw(&root, cx);
     shows(&root, &at_panel("item"), cx);
+}
+
+/// The panel `issues` with `of`: the list with nothing said, one of it with its number.
+fn issues(of: &[(&str, &str)]) -> Value {
+    json!({"tag": "panel", "val": {"id": "issues", "params": of}})
+}
+
+fn at_issues(of: &[(&str, &str)]) -> SidePanel {
+    SidePanel::Plugin(PluginAt {
+        plugin: "kit".into(),
+        id: "issues".into(),
+        params: of.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect(),
+    })
+}
+
+/// Draws what was asked for last with a way back to `back`, and a button `to` that opens `opens`.
+fn draws_issues(
+    root: &Entity<Root>,
+    sent: &impl Fn() -> Option<Value>,
+    back: Value,
+    opens: Value,
+    cx: &mut VisualTestContext,
+) -> Entity<PluginView> {
+    let wire = render_last(sent);
+    let nodes = json!([pressing("ほか", "to", json!({"tag": "open", "val": opens}))]);
+    draws(
+        root,
+        &wire,
+        json!({"title": "Issue", "back": back, "actions": []}),
+        nodes,
+        cx,
+    );
+    view_of(root, &wire, cx)
+}
+
+fn goes_back(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    let back = bounds(BACK, cx).expect("the way back is drawn");
+    click(root, back, cx);
+}
+
+fn travels(root: &Entity<Root>, way: Way, cx: &mut VisualTestContext) {
+    root.update(cx, |root, cx| root.travel(way, cx));
+    redraw(root, cx);
+}
+
+/// 4rtofl/Gasho.GPUI#852 (7): the way back of one of a list, whose panel is the list's own with other arguments, never
+/// closes the panel: it opens the list, where that is not what was open just before, and goes back to it where it is. A
+/// button to the list does not close it either: it takes the place of the one open.
+#[gpui::test]
+fn the_way_back_to_the_same_panel_with_fewer_arguments_leads_to_it(app: &mut TestAppContext) {
+    let kit = kit(json!({"sessionPanel": [{"id": "issues", "label": "Issue"}]}));
+    let (root, cx, sent) = with(app, json!([kit]));
+    let opens = |of: &[(&str, &str)], cx: &mut VisualTestContext| {
+        root.update(cx, |root, cx| root.open_panel(at_issues(of), cx));
+        redraw(&root, cx);
+    };
+
+    // One opened by itself.
+    opens(&[("number", "12")], cx);
+    draws_issues(&root, &sent, issues(&[]), issues(&[]), cx);
+    goes_back(&root, cx);
+    shows(&root, &at_issues(&[]), cx);
+    travels(&root, Way::Back, cx);
+    shows(&root, &at_issues(&[("number", "12")]), cx);
+
+    // From the list, which said less than the way back does.
+    let (list, one) = ([("repo", "a")], [("repo", "a"), ("number", "12")]);
+    opens(&[], cx);
+    opens(&one, cx);
+    draws_issues(&root, &sent, issues(&list), issues(&list), cx);
+    goes_back(&root, cx);
+    shows(&root, &at_issues(&list), cx);
+
+    // From the list to one of it, and back: over the history.
+    let view = draws_issues(&root, &sent, issues(&[]), issues(&one), cx);
+    let to = control(&view, "button", "to", cx);
+    click(&root, to, cx);
+    shows(&root, &at_issues(&one), cx);
+    draws_issues(&root, &sent, issues(&list), issues(&list), cx);
+    goes_back(&root, cx);
+    shows(&root, &at_issues(&list), cx);
+    travels(&root, Way::Forward, cx);
+    shows(&root, &at_issues(&one), cx);
+
+    // A button to the list, in one of it: with no step to go back to that one.
+    opens(&[("number", "7")], cx);
+    let view = draws_issues(&root, &sent, issues(&[]), issues(&[]), cx);
+    let to = control(&view, "button", "to", cx);
+    click(&root, to, cx);
+    shows(&root, &at_issues(&[]), cx);
+    travels(&root, Way::Back, cx);
+    shows(&root, &at_issues(&one), cx);
+}
+
+/// 4rtofl/Gasho.GPUI#852 (7): beside a page, the way back opens the panel too, and never closes it. A button to the panel
+/// open closes it, and one to another takes its place, with no step to go back.
+#[gpui::test]
+fn beside_a_page_the_way_back_opens_the_panel_and_a_button_to_it_closes_it(app: &mut TestAppContext) {
+    let kit = kit(json!({"page": [{"id": "board", "label": "板"}], "pagePanel": [{"id": "issues", "label": "Issue"}]}));
+    let (root, cx, sent) = with(app, json!([kit]));
+    let beside = |of: Option<&[(&str, &str)]>| {
+        let mut route = page("kit", "board", &[]);
+        if let Route::Plugin(place) = &mut route {
+            place.panel = of.map(|of| PagePanel {
+                id: "issues".into(),
+                params: of.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect(),
+            });
+        }
+        route
+    };
+    let is_at = |of: Option<&[(&str, &str)]>, cx: &mut VisualTestContext| {
+        root.update(cx, |root, _| assert_eq!(root.live_mut().unwrap().route, beside(of)));
+    };
+    go(&root, page("kit", "board", &[]), cx);
+    draws(
+        &root,
+        &render_last(&sent),
+        Value::Null,
+        json!([action("板", "board")]),
+        cx,
+    );
+
+    // One opened by itself.
+    let one = [("number", "12")];
+    go(&root, beside(Some(&one)), cx);
+    draws_issues(&root, &sent, issues(&[]), issues(&[]), cx);
+    goes_back(&root, cx);
+    is_at(Some(&[]), cx);
+    travels(&root, Way::Back, cx);
+    is_at(Some(&one), cx);
+
+    // A button to another: that one takes the place of the one open.
+    let other = [("number", "7")];
+    let view = draws_issues(&root, &sent, issues(&[]), issues(&other), cx);
+    let to = control(&view, "button", "to", cx);
+    click(&root, to, cx);
+    is_at(Some(&other), cx);
+    travels(&root, Way::Back, cx);
+    is_at(None, cx);
+
+    // One to what is open, whatever more it says, closes it.
+    go(&root, beside(Some(&one)), cx);
+    let view = draws_issues(&root, &sent, issues(&[]), issues(&[]), cx);
+    let to = control(&view, "button", "to", cx);
+    click(&root, to, cx);
+    is_at(None, cx);
+    travels(&root, Way::Back, cx);
+    is_at(Some(&one), cx);
 }
 
 /// The render asked for last.
