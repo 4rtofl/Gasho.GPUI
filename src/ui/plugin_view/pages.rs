@@ -388,6 +388,7 @@ impl Root {
     }
 
     fn sync_plugin_place(&mut self, at: At, cx: &mut Context<Self>) {
+        let home = self.home_scroll.clone();
         let Some(live) = self.live_mut() else { return };
         let before = live.plugin_views.pages.slot(at).take();
         let old: Vec<_> = (before.iter().flat_map(|placed| &placed.views))
@@ -399,7 +400,7 @@ impl Root {
                 .filter(|placed| placed.of == of)
                 .unwrap_or_else(|| Placed::new(of));
             if matches!(at, At::Tile(_)) {
-                placed.scroll = self.home_scroll.clone();
+                placed.scroll = home;
             }
             placed.plan = plan(live, at, &placed.of, placed.plan.picked.as_deref());
             placed.views.clear();
