@@ -4,8 +4,9 @@
 
 // Builds the tests' app part (wasm-probe, for wasm32-wasip3) with the WIT of the gasho-wasm-host that Cargo.lock pins:
 // its folder wit/ is copied from Cargo's checkout of it (`cargo metadata`), so that the probe is built for the WIT the
-// app's host is. Prints `GASHO_APP_PROBE=<the component>`, for $GITHUB_ENV: the tests of tests/app_part.rs run it, and
-// fail without it in CI.
+// app's host is. It is built once more with the WIT of plugin API 2.0 (the checkout's probe/wit-2.0/), as the plugins
+// released for it are. Prints `GASHO_APP_PROBE=<the component>` and `GASHO_APP_PROBE_2_0=<that of 2.0>`, for
+// $GITHUB_ENV: the tests of tests/app_part.rs run them, and fail without them in CI.
 //
 //   node scripts/wasm-probe.ts >>"$GITHUB_ENV"
 import { execFileSync } from "node:child_process";
@@ -22,6 +23,37 @@ export function witOf(metadata: { packages: { name: string; manifest_path: strin
   return path.join(path.dirname(host.manifest_path), "wit");
 }
 
+/** Copies `from`, the WIT of a plugin API, to `to`, with `deps` for its folder deps/. */
+function copyWit(from: string, to: string, deps: string) {
+  fs.rmSync(to, { recursive: true, force: true });
+  // wit-2.0/deps is a link to wit/deps, which Windows may check out as a file.
+  fs.cpSync(from, to, { recursive: true, filter: (file) => path.basename(file) !== "deps" });
+  fs.cpSync(deps, path.join(to, "deps"), { recursive: true });
+}
+
+/** Builds the probe with `args`, in `target`: its component. */
+function build(target: string, args: string[]): string {
+  execFileSync(
+    "cargo",
+    [
+      "build",
+      "--release",
+      "--locked",
+      "--target",
+      "wasm32-wasip3",
+      "--manifest-path",
+      path.join(probe, "Cargo.toml"),
+      "--target-dir",
+      target,
+      ...args,
+    ],
+    { stdio: ["ignore", "inherit", "inherit"] },
+  );
+  const built = path.join(target, "wasm32-wasip3", "release", "gasho_app_probe.wasm");
+  if (!fs.existsSync(built)) throw new Error(`${built} was not built`);
+  return built;
+}
+
 if (import.meta.main) {
   const metadata = JSON.parse(
     execFileSync("cargo", ["metadata", "--format-version", "1", "--locked", "--features", "canary"], {
@@ -30,15 +62,11 @@ if (import.meta.main) {
       maxBuffer: 256 << 20,
     }),
   );
-  const wit = path.join(probe, "wit");
-  fs.rmSync(wit, { recursive: true, force: true });
-  fs.cpSync(witOf(metadata), wit, { recursive: true });
-  execFileSync(
-    "cargo",
-    ["build", "--release", "--locked", "--target", "wasm32-wasip3", "--manifest-path", path.join(probe, "Cargo.toml")],
-    { stdio: ["ignore", "inherit", "inherit"] },
-  );
-  const built = path.join(probe, "target", "wasm32-wasip3", "release", "gasho_app_probe.wasm");
-  if (!fs.existsSync(built)) throw new Error(`${built} was not built`);
-  console.log(`GASHO_APP_PROBE=${built}`);
+  const wit = witOf(metadata);
+  const deps = path.join(wit, "deps");
+  copyWit(wit, path.join(probe, "wit"), deps);
+  copyWit(path.join(wit, "..", "probe", "wit-2.0"), path.join(probe, "wit-2.0"), deps);
+  const target = path.join(probe, "target");
+  console.log(`GASHO_APP_PROBE=${build(target, [])}`);
+  console.log(`GASHO_APP_PROBE_2_0=${build(path.join(target, "api-2-0"), ["--features", "api-2-0"])}`);
 }
