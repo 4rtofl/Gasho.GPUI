@@ -934,10 +934,14 @@ pub const UPDATE_ALL_NOTES: [&str; 3] = [
 ];
 
 /// What the dialog before a plugin is added says that it can do, below what it asks (gasho-web's `InstallDialog`).
-pub const INSTALL_NOTE: &str = "入れると、すぐに有効になります。できるのは、上の操作と、セッションや worktree の一覧を読むこと、自分の画面を出すことだけです。";
+pub const INSTALL_NOTE: &str = "入れると、すぐに有効になります。コマンド・リポジトリのファイル・GitHub・セッションについて、できるのは上に挙げたことだけです。セッションと worktree の一覧は、どのプラグインも読めます。";
 
 /// What it says after that of a plugin that may run commands.
 pub const INSTALL_COMMANDS_NOTE: &str = "コマンドは、working server を動かしている人の権限で動きます。";
+
+/// What it says below that of a plugin with a part on the working servers.
+pub const INSTALL_MACHINES_NOTE: &str =
+    "working server で動く部分は、すべての working server で動かします（あとから登録したものでも）。";
 
 /// A run of 「すべて更新」 of the plugins screen: what is left, the one being updated (and the request it waits for),
 /// and how each went. Each update is over when gasho-hub answers its `plugin.update`; a failure does not stop the rest.

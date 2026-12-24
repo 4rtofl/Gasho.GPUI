@@ -7,7 +7,9 @@
 //! updates and closes as the run starts; and, on the grid of cards, what a plugin asks Gasho to do before it is added
 //! (`InstallDialog`), which closes as the card starts adding it.
 
-use gasho_gpui::plugin::{self, CatalogPlugin, INSTALL_COMMANDS_NOTE, INSTALL_NOTE, UPDATE_ALL_NOTES, UpdateTarget};
+use gasho_gpui::plugin::{
+    self, CatalogPlugin, INSTALL_COMMANDS_NOTE, INSTALL_MACHINES_NOTE, INSTALL_NOTE, UPDATE_ALL_NOTES, UpdateTarget,
+};
 use gpui::{Context, FontWeight, div, prelude::*, px};
 
 use super::super::theme::*;
@@ -164,7 +166,8 @@ pub(super) fn render(d: &PluginConfirm, focus: &DialogFocus, cx: &Context<Root>)
                     INSTALL_NOTE.to_owned()
                 } else {
                     format!("{INSTALL_NOTE}{INSTALL_COMMANDS_NOTE}")
-                }),
+                })
+                .when(p.daemon, |b| b.child(INSTALL_MACHINES_NOTE)),
             "やめる",
             "入れる",
         ),
