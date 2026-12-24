@@ -822,18 +822,20 @@ impl Root {
                 let app = (self.agent.clone(), cx.weak_entity());
                 let view = cx.new(|cx| PluginView::new(INSTANCE.into(), key, "P".into(), item, open, app, cx));
                 let said = cx.subscribe(&view, Self::plugin_view_said);
+                let heads = cx.observe(&view, |_, _, _| {});
                 let held = Held {
                     view: view.clone(),
                     fields: Vec::new(),
                     embeds: embeds::Held::default(),
                     _said: said,
+                    _heads: heads,
                 };
                 self.live_mut().unwrap().plugin_views.open.insert(INSTANCE.into(), held);
                 view
             }
         };
         let n = view
-            .update(cx, |view, _| view.ask(false))
+            .update(cx, |view, _| view.ask(false, String::new()))
             .expect("no render on its way");
         self.plugin_tree_said(INSTANCE, n, Ok((tree, 1)), cx);
     }
