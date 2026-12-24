@@ -14,6 +14,7 @@
 //! feature is turned Off. What they ask of gasho-hub (their daemon parts' methods, their shared values) comes here to be
 //! sent, as what the screens ask.
 
+use crate::ui::touch::ScrollsDown as _;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -905,7 +906,7 @@ pub(super) fn bubble(live: &Live, window: &Window, cx: &mut Context<Root>) -> Op
                 anchored()
                     .position(views.menu.as_ref()?.at)
                     .snap_to_window_with_margin(px(8.))
-                    .child(menu),
+                    .child(super::touch::fit(menu, 8.)),
             )
             .with_priority(1)
             .into_any_element(),
@@ -939,11 +940,11 @@ pub(super) fn bubble(live: &Live, window: &Window, cx: &mut Context<Root>) -> Op
             .child(LOADING)
             .into_any_element(),
     };
-    let max_h = (window.viewport_size().height - px(32.)).max(px(120.));
+    let max_h = (super::touch::room(window).height - px(32.)).max(px(120.));
     let bubble = card("plugin-view")
         .w(px(WIDTH))
         .max_h(max_h)
-        .overflow_y_scroll()
+        .scroll_down()
         .p(px(12.))
         .flex()
         .flex_col()
@@ -983,7 +984,7 @@ pub(super) fn bubble(live: &Live, window: &Window, cx: &mut Context<Root>) -> Op
             anchored()
                 .position(open.at)
                 .snap_to_window_with_margin(px(8.))
-                .child(bubble),
+                .child(super::touch::fit(bubble, 8.)),
         )
         .with_priority(1)
         .into_any_element(),

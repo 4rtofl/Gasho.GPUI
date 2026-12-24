@@ -71,6 +71,7 @@ trial の機能（gasho-hub の Beta の機能だったもの）は、Gasho Cana
 | qwen-code | 定数 `OTHER_AGENTS`・`offers_agent` | Qwen Code のセッション |
 | chat-attachments | 定数 `CHAT_ATTACHMENTS` | Just Chat の入力欄へのファイルの添付 |
 | ctrl-enter-send | 定数 `CTRL_ENTER_SEND` | 設定の「一般」の「Ctrl+Enter で送信する」 |
+| touch | 定数 `TOUCH` | 指で使う端末（iPhone）で、画面を見えている範囲に収め、長押しでメニューを開き、入力欄に触れたときだけキーボードを出す。改行キーはいつも改行するので、「Ctrl+Enter で送信する」は出さない。指で使う端末でなければ、Canary でも今と同じ |
 | github-ref-cards | 定数 `GITHUB_REF_CARDS` | 返答の Issue・PR の番号のリンクと、ポインターを置くと出るカード |
 | session-stopped-reaction | `stopped_trigger`・`stopped_conditions`・`stopped_event`・定数 `STOPPED_FOLDER` | セッションが質問で止まったとき・ターンを終えたときに動く Reaction の、きっかけ・条件・フォルダー・起動の記録の文。Gasho では「この版の Gasho では読めないきっかけ」になる |
 | cvp-model-label | 定数 `CVP_MODEL_LABEL` | Cyber Verification Program のセッションのモデル名の後ろの「CVP」と、アカウントの一覧の「CVP が有効」 |

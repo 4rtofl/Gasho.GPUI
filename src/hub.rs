@@ -382,6 +382,16 @@ async fn check_health_by(agent: &Agent, url: &str, lead: Lead) -> Result<(), Err
     Ok(())
 }
 
+/// Whether the gasho-hub at `url` allows no connection from this device's network: it answers all that an address asks
+/// which its `GASHO_ALLOW_NETS` does not have with 403 and "forbidden", not in JSON.
+pub async fn shuts_out(agent: &Agent, url: &str) -> bool {
+    let Ok(url) = normalize_url(url) else { return false };
+    let Ok(mut response) = agent.get(format!("{url}/api/health")).call().await else {
+        return false;
+    };
+    response.status() == 403 && read_body(&mut response).is_ok_and(|body| body.trim() == "forbidden")
+}
+
 async fn well_known(agent: &Agent, url: &str, lead: Lead) -> Result<String, Error> {
     let mut response = lead
         .get(agent, &format!("{url}{WELL_KNOWN_PATH}"))

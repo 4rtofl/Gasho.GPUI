@@ -34,6 +34,7 @@ use super::rich_text::{CODE_ROOM, Inlines, Link, Piece, RichText, Title, rich_te
 use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{BUTTON_KEYS, Stop, act};
 use super::theme::*;
+use super::touch::ScrollsAcross as _;
 use super::{Detail, MediaEntry, Root, trial};
 
 /// How long a copy button says it copied (`useCopy`).
@@ -588,7 +589,7 @@ impl Md<'_> {
                     .debug_selector(|| "code-scroll".into())
                     .rounded_b(px(RADIUS_XL))
                     .flex()
-                    .overflow_x_scroll()
+                    .scroll_across()
                     .map(sideways_only)
                     .child(
                         div()
@@ -677,7 +678,7 @@ impl Md<'_> {
             .id(SharedString::from(format!("{key}-table")))
             .min_w_0()
             .flex()
-            .overflow_x_scroll()
+            .scroll_across()
             .map(sideways_only)
             .rounded(px(RADIUS_LG))
             .border_1()
@@ -733,7 +734,7 @@ pub(super) fn figure_table(key: &str, table: &reply_visual::Table, picks: &TextP
                 .id(SharedString::from(format!("{key}-table")))
                 .min_w_0()
                 .flex()
-                .overflow_x_scroll()
+                .scroll_across()
                 .map(sideways_only)
                 .text_size(px(12.5))
                 .child(TableFit {
