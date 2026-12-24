@@ -508,12 +508,12 @@ pub(super) fn lit(live: &Live, machine: &MachineInfo, session: &SessionInfo, pan
 /// The worktree whose tabs are on the screen: its working server and its folder, and the plugin's view open there.
 pub(super) fn tabs_of(live: &Live) -> Option<(&str, &str, Option<&PluginAt>)> {
     match &live.route {
-        Route::PluginTab { machine, path, view } => Some((machine, path, Some(view))),
-        Route::Worktree { machine, path } => Some((machine, path, None)),
+        Route::PluginTab { machine, path, view } => Some((machine.as_str(), path.as_str(), Some(view))),
+        Route::Worktree { machine, path } => Some((machine.as_str(), path.as_str(), None)),
         _ => {
             let (machine, session) = live.open_session()?;
             let path = session.worktree.as_ref().map_or(&session.cwd, |w| &w.path);
-            Some((&machine.id, path, None))
+            Some((machine.id.as_str(), path.as_str(), None))
         }
     }
 }

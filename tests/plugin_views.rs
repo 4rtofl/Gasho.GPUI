@@ -720,5 +720,5 @@ fn the_tabs_of_a_worktree_are_read_from_a_tree() {
             },
         ]
     );
-    assert_eq!(added_tabs(&json!({"nodes": []})), []);
+    assert!(added_tabs(&json!({"nodes": []})).is_empty());
 }

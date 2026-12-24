@@ -11,12 +11,14 @@
 //! They are asked for the session and the worktree on the screen alone; again as the plugin says that it changed, and,
 //! of a session, as its state changes. While the working server is away, what it gave last stays.
 
+use gasho_gpui::plugin::PluginDaemonState;
 use gasho_gpui::plugin_views::{self, Contributed, SESSION_HEADER, ViewFor, ViewOpen, adds_to_list, contributed};
 use gasho_gpui::state::SessionInfo;
 use gpui::{AnyElement, App, Context, Entity, SharedString, div, prelude::*};
 
 use super::super::{Live, Root, Screen};
 use super::panels::{drawn_on, tabs_of};
+use super::plugin;
 use super::view::PluginView;
 
 /// The places, as gasho-plugin.json `wasm.contributes` names them.
@@ -54,7 +56,7 @@ impl Added {
             .flat_map(|view| {
                 let view = view.read(cx);
                 let plugin = &view.key.plugin;
-                view.tabs.iter().map(|tab| (plugin.clone(), tab.clone()))
+                view.tabs.iter().map(move |tab| (plugin.clone(), tab.clone()))
             })
             .collect()
     }
@@ -100,9 +102,11 @@ impl Root {
         let mut wanted = Vec::new();
         let mut add = |place: &str, view_for: ViewFor| {
             let machine = view_for.machine().unwrap_or_default();
-            let away = (live.machines.list.iter()).any(|m| m.id == machine && !m.connected);
+            let off = (live.machines.list.iter()).any(|m| m.id == machine && !m.connected);
             for item in contributed(&live.machines.plugins, place, true) {
                 let stays = || {
+                    let part = plugin(live, &item.plugin).and_then(|info| info.daemon.get(machine));
+                    let away = off || part.is_some_and(|part| part.state == PluginDaemonState::Offline);
                     let mut open = live.plugin_views.added.open.iter();
                     away && open.any(|open| open.item == item && open.view_for == view_for)
                 };

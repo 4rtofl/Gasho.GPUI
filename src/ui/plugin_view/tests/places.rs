@@ -188,9 +188,17 @@ fn the_header_is_read_again_as_the_session_s_state_changes(app: &mut TestAppCont
         bounds("meta-plugin-kit", cx).is_none(),
         "the other session's is not here"
     );
-    assert_eq!(read(&sent, "session-header")["sessionId"], "s2");
-    // One that cannot be read shows nothing.
+    let wire = read(&sent, "session-header");
+    assert_eq!(wire["sessionId"], "s2");
+    gives(&root, &wire, one(button("s2 の", "a")), cx);
+    assert!(bounds("meta-plugin-kit", cx).is_some());
+    // As it cannot be read, there is nothing, nor why.
     refresh(&root, cx);
+    let wire = read(&sent, "session-header");
+    let failed = json!({"type": "plugin.view.tree", "requestId": wire["requestId"], "error": "だめでした"});
+    says(&root, failed, cx);
+    redraw(&root, cx);
+    assert!(bounds("meta-plugin-kit", cx).is_none());
     has(&root, json!([]), cx);
     root.update(cx, |root, _| {
         assert_eq!(root.live_mut().unwrap().plugin_views.all().count(), 0);
@@ -277,7 +285,16 @@ fn over(ids: &[&str], cx: &mut VisualTestContext) -> Vec<String> {
     let mut there: Vec<_> = (ids.iter())
         .filter_map(|id| Some((bounds(id, cx)?, (*id).to_owned())))
         .collect();
-    there.sort_by_key(|(at, _)| (at.top(), at.left()));
+    // In the order they are read: those of a line are in the middle of it, whatever their heights.
+    there.sort_by(|(a, _), (b, _)| {
+        let (a, b) = (a.center(), b.center());
+        let apart = f32::from(a.y - b.y);
+        if apart.abs() > 8. {
+            apart.total_cmp(&0.)
+        } else {
+            f32::from(a.x).total_cmp(&f32::from(b.x))
+        }
+    });
     there.into_iter().map(|(_, id)| id).collect()
 }
 
