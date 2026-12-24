@@ -33,6 +33,8 @@ mod ends;
 mod fills;
 /// The header of a view's tree since plugin API 2.2 (4rtofl/Gasho.GPUI#852).
 mod heads;
+/// What the places of the views know of the screen for them (4rtofl/Gasho.GPUI#852).
+mod here;
 /// How a view goes on while it shows (4rtofl/Gasho.GPUI#861).
 mod life;
 /// The sidebar's sessions in a plugin's categories (4rtofl/Gasho.GPUI#845).
