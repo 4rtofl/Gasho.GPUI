@@ -3693,12 +3693,13 @@ impl Root {
         };
         let stop = (detail.stops.focused_stop(window)).or_else(|| self.marked_focused(detail, window, cx));
         if let Some(stop) = stop {
-            let scroll = if live.shown_turns().is_some() {
-                &detail.paging.scroll
+            // Out from under the message box, which lies over the end of either.
+            let (scroll, covered) = if live.shown_turns().is_some() {
+                (&detail.paging.scroll, px(detail::under_composer(live)))
             } else {
-                &detail.scroll
+                (&detail.scroll, detail.composer_height)
             };
-            tab_stops::reveal(stop.bounds(), [scroll]);
+            tab_stops::reveal_above(stop.bounds(), scroll, covered);
         } else if let Some(stop) = detail.over.focused_stop(window) {
             tab_stops::reveal(stop.bounds(), &stop.within);
         } else if let Some((focus, inner)) = detail.focused_question(window) {

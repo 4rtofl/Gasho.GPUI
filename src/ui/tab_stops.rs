@@ -215,18 +215,26 @@ impl Stops {
 /// than it, to its bottom when it is under it.
 pub(super) fn reveal<'a>(mut bounds: Bounds<Pixels>, scrolls: impl IntoIterator<Item = &'a ScrollHandle>) {
     for scroll in scrolls {
-        let viewport = scroll.bounds();
-        let mut offset = scroll.offset();
-        let delta = if bounds.top() < viewport.top() || bounds.size.height > viewport.size.height {
-            viewport.top() - bounds.top()
-        } else {
-            (viewport.bottom() - bounds.bottom()).min(px(0.))
-        };
-        let y = (offset.y + delta).clamp(-scroll.max_offset().y, px(0.));
-        bounds.origin.y += y - offset.y;
-        offset.y = y;
-        scroll.set_offset(offset);
+        bounds.origin.y += reveal_above(bounds, scroll, px(0.));
     }
+}
+
+/// As [`reveal`], in `scroll` alone, whose last `covered` pixels something is drawn over: `bounds` is brought above
+/// them (`scroll-padding-bottom`). How far it moved.
+pub(super) fn reveal_above(bounds: Bounds<Pixels>, scroll: &ScrollHandle, covered: Pixels) -> Pixels {
+    let mut viewport = scroll.bounds();
+    viewport.size.height = (viewport.size.height - covered).max(px(0.));
+    let mut offset = scroll.offset();
+    let delta = if bounds.top() < viewport.top() || bounds.size.height > viewport.size.height {
+        viewport.top() - bounds.top()
+    } else {
+        (viewport.bottom() - bounds.bottom()).min(px(0.))
+    };
+    let y = (offset.y + delta).clamp(-scroll.max_offset().y, px(0.));
+    let moved = y - offset.y;
+    offset.y = y;
+    scroll.set_offset(offset);
+    moved
 }
 
 /// As [`reveal`], of what scrolls sideways (`inline: "nearest"`).
