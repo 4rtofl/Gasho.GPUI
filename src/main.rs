@@ -31,8 +31,15 @@ fn main() {
         return;
     }
     web_host::tell_panics();
-    // One thread: more need a nightly Rust, and a page that is cross-origin isolated.
-    run(gpui_platform::single_threaded_web());
+    // One thread: more need a nightly Rust, and a page that is cross-origin isolated. The browser's fonts draw the emoji,
+    // and the Hangul and the Chinese characters Gen Interface JP lacks; no other symbol (`ui::fonts`).
+    run(gpui::Application::with_platform(std::rc::Rc::new(
+        gpui_platform_web::WebPlatform::new_with_backend_and_font_fallback(
+            false,
+            gpui_platform_web::WebBackendPreference::Auto,
+            gpui_platform_web::CanvasFontFallback::EmojiAndCjk,
+        ),
+    )));
 }
 
 fn run(app: gpui::Application) {

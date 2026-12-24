@@ -77,7 +77,7 @@ const SNAPSHOT = {
 };
 const ENTRIES = [
   { uuid: "u1", ts: new Date(NOW - 120_000).toISOString(), role: "user", blocks: [{ type: "text", text: "ビルドが落ちています。直してください。" }] },
-  { uuid: "a1", ts: new Date(NOW - 60_000).toISOString(), role: "assistant", blocks: [{ type: "text", text: "原因は `Cargo.lock` の版の違いでした。\n\n- 版を合わせました\n- CI を流し直しています" }] },
+  { uuid: "a1", ts: new Date(NOW - 60_000).toISOString(), role: "assistant", blocks: [{ type: "text", text: "原因は `Cargo.lock` の版の違いでした。\n\n- 版を合わせました\n- CI を流し直しています\n\n記号：✻ ✕ ✔ ❯ ➜ ⠋ ⠙ ✅\n\n한국어로 답합니다\n\n这里发现错误，请检查" }] },
 ];
 
 /** What the page told its gashoHost. */

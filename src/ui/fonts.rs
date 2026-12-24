@@ -28,11 +28,17 @@ const GEN_INTERFACE_JP_FILES: [&[u8]; 3] = [
 
 /// [`MONO`](super::theme::MONO) on the web, where the app has no fonts but its own: Liberation Mono 2.1.5's
 /// (<https://github.com/liberationfonts/liberation-fonts>; SIL OFL 1.1, `assets/licenses/liberation-fonts-OFL.txt`).
-#[cfg(target_family = "wasm")]
+#[cfg(any(target_family = "wasm", test))]
 const LIBERATION_MONO_FILES: [&[u8]; 2] = [
     include_bytes!("../../assets/fonts/LiberationMono-Regular.ttf"),
     include_bytes!("../../assets/fonts/LiberationMono-Bold.ttf"),
 ];
+
+/// The symbols neither of the two above has (✻, ✕, ❯, the braille of a spinner), on the web alone: the text system looks
+/// for what a font lacks in every font added. DejaVu Sans 2.37 (<https://dejavu-fonts.github.io/>; Bitstream Vera's
+/// license and Arev's, `assets/licenses/dejavu-fonts-LICENSE.txt`).
+#[cfg(any(target_family = "wasm", test))]
+const DEJAVU_SANS_FILE: &[u8] = include_bytes!("../../assets/fonts/DejaVuSans.ttf");
 
 /// What gasho-web's `--font-sans` falls back to after Gen Interface JP, in its order.
 const STAND_INS: [&str; 3] = ["Hiragino Sans", "Noto Sans JP", "Yu Gothic UI"];
@@ -55,9 +61,9 @@ pub fn load(cx: &App) {
     SANS.get_or_init(|| family);
     #[cfg(target_family = "wasm")]
     {
-        let files = LIBERATION_MONO_FILES.iter().map(|&file| Cow::Borrowed(file)).collect();
-        if let Err(e) = cx.text_system().add_fonts(files) {
-            eprintln!("Liberation Mono を読み込めませんでした: {e:#}");
+        let files = LIBERATION_MONO_FILES.into_iter().chain([DEJAVU_SANS_FILE]);
+        if let Err(e) = cx.text_system().add_fonts(files.map(Cow::Borrowed).collect()) {
+            eprintln!("Liberation Mono と DejaVu Sans を読み込めませんでした: {e:#}");
         }
     }
 }
@@ -260,6 +266,54 @@ mod tests {
             parts(&cjk_in_sans(text, vec![run(text.len(), "Menlo")])),
             [(text.len(), "Menlo")]
         );
+    }
+
+    /// The characters of the app's own text: its source without the comments and the tests.
+    fn drawn(dir: &std::path::Path, found: &mut std::collections::BTreeMap<char, String>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_str().unwrap();
+            if path.is_dir() {
+                drawn(&path, found);
+            } else if name.ends_with(".rs") && !name.ends_with("tests.rs") {
+                let source = std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
+                let app = source.split("#[cfg(test)]\nmod tests {").next().unwrap();
+                for line in app.lines().filter(|line| !line.trim_start().starts_with("//")) {
+                    let code = line.split(" // ").next().unwrap();
+                    for c in code.chars().filter(|c| !c.is_ascii()) {
+                        found.entry(c).or_insert_with(|| path.display().to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    // On the web, a character none of the app's fonts has is a □, but for those the browser's fonts draw: the emoji, and
+    // the Hangul and the Chinese characters (`main`).
+    #[test]
+    fn the_fonts_of_the_web_have_every_symbol_the_app_draws() {
+        let files = [GEN_INTERFACE_JP_FILES[0], LIBERATION_MONO_FILES[0], DEJAVU_SANS_FILE];
+        let faces = files.map(|file| ttf_parser::Face::parse(file, 0).unwrap());
+        let by_browser = |c: char| {
+            matches!(c, '⏰' | '⏳' | '✋' | '\u{1F000}'..='\u{1FFFF}')
+                || matches!(c, '\u{1100}'..='\u{11FF}' | '\u{AC00}'..='\u{D7FF}')
+                || matches!(c, '\u{3400}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}' | '\u{20000}'..='\u{3FFFF}')
+        };
+        // Neither is drawn: they say how the character before them is.
+        let unseen = |c: char| matches!(c, '\u{200B}'..='\u{200D}' | '\u{FE0E}' | '\u{FE0F}');
+
+        let mut found = std::collections::BTreeMap::new();
+        drawn(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut found,
+        );
+        assert!(found.contains_key(&'✻'), "the source is read");
+        // What the agents write in their replies.
+        for c in "✔✘❯➜➤⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏".chars() {
+            found.insert(c, "a reply".into());
+        }
+        found.retain(|&c, _| !by_browser(c) && !unseen(c) && faces.iter().all(|face| face.glyph_index(c).is_none()));
+        assert_eq!(found, std::collections::BTreeMap::new());
     }
 
     #[test]

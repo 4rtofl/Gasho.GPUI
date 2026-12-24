@@ -395,7 +395,7 @@ ael.Component("gpui") {
 }
 
 impl.Bind(ref.component("gpui")) {
-    packages = ["gpui_platform", "egpui"]
+    packages = ["gpui_platform", "gpui_platform_web", "egpui"]
 }
 
 ael.Component("http_stack") {
