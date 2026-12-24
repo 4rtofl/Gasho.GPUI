@@ -452,11 +452,10 @@ fn a_finger_on_the_message_box_does_not_pull_the_handle_hidden_under_it() {
     bring(&root, cx, "g2-pull", over.center().y);
     let (from, way) = handle(cx);
     assert!(over.contains(&from), "{from:?} in {over:?}");
-    let next = hub(&root, cx, &["session.input"]);
+    let _hub = hub(&root, cx, &["session.input"]);
     settle(&root, cx);
     finger(&root, cx, from, point(way * 0.97, px(0.)), TouchPhase::Ended);
     assert!(!the_card().is_sent());
-    drop(next);
 }
 
 // 完了の条件 2: as with the mouse, by the slider's value and by a tap; elsewhere on it the conversation scrolls.

@@ -27,6 +27,7 @@ mod scene;
 mod send;
 mod sound;
 mod themed;
+mod touch;
 #[cfg(all(test, target_os = "linux"))]
 mod window_tests;
 

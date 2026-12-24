@@ -678,7 +678,8 @@ pub(super) fn render_conversation(
                 .right(px(THICKNESS))
                 .bottom_0()
                 .block_mouse_except_scroll()
-                .on_mouse_down(MouseButton::Left, cx.listener(Root::press_over_conversation)),
+                .on_mouse_down(MouseButton::Left, cx.listener(Root::press_over_conversation))
+                .child(Root::touch_over_conversation()),
         )
         .child(behind_composer())
         .child(composer)
