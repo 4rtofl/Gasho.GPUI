@@ -6,7 +6,10 @@
 //! gasho-hub no longer knows the token. On a computer, on a thread of its own ([`native`]); on the web, where there is
 //! no other thread, in a task of the page's ([`web`]), which does what [`link`] says.
 
+use std::fmt;
 use std::time::Duration;
+
+use serde::Deserialize;
 
 use crate::hub::{self, Error, ProtocolMismatch};
 use crate::state::{ClientToHub, HubToClient};
@@ -67,6 +70,8 @@ pub enum Event {
     Connecting,
     Connected,
     Message(HubToClient),
+    /// A message came that this app cannot read: it is skipped, and the connection goes on.
+    Unreadable(Unreadable),
     /// The connection was lost or could not be made: the thread tries again after a wait.
     Reconnecting {
         error: String,
@@ -76,6 +81,85 @@ pub enum Event {
     /// gasho-hub's protocol, read before each connection of a client started with [`Client::start_checked`]: whether
     /// this app cannot use it. The connection goes on either way, as gasho-web's.
     Protocol(Option<ProtocolMismatch>),
+}
+
+/// Why a message of gasho-hub could not be read. It goes to the log, so it has nothing of what the message holds, which
+/// may be of a conversation, or a token.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Unreadable {
+    /// Its `type`, where that is one this app knows.
+    kind: Option<String>,
+    why: String,
+}
+
+impl Unreadable {
+    fn of(text: &str, error: &serde_json::Error) -> Self {
+        #[derive(Deserialize)]
+        struct Typed {
+            r#type: String,
+        }
+        // Any other type is read as `Unrecognized`, whatever comes with it.
+        let known = |kind: &String| {
+            let alone = serde_json::from_value(serde_json::json!({ "type": kind }));
+            !matches!(alone, Ok(HubToClient::Unrecognized))
+        };
+        Self {
+            kind: (serde_json::from_str(text).ok())
+                .map(|Typed { r#type }| r#type)
+                .filter(known),
+            why: why(error),
+        }
+    }
+
+    /// Whether it is the list of the working servers and their sessions, which each connection begins with.
+    pub fn is_snapshot(&self) -> bool {
+        self.kind.as_deref() == Some("snapshot")
+    }
+}
+
+impl fmt::Display for Unreadable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let kind = self.kind.as_deref().unwrap_or("type は不明");
+        write!(
+            f,
+            "Gasho サーバーからのメッセージを読めませんでした（{kind}）: {}",
+            self.why
+        )
+    }
+}
+
+/// What `error` says without the value it is of, which serde quotes: only of the errors whose other words are the code's
+/// own, and without the place, so that the same error reads the same in each message.
+fn why(error: &serde_json::Error) -> String {
+    if !error.is_data() {
+        return "JSON として読めません".into();
+    }
+    let text = error.to_string();
+    let place = format!(" at line {} column {}", error.line(), error.column());
+    let text = text.strip_suffix(&place).unwrap_or(&text);
+    if text.starts_with("missing field `") || text.starts_with("duplicate field `") {
+        return text.into();
+    }
+    // The value may read as the rest of an error does: what was expected is after the last of these words.
+    match text.rsplit_once(", expected ") {
+        Some((found, expected))
+            if ["invalid type: ", "invalid value: ", "unknown variant `"]
+                .iter()
+                .any(|known| found.starts_with(known)) =>
+        {
+            let found = found.split(['`', '"']).next().unwrap_or_default();
+            format!("{}, expected {expected}", found.trim_end())
+        }
+        _ => "形が違います".into(),
+    }
+}
+
+/// What `text`, a message of gasho-hub, tells the screen.
+fn read(text: &str) -> Event {
+    match serde_json::from_str(text) {
+        Ok(message) => Event::Message(message),
+        Err(error) => Event::Unreadable(Unreadable::of(text, &error)),
+    }
 }
 
 /// What waits to be sent on the connection, in order.
