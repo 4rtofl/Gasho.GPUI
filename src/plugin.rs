@@ -1302,13 +1302,13 @@ pub fn status_of(
         }
         return out;
     };
-    // One that Gasho took in is to be removed, and not updated: its `note` says so.
-    let old = info.manifest.of_the_old_make() && !ABSORBED_PLUGINS.contains(&info.id.as_str());
-    if let Some(why) = if old { info.not_run() } else { info.error.as_deref() } {
+    // One that Gasho took in is to be removed, whatever stops it: its `note` says so.
+    let why = info.not_run().filter(|_| !ABSORBED_PLUGINS.contains(&info.id.as_str()));
+    if let Some(why) = why {
         out.push((why.to_owned(), Tone::Error));
     }
     // How a daemon.js stands on the working servers is the same matter.
-    if info.enabled && entry.daemon && !old {
+    if info.enabled && entry.daemon && !info.manifest.of_the_old_make() {
         let states: Vec<Option<PluginDaemonState>> =
             machines.iter().map(|m| info.daemon.get(*m).map(|d| d.state)).collect();
         if states.contains(&Some(PluginDaemonState::Failed)) {
