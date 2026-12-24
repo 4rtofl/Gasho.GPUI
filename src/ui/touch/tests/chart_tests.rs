@@ -12,9 +12,9 @@ use super::field_tests::{page_to, with_figure};
 use super::list_tests::moved;
 use super::*;
 
-/// Where nothing is, beside the page's text.
+/// Where nothing is, beside the page's text; the scrollbar is at its other side.
 fn elsewhere(figure: Bounds<Pixels>) -> Point<Pixels> {
-    point(px(WIDTH - 3.), figure.top() - px(30.))
+    point(px(3.), figure.top() - px(30.))
 }
 
 fn pointer(cx: &mut VisualTestContext) -> Point<Pixels> {
@@ -119,12 +119,29 @@ fn what_a_touch_on_a_chart_tells_stays_until_something_else_is_touched() {
         settle(&root, cx);
         assert!(!written.says(VALUE), "it was told all along: {block}");
 
-        tap(cx, elsewhere(bounds));
-        settle(&root, cx);
-        written.clear();
-        tap(cx, at);
-        settle(&root, cx);
-        assert!(written.says(VALUE), "it had gone, and is told anew: {block}");
+        // The page goes from under the pointer by all but the first; a touch on its scrollbar takes it far.
+        let across = point(px(WIDTH - 3.), elsewhere(bounds).y);
+        let ways: [(&str, &dyn Fn(&mut VisualTestContext)); 4] = [
+            ("touched beside it", &|cx| tap(cx, elsewhere(bounds))),
+            ("touched on the scrollbar", &|cx| tap(cx, across)),
+            ("scrolled over it", &|cx| moved(cx, true, at, point(px(0.), px(-300.)))),
+            ("scrolled beside it", &|cx| {
+                moved(cx, true, elsewhere(bounds), point(px(0.), px(300.)))
+            }),
+        ];
+        for (how, go) in ways {
+            go(cx);
+            settle(&root, cx);
+            let again = figure(&root, cx, &block);
+            assert!(
+                (again.top() - bounds.top()).abs() < px(1.),
+                "{again:?}, {bounds:?}: {how}, {block}"
+            );
+            written.clear();
+            tap(cx, at);
+            settle(&root, cx);
+            assert!(written.says(VALUE), "it had gone, and is told anew: {how}, {block}");
+        }
     }
 }
 

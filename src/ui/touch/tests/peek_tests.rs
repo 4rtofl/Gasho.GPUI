@@ -88,18 +88,17 @@ fn what_another_plugin_asks_for_opens_in_place_of_the_first() {
     let mut app = TestAppContext::single();
     let (root, cx) = window_of_plugins(&mut app, true);
     let buttons = buttons(cx);
-    let near = |card: Bounds<Pixels>, button: Bounds<Pixels>| {
-        card.top() - button.bottom() < px(20.) && button.top() - card.bottom() < px(20.)
-    };
+    let close = |gap: Pixels| gap >= px(0.) && gap < px(20.);
+    // There is no room for it under the last, which is by the window's foot.
     let (first, last) = (buttons[0], buttons[buttons.len() - 1]);
     tap(cx, first.center());
     settle(&root, cx);
     let card = laid(cx, CARD);
-    assert!(near(card, first) && !near(card, last), "{card:?}, {first:?}, {last:?}");
+    assert!(close(card.top() - first.bottom()), "under {first:?}: {card:?}");
     tap(cx, last.center());
     settle(&root, cx);
     let card = laid(cx, CARD);
-    assert!(near(card, last) && !near(card, first), "{card:?}, {first:?}, {last:?}");
+    assert!(close(last.top() - card.bottom()), "over {last:?}: {card:?}");
 }
 
 // 完了の条件 9.
