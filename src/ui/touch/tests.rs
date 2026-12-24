@@ -690,6 +690,27 @@ fn what_was_touched_is_not_left_lit_nor_its_tooltip_shown() {
     assert!(cx.debug_bounds("tooltip").is_none());
 }
 
+/// Whether the sidebar drew its ground under the pointer, once a repository's heading was touched and let go.
+fn sidebar_lit_after_a_tap(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
+    root.update(cx, |root, cx| root.open_drawer(cx));
+    settle(root, cx);
+    let at = laid(cx, "heading-m1\u{1f}/r2").center();
+    tap(cx, at);
+    settle(root, cx);
+    cx.debug_bounds("sidebar-hover-list").is_some()
+}
+
+// 完了の条件 9, and 10: egpui's sidebar lights what was come over once it is drawn next, the finger gone by then.
+#[test]
+fn the_sidebar_is_not_left_lit_where_it_was_touched() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, true, 0);
+    assert!(!sidebar_lit_after_a_tap(&root, cx));
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, false, 0);
+    assert!(sidebar_lit_after_a_tap(&root, cx), "as under a mouse");
+}
+
 // 完了の条件 10: the same window, 402 across, on a device not used by touch.
 #[test]
 fn a_narrow_window_not_used_by_touch_is_drawn_and_pressed_as_before() {
