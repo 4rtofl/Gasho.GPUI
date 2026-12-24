@@ -34,7 +34,7 @@ impl Request {
 pub struct Reply {
     pub status: u16,
     pub headers: Vec<(String, String)>,
-    pub body: String,
+    pub body: Vec<u8>,
 }
 
 impl Reply {
@@ -149,8 +149,8 @@ fn write_reply(mut stream: TcpStream, reply: Reply) {
     if !framed {
         out.push_str(&format!("content-length: {}\r\n", reply.body.len()));
     }
-    out.push_str(&format!("connection: close\r\n\r\n{}", reply.body));
-    let _ = stream.write_all(out.as_bytes());
+    out.push_str("connection: close\r\n\r\n");
+    let _ = stream.write_all(&[out.as_bytes(), &reply.body].concat());
 }
 
 /// A URL nothing listens at.

@@ -33,6 +33,8 @@ pub(super) enum Press {
     /// Of 100.
     Volume(u16),
     Speed(f64),
+    /// Over the whole screen, or back from it.
+    FullScreen,
 }
 
 pub(super) type OnPress = Rc<dyn Fn(Press, &mut Window, &mut App)>;
@@ -44,10 +46,12 @@ pub(super) struct Played {
     pub(super) length: f64,
     pub(super) volume: u16,
     pub(super) speed: f64,
+    /// Whether it is over the whole screen; none of what is not shown there.
+    pub(super) full: Option<bool>,
 }
 
 /// 「1:05」, and 「1:02:05」 from an hour on.
-fn clock(seconds: f64) -> String {
+pub(super) fn clock(seconds: f64) -> String {
     let seconds = seconds as u64;
     let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
     if hours > 0 {
@@ -114,6 +118,31 @@ pub(super) fn controls(played: &Played, volume_focus: &FocusHandle, press: &OnPr
                 ))),
         )
         .child(speeds(played.speed, press))
+        .children(played.full.map(|full| full_screen(full, press)))
+}
+
+/// The button that has it take the whole screen, or puts it back.
+fn full_screen(full: bool, press: &OnPress) -> impl IntoElement + use<> {
+    let (name, tip) = if full {
+        ("minimize", "全画面をやめる")
+    } else {
+        ("maximize", "全画面")
+    };
+    let press = press.clone();
+    div()
+        .id("player-full-screen")
+        .debug_selector(|| "player-full-screen".into())
+        .tooltip(tooltip::text(tip))
+        .size(px(28.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(RADIUS_LG))
+        .cursor_pointer()
+        .hover_now(|b| b.bg(SURFACE_RAISED()))
+        .child(icon(name, 16., MUTED_FG()))
+        .on_click(move |_, window, cx| press(Press::FullScreen, window, cx))
 }
 
 /// The speeds, side by side.

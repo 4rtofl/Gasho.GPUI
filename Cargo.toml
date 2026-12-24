@@ -44,7 +44,15 @@ serde = { version = "1", features = ["derive"] }
 # The check of a reply's `gasho-ui` block (src/reply_visual/check.rs) reads its JSON as JavaScript does: the keys in their
 # order, the numbers to the last bit. gpui 0.3.0 already has `preserve_order` on.
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
-# The sounds Gasho Canary's Viewer plays (src/ui/file_viewer/audio.rs), read without the OS: mp3, wav, m4a and flac.
+# What Gasho Canary's Viewer plays a video by (src/ui/file_viewer/video), read without the OS but for H.264: `image` has
+# the picture GPUI draws, `opus-pure` and `rusty_vp9` decode what a webm has, and `re_mp4` tells what is where in an mp4
+# and a mov. `image` is the version gpui 0.3.0 already brings in Cargo.lock.
+image = { version = "0.25", default-features = false, optional = true }
+opus-pure = { version = "0.2.6", optional = true }
+re_mp4 = { version = "0.6.0", optional = true }
+rusty_vp9 = { version = "0.4.0", optional = true }
+# The sounds Gasho Canary's Viewer plays (src/ui/file_viewer/audio.rs), read without the OS: mp3, wav, m4a and flac. And
+# those of a video (src/ui/file_viewer/video/voice.rs): AAC, and the Vorbis of a webm, which it reads as well.
 symphonia = { version = "0.6.1", default-features = false, features = [
     "aac",
     "adpcm",
@@ -52,8 +60,10 @@ symphonia = { version = "0.6.1", default-features = false, features = [
     "all-meta",
     "flac",
     "isomp4",
+    "mkv",
     "mp3",
     "pcm",
+    "vorbis",
     "wav",
 ], optional = true }
 tungstenite = { version = "0.30", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
@@ -75,10 +85,14 @@ ashpd = { version = "0.13", default-features = false, features = ["async-io", "s
 objc = "0.2"
 
 # On Windows, also the app icon's badge (src/app_badge.rs), the taskbar's overlay icon: `Win32_UI_Shell` and
-# `Win32_System_Com`, features of the same `windows`, which bring no crate to Cargo.lock.
+# `Win32_System_Com`; and the H.264 Gasho Canary's Viewer plays (src/ui/file_viewer/video/h264/media_foundation.rs):
+# `Win32_Media_MediaFoundation` and `Win32_System_LibraryLoader`. Features of the same `windows`, they bring no crate to
+# Cargo.lock.
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.61", features = [
+    "Win32_Media_MediaFoundation",
     "Win32_System_Com",
+    "Win32_System_LibraryLoader",
     "Win32_System_Time",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
@@ -111,7 +125,17 @@ default = ["just-chat"]
 just-chat = ["dep:gasho-gpui-just-chat"]
 # Gasho Canary (docs/canary.md): its own name, ids, icon and settings, and the trial features. Without it, Gasho.
 # wasm-plugins' app parts run with gasho-wasm-host (wasmtime), which Gasho is built without.
-canary = ["dep:gasho-wasm-host", "dep:futures", "dep:tokio", "dep:cpal", "dep:symphonia"]
+canary = [
+    "dep:cpal",
+    "dep:futures",
+    "dep:gasho-wasm-host",
+    "dep:image",
+    "dep:opus-pure",
+    "dep:re_mp4",
+    "dep:rusty_vp9",
+    "dep:symphonia",
+    "dep:tokio",
+]
 
 [dependencies.gasho-gpui-just-chat]
 path = "plugins/just-chat"
@@ -119,6 +143,13 @@ optional = true
 
 [workspace]
 members = ["plugins/just-chat"]
+
+# What decodes a video, a picture after another, is too slow for it in a debug build.
+[profile.dev.package.opus-pure]
+opt-level = 3
+
+[profile.dev.package.rusty_vp9]
+opt-level = 3
 
 [profile.release.package.gasho-gpui]
 strip = "symbols"

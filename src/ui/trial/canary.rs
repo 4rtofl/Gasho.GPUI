@@ -168,6 +168,34 @@ pub(in crate::ui) fn close_file(detail: &mut Detail) {
     viewer::close(detail);
 }
 
+/// A video of the Viewer goes back in it from the whole screen: whether it was over it.
+pub(in crate::ui) fn leave_full_screen(root: &mut Root, window: &Window, cx: &mut Context<Root>) -> bool {
+    root.leave_viewed_full_screen(window, cx)
+}
+
+/// The first pictures of the videos Claude sent (4rtofl/Gasho.Epic#1268) are read with the images it sent…
+pub(in crate::ui) fn read_covers(root: &mut Root, cx: &mut Context<Root>) {
+    root.read_covers(cx);
+}
+
+/// …those that could not be, once more after this…
+pub(in crate::ui) fn forget_failed_covers(detail: &mut Detail) {
+    viewer::forget_failed_covers(detail);
+}
+
+/// …and open them in the Viewer from the conversation, `height` high in it: none of a video that is not played, which is
+/// listed with the other files.
+pub(in crate::ui) fn video_card(
+    detail: &Detail,
+    id: &str,
+    path: &str,
+    height: f32,
+    scale: f32,
+    cx: &Context<Root>,
+) -> Option<AnyElement> {
+    viewer::video_card(detail, id, path, height, scale, cx)
+}
+
 pub(in crate::ui) fn file_viewer(
     root: &Root,
     online: bool,

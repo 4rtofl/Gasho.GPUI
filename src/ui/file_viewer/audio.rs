@@ -184,7 +184,7 @@ impl Sound {
 }
 
 /// The left and the right of a frame, whatever its channels: those after the first two are in both.
-fn sides(frame: &[f32]) -> [f32; 2] {
+pub(super) fn sides(frame: &[f32]) -> [f32; 2] {
     match frame {
         [] => [0.; 2],
         [one] => [*one; 2],

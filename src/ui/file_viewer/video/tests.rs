@@ -1,0 +1,696 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! The conditions of 4rtofl/Gasho.GPUI#742, on the files of `tests/fixtures/video`: each is three seconds of 160 by 120,
+//! ten pictures a second, a second of red, one of green and one of blue, with a tone of 440 Hz. They are read as the
+//! app has its process read them, by a thread; and on Linux, played in Gasho Canary's window through a gasho-hub of the
+//! test's own.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+use super::messages::{Facts, Shown};
+use super::movie::BROKEN;
+use super::picture::{Decoded, Plane, Turn, bgra, fitted};
+use super::reading::{By, Picture, Reading};
+use super::source::{BLOCK, Parts, Source};
+use super::{SOUND_PART, WITHIN};
+
+const MP4: &[u8] = include_bytes!("../../../../tests/fixtures/video/colors.mp4");
+const TURNED: &[u8] = include_bytes!("../../../../tests/fixtures/video/turned.mp4");
+const HEVC: &[u8] = include_bytes!("../../../../tests/fixtures/video/hevc.mov");
+const OPUS: &[u8] = include_bytes!("../../../../tests/fixtures/video/opus.webm");
+const VIDEOS: [(&str, &[u8]); 4] = [
+    ("colors.mp4", MP4),
+    (
+        "colors.mov",
+        include_bytes!("../../../../tests/fixtures/video/colors.mov"),
+    ),
+    ("opus.webm", OPUS),
+    (
+        "vorbis.webm",
+        include_bytes!("../../../../tests/fixtures/video/vorbis.webm"),
+    ),
+];
+/// The size of a video that is not to be read whole before it is played.
+const LARGE: u64 = 200 * 1024 * 1024;
+
+/// What reads a file that starts as `start` and has zeros after it, and how many bytes it was asked for.
+fn parts(start: Vec<u8>) -> (Parts, Arc<AtomicU64>) {
+    let asked = Arc::new(AtomicU64::new(0));
+    let counted = asked.clone();
+    let parts: Parts = Arc::new(move |from, length, _| {
+        counted.fetch_add(length as u64, Ordering::Relaxed);
+        let mut part = vec![0; length];
+        let known = start.get(from as usize..).unwrap_or_default();
+        let known = &known[..known.len().min(length)];
+        part[..known.len()].copy_from_slice(known);
+        Ok(part)
+    });
+    (parts, asked)
+}
+
+fn read(video: &[u8]) -> Result<(Reading, Facts), String> {
+    read_parts(parts(video.to_vec()).0, video.len() as u64)
+}
+
+fn read_parts(parts: Parts, size: u64) -> Result<(Reading, Facts), String> {
+    let stop = Arc::new(AtomicBool::new(false));
+    Reading::start(By::Thread(size), Source::new(parts, size, stop.clone()), stop)
+}
+
+/// The video `read`, unless it is H.264 where there is nothing to decode it, which is then said.
+fn played(name: &str, read: Result<(Reading, Facts), String>) -> Option<(Reading, Facts)> {
+    match read {
+        Ok(read) => Some(read),
+        #[cfg(not(target_os = "macos"))]
+        Err(why) if why == super::h264::NOT_HERE && !name.ends_with(".webm") => {
+            // Not `eprintln!`, which is kept from the log of a test that passes.
+            let _ = std::io::Write::write_all(
+                &mut std::io::stderr(),
+                format!("{name} is not tried: no H.264 is decoded here\n").as_bytes(),
+            );
+            None
+        }
+        Err(why) => panic!("{name}: {why}"),
+    }
+}
+
+/// What the middle of `picture` is of.
+fn color(picture: &Picture) -> &'static str {
+    let size = picture.image.size(0);
+    let middle = (size.height.0 / 2 * size.width.0 + size.width.0 / 2) as usize * 4;
+    let pixels = picture.image.as_bytes(0).expect("it has its pixels");
+    match &pixels[middle..middle + 4] {
+        [0..=40, 0..=40, 215..=255, 255] => "red",
+        [0..=40, 215..=255, 0..=40, 255] => "green",
+        [215..=255, 0..=40, 0..=40, 255] => "blue",
+        _ => "of no color it has",
+    }
+}
+
+fn near(one: f64, other: f64) -> bool {
+    (one - other).abs() < 0.01
+}
+
+// Conditions 1 and 2.
+#[test]
+fn a_video_shows_the_pictures_and_plays_the_sound_from_where_it_is_gone_to() {
+    for (name, video) in VIDEOS {
+        let Some((mut reading, facts)) = played(name, read(video)) else {
+            continue;
+        };
+        assert!((2.99..3.1).contains(&facts.length), "{name}: {} s", facts.length);
+        assert_eq!((facts.rate, &facts.mute), (Some(48_000), &None), "{name}");
+
+        for (at, shown, of) in [
+            (0., 0., "red"),
+            (1.55, 1.5, "green"),
+            (9., 2.9, "blue"),
+            (0.42, 0.4, "red"),
+        ] {
+            let picture = reading.picture(Some(at), 0., WITHIN).unwrap().expect("a picture");
+            assert!(near(picture.at, shown), "{name} at {at}: {}", picture.at);
+            assert_eq!(color(&picture), of, "{name} at {at}");
+        }
+        // It goes on from there to its end.
+        let mut next = 0.5;
+        while let Some(picture) = reading.picture(None, 0., WITHIN).unwrap() {
+            assert!(near(picture.at, next), "{name}: {} after {next}", picture.at);
+            next += 0.1;
+        }
+        assert!(near(next, 3.), "{name} ends at {next}");
+        // Those another is already to be shown after are left out, and it goes on from that one.
+        reading.picture(Some(1.), 0., WITHIN).unwrap();
+        for at in [1.3, 1.4] {
+            let late = reading.picture(None, 1.35, WITHIN).unwrap().expect("a picture");
+            assert!(near(late.at, at), "{name}: {} for {at}", late.at);
+        }
+
+        for part in [0, 1, 0] {
+            let sound = reading.sound(part).unwrap();
+            assert_eq!(sound.len() as u64, SOUND_PART * 2, "{name}: {part}");
+            // A second of its left, away from where it starts.
+            let left: Vec<i16> = sound.iter().copied().step_by(2).skip(8000).take(48_000).collect();
+            let waves = left.windows(2).filter(|two| two[0] < 0 && two[1] >= 0).count();
+            assert!((435..=445).contains(&waves), "{name}: {part}: {waves} Hz");
+            let loudest = left.iter().map(|side| side.unsigned_abs()).max().unwrap();
+            assert!((2500..6500).contains(&loudest), "{name}: {part}: {loudest}");
+        }
+    }
+}
+
+#[test]
+fn a_video_taken_on_its_side_is_shown_upright() {
+    let Some((mut reading, _)) = played("turned.mp4", read(TURNED)) else {
+        return;
+    };
+    let picture = reading.picture(Some(0.), 0., WITHIN).unwrap().expect("a picture");
+    let size = picture.image.size(0);
+    assert_eq!((size.width.0, size.height.0), (120, 160));
+}
+
+#[test]
+fn a_webm_that_does_not_tell_how_long_it_is_is_as_long_as_it_goes() {
+    // As a browser records one: in place of its `Duration` of 8 bytes, a `Void` of 9.
+    let mut video = OPUS.to_vec();
+    let duration = (video.windows(3))
+        .position(|three| three == [0x44, 0x89, 0x88])
+        .expect("ffmpeg writes one");
+    video[duration..duration + 2].copy_from_slice(&[0xec, 0x89]);
+    let (mut reading, facts) = read(&video).unwrap();
+    assert!((2.85..3.1).contains(&facts.length), "{} s", facts.length);
+    let picture = reading.picture(Some(2.), 0., WITHIN).unwrap().expect("a picture");
+    assert_eq!(color(&picture), "blue");
+}
+
+// Condition 2.
+#[test]
+fn a_video_that_is_not_played_says_why() {
+    let why = read(HEVC).err();
+    assert_eq!(
+        why.as_deref(),
+        Some("この動画は再生できません。HEVC の映像には対応していません。")
+    );
+    #[cfg(target_os = "linux")]
+    assert_eq!(read(MP4).err().as_deref(), Some(super::h264::NOT_HERE));
+}
+
+// Condition 3.
+#[test]
+fn a_large_video_is_played_long_before_it_is_all_read() {
+    for (name, video) in VIDEOS {
+        let (parts, asked) = parts(large(name, video));
+        let Some((mut reading, facts)) = played(name, read_parts(parts, LARGE)) else {
+            continue;
+        };
+        assert!((2.99..3.1).contains(&facts.length), "{name}: {} s", facts.length);
+        let picture = reading.picture(Some(0.), 0., WITHIN).unwrap().expect("a picture");
+        assert_eq!(color(&picture), "red", "{name}");
+        assert!(reading.sound(0).unwrap().iter().any(|side| side.unsigned_abs() > 2500));
+        let asked = asked.load(Ordering::Relaxed);
+        assert!(asked < LARGE / 20, "{name}: {asked} bytes");
+    }
+}
+
+/// How `video` starts with, after it, what has nothing to play in it and takes it to [`LARGE`] bytes.
+fn large(name: &str, video: &[u8]) -> Vec<u8> {
+    let left = LARGE - video.len() as u64;
+    let mut large = video.to_vec();
+    if name.ends_with(".webm") {
+        // A `Void`: its id, then its size in 8 bytes.
+        large.push(0xec);
+        large.extend_from_slice(&((1 << 56) | (left - 9)).to_be_bytes());
+    } else {
+        large.extend_from_slice(&(left as u32).to_be_bytes());
+        large.extend_from_slice(b"free");
+    }
+    large
+}
+
+#[test]
+fn the_parts_of_a_file_are_read_ahead_and_each_of_them_once() {
+    let size = BLOCK * 5 + 10;
+    let start: Vec<u8> = (0..size).map(|at| (at / 1000) as u8).collect();
+    let (parts, asked) = parts(start.clone());
+    let mut source = Source::new(parts, size, Arc::default());
+    let step: u64 = 100_000;
+    for from in (0..size).step_by(step as usize) {
+        let length = step.min(size - from);
+        let read = source.read(from, length).unwrap();
+        assert!(read == start[from as usize..(from + length) as usize], "from {from}");
+    }
+    assert_eq!(source.read(10, 5).unwrap(), start[10..15], "back in it");
+    assert_eq!(asked.load(Ordering::Relaxed), size);
+    assert!(source.read(size - 5, 6).is_err(), "there is no more");
+}
+
+// Condition 6. What a crash of the process does is tried below and in `file_viewer/tests.rs`.
+#[test]
+fn a_broken_video_is_refused_or_ends_where_it_is_cut() {
+    for broken in [&b""[..], b"a", b"PK\x03\x04\x00\x00\x00\x00", &OPUS[..60], &MP4[..60]] {
+        let why = read(broken).err();
+        assert_eq!(why.as_deref(), Some(BROKEN), "{} bytes", broken.len());
+    }
+    for (name, video) in VIDEOS {
+        for length in (100..video.len()).step_by(video.len() / 12) {
+            let Ok((mut reading, _)) = read(&video[..length]) else {
+                continue;
+            };
+            let mut pictures = 0;
+            if let Ok(Some(_)) = reading.picture(Some(0.), 0., WITHIN) {
+                pictures = 1;
+                while let Ok(Some(_)) = reading.picture(None, 0., WITHIN) {
+                    pictures += 1;
+                }
+            }
+            assert!(pictures <= 30, "{name} cut at {length}: {pictures}");
+        }
+    }
+}
+
+// Conditions 4 and 6.
+#[cfg(unix)]
+#[test]
+fn a_process_that_reads_a_video_is_ended_once_the_viewer_closes_and_its_crash_is_said() {
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    use super::super::reader::Failure;
+
+    let start = |script: &str, stop: Arc<AtomicBool>| {
+        let mut command = Command::new("sh");
+        command.args(["-c", script]);
+        let source = Source::new(parts(Vec::new()).0, 10, stop.clone());
+        Reading::start(By::Process(Box::new(command)), source, stop).err()
+    };
+    let crashed = start("kill -SEGV $$", Arc::default());
+    assert_eq!(crashed.as_deref(), Some(Failure::Crashed.said()));
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let closed = stop.clone();
+    let closing = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        closed.store(true, Ordering::Relaxed);
+    });
+    let started = Instant::now();
+    let stopped = start("exec sleep 60", stop);
+    assert_eq!(stopped.as_deref(), Some(Failure::Stopped.said()));
+    assert!(started.elapsed() < Duration::from_secs(10), "it was ended");
+    closing.join().unwrap();
+}
+
+/// A picture of 4 by 2, with half as many of each color each way.
+fn small() -> Decoded {
+    let plane = |buffer, stride| Plane {
+        buffer,
+        from: 0,
+        step: 1,
+        stride,
+    };
+    Decoded {
+        at: 0.,
+        width: 4,
+        height: 2,
+        buffers: vec![vec![1, 2, 3, 4, 5, 6, 7, 8], vec![10, 20], vec![30, 40]],
+        planes: [plane(0, 4), plane(1, 2), plane(2, 2)],
+        fewer: (1, 1),
+        full: false,
+    }
+}
+
+#[test]
+fn a_picture_is_turned_and_made_no_larger_than_it_is_shown() {
+    for (turn, within, size, planes) in [
+        (
+            Turn::None,
+            (4, 2),
+            (4, 2),
+            &[1_u8, 2, 3, 4, 5, 6, 7, 8, 10, 20, 30, 40][..],
+        ),
+        (Turn::Right, (2, 4), (2, 4), &[5, 1, 6, 2, 7, 3, 8, 4, 10, 20, 30, 40]),
+        (Turn::Half, (4, 2), (4, 2), &[8, 7, 6, 5, 4, 3, 2, 1, 20, 10, 40, 30]),
+        (Turn::Left, (2, 4), (2, 4), &[4, 8, 3, 7, 2, 6, 1, 5, 20, 10, 40, 30]),
+        // Each of what is shown is the average of what it is of.
+        (Turn::None, (2, 1), (2, 1), &[3, 5, 15, 35]),
+        // It is not made smaller than the box.
+        (Turn::None, (3, 2), (4, 2), &[1, 2, 3, 4, 5, 6, 7, 8, 10, 20, 30, 40]),
+    ] {
+        let (shown, made) = fitted(&small(), turn, within);
+        assert_eq!((shown.width, shown.height), size, "{turn:?} in {within:?}");
+        assert_eq!(made, planes, "{turn:?} in {within:?}");
+    }
+}
+
+#[test]
+fn the_colors_of_a_picture_are_those_it_was_made_with() {
+    let shown = |hd, full| Shown {
+        at: 0.,
+        width: 1,
+        height: 1,
+        hd,
+        full,
+    };
+    for (hd, full, planes, pixel) in [
+        (false, false, [16, 128, 128], [0, 0, 0, 255]),
+        (false, false, [235, 128, 128], [255, 255, 255, 255]),
+        (false, true, [255, 128, 128], [255, 255, 255, 255]),
+        (false, true, [16, 128, 128], [16, 16, 16, 255]),
+        // Red, by BT.601 and by BT.709.
+        (false, false, [81, 90, 240], [0, 0, 254, 255]),
+        (true, false, [63, 102, 240], [0, 0, 255, 255]),
+    ] {
+        let made = bgra(&shown(hd, full), &planes).expect("it is as large as is told");
+        for (made, told) in made.iter().zip(pixel) {
+            assert!(made.abs_diff(told) <= 1, "{planes:?}: {made} for {told}");
+        }
+    }
+    assert!(bgra(&shown(false, false), &[16, 128]).is_none(), "one is missing");
+}
+
+#[cfg(target_os = "linux")]
+mod window {
+    use std::process::Command;
+    use std::time::Duration;
+
+    use gasho_gpui::state::TranscriptEntry;
+    use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, point};
+    use serde_json::json;
+
+    use super::super::super::super::Root;
+    use super::super::super::super::test_hub::{Reply, Server};
+    use super::super::super::output::DEVICE;
+    use super::super::super::playback::Shared;
+    use super::super::super::reader::Failure;
+    use super::super::super::tests::window::{
+        PLAYED, click, close, device, drawn, hear, no_text, redraw, said, sent, stopped, window,
+    };
+    use super::super::reading::APART;
+    use super::super::{STILL, h264};
+    use super::*;
+
+    /// A gasho-hub whose `/media/` has `video` at any path that ends as `name`, `size` bytes in all, and gives as much
+    /// of it as is asked for.
+    fn hub(name: &'static str, video: Vec<u8>, size: u64) -> Server {
+        Server::start(move |request| {
+            let kind = ("content-type".to_owned(), "video/any".to_owned());
+            if !(request.path.starts_with("/media/m1/s1?path=") && request.path.ends_with(name)) {
+                return Reply {
+                    status: 404,
+                    headers: vec![kind],
+                    body: Vec::new(),
+                };
+            }
+            let range = (request.header("range"))
+                .and_then(|range| range.strip_prefix("bytes=")?.split_once('-'))
+                .map(|(from, to)| (from.parse::<usize>().unwrap(), to.parse::<usize>().unwrap()));
+            match range {
+                Some((from, to)) => {
+                    let mut body = vec![0; to + 1 - from];
+                    for (at, byte) in body.iter_mut().enumerate() {
+                        *byte = video.get(from + at).copied().unwrap_or(0);
+                    }
+                    Reply {
+                        status: 206,
+                        headers: vec![kind],
+                        body,
+                    }
+                }
+                None => Reply {
+                    status: 200,
+                    headers: vec![kind, ("content-length".into(), size.to_string())],
+                    body: Vec::new(),
+                },
+            }
+        })
+    }
+
+    fn webm() -> Server {
+        hub("a.webm", OPUS.to_vec(), OPUS.len() as u64)
+    }
+
+    /// The bytes of its files `hub` was asked for; none of them was asked for whole.
+    fn asked(hub: &Server) -> u64 {
+        (hub.requests().iter())
+            .filter(|request| request.method == "GET")
+            .map(|request| {
+                let range = request.header("range").expect("only parts are asked for");
+                let (from, to) = range.trim_start_matches("bytes=").split_once('-').unwrap();
+                to.parse::<u64>().unwrap() + 1 - from.parse::<u64>().unwrap()
+            })
+            .sum()
+    }
+
+    /// [`asked`], once what is read ahead is read.
+    fn asked_in_all(hub: &Server) -> u64 {
+        loop {
+            let before = asked(hub);
+            std::thread::sleep(Duration::from_millis(200));
+            if asked(hub) == before {
+                return before;
+            }
+        }
+    }
+
+    /// The window with the video at `path`, which Claude sent as a file, open in the Viewer.
+    fn viewer<'a>(app: &'a mut TestAppContext, hub: &Server, path: &str) -> (Entity<Root>, &'a mut VisualTestContext) {
+        DEVICE.set(Some(device));
+        let (root, cx) = window(app, hub, no_text);
+        sent(&root, cx, path);
+        click(&root, cx, "sent-file-chip");
+        (root, cx)
+    }
+
+    /// Claude sends the video at `path`, to be shown or, `attach`, as a file.
+    fn video_sent(root: &Entity<Root>, cx: &mut VisualTestContext, path: &str, attach: bool) {
+        let entry = json!({"uuid": "a", "role": "assistant", "blocks": [{
+            "type": "tool_use", "id": "t1", "name": "SendUserFile",
+            "sent": {"files": [{"path": path, "kind": "video"}], "attach": attach}
+        }]});
+        said(
+            root,
+            cx,
+            serde_json::from_value::<TranscriptEntry>(entry).expect("an entry"),
+        );
+        root.update(cx, |root, cx| root.fetch_media(cx));
+        redraw(root, cx);
+    }
+
+    /// What the picture the Viewer shows is of.
+    fn shown(root: &Entity<Root>, cx: &mut VisualTestContext) -> &'static str {
+        root.update(cx, |root, _| {
+            let pane = root.viewed_video().expect("a video is open");
+            color(pane.shown.as_ref().expect("it shows a picture"))
+        })
+    }
+
+    /// Presses the line of how far it is, `along` of the way.
+    fn press_line(root: &Entity<Root>, cx: &mut VisualTestContext, along: f32) {
+        let line = cx.debug_bounds("file-viewer-progress").expect("the line is drawn");
+        let at = point(line.left() + line.size.width * along, line.center().y);
+        cx.simulate_click(at, Modifiers::none());
+        redraw(root, cx);
+    }
+
+    fn full(cx: &mut VisualTestContext) -> bool {
+        cx.update(|window, _| window.is_fullscreen())
+    }
+
+    // Condition 2, and 1 but for its H.264, which Linux does not play.
+    #[test]
+    fn a_video_opened_plays_pauses_and_goes_where_it_is_pressed() {
+        let hub = webm();
+        let mut app = TestAppContext::single();
+        let (root, cx) = viewer(&mut app, &hub, "/repo/a.webm");
+        assert!(drawn(cx, "file-viewer-video"));
+        assert!(drawn(cx, "player-time 0:00 / 0:03"));
+        assert_eq!(shown(&root, cx), "red");
+
+        assert!(hear(&root, cx, 1.2) > 0.05, "it plays as it opens");
+        assert!(drawn(cx, "player-time 0:01 / 0:03"));
+        assert_eq!(shown(&root, cx), "green");
+
+        click(&root, cx, "player-play");
+        assert!(stopped());
+        assert_eq!(hear(&root, cx, 1.), 0., "paused");
+        press_line(&root, cx, 0.9);
+        assert!(drawn(cx, "player-time 0:02 / 0:03"));
+        assert_eq!(shown(&root, cx), "blue");
+        press_line(&root, cx, 0.1);
+        assert!(drawn(cx, "player-time 0:00 / 0:03"));
+        assert_eq!(shown(&root, cx), "red");
+
+        click(&root, cx, "file-viewer-video");
+        assert!(hear(&root, cx, 0.9) > 0.05, "pressed, the picture plays it");
+        assert_eq!(shown(&root, cx), "green");
+        for _ in 0..3 {
+            hear(&root, cx, 1.);
+        }
+        assert!(drawn(cx, "player-time 0:03 / 0:03"));
+        assert_eq!(shown(&root, cx), "blue");
+        assert!(stopped(), "it ends");
+        click(&root, cx, "player-play");
+        assert!(drawn(cx, "player-time 0:00 / 0:03"), "from its start again");
+        assert_eq!(shown(&root, cx), "red");
+        close(&root, cx);
+        assert!(asked(&hub) > 0);
+    }
+
+    // Condition 2.
+    #[test]
+    fn a_video_linux_does_not_play_says_so_with_the_way_to_open_it_elsewhere() {
+        let hub = hub("a.mp4", MP4.to_vec(), MP4.len() as u64);
+        let mut app = TestAppContext::single();
+        let (root, cx) = viewer(&mut app, &hub, "/repo/a.mp4");
+        let why: &'static str = format!("file-viewer-said {}", h264::NOT_HERE).leak();
+        assert!(drawn(cx, why));
+        assert!(drawn(cx, "file-viewer-open-elsewhere"));
+        close(&root, cx);
+        // In the conversation, it stays the file it was.
+        video_sent(&root, cx, "/repo/a.mp4", false);
+        assert!(drawn(cx, "sent-file-chip"));
+        assert!(!drawn(cx, "sent-video"));
+    }
+
+    // Conditions 3 and 4.
+    #[test]
+    fn a_large_video_plays_before_it_is_all_read_and_is_read_no_more_once_closed() {
+        let hub = hub("a.webm", large("a.webm", OPUS), LARGE);
+        let mut app = TestAppContext::single();
+        let (root, cx) = viewer(&mut app, &hub, "/repo/a.webm");
+        assert!(hear(&root, cx, 1.) > 0.05);
+        assert!(drawn(cx, "file-viewer-open-elsewhere"), "whatever its size");
+        assert!(asked(&hub) < LARGE / 20, "{} bytes", asked(&hub));
+
+        close(&root, cx);
+        assert!(stopped());
+        let read = asked_in_all(&hub);
+        assert_eq!(hear(&root, cx, 1.), 0.);
+        assert_eq!(asked_in_all(&hub), read);
+    }
+
+    // Condition 5.
+    #[test]
+    fn a_video_in_the_conversation_shows_its_first_picture_and_its_length_and_plays_once_pressed() {
+        let hub = webm();
+        let mut app = TestAppContext::single();
+        DEVICE.set(Some(device));
+        let (root, cx) = window(&mut app, &hub, no_text);
+        video_sent(&root, cx, "/repo/a.webm", false);
+        assert!(drawn(cx, "sent-video 0:03"));
+        assert!(!drawn(cx, "sent-file-chip"));
+        cx.executor().advance_clock(Duration::from_secs(5));
+        redraw(&root, cx);
+        assert!(PLAYED.with_borrow(Option::is_none), "nothing plays");
+        let read = asked_in_all(&hub);
+        video_sent(&root, cx, "/repo/a.webm", false);
+        assert_eq!(asked_in_all(&hub), read, "it is read once");
+
+        click(&root, cx, "sent-video 0:03");
+        assert!(drawn(cx, "file-viewer-video"));
+        assert!(hear(&root, cx, 1.) > 0.05);
+        close(&root, cx);
+
+        video_sent(&root, cx, "/repo/a.webm", true);
+        assert!(drawn(cx, "sent-file-chip"), "one sent as a file is one");
+        assert!(!drawn(cx, "sent-video 0:03"));
+    }
+
+    // Condition 6.
+    #[test]
+    fn a_broken_video_says_so_and_the_app_goes_on() {
+        let hub = hub("a.webm", OPUS[..60].to_vec(), 60);
+        let mut app = TestAppContext::single();
+        let (root, cx) = viewer(&mut app, &hub, "/repo/a.webm");
+        let why: &'static str = format!("file-viewer-said {BROKEN}").leak();
+        assert!(drawn(cx, why));
+        assert!(drawn(cx, "file-viewer-open-elsewhere"));
+        close(&root, cx);
+    }
+
+    // Condition 6.
+    #[test]
+    fn a_crash_of_what_reads_a_video_is_said_and_the_app_goes_on() {
+        let hub = webm();
+        let mut app = TestAppContext::single();
+        APART.set(true);
+        DEVICE.set(Some(device));
+        let (root, cx) = window(&mut app, &hub, || {
+            let mut command = Command::new("sh");
+            command.args(["-c", "kill -SEGV $$"]);
+            command
+        });
+        sent(&root, cx, "/repo/a.webm");
+        click(&root, cx, "sent-file-chip");
+        let why: &'static str = format!("file-viewer-said {}", Failure::Crashed.said()).leak();
+        assert!(drawn(cx, why));
+        assert!(PLAYED.with_borrow(Option::is_none));
+        close(&root, cx);
+    }
+
+    #[test]
+    fn a_video_that_cannot_be_read_on_says_why_and_goes_on_from_there_once_played_again() {
+        let hub = webm();
+        let mut app = TestAppContext::single();
+        let (root, cx) = viewer(&mut app, &hub, "/repo/a.webm");
+        hear(&root, cx, 1.2);
+        root.update(cx, |root, cx| {
+            let pane = root.viewed_video().unwrap();
+            let (stop, gone) = (pane.stop.clone(), pane.gone);
+            pane.reading = None;
+            root.viewed_video_worked(&stop, gone, Err("つながりません。".into()), cx);
+        });
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer-video-said つながりません。"));
+        assert!(stopped());
+        assert_eq!(shown(&root, cx), "green", "it stays where it was");
+
+        click(&root, cx, "player-play");
+        assert!(!drawn(cx, "file-viewer-video-said つながりません。"));
+        assert!(drawn(cx, "player-time 0:01 / 0:03"));
+        assert!(hear(&root, cx, 1.) > 0.05);
+        assert_eq!(shown(&root, cx), "blue");
+    }
+
+    #[test]
+    fn a_video_goes_on_without_its_sound_where_no_device_plays_it() {
+        fn no_device(playback: Shared, stop: Arc<AtomicBool>) -> Result<(), String> {
+            PLAYED.set(Some((playback, stop)));
+            Err("音を出す機器が見つかりません。".into())
+        }
+
+        let hub = webm();
+        let mut app = TestAppContext::single();
+        let (root, cx) = viewer(&mut app, &hub, "/repo/a.webm");
+        click(&root, cx, "player-play");
+        DEVICE.set(Some(no_device));
+        click(&root, cx, "player-play");
+        assert!(drawn(
+            cx,
+            "file-viewer-video-said 音を出せません。音を出す機器が見つかりません。"
+        ));
+        hear(&root, cx, 1.2);
+        assert!(drawn(cx, "player-time 0:01 / 0:03"));
+        assert_eq!(shown(&root, cx), "green");
+    }
+
+    #[test]
+    fn a_video_takes_the_whole_screen_and_esc_puts_it_back_before_it_closes() {
+        let hub = webm();
+        let mut app = TestAppContext::single();
+        let (root, cx) = viewer(&mut app, &hub, "/repo/a.webm");
+        click(&root, cx, "player-full-screen");
+        assert!(full(cx) && drawn(cx, "file-viewer-full"));
+        assert!(!drawn(cx, "file-viewer-close"), "it alone is shown");
+
+        // Its controls go once the mouse is still, and come back as it moves.
+        assert!(drawn(cx, "player-play"));
+        cx.executor().advance_clock(STILL);
+        redraw(&root, cx);
+        assert!(!drawn(cx, "player-play"));
+        let middle = cx.debug_bounds("file-viewer-full").unwrap().center();
+        cx.simulate_mouse_move(middle, None, Modifiers::none());
+        redraw(&root, cx);
+        assert!(drawn(cx, "player-play"));
+
+        // Pressed there, a control does what it does, and the picture under it nothing.
+        click(&root, cx, "player-play");
+        assert!(stopped());
+        cx.simulate_keystrokes("escape");
+        redraw(&root, cx);
+        assert!(!full(cx) && !drawn(cx, "file-viewer-full"));
+        assert!(drawn(cx, "file-viewer-video") && drawn(cx, "file-viewer-close"));
+        cx.simulate_keystrokes("escape");
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer"));
+
+        // The OS puts the window back.
+        sent(&root, cx, "/repo/a.webm");
+        click(&root, cx, "sent-file-chip");
+        click(&root, cx, "player-full-screen");
+        cx.update(|window, _| window.toggle_fullscreen());
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer-full") && drawn(cx, "file-viewer-close"));
+    }
+}

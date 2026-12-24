@@ -1,0 +1,737 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! A video in the Viewer: its pictures over the controls of what is played (`player_controls.rs`), or both over the
+//! whole screen. A process of its own reads it (`serve.rs`), asked for one thing at a time: the picture where it is gone
+//! to, the next ones a little ahead, and the parts of its sound. They go by the time of the sound (`playback.rs`), which
+//! waits for them. In the conversation, its first picture alone is read (`cover.rs`).
+
+mod cover;
+mod file;
+mod h264;
+mod messages;
+mod movie;
+mod mp4;
+mod picture;
+mod reading;
+mod serve;
+mod source;
+#[cfg(test)]
+mod tests;
+mod voice;
+mod vp9;
+mod webm;
+
+use std::cell::Cell;
+use std::collections::VecDeque;
+use std::rc::Rc;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use gpui::{
+    AnyElement, App, AsyncApp, Context, Div, FocusHandle, ObjectFit, SharedString, Stateful, Task, WeakEntity, Window,
+    canvas, div, img, prelude::*, px, relative, rgba,
+};
+
+use self::messages::Facts;
+use self::movie::SAME;
+use self::reading::{By, Picture, Reading};
+use self::source::Source;
+use super::super::Root;
+use super::super::theme::{FOREGROUND, MUTED_FG, PRIMARY, RED_400, SURFACE, TwText, alpha, rgb};
+use super::formats::Format;
+use super::output::Output;
+use super::playback::{Playback, Shared, lock};
+use super::player_controls::{OnPress, Played, Press, controls, keys, seeks};
+use super::reader::Failure;
+use super::{FileViewer, Remote, Stage};
+
+pub(in crate::ui) use self::cover::{Covers, card};
+pub(super) use self::serve::serve;
+pub(super) use self::source::Parts;
+
+/// The frames of a part of its sound: 1.4 seconds of one of 48,000 a second.
+const SOUND_PART: u64 = 1 << 16;
+/// How often, while it plays, it is looked at whether the next picture is to be shown.
+const TICK: Duration = Duration::from_millis(8);
+/// The pictures it starts with, and the most kept ahead: so many, and no more than so many bytes of them.
+const START_WITH: usize = 3;
+const AHEAD: usize = 8;
+const AHEAD_BYTES: usize = 64 * 1024 * 1024;
+/// How far behind the sound the pictures may be, in seconds, before it waits for them.
+const BEHIND: f64 = 0.5;
+/// How long it waits before it says so.
+const SLOW: Duration = Duration::from_millis(500);
+/// How long its controls are shown over the whole screen once the mouse is still.
+const STILL: Duration = Duration::from_secs(3);
+/// The box its first picture is made for, before the one it is shown in is laid out.
+const WITHIN: (u32, u32) = (1920, 1080);
+
+pub(super) struct VideoPane {
+    remote: Arc<Remote>,
+    size: u64,
+    format: &'static Format,
+    /// The Viewer's: what reads the video ends once it is set.
+    stop: Arc<AtomicBool>,
+    facts: Facts,
+    playback: Shared,
+    /// While it plays.
+    output: Option<Output>,
+    ticking: Option<Task<()>>,
+    /// What reads it, but while it is at work ([`Work`]); none once it failed, until it is started again.
+    reading: Option<Reading>,
+    working: Option<Task<()>>,
+    /// Where it is to be gone to, in seconds, until the picture there is read.
+    go_to: Option<f64>,
+    /// Counts the times it was gone somewhere: the pictures read after another place are not those that come next.
+    gone: u64,
+    shown: Option<Picture>,
+    /// The next ones, read ahead.
+    ready: VecDeque<Picture>,
+    /// There are no more after them.
+    ended: bool,
+    /// Since when it waits for its pictures.
+    waits: Option<Instant>,
+    /// Why it cannot be read any more, and why it plays without its sound.
+    failed: Option<SharedString>,
+    mute: Option<SharedString>,
+    /// The size its pictures are shown at, in the screen's pixels.
+    within: Rc<Cell<(u32, u32)>>,
+    full: Option<FullScreen>,
+    /// When the mouse, or a key, last asked something of it.
+    touched: Instant,
+    drawn: Option<Look>,
+    focus: FocusHandle,
+    volume_focus: FocusHandle,
+    /// Where it is, is being dragged along.
+    held: Rc<Cell<bool>>,
+}
+
+/// It is shown over the whole screen.
+struct FullScreen {
+    /// The window was not already, and is put back as this ends.
+    turned: bool,
+    /// The window has been seen to be: once it is not any more, the person put it back.
+    seen: Rc<Cell<bool>>,
+}
+
+/// What of it changes on the screen as it goes on.
+#[derive(PartialEq)]
+struct Look {
+    picture: Option<f64>,
+    /// Where it is, in tenths of a second.
+    at: u64,
+    playing: bool,
+    slow: bool,
+    still: bool,
+    failed: bool,
+    mute: bool,
+}
+
+/// What its process is asked for.
+enum Work {
+    At(f64),
+    Next,
+    Sound(u64),
+}
+
+/// What came of [`Work`].
+enum Done {
+    At(Option<Picture>),
+    Next(Option<Picture>),
+    Sound(u64, Vec<i16>),
+}
+
+/// What is to start the process that reads a video, off the window's thread.
+struct Opening {
+    by: By,
+    source: Source,
+    stop: Arc<AtomicBool>,
+}
+
+impl Opening {
+    /// The video `remote` of `size` bytes, by `format`, read until `stop` is set.
+    fn new(remote: Arc<Remote>, size: u64, format: &Format, stop: Arc<AtomicBool>) -> Self {
+        Self {
+            by: By::of(format, size),
+            source: Source::new(remote.parts(), size, stop.clone()),
+            stop,
+        }
+    }
+
+    fn start(self) -> Result<(Reading, Facts), String> {
+        Reading::start(self.by, self.source, self.stop)
+    }
+
+    /// What is told of the video, and its first picture, made for the box `within`.
+    fn first(self, within: (u32, u32)) -> Result<Opened, String> {
+        let (mut reading, facts) = self.start()?;
+        let first = reading.picture(Some(0.), 0., within)?;
+        Ok(Opened {
+            reading,
+            facts,
+            first: first.ok_or_else(|| Failure::Crashed.said().to_owned())?,
+        })
+    }
+}
+
+struct Opened {
+    reading: Reading,
+    facts: Facts,
+    first: Picture,
+}
+
+impl Drop for VideoPane {
+    fn drop(&mut self) {
+        lock(&self.playback).pause();
+    }
+}
+
+impl VideoPane {
+    fn new(
+        remote: Arc<Remote>,
+        size: u64,
+        format: &'static Format,
+        stop: Arc<AtomicBool>,
+        opened: Opened,
+        cx: &App,
+    ) -> Self {
+        let Opened { reading, facts, first } = opened;
+        let playback = match facts.rate {
+            Some(rate) => Playback::in_parts(rate, (facts.length * f64::from(rate)).ceil() as u64, SOUND_PART),
+            None => Playback::silent(facts.length),
+        };
+        Self {
+            remote,
+            size,
+            format,
+            stop,
+            facts,
+            playback: Arc::new(Mutex::new(playback)),
+            output: None,
+            ticking: None,
+            reading: Some(reading),
+            working: None,
+            go_to: None,
+            gone: 0,
+            shown: Some(first),
+            ready: VecDeque::new(),
+            ended: false,
+            waits: None,
+            failed: None,
+            mute: None,
+            within: Rc::new(Cell::new(WITHIN)),
+            full: None,
+            touched: cx.background_executor().now(),
+            drawn: None,
+            focus: cx.focus_handle(),
+            volume_focus: cx.focus_handle(),
+            held: Rc::default(),
+        }
+    }
+
+    /// Whether it has the keys, once it is pressed.
+    pub(super) fn is_focused(&self, window: &Window) -> bool {
+        self.focus.is_focused(window) || self.volume_focus.is_focused(window)
+    }
+
+    /// Whether it takes the whole screen, in place of the Viewer.
+    pub(super) fn is_full(&self) -> bool {
+        self.full.is_some()
+    }
+
+    fn play(&mut self) {
+        let ended = {
+            let mut playback = lock(&self.playback);
+            let ended = playback.at() >= playback.length();
+            playback.play();
+            playback.waits = !self.ended && self.ready.len() < START_WITH;
+            ended
+        };
+        if ended {
+            self.seek(0.);
+        }
+        self.failed = None;
+        self.mute = None;
+        self.output = Some(if self.facts.rate.is_some() {
+            Output::open(self.playback.clone())
+        } else {
+            Output::silent(self.playback.clone())
+        });
+    }
+
+    /// Goes to `seconds` from its start, or to its nearest end.
+    fn seek(&mut self, seconds: f64) {
+        let mut playback = lock(&self.playback);
+        playback.seek(seconds);
+        // Until the picture there is read, also where the device asks for more before it is looked at.
+        playback.waits = true;
+        self.go_to = Some(playback.at());
+        self.gone += 1;
+        self.ready.clear();
+        self.ended = false;
+    }
+
+    /// Shows the picture there is to show at `now`, or has the sound wait for it: whether it looks another way.
+    fn go_on(&mut self, now: Instant) -> bool {
+        // Only the device says that it failed: the pictures go on without it.
+        let no_device = lock(&self.playback).failed.take();
+        if let Some(why) = no_device {
+            self.mute = Some(format!("音を出せません。{why}").into());
+            lock(&self.playback).playing = true;
+            self.output = Some(Output::silent(self.playback.clone()));
+        }
+        let mut playback = lock(&self.playback);
+        let at = playback.at();
+        while (self.ready.front()).is_some_and(|next| next.at <= at + SAME) {
+            self.shown = self.ready.pop_front();
+        }
+        let behind = (self.shown.as_ref()).is_none_or(|shown| shown.at + BEHIND < at);
+        if self.go_to.is_some() || (self.ready.is_empty() && !self.ended && behind) {
+            playback.waits = true;
+        } else if self.ended || self.ready.len() >= START_WITH {
+            playback.waits = false;
+        }
+        let playing = playback.playing;
+        self.waits = (playing && playback.waits).then(|| self.waits.unwrap_or(now));
+        drop(playback);
+        if !playing {
+            self.output = None;
+        }
+        let look = Look {
+            picture: self.shown.as_ref().map(|shown| shown.at),
+            at: (at * 10.) as u64,
+            playing,
+            slow: self.waits.is_some_and(|since| now.duration_since(since) >= SLOW),
+            still: playing && now.duration_since(self.touched) >= STILL,
+            failed: self.failed.is_some(),
+            mute: self.mute.is_some(),
+        };
+        let changed = self.drawn.as_ref() != Some(&look);
+        self.drawn = Some(look);
+        changed
+    }
+
+    /// What its process is to do next, the most urgent first.
+    fn work(&self) -> Option<Work> {
+        if self.working.is_some() || self.failed.is_some() {
+            return None;
+        }
+        if let Some(at) = self.go_to {
+            return Some(Work::At(at));
+        }
+        let (playing, sound, here) = {
+            let playback = lock(&self.playback);
+            (playback.playing, playback.wanted(), playback.part())
+        };
+        let sound = sound.filter(|_| playing);
+        if sound == Some(here) {
+            return Some(Work::Sound(here));
+        }
+        let bytes: usize = self.ready.iter().map(|picture| picture.bytes).sum();
+        let room = self.ready.len() < START_WITH || (self.ready.len() < AHEAD && bytes < AHEAD_BYTES);
+        if !self.ended && room {
+            return Some(Work::Next);
+        }
+        sound.map(Work::Sound)
+    }
+
+    /// Has its process do what is next, once it has done the last.
+    fn start_work(&mut self, cx: &mut Context<Root>) {
+        let Some(work) = self.work() else {
+            return;
+        };
+        let reading = self.reading.take();
+        // Not held on to: it is started again where it failed.
+        let opening =
+            (reading.is_none()).then(|| Opening::new(self.remote.clone(), self.size, self.format, self.stop.clone()));
+        let late = lock(&self.playback).at();
+        let (within, gone, stop) = (self.within.get(), self.gone, self.stop.clone());
+        let done = cx.background_executor().spawn(async move {
+            let mut reading = match (reading, opening) {
+                (Some(reading), _) => reading,
+                (None, Some(opening)) => opening.start()?.0,
+                (None, None) => return Err(Failure::Crashed.said().to_owned()),
+            };
+            let done = match work {
+                Work::At(at) => Done::At(reading.picture(Some(at), late, within)?),
+                Work::Next => Done::Next(reading.picture(None, late, within)?),
+                Work::Sound(part) => Done::Sound(part, reading.sound(part)?),
+            };
+            Ok((reading, done))
+        });
+        self.working = Some(cx.spawn(async move |this, cx| {
+            let done = done.await;
+            this.update(cx, |this, cx| this.viewed_video_worked(&stop, gone, done, cx))
+                .ok();
+        }));
+    }
+
+    /// Keeps what its process did, asked for after it was gone somewhere `gone` times.
+    fn keep(&mut self, gone: u64, done: Done) {
+        match done {
+            Done::At(picture) => {
+                // Dragged along, it is shown on the way too.
+                self.shown = picture.or(self.shown.take());
+                if gone == self.gone {
+                    self.go_to = None;
+                }
+            }
+            Done::Next(_) if gone != self.gone => {}
+            Done::Next(Some(picture)) => self.ready.push_back(picture),
+            Done::Next(None) => self.ended = true,
+            Done::Sound(part, samples) => lock(&self.playback).keep(part, samples),
+        }
+    }
+
+    /// It cannot be read, for now: where it is, it is read again once it is to play.
+    fn fail(&mut self, why: String) {
+        lock(&self.playback).pause();
+        let at = lock(&self.playback).at();
+        self.seek(at);
+        self.failed = Some(why.into());
+    }
+
+    /// Has it take the whole screen, or puts it back in the Viewer.
+    fn turn_full_screen(&mut self, window: &Window) {
+        match self.full.take() {
+            Some(full) => {
+                if full.turned && window.is_fullscreen() {
+                    window.toggle_fullscreen();
+                }
+            }
+            None => {
+                let turned = !window.is_fullscreen();
+                if turned {
+                    window.toggle_fullscreen();
+                }
+                self.full = Some(FullScreen {
+                    turned,
+                    seen: Rc::default(),
+                });
+            }
+        }
+    }
+
+    pub(super) fn render(&self, cx: &Context<Root>) -> AnyElement {
+        let played = {
+            let playback = lock(&self.playback);
+            Played {
+                playing: playback.playing,
+                at: playback.at(),
+                length: playback.length(),
+                volume: playback.volume,
+                speed: playback.speed,
+                full: Some(self.is_full()),
+            }
+        };
+        let me = cx.weak_entity();
+        let press: OnPress = Rc::new(move |press, window, cx| {
+            me.update(cx, |this, cx| this.press_viewed_video(press, window, cx))
+                .ok();
+        });
+        let look = self.drawn.as_ref();
+        let slow = look.is_some_and(|look| look.slow);
+        let still = look.is_some_and(|look| look.still);
+        let mute = self.mute.clone().or(self.facts.mute.clone().map(Into::into));
+        let under = div()
+            .flex_none()
+            .children(self.failed.clone().map(|why| said(why, true)))
+            .children(mute.map(|why| said(why, false)))
+            .child(div().px_4().pt_2().child(seeks(progress(&played), &self.held, &press)))
+            .child(controls(&played, &self.volume_focus, &press));
+        let pictures = self.pictures(slow, &press, cx);
+        let player = div()
+            .id("file-viewer-player")
+            .track_focus(&self.focus)
+            .on_key_down(keys(&press))
+            .flex()
+            .flex_col()
+            .text_color(FOREGROUND());
+        if self.is_full() {
+            player
+                .debug_selector(|| "file-viewer-full".into())
+                .relative()
+                .size_full()
+                .on_mouse_move(cx.listener(|this, _, _, cx| this.viewed_video_touched(cx)))
+                .child(pictures)
+                // Its controls lie over it, so that it stays as large as they go. Pressed, they are, and it is not.
+                .when(!still, |b| {
+                    b.child(
+                        under
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .bottom_0()
+                            .occlude()
+                            .on_mouse_move(cx.listener(|this, _, _, cx| this.viewed_video_touched(cx)))
+                            .bg(alpha(SURFACE(), 0xe6)),
+                    )
+                })
+                .into_any_element()
+        } else {
+            player
+                .flex_1()
+                .min_h_0()
+                .child(pictures)
+                .child(under)
+                .into_any_element()
+        }
+    }
+
+    /// The picture it is at, as large as there is room for it, on black: pressed, it plays and pauses.
+    fn pictures(&self, slow: bool, press: &OnPress, cx: &Context<Root>) -> impl IntoElement + use<> {
+        let press = press.clone();
+        let within = self.within.clone();
+        let seen = self.full.as_ref().map(|full| full.seen.clone());
+        let me = cx.weak_entity();
+        div()
+            .id("file-viewer-video")
+            .debug_selector(|| "file-viewer-video".into())
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .bg(rgba(0x000000ff))
+            .cursor_pointer()
+            .on_click(move |_, window, cx| press(Press::PlayOrPause, window, cx))
+            .child(
+                canvas(
+                    move |bounds, window, cx| {
+                        let [width, height] = [bounds.size.width, bounds.size.height]
+                            .map(|side| (f32::from(side) * window.scale_factor()).ceil() as u32);
+                        within.set((width.max(1), height.max(1)));
+                        match seen {
+                            Some(seen) if window.is_fullscreen() => seen.set(true),
+                            Some(seen) if seen.get() => cx.defer(move |cx| {
+                                me.update(cx, |this, cx| this.viewed_video_put_back(cx)).ok();
+                            }),
+                            _ => {}
+                        }
+                    },
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .inset_0()
+                .size_full(),
+            )
+            .children(self.shown.as_ref().map(|shown| {
+                img(shown.image.clone())
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .object_fit(ObjectFit::Contain)
+            }))
+            .when(slow, |b| {
+                b.child(
+                    div()
+                        .debug_selector(|| "file-viewer-video-waits".into())
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            div()
+                                .px_3()
+                                .py(px(6.))
+                                .rounded_full()
+                                .bg(rgba(0x000000b3))
+                                .tw_text_xs()
+                                .text_color(rgba(0xffffffff))
+                                .child("読み込み中…"),
+                        ),
+                )
+            })
+    }
+}
+
+/// Why it does not play (`red`), or plays without its sound.
+fn said(why: SharedString, red: bool) -> Div {
+    let selector = format!("file-viewer-video-said {why}");
+    div()
+        .debug_selector(move || selector)
+        .px_4()
+        .pt_3()
+        .tw_text_sm()
+        .text_color(if red { rgb(RED_400) } else { MUTED_FG() })
+        .child(why)
+}
+
+/// How far it is, of all of it.
+fn progress(played: &Played) -> Stateful<Div> {
+    let share = if played.length > 0. {
+        (played.at / played.length).clamp(0., 1.) as f32
+    } else {
+        0.
+    };
+    div()
+        .id("file-viewer-progress")
+        .debug_selector(|| "file-viewer-progress".into())
+        .relative()
+        .w_full()
+        .h(px(20.))
+        .flex()
+        .items_center()
+        .child(
+            div()
+                .w_full()
+                .h(px(4.))
+                .rounded_full()
+                .overflow_hidden()
+                .bg(alpha(FOREGROUND(), 0x33))
+                .child(div().h_full().w(relative(share)).bg(PRIMARY())),
+        )
+}
+
+impl Root {
+    /// Reads what is told of the video `remote` of `size` bytes and its first picture, and has the Viewer play it.
+    pub(super) async fn open_viewed_video(
+        this: WeakEntity<Self>,
+        remote: Arc<Remote>,
+        size: u64,
+        format: &'static Format,
+        stop: Arc<AtomicBool>,
+        cx: &mut AsyncApp,
+    ) {
+        let opening = Opening::new(remote.clone(), size, format, stop.clone());
+        let opened = (cx.background_executor())
+            .spawn(async move { opening.first(WITHIN) })
+            .await;
+        this.update(cx, |this, cx| {
+            let Some(viewer) = this.file_viewer_of(&stop) else {
+                return;
+            };
+            viewer.stage = match opened {
+                Ok(opened) => {
+                    let mut pane = VideoPane::new(remote, size, format, stop, opened, cx);
+                    pane.play();
+                    pane.ticking = Some(tick(cx));
+                    Stage::Video(Box::new(pane))
+                }
+                Err(why) => Stage::Said(why.into()),
+            };
+            this.go_on_with_viewed_video(cx);
+            cx.notify();
+        })
+        .ok();
+    }
+
+    fn viewed_video(&mut self) -> Option<&mut VideoPane> {
+        video_of(self.detail_mut()?.file_viewing.open.as_mut()?)
+    }
+
+    fn press_viewed_video(&mut self, press: Press, window: &Window, cx: &mut Context<Self>) {
+        let Some(pane) = self.viewed_video() else {
+            return;
+        };
+        pane.touched = cx.background_executor().now();
+        let (playing, at, length) = {
+            let playback = lock(&pane.playback);
+            (playback.playing, playback.at(), playback.length())
+        };
+        match press {
+            Press::PlayOrPause if playing => lock(&pane.playback).pause(),
+            Press::PlayOrPause => {
+                pane.play();
+                pane.ticking = Some(tick(cx));
+            }
+            Press::Seek(share) => pane.seek(share * length),
+            Press::Skip(by) => pane.seek(at + by),
+            Press::Volume(volume) => lock(&pane.playback).volume = volume,
+            Press::Speed(speed) => lock(&pane.playback).speed = speed,
+            Press::FullScreen => pane.turn_full_screen(window),
+        }
+        self.go_on_with_viewed_video(cx);
+        self.redraw_overlays(cx);
+    }
+
+    /// Goes on with the video, and draws it again where it changed: false once it does not play.
+    fn go_on_with_viewed_video(&mut self, cx: &mut Context<Self>) -> bool {
+        let now = cx.background_executor().now();
+        let Some(pane) = self.viewed_video() else {
+            return false;
+        };
+        let changed = pane.go_on(now);
+        pane.start_work(cx);
+        let playing = lock(&pane.playback).playing;
+        if changed {
+            self.redraw_overlays(cx);
+        }
+        playing
+    }
+
+    fn viewed_video_worked(
+        &mut self,
+        stop: &Arc<AtomicBool>,
+        gone: u64,
+        done: Result<(Reading, Done), String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pane) = self.file_viewer_of(stop).and_then(video_of) else {
+            return;
+        };
+        pane.working = None;
+        match done {
+            Ok((reading, done)) => {
+                pane.reading = Some(reading);
+                pane.keep(gone, done);
+            }
+            Err(why) => pane.fail(why),
+        }
+        self.go_on_with_viewed_video(cx);
+    }
+
+    /// The mouse moved over the video: its controls are shown again.
+    fn viewed_video_touched(&mut self, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        if let Some(pane) = self.viewed_video() {
+            pane.touched = now;
+        }
+        self.go_on_with_viewed_video(cx);
+    }
+
+    /// The person had the OS put the window back from the whole screen: the video goes back in the Viewer.
+    fn viewed_video_put_back(&mut self, cx: &mut Context<Self>) {
+        if let Some(pane) = self.viewed_video() {
+            pane.full = None;
+        }
+        self.redraw_overlays(cx);
+    }
+
+    /// Puts the video back in the Viewer from the whole screen: whether it was over it.
+    pub(in crate::ui) fn leave_viewed_full_screen(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        let full = (self.viewed_video())
+            .filter(|pane| pane.is_full())
+            .map(|pane| pane.turn_full_screen(window))
+            .is_some();
+        if full {
+            self.redraw_overlays(cx);
+        }
+        full
+    }
+}
+
+fn video_of(viewer: &mut FileViewer) -> Option<&mut VideoPane> {
+    match &mut viewer.stage {
+        Stage::Video(pane) => Some(pane.as_mut()),
+        _ => None,
+    }
+}
+
+/// Goes on with the video of the Viewer as long as it plays.
+fn tick(cx: &mut Context<Root>) -> Task<()> {
+    cx.spawn(async move |this, cx| {
+        loop {
+            cx.background_executor().timer(TICK).await;
+            if !this
+                .update(cx, |this, cx| this.go_on_with_viewed_video(cx))
+                .unwrap_or(false)
+            {
+                break;
+            }
+        }
+    })
+}

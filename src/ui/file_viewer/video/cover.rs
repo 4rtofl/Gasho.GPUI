@@ -1,0 +1,263 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! A video Claude sent, in the conversation: its first picture and how long it is, which open it in the Viewer. Nothing
+//! of it is played there. The videos are read one at a time, each no further than its first picture; one that cannot be
+//! stays the file it was.
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use gasho_gpui::attachment::remote_file_name;
+use gasho_gpui::state::{SentFileKind, TranscriptBlock};
+use gpui::{AnyElement, Context, ObjectFit, SharedString, Task, div, img, prelude::*, px, rgba};
+
+use super::super::super::focus_ring::FocusRingExt;
+use super::super::super::icons::icon;
+use super::super::super::tab_stops::{BUTTON_KEYS, act};
+use super::super::super::theme::{RADIUS_LG, TwText, border};
+use super::super::super::{Detail, Root, Screen, tooltip};
+use super::super::formats::Format;
+use super::super::player_controls::clock;
+use super::Opening;
+use super::reading::Picture;
+
+/// The box the pictures are made for: the largest they are drawn in, on a screen of two pixels to one.
+const WITHIN: (u32, u32) = (960, 540);
+/// The width over the height of a video not read yet.
+const WIDE: f32 = 16. / 9.;
+
+/// The videos of the open session's conversation, by where they are on the working server.
+#[derive(Default)]
+pub(in crate::ui) struct Covers {
+    covers: HashMap<String, Cover>,
+    /// Those to be read, in their order.
+    waiting: VecDeque<String>,
+    reading: Option<Task<()>>,
+    /// Set as the session closes, to stop what reads them; it also tells these from another session's.
+    stop: Arc<AtomicBool>,
+}
+
+enum Cover {
+    Reading,
+    Read {
+        picture: Picture,
+        /// In seconds.
+        length: f64,
+    },
+    /// It cannot be played here.
+    Refused,
+    /// gasho-hub did not tell its size: it may be read later.
+    Failed,
+}
+
+impl Drop for Covers {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Covers {
+    /// Those that could not be read because gasho-hub or the working server was away are read again, once asked for.
+    pub(in crate::ui) fn forget_failed(&mut self) {
+        self.covers.retain(|_, cover| !matches!(cover, Cover::Failed));
+    }
+}
+
+/// The paths of the videos a SendUserFile call sent to be shown, not offered as files.
+fn shown_videos(block: &TranscriptBlock) -> impl Iterator<Item = &str> {
+    let files = match block {
+        TranscriptBlock::ToolUse { sent: Some(sent), .. } if !sent.attach => sent.files.as_slice(),
+        _ => &[],
+    };
+    (files.iter())
+        .filter(|file| file.kind == SentFileKind::Video)
+        .map(|file| file.path.as_str())
+}
+
+/// The format that plays the file at `path`.
+fn format_of(path: &str) -> Option<&'static Format> {
+    Format::of(remote_file_name(path)).filter(|format| format.is_video())
+}
+
+impl Root {
+    /// Reads the first pictures of the videos of the open transcript not asked for yet, while its working server is
+    /// connected.
+    pub(in crate::ui) fn read_covers(&mut self, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        let Some(detail) = &mut live.detail else {
+            return;
+        };
+        let covers = &mut detail.file_viewing.covers;
+        for entry in &detail.transcript.entries {
+            for path in entry.blocks.iter().flat_map(shown_videos) {
+                if !covers.covers.contains_key(path) && format_of(path).is_some() {
+                    covers.covers.insert(path.to_owned(), Cover::Reading);
+                    covers.waiting.push_back(path.to_owned());
+                }
+            }
+        }
+        if covers.reading.is_none() && !covers.waiting.is_empty() {
+            self.read_next_cover(cx);
+            self.redraw_conversation(cx);
+        }
+    }
+
+    fn read_next_cover(&mut self, cx: &mut Context<Self>) {
+        let Some(covers) = self.covers() else {
+            return;
+        };
+        covers.reading = None;
+        let Some(path) = covers.waiting.pop_front() else {
+            return;
+        };
+        let stop = covers.stop.clone();
+        let Some((remote, format)) = self.remote(&path).map(Arc::new).zip(format_of(&path)) else {
+            self.cover_read(&stop, &path, Cover::Failed, cx);
+            return;
+        };
+        let reading = cx.spawn(async move |this, cx| {
+            let asked = remote.clone();
+            let size = (cx.background_executor()).spawn(async move { asked.size() }).await;
+            let cover = match size {
+                Ok(size) => {
+                    let opening = Opening::new(remote, size, format, stop.clone());
+                    let opened = cx.background_executor().spawn(async move {
+                        // What reads it ends here.
+                        opening
+                            .first(WITHIN)
+                            .map(|opened| (opened.first.clone(), opened.facts.length))
+                    });
+                    match opened.await {
+                        Ok((picture, length)) => Cover::Read { picture, length },
+                        Err(_) => Cover::Refused,
+                    }
+                }
+                Err(_) => Cover::Failed,
+            };
+            this.update(cx, |this, cx| this.cover_read(&stop, &path, cover, cx))
+                .ok();
+        });
+        if let Some(covers) = self.covers() {
+            covers.reading = Some(reading);
+        }
+    }
+
+    fn covers(&mut self) -> Option<&mut Covers> {
+        Some(&mut self.detail_mut()?.file_viewing.covers)
+    }
+
+    /// Keeps what the video at `path` was read into, unless the session was closed since, and reads the next.
+    fn cover_read(&mut self, stop: &Arc<AtomicBool>, path: &str, cover: Cover, cx: &mut Context<Self>) {
+        let Some(detail) = self.detail_mut() else {
+            return;
+        };
+        let covers = &mut detail.file_viewing.covers;
+        if !Arc::ptr_eq(&covers.stop, stop) {
+            return;
+        }
+        // It is not as high as its picture, or as the file it stays: the latest entries stay in view when they were.
+        covers.covers.insert(path.to_owned(), cover);
+        if detail.near_end() {
+            detail.scroll_to_bottom();
+        }
+        self.redraw_conversation(cx);
+        self.read_next_cover(cx);
+    }
+
+    /// The conversation does not hear of the videos: it is drawn again for what comes to it itself.
+    fn redraw_conversation(&self, cx: &mut Context<Self>) {
+        self.parts.conversation.update(cx, |_, cx| cx.notify());
+        cx.notify();
+    }
+}
+
+/// The video at `path`, which Claude sent, `height` high: none of one that is not played here. `id` is its own in the
+/// conversation.
+pub(in crate::ui) fn card(
+    detail: &Detail,
+    id: &str,
+    path: &str,
+    height: f32,
+    scale: f32,
+    cx: &Context<Root>,
+) -> Option<AnyElement> {
+    let read = match detail.file_viewing.covers.covers.get(path)? {
+        Cover::Reading => None,
+        Cover::Read { picture, length } => Some((picture.image.clone(), clock(*length))),
+        Cover::Refused | Cover::Failed => return None,
+    };
+    let wide = read.as_ref().map_or(WIDE, |(image, _)| {
+        let size = image.size(0);
+        size.width.0 as f32 / (size.height.0 as f32).max(1.)
+    });
+    let selector = match &read {
+        Some((_, length)) => format!("sent-video {length}"),
+        None => "sent-video".into(),
+    };
+    let name = remote_file_name(path).to_owned();
+    let stop = detail.stops.stop(format!("video-{id}"), cx);
+    let opened = path.to_owned();
+    let card = div()
+        .id(SharedString::from(format!("video-{id}")))
+        .debug_selector(move || selector)
+        .tooltip(tooltip::text(format!("{name}（押すと再生）")))
+        .relative()
+        .h(px(height))
+        .w(px(height * wide))
+        .max_w_full()
+        .rounded(px(RADIUS_LG))
+        .overflow_hidden()
+        .border_1()
+        .border_color(border())
+        .bg(rgba(0x000000ff))
+        .cursor_pointer();
+    let card = stop.presses(
+        card,
+        BUTTON_KEYS,
+        act(cx, move |this, _, cx| {
+            this.open_file_viewer(opened.clone(), remote_file_name(&opened).to_owned(), None, cx);
+        }),
+    );
+    let sign = div().absolute().inset_0().flex().items_center().justify_center().child(
+        div()
+            .size(px(48.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(rgba(0x000000a6))
+            .child(icon("play", 20., rgba(0xffffffff))),
+    );
+    let card = match read {
+        Some((image, length)) => card
+            .child(
+                img(image)
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .object_fit(ObjectFit::Contain),
+            )
+            .child(sign)
+            .child(
+                div()
+                    .absolute()
+                    .right(px(8.))
+                    .bottom(px(8.))
+                    .px(px(6.))
+                    .py(px(2.))
+                    .rounded(px(4.))
+                    .bg(rgba(0x000000b3))
+                    .tw_text_xs_by(scale)
+                    .tabular_nums()
+                    .text_color(rgba(0xffffffff))
+                    .child(length),
+            ),
+        None => card.child(sign),
+    };
+    Some(card.focus_ring(Some(&stop.focus)).into_any_element())
+}

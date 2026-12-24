@@ -634,6 +634,58 @@ pub fn fetch_media_until(
     read_media(&mut response, max_bytes, stop)
 }
 
+/// `length` bytes of the file at `path` on `machine` that `session_id` may show, from its byte `from` on: a video is
+/// played from the parts of it that are asked for. Given up with an error once `stop` is set.
+#[allow(clippy::too_many_arguments)]
+pub fn fetch_media_range(
+    agent: &ureq::Agent,
+    server: &str,
+    device: &Device,
+    machine: &str,
+    session_id: &str,
+    path: &str,
+    from: u64,
+    length: usize,
+    stop: &AtomicBool,
+) -> Result<Vec<u8>, Error> {
+    if length == 0 {
+        return Ok(Vec::new());
+    }
+    let url = format!(
+        "{server}/media/{}/{}?path={}",
+        encode_uri_component(machine),
+        encode_uri_component(session_id),
+        encode_uri_component(path)
+    );
+    let mut response = agent
+        .get(url)
+        .header("cookie", cookie(device))
+        .header("range", format!("bytes={from}-{}", from + length as u64 - 1))
+        .call()
+        .map_err(|_| Error::Unreachable)?;
+    match response.status().as_u16() {
+        206 => {}
+        401 => return Err(Error::Unauthorized),
+        // The whole file, which may be of any size: the server took no notice of the range.
+        200 => return Err(other("Gasho サーバーが、ファイルを途中から読ませませんでした")),
+        status => {
+            let why = read_body(&mut response).unwrap_or_default();
+            let why = why.trim();
+            return Err(other(if why.is_empty() {
+                format!("ファイルを読めませんでした（{status}）")
+            } else {
+                format!("ファイルを読めませんでした（{status}）: {}", clip(why, 200))
+            }));
+        }
+    }
+    let bytes = read_media(&mut response, length, stop)?.bytes;
+    // A file cut short since its size was asked for.
+    if bytes.len() != length {
+        return Err(other("ファイルが、読んでいる間に変わりました"));
+    }
+    Ok(bytes)
+}
+
 /// A plugin's component (plugin API 2) gasho-hub keeps, by its SHA-256 (`PluginInfo.components`): the bytes, at most
 /// `max_bytes`. The caller checks them against the SHA-256.
 pub fn fetch_component(
