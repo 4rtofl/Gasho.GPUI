@@ -21,6 +21,16 @@ const INPUT_MAX_BYTES: usize = 64 * 1024;
 /// What ends a word a double-click selects (xterm's `wordSeparator`); an empty cell does too.
 const WORD_SEPARATORS: &str = " ()[]{}',\"`";
 
+/// Whether a gasho-hub of the plugin API `api` ("1.22", "2.0") relays terminals: they came with 1.22.
+pub fn relays_terminals(api: &str) -> bool {
+    let mut numbers = api.split('.').map(|number| number.parse::<u32>().ok());
+    match (numbers.next().flatten(), numbers.next().flatten()) {
+        (Some(1), Some(minor)) => minor >= 22,
+        (Some(major), _) => major > 1,
+        _ => false,
+    }
+}
+
 /// A terminal's size as gasho-hub takes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Size {
@@ -832,6 +842,15 @@ mod tests {
         assert_eq!(chunks.len(), 2);
         assert!(chunks[0].len() <= INPUT_MAX_BYTES);
         assert_eq!(chunks.concat(), paste);
+    }
+
+    /// 4rtofl/Gasho.GPUI#841: a gasho-hub of plugin API 2 relays terminals too.
+    #[test]
+    fn a_gasho_hub_relays_terminals_from_plugin_api_1_22_on() {
+        assert_eq!(
+            ["1.21", "1.22", "1.30", "2", "2.0", "", "x.30"].map(relays_terminals),
+            [false, true, true, true, true, false, false]
+        );
     }
 
     #[test]

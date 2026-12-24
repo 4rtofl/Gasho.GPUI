@@ -107,6 +107,22 @@ pub struct WorktreeRef {
     pub path: String,
 }
 
+/// What the person drops in a group.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Dropped {
+    Session(SessionRef),
+    Worktree(WorktreeRef),
+}
+
+/// The conversation a view shows: that of one session, once, and its message box.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Talk {
+    pub session: SessionRef,
+    /// The `transcript` that shows it, and the `message-input` that sends to it.
+    pub transcript: Option<NodeId>,
+    pub input: Option<NodeId>,
+}
+
 /// Where a press leads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
@@ -932,6 +948,58 @@ impl Tree {
         None
     }
 
+    /// The conversation the view shows: that of the session its first `transcript` or `message-input` names, in the order
+    /// they are drawn. The others, of that session again or of another, show none.
+    pub fn talk(&self) -> Option<Talk> {
+        let mut talk: Option<Talk> = None;
+        for id in self.under(self.root()?) {
+            let (session, input) = match &self.nodes[id].part {
+                Part::Transcript(session) => (session, false),
+                Part::MessageInput { session, .. } => (session, true),
+                _ => continue,
+            };
+            let talk = talk.get_or_insert_with(|| Talk {
+                session: session.clone(),
+                transcript: None,
+                input: None,
+            });
+            if talk.session == *session {
+                let place = if input { &mut talk.input } else { &mut talk.transcript };
+                place.get_or_insert(id);
+            }
+        }
+        talk
+    }
+
+    /// Where the card kept by its node's key `card` is on the board `id`: its column, and its place there.
+    pub fn card_at(&self, id: NodeId, card: &str) -> Option<(usize, usize)> {
+        let Part::Board { columns, .. } = self.part(id)? else {
+            return None;
+        };
+        (columns.iter().enumerate()).find_map(|(at, column)| Some((at, self.card_in(column, card)?)))
+    }
+
+    fn card_in(&self, column: &BoardColumn, card: &str) -> Option<usize> {
+        (column.cards.iter()).position(|&id| self.nodes[id].key.as_deref() == Some(card))
+    }
+
+    /// The cards of the board `id`, column by column, with `card` at the place `index` of the column `to` among its
+    /// others.
+    pub fn cards_with(&self, id: NodeId, card: &str, (to, index): (usize, usize)) -> Vec<Vec<NodeId>> {
+        let Some(Part::Board { columns, .. }) = self.part(id) else {
+            return Vec::new();
+        };
+        let mut cards: Vec<Vec<NodeId>> = columns.iter().map(|column| column.cards.clone()).collect();
+        if let Some((from, at)) = self.card_at(id, card)
+            && to < cards.len()
+        {
+            let moved = cards[from].remove(at);
+            let index = index.min(cards[to].len());
+            cards[to].insert(index, moved);
+        }
+        cards
+    }
+
     /// The form the field `id` is in: the innermost.
     pub fn form_of(&self, id: NodeId) -> Option<NodeId> {
         self.holding(id)
@@ -1213,6 +1281,30 @@ impl ViewState {
             action,
             node.key.as_deref(),
             json!({"tag": "form", "val": fields}),
+        ))
+    }
+
+    /// The event of `dropped` let go of in the group `id`, if it takes any.
+    pub fn drop_event(tree: &Tree, id: NodeId, dropped: &Dropped) -> Option<Value> {
+        let node = tree.nodes.get(id)?;
+        let Part::Group {
+            on_drop: Some(action), ..
+        } = &node.part
+        else {
+            return None;
+        };
+        let dropped = match dropped {
+            Dropped::Session(session) => {
+                json!({"tag": "session", "val": {"machine": session.machine, "sessionId": session.session_id}})
+            }
+            Dropped::Worktree(worktree) => {
+                json!({"tag": "worktree", "val": {"machine": worktree.machine, "path": worktree.path}})
+            }
+        };
+        Some(event(
+            action,
+            node.key.as_deref(),
+            json!({"tag": "drop", "val": dropped}),
         ))
     }
 

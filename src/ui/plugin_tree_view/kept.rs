@@ -12,16 +12,19 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gasho_gpui::markdown::{self, Block, Html};
-use gasho_gpui::plugin_tree::{NodeId, Part, Tree};
+use gasho_gpui::plugin_tree::{NodeId, Part, SessionRef, Tree};
 use gasho_gpui::unified_diff;
-use gpui::{App, Entity, Focusable, RenderImage, ScrollHandle, Window};
+use gpui::{App, Entity, FocusHandle, Focusable, RenderImage, ScrollHandle, Window};
 
 use super::super::MediaEntry;
 use super::super::anim::Slots;
 use super::super::conversation_pick::TextPicks;
 use super::super::input::TextInput;
 use super::super::tab_stops::Stops;
+use super::super::terminal;
+use super::board::Carried;
 use super::long::Heights;
+use super::talk::Talk;
 use super::{field_stop, markdown_key};
 
 /// The list open in a view: a select's options, a menu's items.
@@ -55,6 +58,14 @@ impl Open {
     }
 }
 
+/// A terminal in a view, in the folder of a session.
+#[derive(Clone)]
+pub(in crate::ui) struct Shell {
+    pub(in crate::ui) session: SessionRef,
+    pub(in crate::ui) panel: Entity<terminal::Panel>,
+    pub(in crate::ui) focus: FocusHandle,
+}
+
 #[derive(Default)]
 pub(in crate::ui) struct Kept {
     /// The focus of its controls.
@@ -75,6 +86,12 @@ pub(in crate::ui) struct Kept {
     /// The code copied last, by its key, while its button says so.
     pub(in crate::ui) copied: RefCell<Option<String>>,
     pub(in crate::ui) open: RefCell<Option<Open>>,
+    /// Its terminals, by their nodes.
+    pub(in crate::ui) shells: RefCell<HashMap<String, Shell>>,
+    /// The conversation it shows.
+    pub(in crate::ui) talk: RefCell<Option<Talk>>,
+    /// The card carried on a board of it.
+    pub(in crate::ui) carried: RefCell<Option<Carried>>,
     /// When a time drawn says something else next (ms since the epoch).
     pub(in crate::ui) next: Cell<Option<f64>>,
     /// Its parts that move, which a layer over it draws.

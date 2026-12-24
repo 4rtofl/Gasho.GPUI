@@ -24,6 +24,8 @@
 //!      is around it is right (a card in the conversation), [`fitted`], as high as what it shows;
 //! 4. closes it once it is no longer shown: [`Root::close_plugin_view`] (its part is told, `plugin.view.close`).
 //!
+//! What a view holds of the app's own (terminals, a conversation, the rows of sessions and worktrees) is in `embeds.rs`.
+//!
 //! What a handler asks of the screen is done in `screen.rs`: a place that is where one of `ScreenAction` leads fills in
 //! its arm there. The keys: a view's buttons and fields are reached by Tab where the place is, Esc closes the bubble, and
 //! a list open in a view first ([`PluginView::close_inner`]).
@@ -31,6 +33,7 @@
 mod bubble;
 #[cfg(all(test, target_os = "linux"))]
 mod embed_tests;
+mod embeds;
 mod layer;
 #[cfg(all(test, target_os = "linux"))]
 mod part_tests;
@@ -86,6 +89,8 @@ struct Held {
     view: Entity<PluginView>,
     /// Its fields, which the screen knows the keys may be in ([`Views::fields`]).
     fields: Vec<Entity<TextInput>>,
+    /// What it holds of the app's own.
+    embeds: embeds::Held,
     _said: Subscription,
 }
 
@@ -94,6 +99,8 @@ struct Held {
 pub(super) struct Views {
     open: HashMap<String, Held>,
     asked: HashMap<String, Asked>,
+    /// What was sent to sessions from them.
+    sends: embeds::Sends,
     /// How many were opened, for their instances.
     opened: u64,
     apps: app::Apps,
@@ -178,14 +185,15 @@ impl Root {
             gasho_gpui::usage::now_ms() as u64,
             live.plugin_views.opened
         );
-        let agent = self.agent.clone();
-        let view = cx.new(|cx| PluginView::new(instance.clone(), key, label, item.clone(), open, agent, cx));
+        let app = (self.agent.clone(), cx.weak_entity());
+        let view = cx.new(|cx| PluginView::new(instance.clone(), key, label, item.clone(), open, app, cx));
         let said = cx.subscribe(&view, Self::plugin_view_said);
         self.live_mut()?.plugin_views.open.insert(
             instance.clone(),
             Held {
                 view: view.clone(),
                 fields: Vec::new(),
+                embeds: embeds::Held::default(),
                 _said: said,
             },
         );
@@ -206,6 +214,7 @@ impl Root {
             of.as_str() != instance
         });
         leave_part(live, held.view.read(cx));
+        self.plugin_view_let_go(held.embeds, cx);
         // The field with the keys may have gone with it.
         cx.notify();
     }
@@ -378,6 +387,8 @@ impl Root {
         if next == Next::OtherPart {
             live.plugin_views.apps.close(&view.key.plugin, instance);
         }
+        let holds = view.held();
+        self.plugin_view_holds(instance, holds, cx);
         if next != Next::Nothing {
             self.draw_plugin_view(instance, cx);
         }
@@ -391,6 +402,7 @@ impl Root {
         match said {
             Said::Events => self.send_plugin_events(&instance, cx),
             Said::Again => self.draw_plugin_view(&instance, cx),
+            Said::Errand(errand) => self.plugin_errand(&view, errand.clone(), cx),
             Said::Ask(asked) => {
                 if self
                     .live_mut()
@@ -503,6 +515,7 @@ impl Root {
             }
         }
         self.bubble_items_changed(cx);
+        self.embeds_changed(cx);
     }
 
     /// The connection to gasho-hub ended: no answer comes to what was asked of it, nor to the app parts' calls.
@@ -515,6 +528,7 @@ impl Root {
                 view.update(cx, |view, cx| view.connection_lost(cx));
             }
         }
+        self.plugin_sends_lost(cx);
     }
 
     /// The connection came back. gasho-hub forgot the views of the one before: their next render makes each of them
@@ -522,6 +536,7 @@ impl Root {
     pub(super) fn plugin_views_connected(&mut self, cx: &mut Context<Self>) {
         self.plugin_views_lost(cx);
         self.draw_plugin_views(|view| view.parts.current() != Some(&Source::App), cx);
+        self.sync_talks(cx);
     }
 
     /// Draws again the views `which` says.

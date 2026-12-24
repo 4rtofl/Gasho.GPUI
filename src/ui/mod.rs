@@ -1839,18 +1839,25 @@ impl Live {
     }
 
     /// Tells gasho-hub which conversations are shown, when it was not told that yet: the open one, and those of the
-    /// sessions the posts at work are in ([`Self::posts_at_work`]); it sends the appends of those only. Then asks for what
-    /// is to be read of those sessions.
+    /// sessions the posts at work are in ([`Self::posts_at_work`]), and those the plugins' views show; it sends the
+    /// appends of those only. Then asks for what is to be read of the posts' sessions.
     fn sync_watch(&mut self) {
         let at_work = self.posts_at_work();
         let open = (self.detail.as_ref()).map(|d| (d.transcript.machine.as_str(), d.transcript.session_id.as_str()));
-        let shown: Vec<(&str, &str)> = (open.into_iter())
+        let mut shown: Vec<(&str, &str)> = (open.into_iter())
             .chain(
                 at_work
                     .iter()
                     .map(|(machine, session_id)| (machine.as_str(), session_id.as_str())),
             )
             .collect();
+        let talks = trial::plugin_talks(&self.plugin_views);
+        for (machine, session_id) in &talks {
+            let talk = (machine.as_str(), session_id.as_str());
+            if !shown.contains(&talk) {
+                shown.push(talk);
+            }
+        }
         if let Some(message) = self.watching.tell(&shown)
             && self.send(&message).is_err()
         {
@@ -2526,7 +2533,7 @@ pub struct Root {
     /// A menu has taken the keys ([`Root::sync_menu_focus`]).
     menu_keys: bool,
     panel: SidePanel,
-    terminal: Option<terminal::Panel>,
+    terminal: Option<Entity<terminal::Panel>>,
     terminal_focus: FocusHandle,
     /// What the panel beside the conversation holds, which takes the keys as it is clicked, as a page's element does:
     /// Esc pressed in it closes it ([`Self::in_docked_panel`]).
@@ -3229,6 +3236,11 @@ impl Root {
         if matches!(event, ws::Event::Connected | ws::Event::Reconnecting { .. }) {
             self.answers_lost(after, cx);
         }
+        if let ws::Event::Message(message) = &event
+            && trial::plugin_talk_message(self, message, cx)
+        {
+            return;
+        }
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
@@ -3575,7 +3587,7 @@ impl Root {
                 }
                 self.update_all_step(cx);
                 if snapshot {
-                    self.terminal_snapshot();
+                    self.terminal_snapshot(cx);
                 }
                 if reload_devices {
                     self.devices_reload(cx);

@@ -2,12 +2,12 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! The lists of a plugin's view: rows, tables, the columns of a board and the groups of a sidebar's list. Of a long one
+//! The lists of a plugin's view: rows, tables, and the groups of a sidebar's list. Of a long one
 //! only what is in view is made ([`super::long`]).
 
 use std::rc::Rc;
 
-use gasho_gpui::plugin_tree::{Align, Column, Part, Press, TextStyle, Tree};
+use gasho_gpui::plugin_tree::{Align, Column, Dropped, Part, Press, TextStyle, Tree};
 use gpui::{AnyElement, App, Div, MouseButton, div, prelude::*, px};
 
 use super::super::anim::HoverColorsExt;
@@ -16,7 +16,7 @@ use super::super::markdown_view::sideways_only;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::*;
 use super::long::{LONG, Long};
-use super::{Act, Drawing, NodeId, framed, plugin_icon};
+use super::{Act, Drawing, NodeId, plugin_icon};
 
 /// The room at each side of a table's cell.
 const CELL_X: f32 = 8.;
@@ -104,24 +104,12 @@ impl Drawing {
             Part::Rows(children) => self.column(id, children, 0., Align::Stretch, cx),
             Part::Row { .. } => self.row(id, part, cx),
             Part::Table { columns, rows } => self.table(id, columns, rows, cx),
-            Part::Board { columns, .. } => div()
-                .flex()
-                .gap(px(8.))
-                .children(columns.iter().map(|column| {
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.))
-                        .child(div().tw_text_xs().text_color(MUTED_FG()).child(column.title.clone()))
-                        .children((column.cards.iter()).map(|&card| framed().child(self.node(card, cx))))
-                }))
-                .into_any_element(),
+            Part::Board { columns, on_move } => self.board(id, columns, on_move.is_some(), cx),
             Part::Group {
                 title,
                 icon: named,
                 children,
+                on_drop,
                 ..
             } => {
                 let open = self.state.is_open(&self.tree, id);
@@ -150,6 +138,14 @@ impl Drawing {
                     .flex_col()
                     .child(self.changes(heading, ("group", id), move || Act::Toggle(id), cx))
                     .when(open, |b| b.child(self.column(id, children, 0., Align::Stretch, cx)))
+                    .when(on_drop.is_some() && !self.busy, |b| {
+                        let act = self.act.clone();
+                        b.rounded(px(RADIUS_LG))
+                            .drag_over::<Dropped>(|over, _, _, _| over.bg(SURFACE_RAISED()))
+                            .on_drop::<Dropped>(move |dropped: &Dropped, _, cx| {
+                                act(Act::Drop(id, dropped.clone()), cx);
+                            })
+                    })
                     .into_any_element()
             }
             _ => div().into_any_element(),

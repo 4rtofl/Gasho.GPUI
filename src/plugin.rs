@@ -33,15 +33,30 @@ pub fn api_supported(api: &str) -> bool {
     }
 }
 
-/// Built-in screens share a specific API contract with their daemon plugin.
-pub fn installed_builtin<'a>(infos: &'a [PluginInfo], id: &str, api: &str) -> Result<&'a PluginInfo, &'a str> {
+/// The plugin `id`, installed, turned on and usable; or why it is not.
+pub fn installed<'a>(infos: &'a [PluginInfo], id: &str) -> Result<&'a PluginInfo, &'a str> {
+    let info = turned_on(infos, id)?;
+    match &info.error {
+        Some(error) => Err(error),
+        None => Ok(info),
+    }
+}
+
+fn turned_on<'a>(infos: &'a [PluginInfo], id: &str) -> Result<&'a PluginInfo, &'a str> {
     let info = infos
         .iter()
         .find(|info| info.id == id)
         .ok_or("プラグインがインストールされていません。")?;
-    if !info.enabled {
-        return Err("プラグインが無効です。");
+    if info.enabled {
+        Ok(info)
+    } else {
+        Err("プラグインが無効です。")
     }
+}
+
+/// Built-in screens share a specific API contract with their daemon plugin.
+pub fn installed_builtin<'a>(infos: &'a [PluginInfo], id: &str, api: &str) -> Result<&'a PluginInfo, &'a str> {
+    let info = turned_on(infos, id)?;
     if info.manifest.api != api || !api_supported(api) {
         return Err("このバージョンのプラグイン API に対応していません。");
     }

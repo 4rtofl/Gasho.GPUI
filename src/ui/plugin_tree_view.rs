@@ -11,30 +11,41 @@
 //!
 //! A [`Drawing`] is shared, not copied, by what is drawn later than the view itself: the rows of a long column, made as
 //! they come into view ([`long`]), and what a press does. The parts are drawn by their kind: [`texts`], [`inputs`],
-//! [`lists`], [`diff`], and the lists that open ([`choices`]).
+//! [`lists`], [`diff`], and the lists that open ([`choices`]); and those that hold what is the app's own: a conversation
+//! and its message box ([`talk`]), the rows of sessions and worktrees ([`entries`]), the cards of a board ([`board`]), and
+//! terminals, each a view of its own.
 
+mod board;
 mod choices;
 mod diff;
+mod entries;
 mod inputs;
 mod kept;
 mod lists;
 mod long;
+mod talk;
 mod texts;
 
 use std::rc::Rc;
 
 pub(super) use gasho_gpui::plugin_tree::ButtonStyle;
-use gasho_gpui::plugin_tree::{Align, Gap, NodeId, Part, Tone, Tree, UNKNOWN_PART, ViewState};
-use gpui::{AnyElement, App, Div, FontWeight, Pixels, Rgba, SharedString, Window, div, prelude::*, px};
+use gasho_gpui::plugin_tree::{Align, Dropped, Gap, NodeId, Part, SessionRef, Tone, Tree, UNKNOWN_PART, ViewState};
+use gpui::{AnyElement, App, Div, Entity, FontWeight, Pixels, Rgba, SharedString, Window, div, prelude::*, px};
 
 use super::anim::{HoverColorsExt, Hovered};
 use super::icons::{self, icon};
 use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{BUTTON_KEYS, Stop, pressable};
 use super::theme::*;
-pub(super) use kept::{Kept, Open};
+use super::{Live, Root, Screen};
+pub(super) use board::{By, Carried, Way, carried_on};
+pub(super) use kept::{Kept, Open, Shell};
 use long::{LONG, Long};
+pub(super) use talk::{Talk, may_not_send, page_of, talkable};
 pub(super) use texts::data_image;
+
+/// How high a terminal is (gasho-web's `h-72`).
+const TERMINAL_HEIGHT: f32 = 288.;
 
 /// What the person did in a view, to the nodes of the tree it was drawn from.
 pub(super) enum Act {
@@ -59,6 +70,30 @@ pub(super) enum Act {
     CopyCode(String, String),
     /// The image at this `src` is drawn, and was not read yet.
     ReadImage(String),
+    /// The call of the conversation kept by this key shown whole, or not.
+    OpenFold(String),
+    /// More of the conversation is to be read: the page before what was, or the latest one again.
+    ReadOn,
+    /// What is written in the message box sent, or its session stopped.
+    Send,
+    Interrupt,
+    OpenSession(SessionRef),
+    /// The worktree of this key opened.
+    OpenWorktree(String),
+    /// Something let go of in the group `id`.
+    Drop(NodeId, Dropped),
+    /// The card dragged is over the place `index` of the column `column` of the board, or no longer over that column.
+    CardOver {
+        board: NodeId,
+        card: String,
+        column: usize,
+        index: Option<usize>,
+    },
+    /// The card with the focus lifted by the keys, and carried by an arrow.
+    LiftCard(NodeId, String),
+    CarryCard(NodeId, Way),
+    /// The card carried on the board put down where it is.
+    PutCard(NodeId),
 }
 
 pub(super) type OnAct = Rc<dyn Fn(Act, &mut App)>;
@@ -70,6 +105,9 @@ pub(super) struct Drawing {
     pub(super) kept: Rc<Kept>,
     /// The view's own key, for the ids of its controls.
     pub(super) key: SharedString,
+    /// The plugin it is of, and the app, for what is the app's own.
+    pub(super) plugin: String,
+    pub(super) root: Option<Entity<Root>>,
     pub(super) act: OnAct,
     /// ms since the epoch, and the seconds east of UTC, for its times.
     pub(super) now: f64,
@@ -160,6 +198,14 @@ pub(super) fn small_button(
 }
 
 impl Drawing {
+    /// What the app knows of its working servers and sessions.
+    fn live<'a>(&self, cx: &'a App) -> Option<&'a Live> {
+        match &self.root.as_ref()?.read(cx).screen {
+            Screen::Connected(live) => Some(live),
+            _ => None,
+        }
+    }
+
     fn id(&self, what: &str, node: NodeId) -> SharedString {
         format!("{}-{what}-{}", self.key, self.tree.state_key(node)).into()
     }
@@ -258,7 +304,13 @@ impl Drawing {
             | Part::Select { .. }
             | Part::Callout { .. }
             | Part::Progress { value: Some(_), .. }
-            | Part::Group { .. } => true,
+            | Part::Group { .. }
+            | Part::Board { .. }
+            | Part::Terminal(_)
+            | Part::Transcript(_)
+            | Part::MessageInput { .. }
+            | Part::SessionItem(_)
+            | Part::WorktreeItem(_) => true,
             Part::Stack {
                 row: false, children, ..
             } => children.len() > LONG || children.iter().any(|&child| self.fills(child)),
@@ -369,21 +421,22 @@ impl Drawing {
             @ (Part::Rows(_) | Part::Row { .. } | Part::Table { .. } | Part::Board { .. } | Part::Group { .. }) => {
                 self.list_part(id, part, cx)
             }
-            Part::Terminal(s) | Part::Transcript(s) | Part::SessionItem(s) => framed()
-                .tw_text_xs()
-                .text_color(MUTED_FG())
-                .child(format!("セッション {}", s.session_id))
-                .into_any_element(),
-            Part::MessageInput { placeholder, .. } => framed()
-                .tw_text_sm()
-                .text_color(SUBTLE_FG())
-                .child(placeholder.clone().unwrap_or_default())
-                .into_any_element(),
-            Part::WorktreeItem(w) => framed()
-                .tw_text_xs()
-                .text_color(MUTED_FG())
-                .child(w.path.clone())
-                .into_any_element(),
+            Part::Terminal(_) => {
+                let shells = self.kept.shells.borrow();
+                let panel = shells.get(self.tree.state_key(id)).map(|shell| shell.panel.clone());
+                div()
+                    .min_w_0()
+                    .w_full()
+                    .h(px(TERMINAL_HEIGHT))
+                    .flex()
+                    .flex_col()
+                    .children(panel)
+                    .into_any_element()
+            }
+            Part::Transcript(session) => self.transcript(id, session, cx),
+            Part::MessageInput { session, .. } => self.message_input(id, session, cx),
+            Part::SessionItem(session) => self.session_item(id, session, cx),
+            Part::WorktreeItem(worktree) => self.worktree_item(id, worktree, cx),
             Part::Unknown(_) => framed()
                 .tw_text_xs()
                 .text_color(MUTED_FG())

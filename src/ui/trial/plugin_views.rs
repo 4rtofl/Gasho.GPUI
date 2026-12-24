@@ -6,10 +6,10 @@
 //! parts that draw them.
 
 use gasho_gpui::state::HubToClient;
-use gpui::{App, Context, Entity, IntoElement, Pixels, Point, Window};
+use gpui::{App, Context, Entity, FocusHandle, IntoElement, Pixels, Point, Window};
 
 use super::super::input::TextInput;
-use super::super::{Root, Screen, plugin_view};
+use super::super::{Root, Screen, plugin_view, terminal};
 
 /// The views of plugins of plugin API 2 (wasm-plugins, 4rtofl/Gasho.Epic#1177), and the app parts that draw them
 /// (`ui/plugin_view.rs`).
@@ -41,6 +41,22 @@ pub(in crate::ui) fn plugin_views_connected(root: &mut Root, cx: &mut Context<Ro
 /// whether it was.
 pub(in crate::ui) fn plugin_view_message(root: &mut Root, message: &HubToClient, cx: &mut Context<Root>) -> bool {
     root.plugin_view_message(message, cx)
+}
+
+/// Takes what gasho-hub said of a conversation a view shows, or of what was sent from its message box: whether it is of
+/// no one else.
+pub(in crate::ui) fn plugin_talk_message(root: &mut Root, message: &HubToClient, cx: &mut Context<Root>) -> bool {
+    root.plugin_talk_message(message, cx)
+}
+
+/// The sessions whose conversations the views show, by their working server and id.
+pub(in crate::ui) fn plugin_talks(views: &PluginViews) -> Vec<(String, String)> {
+    views.talks()
+}
+
+/// The terminals in the views, and their focus.
+pub(in crate::ui) fn plugin_terminals(root: &Root) -> impl Iterator<Item = (&Entity<terminal::Panel>, &FocusHandle)> {
+    views(root).into_iter().flat_map(|views| views.terminals())
 }
 
 /// The conversation's text picked, let go of at `at`, offers what the plugins add to it there.

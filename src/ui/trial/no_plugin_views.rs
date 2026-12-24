@@ -5,10 +5,10 @@
 //! No wasm-plugins, in Gasho.
 
 use gasho_gpui::state::HubToClient;
-use gpui::{App, Context, Empty, Entity, Pixels, Point, Window};
+use gpui::{App, Context, Empty, Entity, FocusHandle, Pixels, Point, Window};
 
-use super::super::Root;
 use super::super::input::TextInput;
+use super::super::{Root, terminal};
 
 /// No plugin's view of plugin API 2 is drawn, and no app part runs (no wasm-plugins): nothing is kept for them.
 #[derive(Default)]
@@ -34,6 +34,20 @@ pub(in crate::ui) fn plugin_views_connected(_: &mut Root, _: &mut Context<Root>)
 /// What gasho-hub says of plugins' views is none of this app's, which asks for none: it goes on its way.
 pub(in crate::ui) fn plugin_view_message(_: &mut Root, _: &HubToClient, _: &mut Context<Root>) -> bool {
     false
+}
+
+/// No view shows a conversation: what gasho-hub says of one goes on its way.
+pub(in crate::ui) fn plugin_talk_message(_: &mut Root, _: &HubToClient, _: &mut Context<Root>) -> bool {
+    false
+}
+
+pub(in crate::ui) fn plugin_talks(_: &PluginViews) -> Vec<(String, String)> {
+    Vec::new()
+}
+
+/// No view has a terminal.
+pub(in crate::ui) fn plugin_terminals(_: &Root) -> impl Iterator<Item = (&Entity<terminal::Panel>, &FocusHandle)> {
+    std::iter::empty()
 }
 
 /// The conversation's text picked offers no plugin's view.

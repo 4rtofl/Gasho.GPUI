@@ -2822,7 +2822,7 @@ pub(super) struct FoldPart<'a> {
 }
 
 impl<'a> FoldPart<'a> {
-    fn result(content: &'a str, is_error: bool) -> Self {
+    pub(super) fn result(content: &'a str, is_error: bool) -> Self {
         Self {
             label: result_label(content, is_error),
             text: if content.is_empty() {
@@ -2858,8 +2858,8 @@ pub(super) fn tool_label(name: &str, summary: &str) -> [gpui::Div; 2] {
 
 /// The call at `call`, and its result once it has come.
 pub(super) struct CallShown<'a> {
-    name: &'a str,
-    summary: Cow<'a, str>,
+    pub(super) name: &'a str,
+    pub(super) summary: Cow<'a, str>,
     input: &'a str,
     /// The arguments of a skill's, where they are shown in place of the input.
     args: Option<String>,
@@ -2937,7 +2937,7 @@ impl<'a> CallShown<'a> {
         ]
     }
 
-    fn is_error(&self) -> bool {
+    pub(super) fn is_error(&self) -> bool {
         self.result.is_some_and(|(_, is_error)| is_error)
     }
 }

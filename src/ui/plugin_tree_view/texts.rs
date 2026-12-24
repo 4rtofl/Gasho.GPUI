@@ -93,6 +93,18 @@ impl Drawing {
     /// `blocks`, those of the node `id`, as an agent's reply draws them. A code block of theirs copies `whole` where it
     /// shows only the start of that.
     fn blocks(&self, id: NodeId, blocks: &[Block], whole: Option<&str>, cx: &App) -> AnyElement {
+        self.blocks_of(id, self.tree.state_key(id), blocks, whole, cx)
+    }
+
+    /// [`Self::blocks`] of one of the texts of the node `id`: `key` is its own, and starts with the node's.
+    pub(super) fn blocks_of(
+        &self,
+        id: NodeId,
+        key: &str,
+        blocks: &[Block],
+        whole: Option<&str>,
+        cx: &App,
+    ) -> AnyElement {
         let picks = self.picks(id);
         let find = |src: &str| self.picture(src);
         let act = self.act.clone();
@@ -124,7 +136,7 @@ impl Drawing {
             .min_w_0()
             .w_full()
             .text_color(FOREGROUND())
-            .child(markdown_view::body(&markdown_key(self.tree.state_key(id)), blocks, &md))
+            .child(markdown_view::body(&markdown_key(key), blocks, &md))
             .into_any_element()
     }
 
