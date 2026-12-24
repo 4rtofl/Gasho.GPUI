@@ -55,6 +55,9 @@ impl Open {
     }
 }
 
+/// What was read of the texts of nodes, by the node, each with the text it is of.
+type ReadTexts<T> = RefCell<HashMap<String, (String, Rc<T>)>>;
+
 #[derive(Default)]
 pub(in crate::ui) struct Kept {
     /// The focus of its controls.
@@ -65,8 +68,8 @@ pub(in crate::ui) struct Kept {
     /// The scrollers in it: by their node, and which of the node's.
     scrolls: RefCell<HashMap<(String, usize), ScrollHandle>>,
     heights: RefCell<HashMap<String, Rc<RefCell<Heights>>>>,
-    blocks: RefCell<HashMap<String, (String, Rc<[Block]>)>>,
-    diffs: RefCell<HashMap<String, (String, Rc<[unified_diff::File]>)>>,
+    blocks: ReadTexts<[Block]>,
+    diffs: ReadTexts<[unified_diff::File]>,
     widths: RefCell<HashMap<String, Rc<[f32]>>>,
     /// The images it shows, by their `src`.
     pub(in crate::ui) images: RefCell<HashMap<String, MediaEntry>>,
@@ -175,12 +178,7 @@ impl Kept {
 }
 
 /// `text` as `parse` reads it, kept in `kept` by `key`.
-fn read<T: ?Sized>(
-    kept: &RefCell<HashMap<String, (String, Rc<T>)>>,
-    key: &str,
-    text: &str,
-    parse: impl FnOnce() -> Rc<T>,
-) -> Rc<T> {
+fn read<T: ?Sized>(kept: &ReadTexts<T>, key: &str, text: &str, parse: impl FnOnce() -> Rc<T>) -> Rc<T> {
     let mut kept = kept.borrow_mut();
     if let Some((of, read)) = kept.get(key)
         && of == text

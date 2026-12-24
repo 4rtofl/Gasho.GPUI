@@ -5,8 +5,6 @@
 //! A unified diff in a plugin's view: each file in a box of its own under its path, its lines with their numbers on
 //! both sides, on the ground of what was added and removed. Only the lines in view are made.
 
-use std::rc::Rc;
-
 use gasho_gpui::unified_diff::{File, Line, LineKind};
 use gpui::{AnyElement, Rgba, div, prelude::*, px};
 
