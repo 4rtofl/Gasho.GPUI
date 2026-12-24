@@ -241,7 +241,12 @@ fn a_view_drawn_again_draws_neither_another_nor_the_conversation() {
 
 /// Keeps room for `view` beside the bubble, as its place in [`Root`]'s drawing does ([`room`]).
 pub(super) fn place(root: &Entity<Root>, view: &Entity<PluginView>, cx: &mut VisualTestContext) {
-    let bounds = Bounds::new(point(px(900.), px(100.)), size(px(300.), px(600.)));
+    place_wide(root, view, 300., cx);
+}
+
+/// [`place`], `width` px wide.
+pub(super) fn place_wide(root: &Entity<Root>, view: &Entity<PluginView>, width: f32, cx: &mut VisualTestContext) {
+    let bounds = Bounds::new(point(px(1200. - width), px(100.)), size(px(width), px(600.)));
     view.read_with(cx, |view, _| view.room.put(Place { bounds, mask: bounds }));
     root.update(cx, |root, cx| root.redraw_plugin_layer(cx));
     cx.run_until_parked();
