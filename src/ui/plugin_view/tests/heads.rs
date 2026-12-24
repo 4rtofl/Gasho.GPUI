@@ -7,6 +7,7 @@
 //! way back. The plugins' parts are answered for by the test.
 
 use gasho_gpui::plugin::PluginAt;
+use gasho_gpui::plugin_tree::Target;
 use gasho_gpui::plugin_views::PagePanel;
 
 use super::super::super::SidePanel;
@@ -169,7 +170,7 @@ fn at_issues(of: &[(&str, &str)]) -> SidePanel {
     })
 }
 
-/// Draws what was asked for last with a way back to `back`, and a button `to` that opens `opens`.
+/// Answers each render asked for of the panel `issues` with a way back to `back`, and a button `to` that opens `opens`.
 fn draws_issues(
     root: &Entity<Root>,
     sent: &impl Fn() -> Option<Value>,
@@ -177,16 +178,16 @@ fn draws_issues(
     opens: Value,
     cx: &mut VisualTestContext,
 ) -> Entity<PluginView> {
-    let wire = render_last(sent);
+    let header = json!({"title": "Issue", "back": back, "actions": []});
     let nodes = json!([pressing("ほか", "to", json!({"tag": "open", "val": opens}))]);
-    draws(
-        root,
-        &wire,
-        json!({"title": "Issue", "back": back, "actions": []}),
-        nodes,
-        cx,
-    );
-    view_of(root, &wire, cx)
+    let mut view = None;
+    while let Some(wire) = sent() {
+        if wire["type"] == "plugin.view.render" && wire["view"]["id"] == "issues" {
+            draws(root, &wire, header.clone(), nodes.clone(), cx);
+            view = Some(view_of(root, &wire, cx));
+        }
+    }
+    view.expect("the panel is asked for")
 }
 
 fn goes_back(root: &Entity<Root>, cx: &mut VisualTestContext) {
@@ -246,6 +247,21 @@ fn the_way_back_to_the_same_panel_with_fewer_arguments_leads_to_it(app: &mut Tes
     shows(&root, &at_issues(&[]), cx);
     travels(&root, Way::Back, cx);
     shows(&root, &at_issues(&one), cx);
+
+    // Pressed in the session's header, another takes the place of the one open.
+    let header = ViewKey {
+        slot: "session-header".into(),
+        ..view.read_with(cx, |view, _| view.key.clone())
+    };
+    let seven = Target::Panel {
+        id: "issues".into(),
+        params: vec![("number".into(), "7".into())],
+    };
+    root.update(cx, |root, cx| root.go_to_target(&header, &seven, cx));
+    redraw(&root, cx);
+    shows(&root, &at_issues(&[("number", "7")]), cx);
+    travels(&root, Way::Back, cx);
+    shows(&root, &at_issues(&list), cx);
 }
 
 /// 4rtofl/Gasho.GPUI#852 (7): beside a page, the way back opens the panel too, and never closes it. A button to the panel
@@ -268,13 +284,8 @@ fn beside_a_page_the_way_back_opens_the_panel_and_a_button_to_it_closes_it(app: 
         root.update(cx, |root, _| assert_eq!(root.live_mut().unwrap().route, beside(of)));
     };
     go(&root, page("kit", "board", &[]), cx);
-    draws(
-        &root,
-        &render_last(&sent),
-        Value::Null,
-        json!([action("板", "board")]),
-        cx,
-    );
+    let header = json!({"title": "板", "actions": []});
+    draws(&root, &render(&sent), header, json!([action("足す", "add")]), cx);
 
     // One opened by itself.
     let one = [("number", "12")];
