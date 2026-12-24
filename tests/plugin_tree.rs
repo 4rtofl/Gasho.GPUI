@@ -11,7 +11,7 @@
 
 use gasho_gpui::plugin_tree::{
     BAD_TREE, Drawn, Dropped, PARTS, Part, SessionRef, TimeFormat, Tree, UNKNOWN_PART, ViewState, WorktreeRef, drawn,
-    event, folded, number_text, time_changes, time_text as time_said,
+    event, folded, folded_start, number_text, time_changes, time_text as time_said,
 };
 use serde_json::{Value, json};
 
@@ -645,6 +645,39 @@ fn a_text_given_after_a_press_is_the_part_s_even_one_typed_before() {
     assert_eq!(state.text(&picked, 6), "ga");
 }
 
+/// 4rtofl/Gasho.GPUI#851 (12): of two presses on their way, the answer to the first makes the part's only what was typed
+/// before that one.
+#[test]
+fn a_text_typed_between_two_presses_stays_as_the_first_is_answered() {
+    let of = |text: &str| of_values("a", false, false, "", text);
+    let (mut state, first) = (ViewState::default(), of(""));
+    for typed in ["ga", "gasho"] {
+        state.type_text(&first, 6, typed);
+        state.tell(&first, 6);
+        state.press_sent();
+    }
+    state.type_text(&first, 6, "gasho 2");
+    state.press_answered();
+    let given = |state: &ViewState, text: &str| {
+        let (mut state, next) = (state.clone(), of(text));
+        state.follow(&next);
+        state.text(&next, 6)
+    };
+    assert_eq!(given(&state, "ga"), "ga", "what it made of the first");
+    assert_eq!(given(&state, "gasho"), "gasho 2", "only given back");
+    state.press_answered();
+    assert_eq!(given(&state, "gasho"), "gasho");
+    // One lost with the connection counts for none of those after it.
+    state.press_sent();
+    state.presses_lost();
+    state.press_sent();
+    state.type_text(&first, 6, "合掌");
+    state.tell(&first, 6);
+    state.type_text(&first, 6, "合掌 2");
+    state.press_answered();
+    assert_eq!(given(&state, "合掌"), "合掌 2");
+}
+
 /// 4rtofl/Gasho.GPUI#840 (5): 「1 分前」 says when it becomes 「2 分前」; a date never changes.
 #[test]
 fn a_time_from_now_says_when_it_changes() {
@@ -666,6 +699,60 @@ fn code_folds_past_its_max_lines() {
     assert_eq!(folded("a\nb\nc", Some(3)), None);
     assert_eq!(folded("a\nb\n", Some(2)), None, "the end of the last line is no line");
     assert_eq!(folded("a\nb", None), None);
+}
+
+/// 4rtofl/Gasho.GPUI#851 (4): the last lines of a code that shows its end, and how many are before them.
+#[test]
+fn code_from_its_end_folds_what_is_before() {
+    assert_eq!(folded_start("a\nb\nc\nd", Some(2)), Some(("c\nd", 2)));
+    assert_eq!(folded_start("a\nb\nc\n", Some(1)), Some(("c", 2)));
+    assert_eq!(folded_start("a\nb\n", Some(2)), None);
+    assert_eq!(folded_start("a\nb", None), None);
+}
+
+/// 4rtofl/Gasho.GPUI#851 (4): the time left and the time gone by, second by second.
+#[test]
+fn the_time_left_and_gone_by_go_on_by_the_second() {
+    let at = 1_797_206_825_000_u64;
+    let now = at as f64 - 90_000.;
+    let said = |format, now: f64| time_said(at, format, now, 0);
+    for (later, left) in [
+        (0., "1:30"),
+        (1., "1:30"),
+        (1_000., "1:29"),
+        (90_000., "0:00"),
+        (95_000., "0:00"),
+    ] {
+        assert_eq!(said(TimeFormat::Remaining, now + later), left, "{later}");
+    }
+    let next = time_changes(at, TimeFormat::Remaining, now, 0).unwrap();
+    assert_ne!(said(TimeFormat::Remaining, next + 1.), "1:30");
+    assert_eq!(time_changes(at, TimeFormat::Remaining, at as f64, 0), None);
+    let at = at as f64;
+    for (later, gone) in [(0., "0:00"), (999., "0:00"), (61_000., "1:01"), (3_600_000., "1:00:00")] {
+        assert_eq!(said(TimeFormat::Elapsed, at + later), gone, "{later}");
+    }
+    assert_eq!(
+        time_changes(at as u64, TimeFormat::Elapsed, at + 500., 0),
+        Some(at + 1_000.)
+    );
+}
+
+/// 4rtofl/Gasho.GPUI#851 (4): a task checked says so in its text at once, and is as before where its part does not take
+/// it.
+#[test]
+fn a_task_checked_is_written_in_its_text() {
+    let markdown = json!({"text": "- [x] 済み\n- [ ] まだ", "images": [], "links": [], "onTask": "task"});
+    let t = Tree::read(&json!({"nodes": [keyed("markdown", markdown, "m")], "fill": false}), 2).unwrap();
+    let mut state = ViewState::default();
+    state.follow(&t);
+    let event = state.check_task(&t, 0, (1, 15), true);
+    let value = json!({"tag": "task", "val": {"index": 1, "checked": true}});
+    assert_eq!(event, Some(json!({"action": "task", "key": "m", "value": value})));
+    assert_eq!(state.text(&t, 0), "- [x] 済み\n- [x] まだ");
+    assert_eq!(state.check_task(&t, 0, (1, 4), true), None, "no box is there");
+    state.undo(t.state_key(0));
+    assert_eq!(state.text(&t, 0), "- [x] 済み\n- [ ] まだ");
 }
 
 #[test]

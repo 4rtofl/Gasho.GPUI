@@ -117,7 +117,9 @@ fn an_image_the_host_gave_shows_or_says_its_alt() {
         images.insert(src("a"), MediaEntry::Loaded(read.unwrap()));
         images.insert(src("b"), MediaEntry::Failed);
     });
-    draws(&root, &sent().unwrap(), shown, cx);
+    let wire = sent().unwrap();
+    let message = json!({"type": "plugin.view.tree", "requestId": wire["requestId"], "revision": 2, "tree": shown});
+    says(&root, message, cx);
     redraw(&root, cx);
     let selector: &'static str = Box::leak(format!("reply-image:{}", src("a")).into_boxed_str());
     assert!(cx.debug_bounds(selector).is_some());

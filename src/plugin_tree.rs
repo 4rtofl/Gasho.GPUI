@@ -1232,7 +1232,7 @@ pub fn time_changes(at: u64, format: TimeFormat, now: f64, offset: i64) -> Optio
         TimeFormat::Relative => Some(crate::usage::relative_time_changes_in(at, now, offset)),
         TimeFormat::Remaining => {
             let left = ((at - now) / 1000.).ceil();
-            (left > 0.).then(|| at - (left - 1.) * 1000.)
+            (left > 0.).then_some(at - (left - 1.) * 1000.)
         }
         TimeFormat::Elapsed => Some(at + (((now - at) / 1000.).floor().max(0.) + 1.) * 1000.),
         TimeFormat::Date | TimeFormat::DateTime | TimeFormat::TimeOfDay => None,
@@ -1246,6 +1246,17 @@ pub fn folded(text: &str, max: Option<u32>) -> Option<(&str, usize)> {
     let more = (text.split('\n').count()).checked_sub(max).filter(|&more| more > 0)?;
     let end = max.checked_sub(1).and_then(|last| text.match_indices('\n').nth(last));
     Some((&text[..end.map_or(0, |(at, _)| at)], more))
+}
+
+/// The last `max` lines of `text`, and how many come before them: none where there are no more.
+pub fn folded_start(text: &str, max: Option<u32>) -> Option<(&str, usize)> {
+    let text = text.strip_suffix('\n').unwrap_or(text);
+    let max = usize::try_from(max?).ok()?;
+    let before = (text.split('\n').count())
+        .checked_sub(max)
+        .filter(|&before| before > 0)?;
+    let start = text.match_indices('\n').nth(before - 1);
+    Some((&text[start.map_or(text.len(), |(at, _)| at + 1)..], before))
 }
 
 /// `typed` as a field of numbers takes it: its digits, a sign before them and one point, those of full width (as a

@@ -218,7 +218,7 @@ impl PluginView {
 
     pub(super) fn dropped(&mut self, tree: &Tree, id: NodeId, dropped: &Dropped, cx: &mut Context<Self>) {
         if let Some(event) = ViewState::drop_event(tree, id, dropped) {
-            self.press(event, cx);
+            self.press(tree.state_key(id), event, cx);
         }
     }
 
@@ -313,7 +313,7 @@ impl PluginView {
         ) else {
             return;
         };
-        if from == carried.to || self.events.pressing() {
+        if from == carried.to || self.events.waits(tree.state_key(id)) {
             return;
         }
         let (to, index) = carried.to;
@@ -330,7 +330,7 @@ impl PluginView {
                 by: By::Done,
                 ..carried
             }));
-            self.press(event, cx);
+            self.press(tree.state_key(id), event, cx);
         }
     }
 }

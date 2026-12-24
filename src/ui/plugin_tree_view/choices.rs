@@ -263,7 +263,7 @@ impl Drawing {
             .rounded(px(6.))
             .text_color(color)
             .when(lit && enabled, |row| row.bg(SURFACE_RAISED()))
-            .children(named.and_then(|name| plugin_icon(&name, 14., color)))
+            .children(named.and_then(|name| plugin_icon(self.icon_name(&name), 14., color)))
             .child(
                 div()
                     .flex_1()

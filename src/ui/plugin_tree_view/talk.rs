@@ -32,6 +32,7 @@ use super::super::scrollbar::{ListScroll, list_scrollbars};
 use super::super::theme::*;
 use super::super::{Live, PAGE};
 use super::entries::found;
+use super::layout::filling;
 use super::{Act, Drawing, NodeId, field_stop, framed};
 
 /// How high a conversation is (gasho-web's `h-96`).
@@ -410,10 +411,11 @@ impl Drawing {
             return div().into_any_element();
         };
         talk.lay(shown_status(session), session.pending_inputs, self.now);
+        let tall = self.tall(id);
         if talk.transcript.loaded && talk.rows.is_empty() {
-            return framed()
+            return filling(framed(), tall)
                 .w_full()
-                .h(px(HEIGHT))
+                .when(!tall, |b| b.h(px(HEIGHT)))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -423,10 +425,9 @@ impl Drawing {
         let of = self.clone();
         let rows = list(talk.list.clone(), move |i, _, cx| of.talk_row(id, i, cx)).size_full();
         let frame = div().size_full().child(rows);
-        div()
-            .id(self.id("transcript", id))
+        filling(div().id(self.id("transcript", id)), tall)
             .w_full()
-            .h(px(HEIGHT))
+            .when(!tall, |b| b.h(px(HEIGHT)))
             .rounded(px(RADIUS_LG))
             .border_1()
             .border_color(border())
@@ -651,7 +652,7 @@ impl Drawing {
         let node = self.tree.state_key(id);
         let blocks = (self.kept).blocks_of((node.to_owned(), key.to_owned()), text, &self.act, cx);
         let key = format!("{node}-{key}");
-        self.blocks_of(id, &key, &blocks, None, cx)
+        self.blocks_of(id, &key, &blocks, cx)
     }
 
     /// A tool call: what it worked on, on a line that opens on its input and its result.
