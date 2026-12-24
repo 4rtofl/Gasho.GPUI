@@ -886,12 +886,6 @@ impl Tree {
         header.chain(self.root()).collect()
     }
 
-    /// Whether there is nothing in it to see: no part, or none but those that only lay out others.
-    pub fn is_empty(&self) -> bool {
-        let lays_out = |part: &Part| matches!(part, Part::Stack { .. } | Part::Scroll { .. } | Part::Rows(_));
-        self.nodes.iter().all(|node| lays_out(&node.part))
-    }
-
     fn part(&self, id: NodeId) -> Option<&Part> {
         self.nodes.get(id).map(|n| &n.part)
     }
