@@ -141,9 +141,10 @@ impl Root {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
+    use gasho_gpui::hub::Error;
     use gpui::{AppContext, Entity, TestAppContext};
     use serde_json::{Value, json};
 
@@ -253,6 +254,40 @@ mod tests {
         cx.run_until_parked();
         assert!(!in_front(app, true, false), "the page is not seen");
         assert!(in_front(app, false, false));
+    }
+
+    // The registration of an app removed and installed again is still in the phone's Keychain, and what it was allowed is
+    // not.
+    #[test]
+    fn the_page_is_asked_to_allow_the_notifications_once_as_the_app_opens_registered_and_with_them_on() {
+        run(|root, _, cx| {
+            let asked = Rc::new(Cell::new(0));
+            root.allow_notices = Box::new({
+                let asked = asked.clone();
+                move || {
+                    asked.set(asked.get() + 1);
+                    Box::pin(std::future::ready(Ok(())))
+                }
+            });
+            let Screen::Connected(live) = &root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            let mut registered = live.connected.clone();
+            // Nowhere to connect to: the test tells what comes.
+            registered.server.clear();
+            let mut opens = |enabled, result| {
+                root.notify.enabled = enabled;
+                root.connect_done(result, cx);
+                asked.take()
+            };
+            assert_eq!(opens(false, Ok(Some(registered.clone()))), 0, "they are off");
+            assert_eq!(opens(true, Ok(None)), 0, "it is not registered");
+            assert_eq!(opens(true, Err(Error::Unauthorized)), 0, "its registration ended");
+            assert_eq!(opens(true, Ok(Some(registered))), 1);
+            root.ws_event(snapshot(&[]), cx);
+            connect_again(root, &[], cx);
+            assert_eq!(asked.get(), 0, "not as it connects again");
+        });
     }
 
     #[test]

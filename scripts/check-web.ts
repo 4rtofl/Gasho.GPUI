@@ -6,8 +6,8 @@
 // stand-in for gasho-hub (web-host.ts), and checks what 4rtofl/Gasho.GPUI#828 says of it: it registers, connects, tells
 // the list of sessions, connects again after a cut and not once its token is refused, and starts only with a gashoHost
 // it knows. And what 4rtofl/Gasho.GPUI#868 says of its notifications: they show while the page is not seen, and the page
-// is asked to allow them as they are turned on. It is worked with the keyboard and taps, as a person would. What each
-// check showed is kept as a picture.
+// is asked to allow them as they are turned on, and as the app opens with them on. It is worked with the keyboard and
+// taps, as a person would. What each check showed is kept as a picture.
 //
 //   node scripts/check-web.ts [--web dist/web] [--out dist/web-shots] [--size 402x874] [--scale 1] [--only pair,sessions]
 //
@@ -391,6 +391,7 @@ const checks: Record<string, (of: Of) => Promise<void>> = {
     };
     const { page, told } = await opened(of, { server: hub.url, ...phone, notify: { enabled: true, kinds: ["done"] } });
     await until(told, "it connects", () => hub.connections.length === 1);
+    await until(told, "the page is asked to allow them as the app opens with them on", () => told.allows > 0, 5000);
     await see(page, true);
     tell("seen", "s1");
     await page.waitForTimeout(1500);
@@ -422,6 +423,7 @@ const checks: Record<string, (of: Of) => Promise<void>> = {
     await until(told, "it connects once seen", () => hub.connections.length === 3);
     await page.waitForTimeout(1500);
     assert.deepEqual(told.notices, ["unseen", "missed"], "none once the page is seen");
+    assert.equal(told.allows, 1, "asked once, and not as it connects again");
     await hub.close();
   },
 
@@ -432,6 +434,7 @@ const checks: Record<string, (of: Of) => Promise<void>> = {
     const { page, told } = await opened(of, { server: hub.url, ...phone });
     await until(told, "it connects", () => hub.connections.length === 1);
     await page.waitForTimeout(1000);
+    assert.equal(told.allows, 0, "not asked as the app opens with them off");
     await openNotifySettings(page);
     /** Presses the switch, and gives the screen once it is `on`. */
     const turn = async (on: boolean) => {
