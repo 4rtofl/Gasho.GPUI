@@ -239,7 +239,7 @@ impl Drawing {
             .children(under(meta).map(|meta| meta.flex_wrap().items_center()))
             .children(under(children).map(|children| children.flex_col()))
             .when(pressed && !self.waits(id), |row| row.cursor_pointer())
-            .hover_now(move |s| if pressed { s.bg(SURFACE_RAISED()) } else { s });
+            .hover_now(move |s| if pressed { s.bg(SURFACE_HOVER()) } else { s });
         match (opens, does) {
             (Some(menu), _) => self.opened_by(row, ("row", id), menu, cx),
             (None, Some(press)) => self.pressing(row, ("row", id), press, cx),
