@@ -501,6 +501,32 @@ fn the_emoji_to_pick_for_a_long_text_open_in_what_is_seen_of_the_window() {
     assert_seen(cx, "emoji-list", KEYBOARD);
 }
 
+// 完了の条件 3: with the keyboard up, the list is as high as where the instruction being read is said.
+#[test]
+fn the_emoji_to_pick_open_over_the_instruction_being_read() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, true, 60);
+    root.update(cx, |root, _| {
+        root.detail_mut().expect("the session is open").scroll_to_bottom()
+    });
+    see(&root, cx, KEYBOARD);
+    let popover = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.popover);
+    let pill = laid(cx, "sent-prompts-pill").center();
+    tap(cx, pill);
+    assert_eq!(popover(cx), Some(Popover::SentPrompts), "it is there to touch");
+    root.update(cx, |root, _| root.popover = None);
+    settle(&root, cx);
+
+    let list = emoji_found(cx, &root, ":sm");
+    let pill = laid(cx, "sent-prompts-pill").center();
+    assert!(list.contains(&pill), "{list:?} over {pill:?}");
+    tap(cx, pill);
+    settle(&root, cx);
+    assert_eq!(popover(cx), None);
+    let text = input(&root, cx).read_with(cx, |field, _| field.text().to_owned());
+    assert_ne!(text, ":sm", "an emoji is picked");
+}
+
 // 完了の条件 10, of 3: what is moved or made lower on a device used by touch is where it was elsewhere.
 #[test]
 fn what_opens_is_placed_as_before_on_a_device_not_used_by_touch() {
