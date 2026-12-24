@@ -98,13 +98,16 @@ pub(super) struct Reply<'a> {
     pub(super) cx: &'a Context<'a, Root>,
 }
 
+/// Reads the image at a URL.
+pub(super) type ReadPicture = Rc<dyn Fn(&str, &mut App)>;
+
 /// Where the images of a text are drawn as pictures (gasho-web's `ReplyImage`).
 #[derive(Clone, Copy)]
 pub(super) struct Pictures<'a> {
     /// What the image at a URL shows as a picture: none where it is its link.
     pub(super) find: &'a dyn Fn(&str) -> Option<Picture>,
     /// Reads the image at a URL.
-    pub(super) read: &'a Rc<dyn Fn(&str, &mut App)>,
+    pub(super) read: &'a ReadPicture,
     /// A picture is at most 70 % of it high (`max-h-[70vh]`).
     pub(super) window_height: Pixels,
 }

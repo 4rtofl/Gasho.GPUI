@@ -637,6 +637,7 @@ impl Root {
     }
 
     /// What had the keys in a view is no longer drawn (a button its new tree has not): the view around it takes them.
+    /// So does the bubble as the menu's item pressed gives way to its view, and the screen as the bubble is closed.
     pub(super) fn plugin_focus_lost(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(views) = self.plugin_views() else {
             return false;
@@ -644,6 +645,14 @@ impl Root {
         // The field that had them is gone: the screen's own takes them as it is drawn.
         if window.focused(cx).is_none() && !views.open.is_empty() {
             cx.notify();
+            window.on_next_frame(|window, _| window.refresh());
+            return true;
+        }
+        if views.bubble.holds_lost_focus(window) {
+            match views.bubble.around().filter(|focus| self.focus.contains(focus, window)) {
+                Some(focus) => window.focus(focus, cx),
+                None => window.blur(cx),
+            }
             window.on_next_frame(|window, _| window.refresh());
             return true;
         }

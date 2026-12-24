@@ -46,7 +46,7 @@ use super::focus_ring::{FocusRingExt, focus_visible};
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
-use super::markdown_view::{self, COPIED_FOR, CopyCode, Look, Md, Pictures, Reply};
+use super::markdown_view::{self, COPIED_FOR, CopyCode, Look, Md, Pictures, ReadPicture, Reply};
 use super::parts::RootLayers;
 use super::scrollbar::{Scrollbars, ScrollbarsExt, THICKNESS};
 use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stop, act};
@@ -3458,7 +3458,7 @@ pub(super) fn reply_body(
 ) -> AnyElement {
     let find = |src: &str| markdown_view::reply_picture(detail, src, files.online);
     let root = cx.weak_entity();
-    let read: Rc<dyn Fn(&str, &mut App)> = Rc::new(move |src: &str, cx: &mut App| {
+    let read: ReadPicture = Rc::new(move |src: &str, cx: &mut App| {
         root.update(cx, |root, cx| root.read_reply_image(src, cx)).ok();
     });
     markdown_view::body(
