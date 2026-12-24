@@ -694,6 +694,8 @@ fn a_new_folder_is_named_over_the_keyboard_on_the_home() {
             unreachable!("the tests' window is connected")
         };
         live.launcher = Some(Launcher {
+            // The new one is made in the one picked.
+            folder: ("m1".into(), Some("/r1".into())),
             tool: Some(Tool::Folder),
             ..Launcher::new("m1", LaunchPlacement::Home)
         });
