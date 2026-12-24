@@ -162,7 +162,8 @@ fn any_message_answers_the_ping_until_the_wait_is_over() {
     let now = Instant::now();
     let mut link = open(now);
     link.tick(now + secs(25));
-    assert_eq!(link.socket(link.attempt(), text("{}"), now + secs(30)), []);
+    let steps = link.socket(link.attempt(), text("{}"), now + secs(30));
+    assert!(matches!(steps[..], [Step::Tell(Event::Unreadable(_))]), "{steps:?}");
     assert_eq!(link.deadline(), Some(now + secs(55)));
     link.tick(now + secs(55));
     let late = link.socket(link.attempt(), text(r#"{"type":"pong"}"#), now + secs(63));

@@ -17,7 +17,6 @@ use gasho_gpui::config::Device;
 use gasho_gpui::hub::ProtocolMismatch;
 use gasho_gpui::ws;
 use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext, px, size};
-use tungstenite::Message;
 
 use super::parts::window_for_test;
 use super::tests::root_for_test;
@@ -32,7 +31,7 @@ const UNREADABLE: &str = r#"{"type":"snapshot","machines":[{"id":"m1","name":{"j
 fn told(messages: &[&str]) -> Vec<ws::Event> {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
-    let messages: Vec<_> = messages.iter().map(|text| Message::text(*text)).collect();
+    let messages: Vec<_> = messages.iter().map(|text| tungstenite::Message::text(*text)).collect();
     std::thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
         let mut socket = tungstenite::accept(stream).unwrap();
