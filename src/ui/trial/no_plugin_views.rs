@@ -43,7 +43,10 @@ pub(in crate::ui) fn plugin_view_message(_: &mut Root, _: &HubToClient, _: &mut 
 /// The conversation's text picked offers no plugin's view.
 pub(in crate::ui) fn text_picked(_: &mut Root, _: Point<Pixels>, _: &mut Context<Root>) {}
 
-pub(in crate::ui) fn close_plugin_views(_: &mut Root, _: &mut Context<Root>) {}
+/// A press in the conversation is the conversation's.
+pub(in crate::ui) fn press_beside_plugin_views(_: &mut Root, _: usize, _: &mut Context<Root>) -> bool {
+    false
+}
 
 pub(in crate::ui) fn follow_plugin_views(_: &Root, _: &mut Context<Root>) {}
 
