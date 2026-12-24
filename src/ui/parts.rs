@@ -27,7 +27,7 @@ use std::time::Duration;
 
 use gasho_gpui::usage::now_ms;
 use gpui::{
-    AnyElement, AnyView, App, Bounds, Canvas, ContentMask, Context, Div, Element, ElementId, Empty, Entity,
+    AnyElement, AnyView, App, Bounds, Canvas, ContentMask, Context, Div, Element, ElementId, Empty, Entity, EntityId,
     GlobalElementId, InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     NavigationDirection, Pixels, Render, SharedString, Size, Style, StyleRefinement, Task, WeakEntity, Window, canvas,
     deferred, div, prelude::*, px, rems,
@@ -42,7 +42,7 @@ use super::theme::{BACKGROUND, FOREGROUND, TwText};
 use super::trail::Way;
 use super::{
     Loading, PAGE_QUERY, PendingState, Popover, Root, Route, Screen, accounts, attached_image, conversation_pick,
-    dialogs, fonts, palette, sidebar, terminal, touch, window_controls,
+    dialogs, fonts, palette, sidebar, tab_stops, terminal, touch, window_controls,
 };
 
 /// A value with how many times it was taken to be changed, for what is drawn from it to tell whether it changed.
@@ -371,12 +371,16 @@ fn drawn_at(part: impl FnOnce() -> Option<(AnyElement, Bounds<Pixels>, Bounds<Pi
 /// out. It takes the window's keys, focus and mouse for [`Root`], as the parts are not drawn in [`Root`].
 pub struct Shell {
     root: Entity<Root>,
+    /// The field typed in on a device used by touch, how high it was and how high what is seen of the window, as it was
+    /// last looked at whether to bring the field into view.
+    typed: Option<(EntityId, Pixels, Pixels)>,
 }
 
 impl Shell {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self {
             root: cx.new(|cx| Root::new(window, cx)),
+            typed: None,
         }
     }
 }
@@ -384,6 +388,10 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         touch::measure(window);
+        if touch::on() {
+            // Once it is laid out in what is seen of the window now.
+            cx.defer_in(window, Self::reveal_typed);
+        }
         let root = self.root.read(cx);
         let shell = focus_ring::watch_input(div())
             .key_context("Gasho")
@@ -448,6 +456,28 @@ impl Render for Shell {
 }
 
 impl Shell {
+    /// Brings the field typed in into view, as a browser does, as the keyboard comes over it, as another is touched while
+    /// the keyboard is up, and as it grows with its text. Scrolled away by the finger, it stays there.
+    fn reveal_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        /// What is around the text of a field of one line in its box, and a little over.
+        const AROUND: Pixels = px(10.);
+
+        let root = self.root.read(cx);
+        let Some((field, scrolls)) = root.field_typed(window, cx) else {
+            self.typed = None;
+            return;
+        };
+        let Some(bounds) = field.read(cx).bounds() else {
+            return;
+        };
+        let (id, tall, seen) = (field.entity_id(), bounds.size.height, touch::room(window).height);
+        if (self.typed).is_none_or(|(was, was_tall, was_seen)| was != id || tall > was_tall || seen < was_seen) {
+            tab_stops::reveal(bounds.dilate(AROUND), scrolls);
+            window.refresh();
+        }
+        self.typed = Some((id, tall, seen));
+    }
+
     /// All the window shows, in `el`, which is as large as what is seen of it.
     fn layers(&self, el: Div, root: &Root, window: &Window) -> Div {
         let parts = &root.parts;
@@ -835,7 +865,10 @@ pub(super) fn window_for_test(
     app: &mut gpui::TestAppContext,
     root: impl FnOnce(&mut Context<Root>) -> Root,
 ) -> (Entity<Root>, &mut gpui::VisualTestContext) {
-    let (shell, cx) = app.add_window_view(|_, cx| Shell { root: cx.new(root) });
+    let (shell, cx) = app.add_window_view(|_, cx| Shell {
+        root: cx.new(root),
+        typed: None,
+    });
     let root = shell.read_with(cx, |shell, _| shell.root.clone());
     // What `Root::new` listens to of its window.
     cx.update(|window, cx| {

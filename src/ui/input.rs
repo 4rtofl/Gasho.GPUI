@@ -908,6 +908,11 @@ impl TextInput {
         Some(Bounds::new(text.origin, size(text.width, text.line_height)))
     }
 
+    /// Whether a device used by touch has its keyboard up for the field.
+    pub(super) fn typed_in(&self, window: &Window) -> bool {
+        self.touched && self.focus.is_focused(window)
+    }
+
     /// Whether a device used by touch has its keyboard up for the field while it has the focus.
     pub(super) fn set_touched(&mut self, touched: bool) {
         self.touched = touched;
