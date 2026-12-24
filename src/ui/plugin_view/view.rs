@@ -29,6 +29,7 @@ use super::super::parts::Spot;
 use super::super::plugin_tree_view::{Act, ButtonStyle, By, Drawing, Kept, Open, data_image, field_stop, small_button};
 use super::super::tab_stops::{BUTTON_KEYS, Stops, pressable, reveal};
 use super::super::theme::*;
+use super::super::touch;
 use super::super::{MediaEntry, Root, decoded};
 use super::embeds::{Errand, let_go};
 
@@ -845,7 +846,7 @@ impl Render for PluginView {
                     offset: gasho_gpui::local_time::offset_seconds((now / 1000.) as i64),
                     busy: self.events.pressing(),
                     focused: self.kept.focused(tree, window, cx),
-                    window_height: window.viewport_size().height,
+                    window_height: touch::room(window).height,
                 });
                 drawing.root(cx)
             }

@@ -17,6 +17,7 @@ use super::super::icons::icon;
 use super::super::plugin_tree_view::named;
 use super::super::tab_stops::{BUTTON_KEYS, Stops, pressable, round_until};
 use super::super::theme::*;
+use super::super::touch::{self, ScrollsDown as _};
 use super::super::{Root, Route, Screen, focus_ring};
 use super::layer::Layer;
 use super::view::fitted;
@@ -131,7 +132,7 @@ impl Bubble {
                     ));
                 card("plugin-view", &open.focus)
                     .w(px(WIDTH))
-                    .max_h((window.viewport_size().height - px(32.)).max(px(120.)))
+                    .max_h((touch::room(window).height - px(32.)).max(px(120.)))
                     .p(px(12.))
                     .flex()
                     .flex_col()
@@ -145,7 +146,7 @@ impl Bubble {
                             .p(px(RING_ROOM))
                             .flex()
                             .flex_col()
-                            .overflow_y_scroll()
+                            .scroll_down()
                             .track_scroll(&view.read(cx).scroll)
                             .child(fitted(view, cx)),
                     )
@@ -154,7 +155,7 @@ impl Bubble {
         let shown = anchored()
             .position(open.at)
             .snap_to_window_with_margin(px(8.))
-            .child(shown);
+            .child(touch::fit(shown, 8.));
         Some(deferred(shown).with_priority(1).into_any_element())
     }
 

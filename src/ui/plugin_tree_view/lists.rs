@@ -15,6 +15,7 @@ use super::super::icons::icon;
 use super::super::markdown_view::sideways_only;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::*;
+use super::super::touch::ScrollsAcross as _;
 use super::long::{LONG, Long};
 use super::{Act, Drawing, NodeId, plugin_icon};
 
@@ -255,7 +256,7 @@ impl Drawing {
             .id(self.id("table", id))
             .min_w_0()
             .w_full()
-            .overflow_x_scroll()
+            .scroll_across()
             .track_scroll(&scroll)
             .map(sideways_only)
             .child(table)
