@@ -18,10 +18,14 @@ fn said(uuid: &str, role: &str, text: &str) -> Value {
 }
 
 /// The window on the session s1, which rests after two replies, with the plugin ok's view of `place`.
-fn rested(
-    app: &mut TestAppContext,
+fn rested<'a>(
+    app: &'a mut TestAppContext,
     place: &str,
-) -> (Entity<Root>, &mut VisualTestContext, impl Fn() -> Option<Value> + use<>) {
+) -> (
+    Entity<Root>,
+    &'a mut VisualTestContext,
+    impl Fn() -> Option<Value> + use<>,
+) {
     let long = vec!["読み返す行です。"; 60].join("\n\n");
     let (root, cx, sent) = window(app);
     root.update(cx, |root, _| {
@@ -58,8 +62,8 @@ fn lines(n: usize) -> Value {
     tree("続ける", &more)
 }
 
-/// 4rtofl/Gasho.GPUI#844 (6): the view is in the card of the latest reply alone, with that reply; as another comes, one
-/// of its own is in that one's card, and the one before is closed.
+/// 4rtofl/Gasho.GPUI#844 (6): the view is in the card of the latest reply alone; as another comes, one of its own is
+/// in that one's card, and the one before is closed.
 #[gpui::test]
 fn the_view_of_a_reply_is_in_the_latest_card_alone(app: &mut TestAppContext) {
     let (root, cx, sent) = rested(app, "replyCardEnd");
@@ -68,13 +72,10 @@ fn the_view_of_a_reply_is_in_the_latest_card_alone(app: &mut TestAppContext) {
         (
             &first["view"]["slot"],
             &first["view"]["sessionId"],
-            &first["view"]["replyText"]
+            first["view"].get("replyText")
         ),
-        (
-            &json!("reply-card-end"),
-            &json!("s1"),
-            &json!("できました。続けますか。")
-        )
+        (&json!("reply-card-end"), &json!("s1"), None),
+        "its part is not told the reply"
     );
     assert!(cx.debug_bounds("reply-card-end").is_none(), "nothing in it yet");
     draws(&root, &first, lines(2), cx);
@@ -98,7 +99,6 @@ fn the_view_of_a_reply_is_in_the_latest_card_alone(app: &mut TestAppContext) {
     redraw(&root, cx);
     let second = next(&sent);
     assert_ne!(second["instance"], first["instance"]);
-    assert_eq!(second["view"]["replyText"], "三つめの答えです。");
     assert!(
         cx.debug_bounds("reply-card-end").is_none(),
         "the one before is not in the new card"

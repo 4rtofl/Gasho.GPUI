@@ -174,7 +174,7 @@ impl Placed {
                 .tw_text_xs()
                 .text_color(MUTED_FG())
                 .child(div().flex_none().child("working server"))
-                .child(div().w(px(PICKER)).max_w_full().child(select(
+                .child(div().flex_1().min_w_0().max_w(px(PICKER)).child(select(
                     format!("plugin-machine-{}", at.id()),
                     self.stops.get("machine", cx),
                     options,

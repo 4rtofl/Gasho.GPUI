@@ -397,7 +397,6 @@ fn a_view_is_opened_with_what_its_place_gives() {
             path: "/w".into(),
         },
         params: [("run".to_owned(), "7".to_owned())].into(),
-        reply: Some("できました".into()),
         file_path: Some("/w/a.csv".into()),
         attachment: Some(ViewAttachment {
             name: "a.csv".into(),
@@ -411,7 +410,7 @@ fn a_view_is_opened_with_what_its_place_gives() {
     assert_eq!(
         open.to_json(),
         json!({"slot": "worktree-view", "id": "ci", "worktree": "/w", "params": {"run": "7"},
-            "replyText": "できました", "filePath": "/w/a.csv",
+            "filePath": "/w/a.csv",
             "attachment": {"name": "a.csv", "url": "https://hub/a.csv", "mediaType": "text/csv"},
             "app": {"kind": "gpui", "revision": 1, "narrow": true, "settings": {"dense": true}}})
     );
@@ -571,17 +570,16 @@ fn the_latest_reply_is_of_the_last_message() {
         entry("a2", "assistant", "調べます。"),
         entry("a3", "assistant", "できました。"),
     ];
-    let of = |entries: &[TranscriptEntry]| latest_reply(entries, None).map(|reply| (reply.turn, reply.text));
-    let second = ("u2".to_owned(), "調べます。\n\nできました。".to_owned());
-    assert_eq!(of(&entries), Some(second));
+    let of = |entries: &[TranscriptEntry]| latest_reply(entries, None);
+    assert_eq!(of(&entries).as_deref(), Some("u2"));
     entries.push(entry("u3", "user", "三つめ"));
-    assert_eq!(of(&entries), Some(("u3".to_owned(), String::new())));
+    assert_eq!(of(&entries), Some("u3".to_owned()));
     assert_eq!(of(&[]), None);
 
     // Of a turn whose message is not read yet, by the list of the turns.
     let turns = serde_json::from_value::<Vec<_>>(json!([{"index": 0, "uuid": "u0"}, {"index": 4, "uuid": "u1"}]));
-    let read = latest_reply(&[entry("a1", "assistant", "はい。")], Some(&turns.unwrap())).unwrap();
-    assert_eq!((read.turn.as_str(), read.text.as_str()), ("u1", "はい。"));
+    let read = latest_reply(&[entry("a1", "assistant", "はい。")], Some(&turns.unwrap()));
+    assert_eq!(read.as_deref(), Some("u1"));
 
     let open = |turn: &str| ViewOpen {
         slot: "reply-card-end".into(),

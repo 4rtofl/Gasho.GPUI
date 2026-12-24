@@ -10,7 +10,7 @@
 //! The view of a reply is of that one alone: as another reply comes, it closes, and one of the new reply's own opens.
 //! It is known by the message the reply answers, which stays as the reply is written.
 
-use gasho_gpui::plugin_views::{Contributed, LatestReply, ViewFor, ViewKey, ViewOpen, contributed, latest_reply, slot};
+use gasho_gpui::plugin_views::{Contributed, ViewFor, ViewKey, ViewOpen, contributed, latest_reply, slot};
 use gpui::{App, Context, Div, Entity, div, prelude::*, px};
 
 use super::super::{FOLLOW, Live, Root, Route};
@@ -136,15 +136,14 @@ impl Root {
         let mut open = ConversationEnds::default();
         if let (Some(wanted), Some(session)) = (&wanted, session) {
             let detail = live.detail.as_ref();
-            let reply = (detail.filter(|_| !wanted.reply.is_empty())).and_then(|detail| {
+            let turn = (detail.filter(|_| !wanted.reply.is_empty())).and_then(|detail| {
                 let transcript = &detail.transcript;
                 latest_reply(&transcript.entries, transcript.turns.as_deref())
             });
-            if let Some(LatestReply { turn, text }) = reply {
+            if let Some(turn) = turn {
                 let of = ViewOpen {
                     slot: slot(REPLY).unwrap_or_default().into(),
                     view_for: session.clone(),
-                    reply: Some(text),
                     turn: Some(turn),
                     ..ViewOpen::default()
                 };

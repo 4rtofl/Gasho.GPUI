@@ -355,34 +355,21 @@ pub struct ViewAttachment {
     pub media_type: Option<String>,
 }
 
-/// The latest reply of a conversation, which the views of the place "replyCardEnd" follow.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LatestReply {
-    /// The uuid of the message it answers.
-    pub turn: String,
-    /// The agent's texts in it, as its card's copy button gives them: none before it said anything.
-    pub text: String,
-}
-
-/// The reply to the last message of the conversation `entries`; none where it ends otherwise (with a shell command, or
-/// with nothing yet). Of a turn whose message is on a page not read yet, the last of `turns` is that message's.
+/// The turn of the latest reply of the conversation `entries`, which the views of the place "replyCardEnd" follow: the
+/// uuid of the last message; none where it ends otherwise (with a shell command, or with nothing yet). Of a turn whose
+/// message is on a page not read yet, the last of `turns` is that message's.
 pub fn latest_reply(
     entries: &[crate::state::TranscriptEntry],
     turns: Option<&[crate::state::TranscriptTurn]>,
-) -> Option<LatestReply> {
-    use crate::reply_turns::{Segment, reply_markdown, segments};
+) -> Option<String> {
+    use crate::reply_turns::{Segment, segments};
     let items = crate::transcript_group::group(entries);
-    let Some(Segment::Turn { prompt, items: range }) = segments(&items, entries).pop() else {
+    let Some(Segment::Turn { prompt, .. }) = segments(&items, entries).pop() else {
         return None;
     };
-    let first = prompt.or_else(|| items.get(range.start).map(|item| item.entry()))?;
-    let turn = match prompt {
+    Some(match prompt {
         Some(prompt) => entries[prompt].uuid.clone(),
         None => (turns.and_then(<[_]>::last)).map_or_else(String::new, |turn| turn.uuid.clone()),
-    };
-    Some(LatestReply {
-        turn,
-        text: reply_markdown(&entries[first..]),
     })
 }
 
@@ -399,9 +386,7 @@ pub struct ViewOpen {
     pub params: BTreeMap<String, String>,
     /// answer-selection: the text picked, and the reply around it.
     pub pick: Option<AnswerPick>,
-    /// reply-card-end: the reply the view follows.
-    pub reply: Option<String>,
-    /// The turn that reply is of ([`LatestReply::turn`]), which its part is not told.
+    /// reply-card-end: the turn of the reply the view follows ([`latest_reply`]), which its part is not told.
     pub turn: Option<String>,
     /// file-viewer: the file shown, an absolute path on the working server.
     pub file_path: Option<String>,
@@ -438,9 +423,6 @@ impl ViewOpen {
             ViewFor::Gasho | ViewFor::On { .. } => {}
             ViewFor::Session { session_id, .. } => v["sessionId"] = session_id.clone().into(),
             ViewFor::Worktree { path, .. } => v["worktree"] = path.clone().into(),
-        }
-        if let Some(reply) = &self.reply {
-            v["replyText"] = reply.clone().into();
         }
         if let Some(p) = &self.pick {
             v["selectedText"] = p.selected.clone().into();
