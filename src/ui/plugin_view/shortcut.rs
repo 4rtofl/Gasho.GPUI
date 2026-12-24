@@ -10,34 +10,45 @@ use std::cell::RefCell;
 use std::time::Duration;
 
 use gasho_gpui::plugin_tree::{NodeId, Part, Press, Tree, key_name, same_key};
-use gpui::{Context, Entity, Focusable, KeyDownEvent, KeyUpEvent, Modifiers, Task, Window};
+use gpui::{App, Context, Entity, Focusable, KeyDownEvent, KeyUpEvent, Modifiers, Task, Window};
 
 use super::super::plugin_tree_view::Act;
 use super::super::{Root, Screen};
 use super::view::PluginView;
 
-/// The key that went down last, and with which modifiers, until it is let go. X11 has it come again while it is held down
-/// without saying so (`is_held`).
+/// Whether a key held down comes again without being said to be (`is_held`), as under X11.
+const REPEATS_UNSAID: bool = cfg!(any(target_os = "linux", target_os = "freebsd"));
+/// X11 says of a key held down that it was let go, and that it went down again, at the same time. gpui drops the first
+/// where it reads both together; else the second comes well within this, sooner than a person presses a key twice.
+const GONE_AFTER: Duration = Duration::from_millis(30);
+
+/// The key that went down last, and with which modifiers, until it is let go.
 #[derive(Default)]
-pub(super) struct Down(RefCell<Option<(String, Modifiers)>>);
+pub(super) struct Down {
+    last: RefCell<Option<(String, Modifiers)>>,
+    /// It was said to be let go, and is unless it goes down again at once.
+    going: RefCell<Option<(KeyUpEvent, Task<()>)>>,
+}
 
 impl Down {
     /// The key `key` went down: whether it was held down since before. The other systems say so themselves, and macOS does
     /// not always say that a key is let go.
     fn goes_down(&self, key: &str, event: &KeyDownEvent) -> bool {
         let now = Some((key.to_owned(), event.keystroke.modifiers));
-        let last = self.0.replace(now);
+        self.going.take();
+        let last = self.last.replace(now);
         let again = last.is_some_and(|(last, _)| same_key(&last, key));
-        event.is_held || again && cfg!(any(target_os = "linux", target_os = "freebsd"))
+        event.is_held || again && REPEATS_UNSAID
     }
 
     /// The key `key` was let go; with other modifiers than it went down with, it may have another name.
     fn goes_up(&self, key: &str, modifiers: Modifiers) {
-        (self.0.borrow_mut()).take_if(|(last, with)| same_key(last, key) || *with != modifiers);
+        (self.last.borrow_mut()).take_if(|(last, with)| same_key(last, key) || *with != modifiers);
     }
 
     fn forget(&self) {
-        self.0.take();
+        self.going.take();
+        self.last.take();
     }
 }
 
@@ -101,11 +112,21 @@ impl PluginView {
             press: press.clone(),
             _until: cx.spawn(async move |view, cx| {
                 cx.background_executor().timer(wait).await;
+                while view.read_with(cx, |view, cx| view.key_is_going(cx)).unwrap_or(false) {
+                    cx.background_executor().timer(GONE_AFTER / 3).await;
+                }
                 view.update(cx, |view, cx| view.held_long(cx)).ok();
             }),
         });
         cx.notify();
         true
+    }
+
+    /// Whether the key held down may have been let go just now.
+    fn key_is_going(&self, cx: &App) -> bool {
+        let root = self.root.upgrade();
+        (root.as_ref().and_then(|root| root.read(cx).plugin_views()))
+            .is_some_and(|views| views.down.going.borrow().is_some())
     }
 
     /// The key was held down for as long as its button says.
@@ -168,6 +189,29 @@ impl Root {
     }
 
     pub(in crate::ui) fn plugin_key_up(&mut self, event: &KeyUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(views) = self.plugin_views() else { return };
+        if !REPEATS_UNSAID {
+            return self.plugin_key_gone(event, cx);
+        }
+        let going = views.down.going.take();
+        if let Some((before, _)) = going.filter(|(before, _)| before.keystroke.key != event.keystroke.key) {
+            self.plugin_key_gone(&before, cx);
+        }
+        let up = event.clone();
+        let gone = cx.spawn(async move |root, cx| {
+            cx.background_executor().timer(GONE_AFTER).await;
+            root.update(cx, |root, cx| {
+                if let Some(views) = root.plugin_views() {
+                    views.down.going.take();
+                }
+                root.plugin_key_gone(&up, cx);
+            })
+            .ok();
+        });
+        views.down.going.replace(Some((event.clone(), gone)));
+    }
+
+    fn plugin_key_gone(&self, event: &KeyUpEvent, cx: &mut Context<Self>) {
         let Some(views) = self.plugin_views() else { return };
         let key = key_name(&event.keystroke.key, event.keystroke.key_char.as_deref());
         views.down.goes_up(&key, event.keystroke.modifiers);

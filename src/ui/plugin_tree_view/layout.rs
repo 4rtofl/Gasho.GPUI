@@ -16,6 +16,7 @@ use super::super::anim::HoverColorsExt;
 use super::super::scrollbar::{ScrollbarsExt, THICKNESS};
 use super::super::theme::*;
 use super::super::tooltip;
+use super::super::touch::ScrollsDown as _;
 use super::{Act, Drawing, Kept, LONG, NodeId, aligned, gap_px, icon_color, plugin_icon, tone_color};
 
 /// How wide the side of a split is, and the least its main part has beside it, where the plugin says neither.
@@ -317,7 +318,7 @@ impl Drawing {
             }
             let scroll = self.kept.scroll_of(key, which);
             pane.min_h_0()
-                .overflow_y_scroll()
+                .scroll_down()
                 .track_scroll(&scroll)
                 .child(self.in_tall(child, true, cx))
                 .scrollbars()
@@ -341,7 +342,7 @@ impl Drawing {
         let parts = if tall && stacked {
             let scroll = self.kept.scroll_of(key, WHOLE);
             filling(parts, true)
-                .overflow_y_scroll()
+                .scroll_down()
                 .track_scroll(&scroll)
                 .scrollbars()
                 .handle(&scroll)
@@ -378,7 +379,7 @@ impl Drawing {
         let shown = filling(div().id(self.id("scroll", id)), tall)
             .min_w_0()
             .w_full()
-            .overflow_y_scroll()
+            .scroll_down()
             .track_scroll(&scroll)
             .when_some(*max_height, |b, h| b.max_h(px(h as f32)))
             .child(self.node(*child, cx))
@@ -432,15 +433,7 @@ impl Drawing {
             .flex()
             .flex_col()
             .gap(px(8.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(8.))
-                    .child(heading)
-                    .child(self.at_the_end(trailing, cx)),
-            )
+            .child(self.titled(heading, if icon.is_some() { 22. } else { 0. }, trailing, cx))
             .child(self.column(id, children, 8., Align::Stretch, cx))
             .into_any_element()
     }

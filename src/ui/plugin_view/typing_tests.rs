@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use gpui::{Entity, EntityInputHandler, Focusable, TestAppContext, VisualTestContext, px};
+use gpui::{Entity, EntityInputHandler, Focusable, Modifiers, TestAppContext, VisualTestContext, point, px};
 use serde_json::{Value, json};
 
 use super::super::Root;
@@ -215,6 +215,30 @@ fn a_field_of_several_lines_grows(app: &mut TestAppContext) {
     assert!(most > twelve && most < px(580.), "{most:?}");
     assert_eq!(writes(400, cx), most);
     assert_eq!(writes(1, cx), least);
+}
+
+/// 4rtofl/Gasho.GPUI#851 (7): a field is typed in wherever its frame is pressed, also under what is written in it; one
+/// that cannot be typed in is not.
+#[gpui::test]
+fn a_field_is_typed_in_wherever_it_is_pressed(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let fields = [
+        field("t", json!({"kind": "multiline", "value": "ab"})),
+        field("off", json!({"kind": "multiline", "disabled": true})),
+        row(&[0, 1]),
+    ];
+    let view = showing(&root, &sent, of(&fields), cx);
+    let under = |key: &str, cx: &mut VisualTestContext| {
+        let frame = control(&view, "field", key, cx);
+        cx.simulate_click(frame.bottom_right() - point(px(6.), px(6.)), Modifiers::none());
+        redraw(&root, cx);
+    };
+    under("off", cx);
+    assert!(!focused(&view, "off", cx));
+    under("t", cx);
+    assert!(focused(&view, "t", cx));
+    let at = view.read_with(cx, |view, cx| view.field_for_test("t").read(cx).cursor());
+    assert_eq!(at, 2, "after what is written there");
 }
 
 /// 4rtofl/Gasho.GPUI#851 (6): what a field waits to tell is told before its form is sent; what was typed after that

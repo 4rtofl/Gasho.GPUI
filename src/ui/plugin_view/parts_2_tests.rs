@@ -15,7 +15,7 @@ use super::super::tests::bmp;
 use super::super::{MediaEntry, Root};
 use super::PluginView;
 use super::part_tests::{click, event, part, showing, shows, text};
-use super::tests::{control, draws, in_bubble, kept_by, opened, place, says, window, written};
+use super::tests::{control, draws, in_bubble, kept_by, opened, place, place_wide, says, window, written};
 
 /// A tree of revision 2 of `nodes`, the last of them its root.
 fn of(nodes: &[Value]) -> Value {
@@ -344,6 +344,51 @@ fn a_disclosure_has_a_small_picture_before_its_summary(app: &mut TestAppContext)
     assert!(end.left() > picture.right());
     click(&root, end, cx);
     assert_eq!(event(&root, &sent, cx).0, "end");
+}
+
+/// 4rtofl/Gasho.GPUI#851 (20): what is at the right of the title of a section or of a disclosure goes to a line of its
+/// own, from the left, only where it leaves the title less than its own width, up to 256 px.
+#[gpui::test]
+fn what_is_beside_a_title_leaves_it_its_width(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let titled = |title: &str| {
+        let section = json!({"title": title, "trailing": [1], "children": []});
+        let disclosure = json!({"summary": title, "open": false, "trailing": [3], "children": []});
+        of(&[
+            button("left"),
+            button("s"),
+            part("section", "section", section),
+            button("d"),
+            part("disclosure", "disclosure", disclosure),
+            stack("all", "stretch", &[0, 2, 4]),
+        ])
+    };
+    let long = "レビューを頼まれた Pull request と自分の Pull request";
+    let bounds = |view: &Entity<PluginView>, cx: &mut VisualTestContext| {
+        ["left", "s", "d"].map(|key| control(view, "button", key, cx))
+    };
+    let view = beside(&root, &sent, titled("短い"), cx);
+    let [left, s, d] = bounds(&view, cx);
+    let title = control(&view, "disclosure", "disclosure", cx);
+    assert_eq!(s.right(), d.right());
+    assert!(d.left() > title.right() && d.center().y == title.center().y);
+    let end = s.right();
+
+    changes(&root, &view, &sent, titled(long), cx);
+    let [_, s, d] = bounds(&view, cx);
+    let title = control(&view, "disclosure", "disclosure", cx);
+    assert_eq!([s.left(), d.left()], [left.left(); 2]);
+    assert!(s.top() > left.bottom() && d.top() >= title.bottom());
+    assert!(title.size.width > px(256.) && title.right() <= end);
+
+    // With room for that much, the title keeps to what is left.
+    place_wide(&root, &view, 380., cx);
+    place_wide(&root, &view, 380., cx);
+    let [_, s, d] = bounds(&view, cx);
+    let title = control(&view, "disclosure", "disclosure", cx);
+    assert_eq!([s.right(), d.right()], [end; 2]);
+    assert!(title.size.width > px(256.) && title.right() <= d.left());
+    assert_eq!(d.center().y, title.center().y);
 }
 
 /// 4rtofl/Gasho.GPUI#851 (11): how far a view is scrolled belongs to its root: another starts at its top, and the one before

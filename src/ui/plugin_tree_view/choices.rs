@@ -18,6 +18,7 @@ use super::super::focus_ring::FocusRingExt;
 use super::super::icons::icon;
 use super::super::select::{end, step};
 use super::super::theme::*;
+use super::super::touch::{self, ScrollsDown as _};
 use super::windows::{EDGE, OFF, window_look};
 use super::{Act, Drawing, NodeId, Part, Tone, icon_color, plugin_icon};
 
@@ -179,7 +180,7 @@ impl Drawing {
                     move || name
                 })
                 .occlude()
-                .overflow_y_scroll()
+                .scroll_down()
                 .track_scroll(&scroll)
                 .flex()
                 .flex_col()
@@ -189,7 +190,7 @@ impl Drawing {
                     }
                     list.min_w(stop.bounds().size.width.max(px(160.)))
                         .max_w(px(320.))
-                        .max_h(px(320.))
+                        .max_h(touch::at_most(320., 16.))
                         .p_1()
                         .rounded(px(RADIUS_LG))
                         .border_1()
@@ -211,10 +212,11 @@ impl Drawing {
                     (choices.into_iter().enumerate())
                         .map(|(i, choice)| self.choice((node, i), choice, (at == Some(i), as_menu), &pick)),
                 );
+            let edge = if as_menu { EDGE } else { 8. };
             let placed = anchored()
                 .anchor(if at_end { Anchor::TopRight } else { Anchor::TopLeft })
-                .snap_to_window_with_margin(px(if as_menu { EDGE } else { 8. }))
-                .child(list);
+                .snap_to_window_with_margin(px(edge))
+                .child(touch::fit(list, edge));
             div()
                 .absolute()
                 .top_full()
