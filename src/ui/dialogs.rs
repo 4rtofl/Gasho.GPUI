@@ -998,8 +998,6 @@ pub struct OpenMenu {
     pub anchor: gpui::Anchor,
     /// The item the keys or the pointer highlight, among all of them (Radix's `data-highlighted`).
     pub highlight: Option<usize>,
-    /// The next long press closes it.
-    pub(super) held: touch::Held,
 }
 
 impl OpenMenu {
@@ -3555,7 +3553,6 @@ impl Root {
             at,
             anchor,
             highlight: None,
-            held: touch::Held::last(),
         });
         cx.notify();
     }
@@ -4639,7 +4636,6 @@ mod tests {
             at: gpui::point(gpui::px(x), gpui::px(y)),
             anchor: gpui::Anchor::TopLeft,
             highlight: None,
-            held: crate::ui::touch::Held::last(),
         };
         // Drawn again where it is, it does not come in again.
         assert_eq!(open(120., 48.).entrance(), open(120., 48.).entrance());

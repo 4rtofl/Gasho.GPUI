@@ -5595,7 +5595,6 @@ impl Render for Root {
         #[cfg(all(test, target_os = "linux"))]
         parts::drawn::count(cx.entity_id());
         self.parts.root_drawn();
-        self.menu.take_if(|open| !open.held.is_last());
         self.release_images(cx);
         // A removal asked again opens once no dialog is open, before the home's form comes back in its place.
         self.ask_worktree_again(cx);

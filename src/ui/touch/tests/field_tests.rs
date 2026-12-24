@@ -251,14 +251,10 @@ fn a_long_press_closes_the_menu_another_opened() {
 
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app, true, 0);
-    let tab = laid(cx, "tab-s2").center();
-    hold(&root, cx, tab);
-    laid(cx, "context-menu");
     let message = laid(cx, "message-input").center();
     hold(&root, cx, message);
     laid(cx, "input-menu");
-    assert!(cx.debug_bounds("context-menu").is_none(), "the tab's menu goes");
-    assert!(root.read_with(cx, |root, _| root.menu.is_none()));
+    let tab = laid(cx, "tab-s2").center();
     hold(&root, cx, tab);
     laid(cx, "context-menu");
     assert!(cx.debug_bounds("input-menu").is_none(), "the message's menu goes");
