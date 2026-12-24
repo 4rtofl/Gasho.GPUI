@@ -77,7 +77,7 @@ fn of_s1() -> ViewOpen {
 }
 
 /// The view of `plugin`, opened for the session s1.
-fn opened(root: &Entity<Root>, plugin: &str, cx: &mut VisualTestContext) -> Entity<PluginView> {
+pub(super) fn opened(root: &Entity<Root>, plugin: &str, cx: &mut VisualTestContext) -> Entity<PluginView> {
     let view = root.update(cx, |root, cx| {
         let item = item(root, plugin);
         root.open_plugin_view(&item, of_s1(), cx).unwrap()
@@ -208,8 +208,8 @@ fn a_view_drawn_again_draws_neither_another_nor_the_conversation() {
 }
 
 /// Keeps room for `view` beside the bubble, as its place in [`Root`]'s drawing does ([`room`]).
-fn place(root: &Entity<Root>, view: &Entity<PluginView>, cx: &mut VisualTestContext) {
-    let bounds = Bounds::new(point(px(900.), px(100.)), size(px(300.), px(300.)));
+pub(super) fn place(root: &Entity<Root>, view: &Entity<PluginView>, cx: &mut VisualTestContext) {
+    let bounds = Bounds::new(point(px(900.), px(100.)), size(px(300.), px(600.)));
     view.read_with(cx, |view, _| view.room.put(Place { bounds, mask: bounds }));
     root.update(cx, |root, cx| root.redraw_plugin_layer(cx));
     cx.run_until_parked();
