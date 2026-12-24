@@ -118,10 +118,14 @@ impl Root {
         self.open_notification(&notification.id, &notification.machine, &notification.session_id, cx);
     }
 
-    /// Has the page ask the person to allow the notifications, as they are turned on: the first one comes while the app
-    /// is not in front, too late to ask.
+    /// Has the page ask the person to allow the notifications, where they are on, as they are turned on: the first one
+    /// comes while the app is not in front, too late to ask. And as the app opens registered: an iPhone forgets what it
+    /// allowed once the app is removed, and its Keychain keeps the settings.
     #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
     pub(super) fn ask_to_allow_notices(&mut self, cx: &mut Context<Self>) {
+        if !self.notify.enabled {
+            return;
+        }
         let allowed = (self.allow_notices)();
         cx.spawn(async move |this, cx| {
             let told = allowed.await;

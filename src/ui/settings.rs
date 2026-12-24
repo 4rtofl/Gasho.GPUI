@@ -541,7 +541,7 @@ impl Root {
             cx,
         );
         #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
-        if on && self.notify.enabled {
+        if on {
             self.ask_to_allow_notices(cx);
         }
     }

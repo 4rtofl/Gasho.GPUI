@@ -110,7 +110,10 @@ interface PickedFile { name: string; mime: string; bytes: Uint8Array }
 
 ## 通知
 
-- アプリは、利用者が設定の「この端末に通知する」をオンにするたびに、`allowNotifications` を 1 回呼びます。オフにしたときと、始まるときには呼びません。はじめての通知は、アプリが裏にあるときに来るので、`notify` の中で許可を聞いても間に合わないためです
+- アプリは、次のときに `allowNotifications` を 1 回ずつ呼びます。はじめての通知は、アプリが裏にあるときに来るので、`notify` の中で許可を聞いても間に合わないためです
+  - 利用者が、設定の「この端末に通知する」をオンにしたとき
+  - 「この端末に通知する」がオンのまま、登録してある設定でアプリが始まり、gasho-hub につながったとき。iPhone では、アプリを消して入れ直すと、設定は Keychain に残り、通知の許可だけが消えるためです
+- オフにしたとき、オフのまま始まったとき、登録の画面で始まったときと、接続が切れてつなぎ直したときは、呼びません
 - reject されたら、アプリは理由の文を、設定の「この端末に通知を出せませんでした：…」に出します。設定はオンのままです
 - `allowNotifications` は、`version` が 1 のまま、あとから足したものです（[4rtofl/Gasho.GPUI#868](https://github.com/4rtofl/Gasho.GPUI/issues/868)）。無いページでは、アプリは呼ばずにオンにします
 - `notify` は、アプリが前面に無いあいだだけ呼びます。前面にあるとみなすのは、`document.visibilityState` が `visible` で、`document.hasFocus()` が `true` のときです。裏に回ったときと戻ったときに、ページに `visibilitychange` が届くようにします
