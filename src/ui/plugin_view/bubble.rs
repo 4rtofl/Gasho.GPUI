@@ -26,6 +26,8 @@ use super::{Views, plugin};
 const PLACE: &str = "answerSelection";
 /// The width of the bubble.
 const WIDTH: f32 = 340.;
+/// The room for the focus ring of what is at the edge of the view, which its scrolling would cut.
+const RING_ROOM: f32 = 4.;
 /// How far below the end of the text picked it starts.
 const BELOW: f32 = 10.;
 
@@ -62,6 +64,16 @@ impl Bubble {
             Shown::View(ref instance) => Some(instance),
             Shown::Menu { .. } => None,
         }
+    }
+
+    /// Whether an item of its menu or its 「×」, no longer drawn, still has the keys, as the focus is lost.
+    pub(super) fn holds_lost_focus(&self, window: &Window) -> bool {
+        self.stops.focused(window)
+    }
+
+    /// What is around the menu, or the view with its heading, while it is open.
+    pub(super) fn around(&self) -> Option<&FocusHandle> {
+        self.open.as_ref().map(|open| &open.focus)
     }
 
     pub(super) fn focused(&self, window: &Window, cx: &App) -> bool {
@@ -129,6 +141,8 @@ impl Bubble {
                         div()
                             .id("plugin-view-scroll")
                             .min_h_0()
+                            .m(px(-RING_ROOM))
+                            .p(px(RING_ROOM))
                             .flex()
                             .flex_col()
                             .overflow_y_scroll()

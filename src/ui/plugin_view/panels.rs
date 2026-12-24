@@ -325,7 +325,8 @@ impl Root {
             return false;
         };
         let keyed = placed_view(live, Kind::Panel).is_some_and(|view| view.read(cx).focused(window, cx));
-        if !(keyed || self.panel_alone()) {
+        // What is open over the screen closes first.
+        if self.keys_owned() || !(keyed || self.panel_alone()) {
             return false;
         }
         self.close_panel(cx);

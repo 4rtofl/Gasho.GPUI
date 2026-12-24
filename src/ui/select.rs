@@ -93,7 +93,7 @@ impl Select {
 
 /// The enabled option `delta` from `from` (−1 before it, 1 after it), or the first or last one past the ends: none
 /// where there is no enabled one that way.
-fn step(enabled: &[bool], from: Option<usize>, delta: isize) -> Option<usize> {
+pub(super) fn step(enabled: &[bool], from: Option<usize>, delta: isize) -> Option<usize> {
     let mut at = from.map_or(if delta > 0 { -1 } else { enabled.len() as isize }, |at| at as isize);
     loop {
         at += delta;
@@ -105,7 +105,7 @@ fn step(enabled: &[bool], from: Option<usize>, delta: isize) -> Option<usize> {
 }
 
 /// The first enabled option (Home), or the last (End).
-fn end(enabled: &[bool], last: bool) -> Option<usize> {
+pub(super) fn end(enabled: &[bool], last: bool) -> Option<usize> {
     if last {
         step(enabled, None, -1)
     } else {

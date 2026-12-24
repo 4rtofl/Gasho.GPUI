@@ -135,7 +135,86 @@ pub fn parse(text: &str, html: Html) -> Vec<Block> {
             open: None,
         }];
     }
+    if text.split(['\n', '\r']).any(|line| marks(line) > MOST_MARKS) {
+        return as_written(text);
+    }
     parse_gfm(text, html)
+}
+
+/// `text` as it is written, not read as Markdown.
+pub fn as_written(text: &str) -> Vec<Block> {
+    vec![Block::Paragraph(vec![Inline::Text(text.to_owned())])]
+}
+
+/// A line that starts with more marks than these is no Markdown anyone writes, and markdown-rs takes the longer to read
+/// the more there are.
+const MOST_MARKS: usize = 100;
+
+/// How many marks of quotes, lists and footnotes `line` starts with, one after another.
+fn marks(line: &str) -> usize {
+    std::iter::successors(Some(line), |rest| after_mark(rest.trim_start_matches([' ', '\t']))).count() - 1
+}
+
+/// What follows the mark `text` starts with, if it does with one.
+fn after_mark(text: &str) -> Option<&str> {
+    if let Some(after) = text.strip_prefix('>') {
+        return Some(after);
+    }
+    if let Some(note) = text.strip_prefix("[^") {
+        let (label, after) = note.split_once("]:")?;
+        return (!label.contains(['[', ']', ' ', '\t'])).then_some(after);
+    }
+    let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+    let after = match digits {
+        0 => text.strip_prefix(['-', '+', '*'])?,
+        1..=9 => text[digits..].strip_prefix(['.', ')'])?,
+        _ => return None,
+    };
+    (after.is_empty() || after.starts_with([' ', '\t'])).then_some(after)
+}
+
+/// How many quotes, lists and footnotes hold one another as they are read, and, in a line of text, how many emphases and
+/// links.
+const DEEPEST: usize = 32;
+
+/// `nodes`, `deep` of them in, without those deeper than [`DEEPEST`]: what they hold is in their place. What reads
+/// and draws the nodes goes into them as deep as they go, on the stack.
+fn shallow(mut nodes: Vec<mdast::Node>, deep: usize) -> Vec<mdast::Node> {
+    let mut out = Vec::with_capacity(nodes.len());
+    // The next one last.
+    nodes.reverse();
+    while let Some(mut node) = nodes.pop() {
+        let deeper = match &node {
+            mdast::Node::Blockquote(_)
+            | mdast::Node::List(_)
+            | mdast::Node::FootnoteDefinition(_)
+            | mdast::Node::Emphasis(_)
+            | mdast::Node::Strong(_)
+            | mdast::Node::Delete(_)
+            | mdast::Node::Link(_)
+            | mdast::Node::LinkReference(_) => deep + 1,
+            // The text in it starts anew.
+            mdast::Node::Paragraph(_) | mdast::Node::Heading(_) | mdast::Node::Table(_) => 0,
+            _ => deep,
+        };
+        let of_list = matches!(node, mdast::Node::List(_));
+        if let Some(children) = node.children_mut() {
+            let held = std::mem::take(children);
+            if deeper > DEEPEST {
+                for mut child in held.into_iter().rev() {
+                    // An item is none without its list.
+                    match child.children_mut().filter(|_| of_list) {
+                        Some(of_item) => nodes.extend(std::mem::take(of_item).into_iter().rev()),
+                        None => nodes.push(child),
+                    }
+                }
+                continue;
+            }
+            *children = shallow(held, deeper);
+        }
+        out.push(node);
+    }
+    out
 }
 
 fn parse_gfm(text: &str, html: Html) -> Vec<Block> {
@@ -144,11 +223,12 @@ fn parse_gfm(text: &str, html: Html) -> Vec<Block> {
     loop {
         // Only MDX's syntax can fail to parse.
         let Ok(mdast::Node::Root(root)) = ::markdown::to_mdast(&source, &options) else {
-            return vec![Block::Paragraph(vec![Inline::Text(text.to_owned())])];
+            return as_written(text);
         };
+        let nodes = shallow(root.children, 0);
         let mut cut = Vec::new();
         if source.contains('|') {
-            find_cut_rows(&source, &root.children, &mut cut);
+            find_cut_rows(&source, &nodes, &mut cut);
         }
         if cut.is_empty() {
             let mut reader = Reader {
@@ -158,9 +238,9 @@ fn parse_gfm(text: &str, html: Html) -> Vec<Block> {
                 cited: RefCell::default(),
             };
             if source.contains('[') {
-                reader.collect_definitions(&root.children);
+                reader.collect_definitions(&nodes);
             }
-            let mut blocks = reader.blocks(root.children);
+            let mut blocks = reader.blocks(nodes);
             blocks.extend(reader.footnotes());
             return blocks;
         }
@@ -560,6 +640,29 @@ pub fn js_space(c: char) -> bool {
     )
 }
 
+/// Whether an image of `blocks` is the one at `url`.
+#[cfg(feature = "canary")]
+pub fn shows_image(blocks: &[Block], url: &str) -> bool {
+    fn in_line(spans: &[Inline], url: &str) -> bool {
+        spans.iter().any(|span| match span {
+            Inline::Image { url: of, .. } => of == url,
+            Inline::Strong(spans) | Inline::Emphasis(spans) | Inline::Strike(spans) => in_line(spans, url),
+            Inline::Link { label, .. } => in_line(label, url),
+            Inline::Text(_) | Inline::Break | Inline::Code(_) => false,
+        })
+    }
+    blocks.iter().any(|block| match block {
+        Block::Heading { spans, .. } | Block::Paragraph(spans) => in_line(spans, url),
+        Block::List(list) => list.items.iter().any(|item| shows_image(&item.blocks, url)),
+        Block::Quote(blocks) => shows_image(blocks, url),
+        Block::Table(table) => {
+            let mut cells = table.head.iter().chain(table.rows.iter().flatten());
+            cells.any(|cell| in_line(cell, url))
+        }
+        Block::CodeBlock { .. } | Block::Rule | Block::Html(_) => false,
+    })
+}
+
 /// What an image is shown as: `画像：` and its description, or its address when it has none (`ImageLink`).
 pub fn image_label(alt: &str, url: &str) -> String {
     let shown = if alt.is_empty() {
@@ -581,6 +684,24 @@ mod tests {
         assert_eq!(host_of("mailto:me@example.com"), "email");
         assert_eq!(host_of("./notes.md"), "");
         assert_eq!(host_of("#top"), "");
+    }
+
+    /// 4rtofl/Gasho.GPUI#840: footnotes defined in one another are read as deep as quotes and lists are.
+    #[test]
+    fn footnotes_in_one_another_are_read_32_deep() {
+        fn deep(nodes: &[mdast::Node]) -> usize {
+            let of = |node: &mdast::Node| {
+                let own = usize::from(matches!(node, mdast::Node::FootnoteDefinition(_)));
+                own + node.children().map_or(0, |children| deep(children))
+            };
+            nodes.iter().map(of).max().unwrap_or(0)
+        }
+        let source = "[^a]: ".repeat(300) + "底";
+        let Ok(mdast::Node::Root(root)) = ::markdown::to_mdast(&source, &ParseOptions::gfm()) else {
+            panic!("it is read");
+        };
+        assert!(deep(&root.children) > DEEPEST);
+        assert_eq!(deep(&shallow(root.children, 0)), DEEPEST);
     }
 
     #[test]
