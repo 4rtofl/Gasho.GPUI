@@ -417,9 +417,9 @@ fn looking_downloads_nothing_and_says_nothing_of_what_is_not_newer() {
 #[test]
 fn a_malformed_manifest_is_no_release_and_one_that_is_missing_is_looked_for_again() {
     let installed = Installed::program("good");
+    let own = installed.place.platform().expect("CI's machines have releases");
     let archive = |file: &str, sha256: &str, size: i64| {
-        json!({ "version": NEW, "platforms": { "linux-x64": { "file": file, "sha256": sha256, "size": size } } })
-            .to_string()
+        json!({ "version": NEW, "platforms": { &own: { "file": file, "sha256": sha256, "size": size } } }).to_string()
     };
     let sha256 = "a".repeat(64);
     for malformed in [
@@ -427,7 +427,11 @@ fn a_malformed_manifest_is_no_release_and_one_that_is_missing_is_looked_for_agai
         "<html>".into(),
         "[]".into(),
         json!({ "version": NEW }).to_string(),
+        json!({ "version": NEW, "platforms": [] }).to_string(),
         json!({ "version": 1, "platforms": {} }).to_string(),
+        json!({ "version": NEW, "platforms": { &own: null } }).to_string(),
+        json!({ "version": NEW, "platforms": { &own: "a.zip" } }).to_string(),
+        json!({ "version": NEW, "platforms": { &own: { "file": "a.zip", "size": 1 } } }).to_string(),
         archive("../a.zip", &sha256, 1),
         archive("a/b.zip", &sha256, 1),
         archive("a.exe", &sha256, 1),
@@ -445,6 +449,70 @@ fn a_malformed_manifest_is_no_release_and_one_that_is_missing_is_looked_for_agai
     // (update_band.rs).
     let none = Server::start(vec![]);
     assert!(matches!(look(&none, &installed, OLD), Err(Error::Download(_))));
+}
+
+/// Another entry of `platforms` than this app's, of kinds this version does not know: what a later release may have.
+fn unknown_entries() -> Vec<serde_json::Value> {
+    let sha256 = "a".repeat(64);
+    vec![
+        json!({ "file": "gasho-gpui.msi", "sha256": sha256, "size": 1 }),
+        json!({ "file": "../a.zip", "sha256": "abc", "size": -1 }),
+        json!({ "file": "a.zip", "sha256": sha256, "size": "1" }),
+        json!({ "file": "a.zip", "sha256": sha256 }),
+        json!({ "url": "https://example.com/a", "kind": "store" }),
+        json!([{ "file": "a.zip" }]),
+        json!("a.zip"),
+        json!(null),
+    ]
+}
+
+// The versions given out read the releases of every later one: an entry that is not theirs says nothing to them, and
+// theirs may have more than they know.
+#[test]
+fn entries_of_an_unknown_form_for_others_hide_no_release() {
+    let installed = Installed::program("good");
+    let own = installed.place.platform().expect("CI's machines have releases");
+    let archive = told("gasho-gpui.zip", b"bytes");
+    for unknown in unknown_entries() {
+        let mut platforms = json!({ "other-machine": unknown });
+        platforms[&own] = json!({
+            "file": archive.file, "sha256": archive.sha256, "size": archive.size, "signature": { "by": "someone" }
+        });
+        let manifest = json!({ "version": NEW, "platforms": platforms, "notes": ["new"] }).to_string();
+        let latest = gasho_gpui::edition::LATEST.into();
+        let server = Server::start(vec![(latest, 200, manifest.clone().into_bytes(), None)]);
+        let offer = look(&server, &installed, OLD).unwrap().expect(&manifest);
+        assert_eq!(
+            (offer.version, offer.how),
+            (new_version(), How::Replace(archive.clone()))
+        );
+        assert_eq!(look(&server, &installed, NEW), Ok(None), "not newer: {manifest}");
+    }
+}
+
+#[test]
+fn a_malformed_entry_of_its_own_is_no_release_whatever_the_others_are() {
+    let installed = Installed::program("good");
+    let own = installed.place.platform().expect("CI's machines have releases");
+    let good = told("gasho-gpui.zip", b"bytes");
+    let good = json!({ "file": good.file, "sha256": good.sha256, "size": good.size });
+    let look_at = |version: &str, mine: &serde_json::Value| {
+        let mut platforms = json!({ "other-machine": &good });
+        platforms[&own] = mine.clone();
+        let manifest = json!({ "version": version, "platforms": platforms }).to_string();
+        let latest = gasho_gpui::edition::LATEST.into();
+        let server = Server::start(vec![(latest, 200, manifest.into_bytes(), None)]);
+        look(&server, &installed, OLD)
+    };
+    for malformed in unknown_entries() {
+        assert_eq!(look_at(NEW, &malformed), Ok(None), "{malformed}");
+    }
+    assert_eq!(
+        look_at("1.2.4-beta", &good),
+        Ok(None),
+        "nor is one whose version is malformed"
+    );
+    assert!(look_at(NEW, &good).unwrap().is_some());
 }
 
 // --- 2. Each app has its own releases ---
