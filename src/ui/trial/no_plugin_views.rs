@@ -22,6 +22,12 @@ impl PluginViews {
     }
 
     pub(in crate::ui) fn connection_lost(&self) {}
+
+    /// Nothing is written in a view.
+    #[cfg(not(target_family = "wasm"))]
+    pub(in crate::ui) fn written(&self, _: &gpui::App) -> bool {
+        false
+    }
 }
 
 /// The plugins or the working servers changed: no app part follows them.
