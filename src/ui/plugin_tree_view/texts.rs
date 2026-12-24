@@ -16,7 +16,7 @@ use super::super::MediaEntry;
 use super::super::anim::{self, HoverColorsExt};
 use super::super::conversation_pick::{Kind, TextPicks};
 use super::super::detail::place;
-use super::super::markdown_view::{self, CopyCode, Look, Md, Picture, Pictures};
+use super::super::markdown_view::{self, CopyCode, Look, Md, Picture, Pictures, ReadPicture};
 use super::super::theme::*;
 use super::super::tooltip;
 use super::{Act, Drawing, NodeId, framed, markdown_key, plugin_icon, tone_color};
@@ -96,8 +96,7 @@ impl Drawing {
         let picks = self.picks(id);
         let find = |src: &str| self.picture(src);
         let act = self.act.clone();
-        let read: Rc<dyn Fn(&str, &mut App)> =
-            Rc::new(move |src: &str, cx: &mut App| act(Act::ReadImage(src.to_owned()), cx));
+        let read: ReadPicture = Rc::new(move |src: &str, cx: &mut App| act(Act::ReadImage(src.to_owned()), cx));
         let (act, whole) = (self.act.clone(), whole.map(str::to_owned));
         let copy_code: CopyCode = Rc::new(move |key: &str, code: &str, cx: &mut App| {
             let code = whole.as_deref().unwrap_or(code);
@@ -200,7 +199,7 @@ impl Drawing {
                 Some(picture) => {
                     let find = |src: &str| self.picture(src);
                     let act = self.act.clone();
-                    let read: Rc<dyn Fn(&str, &mut App)> =
+                    let read: ReadPicture =
                         Rc::new(move |src: &str, cx: &mut App| act(Act::ReadImage(src.to_owned()), cx));
                     let pictures = Pictures {
                         find: &find,
