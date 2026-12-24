@@ -153,7 +153,7 @@ pub(in crate::ui) struct PluginView {
     /// The field to type in at once: it appeared with its last tree.
     autofocus: Option<String>,
     /// What was pressed and has been waiting for its answer for a while; and the waits for that.
-    slow: HashSet<String>,
+    pub(super) slow: HashSet<String>,
     slow_waits: HashMap<String, Task<()>>,
     /// What was being written to the sessions its message box was of.
     pub(super) drafts: Vec<(SessionRef, String)>,
