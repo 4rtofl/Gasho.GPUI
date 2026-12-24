@@ -216,6 +216,23 @@ fn a_view_s_transcript_shows_its_session_s_conversation_as_it_grows() {
     assert!(written.drew("試しました"));
 }
 
+/// What was read of a conversation stays read as its part draws the view again: it is not shown as it is written.
+#[test]
+fn a_conversation_drawn_again_is_not_read_again() {
+    let (written, mut app) = written();
+    let (root, cx, sent) = embedding(&mut app);
+    let tree = of(&[on_session("c", "transcript", "s2")]);
+    let view = showing(&root, &sent, tree.clone(), cx);
+    next(&sent, "transcript.get");
+    says(&root, page("s2", &[said("a", "assistant", "# 結果")], 0, 1), cx);
+    redraw(&root, cx);
+    assert!(written.drew("結果"));
+    while sent().is_some() {}
+    view.read_with(cx, |view, _| view.kept.slow.set(true));
+    shows(&root, &view, &sent, tree, cx);
+    assert!(!written.drew("# 結果"));
+}
+
 fn typed(view: &Entity<PluginView>, cx: &mut VisualTestContext) -> String {
     view.read_with(cx, |view, cx| view.fields()[0].read(cx).text().to_owned())
 }
