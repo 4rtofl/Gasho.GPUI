@@ -861,8 +861,9 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
             }
         }))
         .width_follows(state.edge.dragged().is_some())
-        // Not while a row is dragged, as gasho-web's: no ground, tip or brighter text under the pointer.
-        .hover_enabled(!state.sort.dragging())
+        // Not while a row is dragged, as gasho-web's: no ground, tip or brighter text under the pointer. Nor where a
+        // finger was: egpui's lights it as it is drawn next, and the finger is gone by then ([`touch::unlight`]).
+        .hover_enabled(!state.sort.dragging() && !touch::on())
         .scroll_handle(&state.list_scroll)
         .sections(sections)
         .active_id(active)
