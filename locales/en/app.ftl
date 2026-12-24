@@ -46,6 +46,14 @@ app-hub-outdated = The Gasho server (gasho-hub) is older than this app, so some 
 app-outdated = The GPUI app (gasho-gpui) is older than the Gasho server, so some things won’t work properly. Update the GPUI app.
 app-open-devices = Open Devices
 app-open-releases = Open the GPUI app’s releases
+# Over the page too: a list the Gasho server sent could not be read. An earlier one stays in the first, and nothing in
+# the second.
+app-list-unread-newer = Couldn’t read the new list from the Gasho server (gasho-hub). The list shown here is the previous one, so parts of it are out of date.
+app-list-unread-first = Couldn’t read the list from the Gasho server (gasho-hub), so working servers and sessions can’t be shown.
+# { $told }: one of the two above.
+app-list-unread-update = { $told } Update the GPUI app and the Gasho server to their latest versions.
+# In place of the list.
+app-list-unread = Couldn’t read the list.
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
 
@@ -135,6 +143,8 @@ app-register-folder-in-menu = You can add this folder from “Add or remove repo
 
 app-send-failed = Couldn’t send it
 app-not-sent = Couldn’t send it.
+# { $why }: common-result-lost.
+app-sent-unknown-why = Can’t tell whether it was sent. { $why }
 # Over the message box, for a prompt sent as the connection was lost.
 app-sent-unknown = The connection to the Gasho server was lost, so your prompt may not have been sent. A prompt that arrives while Claude is working appears in the conversation once the work is done. If it doesn’t appear, put it back in the message box and send it again.
 app-sent-unknown-unread = The connection to the Gasho server was lost, so your prompt may not have been sent. A prompt that arrives while Claude is working appears in the conversation once the work is done. Scroll up to load what was said while you were disconnected. If it isn’t there either, put it back in the message box and send it again.
@@ -227,6 +237,8 @@ app-desktop-comment = The native app of { $name }
 
 app-config-no-place = Can’t tell where the settings file goes (set { $variable })
 app-config-failed = Can’t read or write the settings file: { $error }
+# { $why }: why, as a sentence.
+app-settings-not-kept = Couldn’t save the settings. { $why }
 
 ## Errors of gasho-hub's answers (src/hub.rs)
 
@@ -247,6 +259,9 @@ app-hub-odd-answer = The answer from { $path } isn’t one of a Gasho server’s
 app-hub-not-ok = { $path } returned ok: false
 app-hub-not-json = The answer from { $path } isn’t JSON with { "{" }"hub"{ "}" }
 app-hub-not-url = The hub in { $path } isn’t a URL: { $value }
+# { $path }: such as /.well-known/gasho.json, by which the server at the saved URL says where it is now.
+app-hub-redirect-not-followed = This app doesn’t switch by itself to where { $path } redirects. If you moved the server, register again with the new URL.
+app-hub-not-followed = This app doesn’t switch by itself to { $hub }, which { $path } points to. If you moved the server, register again with the new URL.
 app-hub-no-cookie = The Gasho server’s answer has no gasho_device cookie
 # Why this device could not be registered.
 app-hub-refused-too-often = Too many attempts. Wait a few minutes, then enter the code again.
@@ -265,8 +280,13 @@ app-hub-save-cut = Couldn’t save the whole file: { $error }
 app-hub-save-not-placed = Couldn’t put the file where it was to be saved: { $error }
 app-hub-no-temporary = Couldn’t create a temporary file
 app-hub-no-temporary-why = Couldn’t create a temporary file: { $error }
+app-hub-no-connection = Can’t connect to gasho-hub: { $error }
+# The component: of a plugin, the part of it that runs in the app.
+app-hub-component-refused = Couldn’t download the component ({ $status })
+app-hub-component-refused-why = Couldn’t download the component ({ $status }): { $why }
+app-hub-component-failed = Couldn’t download the component: { $error }
 
-## Errors of the connection to gasho-hub (src/ws.rs)
+## Errors of the connection to gasho-hub (src/ws/)
 
 app-ws-url = Can’t connect to { $url }: { $error }
 app-ws-cookie = Can’t put the saved token in a cookie
@@ -277,5 +297,16 @@ app-ws-ping = gasho-hub doesn’t answer pings
 app-ws-closed = gasho-hub closed the connection
 app-ws-closed-code = gasho-hub closed the connection ({ $code })
 app-ws-closed-why = gasho-hub closed the connection ({ $code }: { $reason })
+app-ws-cut = The connection to gasho-hub was lost
 app-ws-kind = Can’t wait on this kind of connection
 app-ws-address = Can’t find an address for { $host }
+
+## Errors of the page the app is in, on the web (src/web_host.rs)
+
+# gashoHost: what the page gives the app, by its name in JavaScript.
+app-page-no-host = The page has no gashoHost
+# { $page }: a number, or common-unknown.
+app-page-version = The versions of gashoHost don’t match (the page: { $page }, this app: { $app })
+app-page-stopped = The app stopped: { $error }
+app-page-no-reason = The page gave no reason
+app-page-no-answer = The page didn’t answer

@@ -7,13 +7,7 @@
 //! are typed (IME commits through the platform's input handler); those with ⌘ (the platform key) stay the window's.
 
 use crate::ui::theme::rgb;
-use std::{
-    cell::Cell,
-    cmp::Ordering,
-    ops::Range,
-    rc::Rc,
-    time::{Duration, Instant},
-};
+use std::{cell::Cell, cmp::Ordering, ops::Range, rc::Rc, time::Duration};
 
 use gasho_gpui::{
     i18n,
@@ -28,6 +22,7 @@ use gpui::{
     UTF16Selection, UnderlineStyle, Window, canvas, div, fill, font, point, prelude::*, px, quad, size,
     transparent_black,
 };
+use web_time::Instant;
 
 use super::anim::HoverColorsExt;
 use super::terminal_scrollbar::{self as scrollbar, Lines, Scrollbar};

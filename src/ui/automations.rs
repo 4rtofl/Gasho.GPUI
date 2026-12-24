@@ -537,11 +537,7 @@ fn automation_card(
             .when(matches!(a.folder, Some(AutomationFolder::Path { .. })), |b| {
                 b.font_family(MONO)
             })
-            .child(
-                (a.folder.as_ref())
-                    .map_or_else(|| i18n::text("reactions-folder-undecided"), folder_text)
-                    .into_owned(),
-            ),
+            .child(folder_text(a).into_owned()),
     )];
     if let Some(prompt) = &a.prompt {
         terms.push((

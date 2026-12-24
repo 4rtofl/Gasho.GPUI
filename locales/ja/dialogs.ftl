@@ -185,3 +185,9 @@ dialogs-menu-account-cvp-note = Opus・Sonnet・Mythos のセッションのモ�
 # Of an API connection.
 dialogs-menu-account-remove = 消す…
 dialogs-menu-account-logout = ログアウト…
+
+## Before a button of a plugin's view does what it does
+
+# The title and the button, for one that has no text of its own.
+dialogs-plugin-button-title = 確かめる
+dialogs-plugin-button-yes = 続ける

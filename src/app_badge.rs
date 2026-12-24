@@ -72,6 +72,10 @@ impl AppBadge {
             });
             taskbar.try_send(count).ok();
         }
+        #[cfg(target_family = "wasm")]
+        if let Err(e) = crate::web_host::set_badge(count) {
+            eprintln!("アプリのアイコンに確認待ちの数を出せませんでした: {e}");
+        }
         #[cfg(not(any(target_os = "linux", target_os = "windows")))]
         let _ = cx;
     }

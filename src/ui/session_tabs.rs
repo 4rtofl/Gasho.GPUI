@@ -106,9 +106,9 @@ impl TabSort {
         self.order.get(key).map_or(&[], Vec::as_slice)
     }
 
-    /// The connection was lost: the `session.pin`s sent are not answered.
-    pub(super) fn connection_lost(&mut self) {
-        self.pinning.clear();
+    /// The `requestId`s of the `session.pin`s not answered yet, the oldest first.
+    pub(super) fn pinning(&self) -> impl DoubleEndedIterator<Item = &str> {
+        self.pinning.iter().map(|p| p.request_id.as_str())
     }
 }
 
@@ -2680,6 +2680,8 @@ mod dragging {
     use std::time::Duration;
 
     use gasho_gpui::config::{self, Config};
+    #[cfg(feature = "canary")]
+    use gasho_gpui::{state::result_lost, ws};
     use gpui::{Bounds, Entity, Modifiers, ScrollDelta, TestAppContext, VisualTestContext, point, size};
     use serde_json::{Value, json};
 
@@ -2935,6 +2937,69 @@ mod dragging {
         cx.simulate_mouse_move(s2.center(), held, none);
         cx.simulate_mouse_up(s2.center(), MouseButton::Left, none);
         assert_eq!(saved(&path), BTreeMap::new());
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    // 4rtofl/Gasho.Epic#1524: a session of the worktree ended on another device while a tab is held.
+    #[test]
+    fn a_tab_held_as_another_goes_still_follows_the_mouse_and_takes_a_place_among_the_rest() {
+        let path = config_file(BTreeMap::new());
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &path, &["s1", "s2", "s3", "s4"], 1400.);
+        let (none, held) = (Modifiers::none(), Some(MouseButton::Left));
+        let (s1, s4) = (tab(cx, "s1"), tab(cx, "s4"));
+        cx.simulate_mouse_down(s4.center(), MouseButton::Left, none);
+        cx.simulate_mouse_move(s4.center() - point(px(10.), px(0.)), held, none);
+        assert!(root.read_with(cx, |root, _| root.tab_sort.sort.dragging()));
+
+        let rest: Vec<Value> = ["s1", "s3", "s4"].iter().map(|id| json!({"sessionId": id})).collect();
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!()
+            };
+            live.machines.list = vec![serde_json::from_value(machine_of(&rest)).unwrap()].into();
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("tab-s2").is_none());
+
+        let to = s1.center() - point(px(10.), px(0.));
+        cx.simulate_mouse_move(to, held, none);
+        cx.simulate_mouse_move(to, held, none);
+        assert_eq!(tab(cx, "s4").origin, s1.origin);
+        cx.simulate_mouse_up(to, MouseButton::Left, none);
+        assert_eq!(saved(&path), BTreeMap::from([(repo(), ids(&["s4", "s1", "s3"]))]));
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    // 4rtofl/Gasho.Epic#1524: gpui calls no `on_mouse_up` after a key until the mouse moves or is pressed, so the
+    // button let go after Esc is not heard.
+    #[test]
+    fn the_first_click_after_a_tab_s_drag_ended_by_esc_opens_the_tab_clicked() {
+        let path = config_file(BTreeMap::new());
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &path, &S, 1400.);
+        let (none, held) = (Modifiers::none(), Some(MouseButton::Left));
+        let (s2, s3) = (tab(cx, "s2"), tab(cx, "s3"));
+        cx.simulate_mouse_down(s3.center(), MouseButton::Left, none);
+        cx.simulate_mouse_move(s2.center(), held, none);
+        cx.simulate_mouse_move(s2.center(), held, none);
+        assert!(root.read_with(cx, |root, _| root.tab_sort.sort.dragging()));
+        cx.simulate_keystrokes("escape");
+        assert!(!root.read_with(cx, |root, _| root.tab_sort.sort.dragging()));
+        assert!(cx.update(|window, _| window.last_input_was_keyboard()));
+        cx.simulate_mouse_up(s2.center(), MouseButton::Left, none);
+        settle(&root, cx);
+
+        let s2 = tab(cx, "s2");
+        cx.simulate_click(point(s2.left() + px(16.), s2.center().y), none);
+        let opened = root.read_with(cx, |root, _| {
+            let Screen::Connected(live) = &root.screen else {
+                unreachable!()
+            };
+            matches!(&live.route, Route::Session { session_id, .. } if session_id == "s2")
+        });
+        assert!(opened, "the tab clicked opens");
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
@@ -3441,6 +3506,37 @@ mod dragging {
     #[cfg(feature = "canary")]
     fn notice(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
         root.read_with(cx, |root, _| root.notice.as_ref().map(ToString::to_string))
+    }
+
+    // As where gasho-hub refuses them (gasho-web's `endWaits`).
+    #[cfg(feature = "canary")]
+    #[test]
+    fn tabs_go_back_where_they_were_once_the_connection_is_lost_in_their_pins() {
+        let (url, next) = ws_hub(&["session.pin"]);
+        let path = config_file(BTreeMap::new());
+        let sessions = ["s1", "s2", "s3"].map(|id| json!({"sessionId": id, "pinned": id == "s1"}));
+        let mut app = TestAppContext::single();
+        let (root, cx) = window_of(&mut app, &path, &sessions, 1400.);
+        root.update(cx, |root, cx| {
+            connect_for_test(root, &url, cx);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let three = ["s1", "s2", "s3"];
+        for id in ["s3", "s2"] {
+            pick_pin(&root, cx, id);
+            assert_eq!(next()["sessionId"], json!(id));
+        }
+        assert_ne!(saved(&path), BTreeMap::new());
+
+        root.update(cx, |root, cx| {
+            root.ws_event(ws::Event::Reconnecting { error: "lost".into() }, cx);
+        });
+        settle(&root, cx);
+        assert_eq!(saved(&path), BTreeMap::new());
+        assert_eq!(shown(cx, &three), three);
+        assert_eq!(notice(&root, cx).as_deref(), Some(&*result_lost()));
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     // gasho-web's `pin` and `pinSession` (4rtofl/Gasho.Web#370): pinned, a tab goes after the pinned ones; unpinned,

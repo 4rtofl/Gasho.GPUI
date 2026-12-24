@@ -68,7 +68,7 @@ impl Root {
         let (agent, path, url) = (self.agent.clone(), self.path.clone(), url.to_owned());
         Some(
             cx.background_executor()
-                .spawn(async move { session::reconnect(&agent, &path.map_err(Error::Other)?, &url) }),
+                .spawn(async move { session::reconnect(&agent, &path.map_err(Error::Other)?, &url).await }),
         )
     }
 

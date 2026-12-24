@@ -10,6 +10,7 @@
 //! window is narrow, the list and the right take the whole width in turn, as Just Chat's do.
 
 use std::borrow::Cow;
+use std::rc::Rc;
 
 use gasho_gpui::automation::{Automation, glyph, side_by_side};
 use gasho_gpui::i18n;
@@ -27,6 +28,7 @@ use super::super::reply_card;
 use super::super::session_tabs::mark_of;
 use super::super::sidebar;
 use super::super::sidebar::reactions::row_glyph;
+use super::super::tab_stops::{KeyedExt, REACTION_ACTIONS, Stops, act};
 use super::super::theme::{
     AMBER_400, BACKGROUND, DESTRUCTIVE, EMERALD, FOREGROUND, MUTED_FG, RADIUS_LG, RADIUS_MD, RED_500, SECONDARY,
     SKY_400, SURFACE, SURFACE_HOVER, TwText, alpha, border, rgb, switch,
@@ -57,7 +59,7 @@ pub(in crate::ui) fn render(root: &Root, live: &Live, window_width: f32, width: 
                 preparing().into_any_element()
             }
             (Pane::Chat { .. }, None) => note(i18n::text("reactions-not-found")).into_any_element(),
-            (Pane::Latest, None) => none_yet(live, cx),
+            (Pane::Latest, None) => none_yet(live, &root.automations.stops, cx),
         }
     };
     // Narrow, the right is shown in the list's place while something is picked.
@@ -87,12 +89,16 @@ fn reaction_list(
 ) -> Div {
     let runs_open = root.reactions.pane == Pane::Runs;
     let picked = picked.map(Listed::key);
+    let stops = &root.automations.stops;
+    let scroll = &root.reactions.list_scroll;
     let row = |r: &Listed<'_>| {
         let key = r.key();
         let current = picked.as_deref() == Some(key.as_str());
         let (text, emoji) = glyph(r.automation);
         let (machine, id) = (r.machine.id.clone(), r.automation.id.clone());
+        let by_key = (machine.clone(), id.clone());
         let selector = format!("reaction-row-{key}");
+        let stop = stops.stop_in(selector.clone(), scroll, cx);
         list_row(SharedString::from(selector.clone()), current)
             .debug_selector(move || selector.clone())
             .on_click(cx.listener(move |this, _, _, cx| this.open_reaction(&machine, &id, cx)))
@@ -123,6 +129,10 @@ fn reaction_list(
                     None,
                 ))
             })
+            .keyed(
+                &stop,
+                act(cx, move |this, _, cx| this.open_reaction(&by_key.0, &by_key.1, cx)),
+            )
     };
     let groups = groups(list);
     div()
@@ -139,7 +149,7 @@ fn reaction_list(
         .child(
             div()
                 .p_2()
-                .child(new_button(live, "reaction-new", "square-pen", false, cx)),
+                .child(new_button(live, "reaction-new", "square-pen", false, stops, cx)),
         )
         .child(
             div()
@@ -149,6 +159,7 @@ fn reaction_list(
                 .min_h_0()
                 .flex_1()
                 .overflow_y_scroll()
+                .track_scroll(scroll)
                 .px_2()
                 .pb_2()
                 .child(
@@ -164,7 +175,11 @@ fn reaction_list(
                                 .justify_center()
                                 .child(icon("history", 16., if runs_open { FOREGROUND() } else { MUTED_FG() })),
                         )
-                        .child(div().flex_1().min_w_0().child(i18n::text("reactions-history"))),
+                        .child(div().flex_1().min_w_0().child(i18n::text("reactions-history")))
+                        .keyed(
+                            &stops.stop_in("reaction-runs", scroll, cx),
+                            act(cx, |this, _, cx| this.open_reaction_runs(cx)),
+                        ),
                 )
                 .when(!live.machines.received, |b| {
                     b.child(
@@ -272,6 +287,7 @@ fn new_button(
     id: &'static str,
     mark: &'static str,
     start: bool,
+    stops: &Stops,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let enabled = (live.machines.list.iter()).any(|m| m.can_reactions && m.connected);
@@ -297,6 +313,10 @@ fn new_button(
         })
         .child(icon(mark, 16., FOREGROUND()))
         .child(i18n::text("reactions-new"))
+        .keyed_if(
+            &stops.stop(id, cx),
+            enabled.then(|| act(cx, |this, window, cx| this.open_reaction_dialog(None, window, cx))),
+        )
 }
 
 /// A line at the top left of the right, across it (gasho-web's `<p className="p-6 text-sm …">`).
@@ -341,7 +361,7 @@ fn preparing() -> Div {
 }
 
 /// The right while there is no Reaction at all.
-fn none_yet(live: &Live, cx: &Context<Root>) -> AnyElement {
+fn none_yet(live: &Live, stops: &Stops, cx: &Context<Root>) -> AnyElement {
     div()
         .debug_selector(|| "reactions-none-yet".into())
         .flex()
@@ -366,7 +386,7 @@ fn none_yet(live: &Live, cx: &Context<Root>) -> AnyElement {
                 .text_color(MUTED_FG())
                 .child(i18n::text("reactions-none-yet-how")),
         )
-        .child(new_button(live, "reaction-start", "plus", true, cx))
+        .child(new_button(live, "reaction-start", "plus", true, stops, cx))
         .into_any_element()
 }
 
@@ -376,6 +396,7 @@ fn pane_header(
     under: AnyElement,
     buttons: Option<AnyElement>,
     narrow: bool,
+    stops: &Stops,
     cx: &Context<Root>,
 ) -> Div {
     div()
@@ -391,13 +412,19 @@ fn pane_header(
         .py_2()
         .border_b_1()
         .border_color(border())
-        .when(narrow, |b| b.child(back(cx)))
+        .when(narrow, |b| b.child(back(stops, cx)))
         .child(div().flex_1().min_w_0().child(title).child(under))
         .children(buttons)
 }
 
 /// The arrow back to the list, on a narrow window.
-fn back(cx: &Context<Root>) -> impl IntoElement + use<> {
+fn back(stops: &Stops, cx: &Context<Root>) -> impl IntoElement + use<> {
+    let go = |this: &mut Root, cx: &mut Context<Root>| {
+        this.reactions.pane = Pane::Latest;
+        this.reactions.show_run = None;
+        this.leave_reaction_chat(cx);
+        cx.notify();
+    };
     div()
         .id("reactions-back")
         .debug_selector(|| "reactions-back".into())
@@ -405,12 +432,12 @@ fn back(cx: &Context<Root>) -> impl IntoElement + use<> {
         .cursor_pointer()
         .hover_group("reactions-back")
         .child(icon("arrow-left", 16., MUTED_FG()).group_hover_now("reactions-back", |s| s.text_color(FOREGROUND())))
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.reactions.pane = Pane::Latest;
-            this.reactions.show_run = None;
-            this.leave_reaction_chat(cx);
-            cx.notify();
-        }))
+        .on_click(cx.listener(move |this, _, _, cx| go(this, cx)))
+        .keyed(
+            &stops.stop("reactions-back", cx),
+            act(cx, move |this, _, cx| go(this, cx)),
+        )
+        .button_outline()
 }
 
 /// The records of the runs of every Reaction, a row opening its post.
@@ -471,6 +498,7 @@ fn runs_pane(root: &Root, live: &Live, narrow: bool, width: f32, cx: &Context<Ro
                 .into_any_element(),
             None,
             narrow,
+            &root.automations.stops,
             cx,
         ))
         .child(
@@ -519,9 +547,12 @@ fn chat_pane(root: &Root, live: &Live, r: &Listed<'_>, narrow: bool, wide: bool,
         .children(mark_of(CLAUDE, 14.))
         .child(format!("{} · Claude", r.machine.name));
     let (machine, id) = (r.machine.id.clone(), a.id.clone());
+    let stops = &root.automations.stops;
+    let actions = stops.stop(REACTION_ACTIONS, cx);
     let buttons = if reactions.confirm_remove.as_deref() == Some(key.as_str()) {
         let (m, i) = (machine.clone(), id.clone());
-        div()
+        actions
+            .around(div().id(REACTION_ACTIONS))
             .debug_selector(|| "reaction-remove-confirm".into())
             .flex()
             .flex_none()
@@ -542,6 +573,7 @@ fn chat_pane(root: &Root, live: &Live, r: &Listed<'_>, narrow: bool, wide: bool,
                 }),
                 true,
                 online && !busy,
+                stops,
                 cx,
                 move |this, cx| this.remove_reaction(&m, &i, cx),
             ))
@@ -550,6 +582,7 @@ fn chat_pane(root: &Root, live: &Live, r: &Listed<'_>, narrow: bool, wide: bool,
                 i18n::text("common-stop-doing"),
                 false,
                 !busy,
+                stops,
                 cx,
                 |this, cx| {
                     this.reactions.confirm_remove = None;
@@ -567,13 +600,23 @@ fn chat_pane(root: &Root, live: &Live, r: &Listed<'_>, narrow: bool, wide: bool,
             "reactions-resume"
         });
         let (m, i, on) = (machine.clone(), id.clone(), a.enabled);
+        let by_key = (machine.clone(), id.clone());
         let toggle = switch("reaction-switch", a.enabled, can_switch)
             .debug_selector(|| "reaction-switch".into())
+            .rounded_full()
             .mr(px(6.))
             .tooltip(super::super::tooltip::text(tip))
             .when(can_switch, |b| {
                 b.on_click(cx.listener(move |this, _, _, cx| this.switch_reaction(&m, &i, !on, cx)))
-            });
+            })
+            .keyed_if(
+                &stops.stop("reaction-switch", cx),
+                can_switch.then(|| {
+                    act(cx, move |this, _, cx| {
+                        this.switch_reaction(&by_key.0, &by_key.1, !on, cx)
+                    })
+                }),
+            );
         // gasho-web's `runningNow`: while a post of it works, it is not run again.
         let running_now = (live.reaction_records.posts(&machine, &id).iter()).any(|run| run.working());
         let run = (!a.draft).then(|| {
@@ -590,6 +633,7 @@ fn chat_pane(root: &Root, live: &Live, r: &Listed<'_>, narrow: bool, wide: bool,
                 face,
                 why.unwrap_or_else(|| i18n::text("reactions-run-now")),
                 can_run,
+                stops,
                 cx,
                 move |this, _, cx| this.run_reaction(&m, &i, cx),
             )
@@ -600,6 +644,7 @@ fn chat_pane(root: &Root, live: &Live, r: &Listed<'_>, narrow: bool, wide: bool,
             Face::Icon("pencil"),
             i18n::text("reactions-edit"),
             online,
+            stops,
             cx,
             move |this, window, cx| this.open_reaction_dialog(Some((m.clone(), i.clone())), window, cx),
         );
@@ -609,13 +654,15 @@ fn chat_pane(root: &Root, live: &Live, r: &Listed<'_>, narrow: bool, wide: bool,
             Face::Icon("trash-2"),
             i18n::text("common-delete"),
             online && !busy,
+            stops,
             cx,
             move |this, _, cx| {
                 this.reactions.confirm_remove = Some(k.clone());
                 cx.notify();
             },
         );
-        div()
+        actions
+            .around(div().id(REACTION_ACTIONS))
             .flex()
             .flex_none()
             .items_center()
@@ -649,7 +696,7 @@ fn chat_pane(root: &Root, live: &Live, r: &Listed<'_>, narrow: bool, wide: bool,
         .into_any_element(),
         Some(detail) => conversation(root, live, detail, wide, cx),
         None => match reactions.chat_error(&key) {
-            Some(why) => chat_failed(why, machine, id, cx).into_any_element(),
+            Some(why) => chat_failed(why, machine, id, stops, cx).into_any_element(),
             None => preparing().into_any_element(),
         },
     };
@@ -665,6 +712,7 @@ fn chat_pane(root: &Root, live: &Live, r: &Listed<'_>, narrow: bool, wide: bool,
                 under.into_any_element(),
                 Some(buttons),
                 narrow,
+                stops,
                 cx,
             )
             .debug_selector(|| "reaction-chat-heading".into()),
@@ -697,7 +745,7 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Cont
             .zip(root.emoji_typed.as_ref().map(|t| t.name.len()))
             .filter(|_| !detail.left_box),
         pending,
-        unsent: None,
+        unsent: root.unsent_view(detail),
         outside_banner: None,
         page_query: Some(root.inputs[PAGE_QUERY].clone()),
         layers: root.parts.layers(),
@@ -743,9 +791,12 @@ fn icon_button(
     face: Face,
     label: Cow<'static, str>,
     enabled: bool,
+    stops: &Stops,
     cx: &Context<Root>,
     press: impl Fn(&mut Root, &mut Window, &mut Context<Root>) + 'static,
 ) -> impl IntoElement {
+    let press = Rc::new(press);
+    let by_key = press.clone();
     div()
         .id(id)
         .debug_selector(move || id.into())
@@ -781,11 +832,16 @@ fn icon_button(
                 ))
                 .into_any_element(),
         })
+        .keyed_if(
+            &stops.stop(id, cx),
+            enabled.then(|| act(cx, move |root, window, cx| by_key(root, window, cx))),
+        )
 }
 
 /// Where a Reaction's conversation would be, once it could not be had (gasho-web's `Conversation` with `error`): why,
 /// and 「もう一度」, which asks for it again.
-fn chat_failed(why: &str, machine: String, id: String, cx: &Context<Root>) -> Div {
+fn chat_failed(why: &str, machine: String, id: String, stops: &Stops, cx: &Context<Root>) -> Div {
+    let by_key = (machine.clone(), id.clone());
     // `Notice`, whose lines stack.
     div()
         .debug_selector(|| "reaction-chat-failed".into())
@@ -809,7 +865,13 @@ fn chat_failed(why: &str, machine: String, id: String, cx: &Context<Root>) -> Di
             div().mt_3().flex().child(
                 super::super::dialogs::primary("reaction-chat-retry", i18n::text("common-retry"), true)
                     .debug_selector(|| "reaction-chat-retry".into())
-                    .on_click(cx.listener(move |this, _, _, cx| this.retry_reaction_chat(&machine, &id, cx))),
+                    .on_click(cx.listener(move |this, _, _, cx| this.retry_reaction_chat(&machine, &id, cx)))
+                    .keyed(
+                        &stops.stop("reaction-chat-retry", cx),
+                        act(cx, move |this, _, cx| {
+                            this.retry_reaction_chat(&by_key.0, &by_key.1, cx)
+                        }),
+                    ),
             ),
         )
 }
@@ -820,9 +882,12 @@ fn small_button(
     label: Cow<'static, str>,
     danger: bool,
     enabled: bool,
+    stops: &Stops,
     cx: &Context<Root>,
     press: impl Fn(&mut Root, &mut Context<Root>) + 'static,
 ) -> impl IntoElement {
+    let press = Rc::new(press);
+    let by_key = press.clone();
     div()
         .id(id)
         .debug_selector(move || id.into())
@@ -851,6 +916,10 @@ fn small_button(
                 .on_click(cx.listener(move |root, _, _, cx| press(root, cx)))
         })
         .child(label)
+        .keyed_if(
+            &stops.stop(id, cx),
+            enabled.then(|| act(cx, move |root, _, cx| by_key(root, cx))),
+        )
 }
 
 /// What the first screen of a conversation with no page yet says to write in it: of a draft, what to decide; of one
