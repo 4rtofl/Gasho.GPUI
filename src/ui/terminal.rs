@@ -10,7 +10,7 @@ use crate::ui::theme::rgb;
 use std::{cell::Cell, cmp::Ordering, ops::Range, rc::Rc, time::Duration};
 
 use gasho_gpui::{
-    plugin::{PluginInfo, installed, installed_builtin},
+    plugin::{PluginInfo, installed_builtin, usable},
     state::{ClientToHub, HubToClient, NOT_CONNECTED},
     terminal::{REQUEST_PREFIX, Size, Status, Terminal, relays_terminals},
 };
