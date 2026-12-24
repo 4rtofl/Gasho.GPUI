@@ -1038,7 +1038,7 @@ fn route_page(route: &Route) -> Option<&'static str> {
         Route::Automations => Some("automations"),
         Route::Settings => Some("settings"),
         Route::Accounts => Some("accounts"),
-        Route::Session { .. } | Route::Worktree { .. } => None,
+        Route::Session { .. } | Route::Worktree { .. } | Route::PluginTab { .. } => None,
         #[cfg(feature = "just-chat")]
         Route::JustChat => Some("chat"),
     }

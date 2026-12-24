@@ -437,7 +437,7 @@ impl Root {
             || (self.sidebar.narrow
                 && !self.sidebar.drawer
                 && (window.focused(cx)).is_some_and(|focused| self.sidebar.stops.holding(&focused, window).is_some()))
-            || (matches!(live.route, Route::Session { .. } | Route::Worktree { .. })
+            || (matches!(live.route, Route::Session { .. } | Route::Worktree { .. } | Route::PluginTab { .. })
                 && self.tab_sort.stops.focused(window))
             || self.open_history().is_some_and(|history| history.stops.focused(window))
             || (plugin_detail
@@ -818,6 +818,7 @@ pub(super) fn tabs_controls(route: &Route) -> bool {
             | Route::Automations
             | Route::Accounts
             | Route::Worktree { .. }
+            | Route::PluginTab { .. }
     )
 }
 

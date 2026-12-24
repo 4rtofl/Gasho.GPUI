@@ -670,6 +670,7 @@ impl Root {
 
     /// Tells the parts whose state changed to be drawn again. Run each time [`Root`] is notified.
     pub(super) fn parts_changed(&mut self, cx: &mut Context<Self>) {
+        super::trial::follow_plugin_places(self, cx);
         let key = self.conversation_key();
         if key.as_ref().is_some_and(|key| key.pages) || key != self.parts.conversation_key {
             self.parts.conversation_key = key;

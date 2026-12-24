@@ -136,7 +136,7 @@ use gasho_gpui::notify;
 use gasho_gpui::outside::{self, OutsideDismissed};
 use gasho_gpui::palette::{PaletteIndex, PaletteItem, step};
 use gasho_gpui::pending;
-use gasho_gpui::plugin::PluginInfo;
+use gasho_gpui::plugin::{PluginAt, PluginInfo};
 use gasho_gpui::prompt_history::PromptHistory;
 use gasho_gpui::question::QuestionDraft;
 #[cfg(feature = "canary")]
@@ -259,6 +259,12 @@ pub enum Route {
     Worktree {
         machine: String,
         path: String,
+    },
+    /// A plugin's view of a worktree, under the worktree's tabs (the trial feature wasm-plugins).
+    PluginTab {
+        machine: String,
+        path: String,
+        view: PluginAt,
     },
     Devices,
     Plugins,
@@ -2402,10 +2408,19 @@ pub(crate) const REACTION_NAME: usize = 27;
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum SidePanel {
     None,
-    Graph { repo: Option<String> },
-    Folder { path: String },
-    File { path: String },
+    Graph {
+        repo: Option<String>,
+    },
+    Folder {
+        path: String,
+    },
+    File {
+        path: String,
+    },
     Terminal,
+    /// A plugin's (the trial feature wasm-plugins).
+    #[cfg_attr(not(feature = "canary"), allow(dead_code))]
+    Plugin(PluginAt),
 }
 
 pub struct Root {
@@ -2457,6 +2472,8 @@ pub struct Root {
     last_opened: HashMap<String, String>,
     /// The key of the worktree whose page or session was open last: opened again when the app starts.
     selected: Option<String>,
+    /// The plugin's tab open in it.
+    selected_tab: Option<PluginAt>,
     /// The sidebar as `gpui.json` holds it, last read or written: [`Self::keep_sidebar`] leaves the file alone while
     /// it stays so.
     kept_sidebar: Option<config::Sidebar>,
@@ -2736,6 +2753,7 @@ impl Root {
             show_server: false,
             last_opened: HashMap::new(),
             selected: None,
+            selected_tab: None,
             kept_sidebar: None,
             restoring: false,
             message: None,
@@ -2817,6 +2835,7 @@ impl Root {
         self.sidebar = SidebarState::restore(&kept);
         self.last_opened = kept.last_opened.into_iter().collect();
         self.selected = kept.selected;
+        self.selected_tab = kept.selected_tab.filter(|_| trial::PLUGIN_TABS);
     }
 
     fn value(&self, index: usize, cx: &App) -> String {
@@ -3924,10 +3943,12 @@ impl Root {
         let same = self
             .detail_ref()
             .is_some_and(|d| d.transcript.machine == machine && d.transcript.session_id == session_id);
+        let mut carried = None;
         if !same {
             self.devices.leave();
             self.plugins_leave(cx);
             self.keep_draft(cx);
+            carried = trial::panel_carried_to(self, machine).filter(|_| ordinary);
             self.close_panel(cx);
             // gasho-web's `closeSmallSessionHeader`.
             self.header.small = false;
@@ -3986,6 +4007,9 @@ impl Root {
             detail.attachments = draft_attachments;
             detail.attachment_thumbs = draft_thumbs;
             detail.picks = picks;
+        }
+        if let Some(panel) = carried {
+            self.panel = panel;
         }
         self.set_value(INPUT, &draft_text, cx);
         self.sync_forms(cx);
@@ -5606,6 +5630,7 @@ impl Render for Root {
         parts::drawn::count(cx.entity_id());
         self.parts.root_drawn();
         trial::follow_plugin_views(self, cx);
+        trial::focus_plugin_panel(self, window, cx);
         self.release_images(cx);
         // A removal asked again opens once no dialog is open, before the home's form comes back in its place.
         self.ask_worktree_again(cx);
@@ -5823,6 +5848,7 @@ impl Render for Root {
                 pages::render_worktree(live, machine, entry, tabs, popover, outside_banner, layers, narrow, cx)
                     .into_any_element()
             }
+            (Route::PluginTab { machine, path, .. }, _, _) => trial::plugin_tab_page(self, live, machine, path, cx),
             (Route::Devices, _, _) => {
                 let viewport = f32::from(window.viewport_size().width);
                 devices::render(live, &self.devices, viewport, main_width, &self.parts.root_motion, cx)
@@ -5982,7 +6008,9 @@ fn open_worktree_key(live: &Live, entries: &[WorktreeEntry]) -> Option<String> {
 /// for a session not known yet.
 fn route_worktree_key(live: &Live) -> Option<Option<String>> {
     match &live.route {
-        Route::Worktree { machine, path } => Some(Some(worktree::key(machine, path))),
+        Route::Worktree { machine, path } | Route::PluginTab { machine, path, .. } => {
+            Some(Some(worktree::key(machine, path)))
+        }
         Route::Session { machine, session_id } => {
             let (_, session) = live.machines.session(machine, session_id)?;
             let path = session.worktree.as_ref().map_or(&session.cwd, |w| &w.path);
@@ -6519,6 +6547,7 @@ impl Root {
             kept: self.sidebar.kept.clone(),
             last_opened: self.last_opened.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
             selected: self.selected.clone(),
+            selected_tab: self.selected_tab.clone(),
         };
         if self.kept_sidebar.as_ref() == Some(&sidebar) {
             return Ok(());
@@ -6680,8 +6709,13 @@ impl Root {
         let Some(key) = route_worktree_key(live) else {
             return false;
         };
-        let changed = self.selected != key;
+        let tab = match &live.route {
+            Route::PluginTab { view, .. } => Some(view.clone()),
+            _ => None,
+        };
+        let changed = self.selected != key || self.selected_tab != tab;
         self.selected = key;
+        self.selected_tab = tab;
         changed
     }
 
@@ -6695,11 +6729,20 @@ impl Root {
             return;
         }
         let entries = live.machines.list.worktrees();
-        let Some(key) = worktree::to_restore(entries, self.selected.as_deref()).map(|e| e.key.clone()) else {
+        let Some(entry) = worktree::to_restore(entries, self.selected.as_deref()) else {
             return;
         };
+        let key = entry.key.clone();
+        let tab = self.selected_tab.clone().map(|view| Route::PluginTab {
+            machine: entry.machine_id.clone(),
+            path: entry.path.clone(),
+            view,
+        });
         // The place the app starts at, as gasho-web's page loaded: none before it.
-        self.replacing(cx, |this, cx| this.open_worktree(&key, cx));
+        self.replacing(cx, |this, cx| match tab {
+            Some(tab) => this.go(tab, cx),
+            None => this.open_worktree(&key, cx),
+        });
     }
 
     /// Opens a worktree of the sidebar: the session it had open last, or the one used last, or its page without one.
@@ -8327,7 +8370,7 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return None;
         };
-        if let Route::Worktree { machine, path } = &live.route {
+        if let Route::Worktree { machine, path } | Route::PluginTab { machine, path, .. } = &live.route {
             return Some((machine.clone(), path.clone()));
         }
         let (machine, session) = live.open_session()?;
@@ -8469,7 +8512,7 @@ impl Root {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
-        if let Route::Worktree { machine, .. } = &live.route
+        if let Route::Worktree { machine, .. } | Route::PluginTab { machine, .. } = &live.route
             && let Some(session) = live.worktree_history.result(id, result)
         {
             let machine = machine.clone();
@@ -9729,6 +9772,7 @@ mod tests {
             show_server: false,
             last_opened: HashMap::new(),
             selected: None,
+            selected_tab: None,
             kept_sidebar: None,
             restoring: false,
             message: None,

@@ -6,6 +6,7 @@
 
 use std::time::Duration;
 
+use gasho_gpui::plugin::PluginAt;
 use gasho_gpui::plugin_views::{ScreenAction, ViewKey};
 use gpui::{AnyElement, ClipboardItem, Context, Task, deferred, div, prelude::*, px};
 use serde_json::Value;
@@ -76,15 +77,28 @@ impl Root {
         }
     }
 
-    /// Goes where a view of `from`'s plugin asks, among the places of the plugins' views. None of them is on the screen
-    /// yet: the panels beside a session and the worktree's tabs come with 4rtofl/Gasho.GPUI#842, the pages and their
-    /// panels with 4rtofl/Gasho.GPUI#843, each of which fills in its arm.
-    fn go_to_plugin_place(&mut self, _from: &ViewKey, to: ScreenAction, _: &mut Context<Self>) {
+    /// Goes where a view of `from`'s plugin asks, among the places of the plugins' views: the panels beside a session and
+    /// the worktree's tabs (`panels.rs`). The pages and their panels come with 4rtofl/Gasho.GPUI#843.
+    fn go_to_plugin_place(&mut self, from: &ViewKey, to: ScreenAction, cx: &mut Context<Self>) {
         match to {
-            ScreenAction::OpenPage { .. }
-            | ScreenAction::OpenPanel { .. }
-            | ScreenAction::ClosePanel
-            | ScreenAction::OpenWorktreeView { .. } => {}
+            ScreenAction::OpenPage { .. } => {}
+            ScreenAction::OpenPanel { panel, params, replace } => {
+                self.open_asked_panel(from, panel, params, replace, cx);
+            }
+            ScreenAction::ClosePanel => self.close_asked_panel(from, cx),
+            ScreenAction::OpenWorktreeView {
+                machine,
+                path,
+                view,
+                params,
+            } => {
+                let at = PluginAt {
+                    plugin: from.plugin.clone(),
+                    id: view,
+                    params,
+                };
+                self.open_asked_tab(machine, path, at, cx);
+            }
             // Done by [`Self::do_on_screen`].
             ScreenAction::OpenSession { .. }
             | ScreenAction::OpenUrl(_)
@@ -93,7 +107,7 @@ impl Root {
         }
     }
 
-    fn plugin_toast(&mut self, message: String, cx: &mut Context<Self>) {
+    pub(super) fn plugin_toast(&mut self, message: String, cx: &mut Context<Self>) {
         let Some(live) = self.live_mut() else { return };
         let toasts = &mut live.plugin_views.toasts;
         toasts.said += 1;

@@ -4,11 +4,15 @@
 
 //! No wasm-plugins, in Gasho.
 
-use gasho_gpui::state::HubToClient;
-use gpui::{App, Context, Empty, Entity, Pixels, Point, Window};
+use gasho_gpui::plugin::PluginAt;
+use gasho_gpui::state::{HubToClient, MachineInfo};
+use gpui::{AnyElement, App, Context, Empty, Entity, IntoElement, Pixels, Point, Window};
 
-use super::super::Root;
+use super::super::dock_panel::Heading;
 use super::super::input::TextInput;
+use super::super::session_tabs::TabSort;
+use super::super::tab_stops::Stops;
+use super::super::{Live, Root, SidePanel};
 
 /// No plugin's view of plugin API 2 is drawn, and no app part runs (no wasm-plugins): nothing is kept for them.
 #[derive(Default)]
@@ -70,3 +74,47 @@ pub(in crate::ui) fn plugin_view_focus_lost(_: &Root, _: &mut Window, _: &mut Co
 }
 
 pub(in crate::ui) fn reveal_in_plugin_views(_: &Root, _: &Window, _: &App) {}
+
+/// A worktree has no plugin's tab: one kept open in it by Gasho Canary is let go.
+pub(in crate::ui) const PLUGIN_TABS: bool = false;
+
+pub(in crate::ui) fn follow_plugin_places(_: &mut Root, _: &mut Context<Root>) {}
+
+pub(in crate::ui) fn focus_plugin_panel(_: &mut Root, _: &mut Window, _: &mut Context<Root>) {}
+
+/// No panel goes on beside another session.
+pub(in crate::ui) fn panel_carried_to(_: &Root, _: &str) -> Option<SidePanel> {
+    None
+}
+
+/// No button over a session, and no tab of a worktree, is a plugin's.
+pub(in crate::ui) fn plugin_buttons(
+    _: &Live,
+    _: &MachineInfo,
+    _: &SidePanel,
+    _: &Stops,
+    _: &Context<Root>,
+) -> Vec<AnyElement> {
+    Vec::new()
+}
+
+pub(in crate::ui) fn plugin_tabs(_: &Live, _: &TabSort, _before: usize, _: &Context<Root>) -> Vec<AnyElement> {
+    Vec::new()
+}
+
+/// A plugin's panel and tab, which nothing opens here.
+pub(in crate::ui) fn plugin_panel(_: &Root, _: &PluginAt, _alone: bool, _: &Context<Root>) -> AnyElement {
+    Empty.into_any_element()
+}
+
+pub(in crate::ui) fn plugin_panel_heading(_: &Root, at: &PluginAt) -> Heading {
+    Heading {
+        title: at.plugin.clone().into(),
+        subtitle: None,
+        actions: Vec::new(),
+    }
+}
+
+pub(in crate::ui) fn plugin_tab_page(_: &Root, _: &Live, _: &str, _: &str, _: &Context<Root>) -> AnyElement {
+    Empty.into_any_element()
+}

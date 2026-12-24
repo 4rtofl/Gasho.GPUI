@@ -22,7 +22,11 @@ use crate::state::MachineInfo;
 
 /// The places a plugin's views can show in, as gasho-plugin.json `wasm.contributes` names them, with the place's slot
 /// (`view-context.slot`) and the part it belongs to (what draws it when its `parts` are left out).
-pub const PLACES: &[(&str, &str, PartKind)] = &[("answerSelection", "answer-selection", PartKind::Daemon)];
+pub const PLACES: &[(&str, &str, PartKind)] = &[
+    ("answerSelection", "answer-selection", PartKind::Daemon),
+    ("sessionPanel", "session-panel", PartKind::Daemon),
+    ("worktreeView", "worktree-view", PartKind::Daemon),
+];
 
 /// What can draw a view.
 #[derive(Debug, Clone, PartialEq, Eq)]

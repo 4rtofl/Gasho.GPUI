@@ -5,11 +5,15 @@
 //! wasm-plugins in Gasho Canary: the views of plugins of plugin API 2 (`ui/plugin_view.rs`), and, on a computer, the app
 //! parts that draw them.
 
-use gasho_gpui::state::HubToClient;
-use gpui::{App, Context, Entity, IntoElement, Pixels, Point, Window};
+use gasho_gpui::plugin::PluginAt;
+use gasho_gpui::state::{HubToClient, MachineInfo};
+use gpui::{AnyElement, App, Context, Entity, IntoElement, Pixels, Point, Window};
 
+use super::super::dock_panel::Heading;
 use super::super::input::TextInput;
-use super::super::{Root, Screen, plugin_view};
+use super::super::session_tabs::TabSort;
+use super::super::tab_stops::Stops;
+use super::super::{Live, Root, Screen, SidePanel, plugin_view};
 
 /// The views of plugins of plugin API 2 (wasm-plugins, 4rtofl/Gasho.Epic#1177), and the app parts that draw them
 /// (`ui/plugin_view.rs`).
@@ -76,12 +80,13 @@ pub(in crate::ui) fn plugin_views_focused(root: &Root, window: &Window, cx: &App
     views(root).is_some_and(|views| views.focused(window, cx))
 }
 
-/// Tab (Shift+Tab `back`) goes round what is in the bubble while it is open: whether it did.
+/// Tab (Shift+Tab `back`) goes round what is in the bubble while it is open, or in the panel that covers a narrow window:
+/// whether it did.
 pub(in crate::ui) fn tab_plugin_views(root: &Root, back: bool, window: &mut Window, cx: &mut App) -> bool {
-    root.tab_bubble(back, window, cx)
+    root.tab_bubble(back, window, cx) || root.tab_plugin_panel(back, window, cx)
 }
 
-/// Esc closes the list open in a view, or the bubble: whether it did.
+/// Esc closes the list open in a view, the bubble, or the panel with the keys: whether it did.
 pub(in crate::ui) fn escape_plugin_views(root: &mut Root, window: &Window, cx: &mut Context<Root>) -> bool {
     root.escape_plugin_views(window, cx)
 }
@@ -94,4 +99,58 @@ pub(in crate::ui) fn plugin_view_focus_lost(root: &Root, window: &mut Window, cx
 /// Brings the control of a view with the focus into view.
 pub(in crate::ui) fn reveal_in_plugin_views(root: &Root, window: &Window, cx: &App) {
     root.reveal_in_plugin_view(window, cx);
+}
+
+/// A worktree has the plugins' tabs: the one open last opens again as the app starts.
+pub(in crate::ui) const PLUGIN_TABS: bool = true;
+
+/// The screen changed: the views of the panel beside a session and of the worktree's tab follow it.
+pub(in crate::ui) fn follow_plugin_places(root: &mut Root, cx: &mut Context<Root>) {
+    root.follow_plugin_places(cx);
+}
+
+/// [`Root`] is being drawn: the keys go to the plugin's panel just opened.
+pub(in crate::ui) fn focus_plugin_panel(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
+    root.focus_plugin_panel(window, cx);
+}
+
+/// The plugin's panel open beside the session that goes on beside another of the working server `machine`.
+pub(in crate::ui) fn panel_carried_to(root: &Root, machine: &str) -> Option<SidePanel> {
+    root.plugin_panel_carried_to(machine)
+}
+
+/// The buttons over a session of `machine` that open the plugins' panels; `panel` is the one open.
+pub(in crate::ui) fn plugin_buttons(
+    live: &Live,
+    machine: &MachineInfo,
+    panel: &SidePanel,
+    stops: &Stops,
+    cx: &Context<Root>,
+) -> Vec<AnyElement> {
+    plugin_view::buttons(live, machine, panel, stops, cx)
+}
+
+/// The plugins' tabs of the open worktree, after `before` others in the row.
+pub(in crate::ui) fn plugin_tabs(live: &Live, sort: &TabSort, before: usize, cx: &Context<Root>) -> Vec<AnyElement> {
+    plugin_view::tabs(live, sort, before, cx)
+}
+
+/// The panel `at` beside the session, or, `alone`, in its place; and its heading.
+pub(in crate::ui) fn plugin_panel(root: &Root, at: &PluginAt, alone: bool, cx: &Context<Root>) -> AnyElement {
+    plugin_view::panel(root, at, alone, cx)
+}
+
+pub(in crate::ui) fn plugin_panel_heading(root: &Root, at: &PluginAt) -> Heading {
+    plugin_view::heading(root, at)
+}
+
+/// The page of the worktree `path` of `machine` on a plugin's tab.
+pub(in crate::ui) fn plugin_tab_page(
+    root: &Root,
+    live: &Live,
+    machine: &str,
+    path: &str,
+    cx: &Context<Root>,
+) -> AnyElement {
+    plugin_view::tab_page(root, live, machine, path, cx)
 }

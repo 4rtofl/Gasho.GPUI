@@ -5,9 +5,10 @@
 //! What draws the plugins' views over the screen, apart from [`Root`] and the conversation: a view drawn again draws
 //! this layer and itself, and neither of them, nor another view.
 
-use gpui::{AnyElement, Context, Entity, IntoElement, Render, WeakEntity, Window, div, prelude::*};
+use gpui::{AnyElement, Context, Entity, IntoElement, Render, WeakEntity, Window, div, prelude::*, px};
 
 use super::super::parts::drawn_at;
+use super::super::scrollbar::ScrollbarsExt;
 use super::super::{Root, Screen};
 use super::view::{PluginView, fitted};
 
@@ -43,11 +44,12 @@ impl Render for Layer {
 }
 
 /// `view` where [`Root`] keeps room for it, if it does: read once [`Root`] has laid it out.
-fn in_room(view: &Entity<PluginView>, cx: &Context<Layer>) -> impl IntoElement + use<> {
+fn in_room(view: &Entity<PluginView>, cx: &Context<Layer>) -> AnyElement {
     let of = view.read(cx);
     let (spot, scroll, instance) = (of.room.clone(), of.scroll.clone(), of.instance.clone());
-    let shown = fitted(view, cx);
-    drawn_at(move || {
+    let within = of.within;
+    let shown = div().w_full().p(px(within.padding)).child(fitted(view, cx));
+    let drawn = drawn_at(move || {
         let place = spot.get()?;
         let scrolled: AnyElement = div()
             .id(gpui::SharedString::from(format!("plugin-room-{instance}")))
@@ -55,7 +57,12 @@ fn in_room(view: &Entity<PluginView>, cx: &Context<Layer>) -> impl IntoElement +
             .overflow_y_scroll()
             .track_scroll(&scroll)
             .child(shown)
+            .scrollbars()
+            .handle(&scroll)
             .into_any_element();
         Some((scrolled, place.bounds, place.mask))
+    });
+    (0..within.groups).fold(drawn.into_any_element(), |drawn, _| {
+        div().absolute().inset_0().tab_group().child(drawn).into_any_element()
     })
 }

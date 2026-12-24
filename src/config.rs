@@ -195,6 +195,9 @@ pub struct Sidebar {
     /// another screen (the home) was. Kept through a logout, as `last_opened` is.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selected: Option<String>,
+    /// The plugin's tab open in it, if one was (the trial feature wasm-plugins).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selected_tab: Option<crate::plugin::PluginAt>,
 }
 
 impl Sidebar {
