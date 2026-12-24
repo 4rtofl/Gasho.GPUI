@@ -1182,8 +1182,13 @@ mod tests {
         }
         assert!(!unused("p", views(json!({}))) && !unused("p", views(json!({"sessionPanel": []}))));
         assert!(!unused("theme", json!({"name": "T", "version": "1.0.0", "api": "1.0"})));
+        // One of the old make is to be updated instead (4rtofl/Gasho.GPUI#866); beside the view of a component, its
+        // web.js changes nothing.
         let web = json!({"name": "W", "version": "1.0.0", "api": "1.0", "web": "web.js"});
-        assert!(unused("w", web.clone()));
+        assert!(!unused("w", web.clone()));
+        let mut both = views(json!({"sessionList": [{"id": "v", "label": "画面"}]}));
+        both["web"] = json!({"js": "web.js"});
+        assert_eq!(unused("p", both), !draws);
         // One this app has built in shows its own screen.
         let panel = json!({"sessionPanel": [{"id": "v", "label": "画面"}]});
         assert!(!unused("gpui-terminal-test", views(panel)) && !unused("gpui-terminal-test", web));

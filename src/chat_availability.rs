@@ -27,7 +27,7 @@ pub fn chat_availability<'a>(plugins: &'a [PluginInfo], machine: &MachineInfo) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plugin::{DaemonState, PluginManifest};
+    use crate::plugin::{DaemonState, OLD_MAKE_NOTE, PluginManifest};
 
     fn machine() -> MachineInfo {
         MachineInfo {
@@ -135,5 +135,42 @@ mod tests {
             chat_availability(&[just_chat(PluginDaemonState::Running)], &machine()),
             Ok(())
         );
+    }
+
+    /// 4rtofl/Gasho.GPUI#866 (4): Just Chat works by its component, for either plugin API.
+    #[test]
+    fn just_chat_of_a_component_is_available_for_either_plugin_api() {
+        for api in ["1.30", "2.2"] {
+            let mut plugin = just_chat(PluginDaemonState::Running);
+            plugin.manifest = serde_json::from_value(serde_json::json!({"version": "1.4.0", "api": api,
+                "wasm": {"api": "2.2", "daemon": "daemon.wasm", "hub": "hub.wasm",
+                    "contributes": {"page": [{"id": "chat", "label": "Chat"}]}}}))
+            .unwrap();
+            assert_eq!(chat_availability(&[plugin], &machine()), Ok(()), "{api}");
+        }
+    }
+
+    /// 4rtofl/Gasho.GPUI#866 (1): Just Chat of the old make is to be updated, as the plugins screen says, and not a
+    /// matter of its plugin API: where gasho-hub stopped it and says why, and where it does not.
+    #[test]
+    fn just_chat_of_the_old_make_is_to_be_updated() {
+        for api in ["1.24", "1.30"] {
+            let mut plugin = just_chat(PluginDaemonState::Running);
+            plugin.manifest = serde_json::from_value(serde_json::json!({"version": "1.3.0", "api": api,
+                "web": {"js": "web.js"}, "wasm": {"api": "2.1", "daemon": "daemon.wasm"}}))
+            .unwrap();
+            assert_eq!(
+                chat_availability(&[plugin.clone()], &machine()),
+                Err(OLD_MAKE_NOTE),
+                "{api}"
+            );
+            plugin.manifest = PluginManifest {
+                api: api.into(),
+                ..PluginManifest::default()
+            };
+            plugin.daemon.clear();
+            plugin.error = Some(OLD_MAKE_NOTE.into());
+            assert_eq!(chat_availability(&[plugin], &machine()), Err(OLD_MAKE_NOTE), "{api}");
+        }
     }
 }

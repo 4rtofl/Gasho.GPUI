@@ -1843,6 +1843,38 @@ mod tests {
         }
     }
 
+    // 4rtofl/Gasho.GPUI#866 (1, 2): the card of a plugin of the old make has a line that says why and 「更新」, and its
+    // detail says it whole. Updated, neither says anything of it.
+    #[test]
+    fn a_plugin_of_the_old_make_is_told_to_be_updated_until_it_is() {
+        let written = std::sync::Arc::new(Written::default());
+        let mut app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
+        let (root, cx) = window(&mut app);
+        cx.update(|_, cx| anim::set_motion_reduced(cx, true));
+        // Whether the card has a line, whether the detail says it, and whether that offers the newer version.
+        let shown = |version: &str, mut manifest: serde_json::Value, cx: &mut VisualTestContext| {
+            manifest["name"] = json!("a");
+            manifest["version"] = json!(version);
+            root.update(cx, |root, _| {
+                live(root).machines.plugins =
+                    serde_json::from_value(json!([{"id": "a", "enabled": true, "manifest": manifest}])).unwrap();
+            });
+            redraw(&root, cx);
+            let line = cx.debug_bounds("plugin-card-status-a").is_some();
+            written.clear();
+            cx.update(|window, cx| root.update(cx, |root, cx| root.open_plugin_detail("a", window, cx)));
+            redraw(&root, cx);
+            let detail = (written.drew(plugin::OLD_MAKE_NOTE), written.drew("v1.1.0 に更新"));
+            root.update(cx, |root, cx| root.close_modal(cx));
+            redraw(&root, cx);
+            (line, detail.0, detail.1)
+        };
+        let old = json!({"api": "1.0", "web": {"js": "web.js"}});
+        assert_eq!(shown("1.0.0", old, cx), (true, true, true));
+        let component = json!({"api": "1.21", "wasm": {"api": "2.0", "daemon": "daemon.wasm"}});
+        assert_eq!(shown("1.1.0", component, cx), (false, false, false));
+    }
+
     // 4rtofl/Gasho.GPUI#809 (7), 4rtofl/Gasho.Epic#1546 (5): the detail's ▾ opens its menu over the dialog, where the
     // pointer presses 「外す」: the detail closes, and 「元に戻す」 is offered. A menu drawn under the dialog is not pressed:
     // the dialog's panel, drawn over it, takes the press.
