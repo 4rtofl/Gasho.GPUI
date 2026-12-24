@@ -6,7 +6,7 @@
 //! the IME its text, selection and where to show its window through `gpui::EntityInputHandler`.
 
 use crate::ui::theme::rgb;
-use crate::ui::touch::ScrollsDown as _;
+use crate::ui::touch::{ScrollsAcross as _, ScrollsDown as _};
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
 use gasho_gpui::md_looks::{self, LineStyle, Look};
@@ -216,6 +216,8 @@ pub struct TextInput {
     prompt: bool,
     /// A file editor, with the chosen line wrapping.
     editor_wrap: Option<bool>,
+    /// The room there is for the message, on a device used by touch ([`super::touch::prompt`]).
+    room: Option<Pixels>,
     /// Enter puts in a line break, and Ctrl+Enter (⌘+Enter) sends.
     send_with_modifier: bool,
     /// Enter sends, Shift+Enter (Alt+Enter) puts in a line break, and Ctrl+Enter (⌘+Enter) sends too: gasho-web's
@@ -884,6 +886,7 @@ impl TextInput {
             masked: false,
             prompt: false,
             editor_wrap: None,
+            room: None,
             send_with_modifier: false,
             enter_sends: false,
             read_only: false,
@@ -1752,6 +1755,17 @@ impl TextInput {
         self.changed(cx);
     }
 
+    pub(super) fn room(&self) -> Option<Pixels> {
+        self.room
+    }
+
+    /// There is `room` for the message now: less than there was, the cursor's line is kept in view.
+    pub(super) fn set_room(&mut self, room: Pixels, cx: &mut Context<Self>) {
+        self.follow_cursor |= self.room.is_none_or(|was| room < was);
+        self.room = Some(room);
+        cx.notify();
+    }
+
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.kill_appends = false;
         let shapes = self.shapes.get_mut();
@@ -2171,7 +2185,8 @@ impl Render for TextInput {
                     .line_height(px(24.))
             })
             .when(multiline && self.editor_wrap.is_none(), |b| {
-                b.max_h(px(if self.prompt { PROMPT_MAX_HEIGHT } else { 160. }))
+                let most = px(if self.prompt { PROMPT_MAX_HEIGHT } else { 160. });
+                b.max_h(self.room.map_or(most, |room| room.min(most)))
                     .scroll_down()
                     .track_scroll(&self.scroll)
             })
@@ -2185,7 +2200,7 @@ impl Render for TextInput {
                     .text_size(px(12.5))
                     .line_height(px(20.))
                     .track_scroll(&self.scroll)
-                    .when(!wrap, |b| b.overflow_x_scroll())
+                    .when(!wrap, |b| b.scroll_across())
             })
             .child(TextElement { input: cx.entity() })
             .into_any_element();

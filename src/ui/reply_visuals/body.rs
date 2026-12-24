@@ -21,6 +21,7 @@ use crate::ui::conversation_pick::{Kind, Path};
 use crate::ui::detail::VisualTurn;
 use crate::ui::markdown_view::{Md, sideways_only};
 use crate::ui::theme::{BACKGROUND, alpha, css_shadow, rgb, with_ring};
+use crate::ui::touch::ScrollsAcross as _;
 use crate::ui::{anim, focus_ring, heatmap, stat_card, tooltip};
 
 pub(super) const SERIES: [u32; MAX_SERIES] = [
@@ -91,7 +92,7 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
             div()
                 .id(id)
                 .debug_selector(|| "heatmap-box".into())
-                .overflow_x_scroll()
+                .scroll_across()
                 .map(sideways_only)
                 .child(
                     div()

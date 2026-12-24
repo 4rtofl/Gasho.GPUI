@@ -5,17 +5,11 @@
 //! The menu a long press on a field opens on a device used by touch (4rtofl/Gasho.GPUI#829), in place of the browser's
 //! own, which the field, drawn by the app, has not: 「貼り付け」「コピー」「切り取り」「すべて選択」.
 
-use gpui::{Anchor, AnyElement, ClickEvent, anchored, deferred};
+use gpui::AnyElement;
 
-use super::super::theme::TwShadow;
 use super::super::touch;
+use super::super::touch::menu::{Act, Item};
 use super::*;
-
-/// Over all a field can be in, the palette too.
-const PRIORITY: usize = super::super::palette::PRIORITY + 1;
-
-/// What an item of the menu does.
-type Act = fn(&mut TextInput, &mut Context<TextInput>);
 
 impl TextInput {
     /// `field`, the field as drawn, opening its menu as it is pressed long, on a device used by touch.
@@ -37,58 +31,24 @@ impl TextInput {
     }
 
     /// The menu over the finger, at `at`.
-    fn menu(&self, at: Point<Pixels>, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn menu(&self, at: Point<Pixels>, cx: &Context<Self>) -> AnyElement {
         // A password's text is not copied, as a browser keeps it.
         let copies = !self.masked && !self.buffer.selected_range().is_empty();
-        let items: [(&'static str, &'static str, bool, Act); 4] = [
-            ("input-menu-paste", "貼り付け", true, Self::paste_held),
-            ("input-menu-copy", "コピー", copies, Self::copy_held),
-            ("input-menu-cut", "切り取り", copies, Self::cut_held),
+        let field = cx.entity();
+        let item = |item: Item, enabled: bool, act: fn(&mut Self, &mut Context<Self>)| {
+            let field = field.clone();
+            let act = enabled.then(|| Rc::new(move |_: &mut Window, cx: &mut App| field.update(cx, act)) as Act);
+            (item, act)
+        };
+        let items = vec![
+            item(Item::Paste, true, Self::paste_held),
+            item(Item::Copy, copies, Self::copy_held),
+            item(Item::Cut, copies, Self::cut_held),
             // It stays open, for what is selected to be copied.
-            (
-                "input-menu-select-all",
-                "すべて選択",
-                !self.buffer.text().is_empty(),
-                Self::select_all,
-            ),
+            item(Item::SelectAll, !self.buffer.text().is_empty(), Self::select_all),
         ];
-        let items = items.map(|(id, label, enabled, act)| {
-            div()
-                .id(id)
-                .debug_selector(move || id.into())
-                .px(px(10.))
-                .py(px(8.))
-                .rounded(px(RADIUS_LG))
-                .when(!enabled, |b| b.opacity(0.4))
-                .when(enabled, |b| {
-                    b.cursor_pointer()
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| act(this, cx)))
-                })
-                .child(label)
-        });
-        let menu = div()
-            .id("input-menu")
-            .debug_selector(|| "input-menu".into())
-            .occlude()
-            .min_w(px(160.))
-            .p(px(6.))
-            .rounded(px(RADIUS_XL))
-            .border_1()
-            .border_color(border())
-            .bg(SURFACE())
-            .shadow(TwShadow::Xl.layers())
-            .tw_text_sm()
-            .text_color(FOREGROUND())
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_touch_menu(cx)))
-            .children(items);
-        deferred(
-            anchored()
-                .anchor(Anchor::BottomLeft)
-                .position(at)
-                .child(touch::fit(menu, 8.)),
-        )
-        .with_priority(PRIORITY)
+        let close = cx.listener(|this, _: &MouseDownEvent, _, cx| this.close_touch_menu(cx));
+        touch::menu::menu(at, items, close)
     }
 
     fn close_touch_menu(&mut self, cx: &mut Context<Self>) {

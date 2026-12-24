@@ -4,7 +4,7 @@
 
 use crate::ui::theme::Tint;
 use crate::ui::theme::rgb;
-use crate::ui::touch::ScrollsDown as _;
+use crate::ui::touch::{ScrollsAcross as _, ScrollsDown as _};
 use std::{
     cell::{Cell, OnceCell, RefCell},
     collections::HashMap,
@@ -2210,7 +2210,7 @@ fn follow_pick(cx: &Context<Root>) -> impl IntoElement + use<> {
 
 /// A box of lines that scroll sideways, and not the wheel's way: the wheel scrolls the panel.
 fn sideways(id: &'static str) -> gpui::Stateful<gpui::Div> {
-    let mut lines = div().id(id).min_w_0().overflow_x_scroll();
+    let mut lines = div().id(id).min_w_0().scroll_across();
     lines.style().restrict_scroll_to_axis = Some(true);
     lines
 }

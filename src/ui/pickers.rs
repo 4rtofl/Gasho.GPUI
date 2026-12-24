@@ -30,6 +30,7 @@ use super::effort_slider::{self, Change, Level, Slider};
 use super::icons::icon;
 use super::theme::*;
 use super::toolbar_keys::ToolbarFocus;
+use super::touch::row::{Name, Row};
 use super::{Picks, Popover, Root};
 
 /// What picking a model or an effort level keeps in [`Picks`] for the next message.
@@ -647,6 +648,37 @@ pub(super) struct Keys<'a> {
     pub(super) scroll: &'a ScrollHandle,
 }
 
+/// The names on the buttons, which a row with no room for them cuts ([`Row`]).
+#[derive(Default)]
+pub(super) struct Names {
+    model: Name,
+    effort: Name,
+}
+
+/// The buttons [`render`] draws of `pickers`, in `row`, the names on them cut there where it has no room for them.
+pub(super) fn in_row(row: Row, pickers: &Pickers, buttons: Vec<AnyElement>, names: &Names) -> Row {
+    /// What is left of the model's name before the effort level is cut, too.
+    const MODEL: f32 = 40.;
+
+    let mut buttons = buttons.into_iter();
+    let mut row = row;
+    if !pickers.models.is_empty()
+        && let Some(model) = buttons.next()
+    {
+        // Its paddings, and its chevron 6px after its name.
+        row = row.named(model, &names.model, 12. + 6. + 14. + 8., MODEL);
+    }
+    if pickers.efforts.is_some()
+        && let Some(effort) = buttons.next()
+    {
+        // The gauge 6px before the level, and ultracode's icon 6px after it.
+        let ultracode = pickers.menu && pickers.ultracode.is_some_and(|switch| switch.value);
+        let beside = side(false) * 2. + 16. + 6. + if ultracode { 6. + 14. } else { 0. };
+        row = row.named(effort, &names.effort, beside, 0.);
+    }
+    row.children(buttons)
+}
+
 /// The buttons, as gasho-web's `ModelPicker` (`components/ui/prompt-input.tsx`) and `EffortSlider` draw them: lower
 /// and narrower where the window is not `wide` (Tailwind's `sm:`).
 pub(super) fn render(
@@ -654,6 +686,7 @@ pub(super) fn render(
     enabled: bool,
     popover: Option<Popover>,
     wide: bool,
+    names: &Names,
     keys: Keys<'_>,
     on: &Listeners<Root>,
 ) -> Vec<AnyElement> {
@@ -665,6 +698,7 @@ pub(super) fn render(
         let (name, cvp) = cvp_name(&name, pickers.cvp.as_ref());
         let tip = cvp.map(cvp_tip);
         let pending = pickers.model_pending;
+        let model = names.model.clone();
         buttons.push(
             div()
                 .relative()
@@ -683,7 +717,7 @@ pub(super) fn render(
                             let mut content = vec![
                                 div()
                                     .id("pick-model-name")
-                                    .max_w(px(if wide { 152. } else { 112. }))
+                                    .max_w(model.at_most(if wide { 152. } else { 112. }))
                                     .truncate()
                                     .when_some(tip, |b, tip| b.tooltip(super::tooltip::text(tip)))
                                     .child(name)
@@ -707,6 +741,7 @@ pub(super) fn render(
             enabled,
             popover == Some(Popover::Effort),
             wide,
+            names,
             keys,
             on,
         ));
@@ -716,6 +751,7 @@ pub(super) fn render(
         let level = slider
             .selected()
             .map_or_else(|| "Effort".to_owned(), |level| level.name.clone());
+        let effort = names.effort.clone();
         buttons.push(
             div()
                 .relative()
@@ -745,10 +781,8 @@ pub(super) fn render(
                             }),
                         )
                         .content(move |state| {
-                            let mut content = vec![
-                                icon("gauge", 16., state.ink).into_any_element(),
-                                level.into_any_element(),
-                            ];
+                            let mut content = vec![icon("gauge", 16., state.ink).into_any_element()];
+                            content.extend(effort.cut(level));
                             if wide {
                                 content.push(icon("chevron-down", 14., state.ink).into_any_element());
                             }
@@ -906,9 +940,11 @@ fn effort_menu_button(
     enabled: bool,
     open: bool,
     wide: bool,
+    names: &Names,
     keys: Keys<'_>,
     on: &Listeners<Root>,
 ) -> AnyElement {
+    let effort = names.effort.clone();
     let ultra_on = pickers.ultracode.is_some_and(|u| u.value);
     let pending = slider.pending() || pickers.ultracode.is_some_and(Switch::pending);
     let title = if pending {
@@ -943,10 +979,8 @@ fn effort_menu_button(
                 }),
             )
             .content(move |state| {
-                let mut content = vec![
-                    icon("gauge", 16., state.ink).into_any_element(),
-                    level.into_any_element(),
-                ];
+                let mut content = vec![icon("gauge", 16., state.ink).into_any_element()];
+                content.extend(effort.cut(level));
                 if ultra_on {
                     content.push(icon("workflow", 14., rgb(VIOLET_300)).into_any_element());
                 }

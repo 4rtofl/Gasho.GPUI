@@ -17,19 +17,25 @@ use egpui::data_table::{
 };
 use gasho_gpui::reply_visual::Format;
 use gasho_gpui::reply_visual::table::{SortValue, cell_text, sort_value};
-use gpui::{App, IntoElement, RenderOnce, SharedString, StyledText, Window, div, prelude::*};
+use gpui::{App, Entity, IntoElement, RenderOnce, SharedString, StyledText, Window, div, prelude::*, px};
 use serde_json::Value;
 
 use super::body::SERIES;
 use crate::ui::conversation_pick::{Copied, Kind, Mark, Path, Picked, TextPicks};
-use crate::ui::theme::{BACKGROUND, NEUTRAL_400, rgb};
+use crate::ui::input::{InputEvent, TextInput};
+use crate::ui::theme::{BACKGROUND, MUTED_FG, NEUTRAL_400, rgb};
+use crate::ui::touch;
 
 /// The rows shown at first, and more each time.
 const PAGE: usize = 20;
 /// The rows past which a search box is shown.
 const SEARCH_FROM: usize = 10;
 
+/// What the search box says while empty.
+const SEARCH: &str = "行を検索…";
+
 /// A row as the table takes it: its place in the block as its id (a column may be keyed "id").
+#[derive(Clone)]
 struct Row {
     id: usize,
     cells: Value,
@@ -110,17 +116,18 @@ fn table(
         })
         .collect();
     let many = rows.len() > SEARCH_FROM;
+    let search = (many && touch::on()).then(|| search_box(&rows, columns, cx));
     let columns: Vec<_> = columns
         .iter()
         .enumerate()
         .map(|(i, c)| column(&id, c, i == primary, &block, animate, texts))
         .collect();
-    DataTable::new(id, rows, columns, window, cx)
+    let table = DataTable::new(id, rows, columns, window, cx)
         .selectable(false)
-        .searchable(many)
+        .searchable(many && !touch::on())
         // A short table has no toolbar: its rows are counted at a glance.
         .show_count(many)
-        .search_placeholder("行を検索…")
+        .search_placeholder(SEARCH)
         .labels(|l| {
             l.count = |n| format!("{n} 件");
             l.selected = |n| format!("{n} 件を選択中");
@@ -139,7 +146,64 @@ fn table(
         // Web's `maxHeight={Infinity}`, its text cells breaking.
         .wrap_rows()
         .density(Density::Compact)
-        .background(BACKGROUND())
+        .background(BACKGROUND());
+    match search {
+        Some(search) => searched_by(table, search),
+        None => table,
+    }
+}
+
+/// The app's own search box of `rows`, in place of EGPUI's on a device used by touch: the one of these to open a menu as
+/// it is pressed long, and to be brought over the keyboard.
+fn search_box(rows: &[Row], columns: &[Value], cx: &mut gpui::Context<DataTable<Row>>) -> Entity<TextInput> {
+    let search = cx.new(|cx| TextInput::new(false, "", SEARCH, cx).field());
+    let (rows, columns) = (rows.to_vec(), columns.to_vec());
+    cx.subscribe(&search, move |table, search, event, cx| {
+        if matches!(event, InputEvent::Edited) {
+            table.set_rows(matching(&rows, &columns, search.read(cx).text()), cx);
+        }
+    })
+    .detach();
+    search
+}
+
+/// `table` with `search` on the right of its bar.
+fn searched_by(table: DataTable<Row>, search: Entity<TextInput>) -> DataTable<Row> {
+    let typed = search.clone();
+    table
+        .toolbar(move |_, _| {
+            div()
+                .debug_selector(|| "table-search".into())
+                .w(px(200.))
+                .child(search.clone())
+        })
+        .empty_state(move |_, cx| {
+            div()
+                .tw_text_sm()
+                .text_color(MUTED_FG())
+                .child(format!("「{}」に当たる行はありません。", typed.read(cx).text().trim()))
+        })
+}
+
+/// Those of `rows` which say `words` in any of `columns`, as EGPUI's own search finds them.
+fn matching(rows: &[Row], columns: &[Value], words: &str) -> Vec<Row> {
+    let words = words.trim().to_lowercase();
+    let says = |row: &Row| {
+        columns.iter().any(|column| {
+            let cell = column["key"].as_str().and_then(|key| row.cells.get(key));
+            sort_value(column, cell).is_some_and(|value| {
+                let text = match value {
+                    SortValue::Text(text) => text,
+                    SortValue::Number(n) => n.to_string(),
+                };
+                text.to_lowercase().contains(&words)
+            })
+        })
+    };
+    rows.iter()
+        .filter(|row| words.is_empty() || says(row))
+        .cloned()
+        .collect()
 }
 
 fn default_sort(spec: &Value) -> Option<Sort> {
@@ -257,6 +321,28 @@ fn column(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_app_s_search_finds_the_rows_that_say_the_words() {
+        let columns = [
+            json!({"key": "name", "label": "名前", "type": "text"}),
+            json!({"key": "n", "label": "数", "type": "number"}),
+        ];
+        let rows: Vec<Row> = [
+            json!({"name": "Alpha", "n": 12}),
+            json!({"name": "beta", "n": 3.5}),
+            json!({"n": 7}),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(id, cells)| Row { id, cells })
+        .collect();
+        let found = |words: &str| -> Vec<usize> { matching(&rows, &columns, words).iter().map(|row| row.id).collect() };
+        assert_eq!(found("  "), [0, 1, 2]);
+        assert_eq!(found(" ALPHA "), [0]);
+        assert_eq!(found("3.5"), [1]);
+        assert_eq!(found("null"), [] as [usize; 0]);
+    }
 
     #[test]
     fn the_default_sort_is_the_block_s() {

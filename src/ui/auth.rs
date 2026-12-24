@@ -8,8 +8,10 @@
 
 use crate::ui::theme::{NEUTRAL_300, SURFACE, alpha};
 use egpui::OTPInput;
+use std::rc::Rc;
+
 use gasho_gpui::hub::code_chars;
-use gpui::{AnyElement, Context, Entity, FontWeight, Hsla, MouseButton, Window, div, prelude::*, px, rgba};
+use gpui::{AnyElement, App, Context, Entity, FontWeight, Hsla, MouseButton, Window, div, prelude::*, px, rgba};
 
 use super::anim::HoverColorsExt;
 use super::icons::icon;
@@ -19,7 +21,7 @@ use super::theme::{
     BACKGROUND, DESTRUCTIVE, FOREGROUND, MONO, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_2XL, RADIUS_LG, RADIUS_MD, TwText,
     border, border_hover, button, quiet_button,
 };
-use super::touch::ScrollsDown as _;
+use super::touch::{ScrollsDown as _, menu};
 use super::{CODE_GROUPS, NAME, Root, Screen, URL, touch};
 
 /// gasho-hub's own port on this machine: what a person running everything on one machine pairs with.
@@ -93,18 +95,35 @@ pub(super) fn code_input(window: &mut Window, cx: &mut Context<Root>) -> Entity<
                 typed.update(cx, |_, cx| cx.notify()).ok();
             })
             .on_complete(move |_, window, cx| {
-                filled
-                    .update(cx, |this, cx| {
-                        // Typed on into it: the keyboard of a device used by touch stays.
-                        this.inputs[NAME].update(cx, |name, _| name.set_touched(true));
-                        window.focus(&this.focus(NAME, cx), cx)
-                    })
-                    .ok();
+                filled.update(cx, |this, cx| this.code_filled(window, cx)).ok();
             })
             .on_submit(move |_, _, cx| {
                 root.update(cx, |this, cx| this.pair(cx)).ok();
             })
     })
+}
+
+impl Root {
+    /// The registration code is whole: the name is typed next.
+    fn code_filled(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Typed on into it: the keyboard of a device used by touch stays.
+        self.inputs[NAME].update(cx, |name, _| name.set_touched(true));
+        window.focus(&self.focus(NAME, cx), cx);
+    }
+
+    /// Fills the boxes of the registration code from the first with that in `text`, as a paste by the keys does.
+    fn paste_code(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let length = CODE_GROUPS.iter().sum();
+        let pasted: String = code_chars(text).chars().take(length).collect();
+        let Some(code) = self.code.clone().filter(|_| !pasted.is_empty()) else {
+            return;
+        };
+        code.update(cx, |code, cx| code.set_value(&pasted, cx));
+        if pasted.chars().count() == length {
+            self.code_filled(window, cx);
+        }
+        cx.notify();
+    }
 }
 
 pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> AnyElement {
@@ -184,6 +203,24 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
                         }),
                     )
                     .child(boxes);
+                let (focused, root) = (typed.clone(), cx.entity());
+                let boxes = menu::field(
+                    "register-code-menu",
+                    boxes,
+                    move |window, cx| {
+                        if !focused.read(cx).is_focused(window, cx) {
+                            focused.update(cx, |code, cx| code.focus(window, cx));
+                        }
+                    },
+                    // The code is written nowhere else to be copied from here.
+                    Rc::new(move |_: &App| {
+                        let root = root.clone();
+                        let paste = menu::paste_with(move |text, window, cx| {
+                            root.update(cx, |root, cx| root.paste_code(&text, window, cx));
+                        });
+                        vec![(menu::Item::Paste, Some(paste))]
+                    }),
+                );
                 touch::typed(
                     boxes,
                     move |window, cx| typed.read(cx).is_focused(window, cx),

@@ -5,7 +5,7 @@
 //! What a device used by touch, an iPhone, asks of the screens (4rtofl/Gasho.Epic#1662, the trial feature touch): they
 //! lie in what is seen of the window, which the status bar, the home indicator and the keyboard hide the edges of
 //! ([`visible`]); the field typed in is brought into it ([`typed`]); a long press opens what a right click opens
-//! ([`held`]); a list scrolls down only as the finger moves down ([`ScrollsDown`], and [`across`] for egpui's); and
+//! ([`held`]), and on a field its menu ([`menu`]); a list scrolls down only as the finger moves down ([`ScrollsDown`], and [`across`] for egpui's); and
 //! nothing is left lit where the finger was ([`unlight`]).
 //!
 //! Whether the app is on such a device is decided in [`on`] alone: elsewhere, all here leaves the screens as they are,
@@ -20,6 +20,9 @@ use gpui::{
     point, prelude::*, px,
 };
 
+pub(super) mod menu;
+pub(super) mod prompt;
+pub(super) mod row;
 #[cfg(all(test, target_os = "linux", feature = "canary"))]
 mod tests;
 
@@ -322,6 +325,18 @@ pub(in crate::ui) trait ScrollsDown: StatefulInteractiveElement {
 
 impl<E: StatefulInteractiveElement> ScrollsDown for E {}
 
+/// What scrolls sideways alone.
+pub(in crate::ui) trait ScrollsAcross: StatefulInteractiveElement {
+    /// gpui's `overflow_x_scroll`, which takes a move down for one across as well: not on a device used by touch, where
+    /// a finger moved down is to scroll what it is in alone.
+    fn scroll_across(self) -> Self {
+        let line = self.overflow_x_scroll();
+        if on() { line.restrict_scroll_to_axis() } else { line }
+    }
+}
+
+impl<E: StatefulInteractiveElement> ScrollsAcross for E {}
+
 /// Drawn first in what a list of egpui's holds, keeps a finger moved across from scrolling the list down on a device
 /// used by touch, as [`ScrollsDown`] does the app's own lists: egpui has no way to tell it to. What scrolls sideways in
 /// the list still does: gpui tells the last drawn first.
@@ -379,17 +394,36 @@ pub(super) struct Typed {
     pub(super) bounds: Bounds<Pixels>,
     /// What is drawn of what it is in.
     clip: Bounds<Pixels>,
+    place: Place,
+}
+
+/// Where a field is to the message box, which is drawn over the conversation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Place {
+    /// It has nothing to do with it.
+    Apart,
+    /// In the conversation, which goes on under the message box.
+    Under,
+    /// In the message box, kept over the keyboard by itself ([`prompt`]).
+    Box,
 }
 
 impl Typed {
     /// What is seen of what the field is in.
     pub(super) fn seen(&self, window: &Window) -> Bounds<Pixels> {
-        self.clip.intersect(&visible(window))
+        let mut seen = self.clip.intersect(&visible(window));
+        if self.place == Place::Under {
+            seen.size.height = seen.size.height.min(prompt::top() - seen.top()).max(px(0.));
+        }
+        seen
     }
 
     /// Scrolls what the field is in, whatever it is, for the field to be seen, as the finger would: to its top when it
     /// is above it or taller than it, to its bottom when it is under it. Whether it was not seen.
     pub(super) fn reveal(&self, window: &Window, cx: &mut App) -> bool {
+        if self.place == Place::Box {
+            return false;
+        }
         let (field, seen) = (self.bounds, self.seen(window));
         let Some(by) = out_of(field, seen) else {
             return false;
@@ -437,6 +471,8 @@ fn out_of(field: Bounds<Pixels>, seen: Bounds<Pixels>) -> Option<Pixels> {
 
 thread_local! {
     static TYPED: RefCell<Option<Typed>> = const { RefCell::new(None) };
+    /// Where what is painted now is.
+    static PLACE: Cell<Place> = const { Cell::new(Place::Apart) };
 }
 
 /// The field typed in on a device used by touch: the last drawn in [`typed`] while it has the focus.
@@ -527,8 +563,79 @@ impl Element for TypedField {
                 focus: focus.downgrade(),
                 bounds: (self.place)(bounds, cx),
                 clip: window.content_mask().bounds,
+                place: PLACE.get(),
             };
             TYPED.set(Some(typed));
         }
+    }
+}
+
+/// `conversation`, which goes on under the message box: a field in it is brought over that.
+pub(super) fn under_box(conversation: impl IntoElement) -> AnyElement {
+    if on() {
+        placed(conversation, Place::Under)
+    } else {
+        conversation.into_any_element()
+    }
+}
+
+fn placed(child: impl IntoElement, place: Place) -> AnyElement {
+    let child = child.into_any_element();
+    Placed { child, place }.into_any_element()
+}
+
+/// What [`placed`] draws: the child as it is.
+struct Placed {
+    child: AnyElement,
+    place: Place,
+}
+
+impl Element for Placed {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let around = PLACE.replace(self.place);
+        self.child.paint(window, cx);
+        PLACE.set(around);
     }
 }

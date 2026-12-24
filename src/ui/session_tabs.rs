@@ -21,7 +21,7 @@
 //! sessions a Reaction started.
 
 use crate::ui::theme::rgb;
-use crate::ui::touch::ScrollsDown as _;
+use crate::ui::touch::{ScrollsAcross as _, ScrollsDown as _};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -972,7 +972,7 @@ fn tab_bar(
         .items_center()
         .gap_1()
         .px(px(if narrow { 8. } else { 16. }))
-        .overflow_x_scroll()
+        .scroll_across()
         .child(
             div()
                 .relative()
@@ -1873,7 +1873,23 @@ fn render_meta(
     repos_open: bool,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let item = || div().flex().items_center().gap_1().flex_none();
+    // On a device used by touch, one longer than the window is cut at its edge.
+    let cut = touch::on();
+    let item = || {
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .flex_none()
+            .when(cut, |b| b.max_w_full())
+    };
+    let name = |text: String| {
+        if cut {
+            div().min_w_0().truncate().child(text).into_any_element()
+        } else {
+            text.into_any_element()
+        }
+    };
     // `underline-offset-2 hover:text-foreground hover:underline`, in the foreground while what it opens is open.
     let link = |id: &'static str, lit: bool| {
         item()
@@ -1918,6 +1934,8 @@ fn render_meta(
         .when(session.status == SessionStatus::Waiting, |b| {
             b.child(
                 div()
+                    .debug_selector(|| "meta-waiting".into())
+                    .when(cut, |b| b.max_w_full())
                     .text_color(rgb(AMBER_400))
                     .child(waiting_label(session.waiting_for.as_deref()).unwrap_or_else(|| "確認待ち".into())),
             )
@@ -1940,10 +1958,10 @@ fn render_meta(
                         .cursor_pointer()
                         .hover_now(|b| b.text_color(FOREGROUND()))
                         .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
-                        .child(repo_text),
+                        .child(name(repo_text)),
                 )
             } else {
-                b.child(item().debug_selector(|| "meta-repo".into()).child(repo_text))
+                b.child(item().debug_selector(|| "meta-repo".into()).child(name(repo_text)))
             }
         })
         .when_some(branch.filter(|_| !several), |b, branch| {
@@ -1959,13 +1977,16 @@ fn render_meta(
                         link("meta-branch-graph", graph_open)
                             .tooltip(tooltip::text("ブランチグラフを開く"))
                             .on_click(cx.listener(move |this, _, _, cx| this.open_graph(repo.clone(), cx)))
-                            .child(branch),
+                            // The icon before it and the button after it stay.
+                            .when(cut, |b| b.flex_shrink(1.).min_w_0())
+                            .child(name(branch)),
                     )
                     .when_some(tree, |b, url| {
                         b.child(
                             div()
                                 .id("meta-branch-link")
                                 .debug_selector(|| "meta-branch-link".into())
+                                .when(cut, |b| b.flex_none())
                                 .size(px(20.))
                                 .flex()
                                 .items_center()

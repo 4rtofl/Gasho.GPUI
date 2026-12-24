@@ -84,6 +84,8 @@ pub(super) struct Panel {
     geometry: Rc<Cell<Geometry>>,
     /// While text is selected by a drag: where the pointer is, and what scrolls the screen while it is past it.
     drag: Option<(Point<Pixels>, Task<()>)>,
+    /// How far a finger has scrolled the rows beyond a whole one, in rows.
+    scrolled: f32,
     /// The scrollbar on the right of the rows.
     scrollbar: Scrollbar,
     /// Hides the scrollbar a while after the lines scroll.
@@ -111,6 +113,7 @@ impl Panel {
             touched: false,
             geometry: Rc::default(),
             drag: None,
+            scrolled: 0.,
             scrollbar: Scrollbar::default(),
             scrollbar_hiding: None,
         }
@@ -571,7 +574,10 @@ pub(super) fn render(root: &Root, alone: bool, cx: &Context<Root>) -> AnyElement
             .on_scroll(cx.listener(|root, event: &gpui::ScrollEvent, window, cx| {
                 if let Some(panel) = &mut root.terminal {
                     let height = cell_size(window).height;
-                    let rows = event.delta.pixel_delta(height).y / height;
+                    // A finger moved slowly goes on from the part of a row it has moved by already.
+                    let left = if touch::on() { panel.scrolled } else { 0. };
+                    let rows = left + event.delta.pixel_delta(height).y / height;
+                    panel.scrolled = rows - rows.round();
                     panel.terminal.scroll(rows.round() as isize);
                     cx.stop_propagation();
                     root.terminal_changed(cx);

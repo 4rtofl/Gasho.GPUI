@@ -661,6 +661,24 @@ fn offer_combobox(machine: String, window: &mut Window, cx: &mut Context<Root>) 
     })
 }
 
+/// Over the search box at the top of `list`, drawn by egpui: its menu, on a device used by touch.
+fn search_menu(list: &Entity<Combobox>, cx: &App) -> impl IntoElement + use<> {
+    let search = list.read(cx).search_input().clone();
+    let offers = touch::menu::offers_of(&search);
+    let over = div().debug_selector(|| "repos-search".into()).h(px(40.));
+    let focus = move |window: &mut Window, cx: &mut App| {
+        let focus = search.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+    };
+    let id = "repos-search-menu";
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .child(touch::menu::field(id, over, focus, offers))
+}
+
 /// The stop Tab goes to from the one at `at` (Shift+Tab: back), round the ends and past those that cannot be used now:
 /// from none, the first one (Shift+Tab: the last). `None` when none can be used.
 pub(super) fn next_stop(usable: &[bool], at: Option<usize>, back: bool) -> Option<usize> {
@@ -1677,7 +1695,8 @@ fn render_repos(live: &Live, d: &Repos, focus: &DialogFocus, layer: &Slots, cx: 
                                     move |window, _| search.is_focused(window),
                                     |bounds, _| bounds,
                                 ))
-                                .children(touch::across_over("offered-across")),
+                                .children(touch::across_over("offered-across"))
+                                .when(touch::on(), |b| b.child(search_menu(&list.combobox, cx))),
                         )
                         .into_any_element()
                 }

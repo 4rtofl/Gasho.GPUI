@@ -290,7 +290,7 @@ impl Parts {
             .child(drawn_at(move || {
                 let place = spot.get()?;
                 let view = AnyView::from(conversation).cached(StyleRefinement::default().size_full());
-                Some((view.into_any_element(), place.bounds, place.mask))
+                Some((touch::under_box(view), place.bounds, place.mask))
             }))
             .child(drawn_at(move || {
                 let (spot, layer) = picked;
