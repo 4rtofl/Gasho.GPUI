@@ -3039,6 +3039,7 @@ fn render_slash(list: Option<SlashList>, scroll: &ScrollHandle, on: &Listeners<R
 fn slash_row(skill: &SkillInfo, row: usize, at: usize, typed: usize) -> AnyElement {
     let name = format!("/{}", skill.name);
     div()
+        .children((row == 0).then(|| touch::across("slash-across")).flatten())
         .flex_1()
         .min_w_0()
         .flex()
@@ -3111,7 +3112,7 @@ fn render_emoji(list: Option<EmojiList>, scroll: &ScrollHandle, on: &Listeners<R
         .enumerate()
         .map(|(i, m)| {
             let picked = m.emoji;
-            PromptSuggestionRow::new(("emoji", i), move || emoji_row(&m, typed))
+            PromptSuggestionRow::new(("emoji", i), move || emoji_row(&m, i, typed))
                 .on_mouse_move(on.listener(move |this, _: &MouseMoveEvent, _, cx| this.hover_emoji(i, cx)))
                 .on_click(on.listener(move |this, _: &ClickEvent, _, cx| this.pick_emoji(picked, cx)))
         })
@@ -3119,10 +3120,11 @@ fn render_emoji(list: Option<EmojiList>, scroll: &ScrollHandle, on: &Listeners<R
     suggestions("emoji-list", scroll, rows, Some(list.active))
 }
 
-/// What a row of the ":" list holds: the emoji, and the name it was found by with the part typed underlined.
-fn emoji_row(m: &emoji::Match, typed: usize) -> AnyElement {
+/// What the `row`th row of the ":" list holds: the emoji, and the name it was found by with the part typed underlined.
+fn emoji_row(m: &emoji::Match, row: usize, typed: usize) -> AnyElement {
     let typed_at = 1 + m.at..1 + m.at + typed;
     div()
+        .children((row == 0).then(|| touch::across("emoji-across")).flatten())
         .flex_1()
         .min_w_0()
         .flex()

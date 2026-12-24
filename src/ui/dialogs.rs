@@ -1658,6 +1658,7 @@ fn render_repos(live: &Live, d: &Repos, focus: &DialogFocus, layer: &Slots, cx: 
                 // Its combobox is made as the dialog is kept in step, before it is drawn.
                 (Some(_), None) => div().into_any_element(),
                 (Some(_), Some(list)) => {
+                    let search = list.combobox.read(cx).search_input().focus_handle(cx);
                     // Tab goes on through the dialog from the search box, which keeps the keys it is given.
                     div()
                         .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
@@ -1667,7 +1668,17 @@ fn render_repos(live: &Live, d: &Repos, focus: &DialogFocus, layer: &Slots, cx: 
                                 cx.stop_propagation();
                             }
                         }))
-                        .child(list.combobox.clone())
+                        .child(
+                            div()
+                                .debug_selector(|| "repos-offered".into())
+                                .relative()
+                                .child(touch::typed(
+                                    list.combobox.clone(),
+                                    move |window, _| search.is_focused(window),
+                                    |bounds, _| bounds,
+                                ))
+                                .children(touch::across_over("offered-across")),
+                        )
                         .into_any_element()
                 }
             };

@@ -900,6 +900,7 @@ impl TextInput {
     }
 
     /// Where it was last drawn: the box of a field of several lines, the text of one of one line.
+    #[cfg(all(test, target_os = "linux", feature = "canary"))]
     pub(super) fn bounds(&self) -> Option<Bounds<Pixels>> {
         if self.buffer.is_multiline() {
             return Some(self.scroll.bounds());
@@ -910,7 +911,19 @@ impl TextInput {
 
     /// Whether a device used by touch has its keyboard up for the field.
     pub(super) fn typed_in(&self, window: &Window) -> bool {
-        self.touched && self.focus.is_focused(window)
+        super::touch::on() && self.touched && self.focus.is_focused(window)
+    }
+
+    /// Where it is typed in, drawn at `bounds`: in all of it, but on the cursor's line of a file's editor, which is as
+    /// high as its text.
+    fn typed_at(&self, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+        match &self.layout {
+            Some(layout) if self.editor_wrap.is_some() => {
+                let (at, _) = layout.position_with_row(self.buffer.cursor(), self.visual_line);
+                Bounds::new(layout.origin + at, size(px(1.), layout.line_height))
+            }
+            _ => bounds,
+        }
     }
 
     /// Whether a device used by touch has its keyboard up for the field while it has the focus.
@@ -2176,7 +2189,17 @@ impl Render for TextInput {
             })
             .child(TextElement { input: cx.entity() })
             .into_any_element();
-        self.held(field, cx)
+        let field = self.held(field, cx);
+        if !self.typed_in(window) {
+            return field;
+        }
+        let input = cx.entity();
+        let focus = self.focus.clone();
+        super::touch::typed(
+            field,
+            move |window, _| focus.is_focused(window),
+            move |bounds, cx| input.read(cx).typed_at(bounds),
+        )
     }
 }
 

@@ -27,10 +27,10 @@ use std::time::Duration;
 
 use gasho_gpui::usage::now_ms;
 use gpui::{
-    AnyElement, AnyView, App, Bounds, Canvas, ContentMask, Context, Div, Element, ElementId, Empty, Entity, EntityId,
+    AnyElement, AnyView, App, Bounds, Canvas, ContentMask, Context, Div, Element, ElementId, Empty, Entity,
     GlobalElementId, InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    NavigationDirection, Pixels, Render, SharedString, Size, Style, StyleRefinement, Task, WeakEntity, Window, canvas,
-    deferred, div, prelude::*, px, rems,
+    NavigationDirection, Pixels, Render, SharedString, Size, Style, StyleRefinement, Task, WeakEntity, WeakFocusHandle,
+    Window, canvas, deferred, div, prelude::*, px, rems,
 };
 
 use super::anim::{self, Layer, Slots};
@@ -371,9 +371,17 @@ fn drawn_at(part: impl FnOnce() -> Option<(AnyElement, Bounds<Pixels>, Bounds<Pi
 /// out. It takes the window's keys, focus and mouse for [`Root`], as the parts are not drawn in [`Root`].
 pub struct Shell {
     root: Entity<Root>,
-    /// The field typed in on a device used by touch, how high it was and how high what is seen of the window, as it was
-    /// last looked at whether to bring the field into view.
-    typed: Option<(EntityId, Pixels, Pixels)>,
+    /// The field typed in on a device used by touch, as it was last looked at whether to bring it into view.
+    typed: Option<Looked>,
+}
+
+/// The field typed in, how high it was, how high what is seen of the window, and how many times more it is brought into
+/// view if it is not yet: what it is in may move no further.
+struct Looked {
+    field: WeakFocusHandle,
+    tall: Pixels,
+    seen: Pixels,
+    left: usize,
 }
 
 impl Shell {
@@ -459,23 +467,36 @@ impl Shell {
     /// Brings the field typed in into view, as a browser does, as the keyboard comes over it, as another is touched while
     /// the keyboard is up, and as it grows with its text. Scrolled away by the finger, it stays there.
     fn reveal_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        /// What is around the text of a field of one line in its box, and a little over.
+        const TIMES: usize = 3;
+        /// What stays clear over and under a card's field, in the row of its answer.
         const AROUND: Pixels = px(10.);
 
-        let root = self.root.read(cx);
-        let Some((field, scrolls)) = root.field_typed(window, cx) else {
+        let Some(typed) = touch::typed_in(window, cx) else {
             self.typed = None;
             return;
         };
-        let Some(bounds) = field.read(cx).bounds() else {
-            return;
+        let (tall, seen) = (typed.bounds.size.height, touch::room(window).height);
+        let left = match &self.typed {
+            Some(was) if was.field == typed.focus && tall <= was.tall && seen >= was.seen => was.left,
+            _ => TIMES,
         };
-        let (id, tall, seen) = (field.entity_id(), bounds.size.height, touch::room(window).height);
-        if (self.typed).is_none_or(|(was, was_tall, was_seen)| was != id || tall > was_tall || seen < was_seen) {
-            tab_stops::reveal(bounds.dilate(AROUND), scrolls);
+        let left = if left == 0 {
+            0
+        } else if let Some(scrolls) = self.root.read(cx).card_typed_in(window, cx) {
+            tab_stops::reveal(typed.bounds.dilate(AROUND), scrolls);
             window.refresh();
-        }
-        self.typed = Some((id, tall, seen));
+            0
+        } else if typed.reveal(window, cx) {
+            left - 1
+        } else {
+            0
+        };
+        self.typed = Some(Looked {
+            field: typed.focus,
+            tall,
+            seen,
+            left,
+        });
     }
 
     /// All the window shows, in `el`, which is as large as what is seen of it.

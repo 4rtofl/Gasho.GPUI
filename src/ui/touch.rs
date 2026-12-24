@@ -4,18 +4,19 @@
 
 //! What a device used by touch, an iPhone, asks of the screens (4rtofl/Gasho.Epic#1662, the trial feature touch): they
 //! lie in what is seen of the window, which the status bar, the home indicator and the keyboard hide the edges of
-//! ([`visible`]); a long press opens what a right click opens ([`held`]); a list scrolls down only as the finger moves
-//! down ([`ScrollsDown`]); and nothing is left lit where the finger was ([`unlight`]).
+//! ([`visible`]); the field typed in is brought into it ([`typed`]); a long press opens what a right click opens
+//! ([`held`]); a list scrolls down only as the finger moves down ([`ScrollsDown`], and [`across`] for egpui's); and
+//! nothing is left lit where the finger was ([`unlight`]).
 //!
 //! Whether the app is on such a device is decided in [`on`] alone: elsewhere, all here leaves the screens as they are,
 //! however narrow the window.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use gpui::{
     AnyElement, App, Bounds, Edges, Element, ElementId, GlobalElementId, HitboxBehavior, InspectorElementId, LayoutId,
-    LongPressEvent, Modifiers, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, ScrollEvent, ScrollSource,
-    Size, TouchPhase, Window, canvas, point, prelude::*, px,
+    LongPressEvent, Modifiers, MouseMoveEvent, MouseUpEvent, OngoingScroll, Pixels, PlatformInput, Point, ScrollDelta,
+    ScrollEvent, ScrollSource, Size, TouchPhase, WeakFocusHandle, Window, canvas, point, prelude::*, px,
 };
 
 #[cfg(all(test, target_os = "linux", feature = "canary"))]
@@ -319,3 +320,214 @@ pub(in crate::ui) trait ScrollsDown: StatefulInteractiveElement {
 }
 
 impl<E: StatefulInteractiveElement> ScrollsDown for E {}
+
+/// Drawn first in what a list of egpui's holds, keeps a finger moved across from scrolling the list down on a device
+/// used by touch, as [`ScrollsDown`] does the app's own lists: egpui has no way to tell it to. What scrolls sideways in
+/// the list still does: gpui tells the last drawn first.
+pub(super) fn across(id: &'static str) -> Option<AnyElement> {
+    on().then(|| {
+        keep_from_across(id, |_, window| window.content_mask().bounds)
+            .absolute()
+            .size_0()
+            .into_any_element()
+    })
+}
+
+/// The same, drawn after a list which holds nothing of the app's, over all of it.
+pub(super) fn across_over(id: &'static str) -> Option<AnyElement> {
+    on().then(|| {
+        keep_from_across(id, |bounds, _| bounds)
+            .absolute()
+            .inset_0()
+            .into_any_element()
+    })
+}
+
+/// Stops the moves across over `area`, told apart from those down as gpui's `restrict_scroll_to_axis` does.
+fn keep_from_across(
+    id: &'static str,
+    area: impl FnOnce(Bounds<Pixels>, &Window) -> Bounds<Pixels> + 'static,
+) -> impl IntoElement + Styled {
+    canvas(
+        move |bounds, window, cx| {
+            let area = area(bounds, window);
+            let gesture = window.use_keyed_state(id, cx, |_, _| OngoingScroll::default());
+            (window.insert_hitbox(area, HitboxBehavior::Normal), gesture)
+        },
+        |_, (hitbox, gesture), window, _| {
+            window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                if !phase.bubble() || !hitbox.should_handle_scroll(window) {
+                    return;
+                }
+                let mut delta = event.delta.pixel_delta(window.line_height());
+                let across = !delta.x.is_zero();
+                gesture.update(cx, |gesture, _| gesture.filter(&mut delta, event.touch_phase));
+                if across && delta.y.is_zero() {
+                    cx.stop_propagation();
+                }
+            });
+        },
+    )
+}
+
+/// The field typed in on a device used by touch, as it was last drawn.
+#[derive(Clone)]
+pub(super) struct Typed {
+    /// Its focus, not kept from being let go with the field.
+    pub(super) focus: WeakFocusHandle,
+    pub(super) bounds: Bounds<Pixels>,
+    /// What is drawn of what it is in.
+    clip: Bounds<Pixels>,
+}
+
+impl Typed {
+    /// What is seen of what the field is in.
+    pub(super) fn seen(&self, window: &Window) -> Bounds<Pixels> {
+        self.clip.intersect(&visible(window))
+    }
+
+    /// Scrolls what the field is in, whatever it is, for the field to be seen, as the finger would: to its top when it
+    /// is above it or taller than it, to its bottom when it is under it. Whether it was not seen.
+    pub(super) fn reveal(&self, window: &Window, cx: &mut App) -> bool {
+        let (field, seen) = (self.bounds, self.seen(window));
+        let Some(by) = out_of(field, seen) else {
+            return false;
+        };
+        // Over the field, for what scrolls in it to stay as it is.
+        let within = |at: Pixels, from: Pixels, to: Pixels| at.min(to - px(1.)).max(from);
+        let at = point(
+            within(field.center().x, seen.left(), seen.right()),
+            within(field.top() - px(2.), seen.top(), seen.bottom()),
+        );
+        window.defer(cx, move |window, cx| {
+            let moved = ScrollEvent {
+                position: at,
+                delta: ScrollDelta::Pixels(point(Pixels::ZERO, by)),
+                modifiers: Modifiers::default(),
+                touch_phase: TouchPhase::Started,
+                source: ScrollSource::Touch,
+            };
+            window.dispatch_event(PlatformInput::Scroll(moved), cx);
+            leave(window, cx);
+        });
+        true
+    }
+}
+
+/// How far down to move what lies at `field` for it to be seen in `seen`, clear of its edges: none where it is, or is
+/// taller and seen from its top.
+fn out_of(field: Bounds<Pixels>, seen: Bounds<Pixels>) -> Option<Pixels> {
+    /// What stays clear over and under the field.
+    const AROUND: Pixels = px(10.);
+    /// What is not looked at: a field is laid out between two pixels.
+    const LEAST: Pixels = px(1.);
+
+    let over = seen.top() - field.top();
+    let under = field.bottom() - seen.bottom();
+    let tall = field.size.height + AROUND * 2. > seen.size.height;
+    if over > LEAST || (tall && under > LEAST && -over > AROUND + LEAST) {
+        Some(over + AROUND)
+    } else if !tall && under > LEAST {
+        Some(-under - AROUND)
+    } else {
+        None
+    }
+}
+
+thread_local! {
+    static TYPED: RefCell<Option<Typed>> = const { RefCell::new(None) };
+}
+
+/// The field typed in on a device used by touch: the last drawn in [`typed`] while it has the focus.
+pub(super) fn typed_in(window: &Window, cx: &App) -> Option<Typed> {
+    let focused = window.focused(cx)?;
+    TYPED.with_borrow(|typed| typed.clone().filter(|typed| typed.focus == focused))
+}
+
+/// `field`, for [`typed_in`] to tell where it is while it `has_focus`: at `place` given where it was drawn, for one of
+/// which a part alone is to be seen.
+pub(super) fn typed(
+    field: impl IntoElement,
+    has_focus: impl Fn(&Window, &App) -> bool + 'static,
+    place: impl Fn(Bounds<Pixels>, &App) -> Bounds<Pixels> + 'static,
+) -> AnyElement {
+    let field = field.into_any_element();
+    if !on() {
+        return field;
+    }
+    TypedField {
+        field,
+        has_focus: Box::new(has_focus),
+        place: Box::new(place),
+    }
+    .into_any_element()
+}
+
+/// What tells whether a field has the focus, and where of it, as drawn, is typed in.
+type HasFocus = Box<dyn Fn(&Window, &App) -> bool>;
+type Place = Box<dyn Fn(Bounds<Pixels>, &App) -> Bounds<Pixels>>;
+
+/// What [`typed`] draws: the field as it is.
+struct TypedField {
+    field: AnyElement,
+    has_focus: HasFocus,
+    place: Place,
+}
+
+impl Element for TypedField {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.field.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.field.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.field.paint(window, cx);
+        if (self.has_focus)(window, cx)
+            && let Some(focus) = window.focused(cx)
+        {
+            let typed = Typed {
+                focus: focus.downgrade(),
+                bounds: (self.place)(bounds, cx),
+                clip: window.content_mask().bounds,
+            };
+            TYPED.set(Some(typed));
+        }
+    }
+}

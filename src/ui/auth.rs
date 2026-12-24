@@ -19,6 +19,7 @@ use super::theme::{
     BACKGROUND, DESTRUCTIVE, FOREGROUND, MONO, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_2XL, RADIUS_LG, RADIUS_MD, TwText,
     border, border_hover, button, quiet_button,
 };
+use super::touch::ScrollsDown as _;
 use super::{CODE_GROUPS, NAME, Root, Screen, URL, touch};
 
 /// gasho-hub's own port on this machine: what a person running everything on one machine pairs with.
@@ -108,6 +109,7 @@ pub(super) fn code_input(window: &mut Window, cx: &mut Context<Root>) -> Entity<
 
 pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> AnyElement {
     let card = div()
+        .debug_selector(|| "auth-card".into())
         .w(px(384.))
         .flex()
         .flex_col()
@@ -169,7 +171,8 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
                     return boxes.into_any_element();
                 }
                 // A finger lands between the boxes as well, which take a press each for itself.
-                div()
+                let typed = code.clone();
+                let boxes = div()
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _, window, cx| {
@@ -180,8 +183,12 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
                             window.prevent_default();
                         }),
                     )
-                    .child(boxes)
-                    .into_any_element()
+                    .child(boxes);
+                touch::typed(
+                    boxes,
+                    move |window, cx| typed.read(cx).is_focused(window, cx),
+                    |bounds, _| bounds,
+                )
             }))
             .child(field("この端末の名前", root.inputs[NAME].clone()))
             .when(root.show_server, |b| {
@@ -271,14 +278,17 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
             })
         }
     };
+    let screen = div().flex().justify_center().items_center().p_4().child(card);
+    if !touch::on() {
+        return screen.size_full().bg(BACKGROUND()).into_any_element();
+    }
+    // Where the keyboard leaves less than its height, it starts at the top and scrolls.
     div()
+        .id("auth")
         .size_full()
-        .flex()
-        .justify_center()
-        .items_center()
-        .p_4()
         .bg(BACKGROUND())
-        .child(card)
+        .scroll_down()
+        .child(screen.w_full().min_h_full())
         .into_any_element()
 }
 

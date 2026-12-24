@@ -634,6 +634,7 @@ fn rows(root: &Root, live: &Live, sidebar_look: &SidebarLook, cx: &Context<Root>
         .flex()
         .flex_col()
         .gap(px(2.))
+        .children(touch::across("sidebar-across"))
         .children(
             shown
                 .rows

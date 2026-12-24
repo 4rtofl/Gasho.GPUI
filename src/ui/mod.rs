@@ -3710,32 +3710,14 @@ impl Root {
         }
     }
 
-    /// The field typed in on a device used by touch, and what it scrolls in, the innermost first: one of a card's, of
-    /// the home's launch form or of the settings' headings. The message box is over the keyboard as it is, and so are
-    /// the dialogs, which lie in what is seen of the window.
-    fn field_typed(&self, window: &Window, cx: &App) -> Option<(&Entity<TextInput>, Vec<&ScrollHandle>)> {
-        let Screen::Connected(live) = &self.screen else {
-            return None;
-        };
-        let typed = |field: &&Entity<TextInput>| field.read(cx).typed_in(window);
-        if let Some(detail) = &live.detail {
-            return detail.forms.iter().find_map(|form| {
-                let field = form.fields.iter().find(typed)?;
-                let questions = form.question.as_ref().map(|controls| &controls.scroll);
-                let scrolls = questions.into_iter().chain([&detail.permission_scroll]);
-                Some((field, scrolls.collect()))
-            });
-        }
-        let (fields, scroll): (&[usize], _) = match live.route {
-            Route::Home => (
-                &[LAUNCH_NAME, FOLDER, FOLDER_NAME, CLONE_REPO, CLONE_AS],
-                &self.home_scroll,
-            ),
-            Route::Settings => (&[HEADING_NEW, HEADING_TITLE], &self.settings.scroll),
-            _ => return None,
-        };
-        let field = fields.iter().map(|&index| &self.inputs[index]).find(typed)?;
-        Some((field, vec![scroll]))
+    /// What the field of a card typed in on a device used by touch scrolls in, the innermost first: a question's is in
+    /// the list of the questions, in that of the cards.
+    fn card_typed_in(&self, window: &Window, cx: &App) -> Option<Vec<&ScrollHandle>> {
+        let detail = self.detail_ref()?;
+        let mut forms = detail.forms.iter();
+        let form = forms.find(|form| form.fields.iter().any(|field| field.read(cx).typed_in(window)))?;
+        let questions = form.question.as_ref().map(|controls| &controls.scroll);
+        Some(questions.into_iter().chain([&detail.permission_scroll]).collect())
     }
 
     fn input_event(&mut self, index: usize, event: &InputEvent, window: &mut Window, cx: &mut Context<Self>) {

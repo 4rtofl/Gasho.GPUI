@@ -713,6 +713,7 @@ pub(super) fn render_sidebar_list(page: &Page, look: &SidebarLook, cx: &Context<
         .flex()
         .flex_col()
         .gap_1()
+        .children(touch::across("settings-across"))
         .children(
             groups(&found, !query.trim().is_empty())
                 .into_iter()
