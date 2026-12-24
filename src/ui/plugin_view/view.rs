@@ -41,6 +41,7 @@ use super::super::plugin_tree_view::{
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::tab_stops::{BUTTON_KEYS, Stops, pressable, reveal};
 use super::super::theme::*;
+use super::super::touch::{self, ScrollsDown as _};
 use super::super::{INPUT, MediaEntry, Root, Screen, decoded};
 use super::embeds::Errand;
 use super::head::Head;
@@ -54,6 +55,15 @@ const TYPING: Duration = Duration::from_millis(500);
 
 /// How long what was pressed may take before a spinner shows it (gasho-web's `SLOW_MS`).
 const SLOW: Duration = Duration::from_millis(300);
+
+/// The slots whose place scrolls for the view alone: elsewhere, a conversation or a list does, with the view in it.
+const OWN_PLACES: [&str; 5] = [
+    "answer-selection",
+    "page",
+    "page-panel",
+    "session-panel",
+    "worktree-view",
+];
 
 /// The most roots whose places a view keeps.
 const MOST_PLACES: usize = 100;
@@ -803,6 +813,9 @@ impl PluginView {
 
     /// `tree` takes the place of the one shown: scrolled to where one of its root was, if it was shown before.
     fn scroll_to_root(&mut self, tree: &Tree) {
+        if !OWN_PLACES.contains(&self.key.slot.as_str()) {
+            return;
+        }
         let root = |tree: &Tree| {
             tree.root()
                 .map_or_else(String::new, |root| tree.state_key(root).to_owned())
@@ -1684,7 +1697,7 @@ impl PluginView {
             .w_full()
             .flex()
             .flex_col()
-            .overflow_y_scroll()
+            .scroll_down()
             .track_scroll(&self.scroll)
             .child(drawn)
             .scrollbars()
@@ -1728,7 +1741,7 @@ impl PluginView {
             slow: self.slow.clone(),
             holding: self.holding.as_ref().map(|holding| (holding.of.clone(), holding.ms)),
             focused: self.kept.focused(tree, window, cx),
-            window_height: window.viewport_size().height,
+            window_height: touch::room(window).height,
             columns,
             worktree: self.worktree(),
             on_screen: self.on_screen.clone(),
@@ -1836,7 +1849,7 @@ impl Render for PluginView {
         if self.holding.is_some() && (window.context_stack().iter()).any(|context| context.contains("TextInput")) {
             self.holding = None;
         }
-        let lines_high = window.viewport_size().height * 0.6;
+        let lines_high = touch::room(window).height * 0.6;
         if self.tree.as_ref().is_some_and(|tree| tree.revision >= 2) {
             for field in self.fields.values() {
                 (field.input).update(cx, |input, _| input.set_max_height(lines_high));

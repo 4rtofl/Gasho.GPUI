@@ -32,6 +32,7 @@ use super::super::select::{SelectOption, select};
 use super::super::sidebar::items::Item;
 use super::super::tab_stops::Stops;
 use super::super::theme::*;
+use super::super::touch::ScrollsDown as _;
 use super::super::{Command, Live, Root, Route, Screen, resize_edge};
 use super::head::{self, Head, Look};
 use super::view::{PluginView, fitted};
@@ -850,7 +851,7 @@ pub(super) fn in_rooms(views: &Views, root: &Entity<Root>, cx: &App) -> Vec<AnyE
             // Its view scrolls in itself.
             area.into_any_element()
         } else {
-            (area.overflow_y_scroll().track_scroll(&placed.scroll).scrollbars())
+            (area.scroll_down().track_scroll(&placed.scroll).scrollbars())
                 .handle(&placed.scroll)
                 .into_any_element()
         };

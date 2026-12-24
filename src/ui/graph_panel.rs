@@ -4,6 +4,7 @@
 
 use crate::ui::theme::Tint;
 use crate::ui::theme::rgb;
+use crate::ui::touch::{ScrollsAcross as _, ScrollsDown as _};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
@@ -220,7 +221,7 @@ pub(super) fn render(
                 .id("graph-body")
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
+                .scroll_down()
                 .restrict_scroll_to_axis()
                 .child(
                     div()
@@ -275,7 +276,7 @@ fn repo_tabs(session: &SessionInfo, selected: Option<&str>, cx: &Context<Root>) 
                 .flex()
                 .gap_1()
                 .px_4()
-                .overflow_x_scroll()
+                .scroll_across()
                 // The wheel turned over the tabs scrolls the panel, as over gasho-web's.
                 .restrict_scroll_to_axis()
                 .children(session.repos.iter().enumerate().map(|(index, repo)| {
@@ -692,7 +693,7 @@ fn commit_row(
                         .id(("graph-subject", index))
                         .flex()
                         .min_w_0()
-                        .overflow_x_scroll()
+                        .scroll_across()
                         .track_scroll(subject)
                         .map(|mut subject| {
                             // The wheel scrolls the list, not this row sideways, as Web's `overflow-x-auto`.
