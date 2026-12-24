@@ -195,7 +195,7 @@ impl Root {
             if let Some(detail) = self.detail_ref() {
                 let paged = matches!(&self.screen, Screen::Connected(live) if live.shown_turns().is_some());
                 let scroll = if paged { &detail.paging.scroll } else { &detail.scroll };
-                view.update(cx, |view, _| view.scroll = scroll.clone());
+                view.update(cx, |view, _| view.scroll_with(scroll));
             }
             views.push(view);
         }

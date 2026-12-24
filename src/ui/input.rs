@@ -1125,6 +1125,12 @@ impl TextInput {
         self.buffer.is_composing()
     }
 
+    /// Where the cursor is, as a byte offset in [`Self::text`].
+    #[cfg(feature = "canary")]
+    pub fn cursor(&self) -> usize {
+        self.buffer.cursor()
+    }
+
     pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
         self.buffer.set_text(text);
         self.layout = None;

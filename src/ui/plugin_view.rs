@@ -27,6 +27,8 @@
 //!      is around it is right (a card in the conversation), [`fitted`], as high as what it shows;
 //! 4. closes it once it is no longer shown: [`Root::close_plugin_view`] (its part is told, `plugin.view.close`).
 //!
+//! What a view holds of the app's own (terminals, a conversation, the rows of sessions and worktrees) is in `embeds.rs`.
+//!
 //! What a plugin asks of the screen comes by `origin.rs`, which leaves out what would take the person from where they went
 //! themselves, and is done in `screen.rs` (`asks.rs` for what came with plugin API 2.2): a place that is where one of
 //! `ScreenAction` leads fills in its arm there. What the views are told of the app is `told.rs`'s. The keys: a view's
@@ -35,6 +37,9 @@
 
 mod asks;
 mod bubble;
+#[cfg(all(test, target_os = "linux"))]
+mod embed_tests;
+mod embeds;
 pub(super) mod ends;
 mod layer;
 pub(super) mod list;
@@ -42,6 +47,8 @@ mod notices;
 mod origin;
 pub(super) mod pages;
 mod panels;
+#[cfg(all(test, target_os = "linux"))]
+mod part_tests;
 mod screen;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
@@ -97,6 +104,8 @@ struct Held {
     view: Entity<PluginView>,
     /// Its fields, which the screen knows the keys may be in ([`Views::fields`]).
     fields: Vec<Entity<TextInput>>,
+    /// What it holds of the app's own.
+    embeds: embeds::Held,
     _said: Subscription,
 }
 
@@ -108,6 +117,8 @@ pub(super) use panels::{buttons, heading, panel, tab_page, tabs};
 pub(super) struct Views {
     open: HashMap<String, Held>,
     asked: HashMap<String, Asked>,
+    /// What was sent to sessions from them.
+    sends: embeds::Sends,
     /// How many were opened, for their instances.
     opened: u64,
     apps: app::Apps,
@@ -139,6 +150,11 @@ impl Views {
         self.open.values().flat_map(|held| &held.fields)
     }
 
+    /// The text picked in one of the views: of one, as a press in one lets go of what was picked in the others.
+    pub(super) fn picked_text(&self, cx: &App) -> Option<String> {
+        self.all().find_map(|view| view.read(cx).picked_text())
+    }
+
     /// Whether a view open, or the bubble, has the focus.
     pub(super) fn focused(&self, window: &Window, cx: &App) -> bool {
         self.bubble.focused(window, cx)
@@ -154,6 +170,12 @@ impl Views {
     /// Takes the answer `message` is to a call of an app part (`plugin.response`, `plugin.result`): whether it was one.
     pub(super) fn answer(&self, message: &HubToClient) -> bool {
         self.apps.answer(message)
+    }
+
+    /// Whether something is written in a field of a view open ([`PluginView::written`]).
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) fn written(&self, cx: &App) -> bool {
+        self.all().any(|view| view.read(cx).written(cx))
     }
 
     /// [`Root`] is being drawn again, which lays out again the rooms it still keeps ([`room`]).
@@ -202,13 +224,15 @@ impl Root {
             gasho_gpui::usage::now_ms() as u64,
             live.plugin_views.opened
         );
-        let view = cx.new(|cx| PluginView::new(instance.clone(), key, label, item.clone(), open, cx));
+        let app = (self.agent.clone(), cx.weak_entity());
+        let view = cx.new(|cx| PluginView::new(instance.clone(), key, label, item.clone(), open, app, cx));
         let said = cx.subscribe(&view, Self::plugin_view_said);
         self.live_mut()?.plugin_views.open.insert(
             instance.clone(),
             Held {
                 view: view.clone(),
                 fields: Vec::new(),
+                embeds: embeds::Held::default(),
                 _said: said,
             },
         );
@@ -261,6 +285,7 @@ impl Root {
         if live.plugin_views.notices.has(instance) {
             self.redraw_plugin_layer(cx);
         }
+        self.plugin_view_let_go(held.embeds, cx);
         // The field with the keys may have gone with it.
         cx.notify();
     }
@@ -461,6 +486,8 @@ impl Root {
         if next == Next::OtherPart {
             live.plugin_views.apps.close(&view.read(cx).key.plugin, instance);
         }
+        let holds = view.read(cx).held();
+        self.plugin_view_holds(instance, holds, cx);
         self.plugin_view_shows(&view, cx);
         if was_away && !view.read(cx).away {
             self.send_plugin_events(instance, cx);
@@ -479,6 +506,7 @@ impl Root {
             Said::Events => self.send_plugin_events(&instance, cx),
             Said::Again => self.draw_plugin_view(&instance, cx),
             Said::Resized => self.follow_end_of(&view, cx),
+            Said::Errand(errand) => self.plugin_errand(&view, errand.clone(), cx),
             Said::Ask(asked) => {
                 if self
                     .live_mut()
@@ -637,6 +665,7 @@ impl Root {
             }
         }
         self.bubble_items_changed(cx);
+        self.embeds_changed(cx);
     }
 
     /// The connection to gasho-hub ended: no answer comes to what was asked of it, nor to the app parts' calls.
@@ -651,6 +680,7 @@ impl Root {
                 view.update(cx, |view, cx| view.connection_lost(cx));
             }
         }
+        self.plugin_sends_lost(cx);
     }
 
     /// The connection came back. gasho-hub forgot the views of the one before: their next render makes each of them
@@ -658,6 +688,7 @@ impl Root {
     pub(super) fn plugin_views_connected(&mut self, cx: &mut Context<Self>) {
         self.plugin_views_lost(cx);
         self.draw_plugin_views(|view| view.parts.current() != Some(&Source::App), cx);
+        self.sync_talks(cx);
         self.ask_session_list(cx);
     }
 
@@ -775,6 +806,7 @@ impl Root {
     }
 
     /// What had the keys in a view is no longer drawn (a button its new tree has not): the view around it takes them.
+    /// So does the bubble as the menu's item pressed gives way to its view, and the screen as the bubble is closed.
     pub(super) fn plugin_focus_lost(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(views) = self.plugin_views() else {
             return false;
@@ -782,6 +814,14 @@ impl Root {
         // The field that had them is gone: the screen's own takes them as it is drawn.
         if window.focused(cx).is_none() && !views.open.is_empty() {
             cx.notify();
+            window.on_next_frame(|window, _| window.refresh());
+            return true;
+        }
+        if views.bubble.holds_lost_focus(window) {
+            match views.bubble.around().filter(|focus| self.focus.contains(focus, window)) {
+                Some(focus) => window.focus(focus, cx),
+                None => window.blur(cx),
+            }
             window.on_next_frame(|window, _| window.refresh());
             return true;
         }

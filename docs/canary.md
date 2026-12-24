@@ -23,6 +23,9 @@ Gasho.GPUI は、1 つのコミットから 2 つのアプリを組みます（[
 | 窓の `app_id`（Wayland）・`WM_CLASS`（X11）、デスクトップのエントリーとアイコンの名前 | `gasho-gpui` | `gasho-gpui-canary` |
 | macOS の bundle id（`.app` の `CFBundleIdentifier` と署名の identifier。`Gasho.app` と `Gasho Canary.app` のもの。tar.gz の裸の `gasho-gpui` の署名の identifier は、どちらも `org.4rtofl.gasho-gpui`） | `org.4rtofl.gasho-gpui` | `org.4rtofl.gasho-gpui-canary` |
 | 設定ファイル（`gasho/` の下） | `gpui.json` | `gpui-canary.json` |
+| 自分の新しいリリースを調べる先（[自己更新](self-update.md)） | `/gpui/stable/latest.json` | `/gpui/latest.json` |
+| リリースのタグ | `gpui-stable-v<版>` | `gpui-v<版>` |
+| 「GPUI アプリのリリースを開く」が開くページ（アプリが Gasho サーバーより古いときと、一覧を読めなかったとき） | タグが `gpui-stable-v<メジャー版>` で始まるリリースの一覧 | `releases/latest` |
 | アイコン | `assets/icon/` | `assets/icon-canary/`（色相を回した仮の絵） |
 
 値は `src/edition.rs` にまとまっています。Windows の exe の名前とアイコンは、`build.rs` が `CARGO_FEATURE_CANARY` を見て選びます。
@@ -68,8 +71,9 @@ trial の機能（gasho-hub の Beta の機能だったもの）は、Gasho Cana
 | chat-attachments | 定数 `CHAT_ATTACHMENTS` | Just Chat の入力欄へのファイルの添付 |
 | ctrl-enter-send | 定数 `CTRL_ENTER_SEND` | 設定の「一般」の「Ctrl+Enter で送信する」 |
 | github-ref-cards | 定数 `GITHUB_REF_CARDS` | 返答の Issue・PR の番号のリンクと、ポインターを置くと出るカード |
+| session-stopped-reaction | `stopped_trigger`・`stopped_conditions`・`stopped_event`・定数 `STOPPED_FOLDER` | セッションが質問で止まったとき・ターンを終えたときに動く Reaction の、きっかけ・条件・フォルダー・起動の記録の文。Gasho では「この版の Gasho では読めないきっかけ」になる |
 | cvp-model-label | 定数 `CVP_MODEL_LABEL` | Cyber Verification Program のセッションのモデル名の後ろの「CVP」と、アカウントの一覧の「CVP が有効」 |
-| wasm-plugins | Canary だけのモジュール（`plugin_tree`・`plugin_views`・`plugin_host`・`session_list`・`ui/plugin_view.rs` と `ui/plugin_view/`・`ui/sidebar/plugin_list.rs`・`ui/plugin_tree_view.rs`・`ui/dialogs/plugin_button.rs`、app の部分の `app_part`・`ui/plugin_view/app.rs`。依存の gasho-wasm-host（wasmtime）も feature `canary` だけで入る） | plugin API 2 のプラグインの view（回答の文字を選んだときの吹き出し、セッションの右のパネルとそれを開く上のボタン、worktree のタブ、サイドバーから開くページとその右のパネル、プラグインの詳細の中の設定、ホームのタイル、いちばん新しい返答のカードの終わり、会話の終わり）と、サイドバーの worktree の一覧に代わる、プラグインの分け方のセッションの一覧と、アプリで動かす app の部分（wasmtime）。ページで動く Gasho Canary（[web-host.md](web-host.md)）には wasmtime が無いので、app の部分だけを入れず、view は daemon の部分か hub の部分の木で描く |
+| wasm-plugins | Canary だけのモジュール（`plugin_tree`・`unified_diff`・`plugin_views`・`plugin_host`・`session_list`・`ui/plugin_view.rs` と `ui/plugin_view/`・`ui/sidebar/plugin_list.rs`・`ui/plugin_tree_view.rs` と `ui/plugin_tree_view/`・`ui/dialogs/plugin_button.rs`、app の部分の `app_part`・`ui/plugin_view/app.rs`。依存の gasho-wasm-host（wasmtime）も feature `canary` だけで入る） | plugin API 2 のプラグインの view（回答の文字を選んだときの吹き出し、セッションの右のパネルとそれを開く上のボタン、worktree のタブ、サイドバーから開くページとその右のパネル、プラグインの詳細の中の設定、ホームのタイル、いちばん新しい返答のカードの終わり、会話の終わり）と、サイドバーの worktree の一覧に代わる、プラグインの分け方のセッションの一覧と、アプリで動かす app の部分（wasmtime）。ページで動く Gasho Canary（[web-host.md](web-host.md)）には wasmtime が無いので、app の部分だけを入れず、view は daemon の部分か hub の部分の木で描く |
 
 gasho-daemon は、どちらのアプリにも同じ `can*` を送ります。Gasho が出さないものは、Gasho の側で出しません（Qwen Code は、gasho-daemon が見つければいつも知らせるので、Gasho は一覧から外します）。
 
