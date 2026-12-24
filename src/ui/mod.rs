@@ -51,9 +51,9 @@ mod parts;
 mod peek_card;
 mod pick_text;
 mod pickers;
-#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+#[cfg(feature = "canary")]
 mod plugin_tree_view;
-#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+#[cfg(feature = "canary")]
 mod plugin_view;
 mod plugins;
 mod plugins_grid;
@@ -3255,6 +3255,7 @@ impl Root {
                 self.add_repo_lost();
                 self.clear_inflight_inputs();
                 self.resends_lost(cx);
+                trial::plugin_views_connected(self, cx);
                 self.read_failed_media_again(cx);
                 // gasho-web's `SessionHistory`: the past conversations open are read again as the connection comes back.
                 if self.popover == Some(Popover::History) {
@@ -3265,13 +3266,13 @@ impl Root {
                 live.link = Link::Reconnecting;
                 live.list_unread = false;
                 live.senju.connection_lost();
-                live.plugin_views.connection_lost();
                 live.connection_lost();
                 self.remove_in_turn_lost();
                 #[cfg(feature = "canary")]
                 self.add_repo_lost();
                 self.clear_inflight_inputs();
                 self.resends_lost(cx);
+                trial::plugin_views_lost(self, cx);
                 self.panel_connection_lost(cx);
                 self.devices.connection_lost();
                 self.plugins.connection_lost();
@@ -3691,6 +3692,7 @@ impl Root {
             return;
         };
         self.sidebar.reveal_focused(window, cx);
+        trial::reveal_in_plugin_views(self, window, cx);
         if let Some(stop) = self.tab_sort.stops.focused_stop(window)
             && let Some(tabs) = stop
                 .within
@@ -5602,6 +5604,7 @@ impl Render for Root {
         #[cfg(all(test, target_os = "linux"))]
         parts::drawn::count(cx.entity_id());
         self.parts.root_drawn();
+        trial::follow_plugin_views(self, cx);
         self.release_images(cx);
         // A removal asked again opens once no dialog is open, before the home's form comes back in its place.
         self.ask_worktree_again(cx);
@@ -5672,6 +5675,7 @@ impl Render for Root {
             && !self.notifications.focused(window, cx)
             && !self.settings.focused(window)
             && !self.screen_control_focused(window, cx)
+            && !trial::plugin_views_focused(self, window, cx)
             && !self.edge_focus.has(window)
             && !on_tile
             && !self.in_docked_panel(window, cx)
@@ -6986,6 +6990,7 @@ impl Root {
         let settings = matches!(&self.screen, Screen::Connected(live) if live.route == Route::Settings);
         self.form_fields()
             .chain(trial::sidebar_field(&self.sidebar))
+            .chain(trial::plugin_view_fields(self).filter(move |_| unobscured))
             .chain(self.accounts.inputs().filter(move |_| unobscured))
             .chain(unobscured.then(|| self.panel_file_input()).flatten())
             .chain(
@@ -7096,6 +7101,12 @@ impl Root {
             "escape" if rich_text::close_card(cx) => {}
             "tab" if !m.control && !m.alt && !m.platform && !m.function && self.tab_held(m.shift, window, cx) => {}
             "tab"
+                if !m.control
+                    && !m.alt
+                    && !m.platform
+                    && !m.function
+                    && trial::tab_plugin_views(self, m.shift, window, cx) => {}
+            "tab"
                 if self.sidebar.drawer
                     && !m.control
                     && !m.alt
@@ -7132,6 +7143,8 @@ impl Root {
             _ if self.toolbar_key(keystroke, window, cx) => {}
             "tab" if !m.control && !m.alt && !m.platform && !m.function && self.tab_session(m.shift, window, cx) => {}
             "escape" if self.popover.is_some() => self.close_popover(cx),
+            // The bubble over the conversation closes, and the agent goes on.
+            "escape" if trial::escape_plugin_views(self, window, cx) => {}
             "up" | "down" | "home" | "end" | "pageup" | "pagedown" | "enter" | "space"
                 if !m.modified()
                     && self.popover == Some(Popover::SentPrompts)

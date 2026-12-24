@@ -91,23 +91,33 @@ impl Render for Part {
 
 /// Where [`Root`] laid out a part it does not draw: the part's bounds, and the bounds it is cut to there.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Place {
-    bounds: Bounds<Pixels>,
-    mask: Bounds<Pixels>,
+pub(super) struct Place {
+    pub(super) bounds: Bounds<Pixels>,
+    pub(super) mask: Bounds<Pixels>,
 }
 
 /// Where [`Root`] last laid out a part that [`Shell`] draws there. It keeps it while [`Root`] is drawn from gpui's cache,
 /// which lays nothing out again.
 #[derive(Clone, Default)]
-struct Spot(Rc<Cell<Option<Place>>>);
+pub(super) struct Spot(Rc<Cell<Option<Place>>>);
 
 impl Spot {
-    fn get(&self) -> Option<Place> {
+    pub(super) fn get(&self) -> Option<Place> {
         self.0.get()
     }
 
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn put(&self, place: Place) {
+        self.0.set(Some(place));
+    }
+
+    /// Forgotten, until it is laid out again.
+    pub(super) fn forget(&self) {
+        self.0.set(None);
+    }
+
     /// Laid out as it is styled, and drawn empty: keeps where it is laid out, for the part to be drawn there.
-    fn hold(&self) -> Canvas<()> {
+    pub(super) fn hold(&self) -> Canvas<()> {
         let spot = self.0.clone();
         canvas(
             move |bounds, window, _| {
@@ -237,8 +247,8 @@ impl Parts {
     /// Forgets where [`Root`] laid out the parts it does not draw, and what moves in it: run as [`Root`] is drawn
     /// again, which lays out again those it still has.
     pub(super) fn root_drawn(&self) {
-        self.conversation_spot.0.set(None);
-        self.dock_spot.0.set(None);
+        self.conversation_spot.forget();
+        self.dock_spot.forget();
         self.root_motion.clear();
         self.beneath_motion.clear();
         self.popover_motion.clear();
@@ -347,7 +357,9 @@ pub(super) struct RootLayers<'a> {
 
 /// What `part` gives, laid out at its bounds and cut to its mask, over what is drawn before it. It is read as the
 /// element is laid out, once what is drawn before it has laid out where it goes.
-fn drawn_at(part: impl FnOnce() -> Option<(AnyElement, Bounds<Pixels>, Bounds<Pixels>)> + 'static) -> impl IntoElement {
+pub(super) fn drawn_at(
+    part: impl FnOnce() -> Option<(AnyElement, Bounds<Pixels>, Bounds<Pixels>)> + 'static,
+) -> impl IntoElement {
     canvas(
         move |_, window, cx| {
             let (mut part, bounds, mask) = part()?;
@@ -436,6 +448,7 @@ impl Render for Shell {
             })
             .child(parts.over_root.clone())
             .child(parts.dock_over_root())
+            .children(super::trial::plugin_layer(root))
             .child(AnyView::from(parts.overlays.clone()).cached(StyleRefinement::default().absolute().inset_0()))
             .child(parts.over_overlays.clone())
             // Deferred after [`Root`]'s popovers, of the same priority: gpui draws them in the order they were deferred.
@@ -723,8 +736,7 @@ fn draw_conversation(root: &mut Root, window: &mut Window, cx: &mut Context<Root
         .on_mouse_down(MouseButton::Left, cx.listener(Root::press_text))
         .on_mouse_up(MouseButton::Left, cx.listener(Root::release_text))
         .on_mouse_down_out(cx.listener(Root::press_out_of_text))
-        .child(area)
-        .children(super::trial::plugin_bubble(live, window, cx));
+        .child(area);
     // The pages go on under the message box's top corners, which takes the pointer there.
     detail::hit_above(conversation.into_any_element(), detail::under_composer(live))
 }

@@ -1,0 +1,363 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! The place "answerSelection": the bubble over a reply's text picked. Text picked in the conversation offers what the
+//! plugins add there, each by its label, by the text; the one pressed opens its view in a bubble there. It goes as Esc
+//! is pressed, as the conversation is pressed out of it, and as another session or screen is gone to.
+
+use gasho_gpui::plugin_views::{self, Contributed, ViewFor, ViewOpen};
+use gpui::{
+    AnyElement, App, Context, Entity, FocusHandle, FontWeight, Pixels, Point, SharedString, Window, anchored, deferred,
+    div, point, prelude::*, px,
+};
+
+use super::super::anim::HoverColorsExt;
+use super::super::icons::icon;
+use super::super::plugin_tree_view::named;
+use super::super::tab_stops::{BUTTON_KEYS, Stops, pressable, round_until};
+use super::super::theme::*;
+use super::super::{Root, Route, Screen, focus_ring};
+use super::layer::Layer;
+use super::view::fitted;
+use super::{Views, plugin};
+
+/// The place's name in gasho-plugin.json `wasm.contributes`.
+const PLACE: &str = "answerSelection";
+/// The width of the bubble.
+const WIDTH: f32 = 340.;
+/// How far below the end of the text picked it starts.
+const BELOW: f32 = 10.;
+
+enum Shown {
+    /// What the plugins add to the text picked, to pick one of.
+    Menu {
+        items: Vec<Contributed>,
+        open: Box<ViewOpen>,
+    },
+    /// The view of an instance.
+    View(String),
+}
+
+struct Open {
+    at: Point<Pixels>,
+    /// The screen it is over: gone once another is.
+    route: Route,
+    view_for: ViewFor,
+    shown: Shown,
+    /// Around the menu, or the view with its heading: Tab goes round what is in it.
+    focus: FocusHandle,
+}
+
+#[derive(Default)]
+pub(super) struct Bubble {
+    open: Option<Open>,
+    stops: Stops,
+}
+
+impl Bubble {
+    /// The instance of the view it shows.
+    pub(super) fn view(&self) -> Option<&str> {
+        match self.open.as_ref()?.shown {
+            Shown::View(ref instance) => Some(instance),
+            Shown::Menu { .. } => None,
+        }
+    }
+
+    pub(super) fn focused(&self, window: &Window, cx: &App) -> bool {
+        (self.open.as_ref()).is_some_and(|open| open.focus.contains_focused(window, cx) || self.stops.focused(window))
+    }
+
+    pub(super) fn render(
+        &self,
+        views: &Views,
+        root: &Entity<Root>,
+        window: &Window,
+        cx: &Context<Layer>,
+    ) -> Option<AnyElement> {
+        let open = self.open.as_ref()?;
+        let shown = match &open.shown {
+            Shown::Menu { items, .. } => {
+                let items = items.iter().enumerate().map(|(i, item)| self.item(i, item, root, cx));
+                card("plugin-view-menu", &open.focus)
+                    .p(px(4.))
+                    .flex()
+                    .flex_col()
+                    .min_w(px(160.))
+                    .children(items)
+            }
+            Shown::View(instance) => {
+                let view = views.get(instance)?;
+                let close = root.downgrade();
+                let heading = div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .tw_text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(MUTED_FG())
+                            .child(view.read(cx).label.clone()),
+                    )
+                    .child(pressable(
+                        div()
+                            .id("plugin-view-close")
+                            .debug_selector(|| "plugin-view-close".into())
+                            .cursor_pointer()
+                            .rounded(px(RADIUS_SM))
+                            .p(px(2.))
+                            .hover_now(|s| s.bg(SECONDARY()))
+                            .child(icon("x", 14., MUTED_FG())),
+                        &self.stops.get("close", cx),
+                        BUTTON_KEYS,
+                        Some(move |_: &mut Window, cx: &mut App| {
+                            close.update(cx, |root, cx| root.close_bubble(cx)).ok();
+                        }),
+                    ));
+                card("plugin-view", &open.focus)
+                    .w(px(WIDTH))
+                    .max_h((window.viewport_size().height - px(32.)).max(px(120.)))
+                    .p(px(12.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .child(heading)
+                    .child(
+                        div()
+                            .id("plugin-view-scroll")
+                            .min_h_0()
+                            .flex()
+                            .flex_col()
+                            .overflow_y_scroll()
+                            .track_scroll(&view.read(cx).scroll)
+                            .child(fitted(view, cx)),
+                    )
+            }
+        };
+        let shown = anchored()
+            .position(open.at)
+            .snap_to_window_with_margin(px(8.))
+            .child(shown);
+        Some(deferred(shown).with_priority(1).into_any_element())
+    }
+
+    fn item(&self, i: usize, item: &Contributed, root: &Entity<Root>, cx: &App) -> AnyElement {
+        let label = (item.contribution.label.clone()).unwrap_or_else(|| item.plugin.clone());
+        let named = item.contribution.icon.as_deref().and_then(named);
+        let root = root.downgrade();
+        let id = SharedString::from(format!("plugin-view-item-{i}"));
+        pressable(
+            div()
+                .id(id.clone())
+                .debug_selector({
+                    let id = id.clone();
+                    move || id.to_string()
+                })
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(10.))
+                .py(px(6.))
+                .rounded(px(RADIUS_MD))
+                .tw_text_sm()
+                .cursor_pointer()
+                .hover_now(|s| s.bg(SECONDARY()))
+                .children(named.map(|name| icon(name, 14., MUTED_FG())))
+                .child(label),
+            &self.stops.get(id, cx),
+            BUTTON_KEYS,
+            Some(move |_: &mut Window, cx: &mut App| {
+                root.update(cx, |root, cx| root.open_bubble_item(i, cx)).ok();
+            }),
+        )
+    }
+}
+
+/// The card the menu and the view are drawn in: the pointer does not go through it to the conversation, which neither
+/// picks its text nor offers the menu again.
+fn card(id: &'static str, focus: &FocusHandle) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .occlude()
+        .track_focus(focus)
+        .rounded(px(RADIUS_XL))
+        .border_1()
+        .border_color(border())
+        .bg(SURFACE_RAISED())
+        .text_color(FOREGROUND())
+        .shadow(TwShadow::Lg.layers())
+}
+
+impl Root {
+    /// The pick of the conversation's text was let go of at `at`: what the plugins add to it is offered there.
+    pub(in crate::ui) fn text_picked(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(live) = self.live_mut() else { return };
+        let picked = (live.detail.as_ref())
+            .and_then(|detail| detail.text_picks.text())
+            .filter(|text| !text.trim().is_empty());
+        let items = plugin_views::contributed(&live.machines.plugins, PLACE, true);
+        let (Some(text), Some(detail), false) = (picked, live.detail.as_ref(), items.is_empty()) else {
+            self.close_bubble(cx);
+            return;
+        };
+        let transcript = &detail.transcript;
+        let view_for = ViewFor::Session {
+            machine: transcript.machine.clone(),
+            session_id: transcript.session_id.clone(),
+        };
+        let open = ViewOpen {
+            slot: plugin_views::slot(PLACE).unwrap_or_default().into(),
+            view_for,
+            pick: Some(plugin_views::answer_pick(&transcript.entries, &text)),
+            ..ViewOpen::default()
+        };
+        self.close_bubble(cx);
+        self.show_menu(items, open, point(at.x, at.y + px(BELOW)), cx);
+    }
+
+    /// Offers `items` at `at`, one of which opens with `open`.
+    pub(super) fn show_menu(
+        &mut self,
+        items: Vec<Contributed>,
+        open: ViewOpen,
+        at: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let focus = cx.focus_handle();
+        let Some(live) = self.live_mut() else { return };
+        let bubble = Open {
+            at,
+            route: live.route.clone(),
+            view_for: open.view_for.clone(),
+            shown: Shown::Menu {
+                items,
+                open: Box::new(open),
+            },
+            focus,
+        };
+        self.show_bubble(bubble, cx);
+    }
+
+    fn show_bubble(&mut self, open: Open, cx: &mut Context<Self>) {
+        if let Some(live) = self.live_mut() {
+            live.plugin_views.bubble.open = Some(open);
+        }
+        self.redraw_plugin_layer(cx);
+    }
+
+    /// Opens the view of the menu's item `i` in the menu's place.
+    pub(super) fn open_bubble_item(&mut self, i: usize, cx: &mut Context<Self>) {
+        let Some(live) = self.live_mut() else { return };
+        let Some(mut bubble) = live.plugin_views.bubble.open.take() else {
+            return;
+        };
+        let Shown::Menu { items, open } = &bubble.shown else {
+            live.plugin_views.bubble.open = Some(bubble);
+            return;
+        };
+        let view = (items.get(i).cloned()).and_then(|item| self.open_plugin_view(&item, (**open).clone(), cx));
+        if let Some(view) = view {
+            bubble.shown = Shown::View(view.read(cx).instance.clone());
+            self.show_bubble(bubble, cx);
+        } else {
+            self.redraw_plugin_layer(cx);
+        }
+    }
+
+    /// Closes the bubble, or its menu: whether one was open.
+    pub(in crate::ui) fn close_bubble(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(open) = self.live_mut().and_then(|live| live.plugin_views.bubble.open.take()) else {
+            return false;
+        };
+        if let Shown::View(instance) = &open.shown {
+            self.close_plugin_view(instance, cx);
+        }
+        self.redraw_plugin_layer(cx);
+        // The screen takes back the keys it had.
+        cx.notify();
+        true
+    }
+
+    /// [`Root`] is being drawn: the bubble of a session, or of a screen, no longer shown is closed once it is.
+    pub(in crate::ui) fn follow_bubble(&self, cx: &mut Context<Self>) {
+        if self.bubble_left() {
+            let root = cx.weak_entity();
+            cx.defer(move |cx| {
+                root.update(cx, |root, cx| {
+                    if root.bubble_left() {
+                        root.close_bubble(cx);
+                    }
+                })
+                .ok();
+            });
+        }
+    }
+
+    /// Whether the bubble is open over what is no longer shown.
+    fn bubble_left(&self) -> bool {
+        let Screen::Connected(live) = &self.screen else {
+            return false;
+        };
+        (live.plugin_views.bubble.open.as_ref()).is_some_and(|open| {
+            live.route != open.route
+                || !live.detail.as_ref().is_some_and(|detail| {
+                    matches!(&open.view_for, ViewFor::Session { machine, session_id }
+                        if detail.transcript.is_for(machine, session_id))
+                })
+        })
+    }
+
+    /// The plugins changed: the menu offers what they add now, and the bubble of one that is gone closes.
+    pub(super) fn bubble_items_changed(&mut self, cx: &mut Context<Self>) {
+        let Some(live) = self.live_mut() else { return };
+        let now = plugin_views::contributed(&live.machines.plugins, PLACE, true);
+        let gone = match live.plugin_views.bubble.open.as_mut().map(|open| &mut open.shown) {
+            Some(Shown::Menu { items, .. }) => {
+                if *items == now {
+                    return;
+                }
+                *items = now;
+                items.is_empty()
+            }
+            Some(Shown::View(instance)) => {
+                let of = live.plugin_views.open.get(instance.as_str());
+                let of = of.map(|held| held.view.read(cx).key.plugin.clone());
+                !of.is_some_and(|of| plugin(live, &of).is_some_and(|info| info.enabled))
+            }
+            None => return,
+        };
+        if gone {
+            self.close_bubble(cx);
+        } else {
+            self.redraw_plugin_layer(cx);
+        }
+    }
+
+    /// Tab (Shift+Tab `back`) goes round what is in the bubble while it is open, as in a popover: whether it did.
+    pub(in crate::ui) fn tab_bubble(&self, back: bool, window: &mut Window, cx: &mut App) -> bool {
+        let Screen::Connected(live) = &self.screen else {
+            return false;
+        };
+        let Some(open) = &live.plugin_views.bubble.open else {
+            return false;
+        };
+        if self.modal_open()
+            || self.palette.is_some()
+            || self.menu.is_some()
+            || self.popover.is_some()
+            || self.sidebar.drawer
+        {
+            return false;
+        }
+        round_until(back, window, cx, |window, cx| {
+            open.focus.contains_focused(window, cx) && !open.focus.is_focused(window)
+        });
+        focus_ring::moved_by_key(window, cx);
+        self.reveal_in_plugin_view(window, cx);
+        true
+    }
+}
