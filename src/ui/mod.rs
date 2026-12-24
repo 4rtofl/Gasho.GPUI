@@ -5290,7 +5290,9 @@ impl Root {
     /// pressed, for Ctrl+C to copy what is picked and not to interrupt; what else has it keeps it, as what is pressed
     /// may have just taken it (a field, a link).
     fn press_text(&mut self, event: &gpui::MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        trial::close_plugin_views(self, cx);
+        if trial::press_beside_plugin_views(self, event.click_count, cx) {
+            return;
+        }
         let Some(detail) = self.detail_ref() else {
             return;
         };

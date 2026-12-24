@@ -48,9 +48,10 @@ pub(in crate::ui) fn text_picked(root: &mut Root, at: Point<Pixels>, cx: &mut Co
     root.text_picked(at, cx);
 }
 
-/// A press in the conversation out of the bubble: it goes.
-pub(in crate::ui) fn close_plugin_views(root: &mut Root, cx: &mut Context<Root>) {
-    root.close_bubble(cx);
+/// A press in the conversation, the `clicks`th in a row, out of the bubble: it goes, unless the press is the rest of
+/// those in it, which the conversation is to leave alone (whether it is).
+pub(in crate::ui) fn press_beside_plugin_views(root: &mut Root, clicks: usize, cx: &mut Context<Root>) -> bool {
+    root.press_beside_bubble(clicks, cx)
 }
 
 /// [`Root`] is being drawn again: the views follow what it shows.
