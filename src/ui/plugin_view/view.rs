@@ -61,7 +61,8 @@ const LOADING: &str = "読み込み中…";
 /// Over the tree of a view whose working server is away.
 const OFFLINE: &str = "working server がオフラインです。つながると、続きから使えます。";
 
-/// What the part of a view that closes is not told yet, and the drafts that go with it: each by the number of its event.
+/// What the part of a view that closes is not told yet; and what the person did that has no answer yet, with the drafts
+/// that go with it: each by the number of its event.
 type Untold = (Vec<(u64, Value)>, Vec<(u64, Drafts)>);
 
 /// What a view has its host do.
@@ -530,21 +531,26 @@ impl PluginView {
         }
     }
 
-    /// What its part is not told yet as it closes, by number; and the drafts that go with a form, that of the event on
-    /// its way too, each by its event.
+    /// What its part is not told yet as it closes, by number; and what the person did that has no answer yet, that on its
+    /// way too, with the drafts that go with a form.
     pub(super) fn leaving(&mut self) -> Untold {
-        let sent = self.events.press_sent().map(|(n, of)| (n, of.to_owned()));
+        let sent = self.events.on_its_way().cloned();
         let rest = self.events.rest_to_send();
-        let presses = rest.iter().filter(|(.., told)| told.press);
-        let forms = (sent.into_iter())
-            .chain(presses.map(|(n, _, told)| (*n, told.of.clone())))
-            .filter_map(|(n, of)| {
-                let sent = &self.sending.get(&of)?.sent;
-                let drafts: Drafts = sent.iter().filter_map(|one| one.draft.clone()).collect();
-                (!drafts.is_empty()).then_some((n, drafts))
+        let done = (sent.iter().map(|(n, told)| (*n, told)))
+            .chain(rest.iter().map(|(n, _, told)| (*n, told)))
+            .filter(|(_, told)| told.press || self.picks(&told.of))
+            .map(|(n, told)| {
+                let sent = (self.sending.get(&told.of).into_iter()).flat_map(|sending| &sending.sent);
+                (n, sent.filter_map(|one| one.draft.clone()).collect())
             })
             .collect();
-        (rest.into_iter().map(|(n, event, _)| (n, event)).collect(), forms)
+        (rest.into_iter().map(|(n, event, _)| (n, event)).collect(), done)
+    }
+
+    /// Whether `of` is a select or a box, whose change is something the person did, as a press is.
+    fn picks(&self, of: &str) -> bool {
+        let node = (self.tree.as_ref()).and_then(|tree| Some(&tree.nodes[tree.node_of(of)?]));
+        node.is_some_and(|node| matches!(node.part, Part::Select { .. } | Part::Checkbox { .. }))
     }
 
     /// What was done to the node kept by `of` failed with `why`, which it says itself, or the view once it is gone; what

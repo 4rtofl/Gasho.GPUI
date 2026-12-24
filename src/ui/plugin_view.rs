@@ -135,7 +135,8 @@ type Drafts = Vec<(String, String)>;
 pub(super) struct Views {
     open: HashMap<String, Held>,
     asked: HashMap<String, Asked>,
-    /// The drafts on their way with an event of a view that closed meanwhile, by the view and the event.
+    /// What the person did in a view that closed before it was answered, by the view and the event: whose view that was,
+    /// and the drafts on their way with it.
     leaving: HashMap<(String, u64), (Owner, Drafts)>,
     /// What this device keeps of them.
     on_device: Option<Rc<on_device::OnDevice>>,
@@ -335,10 +336,18 @@ impl Root {
             .and_then(|live| live.plugin_views.get(instance).cloned());
         let Some(view) = view else { return };
         // What was typed, and what waits for the answer to what was done before it, is told before that.
-        let (rest, forms) = view.update(cx, |view, cx| {
+        let (rest, done) = view.update(cx, |view, cx| {
             view.leave(cx);
             view.leaving()
         });
+        let owner = view.read(cx).owner();
+        // Before they are sent: that may fail at once.
+        if let Some(live) = self.live_mut() {
+            let done = done
+                .into_iter()
+                .map(|(n, drafts)| ((instance.to_owned(), n), (owner.clone(), drafts)));
+            live.plugin_views.leaving.extend(done);
+        }
         // One that is back and has not answered yet has no view of this instance to tell.
         if !view.read(cx).away {
             for (n, event) in rest {
@@ -346,16 +355,12 @@ impl Root {
             }
         }
         self.plugin_question_gone(instance, cx);
-        let owner = view.read(cx).owner();
         let Some(live) = self.live_mut() else { return };
         let Some(held) = live.plugin_views.open.remove(instance) else {
             return;
         };
         // What the person did in it is answered still, and what that asks is done.
         (live.plugin_views.asked).retain(|_, asked| !matches!(asked, Asked::Render(of, _) if of.as_str() == instance));
-        for (n, drafts) in forms {
-            (live.plugin_views.leaving).insert((instance.to_owned(), n), (owner.clone(), drafts));
-        }
         let view = held.view.read(cx);
         (live.plugin_views.origins).closed(instance, view.key.clone(), view.parts.current().cloned());
         leave_part(live, view);
@@ -708,14 +713,17 @@ impl Root {
 
     /// The event `n` of the view was handled: what its handler asked of the screen is done and the view drawn again, or
     /// the part it was of says why it failed. What the person did meanwhile goes next. Of a view closed since, what it
-    /// asked is done ([`Root::plugin_asks`]); why the button of a notice failed, another notice says.
+    /// asked is done ([`Root::plugin_asks`]); why what the person did in it failed, or the button of a notice, a notice
+    /// says.
     fn plugin_event_said(&mut self, instance: &str, n: u64, said: Result<Vec<Value>, String>, cx: &mut Context<Self>) {
         let by_button = notices::by_button(n);
         let leaving = self
             .live_mut()
             .and_then(|live| live.plugin_views.leaving.remove(&(instance.to_owned(), n)));
-        if let (Some((owner, drafts)), Ok(_)) = (leaving, &said) {
-            self.plugin_drafts_sent(&owner, instance, &drafts, cx);
+        match (leaving, &said) {
+            (Some((owner, drafts)), Ok(_)) => self.plugin_drafts_sent(&owner, instance, &drafts, cx),
+            (Some((owner, _)), Err(why)) => self.plugin_failed_closed(&owner.plugin, why, cx),
+            (None, _) => {}
         }
         let Some((key, _)) = self.plugin_origin(instance, cx) else {
             return;

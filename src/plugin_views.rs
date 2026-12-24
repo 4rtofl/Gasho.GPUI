@@ -625,10 +625,9 @@ impl Events {
         (sent.chain(self.waiting.iter().map(|(_, told)| told))).any(|told| told.of == of)
     }
 
-    /// The press on its way, with its number.
-    pub fn press_sent(&self) -> Option<(u64, &str)> {
-        let (n, told) = self.sent.as_ref()?;
-        told.press.then_some((*n, told.of.as_str()))
+    /// What is on its way, with its number.
+    pub fn on_its_way(&self) -> Option<&(u64, Told)> {
+        self.sent.as_ref()
     }
 
     /// A press of `of`: whether it is taken.
