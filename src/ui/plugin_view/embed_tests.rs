@@ -656,7 +656,7 @@ fn a_conversation_and_its_message_box_are_in_a_column(app: &mut TestAppContext) 
     let get = next(&sent, "transcript.get");
     assert_eq!(get["sessionId"], "s2");
     says(&root, page("s2", &[said("a", "assistant", "直しました")], 0, 1), cx);
-    // Its left edge in the window, 1200 px wide, whose right side it is at; and how wide what is in it is.
+    // The view is at the right of the window, which is 1200 px wide: how wide it is, and what is in it.
     for (width, wide) in [(1000., 768.), (400., 400.)] {
         place_wide(&root, &view, width, cx);
         place_wide(&root, &view, width, cx);
