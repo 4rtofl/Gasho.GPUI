@@ -6,7 +6,7 @@ SPDX-License-Identifier: MPL-2.0
 
 # gasho-gpui-install
 
-`https://gasho.4rtofl.org/gpui/` から gasho-gpui のリリースを返す Cloudflare Worker（[4rtofl/Gasho.Epic#1117](https://github.com/4rtofl/Gasho.Epic/issues/1117)）。4rtofl/Gasho.Hub の `infra/install`（`/hub/` を返す `gasho-hub-install`）と同じ形です。ファイルの本体は、このリポジトリの GitHub Releases（tag は、Gasho Canary が `gpui-v<版>`、Gasho（Stable）が `gpui-stable-v<版>`。README の「リリース」）に置き、この Worker が返します。インストーラーには、この URL だけを教えます。置き場を変えるときは、この Worker（`wrangler.jsonc` の `vars.RELEASES` と `src/install.ts`）だけを直します。
+`https://gasho.4rtofl.org/gpui/` から gasho-gpui のリリースを返す Cloudflare Worker（[4rtofl/Gasho.Epic#1117](https://github.com/4rtofl/Gasho.Epic/issues/1117)）。4rtofl/Gasho.Hub の `infra/install`（`/hub/` を返す `gasho-hub-install`）と同じ形です。ファイルの本体は、このリポジトリの GitHub Releases（tag は、Gasho Canary が `gpui-v<版>`、Gasho（Stable）が `gpui-stable-v<版>`。README の「リリース」）に置き、この Worker が返します。インストーラーには、この URL だけを教えます。置き場を変えるときは、この Worker（`cloudflare.config.ts` の `env.RELEASES` と `src/install.ts`）だけを直します。
 
 | パス | 返すもの |
 |---|---|
@@ -27,7 +27,7 @@ SPDX-License-Identifier: MPL-2.0
 
 ## Gasho（Stable）の最新（`/gpui/stable/latest.json`）
 
-- Stable の版は、4rtofl/Gasho.Epic の main の `stable.json`（`wrangler.jsonc` の `vars.STABLE`）の `gpui` を読む（[4rtofl/Gasho.Epic#1017](https://github.com/4rtofl/Gasho.Epic/issues/1017)）。トークンは持たない（Gasho.Epic は公開）。Stable のリリースを確かめてから、人が `gpui` に版を書く PR をマージすると、その版に切り替わる
+- Stable の版は、4rtofl/Gasho.Epic の main の `stable.json`（`cloudflare.config.ts` の `env.STABLE`）の `gpui` を読む（[4rtofl/Gasho.Epic#1017](https://github.com/4rtofl/Gasho.Epic/issues/1017)）。トークンは持たない（Gasho.Epic は公開）。Stable のリリースを確かめてから、人が `gpui` に版を書く PR をマージすると、その版に切り替わる
 - 答えは、ほかと同じくパスをキーに Cache API に置く（200 は 5 分、404 は 1 分）。`stable.json` が書き換わってから新しい版を返すまで、raw.githubusercontent.com のキャッシュ（5 分ほど）と合わせて、最長 10 分ほどかかる
 - `stable.json` に `gpui` が無いあいだ・`stable.json` が無いとき・`gpui` の版のリリースが無いときは 404（1 分キャッシュ）
 - `stable.json` が読めない（404 のほかの失敗・つながらない・5 秒のうちに読み終えない）、JSON のオブジェクトでない、`gpui` が `x.y.z` の版でない、z が 100 未満（Canary の版）のときは 502（キャッシュしない）。`stable.json` へは転送しない。ログに理由を出す
@@ -36,17 +36,17 @@ SPDX-License-Identifier: MPL-2.0
 
 ## デプロイの手順
 
-4rtofl.org の Cloudflare に入れる人が流します。Cloudflare には `npx wrangler login` でログインしておきます。
+4rtofl.org の Cloudflare に入れる人が流します。Cloudflare には、`infra/install` で `npm install` をしてから、`npx cf auth login` でログインしておきます（wrangler のログインは引き継がれません）。`cf build` が中で wrangler を呼ぶので、`wrangler` も依存に残しています。
 
 `gasho.4rtofl.org` の DNS のレコード（`AAAA` `gasho` `100::`、Proxied）は、gasho-daemon の Worker（4rtofl/Gasho.Daemon の `infra/install`）のために作ってあるので、作らなくてよいです。この Worker は、同じ host の `/gpui/` の route を足すだけです。
 
 ```sh
 cd infra/install
 npm install
-npx wrangler deploy
+npx cf deploy
 ```
 
-route（`gasho.4rtofl.org/gpui/*`、zone `4rtofl.org`）は `wrangler.jsonc` の `routes` に書いてあるので、deploy で付きます。ほかの Worker の route（`/daemon/*`・`/hub/*`・`/web/*`・`/senju/*`）とは重ならないので、そちらは触りません。`workers.dev` には出しません（`workers_dev: false`）。`npx wrangler tail` を開いておくと、要求と、GitHub が 404 のほかを返したときのログが見られます。
+route（`gasho.4rtofl.org/gpui/*`、zone `4rtofl.org`）は `cloudflare.config.ts` の `triggers` に書いてあるので、deploy で付きます。ほかの Worker の route（`/daemon/*`・`/hub/*`・`/web/*`・`/senju/*`）とは重ならないので、そちらは触りません。`workers.dev` には出しません（`workersDev: false`）。`npx cf observability tail --worker gasho-gpui-install` を開いておくと、要求と、GitHub が 404 のほかを返したときのログが見られます。
 
 デプロイしたら、次で確かめます。
 
@@ -63,10 +63,10 @@ curl -sI "https://gasho.4rtofl.org/gpui/$v/gasho-gpui-darwin-arm64.zip"   # 302 
 
 ```sh
 npm install
-npx wrangler dev        # http://localhost:8787/gpui/latest.json などで、本物の GitHub から取って返す
+npx cf dev        # http://localhost:8787/gpui/latest.json などで、本物の GitHub から取って返す
 ```
 
-`wrangler dev` は Cloudflare へのログインが要りません（手元の workerd で動く）。キャッシュは `.wrangler/` に置かれます。
+`npx cf dev` は Cloudflare へのログインが要りません（手元の workerd で動く）。キャッシュは `.cloudflare/` に置かれます。
 
 ## テスト
 
