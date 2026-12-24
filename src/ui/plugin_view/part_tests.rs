@@ -329,6 +329,60 @@ fn a_field_is_as_high_as_a_select(app: &mut TestAppContext) {
     assert_eq!(field.size, select.size);
 }
 
+/// As in gasho-web, a button, a menu and a link in a column (or alone in what holds it) are as wide as their words, and
+/// begin where the column does; a field and a select are as wide as the column.
+#[gpui::test]
+fn a_button_in_a_column_is_as_wide_as_its_words(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let link = part("l", "link", json!({"label": "開く", "url": "https://a.example/"}));
+    let tab = json!({"id": "t", "label": "t", "badge": null, "child": 5});
+    let nodes = [
+        button("保存", "b"),
+        a_menu(),
+        link,
+        field_of(""),
+        a_select("a"),
+        button("保存", "in-a-tab"),
+        part("t", "tabs", json!({"tabs": [tab], "selected": "t", "onChange": null})),
+        column("all", [0, 1, 2, 3, 4, 6]),
+    ];
+    let view = showing(&root, &sent, of(&nodes), cx);
+    let field = control(&view, "field", "f", cx);
+    assert_eq!(control(&view, "select", "s", cx).size, field.size);
+    for (what, key) in [("button", "b"), ("menu", "m"), ("link", "l"), ("button", "in-a-tab")] {
+        let at = control(&view, what, key, cx);
+        assert_eq!(at.left(), field.left(), "{key}");
+        assert!(
+            at.size.width > px(0.) && at.size.width < field.size.width / 2.,
+            "{key}: {at:?} beside {field:?}"
+        );
+    }
+}
+
+/// Columns side by side begin at the same height, however long each is.
+#[gpui::test]
+fn what_is_in_a_row_begins_at_its_top_when_it_stretches(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let row = |align: &str| {
+        let row = json!({"direction": "row", "gap": "medium", "align": align, "spread": false, "children": [3, 4]});
+        let nodes = [
+            button("a", "a"),
+            button("b", "b"),
+            button("c", "c"),
+            column("one", [0]),
+            column("two", [1, 2]),
+            part("row", "stack", row),
+        ];
+        of(&nodes)
+    };
+    let view = showing(&root, &sent, row("stretch"), cx);
+    let a = control(&view, "button", "a", cx);
+    assert_eq!(a.top(), control(&view, "button", "b", cx).top());
+    shows(&root, &view, &sent, row("center"), cx);
+    let (a, b) = (control(&view, "button", "a", cx), control(&view, "button", "b", cx));
+    assert!(a.top() > b.top(), "in the middle: {a:?}, {b:?}");
+}
+
 fn a_select(value: &str) -> Value {
     let options =
         json!([{"value": "ja", "label": "日本語"}, {"value": "en", "label": "英語"}, {"value": "fr", "label": "仏語"}]);
