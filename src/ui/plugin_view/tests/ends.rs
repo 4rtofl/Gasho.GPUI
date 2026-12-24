@@ -18,10 +18,14 @@ fn said(uuid: &str, role: &str, text: &str) -> Value {
 }
 
 /// The window on the session s1, which rests after two replies, with the plugin ok's view of `place`.
-fn rested(
-    app: &mut TestAppContext,
+fn rested<'a>(
+    app: &'a mut TestAppContext,
     place: &str,
-) -> (Entity<Root>, &mut VisualTestContext, impl Fn() -> Option<Value> + use<>) {
+) -> (
+    Entity<Root>,
+    &'a mut VisualTestContext,
+    impl Fn() -> Option<Value> + use<>,
+) {
     let long = vec!["読み返す行です。"; 60].join("\n\n");
     let (root, cx, sent) = window(app);
     root.update(cx, |root, _| {

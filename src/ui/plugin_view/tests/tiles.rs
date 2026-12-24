@@ -151,7 +151,7 @@ fn a_tile_saved_by_an_id_it_had_before_is_there(app: &mut TestAppContext) {
 #[gpui::test]
 fn a_tile_is_back_in_its_place_with_its_plugin(app: &mut TestAppContext) {
     let (root, cx, _) = home(app, json!([repos()]));
-    let key = |id: &'static str, key: &str, cx: &mut VisualTestContext| {
+    let key = |id: &'static str, key: &'static str, cx: &mut VisualTestContext| {
         let key = gpui::Keystroke::parse(key).unwrap();
         root.update(cx, |root, cx| root.home_tile_key(id, &key, cx));
     };
