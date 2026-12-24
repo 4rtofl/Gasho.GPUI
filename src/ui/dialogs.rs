@@ -72,7 +72,7 @@ use super::accounts::unified::{self, Provider};
 pub use account_add::AccountAdd;
 use bulk_remove::BulkRemove;
 #[cfg(feature = "canary")]
-pub use plugin_button::PluginButtonAsk;
+pub use plugin_button::{PluginAsks, PluginButtonAsk};
 pub use plugin_confirm::{PluginAsk, PluginConfirm};
 pub use reaction::ReactionDialog;
 pub use remove_in_turn::RemoveInTurn;

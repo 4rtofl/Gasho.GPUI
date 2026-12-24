@@ -215,6 +215,11 @@ pub struct TextInput {
     editor_wrap: Option<bool>,
     /// Enter puts in a line break, and Ctrl+Enter (⌘+Enter) sends.
     send_with_modifier: bool,
+    /// The Enter pressed last was with ⌘ or Ctrl.
+    #[cfg(feature = "canary")]
+    entered_with_modifier: bool,
+    /// How high a field of lines grows with its text, in the place of the 160 px it does.
+    max_height: Option<Pixels>,
     /// Enter sends, Shift+Enter (Alt+Enter) puts in a line break, and Ctrl+Enter (⌘+Enter) sends too: gasho-web's
     /// `PromptInput` on a desktop (`enter = enterToSend ?? finePointer`).
     enter_sends: bool,
@@ -877,6 +882,9 @@ impl TextInput {
             prompt: false,
             editor_wrap: None,
             send_with_modifier: false,
+            #[cfg(feature = "canary")]
+            entered_with_modifier: false,
+            max_height: None,
             enter_sends: false,
             read_only: false,
             question: false,
@@ -911,6 +919,39 @@ impl TextInput {
     pub fn send_with_modifier(mut self) -> Self {
         self.send_with_modifier = true;
         self
+    }
+
+    /// Whether Enter breaks the line in a field of lines, and Ctrl+Enter (⌘+Enter) sends; or Enter sends, and
+    /// Shift+Enter breaks the line.
+    #[cfg(feature = "canary")]
+    pub fn set_send_with_modifier(&mut self, on: bool) {
+        self.send_with_modifier = on;
+    }
+
+    /// Whether the Enter that sent last ([`InputEvent::Submit`]) was with ⌘ or Ctrl.
+    #[cfg(feature = "canary")]
+    pub fn sent_with_modifier(&self) -> bool {
+        self.entered_with_modifier
+    }
+
+    #[cfg(feature = "canary")]
+    pub fn set_max_height(&mut self, max: Pixels) {
+        self.max_height = Some(max);
+    }
+
+    /// Typing and pasting make it no longer than `max` UTF-16 units from now on.
+    #[cfg(feature = "canary")]
+    pub fn set_max_len(&mut self, max: Option<usize>) {
+        self.buffer.set_max_len(max);
+    }
+
+    /// [`Self::set_read_only`], and Tab passes it over.
+    #[cfg(feature = "canary")]
+    pub fn set_disabled(&mut self, on: bool) {
+        if self.read_only != on {
+            self.read_only = on;
+            self.focus = self.focus.clone().tab_stop(!on);
+        }
     }
 
     /// Whether the message box sends only with Ctrl+Enter (⌘+Enter), Enter putting in a line break (「Ctrl+Enter で
@@ -1354,6 +1395,10 @@ impl TextInput {
         let modifiers = keystroke.modifiers;
         let shift = modifiers.shift;
         let secondary = if mac { modifiers.platform } else { modifiers.control };
+        #[cfg(feature = "canary")]
+        if keystroke.key == "enter" {
+            self.entered_with_modifier = secondary;
+        }
         let plain = !modifiers.modified();
         let plain_or_shift = !(Modifiers {
             shift: false,
@@ -2118,9 +2163,8 @@ impl Render for TextInput {
                     .line_height(px(24.))
             })
             .when(multiline && self.editor_wrap.is_none(), |b| {
-                b.max_h(px(if self.prompt { PROMPT_MAX_HEIGHT } else { 160. }))
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
+                let max = (self.max_height).unwrap_or(px(if self.prompt { PROMPT_MAX_HEIGHT } else { 160. }));
+                b.max_h(max).overflow_y_scroll().track_scroll(&self.scroll)
             })
             // A file's editor (gasho-web's `Editor`): as high as its text, so that the panel scrolls rather than the
             // box (`rounded-xl bg-surface font-mono text-[12.5px] leading-[1.6]`); long lines not wrapped scroll

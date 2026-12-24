@@ -2718,6 +2718,8 @@ mod dragging {
             reactions_last: None,
             session_header_hidden: false,
             ctrl_enter_send: false,
+            #[cfg(feature = "canary")]
+            plugin_views: Default::default(),
         };
         config::save(&path, &config).unwrap();
         path
@@ -4030,6 +4032,8 @@ mod header_tests {
             reactions_last: None,
             session_header_hidden: false,
             ctrl_enter_send: false,
+            #[cfg(feature = "canary")]
+            plugin_views: Default::default(),
         };
         config::save(&path, &config).unwrap();
         path

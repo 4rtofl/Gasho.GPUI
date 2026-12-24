@@ -29,7 +29,7 @@ use serde_json::Value;
 pub use icons::ICONS;
 use names::{Names, Spot};
 pub use read::{PARTS, PARTS_2};
-pub use state::{ViewState, event};
+pub use state::{Sent, ViewState, event, range_problem};
 
 /// The newest revision of the parts this app says it draws. It reads those of revision 2 too ([`Tree::read`]).
 pub const REVISION: u32 = 1;
@@ -976,10 +976,74 @@ impl Tree {
         cards
     }
 
-    /// The form the field `id` is in: the innermost.
+    /// The form the field `id` is in: the innermost. A dialog in a form has its own buttons.
     pub fn form_of(&self, id: NodeId) -> Option<NodeId> {
         self.holding(id)
-            .find(|&at| matches!(self.nodes[at].part, Part::Form { .. }))
+            .find(|&at| matches!(self.nodes[at].part, Part::Form { .. } | Part::Dialog { .. }))
+            .filter(|&at| matches!(self.nodes[at].part, Part::Form { .. }))
+    }
+
+    /// The fields, selects and checkboxes the form `id` sends, in the order they are drawn: not those of a form or a
+    /// dialog in it.
+    pub fn controls_of(&self, id: NodeId) -> Vec<NodeId> {
+        let control = |at: NodeId| {
+            matches!(
+                self.nodes[at].part,
+                Part::Field { .. } | Part::Select { .. } | Part::Checkbox { .. }
+            )
+        };
+        let mut under = self.under(id);
+        under.retain(|&at| control(at) && self.form_of(at) == Some(id));
+        under
+    }
+
+    /// The form Enter sends from the field `id`, with a modifier (`secondary`: ⌘ or Ctrl) or without: none from a small
+    /// window opened in it.
+    pub fn sent_by_enter(&self, id: NodeId, secondary: bool) -> Option<NodeId> {
+        let form = self.form_of(id)?;
+        let Part::Form { submit_on, .. } = &self.nodes[form].part else {
+            return None;
+        };
+        let apart = (self.holding(id).take_while(|&at| at != form))
+            .any(|at| matches!(self.nodes[at].part, Part::Popover { .. }));
+        let sends = match submit_on {
+            // As every form of revision 1.
+            _ if self.revision < 2 => true,
+            SubmitOn::Enter => true,
+            SubmitOn::ModEnter => secondary,
+            SubmitOn::Button => false,
+        };
+        (sends && !apart).then_some(form)
+    }
+
+    /// Whether Enter breaks the line in the field of lines `id`, and sends only with a modifier.
+    pub fn enter_breaks(&self, id: NodeId) -> bool {
+        self.revision < 2 || self.sent_by_enter(id, false).is_none()
+    }
+
+    /// The key the draft of the field `id` is kept by, of one with `keep-draft`.
+    pub fn draft_of(&self, id: NodeId) -> Option<&str> {
+        let node = self.nodes.get(id)?;
+        match &node.part {
+            Part::Field { keep_draft: true, .. } => node.key.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// The only thing in the form `id`, when it is a field of one line: its buttons are beside that. In revision 2 alone.
+    pub fn only_field(&self, id: NodeId) -> Option<NodeId> {
+        let Part::Form {
+            children,
+            submits,
+            trailing,
+            ..
+        } = self.part(id)?
+        else {
+            return None;
+        };
+        let &[field] = children.as_slice() else { return None };
+        let one_line = matches!(&self.nodes[field].part, Part::Field { kind, .. } if *kind != FieldKind::Multiline);
+        (self.revision >= 2 && one_line && !(submits.is_empty() && trailing.is_empty())).then_some(field)
     }
 
     /// What pressing the node `id` does (or the menu's entry `item`): none while it cannot be pressed.
