@@ -8,7 +8,7 @@
 use gpui::AnyElement;
 
 use super::super::touch;
-use super::super::touch::menu::{Act, Item};
+use super::super::touch::menu::{Act, Item, Opened};
 use super::*;
 
 impl TextInput {
@@ -22,11 +22,11 @@ impl TextInput {
             around,
             cx.listener(|this, at: &Point<Pixels>, window, cx| {
                 window.focus(&this.focus, cx);
-                this.touch_menu = Some(*at);
+                this.touch_menu = Some(Opened::new(*at));
                 cx.notify();
             }),
         )
-        .children(self.touch_menu.map(|at| self.menu(at, cx)))
+        .children(self.touch_menu.and_then(Opened::at).map(|at| self.menu(at, cx)))
         .into_any_element()
     }
 

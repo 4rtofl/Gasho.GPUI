@@ -8,7 +8,7 @@
 
 use std::cell::Cell;
 
-use gpui::{AnyElement, Bounds, Entity, Pixels, ScrollHandle, canvas, div, prelude::*, px};
+use gpui::{AnyElement, App, Bounds, Entity, Pixels, ScrollHandle, Window, canvas, div, prelude::*, px};
 
 use super::super::input::TextInput;
 
@@ -24,6 +24,8 @@ thread_local! {
     static TOP: Cell<Pixels> = const { Cell::new(Pixels::ZERO) };
     /// How high the message is drawn.
     static TEXT: Cell<Pixels> = const { Cell::new(Pixels::ZERO) };
+    /// Next to nothing is seen of the conversation over the message box ([`fills`]).
+    static FILLS: Cell<bool> = const { Cell::new(false) };
     /// How many lists are over the message.
     static LISTS: Cell<usize> = const { Cell::new(0) };
 }
@@ -59,10 +61,27 @@ pub(in crate::ui) fn area() -> Option<AnyElement> {
     })
 }
 
+/// Whether the message box, with what is over it, leaves the conversation no room for what is said over it: the
+/// instruction being read, and the way to the latest.
+pub(in crate::ui) fn fills() -> bool {
+    super::on() && FILLS.get()
+}
+
 /// Drawn first in what holds the message box and what is over it, over all of that.
 pub(in crate::ui) fn column() -> Option<AnyElement> {
+    /// The way to the latest, and the room under it.
+    const SAID: Pixels = px(56.);
+
     super::on().then(|| {
-        canvas(|bounds, _, _| TOP.set(bounds.top()), |_, (), _, _| {})
+        let measured = |bounds: Bounds<Pixels>, _: &mut Window, cx: &mut App| {
+            TOP.set(bounds.top());
+            let fills = bounds.top() - AREA.get().top() < SAID;
+            if FILLS.replace(fills) != fills {
+                // Those were drawn before it.
+                cx.defer(|cx| cx.refresh_windows());
+            }
+        };
+        canvas(measured, |_, (), _, _| {})
             .absolute()
             .inset_0()
             .into_any_element()

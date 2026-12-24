@@ -1403,7 +1403,8 @@ fn render_sent_prompts(
                     .bounds_for_item(row)
                     .expect("sent prompt is a transcript row");
                 (row.top() - viewport.top(), row.bottom() - viewport.top())
-            });
+            })
+            .filter(|_| !super::touch::prompt::fills());
             if reading.is_none() && open {
                 let root = root.clone();
                 cx.defer(move |cx| {

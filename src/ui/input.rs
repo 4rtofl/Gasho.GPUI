@@ -245,7 +245,7 @@ pub struct TextInput {
     /// down ([`super::touch`]).
     touched: bool,
     /// Where a long press opened its menu ([`touch_menu`]).
-    touch_menu: Option<Point<Pixels>>,
+    touch_menu: Option<super::touch::menu::Opened>,
 }
 
 /// A shaped logical line inside [`Layout`]: painted by GPUI in production, or a faithful GPUI wrap-boundary model in

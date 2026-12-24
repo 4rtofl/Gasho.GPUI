@@ -201,7 +201,11 @@ pub fn render(
             .tab_group()
             .children(prompt::column())
             .child(detail.over.stop(BOX_PLACE, cx).mark(BOX_PLACE.into()))
-            .child(to_latest(!near_end, &detail.over.stop("to-latest", cx), cx))
+            .child(to_latest(
+                !near_end && !prompt::fills(),
+                &detail.over.stop("to-latest", cx),
+                cx,
+            ))
             // Just Chat gives its MessageInput `px-3 pb-3`.
             .child(
                 div()

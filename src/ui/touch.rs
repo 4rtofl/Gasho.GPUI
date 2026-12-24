@@ -239,6 +239,25 @@ impl Element for Fit {
     }
 }
 
+thread_local! {
+    /// How many long presses were [`held`].
+    static HELD: Cell<usize> = const { Cell::new(0) };
+}
+
+/// The long press held last, or none yet, as on a device not used by touch: what is opened now is open until the next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Held(usize);
+
+impl Held {
+    pub(super) fn last() -> Self {
+        Self(HELD.get())
+    }
+
+    pub(super) fn is_last(self) -> bool {
+        self == Self::last()
+    }
+}
+
 /// `el` pressed long does what `hold` does, given where the finger is, on a device used by touch: what a right click on
 /// it does. The finger lifted presses nothing. It is told before what `el` holds (whose tooltips take a long press), but
 /// for what in it is `held` itself.
@@ -257,6 +276,9 @@ pub(super) fn held<E: ParentElement + Styled>(
                     if phase.capture() && event.phase == TouchPhase::Started && hitbox.is_hovered(window) {
                         window.prevent_default();
                         cx.stop_propagation();
+                        // What the last one opened goes, whatever view it is in.
+                        HELD.set(HELD.get() + 1);
+                        window.refresh();
                         hold(&event.start_position, window, cx);
                         leave(window, cx);
                     }

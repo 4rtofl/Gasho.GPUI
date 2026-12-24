@@ -19,6 +19,27 @@ use super::super::theme::{FOREGROUND, RADIUS_LG, RADIUS_XL, SURFACE, TwShadow, T
 /// Over all a field can be in, the palette too.
 const PRIORITY: usize = palette::PRIORITY + 1;
 
+/// Where a long press opened a menu, which is open until the next one.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::ui) struct Opened {
+    at: Point<Pixels>,
+    held: super::Held,
+}
+
+impl Opened {
+    pub(in crate::ui) fn new(at: Point<Pixels>) -> Self {
+        Self {
+            at,
+            held: super::Held::last(),
+        }
+    }
+
+    /// Where it is, while it is open.
+    pub(in crate::ui) fn at(self) -> Option<Point<Pixels>> {
+        self.held.is_last().then_some(self.at)
+    }
+}
+
 /// What an item of the menu does.
 pub(in crate::ui) type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -134,11 +155,11 @@ struct Field {
 
 impl RenderOnce for Field {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let open = window.use_keyed_state(self.id, cx, |_, _| None::<Point<Pixels>>);
-        let at = *open.read(cx);
+        let open = window.use_keyed_state(self.id, cx, |_, _| None::<Opened>);
+        let at = open.read(cx).and_then(Opened::at);
         let set = {
             let open = open.clone();
-            move |at: Option<Point<Pixels>>, cx: &mut App| {
+            move |at: Option<Opened>, cx: &mut App| {
                 open.update(cx, |open, cx| {
                     *open = at;
                     cx.notify();
@@ -166,7 +187,7 @@ impl RenderOnce for Field {
         let focus = self.focus;
         super::held(div().w_full().child(self.field), move |at, window, cx| {
             focus(window, cx);
-            set(Some(*at), cx);
+            set(Some(Opened::new(*at)), cx);
         })
         .children(menu)
     }
