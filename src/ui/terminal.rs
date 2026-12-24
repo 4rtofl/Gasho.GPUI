@@ -16,10 +16,10 @@ use gasho_gpui::{
 };
 use gpui::{
     AnyElement, App, BorderStyle, Bounds, ClipboardItem, Context, CursorStyle, DispatchPhase, ElementInputHandler,
-    Entity, EntityInputHandler, EventEmitter, FocusHandle, FontStyle, FontWeight, Hitbox, HitboxBehavior, KeyDownEvent,
-    Keystroke, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Subscription,
-    Task, TextRun, UTF16Selection, UnderlineStyle, WeakEntity, Window, canvas, div, fill, font, point, prelude::*, px,
-    quad, size, transparent_black,
+    Entity, EntityInputHandler, FocusHandle, FontStyle, FontWeight, Hitbox, HitboxBehavior, KeyDownEvent, Keystroke,
+    MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Subscription, Task,
+    TextRun, UTF16Selection, UnderlineStyle, WeakEntity, Window, canvas, div, fill, font, point, prelude::*, px, quad,
+    size, transparent_black,
 };
 use web_time::Instant;
 
@@ -96,11 +96,6 @@ pub(super) struct Panel {
     scrollbar_hiding: Option<Task<()>>,
 }
 
-/// The shell of a [`Panel`] ended, or its terminal was closed on the way.
-pub(super) struct Ended;
-
-impl EventEmitter<Ended> for Panel {}
-
 /// Where the cells are drawn.
 #[derive(Clone, Copy, Default)]
 struct Geometry {
@@ -171,9 +166,6 @@ impl Panel {
     /// Takes gasho-hub's `message` for it ([`Self::takes`]): what to send back.
     fn receive(&mut self, message: HubToClient, cx: &mut Context<Self>) -> Vec<ClientToHub> {
         let replies = self.terminal.receive(message);
-        if matches!(self.terminal.status, Status::Exited(_)) {
-            cx.emit(Ended);
-        }
         cx.notify();
         self.blink_again(cx);
         replies

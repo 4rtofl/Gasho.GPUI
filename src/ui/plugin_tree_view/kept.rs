@@ -8,13 +8,15 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gasho_gpui::markdown::{self, Block, Html};
 use gasho_gpui::plugin_tree::{NodeId, Part, SessionRef, Tree};
 use gasho_gpui::unified_diff;
-use gpui::{App, Entity, FocusHandle, Focusable, RenderImage, ScrollHandle, Window};
+use gpui::{App, Entity, FocusHandle, Focusable, RenderImage, ScrollHandle, Task, Window};
+use web_time::Instant;
 
 use super::super::MediaEntry;
 use super::super::anim::Slots;
@@ -25,7 +27,7 @@ use super::super::terminal;
 use super::board::Carried;
 use super::long::Heights;
 use super::talk::Talk;
-use super::{field_stop, markdown_key};
+use super::{Act, OnAct, field_stop, markdown_key};
 
 /// The list open in a view: a select's options, a menu's items.
 pub(in crate::ui) struct Open {
@@ -66,6 +68,22 @@ pub(in crate::ui) struct Shell {
     pub(in crate::ui) focus: FocusHandle,
 }
 
+/// The Markdown of a node, read off the window's thread: a comment of 65,536 letters can take seconds.
+struct Markdown {
+    /// The text it is read of.
+    of: String,
+    /// None while it is being read.
+    read: Option<Rc<[Block]>>,
+    /// What tells the view once it is.
+    _reading: Option<Task<()>>,
+}
+
+/// The key of a node, and which of its Markdowns: the node's own is the one of no name, a conversation's are its messages'.
+pub(in crate::ui) type MarkdownKey = (String, String);
+
+/// A Markdown still being read.
+type Reading = Pin<Box<dyn Future<Output = Vec<Block>>>>;
+
 /// What was read of the texts of nodes, by the node, each with the text it is of.
 type ReadTexts<T> = RefCell<HashMap<String, (String, Rc<T>)>>;
 
@@ -79,7 +97,13 @@ pub(in crate::ui) struct Kept {
     /// The scrollers in it: by their node, and which of the node's.
     scrolls: RefCell<HashMap<(String, usize), ScrollHandle>>,
     heights: RefCell<HashMap<String, Rc<RefCell<Heights>>>>,
-    blocks: ReadTexts<[Block]>,
+    /// The Markdowns in it: by their node, and which of the node's.
+    markdowns: RefCell<HashMap<MarkdownKey, Markdown>>,
+    /// Until when the drawing going on waits for its Markdowns to be read, once it has one to wait for.
+    pub(in crate::ui) waits_until: Cell<Option<Instant>>,
+    /// No Markdown is read in time.
+    #[cfg(test)]
+    pub(in crate::ui) slow: Cell<bool>,
     diffs: ReadTexts<[unified_diff::File]>,
     widths: RefCell<HashMap<String, Rc<[f32]>>>,
     /// The images it shows, by their `src`.
@@ -111,7 +135,7 @@ impl Kept {
         let there = |key: &str| tree.node_of(key).is_some();
         self.scrolls.borrow_mut().retain(|(key, _), _| there(key));
         self.heights.borrow_mut().retain(|key, _| there(key));
-        self.blocks.borrow_mut().retain(|key, _| there(key));
+        self.markdowns.borrow_mut().retain(|(key, _), _| there(key));
         self.diffs.borrow_mut().retain(|key, _| there(key));
         self.widths.borrow_mut().clear();
         let mut open = self.open.borrow_mut();
@@ -135,9 +159,16 @@ impl Kept {
         let shows = |src: &str| {
             tree.nodes.iter().enumerate().any(|(id, node)| match &node.part {
                 Part::Image { src: of, .. } => of == src,
-                // Written otherwise there, as with `&amp;`, it is read as the text is.
+                // Written otherwise there, as with `&amp;`, it is told once the text is read.
                 Part::Markdown(text) => {
-                    text.contains(src) || markdown::shows_image(&self.blocks_of(tree.state_key(id), text), src)
+                    text.contains(src)
+                        || (self
+                            .markdowns
+                            .borrow()
+                            .get(&(tree.state_key(id).to_owned(), String::new())))
+                        .filter(|markdown| markdown.of == *text)
+                        .and_then(|markdown| markdown.read.as_ref())
+                        .is_some_and(|blocks| markdown::shows_image(blocks, src))
                 }
                 _ => false,
             })
@@ -181,9 +212,71 @@ impl Kept {
         self.heights.borrow_mut().entry(key.to_owned()).or_default().clone()
     }
 
-    /// `text`, the Markdown of the node kept by `key`, read: once for as long as it is the same.
-    pub(super) fn blocks_of(&self, key: &str, text: &str) -> Rc<[Block]> {
-        read(&self.blocks, key, text, || markdown::parse(text, Html::Skip).into())
+    /// `text`, the Markdown `key`, read: once for as long as it is the same. As it is written while
+    /// it is being read, which `act` is told the end of.
+    pub(super) fn blocks_of(&self, key: MarkdownKey, text: &str, act: &OnAct, cx: &App) -> Rc<[Block]> {
+        if let Some(markdown) = self.markdowns.borrow().get(&key) {
+            match &markdown.read {
+                Some(blocks) if markdown.of == text => return blocks.clone(),
+                Some(_) => {}
+                // One text at a time: another given meanwhile is read once this one, then let go of, is.
+                None => return markdown::as_written(text).into(),
+            }
+        }
+        let (read, reading) = match self.read_soon(text, cx) {
+            Ok(blocks) => (Some(Rc::from(blocks)), None),
+            Err(rest) => {
+                let (act, key) = (act.clone(), key.clone());
+                let reading = cx.spawn(async move |cx| {
+                    let blocks = rest.await;
+                    cx.update(|cx| act(Act::MarkdownRead(key, blocks), cx));
+                });
+                (None, Some(reading))
+            }
+        };
+        let blocks = read.clone().unwrap_or_else(|| markdown::as_written(text).into());
+        let markdown = Markdown {
+            of: text.to_owned(),
+            read,
+            _reading: reading,
+        };
+        self.markdowns.borrow_mut().insert(key, markdown);
+        blocks
+    }
+
+    /// The Markdown `key`, which was being read, is `blocks`.
+    pub(in crate::ui) fn markdown_read(&self, key: &MarkdownKey, blocks: Vec<Block>) {
+        if let Some(markdown) = self.markdowns.borrow_mut().get_mut(key) {
+            markdown.read = Some(blocks.into());
+        }
+    }
+
+    /// The Markdown `text`, if it is read within what is left of the time this drawing waits: 10 ms for all of its texts.
+    #[cfg(not(target_family = "wasm"))]
+    fn read_soon(&self, text: &str, cx: &App) -> Result<Vec<Block>, Reading> {
+        #[cfg(test)]
+        if !self.slow.get() {
+            return Ok(markdown::parse(text, Html::Skip));
+        }
+        let of = text.to_owned();
+        let reading = cx
+            .background_executor()
+            .spawn(async move { markdown::parse(&of, Html::Skip) });
+        if cfg!(test) {
+            return Err(Box::pin(reading));
+        }
+        let now = Instant::now();
+        let until = (self.waits_until.get()).unwrap_or(now + std::time::Duration::from_millis(10));
+        self.waits_until.set(Some(until));
+        cx.foreground_executor()
+            .block_with_timeout(until.saturating_duration_since(now), reading)
+            .map_err(|rest| Box::pin(rest) as Reading)
+    }
+
+    /// A page has one thread, the window's.
+    #[cfg(target_family = "wasm")]
+    fn read_soon(&self, text: &str, _: &App) -> Result<Vec<Block>, Reading> {
+        Ok(markdown::parse(text, Html::Skip))
     }
 
     pub(super) fn diff_of(&self, key: &str, text: &str) -> Rc<[unified_diff::File]> {

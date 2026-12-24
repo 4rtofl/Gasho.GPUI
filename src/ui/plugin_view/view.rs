@@ -609,6 +609,10 @@ impl PluginView {
             Act::LiftCard(board, card) => self.lift_card(tree, board, card, cx),
             Act::CarryCard(board, way) => self.carry_card(tree, board, way, cx),
             Act::PutCard(board) => self.put_card(tree, board, cx),
+            Act::MarkdownRead(key, blocks) => {
+                self.kept.markdown_read(&key, blocks);
+                cx.notify();
+            }
         }
     }
 
@@ -788,6 +792,7 @@ impl Render for PluginView {
                 .take_if(|carried| carried.by == By::Pointer);
         }
         self.follow_ctrl_enter(cx);
+        self.kept.waits_until.set(None);
         #[cfg(test)]
         self.kept.made.set(0);
         let drawn = match (&self.tree, &self.trouble) {

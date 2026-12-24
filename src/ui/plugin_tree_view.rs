@@ -28,6 +28,7 @@ mod texts;
 
 use std::rc::Rc;
 
+use gasho_gpui::markdown::Block;
 pub(super) use gasho_gpui::plugin_tree::ButtonStyle;
 use gasho_gpui::plugin_tree::{Align, Dropped, Gap, NodeId, Part, SessionRef, Tone, Tree, UNKNOWN_PART, ViewState};
 use gpui::{AnyElement, App, Div, Entity, FontWeight, Pixels, Rgba, SharedString, Window, div, prelude::*, px};
@@ -94,6 +95,8 @@ pub(super) enum Act {
     CarryCard(NodeId, Way),
     /// The card carried on the board put down where it is.
     PutCard(NodeId),
+    /// The Markdown of this key was read.
+    MarkdownRead(kept::MarkdownKey, Vec<Block>),
 }
 
 pub(super) type OnAct = Rc<dyn Fn(Act, &mut App)>;
