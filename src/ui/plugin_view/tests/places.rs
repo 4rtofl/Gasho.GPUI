@@ -40,9 +40,20 @@ fn screen(
     plugins: Value,
 ) -> (Entity<Root>, &mut VisualTestContext, impl Fn() -> Option<Value> + use<>) {
     let (root, cx, sent) = window(app);
-    says(&root, json!({"type": "machine", "machine": m1(more)}), cx);
+    tells(&root, m1(more), cx);
     has(&root, plugins, cx);
     (root, cx, sent)
+}
+
+/// gasho-hub tells of the working server `machine`, as before its first snapshot: after it, the app icon's badge follows the
+/// sessions, over a D-Bus connection whose thread the scheduler of the tests does not allow.
+fn tells(root: &Entity<Root>, machine: Value, cx: &mut VisualTestContext) {
+    root.update(cx, |root, cx| {
+        root.live_mut().unwrap().machines.received = false;
+        root.ws_event(hub_event(json!({"type": "machine", "machine": machine})), cx);
+        root.live_mut().unwrap().machines.received = true;
+    });
+    cx.run_until_parked();
 }
 
 /// gasho-hub tells of `plugins`.
@@ -167,20 +178,19 @@ fn what_a_plugin_adds_to_the_header_is_pressed_and_read_again() {
 fn the_header_is_read_again_as_the_session_s_state_changes(app: &mut TestAppContext) {
     let (root, cx, sent) = screen(app, json!({}), json!([header_kit()]));
     gives(&root, &read(&sent, "session-header"), one(button("前", "a")), cx);
-    let machine = |more: Value| json!({"type": "machine", "machine": m1(more)});
-    says(&root, machine(json!({"lastActivityAt": 5})), cx);
+    tells(&root, m1(json!({"lastActivityAt": 5})), cx);
     assert_eq!(sent(), None);
-    says(&root, machine(json!({"status": "busy", "lastActivityAt": 6})), cx);
+    tells(&root, m1(json!({"status": "busy", "lastActivityAt": 6})), cx);
     gives(&root, &read(&sent, "session-header"), one(button("後", "a")), cx);
 
-    let mut away = machine(json!({"status": "busy"}));
-    away["machine"]["connected"] = json!(false);
-    says(&root, away, cx);
+    let mut away = m1(json!({"status": "busy"}));
+    away["connected"] = json!(false);
+    tells(&root, away, cx);
     let mut offline = header_kit();
     offline["daemon"] = json!({"m1": {"state": "offline"}});
     has(&root, json!([offline]), cx);
     assert!(bounds("meta-plugin-kit", cx).is_some());
-    says(&root, machine(json!({"status": "busy"})), cx);
+    tells(&root, m1(json!({"status": "busy"})), cx);
     has(&root, json!([header_kit()]), cx);
     gives(&root, &read(&sent, "session-header"), one(button("また", "a")), cx);
 
@@ -290,11 +300,7 @@ fn what_a_plugin_adds_is_not_asked_for_while_the_window_is_not_seen(app: &mut Te
     for _ in 0..3 {
         refresh(&root, cx);
     }
-    says(
-        &root,
-        json!({"type": "machine", "machine": m1(json!({"status": "busy"}))}),
-        cx,
-    );
+    tells(&root, m1(json!({"status": "busy"})), cx);
     redraw(&root, cx);
     assert_eq!(sent(), None);
     assert!(bounds("meta-plugin-kit", cx).is_some() && bounds("tab-plugin-kit-board-tab=a", cx).is_some());
@@ -319,8 +325,11 @@ fn a_full_page_is_as_wide_as_the_screen_inside_its_margins(app: &mut TestAppCont
             page: id.into(),
             ..PagePlace::default()
         };
-        root.update(cx, |root, cx| root.go(Route::Plugin(place), cx));
-        redraw(&root, cx);
+        // Opened anew, though it is the one open.
+        for route in [Route::Home, Route::Plugin(place)] {
+            root.update(cx, |root, cx| root.go(route, cx));
+            redraw(&root, cx);
+        }
         let wire = loop {
             let wire = sent().expect("the page is asked for");
             if wire["type"] == "plugin.view.render" {
@@ -416,8 +425,7 @@ fn the_buttons_of_the_panels_go_by_their_order_and_their_when(app: &mut TestAppC
             "meta-plugin-kit-late"
         ]
     );
-    let machine = |more: Value| json!({"type": "machine", "machine": m1(more)});
-    says(&root, machine(json!({})), cx);
+    tells(&root, m1(json!({})), cx);
     redraw(&root, cx);
     assert_eq!(
         over(&ids, cx),
@@ -430,7 +438,7 @@ fn the_buttons_of_the_panels_go_by_their_order_and_their_when(app: &mut TestAppC
     );
     // A folder that holds a repository on GitHub counts as one.
     let repos = json!([{"path": "app", "github": github()}, {"path": "lib"}]);
-    says(&root, machine(json!({"repos": repos})), cx);
+    tells(&root, m1(json!({"repos": repos})), cx);
     redraw(&root, cx);
     assert!(bounds("meta-plugin-kit-list", cx).is_some());
 }
@@ -496,12 +504,12 @@ fn the_buttons_of_the_panels_for_an_agent_are_over_its_sessions_alone(app: &mut 
         (json!({"agent": "codex", "github": github()}), "bdef"),
         (json!({"agent": "antigravity", "github": github()}), "cdef"),
     ] {
-        says(&root, json!({"type": "machine", "machine": m1(more.clone())}), cx);
+        tells(&root, m1(more.clone()), cx);
         redraw(&root, cx);
         assert_eq!(shown(cx), expected, "{more}");
     }
 
-    says(&root, json!({"type": "machine", "machine": m1(json!({}))}), cx);
+    tells(&root, m1(json!({})), cx);
     let b = PluginAt {
         plugin: "kit".into(),
         id: "b".into(),
@@ -536,7 +544,7 @@ fn a_panel_goes_on_beside_the_sessions_its_button_is_over(app: &mut TestAppConte
             .as_object_mut()
             .unwrap()
             .extend(s2.as_object().unwrap().clone());
-        json!({"type": "machine", "machine": machine})
+        machine
     };
     let goes_on = |id: &str, to: &str, cx: &mut VisualTestContext| {
         root.update(cx, |root, cx| root.open_session("m1", "s1", cx));
@@ -558,13 +566,13 @@ fn a_panel_goes_on_beside_the_sessions_its_button_is_over(app: &mut TestAppConte
         (json!({"agent": "claude"}), [true, false, true]),
         (json!({"agent": "codex", "github": github()}), [false, true, true]),
     ] {
-        says(&root, sessions(s2.clone()), cx);
+        tells(&root, sessions(s2.clone()), cx);
         assert_eq!(["claude", "github", "any"].map(|id| goes_on(id, "s2", cx)), on, "{s2}");
     }
     assert!(!goes_on("any", "s9", cx), "started just now");
 
     has(&root, panels("2.1"), cx);
-    says(&root, sessions(json!({"agent": "codex"})), cx);
+    tells(&root, sessions(json!({"agent": "codex"})), cx);
     assert_eq!(["claude", "github", "any"].map(|id| goes_on(id, "s2", cx)), [true; 3]);
 }
 

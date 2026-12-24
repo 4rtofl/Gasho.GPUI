@@ -182,7 +182,12 @@ fn draws_issues(
     let nodes = json!([pressing("ほか", "to", json!({"tag": "open", "val": opens}))]);
     let mut view = None;
     while let Some(wire) = sent() {
-        if wire["type"] == "plugin.view.render" && wire["view"]["id"] == "issues" {
+        let instance = wire["instance"].as_str().unwrap_or_default();
+        // One asked for before may be closed by now.
+        let open = root.update(cx, |root, _| {
+            root.live_mut().unwrap().plugin_views.get(instance).is_some()
+        });
+        if open && wire["type"] == "plugin.view.render" && wire["view"]["id"] == "issues" {
             draws(root, &wire, header.clone(), nodes.clone(), cx);
             view = Some(view_of(root, &wire, cx));
         }
@@ -316,7 +321,7 @@ fn beside_a_page_the_way_back_opens_the_panel_and_a_button_to_it_closes_it(app: 
 }
 
 /// The render asked for last.
-fn render_last(sent: &impl Fn() -> Option<Value>) -> Value {
+pub(super) fn render_last(sent: &impl Fn() -> Option<Value>) -> Value {
     let asked = std::iter::from_fn(sent).filter(|wire| wire["type"] == "plugin.view.render");
     asked.last().expect("a view is asked for")
 }
@@ -356,6 +361,37 @@ fn the_end_of_a_header_goes_under_a_title_with_no_room(app: &mut TestAppContext)
     }
     assert!(beside[0], "beside it with room for both");
     assert_eq!(beside.last(), Some(&false), "under it without");
+}
+
+/// 4rtofl/Gasho.GPUI#852 (12): beside a title that has its own width, it stays there however narrow the panel and the page
+/// are.
+#[gpui::test]
+fn the_end_of_a_header_stays_beside_a_short_title(app: &mut TestAppContext) {
+    let both = json!({"page": [{"id": "wide", "label": "広い", "layout": "full"}, {"id": "plain", "label": "ふつう"}],
+        "sessionPanel": [{"id": "list", "label": "会議"}]});
+    let (root, cx, sent) = with(app, json!([kit(both)]));
+    let header = json!({"title": "会議", "subtitle": "きょう", "actions": [0]});
+    let nodes = json!([action("足す", "add")]);
+    let beside = |at: &str, cx: &mut VisualTestContext| {
+        let (words, end) = (bounds(WORDS, cx).unwrap(), bounds(ACTIONS, cx).unwrap());
+        assert!(
+            end.top() < words.bottom() && end.left() >= words.right(),
+            "{at}: {words:?} {end:?}"
+        );
+        words.size.width
+    };
+    let at = bounds("meta-plugin-kit-list", cx).unwrap();
+    click(&root, at, cx);
+    root.update(cx, |root, _| root.panel_width = Some(300.));
+    draws(&root, &render(&sent), header.clone(), nodes.clone(), cx);
+    assert!(beside("list", cx) < px(256.));
+
+    cx.simulate_resize(size(px(320.), px(700.)));
+    for id in ["wide", "plain"] {
+        go(&root, page("kit", id, &[]), cx);
+        draws(&root, &render_last(&sent), header.clone(), nodes.clone(), cx);
+        assert!(beside(id, cx) < px(256.));
+    }
 }
 
 /// 4rtofl/Gasho.GPUI#852 (7): a header takes the place of a page's label; that of a page as wide as the screen reaches
