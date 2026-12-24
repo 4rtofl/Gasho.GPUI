@@ -164,7 +164,7 @@ impl Root {
     }
 
     /// The screen changed: the views that lead somewhere are drawn again as it is another, which may be there.
-    pub(super) fn tell_plugin_views_where(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn tell_plugin_views_where(&mut self, cx: &mut Context<Self>) {
         let now = self.place();
         let Some(live) = self.live_mut() else { return };
         if live.plugin_views.shown_at == now {

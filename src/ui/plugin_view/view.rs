@@ -511,7 +511,7 @@ impl PluginView {
             plugin: self.key.plugin.clone(),
             view: self.open.id.clone(),
             of: match &self.open.view_for {
-                ViewFor::Gasho => OwnerOf::Plugin,
+                ViewFor::Gasho | ViewFor::On { .. } => OwnerOf::Plugin,
                 ViewFor::Session { machine, session_id } => OwnerOf::Session {
                     machine: machine.clone(),
                     session_id: session_id.clone(),

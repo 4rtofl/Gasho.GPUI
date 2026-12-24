@@ -15,7 +15,6 @@ use gasho_gpui::{config, local_time, usage};
 use gpui::{Context, Task};
 
 use super::super::{Live, Root};
-use super::PluginView;
 
 /// How long the app is out of sight before the plugins are told.
 const UNSEEN: Duration = Duration::from_secs(10);
