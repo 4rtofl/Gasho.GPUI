@@ -38,6 +38,10 @@ src/reply_visual.rs
 src/reply_visual/check.rs
 src/reply_visual/table.rs
 src/schedule.rs
+src/self_update.rs
+src/self_update/check.rs
+src/self_update/replace.rs
+src/self_update/unpack.rs
 src/senju.rs
 src/session.rs
 src/state.rs
@@ -127,6 +131,7 @@ src/ui/trial/canary.rs
 src/ui/trial/stable.rs
 src/ui/unanswered.rs
 src/ui/undo_toast.rs
+src/ui/update_band.rs
 src/ui/week_pace.rs
 src/usage.rs
 src/web_host.rs
