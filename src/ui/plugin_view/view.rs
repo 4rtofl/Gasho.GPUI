@@ -14,7 +14,7 @@ use std::time::Duration;
 use gasho_gpui::hub;
 use gasho_gpui::plugin_host::asset_of;
 use gasho_gpui::plugin_tree::{FieldKind, Part, Press, SessionRef, Tree, ViewState, number_text};
-use gasho_gpui::plugin_views::{Contributed, Events, Renders, Source, ViewKey, ViewOpen, ViewParts};
+use gasho_gpui::plugin_views::{Contributed, Events, Renders, STARTING, Source, ViewKey, ViewOpen, ViewParts};
 use gpui::{
     AnyElement, AnyView, App, Canvas, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
     MouseButton, MouseDownEvent, Pixels, ScrollHandle, StyleRefinement, Subscription, Task, WeakEntity, Window, canvas,
@@ -894,18 +894,14 @@ impl PluginView {
                 }),
             )
         });
+        // A part that starts is waited for: nothing went wrong.
+        let color = if why == STARTING { MUTED_FG() } else { rgb(RED_400) };
         div()
             .flex()
             .flex_wrap()
             .items_center()
             .gap(px(8.))
-            .child(
-                div()
-                    .min_w_0()
-                    .tw_text_sm()
-                    .text_color(rgb(RED_400))
-                    .child(why.to_owned()),
-            )
+            .child(div().min_w_0().tw_text_sm().text_color(color).child(why.to_owned()))
             .children(retry)
             .into_any_element()
     }

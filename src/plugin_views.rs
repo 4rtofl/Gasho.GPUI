@@ -64,6 +64,8 @@ impl Source {
 
 /// Why none of a view's parts can draw it.
 pub const NO_PART: &str = "この画面を出せる部分が、いま動いていません。";
+/// The same, while one of them starts.
+pub const STARTING: &str = "起動しています…";
 
 /// Whether this app runs `info`'s app part.
 #[cfg(not(target_family = "wasm"))]
@@ -164,8 +166,8 @@ pub fn drawn_on(
     }
 }
 
-/// Why none of the parts of a view for `machine` can draw it, as [`sources`] found none: what is wrong with its daemon
-/// part there, for a view a daemon part draws.
+/// Why none of the parts of a view for `machine` can draw it, as [`sources`] found none: one that starts, or what is
+/// wrong with its daemon part there, for a view a daemon part draws, or with any of them.
 pub fn no_part(
     info: &PluginInfo,
     contribution: &Contribution,
@@ -177,8 +179,22 @@ pub fn no_part(
         Some(parts) => parts.contains(&PartKind::Daemon),
         None => place_part == PartKind::Daemon,
     };
+    let by_hub = match &contribution.parts {
+        Some(parts) => parts.contains(&PartKind::Hub),
+        None => place_part == PartKind::Hub,
+    };
+    // In the order of the working servers, for the same one of several failed to be told of each time.
+    let there: Vec<_> = (machines.iter())
+        .filter(|m| by_daemon && machine.is_none_or(|of| of == m.id))
+        .filter_map(|m| info.daemon.get(&m.id))
+        .map(|daemon| (daemon.state, daemon.error.as_deref()))
+        .chain((info.hub.iter().filter(|_| by_hub)).map(|hub| (hub.state, hub.error.as_deref())))
+        .collect();
+    if there.iter().any(|(state, _)| *state == PluginDaemonState::Stopped) {
+        return STARTING.to_owned();
+    }
     let Some(machine) = machine.filter(|_| by_daemon) else {
-        return NO_PART.to_owned();
+        return why_still(&there).to_owned();
     };
     let Some(server) = machines.iter().find(|m| m.id == machine) else {
         return "この画面の working server が見つかりません。".to_owned();
@@ -197,6 +213,23 @@ pub fn no_part(
         server.name,
         info.name()
     )
+}
+
+/// Why none of the parts that stand so draws a view of no working server's (gasho-web's `whyStill`).
+fn why_still<'a>(parts: &[(PluginDaemonState, Option<&'a str>)]) -> &'a str {
+    let any = |of: PluginDaemonState| parts.iter().any(|(state, _)| *state == of);
+    if any(PluginDaemonState::Failed) {
+        (parts.iter())
+            .filter(|(state, _)| *state == PluginDaemonState::Failed)
+            .find_map(|(_, error)| *error)
+            .unwrap_or("プラグインを動かせませんでした。")
+    } else if any(PluginDaemonState::Old) {
+        "gasho-daemon が古いので、このプラグインを動かせません。"
+    } else if any(PluginDaemonState::Offline) {
+        "working server がオフラインです。"
+    } else {
+        NO_PART
+    }
 }
 
 /// The values of `info`'s settings of scope "app" (each app keeps its own; this one keeps none yet): their defaults.
