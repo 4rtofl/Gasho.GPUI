@@ -210,7 +210,9 @@ fn the_header_of_a_tree_is_read_with_each_of_its_fields() {
 /// (that each is drawn is `every_icon_a_plugin_may_name_is_drawn` of src/ui/plugin_tree_view.rs).
 #[test]
 fn every_icon_the_wit_lists_has_a_name_here() {
-    let about = WIT.split_once("/// One of Gasho's icons, by its name:").unwrap().1;
+    // Git may check it out with the line ends of Windows.
+    let wit = WIT.replace("\r\n", "\n");
+    let about = wit.split_once("/// One of Gasho's icons, by its name:").unwrap().1;
     let about = about.split_once("record icon {").unwrap().0;
     let (quoted, list) = about.split_once("///\n").unwrap();
     let mut listed: Vec<&str> = quoted.split('"').skip(1).step_by(2).collect();
