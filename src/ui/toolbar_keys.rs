@@ -20,11 +20,12 @@
 //! Opened with the pointer, the model list lights the model picked, and the effort menu nothing; the pointer lights the
 //! row it comes onto, the model list's staying lit once it leaves.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gasho_gpui::attachment;
 use gasho_gpui::transcript_group::is_shell_input;
 use gpui::{App, FocusHandle, Keystroke, ScrollHandle, Window};
+use web_time::Instant;
 
 use super::focus_ring::focus_by_last_input;
 use super::pickers::{BACK, MORE, Pick, Pickers, Tool};

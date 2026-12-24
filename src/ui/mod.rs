@@ -43,15 +43,17 @@ mod launcher;
 mod lazy_rows;
 mod markdown_view;
 mod md_input;
+#[cfg(target_family = "wasm")]
+mod on_web;
 mod pages;
 mod palette;
 mod parts;
 mod peek_card;
 mod pick_text;
 mod pickers;
-#[cfg(feature = "canary")]
+#[cfg(all(feature = "canary", not(target_family = "wasm")))]
 mod plugin_tree_view;
-#[cfg(feature = "canary")]
+#[cfg(all(feature = "canary", not(target_family = "wasm")))]
 mod plugin_view;
 mod plugins;
 mod plugins_grid;
@@ -111,11 +113,11 @@ pub use parts::Shell;
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use egpui::OTPInput;
 use gasho_gpui::app_badge::AppBadge;
@@ -159,6 +161,7 @@ use gpui::{
     App, Bounds, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Keystroke, Pixels, ScrollHandle, SharedString,
     Task, Window, div, prelude::*, px,
 };
+use web_time::Instant;
 
 use composer::{PermissionCard, permission_card};
 use input::{HistoryNav, InputEvent, Nav, TextInput};
@@ -2392,8 +2395,10 @@ enum SidePanel {
 }
 
 pub struct Root {
-    agent: ureq::Agent,
-    download_agent: ureq::Agent,
+    agent: hub::Agent,
+    /// The page downloads the files sent on the web ([`Self::keep_sent_file`]).
+    #[cfg(not(target_family = "wasm"))]
+    download_agent: hub::Agent,
     path: Result<PathBuf, String>,
     screen: Screen,
     /// The fields, by [`URL`], [`NAME`], [`INPUT`], [`FOLDER`], [`LAUNCH_NAME`], [`RENAME`], [`PALETTE`],
@@ -2537,6 +2542,9 @@ pub struct Root {
     /// How many sessions wait for a confirmation, on the app icon.
     app_badge: AppBadge,
     desktop: desktop_notices::Show,
+    /// The id of the notification pressed, until its session opened ([`Self::open_pressed_notification`]).
+    #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+    pressed_notification: Option<String>,
     settings: settings::Settings,
     accounts: accounts::Accounts,
     automations: automations::Automations,
@@ -2688,6 +2696,7 @@ impl Root {
         cx.observe_self(Self::parts_changed).detach();
         let mut root = Self {
             agent: hub::agent(),
+            #[cfg(not(target_family = "wasm"))]
             download_agent: hub::download_agent(),
             path,
             screen: Screen::Connecting,
@@ -2766,6 +2775,8 @@ impl Root {
             plugins: plugins::Plugins::new(cx),
             app_badge: AppBadge::default(),
             desktop: desktop_notices::os(cx),
+            #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+            pressed_notification: None,
             settings,
             accounts: accounts::Accounts::default(),
             automations: automations::Automations::new(cx),
@@ -2777,6 +2788,8 @@ impl Root {
             parts: parts::Parts::new(cx),
         };
         root.restore_sidebar(kept);
+        #[cfg(target_family = "wasm")]
+        on_web::follow(cx);
         root.connect(cx);
         root
     }
@@ -2831,10 +2844,10 @@ impl Root {
     }
 
     /// Runs `work` off the window's thread, then `done` with its result.
-    fn run<T: Send + 'static>(
+    fn run<T: Send + 'static, F: Future<Output = Result<T, Error>> + Send>(
         &mut self,
         cx: &mut Context<Self>,
-        work: impl FnOnce(&ureq::Agent, &Path) -> Result<T, Error> + Send + 'static,
+        work: impl FnOnce(hub::Agent, PathBuf) -> F + Send + 'static,
         done: impl FnOnce(&mut Self, Result<T, Error>, &mut Context<Self>) + 'static,
     ) {
         if self.task.is_some() {
@@ -2844,7 +2857,7 @@ impl Root {
         let path = self.path.clone();
         let work = cx
             .background_executor()
-            .spawn(async move { work(&agent, &path.map_err(Error::Other)?) });
+            .spawn(async move { work(agent, path.map_err(Error::Other)?).await });
         self.task = Some(cx.spawn(async move |this, cx| {
             let result = work.await;
             this.update(cx, |this, cx| {
@@ -2859,7 +2872,11 @@ impl Root {
 
     fn connect(&mut self, cx: &mut Context<Self>) {
         self.screen = Screen::Connecting;
-        self.run(cx, session::connect, Self::connect_done);
+        self.run(
+            cx,
+            |agent, path| async move { session::connect(&agent, &path).await },
+            Self::connect_done,
+        );
     }
 
     fn connect_done(&mut self, result: Result<Option<Connected>, Error>, cx: &mut Context<Self>) {
@@ -2894,7 +2911,7 @@ impl Root {
         self.screen = Screen::Connecting;
         self.run(
             cx,
-            move |agent, path| session::reconnect(agent, path, &url),
+            move |agent, path| async move { session::reconnect(&agent, &path, &url).await },
             Self::connect_done,
         );
     }
@@ -2925,7 +2942,7 @@ impl Root {
         self.message = None;
         self.run(
             cx,
-            move |agent, path| session::pair(agent, path, &url, &name, &code),
+            move |agent, path| async move { session::pair(&agent, &path, &url, &name, &code).await },
             |this, result, cx| match result {
                 Ok(connected) => {
                     if let Some(code) = &this.code {
@@ -2971,11 +2988,11 @@ impl Root {
             client = live.ws.take().map(|(client, _events)| client);
             live.link = Link::Stopped;
         }
-        let logout = move |agent: &ureq::Agent, path: &Path| {
+        let logout = move |agent: hub::Agent, path: PathBuf| async move {
             if let Some(client) = client {
                 client.join();
             }
-            session::logout(agent, path)
+            session::logout(&agent, &path).await
         };
         self.panel_connection_lost(cx);
         self.settings.connection_lost();
@@ -3065,7 +3082,7 @@ impl Root {
             ws::Options::default(),
             self.agent.clone(),
             move |event| {
-                tx.send_blocking(event).ok();
+                tx.try_send(event).ok();
             },
         );
         let client = match client {
@@ -3138,6 +3155,8 @@ impl Root {
         if after.restore {
             self.restore_selected(cx);
         }
+        #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+        self.open_pressed_notification(cx);
         // A session has come to the worktree open without one (started elsewhere): it opens, as on gasho-web.
         if let Screen::Connected(live) = &self.screen
             && live.launcher.is_none()
@@ -4044,7 +4063,7 @@ impl Root {
         match at {
             ReplyImage::Web(url) => {
                 let agent = self.agent.clone();
-                self.spawn_image(url.clone(), move || hub::fetch_web_image(&agent, &url), cx);
+                self.spawn_image(url.clone(), async move { hub::fetch_web_image(&agent, &url).await }, cx);
             }
             ReplyImage::Local { abs, rel: None } => self.spawn_media(abs, cx),
             ReplyImage::Local { abs, rel: Some(rel) } => self.ask_reply_file(abs, rel, cx),
@@ -4151,7 +4170,7 @@ impl Root {
         let at = path.clone();
         self.spawn_image(
             path,
-            move || hub::fetch_media(&agent, &server, &device, &machine, &session_id, &at),
+            async move { hub::fetch_media(&agent, &server, &device, &machine, &session_id, &at).await },
             cx,
         );
     }
@@ -4161,7 +4180,7 @@ impl Root {
     fn spawn_image(
         &mut self,
         key: String,
-        read: impl FnOnce() -> Result<hub::Media, hub::Error> + Send + 'static,
+        read: impl Future<Output = Result<hub::Media, hub::Error>> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
         self.next_media += 1;
@@ -4175,7 +4194,7 @@ impl Root {
             .insert(key.clone(), MediaEntry::Loading(generation));
         let svg_renderer = cx.svg_renderer();
         let work = cx.background_executor().spawn(async move {
-            match read() {
+            match read.await {
                 Ok(media) => decoded(&key, &media.mime, media.bytes, svg_renderer),
                 Err(e) => {
                     eprintln!("画像を読めませんでした（{key}）: {e}");
@@ -4989,6 +5008,12 @@ impl Root {
             );
             return;
         }
+        self.pick_files(machine, session_id, cx);
+    }
+
+    /// Asks which files to attach, in the OS's dialog.
+    #[cfg(not(target_family = "wasm"))]
+    fn pick_files(&mut self, machine: String, session_id: String, cx: &mut Context<Self>) {
         let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
             directories: false,
@@ -5324,7 +5349,6 @@ impl Root {
 
     /// Prompts for a local destination and downloads a `SendUserFile` file from gasho-hub's `/media/`.
     fn save_sent_file(&mut self, path: String, cx: &mut Context<Self>) {
-        let agent = self.download_agent.clone();
         let op_id = self.next_op_id();
         let Screen::Connected(live) = &mut self.screen else {
             return;
@@ -5345,13 +5369,35 @@ impl Root {
         }
         let machine = detail.transcript.machine.clone();
         let session_id = detail.transcript.session_id.clone();
-        let suggested = attachment::remote_file_name(&path).to_owned();
         detail.saving_file = Some((op_id, path.clone()));
         detail.error = None;
         detail.notice = None;
-        let dir = default_download_dir();
-        let rx = cx.prompt_for_new_path(&dir, Some(&suggested));
         cx.notify();
+        let file = SentFile {
+            op_id,
+            server,
+            device,
+            machine,
+            session_id,
+            path,
+        };
+        self.keep_sent_file(file, cx);
+    }
+
+    /// Asks where to keep `file` in the OS's dialog, and downloads it there.
+    #[cfg(not(target_family = "wasm"))]
+    fn keep_sent_file(&mut self, file: SentFile, cx: &mut Context<Self>) {
+        let SentFile {
+            op_id,
+            server,
+            device,
+            machine,
+            session_id,
+            path,
+        } = file;
+        let agent = self.download_agent.clone();
+        let dir = default_download_dir();
+        let rx = cx.prompt_for_new_path(&dir, Some(attachment::remote_file_name(&path)));
         cx.spawn(async move |this, cx| {
             let picked = match rx.await {
                 Ok(Ok(Some(dest))) => dest,
@@ -5397,6 +5443,7 @@ impl Root {
                     &path_for_work,
                     &dest_for_work,
                 )
+                .await
             });
             let result = download.await;
             this.update(cx, |this, cx| {
@@ -5488,7 +5535,28 @@ impl Root {
     }
 }
 
+/// A `SendUserFile` file asked to be kept ([`Root::save_sent_file`]).
+struct SentFile {
+    /// What [`Detail::saving_file`] was asked with.
+    op_id: u64,
+    server: String,
+    device: config::Device,
+    machine: String,
+    session_id: String,
+    path: String,
+}
+
+/// The phone's name, as the page tells it.
+#[cfg(target_family = "wasm")]
+fn default_name() -> String {
+    gasho_gpui::web_host::device_name()
+        .map(|name| name.trim().to_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "Web".into())
+}
+
 /// The machine's name, which gasho-web lists the device by until it is renamed.
+#[cfg(not(target_family = "wasm"))]
 fn default_name() -> String {
     ["COMPUTERNAME", "HOSTNAME"]
         .iter()
@@ -5984,7 +6052,7 @@ impl Root {
         })
         .detach();
         move || {
-            clicked.send_blocking(()).ok();
+            clicked.try_send(()).ok();
         }
     }
 }
@@ -9150,6 +9218,7 @@ fn image_extension(format: gpui::ImageFormat) -> &'static str {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn default_download_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("XDG_DOWNLOAD_DIR").map(PathBuf::from)
         && dir.is_dir()
@@ -9357,7 +9426,7 @@ mod tests {
                         },
                     )
                     .unwrap();
-                    root.connect_done(session::connect(&root.agent, &path), cx);
+                    root.connect_done(gasho_gpui::http::block_on(session::connect(&root.agent, &path)), cx);
                     let Screen::Connected(live) = &mut root.screen else {
                         panic!("a gasho-hub of another protocol is connected to");
                     };
@@ -9696,6 +9765,8 @@ mod tests {
             plugins: plugins::Plugins::new(cx),
             app_badge: AppBadge::default(),
             desktop: desktop_notices::os(cx),
+            #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+            pressed_notification: None,
             settings: settings::Settings::default(),
             accounts: accounts::Accounts::default(),
             automations: automations::Automations::new(cx),

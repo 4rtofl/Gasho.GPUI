@@ -62,15 +62,3 @@ pub const MODEL_CATALOG: bool = false;
 
 /// github-ref-cards:the numbers in a reply are not read: `#123` is text, and an address the link it was.
 pub const GITHUB_REF_CARDS: bool = false;
-
-/// wasm-plugins: no plugin's view is offered nor drawn, no app part is run (Gasho is built without wasmtime), and no
-/// command runs a component: the app starts, whatever its arguments.
-pub fn wasm_check(_args: &[String]) -> Option<i32> {
-    None
-}
-
-/// wasm-plugins: no view of a plugin's parts of plugin API 2 is drawn, so a card says as before that what it adds to
-/// the screens does not run here ([`crate::plugin::WEB_PART_NOTE`]).
-pub fn draws_plugin_views(_info: &crate::plugin::PluginInfo) -> bool {
-    false
-}

@@ -33,13 +33,26 @@ ael.Decision("handwritten_protocol_types") {
 
 ael.Decision("connection_on_its_own_thread") {
     title = "接続は画面と別のスレッドで"
-    statement = "/ws/client の接続は専用のスレッドで動き、届いたものをイベントとして画面に渡し、gpui を知らない。"
+    statement = "/ws/client の接続は、デスクトップでは専用のスレッドで動き、届いたものをイベントとして画面に渡し、gpui を知らない。"
     description = "4rtofl/Gasho.GPUI#19（PR #20）で、ws::Client を専用スレッドとチャネルで作った。画面は cx.spawn でイベントを受け、接続はタスクと一緒に捨てる。"
     rationale = "つなぎ直し・ping・送るものの待ち行列を、窓を開かない試験（tests/ws.rs）で、間隔を短くして確かめられる。画面の都合で接続が止まらない。"
     governs = [ref.component("hub_client"), ref.component("ui_support"), ref.component("platform")]
     motivated_by = [ref.requirement("pair_and_stay_connected"), ref.invariant("no_stale_commands_after_reconnect")]
     rejected_alternatives = {
         connect_in_gpui_executor = "接続の試験に窓と gpui の実行器が要り、画面の遅れがつなぎ直しや pong の待ちに響く。"
+    }
+}
+
+ael.Decision("page_does_the_io") {
+    title = "wasm32 の入出力はページに頼む"
+    statement = "wasm32 のアプリは、通信・保存・通知を自分でせず、ページの gashoHost に頼む。つなぎ直しは、別のスレッドではなくページのタスクで動かし、いつつなぐか・何を捨てるかは、時刻と出来事だけで決める Link（src/ws/link.rs）に分ける。"
+    description = "4rtofl/Gasho.Epic#1661、4rtofl/Gasho.GPUI#828。約束の正は docs/web-host.md。"
+    rationale = "ページの JavaScript は Cookie のヘッダーを付けられず、オリジンも gasho-hub と違うので、gasho-hub の Origin の確かめを緩めないと直にはつなげない。スレッドは、安定版の Rust では wasm32 で使えない。Link を分けたので、つなぎ直しの決まりは、デスクトップの cargo test で確かめられる。"
+    governs = [ref.component("web_host"), ref.component("hub_client"), ref.component("local_config"), ref.component("platform")]
+    motivated_by = [ref.requirement("runs_in_a_page"), ref.invariant("no_stale_commands_after_reconnect")]
+    rejected_alternatives = {
+        fetch_and_websocket_of_the_page = "gasho-hub に Cookie を送れず、Origin の確かめも緩めることになる。"
+        threads_with_shared_memory = "nightly の Rust と、cross-origin isolated なページが要る。"
     }
 }
 

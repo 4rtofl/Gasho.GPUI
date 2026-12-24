@@ -16,7 +16,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::{
     AbsoluteLength, Along, AnyElement, App, Axis, Bounds, CursorStyle, Div, Edges, Element, ElementId, EntityId,
@@ -24,6 +24,7 @@ use gpui::{
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Overflow, Pixels, Point, ScrollHandle, Size, Stateful,
     StatefulInteractiveElement, StyleRefinement, Styled, Window, fill, point, px, size,
 };
+use web_time::Instant;
 
 use super::anim::motion_reduced;
 use super::theme::{MUTED_FG, border_hover};

@@ -172,14 +172,14 @@ impl Root {
             cache_dir,
             data_dir,
             fetch: Arc::new(move |plugin, sha| {
-                gasho_gpui::hub::fetch_component(
+                gasho_gpui::http::block_on(gasho_gpui::hub::fetch_component(
                     &gasho_gpui::hub::download_agent(),
                     &server,
                     &device,
                     plugin,
                     sha,
                     app_part::MAX_COMPONENT,
-                )
+                ))
                 .map_err(|e| e.to_string())
             }),
             hub: Arc::new(UiHub(tx)),
