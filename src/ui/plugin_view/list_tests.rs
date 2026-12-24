@@ -175,11 +175,10 @@ fn a_picked_row_has_its_ground_under_all_of_it(app: &mut TestAppContext) {
     };
     let view = showing(&root, &sent, tree(true), cx);
     let drawn = grounds(&view, cx);
-    let [(off, round)] = drawn[..] else {
-        panic!("one ground: {drawn:?}");
-    };
-    assert!(off.iter().all(|off| off.abs() < 1.5), "{off:?}");
-    assert_eq!(round, RADIUS_LG);
+    // gpui draws a round one in several pieces, each with the bounds of the whole.
+    let all = |(off, _): &([f32; 4], f32)| off.iter().all(|off| off.abs() < 1.5);
+    assert!(!drawn.is_empty() && drawn.iter().all(all), "{drawn:?}");
+    assert!(drawn.iter().any(|(_, round)| *round == RADIUS_LG), "{drawn:?}");
     shows(&root, &view, &sent, tree(false), cx);
     assert!(grounds(&view, cx).is_empty());
 }
