@@ -1803,7 +1803,9 @@ impl TextInput {
         }
     }
 
-    fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    /// The button pressed on it, or on the frame it is drawn in: it has the keys, and what is written nearest there is
+    /// where the person types.
+    pub(super) fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.read_only {
             return;
         }

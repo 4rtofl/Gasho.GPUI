@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use gasho_gpui::plugin_tree::{Align, FieldKind, MenuEntry, Part, Press, SelectOption};
 use gpui::{
-    Animation, AnyElement, App, BoxShadow, Div, FocusHandle, KeyDownEvent, Pixels, Stateful, Window, div, point,
-    prelude::*, px, relative,
+    Animation, AnyElement, App, BoxShadow, Div, FocusHandle, KeyDownEvent, MouseButton, Pixels, Stateful, Window, div,
+    point, prelude::*, px, relative,
 };
 
 use super::super::anim::{self, HoverColorsExt, Motion};
@@ -503,21 +503,17 @@ impl Drawing {
                     )
                     .children(self.small_picture(image.as_deref(), 14.))
                     .child(div().min_w_0().child(summary.clone()));
+                let heading = self.changes(heading, ("disclosure", id), move || Act::Toggle(id), cx);
+                // The chevron, the icon and the picture, 4 px from what is after each.
+                let marks = 1 + usize::from(named.is_some()) + usize::from(image.is_some());
+                let before = 18. * marks as f32;
                 div()
                     .min_w_0()
                     .w_full()
                     .flex()
                     .flex_col()
                     .gap(px(4.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(8.))
-                            .child(self.changes(heading, ("disclosure", id), move || Act::Toggle(id), cx))
-                            .when(!trailing.is_empty(), |b| b.child(self.at_the_end(trailing, cx))),
-                    )
+                    .child(self.titled(heading, before, trailing, cx))
                     .when(open, |b| {
                         b.child(
                             div()
@@ -568,8 +564,17 @@ impl Drawing {
                 let wrong = problem.as_ref().or(error.as_ref());
                 let form = (self.tree.holding(id).next()).filter(|&form| self.tree.only_field(form) == Some(id));
                 let stop = self.kept.stops.stop(field_stop(key), cx);
+                let pressed = input.clone();
                 let control = stop
                     .drawn(framed().id(self.id("field", id)))
+                    .when(!*disabled, |b| {
+                        b.cursor_text()
+                            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                                pressed.update(cx, |input, cx| input.mouse_down(event, window, cx));
+                                // What is around it takes the keys else.
+                                window.prevent_default();
+                            })
+                    })
                     .py(px(6.))
                     .bg(BACKGROUND())
                     .flex()
