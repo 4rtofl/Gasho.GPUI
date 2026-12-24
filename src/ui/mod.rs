@@ -108,11 +108,17 @@ mod unanswered;
 mod undo_toast;
 #[cfg(all(test, target_os = "linux"))]
 mod unreadable_tests;
+#[cfg(not(target_family = "wasm"))]
+mod update_band;
+#[cfg(target_family = "wasm")]
+#[path = "no_updates.rs"]
+mod update_band;
 #[cfg(feature = "canary")]
 mod week_pace;
 pub mod window_controls;
 
 pub use parts::Shell;
+pub use update_band::Back;
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -1661,6 +1667,17 @@ impl Detail {
             .is_some_and(|a| !matches!(a, Answer::Failed(_)))
     }
 
+    /// Whether something is written in the card of a permission request (an answer to a question, what to change in a
+    /// plan, why a screen tool is refused) that was not taken yet.
+    #[cfg(not(target_family = "wasm"))]
+    fn answer_written(&self, cx: &App) -> bool {
+        self.forms
+            .iter()
+            .filter(|form| !matches!(self.answers.get(&form.permission_id), Some(Answer::Sent { .. })))
+            .flat_map(|form| &form.fields)
+            .any(|field| !field.read(cx).text().trim().is_empty())
+    }
+
     /// What gasho-web says of a command's result under the box: the error as the working server gave it, else `failed`,
     /// or the warning.
     fn said(&mut self, result: &CommandResult, failed: &'static str) {
@@ -2571,11 +2588,13 @@ pub struct Root {
     /// ([`gasho_gpui::trial::CTRL_ENTER_SEND`]).
     ctrl_enter_send: bool,
     window_active: bool,
+    /// The app's own updates.
+    updates: update_band::Updates,
     parts: parts::Parts,
 }
 
 impl Root {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(back: Option<Back>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let path = config::path().map_err(|e| e.to_string());
         // Gasho Canary starts from a copy of Gasho's settings, once, where none is set apart by `GASHO_GPUI_CONFIG`.
         if let Ok(path) = &path
@@ -2803,12 +2822,14 @@ impl Root {
             notify,
             ctrl_enter_send,
             window_active: window.is_window_active(),
+            updates: update_band::Updates::of_this_build(back),
             parts: parts::Parts::new(cx),
         };
         root.restore_sidebar(kept);
         #[cfg(target_family = "wasm")]
         on_web::follow(cx);
         root.connect(cx);
+        root.watch_updates(cx);
         root
     }
 
@@ -5856,6 +5877,7 @@ impl Render for Root {
                 live.protocol
                     .map(|mismatch| pages::render_protocol(mismatch, &live.route, self.sidebar.narrow, cx)),
             )
+            .children(self.render_update(cx))
             .children(
                 live.list_unread
                     .then(|| pages::render_list_unread(live, self.sidebar.narrow)),
@@ -9785,6 +9807,7 @@ mod tests {
             notify: config::Notify::default(),
             ctrl_enter_send: false,
             window_active: false,
+            updates: update_band::Updates::default(),
             parts: parts::Parts::new(cx),
         }
     }
