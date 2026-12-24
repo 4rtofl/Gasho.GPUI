@@ -72,7 +72,7 @@ use super::accounts::unified::{self, Provider};
 pub use account_add::AccountAdd;
 use bulk_remove::BulkRemove;
 #[cfg(feature = "canary")]
-pub use plugin_button::PluginButtonAsk;
+pub use plugin_button::{OverDetail, PluginAsks, PluginButtonAsk};
 pub use plugin_confirm::{PluginAsk, PluginConfirm};
 pub use reaction::ReactionDialog;
 pub use remove_in_turn::RemoveInTurn;
@@ -732,6 +732,15 @@ impl Dialog {
             return true;
         }
         matches!(self, Self::ScreenGrant(_))
+    }
+
+    /// The plugin whose detail is open under it, for what the view of its settings asks.
+    pub(super) fn over_detail(&self) -> Option<&str> {
+        #[cfg(feature = "canary")]
+        if let Self::PluginButton(asked) = self {
+            return asked.over.as_ref().map(|over| over.plugin.as_str());
+        }
+        None
     }
 
     /// Whether it asks to confirm what was picked (gasho-web's `AlertDialog`): its cancel has the focus as it opens.
@@ -3222,6 +3231,9 @@ impl Root {
 
     /// Closes the dialog open, unless something waits for its answer.
     pub(super) fn close_modal(&mut self, cx: &mut Context<Self>) {
+        if super::trial::back_to_plugin_detail(self, cx) {
+            return;
+        }
         let Some(live) = self.live_mut() else {
             return;
         };

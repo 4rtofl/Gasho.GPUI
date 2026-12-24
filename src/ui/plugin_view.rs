@@ -29,25 +29,43 @@
 //!
 //! What a view holds of the app's own (terminals, a conversation, the rows of sessions and worktrees) is in `embeds.rs`.
 //!
-//! What a handler asks of the screen is done in `screen.rs`: a place that is where one of `ScreenAction` leads fills in
-//! its arm there. The keys: a view's buttons and fields are reached by Tab where the place is, Esc closes the bubble
-//! or the panel, and a list open in a view first ([`PluginView::close_inner`]).
+//! What a plugin asks of the screen comes by `origin.rs`, which leaves out what would take the person from where they went
+//! themselves, and is done in `screen.rs` (`asks.rs` for what came with plugin API 2.2): a place that is where one of
+//! `ScreenAction` leads fills in its arm there. What the views are told of the app is `told.rs`'s. The keys: a view's
+//! buttons and fields are reached by Tab where the place is, Esc closes the bubble or the panel, and a list open in a
+//! view first ([`PluginView::close_inner`]).
 
+mod asks;
 mod bubble;
+mod deeds;
 #[cfg(all(test, target_os = "linux"))]
 mod embed_tests;
 mod embeds;
 pub(super) mod ends;
 mod layer;
 pub(super) mod list;
+#[cfg(all(test, target_os = "linux"))]
+mod list_tests;
+mod notices;
+mod on_device;
+mod opening;
+#[cfg(all(test, target_os = "linux"))]
+mod opening_tests;
+mod origin;
 pub(super) mod pages;
 mod panels;
 #[cfg(all(test, target_os = "linux"))]
 mod part_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod parts_2_tests;
 mod screen;
+mod shortcut;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
 pub(super) mod tiles;
+mod told;
+#[cfg(all(test, target_os = "linux"))]
+mod typing_tests;
 mod view;
 
 /// The app parts of the plugins, and their answers.
@@ -58,17 +76,21 @@ mod app;
 mod app;
 
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::Duration;
 
 use gasho_gpui::plugin::PluginInfo;
-use gasho_gpui::plugin_views::{self, Contributed, Source, ViewKey, ViewOpen, ViewParts};
+use gasho_gpui::plugin_drafts::Owner;
+use gasho_gpui::plugin_host::Ran;
+use gasho_gpui::plugin_views::{self, Contributed, Source, Tone, ViewKey, ViewOpen, ViewParts};
 use gasho_gpui::state::{ClientToHub, HubToClient};
-use gpui::{App, AppContext, Context, Entity, Subscription, Window};
-use serde_json::Value;
+use gpui::{App, AppContext, Context, Entity, FocusHandle, KeyDownEvent, Subscription, Window};
+use serde_json::{Value, json};
 
 use super::dialogs::{Dialog, PluginButtonAsk};
 use super::input::TextInput;
-use super::{Live, Root, Screen};
+use super::tab_stops::round_until;
+use super::{Live, Root, Screen, focus_ring};
 
 pub(super) use layer::Layer;
 // For the places of the views (4rtofl/Gasho.Epic#1678), which come after the bubble.
@@ -105,11 +127,19 @@ struct Held {
 /// The buttons and the tabs that open the views of their places, and what is drawn around them.
 pub(super) use panels::{buttons, heading, panel, tab_page, tabs};
 
+/// The drafts of a view on their way with a form, each by its key.
+type Drafts = Vec<(String, String)>;
+
 /// The plugins' views open on the screen, by instance, and what draws them.
 #[derive(Default)]
 pub(super) struct Views {
     open: HashMap<String, Held>,
     asked: HashMap<String, Asked>,
+    /// What the person did in a view that closed before it was answered, by the view and the event: whose view that was,
+    /// and the drafts on their way with it.
+    leaving: HashMap<(String, u64), (Owner, Drafts)>,
+    /// What this device keeps of them.
+    on_device: Option<Rc<on_device::OnDevice>>,
     /// What was sent to sessions from them.
     sends: embeds::Sends,
     /// How many were opened, for their instances.
@@ -118,9 +148,19 @@ pub(super) struct Views {
     bubble: bubble::Bubble,
     pages: pages::Pages,
     toasts: screen::Toasts,
+    notices: notices::Notices,
+    origins: origin::Origins,
+    told: told::Told,
+    sent: deeds::Sent,
+    /// Where the daemon parts ran last, for the views of a working server that is away.
+    ran: Ran,
     places: panels::Places,
     ends: ends::Ends,
     pub(super) list: list::SessionList,
+    /// The key that is down.
+    down: shortcut::Down,
+    /// Whose dialog shows over the app.
+    dialogs: layer::Dialogs,
     layer: Option<Entity<Layer>>,
 }
 
@@ -131,6 +171,33 @@ impl Views {
 
     fn all(&self) -> impl Iterator<Item = &Entity<PluginView>> {
         self.open.values().map(|held| &held.view)
+    }
+
+    /// Those that are on the screen, in the order they were opened: in the room [`Root`] keeps for them, in the bubble, in
+    /// a page, its panel or a tile, or in the conversation. Not those of the settings, which are in a dialog of Gasho's
+    /// own.
+    fn placed(&self, cx: &App) -> impl Iterator<Item = &Entity<PluginView>> {
+        let mut placed: Vec<_> = self.all().collect();
+        placed.retain(|&view| {
+            let of = view.read(cx);
+            of.room.get().is_some()
+                || self.bubble.view() == Some(of.instance.as_str())
+                || self.pages.shows(view)
+                || self.ends.has(view)
+        });
+        placed.sort_by_key(|view| view.entity_id());
+        placed.into_iter()
+    }
+
+    /// Whether the dialog of a view shows over the app.
+    pub(super) fn dialog_open(&self) -> bool {
+        self.dialogs.is_open()
+    }
+
+    /// The view whose dialog shows over the app.
+    fn with_dialog(&self) -> Option<(&Entity<PluginView>, layer::Showing)> {
+        let showing = self.dialogs.showing()?;
+        Some((self.get(&showing.instance)?, showing))
     }
 
     /// The text fields of the views open.
@@ -213,7 +280,12 @@ impl Root {
             live.plugin_views.opened
         );
         let app = (self.agent.clone(), cx.weak_entity());
-        let view = cx.new(|cx| PluginView::new(instance.clone(), key, label, item.clone(), open, app, cx));
+        let on_device = self.plugin_on_device();
+        let view = cx.new(|cx| {
+            let mut view = PluginView::new(instance.clone(), key, label, item.clone(), open, app, cx);
+            view.on_device = on_device;
+            view
+        });
         let said = cx.subscribe(&view, Self::plugin_view_said);
         self.live_mut()?.plugin_views.open.insert(
             instance.clone(),
@@ -230,17 +302,74 @@ impl Root {
         Some(view)
     }
 
+    /// `view` goes on as that of `item` for `open`, which are its own but for what it is opened with (its params, the id
+    /// /clear gave its session): whether it does. One of the first parts does not, which is told of them as it is made
+    /// alone.
+    pub(super) fn move_plugin_view(
+        &mut self,
+        view: &Entity<PluginView>,
+        item: &Contributed,
+        mut open: ViewOpen,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !view.read(cx).goes_on() || view.read(cx).item != *item {
+            return false;
+        }
+        let Some(live) = self.live_mut() else { return false };
+        let Some(info) = plugin(live, &item.plugin) else {
+            return false;
+        };
+        open.id.clone_from(&item.contribution.id);
+        open.settings = plugin_views::app_settings(info);
+        let key = ViewKey::new(&item.plugin, &open);
+        if live.plugin_views.all().any(|other| other.read(cx).key == key) {
+            return false;
+        }
+        if view.update(cx, |view, _| view.moved(key, open)) {
+            self.draw_plugin_view(&view.read(cx).instance.clone(), cx);
+        }
+        true
+    }
+
     /// The view `instance` is no longer shown: its part forgets it.
     pub(super) fn close_plugin_view(&mut self, instance: &str, cx: &mut Context<Self>) {
+        let view = self
+            .live_mut()
+            .and_then(|live| live.plugin_views.get(instance).cloned());
+        let Some(view) = view else { return };
+        // What was typed, and what waits for the answer to what was done before it, is told before that.
+        let (rest, done) = view.update(cx, |view, cx| {
+            view.leave(cx);
+            view.leaving()
+        });
+        let owner = view.read(cx).owner();
+        // Before they are sent: that may fail at once.
+        if let Some(live) = self.live_mut() {
+            let done = done
+                .into_iter()
+                .map(|(n, drafts)| ((instance.to_owned(), n), (owner.clone(), drafts)));
+            live.plugin_views.leaving.extend(done);
+        }
+        // One that is back and has not answered yet has no view of this instance to tell.
+        if !view.read(cx).away {
+            for (n, event) in rest {
+                self.send_plugin_event(&view, n, event, cx);
+            }
+        }
+        self.plugin_question_gone(instance, cx);
         let Some(live) = self.live_mut() else { return };
         let Some(held) = live.plugin_views.open.remove(instance) else {
             return;
         };
-        live.plugin_views.asked.retain(|_, asked| {
-            let (Asked::Render(of, _) | Asked::Event(of, _)) = asked;
-            of.as_str() != instance
-        });
-        leave_part(live, held.view.read(cx));
+        // What the person did in it is answered still, and what that asks is done.
+        (live.plugin_views.asked).retain(|_, asked| !matches!(asked, Asked::Render(of, _) if of.as_str() == instance));
+        let view = held.view.read(cx);
+        (live.plugin_views.origins).closed(instance, view.key.clone(), view.parts.current().cloned());
+        leave_part(live, view);
+        let asks = (live.plugin_views.dialogs.showing()).is_some_and(|showing| showing.instance == instance);
+        if asks || live.plugin_views.notices.has(instance) {
+            self.redraw_plugin_layer(cx);
+        }
         self.plugin_view_let_go(held.embeds, cx);
         // The field with the keys may have gone with it.
         cx.notify();
@@ -251,7 +380,8 @@ impl Root {
         let root = cx.weak_entity();
         let live = self.live_mut()?;
         if live.plugin_views.layer.is_none() {
-            live.plugin_views.layer = Some(cx.new(|_| Layer::new(root)));
+            let dialogs = live.plugin_views.dialogs.clone();
+            live.plugin_views.layer = Some(cx.new(|_| Layer::new(root, dialogs)));
             cx.notify();
         }
         live.plugin_views.layer.clone()
@@ -294,6 +424,17 @@ impl Root {
             return false;
         };
         let info = plugin(live, &view.read(cx).key.plugin).filter(|info| info.enabled);
+        let away = {
+            let of = view.read(cx);
+            let by_daemon = of.away || matches!(of.parts.current(), Some(Source::Daemon(_)));
+            let machine =
+                (of.open.view_for.machine()).and_then(|id| live.machines.list.iter().find(|machine| machine.id == id));
+            by_daemon
+                && of.tree.is_some()
+                && info
+                    .zip(machine)
+                    .is_some_and(|(info, machine)| live.plugin_views.ran.away(info, machine))
+        };
         let (sources, why) = {
             let of = view.read(cx);
             let (item, machine) = (&of.item, of.open.view_for.machine());
@@ -310,6 +451,12 @@ impl Root {
                 None => (Vec::new(), Some(plugin_views::NO_PART.to_owned())),
             }
         };
+        if sources.is_empty() && away {
+            if view.read(cx).parts.current().is_some() || !view.read(cx).away {
+                view.update(cx, |view, cx| view.went_away(cx));
+            }
+            return false;
+        }
         let kept = (view.read(cx).parts.current()).and_then(|now| sources.iter().position(|source| source == now));
         if kept.is_none() {
             leave_part(live, view.read(cx));
@@ -333,13 +480,15 @@ impl Root {
     /// Asks the part that draws the view for its tree: once more after the one on its way, if one is.
     fn draw_plugin_view(&mut self, instance: &str, cx: &mut Context<Self>) {
         let narrow = self.sidebar.narrow;
-        let Some(live) = self.live_mut() else { return };
-        let Some(view) = live.plugin_views.get(instance).cloned() else {
-            return;
-        };
+        let view = self
+            .live_mut()
+            .and_then(|live| live.plugin_views.get(instance).cloned());
+        let Some(view) = view else { return };
         let Some(source) = view.read(cx).parts.current().cloned() else {
             return;
         };
+        let told = self.plugin_told(&view.read(cx).key.plugin);
+        let Some(live) = self.live_mut() else { return };
         let kept = (live.plugin_views.all())
             .filter(|other| **other != view)
             .map(|other| other.read(cx))
@@ -349,7 +498,8 @@ impl Root {
             view.update(cx, |view, cx| view.trouble(TOO_MANY.into(), cx));
             return;
         }
-        let Some(n) = view.update(cx, |view, _| view.ask(narrow)) else {
+        let session = told::session_key(live, &view.read(cx).open.view_for);
+        let Some(n) = view.update(cx, |view, _| view.ask(narrow, session)) else {
             return;
         };
         let (plugin, open) = {
@@ -362,14 +512,26 @@ impl Root {
             }
             return;
         }
+        // The fields of its own that this device has a draft of, which go with what it is told of the app.
+        let drafts = match &told {
+            Some(_) => self.plugin_draft_keys(&view.read(cx).owner()),
+            None => Vec::new(),
+        };
         let Some(live) = self.live_mut() else { return };
         let request_id = format!("{instance}-render-{n}");
+        let mut context = open.to_json();
+        if let Some(told) = told {
+            told.tell(&mut context["app"]);
+            if !drafts.is_empty() {
+                context["drafts"] = json!(drafts);
+            }
+        }
         let sent = live.send(&ClientToHub::PluginViewRender {
             request_id: request_id.clone(),
             plugin,
             machine: source.machine().map(str::to_owned),
             instance: instance.to_owned(),
-            view: open.to_json(),
+            view: context,
         });
         match sent {
             Ok(()) => {
@@ -404,12 +566,13 @@ impl Root {
         .detach();
     }
 
-    /// The render `n` of the view was answered: its tree, or why there is none.
-    fn plugin_tree_said(&mut self, instance: &str, n: u64, tree: Result<Value, String>, cx: &mut Context<Self>) {
+    /// The render `n` of the view was answered: its tree with the revision of its parts, or why there is none.
+    fn plugin_tree_said(&mut self, instance: &str, n: u64, tree: Result<(Value, u32), String>, cx: &mut Context<Self>) {
         let Some(live) = self.live_mut() else { return };
         let Some(view) = live.plugin_views.get(instance).cloned() else {
             return;
         };
+        let was_away = view.read(cx).away;
         let next = view.update(cx, |view, cx| view.tree_said(n, tree, cx));
         if let Some(held) = live.plugin_views.open.get_mut(instance) {
             held.fields = view.read(cx).fields();
@@ -420,6 +583,13 @@ impl Root {
         let holds = view.read(cx).held();
         self.plugin_view_holds(instance, holds, cx);
         self.plugin_view_shows(&view, cx);
+        if view.read(cx).wants_dialog().is_some() {
+            // It is drawn over the app, and not with its view.
+            self.redraw_plugin_layer(cx);
+        }
+        if was_away && !view.read(cx).away {
+            self.send_plugin_events(instance, cx);
+        }
         if next != Next::Nothing {
             self.draw_plugin_view(instance, cx);
         }
@@ -434,32 +604,58 @@ impl Root {
             Said::Events => self.send_plugin_events(&instance, cx),
             Said::Again => self.draw_plugin_view(&instance, cx),
             Said::Resized => self.follow_end_of(&view, cx),
+            Said::Fields => {
+                let fields = view.read(cx).fields();
+                if let Some(held) = (self.live_mut()).and_then(|live| live.plugin_views.open.get_mut(&instance)) {
+                    held.fields = fields;
+                }
+            }
+            // Its places come with 4rtofl/Gasho.GPUI#852.
+            Said::Go(_) => {}
             Said::Errand(errand) => self.plugin_errand(&view, errand.clone(), cx),
             Said::Ask(asked) => {
                 if self
                     .live_mut()
                     .is_some_and(|live| live.plugin_views.get(&instance).is_some())
                 {
-                    self.open_dialog(Dialog::PluginButton(asked.clone()), cx);
+                    let over = self.over_plugin_detail();
+                    self.open_dialog(Dialog::PluginButton(PluginButtonAsk { over, ..asked.clone() }), cx);
                 }
+            }
+            Said::AskGone => self.plugin_question_gone(&instance, cx),
+            Said::Keep => self.keep_plugin_views(cx),
+            Said::Widths => self.plugin_widths_changed(&view, cx),
+            Said::DraftsSent(sent) => {
+                let owner = view.read(cx).owner();
+                self.plugin_drafts_sent(&owner, &instance, sent, cx);
             }
         }
     }
 
-    /// The person said yes to a button's `confirm`: its event goes to the view, if it is still open.
+    /// What the view `instance` asked about is gone: so is the question, with no answer.
+    fn plugin_question_gone(&mut self, instance: &str, cx: &mut Context<Self>) {
+        if let Some(live) = self.live_mut()
+            && matches!(&live.dialog, Some(Dialog::PluginButton(asked)) if asked.instance == instance)
+            && !self.back_to_plugin_detail(cx)
+            && let Some(live) = self.live_mut()
+        {
+            live.dialog = None;
+            cx.notify();
+        }
+    }
+
+    /// The person said yes to a `confirm`: the view does what it asked about, if it is still open.
     pub(in crate::ui) fn plugin_button_yes(&mut self, cx: &mut Context<Self>) {
-        let Some(Dialog::PluginButton(PluginButtonAsk { instance, event, .. })) =
-            self.live_mut().and_then(|l| l.dialog.as_ref())
-        else {
-            return;
+        let asked = match self.live_mut().and_then(|l| l.dialog.as_ref()) {
+            Some(Dialog::PluginButton(asked)) if !asked.is_shut(cx) => asked.clone(),
+            _ => return,
         };
-        let (instance, event) = (instance.clone(), event.clone());
         self.close_modal(cx);
         let view = self
             .live_mut()
-            .and_then(|live| live.plugin_views.get(&instance).cloned());
+            .and_then(|live| live.plugin_views.get(&asked.instance).cloned());
         if let Some(view) = view {
-            view.update(cx, |view, cx| view.press(event, cx));
+            view.update(cx, |view, cx| view.answered_yes(&asked, cx));
         }
     }
 
@@ -469,18 +665,35 @@ impl Root {
         let Some(view) = live.plugin_views.get(instance).cloned() else {
             return;
         };
-        let Some(source) = view.read(cx).parts.current().cloned() else {
-            view.update(cx, |view, _| view.events.lost());
+        if view.read(cx).away {
+            // What changed goes once it is back.
             return;
-        };
-        let Some((n, event)) = view.update(cx, |view, _| view.events.next_to_send()) else {
+        }
+        if view.read(cx).parts.current().is_none() {
+            view.update(cx, |view, _| view.lose_events());
             return;
+        }
+        if let Some((n, event)) = view.update(cx, |view, _| view.events.next_to_send()) {
+            self.send_plugin_event(&view, n, event, cx);
+        }
+    }
+
+    /// Sends the event `n` of `view` to its part.
+    fn send_plugin_event(&mut self, view: &Entity<PluginView>, n: u64, event: Value, cx: &mut Context<Self>) {
+        let (source, plugin, instance) = {
+            let view = view.read(cx);
+            let Some(source) = view.parts.current().cloned() else {
+                return;
+            };
+            (source, view.key.plugin.clone(), view.instance.clone())
         };
-        let plugin = view.read(cx).key.plugin.clone();
+        let instance = instance.as_str();
+        self.plugin_event_from_here(instance, n);
         if source == Source::App {
             self.app_part_event(&plugin, instance, n, event, cx);
             return;
         }
+        let Some(live) = self.live_mut() else { return };
         let session_id = match &view.read(cx).open.view_for {
             plugin_views::ViewFor::Session { session_id, .. } => Some(session_id.clone()),
             _ => None,
@@ -504,24 +717,48 @@ impl Root {
     }
 
     /// The event `n` of the view was handled: what its handler asked of the screen is done and the view drawn again, or
-    /// the view says why it failed. What the person did meanwhile goes next.
+    /// the part it was of says why it failed. What the person did meanwhile goes next. Of a view closed since, what it
+    /// asked is done ([`Root::plugin_asks`]); why what the person did in it failed, or the button of a notice, a notice
+    /// says.
     fn plugin_event_said(&mut self, instance: &str, n: u64, said: Result<Vec<Value>, String>, cx: &mut Context<Self>) {
+        let by_button = notices::by_button(n);
+        let leaving = self
+            .live_mut()
+            .and_then(|live| live.plugin_views.leaving.remove(&(instance.to_owned(), n)));
+        match (leaving, &said) {
+            (Some((owner, drafts)), Ok(_)) => self.plugin_drafts_sent(&owner, instance, &drafts, cx),
+            (Some((owner, _)), Err(why)) => self.plugin_failed_closed(&owner.plugin, why, cx),
+            (None, _) => {}
+        }
+        let Some((key, _)) = self.plugin_origin(instance, cx) else {
+            return;
+        };
         let view = self
             .live_mut()
             .and_then(|live| live.plugin_views.get(instance).cloned());
-        let Some(view) = view else { return };
-        if !view.update(cx, |view, cx| view.event_said(n, cx)) {
+        let (actions, why) = match said {
+            Ok(actions) => (Some(actions), None),
+            Err(why) => (None, Some(why)),
+        };
+        if let Some(view) = &view
+            && !by_button
+            && !view.update(cx, |view, cx| view.event_said(n, why.clone(), cx))
+        {
             return;
         }
-        match said {
-            Ok(actions) => {
-                let key = view.read(cx).key.clone();
-                self.do_on_screen(&key, &actions, cx);
-                self.draw_plugin_view(instance, cx);
+        if let Some(actions) = actions {
+            if self.plugin_asks(&key, instance, Some(n), &actions, cx) {
+                self.tell_plugin_views(&key.plugin, Some(instance), cx);
             }
-            Err(why) => view.update(cx, |view, cx| view.trouble(why, cx)),
+            self.draw_plugin_view(instance, cx);
+        } else if let Some(live) = self.live_mut() {
+            live.plugin_views.origins.answered(instance, n);
         }
-        self.send_plugin_events(instance, cx);
+        if !by_button {
+            self.send_plugin_events(instance, cx);
+        } else if let Some(why) = why {
+            self.plugin_notice_of(why, Tone::Error, cx);
+        }
     }
 }
 
@@ -530,6 +767,9 @@ impl Root {
     /// The plugins or the working servers changed: the app parts follow, and a view whose part no longer draws it, or
     /// that had none, goes to one that does.
     pub(super) fn plugin_views_changed(&mut self, cx: &mut Context<Self>) {
+        if let Some(live) = self.live_mut() {
+            live.plugin_views.ran.told(&live.machines.plugins);
+        }
         let started_again = self.app_parts_changed();
         self.session_list_changed(cx);
         self.plugin_pages_changed(cx);
@@ -543,7 +783,11 @@ impl Root {
             };
             let info = self.live_mut().and_then(|live| plugin(live, &of).cloned());
             let settings = info.as_ref().map(plugin_views::app_settings);
-            let changed = view.update(cx, |view, _| view.settings_changed(settings));
+            let mut changed = view.update(cx, |view, _| view.settings_changed(settings));
+            if let Some(live) = self.live_mut().filter(|_| view.read(cx).goes_on()) {
+                let view = view.read(cx);
+                changed |= told::session_key(live, &view.open.view_for) != view.session;
+            }
             if self.pick_part(&instance, cx) || changed || (app && started_again.contains(&of)) {
                 self.draw_plugin_view(&instance, cx);
             }
@@ -557,6 +801,8 @@ impl Root {
         self.session_list_lost();
         let Some(live) = self.live_mut() else { return };
         live.plugin_views.asked.clear();
+        live.plugin_views.origins.lost();
+        live.plugin_views.leaving.clear();
         live.plugin_views.apps.connection_lost();
         for view in live.plugin_views.all() {
             if view.read(cx).parts.current() != Some(&Source::App) {
@@ -564,6 +810,7 @@ impl Root {
             }
         }
         self.plugin_sends_lost(cx);
+        self.plugin_inputs_lost(cx);
     }
 
     /// The connection came back. gasho-hub forgot the views of the one before: their next render makes each of them
@@ -607,16 +854,16 @@ impl Root {
         match message {
             HubToClient::PluginViewTree {
                 request_id,
+                revision,
                 tree,
                 error,
-                ..
             } => {
                 let Some(Asked::Render(instance, n)) = live.plugin_views.asked.remove(request_id) else {
                     return false;
                 };
                 let tree = match (tree, error) {
                     (_, Some(why)) => Err(why.clone()),
-                    (Some(tree), None) => Ok(tree.clone()),
+                    (Some(tree), None) => Ok((tree.clone(), revision.unwrap_or(1))),
                     (None, None) => Err(gasho_gpui::plugin_tree::BAD_TREE.into()),
                 };
                 self.plugin_tree_said(&instance, n, tree, cx);
@@ -640,6 +887,12 @@ impl Root {
                 machine,
                 instance,
             } => self.plugin_view_invalidated(plugin, instance, &source(machine), cx),
+            HubToClient::PluginViewScreen {
+                plugin,
+                machine,
+                instance,
+                actions,
+            } => self.plugin_view_asks(plugin, &source(machine), instance, actions, cx),
             HubToClient::PluginViewRefresh { plugin, machine } => {
                 live.plugin_views.apps.refreshed(plugin);
                 let source = source(machine);
@@ -661,6 +914,62 @@ impl Root {
             Screen::Connected(live) => Some(&live.plugin_views),
             _ => None,
         }
+    }
+
+    /// The dialog of a view that shows over the app.
+    fn plugin_dialog(&self) -> Option<layer::Showing> {
+        self.plugin_views()?.dialogs.showing()
+    }
+
+    /// The keys while a view's dialog shows over the app: Tab goes round what it holds, or what is open in it, and Esc
+    /// closes the innermost of that. Whether it does; no other key does anything behind it either.
+    pub(super) fn plugin_dialog_key(&self, key: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some((view, showing)) = self.plugin_views().and_then(Views::with_dialog) else {
+            return false;
+        };
+        if self.own_keys() {
+            return false;
+        }
+        let m = key.keystroke.modifiers;
+        if showing.is_shut(cx) || m.control || m.alt || m.platform || m.function {
+            return true;
+        }
+        match key.keystroke.key.as_str() {
+            "tab" => {
+                let around = (view.read(cx).window_in_focus(window, cx)).unwrap_or_else(|| showing.focus.clone());
+                self.tab_round(&around, m.shift, window, cx);
+            }
+            "escape" => {
+                view.clone().update(cx, |view, cx| {
+                    if !view.close_inner(cx) {
+                        view.close_dialog(cx);
+                    }
+                });
+            }
+            _ => return true,
+        }
+        cx.stop_propagation();
+        true
+    }
+
+    /// Tab (Shift+Tab `back`) goes round the controls in `around`.
+    fn tab_round(&self, around: &FocusHandle, back: bool, window: &mut Window, cx: &mut App) {
+        round_until(back, window, cx, |window, cx| {
+            around.contains_focused(window, cx) && !around.is_focused(window)
+        });
+        focus_ring::moved_by_key(window, cx);
+        self.reveal_in_plugin_view(window, cx);
+    }
+
+    /// Tab goes round the small window of a view that has the keys: whether it did.
+    pub(super) fn tab_plugin_window(&self, back: bool, window: &mut Window, cx: &mut App) -> bool {
+        let around = (self.plugin_views())
+            .and_then(|views| views.all().find_map(|view| view.read(cx).window_in_focus(window, cx)));
+        let Some(around) = around.filter(|_| !self.own_keys()) else {
+            return false;
+        };
+        self.tab_round(&around, back, window, cx);
+        true
     }
 
     /// Esc: closes the list open in the view that has the keys, or else the bubble, or else the panel with the keys, or the
@@ -685,6 +994,15 @@ impl Root {
         let Some(views) = self.plugin_views() else {
             return false;
         };
+        // What had them in the dialog is gone: they stay in that.
+        if let Some((view, showing)) = views.with_dialog()
+            && self.focus.contains(&showing.focus, window)
+            && (window.focused(cx).is_none() || view.read(cx).holds_lost_focus(window))
+        {
+            window.focus(&showing.focus, cx);
+            window.on_next_frame(|window, _| window.refresh());
+            return true;
+        }
         // The field that had them is gone: the screen's own takes them as it is drawn.
         if window.focused(cx).is_none() && !views.open.is_empty() {
             cx.notify();

@@ -20,10 +20,17 @@ use super::super::sidebar::heading::tests::connect_to;
 use super::super::tab_stops::session_tests::{at, redraw, session, tab};
 use super::super::tests::hub_event;
 use super::super::{INPUT, Route};
+use super::part_tests::{click, shows};
 use super::*;
 
+/// What the plugins ask of the screen since plugin API 2.2 (4rtofl/Gasho.GPUI#861).
+mod asks;
+/// What a plugin does by a session since plugin API 2.2, and the images its host gave (4rtofl/Gasho.GPUI#861).
+mod deeds;
 /// The ends of the latest reply's card and of the conversation (4rtofl/Gasho.GPUI#844).
 mod ends;
+/// How a view goes on while it shows (4rtofl/Gasho.GPUI#861).
+mod life;
 /// The sidebar's sessions in a plugin's categories (4rtofl/Gasho.GPUI#845).
 mod list;
 /// The pages, the panels beside them and the settings (4rtofl/Gasho.GPUI#843).
@@ -32,6 +39,8 @@ mod pages;
 mod panels;
 /// The tiles of the home (4rtofl/Gasho.GPUI#844).
 mod tiles;
+/// What the views are told of the app since plugin API 2.2 (4rtofl/Gasho.GPUI#861).
+mod told;
 
 const KINDS: [&str; 4] = [
     "plugin.view.render",
@@ -98,6 +107,21 @@ pub(super) fn opened(root: &Entity<Root>, plugin: &str, cx: &mut VisualTestConte
     view
 }
 
+/// The part of the plugin p on m1 runs, or no longer does.
+pub(super) fn part_runs(root: &Entity<Root>, runs: bool, cx: &mut VisualTestContext) {
+    root.update(cx, |root, cx| {
+        let daemon = if runs {
+            on_m1()
+        } else {
+            json!({"m1": {"state": "failed", "error": "落ちました", "wasm": true}})
+        };
+        let live = root.live_mut().unwrap();
+        live.machines.plugins = serde_json::from_value(json!([a_plugin("p", daemon), a_plugin("q", on_m1())])).unwrap();
+        root.plugin_views_changed(cx);
+    });
+    cx.run_until_parked();
+}
+
 /// The bubble opened on the view of `plugin`, as its item of the menu of the text picked is pressed.
 pub(super) fn in_bubble(root: &Entity<Root>, plugin: &str, cx: &mut VisualTestContext) -> Entity<PluginView> {
     let view = root.update(cx, |root, cx| {
@@ -137,9 +161,10 @@ fn tree(text: &str, more: &[Value]) -> Value {
     json!({"nodes": nodes})
 }
 
+/// A button of both revisions of the parts: the first names its action, the second what a press does.
 pub(super) fn button(label: &str, action: &str) -> Value {
     json!({"key": action, "part": {"tag": "button", "val": {"label": label, "style": "primary", "icon": null,
-        "disabled": false, "action": action, "confirm": null}}})
+        "disabled": false, "action": action, "press": {"tag": "action", "val": action}, "confirm": null}}})
 }
 
 fn field(name: &str) -> Value {
@@ -148,9 +173,13 @@ fn field(name: &str) -> Value {
 }
 
 /// Answers the render `wire` asked for with `tree`.
+#[track_caller]
 pub(super) fn draws(root: &Entity<Root>, wire: &Value, tree: Value, cx: &mut VisualTestContext) {
     assert_eq!(wire["type"], "plugin.view.render", "{wire}");
-    let message = json!({"type": "plugin.view.tree", "requestId": wire["requestId"], "revision": 1, "tree": tree});
+    // Only a tree of revision 2 says whether it fills its place.
+    let revision = if tree.get("fill").is_some() { 2 } else { 1 };
+    let message =
+        json!({"type": "plugin.view.tree", "requestId": wire["requestId"], "revision": revision, "tree": tree});
     says(root, message, cx);
 }
 
@@ -161,8 +190,19 @@ pub(super) fn invalidate(root: &Entity<Root>, view: &Entity<PluginView>, cx: &mu
 }
 
 /// Where the control `what` of the node of `view` with the key `key` is.
+#[track_caller]
 pub(super) fn control(view: &Entity<PluginView>, what: &str, key: &str, cx: &mut VisualTestContext) -> Bounds<Pixels> {
-    cx.update(|_, cx| view.read(cx).stops.stop(format!("{what}-k:{key}"), cx).bounds())
+    let kept = kept_by(view, key, cx);
+    cx.update(|_, cx| view.read(cx).stops.stop(format!("{what}-{kept}"), cx).bounds())
+}
+
+/// What the node of `view` with the key `key` is kept by ([`gasho_gpui::plugin_tree::Tree::state_key`]).
+pub(super) fn kept_by(view: &Entity<PluginView>, key: &str, cx: &mut VisualTestContext) -> String {
+    view.read_with(cx, |view, _| {
+        let tree = view.tree.as_ref().expect("it shows a tree");
+        let id = (tree.nodes.iter()).position(|node| node.key.as_deref() == Some(key));
+        tree.state_key(id.expect("a node has the key")).to_owned()
+    })
 }
 
 pub(super) fn bubble_open(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
@@ -651,7 +691,7 @@ fn a_handler_s_toast_shows_for_a_while() {
     let view = in_bubble(&root, "p", cx);
     draws(&root, &sent().unwrap(), tree("p", &[button("押す", "go")]), cx);
     let event = json!({"action": "go", "key": null, "value": {"tag": "none"}});
-    view.update(cx, |view, cx| view.press(event, cx));
+    view.update(cx, |view, cx| view.press("go", event, cx));
     let wire = sent().unwrap();
     written.clear();
     says(
@@ -685,18 +725,12 @@ fn a_button_s_event_is_sent_once_the_person_says_yes_to_its_confirm() {
     draws(&root, &sent().unwrap(), tree("p", &[]), cx);
     let event = json!({"action": "remove", "key": "b1", "value": {"tag": "none"}});
     let ask = |label: &str, cx: &mut VisualTestContext| {
+        let shown = json!({"key": "b1", "part": {"tag": "button", "val": {"label": label, "style": "danger", "icon": null,
+            "disabled": false, "action": "remove", "confirm": "本当に消しますか？\n元には戻せません。"}}});
+        shows(&root, &view, &sent, tree("p", &[shown]), cx);
         // Before: gpui draws the window as the update ends, and reuses the lines of the frame before after that.
         written.clear();
-        view.update(cx, |view, cx| {
-            cx.emit(Said::Ask(PluginButtonAsk {
-                instance: view.instance.clone(),
-                text: "本当に消しますか？\n元には戻せません。".into(),
-                label: label.to_owned(),
-                danger: true,
-                event: event.clone(),
-            }));
-        });
-        redraw(&root, cx);
+        click(&root, control(&view, "button", "b1", cx), cx);
         assert!(
             root.update(cx, |root, _| matches!(
                 root.live_mut().unwrap().dialog,
@@ -723,6 +757,13 @@ fn a_button_s_event_is_sent_once_the_person_says_yes_to_its_confirm() {
         assert!(written.drew(drawn), "{drawn}, of a button with no label");
     }
     root.update(cx, |root, cx| root.plugin_button_yes(cx));
+    assert_eq!(
+        sent(),
+        None,
+        "a yes that comes with the question is of what was there before"
+    );
+    cx.executor().advance_clock(Duration::from_millis(500));
+    root.update(cx, |root, cx| root.plugin_button_yes(cx));
     assert!(
         root.update(cx, |root, _| root.live_mut().unwrap().dialog.is_none()),
         "the dialog closes"
@@ -736,9 +777,10 @@ fn a_button_s_event_is_sent_once_the_person_says_yes_to_its_confirm() {
         json!({"type": "plugin.view.result", "requestId": wire["requestId"], "screen": []}),
         cx,
     );
-    assert_eq!(sent().unwrap()["type"], "plugin.view.render");
+    draws(&root, &sent().unwrap(), tree("p", &[]), cx);
 
     ask("消す", cx);
+    cx.executor().advance_clock(Duration::from_millis(500));
     root.update(cx, |root, cx| {
         root.close_bubble(cx);
         root.plugin_button_yes(cx);
@@ -815,9 +857,9 @@ impl Root {
             }
         };
         let n = view
-            .update(cx, |view, _| view.ask(false))
+            .update(cx, |view, _| view.ask(false, String::new()))
             .expect("no render on its way");
-        self.plugin_tree_said(INSTANCE, n, Ok(tree), cx);
+        self.plugin_tree_said(INSTANCE, n, Ok((tree, 1)), cx);
     }
 
     /// The input of the field `key` of the view [`Self::show_view_for_test`] opened.

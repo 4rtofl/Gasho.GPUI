@@ -13,11 +13,12 @@
 //! opened with ([`ViewOpen`], WIT's `view-context`), what it is told apart from the others by ([`ViewKey`]), its renders
 //! ([`Renders`]) and its events ([`Events`]) on their way, and what a handler asks of the screen ([`ScreenAction`]).
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 
 use serde_json::{Map, Value, json};
 
 use crate::plugin::{Contribution, OnMachines, PartKind, PluginDaemonState, PluginInfo, SettingKind};
+use crate::plugin_host::Ran;
 use crate::state::MachineInfo;
 
 /// The places a plugin's views can show in, as gasho-plugin.json `wasm.contributes` names them, with the place's slot
@@ -63,6 +64,8 @@ impl Source {
 
 /// Why none of a view's parts can draw it.
 pub const NO_PART: &str = "この画面を出せる部分が、いま動いていません。";
+/// The same, while one of them starts.
+pub const STARTING: &str = "起動しています…";
 
 /// Whether this app runs `info`'s app part.
 #[cfg(not(target_family = "wasm"))]
@@ -127,28 +130,44 @@ fn daemon_machines<'a>(info: &'a PluginInfo, machines: &'a [MachineInfo]) -> imp
 pub enum DrawnOn {
     /// One, of no working server: by the hub part, by the app part, or by none, which it says itself.
     Once,
-    /// By the daemon part on the working servers `machines`, which run it: on `each`, or on the one of them picked.
+    /// By the daemon part on the working servers `machines`, which run it, or are away: on `each`, or on the one of them
+    /// picked.
     Machines { machines: Vec<String>, each: bool },
 }
 
-/// Where `contribution` is drawn as the parts stand: by the first of them that can ([`sources`]).
+/// Where `contribution` is drawn as the parts stand: by the first of them that can ([`sources`]), or could and is away for
+/// a while, as `ran` has it.
 pub fn drawn_on(
     info: &PluginInfo,
     contribution: &Contribution,
     place_part: PartKind,
     machines: &[MachineInfo],
+    ran: &Ran,
 ) -> DrawnOn {
-    match sources(info, contribution, place_part, true, machines, None).first() {
-        Some(Source::Daemon(_)) => DrawnOn::Machines {
-            machines: daemon_machines(info, machines).map(str::to_owned).collect(),
+    let running: Vec<&str> = daemon_machines(info, machines).collect();
+    let on: Vec<String> = (machines.iter())
+        .filter(|machine| running.contains(&machine.id.as_str()) || ran.away(info, machine))
+        .map(|machine| machine.id.clone())
+        .collect();
+    let parts = (contribution.parts.as_deref()).unwrap_or(std::slice::from_ref(&place_part));
+    let by = parts.iter().find(|part| match part {
+        PartKind::App => runs_app_part(info),
+        PartKind::Daemon => !on.is_empty(),
+        PartKind::Hub => (info.hub.as_ref()).is_some_and(|hub| hub.state == PluginDaemonState::Running),
+        _ => false,
+    });
+    if by == Some(&PartKind::Daemon) {
+        DrawnOn::Machines {
+            machines: on,
             each: contribution.machines == Some(OnMachines::Each),
-        },
-        _ => DrawnOn::Once,
+        }
+    } else {
+        DrawnOn::Once
     }
 }
 
-/// Why none of the parts of a view for `machine` can draw it, as [`sources`] found none: what is wrong with its daemon
-/// part there, for a view a daemon part draws.
+/// Why none of the parts of a view for `machine` can draw it, as [`sources`] found none: one that starts, or what is
+/// wrong with its daemon part there, for a view a daemon part draws, or with any of them.
 pub fn no_part(
     info: &PluginInfo,
     contribution: &Contribution,
@@ -160,8 +179,22 @@ pub fn no_part(
         Some(parts) => parts.contains(&PartKind::Daemon),
         None => place_part == PartKind::Daemon,
     };
+    let by_hub = match &contribution.parts {
+        Some(parts) => parts.contains(&PartKind::Hub),
+        None => place_part == PartKind::Hub,
+    };
+    // In the order of the working servers, for the same one of several failed to be told of each time.
+    let there: Vec<_> = (machines.iter())
+        .filter(|m| by_daemon && machine.is_none_or(|of| of == m.id))
+        .filter_map(|m| info.daemon.get(&m.id))
+        .map(|daemon| (daemon.state, daemon.error.as_deref()))
+        .chain((info.hub.iter().filter(|_| by_hub)).map(|hub| (hub.state, hub.error.as_deref())))
+        .collect();
+    if there.iter().any(|(state, _)| *state == PluginDaemonState::Stopped) {
+        return STARTING.to_owned();
+    }
     let Some(machine) = machine.filter(|_| by_daemon) else {
-        return NO_PART.to_owned();
+        return why_still(&there).to_owned();
     };
     let Some(server) = machines.iter().find(|m| m.id == machine) else {
         return "この画面の working server が見つかりません。".to_owned();
@@ -180,6 +213,23 @@ pub fn no_part(
         server.name,
         info.name()
     )
+}
+
+/// Why none of the parts that stand so draws a view of no working server's (gasho-web's `whyStill`).
+fn why_still<'a>(parts: &[(PluginDaemonState, Option<&'a str>)]) -> &'a str {
+    let any = |of: PluginDaemonState| parts.iter().any(|(state, _)| *state == of);
+    if any(PluginDaemonState::Failed) {
+        (parts.iter())
+            .filter(|(state, _)| *state == PluginDaemonState::Failed)
+            .find_map(|(_, error)| *error)
+            .unwrap_or("プラグインを動かせませんでした。")
+    } else if any(PluginDaemonState::Old) {
+        "gasho-daemon が古いので、このプラグインを動かせません。"
+    } else if any(PluginDaemonState::Offline) {
+        "working server がオフラインです。"
+    } else {
+        NO_PART
+    }
 }
 
 /// The values of `info`'s settings of scope "app" (each app keeps its own; this one keeps none yet): their defaults.
@@ -528,40 +578,79 @@ impl Renders {
     }
 }
 
-/// The events of a view sent to its part, one at a time and in order. A press (a button, a row, a form sent) while
-/// another is not answered yet is none; what changed (a field's text, a box checked) waits for its turn, the newest of a
-/// node's alone.
+/// The events of a view sent to its part, one at a time and in order, each of a part of its tree (by its name). A press (a
+/// button, a row, a form sent) of what waits for the answer to one before is none; what changed (a field's text, a box
+/// checked) waits for its turn, the newest of a part's alone.
 #[derive(Debug, Default)]
 pub struct Events {
     last: u64,
-    /// The number of the one on its way, and whether it is a press.
-    sent: Option<(u64, bool)>,
-    waiting: VecDeque<(Value, bool)>,
+    /// The number of the one on its way.
+    sent: Option<(u64, Told)>,
+    waiting: VecDeque<(Value, Told)>,
+}
+
+/// What an event is of, and whether it is a press.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Told {
+    pub of: String,
+    pub press: bool,
 }
 
 impl Events {
-    /// Whether a press is not answered yet: the view's buttons cannot be pressed meanwhile.
-    pub fn pressing(&self) -> bool {
-        self.sent.is_some_and(|(_, press)| press) || self.waiting.iter().any(|(_, press)| *press)
+    fn presses(&self) -> impl Iterator<Item = &str> {
+        let sent = self.sent.iter().map(|(_, told)| told);
+        (sent.chain(self.waiting.iter().map(|(_, told)| told)))
+            .filter(|told| told.press)
+            .map(|told| told.of.as_str())
     }
 
-    /// A press: whether it is taken.
-    pub fn press(&mut self, event: Value) -> bool {
-        if self.pressing() {
+    /// Whether a press is not answered yet.
+    pub fn pressing(&self) -> bool {
+        self.presses().next().is_some()
+    }
+
+    /// Whether a press of `of` is not answered yet: it cannot be pressed meanwhile.
+    pub fn waits(&self, of: &str) -> bool {
+        self.presses().any(|at| at == of)
+    }
+
+    /// What was pressed and has no answer yet.
+    pub fn pressed(&self) -> HashSet<String> {
+        self.presses().map(str::to_owned).collect()
+    }
+
+    /// Whether anything of `of` is not answered yet.
+    pub fn telling(&self, of: &str) -> bool {
+        let sent = self.sent.iter().map(|(_, told)| told);
+        (sent.chain(self.waiting.iter().map(|(_, told)| told))).any(|told| told.of == of)
+    }
+
+    /// What is on its way, with its number.
+    pub fn on_its_way(&self) -> Option<&(u64, Told)> {
+        self.sent.as_ref()
+    }
+
+    /// A press of `of`: whether it is taken.
+    pub fn press(&mut self, of: &str, event: Value) -> bool {
+        if self.waits(of) {
             return false;
         }
-        self.waiting.push_back((event, true));
+        let of = of.to_owned();
+        self.waiting.push_back((event, Told { of, press: true }));
         true
     }
 
-    pub fn change(&mut self, event: Value) {
-        let of = |e: &Value| (e["action"].clone(), e["key"].clone());
-        if let Some((last, false)) = self.waiting.back_mut()
-            && of(last) == of(&event)
+    /// `of` changed.
+    pub fn change(&mut self, of: &str, event: Value) {
+        if let Some((last, told)) = self.waiting.back_mut()
+            && !told.press
+            && told.of == of
+            && last["action"] == event["action"]
         {
             *last = event;
         } else {
-            self.waiting.push_back((event, false));
+            let of = of.to_owned();
+            self.waiting.push_back((event, Told { of, press: false }));
         }
     }
 
@@ -570,19 +659,38 @@ impl Events {
         if self.sent.is_some() {
             return None;
         }
-        let (event, press) = self.waiting.pop_front()?;
+        let (event, told) = self.waiting.pop_front()?;
         self.last += 1;
-        self.sent = Some((self.last, press));
+        self.sent = Some((self.last, told));
         Some((self.last, event))
     }
 
-    /// The event `n` was answered: whether it was waited for.
-    pub fn answered(&mut self, n: u64) -> bool {
-        let waited = self.sent.is_some_and(|(sent, _)| sent == n);
-        if waited {
-            self.sent = None;
-        }
-        waited
+    /// All that waits, each with its number and what it is of: its view closes, and none waits for the answer to the one
+    /// before it.
+    pub fn rest_to_send(&mut self) -> Vec<(u64, Value, Told)> {
+        let rest = std::mem::take(&mut self.waiting).into_iter();
+        rest.map(|(event, told)| {
+            self.last += 1;
+            (self.last, event, told)
+        })
+        .collect()
+    }
+
+    /// The event `n` was answered: what it was of, if it was waited for.
+    pub fn answered(&mut self, n: u64) -> Option<Told> {
+        self.sent.take_if(|(sent, _)| *sent == n).map(|(_, told)| told)
+    }
+
+    /// The part is away for a while: no answer comes, a press that waited is none, and what changed waits on until it is
+    /// back.
+    pub fn interrupted(&mut self) {
+        self.sent = None;
+        self.waiting.retain(|(_, told)| !told.press);
+    }
+
+    /// What waits of `of` is not sent.
+    pub fn forget(&mut self, of: &str) {
+        self.waiting.retain(|(_, told)| told.of != of);
     }
 
     /// No answer comes, and what waited is not sent.
@@ -619,9 +727,104 @@ pub enum ScreenAction {
     OpenUrl(String),
     Toast(String),
     CopyText(String),
+    // Since plugin API 2.2.
+    /// A session with a panel of the plugin's beside it.
+    OpenSessionPanel {
+        machine: String,
+        session_id: String,
+        panel: String,
+        params: BTreeMap<String, String>,
+    },
+    /// In the place of the plugin's page open.
+    ReplacePage {
+        page: String,
+        params: BTreeMap<String, String>,
+    },
+    /// In the place of the plugin's screen of that worktree open.
+    ReplaceWorktreeView {
+        machine: String,
+        path: String,
+        view: String,
+        params: BTreeMap<String, String>,
+    },
+    /// A screen of Gasho's own, by its name.
+    OpenGasho(String),
+    /// Keeps `value` on this device under `name` for the plugin, or forgets it without one.
+    Keep {
+        name: String,
+        value: Option<String>,
+    },
+    Notify(Notice),
+    /// Ends the shell of a terminal the plugin shows.
+    EndTerminal {
+        machine: String,
+        session_id: String,
+    },
+    /// Sends a message to a session, as the person's own.
+    SendInput {
+        machine: String,
+        session_id: String,
+        text: String,
+    },
+}
+
+/// What a plugin tells the person (`notify`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notice {
+    pub message: String,
+    pub tone: Tone,
+    /// Under the message.
+    pub detail: Option<String>,
+    pub button: Option<NoticeButton>,
+}
+
+/// A notice's button, which does `action` in the view the notice is of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoticeButton {
+    pub label: String,
+    pub action: String,
+}
+
+/// What a notice is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    Info,
+    Success,
+    Warning,
+    Error,
+}
+
+/// What an action that goes to another place is about: not done once the person went to another themselves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Moves {
+    /// The page, whatever panel is beside it.
+    Page,
+    /// The panel open too.
+    Panel,
 }
 
 impl ScreenAction {
+    /// None for one that leaves the person where they are.
+    pub fn moves(&self) -> Option<Moves> {
+        match self {
+            Self::OpenPanel { .. } | Self::ClosePanel => Some(Moves::Panel),
+            Self::OpenPage { .. }
+            | Self::ReplacePage { .. }
+            | Self::OpenSession { .. }
+            | Self::OpenSessionPanel { .. }
+            | Self::OpenWorktreeView { .. }
+            | Self::ReplaceWorktreeView { .. }
+            | Self::OpenGasho(_) => Some(Moves::Page),
+            Self::OpenUrl(_)
+            | Self::Toast(_)
+            | Self::CopyText(_)
+            | Self::Keep { .. }
+            | Self::Notify(_)
+            | Self::EndTerminal { .. }
+            | Self::SendInput { .. } => None,
+        }
+    }
+
     /// None for one this app does not know (a newer plugin API's).
     pub fn from_json(v: &Value) -> Option<Self> {
         let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
@@ -654,6 +857,53 @@ impl ScreenAction {
             "open-url" => Self::OpenUrl(s("url")),
             "toast" => Self::Toast(s("message")),
             "copy-text" => Self::CopyText(s("text")),
+            "open-session-panel" => Self::OpenSessionPanel {
+                machine: s("machine"),
+                session_id: s("sessionId"),
+                panel: s("panel"),
+                params: params(),
+            },
+            "replace-page" => Self::ReplacePage {
+                page: s("page"),
+                params: params(),
+            },
+            "replace-worktree-view" => Self::ReplaceWorktreeView {
+                machine: s("machine"),
+                path: s("path"),
+                view: s("view"),
+                params: params(),
+            },
+            "open-gasho" => Self::OpenGasho(s("name")),
+            "keep" => Self::Keep {
+                name: s("name"),
+                value: v.get("value").and_then(Value::as_str).map(str::to_owned),
+            },
+            "notify" => Self::Notify(Notice {
+                message: s("message"),
+                tone: match v.get("tone").and_then(Value::as_str) {
+                    Some("success") => Tone::Success,
+                    Some("warning") => Tone::Warning,
+                    Some("error") => Tone::Error,
+                    _ => Tone::Info,
+                },
+                detail: v.get("detail").and_then(Value::as_str).map(str::to_owned),
+                button: v.get("action").filter(|action| action.is_object()).map(|action| {
+                    let s = |k: &str| action.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
+                    NoticeButton {
+                        label: s("label"),
+                        action: s("action"),
+                    }
+                }),
+            }),
+            "end-terminal" => Self::EndTerminal {
+                machine: s("machine"),
+                session_id: s("sessionId"),
+            },
+            "send-input" => Self::SendInput {
+                machine: s("machine"),
+                session_id: s("sessionId"),
+                text: s("text"),
+            },
             _ => return None,
         })
     }

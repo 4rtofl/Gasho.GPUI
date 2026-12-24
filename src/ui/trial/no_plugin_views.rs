@@ -8,7 +8,8 @@ use egpui::SidebarLook;
 use gasho_gpui::plugin::{PluginAt, TileSize};
 use gasho_gpui::state::{HubToClient, MachineInfo};
 use gpui::{
-    AnyElement, App, Context, Div, Empty, Entity, FocusHandle, IntoElement, Pixels, Point, SharedString, Window,
+    AnyElement, App, Context, Div, Empty, Entity, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, Pixels,
+    Point, SharedString, Window,
 };
 
 use super::super::dock_panel::Heading;
@@ -41,6 +42,16 @@ impl PluginViews {
 
 /// The plugins or the working servers changed: no view nor app part follows them.
 pub(in crate::ui) fn plugin_views_changed(_: &mut Root, _: &mut Context<Root>) {}
+
+/// Nothing is kept of the views a session had.
+pub(in crate::ui) fn plugin_session_changed(
+    _: &mut Root,
+    _machine: &str,
+    _from: &str,
+    _to: &str,
+    _: &mut Context<Root>,
+) {
+}
 
 /// No view waits for an answer of gasho-hub's.
 pub(in crate::ui) fn plugin_views_lost(_: &mut Root, _: &mut Context<Root>) {}
@@ -94,6 +105,20 @@ pub(in crate::ui) fn plugin_views_focused(_: &Root, _: &Window, _: &App) -> bool
     false
 }
 
+pub(in crate::ui) fn take_plugin_keys<E: InteractiveElement>(shell: E, _: &Entity<Root>, _: &Window) -> E {
+    shell
+}
+
+pub(in crate::ui) fn plugin_keys_let_go(_: &Root, _: &mut Context<Root>) {}
+
+pub(in crate::ui) fn plugin_dialog_open(_: &Root) -> bool {
+    false
+}
+
+pub(in crate::ui) fn plugin_dialog_key(_: &Root, _: &KeyDownEvent, _: &mut Window, _: &mut Context<Root>) -> bool {
+    false
+}
+
 pub(in crate::ui) fn tab_plugin_views(_: &Root, _: bool, _: &mut Window, _: &mut App) -> bool {
     false
 }
@@ -131,6 +156,11 @@ pub(in crate::ui) const PLUGIN_TABS: bool = false;
 pub(in crate::ui) fn follow_plugin_places(_: &mut Root, _: &mut Context<Root>) {}
 
 pub(in crate::ui) fn focus_plugin_panel(_: &mut Root, _: &mut Window, _: &mut Context<Root>) {}
+
+/// No question is over the detail of a plugin.
+pub(in crate::ui) fn back_to_plugin_detail(_: &mut Root, _: &mut Context<Root>) -> bool {
+    false
+}
 
 /// No panel goes on beside another session.
 pub(in crate::ui) fn panel_carried_to(_: &Root, _: &str) -> Option<SidePanel> {

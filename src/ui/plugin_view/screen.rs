@@ -7,6 +7,7 @@
 use std::time::Duration;
 
 use gasho_gpui::plugin::PluginAt;
+use gasho_gpui::plugin_tree::SessionRef;
 use gasho_gpui::plugin_views::{ScreenAction, ViewKey};
 use gpui::{AnyElement, ClipboardItem, Context, Task, deferred, div, prelude::*, px};
 use serde_json::Value;
@@ -29,6 +30,11 @@ pub(super) struct Toasts {
 }
 
 impl Toasts {
+    /// How many lines show.
+    pub(super) fn count(&self) -> usize {
+        self.shown.len()
+    }
+
     pub(super) fn render(&self) -> Option<AnyElement> {
         if self.shown.is_empty() {
             return None;
@@ -64,7 +70,7 @@ impl Toasts {
 }
 
 impl Root {
-    /// Does on the screen what the handler of the view `from` asked, in order.
+    /// Does on the screen what a view, `from`, asks, in order ([`Self::plugin_asks`] says which are to be).
     pub(super) fn do_on_screen(&mut self, from: &ViewKey, actions: &[Value], cx: &mut Context<Self>) {
         for action in actions.iter().filter_map(ScreenAction::from_json) {
             match action {
@@ -104,6 +110,20 @@ impl Root {
                 };
                 self.open_asked_tab(machine, path, at, cx);
             }
+            to @ (ScreenAction::OpenSessionPanel { .. }
+            | ScreenAction::ReplacePage { .. }
+            | ScreenAction::ReplaceWorktreeView { .. }
+            | ScreenAction::OpenGasho(_)) => self.go_where_asked(from, to, cx),
+            // Done by [`Self::plugin_asks`].
+            ScreenAction::Keep { .. } | ScreenAction::Notify(_) => {}
+            ScreenAction::EndTerminal { machine, session_id } => {
+                self.end_plugin_terminal(&from.plugin, &SessionRef { machine, session_id }, cx);
+            }
+            ScreenAction::SendInput {
+                machine,
+                session_id,
+                text,
+            } => self.send_plugin_input(&from.plugin, SessionRef { machine, session_id }, text, cx),
             // Done by [`Self::do_on_screen`].
             ScreenAction::OpenSession { .. }
             | ScreenAction::OpenUrl(_)

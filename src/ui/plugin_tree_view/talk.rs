@@ -11,6 +11,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use gasho_gpui::attachment::{MessagePart, message_parts};
+use gasho_gpui::model;
 use gasho_gpui::pending::{PendingRef, match_recorded};
 use gasho_gpui::plugin_tree::SessionRef;
 use gasho_gpui::state::{
@@ -28,11 +29,15 @@ use super::super::anim::HoverColorsExt;
 use super::super::detail::{CallShown, FoldPart, fold_text, image_mark, tool_label};
 use super::super::icons::icon;
 use super::super::input::TextInput;
+use super::super::pickers::{self, Pick, Pickers};
 use super::super::scrollbar::{ListScroll, list_scrollbars};
 use super::super::theme::*;
 use super::super::{Live, PAGE};
+use super::choices::{Choice, Opens};
 use super::entries::found;
-use super::{Act, Drawing, NodeId, field_stop, framed};
+use super::inputs::EVEN;
+use super::layout::filling;
+use super::{Act, ButtonStyle, Drawing, NodeId, field_stop, framed, marked_button};
 
 /// How high a conversation is (gasho-web's `h-96`).
 const HEIGHT: f32 = 384.;
@@ -410,10 +415,11 @@ impl Drawing {
             return div().into_any_element();
         };
         talk.lay(shown_status(session), session.pending_inputs, self.now);
+        let tall = self.tall(id);
         if talk.transcript.loaded && talk.rows.is_empty() {
-            return framed()
+            return filling(framed(), tall)
                 .w_full()
-                .h(px(HEIGHT))
+                .when(!tall, |b| b.h(px(HEIGHT)))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -423,10 +429,9 @@ impl Drawing {
         let of = self.clone();
         let rows = list(talk.list.clone(), move |i, _, cx| of.talk_row(id, i, cx)).size_full();
         let frame = div().size_full().child(rows);
-        div()
-            .id(self.id("transcript", id))
+        filling(div().id(self.id("transcript", id)), tall)
             .w_full()
-            .h(px(HEIGHT))
+            .when(!tall, |b| b.h(px(HEIGHT)))
             .rounded(px(RADIUS_LG))
             .border_1()
             .border_color(border())
@@ -651,7 +656,7 @@ impl Drawing {
         let node = self.tree.state_key(id);
         let blocks = (self.kept).blocks_of((node.to_owned(), key.to_owned()), text, &self.act, cx);
         let key = format!("{node}-{key}");
-        self.blocks_of(id, &key, &blocks, None, cx)
+        self.blocks_of(id, &key, &blocks, cx)
     }
 
     /// A tool call: what it worked on, on a line that opens on its input and its result.
@@ -742,21 +747,32 @@ impl Drawing {
     }
 
     /// The message box of the node `id`, as the session's own: Enter sends, and while the session works and nothing is
-    /// written, its button stops it.
-    pub(super) fn message_input(self: &Rc<Self>, id: NodeId, session: &SessionRef, cx: &App) -> AnyElement {
+    /// written, its button stops it. With `pickers`, it has the buttons of the model and the effort level.
+    pub(super) fn message_input(
+        self: &Rc<Self>,
+        id: NodeId,
+        session: &SessionRef,
+        pickers: bool,
+        cx: &App,
+    ) -> AnyElement {
         if self.tree.talk().is_none_or(|talk| talk.input != Some(id)) {
             return self.not_shown(ONLY_ONE);
         }
         let Some(live) = self.live(cx) else {
             return div().into_any_element();
         };
-        let (machine, session) = match talkable(live, session) {
+        let of = session;
+        let (machine, session) = match talkable(live, of) {
             Ok(found) => found,
             Err(why) => return self.not_shown(why),
         };
         if let Some(why) = may_not_send(live, &self.plugin) {
             return self.not_shown(why);
         }
+        let pickers = (self.root.as_ref()).filter(|_| pickers).and_then(|root| {
+            let picks = root.read(cx).plugin_picks(of);
+            pickers::pickers(machine, session, &picks, pickers::catalog_of(machine, session))
+        });
         let talk = self.kept.talk.borrow();
         let Some((talk, input)) = talk.as_ref().and_then(|talk| Some((talk, talk.input.clone()?))) else {
             return div().into_any_element();
@@ -785,29 +801,133 @@ impl Drawing {
             (Some((words, true)), ..) => Some(note(words.clone()).text_color(rgb(RED_400))),
             (Some((words, false)), ..) => Some(note(words.clone()).text_color(rgb(AMBER_400))),
             (None, false, _) => Some(note("working server がオフラインです。")),
-            (None, true, 0) => None,
+            (None, true, 0) => pickers.as_ref().and_then(|pickers| pickers.note.clone()).map(note),
             (None, true, waiting) => Some(note(format!("送信待ち {waiting} 件。作業が終わったら順に送ります。"))),
         };
+        let frame = div()
+            .w_full()
+            .flex()
+            .rounded(px(RADIUS_XL))
+            .border_1()
+            .border_color(border())
+            .bg(BACKGROUND());
         div()
             .min_w_0()
             .w_full()
             .flex()
             .flex_col()
             .gap(px(6.))
-            .child(
-                stop.drawn(div().id(self.id("field", id)))
-                    .w_full()
-                    .flex()
+            .child(match pickers {
+                Some(pickers) => frame
+                    .flex_col()
+                    .child(stop.drawn(div().id(self.id("field", id))).w_full().child(input))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .pl(px(6.))
+                            .children(self.pickers(id, &pickers, machine.connected, cx))
+                            .child(div().flex_1())
+                            .child(button),
+                    )
+                    .into_any_element(),
+                None => stop
+                    .drawn(frame.id(self.id("field", id)))
                     .items_end()
-                    .rounded(px(RADIUS_XL))
-                    .border_1()
-                    .border_color(border())
-                    .bg(BACKGROUND())
                     .child(div().flex_1().min_w_0().child(input))
-                    .child(button),
-            )
+                    .child(button)
+                    .into_any_element(),
+            })
             .children(line)
             .into_any_element()
+    }
+
+    /// The buttons of the model and the effort level of the message box `id`, each with its list.
+    fn pickers(self: &Rc<Self>, id: NodeId, pickers: &Pickers, usable: bool, cx: &App) -> Vec<AnyElement> {
+        let mut buttons = Vec::new();
+        if !pickers.models.is_empty() {
+            let item = |choice: &model::Choice| {
+                let now = choice.now.then(|| "いま".to_owned());
+                let hint: Vec<String> = now.into_iter().chain(choice.description.clone()).collect();
+                let line = Choice::Item {
+                    label: choice.name.clone(),
+                    hint: (!hint.is_empty()).then(|| hint.join("・")),
+                    icon: None,
+                    check: None,
+                    danger: false,
+                    enabled: true,
+                    picked: choice.id == pickers.model,
+                };
+                (line, Some(pickers.pick_model(&choice.id)))
+            };
+            // The others are under the upper ones here, not in their place.
+            let upper = pickers.models.iter().filter(|choice| choice.id != pickers::MORE);
+            let others = (!pickers.more.is_empty()).then(|| (Choice::Heading("その他のモデル".into()), None));
+            let lines = (upper.map(item))
+                .chain(others)
+                .chain(pickers.more.iter().map(item))
+                .collect();
+            let name = pickers.choice(&pickers.model).map(|choice| choice.name.clone());
+            let label = name.unwrap_or_else(|| pickers.model.clone());
+            buttons.push(self.picker_button(id, "model", (label, pickers.model_pending), lines, usable, cx));
+        }
+        if let Some(efforts) = &pickers.efforts {
+            let lines = (efforts.levels.iter())
+                .map(|level| {
+                    let line = Choice::Item {
+                        label: level.name.clone(),
+                        hint: level.description.clone(),
+                        icon: None,
+                        check: None,
+                        danger: false,
+                        enabled: true,
+                        picked: Some(&level.id) == efforts.value.as_ref(),
+                    };
+                    (line, Some(pickers.pick_effort(level.id.clone())))
+                })
+                .collect();
+            let level = efforts
+                .levels
+                .iter()
+                .find(|level| Some(&level.id) == efforts.value.as_ref());
+            let label = level.map_or_else(|| "effort".to_owned(), |level| level.name.clone());
+            buttons.push(self.picker_button(id, "effort", (label, efforts.pending()), lines, usable, cx));
+        }
+        buttons
+    }
+
+    /// The button `what` of the message box `id`, called `label`, with a dot while what it says is `pending`: it opens
+    /// `lines`, each with what it picks.
+    fn picker_button(
+        self: &Rc<Self>,
+        id: NodeId,
+        what: &'static str,
+        (label, pending): (String, bool),
+        lines: Vec<(Choice, Option<Pick>)>,
+        usable: bool,
+        cx: &App,
+    ) -> AnyElement {
+        let button = marked_button(self.id(what, id), String::new(), None, ButtonStyle::Ghost, usable)
+            .min_h(px(EVEN))
+            .child(div().min_w_0().truncate().child(label))
+            .when(pending, |button| {
+                button.child(div().flex_none().size(px(6.)).rounded_full().bg(PRIMARY()))
+            })
+            .child(icon("chevron-down", 14., MUTED_FG()));
+        let (choices, picks): (Vec<_>, Vec<_>) = lines.into_iter().unzip();
+        let opens = Opens {
+            what,
+            control: id,
+            node: id,
+            part: what,
+            choices,
+            at_end: false,
+            wide: false,
+            usable,
+        };
+        let pick = move |at: usize| (picks.get(at).cloned().flatten()).map_or(Act::CloseList, Act::Switch);
+        self.opens(button, opens, pick, cx)
     }
 }
 

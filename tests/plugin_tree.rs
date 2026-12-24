@@ -10,8 +10,8 @@
 #![cfg(feature = "canary")]
 
 use gasho_gpui::plugin_tree::{
-    BAD_TREE, Drawn, Dropped, PARTS, Part, SessionRef, TimeFormat, Tree, UNKNOWN_PART, ViewState, WorktreeRef, drawn,
-    event, folded, number_text, time_changes, time_text as time_said,
+    BAD_TREE, Drawn, Dropped, FieldKind, PARTS, Part, SessionRef, TimeFormat, Tree, UNKNOWN_PART, ViewState,
+    WorktreeRef, drawn, event, folded, folded_start, number_text, range_problem, time_changes, time_text as time_said,
 };
 use serde_json::{Value, json};
 
@@ -337,9 +337,10 @@ fn a_button_with_confirm_says_what_to_ask_before_its_event_is_sent() {
         text("ボタンでない"),
         column(&[0, 1, 2, 3, 4]),
     ]);
-    assert_eq!(t.confirm_of(0), Some("本当に消しますか？"));
+    let asked = |id| t.confirm_of(id, None).map(|confirm| confirm.text.as_str());
+    assert_eq!(asked(0), Some("本当に消しますか？"));
     for id in [1, 2, 3, 4, 5, 6] {
-        assert_eq!(t.confirm_of(id), None, "node {id}");
+        assert_eq!(asked(id), None, "node {id}");
     }
     // The event sent once the person says yes is the button's own.
     assert_eq!(
@@ -584,14 +585,14 @@ fn a_value_the_plugin_changes_takes_the_place_of_the_person_s() {
     };
     let made = ("b".to_owned(), true, true, "en".to_owned(), "打った".to_owned());
     let same = of_values("a", false, false, "ja", "");
-    state.follow(&first, &same);
+    state.follow(&same);
     assert_eq!(shown(&state, &same), made);
     // Given what the person made of it, it is the plugin's from there on.
     let given = of_values("b", true, true, "en", "打った");
-    state.follow(&same, &given);
+    state.follow(&given);
     assert_eq!(shown(&state, &given), made);
     let other = of_values("a", false, false, "fr", "消した");
-    state.follow(&given, &other);
+    state.follow(&other);
     assert_eq!(
         shown(&state, &other),
         ("a".to_owned(), false, false, "fr".to_owned(), "消した".to_owned())
@@ -608,15 +609,13 @@ fn a_text_only_given_back_does_not_undo_what_was_typed_since() {
         state.tell(&first, 6);
     }
     state.type_text(&first, 6, "がっしょう");
-    let mut last = first;
     for given in ["が", "がっ"] {
         let next = of(given);
-        state.follow(&last, &next);
+        state.follow(&next);
         assert_eq!(state.text(&next, 6), "がっしょう", "{given}");
-        last = next;
     }
     let cleared = of("");
-    state.follow(&last, &cleared);
+    state.follow(&cleared);
     assert_eq!(state.text(&cleared, 6), "");
 }
 
@@ -637,11 +636,44 @@ fn a_text_given_after_a_press_is_the_part_s_even_one_typed_before() {
     state.press_answered();
     let mut later = state.clone();
     let again = of("gasho 2");
-    later.follow(&first, &again);
+    later.follow(&again);
     assert_eq!(later.text(&again, 6), "gasho 23");
     let picked = of("ga");
-    state.follow(&first, &picked);
+    state.follow(&picked);
     assert_eq!(state.text(&picked, 6), "ga");
+}
+
+/// 4rtofl/Gasho.GPUI#851 (12): of two presses on their way, the answer to the first makes the part's only what was typed
+/// before that one.
+#[test]
+fn a_text_typed_between_two_presses_stays_as_the_first_is_answered() {
+    let of = |text: &str| of_values("a", false, false, "", text);
+    let (mut state, first) = (ViewState::default(), of(""));
+    for typed in ["ga", "gasho"] {
+        state.type_text(&first, 6, typed);
+        state.tell(&first, 6);
+        state.press_sent();
+    }
+    state.type_text(&first, 6, "gasho 2");
+    state.press_answered();
+    let given = |state: &ViewState, text: &str| {
+        let (mut state, next) = (state.clone(), of(text));
+        state.follow(&next);
+        state.text(&next, 6)
+    };
+    assert_eq!(given(&state, "ga"), "ga", "what it made of the first");
+    assert_eq!(given(&state, "gasho"), "gasho 2", "only given back");
+    state.press_answered();
+    assert_eq!(given(&state, "gasho"), "gasho");
+    // One lost with the connection counts for none of those after it.
+    state.press_sent();
+    state.presses_lost();
+    state.press_sent();
+    state.type_text(&first, 6, "合掌");
+    state.tell(&first, 6);
+    state.type_text(&first, 6, "合掌 2");
+    state.press_answered();
+    assert_eq!(given(&state, "合掌"), "合掌 2");
 }
 
 /// 4rtofl/Gasho.GPUI#840 (5): 「1 分前」 says when it becomes 「2 分前」; a date never changes.
@@ -665,6 +697,60 @@ fn code_folds_past_its_max_lines() {
     assert_eq!(folded("a\nb\nc", Some(3)), None);
     assert_eq!(folded("a\nb\n", Some(2)), None, "the end of the last line is no line");
     assert_eq!(folded("a\nb", None), None);
+}
+
+/// 4rtofl/Gasho.GPUI#851 (4): the last lines of a code that shows its end, and how many are before them.
+#[test]
+fn code_from_its_end_folds_what_is_before() {
+    assert_eq!(folded_start("a\nb\nc\nd", Some(2)), Some(("c\nd", 2)));
+    assert_eq!(folded_start("a\nb\nc\n", Some(1)), Some(("c", 2)));
+    assert_eq!(folded_start("a\nb\n", Some(2)), None);
+    assert_eq!(folded_start("a\nb", None), None);
+}
+
+/// 4rtofl/Gasho.GPUI#851 (4): the time left and the time gone by, second by second.
+#[test]
+fn the_time_left_and_gone_by_go_on_by_the_second() {
+    let at = 1_797_206_825_000_u64;
+    let now = at as f64 - 90_000.;
+    let said = |format, now: f64| time_said(at, format, now, 0);
+    for (later, left) in [
+        (0., "1:30"),
+        (1., "1:30"),
+        (1_000., "1:29"),
+        (90_000., "0:00"),
+        (95_000., "0:00"),
+    ] {
+        assert_eq!(said(TimeFormat::Remaining, now + later), left, "{later}");
+    }
+    let next = time_changes(at, TimeFormat::Remaining, now, 0).unwrap();
+    assert_ne!(said(TimeFormat::Remaining, next + 1.), "1:30");
+    assert_eq!(time_changes(at, TimeFormat::Remaining, at as f64, 0), None);
+    let at = at as f64;
+    for (later, gone) in [(0., "0:00"), (999., "0:00"), (61_000., "1:01"), (3_600_000., "1:00:00")] {
+        assert_eq!(said(TimeFormat::Elapsed, at + later), gone, "{later}");
+    }
+    assert_eq!(
+        time_changes(at as u64, TimeFormat::Elapsed, at + 500., 0),
+        Some(at + 1_000.)
+    );
+}
+
+/// 4rtofl/Gasho.GPUI#851 (4): a task checked says so in its text at once, and is as before where its part does not take
+/// it.
+#[test]
+fn a_task_checked_is_written_in_its_text() {
+    let markdown = json!({"text": "- [x] 済み\n- [ ] まだ", "images": [], "links": [], "onTask": "task"});
+    let t = Tree::read(&json!({"nodes": [keyed("markdown", markdown, "m")], "fill": false}), 2).unwrap();
+    let mut state = ViewState::default();
+    state.follow(&t);
+    let event = state.check_task(&t, 0, (1, 15), true);
+    let value = json!({"tag": "task", "val": {"index": 1, "checked": true}});
+    assert_eq!(event, Some(json!({"action": "task", "key": "m", "value": value})));
+    assert_eq!(state.text(&t, 0), "- [x] 済み\n- [x] まだ");
+    assert_eq!(state.check_task(&t, 0, (1, 4), true), None, "no box is there");
+    state.undo(t.state_key(0));
+    assert_eq!(state.text(&t, 0), "- [x] 済み\n- [ ] まだ");
 }
 
 #[test]
@@ -698,4 +784,114 @@ fn nodes_of_one_key_are_kept_apart() {
     let nodes: Vec<Value> = (0..20_000).map(|_| keyed("divider", Value::Null, "same")).collect();
     let many = tree(nodes);
     assert_eq!(many.node_of(many.state_key(19_999)), Some(19_999));
+}
+
+/// A tree of revision 2 of `nodes`, the last of them its root.
+fn newer(nodes: Vec<Value>) -> Tree {
+    Tree::read(&json!({"nodes": nodes, "fill": false}), 2).unwrap()
+}
+
+fn a_field(key: &str, kind: &str, value: &str, more: Value) -> Value {
+    let mut val = json!({"name": key, "label": key, "kind": kind, "value": value, "disabled": false,
+        "autofocus": false, "keepDraft": true});
+    for (name, more) in more.as_object().unwrap() {
+        val[name] = more.clone();
+    }
+    keyed("field", val, key)
+}
+
+fn a_form(children: &[usize], submit_on: &str) -> Value {
+    let submit = json!({"label": "送る", "action": "send", "style": "primary", "disabled": false});
+    let form = json!({"children": children, "submits": [submit], "trailing": [], "submitOn": submit_on,
+        "disabled": false, "busy": false, "reset": true});
+    keyed("form", form, "form")
+}
+
+/// 4rtofl/Gasho.GPUI#851 (6): a number is sent within what its field takes, its ends too; no number is not looked at.
+#[test]
+fn a_number_outside_its_range_is_not_sent() {
+    let says = |min, max, text: &str| range_problem(FieldKind::Number, min, max, text);
+    let both = (Some(1.), Some(2.5));
+    for text in ["1", "2.5", " 2 ", "", "-"] {
+        assert_eq!(says(both.0, both.1, text), None, "{text}");
+    }
+    assert_eq!(
+        says(both.0, both.1, "3").as_deref(),
+        Some("1 から 2.5 までの数にしてください。")
+    );
+    assert_eq!(says(Some(1.), None, "0").as_deref(), Some("1 以上の数にしてください。"));
+    assert_eq!(says(None, Some(5.), "6").as_deref(), Some("5 以下の数にしてください。"));
+    assert_eq!(range_problem(FieldKind::Text, Some(1.), None, "0"), None);
+}
+
+/// 4rtofl/Gasho.GPUI#851 (6): what a form sent goes from its fields, and what was typed since stays.
+#[test]
+fn what_a_form_sent_goes_from_its_fields() {
+    let t = newer(vec![
+        a_field("a", "text", "", json!({})),
+        a_field("b", "text", "前の値", json!({})),
+        a_field("c", "text", "", json!({})),
+        a_form(&[0, 1, 2], "enter"),
+    ]);
+    let mut state = ViewState::default();
+    state.type_text(&t, 0, "送った文");
+    state.type_text(&t, 1, "直した値");
+    state.type_text(&t, 2, "あ");
+    let sent = state.sends(&t, 3);
+    let drafts: Vec<_> = sent.iter().filter_map(|one| one.draft.clone()).collect();
+    assert_eq!(drafts[0], ("a".to_owned(), "送った文".to_owned()));
+    assert_eq!(drafts.len(), 3);
+    state.type_text(&t, 0, "送った文と続き");
+    state.type_text(&t, 2, "い");
+    state.reset(&t, &sent);
+    assert_eq!([0, 1, 2].map(|id| state.text(&t, id)), ["と続き", "前の値", "い"]);
+}
+
+/// 4rtofl/Gasho.GPUI#851 (7): a value given for a field still being written in takes the place of the text once that is
+/// done.
+#[test]
+fn a_value_waits_for_what_is_being_written() {
+    let of = |value: &str| newer(vec![a_field("a", "text", value, json!({}))]);
+    let (before, now) = (of(""), of("別の値"));
+    let mut state = ViewState::default();
+    state.type_text(&before, 0, "がっしょう");
+    let key = before.state_key(0).to_owned();
+    assert!(state.follow_but(&now, |at| at == key).is_empty());
+    state.type_text(&now, 0, "合掌");
+    assert_eq!(state.text(&now, 0), "合掌");
+    assert!(state.settle(&now, &key));
+    assert_eq!(state.text(&now, 0), "別の値");
+    assert!(!state.settle(&now, &key));
+    // One not held is replaced at once.
+    let mut state = ViewState::default();
+    state.type_text(&before, 0, "a");
+    assert_eq!(state.follow_but(&now, |_| false), [key]);
+}
+
+/// 4rtofl/Gasho.GPUI#851 (6): which form Enter sends, and which fields a form has: not those of a dialog in it.
+#[test]
+fn enter_sends_the_form_a_field_is_in() {
+    let dialog = json!({"title": "窓", "wide": false, "children": [1], "actions": []});
+    let of = |on: &str| {
+        newer(vec![
+            a_field("a", "multiline", "", json!({})),
+            a_field("b", "text", "", json!({})),
+            node("dialog", dialog.clone()),
+            a_form(&[0, 2], on),
+        ])
+    };
+    for (on, plain, with_modifier) in [
+        ("enter", Some(3), Some(3)),
+        ("mod-enter", None, Some(3)),
+        ("button", None, None),
+    ] {
+        let t = of(on);
+        assert_eq!(t.sent_by_enter(0, false), plain, "{on}");
+        assert_eq!(t.sent_by_enter(0, true), with_modifier, "{on}");
+        assert_eq!(t.enter_breaks(0), plain.is_none(), "{on}");
+        assert_eq!(t.sent_by_enter(1, true), None);
+        assert_eq!(t.controls_of(3), [0]);
+        assert_eq!(t.only_field(3), None);
+    }
+    assert_eq!(of("enter").draft_of(0), Some("a"));
 }

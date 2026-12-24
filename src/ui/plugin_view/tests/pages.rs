@@ -18,7 +18,7 @@ use super::*;
 const BOARD: &str = "plugin:kanban:board";
 
 /// The plugin kanban, with the page board, the panel card and a view of its settings, drawn by its hub part.
-fn kanban() -> Value {
+pub(super) fn kanban() -> Value {
     json!({"id": "kanban", "enabled": true, "hub": {"state": "running"}, "manifest": {"id": "kanban",
         "name": "かんばん", "version": "1.0.0", "api": "1.21", "wasm": {"api": "2.0", "hub": "hub.wasm", "contributes": {
             "page": [{"id": "board", "label": "ボード", "icon": "house"}, {"id": "hidden-page"}],
@@ -35,7 +35,7 @@ fn logs(machines: &str) -> Value {
 }
 
 /// The window on the session s1, with `plugins`.
-fn with(
+pub(super) fn with(
     app: &mut TestAppContext,
     plugins: Value,
 ) -> (Entity<Root>, &mut VisualTestContext, impl Fn() -> Option<Value> + use<>) {
@@ -55,7 +55,7 @@ fn params(of: &[(&str, &str)]) -> BTreeMap<String, String> {
         .collect()
 }
 
-fn page(plugin: &str, page: &str, of: &[(&str, &str)]) -> Route {
+pub(super) fn page(plugin: &str, page: &str, of: &[(&str, &str)]) -> Route {
     Route::Plugin(PagePlace {
         plugin: plugin.into(),
         page: page.into(),
@@ -64,13 +64,13 @@ fn page(plugin: &str, page: &str, of: &[(&str, &str)]) -> Route {
     })
 }
 
-fn go(root: &Entity<Root>, route: Route, cx: &mut VisualTestContext) {
+pub(super) fn go(root: &Entity<Root>, route: Route, cx: &mut VisualTestContext) {
     root.update(cx, |root, cx| root.go(route, cx));
     redraw(root, cx);
 }
 
 /// The render asked for next, past the views told to close.
-fn render(sent: &impl Fn() -> Option<Value>) -> Value {
+pub(super) fn render(sent: &impl Fn() -> Option<Value>) -> Value {
     loop {
         let wire = sent().expect("a view is asked for");
         if wire["type"] == "plugin.view.render" {
@@ -80,7 +80,7 @@ fn render(sent: &impl Fn() -> Option<Value>) -> Value {
 }
 
 /// The view drawn by the render `wire`.
-fn view_of(root: &Entity<Root>, wire: &Value, cx: &mut VisualTestContext) -> Entity<PluginView> {
+pub(super) fn view_of(root: &Entity<Root>, wire: &Value, cx: &mut VisualTestContext) -> Entity<PluginView> {
     let instance = wire["instance"].as_str().unwrap().to_owned();
     root.update(cx, |root, _| live(root).plugin_views.get(&instance).unwrap().clone())
 }
@@ -343,6 +343,74 @@ fn a_plugin_s_detail_has_the_view_of_its_settings(app: &mut TestAppContext) {
     assert_eq!(sent().unwrap()["type"], "plugin.view.close");
 }
 
+/// 4rtofl/Gasho.GPUI#861: a button of the settings with a `confirm` asks over the plugin's detail, which stays open under
+/// that with its view: a no goes back to it, and a yes does what was asked about.
+#[test]
+fn a_button_of_the_settings_asks_over_the_plugin_s_detail() {
+    let (written, mut app) = written();
+    let (root, cx, sent) = with(&mut app, json!([kanban()]));
+    root.update(cx, |root, cx| {
+        root.go(Route::Plugins, cx);
+        root.open_dialog(Dialog::PluginDetail("kanban".into()), cx);
+    });
+    redraw(&root, cx);
+    let wire = render(&sent);
+    let shown = json!({"key": "b1", "part": {"tag": "button", "val": {"label": "記録を消す", "style": "primary",
+        "icon": null, "disabled": false, "action": "clear", "confirm": "本当に消しますか？"}}});
+    draws(&root, &wire, tree("設定", &[shown]), cx);
+    redraw(&root, cx);
+    redraw(&root, cx);
+    let view = view_of(&root, &wire, cx);
+    let press = |cx: &mut VisualTestContext| {
+        written.clear();
+        let at = control(&view, "button", "b1", cx);
+        cx.simulate_click(at.center(), Modifiers::none());
+        redraw(&root, cx);
+        redraw(&root, cx);
+        assert!(root.update(cx, |root, _| matches!(live(root).dialog, Some(Dialog::PluginButton(_)))));
+        assert!(written.drew("本当に消しますか？"));
+        assert!(
+            cx.debug_bounds("plugin-settings-view").is_some(),
+            "the detail is under it"
+        );
+        cx.executor().advance_clock(Duration::from_millis(500));
+    };
+    let in_detail = |cx: &mut VisualTestContext| {
+        redraw(&root, cx);
+        root.update(
+            cx,
+            |root, _| matches!(&live(root).dialog, Some(Dialog::PluginDetail(id)) if id == "kanban"),
+        )
+    };
+
+    press(cx);
+    let no = cx
+        .debug_bounds("plugin-button-cancel")
+        .expect("the button that says no");
+    cx.simulate_click(no.center(), Modifiers::none());
+    assert!(in_detail(cx));
+    let focus = root.read_with(cx, |root, _| root.plugins.grid.detail_focus.clone().unwrap());
+    assert!(
+        cx.update(|window, cx| focus.contains_focused(window, cx)),
+        "the keys go on in it"
+    );
+    assert_eq!(sent(), None, "neither asked again, closed nor pressed");
+
+    press(cx);
+    // From 「やめる」, which has the keys as it opens, to the button that says yes.
+    cx.simulate_keystrokes("tab enter");
+    assert!(in_detail(cx));
+    let event = sent().expect("what was asked about is done");
+    assert_eq!(
+        (&event["instance"], &event["event"]["action"]),
+        (&wire["instance"], &json!("clear"))
+    );
+    cx.simulate_keystrokes("escape");
+    redraw(&root, cx);
+    assert!(!root.read_with(cx, |root, _| root.modal_open()));
+    assert_eq!(sent().unwrap()["type"], "plugin.view.close");
+}
+
 /// 4rtofl/Gasho.GPUI#843 (7): the hub part draws its page with no working server connected.
 #[gpui::test]
 fn the_hub_part_s_page_shows_with_no_working_server(app: &mut TestAppContext) {
@@ -354,7 +422,7 @@ fn the_hub_part_s_page_shows_with_no_working_server(app: &mut TestAppContext) {
 }
 
 /// Two working servers, box and rack, on which logs runs.
-fn two_machines(root: &Entity<Root>, cx: &mut VisualTestContext) {
+pub(super) fn two_machines(root: &Entity<Root>, cx: &mut VisualTestContext) {
     root.update(cx, |root, _| {
         live(root).machines.list = serde_json::from_value(json!([
             {"id": "m1", "name": "box", "connected": true, "sessions": []},

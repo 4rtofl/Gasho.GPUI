@@ -9,11 +9,11 @@ use gasho_gpui::plugin::{PluginAt, TileSize};
 use gasho_gpui::session_list::Mode;
 use gasho_gpui::state::{HubToClient, MachineInfo};
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, IntoElement, Pixels, Point, SharedString, Window, div,
-    prelude::*,
+    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, Pixels, Point,
+    SharedString, Window, div, prelude::*,
 };
 
-use super::super::dialogs::{self, Dialog};
+use super::super::dialogs;
 use super::super::dock_panel::Heading;
 use super::super::home::TileOrder;
 use super::super::input::TextInput;
@@ -39,6 +39,17 @@ fn views(root: &Root) -> Option<&PluginViews> {
 /// The plugins or the working servers changed: the views, and the app parts, follow.
 pub(in crate::ui) fn plugin_views_changed(root: &mut Root, cx: &mut Context<Root>) {
     root.plugin_views_changed(cx);
+}
+
+/// The session `from` of `machine` goes on as `to` (`/clear`): what this device keeps of the views it had goes with it.
+pub(in crate::ui) fn plugin_session_changed(
+    root: &mut Root,
+    machine: &str,
+    from: &str,
+    to: &str,
+    cx: &mut Context<Root>,
+) {
+    root.plugin_session_changed(machine, from, to, cx);
 }
 
 /// The connection to gasho-hub ended: what the views asked of it has no answer to come.
@@ -114,10 +125,39 @@ pub(in crate::ui) fn plugin_views_focused(root: &Root, window: &Window, cx: &App
     views(root).is_some_and(|views| views.focused(window, cx))
 }
 
-/// Tab (Shift+Tab `back`) goes round what is in the bubble while it is open, or in the panel that covers a narrow window:
-/// whether it did.
+/// `shell`, around the whole window, takes the keys that press the views' buttons before what has the focus.
+pub(in crate::ui) fn take_plugin_keys<E: InteractiveElement>(shell: E, root: &Entity<Root>, window: &Window) -> E {
+    shell
+        .capture_key_down(window.listener_for(root, Root::plugin_key_down))
+        .capture_key_up(window.listener_for(root, Root::plugin_key_up))
+}
+
+/// The window is left: the key held down for a button of a view counts for nothing.
+pub(in crate::ui) fn plugin_keys_let_go(root: &Root, cx: &mut Context<Root>) {
+    root.plugin_keys_let_go(cx);
+}
+
+/// Whether the dialog of a view is over the screen.
+pub(in crate::ui) fn plugin_dialog_open(root: &Root) -> bool {
+    views(root).is_some_and(PluginViews::dialog_open)
+}
+
+/// `key` while it is: whether it is the dialog's, as each is but those of what is open over that.
+pub(in crate::ui) fn plugin_dialog_key(
+    root: &Root,
+    key: &KeyDownEvent,
+    window: &mut Window,
+    cx: &mut Context<Root>,
+) -> bool {
+    root.plugin_dialog_key(key, window, cx)
+}
+
+/// Tab (Shift+Tab `back`) goes round what is in the small window of a view that has the keys, in the bubble while it is
+/// open, or in the panel that covers a narrow window: whether it did.
 pub(in crate::ui) fn tab_plugin_views(root: &Root, back: bool, window: &mut Window, cx: &mut App) -> bool {
-    root.tab_bubble(back, window, cx) || root.tab_plugin_panel(back, window, cx)
+    root.tab_plugin_window(back, window, cx)
+        || root.tab_bubble(back, window, cx)
+        || root.tab_plugin_panel(back, window, cx)
 }
 
 /// Esc closes the list open in a view, the bubble, or the panel with the keys: whether it did.
@@ -153,10 +193,8 @@ pub(in crate::ui) fn plugin_page_items(live: &Live) -> Vec<Item> {
 /// The view of the settings of the plugin whose detail is open, after why the sidebar does not show its list of the
 /// sessions.
 pub(in crate::ui) fn plugin_settings(live: &Live, cx: &Context<Root>) -> Option<AnyElement> {
-    let trouble = match &live.dialog {
-        Some(Dialog::PluginDetail(id)) => plugin_list_trouble(live, id),
-        _ => None,
-    };
+    let detail = live.dialog.as_ref().and_then(plugin_view::pages::detail_in);
+    let trouble = detail.and_then(|id| plugin_list_trouble(live, id));
     let settings = plugin_view::pages::settings(live, cx);
     let Some(trouble) = trouble else { return settings };
     let trouble = div()
@@ -198,6 +236,12 @@ pub(in crate::ui) fn follow_plugin_places(root: &mut Root, cx: &mut Context<Root
 /// [`Root`] is being drawn: the keys go to the plugin's panel just opened.
 pub(in crate::ui) fn focus_plugin_panel(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     root.focus_plugin_panel(window, cx);
+    root.focus_plugin_detail(window, cx);
+}
+
+/// The question open over the detail of a plugin closes: whether there was one, which that is open again after.
+pub(in crate::ui) fn back_to_plugin_detail(root: &mut Root, cx: &mut Context<Root>) -> bool {
+    root.back_to_plugin_detail(cx)
 }
 
 /// The plugin's panel open beside the session that goes on beside another of the working server `machine`.

@@ -3,11 +3,12 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The rows of a session and of a worktree, for the parts of a view (`session-item`, `worktree-item`) and for the lists
-//! of plugins in the sidebar: they are pressed to open what they show, and dragged into a group ([`Dropped`]).
+//! of plugins in the sidebar: they are pressed to open what they show, and dragged into a group ([`Dropped`]). And the
+//! tabs that open a view of a worktree (`worktree-tab`).
 
 use std::rc::Rc;
 
-use gasho_gpui::plugin_tree::{Dropped, SessionRef, WorktreeRef};
+use gasho_gpui::plugin_tree::{Dropped, Part, SessionRef, WorktreeRef};
 use gasho_gpui::state::{MachineInfo, SessionInfo, agent_name, display_name};
 use gasho_gpui::worktree::WorktreeEntry;
 use gpui::{AnyElement, App, Context, Div, Render, SharedString, Stateful, Window, div, prelude::*, px};
@@ -18,7 +19,9 @@ use super::super::badge::status_badge;
 use super::super::session_tabs::{Unread, mark_of};
 use super::super::sidebar::{slot, worktree_dot};
 use super::super::theme::*;
-use super::{Act, Drawing, NodeId};
+use super::super::tooltip;
+use super::inputs::turned_on;
+use super::{Act, ButtonStyle, Drawing, NodeId, hugged, marked_button};
 
 /// The session `of`, or why there is none to show.
 pub(super) fn found<'a>(live: &'a Live, of: &SessionRef) -> Result<(&'a MachineInfo, &'a SessionInfo), String> {
@@ -158,5 +161,52 @@ impl Drawing {
         let row = dragged(row, Dropped::Worktree(of.clone()), entry.title().to_owned());
         let key = entry.key.clone();
         self.changes(row, ("worktree", id), move || Act::OpenWorktree(key.clone()), cx)
+    }
+
+    /// The tab `id` beside the sessions of the worktree the view is of; words alone in a view of none.
+    pub(super) fn worktree_tab(&self, id: NodeId, cx: &App) -> AnyElement {
+        let Part::WorktreeTab {
+            label,
+            icon,
+            badge,
+            tooltip: says,
+            ..
+        } = &self.tree.nodes[id].part
+        else {
+            return div().into_any_element();
+        };
+        let target = (self.worktree.as_ref()).and_then(|worktree| self.tree.tab_target(id, worktree));
+        let mark = self.mark(
+            "worktreetab",
+            id,
+            icon.as_ref().map(|icon| icon.name.as_str()),
+            ButtonStyle::Ghost,
+            false,
+        );
+        let tab = marked_button(
+            self.id("worktreetab", id),
+            String::new(),
+            mark,
+            ButtonStyle::Ghost,
+            true,
+        )
+        .min_h(self.button_height(id))
+        .child(div().min_w_0().truncate().child(label.clone()))
+        .children(badge.clone().map(|badge| {
+            div()
+                .flex_none()
+                .px(px(4.))
+                .rounded(px(RADIUS_SM))
+                .bg(SURFACE_RAISED())
+                .text_size(px(10.))
+                .child(badge)
+        }))
+        .when_some(says.clone(), |tab, says| tab.tooltip(tooltip::text(says)));
+        let Some(target) = target else {
+            return hugged(tab.cursor_default()).into_any_element();
+        };
+        let tab = tab.when(self.is_on_screen(&target, cx), |tab| turned_on(tab, ButtonStyle::Ghost));
+        let tab = self.changes(tab, ("worktreetab", id), move || Act::OpenTab(id), cx);
+        hugged(self.apart(id, tab)).into_any_element()
     }
 }

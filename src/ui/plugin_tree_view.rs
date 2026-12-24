@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! A plugin's view drawn from its tree (plugin API 2's parts, revision 1: gasho_gpui::plugin_tree) with the app's own
+//! A plugin's view drawn from its tree (plugin API 2's parts: gasho_gpui::plugin_tree) with the app's own
 //! pieces, in its looks: the same tree from whichever part made it (the app part, the daemon part, the hub part). What
 //! the app keeps of it by itself (the tab shown, a disclosure open, the text typed, a box checked, the option picked)
 //! is the view's [`ViewState`], and what it keeps to draw it (how far a part is scrolled, its images) its [`Kept`]; what
@@ -11,9 +11,9 @@
 //!
 //! A [`Drawing`] is shared, not copied, by what is drawn later than the view itself: the rows of a long column, made as
 //! they come into view ([`long`]), and what a press does. The parts are drawn by their kind: [`texts`], [`inputs`],
-//! [`lists`], [`diff`], and the lists that open ([`choices`]); and those that hold what is the app's own: a conversation
-//! and its message box ([`talk`]), the rows of sessions and worktrees ([`entries`]), the cards of a board ([`board`]), and
-//! terminals, each a view of its own.
+//! [`lists`], [`diff`], what lays them out ([`layout`]), and the lists that open ([`choices`]); and those that hold what
+//! is the app's own: a conversation and its message box ([`talk`]), the rows of sessions and worktrees ([`entries`]), the
+//! cards of a board ([`board`]), and terminals, each a view of its own.
 
 mod board;
 mod choices;
@@ -21,29 +21,39 @@ mod diff;
 mod entries;
 mod inputs;
 mod kept;
+mod layout;
 mod lists;
 mod long;
 mod talk;
 mod texts;
+mod windows;
 
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gasho_gpui::markdown::Block;
+use gasho_gpui::plugin_drafts::Columns;
 pub(super) use gasho_gpui::plugin_tree::ButtonStyle;
-use gasho_gpui::plugin_tree::{Align, Dropped, Gap, NodeId, Part, SessionRef, Tone, Tree, UNKNOWN_PART, ViewState};
-use gpui::{AnyElement, App, Div, Entity, FontWeight, Pixels, Rgba, SharedString, Window, div, prelude::*, px};
+use gasho_gpui::plugin_tree::{
+    Align, Dropped, Gap, NodeId, Part, Pointed, Press, SessionRef, Target, Tone, Tree, UNKNOWN_PART, ViewState,
+    WorktreeRef,
+};
+use gpui::{AnyElement, App, Div, Entity, Pixels, Rgba, SharedString, Window, div, prelude::*, px};
 
-use super::anim::{HoverColorsExt, Hovered};
+use super::anim::{HoverColorsExt, Hovered, Motion};
+use super::detail::place;
 use super::icons::{self, icon};
-use super::scrollbar::ScrollbarsExt;
+use super::pickers;
 use super::tab_stops::{BUTTON_KEYS, Stop, pressable_itself};
 use super::theme::*;
-use super::{Live, Root, Screen};
-pub(super) use board::{By, Carried, Way, carried_on};
+use super::{Live, Root, Screen, session_tabs};
+pub(super) use board::{By, Carried, Pull, Pulled, Way, carried_on, wide};
 pub(super) use kept::{Kept, Open, Shell};
+pub(super) use layout::Placed;
 use long::{LONG, Long};
 pub(super) use talk::{Talk, may_not_send, page_of, talkable};
 pub(super) use texts::data_image;
+pub(super) use windows::{Pick, WINDOW_PRIORITY, opener_of, window_stop};
 
 /// How high a terminal is (gasho-web's `h-72`).
 const TERMINAL_HEIGHT: f32 = 288.;
@@ -60,13 +70,26 @@ pub(super) enum Act {
     Check(NodeId),
     /// The option `value` of the select `id` picked.
     Pick(NodeId, String),
-    /// The form `id` sent.
-    Submit(NodeId),
-    /// The list of the select or the menu `id` opened, at this one of its choices.
-    OpenList(NodeId, Option<usize>),
+    /// The form `id` sent by this one of its buttons.
+    Submit(NodeId, usize),
+    /// A list of the node `id` (a select's, a menu's, one of a message box's) opened, at this one of its choices.
+    OpenList(NodeId, &'static str, Option<usize>),
     /// The list open is at this one of its choices now, brought into view when a key moved there.
     MoveTo(usize, bool),
     CloseList,
+    /// The popover `id` opened, or closed if it is open; and one closed.
+    TogglePopover(NodeId),
+    ClosePopover(NodeId),
+    /// The list of the picker `id` opened, or closed if it is open, which has what was picked.
+    TogglePicker(NodeId),
+    /// The list of the picker open closed: with what was checked in it, or with all as it was.
+    ClosePicker(bool),
+    /// The keys in that list are at this one now; go on by one (or back); pick this one.
+    PointAt(Pointed),
+    StepPick(bool),
+    PickOption(Pointed),
+    /// The dialog closed, by its `×`, Esc or a press beside it: its part is told.
+    CloseDialog,
     /// The code (the second) of the block kept by a key (the first) copied.
     CopyCode(String, String),
     /// The image at this `src` is drawn, and was not read yet.
@@ -78,9 +101,13 @@ pub(super) enum Act {
     /// What is written in the message box sent, or its session stopped.
     Send,
     Interrupt,
+    /// What its session is switched to with the next message picked.
+    Switch(pickers::Pick),
     OpenSession(SessionRef),
     /// The worktree of this key opened.
     OpenWorktree(String),
+    /// The view the `worktree-tab` `id` names opened, in the worktree this view is of.
+    OpenTab(NodeId),
     /// Something let go of in the group `id`.
     Drop(NodeId, Dropped),
     /// The card dragged is over the place `index` of the column `column` of the board, or no longer over that column.
@@ -95,11 +122,26 @@ pub(super) enum Act {
     CarryCard(NodeId, Way),
     /// The card carried on the board put down where it is.
     PutCard(NodeId),
+    /// The card moved by one place at once.
+    ShiftCard(NodeId, String, Way),
+    /// Something done to the edge of this one of the columns of the board.
+    Pull(NodeId, usize, Pull),
+    /// The `×` of the badge `id` pressed.
+    Remove(NodeId),
+    /// The link of the Markdown `id` that does what this one of its `links` says.
+    Follow(NodeId, usize),
+    /// The task of the Markdown `id` whose box is there in its text checked, or not.
+    CheckTask(NodeId, usize, bool),
+    /// How it was laid out changes how it is drawn: once more.
+    Redraw,
     /// The Markdown of this key was read.
     MarkdownRead(kept::MarkdownKey, Vec<Block>),
 }
 
 pub(super) type OnAct = Rc<dyn Fn(Act, &mut App)>;
+
+/// Whether what a target names is on the screen now, as the place of a view knows it.
+pub(super) type OnScreen = Rc<dyn Fn(&Target, &App) -> bool>;
 
 /// What draws a view's tree: its state, what is kept of its nodes, and where what is done goes.
 pub(super) struct Drawing {
@@ -115,11 +157,22 @@ pub(super) struct Drawing {
     /// ms since the epoch, and the seconds east of UTC, for its times.
     pub(super) now: f64,
     pub(super) offset: i64,
-    /// A button was pressed, and its part has not answered: none is pressed until it does.
-    pub(super) busy: bool,
+    /// What was pressed and not answered yet, by its name: not pressed again until it is ([`Drawing::waits`]).
+    pub(super) pressed: HashSet<String>,
+    /// Its part is away for a while: nothing is pressed.
+    pub(super) away: bool,
+    /// Those of them that have been waiting for a while.
+    pub(super) slow: HashSet<String>,
+    /// The button whose key is held down for it, and for how long that has to be, ms.
+    pub(super) holding: Option<(String, u32)>,
     /// The node whose control has the focus.
     pub(super) focused: Option<NodeId>,
     pub(super) window_height: Pixels,
+    /// The widths the person gave the columns of its boards.
+    pub(super) columns: HashMap<NodeId, Columns>,
+    /// The worktree the view is of.
+    pub(super) worktree: Option<WorktreeRef>,
+    pub(super) on_screen: Option<OnScreen>,
 }
 
 fn tone_color(tone: Tone) -> Rgba {
@@ -129,6 +182,15 @@ fn tone_color(tone: Tone) -> Rgba {
         Tone::Success => rgb(EMERALD_400),
         Tone::Warning => rgb(AMBER_400),
         Tone::Danger => rgb(RED_400),
+        Tone::Merged => rgb(VIOLET_400),
+    }
+}
+
+/// The color of an icon of a tone: a neutral one is muted.
+fn icon_color(tone: Tone) -> Rgba {
+    match tone {
+        Tone::Neutral => MUTED_FG(),
+        tone => tone_color(tone),
     }
 }
 
@@ -141,7 +203,31 @@ fn gap_px(gap: Gap) -> f32 {
     }
 }
 
+/// The name of [`Drawing::icon_name`]'s for a dot: none a plugin may give.
+const FILLED_DOT: &str = "dot, filled";
+
+/// The icon of `name` in `color`, or the mark of the agent of that name in its own.
 fn plugin_icon(name: &str, size: f32, color: Rgba) -> Option<AnyElement> {
+    if name == FILLED_DOT {
+        let dot = div()
+            .debug_selector(|| "filled-dot".into())
+            .size(px(size / 2.))
+            .rounded_full()
+            .bg(color);
+        return Some(
+            div()
+                .flex_none()
+                .size(px(size))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(dot)
+                .into_any_element(),
+        );
+    }
+    if let Some(mark) = session_tabs::mark_of(name, size) {
+        return Some(mark.into_any_element());
+    }
     named(name).map(|n| icon(n, size, color).into_any_element())
 }
 
@@ -165,6 +251,17 @@ fn aligned(column: Div, align: Align) -> Div {
     }
 }
 
+/// Why what was done last failed, under what it was done to.
+fn failure(why: String) -> Div {
+    div()
+        .flex_none()
+        .px(px(4.))
+        .pt(px(2.))
+        .tw_text_xs()
+        .text_color(rgb(RED_400))
+        .child(why)
+}
+
 /// `control`, as wide and as high as what is in it, wherever it stands: gasho-web's `inline-flex flex-col items-start`.
 fn hugged(control: impl IntoElement) -> Div {
     div().min_w_0().flex().flex_col().items_start().child(control)
@@ -178,12 +275,36 @@ pub(super) fn small_button(
     style: ButtonStyle,
     enabled: bool,
 ) -> Hovered<gpui::Stateful<Div>> {
-    let words = match style {
+    let mark = icon.and_then(|i| plugin_icon(i, 14., mark_color(style)));
+    marked_button(id, label, mark, style, enabled)
+}
+
+fn words_color(style: ButtonStyle) -> Rgba {
+    match style {
         ButtonStyle::Primary => PRIMARY_FG(),
         ButtonStyle::Secondary | ButtonStyle::Ghost => FOREGROUND(),
         ButtonStyle::Danger => rgb(RED_400),
-    };
-    let mark = if style == ButtonStyle::Ghost { MUTED_FG() } else { words };
+    }
+}
+
+/// The color of the icon of a button.
+fn mark_color(style: ButtonStyle) -> Rgba {
+    if style == ButtonStyle::Ghost {
+        MUTED_FG()
+    } else {
+        words_color(style)
+    }
+}
+
+/// [`small_button`] with `mark` in the place of its icon.
+fn marked_button(
+    id: SharedString,
+    label: String,
+    mark: Option<AnyElement>,
+    style: ButtonStyle,
+    enabled: bool,
+) -> Hovered<gpui::Stateful<Div>> {
+    let words = words_color(style);
     div()
         .id(id.clone())
         .min_w_0()
@@ -205,13 +326,13 @@ pub(super) fn small_button(
             ButtonStyle::Danger => s.bg(soft(rgb(RED_400))),
         })
         .when_else(enabled, |b| b.cursor_pointer(), |b| b.opacity(0.5))
-        .children(icon.and_then(|i| plugin_icon(i, 14., mark)).map(|i| {
+        .children(mark.map(|mark| {
             let id = id.clone();
             div()
                 .flex()
                 .flex_none()
                 .debug_selector(move || format!("{id}-icon"))
-                .child(i)
+                .child(mark)
         }))
         .when(!label.is_empty(), |b| {
             b.child(
@@ -256,7 +377,32 @@ impl Drawing {
             let on = self.act.clone();
             move |_: &mut Window, cx: &mut App| on(act(), cx)
         });
-        pressable_itself(stop.drawn(control), &stop.focus, keys, act)
+        let control = pressable_itself(stop.drawn(control), &stop.focus, keys, act);
+        self.apart(id, control)
+    }
+
+    /// Whether the node `id` was pressed, and its part has not answered: it is not pressed again until it does. All of
+    /// them wait while their part is away.
+    fn waits(&self, id: NodeId) -> bool {
+        self.away || !self.pressed.is_empty() && self.pressed.contains(self.tree.state_key(id))
+    }
+
+    /// Whether `press` leads to what is on the screen now.
+    fn leads_here(&self, press: &Press, cx: &App) -> bool {
+        matches!(press, Press::Open(target) if self.is_on_screen(target, cx))
+    }
+
+    fn is_on_screen(&self, target: &Target, cx: &App) -> bool {
+        self.on_screen.as_ref().is_some_and(|on_screen| on_screen(target, cx))
+    }
+
+    /// The name of the icon `name` as it is drawn here: revision 2 has a dot be a filled one, half as large as the icon.
+    fn icon_name<'a>(&self, name: &'a str) -> &'a str {
+        if name == "dot" && self.tree.revision >= 2 {
+            FILLED_DOT
+        } else {
+            name
+        }
     }
 
     /// `control`, which changes what the view keeps: done at once.
@@ -270,8 +416,8 @@ impl Drawing {
         self.keyed(control, at, BUTTON_KEYS, Some(act), cx)
     }
 
-    /// `control`, which sends its part an event: not pressed while one before is not answered, and the focus stays on it
-    /// meanwhile.
+    /// `control`, which sends its part an event: not pressed while the one before of its node is not answered, and the
+    /// focus stays on it meanwhile.
     fn sends<E: StatefulInteractiveElement + Styled + IntoElement + 'static>(
         &self,
         control: E,
@@ -279,7 +425,25 @@ impl Drawing {
         act: impl Fn() -> Act + 'static,
         cx: &App,
     ) -> AnyElement {
-        self.keyed(control, at, BUTTON_KEYS, (!self.busy).then_some(act), cx)
+        let ready = !self.waits(at.1);
+        self.keyed(control, at, BUTTON_KEYS, ready.then_some(act), cx)
+    }
+
+    /// `control` of the node of `at`, which does `press`; one that leads nowhere is only drawn.
+    fn pressing<E: StatefulInteractiveElement + Styled + IntoElement + 'static>(
+        &self,
+        control: E,
+        at: (&str, NodeId),
+        press: &Press,
+        cx: &App,
+    ) -> AnyElement {
+        let id = at.1;
+        let act = move || Act::Press(id, None);
+        match press {
+            Press::Action(_) => self.sends(control, at, act, cx),
+            Press::Open(target) if !target.leads() => control.into_any_element(),
+            Press::Open(_) | Press::Copy(_) => self.changes(control, at, act, cx),
+        }
     }
 
     /// The tree, from its root; an empty one draws nothing.
@@ -288,7 +452,21 @@ impl Drawing {
     }
 
     fn children(self: &Rc<Self>, ids: &[NodeId], cx: &App) -> Vec<AnyElement> {
-        ids.iter().map(|&id| self.node(id, cx)).collect()
+        ids.iter()
+            .filter(|&&id| !self.is_over_all(id))
+            .map(|&id| self.node(id, cx))
+            .collect()
+    }
+
+    /// Whether the node `id` is a dialog, which is over the app and not where it is in the tree.
+    fn is_over_all(&self, id: NodeId) -> bool {
+        matches!(self.tree.nodes[id].part, Part::Dialog { .. })
+    }
+
+    /// `motion`, a part of the node `id` that goes on moving: drawn over the view, but in a window over that.
+    fn moves(&self, id: NodeId, motion: Motion) -> AnyElement {
+        let over = self.tree.window_of(id).is_some();
+        place(motion, (!over).then_some(&self.kept.moving))
     }
 
     /// `ids`, the children of `holder`, one under another: made as they come into view where there are many.
@@ -298,7 +476,7 @@ impl Drawing {
                 .children(self.children(ids, cx))
                 .into_any_element();
         }
-        let rows: Rc<[NodeId]> = ids.into();
+        let rows: Rc<[NodeId]> = ids.iter().copied().filter(|&id| !self.is_over_all(id)).collect();
         let of = rows.clone();
         Long::new(self, holder, rows, gap, move |drawing, i, cx| {
             aligned(div().w_full().flex().flex_col(), align)
@@ -308,21 +486,6 @@ impl Drawing {
         .into_any_element()
     }
 
-    /// Whether the stack `id` is only as wide as what is in it, for what is beside it in a row to be there.
-    fn hugs(&self, id: NodeId) -> bool {
-        let holder = self.tree.holding(id).next().map(|at| &self.tree.nodes[at].part);
-        matches!(holder, Some(Part::Stack { row: true, .. })) && !self.fills(id)
-    }
-
-    /// What the stack `id` is laid out in.
-    fn stack(&self, id: NodeId) -> Div {
-        if self.hugs(id) {
-            div().min_w_0().max_w_full()
-        } else {
-            div().min_w_0().w_full()
-        }
-    }
-
     /// Whether the node `id`, in a row with others, takes the room they leave: what is as wide as it is given.
     fn fills(&self, id: NodeId) -> bool {
         match &self.tree.nodes[id].part {
@@ -330,8 +493,10 @@ impl Drawing {
             | Part::Table { .. }
             | Part::Diff(_)
             | Part::Code { .. }
-            | Part::Markdown(_)
+            | Part::Markdown { .. }
+            | Part::Split { .. }
             | Part::Scroll { .. }
+            | Part::Card { .. }
             | Part::Section { .. }
             | Part::Tabs { .. }
             | Part::Form { .. }
@@ -341,7 +506,7 @@ impl Drawing {
             | Part::Progress { value: Some(_), .. }
             | Part::Group { .. }
             | Part::Board { .. }
-            | Part::Terminal(_)
+            | Part::Terminal { .. }
             | Part::Transcript(_)
             | Part::MessageInput { .. }
             | Part::SessionItem(_)
@@ -353,104 +518,49 @@ impl Drawing {
         }
     }
 
-    fn node(self: &Rc<Self>, id: NodeId, cx: &App) -> AnyElement {
+    /// The node `id`, over why what was done to it last failed.
+    pub(in crate::ui) fn node(self: &Rc<Self>, id: NodeId, cx: &App) -> AnyElement {
+        let drawn = self.drawn(id, cx);
+        let failures = self.kept.failures.borrow();
+        let Some(why) = failures.get(self.tree.state_key(id)) else {
+            return drawn;
+        };
+        let hugs = matches!(
+            self.tree.nodes[id].part,
+            Part::Button { .. }
+                | Part::Link { .. }
+                | Part::Menu { .. }
+                | Part::Picker(_)
+                | Part::Popover { .. }
+                | Part::Badge { .. }
+                | Part::Image { .. }
+                | Part::Checkbox { .. }
+        );
+        layout::filling(div().min_w_0().flex().flex_col(), self.tall(id))
+            .when_else(hugs, |b| b.items_start(), |b| b.w_full())
+            .child(drawn)
+            .child(failure(why.clone()))
+            .into_any_element()
+    }
+
+    fn drawn(self: &Rc<Self>, id: NodeId, cx: &App) -> AnyElement {
         let Some(node) = self.tree.nodes.get(id) else {
             return div().into_any_element();
         };
         match &node.part {
-            Part::Stack {
-                row: false,
-                gap,
-                align,
-                spread: true,
-                children,
-            } if children.len() <= LONG => aligned(self.stack(id).h_full().flex().flex_col(), *align)
-                .gap(px(gap_px(*gap)))
-                .justify_between()
-                .children(self.children(children, cx))
-                .into_any_element(),
-            Part::Stack {
-                row: false,
-                gap,
-                align,
-                children,
-                ..
-            } if self.hugs(id) => aligned(self.stack(id).flex().flex_col(), *align)
-                .gap(px(gap_px(*gap)))
-                .children(self.children(children, cx))
-                .into_any_element(),
-            Part::Stack {
-                row: false,
-                gap,
-                align,
-                children,
-                ..
-            } => self.column(id, children, gap_px(*gap), *align, cx),
-            Part::Stack {
-                gap,
-                align,
-                spread,
-                children,
-                ..
-            } => {
-                let row = self.stack(id).flex().flex_wrap().gap(px(gap_px(*gap)));
-                aligned(row, *align)
-                    .when(*spread, |row| row.justify_between())
-                    .children(children.iter().map(|&child| {
-                        let drawn = self.node(child, cx);
-                        if self.fills(child) {
-                            div().flex_1().min_w(px(120.)).child(drawn).into_any_element()
-                        } else {
-                            drawn
-                        }
-                    }))
-                    .into_any_element()
-            }
-            Part::Scroll { max_height, child } => {
-                let scroll = self.kept.scroll_of(self.tree.state_key(id), 0);
-                div()
-                    .id(self.id("scroll", id))
-                    .min_w_0()
-                    .w_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&scroll)
-                    .when_some(*max_height, |b, h| b.max_h(px(h as f32)))
-                    .child(self.node(*child, cx))
-                    .scrollbars()
-                    .handle(&scroll)
-                    .into_any_element()
-            }
-            Part::Section {
-                title,
-                trailing,
-                children,
-            } => div()
-                .min_w_0()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(8.))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .tw_text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(FOREGROUND())
-                                .child(title.clone()),
-                        )
-                        .child(self.at_the_end(trailing, cx)),
-                )
-                .child(self.column(id, children, 8., Align::Stretch, cx))
-                .into_any_element(),
+            part @ Part::Stack { .. } => self.stack(id, part, cx),
+            part @ Part::Split { .. } => self.split(id, part, cx),
+            part @ Part::Scroll { .. } => self.scroll(id, part, cx),
+            part @ Part::Section { .. } => self.section(id, part, cx),
+            part @ Part::Card { .. } => self.card(id, part, cx),
+            Part::Popover { .. } => self.popover(id, cx),
+            Part::Picker(picker) => self.picker(id, picker, cx),
+            // The views' layer draws it, over the app.
+            Part::Dialog { .. } => div().into_any_element(),
+            Part::WorktreeTab { .. } => self.worktree_tab(id, cx),
             Part::Divider => div().w_full().h(px(1.)).my(px(4.)).bg(border()).into_any_element(),
             part @ (Part::Text { .. }
-            | Part::Markdown(_)
+            | Part::Markdown { .. }
             | Part::Code { .. }
             | Part::Image { .. }
             | Part::Badge { .. }
@@ -473,20 +583,21 @@ impl Drawing {
             @ (Part::Rows(_) | Part::Row { .. } | Part::Table { .. } | Part::Board { .. } | Part::Group { .. }) => {
                 self.list_part(id, part, cx)
             }
-            Part::Terminal(_) => {
+            Part::Terminal { .. } => {
                 let shells = self.kept.shells.borrow();
                 let panel = shells.get(self.tree.state_key(id)).map(|shell| shell.panel.clone());
-                div()
+                let tall = self.tall(id);
+                layout::filling(div(), tall)
                     .min_w_0()
                     .w_full()
-                    .h(px(TERMINAL_HEIGHT))
+                    .when(!tall, |b| b.h(px(TERMINAL_HEIGHT)))
                     .flex()
                     .flex_col()
                     .children(panel)
                     .into_any_element()
             }
             Part::Transcript(session) => self.transcript(id, session, cx),
-            Part::MessageInput { session, .. } => self.message_input(id, session, cx),
+            Part::MessageInput { session, pickers, .. } => self.message_input(id, session, *pickers, cx),
             Part::SessionItem(session) => self.session_item(id, session, cx),
             Part::WorktreeItem(worktree) => self.worktree_item(id, worktree, cx),
             Part::Unknown(_) => framed()
@@ -506,6 +617,11 @@ impl Drawing {
             .gap(px(6.))
             .children(self.children(ids, cx))
     }
+}
+
+/// What a text copied by a press of the node kept by `key` is kept by, while that says it was.
+pub(super) fn press_key(key: &str) -> String {
+    format!("press:{key}")
 }
 
 /// What the box around the field `key` ([`Tree::state_key`]) is kept by among the view's stops, for its place.
@@ -567,9 +683,9 @@ mod tests {
     #[test]
     fn every_icon_a_plugin_may_name_is_drawn() {
         let missing: Vec<_> = (gasho_gpui::plugin_tree::ICONS.iter())
-            .filter(|name| named(name).is_none())
+            .filter(|name| plugin_icon(name, 16., MUTED_FG()).is_none())
             .collect();
         assert!(missing.is_empty(), "{missing:?}");
-        assert_eq!(named("no-such-icon"), None);
+        assert!(plugin_icon("no-such-icon", 16., MUTED_FG()).is_none());
     }
 }

@@ -21,7 +21,7 @@ use gpui::{
     div, point, prelude::*, px, size,
 };
 
-use super::super::dialogs::Dialog;
+use super::super::dialogs::{Dialog, OverDetail, PluginButtonAsk};
 use super::super::dock_panel::{Heading, overlay_shadow};
 use super::super::input::TextInput;
 use super::super::parts::{Spot, drawn_at};
@@ -182,7 +182,9 @@ impl Placed {
                     Some(Rc::new(pick)),
                 )))
         });
-        let views = self.views.iter().map(|(heading, view)| {
+        // One with nothing in it leaves no name over it.
+        let there = (self.views.iter()).filter(|(heading, view)| heading.is_none() || !view.read(cx).nothing());
+        let views = there.map(|(heading, view)| {
             div()
                 .w_full()
                 .flex()
@@ -216,6 +218,8 @@ pub(super) struct Pages {
     page: Option<Placed>,
     panel: Option<Placed>,
     settings: Option<Placed>,
+    /// What was pressed in a plugin's detail, which has the keys back from what that asked.
+    back: Option<FocusHandle>,
     /// The tiles by their ids, while the home is on the screen; and those that had nothing in them last, which are not
     /// there until something is ([`super::tiles`]).
     pub(super) tiles: BTreeMap<&'static str, Option<Placed>>,
@@ -230,6 +234,20 @@ impl Pages {
             At::Settings => self.settings.as_ref(),
             At::Tile(id) => self.tiles.get(id)?.as_ref(),
         }
+    }
+
+    /// Whether the name of its working server is over `view`, while there is something in it.
+    pub(super) fn names(&self, view: &Entity<PluginView>) -> bool {
+        (At::ALL.into_iter().filter_map(|at| self.at(at)))
+            .any(|placed| (placed.views.iter()).any(|(heading, of)| heading.is_some() && of == view))
+    }
+
+    /// Whether `view` is on the screen in a page, its panel or a tile.
+    pub(super) fn shows(&self, view: &Entity<PluginView>) -> bool {
+        let rooms = [&self.page, &self.panel].into_iter().flatten();
+        (rooms.filter(|placed| placed.spot.get().is_some()))
+            .chain(self.tiles.values().flatten())
+            .any(|placed| placed.views.iter().any(|(_, of)| of == view))
     }
 
     fn slot(&mut self, at: At) -> &mut Option<Placed> {
@@ -262,7 +280,8 @@ fn open_at(live: &Live, at: At) -> Option<Of> {
     if let At::Tile(id) = at {
         return super::tiles::open_at(live, id);
     }
-    match (at, &live.route, &live.dialog) {
+    let detail = live.dialog.as_ref().and_then(detail_in);
+    match (at, &live.route, detail) {
         (At::Page, Route::Plugin(place), _) => Some(Of {
             plugin: place.plugin.clone(),
             id: Some(place.page.clone()),
@@ -273,12 +292,12 @@ fn open_at(live: &Live, at: At) -> Option<Of> {
             id: Some(panel.id.clone()),
             params: panel.params.clone(),
         }),
-        (At::Settings, _, Some(Dialog::PluginDetail(id))) => {
+        (At::Settings, _, Some(id)) => {
             let has = plugin(live, id).is_some_and(|info| {
                 !plugin_views::contributed(std::slice::from_ref(info), at.place(), true).is_empty()
             });
             has.then(|| Of {
-                plugin: id.clone(),
+                plugin: id.to_owned(),
                 id: None,
                 params: BTreeMap::new(),
             })
@@ -308,13 +327,15 @@ fn plan(live: &Live, at: At, of: &Of, picked: Option<&str>) -> Plan {
         return none(at.none().into());
     };
     let list = &live.machines.list;
+    let ran = &live.plugin_views.ran;
+    let away = |id: &str| (list.iter().find(|m| m.id == id)).is_some_and(|m| ran.away(info, m));
     let name_of = |id: &str| (list.iter().find(|m| m.id == id)).map_or_else(|| id.to_owned(), |m| m.name.clone());
     let mut plan = Plan {
         title: first.contribution.label.clone().unwrap_or_else(|| name.to_owned()),
         ..Plan::default()
     };
     for item in items {
-        match plugin_views::drawn_on(info, &item.contribution, item.place_part, list) {
+        match plugin_views::drawn_on(info, &item.contribution, item.place_part, list, ran) {
             DrawnOn::Once => plan.views.push(One {
                 item,
                 machine: None,
@@ -329,6 +350,7 @@ fn plan(live: &Live, at: At, of: &Of, picked: Option<&str>) -> Plan {
             }
             DrawnOn::Machines { machines, each: false } => {
                 let machine = (machines.iter().find(|id| Some(id.as_str()) == picked))
+                    .or(machines.iter().find(|id| !away(id)))
                     .or(machines.first())
                     .cloned();
                 plan.picked.clone_from(&machine);
@@ -396,9 +418,15 @@ impl Root {
             .collect();
         let mut kept: Vec<Entity<PluginView>> = Vec::new();
         if let Some(of) = open_at(live, at) {
+            // The same place with other params goes on, but for one of the first parts, which is made anew.
             let mut placed = before
-                .filter(|placed| placed.of == of)
-                .unwrap_or_else(|| Placed::new(of));
+                .filter(|placed| {
+                    placed.of == of
+                        || ((&placed.of.plugin, &placed.of.id) == (&of.plugin, &of.id)
+                            && old.iter().any(|view| view.read(cx).goes_on()))
+                })
+                .unwrap_or_else(|| Placed::new(of.clone()));
+            placed.of = of;
             if matches!(at, At::Tile(_)) {
                 placed.scroll = home;
             }
@@ -421,6 +449,11 @@ impl Root {
                     params: placed.of.params.clone(),
                     ..ViewOpen::default()
                 };
+                let shown = (old.iter())
+                    .find(|view| view.read(cx).item == one.item && view.read(cx).open.view_for == one.view_for());
+                if let Some(view) = shown {
+                    self.move_plugin_view(view, &one.item, open.clone(), cx);
+                }
                 let Some(view) = self.open_plugin_view(&one.item, open, cx) else {
                     continue;
                 };
@@ -490,7 +523,7 @@ impl Root {
     ) {
         let Some(live) = self.live_mut() else { return };
         // Asked for in the detail of a plugin, over the screen.
-        live.dialog.take_if(|dialog| matches!(dialog, Dialog::PluginDetail(_)));
+        live.dialog.take_if(|dialog| detail_in(dialog).is_some());
         #[cfg(feature = "just-chat")]
         if live.has_chat() && plugin == gasho_gpui_just_chat::JustChat::ID {
             self.open_chat(cx);
@@ -727,6 +760,53 @@ fn left_of(mask: Bounds<gpui::Pixels>, over: Bounds<gpui::Pixels>) -> Bounds<gpu
         point(mask.left(), mask.top()),
         size(right - mask.left(), mask.size.height),
     )
+}
+
+/// The plugin whose detail is open as `dialog`, or under it.
+pub(in crate::ui) fn detail_in(dialog: &Dialog) -> Option<&str> {
+    match dialog {
+        Dialog::PluginDetail(id) => Some(id),
+        _ => dialog.over_detail(),
+    }
+}
+
+/// What the views of the settings ask over the detail of their plugin.
+impl Root {
+    /// The detail a view asks in, if one is open.
+    pub(super) fn over_plugin_detail(&mut self) -> Option<OverDetail> {
+        let opener = self.dialog_opener.clone();
+        match &self.live_mut()?.dialog {
+            Some(Dialog::PluginDetail(id)) => Some(OverDetail {
+                plugin: id.clone(),
+                opener,
+            }),
+            Some(Dialog::PluginButton(asked)) => asked.over.clone(),
+            _ => None,
+        }
+    }
+
+    /// The question over the detail of a plugin closes, which goes on: whether there was one.
+    pub(in crate::ui) fn back_to_plugin_detail(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(live) = self.live_mut() else { return false };
+        let Some(Dialog::PluginButton(PluginButtonAsk { over: Some(over), .. })) = &live.dialog else {
+            return false;
+        };
+        let OverDetail { plugin, opener } = over.clone();
+        live.dialog = Some(Dialog::PluginDetail(plugin));
+        let pressed = std::mem::replace(&mut self.dialog_opener, opener);
+        if let Some(live) = self.live_mut() {
+            live.plugin_views.pages.back = pressed;
+        }
+        cx.notify();
+        true
+    }
+
+    /// What was pressed in the detail has the keys again, once the question that asked closed.
+    pub(in crate::ui) fn focus_plugin_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(pressed) = self.live_mut().and_then(|live| live.plugin_views.pages.back.take()) {
+            window.focus(&pressed, cx);
+        }
+    }
 }
 
 /// The views of the settings of the plugin whose detail is open, in it; none of a plugin with none.

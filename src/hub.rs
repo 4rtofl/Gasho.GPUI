@@ -637,7 +637,29 @@ pub async fn fetch_media_with_limit(
     path: &str,
     max_bytes: usize,
 ) -> Result<Media, Error> {
-    let url = media_url(server, machine, session_id, path);
+    fetch_picture(agent, media_url(server, machine, session_id, path), device, max_bytes).await
+}
+
+/// A picture the host of plugins gave a tree of `plugin` (`plugin_host::asset_of`), by its SHA-256 on `machine`: read
+/// through gasho-hub, which hands it to this plugin's screens, with `device`'s token.
+pub async fn fetch_plugin_asset(
+    agent: &Agent,
+    server: &str,
+    device: &Device,
+    machine: &str,
+    plugin: &str,
+    sha256: &str,
+) -> Result<Media, Error> {
+    let url = format!(
+        "{server}/plugin-assets/{}/{}/{sha256}",
+        encode_uri_component(machine),
+        encode_uri_component(plugin)
+    );
+    fetch_picture(agent, url, device, MAX_MEDIA_BYTES).await
+}
+
+/// The file gasho-hub hands out at `url` to `device`'s cookie, refused once it is larger than `max_bytes`.
+async fn fetch_picture(agent: &Agent, url: String, device: &Device, max_bytes: usize) -> Result<Media, Error> {
     let mut response = agent
         .get(url)
         .header("cookie", cookie(device))

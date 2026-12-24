@@ -80,6 +80,12 @@ fn shown(views: &[Entity<PluginView>], id: &'static str, cx: &App) -> Option<Div
     Some(column.gap_3().children(views.map(|view| fitted(view, cx))))
 }
 
+impl Ends {
+    pub(super) fn has(&self, view: &Entity<PluginView>) -> bool {
+        self.open.all().any(|open| open == view)
+    }
+}
+
 impl Views {
     pub(in crate::ui) fn conversation_ends(&self) -> ConversationEnds {
         self.ends.open.clone()
@@ -208,6 +214,9 @@ impl Root {
         let mut tiles = live.plugin_views.pages.tiles.values().flatten();
         if tiles.any(|tile| tile.views.iter().any(|(_, of)| of == view)) {
             cx.notify();
+        }
+        if self.live_mut().is_some_and(|live| live.plugin_views.pages.names(view)) {
+            self.redraw_plugin_layer(cx);
         }
         self.follow_end_of(view, cx);
     }
