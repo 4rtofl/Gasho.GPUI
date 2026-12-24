@@ -41,7 +41,9 @@ fn on_m1() -> Value {
 
 /// A window on the session s1, at work, of the working server m1, with the plugins p and q; and what is sent to
 /// gasho-hub of [`KINDS`].
-fn window(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext, impl Fn() -> Option<Value> + use<>) {
+pub(super) fn window(
+    app: &mut TestAppContext,
+) -> (Entity<Root>, &mut VisualTestContext, impl Fn() -> Option<Value> + use<>) {
     let entries = json!([{"uuid": "u1", "role": "user", "blocks": [{"type": "text", "text": "こんにちは"}]},
         {"uuid": "a1", "role": "assistant", "blocks": [{"type": "text", "text": "合掌です。"}]}]);
     let (root, cx) = session(app, true, entries, json!([]));
@@ -85,7 +87,7 @@ fn opened(root: &Entity<Root>, plugin: &str, cx: &mut VisualTestContext) -> Enti
 }
 
 /// The bubble opened on the view of `plugin`, as its item of the menu of the text picked is pressed.
-fn in_bubble(root: &Entity<Root>, plugin: &str, cx: &mut VisualTestContext) -> Entity<PluginView> {
+pub(super) fn in_bubble(root: &Entity<Root>, plugin: &str, cx: &mut VisualTestContext) -> Entity<PluginView> {
     let view = root.update(cx, |root, cx| {
         let item = item(root, plugin);
         root.show_menu(vec![item], of_s1(), point(px(500.), px(200.)), cx);
@@ -99,7 +101,7 @@ fn in_bubble(root: &Entity<Root>, plugin: &str, cx: &mut VisualTestContext) -> E
 }
 
 /// What gasho-hub says, taken; and all of it drawn.
-fn says(root: &Entity<Root>, message: Value, cx: &mut VisualTestContext) {
+pub(super) fn says(root: &Entity<Root>, message: Value, cx: &mut VisualTestContext) {
     root.update(cx, |root, cx| root.ws_event(hub_event(message), cx));
     cx.run_until_parked();
 }
@@ -123,7 +125,7 @@ fn tree(text: &str, more: &[Value]) -> Value {
     json!({"nodes": nodes})
 }
 
-fn button(label: &str, action: &str) -> Value {
+pub(super) fn button(label: &str, action: &str) -> Value {
     json!({"key": action, "part": {"tag": "button", "val": {"label": label, "style": "primary", "icon": null,
         "disabled": false, "action": action, "confirm": null}}})
 }
@@ -134,31 +136,31 @@ fn field(name: &str) -> Value {
 }
 
 /// Answers the render `wire` asked for with `tree`.
-fn draws(root: &Entity<Root>, wire: &Value, tree: Value, cx: &mut VisualTestContext) {
+pub(super) fn draws(root: &Entity<Root>, wire: &Value, tree: Value, cx: &mut VisualTestContext) {
     assert_eq!(wire["type"], "plugin.view.render", "{wire}");
     let message = json!({"type": "plugin.view.tree", "requestId": wire["requestId"], "revision": 1, "tree": tree});
     says(root, message, cx);
 }
 
-fn invalidate(root: &Entity<Root>, view: &Entity<PluginView>, cx: &mut VisualTestContext) {
+pub(super) fn invalidate(root: &Entity<Root>, view: &Entity<PluginView>, cx: &mut VisualTestContext) {
     let (plugin, instance) = view.read_with(cx, |view, _| (view.key.plugin.clone(), view.instance.clone()));
     let message = json!({"type": "plugin.view.invalidate", "machine": "m1", "plugin": plugin, "instance": instance});
     says(root, message, cx);
 }
 
 /// Where the control `what` of the node of `view` with the key `key` is.
-fn control(view: &Entity<PluginView>, what: &str, key: &str, cx: &mut VisualTestContext) -> Bounds<Pixels> {
+pub(super) fn control(view: &Entity<PluginView>, what: &str, key: &str, cx: &mut VisualTestContext) -> Bounds<Pixels> {
     cx.update(|_, cx| view.read(cx).stops.stop(format!("{what}-k:{key}"), cx).bounds())
 }
 
-fn bubble_open(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
+pub(super) fn bubble_open(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
     root.update(cx, |root, _| {
         root.live_mut().unwrap().plugin_views.bubble.view().is_some()
     })
 }
 
 /// The window's text, written down.
-fn written() -> (Arc<Written>, TestAppContext) {
+pub(super) fn written() -> (Arc<Written>, TestAppContext) {
     let written = Arc::new(Written::default());
     let app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
     (written, app)

@@ -4,12 +4,15 @@
 
 // The trees of plugins' views as this app reads and draws them (src/plugin_tree.rs): 4rtofl/Gasho.GPUI#631's
 // completion conditions 3 (each part of revision 1 shows what it should) and 4 (a button sends its action and its
-// node's key to `handle`).
+// node's key to `handle`), and 4rtofl/Gasho.GPUI#840's 3, 5, 7, 9 and 11, of what is read of a tree and kept of it.
 
 // Gasho Canary's alone, as the trial feature wasm-plugins is (docs/canary.md).
 #![cfg(feature = "canary")]
 
-use gasho_gpui::plugin_tree::{BAD_TREE, Drawn, PARTS, Part, TimeFormat, Tree, UNKNOWN_PART, ViewState, drawn, event};
+use gasho_gpui::plugin_tree::{
+    BAD_TREE, Drawn, PARTS, Part, TimeFormat, Tree, UNKNOWN_PART, ViewState, drawn, event, folded, number_text,
+    time_changes, time_text as time_said,
+};
 use serde_json::{Value, json};
 
 fn node(tag: &str, val: Value) -> Value {
@@ -404,4 +407,183 @@ fn a_card_moved_on_a_board_sends_the_move() {
             json!({"action": "move", "key": "bd", "value": {"tag": "move", "val": {"card": "c1", "fromColumn": "todo", "toColumn": "done", "index": 0}}})
         )
     );
+}
+
+/// 4rtofl/Gasho.GPUI#840 (11): a form sends its own fields, and not those of a form in it.
+#[test]
+fn a_form_sends_none_of_the_fields_of_a_form_in_it() {
+    let field = |name: &str| {
+        node(
+            "field",
+            json!({"name": name, "label": name, "kind": "text", "value": name, "placeholder": null, "onChange": null}),
+        )
+    };
+    let form = |action: &str, children: &[usize]| {
+        node(
+            "form",
+            json!({"action": action, "submitLabel": "送る", "children": children}),
+        )
+    };
+    let t = tree(vec![
+        field("inner"),
+        form("in", &[0]),
+        field("outer"),
+        column(&[1, 2]),
+        form("out", &[3]),
+    ]);
+    let state = ViewState::default();
+    let names = |id| {
+        let event = state.form_event(&t, id).unwrap();
+        let fields = event["value"]["val"].as_array().unwrap().clone();
+        (fields.iter())
+            .map(|f| f[0].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(1), s(&["inner"]));
+    assert_eq!(names(4), s(&["outer"]));
+    assert_eq!((t.form_of(0), t.form_of(2)), (Some(1), Some(4)));
+}
+
+/// A tree of a tabs, a disclosure, a checkbox, a select and a field, each of the value given it.
+fn of_values(tab: &str, open: bool, checked: bool, picked: &str, typed: &str) -> Tree {
+    tree(vec![
+        text("A の中"),
+        text("B の中"),
+        keyed(
+            "tabs",
+            json!({"tabs": [{"id": "a", "label": "A", "badge": null, "child": 0}, {"id": "b", "label": "B", "badge": null, "child": 1}], "selected": tab, "onChange": null}),
+            "tabs",
+        ),
+        keyed(
+            "disclosure",
+            json!({"summary": "詳しく", "open": open, "children": []}),
+            "open",
+        ),
+        keyed(
+            "checkbox",
+            json!({"name": "c", "label": "c", "checked": checked, "switch": false, "onChange": null}),
+            "check",
+        ),
+        keyed(
+            "select",
+            json!({"name": "s", "label": "s", "options": [], "value": picked, "onChange": null}),
+            "select",
+        ),
+        keyed(
+            "field",
+            json!({"name": "f", "label": "f", "kind": "text", "value": typed, "placeholder": null, "onChange": "typed"}),
+            "field",
+        ),
+        column(&[2, 3, 4, 5, 6]),
+    ])
+}
+
+/// 4rtofl/Gasho.GPUI#840 (9): what the person made of a tab, a disclosure, a checkbox stays while the plugin gives the
+/// same value, and goes as it gives another.
+#[test]
+fn a_value_the_plugin_changes_takes_the_place_of_the_person_s() {
+    let first = of_values("a", false, false, "ja", "");
+    let mut state = ViewState::default();
+    state.pick_tab(&first, 2, "b");
+    state.toggle(&first, 3);
+    state.toggle_check(&first, 4);
+    state.pick(&first, 5, "en");
+    state.type_text(&first, 6, "打った");
+    let shown = |state: &ViewState, t: &Tree| {
+        (
+            state.tab(t, 2).unwrap(),
+            state.is_open(t, 3),
+            state.checked(t, 4),
+            state.text(t, 5),
+            state.text(t, 6),
+        )
+    };
+    let made = ("b".to_owned(), true, true, "en".to_owned(), "打った".to_owned());
+    let same = of_values("a", false, false, "ja", "");
+    state.follow(&first, &same);
+    assert_eq!(shown(&state, &same), made);
+    // Given what the person made of it, it is the plugin's from there on.
+    let given = of_values("b", true, true, "en", "打った");
+    state.follow(&same, &given);
+    assert_eq!(shown(&state, &given), made);
+    let other = of_values("a", false, false, "fr", "消した");
+    state.follow(&given, &other);
+    assert_eq!(
+        shown(&state, &other),
+        ("a".to_owned(), false, false, "fr".to_owned(), "消した".to_owned())
+    );
+}
+
+/// 4rtofl/Gasho.GPUI#840 (7): a field's text given back as it was told stays as typed since; another takes its place.
+#[test]
+fn a_text_only_given_back_does_not_undo_what_was_typed_since() {
+    let of = |text: &str| of_values("a", false, false, "", text);
+    let (mut state, first) = (ViewState::default(), of(""));
+    for typed in ["が", "がっ"] {
+        state.type_text(&first, 6, typed);
+        state.tell(&first, 6);
+    }
+    state.type_text(&first, 6, "がっしょう");
+    let mut last = first;
+    for given in ["が", "がっ"] {
+        let next = of(given);
+        state.follow(&last, &next);
+        assert_eq!(state.text(&next, 6), "がっしょう", "{given}");
+        last = next;
+    }
+    let cleared = of("");
+    state.follow(&last, &cleared);
+    assert_eq!(state.text(&cleared, 6), "");
+}
+
+/// 4rtofl/Gasho.GPUI#840 (5): 「1 分前」 says when it becomes 「2 分前」; a date never changes.
+#[test]
+fn a_time_from_now_says_when_it_changes() {
+    let at = 1_797_206_825_000_u64;
+    let said = |now: f64| time_said(at, TimeFormat::Relative, now, 0);
+    let mut now = at as f64 + 60_000.;
+    assert_eq!(said(now), "1 分前");
+    now = time_changes(at, TimeFormat::Relative, now, 0).unwrap();
+    assert_eq!((said(now - 1.).as_str(), said(now).as_str()), ("1 分前", "2 分前"));
+    for format in [TimeFormat::Date, TimeFormat::DateTime, TimeFormat::TimeOfDay] {
+        assert_eq!(time_changes(at, format, now, 0), None);
+    }
+}
+
+/// 4rtofl/Gasho.GPUI#840 (3): the lines past `max-lines` are folded, and counted.
+#[test]
+fn code_folds_past_its_max_lines() {
+    assert_eq!(folded("a\nb\nc\nd", Some(2)), Some(("a\nb", 2)));
+    assert_eq!(folded("a\nb\nc", Some(3)), None);
+    assert_eq!(folded("a\nb\n", Some(2)), None, "the end of the last line is no line");
+    assert_eq!(folded("a\nb", None), None);
+}
+
+#[test]
+fn a_field_of_numbers_takes_numbers_alone() {
+    for (typed, taken) in [
+        ("１２．５", "12.5"),
+        ("-3a", "-3"),
+        ("1-2.3.4", "12.34"),
+        ("ー７", "-7"),
+        ("", ""),
+    ] {
+        assert_eq!(number_text(typed), taken, "{typed}");
+    }
+}
+
+/// Two nodes of one key, which a plugin is not to give, keep what they keep apart.
+#[test]
+fn nodes_of_one_key_are_kept_apart() {
+    let field = |value: &str| {
+        keyed(
+            "field",
+            json!({"name": "f", "label": "f", "kind": "text", "value": value, "placeholder": null, "onChange": null}),
+            "same",
+        )
+    };
+    let t = tree(vec![field("1"), field("2"), column(&[0, 1])]);
+    assert_ne!(t.state_key(0), t.state_key(1));
+    assert_eq!(t.node_of(t.state_key(1)), Some(1));
+    assert_eq!(t.child_with(2, 1), Some(1));
 }
