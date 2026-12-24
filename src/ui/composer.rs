@@ -53,6 +53,7 @@ use super::session_pages::{self, ComposerPages};
 use super::tab_stops::{BOX_PLACE, LINK_KEYS, Stop, act, act_on_key_down};
 use super::theme::*;
 use super::tooltip;
+use super::touch;
 use super::{
     Answer, Detail, Live, MAX_INPUT, Pending, PendingState, PermissionForm, Popover, Pressed, QuestionControls, Root,
     input_len, over_limit,
@@ -2857,8 +2858,8 @@ fn render_prompt(
         .when(droppable, |frame| {
             frame.on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.drop_paths(paths.paths().to_vec(), cx)))
         })
-        .child(render_slash(slash, &detail.slash_scroll, &on))
-        .child(render_emoji(emoji, &detail.emoji_scroll, &on))
+        .child(touch::fit(render_slash(slash, &detail.slash_scroll, &on), 8.))
+        .child(touch::fit(render_emoji(emoji, &detail.emoji_scroll, &on), 8.))
         .child(render_attachments(detail, cx))
         .child(field)
         .child(toolbar_row)

@@ -21,6 +21,7 @@ use super::icons::icon;
 use super::theme::{
     BACKGROUND, FOREGROUND, MUTED_FG, RADIUS_LG, RADIUS_MD, SURFACE_RAISED, TwShadow, TwText, border, border_hover,
 };
+use super::touch;
 
 /// What is done with the option picked, by its index.
 pub(super) type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
@@ -284,7 +285,7 @@ impl RenderOnce for Select {
                         }
                     })
             });
-            deferred(
+            deferred(touch::fit(
                 div()
                     .id("list")
                     .debug_selector({
@@ -297,7 +298,7 @@ impl RenderOnce for Select {
                     .left_0()
                     .w_full()
                     .mt_1()
-                    .max_h(px(320.))
+                    .max_h(touch::at_most(320., 16.))
                     .scroll_down()
                     .p_1()
                     .flex()
@@ -314,7 +315,8 @@ impl RenderOnce for Select {
                     })
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .children(options),
-            )
+                8.,
+            ))
             .with_priority(MENU_PRIORITY)
         });
         div().id(self.id).relative().w_full().child(field).children(list)

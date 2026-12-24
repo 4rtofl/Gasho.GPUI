@@ -95,11 +95,15 @@ thread_local! {
             left: Pixels::ZERO,
         })
     };
+    /// How high what is seen of the window was as it was last drawn.
+    static SEEN: Cell<Pixels> = const { Cell::new(Pixels::ZERO) };
 }
 
-/// Keeps what is not seen of the window for [`hidden`], as its root is drawn, before all it holds.
+/// Keeps what is not seen of the window for [`hidden`], and how high what is seen is for [`at_most`], as its root is
+/// drawn, before all it holds.
 pub(super) fn measure(window: &Window) {
     let (seen, all) = (visible(window), window.viewport_size());
+    SEEN.set(seen.size.height);
     HIDDEN.set(Edges {
         top: seen.top(),
         right: all.width - seen.right(),
@@ -112,6 +116,17 @@ pub(super) fn measure(window: &Window) {
 /// whole window, its ground up to the edges, and keeps what it holds from them.
 pub(super) fn hidden() -> Edges<Pixels> {
     if on() { HIDDEN.get() } else { Edges::default() }
+}
+
+/// How high what opens over the screens may be: `most`, but on a device used by touch no higher than what is seen of the
+/// window less `beside`, what is to stay clear over and under it.
+pub(super) fn at_most(most: f32, beside: f32) -> Pixels {
+    let most = px(most);
+    if on() {
+        most.min(SEEN.get() - px(beside)).max(Pixels::ZERO)
+    } else {
+        most
+    }
 }
 
 /// A backdrop which fills what is seen of the window, with `padding` in it, drawn on to the window's edges, what it

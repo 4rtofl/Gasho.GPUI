@@ -2109,7 +2109,7 @@ fn repo_picker(repos: &[SessionRepo], open: bool, cx: &Context<Root>) -> impl In
         )
         .when(open, |b| {
             b.child(
-                deferred(
+                deferred(touch::fit(
                     div()
                         .id("repos-popover")
                         .debug_selector(|| "repos-popover".into())
@@ -2141,13 +2141,15 @@ fn repo_picker(repos: &[SessionRepo], open: bool, cx: &Context<Root>) -> impl In
                         .child(
                             div()
                                 .id("repos-list")
-                                .max_h(px(320.))
+                                // The popover's heading, padding and border, and its margin, beside it.
+                                .max_h(touch::at_most(320., 60.))
                                 .scroll_down()
                                 .flex()
                                 .flex_col()
                                 .children(rows),
                         ),
-                )
+                    8.,
+                ))
                 .with_priority(1),
             )
         })
