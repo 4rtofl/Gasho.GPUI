@@ -38,6 +38,7 @@ use super::icons::{self, icon};
 use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{BUTTON_KEYS, Stop, pressable_itself};
 use super::theme::*;
+use super::touch::ScrollsDown as _;
 use super::{Live, Root, Screen};
 pub(super) use board::{By, Carried, Way, carried_on};
 pub(super) use kept::{Kept, Open, Shell};
@@ -412,7 +413,7 @@ impl Drawing {
                     .id(self.id("scroll", id))
                     .min_w_0()
                     .w_full()
-                    .overflow_y_scroll()
+                    .scroll_down()
                     .track_scroll(&scroll)
                     .when_some(*max_height, |b, h| b.max_h(px(h as f32)))
                     .child(self.node(*child, cx))

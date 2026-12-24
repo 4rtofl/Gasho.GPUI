@@ -18,6 +18,7 @@ use super::super::focus_ring::FocusRingExt;
 use super::super::icons::icon;
 use super::super::select::{end, step};
 use super::super::theme::*;
+use super::super::touch::{self, ScrollsDown as _};
 use super::{Act, Drawing, NodeId, plugin_icon};
 
 /// A line of a list.
@@ -159,8 +160,8 @@ impl Drawing {
                 .occlude()
                 .min_w(stop.bounds().size.width.max(px(160.)))
                 .max_w(px(320.))
-                .max_h(px(320.))
-                .overflow_y_scroll()
+                .max_h(touch::at_most(320., 16.))
+                .scroll_down()
                 .track_scroll(&scroll)
                 .p_1()
                 .flex()
@@ -187,7 +188,7 @@ impl Drawing {
             let placed = anchored()
                 .anchor(if at_end { Anchor::TopRight } else { Anchor::TopLeft })
                 .snap_to_window_with_margin(px(8.))
-                .child(list);
+                .child(touch::fit(list, 8.));
             div()
                 .absolute()
                 .top_full()

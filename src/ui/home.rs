@@ -9,6 +9,7 @@
 
 use crate::ui::theme::rgb;
 use crate::ui::theme::{NEUTRAL_50, NEUTRAL_100, NEUTRAL_700, Tint};
+use crate::ui::touch::ScrollsDown as _;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -494,7 +495,7 @@ pub fn render_home(
                 }),
         );
 
-    let wide = window.viewport_size().width >= px(stat_card::NARROW);
+    let wide = super::touch::room(window).width >= px(stat_card::NARROW);
     let reduced = anim::motion_reduced(cx);
     let stat = |label: &'static str, name: &'static str, count: &dashboard::StateCount, color: u32| {
         stat_card(
@@ -811,7 +812,7 @@ pub fn render_home(
         .id("home")
         .debug_selector(|| "home".into())
         .size_full()
-        .overflow_y_scroll()
+        .scroll_down()
         .track_scroll(&root.home_scroll)
         .child(
             div()
@@ -1919,7 +1920,7 @@ fn render_operations(
                             .id(("screen-calls", i))
                             .debug_selector(|| "screen-calls".into())
                             .max_h(px(SCREEN_CALLS_HEIGHT))
-                            .overflow_y_scroll()
+                            .scroll_down()
                             .ml_6()
                             .pl_1()
                             .border_l_1()
