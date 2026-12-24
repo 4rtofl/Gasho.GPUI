@@ -106,6 +106,8 @@ mod trail;
 mod trial;
 mod unanswered;
 mod undo_toast;
+#[cfg(all(test, target_os = "linux"))]
+mod unreadable_tests;
 #[cfg(feature = "canary")]
 mod week_pace;
 pub mod window_controls;
@@ -631,6 +633,11 @@ struct Live {
     tab_launch_error: Option<SharedString>,
     /// gasho-hub's protocol, when this app cannot use it: told above the screen, which is used all the same.
     protocol: Option<ProtocolMismatch>,
+    /// The list of the connection open now could not be read: told above the screen, over the list before, if any.
+    list_unread: bool,
+    /// What the log was told could not be read on the connection open now, each once: a message that comes over and over
+    /// (a terminal's output) would fill it.
+    unreadable: HashSet<ws::Unreadable>,
     /// A dialog open over the screen besides the launcher's.
     dialog: Option<dialogs::Dialog>,
     /// The GitHub repositories the working servers can clone, read for the clone palette and kept a minute.
@@ -1958,6 +1965,11 @@ impl Live {
             .retain(|(machine, session_id), _| machines.session(machine, session_id).is_none());
     }
 
+    /// Whether the working servers are not known, and are not waited for: the only list that came could not be read.
+    fn list_unknown(&self) -> bool {
+        self.list_unread && !self.machines.received
+    }
+
     /// Why the open session's page does not show it, if it does not (gasho-web's `SessionNotShown`): it is not listed, or
     /// Gasho did not start it. Before the first list of the working servers, nothing is known to be missing.
     fn not_shown(&self, now: Instant) -> Option<pages::NotShown> {
@@ -3060,6 +3072,8 @@ impl Root {
             heading_launch: None,
             tab_launch_error: None,
             protocol: None,
+            list_unread: false,
+            unreadable: HashSet::new(),
             dialog: None,
             cloneable: Cloneable::default(),
             hidden: HiddenTranscripts::default(),
@@ -3224,6 +3238,7 @@ impl Root {
             ws::Event::Connecting => live.link = Link::Connecting,
             ws::Event::Connected => {
                 live.link = Link::Online;
+                live.unreadable.clear();
                 live.connection_lost();
                 // Before the open transcript is asked for (with the snapshot): gasho-hub takes them in order.
                 live.send(&ClientToHub::Features {
@@ -3250,6 +3265,7 @@ impl Root {
             }
             ws::Event::Reconnecting { .. } => {
                 live.link = Link::Reconnecting;
+                live.list_unread = false;
                 live.senju.connection_lost();
                 live.plugin_views.connection_lost();
                 live.connection_lost();
@@ -3389,6 +3405,7 @@ impl Root {
                 };
                 // A year of tokens per day for the home's heatmap, again on each connection.
                 if snapshot {
+                    live.list_unread = false;
                     live.send(&ClientToHub::TokenDaysGet).ok();
                 }
                 let open = match (&message, &mut live.launcher) {
@@ -3584,6 +3601,12 @@ impl Root {
                 self.screen = Screen::Pair;
             }
             ws::Event::Protocol(mismatch) => live.protocol = mismatch,
+            ws::Event::Unreadable(unreadable) => {
+                live.list_unread |= unreadable.is_snapshot();
+                if live.unreadable.insert(unreadable.clone()) {
+                    eprintln!("{unreadable}");
+                }
+            }
         }
         after.any = true;
         self.leave_closed_session(cx);
@@ -5832,6 +5855,10 @@ impl Render for Root {
             .children(
                 live.protocol
                     .map(|mismatch| pages::render_protocol(mismatch, &live.route, self.sidebar.narrow, cx)),
+            )
+            .children(
+                live.list_unread
+                    .then(|| pages::render_list_unread(live, self.sidebar.narrow)),
             )
             .children(
                 self.notice
@@ -9654,6 +9681,8 @@ mod tests {
             heading_launch: None,
             tab_launch_error: None,
             protocol: None,
+            list_unread: false,
+            unreadable: HashSet::new(),
             dialog: None,
             cloneable: Cloneable::default(),
             hidden: HiddenTranscripts::default(),

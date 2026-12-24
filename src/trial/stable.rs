@@ -4,6 +4,7 @@
 
 //! Gasho's side of [`crate::trial`]: none of the trial features.
 
+use crate::automation::{PR_WORKTREE, UNREADABLE_TRIGGER};
 use crate::state::{ANTIGRAVITY, CODEX, MachineInfo, QWEN};
 
 /// A chat's box (Just Chat) takes no files: a session's alone does ([`crate::attachment::allows_attachments`]).
@@ -62,3 +63,21 @@ pub const MORE_IMAGES: [&str; 0] = [];
 
 /// github-ref-cards:the numbers in a reply are not read: `#123` is text, and an address the link it was.
 pub const GITHUB_REF_CARDS: bool = false;
+
+/// session-stopped-reaction: an automation that starts when a session stopped is one of an event not known…
+pub fn stopped_trigger(_state: Option<&str>) -> &'static str {
+    UNREADABLE_TRIGGER
+}
+
+/// …with no conditions said…
+pub fn stopped_conditions(_folder: &str, _state: Option<&str>, _body: Option<&str>) -> Vec<String> {
+    Vec::new()
+}
+
+/// …its folder said as that of any other…
+pub const STOPPED_FOLDER: &str = PR_WORKTREE;
+
+/// …and a run of it has no words of its own: its event is written as gasho-daemon told it.
+pub fn stopped_event(_state: Option<&str>, _name: Option<&str>) -> Option<String> {
+    None
+}
