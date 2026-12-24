@@ -829,7 +829,7 @@ impl Root {
             }
         };
         let n = view
-            .update(cx, |view, _| view.ask(false))
+            .update(cx, |view, _| view.ask(false, String::new()))
             .expect("no render on its way");
         self.plugin_tree_said(INSTANCE, n, Ok((tree, 1)), cx);
     }
