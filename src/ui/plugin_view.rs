@@ -48,7 +48,7 @@ use std::time::Duration;
 use gasho_gpui::plugin::PluginInfo;
 use gasho_gpui::plugin_views::{self, Contributed, Source, ViewKey, ViewOpen, ViewParts};
 use gasho_gpui::state::{ClientToHub, HubToClient};
-use gpui::{App, Context, Entity, Subscription, Window};
+use gpui::{App, AppContext, Context, Entity, Subscription, Window};
 use serde_json::Value;
 
 use super::dialogs::{Dialog, PluginButtonAsk};
