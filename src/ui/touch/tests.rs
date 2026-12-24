@@ -202,7 +202,7 @@ fn the_bar_the_drawer_the_message_box_and_a_dialog_lie_in_what_is_seen_of_the_wi
     root.update(cx, |root, cx| root.close_drawer(cx));
     settle(&root, cx);
 
-    see(&root, cx, 330.);
+    see(&root, cx, KEYBOARD);
     cx.update(|window, cx| {
         root.update(cx, |root, cx| {
             root.open_worktree_name(&worktree::key("m1", "/r1"), window, cx)
@@ -210,7 +210,7 @@ fn the_bar_the_drawer_the_message_box_and_a_dialog_lie_in_what_is_seen_of_the_wi
     });
     settle(&root, cx);
     for selector in ["worktree-name-place", "worktree-name-cancel", "worktree-name-save"] {
-        assert_seen(cx, selector, 330.);
+        assert_seen(cx, selector, KEYBOARD);
     }
 }
 
@@ -631,8 +631,17 @@ fn a_finger_moved_across_a_list_does_not_scroll_it_down() {
 fn lit_after_a_tap(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
     let at = laid(cx, "tab-s2").center();
     tap(cx, at);
+    let lit = || hover_seen::get("tab-s2").expect("the tab is laid out").0;
+    let at_once = lit();
     settle(root, cx);
-    hover_seen::get("tab-s2").expect("the tab is laid out").0
+    let pointer = cx.update(|window, _| (window.mouse_position(), window.last_input_was_touch()));
+    // Shown where the test fails.
+    println!(
+        "lit at once: {at_once}, then: {}; touched at {at:?}, the pointer and whether a finger was last: {pointer:?}; tab: {:?}",
+        lit(),
+        cx.debug_bounds("tab-s2")
+    );
+    lit()
 }
 
 // 完了の条件 9.
@@ -659,11 +668,14 @@ fn what_was_touched_is_not_left_lit_nor_its_tooltip_shown() {
 #[test]
 fn a_narrow_window_not_used_by_touch_is_drawn_and_pressed_as_before() {
     let mut app = TestAppContext::single();
+    let (_, cx) = window(&mut app, true, 60);
+    let touched = laid(cx, "composer-column");
+    let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app, false, 60);
     let bar = laid(cx, "top-bar");
     let column = laid(cx, "composer-column");
     assert_eq!(bar.top(), px(0.), "at the window's top");
-    assert!(column.bottom() > px(HEIGHT - FOOT), "down to its foot: {column:?}");
+    assert_eq!(column.bottom(), touched.bottom() + px(FOOT), "down to its foot");
     see(&root, cx, KEYBOARD);
     assert_eq!((laid(cx, "top-bar"), laid(cx, "composer-column")), (bar, column));
 
