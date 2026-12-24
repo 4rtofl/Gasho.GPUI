@@ -68,6 +68,9 @@ pub mod text_edit;
 pub mod transcript_group;
 pub mod trial;
 pub mod turns;
+// The diffs plugins' views show (the trial feature wasm-plugins).
+#[cfg(feature = "canary")]
+pub mod unified_diff;
 pub mod usage;
 #[cfg(target_family = "wasm")]
 pub mod web_host;

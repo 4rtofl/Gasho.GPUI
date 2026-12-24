@@ -6,24 +6,33 @@
 //! was typed), its fields and its focus. It draws itself from them and is told what comes of its part by the host
 //! ([`super`]), which it tells what to send ([`Said`]).
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Duration;
 
-use gasho_gpui::plugin_tree::{FieldKind, NodeId, Part, Tree, ViewState};
+use gasho_gpui::hub;
+use gasho_gpui::plugin_tree::{FieldKind, Part, Press, Tree, ViewState, number_text};
 use gasho_gpui::plugin_views::{Contributed, Events, Renders, Source, ViewKey, ViewOpen, ViewParts};
 use gpui::{
-    AnyElement, AnyView, App, Canvas, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels, ScrollHandle,
-    StyleRefinement, Subscription, Window, canvas, div, prelude::*, px,
+    AnyElement, AnyView, App, Canvas, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    MouseButton, MouseDownEvent, Pixels, ScrollHandle, StyleRefinement, Subscription, Task, Window, canvas, div,
+    prelude::*, px,
 };
 use serde_json::{Map, Value};
 
+use super::super::anim;
 use super::super::dialogs::PluginButtonAsk;
 use super::super::input::{InputEvent, TextInput};
+use super::super::markdown_view::COPIED_FOR;
 use super::super::parts::Spot;
-use super::super::plugin_tree_view::{Act, ButtonStyle, Drawing, field_stop, small_button};
+use super::super::plugin_tree_view::{Act, ButtonStyle, Drawing, Kept, Open, data_image, field_stop, small_button};
 use super::super::tab_stops::{BUTTON_KEYS, Stops, pressable, reveal};
 use super::super::theme::*;
+use super::super::{MediaEntry, decoded};
+
+/// How long the typing in a field stops before its part is told of its text (gasho-web's `TYPING_MS`).
+const TYPING: Duration = Duration::from_millis(500);
 
 /// What a view shows while its first tree is on its way.
 const LOADING: &str = "読み込み中…";
@@ -50,8 +59,12 @@ pub(super) enum Next {
 
 struct Field {
     input: Entity<TextInput>,
-    /// Its text as its part has it: what is typed is said as the person leaves the field, once.
+    kind: FieldKind,
+    /// Its text as its part has it: what is typed is said once the typing stops ([`TYPING`]), or as the person leaves
+    /// the field, once.
     told: String,
+    /// The wait for the typing to stop.
+    typing: Option<Task<()>>,
     _said: Subscription,
 }
 
@@ -68,14 +81,29 @@ pub(in crate::ui) struct PluginView {
     pub(super) asked: bool,
     renders: Renders,
     pub(super) events: Events,
-    pub(super) tree: Option<Tree>,
+    pub(super) tree: Option<Rc<Tree>>,
     /// Why it could not be drawn (again), or what was done in it failed: under its tree, while it has one.
     pub(super) trouble: Option<String>,
-    state: ViewState,
+    state: Rc<ViewState>,
     /// Its text fields by their node ([`Tree::state_key`]), kept as its tree is drawn again: what is being typed, or
     /// converted by the IME, goes on.
     fields: HashMap<String, Field>,
-    pub(super) stops: Stops,
+    pub(super) stops: Rc<Stops>,
+    /// What it keeps to draw its tree.
+    pub(super) kept: Rc<Kept>,
+    /// What reads its images.
+    agent: hub::Agent,
+    /// How many images it asked for.
+    images_asked: u64,
+    /// Until the code copied last no longer says so.
+    copied_until: Option<Task<()>>,
+    /// The wait for the first of its times drawn to say something else, and when that is.
+    waits: Option<(f64, Task<()>)>,
+    /// How much later than the clock says it is to it, ms: the tests' way through time.
+    #[cfg(test)]
+    pub(super) late: f64,
+    /// Draws its parts that move, over it.
+    moving: Entity<anim::Layer>,
     /// Around all it draws.
     pub(super) focus: FocusHandle,
     /// Where it was laid out in [`Root`](super::super::Root) last ([`room`]).
@@ -95,8 +123,18 @@ impl PluginView {
         label: String,
         item: Contributed,
         open: ViewOpen,
+        agent: hub::Agent,
         cx: &mut Context<Self>,
     ) -> Self {
+        let kept = Rc::new(Kept::default());
+        let moving = kept.moving.clone();
+        cx.on_release(|view, cx| {
+            let images = view.kept.images.take().into_values();
+            for image in images.filter_map(loaded) {
+                cx.defer(move |cx| cx.drop_image(image, None));
+            }
+        })
+        .detach();
         Self {
             key,
             instance,
@@ -109,12 +147,20 @@ impl PluginView {
             events: Events::default(),
             tree: None,
             trouble: None,
-            state: ViewState::default(),
+            state: Rc::default(),
             fields: HashMap::new(),
-            stops: Stops::default(),
+            stops: kept.stops.clone(),
+            scroll: kept.scroll.clone(),
+            kept,
+            agent,
+            images_asked: 0,
+            copied_until: None,
+            waits: None,
+            #[cfg(test)]
+            late: 0.,
+            moving: cx.new(|_| anim::Layer::new(moving)),
             focus: cx.focus_handle(),
             room: Spot::default(),
-            scroll: ScrollHandle::new(),
             height: Rc::default(),
         }
     }
@@ -204,10 +250,18 @@ impl PluginView {
         cx.notify();
     }
 
-    /// Closes the list open in it (a select's, a menu's), which Esc closes before the view: whether one was. None of its
-    /// parts opens one yet.
-    pub(super) fn close_inner(&mut self, _: &mut Context<Self>) -> bool {
-        false
+    /// Closes the list open in it (a select's, a menu's), which Esc closes before the view: whether one was.
+    pub(super) fn close_inner(&mut self, cx: &mut Context<Self>) -> bool {
+        let open = self.kept.open.take().is_some();
+        if open {
+            cx.notify();
+        }
+        open
+    }
+
+    /// The text picked in it with the mouse.
+    pub(super) fn picked_text(&self) -> Option<String> {
+        self.kept.picks.text()
     }
 
     /// Its text fields.
@@ -231,56 +285,161 @@ impl PluginView {
         let field = (self.fields.iter())
             .find(|(_, field)| field.input.read(cx).focus_handle(cx).is_focused(window))
             .map(|(key, _)| self.stops.stop(field_stop(key), cx));
-        if let Some(stop) = field.or_else(|| self.stops.focused_stop(window)) {
-            reveal(stop.bounds(), [&self.scroll]);
+        let Some(stop) = field.or_else(|| self.stops.focused_stop(window)) else {
+            return;
+        };
+        let node = (self.tree.as_ref()).and_then(|tree| Some((tree, self.kept.focused(tree, window, cx)?)));
+        match node {
+            Some((tree, id)) => reveal(stop.bounds(), &self.kept.scrolls_around(tree, id)),
+            None => reveal(stop.bounds(), [&self.scroll]),
         }
     }
 
-    /// Its new tree, and its fields, each kept by its node.
+    /// Its new tree: what the person made of the one before stays where the part gives the same as before, and its
+    /// fields, each kept by its node, say what they do now.
     fn take_tree(&mut self, tree: Tree, cx: &mut Context<Self>) {
+        let state = Rc::make_mut(&mut self.state);
+        if let Some(before) = &self.tree {
+            state.follow(before, &tree);
+        }
         let mut fields = HashMap::new();
         for (id, node) in tree.nodes.iter().enumerate() {
             let Part::Field { kind, placeholder, .. } = &node.part else {
                 continue;
             };
-            let key = tree.state_key(id);
-            let field = self.fields.remove(&key).unwrap_or_else(|| {
-                let text = self.state.text(&tree, id);
-                let (multiline, placeholder) = (*kind == FieldKind::Multiline, placeholder.clone().unwrap_or_default());
-                let input = cx.new(|cx| TextInput::new(multiline, &text, placeholder, cx).bare().pass_tab());
-                let of = key.clone();
-                let said = cx.subscribe(&input, move |view, input, event: &InputEvent, cx| {
-                    let text = input.read(cx).text().to_owned();
-                    view.field_said(&of, &text, event, cx);
-                });
-                Field {
-                    input,
-                    told: text,
-                    _said: said,
+            let key = tree.state_key(id).to_owned();
+            let placeholder = placeholder.clone().unwrap_or_default();
+            let kept = self.fields.remove(&key).filter(|field| field.kind == *kind);
+            let field = match kept {
+                Some(mut field) => {
+                    field.input.update(cx, |input, cx| {
+                        input.set_placeholder(placeholder, cx);
+                        let text = state.text(&tree, id);
+                        if input.text() == text {
+                            return;
+                        }
+                        if input.is_composing() {
+                            // What the IME is converting is not taken from under it.
+                            let typed = input.text().to_owned();
+                            state.type_text(&tree, id, &typed);
+                        } else {
+                            input.set_text(&text, cx);
+                            field.told = text;
+                            field.typing = None;
+                        }
+                    });
+                    field
                 }
-            });
+                None => {
+                    let text = state.text(&tree, id);
+                    let input = cx.new(|cx| {
+                        let input = TextInput::new(*kind == FieldKind::Multiline, &text, placeholder, cx);
+                        let input = if *kind == FieldKind::Search {
+                            input.search()
+                        } else {
+                            input.bare()
+                        };
+                        input.pass_tab()
+                    });
+                    let of = key.clone();
+                    let said = cx.subscribe(&input, move |view, _, event: &InputEvent, cx| {
+                        view.field_said(&of, event, cx);
+                    });
+                    Field {
+                        input,
+                        kind: *kind,
+                        told: text,
+                        typing: None,
+                        _said: said,
+                    }
+                }
+            };
             fields.insert(key, field);
         }
+        self.kept.inputs.replace(
+            (fields.iter())
+                .map(|(key, field)| (key.clone(), field.input.clone()))
+                .collect(),
+        );
+        for image in self.kept.follow(&tree) {
+            cx.defer(move |cx| cx.drop_image(image, None));
+        }
         self.fields = fields;
-        self.tree = Some(tree);
+        self.tree = Some(Rc::new(tree));
     }
 
-    fn field_said(&mut self, key: &str, text: &str, event: &InputEvent, cx: &mut Context<Self>) {
-        let Some(tree) = &self.tree else { return };
-        let Some(id) = field_of(tree, key) else { return };
-        self.state.type_text(tree, id, text);
-        let form = form_of(tree, id).filter(|_| matches!(event, InputEvent::Submit));
-        if let Some(form) = form {
-            if let Some(event) = self.state.form_event(tree, form) {
-                self.press(event, cx);
-            }
-        } else if matches!(event, InputEvent::Submit | InputEvent::Blur) {
-            let event = self.state.change_event(tree, id);
-            let told = (self.fields.get_mut(key)).map(|field| std::mem::replace(&mut field.told, text.to_owned()));
-            if told.is_some_and(|told| told != text) {
-                self.changed(event, cx);
+    /// `event` of the field kept by `key`: its text is told once the typing stops, or at once as the person sends it or
+    /// leaves the field.
+    fn field_said(&mut self, key: &str, event: &InputEvent, cx: &mut Context<Self>) {
+        let Some(tree) = self.tree.clone() else { return };
+        let (Some(id), Some(field)) = (tree.node_of(key), self.fields.get_mut(key)) else {
+            return;
+        };
+        let (typed, composing) = {
+            let input = field.input.read(cx);
+            (input.text().to_owned(), input.is_composing())
+        };
+        let mut text = typed;
+        if field.kind == FieldKind::Number && !composing {
+            let number = number_text(&text);
+            if number != text {
+                field.input.update(cx, |input, cx| input.set_text(&number, cx));
+                text = number;
             }
         }
+        Rc::make_mut(&mut self.state).type_text(&tree, id, &text);
+        match event {
+            InputEvent::Edited => {
+                let key = key.to_owned();
+                field.typing = Some(cx.spawn(async move |view, cx| {
+                    loop {
+                        cx.background_executor().timer(TYPING).await;
+                        let again = view.update(cx, |view, cx| view.typing_stopped(&key, cx));
+                        if !again.unwrap_or(false) {
+                            return;
+                        }
+                    }
+                }));
+            }
+            InputEvent::Submit if tree.form_of(id).is_some() => {
+                field.typing = None;
+                field.told = text;
+                let form = tree.form_of(id).and_then(|form| self.state.form_event(&tree, form));
+                if let Some(event) = form {
+                    self.press(event, cx);
+                }
+            }
+            InputEvent::Submit | InputEvent::Blur => self.tell_field(key, cx),
+            _ => {}
+        }
+    }
+
+    /// The typing in the field kept by `key` stopped: its text is told, unless the IME is still converting it. Whether
+    /// to look again.
+    fn typing_stopped(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        let composing = (self.fields.get(key)).is_some_and(|field| field.input.read(cx).is_composing());
+        if !composing {
+            self.tell_field(key, cx);
+        }
+        composing
+    }
+
+    /// The part is told of the text of the field kept by `key`, unless it was.
+    fn tell_field(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some(tree) = self.tree.clone() else { return };
+        let (Some(id), Some(field)) = (tree.node_of(key), self.fields.get_mut(key)) else {
+            return;
+        };
+        field.typing = None;
+        let text = field.input.read(cx).text().to_owned();
+        if field.told == text {
+            return;
+        }
+        field.told = text;
+        let state = Rc::make_mut(&mut self.state);
+        state.tell(&tree, id);
+        let event = state.change_event(&tree, id);
+        self.changed(event, cx);
     }
 
     /// A button, a row or a form: its event goes to the part, unless one pressed before is not answered yet.
@@ -300,48 +459,177 @@ impl PluginView {
         cx.notify();
     }
 
-    fn act(&mut self, act: Act, cx: &mut Context<Self>) {
-        let Some(tree) = &self.tree else { return };
+    /// Does what the person did to a node of `tree`, the one drawn as they did.
+    fn act(&mut self, tree: &Tree, act: Act, cx: &mut Context<Self>) {
         match act {
-            Act::Event(event) => self.press(event, cx),
-            Act::Ask {
-                text,
-                label,
-                danger,
-                event,
-            } => cx.emit(Said::Ask(PluginButtonAsk {
-                instance: self.instance.clone(),
-                text,
-                label,
-                danger,
-                event,
-            })),
+            Act::Press(id, item) => {
+                self.close_inner(cx);
+                match tree.press_of(id, item) {
+                    Some(Press::Action(_)) => {
+                        let Some(event) = self.state.button_event(tree, id, item) else {
+                            return;
+                        };
+                        match (tree.confirm_of(id), &tree.nodes[id].part) {
+                            (Some(text), Part::Button { label, style, .. }) => cx.emit(Said::Ask(PluginButtonAsk {
+                                instance: self.instance.clone(),
+                                text: text.to_owned(),
+                                label: label.clone(),
+                                danger: matches!(style, ButtonStyle::Danger),
+                                event,
+                            })),
+                            _ => self.press(event, cx),
+                        }
+                    }
+                    Some(Press::Open(target)) => {
+                        if let Some(url) = target.url() {
+                            cx.open_url(url);
+                        }
+                    }
+                    Some(Press::Copy(text)) => cx.write_to_clipboard(ClipboardItem::new_string(text.clone())),
+                    None => {}
+                }
+            }
             Act::Submit(id) => {
                 if let Some(event) = self.state.form_event(tree, id) {
                     self.press(event, cx);
                 }
             }
             Act::PickTab(id, tab) => {
-                let event = self.state.pick_tab(tree, id, &tab);
+                let event = Rc::make_mut(&mut self.state).pick_tab(tree, id, &tab);
                 self.changed(event, cx);
             }
             Act::Toggle(id) => {
-                self.state.toggle(tree, id);
+                Rc::make_mut(&mut self.state).toggle(tree, id);
                 cx.notify();
             }
             Act::Check(id) => {
-                let event = self.state.toggle_check(tree, id);
+                let event = Rc::make_mut(&mut self.state).toggle_check(tree, id);
                 self.changed(event, cx);
             }
             Act::Pick(id, value) => {
-                let event = self.state.pick(tree, id, &value);
-                self.changed(event, cx);
-            }
-            Act::Open(url) => {
-                if url.starts_with("https://") {
-                    cx.open_url(&url);
+                self.close_inner(cx);
+                if self.state.text(tree, id) != value {
+                    let event = Rc::make_mut(&mut self.state).pick(tree, id, &value);
+                    self.changed(event, cx);
                 }
             }
+            Act::OpenList(id, at) => {
+                let open = Open::new(tree.state_key(id), at);
+                self.kept.open.replace(Some(open));
+                cx.notify();
+            }
+            Act::MoveTo(at, reveal) => {
+                if let Some(open) = self.kept.open.borrow_mut().as_mut() {
+                    open.move_to(at, reveal);
+                }
+                cx.notify();
+            }
+            Act::CloseList => {
+                self.close_inner(cx);
+            }
+            Act::CopyCode(key, code) => self.copy_code(key, code, cx),
+            Act::ReadImage(src) => self.read_image(src, cx),
+        }
+    }
+
+    /// Copies the code of the block kept by `key`, which says so for a while.
+    fn copy_code(&mut self, key: String, code: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(code));
+        self.kept.copied.replace(Some(key));
+        self.copied_until = Some(cx.spawn(async move |view, cx| {
+            cx.background_executor().timer(COPIED_FOR).await;
+            view.update(cx, |view, cx| {
+                view.kept.copied.replace(None);
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    /// Reads the image at `src`, once, and decodes it, both off the window's thread.
+    fn read_image(&mut self, src: String, cx: &mut Context<Self>) {
+        if self.kept.images.borrow().contains_key(&src) {
+            return;
+        }
+        self.images_asked += 1;
+        let asked = self.images_asked;
+        self.kept
+            .images
+            .borrow_mut()
+            .insert(src.clone(), MediaEntry::Loading(asked));
+        let (agent, svg_renderer, at) = (self.agent.clone(), cx.svg_renderer(), src.clone());
+        let work = cx.background_executor().spawn(async move {
+            // A `data:` URL is as long as its image.
+            let named: String = at.chars().take(80).collect();
+            let of_view = at.get(..5).is_some_and(|start| start.eq_ignore_ascii_case("data:"));
+            let read = if of_view {
+                data_image(&at).ok_or_else(|| "読めない形です".to_owned())
+            } else {
+                hub::fetch_web_image(&agent, &at).await.map_err(|e| e.to_string())
+            };
+            match read {
+                Ok(media) => decoded(&named, &media.mime, media.bytes, svg_renderer).1,
+                Err(e) => {
+                    eprintln!("画像を読めませんでした（{named}）: {e}");
+                    MediaEntry::Failed
+                }
+            }
+        });
+        cx.spawn(async move |view, cx| {
+            let entry = work.await;
+            view.update(cx, |view, cx| {
+                // Its tree may no longer have it, or have asked for it again since.
+                if let Some(slot) = (view.kept.images.borrow_mut().get_mut(&src))
+                    .filter(|slot| matches!(slot, MediaEntry::Loading(of) if *of == asked))
+                {
+                    *slot = entry;
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Now, to it: ms since the epoch.
+    fn now(&self) -> f64 {
+        let now = gasho_gpui::usage::now_ms();
+        #[cfg(test)]
+        let now = now + self.late;
+        now
+    }
+
+    /// Its times drawn say something else at `next` first: it is drawn again then, and not before for them. One that is
+    /// drawn no more is drawn no more by this either.
+    fn wait_for(&mut self, next: Option<f64>, cx: &mut Context<Self>) {
+        let Some(next) = next else {
+            self.waits = None;
+            return;
+        };
+        if self.waits.as_ref().is_some_and(|(at, _)| *at == next) {
+            return;
+        }
+        let wait = Duration::from_millis((next - self.now()).max(0.) as u64 + 1);
+        let task = cx.spawn(async move |view, cx| {
+            cx.background_executor().timer(wait).await;
+            view.update(cx, |view, cx| {
+                view.waits = None;
+                cx.notify();
+            })
+            .ok();
+        });
+        self.waits = Some((next, task));
+    }
+
+    fn press_text(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        (self.kept.picks).press(event.position, event.modifiers.shift, event.click_count);
+        cx.notify();
+    }
+
+    fn press_out(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if event.button == MouseButton::Left && self.kept.picks.clear() {
+            cx.notify();
         }
     }
 
@@ -384,43 +672,42 @@ impl PluginView {
     }
 }
 
-/// The field kept by `key` ([`Tree::state_key`]).
-fn field_of(tree: &Tree, key: &str) -> Option<NodeId> {
-    (0..tree.nodes.len()).find(|&at| matches!(tree.nodes[at].part, Part::Field { .. }) && tree.state_key(at) == key)
-}
-
-/// The form the field `id` is in.
-fn form_of(tree: &Tree, id: NodeId) -> Option<NodeId> {
-    (0..tree.nodes.len()).find(|&at| matches!(tree.nodes[at].part, Part::Form { .. }) && tree.under(at).contains(&id))
+/// The image of `entry`, for the window to free it.
+fn loaded(entry: MediaEntry) -> Option<std::sync::Arc<gpui::RenderImage>> {
+    match entry {
+        MediaEntry::Loaded(image) => Some(image),
+        _ => None,
+    }
 }
 
 impl Render for PluginView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(all(test, target_os = "linux"))]
         super::super::parts::drawn::count(cx.entity_id());
-        let now = gasho_gpui::usage::now_ms();
+        let now = self.now();
+        self.kept.picks.forget_drawn();
+        self.kept.moving.clear();
+        self.kept.next.set(None);
+        #[cfg(test)]
+        self.kept.made.set(0);
         let drawn = match (&self.tree, &self.trouble) {
             (Some(tree), _) => {
-                let view = cx.weak_entity();
-                let inputs = (self.fields.iter())
-                    .map(|(key, field)| (key.clone(), field.input.clone()))
-                    .collect();
-                Drawing {
-                    tree,
-                    state: &self.state,
-                    inputs: &inputs,
+                let (view, of) = (cx.weak_entity(), tree.clone());
+                let drawing = Rc::new(Drawing {
+                    tree: tree.clone(),
+                    state: self.state.clone(),
+                    kept: self.kept.clone(),
                     key: format!("plugin-view-{}", self.instance).into(),
-                    act: Rc::new(move |act, _: &mut Window, cx: &mut App| {
-                        view.update(cx, |view, cx| view.act(act, cx)).ok();
+                    act: Rc::new(move |act, cx: &mut App| {
+                        view.update(cx, |view, cx| view.act(&of, act, cx)).ok();
                     }),
                     now,
                     offset: gasho_gpui::local_time::offset_seconds((now / 1000.) as i64),
-                    stops: &self.stops,
-                    drawn: RefCell::default(),
                     busy: self.events.pressing(),
-                    cx,
-                }
-                .root()
+                    focused: self.kept.focused(tree, window, cx),
+                    window_height: window.viewport_size().height,
+                });
+                drawing.root(cx)
             }
             (None, Some(_)) => None,
             (None, None) => Some(
@@ -432,16 +719,23 @@ impl Render for PluginView {
             ),
         };
         let trouble = self.trouble.clone().map(|why| self.trouble_line(&why, cx));
-        let (height, view) = (self.height.clone(), cx.weak_entity());
+        let (height, kept, view) = (self.height.clone(), self.kept.clone(), cx.weak_entity());
         // Drawn from gpui's cache as high as it was: once more, when it is no longer.
         let measured = canvas(
             move |bounds, window, cx| {
                 let now = Some(bounds.size.height);
-                if height.replace(now) != now {
-                    window.defer(cx, move |_, cx| {
-                        view.update(cx, |_, cx| cx.notify()).ok();
-                    });
-                }
+                let grown = height.replace(now) != now;
+                // Its times are all drawn by now, those of the rows made as they came into view too.
+                let next = kept.next.get();
+                window.defer(cx, move |_, cx| {
+                    view.update(cx, |view, cx| {
+                        view.wait_for(next, cx);
+                        if grown {
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+                });
             },
             |_, (), _, _| {},
         )
@@ -458,8 +752,11 @@ impl Render for PluginView {
                 .flex()
                 .flex_col()
                 .gap(px(8.))
+                .on_mouse_down(MouseButton::Left, cx.listener(Self::press_text))
+                .on_mouse_down_out(cx.listener(Self::press_out))
                 .children(drawn)
                 .children(trouble)
+                .child(self.kept.picks.over(self.scroll.clone()))
                 .child(measured),
         )
     }
@@ -468,12 +765,21 @@ impl Render for PluginView {
 /// `view`, as wide as what it is in and as high as what it shows, drawn from gpui's cache until something in it changes:
 /// not in [`Root`](super::super::Root), which would be drawn again with it ([`room`]).
 pub(in crate::ui) fn fitted(view: &Entity<PluginView>, cx: &App) -> AnyElement {
-    match view.read(cx).height.get() {
+    let of = view.read(cx);
+    let shown = match of.height.get() {
         Some(height) => AnyView::from(view.clone())
             .cached(StyleRefinement::default().w_full().h(height).flex_none())
             .into_any_element(),
-        None => div().w_full().flex_none().child(view.clone()).into_any_element(),
-    }
+        None => view.clone().into_any_element(),
+    };
+    // What moves in it is drawn over it, and not by drawing it again.
+    div()
+        .relative()
+        .w_full()
+        .flex_none()
+        .child(shown)
+        .child(of.moving.clone())
+        .into_any_element()
 }
 
 /// The room of `view` in [`Root`](super::super::Root)'s drawing, for the place to style as any element (`flex_1`,

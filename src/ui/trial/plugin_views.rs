@@ -72,6 +72,11 @@ pub(in crate::ui) fn plugin_view_fields(root: &Root) -> impl Iterator<Item = &En
     views(root).into_iter().flat_map(|views| views.fields())
 }
 
+/// The text picked in a view with the mouse.
+pub(in crate::ui) fn plugin_picked_text(root: &Root, cx: &App) -> Option<String> {
+    views(root)?.picked_text(cx)
+}
+
 /// Whether a view, or a control in one, has the focus.
 pub(in crate::ui) fn plugin_views_focused(root: &Root, window: &Window, cx: &App) -> bool {
     views(root).is_some_and(|views| views.focused(window, cx))

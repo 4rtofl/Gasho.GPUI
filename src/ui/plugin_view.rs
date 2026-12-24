@@ -30,6 +30,8 @@
 
 mod bubble;
 mod layer;
+#[cfg(all(test, target_os = "linux"))]
+mod part_tests;
 mod screen;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
@@ -112,6 +114,11 @@ impl Views {
         self.open.values().flat_map(|held| &held.fields)
     }
 
+    /// The text picked in one of the views: of one, as a press in one lets go of what was picked in the others.
+    pub(super) fn picked_text(&self, cx: &App) -> Option<String> {
+        self.all().find_map(|view| view.read(cx).picked_text())
+    }
+
     /// Whether a view open, or the bubble, has the focus.
     pub(super) fn focused(&self, window: &Window, cx: &App) -> bool {
         self.bubble.focused(window, cx) || self.all().any(|view| view.read(cx).focused(window, cx))
@@ -169,7 +176,8 @@ impl Root {
             gasho_gpui::usage::now_ms() as u64,
             live.plugin_views.opened
         );
-        let view = cx.new(|cx| PluginView::new(instance.clone(), key, label, item.clone(), open, cx));
+        let agent = self.agent.clone();
+        let view = cx.new(|cx| PluginView::new(instance.clone(), key, label, item.clone(), open, agent, cx));
         let said = cx.subscribe(&view, Self::plugin_view_said);
         self.live_mut()?.plugin_views.open.insert(
             instance.clone(),

@@ -46,7 +46,7 @@ use super::focus_ring::{FocusRingExt, focus_visible};
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
-use super::markdown_view::{self, Look, Md, Pictures};
+use super::markdown_view::{self, COPIED_FOR, CopyCode, Look, Md, Pictures, Reply};
 use super::parts::RootLayers;
 use super::scrollbar::{Scrollbars, ScrollbarsExt, THICKNESS};
 use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stop, act};
@@ -3408,6 +3408,15 @@ pub(super) fn render_markdown(
     markdown_body(key, &detail.transcript_cache.markdown(text), detail, 1., picks, cx)
 }
 
+/// Copies a code block of the open session's, which says it copied for a while.
+fn copies_code(cx: &Context<Root>) -> CopyCode {
+    let root = cx.weak_entity();
+    Rc::new(move |key: &str, code: &str, cx: &mut App| {
+        root.update(cx, |root, cx| root.copy_code(key, code, COPIED_FOR, cx))
+            .ok();
+    })
+}
+
 /// Markdown as gasho-web's `MarkdownText` draws it, its text picked out with the mouse (`picks`).
 pub(super) fn markdown_body(
     key: &str,
@@ -3421,14 +3430,12 @@ pub(super) fn markdown_body(
         key,
         blocks,
         &Md {
-            detail,
             scale,
             look: Look::Text,
-            reply: false,
-            data_table: false,
-            github_refs: false,
-            visual_turn: VisualTurn::Past,
-            wide: false,
+            stops: &detail.stops,
+            copied: detail.copied.as_deref(),
+            copy_code: copies_code(cx),
+            reply: None,
             pictures: None,
             layer: None,
             picks,
@@ -3449,20 +3456,31 @@ pub(super) fn reply_body(
     scale: f32,
     cx: &Context<Root>,
 ) -> AnyElement {
+    let find = |src: &str| markdown_view::reply_picture(detail, src, files.online);
+    let root = cx.weak_entity();
+    let read: Rc<dyn Fn(&str, &mut App)> = Rc::new(move |src: &str, cx: &mut App| {
+        root.update(cx, |root, cx| root.read_reply_image(src, cx)).ok();
+    });
     markdown_view::body(
         key,
         blocks,
         &Md {
-            detail,
             scale,
             look,
-            reply: true,
-            data_table: files.data_table,
-            github_refs: files.github_refs,
-            visual_turn: files.visual_turn,
-            wide: files.wide,
+            stops: &detail.stops,
+            copied: detail.copied.as_deref(),
+            copy_code: copies_code(cx),
+            reply: Some(Reply {
+                detail,
+                data_table: files.data_table,
+                github_refs: files.github_refs,
+                visual_turn: files.visual_turn,
+                wide: files.wide,
+                cx,
+            }),
             pictures: files.pictures.then_some(Pictures {
-                online: files.online,
+                find: &find,
+                read: &read,
                 window_height: files.window_height,
             }),
             layer,

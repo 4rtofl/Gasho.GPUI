@@ -5341,7 +5341,7 @@ impl Root {
         {
             return;
         }
-        let Some(text) = self.picked_text() else {
+        let Some(text) = self.picked_text(cx) else {
             return;
         };
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));

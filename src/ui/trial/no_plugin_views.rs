@@ -56,6 +56,10 @@ pub(in crate::ui) fn plugin_view_fields(_: &Root) -> impl Iterator<Item = &Entit
     std::iter::empty()
 }
 
+pub(in crate::ui) fn plugin_picked_text(_: &Root, _: &App) -> Option<String> {
+    None
+}
+
 pub(in crate::ui) fn plugin_views_focused(_: &Root, _: &Window, _: &App) -> bool {
     false
 }
