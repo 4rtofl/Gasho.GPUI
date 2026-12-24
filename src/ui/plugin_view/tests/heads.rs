@@ -19,7 +19,7 @@ const WORDS: &str = "plugin-head-words";
 const ACTIONS: &str = "plugin-head-actions";
 
 /// The plugin kit for plugin API 2.2, whose daemon part, running on m1, has `contributes`.
-fn kit(contributes: Value) -> Value {
+pub(super) fn kit(contributes: Value) -> Value {
     let mut plugin = a_plugin("kit", on_m1());
     plugin["manifest"]["wasm"]["api"] = json!("2.2");
     plugin["manifest"]["wasm"]["contributes"] = contributes;
@@ -36,7 +36,7 @@ fn pressing(label: &str, key: &str, press: Value) -> Value {
         "disabled": false, "busy": false}}})
 }
 
-fn action(label: &str, key: &str) -> Value {
+pub(super) fn action(label: &str, key: &str) -> Value {
     pressing(label, key, json!({"tag": "action", "val": key}))
 }
 
@@ -54,11 +54,11 @@ fn draws(root: &Entity<Root>, wire: &Value, header: Value, nodes: Value, cx: &mu
     redraw(root, cx);
 }
 
-fn bounds(selector: &str, cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
+pub(super) fn bounds(selector: &str, cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
     cx.debug_bounds(selector.to_owned().leak())
 }
 
-fn click(root: &Entity<Root>, at: Bounds<Pixels>, cx: &mut VisualTestContext) {
+pub(super) fn click(root: &Entity<Root>, at: Bounds<Pixels>, cx: &mut VisualTestContext) {
     cx.simulate_click(at.center(), Modifiers::none());
     redraw(root, cx);
 }

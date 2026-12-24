@@ -28,6 +28,8 @@ mod asks;
 mod deeds;
 /// The ends of the latest reply's card and of the conversation (4rtofl/Gasho.GPUI#844).
 mod ends;
+/// The views as high as their places, and the margins of a full page (4rtofl/Gasho.GPUI#852).
+mod fills;
 /// The header of a view's tree since plugin API 2.2 (4rtofl/Gasho.GPUI#852).
 mod heads;
 /// How a view goes on while it shows (4rtofl/Gasho.GPUI#861).

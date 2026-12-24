@@ -1162,6 +1162,32 @@ mod tests {
         });
     }
 
+    /// 4rtofl/Gasho.GPUI#852 (10): where this app draws no view of a plugin's (Gasho), a plugin of components alone that
+    /// adds one to a screen says that this does not run here, as one with a web part does. In Gasho Canary it does not.
+    #[test]
+    fn a_plugin_of_components_alone_says_that_its_views_are_not_drawn_here() {
+        let unused = |id: &str, manifest: Value| {
+            let info = json!({"id": id, "enabled": true, "manifest": manifest});
+            web_unused(&serde_json::from_value(info).unwrap())
+        };
+        let views = |contributes: Value| {
+            json!({"name": "P", "version": "2.0.0", "api": "2.1",
+                "wasm": {"api": "2.1", "daemon": "daemon.wasm", "contributes": contributes}})
+        };
+        let draws = cfg!(feature = "canary");
+        for place in ["sessionPanel", "homeTile", "sessionList"] {
+            let adds = views(json!({place: [{"id": "v", "label": "画面"}]}));
+            assert_eq!(unused("p", adds), !draws, "{place}");
+        }
+        assert!(!unused("p", views(json!({}))) && !unused("p", views(json!({"sessionPanel": []}))));
+        assert!(!unused("theme", json!({"name": "T", "version": "1.0.0", "api": "1.0"})));
+        let web = json!({"name": "W", "version": "1.0.0", "api": "1.0", "web": "web.js"});
+        assert!(unused("w", web.clone()));
+        // One this app has built in shows its own screen.
+        let panel = json!({"sessionPanel": [{"id": "v", "label": "画面"}]});
+        assert!(!unused("gpui-terminal-test", views(panel)) && !unused("gpui-terminal-test", web));
+    }
+
     #[test]
     fn a_plugin_waits_for_one_command_at_a_time() {
         gpui_platform::headless().run(|cx| {
