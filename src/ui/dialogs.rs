@@ -588,6 +588,12 @@ impl DialogFocus {
         self.lists.values().map(|list| list.combobox.read(cx).search_input())
     }
 
+    /// The repository last picked of those offered to register with `machine`.
+    #[cfg(all(test, target_os = "linux", feature = "canary"))]
+    pub(super) fn offered_picked(&self, machine: &str, cx: &App) -> Option<SharedString> {
+        self.lists[machine].combobox.read(cx).value().cloned()
+    }
+
     /// The field of a folder to register that has the focus.
     pub(super) fn focused_repo_field(&self, window: &Window, cx: &App) -> Option<&Entity<TextInput>> {
         self.repo_fields

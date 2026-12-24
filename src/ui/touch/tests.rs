@@ -36,6 +36,9 @@ use super::super::{
 };
 use super::set_for_test;
 
+mod field_tests;
+mod list_tests;
+
 const WIDTH: f32 = 402.;
 const HEIGHT: f32 = 874.;
 /// What the status bar takes, and the home indicator.
