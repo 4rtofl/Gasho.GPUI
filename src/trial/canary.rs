@@ -59,6 +59,10 @@ pub const REACTIONS: bool = true;
 /// box puts in a line break with Enter and sends with Ctrl+Enter (⌘+Enter).
 pub const CTRL_ENTER_SEND: bool = true;
 
+/// touch (4rtofl/Gasho.Epic#1662): on a device used by touch, the screens lie in what is seen of the window, a long
+/// press opens what a right click opens, and the keyboard comes as a field is touched.
+pub const TOUCH: bool = true;
+
 /// cvp-model-label (4rtofl/Gasho.Epic#1069): 「CVP」 after the model of a session in the Cyber Verification Program
 /// (an Opus, a Sonnet or a Mythos), and an account of Claude Code set as in it from its 「…」 in the one list of accounts.
 pub const CVP_MODEL_LABEL: bool = true;

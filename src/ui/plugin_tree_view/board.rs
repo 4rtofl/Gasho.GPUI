@@ -24,6 +24,7 @@ use super::super::markdown_view::sideways_only;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::*;
 use super::super::tooltip;
+use super::super::touch::{ScrollsAcross as _, ScrollsDown as _};
 use super::entries::Dragged;
 use super::layout::filling;
 use super::{Act, Drawing};
@@ -163,7 +164,7 @@ impl Drawing {
             .w_full()
             .flex()
             .gap(px(12.))
-            .overflow_x_scroll()
+            .scroll_across()
             .track_scroll(&scroll)
             .map(sideways_only)
             .children(columns)
@@ -239,7 +240,7 @@ impl Drawing {
                 .mx(px(-4.))
                 .flex()
                 .flex_col()
-                .overflow_y_scroll()
+                .scroll_down()
                 .track_scroll(&scroll)
                 .child(cards)
                 .scrollbars()

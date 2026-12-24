@@ -19,6 +19,7 @@ use super::super::scrollbar::ScrollbarsExt;
 use super::super::tab_stops::{BUTTON_KEYS, LINK_KEYS, pressable_itself};
 use super::super::theme::*;
 use super::super::tooltip;
+use super::super::touch::ScrollsDown as _;
 use super::choices::{Choice, Opens};
 use super::layout::filling;
 use super::windows::Opener;
@@ -445,7 +446,7 @@ impl Drawing {
                     let scroll = self.kept.scroll_of(self.tree.state_key(id), 0);
                     filling(div().id(self.id("tab", id)), true)
                         .w_full()
-                        .overflow_y_scroll()
+                        .scroll_down()
                         .track_scroll(&scroll)
                         .child(self.node(child, cx))
                         .scrollbars()

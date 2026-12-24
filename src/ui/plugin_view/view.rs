@@ -37,6 +37,7 @@ use super::super::plugin_tree_view::{
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::tab_stops::{BUTTON_KEYS, Stops, pressable, reveal};
 use super::super::theme::*;
+use super::super::touch::{self, ScrollsDown as _};
 use super::super::{INPUT, MediaEntry, Root, decoded};
 use super::Drafts;
 use super::embeds::Errand;
@@ -1441,7 +1442,7 @@ impl PluginView {
             .w_full()
             .flex()
             .flex_col()
-            .overflow_y_scroll()
+            .scroll_down()
             .track_scroll(&self.scroll)
             .child(drawn)
             .scrollbars()
@@ -1484,7 +1485,7 @@ impl PluginView {
             slow: self.slow.clone(),
             holding: self.holding.as_ref().map(|holding| (holding.of.clone(), holding.ms)),
             focused: self.kept.focused(tree, window, cx),
-            window_height: window.viewport_size().height,
+            window_height: touch::room(window).height,
             columns,
             worktree: self.worktree(),
             on_screen: self.on_screen.clone(),
@@ -1574,7 +1575,7 @@ impl Render for PluginView {
         if self.holding.is_some() && (window.context_stack().iter()).any(|context| context.contains("TextInput")) {
             self.holding = None;
         }
-        let lines_high = window.viewport_size().height * 0.6;
+        let lines_high = touch::room(window).height * 0.6;
         if self.tree.as_ref().is_some_and(|tree| tree.revision >= 2) {
             for field in self.fields.values() {
                 (field.input).update(cx, |input, _| input.set_max_height(lines_high));
