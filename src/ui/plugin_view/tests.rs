@@ -107,6 +107,21 @@ pub(super) fn opened(root: &Entity<Root>, plugin: &str, cx: &mut VisualTestConte
     view
 }
 
+/// The part of the plugin p on m1 runs, or no longer does.
+pub(super) fn part_runs(root: &Entity<Root>, runs: bool, cx: &mut VisualTestContext) {
+    root.update(cx, |root, cx| {
+        let daemon = if runs {
+            on_m1()
+        } else {
+            json!({"m1": {"state": "failed", "error": "落ちました", "wasm": true}})
+        };
+        let live = root.live_mut().unwrap();
+        live.machines.plugins = serde_json::from_value(json!([a_plugin("p", daemon), a_plugin("q", on_m1())])).unwrap();
+        root.plugin_views_changed(cx);
+    });
+    cx.run_until_parked();
+}
+
 /// The bubble opened on the view of `plugin`, as its item of the menu of the text picked is pressed.
 pub(super) fn in_bubble(root: &Entity<Root>, plugin: &str, cx: &mut VisualTestContext) -> Entity<PluginView> {
     let view = root.update(cx, |root, cx| {
@@ -158,6 +173,7 @@ fn field(name: &str) -> Value {
 }
 
 /// Answers the render `wire` asked for with `tree`.
+#[track_caller]
 pub(super) fn draws(root: &Entity<Root>, wire: &Value, tree: Value, cx: &mut VisualTestContext) {
     assert_eq!(wire["type"], "plugin.view.render", "{wire}");
     // Only a tree of revision 2 says whether it fills its place.
@@ -174,6 +190,7 @@ pub(super) fn invalidate(root: &Entity<Root>, view: &Entity<PluginView>, cx: &mu
 }
 
 /// Where the control `what` of the node of `view` with the key `key` is.
+#[track_caller]
 pub(super) fn control(view: &Entity<PluginView>, what: &str, key: &str, cx: &mut VisualTestContext) -> Bounds<Pixels> {
     let kept = kept_by(view, key, cx);
     cx.update(|_, cx| view.read(cx).stops.stop(format!("{what}-{kept}"), cx).bounds())

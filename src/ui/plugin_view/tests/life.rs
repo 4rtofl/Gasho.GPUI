@@ -5,6 +5,8 @@
 //! How a view goes on while it shows (4rtofl/Gasho.GPUI#861, 5 to 8): as what it is for changes, as its session goes on
 //! under another id, while its working server is away, and with nothing in it.
 
+use gpui::{KeyUpEvent, Keystroke};
+
 use super::super::super::trail::Way;
 use super::super::part_tests::{self, part};
 use super::super::typing_tests::{self, of, row, wait};
@@ -258,18 +260,25 @@ fn the_dialog_of_a_page_gives_way_while_its_working_server_is_away() {
     let asks = of(&[key("a"), key("d"), part("ask", "dialog", dialog), row(&[0, 2])]);
     let owned = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.keys_owned());
 
+    // Let go too: one that comes again without that is held down, on Linux.
+    let press = |key: &'static str, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(key);
+        let keystroke = Keystroke::parse(key).unwrap();
+        cx.simulate_event(KeyUpEvent { keystroke });
+    };
+
     go(&root, page("logs", "all", &[]), cx);
     draws(&root, &render(&sent), plain, cx);
     redraw(&root, cx);
-    cx.simulate_keystrokes("a");
+    press("a", cx);
     assert_eq!(part_tests::event(&root, &sent, cx).0, "a");
     draws(&root, &render(&sent), asks.clone(), cx);
     redraw(&root, cx);
     wait(&root, 500, cx);
     assert!(written.drew("聞く") && owned(cx));
-    cx.simulate_keystrokes("a");
+    press("a", cx);
     quiet(&sent);
-    cx.simulate_keystrokes("d");
+    press("d", cx);
     assert_eq!(part_tests::event(&root, &sent, cx).0, "d");
     draws(&root, &render(&sent), asks.clone(), cx);
     redraw(&root, cx);
@@ -277,8 +286,8 @@ fn the_dialog_of_a_page_gives_way_while_its_working_server_is_away() {
     written.clear();
     has(json!({"state": "offline"}), cx);
     assert!(!written.drew("聞く") && !owned(cx));
-    cx.simulate_keystrokes("a");
-    cx.simulate_keystrokes("d");
+    press("a", cx);
+    press("d", cx);
     quiet(&sent);
     has(on(), cx);
     draws(&root, &render(&sent), asks, cx);

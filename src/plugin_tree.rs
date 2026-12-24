@@ -1128,24 +1128,24 @@ impl Tree {
             .find(|&at| matches!(self.nodes[at].part, Part::Popover { .. } | Part::Dialog { .. }))
     }
 
-    /// Whether the node `id` is drawn, with what `state` has open, and of the small windows and the dialogs those that
-    /// `opened` says.
-    pub fn shows(&self, id: NodeId, state: &ViewState, opened: &dyn Fn(NodeId) -> bool) -> bool {
+    /// Whether the node `id` is drawn, with what `state` has open. `there` says whether a small window, a dialog or a
+    /// split (the first) shows the child (the second).
+    pub fn shows(&self, id: NodeId, state: &ViewState, there: &dyn Fn(NodeId, NodeId) -> bool) -> bool {
         let mut child = id;
         for at in self.holding(id) {
-            let there = match &self.nodes[at].part {
+            let shown = match &self.nodes[at].part {
                 Part::Disclosure { trailing, .. } => trailing.contains(&child) || state.is_open(self, at),
                 Part::Group { .. } => state.is_open(self, at),
                 Part::Tabs { tabs, .. } => {
                     let shown = state.tab(self, at);
                     (tabs.iter()).any(|tab| tab.child == Some(child) && Some(&tab.id) == shown.as_ref())
                 }
-                Part::Popover { .. } => opened(at),
+                Part::Popover { .. } | Part::Split { .. } => there(at, child),
                 // It is over the app, wherever it is in the tree.
-                Part::Dialog { .. } => return opened(at),
+                Part::Dialog { .. } => return there(at, child),
                 _ => true,
             };
-            if !there {
+            if !shown {
                 return false;
             }
             child = at;

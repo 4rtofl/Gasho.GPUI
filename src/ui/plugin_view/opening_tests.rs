@@ -5,6 +5,7 @@
 //! What opens in a view and closes again, and the keys that press its buttons, in a window (4rtofl/Gasho.GPUI#851's 5
 //! and 6).
 
+use gasho_gpui::ws;
 use gpui::{Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext, point, px};
 use serde_json::{Value, json};
 
@@ -12,7 +13,7 @@ use super::super::Root;
 use super::super::tab_stops::session_tests::redraw;
 use super::PluginView;
 use super::part_tests::{click, event, part, showing, shows, text};
-use super::tests::{bubble_open, control, draws, kept_by, opened, place, window, written};
+use super::tests::{bubble_open, control, draws, kept_by, opened, part_runs, place, window, written};
 use super::typing_tests::{asks, button, fails, field, focus, focused, of, row, typed, values, wait, with};
 
 fn popover(key: &str, children: &[usize], more: Value) -> Value {
@@ -59,9 +60,39 @@ fn shortcut(key: &str, hold: u32) -> Value {
     json!({"shortcut": {"key": key, "holdMs": hold}})
 }
 
-fn keys(root: &Entity<Root>, keys: &str, cx: &mut VisualTestContext) {
-    cx.simulate_keystrokes(keys);
+/// The keys `keys`, each pressed and let go.
+fn keys(root: &Entity<Root>, keys: &'static str, cx: &mut VisualTestContext) {
+    for key in keys.split(' ') {
+        cx.simulate_keystrokes(key);
+        cx.simulate_event(KeyUpEvent {
+            keystroke: Keystroke::parse(key).unwrap(),
+        });
+    }
     redraw(root, cx);
+}
+
+/// The keys go to the control `what` of the node `key`.
+fn go_to(root: &Entity<Root>, view: &Entity<PluginView>, what: &str, key: &str, cx: &mut VisualTestContext) {
+    let stop = format!("{what}-{}", kept_by(view, key, cx));
+    cx.update(|window, cx| {
+        let stop = view.read(cx).stops.get(stop, cx);
+        window.focus(&stop, cx);
+    });
+    redraw(root, cx);
+}
+
+/// The keys go to what is around all of `view`.
+fn go_around(root: &Entity<Root>, view: &Entity<PluginView>, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        let focus = view.read(cx).focus.clone();
+        window.focus(&focus, cx);
+    });
+    redraw(root, cx);
+}
+
+/// Whether the dialog of `view` has the keys.
+fn in_dialog(view: &Entity<PluginView>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| view.read(cx).dialog_focus.contains_focused(window, cx))
 }
 
 /// The key `key` goes down, and does not go up.
@@ -587,11 +618,15 @@ fn a_key_held_down_presses_its_button_in_time(app: &mut TestAppContext) {
         window.focus(&focus, cx);
     });
     redraw(&root, cx);
+    // X11 says of no key that it is held down (`is_held`): it comes again without having been let go.
     let begins = |cx: &mut VisualTestContext| {
+        goes_up(&root, "a", cx);
         goes_down(&root, "a", false, cx);
         assert!(view.read_with(cx, |view, _| view.holding.is_some()));
-        wait(&root, 500, cx);
-        goes_down(&root, "a", true, cx);
+        for held in [true, false] {
+            wait(&root, 250, cx);
+            goes_down(&root, "a", held, cx);
+        }
     };
     let ends = |cx: &mut VisualTestContext| {
         assert!(view.read_with(cx, |view, _| view.holding.is_none()));
@@ -662,4 +697,265 @@ fn a_form_in_a_popover_closes_it(app: &mut TestAppContext) {
     keys(&root, "enter", cx);
     assert_eq!(event(&root, &sent, cx), ("send".into(), values(&[("t", "abc")])));
     assert_eq!(popovers(&view, cx), 0);
+}
+
+/// 4rtofl/Gasho.GPUI#851 (5, 6): a key that comes again before it is let go is held down, also where the system does not
+/// say so (X11): it presses its button once, and Enter and Esc held down do nothing more in a dialog or a picker.
+#[gpui::test]
+fn a_key_that_comes_again_is_held_down(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let tree = || of(&[button("a", shortcut("a", 0)), row(&[0])]);
+    let view = showing(&root, &sent, tree(), cx);
+    go_around(&root, &view, cx);
+    let goes = |key: &'static str, cx: &mut VisualTestContext| goes_down(&root, key, false, cx);
+    let pressed = |shown: Value, cx: &mut VisualTestContext| {
+        let (action, _) = event(&root, &sent, cx);
+        draws(&root, &sent().unwrap(), shown, cx);
+        redraw(&root, cx);
+        action
+    };
+    goes("a", cx);
+    assert_eq!(pressed(tree(), cx), "a");
+    goes("a", cx);
+    nothing(&sent);
+    goes_up(&root, "a", cx);
+    goes("a", cx);
+    assert_eq!(pressed(tree(), cx), "a");
+    // Let go in another window.
+    root.update(cx, |root, cx| root.plugin_keys_let_go(cx));
+    goes("a", cx);
+    assert_eq!(pressed(tree(), cx), "a");
+
+    let asks = || with_dialog("聞く", json!({"onClose": "close"}));
+    shows(&root, &view, &sent, asks(), cx);
+    wait(&root, 500, cx);
+    goes("escape", cx);
+    assert_eq!(pressed(asks(), cx), "close");
+    goes("escape", cx);
+    nothing(&sent);
+    // Held since before the button had the keys.
+    goes("enter", cx);
+    go_to(&root, &view, "button", "do", cx);
+    goes("enter", cx);
+    nothing(&sent);
+    goes_up(&root, "enter", cx);
+    goes("enter", cx);
+    assert_eq!(pressed(asks(), cx), "do");
+
+    goes_up(&root, "enter", cx);
+    let several = picker(&[option("x", json!({}))], json!({"multiple": true}));
+    shows(&root, &view, &sent, of(&[several, row(&[0])]), cx);
+    let opens = control(&view, "picker", "p", cx);
+    click(&root, opens, cx);
+    let checked = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| {
+            let pick = view.kept.pick.borrow();
+            pick.as_ref().unwrap().picking.is_checked("x")
+        })
+    };
+    goes("enter", cx);
+    assert!(checked(cx));
+    goes("enter", cx);
+    assert!(checked(cx), "once");
+    goes_up(&root, "enter", cx);
+    goes("enter", cx);
+    assert!(!checked(cx));
+}
+
+/// 4rtofl/Gasho.GPUI#851 (6): the buttons under the list of a picker are pressed by Enter once they have the keys.
+#[gpui::test]
+fn enter_presses_the_buttons_of_a_picker(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let options = [option("a", json!({})), option("b", json!({}))];
+    let tree = of(&[picker(&options, json!({"multiple": true})), row(&[0])]);
+    let view = showing(&root, &sent, tree, cx);
+    let opens = control(&view, "picker", "p", cx);
+    for (button, told) in [("leave", None), ("apply", Some(json!({"tag": "texts", "val": ["a"]})))] {
+        click(&root, opens, cx);
+        keys(&root, "enter", cx);
+        go_to(&root, &view, button, "p", cx);
+        keys(&root, "down enter", cx);
+        assert!(!picking(&view, cx), "{button}");
+        match told {
+            Some(told) => assert_eq!(event(&root, &sent, cx), ("pick".into(), told)),
+            None => nothing(&sent),
+        }
+    }
+}
+
+/// 4rtofl/Gasho.GPUI#851 (6): a dialog that nothing could close is not over the app: while the part that draws its view
+/// does not run, and while the connection to gasho-hub is lost. It is again once the part draws the view with it.
+#[test]
+fn a_dialog_gives_way_while_nothing_could_close_it() {
+    let (seen, mut app) = written();
+    let (root, cx, sent) = window(&mut app);
+    let tree = || with_dialog("聞く", json!({"onClose": "close"}));
+    let view = showing(&root, &sent, tree(), cx);
+    let over = |cx: &mut VisualTestContext| {
+        redraw(&root, cx);
+        root.read_with(cx, |root, _| root.keys_owned())
+    };
+    let connected = |root: &Entity<Root>, on: bool, cx: &mut VisualTestContext| {
+        root.update(cx, |root, cx| {
+            let event = if on {
+                ws::Event::Connected
+            } else {
+                ws::Event::Reconnecting { error: String::new() }
+            };
+            root.ws_event(event, cx);
+        });
+        cx.run_until_parked();
+    };
+    let goes: [&dyn Fn(&Entity<Root>, bool, &mut VisualTestContext); 2] = [&part_runs, &connected];
+    for go in goes {
+        assert!(over(cx) && in_dialog(&view, cx));
+        go(&root, false, cx);
+        assert!(!over(cx) && !in_dialog(&view, cx));
+        while sent().is_some() {}
+        go(&root, true, cx);
+        assert!(!over(cx), "not before its part draws it");
+        let wire = std::iter::from_fn(&sent).find(|wire| wire["type"] == "plugin.view.render");
+        seen.clear();
+        draws(&root, &wire.expect("it is asked for again"), tree(), cx);
+        assert!(over(cx) && seen.drew("聞く"));
+    }
+    wait(&root, 500, cx);
+    keys(&root, "escape", cx);
+    assert_eq!(event(&root, &sent, cx).0, "close");
+}
+
+/// 4rtofl/Gasho.GPUI#851 (6): a dialog that comes while the command palette is open does not take the keys from it: it
+/// has them once that closes, and takes nothing in its first half second then. So it does where it was there before.
+#[gpui::test]
+fn a_dialog_has_the_keys_once_the_palette_closes(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let view = showing(&root, &sent, of(&[text("t", "まだ"), row(&[0])]), cx);
+    let palette = |cx: &mut VisualTestContext| {
+        root.update_in(cx, |root, window, cx| root.toggle_palette(window, cx));
+        redraw(&root, cx);
+    };
+    palette(cx);
+    shows(
+        &root,
+        &view,
+        &sent,
+        with_dialog("聞く", json!({"onClose": "close"})),
+        cx,
+    );
+    assert!(!in_dialog(&view, cx));
+    cx.simulate_input("x");
+    assert_eq!(typed(&view, "t", cx), "");
+    wait(&root, 500, cx);
+    palette(cx);
+    redraw(&root, cx);
+    assert!(focused(&view, "t", cx));
+    keys(&root, "escape", cx);
+    assert_eq!(sent(), None, "too early");
+
+    palette(cx);
+    assert!(!in_dialog(&view, cx));
+    palette(cx);
+    redraw(&root, cx);
+    assert!(in_dialog(&view, cx));
+    wait(&root, 500, cx);
+    keys(&root, "escape", cx);
+    assert_eq!(event(&root, &sent, cx).0, "close");
+}
+
+/// 4rtofl/Gasho.GPUI#851 (6): neither a question of the agent's behind a dialog, nor a field that appears in another view,
+/// takes the keys from it; the question has them once the dialog closes.
+#[gpui::test]
+fn nothing_behind_a_dialog_takes_the_keys(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    // It has nothing to type in.
+    let tree = of(&[button("do", json!({})), dialog("聞く", &[], &[0], json!({})), row(&[1])]);
+    let view = showing(&root, &sent, tree, cx);
+    assert!(in_dialog(&view, cx));
+    let other = opened(&root, "q", cx);
+    let fields = of(&[field("t", json!({"autofocus": true})), row(&[0])]);
+    draws(&root, &sent().unwrap(), fields, cx);
+    place(&root, &other, cx);
+    place(&root, &other, cx);
+    assert!(in_dialog(&view, cx));
+
+    root.update(cx, |root, cx| {
+        let session = &mut root.live_mut().unwrap().machines.list[0].sessions[0];
+        session.status = serde_json::from_value(json!("waiting")).unwrap();
+        session.permission_requests = serde_json::from_value(json!([{"id": "p1", "toolName": "AskUserQuestion",
+            "input": "{}", "questions": [{"question": "どちら？", "options": [{"label": "A"}, {"label": "B"}]}]}]))
+        .unwrap();
+        root.sync_forms(cx);
+        cx.notify();
+    });
+    redraw(&root, cx);
+    redraw(&root, cx);
+    let first = root.read_with(cx, |root, _| {
+        assert!(root.card_keyed("p1"));
+        let question = root.form("p1").unwrap().question.as_ref().unwrap();
+        question.choice(0, 0).handle.clone()
+    });
+    let answers = |cx: &mut VisualTestContext| cx.update(|window, _| first.is_focused(window));
+    assert!(in_dialog(&view, cx) && !answers(cx));
+    shows(&root, &view, &sent, of(&[text("t", "済み"), row(&[0])]), cx);
+    redraw(&root, cx);
+    assert!(answers(cx));
+}
+
+/// 4rtofl/Gasho.GPUI#851 (3, 5): what a split does not show for want of room is not there: neither for the keys, nor for
+/// the field to be typed in at once.
+#[gpui::test]
+fn what_a_split_does_not_show_is_not_there(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    // Wider than the window.
+    let split = |narrow: &str| {
+        let split = json!({"main": 0, "side": 3, "sideFirst": false, "sideWidth": 100, "mainWidth": 2000,
+            "narrow": narrow});
+        of(&[
+            button("main", shortcut("a", 0)),
+            button("side", shortcut("a", 0)),
+            field("t", json!({"autofocus": true})),
+            row(&[1, 2]),
+            part("s", "split", split),
+        ])
+    };
+    let view = showing(&root, &sent, split("main-only"), cx);
+    assert!(!focused(&view, "t", cx));
+    for (shown, next) in [("main", "side-only"), ("side", "side-below")] {
+        go_around(&root, &view, cx);
+        keys(&root, "a", cx);
+        assert_eq!(event(&root, &sent, cx).0, shown);
+        draws(&root, &sent().unwrap(), split(next), cx);
+        redraw(&root, cx);
+    }
+    // Both are there, one under the other.
+    go_around(&root, &view, cx);
+    keys(&root, "a", cx);
+    nothing(&sent);
+}
+
+/// 4rtofl/Gasho.GPUI#851 (6, 7, 9): a field and a select in a card that has a menu are pressed alone.
+#[gpui::test]
+fn a_field_and_a_select_in_a_card_are_pressed_alone(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let select = json!({"name": "s", "label": "色", "options": [{"value": "赤", "label": "赤", "disabled": false},
+        {"value": "青", "label": "青", "disabled": false}], "value": "赤", "disabled": false, "onChange": "color"});
+    let card = json!({"tone": "neutral", "menu": 0, "selected": false, "children": [1, 2]});
+    let tree = of(&[
+        menu("m", &[item("one", json!({}))]),
+        field("t", json!({})),
+        part("s", "select", select),
+        part("card", "card", card),
+        row(&[3]),
+    ]);
+    let view = showing(&root, &sent, tree, cx);
+    let open = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.kept.open.borrow().is_some());
+    let at = control(&view, "field", "t", cx);
+    click(&root, at, cx);
+    assert!(focused(&view, "t", cx) && !open(cx));
+    let at = control(&view, "select", "s", cx);
+    click(&root, at, cx);
+    assert!(open(cx));
+    keys(&root, "down enter", cx);
+    let (action, value) = event(&root, &sent, cx);
+    assert_eq!((action.as_str(), value), ("color", json!({"tag": "text", "val": "青"})));
 }

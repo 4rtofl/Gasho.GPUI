@@ -151,6 +151,8 @@ pub(in crate::ui) struct PluginView {
     /// Whether the part that draws it was asked for it, and is to be told once it closes.
     pub(super) asked: bool,
     renders: Renders,
+    /// The part that draws it is lost (it runs no more, the connection to gasho-hub ended), or has not drawn it since.
+    pub(super) silent: bool,
     pub(super) events: Events,
     pub(super) tree: Option<Rc<Tree>>,
     /// The working server of its part is away, or is back and has not answered yet: the last tree stays, and nothing in
@@ -252,6 +254,7 @@ impl PluginView {
             parts: ViewParts::new(Vec::new()),
             asked: false,
             renders: Renders::default(),
+            silent: false,
             events: Events::default(),
             tree: None,
             away: false,
@@ -352,6 +355,7 @@ impl PluginView {
     pub(super) fn part_changed(&mut self, parts: ViewParts, why: Option<String>, cx: &mut Context<Self>) {
         self.parts = parts;
         self.asked = false;
+        self.silent = true;
         self.renders.lost();
         // Back, it is told what changed meanwhile once it has drawn itself.
         self.away &= matches!(self.parts.current(), Some(Source::Daemon(_)));
@@ -386,6 +390,7 @@ impl PluginView {
         match tree.and_then(|(tree, revision)| Tree::read(&tree, revision)) {
             Ok(tree) => {
                 self.trouble = None;
+                self.silent = false;
                 self.take_tree(tree, cx);
                 self.follow_pick(!again);
                 if back {
@@ -598,6 +603,7 @@ impl PluginView {
     }
 
     pub(super) fn connection_lost(&mut self, cx: &mut Context<Self>) {
+        self.silent = true;
         self.renders.lost();
         self.lose_events();
         self.kept.carried.take();
@@ -866,7 +872,7 @@ impl PluginView {
         // Where it shows: one in a window has the keys as that opens, and none behind a dialog does.
         let shows = |id: NodeId| {
             let dialog = self.kept.dialog.borrow();
-            tree.shows(id, &self.state, &|at| self.kept.is_window_open(tree, at))
+            self.kept.shows(tree, &self.state, id, None)
                 && (dialog.as_ref()).is_none_or(|key| tree.holding(id).any(|at| tree.state_key(at) == key))
         };
         let mut focus = None;
@@ -1481,7 +1487,12 @@ impl PluginView {
             return;
         };
         let message_box = self.root.upgrade().map(|root| root.read(cx).inputs[INPUT].clone());
+        let view = cx.weak_entity();
         window.defer(cx, move |window, cx| {
+            // How it is laid out, and whose dialog shows, is known by now.
+            if !view.upgrade().is_some_and(|view| view.read(cx).may_focus(&key, cx)) {
+                return;
+            }
             let types = (window.context_stack().iter()).any(|context| context.contains("TextInput"));
             let waits = message_box.is_some_and(|input| {
                 let input = input.read(cx);
@@ -1491,6 +1502,18 @@ impl PluginView {
                 window.focus(&focus, cx);
             }
         });
+    }
+
+    /// Whether the field kept by `key` is there to be typed in: drawn, and not behind the dialog of a view.
+    fn may_focus(&self, key: &str, cx: &App) -> bool {
+        let Some((tree, id)) = (self.tree.as_ref()).and_then(|tree| Some((tree, tree.node_of(key)?))) else {
+            return false;
+        };
+        let dialog = (self.root.upgrade()).and_then(|root| root.read(cx).plugin_dialog());
+        self.kept.shows(tree, &self.state, id, None)
+            && dialog.is_none_or(|dialog| {
+                dialog.instance == self.instance && tree.holding(id).any(|at| tree.state_key(at) == dialog.key)
+            })
     }
 
     /// Now, to it: ms since the epoch.

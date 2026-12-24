@@ -133,9 +133,22 @@ fn the_last_dialog_shows() {
     assert_eq!(tree.dialog(), Some(2));
     assert_eq!(tree.window_of(0), Some(2));
     let state = ViewState::default();
-    assert!(tree.shows(0, &state, &|at| at == 2));
-    assert!(!tree.shows(0, &state, &|_| false));
-    assert!(!tree.shows(2, &state, &|_| false));
+    assert!(tree.shows(0, &state, &|at, _| at == 2));
+    assert!(!tree.shows(0, &state, &|_, _| false));
+    assert!(!tree.shows(2, &state, &|_, _| false));
+}
+
+/// What is on the side of a split that is not drawn does not show.
+#[test]
+fn a_split_shows_the_sides_it_is_said_to() {
+    let line = || json!({"part": {"tag": "divider"}});
+    let split = json!({"part": {"tag": "split", "val": {"main": 0, "side": 1, "sideFirst": false,
+        "narrow": "main-only"}}});
+    let tree = Tree::read(&json!({"nodes": [line(), line(), split], "fill": false}), 2).unwrap();
+    let state = ViewState::default();
+    let main = |at: usize, child: usize| at == 2 && child == 0;
+    assert!(tree.shows(0, &state, &main) && !tree.shows(1, &state, &main));
+    assert!(tree.shows(1, &state, &|_, _| true) && tree.shows(2, &state, &main));
 }
 
 /// gpui's keys by the names a plugin gives them; letters in either case.
