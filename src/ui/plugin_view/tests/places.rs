@@ -8,6 +8,7 @@
 
 use gasho_gpui::plugin::PluginAt;
 use gasho_gpui::plugin_views::PagePlace;
+use gpui::WindowVisibility;
 
 use super::super::super::SidePanel;
 use super::*;
@@ -260,6 +261,49 @@ fn the_tabs_a_plugin_lists_for_a_worktree_open_its_view_and_are_marked() {
     let again = asked.iter().find(|wire| wire["place"] == "worktree-tabs").unwrap();
     gives(&root, again, json!({"nodes": [worktree_tab("一覧", "b")]}), cx);
     assert!(bounds(a, cx).is_none() && bounds(b, cx).is_some());
+}
+
+/// 4rtofl/Gasho.GPUI#852 (11): while the window is not seen, what the plugins add is not asked for, whatever they say, and
+/// stays as it was; seen again, it is asked for once.
+#[gpui::test]
+fn what_a_plugin_adds_is_not_asked_for_while_the_window_is_not_seen(app: &mut TestAppContext) {
+    let both = json!({"sessionHeader": [{"id": "session-header"}], "worktreeTabs": [{"id": "worktree-tabs"}],
+        "worktreeView": [{"id": "board"}]});
+    let (root, cx, sent) = screen(app, json!({}), json!([kit("kit", both)]));
+    let answered = |label: &str, cx: &mut VisualTestContext| {
+        // In either order.
+        let asked = [sent().unwrap(), sent().unwrap()];
+        for (place, given) in [
+            ("session-header", button(label, "a")),
+            ("worktree-tabs", worktree_tab(label, "a")),
+        ] {
+            let wire = asked.iter().find(|wire| wire["place"] == place).expect(place);
+            assert_eq!(wire["type"], "plugin.view.contributions");
+            gives(&root, wire, one(given), cx);
+        }
+        assert_eq!(sent(), None);
+    };
+    answered("前", cx);
+    cx.simulate_visibility_change(WindowVisibility::Hidden);
+    cx.executor().advance_clock(Duration::from_secs(11));
+    cx.run_until_parked();
+    for _ in 0..3 {
+        refresh(&root, cx);
+    }
+    says(
+        &root,
+        json!({"type": "machine", "machine": m1(json!({"status": "busy"}))}),
+        cx,
+    );
+    redraw(&root, cx);
+    assert_eq!(sent(), None);
+    assert!(bounds("meta-plugin-kit", cx).is_some() && bounds("tab-plugin-kit-board-tab=a", cx).is_some());
+
+    cx.simulate_visibility_change(WindowVisibility::Visible);
+    cx.run_until_parked();
+    answered("後", cx);
+    refresh(&root, cx);
+    answered("また", cx);
 }
 
 /// 4rtofl/Gasho.GPUI#852 (5): a page with the layout "full" is as wide as the screen, inside the margins of any page, and
