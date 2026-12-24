@@ -80,6 +80,12 @@ fn shown(views: &[Entity<PluginView>], id: &'static str, cx: &App) -> Option<Div
     Some(column.gap_3().children(views.map(|view| fitted(view, cx))))
 }
 
+impl Ends {
+    pub(super) fn holds(&self, view: &Entity<PluginView>) -> bool {
+        self.open.all().any(|of| of == view)
+    }
+}
+
 impl Views {
     pub(in crate::ui) fn conversation_ends(&self) -> ConversationEnds {
         self.ends.open.clone()

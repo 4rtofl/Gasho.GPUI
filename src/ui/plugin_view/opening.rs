@@ -331,7 +331,7 @@ impl PluginView {
             return;
         }
         self.close_others(tree, id, cx);
-        if picker.disabled || self.events.waits(&key) {
+        if self.away || picker.disabled || self.events.waits(&key) {
             return;
         }
         let placeholder = picker.placeholder.clone().unwrap_or_else(|| "絞り込む".to_owned());
@@ -384,7 +384,7 @@ impl PluginView {
     /// `values` are picked in the picker `id`: whether its part is told.
     fn send_pick(&mut self, tree: &Tree, id: NodeId, values: Vec<String>, cx: &mut Context<Self>) -> bool {
         let of = tree.state_key(id);
-        if self.events.waits(of) {
+        if self.away || self.events.waits(of) {
             return false;
         }
         let event = std::rc::Rc::make_mut(&mut self.state).pick_values(tree, id, values);
@@ -472,7 +472,7 @@ impl PluginView {
 
     /// Has the part of the picker look for what is typed in its search box, unless it did last, or still does for
     /// something else: then once that is answered.
-    fn look(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn look(&mut self, cx: &mut Context<Self>) {
         let Some(tree) = self.tree.clone() else { return };
         let (of, event) = {
             let mut open = self.kept.pick.borrow_mut();
@@ -541,15 +541,16 @@ impl PluginView {
         if let Some(pick) = self.kept.pick.borrow_mut().as_mut()
             && pick.asked.take().is_some()
         {
+            self.events.forget(&pick.of);
             pick.told = None;
         }
     }
 
     // ---- its dialog ----
 
-    /// The dialog its tree has: what that is kept by.
+    /// The dialog its tree has: what that is kept by. None while its part is away, which could not be told to close it.
     pub(super) fn wants_dialog(&self) -> Option<String> {
-        let tree = self.tree.as_ref()?;
+        let tree = self.tree.as_ref().filter(|_| !self.away)?;
         tree.dialog().map(|id| tree.state_key(id).to_owned())
     }
 

@@ -44,7 +44,7 @@ impl PluginView {
     /// Whether the button `id` can be pressed now.
     fn takes_press(&self, tree: &Tree, id: NodeId) -> bool {
         let leads = |press: &Press| !matches!(press, Press::Open(target) if !target.leads());
-        tree.press_of(id, None).is_some_and(leads) && !self.events.waits(tree.state_key(id))
+        !self.away && tree.press_of(id, None).is_some_and(leads) && !self.events.waits(tree.state_key(id))
     }
 
     /// The key `key` of the button `id` went down: whether it does something.

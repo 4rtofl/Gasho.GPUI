@@ -338,6 +338,7 @@ impl PluginView {
         self.renders.lost();
         self.events.interrupted();
         self.presses_lost();
+        self.follow_holding();
         self.kept.carried.take();
         self.trouble = None;
         cx.notify();
@@ -373,7 +374,8 @@ impl PluginView {
         let Some(again) = self.renders.answered(n) else {
             return Next::Nothing;
         };
-        if std::mem::take(&mut self.away) {
+        let back = std::mem::take(&mut self.away);
+        if back {
             // An image it could not read meanwhile is read again.
             (self.kept.images.borrow_mut()).retain(|_, image| !matches!(image, MediaEntry::Failed));
         }
@@ -382,6 +384,10 @@ impl PluginView {
                 self.trouble = None;
                 self.take_tree(tree, cx);
                 self.follow_pick(!again);
+                if back {
+                    // What was looked for as it went away had no answer.
+                    self.look(cx);
+                }
             }
             Err(why)
                 if self.tree.is_none()

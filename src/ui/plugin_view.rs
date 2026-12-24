@@ -170,13 +170,16 @@ impl Views {
         self.open.values().map(|held| &held.view)
     }
 
-    /// Those that are on the screen, in the order they were opened: in the room [`Root`] keeps for them, or in the
-    /// bubble.
+    /// Those that are on the screen, in the order they were opened: in the room [`Root`] keeps for them, in the bubble,
+    /// or in a place that draws them with what is around them (a page, a tile, the ends of a conversation).
     fn placed(&self, cx: &App) -> impl Iterator<Item = &Entity<PluginView>> {
         let mut placed: Vec<_> = self.all().collect();
         placed.retain(|view| {
-            let view = view.read(cx);
-            view.room.get().is_some() || self.bubble.view() == Some(view.instance.as_str())
+            let of = view.read(cx);
+            of.room.get().is_some()
+                || self.bubble.view() == Some(of.instance.as_str())
+                || self.pages.shows(view)
+                || self.ends.holds(view)
         });
         placed.sort_by_key(|view| view.entity_id());
         placed.into_iter()
@@ -335,8 +338,11 @@ impl Root {
             view.leave(cx);
             view.leaving()
         });
-        for (n, event) in rest {
-            self.send_plugin_event(&view, n, event, cx);
+        // One that is back and has not answered yet has no view of this instance to tell.
+        if !view.read(cx).away {
+            for (n, event) in rest {
+                self.send_plugin_event(&view, n, event, cx);
+            }
         }
         self.plugin_question_gone(instance, cx);
         let owner = view.read(cx).owner();
@@ -352,7 +358,8 @@ impl Root {
         let view = held.view.read(cx);
         (live.plugin_views.origins).closed(instance, view.key.clone(), view.parts.current().cloned());
         leave_part(live, view);
-        if live.plugin_views.notices.has(instance) {
+        let asks = (live.plugin_views.dialogs.showing()).is_some_and(|showing| showing.instance == instance);
+        if asks || live.plugin_views.notices.has(instance) {
             self.redraw_plugin_layer(cx);
         }
         self.plugin_view_let_go(held.embeds, cx);
@@ -568,6 +575,10 @@ impl Root {
         let holds = view.read(cx).held();
         self.plugin_view_holds(instance, holds, cx);
         self.plugin_view_shows(&view, cx);
+        if view.read(cx).wants_dialog().is_some() {
+            // It is drawn over the app, and not with its view.
+            self.redraw_plugin_layer(cx);
+        }
         if was_away && !view.read(cx).away {
             self.send_plugin_events(instance, cx);
         }
