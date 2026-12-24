@@ -331,7 +331,18 @@ fn a_reply_s_table_is_searched_over_the_keyboard_and_pasted_into_by_a_long_press
     see(&root, cx, KEYBOARD);
     assert_typed_in_view(cx);
     let [search, column] = ["table-search", "composer-column"].map(|selector| laid(cx, selector));
-    assert!(search.bottom() <= column.top(), "{search:?}, under {column:?}");
+    let latest = column.top() - px(52.);
+    assert!(
+        search.bottom() <= latest,
+        "{search:?}, under the way to the latest at {latest:?}"
+    );
+    cx.simulate_input("行 17");
+    settle(&root, cx);
+    assert!(high(&root, cx) < all - px(200.), "it is typed where it was touched");
+    pick_held(&root, cx, "table-search", "input-menu-select-all");
+    let at = laid(cx, "input-menu-cut").center();
+    tap(cx, at);
+    settle(&root, cx);
 
     see(&root, cx, HEIGHT - FOOT);
     page_to(&root, cx, "table-search", 400.);
