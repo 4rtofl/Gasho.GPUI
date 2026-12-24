@@ -175,10 +175,12 @@ pub fn download_agent() -> Agent {
 
 /// What the app's own updates (src/self_update.rs) read of its releases. It is no gasho-hub: nothing of the device's is
 /// sent, and it is here so that what speaks HTTP stays in one place.
+#[cfg(not(target_family = "wasm"))]
 pub struct Releases {
     agent: ureq::Agent,
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl Releases {
     /// With `https_only`, a redirect to anything but HTTPS is refused too.
     pub fn new(https_only: bool) -> Self {

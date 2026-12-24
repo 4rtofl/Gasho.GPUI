@@ -5,7 +5,7 @@
 //! No wasm-plugins: in Gasho, and in Gasho Canary on the web, where there is no wasmtime to run an app part with.
 
 use gasho_gpui::state::HubToClient;
-use gpui::{AnyElement, App, Context, Pixels, Point, Window};
+use gpui::{AnyElement, Context, Pixels, Point, Window};
 
 use super::super::{Live, Root};
 
@@ -24,7 +24,8 @@ impl PluginViews {
     pub(in crate::ui) fn connection_lost(&self) {}
 
     /// Nothing is written in a view.
-    pub(in crate::ui) fn written(&self, _: &App) -> bool {
+    #[cfg(not(target_family = "wasm"))]
+    pub(in crate::ui) fn written(&self, _: &gpui::App) -> bool {
         false
     }
 }

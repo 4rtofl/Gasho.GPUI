@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Gasho's native app. It is to talk to gasho-hub as the screens do (`/api/`, `/ws/client`, a device's token from pairing),
-//! never to gasho-daemon (4rtofl/Gasho.GPUI#1). It reads its own releases as well, to
-//! update itself ([`self_update`]).
+//! never to gasho-daemon (4rtofl/Gasho.GPUI#1). On a computer it reads its own releases as well, to update itself
+//! (`self_update`).
 
 pub mod api_account;
 pub mod app_badge;
@@ -59,6 +59,7 @@ pub mod reply_image;
 pub mod reply_turns;
 pub mod reply_visual;
 pub mod schedule;
+#[cfg(not(target_family = "wasm"))]
 pub mod self_update;
 pub mod senju;
 pub mod session;

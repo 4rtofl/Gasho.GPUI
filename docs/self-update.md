@@ -6,7 +6,7 @@ SPDX-License-Identifier: MPL-2.0
 
 # アプリの自己更新
 
-配ったアプリは、自分の新しいリリースを見つけ、押されたら自分を置き換えて開き直します（[4rtofl/Gasho.Epic#998](https://github.com/4rtofl/Gasho.Epic/issues/998)）。処理は `src/self_update.rs` とその下、帯は `src/ui/update_band.rs` にあります。
+配ったアプリは、自分の新しいリリースを見つけ、押されたら自分を置き換えて開き直します（[4rtofl/Gasho.Epic#998](https://github.com/4rtofl/Gasho.Epic/issues/998)）。処理は `src/self_update.rs` とその下、帯は `src/ui/update_band.rs` にあります。ページの中で動く wasm32 のアプリ（[web-host.md](web-host.md)）には、この機能はありません。
 
 ## 流れ
 

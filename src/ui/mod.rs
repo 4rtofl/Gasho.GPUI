@@ -106,6 +106,10 @@ mod unanswered;
 mod undo_toast;
 #[cfg(all(test, target_os = "linux"))]
 mod unreadable_tests;
+#[cfg(not(target_family = "wasm"))]
+mod update_band;
+#[cfg(target_family = "wasm")]
+#[path = "no_updates.rs"]
 mod update_band;
 #[cfg(feature = "canary")]
 mod week_pace;
@@ -1666,6 +1670,7 @@ impl Detail {
 
     /// Whether something is written in the card of a permission request (an answer to a question, what to change in a
     /// plan, why a screen tool is refused) that was not taken yet.
+    #[cfg(not(target_family = "wasm"))]
     fn answer_written(&self, cx: &App) -> bool {
         self.forms
             .iter()

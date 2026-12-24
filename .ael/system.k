@@ -251,7 +251,7 @@ impl.Bind(ref.component("platform")) {
 ael.Component("self_update") {
     title = "アプリの自己更新"
     statement = "自分の新しいリリースを調べ、落として確かめ、今のアプリと置き換え、起動しなければ前の版に戻す。"
-    description = "手順と約束は docs/self-update.md（4rtofl/Gasho.Epic#998）。画面の帯は ui が持つ。"
+    description = "手順と約束は docs/self-update.md（4rtofl/Gasho.Epic#998）。画面の帯は ui が持つ。wasm32 では組まない（プログラムは、表示するアプリが運ぶ）。"
     parent = ref.component("library")
     uses = [
         ael.Use(ref.component("hub_client")) {purpose = "リリースを読んで落とす（hub.rs の Releases）。HTTP の crate は直に使わない。"}
