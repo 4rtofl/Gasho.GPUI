@@ -6,7 +6,7 @@
 //! under another id, while its working server is away, and with nothing in it.
 
 use super::super::super::trail::Way;
-use super::pages::{go, page, render, two_machines, view_of, with};
+use super::pages::{go, kanban, page, render, two_machines, view_of, with};
 use super::panels::{on_session, on_tab, placed, plugin_at, route, screen};
 use super::told::draws_2_2;
 use super::*;
@@ -50,7 +50,7 @@ fn logs(machines: &str, on_m1: Value) -> Value {
 /// One of the first parts, which is told of them as it is made alone, is another.
 #[gpui::test]
 fn a_page_with_other_params_is_the_same_view(app: &mut TestAppContext) {
-    let (root, cx, sent) = with(app, json!([super::pages::kanban()]));
+    let (root, cx, sent) = with(app, json!([kanban()]));
     go(&root, page("kanban", "board", &[("n", "1")]), cx);
     let first = render(&sent);
     draws_2_2(&root, &first, cx);
@@ -221,6 +221,36 @@ fn a_view_stays_while_its_working_server_is_away() {
     let told = event(&sent);
     assert_eq!(told["event"]["action"], "typed");
     assert_eq!(told["event"]["value"]["val"], "書きかけ");
+}
+
+/// 4rtofl/Gasho.Epic#1677: a page whose part starts says so, says why once it failed, and shows as it runs, not opened
+/// again.
+#[test]
+fn a_page_shows_as_its_part_comes_to_run() {
+    let (written, mut app) = written();
+    let plugin = |hub: Value| {
+        let mut plugin = kanban();
+        plugin["hub"] = hub;
+        json!({"type": "plugins", "plugins": [plugin]})
+    };
+    let (root, cx, sent) = with(&mut app, json!([]));
+    says(&root, plugin(json!({"state": "stopped"})), cx);
+    written.clear();
+    go(&root, page("kanban", "board", &[]), cx);
+    quiet(&sent);
+    assert!(written.drew("起動しています…"));
+    written.clear();
+    says(&root, plugin(json!({"state": "failed", "error": "落ちました"})), cx);
+    redraw(&root, cx);
+    assert!(written.drew("落ちました") && !written.drew("起動しています…"));
+    quiet(&sent);
+    says(&root, plugin(json!({"state": "running"})), cx);
+    redraw(&root, cx);
+    let wire = render(&sent);
+    written.clear();
+    draws(&root, &wire, tree("かんばんの中身", &[]), cx);
+    redraw(&root, cx);
+    assert!(written.drew("かんばんの中身") && !written.drew("落ちました"));
 }
 
 /// 4rtofl/Gasho.GPUI#861 (7): a page of one working server of several stays on it while it is away.

@@ -13,7 +13,7 @@
 use gasho_gpui::plugin::{PartKind, PluginInfo};
 use gasho_gpui::plugin_host::Ran;
 use gasho_gpui::plugin_views::{
-    AnswerPick, DrawnOn, Events, Moves, NO_PART, Notice, NoticeButton, Renders, ScreenAction, Source, Tone,
+    AnswerPick, DrawnOn, Events, Moves, NO_PART, Notice, NoticeButton, Renders, STARTING, ScreenAction, Source, Tone,
     ViewAttachment, ViewFor, ViewKey, ViewOpen, ViewParts, contributed, drawn_on, latest_reply, no_part, slot, sources,
 };
 use gasho_gpui::state::MachineInfo;
@@ -186,6 +186,64 @@ fn a_session_s_view_is_drawn_on_its_own_working_server_alone() {
     // Of no working server's, none runs it.
     let nowhere = by_daemon(json!({}));
     assert_eq!(why(&nowhere, &machines(), None), NO_PART);
+}
+
+/// 4rtofl/Gasho.Epic#1677：描く部分がまだ動いていない view は、起動しているあいだは「起動しています…」、失敗したときは
+/// そのわけを言う（Gasho.Web と同じ順）。
+#[test]
+fn a_view_with_no_part_running_yet_says_that_one_starts_or_why_it_failed() {
+    let why = |extra: Value, parts: Value, machine: Option<&str>| {
+        let i = info(extra);
+        let mut c = contributed(std::slice::from_ref(&i), "answerSelection", true).remove(0);
+        c.contribution.parts = serde_json::from_value(parts).unwrap();
+        no_part(&i, &c.contribution, PartKind::Hub, &machines(), machine)
+    };
+    let hub = |state: Value| json!({"hub": state, "daemon": {}});
+    assert_eq!(why(hub(json!({"state": "stopped"})), json!(["hub"]), None), STARTING);
+    assert_eq!(
+        why(
+            hub(json!({"state": "failed", "error": "落ちました"})),
+            json!(["hub"]),
+            Some("m1")
+        ),
+        "落ちました"
+    );
+    assert_eq!(
+        why(hub(json!({"state": "failed"})), json!(["hub"]), None),
+        "プラグインを動かせませんでした。"
+    );
+    assert_eq!(why(hub(json!({"state": "off"})), json!(["hub"]), None), NO_PART);
+    // The hub part's place is its own, whatever the daemon part does.
+    let both = json!({"hub": {"state": "failed", "error": "落ちました"}, "daemon": {"m1": {"state": "stopped"}}});
+    assert_eq!(why(both.clone(), json!(["hub"]), None), "落ちました");
+    assert_eq!(
+        why(both, json!(["hub", "daemon"]), None),
+        STARTING,
+        "another part may draw it soon"
+    );
+
+    // The daemon part, of no working server's: as it stands on any of them.
+    let daemon =
+        |m1: &str, m2: &str| json!({"daemon": {"m1": {"state": m1}, "m2": {"state": m2, "error": "m2 で落ちました"}}});
+    assert_eq!(why(daemon("stopped", "failed"), json!(["daemon"]), None), STARTING);
+    assert_eq!(why(daemon("old", "failed"), json!(["daemon"]), None), "m2 で落ちました");
+    assert_eq!(
+        why(daemon("offline", "old"), json!(["daemon"]), None),
+        "gasho-daemon が古いので、このプラグインを動かせません。"
+    );
+    assert_eq!(
+        why(daemon("offline", "offline"), json!(["daemon"]), None),
+        "working server がオフラインです。"
+    );
+    // For a working server: as it stands there alone, with its name.
+    assert_eq!(
+        why(daemon("stopped", "failed"), json!(["daemon"]), Some("m1")),
+        STARTING
+    );
+    assert_eq!(
+        why(daemon("stopped", "failed"), json!(["daemon"]), Some("m2")),
+        "m2 で 言葉の意味 を使えないので、この画面を出せません（m2 で落ちました）。"
+    );
 }
 
 /// 4rtofl/Gasho.GPUI#846 の完了の条件 6：描き直しを待つあいだに何度頼まれても、頼み直しは 1 回だけ。
