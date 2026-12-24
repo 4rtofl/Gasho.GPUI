@@ -1473,7 +1473,7 @@ mod tests {
     }
 
     // 4rtofl/Gasho.GPUI#866 (8), as gasho-web's: before a plugin is added, it is said what it can do; and whose rights its
-    // commands have, of one that may run some.
+    // commands have, of one that may run some; and where its part on the working servers runs, of one that has it.
     #[test]
     fn what_a_plugin_can_do_is_said_before_it_is_added() {
         let written = std::sync::Arc::new(Written::default());
@@ -1484,23 +1484,26 @@ mod tests {
             live(root).machines.catalog = serde_json::from_value(json!({"repo": "r", "checkedAt": 1, "plugins": [
                 {"id": "runs", "name": "Runs", "version": "1.0.0", "api": "1.0", "daemon": true,
                     "wasm": {"api": "2.0", "permissions": ["process"], "commands": ["git"]}},
-                {"id": "asks", "name": "Asks", "version": "1.0.0", "api": "1.0", "daemon": true,
+                {"id": "asks", "name": "Asks", "version": "1.0.0", "api": "1.0", "daemon": false,
                     "wasm": {"api": "2.0", "permissions": ["session.input"], "commands": []}}]}))
             .unwrap();
         });
         redraw(&root, cx);
-        let can = "入れると、すぐに有効になります。できるのは、上の操作と、セッションや worktree の一覧を読むこと、\
-                   自分の画面を出すことだけです。";
+        let can = "入れると、すぐに有効になります。コマンド・リポジトリのファイル・GitHub・セッションについて、\
+                   できるのは上に挙げたことだけです。セッションと worktree の一覧は、どのプラグインも読めます。";
         let commands = "コマンドは、working server を動かしている人の権限で動きます。";
-        for (id, said, other) in [
-            ("runs", format!("{can}{commands}"), can.to_owned()),
-            ("asks", can.to_owned(), format!("{can}{commands}")),
+        let machines =
+            "working server で動く部分は、すべての working server で動かします（あとから登録したものでも）。";
+        for (id, said, other, daemon) in [
+            ("runs", format!("{can}{commands}"), can.to_owned(), true),
+            ("asks", can.to_owned(), format!("{can}{commands}"), false),
         ] {
             written.clear();
             root.update(cx, |root, cx| root.grid_install(id, false, false, cx));
             redraw(&root, cx);
             assert!(root.read_with(cx, |root, _| root.modal_open()), "{id} asks first");
             assert!(written.drew(&said) && !written.drew(&other), "{id}");
+            assert_eq!(written.drew(machines), daemon, "{id}");
             root.update(cx, |root, cx| root.close_modal(cx));
             redraw(&root, cx);
         }
