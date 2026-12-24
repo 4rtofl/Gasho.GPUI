@@ -30,6 +30,7 @@ use super::super::session_tabs::{self, TabSort};
 use super::super::tab_stops::{Stops, act, round_until};
 use super::super::theme::*;
 use super::super::{Live, Root, Route, Screen, SidePanel, pages, tooltip, window_controls};
+use super::head;
 use super::origin::view_for_now;
 use super::view::{PluginView, Within, room};
 use super::{Views, added, plugin};
@@ -294,6 +295,7 @@ impl Root {
             if let Some(view) = self.open_plugin_view(&item, open, cx) {
                 let instance = view.update(cx, |view, _| {
                     view.within = kind.within();
+                    view.headed = kind == Kind::Panel;
                     view.instance.clone()
                 });
                 if let Some(live) = self.live_mut() {
@@ -351,10 +353,15 @@ impl Root {
 
     fn show_plugin_panel(&mut self, at: PluginAt, cx: &mut Context<Self>) {
         self.open_panel(SidePanel::Plugin(at), cx);
+        self.keys_to_plugin_panel();
+        cx.notify();
+    }
+
+    /// The keys go to the panel open, as it is drawn.
+    pub(super) fn keys_to_plugin_panel(&mut self) {
         if let Some(live) = self.live_mut() {
             live.plugin_views.places.focus = true;
         }
-        cx.notify();
     }
 
     /// [`Root`] is being drawn: the keys go to the panel just opened, for Esc to close it.
@@ -656,8 +663,15 @@ pub(in crate::ui) fn tabs(live: &Live, sort: &TabSort, before: usize, cx: &Conte
     std::iter::once(line.into_any_element()).chain(tabs).collect()
 }
 
-/// The heading of the panel `at`.
-pub(in crate::ui) fn heading(root: &Root, at: &PluginAt) -> Heading {
+/// The heading of the panel `at`, or of one in the place of its session (`alone`): what its view says, or its label.
+pub(in crate::ui) fn heading(root: &Root, at: &PluginAt, alone: bool, cx: &App) -> Heading {
+    let own = match &root.screen {
+        Screen::Connected(live) => (live.plugin_views.places.panel.as_ref())
+            .filter(|placed| placed.at == *at)
+            .and_then(|placed| live.plugin_views.get(&placed.instance))
+            .and_then(|view| head::of_panel(view, alone, cx)),
+        _ => None,
+    };
     let title = match &root.screen {
         Screen::Connected(live) => item_at(live, Kind::Panel, at)
             .and_then(|item| item.contribution.label)
@@ -668,6 +682,7 @@ pub(in crate::ui) fn heading(root: &Root, at: &PluginAt) -> Heading {
         title: title.unwrap_or_else(|| at.plugin.clone()).into(),
         subtitle: None,
         actions: Vec::new(),
+        own,
     }
 }
 
@@ -677,7 +692,7 @@ pub(in crate::ui) fn panel(root: &Root, at: &PluginAt, alone: bool, cx: &Context
         .size_full()
         .flex()
         .flex_col()
-        .when(!alone, |b| b.child(heading(root, at).beside(cx)))
+        .when(!alone, |b| b.child(heading(root, at, false, cx).beside(cx)))
         .children(rooms(root, Kind::Panel, cx))
         .into_any_element()
 }

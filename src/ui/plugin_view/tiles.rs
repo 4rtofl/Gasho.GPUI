@@ -14,12 +14,14 @@ use std::collections::{BTreeMap, HashSet};
 
 use gasho_gpui::plugin::TileSize;
 use gasho_gpui::plugin_views::{self, Contributed};
-use gpui::{AnyElement, App, Context, Entity, FocusHandle, Window, prelude::*};
+use gpui::{AnyElement, App, Context, Entity, FocusHandle, Window, div, prelude::*};
 
 use super::super::home::{HEATMAP, TILE_IDS, TileOrder, arrange_tiles, home_shown, tile, tile_title};
 use super::super::plugin_tree_view::named;
 use super::super::tab_stops::{reveal, step};
+use super::super::theme::*;
 use super::super::{Live, Root, Screen, ScrollFocus, focus_ring};
+use super::head::Look;
 use super::pages::{At, Of, Placed, kept};
 use super::plugin;
 use super::view::PluginView;
@@ -182,9 +184,29 @@ pub(in crate::ui) fn plugin_tiles(
             let of = &item.contribution;
             let name = || plugin(live, &item.plugin).map_or(item.plugin.as_str(), |info| info.name());
             let title = of.label.as_deref().unwrap_or_else(name).to_owned();
-            let title = tile_title(of.icon.as_deref().and_then(named), title);
-            let body = placed(live, id).map(|placed| placed.body(At::Tile(id), &cx.weak_entity(), cx));
-            (of.size, id, tile(None).child(title).children(body).into_any_element())
+            let placed = placed(live, id);
+            let header = placed.and_then(|placed| match placed.views.as_slice() {
+                [(None, view)] => view.read(cx).header(),
+                _ => None,
+            });
+            let icon = (header
+                .and_then(|header| header.icon.as_ref())
+                .map(|icon| icon.name.as_str()))
+            .or(of.icon.as_deref());
+            let title = tile_title(
+                icon.and_then(named),
+                header.map_or(title, |header| header.title.clone()),
+            );
+            let subtitle = header
+                .and_then(|header| header.subtitle.clone())
+                .map(|said| div().mb_2().tw_text_xs().text_color(MUTED_FG()).child(said));
+            let end = (header.is_some_and(|header| !header.actions.is_empty()))
+                .then(|| placed?.heading(Look::Tile, cx))
+                .flatten()
+                .map(|end| div().mt_3().child(end));
+            let body = placed.map(|placed| placed.body(At::Tile(id), &cx.weak_entity(), cx));
+            let tile = tile(None).child(title).children(subtitle).children(body).children(end);
+            (of.size, id, tile.into_any_element())
         })
         .collect()
 }

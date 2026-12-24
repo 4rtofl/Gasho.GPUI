@@ -229,8 +229,8 @@ pub(in crate::ui) fn plugin_panel(root: &Root, at: &PluginAt, alone: bool, cx: &
     plugin_view::panel(root, at, alone, cx)
 }
 
-pub(in crate::ui) fn plugin_panel_heading(root: &Root, at: &PluginAt) -> Heading {
-    plugin_view::heading(root, at)
+pub(in crate::ui) fn plugin_panel_heading(root: &Root, at: &PluginAt, cx: &App) -> Heading {
+    plugin_view::heading(root, at, true, cx)
 }
 
 /// The page of the worktree `path` of `machine` on a plugin's tab.

@@ -30,7 +30,9 @@ use std::rc::Rc;
 
 use gasho_gpui::markdown::Block;
 pub(super) use gasho_gpui::plugin_tree::ButtonStyle;
-use gasho_gpui::plugin_tree::{Align, Dropped, Gap, NodeId, Part, SessionRef, Tone, Tree, UNKNOWN_PART, ViewState};
+use gasho_gpui::plugin_tree::{
+    Align, Dropped, Gap, Icon, NodeId, Part, SessionRef, Tone, Tree, UNKNOWN_PART, ViewState,
+};
 use gpui::{AnyElement, App, Div, Entity, FontWeight, Pixels, Rgba, SharedString, Window, div, prelude::*, px};
 
 use super::anim::{HoverColorsExt, Hovered};
@@ -156,6 +158,11 @@ fn plugin_icon(name: &str, size: f32, color: Rgba) -> Option<AnyElement> {
         return Some(mark.into_any_element());
     }
     named(name).map(|n| icon(n, size, color).into_any_element())
+}
+
+/// The icon of a view's header, unless this app does not know it.
+pub(super) fn header_icon(icon: &Icon) -> Option<AnyElement> {
+    plugin_icon(&icon.name, 16., icon_color(icon.tone))
 }
 
 /// A box around something: `rounded-lg border`.
@@ -353,7 +360,7 @@ impl Drawing {
         }
     }
 
-    fn node(self: &Rc<Self>, id: NodeId, cx: &App) -> AnyElement {
+    pub(super) fn node(self: &Rc<Self>, id: NodeId, cx: &App) -> AnyElement {
         let Some(node) = self.tree.nodes.get(id) else {
             return div().into_any_element();
         };

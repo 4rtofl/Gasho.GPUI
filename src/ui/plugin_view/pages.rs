@@ -33,6 +33,7 @@ use super::super::sidebar::items::Item;
 use super::super::tab_stops::Stops;
 use super::super::theme::*;
 use super::super::{Command, Live, Root, Route, Screen, resize_edge};
+use super::head::{self, Head, Look};
 use super::view::{PluginView, fitted};
 use super::{Views, plugin};
 
@@ -160,6 +161,14 @@ impl Placed {
     /// Whether it is a page as wide as the screen (gasho-plugin.json `layout` "full").
     fn full(&self) -> bool {
         (self.plan.views.first()).is_some_and(|one| one.item.contribution.layout == Some(Layout::Full))
+    }
+
+    /// The view that heads it, if it is one's alone: not one of those on each working server.
+    pub(super) fn heading(&self, look: Look, cx: &App) -> Option<Head> {
+        match self.views.as_slice() {
+            [(None, view)] => Head::of(view, look, cx),
+            _ => None,
+        }
     }
 
     /// Whether its views have nothing to show now, and are not only on their way.
@@ -458,7 +467,10 @@ impl Root {
                     continue;
                 };
                 // Scrolled with what is around it.
-                view.update(cx, |view, _| view.scroll_with(&placed.scroll));
+                view.update(cx, |view, _| {
+                    view.scroll_with(&placed.scroll);
+                    view.headed = one.heading.is_none() && at != At::Settings;
+                });
                 kept.push(view.clone());
                 placed.views.push((one.heading.clone().map(Into::into), view));
             }
@@ -656,7 +668,7 @@ pub(in crate::ui) fn render(root: &Root, width: f32, window: &Window, cx: &Conte
         return within.child(alone).into_any_element();
     }
     let dock = root.dock_in(width);
-    let heading = panel_heading(live).beside_closing(cx.listener(|root, _, _, cx| {
+    let heading = panel_heading(live, false, cx).beside_closing(cx.listener(|root, _, _, cx| {
         root.close_page_panel(cx);
     }));
     let panel = panel()
@@ -677,14 +689,16 @@ pub(in crate::ui) fn render(root: &Root, width: f32, window: &Window, cx: &Conte
     within.child(page()).child(panel).into_any_element()
 }
 
-fn panel_heading(live: &Live) -> Heading {
+fn panel_heading(live: &Live, alone: bool, cx: &App) -> Heading {
     let placed = live.plugin_views.pages.panel.as_ref();
+    let view = placed.and_then(|placed| placed.views.first());
     Heading {
         title: placed
             .map(|placed| placed.plan.title.clone().into())
             .unwrap_or_default(),
         subtitle: None,
         actions: Vec::new(),
+        own: view.and_then(|(_, view)| head::of_panel(view, alone, cx)),
     }
 }
 
@@ -697,7 +711,7 @@ pub(in crate::ui) fn panel_bar(root: &Root, cx: &Context<Root>) -> Option<AnyEle
         let back = cx.listener(|root, _, _, cx| {
             root.close_page_panel(cx);
         });
-        panel_heading(live).in_top_bar_back("戻る", back)
+        panel_heading(live, true, cx).in_top_bar_back("戻る", back)
     })
 }
 
@@ -716,10 +730,20 @@ pub(super) fn in_rooms(views: &Views, root: &Entity<Root>, cx: &App) -> Vec<AnyE
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(placed.plan.title.clone())
         };
+        let mut bar = None;
         let content = if at == At::Page {
-            // The label of one as wide as the screen shows only where its view leaves nothing else to see.
             let full = placed.full();
-            let title = (!full || placed.empty(cx)).then(title);
+            let look = if full { Look::Bar } else { Look::Page };
+            let head = placed.heading(look, cx).map(IntoElement::into_any_element);
+            // The label of one as wide as the screen shows only where its view leaves nothing else to see.
+            let title = match head {
+                Some(head) if full => {
+                    bar = Some(head);
+                    None
+                }
+                Some(head) => Some(head),
+                None => (!full || placed.empty(cx)).then(|| title().into_any_element()),
+            };
             div()
                 .w_full()
                 .when(!full, |b| b.max_w(px(PAGE_WIDTH)).mx_auto())
@@ -734,13 +758,32 @@ pub(super) fn in_rooms(views: &Views, root: &Entity<Root>, cx: &App) -> Vec<AnyE
         };
         let scrolled = div()
             .id(at.id())
-            .size_full()
+            .w_full()
+            .flex_1()
+            .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&placed.scroll)
             .text_color(FOREGROUND())
             .child(content)
             .scrollbars()
-            .handle(&placed.scroll)
+            .handle(&placed.scroll);
+        let bar = bar.map(|head| {
+            div()
+                .debug_selector(|| "plugin-page-bar".into())
+                .flex_none()
+                .w_full()
+                .px_4()
+                .py_2()
+                .border_b_1()
+                .border_color(border())
+                .child(head)
+        });
+        let shown = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .children(bar)
+            .child(scrolled)
             .into_any_element();
         let spot = placed.spot.clone();
         // A panel over the page, rather than beside it, hides what is under it.
@@ -751,7 +794,7 @@ pub(super) fn in_rooms(views: &Views, root: &Entity<Root>, cx: &App) -> Vec<AnyE
                 Some(over) => left_of(place.mask, over.bounds),
                 None => place.mask,
             };
-            Some((scrolled, place.bounds, mask))
+            Some((shown, place.bounds, mask))
         });
         Some(drawn.into_any_element())
     });

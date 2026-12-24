@@ -622,6 +622,7 @@ pub(super) fn heading(root: &Root, cx: &Context<Root>) -> Heading {
             .map(IntoElement::into_any_element)
             .into_iter()
             .collect(),
+        own: None,
     }
 }
 

@@ -975,10 +975,12 @@ pub fn render_top_bar(connected: bool, shows: TopBar, stops: &Stops, cx: &Contex
         .around(div().id("sidebar-opener"))
         .flex_none();
     let trigger = on_keys(around, BUTTON_KEYS, act(cx, |this, _, cx| this.open_drawer(cx))).child(trigger);
+    let heads = matches!(shows, TopBar::Panel(_));
     let bar = div()
         .debug_selector(|| "top-bar".into())
         .relative()
-        .h(px(TOP_BAR))
+        // The heading a plugin gives its panel may go on in the next line.
+        .when_else(heads, |b| b.min_h(px(TOP_BAR)).py(px(6.)), |b| b.h(px(TOP_BAR)))
         .flex_none()
         .flex()
         .items_center()

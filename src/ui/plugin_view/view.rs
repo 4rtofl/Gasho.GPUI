@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use gasho_gpui::hub;
 use gasho_gpui::plugin_host::asset_of;
-use gasho_gpui::plugin_tree::{FieldKind, Part, Press, SessionRef, Target, Tree, ViewState, number_text};
+use gasho_gpui::plugin_tree::{FieldKind, Header, Part, Press, SessionRef, Target, Tree, ViewState, number_text};
 use gasho_gpui::plugin_views::{
     AddedTab, Contributed, Events, Renders, Source, ViewKey, ViewOpen, ViewParts, added_tabs,
 };
@@ -35,6 +35,7 @@ use super::super::tab_stops::{BUTTON_KEYS, Stops, pressable, reveal};
 use super::super::theme::*;
 use super::super::{MediaEntry, Root, Screen, decoded};
 use super::embeds::{Errand, let_go};
+use super::head::Head;
 
 /// How long the typing in a field stops before its part is told of its text (gasho-web's `TYPING_MS`).
 const TYPING: Duration = Duration::from_millis(500);
@@ -57,6 +58,8 @@ pub(super) enum Said {
     Ask(PluginButtonAsk),
     /// A press leads there: anywhere but out of Gasho, where it goes by itself.
     Go(Target),
+    /// The way back of its header leads there.
+    Back(Target),
     /// Something to do for what it holds of the app's own.
     Errand(Errand),
 }
@@ -144,6 +147,12 @@ pub(in crate::ui) struct PluginView {
     copied_until: Option<Task<()>>,
     /// The wait for the first of its times drawn to say something else, and when that is.
     waits: Option<(f64, Task<()>)>,
+    /// So of the parts at the end of its header, which its place draws.
+    head_waits: Option<(f64, Task<()>)>,
+    /// Its place heads itself with its header ([`Head`]).
+    pub(super) headed: bool,
+    /// Around its header, where its place draws it.
+    pub(super) head_focus: FocusHandle,
     /// How much later than the clock says it is to it, ms: the tests' way through time.
     #[cfg(test)]
     pub(super) late: f64,
@@ -212,6 +221,9 @@ impl PluginView {
             images_asked: 0,
             copied_until: None,
             waits: None,
+            head_waits: None,
+            headed: false,
+            head_focus: cx.focus_handle(),
             #[cfg(test)]
             late: 0.,
             moving: cx.new(|_| anim::Layer::new(moving)),
@@ -445,7 +457,12 @@ impl PluginView {
 
     /// Whether a control of it has the focus and is no longer drawn.
     pub(super) fn holds_lost_focus(&self, window: &Window) -> bool {
-        (self.stops.focused_stop(window)).is_some_and(|stop| !self.focus.contains(&stop.focus, window))
+        let drawn = |focus: &FocusHandle| {
+            [&self.focus, &self.head_focus]
+                .iter()
+                .any(|at| at.contains(focus, window))
+        };
+        (self.stops.focused_stop(window)).is_some_and(|stop| !drawn(&stop.focus))
     }
 
     pub(super) fn reveal_focused(&self, window: &Window, cx: &App) {
@@ -455,6 +472,10 @@ impl PluginView {
         let Some(stop) = field.or_else(|| self.stops.focused_stop(window)) else {
             return;
         };
+        // Over what scrolls.
+        if self.headed && self.head_focus.contains(&stop.focus, window) {
+            return;
+        }
         let node = (self.tree.as_ref()).and_then(|tree| Some((tree, self.kept.focused(tree, window, cx)?)));
         let ringed = stop.bounds().dilate(px(RING));
         match node {
@@ -863,23 +884,77 @@ impl PluginView {
     /// Its times drawn say something else at `next` first: it is drawn again then, and not before for them. One that is
     /// drawn no more is drawn no more by this either.
     fn wait_for(&mut self, next: Option<f64>, cx: &mut Context<Self>) {
-        let Some(next) = next else {
-            self.waits = None;
-            return;
-        };
-        if self.waits.as_ref().is_some_and(|(at, _)| *at == next) {
-            return;
+        let waits = self.waits.take();
+        self.waits = self.waiting(waits, next, cx);
+    }
+
+    /// The wait for `next`: `waits`, if that is it already.
+    fn waiting(
+        &self,
+        waits: Option<(f64, Task<()>)>,
+        next: Option<f64>,
+        cx: &mut Context<Self>,
+    ) -> Option<(f64, Task<()>)> {
+        let next = next?;
+        if waits.as_ref().is_some_and(|(at, _)| *at == next) {
+            return waits;
         }
         let wait = Duration::from_millis((next - self.now()).max(0.) as u64 + 1);
         let task = cx.spawn(async move |view, cx| {
             cx.background_executor().timer(wait).await;
             view.update(cx, |view, cx| {
-                view.waits = None;
+                for waits in [&mut view.waits, &mut view.head_waits] {
+                    waits.take_if(|(at, _)| *at == next);
+                }
                 cx.notify();
             })
             .ok();
         });
-        self.waits = Some((next, task));
+        Some((next, task))
+    }
+
+    /// What draws `tree`, the one it shows.
+    fn drawing(&self, tree: &Rc<Tree>, window: &Window, cx: &Context<Self>) -> Rc<Drawing> {
+        let (view, of, now) = (cx.weak_entity(), tree.clone(), self.now());
+        Rc::new(Drawing {
+            tree: tree.clone(),
+            state: self.state.clone(),
+            kept: self.kept.clone(),
+            key: format!("plugin-view-{}", self.instance).into(),
+            plugin: self.key.plugin.clone(),
+            root: self.root.upgrade(),
+            act: Rc::new(move |act, cx: &mut App| {
+                view.update(cx, |view, cx| view.act(&of, act, cx)).ok();
+            }),
+            now,
+            offset: gasho_gpui::local_time::offset_seconds((now / 1000.) as i64),
+            busy: self.away || self.events.pressing(),
+            focused: self.kept.focused(tree, window, cx),
+            window_height: window.viewport_size().height,
+        })
+    }
+
+    pub(super) fn header(&self) -> Option<&Header> {
+        self.tree.as_ref()?.header.as_ref()
+    }
+
+    /// The parts at the end of its header, drawn with it (`inside`) or by its place, whose times are waited for apart.
+    pub(super) fn header_end(&mut self, inside: bool, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(tree) = self.tree.clone() else {
+            return Vec::new();
+        };
+        let drawing = self.drawing(&tree, window, cx);
+        let ends = tree.header.iter().flat_map(|header| &header.actions);
+        let draw = |cx: &App| -> Vec<AnyElement> { ends.map(|&id| drawing.node(id, cx)).collect() };
+        if inside {
+            return draw(cx);
+        }
+        let of_view = self.kept.next.take();
+        let end = draw(cx);
+        let next = self.kept.next.replace(of_view);
+        let waits = self.head_waits.take();
+        self.head_waits = self.waiting(waits, next, cx);
+        end
     }
 
     fn press_text(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -957,7 +1032,6 @@ impl Render for PluginView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(all(test, target_os = "linux"))]
         super::super::parts::drawn::count(cx.entity_id());
-        let now = self.now();
         self.kept.picks.forget_drawn();
         self.kept.moving.clear();
         self.kept.next.set(None);
@@ -973,26 +1047,7 @@ impl Render for PluginView {
         #[cfg(test)]
         self.kept.made.set(0);
         let drawn = match (&self.tree, &self.trouble) {
-            (Some(tree), _) => {
-                let (view, of) = (cx.weak_entity(), tree.clone());
-                let drawing = Rc::new(Drawing {
-                    tree: tree.clone(),
-                    state: self.state.clone(),
-                    kept: self.kept.clone(),
-                    key: format!("plugin-view-{}", self.instance).into(),
-                    plugin: self.key.plugin.clone(),
-                    root: self.root.upgrade(),
-                    act: Rc::new(move |act, cx: &mut App| {
-                        view.update(cx, |view, cx| view.act(&of, act, cx)).ok();
-                    }),
-                    now,
-                    offset: gasho_gpui::local_time::offset_seconds((now / 1000.) as i64),
-                    busy: self.away || self.events.pressing(),
-                    focused: self.kept.focused(tree, window, cx),
-                    window_height: window.viewport_size().height,
-                });
-                drawing.root(cx)
-            }
+            (Some(tree), _) => self.drawing(tree, window, cx).root(cx),
             (None, Some(_)) => None,
             (None, None) if self.is_added() => None,
             (None, None) => Some(
@@ -1004,6 +1059,7 @@ impl Render for PluginView {
             ),
         };
         let trouble = self.trouble.clone().map(|why| self.trouble_line(&why, cx));
+        let head = (!self.headed && self.header().is_some()).then(|| div().mb(px(4.)).child(Head::over(cx.entity())));
         let (height, kept, view) = (self.height.clone(), self.kept.clone(), cx.weak_entity());
         // Drawn from gpui's cache as high as it was: once more, when it is no longer.
         let measured = canvas(
@@ -1040,6 +1096,7 @@ impl Render for PluginView {
                 .gap(px(8.))
                 .on_mouse_down(MouseButton::Left, cx.listener(Self::press_text))
                 .on_mouse_down_out(cx.listener(Self::press_out))
+                .children(head)
                 .children((self.away && self.shows()).then(offline))
                 .children(drawn)
                 .children(trouble)

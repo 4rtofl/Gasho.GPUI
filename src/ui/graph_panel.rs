@@ -189,6 +189,7 @@ pub(super) fn heading(
         title: TITLE.into(),
         subtitle: Some(root.into()),
         actions: github.into_iter().chain([reload]).collect(),
+        own: None,
     }
 }
 

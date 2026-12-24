@@ -158,11 +158,12 @@ pub(in crate::ui) fn plugin_panel(_: &Root, _: &PluginAt, _alone: bool, _: &Cont
     Empty.into_any_element()
 }
 
-pub(in crate::ui) fn plugin_panel_heading(_: &Root, at: &PluginAt) -> Heading {
+pub(in crate::ui) fn plugin_panel_heading(_: &Root, at: &PluginAt, _: &App) -> Heading {
     Heading {
         title: at.plugin.clone().into(),
         subtitle: None,
         actions: Vec::new(),
+        own: None,
     }
 }
 

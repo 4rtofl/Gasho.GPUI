@@ -44,6 +44,7 @@ mod deeds;
 mod embed_tests;
 mod embeds;
 pub(super) mod ends;
+mod head;
 mod layer;
 pub(super) mod list;
 mod notices;
@@ -53,6 +54,7 @@ mod panels;
 #[cfg(all(test, target_os = "linux"))]
 mod part_tests;
 mod screen;
+mod target;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
 pub(super) mod tiles;
@@ -110,6 +112,8 @@ struct Held {
     /// What it holds of the app's own.
     embeds: embeds::Held,
     _said: Subscription,
+    /// Draws its place again as what heads it changes.
+    _heads: Subscription,
 }
 
 /// The buttons and the tabs that open the views of their places, and what is drawn around them.
@@ -232,6 +236,13 @@ impl Root {
         let app = (self.agent.clone(), cx.weak_entity());
         let view = cx.new(|cx| PluginView::new(instance.clone(), key, label, item.clone(), open, app, cx));
         let said = cx.subscribe(&view, Self::plugin_view_said);
+        let mut headed = false;
+        let heads = cx.observe(&view, move |_, view, cx| {
+            let heads = view.read(cx).headed && view.read(cx).header().is_some();
+            if std::mem::replace(&mut headed, heads) || heads {
+                cx.notify();
+            }
+        });
         self.live_mut()?.plugin_views.open.insert(
             instance.clone(),
             Held {
@@ -239,6 +250,7 @@ impl Root {
                 fields: Vec::new(),
                 embeds: embeds::Held::default(),
                 _said: said,
+                _heads: heads,
             },
         );
         self.plugin_layer(cx);
@@ -529,8 +541,8 @@ impl Root {
             Said::Events => self.send_plugin_events(&instance, cx),
             Said::Again => self.draw_plugin_view(&instance, cx),
             Said::Resized => self.follow_end_of(&view, cx),
-            // Its places come with 4rtofl/Gasho.GPUI#852 and 4rtofl/Gasho.GPUI#861.
-            Said::Go(_) => {}
+            Said::Go(to) => self.go_to_target(&view.read(cx).key.clone(), to, cx),
+            Said::Back(to) => self.return_to_target(&view.read(cx).key.clone(), to, cx),
             Said::Errand(errand) => self.plugin_errand(&view, errand.clone(), cx),
             Said::Ask(asked) => {
                 if self

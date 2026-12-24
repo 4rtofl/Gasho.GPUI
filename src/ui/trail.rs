@@ -24,7 +24,20 @@ pub(super) struct Trail {
     forward: Vec<Place>,
 }
 
+impl Place {
+    #[cfg_attr(not(feature = "canary"), allow(dead_code))]
+    pub(super) fn new(route: Route, panel: SidePanel) -> Self {
+        Self { route, panel }
+    }
+}
+
 impl Trail {
+    /// Whether `place` is the one left last.
+    #[cfg_attr(not(feature = "canary"), allow(dead_code))]
+    fn left_last(&self, place: &Place) -> bool {
+        self.back.last() == Some(place)
+    }
+
     fn towards(&mut self, way: Way) -> &mut Vec<Place> {
         match way {
             Way::Back => &mut self.back,
@@ -106,6 +119,16 @@ impl Root {
         if !self.keys_owned() && !self.detail_ref().is_some_and(|d| d.viewing()) {
             self.travel(way, cx);
         }
+    }
+
+    /// Back over the trail to `place`, if it is the one left last: whether it was.
+    #[cfg_attr(not(feature = "canary"), allow(dead_code))]
+    pub(super) fn return_to(&mut self, place: &Place, cx: &mut Context<Self>) -> bool {
+        let last = matches!(&self.screen, Screen::Connected(live) if live.trail.left_last(place));
+        if last {
+            self.travel(Way::Back, cx);
+        }
+        last
     }
 
     /// Back to the place left last, or forward to the one gone back from last.

@@ -86,7 +86,7 @@ impl Root {
 
     /// Goes where a view of `from`'s plugin asks, among the places of the plugins' views: a page, and, from a page, the
     /// panel beside it ([`pages`]); the panels beside a session and the worktree's tabs (`panels.rs`).
-    fn go_to_plugin_place(&mut self, from: &ViewKey, to: ScreenAction, cx: &mut Context<Self>) {
+    pub(super) fn go_to_plugin_place(&mut self, from: &ViewKey, to: ScreenAction, cx: &mut Context<Self>) {
         match to {
             ScreenAction::OpenPage { page, params } => self.open_plugin_page(&from.plugin, page, params, cx),
             ScreenAction::OpenPanel { panel, params, replace } if pages::on_page(from) => {
