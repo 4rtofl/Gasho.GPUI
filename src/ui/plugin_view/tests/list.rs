@@ -8,6 +8,7 @@
 use gasho_gpui::config::{self, ShownList};
 use gasho_gpui::worktree::key;
 
+use super::super::super::dialogs::{Menu, menu_actions};
 use super::super::super::home::tile_sort_tests::config_file;
 use super::super::super::sidebar::sorting::{SortList, heading_id};
 use super::super::super::trial::{plugin_list_ids, plugin_list_trouble};
@@ -188,7 +189,7 @@ fn a_row_opens_its_session_and_tells_its_state(app: &mut TestAppContext) {
     cx.simulate_mouse_down(at, gpui::MouseButton::Right, Modifiers::none());
     root.read_with(cx, |root, _| {
         assert!(matches!(&root.menu, Some(open)
-            if matches!(&open.menu, super::super::super::dialogs::Menu::Session { session_id, .. } if session_id == "s1")));
+            if matches!(&open.menu, Menu::Session { session_id, .. } if session_id == "s1")));
     });
     root.update(cx, |root, _| root.menu = None);
 
@@ -342,6 +343,18 @@ fn the_order_put_by_hand_stays_until_it_is_let_go(app: &mut TestAppContext) {
     assert!(sidebar(&root, cx).plugin_lists.lists.is_empty());
 }
 
+/// How many there are in the menu of the session `id`.
+fn in_menu(root: &Entity<Root>, id: &str, cx: &VisualTestContext) -> usize {
+    let menu = Menu::Session {
+        machine: "m1".into(),
+        session_id: id.into(),
+    };
+    root.read_with(cx, |root, _| match &root.screen {
+        Screen::Connected(live) => menu_actions(live, &menu).len(),
+        _ => panic!("connected"),
+    })
+}
+
 /// 4rtofl/Gasho.GPUI#845 (5): with `hideSessionTabs`, the other sessions have no tab over the session.
 #[gpui::test]
 fn the_other_sessions_have_no_tabs_while_the_list_hides_them(app: &mut TestAppContext) {
@@ -350,12 +363,15 @@ fn the_other_sessions_have_no_tabs_while_the_list_hides_them(app: &mut TestAppCo
         assert!(drawn_at(&root, id.into(), cx).is_none(), "{id}");
     }
     assert!(drawn_at(&root, "tabs-history".into(), cx).is_some());
+    // 「名前の変更…」 and 「削除…」: there is no tab to pin.
+    assert_eq!(in_menu(&root, "s1", cx), 2);
     let mut shows = rewind();
     shows["manifest"]["wasm"]["contributes"]["sessionCategories"][0]["hideSessionTabs"] = false.into();
     has(&root, json!([shows]), cx);
     for id in ["tab-s1", "tab-s2", "tabs-launch"] {
         assert!(drawn_at(&root, id.into(), cx).is_some(), "{id}");
     }
+    assert_eq!(in_menu(&root, "s1", cx), 3);
 }
 
 /// 4rtofl/Gasho.GPUI#845 (6): a list that failed gives way to the worktrees, says so, and the plugin's page says why.
