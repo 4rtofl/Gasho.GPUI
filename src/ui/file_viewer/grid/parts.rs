@@ -1,0 +1,185 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! The rows of a table too long to be read at once, read [`PART`] at a time as they come into view, by processes of
+//! their own as the first ones were with the file (`reader.rs`). The heading pressed has them read again in the order of
+//! its column: what reads them puts all of them in it.
+
+use std::collections::BTreeMap;
+use std::ops::Range;
+use std::process::Command;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+use gpui::{Context, FocusHandle, ScrollHandle, SharedString, point, px};
+
+use super::super::formats::Contents;
+use super::super::reader::{self, Failure};
+use super::super::sheets::Reading;
+use super::super::sort::Sort;
+use super::super::sqlite::UNREAD;
+use super::super::table::{PART, Table};
+use super::{Places, Rows, TablePane};
+
+/// How many rows above and below those in view are read before they are scrolled to.
+const AHEAD: usize = 300;
+/// The most the rows that are read take together, in bytes: past it, only those read last are kept. The parts in view
+/// and beside it, two at most, take less.
+const MAX_KEPT: usize = 192 * 1024 * 1024;
+const CUT: &str = "大きい値があるので、表示していない行があります。";
+
+/// Starts what reads the part of this number, from 0, of the rows put in this order.
+pub(in crate::ui::file_viewer) type ReadPart = Box<dyn Fn(Option<Sort>, usize) -> Command>;
+
+/// What reads the rows.
+pub(super) struct Parts {
+    read: ReadPart,
+    /// The file.
+    bytes: Arc<Vec<u8>>,
+    /// One part is read at a time.
+    reading: Option<Reading>,
+    /// Why some of the rows are not shown.
+    pub(super) said: Option<SharedString>,
+}
+
+/// The parts that are read, by their numbers: which of the table's rows each is. One that could not be read has none.
+#[derive(Clone, Default)]
+pub(super) struct ReadParts(BTreeMap<usize, Range<usize>>);
+
+impl ReadParts {
+    pub(super) fn row(&self, shown: usize) -> Option<usize> {
+        let part = self.0.get(&(shown / PART))?;
+        Some(part.start + shown % PART).filter(|row| part.contains(row))
+    }
+
+    pub(super) fn has(&self, shown: usize) -> bool {
+        self.0.contains_key(&(shown / PART))
+    }
+
+    /// The first part of the rows `shown` that is not read.
+    fn unread(&self, shown: Range<usize>) -> Option<usize> {
+        let mut parts = shown.start / PART..shown.end.div_ceil(PART);
+        parts.find(|part| !self.0.contains_key(part))
+    }
+}
+
+impl TablePane {
+    /// Of `count` rows under `heading`, whose columns are of the types `kinds`, read by `read` from the file `bytes`.
+    pub(in crate::ui::file_viewer) fn in_parts(
+        heading: Table,
+        kinds: Vec<SharedString>,
+        count: usize,
+        bytes: Arc<Vec<u8>>,
+        read: ReadPart,
+        focus: FocusHandle,
+    ) -> Self {
+        Self {
+            places: Rc::new(Places::new(&heading, count, &kinds)),
+            rows: Rows::Read(Rc::default()),
+            table: Arc::new(heading),
+            kinds: kinds.into(),
+            parts: Some(Parts {
+                read,
+                bytes,
+                reading: None,
+                said: None,
+            }),
+            sort: None,
+            sorting: None,
+            picked: (0, 0),
+            focus,
+            scroll: ScrollHandle::new(),
+        }
+    }
+
+    /// Reads the rows in view that are not read yet, or those near them.
+    pub(super) fn read_in_view(&mut self, cx: &mut Context<Self>) {
+        let (Rows::Read(read), Some(parts)) = (&self.rows, &self.parts) else {
+            return;
+        };
+        if parts.reading.is_some() {
+            return;
+        }
+        let top = -f64::from(self.scroll.offset().y);
+        // Before it is drawn, it has no height.
+        let height = f64::from(self.scroll.bounds().size.height).max(1.);
+        let view = self.places.rows_between(top, top + height);
+        let near = view.start.saturating_sub(AHEAD)..(view.end + AHEAD).min(self.places.rows);
+        if let Some(part) = read.unread(view).or_else(|| read.unread(near)) {
+            self.read_part(part, false, cx);
+        }
+    }
+
+    /// Reads the part `part` in place of the one being read: `anew`, as the first of the rows put in another order.
+    pub(super) fn read_part(&mut self, part: usize, anew: bool, cx: &mut Context<Self>) {
+        let Some(parts) = &mut self.parts else {
+            return;
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        let (command, bytes, stopped) = ((parts.read)(self.sort, part), parts.bytes.clone(), stop.clone());
+        let read =
+            (cx.background_executor()).spawn(async move { reader::read(command, bytes, reader::WITHIN, &stopped) });
+        let task = cx.spawn(async move |this, cx| {
+            let read = read.await;
+            this.update(cx, |this, cx| this.part_read(part, anew, read, cx)).ok();
+        });
+        parts.reading = Some(Reading { stop, _task: task });
+    }
+
+    fn part_read(&mut self, part: usize, anew: bool, read: Result<Contents, Failure>, cx: &mut Context<Self>) {
+        let (Rows::Read(shown), Some(parts)) = (&mut self.rows, &mut self.parts) else {
+            return;
+        };
+        parts.reading = None;
+        let (rows, said) = match read {
+            Ok(Contents::Rows(rows)) => {
+                let said = rows.is_cut().then(|| CUT.into());
+                (rows, said)
+            }
+            Ok(Contents::Refused(why)) => (Table::default(), Some(why.into())),
+            Ok(_) | Err(_) => (Table::default(), Some(UNREAD.into())),
+        };
+        let shown = Rc::make_mut(shown);
+        let table = Arc::make_mut(&mut self.table);
+        if anew {
+            // Until now, the rows were those of the order before.
+            parts.said = None;
+            self.picked = (0, 0);
+            self.scroll.set_offset(point(self.scroll.offset().x, px(0.)));
+        }
+        if anew || table.size() + rows.size() > MAX_KEPT {
+            table.keep_heading();
+            shown.0.clear();
+        }
+        shown.0.insert(part, table.append(rows));
+        parts.said = said.or(parts.said.take());
+        self.places = Rc::new(Places::new(&self.table, self.places.rows, &self.kinds));
+        cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_row_shown_is_that_of_its_part_wherever_in_the_table_it_was_read_into() {
+        let mut read = ReadParts::default();
+        // The last part, of fewer rows, was read before the one it follows; one could not be read.
+        read.0.insert(2, 1..11);
+        read.0.insert(1, 11..1011);
+        read.0.insert(4, 1011..1011);
+        assert_eq!(read.row(1000), Some(11));
+        assert_eq!(read.row(1999), Some(1010));
+        assert_eq!(read.row(2009), Some(10));
+        assert_eq!((read.row(2010), read.has(2010)), (None, true));
+        assert_eq!((read.row(4000), read.has(4000)), (None, true));
+        assert_eq!((read.row(999), read.has(999)), (None, false));
+        assert_eq!(read.unread(1000..2000), None);
+        assert_eq!(read.unread(1500..3001), Some(3));
+        assert_eq!(read.unread(999..1001), Some(0));
+        assert_eq!(read.unread(0..0), None);
+    }
+}

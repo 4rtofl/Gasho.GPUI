@@ -299,6 +299,28 @@ fn gasho_shows_a_csv_as_its_text_alone() {
     }
 }
 
+/// Gasho (4rtofl/Gasho.GPUI#748): of a database, the file panel only says that it does not show it, as of any other file
+/// that is no text.
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_shows_nothing_of_a_database() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    for path in ["app.db", "app.sqlite", "app.sqlite3"] {
+        let file = json!({"path": path, "size": 8192, "mtime": 1, "binary": true, "writable": true});
+        root.update(cx, |root, cx| {
+            root.open_file(path.into(), cx);
+            root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+        });
+        settle(&root, cx);
+        assert!(drawn(cx, "panel-content"), "{path}");
+        for part in ["panel-file-text", "panel-file-view", "panel-file-viewer"] {
+            assert!(!drawn(cx, part), "{path}: {part}");
+        }
+        assert!(!root.read_with(cx, |root, _| root.detail_ref().expect("the session is open").viewing()));
+    }
+}
+
 /// Gasho: the sidebar's items are rows with their names, and 設定 › サイドバー has no card of how they show
 /// (sidebar-tiles), with a `gpui.json` that Gasho Canary wrote too.
 #[cfg(not(feature = "canary"))]

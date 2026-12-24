@@ -43,6 +43,9 @@ notify-rust = { version = "4.19.0", default-features = false, features = ["z"] }
 # The WebSocket thread waits on its socket and on what is queued to send at once (src/ws.rs): the version gpui 0.3.0
 # already brings in Cargo.lock.
 polling = "3.12"
+# The SQLite databases Gasho Canary's Viewer shows (src/ui/file_viewer/sqlite.rs), with SQLite's own code, built in: the
+# one an OS has may lack what is asked of it, and Windows has none. `serialize` opens a database from its bytes.
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "serialize"], optional = true }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 # The check of a reply's `gasho-ui` block (src/reply_visual/check.rs) reads its JSON as JavaScript does: the keys in their
@@ -98,7 +101,7 @@ default = ["just-chat"]
 just-chat = ["dep:gasho-gpui-just-chat"]
 # Gasho Canary (docs/canary.md): its own name, ids, icon and settings, and the trial features. Without it, Gasho.
 # wasm-plugins' app parts run with gasho-wasm-host (wasmtime), which Gasho is built without.
-canary = ["dep:gasho-wasm-host", "dep:futures", "dep:tokio", "dep:calamine", "dep:cfb"]
+canary = ["dep:gasho-wasm-host", "dep:futures", "dep:tokio", "dep:calamine", "dep:cfb", "dep:rusqlite"]
 
 [dependencies.gasho-gpui-just-chat]
 path = "plugins/just-chat"

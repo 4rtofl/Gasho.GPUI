@@ -9,12 +9,19 @@
 //! lets go of at once.
 
 use std::collections::HashSet;
+use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
-/// What each cell of a row starts with, by whether it is a number: characters no cell has, which JSON does not escape.
+/// What each cell of a row starts with, by what it has: characters no cell has, which JSON does not escape.
 const TEXT: char = '\u{7f}';
 const NUMBER: char = '\u{80}';
+/// What is said in place of a value.
+const SAID: char = '\u{81}';
+const MARKS: [char; 3] = [TEXT, NUMBER, SAID];
+
+/// How many rows are read at a time of a table that is read as its rows come into view (`grid/parts.rs`).
+pub(super) const PART: usize = 1000;
 
 /// The most of a table's rows, in bytes of JSON: with what is said beside them, the answer is within the 64 MiB
 /// `reader.rs` takes.
@@ -60,6 +67,18 @@ pub(super) struct Cell<'a> {
     pub(super) text: &'a str,
     /// Drawn at the right of its cell, as Excel draws a number.
     pub(super) number: bool,
+    /// It is no value of the file, but says what is there: nothing, or bytes that are no text.
+    pub(super) said: bool,
+}
+
+impl Cell<'_> {
+    fn mark(&self) -> char {
+        match self {
+            Cell { said: true, .. } => SAID,
+            Cell { number: true, .. } => NUMBER,
+            _ => TEXT,
+        }
+    }
 }
 
 impl Table {
@@ -105,20 +124,43 @@ impl Table {
     pub(super) fn cell(&self, row: usize, column: usize) -> Cell<'_> {
         self.cells(row).nth(column).unwrap_or_default()
     }
+
+    /// Puts the rows of `part`, which has neither a heading nor merged cells, after its own: which of its rows they are.
+    pub(super) fn append(&mut self, part: Table) -> Range<usize> {
+        if self.is_empty() {
+            // A heading without a name has no row yet.
+            self.rows.resize(self.first_row(), String::new());
+        }
+        let first = self.rows.len();
+        self.rows.extend(part.rows);
+        if self.widths.len() < part.widths.len() {
+            self.widths.resize(part.widths.len(), 0);
+        }
+        for (width, other) in self.widths.iter_mut().zip(part.widths) {
+            *width = (*width).max(other);
+        }
+        first..self.rows.len()
+    }
+
+    /// Lets go of the rows after its heading. Its columns stay as wide as they are.
+    pub(super) fn keep_heading(&mut self) {
+        self.rows.truncate(self.first_row());
+    }
 }
 
 fn cells(row: &str) -> impl Iterator<Item = Cell<'_>> {
-    let marks = row.match_indices([TEXT, NUMBER]);
-    let ends = row.match_indices([TEXT, NUMBER]).skip(1).map(|(at, _)| at);
+    let marks = row.match_indices(MARKS);
+    let ends = row.match_indices(MARKS).skip(1).map(|(at, _)| at);
     marks.zip(ends.chain([row.len()])).map(|((at, mark), end)| Cell {
         text: &row[at + mark.len()..end],
         number: mark.starts_with(NUMBER),
+        said: mark.starts_with(SAID),
     })
 }
 
-fn push(row: &mut String, text: &str, number: bool) {
-    row.push(if number { NUMBER } else { TEXT });
-    row.extend(text.chars().filter(|c| ![TEXT, NUMBER].contains(c)));
+fn push(row: &mut String, text: &str, mark: char) {
+    row.push(mark);
+    row.extend(text.chars().filter(|c| !MARKS.contains(c)));
 }
 
 /// Makes a [`Table`] of its cells, given a row after another.
@@ -164,6 +206,15 @@ impl TableBuilder {
 
     /// Puts `text` in a cell. False once the table is as large as one may be: no more is taken.
     pub(super) fn put(&mut self, row: usize, column: usize, text: &str, number: bool) -> bool {
+        self.put_marked(row, column, text, if number { NUMBER } else { TEXT })
+    }
+
+    /// [`Self::put`] of what is said in place of a cell's value.
+    pub(super) fn say(&mut self, row: usize, column: usize, said: &str) -> bool {
+        self.put_marked(row, column, said, SAID)
+    }
+
+    fn put_marked(&mut self, row: usize, column: usize, text: &str, mark: char) -> bool {
         if text.is_empty() {
             return true;
         }
@@ -187,10 +238,10 @@ impl TableBuilder {
         if row + 1 == rows.len() && column >= self.columns {
             let last = &mut rows[row];
             last.extend(std::iter::repeat_n(TEXT, column - self.columns));
-            push(last, text, number);
+            push(last, text, mark);
             self.columns = column + 1;
         } else {
-            replace(&mut rows[row], column, text, number);
+            replace(&mut rows[row], column, text, mark);
         }
         if self.table.widths.len() <= column {
             self.table.widths.resize(column + 1, 0);
@@ -215,17 +266,17 @@ impl TableBuilder {
 }
 
 /// Puts `text` in a cell of a row that has cells after it: files seldom have their cells out of order.
-fn replace(row: &mut String, column: usize, text: &str, number: bool) {
+fn replace(row: &mut String, column: usize, text: &str, mark: char) {
     let mut made = String::with_capacity(row.len() + text.len() + 2);
     let mut old = cells(row);
     for _ in 0..column {
         let cell = old.next().unwrap_or_default();
-        push(&mut made, cell.text, cell.number);
+        push(&mut made, cell.text, cell.mark());
     }
     old.next();
-    push(&mut made, text, number);
+    push(&mut made, text, mark);
     for cell in old {
-        push(&mut made, cell.text, cell.number);
+        push(&mut made, cell.text, cell.mark());
     }
     *row = made;
 }

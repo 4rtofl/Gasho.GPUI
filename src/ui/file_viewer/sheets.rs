@@ -46,10 +46,10 @@ enum Sheet {
     Said(SharedString),
 }
 
-/// What reads a sheet, which stops as this is dropped.
-struct Reading {
-    stop: Arc<AtomicBool>,
-    _task: Task<()>,
+/// What reads a sheet, or some of the rows of another table (`grid/parts.rs`), which stops as this is dropped.
+pub(super) struct Reading {
+    pub(super) stop: Arc<AtomicBool>,
+    pub(super) _task: Task<()>,
 }
 
 impl Drop for Reading {
