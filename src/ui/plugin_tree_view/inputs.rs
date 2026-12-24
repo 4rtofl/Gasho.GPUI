@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use gasho_gpui::plugin_tree::{Align, FieldKind, MenuEntry, Part, Press, SelectOption};
 use gpui::{
-    Animation, AnyElement, App, BoxShadow, Div, FocusHandle, KeyDownEvent, Pixels, Stateful, Window, div, point,
-    prelude::*, px, relative,
+    Animation, AnyElement, App, BoxShadow, Div, FocusHandle, KeyDownEvent, MouseButton, Pixels, Stateful, Window, div,
+    point, prelude::*, px, relative,
 };
 
 use super::super::anim::{self, HoverColorsExt, Motion};
@@ -564,8 +564,17 @@ impl Drawing {
                 let wrong = problem.as_ref().or(error.as_ref());
                 let form = (self.tree.holding(id).next()).filter(|&form| self.tree.only_field(form) == Some(id));
                 let stop = self.kept.stops.stop(field_stop(key), cx);
+                let pressed = input.clone();
                 let control = stop
                     .drawn(framed().id(self.id("field", id)))
+                    .when(!*disabled, |b| {
+                        b.cursor_text()
+                            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                                pressed.update(cx, |input, cx| input.mouse_down(event, window, cx));
+                                // What is around it takes the keys else.
+                                window.prevent_default();
+                            })
+                    })
                     .py(px(6.))
                     .bg(BACKGROUND())
                     .flex()
