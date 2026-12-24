@@ -42,6 +42,9 @@ interface GashoHost {
   shareFile(request: { url: string; headers: Header[]; name: string }): Promise<boolean>;
 
   // 通知
+  /** 通知を許すかを利用者に聞く。もう決まっていれば、聞かずに答える。許されれば resolve し、許されなければ、理由の文で
+   *  reject する。このメソッドの無いページでは、アプリは呼ばない */
+  allowNotifications(): Promise<void>;
   /** 通知を出す。許されていないなどで出せなければ、理由の文で reject する */
   notify(notice: { id: string; title: string; body: string }): Promise<void>;
   /** 通知が押されたら、その id で callback を呼ぶ。アプリが始まる前に押されたものは、登録したときに 1 回渡す */
@@ -104,6 +107,13 @@ interface PickedFile { name: string; mime: string; bytes: Uint8Array }
   await init({ module_or_path: "./gasho-gpui_bg.wasm" });
 </script>
 ```
+
+## 通知
+
+- アプリは、利用者が設定の「この端末に通知する」をオンにするたびに、`allowNotifications` を 1 回呼びます。オフにしたときと、始まるときには呼びません。はじめての通知は、アプリが裏にあるときに来るので、`notify` の中で許可を聞いても間に合わないためです
+- reject されたら、アプリは理由の文を、設定の「この端末に通知を出せませんでした：…」に出します。設定はオンのままです
+- `allowNotifications` は、`version` が 1 のまま、あとから足したものです（[4rtofl/Gasho.GPUI#868](https://github.com/4rtofl/Gasho.GPUI/issues/868)）。無いページでは、アプリは呼ばずにオンにします
+- `notify` は、アプリが前面に無いあいだだけ呼びます。前面にあるとみなすのは、`document.visibilityState` が `visible` で、`document.hasFocus()` が `true` のときです。裏に回ったときと戻ったときに、ページに `visibilitychange` が届くようにします
 
 ## ホストを通さないもの
 

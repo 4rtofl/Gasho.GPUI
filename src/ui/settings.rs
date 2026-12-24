@@ -540,6 +540,10 @@ impl Root {
             },
             cx,
         );
+        #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+        if on && self.notify.enabled {
+            self.ask_to_allow_notices(cx);
+        }
     }
 
     fn set_notify(&mut self, change: impl FnOnce(&mut config::Notify), cx: &mut Context<Self>) {

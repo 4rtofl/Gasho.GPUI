@@ -7,11 +7,13 @@
 
 use std::cell::LazyCell;
 use std::collections::HashSet;
+#[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+use std::pin::Pin;
 
 use gasho_gpui::notify::{self, Notice};
 use gasho_gpui::state::{GashoNotification, HubToClient, Machines};
 use gasho_gpui::usage::now_ms;
-use gpui::Context;
+use gpui::{App, Context};
 
 use super::Root;
 #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
@@ -39,6 +41,36 @@ pub(super) fn os(cx: &mut Context<Root>) -> Show {
     Box::new(move |notice, clicked| desktop.show(notice, clicked))
 }
 
+/// Has the page ask the person to allow the notifications: why not, once they refused. The tests answer instead.
+#[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+pub(super) type Allow = Box<dyn Fn() -> Pin<Box<dyn Future<Output = Result<(), String>>>>>;
+
+/// The page's `allowNotifications` (docs/web-host.md); the desktop, on which only the tests come here, asks for nothing.
+#[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+pub(super) fn page() -> Allow {
+    Box::new(|| {
+        #[cfg(target_family = "wasm")]
+        let allowed = gasho_gpui::web_host::allow_notifications();
+        #[cfg(not(target_family = "wasm"))]
+        let allowed = std::future::ready(Ok(()));
+        Box::pin(allowed)
+    })
+}
+
+/// Whether the app runs in a page.
+pub(super) const ON_WEB: bool = cfg!(target_family = "wasm");
+
+/// Whether the app is in front, where it shows no notification. On the web that is whether its window is used
+/// (`Root::window_active`): gpui_platform_web 0.3.0 has its window as the active one until it is closed, also while the
+/// page is not seen.
+pub(super) fn in_front(on_web: bool, window_active: bool, cx: &App) -> bool {
+    if on_web {
+        window_active
+    } else {
+        cx.active_window().is_some()
+    }
+}
+
 /// The ids of the notifications known as `message` comes, for [`Root::show_missed`]: none unless it is the snapshot of
 /// a connection made again. The first of a sign-in tells what came before the app was there to miss it.
 pub(super) fn known_before(message: &HubToClient, machines: &Machines) -> Option<HashSet<String>> {
@@ -58,15 +90,15 @@ impl Root {
     }
 
     /// Shows what came while the connection was lost: `machines` as the new one's snapshot left them, `known` from
-    /// before it ([`known_before`]).
+    /// before it ([`known_before`]), `in_front` as [`in_front`] says it.
     pub(super) fn show_missed(
         show: &Show,
         settings: &gasho_gpui::config::Notify,
         known: &HashSet<String>,
         machines: &Machines,
+        in_front: bool,
         cx: &mut Context<Self>,
     ) {
-        let in_front = cx.active_window().is_some();
         for notification in notify::missed(machines, known, settings, in_front, now_ms()) {
             Self::show_notification(show, notification, machines, cx);
         }
@@ -86,6 +118,18 @@ impl Root {
         self.open_notification(&notification.id, &notification.machine, &notification.session_id, cx);
     }
 
+    /// Has the page ask the person to allow the notifications, as they are turned on: the first one comes while the app
+    /// is not in front, too late to ask.
+    #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+    pub(super) fn ask_to_allow_notices(&mut self, cx: &mut Context<Self>) {
+        let allowed = (self.allow_notices)();
+        cx.spawn(async move |this, cx| {
+            let told = allowed.await;
+            this.update(cx, |this, cx| this.notice_told(told, cx)).ok();
+        })
+        .detach();
+    }
+
     /// The OS showed a notification, or why it did not.
     pub(super) fn notice_told(&mut self, told: Result<(), String>, cx: &mut Context<Self>) {
         self.settings.notify_failed = told
@@ -100,7 +144,7 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use gpui::{App, AppContext, Entity, TestAppContext};
+    use gpui::{AppContext, Entity, TestAppContext};
     use serde_json::{Value, json};
 
     use super::super::parts::window_for_test;
