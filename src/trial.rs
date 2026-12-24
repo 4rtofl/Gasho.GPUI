@@ -16,3 +16,11 @@ mod stable;
 pub use canary::*;
 #[cfg(not(feature = "canary"))]
 pub use stable::*;
+
+#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+mod app_parts;
+#[cfg(not(all(feature = "canary", not(target_family = "wasm"))))]
+#[path = "trial/no_app_parts.rs"]
+mod app_parts;
+
+pub use app_parts::*;

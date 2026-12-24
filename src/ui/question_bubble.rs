@@ -18,7 +18,7 @@
 use std::cell::Cell;
 use std::f32::consts::SQRT_2;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use egpui::motion::{self, Transition};
 use gasho_gpui::motion::{Spring, Tween, ease};
@@ -27,6 +27,7 @@ use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Context, Div, Entity, FontWeight, PathBuilder, Pixels, Point, RenderOnce,
     SharedString, Task, WeakEntity, Window, WindowVisibility, canvas, deferred, div, point, prelude::*, px, rgba,
 };
+use web_time::Instant;
 
 use super::anim;
 use super::theme::{RADIUS_MD, TwShadow, rgb};

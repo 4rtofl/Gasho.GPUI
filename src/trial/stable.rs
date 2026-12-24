@@ -62,9 +62,3 @@ pub const MORE_IMAGES: [&str; 0] = [];
 
 /// github-ref-cards:the numbers in a reply are not read: `#123` is text, and an address the link it was.
 pub const GITHUB_REF_CARDS: bool = false;
-
-/// wasm-plugins: no plugin's view is offered nor drawn, no app part is run (Gasho is built without wasmtime), and no
-/// command runs a component: the app starts, whatever its arguments.
-pub fn wasm_check(_args: &[String]) -> Option<i32> {
-    None
-}

@@ -2927,6 +2927,69 @@ mod dragging {
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
+    // 4rtofl/Gasho.Epic#1524: a session of the worktree ended on another device while a tab is held.
+    #[test]
+    fn a_tab_held_as_another_goes_still_follows_the_mouse_and_takes_a_place_among_the_rest() {
+        let path = config_file(BTreeMap::new());
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &path, &["s1", "s2", "s3", "s4"], 1400.);
+        let (none, held) = (Modifiers::none(), Some(MouseButton::Left));
+        let (s1, s4) = (tab(cx, "s1"), tab(cx, "s4"));
+        cx.simulate_mouse_down(s4.center(), MouseButton::Left, none);
+        cx.simulate_mouse_move(s4.center() - point(px(10.), px(0.)), held, none);
+        assert!(root.read_with(cx, |root, _| root.tab_sort.sort.dragging()));
+
+        let rest: Vec<Value> = ["s1", "s3", "s4"].iter().map(|id| json!({"sessionId": id})).collect();
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!()
+            };
+            live.machines.list = vec![serde_json::from_value(machine_of(&rest)).unwrap()].into();
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("tab-s2").is_none());
+
+        let to = s1.center() - point(px(10.), px(0.));
+        cx.simulate_mouse_move(to, held, none);
+        cx.simulate_mouse_move(to, held, none);
+        assert_eq!(tab(cx, "s4").origin, s1.origin);
+        cx.simulate_mouse_up(to, MouseButton::Left, none);
+        assert_eq!(saved(&path), BTreeMap::from([(repo(), ids(&["s4", "s1", "s3"]))]));
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    // 4rtofl/Gasho.Epic#1524: gpui calls no `on_mouse_up` after a key until the mouse moves or is pressed, so the
+    // button let go after Esc is not heard.
+    #[test]
+    fn the_first_click_after_a_tab_s_drag_ended_by_esc_opens_the_tab_clicked() {
+        let path = config_file(BTreeMap::new());
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &path, &S, 1400.);
+        let (none, held) = (Modifiers::none(), Some(MouseButton::Left));
+        let (s2, s3) = (tab(cx, "s2"), tab(cx, "s3"));
+        cx.simulate_mouse_down(s3.center(), MouseButton::Left, none);
+        cx.simulate_mouse_move(s2.center(), held, none);
+        cx.simulate_mouse_move(s2.center(), held, none);
+        assert!(root.read_with(cx, |root, _| root.tab_sort.sort.dragging()));
+        cx.simulate_keystrokes("escape");
+        assert!(!root.read_with(cx, |root, _| root.tab_sort.sort.dragging()));
+        assert!(cx.update(|window, _| window.last_input_was_keyboard()));
+        cx.simulate_mouse_up(s2.center(), MouseButton::Left, none);
+        settle(&root, cx);
+
+        let s2 = tab(cx, "s2");
+        cx.simulate_click(point(s2.left() + px(16.), s2.center().y), none);
+        let opened = root.read_with(cx, |root, _| {
+            let Screen::Connected(live) = &root.screen else {
+                unreachable!()
+            };
+            matches!(&live.route, Route::Session { session_id, .. } if session_id == "s2")
+        });
+        assert!(opened, "the tab clicked opens");
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
     #[test]
     fn a_tab_dragged_while_the_window_goes_to_the_back_is_let_go_where_it_is() {
         let path = config_file(BTreeMap::new());
