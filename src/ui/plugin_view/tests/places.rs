@@ -7,6 +7,7 @@
 //! answered for by the test.
 
 use gasho_gpui::plugin::PluginAt;
+use gasho_gpui::plugin_views::PagePlace;
 
 use super::super::super::SidePanel;
 use super::*;
@@ -259,6 +260,48 @@ fn the_tabs_a_plugin_lists_for_a_worktree_open_its_view_and_are_marked() {
     let again = asked.iter().find(|wire| wire["place"] == "worktree-tabs").unwrap();
     gives(&root, again, json!({"nodes": [worktree_tab("一覧", "b")]}), cx);
     assert!(bounds(a, cx).is_none() && bounds(b, cx).is_some());
+}
+
+/// 4rtofl/Gasho.GPUI#852 (5): a page with the layout "full" takes all of the page's place, with neither its margins nor
+/// its label, which shows while the view has nothing in it; another page has both.
+#[gpui::test]
+fn a_full_page_has_no_margins_and_no_title(app: &mut TestAppContext) {
+    let pages =
+        json!({"page": [{"id": "wide", "label": "広い", "layout": "full"}, {"id": "plain", "label": "ふつう"}]});
+    let (root, cx, sent) = screen(app, json!({}), json!([kit("kit", pages)]));
+    let open = |id: &str, tree: Value, cx: &mut VisualTestContext| {
+        let place = PagePlace {
+            plugin: "kit".into(),
+            page: id.into(),
+            ..PagePlace::default()
+        };
+        root.update(cx, |root, cx| root.go(Route::Plugin(place), cx));
+        redraw(&root, cx);
+        let wire = loop {
+            let wire = sent().expect("the page is asked for");
+            if wire["type"] == "plugin.view.render" {
+                break wire;
+            }
+        };
+        draws(&root, &wire, tree, cx);
+        redraw(&root, cx);
+        (bounds("plugin-page", cx).unwrap(), bounds("plugin-page-title", cx))
+    };
+    // Where the button that is all of the view is.
+    let of_view = |cx: &mut VisualTestContext| {
+        let view = root.update(cx, |root, _| {
+            root.live_mut().unwrap().plugin_views.all().next().unwrap().clone()
+        });
+        control(&view, "button", "a", cx)
+    };
+    let (page, title) = open("wide", one(button("いっぱい", "a")), cx);
+    assert_eq!(of_view(cx).origin, page.origin);
+    assert_eq!(title, None);
+    let (page, title) = open("plain", one(button("ふつうの", "a")), cx);
+    let view = of_view(cx);
+    assert!(view.left() > page.left() && view.top() > title.unwrap().bottom());
+    let (_, title) = open("wide", json!({"nodes": []}), cx);
+    assert!(title.is_some());
 }
 
 const GITHUB: &str = "https://github.com/4rtofl/demo";

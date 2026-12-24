@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::{Mutex, PoisonError};
 
+use gasho_gpui::plugin::Layout;
 use gasho_gpui::plugin_views::{self, Contributed, DrawnOn, PagePanel, PagePlace, ViewFor, ViewKey, ViewOpen};
 use gpui::{
     AnyElement, App, Bounds, Context, Entity, FocusHandle, FontWeight, ScrollHandle, SharedString, WeakEntity, Window,
@@ -156,8 +157,20 @@ impl Placed {
         self.plan.machines.len() > 1
     }
 
+    /// Whether it is a page that takes all of the screen, with no margins (gasho-plugin.json `layout` "full").
+    fn full(&self) -> bool {
+        (self.plan.views.first()).is_some_and(|one| one.item.contribution.layout == Some(Layout::Full))
+    }
+
+    /// Whether its views have nothing to show now, and are not only on their way.
+    fn empty(&self, cx: &App) -> bool {
+        !self.picks() && self.views.iter().all(|(_, view)| view.read(cx).empty())
+    }
+
     /// The select of the working server, the views and what is over them, or why there are none.
     pub(super) fn body(&self, at: At, root: &WeakEntity<Root>, cx: &App) -> gpui::Div {
+        // Without the place's margins, what is beside the views keeps its own.
+        let full = self.full();
         let picker = self.picks().then(|| {
             let options = (self.plan.machines.iter())
                 .map(|(_, name)| SelectOption::new(name.clone()))
@@ -168,6 +181,7 @@ impl Placed {
                 root.update(cx, |root, cx| root.pick_page_machine(at, i, cx)).ok();
             };
             div()
+                .when(full, |b| b.px_4().pt_3())
                 .flex()
                 .items_center()
                 .gap_2()
@@ -185,6 +199,7 @@ impl Placed {
         let views = self.views.iter().map(|(heading, view)| {
             div()
                 .w_full()
+                .when(full && heading.is_some(), |b| b.p_4())
                 .flex()
                 .flex_col()
                 .gap_2()
@@ -676,11 +691,18 @@ pub(super) fn in_rooms(views: &Views, root: &Entity<Root>, cx: &App) -> Vec<AnyE
     let rooms = [At::Page, At::Panel].into_iter().filter_map(|at| {
         let placed = pages.at(at)?;
         let body = placed.body(at, &root, cx);
-        let content = if at == At::Page {
-            let title = div()
+        let title = || {
+            div()
+                .debug_selector(|| "plugin-page-title".into())
                 .tw_text_xl()
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(placed.plan.title.clone());
+                .child(placed.plan.title.clone())
+        };
+        let content = if at == At::Page && placed.full() {
+            // Its label shows only where the view leaves nothing else to see.
+            let title = placed.empty(cx).then(|| title().px_4().py_3());
+            div().w_full().flex().flex_col().children(title).child(body)
+        } else if at == At::Page {
             div()
                 .w_full()
                 .max_w(px(PAGE_WIDTH))
@@ -689,7 +711,7 @@ pub(super) fn in_rooms(views: &Views, root: &Entity<Root>, cx: &App) -> Vec<AnyE
                 .flex()
                 .flex_col()
                 .gap_6()
-                .child(title)
+                .child(title())
                 .child(body)
         } else {
             div().w_full().p_4().child(body)

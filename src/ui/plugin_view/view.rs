@@ -246,6 +246,11 @@ impl PluginView {
         self.trouble.is_some() || self.tree.as_ref().is_some_and(|tree| !tree.is_empty())
     }
 
+    /// Whether its tree is there, with nothing in it.
+    pub(super) fn empty(&self) -> bool {
+        self.tree.is_some() && !self.shows()
+    }
+
     /// Its text fields.
     pub(super) fn fields(&self) -> Vec<Entity<TextInput>> {
         self.fields.values().map(|field| field.input.clone()).collect()
