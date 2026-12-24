@@ -260,6 +260,8 @@ impl Element for MonoText {
 mod tests {
     use gpui::{Hsla, font};
 
+    use gasho_gpui::trial::NOT_ON_WEB;
+
     use super::*;
 
     fn run(len: usize, family: &'static str) -> TextRun {
@@ -313,7 +315,7 @@ mod tests {
         );
     }
 
-    /// The characters of the app's own text: its source without the comments and the tests.
+    /// The characters of the app's own text: its source without the comments, the tests and the names of the languages.
     fn drawn(dir: &std::path::Path, found: &mut std::collections::BTreeMap<char, String>) {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
@@ -323,7 +325,8 @@ mod tests {
             } else if name.ends_with(".rs") && !name.ends_with("tests.rs") {
                 let source = std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
                 let app = source.split("#[cfg(test)]\nmod tests {").next().unwrap();
-                for line in app.lines().filter(|line| !line.trim_start().starts_with("//")) {
+                let lines = app.lines().filter(|line| !line.trim_start().starts_with("//"));
+                for line in lines.filter(|line| !line.contains("= language!(")) {
                     let code = line.split(" // ").next().unwrap();
                     for c in code.chars().filter(|c| !c.is_ascii()) {
                         found.entry(c).or_insert_with(|| path.display().to_string());
@@ -353,6 +356,20 @@ mod tests {
             &mut found,
         );
         assert!(found.contains_key(&'✻'), "the source is read");
+        for language in LANGUAGES.iter().filter(|language| !NOT_ON_WEB.contains(&language.tag)) {
+            let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("locales")
+                .join(language.tag);
+            let mut texts = language.name.to_owned();
+            let files = std::fs::read_dir(folder).unwrap().map(|file| file.unwrap().path());
+            for file in files.filter(|file| file.extension().is_some_and(|extension| extension == "ftl")) {
+                let file = std::fs::read_to_string(file).unwrap();
+                texts.extend(file.lines().filter(|line| !line.starts_with('#')));
+            }
+            for c in texts.chars().filter(|c| !c.is_ascii()) {
+                found.entry(c).or_insert_with(|| language.tag.into());
+            }
+        }
         // What the agents write in their replies.
         for c in "✔✘❯➜➤⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏".chars() {
             found.insert(c, "a reply".into());

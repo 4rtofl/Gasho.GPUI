@@ -87,5 +87,6 @@ description: Gasho.GPUI の画面に出す文（ボタン・見出し・説明�
 6. `src/working/phrases.txt` の終わりに、作業中に出る語（「考え中」など）を足します。先頭の 6 言語の並びは変えません（日本語の画面が、その並びで選びます）
 7. OS の言語のタグが、地域や文字の種類で分かれるときは、`src/i18n.rs` の `as_named_here` に足します
 8. アプリのフォントに無い文字は、macOS と Windows では OS のフォントで出ます。中国語のように、日本語の字形で出てしまう言語は、`src/ui/fonts.rs` の `of_the_os` に OS のフォントを足します
+9. ページで動く Gasho Canary は OS のフォントを使えません。アプリのフォントにその言語の文字が無いと、`src/ui/fonts.rs` の試験 `the_fonts_of_the_web_have_every_symbol_the_app_draws` が落ちます。フォントは足さず、`src/trial/canary.rs` の `NOT_ON_WEB` にタグを足し、`LANGUAGES` のその行に `#[cfg(not(target_family = "wasm"))]` を付けます
 
 検査は `locales/` のフォルダーを読むので、変えずに済みます。`src/working/phrases.txt` は検査が見ないので、忘れると英語で出ます。

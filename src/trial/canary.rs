@@ -76,8 +76,8 @@ pub const MODEL_CATALOG: bool = true;
 pub const GITHUB_REF_CARDS: bool = true;
 
 /// display-language (4rtofl/Gasho.Epic#1286, 4rtofl/Gasho.Epic#1291): the languages the screens can be in, picked in
-/// 設定 › 表示, in the order of their own names, the Latin letters first.
-pub static LANGUAGES: [&Language; 30] = [
+/// 設定 › 表示, in the order of their own names, the Latin letters first. The web has all but [`NOT_ON_WEB`].
+pub static LANGUAGES: [&Language; OFFERED] = [
     &i18n::INDONESIAN,
     &i18n::MALAY,
     &i18n::CZECH,
@@ -101,14 +101,27 @@ pub static LANGUAGES: [&Language; 30] = [
     &i18n::GREEK,
     &i18n::RUSSIAN,
     &i18n::UKRAINIAN,
+    #[cfg(not(target_family = "wasm"))]
     &i18n::HINDI,
+    #[cfg(not(target_family = "wasm"))]
     &i18n::BENGALI,
+    #[cfg(not(target_family = "wasm"))]
     &i18n::THAI,
     &i18n::KOREAN,
     &i18n::JAPANESE,
     &i18n::SIMPLIFIED_CHINESE,
     &i18n::TRADITIONAL_CHINESE,
 ];
+
+/// …and the tags of those the web does not offer: the app's fonts have none of their letters, and there it cannot draw
+/// with the OS's (`ui/fonts.rs`).
+pub const NOT_ON_WEB: [&str; 3] = ["hi", "bn", "th"];
+
+const OFFERED: usize = if cfg!(target_family = "wasm") {
+    30 - NOT_ON_WEB.len()
+} else {
+    30
+};
 
 /// session-stopped-reaction (4rtofl/Gasho.Epic#1251): what is said of an automation that starts when a session stopped
 /// ([`crate::automation::AutomationTrigger::Session`]): how it stops, the id of its text…
