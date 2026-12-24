@@ -24,7 +24,7 @@ use super::super::tooltip;
 use super::inputs::turned_on;
 use super::layout::WHOLE;
 use super::texts::on_color;
-use super::{Act, ButtonStyle, Drawing, Kept, NodeId, Tree, marked_button, plugin_icon, small_button};
+use super::{Act, ButtonStyle, Drawing, Kept, NodeId, Tree, marked_button, plugin_icon, small_button, words_color};
 
 /// Where the small windows and the dialog are drawn among what is deferred: with the popovers of the app, under the
 /// question a press asks, which can be asked from them. Of one priority, gpui draws them in the order they were deferred:
@@ -201,6 +201,15 @@ impl Drawing {
             .min_h(self.button_height(id))
             .when(words.is_empty() && of.style == ButtonStyle::Ghost, |b| b.px(px(4.)))
             .when(of.open, |b| turned_on(b, of.style))
+            // With words alone it would look like a button that does something at once.
+            .when(!alone, |b| {
+                let name = format!("{}-opens", self.id(of.what, id));
+                b.child(div().flex().flex_none().debug_selector(move || name).child(icon(
+                    "chevron-down",
+                    14.,
+                    alpha(words_color(of.style), 0x99),
+                )))
+            })
             .when_some(says.map(str::to_owned), |b, says| b.tooltip(tooltip::text(says)))
     }
 
