@@ -169,6 +169,37 @@ fn what_the_message_box_holds_is_kept_over_the_keyboard() {
     }
 }
 
+// 完了の条件 11: the instruction being read, said over the conversation, is not said over the files in a message box as
+// high as the conversation.
+#[test]
+fn the_instruction_being_read_is_not_said_over_a_message_box_as_high_as_the_conversation() {
+    let lines: Vec<String> = (0..200).map(|i| format!("{i} 行目")).collect();
+    let entries = vec![
+        json!({"uuid": "e0", "role": "user", "blocks": [{"type": "text", "text": "直して"}]}),
+        json!({"uuid": "a0", "role": "assistant", "blocks": [{"type": "text", "text": lines.join("\n\n")}]}),
+    ];
+    let mut app = TestAppContext::single();
+    let (root, cx) = window_saying(&mut app, true, entries);
+    root.update(cx, |root, _| {
+        root.detail_mut().expect("the session is open").scroll_to_bottom()
+    });
+    let opens = |cx: &mut VisualTestContext| {
+        settle(&root, cx);
+        let pill = laid(cx, "sent-prompts-pill").center();
+        tap(cx, pill);
+        settle(&root, cx);
+        let open = root.read_with(cx, |root, _| root.popover == Some(Popover::SentPrompts));
+        root.update(cx, |root, _| root.popover = None);
+        open
+    };
+    see(&root, cx, KEYBOARD);
+    assert!(opens(cx), "it is there to touch");
+    fill(&root, cx, 5, 30);
+    assert!(!opens(cx), "the files are under it");
+    see(&root, cx, HEIGHT - FOOT);
+    assert!(opens(cx), "it comes back with the room");
+}
+
 // 完了の条件 2 and 10: with room for it, and elsewhere, the message is as high as it was.
 #[test]
 fn a_long_message_is_as_high_as_before_where_there_is_room() {

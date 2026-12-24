@@ -224,6 +224,46 @@ fn a_long_press_on_the_registration_s_code_pastes_it() {
     );
 }
 
+// 完了の条件 5: a long press opens its menu in place of the one another opened.
+#[test]
+fn a_long_press_closes_the_menu_another_opened() {
+    let hold = |root: &Entity<Root>, cx: &mut VisualTestContext, at: Point<Pixels>| {
+        press_long(cx, at);
+        send(cx, TouchPhase::Ended, at);
+        settle(root, cx);
+    };
+    let mut app = TestAppContext::single();
+    let (root, cx) = registering(&mut app, true, None);
+    let name = root.read_with(cx, |root, _| root.inputs[NAME].clone());
+    let at = name
+        .read_with(cx, |name, _| name.bounds())
+        .expect("it is drawn")
+        .center();
+    hold(&root, cx, at);
+    laid(cx, "input-menu-copy");
+    let code = laid(cx, "register-code");
+    hold(&root, cx, code.origin + point(px(10.), px(10.)));
+    laid(cx, "input-menu-paste");
+    assert!(
+        cx.debug_bounds("input-menu-copy").is_none(),
+        "the name's menu goes as the code's opens"
+    );
+
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, true, 0);
+    let tab = laid(cx, "tab-s2").center();
+    hold(&root, cx, tab);
+    laid(cx, "context-menu");
+    let message = laid(cx, "message-input").center();
+    hold(&root, cx, message);
+    laid(cx, "input-menu");
+    assert!(cx.debug_bounds("context-menu").is_none(), "the tab's menu goes");
+    assert!(root.read_with(cx, |root, _| root.menu.is_none()));
+    hold(&root, cx, tab);
+    laid(cx, "context-menu");
+    assert!(cx.debug_bounds("input-menu").is_none(), "the message's menu goes");
+}
+
 // 完了の条件 10, of 5.
 #[test]
 fn a_long_press_on_the_registration_s_code_opens_nothing_on_a_device_not_used_by_touch() {
