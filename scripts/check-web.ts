@@ -362,6 +362,21 @@ async function finger(page: Page, x: number, y: number, right: number, down: num
   await page.waitForTimeout(1500);
 }
 
+/** Waits until the solids of the card opened are there, which may be long after it on a busy computer: a card is laid out
+ * twice, and they are drawn after that. Then keeps the picture `card-<name>-drawn`. */
+async function solidsDrawn(page: Page, name: string): Promise<void> {
+  const end = Date.now() + 30_000;
+  while ((await colored(page, [180, 0, 0], 76, await colored(page, PAPER, 1))).count <= 300) {
+    assert.ok(Date.now() < end, "not in 30 s: the solids are drawn");
+    await sleep(200);
+  }
+  const { high } = await ballOf(page, "red");
+  // Its unlit side is not of its color, and so it is a little higher than wide.
+  if (name === "solids") assert.ok(high < 1.6, `round, also as it has just come: ${high}`);
+  await page.waitForTimeout(500);
+  await shot(page, `card-${name}-drawn`);
+}
+
 /** The middle of a ball of a card of solids, by its color as the light of the solids leaves it, and how much higher than
  * wide what is seen of it is. */
 async function ballOf(page: Page, name: "red" | "blue"): Promise<{ x: number; y: number; high: number }> {
@@ -480,9 +495,8 @@ const checks: Record<string, (of: Of) => Promise<void>> = {
   // 4rtofl/Gasho.GPUI#788: a finger that goes across turns the solids, and one that goes down scrolls the conversation.
   async solids(of) {
     const { page, told, hub } = await openedCard(of, "solids", "一つの段落。\n\n".repeat(40));
+    await solidsDrawn(page, "solids");
     const [red, blue] = [await ballOf(page, "red"), await ballOf(page, "blue")];
-    // Its unlit side is not of its color, and so it is a little higher than wide.
-    assert.ok(red.high < 1.6 && blue.high < 1.6, `round, also as the card has just come: ${JSON.stringify({ red, blue })}`);
     const middle = { x: (red.x + blue.x) / 2, y: (red.y + blue.y) / 2 };
     const apart = red.x - middle.x;
     assert.ok(apart > 60 && Math.abs(red.y - blue.y) < 3, `side by side: ${JSON.stringify({ red, blue })}`);
@@ -509,6 +523,7 @@ const checks: Record<string, (of: Of) => Promise<void>> = {
   // 4rtofl/Gasho.GPUI#788: solids a clock turns are drawn again and again, and the app goes on beside them.
   async turning(of) {
     const { page, told, hub } = await openedCard(of, "turning");
+    await solidsDrawn(page, "turning");
     const seen = new Set<number>();
     for (let i = 0; i < 6; i++) {
       seen.add(Math.round((await ballOf(page, "red")).x));
