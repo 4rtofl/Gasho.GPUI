@@ -929,7 +929,7 @@ impl ViewOpen {
             session,
             worktree,
             selected_text: pick.map(|p| p.selected.clone()),
-            reply_text: pick.map(|p| p.reply.clone()).or_else(|| self.reply.clone()),
+            reply_text: pick.map(|p| p.reply.clone()),
             text_before: pick.map(|p| p.before.clone()),
             text_after: pick.map(|p| p.after.clone()),
             file_path: self.file_path.clone(),
