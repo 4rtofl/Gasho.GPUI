@@ -375,7 +375,9 @@ fn what_is_beside_a_title_leaves_it_its_width(app: &mut TestAppContext) {
     let end = s.right();
 
     changes(&root, &view, &sent, titled(long), cx);
-    let [_, s, d] = bounds(&view, cx);
+    place_wide(&root, &view, 280., cx);
+    place_wide(&root, &view, 280., cx);
+    let [left, s, d] = bounds(&view, cx);
     let title = control(&view, "disclosure", "disclosure", cx);
     assert_eq!([s.left(), d.left()], [left.left(); 2]);
     assert!(s.top() > left.bottom() && d.top() >= title.bottom());
