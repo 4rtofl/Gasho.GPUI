@@ -5,7 +5,7 @@
 mod common;
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gasho_gpui::config::{self, Config, Device, PATH_VAR, PanelFlags, Sidebar, resolve_path};
 use gasho_gpui::edition;
@@ -455,4 +455,162 @@ fn saves_when_the_reactions_were_opened_and_the_one_opened_last() {
     );
     assert_eq!(json["reactionsLast"], "m1/a1");
     assert_eq!(config::load(&path).unwrap(), Some(opened));
+}
+
+/// Longer than the files a process of [`save_without_room`] can write.
+fn long() -> Config {
+    Config {
+        home_tile_order: vec!["tile".repeat(1024)],
+        ..paired()
+    }
+}
+
+/// What the folder `dir` holds.
+fn names(dir: &Path) -> Vec<String> {
+    let entries = std::fs::read_dir(dir).unwrap();
+    let mut names: Vec<String> = entries.map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    names.sort();
+    names
+}
+
+/// Names the file to [`saves_without_room`].
+#[cfg(unix)]
+const SAVE_TO: &str = "GASHO_TEST_SAVE_TO";
+
+/// Saves [`long`] at `path` in a process of its own, whose files end after a block or two: the write after that kills
+/// it, or fails as on a full disk once `trap` ignores the signal.
+#[cfg(unix)]
+fn save_without_room(path: &Path, trap: &str) -> std::process::Output {
+    std::process::Command::new("sh")
+        .arg("-c")
+        .arg(format!(
+            r#"ulimit -c 0; ulimit -f 1; {trap} exec "$0" --exact saves_without_room --ignored"#
+        ))
+        .arg(std::env::current_exe().unwrap())
+        .env(SAVE_TO, path)
+        .output()
+        .unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "save_without_room runs it, in a process of its own"]
+fn saves_without_room() {
+    let path = std::env::var_os(SAVE_TO).expect("run by save_without_room");
+    let error = config::save(Path::new(&path), &long()).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::FileTooLarge, "{error}");
+}
+
+// 4rtofl/Gasho.Epic#1246: the file was emptied before it was written.
+#[cfg(unix)]
+#[test]
+fn an_app_killed_as_it_saves_leaves_the_file_as_it_was_and_the_next_save_goes_through() {
+    use std::os::unix::{fs::PermissionsExt, process::ExitStatusExt};
+
+    let dir = common::temp_dir("killed");
+    let path = dir.join("gpui.json");
+    config::save(&path, &paired()).unwrap();
+    let killed = save_without_room(&path, "");
+    assert_eq!(killed.status.signal(), Some(libc::SIGXFSZ), "{killed:?}");
+    assert_eq!(config::load(&path).unwrap(), Some(paired()));
+
+    let mut left = names(&dir);
+    left.retain(|name| name != "gpui.json");
+    assert_eq!(left.len(), 1, "what it had written, beside the file: {left:?}");
+    let mode = std::fs::metadata(dir.join(&left[0])).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600, "the token is in it");
+
+    config::save(&path, &long()).unwrap();
+    assert_eq!(config::load(&path).unwrap(), Some(long()));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_save_that_fails_says_why_and_leaves_the_file_as_it_was_and_nothing_beside_it() {
+    let dir = common::temp_dir("no-room");
+    let path = dir.join("gpui.json");
+    config::save(&path, &paired()).unwrap();
+    let failed = save_without_room(&path, "trap '' XFSZ;");
+    assert!(failed.status.success(), "{failed:?}");
+    assert_eq!(config::load(&path).unwrap(), Some(paired()));
+    assert_eq!(names(&dir), ["gpui.json"]);
+}
+
+// As dotfiles are kept: the link is the user's, and the file it leads to is written, made first when it is not there.
+#[cfg(unix)]
+#[test]
+fn a_link_to_the_file_stays_a_link() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let dir = common::temp_dir("link");
+    let (path, kept) = (dir.join("gasho/gpui.json"), dir.join("dotfiles/gpui.json"));
+    for file in [&path, &kept] {
+        std::fs::create_dir(file.parent().unwrap()).unwrap();
+    }
+    symlink("../dotfiles/gpui.json", &path).unwrap();
+    for config in [paired(), long()] {
+        config::save(&path, &config).unwrap();
+        assert!(std::fs::symlink_metadata(&path).unwrap().is_symlink());
+        let written = std::fs::symlink_metadata(&kept).unwrap();
+        assert!(written.is_file());
+        assert_eq!(written.permissions().mode() & 0o777, 0o600);
+        assert_eq!(config::load(&kept).unwrap(), Some(config));
+    }
+    assert_eq!(names(path.parent().unwrap()), ["gpui.json"]);
+    assert_eq!(names(kept.parent().unwrap()), ["gpui.json"]);
+
+    let around = dir.join("around.json");
+    symlink("around.json", &around).unwrap();
+    assert!(config::save(&around, &paired()).is_err(), "a link to itself");
+}
+
+#[cfg(unix)]
+#[test]
+fn saves_at_once_never_mix() {
+    let dir = common::temp_dir("at-once");
+    let path = dir.join("gpui.json");
+    let configs: Vec<Config> = (1..=4)
+        .map(|n| Config {
+            home_tile_order: vec![n.to_string().repeat(n * 2000)],
+            ..paired()
+        })
+        .collect();
+    config::save(&path, &configs[0]).unwrap();
+    std::thread::scope(|scope| {
+        let path = &path;
+        let saves: Vec<_> = configs
+            .iter()
+            .map(|config| scope.spawn(move || (0..25).for_each(|_| config::save(path, config).unwrap())))
+            .collect();
+        while saves.iter().any(|save| !save.is_finished()) {
+            let read = config::load(path).unwrap().expect("always there");
+            assert!(configs.contains(&read), "one of them, whole");
+        }
+    });
+    assert_eq!(names(&dir), ["gpui.json"]);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_file_another_program_holds_is_replaced_only_if_that_program_lets_it_be_renamed() {
+    use std::os::windows::fs::OpenOptionsExt;
+    // FILE_SHARE_READ and FILE_SHARE_WRITE without FILE_SHARE_DELETE, as C's `fopen` opens a file.
+    const NOT_RENAMED: u32 = 0x1 | 0x2;
+
+    let dir = common::temp_dir("held");
+    let path = dir.join("gpui.json");
+    config::save(&path, &paired()).unwrap();
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(NOT_RENAMED)
+        .open(&path)
+        .unwrap();
+    config::save(&path, &long()).unwrap_err();
+    assert_eq!(config::load(&path).unwrap(), Some(paired()));
+    assert_eq!(names(&dir), ["gpui.json"]);
+    drop(held);
+
+    let _held = std::fs::File::open(&path).unwrap();
+    config::save(&path, &long()).unwrap();
+    assert_eq!(config::load(&path).unwrap(), Some(long()));
 }

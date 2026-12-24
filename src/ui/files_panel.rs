@@ -322,6 +322,10 @@ impl Files {
             .collect();
     }
 
+    pub(super) fn forget_drafts(&mut self) {
+        self.drafts.clear();
+    }
+
     fn prune_draft(&mut self, key: &FileKey, cx: &App) {
         if self.drafts.get(key).is_some_and(|draft| !draft.dirty(cx)) && !self.saving(key) {
             self.drafts.remove(key);
@@ -718,6 +722,7 @@ impl Root {
         .detach();
     }
 
+    /// The registration ended: what is written in the files stays, until [`Files::forget_drafts`].
     pub(super) fn panel_file_logout(&mut self, cx: &mut Context<Self>) {
         self.files.release_image(cx);
         // The graphs read are the account's; how its branches are shown is this machine's.
@@ -726,8 +731,31 @@ impl Root {
         self.files = Files {
             wrap: self.files.wrap,
             source: self.files.source,
+            drafts: std::mem::take(&mut self.files.drafts),
             ..Files::default()
         };
+    }
+
+    /// Edits the file at `path` of the session s1 of m1 into `text`, not saved.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn write_file_for_test(&mut self, path: &str, text: &str, cx: &mut Context<Self>) {
+        let key = FileKey {
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            path: path.into(),
+        };
+        self.start_draft(key.clone(), EditableText::new(""), None, cx);
+        self.files.drafts[&key]
+            .input
+            .update(cx, |input, cx| input.set_text(text, cx));
+    }
+
+    /// What the file at `path` of the session s1 of m1 was edited into, while it is not saved.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn file_written_for_test(&self, path: &str, cx: &App) -> Option<String> {
+        (self.files.drafts.iter())
+            .find(|(key, _)| key.machine == "m1" && key.session_id == "s1" && key.path == path)
+            .map(|(_, draft)| draft.input.read(cx).text().to_owned())
     }
 
     /// Writes how the file panel shows its text into `gpui.json`.

@@ -10,7 +10,8 @@ use gasho_gpui::plugin::{
     ABSORBED_NOTE, CatalogPlugin, PluginCatalog, PluginDaemonState, PluginGenre, PluginInfo, PluginTab, SettingKind,
     Tone, UpdateAll, UpdateTarget, WEB_PART_NOTE, api_supported, available, by_genre, compare_versions, enabled_themes,
     filter_entries, genre_name, genre_of, installed, monogram, not_in_catalog, parse_number, permissions_text,
-    plugin_entries, plugin_note, setting_text, setting_value, status_of, tab_counts, update_targets, updates_of,
+    plugin_entries, plugin_note, setting_text, setting_value, status_of, step_number, tab_counts, update_targets,
+    updates_of,
 };
 use gasho_gpui::state::{ClientToHub, HubToClient, Machines};
 use serde_json::{Value, json};
@@ -119,6 +120,54 @@ fn a_typed_number_is_sent_as_a_whole_number_when_it_is_one() {
     assert!(parse_number("abc").is_err());
     assert!(parse_number("NaN").is_err());
     assert!(parse_number("inf").is_err());
+}
+
+// HTML's `stepUp` and `stepDown`, by which the browser takes ↑ and ↓ in gasho-web's `<input type="number">`.
+#[test]
+fn an_arrow_steps_a_typed_number_as_a_browser_does() {
+    let kind = |bounds: Value| -> SettingKind { serde_json::from_value(bounds).unwrap() };
+    // The field, what was saved, what ↑ makes of it and what ↓ does (None: as it is).
+    type Case = (&'static str, &'static str, Option<&'static str>, Option<&'static str>);
+    let check = |kind: &SettingKind, cases: &[Case]| {
+        for (typed, saved, up, down) in cases {
+            assert_eq!(step_number(kind, typed, saved, true).as_deref(), *up, "↑ {typed:?}");
+            assert_eq!(step_number(kind, typed, saved, false).as_deref(), *down, "↓ {typed:?}");
+        }
+    };
+    check(
+        &kind(json!({"type": "number", "min": 100, "max": 1050, "step": 100})),
+        &[
+            ("800", "800", Some("900"), Some("700")),
+            // Between two steps, to the one on that side.
+            ("850", "800", Some("900"), Some("800")),
+            // None past the least and the most, and the most is not on a step.
+            ("1000", "800", None, Some("900")),
+            ("100", "800", Some("200"), None),
+            ("50", "800", Some("100"), None),
+            ("5000", "800", None, Some("1000")),
+            // Nothing typed, or no number, is 0.
+            ("", "800", Some("100"), None),
+            ("x", "800", Some("100"), None),
+        ],
+    );
+    // By 1 where it says none, from the number saved where it has no least.
+    check(
+        &kind(json!({"type": "number"})),
+        &[
+            ("5", "5", Some("6"), Some("4")),
+            ("2.5", "2.5", Some("3.5"), Some("1.5")),
+            ("0", "0", Some("1"), Some("-1")),
+        ],
+    );
+    // No more digits than the step has: 0.2 and 0.1 are 0.3.
+    check(
+        &kind(json!({"type": "number", "min": 0, "max": 1, "step": 0.1})),
+        &[
+            ("0.2", "0.2", Some("0.3"), Some("0.1")),
+            ("0.9", "0.2", Some("1"), Some("0.8")),
+        ],
+    );
+    check(&kind(json!({"type": "string"})), &[("5", "5", None, None)]);
 }
 
 #[test]
@@ -663,6 +712,36 @@ fn a_card_has_what_the_parts_of_plugin_api_2_ask_too() {
     );
 }
 
+// 4rtofl/Gasho.GPUI#838, in the same words as gasho-web's `PERMISSION_NAMES`: the permissions of plugin API 2.1 are said
+// in words before the plugin is added (CatalogPlugin::asks) and on its card, and one this app does not know as it is.
+#[test]
+fn the_permissions_of_plugin_api_2_1_are_said_in_words_and_an_unknown_one_as_it_is() {
+    let wasm = json!({"api": "2.1", "daemon": "daemon.wasm", "permissions": ["github.read", "github.write", "files.read",
+        "session.read", "session.ask", "future.permission"]});
+    let said = "権限：GitHub を読む、GitHub に書き込む、リポジトリのファイルを読む、セッションの会話を読む、\
+                セッションの写しに質問する、future.permission";
+    let catalog: PluginCatalog = serde_json::from_value(json!({"repo": "r", "checkedAt": 1, "plugins": [
+        {"id": "reader", "version": "1.0.0", "api": "1.21", "wasm": wasm.clone()}]}))
+    .unwrap();
+    assert_eq!(
+        permissions_text(&catalog.plugins[0].asks()).as_deref(),
+        Some(said),
+        "before it is added"
+    );
+    let infos = [info(
+        json!({"id": "reader", "manifest": {"name": "Reader", "version": "1.0.0", "wasm": wasm}}),
+    )];
+    for (what, infos) in [("in the catalog", &infos[..0]), ("installed", &infos[..])] {
+        let entries = plugin_entries(infos, Some(&catalog), &HashSet::new());
+        assert_eq!(entries.len(), 1, "{what}");
+        assert_eq!(
+            permissions_text(&entries[0].permissions).as_deref(),
+            Some(said),
+            "{what}"
+        );
+    }
+}
+
 #[test]
 fn a_tab_a_genre_and_the_words_of_the_search_box_narrow_the_cards() {
     let (infos, catalog) = grid_fixture();
@@ -736,6 +815,38 @@ fn what_is_to_know_of_a_plugin_comes_most_pressing_first() {
     );
 }
 
+#[test]
+fn a_plugin_of_plugin_api_2_is_read_with_its_components_and_contributions() {
+    let i = info(json!({
+        "id": "word-meaning", "enabled": true,
+        "manifest": {"id": "word-meaning", "version": "1.2.0", "api": "1.21",
+            "wasm": {"api": "2.0", "daemon": "daemon.wasm", "app": "app.wasm",
+                "contributes": {"answerSelection": [{"id": "meaning", "label": "意味を調べる", "icon": "book-open", "parts": ["app", "daemon", "hologram"]}]}}},
+        "components": [{"part": "app", "sha256": "ab", "size": 12}],
+        "daemon": {"m1": {"state": "running", "wasm": true}},
+        "hub": {"state": "running"},
+    }));
+    let wasm = i.manifest.wasm.as_ref().unwrap();
+    assert_eq!(wasm.app.as_deref(), Some("app.wasm"));
+    let c = &wasm.contributes["answerSelection"][0];
+    assert_eq!(
+        c.parts,
+        Some(vec![
+            gasho_gpui::plugin::PartKind::App,
+            gasho_gpui::plugin::PartKind::Daemon,
+            gasho_gpui::plugin::PartKind::Unknown
+        ])
+    );
+    assert_eq!(i.components[0].sha256, "ab");
+    assert_eq!(i.components[0].size, 12);
+    assert!(i.daemon["m1"].wasm);
+    assert_eq!(i.hub.as_ref().unwrap().state, PluginDaemonState::Running);
+    // A plugin of plugin API 1 only has none of them.
+    let old = info(json!({"id": "x", "daemon": {"m1": {"state": "running"}}}));
+    assert!(old.manifest.wasm.is_none() && old.components.is_empty() && old.hub.is_none());
+    assert!(!old.daemon["m1"].wasm);
+}
+
 // 4rtofl/Gasho.Epic#1239 (6-5), as gasho-web's `PLUGIN_API`: a plugin for plugin API 1.31 is added and updated as any
 // other, and the card of one for 1.32 says that this Gasho cannot use it.
 #[test]
@@ -763,4 +874,56 @@ fn a_plugin_for_plugin_api_1_31_can_be_used_and_one_for_1_32_cannot() {
     .unwrap();
     let targets = update_targets(&infos, Some(&catalog));
     assert_eq!(targets.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["new"]);
+}
+
+// 4rtofl/Gasho.GPUI#631's completion condition 10, as gasho-web's install dialog: the commands the parts of plugin API 2
+// may run are said before the plugin is added, and only when they ask to run commands ("process").
+#[test]
+fn the_commands_of_the_parts_of_plugin_api_2_are_said_only_when_they_ask_to_run_them() {
+    let catalog: PluginCatalog = serde_json::from_value(json!({"repo": "r", "checkedAt": 1, "plugins": [
+        {"id": "word", "version": "1.2.0", "api": "1.0", "wasm": {"api": "2.0", "permissions": ["process"],
+            "commands": ["claude", "git"]}},
+        {"id": "quiet", "version": "1.0.0", "api": "1.0", "wasm": {"api": "2.0", "permissions": ["session.input"],
+            "commands": ["git"]}},
+        {"id": "null", "version": "1.0.0", "api": "1.0", "wasm": {"permissions": ["process"], "commands": null}},
+        {"id": "old", "version": "1.0.0", "api": "1.0"}]}))
+    .unwrap();
+    let runs: Vec<(&str, Vec<&str>)> = catalog
+        .plugins
+        .iter()
+        .map(|p| (p.id.as_str(), p.runs().iter().map(String::as_str).collect()))
+        .collect();
+    assert_eq!(
+        runs,
+        [
+            ("word", vec!["claude", "git"]),
+            ("quiet", vec![]),
+            ("null", vec![]),
+            ("old", vec![]),
+        ]
+    );
+}
+
+// Gasho Canary draws the views of a plugin's parts of plugin API 2 (the trial feature wasm-plugins): its card does not
+// say that what it adds to the screens does not run here (WEB_PART_NOTE). Gasho draws none, and says it as before.
+#[test]
+fn only_gasho_canary_draws_the_views_of_the_parts_of_plugin_api_2() {
+    let plugin = |wasm: Value| {
+        info(
+            json!({"id": "word-meaning", "enabled": true, "manifest": {"name": "言葉の意味", "version": "1.2.0",
+            "api": "1.21", "web": {"answerSelection": []}, "wasm": wasm}}),
+        )
+    };
+    let drawn = plugin(json!({"api": "2.0", "daemon": "daemon.wasm", "app": "app.wasm",
+        "contributes": {"answerSelection": [{"id": "meaning", "label": "意味を調べる", "parts": ["app", "daemon"]}]}}));
+    assert_eq!(gasho_gpui::trial::draws_plugin_views(&drawn), cfg!(feature = "canary"));
+    // Nothing for a place this app draws in, or no parts of plugin API 2: nothing drawn, in either build.
+    let elsewhere = plugin(json!({"api": "2.0", "daemon": "daemon.wasm",
+        "contributes": {"sessionPanel": [{"id": "panel", "label": "パネル"}]}}));
+    assert!(!gasho_gpui::trial::draws_plugin_views(&elsewhere));
+    assert!(!gasho_gpui::trial::draws_plugin_views(&plugin(Value::Null)));
+    // A disabled plugin's views are not offered.
+    let mut disabled = drawn.clone();
+    disabled.enabled = false;
+    assert!(!gasho_gpui::trial::draws_plugin_views(&disabled));
 }
