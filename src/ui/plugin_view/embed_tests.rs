@@ -246,7 +246,11 @@ fn a_view_s_message_box_sends_to_its_session() {
     let view = showing(&root, &sent, of(&[message_input("i", "s2")]), cx);
     let at = control(&view, "field", "i", cx);
     click(&root, at, cx);
+    // 4rtofl/Gasho.Epic#998: the app does not end over what is written and not sent.
+    let unsent = |cx: &mut VisualTestContext| view.read_with(cx, |view, cx| view.written(cx));
+    assert!(!unsent(cx));
     cx.simulate_input("進めて");
+    assert!(unsent(cx));
     cx.simulate_keystrokes("enter");
     let wire = next(&sent, "session.input");
     assert_eq!(
@@ -254,6 +258,7 @@ fn a_view_s_message_box_sends_to_its_session() {
         (&json!("m1"), &json!("s2"), &json!("進めて"), &json!("p"))
     );
     assert_eq!(typed(&view, cx), "");
+    assert!(!unsent(cx), "sent");
     let answer = |wire: &Value, result: Value| json!({"type": "command.result", "machine": "m1", "requestId": wire["requestId"], "result": result});
     says(&root, answer(&wire, json!({"ok": true})), cx);
     assert_eq!(typed(&view, cx), "");
@@ -268,6 +273,7 @@ fn a_view_s_message_box_sends_to_its_session() {
     );
     redraw(&root, cx);
     assert_eq!(typed(&view, cx), "もう一つ");
+    assert!(unsent(cx), "it came back");
     assert!(written.drew("受け取れません"));
 }
 
