@@ -615,8 +615,7 @@ impl Root {
     }
 
     /// Esc: closes the list open in the view that has the keys, or else the bubble, or else the panel with the keys, or the
-    /// panel beside a plugin's page.
-    /// Whether it did.
+    /// panel beside a plugin's page. Whether it did.
     pub(super) fn escape_plugin_views(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
         let Some(views) = self.plugin_views() else {
             return false;
@@ -643,7 +642,8 @@ impl Root {
             return true;
         }
         let held = views.all().find(|view| view.read(cx).holds_lost_focus(window));
-        let Some(focus) = held.map(|view| view.read(cx).focus.clone()) else {
+        let around = (self.panel_over_focused(window, cx)).or_else(|| held.map(|view| view.read(cx).focus.clone()));
+        let Some(focus) = around else {
             return false;
         };
         if !self.focus.contains(&focus, window) {

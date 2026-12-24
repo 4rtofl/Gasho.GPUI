@@ -281,6 +281,31 @@ fn a_page_s_panel_is_beside_it_or_alone_in_a_narrow_window(app: &mut TestAppCont
     assert_eq!(panel_now(cx), None);
 }
 
+/// 4rtofl/Gasho.GPUI#843 (5): in a narrow window, whose panel is in the page's place, the keys go to the panel that a
+/// button of the page opened, and Esc goes back to the page.
+#[gpui::test]
+fn esc_closes_the_panel_a_button_of_the_page_opened_in_a_narrow_window(app: &mut TestAppContext) {
+    let (root, cx, sent) = with(app, json!([kanban()]));
+    cx.simulate_resize(size(px(600.), px(900.)));
+    go(&root, page("kanban", "board", &[]), cx);
+    let board = render(&sent);
+    let open = json!([{"type": "open-panel", "panel": "card", "params": {}}]);
+    asks(&root, &board, open, &sent, cx);
+    redraw(&root, cx);
+    assert!(cx.debug_bounds("plugin-page").is_none(), "the panel alone");
+    let card = loop {
+        let wire = render(&sent);
+        if wire["view"]["slot"] == "page-panel" {
+            break wire;
+        }
+    };
+    let card = view_of(&root, &card, cx);
+    assert!(cx.update(|window, cx| card.read(cx).focus.is_focused(window)));
+    cx.simulate_keystrokes("escape");
+    redraw(&root, cx);
+    assert!(cx.debug_bounds("plugin-page").is_some() && cx.debug_bounds("plugin-page-panel").is_none());
+}
+
 /// 4rtofl/Gasho.GPUI#843 (6): the detail of a plugin with a view of its settings shows it, and what is typed in its
 /// field reaches its part.
 #[gpui::test]

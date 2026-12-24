@@ -17,8 +17,8 @@ use std::sync::{Mutex, PoisonError};
 
 use gasho_gpui::plugin_views::{self, Contributed, DrawnOn, PagePanel, PagePlace, ViewFor, ViewKey, ViewOpen};
 use gpui::{
-    AnyElement, App, Bounds, Context, Entity, FontWeight, ScrollHandle, SharedString, WeakEntity, Window, div, point,
-    prelude::*, px, size,
+    AnyElement, App, Bounds, Context, Entity, FocusHandle, FontWeight, ScrollHandle, SharedString, WeakEntity, Window,
+    div, point, prelude::*, px, size,
 };
 
 use super::super::dialogs::Dialog;
@@ -526,6 +526,20 @@ impl Root {
         self.replacing(cx, |root, cx| root.go(to, cx));
         self.sync_plugin_pages(cx);
         true
+    }
+
+    /// In a narrow window, whose panel is drawn in the page's place, what takes the keys of a control of the page: the
+    /// panel, for Esc and Tab to go on in it.
+    pub(super) fn panel_over_focused(&self, window: &Window, cx: &App) -> Option<FocusHandle> {
+        if !self.sidebar.narrow || self.page_open()?.panel.is_none() {
+            return None;
+        }
+        let pages = &self.plugin_views()?.pages;
+        let page = pages.page.as_ref()?;
+        let held = (page.picks() && page.stops.focused(window))
+            || (page.views.iter()).any(|(_, view)| view.read(cx).focused(window, cx));
+        let panel = pages.panel.as_ref().and_then(|panel| panel.views.first());
+        held.then(|| panel.map_or_else(|| self.focus.clone(), |(_, view)| view.read(cx).focus.clone()))
     }
 
     fn page_open(&self) -> Option<&PagePlace> {
