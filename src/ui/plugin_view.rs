@@ -170,16 +170,17 @@ impl Views {
         self.open.values().map(|held| &held.view)
     }
 
-    /// Those that are on the screen, in the order they were opened: in the room [`Root`] keeps for them, in the bubble,
-    /// or in a place that draws them with what is around them (a page, a tile, the ends of a conversation).
+    /// Those that are on the screen, in the order they were opened: in the room [`Root`] keeps for them, in the bubble, in
+    /// a page, its panel or a tile, or in the conversation. Not those of the settings, which are in a dialog of Gasho's
+    /// own.
     fn placed(&self, cx: &App) -> impl Iterator<Item = &Entity<PluginView>> {
         let mut placed: Vec<_> = self.all().collect();
-        placed.retain(|view| {
+        placed.retain(|&view| {
             let of = view.read(cx);
             of.room.get().is_some()
                 || self.bubble.view() == Some(of.instance.as_str())
                 || self.pages.shows(view)
-                || self.ends.holds(view)
+                || self.ends.has(view)
         });
         placed.sort_by_key(|view| view.entity_id());
         placed.into_iter()

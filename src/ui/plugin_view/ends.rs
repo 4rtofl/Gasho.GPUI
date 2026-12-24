@@ -81,8 +81,8 @@ fn shown(views: &[Entity<PluginView>], id: &'static str, cx: &App) -> Option<Div
 }
 
 impl Ends {
-    pub(super) fn holds(&self, view: &Entity<PluginView>) -> bool {
-        self.open.all().any(|of| of == view)
+    pub(super) fn has(&self, view: &Entity<PluginView>) -> bool {
+        self.open.all().any(|open| open == view)
     }
 }
 

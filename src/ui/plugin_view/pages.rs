@@ -240,12 +240,12 @@ impl Pages {
             .any(|placed| (placed.views.iter()).any(|(heading, of)| heading.is_some() && of == view))
     }
 
-    /// Whether `view` is in one of them that is on the screen.
+    /// Whether `view` is on the screen in a page, its panel or a tile.
     pub(super) fn shows(&self, view: &Entity<PluginView>) -> bool {
-        let holds = |placed: &Placed| placed.views.iter().any(|(_, of)| of == view);
-        let roomed = [&self.page, &self.panel].into_iter().flatten();
-        let mut drawn = self.settings.iter().chain(self.tiles.values().flatten());
-        roomed.filter(|placed| placed.spot.get().is_some()).any(holds) || drawn.any(holds)
+        let rooms = [&self.page, &self.panel].into_iter().flatten();
+        (rooms.filter(|placed| placed.spot.get().is_some()))
+            .chain(self.tiles.values().flatten())
+            .any(|placed| placed.views.iter().any(|(_, of)| of == view))
     }
 
     fn slot(&mut self, at: At) -> &mut Option<Placed> {
