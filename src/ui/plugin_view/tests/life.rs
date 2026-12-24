@@ -393,8 +393,15 @@ fn what_tells_of_a_change_is_not_picked_while_the_working_server_is_away(app: &m
     redraw(&root, cx);
     assert!(!lists(cx));
     quiet(&sent);
-    // The next is sent once the one before is answered.
-    let answered = |cx: &mut VisualTestContext| part_tests::event(&root, &sent, cx);
+    // The next is sent once the one before is answered, after which the view is asked for again too.
+    let answered = |cx: &mut VisualTestContext| {
+        let wire = event(&sent);
+        let message = json!({"type": "plugin.view.result", "requestId": wire["requestId"], "screen": []});
+        says(&root, message, cx);
+        redraw(&root, cx);
+        let told = &wire["event"];
+        (told["action"].as_str().unwrap().to_owned(), told["value"].clone())
+    };
     press("submit0", "f", cx);
     let form = json!([["own", {"tag": "text", "val": "y"}], ["mine", {"tag": "flag", "val": true}]]);
     assert_eq!(answered(cx), ("send".into(), json!({"tag": "form", "val": form})));
