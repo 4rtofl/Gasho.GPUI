@@ -20,13 +20,31 @@ fn rewind() -> Value {
             "contributes": {"sessionCategories": [{"id": "session-categories", "hideSessionTabs": true}]}}}})
 }
 
-fn snapshot(plugins: Value) -> Value {
-    let session = |id: &str, last: f64| {
-        json!({"sessionId": id, "name": format!("名前 {id}"), "managed": true, "cwd": "/repo", "status": "idle",
-            "lastActivityAt": last})
+/// gasho-hub has told of the sessions, s1 standing as `status`, as its snapshot does, which would tell the desktop's dock
+/// too how many of them wait, over D-Bus.
+fn has_sessions(root: &Entity<Root>, status: &str, cx: &mut VisualTestContext) {
+    let session = |id: &str, last: f64, status: &str| {
+        json!({"sessionId": id, "name": format!("名前 {id}"), "managed": true, "cwd": "/repo", "status": status,
+            "lastActivityAt": last, "worktree": {"path": "/repo", "repo": "/repo", "branch": "main"}})
     };
-    json!({"type": "snapshot", "plugins": plugins, "machines": [{"id": "m1", "name": "box", "connected": true,
-        "sessions": [session("s1", 100.), session("s2", 200.), session("s3", 300.)]}]})
+    let sessions = [
+        session("s1", 100., status),
+        session("s2", 200., "idle"),
+        session("s3", 300., "idle"),
+    ];
+    root.update(cx, |root, cx| {
+        let machines = &mut root.live_mut().unwrap().machines;
+        machines.list =
+            serde_json::from_value(json!([{"id": "m1", "name": "box", "connected": true, "sessions": sessions}]))
+                .unwrap();
+        machines.received = true;
+        cx.notify();
+    });
+}
+
+/// gasho-hub tells of `plugins`.
+fn has(root: &Entity<Root>, plugins: Value, cx: &mut VisualTestContext) {
+    says(root, json!({"type": "plugins", "plugins": plugins}), cx);
 }
 
 /// A tree of a group of each of `groups` (its id, which is its title too, and its sessions).
@@ -70,7 +88,8 @@ fn listing<'a>(
     impl Fn() -> Option<Value> + use<>,
 ) {
     let (root, cx, sent) = waiting(app);
-    says(&root, snapshot(json!([rewind()])), cx);
+    has_sessions(&root, "idle", cx);
+    has(&root, json!([rewind()]), cx);
     answers(&root, &sent().expect("the list is asked for"), Ok(groups(given)), cx);
     (root, cx, sent)
 }
@@ -95,7 +114,10 @@ fn answers(root: &Entity<Root>, wire: &Value, tree: Result<Value, &str>, cx: &mu
     redraw(root, cx);
 }
 
+/// Where `id` is once the rows have slid to their places.
 fn drawn_at(root: &Entity<Root>, id: String, cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
+    redraw(root, cx);
+    cx.executor().advance_clock(std::time::Duration::from_secs(1));
     redraw(root, cx);
     cx.debug_bounds(id.leak())
 }
@@ -105,9 +127,9 @@ fn row(root: &Entity<Root>, id: &str, cx: &mut VisualTestContext) -> Option<Boun
     drawn_at(root, format!("session-row-{id}"), cx)
 }
 
-/// Whether the worktrees are listed.
+/// Whether the worktrees are listed, under the headings of their repositories.
 fn worktrees(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
-    drawn_at(root, format!("sortable-{}", key("m1", "/repo")), cx).is_some()
+    heading(root, &key("m1", "/repo"), cx).is_some()
 }
 
 fn heading(root: &Entity<Root>, id: &str, cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
@@ -146,7 +168,7 @@ fn a_plugin_s_categories_are_in_place_of_the_worktrees_while_it_is_enabled(app: 
 
     let mut off = rewind();
     off["enabled"] = false.into();
-    says(&root, json!({"type": "plugins", "plugins": [off]}), cx);
+    has(&root, json!([off]), cx);
     assert!(worktrees(&root, cx));
     assert!(row(&root, "s2", cx).is_none() && heading(&root, "a", cx).is_none());
 }
@@ -171,11 +193,7 @@ fn a_row_opens_its_session_and_tells_its_state(app: &mut TestAppContext) {
     root.update(cx, |root, _| root.menu = None);
 
     assert!(drawn_at(&root, "session-waits-s1".into(), cx).is_none());
-    root.update(cx, |root, cx| {
-        let mut waits = snapshot(json!([rewind()]));
-        waits["machines"][0]["sessions"][0]["status"] = "waiting".into();
-        root.ws_event(hub_event(waits), cx);
-    });
+    has_sessions(&root, "waiting", cx);
     assert!(drawn_at(&root, "session-waits-s1".into(), cx).is_some());
     assert!(drawn_at(&root, "session-waits-s2".into(), cx).is_none());
 }
@@ -334,7 +352,7 @@ fn the_other_sessions_have_no_tabs_while_the_list_hides_them(app: &mut TestAppCo
     assert!(drawn_at(&root, "tabs-history".into(), cx).is_some());
     let mut shows = rewind();
     shows["manifest"]["wasm"]["contributes"]["sessionCategories"][0]["hideSessionTabs"] = false.into();
-    says(&root, json!({"type": "plugins", "plugins": [shows]}), cx);
+    has(&root, json!([shows]), cx);
     for id in ["tab-s1", "tab-s2", "tabs-launch"] {
         assert!(drawn_at(&root, id.into(), cx).is_some(), "{id}");
     }
@@ -345,7 +363,8 @@ fn the_other_sessions_have_no_tabs_while_the_list_hides_them(app: &mut TestAppCo
 fn a_list_that_failed_gives_way_to_the_worktrees_and_the_plugin_says_why() {
     let (written, mut app) = written();
     let (root, cx, sent) = waiting(&mut app);
-    says(&root, snapshot(json!([rewind()])), cx);
+    has_sessions(&root, "idle", cx);
+    has(&root, json!([rewind()]), cx);
     answers(&root, &sent().unwrap(), Err("部分が落ちました"), cx);
     assert!(worktrees(&root, cx));
     assert!(
@@ -372,19 +391,20 @@ fn the_worktrees_do_not_show_before_the_list_shown_last(app: &mut TestAppContext
         hide_tabs: true,
     };
     root.update(cx, |root, _| root.sidebar.plugin_lists.shown = Some(last.clone()));
-    // The sessions first, and then the plugins, whose part starts, and then runs.
+    // The part starts, and then runs.
     let mut starting = rewind();
     starting["hub"]["state"] = "stopped".into();
-    says(&root, snapshot(json!([starting])), cx);
+    has_sessions(&root, "idle", cx);
+    has(&root, json!([starting]), cx);
     assert!(!worktrees(&root, cx) && drawn_at(&root, "tab-s2".into(), cx).is_none());
-    says(&root, json!({"type": "plugins", "plugins": [rewind()]}), cx);
+    has(&root, json!([rewind()]), cx);
     assert!(!worktrees(&root, cx) && drawn_at(&root, "tab-s2".into(), cx).is_none());
     answers(&root, &sent().unwrap(), Ok(groups(&[("a", &["s2", "s1"])])), cx);
     assert!(!worktrees(&root, cx) && row(&root, "s2", cx).is_some());
     assert_eq!(sidebar(&root, cx).plugin_lists.shown, Some(last));
 
     // Once the plugin is gone, it is waited for no more.
-    says(&root, json!({"type": "plugins", "plugins": []}), cx);
+    has(&root, json!([]), cx);
     assert!(worktrees(&root, cx));
     assert_eq!(sidebar(&root, cx).plugin_lists.shown, None);
 }
