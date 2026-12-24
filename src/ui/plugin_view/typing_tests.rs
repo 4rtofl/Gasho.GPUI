@@ -17,25 +17,25 @@ use super::part_tests::{click, event, part, showing, shows};
 use super::tests::{control, draws, in_bubble, opened, place, says, window, written};
 
 /// A tree of revision 2 of `nodes`, the last of them its root.
-fn of(nodes: &[Value]) -> Value {
+pub(super) fn of(nodes: &[Value]) -> Value {
     json!({"nodes": nodes, "fill": false})
 }
 
 /// `val` with `more` in it too.
-fn with(mut val: Value, more: Value) -> Value {
+pub(super) fn with(mut val: Value, more: Value) -> Value {
     for (name, value) in more.as_object().unwrap() {
         val[name] = value.clone();
     }
     val
 }
 
-fn field(key: &str, more: Value) -> Value {
+pub(super) fn field(key: &str, more: Value) -> Value {
     let val = json!({"name": key, "label": key, "kind": "text", "value": "", "disabled": false, "autofocus": false,
         "keepDraft": false});
     part(key, "field", with(val, more))
 }
 
-fn submit(action: &str, more: Value) -> Value {
+pub(super) fn submit(action: &str, more: Value) -> Value {
     with(
         json!({"label": action, "action": action, "style": "primary", "disabled": false}),
         more,
@@ -43,20 +43,20 @@ fn submit(action: &str, more: Value) -> Value {
 }
 
 /// The form `f` of the first `children` nodes.
-fn form(children: usize, submits: &[Value], more: Value) -> Value {
+pub(super) fn form(children: usize, submits: &[Value], more: Value) -> Value {
     let children: Vec<usize> = (0..children).collect();
     let val = json!({"children": children, "submits": submits, "trailing": [], "submitOn": "enter", "disabled": false,
         "busy": false, "reset": false});
     part("f", "form", with(val, more))
 }
 
-fn button(key: &str, more: Value) -> Value {
+pub(super) fn button(key: &str, more: Value) -> Value {
     let val = json!({"label": key, "press": {"tag": "action", "val": key}, "style": "secondary", "busy": false,
         "disabled": false});
     part(key, "button", with(val, more))
 }
 
-fn row(children: &[usize]) -> Value {
+pub(super) fn row(children: &[usize]) -> Value {
     part(
         "all",
         "stack",
@@ -65,12 +65,12 @@ fn row(children: &[usize]) -> Value {
 }
 
 /// What is written in the field `key`.
-fn typed(view: &Entity<PluginView>, key: &str, cx: &mut VisualTestContext) -> String {
+pub(super) fn typed(view: &Entity<PluginView>, key: &str, cx: &mut VisualTestContext) -> String {
     view.read_with(cx, |view, cx| view.field_for_test(key).read(cx).text().to_owned())
 }
 
 /// The keys go to the field `key`.
-fn focus(root: &Entity<Root>, view: &Entity<PluginView>, key: &str, cx: &mut VisualTestContext) {
+pub(super) fn focus(root: &Entity<Root>, view: &Entity<PluginView>, key: &str, cx: &mut VisualTestContext) {
     cx.update(|window, cx| {
         let focus = view.read(cx).field_for_test(key).read(cx).focus_handle(cx);
         window.focus(&focus, cx);
@@ -78,7 +78,7 @@ fn focus(root: &Entity<Root>, view: &Entity<PluginView>, key: &str, cx: &mut Vis
     redraw(root, cx);
 }
 
-fn focused(view: &Entity<PluginView>, key: &str, cx: &mut VisualTestContext) -> bool {
+pub(super) fn focused(view: &Entity<PluginView>, key: &str, cx: &mut VisualTestContext) -> bool {
     cx.update(|window, cx| {
         let focus = view.read(cx).field_for_test(key).read(cx).focus_handle(cx);
         focus.is_focused(window)
@@ -86,21 +86,21 @@ fn focused(view: &Entity<PluginView>, key: &str, cx: &mut VisualTestContext) -> 
 }
 
 /// What a form sends of its fields.
-fn values(of: &[(&str, &str)]) -> Value {
+pub(super) fn values(of: &[(&str, &str)]) -> Value {
     let fields: Vec<Value> = (of.iter())
         .map(|(name, text)| json!([name, {"tag": "text", "val": text}]))
         .collect();
     json!({"tag": "form", "val": fields})
 }
 
-fn wait(root: &Entity<Root>, ms: u64, cx: &mut VisualTestContext) {
+pub(super) fn wait(root: &Entity<Root>, ms: u64, cx: &mut VisualTestContext) {
     cx.executor().advance_clock(Duration::from_millis(ms));
     cx.run_until_parked();
     redraw(root, cx);
 }
 
 /// The event `wire` failed with `why`.
-fn fails(root: &Entity<Root>, wire: &Value, why: &str, cx: &mut VisualTestContext) {
+pub(super) fn fails(root: &Entity<Root>, wire: &Value, why: &str, cx: &mut VisualTestContext) {
     assert_eq!(wire["type"], "plugin.view.event", "{wire}");
     says(
         root,
@@ -110,7 +110,7 @@ fn fails(root: &Entity<Root>, wire: &Value, why: &str, cx: &mut VisualTestContex
     redraw(root, cx);
 }
 
-fn asks(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
+pub(super) fn asks(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
     root.update(cx, |root, _| {
         matches!(root.live_mut().unwrap().dialog, Some(Dialog::PluginButton(_)))
     })
@@ -369,6 +369,63 @@ fn a_draft_comes_back_until_it_is_sent(app: &mut TestAppContext) {
     assert_eq!(event(&root, &sent, cx).1, values(&[("t", "y")]));
     assert!(keys(cx).is_empty());
     assert_eq!(typed(&view, "t", cx), "");
+}
+
+/// 4rtofl/Gasho.GPUI#851 (8): all that was typed and pressed is told as the view closes, in its order and before its part
+/// is told of that, also while the answer to something is waited for; a draft sent so goes with its answer.
+#[gpui::test]
+fn all_that_waits_is_told_as_the_view_closes(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let tree = || {
+        of(&[
+            field("a", json!({"onChange": "typed-a"})),
+            field("b", json!({"onChange": "typed-b", "keepDraft": true})),
+            form(2, &[submit("send", json!({}))], json!({"reset": true})),
+            button("go", json!({})),
+            row(&[2, 3]),
+        ])
+    };
+    let close = |cx: &mut VisualTestContext| {
+        root.update(cx, |root, cx| root.close_bubble(cx));
+        cx.run_until_parked();
+        std::iter::from_fn(&sent).collect::<Vec<_>>()
+    };
+    let told = |wires: &[Value]| -> Vec<String> {
+        let last = wires.last().unwrap();
+        assert_eq!(last["type"], "plugin.view.close");
+        (wires[..wires.len() - 1].iter())
+            .map(|wire| wire["event"]["action"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let view = showing(&root, &sent, tree(), cx);
+    focus(&root, &view, "a", cx);
+    cx.simulate_input("1");
+    focus(&root, &view, "b", cx);
+    cx.simulate_input("2");
+    assert_eq!(told(&close(cx)), ["typed-a", "typed-b"]);
+
+    let owner = view.read_with(cx, |view, _| view.owner());
+    let keys = |cx: &mut VisualTestContext| root.update(cx, |root, _| root.plugin_draft_keys(&owner));
+    let view = showing(&root, &sent, tree(), cx);
+    assert_eq!(typed(&view, "b", cx), "2");
+    let go = control(&view, "button", "go", cx);
+    click(&root, go, cx);
+    let first = sent().unwrap();
+    assert_eq!(first["event"]["action"], "go");
+    focus(&root, &view, "b", cx);
+    cx.simulate_input("3");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(sent(), None, "one at a time");
+    let wires = close(cx);
+    assert_eq!(told(&wires).last().unwrap(), "send");
+    let send = &wires[wires.len() - 2];
+    assert_eq!(send["event"]["value"], values(&[("a", ""), ("b", "23")]));
+    assert_eq!(keys(cx), ["b"]);
+    for wire in [&first, send] {
+        let answer = json!({"type": "plugin.view.result", "requestId": wire["requestId"], "screen": []});
+        says(&root, answer, cx);
+    }
+    assert!(keys(cx).is_empty());
 }
 
 /// 4rtofl/Gasho.GPUI#851 (6): a select says that there is one to pick, shows its groups and why one cannot be, and waits

@@ -215,6 +215,25 @@ fn a_part_pressed_again_is_none_until_it_is_answered_and_the_others_wait_their_t
     assert_eq!(events.next_to_send(), None);
 }
 
+/// 4rtofl/Gasho.GPUI#851 の完了の条件 8：view を閉じるときは、待っているものがすべて、番号の順に出る。
+#[test]
+fn all_that_waits_goes_as_the_view_closes() {
+    let mut events = Events::default();
+    let event = |of: &str| json!({"action": of});
+    assert!(events.press("a", event("a")));
+    assert_eq!(events.next_to_send(), Some((1, event("a"))));
+    events.change("f", event("f"));
+    assert!(events.press("b", event("b")));
+    let told = |of: &str, press: bool| Told { of: of.into(), press };
+    assert_eq!(
+        events.rest_to_send(),
+        [(2, event("f"), told("f", false)), (3, event("b"), told("b", true))]
+    );
+    assert!(events.rest_to_send().is_empty());
+    assert_eq!(events.answered(1), Some(told("a", true)));
+    assert_eq!(events.next_to_send(), None);
+}
+
 #[test]
 fn what_a_handler_asks_of_the_screen_is_read() {
     let read = |v: Value| ScreenAction::from_json(&v);
