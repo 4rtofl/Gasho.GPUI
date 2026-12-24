@@ -52,6 +52,15 @@ const TYPING: Duration = Duration::from_millis(500);
 /// How long what was pressed may take before a spinner shows it (gasho-web's `SLOW_MS`).
 const SLOW: Duration = Duration::from_millis(300);
 
+/// The slots whose place scrolls for the view alone: elsewhere, a conversation or a list does, with the view in it.
+const OWN_PLACES: [&str; 5] = [
+    "answer-selection",
+    "page",
+    "page-panel",
+    "session-panel",
+    "worktree-view",
+];
+
 /// The most roots whose places a view keeps.
 const MOST_PLACES: usize = 100;
 
@@ -724,6 +733,9 @@ impl PluginView {
 
     /// `tree` takes the place of the one shown: scrolled to where one of its root was, if it was shown before.
     fn scroll_to_root(&mut self, tree: &Tree) {
+        if !OWN_PLACES.contains(&self.key.slot.as_str()) {
+            return;
+        }
         let root = |tree: &Tree| {
             tree.root()
                 .map_or_else(String::new, |root| tree.state_key(root).to_owned())

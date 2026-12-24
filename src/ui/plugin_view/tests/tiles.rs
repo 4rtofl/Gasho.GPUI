@@ -7,6 +7,7 @@
 use gasho_gpui::config;
 
 use super::super::super::home::{TileOrder, tile_sort_tests::config_file};
+use super::super::typing_tests;
 use super::*;
 
 const TILE: &str = "git.repos";
@@ -193,6 +194,32 @@ fn a_tile_with_nothing_in_it_is_not_there(app: &mut TestAppContext) {
     draws(&root, &render(&sent), tree("一つの場所", &[]), cx);
     redraw(&root, cx);
     assert!(tile(TILE, cx).is_some());
+}
+
+/// 4rtofl/Gasho.GPUI#861: a tile with another root, or with none, leaves the home scrolled where it is, which is not the
+/// tile's own.
+#[gpui::test]
+fn the_home_stays_where_it_is_as_the_root_of_a_tile_changes(app: &mut TestAppContext) {
+    let (root, cx, sent) = home(app, json!([repos()]));
+    let first = typing_tests::of(&[typing_tests::button("one", json!({}))]);
+    draws(&root, &render(&sent), first, cx);
+    settle(&root, cx);
+    let instance = root.update(cx, |root, cx| {
+        let live = root.live_mut().unwrap();
+        live.plugin_views.all().next().unwrap().read(cx).instance.clone()
+    });
+    let scroll = root.read_with(cx, |root, _| root.home_scroll.clone());
+    assert!(scroll.max_offset().y > px(40.));
+    scroll.set_offset(point(px(0.), px(-40.)));
+    for next in [
+        typing_tests::of(&[typing_tests::button("two", json!({}))]),
+        typing_tests::of(&[]),
+    ] {
+        let stale = json!({"type": "plugin.view.invalidate", "machine": null, "plugin": "git", "instance": instance});
+        says(&root, stale, cx);
+        draws(&root, &render(&sent), next, cx);
+        assert_eq!(scroll.offset().y, px(-40.));
+    }
 }
 
 /// 4rtofl/Gasho.GPUI#861: the dialog of a tile, which is not drawn in the views' layer, is over the app as it comes in its
