@@ -767,7 +767,12 @@ fn what_is_written_in_any_of_the_views_is_seen(app: &mut TestAppContext) {
     assert!(!written(cx));
     let write = |cx: &mut VisualTestContext| {
         let input = views[1].read_with(cx, |view, _| view.fields()[0].clone());
-        input.update(cx, |input, cx| input.set_text("書きかけ", cx));
+        // Typed, which the view hears of, as it does not of a text set.
+        cx.update(|window, cx| {
+            input.update(cx, |input, cx| {
+                input.replace_text_in_range(None, "書きかけ", window, cx)
+            });
+        });
         cx.run_until_parked();
     };
     write(cx);
