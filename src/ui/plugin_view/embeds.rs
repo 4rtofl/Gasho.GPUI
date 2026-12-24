@@ -69,7 +69,12 @@ impl PluginView {
             shells.insert(key, shell);
         }
         self.kept.shells.replace(shells);
-        self.kept.carried.take();
+        let carried = self
+            .kept
+            .carried
+            .take()
+            .and_then(|carried| self.carried_in(tree, carried));
+        self.kept.carried.replace(carried);
         self.hold_talk(tree, cx);
         self.embeds = tree.nodes.iter().any(|node| {
             matches!(
@@ -242,6 +247,33 @@ impl PluginView {
             *carried = now;
             cx.notify();
         }
+    }
+
+    /// `carried` on the board of `tree`, which takes the place of the tree it is carried on: still over its column. None
+    /// once it was put down, or without its board, itself or that column there as before.
+    fn carried_in(&self, tree: &Tree, carried: Carried) -> Option<Carried> {
+        if carried.by == By::Done {
+            return None;
+        }
+        let (at, index) = carried.to;
+        let column = |tree: &Tree| match &tree.nodes[tree.node_of(&carried.board)?].part {
+            Part::Board {
+                columns,
+                on_move: Some(_),
+            } => Some(columns.get(at)?.id.clone()),
+            _ => None,
+        };
+        if column(self.tree.as_deref()?)? != column(tree)? {
+            return None;
+        }
+        let id = tree.node_of(&carried.board)?;
+        tree.card_at(id, &carried.card)?;
+        // The card itself is among those there.
+        let others = tree.cards_with(id, &carried.card, carried.to)[at].len() - 1;
+        Some(Carried {
+            to: (at, index.min(others)),
+            ..carried
+        })
     }
 
     pub(super) fn lift_card(&mut self, tree: &Tree, id: NodeId, card: String, cx: &mut Context<Self>) {
