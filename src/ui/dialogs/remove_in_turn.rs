@@ -353,9 +353,6 @@ impl Root {
     /// Opens the first removal to ask again, once no dialog is open (gasho-web's `worktreeAsks[0]`): at its second
     /// press, as removing it was left.
     pub(in crate::ui) fn ask_worktree_again(&mut self, cx: &mut Context<Self>) {
-        if self.home_launch_busy() {
-            return;
-        }
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };

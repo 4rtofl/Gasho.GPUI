@@ -43,14 +43,20 @@
 // The program for each machine is built before pack (scripts/native.ts), from the commit the plan chose (ref), with the
 // version apply wrote: native.ts and pack.ts hash the source with that version in it, so both run after apply. With
 // GPUI_PRERELEASE=true (the Actions variable), the release is a pre-release.
+//
+// All of this is Gasho Canary's release. Gasho's (Stable, 4rtofl/Gasho.GPUI#776) is planned by stable.ts, with versions of
+// its own and tags gpui-stable-v<version>; the steps after plan are these same ones, told by the tag. What a release of
+// Stable says is in its tag, and it is never the latest one of GitHub: what downloads Gasho Canary reads that.
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { CARGO_LOCK, CARGO_TOML, OUT, pack, readManifest, releaseFiles, writeVersion } from "./pack.ts";
-import { ROOT } from "./native.ts";
+import { ROOT, SOURCES as BUILT_FROM } from "./native.ts";
 
 export const TAG_PREFIX = "gpui-v";
+/** The tags of Gasho (Stable), which stable.ts plans. */
+export const STABLE_TAG_PREFIX = "gpui-stable-v";
 /** Where the series is read from, unless $GASHO_VERSIONS_URL says another. */
 export const VERSIONS_URL = "https://raw.githubusercontent.com/4rtofl/Gasho.Epic/main/versions.json";
 export const EPIC_REPO = "4rtofl/Gasho.Epic";
@@ -59,10 +65,19 @@ export const SUBMODULE = "Gasho.GPUI";
 /** Where the gitlink is read from, unless $GASHO_GITLINK_URL says another. */
 export const GITLINK_URL = `https://api.github.com/repos/${EPIC_REPO}/contents/${SUBMODULE}`;
 /** What goes into a release: a change under these paths releases it. */
-export const SOURCES = ["src", "plugins", "assets", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "scripts/pack.ts", "scripts/native.ts"];
+export const SOURCES = [
+  ...BUILT_FROM,
+  "scripts/native.ts",
+  "scripts/pack.ts",
+  "scripts/app.ts",
+  // How the program and the app of macOS are signed and notarized, and what they are allowed with.
+  "scripts/sign.ts",
+  "scripts/gasho-gpui.entitlements",
+];
 
-/** series: x.y up to the series (<series>.0); patch: z up; first: <series>.0 with no tag before it. */
-export type Bump = "series" | "patch" | "first";
+/** series: x.y up to the series (<series>.0); patch: z up; first: <series>.0 with no tag before it. Of Stable
+ * (stable.ts), cut: from a version of Gasho Canary; fix: z up from the Stable before it. Its release has `notes`. */
+export type Bump = "series" | "patch" | "first" | "cut" | "fix";
 
 /** The x.y the apps share, and the 4rtofl/Gasho.Epic issue that made it so. */
 export interface Series {
@@ -82,7 +97,7 @@ export interface Plan {
   base: string;
   /** What this run builds and publishes from: `base` (with the new version written), or the tag still to publish. */
   ref: string;
-  release?: { from: string; version: string; tag: string; bump: Bump; why: string; pulls: number[]; series?: Series; epic?: EpicPull };
+  release?: { from: string; version: string; tag: string; bump: Bump; why: string; pulls: number[]; series?: Series; epic?: EpicPull; notes?: string };
   /** A tag without a published release (a run that failed after the tag was pushed): this run publishes only it. */
   pending?: string;
 }
@@ -202,6 +217,15 @@ export function compareVersions(a: string, b: string): number {
   return va[0] - vb[0] || va[1] - vb[1] || va[2] - vb[2];
 }
 
+function isStable(tag: string): boolean {
+  return tag.startsWith(STABLE_TAG_PREFIX);
+}
+
+/** The version in a tag of a release, of either app. */
+function versionOf(tag: string): string {
+  return tag.slice((isStable(tag) ? STABLE_TAG_PREFIX : TAG_PREFIX).length);
+}
+
 /** The newest of the tags `<prefix><x.y.z>`, older than `below` when given; other tags with the prefix are ignored. */
 export function latestTag(tags: string[], prefix: string, below?: string): string | undefined {
   const versions = tags
@@ -263,7 +287,7 @@ async function seriesOrFail(url: string | undefined): Promise<Series> {
 }
 
 /** Reads the gitlink, or stops: nothing is released from a commit Gasho.Epic's main does not point to. */
-async function gitlinkOrFail(url: string | undefined): Promise<string> {
+export async function gitlinkOrFail(url: string | undefined): Promise<string> {
   try {
     return await readGitlink(url);
   } catch (e) {
@@ -272,7 +296,7 @@ async function gitlinkOrFail(url: string | undefined): Promise<string> {
 }
 
 /** Makes sure `sha` is in the repository at `root`, fetching it from origin when not; stops when it cannot. */
-function haveCommit(root: string, sha: string): void {
+export function haveCommit(root: string, sha: string): void {
   const has = () => spawnSync("git", ["cat-file", "-e", `${sha}^{commit}`], { cwd: root }).status === 0;
   if (has()) return;
   spawnSync("git", ["fetch", "--quiet", "origin", sha], { cwd: root, stdio: ["ignore", "ignore", "inherit"] });
@@ -288,7 +312,7 @@ export function releasesFromGitlink(root: string, sha: string): boolean {
   return r.status === 0 && r.stdout.includes("GASHO_GITLINK_URL");
 }
 
-function isAncestor(root: string, ancestor: string, of: string): boolean {
+export function isAncestor(root: string, ancestor: string, of: string): boolean {
   return spawnSync("git", ["merge-base", "--is-ancestor", ancestor, of], { cwd: root }).status === 0;
 }
 
@@ -419,16 +443,16 @@ interface Release {
   isDraft: boolean;
 }
 
-function releases(root: string): Release[] {
+function releases(root: string, prefix: string): Release[] {
   const out = run(root, "gh", ["release", "list", "--limit", "1000", "--json", "tagName,isDraft"]);
-  return (JSON.parse(out) as Release[]).filter((r) => r.tagName.startsWith(TAG_PREFIX));
+  return (JSON.parse(out) as Release[]).filter((r) => r.tagName.startsWith(prefix));
 }
 
-/** The versions with a published release (not a draft). */
-function publishedVersions(root: string): string[] {
-  return releases(root)
+/** The versions with a published release (not a draft): Gasho Canary's, or Stable's with its prefix. */
+export function publishedVersions(root: string, prefix = TAG_PREFIX): string[] {
+  return releases(root, prefix)
     .filter((r) => !r.isDraft)
-    .map((r) => r.tagName.slice(TAG_PREFIX.length))
+    .map((r) => r.tagName.slice(prefix.length))
     .filter((v) => /^\d+\.\d+\.\d+$/.test(v));
 }
 
@@ -449,8 +473,10 @@ export function reuseTag(root: string, tag: string, base: string): boolean {
   return true;
 }
 
-/** What the tag of a new version says: the same line as the release, which notesOf reads the series back from. */
+/** What the tag of a new version says: the same line as the release, which notesOf reads the series back from; of
+ * Stable, all that its release says. */
 export function tagMessage(r: NonNullable<Plan["release"]>): string {
+  if (r.notes !== undefined) return r.notes;
   const pulls = r.pulls.length ? `：${r.pulls.map((n) => `#${n}`).join(" ")}` : "";
   const line = r.bump === "first" ? `gasho-gpui ${r.version}（${r.why}）` : `gasho-gpui ${r.from} → ${r.version}（${r.why}）${pulls}`;
   return `gasho-gpui ${r.version}\n\n${line}\n`;
@@ -468,8 +494,9 @@ export function tagRelease(plan: Plan, root = ROOT): { tag: string; made: boolea
   const others = git(root, "diff", "--name-only", "HEAD").split("\n").filter((f) => f && !versionFiles.includes(f));
   if (others.length) fail(`files other than the version changed: ${others.join(", ")}`);
   if (reuseTag(root, r.tag, plan.base)) return { tag: r.tag, made: false };
+  // --cleanup=whitespace: the headings of Stable's notes are not comments.
   git(root, "-c", "user.name=github-actions[bot]", "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com",
-    "tag", "-a", r.tag, "-m", tagMessage(r), plan.base);
+    "tag", "-a", "--cleanup=whitespace", r.tag, "-m", tagMessage(r), plan.base);
   return { tag: r.tag, made: true };
 }
 
@@ -485,7 +512,7 @@ function pushTag(tag: string): void {
 
 /** The version a run builds: the new one, or that of the tag still to publish (its source says an older one). */
 export function buildVersion(plan: Plan): string | undefined {
-  return plan.release?.version ?? plan.pending?.slice(TAG_PREFIX.length);
+  return plan.release?.version ?? (plan.pending === undefined ? undefined : versionOf(plan.pending));
 }
 
 /**
@@ -505,7 +532,9 @@ export function seriesFromMessage(message: string, version: string): Series | un
  * else from the commit of the tag.
  */
 async function notesOf(tag: string, series?: Series, epic?: EpicPull): Promise<string> {
-  const version = tag.slice(TAG_PREFIX.length);
+  const version = versionOf(tag);
+  const message = () => git(ROOT, "for-each-ref", "--format=%(contents)", `refs/tags/${tag}`);
+  if (isStable(tag)) return `${message()}\n`;
   const tags = git(ROOT, "tag", "--list", "--merged", tag).split("\n").filter(Boolean);
   const previous = latestTag(tags, TAG_PREFIX, version)?.slice(TAG_PREFIX.length);
   if (previous !== undefined && seriesUp(previous, version) && series === undefined) {
@@ -518,10 +547,22 @@ async function notesOf(tag: string, series?: Series, epic?: EpicPull): Promise<s
       why = (e as Error).message;
     }
     // An annotated tag's message, or the message of its commit for a lightweight one.
-    series ??= seriesFromMessage(git(ROOT, "for-each-ref", "--format=%(contents)", `refs/tags/${tag}`), version);
+    series ??= seriesFromMessage(message(), version);
     if (!series) console.log(`::warning::the release of ${tag} does not say its Gasho.Epic issue: ${why}`);
   }
   return releaseNotes(version, previous, previous ? pullRequests(ROOT, `${TAG_PREFIX}${previous}..${tag}`) : [], series, epic);
+}
+
+/** gh's arguments that make the release of `tag` as a draft with `files`, and that publish it. Gasho Canary's becomes the
+ * latest of GitHub, which the installers and the Worker (infra/install) read as Gasho Canary; Stable's never does, and is
+ * no pre-release either. */
+export function releaseArgs(tag: string, notes: string, files: string[], prerelease: boolean): { create: string[]; publish: string[] } {
+  const stable = isStable(tag);
+  const title = `${stable ? "Gasho" : "gasho-gpui"} ${versionOf(tag)}`;
+  return {
+    create: ["release", "create", tag, "--draft", "--verify-tag", "--title", title, "--notes-file", notes, ...(prerelease && !stable ? ["--prerelease"] : []), ...files],
+    publish: ["release", "edit", tag, "--draft=false", ...(stable ? ["--latest=false"] : [])],
+  };
 }
 
 /**
@@ -529,8 +570,8 @@ async function notesOf(tag: string, series?: Series, epic?: EpicPull): Promise<s
  * earlier run is published by a run of its own), as a draft, and publishes it once all its files are there.
  */
 async function publish(tag: string, series?: Series, epic?: EpicPull): Promise<void> {
-  const version = tag.slice(TAG_PREFIX.length);
-  const existing = releases(ROOT).find((r) => r.tagName === tag);
+  const version = versionOf(tag);
+  const existing = releases(ROOT, tag).find((r) => r.tagName === tag);
   if (existing && !existing.isDraft) {
     console.log(`${tag} is already published`);
     return;
@@ -544,14 +585,14 @@ async function publish(tag: string, series?: Series, epic?: EpicPull): Promise<v
   }
   const notes = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "gasho-gpui-notes-")), "notes.md");
   fs.writeFileSync(notes, await notesOf(tag, series, epic));
-  const prerelease = process.env.GPUI_PRERELEASE === "true";
   const files = releaseFiles(manifest).map((f) => path.join(OUT, f));
-  run(ROOT, "gh", ["release", "create", tag, "--draft", "--verify-tag", "--title", `gasho-gpui ${version}`, "--notes-file", notes, ...(prerelease ? ["--prerelease"] : []), ...files], "inherit");
-  run(ROOT, "gh", ["release", "edit", tag, "--draft=false"], "inherit");
-  console.log(`published ${tag}${prerelease ? " (pre-release)" : ""}: ${releaseFiles(manifest).join(", ")}`);
+  const args = releaseArgs(tag, notes, files, process.env.GPUI_PRERELEASE === "true");
+  run(ROOT, "gh", args.create, "inherit");
+  run(ROOT, "gh", args.publish, "inherit");
+  console.log(`published ${tag}${args.create.includes("--prerelease") ? " (pre-release)" : ""}: ${releaseFiles(manifest).join(", ")}`);
 }
 
-function git(root: string, ...args: string[]): string {
+export function git(root: string, ...args: string[]): string {
   return run(root, "git", args).trim();
 }
 
@@ -563,13 +604,13 @@ function fail(message: string): never {
   throw new Error(message);
 }
 
-function output(values: Record<string, string>): void {
+export function output(values: Record<string, string>): void {
   const file = process.env.GITHUB_OUTPUT;
   if (!file) return;
   fs.appendFileSync(file, Object.entries(values).map(([k, v]) => `${k}=${v}\n`).join(""));
 }
 
-function planFromEnv(): Plan {
+export function planFromEnv(): Plan {
   const text = process.env.PLAN;
   if (!text) fail("PLAN is not set: give it what plan wrote");
   return JSON.parse(text) as Plan;

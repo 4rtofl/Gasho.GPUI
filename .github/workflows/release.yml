@@ -12,20 +12,24 @@
 # with nothing to release (the gitlink did not move, is behind the last tag, or is a commit from before this way of
 # releasing, whose scripts the jobs after plan would run) does nothing and succeeds.
 #
-# A release has gasho-gpui-darwin-arm64.tar.gz, gasho-gpui-linux-x64.tar.gz, gasho-gpui-windows-x64.zip and
-# manifest.json with the SHA-256 and size of each (scripts/pack.ts), and the provenance of each archive (artifact
-# attestations: gh attestation verify <archive> -R 4rtofl/Gasho.GPUI). While the Actions variable GPUI_PRERELEASE is
-# true, it is a pre-release.
+# A release has gasho-gpui-darwin-arm64.tar.gz, gasho-gpui-darwin-arm64.zip (Gasho Canary.app, scripts/app.ts),
+# gasho-gpui-linux-x64.tar.gz, gasho-gpui-windows-x64.zip and manifest.json with the SHA-256 and size of each
+# (scripts/pack.ts), and the provenance of each archive (artifact attestations: gh attestation verify <archive> -R
+# 4rtofl/Gasho.GPUI). While the Actions variable GPUI_PRERELEASE is true, it is a pre-release.
 #
 # darwin-arm64's gasho-gpui is signed with Developer ID, with the hardened runtime and Apple's timestamp, and notarized
 # (scripts/sign.ts, from native.ts), with the Actions secrets APPLE_DEVELOPER_ID_P12, APPLE_DEVELOPER_ID_PASSWORD,
 # APPLE_TEAM_ID, APPLE_NOTARY_KEY, APPLE_NOTARY_KEY_ID and APPLE_NOTARY_ISSUER_ID (README.md「公開に要る設定」), given to
 # the step of that job that builds and signs it alone. Without one of them it is released all the same, signed ad hoc
 # as the linker signs it, with a warning; with all of them, a signature or a notarization that fails stops the release.
+# Gasho Canary.app is signed and notarized with it, with the ticket stapled to it (without the secrets, ad hoc too), and
+# zipped there: the release job carries the zip as it is.
 #
-# The plan job decides what to release, the native job builds the program on a runner of each machine (it carries the
-# version, so after it is written), and the release job packs them and publishes. All build from the commit the plan
-# chose (ref): the gitlink, or a tag of an earlier run still to publish.
+# This is Gasho Canary's release. Gasho's (Stable) is cut from its versions by hand (stable.yml). The plan job decides what
+# to release, the macos job lets it go on only when the macOS check of that commit passed (on main, or here when it has no
+# result: macos-gate.yml; while main still checks it, nothing is released, and the next run looks again), and the jobs that
+# build and publish are the same for both (release-build.yml). All build from the commit the plan chose (ref): the gitlink,
+# or a tag of an earlier run still to publish.
 name: Release
 
 on:
@@ -64,115 +68,35 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  native:
+  macos:
     needs: plan
     if: needs.plan.outputs.todo == 'true'
-    strategy:
-      matrix:
-        include:
-          - platform: darwin-arm64
-            runner: macos-15
-          - platform: linux-x64
-            runner: ubuntu-latest
-          - platform: windows-x64
-            runner: windows-latest
-    runs-on: ${{ matrix.runner }}
-    env:
-      PLAN: ${{ needs.plan.outputs.plan }}
-    steps:
-      # The files as they are in git on every runner (Windows would check them out with CRLF): native.ts stamps the
-      # program with a hash of the source, which pack.ts compares on Linux.
-      - run: git config --global core.autocrlf false
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.plan.outputs.ref }}
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      # The version to build (new, or of the tag still to publish: the source of a tag says an older one).
-      - run: node scripts/release.ts apply
-      # The same libraries as CI (.github/workflows/ci.yml).
-      - if: matrix.platform == 'linux-x64'
-        run: >-
-          sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
-          libx11-xcb-dev libfontconfig-dev libfreetype-dev
-      # For release, on a runner of the machine. darwin-arm64's is signed (and notarized) here, or left ad hoc with a
-      # warning (above); the step's output `signing` says which.
-      # Gasho Canary, until 4rtofl/Gasho.Epic#1017 releases the two apps apart: the release had the Beta features on for
-      # everyone, and Gasho (the default build) has none of them (docs/canary.md).
-      - id: native
-        run: node scripts/native.ts ${{ matrix.platform }}
-        env:
-          GASHO_NATIVE_FEATURES: canary
-          APPLE_DEVELOPER_ID_P12: ${{ matrix.platform == 'darwin-arm64' && secrets.APPLE_DEVELOPER_ID_P12 || '' }}
-          APPLE_DEVELOPER_ID_PASSWORD: ${{ matrix.platform == 'darwin-arm64' && secrets.APPLE_DEVELOPER_ID_PASSWORD || '' }}
-          APPLE_TEAM_ID: ${{ matrix.platform == 'darwin-arm64' && secrets.APPLE_TEAM_ID || '' }}
-          APPLE_NOTARY_KEY: ${{ matrix.platform == 'darwin-arm64' && secrets.APPLE_NOTARY_KEY || '' }}
-          APPLE_NOTARY_KEY_ID: ${{ matrix.platform == 'darwin-arm64' && secrets.APPLE_NOTARY_KEY_ID || '' }}
-          APPLE_NOTARY_ISSUER_ID: ${{ matrix.platform == 'darwin-arm64' && secrets.APPLE_NOTARY_ISSUER_ID || '' }}
-      # Signed with Developer ID: the archive of it, as the release job packs it, is checked here, on a Mac (the release
-      # job runs on Linux, which has no codesign): Developer ID of APPLE_TEAM_ID, the identifier, the hardened runtime and
-      # Apple's timestamp (scripts/check-release.ts). dist/ is not uploaded: the release job packs its own.
-      - if: steps.native.outputs.signing == 'developer-id'
-        run: node scripts/pack.ts && node scripts/check-release.ts
-        env:
-          GASHO_SIGNING_REQUIRED: developer-id
-          APPLE_TEAM_ID: ${{ matrix.platform == 'darwin-arm64' && secrets.APPLE_TEAM_ID || '' }}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: native-${{ matrix.platform }}
-          path: native/
-          if-no-files-found: error
-          retention-days: 7
-          # A re-run of the job uploads it again under the same name.
-          overwrite: true
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      statuses: write # the result of the check, when it runs here
+    uses: ./.github/workflows/macos-gate.yml
+    with:
+      ref: ${{ needs.plan.outputs.ref }}
 
-  release:
-    needs: [plan, native]
-    if: ${{ !cancelled() && needs.plan.outputs.todo == 'true' && needs.native.result == 'success' }}
-    runs-on: ubuntu-latest
-    env:
-      PLAN: ${{ needs.plan.outputs.plan }}
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      GH_REPO: ${{ github.repository }}
-      # The release is not built without the program of each machine (scripts/pack.ts).
-      GASHO_NATIVE_REQUIRED: "1"
-    steps:
-      # Every tag, so that a re-run finds the tag an earlier try pushed. Only the tag is pushed, with GITHUB_TOKEN.
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.plan.outputs.ref }}
-          fetch-depth: 0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: native-*
-          path: native
-          merge-multiple: true
-      # As in the native job, so that pack.ts finds the hash of the source the programs were built from.
-      - run: node scripts/release.ts apply
-      # The archives and manifest.json in dist/release, checked as what downloads them reads them.
-      - run: node scripts/release.ts pack
-      # The programs are Gasho Canary's, as the native job builds them.
-      - run: node scripts/check-release.ts
-        env:
-          GASHO_NATIVE_FEATURES: canary
-      - id: newtag
-        if: needs.plan.outputs.release == 'true'
-        run: node scripts/release.ts tag
-      # The new tag, or the tag of an earlier run whose release is not published yet (a run publishes one of them).
-      - id: tag
-        run: echo "tag=${{ steps.newtag.outputs.tag || needs.plan.outputs.pending }}" >> "$GITHUB_OUTPUT"
-      - if: steps.tag.outputs.tag != ''
-        uses: actions/attest-build-provenance@v2
-        with:
-          subject-path: |
-            dist/release/*.tar.gz
-            dist/release/*.zip
-      - if: steps.tag.outputs.tag != ''
-        run: node scripts/release.ts publish
-        env:
-          TAG: ${{ steps.tag.outputs.tag }}
-          GPUI_PRERELEASE: ${{ vars.GPUI_PRERELEASE }}
+  # Gasho Canary: the release had the Beta features on for everyone before the two apps were released apart, and Gasho (the
+  # default build) has none of them (docs/canary.md).
+  build:
+    needs: [plan, macos]
+    # Not success(), which the check left out of macos-gate.yml (a result was there) could make false.
+    if: ${{ !cancelled() && needs.macos.result == 'success' && needs.macos.outputs.ready == 'true' }}
+    uses: ./.github/workflows/release-build.yml
+    with:
+      features: canary
+      plan: ${{ needs.plan.outputs.plan }}
+      ref: ${{ needs.plan.outputs.ref }}
+      release: ${{ needs.plan.outputs.release == 'true' }}
+      pending: ${{ needs.plan.outputs.pending }}
+    secrets:
+      APPLE_DEVELOPER_ID_P12: ${{ secrets.APPLE_DEVELOPER_ID_P12 }}
+      APPLE_DEVELOPER_ID_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
+      APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+      APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}

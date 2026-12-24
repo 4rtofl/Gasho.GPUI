@@ -3,19 +3,26 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // CI builds and tests both apps (docs/canary.md): Gasho, the default build, and Gasho Canary, with the cargo feature
-// canary, in the same required checks, and the translations in fmt. node --test scripts/*.test.ts
+// canary, in the same required checks, and the translations in fmt. macOS is checked after a pull request, on main and
+// before a release (4rtofl/Gasho.GPUI#814). node --test scripts/*.test.ts
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
+import { MAIN_CHECK } from "./macos-ci.ts";
 
-const ci = fs.readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
+const WORKFLOWS = new URL("../.github/workflows/", import.meta.url);
+const read = (file: string) => fs.readFileSync(new URL(file, WORKFLOWS), "utf8");
+/** Without its comments, which name what is elsewhere. */
+const code = (file: string) => read(file).replace(/^\s*#.*\n/gm, "");
+const ci = read("ci.yml");
 
-/** The text of the job `name` of ci.yml: from its key to the next job's. */
-function job(name: string): string {
-  const start = ci.indexOf(`\n  ${name}:\n`);
-  assert.notEqual(start, -1, `ci.yml has the job ${name}`);
-  const next = ci.slice(start + 1).search(/\n  [a-z-]+:\n/);
-  return next === -1 ? ci.slice(start) : ci.slice(start, start + 1 + next);
+/** The text of the job `name` of a workflow: from its key to the next job's, its last line whole. */
+function job(name: string, workflow = ci): string {
+  const jobs = workflow.slice(workflow.indexOf("\njobs:\n"));
+  const start = jobs.indexOf(`\n  ${name}:\n`);
+  assert.notEqual(start, -1, `the workflow has the job ${name}`);
+  const next = jobs.slice(start + 1).search(/\n  [a-z-]+:\n/);
+  return next === -1 ? jobs.slice(start) : jobs.slice(start, start + 2 + next);
 }
 
 test("Linux's clippy and test check Gasho and Gasho Canary, under the names the ruleset requires", () => {
@@ -28,15 +35,97 @@ test("Linux's clippy and test check Gasho and Gasho Canary, under the names the 
 });
 
 test("macOS's and Windows's jobs check both apps too", () => {
-  const other = job("other");
-  for (const run of [
-    "cargo clippy --all-targets --locked -- -D warnings",
-    "cargo clippy --all-targets --locked --features canary -- -D warnings",
-    "cargo test --locked\n",
-    "cargo test --locked --features canary",
-  ]) {
-    assert.ok(other.includes(run), `other runs ${run.trim()}`);
+  assert.match(job("other"), /\n    name: windows-x64\n    runs-on: windows-latest\n/);
+  for (const [name, text] of [["windows-x64", job("other")], ["darwin-arm64", job("darwin", read("darwin-check.yml"))]]) {
+    for (const run of [
+      "cargo clippy --all-targets --locked -- -D warnings",
+      "cargo clippy --all-targets --locked --features canary -- -D warnings",
+      "node scripts/wasm-probe.ts",
+      "cargo test --locked\n",
+      "cargo test --locked --features canary",
+    ]) {
+      assert.ok(text.includes(run), `${name} runs ${run.trim()}`);
+    }
   }
+});
+
+// 4rtofl/Gasho.GPUI#766: the app is Gasho Canary's, so CI signs the build the release signs.
+test("macOS's job signs Gasho Canary, checks its app as the release does, and starts it from its zip", () => {
+  const darwin = job("darwin", read("darwin-check.yml"));
+  const steps = darwin.split(/\n(?= {6}- )/);
+  const step = (run: string) => steps.find((s) => s.includes(run)) ?? "";
+  assert.ok(darwin.includes("node --test scripts/sign.test.ts"));
+  assert.match(step("node scripts/native.ts"), /\n {10}GASHO_NATIVE_FEATURES: canary\b/);
+  assert.match(step("node scripts/check-release.ts"), /\n {10}GASHO_NATIVE_FEATURES: canary\b/);
+  const launch = step("node scripts/check-launch.ts");
+  assert.ok(launch.includes("ditto -x -k dist/release/gasho-gpui-darwin-arm64.zip dist/launch"));
+  assert.ok(launch.includes('node scripts/check-launch.ts "dist/launch/Gasho Canary.app/Contents/MacOS/gasho-gpui"'));
+  assert.ok(darwin.includes('wasm-check "$GASHO_APP_PROBE"'));
+  // Nothing of it is left to a condition: every run checks everything.
+  assert.doesNotMatch(darwin, /\n {4,8}(?:- )?if:/);
+});
+
+test("No pull request makes a job on macOS, skipped ones included", () => {
+  // GitHub counts a job skipped by `if` as a success, so no workflow of a pull request may have one at all.
+  const files = fs.readdirSync(WORKFLOWS).filter((f) => f.endsWith(".yml"));
+  const onPull = files.filter((f) => /\n  pull_request(?:_target)?:/.test(code(f)));
+  assert.ok(onPull.includes("ci.yml"));
+  for (const f of onPull) {
+    assert.doesNotMatch(code(f), /macos-|darwin|uses: \.\/\.github\/workflows\//, `${f} runs on a pull request`);
+  }
+});
+
+test("Every push to main is checked on macOS, and a branch when asked", () => {
+  const macos = code("macos.yml");
+  const on = macos.slice(macos.indexOf("\non:\n"), macos.indexOf("\npermissions:"));
+  assert.equal(on.trim(), "on:\n  push:\n    branches: [main]\n  workflow_dispatch:");
+  const check = job("check", macos);
+  assert.match(check, /\n    uses: \.\/\.github\/workflows\/darwin-check\.yml\n/);
+  assert.doesNotMatch(check, /\n    (?:if|needs):/, "the check waits for no other job");
+  // The name of its check, which scripts/macos-ci.ts looks for: the calling job's, then the called one's.
+  const name = (text: string) => /\n    name: (.+)\n/.exec(text)?.[1];
+  assert.equal(`${name(check)} / ${name(job("darwin", code("darwin-check.yml")))}`, MAIN_CHECK);
+});
+
+test("Of the pushes to main, the newest one waits behind the check already taken, which is not stopped", () => {
+  const macos = code("macos.yml");
+  assert.match(macos, /\nconcurrency:\n  group: macos-\$\{\{ github\.ref \}\}\n  cancel-in-progress: false\n/);
+  // Linux's and Windows's results stay for every commit: they are another run, whose group on main is the commit's.
+  assert.match(ci, /\n  group: ci-\$\{\{ github\.event_name == 'pull_request' && github\.ref \|\| github\.sha \}\}\n/);
+});
+
+test("A release builds and publishes only a commit whose macOS check passed", () => {
+  const release = code("release.yml");
+  const macos = job("macos", release);
+  assert.match(macos, /\n    needs: plan\n/);
+  assert.match(macos, /\n    uses: \.\/\.github\/workflows\/macos-gate\.yml\n/);
+  assert.match(macos, /\n      ref: \$\{\{ needs\.plan\.outputs\.ref \}\}\n/);
+  // The jobs that build and publish are release-build.yml's, for stable.yml too (release-workflow.test.ts).
+  const build = job("build", release);
+  assert.match(build, /\n    needs: \[plan, macos\]\n/);
+  assert.match(build, /\n    if: .*needs\.macos\.result == 'success' && needs\.macos\.outputs\.ready == 'true'/);
+
+  const gate = code("macos-gate.yml");
+  const check = job("check", gate);
+  assert.match(check, /\n    if: needs\.result\.outputs\.result == 'none'\n/);
+  assert.match(check, /\n    uses: \.\/\.github\/workflows\/darwin-check\.yml\n/);
+  assert.match(check, /\n      ref: \$\{\{ needs\.result\.outputs\.sha \}\}\n/);
+  // What writes the status runs no code of the dependencies, and the check may not write it.
+  assert.match(job("gate", gate), /\n      statuses: write\n/);
+  assert.equal(gate.match(/statuses: write/g)?.length, 1);
+  assert.match(gate, /\n        value: \$\{\{ jobs\.gate\.outputs\.ready \}\}\n/);
+});
+
+// 4rtofl/Gasho.Epic#1331: the check runs the code of the dependencies.
+test("The macOS check is given no secret and may only read", () => {
+  const darwin = code("darwin-check.yml");
+  assert.doesNotMatch(darwin, /secrets/);
+  assert.match(darwin, /\npermissions:\n  contents: read\n\n/);
+  assert.equal(darwin.match(/permissions:/g)?.length, 1);
+  for (const text of [job("check", code("macos.yml")), job("check", code("macos-gate.yml")), job("macos", code("release.yml")), job("macos", code("stable.yml"))]) {
+    assert.doesNotMatch(text, /secrets/);
+  }
+  assert.match(job("check", code("macos-gate.yml")), /\n    permissions:\n      contents: read\n/);
 });
 
 test("fmt checks the translations against what the pull request is to go into", () => {

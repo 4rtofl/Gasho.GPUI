@@ -2,11 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-use std::{
-    cell::Cell,
-    collections::HashMap,
-    time::{Duration, Instant},
-};
+use std::{cell::Cell, collections::HashMap, time::Duration};
 
 use gasho_gpui::{
     bulk_update::{self, UpdateAll, UpdateTarget},
@@ -18,6 +14,7 @@ use gpui::{
     App, Context, Div, ElementId, Entity, FontWeight, ScrollHandle, SharedString, Stateful, Task, Window, div,
     prelude::*, px,
 };
+use web_time::Instant;
 
 use super::accounts::unified::Triggers;
 use super::anim::{HoverColorsExt, Hovered};
@@ -269,7 +266,7 @@ impl Root {
         if self.task.is_some() || self.devices.http.as_ref().is_some_and(|http| http.blocks(&request)) {
             return false;
         }
-        // The blocking GET can still finish, but its result could be stale after this action.
+        // The GET can still finish, but its result could be stale after this action.
         if self.devices.http.take().is_some() {
             self.devices.reload = true;
         }
@@ -284,14 +281,16 @@ impl Root {
         self.devices.error = None;
         let work = cx.background_executor().spawn(async move {
             match request {
-                DeviceRequest::List => hub::list_devices(&agent, &server, &device).map(DeviceReply::List),
-                DeviceRequest::Pairing => hub::create_pairing_code(&agent, &server, &device).map(DeviceReply::Pairing),
-                DeviceRequest::Rename { id, name } => {
-                    hub::rename_device(&agent, &server, &device, &id, &name).map(|()| DeviceReply::Renamed { id, name })
-                }
-                DeviceRequest::Revoke(id) => {
-                    hub::revoke_device(&agent, &server, &device, &id).map(|()| DeviceReply::Revoked(id))
-                }
+                DeviceRequest::List => hub::list_devices(&agent, &server, &device).await.map(DeviceReply::List),
+                DeviceRequest::Pairing => hub::create_pairing_code(&agent, &server, &device)
+                    .await
+                    .map(DeviceReply::Pairing),
+                DeviceRequest::Rename { id, name } => hub::rename_device(&agent, &server, &device, &id, &name)
+                    .await
+                    .map(|()| DeviceReply::Renamed { id, name }),
+                DeviceRequest::Revoke(id) => hub::revoke_device(&agent, &server, &device, &id)
+                    .await
+                    .map(|()| DeviceReply::Revoked(id)),
             }
         });
         let task = cx.spawn(async move |this, cx| {

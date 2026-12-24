@@ -1,0 +1,139 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! [`super`] with ureq. A request waits where it is polled: callers poll it off the window's thread.
+
+use std::io::Read;
+use std::pin::pin;
+use std::sync::Arc;
+use std::task::{Context, Poll, Wake, Waker};
+use std::thread::{self, Thread};
+use std::time::Duration;
+
+use super::{MAX_REDIRECTS, Request, SendError, Times};
+
+#[derive(Clone)]
+pub struct Agent(ureq::Agent);
+
+impl From<ureq::Agent> for Agent {
+    fn from(agent: ureq::Agent) -> Self {
+        Self(agent)
+    }
+}
+
+impl Agent {
+    /// Hands every status back, so that 401 and gasho-hub's `{"error"}` can be read.
+    pub(crate) fn new(times: Times) -> Self {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .max_redirects(MAX_REDIRECTS)
+            .timeout_connect(Some(times.connect))
+            .timeout_recv_response(times.response)
+            .timeout_global(times.total)
+            .build()
+            .into();
+        agent.into()
+    }
+
+    pub fn config(&self) -> &ureq::config::Config {
+        self.0.config()
+    }
+
+    pub(crate) fn total_time(&self) -> Option<Duration> {
+        self.0.config().timeouts().global
+    }
+}
+
+impl Request<'_> {
+    pub(super) async fn perform(self) -> Result<Response, SendError> {
+        let mut request = ureq::http::Request::builder().method(self.method).uri(&self.url);
+        for (name, value) in &self.headers {
+            request = request.header(*name, value);
+        }
+        let sent = match &self.body {
+            // `Agent::run` sends the body of a DELETE too, which gasho-hub asks for.
+            Some(body) => run(&self, request.body(body.as_str())),
+            None => run(&self, request.body(())),
+        };
+        sent.map(Response).map_err(|e| SendError(e.to_string()))
+    }
+}
+
+fn run<B: ureq::AsSendBody>(
+    asked: &Request<'_>,
+    request: ureq::http::Result<ureq::http::Request<B>>,
+) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
+    let agent = &asked.agent.0;
+    let configured = agent
+        .configure_request(request?)
+        .max_redirects(if asked.follow { MAX_REDIRECTS } else { 0 })
+        .timeout_global(asked.total)
+        .build();
+    agent.run(configured)
+}
+
+/// An answer, its body still to read.
+pub struct Response(ureq::http::Response<ureq::Body>);
+
+impl Response {
+    pub fn status(&self) -> u16 {
+        self.0.status().as_u16()
+    }
+
+    /// What the status is called in HTTP ("Not Found"), empty for one it does not name.
+    pub fn reason(&self) -> &'static str {
+        self.0.status().canonical_reason().unwrap_or_default()
+    }
+
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.0.headers().get(name)?.to_str().ok()
+    }
+
+    pub fn headers<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a str> {
+        self.0.headers().get_all(name).iter().filter_map(|v| v.to_str().ok())
+    }
+
+    pub fn read_to_string(&mut self) -> Result<String, String> {
+        self.0.body_mut().read_to_string().map_err(|e| e.to_string())
+    }
+
+    /// The body's bytes, `max` of them at most: the rest is not read.
+    pub fn read_up_to(&mut self, max: u64) -> Result<Vec<u8>, String> {
+        let mut bytes = Vec::new();
+        let read = self.reader().take(max).read_to_end(&mut bytes);
+        read.map(|_| bytes).map_err(|e| e.to_string())
+    }
+
+    /// The body's bytes, an error once they are more than `limit`.
+    pub fn read_to_limit(&mut self, limit: u64) -> Result<Vec<u8>, String> {
+        let body = self.0.body_mut().with_config().limit(limit);
+        body.read_to_vec().map_err(|e| e.to_string())
+    }
+
+    /// The body as it comes, of any length.
+    pub fn reader(&mut self) -> impl Read + '_ {
+        self.0.body_mut().as_reader()
+    }
+}
+
+struct Unpark(Thread);
+
+impl Wake for Unpark {
+    fn wake(self: Arc<Self>) {
+        self.0.unpark();
+    }
+}
+
+/// Runs `future` to its end on this thread: for the connection's thread ([`crate::ws`]) and the tests.
+pub fn block_on<F: Future>(future: F) -> F::Output {
+    let waker = Waker::from(Arc::new(Unpark(thread::current())));
+    let mut cx = Context::from_waker(&waker);
+    let mut future = pin!(future);
+    loop {
+        match future.as_mut().poll(&mut cx) {
+            Poll::Ready(output) => return output,
+            Poll::Pending => thread::park(),
+        }
+    }
+}
