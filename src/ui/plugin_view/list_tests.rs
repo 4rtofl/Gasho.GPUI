@@ -181,7 +181,7 @@ fn a_picked_row_has_its_ground_under_all_of_it(app: &mut TestAppContext) {
     assert!(off.iter().all(|off| off.abs() < 1.5), "{off:?}");
     assert_eq!(round, RADIUS_LG);
     shows(&root, &view, &sent, tree(false), cx);
-    assert_eq!(grounds(&view, cx), []);
+    assert!(grounds(&view, cx).is_empty());
 }
 
 /// 4rtofl/Gasho.GPUI#851 (9): a long title goes on in the next lines where it says so, and is cut else.
