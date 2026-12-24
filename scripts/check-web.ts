@@ -52,6 +52,7 @@ const session = (id: string, title: string, status: string, minutes: number) => 
   cwd: "/home/a/web",
   title,
   status,
+  managed: true,
   gitBranch: "main",
   rcMode: "none",
   prLinks: [],
@@ -231,18 +232,18 @@ const routes = (hub: WebHub) => hub.asked.map((a) => a.route);
 const count = (hub: WebHub, route: string) => routes(hub).filter((r) => r === route).length;
 const CONNECT = "GET /ws/client";
 
-/** Registers on the registration screen, with the keys alone: its first field, the code, has them as it comes. Only
- * that screen does this with them. `url`: the server is changed to it. */
+/** Registers on the registration screen: its first field, the code, has the keys as it comes. Only that screen does this
+ * with them. `url`: the server is changed to it. */
 async function register(page: Page, url?: string): Promise<void> {
   await page.keyboard.type(CODE.replace("-", ""), { delay: 40 });
   await page.waitForTimeout(300);
   if (url !== undefined) {
-    // The keys are in the name: 「登録する」, then 「変更」, which shows the server's URL and gives it the keys.
-    await page.keyboard.press("Tab");
-    await page.keyboard.press("Tab");
-    await page.keyboard.press("Enter");
-    await page.waitForTimeout(300);
+    // 「変更」, at the right end of the card in the middle, shows the server's URL and gives it the keys. Not by Tab: on a
+    // touch screen GPUI's page hears a keyboard's keys only while a field has them.
+    await page.touchscreen.tap(width / 2 + 155, height / 2 + 211);
+    await page.waitForTimeout(600);
     await page.keyboard.press("Control+a");
+    await page.waitForTimeout(300);
     await page.keyboard.type(url, { delay: 10 });
     await page.waitForTimeout(300);
   }
@@ -276,7 +277,6 @@ const checks: Record<string, (of: Of) => Promise<void>> = {
     assert.deepEqual(told.saved, []);
     await register(page, hub.url);
     await until(told, "the hub is asked to register it", () => count(hub, "POST /api/pair") > 0);
-    await shot(page, "pair-filled");
     const asked = JSON.parse(hub.asked.find((a) => a.route === "POST /api/pair")!.body);
     assert.deepEqual(asked, { kind: "browser", name: "iPhone", code: CODE });
     await until(told, "the token is handed to saveConfig", () => told.saved.some((c) => c.token === phone.token));
@@ -284,6 +284,8 @@ const checks: Record<string, (of: Of) => Promise<void>> = {
     assert.equal(saved.server, hub.url);
     assert.equal(saved.deviceId, phone.deviceId);
     await until(told, "it connects", () => hub.connections.length > 0);
+    await page.waitForTimeout(1000);
+    await shot(page, "paired");
     await hub.close();
   },
 
@@ -297,6 +299,14 @@ const checks: Record<string, (of: Of) => Promise<void>> = {
     for (const route of ["GET /api/health", "GET /api/me", CONNECT]) assert.ok(asked.includes(route), `${route}: ${asked.join(", ")}`);
     await page.waitForTimeout(2000);
     await shot(page, "sessions");
+    // The second of the list at home opens as it is tapped: its conversation is asked for.
+    const opens = () => hub.connections.flat().filter((m) => m.type === "transcript.get").map((m) => m.sessionId);
+    assert.deepEqual(opens(), []);
+    await page.touchscreen.tap(width / 2, 700);
+    await until(told, "the session tapped opens", () => opens().length > 0);
+    assert.equal(opens()[0], "s2");
+    await page.waitForTimeout(1500);
+    await shot(page, "session");
     await hub.close();
   },
 
