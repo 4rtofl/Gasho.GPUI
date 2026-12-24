@@ -1452,6 +1452,51 @@ pub(super) mod session_tests {
         }
     }
 
+    // The message box lies over the end of a conversation shown whole, and over the last pixels of a page: a control
+    // hidden under it is not in view.
+    #[test]
+    fn tab_brings_the_control_it_comes_to_out_from_under_the_message_box() {
+        for paged in [false, true] {
+            let mut app = TestAppContext::single();
+            let links: String = (0..60)
+                .map(|i| format!("[頁 {i}](https://a.example/{i})\n\n"))
+                .collect();
+            let said = |uuid: &str, role: &str, text: &str| json!({"uuid": uuid, "role": role, "blocks": [{"type": "text", "text": text}]});
+            let entries = json!([
+                said("u0", "user", "調べて"),
+                said("a0", "assistant", &links),
+                said("u1", "user", "続けて"),
+                said("a1", "assistant", "終わりました。"),
+            ]);
+            let (root, cx) = session(&mut app, true, entries, json!([]));
+            if paged {
+                root.update(cx, |root, cx| {
+                    let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+                    transcript.turns = serde_json::from_value(json!([
+                        {"index": 0, "uuid": "u0", "prompt": "調べて", "endTs": "2026-12-13T03:10:00Z"},
+                        {"index": 2, "uuid": "u1", "prompt": "続けて", "endTs": "2026-12-13T03:40:00Z"}
+                    ]))
+                    .expect("turns");
+                    root.go_page(0, cx);
+                });
+                redraw(&root, cx);
+            }
+            assert_eq!(cx.debug_bounds("session-page").is_some(), paged);
+            for _ in 0..50 {
+                tab_until(&root, cx, |at| at.starts_with("session:") && at.contains("-link-"));
+                redraw(&root, cx);
+                let id = stop_at(&root, cx);
+                let (link, _) = bounds_of(&root, cx, &id);
+                let top = cx.debug_bounds("conversation").expect("the conversation").top();
+                let over = cx.debug_bounds("composer-column").expect("the message box").top();
+                assert!(
+                    link.top() >= top && link.bottom() <= over,
+                    "in pages: {paged}, {id}: {link:?} between {top:?} and {over:?}"
+                );
+            }
+        }
+    }
+
     // The conversation hidden behind a panel in its place, as gasho-web's on a phone: Tab does not go through it.
     #[gpui::test]
     fn tab_does_not_go_through_the_conversation_hidden_behind_a_panel_in_its_place(app: &mut TestAppContext) {

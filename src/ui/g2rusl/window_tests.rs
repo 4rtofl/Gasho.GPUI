@@ -793,6 +793,11 @@ fn a_link_opens_an_https_address_alone() {
     // The card is higher than the window: the focus brings the link into it.
     tab_until(&root, cx, |at| at.ends_with("g2-link"));
     settle(&root, cx);
+    let (link, over) = (shown(cx, "g2-link"), shown(cx, "composer-column"));
+    assert!(
+        link.bottom() <= over.top(),
+        "{link:?} is over the message box, {over:?}"
+    );
     click(&root, cx, "g2-link");
     assert_eq!(
         cx.opened_url().as_deref(),
