@@ -43,6 +43,12 @@ const KEYBOARD: f32 = 538.;
 /// The window on s1 of m1, whose worktree /r1 runs s1 and s2, and /r2 s3; `touch`: used by touch. `turns` instructions
 /// were sent in s1.
 fn window(app: &mut TestAppContext, touch: bool, turns: usize) -> (Entity<Root>, &mut VisualTestContext) {
+    let said = |i: usize| json!({"uuid": format!("e{i}"), "role": "user", "blocks": [{"type": "text", "text": format!("{i} 番目の指示")}]});
+    window_saying(app, touch, (0..turns).map(said).collect())
+}
+
+/// The same, with `entries` as its conversation.
+fn window_saying(app: &mut TestAppContext, touch: bool, entries: Vec<Value>) -> (Entity<Root>, &mut VisualTestContext) {
     set_for_test(touch);
     let session = |id: &str, path: &str, last: f64| {
         json!({
@@ -59,11 +65,6 @@ fn window(app: &mut TestAppContext, touch: bool, turns: usize) -> (Entity<Root>,
         },
         "sessions": [session("s1", "/r1", 300.), session("s2", "/r1", 250.), session("s3", "/r2", 200.)]
     }]);
-    let entries: Vec<Value> = (0..turns)
-        .map(|i| {
-            json!({"uuid": format!("e{i}"), "role": "user", "blocks": [{"type": "text", "text": format!("{i} 番目の指示")}]})
-        })
-        .collect();
     let (root, cx) = window_for_test(app, move |cx| {
         let mut root = root_for_test("m1", "s1", cx);
         root.sidebar.grouping = worktree::grouping::Grouping::Repo;
@@ -504,8 +505,14 @@ fn the_emoji_to_pick_for_a_long_text_open_in_what_is_seen_of_the_window() {
 // 完了の条件 3: with the keyboard up, the list is as high as where the instruction being read is said.
 #[test]
 fn the_emoji_to_pick_open_over_the_instruction_being_read() {
+    let lines: Vec<String> = (0..200).map(|i| format!("{i} 行目")).collect();
     let mut app = TestAppContext::single();
-    let (root, cx) = window(&mut app, true, 60);
+    // Read past it: it is said over the conversation.
+    let entries = vec![
+        json!({"uuid": "e0", "role": "user", "blocks": [{"type": "text", "text": "直して"}]}),
+        json!({"uuid": "a0", "role": "assistant", "blocks": [{"type": "text", "text": lines.join("\n\n")}]}),
+    ];
+    let (root, cx) = window_saying(&mut app, true, entries);
     root.update(cx, |root, _| {
         root.detail_mut().expect("the session is open").scroll_to_bottom()
     });
