@@ -7,8 +7,8 @@
 use std::time::Duration;
 
 use gpui::{
-    Bounds, Entity, Image, ImageFormat, Modifiers, MouseButton, Pixels, ScrollDelta, ScrollEvent, TestAppContext,
-    VisualTestContext, point, px, size,
+    Bounds, Entity, Focusable, Image, ImageFormat, Modifiers, MouseButton, Pixels, ScrollDelta, ScrollEvent,
+    TestAppContext, VisualTestContext, point, px, size,
 };
 use serde_json::{Value, json};
 
@@ -396,4 +396,184 @@ fn of_many_rows_only_those_in_view_are_made(app: &mut TestAppContext) {
     scroll.set_offset(point(px(0.), -all / 2.));
     let halfway = made(cx);
     assert!((1..=most).contains(&halfway), "{halfway} rows made");
+}
+
+/// A field of `kind`, with nothing in it.
+fn a_field(key: &str, kind: &str, on_change: Value) -> Value {
+    part(
+        key,
+        "field",
+        json!({"name": key, "label": key, "kind": kind, "value": "", "placeholder": null, "onChange": on_change}),
+    )
+}
+
+fn typed(view: &Entity<PluginView>, cx: &mut VisualTestContext) -> String {
+    view.read_with(cx, |view, cx| view.fields()[0].read(cx).text().to_owned())
+}
+
+/// The keys go to the view's field.
+fn focus_field(root: &Entity<Root>, view: &Entity<PluginView>, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        let focus = view.read(cx).fields()[0].read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+    });
+    redraw(root, cx);
+}
+
+/// Enter in a field of lines goes on to the next line, as in a `<textarea>`; Ctrl+Enter sends its form.
+#[gpui::test]
+fn enter_in_a_field_of_lines_does_not_send_its_form(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let form = json!({"action": "send", "submitLabel": "送る", "children": [0]});
+    let shown = of(&[a_field("f", "multiline", Value::Null), part("form", "form", form)]);
+    let view = showing(&root, &sent, shown, cx);
+    focus_field(&root, &view, cx);
+    cx.simulate_keystrokes("a enter b");
+    assert_eq!(typed(&view, cx), "a\nb");
+    assert_eq!(sent(), None);
+    cx.simulate_keystrokes("ctrl-enter");
+    assert_eq!(
+        event(&root, &sent, cx),
+        (
+            "send".into(),
+            json!({"tag": "form", "val": [["f", {"tag": "text", "val": "a\nb"}]]})
+        )
+    );
+}
+
+/// A form that cannot be sent yet does not take the text of its field for told.
+#[gpui::test]
+fn a_text_not_sent_with_its_form_is_told_by_its_on_change(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let form = json!({"action": "send", "submitLabel": "送る", "children": [0]});
+    let shown = of(&[
+        a_field("f", "text", json!("typed")),
+        part("form", "form", form),
+        button("押す", "go"),
+        column("all", 1..3),
+    ]);
+    let view = showing(&root, &sent, shown, cx);
+    let at = control(&view, "button", "go", cx);
+    click(&root, at, cx);
+    let first = sent().expect("the button is pressed");
+    focus_field(&root, &view, cx);
+    cx.simulate_keystrokes("a enter");
+    cx.executor().advance_clock(Duration::from_millis(600));
+    cx.run_until_parked();
+    assert_eq!(sent(), None, "one at a time");
+    says(
+        &root,
+        json!({"type": "plugin.view.result", "requestId": first["requestId"], "screen": []}),
+        cx,
+    );
+    assert_eq!(sent().unwrap()["type"], "plugin.view.render");
+    assert_eq!(
+        event(&root, &sent, cx),
+        ("typed".into(), json!({"tag": "text", "val": "a"}))
+    );
+}
+
+/// A text of more lines than its `max-lines` ends in 「…」, also where its lines are its own.
+#[test]
+fn a_text_past_its_max_lines_is_cut_short() {
+    let (written, mut app) = written();
+    let (root, cx, sent) = window(&mut app);
+    let lines = |key: &str, max: u32| {
+        part(
+            key,
+            "text",
+            json!({"text": "行1\n行2\n行3", "style": "normal", "tone": "neutral", "maxLines": max, "selectable": false}),
+        )
+    };
+    showing(
+        &root,
+        &sent,
+        of(&[lines("a", 1), lines("b", 2), column("all", 0..2)]),
+        cx,
+    );
+    assert!(written.drew("行1…") && written.drew("行2…"));
+}
+
+/// The keys of what is at the end of a row are its own: Space on a link presses no row, and is typed in a field.
+#[gpui::test]
+fn a_key_of_what_a_row_holds_does_not_press_the_row(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let row =
+        json!({"title": "行", "subtitle": null, "icon": null, "trailing": [0, 1], "action": "row", "selected": false});
+    let shown = of(&[
+        part("l", "link", json!({"label": "開く", "url": "https://a.example/"})),
+        a_field("f", "text", Value::Null),
+        part("r", "row", row),
+    ]);
+    let view = showing(&root, &sent, shown, cx);
+    let focus = |stop: &str, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let focus = view.read(cx).stops.stop(stop.to_owned(), cx).focus.clone();
+            window.focus(&focus, cx);
+        });
+        redraw(&root, cx);
+    };
+    focus("link-k:l", cx);
+    cx.simulate_keystrokes("space");
+    assert_eq!(sent(), None);
+    focus_field(&root, &view, cx);
+    cx.simulate_keystrokes("a space b");
+    assert_eq!(typed(&view, cx), "a b");
+    assert_eq!(sent(), None);
+    focus("row-k:r", cx);
+    cx.simulate_keystrokes("space");
+    assert_eq!(event(&root, &sent, cx).0, "row");
+}
+
+/// The tab shown, pressed, is no change.
+#[gpui::test]
+fn the_tab_shown_is_not_picked_again(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let tab = |id: &str, child: usize| json!({"id": id, "label": id, "badge": null, "child": child});
+    let tabs = json!({"tabs": [tab("a", 0), tab("b", 1)], "selected": "a", "onChange": "tab"});
+    let shown = of(&[text("x", "A の中"), text("y", "B の中"), part("t", "tabs", tabs)]);
+    let view = showing(&root, &sent, shown.clone(), cx);
+    let (a, b) = (control(&view, "tab0", "t", cx), control(&view, "tab1", "t", cx));
+    click(&root, a, cx);
+    assert_eq!(sent(), None);
+    click(&root, b, cx);
+    assert_eq!(
+        event(&root, &sent, cx),
+        ("tab".into(), json!({"tag": "text", "val": "b"}))
+    );
+    draws(&root, &sent().unwrap(), shown, cx);
+    redraw(&root, cx);
+    click(&root, b, cx);
+    assert_eq!(sent(), None);
+}
+
+/// A digit of full width typed within a number is made plain where it is.
+#[gpui::test]
+fn the_cursor_stays_in_a_number_as_a_digit_of_full_width_is_typed(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let view = showing(&root, &sent, of(&[a_field("f", "number", Value::Null)]), cx);
+    focus_field(&root, &view, cx);
+    cx.simulate_input("125");
+    cx.simulate_keystrokes("left");
+    cx.simulate_input("３");
+    cx.simulate_input("4");
+    assert_eq!(typed(&view, cx), "12345");
+}
+
+/// Shift+Tab goes back from a list open and closes it, as Tab goes on.
+#[gpui::test]
+fn a_list_open_is_closed_as_the_keys_go_back_from_it(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let view = showing(
+        &root,
+        &sent,
+        of(&[button("前", "go"), a_select("ja"), column("all", 0..2)]),
+        cx,
+    );
+    let at = control(&view, "select", "s", cx);
+    click(&root, at, cx);
+    let open = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.kept.open.borrow().is_some());
+    assert!(open(cx));
+    cx.simulate_keystrokes("shift-tab");
+    assert!(!open(cx));
 }
