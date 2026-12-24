@@ -5,22 +5,26 @@
 //! The parts of a plugin's view the person presses, opens and types in.
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use gasho_gpui::plugin_tree::{Align, FieldKind, MenuEntry, Part, Press, SelectOption};
-use gpui::{AnyElement, App, BoxShadow, Div, Pixels, Stateful, div, point, prelude::*, px};
+use gpui::{
+    Animation, AnyElement, App, BoxShadow, Div, FocusHandle, KeyDownEvent, Pixels, Stateful, Window, div, point,
+    prelude::*, px, relative,
+};
 
-use super::super::anim::{self, HoverColorsExt};
-use super::super::detail::place;
+use super::super::anim::{self, HoverColorsExt, Motion};
 use super::super::icons::icon;
 use super::super::scrollbar::ScrollbarsExt;
-use super::super::tab_stops::{BUTTON_KEYS, LINK_KEYS};
+use super::super::tab_stops::{BUTTON_KEYS, LINK_KEYS, pressable_itself};
 use super::super::theme::*;
 use super::super::tooltip;
 use super::choices::{Choice, Opens};
 use super::layout::filling;
+use super::windows::Opener;
 use super::{
     Act, ButtonStyle, Drawing, NodeId, field_stop, framed, hugged, icon_color, mark_color, marked_button, plugin_icon,
-    press_key, small_button,
+    press_key, words_color,
 };
 
 /// What the list of a select shows, and the value each of its lines picks: the options of a group are under its name.
@@ -40,6 +44,7 @@ fn select_choices(options: &[SelectOption], value: &str) -> (Vec<Choice>, Rc<[Op
             label: option.label.clone(),
             hint: option.hint.clone(),
             icon: None,
+            check: None,
             danger: false,
             enabled: !option.disabled,
             picked: option.value == value,
@@ -50,7 +55,7 @@ fn select_choices(options: &[SelectOption], value: &str) -> (Vec<Choice>, Rc<[Op
 }
 
 /// A button that is on.
-fn turned_on<E: Styled>(button: E, style: ButtonStyle) -> E {
+pub(super) fn turned_on<E: Styled>(button: E, style: ButtonStyle) -> E {
     match style {
         // `ring-2 ring-ring/50`.
         ButtonStyle::Primary => button.shadow(vec![BoxShadow {
@@ -88,7 +93,7 @@ const FIELD_LEAST: f32 = 160.;
 
 impl Drawing {
     /// The least height of the button of the node `id`.
-    fn button_height(&self, id: NodeId) -> Pixels {
+    pub(super) fn button_height(&self, id: NodeId) -> Pixels {
         let beside = || {
             let holder = self.tree.holding(id).next()?;
             self.tree.only_field(holder)
@@ -101,7 +106,14 @@ impl Drawing {
     }
 
     /// The icon of `named` for a button of `style`, or a spinner in its place while it waits.
-    fn mark(&self, what: &str, id: NodeId, named: Option<&str>, style: ButtonStyle, waits: bool) -> Option<AnyElement> {
+    pub(super) fn mark(
+        &self,
+        what: &str,
+        id: NodeId,
+        named: Option<&str>,
+        style: ButtonStyle,
+        waits: bool,
+    ) -> Option<AnyElement> {
         if waits {
             let spin = anim::spinner(
                 self.id(&format!("{what}-spin"), id),
@@ -109,7 +121,7 @@ impl Drawing {
                 14.,
                 mark_color(style),
             );
-            return Some(place(spin, Some(&self.kept.moving)));
+            return Some(self.moves(id, spin));
         }
         plugin_icon(self.icon_name(named?), 14., mark_color(style))
     }
@@ -127,6 +139,31 @@ impl Drawing {
             style,
             busy || self.slow.contains(self.tree.state_key(id)),
         )
+    }
+
+    /// How long the key of the button `id` was held down for it: a line that grows along its lower edge.
+    fn held(&self, id: NodeId, style: ButtonStyle) -> Option<Div> {
+        let (_, ms) = (self.holding.as_ref()).filter(|(of, _)| of == self.tree.state_key(id))?;
+        let color = words_color(style);
+        let line = Motion::new(
+            self.id("holding", id),
+            Animation::new(Duration::from_millis(u64::from(*ms))),
+            move |held| {
+                div()
+                    .w_full()
+                    .h(px(2.))
+                    .child(div().h_full().w(relative(held)).bg(color))
+                    .into_any_element()
+            },
+        );
+        let named = format!("holding-{}", self.tree.state_key(id));
+        let place = div()
+            .debug_selector(move || named)
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_0();
+        Some(place.child(self.moves(id, line)))
     }
 
     /// What is under a control: what is wrong with it, or else its hint.
@@ -176,6 +213,48 @@ impl Drawing {
         submits.chain(self.children(trailing, cx)).collect()
     }
 
+    /// `control`, that of `at`, which opens the menu `id`: its own button, or the card or the row that opens it.
+    pub(super) fn menu_of<E: StatefulInteractiveElement + Styled + IntoElement + 'static>(
+        self: &Rc<Self>,
+        id: NodeId,
+        control: E,
+        at: (&'static str, NodeId),
+        cx: &App,
+    ) -> AnyElement {
+        let Part::Menu { entries, .. } = &self.tree.nodes[id].part else {
+            return control.into_any_element();
+        };
+        let nowhere =
+            |press: &Press| self.tree.revision >= 2 && matches!(press, Press::Open(target) if !target.leads());
+        let choices = (entries.iter())
+            .map(|entry| match entry {
+                MenuEntry::Item(item) => Choice::Item {
+                    label: item.label.clone(),
+                    hint: item.hint.clone(),
+                    icon: item.icon.clone(),
+                    check: item.checked,
+                    danger: item.danger,
+                    enabled: !item.disabled && !nowhere(&item.press),
+                    picked: item.checked == Some(true),
+                },
+                MenuEntry::Heading(text) => Choice::Heading(text.clone()),
+                MenuEntry::Text(text, tone) => Choice::Text(text.clone(), *tone),
+                MenuEntry::Divider => Choice::Divider,
+            })
+            .collect();
+        let own = at.1 == id;
+        let opens = Opens {
+            what: at.0,
+            control: at.1,
+            node: id,
+            choices,
+            at_end: own,
+            wide: !own,
+            usable: self.is_usable(id),
+        };
+        self.opens(control, opens, move |i| Act::Press(id, Some(i)), cx)
+    }
+
     pub(super) fn input_part(self: &Rc<Self>, id: NodeId, part: &Part, cx: &App) -> AnyElement {
         match part {
             Part::Button {
@@ -204,6 +283,7 @@ impl Drawing {
                 };
                 let mark = self.press_mark(id, icon.as_deref(), *style, *busy);
                 let button = marked_button(self.id("button", id), words, mark, *style, !off && !waits)
+                    .relative()
                     .min_h(self.button_height(id))
                     .when(*pressed == Some(true), |b| turned_on(b, *style))
                     .children(badge.as_ref().filter(|badge| !badge.is_empty()).map(|badge| {
@@ -215,7 +295,8 @@ impl Drawing {
                             .text_size(px(10.))
                             .child(badge.clone())
                     }))
-                    .when_some(says, |b, says| b.tooltip(tooltip::text(says)));
+                    .when_some(says, |b, says| b.tooltip(tooltip::text(says)))
+                    .children(self.held(id, *style));
                 let button = if off && tooltip.is_some() && !nowhere {
                     // It says why it is not pressed: the keys come to it too.
                     self.keyed(button, ("button", id), BUTTON_KEYS, None::<fn() -> Act>, cx)
@@ -264,46 +345,31 @@ impl Drawing {
                 icon,
                 style,
                 tooltip,
-                disabled,
-                entries,
+                ..
             } => {
-                let usable = !*disabled && !self.waits(id);
-                let drawn =
-                    (icon.as_deref().map(|name| self.icon_name(name))).or(label.is_empty().then_some("ellipsis"));
-                let says = (tooltip.clone()).or_else(|| label.is_empty().then(|| "メニュー".to_owned()));
-                let button = small_button(self.id("menu", id), label.clone(), drawn, *style, usable)
-                    .min_h(self.button_height(id))
-                    .when_some(says, |b, says| b.tooltip(tooltip::text(says)));
-                let choices = (entries.iter())
-                    .map(|entry| match entry {
-                        MenuEntry::Item(item) => Choice::Item {
-                            label: item.label.clone(),
-                            hint: item.hint.clone(),
-                            icon: item.icon.clone(),
-                            danger: item.danger,
-                            enabled: !item.disabled,
-                            picked: item.checked == Some(true),
-                        },
-                        MenuEntry::Heading(text) => Choice::Heading(text.clone()),
-                        MenuEntry::Text(text, tone) => Choice::Text(text.clone(), *tone),
-                        MenuEntry::Divider => Choice::Divider,
-                    })
-                    .collect();
-                let opens = Opens {
+                let key = self.tree.state_key(id);
+                let usable = self.is_usable(id);
+                let opener = Opener {
                     what: "menu",
-                    node: id,
-                    choices,
-                    at_end: true,
+                    label,
+                    icon: icon.as_deref(),
+                    style: *style,
+                    tooltip: tooltip.as_deref(),
+                    fallback: "メニュー",
                     usable,
+                    slow: self.slow.contains(key),
+                    open: false,
                 };
-                let menu = self.opens(button, opens, move |i| Act::Press(id, Some(i)), cx);
-                hugged(menu).into_any_element()
+                let button = self.opener(id, opener);
+                hugged(self.apart(id, self.menu_of(id, button, ("menu", id), cx))).into_any_element()
             }
             Part::Tabs { tabs, .. } => {
                 let shown = self.state.tab(&self.tree, id);
                 let child = (tabs.iter().find(|t| Some(&t.id) == shown.as_ref())).and_then(|t| t.child);
+                let newer = self.tree.revision >= 2;
+                let at = tabs.iter().position(|tab| Some(&tab.id) == shown.as_ref());
                 let heads = tabs.iter().enumerate().map(|(i, tab)| {
-                    let on = Some(&tab.id) == shown.as_ref();
+                    let on = Some(i) == at;
                     let picks = tab.id.clone();
                     let what = format!("tab{i}");
                     let head = div()
@@ -333,9 +399,42 @@ impl Drawing {
                                 .text_size(px(10.))
                                 .child(badge)
                         }));
-                    self.changes(head, (&what, id), move || Act::PickTab(id, picks.clone()), cx)
+                    let act = move || Act::PickTab(id, picks.clone());
+                    if !newer {
+                        return self.changes(head, (&what, id), act, cx);
+                    }
+                    // Tab comes to the one shown alone: the arrows go from there.
+                    let (stop, on_act) = (self.stop(&what, id, cx), self.act.clone());
+                    let act = move |_: &mut Window, cx: &mut App| on_act(act(), cx);
+                    let focus = stop.focus.clone().tab_stop(on);
+                    self.apart(id, pressable_itself(stop.drawn(head), &focus, BUTTON_KEYS, Some(act)))
                 });
+                let ids: Rc<[(String, FocusHandle)]> = (tabs.iter().enumerate())
+                    .map(|(i, tab)| (tab.id.clone(), self.stop(&format!("tab{i}"), id, cx).focus))
+                    .collect();
+                let act = self.act.clone();
+                let keys = move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
+                    let modifiers = event.keystroke.modifiers;
+                    let Some(at) = at.filter(|_| !modifiers.control && !modifiers.alt && !modifiers.platform) else {
+                        return;
+                    };
+                    let to = match event.keystroke.key.as_str() {
+                        "right" => (at + 1) % ids.len(),
+                        "left" => (at + ids.len() - 1) % ids.len(),
+                        "home" => 0,
+                        "end" => ids.len() - 1,
+                        _ => return,
+                    };
+                    let (tab, focus) = &ids[to];
+                    act(Act::PickTab(id, tab.clone()), cx);
+                    window.focus(focus, cx);
+                    cx.stop_propagation();
+                };
                 let tall = self.tall(id);
+                let waits = (newer && child.is_none() && at.is_some()).then(|| {
+                    let spin = anim::spinner(self.id("tab-spin", id), "loader-circle", 14., MUTED_FG());
+                    div().flex().justify_center().py(px(16.)).child(self.moves(id, spin))
+                });
                 let shown = child.map(|child| {
                     if !tall || self.tall(child) {
                         return self.node(child, cx);
@@ -364,9 +463,11 @@ impl Drawing {
                             .gap(px(2.))
                             .border_b_1()
                             .border_color(border())
+                            .when(newer, |b| b.on_key_down(keys))
                             .children(heads),
                     )
                     .children(shown)
+                    .children(waits)
                     .into_any_element()
             }
             Part::Disclosure {
@@ -543,9 +644,11 @@ impl Drawing {
                 let (choices, values) = select_choices(options, &value);
                 let opens = Opens {
                     what: "select",
+                    control: id,
                     node: id,
                     choices,
                     at_end: false,
+                    wide: true,
                     usable: !options.is_empty() && !*disabled,
                 };
                 let pick = move |i: usize| match values.get(i) {

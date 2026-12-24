@@ -163,13 +163,15 @@ impl Drawing {
             icon,
             trailing,
             press,
+            menu,
             selected,
             ..
         } = part
         else {
             return div().into_any_element();
         };
-        let pressed = press.is_some();
+        let opens = menu.filter(|&menu| self.is_usable(menu));
+        let pressed = opens.is_some() || menu.is_none() && press.is_some();
         let row = div()
             .id(self.id("row", id))
             .min_w_0()
@@ -211,7 +213,10 @@ impl Drawing {
             })
             .when(pressed && !self.waits(id), |row| row.cursor_pointer())
             .hover_now(move |s| if pressed { s.bg(SURFACE_RAISED()) } else { s });
-        match press {
+        if let Some(menu) = opens {
+            return self.opened_by(row, ("row", id), menu, cx);
+        }
+        match press.as_ref().filter(|_| menu.is_none()) {
             Some(Press::Action(_)) => self.sends(row, ("row", id), move || Act::Press(id, None), cx),
             Some(_) => self.changes(row, ("row", id), move || Act::Press(id, None), cx),
             None => row.into_any_element(),

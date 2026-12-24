@@ -26,6 +26,7 @@ mod lists;
 mod long;
 mod talk;
 mod texts;
+mod windows;
 
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -33,11 +34,12 @@ use std::rc::Rc;
 use gasho_gpui::markdown::Block;
 pub(super) use gasho_gpui::plugin_tree::ButtonStyle;
 use gasho_gpui::plugin_tree::{
-    Align, Dropped, Gap, NodeId, Part, Press, SessionRef, Tone, Tree, UNKNOWN_PART, ViewState,
+    Align, Dropped, Gap, NodeId, Part, Pointed, Press, SessionRef, Tone, Tree, UNKNOWN_PART, ViewState,
 };
 use gpui::{AnyElement, App, Div, Entity, Pixels, Rgba, SharedString, Window, div, prelude::*, px};
 
-use super::anim::{HoverColorsExt, Hovered};
+use super::anim::{HoverColorsExt, Hovered, Motion};
+use super::detail::place;
 use super::icons::{self, icon};
 use super::tab_stops::{BUTTON_KEYS, Stop, pressable_itself};
 use super::theme::*;
@@ -48,6 +50,7 @@ pub(super) use layout::Placed;
 use long::{LONG, Long};
 pub(super) use talk::{Talk, may_not_send, page_of, talkable};
 pub(super) use texts::data_image;
+pub(super) use windows::{Pick, WINDOW_PRIORITY, opener_of, window_stop};
 
 /// How high a terminal is (gasho-web's `h-72`).
 const TERMINAL_HEIGHT: f32 = 288.;
@@ -71,6 +74,19 @@ pub(super) enum Act {
     /// The list open is at this one of its choices now, brought into view when a key moved there.
     MoveTo(usize, bool),
     CloseList,
+    /// The popover `id` opened, or closed if it is open; and one closed.
+    TogglePopover(NodeId),
+    ClosePopover(NodeId),
+    /// The list of the picker `id` opened, or closed if it is open, which has what was picked.
+    TogglePicker(NodeId),
+    /// The list of the picker open closed: with what was checked in it, or with all as it was.
+    ClosePicker(bool),
+    /// The keys in that list are at this one now; go on by one (or back); pick this one.
+    PointAt(Pointed),
+    StepPick(bool),
+    PickOption(Pointed),
+    /// The dialog closed, by its `×`, Esc or a press beside it: its part is told.
+    CloseDialog,
     /// The code (the second) of the block kept by a key (the first) copied.
     CopyCode(String, String),
     /// The image at this `src` is drawn, and was not read yet.
@@ -131,6 +147,8 @@ pub(super) struct Drawing {
     pub(super) pressed: HashSet<String>,
     /// Those of them that have been waiting for a while.
     pub(super) slow: HashSet<String>,
+    /// The button whose key is held down for it, and for how long that has to be, ms.
+    pub(super) holding: Option<(String, u32)>,
     /// The node whose control has the focus.
     pub(super) focused: Option<NodeId>,
     pub(super) window_height: Pixels,
@@ -210,6 +228,17 @@ fn aligned(column: Div, align: Align) -> Div {
         Align::End => column.items_end(),
         Align::Stretch => column,
     }
+}
+
+/// Why what was done last failed, under what it was done to.
+fn failure(why: String) -> Div {
+    div()
+        .flex_none()
+        .px(px(4.))
+        .pt(px(2.))
+        .tw_text_xs()
+        .text_color(rgb(RED_400))
+        .child(why)
 }
 
 /// `control`, as wide and as high as what is in it, wherever it stands: gasho-web's `inline-flex flex-col items-start`.
@@ -392,7 +421,21 @@ impl Drawing {
     }
 
     fn children(self: &Rc<Self>, ids: &[NodeId], cx: &App) -> Vec<AnyElement> {
-        ids.iter().map(|&id| self.node(id, cx)).collect()
+        ids.iter()
+            .filter(|&&id| !self.is_over_all(id))
+            .map(|&id| self.node(id, cx))
+            .collect()
+    }
+
+    /// Whether the node `id` is a dialog, which is over the app and not where it is in the tree.
+    fn is_over_all(&self, id: NodeId) -> bool {
+        matches!(self.tree.nodes[id].part, Part::Dialog { .. })
+    }
+
+    /// `motion`, a part of the node `id` that goes on moving: drawn over the view, but in a window over that.
+    fn moves(&self, id: NodeId, motion: Motion) -> AnyElement {
+        let over = self.tree.window_of(id).is_some();
+        place(motion, (!over).then_some(&self.kept.moving))
     }
 
     /// `ids`, the children of `holder`, one under another: made as they come into view where there are many.
@@ -402,7 +445,7 @@ impl Drawing {
                 .children(self.children(ids, cx))
                 .into_any_element();
         }
-        let rows: Rc<[NodeId]> = ids.into();
+        let rows: Rc<[NodeId]> = ids.iter().copied().filter(|&id| !self.is_over_all(id)).collect();
         let of = rows.clone();
         Long::new(self, holder, rows, gap, move |drawing, i, cx| {
             aligned(div().w_full().flex().flex_col(), align)
@@ -465,15 +508,7 @@ impl Drawing {
         layout::filling(div().min_w_0().flex().flex_col(), self.tall(id))
             .when_else(hugs, |b| b.items_start(), |b| b.w_full())
             .child(drawn)
-            .child(
-                div()
-                    .flex_none()
-                    .px(px(4.))
-                    .pt(px(2.))
-                    .tw_text_xs()
-                    .text_color(rgb(RED_400))
-                    .child(why.clone()),
-            )
+            .child(failure(why.clone()))
             .into_any_element()
     }
 
@@ -487,11 +522,12 @@ impl Drawing {
             part @ Part::Scroll { .. } => self.scroll(id, part, cx),
             part @ Part::Section { .. } => self.section(id, part, cx),
             part @ Part::Card { .. } => self.card(id, part, cx),
-            // Drawn as they are with 4rtofl/Gasho.GPUI#851's next steps.
-            Part::Popover { .. } | Part::Dialog { .. } => {
-                self.column(id, &node.part.children(), 8., Align::Stretch, cx)
-            }
-            Part::Picker(_) | Part::WorktreeTab { .. } => div().into_any_element(),
+            Part::Popover { .. } => self.popover(id, cx),
+            Part::Picker(picker) => self.picker(id, picker, cx),
+            // The views' layer draws it, over the app.
+            Part::Dialog { .. } => div().into_any_element(),
+            // Drawn as it is with 4rtofl/Gasho.GPUI#851's next steps.
+            Part::WorktreeTab { .. } => div().into_any_element(),
             Part::Divider => div().w_full().h(px(1.)).my(px(4.)).bg(border()).into_any_element(),
             part @ (Part::Text { .. }
             | Part::Markdown { .. }

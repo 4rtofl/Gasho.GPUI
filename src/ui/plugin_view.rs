@@ -36,11 +36,15 @@ mod embed_tests;
 mod embeds;
 mod layer;
 mod on_device;
+mod opening;
+#[cfg(all(test, target_os = "linux"))]
+mod opening_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod part_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod parts_2_tests;
 mod screen;
+mod shortcut;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
 #[cfg(all(test, target_os = "linux"))]
@@ -62,12 +66,13 @@ use gasho_gpui::plugin::PluginInfo;
 use gasho_gpui::plugin_drafts::Owner;
 use gasho_gpui::plugin_views::{self, Contributed, Source, ViewKey, ViewOpen, ViewParts};
 use gasho_gpui::state::{ClientToHub, HubToClient};
-use gpui::{App, AppContext, Context, Entity, Subscription, Window};
+use gpui::{App, AppContext, Context, Entity, FocusHandle, KeyDownEvent, Subscription, Window};
 use serde_json::Value;
 
 use super::dialogs::Dialog;
 use super::input::TextInput;
-use super::{Live, Root, Screen};
+use super::tab_stops::round_until;
+use super::{Live, Root, Screen, focus_ring};
 
 pub(super) use layer::Layer;
 // For the places of the views (4rtofl/Gasho.Epic#1678), which come after the bubble.
@@ -101,13 +106,16 @@ struct Held {
     _said: Subscription,
 }
 
+/// The drafts of a view on their way with a form, each by its key.
+type Drafts = Vec<(String, String)>;
+
 /// The plugins' views open on the screen, by instance, and what draws them.
 #[derive(Default)]
 pub(super) struct Views {
     open: HashMap<String, Held>,
     asked: HashMap<String, Asked>,
     /// The drafts on their way with an event of a view that closed meanwhile, by the view and the event.
-    leaving: HashMap<(String, u64), (Owner, Vec<(String, String)>)>,
+    leaving: HashMap<(String, u64), (Owner, Drafts)>,
     /// What this device keeps of them.
     on_device: Option<Rc<on_device::OnDevice>>,
     /// What was sent to sessions from them.
@@ -117,6 +125,8 @@ pub(super) struct Views {
     apps: app::Apps,
     bubble: bubble::Bubble,
     toasts: screen::Toasts,
+    /// Whose dialog shows over the app.
+    dialogs: layer::Dialogs,
     layer: Option<Entity<Layer>>,
 }
 
@@ -127,6 +137,29 @@ impl Views {
 
     fn all(&self) -> impl Iterator<Item = &Entity<PluginView>> {
         self.open.values().map(|held| &held.view)
+    }
+
+    /// Those that are on the screen, in the order they were opened: in the room [`Root`] keeps for them, or in the
+    /// bubble.
+    fn placed(&self, cx: &App) -> impl Iterator<Item = &Entity<PluginView>> {
+        let mut placed: Vec<_> = self.all().collect();
+        placed.retain(|view| {
+            let view = view.read(cx);
+            view.room.get().is_some() || self.bubble.view() == Some(view.instance.as_str())
+        });
+        placed.sort_by_key(|view| view.entity_id());
+        placed.into_iter()
+    }
+
+    /// Whether the dialog of a view shows over the app.
+    pub(super) fn dialog_open(&self) -> bool {
+        self.dialogs.is_open()
+    }
+
+    /// The view whose dialog shows over the app.
+    fn with_dialog(&self) -> Option<(&Entity<PluginView>, layer::Showing)> {
+        let showing = self.dialogs.showing()?;
+        Some((self.get(&showing.instance)?, showing))
     }
 
     /// The text fields of the views open.
@@ -231,22 +264,26 @@ impl Root {
             .live_mut()
             .and_then(|live| live.plugin_views.get(instance).cloned());
         let Some(view) = view else { return };
-        // What was typed is told before that.
-        view.update(cx, |view, cx| view.leave(cx));
-        self.send_plugin_events(instance, cx);
+        // What was typed, and what waits for the answer to what was done before it, is told before that.
+        let (rest, forms) = view.update(cx, |view, cx| {
+            view.leave(cx);
+            view.leaving()
+        });
+        for (n, event) in rest {
+            self.send_plugin_event(&view, n, event, cx);
+        }
         self.plugin_question_gone(instance, cx);
-        let leaving = view.read(cx).leaving();
+        let owner = view.read(cx).owner();
         let Some(live) = self.live_mut() else { return };
         let Some(held) = live.plugin_views.open.remove(instance) else {
             return;
         };
-        let waited = leaving.as_ref().map(|(n, ..)| *n);
         live.plugin_views.asked.retain(|_, asked| match asked {
             Asked::Render(of, _) => of != instance,
-            Asked::Event(of, n) => of != instance || waited == Some(*n),
+            Asked::Event(of, n) => of != instance || forms.iter().any(|(form, _)| form == n),
         });
-        if let Some((n, owner, drafts)) = leaving {
-            (live.plugin_views.leaving).insert((instance.to_owned(), n), (owner, drafts));
+        for (n, drafts) in forms {
+            (live.plugin_views.leaving).insert((instance.to_owned(), n), (owner.clone(), drafts));
         }
         leave_part(live, held.view.read(cx));
         self.plugin_view_let_go(held.embeds, cx);
@@ -259,7 +296,8 @@ impl Root {
         let root = cx.weak_entity();
         let live = self.live_mut()?;
         if live.plugin_views.layer.is_none() {
-            live.plugin_views.layer = Some(cx.new(|_| Layer::new(root)));
+            let dialogs = live.plugin_views.dialogs.clone();
+            live.plugin_views.layer = Some(cx.new(|_| Layer::new(root, dialogs)));
             cx.notify();
         }
         live.plugin_views.layer.clone()
@@ -437,6 +475,12 @@ impl Root {
         match said {
             Said::Events => self.send_plugin_events(&instance, cx),
             Said::Again => self.draw_plugin_view(&instance, cx),
+            Said::Fields => {
+                let fields = view.read(cx).fields();
+                if let Some(held) = (self.live_mut()).and_then(|live| live.plugin_views.open.get_mut(&instance)) {
+                    held.fields = fields;
+                }
+            }
             // Its places come with 4rtofl/Gasho.GPUI#852 and 4rtofl/Gasho.GPUI#861.
             Said::Go(_) => {}
             Said::Errand(errand) => self.plugin_errand(&view, errand.clone(), cx),
@@ -488,18 +532,30 @@ impl Root {
         let Some(view) = live.plugin_views.get(instance).cloned() else {
             return;
         };
-        let Some(source) = view.read(cx).parts.current().cloned() else {
+        if view.read(cx).parts.current().is_none() {
             view.update(cx, |view, _| view.lose_events());
             return;
+        }
+        if let Some((n, event)) = view.update(cx, |view, _| view.events.next_to_send()) {
+            self.send_plugin_event(&view, n, event, cx);
+        }
+    }
+
+    /// Sends the event `n` of `view` to its part.
+    fn send_plugin_event(&mut self, view: &Entity<PluginView>, n: u64, event: Value, cx: &mut Context<Self>) {
+        let (source, plugin, instance) = {
+            let view = view.read(cx);
+            let Some(source) = view.parts.current().cloned() else {
+                return;
+            };
+            (source, view.key.plugin.clone(), view.instance.clone())
         };
-        let Some((n, event)) = view.update(cx, |view, _| view.events.next_to_send()) else {
-            return;
-        };
-        let plugin = view.read(cx).key.plugin.clone();
+        let instance = instance.as_str();
         if source == Source::App {
             self.app_part_event(&plugin, instance, n, event, cx);
             return;
         }
+        let Some(live) = self.live_mut() else { return };
         let session_id = match &view.read(cx).open.view_for {
             plugin_views::ViewFor::Session { session_id, .. } => Some(session_id.clone()),
             _ => None,
@@ -685,6 +741,57 @@ impl Root {
         }
     }
 
+    /// The keys while a view's dialog shows over the app: Tab goes round what it holds, or what is open in it, and Esc
+    /// closes the innermost of that. Whether it does; no other key does anything behind it either.
+    pub(super) fn plugin_dialog_key(&self, key: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some((view, showing)) = self.plugin_views().and_then(Views::with_dialog) else {
+            return false;
+        };
+        if self.own_keys() {
+            return false;
+        }
+        let m = key.keystroke.modifiers;
+        if showing.is_shut(cx) || m.control || m.alt || m.platform || m.function {
+            return true;
+        }
+        match key.keystroke.key.as_str() {
+            "tab" => {
+                let around = (view.read(cx).window_in_focus(window, cx)).unwrap_or_else(|| showing.focus.clone());
+                self.tab_round(&around, m.shift, window, cx);
+            }
+            "escape" if !key.is_held => {
+                view.clone().update(cx, |view, cx| {
+                    if !view.close_inner(cx) {
+                        view.close_dialog(cx);
+                    }
+                });
+            }
+            _ => return true,
+        }
+        cx.stop_propagation();
+        true
+    }
+
+    /// Tab (Shift+Tab `back`) goes round the controls in `around`.
+    fn tab_round(&self, around: &FocusHandle, back: bool, window: &mut Window, cx: &mut App) {
+        round_until(back, window, cx, |window, cx| {
+            around.contains_focused(window, cx) && !around.is_focused(window)
+        });
+        focus_ring::moved_by_key(window, cx);
+        self.reveal_in_plugin_view(window, cx);
+    }
+
+    /// Tab goes round the small window of a view that has the keys: whether it did.
+    pub(super) fn tab_plugin_window(&self, back: bool, window: &mut Window, cx: &mut App) -> bool {
+        let around = (self.plugin_views())
+            .and_then(|views| views.all().find_map(|view| view.read(cx).window_in_focus(window, cx)));
+        let Some(around) = around.filter(|_| !self.own_keys()) else {
+            return false;
+        };
+        self.tab_round(&around, back, window, cx);
+        true
+    }
+
     /// Esc: closes the list open in the view that has the keys, or else the bubble. Whether it did.
     pub(super) fn escape_plugin_views(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
         let Some(views) = self.plugin_views() else {
@@ -703,6 +810,15 @@ impl Root {
         let Some(views) = self.plugin_views() else {
             return false;
         };
+        // What had them in the dialog is gone: they stay in that.
+        if let Some((view, showing)) = views.with_dialog()
+            && self.focus.contains(&showing.focus, window)
+            && (window.focused(cx).is_none() || view.read(cx).holds_lost_focus(window))
+        {
+            window.focus(&showing.focus, cx);
+            window.on_next_frame(|window, _| window.refresh());
+            return true;
+        }
         // The field that had them is gone: the screen's own takes them as it is drawn.
         if window.focused(cx).is_none() && !views.open.is_empty() {
             cx.notify();

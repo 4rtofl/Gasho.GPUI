@@ -528,9 +528,25 @@ impl Events {
         Some((self.last, event))
     }
 
+    /// All that waits, each with its number and what it is of: its view closes, and none waits for the answer to the one
+    /// before it.
+    pub fn rest_to_send(&mut self) -> Vec<(u64, Value, Told)> {
+        let rest = std::mem::take(&mut self.waiting).into_iter();
+        rest.map(|(event, told)| {
+            self.last += 1;
+            (self.last, event, told)
+        })
+        .collect()
+    }
+
     /// The event `n` was answered: what it was of, if it was waited for.
     pub fn answered(&mut self, n: u64) -> Option<Told> {
         self.sent.take_if(|(sent, _)| *sent == n).map(|(_, told)| told)
+    }
+
+    /// What waits of `of` is not sent.
+    pub fn forget(&mut self, of: &str) {
+        self.waiting.retain(|(_, told)| told.of != of);
     }
 
     /// No answer comes, and what waited is not sent.

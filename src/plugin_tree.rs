@@ -19,7 +19,9 @@
 
 mod icons;
 mod names;
+mod picking;
 mod read;
+mod shortcut;
 mod state;
 
 use std::collections::{HashMap, HashSet};
@@ -28,7 +30,9 @@ use serde_json::Value;
 
 pub use icons::ICONS;
 use names::{Names, Spot};
+pub use picking::{Picking, Pointed};
 pub use read::{PARTS, PARTS_2};
+pub use shortcut::{key_name, same_key};
 pub use state::{Sent, ViewState, event, range_problem};
 
 /// The newest revision of the parts this app says it draws. It reads those of revision 2 too ([`Tree::read`]).
@@ -1090,6 +1094,44 @@ impl Tree {
             return None;
         };
         submits.get(at).filter(|submit| !submit.disabled)
+    }
+
+    /// The dialog that shows over the app while the view does: the last one in it.
+    pub fn dialog(&self) -> Option<NodeId> {
+        (self.tops().into_iter().flat_map(|top| self.under(top)))
+            .filter(|&id| matches!(self.nodes[id].part, Part::Dialog { .. }))
+            .max()
+    }
+
+    /// The small window or the dialog the node `id` is in: the innermost.
+    pub fn window_of(&self, id: NodeId) -> Option<NodeId> {
+        self.holding(id)
+            .find(|&at| matches!(self.nodes[at].part, Part::Popover { .. } | Part::Dialog { .. }))
+    }
+
+    /// Whether the node `id` is drawn, with what `state` has open, and of the small windows and the dialogs those that
+    /// `opened` says.
+    pub fn shows(&self, id: NodeId, state: &ViewState, opened: &dyn Fn(NodeId) -> bool) -> bool {
+        let mut child = id;
+        for at in self.holding(id) {
+            let there = match &self.nodes[at].part {
+                Part::Disclosure { trailing, .. } => trailing.contains(&child) || state.is_open(self, at),
+                Part::Group { .. } => state.is_open(self, at),
+                Part::Tabs { tabs, .. } => {
+                    let shown = state.tab(self, at);
+                    (tabs.iter()).any(|tab| tab.child == Some(child) && Some(&tab.id) == shown.as_ref())
+                }
+                Part::Popover { .. } => opened(at),
+                // It is over the app, wherever it is in the tree.
+                Part::Dialog { .. } => return opened(at),
+                _ => true,
+            };
+            if !there {
+                return false;
+            }
+            child = at;
+        }
+        self.tops().contains(&child)
     }
 
     /// The nodes under `id` (itself included), in the order they are drawn.

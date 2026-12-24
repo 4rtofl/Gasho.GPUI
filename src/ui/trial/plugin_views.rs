@@ -6,7 +6,7 @@
 //! parts that draw them.
 
 use gasho_gpui::state::HubToClient;
-use gpui::{App, Context, Entity, FocusHandle, IntoElement, Pixels, Point, Window};
+use gpui::{App, Context, Entity, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, Pixels, Point, Window};
 
 use super::super::input::TextInput;
 use super::super::{Root, Screen, plugin_view, terminal};
@@ -98,9 +98,37 @@ pub(in crate::ui) fn plugin_views_focused(root: &Root, window: &Window, cx: &App
     views(root).is_some_and(|views| views.focused(window, cx))
 }
 
-/// Tab (Shift+Tab `back`) goes round what is in the bubble while it is open: whether it did.
+/// `shell`, around the whole window, takes the keys that press the views' buttons before what has the focus.
+pub(in crate::ui) fn take_plugin_keys<E: InteractiveElement>(shell: E, root: &Entity<Root>, window: &Window) -> E {
+    shell
+        .capture_key_down(window.listener_for(root, Root::plugin_key_down))
+        .capture_key_up(window.listener_for(root, Root::plugin_key_up))
+}
+
+/// The window is left: the key held down for a button of a view counts for nothing.
+pub(in crate::ui) fn plugin_keys_let_go(root: &Root, cx: &mut Context<Root>) {
+    root.plugin_keys_let_go(cx);
+}
+
+/// Whether the dialog of a view is over the screen.
+pub(in crate::ui) fn plugin_dialog_open(root: &Root) -> bool {
+    views(root).is_some_and(PluginViews::dialog_open)
+}
+
+/// `key` while it is: whether it is the dialog's, as each is but those of what is open over that.
+pub(in crate::ui) fn plugin_dialog_key(
+    root: &Root,
+    key: &KeyDownEvent,
+    window: &mut Window,
+    cx: &mut Context<Root>,
+) -> bool {
+    root.plugin_dialog_key(key, window, cx)
+}
+
+/// Tab (Shift+Tab `back`) goes round what is in the small window of a view that has the keys, or in the bubble while it
+/// is open: whether it did.
 pub(in crate::ui) fn tab_plugin_views(root: &Root, back: bool, window: &mut Window, cx: &mut App) -> bool {
-    root.tab_bubble(back, window, cx)
+    root.tab_plugin_window(back, window, cx) || root.tab_bubble(back, window, cx)
 }
 
 /// Esc closes the list open in a view, or the bubble: whether it did.

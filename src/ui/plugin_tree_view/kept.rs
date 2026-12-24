@@ -7,7 +7,7 @@
 //! where rows are made as they come into view, while the view itself is being drawn.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -25,9 +25,10 @@ use super::super::input::TextInput;
 use super::super::tab_stops::Stops;
 use super::super::terminal;
 use super::board::Carried;
-use super::layout::Placed;
+use super::layout::{Placed, WHOLE};
 use super::long::Heights;
 use super::talk::Talk;
+use super::windows::Pick;
 use super::{Act, OnAct, field_stop, markdown_key};
 
 /// The most scrollers whose places are kept once their nodes are gone.
@@ -148,6 +149,14 @@ pub(in crate::ui) struct Kept {
     /// The code copied last, by its key, while its button says so.
     pub(in crate::ui) copied: RefCell<Option<String>>,
     pub(in crate::ui) open: RefCell<Option<Open>>,
+    /// The popovers open in it, by their nodes: one opened in another after that.
+    pub(in crate::ui) popovers: RefCell<Vec<String>>,
+    /// The list of the picker open.
+    pub(in crate::ui) pick: RefCell<Option<Pick>>,
+    /// The node of its dialog, while that shows over the app.
+    pub(in crate::ui) dialog: RefCell<Option<String>>,
+    /// When a time drawn in that says something else next.
+    pub(in crate::ui) next_in_dialog: Cell<Option<f64>>,
     /// Its terminals, by their nodes.
     pub(in crate::ui) shells: RefCell<HashMap<String, Shell>>,
     /// The conversation it shows.
@@ -161,6 +170,19 @@ pub(in crate::ui) struct Kept {
     /// How many rows were made as they came into view, in the last drawing.
     #[cfg(test)]
     pub(in crate::ui) made: Cell<usize>,
+}
+
+/// The images `part` shows by their `src`, but those written in its text.
+fn images_of(part: &Part) -> Vec<&str> {
+    match part {
+        Part::Image { src, .. } => vec![src],
+        Part::Badge { image, .. } | Part::Disclosure { image, .. } => image.as_deref().into_iter().collect(),
+        Part::Picker(picker) => (picker.options.iter())
+            .filter_map(|option| option.image.as_deref())
+            .collect(),
+        Part::Markdown { images, .. } => images.iter().map(|(_, to)| to.as_str()).collect(),
+        _ => Vec::new(),
+    }
 }
 
 impl Kept {
@@ -182,6 +204,10 @@ impl Kept {
         self.markdowns.borrow_mut().retain(|(key, _), _| there(key));
         self.diffs.borrow_mut().retain(|key, _| there(key));
         self.widths.borrow_mut().clear();
+        let part = |key: &str| tree.node_of(key).map(|id| &tree.nodes[id].part);
+        (self.popovers.borrow_mut()).retain(|key| matches!(part(key), Some(Part::Popover { disabled: false, .. })));
+        (self.pick.borrow_mut())
+            .take_if(|pick| !matches!(part(&pick.key), Some(Part::Picker(picker)) if !picker.disabled));
         let mut open = self.open.borrow_mut();
         let choices = (open.as_ref())
             .and_then(|open| tree.node_of(&open.key))
@@ -200,12 +226,14 @@ impl Kept {
         if choices.is_none_or(|count| count == 0) {
             *open = None;
         }
-        let shows = |src: &str| {
+        let mut images = self.images.borrow_mut();
+        if images.is_empty() {
+            return Vec::new();
+        }
+        let named: HashSet<&str> = tree.nodes.iter().flat_map(|node| images_of(&node.part)).collect();
+        // The texts are long: looked through for those alone that nothing names.
+        let written = |src: &str| {
             tree.nodes.iter().enumerate().any(|(id, node)| match &node.part {
-                Part::Image { src: of, .. } => of == src,
-                Part::Badge { image, .. } | Part::Disclosure { image, .. } => image.as_deref() == Some(src),
-                Part::Picker(picker) => picker.options.iter().any(|option| option.image.as_deref() == Some(src)),
-                Part::Markdown { images, .. } if images.iter().any(|(_, to)| to == src) => true,
                 // Written otherwise there, as with `&amp;`, it is told once the text is read.
                 Part::Markdown { text, .. } => {
                     text.contains(src)
@@ -221,8 +249,8 @@ impl Kept {
             })
         };
         let mut gone = Vec::new();
-        self.images.borrow_mut().retain(|src, entry| {
-            let shown = shows(src);
+        images.retain(|src, entry| {
+            let shown = named.contains(src.as_str()) || written(src);
             if let (false, MediaEntry::Loaded(image)) = (shown, &*entry) {
                 gone.push(image.clone());
             }
@@ -242,6 +270,11 @@ impl Kept {
         let mut child = id;
         let mut scrolls = Vec::new();
         for at in tree.holding(id) {
+            if matches!(tree.nodes[at].part, Part::Popover { .. } | Part::Dialog { .. }) {
+                // It is over what holds it.
+                scrolls.push(self.scroll_of(tree.state_key(at), WHOLE));
+                return scrolls;
+            }
             if let Some(which) = self.scrolls(tree, at, child) {
                 scrolls.push(self.scroll_of(tree.state_key(at), which));
             }

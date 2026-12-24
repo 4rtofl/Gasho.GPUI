@@ -3,22 +3,296 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! What draws the plugins' views over the screen, apart from [`Root`] and the conversation: a view drawn again draws
-//! this layer and itself, and neither of them, nor another view.
+//! this layer and itself, and neither of them, nor another view. Over them all, the dialog of one of the views: of
+//! those that have one, the first that asked.
 
-use gpui::{AnyElement, Context, Entity, IntoElement, Render, WeakEntity, Window, div, prelude::*};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::Duration;
 
+use gasho_gpui::plugin_tree::Part;
+use gpui::{
+    AnyElement, App, Context, Entity, FocusHandle, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, Render,
+    SharedString, WeakEntity, Window, canvas, deferred, div, prelude::*, px,
+};
+use web_time::Instant;
+
+use super::super::dialogs::BACKDROP;
 use super::super::parts::drawn_at;
-use super::super::{Root, Screen};
+use super::super::plugin_tree_view::WINDOW_PRIORITY;
+use super::super::theme::*;
+use super::super::{Root, Screen, enter};
+use super::opening::enter as give_keys;
 use super::view::{PluginView, fitted};
+
+/// How long a dialog takes no press and no key from when it shows (gasho-web's `GUARD_MS`): one meant for what was there
+/// before it.
+const SHUT: Duration = Duration::from_millis(500);
+
+/// How wide a dialog is, and a wide one, and how far from the edges of the app's window it stays (gasho-web's
+/// `DIALOG_PANEL`).
+const WIDTH: f32 = 448.;
+const WIDE: f32 = 1024.;
+const EDGES: f32 = 32.;
+
+/// The dialog that shows.
+#[derive(Clone)]
+pub(super) struct Showing {
+    /// The view it is of, and its node there.
+    pub(super) instance: String,
+    pub(super) key: String,
+    since: Instant,
+    /// Around what it holds.
+    pub(super) focus: FocusHandle,
+    /// What had the keys before it.
+    before: Option<FocusHandle>,
+}
+
+impl Showing {
+    /// Whether it takes nothing yet.
+    pub(super) fn is_shut(&self, cx: &App) -> bool {
+        cx.background_executor().now().saturating_duration_since(self.since) < SHUT
+    }
+}
+
+#[derive(Default)]
+struct Turns {
+    /// The views that have a dialog, in the order they asked.
+    waiting: Vec<String>,
+    showing: Option<Showing>,
+}
+
+/// The dialogs of the views: one shows at a time.
+#[derive(Clone, Default)]
+pub(super) struct Dialogs(Rc<RefCell<Turns>>);
+
+impl Dialogs {
+    pub(super) fn showing(&self) -> Option<Showing> {
+        self.0.borrow().showing.clone()
+    }
+
+    pub(super) fn is_open(&self) -> bool {
+        self.0.borrow().showing.is_some()
+    }
+}
 
 pub(in crate::ui) struct Layer {
     root: WeakEntity<Root>,
+    dialogs: Dialogs,
 }
 
 impl Layer {
-    pub(super) fn new(root: WeakEntity<Root>) -> Self {
-        Self { root }
+    pub(super) fn new(root: WeakEntity<Root>, dialogs: Dialogs) -> Self {
+        Self { root, dialogs }
     }
+
+    /// The dialog that shows follows the views in their places (`placed`), of `all` that are open. What had the keys
+    /// before it has them again once it closes.
+    fn follow_dialogs(
+        &self,
+        all: &[Entity<PluginView>],
+        placed: &[Entity<PluginView>],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let asks: Vec<_> = (placed.iter())
+            .filter_map(|view| {
+                let of = view.read(cx);
+                Some((of.instance.clone(), of.wants_dialog()?, view))
+            })
+            .collect();
+        let mut turns = self.dialogs.0.borrow_mut();
+        turns
+            .waiting
+            .retain(|waits| asks.iter().any(|(instance, ..)| instance == waits));
+        for (instance, ..) in &asks {
+            if !turns.waiting.contains(instance) {
+                turns.waiting.push(instance.clone());
+            }
+        }
+        let next = (turns.waiting.first()).and_then(|first| asks.iter().find(|(instance, ..)| instance == first));
+        let same = match (&turns.showing, next) {
+            (Some(showing), Some((instance, key, _))) => showing.instance == *instance && showing.key == *key,
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
+            return;
+        }
+        let last = turns.showing.take();
+        let Some((instance, key, view)) = next else {
+            if let Some(last) = last
+                && let Some(before) = &last.before
+                && (last.focus.contains_focused(window, cx) || window.focused(cx).is_none())
+            {
+                window.focus(before, cx);
+            }
+            tell(all, None, cx);
+            return;
+        };
+        let focus = view.read(cx).dialog_focus.clone();
+        turns.showing = Some(Showing {
+            instance: instance.clone(),
+            key: key.clone(),
+            since: cx.background_executor().now(),
+            focus: focus.clone(),
+            before: match last {
+                Some(last) => last.before,
+                None => window.focused(cx),
+            },
+        });
+        tell(all, Some((instance, key)), cx);
+        let first = {
+            let of = view.read(cx);
+            (of.tree.as_ref()).and_then(|tree| of.first_field(tree, tree.dialog()?, false, cx))
+        };
+        // To what is typed in, or else to the dialog itself: never to a button that does something.
+        let to = first.unwrap_or_else(|| focus.clone());
+        window.defer(cx, move |window, cx| give_keys(&focus, Some(to), window, cx));
+    }
+
+    /// The dialog that shows, over all the rest.
+    fn dialog(&self, all: &[Entity<PluginView>], window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let showing = self.dialogs.showing()?;
+        let view = (all.iter())
+            .find(|view| view.read(cx).instance == showing.instance)?
+            .clone();
+        let (drawing, kept, closing) = view.update(cx, |view, cx| {
+            let drawing = view.drawing(window, cx)?;
+            Some((drawing, view.kept.clone(), view.is_closing(&showing.key)))
+        })?;
+        let id = drawing.tree.node_of(&showing.key)?;
+        let wide = matches!(drawing.tree.nodes[id].part, Part::Dialog { wide: true, .. });
+        // Its times are not among those of the view, which is drawn by itself.
+        let before = kept.next.take();
+        let shown = drawing.dialog(id, closing, cx);
+        kept.next_in_dialog.set(kept.next.replace(before));
+        let waits = view.clone();
+        cx.defer(move |cx| waits.update(cx, |view, cx| view.wait_for_times(cx)));
+
+        let early = {
+            let showing = showing.clone();
+            move |event: &KeyDownEvent, _: &mut Window, cx: &mut App| {
+                // A key held from before goes on repeating: Enter held down answers nothing.
+                let presses = matches!(event.keystroke.key.as_str(), "enter" | "space");
+                if showing.is_shut(cx) || event.is_held && presses {
+                    cx.stop_propagation();
+                }
+            }
+        };
+        // Whether something in it was open as the press began: that closes, and the dialog stays.
+        let inner = Rc::new(Cell::new(false));
+        let (opened, of, shut) = (inner.clone(), view.downgrade(), showing.clone());
+        let begins = move |_: &MouseDownEvent, _: &mut Window, cx: &mut App| {
+            opened.set(of.upgrade().is_some_and(|view| view.read(cx).has_inner()));
+            if shut.is_shut(cx) {
+                cx.stop_propagation();
+            }
+        };
+        let of = view.downgrade();
+        let beside = move |_: &MouseDownEvent, _: &mut Window, cx: &mut App| {
+            if !inner.get() {
+                of.update(cx, |view, cx| view.close_dialog(cx)).ok();
+            }
+        };
+        let named =
+            |what: &str| SharedString::from(format!("plugin-dialog-{what}-{}-{}", showing.instance, showing.key));
+        let width = if wide {
+            px(WIDE).min(window.viewport_size().width - px(EDGES))
+        } else {
+            px(WIDTH)
+        };
+        let panel = enter::panel(
+            named("enter"),
+            div().w(width).max_w_full().max_h_full().flex().flex_col(),
+            div()
+                .rounded(px(RADIUS_2XL))
+                .border_1()
+                .border_color(border())
+                .bg(SURFACE())
+                .shadow(TwShadow::Xl2.layers()),
+            div()
+                .id(named("panel"))
+                .debug_selector(|| "plugin-dialog".into())
+                .track_focus(&showing.focus)
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .p_5()
+                // The face draws the border: this keeps its place.
+                .border_1()
+                .border_color(gpui::transparent_black())
+                .text_color(FOREGROUND())
+                .tw_text_sm()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(shown),
+        );
+        let overlay = div()
+            .id(named("overlay"))
+            .occlude()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p_4()
+            .capture_any_mouse_down(begins)
+            .capture_key_down(early)
+            .on_mouse_down(MouseButton::Left, beside)
+            .child(panel);
+        let whole = enter::backdrop(named("backdrop"), overlay, rgba(BACKDROP));
+        Some(deferred(whole).with_priority(WINDOW_PRIORITY).into_any_element())
+    }
+}
+
+/// `all` the views know which of their dialogs shows: that of the view `shown` says. A key held down counts for nothing
+/// as one comes or goes.
+fn tell(all: &[Entity<PluginView>], shown: Option<(&String, &String)>, cx: &mut Context<Layer>) {
+    for view in all {
+        let of = view.read(cx);
+        let now = (shown.filter(|(instance, _)| **instance == of.instance)).map(|(_, key)| key.clone());
+        if *of.kept.dialog.borrow() == now && of.holding.is_none() {
+            continue;
+        }
+        if now.is_none() {
+            of.kept.next_in_dialog.set(None);
+        }
+        of.kept.dialog.replace(now);
+        let view = view.clone();
+        cx.defer(move |cx| {
+            view.update(cx, |view, cx| {
+                view.holding = None;
+                cx.notify();
+            });
+        });
+    }
+}
+
+/// Draws the layer once more where [`Root`], which is laid out after it was drawn, no longer has the views where they
+/// were (`placed`): the dialog of one that is not on the screen does not show.
+fn follows_places(placed: Vec<Entity<PluginView>>, cx: &Context<Layer>) -> impl IntoElement + use<> {
+    let layer = cx.weak_entity();
+    canvas(
+        move |_, window, cx| {
+            let now = (layer.upgrade()).and_then(|layer| {
+                let root = layer.read(cx).root.upgrade()?;
+                match &root.read(cx).screen {
+                    Screen::Connected(live) => Some(live.plugin_views.placed(cx).cloned().collect::<Vec<_>>()),
+                    _ => None,
+                }
+            });
+            if now.is_some_and(|now| now != placed) {
+                window.defer(cx, move |_, cx| {
+                    layer.update(cx, |_, cx| cx.notify()).ok();
+                });
+            }
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .size_0()
 }
 
 impl Render for Layer {
@@ -29,16 +303,32 @@ impl Render for Layer {
         let Some(root) = self.root.upgrade() else {
             return layer;
         };
+        let (mut all, placed) = {
+            let Screen::Connected(live) = &root.read(cx).screen else {
+                return layer;
+            };
+            let views = &live.plugin_views;
+            (
+                views.all().cloned().collect::<Vec<_>>(),
+                views.placed(cx).cloned().collect::<Vec<_>>(),
+            )
+        };
+        all.sort_by_key(Entity::entity_id);
+        self.follow_dialogs(&all, &placed, window, cx);
+        let rooms: Vec<_> = all.iter().map(|view| in_room(view, cx)).collect();
+        let dialog = self.dialog(&all, window, cx);
         let Screen::Connected(live) = &root.read(cx).screen else {
             return layer;
         };
         let views = &live.plugin_views;
-        let mut placed: Vec<Entity<PluginView>> = views.all().cloned().collect();
-        placed.sort_by_key(Entity::entity_id);
-        let rooms: Vec<_> = placed.iter().map(|view| in_room(view, cx)).collect();
         let bubble = views.bubble.render(views, &root, window, cx);
         let toasts = views.toasts.render();
-        layer.children(rooms).children(bubble).children(toasts)
+        layer
+            .children(rooms)
+            .children(bubble)
+            .children(toasts)
+            .children(dialog)
+            .child(follows_places(placed, cx))
     }
 }
 

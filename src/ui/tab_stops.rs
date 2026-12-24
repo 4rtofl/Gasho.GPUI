@@ -756,7 +756,7 @@ impl Root {
 
 /// Moves the focus to the first control drawn that `held` says is one of those it holds, unless it is on one: where none
 /// is, it stays where it was.
-fn focus_into(window: &mut Window, cx: &mut App, held: impl Fn(&Window, &App) -> bool) {
+pub(super) fn focus_into(window: &mut Window, cx: &mut App, held: impl Fn(&Window, &App) -> bool) {
     if held(window, cx) {
         return;
     }

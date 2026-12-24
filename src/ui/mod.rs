@@ -6054,6 +6054,7 @@ impl Root {
             self.release_tab(cx);
             self.release_home_tile(cx);
             self.release_sidebar_item(cx);
+            trial::plugin_keys_let_go(self, cx);
         }
         self.mark_open_session_read(cx);
     }
@@ -7077,6 +7078,11 @@ impl Root {
     /// filter, the accounts or the drawer), and are not the screen's shortcuts: gasho-web's `useShortcuts` leaves the
     /// keys pressed in a dialog or a menu to it.
     fn keys_owned(&self) -> bool {
+        self.own_keys() || trial::plugin_dialog_open(self)
+    }
+
+    /// [`Self::keys_owned`], by what is not a plugin's: over the dialog of one of its views too.
+    fn own_keys(&self) -> bool {
         self.palette.is_some()
             || self.modal_open()
             || self.menu.is_some()
@@ -7132,6 +7138,9 @@ impl Root {
         let sorting = sort_key(keystroke);
         let viewing = self.palette.is_none() && !self.modal_open() && self.detail_ref().is_some_and(|d| d.viewing());
         let in_prompt = self.in_prompt(self.focus(INPUT, cx).is_focused(window));
+        if trial::plugin_dialog_key(self, event, window, cx) {
+            return;
+        }
         if let Some(way) = trail::Way::of_key(keystroke) {
             self.travel_shortcut(way, cx);
             return;

@@ -5,7 +5,7 @@
 //! No wasm-plugins, in Gasho.
 
 use gasho_gpui::state::HubToClient;
-use gpui::{App, Context, Empty, Entity, FocusHandle, Pixels, Point, Window};
+use gpui::{App, Context, Empty, Entity, FocusHandle, InteractiveElement, KeyDownEvent, Pixels, Point, Window};
 
 use super::super::input::TextInput;
 use super::super::{Root, terminal};
@@ -81,6 +81,20 @@ pub(in crate::ui) fn plugin_picked_text(_: &Root, _: &App) -> Option<String> {
 }
 
 pub(in crate::ui) fn plugin_views_focused(_: &Root, _: &Window, _: &App) -> bool {
+    false
+}
+
+pub(in crate::ui) fn take_plugin_keys<E: InteractiveElement>(shell: E, _: &Entity<Root>, _: &Window) -> E {
+    shell
+}
+
+pub(in crate::ui) fn plugin_keys_let_go(_: &Root, _: &mut Context<Root>) {}
+
+pub(in crate::ui) fn plugin_dialog_open(_: &Root) -> bool {
+    false
+}
+
+pub(in crate::ui) fn plugin_dialog_key(_: &Root, _: &KeyDownEvent, _: &mut Window, _: &mut Context<Root>) -> bool {
     false
 }
 
