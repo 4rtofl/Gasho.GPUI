@@ -5,7 +5,8 @@
 // Opens the web's Gasho Canary (web.ts) in Chromium at the size of an iPhone, with a gashoHost of Node.js's and a
 // stand-in for gasho-hub (web-host.ts), and checks what 4rtofl/Gasho.GPUI#828 says of it: it registers, connects, tells
 // the list of sessions, connects again after a cut and not once its token is refused, and starts only with a gashoHost
-// it knows. It is worked with the keyboard and taps, as a person would. What each check showed is kept as a picture.
+// it knows; and, for 4rtofl/Gasho.GPUI#846, that it draws the view of a plugin's daemon part. It is worked with the
+// keyboard, taps and the mouse, as a person would. What each check showed is kept as a picture.
 //
 //   node scripts/check-web.ts [--web dist/web] [--out dist/web-shots] [--size 402x874] [--scale 1] [--only pair,sessions]
 //
@@ -103,6 +104,12 @@ interface Page {
   on(event: string, f: (e: never) => void): void;
   keyboard: { press(key: string): Promise<void>; type(text: string, options?: { delay?: number }): Promise<void> };
   touchscreen: { tap(x: number, y: number): Promise<void> };
+  mouse: {
+    move(x: number, y: number, options?: { steps?: number }): Promise<void>;
+    down(): Promise<void>;
+    up(): Promise<void>;
+    click(x: number, y: number): Promise<void>;
+  };
   close(): Promise<void>;
 }
 
@@ -217,17 +224,39 @@ async function opened(of: Of, config: unknown): Promise<Opened> {
 const device = () => ({ deviceId: "phone", token: `t-${Math.random().toString(36).slice(2)}`, name: "iPhone" });
 type Device = ReturnType<typeof device>;
 
-async function hubOf(of: Device): Promise<WebHub> {
+async function hubOf(of: Device, more: { snapshot?: object; answer?: (m: Record<string, unknown>) => unknown } = {}): Promise<WebHub> {
   return startWebHub({
     device: { ...of },
     code: CODE,
-    snapshot: SNAPSHOT,
+    snapshot: { ...SNAPSHOT, ...more.snapshot },
     answer: (m) =>
       m.type === "transcript.get"
         ? { type: "transcript.page", machine: m.machine, sessionId: m.sessionId, entries: ENTRIES, start: 0, total: ENTRIES.length }
-        : undefined,
+        : more.answer?.(m),
   });
 }
+
+/** A plugin of plugin API 2 whose view of the text picked both its parts draw: the app part does not run in a browser. */
+const PLUGIN = {
+  id: "p",
+  enabled: true,
+  daemon: { m1: { state: "running", wasm: true } },
+  manifest: {
+    id: "p",
+    name: "p",
+    version: "1.0.0",
+    api: "1.21",
+    wasm: { api: "2.0", app: "app.wasm", daemon: "daemon.wasm", contributes: { answerSelection: [{ id: "v", label: "意味を調べる", parts: ["app", "daemon"] }] } },
+  },
+};
+/** Its tree: a line of text over a button as wide as the view. */
+const TREE = {
+  nodes: [
+    { key: null, part: { tag: "text", val: { text: "daemon の部分の木", style: "normal", tone: "neutral", maxLines: null, selectable: false } } },
+    { key: "go", part: { tag: "button", val: { label: "押す", style: "primary", icon: null, disabled: false, action: "go", confirm: null } } },
+    { key: null, part: { tag: "stack", val: { direction: "column", gap: "small", align: "stretch", spread: false, children: [0, 1] } } },
+  ],
+};
 const routes = (hub: WebHub) => hub.asked.map((a) => a.route);
 const count = (hub: WebHub, route: string) => routes(hub).filter((r) => r === route).length;
 const CONNECT = "GET /ws/client";
@@ -307,6 +336,39 @@ const checks: Record<string, (of: Of) => Promise<void>> = {
     assert.equal(opens()[0], "s2");
     await page.waitForTimeout(1500);
     await shot(page, "session");
+    await hub.close();
+  },
+
+  // 4rtofl/Gasho.GPUI#846 の完了の条件 11
+  async plugin(of) {
+    const phone = device();
+    const hub = await hubOf(phone, {
+      snapshot: { plugins: [PLUGIN] },
+      answer: (m) => (m.type === "plugin.view.render" ? { type: "plugin.view.tree", requestId: m.requestId, revision: 1, tree: TREE } : undefined),
+    });
+    const { page, told } = await opened(of, { server: hub.url, ...phone });
+    const sent = (type: string) => hub.connections.flat().filter((m) => m.type === type);
+    await until(told, "it connects", () => hub.connections.length > 0);
+    await page.waitForTimeout(2000);
+    await page.touchscreen.tap(width / 2, 700);
+    await until(told, "a session opens", () => sent("transcript.get").length > 0);
+    await page.waitForTimeout(1500);
+    // The first item of the reply's list is picked, and the plugin's item in the menu under it pressed.
+    await page.mouse.move(62, 288);
+    await page.mouse.down();
+    await page.mouse.move(160, 288, { steps: 5 });
+    await page.mouse.up();
+    await page.waitForTimeout(500);
+    await shot(page, "plugin-menu");
+    await page.mouse.click(220, 331);
+    await until(told, "its daemon part is asked for the view", () => sent("plugin.view.render").length > 0);
+    assert.equal(sent("plugin.view.render")[0].machine, "m1");
+    await page.waitForTimeout(500);
+    await shot(page, "plugin");
+    // The button of the tree is drawn where it is pressed.
+    await page.mouse.click(200, 391);
+    await until(told, "the button of its tree is pressed", () => sent("plugin.view.event").length > 0);
+    assert.equal((sent("plugin.view.event")[0].event as { action: string }).action, "go");
     await hub.close();
   },
 

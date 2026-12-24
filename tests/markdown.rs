@@ -494,3 +494,57 @@ fn names_an_image_by_its_description_or_else_its_address() {
     );
     assert_eq!(image_label("", "javascript:x"), "画像：");
 }
+
+/// 4rtofl/Gasho.GPUI#840: quotes and lists in one another by the dozen are read 32 deep, and what is deeper is there,
+/// one after another.
+#[test]
+fn quotes_and_lists_are_read_as_deep_as_they_are_drawn() {
+    fn deep(blocks: &[Block]) -> usize {
+        let of = |block: &Block| match block {
+            Block::Quote(blocks) => 1 + deep(blocks),
+            Block::List(list) => 1 + list.items.iter().map(|item| deep(&item.blocks)).max().unwrap_or(0),
+            _ => 0,
+        };
+        blocks.iter().map(of).max().unwrap_or(0)
+    }
+    fn innermost(blocks: &[Block]) -> &[Block] {
+        match blocks {
+            [Block::Quote(blocks)] => innermost(blocks),
+            [Block::List(list)] if list.items.len() == 1 => innermost(&list.items[0].blocks),
+            blocks => blocks,
+        }
+    }
+    for (mark, times) in [("> ", 100), ("- ", 100), ("> - ", 50)] {
+        let read = claude(&format!("{}底\n", mark.repeat(times)));
+        assert_eq!(deep(&read), 32, "{mark:?}");
+        assert_eq!(innermost(&read), [paragraph("底")], "{mark:?}");
+    }
+    let few = claude(&format!("{}底\n", "> ".repeat(32)));
+    assert_eq!((deep(&few), innermost(&few)), (32, &[paragraph("底")][..]));
+    let emphasized = claude(&format!("{}底{}", "*a ".repeat(200), " b*".repeat(200)));
+    assert_eq!(emphasized.len(), 1);
+}
+
+/// 4rtofl/Gasho.GPUI#840: a line that starts with marks by the hundred, which would take long to read, is left as it is
+/// written.
+#[test]
+fn a_line_of_very_many_marks_is_left_as_it_is_written() {
+    for mark in ["> ", ">", "- ", "* ", "+ ", "1. ", "12) ", "[^a]: ", "> - 1. "] {
+        let source = format!("# 見出し\n\n  {}底\n", mark.repeat(200));
+        assert_eq!(claude(&source), [paragraph(&source)], "{mark:?}");
+    }
+    // Those of other lines, and what is no mark, are not counted.
+    for source in ["- 項目\n".repeat(200), "-".repeat(200), "**太字** ".repeat(200)] {
+        assert_ne!(claude(&source), [paragraph(&source)], "{source:.20}");
+    }
+}
+
+/// An image's address as it is read, however it is written.
+#[cfg(feature = "canary")]
+#[test]
+fn an_image_is_known_by_its_address_as_it_is_read() {
+    let read = claude("> - ![図](https://example.test/a.png?x=1&amp;y=2)\n");
+    let shows = |url: &str| gasho_gpui::markdown::shows_image(&read, url);
+    assert!(shows("https://example.test/a.png?x=1&y=2"));
+    assert!(!shows("https://example.test/a.png"));
+}
