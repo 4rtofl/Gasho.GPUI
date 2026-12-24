@@ -8,6 +8,7 @@
 use gpui::{AnyElement, Context, Entity, IntoElement, Render, WeakEntity, Window, div, prelude::*};
 
 use super::super::parts::drawn_at;
+use super::super::touch::ScrollsDown as _;
 use super::super::{Root, Screen};
 use super::view::{PluginView, fitted};
 
@@ -52,7 +53,7 @@ fn in_room(view: &Entity<PluginView>, cx: &Context<Layer>) -> impl IntoElement +
         let scrolled: AnyElement = div()
             .id(gpui::SharedString::from(format!("plugin-room-{instance}")))
             .size_full()
-            .overflow_y_scroll()
+            .scroll_down()
             .track_scroll(&scroll)
             .child(shown)
             .into_any_element();

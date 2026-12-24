@@ -8,6 +8,7 @@
 //! is the view's [`ViewState`]; what the person does goes to `act` ([`Act`]), which sends the part its `ui-event`. Tab
 //! comes to each of its controls, which Enter and Space press.
 
+use crate::ui::touch::ScrollsDown as _;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -233,7 +234,7 @@ impl Drawing<'_> {
             }
             Part::Scroll { max_height, child } => div()
                 .id(self.id("scroll", id))
-                .overflow_y_scroll()
+                .scroll_down()
                 .when_some(*max_height, |b, h| b.max_h(px(h as f32)))
                 .child(self.node(*child))
                 .into_any_element(),
