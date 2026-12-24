@@ -1504,7 +1504,9 @@ fn render_sent_prompts(
             window.defer_draw(
                 overlay,
                 point(bounds.left() + (bounds.size.width - width) / 2., pill_top),
-                1,
+                // On a device used by touch, what opens over the message box reaches it once the keyboard is up, and is
+                // drawn over it.
+                if super::touch::on() { 0 } else { 1 },
                 None,
             );
 
