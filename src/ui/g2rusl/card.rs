@@ -14,15 +14,16 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use g2rusl::tree::{NodeId, Press};
 use g2rusl::{Live, Now, Program, Refused, State, Tree, Value};
 use gasho_gpui::reply_visual::cards::follow::Follow;
 use gasho_gpui::reply_visual::cards::layout;
 use gpui::{App, EntityId, SharedString, WeakEntity, Window};
+use web_time::Instant;
 
-use super::controls::Written;
+use super::controls::{Slid, Written};
 use super::player;
 use super::pull::Pulled;
 use crate::ui::Root;
@@ -123,6 +124,8 @@ pub(in crate::ui) struct Card {
     /// The fields that are written in, and what is pulled.
     pub(super) written: RefCell<HashMap<SharedString, Written>>,
     pub(super) pulled: RefCell<HashMap<SharedString, Pulled>>,
+    /// The slider a finger moves.
+    pub(super) slid: RefCell<Option<Slid>>,
     pub(super) live: super::live::Reading,
     /// Which sound of it could not be played, and why.
     unheard: RefCell<Option<(Arc<str>, String)>>,
@@ -184,6 +187,7 @@ impl Card {
             pressing: RefCell::default(),
             written: RefCell::default(),
             pulled: RefCell::default(),
+            slid: RefCell::default(),
             live: Default::default(),
             unheard: RefCell::default(),
             #[cfg(all(test, target_os = "linux"))]

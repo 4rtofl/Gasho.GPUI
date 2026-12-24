@@ -13,7 +13,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use egpui::notification_stack::{NotificationItem, NotificationKind, StackLayout};
 use egpui::{NotificationFocus, NotificationStack};
@@ -37,6 +36,7 @@ use gpui::{
     AnyElement, App, Context, CursorStyle, FocusHandle, FontWeight, Hsla, Keystroke, MouseButton, MouseDownEvent,
     Pixels, Point, Rgba, SharedString, Window, div, prelude::*, px, relative, rgba,
 };
+use web_time::{SystemTime, UNIX_EPOCH};
 
 use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots, TransitionExt, Transitioned, mix_oklab};
 use super::badge;

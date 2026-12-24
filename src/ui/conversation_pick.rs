@@ -32,7 +32,7 @@ use gpui::{
     App, Bounds, ContentMask, Context, CursorStyle, DispatchPhase, Element, ElementId, EntityId, GlobalElementId,
     Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, Pixels, Point, Render, ScrollHandle, SharedString, Styled, StyledText, TextAlign, TextLayout,
-    WeakEntity, Window, canvas, fill, point, px, rgba, size,
+    TouchDragEvent, TouchPhase, WeakEntity, Window, canvas, fill, point, px, rgba, size,
 };
 use icu_segmenter::WordSegmenter;
 use icu_segmenter::options::WordBreakInvariantOptions;
@@ -1060,6 +1060,38 @@ impl<E: Laid> Element for Picked<E> {
 }
 
 impl Root {
+    /// A press on what lies over the conversation, which the mouse finds first ([`super::parts`]): the message box, the
+    /// cards over it and the way to the latest message. gpui tells what is painted last of a press first, so the press
+    /// is stopped here before what is hidden under them takes it, and does what one in the conversation does besides.
+    pub(super) fn press_over_conversation(&mut self, _: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        super::trial::close_plugin_views(self, cx);
+        self.let_go_of_text(cx);
+        if self.terminal_focused(window) {
+            window.focus(&self.focus, cx);
+        }
+    }
+
+    /// As [`Root::press_over_conversation`], for a finger put down on what this is drawn in, all of it: nothing hidden
+    /// under it is dragged. The finger scrolls or taps as elsewhere.
+    pub(super) fn touch_over_conversation() -> impl IntoElement {
+        canvas(
+            |_, _, _| {},
+            |bounds, (), window, _| {
+                window.on_mouse_event(move |event: &TouchDragEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Bubble
+                        && event.phase == TouchPhase::Started
+                        && bounds.contains(&event.position)
+                    {
+                        cx.stop_propagation();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0()
+    }
+
     /// A press in the cards over the message box starts picking their text, as [`Root::press_text`] does the
     /// conversation's; in a field of theirs, the field picks its own.
     pub(super) fn press_card_text(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {

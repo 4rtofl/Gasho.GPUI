@@ -15,12 +15,13 @@ use g2rusl::{Refused, Scalar, State, Value};
 use gasho_gpui::reply_visual::cards::layout;
 use gasho_gpui::reply_visual::cards::ticks::snap;
 use gpui::{
-    AnyElement, App, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, SharedString, Stateful, Subscription, Window,
-    div, prelude::*, px, relative,
+    AnyElement, App, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, Pixels, SharedString, Stateful, Subscription,
+    TouchPhase, Window, div, prelude::*, px, relative,
 };
 
 use super::card::Card;
 use super::parts::{Ui, color, number, wave};
+use super::touch::{FINGER, touched};
 use crate::ui::anim::{HoverColorsExt, mix_oklab};
 use crate::ui::focus_ring::FocusRingExt;
 use crate::ui::icons::icon;
@@ -72,6 +73,65 @@ pub(super) fn row(ui: &Ui) -> Div {
         .py(px(13.))
 }
 
+/// The slider a finger moves.
+pub(super) struct Slid {
+    id: SharedString,
+    /// Where its first value is, across the window.
+    start: Pixels,
+    /// Its value before the finger took it, and now.
+    before: f64,
+    value: f64,
+}
+
+/// The room egpui's slider has around it.
+const AROUND: f32 = 16.;
+
+/// Where a finger takes `slider`, `wide` as its bars are: about its value, which it then moves as the mouse does.
+/// Elsewhere on it a tap sets the value, as a press, and a finger that moves scrolls the conversation.
+fn thumb(ui: &Ui, id: &SharedString, slider: &Slider, step: f64, wide: f32) -> impl IntoElement + use<> {
+    let (min, max, value) = (slider.min, slider.max, slider.value);
+    let along = (((value - min) / (max - min)) as f32).clamp(0., 1.);
+    let (card, name, id) = (ui.card.clone(), slider.name.clone(), id.clone());
+    div()
+        .absolute()
+        .top(px(AROUND))
+        .bottom(px(AROUND))
+        .left(px(AROUND + along * wide - FINGER / 2.))
+        .w(px(FINGER))
+        .child(touched(move |event, bounds, cx| {
+            let (before, after) = {
+                let mut slid = card.slid.borrow_mut();
+                if event.phase == TouchPhase::Started {
+                    *slid = Some(Slid {
+                        id: id.clone(),
+                        start: bounds.center().x - px(along * wide),
+                        before: value,
+                        value,
+                    });
+                }
+                let Some(held) = slid.as_mut().filter(|slid| slid.id == id) else {
+                    return false;
+                };
+                let before = held.value;
+                held.value = if event.phase == TouchPhase::Cancelled {
+                    held.before
+                } else {
+                    let along = f64::from(f32::from(event.position.x - held.start) / wide);
+                    snap(min + along * (max - min), min, max, step)
+                };
+                let after = held.value;
+                if matches!(event.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                    *slid = None;
+                }
+                (before, after)
+            };
+            if after != before {
+                card.change(cx, |state| state.set(&name, after));
+            }
+            true
+        }))
+}
+
 pub(super) fn slider(ui: &Ui, slider: &Slider) -> AnyElement {
     let (min, max) = (slider.min, slider.max.max(slider.min));
     let step = if slider.step > 0. {
@@ -118,17 +178,20 @@ pub(super) fn slider(ui: &Ui, slider: &Slider) -> AnyElement {
                 .items_center()
                 .gap(px(18.))
                 .child(
-                    ui.held(holder.around(div().id(id)))
+                    ui.held(holder.around(div().id(id.clone())))
                         .relative()
                         .flex_none()
-                        // The room egpui's has around it.
-                        .m(px(-16.))
+                        .m(px(-AROUND))
                         .child(wave)
                         .child(
                             ui.mark(div(), format!("g2-slider-{}", slider.name))
                                 .absolute()
-                                .inset(px(16.)),
-                        ),
+                                .inset(px(AROUND)),
+                        )
+                        .when(!ui.sent && steps > 0., |holder| {
+                            // Each bar is 3px wide, 4px from the next.
+                            holder.child(thumb(ui, &id, slider, step, bars as f32 * 7. - 4.))
+                        }),
                 )
                 .child(
                     div()
