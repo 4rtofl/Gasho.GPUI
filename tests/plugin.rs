@@ -332,13 +332,17 @@ fn installed_plugins_are_listed_by_name() {
 
 #[test]
 fn permissions_are_said_in_words_and_an_unknown_one_as_it_is() {
-    assert_eq!(permissions_text(&[]), None);
+    assert_eq!(permissions_text(&[], &[]), None);
     assert_eq!(
-        permissions_text(&["session.input".into(), "worktree.remove".into()]).as_deref(),
+        permissions_text(&["session.input".into(), "worktree.remove".into()], &[]).as_deref(),
         Some("権限：セッションに発言を送る、worktree を削除する")
     );
     assert_eq!(
-        permissions_text(&["session.notification".into(), "terminal".into(), "web.fetch".into()]).as_deref(),
+        permissions_text(
+            &["session.notification".into(), "terminal".into(), "web.fetch".into()],
+            &[]
+        )
+        .as_deref(),
         Some("権限：セッションの通知を受け取る、ターミナルを開く、web.fetch")
     );
 }
@@ -476,6 +480,7 @@ fn target(id: &str, to: &str) -> UpdateTarget {
         from: "1.0.0".into(),
         to: to.into(),
         permissions: Vec::new(),
+        commands: Vec::new(),
     }
 }
 
@@ -507,6 +512,7 @@ fn update_all_takes_the_plugins_this_gasho_can_update_by_name_with_the_permissio
                 from: "2.0.0".into(),
                 to: "2.1.0".into(),
                 permissions: vec![],
+                commands: vec![],
             },
             UpdateTarget {
                 id: "b".into(),
@@ -514,6 +520,7 @@ fn update_all_takes_the_plugins_this_gasho_can_update_by_name_with_the_permissio
                 from: "1.0.0".into(),
                 to: "1.1.0".into(),
                 permissions: vec!["session.input".into(), "session.launch".into()],
+                commands: vec![],
             },
         ]
     );
@@ -706,7 +713,7 @@ fn a_card_has_what_the_parts_of_plugin_api_2_ask_too() {
         ]
     );
     assert_eq!(
-        permissions_text(&entries[3].permissions).as_deref(),
+        permissions_text(&entries[3].permissions, &[]).as_deref(),
         Some("権限：コマンドを動かす")
     );
 }
@@ -723,7 +730,7 @@ fn the_permissions_of_plugin_api_2_1_are_said_in_words_and_an_unknown_one_as_it_
         {"id": "reader", "version": "1.0.0", "api": "1.21", "wasm": wasm.clone()}]}))
     .unwrap();
     assert_eq!(
-        permissions_text(&catalog.plugins[0].asks()).as_deref(),
+        permissions_text(&catalog.plugins[0].asks(), &[]).as_deref(),
         Some(said),
         "before it is added"
     );
@@ -734,7 +741,7 @@ fn the_permissions_of_plugin_api_2_1_are_said_in_words_and_an_unknown_one_as_it_
         let entries = plugin_entries(infos, Some(&catalog), &HashSet::new());
         assert_eq!(entries.len(), 1, "{what}");
         assert_eq!(
-            permissions_text(&entries[0].permissions).as_deref(),
+            permissions_text(&entries[0].permissions, &[]).as_deref(),
             Some(said),
             "{what}"
         );
@@ -1059,4 +1066,38 @@ fn update_all_tells_which_plugins_do_not_run_on_an_old_gasho_daemon() {
     assert_eq!(note(&rest, &old), None);
     let new = machines(json!([{"id": "m1", "name": "linux", "connected": true, "wasmApi": "2.2"}]));
     assert_eq!(note(&targets, &new), None);
+}
+
+// 4rtofl/Gasho.GPUI#853 (7): what 「すべて更新」 says each newer version asks is what its card and 「入れる」 say, its parts of
+// plugin API 2 included, with the commands it may run after 「コマンドを動かす」. One that asks for nothing says nothing.
+#[test]
+fn update_all_says_what_the_parts_of_plugin_api_2_ask_too() {
+    let infos: Vec<PluginInfo> = serde_json::from_value(json!([
+        {"id": "a", "enabled": true, "manifest": {"name": "Alpha", "version": "1.0.0"}},
+        {"id": "b", "enabled": true, "manifest": {"name": "Bravo", "version": "1.0.0"}},
+        {"id": "c", "enabled": true, "manifest": {"name": "Charlie", "version": "1.0.0"}},
+        {"id": "d", "enabled": true, "manifest": {"name": "Delta", "version": "1.0.0"}}]))
+    .unwrap();
+    let catalog: PluginCatalog = serde_json::from_value(json!({"repo": "r", "checkedAt": 1, "plugins": [
+        {"id": "a", "version": "2.0.0", "api": "1.0", "permissions": ["worktree.remove"], "wasm": {"api": "2.2",
+            "permissions": ["process", "worktree.remove", "github.read"], "commands": ["git", "gasho-daemon", "ps", "lsof"]}},
+        {"id": "b", "version": "2.0.0", "api": "1.0", "wasm": {"api": "2.2", "permissions": ["process"]}},
+        {"id": "c", "version": "2.0.0", "api": "1.0", "wasm": {"api": "2.2", "commands": ["unused"]}},
+        {"id": "d", "version": "2.0.0", "api": "1.0"}]}))
+    .unwrap();
+    let said: Vec<Option<String>> = update_targets(&infos, Some(&catalog))
+        .iter()
+        .map(|t| permissions_text(&t.permissions, &t.commands))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            Some(
+                "権限：worktree を削除する、コマンドを動かす（git・gasho-daemon・ps・lsof）、GitHub を読む".to_owned()
+            ),
+            Some("権限：コマンドを動かす".to_owned()),
+            None,
+            None
+        ]
+    );
 }
