@@ -318,6 +318,28 @@ fn says_why_it_could_not_register_as_gasho_web() {
     }
 }
 
+// gasho-hub answers all that an address asks which its GASHO_ALLOW_NETS does not have with 403 and "forbidden".
+#[test]
+fn knows_a_server_that_does_not_allow_the_network_by_asking_once() {
+    for (status, body, shut_out) in [
+        (403, "forbidden", true),
+        (403, "forbidden\n", true),
+        // Another's: a proxy's page, and what gasho-hub itself refuses.
+        (403, "<html></html>", false),
+        (403, r#"{"error":"forbidden origin"}"#, false),
+        (200, "forbidden", false),
+    ] {
+        let server = Server::start(move |_| Reply::json(status, body));
+        assert_eq!(
+            block_on(hub::shuts_out(&hub::agent(), &server.url)),
+            shut_out,
+            "{status} {body}"
+        );
+        assert_eq!(server.routes(), ["GET /api/health"]);
+    }
+    assert!(!block_on(hub::shuts_out(&hub::agent(), &closed_url())));
+}
+
 #[test]
 fn asks_who_it_is_with_the_cookie() {
     let server = Server::start(|_| {
