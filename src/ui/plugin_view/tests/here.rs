@@ -31,7 +31,7 @@ fn is_here(view: &Entity<PluginView>, to: &Target, cx: &mut VisualTestContext) -
     view.read_with(cx, |view, cx| view.on_screen.as_ref().expect("its place knows")(to, cx))
 }
 
-/// 4rtofl/Gasho.GPUI#852 (7): what a press leads to is marked while it is on the screen, with all the arguments the press
+/// 4rtofl/Gasho.GPUI#852: what a press leads to is marked while it is on the screen, with all the arguments the press
 /// has; a view with such a press is drawn again as the screen goes elsewhere.
 #[gpui::test]
 fn what_a_press_leads_to_is_marked_while_it_is_on_the_screen(app: &mut TestAppContext) {

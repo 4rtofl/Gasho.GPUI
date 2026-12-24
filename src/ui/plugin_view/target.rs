@@ -6,12 +6,14 @@
 //! `returnTo`: a page, a panel or a screen of the plugin's, a session, or a screen of Gasho's own.
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use gasho_gpui::plugin::PluginAt;
 use gasho_gpui::plugin_tree::{Params, Target};
 use gasho_gpui::plugin_views::{PagePanel, PagePlace, ScreenAction, ViewFor, ViewKey};
-use gpui::Context;
+use gpui::{App, Context, WeakEntity};
 
+use super::super::plugin_tree_view::OnScreen;
 use super::super::trail::Place;
 use super::super::{Root, Route, Screen, SidePanel};
 use super::pages;
@@ -20,17 +22,25 @@ fn named(params: &Params) -> BTreeMap<String, String> {
     params.iter().cloned().collect()
 }
 
+/// Whether what is `open` has all the arguments `wanted`.
+fn holds(open: &BTreeMap<String, String>, wanted: &BTreeMap<String, String>) -> bool {
+    wanted.iter().all(|(name, value)| open.get(name) == Some(value))
+}
+
+fn is_open(open: &PluginAt, wanted: &PluginAt) -> bool {
+    (&open.plugin, &open.id) == (&wanted.plugin, &wanted.id) && holds(&open.params, &wanted.params)
+}
+
+/// What tells a view of `key` whether what a target names is on the screen.
+pub(super) fn on_screen(root: WeakEntity<Root>, key: ViewKey) -> OnScreen {
+    Rc::new(move |to, cx: &App| (root.upgrade()).is_some_and(|root| root.read(cx).is_on_screen(&key, to)))
+}
+
 impl Root {
     /// The person pressed what leads to `to` in a view of `from`. What leads to the panel open closes it.
     pub(super) fn go_to_target(&mut self, from: &ViewKey, to: &Target, cx: &mut Context<Self>) {
         let action = match to {
-            Target::Panel { .. }
-                if self
-                    .target_place(from, to)
-                    .is_some_and(|place| self.place() == Some(place)) =>
-            {
-                ScreenAction::ClosePanel
-            }
+            Target::Panel { .. } if self.is_on_screen(from, to) => ScreenAction::ClosePanel,
             Target::Page { id, params } => ScreenAction::OpenPage {
                 page: id.clone(),
                 params: named(params),
@@ -70,7 +80,7 @@ impl Root {
     /// The way back of a view of `from` leads to `to`: over what was gone through, where that is what was open just
     /// before.
     pub(super) fn return_to_target(&mut self, from: &ViewKey, to: &Target, cx: &mut Context<Self>) {
-        let place = self.target_place(from, to);
+        let place = (self.target_place(from, to)).map(|(route, panel)| Place::new(route, panel));
         if !place.is_some_and(|place| self.return_to(&place, cx)) {
             self.go_to_target(from, to, cx);
             return;
@@ -83,8 +93,57 @@ impl Root {
         cx.notify();
     }
 
+    /// Whether what `to` names, seen from a view of `from`, is on the screen: with all the arguments it has, whatever more
+    /// was opened with it, or beside it.
+    fn is_on_screen(&self, from: &ViewKey, to: &Target) -> bool {
+        let (Screen::Connected(live), Some((route, panel))) = (&self.screen, self.target_place(from, to)) else {
+            return false;
+        };
+        let routed = match (&live.route, &route) {
+            (Route::Plugin(open), Route::Plugin(wanted)) => {
+                let beside = wanted.panel.as_ref().is_none_or(|wanted| {
+                    (open.panel.as_ref())
+                        .is_some_and(|open| open.id == wanted.id && holds(&open.params, &wanted.params))
+                });
+                (&open.plugin, &open.page) == (&wanted.plugin, &wanted.page)
+                    && holds(&open.params, &wanted.params)
+                    && beside
+            }
+            (
+                Route::PluginTab { machine, path, view },
+                Route::PluginTab {
+                    machine: on,
+                    path: at,
+                    view: wanted,
+                },
+            ) => machine == on && path == at && is_open(view, wanted),
+            (open, wanted) => open == wanted,
+        };
+        routed
+            && match (&self.panel, &panel) {
+                (_, SidePanel::None) => true,
+                (SidePanel::Plugin(open), SidePanel::Plugin(wanted)) => is_open(open, wanted),
+                (open, wanted) => open == wanted,
+            }
+    }
+
+    /// The screen changed: the views that lead somewhere are drawn again as it is another, which may be there.
+    pub(super) fn tell_plugin_views_where(&mut self, cx: &mut Context<Self>) {
+        let now = self.place();
+        let Some(live) = self.live_mut() else { return };
+        if live.plugin_views.shown_at == now {
+            return;
+        }
+        live.plugin_views.shown_at = now;
+        for view in live.plugin_views.all() {
+            if view.read(cx).leads() {
+                view.update(cx, |_, cx| cx.notify());
+            }
+        }
+    }
+
     /// The place `to` is, seen from a view of `from`: none of what is out of Gasho, or over the screen.
-    fn target_place(&self, from: &ViewKey, to: &Target) -> Option<Place> {
+    fn target_place(&self, from: &ViewKey, to: &Target) -> Option<(Route, SidePanel)> {
         let Screen::Connected(live) = &self.screen else {
             return None;
         };
@@ -97,7 +156,7 @@ impl Root {
             machine: machine.to_owned(),
             session_id: session_id.to_owned(),
         };
-        let alone = |route: Route| Place::new(route, SidePanel::None);
+        let alone = |route: Route| (route, SidePanel::None);
         Some(match to {
             Target::Page { id, params } => alone(Route::Plugin(PagePlace {
                 plugin: from.plugin.clone(),
@@ -120,7 +179,7 @@ impl Root {
             },
             Target::Panel { id, params } => match &from.view_for {
                 ViewFor::Session { machine, session_id } => {
-                    Place::new(session(machine, session_id), SidePanel::Plugin(at(id, params)))
+                    (session(machine, session_id), SidePanel::Plugin(at(id, params)))
                 }
                 _ => return None,
             },
@@ -128,7 +187,7 @@ impl Root {
                 session: of,
                 panel,
                 params,
-            } => Place::new(
+            } => (
                 session(&of.machine, &of.session_id),
                 SidePanel::Plugin(at(panel, params)),
             ),

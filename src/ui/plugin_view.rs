@@ -165,6 +165,8 @@ pub(super) struct Views {
     pub(super) list: list::SessionList,
     /// Whose dialog shows over the app.
     dialogs: layer::Dialogs,
+    /// Where the screen was as the views were told last.
+    shown_at: Option<super::trail::Place>,
     layer: Option<Entity<Layer>>,
 }
 
@@ -177,13 +179,17 @@ impl Views {
         self.open.values().map(|held| &held.view)
     }
 
-    /// Those that are on the screen, in the order they were opened: in the room [`Root`] keeps for them, or in the
-    /// bubble.
+    /// Those that are on the screen, in the order they were opened: in the room [`Root`] keeps for them, in the bubble, in
+    /// a page, its panel or a tile, or in the conversation. Not those of the settings, which are in a dialog of Gasho's
+    /// own.
     fn placed(&self, cx: &App) -> impl Iterator<Item = &Entity<PluginView>> {
         let mut placed: Vec<_> = self.all().collect();
-        placed.retain(|view| {
-            let view = view.read(cx);
-            view.room.get().is_some() || self.bubble.view() == Some(view.instance.as_str())
+        placed.retain(|&view| {
+            let of = view.read(cx);
+            of.room.get().is_some()
+                || self.bubble.view() == Some(of.instance.as_str())
+                || self.pages.shows(view)
+                || self.ends.has(view)
         });
         placed.sort_by_key(|view| view.entity_id());
         placed.into_iter()

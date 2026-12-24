@@ -42,12 +42,12 @@ use super::super::scrollbar::ScrollbarsExt;
 use super::super::tab_stops::{BUTTON_KEYS, Stops, pressable, reveal};
 use super::super::theme::*;
 use super::super::{INPUT, MediaEntry, Root, Screen, decoded};
-use super::Drafts;
 use super::embeds::Errand;
 use super::head::Head;
 use super::on_device::OnDevice;
 use super::opening::{Opened, node_of};
 use super::shortcut::Holding;
+use super::{Drafts, target};
 
 /// How long the typing in a field stops before its part is told of its text (gasho-web's `TYPING_MS`).
 const TYPING: Duration = Duration::from_millis(500);
@@ -245,6 +245,7 @@ impl PluginView {
         let kept = Rc::new(Kept::default());
         let scroll = kept.scroll.borrow().clone();
         let moving = kept.moving.clone();
+        let on_screen = target::on_screen(root.clone(), key.clone());
         cx.on_release(|view, cx| {
             let images = view.kept.images.take().into_values();
             for image in images.filter_map(loaded) {
@@ -276,7 +277,7 @@ impl PluginView {
             root,
             embeds: false,
             placed: Placed::default(),
-            on_screen: None,
+            on_screen: Some(on_screen),
             on_device: Rc::default(),
             sending: HashMap::new(),
             asking: None,
@@ -317,6 +318,7 @@ impl PluginView {
 
     /// It goes on as the view `key`, for `open`, as it was: whether that changes what it is drawn from.
     pub(super) fn moved(&mut self, key: ViewKey, open: ViewOpen) -> bool {
+        self.on_screen = Some(target::on_screen(self.root.clone(), key.clone()));
         self.key = key;
         self.reopened(open)
     }
@@ -627,6 +629,30 @@ impl PluginView {
     /// The text picked in it with the mouse.
     pub(super) fn picked_text(&self) -> Option<String> {
         self.kept.picks.text()
+    }
+
+    /// Whether a control in it that shows where the screen is leads somewhere.
+    pub(super) fn leads(&self) -> bool {
+        (self.tree.as_ref()).is_some_and(|tree| {
+            tree.nodes.iter().any(|node| {
+                matches!(
+                    &node.part,
+                    Part::WorktreeTab { .. }
+                        | Part::Button {
+                            press: Press::Open(_),
+                            ..
+                        }
+                        | Part::Row {
+                            press: Some(Press::Open(_)),
+                            ..
+                        }
+                        | Part::Card {
+                            press: Some(Press::Open(_)),
+                            ..
+                        }
+                )
+            })
+        })
     }
 
     /// Whether there is something in it to see, and not only a tree on its way.

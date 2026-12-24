@@ -223,6 +223,7 @@ pub(in crate::ui) fn follow_plugin_places(root: &mut Root, cx: &mut Context<Root
     root.follow_home_tiles(cx);
     root.follow_conversation_ends(cx);
     root.follow_added(cx);
+    root.tell_plugin_views_where(cx);
 }
 
 /// [`Root`] is being drawn: the keys go to the plugin's panel just opened.
