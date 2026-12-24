@@ -8,7 +8,7 @@ use std::fmt;
 #[cfg(not(target_family = "wasm"))]
 use std::fs::{File, OpenOptions};
 #[cfg(not(target_family = "wasm"))]
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 #[cfg(not(target_family = "wasm"))]
 use std::path::{Path, PathBuf};
 #[cfg(not(target_family = "wasm"))]
@@ -173,6 +173,67 @@ pub fn download_agent() -> Agent {
     })
 }
 
+/// What the app's own updates (src/self_update.rs) read of its releases. It is no gasho-hub: nothing of the device's is
+/// sent, and it is here so that what speaks HTTP stays in one place.
+#[cfg(not(target_family = "wasm"))]
+pub struct Releases {
+    agent: ureq::Agent,
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl Releases {
+    /// With `https_only`, a redirect to anything but HTTPS is refused too.
+    pub fn new(https_only: bool) -> Self {
+        let config = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .https_only(https_only)
+            .timeout_connect(Some(Duration::from_secs(10)))
+            .timeout_recv_response(Some(Duration::from_secs(30)))
+            // A download that stands still ends some day, and can be tried again.
+            .timeout_recv_body(Some(Duration::from_secs(30 * 60)));
+        Self {
+            agent: config.build().into(),
+        }
+    }
+
+    fn get(&self, url: &str) -> Result<ureq::Body, Error> {
+        let response = self
+            .agent
+            .get(url)
+            .call()
+            .map_err(|e| other(format!("配布元につながりません: {e}")))?;
+        match response.status().as_u16() {
+            200 => Ok(response.into_body()),
+            status => Err(other(format!("配布元が {status} を返しました"))),
+        }
+    }
+
+    /// The text at `url`, of a mebibyte at most.
+    pub fn text(&self, url: &str) -> Result<String, Error> {
+        self.get(url)?
+            .with_config()
+            .limit(1 << 20)
+            .read_to_string()
+            .map_err(|e| other(format!("配布元の答えを読めません: {e}")))
+    }
+
+    /// Gives `sink` what is at `url` as it comes, until it says no.
+    pub fn read(&self, url: &str, sink: &mut dyn FnMut(&[u8]) -> bool) -> Result<(), Error> {
+        let mut body = self.get(url)?;
+        let mut reader = body.as_reader();
+        let mut bytes = vec![0; 64 * 1024];
+        loop {
+            match reader.read(&mut bytes) {
+                Ok(0) => return Ok(()),
+                Ok(n) if sink(&bytes[..n]) => {}
+                Ok(_) => return Ok(()),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(other(format!("ダウンロードが途中で切れました: {e}"))),
+            }
+        }
+    }
+}
+
 /// `url` without a trailing `/`, once it is checked to be `http://` or `https://` with a host.
 pub fn normalize_url(url: &str) -> Result<String, Error> {
     let url = url.trim().trim_end_matches('/');
@@ -319,6 +380,16 @@ async fn check_health_by(agent: &Agent, url: &str, lead: Lead) -> Result<(), Err
         return Err(Error::Protocol(ProtocolMismatch::HubTooNew(health.protocol)));
     }
     Ok(())
+}
+
+/// Whether the gasho-hub at `url` allows no connection from this device's network: it answers all that an address asks
+/// which its `GASHO_ALLOW_NETS` does not have with 403 and "forbidden", not in JSON.
+pub async fn shuts_out(agent: &Agent, url: &str) -> bool {
+    let Ok(url) = normalize_url(url) else { return false };
+    let Ok(mut response) = agent.get(format!("{url}/api/health")).call().await else {
+        return false;
+    };
+    response.status() == 403 && read_body(&mut response).is_ok_and(|body| body.trim() == "forbidden")
 }
 
 async fn well_known(agent: &Agent, url: &str, lead: Lead) -> Result<String, Error> {
