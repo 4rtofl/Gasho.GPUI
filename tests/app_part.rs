@@ -165,7 +165,7 @@ fn the_app_part_is_got_checked_run_and_its_tree_drawn() {
         "id ok",
         "selected 合掌",
         "reply 合掌は手を合わせることです。",
-        "app gpui 1 false",
+        "app gpui 2 false",
         "呼ぶ",
     ] {
         assert!(shown.contains(&line.to_string()), "{line} is not in {shown:?}");
