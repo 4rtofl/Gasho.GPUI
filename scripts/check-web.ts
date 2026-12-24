@@ -5,7 +5,8 @@
 // Opens the web's Gasho Canary (web.ts) in Chromium at the size of an iPhone, with a gashoHost of Node.js's and a
 // stand-in for gasho-hub (web-host.ts), and checks what 4rtofl/Gasho.GPUI#828 says of it: it registers, connects, tells
 // the list of sessions, connects again after a cut and not once its token is refused, and starts only with a gashoHost
-// it knows. It is worked with the keyboard and taps, as a person would. What each check showed is kept as a picture.
+// it knows; and, for 4rtofl/Gasho.GPUI#846, that it draws the view of a plugin's daemon part. It is worked with the
+// keyboard, taps and the mouse, as a person would. What each check showed is kept as a picture.
 //
 //   node scripts/check-web.ts [--web dist/web] [--out dist/web-shots] [--size 402x874] [--scale 1] [--only pair,sessions]
 //
