@@ -368,7 +368,7 @@ fn what_is_beside_a_title_leaves_it_its_width(app: &mut TestAppContext) {
         ["left", "s", "d"].map(|key| control(view, "button", key, cx))
     };
     let view = beside(&root, &sent, titled("短い"), cx);
-    let [left, s, d] = bounds(&view, cx);
+    let [_, s, d] = bounds(&view, cx);
     let title = control(&view, "disclosure", "disclosure", cx);
     assert_eq!(s.right(), d.right());
     assert!(d.left() > title.right() && d.center().y == title.center().y);

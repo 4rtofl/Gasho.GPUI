@@ -26,7 +26,7 @@ use gpui::{
 };
 
 use super::super::anim::HoverColorsExt;
-use super::super::detail::{CallShown, FoldPart, fold_text, image_mark, tool_label};
+use super::super::detail::{COLUMN, CallShown, FoldPart, fold_text, image_mark, tool_label};
 use super::super::icons::icon;
 use super::super::input::TextInput;
 use super::super::pickers::{self, Pick, Pickers};
@@ -300,6 +300,11 @@ impl Talk {
     }
 }
 
+/// `what`, in the middle of a line, as wide as it and at most as the conversation of a session's screen.
+fn in_column(what: Div) -> Div {
+    what.flex_1().min_w_0().max_w(px(COLUMN))
+}
+
 /// Whether the page `message` is the one asked for: the `older` one, before the entry `start`, or the latest.
 pub(in crate::ui) fn page_of(message: &HubToClient, older: bool, before: u64) -> bool {
     let HubToClient::TranscriptPage {
@@ -505,8 +510,11 @@ impl Drawing {
                     .into_any_element()
             }
         };
+        let drawn = in_column(div().child(drawn)).debug_selector(move || format!("talk-row-{i}"));
         div()
             .w_full()
+            .flex()
+            .justify_center()
             .px(px(12.))
             .pb(px(12.))
             .when(i == 0, |row| row.pt(px(12.)))
@@ -811,9 +819,7 @@ impl Drawing {
             .border_1()
             .border_color(border())
             .bg(BACKGROUND());
-        div()
-            .min_w_0()
-            .w_full()
+        let shown = in_column(div())
             .flex()
             .flex_col()
             .gap(px(6.))
@@ -839,7 +845,13 @@ impl Drawing {
                     .child(button)
                     .into_any_element(),
             })
-            .children(line)
+            .children(line);
+        div()
+            .min_w_0()
+            .w_full()
+            .flex()
+            .justify_center()
+            .child(shown)
             .into_any_element()
     }
 
