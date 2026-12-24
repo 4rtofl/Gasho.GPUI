@@ -777,7 +777,7 @@ fn a_card_tile_has_the_letters_of_the_name() {
 fn what_is_to_know_of_a_plugin_comes_most_pressing_first() {
     let (mut infos, catalog) = grid_fixture();
     infos[0].error = Some("読めません".into());
-    infos[0].manifest.daemon = Some(json!({}));
+    infos[0].manifest.wasm = serde_json::from_value(json!({"api": "2.0", "daemon": "daemon.wasm"})).unwrap();
     infos[0].daemon = serde_json::from_value(json!({"m1": {"state": "failed"}, "m2": {"state": "old"}})).unwrap();
     infos[0].dev = true;
     let entries = plugin_entries(&infos, Some(&catalog), &HashSet::new());

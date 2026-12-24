@@ -45,8 +45,8 @@ fn up_to(api: &str, own: &str) -> bool {
 /// The plugin `id`, installed, turned on and usable; or why it is not.
 pub fn usable<'a>(infos: &'a [PluginInfo], id: &str) -> Result<&'a PluginInfo, &'a str> {
     let info = turned_on(infos, id)?;
-    match &info.error {
-        Some(error) => Err(error),
+    match info.not_run() {
+        Some(why) => Err(why),
         None => Ok(info),
     }
 }
@@ -69,13 +69,14 @@ const JUST_CHAT: &str = "just-chat";
 /// Built-in screens share a specific API contract with their daemon plugin.
 pub fn installed_builtin<'a>(infos: &'a [PluginInfo], id: &str, api: &str) -> Result<&'a PluginInfo, &'a str> {
     let info = turned_on(infos, id)?;
+    // Before its plugin API: what is to be done of one that does not run at all.
+    if let Some(why) = info.not_run() {
+        return Err(why);
+    }
     let own = &info.manifest.api;
     let serves = own == api || (id == JUST_CHAT && up_to(own, WASM_API));
     if !serves || !api_supported(api) {
         return Err("このバージョンのプラグイン API に対応していません。");
-    }
-    if let Some(error) = &info.error {
-        return Err(error);
     }
     Ok(info)
 }
@@ -462,6 +463,14 @@ impl PluginManifest {
             self.wasm.as_ref().map_or(&[], |wasm| &wasm.permissions),
         )
     }
+
+    /// Whether it is of the old make, as gasho-hub's `ErrOldMake`: it has a part of plugin API 1 (`web`, a web.js;
+    /// `daemon`, a daemon.js), which no Gasho runs any more (4rtofl/Gasho.Epic#1702), and no component of it draws
+    /// anything (`wasm.contributes`). One whose component does runs without those parts.
+    pub fn of_the_old_make(&self) -> bool {
+        let views = |wasm: &WasmSpec| wasm.contributes.values().any(|views| !views.is_empty());
+        (self.web.is_some() || self.daemon.is_some()) && !self.wasm.as_ref().is_some_and(views)
+    }
 }
 
 /// A plugin installed on gasho-hub (`PluginInfo`).
@@ -505,6 +514,13 @@ impl PluginInfo {
         } else {
             &self.manifest.name
         }
+    }
+
+    /// Why it does not run: what gasho-hub says, or, of a gasho-hub from before that does not say it of one of the old
+    /// make, what the newer ones do.
+    pub fn not_run(&self) -> Option<&str> {
+        let old = || self.manifest.of_the_old_make().then_some(OLD_MAKE_NOTE);
+        self.error.as_deref().or_else(old)
     }
 
     /// The settings that can be changed from here, in the manifest's order.
@@ -1021,10 +1037,15 @@ impl UpdateAll {
     }
 }
 
-/// What the plugins screen says of an enabled plugin whose web part this app does not run (4rtofl/Gasho.GPUI#53): what
-/// it adds to gasho-web's screens is not shown here.
+/// What the plugins screen says of an enabled plugin whose views this app does not draw (4rtofl/Gasho.GPUI#53): what it
+/// adds to gasho-web's screens is not shown here.
 pub const WEB_PART_NOTE: &str =
     "画面に足す部分は、Gasho のデスクトップ版では動きません（ブラウザーの Gasho で使えます）。";
+
+/// Why an installed plugin of the old make does not run ([`PluginManifest::of_the_old_make`]), in gasho-hub's words
+/// (`OldMakeNotRun`).
+pub const OLD_MAKE_NOTE: &str =
+    "このプラグインは古い作り（web.js・daemon.js）なので、動かせません。新しいバージョンに更新してください。";
 
 /// The tabs of the grid of cards (gasho-web's `PluginTab`): what is installed, the catalog (installed or not), and what
 /// can be updated now.
@@ -1266,7 +1287,7 @@ pub enum Tone {
 
 /// What is to know of a plugin, most pressing first (gasho-web's `statusOf`): why it cannot be used, what stands in its
 /// way, that it is disabled or being developed. A card shows the first; the detail shows them all. `machines`: the ids
-/// of the working servers; `note`: [`plugin_note`]'s; `web_unused`: its web part is not run here.
+/// of the working servers; `note`: [`plugin_note`]'s; `web_unused`: its views are not drawn here.
 pub fn status_of(
     entry: &PluginEntry,
     machines: &[&str],
@@ -1281,10 +1302,13 @@ pub fn status_of(
         }
         return out;
     };
-    if let Some(error) = &info.error {
-        out.push((error.clone(), Tone::Error));
+    // One that Gasho took in is to be removed, and not updated: its `note` says so.
+    let old = info.manifest.of_the_old_make() && !ABSORBED_PLUGINS.contains(&info.id.as_str());
+    if let Some(why) = if old { info.not_run() } else { info.error.as_deref() } {
+        out.push((why.to_owned(), Tone::Error));
     }
-    if info.enabled && entry.daemon {
+    // How a daemon.js stands on the working servers is the same matter.
+    if info.enabled && entry.daemon && !old {
         let states: Vec<Option<PluginDaemonState>> =
             machines.iter().map(|m| info.daemon.get(*m).map(|d| d.state)).collect();
         if states.contains(&Some(PluginDaemonState::Failed)) {
