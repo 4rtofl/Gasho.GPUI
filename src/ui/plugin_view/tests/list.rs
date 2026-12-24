@@ -406,7 +406,10 @@ fn the_worktrees_do_not_show_before_the_list_shown_last(app: &mut TestAppContext
         plugin: "rewind".into(),
         hide_tabs: true,
     };
-    root.update(cx, |root, _| root.sidebar.plugin_lists.shown = Some(last.clone()));
+    root.update(cx, |root, _| {
+        root.sidebar.plugin_lists.shown = Some(last.clone());
+        root.keep_sidebar();
+    });
     // The part starts, and then runs.
     let mut starting = rewind();
     starting["hub"]["state"] = "stopped".into();
