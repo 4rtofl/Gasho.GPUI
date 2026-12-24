@@ -465,6 +465,13 @@ pub(super) fn in_shape(room: Bounds<Pixels>, [wide, high]: [f32; 2]) -> Bounds<P
     Bounds::centered_at(room.center(), size)
 }
 
+/// What is shown of a picture of so many pixels that is at `place`: all but the outermost of them. gpui keeps the
+/// pictures side by side, and where one is drawn larger than it is, its edge is mixed with the one beside it.
+pub(super) fn inside(place: Bounds<Pixels>, [wide, high]: [f32; 2]) -> Bounds<Pixels> {
+    let pixel = point(place.size.width / wide, place.size.height / high);
+    Bounds::from_corners(place.origin + pixel, place.bottom_right() - pixel)
+}
+
 fn ready(of: &Of, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Option<Ready> {
     let (card, key) = (&of.card, &of.key);
     let tree = card.tree();
@@ -655,7 +662,8 @@ impl Mark {
 fn paint(of: &Rc<Of>, ready: Ready, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     if let Some((picture, place)) = ready.picture {
         // One the GPU does not take is not shown: the rest of the card goes on.
-        let mut within = ready.at;
+        let pixels = picture.size(0);
+        let mut within = inside(place, [pixels.width.0 as f32, pixels.height.0 as f32]).intersect(&ready.at);
         if of.beside {
             within.size.width = bounds.right() - within.left();
         }
