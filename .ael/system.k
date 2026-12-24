@@ -70,14 +70,15 @@ impl.Bind(ref.component("hub_client")) {
 
 ael.Component("local_config") {
     title = "設定ファイル"
-    statement = "端末のトークンと画面の覚えておく値を gpui.json に保存し、次に開いたときに読み直す。"
-    description = "保存先は GASHO_GPUI_CONFIG、なければ OS ごとの設定のフォルダーの gasho/gpui.json（src/config.rs）。wasm32 では、同じ JSON をページの gashoHost に渡して保存する（src/config/page.rs）。"
+    statement = "端末のトークンと画面の覚えておく値を、アプリごとの設定ファイルに保存し、次に開いたときに読み直す。"
+    description = "保存先は GASHO_GPUI_CONFIG、なければ OS ごとの設定のフォルダーの gasho/ の下の、Gasho は gpui.json、Gasho Canary は gpui-canary.json（src/config.rs）。Gasho Canary は、自分のファイルが無ければ Gasho のものを 1 度だけ写して始める（docs/canary.md）。wasm32 では、同じ JSON をページの gashoHost に渡して保存する（src/config/page.rs）。"
     parent = ref.component("library")
     preserves = [ref.invariant("config_readable_only_by_the_user")]
     uses = [
         ael.Use(ref.component("screen_state")) {purpose = "サイドバーや外のセッションの覚えておく形を、状態の型で書く。"}
         ael.Use(ref.component("platform")) {purpose = "通知の設定の型を使う。"}
         ael.Use(ref.component("web_host")) {purpose = "wasm32 で、設定をページから読み、ページに保存を頼む。"}
+        ael.Use(ref.component("edition")) {purpose = "設定のファイル名と、最初に写すもう片方のアプリのファイル名を読む。"}
     ]
     forbids = [
         ael.Forbid(ref.component("hub_client")) {per = [ref.decision("state_without_io")]}
@@ -88,6 +89,17 @@ ael.Component("local_config") {
 
 impl.Bind(ref.component("local_config")) {
     owns = [impl.glob("src/config.rs"), impl.glob("src/config/**")]
+}
+
+ael.Component("edition") {
+    title = "どちらのアプリか"
+    statement = "このビルドが Gasho か Gasho Canary かで決まる、名前・ID・アイコン・設定のファイル名を、定数として一か所に持つ。"
+    description = "cargo の feature `canary` で選ぶ（src/edition.rs。4rtofl/Gasho.Epic#1016、docs/canary.md）。ライブラリのほかのファイルを使わない。local_config と platform が読むので、platform を使う screen_state には入れず、分けて置く。ui は `gasho_gpui::edition` で読む（component.library_crate）。trial の機能を持つかは src/trial.rs（component.screen_state）が答える。"
+    parent = ref.component("library")
+}
+
+impl.Bind(ref.component("edition")) {
+    owns = [impl.glob("src/edition.rs")]
 }
 
 ael.Component("screen_state") {
@@ -127,7 +139,6 @@ impl.Bind(ref.component("screen_state")) {
         impl.glob("src/plugin_call.rs")
         impl.glob("src/question.rs")
         impl.glob("src/question_bubbles.rs")
-        impl.glob("src/release_channel.rs")
         impl.glob("src/reply_turns.rs")
         impl.glob("src/schedule.rs")
         impl.glob("src/senju.rs")
@@ -220,6 +231,7 @@ ael.Component("platform") {
         ael.Use(ref.component("local_config")) {purpose = "通知の設定を読む。"}
         ael.Use(ref.component("gpui")) {purpose = "バッジを描くときに窓の型を使う。"}
         ael.Use(ref.component("web_host")) {purpose = "wasm32 で、通知とバッジをページに頼む。"}
+        ael.Use(ref.component("edition")) {purpose = "アイコンとデスクトップのエントリー、通知に出すアプリの名前・ID・絵を読む。"}
     ]
     forbids = [
         ael.Forbid(ref.component("hub_client")) {per = [ref.decision("connection_on_its_own_thread")]}
@@ -307,7 +319,7 @@ ael.Component("ui") {
     satisfies = [ref.requirement("work_with_sessions"), ref.requirement("same_answers_as_gasho_web")]
     consumes = [ref.interface("hub_api")]
     uses = [
-        ael.Use(ref.component("library_crate")) {purpose = "状態・接続・設定・計算を `gasho_gpui::…` で使う。"}
+        ael.Use(ref.component("library_crate")) {purpose = "状態・接続・設定・計算と、アプリの名前・ID を `gasho_gpui::…` で使う。"}
         ael.Use(ref.component("gpui")) {purpose = "窓を開いて描く。"}
     ]
     preserves = [ref.invariant("only_hub_client_speaks_http")]
