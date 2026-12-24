@@ -340,10 +340,9 @@ fn two_machines(root: &Entity<Root>, cx: &mut VisualTestContext) {
 
 /// 4rtofl/Gasho.GPUI#843 (8): the daemon part's page is of the working server picked, or has a view for each, as its
 /// `machines` says.
-#[test]
-fn the_daemon_part_s_page_is_of_the_working_server_picked_or_of_each() {
-    let (written, mut app) = written();
-    let (root, cx, sent) = with(&mut app, json!([logs("pick")]));
+#[gpui::test]
+fn the_daemon_part_s_page_is_of_the_working_server_picked_or_of_each(app: &mut TestAppContext) {
+    let (root, cx, sent) = with(app, json!([logs("pick")]));
     two_machines(&root, cx);
     go(&root, page("logs", "all", &[]), cx);
     assert_eq!(render(&sent)["machine"], "m1");
@@ -356,13 +355,15 @@ fn the_daemon_part_s_page_is_of_the_working_server_picked_or_of_each() {
     redraw(&root, cx);
     assert_eq!(render(&sent)["machine"], "m2");
 
-    written.clear();
     says(&root, json!({"type": "plugins", "plugins": [logs("each")]}), cx);
     redraw(&root, cx);
     redraw(&root, cx);
     assert_eq!(render(&sent)["machine"], "m1", "asked for beside m2's, open already");
     assert!(cx.debug_bounds("plugin-machine-plugin-page-field").is_none());
-    assert!(written.drew("box") && written.drew("rack"));
+    // By where they are laid out: what is written keeps no line of the frame before, as the select's were.
+    let [on_box, on_rack] = ["plugin-page-on-box", "plugin-page-on-rack"]
+        .map(|id| cx.debug_bounds(id).expect("each has its name over its view"));
+    assert!(on_box.bottom() < on_rack.top(), "{on_box:?} over {on_rack:?}");
 }
 
 /// 4rtofl/Gasho.GPUI#843 (9): while this app's own Chat is there, the page of the plugin just-chat has no item.

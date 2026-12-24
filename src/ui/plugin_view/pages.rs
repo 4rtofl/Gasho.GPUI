@@ -184,6 +184,7 @@ impl Placed {
                 .gap_2()
                 .children(heading.clone().map(|name| {
                     div()
+                        .debug_selector(|| format!("{}-on-{name}", at.id()))
                         .tw_text_sm()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(MUTED_FG())
