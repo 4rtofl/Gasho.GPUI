@@ -140,14 +140,14 @@ fn assert_seen(selector: &str, foot: f32, cx: &mut VisualTestContext) {
 
 /// That the field typed in lies in what is seen of what it is in, over the keyboard.
 #[track_caller]
-fn assert_typed_in_view(place: Place, cx: &mut VisualTestContext) {
+fn assert_typed_in_view(place: &str, cx: &mut VisualTestContext) {
     let (field, seen) = cx.update(|window, cx| {
-        let typed = typed_in(window, cx).expect("a field is typed in");
+        let typed = typed_in(window, cx).unwrap_or_else(|| panic!("{place}: a field is typed in"));
         (typed.bounds, typed.seen(window))
     });
     assert!(
         field.top() >= seen.top() && field.bottom() <= seen.bottom() && field.bottom() <= px(KEYBOARD),
-        "{place:?}: {field:?} in {seen:?}"
+        "{place}: {field:?} in {seen:?}"
     );
 }
 
@@ -279,17 +279,23 @@ fn a_field_of_a_view_is_typed_in_over_the_keyboard() {
         assert!(at.top() > px(KEYBOARD), "{place:?}: {at:?} is low");
         tap(&root, at, cx);
         see(&root, KEYBOARD, cx);
-        assert_typed_in_view(place, cx);
+        assert_typed_in_view(&format!("{place:?}"), cx);
     }
 
     let mut app = TestAppContext::single();
     let (root, cx, sent) = phone(&mut app);
     let dialog = json!({"title": "作る", "wide": false, "children": [0, 1], "actions": []});
-    let tree = of(&[long("t"), field("note"), part("d", "dialog", dialog), column("c", [2])]);
-    let view = open(&root, Place::Page, tree, &sent, cx);
-    let input = view.read_with(cx, |view, _| view.fields()[0].clone());
-    cx.update(|window, cx| window.focus(&input.read(cx).focus_handle(cx), cx));
-    settle(&root, cx);
+    // All of it is seen without the keyboard, and not over that.
+    let nodes = [
+        text("t", &["行"; 20].join("\n")),
+        field("note"),
+        part("d", "dialog", dialog),
+        column("c", [2]),
+    ];
+    let view = open(&root, Place::Page, of(&nodes), &sent, cx);
+    let at = control(&view, "field", "note", cx);
+    assert!(at.top() > px(KEYBOARD), "the dialog: {at:?} is low");
+    tap(&root, at, cx);
     see(&root, KEYBOARD, cx);
-    assert_typed_in_view(Place::Page, cx);
+    assert_typed_in_view("the dialog", cx);
 }
