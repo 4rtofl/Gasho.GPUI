@@ -13,7 +13,7 @@ use crate::ui::theme::rgb;
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::{Rc, Weak};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use egpui::motion::{self, Easing, Spring};
 use gasho_gpui::state::GitHubRefKey;
@@ -25,6 +25,7 @@ use gpui::{
     StyledText, Task, TextAlign, TextLayout, TextRun, TextStyle, Window, anchored, deferred, div, fill, font, point,
     px, relative, rgba, size,
 };
+use web_time::Instant;
 
 use super::anim::motion_reduced;
 use super::focus_ring::{focus_visible, paint_link_ring};
@@ -433,14 +434,14 @@ impl RichText {
         );
         let line_height = layout.line_height();
         let (first, last) = (lines.first()?, lines.last()?);
-        let viewport = window.viewport_size();
-        let room_above = first.top;
-        let room_below = viewport.height - (last.top + line_height);
+        let seen = super::touch::visible(window);
+        let room_above = first.top - seen.top();
+        let room_below = seen.bottom() - (last.top + line_height);
         let below = room_below >= px(PEEK_ROOM_BELOW) || room_above < room_below;
         let left = first
             .left
-            .min(viewport.width - px(PEEK_WIDTH + PEEK_GAP))
-            .max(px(PEEK_GAP));
+            .min(seen.right() - px(PEEK_WIDTH + PEEK_GAP))
+            .max(seen.left() + px(PEEK_GAP));
         let (travel, scale) = if reduced {
             (0., 1.)
         } else {

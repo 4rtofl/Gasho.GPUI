@@ -5,12 +5,17 @@
 mod common;
 
 use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use common::{Reply, Server, closed_url, health, not_found};
 use gasho_gpui::config::{self, Config, Device};
+use gasho_gpui::http::block_on;
 use gasho_gpui::hub::{self, Error};
 use gasho_gpui::session;
+use ureq::unversioned::resolver::{ResolvedSocketAddrs, Resolver};
+use ureq::unversioned::transport::{Buffers, ConnectionDetails, Connector, NextTimeout, TcpConnector, Transport};
 
 const COOKIE: &str = "gasho_device=dev1.tok1";
 
@@ -78,7 +83,7 @@ fn pairs_connects_and_logs_out() {
     let path = common::temp_dir("flow").join("gasho").join("gpui.json");
     let agent = hub::agent();
 
-    assert_eq!(session::connect(&agent, &path).unwrap(), None);
+    assert_eq!(block_on(session::connect(&agent, &path)).unwrap(), None);
     config::save(
         &path,
         &Config {
@@ -102,7 +107,7 @@ fn pairs_connects_and_logs_out() {
         },
     )
     .unwrap();
-    let paired = session::pair(&agent, &path, &hub.url, "desk", "ABCD").unwrap();
+    let paired = block_on(session::pair(&agent, &path, &hub.url, "desk", "ABCD")).unwrap();
     assert_eq!(paired.server, hub.url);
     assert_eq!(paired.device, device());
     assert_eq!(
@@ -128,11 +133,11 @@ fn pairs_connects_and_logs_out() {
         })
     );
 
-    let connected = session::connect(&agent, &path).unwrap().unwrap();
+    let connected = block_on(session::connect(&agent, &path)).unwrap().unwrap();
     assert_eq!(connected.server, hub.url);
     assert_eq!(connected.me.name, "desk");
 
-    session::logout(&agent, &path).unwrap();
+    block_on(session::logout(&agent, &path)).unwrap();
     assert_eq!(
         config::load(&path).unwrap(),
         Some(Config {
@@ -155,7 +160,7 @@ fn pairs_connects_and_logs_out() {
             device: None
         })
     );
-    assert_eq!(session::connect(&agent, &path).unwrap(), None);
+    assert_eq!(block_on(session::connect(&agent, &path)).unwrap(), None);
     assert_eq!(
         hub.routes(),
         [
@@ -172,7 +177,7 @@ fn pairs_connects_and_logs_out() {
 fn a_wrong_code_saves_nothing() {
     let hub = hub_server();
     let path = common::temp_dir("wrong-code").join("gpui.json");
-    let err = session::pair(&hub::agent(), &path, &hub.url, "desk", "WXYZ").unwrap_err();
+    let err = block_on(session::pair(&hub::agent(), &path, &hub.url, "desk", "WXYZ")).unwrap_err();
     assert!(matches!(err, Error::Refused(_)), "{err:?}");
     assert_eq!(config::load(&path).unwrap(), None);
 }
@@ -188,7 +193,7 @@ fn saves_the_hub_gasho_web_names_and_keeps_the_token() {
     });
     let path = common::temp_dir("rewrite").join("gpui.json");
     let agent = hub::agent();
-    session::pair(&agent, &path, &hub.url, "desk", "ABCD").unwrap();
+    block_on(session::pair(&agent, &path, &hub.url, "desk", "ABCD")).unwrap();
     config::save(
         &path,
         &Config {
@@ -213,7 +218,7 @@ fn saves_the_hub_gasho_web_names_and_keeps_the_token() {
     )
     .unwrap();
 
-    let connected = session::connect(&agent, &path).unwrap().unwrap();
+    let connected = block_on(session::connect(&agent, &path)).unwrap().unwrap();
     assert_eq!(connected.server, hub.url);
     assert_eq!(
         config::load(&path).unwrap(),
@@ -263,7 +268,10 @@ fn a_revoked_token_is_unauthorized() {
         device: Some(device()),
     };
     config::save(&path, &saved).unwrap();
-    assert_eq!(session::connect(&hub::agent(), &path), Err(Error::Unauthorized));
+    assert_eq!(
+        block_on(session::connect(&hub::agent(), &path)),
+        Err(Error::Unauthorized)
+    );
     assert_eq!(config::load(&path).unwrap(), Some(saved));
 }
 
@@ -272,7 +280,7 @@ fn reconnects_at_another_url_and_saves_it_once_it_answers() {
     let hub = hub_server();
     let path = common::temp_dir("reconnect").join("gpui.json");
     let agent = hub::agent();
-    session::pair(&agent, &path, &hub.url, "desk", "ABCD").unwrap();
+    block_on(session::pair(&agent, &path, &hub.url, "desk", "ABCD")).unwrap();
     let moved = Config {
         chat_text_size: None,
         sidebar: Default::default(),
@@ -294,10 +302,10 @@ fn reconnects_at_another_url_and_saves_it_once_it_answers() {
     };
     config::save(&path, &moved).unwrap();
 
-    assert_eq!(session::connect(&agent, &path), Err(Error::Unreachable));
+    assert_eq!(block_on(session::connect(&agent, &path)), Err(Error::Unreachable));
     assert_eq!(config::load(&path).unwrap(), Some(moved));
 
-    let connected = session::reconnect(&agent, &path, &hub.url).unwrap().unwrap();
+    let connected = block_on(session::reconnect(&agent, &path, &hub.url)).unwrap().unwrap();
     assert_eq!(connected.server, hub.url);
     assert_eq!(config::load(&path).unwrap().unwrap().server, hub.url);
 }
@@ -329,7 +337,7 @@ fn logging_out_a_token_the_hub_forgot_forgets_it_too() {
         },
     )
     .unwrap();
-    session::logout(&hub::agent(), &path).unwrap();
+    block_on(session::logout(&hub::agent(), &path)).unwrap();
     assert_eq!(config::load(&path).unwrap().unwrap().device, None);
 }
 
@@ -356,7 +364,7 @@ fn logging_out_where_nothing_answers_keeps_the_token() {
         device: Some(device()),
     };
     config::save(&path, &saved).unwrap();
-    assert!(session::logout(&hub::agent(), &path).is_err());
+    assert!(block_on(session::logout(&hub::agent(), &path)).is_err());
     assert_eq!(config::load(&path).unwrap(), Some(saved));
 }
 
@@ -395,7 +403,7 @@ fn logs_out_with_json_and_the_cookie() {
         },
     )
     .unwrap();
-    session::logout(&hub::agent(), &path).unwrap();
+    block_on(session::logout(&hub::agent(), &path)).unwrap();
     assert_eq!(
         *seen.lock().unwrap(),
         Some((Some("application/json".into()), Some(COOKIE.into())))
@@ -410,10 +418,273 @@ fn reconnecting_to_a_hub_that_refuses_the_token_keeps_the_saved_url() {
     let other = hub_server();
     let path = common::temp_dir("reconnect-refused").join("gpui.json");
     let agent = hub::agent();
-    session::pair(&agent, &path, &ours.url, "desk", "ABCD").unwrap();
+    block_on(session::pair(&agent, &path, &ours.url, "desk", "ABCD")).unwrap();
     let saved = config::load(&path).unwrap();
 
-    assert_eq!(session::reconnect(&agent, &path, &other.url), Err(Error::Unauthorized));
+    assert_eq!(
+        block_on(session::reconnect(&agent, &path, &other.url)),
+        Err(Error::Unauthorized)
+    );
     assert_eq!(config::load(&path).unwrap(), saved);
     assert_eq!(saved.unwrap().server, ours.url);
+}
+
+/// Every name is this machine's: a stand-in answers as the host its URL is given.
+#[derive(Debug)]
+struct ThisMachine;
+
+impl Resolver for ThisMachine {
+    fn resolve(
+        &self,
+        uri: &ureq::http::Uri,
+        _: &ureq::config::Config,
+        _: NextTimeout,
+    ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+        let mut found = self.empty();
+        found.push(SocketAddr::from(([127, 0, 0, 1], uri.port_u16().expect("a port"))));
+        Ok(found)
+    }
+}
+
+/// `https://` without its TLS, which the stand-ins do not speak.
+#[derive(Debug)]
+struct PlainHttps;
+
+#[derive(Debug)]
+struct Plain<T>(T);
+
+impl<In: Transport> Connector<In> for PlainHttps {
+    type Out = Plain<In>;
+
+    fn connect(&self, _: &ConnectionDetails, chained: Option<In>) -> Result<Option<Self::Out>, ureq::Error> {
+        Ok(chained.map(Plain))
+    }
+}
+
+impl<T: Transport> Transport for Plain<T> {
+    fn buffers(&mut self) -> &mut dyn Buffers {
+        self.0.buffers()
+    }
+
+    fn transmit_output(&mut self, amount: usize, timeout: NextTimeout) -> Result<(), ureq::Error> {
+        self.0.transmit_output(amount, timeout)
+    }
+
+    fn await_input(&mut self, timeout: NextTimeout) -> Result<bool, ureq::Error> {
+        self.0.await_input(timeout)
+    }
+
+    fn is_open(&mut self) -> bool {
+        self.0.is_open()
+    }
+
+    fn is_tls(&self) -> bool {
+        true
+    }
+}
+
+/// [`hub::agent`], reaching the stand-ins by the URLs [`at`] gives them.
+fn agent_of_names() -> hub::Agent {
+    let connector = ().chain(TcpConnector::default()).chain(PlainHttps);
+    ureq::Agent::with_parts(hub::agent().config().clone(), connector, ThisMachine).into()
+}
+
+/// `server` as `host`, a scheme and a name such as `https://hub.test`.
+fn at(host: &str, server: &Server) -> String {
+    format!("{host}:{}", server.url.rsplit(':').next().unwrap())
+}
+
+const WELL_KNOWN: &str = "/.well-known/gasho-hub";
+
+fn names(hub: &str) -> Reply {
+    Reply::json(200, &format!(r#"{{"hub":"{hub}"}}"#))
+}
+
+fn redirect(to: &str) -> Reply {
+    Reply::json(302, "{}").header("location", to)
+}
+
+/// What is left where gasho-hub was: it answers at the well-known only, with `answer`.
+fn moved(answer: impl Fn() -> Reply + Send + 'static) -> Server {
+    Server::start(move |r| if r.path == WELL_KNOWN { answer() } else { not_found() })
+}
+
+/// A gasho-hub that knows [`device`].
+fn knows_the_device() -> Server {
+    Server::start(|r| match r.path.as_str() {
+        "/api/health" => health(1),
+        "/api/me" if r.header("cookie") == Some(COOKIE) => Reply::json(200, r#"{"id":"dev1","name":"desk"}"#),
+        "/api/me" => Reply::json(401, r#"{"error":"this browser is not registered"}"#),
+        _ => not_found(),
+    })
+}
+
+/// The config file of [`device`], registered at `server`.
+fn registered_at(server: &str) -> PathBuf {
+    let path = common::temp_dir("registered").join("gpui.json");
+    let saved = serde_json::json!({"server": server, "deviceId": "dev1", "token": "tok1", "name": "desk"});
+    std::fs::write(&path, saved.to_string()).unwrap();
+    path
+}
+
+/// Tries the registration at `saved` as the app does, as it starts and again by itself: neither connects, and the
+/// file stays as it was. What the first says.
+fn keeps(saved: &str) -> String {
+    let (agent, path) = (agent_of_names(), registered_at(saved));
+    let before = std::fs::read(&path).unwrap();
+    let said = [
+        block_on(session::connect(&agent, &path)),
+        block_on(session::reconnect(&agent, &path, saved)),
+    ]
+    .map(|tried| match tried {
+        Err(Error::Other(said)) => said,
+        tried => panic!("{saved}: {tried:?}"),
+    });
+    assert_eq!(std::fs::read(&path).unwrap(), before, "{saved}");
+    let [said, again] = said;
+    assert_eq!(said, again);
+    said
+}
+
+const REGISTER_AGAIN: &str = "新しい URL で登録し直してください。";
+
+#[test]
+fn keeps_the_saved_url_when_the_hub_named_is_on_another_host_or_back_on_http() {
+    for (saved, named) in [
+        ("https://hub.test", "http://hub.test"),
+        ("http://hub.test", "http://other.test"),
+        ("http://hub.test", "https://other.test"),
+        ("https://hub.test", "https://other.test"),
+        ("http://hub.test", "http://hub.test.other.test"),
+        ("http://hub.test", "http://desk@hub.test"),
+        ("http://hub.test", "https://desk:secret@hub.test"),
+        ("http://hub.test", "http://hub.test@other.test"),
+    ] {
+        let hub = knows_the_device();
+        let hub_url = at(named, &hub);
+        let old = moved(move || names(&hub_url));
+        let said = keeps(&at(saved, &old));
+        assert!(said.ends_with(REGISTER_AGAIN), "{named}: {said}");
+        assert_eq!(hub.routes(), [""; 0], "{named} is not asked");
+    }
+}
+
+#[test]
+fn keeps_the_saved_url_when_the_well_known_redirects_to_another_host_or_back_to_http() {
+    for (saved, to) in [
+        ("https://hub.test", "http://hub.test"),
+        ("http://hub.test", "http://other.test"),
+        ("http://hub.test", "https://other.test"),
+        ("http://hub.test", "//other.test"),
+        ("http://hub.test", "http://desk@hub.test"),
+    ] {
+        let hub = knows_the_device();
+        // One the saved URL would be changed to, were it named without the redirect.
+        let hub_url = at("https://hub.test", &hub);
+        let elsewhere = moved(move || names(&hub_url));
+        let location = format!("{}{WELL_KNOWN}", at(to, &elsewhere));
+        let old = moved(move || redirect(&location));
+        let said = keeps(&at(saved, &old));
+        assert!(said.ends_with(REGISTER_AGAIN), "{to}: {said}");
+        assert_eq!(elsewhere.routes(), [""; 0], "{to} is not asked");
+        assert_eq!(hub.routes(), [""; 0], "{to}");
+    }
+}
+
+// The hub named is on the same host, and it is another that would answer for it.
+#[test]
+fn keeps_the_saved_url_when_the_hub_named_redirects_to_another_host() {
+    for redirected in ["/api/health", "/api/me"] {
+        let other = Server::start(|r| match r.path.as_str() {
+            "/api/health" => health(1),
+            _ => Reply::json(200, r#"{"id":"dev1","name":"desk"}"#),
+        });
+        let location = format!("{}{redirected}", at("http://other.test", &other));
+        let hub = Server::start(move |r| match r.path.as_str() {
+            path if path == redirected => redirect(&location),
+            "/api/health" => health(1),
+            _ => Reply::json(200, r#"{"id":"dev1","name":"desk"}"#),
+        });
+        let hub_url = at("http://hub.test", &hub);
+        let old = moved(move || names(&hub_url));
+        keeps(&at("http://hub.test", &old));
+        assert_eq!(other.routes(), [""; 0], "{redirected}");
+    }
+}
+
+/// Connects with the registration at `saved`, which now leads to `hub`: it is what the file has next, with the token.
+fn follows(saved: &str, hub: &str) {
+    let path = registered_at(saved);
+    let connected = block_on(session::connect(&agent_of_names(), &path)).unwrap().unwrap();
+    assert_eq!(connected.server, hub, "{saved}");
+    let config = config::load(&path).unwrap().unwrap();
+    assert_eq!(
+        (config.server.as_str(), config.device),
+        (hub, Some(device())),
+        "{saved}"
+    );
+}
+
+#[test]
+fn follows_the_hub_to_another_port_and_from_http_to_https() {
+    for (saved, named) in [
+        ("http://hub.test", "http://hub.test"),
+        ("https://hub.test", "https://hub.test"),
+        ("http://hub.test", "https://hub.test"),
+    ] {
+        let hub = knows_the_device();
+        let hub_url = at(named, &hub);
+        let answered = hub_url.clone();
+        let old = moved(move || names(&answered));
+        follows(&at(saved, &old), &hub_url);
+    }
+}
+
+#[test]
+fn follows_the_redirects_of_the_same_host_and_from_http_to_https() {
+    for to in ["http://hub.test", "https://hub.test"] {
+        let hub = knows_the_device();
+        let hub_url = at("https://hub.test", &hub);
+        let answered = hub_url.clone();
+        let web = moved(move || names(&answered));
+        let location = format!("{}{WELL_KNOWN}", at(to, &web));
+        let old = moved(move || redirect(&location));
+        follows(&at("http://hub.test", &old), &hub_url);
+    }
+
+    let hub = knows_the_device();
+    let hub_url = at("http://hub.test", &hub);
+    let answered = hub_url.clone();
+    let old = Server::start(move |r| match r.path.as_str() {
+        WELL_KNOWN => redirect("/moved"),
+        "/moved" => names(&answered),
+        _ => not_found(),
+    });
+    follows(&at("http://hub.test", &old), &hub_url);
+}
+
+#[test]
+fn gives_up_on_redirects_that_go_round() {
+    let old = moved(|| redirect(WELL_KNOWN));
+    let path = registered_at(&old.url);
+    assert_eq!(
+        block_on(session::connect(&hub::agent(), &path)),
+        Err(Error::Unreachable)
+    );
+}
+
+// A person gives the URL and a code: what it leads to is registered at, wherever it is.
+#[test]
+fn registers_with_the_hub_gasho_web_names_on_another_host() {
+    let hub = hub_server();
+    let hub_url = at("http://hub.test", &hub);
+    let answered = hub_url.clone();
+    let web = moved(move || names(&answered));
+    let location = format!("{}{WELL_KNOWN}", at("http://web.test", &web));
+    let old = moved(move || redirect(&location));
+    let path = common::temp_dir("register-elsewhere").join("gpui.json");
+    let url = at("http://old.test", &old);
+    let paired = block_on(session::pair(&agent_of_names(), &path, &url, "desk", "ABCD")).unwrap();
+    assert_eq!(paired.server, hub_url);
+    assert_eq!(config::load(&path).unwrap().unwrap().server, hub_url);
 }

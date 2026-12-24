@@ -5,15 +5,23 @@
 //! HTTP requests to gasho-hub, including pairing, device management and fetching session media.
 
 use std::fmt;
+#[cfg(not(target_family = "wasm"))]
 use std::fs::{File, OpenOptions};
+#[cfg(not(target_family = "wasm"))]
 use std::io::{self, Read, Write};
+#[cfg(not(target_family = "wasm"))]
 use std::path::{Path, PathBuf};
+#[cfg(not(target_family = "wasm"))]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use serde::Deserialize;
+use url::Url;
+use web_time::Instant;
 
 use crate::config::Device;
+pub use crate::http::Agent;
+use crate::http::{MAX_REDIRECTS, Response, SendError, Times};
 
 /// Asked of the URL a person gave (gasho-web, 7740) when it does not answer as gasho-hub.
 pub const WELL_KNOWN_PATH: &str = "/.well-known/gasho-hub";
@@ -148,24 +156,82 @@ fn other(message: impl Into<String>) -> Error {
 }
 
 /// An agent that hands every status back, so that 401 and gasho-hub's `{"error"}` can be read.
-pub fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .timeout_connect(Some(Duration::from_secs(5)))
-        .timeout_global(Some(Duration::from_secs(15)))
-        .build()
-        .into()
+pub fn agent() -> Agent {
+    Agent::new(Times {
+        connect: Duration::from_secs(5),
+        response: None,
+        total: Some(Duration::from_secs(15)),
+    })
 }
 
 /// An agent for streaming file downloads: keeps connect/header timeouts without cutting off slow body transfers at 15s.
-pub fn download_agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .timeout_connect(Some(Duration::from_secs(10)))
-        .timeout_recv_response(Some(Duration::from_secs(30)))
-        .timeout_global(None)
-        .build()
-        .into()
+pub fn download_agent() -> Agent {
+    Agent::new(Times {
+        connect: Duration::from_secs(10),
+        response: Some(Duration::from_secs(30)),
+        total: None,
+    })
+}
+
+/// What the app's own updates (src/self_update.rs) read of its releases. It is no gasho-hub: nothing of the device's is
+/// sent, and it is here so that what speaks HTTP stays in one place.
+#[cfg(not(target_family = "wasm"))]
+pub struct Releases {
+    agent: ureq::Agent,
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl Releases {
+    /// With `https_only`, a redirect to anything but HTTPS is refused too.
+    pub fn new(https_only: bool) -> Self {
+        let config = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .https_only(https_only)
+            .timeout_connect(Some(Duration::from_secs(10)))
+            .timeout_recv_response(Some(Duration::from_secs(30)))
+            // A download that stands still ends some day, and can be tried again.
+            .timeout_recv_body(Some(Duration::from_secs(30 * 60)));
+        Self {
+            agent: config.build().into(),
+        }
+    }
+
+    fn get(&self, url: &str) -> Result<ureq::Body, Error> {
+        let response = self
+            .agent
+            .get(url)
+            .call()
+            .map_err(|e| other(format!("配布元につながりません: {e}")))?;
+        match response.status().as_u16() {
+            200 => Ok(response.into_body()),
+            status => Err(other(format!("配布元が {status} を返しました"))),
+        }
+    }
+
+    /// The text at `url`, of a mebibyte at most.
+    pub fn text(&self, url: &str) -> Result<String, Error> {
+        self.get(url)?
+            .with_config()
+            .limit(1 << 20)
+            .read_to_string()
+            .map_err(|e| other(format!("配布元の答えを読めません: {e}")))
+    }
+
+    /// Gives `sink` what is at `url` as it comes, until it says no.
+    pub fn read(&self, url: &str, sink: &mut dyn FnMut(&[u8]) -> bool) -> Result<(), Error> {
+        let mut body = self.get(url)?;
+        let mut reader = body.as_reader();
+        let mut bytes = vec![0; 64 * 1024];
+        loop {
+            match reader.read(&mut bytes) {
+                Ok(0) => return Ok(()),
+                Ok(n) if sink(&bytes[..n]) => {}
+                Ok(_) => return Ok(()),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(other(format!("ダウンロードが途中で切れました: {e}"))),
+            }
+        }
+    }
 }
 
 /// `url` without a trailing `/`, once it is checked to be `http://` or `https://` with a host.
@@ -189,20 +255,97 @@ pub fn ws_url(server: &str) -> Result<String, Error> {
     }
 }
 
-/// The gasho-hub to use for `url`:`url` itself, or the one its `/.well-known/gasho-hub` names. It asks the well-known
-/// once only, so that two gasho-webs naming each other do not send it round. A gasho-hub whose protocol this app cannot
-/// use is used all the same, as gasho-web does: the connection tells the mismatch ([`crate::ws::Event::Protocol`]).
-pub fn resolve(agent: &ureq::Agent, url: &str) -> Result<String, Error> {
+/// Where the answers of a server may lead from its URL.
+#[derive(Clone, Copy)]
+enum Lead {
+    /// Where [`stays_near`] lets a registration go by itself: the rule gasho-daemon has too.
+    Near,
+    /// Anywhere: a person gives the URL, and a code to register with.
+    Anywhere,
+}
+
+impl Lead {
+    async fn get(self, agent: &Agent, url: &str) -> Result<Response, SendError> {
+        match self {
+            Self::Near => get_near(agent, url, None).await,
+            Self::Anywhere => agent.get(url).call().await,
+        }
+    }
+}
+
+/// Told where a registration is not taken by itself.
+const REGISTER_AGAIN: &str = "サーバーを移した場合は、新しい URL で登録し直してください。";
+
+/// Whether a registration at `from` may go on to `to` by itself: on the same host, whatever the port, and from http to
+/// https but not back, with no user's name in the URL.
+fn stays_near(from: &Url, to: &Url) -> bool {
+    let secure = match to.scheme() {
+        "https" => true,
+        "http" => from.scheme() == "http",
+        _ => false,
+    };
+    secure && to.host().is_some() && to.host() == from.host() && to.username().is_empty() && to.password().is_none()
+}
+
+/// GETs `url`, following the redirects that [`stays_near`] lets: the answer that has another is handed back as it is.
+/// As when the agent follows them, `cookie` goes to `url` only, and the agent's time is for them all.
+async fn get_near(agent: &Agent, url: &str, mut cookie: Option<String>) -> Result<Response, SendError> {
+    let start = Instant::now();
+    let time = agent.total_time();
+    let mut url = url.to_owned();
+    for _ in 0..=MAX_REDIRECTS {
+        let mut request = agent.get(&url);
+        if let Some(cookie) = cookie.take() {
+            request = request.header("cookie", cookie);
+        }
+        let left = time.map(|time| time.saturating_sub(start.elapsed()));
+        let response = request.one_step(left).call().await?;
+        match redirected(&url, &response) {
+            Some(next) => url = next.into(),
+            None => return Ok(response),
+        }
+    }
+    Err(SendError::too_many_redirects())
+}
+
+/// Where `response`, the answer of `url`, redirects to, if [`stays_near`] lets it.
+fn redirected(url: &str, response: &Response) -> Option<Url> {
+    if !is_redirection(response.status()) {
+        return None;
+    }
+    let location = response.header("location")?;
+    let from = Url::parse(url).ok()?;
+    from.join(location).ok().filter(|to| stays_near(&from, to))
+}
+
+fn is_redirection(status: u16) -> bool {
+    (300..400).contains(&status)
+}
+
+/// The gasho-hub to use for the registration at `url`:`url` itself, or the one its `/.well-known/gasho-hub` names, if
+/// [`stays_near`] lets the registration go there. It asks the well-known once only, so that two gasho-webs naming each
+/// other do not send it round. A gasho-hub whose protocol this app cannot use is used all the same, as gasho-web does:
+/// the connection tells the mismatch ([`crate::ws::Event::Protocol`]).
+pub async fn resolve(agent: &Agent, url: &str) -> Result<String, Error> {
+    resolve_by(agent, url, Lead::Near).await
+}
+
+/// [`resolve`] to register with the gasho-hub `url` leads to, wherever it is.
+pub async fn resolve_to_pair(agent: &Agent, url: &str) -> Result<String, Error> {
+    resolve_by(agent, url, Lead::Anywhere).await
+}
+
+async fn resolve_by(agent: &Agent, url: &str, lead: Lead) -> Result<String, Error> {
     let url = normalize_url(url)?;
-    let first = match check_health(agent, &url) {
+    let first = match check_health_by(agent, &url, lead).await {
         Ok(()) | Err(Error::Protocol(_)) => return Ok(url),
         Err(why) => why,
     };
-    let hub = well_known(agent, &url).map_err(|e| match e {
+    let hub = well_known(agent, &url, lead).await.map_err(|e| match e {
         Error::Unreachable => e,
         e => other(format!("{url} は Gasho サーバーとして答えません（{first}）。{e}")),
     })?;
-    match check_health(agent, &hub) {
+    match check_health_by(agent, &hub, lead).await {
         Ok(()) | Err(Error::Protocol(_)) => Ok(hub),
         Err(Error::Unreachable) => Err(Error::Unreachable),
         Err(why) => Err(other(format!(
@@ -211,12 +354,16 @@ pub fn resolve(agent: &ureq::Agent, url: &str) -> Result<String, Error> {
     }
 }
 
-pub(crate) fn check_health(agent: &ureq::Agent, url: &str) -> Result<(), Error> {
-    let mut response = agent
-        .get(format!("{url}/api/health"))
-        .call()
+pub(crate) async fn check_health(agent: &Agent, url: &str) -> Result<(), Error> {
+    check_health_by(agent, url, Lead::Anywhere).await
+}
+
+async fn check_health_by(agent: &Agent, url: &str, lead: Lead) -> Result<(), Error> {
+    let mut response = lead
+        .get(agent, &format!("{url}/api/health"))
+        .await
         .map_err(|_| Error::Unreachable)?;
-    let status = response.status().as_u16();
+    let status = response.status();
     if status != 200 {
         return Err(other(format!("/api/health が {status} を返しました")));
     }
@@ -235,23 +382,51 @@ pub(crate) fn check_health(agent: &ureq::Agent, url: &str) -> Result<(), Error> 
     Ok(())
 }
 
-fn well_known(agent: &ureq::Agent, url: &str) -> Result<String, Error> {
-    let mut response = agent
-        .get(format!("{url}{WELL_KNOWN_PATH}"))
-        .call()
+/// Whether the gasho-hub at `url` allows no connection from this device's network: it answers all that an address asks
+/// which its `GASHO_ALLOW_NETS` does not have with 403 and "forbidden", not in JSON.
+pub async fn shuts_out(agent: &Agent, url: &str) -> bool {
+    let Ok(url) = normalize_url(url) else { return false };
+    let Ok(mut response) = agent.get(format!("{url}/api/health")).call().await else {
+        return false;
+    };
+    response.status() == 403 && read_body(&mut response).is_ok_and(|body| body.trim() == "forbidden")
+}
+
+async fn well_known(agent: &Agent, url: &str, lead: Lead) -> Result<String, Error> {
+    let mut response = lead
+        .get(agent, &format!("{url}{WELL_KNOWN_PATH}"))
+        .await
         .map_err(|_| Error::Unreachable)?;
-    let status = response.status().as_u16();
+    let status = response.status();
+    if is_redirection(status) {
+        return Err(other(format!(
+            "{WELL_KNOWN_PATH} の転送先には、自動では切り替えません。{REGISTER_AGAIN}"
+        )));
+    }
     if status != 200 {
         return Err(other(format!("{WELL_KNOWN_PATH} が {status} を返しました")));
     }
     let body = read_body(&mut response).map_err(Error::Other)?;
     let known: WellKnown = serde_json::from_str(&body)
         .map_err(|_| other(format!("{WELL_KNOWN_PATH} の答えが JSON の {{\"hub\"}} ではありません")))?;
-    let hub = normalize_url(&known.hub)
-        .map_err(|_| other(format!("{WELL_KNOWN_PATH} の hub が URL ではありません: {}", known.hub)))?;
+    let no_url = || other(format!("{WELL_KNOWN_PATH} の hub が URL ではありません: {}", known.hub));
+    let hub = normalize_url(&known.hub).map_err(|_| no_url())?;
     // What this app asks of it is at gasho-hub's own paths (/api/…), so only its origin is kept, as gasho-web keeps of
     // the gasho-hub its /web/config.json names.
-    Ok(origin(&hub).to_owned())
+    match lead {
+        Lead::Anywhere => Ok(origin(&hub).to_owned()),
+        Lead::Near => {
+            let to = Url::parse(&hub).map_err(|_| no_url())?;
+            let hub = to.origin().ascii_serialization();
+            if Url::parse(url).is_ok_and(|from| stays_near(&from, &to)) {
+                Ok(hub)
+            } else {
+                Err(other(format!(
+                    "{WELL_KNOWN_PATH} が案内した {hub} には、自動では切り替えません。{REGISTER_AGAIN}"
+                )))
+            }
+        }
+    }
 }
 
 /// `url`'s scheme, host and port, without its path, query and fragment: `url` starts with http:// or https://.
@@ -262,24 +437,19 @@ fn origin(url: &str) -> &str {
 }
 
 /// Pairs this device with the code shown in gasho-web, as a browser does (`kind: "browser"`, the token in a cookie).
-pub fn pair(agent: &ureq::Agent, hub: &str, name: &str, code: &str) -> Result<Device, Error> {
+pub async fn pair(agent: &Agent, hub: &str, name: &str, code: &str) -> Result<Device, Error> {
     let body = serde_json::json!({ "kind": "browser", "name": name, "code": code }).to_string();
     let mut response = agent
         .post(format!("{hub}/api/pair"))
         .header("content-type", "application/json")
         .send(body)
+        .await
         .map_err(|_| Error::Unreachable)?;
-    if response.status().as_u16() != 201 {
+    if response.status() != 201 {
         return Err(refusal(&mut response));
     }
-    let (device_id, token) = device_cookie(
-        response
-            .headers()
-            .get_all("set-cookie")
-            .iter()
-            .filter_map(|v| v.to_str().ok()),
-    )
-    .ok_or_else(|| other("Gasho サーバーの答えに gasho_device の Cookie がありません"))?;
+    let (device_id, token) = device_cookie(response.headers("set-cookie"))
+        .ok_or_else(|| other("Gasho サーバーの答えに gasho_device の Cookie がありません"))?;
     let body = read_body(&mut response).map_err(Error::Other)?;
     let paired: PairResponse =
         serde_json::from_str(&body).map_err(|_| other("/api/pair の答えが Gasho サーバーの形ではありません"))?;
@@ -291,13 +461,13 @@ pub fn pair(agent: &ureq::Agent, hub: &str, name: &str, code: &str) -> Result<De
 }
 
 /// Why gasho-hub did not register this device, as gasho-web's `errorText` tells it.
-fn refusal(response: &mut ureq::http::Response<ureq::Body>) -> Error {
+fn refusal(response: &mut Response) -> Error {
     let status = response.status();
     let said = read_body(response)
         .ok()
         .and_then(|b| serde_json::from_str::<ErrorBody>(&b).ok())
-        .map_or_else(|| status.canonical_reason().unwrap_or_default().to_owned(), |b| b.error);
-    match status.as_u16() {
+        .map_or_else(|| response.reason().to_owned(), |b| b.error);
+    match status {
         429 => Error::Refused("試行が多すぎます。数分待ってから、もう一度入力してください。".into()),
         _ if said.contains("code") => Error::Refused("コードが正しくないか、使用済みか、期限が切れています。".into()),
         401 => Error::Unauthorized,
@@ -323,14 +493,13 @@ pub fn cookie(device: &Device) -> String {
     format!("{DEVICE_COOKIE}={}.{}", device.device_id, device.token)
 }
 
-/// The device `device`'s token stands for, or [`Error::Unauthorized`] once gasho-hub no longer knows it.
-pub fn me(agent: &ureq::Agent, hub: &str, device: &Device) -> Result<Me, Error> {
-    let mut response = agent
-        .get(format!("{hub}/api/me"))
-        .header("cookie", cookie(device))
-        .call()
+/// The device `device`'s token stands for, or [`Error::Unauthorized`] once gasho-hub no longer knows it. Another host
+/// it redirects to does not answer for it ([`stays_near`]).
+pub async fn me(agent: &Agent, hub: &str, device: &Device) -> Result<Me, Error> {
+    let mut response = get_near(agent, &format!("{hub}/api/me"), Some(cookie(device)))
+        .await
         .map_err(|_| Error::Unreachable)?;
-    if response.status().as_u16() != 200 {
+    if response.status() != 200 {
         return Err(status_error(&mut response));
     }
     let body = read_body(&mut response).map_err(Error::Other)?;
@@ -338,58 +507,62 @@ pub fn me(agent: &ureq::Agent, hub: &str, device: &Device) -> Result<Me, Error> 
 }
 
 /// Revokes `device`'s token at gasho-hub.
-pub fn logout(agent: &ureq::Agent, hub: &str, device: &Device) -> Result<(), Error> {
+pub async fn logout(agent: &Agent, hub: &str, device: &Device) -> Result<(), Error> {
     let mut response = agent
         .post(format!("{hub}/api/logout"))
         .header("content-type", "application/json")
         .header("cookie", cookie(device))
         .send("{}")
+        .await
         .map_err(|_| Error::Unreachable)?;
-    if response.status().as_u16() != 200 {
+    if response.status() != 200 {
         return Err(status_error(&mut response));
     }
     Ok(())
 }
 
-pub fn list_devices(agent: &ureq::Agent, server: &str, device: &Device) -> Result<Vec<DeviceInfo>, Error> {
+pub async fn list_devices(agent: &Agent, server: &str, device: &Device) -> Result<Vec<DeviceInfo>, Error> {
     let mut response = device_response(
         agent
             .get(format!("{server}/api/devices"))
             .header("cookie", cookie(device))
-            .call(),
+            .call()
+            .await,
         200,
     )?;
     let body = read_body(&mut response).map_err(Error::Other)?;
     serde_json::from_str(&body).map_err(|_| other("/api/devices の答えが Gasho サーバーの形ではありません"))
 }
 
-pub fn create_pairing_code(agent: &ureq::Agent, server: &str, device: &Device) -> Result<PairingCode, Error> {
+pub async fn create_pairing_code(agent: &Agent, server: &str, device: &Device) -> Result<PairingCode, Error> {
     let mut response = device_response(
         agent
             .post(format!("{server}/api/pairing-codes"))
             .header("content-type", "application/json")
             .header("cookie", cookie(device))
-            .send("{}"),
+            .send("{}")
+            .await,
         201,
     )?;
     let body = read_body(&mut response).map_err(Error::Other)?;
     serde_json::from_str(&body).map_err(|_| other("/api/pairing-codes の答えが Gasho サーバーの形ではありません"))
 }
 
-pub fn rename_device(agent: &ureq::Agent, server: &str, device: &Device, id: &str, name: &str) -> Result<(), Error> {
+pub async fn rename_device(agent: &Agent, server: &str, device: &Device, id: &str, name: &str) -> Result<(), Error> {
     let url = format!("{server}/api/devices/{}", encode_uri_component(id));
     device_response(
         agent
             .patch(url)
             .header("content-type", "application/json")
             .header("cookie", cookie(device))
-            .send(serde_json::json!({ "name": name }).to_string()),
+            .send(serde_json::json!({ "name": name }).to_string())
+            .await,
         200,
     )?;
     Ok(())
 }
 
-pub fn revoke_device(agent: &ureq::Agent, server: &str, device: &Device, id: &str) -> Result<(), Error> {
+pub async fn revoke_device(agent: &Agent, server: &str, device: &Device, id: &str) -> Result<(), Error> {
     let url = format!("{server}/api/devices/{}", encode_uri_component(id));
     // gasho-hub requires application/json for DELETE as well.
     device_response(
@@ -397,19 +570,16 @@ pub fn revoke_device(agent: &ureq::Agent, server: &str, device: &Device, id: &st
             .delete(url)
             .header("content-type", "application/json")
             .header("cookie", cookie(device))
-            .force_send_body()
-            .send("{}"),
+            .send("{}")
+            .await,
         200,
     )?;
     Ok(())
 }
 
-fn device_response(
-    response: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
-    expected: u16,
-) -> Result<ureq::http::Response<ureq::Body>, Error> {
+fn device_response(response: Result<Response, SendError>, expected: u16) -> Result<Response, Error> {
     let mut response = response.map_err(|_| Error::Unreachable)?;
-    if response.status().as_u16() != expected {
+    if response.status() != expected {
         return Err(status_error(&mut response));
     }
     Ok(response)
@@ -440,21 +610,36 @@ pub fn encode_uri_component(text: &str) -> String {
     encoded
 }
 
+/// Where gasho-hub hands out the file at `path` on `machine` that `session_id` sent, to a device's cookie.
+fn media_url(server: &str, machine: &str, session_id: &str, path: &str) -> String {
+    format!(
+        "{server}/media/{}/{}?path={}",
+        encode_uri_component(machine),
+        encode_uri_component(session_id),
+        encode_uri_component(path)
+    )
+}
+
+/// [`media_url`] for the file to keep, not to show.
+pub fn download_url(server: &str, machine: &str, session_id: &str, path: &str) -> String {
+    format!("{}&download=1", media_url(server, machine, session_id, path))
+}
+
 /// The file at `path` on `machine` that `session_id` sent, read through gasho-hub with `device`'s token.
-pub fn fetch_media(
-    agent: &ureq::Agent,
+pub async fn fetch_media(
+    agent: &Agent,
     server: &str,
     device: &Device,
     machine: &str,
     session_id: &str,
     path: &str,
 ) -> Result<Media, Error> {
-    fetch_media_with_limit(agent, server, device, machine, session_id, path, MAX_MEDIA_BYTES)
+    fetch_media_with_limit(agent, server, device, machine, session_id, path, MAX_MEDIA_BYTES).await
 }
 
 /// [`fetch_media`], refused once the file is larger than `max_bytes`.
-pub fn fetch_media_with_limit(
-    agent: &ureq::Agent,
+pub async fn fetch_media_with_limit(
+    agent: &Agent,
     server: &str,
     device: &Device,
     machine: &str,
@@ -462,18 +647,15 @@ pub fn fetch_media_with_limit(
     path: &str,
     max_bytes: usize,
 ) -> Result<Media, Error> {
-    let url = format!(
-        "{server}/media/{}/{}?path={}",
-        encode_uri_component(machine),
-        encode_uri_component(session_id),
-        encode_uri_component(path)
-    );
+    let url = media_url(server, machine, session_id, path);
     let mut response = agent
         .get(url)
         .header("cookie", cookie(device))
+        .max_bytes(max_bytes as u64)
         .call()
+        .await
         .map_err(|_| Error::Unreachable)?;
-    let status = response.status().as_u16();
+    let status = response.status();
     if status == 401 {
         return Err(Error::Unauthorized);
     }
@@ -490,14 +672,56 @@ pub fn fetch_media_with_limit(
     read_media(&mut response, max_bytes)
 }
 
-/// An image on the web, at `url`, for a picture of Claude's Markdown: asked for as a
-/// browser asks for it with no referrer, which gasho-web does, and with nothing of gasho-hub's.
-pub fn fetch_web_image(agent: &ureq::Agent, url: &str) -> Result<Media, Error> {
+/// A plugin's component (plugin API 2) gasho-hub keeps, by its SHA-256 (`PluginInfo.components`): the bytes, at most
+/// `max_bytes`. The caller checks them against the SHA-256.
+#[cfg(not(target_family = "wasm"))]
+pub async fn fetch_component(
+    agent: &Agent,
+    server: &str,
+    device: &Device,
+    plugin: &str,
+    sha256: &str,
+    max_bytes: u64,
+) -> Result<Vec<u8>, Error> {
+    let url = format!(
+        "{server}/plugins/{}/components/{}",
+        encode_uri_component(plugin),
+        encode_uri_component(sha256)
+    );
     let mut response = agent
         .get(url)
+        .header("cookie", cookie(device))
         .call()
+        .await
+        .map_err(|e| other(format!("gasho-hub につながりません: {e}")))?;
+    let status = response.status();
+    if status == 401 {
+        return Err(Error::Unauthorized);
+    }
+    if status != 200 {
+        let why = read_body(&mut response).unwrap_or_default();
+        let why = why.trim();
+        return Err(other(if why.is_empty() {
+            format!("component を取れませんでした（{status}）")
+        } else {
+            format!("component を取れませんでした（{status}）: {}", clip(why, 200))
+        }));
+    }
+    response
+        .read_to_limit(max_bytes)
+        .map_err(|e| other(format!("component を取れませんでした: {e}")))
+}
+
+/// An image on the web, at `url`, for a picture of Claude's Markdown: asked for as a
+/// browser asks for it with no referrer, which gasho-web does, and with nothing of gasho-hub's.
+pub async fn fetch_web_image(agent: &Agent, url: &str) -> Result<Media, Error> {
+    let mut response = agent
+        .get(url)
+        .max_bytes(MAX_MEDIA_BYTES as u64)
+        .call()
+        .await
         .map_err(|e| other(format!("画像を読めませんでした: {e}")))?;
-    let status = response.status().as_u16();
+    let status = response.status();
     if status != 200 {
         return Err(other(format!("画像を読めませんでした（{status}）")));
     }
@@ -505,7 +729,7 @@ pub fn fetch_web_image(agent: &ureq::Agent, url: &str) -> Result<Media, Error> {
 }
 
 /// The body of `response`, of the type it says, refused once it is larger than `max_bytes`.
-fn read_media(response: &mut ureq::http::Response<ureq::Body>, max_bytes: usize) -> Result<Media, Error> {
+fn read_media(response: &mut Response, max_bytes: usize) -> Result<Media, Error> {
     let too_large = || {
         other(format!(
             "ファイルが大きすぎます（上限 {} MiB）",
@@ -513,26 +737,18 @@ fn read_media(response: &mut ureq::http::Response<ureq::Body>, max_bytes: usize)
         ))
     };
     let length = response
-        .headers()
-        .get("content-length")
-        .and_then(|v| v.to_str().ok())
+        .header("content-length")
         .and_then(|v| v.trim().parse::<u64>().ok());
     if length.is_some_and(|l| l > max_bytes as u64) {
         return Err(too_large());
     }
     let mime = response
-        .headers()
-        .get("content-type")
-        .and_then(|v| v.to_str().ok())
+        .header("content-type")
         .and_then(|v| v.split(';').next())
         .map(|v| v.trim().to_ascii_lowercase())
         .unwrap_or_default();
-    let mut bytes = Vec::new();
-    response
-        .body_mut()
-        .as_reader()
-        .take(max_bytes as u64 + 1)
-        .read_to_end(&mut bytes)
+    let bytes = response
+        .read_up_to(max_bytes as u64 + 1)
         .map_err(|e| other(format!("ファイルを読み切れませんでした: {e}")))?;
     if bytes.len() > max_bytes {
         return Err(too_large());
@@ -542,8 +758,9 @@ fn read_media(response: &mut ureq::http::Response<ureq::Body>, max_bytes: usize)
 
 /// Downloads the file at `path` on `machine` that `session_id` sent, through gasho-hub's `/media/` with `device`'s
 /// token and `download=1`, staging into a sibling temporary file and atomically replacing `dest` once complete.
-pub fn download_media(
-    agent: &ureq::Agent,
+#[cfg(not(target_family = "wasm"))]
+pub async fn download_media(
+    agent: &Agent,
     server: &str,
     device: &Device,
     machine: &str,
@@ -551,18 +768,14 @@ pub fn download_media(
     path: &str,
     dest: &Path,
 ) -> Result<u64, Error> {
-    let url = format!(
-        "{server}/media/{}/{}?path={}&download=1",
-        encode_uri_component(machine),
-        encode_uri_component(session_id),
-        encode_uri_component(path)
-    );
+    let url = download_url(server, machine, session_id, path);
     let mut response = agent
         .get(url)
         .header("cookie", cookie(device))
         .call()
+        .await
         .map_err(|_| Error::Unreachable)?;
-    let status = response.status().as_u16();
+    let status = response.status();
     if status == 401 {
         return Err(Error::Unauthorized);
     }
@@ -576,8 +789,7 @@ pub fn download_media(
         }));
     }
     let (mut file, tmp_path) = create_sibling_temp(dest)?;
-    let mut reader = response.body_mut().as_reader();
-    let written = match io::copy(&mut reader, &mut file).and_then(|n| file.flush().map(|()| n)) {
+    let written = match io::copy(&mut response.reader(), &mut file).and_then(|n| file.flush().map(|()| n)) {
         Ok(written) => written,
         Err(e) => {
             drop(file);
@@ -593,8 +805,10 @@ pub fn download_media(
     Ok(written)
 }
 
+#[cfg(not(target_family = "wasm"))]
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
+#[cfg(not(target_family = "wasm"))]
 fn create_sibling_temp(dest: &Path) -> Result<(File, PathBuf), Error> {
     let parent = dest
         .parent()
@@ -620,8 +834,8 @@ fn clip(text: &str, max: usize) -> String {
     }
 }
 
-fn status_error(response: &mut ureq::http::Response<ureq::Body>) -> Error {
-    let status = response.status().as_u16();
+fn status_error(response: &mut Response) -> Error {
+    let status = response.status();
     if status == 401 {
         return Error::Unauthorized;
     }
@@ -634,11 +848,8 @@ fn status_error(response: &mut ureq::http::Response<ureq::Body>) -> Error {
     }
 }
 
-fn read_body(response: &mut ureq::http::Response<ureq::Body>) -> Result<String, String> {
-    response
-        .body_mut()
-        .read_to_string()
-        .map_err(|e| format!("答えを読めません: {e}"))
+fn read_body(response: &mut Response) -> Result<String, String> {
+    response.read_to_string().map_err(|e| format!("答えを読めません: {e}"))
 }
 
 /// A branch's page on GitHub: each part of its name between "/" encoded, so that a "#" or a "?" in it stays in the name.

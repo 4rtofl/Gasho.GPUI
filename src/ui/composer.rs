@@ -9,6 +9,7 @@
 //! (`plugins/conversation.tsx`), with no hints but a line of what became of the last input under it.
 
 use crate::ui::theme::rgb;
+use crate::ui::touch::ScrollsDown as _;
 use std::rc::Rc;
 
 use egpui::{
@@ -52,6 +53,9 @@ use super::session_pages::{self, ComposerPages};
 use super::tab_stops::{BOX_PLACE, LINK_KEYS, Stop, act, act_on_key_down};
 use super::theme::*;
 use super::tooltip;
+use super::touch;
+use super::touch::prompt;
+use super::touch::row::{Name, Row, Word};
 use super::{
     Answer, Detail, Live, MAX_INPUT, Pending, PendingState, PermissionForm, Popover, Pressed, QuestionControls, Root,
     input_len, over_limit,
@@ -76,6 +80,7 @@ pub fn render(
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     detail.card_picks.forget_drawn();
+    let message = input.clone();
     // The pages have their own way to the latest (the pill over the ticks).
     let pages = view.page_query.as_ref().and_then(|_| live.composer_pages());
     let near_end = detail.near_end() || pages.is_some();
@@ -110,6 +115,13 @@ pub fn render(
             );
             let note = buttons.note();
             let background = offers_background(live, paged);
+            let queued = session.queued_inputs.as_ref().is_some_and(|queued| !queued.is_empty());
+            prompt::set_lists([
+                !detail.attachments.is_empty(),
+                pages.is_some() && (queued || !view.pending.is_empty()),
+                background_over_box(session, detail, background),
+                super::trial::scheduled_over_box(machine, session, detail, carded),
+            ]);
             let top = pages.map(|pages| page_top(live, machine, session, detail, view, pages.next_number, cx));
             div()
                 .min_h_0()
@@ -126,16 +138,22 @@ pub fn render(
                 // Over the card that takes the box's place too, as gasho-web's `ScheduledMessages`.
                 .children(super::trial::scheduled_messages(machine, session, detail, carded, cx))
                 .map(|b| match (pages, top) {
-                    (Some(pages), Some(top)) if carded => b.child(render_carded(
-                        machine,
-                        session,
-                        detail,
-                        top,
-                        pages,
-                        view.tall,
-                        screen_cards(live),
-                        cx,
-                    )),
+                    (Some(pages), Some(top)) if carded => {
+                        // The error and the notice are in the card.
+                        let said = detail.error.is_some() || detail.notice.is_some();
+                        b.child(render_carded(
+                            machine,
+                            session,
+                            detail,
+                            top,
+                            pages,
+                            view.tall,
+                            screen_cards(live),
+                            cx,
+                        ))
+                        .when(!said, |b| b.children(render_status(machine, session, detail, true)))
+                        .children(view.unsent.map(|unsent| render_unsent(unsent, cx)))
+                    }
                     (_, top) => {
                         let toolbar = Toolbar {
                             buttons,
@@ -162,6 +180,12 @@ pub fn render(
                     b.children(render_flashed(detail))
                         .children(render_said(machine, session, detail, note))
                 })
+                .children(prompt::foot(
+                    &message,
+                    requests_over_box(session, carded).then_some(&detail.permission_scroll),
+                    // `pb-2`, and the 12px under a chat's.
+                    if chat { 8. + 12. } else { 8. },
+                ))
                 .into_any_element()
         }
     };
@@ -175,8 +199,13 @@ pub fn render(
             .flex()
             .flex_col()
             .tab_group()
+            .children(prompt::column())
             .child(detail.over.stop(BOX_PLACE, cx).mark(BOX_PLACE.into()))
-            .child(to_latest(!near_end, &detail.over.stop("to-latest", cx), cx))
+            .child(to_latest(
+                !near_end && !prompt::fills(),
+                &detail.over.stop("to-latest", cx),
+                cx,
+            ))
             // Just Chat gives its MessageInput `px-3 pb-3`.
             .child(
                 div()
@@ -213,7 +242,7 @@ fn render_flashed(detail: &Detail) -> Option<impl IntoElement + use<>> {
             .text_size(px(12.))
             .line_height(px(18.))
             .text_color(rgb(ROSE_500))
-            .child(div().min_w_0().truncate().child(said)),
+            .child(div().min_w_0().when(!touch::on(), |b| b.truncate()).child(said)),
     )
 }
 
@@ -306,6 +335,9 @@ fn to_latest(shown: bool, stop: &Stop, cx: &Context<Root>) -> impl IntoElement +
                 .flex()
                 .items_center()
                 .justify_center()
+                .when(shown, |place| {
+                    place.on_mouse_down(MouseButton::Left, cx.listener(Root::press_over_conversation))
+                })
                 .child(button)
                 .with_transition("to-latest-fade", risen, FADE, |place, opacity| place.opacity(opacity)),
         )
@@ -332,7 +364,7 @@ fn render_requests(
     div()
         .id("permissions")
         .min_h_0()
-        .overflow_y_scroll()
+        .scroll_down()
         .track_scroll(&detail.permission_scroll)
         .flex()
         .flex_col()
@@ -434,6 +466,7 @@ fn render_waiting(
         return None;
     }
     let cancelling = detail.cancelling.as_ref().map(|(_, id)| id.clone());
+    let room = prompt::share(None);
     Some(
         div()
             .debug_selector(|| "waiting-inputs".into())
@@ -450,58 +483,82 @@ fn render_waiting(
                     .text_color(MUTED_FG())
                     .child(format!("送った指示 {} 件", rows.len())),
             )
-            .children(rows.into_iter().enumerate().map(|(i, row)| {
-                let cancel = row.id.clone().filter(|_| machine.can_cancel_input);
-                let this_cancelling = cancel.is_some() && cancelling == cancel;
-                let enabled = cancelling.is_none() && machine.connected;
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .px_3()
-                    .py_2()
-                    .rounded(px(RADIUS_LG))
-                    .border_1()
-                    .border_dashed()
-                    .border_color(rgb(0x3a3a42))
-                    .bg(rgb(0x17171b))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .tw_text_sm()
-                                    .text_color(alpha(FOREGROUND(), 0xd9))
-                                    .child(row.text),
-                            )
-                            .child(
-                                div()
-                                    .tw_text_xs()
-                                    .text_color(rgb(if row.uncancellable { rgb(AMBER_400) } else { MUTED_FG() }))
-                                    .child(row.note),
-                            ),
-                    )
-                    .when_some(cancel, |b, id| {
-                        let stop = detail.over.stop(format!("cancel-input-{id}"), cx);
-                        b.child(card_action(
-                            &stop,
-                            ("cancel-input", i),
-                            if this_cancelling {
-                                // In the disabled button's half opacity, as `disabled:opacity-50` shows it.
-                                spinning("cancel-input-spinner", "loader-circle", 14., MUTED_FG(), 0.5, over)
-                            } else {
-                                "取り消す".into_any_element()
-                            },
-                            Look::Quiet,
-                            enabled.then(|| act(cx, move |this, _, cx| this.cancel_input(&id, cx))),
-                        ))
-                    })
-            })),
+            .map(listed_in(
+                room,
+                rows.into_iter().enumerate().map(|(i, row)| {
+                    let cancel = row.id.clone().filter(|_| machine.can_cancel_input);
+                    let this_cancelling = cancel.is_some() && cancelling == cancel;
+                    let enabled = cancelling.is_none() && machine.connected;
+                    div()
+                        .when(touch::on(), |b| b.flex_none())
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .px_3()
+                        .py_2()
+                        .rounded(px(RADIUS_LG))
+                        .border_1()
+                        .border_dashed()
+                        .border_color(rgb(0x3a3a42))
+                        .bg(rgb(0x17171b))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .tw_text_sm()
+                                        .text_color(alpha(FOREGROUND(), 0xd9))
+                                        .child(row.text),
+                                )
+                                .child(
+                                    div()
+                                        .tw_text_xs()
+                                        .text_color(rgb(if row.uncancellable { rgb(AMBER_400) } else { MUTED_FG() }))
+                                        .child(row.note),
+                                ),
+                        )
+                        .when_some(cancel, |b, id| {
+                            let stop = detail.over.stop(format!("cancel-input-{id}"), cx);
+                            b.child(card_action(
+                                &stop,
+                                ("cancel-input", i),
+                                if this_cancelling {
+                                    // In the disabled button's half opacity, as `disabled:opacity-50` shows it.
+                                    spinning("cancel-input-spinner", "loader-circle", 14., MUTED_FG(), 0.5, over)
+                                } else {
+                                    "取り消す".into_any_element()
+                                },
+                                Look::Quiet,
+                                enabled.then(|| act(cx, move |this, _, cx| this.cancel_input(&id, cx))),
+                            ))
+                        })
+                }),
+            )),
     )
+}
+
+/// The `rows` of a list 6px apart, which scrolls where there is `room` for so much of it.
+fn listed_in<E: IntoElement>(
+    room: Option<Pixels>,
+    rows: impl IntoIterator<Item = E>,
+) -> impl FnOnce(gpui::Div) -> gpui::Div {
+    move |list| match room {
+        None => list.children(rows),
+        Some(room) => list.child(
+            div()
+                .id("waiting-inputs-scroll")
+                .max_h(room)
+                .scroll_down()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .children(rows),
+        ),
+    }
 }
 
 /// A row of [`render_waiting`].
@@ -801,6 +858,8 @@ fn answer_error_note(detail: &Detail, request: &PermissionRequestInfo, index: us
             .debug_selector(move || format!("answer-error-{index}"))
             .tw_text_xs()
             .text_color(DESTRUCTIVE())
+            // On lines of its own, where it is longer than the row of the buttons.
+            .when(touch::on(), |b| b.max_w_full())
             .child(error.clone()),
     )
 }
@@ -898,7 +957,7 @@ fn render_terminal_answer(
                     .mx_3()
                     .mt_2()
                     .max_h(tall * 0.3)
-                    .overflow_y_scroll()
+                    .scroll_down()
                     .track_scroll(&scroll)
                     .flex()
                     .flex_col()
@@ -1192,7 +1251,7 @@ fn render_permission(
                             .id(("perm-input-body", index))
                             .mt_1()
                             .max_h(px(240.))
-                            .overflow_y_scroll()
+                            .scroll_down()
                             .track_scroll(&scroll)
                             .px(px(10.))
                             .py_2()
@@ -1484,7 +1543,7 @@ fn render_questions(
                 .debug_selector(|| "questions".into())
                 .min_h_0()
                 .max_h(tall * 0.45)
-                .overflow_y_scroll()
+                .scroll_down()
                 .track_scroll(&controls.scroll)
                 .flex()
                 .flex_col()
@@ -1514,7 +1573,7 @@ fn render_questions(
                         .debug_selector(|| "questions-answered".into())
                         .flex_1()
                         .min_w_0()
-                        .truncate()
+                        .when(!touch::on(), |b| b.truncate())
                         .text_size(px(12.))
                         .map(|said| match detail.answers.get(&request.id) {
                             Some(Answer::Failed(error)) => said.text_color(DESTRUCTIVE()).child(error.clone()),
@@ -2010,7 +2069,7 @@ fn render_plan(
                 .mx_3()
                 .mt_2()
                 .max_h(tall * 0.4)
-                .overflow_y_scroll()
+                .scroll_down()
                 .track_scroll(&plan_scroll)
                 .px_3()
                 .py_2()
@@ -2217,8 +2276,8 @@ fn render_background(
             div()
                 .id("background-tasks")
                 .debug_selector(|| "background-tasks".into())
-                .max_h(px(176.))
-                .overflow_y_scroll()
+                .when_some(prompt::share(Some(176.)), |b, most| b.max_h(most))
+                .scroll_down()
                 .track_scroll(&detail.background_scroll)
                 .px(px(6.))
                 .pb(px(6.))
@@ -2604,12 +2663,13 @@ fn render_prompt(
     };
     // The model and effort buttons: the session screen's (gasho-web's `Composer`, with the effort level in a menu), or
     // a chat's. Neither is pressed while the working server is offline (`disabled={offline}`).
+    let names = pickers::Names::new(view.wide);
     let pickers = match &toolbar.buttons {
         Buttons::Session(Some(pickers)) | Buttons::Chat(Some(pickers)) => pickers::render(
             pickers,
             managed && machine.connected,
             view.popover,
-            view.wide,
+            &names,
             keys,
             &Listeners::of(cx),
         ),
@@ -2649,6 +2709,22 @@ fn render_prompt(
             .child("Gasho からは入力できません")
             .into_any_element()
     };
+    let shell_name = Name::default();
+    let counted = near_limit.then(|| {
+        div()
+            .debug_selector(|| "chat-count".into())
+            .text_size(px(11.5))
+            .line_height(px(17.25))
+            .tabular_nums()
+            .text_color(rgb(if count > MAX_INPUT {
+                rgb(ROSE_500)
+            } else {
+                NEUTRAL_500()
+            }))
+            .child(format!("{count}/{MAX_INPUT}"))
+    });
+    // The buttons leave it no room beside them on a device used by touch: it is over them there.
+    let (counted_over, counted) = if touch::on() { (counted, None) } else { (None, counted) };
     let toolbar_row = div()
         .mt_1()
         .flex()
@@ -2656,14 +2732,10 @@ fn render_prompt(
         .justify_between()
         .gap_2()
         .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .items_center()
-                .gap(px(2.))
+            Row::default()
                 .when(shell, |b| {
-                    b.child(
+                    // Its paddings and its mark, 4px before the word, which is said whole or not at all.
+                    b.named(
                         div()
                             .id("shell-mark")
                             .debug_selector(|| "shell-mark".into())
@@ -2680,7 +2752,14 @@ fn render_prompt(
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(AMBER_300))
                             .child(div().font_family(MONO).font_weight(FontWeight::SEMIBOLD).child("!"))
-                            .child("シェル"),
+                            .child(Word {
+                                text: "シェル",
+                                name: shell_name.clone(),
+                                whole: 40.,
+                            }),
+                        &shell_name,
+                        20. + 9. + 4.,
+                        0.,
                     )
                 })
                 .when(!view.plus.is_empty(), |b| {
@@ -2724,7 +2803,10 @@ fn render_prompt(
                         ),
                     )
                 })
-                .children(pickers)
+                .map(|b| match &toolbar.buttons {
+                    Buttons::Session(Some(of)) | Buttons::Chat(Some(of)) => pickers::in_row(b, of, pickers, &names),
+                    _ => b,
+                })
                 .when(background_toggle(machine, session, toolbar.background), |b| {
                     let background_spinner =
                         spinner("background-spinner", "loader-circle", 16., rgb(SKY_400)).over(view.layers.root);
@@ -2784,21 +2866,7 @@ fn render_prompt(
                 .flex()
                 .items_center()
                 .gap_2()
-                .when(near_limit, |b| {
-                    b.child(
-                        div()
-                            .debug_selector(|| "chat-count".into())
-                            .text_size(px(11.5))
-                            .line_height(px(17.25))
-                            .tabular_nums()
-                            .text_color(rgb(if count > MAX_INPUT {
-                                rgb(ROSE_500)
-                            } else {
-                                NEUTRAL_500()
-                            }))
-                            .child(format!("{count}/{MAX_INPUT}")),
-                    )
-                })
+                .children(counted)
                 .child(send_button(
                     stop,
                     ready,
@@ -2847,10 +2915,23 @@ fn render_prompt(
         .when(droppable, |frame| {
             frame.on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.drop_paths(paths.paths().to_vec(), cx)))
         })
-        .child(render_slash(slash, &detail.slash_scroll, &on))
-        .child(render_emoji(emoji, &detail.emoji_scroll, &on))
-        .child(render_attachments(detail, cx))
-        .child(field)
+        .child(touch::fit(render_slash(slash, &detail.slash_scroll, &on), 8.))
+        .child(touch::fit(render_emoji(emoji, &detail.emoji_scroll, &on), 8.))
+        .map(|frame| {
+            let attached = render_attachments(detail, cx);
+            if !touch::on() {
+                return frame.child(attached);
+            }
+            frame.child(
+                div()
+                    .id("attachments-scroll")
+                    .max_h(prompt::share(None).unwrap_or(Pixels::MAX))
+                    .scroll_down()
+                    .child(attached),
+            )
+        })
+        .child(prompt::text(field))
+        .children(counted_over.map(|counted| div().flex().justify_end().px_3().child(counted)))
         .child(toolbar_row)
         // gpui draws nothing anew as a drag leaves the window.
         .when(droppable, |frame| frame.child(motion::refreshed_as_a_drag_leaves()));
@@ -3028,6 +3109,7 @@ fn render_slash(list: Option<SlashList>, scroll: &ScrollHandle, on: &Listeners<R
 fn slash_row(skill: &SkillInfo, row: usize, at: usize, typed: usize) -> AnyElement {
     let name = format!("/{}", skill.name);
     div()
+        .children((row == 0).then(|| touch::across("slash-across")).flatten())
         .flex_1()
         .min_w_0()
         .flex()
@@ -3100,7 +3182,7 @@ fn render_emoji(list: Option<EmojiList>, scroll: &ScrollHandle, on: &Listeners<R
         .enumerate()
         .map(|(i, m)| {
             let picked = m.emoji;
-            PromptSuggestionRow::new(("emoji", i), move || emoji_row(&m, typed))
+            PromptSuggestionRow::new(("emoji", i), move || emoji_row(&m, i, typed))
                 .on_mouse_move(on.listener(move |this, _: &MouseMoveEvent, _, cx| this.hover_emoji(i, cx)))
                 .on_click(on.listener(move |this, _: &ClickEvent, _, cx| this.pick_emoji(picked, cx)))
         })
@@ -3108,10 +3190,11 @@ fn render_emoji(list: Option<EmojiList>, scroll: &ScrollHandle, on: &Listeners<R
     suggestions("emoji-list", scroll, rows, Some(list.active))
 }
 
-/// What a row of the ":" list holds: the emoji, and the name it was found by with the part typed underlined.
-fn emoji_row(m: &emoji::Match, typed: usize) -> AnyElement {
+/// What the `row`th row of the ":" list holds: the emoji, and the name it was found by with the part typed underlined.
+fn emoji_row(m: &emoji::Match, row: usize, typed: usize) -> AnyElement {
     let typed_at = 1 + m.at..1 + m.at + typed;
     div()
+        .children((row == 0).then(|| touch::across("emoji-across")).flatten())
         .flex_1()
         .min_w_0()
         .flex()
@@ -3326,7 +3409,7 @@ fn render_hints(
             .debug_selector(|| selector.into())
             .flex_1()
             .min_w_0()
-            .truncate()
+            .when(!touch::on(), |b| b.truncate())
             // The page's lines of 1.5, as high as the hint's keys: the box stays where it is.
             .line_height(px(18.))
             .text_color(rgb(ROSE_500))
@@ -3357,7 +3440,7 @@ fn render_hints(
         div()
             .flex_1()
             .min_w_0()
-            .truncate()
+            .when(!touch::on(), |b| b.truncate())
             .child("Gasho から起動したセッションではないため、入力を送信できません")
             .into_any_element()
     };
@@ -3586,6 +3669,7 @@ mod said_tests {
 mod chat_box_tests {
     use std::time::Duration;
 
+    use gasho_gpui::attachment::{AttachmentQueue, IncomingFile};
     use gasho_gpui::state::{CommandResult, HubToClient, NOT_CONNECTED, RESULT_LOST};
     use gpui::{Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, size};
     use serde_json::{Value, json};
@@ -3848,6 +3932,62 @@ mod chat_box_tests {
         });
         root.update(cx, |root, cx| root.dismiss_unsent(cx));
         assert!(bounds(&root, "composer-unsent", cx).is_none());
+    }
+
+    // gasho-web's `putBack`: the box takes the files that fit beside its own, and the others stay to put back.
+    #[test]
+    fn the_files_of_an_input_put_back_go_beside_those_in_the_box_as_many_as_fit() {
+        let files = |names: &[&str]| {
+            let mut queue = AttachmentQueue::default();
+            let incoming = names.iter().map(|name| IncomingFile {
+                name: (*name).into(),
+                mime: None,
+                dedup: None,
+                bytes: vec![0],
+            });
+            queue.add_incoming(incoming.collect(), vec![], false);
+            queue
+        };
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({}));
+        let key = ("m1".to_owned(), "s1".to_owned());
+        root.update(cx, |root, cx| {
+            let mut sending = Sending::for_test(("m1", "s1"), "r1", "見て");
+            sending.attachments = files(&["a", "b"]);
+            root.sending_inputs.push(sending);
+            root.clear_inflight_inputs();
+            root.detail_mut().expect("the session is open").attachments = files(&["1", "2", "3", "4"]);
+            root.inputs[INPUT].update(cx, |input, cx| input.set_text("書きかけ", cx));
+        });
+        let put_back = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                root.update(cx, |root, cx| {
+                    root.put_back_unsent(window, cx);
+                    (
+                        root.inputs[INPUT].read(cx).text().to_owned(),
+                        root.detail_ref().expect("the session is open").attachments.names(),
+                        root.unsent.get(&key).map(|list| list[0].attachments.names()),
+                    )
+                })
+            })
+        };
+        let names = |names: &[&str]| names.iter().map(|&n| n.to_owned()).collect::<Vec<_>>();
+        let full = (
+            "書きかけ\n見て".to_owned(),
+            names(&["1", "2", "3", "4", "a"]),
+            Some(names(&["b"])),
+        );
+        assert_eq!(put_back(cx), full);
+        root.read_with(cx, |root, _| {
+            let said = &root.detail_ref().expect("the session is open").attach_error;
+            let why = said.as_ref().map(|(why, _)| why.as_str());
+            assert_eq!(why, Some("添付できるファイルは 5 個までです"));
+        });
+        assert_eq!(put_back(cx), full, "no room: nothing is lost");
+        root.update(cx, |root, _| {
+            root.detail_mut().expect("the session is open").attachments.remove(1);
+        });
+        assert_eq!(put_back(cx), (full.0, names(&["2", "3", "4", "a", "b"]), None));
     }
 
     // gasho-web's `submit`: the box is emptied and the text is in the history as it is sent, and another can be sent
@@ -5626,3 +5766,6 @@ mod details_tests {
         });
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod press_tests;

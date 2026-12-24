@@ -633,3 +633,33 @@ fn a_message_keeps_its_text_and_puts_the_files_sent_together_in_one_place() {
     );
     assert!(message_parts("  \n").is_empty());
 }
+
+// gasho-web's `putBack`: the box takes the files that fit, and the others stay to put back.
+#[test]
+fn a_queue_takes_the_files_of_another_that_fit_and_leaves_the_others() {
+    let mut taking = AttachmentQueue::default();
+    let four = (1..=4).map(|i| mk_nodedup(&format!("{i}.txt"), vec![0])).collect();
+    taking.add_incoming(four, vec![], false);
+    taking.add_incoming(vec![mk("same.txt", None, vec![0])], vec![], false);
+    taking.remove(1);
+    let mut from = AttachmentQueue::default();
+    let files = vec![
+        mk("same.txt", None, vec![0]),
+        mk_nodedup("a.txt", b"hello".to_vec()),
+        mk_nodedup("b.txt", vec![0]),
+    ];
+    from.add_incoming(files, vec![], false);
+
+    assert_eq!(taking.take_fitting(&mut from), [(2, 6)]);
+    assert_eq!(taking.names(), ["2.txt", "3.txt", "4.txt", "same.txt", "a.txt"]);
+    assert_eq!(taking.items()[4].bytes.as_slice(), b"hello");
+    assert_eq!(from.names(), ["b.txt"], "the one here already is not kept to put back");
+    assert!(taking.take_fitting(&mut from).is_empty());
+
+    let mut heavy = AttachmentQueue::default();
+    heavy.add_incoming(vec![mk_nodedup("huge.bin", vec![0; MAX_TOTAL_BYTES])], vec![], false);
+    taking.clear();
+    taking.add_incoming(vec![mk_nodedup("c.txt", vec![0])], vec![], false);
+    assert!(taking.take_fitting(&mut heavy).is_empty());
+    assert_eq!(heavy.names(), ["huge.bin"]);
+}

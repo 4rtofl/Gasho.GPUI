@@ -9,6 +9,7 @@
 
 use crate::ui::theme::Tint;
 use crate::ui::theme::rgb;
+use crate::ui::touch::ScrollsDown as _;
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -766,7 +767,7 @@ pub(in crate::ui) fn small_note(text: impl Into<SharedString>) -> Div {
 }
 
 pub(super) fn render(root: &Root, live: &Live, window: &Window, cx: &Context<Root>) -> AnyElement {
-    let window_size = window.viewport_size();
+    let window_size = super::touch::room(window);
     let sidebar_width = px(if root.sidebar.collapsed {
         sidebar::COLLAPSED
     } else {
@@ -817,7 +818,7 @@ pub(super) fn render(root: &Root, live: &Live, window: &Window, cx: &Context<Roo
                         .id("account-list")
                         .flex_1()
                         .min_h_0()
-                        .overflow_y_scroll()
+                        .scroll_down()
                         .px_3()
                         .pb_3()
                         .child(panel(root, live, &root.parts.overlays_motion, cx))
@@ -838,7 +839,7 @@ pub(super) fn render_page(root: &Root, live: &Live, narrow: bool, cx: &Context<R
     div()
         .id("accounts-page")
         .size_full()
-        .overflow_y_scroll()
+        .scroll_down()
         .child(
             // `mx-auto flex max-w-2xl flex-col gap-4 p-4 md:p-6`.
             div()
@@ -1365,12 +1366,7 @@ fn login_steps<F>(
 where
     F: Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 {
-    let link = l
-        .url
-        .parse::<tungstenite::http::Uri>()
-        .ok()
-        .filter(|u| u.scheme_str() == Some("https") && u.host().is_some())
-        .is_some();
+    let link = super::dialogs::account_add::opens(l);
     let url = l.url.clone();
     let copy = l.url.clone();
     let sending = doing(|op| matches!(op, Operation::Code(_)));
