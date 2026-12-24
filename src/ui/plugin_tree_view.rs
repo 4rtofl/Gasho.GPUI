@@ -510,7 +510,6 @@ impl Drawing {
             | Part::Markdown { .. }
             | Part::Split { .. }
             | Part::Scroll { .. }
-            | Part::Card { .. }
             | Part::Section { .. }
             | Part::Tabs { .. }
             | Part::Form { .. }
@@ -528,7 +527,19 @@ impl Drawing {
             Part::Stack {
                 row: false, children, ..
             } => children.len() > LONG || children.iter().any(|&child| self.fills(child)),
+            // In revision 2 it is as wide as what is in it, if that has a width of its own.
+            Part::Card { children, .. } => {
+                self.tree.revision < 2 || children.len() > LONG || children.iter().any(|&child| self.is_typed_in(child))
+            }
             _ => false,
+        }
+    }
+
+    /// Whether the node `id` is a field, or holds one: that is as wide as it is given.
+    fn is_typed_in(&self, id: NodeId) -> bool {
+        match &self.tree.nodes[id].part {
+            Part::Field { .. } | Part::MessageInput { .. } | Part::Terminal { .. } => true,
+            part => part.children().iter().any(|&child| self.is_typed_in(child)),
         }
     }
 
@@ -550,8 +561,11 @@ impl Drawing {
                 | Part::Image { .. }
                 | Part::Checkbox { .. }
         );
+        let beside = matches!(self.tree.nodes[id].part, Part::Card { .. }) && self.hugs(id);
         layout::filling(div().min_w_0().flex().flex_col(), self.tall(id))
-            .when_else(hugs, |b| b.items_start(), |b| b.w_full())
+            .when(hugs, |b| b.items_start())
+            .when(beside, |b| b.max_w_full())
+            .when(!hugs && !beside, |b| b.w_full())
             .child(drawn)
             .child(failure(why.clone()))
             .into_any_element()

@@ -212,22 +212,23 @@ impl Drawing {
                 (subtitle.clone()).map(|subtitle| line(div().tw_text_xs().text_color(MUTED_FG())).child(subtitle)),
             )
             .when_some(says.clone(), |words, says| words.tooltip(tooltip::text(says)));
-        let head = div()
-            .min_w_0()
-            .w_full()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .px(px(8.))
-            .py(px(6.))
+        let in_line = || div().min_w_0().flex().items_center().gap(px(8.));
+        let padded = |head: Div| head.px(px(8.)).py(px(6.));
+        let named_words = in_line()
             .children(named.as_ref().and_then(|icon| self.tone_icon(id, icon, 16.)))
-            .child(words)
-            .when(!trailing.is_empty(), |head| {
-                // A button in the row is pressed alone, and not the row with it.
-                head.child(self.at_the_end(trailing, cx).when(pressed, |end| {
-                    end.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                }))
-            });
+            .child(words);
+        let end = (!trailing.is_empty()).then(|| {
+            // A button in the row is pressed alone, and not the row with it.
+            self.at_the_end(trailing, cx).when(pressed, |end| {
+                end.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            })
+        });
+        let head = if self.tree.revision >= 2 {
+            // The room over and under the title is not that of what is at its right, which leaves the row as high.
+            (in_line().w_full().child(padded(named_words).flex_1())).children(end.map(|end| end.pr(px(8.))))
+        } else {
+            padded(in_line()).w_full().child(named_words.flex_1()).children(end)
+        };
         // What is under the title starts where that does.
         let left = px(if named.is_some() { 32. } else { 8. });
         let under = |ids: &[NodeId]| {
