@@ -189,6 +189,34 @@ fn enter_sends_a_form_as_it_says(app: &mut TestAppContext) {
     assert_eq!(event(&root, &sent, cx).0, "send");
 }
 
+/// 4rtofl/Gasho.GPUI#851 (7): a field of several lines is as high as what is written in it, up to a part of the window.
+#[gpui::test]
+fn a_field_of_several_lines_grows(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let tree = of(&[field("t", json!({"kind": "multiline"})), row(&[0])]);
+    let view = showing(&root, &sent, tree, cx);
+    focus(&root, &view, "t", cx);
+    let writes = |lines: usize, cx: &mut VisualTestContext| {
+        view.update(cx, |view, cx| {
+            let text = vec!["行"; lines].join("\n");
+            view.field_for_test("t")
+                .update(cx, |input, cx| input.set_text(&text, cx));
+            cx.notify();
+        });
+        redraw(&root, cx);
+        redraw(&root, cx);
+        control(&view, "field", "t", cx).size.height
+    };
+    let least = writes(1, cx);
+    let (ten, twelve) = (writes(10, cx), writes(12, cx));
+    assert!(least < ten && ten < twelve, "{least:?} {ten:?} {twelve:?}");
+    // 0.6 of the window's 900 px, with the frame around it.
+    let most = writes(200, cx);
+    assert!(most > twelve && most < px(580.), "{most:?}");
+    assert_eq!(writes(400, cx), most);
+    assert_eq!(writes(1, cx), least);
+}
+
 /// 4rtofl/Gasho.GPUI#851 (6): what a field waits to tell is told before its form is sent; what was typed after that
 /// stays, and so does all of it where the form does not say that it goes.
 #[gpui::test]
