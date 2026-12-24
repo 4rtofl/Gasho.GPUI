@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, VecDeque};
 use serde_json::{Map, Value, json};
 
 use crate::plugin::{Contribution, OnMachines, PartKind, PluginDaemonState, PluginInfo, SettingKind};
+use crate::plugin_host::Ran;
 use crate::state::MachineInfo;
 
 /// The places a plugin's views can show in, as gasho-plugin.json `wasm.contributes` names them, with the place's slot
@@ -127,23 +128,39 @@ fn daemon_machines<'a>(info: &'a PluginInfo, machines: &'a [MachineInfo]) -> imp
 pub enum DrawnOn {
     /// One, of no working server: by the hub part, by the app part, or by none, which it says itself.
     Once,
-    /// By the daemon part on the working servers `machines`, which run it: on `each`, or on the one of them picked.
+    /// By the daemon part on the working servers `machines`, which run it, or are away: on `each`, or on the one of them
+    /// picked.
     Machines { machines: Vec<String>, each: bool },
 }
 
-/// Where `contribution` is drawn as the parts stand: by the first of them that can ([`sources`]).
+/// Where `contribution` is drawn as the parts stand: by the first of them that can ([`sources`]), or could and is away for
+/// a while, as `ran` has it.
 pub fn drawn_on(
     info: &PluginInfo,
     contribution: &Contribution,
     place_part: PartKind,
     machines: &[MachineInfo],
+    ran: &Ran,
 ) -> DrawnOn {
-    match sources(info, contribution, place_part, true, machines, None).first() {
-        Some(Source::Daemon(_)) => DrawnOn::Machines {
-            machines: daemon_machines(info, machines).map(str::to_owned).collect(),
+    let running: Vec<&str> = daemon_machines(info, machines).collect();
+    let on: Vec<String> = (machines.iter())
+        .filter(|machine| running.contains(&machine.id.as_str()) || ran.away(info, machine))
+        .map(|machine| machine.id.clone())
+        .collect();
+    let parts = (contribution.parts.as_deref()).unwrap_or(std::slice::from_ref(&place_part));
+    let by = parts.iter().find(|part| match part {
+        PartKind::App => runs_app_part(info),
+        PartKind::Daemon => !on.is_empty(),
+        PartKind::Hub => (info.hub.as_ref()).is_some_and(|hub| hub.state == PluginDaemonState::Running),
+        _ => false,
+    });
+    if by == Some(&PartKind::Daemon) {
+        DrawnOn::Machines {
+            machines: on,
             each: contribution.machines == Some(OnMachines::Each),
-        },
-        _ => DrawnOn::Once,
+        }
+    } else {
+        DrawnOn::Once
     }
 }
 
@@ -583,6 +600,13 @@ impl Events {
             self.sent = None;
         }
         waited
+    }
+
+    /// The part is away for a while: no answer comes, a press that waited is none, and what changed waits on until it is
+    /// back.
+    pub fn interrupted(&mut self) {
+        self.sent = None;
+        self.waiting.retain(|(_, press)| !press);
     }
 
     /// No answer comes, and what waited is not sent.

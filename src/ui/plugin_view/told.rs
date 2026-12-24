@@ -10,14 +10,31 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use gasho_gpui::plugin_host::{self, Kept, Now};
+use gasho_gpui::plugin_views::ViewFor;
 use gasho_gpui::{config, local_time, usage};
 use gpui::{Context, Task};
 
-use super::super::Root;
+use super::super::{Live, Root};
 use super::PluginView;
 
 /// How long the app is out of sight before the plugins are told.
 const UNSEEN: Duration = Duration::from_secs(10);
+
+/// What a view may tell of the session it is for, as text: its view is drawn again when that changes. Nothing for a view of
+/// none.
+pub(super) fn session_key(live: &Live, view_for: &ViewFor) -> String {
+    let ViewFor::Session { machine, session_id } = view_for else {
+        return String::new();
+    };
+    let Some((_, s)) = live.machines.session(machine, session_id) else {
+        return String::new();
+    };
+    let of_work = (&s.status, &s.waiting_for, &s.awaiting, s.pending_inputs, &s.hibernation);
+    let of_place = (&s.git_branch, &s.github, &s.repos, &s.worktree, &s.pr_links);
+    let background: Vec<_> = s.background.iter().map(|task| &task.id).collect();
+    let of_agent = (&s.model, &s.effort, background, &s.previous_session_ids);
+    format!("{:?}", (&s.name, &s.title, of_work, of_place, of_agent))
+}
 
 #[derive(Default)]
 pub(super) struct Told {
@@ -75,6 +92,15 @@ impl Root {
     pub(super) fn tell_plugin_views(&mut self, plugin: &str, drawn: Option<&str>, cx: &mut Context<Self>) {
         self.draw_plugin_views(
             |view| view.key.plugin == plugin && view.told_later() && drawn != Some(view.instance.as_str()),
+            cx,
+        );
+    }
+
+    /// [`Root`] is being drawn: the views are drawn again as the window becomes narrow, or wide.
+    pub(super) fn tell_plugins_width(&mut self, cx: &mut Context<Self>) {
+        let narrow = self.sidebar.narrow;
+        self.draw_plugin_views(
+            |view| view.goes_on() && view.open.narrow != narrow && view.parts.current().is_some(),
             cx,
         );
     }

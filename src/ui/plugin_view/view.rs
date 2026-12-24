@@ -19,6 +19,7 @@ use gpui::{
 use serde_json::{Map, Value};
 
 use super::super::dialogs::PluginButtonAsk;
+use super::super::icons::icon;
 use super::super::input::{InputEvent, TextInput};
 use super::super::parts::Spot;
 use super::super::plugin_tree_view::{Act, ButtonStyle, Drawing, field_stop, small_button};
@@ -27,6 +28,9 @@ use super::super::theme::*;
 
 /// What a view shows while its first tree is on its way.
 const LOADING: &str = "読み込み中…";
+
+/// Over the tree of a view whose working server is away.
+const OFFLINE: &str = "working server がオフラインです。つながると、続きから使えます。";
 
 /// What a view has its host do.
 pub(super) enum Said {
@@ -82,6 +86,11 @@ pub(in crate::ui) struct PluginView {
     pub(super) tree: Option<Tree>,
     /// The revision of the parts its tree is of; 0 before it has one.
     pub(super) revision: u32,
+    /// The working server of its part is away, or is back and has not answered yet: the last tree stays, and nothing in
+    /// it is pressed.
+    pub(super) away: bool,
+    /// How the session it is for was, as its part was last asked for it.
+    pub(super) session: String,
     /// Why it could not be drawn (again), or what was done in it failed: under its tree, while it has one.
     pub(super) trouble: Option<String>,
     state: ViewState,
@@ -124,6 +133,8 @@ impl PluginView {
             events: Events::default(),
             tree: None,
             revision: 0,
+            away: false,
+            session: String::new(),
             trouble: None,
             state: ViewState::default(),
             fields: HashMap::new(),
@@ -145,6 +156,12 @@ impl PluginView {
         changed
     }
 
+    /// It goes on as the view `key`, for `open`, as it was: whether that changes what it is drawn from.
+    pub(super) fn moved(&mut self, key: ViewKey, open: ViewOpen) -> bool {
+        self.key = key;
+        self.reopened(open)
+    }
+
     /// The plugin's settings are `settings` now (none: the plugin is gone): whether they changed.
     pub(super) fn settings_changed(&mut self, settings: Option<Map<String, Value>>) -> bool {
         match settings {
@@ -162,20 +179,41 @@ impl PluginView {
         self.revision != 1 && self.parts.current() != Some(&Source::App)
     }
 
+    /// Whether it goes on as what it is for changes: one of the first parts is made anew.
+    pub(super) fn goes_on(&self) -> bool {
+        self.revision > 1 && self.parts.current() != Some(&Source::App)
+    }
+
+    /// The working server of the part that draws it is away for a while.
+    pub(super) fn went_away(&mut self, cx: &mut Context<Self>) {
+        self.away = true;
+        self.parts = ViewParts::new(Vec::new());
+        self.asked = false;
+        self.renders.lost();
+        self.events.interrupted();
+        self.trouble = None;
+        cx.notify();
+    }
+
     /// `parts` draw it from now on; none of them, and why.
     pub(super) fn part_changed(&mut self, parts: ViewParts, why: Option<String>, cx: &mut Context<Self>) {
         self.parts = parts;
         self.asked = false;
         self.renders.lost();
-        self.events.lost();
+        // Back, it is told what changed meanwhile once it has drawn itself.
+        self.away &= matches!(self.parts.current(), Some(Source::Daemon(_)));
+        if !self.away {
+            self.events.lost();
+        }
         self.trouble = why;
         cx.notify();
     }
 
     /// To be drawn (again): the number of the render to ask its part for, unless one is on its way.
-    pub(super) fn ask(&mut self, narrow: bool) -> Option<u64> {
+    pub(super) fn ask(&mut self, narrow: bool, session: String) -> Option<u64> {
         let n = self.renders.ask()?;
         self.open.narrow = narrow;
+        self.session = session;
         self.asked = true;
         Some(n)
     }
@@ -186,6 +224,7 @@ impl PluginView {
         let Some(again) = self.renders.answered(n) else {
             return Next::Nothing;
         };
+        self.away = false;
         match tree.and_then(|tree| Tree::from_json(&tree)) {
             Ok(tree) => {
                 self.trouble = None;
@@ -236,6 +275,11 @@ impl PluginView {
     /// Whether there is something in it to see, and not only a tree on its way.
     pub(super) fn shows(&self) -> bool {
         self.trouble.is_some() || self.tree.as_ref().is_some_and(|tree| !tree.is_empty())
+    }
+
+    /// Whether its tree has nothing in it: it leaves no room.
+    pub(super) fn nothing(&self) -> bool {
+        self.trouble.is_none() && self.tree.as_ref().is_some_and(Tree::is_empty)
     }
 
     /// Its text fields.
@@ -301,7 +345,7 @@ impl PluginView {
         let Some(tree) = &self.tree else { return };
         let Some(id) = field_of(tree, key) else { return };
         self.state.type_text(tree, id, text);
-        let form = form_of(tree, id).filter(|_| matches!(event, InputEvent::Submit));
+        let form = form_of(tree, id).filter(|_| matches!(event, InputEvent::Submit) && !self.away);
         if let Some(form) = form {
             if let Some(event) = self.state.form_event(tree, form) {
                 self.press(event, cx);
@@ -317,7 +361,7 @@ impl PluginView {
 
     /// A button, a row or a form: its event goes to the part, unless one pressed before is not answered yet.
     pub(super) fn press(&mut self, event: Value, cx: &mut Context<Self>) {
-        if self.events.press(event) {
+        if !self.away && self.events.press(event) {
             cx.emit(Said::Events);
         }
         cx.notify();
@@ -416,6 +460,19 @@ impl PluginView {
     }
 }
 
+/// Over a tree left on the screen while its working server is away.
+fn offline() -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .tw_text_xs()
+        .text_color(rgb(AMBER_400))
+        .child(icon("wifi-off", 14., rgb(AMBER_400)))
+        .child(div().min_w_0().child(OFFLINE))
+        .into_any_element()
+}
+
 /// The field kept by `key` ([`Tree::state_key`]).
 fn field_of(tree: &Tree, key: &str) -> Option<NodeId> {
     (0..tree.nodes.len()).find(|&at| matches!(tree.nodes[at].part, Part::Field { .. }) && tree.state_key(at) == key)
@@ -449,7 +506,7 @@ impl Render for PluginView {
                     offset: gasho_gpui::local_time::offset_seconds((now / 1000.) as i64),
                     stops: &self.stops,
                     drawn: RefCell::default(),
-                    busy: self.events.pressing(),
+                    busy: self.away || self.events.pressing(),
                     cx,
                 }
                 .root()
@@ -494,6 +551,7 @@ impl Render for PluginView {
                 .flex()
                 .flex_col()
                 .gap(px(8.))
+                .children((self.away && self.shows()).then(offline))
                 .children(drawn)
                 .children(trouble)
                 .child(measured),

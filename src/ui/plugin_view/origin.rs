@@ -114,13 +114,21 @@ fn by_now(live: &Live, here: &Here) -> Here {
     here
 }
 
-/// `key`, of its session by the id it has by now.
-fn key_now(live: &Live, key: &ViewKey) -> ViewKey {
-    let mut key = key.clone();
-    if let ViewFor::Session { machine, session_id } = &mut key.view_for {
+/// `view_for`, of its session by the id it has by now.
+pub(super) fn view_for_now(live: &Live, view_for: &ViewFor) -> ViewFor {
+    let mut view_for = view_for.clone();
+    if let ViewFor::Session { machine, session_id } = &mut view_for {
         *session_id = session_now(live, machine, session_id);
     }
-    key
+    view_for
+}
+
+/// `key`, of its session by the id it has by now.
+fn key_now(live: &Live, key: &ViewKey) -> ViewKey {
+    ViewKey {
+        view_for: view_for_now(live, &key.view_for),
+        ..key.clone()
+    }
 }
 
 impl Root {

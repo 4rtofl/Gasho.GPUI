@@ -5,9 +5,12 @@
 //! What came to this app with plugin API 2.2 (4rtofl/Gasho.Epic#1677) and needs no window: what it tells the plugins of
 //! itself ([`Now`]), what they keep on this device ([`keep`]), and the pictures the host gave a tree ([`asset_of`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
+
+use crate::plugin::{PluginDaemonState, PluginInfo};
+use crate::state::MachineInfo;
 
 /// The most the names and the texts a plugin keeps take together, in bytes of UTF-8.
 pub const MOST_KEPT: usize = 16 * 1024;
@@ -48,6 +51,44 @@ impl Now {
         if !self.kept.is_empty() {
             app["kept"] = json!(self.kept);
         }
+    }
+}
+
+/// Where the daemon parts were last seen to run as components, by plugin and working server. While a working server is
+/// away, and until its gasho-daemon has started its plugins again, gasho-hub does not say: it is then as it was before, so
+/// that the views stay on the screen (gasho-web's `runsComponent`).
+#[derive(Debug, Default)]
+pub struct Ran(BTreeSet<(String, String)>);
+
+impl Ran {
+    /// The plugins stand as `plugins` say.
+    pub fn told(&mut self, plugins: &[PluginInfo]) {
+        let before = std::mem::take(&mut self.0);
+        for info in plugins {
+            for (machine, daemon) in &info.daemon {
+                let of = (info.id.clone(), machine.clone());
+                let ran = daemon.wasm
+                    || match daemon.state {
+                        // Of a plugin with no web part, nothing else than its component could run there.
+                        PluginDaemonState::Offline => info.manifest.web.is_none() || before.contains(&of),
+                        PluginDaemonState::Old | PluginDaemonState::Stopped => before.contains(&of),
+                        _ => false,
+                    };
+                if ran {
+                    self.0.insert(of);
+                }
+            }
+        }
+    }
+
+    /// Whether `info`'s component on `machine`, which ran there, is away, and is to be there again.
+    pub fn away(&self, info: &PluginInfo, machine: &MachineInfo) -> bool {
+        let state = info.daemon.get(&machine.id).map(|daemon| daemon.state);
+        let waits = matches!(
+            state,
+            Some(PluginDaemonState::Offline | PluginDaemonState::Old | PluginDaemonState::Stopped)
+        );
+        (waits || !machine.connected) && self.0.contains(&(info.id.clone(), machine.id.clone()))
     }
 }
 

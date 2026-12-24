@@ -60,6 +60,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use gasho_gpui::plugin::PluginInfo;
+use gasho_gpui::plugin_host::Ran;
 use gasho_gpui::plugin_views::{self, Contributed, Source, Tone, ViewKey, ViewOpen, ViewParts};
 use gasho_gpui::state::{ClientToHub, HubToClient};
 use gpui::{App, AppContext, Context, Entity, Subscription, Window};
@@ -116,6 +117,8 @@ pub(super) struct Views {
     notices: notices::Notices,
     origins: origin::Origins,
     told: told::Told,
+    /// Where the daemon parts ran last, for the views of a working server that is away.
+    ran: Ran,
     places: panels::Places,
     ends: ends::Ends,
     pub(super) list: list::SessionList,
@@ -215,6 +218,35 @@ impl Root {
         Some(view)
     }
 
+    /// `view` goes on as that of `item` for `open`, which are its own but for what it is opened with (its params, the id
+    /// /clear gave its session): whether it does. One of the first parts does not, which is told of them as it is made
+    /// alone.
+    pub(super) fn move_plugin_view(
+        &mut self,
+        view: &Entity<PluginView>,
+        item: &Contributed,
+        mut open: ViewOpen,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !view.read(cx).goes_on() || view.read(cx).item != *item {
+            return false;
+        }
+        let Some(live) = self.live_mut() else { return false };
+        let Some(info) = plugin(live, &item.plugin) else {
+            return false;
+        };
+        open.id.clone_from(&item.contribution.id);
+        open.settings = plugin_views::app_settings(info);
+        let key = ViewKey::new(&item.plugin, &open);
+        if live.plugin_views.all().any(|other| other.read(cx).key == key) {
+            return false;
+        }
+        if view.update(cx, |view, _| view.moved(key, open)) {
+            self.draw_plugin_view(&view.read(cx).instance.clone(), cx);
+        }
+        true
+    }
+
     /// The view `instance` is no longer shown: its part forgets it.
     pub(super) fn close_plugin_view(&mut self, instance: &str, cx: &mut Context<Self>) {
         let Some(live) = self.live_mut() else { return };
@@ -281,6 +313,17 @@ impl Root {
             return false;
         };
         let info = plugin(live, &view.read(cx).key.plugin).filter(|info| info.enabled);
+        let away = {
+            let of = view.read(cx);
+            let by_daemon = of.away || matches!(of.parts.current(), Some(Source::Daemon(_)));
+            let machine =
+                (of.open.view_for.machine()).and_then(|id| live.machines.list.iter().find(|machine| machine.id == id));
+            by_daemon
+                && of.tree.is_some()
+                && info
+                    .zip(machine)
+                    .is_some_and(|(info, machine)| live.plugin_views.ran.away(info, machine))
+        };
         let (sources, why) = {
             let of = view.read(cx);
             let (item, machine) = (&of.item, of.open.view_for.machine());
@@ -297,6 +340,12 @@ impl Root {
                 None => (Vec::new(), Some(plugin_views::NO_PART.to_owned())),
             }
         };
+        if sources.is_empty() && away {
+            if view.read(cx).parts.current().is_some() || !view.read(cx).away {
+                view.update(cx, |view, cx| view.went_away(cx));
+            }
+            return false;
+        }
         let kept = (view.read(cx).parts.current()).and_then(|now| sources.iter().position(|source| source == now));
         if kept.is_none() {
             leave_part(live, view.read(cx));
@@ -338,7 +387,8 @@ impl Root {
             view.update(cx, |view, cx| view.trouble(TOO_MANY.into(), cx));
             return;
         }
-        let Some(n) = view.update(cx, |view, _| view.ask(narrow)) else {
+        let session = told::session_key(live, &view.read(cx).open.view_for);
+        let Some(n) = view.update(cx, |view, _| view.ask(narrow, session)) else {
             return;
         };
         let (plugin, open) = {
@@ -403,6 +453,7 @@ impl Root {
         let Some(view) = live.plugin_views.get(instance).cloned() else {
             return;
         };
+        let was_away = view.read(cx).away;
         let next = view.update(cx, |view, cx| view.tree_said(n, tree, cx));
         if let Some(held) = live.plugin_views.open.get_mut(instance) {
             held.fields = view.read(cx).fields();
@@ -411,6 +462,9 @@ impl Root {
             live.plugin_views.apps.close(&view.read(cx).key.plugin, instance);
         }
         self.plugin_view_shows(&view, cx);
+        if was_away && !view.read(cx).away {
+            self.send_plugin_events(instance, cx);
+        }
         if next != Next::Nothing {
             self.draw_plugin_view(instance, cx);
         }
@@ -459,6 +513,10 @@ impl Root {
         let Some(view) = live.plugin_views.get(instance).cloned() else {
             return;
         };
+        if view.read(cx).away {
+            // What changed goes once it is back.
+            return;
+        }
         if view.read(cx).parts.current().is_none() {
             view.update(cx, |view, _| view.events.lost());
             return;
@@ -553,6 +611,9 @@ impl Root {
     /// The plugins or the working servers changed: the app parts follow, and a view whose part no longer draws it, or
     /// that had none, goes to one that does.
     pub(super) fn plugin_views_changed(&mut self, cx: &mut Context<Self>) {
+        if let Some(live) = self.live_mut() {
+            live.plugin_views.ran.told(&live.machines.plugins);
+        }
         let started_again = self.app_parts_changed();
         self.session_list_changed(cx);
         self.plugin_pages_changed(cx);
@@ -566,7 +627,11 @@ impl Root {
             };
             let info = self.live_mut().and_then(|live| plugin(live, &of).cloned());
             let settings = info.as_ref().map(plugin_views::app_settings);
-            let changed = view.update(cx, |view, _| view.settings_changed(settings));
+            let mut changed = view.update(cx, |view, _| view.settings_changed(settings));
+            if let Some(live) = self.live_mut().filter(|_| view.read(cx).goes_on()) {
+                let view = view.read(cx);
+                changed |= told::session_key(live, &view.open.view_for) != view.session;
+            }
             if self.pick_part(&instance, cx) || changed || (app && started_again.contains(&of)) {
                 self.draw_plugin_view(&instance, cx);
             }
