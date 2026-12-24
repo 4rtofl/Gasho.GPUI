@@ -100,9 +100,10 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use gpui::{App, AppContext, Entity};
+    use gpui::{App, AppContext, Entity, TestAppContext};
     use serde_json::{Value, json};
 
+    use super::super::parts::window_for_test;
     use super::super::tests::{hub_event, root_for_test};
     use super::super::{Route, ws};
     use super::*;
@@ -189,6 +190,25 @@ mod tests {
             connect_again(root, &all, cx);
             assert!(shown.borrow().is_empty());
         });
+    }
+
+    // gpui's web side says that its window is the active one until it is closed, also while the page is not seen
+    // (4rtofl/Gasho.GPUI#868).
+    #[gpui::test]
+    fn the_web_s_app_is_in_front_while_its_window_is_used_and_the_desktop_s_while_one_of_its_windows_is(
+        app: &mut TestAppContext,
+    ) {
+        let in_front = |app: &mut TestAppContext, on_web, window_active| {
+            app.update(|cx| super::in_front(on_web, window_active, cx))
+        };
+        assert!(in_front(app, true, true));
+        assert!(!in_front(app, false, true), "the OS says which window is used");
+
+        let (_, cx) = window_for_test(app, |cx| root_for_test("", "", cx));
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        assert!(!in_front(app, true, false), "the page is not seen");
+        assert!(in_front(app, false, false));
     }
 
     #[test]
