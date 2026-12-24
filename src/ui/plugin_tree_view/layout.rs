@@ -432,15 +432,7 @@ impl Drawing {
             .flex()
             .flex_col()
             .gap(px(8.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(8.))
-                    .child(heading)
-                    .child(self.at_the_end(trailing, cx)),
-            )
+            .child(self.titled(heading, if icon.is_some() { 22. } else { 0. }, trailing, cx))
             .child(self.column(id, children, 8., Align::Stretch, cx))
             .into_any_element()
     }

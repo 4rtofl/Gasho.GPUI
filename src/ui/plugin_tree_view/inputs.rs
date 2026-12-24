@@ -503,21 +503,17 @@ impl Drawing {
                     )
                     .children(self.small_picture(image.as_deref(), 14.))
                     .child(div().min_w_0().child(summary.clone()));
+                let heading = self.changes(heading, ("disclosure", id), move || Act::Toggle(id), cx);
+                // The chevron, the icon and the picture, 4 px from what is after each.
+                let marks = 1 + usize::from(named.is_some()) + usize::from(image.is_some());
+                let before = 18. * marks as f32;
                 div()
                     .min_w_0()
                     .w_full()
                     .flex()
                     .flex_col()
                     .gap(px(4.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(8.))
-                            .child(self.changes(heading, ("disclosure", id), move || Act::Toggle(id), cx))
-                            .when(!trailing.is_empty(), |b| b.child(self.at_the_end(trailing, cx))),
-                    )
+                    .child(self.titled(heading, before, trailing, cx))
                     .when(open, |b| {
                         b.child(
                             div()
