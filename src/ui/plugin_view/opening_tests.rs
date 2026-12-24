@@ -103,13 +103,13 @@ fn goes_down(root: &Entity<Root>, key: &'static str, again: bool, cx: &mut Visua
 }
 
 /// The key `key` is let go for good: it does not go down again at once, as one held down does under X11.
-fn goes_up(root: &Entity<Root>, key: &str, cx: &mut VisualTestContext) {
+fn goes_up(root: &Entity<Root>, key: &'static str, cx: &mut VisualTestContext) {
     says_up(key, cx);
     wait(root, 30, cx);
 }
 
 /// The system says that the key `key` was let go.
-fn says_up(key: &str, cx: &mut VisualTestContext) {
+fn says_up(key: &'static str, cx: &mut VisualTestContext) {
     cx.simulate_event(KeyUpEvent {
         keystroke: Keystroke::parse(key).unwrap(),
     });
