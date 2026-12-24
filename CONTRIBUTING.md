@@ -15,15 +15,18 @@ main のルールセットは、PR に次のチェックを求めます。すべ
 - `fmt`（`reuse lint` も流す。下の「著作権とライセンスの表示」）
 - `clippy (linux-x64)`
 - `test (linux-x64)`
-- `darwin-arm64`
 - `windows-x64`
 - `epic-approved`（承認の要る Epic の sub PR を、その Epic の PR の承認まで main に入れない。下）
 
-`clippy (linux-x64)`・`test (linux-x64)`・`darwin-arm64`・`windows-x64` は、Gasho（既定のビルド）と Gasho Canary（`--features canary`）の両方を clippy と test にかけます（[docs/canary.md](docs/canary.md)）。
+`clippy (linux-x64)`・`test (linux-x64)`・`windows-x64` は、Gasho（既定のビルド）と Gasho Canary（`--features canary`）の両方を clippy と test にかけます（[docs/canary.md](docs/canary.md)）。
 
-`darwin-arm64` は、Draft の PR では流れません（チェックも付きません）。macOS のランナーが少ないためです。Draft を外すと、push し直さなくても流れ、通るまでマージできません（[4rtofl/Gasho.Epic#1435](https://github.com/4rtofl/Gasho.Epic/issues/1435)）。
+macOS の確かめは、PR では流れません。main への push とリリースの前に流します（下の「macOS の確かめ」）。
 
 `epic-approved` は CI の job ではなく、Gasho.Epic の bot が PR の head に付けるコミットのステータスです（[4rtofl/Gasho.Epic#894](https://github.com/4rtofl/Gasho.Epic/issues/894)）。承認の要る Epic（Epic の bot が、その Epic の PR に承認を求めるもの）の sub PR には pending が付き、その Epic の PR が承認されると、Epic の bot が success にします。それまでは、ほかのチェックが通っても、自動でも人の手でもマージできません。ほかの PR（承認の要らない Epic の sub PR と、sub PR でない PR）には、`.github/workflows/sub-pr-auto-merge.yml` から動く Gasho.Epic の sub PR の bot（Gasho Triage の App）が、すぐ success を付けます。fork からの PR には付かないので、マージできません（fork からは PR を出さない決まりと同じです）。どの Epic が承認を要るかと、付け方の詳しいことは、[Gasho.Epic の README の「承認の要る Epic の sub PR」](https://github.com/4rtofl/Gasho.Epic/blob/main/README.md#承認の要る-epic-の-sub-prepic-approved)にあります。
+
+Gasho（Stable）の `stable` ブランチのルールセットは、`epic-approved` のほかの 4 つを、同じように求めます。`ci.yml` は、どのブランチへの PR でも走ります。`stable` への PR は、main に入った急ぎの直しの cherry-pick だけで、自動ではマージされず、人がマージします（[README の「Gasho（Stable）を出す」](README.md#gashostableを出す)）。
+
+linux-x64 は、リリースと同じ ubuntu:22.04 のコンテナで組みます。`test (linux-x64)` は、Gasho Canary の dev ビルドをリリースと同じアーカイブにして、要る glibc の版（2.35 まで）も `scripts/check-release.ts` で確かめます。そのアーカイブの `gasho-gpui` を、`launch (ubuntu-22.04)`・`launch (ubuntu-24.04)` が、それぞれの Ubuntu の素のコンテナで起動し、偽の gasho-hub につなぎ、窓を開き、動き続けることを確かめます（`scripts/check-launch.ts`）。`launch` の 2 つは、必須のチェックに入っていません。
 
 AEL の `ael`（`ael.yml`）は、必須のチェックに入っていません（下の「AEL」）。
 
@@ -39,7 +42,25 @@ pipx run reuse==6.3.0 lint
 (cd infra/install && npm test)   # infra/install の Worker を変えたとき（Node.js 24。CI の install-worker と同じ）
 ```
 
-`cargo build`・`cargo clippy`・`cargo test` は手元で流しません。clippy と test は PR の CI（`ci.yml`）に任せ、落ちたら `gh run view <run> --log-failed` で読んで直します。試す前にマージされたくないときは、Draft の PR で CI を回します。sub PR の自動マージは Draft を対象にせず、CI は Draft でも走ります（`darwin-arm64` だけは、Draft を外すと流れます）。
+`cargo build`・`cargo clippy`・`cargo test` は手元で流しません。clippy と test は PR の CI（`ci.yml`）に任せ、落ちたら `gh run view <run> --log-failed` で読んで直します。試す前にマージされたくないときは、Draft の PR で CI を回します。sub PR の自動マージは Draft を対象にせず、CI は Draft でも走ります。macOS だけは PR では流れないので、macOS に関わる変更は、下の「macOS の確かめ」のとおりブランチを選んで流します。
+
+### macOS の確かめ
+
+macOS のランナーが少なく、PR が空き待ちで止まるので、macOS の clippy・test・試しの署名・起動の確かめは、PR では流しません（[4rtofl/Gasho.Epic#1549](https://github.com/4rtofl/Gasho.Epic/issues/1549)）。`.github/workflows/macos.yml` が、main への push で流します。API や PR の画面に出るチェックの名前は `macOS / darwin-arm64` です。
+
+- macOS に関わる変更（`#[cfg(target_os = "macos")]` のコード、Metal、署名、`.app` の組み立てなど）をした PR では、マージの前に、ブランチを選んで手で流します。必須のチェックではないので、結果は自分で確かめます
+
+  ```sh
+  gh workflow run macos.yml -R 4rtofl/Gasho.GPUI --ref feat/123-example
+  ```
+
+- main では、動いている run と、ランナーの空きを待っている run を止めません。そのあいだに push が続くと、次に控えるのは最新のコミットの 1 つだけになり、ほかは取り消されます。そのため、macOS の結果が無いコミットもあります
+- main で落ちたら、`gh run view <run> --log-failed` で読み、直す PR を出します。たまたま落ちたもの（ネットワークなど）は、`gh run rerun <run> --failed` で流し直します
+- リリースは、出すコミットの macOS の確かめが通っているときだけ公開します（`.github/workflows/macos-gate.yml` と `scripts/macos-ci.ts`）
+  - 通っている：そのまま公開へ進みます
+  - 待っている・動いている：その回は公開せず、次の起動（15 分ごと）で見直します。Gasho（Stable）の `stable.yml` は人が動かすものなので、何も変えずに失敗し、終わってから人がもう一度動かします
+  - 落ちている：リリースは失敗で終わります。流し直して通るか、直しが入るまで公開しません
+  - 結果が無い：リリースの中で同じ確かめ（`.github/workflows/darwin-check.yml`）を流し、通れば公開します。結果はコミットのステータス `macOS (release)` に残し、次のリリースで同じコミットを流し直しません。たまたま落ちたときは、そのリリースの run を `gh run rerun <run> --failed` で流し直します
 
 ### バイナリを受け取る
 
@@ -56,7 +77,33 @@ chmod +x build-linux-x64/gasho-gpui  # Artifact では実行の権限が落ち�
 # Gasho Canary は -n build-linux-x64-canary
 ```
 
-`build.yml` を変えた PR では、`pull_request` でも走ります（その PR の run から同じように受け取れます）。Artifact は Ubuntu 24.04（glibc 2.39）で作るので、それより古い glibc の機械では動きません。動かすには、Ubuntu なら `libxkbcommon-x11-0` が要ります（`sudo apt-get install libxkbcommon-x11-0`）。画面を撮るコンテナ `gasho-senju-spike:xvfb` には、もう入っています。
+`build.yml` を変えた PR では、`pull_request` でも走ります（その PR の run から同じように受け取れます）。Artifact は、リリースと同じ ubuntu:22.04 のコンテナ（glibc 2.35）で作るので、それより古い glibc の機械では動きません。動かすには、Ubuntu なら `libxkbcommon-x11-0` が要ります（`sudo apt-get install libxkbcommon-x11-0`）。画面を撮るコンテナ `gasho-senju-spike:xvfb` には、もう入っています。
+
+### ページで動くアプリ（wasm32）
+
+Gasho Canary は、ページで動く wasm32 のアプリにも組みます。iPhone のアプリ（Gasho.iOS）が WKWebView で表示します。アプリがページに頼むことは [docs/web-host.md](docs/web-host.md) にあります。
+
+次の 1 つのコマンドで、`dist/web/`（`--out` で変えられる）に `gasho-gpui.js` と `gasho-gpui_bg.wasm` ができます。wasm-bindgen と wasm-opt は、台本が決まった版を取り、SHA-256 を確かめて使います。
+
+```sh
+node scripts/web.ts
+```
+
+手元では流しません。PR と main への push の `.github/workflows/wasm.yml` が、次を確かめます。必須のチェックには入っていないので、結果は自分で確かめます。
+
+- `clippy (wasm32)`：警告なしで組めること（`node scripts/web.ts clippy`）。ページで動かすと止まる `std::time::Instant`・`std::time::SystemTime`・`std::thread::spawn` なども、ここで落ちます。時計は `web_time` のものを使います
+- `app (Chromium)`：組んだものを、iPhone の大きさ（402×874）の Chromium で開き、偽の gasho-hub に登録・接続・つなぎ直しをさせること（`scripts/check-web.ts`）
+
+組んだものは Artifact `web`、画面の画像は Artifact `web-shots` にあります。
+
+```sh
+gh run download <run> -R 4rtofl/Gasho.GPUI -n web-shots -D web-shots
+node scripts/check-web.ts --web web --size 440x956 --scale 3 --only sessions   # Artifact web を、別の大きさで撮る
+```
+
+ページで動くアプリは、機械のフォントを使えません。Gen Interface JP に加えて、等幅の Liberation Mono と、記号のための DejaVu Sans を同梱します（`src/ui/fonts.rs`）。絵文字・ハングル・簡体字だけは、ブラウザーのフォントが補います。どのフォントにも無い記号を画面に足すと、`the_fonts_of_the_web_have_every_symbol_the_app_draws` が落ちます。
+
+egpui 0.3.5 は `std::time::Instant` を使い、wasm32 では動きません。`scripts/web.ts` は、組むときだけ、`web_time` の `Instant` に書き換えた写しを使います。egpui の版を上げたら、この書き換えがまだ要るかを確かめ、`scripts/web.ts` の版を合わせます。wasm-bindgen の版を上げたときも、同じ所の版と SHA-256 を合わせます（`scripts/web.test.ts` が、版の食い違いで落ちます）。
 
 ### 前の会話を読み込んだときの表示位置
 
@@ -69,9 +116,9 @@ chmod +x build-linux-x64/gasho-gpui  # Artifact では実行の権限が落ち�
 
 ## CI のキャッシュ
 
-`ci.yml` の `clippy (linux-x64)`・`test (linux-x64)`・`darwin-arm64`・`windows-x64` は、`target/` を [Swatinem/rust-cache](https://github.com/Swatinem/rust-cache) でキャッシュします。キャッシュを保存するのは main への push の CI だけで、PR の CI は main のキャッシュを読むだけです。リポジトリのキャッシュの上限は 10 GB で、1 つが 0.5〜1.7 GB あります。
+`ci.yml` の `clippy (linux-x64)`・`test (linux-x64)`・`windows-x64` と、`macos.yml` の `macOS / darwin-arm64` は、`target/` を [Swatinem/rust-cache](https://github.com/Swatinem/rust-cache) でキャッシュします。キャッシュを保存するのは main への push の CI だけで、PR の CI は main のキャッシュを読むだけです。リポジトリのキャッシュの上限は 10 GB で、1 つが 0.5〜1.7 GB あります。
 
-main への push の CI では、この 4 つの job のあとに `cache-cleanup` が動き、main のキャッシュのうち、job ごとに最新の 1 つだけを残して、古いものを消します（`scripts/cache-cleanup.ts`。試験は `scripts/cache-cleanup.test.ts`）。job は、rust-cache のキーから末尾の 2 つのハッシュを除いた前置き（`v0-rust-test-linux-Linux-x64` など）で見分けます。main 以外の ref のキャッシュと、rust-cache 以外のキャッシュ（`setup-node` のものなど）は消しません。キャッシュを消せる権限（`actions: write`）は、この job にだけ付けます。PR の CI では `cache-cleanup` は skipped になり、何も消しません。
+main への push の CI では、`ci.yml` でも `macos.yml` でも、これらの job のあとに `cache-cleanup` が動き、main のキャッシュのうち、job ごとに最新の 1 つだけを残して、古いものを消します（`scripts/cache-cleanup.ts`。試験は `scripts/cache-cleanup.test.ts`）。job は、rust-cache のキーから末尾の 2 つのハッシュを除いた前置き（`v0-rust-test-linux-Linux-x64` など）で見分けます。main 以外の ref のキャッシュと、rust-cache 以外のキャッシュ（`setup-node` のものなど）は消しません。キャッシュを消せる権限（`actions: write`）は、`cache-cleanup` の job にだけ付けます。PR の CI では `cache-cleanup` は skipped になり、何も消しません。
 
 消すものを、消さずに確かめるには、`--dry-run` を付けて流します。
 

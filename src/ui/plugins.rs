@@ -811,9 +811,12 @@ pub(super) fn catalog_status(catalog: Option<&PluginCatalog>) -> Option<Div> {
     })
 }
 
-/// Whether the screen tells that `info`'s web part is not run here: it has one, and it is not built into this app.
+/// Whether the screen tells that `info`'s web part is not run here: it has one, it is not built into this app, and this
+/// app draws no view of its parts of plugin API 2 (Gasho Canary does, [`gasho_gpui::trial::draws_plugin_views`]).
 pub(super) fn web_unused(info: &PluginInfo) -> bool {
-    info.manifest.web.is_some() && !super::builtin_plugins::is_builtin(&info.id)
+    info.manifest.web.is_some()
+        && !super::builtin_plugins::is_builtin(&info.id)
+        && !gasho_gpui::trial::draws_plugin_views(info)
 }
 
 /// The dot and the words of a daemon part's state (gasho-web's `STATE`): none for a state it has no words for.
