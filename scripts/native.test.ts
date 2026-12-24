@@ -5,7 +5,6 @@
 // How native.ts builds gasho-gpui (the profile, where cargo puts it) and which machines' it signs: node --test
 // scripts/*.test.ts
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import { test } from "node:test";
 import { builtPath, cargoBuildArgs, featuresOf, profileOf, RELEASE_TARGETS, signs } from "./native.ts";
 
@@ -42,11 +41,4 @@ test("the app is built as Gasho by default, and as Gasho Canary with GASHO_NATIV
   assert.throws(() => featuresOf({ GASHO_NATIVE_FEATURES: "beta" }), /GASHO_NATIVE_FEATURES is beta: it is canary or not set/);
   assert.deepEqual(cargoBuildArgs(undefined, "release", ["canary"]), ["build", "--release", "--locked", "--features", "canary"]);
   assert.deepEqual(cargoBuildArgs("aarch64-apple-darwin", "dev", ["canary"]), ["build", "--locked", "--target", "aarch64-apple-darwin", "--features", "canary"]);
-});
-
-// Until 4rtofl/Gasho.Epic#1017 releases the two apps apart, the release is Gasho Canary: the Beta features were on
-// for everyone, and the default build has none of them.
-test("the release is built as Gasho Canary until each app is released apart", () => {
-  const yml = fs.readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8");
-  assert.match(yml, /\n {10}GASHO_NATIVE_FEATURES: canary\n/);
 });

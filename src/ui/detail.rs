@@ -34,7 +34,9 @@ use std::hash::{BuildHasher, RandomState};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use web_time::Instant;
 
 use super::anim::{self, GroupHoverExt, GroupLit, HoverColors, HoverColorsExt, Motion, Slots, TransitionExt, Turn};
 use super::clock::Clock;
@@ -678,7 +680,8 @@ pub(super) fn render_conversation(
                 .left_0()
                 .right(px(THICKNESS))
                 .bottom_0()
-                .block_mouse_except_scroll(),
+                .block_mouse_except_scroll()
+                .on_mouse_down(MouseButton::Left, cx.listener(Root::press_over_conversation)),
         )
         .child(behind_composer())
         .child(composer)
