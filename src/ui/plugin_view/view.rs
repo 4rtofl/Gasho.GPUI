@@ -56,6 +56,9 @@ const MOST_PLACES: usize = 100;
 /// What a view shows while its first tree is on its way.
 const LOADING: &str = "読み込み中…";
 
+/// What the part of a view that closes is not told yet, and the drafts that go with it: each by the number of its event.
+type Untold = (Vec<(u64, Value)>, Vec<(u64, Drafts)>);
+
 /// What a view has its host do.
 pub(super) enum Said {
     /// It has events to send ([`PluginView::events`]).
@@ -448,7 +451,7 @@ impl PluginView {
 
     /// What its part is not told yet as it closes, by number; and the drafts that go with a form, that of the event on
     /// its way too, each by its event.
-    pub(super) fn leaving(&mut self) -> (Vec<(u64, Value)>, Vec<(u64, Drafts)>) {
+    pub(super) fn leaving(&mut self) -> Untold {
         let sent = self.events.press_sent().map(|(n, of)| (n, of.to_owned()));
         let rest = self.events.rest_to_send();
         let presses = rest.iter().filter(|(.., told)| told.press);
