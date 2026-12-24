@@ -43,6 +43,9 @@ pub(super) fn asks_server(saved: Option<&str>) -> bool {
     touch::on() && saved.is_none_or(|server| server.trim().is_empty())
 }
 
+/// Said on a device used by touch where the server allows no connection from its network (`hub::shuts_out`).
+pub(super) const SHUT_OUT: &str = "この端末のネットワークからの接続を、Gasho サーバーが許していません。サーバーの設定（GASHO_ALLOW_NETS）を確かめるか、https:// の URL を使ってください。";
+
 /// The boxes of a registration code, a character each (gasho-web's `components/ui/otp-input.tsx`, EasyUI's OTP Input
 /// changed for Gasho's codes): the characters of the Gasho server's `codeAlphabet` alone, in capitals, a "-" between
 /// the groups; a paste fills the boxes from the first. The last box filled sends the keys to the name

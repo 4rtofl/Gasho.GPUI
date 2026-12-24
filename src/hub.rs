@@ -278,7 +278,6 @@ async fn resolve_by(agent: &Agent, url: &str, lead: Lead) -> Result<String, Erro
     let url = normalize_url(url)?;
     let first = match check_health_by(agent, &url, lead).await {
         Ok(()) | Err(Error::Protocol(_)) => return Ok(url),
-        Err(why) if why == shut_out_error() => return Err(why),
         Err(why) => why,
     };
     let hub = well_known(agent, &url, lead).await.map_err(|e| match e {
@@ -288,7 +287,6 @@ async fn resolve_by(agent: &Agent, url: &str, lead: Lead) -> Result<String, Erro
     match check_health_by(agent, &hub, lead).await {
         Ok(()) | Err(Error::Protocol(_)) => Ok(hub),
         Err(Error::Unreachable) => Err(Error::Unreachable),
-        Err(why) if why == shut_out_error() => Err(why),
         Err(why) => Err(other(format!(
             "{url} が案内した {hub} は Gasho サーバーとして答えません（{why}）"
         ))),
@@ -306,9 +304,6 @@ async fn check_health_by(agent: &Agent, url: &str, lead: Lead) -> Result<(), Err
         .map_err(|_| Error::Unreachable)?;
     let status = response.status();
     if status != 200 {
-        if status == 403 && read_body(&mut response).is_ok_and(|b| b.trim() == SHUT_OUT) {
-            return Err(shut_out_error());
-        }
         return Err(other(format!("/api/health が {status} を返しました")));
     }
     let body = read_body(&mut response).map_err(Error::Other)?;
@@ -324,6 +319,16 @@ async fn check_health_by(agent: &Agent, url: &str, lead: Lead) -> Result<(), Err
         return Err(Error::Protocol(ProtocolMismatch::HubTooNew(health.protocol)));
     }
     Ok(())
+}
+
+/// Whether the gasho-hub at `url` allows no connection from this device's network: it answers all that an address asks
+/// which its `GASHO_ALLOW_NETS` does not have with 403 and "forbidden", not in JSON.
+pub async fn shuts_out(agent: &Agent, url: &str) -> bool {
+    let Ok(url) = normalize_url(url) else { return false };
+    let Ok(mut response) = agent.get(format!("{url}/api/health")).call().await else {
+        return false;
+    };
+    response.status() == 403 && read_body(&mut response).is_ok_and(|body| body.trim() == "forbidden")
 }
 
 async fn well_known(agent: &Agent, url: &str, lead: Lead) -> Result<String, Error> {
@@ -394,30 +399,16 @@ pub async fn pair(agent: &Agent, hub: &str, name: &str, code: &str) -> Result<De
     })
 }
 
-/// What gasho-hub answers, with 403 and not in JSON, to whatever an address asks that its `GASHO_ALLOW_NETS` does not
-/// have.
-const SHUT_OUT: &str = "forbidden";
-
-/// Told for [`SHUT_OUT`]. Not [`Error::Refused`]: another URL may be the way in, and is asked for.
-fn shut_out_error() -> Error {
-    other(
-        "この端末のネットワークからの接続を、Gasho サーバーが許していません。サーバーの設定（GASHO_ALLOW_NETS）を確かめるか、https:// の URL を使ってください。",
-    )
-}
-
 /// Why gasho-hub did not register this device, as gasho-web's `errorText` tells it.
 fn refusal(response: &mut Response) -> Error {
     let status = response.status();
-    let mut shut_out = false;
     let said = read_body(response)
         .ok()
-        .inspect(|b| shut_out = b.trim() == SHUT_OUT)
         .and_then(|b| serde_json::from_str::<ErrorBody>(&b).ok())
         .map_or_else(|| response.reason().to_owned(), |b| b.error);
     match status {
         429 => Error::Refused("試行が多すぎます。数分待ってから、もう一度入力してください。".into()),
         _ if said.contains("code") => Error::Refused("コードが正しくないか、使用済みか、期限が切れています。".into()),
-        403 if shut_out => shut_out_error(),
         401 => Error::Unauthorized,
         status => Error::Refused(format!("エラー（{status}）：{said}")),
     }
