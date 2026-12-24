@@ -143,6 +143,12 @@ impl Views {
         self.apps.answer(message)
     }
 
+    /// Whether something is written in a field of a view open ([`PluginView::written`]).
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) fn written(&self, cx: &App) -> bool {
+        self.all().any(|view| view.read(cx).written(cx))
+    }
+
     /// [`Root`] is being drawn again, which lays out again the rooms it still keeps ([`room`]).
     pub(super) fn forget_rooms(&self, cx: &App) {
         for view in self.all() {

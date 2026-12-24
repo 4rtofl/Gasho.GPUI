@@ -15,7 +15,7 @@ use super::super::tab_stops::LINK_KEYS;
 use super::super::theme::*;
 use super::super::tooltip;
 use super::choices::{Choice, Opens};
-use super::{Act, ButtonStyle, Drawing, NodeId, field_stop, framed, plugin_icon, small_button, tone_color};
+use super::{Act, ButtonStyle, Drawing, NodeId, field_stop, framed, hugged, plugin_icon, small_button, tone_color};
 
 /// `control` under its `label`.
 fn labelled(label: &str, control: impl IntoElement) -> Div {
@@ -53,13 +53,14 @@ impl Drawing {
                     !*disabled && !waits,
                 )
                 .when_some(says, |b, says| b.tooltip(tooltip::text(says)));
-                if *disabled {
+                let button = if *disabled {
                     button.into_any_element()
                 } else if matches!(press, Press::Action(_)) {
                     self.sends(button, ("button", id), move || Act::Press(id, None), cx)
                 } else {
                     self.changes(button, ("button", id), move || Act::Press(id, None), cx)
-                }
+                };
+                hugged(button).into_any_element()
             }
             Part::Link { label, press } => {
                 if let Press::Open(target) = press
@@ -68,18 +69,19 @@ impl Drawing {
                     // Nowhere this app goes.
                     return div()
                         .tw_text_sm()
-                        .text_color(MUTED_FG())
+                        .text_color(FOREGROUND())
                         .child(label.clone())
                         .into_any_element();
                 }
                 let link = div()
                     .id(self.id("link", id))
                     .tw_text_sm()
-                    .text_color(rgb(SKY_400))
+                    .text_color(FOREGROUND())
+                    .underline()
                     .cursor_pointer()
-                    .hover_now(|s| s.underline())
                     .child(label.clone());
-                self.keyed(link, ("link", id), LINK_KEYS, Some(move || Act::Press(id, None)), cx)
+                let link = self.keyed(link, ("link", id), LINK_KEYS, Some(move || Act::Press(id, None)), cx);
+                hugged(link).into_any_element()
             }
             Part::Menu {
                 label,
@@ -119,7 +121,7 @@ impl Drawing {
                     usable,
                 };
                 let menu = self.opens(button, opens, move |i| Act::Press(id, Some(i)), cx);
-                div().flex_none().flex().child(menu).into_any_element()
+                hugged(menu).into_any_element()
             }
             Part::Tabs { tabs, .. } => {
                 let shown = self.state.tab(&self.tree, id);
@@ -204,7 +206,7 @@ impl Drawing {
                     .w_full()
                     .flex()
                     .flex_col()
-                    .gap(px(6.))
+                    .gap(px(4.))
                     .child(
                         div()
                             .flex()
@@ -219,7 +221,7 @@ impl Drawing {
                             div()
                                 .min_w_0()
                                 .pl(px(18.))
-                                .child(self.column(id, children, 6., Align::Stretch, cx)),
+                                .child(self.column(id, children, 4., Align::Stretch, cx)),
                         )
                     })
                     .into_any_element()
@@ -256,11 +258,12 @@ impl Drawing {
                 let stop = self.kept.stops.stop(field_stop(key), cx);
                 let control = stop
                     .drawn(framed().id(self.id("field", id)))
+                    .py(px(6.))
                     .bg(BACKGROUND())
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .when(matches!(kind, FieldKind::Multiline), |b| b.min_h(px(64.)).items_start())
+                    .when(matches!(kind, FieldKind::Multiline), |b| b.min_h(px(74.)).items_start())
                     .when(matches!(kind, FieldKind::Search), |b| {
                         b.child(icon("search", 14., MUTED_FG()))
                     })

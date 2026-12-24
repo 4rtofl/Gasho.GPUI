@@ -46,7 +46,7 @@ export const TEXT = "text/plain; charset=utf-8";
 export const JSON_TYPE = "application/json";
 
 export interface Env {
-	/** The Releases of the repository, e.g. https://github.com/4rtofl/Gasho.GPUI/releases (vars in wrangler.jsonc). */
+	/** The Releases of the repository, e.g. https://github.com/4rtofl/Gasho.GPUI/releases (env in cloudflare.config.ts). */
 	RELEASES: string;
 	/** Gasho.Epic's stable.json, e.g. https://raw.githubusercontent.com/4rtofl/Gasho.Epic/main/stable.json. */
 	STABLE: string;

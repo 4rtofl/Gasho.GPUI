@@ -122,6 +122,13 @@ pub(super) struct Picture {
     pub(super) unread: bool,
 }
 
+/// How wide `image` is drawn at most: as wide as it is, and no higher than 70% of the window.
+pub(super) fn widest(image: &RenderImage, window_height: Pixels) -> f32 {
+    let natural = image.size(0);
+    let (width, height) = (natural.width.0 as f32, natural.height.0 as f32);
+    width.min(width * f32::from(window_height) * 0.7 / height)
+}
+
 /// What the image at `src` of a reply shows as a picture ([`Pictures::find`]): none where it is neither on the web nor an
 /// image on the working server, one on the working server while it is not connected (`online`), or one that could not be
 /// read or shown.
@@ -314,7 +321,7 @@ pub(super) fn draw_picture(
         Some(image) => {
             let natural = image.size(0);
             let (width, height) = (natural.width.0 as f32, natural.height.0 as f32);
-            let widest = width.min(width * f32::from(pictures.window_height) * 0.7 / height);
+            let widest = widest(&image, pictures.window_height);
             let src = src.to_owned();
             div()
                 .debug_selector(move || format!("reply-image:{src}"))
