@@ -923,6 +923,26 @@ impl Tree {
         std::iter::successors(parent(id), move |&at| parent(at))
     }
 
+    /// Whether what holds the node `id` has it beside others, in a line: a stack that is a row, the end of a heading or of
+    /// a row, what is under the title of a row, the buttons of a part.
+    pub fn is_beside(&self, id: NodeId) -> bool {
+        let Some(at) = self.holding(id).next() else {
+            return (self.header.as_ref()).is_some_and(|header| header.actions.contains(&id));
+        };
+        match &self.nodes[at].part {
+            Part::Stack { row, .. } => *row,
+            Part::Row { meta, trailing, .. } => meta.contains(&id) || trailing.contains(&id),
+            Part::Section { trailing, .. } | Part::Disclosure { trailing, .. } | Part::Form { trailing, .. } => {
+                trailing.contains(&id)
+            }
+            Part::Callout { actions, .. } | Part::Dialog { actions, .. } | Part::Empty { actions, .. } => {
+                actions.contains(&id)
+            }
+            Part::Board { columns, .. } => columns.iter().any(|column| column.trailing.contains(&id)),
+            _ => false,
+        }
+    }
+
     /// The child of `holder` that is `id` or holds it.
     pub fn child_with(&self, holder: NodeId, id: NodeId) -> Option<NodeId> {
         let mut child = id;
