@@ -358,11 +358,13 @@ async function finger(page: Page, x: number, y: number, right: number, down: num
   await page.waitForTimeout(1500);
 }
 
-/** The middle of a ball of a card of solids, by its color as the light of the solids leaves it. */
-async function ballOf(page: Page, name: "red" | "blue"): Promise<{ x: number; y: number }> {
+/** The middle of a ball of a card of solids, by its color as the light of the solids leaves it, and how much higher than
+ * wide what is seen of it is. */
+async function ballOf(page: Page, name: "red" | "blue"): Promise<{ x: number; y: number; high: number }> {
   const ball = await colored(page, name === "red" ? [180, 0, 0] : [0, 0, 180], 76);
   assert.ok(ball.count > 300, `the ${name} ball is drawn: ${ball.count} pixels`);
-  return { x: (ball.left + ball.right) / 2, y: (ball.top + ball.bottom) / 2 };
+  const high = (ball.bottom - ball.top) / (ball.right - ball.left);
+  return { x: (ball.left + ball.right) / 2, y: (ball.top + ball.bottom) / 2, high };
 }
 
 const checks: Record<string, (of: Of) => Promise<void>> = {
@@ -474,6 +476,8 @@ const checks: Record<string, (of: Of) => Promise<void>> = {
   async solids(of) {
     const { page, told, hub } = await openedCard(of, "solids", "一つの段落。\n\n".repeat(40));
     const [red, blue] = [await ballOf(page, "red"), await ballOf(page, "blue")];
+    // Its unlit side is not of its color, and so it is a little higher than wide.
+    assert.ok(red.high < 1.6 && blue.high < 1.6, `round, also as the card has just come: ${JSON.stringify({ red, blue })}`);
     const middle = { x: (red.x + blue.x) / 2, y: (red.y + blue.y) / 2 };
     const apart = red.x - middle.x;
     assert.ok(apart > 60 && Math.abs(red.y - blue.y) < 3, `side by side: ${JSON.stringify({ red, blue })}`);

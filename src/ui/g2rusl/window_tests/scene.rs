@@ -9,7 +9,7 @@
 use gasho_gpui::reply_visual::model::draw::View;
 use gpui::{ScrollDelta, ScrollEvent};
 
-use super::super::scene::Stage;
+use super::super::scene::{Stage, in_shape};
 use super::*;
 use crate::ui::Route;
 
@@ -107,6 +107,21 @@ fn the_solids_of_a_card_are_drawn() {
         }
         assert_eq!(the_card().trouble(), None);
     }
+}
+
+// 完了の条件 1: a card is laid out by a width it does not have, until it is known: a picture for that is not stretched.
+#[test]
+fn a_picture_for_another_room_keeps_its_shape() {
+    let room = Bounds::new(point(px(10.), px(20.)), size(px(300.), px(200.)));
+    let place = |wide, high| in_shape(room, [wide, high]);
+    assert_eq!(place(900., 600.), room);
+    // As wide as the room, for what is in it to be as large, and in the middle.
+    let low = place(1200., 75.);
+    assert_eq!(low.size, size(px(300.), px(18.75)));
+    assert_eq!(low.center(), room.center());
+    let high = place(160., 200.);
+    assert_eq!(high.size, size(px(300.), px(375.)));
+    assert_eq!(high.center(), room.center());
 }
 
 // 完了の条件 2
