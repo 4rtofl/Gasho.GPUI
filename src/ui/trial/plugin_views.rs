@@ -201,9 +201,9 @@ pub(in crate::ui) fn focus_plugin_panel(root: &mut Root, window: &mut Window, cx
     root.focus_plugin_panel(window, cx);
 }
 
-/// The plugin's panel open beside the session that goes on beside another of the working server `machine`.
-pub(in crate::ui) fn panel_carried_to(root: &Root, machine: &str) -> Option<SidePanel> {
-    root.plugin_panel_carried_to(machine)
+/// The plugin's panel open beside the session that goes on beside another, `session_id` of `machine`.
+pub(in crate::ui) fn panel_carried_to(root: &Root, machine: &str, session_id: &str) -> Option<SidePanel> {
+    root.plugin_panel_carried_to(machine, session_id)
 }
 
 /// The plugins' items over `session` of `machine`, by their order among Gasho's own: the buttons that open their panels,

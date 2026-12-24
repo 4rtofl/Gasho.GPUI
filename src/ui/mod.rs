@@ -3998,7 +3998,7 @@ impl Root {
             self.devices.leave();
             self.plugins_leave(cx);
             self.keep_draft(cx);
-            carried = trial::panel_carried_to(self, machine).filter(|_| ordinary);
+            carried = trial::panel_carried_to(self, machine, session_id).filter(|_| ordinary);
             self.close_panel(cx);
             // gasho-web's `closeSmallSessionHeader`.
             self.header.small = false;

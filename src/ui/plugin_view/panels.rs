@@ -327,15 +327,16 @@ impl Root {
         }
     }
 
-    /// The panel that goes on beside another session, on the working server `machine`: the one its own button opens there
+    /// The panel that goes on beside another session, `session_id` of `machine`: the one that a button over that opens
     /// too. One opened with arguments was of the session before; and a narrow window, which it covers, shows the session.
-    pub(in crate::ui) fn plugin_panel_carried_to(&self, machine: &str) -> Option<SidePanel> {
+    pub(in crate::ui) fn plugin_panel_carried_to(&self, machine: &str, session_id: &str) -> Option<SidePanel> {
         let (Screen::Connected(live), SidePanel::Plugin(at)) = (&self.screen, &self.panel) else {
             return None;
         };
+        let (_, session) = live.machines.session(machine, session_id)?;
         let opens = |opener: &Opener| opener.at == *at;
-        (!self.sidebar.narrow && openers(live, Kind::Panel.place(), machine, None).iter().any(opens))
-            .then(|| self.panel.clone())
+        let openers = || openers(live, Kind::Panel.place(), machine, Some(session));
+        (!self.sidebar.narrow && openers().iter().any(opens)).then(|| self.panel.clone())
     }
 }
 
