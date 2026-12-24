@@ -155,7 +155,7 @@ fn why(error: &serde_json::Error) -> String {
 }
 
 /// What `text`, a message of gasho-hub, tells the screen.
-fn read(text: &str) -> Event {
+pub fn read(text: &str) -> Event {
     match serde_json::from_str(text) {
         Ok(message) => Event::Message(message),
         Err(error) => Event::Unreadable(Unreadable::of(text, &error)),

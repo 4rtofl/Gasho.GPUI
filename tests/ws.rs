@@ -220,7 +220,10 @@ fn a_message_that_cannot_be_read_is_told_and_the_next_is_read_on_the_same_connec
     });
     assert_eq!(told[..2], [Event::Connecting, Event::Connected]);
     assert_eq!(told.len(), 4, "{told:?}");
-    assert!(!matches!(told[2], Event::Reconnecting { .. }), "{told:?}");
+    assert!(
+        matches!(&told[2], Event::Unreadable(unreadable) if unreadable.is_snapshot()),
+        "{told:?}"
+    );
     assert_eq!(told[3], Event::Message(HubToClient::MachineRemoved { id: "m1".into() }));
     conn.send(SNAPSHOT);
     assert!(matches!(message(&events), HubToClient::Snapshot { .. }));

@@ -8,12 +8,8 @@
 //! None is a `#[gpui::test]`: a snapshot has the app icon's badge connect to D-Bus on a thread of its own, which that one
 //! takes for a test that is not deterministic.
 
-use std::net::TcpListener;
 use std::process::Command;
-use std::sync::mpsc;
-use std::time::Duration;
 
-use gasho_gpui::config::Device;
 use gasho_gpui::hub::ProtocolMismatch;
 use gasho_gpui::ws;
 use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext, px, size};
@@ -29,36 +25,12 @@ const UNREADABLE: &str = r#"{"type":"snapshot","machines":[{"id":"m1","name":{"j
 
 /// What the screen is told of a connection on which gasho-hub sends `messages`, then closes it: its loss last.
 fn told(messages: &[&str]) -> Vec<ws::Event> {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    let messages: Vec<_> = messages.iter().map(|text| tungstenite::Message::text(*text)).collect();
-    std::thread::spawn(move || {
-        let (stream, _) = listener.accept().unwrap();
-        let mut socket = tungstenite::accept(stream).unwrap();
-        for message in messages {
-            socket.send(message).unwrap();
-        }
-        socket.close(None).unwrap();
-        // Until the app answers the close, so that it reads all of it before the socket goes.
-        while socket.read().is_ok() {}
-    });
-    let device = Device {
-        device_id: "dev".into(),
-        token: "tok".into(),
-        name: "test".into(),
-    };
-    let (tx, rx) = mpsc::channel();
-    let _client = ws::Client::start(&url, &device, ws::Options::default(), move |event| {
-        tx.send(event).ok();
-    })
-    .unwrap();
-    let mut events = vec![];
-    loop {
-        events.push(rx.recv_timeout(Duration::from_secs(5)).expect("the connection ends"));
-        if matches!(events.last(), Some(ws::Event::Reconnecting { .. })) {
-            return events;
-        }
-    }
+    let lost = ws::Event::Reconnecting { error: "closed".into() };
+    [ws::Event::Connecting, ws::Event::Connected]
+        .into_iter()
+        .chain(messages.iter().map(|text| ws::read(text)))
+        .chain([lost])
+        .collect()
 }
 
 fn live(root: &mut Root) -> &mut Live {
