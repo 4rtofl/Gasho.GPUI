@@ -94,8 +94,8 @@ windows = { version = "0.61", features = [
 ] }
 
 # What plays the sounds of Gasho Canary's cards (src/ui/sound_output.rs). On Linux cpal links ALSA's library, which a
-# computer may not have: Gasho Canary loads it itself as it plays one.
-[target.'cfg(not(target_os = "linux"))'.dependencies]
+# computer may not have: Gasho Canary loads it itself as it plays one. The web's app plays none.
+[target.'cfg(not(any(target_os = "linux", target_family = "wasm")))'.dependencies]
 cpal = { version = "0.18.2", optional = true }
 
 # The offset from UTC for the time of day (src/local_time.rs), asked of the OS with the crates already in Cargo.lock: on

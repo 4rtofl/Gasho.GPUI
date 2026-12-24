@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! What plays a sound ([`Source`]) on the device the OS plays sounds with, from a thread of its own: through ALSA on
-//! Linux (`sound_output/alsa.rs`), and cpal on macOS and Windows (`sound_output/system.rs`). Gasho Canary's alone.
+//! Linux (`sound_output/alsa.rs`), and cpal on macOS and Windows (`sound_output/system.rs`). On the web, which has one
+//! thread, nothing plays it: it is as on a computer without a device. Gasho Canary's alone.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -12,9 +13,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 mod alsa;
 #[cfg(target_os = "linux")]
 use alsa::play;
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_family = "wasm")))]
 mod system;
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_family = "wasm")))]
 use system::play;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
@@ -24,6 +25,7 @@ const NO_DEVICE: &str = "音を出す機器が見つかりません。";
 pub(super) const AHEAD: f64 = if cfg!(target_os = "linux") { 0.1 } else { 0.03 };
 
 /// Why a device there is does not play, as it says it.
+#[cfg(not(target_family = "wasm"))]
 fn not_played(why: impl std::fmt::Display) -> String {
     format!("音を出す機器を使えませんでした（{why}）。")
 }
@@ -34,6 +36,7 @@ pub(super) trait Source: Send {
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     fn rate(&self) -> u32;
     /// Fills `out` with what a device of so many `channels` and of `rate` frames a second plays next.
+    #[cfg_attr(target_family = "wasm", allow(dead_code))]
     fn fill(&mut self, out: &mut [f32], channels: usize, rate: u32);
     /// It is played no more, for `why`.
     fn fail(&mut self, why: String);
@@ -69,22 +72,27 @@ impl Output {
     /// Plays `source`, which is told why when it cannot be.
     pub(super) fn open(source: Shared) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
-        let stopped = stop.clone();
         #[cfg(test)]
         if let Some(device) = DEVICE.get() {
-            if let Err(why) = device(source.clone(), stopped) {
+            if let Err(why) = device(source.clone(), stop.clone()) {
                 lock(&source).fail(why);
             }
             return Self { stop };
         }
-        std::thread::spawn(move || {
-            // One that is stopped has another in its place, which goes on.
-            if let Err(why) = play(&source, &stopped)
-                && !stopped.load(Ordering::Relaxed)
-            {
-                lock(&source).fail(why);
-            }
-        });
+        #[cfg(target_family = "wasm")]
+        lock(&source).fail(NO_DEVICE.into());
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let stopped = stop.clone();
+            std::thread::spawn(move || {
+                // One that is stopped has another in its place, which goes on.
+                if let Err(why) = play(&source, &stopped)
+                    && !stopped.load(Ordering::Relaxed)
+                {
+                    lock(&source).fail(why);
+                }
+            });
+        }
         Self { stop }
     }
 }
