@@ -29,6 +29,9 @@ pub const PLACES: &[(&str, &str, PartKind)] = &[
     ("page", "page", PartKind::Hub),
     ("pagePanel", "page-panel", PartKind::Hub),
     ("settings", "settings", PartKind::Hub),
+    ("homeTile", "home-tile", PartKind::Hub),
+    ("replyCardEnd", "reply-card-end", PartKind::Daemon),
+    ("conversationEnd", "conversation-end", PartKind::Daemon),
 ];
 
 /// What can draw a view.
@@ -352,6 +355,37 @@ pub struct ViewAttachment {
     pub media_type: Option<String>,
 }
 
+/// The latest reply of a conversation, which the views of the place "replyCardEnd" follow.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LatestReply {
+    /// The uuid of the message it answers.
+    pub turn: String,
+    /// The agent's texts in it, as its card's copy button gives them: none before it said anything.
+    pub text: String,
+}
+
+/// The reply to the last message of the conversation `entries`; none where it ends otherwise (with a shell command, or
+/// with nothing yet). Of a turn whose message is on a page not read yet, the last of `turns` is that message's.
+pub fn latest_reply(
+    entries: &[crate::state::TranscriptEntry],
+    turns: Option<&[crate::state::TranscriptTurn]>,
+) -> Option<LatestReply> {
+    use crate::reply_turns::{Segment, reply_markdown, segments};
+    let items = crate::transcript_group::group(entries);
+    let Some(Segment::Turn { prompt, items: range }) = segments(&items, entries).pop() else {
+        return None;
+    };
+    let first = prompt.or_else(|| items.get(range.start).map(|item| item.entry()))?;
+    let turn = match prompt {
+        Some(prompt) => entries[prompt].uuid.clone(),
+        None => (turns.and_then(<[_]>::last)).map_or_else(String::new, |turn| turn.uuid.clone()),
+    };
+    Some(LatestReply {
+        turn,
+        text: reply_markdown(&entries[first..]),
+    })
+}
+
 /// Where a view is opened, and with what (WIT's `view-context`): each place fills what is its own and leaves the rest
 /// (`..ViewOpen::default()`). `id`, `narrow` and `settings` are filled in by the host of the views.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -367,6 +401,8 @@ pub struct ViewOpen {
     pub pick: Option<AnswerPick>,
     /// reply-card-end: the reply the view follows.
     pub reply: Option<String>,
+    /// The turn that reply is of ([`LatestReply::turn`]), which its part is not told.
+    pub turn: Option<String>,
     /// file-viewer: the file shown, an absolute path on the working server.
     pub file_path: Option<String>,
     pub attachment: Option<ViewAttachment>,
@@ -446,6 +482,8 @@ pub struct ViewKey {
     pub id: String,
     pub view_for: ViewFor,
     pub params: BTreeMap<String, String>,
+    /// The turn of the reply it follows: the view of another reply is another view.
+    pub turn: Option<String>,
 }
 
 impl ViewKey {
@@ -456,6 +494,7 @@ impl ViewKey {
             id: open.id.clone(),
             view_for: open.view_for.clone(),
             params: open.params.clone(),
+            turn: open.turn.clone(),
         }
     }
 }

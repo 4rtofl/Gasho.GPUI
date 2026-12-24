@@ -96,15 +96,8 @@ fn the_view_of_a_reply_is_in_the_latest_card_alone(app: &mut TestAppContext) {
     let message = json!({"type": "transcript.append", "machine": "m1", "sessionId": "s1", "entries": entries});
     says(&root, message, cx);
     redraw(&root, cx);
-    let (mut closed, second) = (
-        Vec::new(),
-        loop {
-            let wire = sent().expect("another view is asked for");
-            if wire["type"] == "plugin.view.render" && wire["instance"] != first["instance"] {
-                break wire;
-            }
-        },
-    );
+    let second = next(&sent);
+    assert_ne!(second["instance"], first["instance"]);
     assert_eq!(second["view"]["replyText"], "三つめの答えです。");
     assert!(
         cx.debug_bounds("reply-card-end").is_none(),
@@ -114,14 +107,11 @@ fn the_view_of_a_reply_is_in_the_latest_card_alone(app: &mut TestAppContext) {
     redraw(&root, cx);
     let end = cx.debug_bounds("reply-card-end").expect("the view of the new reply");
     assert!(cx.debug_bounds("reply-card").unwrap().contains(&end.center()));
-    root.update(cx, |root, _| {
-        closed.extend(root.live_mut().unwrap().plugin_views.open.keys().cloned());
+    let open = root.update(cx, |root, _| {
+        let views = &root.live_mut().unwrap().plugin_views;
+        views.open.keys().cloned().collect::<Vec<_>>()
     });
-    assert_eq!(
-        closed,
-        [second["instance"].as_str().unwrap()],
-        "the one before is closed"
-    );
+    assert_eq!(open, [second["instance"].as_str().unwrap()], "the one before is closed");
 }
 
 /// 4rtofl/Gasho.GPUI#844 (6): a page at a time too: on the page of the latest reply, and on none before.

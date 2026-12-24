@@ -5,11 +5,12 @@
 //! wasm-plugins in Gasho Canary: the views of plugins of plugin API 2 (`ui/plugin_view.rs`), and, on a computer, the app
 //! parts that draw them.
 
-use gasho_gpui::plugin::PluginAt;
+use gasho_gpui::plugin::{PluginAt, TileSize};
 use gasho_gpui::state::{HubToClient, MachineInfo};
-use gpui::{AnyElement, App, Context, Entity, IntoElement, Pixels, Point, Window};
+use gpui::{AnyElement, App, Context, Div, Entity, FocusHandle, IntoElement, Pixels, Point, Window};
 
 use super::super::dock_panel::Heading;
+use super::super::home::TileOrder;
 use super::super::input::TextInput;
 use super::super::session_tabs::TabSort;
 use super::super::sidebar::items::Item;
@@ -136,9 +137,12 @@ pub(in crate::ui) fn plugin_settings_fields(root: &Root) -> impl Iterator<Item =
 /// A worktree has the plugins' tabs: the one open last opens again as the app starts.
 pub(in crate::ui) const PLUGIN_TABS: bool = true;
 
-/// The screen changed: the views of the panel beside a session and of the worktree's tab follow it.
+/// The screen changed: the views of the panel beside a session, of the worktree's tab, of the home's tiles and of the ends
+/// of the conversation follow it.
 pub(in crate::ui) fn follow_plugin_places(root: &mut Root, cx: &mut Context<Root>) {
     root.follow_plugin_places(cx);
+    root.follow_home_tiles(cx);
+    root.follow_conversation_ends(cx);
 }
 
 /// [`Root`] is being drawn: the keys go to the plugin's panel just opened.
@@ -185,4 +189,48 @@ pub(in crate::ui) fn plugin_tab_page(
     cx: &Context<Root>,
 ) -> AnyElement {
     plugin_view::tab_page(root, live, machine, path, cx)
+}
+
+/// The home's tiles in the order saved, and what to save of one (`ui/plugin_view/tiles.rs`).
+pub(in crate::ui) use plugin_view::tiles::{saved_tiles, tiles_to_save};
+
+/// The plugins' tiles of the home: the size, the id and the tile of each.
+pub(in crate::ui) fn plugin_tiles(
+    live: &Live,
+    order: &TileOrder,
+    cx: &Context<Root>,
+) -> Vec<(TileSize, &'static str, AnyElement)> {
+    plugin_view::tiles::plugin_tiles(live, order, cx)
+}
+
+/// Whether the tile `id` of the home is two rows high.
+pub(in crate::ui) fn tall_home_tile(live: &Live, id: &str) -> bool {
+    plugin_view::tiles::tall_home_tile(live, id)
+}
+
+/// Tab from a control in a plugin's tile, or back from the tile's handle: whether that is all it does.
+pub(in crate::ui) fn tab_in_home_tile(root: &Root, back: bool, window: &mut Window, cx: &mut App) -> bool {
+    root.tab_in_home_tile(back, window, cx)
+}
+
+/// Tab came to a tile's `handle` from before it: whether it goes to what is in the tile instead.
+pub(in crate::ui) fn enter_home_tile(root: &Root, handle: &FocusHandle, window: &mut Window, cx: &mut App) -> bool {
+    root.enter_home_tile(handle, window, cx)
+}
+
+/// The views at the ends of the latest reply and of the open session's conversation, for what draws those.
+pub(in crate::ui) use plugin_view::ends::ConversationEnds;
+
+pub(in crate::ui) fn conversation_ends(root: &Root) -> ConversationEnds {
+    views(root).map(PluginViews::conversation_ends).unwrap_or_default()
+}
+
+/// What the plugins put at the end of the latest reply's card: none while there is nothing in it.
+pub(in crate::ui) fn reply_card_end(ends: &ConversationEnds, cx: &App) -> Option<Div> {
+    ends.of_reply(cx)
+}
+
+/// What the plugins put at the end of the conversation, as [`reply_card_end`].
+pub(in crate::ui) fn conversation_end(ends: &ConversationEnds, cx: &App) -> Option<Div> {
+    ends.of_conversation(cx)
 }

@@ -530,6 +530,8 @@ pub struct TranscriptView<'a> {
     pub(super) cards: Option<reply_card::CardsOf>,
     /// The window is at least 640px wide (Tailwind's `sm:`).
     pub(super) wide: bool,
+    /// What the plugins put at the end of the latest reply's card and of the conversation.
+    pub(super) ends: super::trial::ConversationEnds,
 }
 
 /// A part of the transcript that goes on moving, where it is laid out.
@@ -853,7 +855,7 @@ pub(super) fn render_transcript_area(
         Some(pages) => {
             let cards = view.cards.as_ref();
             session_pages::render(
-                live, detail, &pages, files, cards, view.wide, view.layer, scale, clock, cx,
+                live, detail, &pages, files, cards, view.wide, view.layer, &view.ends, scale, clock, cx,
             )
             .into_any_element()
         }
@@ -1220,6 +1222,7 @@ fn render_transcript(
                         detail,
                         files,
                         pages: None,
+                        ends: Some(&view.ends),
                     };
                     reply_card::render(&turn, body, &drawn, cx)
                 }
@@ -1258,6 +1261,7 @@ fn render_transcript(
         .when_some(view.working.clone(), |b, (work, slot)| {
             b.child(column(working_slot(work, clock.now, scale, slot)).flex_none())
         })
+        .children(super::trial::conversation_end(&view.ends, cx).map(|end| column(end).flex_none()))
         // `pb-12` under the rows, and the message box over the end of the conversation.
         .child(div().flex_none().h(px(32.) + detail.composer_height))
         .scrollbars()

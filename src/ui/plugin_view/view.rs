@@ -32,6 +32,8 @@ const LOADING: &str = "読み込み中…";
 pub(super) enum Said {
     /// It has events to send ([`PluginView::events`]).
     Events,
+    /// What it shows is higher or lower than it was, as laid out last.
+    Resized,
     /// 「もう一度」, after its tree did not come.
     Again,
     /// A button with `confirm` was pressed: the person is asked first.
@@ -222,6 +224,11 @@ impl PluginView {
         false
     }
 
+    /// Whether there is something in it to see, and not only a tree on its way.
+    pub(super) fn shows(&self) -> bool {
+        self.trouble.is_some() || self.tree.as_ref().is_some_and(|tree| !tree.is_empty())
+    }
+
     /// Its text fields.
     pub(super) fn fields(&self) -> Vec<Entity<TextInput>> {
         self.fields.values().map(|field| field.input.clone()).collect()
@@ -274,6 +281,10 @@ impl PluginView {
             fields.insert(key, field);
         }
         self.fields = fields;
+        if tree.is_empty() {
+            // Not drawn, where nothing is to have no room: as high as it is, once something is in it.
+            self.height.set(None);
+        }
         self.tree = Some(tree);
     }
 
@@ -451,7 +462,11 @@ impl Render for PluginView {
                 let now = Some(bounds.size.height);
                 if height.replace(now) != now {
                     window.defer(cx, move |_, cx| {
-                        view.update(cx, |_, cx| cx.notify()).ok();
+                        view.update(cx, |_, cx| {
+                            cx.emit(Said::Resized);
+                            cx.notify();
+                        })
+                        .ok();
                     });
                 }
             },

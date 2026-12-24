@@ -139,7 +139,7 @@ fn openers(live: &Live, place: &str, machine: &str) -> Vec<Opener> {
 
 /// Whether `item` is of `machine`: its daemon part's component is there (one that does not run now has its view say why),
 /// or another of its parts draws it.
-fn drawn_on(live: &Live, item: &Contributed, machine: &str) -> bool {
+pub(super) fn drawn_on(live: &Live, item: &Contributed, machine: &str) -> bool {
     let Some(info) = plugin(live, &item.plugin) else {
         return false;
     };

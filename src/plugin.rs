@@ -130,6 +130,29 @@ pub struct Contribution {
     /// [`OnMachines::Pick`].
     #[serde(default)]
     pub machines: Option<OnMachines>,
+    /// The tile of the home it comes after, of a tile (`homeTile`); none: at the end.
+    #[serde(default)]
+    pub after: Option<String>,
+    /// How large a tile of the home is.
+    #[serde(default)]
+    pub size: TileSize,
+    /// A tile of the home two rows high.
+    #[serde(default)]
+    pub tall: bool,
+}
+
+/// How large a tile of the home is: how many of the grid's columns it takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TileSize {
+    /// A number's.
+    Stat,
+    Medium,
+    Large,
+    /// So is one of a size a newer Gasho has.
+    #[default]
+    #[serde(other)]
+    Small,
 }
 
 /// The working servers a view of no working server's is drawn on, by its daemon part.

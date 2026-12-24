@@ -25,6 +25,7 @@ use gasho_gpui::dashboard::{
 };
 use gasho_gpui::local_time;
 use gasho_gpui::motion::Tween;
+use gasho_gpui::plugin::TileSize as Size;
 use gasho_gpui::reply_turns::{cvp_model_label, cvp_tip, model_cvp, session_cvp};
 use gasho_gpui::state::{
     GashoNotification, MachineHookEvent, MachineInfo, MachineList, Machines, SessionInfo, SessionStatus, TokenDay,
@@ -78,7 +79,7 @@ const TOKEN_KINDS: [(&str, u32); 4] = [
     ("キャッシュからの読み込み", 0xc98500),
 ];
 
-const TILE_IDS: [&str; 12] = [
+pub(super) const TILE_IDS: [&str; 12] = [
     "busy",
     "waiting",
     "idle",
@@ -93,15 +94,19 @@ const TILE_IDS: [&str; 12] = [
     "memory",
 ];
 
-const HEATMAP: &str = "token-heatmap";
+pub(super) const HEATMAP: &str = "token-heatmap";
 
 /// The tiles that take the focus themselves, before the handle they are moved by: the number tiles with a trend, and
 /// the heatmap.
 const FOCUSED_TILES: [&str; 3] = ["sent", "tokens", HEATMAP];
 
 pub(super) struct TileOrder {
-    ids: Vec<&'static str>,
-    focus: HashMap<&'static str, ScrollFocus>,
+    /// The tiles there are, in their first order: [`TILE_IDS`], with those of plugins among them.
+    pub(super) defaults: Vec<&'static str>,
+    /// The order saved, in which one that is no tile now keeps its place.
+    pub(super) saved: Vec<String>,
+    pub(super) ids: Vec<&'static str>,
+    pub(super) focus: HashMap<&'static str, ScrollFocus>,
     /// Of the tiles of [`FOCUSED_TILES`].
     cards: HashMap<&'static str, ScrollFocus>,
     reset: ScrollFocus,
@@ -181,8 +186,11 @@ where
 impl TileOrder {
     pub(super) fn new(saved: &[String], cx: &App) -> Self {
         let focus = || ScrollFocus::new(cx.focus_handle());
+        let saved = super::trial::saved_tiles(saved);
         Self {
-            ids: arrange_tiles(&TILE_IDS, saved),
+            defaults: TILE_IDS.to_vec(),
+            ids: arrange_tiles(&TILE_IDS, &saved),
+            saved,
             focus: TILE_IDS.iter().map(|&id| (id, focus())).collect(),
             cards: FOCUSED_TILES.iter().map(|&id| (id, focus())).collect(),
             reset: focus(),
@@ -308,7 +316,7 @@ fn sent_trend_changes(sent: &[f64], now: f64) -> f64 {
     changes
 }
 
-fn arrange_tiles<'a>(defaults: &[&'a str], saved: &[String]) -> Vec<&'a str> {
+pub(super) fn arrange_tiles<'a>(defaults: &[&'a str], saved: &[String]) -> Vec<&'a str> {
     let mut order = Vec::with_capacity(defaults.len());
     for id in saved {
         if let Some(&id) = defaults.iter().find(|&&known| known == id)
@@ -356,14 +364,6 @@ fn columns(width: f32) -> u16 {
 }
 
 /// The columns a tile takes, by its size.
-#[derive(Clone, Copy)]
-enum Size {
-    Stat,
-    Small,
-    Medium,
-    Large,
-}
-
 fn span(size: Size, columns: u16) -> u16 {
     match (size, columns) {
         (Size::Stat, _) => 1,
@@ -442,7 +442,7 @@ pub fn render_home(
                 .flex_wrap()
                 .items_center()
                 .gap_2()
-                .when(root.home_tiles.ids != TILE_IDS, |b| {
+                .when(root.home_tiles.ids != root.home_tiles.defaults, |b| {
                     b.child(focusable_button(
                         div()
                             .id("home-reset-order")
@@ -674,12 +674,14 @@ pub fn render_home(
             .child(render_memory(live))
             .into_any_element(),
     ));
+    let of_plugins = super::trial::plugin_tiles(live, &root.home_tiles, cx);
+    tiles.extend((of_plugins.into_iter()).map(|(size, id, tile)| (size, false, id, tile)));
 
     // While a tile is dragged, in the order it would be dropped in (gasho-web's `preview`).
     let sort = &root.home_tiles.sort;
     sort.scroll_in(&root.home_scroll);
     let shown = match sort.order(&()) {
-        Some(order) => arrange_tiles(&TILE_IDS, order),
+        Some(order) => arrange_tiles(&root.home_tiles.defaults, order),
         None => root.home_tiles.ids.clone(),
     };
     tiles.sort_by_key(|(_, _, id, _)| shown.iter().position(|other| other == id));
@@ -789,6 +791,7 @@ pub fn render_home(
                 .flex_col()
                 .min_w_0()
                 .col_span(span(size, columns))
+                .when(columns > 2 && super::trial::tall_home_tile(live, id), |b| b.row_span(2))
                 // The notifications' tile shares a row with the sessions' tile, which grows with the sessions
                 // (`self-start`).
                 .when(fit, |b| b.self_start())
@@ -850,21 +853,24 @@ pub fn render_home(
 }
 
 /// A tile under its title, if it has one.
-fn tile(title: Option<(&'static str, &'static str)>) -> gpui::Div {
-    tile_surface().p_4().when_some(title, |b, (name, title)| {
-        b.child(
-            div()
-                .mb_3()
-                .flex()
-                .items_center()
-                .gap_2()
-                .text_size(px(13.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(NEUTRAL_100())
-                .child(icon(name, 16., NEUTRAL_500()))
-                .child(title),
-        )
-    })
+pub(super) fn tile(title: Option<(&'static str, &'static str)>) -> gpui::Div {
+    let title = title.map(|(name, title)| tile_title(Some(name), title));
+    tile_surface().p_4().children(title)
+}
+
+/// A tile's title, after its icon `name`, if it has one.
+pub(super) fn tile_title(name: Option<&'static str>, title: impl Into<SharedString>) -> gpui::Div {
+    let title: SharedString = title.into();
+    div()
+        .mb_3()
+        .flex()
+        .items_center()
+        .gap_2()
+        .text_size(px(13.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(NEUTRAL_100())
+        .children(name.map(|name| icon(name, 16., NEUTRAL_500())))
+        .child(title)
 }
 
 /// The fill of a meter, `share` of its track, which moves as the share changes.
@@ -1269,10 +1275,16 @@ impl Root {
             || self.menu.is_some()
             || self.modal_open()
             || self.sidebar.drawer
-            || self
-                .visible_fields(cx)
-                .iter()
-                .any(|&i| self.focus(i, cx).is_focused(window))
+        {
+            return false;
+        }
+        if super::trial::tab_in_home_tile(self, m.shift, window, cx) {
+            return true;
+        }
+        if self
+            .visible_fields(cx)
+            .iter()
+            .any(|&i| self.focus(i, cx).is_focused(window))
             || self
                 .additional_fields()
                 .any(|field| gpui::Focusable::focus_handle(field.read(cx), cx).is_focused(window))
@@ -1281,7 +1293,7 @@ impl Root {
         }
 
         let buttons = self.home_tiles.buttons.borrow();
-        let stops: Vec<ScrollFocus> = (self.home_tiles.ids != TILE_IDS)
+        let stops: Vec<ScrollFocus> = (self.home_tiles.ids != self.home_tiles.defaults)
             .then_some(&self.home_tiles.reset)
             .into_iter()
             .chain(buttons.of(HEADER))
@@ -1324,7 +1336,7 @@ impl Root {
             if !self.notifications.focus.contains_focused(window, cx) {
                 match round.filter(|_| m.shift) {
                     Some(item) => window.focus(item, cx),
-                    None => edge.focus(None, &self.home_scroll, window, cx),
+                    None => self.tab_to_home_stop(&edge, m.shift, window, cx),
                 }
             }
             focus_ring::moved_by_key(window, cx);
@@ -1334,7 +1346,7 @@ impl Root {
         if let Some(at) = stops.iter().position(|focus| focus.handle.is_focused(window)) {
             let next = if m.shift { at.checked_sub(1) } else { Some(at + 1) };
             if let Some(focus) = next.and_then(|i| stops.get(i)) {
-                focus.focus(None, &self.home_scroll, window, cx);
+                self.tab_to_home_stop(focus, m.shift, window, cx);
                 return true;
             }
             window.focus(&self.focus, cx);
@@ -1356,13 +1368,20 @@ impl Root {
         if !entered {
             match round.filter(|_| left_tiles) {
                 Some(item) => window.focus(item, cx),
-                None => edge.focus(None, &self.home_scroll, window, cx),
+                None => self.tab_to_home_stop(&edge, m.shift, window, cx),
             }
         }
         true
     }
 
-    fn home_tile_key(&mut self, id: &'static str, key: &Keystroke, cx: &mut Context<Self>) {
+    /// Tab came to `stop`, or before it, to what is in the tile it is the handle of.
+    fn tab_to_home_stop(&self, stop: &ScrollFocus, back: bool, window: &mut Window, cx: &mut App) {
+        if back || !super::trial::enter_home_tile(self, &stop.handle, window, cx) {
+            stop.focus(None, &self.home_scroll, window, cx);
+        }
+    }
+
+    pub(super) fn home_tile_key(&mut self, id: &'static str, key: &Keystroke, cx: &mut Context<Self>) {
         if key.modifiers.modified()
             || self.palette.is_some()
             || self.menu.is_some()
@@ -1371,7 +1390,9 @@ impl Root {
         {
             return;
         }
-        let index = self.home_tiles.ids.iter().position(|&tile| tile == id).unwrap();
+        let Some(index) = self.home_tiles.ids.iter().position(|&tile| tile == id) else {
+            return;
+        };
         let to = match key.key.as_str() {
             "left" | "up" => index.checked_sub(1),
             "right" | "down" => Some(index + 1),
@@ -1405,7 +1426,7 @@ impl Root {
         if let Some(dropped) = self.home_tiles.sort.release() {
             let ids: Vec<String> = self.home_tiles.ids.iter().map(|&tile| tile.to_owned()).collect();
             if let Some(next) = dropped.next(&ids) {
-                self.set_home_tile_order(arrange_tiles(&TILE_IDS, &next), cx);
+                self.set_home_tile_order(arrange_tiles(&self.home_tiles.defaults, &next), cx);
             }
             cx.notify();
         }
@@ -1441,7 +1462,11 @@ impl Root {
     }
 
     fn reset_home_tiles(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.set_home_tile_order(TILE_IDS.to_vec(), cx) && self.home_tiles.reset.handle.is_focused(window) {
+        // What is no tile now is forgotten too.
+        let saved = std::mem::take(&mut self.home_tiles.saved);
+        if !self.set_home_tile_order(self.home_tiles.defaults.clone(), cx) {
+            self.home_tiles.saved = saved;
+        } else if self.home_tiles.reset.handle.is_focused(window) {
             window.focus(&self.focus, cx);
         }
     }
@@ -1450,16 +1475,14 @@ impl Root {
         if self.task.is_some() {
             return false;
         }
+        let kept = &self.home_tiles;
+        let tiles = super::trial::tiles_to_save(&order, &kept.defaults, &kept.saved);
         let save = || -> Result<(), String> {
             let path = self.path.as_ref().map_err(Clone::clone)?;
             let mut saved = config::load(path)
                 .map_err(|e| e.to_string())?
                 .ok_or_else(|| "設定ファイルが見つかりません。".to_owned())?;
-            saved.home_tile_order = if order == TILE_IDS {
-                Vec::new()
-            } else {
-                order.iter().map(|&id| id.to_owned()).collect()
-            };
+            saved.home_tile_order.clone_from(&tiles);
             config::save(path, &saved).map_err(|e| e.to_string())
         };
         let result = save();
@@ -1469,6 +1492,7 @@ impl Root {
             return false;
         }
         self.home_tiles.ids = order;
+        self.home_tiles.saved = tiles;
         true
     }
 }

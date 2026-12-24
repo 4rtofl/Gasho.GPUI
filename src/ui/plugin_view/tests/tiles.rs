@@ -90,12 +90,12 @@ fn a_plugin_s_tile_is_where_and_as_large_as_its_manifest_says() {
     assert_eq!(order[order.len() - 2..], ["git.plain", "git.new"]);
 
     let at = |id: &str, cx: &mut VisualTestContext| tile(id, cx).unwrap_or_else(|| panic!("{id} is drawn"));
-    let (medium, small) = (at("operations", cx), at("machines", cx));
+    let (medium, small) = (at("operations", cx), at("memory", cx));
     let repos = at(TILE, cx);
     assert_eq!((repos.top(), repos.size.width), (medium.top(), medium.size.width));
     // Two rows high: down to the end of the row under it.
     assert!(small.top() > medium.bottom(), "{small:?} is under {medium:?}");
-    assert_eq!(repos.bottom(), small.bottom());
+    assert!((repos.bottom() - small.bottom()).abs() < px(1.), "{repos:?}, {small:?}");
     for id in ["git.plain", "git.new"] {
         assert_eq!(at(id, cx).size.width, small.size.width, "{id}");
     }

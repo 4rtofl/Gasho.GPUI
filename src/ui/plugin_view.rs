@@ -5,8 +5,9 @@
 //! The host of the views of plugins of plugin API 2 in Gasho Canary (the trial feature wasm-plugins,
 //! 4rtofl/Gasho.Epic#1177): any number of them open at once, each a gpui view of its own ([`PluginView`]) with its tree,
 //! what the person did in it, its fields and its focus, drawn again by itself alone. gasho-gpui's screens put them where
-//! gasho-plugin.json `wasm.contributes` says: the bubble of a reply's text picked ([`bubble`]), and the panel beside a
-//! session and the tabs of a worktree ([`panels`]).
+//! gasho-plugin.json `wasm.contributes` says: the bubble of a reply's text picked ([`bubble`]), the panel beside a
+//! session and the tabs of a worktree ([`panels`]), the plugins' pages and settings ([`pages`]), the tiles of the home
+//! ([`tiles`]), and the ends of the latest reply and of the conversation ([`ends`]).
 //!
 //! A place of the screen:
 //!
@@ -30,12 +31,14 @@
 //! or the panel, and a list open in a view first ([`PluginView::close_inner`]).
 
 mod bubble;
+pub(super) mod ends;
 mod layer;
 pub(super) mod pages;
 mod panels;
 mod screen;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
+pub(super) mod tiles;
 mod view;
 
 /// The app parts of the plugins, and their answers.
@@ -103,6 +106,7 @@ pub(super) struct Views {
     pages: pages::Pages,
     toasts: screen::Toasts,
     places: panels::Places,
+    ends: ends::Ends,
     layer: Option<Entity<Layer>>,
 }
 
@@ -282,7 +286,7 @@ impl Root {
         if kept.is_none() {
             leave_part(live, view.read(cx));
         }
-        view.update(cx, |view, cx| match kept {
+        let another = view.update(cx, |view, cx| match kept {
             Some(at) => {
                 view.parts = ViewParts { sources, at };
                 false
@@ -291,7 +295,11 @@ impl Root {
                 view.part_changed(ViewParts::new(sources), why, cx);
                 view.parts.current().is_some()
             }
-        })
+        });
+        if kept.is_none() {
+            self.plugin_view_shows(&view, cx);
+        }
+        another
     }
 
     /// Asks the part that draws the view for its tree: once more after the one on its way, if one is.
@@ -375,13 +383,13 @@ impl Root {
             return;
         };
         let next = view.update(cx, |view, cx| view.tree_said(n, tree, cx));
-        let view = view.read(cx);
         if let Some(held) = live.plugin_views.open.get_mut(instance) {
-            held.fields = view.fields();
+            held.fields = view.read(cx).fields();
         }
         if next == Next::OtherPart {
-            live.plugin_views.apps.close(&view.key.plugin, instance);
+            live.plugin_views.apps.close(&view.read(cx).key.plugin, instance);
         }
+        self.plugin_view_shows(&view, cx);
         if next != Next::Nothing {
             self.draw_plugin_view(instance, cx);
         }
@@ -395,6 +403,7 @@ impl Root {
         match said {
             Said::Events => self.send_plugin_events(&instance, cx),
             Said::Again => self.draw_plugin_view(&instance, cx),
+            Said::Resized => self.follow_end_of(&view, cx),
             Said::Ask(asked) => {
                 if self
                     .live_mut()

@@ -4,11 +4,12 @@
 
 //! No wasm-plugins, in Gasho.
 
-use gasho_gpui::plugin::PluginAt;
+use gasho_gpui::plugin::{PluginAt, TileSize};
 use gasho_gpui::state::{HubToClient, MachineInfo};
-use gpui::{AnyElement, App, Context, Empty, Entity, IntoElement, Pixels, Point, Window};
+use gpui::{AnyElement, App, Context, Div, Empty, Entity, FocusHandle, IntoElement, Pixels, Point, Window};
 
 use super::super::dock_panel::Heading;
+use super::super::home::TileOrder;
 use super::super::input::TextInput;
 use super::super::session_tabs::TabSort;
 use super::super::sidebar::items::Item;
@@ -138,4 +139,52 @@ pub(in crate::ui) fn plugin_panel_heading(_: &Root, at: &PluginAt) -> Heading {
 
 pub(in crate::ui) fn plugin_tab_page(_: &Root, _: &Live, _: &str, _: &str, _: &Context<Root>) -> AnyElement {
     Empty.into_any_element()
+}
+
+/// The home's tiles are Gasho's own: saved in their order, unless it is the first one.
+pub(in crate::ui) fn saved_tiles(saved: &[String]) -> Vec<String> {
+    saved.to_vec()
+}
+
+pub(in crate::ui) fn tiles_to_save(order: &[&'static str], defaults: &[&'static str], _: &[String]) -> Vec<String> {
+    if order == defaults {
+        return Vec::new();
+    }
+    order.iter().map(|&id| id.to_owned()).collect()
+}
+
+pub(in crate::ui) fn plugin_tiles(
+    _: &Live,
+    _: &TileOrder,
+    _: &Context<Root>,
+) -> Vec<(TileSize, &'static str, AnyElement)> {
+    Vec::new()
+}
+
+pub(in crate::ui) fn tall_home_tile(_: &Live, _: &str) -> bool {
+    false
+}
+
+pub(in crate::ui) fn tab_in_home_tile(_: &Root, _back: bool, _: &mut Window, _: &mut App) -> bool {
+    false
+}
+
+pub(in crate::ui) fn enter_home_tile(_: &Root, _: &FocusHandle, _: &mut Window, _: &mut App) -> bool {
+    false
+}
+
+/// Nothing at the end of a reply or of the conversation.
+#[derive(Default)]
+pub(in crate::ui) struct ConversationEnds;
+
+pub(in crate::ui) fn conversation_ends(_: &Root) -> ConversationEnds {
+    ConversationEnds
+}
+
+pub(in crate::ui) fn reply_card_end(_: &ConversationEnds, _: &App) -> Option<Div> {
+    None
+}
+
+pub(in crate::ui) fn conversation_end(_: &ConversationEnds, _: &App) -> Option<Div> {
+    None
 }

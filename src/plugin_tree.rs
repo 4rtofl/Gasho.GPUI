@@ -723,6 +723,12 @@ impl Tree {
         self.nodes.len().checked_sub(1)
     }
 
+    /// Whether there is nothing in it to see: no part, or none but those that only lay out others.
+    pub fn is_empty(&self) -> bool {
+        let lays_out = |part: &Part| matches!(part, Part::Stack { .. } | Part::Scroll { .. } | Part::Rows(_));
+        self.nodes.iter().all(|node| lays_out(&node.part))
+    }
+
     /// The name a node's state is kept by: its key, or else its place (which a tree that changes its shape moves).
     pub fn state_key(&self, id: NodeId) -> String {
         match self.nodes.get(id).and_then(|n| n.key.as_deref()) {

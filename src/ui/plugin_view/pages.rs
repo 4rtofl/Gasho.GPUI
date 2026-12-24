@@ -42,14 +42,17 @@ const PICKER: f32 = 220.;
 
 /// The places of this file, each of which shows one thing at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum At {
+pub(super) enum At {
     Page,
     Panel,
     /// In a plugin's detail.
     Settings,
+    /// A tile of the home, by its id ([`super::tiles`]).
+    Tile(&'static str),
 }
 
 impl At {
+    /// Those there is one of.
     const ALL: [Self; 3] = [Self::Page, Self::Panel, Self::Settings];
 
     /// Its key in gasho-plugin.json `wasm.contributes`.
@@ -58,6 +61,7 @@ impl At {
             Self::Page => "page",
             Self::Panel => "pagePanel",
             Self::Settings => "settings",
+            Self::Tile(_) => "homeTile",
         }
     }
 
@@ -67,6 +71,7 @@ impl At {
             Self::Page => "plugin-page",
             Self::Panel => "plugin-page-panel",
             Self::Settings => "plugin-settings-view",
+            Self::Tile(id) => id,
         }
     }
 
@@ -76,17 +81,18 @@ impl At {
             Self::Page => "このページはありません。",
             Self::Panel => "このパネルはありません。",
             Self::Settings => "設定の画面はありません。",
+            Self::Tile(_) => "このタイルはありません。",
         }
     }
 }
 
 /// What is open at a place.
 #[derive(Clone, Debug, PartialEq)]
-struct Of {
-    plugin: String,
+pub(super) struct Of {
+    pub(super) plugin: String,
     /// The contribution's id; none for every one of the place.
-    id: Option<String>,
-    params: BTreeMap<String, String>,
+    pub(super) id: Option<String>,
+    pub(super) params: BTreeMap<String, String>,
 }
 
 /// A view of a place: a contribution, on a working server for the daemon part's.
@@ -111,26 +117,26 @@ impl One {
 
 /// What a place shows, as the plugins and the working servers stand.
 #[derive(Clone, Debug, Default, PartialEq)]
-struct Plan {
+pub(super) struct Plan {
     title: String,
     views: Vec<One>,
     /// The working servers to pick from, by id and name, while there are several, and the one picked.
     machines: Vec<(String, String)>,
     picked: Option<String>,
     /// Why there is nothing to show.
-    why: Option<String>,
+    pub(super) why: Option<String>,
 }
 
 /// A place with something open, and its views.
-struct Placed {
+pub(super) struct Placed {
     of: Of,
-    plan: Plan,
+    pub(super) plan: Plan,
     /// The views of the plan, in its order, each with what is over it.
-    views: Vec<(Option<SharedString>, Entity<PluginView>)>,
+    pub(super) views: Vec<(Option<SharedString>, Entity<PluginView>)>,
     /// Where [`Root`] keeps its room, and what scrolls it there.
     spot: Spot,
     scroll: ScrollHandle,
-    stops: Stops,
+    pub(super) stops: Stops,
 }
 
 impl Placed {
@@ -146,12 +152,12 @@ impl Placed {
     }
 
     /// Whether the select of the working server is drawn.
-    fn picks(&self) -> bool {
+    pub(super) fn picks(&self) -> bool {
         self.plan.machines.len() > 1
     }
 
     /// The select of the working server, the views and what is over them, or why there are none.
-    fn body(&self, at: At, root: &WeakEntity<Root>, cx: &App) -> gpui::Div {
+    pub(super) fn body(&self, at: At, root: &WeakEntity<Root>, cx: &App) -> gpui::Div {
         let picker = self.picks().then(|| {
             let options = (self.plan.machines.iter())
                 .map(|(_, name)| SelectOption::new(name.clone()))
@@ -204,20 +210,25 @@ impl Placed {
     }
 }
 
-/// What the pages, their panels and the plugins' settings have open.
+/// What the pages, their panels, the plugins' settings and the tiles of the home have open.
 #[derive(Default)]
 pub(super) struct Pages {
     page: Option<Placed>,
     panel: Option<Placed>,
     settings: Option<Placed>,
+    /// The tiles by their ids, while the home is on the screen; and those that had nothing in them last, which are not
+    /// there until something is ([`super::tiles`]).
+    pub(super) tiles: BTreeMap<&'static str, Option<Placed>>,
+    pub(super) blank: BTreeSet<&'static str>,
 }
 
 impl Pages {
-    fn at(&self, at: At) -> Option<&Placed> {
+    pub(super) fn at(&self, at: At) -> Option<&Placed> {
         match at {
             At::Page => self.page.as_ref(),
             At::Panel => self.panel.as_ref(),
             At::Settings => self.settings.as_ref(),
+            At::Tile(id) => self.tiles.get(id)?.as_ref(),
         }
     }
 
@@ -226,6 +237,7 @@ impl Pages {
             At::Page => &mut self.page,
             At::Panel => &mut self.panel,
             At::Settings => &mut self.settings,
+            At::Tile(id) => self.tiles.entry(id).or_default(),
         }
     }
 
@@ -234,6 +246,7 @@ impl Pages {
         At::ALL
             .into_iter()
             .filter_map(|at| self.at(at))
+            .chain(self.tiles.values().flatten())
             .any(|placed| placed.picks() && placed.stops.focused(window))
     }
 
@@ -246,6 +259,9 @@ impl Pages {
 
 /// What is open at `at`, as the screen says.
 fn open_at(live: &Live, at: At) -> Option<Of> {
+    if let At::Tile(id) = at {
+        return super::tiles::open_at(live, id);
+    }
     match (at, &live.route, &live.dialog) {
         (At::Page, Route::Plugin(place), _) => Some(Of {
             plugin: place.plugin.clone(),
@@ -352,8 +368,13 @@ impl Root {
     /// Opens the views of the page, the panel and the settings that the screen has open, and closes those of what it
     /// has not.
     pub(super) fn sync_plugin_pages(&mut self, cx: &mut Context<Self>) {
+        self.sync_plugin_places(At::ALL, cx);
+    }
+
+    /// So it does for `places`.
+    pub(super) fn sync_plugin_places(&mut self, places: impl IntoIterator<Item = At>, cx: &mut Context<Self>) {
         let mut changed = false;
-        for at in At::ALL {
+        for at in places {
             let Some(live) = self.live_mut() else { return };
             if stale(live, at) {
                 self.sync_plugin_place(at, cx);
@@ -377,6 +398,9 @@ impl Root {
             let mut placed = before
                 .filter(|placed| placed.of == of)
                 .unwrap_or_else(|| Placed::new(of));
+            if matches!(at, At::Tile(_)) {
+                placed.scroll = self.home_scroll.clone();
+            }
             placed.plan = plan(live, at, &placed.of, placed.plan.picked.as_deref());
             placed.views.clear();
             for one in &placed.plan.views {
@@ -437,7 +461,7 @@ impl Root {
         };
         if let Some((id, _)) = placed.plan.machines.get(i) {
             placed.plan.picked = Some(id.clone());
-            self.sync_plugin_pages(cx);
+            self.sync_plugin_places([at], cx);
         }
     }
 }
@@ -773,12 +797,12 @@ fn item_id(plugin: &str, page: &str) -> String {
     format!("plugin:{plugin}:{page}")
 }
 
-/// The ids and the labels of the plugins' items ([`kept`]).
+/// The ids and the labels of the plugins' items, and the ids of their tiles ([`kept`]).
 static KEPT: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
 
-/// `text`, kept as long as the app runs, once: the sidebar's items are known by such texts, and those of the plugins are
+/// `text`, kept as long as the app runs, once: the sidebar's items and the home's tiles are known by such texts, and those of the plugins are
 /// a few, of the plugins installed.
-fn kept(text: &str) -> &'static str {
+pub(super) fn kept(text: &str) -> &'static str {
     let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(text) = kept.get(text).copied() {
         return text;

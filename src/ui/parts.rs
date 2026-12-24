@@ -725,6 +725,7 @@ fn draw_conversation(root: &mut Root, window: &mut Window, cx: &mut Context<Root
         layer: Some(&root.parts.conversation_motion),
         cards: reply_card::cards_of(live),
         wide: window.viewport_size().width >= gpui::px(reply_card::WIDE),
+        ends: super::trial::conversation_ends(root),
     };
     let clock = Clock::new(now_ms());
     let area = detail::render_transcript_area(live, detail, &view, &clock, cx);
