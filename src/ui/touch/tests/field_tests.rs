@@ -271,12 +271,21 @@ fn a_long_press_on_the_registration_s_code_opens_nothing_on_a_device_not_used_by
     assert!(cx.debug_bounds("input-menu").is_none());
 }
 
-/// The window with a reply's table of 30 rows low in it, far down a page.
+/// The window with a reply's table of 30 rows far down a page.
 fn with_table(app: &mut TestAppContext, touch: bool) -> (Entity<Root>, &mut VisualTestContext) {
     let rows: Vec<Value> = (0..30).map(|i| json!({"name": format!("行 {i}"), "n": i})).collect();
     let block = json!({"component": "data-table", "rows": rows, "columns": [
         {"key": "name", "label": "名前", "type": "text"}, {"key": "n", "label": "数", "type": "number"},
     ]});
+    with_figure(app, touch, &block)
+}
+
+/// The window with the figure of `block` far down a page.
+pub(super) fn with_figure<'a>(
+    app: &'a mut TestAppContext,
+    touch: bool,
+    block: &Value,
+) -> (Entity<Root>, &'a mut VisualTestContext) {
     let above: String = (0..40).map(|i| format!("段落 {i}\n\n")).collect();
     let below: String = (0..40).map(|i| format!("\n段落 {i}\n")).collect();
     let reply = format!("{above}```gasho-ui\n{block}\n```\n{below}");
@@ -296,7 +305,7 @@ fn with_table(app: &mut TestAppContext, touch: bool) -> (Entity<Root>, &mut Visu
 }
 
 /// The page scrolled for `selector` to be at `top`.
-fn page_to(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &str, top: f32) {
+pub(super) fn page_to(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &str, top: f32) {
     let by = px(top) - laid(cx, selector).top();
     root.read_with(cx, |root, _| {
         let scroll = &root.detail_ref().expect("the session is open").paging.scroll;
@@ -350,6 +359,25 @@ fn a_reply_s_table_is_searched_over_the_keyboard_and_pasted_into_by_a_long_press
     tap(cx, at);
     settle(&root, cx);
     assert!((high(&root, cx) - all).abs() < px(20.), "every row is back");
+}
+
+// 完了の条件 10, of 4rtofl/Gasho.GPUI#829's search too: what egpui's own does by a finger, the app's does.
+#[test]
+fn a_reply_s_table_with_no_row_that_says_the_words_has_a_button_to_clear_them() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = with_table(&mut app, true);
+    page_to(&root, cx, "table-search", 300.);
+    let at = laid(cx, "table-search").center();
+    tap(cx, at);
+    settle(&root, cx);
+    assert!(cx.debug_bounds("table-search-clear").is_none());
+    cx.simulate_input("どこにも無い");
+    settle(&root, cx);
+    page_to(&root, cx, "table-search", 300.);
+    let at = laid(cx, "table-search-clear").center();
+    tap(cx, at);
+    settle(&root, cx);
+    assert!(cx.debug_bounds("table-search-clear").is_none(), "the rows are back");
 }
 
 // 完了の条件 10, of 2 and 5: egpui's own search.

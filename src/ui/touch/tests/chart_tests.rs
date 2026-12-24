@@ -1,0 +1,130 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! 完了の条件 9 of the figures of a reply (4rtofl/Gasho.GPUI#829): what a touch on one tells stays until something else
+//! is touched, or the page is scrolled.
+
+use std::sync::Arc;
+
+use super::super::super::detail::layer_tests::Written;
+use super::field_tests::{page_to, with_figure};
+use super::list_tests::moved;
+use super::*;
+
+/// Where nothing is, beside the page's text.
+fn elsewhere(figure: Bounds<Pixels>) -> Point<Pixels> {
+    point(px(WIDTH - 3.), figure.top() - px(30.))
+}
+
+fn pointer(cx: &mut VisualTestContext) -> Point<Pixels> {
+    cx.update(|window, _| window.mouse_position())
+}
+
+/// The figure of `block`, drawn in the middle of the window.
+fn figure(root: &Entity<Root>, cx: &mut VisualTestContext, block: &Value) -> Bounds<Pixels> {
+    let selector = format!("figure-{}", block["component"].as_str().expect("a component"));
+    page_to(root, cx, &selector, 300.);
+    laid(cx, &selector)
+}
+
+fn bar_chart() -> Value {
+    json!({"component": "bar-chart", "title": "見本", "series": [{"key": "a", "label": "A"}],
+        "data": [{"label": "1月", "a": 2500}, {"label": "2月", "a": 5731}, {"label": "3月", "a": 8300}]})
+}
+
+fn traffic_card() -> Value {
+    let point = |label: &str, web: u32| json!({"label": label, "values": {"web": web}});
+    json!({"component": "traffic-card", "title": "見本", "channels": [{"id": "web", "label": "Web"}],
+        "ranges": [{"id": "d", "label": "日", "points": [point("1日", 2500), point("2日", 5731), point("3日", 8300)]}]})
+}
+
+fn earnings() -> Value {
+    json!({"component": "earnings", "title": "見本", "periods": [{"id": "m", "label": "月", "trend": [2500, 5731, 8300],
+        "sources": [{"id": "a", "label": "A", "amount": 30000}]}]})
+}
+
+#[test]
+fn a_figure_keeps_the_pointer_where_it_was_touched_until_something_else_is() {
+    let away = point(px(-1.), px(-1.));
+    for block in [
+        bar_chart(),
+        traffic_card(),
+        earnings(),
+        json!({"component": "funnel-chart", "title": "見本",
+            "stages": [{"label": "訪問", "value": 100}, {"label": "登録", "value": 40}]}),
+        json!({"component": "interactive-area-chart", "title": "見本",
+            "ranges": {"7日": [{"date": "2026-12-01", "value": 3}, {"date": "2026-12-02", "value": 5}]}}),
+        json!({"component": "activity-heatmap", "title": "見本",
+            "days": [{"date": "2026-11-12", "value": 1}, {"date": "2026-12-12", "value": 8}]}),
+    ] {
+        let mut app = TestAppContext::single();
+        let (root, cx) = with_figure(&mut app, true, &block);
+        let bounds = figure(&root, cx, &block);
+        let at = bounds.center();
+        assert!(at.y < laid(cx, "composer-column").top(), "{bounds:?} of {block}");
+        tap(cx, at);
+        settle(&root, cx);
+        assert_eq!(pointer(cx), at, "{block}");
+        tap(cx, elsewhere(bounds));
+        settle(&root, cx);
+        assert_eq!(pointer(cx), away, "something else touched: {block}");
+
+        tap(cx, at);
+        settle(&root, cx);
+        assert_eq!(pointer(cx), at, "again: {block}");
+        moved(cx, true, at, point(px(0.), px(-60.)));
+        settle(&root, cx);
+        assert_eq!(pointer(cx), away, "scrolled: {block}");
+    }
+}
+
+// The rows of a table are lit under the pointer, and tell nothing more.
+#[test]
+fn a_table_of_a_reply_is_left_unlit_as_it_is_touched() {
+    let block = json!({"component": "data-table", "title": "見本", "rows": [{"n": 1}, {"n": 2}],
+        "columns": [{"key": "n", "label": "数", "type": "number"}]});
+    let mut app = TestAppContext::single();
+    let (root, cx) = with_figure(&mut app, true, &block);
+    let at = figure(&root, cx, &block).center();
+    tap(cx, at);
+    settle(&root, cx);
+    assert_eq!(pointer(cx), point(px(-1.), px(-1.)));
+}
+
+#[test]
+fn what_a_touch_on_a_chart_tells_stays_until_something_else_is_touched() {
+    const VALUE: &str = "5,731";
+
+    for block in [bar_chart(), traffic_card(), earnings()] {
+        let written = Arc::new(Written::default());
+        let mut app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
+        let (root, cx) = with_figure(&mut app, true, &block);
+        let bounds = figure(&root, cx, &block);
+        assert!(!written.says(VALUE), "before it is touched: {block}");
+        // The value is the middle one of three; the part of the chart that takes the finger is somewhere down it.
+        let mut told = (2..19).map(|i| point(bounds.center().x, bounds.top() + bounds.size.height * (i as f32 / 20.)));
+        let at = told
+            .into_iter()
+            .find(|&at| {
+                tap(cx, at);
+                settle(&root, cx);
+                written.says(VALUE)
+            })
+            .unwrap_or_else(|| panic!("a touch tells nothing: {block}"));
+
+        // gpui lays out a line once while it goes on being drawn.
+        written.clear();
+        settle(&root, cx);
+        tap(cx, at);
+        settle(&root, cx);
+        assert!(!written.says(VALUE), "it was told all along: {block}");
+
+        tap(cx, elsewhere(bounds));
+        settle(&root, cx);
+        written.clear();
+        tap(cx, at);
+        settle(&root, cx);
+        assert!(written.says(VALUE), "it had gone, and is told anew: {block}");
+    }
+}

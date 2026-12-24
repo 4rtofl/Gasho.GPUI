@@ -36,8 +36,10 @@ use super::super::{
 };
 use super::{asked_for_test, set_for_test};
 
+mod chart_tests;
 mod field_tests;
 mod list_tests;
+mod peek_tests;
 mod session_tests;
 
 const WIDTH: f32 = 402.;

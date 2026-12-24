@@ -5203,6 +5203,12 @@ pub(super) mod layer_tests {
             self.0.lock().expect("not poisoned").iter().any(|line| line == text)
         }
 
+        /// Whether a line with `part` in it was drawn.
+        #[cfg(feature = "canary")]
+        pub(in crate::ui) fn says(&self, part: &str) -> bool {
+            (self.0.lock().expect("not poisoned").iter()).any(|line| line.contains(part))
+        }
+
         /// Forgets what was drawn so far.
         pub(in crate::ui) fn clear(&self) {
             self.0.lock().expect("not poisoned").clear();
