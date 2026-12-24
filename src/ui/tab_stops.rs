@@ -342,7 +342,8 @@ impl Root {
             || m.platform
             || m.function
             // From the sidebar, which every screen has, to the screen beside it. The Reactions' goes as a session's.
-            || !((tabs_controls(&live.route) && !self.reactions_open()) || self.sidebar.stops.focused(window))
+            || !((tabs_controls(&live.route) && !self.reactions_open()) || self.sidebar.stops.focused(window)
+                || self.updates.stops.focused(window))
             || self.modal_open()
             || self.palette.is_some()
             || self.menu.is_some()
@@ -432,6 +433,7 @@ impl Root {
             })
         };
         (self.accounts.open && self.accounts.has_focus(window, cx))
+            || self.updates.stops.focused(window)
             || (!self.sidebar.narrow && self.sidebar.stops.focused(window))
             // The button that opens the drawer, which gives the keys back as it does.
             || (self.sidebar.narrow
@@ -441,10 +443,12 @@ impl Root {
                 && self.tab_sort.stops.focused(window))
             || self.open_history().is_some_and(|history| history.stops.focused(window))
             || (plugin_detail
-                && grid
+                && (grid
                     .detail_focus
                     .as_ref()
-                    .is_some_and(|f| f.contains_focused(window, cx)))
+                    .is_some_and(|f| f.contains_focused(window, cx))
+                    // The menu of its split button, before it is drawn.
+                    || super::split_button::menu_open()))
             || (live.detail.as_ref()).is_some_and(|detail| detail.viewing() && detail.viewer_stops.focused(window))
             || match live.route {
                 Route::Devices => self.devices.stops.focused(window),
@@ -605,6 +609,7 @@ impl Root {
             ("sidebar", &self.sidebar.stops),
             ("tabs", &self.tab_sort.stops),
             ("files", &self.files.stops),
+            ("updates", &self.updates.stops),
         ];
         for (name, stops) in screens {
             if let Some(id) = stops.focused_id(window) {

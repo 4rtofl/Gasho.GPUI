@@ -18,6 +18,7 @@ use super::anim::{HoverColors, HoverColorsExt, Listeners};
 use super::composer::picker_face;
 use super::settings::agent_effort_name;
 use super::theme::*;
+use super::touch;
 
 /// The width of the popover (`w-72`), its padding (`p-3`), and the slider's thumb (`size-4`).
 const WIDTH: f32 = 288.;
@@ -175,7 +176,7 @@ pub(super) fn render(slider: &Slider, change: Change, on: &Listeners<Root>) -> i
             .on_click(click(i))
             .child(level.name.clone())
     });
-    deferred(
+    deferred(touch::fit(
         div()
             .id("effort-slider")
             .debug_selector(|| "effort-slider".into())
@@ -253,7 +254,8 @@ pub(super) fn render(slider: &Slider, change: Change, on: &Listeners<Root>) -> i
                     .children(zones.into_iter().flatten()),
             )
             .child(div().mt(px(6.)).flex().justify_between().children(labels)),
-    )
+        8.,
+    ))
     .with_priority(1)
 }
 

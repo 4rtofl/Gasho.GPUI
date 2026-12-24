@@ -6,6 +6,7 @@
 //! column in the middle, the message box floating under it, and the footer.
 
 use crate::ui::theme::rgb;
+use crate::ui::touch::ScrollsDown as _;
 use gasho_gpui::attachment::{MessagePart, message_parts, sent_attachment};
 use gasho_gpui::emoji;
 use gasho_gpui::image_view::{self, is_attached_image};
@@ -34,7 +35,9 @@ use std::hash::{BuildHasher, RandomState};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use web_time::Instant;
 
 use super::anim::{self, GroupHoverExt, GroupLit, HoverColors, HoverColorsExt, Motion, Slots, TransitionExt, Turn};
 use super::clock::Clock;
@@ -653,7 +656,10 @@ pub(super) fn render_conversation(
             )
         });
     if paged {
-        return conversation.child(composer);
+        return match super::touch::prompt::area() {
+            Some(area) => conversation.relative().child(area).child(composer),
+            None => conversation.child(composer),
+        };
     }
     let known = detail.composer_height;
     let root = cx.entity().downgrade();
@@ -675,7 +681,8 @@ pub(super) fn render_conversation(
                 .left_0()
                 .right(px(THICKNESS))
                 .bottom_0()
-                .block_mouse_except_scroll(),
+                .block_mouse_except_scroll()
+                .on_mouse_down(MouseButton::Left, cx.listener(Root::press_over_conversation)),
         )
         .child(behind_composer())
         .child(composer)
@@ -695,7 +702,10 @@ pub(super) fn render_conversation(
             .absolute()
             .inset_0(),
         );
-    conversation.relative().child(footer)
+    conversation
+        .relative()
+        .children(super::touch::prompt::area())
+        .child(footer)
 }
 
 /// How far the conversation goes on under the message box's top: [`PAGE_UNDER_COMPOSER`] while it is shown in pages
@@ -1135,7 +1145,7 @@ fn render_transcript(
         .track_scroll(&detail.scroll)
         .flex_1()
         .min_h_0()
-        .overflow_y_scroll()
+        .scroll_down()
         .flex()
         .flex_col()
         .items_center()
@@ -1393,7 +1403,8 @@ fn render_sent_prompts(
                     .bounds_for_item(row)
                     .expect("sent prompt is a transcript row");
                 (row.top() - viewport.top(), row.bottom() - viewport.top())
-            });
+            })
+            .filter(|_| !super::touch::prompt::fills());
             if reading.is_none() && open {
                 let root = root.clone();
                 cx.defer(move |cx| {
@@ -1500,7 +1511,9 @@ fn render_sent_prompts(
             window.defer_draw(
                 overlay,
                 point(bounds.left() + (bounds.size.width - width) / 2., pill_top),
-                1,
+                // On a device used by touch, what opens over the message box reaches it once the keyboard is up, and is
+                // drawn over it.
+                if super::touch::on() { 0 } else { 1 },
                 None,
             );
 
@@ -1510,13 +1523,13 @@ fn render_sent_prompts(
             // Radix's menu, `sideOffset={6}` under the pill and `align="center"` on it, kept 12px inside the window
             // (`collisionPadding={12}`): `w-[min(36rem,calc(100vw-24px))]`,
             // `max-h-[min(24rem,var(--radix-dropdown-menu-content-available-height))]`.
-            let window_size = window.viewport_size();
-            let menu_width = px(576.).min(window_size.width - px(24.)).max(px(0.));
+            let seen = super::touch::visible(window);
+            let menu_width = px(576.).min(seen.size.width - px(24.)).max(px(0.));
             let menu_top = pill_top + pill_height + px(6.);
-            let max_height = px(384.).min(window_size.height - menu_top - px(12.)).max(px(0.));
+            let max_height = px(384.).min(seen.bottom() - menu_top - px(12.)).max(px(0.));
             let menu_left = (bounds.left() + (bounds.size.width - menu_width) / 2.)
-                .min(window_size.width - px(12.) - menu_width)
-                .max(px(12.));
+                .min(seen.right() - px(12.) - menu_width)
+                .max(seen.left() + px(12.));
             let current = sent.len() - 1 - active;
             let dismiss_root = root.clone();
             let face = div()
@@ -1542,10 +1555,11 @@ fn render_sent_prompts(
                         }
                     })
                     .id("sent-prompts-menu")
+                    .debug_selector(|| "sent-prompts-menu".into())
                     .flex()
                     .flex_col()
                     .max_h(max_height)
-                    .overflow_y_scroll()
+                    .scroll_down()
                     .track_scroll(&list)
                     .p_1p5()
                     // The face draws the border: this keeps its place.
@@ -2645,7 +2659,7 @@ fn shell_card(
                     div()
                         .id(SharedString::from(key.to_owned()))
                         .max_h(px(320.))
-                        .overflow_y_scroll()
+                        .scroll_down()
                         .track_scroll(&scroll)
                         .px(px(14.))
                         .py(px(10.))
@@ -2749,7 +2763,7 @@ fn render_compaction(
                     .id(SharedString::from(format!("{key}-body")))
                     .debug_selector(|| "compaction-summary".into())
                     .max_h(px(384.))
-                    .overflow_y_scroll()
+                    .scroll_down()
                     .track_scroll(&scroll)
                     .px(px(14.))
                     .py(px(10.))
@@ -3280,7 +3294,7 @@ pub(super) fn fold_text(id: String, text: &str, picks: &TextPicks, scale: f32) -
     div()
         .id(id)
         .max_h(px(320.))
-        .overflow_y_scroll()
+        .scroll_down()
         .track_scroll(&scroll)
         .font_family(MONO)
         .text_size(chat_px(11., scale))
@@ -4076,15 +4090,18 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
         });
     enter::backdrop(
         "viewer-backdrop",
-        div()
-            .id("viewer")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .flex()
-            .flex_col()
-            .text_color(rgb(0xffffff))
-            .child(enter::fade_in("viewer-enter", shown)),
+        super::touch::to_edges(
+            div()
+                .id("viewer")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .flex()
+                .flex_col()
+                .text_color(rgb(0xffffff))
+                .child(enter::fade_in("viewer-enter", shown)),
+            px(0.),
+        ),
         rgba(0x000000e6),
     )
 }
@@ -5184,6 +5201,12 @@ pub(super) mod layer_tests {
         /// Whether `text` was drawn, as a line or as lines cut where it wraps.
         pub(in crate::ui) fn drew(&self, text: &str) -> bool {
             self.0.lock().expect("not poisoned").iter().any(|line| line == text)
+        }
+
+        /// Whether a line with `part` in it was drawn.
+        #[cfg(feature = "canary")]
+        pub(in crate::ui) fn says(&self, part: &str) -> bool {
+            (self.0.lock().expect("not poisoned").iter()).any(|line| line.contains(part))
         }
 
         /// Forgets what was drawn so far.
