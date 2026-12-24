@@ -287,6 +287,9 @@ impl Root {
             request_id: request_id.clone(),
             plugin: of.plugin,
             place: PLACE.to_owned(),
+            machine: None,
+            session_id: None,
+            worktree: None,
             app: plugin_views::app_context(narrow, &of.settings),
         });
         if sent.is_err() {
@@ -409,6 +412,9 @@ impl Root {
             request_id: request_id.clone(),
             plugin,
             place: PLACE.to_owned(),
+            machine: None,
+            session_id: None,
+            worktree: None,
             event: on_drop.event(&session.session),
         });
         let moves = &mut live.plugin_views.list.moves;

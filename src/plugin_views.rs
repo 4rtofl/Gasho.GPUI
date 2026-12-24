@@ -17,7 +17,9 @@ use std::collections::{BTreeMap, VecDeque};
 
 use serde_json::{Map, Value, json};
 
-use crate::plugin::{Contribution, OnMachines, PartKind, PluginDaemonState, PluginInfo, SettingKind};
+use crate::plugin::{
+    Contribution, OnMachines, PartKind, PluginDaemonState, PluginInfo, SettingKind, wasm_api_at_least,
+};
 use crate::state::MachineInfo;
 
 /// The places a plugin's views can show in, as gasho-plugin.json `wasm.contributes` names them, with the place's slot
@@ -32,7 +34,22 @@ pub const PLACES: &[(&str, &str, PartKind)] = &[
     ("homeTile", "home-tile", PartKind::Hub),
     ("replyCardEnd", "reply-card-end", PartKind::Daemon),
     ("conversationEnd", "conversation-end", PartKind::Daemon),
+    ("sessionHeader", SESSION_HEADER, PartKind::Daemon),
+    ("worktreeTabs", WORKTREE_TABS, PartKind::Daemon),
 ];
+
+/// The places where a daemon part adds to a list of Gasho's own (WIT's `ui.contributions`), as a tree that is no view's:
+/// the header over a session, and the tabs of a worktree. Plugin API 2.2's.
+pub const SESSION_HEADER: &str = "session-header";
+pub const WORKTREE_TABS: &str = "worktree-tabs";
+
+/// Whether `slot` is one of those places.
+pub fn adds_to_list(slot: &str) -> bool {
+    slot == SESSION_HEADER || slot == WORKTREE_TABS
+}
+
+/// The `order` of a button over a session whose plugin gives none.
+const DEFAULT_ORDER: f64 = 500.;
 
 /// What can draw a view.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -213,29 +230,44 @@ pub struct Contributed {
 }
 
 /// The contributions of `place` (gasho-plugin.json `wasm.contributes`'s key) of the plugins enabled, in the plugins'
-/// order, then the manifest's. Without the trial feature wasm-plugins (`wasm_on`, Gasho), none.
+/// order, then the manifest's. Without the trial feature wasm-plugins (`wasm_on`, Gasho), none. A plugin for a plugin API
+/// before 2.2 has none of what came with that: its `order` stays none, at the end.
 pub fn contributed(plugins: &[PluginInfo], place: &str, wasm_on: bool) -> Vec<Contributed> {
     if !wasm_on {
         return Vec::new();
     }
-    let Some((_, _, place_part)) = PLACES.iter().find(|(p, _, _)| *p == place) else {
+    let Some((_, slot, place_part)) = PLACES.iter().find(|(p, _, _)| *p == place) else {
         return Vec::new();
     };
+    let to_list = adds_to_list(slot);
     plugins
         .iter()
         .filter(|p| p.enabled)
         .filter_map(|p| Some((p, p.manifest.wasm.as_ref()?)))
         .filter_map(|(p, wasm)| Some((p, wasm, wasm.contributes.get(place)?)))
+        .filter(|(_, wasm, _)| !to_list || wasm_api_at_least(&wasm.api, 2))
         .flat_map(|(p, wasm, list)| {
+            let since_2_2 = wasm_api_at_least(&wasm.api, 2);
             // The hub part's places are the daemon part's of a plugin with none.
             let place_part = match place_part {
                 PartKind::Hub if wasm.hub.is_none() => PartKind::Daemon,
                 part => *part,
             };
-            list.iter().map(move |c| Contributed {
-                plugin: p.id.clone(),
-                contribution: c.clone(),
-                place_part,
+            // It adds to a list once, by its daemon part.
+            let most = if to_list { 1 } else { usize::MAX };
+            list.iter().take(most).map(move |c| {
+                let mut contribution = if since_2_2 { c.clone() } else { c.clone().before_2_2() };
+                if since_2_2 {
+                    contribution.order.get_or_insert(DEFAULT_ORDER);
+                }
+                if to_list {
+                    contribution.parts = None;
+                }
+                Contributed {
+                    plugin: p.id.clone(),
+                    contribution,
+                    place_part,
+                }
             })
         })
         .collect()
@@ -345,6 +377,15 @@ impl ViewFor {
             Self::On { machine } | Self::Session { machine, .. } | Self::Worktree { machine, .. } => Some(machine),
         }
     }
+
+    /// The session, and the worktree, it is of.
+    pub fn of_list(&self) -> (Option<String>, Option<String>) {
+        match self {
+            Self::Session { session_id, .. } => (Some(session_id.clone()), None),
+            Self::Worktree { path, .. } => (None, Some(path.clone())),
+            Self::Gasho | Self::On { .. } => (None, None),
+        }
+    }
 }
 
 /// A file attached in the conversation, for the view that shows it (attachment-viewer).
@@ -441,6 +482,40 @@ impl ViewOpen {
         }
         v
     }
+}
+
+/// A tab a plugin adds to a worktree's (WIT's `worktree-tab`): it opens `view`, a `worktreeView` of the plugin's.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct AddedTab {
+    pub view: String,
+    pub params: BTreeMap<String, String>,
+    pub label: String,
+    pub icon: Option<String>,
+    /// A count or a short word: what is new there.
+    pub badge: Option<String>,
+    pub tooltip: Option<String>,
+}
+
+/// The tabs in a tree of the place "worktree-tabs", in their order, whatever holds them.
+pub fn added_tabs(tree: &Value) -> Vec<AddedTab> {
+    let nodes = tree.get("nodes").and_then(Value::as_array);
+    let tab = |node: &Value| {
+        let part = node.get("part").filter(|part| part["tag"] == "worktree-tab")?;
+        let val = part.get("val")?;
+        let text = |v: &Value| v.as_str().map(str::to_owned);
+        let params = val.get("params").and_then(Value::as_array);
+        Some(AddedTab {
+            view: text(&val["view"])?,
+            params: (params.into_iter().flatten())
+                .filter_map(|pair| Some((text(&pair[0])?, text(&pair[1])?)))
+                .collect(),
+            label: text(&val["label"])?,
+            icon: text(&val["icon"]["name"]),
+            badge: text(&val["badge"]),
+            tooltip: text(&val["tooltip"]),
+        })
+    };
+    nodes.into_iter().flatten().filter_map(tab).collect()
 }
 
 /// A page of a plugin open on the screen, with the panel beside it: back and forward go over them with what each was

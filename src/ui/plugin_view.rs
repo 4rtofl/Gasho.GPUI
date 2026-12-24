@@ -8,7 +8,8 @@
 //! gasho-plugin.json `wasm.contributes` says: the bubble of a reply's text picked ([`bubble`]), the panel beside a
 //! session and the tabs of a worktree ([`panels`]), the plugins' pages and settings ([`pages`]), the tiles of the home
 //! ([`tiles`]), and the ends of the latest reply and of the conversation ([`ends`]). What a plugin adds to the sidebar's
-//! list of the sessions is no view, but a tree that is read ([`list`]).
+//! list of the sessions is no view, but a tree that is read ([`list`]); nor is what it adds to the header over a session
+//! and to a worktree's tabs, which is held as one ([`added`]).
 //!
 //! A place of the screen:
 //!
@@ -31,6 +32,7 @@
 //! its arm there. The keys: a view's buttons and fields are reached by Tab where the place is, Esc closes the bubble
 //! or the panel, and a list open in a view first ([`PluginView::close_inner`]).
 
+mod added;
 mod bubble;
 pub(super) mod ends;
 mod layer;
@@ -109,6 +111,7 @@ pub(super) struct Views {
     toasts: screen::Toasts,
     places: panels::Places,
     ends: ends::Ends,
+    added: added::Added,
     pub(super) list: list::SessionList,
     layer: Option<Entity<Layer>>,
 }
@@ -245,6 +248,10 @@ fn leave_part(live: &Live, view: &PluginView) {
     if !view.asked {
         return;
     }
+    if view.is_added() {
+        // Its part keeps nothing of it.
+        return;
+    }
     match view.parts.current() {
         Some(Source::App) => live.plugin_views.apps.close(&view.key.plugin, &view.instance),
         Some(source) => {
@@ -318,7 +325,7 @@ impl Root {
         let kept = (live.plugin_views.all())
             .filter(|other| **other != view)
             .map(|other| other.read(cx))
-            .filter(|other| other.asked && other.parts.current() != Some(&Source::App))
+            .filter(|other| other.asked && !other.is_added() && other.parts.current() != Some(&Source::App))
             .count();
         if !view.read(cx).asked && source != Source::App && kept >= MOST {
             view.update(cx, |view, cx| view.trouble(TOO_MANY.into(), cx));
@@ -339,13 +346,27 @@ impl Root {
         }
         let Some(live) = self.live_mut() else { return };
         let request_id = format!("{instance}-render-{n}");
-        let sent = live.send(&ClientToHub::PluginViewRender {
-            request_id: request_id.clone(),
-            plugin,
-            machine: source.machine().map(str::to_owned),
-            instance: instance.to_owned(),
-            view: open.to_json(),
-        });
+        let machine = source.machine().map(str::to_owned);
+        let sent = if view.read(cx).is_added() {
+            let (session_id, worktree) = open.view_for.of_list();
+            live.send(&ClientToHub::PluginViewContributions {
+                request_id: request_id.clone(),
+                plugin,
+                place: open.slot.clone(),
+                machine,
+                session_id,
+                worktree,
+                app: open.to_json()["app"].take(),
+            })
+        } else {
+            live.send(&ClientToHub::PluginViewRender {
+                request_id: request_id.clone(),
+                plugin,
+                machine,
+                instance: instance.to_owned(),
+                view: open.to_json(),
+            })
+        };
         match sent {
             Ok(()) => {
                 (live.plugin_views.asked).insert(request_id.clone(), Asked::Render(instance.to_owned(), n));
@@ -453,19 +474,29 @@ impl Root {
             self.app_part_event(&plugin, instance, n, event, cx);
             return;
         }
-        let session_id = match &view.read(cx).open.view_for {
-            plugin_views::ViewFor::Session { session_id, .. } => Some(session_id.clone()),
-            _ => None,
-        };
+        let (session_id, worktree) = view.read(cx).open.view_for.of_list();
+        let machine = source.machine().map(str::to_owned);
         let request_id = format!("{instance}-event-{n}");
-        let sent = live.send(&ClientToHub::PluginViewEvent {
-            request_id: request_id.clone(),
-            plugin,
-            machine: source.machine().map(str::to_owned),
-            instance: instance.to_owned(),
-            session_id,
-            event,
-        });
+        let sent = if view.read(cx).is_added() {
+            live.send(&ClientToHub::PluginPlaceEvent {
+                request_id: request_id.clone(),
+                plugin,
+                place: view.read(cx).key.slot.clone(),
+                machine,
+                session_id,
+                worktree,
+                event,
+            })
+        } else {
+            live.send(&ClientToHub::PluginViewEvent {
+                request_id: request_id.clone(),
+                plugin,
+                machine,
+                instance: instance.to_owned(),
+                session_id,
+                event,
+            })
+        };
         match sent {
             Ok(()) => {
                 (live.plugin_views.asked).insert(request_id.clone(), Asked::Event(instance.to_owned(), n));
@@ -489,7 +520,10 @@ impl Root {
             Ok(actions) => {
                 let key = view.read(cx).key.clone();
                 self.do_on_screen(&key, &actions, cx);
-                self.draw_plugin_view(instance, cx);
+                // What is added to a list is read again as the plugin says that it changed.
+                if !view.read(cx).is_added() {
+                    self.draw_plugin_view(instance, cx);
+                }
             }
             Err(why) => view.update(cx, |view, cx| view.trouble(why, cx)),
         }

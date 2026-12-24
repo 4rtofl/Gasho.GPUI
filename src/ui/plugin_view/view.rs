@@ -11,7 +11,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gasho_gpui::plugin_tree::{FieldKind, NodeId, Part, Tree, ViewState};
-use gasho_gpui::plugin_views::{Contributed, Events, Renders, Source, ViewKey, ViewOpen, ViewParts};
+use gasho_gpui::plugin_views::{
+    AddedTab, Contributed, Events, Renders, Source, ViewKey, ViewOpen, ViewParts, added_tabs,
+};
 use gpui::{
     AnyElement, AnyView, App, Canvas, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels, ScrollHandle,
     StyleRefinement, Subscription, Window, canvas, div, prelude::*, px,
@@ -80,6 +82,8 @@ pub(in crate::ui) struct PluginView {
     renders: Renders,
     pub(super) events: Events,
     pub(super) tree: Option<Tree>,
+    /// The tabs its tree adds to a worktree's.
+    pub(super) tabs: Vec<AddedTab>,
     /// Why it could not be drawn (again), or what was done in it failed: under its tree, while it has one.
     pub(super) trouble: Option<String>,
     state: ViewState,
@@ -121,6 +125,7 @@ impl PluginView {
             renders: Renders::default(),
             events: Events::default(),
             tree: None,
+            tabs: Vec::new(),
             trouble: None,
             state: ViewState::default(),
             fields: HashMap::new(),
@@ -159,7 +164,8 @@ impl PluginView {
         self.asked = false;
         self.renders.lost();
         self.events.lost();
-        self.trouble = why;
+        // Of what is added to a list, what there was stays, as it is.
+        self.trouble = why.filter(|_| !self.is_added());
         cx.notify();
     }
 
@@ -177,6 +183,11 @@ impl PluginView {
         let Some(again) = self.renders.answered(n) else {
             return Next::Nothing;
         };
+        if let Ok(tree) = &tree
+            && self.is_added()
+        {
+            self.tabs = added_tabs(tree);
+        }
         match tree.and_then(|tree| Tree::from_json(&tree)) {
             Ok(tree) => {
                 self.trouble = None;
@@ -194,6 +205,12 @@ impl PluginView {
                 self.parts.next_source();
                 self.asked = false;
                 return Next::OtherPart;
+            }
+            Err(why) if self.is_added() => {
+                eprintln!("plugin {} の {} を出せません: {why}", self.key.plugin, self.key.slot);
+                self.tree = None;
+                self.tabs.clear();
+                self.fields.clear();
             }
             Err(why) => self.trouble = Some(why),
         }
@@ -446,6 +463,7 @@ impl Render for PluginView {
                 .root()
             }
             (None, Some(_)) => None,
+            (None, None) if self.is_added() => None,
             (None, None) => Some(
                 div()
                     .tw_text_sm()

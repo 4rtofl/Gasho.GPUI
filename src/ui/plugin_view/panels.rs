@@ -15,9 +15,9 @@
 use std::collections::BTreeMap;
 
 use gasho_gpui::palette::fold;
-use gasho_gpui::plugin::{PartKind, PluginAt};
+use gasho_gpui::plugin::{Contribution, PartKind, PluginAt, When};
 use gasho_gpui::plugin_views::{Contributed, ViewFor, ViewKey, ViewOpen, contributed, slot, sources};
-use gasho_gpui::state::MachineInfo;
+use gasho_gpui::state::{MachineInfo, SessionInfo};
 use gasho_gpui::worktree;
 use gpui::{AnyElement, App, Context, Entity, SharedString, Window, div, prelude::*, px};
 
@@ -31,7 +31,7 @@ use super::super::tab_stops::{Stops, act, round_until};
 use super::super::theme::*;
 use super::super::{Live, Root, Route, Screen, SidePanel, pages, tooltip, window_controls};
 use super::view::{PluginView, Within, room};
-use super::{Views, plugin};
+use super::{Views, added, plugin};
 
 /// The padding of a view in its place (gasho-web's `p-4`).
 const PADDING: f32 = 16.;
@@ -109,25 +109,39 @@ struct Opener {
     at: PluginAt,
     label: String,
     icon: Option<String>,
+    /// What it says under the pointer.
+    title: Option<String>,
+    /// A count or a short word after its label.
+    badge: Option<String>,
+    /// The other panel that shows it as pressed, while it is open.
+    opens: Option<String>,
+    /// Its place among the items over a session; last, with none.
+    order: f64,
 }
 
-/// What opens the views of `place` on the working server `machine`: those with a label, by their plugins' names. A view
-/// with none is opened by a handler alone.
-fn openers(live: &Live, place: &str, machine: &str) -> Vec<Opener> {
+/// What opens the views of `place` on the working server `machine`: those with a label, by their plugins' names; over
+/// `session`, those that are for it. A view with none is opened by a handler alone.
+fn openers(live: &Live, place: &str, machine: &str, session: Option<&SessionInfo>) -> Vec<Opener> {
     let mut openers: Vec<(String, Opener)> = contributed(&live.machines.plugins, place, true)
         .into_iter()
+        .filter(|item| session.is_none_or(|session| over(&item.contribution, session)))
         .filter_map(|item| {
             let name = fold(plugin(live, &item.plugin)?.name());
             let label = item.contribution.label.clone()?;
             drawn_on(live, &item, machine).then(|| {
+                let of = item.contribution;
                 let opener = Opener {
                     at: PluginAt {
                         plugin: item.plugin,
-                        id: item.contribution.id,
+                        id: of.id,
                         params: BTreeMap::new(),
                     },
                     label,
-                    icon: item.contribution.icon,
+                    icon: of.icon,
+                    title: of.title,
+                    badge: None,
+                    opens: of.opens,
+                    order: of.order.unwrap_or(f64::INFINITY),
                 };
                 (name, opener)
             })
@@ -135,6 +149,21 @@ fn openers(live: &Live, place: &str, machine: &str) -> Vec<Opener> {
         .collect();
     openers.sort_by(|(a, _), (b, _)| a.cmp(b));
     openers.into_iter().map(|(_, opener)| opener).collect()
+}
+
+impl Opener {
+    /// Whether the panel open is the one it opens, or the one it is lit for besides.
+    fn lit(&self, panel: &SidePanel) -> bool {
+        matches!(panel, SidePanel::Plugin(open) if open.plugin == self.at.plugin
+            && (open.id == self.at.id || self.opens.as_ref() == Some(&open.id)))
+    }
+}
+
+/// Whether the button of a panel is over `session`: by its agent, and by its repository.
+fn over(panel: &Contribution, session: &SessionInfo) -> bool {
+    let on_github = || session.github.is_some() || session.repos.iter().any(|repo| repo.github.is_some());
+    let of_agent = |agents: &Vec<String>| agents.iter().any(|agent| agent == session.agent());
+    (panel.when != Some(When::Github) || on_github()) && panel.agents.as_ref().is_none_or(of_agent)
 }
 
 /// Whether `item` is of `machine`: its daemon part's component is there (one that does not run now has its view say why),
@@ -280,7 +309,7 @@ impl Root {
             return None;
         };
         let opens = |opener: &Opener| opener.at == *at;
-        (!self.sidebar.narrow && openers(live, Kind::Panel.place(), machine).iter().any(opens))
+        (!self.sidebar.narrow && openers(live, Kind::Panel.place(), machine, None).iter().any(opens))
             .then(|| self.panel.clone())
     }
 }
@@ -413,18 +442,26 @@ impl Root {
     }
 }
 
-/// The buttons over a session of `machine` that open the plugins' panels, after the rest of its header; `panel` is the
-/// one open.
+/// The plugins' items over `session` of `machine`, each at its order among the rest of the header: the buttons that open
+/// their panels, of which `panel` is the one open, and, last, what they add to the header themselves.
 pub(in crate::ui) fn buttons(
     live: &Live,
     machine: &MachineInfo,
+    session: &SessionInfo,
     panel: &SidePanel,
     stops: &Stops,
     cx: &Context<Root>,
-) -> Vec<AnyElement> {
+) -> Vec<(f64, AnyElement)> {
     let button = |opener: Opener| {
-        let Opener { at, label, icon: name } = opener;
-        let lit = matches!(panel, SidePanel::Plugin(open) if open.plugin == at.plugin && open.id == at.id);
+        let lit = opener.lit(panel);
+        let Opener {
+            at,
+            label,
+            icon: name,
+            title,
+            order,
+            ..
+        } = opener;
         let id = SharedString::from(format!("meta-plugin-{}-{}", at.plugin, at.id));
         let color = if lit { FOREGROUND() } else { MUTED_FG() };
         let mark = name
@@ -443,48 +480,94 @@ pub(in crate::ui) fn buttons(
             .gap_1()
             .cursor_pointer()
             .when(lit, |b| b.text_color(FOREGROUND()))
+            .when_some(title, |b, title| b.tooltip(tooltip::text(title)))
             .hover_group(id.clone())
             .hover_now(|b| b.text_color(FOREGROUND()).underline())
             .children(mark)
             .child(label);
         let press = act(cx, move |this, _, cx| this.toggle_plugin_panel(at.clone(), cx));
-        stops.stop(id, cx).button(control, Some(press)).into_any_element()
+        (
+            order,
+            stops.stop(id, cx).button(control, Some(press)).into_any_element(),
+        )
     };
-    openers(live, Kind::Panel.place(), &machine.id)
-        .into_iter()
-        .map(button)
-        .collect()
+    let mut openers = openers(live, Kind::Panel.place(), &machine.id, Some(session));
+    openers.sort_by(|a, b| a.order.total_cmp(&b.order));
+    let added = added::header(live, cx).into_iter().map(|item| (f64::INFINITY, item));
+    openers.into_iter().map(button).chain(added).collect()
+}
+
+/// The ids of the panels whose buttons over `session` are lit while `panel` is open.
+#[cfg(all(test, target_os = "linux"))]
+pub(super) fn lit(live: &Live, machine: &MachineInfo, session: &SessionInfo, panel: &SidePanel) -> Vec<String> {
+    let mut openers = openers(live, Kind::Panel.place(), &machine.id, Some(session));
+    openers.retain(|opener| opener.lit(panel));
+    openers.into_iter().map(|opener| opener.at.id).collect()
+}
+
+/// The worktree whose tabs are on the screen: its working server and its folder, and the plugin's view open there.
+pub(super) fn tabs_of(live: &Live) -> Option<(&str, &str, Option<&PluginAt>)> {
+    match &live.route {
+        Route::PluginTab { machine, path, view } => Some((machine, path, Some(view))),
+        Route::Worktree { machine, path } => Some((machine, path, None)),
+        _ => {
+            let (machine, session) = live.open_session()?;
+            let path = session.worktree.as_ref().map_or(&session.cwd, |w| &w.path);
+            Some((&machine.id, path, None))
+        }
+    }
 }
 
 /// The plugins' tabs of the open worktree, after a line; none when there are none. `before`: how much is before them in
 /// the row, which the one open is scrolled into view in.
 pub(in crate::ui) fn tabs(live: &Live, sort: &TabSort, before: usize, cx: &Context<Root>) -> Vec<AnyElement> {
-    let (machine, path, open) = match &live.route {
-        Route::PluginTab { machine, path, view } => (machine, path, Some(view)),
-        Route::Worktree { machine, path } => (machine, path, None),
-        _ => match live.open_session() {
-            Some((machine, session)) => {
-                let path = session.worktree.as_ref().map_or(&session.cwd, |w| &w.path);
-                (&machine.id, path, None)
-            }
-            None => return Vec::new(),
-        },
+    let Some((machine, path, open)) = tabs_of(live) else {
+        return Vec::new();
     };
-    let openers = openers(live, Kind::Tab.place(), machine);
+    // Those with a view of their own in the manifest, then those the plugins list for the worktree.
+    let mut openers = openers(live, Kind::Tab.place(), machine, None);
+    openers.extend(
+        live.plugin_views
+            .added
+            .tabs(cx)
+            .into_iter()
+            .map(|(plugin, tab)| Opener {
+                at: PluginAt {
+                    plugin,
+                    id: tab.view,
+                    params: tab.params,
+                },
+                label: tab.label,
+                icon: tab.icon,
+                title: tab.tooltip,
+                badge: tab.badge,
+                opens: None,
+                order: f64::INFINITY,
+            }),
+    );
     if openers.is_empty() {
         return Vec::new();
     }
     // `before:my-2 before:mr-1 before:w-px before:bg-border`.
     let line = div().flex_none().w(px(1.)).h(px(20.)).mr_1().bg(border());
     let tab = |(i, opener): (usize, Opener)| {
-        let Opener { at, label, icon: name } = opener;
+        let Opener {
+            at,
+            label,
+            icon: name,
+            title,
+            badge,
+            ..
+        } = opener;
         // As gasho-web's: the same view, with every argument the tab has.
         let lit = open.is_some_and(|open| {
             open.plugin == at.plugin && open.id == at.id && at.params.iter().all(|(k, v)| open.params.get(k) == Some(v))
         });
-        let id = SharedString::from(format!("tab-plugin-{}-{}", at.plugin, at.id));
+        // Several of a plugin's tabs may open the same view.
+        let of: String = at.params.iter().map(|(k, v)| format!("-{k}={v}")).collect();
+        let id = SharedString::from(format!("tab-plugin-{}-{}{of}", at.plugin, at.id));
         if lit {
-            sort.opened((machine.clone(), id.to_string()), before + 1 + i);
+            sort.opened((machine.to_owned(), id.to_string()), before + 1 + i);
         }
         let color = if lit { FOREGROUND() } else { MUTED_FG() };
         let mark = name
@@ -508,11 +591,21 @@ pub(in crate::ui) fn tabs(live: &Live, sort: &TabSort, before: usize, cx: &Conte
             .tw_text_xs()
             .text_color(color)
             .cursor_pointer()
-            .tooltip(tooltip::text(label.clone()))
+            .tooltip(tooltip::text(title.unwrap_or_else(|| label.clone())))
             .hover_group(id.clone())
             .hover_now(|b| b.text_color(FOREGROUND()))
             .children(mark)
             .child(div().min_w_0().truncate().child(label))
+            .children(badge.map(|badge| {
+                // `rounded bg-surface-raised px-1 text-[10px]`.
+                div()
+                    .flex_none()
+                    .rounded(px(4.))
+                    .px(px(4.))
+                    .bg(SURFACE_RAISED())
+                    .text_size(px(10.))
+                    .child(badge)
+            }))
             .when(lit, |b| {
                 b.child(
                     div()
@@ -526,8 +619,8 @@ pub(in crate::ui) fn tabs(live: &Live, sort: &TabSort, before: usize, cx: &Conte
                 )
             });
         let to = Route::PluginTab {
-            machine: machine.clone(),
-            path: path.clone(),
+            machine: machine.to_owned(),
+            path: path.to_owned(),
             view: at,
         };
         let press = act(cx, move |this, _, cx| {

@@ -694,21 +694,34 @@ pub enum ClientToHub {
         session_id: Option<String>,
         event: Value,
     },
-    /// What the hub part of a plugin adds to `place`, a list of Gasho's own, as a tree: answered with
-    /// `plugin.view.tree`. `app`: protocol's `PluginAppContext`.
+    /// What the hub part of a plugin, or its daemon part on `machine`, adds to `place`, a list of Gasho's own, of the
+    /// session or the worktree it is of, as a tree: answered with `plugin.view.tree`. `app`: protocol's
+    /// `PluginAppContext`.
     #[serde(rename = "plugin.view.contributions", rename_all = "camelCase")]
     PluginViewContributions {
         request_id: String,
         plugin: String,
         place: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        machine: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        worktree: Option<String>,
         app: Value,
     },
-    /// What the person did to what the hub part of a plugin added to `place`: [`Self::PluginViewEvent`] of no view.
+    /// What the person did to what a plugin added to `place`: [`Self::PluginViewEvent`] of no view.
     #[serde(rename = "plugin.view.event", rename_all = "camelCase")]
     PluginPlaceEvent {
         request_id: String,
         plugin: String,
         place: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        machine: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        worktree: Option<String>,
         event: Value,
     },
     /// The view is no longer shown.

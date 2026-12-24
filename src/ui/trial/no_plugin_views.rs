@@ -6,7 +6,7 @@
 
 use egpui::SidebarLook;
 use gasho_gpui::plugin::{PluginAt, TileSize};
-use gasho_gpui::state::{HubToClient, MachineInfo};
+use gasho_gpui::state::{HubToClient, MachineInfo, SessionInfo};
 use gpui::{
     AnyElement, App, Context, Div, Empty, Entity, FocusHandle, IntoElement, Pixels, Point, SharedString, Window,
 };
@@ -117,10 +117,11 @@ pub(in crate::ui) fn panel_carried_to(_: &Root, _: &str) -> Option<SidePanel> {
 pub(in crate::ui) fn plugin_buttons(
     _: &Live,
     _: &MachineInfo,
+    _: &SessionInfo,
     _: &SidePanel,
     _: &Stops,
     _: &Context<Root>,
-) -> Vec<AnyElement> {
+) -> Vec<(f64, AnyElement)> {
     Vec::new()
 }
 

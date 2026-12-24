@@ -7,7 +7,7 @@
 
 use gasho_gpui::plugin::{PluginAt, TileSize};
 use gasho_gpui::session_list::Mode;
-use gasho_gpui::state::{HubToClient, MachineInfo};
+use gasho_gpui::state::{HubToClient, MachineInfo, SessionInfo};
 use gpui::{
     AnyElement, App, Context, Div, Entity, FocusHandle, IntoElement, Pixels, Point, SharedString, Window, div,
     prelude::*,
@@ -172,6 +172,7 @@ pub(in crate::ui) fn follow_plugin_places(root: &mut Root, cx: &mut Context<Root
     root.follow_plugin_places(cx);
     root.follow_home_tiles(cx);
     root.follow_conversation_ends(cx);
+    root.follow_added(cx);
 }
 
 /// [`Root`] is being drawn: the keys go to the plugin's panel just opened.
@@ -184,15 +185,17 @@ pub(in crate::ui) fn panel_carried_to(root: &Root, machine: &str) -> Option<Side
     root.plugin_panel_carried_to(machine)
 }
 
-/// The buttons over a session of `machine` that open the plugins' panels; `panel` is the one open.
+/// The plugins' items over `session` of `machine`, by their order among Gasho's own: the buttons that open their panels,
+/// of which `panel` is the one open, and what they add to the header, last.
 pub(in crate::ui) fn plugin_buttons(
     live: &Live,
     machine: &MachineInfo,
+    session: &SessionInfo,
     panel: &SidePanel,
     stops: &Stops,
     cx: &Context<Root>,
-) -> Vec<AnyElement> {
-    plugin_view::buttons(live, machine, panel, stops, cx)
+) -> Vec<(f64, AnyElement)> {
+    plugin_view::buttons(live, machine, session, panel, stops, cx)
 }
 
 /// The plugins' tabs of the open worktree, after `before` others in the row.

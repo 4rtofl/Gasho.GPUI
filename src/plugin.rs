@@ -10,7 +10,7 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
-use serde::de::{MapAccess, Visitor};
+use serde::de::{DeserializeOwned, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
@@ -115,34 +115,114 @@ pub enum PartKind {
     Unknown,
 }
 
-/// A view a plugin of plugin API 2 adds to a place (`PluginContribution`).
+/// A view a plugin of plugin API 2 adds to a place (`PluginContribution`). gasho-hub passes it on as gasho-plugin.json
+/// has it, so what is of another shape than the plugin API's is as if it was not written; one with no id is none.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Contribution {
     pub id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "well_formed")]
     pub label: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "well_formed")]
     pub icon: Option<String>,
     /// The parts that draw it, in the order an app tries them; none: the part its place belongs to.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "well_formed")]
     pub parts: Option<Vec<PartKind>>,
     /// Where its daemon part draws it, of a page, a page's panel, a plugin's settings or a tile of the home; none: as
     /// [`OnMachines::Pick`].
-    #[serde(default)]
+    #[serde(default, deserialize_with = "well_formed")]
     pub machines: Option<OnMachines>,
-    /// The tile of the home it comes after, of a tile (`homeTile`); none: at the end.
-    #[serde(default)]
-    pub after: Option<String>,
-    /// How large a tile of the home is.
-    #[serde(default)]
-    pub size: TileSize,
-    /// A tile of the home two rows high.
-    #[serde(default)]
-    pub tall: bool,
     /// While a list of the sessions (`sessionCategories`) shows, the tabs over a session leave out the others of its
     /// worktree.
-    #[serde(default, rename = "hideSessionTabs")]
+    #[serde(default, rename = "hideSessionTabs", deserialize_with = "well_formed")]
     pub hide_session_tabs: bool,
+    // Those that follow: plugin API 2.2 ([`Self::before_2_2`]).
+    /// The tile of the home it comes after, of a tile (`homeTile`); none: at the end.
+    #[serde(default, deserialize_with = "well_formed")]
+    pub after: Option<String>,
+    /// How large a tile of the home is.
+    #[serde(default, deserialize_with = "well_formed")]
+    pub size: TileSize,
+    /// A tile of the home two rows high.
+    #[serde(default, deserialize_with = "well_formed")]
+    pub tall: bool,
+    /// Where the button of a panel (`sessionPanel`) comes among those over a session: Gasho's own are at 0 to 1000.
+    #[serde(default, deserialize_with = "well_formed")]
+    pub order: Option<f64>,
+    /// What that button says under the pointer.
+    #[serde(default, deserialize_with = "well_formed")]
+    pub title: Option<String>,
+    /// The sessions it is over.
+    #[serde(default, deserialize_with = "well_formed")]
+    pub when: Option<When>,
+    /// The agents whose sessions it is over; none: any.
+    #[serde(default, deserialize_with = "well_formed")]
+    pub agents: Option<Vec<String>>,
+    /// The panel of the same plugin that shows the button as pressed too, while it is open.
+    #[serde(default, deserialize_with = "well_formed")]
+    pub opens: Option<String>,
+    /// How a page is laid out; none: with margins, as wide as Gasho's own.
+    #[serde(default, deserialize_with = "well_formed")]
+    pub layout: Option<Layout>,
+}
+
+impl Contribution {
+    /// It, of a plugin for a plugin API before 2.2, which has none of what came with that.
+    pub fn before_2_2(self) -> Self {
+        Self {
+            after: None,
+            size: TileSize::default(),
+            tall: false,
+            order: None,
+            title: None,
+            when: None,
+            agents: None,
+            opens: None,
+            layout: None,
+            ..self
+        }
+    }
+}
+
+/// The sessions a button is over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum When {
+    /// Those of a repository on GitHub.
+    Github,
+}
+
+/// How a page is laid out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Layout {
+    /// All of the screen, with no margins.
+    Full,
+}
+
+/// A value of the shape it is to have, or else what it is when left out.
+fn well_formed<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(deserializer: D) -> Result<T, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(deserializer)?).unwrap_or_default())
+}
+
+/// What `wasm.contributes` says, by place: only the contributions that are of their shape.
+fn contributions<'de, D: Deserializer<'de>>(deserializer: D) -> Result<HashMap<String, Vec<Contribution>>, D::Error> {
+    let places: Map<String, Value> = well_formed(deserializer)?;
+    let read = |item| serde_json::from_value(item).ok();
+    Ok(places
+        .into_iter()
+        .map(|(place, items)| match items {
+            Value::Array(items) => (place, items.into_iter().filter_map(read).collect()),
+            _ => (place, Vec::new()),
+        })
+        .collect())
+}
+
+/// Whether the plugin API 2 `api` ("2.1") is 2.`minor` or later: 2.10 is after 2.2.
+pub fn wasm_api_at_least(api: &str, minor: u32) -> bool {
+    let parts = api
+        .split_once('.')
+        .and_then(|(major, minor)| Some((major.parse::<u32>().ok()?, minor.parse::<u32>().ok()?)));
+    parts.is_some_and(|parts| parts >= (2, minor))
 }
 
 /// How large a tile of the home is: how many of the grid's columns it takes.
@@ -200,7 +280,7 @@ pub struct WasmSpec {
     #[serde(default, deserialize_with = "null_as_default")]
     pub commands: Vec<String>,
     /// What it adds to Gasho's screens, by place ("answerSelection", …), in the manifest's order.
-    #[serde(default, deserialize_with = "null_as_default")]
+    #[serde(default, deserialize_with = "contributions")]
     pub contributes: HashMap<String, Vec<Contribution>>,
 }
 
