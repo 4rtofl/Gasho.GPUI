@@ -5,7 +5,8 @@
 //! The solids of a card, which a drag and the arrow keys turn. Their picture is drawn apart from the window
 //! ([`gasho_gpui::reply_visual::model`]) and is shown over the conversation once it is there, as the drawings of
 //! [`super::picture`] are: as they move, one as fine as is there in time for the next frame, and once they are still, a
-//! fine one. The wheel stays the conversation's.
+//! fine one. The wheel stays the conversation's, and so does a finger that goes up or down; one that goes across turns
+//! them.
 //!
 //! While they are held, they are looked at from where they were taken, also where a clock turns them; let go, they go
 //! on from there. What is pressed is the nearest solid of the picture that is there.
@@ -14,7 +15,7 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use g2rusl::Tree;
 use g2rusl::tree::{Anchor, NodeId, Part, Press, Scene, Theme};
@@ -24,9 +25,11 @@ use gasho_gpui::reply_visual::model::draw::{Camera, Frame, View, draw, spread_co
 use gpui::{
     Animation, AnyElement, App, BorderStyle, Bounds, Corners, CursorStyle, EntityId, FocusHandle, FontWeight, Hitbox,
     HitboxBehavior, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    RenderImage, Role, SharedString, Task, Window, canvas, div, point, prelude::*, px, quad, size, transparent_black,
+    RenderImage, Role, ScrollEvent, ScrollSource, SharedString, Task, TouchPhase, Window, canvas, div, point,
+    prelude::*, px, quad, size, transparent_black,
 };
 use image::{Frame as ImageFrame, RgbaImage};
+use web_time::Instant;
 
 use super::STILL;
 use super::card::{Card, Chase};
@@ -93,7 +96,7 @@ impl Drop for Drawing {
     }
 }
 
-/// The button is down on it.
+/// The button is down on it, or a finger that went across it.
 struct Held {
     from: Point<Pixels>,
     /// The way it was looked at then.
@@ -112,6 +115,8 @@ pub(super) struct Stage {
     /// The way its text says, as it was drawn last.
     own: Option<View>,
     held: Option<Held>,
+    /// A finger that moves went down on it.
+    finger: bool,
     chase: Chase,
     want: Option<Want>,
     /// When what is to be seen changed last.
@@ -164,6 +169,38 @@ impl Stage {
         held.press.filter(|_| held.turned.is_none())
     }
 
+    /// A finger that went down on it moved: whether it went across, which turns them and is not told to what is under
+    /// them. gpui goes on with a finger that is lifted as it moves: that turns nothing.
+    fn swiped(&mut self, event: &ScrollEvent) -> bool {
+        self.finger |= event.touch_phase == TouchPhase::Started;
+        let by = across(event);
+        if by != 0.
+            && self.finger
+            && let Some(view) = self.view()
+        {
+            let held = self.held.get_or_insert(Held {
+                from: event.position,
+                view,
+                turned: None,
+                press: None,
+            });
+            held.turned.get_or_insert_default()[0] += by;
+        }
+        by != 0.
+    }
+
+    /// The finger was lifted, wherever it is: whether it went down on it.
+    fn lifted(&mut self, event: &ScrollEvent) -> bool {
+        if !std::mem::take(&mut self.finger) {
+            return false;
+        }
+        if let Some(turned) = self.held.as_mut().and_then(|held| held.turned.as_mut()) {
+            turned[0] += across(event);
+        }
+        self.let_go();
+        true
+    }
+
     /// The way the picture that is there looks at its scene, how finely it is drawn, and how large it is.
     #[cfg(all(test, target_os = "linux"))]
     pub(super) fn seen(&self) -> Option<(View, usize, [f32; 2])> {
@@ -189,6 +226,11 @@ impl Stage {
             && self.drawing.is_none()
             && self.shown.as_ref().map(|shown| &shown.want) == self.want.as_ref()
     }
+}
+
+/// How far across a finger went, in pixels: gpui keeps it to the axis it went along first.
+fn across(event: &ScrollEvent) -> f32 {
+    event.delta.pixel_delta(px(1.)).x.into()
 }
 
 /// The scenes of `tree`, in order.
@@ -655,7 +697,7 @@ fn paint(of: &Rc<Of>, ready: Ready, bounds: Bounds<Pixels>, window: &mut Window,
         });
         again(&down.card, &down.key, cx);
     });
-    let (moved, presses) = (of.clone(), ready.presses);
+    let (moved, presses, to_swipe) = (of.clone(), ready.presses, hitbox.clone());
     // Wherever in the window the pointer goes while they are held.
     window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
         if !phase.capture() {
@@ -680,6 +722,24 @@ fn paint(of: &Rc<Of>, ready: Ready, bounds: Bounds<Pixels>, window: &mut Window,
         });
         if changed {
             again(&moved.card, &moved.key, cx);
+        }
+    });
+    let swiped = of.clone();
+    window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+        if event.source != ScrollSource::Touch {
+            return;
+        }
+        if phase.bubble() {
+            // Not under the message box, which lets what scrolls through.
+            let is_over = to_swipe.is_hovered_at(event.position, window);
+            if is_over && with(&swiped.card, &swiped.key, |stage| stage.swiped(event)) {
+                cx.stop_propagation();
+                again(&swiped.card, &swiped.key, cx);
+            }
+        } else if matches!(event.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled)
+            && with(&swiped.card, &swiped.key, |stage| stage.lifted(event))
+        {
+            again(&swiped.card, &swiped.key, cx);
         }
     });
     let up = of.clone();

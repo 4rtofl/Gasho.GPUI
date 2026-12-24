@@ -5,13 +5,16 @@
 //! A model drawn into a picture, by the CPU: gpui has nothing that draws one, and so the three OSes draw it alike. It is
 //! seen from [`EYE`], where what is behind is a little smaller than what is in front. The nearest triangle of each
 //! sample is kept, and a pixel is the mean of its samples. The picture is cut into bands of rows, each drawn by a
-//! thread of its own. What is different from the Viewer's it is copied from is told in `model.rs`.
+//! thread of its own where there are several. What is different from the Viewer's it is copied from is told in `model.rs`.
 
 use std::array::from_fn;
 use std::f32::consts::FRAC_PI_2;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::{Hides, Model, Part, WHITE, dot, minus, unit};
+
+#[cfg(test)]
+mod tests;
 
 /// How far from its middle a model is seen from, and the nearest to there something is drawn as it is.
 const EYE: f32 = 4.8;
@@ -100,51 +103,66 @@ impl Camera {
 /// `model` drawn as `view`: its pixels from the top left, each blue, green, red and how much it hides. None once it is
 /// `unwanted`.
 pub fn draw(model: &Model, view: View, frame: Frame, unwanted: &AtomicBool) -> Option<Vec<u8>> {
-    // One is left to the window.
+    // One is left to the window. The web does not know how many it has, and has one.
     let threads = std::thread::available_parallelism().map_or(1, |all| (all.get() - 1).clamp(1, 8));
+    draw_on(threads, model, view, frame, unwanted)
+}
+
+/// [`draw`] on so many threads.
+pub(in crate::reply_visual) fn draw_on(
+    threads: usize,
+    model: &Model,
+    view: View,
+    frame: Frame,
+    unwanted: &AtomicBool,
+) -> Option<Vec<u8>> {
     let camera = &Camera::new(
         view,
         [frame.width, frame.height].map(|side| (side * frame.smooth) as f32),
     );
     let mut samples = vec![[0f32; 3]; model.points.len()];
     let share = samples.len().div_ceil(threads).max(1);
-    std::thread::scope(|scope| {
-        for (samples, points) in samples.chunks_mut(share).zip(model.points.chunks(share)) {
-            scope.spawn(move || {
-                for (sample, point) in samples.iter_mut().zip(points) {
-                    *sample = camera.sample(*point);
-                }
-            });
+    let shares = samples.chunks_mut(share).zip(model.points.chunks(share));
+    let seen = each(threads, shares, |(samples, points)| {
+        for (sample, point) in samples.iter_mut().zip(points) {
+            *sample = camera.sample(*point);
         }
+        true
     });
 
     let samples = &samples;
     let mut picture = vec![0; frame.width * frame.height * 4];
     let rows = frame.height.div_ceil(threads);
-    let drawn = std::thread::scope(|scope| {
-        let bands: Vec<_> = picture
-            .chunks_mut(rows * frame.width * 4)
-            .enumerate()
-            .map(|(at, pixels)| {
-                scope.spawn(move || {
-                    let mut band = Band::new(
-                        frame.width * frame.smooth,
-                        at * rows * frame.smooth,
-                        pixels.len() / (frame.width * 4) * frame.smooth,
-                    );
-                    let drawn = band.draw(model, camera, samples, unwanted);
-                    if drawn {
-                        band.average(frame.smooth, pixels);
-                    }
-                    drawn
-                })
-            })
-            .collect();
-        // All of them are waited for, also once one has stopped.
-        let drawn: Vec<bool> = bands.into_iter().map(|band| band.join().unwrap_or(false)).collect();
-        drawn.into_iter().all(|drawn| drawn)
-    });
+    let bands = picture.chunks_mut(rows * frame.width * 4).enumerate();
+    let drawn = seen
+        && each(threads, bands, |(at, pixels)| {
+            let mut band = Band::new(
+                frame.width * frame.smooth,
+                at * rows * frame.smooth,
+                pixels.len() / (frame.width * 4) * frame.smooth,
+            );
+            let drawn = band.draw(model, camera, samples, unwanted);
+            if drawn {
+                band.average(frame.smooth, pixels);
+            }
+            drawn
+        });
     drawn.then_some(picture)
+}
+
+/// Does `work` to each of `bands`: on a thread of its own, or with one thread here, in turn, as the web can start none.
+/// Whether it was done to all of them.
+fn each<T: Send>(threads: usize, mut bands: impl Iterator<Item = T>, work: impl Fn(T) -> bool + Sync) -> bool {
+    if threads <= 1 {
+        return bands.all(work);
+    }
+    let work = &work;
+    std::thread::scope(|scope| {
+        let bands: Vec<_> = bands.map(|band| scope.spawn(move || work(band))).collect();
+        // All of them are waited for, also once one has stopped.
+        let done: Vec<bool> = bands.into_iter().map(|band| band.join().unwrap_or(false)).collect();
+        done.into_iter().all(|done| done)
+    })
 }
 
 /// Gives the pixels where nothing is, of a picture `width` wide, the color of one beside them, for what is drawn larger

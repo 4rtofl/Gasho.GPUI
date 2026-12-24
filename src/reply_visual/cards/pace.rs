@@ -15,9 +15,42 @@ mod tests;
 const STEPS: [(f32, usize); 6] = [(1., 2), (1., 1), (0.7, 1), (0.5, 1), (0.35, 1), (0.25, 1)];
 /// The coarsest of them.
 pub const COARSEST: usize = STEPS.len() - 1;
-/// How long a picture may take as it moves, and once it is still, in seconds.
-const MOVING: f64 = 0.012;
-const STILL: f64 = 1.;
+
+/// What drawing them may take, in seconds.
+#[derive(Debug, PartialEq)]
+struct Budget {
+    /// How long a picture may take as they move, and once they are still.
+    moving: f64,
+    still: f64,
+    /// The pictures drawn while it is not known how long one takes.
+    first_moving: usize,
+    first_still: usize,
+    /// The shortest time that the clock tells.
+    least: f64,
+}
+
+/// On threads of its own, beside the window's: the window waits for none of it.
+const BESIDE: Budget = Budget {
+    moving: 0.012,
+    still: 1.,
+    // A sample to a pixel.
+    first_moving: 1,
+    first_still: 0,
+    least: 0.,
+};
+/// On the window's own, the web's only one: nothing else is drawn, and no finger heard, until a picture is there. As
+/// they move, it takes about a third of a frame (60 a second), and leaves the rest to the window; once they are still,
+/// less than is felt as a wait.
+const ON_THE_WINDOW_S: Budget = Budget {
+    moving: 0.006,
+    still: 0.08,
+    // A quarter of the samples.
+    first_moving: 3,
+    first_still: 3,
+    // WebKit's clock goes by milliseconds.
+    least: 0.001,
+};
+
 /// The most pixels a picture has, and the most on a side: what a GPU takes as one.
 const MOST: f32 = 2_000_000.;
 const LONGEST: f32 = 4096.;
@@ -45,6 +78,7 @@ fn samples(size: [f32; 2], step: usize) -> f64 {
 /// What the pictures of a scene took so far.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pace {
+    budget: &'static Budget,
     /// The picture to draw next as it moves.
     moving: usize,
     /// The one drawn last, and how long it took.
@@ -52,13 +86,25 @@ pub struct Pace {
 }
 
 impl Default for Pace {
-    /// Nothing is known: with a sample to a pixel.
+    /// Nothing is known yet.
     fn default() -> Self {
-        Self { moving: 1, took: None }
+        Self::of(if cfg!(target_family = "wasm") {
+            &ON_THE_WINDOW_S
+        } else {
+            &BESIDE
+        })
     }
 }
 
 impl Pace {
+    fn of(budget: &'static Budget) -> Self {
+        Self {
+            budget,
+            moving: budget.first_moving,
+            took: None,
+        }
+    }
+
     pub fn moving(&self) -> usize {
         self.moving
     }
@@ -66,23 +112,24 @@ impl Pace {
     /// The finest picture of a still scene of `size` that is there before long.
     pub fn still(&self, size: [f32; 2]) -> usize {
         let Some((step, seconds)) = self.took else {
-            return 0;
+            return self.budget.first_still;
         };
         let each = seconds / samples(size, step);
         (0..step)
-            .find(|&finer| samples(size, finer) * each <= STILL)
+            .find(|&finer| samples(size, finer) * each <= self.budget.still)
             .unwrap_or(step)
     }
 
     /// The picture `step` of a scene of `size` took `seconds`, or was left after them: the next one is as much coarser
     /// as it takes to be there in time, or finer by one where that will be too.
     pub fn took(&mut self, size: [f32; 2], step: usize, seconds: f64) {
+        let (seconds, moving) = (seconds.max(self.budget.least), self.budget.moving);
         self.took = Some((step, seconds));
         let as_step = |to: usize| seconds * samples(size, to) / samples(size, step);
         self.moving = (step..COARSEST)
-            .find(|&coarser| as_step(coarser) <= MOVING)
+            .find(|&coarser| as_step(coarser) <= moving)
             .unwrap_or(COARSEST);
-        if step > 0 && self.moving == step && as_step(step - 1) <= MOVING * 0.8 {
+        if step > 0 && self.moving == step && as_step(step - 1) <= moving * 0.8 {
             self.moving = step - 1;
         }
     }
