@@ -1,0 +1,166 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+// What this app tells the plugins since plugin API 2.2, what they keep on this device, and the pictures of a tree
+// (src/plugin_host.rs): 4rtofl/Gasho.GPUI#861's completion conditions 2, 4 and 9.
+
+// Gasho Canary's alone, as the trial feature wasm-plugins is (docs/canary.md).
+#![cfg(feature = "canary")]
+
+mod common;
+
+use std::collections::BTreeMap;
+
+use common::{Reply, Server};
+use gasho_gpui::config::{Config, Device};
+use gasho_gpui::http::block_on;
+use gasho_gpui::hub;
+use gasho_gpui::plugin_host::{Kept, MOST_KEPT, Now, asset_of, keep, relays};
+use serde_json::{Value, json};
+
+/// 4rtofl/Gasho.GPUI#861 (4): the minor version is a number, not a text: "2.10" is after "2.2".
+#[test]
+fn a_gasho_hub_of_2_2_or_later_is_told_of_the_app() {
+    for (api, relayed) in [
+        (None, false),
+        (Some(""), false),
+        (Some("1.31"), false),
+        (Some("2.0"), false),
+        (Some("2.1"), false),
+        (Some("2.2"), true),
+        (Some("2.10"), true),
+        (Some("3.0"), true),
+        (Some("2"), false),
+        (Some("2.x"), false),
+        (Some("2.+2"), false),
+        (Some("2.2.0"), false),
+    ] {
+        assert_eq!(relays(api, 2), relayed, "{api:?}");
+    }
+}
+
+/// 4rtofl/Gasho.GPUI#861 (4): what is as usual is left out.
+#[test]
+fn what_the_app_tells_leaves_out_what_is_as_usual() {
+    let told = |now: Now| {
+        let mut app = json!({"kind": "gpui"});
+        now.tell(&mut app);
+        app
+    };
+    let usual = Now {
+        utc_offset: 540,
+        visible: true,
+        kept: Kept::new(),
+    };
+    assert_eq!(told(usual.clone()), json!({"kind": "gpui", "utcOffset": 540}));
+    let hidden = Now {
+        utc_offset: -210,
+        visible: false,
+        kept: [("order".to_owned(), "new".to_owned())].into(),
+    };
+    assert_eq!(
+        told(hidden),
+        json!({"kind": "gpui", "utcOffset": -210, "visible": false, "kept": {"order": "new"}})
+    );
+}
+
+/// 4rtofl/Gasho.GPUI#861 (2): each plugin has its own, up to 16 KiB of UTF-8, the names with the texts.
+#[test]
+fn a_plugin_keeps_up_to_16_kib_of_its_own() {
+    let mut all: BTreeMap<String, Kept> = BTreeMap::new();
+    assert!(keep(&mut all, "p", "order", Some("new")));
+    assert!(!keep(&mut all, "p", "order", Some("new")), "nothing changed");
+    assert!(keep(&mut all, "q", "order", Some("old")));
+    assert_eq!((all["p"]["order"].as_str(), all["q"]["order"].as_str()), ("new", "old"));
+
+    // Three bytes each: past the most, it is not kept, and what was there stays.
+    assert!(!keep(&mut all, "p", "order", Some(&"あ".repeat(6000))));
+    assert_eq!(all["p"]["order"], "new");
+    let rest = MOST_KEPT - "ordernew".len() - "b".len();
+    assert!(!keep(&mut all, "p", "b", Some(&"x".repeat(rest + 1))));
+    assert!(keep(&mut all, "p", "b", Some(&"x".repeat(rest))));
+
+    assert!(keep(&mut all, "p", "b", None) && keep(&mut all, "p", "order", None));
+    assert!(!keep(&mut all, "p", "order", None), "nothing is left to forget");
+    assert!(!all.contains_key("p"), "nothing is left of it");
+}
+
+/// 4rtofl/Gasho.GPUI#861 (2): it is in the saved file, which has nothing of it while nothing is kept.
+#[test]
+fn what_a_plugin_keeps_is_in_the_saved_file() {
+    let mut config: Config = serde_json::from_value(json!({"server": "http://127.0.0.1:7742"})).unwrap();
+    assert!(config.plugin_kept.is_empty());
+    let saved: Value = serde_json::to_value(&config).unwrap();
+    assert_eq!(saved.get("pluginKept"), None);
+    keep(&mut config.plugin_kept, "p", "order", Some("new"));
+    let saved = serde_json::to_value(&config).unwrap();
+    assert_eq!(saved["pluginKept"], json!({"p": {"order": "new"}}));
+    let read: Config = serde_json::from_value(saved).unwrap();
+    assert_eq!(read.plugin_kept, config.plugin_kept);
+}
+
+/// 4rtofl/Gasho.GPUI#861 (9): `gasho-asset:<working server>/<SHA-256>`, and nothing else.
+#[test]
+fn the_pictures_the_host_gave_are_told_apart() {
+    let sha = "a1".repeat(32);
+    let of = |src: &str| asset_of(src).map(|(machine, sha)| (machine.to_owned(), sha.to_owned()));
+    assert_eq!(of(&format!("gasho-asset:m1/{sha}")), Some(("m1".into(), sha.clone())));
+    for src in [
+        format!("gasho-asset:/{sha}"),
+        format!("gasho-asset:./{sha}"),
+        format!("gasho-asset:../{sha}"),
+        format!("gasho-asset:m 1/{sha}"),
+        format!("gasho-asset:m1/x/{sha}"),
+        format!("gasho-asset:{}/{sha}", "m".repeat(201)),
+        format!("gasho-asset:m1/{}", sha.to_uppercase()),
+        format!("gasho-asset:m1/{sha}0"),
+        format!("GASHO-ASSET:m1/{sha}"),
+        "gasho-asset:m1".into(),
+        "https://example.com/a.png".into(),
+    ] {
+        assert_eq!(of(&src), None, "{src}");
+    }
+}
+
+/// 4rtofl/Gasho.GPUI#861 (9): gasho-hub hands it out to this plugin's screens, by the device's cookie.
+#[test]
+fn a_picture_is_read_from_gasho_hub_with_the_device_cookie() {
+    let picture = || Reply {
+        status: 200,
+        headers: vec![("content-type".into(), "image/png".into())],
+        body: "PNGDATA".into(),
+    };
+    let server = Server::start(move |r| {
+        if r.path.contains("/gone/") {
+            Reply::json(404, "no such picture")
+        } else {
+            picture()
+        }
+    });
+    let device = Device {
+        device_id: "dev1".into(),
+        token: "tok1".into(),
+        name: "desk".into(),
+    };
+    let sha = "0f".repeat(32);
+    let read = |plugin: &str| {
+        block_on(hub::fetch_plugin_asset(
+            &hub::agent(),
+            &server.url,
+            &device,
+            "my machine",
+            plugin,
+            &sha,
+        ))
+    };
+    let media = read("a b").unwrap();
+    assert_eq!(
+        (media.mime.as_str(), media.bytes.as_slice()),
+        ("image/png", &b"PNGDATA"[..])
+    );
+    let request = &server.requests()[0];
+    assert_eq!(request.route(), format!("GET /plugin-assets/my%20machine/a%20b/{sha}"));
+    assert_eq!(request.header("cookie"), Some("gasho_device=dev1.tok1"));
+    assert!(read("gone").is_err());
+}

@@ -13,7 +13,7 @@ use super::*;
 
 /// The plugin `id`, with a panel that has a button, one that has none, and a tab, which its daemon part draws, which
 /// stands as `daemon` on the working servers.
-fn placed(id: &str, daemon: Value) -> Value {
+pub(super) fn placed(id: &str, daemon: Value) -> Value {
     let mut plugin = a_plugin(id, daemon);
     plugin["manifest"]["wasm"]["contributes"] = json!({
         "sessionPanel": [{"id": "panel", "label": format!("{id} のパネル"), "icon": "list"}, {"id": "more"}],
@@ -27,7 +27,7 @@ fn on_both() -> Value {
 }
 
 /// [`window`], the sessions s1 (at work) and s2 of m1 in /repo and s3 in /other, and t1 of m2 in /repo, with `plugins`.
-fn screen(
+pub(super) fn screen(
     app: &mut TestAppContext,
     plugins: Value,
 ) -> (Entity<Root>, &mut VisualTestContext, impl Fn() -> Option<Value> + use<>) {
@@ -59,7 +59,7 @@ fn click(root: &Entity<Root>, selector: &'static str, cx: &mut VisualTestContext
     redraw(root, cx);
 }
 
-fn plugin_at(id: &str, params: &[(&str, &str)]) -> PluginAt {
+pub(super) fn plugin_at(id: &str, params: &[(&str, &str)]) -> PluginAt {
     PluginAt {
         plugin: "p".into(),
         id: id.into(),
@@ -69,22 +69,22 @@ fn plugin_at(id: &str, params: &[(&str, &str)]) -> PluginAt {
     }
 }
 
-fn panel(root: &Entity<Root>, cx: &mut VisualTestContext) -> SidePanel {
+pub(super) fn panel(root: &Entity<Root>, cx: &mut VisualTestContext) -> SidePanel {
     root.read_with(cx, |root, _| root.panel.clone())
 }
 
-fn route(root: &Entity<Root>, cx: &mut VisualTestContext) -> Route {
+pub(super) fn route(root: &Entity<Root>, cx: &mut VisualTestContext) -> Route {
     root.update(cx, |root, _| root.live_mut().unwrap().route.clone())
 }
 
-fn on_session(machine: &str, session_id: &str) -> Route {
+pub(super) fn on_session(machine: &str, session_id: &str) -> Route {
     Route::Session {
         machine: machine.into(),
         session_id: session_id.into(),
     }
 }
 
-fn on_tab(machine: &str, path: &str, view: PluginAt) -> Route {
+pub(super) fn on_tab(machine: &str, path: &str, view: PluginAt) -> Route {
     Route::PluginTab {
         machine: machine.into(),
         path: path.into(),

@@ -18,7 +18,7 @@ use super::*;
 const BOARD: &str = "plugin:kanban:board";
 
 /// The plugin kanban, with the page board, the panel card and a view of its settings, drawn by its hub part.
-fn kanban() -> Value {
+pub(super) fn kanban() -> Value {
     json!({"id": "kanban", "enabled": true, "hub": {"state": "running"}, "manifest": {"id": "kanban",
         "name": "かんばん", "version": "1.0.0", "api": "1.21", "wasm": {"api": "2.0", "hub": "hub.wasm", "contributes": {
             "page": [{"id": "board", "label": "ボード", "icon": "house"}, {"id": "hidden-page"}],
@@ -55,7 +55,7 @@ fn params(of: &[(&str, &str)]) -> BTreeMap<String, String> {
         .collect()
 }
 
-fn page(plugin: &str, page: &str, of: &[(&str, &str)]) -> Route {
+pub(super) fn page(plugin: &str, page: &str, of: &[(&str, &str)]) -> Route {
     Route::Plugin(PagePlace {
         plugin: plugin.into(),
         page: page.into(),
