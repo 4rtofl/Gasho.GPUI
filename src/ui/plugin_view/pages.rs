@@ -26,6 +26,7 @@ use super::super::dock_panel::{Heading, overlay_shadow};
 use super::super::input::TextInput;
 use super::super::parts::{Spot, drawn_at};
 use super::super::plugin_tree_view::named;
+use super::super::scrollbar::ScrollbarsExt;
 use super::super::select::{SelectOption, select};
 use super::super::sidebar::items::Item;
 use super::super::tab_stops::Stops;
@@ -660,6 +661,8 @@ pub(super) fn in_rooms(views: &Views, root: &Entity<Root>, cx: &App) -> Vec<AnyE
             .track_scroll(&placed.scroll)
             .text_color(FOREGROUND())
             .child(content)
+            .scrollbars()
+            .handle(&placed.scroll)
             .into_any_element();
         let spot = placed.spot.clone();
         // A panel over the page, rather than beside it, hides what is under it.
