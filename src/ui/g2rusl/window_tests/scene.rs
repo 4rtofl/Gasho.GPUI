@@ -284,25 +284,30 @@ fn a_finger_across_turns_the_solids_and_one_down_scrolls_the_conversation() {
     let (root, cx) = among_much(&mut app, BALLS);
     bring(&root, cx, "g2-scene-0", px(400.));
     until_still(cx);
-    let (at, before) = (shown(cx, "g2-scene-0").center(), offset(&root, cx));
+    let (scene, before) = (shown(cx, "g2-scene-0"), offset(&root, cx));
+    let (at, one) = (scene.center(), scene.size.width / 10.);
+    // Tapped, what is under the finger is pressed. First: gpui takes a finger put down while it goes on with a swipe
+    // for one that stops it, not for a tap.
+    finger(
+        &root,
+        cx,
+        at + point(one * -4., one * -3.),
+        Point::default(),
+        TouchPhase::Ended,
+    );
+    assert!(words().contains("今は mark"), "{}", words());
+
     finger(&root, cx, at, point(px(60.), px(25.)), TouchPhase::Ended);
     until_still(cx);
     let turned = seen();
     assert!(near(turned.yaw, 0.6) && near(turned.pitch, 0.), "{turned:?}");
     assert_eq!(offset(&root, cx), before, "the conversation stays");
-    assert!(words().contains("今は none"), "{}", words());
+    assert!(words().contains("今は mark"), "nothing is pressed: {}", words());
 
     finger(&root, cx, at, point(px(25.), px(-60.)), TouchPhase::Ended);
     until_still(cx);
     assert_eq!(seen(), turned, "they stay");
     assert!(offset(&root, cx) < before, "the conversation is scrolled");
-
-    // Tapped, what is under the finger is pressed.
-    bring(&root, cx, "g2-scene-0", px(400.));
-    until_still(cx);
-    let at = shown(cx, "g2-press-on-1").center();
-    finger(&root, cx, at, point(px(0.), px(0.)), TouchPhase::Ended);
-    assert!(words().contains("今は near"), "{}", words());
 }
 
 // Nor does the wheel or a trackpad turn them, and under the message box a finger is not theirs.
