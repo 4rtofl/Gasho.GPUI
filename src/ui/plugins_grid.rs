@@ -1457,6 +1457,142 @@ mod tests {
         assert_eq!(sent().expect("it is added")["plugin"], "none");
     }
 
+    // 4rtofl/Gasho.GPUI#853 (6): the dialog before a plugin is added, and 「すべて更新」's, tell that a working server's
+    // gasho-daemon is too old for it, and go on all the same. In Gasho and in Gasho Canary alike.
+    #[test]
+    fn an_old_gasho_daemon_is_told_of_before_a_plugin_is_added_or_updated() {
+        let written = std::sync::Arc::new(Written::default());
+        let mut app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
+        let (root, cx) = window(&mut app);
+        cx.update(|_, cx| anim::set_motion_reduced(cx, true));
+        let sent = root.update(cx, |root, cx| {
+            let machines = &mut live(root).machines;
+            machines.plugins = serde_json::from_value(json!([
+                {"id": "a", "enabled": true, "manifest": {"name": "Alpha", "version": "1.0.0"}}]))
+            .unwrap();
+            machines.catalog = serde_json::from_value(json!({"repo": "r", "checkedAt": 1, "plugins": [
+                {"id": "a", "name": "Alpha", "version": "2.0.0", "api": "2.2", "daemon": true, "wasm": {"api": "2.2"}},
+                {"id": "b", "name": "Bravo", "version": "2.0.0", "api": "2.2", "daemon": true,
+                    "wasm": {"api": "2.2", "permissions": ["session.input"]}}]}))
+            .unwrap();
+            super::super::sidebar::heading::tests::connect(root, "plugin.install", cx)
+        });
+        let one = "linux の gasho-daemon は古いので、このバージョンは、そこでは動きません。先に gasho-daemon を更新してください。";
+        let all = "linux の gasho-daemon は古いので、次のプラグインの新しいバージョンは、そこでは動きません：Alpha。\
+                   先に gasho-daemon を更新してください。";
+        for (api, old) in [("2.0", true), ("2.2", false)] {
+            root.update(cx, |root, cx| {
+                live(root).machines.list =
+                    serde_json::from_value(json!([{"id": "m1", "name": "linux", "connected": true, "wasmApi": api}]))
+                        .unwrap();
+                cx.notify();
+            });
+            written.clear();
+            root.update(cx, |root, cx| root.grid_install("b", false, false, cx));
+            redraw(&root, cx);
+            assert!(root.read_with(cx, |root, _| root.modal_open()));
+            assert_eq!(written.drew(one), old, "{api}");
+            root.update(cx, |root, cx| root.close_modal(cx));
+            redraw(&root, cx);
+
+            written.clear();
+            root.update(cx, |root, cx| {
+                let machines = &live(root).machines;
+                let targets = plugin::update_targets(&machines.plugins, machines.catalog.as_ref());
+                let ask = super::super::dialogs::PluginConfirm::new(PluginAsk::UpdateAll(targets));
+                root.open_dialog(Dialog::Plugin(ask), cx);
+            });
+            redraw(&root, cx);
+            assert_eq!(written.drew(all), old, "{api}");
+            root.update(cx, |root, cx| root.close_modal(cx));
+            redraw(&root, cx);
+            if old {
+                root.update(cx, |root, cx| root.grid_install("b", false, false, cx));
+                redraw(&root, cx);
+                root.update(cx, |root, cx| root.confirm_plugin_dialog(cx));
+                assert_eq!(sent().expect("it is added all the same")["plugin"], "b");
+                root.update(cx, |root, _| root.plugins.connection_lost());
+                redraw(&root, cx);
+            }
+        }
+    }
+
+    // 4rtofl/Gasho.GPUI#853 (6): where nothing asks before a plugin is added or updated, an old gasho-daemon is told of in
+    // its detail, which its card's button then opens; the detail's goes on. With nothing to tell, the card's does at once.
+    #[test]
+    fn the_card_of_a_plugin_an_old_gasho_daemon_does_not_run_opens_its_detail_first() {
+        let written = std::sync::Arc::new(Written::default());
+        let mut app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
+        let (root, cx) = window(&mut app);
+        cx.update(|_, cx| anim::set_motion_reduced(cx, true));
+        let sent = root.update(cx, |root, cx| {
+            let machines = &mut live(root).machines;
+            machines.plugins = serde_json::from_value(json!([
+                {"id": "a", "enabled": true, "manifest": {"name": "Alpha", "version": "1.0.0"}},
+                {"id": "off", "enabled": false, "manifest": {"name": "Off", "version": "1.0.0"}}]))
+            .unwrap();
+            let newer = |id: &str, name: &str| {
+                json!({"id": id, "name": name, "version": "2.0.0", "api": "2.2", "daemon": true, "wasm": {"api": "2.2"}})
+            };
+            machines.catalog = serde_json::from_value(json!({"repo": "r", "checkedAt": 1,
+                "plugins": [newer("a", "Alpha"), newer("b", "Bravo"), newer("off", "Off")]}))
+            .unwrap();
+            super::super::sidebar::heading::tests::connect_to(root, vec!["plugin.install", "plugin.update"], cx)
+        });
+        let daemon = |api: &str, cx: &mut VisualTestContext| {
+            root.update(cx, |root, _| {
+                live(root).machines.list =
+                    serde_json::from_value(json!([{"id": "m1", "name": "linux", "connected": true, "wasmApi": api}]))
+                        .unwrap();
+                root.plugins.connection_lost();
+                root.plugins.errors.clear();
+            });
+            redraw(&root, cx);
+        };
+        let press = |at: &'static str, cx: &mut VisualTestContext| {
+            let at = cx.debug_bounds(at).expect("the button is drawn").center();
+            cx.simulate_click(at, gpui::Modifiers::none());
+            redraw(&root, cx);
+        };
+        let asked = || {
+            sent()
+                .map(|wire| (wire["type"].clone(), wire["plugin"].clone()))
+                .expect("it is sent")
+        };
+        let note = "linux の gasho-daemon は古いので、このバージョンは、そこでは動きません。先に gasho-daemon を更新してください。";
+        for (id, card, button, kind) in [
+            ("a", "plugin-card-label-a", "plugin-detail-actions", "plugin.update"),
+            ("b", "plugin-card-label-b", "plugin-detail-install", "plugin.install"),
+        ] {
+            daemon("2.0", cx);
+            written.clear();
+            press(card, cx);
+            assert!(root.read_with(cx, |root, _| root.modal_open()), "{id}'s detail is open");
+            assert!(written.drew(note), "{id}");
+            let at = cx.debug_bounds(button).expect("the detail's button is drawn");
+            cx.simulate_click(at.center(), gpui::Modifiers::none());
+            assert_eq!(
+                asked(),
+                (json!(kind), json!(id)),
+                "the detail's goes on: the first sent"
+            );
+            root.update(cx, |root, cx| root.close_modal(cx));
+
+            daemon("2.2", cx);
+            press(card, cx);
+            assert!(
+                !root.read_with(cx, |root, _| root.modal_open()),
+                "{id}: nothing to say first"
+            );
+            assert_eq!(asked(), (json!(kind), json!(id)));
+        }
+        // Disabled, it runs nowhere: it is updated at once.
+        daemon("2.0", cx);
+        press("plugin-card-label-off", cx);
+        assert!(!root.read_with(cx, |root, _| root.modal_open()));
+        assert_eq!(asked(), (json!("plugin.update"), json!("off")));
+    }
+
     // 4rtofl/Gasho.Epic#1234 (6-2), as gasho-web's `useRemoval` (`if (r.ok) return`): a removal sent that is not
     // answered, as the connection is lost or the time is up, shows the plugin as installed again, with why on its card.
     #[gpui::test]
