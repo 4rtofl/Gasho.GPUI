@@ -386,8 +386,8 @@ impl Drawing {
         self.apart(id, control)
     }
 
-    /// Whether the node `id` was pressed, and its part has not answered: it is not pressed again until it does. Nor is
-    /// any while the part is away.
+    /// Whether the node `id` was pressed, and its part has not answered: it is not pressed again until it does. All of
+    /// them wait while their part is away.
     fn waits(&self, id: NodeId) -> bool {
         self.away || !self.pressed.is_empty() && self.pressed.contains(self.tree.state_key(id))
     }

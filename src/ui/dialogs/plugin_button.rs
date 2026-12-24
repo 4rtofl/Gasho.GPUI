@@ -13,7 +13,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gasho_gpui::plugin_tree::{Confirm, MenuEntry, Part, Press, Submit};
-use gpui::{App, Context, FontWeight, div, prelude::*};
+use gpui::{App, Context, FocusHandle, FontWeight, div, prelude::*};
 use web_time::Instant;
 
 use super::super::theme::*;
@@ -62,6 +62,16 @@ pub struct PluginButtonAsk {
     pub since: Instant,
     /// The press on it now began before it took any: it does not end as one that began later.
     pub early: Rc<Cell<bool>>,
+    /// The plugin's detail it was asked in, which it is over and gives way to again.
+    pub over: Option<OverDetail>,
+}
+
+/// The detail of a plugin, open under a question of the view of its settings.
+#[derive(Clone)]
+pub struct OverDetail {
+    pub plugin: String,
+    /// What has the focus back as the detail closes.
+    pub opener: Option<FocusHandle>,
 }
 
 impl PluginButtonAsk {

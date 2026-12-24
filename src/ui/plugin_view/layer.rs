@@ -13,7 +13,7 @@ use std::time::Duration;
 use gasho_gpui::plugin_tree::Part;
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, Render,
-    SharedString, WeakEntity, Window, canvas, deferred, div, prelude::*, px, rgba,
+    SharedString, Subscription, WeakEntity, Window, canvas, deferred, div, prelude::*, px, rgba,
 };
 use web_time::Instant;
 
@@ -85,11 +85,17 @@ impl Dialogs {
 pub(in crate::ui) struct Layer {
     root: WeakEntity<Root>,
     dialogs: Dialogs,
+    /// The view whose dialog shows: that is drawn again with it, also where the view is not drawn in this layer.
+    follows: Option<(Entity<PluginView>, Subscription)>,
 }
 
 impl Layer {
     pub(super) fn new(root: WeakEntity<Root>, dialogs: Dialogs) -> Self {
-        Self { root, dialogs }
+        Self {
+            root,
+            dialogs,
+            follows: None,
+        }
     }
 
     /// The dialog that shows follows the views in their places (`placed`), of `all` that are open. It has the keys, but
@@ -167,6 +173,15 @@ impl Layer {
         tell(all, Some((instance, key)), cx);
         if !covered {
             hand_keys(view, window, cx);
+        }
+    }
+
+    /// The view whose dialog shows, of `all`, is followed.
+    fn follow_shown(&mut self, all: &[Entity<PluginView>], cx: &mut Context<Self>) {
+        let showing = self.dialogs.showing();
+        let view = showing.and_then(|showing| all.iter().find(|view| view.read(cx).instance == showing.instance));
+        if self.follows.as_ref().map(|(of, _)| of) != view {
+            self.follows = view.map(|view| (view.clone(), cx.observe(view, |_, _, cx| cx.notify())));
         }
     }
 
@@ -346,6 +361,7 @@ impl Render for Layer {
         };
         all.sort_by_key(Entity::entity_id);
         self.follow_dialogs(&all, &placed, window, cx);
+        self.follow_shown(&all, cx);
         let rooms: Vec<_> = all.iter().map(|view| in_room(view, cx)).collect();
         let dialog = self.dialog(&all, window, cx);
         let Screen::Connected(live) = &root.read(cx).screen else {

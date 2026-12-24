@@ -195,6 +195,44 @@ fn a_tile_with_nothing_in_it_is_not_there(app: &mut TestAppContext) {
     assert!(tile(TILE, cx).is_some());
 }
 
+/// 4rtofl/Gasho.GPUI#861: the dialog of a tile, which is not drawn in the views' layer, is over the app as it comes in its
+/// tree, and goes with that.
+#[test]
+fn the_dialog_of_a_tile_is_over_the_app() {
+    use super::super::part_tests::{part, text};
+    use super::super::typing_tests::{of, row};
+
+    let (written, mut app) = written();
+    let (root, cx, sent) = home(&mut app, json!([repos()]));
+    let first = render(&sent);
+    let plain = || of(&[text("t", "一覧"), row(&[0])]);
+    draws(&root, &first, plain(), cx);
+    redraw(&root, cx);
+    let again = |tree: Value, cx: &mut VisualTestContext| {
+        let message = json!({"type": "plugin.view.invalidate", "plugin": "git", "instance": first["instance"]});
+        says(&root, message, cx);
+        draws(&root, &render(&sent), tree, cx);
+    };
+    let owned = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.keys_owned());
+    let dialog = |title: &str| json!({"title": title, "wide": false, "children": [], "actions": []});
+    again(
+        of(&[text("t", "一覧"), part("ask", "dialog", dialog("聞く")), row(&[0, 1])]),
+        cx,
+    );
+    assert!(written.drew("聞く") && owned(cx));
+    again(
+        of(&[
+            text("t", "一覧"),
+            part("ask", "dialog", dialog("もう一度聞く")),
+            row(&[0, 1]),
+        ]),
+        cx,
+    );
+    assert!(written.drew("もう一度聞く"), "it follows the tree");
+    again(plain(), cx);
+    assert!(!owned(cx));
+}
+
 /// Tab goes from a tile's handle to what is in a plugin's, then to its own handle, and back.
 #[gpui::test]
 fn tab_goes_through_what_is_in_a_plugin_s_tile(app: &mut TestAppContext) {

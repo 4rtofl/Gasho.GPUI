@@ -43,6 +43,16 @@ impl PluginViews {
 /// The plugins or the working servers changed: no view nor app part follows them.
 pub(in crate::ui) fn plugin_views_changed(_: &mut Root, _: &mut Context<Root>) {}
 
+/// Nothing is kept of the views a session had.
+pub(in crate::ui) fn plugin_session_changed(
+    _: &mut Root,
+    _machine: &str,
+    _from: &str,
+    _to: &str,
+    _: &mut Context<Root>,
+) {
+}
+
 /// No view waits for an answer of gasho-hub's.
 pub(in crate::ui) fn plugin_views_lost(_: &mut Root, _: &mut Context<Root>) {}
 
@@ -146,6 +156,11 @@ pub(in crate::ui) const PLUGIN_TABS: bool = false;
 pub(in crate::ui) fn follow_plugin_places(_: &mut Root, _: &mut Context<Root>) {}
 
 pub(in crate::ui) fn focus_plugin_panel(_: &mut Root, _: &mut Window, _: &mut Context<Root>) {}
+
+/// No question is over the detail of a plugin.
+pub(in crate::ui) fn back_to_plugin_detail(_: &mut Root, _: &mut Context<Root>) -> bool {
+    false
+}
 
 /// No panel goes on beside another session.
 pub(in crate::ui) fn panel_carried_to(_: &Root, _: &str, _: &str) -> Option<SidePanel> {

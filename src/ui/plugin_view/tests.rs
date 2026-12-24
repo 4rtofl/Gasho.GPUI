@@ -170,9 +170,10 @@ fn tree(text: &str, more: &[Value]) -> Value {
     json!({"nodes": nodes})
 }
 
+/// A button of both revisions of the parts: the first names its action, the second what a press does.
 pub(super) fn button(label: &str, action: &str) -> Value {
     json!({"key": action, "part": {"tag": "button", "val": {"label": label, "style": "primary", "icon": null,
-        "disabled": false, "action": action, "confirm": null}}})
+        "disabled": false, "action": action, "press": {"tag": "action", "val": action}, "confirm": null}}})
 }
 
 fn field(name: &str) -> Value {

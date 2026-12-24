@@ -470,7 +470,7 @@ impl PluginView {
 
     /// Has the part of the picker look for what is typed in its search box, unless it did last, or still does for
     /// something else: then once that is answered.
-    fn look(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn look(&mut self, cx: &mut Context<Self>) {
         let Some(tree) = self.tree.clone() else { return };
         let (of, event) = {
             let mut open = self.kept.pick.borrow_mut();
@@ -539,16 +539,17 @@ impl PluginView {
         if let Some(pick) = self.kept.pick.borrow_mut().as_mut()
             && pick.asked.take().is_some()
         {
+            self.events.forget(&pick.of);
             pick.told = None;
         }
     }
 
     // ---- its dialog ----
 
-    /// The dialog its tree has: what that is kept by. None while its part would not hear of it being closed: it is away,
-    /// or lost.
+    /// The dialog its tree has: what that is kept by. None while its part would not hear of it being closed: it is away, or
+    /// has not drawn the view since it was lost.
     pub(super) fn wants_dialog(&self) -> Option<String> {
-        let tree = (self.tree.as_ref()).filter(|_| !self.away && !self.silent)?;
+        let tree = self.tree.as_ref().filter(|_| !(self.silent || self.away))?;
         tree.dialog().map(|id| tree.state_key(id).to_owned())
     }
 

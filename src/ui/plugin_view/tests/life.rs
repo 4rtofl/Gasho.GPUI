@@ -5,8 +5,12 @@
 //! How a view goes on while it shows (4rtofl/Gasho.GPUI#861, 5 to 8): as what it is for changes, as its session goes on
 //! under another id, while its working server is away, and with nothing in it.
 
+use gpui::{KeyUpEvent, Keystroke};
+
 use super::super::super::trail::Way;
-use super::pages::{go, page, render, two_machines, view_of, with};
+use super::super::part_tests::{self, part};
+use super::super::typing_tests::{self, of, row, wait};
+use super::pages::{go, kanban, page, render, two_machines, view_of, with};
 use super::panels::{on_session, on_tab, placed, plugin_at, route, screen};
 use super::told::draws_2_2;
 use super::*;
@@ -50,7 +54,7 @@ fn logs(machines: &str, on_m1: Value) -> Value {
 /// One of the first parts, which is told of them as it is made alone, is another.
 #[gpui::test]
 fn a_page_with_other_params_is_the_same_view(app: &mut TestAppContext) {
-    let (root, cx, sent) = with(app, json!([super::pages::kanban()]));
+    let (root, cx, sent) = with(app, json!([kanban()]));
     go(&root, page("kanban", "board", &[("n", "1")]), cx);
     let first = render(&sent);
     draws_2_2(&root, &first, cx);
@@ -129,6 +133,12 @@ fn the_panel_goes_on_as_its_session_is_cleared(app: &mut TestAppContext) {
     let view = view_of(&root, &first, cx);
     let input = view.read_with(cx, |view, _| view.fields()[0].clone());
     input.update(cx, |input, cx| input.set_text("書きかけ", cx));
+    // What this device keeps of it goes with it too.
+    let owner = view.read_with(cx, |view, _| view.owner());
+    root.update(cx, |root, _| {
+        root.live_mut().unwrap().machines.server = Some(serde_json::from_value(json!({"wasmApi": "2.2"})).unwrap());
+        root.plugin_on_device().write_draft(&owner, "body", "下書き");
+    });
 
     root.update(cx, |root, cx| {
         let session = &mut root.live_mut().unwrap().machines.list[0].sessions[0];
@@ -147,6 +157,11 @@ fn the_panel_goes_on_as_its_session_is_cleared(app: &mut TestAppContext) {
     };
     assert_eq!(again["instance"], first["instance"]);
     assert_eq!(again["view"]["sessionId"], "s9");
+    assert_eq!(again["view"]["drafts"], json!(["body"]));
+    let now = view.read_with(cx, |view, _| view.owner());
+    assert_ne!(now, owner);
+    let kept = root.update(cx, |root, _| root.plugin_on_device().draft(&now, "body"));
+    assert_eq!(kept.as_deref(), Some("下書き"));
     let mut answer = shown;
     answer["requestId"] = again["requestId"].clone();
     says(&root, answer, cx);
@@ -223,6 +238,128 @@ fn a_view_stays_while_its_working_server_is_away() {
     let told = event(&sent);
     assert_eq!(told["event"]["action"], "typed");
     assert_eq!(told["event"]["value"]["val"], "書きかけ");
+}
+
+/// 4rtofl/Gasho.GPUI#861 (7): the keys of the buttons of a page, and its dialog, work as those of the bubble do; the
+/// dialog, which nothing could close, and the keys give way while the working server is away.
+#[test]
+fn the_dialog_of_a_page_gives_way_while_its_working_server_is_away() {
+    let (written, mut app) = written();
+    let on = || json!({"state": "running", "wasm": true});
+    let (root, cx, sent) = with(&mut app, json!([logs("pick", on())]));
+    two_machines(&root, cx);
+    let has = |on_m1: Value, cx: &mut VisualTestContext| {
+        says(&root, json!({"type": "plugins", "plugins": [logs("pick", on_m1)]}), cx);
+        redraw(&root, cx);
+        redraw(&root, cx);
+    };
+    has(on(), cx);
+    let key = |key: &str| typing_tests::button(key, json!({"shortcut": {"key": key, "holdMs": 0}}));
+    let plain = of(&[key("a"), key("d"), row(&[0, 1])]);
+    let dialog = json!({"title": "聞く", "wide": false, "children": [], "actions": [1], "onClose": "close"});
+    let asks = of(&[key("a"), key("d"), part("ask", "dialog", dialog), row(&[0, 2])]);
+    let owned = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.keys_owned());
+
+    // Let go too: one that comes again without that is held down, on Linux.
+    let press = |key: &'static str, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(key);
+        let keystroke = Keystroke::parse(key).unwrap();
+        cx.simulate_event(KeyUpEvent { keystroke });
+    };
+
+    go(&root, page("logs", "all", &[]), cx);
+    draws(&root, &render(&sent), plain, cx);
+    redraw(&root, cx);
+    press("a", cx);
+    assert_eq!(part_tests::event(&root, &sent, cx).0, "a");
+    draws(&root, &render(&sent), asks.clone(), cx);
+    redraw(&root, cx);
+    wait(&root, 500, cx);
+    assert!(written.drew("聞く") && owned(cx));
+    press("a", cx);
+    quiet(&sent);
+    press("d", cx);
+    assert_eq!(part_tests::event(&root, &sent, cx).0, "d");
+    draws(&root, &render(&sent), asks.clone(), cx);
+    redraw(&root, cx);
+
+    written.clear();
+    has(json!({"state": "offline"}), cx);
+    assert!(!written.drew("聞く") && !owned(cx));
+    press("a", cx);
+    press("d", cx);
+    quiet(&sent);
+    has(on(), cx);
+    draws(&root, &render(&sent), asks, cx);
+    redraw(&root, cx);
+    assert!(written.drew("聞く") && owned(cx));
+    go(&root, on_session("m1", "s1"), cx);
+    assert!(!owned(cx), "it goes with its view");
+}
+
+/// 4rtofl/Gasho.GPUI#861 (7): the list of a picker does not show while the working server is away; what was looked for in
+/// it is looked for again once it is back.
+#[gpui::test]
+fn what_is_looked_for_in_a_picker_is_again_once_the_part_is_back(app: &mut TestAppContext) {
+    let (root, cx, sent) = screen(app, json!([placed("p", on_m1())]));
+    let has = |on_m1: Value, cx: &mut VisualTestContext| {
+        says(&root, json!({"type": "plugins", "plugins": [placed("p", on_m1)]}), cx);
+        redraw(&root, cx);
+    };
+    has(on_m1(), cx);
+    let option = json!({"value": "x", "label": "x", "checked": false, "disabled": false});
+    let picker = json!({"label": "選ぶもの", "style": "secondary", "disabled": false, "options": [option],
+        "multiple": false, "onPick": "pick", "onSearch": "search", "busy": false, "more": false});
+    let shown = of(&[part("p", "picker", picker), row(&[0])]);
+    open_panel(&root, "1", cx);
+    let first = render(&sent);
+    draws(&root, &first, shown.clone(), cx);
+    redraw(&root, cx);
+    let view = view_of(&root, &first, cx);
+    let opens = control(&view, "picker", "p", cx);
+    part_tests::click(&root, opens, cx);
+    cx.simulate_input("x");
+    wait(&root, 250, cx);
+    assert_eq!(event(&sent)["event"]["action"], "search");
+
+    has(json!({"m1": {"state": "offline"}}), cx);
+    part_tests::click(&root, opens, cx);
+    quiet(&sent);
+    has(on_m1(), cx);
+    draws(&root, &render(&sent), shown, cx);
+    redraw(&root, cx);
+    let again = event(&sent);
+    assert_eq!(again["event"]["value"], json!({"tag": "text", "val": "x"}));
+}
+
+/// 4rtofl/Gasho.Epic#1677: a page whose part starts says so, says why once it failed, and shows as it runs, not opened
+/// again.
+#[test]
+fn a_page_shows_as_its_part_comes_to_run() {
+    let (written, mut app) = written();
+    let plugin = |hub: Value| {
+        let mut plugin = kanban();
+        plugin["hub"] = hub;
+        json!({"type": "plugins", "plugins": [plugin]})
+    };
+    let (root, cx, sent) = with(&mut app, json!([]));
+    says(&root, plugin(json!({"state": "stopped"})), cx);
+    written.clear();
+    go(&root, page("kanban", "board", &[]), cx);
+    quiet(&sent);
+    assert!(written.drew("起動しています…"));
+    written.clear();
+    says(&root, plugin(json!({"state": "failed", "error": "落ちました"})), cx);
+    redraw(&root, cx);
+    assert!(written.drew("落ちました") && !written.drew("起動しています…"));
+    quiet(&sent);
+    says(&root, plugin(json!({"state": "running"})), cx);
+    redraw(&root, cx);
+    let wire = render(&sent);
+    written.clear();
+    draws(&root, &wire, tree("かんばんの中身", &[]), cx);
+    redraw(&root, cx);
+    assert!(written.drew("かんばんの中身") && !written.drew("落ちました"));
 }
 
 /// 4rtofl/Gasho.GPUI#861 (7): a page of one working server of several stays on it while it is away.

@@ -19,7 +19,7 @@ use gasho_gpui::plugin_tree::{
     event, number_text,
 };
 use gasho_gpui::plugin_views::{
-    AddedTab, Contributed, Events, Renders, Source, ViewFor, ViewKey, ViewOpen, ViewParts, added_tabs,
+    AddedTab, Contributed, Events, Renders, STARTING, Source, ViewFor, ViewKey, ViewOpen, ViewParts, added_tabs,
 };
 use gpui::{
     AnyElement, AnyView, App, Canvas, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
@@ -64,7 +64,8 @@ const LOADING: &str = "読み込み中…";
 /// Over the tree of a view whose working server is away.
 const OFFLINE: &str = "working server がオフラインです。つながると、続きから使えます。";
 
-/// What the part of a view that closes is not told yet, and the drafts that go with it: each by the number of its event.
+/// What the part of a view that closes is not told yet; and what the person did that has no answer yet, with the drafts
+/// that go with it: each by the number of its event.
 type Untold = (Vec<(u64, Value)>, Vec<(u64, Drafts)>);
 
 /// What a view has its host do.
@@ -159,8 +160,6 @@ pub(in crate::ui) struct PluginView {
     pub(super) tree: Option<Rc<Tree>>,
     /// The tabs its tree adds to a worktree's.
     pub(super) tabs: Vec<AddedTab>,
-    /// The revision of the parts its tree is of; 0 before it has one.
-    pub(super) revision: u32,
     /// The working server of its part is away, or is back and has not answered yet: the last tree stays, and nothing in
     /// it is pressed.
     pub(super) away: bool,
@@ -271,7 +270,6 @@ impl PluginView {
             events: Events::default(),
             tree: None,
             tabs: Vec::new(),
-            revision: 0,
             away: false,
             session: String::new(),
             trouble: None,
@@ -340,15 +338,20 @@ impl PluginView {
         }
     }
 
+    /// Of which revision the parts of its tree are; 0 before it has one.
+    fn revision(&self) -> u32 {
+        self.tree.as_ref().map_or(0, |tree| tree.revision)
+    }
+
     /// Whether its part is told what changes of the app while it is open: one of the first parts is told as it is made
     /// alone.
     pub(super) fn told_later(&self) -> bool {
-        self.revision != 1 && self.parts.current() != Some(&Source::App)
+        self.revision() != 1 && self.parts.current() != Some(&Source::App)
     }
 
     /// Whether it goes on as what it is for changes: one of the first parts is made anew.
     pub(super) fn goes_on(&self) -> bool {
-        self.revision > 1 && self.parts.current() != Some(&Source::App)
+        self.revision() > 1 && self.parts.current() != Some(&Source::App)
     }
 
     /// The working server of the part that draws it is away for a while.
@@ -359,6 +362,7 @@ impl PluginView {
         self.renders.lost();
         self.events.interrupted();
         self.presses_lost();
+        self.follow_holding();
         self.kept.carried.take();
         self.trouble = None;
         cx.notify();
@@ -396,7 +400,8 @@ impl PluginView {
         let Some(again) = self.renders.answered(n) else {
             return Next::Nothing;
         };
-        if std::mem::take(&mut self.away) {
+        let back = std::mem::take(&mut self.away);
+        if back {
             // An image it could not read meanwhile is read again.
             (self.kept.images.borrow_mut()).retain(|_, image| !matches!(image, MediaEntry::Failed));
         }
@@ -411,6 +416,10 @@ impl PluginView {
                 self.silent = false;
                 self.take_tree(tree, cx);
                 self.follow_pick(!again);
+                if back {
+                    // What was looked for as it went away had no answer.
+                    self.look(cx);
+                }
             }
             Err(why)
                 if self.tree.is_none()
@@ -511,6 +520,7 @@ impl PluginView {
             plugin: self.key.plugin.clone(),
             view: self.open.id.clone(),
             of: match &self.open.view_for {
+                // A page on each of the working servers is one, as gasho-web has it.
                 ViewFor::Gasho | ViewFor::On { .. } => OwnerOf::Plugin,
                 ViewFor::Session { machine, session_id } => OwnerOf::Session {
                     machine: machine.clone(),
@@ -555,21 +565,26 @@ impl PluginView {
         }
     }
 
-    /// What its part is not told yet as it closes, by number; and the drafts that go with a form, that of the event on
-    /// its way too, each by its event.
+    /// What its part is not told yet as it closes, by number; and what the person did that has no answer yet, that on its
+    /// way too, with the drafts that go with a form.
     pub(super) fn leaving(&mut self) -> Untold {
-        let sent = self.events.press_sent().map(|(n, of)| (n, of.to_owned()));
+        let sent = self.events.on_its_way().cloned();
         let rest = self.events.rest_to_send();
-        let presses = rest.iter().filter(|(.., told)| told.press);
-        let forms = (sent.into_iter())
-            .chain(presses.map(|(n, _, told)| (*n, told.of.clone())))
-            .filter_map(|(n, of)| {
-                let sent = &self.sending.get(&of)?.sent;
-                let drafts: Drafts = sent.iter().filter_map(|one| one.draft.clone()).collect();
-                (!drafts.is_empty()).then_some((n, drafts))
+        let done = (sent.iter().map(|(n, told)| (*n, told)))
+            .chain(rest.iter().map(|(n, _, told)| (*n, told)))
+            .filter(|(_, told)| told.press || self.picks(&told.of))
+            .map(|(n, told)| {
+                let sent = (self.sending.get(&told.of).into_iter()).flat_map(|sending| &sending.sent);
+                (n, sent.filter_map(|one| one.draft.clone()).collect())
             })
             .collect();
-        (rest.into_iter().map(|(n, event, _)| (n, event)).collect(), forms)
+        (rest.into_iter().map(|(n, event, _)| (n, event)).collect(), done)
+    }
+
+    /// Whether `of` is a select or a box, whose change is something the person did, as a press is.
+    fn picks(&self, of: &str) -> bool {
+        let node = (self.tree.as_ref()).and_then(|tree| Some(&tree.nodes[tree.node_of(of)?]));
+        node.is_some_and(|node| matches!(node.part, Part::Select { .. } | Part::Checkbox { .. }))
     }
 
     /// What was done to the node kept by `of` failed with `why`, which it says itself, or the view once it is gone; what
@@ -606,7 +621,7 @@ impl PluginView {
         self.presses_lost();
     }
 
-    /// What waits for the answers to the presses waits no more.
+    /// No press is on its way any more, nor the form it sent.
     fn presses_lost(&mut self) {
         self.sending.clear();
         self.slow.clear();
@@ -1215,6 +1230,7 @@ impl PluginView {
             danger,
             since: cx.background_executor().now(),
             early: Rc::default(),
+            over: None,
         }));
     }
 
@@ -1708,8 +1724,8 @@ impl PluginView {
             now,
             offset: gasho_gpui::local_time::offset_seconds((now / 1000.) as i64),
             pressed: self.events.pressed(),
-            slow: self.slow.clone(),
             away: self.away,
+            slow: self.slow.clone(),
             holding: self.holding.as_ref().map(|holding| (holding.of.clone(), holding.ms)),
             focused: self.kept.focused(tree, window, cx),
             window_height: window.viewport_size().height,
@@ -1741,18 +1757,14 @@ impl PluginView {
                 }),
             )
         });
+        // A part that starts is waited for: nothing went wrong.
+        let color = if why == STARTING { MUTED_FG() } else { rgb(RED_400) };
         div()
             .flex()
             .flex_wrap()
             .items_center()
             .gap(px(8.))
-            .child(
-                div()
-                    .min_w_0()
-                    .tw_text_sm()
-                    .text_color(rgb(RED_400))
-                    .child(why.to_owned()),
-            )
+            .child(div().min_w_0().tw_text_sm().text_color(color).child(why.to_owned()))
             .children(retry)
             .into_any_element()
     }
