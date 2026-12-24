@@ -49,6 +49,17 @@ test("Gasho is built without gasho-wasm-host and wasmtime", () => {
   for (const name of WASM) assert.ok(!gasho.has(name), `Gasho links ${name}`);
 });
 
+// 4rtofl/Gasho.GPUI#787: what plays the cards' sounds is Gasho Canary's alone (its completion condition 9), and not the
+// web's, which plays none.
+test("cpal is linked by Gasho Canary for macOS and Windows alone", () => {
+  const targets = { "aarch64-apple-darwin": true, "x86_64-pc-windows-msvc": true, "x86_64-unknown-linux-gnu": false, "wasm32-unknown-unknown": false };
+  for (const [target, plays] of Object.entries(targets)) {
+    const on = ["--filter-platform", target];
+    assert.ok(!linked(on).has("cpal"), `Gasho links cpal for ${target}`);
+    assert.equal(linked([...on, "--features", "canary"]).has("cpal"), plays, `Gasho Canary for ${target}`);
+  }
+});
+
 test("Gasho Canary runs the app parts with them", () => {
   const canary = linked(["--features", "canary"]);
   for (const name of WASM) assert.ok(canary.has(name), `Gasho Canary links ${name}`);

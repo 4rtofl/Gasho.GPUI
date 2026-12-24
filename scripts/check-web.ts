@@ -80,6 +80,15 @@ const ENTRIES = [
   { uuid: "a1", ts: new Date(NOW - 60_000).toISOString(), role: "assistant", blocks: [{ type: "text", text: "原因は `Cargo.lock` の版の違いでした。\n\n- 版を合わせました\n- CI を流し直しています\n\n記号：✻ ✕ ✔ ❯ ➜ ⠋ ⠙ ✅\n\n한국어로 답합니다\n\n这里发现错误，请检查" }] },
 ];
 
+/** The cards the checks open (G2RUSL, 4rtofl/Gasho.Epic#1460), by name: openedCard() opens one. On `paper`, whose ground
+ * nothing else of the page has: cardOf() finds a card by it. */
+const CARDS = {
+  sound: `state on = false
+<Card title="音" theme="paper">
+  <Sound bind={on} label="鳴らす" loop><Note pitch={440} length={1} /></Sound>
+</Card>`,
+};
+
 /** What the page told its gashoHost. */
 interface Told {
   ready: number;
@@ -217,14 +226,14 @@ async function opened(of: Of, config: unknown): Promise<Opened> {
 const device = () => ({ deviceId: "phone", token: `t-${Math.random().toString(36).slice(2)}`, name: "iPhone" });
 type Device = ReturnType<typeof device>;
 
-async function hubOf(of: Device): Promise<WebHub> {
+async function hubOf(of: Device, entries: unknown[] = ENTRIES): Promise<WebHub> {
   return startWebHub({
     device: { ...of },
     code: CODE,
     snapshot: SNAPSHOT,
     answer: (m) =>
       m.type === "transcript.get"
-        ? { type: "transcript.page", machine: m.machine, sessionId: m.sessionId, entries: ENTRIES, start: 0, total: ENTRIES.length }
+        ? { type: "transcript.page", machine: m.machine, sessionId: m.sessionId, entries, start: 0, total: entries.length }
         : undefined,
   });
 }
@@ -255,6 +264,57 @@ async function backAtRegistration({ page, told }: Opened, hub: WebHub): Promise<
   const before = count(hub, "POST /api/pair");
   await register(page);
   await until(told, "it registers again", () => count(hub, "POST /api/pair") > before);
+}
+
+/** Opens the conversation whose answer is the card `name`, and keeps the picture `card-<name>` of it. */
+async function openedCard(of: Of, name: keyof typeof CARDS): Promise<Opened & { hub: WebHub }> {
+  const phone = device();
+  const answer = { type: "text", text: "[g2:6tqf2d]", cards: [{ ticket: "6tqf2d", source: CARDS[name], words: "カード" }] };
+  const hub = await hubOf(phone, [ENTRIES[0], { ...ENTRIES[1], blocks: [answer] }]);
+  const { page, told } = await opened(of, { server: hub.url, ...phone });
+  await until(told, "it connects", () => hub.connections.length > 0);
+  await page.waitForTimeout(2000);
+  await page.touchscreen.tap(width / 2, 700);
+  await until(told, "the session tapped opens", () => hub.connections.flat().some((m) => m.type === "transcript.get"));
+  await page.waitForTimeout(1500);
+  await shot(page, `card-${name}`);
+  return { page, told, hub };
+}
+
+type Rgb = [red: number, green: number, blue: number];
+/** Of a card on `paper`: its ground, and what says that something went wrong (Palette::of, src/ui/g2rusl/parts.rs). */
+const PAPER: Rgb = [0xf7, 0xf5, 0xf0];
+const PAPER_DANGER: Rgb = [0xb9, 0x1c, 0x1c];
+
+/** How many pixels of the page are of the color `rgb`, each part of it within `near`, and the box they are in. */
+async function colored(page: Page, rgb: Rgb, near: number): Promise<{ count: number; left: number; top: number; right: number; bottom: number }> {
+  const png = (await page.screenshot({})).toString("base64");
+  const found = await page.evaluate(`(async () => {
+    const image = await createImageBitmap(await (await fetch("data:image/png;base64,${png}")).blob());
+    const canvas = new OffscreenCanvas(image.width, image.height).getContext("2d");
+    canvas.drawImage(image, 0, 0);
+    const { data } = canvas.getImageData(0, 0, image.width, image.height);
+    const scale = image.width / ${width};
+    const at = { count: 0, left: Infinity, top: Infinity, right: 0, bottom: 0 };
+    for (let i = 0; i < data.length; i += 4) {
+      if (!${JSON.stringify(rgb)}.every((c, n) => Math.abs(data[i + n] - c) <= ${near})) continue;
+      const x = ((i / 4) % image.width) / scale, y = Math.floor(i / 4 / image.width) / scale;
+      at.count++;
+      at.left = Math.min(at.left, x);
+      at.top = Math.min(at.top, y);
+      at.right = Math.max(at.right, x);
+      at.bottom = Math.max(at.bottom, y);
+    }
+    return at;
+  })()`);
+  return found as Awaited<ReturnType<typeof colored>>;
+}
+
+/** Where the card is on the page. */
+async function cardOf(page: Page) {
+  const card = await colored(page, PAPER, 1);
+  assert.ok(card.count > 1000, `the card is drawn: ${card.count} pixels of its ground`);
+  return card;
 }
 
 const checks: Record<string, (of: Of) => Promise<void>> = {
@@ -340,6 +400,25 @@ const checks: Record<string, (of: Of) => Promise<void>> = {
     assert.equal(count(hub, CONNECT), 4, "it does not connect again after a 401");
     await shot(page, "after-401");
     await backAtRegistration({ page, told }, hub);
+    await hub.close();
+  },
+
+  // 4rtofl/Gasho.GPUI#787: the page plays no sound, and says so as a computer without a device does.
+  async sound(of) {
+    const { page, told, hub } = await openedCard(of, "sound");
+    assert.equal((await colored(page, PAPER_DANGER, 12)).count, 0, "nothing is said before the button is tapped");
+    for (const tap of ["first", "second"]) {
+      // The button, 44px high, is under the title: the card's room, a line of 25px and the room between.
+      const card = await cardOf(page);
+      await page.touchscreen.tap(card.left + 60, card.top + 18 + 25 + 20 + 22);
+      await page.waitForTimeout(1000);
+      await shot(page, `card-sound-${tap}-tap`);
+      const { count } = await colored(page, PAPER_DANGER, 12);
+      assert.ok(count > 50, `why nothing is heard is said after the ${tap} tap: ${count} pixels`);
+    }
+    // The app goes on: it connects again after a cut.
+    hub.end();
+    await until(told, "it connects again", () => hub.connections.length === 2);
     await hub.close();
   },
 };
