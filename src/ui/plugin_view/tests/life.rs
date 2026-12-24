@@ -132,7 +132,8 @@ fn the_panel_goes_on_as_its_session_is_cleared(app: &mut TestAppContext) {
     redraw(&root, cx);
     let view = view_of(&root, &first, cx);
     let input = view.read_with(cx, |view, _| view.fields()[0].clone());
-    input.update(cx, |input, cx| input.set_text("書きかけ", cx));
+    cx.update(|window, cx| window.focus(&input.read(cx).focus_handle(cx), cx));
+    cx.simulate_input("書きかけ");
     // What this device keeps of it goes with it too.
     let owner = view.read_with(cx, |view, _| view.owner());
     root.update(cx, |root, _| {
