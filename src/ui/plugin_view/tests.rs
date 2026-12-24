@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 
+use gasho_gpui::plugin::PartKind;
 use gasho_gpui::state::SessionInfo;
 use gasho_gpui::ws;
 use gpui::{
@@ -731,4 +732,72 @@ fn a_button_s_event_is_sent_once_the_person_says_yes_to_its_confirm() {
     });
     assert_eq!(sent().unwrap()["type"], "plugin.view.close");
     assert_eq!(sent(), None, "not to a view that is gone");
+}
+
+/// What is written in any of the views open is seen, for the app not to end over it: in a field that went from its view
+/// and came back too.
+#[gpui::test]
+fn what_is_written_in_any_of_the_views_is_seen(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let views = ["p", "q"].map(|plugin| {
+        let view = opened(&root, plugin, cx);
+        draws(&root, &sent().unwrap(), tree(plugin, &[field("f")]), cx);
+        view
+    });
+    let written =
+        |cx: &mut VisualTestContext| root.update(cx, |root, cx| root.live_mut().unwrap().plugin_views.written(cx));
+    assert!(!written(cx));
+    let input = views[1].read_with(cx, |view, _| view.fields()[0].clone());
+    input.update(cx, |input, cx| input.set_text("書きかけ", cx));
+    cx.run_until_parked();
+    assert!(written(cx));
+
+    for fields in [Vec::new(), vec![field("f")]] {
+        invalidate(&root, &views[1], cx);
+        draws(&root, &sent().unwrap(), tree("q", &fields), cx);
+    }
+    assert!(written(cx), "the field came back with it");
+    let instance = views[1].read_with(cx, |view, _| view.instance.clone());
+    root.update(cx, |root, cx| root.close_plugin_view(&instance, cx));
+    assert!(!written(cx), "the view is closed");
+}
+
+/// For the tests of what else looks at the views.
+impl Root {
+    /// Draws `tree` in the view open, or in one opened for it, as a part's answer.
+    pub(in crate::ui) fn show_view_for_test(&mut self, tree: Value, cx: &mut Context<Self>) {
+        const INSTANCE: &str = "test";
+        let live = self.live_mut().expect("connected");
+        let view = match live.plugin_views.get(INSTANCE).cloned() {
+            Some(view) => view,
+            None => {
+                let item = Contributed {
+                    plugin: "p".into(),
+                    contribution: serde_json::from_value(json!({"id": "v"})).unwrap(),
+                    place_part: PartKind::Daemon,
+                };
+                let open = ViewOpen::default();
+                let key = ViewKey::new("p", &open);
+                let view = cx.new(|cx| PluginView::new(INSTANCE.into(), key, "P".into(), item, open, cx));
+                let said = cx.subscribe(&view, Self::plugin_view_said);
+                let held = Held {
+                    view: view.clone(),
+                    fields: Vec::new(),
+                    _said: said,
+                };
+                self.live_mut().unwrap().plugin_views.open.insert(INSTANCE.into(), held);
+                view
+            }
+        };
+        let n = view
+            .update(cx, |view, _| view.ask(false))
+            .expect("no render on its way");
+        self.plugin_tree_said(INSTANCE, n, Ok(tree), cx);
+    }
+
+    /// The input of the field `key` of the view [`Self::show_view_for_test`] opened.
+    pub(in crate::ui) fn view_input_for_test(&self, key: &str, cx: &App) -> Entity<TextInput> {
+        let views = self.plugin_views().expect("connected");
+        views.get("test").expect("a view is open").read(cx).field_for_test(key)
+    }
 }
