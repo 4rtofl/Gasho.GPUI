@@ -8,10 +8,11 @@
 
 pub mod api_account;
 pub mod app_badge;
+#[cfg(not(target_family = "wasm"))]
 pub mod app_icon;
 // The app parts of plugins of plugin API 2, run with wasmtime: Gasho Canary's alone (the trial feature wasm-plugins,
-// docs/canary.md).
-#[cfg(feature = "canary")]
+// docs/canary.md), and not on the web, which has no wasmtime.
+#[cfg(all(feature = "canary", not(target_family = "wasm")))]
 pub mod app_part;
 pub mod attachment;
 pub mod automation;
@@ -28,6 +29,7 @@ pub mod file_text;
 pub mod folders;
 pub mod github_refs;
 pub mod graph_layout;
+pub mod http;
 pub mod hub;
 pub mod image_view;
 pub mod launch;
@@ -44,9 +46,9 @@ pub mod plugin;
 pub mod plugin_call;
 // The trial feature wasm-plugins' (docs/canary.md): the trees of plugins' views, and the places and parts they are
 // drawn by. Gasho Canary's alone, as the app parts are.
-#[cfg(feature = "canary")]
+#[cfg(all(feature = "canary", not(target_family = "wasm")))]
 pub mod plugin_tree;
-#[cfg(feature = "canary")]
+#[cfg(all(feature = "canary", not(target_family = "wasm")))]
 pub mod plugin_views;
 pub mod prompt_history;
 pub mod question;
@@ -69,6 +71,8 @@ pub mod transcript_group;
 pub mod trial;
 pub mod turns;
 pub mod usage;
+#[cfg(target_family = "wasm")]
+pub mod web_host;
 pub mod work_steps;
 pub mod working;
 pub mod worktree;

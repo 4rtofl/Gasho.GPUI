@@ -17,5 +17,13 @@ pub(super) use canary::*;
 #[cfg(not(feature = "canary"))]
 pub(super) use stable::*;
 
+#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+mod plugin_views;
+#[cfg(not(all(feature = "canary", not(target_family = "wasm"))))]
+#[path = "trial/no_plugin_views.rs"]
+mod plugin_views;
+
+pub(super) use plugin_views::*;
+
 #[cfg(all(test, target_os = "linux"))]
 mod tests;

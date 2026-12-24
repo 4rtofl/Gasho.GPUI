@@ -9,7 +9,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { after, test } from "node:test";
+import { after, test, type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 import { buildVersion, makePlan, planOutputs, releaseArgs, tagMessage, tagRelease } from "./release.ts";
 import { canaryOf, moveStable, nextFix, planCut, planFix, requestOf, type StableOptions, stableVersion } from "./stable.ts";
@@ -383,4 +383,96 @@ test("a long list of what is new is cut short, to fit where the plan is passed",
   assert.equal(lines.length, 101);
   assert.equal(lines[0], "- 変更 104");
   assert.equal(lines[100], "- ほか 6 件");
+});
+
+// ---- 4rtofl/Gasho.GPUI#826: a cut that may lose the fixes of the last Stable says so
+
+/** The warnings of a cut of `canary` from `r`, as GitHub shows them, and its plan. */
+async function warned(t: TestContext, r: ReturnType<typeof repo>, canary: string) {
+  const log = t.mock.method(console, "log", () => {});
+  try {
+    const plan = await planCut(canary, r.options());
+    const lines = log.mock.calls.map((c) => String(c.arguments[0])).filter((l) => l.startsWith("::warning::"));
+    // GitHub takes a warning up to the end of its line.
+    for (const line of lines) assert.doesNotMatch(line, /[\r\n]/);
+    const warnings = lines.map((l) => l.slice("::warning::".length).replaceAll("%0D", "\r").replaceAll("%0A", "\n").replaceAll("%25", "%"));
+    return { plan, warnings };
+  } finally {
+    log.mock.restore();
+  }
+}
+
+/** A Stable cut from 1.122.0 whose two fixes were released, in two versions. */
+async function fixedTwice() {
+  const r = repo(["1.121.0", "1.122.0", "1.122.3"]);
+  await r.cut("1.122.0");
+  r.git("tag", "gpui-stable-v1.122.101", r.fix("急ぎの直し (#90)"));
+  r.git("tag", "gpui-stable-v1.122.102", r.fix("100% で落ちる%0Aのを直す (#91)"));
+  return r;
+}
+
+test("a cut that may lose the released fixes of the last Stable warns, with the subject of each", async (t) => {
+  const r = await fixedTwice();
+  const { warnings } = await warned(t, r, "1.122.3");
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /1\.122\.102 .*gpui-v1\.122\.3 に入っていないかもしれません/);
+  // Every fix since the Canary it was cut from, not the last version's alone; and nothing of the Canaries.
+  assert.deepEqual(warnings[0].split("\n").slice(1), ["- 100% で落ちる%0Aのを直す (#91)", "- 急ぎの直し (#90)"]);
+});
+
+test("a cut warns of a released fix that main has too: their commits differ, and it is not guessed", async (t) => {
+  const r = repo(["1.122.0"]);
+  await r.cut("1.122.0");
+  const inMain = r.change("急ぎの直し (#90)");
+  r.git("tag", "gpui-v1.122.1", inMain);
+  r.git("tag", "gpui-stable-v1.122.101", r.fix("急ぎの直し (#91)"));
+  const options = r.options({ published: ["1.122.0", "1.122.1"], gitlinkUrl: file("gitlink", inMain) });
+  const { warnings } = await warned(t, { ...r, options: () => options }, "1.122.1");
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /^- 急ぎの直し \(#91\)$/m);
+});
+
+test("a cut over a Stable with no fix does not warn", async (t) => {
+  const r = repo(["1.121.0", "1.122.0", "1.122.3"]);
+  assert.deepEqual((await warned(t, r, "1.121.0")).warnings, [], "the first cut");
+  await r.cut("1.121.0");
+  assert.deepEqual((await warned(t, r, "1.122.0")).warnings, []);
+  // The fixes of a Stable before the last are not in what is cut over: that cut warned of them.
+  r.git("tag", "gpui-stable-v1.121.101", r.fix("前の Stable の直し (#90)"));
+  await r.cut("1.122.0");
+  assert.deepEqual((await warned(t, r, "1.122.3")).warnings, []);
+});
+
+test("a cut warns of the fixes that were not released as before, alone or beside those that were", async (t) => {
+  const unreleased = (sha: string) =>
+    `stable の ${sha.slice(0, 7)} には、まだ出していない直しがあります。stable を gpui-v1.122.3 に付け替えるので、その直しは Stable に残りません（main に入っているかを確かめてください）`;
+  const r = repo(["1.122.0", "1.122.3"]);
+  await r.cut("1.122.0");
+  const alone = r.fix("まだ出していない直し (#90)");
+  assert.deepEqual((await warned(t, r, "1.122.3")).warnings, [unreleased(alone)]);
+
+  const both = await fixedTwice();
+  const sha = both.fix("まだ出していない直し (#92)");
+  const { warnings } = await warned(t, both, "1.122.3");
+  assert.equal(warnings.length, 2);
+  assert.ok(warnings.includes(unreleased(sha)));
+  const released = warnings.find((w) => w !== unreleased(sha))!;
+  assert.deepEqual(released.split("\n").slice(1), ["- 100% で落ちる%0Aのを直す (#91)", "- 急ぎの直し (#90)"], "only what was released");
+});
+
+test("a cut that warns has the same plan", async (t) => {
+  const r = await fixedTwice();
+  const from = r.fix("まだ出していない直し (#92)");
+  const before = r.refs();
+  const { plan, warnings } = await warned(t, r, "1.122.3");
+  assert.equal(warnings.length, 2);
+  const to = r.at["1.122.3"];
+  const why = "Gasho Canary 1.122.3 から切り出し";
+  assert.deepEqual(plan, {
+    base: to,
+    ref: to,
+    move: { from, to },
+    release: { from: "1.122.102", version: "1.122.400", tag: "gpui-stable-v1.122.400", bump: "cut", why, pulls: [], notes: `Gasho 1.122.102 → 1.122.400（${why}）\n\n## 入った変更\n\n- 変える (#4)\n` },
+  });
+  assert.equal(r.refs(), before);
 });

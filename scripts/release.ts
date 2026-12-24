@@ -52,7 +52,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { CARGO_LOCK, CARGO_TOML, OUT, pack, readManifest, releaseFiles, writeVersion } from "./pack.ts";
-import { ROOT } from "./native.ts";
+import { ROOT, SOURCES as BUILT_FROM } from "./native.ts";
 
 export const TAG_PREFIX = "gpui-v";
 /** The tags of Gasho (Stable), which stable.ts plans. */
@@ -65,7 +65,15 @@ export const SUBMODULE = "Gasho.GPUI";
 /** Where the gitlink is read from, unless $GASHO_GITLINK_URL says another. */
 export const GITLINK_URL = `https://api.github.com/repos/${EPIC_REPO}/contents/${SUBMODULE}`;
 /** What goes into a release: a change under these paths releases it. */
-export const SOURCES = ["src", "plugins", "assets", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "scripts/pack.ts", "scripts/native.ts", "scripts/app.ts"];
+export const SOURCES = [
+  ...BUILT_FROM,
+  "scripts/native.ts",
+  "scripts/pack.ts",
+  "scripts/app.ts",
+  // How the program and the app of macOS are signed and notarized, and what they are allowed with.
+  "scripts/sign.ts",
+  "scripts/gasho-gpui.entitlements",
+];
 
 /** series: x.y up to the series (<series>.0); patch: z up; first: <series>.0 with no tag before it. Of Stable
  * (stable.ts), cut: from a version of Gasho Canary; fix: z up from the Stable before it. Its release has `notes`. */

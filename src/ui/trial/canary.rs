@@ -5,20 +5,17 @@
 //! Gasho Canary's side of [`super`]: the trial features the screens have, each in a module of its own.
 
 use egpui::SidebarLook;
-use gasho_gpui::state::{HubToClient, MachineInfo, SessionInfo};
+use gasho_gpui::state::{MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
-use gpui::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, Pixels, Point, ScrollHandle,
-    Window,
-};
+use gpui::{AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, ScrollHandle, Window};
 
 use super::super::dialogs::Menu;
 use super::super::input::TextInput;
 use super::super::plus_menu::PlusItem;
 use super::super::settings::{Settings, item_look};
 use super::super::sidebar::{add_repo, tiles};
-use super::super::{Detail, Live, Root, SidebarState, dialogs, plugin_view, question_bubble, scheduled, week_pace};
+use super::super::{Detail, Live, Root, SidebarState, dialogs, question_bubble, scheduled, week_pace};
 
 /// The items the trial features add to the open session's 「＋」 after 「ファイルを添付」, each where the working server
 /// answers it: 「メッセージを予約」 (scheduled-messages, 4rtofl/Gasho.Epic#849) and 「アカウントを切り替え」
@@ -178,34 +175,4 @@ pub(in crate::ui) const ITEM_LOOK: bool = true;
 
 pub(in crate::ui) fn item_look_card(sidebar: &SidebarState, settings: &Settings, cx: &Context<Root>) -> Option<Div> {
     Some(item_look::card(sidebar, settings, cx))
-}
-
-/// The views of plugins of plugin API 2 (wasm-plugins, 4rtofl/Gasho.Epic#1177), and the app parts that draw them
-/// (`ui/plugin_view.rs`).
-pub(in crate::ui) use plugin_view::Views as PluginViews;
-
-/// The plugins or the working servers changed: the app parts follow.
-pub(in crate::ui) fn plugin_views_changed(root: &mut Root, cx: &mut Context<Root>) {
-    root.plugin_views_changed(cx);
-}
-
-/// What gasho-hub said that is the plugins' views' (their trees, their handlers' answers, what changed of them):
-/// whether it was.
-pub(in crate::ui) fn plugin_view_message(root: &mut Root, message: &HubToClient, cx: &mut Context<Root>) -> bool {
-    root.plugin_view_message(message, cx)
-}
-
-/// The conversation's text picked, let go of at `at`, offers what the plugins add to it there.
-pub(in crate::ui) fn text_picked(root: &mut Root, at: Point<Pixels>, cx: &mut Context<Root>) {
-    root.text_picked(at, cx);
-}
-
-/// A press in the conversation out of the bubble: it goes.
-pub(in crate::ui) fn close_plugin_views(root: &mut Root, cx: &mut Context<Root>) {
-    root.close_plugin_views(cx);
-}
-
-/// The menu of the text picked, or the view open in the bubble, over the conversation.
-pub(in crate::ui) fn plugin_bubble(live: &Live, window: &Window, cx: &mut Context<Root>) -> Option<AnyElement> {
-    plugin_view::bubble(live, window, cx)
 }

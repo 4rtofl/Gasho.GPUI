@@ -25,7 +25,6 @@ use std::ops::Deref;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gasho_gpui::self_update::Back;
 use gasho_gpui::usage::now_ms;
 use gpui::{
     AnyElement, AnyView, App, Bounds, Canvas, ContentMask, Context, Element, ElementId, Empty, Entity, GlobalElementId,
@@ -42,7 +41,7 @@ use super::reply_card;
 use super::theme::{BACKGROUND, FOREGROUND, TwText};
 use super::trail::Way;
 use super::{
-    Loading, PAGE_QUERY, PendingState, Popover, Root, Route, Screen, accounts, attached_image, conversation_pick,
+    Back, Loading, PAGE_QUERY, PendingState, Popover, Root, Route, Screen, accounts, attached_image, conversation_pick,
     dialogs, fonts, palette, sidebar, terminal, window_controls,
 };
 

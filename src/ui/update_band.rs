@@ -9,10 +9,11 @@ use std::time::Duration;
 
 use crate::ui::theme::rgb;
 use gasho_gpui::edition;
+pub use gasho_gpui::self_update::Back;
 use gasho_gpui::self_update::feed::{self, Feed, Version};
 use gasho_gpui::self_update::place::{ByHand, Place};
 use gasho_gpui::self_update::replace::Limits;
-use gasho_gpui::self_update::{self, Back, How, Identity, Offer, Ready, Step};
+use gasho_gpui::self_update::{self, How, Identity, Offer, Ready, Step};
 use gpui::{App, Context, FontWeight, SharedString, Task, Window, div, prelude::*, px, rgba};
 
 use super::anim::HoverColorsExt;
