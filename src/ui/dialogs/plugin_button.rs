@@ -60,6 +60,8 @@ pub struct PluginButtonAsk {
     pub danger: bool,
     /// When it was asked.
     pub since: Instant,
+    /// The press on it now began before it took any: it does not end as one that began later.
+    pub early: Rc<Cell<bool>>,
 }
 
 impl PluginButtonAsk {
@@ -89,12 +91,10 @@ pub(super) fn render(d: &PluginButtonAsk, focus: &DialogFocus, cx: &Context<Root
     };
     // `whitespace-pre-wrap`: gpui draws each line of a text on a line of its own, and wraps them.
     let says = |text: &str| div().mt_2().tw_text_sm().child(text.to_owned());
-    // A press that began too early does not end as one later.
-    let early = Rc::new(Cell::new(false));
-    let (began, asked) = (early.clone(), d.clone());
+    let (early, asked) = (d.early.clone(), d.clone());
     div()
         .id("plugin-button-question")
-        .capture_any_mouse_down(move |_, _, cx| began.set(asked.is_shut(cx)))
+        .capture_any_mouse_down(move |_, _, cx| asked.early.set(asked.is_shut(cx)))
         .flex()
         .flex_col()
         .child(div().tw_text_base().font_weight(FontWeight::SEMIBOLD).child(heading))
