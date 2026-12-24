@@ -91,6 +91,31 @@ fn the_clock_and_what_is_kept_are_told_to_a_gasho_hub_of_2_2_alone() {
     assert_eq!(app_of(&q).get("kept"), None, "it is another plugin's");
 }
 
+/// 4rtofl/Gasho.GPUI#861 (4): a view is told which of its own fields this device has a draft of, the newest first, by a
+/// gasho-hub of 2.2 alone.
+#[test]
+fn a_view_is_told_its_drafts_by_a_gasho_hub_of_2_2_alone() {
+    for (api, drafts) in [("2.2", Some(json!(["b", "a"]))), ("2.1", None)] {
+        let path = settings(&format!("drafts-{api}"));
+        let mut app = TestAppContext::single();
+        let (root, cx, sent) = told(&mut app, api, &path);
+        let view = opened(&root, "p", cx);
+        let first = sent().unwrap();
+        assert_eq!(first["view"].get("drafts"), None, "it has none");
+        draws_2_2(&root, &first, cx);
+        let owner = view.read_with(cx, |view, _| view.owner());
+        root.update(cx, |root, _| {
+            let on_device = root.plugin_on_device();
+            on_device.write_draft(&owner, "a", "一");
+            on_device.write_draft(&owner, "b", "二");
+        });
+        invalidate(&root, &view, cx);
+        assert_eq!(sent().unwrap()["view"].get("drafts"), drafts.as_ref(), "{api}");
+        opened(&root, "q", cx);
+        assert_eq!(sent().unwrap()["view"].get("drafts"), None, "it is another plugin's");
+    }
+}
+
 /// 4rtofl/Gasho.GPUI#861 (4): out of sight for 10 seconds, the views are drawn again, and at once when it is seen again.
 /// One of the first parts, which is told as it is opened alone, is not.
 #[test]
