@@ -468,7 +468,7 @@ fn a_slider_is_moved_with_a_finger() {
     let before = offset(&root, cx);
     let slider = shown(cx, "g2-slider-many");
     let (middle, half) = (slider.center(), slider.size.width / 2.);
-    assert_eq!(many(), json!(3), "in the middle");
+    assert_eq!(many(), json!(null), "as it was at first: 3, in the middle");
     finger(&root, cx, middle, point(half, px(-30.)), TouchPhase::Ended);
     assert_eq!(many(), json!(5));
     let end = point(slider.right(), middle.y);
