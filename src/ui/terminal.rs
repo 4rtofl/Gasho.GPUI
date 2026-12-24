@@ -551,10 +551,7 @@ pub(super) fn render(root: &Root, alone: bool, cx: &Context<Root>) -> AnyElement
                     if let Some(panel) = &mut root.terminal {
                         panel.touched = true;
                     }
-                    if touch::on() {
-                        // By itself, the platform brings back a keyboard put away only for a touch on the cursor.
-                        window.request_virtual_keyboard();
-                    }
+                    touch::ask_keyboard(window);
                     root.terminal_press(event, cx);
                 }),
             )

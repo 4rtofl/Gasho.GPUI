@@ -1819,6 +1819,7 @@ impl TextInput {
         }
         self.touched = true;
         window.focus(&self.focus, cx);
+        super::touch::ask_keyboard(window);
         self.ensure_layout(window);
         self.selecting = true;
         self.selecting_from = None;

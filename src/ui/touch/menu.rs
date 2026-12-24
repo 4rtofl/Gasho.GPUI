@@ -124,7 +124,7 @@ pub(in crate::ui) fn menu(
 pub(in crate::ui) type Offers = Rc<dyn Fn(&App) -> Vec<(Item, Option<Act>)>>;
 
 /// `field`, one of egpui's or what is drawn over it, which opens its menu as it is pressed long on a device used by
-/// touch: `focus` first gives the field the focus.
+/// touch: `focus` first gives the field the focus. A touch on it asks for the keyboard.
 pub(in crate::ui) fn field(
     id: &'static str,
     field: impl IntoElement,
@@ -185,7 +185,11 @@ impl RenderOnce for Field {
             menu(at, items.collect(), move |_, _, cx| close(None, cx))
         });
         let focus = self.focus;
-        super::held(div().w_full().child(self.field), move |at, window, cx| {
+        let field = div()
+            .w_full()
+            .capture_any_mouse_down(|_, window, _| super::ask_keyboard(window))
+            .child(self.field);
+        super::held(field, move |at, window, cx| {
             focus(window, cx);
             set(Some(Opened::new(*at)), cx);
         })

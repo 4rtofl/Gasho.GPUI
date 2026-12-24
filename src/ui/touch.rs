@@ -67,6 +67,8 @@ fn used_by_touch() -> bool {
 #[cfg(test)]
 thread_local! {
     static TEST_ON: Cell<bool> = const { Cell::new(false) };
+    /// How many times [`ask_keyboard`] asked.
+    static ASKED: Cell<usize> = const { Cell::new(0) };
 }
 
 /// Draws this test's windows as on a device used by touch ([`on`]) or not: gpui's tests draw each window on the thread
@@ -74,6 +76,22 @@ thread_local! {
 #[cfg(all(test, target_os = "linux", feature = "canary"))]
 pub(super) fn set_for_test(on: bool) {
     TEST_ON.with(|cell| cell.set(on));
+}
+
+/// How many times this test's windows asked for the keyboard ([`ask_keyboard`]).
+#[cfg(all(test, target_os = "linux", feature = "canary"))]
+fn asked_for_test() -> usize {
+    ASKED.with(Cell::get)
+}
+
+/// Asks for the keyboard as a field is touched on a device used by touch: by itself, the platform brings back one put
+/// away only for a touch on the text of the field typed in last.
+pub(super) fn ask_keyboard(window: &Window) {
+    if on() {
+        #[cfg(test)]
+        ASKED.with(|asked| asked.set(asked.get() + 1));
+        window.request_virtual_keyboard();
+    }
 }
 
 /// What is seen of the window: all of it, but on a device used by touch.
