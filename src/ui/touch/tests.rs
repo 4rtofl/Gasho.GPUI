@@ -215,6 +215,23 @@ fn the_bar_the_drawer_the_message_box_and_a_dialog_lie_in_what_is_seen_of_the_wi
     }
 }
 
+// 完了の条件 1 and 9: egpui's drawer follows the pointer from a press in it until it is let go, which a tap tells it
+// before it listens.
+#[test]
+fn the_drawer_stays_in_its_place_as_what_it_holds_is_touched() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, true, 0);
+    root.update(cx, |root, cx| root.open_drawer(cx));
+    settle(&root, cx);
+    let drawer = laid(cx, "drawer");
+    assert_eq!(drawer.left(), px(0.));
+    let at = laid(cx, "repo-filter").center();
+    tap(cx, at);
+    settle(&root, cx);
+    assert!(cx.debug_bounds("repo-all").is_some(), "the filter's menu is open");
+    assert_eq!(laid(cx, "drawer"), drawer);
+}
+
 // 完了の条件 2.
 #[test]
 fn the_message_box_rises_over_the_keyboard_and_goes_back_the_conversation_staying_at_its_end() {
