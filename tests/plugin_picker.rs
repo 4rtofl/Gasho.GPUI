@@ -29,7 +29,7 @@ fn picker(options: &[Value], more: Value) -> Picker {
     let val = json!({"label": "", "style": "secondary", "disabled": false, "options": options, "multiple": true,
         "onPick": "pick", "busy": false, "more": false});
     match Part::read(&json!({"tag": "picker", "val": with(val, more)}), 2) {
-        Part::Picker(picker) => picker,
+        Part::Picker(picker) => *picker,
         other => panic!("{other:?}"),
     }
 }
