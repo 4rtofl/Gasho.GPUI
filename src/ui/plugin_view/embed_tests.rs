@@ -59,9 +59,13 @@ fn embedding(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext,
             plugin_api: Some("2.0".into()),
             ..serde_json::from_value(json!({})).unwrap()
         });
-        connect_to(root, KINDS.to_vec(), cx)
+        let sent = connect_to(root, KINDS.to_vec(), cx);
+        // The session open is watched from the first.
+        root.live_mut().unwrap().sync_watch();
+        sent
     });
     redraw(&root, cx);
+    while sent().is_some() {}
     (root, cx, sent)
 }
 
