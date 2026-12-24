@@ -363,15 +363,15 @@ fn the_other_sessions_have_no_tabs_while_the_list_hides_them(app: &mut TestAppCo
         assert!(drawn_at(&root, id.into(), cx).is_none(), "{id}");
     }
     assert!(drawn_at(&root, "tabs-history".into(), cx).is_some());
-    // 「名前の変更…」 and 「削除…」: there is no tab to pin.
-    assert_eq!(in_menu(&root, "s1", cx), 2);
+    // 「名前の変更…」, 「フォーク…」 and 「削除…」: there is no tab to pin.
+    assert_eq!(in_menu(&root, "s1", cx), 3);
     let mut shows = rewind();
     shows["manifest"]["wasm"]["contributes"]["sessionCategories"][0]["hideSessionTabs"] = false.into();
     has(&root, json!([shows]), cx);
     for id in ["tab-s1", "tab-s2", "tabs-launch"] {
         assert!(drawn_at(&root, id.into(), cx).is_some(), "{id}");
     }
-    assert_eq!(in_menu(&root, "s1", cx), 3);
+    assert_eq!(in_menu(&root, "s1", cx), 4);
 }
 
 /// 4rtofl/Gasho.GPUI#845 (6): a list that failed gives way to the worktrees, says so, and the plugin's page says why.
