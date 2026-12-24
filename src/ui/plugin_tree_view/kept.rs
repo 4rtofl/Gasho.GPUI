@@ -15,7 +15,7 @@ use std::sync::Arc;
 use gasho_gpui::markdown::{self, Block, Html};
 use gasho_gpui::plugin_tree::{NodeId, Part, Press, SessionRef, Tree};
 use gasho_gpui::unified_diff;
-use gpui::{App, Entity, FocusHandle, Focusable, Pixels, RenderImage, ScrollHandle, Task, Window};
+use gpui::{App, Entity, FocusHandle, Focusable, Pixels, RenderImage, ScrollHandle, Subscription, Task, Window};
 use web_time::Instant;
 
 use super::super::MediaEntry;
@@ -24,7 +24,7 @@ use super::super::conversation_pick::TextPicks;
 use super::super::input::TextInput;
 use super::super::tab_stops::Stops;
 use super::super::terminal;
-use super::board::Carried;
+use super::board::{Carried, Pulled};
 use super::layout::{Placed, WHOLE};
 use super::long::Heights;
 use super::talk::Talk;
@@ -36,17 +36,19 @@ const MOST_SCROLLS: usize = 500;
 
 /// The list open in a view: a select's options, a menu's items.
 pub(in crate::ui) struct Open {
-    /// The node it is of.
+    /// The node it is of, and which of its lists, where it has more than one.
     pub(super) key: String,
+    pub(super) part: &'static str,
     /// The choice the keys are at.
     pub(super) at: Option<usize>,
     pub(super) scroll: ScrollHandle,
 }
 
 impl Open {
-    pub(in crate::ui) fn new(key: &str, at: Option<usize>) -> Self {
+    pub(in crate::ui) fn new(key: &str, part: &'static str, at: Option<usize>) -> Self {
         let open = Self {
             key: key.to_owned(),
+            part,
             at: None,
             scroll: ScrollHandle::new(),
         };
@@ -54,6 +56,11 @@ impl Open {
             open.scroll.scroll_to_item(at);
         }
         Self { at, ..open }
+    }
+
+    /// Whether it is the list `part` of the node kept by `key`.
+    pub(super) fn is(&self, key: &str, part: &str) -> bool {
+        self.key == key && self.part == part
     }
 
     /// The keys are at the choice `at` now, scrolled into view with `reveal`.
@@ -71,6 +78,8 @@ pub(in crate::ui) struct Shell {
     pub(in crate::ui) session: SessionRef,
     pub(in crate::ui) panel: Entity<terminal::Panel>,
     pub(in crate::ui) focus: FocusHandle,
+    /// Hears its shell end.
+    pub(in crate::ui) _said: Rc<Subscription>,
 }
 
 /// The Markdown of a node, read off the window's thread: a comment of 65,536 letters can take seconds.
@@ -120,6 +129,8 @@ pub(in crate::ui) struct Kept {
     pub(in crate::ui) scroll: ScrollHandle,
     /// The scrollers in it: by their node, and which of the node's.
     scrolls: RefCell<HashMap<(String, usize), ScrollHandle>>,
+    /// The columns of its boards that scroll their cards: by the board's node, and the column.
+    columns: RefCell<HashMap<(String, String), ScrollHandle>>,
     /// How its place holds it, and how wide it was laid out last.
     pub(in crate::ui) placed: Cell<Placed>,
     pub(in crate::ui) width: Cell<Option<Pixels>>,
@@ -163,6 +174,8 @@ pub(in crate::ui) struct Kept {
     pub(in crate::ui) talk: RefCell<Option<Talk>>,
     /// The card carried on a board of it.
     pub(in crate::ui) carried: RefCell<Option<Carried>>,
+    /// The edge of a column dragged on a board of it.
+    pub(in crate::ui) pulled: RefCell<Option<Pulled>>,
     /// When a time drawn says something else next (ms since the epoch).
     pub(in crate::ui) next: Cell<Option<f64>>,
     /// Its parts that move, which a layer over it draws.
@@ -195,6 +208,10 @@ impl Kept {
             self.scrolls.borrow_mut().retain(|(key, _), _| there(key));
             self.ends.borrow_mut().retain(|key, _| there(key));
         }
+        if self.columns.borrow().len() > MOST_SCROLLS {
+            self.columns.borrow_mut().retain(|(key, _), _| there(key));
+        }
+        self.pulled.borrow_mut().take_if(|pulled| !there(&pulled.board));
         self.follow_ends(tree);
         self.splits.borrow_mut().retain(|key, _| there(key));
         self.failures.borrow_mut().retain(|key, _| there(key));
@@ -218,6 +235,8 @@ impl Kept {
                     disabled: false,
                     ..
                 } => entries.len(),
+                // Its lists are the session's, whatever its part draws.
+                Part::MessageInput { pickers: true, .. } => usize::MAX,
                 _ => 0,
             });
         if let Some(open) = open.as_mut() {
@@ -265,6 +284,12 @@ impl Kept {
         scrolls.entry((key.to_owned(), which)).or_default().clone()
     }
 
+    /// What scrolls the cards of the column `column` of the board kept by `key`.
+    pub(in crate::ui) fn column_scroll(&self, key: &str, column: &str) -> ScrollHandle {
+        let mut columns = self.columns.borrow_mut();
+        (columns.entry((key.to_owned(), column.to_owned())).or_default()).clone()
+    }
+
     /// What scrolls the node `id` up and down, the innermost first.
     pub(in crate::ui) fn scrolls_around(&self, tree: &Tree, id: NodeId) -> Vec<ScrollHandle> {
         let mut child = id;
@@ -274,6 +299,12 @@ impl Kept {
                 // It is over what holds it.
                 scrolls.push(self.scroll_of(tree.state_key(at), WHOLE));
                 return scrolls;
+            }
+            if let Part::Board { columns, .. } = &tree.nodes[at].part
+                && self.is_tall(tree, at)
+                && let Some(column) = columns.iter().find(|column| column.cards.contains(&child))
+            {
+                scrolls.push(self.column_scroll(tree.state_key(at), &column.id));
             }
             if let Some(which) = self.scrolls(tree, at, child) {
                 scrolls.push(self.scroll_of(tree.state_key(at), which));

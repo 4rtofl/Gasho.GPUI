@@ -450,6 +450,7 @@ impl Drawing {
             Tone::Neutral => (border(), SURFACE()),
             _ => (alpha(color, 0x4d), alpha(color, 0x0d)),
         };
+        let on = *selected || press.as_ref().is_some_and(|press| self.leads_here(press, cx));
         let look = div()
             .id(self.id("tile", id))
             .relative()
@@ -458,10 +459,10 @@ impl Drawing {
             .p(px(12.))
             .rounded(px(RADIUS_XL))
             .border_1()
-            .border_color(if *selected { border_hover() } else { edge })
+            .border_color(if on { border_hover() } else { edge })
             .bg(ground)
             // `ring-1`: a line around it that takes no room.
-            .when(*selected, |look| {
+            .when(on, |look| {
                 look.child(
                     div()
                         .absolute()

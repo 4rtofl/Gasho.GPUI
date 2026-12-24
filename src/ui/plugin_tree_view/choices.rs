@@ -53,6 +53,8 @@ pub(super) struct Opens {
     /// The node the control is of, and the one whose list it opens.
     pub(super) control: NodeId,
     pub(super) node: NodeId,
+    /// Which of the lists of that node it opens, where it has more than one.
+    pub(super) part: &'static str,
     pub(super) choices: Vec<Choice>,
     /// Its right edge at the control's (a menu's), or its left.
     pub(super) at_end: bool,
@@ -78,6 +80,7 @@ impl Drawing {
             what,
             control: of,
             node,
+            part,
             choices,
             at_end,
             wide,
@@ -103,14 +106,14 @@ impl Drawing {
         let pick = Rc::new(pick);
         let open = {
             let open = self.kept.open.borrow();
-            (open.as_ref().filter(|open| open.key == key && usable)).map(|open| (open.at, open.scroll.clone()))
+            (open.as_ref().filter(|open| open.is(key, part) && usable)).map(|open| (open.at, open.scroll.clone()))
         };
         // Read as a key comes, which may be before what the key before it did is drawn.
         let is_open = {
             let (kept, key) = (self.kept.clone(), key.to_owned());
             move || {
                 (kept.open.borrow().as_ref())
-                    .filter(|open| open.key == key)
+                    .filter(|open| open.is(&key, part))
                     .map(|open| open.at)
             }
         };
@@ -125,7 +128,7 @@ impl Drawing {
                 act(
                     match by_press() {
                         Some(_) => Act::CloseList,
-                        None => Act::OpenList(node, start),
+                        None => Act::OpenList(node, part, start),
                     },
                     cx,
                 );
@@ -144,7 +147,7 @@ impl Drawing {
                 }
                 let does = match (key, is_open()) {
                     ("enter" | "space", _) if event.is_held => None,
-                    ("enter" | "space" | "up" | "down", None) => Some(Act::OpenList(node, start)),
+                    ("enter" | "space" | "up" | "down", None) => Some(Act::OpenList(node, part, start)),
                     ("enter" | "space", Some(at)) => {
                         Some((at.filter(|&at| enabled.get(at) == Some(&true))).map_or(Act::CloseList, |at| pick(at)))
                     }

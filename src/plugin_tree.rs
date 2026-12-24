@@ -35,8 +35,8 @@ pub use read::{PARTS, PARTS_2};
 pub use shortcut::{key_name, same_key};
 pub use state::{Sent, ViewState, event, range_problem};
 
-/// The newest revision of the parts this app says it draws. It reads those of revision 2 too ([`Tree::read`]).
-pub const REVISION: u32 = 1;
+/// The newest revision of the parts this app draws, which it tells the plugins.
+pub const REVISION: u32 = 2;
 
 /// What a part this app does not draw shows.
 pub const UNKNOWN_PART: &str = "この部品は、この版の Gasho では出せません";
@@ -223,6 +223,13 @@ pub enum Press {
     Open(Target),
     /// Copies this text.
     Copy(String),
+}
+
+impl Press {
+    /// Whether it does anything: one that leads nowhere does not.
+    pub fn does(&self) -> bool {
+        !matches!(self, Press::Open(target) if !target.leads())
+    }
 }
 
 /// What the person is asked before a press does anything.
@@ -949,6 +956,18 @@ impl Tree {
             }
         }
         talk
+    }
+
+    /// What the `worktree-tab` `id` opens in `worktree`.
+    pub fn tab_target(&self, id: NodeId, worktree: &WorktreeRef) -> Option<Target> {
+        let Part::WorktreeTab { view, params, .. } = self.part(id)? else {
+            return None;
+        };
+        Some(Target::WorktreeView {
+            worktree: worktree.clone(),
+            view: view.clone(),
+            params: params.clone(),
+        })
     }
 
     /// Where the card kept by its node's key `card` is on the board `id`: its column, and its place there.

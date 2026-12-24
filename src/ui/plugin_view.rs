@@ -496,6 +496,7 @@ impl Root {
             }
             Said::AskGone => self.plugin_question_gone(&instance, cx),
             Said::Keep => self.keep_plugin_views(cx),
+            Said::Widths => self.plugin_widths_changed(&view, cx),
             Said::DraftsSent(sent) => {
                 let owner = view.read(cx).owner();
                 self.plugin_drafts_sent(&owner, &instance, sent, cx);

@@ -203,12 +203,19 @@ impl PluginView {
         let open = |at: NodeId| at == id || self.kept.is_window_open(tree, at);
         let mut fields = tree.under(id);
         fields.retain(|&at| {
-            matches!(tree.nodes[at].part, Part::Field { disabled: false, .. })
-                && tree.window_of(at) == Some(id)
+            matches!(
+                tree.nodes[at].part,
+                Part::Field { disabled: false, .. } | Part::MessageInput { .. }
+            ) && tree.window_of(at) == Some(id)
                 && tree.shows(at, &self.state, &open)
         });
         let first = (fields.iter())
-            .find(|&&at| matches!(tree.nodes[at].part, Part::Field { autofocus: true, .. }))
+            .find(|&&at| {
+                matches!(
+                    tree.nodes[at].part,
+                    Part::Field { autofocus: true, .. } | Part::MessageInput { autofocus: true, .. }
+                )
+            })
             .or(fields.first().filter(|_| !says))?;
         let inputs = self.kept.inputs.borrow();
         Some(inputs.get(tree.state_key(*first))?.read(cx).focus_handle(cx))

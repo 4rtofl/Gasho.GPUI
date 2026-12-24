@@ -86,7 +86,7 @@ fn labelled(label: &str, control: impl IntoElement) -> Div {
 }
 
 /// How high a button is: in revision 2, as high as one with a border, or as the field it is beside.
-const EVEN: f32 = 30.;
+pub(super) const EVEN: f32 = 30.;
 pub(super) const BESIDE: f32 = 34.;
 /// How narrow a field beside its form's buttons gets, before they go under it.
 const FIELD_LEAST: f32 = 160.;
@@ -247,6 +247,7 @@ impl Drawing {
             what: at.0,
             control: at.1,
             node: id,
+            part: "",
             choices,
             at_end: own,
             wide: !own,
@@ -285,7 +286,9 @@ impl Drawing {
                 let button = marked_button(self.id("button", id), words, mark, *style, !off && !waits)
                     .relative()
                     .min_h(self.button_height(id))
-                    .when(*pressed == Some(true), |b| turned_on(b, *style))
+                    .when(*pressed == Some(true) || self.leads_here(press, cx), |b| {
+                        turned_on(b, *style)
+                    })
                     .children(badge.as_ref().filter(|badge| !badge.is_empty()).map(|badge| {
                         div()
                             .flex_none()
@@ -646,6 +649,7 @@ impl Drawing {
                     what: "select",
                     control: id,
                     node: id,
+                    part: "",
                     choices,
                     at_end: false,
                     wide: true,

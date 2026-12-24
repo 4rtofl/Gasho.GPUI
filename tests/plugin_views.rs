@@ -367,7 +367,7 @@ fn a_view_is_opened_with_the_session_and_the_pick() {
         open.to_json(),
         json!({"slot": "answer-selection", "id": "meaning", "sessionId": "s1", "selectedText": "合掌",
             "replyText": "合掌です", "textBefore": "", "textAfter": "です",
-            "app": {"kind": "gpui", "revision": 1, "narrow": false, "settings": {}}})
+            "app": {"kind": "gpui", "revision": 2, "narrow": false, "settings": {}}})
     );
     let mut ms = machines();
     ms[0].sessions = vec![SessionInfo {
@@ -409,7 +409,7 @@ fn a_view_is_opened_with_what_its_place_gives() {
         json!({"slot": "worktree-view", "id": "ci", "worktree": "/w", "params": {"run": "7"},
             "replyText": "できました", "filePath": "/w/a.csv",
             "attachment": {"name": "a.csv", "url": "https://hub/a.csv", "mediaType": "text/csv"},
-            "app": {"kind": "gpui", "revision": 1, "narrow": true, "settings": {"dense": true}}})
+            "app": {"kind": "gpui", "revision": 2, "narrow": true, "settings": {"dense": true}}})
     );
     let c = open.to_context(&machines());
     assert_eq!(c.params, [("run".to_owned(), "7".to_owned())]);
