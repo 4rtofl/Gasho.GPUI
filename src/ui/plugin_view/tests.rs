@@ -790,11 +790,13 @@ impl Root {
                 };
                 let open = ViewOpen::default();
                 let key = ViewKey::new("p", &open);
-                let view = cx.new(|cx| PluginView::new(INSTANCE.into(), key, "P".into(), item, open, cx));
+                let app = (self.agent.clone(), cx.weak_entity());
+                let view = cx.new(|cx| PluginView::new(INSTANCE.into(), key, "P".into(), item, open, app, cx));
                 let said = cx.subscribe(&view, Self::plugin_view_said);
                 let held = Held {
                     view: view.clone(),
                     fields: Vec::new(),
+                    embeds: embeds::Held::default(),
                     _said: said,
                 };
                 self.live_mut().unwrap().plugin_views.open.insert(INSTANCE.into(), held);
