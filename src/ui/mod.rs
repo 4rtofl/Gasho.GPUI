@@ -101,6 +101,7 @@ mod test_hub;
 mod theme;
 mod toolbar_keys;
 mod tooltip;
+mod touch;
 mod trail;
 mod trial;
 mod unanswered;
@@ -175,9 +176,6 @@ use composer::{PermissionCard, permission_card};
 use input::{HistoryNav, InputEvent, Nav, TextInput};
 use parts::Versioned;
 use theme::StatusDot;
-
-/// gasho-hub's own port on this machine: what a person running everything on one machine pairs with.
-const DEFAULT_SERVER: &str = "http://localhost:7742";
 
 /// How many transcript entries to ask for at a time.
 const PAGE: u64 = 50;
@@ -2669,12 +2667,10 @@ impl Root {
             roomy: !saved.as_ref().is_some_and(|c| c.session_header_hidden),
             small: false,
         };
-        let (server, kept) = saved.map_or_else(
-            || (DEFAULT_SERVER.into(), config::Sidebar::default()),
-            |c| (c.server, c.sidebar),
-        );
+        let (server, kept) = saved.map(|c| (c.server, c.sidebar)).unzip();
+        let kept: config::Sidebar = kept.unwrap_or_default();
         let inputs = [
-            cx.new(|cx| TextInput::new(false, &server, DEFAULT_SERVER, cx).tab_stop()),
+            cx.new(|cx| auth::server_field(server.as_deref(), cx)),
             cx.new(|cx| TextInput::new(false, &default_name(), "", cx).max_len(60).tab_stop()),
             cx.new(|cx| {
                 TextInput::new(true, "", composer::PROMPT_PLACEHOLDER, cx)
@@ -2792,7 +2788,7 @@ impl Root {
             palette_opener: None,
             dialog_opener: None,
             dialog_focus: dialogs::DialogFocus::default(),
-            show_server: false,
+            show_server: auth::asks_server(server.as_deref()),
             last_opened: HashMap::new(),
             selected: None,
             selected_tab: None,
@@ -3019,9 +3015,16 @@ impl Root {
         let [url, name] = [URL, NAME].map(|i| self.value(i, cx));
         let code = auth::dashed(&self.code_value(cx));
         self.message = None;
+        let by_touch = touch::on();
         self.run(
             cx,
-            move |agent, path| async move { session::pair(&agent, &path, &url, &name, &code).await },
+            move |agent, path| async move {
+                let paired = session::pair(&agent, &path, &url, &name, &code).await;
+                if by_touch && matches!(paired, Err(Error::Other(_))) && hub::shuts_out(&agent, &url).await {
+                    return Err(Error::Other(auth::SHUT_OUT.into()));
+                }
+                paired
+            },
             |this, result, cx| match result {
                 Ok(connected) => {
                     if let Some(code) = &this.code {
@@ -3040,7 +3043,10 @@ impl Root {
 
     /// Whether every box of the code and the name are filled, for 「登録する」.
     fn pair_ready(&self, cx: &App) -> bool {
-        self.code_value(cx).len() == CODE_GROUPS.iter().sum::<usize>() && !self.value(NAME, cx).is_empty()
+        self.code_value(cx).len() == CODE_GROUPS.iter().sum::<usize>()
+            && !self.value(NAME, cx).is_empty()
+            // A device used by touch starts with no server ([`auth::server_field`]).
+            && !(touch::on() && self.value(URL, cx).is_empty())
     }
 
     /// Opens the server's URL on the pairing form, to change it.
@@ -3795,6 +3801,16 @@ impl Root {
                 inner.into_iter().chain([&detail.permission_scroll]),
             );
         }
+    }
+
+    /// What the field of a card typed in on a device used by touch scrolls in, the innermost first: a question's is in
+    /// the list of the questions, in that of the cards.
+    fn card_typed_in(&self, window: &Window, cx: &App) -> Option<Vec<&ScrollHandle>> {
+        let detail = self.detail_ref()?;
+        let mut forms = detail.forms.iter();
+        let form = forms.find(|form| form.fields.iter().any(|field| field.read(cx).typed_in(window)))?;
+        let questions = form.question.as_ref().map(|controls| &controls.scroll);
+        Some(questions.into_iter().chain([&detail.permission_scroll]).collect())
     }
 
     fn input_event(&mut self, index: usize, event: &InputEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -5707,8 +5723,18 @@ impl Render for Root {
         if let Some(opener) = self.closed_opener() {
             self.focus_back(&opener, window, cx);
         }
-        let window_width = f32::from(window.viewport_size().width);
-        self.sidebar.window_height = f32::from(window.viewport_size().height);
+        let room = touch::room(window);
+        let window_width = f32::from(room.width);
+        let height = f32::from(room.height);
+        let was_high = std::mem::replace(&mut self.sidebar.window_height, height);
+        // The keyboard of a device used by touch came or went: read at its end, the conversation stays there.
+        if touch::on()
+            && was_high > 0.
+            && was_high != height
+            && let Some(detail) = self.detail_mut().filter(|detail| detail.near_end())
+        {
+            detail.scroll_to_bottom();
+        }
         let was_narrow = self.sidebar.narrow;
         self.sidebar.fit(window_width);
         // With nothing picked, the Reactions' screen opens a conversation on a computer's window alone.
@@ -5727,7 +5753,7 @@ impl Render for Root {
             detail.transcript_cache.sweep(conversation);
         }
         self.sync_accounts_page();
-        self.top_of_page();
+        self.top_of_page(cx);
         self.accounts.prepare_inputs(cx);
         if self.palette.is_none() && !self.modal_open() && self.detail_ref().is_none_or(|d| !d.viewing()) {
             self.focus_panel_file_input(window, cx);
@@ -5755,6 +5781,7 @@ impl Render for Root {
             && !trial::plugin_views_focused(self, window, cx)
             && !self.edge_focus.has(window)
             && !on_tile
+            && !reply_visuals::table_searched(window)
             && !self.in_docked_panel(window, cx)
             // The list of the messages sent, the effort level's slider, the model list or the effort menu took the keys
             // from the field as it opened.
@@ -5779,7 +5806,12 @@ impl Render for Root {
             match visible.first() {
                 // The registration code is the first field of the pairing screen.
                 _ if matches!(self.screen, Screen::Pair) && self.code.is_some() => {
-                    if let Some(code) = &self.code {
+                    if touch::on() {
+                        // It takes the keys as it is touched, and has the keyboard up then.
+                        if !self.focus.is_focused(window) {
+                            window.focus(&self.focus, cx);
+                        }
+                    } else if let Some(code) = &self.code {
                         code.update(cx, |code, cx| code.focus(window, cx));
                     }
                 }
@@ -5828,7 +5860,8 @@ impl Render for Root {
                 window.blur(cx);
             }
         }
-        let ctrl_enter_send = self.ctrl_enter_send && gasho_gpui::trial::CTRL_ENTER_SEND;
+        // On a device used by touch, the return key breaks the line, and the button sends.
+        let ctrl_enter_send = (self.ctrl_enter_send && gasho_gpui::trial::CTRL_ENTER_SEND) || touch::on();
         if self.inputs[INPUT].read(cx).is_ctrl_enter_send() != ctrl_enter_send {
             self.inputs[INPUT].update(cx, |input, _| input.set_ctrl_enter_send(ctrl_enter_send));
         }
@@ -5871,8 +5904,8 @@ impl Render for Root {
                     page_query: Some(self.inputs[PAGE_QUERY].clone()),
                     layers: self.parts.layers(),
                     tabs: &self.tab_sort,
-                    wide: window.viewport_size().width >= px(reply_card::WIDE),
-                    tall: window.viewport_size().height,
+                    wide: room.width >= px(reply_card::WIDE),
+                    tall: room.height,
                     toolbar: &self.toolbar_focus,
                     list_active: self.list_keys.active,
                     list_scroll: &self.list_keys.scroll,
@@ -5901,7 +5934,7 @@ impl Render for Root {
             }
             (Route::PluginTab { machine, path, .. }, _, _) => trial::plugin_tab_page(self, live, machine, path, cx),
             (Route::Devices, _, _) => {
-                let viewport = f32::from(window.viewport_size().width);
+                let viewport = f32::from(room.width);
                 devices::render(live, &self.devices, viewport, main_width, &self.parts.root_motion, cx)
                     .into_any_element()
             }
@@ -5910,13 +5943,13 @@ impl Render for Root {
             }
             // The list of the Reactions and a conversation, in place of the 「自動処理」 screen (4rtofl/Gasho.Epic#823).
             (Route::Automations, _, _) if reactions::shown(live) => {
-                reactions::render(self, live, f32::from(window.viewport_size().width), main_width, cx)
+                reactions::render(self, live, f32::from(room.width), main_width, cx)
             }
             (Route::Automations, _, _) => {
                 automations::render(live, &self.automations, main_width, self.sidebar.narrow, cx).into_any_element()
             }
             #[cfg(feature = "just-chat")]
-            (Route::JustChat, _, _) => just_chat::render(self, live, f32::from(window.viewport_size().width), cx),
+            (Route::JustChat, _, _) => just_chat::render(self, live, f32::from(room.width), cx),
             #[cfg(feature = "canary")]
             (Route::Plugin(_), _, _) => trial::plugin_page(self, main_width, window, cx),
             (Route::Settings, _, _) => settings::render(&self.settings_page(live), cx),
@@ -5977,7 +6010,7 @@ impl Render for Root {
                 self.inputs[PALETTE].clone(),
                 &self.palette_scroll,
                 follow,
-                window.viewport_size(),
+                room,
                 &self.parts.palette_motion,
                 cx,
             )
@@ -5988,7 +6021,7 @@ impl Render for Root {
                 live,
                 d,
                 &self.inputs[CLONE_QUERY],
-                window.viewport_size(),
+                room,
                 &self.parts.modal_motion,
                 cx,
             )),
@@ -5996,7 +6029,7 @@ impl Render for Root {
                 live,
                 &self.plugins,
                 id,
-                window.viewport_size().width >= px(plugins_grid::DESKTOP),
+                room.width >= px(plugins_grid::DESKTOP),
                 cx,
             )),
             (Some(dialog), _) => Some(dialogs::render(
@@ -6745,7 +6778,7 @@ impl Root {
 
     /// The pages back at their tops as another shows, as gasho-web's `main`, which they all scroll in: before a page
     /// scrolls to a part of itself as it is drawn (the devices' updates, a plugin's settings).
-    fn top_of_page(&mut self) {
+    fn top_of_page(&mut self, cx: &mut Context<Self>) {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
@@ -6763,6 +6796,12 @@ impl Root {
         });
         for scroll in [&self.home_scroll, &self.devices.scroll, &self.settings.scroll] {
             scroll.set_offset(gpui::Point::default());
+        }
+        // Nor is the keyboard of a device used by touch up, until a field of the page is touched.
+        if touch::on() {
+            for input in &self.inputs {
+                input.update(cx, |input, _| input.set_touched(false));
+            }
         }
     }
 

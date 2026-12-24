@@ -18,6 +18,7 @@ use super::super::focus_ring::FocusRingExt;
 use super::super::markdown_view::sideways_only;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::*;
+use super::super::touch::ScrollsAcross as _;
 use super::entries::Dragged;
 use super::{Act, Drawing};
 
@@ -107,7 +108,7 @@ impl Drawing {
             .w_full()
             .flex()
             .gap(px(12.))
-            .overflow_x_scroll()
+            .scroll_across()
             .track_scroll(&scroll)
             .map(sideways_only)
             .children(columns)
