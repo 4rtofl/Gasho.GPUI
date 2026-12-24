@@ -23,6 +23,8 @@ use super::*;
 
 /// The ends of the latest reply's card and of the conversation (4rtofl/Gasho.GPUI#844).
 mod ends;
+/// The sidebar's sessions in a plugin's categories (4rtofl/Gasho.GPUI#845).
+mod list;
 /// The pages, the panels beside them and the settings (4rtofl/Gasho.GPUI#843).
 mod pages;
 /// The panels beside a session and the tabs of a worktree (4rtofl/Gasho.GPUI#842).
