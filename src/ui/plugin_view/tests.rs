@@ -20,6 +20,7 @@ use super::super::sidebar::heading::tests::connect_to;
 use super::super::tab_stops::session_tests::{at, redraw, session, tab};
 use super::super::tests::hub_event;
 use super::super::{INPUT, Route};
+use super::part_tests::{click, shows};
 use super::*;
 
 const KINDS: [&str; 4] = [
@@ -687,19 +688,12 @@ fn a_button_s_event_is_sent_once_the_person_says_yes_to_its_confirm() {
     draws(&root, &sent().unwrap(), tree("p", &[]), cx);
     let event = json!({"action": "remove", "key": "b1", "value": {"tag": "none"}});
     let ask = |label: &str, cx: &mut VisualTestContext| {
+        let shown = json!({"key": "b1", "part": {"tag": "button", "val": {"label": label, "style": "danger", "icon": null,
+            "disabled": false, "action": "remove", "confirm": "本当に消しますか？\n元には戻せません。"}}});
+        shows(&root, &view, &sent, tree("p", &[shown]), cx);
         // Before: gpui draws the window as the update ends, and reuses the lines of the frame before after that.
         written.clear();
-        view.update(cx, |view, cx| {
-            cx.emit(Said::Ask(PluginButtonAsk {
-                instance: view.instance.clone(),
-                of: "b1".into(),
-                text: "本当に消しますか？\n元には戻せません。".into(),
-                label: label.to_owned(),
-                danger: true,
-                event: event.clone(),
-            }));
-        });
-        redraw(&root, cx);
+        click(&root, control(&view, "button", "b1", cx), cx);
         assert!(
             root.update(cx, |root, _| matches!(
                 root.live_mut().unwrap().dialog,
@@ -726,6 +720,13 @@ fn a_button_s_event_is_sent_once_the_person_says_yes_to_its_confirm() {
         assert!(written.drew(drawn), "{drawn}, of a button with no label");
     }
     root.update(cx, |root, cx| root.plugin_button_yes(cx));
+    assert_eq!(
+        sent(),
+        None,
+        "a yes that comes with the question is of what was there before"
+    );
+    cx.executor().advance_clock(Duration::from_millis(500));
+    root.update(cx, |root, cx| root.plugin_button_yes(cx));
     assert!(
         root.update(cx, |root, _| root.live_mut().unwrap().dialog.is_none()),
         "the dialog closes"
@@ -739,9 +740,10 @@ fn a_button_s_event_is_sent_once_the_person_says_yes_to_its_confirm() {
         json!({"type": "plugin.view.result", "requestId": wire["requestId"], "screen": []}),
         cx,
     );
-    assert_eq!(sent().unwrap()["type"], "plugin.view.render");
+    draws(&root, &sent().unwrap(), tree("p", &[]), cx);
 
     ask("消す", cx);
+    cx.executor().advance_clock(Duration::from_millis(500));
     root.update(cx, |root, cx| {
         root.close_bubble(cx);
         root.plugin_button_yes(cx);
