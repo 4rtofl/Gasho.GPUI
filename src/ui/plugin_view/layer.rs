@@ -63,7 +63,7 @@ fn in_room(view: &Entity<PluginView>, cx: &Context<Layer>) -> AnyElement {
     let drawn = drawn_at(move || {
         let place = spot.get()?;
         if fills {
-            return Some((shown, place.bounds, place.mask));
+            return Some((shown.into_any_element(), place.bounds, place.mask));
         }
         let scrolled: AnyElement = div()
             .id(gpui::SharedString::from(format!("plugin-room-{instance}")))

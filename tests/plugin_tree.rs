@@ -609,12 +609,10 @@ fn a_text_only_given_back_does_not_undo_what_was_typed_since() {
         state.tell(&first, 6);
     }
     state.type_text(&first, 6, "がっしょう");
-    let mut last = first;
     for given in ["が", "がっ"] {
         let next = of(given);
         state.follow(&next);
         assert_eq!(state.text(&next, 6), "がっしょう", "{given}");
-        last = next;
     }
     let cleared = of("");
     state.follow(&cleared);

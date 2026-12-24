@@ -297,7 +297,7 @@ impl Root {
                 let instance = view.update(cx, |view, _| {
                     view.within = kind.within();
                     view.placed.high = true;
-                    view.headed = kind == Kind::Panel;
+                    view.headed = matches!(kind, Kind::Panel);
                     view.instance.clone()
                 });
                 if let Some(live) = self.live_mut() {
