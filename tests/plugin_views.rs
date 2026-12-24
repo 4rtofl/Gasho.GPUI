@@ -4,13 +4,17 @@
 
 // Which part draws a plugin's view (src/plugin_views.rs): 4rtofl/Gasho.GPUI#631's completion conditions 6 (a view of
 // parts ["app", "daemon"] whose app part cannot run is drawn by the daemon part) and 9 (without the trial feature wasm-plugins,
-// nothing changes).
+// nothing changes). And what the screens' host of the views keeps of one with no window: 4rtofl/Gasho.GPUI#846's 5, 6
+// and 9.
 
 // Gasho Canary's alone, as the trial feature wasm-plugins is (docs/canary.md).
 #![cfg(feature = "canary")]
 
 use gasho_gpui::plugin::{PartKind, PluginInfo};
-use gasho_gpui::plugin_views::{Source, ViewParts, contributed, slot, sources};
+use gasho_gpui::plugin_views::{
+    AnswerPick, Events, NO_PART, Renders, ScreenAction, Source, ViewAttachment, ViewFor, ViewKey, ViewOpen, ViewParts,
+    contributed, no_part, slot, sources,
+};
 use gasho_gpui::state::MachineInfo;
 use serde_json::{Value, json};
 
@@ -109,16 +113,153 @@ fn a_view_whose_app_part_cannot_run_is_drawn_by_its_daemon_part() {
     assert_eq!(parts.current(), Some(&Source::App));
     assert_eq!(parts.next_source(), Some(&Source::Daemon("m1".into())));
     assert_eq!(parts.next_source(), None);
-    // The session's working server is not connected: another that runs the daemon part draws.
-    let mut ms = machines();
-    ms[0].connected = false;
-    assert_eq!(
-        sources(&no_app, &c.contribution, c.place_part, true, &ms, Some("m1")),
-        vec![Source::Daemon("m2".into())]
-    );
     // A daemon part that runs daemon.js (plugin API 1) draws no tree.
     let js: PluginInfo = info(json!({"daemon": {"m1": {"state": "running", "wasm": false}}, "components": []}));
     assert!(sources(&js, &c.contribution, c.place_part, true, &machines(), Some("m1")).is_empty());
+}
+
+/// 4rtofl/Gasho.GPUI#846 の完了の条件 5：セッションの場所の view は、その working server で部分が動いていないとき、別の
+/// working server には頼まず、出せないわけを言う。
+#[test]
+fn a_session_s_view_is_drawn_on_its_own_working_server_alone() {
+    let by_daemon = |daemon: Value| info(json!({"components": [], "daemon": daemon}));
+    let running = json!({"state": "running", "wasm": true});
+    let i = by_daemon(json!({"m1": running, "m2": running}));
+    let c = &contributed(std::slice::from_ref(&i), "answerSelection", true)[0];
+    let drawn =
+        |i: &PluginInfo, ms: &[MachineInfo], machine| sources(i, &c.contribution, c.place_part, true, ms, machine);
+    let why = |i: &PluginInfo, ms: &[MachineInfo], machine| no_part(i, &c.contribution, c.place_part, ms, machine);
+
+    // Not connected, though m2 is, and runs it.
+    let mut ms = machines();
+    ms[0].connected = false;
+    assert!(drawn(&i, &ms, Some("m1")).is_empty());
+    assert_eq!(
+        why(&i, &ms, Some("m1")),
+        "m1 につながっていないので、この画面を出せません。"
+    );
+    // A view of no working server's is drawn by the first that runs it.
+    assert_eq!(drawn(&i, &ms, None), vec![Source::Daemon("m2".into())]);
+
+    // Failed there, with why.
+    let failed = by_daemon(json!({"m1": {"state": "failed", "error": "落ちました", "wasm": true}, "m2": running}));
+    assert!(drawn(&failed, &machines(), Some("m1")).is_empty());
+    assert_eq!(
+        why(&failed, &machines(), Some("m1")),
+        "m1 で 言葉の意味 を使えないので、この画面を出せません（落ちました）。"
+    );
+    // Not there.
+    let elsewhere = by_daemon(json!({"m2": running}));
+    assert!(drawn(&elsewhere, &machines(), Some("m1")).is_empty());
+    assert!(why(&elsewhere, &machines(), Some("m1")).starts_with("m1 で"));
+    // Of no working server's, none runs it.
+    let nowhere = by_daemon(json!({}));
+    assert_eq!(why(&nowhere, &machines(), None), NO_PART);
+}
+
+/// 4rtofl/Gasho.GPUI#846 の完了の条件 6：描き直しを待つあいだに何度頼まれても、頼み直しは 1 回だけ。
+#[test]
+fn a_view_told_to_be_drawn_again_while_it_is_being_is_asked_once_more() {
+    let mut renders = Renders::default();
+    assert_eq!(renders.ask(), Some(1));
+    assert_eq!((renders.ask(), renders.ask(), renders.ask()), (None, None, None));
+    assert_eq!(renders.answered(7), None, "an answer not waited for");
+    assert_eq!(renders.answered(1), Some(true));
+    assert_eq!(renders.ask(), Some(2));
+    assert_eq!(renders.answered(1), None, "answered already");
+    assert_eq!(renders.answered(2), Some(false));
+    // The connection ended: the one on its way gets no answer, and does not hold up the next.
+    assert_eq!(renders.ask(), Some(3));
+    renders.ask();
+    renders.lost();
+    assert!(!renders.waiting());
+    assert_eq!(renders.ask(), Some(4));
+    assert_eq!(renders.answered(3), None);
+    assert_eq!(renders.answered(4), Some(false));
+}
+
+/// 4rtofl/Gasho.GPUI#846 の完了の条件 9：1 回めの答えが来るまで、次の押しは届かない。打った字は、順に届く。
+#[test]
+fn a_press_is_none_until_the_one_before_it_is_answered_and_what_changed_waits_its_turn() {
+    let press = |key: &str| json!({"action": "press", "key": key});
+    let typed = |text: &str| json!({"action": "typed", "key": "f", "value": {"tag": "text", "val": text}});
+    let mut events = Events::default();
+    assert!(events.press(press("a")));
+    assert!(!events.press(press("a")), "not sent yet, and pressed again");
+    assert_eq!(events.next_to_send(), Some((1, press("a"))));
+    assert!(events.pressing());
+    assert!(!events.press(press("a")) && !events.press(press("b")));
+    // What is typed meanwhile is kept, the newest of the field's alone.
+    events.change(typed("あ"));
+    events.change(typed("ああ"));
+    assert_eq!(events.next_to_send(), None, "one at a time");
+    assert!(!events.answered(9));
+    assert!(events.answered(1));
+    assert!(!events.pressing());
+    assert_eq!(events.next_to_send(), Some((2, typed("ああ"))));
+    // A field left by pressing a button says its text first, and the press goes after it.
+    assert!(!events.pressing(), "what changed holds no button up");
+    assert!(events.press(press("b")));
+    assert_eq!(events.next_to_send(), None);
+    assert!(events.answered(2));
+    assert_eq!(events.next_to_send(), Some((3, press("b"))));
+    events.lost();
+    assert!(!events.pressing());
+    assert_eq!(events.next_to_send(), None);
+}
+
+#[test]
+fn what_a_handler_asks_of_the_screen_is_read() {
+    let read = |v: Value| ScreenAction::from_json(&v);
+    let params = || [("a".to_owned(), "1".to_owned())].into();
+    assert_eq!(
+        read(json!({"type": "open-page", "page": "p", "params": {"a": "1"}})),
+        Some(ScreenAction::OpenPage {
+            page: "p".into(),
+            params: params()
+        })
+    );
+    for (kind, replace) in [("open-panel", false), ("replace-panel", true)] {
+        assert_eq!(
+            read(json!({"type": kind, "panel": "p", "params": {"a": "1"}})),
+            Some(ScreenAction::OpenPanel {
+                panel: "p".into(),
+                params: params(),
+                replace
+            })
+        );
+    }
+    assert_eq!(read(json!({"type": "close-panel"})), Some(ScreenAction::ClosePanel));
+    assert_eq!(
+        read(json!({"type": "open-session", "machine": "m1", "sessionId": "s1"})),
+        Some(ScreenAction::OpenSession {
+            machine: "m1".into(),
+            session_id: "s1".into()
+        })
+    );
+    assert_eq!(
+        read(json!({"type": "open-worktree-view", "machine": "m1", "path": "/w", "view": "v", "params": {"a": "1"}})),
+        Some(ScreenAction::OpenWorktreeView {
+            machine: "m1".into(),
+            path: "/w".into(),
+            view: "v".into(),
+            params: params()
+        })
+    );
+    assert_eq!(
+        read(json!({"type": "toast", "message": "保存しました"})),
+        Some(ScreenAction::Toast("保存しました".into()))
+    );
+    assert_eq!(
+        read(json!({"type": "copy-text", "text": "x"})),
+        Some(ScreenAction::CopyText("x".into()))
+    );
+    assert_eq!(
+        read(json!({"type": "open-url", "url": "https://a.example"})),
+        Some(ScreenAction::OpenUrl("https://a.example".into()))
+    );
+    assert_eq!(read(json!({"type": "of-a-newer-api"})), None);
+    assert_eq!(read(json!({})), None);
 }
 
 #[test]
@@ -156,7 +297,7 @@ fn without_the_trial_feature_no_view_is_added() {
 
 #[test]
 fn a_pick_is_found_in_the_newest_reply_that_has_it() {
-    use gasho_gpui::plugin_views::{AnswerPick, answer_pick};
+    use gasho_gpui::plugin_views::answer_pick;
     use gasho_gpui::state::TranscriptEntry;
     let entries: Vec<TranscriptEntry> = serde_json::from_value(json!([
         {"uuid": "1", "role": "assistant", "blocks": [{"type": "text", "text": "合掌は古い言葉です。"}]},
@@ -180,19 +321,21 @@ fn a_pick_is_found_in_the_newest_reply_that_has_it() {
 /// The view of a selection carries the session its reply is of (the app part's daemons.call goes to its machine).
 #[test]
 fn a_view_is_opened_with_the_session_and_the_pick() {
-    use gasho_gpui::plugin_views::{AnswerPick, ViewOpen};
     use gasho_gpui::state::SessionInfo;
     let open = ViewOpen {
         slot: "answer-selection".into(),
         id: "meaning".into(),
-        session: Some(("m1".into(), "s1".into())),
+        view_for: ViewFor::Session {
+            machine: "m1".into(),
+            session_id: "s1".into(),
+        },
         pick: Some(AnswerPick {
             selected: "合掌".into(),
             reply: "合掌です".into(),
             before: String::new(),
             after: "です".into(),
         }),
-        narrow: false,
+        ..ViewOpen::default()
     };
     assert_eq!(
         open.to_json(),
@@ -206,9 +349,54 @@ fn a_view_is_opened_with_the_session_and_the_pick() {
         cwd: "/w".into(),
         ..SessionInfo::default()
     }];
-    let c = open.to_context(&ms, &serde_json::Map::new());
+    let c = open.to_context(&ms);
     let session = c.session.unwrap();
     assert_eq!((session.machine.as_str(), session.id.as_str()), ("m1", "s1"));
     assert_eq!(c.selected_text.as_deref(), Some("合掌"));
     assert_eq!(c.app.kind, "gpui");
+}
+
+/// Each place gives its views what is its own: the arguments, the worktree, a file, the app's settings and its width.
+#[test]
+fn a_view_is_opened_with_what_its_place_gives() {
+    let open = ViewOpen {
+        slot: "worktree-view".into(),
+        id: "ci".into(),
+        view_for: ViewFor::Worktree {
+            machine: "m1".into(),
+            path: "/w".into(),
+        },
+        params: [("run".to_owned(), "7".to_owned())].into(),
+        reply: Some("できました".into()),
+        file_path: Some("/w/a.csv".into()),
+        attachment: Some(ViewAttachment {
+            name: "a.csv".into(),
+            url: "https://hub/a.csv".into(),
+            media_type: Some("text/csv".into()),
+        }),
+        narrow: true,
+        settings: json!({"dense": true}).as_object().unwrap().clone(),
+        ..ViewOpen::default()
+    };
+    assert_eq!(
+        open.to_json(),
+        json!({"slot": "worktree-view", "id": "ci", "worktree": "/w", "params": {"run": "7"},
+            "replyText": "できました", "filePath": "/w/a.csv",
+            "attachment": {"name": "a.csv", "url": "https://hub/a.csv", "mediaType": "text/csv"},
+            "app": {"kind": "gpui", "revision": 1, "narrow": true, "settings": {"dense": true}}})
+    );
+    let c = open.to_context(&machines());
+    assert_eq!(c.params, [("run".to_owned(), "7".to_owned())]);
+    assert_eq!(c.file_path.as_deref(), Some("/w/a.csv"));
+    assert!(c.app.narrow && c.app.settings.contains("dense"));
+
+    // One view for the same thing and arguments, whatever its width; another for others.
+    let key = ViewKey::new("p", &open);
+    let mut wide = open.clone();
+    wide.narrow = false;
+    assert_eq!(ViewKey::new("p", &wide), key);
+    let mut other = open.clone();
+    other.params.insert("run".into(), "8".into());
+    assert_ne!(ViewKey::new("p", &other), key);
+    assert_ne!(ViewKey::new("q", &open), key);
 }

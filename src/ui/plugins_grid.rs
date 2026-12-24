@@ -1586,6 +1586,44 @@ mod tests {
         assert_eq!(sent(), None);
     }
 
+    // 4rtofl/Gasho.GPUI#846 (12): 「入れる」 of the detail goes as the plugin is added, with the focus the press gave it.
+    // The detail keeps the keys: Esc closes it, and Tab goes on in it.
+    #[gpui::test]
+    fn the_detail_keeps_the_keys_once_its_plugin_is_added(app: &mut TestAppContext) {
+        let (root, cx) = window(app);
+        root.update(cx, |root, _| {
+            live(root).machines.catalog = serde_json::from_value(json!({"repo": "r", "checkedAt": 1, "plugins": [
+                {"id": "a", "version": "1.0.0", "api": "1.0"}, {"id": "new", "version": "1.0.0", "api": "1.0"}]}))
+            .unwrap();
+        });
+        cx.update(|window, _| window.activate_window());
+        root.update(cx, |root, cx| root.open_dialog(Dialog::PluginDetail("new".into()), cx));
+        redraw(&root, cx);
+        let button = cx.debug_bounds("plugin-detail-install").expect("「入れる」 is drawn");
+        cx.simulate_click(button.center(), gpui::Modifiers::none());
+        redraw(&root, cx);
+        let on =
+            |cx: &mut VisualTestContext| cx.update(|window, cx| root.read(cx).plugins.grid.stops.focused_id(window));
+        assert_eq!(on(cx).as_deref(), Some("detail-install"), "pressed, it has the focus");
+
+        root.update(cx, |root, _| {
+            let added = json!({"id": "new", "enabled": true, "manifest": {"name": "new", "version": "1.0.0"}});
+            (live(root).machines.plugins).push(serde_json::from_value(added).unwrap());
+        });
+        redraw(&root, cx);
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("plugin-detail-install").is_none(), "added, it is gone");
+        assert!(cx.debug_bounds("plugin-detail-actions").is_some());
+        let detail = root.read_with(cx, |root, _| root.plugins.grid.detail_focus.clone().unwrap());
+        assert!(
+            cx.update(|window, cx| detail.contains_focused(window, cx)),
+            "the detail has the keys"
+        );
+        cx.simulate_keystrokes("escape");
+        redraw(&root, cx);
+        assert!(!root.read_with(cx, |root, _| root.modal_open()), "Esc closes it");
+    }
+
     // 4rtofl/Gasho.Epic#1239 (6-8), as the `title` of the line in gasho-web's `PluginCard`: cut short on the card, all of
     // it shows once the pointer has rested on it.
     #[gpui::test]
