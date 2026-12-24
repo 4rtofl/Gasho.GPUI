@@ -329,12 +329,12 @@ impl PluginView {
     /// Whether its part is told what changes of the app while it is open: one of the first parts is told as it is made
     /// alone.
     pub(super) fn told_later(&self) -> bool {
-        self.revision() != 1 && self.parts.current() != Some(&Source::App)
+        self.revision() != 1
     }
 
     /// Whether it goes on as what it is for changes: one of the first parts is made anew.
     pub(super) fn goes_on(&self) -> bool {
-        self.revision() > 1 && self.parts.current() != Some(&Source::App)
+        self.revision() > 1
     }
 
     /// The working server of the part that draws it is away for a while.

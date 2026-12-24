@@ -43,6 +43,7 @@ pub use imports::{AppHub, CALL_WAIT, NO_ANSWER, NOT_SENT, Servers};
 use imports::{PartCtx, PartState, Waiting};
 
 use crate::plugin::{PartKind, PluginInfo};
+use crate::plugin_host::Now;
 use crate::plugin_views::{ViewFor, ViewOpen, app_settings};
 use crate::state::{CLAUDE, HubToClient, MachineInfo, SessionProfile, SessionStatus};
 use crate::trial::OTHER_AGENTS;
@@ -947,6 +948,15 @@ pub fn app_info(narrow: bool, settings: &Map<String, Value>) -> AppInfo {
         settings: Value::Object(settings.clone()).to_string(),
         ..AppInfo::default()
     }
+}
+
+/// Puts in `view` what this app tells a plugin of itself `now`, and the keys of the fields it has a draft of, the newest
+/// first.
+pub fn tell(view: &mut ViewContext, now: Now, drafts: Vec<String>) {
+    view.app.utc_offset = i32::try_from(now.utc_offset).unwrap_or_default();
+    view.app.hidden = !now.visible;
+    view.app.kept = now.kept.into_iter().collect();
+    view.drafts = drafts;
 }
 
 impl ViewOpen {

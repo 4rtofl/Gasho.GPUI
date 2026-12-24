@@ -506,17 +506,18 @@ impl Root {
             let view = view.read(cx);
             (view.key.plugin.clone(), view.open.clone())
         };
-        if source == Source::App {
-            if let Err(why) = self.render_app_part(&plugin, instance, n, &open, cx) {
-                self.plugin_tree_said(instance, n, Err(why), cx);
-            }
-            return;
-        }
         // The fields of its own that this device has a draft of, which go with what it is told of the app.
         let drafts = match &told {
             Some(_) => self.plugin_draft_keys(&view.read(cx).owner()),
             None => Vec::new(),
         };
+        if source == Source::App {
+            let told = told.map(|now| (now, drafts));
+            if let Err(why) = self.render_app_part(&plugin, instance, n, &open, told, cx) {
+                self.plugin_tree_said(instance, n, Err(why), cx);
+            }
+            return;
+        }
         let Some(live) = self.live_mut() else { return };
         let request_id = format!("{instance}-render-{n}");
         let mut context = open.to_json();

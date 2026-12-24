@@ -4,6 +4,7 @@
 
 //! No app parts on the web, which has no wasmtime: a view goes to the next of its parts, and none is ever asked here.
 
+use gasho_gpui::plugin_host::Now;
 use gasho_gpui::plugin_views::ViewOpen;
 use gasho_gpui::state::HubToClient;
 use gpui::Context;
@@ -39,6 +40,7 @@ impl Root {
         _instance: &str,
         _n: u64,
         _open: &ViewOpen,
+        _told: Option<(Now, Vec<String>)>,
         _: &mut Context<Self>,
     ) -> Result<(), String> {
         Err(NOT_HERE.into())
