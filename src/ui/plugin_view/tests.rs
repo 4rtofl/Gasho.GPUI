@@ -21,6 +21,9 @@ use super::super::tests::hub_event;
 use super::super::{INPUT, Route};
 use super::*;
 
+/// The panels beside a session and the tabs of a worktree (4rtofl/Gasho.GPUI#842).
+mod panels;
+
 const KINDS: [&str; 4] = [
     "plugin.view.render",
     "plugin.view.event",
