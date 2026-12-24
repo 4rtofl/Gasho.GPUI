@@ -22,7 +22,7 @@ use gpui::{
     canvas, div, point, prelude::*, px, size,
 };
 
-use super::super::dialogs::Dialog;
+use super::super::dialogs::{Dialog, OverDetail, PluginButtonAsk};
 use super::super::dock_panel::{Heading, overlay_shadow};
 use super::super::input::TextInput;
 use super::super::parts::{Spot, drawn_at};
@@ -32,6 +32,7 @@ use super::super::select::{SelectOption, select};
 use super::super::sidebar::items::Item;
 use super::super::tab_stops::Stops;
 use super::super::theme::*;
+use super::super::touch::ScrollsDown as _;
 use super::super::{Command, Live, Root, Route, Screen, resize_edge};
 use super::head::{self, Head, Look};
 use super::view::{PluginView, fitted};
@@ -252,6 +253,8 @@ pub(super) struct Pages {
     page: Option<Placed>,
     panel: Option<Placed>,
     settings: Option<Placed>,
+    /// What was pressed in a plugin's detail, which has the keys back from what that asked.
+    back: Option<FocusHandle>,
     /// The tiles by their ids, while the home is on the screen; and those that had nothing in them last, which are not
     /// there until something is ([`super::tiles`]).
     pub(super) tiles: BTreeMap<&'static str, Option<Placed>>,
@@ -312,7 +315,8 @@ fn open_at(live: &Live, at: At) -> Option<Of> {
     if let At::Tile(id) = at {
         return super::tiles::open_at(live, id);
     }
-    match (at, &live.route, &live.dialog) {
+    let detail = live.dialog.as_ref().and_then(detail_in);
+    match (at, &live.route, detail) {
         (At::Page, Route::Plugin(place), _) => Some(Of {
             plugin: place.plugin.clone(),
             id: Some(place.page.clone()),
@@ -323,12 +327,12 @@ fn open_at(live: &Live, at: At) -> Option<Of> {
             id: Some(panel.id.clone()),
             params: panel.params.clone(),
         }),
-        (At::Settings, _, Some(Dialog::PluginDetail(id))) => {
+        (At::Settings, _, Some(id)) => {
             let has = plugin(live, id).is_some_and(|info| {
                 !plugin_views::contributed(std::slice::from_ref(info), at.place(), true).is_empty()
             });
             has.then(|| Of {
-                plugin: id.clone(),
+                plugin: id.to_owned(),
                 id: None,
                 params: BTreeMap::new(),
             })
@@ -578,7 +582,7 @@ impl Root {
     ) {
         let Some(live) = self.live_mut() else { return };
         // Asked for in the detail of a plugin, over the screen.
-        live.dialog.take_if(|dialog| matches!(dialog, Dialog::PluginDetail(_)));
+        live.dialog.take_if(|dialog| detail_in(dialog).is_some());
         #[cfg(feature = "just-chat")]
         if live.has_chat() && plugin == gasho_gpui_just_chat::JustChat::ID {
             self.open_chat(cx);
@@ -847,7 +851,7 @@ pub(super) fn in_rooms(views: &Views, root: &Entity<Root>, cx: &App) -> Vec<AnyE
             // Its view scrolls in itself.
             area.into_any_element()
         } else {
-            (area.overflow_y_scroll().track_scroll(&placed.scroll).scrollbars())
+            (area.scroll_down().track_scroll(&placed.scroll).scrollbars())
                 .handle(&placed.scroll)
                 .into_any_element()
         };
@@ -892,6 +896,53 @@ fn left_of(mask: Bounds<gpui::Pixels>, over: Bounds<gpui::Pixels>) -> Bounds<gpu
         point(mask.left(), mask.top()),
         size(right - mask.left(), mask.size.height),
     )
+}
+
+/// The plugin whose detail is open as `dialog`, or under it.
+pub(in crate::ui) fn detail_in(dialog: &Dialog) -> Option<&str> {
+    match dialog {
+        Dialog::PluginDetail(id) => Some(id),
+        _ => dialog.over_detail(),
+    }
+}
+
+/// What the views of the settings ask over the detail of their plugin.
+impl Root {
+    /// The detail a view asks in, if one is open.
+    pub(super) fn over_plugin_detail(&mut self) -> Option<OverDetail> {
+        let opener = self.dialog_opener.clone();
+        match &self.live_mut()?.dialog {
+            Some(Dialog::PluginDetail(id)) => Some(OverDetail {
+                plugin: id.clone(),
+                opener,
+            }),
+            Some(Dialog::PluginButton(asked)) => asked.over.clone(),
+            _ => None,
+        }
+    }
+
+    /// The question over the detail of a plugin closes, which goes on: whether there was one.
+    pub(in crate::ui) fn back_to_plugin_detail(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(live) = self.live_mut() else { return false };
+        let Some(Dialog::PluginButton(PluginButtonAsk { over: Some(over), .. })) = &live.dialog else {
+            return false;
+        };
+        let OverDetail { plugin, opener } = over.clone();
+        live.dialog = Some(Dialog::PluginDetail(plugin));
+        let pressed = std::mem::replace(&mut self.dialog_opener, opener);
+        if let Some(live) = self.live_mut() {
+            live.plugin_views.pages.back = pressed;
+        }
+        cx.notify();
+        true
+    }
+
+    /// What was pressed in the detail has the keys again, once the question that asked closed.
+    pub(in crate::ui) fn focus_plugin_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(pressed) = self.live_mut().and_then(|live| live.plugin_views.pages.back.take()) {
+            window.focus(&pressed, cx);
+        }
+    }
 }
 
 /// The views of the settings of the plugin whose detail is open, in it; none of a plugin with none.

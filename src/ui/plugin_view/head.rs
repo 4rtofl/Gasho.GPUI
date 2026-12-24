@@ -4,7 +4,7 @@
 
 //! The `header` of a view's tree (plugin API 2.2, 4rtofl/Gasho.GPUI#852), as gasho-web's `ViewHead` and the headings of its
 //! pages and panels: the way back, the icon, the title over what is said under it, and the parts at its end, which go
-//! under the title where that would have less than [`WORDS`] beside them.
+//! under the title where that would have less than its own width, [`WORDS`] at most, beside them.
 //!
 //! The place of a view heads itself with it, instead of the label ([`PluginView::headed`]): a panel, a page or a tile. Where
 //! the place has no heading (the screen of a worktree, the plugin's settings, the view of each working server), it is
@@ -22,7 +22,7 @@ use super::super::theme::*;
 use super::super::tooltip;
 use super::view::{PluginView, Said};
 
-/// How wide the title is at least with the parts at the header's end beside it.
+/// How wide a title that is longer is at least with the parts at the header's end beside it.
 const WORDS: f32 = 256.;
 /// The stop of the way back.
 const BACK: &str = "head-back";
@@ -130,11 +130,17 @@ impl RenderOnce for Head {
         });
         let words = div()
             .debug_selector(|| "plugin-head-words".into())
-            .flex_1()
-            .flex_basis(px(WORDS))
+            .flex_auto()
             .min_w_0()
-            .child(title.font_weight(FontWeight::SEMIBOLD))
-            .children(subtitle);
+            // Where the line is broken, a share of what is around it is no least width: it asks for its own, up to
+            // WORDS. Laid out, it is as wide as there is room.
+            .child(
+                div()
+                    .max_w(px(WORDS))
+                    .min_w_full()
+                    .child(title.font_weight(FontWeight::SEMIBOLD))
+                    .children(subtitle),
+            );
         let row = div()
             .flex_1()
             .min_w_0()

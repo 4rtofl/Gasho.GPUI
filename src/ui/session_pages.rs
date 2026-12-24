@@ -11,6 +11,7 @@
 //! `components/skill-tags.tsx` shows them (4rtofl/Gasho.Epic#322, #405).
 
 use crate::ui::theme::rgb;
+use crate::ui::touch::ScrollsDown as _;
 use gasho_gpui::automation::{Automation, AutomationRun, event_text, month_day_time};
 use gasho_gpui::motion::{Spring, SpringRun, Tween};
 use gasho_gpui::reply_turns;
@@ -1190,7 +1191,7 @@ pub(super) fn render(
                 .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| this.swipe_pages(event, window, cx)))
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
+                .scroll_down()
                 // A swipe sideways does not scroll it down, as a browser's.
                 .restrict_scroll_to_axis()
                 .child(column(
@@ -2970,7 +2971,7 @@ pub(super) fn turn_sheet(
     // The list shows the times of day only, which a later time does not change.
     let clock = Clock::new(now_ms());
     let list = turn_list(&pages.turns, &states, detail, query.clone(), Some(layer), &clock, cx);
-    let most = window.viewport_size().height * 0.75;
+    let most = super::touch::room(window).height * 0.75;
     // `y: "100%"`, of its own height as it was laid out last; before that, of the most it can be, which is below the
     // window too.
     let down = sheet.tall.get().unwrap_or(most) * sheet.down.value(now) + px(sheet.pulled.value(now));
@@ -2990,7 +2991,7 @@ pub(super) fn turn_sheet(
                     this.let_go_turn_sheet(event.position, window, cx);
                 }),
             )
-            .child(
+            .child(super::touch::to_edges(
                 div()
                     .id("turn-sheet-backdrop")
                     .debug_selector(|| "turn-sheet-backdrop".into())
@@ -3002,7 +3003,8 @@ pub(super) fn turn_sheet(
                         MouseButton::Left,
                         cx.listener(|this, _, window, cx| this.close_turn_list(window, cx)),
                     ),
-            )
+                px(0.),
+            ))
             .child(
                 div()
                     .absolute()
@@ -3102,7 +3104,7 @@ fn turn_list(
                 .track_scroll(&paging.list_scroll)
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
+                .scroll_down()
                 .px(px(6.))
                 .pb_2()
                 .children(rows.into_iter().map(|i| {

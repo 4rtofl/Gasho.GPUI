@@ -13,8 +13,8 @@ use gasho_gpui::plugin_views::{Moves, ScreenAction, Source, ViewFor, ViewKey};
 use gpui::Context;
 use serde_json::Value;
 
-use super::super::dialogs::Dialog;
 use super::super::{Live, Root, Route, SidePanel};
+use super::pages::detail_in;
 
 /// The most views closed that are remembered: what was on its way as one closed still comes.
 const CLOSED: usize = 100;
@@ -138,10 +138,7 @@ impl Root {
         Some(Here {
             route: live.route.clone(),
             panel,
-            detail: match &live.dialog {
-                Some(Dialog::PluginDetail(id)) => Some(id.clone()),
-                _ => None,
-            },
+            detail: live.dialog.as_ref().and_then(detail_in).map(str::to_owned),
         })
     }
 
@@ -217,7 +214,7 @@ impl Root {
     /// Asked for in the detail of a plugin, over the screen: it goes, for what opened under it.
     fn leave_plugin_detail(&mut self, cx: &mut Context<Self>) {
         let live = self.live_mut();
-        let detail = live.and_then(|live| live.dialog.take_if(|dialog| matches!(dialog, Dialog::PluginDetail(_))));
+        let detail = live.and_then(|live| live.dialog.take_if(|dialog| detail_in(dialog).is_some()));
         if detail.is_some() {
             cx.notify();
         }

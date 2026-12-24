@@ -16,6 +16,7 @@ use super::super::markdown_view::sideways_only;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::*;
 use super::super::tooltip;
+use super::super::touch::ScrollsAcross as _;
 use super::long::{LONG, Long};
 use super::{Act, Drawing, NodeId, icon_color, plugin_icon};
 
@@ -204,8 +205,6 @@ impl Drawing {
             .gap(px(8.))
             .px(px(8.))
             .py(px(6.))
-            .rounded(px(RADIUS_LG))
-            .when(on, |head| head.bg(SURFACE_RAISED()))
             .children(named.as_ref().and_then(|icon| self.tone_icon(id, icon, 16.)))
             .child(words)
             .when(!trailing.is_empty(), |head| {
@@ -236,6 +235,7 @@ impl Drawing {
             .flex()
             .flex_col()
             .rounded(px(RADIUS_LG))
+            .when(on, |row| row.bg(SURFACE_RAISED()))
             .child(head)
             .children(under(meta).map(|meta| meta.flex_wrap().items_center()))
             .children(under(children).map(|children| children.flex_col()))
@@ -291,7 +291,7 @@ impl Drawing {
             .id(self.id("table", id))
             .min_w_0()
             .w_full()
-            .overflow_x_scroll()
+            .scroll_across()
             .track_scroll(&scroll)
             .map(sideways_only)
             .child(table)

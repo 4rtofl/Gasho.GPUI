@@ -21,6 +21,7 @@ use super::super::dialogs::MODAL_PRIORITY;
 use super::super::icons::icon;
 use super::super::tab_stops::{BUTTON_KEYS, Stops, pressable};
 use super::super::theme::*;
+use super::super::touch::ScrollsDown as _;
 use super::Layer;
 
 /// The most notices shown at once: the newest.
@@ -170,7 +171,7 @@ impl Notices {
                     .id(id("-detail"))
                     .mt(px(2.))
                     .max_h(px(128.))
-                    .overflow_y_scroll()
+                    .scroll_down()
                     .tw_text_xs()
                     .text_color(MUTED_FG())
                     .child(detail)
@@ -241,6 +242,14 @@ impl Root {
             button: None,
         };
         self.plugin_notice(notice, None, cx);
+    }
+
+    /// Tells the person why what they did in a view of `plugin` failed, once that is closed and cannot say it.
+    pub(super) fn plugin_failed_closed(&mut self, plugin: &str, why: &str, cx: &mut Context<Self>) {
+        let info = self.live_mut().and_then(|live| super::plugin(live, plugin));
+        let name = info.map_or(plugin, |info| info.name());
+        let why = format!("{name}：{why}");
+        self.plugin_notice_of(why, Tone::Error, cx);
     }
 
     fn end_plugin_notice_later(&mut self, n: u64, cx: &mut Context<Self>) {

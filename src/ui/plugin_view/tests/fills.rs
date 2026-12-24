@@ -5,7 +5,7 @@
 //! The views as high as their places, and the split that has the margins of a page of the layout "full" itself
 //! (4rtofl/Gasho.GPUI#852), as gasho-web's `test/plugin-places.test.tsx`. The plugins' parts are answered for by the test.
 
-use super::heads::{action, bounds, click, kit};
+use super::heads::{action, bounds, click, kit, render_last};
 use super::pages::{go, page, render, view_of, with};
 use super::*;
 
@@ -108,7 +108,8 @@ fn a_split_has_the_margins_of_a_full_page_in_its_parts(app: &mut TestAppContext)
     let open = |id: &str, tree: Value, cx: &mut VisualTestContext| {
         go(&root, Route::Home, cx);
         go(&root, page("kit", id, &[]), cx);
-        let view = gives(&root, &render(&sent), tree, cx);
+        // The one open is drawn again as the window becomes narrow, before this one is.
+        let view = gives(&root, &render_last(&sent), tree, cx);
         let [main, side] = ["main", "side"].map(|key| control(&view, "button", key, cx));
         (view, bounds("plugin-page", cx).unwrap(), main, side)
     };

@@ -29,7 +29,7 @@ use super::super::plugin_tree_view::named;
 use super::super::session_tabs::{self, TabSort};
 use super::super::tab_stops::{Stops, act, round_until};
 use super::super::theme::*;
-use super::super::{Live, Root, Route, Screen, SidePanel, pages, tooltip, window_controls};
+use super::super::{Live, Root, Route, Screen, SidePanel, pages, tooltip, touch, window_controls};
 use super::head;
 use super::origin::view_for_now;
 use super::view::{PluginView, Within, room};
@@ -484,6 +484,8 @@ pub(in crate::ui) fn buttons(
     stops: &Stops,
     cx: &Context<Root>,
 ) -> Vec<(f64, AnyElement)> {
+    // As what the session is in beside them: on a device used by touch, one longer than the window is cut at its edge.
+    let cut = touch::on();
     let button = |opener: Opener| {
         let lit = opener.lit(panel);
         let Opener {
@@ -516,7 +518,13 @@ pub(in crate::ui) fn buttons(
             .hover_group(id.clone())
             .hover_now(|b| b.text_color(FOREGROUND()).underline())
             .children(mark)
-            .child(label);
+            .map(|b| {
+                if cut {
+                    b.max_w_full().child(div().min_w_0().truncate().child(label))
+                } else {
+                    b.child(label)
+                }
+            });
         let press = act(cx, move |this, _, cx| this.toggle_plugin_panel(at.clone(), cx));
         (
             order,

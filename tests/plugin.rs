@@ -968,6 +968,10 @@ fn only_gasho_canary_draws_the_views_of_the_parts_of_plugin_api_2() {
     let drawn = plugin(json!({"api": "2.0", "daemon": "daemon.wasm", "app": "app.wasm",
         "contributes": {"answerSelection": [{"id": "meaning", "label": "意味を調べる", "parts": ["app", "daemon"]}]}}));
     assert_eq!(gasho_gpui::trial::draws_plugin_views(&drawn), cfg!(feature = "canary"));
+    // Its list of the sessions is no view, and shows in the sidebar (4rtofl/Gasho.GPUI#845).
+    let list = plugin(json!({"api": "2.0", "hub": "hub.wasm",
+        "contributes": {"sessionCategories": [{"id": "session-categories"}]}}));
+    assert_eq!(gasho_gpui::trial::draws_plugin_views(&list), cfg!(feature = "canary"));
     // Nothing for a place this app draws in (one it does not know), or no parts of plugin API 2: nothing drawn, in either build.
     let elsewhere = plugin(json!({"api": "2.0", "daemon": "daemon.wasm",
         "contributes": {"placeOfANewerGasho": [{"id": "panel", "label": "パネル"}]}}));

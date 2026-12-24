@@ -13,6 +13,7 @@ use super::super::lazy_rows::lazy_rows;
 use super::super::markdown_view::{expand_tabs, sideways_only};
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::*;
+use super::super::touch::ScrollsAcross as _;
 use super::{Drawing, NodeId};
 
 const LINE_HEIGHT: f32 = 18.;
@@ -158,7 +159,7 @@ impl Drawing {
                         .font_family(MONO)
                         .text_size(px(12.))
                         .line_height(px(LINE_HEIGHT))
-                        .overflow_x_scroll()
+                        .scroll_across()
                         .track_scroll(&scroll)
                         .map(sideways_only)
                         .child(lines)

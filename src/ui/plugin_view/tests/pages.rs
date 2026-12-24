@@ -343,6 +343,74 @@ fn a_plugin_s_detail_has_the_view_of_its_settings(app: &mut TestAppContext) {
     assert_eq!(sent().unwrap()["type"], "plugin.view.close");
 }
 
+/// 4rtofl/Gasho.GPUI#861: a button of the settings with a `confirm` asks over the plugin's detail, which stays open under
+/// that with its view: a no goes back to it, and a yes does what was asked about.
+#[test]
+fn a_button_of_the_settings_asks_over_the_plugin_s_detail() {
+    let (written, mut app) = written();
+    let (root, cx, sent) = with(&mut app, json!([kanban()]));
+    root.update(cx, |root, cx| {
+        root.go(Route::Plugins, cx);
+        root.open_dialog(Dialog::PluginDetail("kanban".into()), cx);
+    });
+    redraw(&root, cx);
+    let wire = render(&sent);
+    let shown = json!({"key": "b1", "part": {"tag": "button", "val": {"label": "記録を消す", "style": "primary",
+        "icon": null, "disabled": false, "action": "clear", "confirm": "本当に消しますか？"}}});
+    draws(&root, &wire, tree("設定", &[shown]), cx);
+    redraw(&root, cx);
+    redraw(&root, cx);
+    let view = view_of(&root, &wire, cx);
+    let press = |cx: &mut VisualTestContext| {
+        written.clear();
+        let at = control(&view, "button", "b1", cx);
+        cx.simulate_click(at.center(), Modifiers::none());
+        redraw(&root, cx);
+        redraw(&root, cx);
+        assert!(root.update(cx, |root, _| matches!(live(root).dialog, Some(Dialog::PluginButton(_)))));
+        assert!(written.drew("本当に消しますか？"));
+        assert!(
+            cx.debug_bounds("plugin-settings-view").is_some(),
+            "the detail is under it"
+        );
+        cx.executor().advance_clock(Duration::from_millis(500));
+    };
+    let in_detail = |cx: &mut VisualTestContext| {
+        redraw(&root, cx);
+        root.update(
+            cx,
+            |root, _| matches!(&live(root).dialog, Some(Dialog::PluginDetail(id)) if id == "kanban"),
+        )
+    };
+
+    press(cx);
+    let no = cx
+        .debug_bounds("plugin-button-cancel")
+        .expect("the button that says no");
+    cx.simulate_click(no.center(), Modifiers::none());
+    assert!(in_detail(cx));
+    let focus = root.read_with(cx, |root, _| root.plugins.grid.detail_focus.clone().unwrap());
+    assert!(
+        cx.update(|window, cx| focus.contains_focused(window, cx)),
+        "the keys go on in it"
+    );
+    assert_eq!(sent(), None, "neither asked again, closed nor pressed");
+
+    press(cx);
+    // From 「やめる」, which has the keys as it opens, to the button that says yes.
+    cx.simulate_keystrokes("tab enter");
+    assert!(in_detail(cx));
+    let event = sent().expect("what was asked about is done");
+    assert_eq!(
+        (&event["instance"], &event["event"]["action"]),
+        (&wire["instance"], &json!("clear"))
+    );
+    cx.simulate_keystrokes("escape");
+    redraw(&root, cx);
+    assert!(!root.read_with(cx, |root, _| root.modal_open()));
+    assert_eq!(sent().unwrap()["type"], "plugin.view.close");
+}
+
 /// 4rtofl/Gasho.GPUI#843 (7): the hub part draws its page with no working server connected.
 #[gpui::test]
 fn the_hub_part_s_page_shows_with_no_working_server(app: &mut TestAppContext) {

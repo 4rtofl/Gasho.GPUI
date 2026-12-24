@@ -13,7 +13,7 @@ use std::time::Duration;
 use gasho_gpui::plugin_tree::Part;
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, Render,
-    SharedString, WeakEntity, Window, canvas, deferred, div, prelude::*, px, rgba,
+    SharedString, Subscription, WeakEntity, Window, canvas, deferred, div, prelude::*, px, rgba,
 };
 use web_time::Instant;
 
@@ -22,6 +22,7 @@ use super::super::parts::drawn_at;
 use super::super::plugin_tree_view::WINDOW_PRIORITY;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::*;
+use super::super::touch::{self, ScrollsDown as _};
 use super::super::{Root, Screen, enter};
 use super::opening::enter as give_keys;
 use super::pages;
@@ -85,11 +86,17 @@ impl Dialogs {
 pub(in crate::ui) struct Layer {
     root: WeakEntity<Root>,
     dialogs: Dialogs,
+    /// The view whose dialog shows: that is drawn again with it, also where the view is not drawn in this layer.
+    follows: Option<(Entity<PluginView>, Subscription)>,
 }
 
 impl Layer {
     pub(super) fn new(root: WeakEntity<Root>, dialogs: Dialogs) -> Self {
-        Self { root, dialogs }
+        Self {
+            root,
+            dialogs,
+            follows: None,
+        }
     }
 
     /// The dialog that shows follows the views in their places (`placed`), of `all` that are open. It has the keys, but
@@ -170,6 +177,15 @@ impl Layer {
         }
     }
 
+    /// The view whose dialog shows, of `all`, is followed.
+    fn follow_shown(&mut self, all: &[Entity<PluginView>], cx: &mut Context<Self>) {
+        let showing = self.dialogs.showing();
+        let view = showing.and_then(|showing| all.iter().find(|view| view.read(cx).instance == showing.instance));
+        if self.follows.as_ref().map(|(of, _)| of) != view {
+            self.follows = view.map(|view| (view.clone(), cx.observe(view, |_, _, cx| cx.notify())));
+        }
+    }
+
     /// The dialog that shows, over all the rest.
     fn dialog(&self, all: &[Entity<PluginView>], window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let showing = self.dialogs.showing()?;
@@ -215,7 +231,7 @@ impl Layer {
         let named =
             |what: &str| SharedString::from(format!("plugin-dialog-{what}-{}-{}", showing.instance, showing.key));
         let width = if wide {
-            px(WIDE).min(window.viewport_size().width - px(EDGES))
+            px(WIDE).min(touch::room(window).width - px(EDGES))
         } else {
             px(WIDTH)
         };
@@ -259,7 +275,7 @@ impl Layer {
             .capture_key_down(early)
             .on_mouse_down(MouseButton::Left, beside)
             .child(panel);
-        let whole = enter::backdrop(named("backdrop"), overlay, rgba(BACKDROP));
+        let whole = enter::backdrop(named("backdrop"), touch::to_edges(overlay, px(16.)), rgba(BACKDROP));
         Some(deferred(whole).with_priority(WINDOW_PRIORITY).into_any_element())
     }
 }
@@ -346,6 +362,7 @@ impl Render for Layer {
         };
         all.sort_by_key(Entity::entity_id);
         self.follow_dialogs(&all, &placed, window, cx);
+        self.follow_shown(&all, cx);
         let rooms: Vec<_> = all.iter().map(|view| in_room(view, cx)).collect();
         let dialog = self.dialog(&all, window, cx);
         let Screen::Connected(live) = &root.read(cx).screen else {
@@ -387,7 +404,7 @@ fn in_room(view: &Entity<PluginView>, cx: &Context<Layer>) -> AnyElement {
         let scrolled: AnyElement = div()
             .id(gpui::SharedString::from(format!("plugin-room-{instance}")))
             .size_full()
-            .overflow_y_scroll()
+            .scroll_down()
             .track_scroll(&scroll)
             .child(shown)
             .scrollbars()

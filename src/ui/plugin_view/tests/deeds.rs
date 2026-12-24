@@ -2,15 +2,16 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! What a plugin does by a session since plugin API 2.2, `end-terminal` and `send-input`, and the images its host gave a
-//! tree (4rtofl/Gasho.GPUI#861, 1 and 9), in a window.
+//! What a plugin does by a session since plugin API 2.2, `end-terminal` and `send-input`, the images its host gave a
+//! tree, and what fails once its view is closed (4rtofl/Gasho.GPUI#861, 1, 9 and 11), in a window.
 
 use gpui::{Image, ImageFormat};
 
 use super::super::super::MediaEntry;
 use super::super::super::tests::bmp;
 use super::super::embed_tests::{embedding, next, with_terminal};
-use super::super::part_tests::{column, of, part, showing};
+use super::super::part_tests::{click, column, of, part, showing};
+use super::super::typing_tests::{self, fails, focus, form, row, submit};
 use super::*;
 
 /// The part of `view` asks `actions` of the screen, by itself.
@@ -117,9 +118,93 @@ fn an_image_the_host_gave_shows_or_says_its_alt() {
         images.insert(src("a"), MediaEntry::Loaded(read.unwrap()));
         images.insert(src("b"), MediaEntry::Failed);
     });
-    draws(&root, &sent().unwrap(), shown, cx);
+    let wire = sent().unwrap();
+    let message = json!({"type": "plugin.view.tree", "requestId": wire["requestId"], "revision": 2, "tree": shown});
+    says(&root, message, cx);
     redraw(&root, cx);
     let selector: &'static str = Box::leak(format!("reply-image:{}", src("a")).into_boxed_str());
     assert!(cx.debug_bounds(selector).is_some());
     assert!(written.drew("読めない画像") && !written.drew("読めた画像"));
+}
+
+/// 4rtofl/Gasho.GPUI#861 (11): what was pressed, sent or picked in a view and fails once that is closed is told by a notice
+/// with the name of the plugin, and the draft of the form stays; what only told of a change is not.
+#[gpui::test]
+fn what_fails_once_its_view_is_closed_is_told_by_a_notice(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let checkbox = json!({"name": "on", "label": "使う", "checked": false, "switch": false, "disabled": false,
+        "onChange": "on"});
+    let shown = typing_tests::of(&[
+        typing_tests::field("a", json!({"onChange": "typed"})),
+        typing_tests::field("b", json!({"keepDraft": true})),
+        form(2, &[submit("send", json!({}))], json!({"reset": true})),
+        typing_tests::button("go", json!({})),
+        part("on", "checkbox", checkbox),
+        row(&[2, 3, 4]),
+    ]);
+    // The events told until the view is closed, with those told as it is.
+    let closed = |cx: &mut VisualTestContext| -> Vec<Value> {
+        root.update(cx, |root, cx| root.close_bubble(cx));
+        cx.run_until_parked();
+        let mut wires: Vec<_> = std::iter::from_fn(&sent).collect();
+        assert_eq!(wires.pop().unwrap()["type"], "plugin.view.close");
+        wires
+    };
+    let press = |view: &Entity<PluginView>, what: &str, key: &str, cx: &mut VisualTestContext| {
+        let at = control(view, what, key, cx);
+        click(&root, at, cx);
+    };
+
+    // One on its way, and one that waits for its answer.
+    let view = showing(&root, &sent, shown.clone(), cx);
+    press(&view, "button", "go", cx);
+    press(&view, "checkbox", "on", cx);
+    let wires = closed(cx);
+    assert_eq!(wires.len(), 2);
+    assert!(notices(&root, cx).is_empty());
+    fails(&root, &wires[0], "押せません", cx);
+    fails(&root, &wires[1], "変えられません", cx);
+    let mut told = vec![
+        ("p：押せません".to_owned(), true),
+        ("p：変えられません".to_owned(), true),
+    ];
+    assert_eq!(notices(&root, cx), told);
+
+    // One picked, which is on its way itself.
+    let view = showing(&root, &sent, shown.clone(), cx);
+    press(&view, "checkbox", "on", cx);
+    let wires = closed(cx);
+    fails(&root, &wires[0], "まだ変えられません", cx);
+    told.push(("p：まだ変えられません".to_owned(), true));
+    assert_eq!(notices(&root, cx), told);
+
+    let view = showing(&root, &sent, shown.clone(), cx);
+    let owner = view.read_with(cx, |view, _| view.owner());
+    focus(&root, &view, "b", cx);
+    cx.simulate_input("書きかけ");
+    cx.simulate_keystrokes("enter");
+    let wires = closed(cx);
+    assert_eq!(wires.last().unwrap()["event"]["action"], "send");
+    fails(&root, wires.last().unwrap(), "送れません", cx);
+    told.push(("p：送れません".to_owned(), true));
+    assert_eq!(notices(&root, cx), told);
+    let drafts = root.update(cx, |root, _| root.plugin_draft_keys(&owner));
+    assert_eq!(drafts, ["b"]);
+
+    // What was typed is told as the view closes; what is answered, or fails while the view is there, has no notice.
+    let view = showing(&root, &sent, shown.clone(), cx);
+    focus(&root, &view, "a", cx);
+    cx.simulate_input("x");
+    let wires = closed(cx);
+    assert_eq!(wires[0]["event"]["action"], "typed");
+    fails(&root, &wires[0], "読めません", cx);
+    let view = showing(&root, &sent, shown, cx);
+    press(&view, "button", "go", cx);
+    let wire = sent().unwrap();
+    fails(&root, &wire, "まだ押せません", cx);
+    press(&view, "button", "go", cx);
+    let wires = closed(cx);
+    let done = json!({"type": "plugin.view.result", "requestId": wires[0]["requestId"], "screen": []});
+    says(&root, done, cx);
+    assert_eq!(notices(&root, cx), told);
 }
