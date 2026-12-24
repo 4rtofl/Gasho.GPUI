@@ -219,10 +219,13 @@ impl Drawing {
                         read: &read,
                         window_height: self.window_height,
                     };
+                    // No wider than the image, for what is beside it in a row.
+                    let widest = (picture.image.as_ref()).map(|image| markdown_view::widest(image, self.window_height));
+                    let widest = widest.into_iter().chain(max_width.map(|w| w as f32)).reduce(f32::min);
                     div()
                         .min_w_0()
                         .w_full()
-                        .when_some(*max_width, |b, w| b.max_w(px(w as f32)))
+                        .when_some(widest, |b, w| b.max_w(px(w)))
                         .child(markdown_view::draw_picture(
                             self.id("image", id).to_string(),
                             src,

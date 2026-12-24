@@ -339,13 +339,13 @@ impl PluginView {
                     let text = state.text(&tree, id);
                     let input = cx.new(|cx| {
                         let input = TextInput::new(*kind == FieldKind::Multiline, &text, placeholder, cx);
-                        let input = match kind {
-                            FieldKind::Search => input.search(),
+                        // In a box of the tree's, with the size of the text of the other controls.
+                        let input = input.search().pass_tab();
+                        match kind {
                             // Enter goes on to the next line, as in a `<textarea>`.
-                            FieldKind::Multiline => input.bare().send_with_modifier(),
-                            _ => input.bare(),
-                        };
-                        input.pass_tab()
+                            FieldKind::Multiline => input.send_with_modifier(),
+                            _ => input,
+                        }
                     });
                     let of = key.clone();
                     let said = cx.subscribe(&input, move |view, _, event: &InputEvent, cx| {

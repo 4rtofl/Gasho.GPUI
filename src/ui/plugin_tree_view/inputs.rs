@@ -256,6 +256,7 @@ impl Drawing {
                 let stop = self.kept.stops.stop(field_stop(key), cx);
                 let control = stop
                     .drawn(framed().id(self.id("field", id)))
+                    .py(px(6.))
                     .bg(BACKGROUND())
                     .flex()
                     .items_center()
