@@ -24,6 +24,8 @@ thread_local! {
     static TOP: Cell<Pixels> = const { Cell::new(Pixels::ZERO) };
     /// How high the message is drawn.
     static TEXT: Cell<Pixels> = const { Cell::new(Pixels::ZERO) };
+    /// How many lists are over the message.
+    static LISTS: Cell<usize> = const { Cell::new(0) };
 }
 
 /// The top of the message box and what is over it, as they were last drawn: what is under is not seen.
@@ -31,14 +33,19 @@ pub(super) fn top() -> Pixels {
     TOP.get()
 }
 
-/// How high one of the `lists` over the message may be: `most`, but on a device used by touch no higher than its share
+/// Which of the lists over the message are shown as it is drawn next: they share the room there is for them ([`share`]).
+pub(in crate::ui) fn set_lists<const N: usize>(shown: [bool; N]) {
+    LISTS.set(shown.into_iter().filter(|shown| *shown).count());
+}
+
+/// How high one of the lists over the message may be: `most`, but on a device used by touch no higher than its share
 /// of what is seen of the window.
-pub(in crate::ui) fn share(most: Option<f32>, lists: usize) -> Option<Pixels> {
+pub(in crate::ui) fn share(most: Option<f32>) -> Option<Pixels> {
     let most = most.map(px);
     if !super::on() {
         return most;
     }
-    let share = super::SEEN.get() * 0.25 / lists.max(1) as f32;
+    let share = super::SEEN.get() * 0.25 / LISTS.get().max(1) as f32;
     Some(most.map_or(share, |most| most.min(share)))
 }
 

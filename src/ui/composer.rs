@@ -115,6 +115,13 @@ pub fn render(
             );
             let note = buttons.note();
             let background = offers_background(live, paged);
+            let queued = session.queued_inputs.as_ref().is_some_and(|queued| !queued.is_empty());
+            prompt::set_lists([
+                !detail.attachments.is_empty(),
+                pages.is_some() && (queued || !view.pending.is_empty()),
+                background_over_box(session, detail, background),
+                super::trial::scheduled_over_box(machine, session, detail, carded),
+            ]);
             let top = pages.map(|pages| page_top(live, machine, session, detail, view, pages.next_number, cx));
             div()
                 .min_h_0()
@@ -439,17 +446,6 @@ fn page_top(
         .into_any_element()
 }
 
-/// How many lists there may be over the message at once: of the files attached, of what waits to be sent and of the work
-/// in the background. On a device used by touch, each has its share of the room ([`prompt::share`]).
-fn over_message(session: &SessionInfo, detail: &Detail) -> usize {
-    let waits = !detail.pending.is_empty() || session.queued_inputs.as_ref().is_some_and(|queued| !queued.is_empty());
-    let works = detail.background_open && !session.background.is_empty();
-    [!detail.attachments.is_empty(), waits, works]
-        .into_iter()
-        .filter(|shown| *shown)
-        .count()
-}
-
 /// What was sent and has not reached the agent yet, at the top of the pages' message box, as gasho-web's
 /// `WaitingInputs`: those waiting on the working server can be taken back.
 fn render_waiting(
@@ -466,7 +462,7 @@ fn render_waiting(
         return None;
     }
     let cancelling = detail.cancelling.as_ref().map(|(_, id)| id.clone());
-    let room = prompt::share(None, over_message(session, detail));
+    let room = prompt::share(None);
     Some(
         div()
             .debug_selector(|| "waiting-inputs".into())
@@ -2276,9 +2272,7 @@ fn render_background(
             div()
                 .id("background-tasks")
                 .debug_selector(|| "background-tasks".into())
-                .when_some(prompt::share(Some(176.), over_message(session, detail)), |b, most| {
-                    b.max_h(most)
-                })
+                .when_some(prompt::share(Some(176.)), |b, most| b.max_h(most))
                 .scroll_down()
                 .track_scroll(&detail.background_scroll)
                 .px(px(6.))
@@ -2928,7 +2922,7 @@ fn render_prompt(
             frame.child(
                 div()
                     .id("attachments-scroll")
-                    .max_h(prompt::share(None, over_message(session, detail)).unwrap_or(Pixels::MAX))
+                    .max_h(prompt::share(None).unwrap_or(Pixels::MAX))
                     .scroll_down()
                     .child(attached),
             )

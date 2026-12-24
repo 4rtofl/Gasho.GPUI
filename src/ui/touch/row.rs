@@ -129,14 +129,6 @@ struct Fitted {
     beyond: bool,
 }
 
-impl IntoElement for Fitted {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for Fitted {
     type RequestLayoutState = ();
     type PrepaintState = ();
