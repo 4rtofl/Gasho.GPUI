@@ -495,9 +495,9 @@ fn can_start(live: &Live, repo: &Repo) -> bool {
         && main_worktree(live.machines.list.worktrees(), repo).is_some()
 }
 
-/// 「リポジトリを追加」 beside the worktrees' title, with its panel while it is open. `ordered`: the button that puts the
-/// order back is at its right.
-pub(in crate::ui) fn button(root: &Root, live: &Live, ordered: bool, cx: &Context<Root>) -> AnyElement {
+/// 「リポジトリを追加」 beside the worktrees' title, with its panel while it is open. `beside`: how many buttons
+/// are at its right.
+pub(in crate::ui) fn button(root: &Root, live: &Live, beside: usize, cx: &Context<Root>) -> AnyElement {
     let state = &root.sidebar;
     let open = state.add_repo.open;
     let at = div().absolute().size_0();
@@ -534,12 +534,12 @@ pub(in crate::ui) fn button(root: &Root, live: &Live, ordered: bool, cx: &Contex
                     act(cx, |this, _, cx| this.open_add_repo(cx)),
                 ),
         )
-        .when(open, |b| b.child(at.child(panel(state, live, ordered, cx))))
+        .when(open, |b| b.child(at.child(panel(state, live, beside, cx))))
         .into_any_element()
 }
 
 /// The panel, at the sidebar's right, or below its button in the drawer.
-fn panel(state: &SidebarState, live: &Live, ordered: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
+fn panel(state: &SidebarState, live: &Live, beside: usize, cx: &Context<Root>) -> impl IntoElement + use<> {
     let add = &state.add_repo;
     let query = add.query(cx);
     let lines = lines(&live.machines.list, &query, add);
@@ -626,7 +626,7 @@ fn panel(state: &SidebarState, live: &Live, ordered: bool, cx: &Context<Root>) -
         (Anchor::TopRight, point(px(0.), px(GAP)))
     } else {
         // Past what the title has at the button's right, up to the sidebar's edge.
-        let beside = if ordered { TITLE_GAP + TITLE_BUTTON } else { 0. };
+        let beside = beside as f32 * (TITLE_GAP + TITLE_BUTTON);
         (Anchor::TopLeft, point(px(beside + TITLE_RIGHT + GAP), px(0.)))
     };
     deferred(

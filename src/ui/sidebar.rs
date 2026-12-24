@@ -506,7 +506,7 @@ fn title(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
                 &state.stops.stop("repo-filter", cx),
                 cx,
             ))
-            .child(trial::repo_button(root, live, list.ordered, cx))
+            .child(trial::repo_button(root, live, usize::from(list.ordered), cx))
             .when(list.ordered, |b| {
                 b.child(
                     section_button("order-reset", "list-restart", false, false)

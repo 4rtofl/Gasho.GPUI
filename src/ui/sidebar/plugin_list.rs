@@ -32,7 +32,9 @@ use super::super::tab_stops::{BUTTON_KEYS, KeyedExt, act};
 use super::super::theme::{MUTED_FG, RADIUS_LG, SKY_400, SUBTLE_FG, rgb, status_dot};
 use super::super::{LaunchPlacement, Live, Root, Route, Screen, tooltip, trial};
 use super::sorting::{GroupDrop, SortList, group_drop, heading_id, items_by_group, with_rows};
-use super::{Look, SidebarLook, count, heading, item_row, section_button, slot, sortable, title_bar, title_frame};
+use super::{
+    Look, SidebarLook, count, heading, item_row, lit_icon, section_button, slot, sortable, title_bar, title_frame,
+};
 
 /// The sessions of `category` that show: folded, the one open alone (where the person is).
 fn rows_of<'a>(shown: &Shown, category: &'a Category, open: Option<&str>) -> Vec<&'a Listed> {
@@ -239,27 +241,37 @@ pub(in crate::ui) fn title(root: &Root, live: &Live, look: &SidebarLook, cx: &Co
             .debug_selector(move || id.into())
             .tooltip(tooltip::text(label))
     };
+    let stop = |id: &'static str| state.stops.stop(id, cx);
+    let error = state.move_error.as_ref().map(|(text, _)| text.clone());
+    if look.collapsed {
+        // Under the line, what starts a session has a row of its own.
+        let launch = item_row(look, "session-launch", Some("新しいセッション".into()))
+            .content(lit_icon("plus"))
+            .on_click(cx.listener(|this, _, _, cx| this.launch_from_list(cx)))
+            .keyed(
+                &stop("session-launch"),
+                act(cx, |this, _, cx| this.launch_from_list(cx)),
+            );
+        let frame = div().flex().flex_col().child(title_frame(None, None, None));
+        return Some(frame.child(launch).into_any_element());
+    }
     let launch = button("session-launch", "plus", "新しいセッション")
         .on_click(cx.listener(|this, _, _, cx| this.launch_from_list(cx)))
         .keyed(
-            &state.stops.stop("session-launch", cx),
+            &stop("session-launch"),
             act(cx, |this, _, cx| this.launch_from_list(cx)),
         );
     let heading = title_bar("セッション".into())
-        .child(launch)
-        .child(trial::repo_button(root, live, ordered, cx))
+        .child(trial::repo_button(root, live, 1 + usize::from(ordered), cx))
         .when(ordered, |b| {
             b.child(
                 button("order-reset", "list-restart", "最後に使った順に戻す")
                     .on_click(cx.listener(|this, _, _, cx| this.reset_session_list(cx)))
-                    .keyed(
-                        &state.stops.stop("order-reset", cx),
-                        act(cx, |this, _, cx| this.reset_session_list(cx)),
-                    ),
+                    .keyed(&stop("order-reset"), act(cx, |this, _, cx| this.reset_session_list(cx))),
             )
-        });
-    let error = state.move_error.as_ref().map(|(text, _)| text.clone());
-    Some(title_frame((!look.collapsed).then_some(heading), None, error))
+        })
+        .child(launch);
+    Some(title_frame(Some(heading), None, error))
 }
 
 impl Root {
