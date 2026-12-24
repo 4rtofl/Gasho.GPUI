@@ -12,6 +12,9 @@ use super::field_tests::{page_to, with_figure};
 use super::list_tests::moved;
 use super::*;
 
+/// How a figure is left, and what does it.
+type Way<'a> = (&'a str, &'a dyn Fn(&mut VisualTestContext));
+
 /// Where nothing is, beside the page's text; the scrollbar is at its other side.
 fn elsewhere(figure: Bounds<Pixels>) -> Point<Pixels> {
     point(px(3.), figure.top() - px(30.))
@@ -121,7 +124,7 @@ fn what_a_touch_on_a_chart_tells_stays_until_something_else_is_touched() {
 
         // The page goes from under the pointer by all but the first; a touch on its scrollbar takes it far.
         let across = point(px(WIDTH - 3.), elsewhere(bounds).y);
-        let ways: [(&str, &dyn Fn(&mut VisualTestContext)); 4] = [
+        let ways: [Way; 4] = [
             ("touched beside it", &|cx| tap(cx, elsewhere(bounds))),
             ("touched on the scrollbar", &|cx| tap(cx, across)),
             ("scrolled over it", &|cx| moved(cx, true, at, point(px(0.), px(-300.)))),
