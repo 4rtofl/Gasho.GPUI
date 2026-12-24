@@ -818,7 +818,7 @@ pub(super) fn catalog_status(catalog: Option<&PluginCatalog>) -> Option<Div> {
 /// Not of one of the old make, which runs nowhere and is to be updated.
 pub(super) fn web_unused(info: &PluginInfo) -> bool {
     (info.manifest.web.is_some() || gasho_gpui::trial::misses_plugin_views(info))
-        && !info.manifest.of_the_old_make()
+        && !info.of_the_old_make()
         && !super::builtin_plugins::is_builtin(&info.id)
         && !gasho_gpui::trial::draws_plugin_views(info)
 }

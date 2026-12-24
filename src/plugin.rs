@@ -519,8 +519,22 @@ impl PluginInfo {
     /// Why it does not run: what gasho-hub says, or, of a gasho-hub from before that does not say it of one of the old
     /// make, what the newer ones do.
     pub fn not_run(&self) -> Option<&str> {
-        let old = || self.manifest.of_the_old_make().then_some(OLD_MAKE_NOTE);
-        self.error.as_deref().or_else(old)
+        self.error
+            .as_deref()
+            .or_else(|| self.of_the_old_make().then_some(OLD_MAKE_NOTE))
+    }
+
+    /// Whether it is of the old make ([`PluginManifest::of_the_old_make`]) and so is to be updated, whatever gasho-hub
+    /// says. Not Just Chat: the built-in Chat asks its daemon part alone, which a gasho-hub from before runs still, and
+    /// goes on until gasho-hub says that it does not run.
+    pub fn of_the_old_make(&self) -> bool {
+        self.id != JUST_CHAT && self.manifest.of_the_old_make()
+    }
+
+    /// Whether gasho-hub runs nothing of it and told of its manifest without its parts and permissions: it says why, and
+    /// has none of its files to serve.
+    pub fn told_without_parts(&self) -> bool {
+        self.error.is_some() && self.hash.is_none()
     }
 
     /// The settings that can be changed from here, in the manifest's order.
@@ -1308,7 +1322,7 @@ pub fn status_of(
         out.push((why.to_owned(), Tone::Error));
     }
     // How a daemon.js stands on the working servers is the same matter.
-    if info.enabled && entry.daemon && !info.manifest.of_the_old_make() {
+    if info.enabled && entry.daemon && !info.of_the_old_make() {
         let states: Vec<Option<PluginDaemonState>> =
             machines.iter().map(|m| info.daemon.get(*m).map(|d| d.state)).collect();
         if states.contains(&Some(PluginDaemonState::Failed)) {

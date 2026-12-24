@@ -986,6 +986,8 @@ fn detail_body(
     // manifest's settings alone, those a browser keeps among them, and not at Just Chat's own).
     let to_settings = info.is_some_and(|i| i.enabled && has_settings(i));
     let permissions = permission_names(&e.permissions);
+    // Told of without them, it would be said to ask for nothing and to run in the screens alone.
+    let told = !info.is_some_and(PluginInfo::told_without_parts);
     let id = e.id.clone();
     let mut lines: Vec<(String, gpui::Rgba)> = Vec::new();
     if let Some(error) = &state.error {
@@ -1043,50 +1045,56 @@ fn detail_body(
                     .children(lines.into_iter().map(|(t, c)| div().text_color(rgb(c)).child(t))),
             )
         })
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .rounded(px(RADIUS_XL))
-                .border_1()
-                .border_color(border())
-                .text_size(px(13.))
-                .child(
-                    div()
-                        .px(px(14.))
-                        .py(px(10.))
-                        .child(
-                            div()
-                                .mb_1()
-                                .tw_text_xs()
-                                .text_color(MUTED_FG())
-                                .child("Gasho に頼む操作"),
-                        )
-                        .map(|b| {
-                            if permissions.is_empty() {
-                                b.child(
-                                    div()
-                                        .text_color(MUTED_FG())
-                                        .child("セッションや worktree を操作しません"),
-                                )
-                            } else {
-                                b.children(permissions.into_iter().map(|p| div().child(p)))
-                            }
-                        }),
-                )
-                .child(
-                    div()
-                        .px(px(14.))
-                        .py(px(10.))
-                        .border_t_1()
-                        .border_color(border())
-                        .child(div().mb_0p5().tw_text_xs().text_color(MUTED_FG()).child("動く場所"))
-                        .child(runs_on_text(e.runs_on)),
-                )
-                .when_some(info.filter(|_| e.daemon), |b, info| {
-                    b.child(machine_states(info, machines))
-                }),
-        )
+        .when(told || e.daemon, |b| {
+            let asks = || {
+                div()
+                    .debug_selector(|| "plugin-detail-asks".into())
+                    .px(px(14.))
+                    .py(px(10.))
+                    .child(
+                        div()
+                            .mb_1()
+                            .tw_text_xs()
+                            .text_color(MUTED_FG())
+                            .child("Gasho に頼む操作"),
+                    )
+                    .map(|b| {
+                        if permissions.is_empty() {
+                            b.child(
+                                div()
+                                    .text_color(MUTED_FG())
+                                    .child("セッションや worktree を操作しません"),
+                            )
+                        } else {
+                            b.children(permissions.into_iter().map(|p| div().child(p)))
+                        }
+                    })
+            };
+            let runs_on = || {
+                div()
+                    .debug_selector(|| "plugin-detail-runs-on".into())
+                    .px(px(14.))
+                    .py(px(10.))
+                    .border_t_1()
+                    .border_color(border())
+                    .child(div().mb_0p5().tw_text_xs().text_color(MUTED_FG()).child("動く場所"))
+                    .child(runs_on_text(e.runs_on))
+            };
+            b.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .rounded(px(RADIUS_XL))
+                    .border_1()
+                    .border_color(border())
+                    .text_size(px(13.))
+                    .children(told.then(asks))
+                    .children(told.then(runs_on))
+                    .when_some(info.filter(|_| e.daemon), |b, info| {
+                        b.child(machine_states(info, machines))
+                    }),
+            )
+        })
         // What its own part draws of its settings (plugin API 2).
         .children(settings)
         .when(to_settings, |b| {
