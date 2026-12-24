@@ -308,6 +308,21 @@ impl Drawing {
         .into_any_element()
     }
 
+    /// Whether the stack `id` is only as wide as what is in it, for what is beside it in a row to be there.
+    fn hugs(&self, id: NodeId) -> bool {
+        let holder = self.tree.holding(id).next().map(|at| &self.tree.nodes[at].part);
+        matches!(holder, Some(Part::Stack { row: true, .. })) && !self.fills(id)
+    }
+
+    /// What the stack `id` is laid out in.
+    fn stack(&self, id: NodeId) -> Div {
+        if self.hugs(id) {
+            div().min_w_0().max_w_full()
+        } else {
+            div().min_w_0().w_full()
+        }
+    }
+
     /// Whether the node `id`, in a row with others, takes the room they leave: what is as wide as it is given.
     fn fills(&self, id: NodeId) -> bool {
         match &self.tree.nodes[id].part {
@@ -349,9 +364,19 @@ impl Drawing {
                 align,
                 spread: true,
                 children,
-            } if children.len() <= LONG => aligned(div().min_w_0().w_full().h_full().flex().flex_col(), *align)
+            } if children.len() <= LONG => aligned(self.stack(id).h_full().flex().flex_col(), *align)
                 .gap(px(gap_px(*gap)))
                 .justify_between()
+                .children(self.children(children, cx))
+                .into_any_element(),
+            Part::Stack {
+                row: false,
+                gap,
+                align,
+                children,
+                ..
+            } if self.hugs(id) => aligned(self.stack(id).flex().flex_col(), *align)
+                .gap(px(gap_px(*gap)))
                 .children(self.children(children, cx))
                 .into_any_element(),
             Part::Stack {
@@ -368,7 +393,7 @@ impl Drawing {
                 children,
                 ..
             } => {
-                let row = div().min_w_0().w_full().flex().flex_wrap().gap(px(gap_px(*gap)));
+                let row = self.stack(id).flex().flex_wrap().gap(px(gap_px(*gap)));
                 aligned(row, *align)
                     .when(*spread, |row| row.justify_between())
                     .children(children.iter().map(|&child| {
