@@ -68,6 +68,9 @@ struct Field {
     told: String,
     /// The wait for the typing to stop.
     typing: Option<Task<()>>,
+    /// The text it was made with, or was given since, before anything was written in it.
+    #[cfg(not(target_family = "wasm"))]
+    given: String,
     _said: Subscription,
 }
 
@@ -310,6 +313,34 @@ impl PluginView {
         self.kept.inputs.borrow().values().cloned().collect()
     }
 
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn field_for_test(&self, key: &str) -> Entity<TextInput> {
+        self.fields[&format!("k:{key}")].input.clone()
+    }
+
+    /// Whether something is written in one of its fields: other than what the field was made with, and than what the
+    /// plugin has of it by now; or in its message box, and not sent. A search is not looked at.
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) fn written(&self, cx: &App) -> bool {
+        let Some(tree) = &self.tree else { return false };
+        let in_box = |text: &str| !text.trim().is_empty();
+        if self.drafts.iter().any(|(_, text)| in_box(text))
+            || (self.message_box(tree)).is_some_and(|(_, input)| in_box(input.read(cx).text()))
+        {
+            return true;
+        }
+        tree.nodes.iter().enumerate().any(|(id, node)| {
+            let Part::Field { kind, value, .. } = &node.part else {
+                return false;
+            };
+            let Some(field) = (self.fields.get(tree.state_key(id))).filter(|_| *kind != FieldKind::Search) else {
+                return false;
+            };
+            let text = field.input.read(cx).text();
+            !text.trim().is_empty() && text != value && text != field.given
+        })
+    }
+
     /// Whether it, or a control in it, has the focus.
     pub(super) fn focused(&self, window: &Window, cx: &App) -> bool {
         self.focus.contains_focused(window, cx)
@@ -346,7 +377,14 @@ impl PluginView {
         }
         let mut fields = HashMap::new();
         for (id, node) in tree.nodes.iter().enumerate() {
-            let Part::Field { kind, placeholder, .. } = &node.part else {
+            let Part::Field {
+                kind,
+                placeholder,
+                #[cfg(not(target_family = "wasm"))]
+                value,
+                ..
+            } = &node.part
+            else {
                 continue;
             };
             let key = tree.state_key(id).to_owned();
@@ -366,6 +404,10 @@ impl PluginView {
                             state.type_text(&tree, id, &typed);
                         } else {
                             input.set_text(&text, cx);
+                            #[cfg(not(target_family = "wasm"))]
+                            if text == *value {
+                                field.given = input.text().to_owned();
+                            }
                             field.told = text;
                             field.typing = None;
                         }
@@ -376,19 +418,26 @@ impl PluginView {
                     let text = state.text(&tree, id);
                     let input = cx.new(|cx| {
                         let input = TextInput::new(*kind == FieldKind::Multiline, &text, placeholder, cx);
-                        let input = match kind {
-                            FieldKind::Search => input.search(),
+                        // In a box of the tree's, with the size of the text of the other controls.
+                        let input = input.search().pass_tab();
+                        match kind {
                             // Enter goes on to the next line, as in a `<textarea>`.
-                            FieldKind::Multiline => input.bare().send_with_modifier(),
-                            _ => input.bare(),
-                        };
-                        input.pass_tab()
+                            FieldKind::Multiline => input.send_with_modifier(),
+                            _ => input,
+                        }
                     });
                     let of = key.clone();
                     let said = cx.subscribe(&input, move |view, _, event: &InputEvent, cx| {
                         view.field_said(&of, event, cx);
                     });
                     Field {
+                        // One of another kind has what was written in the one before it, which the plugin may not have.
+                        #[cfg(not(target_family = "wasm"))]
+                        given: if text == *value {
+                            input.read(cx).text().to_owned()
+                        } else {
+                            value.clone()
+                        },
                         input,
                         kind: *kind,
                         told: text,

@@ -25,6 +25,12 @@ impl PluginViews {
     pub(in crate::ui) fn answer(&self, _: &HubToClient) -> bool {
         false
     }
+
+    /// Nothing is written in a view.
+    #[cfg(not(target_family = "wasm"))]
+    pub(in crate::ui) fn written(&self, _: &App) -> bool {
+        false
+    }
 }
 
 /// The plugins or the working servers changed: no view nor app part follows them.

@@ -10,7 +10,9 @@
 use std::rc::Rc;
 
 use gasho_gpui::plugin_tree::{BoardColumn, NodeId, Tree, drawn};
-use gpui::{AnyElement, App, CursorStyle, DragMoveEvent, KeyDownEvent, SharedString, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, App, CursorStyle, DragMoveEvent, FontWeight, KeyDownEvent, SharedString, Window, div, prelude::*, px,
+};
 
 use super::super::focus_ring::FocusRingExt;
 use super::super::markdown_view::sideways_only;
@@ -175,7 +177,9 @@ impl Drawing {
                     .items_center()
                     .justify_between()
                     .gap(px(8.))
+                    .px(px(4.))
                     .tw_text_xs()
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(MUTED_FG())
                     .child(div().min_w_0().truncate().child(column.title.clone()))
                     .child(div().flex_none().child(cards.len().to_string())),

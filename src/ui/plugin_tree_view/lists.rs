@@ -8,7 +8,7 @@
 use std::rc::Rc;
 
 use gasho_gpui::plugin_tree::{Align, Column, Dropped, Part, Press, TextStyle, Tree};
-use gpui::{AnyElement, App, Div, MouseButton, div, prelude::*, px};
+use gpui::{AnyElement, App, Div, FontWeight, MouseButton, div, prelude::*, px};
 
 use super::super::anim::HoverColorsExt;
 use super::super::icons::icon;
@@ -43,9 +43,9 @@ fn extent(tree: &Tree, id: NodeId) -> f32 {
             },
         ),
         Part::Markdown(text) | Part::Code { text, .. } => wide(text, 14.),
-        Part::Badge { label, icon, .. } => wide(label, 12.) + 12. + if icon.is_some() { 16. } else { 0. },
-        Part::Button { label, icon, .. } => wide(label, 12.) + 20. + if icon.is_some() { 20. } else { 0. },
-        Part::Menu { label, .. } => wide(label, 12.) + 40.,
+        Part::Badge { label, icon, .. } => wide(label, 11.) + 12. + if icon.is_some() { 16. } else { 0. },
+        Part::Button { label, icon, .. } => wide(label, 14.) + 22. + if icon.is_some() { 20. } else { 0. },
+        Part::Menu { label, .. } => wide(label, 14.) + 42.,
         Part::Link { label, .. } => wide(label, 14.),
         Part::Checkbox { label, .. } => wide(label, 14.) + 44.,
         Part::Time { .. } => 72.,
@@ -89,9 +89,9 @@ fn table_row(drawing: &Rc<Drawing>, cells: &[NodeId], columns: &[Column], widths
     div()
         .w_full()
         .flex()
-        .items_center()
+        .items_start()
         .border_b_1()
-        .border_color(border())
+        .border_color(border_60())
         .children((columns.iter().zip(widths).enumerate()).map(|(i, (column, &width))| {
             cell(width, column.numeric).children(cells.get(i).map(|&id| drawing.node(id, cx)))
         }))
@@ -122,6 +122,7 @@ impl Drawing {
                     .py(px(4.))
                     .cursor_pointer()
                     .tw_text_xs()
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(MUTED_FG())
                     .hover_now(|s| s.text_color(FOREGROUND()))
                     .child(icon(
@@ -230,6 +231,7 @@ impl Drawing {
                     .border_b_1()
                     .border_color(border())
                     .tw_text_xs()
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(MUTED_FG())
                     .children(heads),
             );

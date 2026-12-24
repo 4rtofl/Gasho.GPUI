@@ -135,8 +135,8 @@ fn tone_color(tone: Tone) -> Rgba {
 fn gap_px(gap: Gap) -> f32 {
     match gap {
         Gap::None => 0.,
-        Gap::Small => 6.,
-        Gap::Medium => 10.,
+        Gap::Small => 4.,
+        Gap::Medium => 8.,
         Gap::Large => 16.,
     }
 }
@@ -155,7 +155,22 @@ fn framed() -> Div {
         .py(px(8.))
 }
 
-/// A button of a tree: its icon (a name of [`named`]) left of its label, as gasho-web's and this app's other buttons.
+/// The children of `column` where `align` has them.
+fn aligned(column: Div, align: Align) -> Div {
+    match align {
+        Align::Start => column.items_start(),
+        Align::Center => column.items_center(),
+        Align::End => column.items_end(),
+        Align::Stretch => column,
+    }
+}
+
+/// `control`, as wide and as high as what is in it, wherever it stands: gasho-web's `inline-flex flex-col items-start`.
+fn hugged(control: impl IntoElement) -> Div {
+    div().min_w_0().flex().flex_col().items_start().child(control)
+}
+
+/// A button of a tree: its icon (a name of [`named`]) left of its label, as gasho-web's.
 pub(super) fn small_button(
     id: SharedString,
     label: String,
@@ -163,31 +178,34 @@ pub(super) fn small_button(
     style: ButtonStyle,
     enabled: bool,
 ) -> Hovered<gpui::Stateful<Div>> {
-    let (ground, words) = match style {
-        ButtonStyle::Primary => (Some(PRIMARY()), PRIMARY_FG()),
-        ButtonStyle::Secondary => (Some(SECONDARY()), FOREGROUND()),
-        ButtonStyle::Ghost => (None, FOREGROUND()),
-        ButtonStyle::Danger => (Some(rgb(RED_600)), rgb(0xffffff)),
+    let words = match style {
+        ButtonStyle::Primary => PRIMARY_FG(),
+        ButtonStyle::Secondary | ButtonStyle::Ghost => FOREGROUND(),
+        ButtonStyle::Danger => rgb(RED_400),
     };
+    let mark = if style == ButtonStyle::Ghost { MUTED_FG() } else { words };
     div()
         .id(id.clone())
+        .min_w_0()
         .flex()
-        .flex_none()
         .items_center()
         .gap(px(6.))
-        .h(px(28.))
-        .px(px(10.))
+        .px(px(if style == ButtonStyle::Ghost { 8. } else { 10. }))
+        .py(px(4.))
+        .min_h(px(28.))
         .rounded(px(RADIUS_MD))
-        .tw_text_xs()
-        .font_weight(FontWeight::MEDIUM)
+        .tw_text_sm()
         .text_color(words)
-        .when_some(ground, |b, g| b.bg(g))
+        .when(style == ButtonStyle::Primary, |b| b.bg(PRIMARY()))
+        .when(style == ButtonStyle::Secondary, |b| b.border_1().border_color(border()))
         .hover_now(move |s| match style {
+            ButtonStyle::Primary => s.opacity(0.9),
+            ButtonStyle::Secondary => s.bg(SURFACE_RAISED()).border_color(border_hover()),
             ButtonStyle::Ghost => s.bg(SECONDARY()),
-            _ => s.opacity(0.9),
+            ButtonStyle::Danger => s.bg(soft(rgb(RED_400))),
         })
         .when_else(enabled, |b| b.cursor_pointer(), |b| b.opacity(0.5))
-        .children(icon.and_then(|i| plugin_icon(i, 14., words)).map(|i| {
+        .children(icon.and_then(|i| plugin_icon(i, 14., mark)).map(|i| {
             let id = id.clone();
             div()
                 .flex()
@@ -196,7 +214,12 @@ pub(super) fn small_button(
                 .child(i)
         }))
         .when(!label.is_empty(), |b| {
-            b.child(div().debug_selector(move || format!("{id}-label")).child(label))
+            b.child(
+                div()
+                    .min_w_0()
+                    .debug_selector(move || format!("{id}-label"))
+                    .child(label),
+            )
         })
 }
 
@@ -270,21 +293,15 @@ impl Drawing {
 
     /// `ids`, the children of `holder`, one under another: made as they come into view where there are many.
     fn column(self: &Rc<Self>, holder: NodeId, ids: &[NodeId], gap: f32, align: Align, cx: &App) -> AnyElement {
-        let aligned = move |column: Div| match align {
-            Align::Start => column.items_start(),
-            Align::Center => column.items_center(),
-            Align::End => column.items_end(),
-            Align::Stretch => column,
-        };
         if ids.len() <= LONG {
-            return aligned(div().min_w_0().w_full().flex().flex_col().gap(px(gap)))
+            return aligned(div().min_w_0().w_full().flex().flex_col().gap(px(gap)), align)
                 .children(self.children(ids, cx))
                 .into_any_element();
         }
         let rows: Rc<[NodeId]> = ids.into();
         let of = rows.clone();
         Long::new(self, holder, rows, gap, move |drawing, i, cx| {
-            aligned(div().w_full().flex().flex_col())
+            aligned(div().w_full().flex().flex_col(), align)
                 .child(drawing.node(of[i], cx))
                 .into_any_element()
         })
@@ -330,6 +347,17 @@ impl Drawing {
                 row: false,
                 gap,
                 align,
+                spread: true,
+                children,
+            } if children.len() <= LONG => aligned(div().min_w_0().w_full().h_full().flex().flex_col(), *align)
+                .gap(px(gap_px(*gap)))
+                .justify_between()
+                .children(self.children(children, cx))
+                .into_any_element(),
+            Part::Stack {
+                row: false,
+                gap,
+                align,
                 children,
                 ..
             } => self.column(id, children, gap_px(*gap), *align, cx),
@@ -341,12 +369,8 @@ impl Drawing {
                 ..
             } => {
                 let row = div().min_w_0().w_full().flex().flex_wrap().gap(px(gap_px(*gap)));
-                let row = match align {
-                    Align::Start => row.items_start(),
-                    Align::Center | Align::Stretch => row.items_center(),
-                    Align::End => row.items_end(),
-                };
-                row.when(*spread, |row| row.justify_between())
+                aligned(row, *align)
+                    .when(*spread, |row| row.justify_between())
                     .children(children.iter().map(|&child| {
                         let drawn = self.node(child, cx);
                         if self.fills(child) {
@@ -399,7 +423,7 @@ impl Drawing {
                 )
                 .child(self.column(id, children, 8., Align::Stretch, cx))
                 .into_any_element(),
-            Part::Divider => div().w_full().h(px(1.)).bg(border()).into_any_element(),
+            Part::Divider => div().w_full().h(px(1.)).my(px(4.)).bg(border()).into_any_element(),
             part @ (Part::Text { .. }
             | Part::Markdown(_)
             | Part::Code { .. }

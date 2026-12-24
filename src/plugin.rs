@@ -471,6 +471,12 @@ pub fn permission_name(permission: &str) -> &str {
         "session.notification" => "セッションの通知を受け取る",
         "terminal" => "ターミナルを開く",
         "process" => "コマンドを動かす",
+        // Of plugin API 2.1.
+        "github.read" => "GitHub を読む",
+        "github.write" => "GitHub に書き込む",
+        "files.read" => "リポジトリのファイルを読む",
+        "session.read" => "セッションの会話を読む",
+        "session.ask" => "セッションの写しに質問する",
         other => other,
     }
 }

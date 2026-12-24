@@ -233,10 +233,13 @@ impl Drawing {
                         read: &read,
                         window_height: self.window_height,
                     };
+                    // No wider than the image, for what is beside it in a row.
+                    let widest = (picture.image.as_ref()).map(|image| markdown_view::widest(image, self.window_height));
+                    let widest = widest.into_iter().chain(max_width.map(|w| w as f32)).reduce(f32::min);
                     div()
                         .min_w_0()
                         .w_full()
-                        .when_some(*max_width, |b, w| b.max_w(px(w as f32)))
+                        .when_some(widest, |b, w| b.max_w(px(w)))
                         .child(markdown_view::draw_picture(
                             self.id("image", id).to_string(),
                             src,
@@ -263,13 +266,15 @@ impl Drawing {
                     .items_center()
                     .gap(px(4.))
                     .px(px(6.))
-                    .h(px(20.))
-                    .rounded(px(RADIUS_SM))
+                    .py(px(2.))
+                    .rounded(px(4.))
                     .bg(match tone {
                         Tone::Neutral => SURFACE_RAISED(),
                         _ => soft(color),
                     })
-                    .tw_text_xs()
+                    .text_size(px(11.))
+                    .line_height(relative(1.))
+                    .font_weight(FontWeight::MEDIUM)
                     .whitespace_nowrap()
                     .text_color(color)
                     .children(icon.as_deref().and_then(|i| plugin_icon(i, 12., color)))
@@ -277,7 +282,7 @@ impl Drawing {
                     .into_any_element()
             }
             Part::Icon(icon) => {
-                let color = icon.tone.map_or(FOREGROUND(), tone_color);
+                let color = icon.tone.map_or(MUTED_FG(), tone_color);
                 match plugin_icon(&icon.name, 16., color) {
                     Some(drawn) => div()
                         .id(self.id("icon", id))
@@ -311,7 +316,9 @@ impl Drawing {
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .tw_text_xs()
+                    .px(px(8.))
+                    .py(px(4.))
+                    .tw_text_sm()
                     .text_color(MUTED_FG())
                     .child(div().flex_none().child(place(spin, Some(&self.kept.moving))))
                     .children(label.clone())
@@ -342,11 +349,19 @@ impl Drawing {
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap(px(6.))
-                .py(px(12.))
-                .child(div().tw_text_sm().text_color(FOREGROUND()).child(title.clone()))
+                .gap(px(4.))
+                .px(px(12.))
+                .py(px(24.))
+                .text_center()
+                .child(
+                    div()
+                        .tw_text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(FOREGROUND())
+                        .child(title.clone()),
+                )
                 .children((body.clone()).map(|body| div().tw_text_xs().text_color(MUTED_FG()).child(body)))
-                .children(action.map(|action| self.node(action, cx)))
+                .children(action.map(|action| div().mt(px(8.)).child(self.node(action, cx))))
                 .into_any_element(),
             Part::Callout {
                 tone,
@@ -359,13 +374,16 @@ impl Drawing {
                 .flex()
                 .flex_col()
                 .gap(px(4.))
-                .when(*tone != Tone::Neutral, |b| {
-                    b.border_color(edge(tone_color(*tone))).bg(soft(tone_color(*tone)))
+                .px(px(12.))
+                .rounded(px(RADIUS_XL))
+                .map(|b| match tone {
+                    Tone::Neutral => b.bg(alpha(SURFACE_RAISED(), 0x80)),
+                    _ => b.border_color(edge(tone_color(*tone))).bg(soft(tone_color(*tone))),
                 })
                 .children((title.clone()).map(|title| {
                     div()
                         .tw_text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(tone_color(*tone))
                         .child(title)
                 }))
