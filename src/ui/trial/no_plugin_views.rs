@@ -4,17 +4,21 @@
 
 //! No wasm-plugins, in Gasho.
 
+use egpui::SidebarLook;
 use gasho_gpui::plugin::{PluginAt, TileSize};
 use gasho_gpui::state::{HubToClient, MachineInfo};
-use gpui::{AnyElement, App, Context, Div, Empty, Entity, FocusHandle, IntoElement, Pixels, Point, Window};
+use gpui::{
+    AnyElement, App, Context, Div, Empty, Entity, FocusHandle, IntoElement, Pixels, Point, SharedString, Window,
+};
 
 use super::super::dock_panel::Heading;
 use super::super::home::TileOrder;
 use super::super::input::TextInput;
 use super::super::session_tabs::TabSort;
 use super::super::sidebar::items::Item;
+use super::super::sidebar::sorting::SortList;
 use super::super::tab_stops::Stops;
-use super::super::{Live, Root, SidePanel};
+use super::super::{Live, Root, Route, SidePanel};
 
 /// No plugin's view of plugin API 2 is drawn, and no app part runs (no wasm-plugins): nothing is kept for them.
 #[derive(Default)]
@@ -187,4 +191,62 @@ pub(in crate::ui) fn reply_card_end(_: &ConversationEnds, _: &App) -> Option<Div
 
 pub(in crate::ui) fn conversation_end(_: &ConversationEnds, _: &App) -> Option<Div> {
     None
+}
+
+/// The sidebar lists the worktrees, and no plugin's categories of the sessions in their place.
+pub(in crate::ui) fn plugin_list_title(_: &Root, _: &Live, _: &SidebarLook, _: &Context<Root>) -> Option<AnyElement> {
+    None
+}
+
+pub(in crate::ui) fn plugin_list_rows(_: &Root, _: &Live, _: &SidebarLook, _: &Context<Root>) -> Option<AnyElement> {
+    None
+}
+
+pub(in crate::ui) fn plugin_row_id(_: &Root, _: &Live) -> Option<SharedString> {
+    None
+}
+
+pub(in crate::ui) fn plugin_list_ids(_: &Root, _: &SortList) -> Option<Vec<String>> {
+    None
+}
+
+pub(in crate::ui) fn reorder_plugin_list(
+    _: &mut Root,
+    _: &SortList,
+    next: Vec<String>,
+    _: &mut Context<Root>,
+) -> Option<Vec<String>> {
+    Some(next)
+}
+
+pub(in crate::ui) fn fold_plugin_category(_: &mut Root, _: &str, _: &mut Context<Root>) -> bool {
+    false
+}
+
+pub(in crate::ui) fn hold_plugin_list(_: &mut Root, _on: bool) {}
+
+pub(in crate::ui) fn plugin_list_made(_: &Root, _: &Live) -> Option<u64> {
+    None
+}
+
+pub(in crate::ui) fn plugin_list_notice(_: &Root, _: &Live) -> Option<SharedString> {
+    None
+}
+
+pub(in crate::ui) fn session_from(_: &Root, _: &Live, _step: isize) -> Option<Option<(String, String)>> {
+    None
+}
+
+/// A session removed goes to the tab beside it.
+pub(in crate::ui) fn route_after_removal(_: &Root, _machine: &str, _session_id: &str) -> Option<Route> {
+    None
+}
+
+/// The tabs over a session are those of all the sessions of its worktree, with the 「＋」 that starts one there.
+pub(in crate::ui) fn hides_session_tabs(_: &Live) -> bool {
+    false
+}
+
+pub(in crate::ui) fn no_session(_: &Live, _: Option<&MachineInfo>, _: &TabSort, _: &Context<Root>) -> Vec<AnyElement> {
+    vec![super::NO_SESSION.into_any_element()]
 }

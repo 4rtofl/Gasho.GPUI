@@ -6,15 +6,23 @@
 //! parts that draw them.
 
 use gasho_gpui::plugin::{PluginAt, TileSize};
+use gasho_gpui::session_list::Mode;
 use gasho_gpui::state::{HubToClient, MachineInfo};
-use gpui::{AnyElement, App, Context, Div, Entity, FocusHandle, IntoElement, Pixels, Point, Window};
+use gpui::{
+    AnyElement, App, Context, Div, Entity, FocusHandle, IntoElement, Pixels, Point, SharedString, Window, div,
+    prelude::*,
+};
 
+use super::super::dialogs::{self, Dialog};
 use super::super::dock_panel::Heading;
 use super::super::home::TileOrder;
 use super::super::input::TextInput;
 use super::super::session_tabs::TabSort;
 use super::super::sidebar::items::Item;
-use super::super::tab_stops::Stops;
+use super::super::sidebar::plugin_list::reorder;
+use super::super::sidebar::sorting::SortList;
+use super::super::tab_stops::{Stops, act};
+use super::super::theme::{RED_400, TwText, rgb};
 use super::super::{Live, Root, Screen, SidePanel, plugin_view};
 
 /// The views of plugins of plugin API 2 (wasm-plugins, 4rtofl/Gasho.Epic#1177), and the app parts that draw them
@@ -65,6 +73,7 @@ pub(in crate::ui) fn follow_plugin_views(root: &Root, cx: &mut Context<Root>) {
     if let Some(views) = views(root) {
         views.forget_rooms(cx);
     }
+    root.follow_session_list();
     root.follow_bubble(cx);
     root.follow_plugin_pages(cx);
 }
@@ -120,9 +129,29 @@ pub(in crate::ui) fn plugin_page_items(live: &Live) -> Vec<Item> {
     plugin_view::pages::sidebar_items(live)
 }
 
-/// The view of the settings of the plugin whose detail is open.
+/// The view of the settings of the plugin whose detail is open, after why the sidebar does not show its list of the
+/// sessions.
 pub(in crate::ui) fn plugin_settings(live: &Live, cx: &Context<Root>) -> Option<AnyElement> {
-    plugin_view::pages::settings(live, cx)
+    let trouble = match &live.dialog {
+        Some(Dialog::PluginDetail(id)) => plugin_list_trouble(live, id),
+        _ => None,
+    };
+    let settings = plugin_view::pages::settings(live, cx);
+    let Some(trouble) = trouble else { return settings };
+    let trouble = div()
+        .debug_selector(|| "plugin-detail-list-trouble".into())
+        .tw_text_xs()
+        .text_color(rgb(RED_400))
+        .child(trouble);
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(trouble)
+            .children(settings)
+            .into_any_element(),
+    )
 }
 
 /// The text fields of [`plugin_settings`].
@@ -233,4 +262,85 @@ pub(in crate::ui) fn reply_card_end(ends: &ConversationEnds, cx: &App) -> Option
 /// What the plugins put at the end of the conversation, as [`reply_card_end`].
 pub(in crate::ui) fn conversation_end(ends: &ConversationEnds, cx: &App) -> Option<Div> {
     ends.of_conversation(cx)
+}
+
+/// The sidebar's sessions in the categories of a plugin, in place of the worktrees (4rtofl/Gasho.GPUI#845,
+/// `ui/sidebar/plugin_list.rs`): its title, its rows, the id of the open one's, the items of its lists, and folding a
+/// category. None (false) while the worktrees are listed.
+pub(in crate::ui) use super::super::sidebar::plugin_list::{
+    active_id as plugin_row_id, route_after_removal, rows as plugin_list_rows, session_from,
+    sort_ids as plugin_list_ids, title as plugin_list_title, toggle_fold as fold_plugin_category,
+};
+
+/// Puts the items of a list of the plugin's in the order `next`: given back while the worktrees are listed.
+pub(in crate::ui) fn reorder_plugin_list(
+    root: &mut Root,
+    list: &SortList,
+    next: Vec<String>,
+    cx: &mut Context<Root>,
+) -> Option<Vec<String>> {
+    if plugin_list_ids(root, list).is_none() {
+        return Some(next);
+    }
+    reorder(root, list, next, cx);
+    None
+}
+
+/// The plugin's categories stay in the order they show (`on`), or go to their latest.
+pub(in crate::ui) fn hold_plugin_list(root: &mut Root, on: bool) {
+    root.hold_session_list(on);
+}
+
+/// Another number for each list of the sessions that shows; none while the worktrees are listed.
+pub(in crate::ui) fn plugin_list_made(root: &Root, live: &Live) -> Option<u64> {
+    match root.session_list_mode(live) {
+        Mode::Gasho { .. } => None,
+        Mode::Pending { .. } => Some(0),
+        Mode::Plugin { .. } => root.session_list(live).map(|shown| shown.made),
+    }
+}
+
+/// Under the worktrees' title: the plugin whose list they are in place of, which could not be shown.
+pub(in crate::ui) fn plugin_list_notice(root: &Root, live: &Live) -> Option<SharedString> {
+    let Mode::Gasho { failed, .. } = root.session_list_mode(live) else {
+        return None;
+    };
+    let notice =
+        |name: String| format!("{name} の一覧を出せないので、worktree を並べています（理由はプラグインの画面に）。");
+    failed.map(|name| notice(name).into())
+}
+
+/// Why the sidebar does not show the list of the sessions of `plugin`, for its detail.
+pub(in crate::ui) fn plugin_list_trouble(live: &Live, plugin: &str) -> Option<String> {
+    let why = live.plugin_views.list.trouble(plugin)?;
+    Some(format!("サイドバーのセッションの一覧：{why}"))
+}
+
+/// Whether the tabs over a session leave out the sessions, which the sidebar lists.
+pub(in crate::ui) fn hides_session_tabs(live: &Live) -> bool {
+    live.plugin_views.list.hides_tabs()
+}
+
+/// What the page of a worktree without a session says to do: start one with the tabs' 「＋」, or here while the tabs have
+/// none.
+pub(in crate::ui) fn no_session(
+    live: &Live,
+    machine: Option<&MachineInfo>,
+    tabs: &TabSort,
+    cx: &Context<Root>,
+) -> Vec<AnyElement> {
+    if !hides_session_tabs(live) {
+        return vec![super::NO_SESSION.into_any_element()];
+    }
+    let usable = !live.tab_launching() && machine.is_some_and(|m| m.connected && m.can_launch);
+    let button = dialogs::primary("worktree-launch", "この worktree で新しいセッションを起動", usable);
+    let launch = usable.then(|| act(cx, |this: &mut Root, _, cx| this.launch_in_worktree(cx)));
+    vec![
+        "この worktree にセッションはありません。新しいセッションを起動するか、上の行の左の履歴から過去の会話を開き直せます。"
+            .into_any_element(),
+        div()
+            .flex()
+            .child(tabs.stops.stop("worktree-launch", cx).button(button, launch))
+            .into_any_element(),
+    ]
 }

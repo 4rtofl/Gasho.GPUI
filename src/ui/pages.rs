@@ -100,7 +100,7 @@ pub(super) fn render_worktree(
                 .child(div().min_w_0().debug_selector(|| "worktree-name".into())
                     .child(div().truncate().tw_text_lg().font_weight(FontWeight::SEMIBOLD).text_color(FOREGROUND()).child(entry.title().to_owned()))
                     .child(div().truncate().tw_text_xs().child(worktree_place(entry))))
-                .child("この worktree にセッションはありません。タブの右の「＋」で新しいセッションを起動するか、左の履歴から過去の会話を開き直せます。")
+                .children(super::trial::no_session(live, machine, tabs, cx))
                 .map(|b| match registered {
                     Some(_) => {
                         let repo = entry.repo.as_ref().map_or_else(String::new, |r| format!("（{r}）"));

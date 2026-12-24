@@ -20,6 +20,7 @@ use gpui::{Context, FontWeight, HighlightStyle, SharedString, div, prelude::*, p
 use super::super::rich_text::{Inlines, Piece, rich_text};
 use super::super::session_tabs::route_after_removal;
 use super::super::theme::*;
+use super::super::trial;
 use super::{
     Control, Dialog, DialogFocus, LOST, Live, Root, Route, Screen, danger, error_text, pressable_button, secondary,
     session_actions_unavailable,
@@ -267,13 +268,17 @@ impl Root {
     /// Sends `session.remove` and keeps it until its answer comes, with where the session's page goes once it is gone,
     /// as the tabs are before it goes.
     fn send_removal(&mut self, machine: &str, session_id: &str, asked: bool) -> Result<String, SharedString> {
+        let from_list = trial::route_after_removal(self, machine, session_id);
         let (label, after) = {
             let live = self.live_mut().ok_or_else(|| SharedString::from(NOT_CONNECTED))?;
             let (m, session) = live
                 .machines
                 .session(machine, session_id)
                 .ok_or_else(|| SharedString::from("セッションが見つかりません"))?;
-            (session_label(session), route_after_removal(m, session))
+            (
+                session_label(session),
+                from_list.unwrap_or_else(|| route_after_removal(m, session)),
+            )
         };
         let request_id = self.send_command(|request_id| ClientToHub::SessionRemove {
             request_id,

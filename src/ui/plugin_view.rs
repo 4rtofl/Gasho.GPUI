@@ -7,7 +7,8 @@
 //! what the person did in it, its fields and its focus, drawn again by itself alone. gasho-gpui's screens put them where
 //! gasho-plugin.json `wasm.contributes` says: the bubble of a reply's text picked ([`bubble`]), the panel beside a
 //! session and the tabs of a worktree ([`panels`]), the plugins' pages and settings ([`pages`]), the tiles of the home
-//! ([`tiles`]), and the ends of the latest reply and of the conversation ([`ends`]).
+//! ([`tiles`]), and the ends of the latest reply and of the conversation ([`ends`]). What a plugin adds to the sidebar's
+//! list of the sessions is no view, but a tree that is read ([`list`]).
 //!
 //! A place of the screen:
 //!
@@ -33,6 +34,7 @@
 mod bubble;
 pub(super) mod ends;
 mod layer;
+pub(super) mod list;
 pub(super) mod pages;
 mod panels;
 mod screen;
@@ -107,6 +109,7 @@ pub(super) struct Views {
     toasts: screen::Toasts,
     places: panels::Places,
     ends: ends::Ends,
+    pub(super) list: list::SessionList,
     layer: Option<Entity<Layer>>,
 }
 
@@ -500,6 +503,7 @@ impl Root {
     /// that had none, goes to one that does.
     pub(super) fn plugin_views_changed(&mut self, cx: &mut Context<Self>) {
         let started_again = self.app_parts_changed();
+        self.session_list_changed(cx);
         self.plugin_pages_changed(cx);
         let Some(live) = self.live_mut() else { return };
         let views: Vec<_> = live.plugin_views.all().cloned().collect();
@@ -521,6 +525,7 @@ impl Root {
 
     /// The connection to gasho-hub ended: no answer comes to what was asked of it, nor to the app parts' calls.
     pub(super) fn plugin_views_lost(&mut self, cx: &mut Context<Self>) {
+        self.session_list_lost();
         let Some(live) = self.live_mut() else { return };
         live.plugin_views.asked.clear();
         live.plugin_views.apps.connection_lost();
@@ -536,6 +541,7 @@ impl Root {
     pub(super) fn plugin_views_connected(&mut self, cx: &mut Context<Self>) {
         self.plugin_views_lost(cx);
         self.draw_plugin_views(|view| view.parts.current() != Some(&Source::App), cx);
+        self.ask_session_list(cx);
     }
 
     /// Draws again the views `which` says.
@@ -561,6 +567,9 @@ impl Root {
 
     /// What gasho-hub said that is the plugins' views': whether it was.
     pub(super) fn plugin_view_message(&mut self, message: &HubToClient, cx: &mut Context<Self>) -> bool {
+        if self.session_list_message(message, cx) {
+            return true;
+        }
         // Of a daemon part on a working server, or of the hub part.
         let source = |machine: &Option<String>| machine.clone().map_or(Source::Hub, Source::Daemon);
         let Some(live) = self.live_mut() else { return false };

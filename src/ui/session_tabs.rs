@@ -720,6 +720,7 @@ pub fn render_tabs(
     cx: &Context<Root>,
 ) -> gpui::Div {
     let open_id = detail.map_or("", |detail| detail.transcript.session_id.as_str());
+    let hidden = super::trial::hides_session_tabs(live);
     let (machine, worktree, sessions, reactions) = if let Some((key, machine, tabs)) = worktree_tabs(live) {
         let unread = Unread::of(&live.machines);
         let kind_of = tab_kind();
@@ -740,6 +741,8 @@ pub fn render_tabs(
                 tabs.into_iter().map(move |s| (list.clone(), s))
             })
             .collect();
+        // The sidebar lists the sessions of a plugin's categories instead.
+        let tabs = if hidden { Vec::new() } else { tabs };
         let mut hasher = DefaultHasher::new();
         for (_, s) in &tabs {
             s.session_id.hash(&mut hasher);
@@ -937,8 +940,13 @@ fn tab_bar(
     narrow: bool,
     cx: &Context<Root>,
 ) -> gpui::Div {
+    let hidden = super::trial::hides_session_tabs(live);
     // The past conversations' button and "+", the tabs, and the line before a Reaction's.
-    let before = 2 + tabbed.sessions.len() + tabbed.reactions.len() + usize::from(!tabbed.reactions.is_empty());
+    let before = 1
+        + usize::from(!hidden)
+        + tabbed.sessions.len()
+        + tabbed.reactions.len()
+        + usize::from(!tabbed.reactions.is_empty());
     let plugins = super::trial::plugin_tabs(live, sort, before, cx);
     let scroll = (scrolls || !plugins.is_empty()).then_some(&sort.scroll);
     let stop = |id: &'static str| sort.stop(id, cx);
@@ -1027,7 +1035,7 @@ fn tab_bar(
                 }),
         )
         .children(tabbed.sessions)
-        .child(launch)
+        .children((!hidden).then_some(launch))
         // `before:my-2 before:mr-1 before:w-px before:bg-border`.
         .when(!tabbed.reactions.is_empty(), |b| {
             b.child(
@@ -1361,7 +1369,7 @@ fn render_tab(
 
 /// The account a session runs with, when it is not its agent's default and the agent's accounts are picked here
 /// (gasho-web's `otherAccount`).
-fn other_account<'a>(machine: &'a MachineInfo, session: &SessionInfo) -> Option<&'a AgentAccount> {
+pub(super) fn other_account<'a>(machine: &'a MachineInfo, session: &SessionInfo) -> Option<&'a AgentAccount> {
     machine
         .session_account(session)
         .filter(|_| machine.can_pick(session.agent()))

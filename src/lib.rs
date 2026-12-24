@@ -60,6 +60,8 @@ pub mod reply_visual;
 pub mod schedule;
 pub mod senju;
 pub mod session;
+#[cfg(feature = "canary")]
+pub mod session_list;
 pub mod sidebar_items;
 pub mod slash;
 pub mod state;

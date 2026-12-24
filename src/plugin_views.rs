@@ -412,18 +412,24 @@ pub struct ViewOpen {
     pub settings: Map<String, Value>,
 }
 
+/// What a part is told of this app (protocol's `PluginAppContext`): whether it is as `narrow` as a phone, and the plugin's
+/// settings of scope "app".
+pub fn app_context(narrow: bool, settings: &Map<String, Value>) -> Value {
+    json!({
+        "kind": "gpui",
+        "revision": crate::plugin_tree::REVISION,
+        "narrow": narrow,
+        "settings": settings,
+    })
+}
+
 impl ViewOpen {
     /// As protocol's `PluginViewContext`, for `plugin.view.render` (its daemon part's, its hub part's).
     pub fn to_json(&self) -> Value {
         let mut v = json!({
             "slot": self.slot,
             "id": self.id,
-            "app": {
-                "kind": "gpui",
-                "revision": crate::plugin_tree::REVISION,
-                "narrow": self.narrow,
-                "settings": self.settings,
-            },
+            "app": app_context(self.narrow, &self.settings),
         });
         if !self.params.is_empty() {
             v["params"] = json!(self.params);

@@ -139,6 +139,10 @@ pub struct Contribution {
     /// A tile of the home two rows high.
     #[serde(default)]
     pub tall: bool,
+    /// While a list of the sessions (`sessionCategories`) shows, the tabs over a session leave out the others of its
+    /// worktree.
+    #[serde(default, rename = "hideSessionTabs")]
+    pub hide_session_tabs: bool,
 }
 
 /// How large a tile of the home is: how many of the grid's columns it takes.

@@ -340,6 +340,9 @@ pub struct SidebarState {
     order: Vec<String>,
     grouping: Grouping,
     folded_groups: BTreeMap<Grouping, Vec<String>>,
+    /// What this device keeps of the plugins' lists of the sessions ([`config::Sidebar::plugin_lists`]), which Gasho Canary
+    /// shows.
+    plugin_lists: config::PluginLists,
     /// The categories' order dragged into, by grouping ([`config::Sidebar::group_order`]).
     group_order: BTreeMap<Grouping, Vec<String>>,
     /// The rows' order dragged into in each category, by grouping ([`config::Sidebar::row_order`]).
@@ -447,6 +450,7 @@ impl SidebarState {
             order: kept.order.clone(),
             grouping: kept.grouping,
             folded_groups: kept.folded_groups.clone(),
+            plugin_lists: kept.plugin_lists.clone(),
             group_order: kept.group_order.clone(),
             row_order: {
                 let mut rows = kept.row_order.clone();
@@ -6137,6 +6141,8 @@ struct ListInputs {
     sidebar_items: Option<gasho_gpui::state::SidebarItems>,
     /// [`reactions::shown`]: the palette has 「Reactions」 in place of 「自動処理」.
     reactions: bool,
+    /// [`trial::plugin_list_made`]: the palette goes through the rows of the sidebar's list.
+    plugin_list: Option<u64>,
 }
 
 impl ListInputs {
@@ -6169,6 +6175,7 @@ impl ListInputs {
                 .collect(),
             sidebar_items: sidebar::items::kept(live).cloned(),
             reactions: reactions::shown(live),
+            plugin_list: trial::plugin_list_made(root, live),
         }
     }
 
@@ -6196,10 +6203,12 @@ impl ListInputs {
             unread,
             sidebar_items,
             reactions,
+            plugin_list,
         } = self;
         let sidebar = &root.sidebar;
         *machines == live.machines.list.version()
             && *reactions == reactions::shown(live)
+            && *plugin_list == trial::plugin_list_made(root, live)
             && sidebar_items.as_ref() == sidebar::items::kept(live)
             && kept_headings.as_deref() == headings(live)
             && *plugins == live.machines.plugins
@@ -6479,7 +6488,11 @@ impl Root {
                 reasons.push(&r.reason);
             }
         }
-        let text = format!("{names}を移せませんでした（{}）。", reasons.join("、"));
+        self.tell_move_error(format!("{names}を移せませんでした（{}）。", reasons.join("、")), cx);
+    }
+
+    /// Tells `text` under the list's heading, for [`MOVE_ERROR`].
+    fn tell_move_error(&mut self, text: String, cx: &mut Context<Self>) {
         let clear = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(MOVE_ERROR).await;
             this.update(cx, |this, cx| {
@@ -6550,6 +6563,7 @@ impl Root {
             item_tiles: self.sidebar.item_tiles,
             grouping: self.sidebar.grouping,
             folded_groups: self.sidebar.folded_groups.clone(),
+            plugin_lists: self.sidebar.plugin_lists.clone(),
             group_order: self.sidebar.group_order.clone(),
             row_order: self.sidebar.row_order.clone(),
             heading_order: BTreeMap::new(),
@@ -6796,6 +6810,12 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
+        if let Some(next) = trial::session_from(self, live, step) {
+            if let Some((machine, session_id)) = next {
+                self.open_session(&machine, &session_id, cx);
+            }
+            return;
+        }
         let next = self.lists(live).worktree_from(step).map(str::to_owned);
         if let Some(key) = next {
             self.open_worktree(&key, cx);
@@ -6916,6 +6936,9 @@ impl Root {
     }
 
     fn toggle_fold_group(&mut self, id: &str, cx: &mut Context<Self>) {
+        if trial::fold_plugin_category(self, id, cx) {
+            return;
+        }
         let grouping = self.sidebar.grouping;
         let folded = self.sidebar.folded_groups.entry(grouping).or_default();
         if let Some(i) = folded.iter().position(|key| key == id) {
@@ -7439,6 +7462,10 @@ impl Root {
         };
         let several = live.machines.list.len() > 1;
         let unread = session_tabs::Unread::of(&live.machines);
+        // The rows of the sidebar's list: the worktrees, or the sessions of a plugin's categories.
+        let from = |step| trial::session_from(self, live, step);
+        let rows_are = from(1).map_or("の worktree ", |_| "のセッション");
+        let goes = |step| from(step).map_or_else(|| lists.worktree_from(step).is_some(), |next| next.is_some());
         let mut items = vec![
             PaletteEntry {
                 keys: palette::shortcut_keys(false, "B"),
@@ -7446,19 +7473,13 @@ impl Root {
             },
             PaletteEntry {
                 keys: palette::shortcut_keys(true, "↓"),
-                unavailable: lists
-                    .worktree_from(1)
-                    .is_none()
-                    .then(|| "サイドバーの一番下の worktree です。".into()),
-                ..operation("1 つ下の worktree へ移る", "arrow-down", Command::Next)
+                unavailable: (!goes(1)).then(|| format!("サイドバーの一番下{rows_are}です。")),
+                ..operation(&format!("1 つ下{rows_are}へ移る"), "arrow-down", Command::Next)
             },
             PaletteEntry {
                 keys: palette::shortcut_keys(true, "↑"),
-                unavailable: lists
-                    .worktree_from(-1)
-                    .is_none()
-                    .then(|| "サイドバーの一番上の worktree です。".into()),
-                ..operation("1 つ上の worktree へ移る", "arrow-up", Command::Previous)
+                unavailable: (!goes(-1)).then(|| format!("サイドバーの一番上{rows_are}です。")),
+                ..operation(&format!("1 つ上{rows_are}へ移る"), "arrow-up", Command::Previous)
             },
             PaletteEntry {
                 keys: palette::shortcut_keys(true, "W"),

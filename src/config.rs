@@ -123,6 +123,48 @@ impl PanelFlags {
     }
 }
 
+/// The plugins' lists of the sessions, as this device keeps them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PluginLists {
+    /// The one shown last: as the app starts, it is waited for, and the worktrees do not show meanwhile.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shown: Option<ShownList>,
+    /// By the plugin's id.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub lists: BTreeMap<String, PluginList>,
+}
+
+impl PluginLists {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// The plugin whose list of the sessions showed, and whether it hid the tabs of the other sessions.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShownList {
+    pub plugin: String,
+    #[serde(default)]
+    pub hide_tabs: bool,
+}
+
+/// What this device keeps of a plugin's list of the sessions.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PluginList {
+    /// The categories' ids, in the order dragged into.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub categories: Vec<String>,
+    /// The keys of the sessions of each category, by its id, in the order dragged into.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub sessions: BTreeMap<String, Vec<String>>,
+    /// The categories folded.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub folded: Vec<String>,
+}
+
 /// Which notifications of gasho-hub this device shows as the OS's desktop notifications.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -186,6 +228,10 @@ pub struct Sidebar {
     /// `row_order`, and not written.
     #[serde(skip_serializing)]
     pub heading_order: BTreeMap<String, Vec<String>>,
+    /// The lists of the sessions that plugins give in place of the worktrees (4rtofl/Gasho.GPUI#845), in Gasho Canary;
+    /// Gasho keeps them as they are.
+    #[serde(skip_serializing_if = "PluginLists::is_default")]
+    pub plugin_lists: PluginLists,
     /// The worktrees kept in the list once their sessions are gone.
     #[serde(skip_serializing_if = "crate::worktree::Kept::is_empty")]
     pub kept: crate::worktree::Kept,
