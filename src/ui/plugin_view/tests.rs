@@ -785,7 +785,8 @@ impl Root {
                 };
                 let open = ViewOpen::default();
                 let key = ViewKey::new("p", &open);
-                let view = cx.new(|cx| PluginView::new(INSTANCE.into(), key, "P".into(), item, open, cx));
+                let agent = self.agent.clone();
+                let view = cx.new(|cx| PluginView::new(INSTANCE.into(), key, "P".into(), item, open, agent, cx));
                 let said = cx.subscribe(&view, Self::plugin_view_said);
                 let held = Held {
                     view: view.clone(),
