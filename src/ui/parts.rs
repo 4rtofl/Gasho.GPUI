@@ -106,7 +106,7 @@ impl Spot {
         self.0.get()
     }
 
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(all(test, target_os = "linux", feature = "canary"))]
     pub(super) fn put(&self, place: Place) {
         self.0.set(Some(place));
     }

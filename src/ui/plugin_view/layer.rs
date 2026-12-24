@@ -34,7 +34,7 @@ impl Render for Layer {
         };
         let views = &live.plugin_views;
         let mut placed: Vec<Entity<PluginView>> = views.all().cloned().collect();
-        placed.sort_by(|a, b| a.entity_id().cmp(&b.entity_id()));
+        placed.sort_by_key(Entity::entity_id);
         let rooms: Vec<_> = placed.iter().map(|view| in_room(view, cx)).collect();
         let bubble = views.bubble.render(views, &root, window, cx);
         let toasts = views.toasts.render();

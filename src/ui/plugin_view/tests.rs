@@ -42,8 +42,8 @@ fn on_m1() -> Value {
 /// A window on the session s1, at work, of the working server m1, with the plugins p and q; and what is sent to
 /// gasho-hub of [`KINDS`].
 fn window(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext, impl Fn() -> Option<Value> + use<>) {
-    let entries = json!([{"uuid": "u1", "kind": "user", "parts": [{"type": "text", "text": "こんにちは"}]},
-        {"uuid": "a1", "kind": "assistant", "parts": [{"type": "text", "text": "合掌です。"}]}]);
+    let entries = json!([{"uuid": "u1", "role": "user", "blocks": [{"type": "text", "text": "こんにちは"}]},
+        {"uuid": "a1", "role": "assistant", "blocks": [{"type": "text", "text": "合掌です。"}]}]);
     let (root, cx) = session(app, true, entries, json!([]));
     let sent = root.update(cx, |root, cx| {
         let live = root.live_mut().unwrap();
@@ -232,7 +232,7 @@ fn what_is_typed_in_a_view_s_field_goes_to_it_alone(app: &mut TestAppContext) {
     };
     // The agent goes on meanwhile, which draws the window again.
     let works = |n: usize, cx: &mut VisualTestContext| {
-        let entry = json!({"uuid": format!("w{n}"), "kind": "assistant", "parts": [{"type": "text", "text": "作業"}]});
+        let entry = json!({"uuid": format!("w{n}"), "role": "assistant", "blocks": [{"type": "text", "text": "作業"}]});
         says(
             &root,
             json!({"type": "transcript.append", "machine": "m1", "sessionId": "s1", "entries": [entry]}),

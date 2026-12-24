@@ -477,7 +477,7 @@ pub(in crate::ui) fn fitted(view: &Entity<PluginView>, cx: &App) -> AnyElement {
 /// The room of `view` in [`Root`](super::super::Root)'s drawing, for the place to style as any element (`flex_1`,
 /// `h`…): the views' layer draws the view there, over [`Root`](super::super::Root), scrolled in it.
 // Its places come with 4rtofl/Gasho.GPUI#842 and 4rtofl/Gasho.GPUI#843.
-#[cfg_attr(not(test), allow(dead_code))]
+#[allow(dead_code)]
 pub(in crate::ui) fn room(view: &Entity<PluginView>, cx: &App) -> Canvas<()> {
     view.read(cx).room.hold()
 }
