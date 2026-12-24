@@ -181,7 +181,7 @@ impl Drawing {
                 }
             }
             Part::Markdown(text) => {
-                let blocks = self.kept.blocks_of(key, text);
+                let blocks = self.kept.blocks_of(key, text, &self.act, cx);
                 self.blocks(id, &blocks, None, cx)
             }
             Part::Code {

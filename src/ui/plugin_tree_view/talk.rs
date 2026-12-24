@@ -649,7 +649,7 @@ impl Drawing {
     /// `text`, kept by `key`, as an agent's reply draws it.
     fn said(&self, id: NodeId, key: &str, text: &str, cx: &App) -> AnyElement {
         let key = format!("{}-{key}", self.tree.state_key(id));
-        let blocks = self.kept.blocks_of(&key, text);
+        let blocks = self.kept.blocks_of(&key, text, &self.act, cx);
         self.blocks_of(id, &key, &blocks, None, cx)
     }
 
