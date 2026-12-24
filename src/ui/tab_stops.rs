@@ -215,18 +215,26 @@ impl Stops {
 /// than it, to its bottom when it is under it.
 pub(super) fn reveal<'a>(mut bounds: Bounds<Pixels>, scrolls: impl IntoIterator<Item = &'a ScrollHandle>) {
     for scroll in scrolls {
-        let viewport = scroll.bounds();
-        let mut offset = scroll.offset();
-        let delta = if bounds.top() < viewport.top() || bounds.size.height > viewport.size.height {
-            viewport.top() - bounds.top()
-        } else {
-            (viewport.bottom() - bounds.bottom()).min(px(0.))
-        };
-        let y = (offset.y + delta).clamp(-scroll.max_offset().y, px(0.));
-        bounds.origin.y += y - offset.y;
-        offset.y = y;
-        scroll.set_offset(offset);
+        bounds.origin.y += reveal_above(bounds, scroll, px(0.));
     }
+}
+
+/// As [`reveal`], in `scroll` alone, whose last `covered` pixels something is drawn over: `bounds` is brought above
+/// them (`scroll-padding-bottom`). How far it moved.
+pub(super) fn reveal_above(bounds: Bounds<Pixels>, scroll: &ScrollHandle, covered: Pixels) -> Pixels {
+    let mut viewport = scroll.bounds();
+    viewport.size.height = (viewport.size.height - covered).max(px(0.));
+    let mut offset = scroll.offset();
+    let delta = if bounds.top() < viewport.top() || bounds.size.height > viewport.size.height {
+        viewport.top() - bounds.top()
+    } else {
+        (viewport.bottom() - bounds.bottom()).min(px(0.))
+    };
+    let y = (offset.y + delta).clamp(-scroll.max_offset().y, px(0.));
+    let moved = y - offset.y;
+    offset.y = y;
+    scroll.set_offset(offset);
+    moved
 }
 
 /// As [`reveal`], of what scrolls sideways (`inline: "nearest"`).
@@ -441,10 +449,12 @@ impl Root {
                 && self.tab_sort.stops.focused(window))
             || self.open_history().is_some_and(|history| history.stops.focused(window))
             || (plugin_detail
-                && grid
+                && (grid
                     .detail_focus
                     .as_ref()
-                    .is_some_and(|f| f.contains_focused(window, cx)))
+                    .is_some_and(|f| f.contains_focused(window, cx))
+                    // The menu of its split button, before it is drawn.
+                    || super::split_button::menu_open()))
             || (live.detail.as_ref()).is_some_and(|detail| detail.viewing() && detail.viewer_stops.focused(window))
             || match live.route {
                 Route::Devices => self.devices.stops.focused(window),
@@ -1447,6 +1457,51 @@ pub(super) mod session_tests {
                 stop.top() >= view.top() && stop.bottom() <= view.bottom(),
                 "{id}: {stop:?} in {view:?}"
             );
+        }
+    }
+
+    // The message box lies over the end of a conversation shown whole, and over the last pixels of a page: a control
+    // hidden under it is not in view.
+    #[test]
+    fn tab_brings_the_control_it_comes_to_out_from_under_the_message_box() {
+        for paged in [false, true] {
+            let mut app = TestAppContext::single();
+            let links: String = (0..60)
+                .map(|i| format!("[頁 {i}](https://a.example/{i})\n\n"))
+                .collect();
+            let said = |uuid: &str, role: &str, text: &str| json!({"uuid": uuid, "role": role, "blocks": [{"type": "text", "text": text}]});
+            let entries = json!([
+                said("u0", "user", "調べて"),
+                said("a0", "assistant", &links),
+                said("u1", "user", "続けて"),
+                said("a1", "assistant", "終わりました。"),
+            ]);
+            let (root, cx) = session(&mut app, true, entries, json!([]));
+            if paged {
+                root.update(cx, |root, cx| {
+                    let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+                    transcript.turns = serde_json::from_value(json!([
+                        {"index": 0, "uuid": "u0", "prompt": "調べて", "endTs": "2026-12-13T03:10:00Z"},
+                        {"index": 2, "uuid": "u1", "prompt": "続けて", "endTs": "2026-12-13T03:40:00Z"}
+                    ]))
+                    .expect("turns");
+                    root.go_page(0, cx);
+                });
+                redraw(&root, cx);
+            }
+            assert_eq!(cx.debug_bounds("session-page").is_some(), paged);
+            for _ in 0..50 {
+                tab_until(&root, cx, |at| at.starts_with("session:") && at.contains("-link-"));
+                redraw(&root, cx);
+                let id = stop_at(&root, cx);
+                let (link, _) = bounds_of(&root, cx, &id);
+                let top = cx.debug_bounds("conversation").expect("the conversation").top();
+                let over = cx.debug_bounds("composer-column").expect("the message box").top();
+                assert!(
+                    link.top() >= top && link.bottom() <= over,
+                    "in pages: {paged}, {id}: {link:?} between {top:?} and {over:?}"
+                );
+            }
         }
     }
 

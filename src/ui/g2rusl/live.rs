@@ -7,7 +7,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use g2rusl::{Github, Live, Now, Session};
 use gasho_gpui::state::{
@@ -16,6 +16,7 @@ use gasho_gpui::state::{
 };
 use gasho_gpui::work_steps::{WorkStepStatus, plan_of};
 use gpui::{App, Context, WeakEntity};
+use web_time::Instant;
 
 use super::card::{self, Card};
 use crate::ui::{Root, Screen};

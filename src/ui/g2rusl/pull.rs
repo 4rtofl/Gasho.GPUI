@@ -4,6 +4,7 @@
 
 //! What starts work, pulled to its end to send: egpui's DragToConfirm in the colors of a card, as egpui's own are those
 //! of the dark or the light theme alone. The handle let go before 85% of its way goes back; Enter, Space and → send too.
+//! A finger pulls it as the mouse does, by the handle alone ([`super::touch`]).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -12,12 +13,14 @@ use std::sync::Arc;
 use egpui::motion::{Easing, Tween};
 use gpui::{
     App, Bounds, Context, DispatchPhase, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, SharedString, Window, canvas, div, prelude::*, px, relative, rgba,
+    MouseMoveEvent, MouseUpEvent, Pixels, SharedString, TouchDragEvent, TouchPhase, Window, canvas, div, prelude::*,
+    px, relative, rgba,
 };
 
 use super::card::Card;
 use super::parts::Palette;
 use super::send::{DONE, SENT};
+use super::touch::touched;
 use crate::ui::anim::{Course, mix_oklab, motion_reduced};
 use crate::ui::focus_ring::FocusRingExt;
 use crate::ui::icons::icon;
@@ -105,9 +108,10 @@ struct Is {
     colors: Palette,
 }
 
-/// The handle held: where the pointer took it, and how far along both were.
+/// The handle held, with the mouse or a finger: where that took it, and how far along both were.
 #[derive(Clone, Copy)]
 struct Drag {
+    finger: bool,
     from: Pixels,
     began: f32,
     along: f32,
@@ -151,15 +155,38 @@ impl Track {
         }
     }
 
-    fn take(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
+    fn take(&mut self, from: Pixels, finger: bool, cx: &mut Context<Self>) {
         let along = self.at.value(cx.background_executor().now());
         self.drag = Some(Drag {
-            from: event.position.x,
+            finger,
+            from,
             began: along,
             along,
         });
-        cx.stop_propagation();
         cx.notify();
+    }
+
+    /// What a finger does: whether it has the handle.
+    fn touch(&mut self, event: &TouchDragEvent, cx: &mut Context<Self>) -> bool {
+        if event.phase == TouchPhase::Started {
+            let takes = self.open() && self.drag.is_none();
+            if takes {
+                self.take(event.position.x, true, cx);
+            }
+            return takes;
+        }
+        if self.drag.is_none_or(|drag| !drag.finger) {
+            return false;
+        }
+        match event.phase {
+            TouchPhase::Started | TouchPhase::Moved => self.pull(event.position.x, cx),
+            TouchPhase::Ended => {
+                self.pull(event.position.x, cx);
+                self.let_go(true, cx);
+            }
+            TouchPhase::Cancelled => self.let_go(false, cx),
+        }
+        true
     }
 
     fn pull(&mut self, to: Pixels, cx: &mut Context<Self>) {
@@ -170,12 +197,13 @@ impl Track {
         }
     }
 
-    fn let_go(&mut self, cx: &mut Context<Self>) {
+    /// The handle let go: far enough, it sends, unless it was the system that took the finger (not `sends`).
+    fn let_go(&mut self, sends: bool, cx: &mut Context<Self>) {
         let Some(drag) = self.drag.take() else {
             return;
         };
         self.at = Course::at(drag.along);
-        let sends = drag.along >= ENOUGH && self.open();
+        let sends = sends && drag.along >= ENOUGH && self.open();
         self.go(sends, cx);
         if sends {
             (self.send)(cx);
@@ -197,7 +225,7 @@ impl Track {
     }
 }
 
-/// What moves the handle while it is held, wherever in the window the pointer is.
+/// What moves the handle while the mouse holds it, wherever in the window that is.
 fn follow(cx: &Context<Track>) -> impl IntoElement + use<> {
     let (moving, letting_go) = (cx.weak_entity(), cx.weak_entity());
     canvas(
@@ -209,7 +237,7 @@ fn follow(cx: &Context<Track>) -> impl IntoElement + use<> {
                         track.pull(event.position.x, cx);
                         // Let go where the window did not hear of it.
                         if event.pressed_button != Some(MouseButton::Left) {
-                            track.let_go(cx);
+                            track.let_go(true, cx);
                         }
                     });
                     moved.ok();
@@ -217,7 +245,7 @@ fn follow(cx: &Context<Track>) -> impl IntoElement + use<> {
             });
             window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
                 if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
-                    letting_go.update(cx, |track, cx| track.let_go(cx)).ok();
+                    letting_go.update(cx, |track, cx| track.let_go(true, cx)).ok();
                 }
             });
         },
@@ -233,6 +261,8 @@ impl Render for Track {
             window.request_animation_frame();
         }
         let (colors, sent, open, held) = (self.is.colors, self.is.sent, self.open(), self.drag.is_some());
+        let by_mouse = self.drag.is_some_and(|drag| !drag.finger);
+        let fingers = cx.weak_entity();
         let green = rgb(DONE).into();
         let (ground, edge) = if sent {
             (
@@ -297,6 +327,9 @@ impl Render for Track {
             .bg(face)
             .shadow(vec![css_shadow(0., 2., 8., 0., rgba(0x00000066))])
             .child(mark)
+            .child(touched(move |event, _, cx| {
+                fingers.update(cx, |track, cx| track.touch(event, cx)).unwrap_or(false)
+            }))
             .track_focus(&self.focus.clone().tab_stop(self.is.enabled))
             .on_key_down(cx.listener(|track, event, _, cx| track.key(event, cx)))
             .when(open, |handle| {
@@ -307,7 +340,10 @@ impl Render for Track {
                 };
                 handle.on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(|track, event, _, cx| track.take(event, cx)),
+                    cx.listener(|track, event: &MouseDownEvent, _, cx| {
+                        track.take(event.position.x, false, cx);
+                        cx.stop_propagation();
+                    }),
                 )
             })
             .focus_ring(Some(&self.focus))
@@ -340,6 +376,6 @@ impl Render for Track {
                     .size(px(HANDLE + 2. * grown))
                     .child(handle),
             )
-            .when(held, |track| track.child(follow(cx)))
+            .when(by_mouse, |track| track.child(follow(cx)))
     }
 }
