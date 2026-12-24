@@ -425,7 +425,7 @@ impl Root {
                     continue;
                 };
                 // Scrolled with what is around it.
-                view.update(cx, |view, _| view.scroll = placed.scroll.clone());
+                view.update(cx, |view, _| view.scroll_with(&placed.scroll));
                 kept.push(view.clone());
                 placed.views.push((one.heading.clone().map(Into::into), view));
             }

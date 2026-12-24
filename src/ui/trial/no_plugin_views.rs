@@ -18,7 +18,7 @@ use super::super::session_tabs::TabSort;
 use super::super::sidebar::items::Item;
 use super::super::sidebar::sorting::SortList;
 use super::super::tab_stops::Stops;
-use super::super::{Live, Root, Route, SidePanel};
+use super::super::{Live, Root, Route, SidePanel, terminal};
 
 /// No plugin's view of plugin API 2 is drawn, and no app part runs (no wasm-plugins): nothing is kept for them.
 #[derive(Default)]
@@ -29,6 +29,12 @@ pub(in crate::ui) struct PluginViews {
 impl PluginViews {
     /// No app part waits for an answer of gasho-hub's.
     pub(in crate::ui) fn answer(&self, _: &HubToClient) -> bool {
+        false
+    }
+
+    /// Nothing is written in a view.
+    #[cfg(not(target_family = "wasm"))]
+    pub(in crate::ui) fn written(&self, _: &App) -> bool {
         false
     }
 }
@@ -44,6 +50,20 @@ pub(in crate::ui) fn plugin_views_connected(_: &mut Root, _: &mut Context<Root>)
 /// What gasho-hub says of plugins' views is none of this app's, which asks for none: it goes on its way.
 pub(in crate::ui) fn plugin_view_message(_: &mut Root, _: &HubToClient, _: &mut Context<Root>) -> bool {
     false
+}
+
+/// No view shows a conversation: what gasho-hub says of one goes on its way.
+pub(in crate::ui) fn plugin_talk_message(_: &mut Root, _: &HubToClient, _: &mut Context<Root>) -> bool {
+    false
+}
+
+pub(in crate::ui) fn plugin_talks(_: &PluginViews) -> Vec<(String, String)> {
+    Vec::new()
+}
+
+/// No view has a terminal.
+pub(in crate::ui) fn plugin_terminals(_: &Root) -> impl Iterator<Item = (&Entity<terminal::Panel>, &FocusHandle)> {
+    std::iter::empty()
 }
 
 /// The conversation's text picked offers no plugin's view.
@@ -64,6 +84,10 @@ pub(in crate::ui) fn plugin_layer(_: &Root) -> Option<Empty> {
 /// No view, and no field nor focus of one.
 pub(in crate::ui) fn plugin_view_fields(_: &Root) -> impl Iterator<Item = &Entity<TextInput>> {
     std::iter::empty()
+}
+
+pub(in crate::ui) fn plugin_picked_text(_: &Root, _: &App) -> Option<String> {
+    None
 }
 
 pub(in crate::ui) fn plugin_views_focused(_: &Root, _: &Window, _: &App) -> bool {

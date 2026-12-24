@@ -107,7 +107,7 @@ impl Root {
         let from = self.place();
         if self.panel != panel {
             if self.panel == SidePanel::Terminal {
-                self.detach_terminal();
+                self.detach_terminal(cx);
             }
             self.panel = panel;
             self.graph.open(self.graph_key());
@@ -128,7 +128,7 @@ impl Root {
 
     pub(super) fn close_panel(&mut self, cx: &mut Context<Self>) {
         if self.panel != SidePanel::None {
-            self.detach_terminal();
+            self.detach_terminal(cx);
             self.panel = SidePanel::None;
             self.panel_edge.cancel();
             self.graph.open(None);
@@ -203,7 +203,7 @@ impl Root {
     }
 
     pub(super) fn panel_connection_lost(&mut self, cx: &mut Context<Self>) {
-        self.terminal_disconnected();
+        self.terminal_disconnected(cx);
         self.cancel_panel_loads(UNCONNECTED);
         self.panel_file_connection_lost(cx);
     }
