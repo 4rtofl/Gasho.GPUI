@@ -125,7 +125,7 @@ fn a_split_at_the_edges_has_the_room_in_its_parts(app: &mut TestAppContext) {
     view.update(cx, |view, _| {
         view.placed = Placed {
             high: true,
-            edged: true,
+            edged: Some(16.),
         }
     });
     draws(&root, &sent().unwrap(), tree, cx);

@@ -30,13 +30,13 @@ const MAIN: usize = 1;
 const ASIDE: usize = 2;
 
 /// How the place a view is in holds it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(in crate::ui) struct Placed {
     /// The place has a height of its own: a view that says so ([`Tree::fill`]) fills it, and scrolls in itself.
     pub(in crate::ui) high: bool,
     /// The view goes to the edges of its place: a split at its root has the room around its parts, and a line between
-    /// them.
-    pub(in crate::ui) edged: bool,
+    /// them; or, with no room for them side by side, this much around it.
+    pub(in crate::ui) edged: Option<f32>,
 }
 
 impl Kept {
@@ -275,7 +275,8 @@ impl Drawing {
         let key = self.tree.state_key(id);
         let (tall, narrow) = (self.tall(id), self.kept.narrow(&self.tree, id));
         let stacked = self.kept.stacked(&self.tree, id);
-        let edged = self.kept.placed.get().edged && self.tree.root() == Some(id);
+        let around = (self.kept.placed.get().edged).filter(|_| self.tree.root() == Some(id));
+        let edged = around.is_some();
         let side_first = if narrow {
             *shows == SplitNarrow::SideAbove
         } else {
@@ -293,7 +294,7 @@ impl Drawing {
                     ASIDE if !narrow => pane.flex_none().w(px(width)),
                     _ => pane.flex_1(),
                 })
-                .when(edged && !stacked, |pane| {
+                .when(edged && !narrow, |pane| {
                     pane.p(px(APART))
                         .when(second, |pane| pane.border_l_1().border_color(border()))
                 });
@@ -320,7 +321,10 @@ impl Drawing {
             .min_w_0()
             .w_full()
             .flex()
-            .when(stacked, |b| b.flex_col().when(edged, |b| b.p(px(APART))))
+            .when(stacked, |b| b.flex_col())
+            .when_some(around.filter(|_| narrow), |b, around| b.p(px(around)))
+            // The line between them is as high as the place.
+            .when(edged && !narrow && !tall, |b| b.min_h(self.kept.least.get()))
             .when(stacked || !edged, |b| b.gap(px(APART)))
             .children(parts);
         let parts = if tall && stacked {

@@ -20,7 +20,7 @@ use gasho_gpui::plugin_views::{
     AddedTab, Contributed, Events, Renders, Source, ViewKey, ViewOpen, ViewParts, added_tabs,
 };
 use gpui::{
-    AnyElement, AnyView, App, Canvas, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    AnyElement, AnyView, App, Canvas, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
     MouseButton, MouseDownEvent, Pixels, ScrollHandle, StyleRefinement, Subscription, Task, WeakEntity, Window, canvas,
     div, point, prelude::*, px,
 };
@@ -538,13 +538,26 @@ impl PluginView {
         (self.tree.as_ref()).is_some_and(|tree| tree.fill && self.placed.high)
     }
 
+    /// Its place holds it as `placed` says.
+    pub(super) fn placed_as(&mut self, placed: Placed, cx: &mut Context<Self>) {
+        if self.placed != placed {
+            self.placed = placed;
+            cx.notify();
+        }
+    }
+
+    /// Its place is `height` high, where it is all there is in it ([`Kept::least`]).
+    pub(super) fn place_measured(&mut self, height: Pixels, cx: &mut Context<Self>) {
+        if self.kept.least.replace(height) != height && self.edges() {
+            cx.notify();
+        }
+    }
+
     /// Whether it has the room at the edges of its place itself: a split at its root does.
-    // Its places come with 4rtofl/Gasho.GPUI#852.
-    #[allow(dead_code)]
     pub(super) fn edges(&self) -> bool {
         let split =
             |tree: &Rc<Tree>| (tree.root()).is_some_and(|root| matches!(tree.nodes[root].part, Part::Split { .. }));
-        self.placed.edged && self.tree.as_ref().is_some_and(split)
+        self.placed.edged.is_some() && self.tree.as_ref().is_some_and(split)
     }
 
     /// `tree` takes the place of the one shown: scrolled to where one of its root was, if it was shown before.
@@ -1154,6 +1167,15 @@ impl PluginView {
     }
 }
 
+/// `line`, over or under a view that goes to the edges of its place, if it does (`edges`): in the margins of `room`.
+fn beside_edges(edges: bool, room: Div, line: AnyElement) -> AnyElement {
+    if edges {
+        room.flex_none().px_4().child(line).into_any_element()
+    } else {
+        line
+    }
+}
+
 /// Over a tree left on the screen while its working server is away.
 fn offline() -> AnyElement {
     div()
@@ -1196,7 +1218,7 @@ impl Render for PluginView {
         self.kept.moving.clear();
         self.kept.next.set(None);
         self.kept.placed.set(self.placed);
-        let fills = self.fills();
+        let (fills, edges) = (self.fills(), self.edges());
         // A drag that ended over no column.
         if !cx.has_active_drag() {
             self.kept
@@ -1263,9 +1285,9 @@ impl Render for PluginView {
                 .on_mouse_down(MouseButton::Left, cx.listener(Self::press_text))
                 .on_mouse_down_out(cx.listener(Self::press_out))
                 .children(head)
-                .children((self.away && self.shows()).then(offline))
+                .children((self.away && self.shows()).then(|| beside_edges(edges, div().pt_4(), offline())))
                 .children(drawn)
-                .children(trouble)
+                .children(trouble.map(|why| beside_edges(edges, div().pb_4(), why)))
                 .child(self.kept.picks.over(self.scroll.clone()))
                 .child(measured),
         )

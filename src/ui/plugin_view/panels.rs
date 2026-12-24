@@ -248,6 +248,7 @@ impl Root {
     /// The screen changed: the views of the two places are those they show now.
     pub(in crate::ui) fn follow_plugin_places(&mut self, cx: &mut Context<Self>) {
         self.tell_plugins_width(cx);
+        self.place_plugin_pages(cx);
         for kind in [Kind::Panel, Kind::Tab] {
             self.follow_place(kind, cx);
         }
@@ -295,6 +296,7 @@ impl Root {
             if let Some(view) = self.open_plugin_view(&item, open, cx) {
                 let instance = view.update(cx, |view, _| {
                     view.within = kind.within();
+                    view.placed.high = true;
                     view.headed = kind == Kind::Panel;
                     view.instance.clone()
                 });

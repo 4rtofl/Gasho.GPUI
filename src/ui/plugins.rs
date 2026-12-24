@@ -812,10 +812,11 @@ pub(super) fn catalog_status(catalog: Option<&PluginCatalog>) -> Option<Div> {
     })
 }
 
-/// Whether the screen tells that `info`'s web part is not run here: it has one, it is not built into this app, and this
-/// app draws no view of its parts of plugin API 2 (Gasho Canary does, [`gasho_gpui::trial::draws_plugin_views`]).
+/// Whether the screen tells that what `info` adds to the screens does not run here: it has a web part, or views of plugin
+/// API 2 that this app does not draw ([`gasho_gpui::trial::misses_plugin_views`]), it is not built into this app, and
+/// this app draws no view of its parts of plugin API 2 (Gasho Canary does, [`gasho_gpui::trial::draws_plugin_views`]).
 pub(super) fn web_unused(info: &PluginInfo) -> bool {
-    info.manifest.web.is_some()
+    (info.manifest.web.is_some() || gasho_gpui::trial::misses_plugin_views(info))
         && !super::builtin_plugins::is_builtin(&info.id)
         && !gasho_gpui::trial::draws_plugin_views(info)
 }
