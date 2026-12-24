@@ -295,7 +295,7 @@ mod tests {
         let files = [GEN_INTERFACE_JP_FILES[0], LIBERATION_MONO_FILES[0], DEJAVU_SANS_FILE];
         let faces = files.map(|file| ttf_parser::Face::parse(file, 0).unwrap());
         let by_browser = |c: char| {
-            matches!(c, '⏰' | '⏳' | '✋' | '\u{1F000}'..='\u{1FFFF}')
+            matches!(c, '⏰' | '⏳' | '✅' | '✋' | '❓' | '\u{1F000}'..='\u{1FFFF}')
                 || matches!(c, '\u{1100}'..='\u{11FF}' | '\u{AC00}'..='\u{D7FF}')
                 || matches!(c, '\u{3400}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}' | '\u{20000}'..='\u{3FFFF}')
         };
