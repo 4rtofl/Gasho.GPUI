@@ -290,6 +290,8 @@ struct CardState {
     done: Option<bool>,
     error: Option<SharedString>,
     status: Vec<(String, Tone)>,
+    /// That a gasho-daemon is too old for what its button adds or updates it to.
+    old_daemons: Option<String>,
     updating_all: bool,
 }
 
@@ -310,6 +312,7 @@ fn card_state(e: &PluginEntry, live: &Live, plugins: &Plugins) -> CardState {
         done: plugins.grid.done.get(&e.id).map(|(installed, _)| *installed),
         error: plugins.errors.get(&e.id).cloned().or(all_failure),
         status: plugin::status_of(e, &machines, missing, note.as_deref(), e.info.is_some_and(web_unused)),
+        old_daemons: e.old_daemons_note(&live.machines.list),
         updating_all: plugins.updating_all(),
     }
 }
@@ -826,6 +829,13 @@ fn card_button(e: &PluginEntry, state: &CardState, layer: &Slots, cx: &Context<R
         _ if e.info.is_some() => (2, "入れている", Look::Plain, Press::Open, true),
         _ => (6, "入れる", Look::Primary, Press::Install, installable),
     };
+    // Where nothing asks first, the detail tells of an old gasho-daemon before it goes on.
+    let asks = press == Press::Install && e.catalog.is_some_and(|c| !c.asks().is_empty());
+    let press = if state.old_daemons.is_some() && !asks {
+        Press::Open
+    } else {
+        press
+    };
     // 「入れる」 and its states: an icon alone.
     let icon_only = matches!(key, 0 | 2 | 6);
     let (edge, ground, text): (Hsla, Hsla, gpui::Rgba) = match look {
@@ -994,6 +1004,7 @@ fn detail_body(
     if let Some(error) = &state.error {
         lines.push((error.to_string(), rgb(RED_400)));
     }
+    lines.extend(state.old_daemons.iter().map(|t| (t.clone(), tone(Tone::Warning))));
     lines.extend(state.status.iter().map(|(t, s)| (t.clone(), tone(*s))));
     div()
         .flex()

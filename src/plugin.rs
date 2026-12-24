@@ -15,7 +15,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
 use crate::palette::fold;
-use crate::state::null_as_default;
+use crate::state::{MachineInfo, null_as_default};
 
 /// The plugin API gasho-hub serves (its `plugins.API`): a plugin written for the same major and a minor up to it can be
 /// added and updated from the catalog, as gasho-hub accepts it.
@@ -30,13 +30,15 @@ pub fn api_supported(api: &str) -> bool {
     [PLUGIN_API, WASM_API].iter().any(|own| up_to(api, own))
 }
 
+/// The major and the minor of a plugin API ("2.10").
+fn api_parts(api: &str) -> Option<(u32, u32)> {
+    let (major, minor) = api.split_once('.')?;
+    Some((major.parse().ok()?, minor.parse().ok()?))
+}
+
 /// Whether `api` is of the same major as `own`, and a minor up to its.
 fn up_to(api: &str, own: &str) -> bool {
-    fn parts(api: &str) -> Option<(u32, u32)> {
-        let (major, minor) = api.split_once('.')?;
-        Some((major.parse().ok()?, minor.parse().ok()?))
-    }
-    match (parts(api), parts(own)) {
+    match (api_parts(api), api_parts(own)) {
         (Some((major, minor)), Some((own_major, own_minor))) => major == own_major && minor <= own_minor,
         _ => false,
     }
@@ -896,6 +898,52 @@ pub fn update_targets(infos: &[PluginInfo], catalog: Option<&PluginCatalog>) -> 
         .collect()
 }
 
+/// Whether the gasho-daemon of `machine`, connected, is too old for the daemon part of `plugin`: one of plugin API 2.2 or
+/// later, which has no daemon.js to run instead.
+fn too_old_for(machine: &MachineInfo, plugin: &CatalogPlugin) -> bool {
+    let needs = plugin.wasm.as_ref().filter(|_| plugin.daemon && machine.connected);
+    let needs = needs.and_then(|wasm| api_parts(&wasm.api)).filter(|api| *api >= (2, 2));
+    let runs = machine.wasm_api.as_deref().and_then(api_parts);
+    needs.is_some_and(|needs| runs.is_none_or(|runs| runs < needs))
+}
+
+fn names<'a>(machines: impl Iterator<Item = &'a MachineInfo>) -> String {
+    machines.map(|m| m.name.as_str()).collect::<Vec<_>>().join("・")
+}
+
+/// What is told before `plugin` is added or updated to, if its daemon part does not run on some of the working servers
+/// connected, whose gasho-daemon is too old for it (as gasho-web does).
+pub fn old_daemons_note(plugin: &CatalogPlugin, machines: &[MachineInfo]) -> Option<String> {
+    let old = names(machines.iter().filter(|m| too_old_for(m, plugin)));
+    (!old.is_empty()).then(|| {
+        format!("{old} の gasho-daemon は古いので、このバージョンは、そこでは動きません。先に gasho-daemon を更新してください。")
+    })
+}
+
+/// The same of all that 「すべて更新」 updates. A disabled plugin runs nowhere, and is not told of.
+pub fn old_daemons_note_of_all(
+    targets: &[UpdateTarget],
+    infos: &[PluginInfo],
+    catalog: Option<&PluginCatalog>,
+    machines: &[MachineInfo],
+) -> Option<String> {
+    let updates = updates_of(infos, catalog);
+    let enabled = |id: &str| infos.iter().any(|info| info.id == id && info.enabled);
+    let stopped: Vec<(&str, &CatalogPlugin)> = (targets.iter())
+        .filter(|target| enabled(&target.id))
+        .filter_map(|target| Some((target.name.as_str(), *updates.get(&target.id)?)))
+        .filter(|(_, plugin)| machines.iter().any(|m| too_old_for(m, plugin)))
+        .collect();
+    let old = names((machines.iter()).filter(|m| stopped.iter().any(|(_, plugin)| too_old_for(m, plugin))));
+    let plugins: Vec<&str> = stopped.iter().map(|(name, _)| *name).collect();
+    (!old.is_empty()).then(|| {
+        format!(
+            "{old} の gasho-daemon は古いので、次のプラグインの新しいバージョンは、そこでは動きません：{}。先に gasho-daemon を更新してください。",
+            plugins.join("、")
+        )
+    })
+}
+
 /// What the dialog that asks first says under the list of what it updates (gasho-web's `ConfirmPluginUpdates`).
 pub const UPDATE_ALL_NOTES: [&str; 3] = [
     "1つずつ順に、GashoPlugins の新しいバージョンを取ってきて入れ替えます。入れ替えると、開いている画面と gasho-daemon で、すぐに新しいバージョンが動きます。",
@@ -1122,6 +1170,15 @@ impl PluginEntry<'_> {
     /// Whether it has a newer version that this Gasho can run (as the sidebar's badge counts them).
     pub fn can_update(&self) -> bool {
         self.update.is_some_and(|u| api_supported(&u.api))
+    }
+
+    /// What is told before it is added, or updated if it is enabled ([`old_daemons_note`]).
+    pub fn old_daemons_note(&self, machines: &[MachineInfo]) -> Option<String> {
+        let next = match self.info {
+            Some(info) => self.update.filter(|_| info.enabled),
+            None => self.catalog,
+        };
+        old_daemons_note(next.filter(|c| api_supported(&c.api))?, machines)
     }
 
     fn in_tab(&self, tab: PluginTab) -> bool {

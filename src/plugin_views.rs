@@ -218,6 +218,7 @@ pub fn no_part(
         return format!("{} につながっていないので、この画面を出せません。", server.name);
     }
     let why = match info.daemon.get(machine) {
+        Some(daemon) if daemon.state == PluginDaemonState::Old => return OLD_DAEMON.to_owned(),
         // Its daemon.js, of plugin API 1.
         Some(daemon) if daemon.state == PluginDaemonState::Running => "画面を出せない版が動いています".to_owned(),
         Some(daemon) => daemon.error.clone().unwrap_or_else(|| daemon.state.label().to_owned()),
@@ -230,6 +231,10 @@ pub fn no_part(
     )
 }
 
+/// What a view's place says where the gasho-daemon is too old for its plugin.
+const OLD_DAEMON: &str =
+    "この working server の gasho-daemon は古いので、このプラグインを動かせません。gasho-daemon を更新してください。";
+
 /// Why none of the parts that stand so draws a view of no working server's (gasho-web's `whyStill`).
 fn why_still<'a>(parts: &[(PluginDaemonState, Option<&'a str>)]) -> &'a str {
     let any = |of: PluginDaemonState| parts.iter().any(|(state, _)| *state == of);
@@ -239,7 +244,7 @@ fn why_still<'a>(parts: &[(PluginDaemonState, Option<&'a str>)]) -> &'a str {
             .find_map(|(_, error)| *error)
             .unwrap_or("プラグインを動かせませんでした。")
     } else if any(PluginDaemonState::Old) {
-        "gasho-daemon が古いので、このプラグインを動かせません。"
+        OLD_DAEMON
     } else if any(PluginDaemonState::Offline) {
         "working server がオフラインです。"
     } else {
