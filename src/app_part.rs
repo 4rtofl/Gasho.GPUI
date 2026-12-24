@@ -27,23 +27,25 @@ use futures::StreamExt as _;
 use futures::channel::{mpsc, oneshot};
 use futures::future::BoxFuture;
 use futures::stream::FuturesUnordered;
-use gasho_wasm_host::bindings::export::{lifecycle, ui};
+use gasho_wasm_host::bindings::export::lifecycle;
 use gasho_wasm_host::bindings::import::types::PluginError;
 use gasho_wasm_host::cache::{self, ComponentCache};
-use gasho_wasm_host::core::{AppInfo, Core, Screen, Session, ViewContext, Worktree};
+use gasho_wasm_host::core::{Agent, AgentModel, AppInfo, Core, Session, ViewContext, WorkingServer, Worktree};
 use gasho_wasm_host::engine::HostEngine;
-use gasho_wasm_host::tree;
-use gasho_wasm_host::wasmtime::component::{Accessor, Linker, ResourceAny};
+use gasho_wasm_host::screens::{Later, Screen};
+use gasho_wasm_host::views::{self, Drawn, Event, Ui};
+use gasho_wasm_host::wasmtime::component::{Accessor, Linker};
 use gasho_wasm_host::wasmtime::{self, Store};
 use gasho_wasm_host::watch::{HANDLE_LIMIT, MEMORY_EXCEEDED, RENDER_LIMIT, TIMED_OUT, Watch};
 use serde_json::{Map, Value};
 
-pub use imports::{AppHub, CALL_WAIT, NO_ANSWER, NOT_SENT, Servers, WorkingServer};
+pub use imports::{AppHub, CALL_WAIT, NO_ANSWER, NOT_SENT, Servers};
 use imports::{PartCtx, PartState, Waiting};
 
 use crate::plugin::{PartKind, PluginInfo};
 use crate::plugin_views::{ViewFor, ViewOpen, app_settings};
-use crate::state::{HubToClient, MachineInfo, SessionProfile, SessionStatus};
+use crate::state::{CLAUDE, HubToClient, MachineInfo, SessionProfile, SessionStatus};
+use crate::trial::OTHER_AGENTS;
 
 /// The most a component may be, in bytes (as gasho-daemon takes).
 pub const MAX_COMPONENT: u64 = 64 << 20;
@@ -115,6 +117,8 @@ pub fn servers_of(machines: &[MachineInfo], info: Option<&PluginInfo>) -> Server
             id: m.id.clone(),
             name: m.name.clone(),
             online: m.connected,
+            agents: agents_of(m),
+            profiles: (m.profiles.iter()).filter_map(profile_name).collect(),
             plugin_version: info
                 .filter(|i| i.enabled && i.daemon.contains_key(&m.id))
                 .and(version.clone()),
@@ -134,7 +138,7 @@ pub fn servers_of(machines: &[MachineInfo], info: Option<&PluginInfo>) -> Server
                         cwd: s.cwd.clone(),
                         name: s.name.clone().filter(|n| !n.is_empty()),
                         managed: s.managed,
-                        profile: matches!(s.profile, Some(SessionProfile::Chat)).then(|| "chat".into()),
+                        profile: s.profile.as_ref().and_then(profile_name),
                         status: match s.status {
                             SessionStatus::Idle => "idle",
                             SessionStatus::Busy => "busy",
@@ -156,6 +160,14 @@ pub fn servers_of(machines: &[MachineInfo], info: Option<&PluginInfo>) -> Server
                                 )
                             })
                             .collect(),
+                        title: s.title.clone().filter(|t| !t.is_empty()),
+                        started_at: s.started_at.map(|at| at as u64),
+                        last_activity_at: s.last_activity_at.map(|at| at as u64),
+                        pending_inputs: s.pending_inputs,
+                        background: s.background.len() as u32,
+                        awaiting: s.awaiting.as_ref().map(|a| a.waits_for.clone()),
+                        previous_ids: s.previous_session_ids.clone(),
+                        model: s.model.clone(),
                     },
                 )
             })
@@ -180,6 +192,58 @@ pub fn servers_of(machines: &[MachineInfo], info: Option<&PluginInfo>) -> Server
     }
 }
 
+/// The name of a profile; none of one this app does not know.
+fn profile_name(profile: &SessionProfile) -> Option<String> {
+    match profile {
+        SessionProfile::Chat => Some("chat".into()),
+        SessionProfile::Unknown => None,
+    }
+}
+
+/// The agents of a working server, as gasho-hub tells the hub parts of them (its `hubAgentsOf`). Claude Code's models
+/// are told apart from the others', and the effort levels of those its default account offers.
+fn agents_of(m: &MachineInfo) -> Vec<Agent> {
+    let claude_models = || {
+        let efforts = |id: &str| {
+            let model = (m.model_catalog.iter().flatten()).find(|model| model.value == id)?;
+            model.effort_levels.clone()
+        };
+        (m.models.iter())
+            .filter(|model| model.id != "default")
+            .map(|model| AgentModel {
+                id: model.id.clone(),
+                name: model.name.clone(),
+                efforts: efforts(&model.id).unwrap_or_default(),
+                default_effort: None,
+            })
+            .collect()
+    };
+    ([CLAUDE].into_iter().chain(OTHER_AGENTS))
+        .filter_map(|id| {
+            let agent = m.agents.get(id)?;
+            let models: Vec<AgentModel> = (agent.models.iter())
+                .map(|model| AgentModel {
+                    id: model.id.clone(),
+                    name: model.name.clone(),
+                    efforts: model.efforts.clone(),
+                    default_effort: model.default_effort.clone(),
+                })
+                .collect();
+            Some(Agent {
+                id: id.to_owned(),
+                status: agent.status.clone(),
+                can_launch: agent.can_launch,
+                operations: agent.operations.clone().unwrap_or_default(),
+                models: if id == CLAUDE && models.is_empty() {
+                    claude_models()
+                } else {
+                    models
+                },
+            })
+        })
+        .collect()
+}
+
 /// How a plugin's app part stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PartStatus {
@@ -197,7 +261,7 @@ enum Req {
     Render {
         instance: String,
         view: Box<ViewContext>,
-        reply: Reply<Value>,
+        reply: Reply<Drawn>,
     },
     Event {
         instance: String,
@@ -256,7 +320,7 @@ enum Held {
 #[derive(Default)]
 struct Pending {
     next: AtomicU64,
-    renders: Mutex<HashMap<u64, Reply<Value>>>,
+    renders: Mutex<HashMap<u64, Reply<Drawn>>>,
     events: Mutex<HashMap<u64, Reply<Vec<Value>>>>,
 }
 
@@ -277,7 +341,7 @@ impl Pending {
         }
     }
 
-    fn render(&self, id: u64, r: Result<Value, String>) {
+    fn render(&self, id: u64, r: Result<Drawn, String>) {
         if let Some(reply) = self.renders.lock().unwrap().remove(&id) {
             let _ = reply.send(r);
         }
@@ -372,8 +436,9 @@ impl AppParts {
         Ok(())
     }
 
-    /// Tells a running part what changed of its plugin: its settings, its shared values.
+    /// Tells a running part what changed of its plugin: its permissions, its settings, its shared values.
     fn tell(&self, p: &Part, info: &PluginInfo) {
+        *p.ctx.permissions.lock().unwrap() = info.manifest.asks().into();
         let settings = app_settings(info);
         let changed_settings = {
             let mut now = p.ctx.settings.lock().unwrap();
@@ -421,6 +486,12 @@ impl AppParts {
             shared: Mutex::new(info.shared.clone()),
             servers: self.servers.clone(),
             data_dir: data_dir.clone(),
+            permissions: Mutex::new(info.manifest.asks().into()),
+            views: Arc::default(),
+            screens: {
+                let (hub, plugin) = (self.opts.hub.clone(), info.id.clone());
+                Later::new(Arc::new(move |instance, actions| hub.ask(&plugin, &instance, actions)))
+            },
             writes,
             hub: self.opts.hub.clone(),
             waiting: self.waiting.clone(),
@@ -474,10 +545,11 @@ impl AppParts {
         answer
     }
 
-    /// The tree of the view `instance` of `plugin`'s app part, checked (gasho-wasm-host's `tree::check`), as the JSON
-    /// every part's tree comes as: made the first time, then drawn again. The answer comes within [`RENDER_WAIT`] of
+    /// The tree of the view `instance` of `plugin`'s app part, checked (gasho-wasm-host's `views`), as the JSON every
+    /// part's tree comes as, with the revision of its parts: made the first time, then drawn again, once told what it
+    /// shows for changed (`view.update`). The answer comes within [`RENDER_WAIT`] of
     /// the part's start.
-    pub fn render(&self, plugin: &str, instance: &str, view: ViewContext) -> oneshot::Receiver<Result<Value, String>> {
+    pub fn render(&self, plugin: &str, instance: &str, view: ViewContext) -> oneshot::Receiver<Result<Drawn, String>> {
         self.ask(plugin, |reply| Req::Render {
             instance: instance.to_owned(),
             view: Box::new(view),
@@ -658,18 +730,16 @@ impl Job {
                 Ok(p) => p,
                 Err(e) => return format!("component を始められませんでした：{e:#}"),
             };
-            let indices = lifecycle::GuestIndices::new(&pre).and_then(|l| Ok((l, ui::GuestIndices::new(&pre)?)));
-            let (lifecycle_indices, ui_indices) = match indices {
-                Ok(i) => i,
-                Err(e) => return format!("component の形が違います：{e:#}"),
-            };
             let instance = match pre.instantiate_async(&mut store).await {
                 Ok(i) => i,
                 Err(e) => return format!("component を始められませんでした：{}", why(&e)),
             };
-            let guests = lifecycle_indices
-                .load(&mut store, &instance)
-                .and_then(|l| Ok((l, ui_indices.load(&mut store, &instance)?)));
+            let guests = lifecycle::GuestIndices::new(&pre)
+                .and_then(|i| i.load(&mut store, &instance))
+                .and_then(|l| {
+                    let ui = Ui::load(&mut store, &pre, &instance, |s| &mut s.core, ctx.views.clone())?;
+                    Ok((l, ui))
+                });
             let (lifecycle, ui) = match guests {
                 Ok(g) => g,
                 Err(e) => return format!("component の形が違います：{e:#}"),
@@ -749,7 +819,7 @@ fn visible(ctx: &PartCtx, e: PluginError) -> String {
 /// A part's store, serving what is asked of it until it is stopped or traps.
 struct Serve<'p> {
     lifecycle: lifecycle::Guest,
-    ui: ui::Guest,
+    ui: Ui<PartState>,
     watch: Watch,
     exceeded: Arc<AtomicBool>,
     status: Arc<Mutex<PartStatus>>,
@@ -782,8 +852,6 @@ impl Serve<'_> {
                         }
                     }
                     *me.status.lock().unwrap() = PartStatus::Running;
-                    let views: Mutex<HashMap<String, ResourceAny>> = Mutex::new(HashMap::new());
-                    let views = &views;
                     let mut tasks: FuturesUnordered<BoxFuture<'_, Result<(), wasmtime::Error>>> =
                         FuturesUnordered::new();
                     tasks.push(Box::pin(async move {
@@ -811,7 +879,7 @@ impl Serve<'_> {
                                 }
                                 Some(req) => {
                                     if let Some(held) = me.pending.hold(req) {
-                                        tasks.push(Box::pin(me.handle(a, ctx, views, held)));
+                                        tasks.push(Box::pin(me.handle(a, ctx, held)));
                                     }
                                 }
                             },
@@ -826,35 +894,17 @@ impl Serve<'_> {
         }
     }
 
-    async fn handle(
-        &self,
-        a: &Accessor<PartState>,
-        ctx: &PartCtx,
-        views: &Mutex<HashMap<String, ResourceAny>>,
-        held: Held,
-    ) -> Result<(), wasmtime::Error> {
+    async fn handle(&self, a: &Accessor<PartState>, ctx: &PartCtx, held: Held) -> Result<(), wasmtime::Error> {
         let pending = self.pending;
         match held {
             Held::Render { instance, view, id } => {
                 let _g = self.watch.begin(RENDER_LIMIT);
-                let known = views.lock().unwrap().get(&instance).copied();
-                let v = match known {
-                    Some(v) => v,
-                    None => {
-                        let context = a.with(|mut s| s.get().core.table.push(*view))?;
-                        let v = match self.ui.view().call_constructor(a, instance.clone(), context).await {
-                            Ok(v) => v,
-                            Err(e) => {
-                                pending.render(id, Err(self.why(&e)));
-                                return Err(e);
-                            }
-                        };
-                        views.lock().unwrap().insert(instance, v);
-                        v
-                    }
-                };
-                match self.ui.view().call_render(a, v).await {
-                    Ok(t) => pending.render(id, tree::check(&t, false)),
+                if let Err(why) = views::drawn_by(view.app.revision, self.ui.revision()) {
+                    pending.render(id, Err(why));
+                    return Ok(());
+                }
+                match self.ui.render(a, instance, *view).await {
+                    Ok(tree) => pending.render(id, tree.of_view()),
                     Err(e) => {
                         pending.render(id, Err(self.why(&e)));
                         return Err(e);
@@ -863,34 +913,26 @@ impl Serve<'_> {
             }
             Held::Event { instance, event, id } => {
                 let _g = self.watch.begin(HANDLE_LIMIT);
-                let event = match tree::event_from_json(&event) {
+                let event = match Event::read(self.ui.revision(), &event) {
                     Ok(e) => e,
                     Err(why) => {
                         pending.event(id, Err(why));
                         return Ok(());
                     }
                 };
-                let Some(v) = views.lock().unwrap().get(&instance).copied() else {
-                    pending.event(id, Err(NO_VIEW.into()));
-                    return Ok(());
-                };
-                let screen = Screen::default();
-                let actions = screen.clone();
-                let screen = a.with(|mut s| s.get().core.table.push(screen))?;
-                match self.ui.view().call_handle(a, v, event, screen).await {
-                    Ok(r) => pending.event(id, r.map(|()| actions.taken()).map_err(|e| visible(ctx, e))),
+                let screen = Screen::of_event(ctx.permissions.lock().unwrap().clone());
+                let asked = screen.clone();
+                // Its import list has no `github`: it writes to none.
+                match self.ui.handle(a, &instance, event, screen, None).await {
+                    Ok(Some(r)) => pending.event(id, r.map(|()| asked.taken()).map_err(|e| visible(ctx, e))),
+                    Ok(None) => pending.event(id, Err(NO_VIEW.into())),
                     Err(e) => {
                         pending.event(id, Err(self.why(&e)));
                         return Err(e);
                     }
                 }
             }
-            Held::Close { instance } => {
-                let v = views.lock().unwrap().remove(&instance);
-                if let Some(v) = v {
-                    v.resource_drop_concurrent(a).await?;
-                }
-            }
+            Held::Close { instance } => self.ui.close(a, &instance).await?,
         }
         Ok(())
     }
@@ -903,6 +945,7 @@ pub fn app_info(narrow: bool, settings: &Map<String, Value>) -> AppInfo {
         revision: crate::plugin_tree::REVISION,
         narrow,
         settings: Value::Object(settings.clone()).to_string(),
+        ..AppInfo::default()
     }
 }
 
@@ -934,6 +977,7 @@ impl ViewOpen {
             text_after: pick.map(|p| p.after.clone()),
             file_path: self.file_path.clone(),
             attachment: (self.attachment.as_ref()).map(|a| (a.name.clone(), a.url.clone(), a.media_type.clone())),
+            drafts: Vec::new(),
             app: app_info(self.narrow, &self.settings),
         }
     }
@@ -952,6 +996,7 @@ pub fn check_main(file: &str) -> Result<Value, String> {
         }
         fn invalidate(&self, _: &str, _: &str) {}
         fn refresh(&self, _: &str) {}
+        fn ask(&self, _: &str, _: &str, _: Vec<Value>) {}
         fn log(&self, plugin: &str, level: &str, line: &str) {
             eprintln!("plugin {plugin} ({level}): {line}");
         }
@@ -984,10 +1029,10 @@ pub fn check_main(file: &str) -> Result<Value, String> {
             app: app_info(false, &Map::new()),
             ..Default::default()
         };
-        let wait = |r: oneshot::Receiver<Result<Value, String>>| {
+        let wait = |r: oneshot::Receiver<Result<Drawn, String>>| {
             futures::executor::block_on(r).unwrap_or_else(|_| Err(STOPPED.into()))
         };
-        let tree = wait(parts.render("wasm-check", "check", view))?;
+        let tree = wait(parts.render("wasm-check", "check", view))?.tree;
         crate::plugin_tree::Tree::from_json(&tree)?;
         // An event its handler answers without asking the working servers, which wasm-check has none of.
         let event = crate::plugin_tree::event("press", Some("check"), serde_json::json!({"tag": "none"}));

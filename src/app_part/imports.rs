@@ -7,11 +7,10 @@
 //! it (`shared`), and the redraws of its views (`ui-host`). Neither commands nor gh: the person's machine is reached
 //! only through its data-dir (WASI, gasho-wasm-host's sandbox).
 //!
-//! gasho-wasm-host has the bindings of world daemon-plugin only. The interfaces app-plugin shares with it (types,
-//! ui-types, parts, hub, shared, ui-host, and the exports lifecycle and ui) are its; `app-host` and `daemons`, which
-//! only app-plugin (and hub-plugin) import, are put in the linker here, by hand, with the types of the same bindings
-//! (the WIT's: `gasho:plugin/app-host@2.0.0`, `gasho:plugin/daemons@2.0.0`). A component built for the WIT
-//! instantiates only if they are of the WIT's shape (the tests' component, wasm-probe).
+//! gasho-wasm-host has the bindings of worlds daemon-plugin and hub-plugin. The interfaces app-plugin shares with them
+//! are theirs; `app-host`, which only app-plugin imports, is put in the linker here, by hand (the WIT's:
+//! `gasho:plugin/app-host@2.2.0`). A component built for the WIT, or for an older 2.x, instantiates only if it is of
+//! the WIT's shape (the tests' components, wasm-probe).
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -20,10 +19,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::channel::oneshot;
+use gasho_wasm_host::bindings::hub::import::daemons;
 use gasho_wasm_host::bindings::import::types::{LogLevel, MachineInfo, PluginError};
 use gasho_wasm_host::bindings::import::{hub, shared, ui_host};
-use gasho_wasm_host::core::{Core, Session, Worktree};
-use gasho_wasm_host::wasmtime::component::{Accessor, HasData, Linker, Resource, ResourceType};
+use gasho_wasm_host::core::{Agent, AgentModel, CallOptions, Core, Session, WorkingServer, Worktree};
+use gasho_wasm_host::screens::{Later, Screen};
+use gasho_wasm_host::views::Views;
+use gasho_wasm_host::wasmtime::component::{Accessor, HasData, Linker, Resource};
 use gasho_wasm_host::wasmtime::{self, Result, StoreContextMut};
 use gasho_wasm_host::wasmtime_wasi::{WasiCtxView, WasiView};
 use serde_json::{Map, Value};
@@ -38,16 +40,6 @@ const SHARED_WAIT: Duration = Duration::from_secs(10);
 pub const NO_ANSWER: &str = "Gasho サーバーから答えがありませんでした。";
 pub const NOT_SENT: &str = "Gasho サーバーに送れませんでした。";
 const BAD_JSON: &str = "値が JSON ではありません。";
-
-/// A working server as the app part sees it (`daemons.working-server`).
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct WorkingServer {
-    pub id: String,
-    pub name: String,
-    pub online: bool,
-    /// The version of the plugin enabled there; none where it is not.
-    pub plugin_version: Option<String>,
-}
 
 /// What the app part reads of the working servers, as this app last heard of them.
 #[derive(Clone, Debug, Default)]
@@ -66,6 +58,9 @@ pub trait AppHub: Send + Sync + 'static {
     fn invalidate(&self, plugin: &str, instance: &str);
     /// The app part asked for its contributions to be read again.
     fn refresh(&self, plugin: &str);
+    /// The view `instance` asks `actions` of the screen by itself, not as the answer to what the person did (protocol's
+    /// `PluginScreenAction`, in order).
+    fn ask(&self, plugin: &str, instance: &str, actions: Vec<Value>);
     /// Where the app's log goes: a line of the plugin's (its level, its text).
     fn log(&self, plugin: &str, level: &str, line: &str);
 }
@@ -120,6 +115,11 @@ pub struct PartCtx {
     pub shared: Mutex<Map<String, Value>>,
     pub servers: Arc<Mutex<Servers>>,
     pub data_dir: PathBuf,
+    /// Those of gasho-plugin.json: some of what it asks of a screen needs one.
+    pub permissions: Mutex<Arc<[String]>>,
+    pub views: Arc<Views>,
+    /// What it asks of its views' screens once their handlers have answered.
+    pub screens: Arc<Later>,
     /// Its methods of kind "write" (gasho-plugin.json `methods`): a call of one says what it does, for the log.
     pub writes: HashSet<String>,
     pub hub: Arc<dyn AppHub>,
@@ -154,7 +154,7 @@ fn level_name(level: LogLevel) -> &'static str {
     }
 }
 
-/// The interface of `name` in package gasho:plugin@2.0.0, as the linker names it.
+/// The interface of `name` in package gasho:plugin, as the linker names it.
 fn iface(name: &str) -> String {
     format!("gasho:plugin/{name}@{}.0", gasho_wasm_host::API)
 }
@@ -168,8 +168,8 @@ pub fn linker(engine: &wasmtime::Engine) -> Result<Linker<PartState>> {
     shared::add_to_linker::<PartState, PartData>(&mut l, get)?;
     hub::add_to_linker::<PartState, PartData>(&mut l, get)?;
     ui_host::add_to_linker::<PartState, PartData>(&mut l, get)?;
+    daemons::add_to_linker::<PartState, PartData>(&mut l, get)?;
     app_host(&mut l)?;
-    daemons(&mut l)?;
     Ok(l)
 }
 
@@ -206,76 +206,147 @@ fn app_host(l: &mut Linker<PartState>) -> Result<()> {
 
 // ---- daemons ----
 
-fn daemons(l: &mut Linker<PartState>) -> Result<()> {
-    let mut i = l.instance(&iface("daemons"))?;
-    i.resource(
-        "working-server",
-        ResourceType::host::<WorkingServer>(),
-        |mut s: StoreContextMut<'_, PartState>, rep| {
-            s.data_mut()
-                .core
-                .table
-                .delete(Resource::<WorkingServer>::new_own(rep))?;
-            Ok(())
-        },
-    )?;
-    i.func_wrap(
-        "[method]working-server.machine",
-        |mut s: StoreContextMut<'_, PartState>, (w,): (Resource<WorkingServer>,)| {
-            let w = s.data_mut().core.table.get(&w)?;
-            Ok((MachineInfo {
-                id: w.id.clone(),
-                name: w.name.clone(),
-            },))
-        },
-    )?;
-    i.func_wrap(
-        "[method]working-server.online",
-        |mut s: StoreContextMut<'_, PartState>, (w,): (Resource<WorkingServer>,)| {
-            Ok((s.data_mut().core.table.get(&w)?.online,))
-        },
-    )?;
-    i.func_wrap(
-        "[method]working-server.plugin-version",
-        |mut s: StoreContextMut<'_, PartState>, (w,): (Resource<WorkingServer>,)| {
-            Ok((s.data_mut().core.table.get(&w)?.plugin_version.clone(),))
-        },
-    )?;
-    i.func_wrap("all", |mut s: StoreContextMut<'_, PartState>, (): ()| {
-        let servers = s.data().ctx.servers.lock().unwrap().servers.clone();
-        let table = &mut s.data_mut().core.table;
-        let out = servers
-            .into_iter()
-            .map(|w| table.push(w))
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        Ok((out,))
-    })?;
-    i.func_wrap("sessions", |mut s: StoreContextMut<'_, PartState>, (): ()| {
-        let sessions = s.data().ctx.servers.lock().unwrap().sessions.clone();
-        let table = &mut s.data_mut().core.table;
-        let out = sessions
-            .into_iter()
-            .map(|x| table.push(x))
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        Ok((out,))
-    })?;
-    i.func_wrap("worktrees", |mut s: StoreContextMut<'_, PartState>, (): ()| {
-        let worktrees = s.data().ctx.servers.lock().unwrap().worktrees.clone();
-        let table = &mut s.data_mut().core.table;
-        let out = worktrees
-            .into_iter()
-            .map(|x| table.push(x))
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        Ok((out,))
-    })?;
-    i.func_wrap_concurrent(
-        "call",
-        |a: &Accessor<PartState>, (machine, method, params): (String, String, String)| {
-            let ctx = a.with(|mut x| x.data_mut().ctx.clone());
-            Box::pin(async move { Ok((call(&ctx, machine, method, params).await,)) })
-        },
-    )?;
-    Ok(())
+impl daemons::Host for PartState {
+    fn all(&mut self) -> Result<Vec<Resource<WorkingServer>>> {
+        let all = self.ctx.servers.lock().unwrap().servers.clone();
+        all.into_iter().map(|w| Ok(self.core.table.push(w)?)).collect()
+    }
+
+    fn sessions(&mut self) -> Result<Vec<Resource<Session>>> {
+        let all = self.ctx.servers.lock().unwrap().sessions.clone();
+        all.into_iter().map(|s| Ok(self.core.table.push(s)?)).collect()
+    }
+
+    fn worktrees(&mut self) -> Result<Vec<Resource<Worktree>>> {
+        let all = self.ctx.servers.lock().unwrap().worktrees.clone();
+        all.into_iter().map(|w| Ok(self.core.table.push(w)?)).collect()
+    }
+}
+
+impl daemons::HostWorkingServer for PartState {
+    fn machine(&mut self, w: Resource<WorkingServer>) -> Result<MachineInfo> {
+        let w = self.core.table.get(&w)?;
+        Ok(MachineInfo {
+            id: w.id.clone(),
+            name: w.name.clone(),
+        })
+    }
+
+    fn online(&mut self, w: Resource<WorkingServer>) -> Result<bool> {
+        Ok(self.core.table.get(&w)?.online)
+    }
+
+    fn plugin_version(&mut self, w: Resource<WorkingServer>) -> Result<Option<String>> {
+        Ok(self.core.table.get(&w)?.plugin_version.clone())
+    }
+
+    fn agents(&mut self, w: Resource<WorkingServer>) -> Result<Vec<Resource<Agent>>> {
+        let all = self.core.table.get(&w)?.agents.clone();
+        all.into_iter().map(|a| Ok(self.core.table.push(a)?)).collect()
+    }
+
+    fn profiles(&mut self, w: Resource<WorkingServer>) -> Result<Vec<String>> {
+        Ok(self.core.table.get(&w)?.profiles.clone())
+    }
+
+    fn drop(&mut self, w: Resource<WorkingServer>) -> Result<()> {
+        self.core.table.delete(w)?;
+        Ok(())
+    }
+}
+
+impl daemons::HostAgent for PartState {
+    fn id(&mut self, a: Resource<Agent>) -> Result<String> {
+        Ok(self.core.table.get(&a)?.id.clone())
+    }
+
+    fn status(&mut self, a: Resource<Agent>) -> Result<String> {
+        Ok(self.core.table.get(&a)?.status.clone())
+    }
+
+    fn can_launch(&mut self, a: Resource<Agent>) -> Result<bool> {
+        Ok(self.core.table.get(&a)?.can_launch)
+    }
+
+    fn operations(&mut self, a: Resource<Agent>) -> Result<Vec<String>> {
+        Ok(self.core.table.get(&a)?.operations.clone())
+    }
+
+    fn models(&mut self, a: Resource<Agent>) -> Result<Vec<Resource<AgentModel>>> {
+        let all = self.core.table.get(&a)?.models.clone();
+        all.into_iter().map(|m| Ok(self.core.table.push(m)?)).collect()
+    }
+
+    fn drop(&mut self, a: Resource<Agent>) -> Result<()> {
+        self.core.table.delete(a)?;
+        Ok(())
+    }
+}
+
+impl daemons::HostAgentModel for PartState {
+    fn id(&mut self, m: Resource<AgentModel>) -> Result<String> {
+        Ok(self.core.table.get(&m)?.id.clone())
+    }
+
+    fn name(&mut self, m: Resource<AgentModel>) -> Result<String> {
+        Ok(self.core.table.get(&m)?.name.clone())
+    }
+
+    fn efforts(&mut self, m: Resource<AgentModel>) -> Result<Vec<String>> {
+        Ok(self.core.table.get(&m)?.efforts.clone())
+    }
+
+    fn default_effort(&mut self, m: Resource<AgentModel>) -> Result<Option<String>> {
+        Ok(self.core.table.get(&m)?.default_effort.clone())
+    }
+
+    fn drop(&mut self, m: Resource<AgentModel>) -> Result<()> {
+        self.core.table.delete(m)?;
+        Ok(())
+    }
+}
+
+impl daemons::HostCallOptions for PartState {
+    fn new(&mut self) -> Result<Resource<CallOptions>> {
+        Ok(self.core.table.push(CallOptions::default())?)
+    }
+
+    fn set_summary(&mut self, o: Resource<CallOptions>, summary: String) -> Result<()> {
+        self.core.table.get_mut(&o)?.summary = Some(summary);
+        Ok(())
+    }
+
+    fn set_timeout_ms(&mut self, o: Resource<CallOptions>, ms: u32) -> Result<()> {
+        self.core.table.get_mut(&o)?.timeout_ms = Some(ms);
+        Ok(())
+    }
+
+    fn drop(&mut self, o: Resource<CallOptions>) -> Result<()> {
+        self.core.table.delete(o)?;
+        Ok(())
+    }
+}
+
+impl<T: Send + 'static> daemons::HostWithStore<T> for PartData {
+    async fn call_with(
+        accessor: &Accessor<T, Self>,
+        machine: String,
+        method: String,
+        params: String,
+        options: Resource<CallOptions>,
+    ) -> Result<std::result::Result<String, PluginError>> {
+        let options = accessor.with(|mut a| a.get().core.table.delete(options))?;
+        Ok(call(&ctx_of(accessor), machine, method, params, options).await)
+    }
+
+    async fn call(
+        accessor: &Accessor<T, Self>,
+        machine: String,
+        method: String,
+        params: String,
+    ) -> Result<std::result::Result<String, PluginError>> {
+        Ok(call(&ctx_of(accessor), machine, method, params, CallOptions::default()).await)
+    }
 }
 
 /// A method of the plugin's daemon part on `machine` (or of its hub part, with none), through gasho-hub with the
@@ -285,11 +356,13 @@ pub async fn call(
     machine: String,
     method: String,
     params: String,
+    options: CallOptions,
 ) -> std::result::Result<String, PluginError> {
     let Ok(params) = serde_json::from_str::<Value>(&params) else {
         return Err(PluginError::User(BAD_JSON.into()));
     };
-    let summary = ctx.writes.contains(&method).then(|| format!("{}：{method}", ctx.name));
+    let written = || ctx.writes.contains(&method).then(|| format!("{}：{method}", ctx.name));
+    let summary = options.summary.or_else(written);
     let (request_id, answer) = ctx.waiting.ask();
     let sent = ctx.hub.send(ClientToHub::PluginRequest {
         request_id: request_id.clone(),
@@ -304,7 +377,8 @@ pub async fn call(
         ctx.waiting.forget(&request_id);
         return Err(PluginError::User(if why.is_empty() { NOT_SENT.into() } else { why }));
     }
-    match tokio::time::timeout(CALL_WAIT, answer).await {
+    let wait = (options.timeout_ms).map_or(CALL_WAIT, |ms| Duration::from_millis(ms.into()).min(CALL_WAIT));
+    match tokio::time::timeout(wait, answer).await {
         Ok(Ok(Ok(v))) => Ok(v.to_string()),
         Ok(Ok(Err(why))) => Err(PluginError::User(why)),
         Ok(Err(_)) => Err(PluginError::User(NO_ANSWER.into())),
@@ -331,7 +405,7 @@ impl<T: Send + 'static> hub::HostWithStore<T> for PartData {
     ) -> impl Future<Output = Result<std::result::Result<String, PluginError>>> + Send {
         let ctx = ctx_of(accessor);
         // With no machine, plugin.request goes to the hub part (4rtofl/Gasho.Epic#1176).
-        async move { Ok(call(&ctx, String::new(), method, params).await) }
+        async move { Ok(call(&ctx, String::new(), method, params, CallOptions::default()).await) }
     }
 }
 
@@ -396,5 +470,14 @@ impl ui_host::Host for PartState {
     fn refresh(&mut self) -> Result<()> {
         self.ctx.hub.refresh(&self.ctx.id);
         Ok(())
+    }
+
+    fn screen_of(&mut self, instance: String) -> Result<Option<Resource<Screen>>> {
+        if !self.ctx.views.has(&instance) {
+            return Ok(None);
+        }
+        let permissions = self.ctx.permissions.lock().unwrap().clone();
+        let screen = Screen::of_view(instance, self.ctx.screens.clone(), permissions);
+        Ok(Some(self.core.table.push(screen)?))
     }
 }

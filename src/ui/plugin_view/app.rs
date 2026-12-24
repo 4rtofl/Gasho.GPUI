@@ -24,8 +24,17 @@ use super::{NO_ANSWER, plugin};
 /// What an app part says to the screen.
 enum Said {
     Send(Box<ClientToHub>),
-    Invalidate { plugin: String, instance: String },
+    Invalidate {
+        plugin: String,
+        instance: String,
+    },
     Refresh(String),
+    /// What a view asks of the screen by itself.
+    Ask {
+        plugin: String,
+        instance: String,
+        actions: Vec<Value>,
+    },
 }
 
 /// The app parts' way to the screen.
@@ -47,6 +56,14 @@ impl AppHub for UiHub {
 
     fn refresh(&self, plugin: &str) {
         let _ = self.0.unbounded_send(Said::Refresh(plugin.into()));
+    }
+
+    fn ask(&self, plugin: &str, instance: &str, actions: Vec<Value>) {
+        let _ = self.0.unbounded_send(Said::Ask {
+            plugin: plugin.into(),
+            instance: instance.into(),
+            actions,
+        });
     }
 
     fn log(&self, plugin: &str, level: &str, line: &str) {
@@ -223,7 +240,7 @@ impl Root {
         }
         let instance = instance.to_owned();
         cx.spawn(async move |root, cx| {
-            let tree = within(answer, RENDER_WAIT, cx).await;
+            let tree = within(answer, RENDER_WAIT, cx).await.map(|drawn| drawn.tree);
             root.update(cx, |root, cx| root.plugin_tree_said(&instance, n, tree, cx))
                 .ok();
         })
