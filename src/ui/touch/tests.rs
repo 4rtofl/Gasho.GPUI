@@ -353,10 +353,10 @@ fn with_popover(app: &mut TestAppContext, touch: bool, popover: Popover) -> (Ent
     match popover {
         // A chat's, where the others are a session's.
         Popover::EffortSlider => session["profile"] = json!("chat"),
-        // After why the session waits, on its line.
+        // After why the session waits, on its line: from there it runs out at the right.
         Popover::Repos => {
             session["status"] = json!("waiting");
-            session["waitingFor"] = json!("permission prompt");
+            session["waitingFor"] = json!("ほかの作業が終わるまで");
             session["repos"] = json!(many(&repo));
         }
         _ => {}
