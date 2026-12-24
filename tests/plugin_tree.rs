@@ -10,8 +10,8 @@
 #![cfg(feature = "canary")]
 
 use gasho_gpui::plugin_tree::{
-    BAD_TREE, Drawn, PARTS, Part, TimeFormat, Tree, UNKNOWN_PART, ViewState, drawn, event, folded, number_text,
-    time_changes, time_text as time_said,
+    BAD_TREE, Drawn, Dropped, PARTS, Part, SessionRef, TimeFormat, Tree, UNKNOWN_PART, ViewState, WorktreeRef, drawn,
+    event, folded, number_text, time_changes, time_text as time_said,
 };
 use serde_json::{Value, json};
 
@@ -407,6 +407,79 @@ fn a_card_moved_on_a_board_sends_the_move() {
             json!({"action": "move", "key": "bd", "value": {"tag": "move", "val": {"card": "c1", "fromColumn": "todo", "toColumn": "done", "index": 0}}})
         )
     );
+}
+
+/// 4rtofl/Gasho.GPUI#841 (8): the place of a card carried to is told among the others of its column.
+#[test]
+fn a_card_carried_is_among_the_others_of_the_column_it_is_over() {
+    let card = |key: &str| {
+        keyed(
+            "text",
+            json!({"text": key, "style": "normal", "tone": "neutral", "maxLines": null, "selectable": false}),
+            key,
+        )
+    };
+    let columns = json!([{"id": "x", "title": "x", "cards": [0, 1]}, {"id": "y", "title": "y", "cards": [2]}]);
+    let t = tree(vec![
+        card("a"),
+        card("b"),
+        card("c"),
+        keyed("board", json!({"columns": columns, "onMove": "move"}), "bd"),
+    ]);
+    assert_eq!((t.card_at(3, "b"), t.card_at(3, "z")), (Some((0, 1)), None));
+    assert_eq!(t.cards_with(3, "a", (1, 1)), [vec![1], vec![2, 0]]);
+    assert_eq!(t.cards_with(3, "a", (1, 9)), [vec![1], vec![2, 0]]);
+    assert_eq!(t.cards_with(3, "a", (0, 1)), [vec![1, 0], vec![2]]);
+    assert_eq!(t.cards_with(3, "z", (0, 0)), [vec![0, 1], vec![2]]);
+}
+
+/// 4rtofl/Gasho.GPUI#841 (9): what is dropped in a group is told by what it is.
+#[test]
+fn what_is_dropped_in_a_group_sends_the_drop() {
+    let group = |on_drop: Value| {
+        tree(vec![keyed(
+            "group",
+            json!({"id": "g1", "title": "g", "icon": null, "collapsed": false, "children": [], "onDrop": on_drop}),
+            "g",
+        )])
+    };
+    let session = Dropped::Session(SessionRef {
+        machine: "m".into(),
+        session_id: "s".into(),
+    });
+    let worktree = Dropped::Worktree(WorktreeRef {
+        machine: "m".into(),
+        path: "/w".into(),
+    });
+    let sent = |dropped: Value| Some(json!({"action": "put", "key": "g", "value": {"tag": "drop", "val": dropped}}));
+    let t = group(json!("put"));
+    assert_eq!(
+        ViewState::drop_event(&t, 0, &session),
+        sent(json!({"tag": "session", "val": {"machine": "m", "sessionId": "s"}}))
+    );
+    assert_eq!(
+        ViewState::drop_event(&t, 0, &worktree),
+        sent(json!({"tag": "worktree", "val": {"machine": "m", "path": "/w"}}))
+    );
+    assert_eq!(ViewState::drop_event(&group(Value::Null), 0, &session), None);
+}
+
+/// A view shows one conversation: that its first `transcript` or `message-input` names.
+#[test]
+fn a_view_shows_the_conversation_it_names_first() {
+    let session = |id: &str| json!({"machine": "m", "sessionId": id});
+    let input = |id: &str| node("message-input", json!({"session": session(id), "placeholder": null}));
+    let t = tree(vec![
+        node("transcript", session("2")),
+        input("1"),
+        node("transcript", session("1")),
+        input("1"),
+        column(&[1, 0, 2, 3]),
+    ]);
+    let talk = t.talk().unwrap();
+    assert_eq!(talk.session.session_id, "1");
+    assert_eq!((talk.transcript, talk.input), (Some(2), Some(1)));
+    assert_eq!(tree(vec![text("なし")]).talk(), None);
 }
 
 /// 4rtofl/Gasho.GPUI#840 (11): a form sends its own fields, and not those of a form in it.

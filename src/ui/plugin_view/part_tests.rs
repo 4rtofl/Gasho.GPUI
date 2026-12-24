@@ -19,11 +19,11 @@ use super::PluginView;
 use super::tests::{bubble_open, button, control, draws, in_bubble, invalidate, says, window, written};
 
 /// The part `tag` of `val`, kept by `key`.
-fn part(key: &str, tag: &str, val: Value) -> Value {
+pub(super) fn part(key: &str, tag: &str, val: Value) -> Value {
     json!({"key": key, "part": {"tag": tag, "val": val}})
 }
 
-fn text(key: &str, text: &str) -> Value {
+pub(super) fn text(key: &str, text: &str) -> Value {
     part(
         key,
         "text",
@@ -32,11 +32,11 @@ fn text(key: &str, text: &str) -> Value {
 }
 
 /// A tree of `nodes`, the last of them its root.
-fn of(nodes: &[Value]) -> Value {
+pub(super) fn of(nodes: &[Value]) -> Value {
     json!({"nodes": nodes})
 }
 
-fn column(key: &str, children: impl IntoIterator<Item = usize>) -> Value {
+pub(super) fn column(key: &str, children: impl IntoIterator<Item = usize>) -> Value {
     let children: Vec<usize> = children.into_iter().collect();
     part(
         key,
@@ -46,7 +46,7 @@ fn column(key: &str, children: impl IntoIterator<Item = usize>) -> Value {
 }
 
 /// The bubble open on a view of the plugin p that shows `shown`.
-fn showing(
+pub(super) fn showing(
     root: &Entity<Root>,
     sent: &impl Fn() -> Option<Value>,
     shown: Value,
@@ -59,7 +59,7 @@ fn showing(
 }
 
 /// Its part draws the view again: `shown`.
-fn shows(
+pub(super) fn shows(
     root: &Entity<Root>,
     view: &Entity<PluginView>,
     sent: &impl Fn() -> Option<Value>,
@@ -72,7 +72,11 @@ fn shows(
 }
 
 /// The event sent, answered: its action and its value.
-fn event(root: &Entity<Root>, sent: &impl Fn() -> Option<Value>, cx: &mut VisualTestContext) -> (String, Value) {
+pub(super) fn event(
+    root: &Entity<Root>,
+    sent: &impl Fn() -> Option<Value>,
+    cx: &mut VisualTestContext,
+) -> (String, Value) {
     let wire = sent().expect("an event is sent");
     assert_eq!(wire["type"], "plugin.view.event", "{wire}");
     says(
@@ -87,7 +91,7 @@ fn event(root: &Entity<Root>, sent: &impl Fn() -> Option<Value>, cx: &mut Visual
     )
 }
 
-fn click(root: &Entity<Root>, at: Bounds<Pixels>, cx: &mut VisualTestContext) {
+pub(super) fn click(root: &Entity<Root>, at: Bounds<Pixels>, cx: &mut VisualTestContext) {
     cx.simulate_click(at.center(), Modifiers::none());
     redraw(root, cx);
 }

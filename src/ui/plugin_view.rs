@@ -29,6 +29,8 @@
 //! a list open in a view first ([`PluginView::close_inner`]).
 
 mod bubble;
+#[cfg(all(test, target_os = "linux"))]
+mod embed_tests;
 mod layer;
 #[cfg(all(test, target_os = "linux"))]
 mod part_tests;
