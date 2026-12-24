@@ -18,7 +18,7 @@ use super::super::tab_stops::session_tests::redraw;
 use super::super::{INPUT, Root, Route, terminal, trial};
 use super::PluginView;
 use super::part_tests::{click, column, event, of, part, showing, shows, text};
-use super::tests::{bubble_open, control, draws, kept_by, says, window, written};
+use super::tests::{bubble_open, control, draws, kept_by, opened, place_wide, says, window, written};
 
 const KINDS: [&str; 9] = [
     "plugin.view.render",
@@ -639,6 +639,37 @@ fn message_input_2(key: &str, more: Value) -> Value {
         val[name] = value.clone();
     }
     part(key, "message-input", val)
+}
+
+/// 4rtofl/Gasho.GPUI#851 (22): where there is more room, the rows of a conversation and the message box are 768 px wide, in
+/// the middle.
+#[gpui::test]
+fn a_conversation_and_its_message_box_are_in_a_column(app: &mut TestAppContext) {
+    let (root, cx, sent) = embedding(app);
+    let view = opened(&root, "p", cx);
+    let nodes = [
+        on_session("c", "transcript", "s2"),
+        message_input_2("i", json!({})),
+        column("all", 0..2),
+    ];
+    draws(&root, &next(&sent, "plugin.view.render"), of_2(&nodes), cx);
+    let get = next(&sent, "transcript.get");
+    assert_eq!(get["sessionId"], "s2");
+    says(&root, page("s2", &[said("a", "assistant", "直しました")], 0, 1), cx);
+    // Its left edge in the window, 1200 px wide, whose right side it is at; and how wide what is in it is.
+    for (width, wide) in [(1000., 768.), (400., 400.)] {
+        place_wide(&root, &view, width, cx);
+        place_wide(&root, &view, width, cx);
+        let left = px(1200. - width + (width - wide) / 2.);
+        let box_ = control(&view, "field", "i", cx);
+        assert_eq!((box_.left(), box_.size.width), (left, px(wide)));
+        let row = cx.debug_bounds("talk-row-0").expect("the row is drawn");
+        if wide < width {
+            assert_eq!((row.left(), row.size.width), (left, px(wide)));
+        } else {
+            assert!(row.left() > left && row.right() < px(1200.));
+        }
+    }
 }
 
 /// The next event sent: its action, its node's key and its value.
