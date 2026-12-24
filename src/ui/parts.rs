@@ -591,6 +591,8 @@ struct ConversationKey {
     chat_text_size: u16,
     sent_prompts: bool,
     sent_highlight: Option<usize>,
+    /// An image is open over the whole window: the pill of the messages sent is not drawn.
+    viewing: bool,
     composer_height: Pixels,
     files: Files,
     /// The work going on, laid out under the transcript: whether it says how long it has been going on or how many
@@ -641,6 +643,7 @@ impl Root {
             chat_text_size: self.chat_text_size,
             sent_prompts: self.popover == Some(Popover::SentPrompts),
             sent_highlight: detail.sent_highlight,
+            viewing: detail.viewing(),
             composer_height: detail.composer_height,
             files: Files {
                 narrow: self.sidebar.narrow,

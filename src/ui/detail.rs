@@ -1387,6 +1387,7 @@ fn render_sent_prompts(
     let center = detail.sent_center.clone();
     let root = cx.entity().downgrade();
     let stop = detail.over.stop("sent-prompts", cx);
+    let viewing = detail.viewing();
     // The scroll handle has the current frame's row bounds only after the scroll box's prepaint.
     gpui::canvas(
         move |bounds, window, cx| {
@@ -1408,6 +1409,11 @@ fn render_sent_prompts(
                 });
             }
             let (said, shown) = pill_said(reading.map(|i| sent[i].label.clone()), window);
+            // Deferred, it would be drawn over the image open over the window. What it says is kept meanwhile, for it
+            // to be back at once as the image closes.
+            if viewing {
+                return;
+            }
             // Shown only once it has come in.
             let active = reading.filter(|_| shown);
 
