@@ -12,8 +12,8 @@
 
 use gasho_gpui::plugin::{PartKind, PluginInfo};
 use gasho_gpui::plugin_views::{
-    AnswerPick, Events, NO_PART, Renders, ScreenAction, Source, ViewAttachment, ViewFor, ViewKey, ViewOpen, ViewParts,
-    contributed, no_part, slot, sources,
+    AnswerPick, DrawnOn, Events, NO_PART, Renders, ScreenAction, Source, ViewAttachment, ViewFor, ViewKey, ViewOpen,
+    ViewParts, contributed, drawn_on, no_part, slot, sources,
 };
 use gasho_gpui::state::MachineInfo;
 use serde_json::{Value, json};
@@ -399,4 +399,97 @@ fn a_view_is_opened_with_what_its_place_gives() {
     other.params.insert("run".into(), "8".into());
     assert_ne!(ViewKey::new("p", &other), key);
     assert_ne!(ViewKey::new("q", &open), key);
+}
+
+/// A plugin whose page has `more`, with the parts `wasm`; its daemon part runs on m1 and m2.
+fn with_page(more: Value, wasm: Value) -> PluginInfo {
+    let mut page = json!({"id": "board", "label": "かんばん"});
+    page.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+    let mut parts = json!({"api": "2.0", "contributes": {"page": [page]}});
+    parts.as_object_mut().unwrap().extend(wasm.as_object().unwrap().clone());
+    info(json!({
+        "hub": {"state": "running"},
+        "manifest": {"id": "kanban", "name": "かんばん", "version": "1.0.0", "api": "1.21", "wasm": parts},
+    }))
+}
+
+/// Where a plugin's page is drawn.
+fn page_on(info: &PluginInfo, machines: &[MachineInfo]) -> DrawnOn {
+    let c = &contributed(std::slice::from_ref(info), "page", true)[0];
+    drawn_on(info, &c.contribution, c.place_part, machines)
+}
+
+/// 4rtofl/Gasho.GPUI#843 (7): a page belongs to the hub part, which draws it with no working server; of a plugin with
+/// none, to the daemon part.
+#[test]
+fn a_page_is_the_hub_part_s_or_the_daemon_part_s_of_a_plugin_with_no_hub_part() {
+    let both = json!({"hub": "hub.wasm", "daemon": "daemon.wasm"});
+    let hub = with_page(json!({}), both.clone());
+    assert_eq!(page_on(&hub, &machines()), DrawnOn::Once);
+    assert_eq!(page_on(&hub, &[]), DrawnOn::Once);
+    let c = &contributed(std::slice::from_ref(&hub), "page", true)[0];
+    assert_eq!(
+        sources(&hub, &c.contribution, c.place_part, true, &[], None),
+        [Source::Hub]
+    );
+
+    let on_both = DrawnOn::Machines {
+        machines: vec!["m1".into(), "m2".into()],
+        each: false,
+    };
+    let daemon = with_page(json!({}), json!({"daemon": "daemon.wasm"}));
+    assert_eq!(page_on(&daemon, &machines()), on_both);
+    // So is one whose hub part does not run, of those its parts name.
+    let mut fallen = with_page(json!({"parts": ["hub", "daemon"]}), both);
+    fallen.hub = None;
+    assert_eq!(page_on(&fallen, &machines()), on_both);
+}
+
+/// 4rtofl/Gasho.GPUI#843 (8): the daemon part's page is drawn on the working server picked, or on each, of those
+/// connected that run it.
+#[test]
+fn a_daemon_part_s_page_is_drawn_on_the_working_servers_that_run_it() {
+    let daemon = json!({"daemon": "daemon.wasm"});
+    for (machines_of, each) in [
+        (json!({"machines": "pick"}), false),
+        (json!({"machines": "each"}), true),
+    ] {
+        let i = with_page(machines_of, daemon.clone());
+        let mut on = machines();
+        assert_eq!(
+            page_on(&i, &on),
+            DrawnOn::Machines {
+                machines: vec!["m1".into(), "m2".into()],
+                each
+            }
+        );
+        on[0].connected = false;
+        assert_eq!(
+            page_on(&i, &on),
+            DrawnOn::Machines {
+                machines: vec!["m2".into()],
+                each
+            }
+        );
+        on[1].connected = false;
+        assert_eq!(page_on(&i, &on), DrawnOn::Once, "none runs it: its view says so");
+    }
+    // The view of one working server is asked of it alone, and told apart from another's.
+    let i = with_page(json!({}), daemon);
+    let c = &contributed(std::slice::from_ref(&i), "page", true)[0];
+    let on = |machine: &str| ViewOpen {
+        slot: "page".into(),
+        view_for: ViewFor::On {
+            machine: machine.into(),
+        },
+        ..ViewOpen::default()
+    };
+    let machine = on("m2").view_for.machine().map(str::to_owned);
+    assert_eq!(
+        sources(&i, &c.contribution, c.place_part, true, &machines(), machine.as_deref()),
+        [Source::Daemon("m2".into())]
+    );
+    assert_ne!(ViewKey::new("kanban", &on("m1")), ViewKey::new("kanban", &on("m2")));
+    let wire = on("m2").to_json();
+    assert!(wire.get("sessionId").is_none() && wire.get("worktree").is_none());
 }

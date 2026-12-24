@@ -21,6 +21,8 @@ use super::super::tests::hub_event;
 use super::super::{INPUT, Route};
 use super::*;
 
+mod pages;
+
 const KINDS: [&str; 4] = [
     "plugin.view.render",
     "plugin.view.event",
