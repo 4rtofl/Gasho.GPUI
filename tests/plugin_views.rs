@@ -13,7 +13,7 @@
 use gasho_gpui::plugin::{PartKind, PluginInfo};
 use gasho_gpui::plugin_host::Ran;
 use gasho_gpui::plugin_views::{
-    AnswerPick, DrawnOn, Events, Moves, NO_PART, Notice, NoticeButton, Renders, ScreenAction, Source, Tone,
+    AnswerPick, DrawnOn, Events, Moves, NO_PART, Notice, NoticeButton, Renders, ScreenAction, Source, Told, Tone,
     ViewAttachment, ViewFor, ViewKey, ViewOpen, ViewParts, contributed, drawn_on, latest_reply, no_part, slot, sources,
 };
 use gasho_gpui::state::MachineInfo;
@@ -209,31 +209,38 @@ fn a_view_told_to_be_drawn_again_while_it_is_being_is_asked_once_more() {
     assert_eq!(renders.answered(4), Some(false));
 }
 
-/// 4rtofl/Gasho.GPUI#846 の完了の条件 9：1 回めの答えが来るまで、次の押しは届かない。打った字は、順に届く。
+/// 4rtofl/Gasho.GPUI#846 の完了の条件 9・4rtofl/Gasho.GPUI#851 の完了の条件 12：同じ部品の 1 回めの答えが来るまで、次の
+/// 押しは届かない。別の部品の押しと打った字は、順に届く。
 #[test]
-fn a_press_is_none_until_the_one_before_it_is_answered_and_what_changed_waits_its_turn() {
+fn a_part_pressed_again_is_none_until_it_is_answered_and_the_others_wait_their_turn() {
     let press = |key: &str| json!({"action": "press", "key": key});
     let typed = |text: &str| json!({"action": "typed", "key": "f", "value": {"tag": "text", "val": text}});
+    let told = |of: &str, press: bool| Some(Told { of: of.into(), press });
     let mut events = Events::default();
-    assert!(events.press(press("a")));
-    assert!(!events.press(press("a")), "not sent yet, and pressed again");
+    assert!(events.press("a", press("a")));
+    assert!(!events.press("a", press("a")), "not sent yet, and pressed again");
     assert_eq!(events.next_to_send(), Some((1, press("a"))));
-    assert!(events.pressing());
-    assert!(!events.press(press("a")) && !events.press(press("b")));
+    assert!(events.pressing() && events.waits("a") && !events.waits("b"));
+    assert!(!events.press("a", press("a")));
+    // Another part's is taken, and goes after it.
+    assert!(events.press("b", press("b")) && !events.press("b", press("b")));
+    assert_eq!(events.pressed(), ["a", "b"].map(str::to_owned).into());
     // What is typed meanwhile is kept, the newest of the field's alone.
-    events.change(typed("あ"));
-    events.change(typed("ああ"));
+    events.change("f", typed("あ"));
+    events.change("f", typed("ああ"));
     assert_eq!(events.next_to_send(), None, "one at a time");
-    assert!(!events.answered(9));
-    assert!(events.answered(1));
-    assert!(!events.pressing());
-    assert_eq!(events.next_to_send(), Some((2, typed("ああ"))));
+    assert_eq!(events.answered(9), None);
+    assert_eq!(events.answered(1), told("a", true));
+    assert!(!events.waits("a") && events.waits("b"));
+    assert_eq!(events.next_to_send(), Some((2, press("b"))));
+    assert_eq!(events.answered(2), told("b", true));
+    assert_eq!(events.next_to_send(), Some((3, typed("ああ"))));
     // A field left by pressing a button says its text first, and the press goes after it.
     assert!(!events.pressing(), "what changed holds no button up");
-    assert!(events.press(press("b")));
+    assert!(events.press("b", press("b")));
     assert_eq!(events.next_to_send(), None);
-    assert!(events.answered(2));
-    assert_eq!(events.next_to_send(), Some((3, press("b"))));
+    assert_eq!(events.answered(3), told("f", false));
+    assert_eq!(events.next_to_send(), Some((4, press("b"))));
     events.lost();
     assert!(!events.pressing());
     assert_eq!(events.next_to_send(), None);
@@ -837,15 +844,15 @@ fn the_tabs_of_a_worktree_are_read_from_a_tree() {
 #[test]
 fn what_changed_waits_for_a_part_that_is_away() {
     let mut events = Events::default();
-    events.change(json!({"action": "typed", "key": "f", "value": 1}));
-    assert!(events.press(json!({"action": "go"})));
+    events.change("f", json!({"action": "typed", "key": "f", "value": 1}));
+    assert!(events.press("b", json!({"action": "go"})));
     assert_eq!(
         events.next_to_send(),
         Some((1, json!({"action": "typed", "key": "f", "value": 1})))
     );
     events.interrupted();
     assert!(!events.pressing());
-    events.change(json!({"action": "typed", "key": "f", "value": 2}));
+    events.change("f", json!({"action": "typed", "key": "f", "value": 2}));
     assert_eq!(
         events.next_to_send(),
         Some((2, json!({"action": "typed", "key": "f", "value": 2})))

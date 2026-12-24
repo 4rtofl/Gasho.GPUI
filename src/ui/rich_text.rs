@@ -89,6 +89,16 @@ pub type PeekContent = Rc<dyn Fn(&GitHubRefKey, &mut Window, &mut App) -> AnyEle
 /// A card opened: the numbers to read, its own first, then the others of the text.
 pub type PeekOpened = Rc<dyn Fn(Vec<GitHubRefKey>, &mut App)>;
 
+/// Takes a link pressed, by its `href`, in place of its URL being opened: whether it does.
+pub type Follow = Rc<dyn Fn(&str, &mut App) -> bool>;
+
+/// Opens the link to `href`, unless `follow` takes it.
+fn open_link(href: &str, follow: Option<&Follow>, cx: &mut App) {
+    if !follow.is_some_and(|follow| follow(href, cx)) {
+        cx.open_url(href);
+    }
+}
+
 /// The cards of a text's links to issues and pull requests ([`Link::peek`]).
 #[derive(Clone)]
 pub struct Peeks {
@@ -270,6 +280,7 @@ pub fn rich_text(id: impl Into<ElementId>, inlines: Rc<Inlines>) -> RichText {
         inlines,
         stops: Vec::new(),
         outline: false,
+        follow: None,
         peeks: None,
     }
 }
@@ -282,6 +293,7 @@ pub struct RichText {
     stops: Vec<Stop>,
     /// The links are ringed as Chromium rings an `<a>` ([`paint_link_ring`]).
     outline: bool,
+    follow: Option<Follow>,
     peeks: Option<Peeks>,
 }
 
@@ -306,6 +318,12 @@ impl RichText {
     pub(super) fn keys(mut self, stops: Vec<Stop>, outline: bool) -> Self {
         self.stops = stops;
         self.outline = outline;
+        self
+    }
+
+    /// Its links go to `follow` first.
+    pub(super) fn follow(mut self, follow: Option<Follow>) -> Self {
+        self.follow = follow;
         self
     }
 
@@ -344,12 +362,12 @@ impl RichText {
                 })
                 .collect();
                 let area = lines.iter().copied().reduce(|a, b| a.union(&b))?;
-                let href = link.href.clone();
+                let (href, follow) = (link.href.clone(), self.follow.clone());
                 let control = div().id(("link", i)).w(area.size.width).h(area.size.height);
                 let mut control = stop
                     .presses(control, LINK_KEYS, move |_, cx| {
                         if let Some(href) = &href {
-                            cx.open_url(href);
+                            open_link(href, follow.as_ref(), cx);
                         }
                     })
                     .into_any_element();
@@ -928,7 +946,7 @@ impl Element for RichText {
                 }
             }
         });
-        let links = self.inlines.clone();
+        let (links, follow) = (self.inlines.clone(), self.follow.clone());
         window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
             if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
                 return;
@@ -939,7 +957,7 @@ impl Element for RichText {
                 && link_at(event.position) == Some(i)
                 && let Some(href) = &links.links[i].href
             {
-                cx.open_url(href);
+                open_link(href, follow.as_ref(), cx);
             }
         });
     }

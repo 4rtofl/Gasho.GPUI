@@ -163,7 +163,10 @@ fn field(name: &str) -> Value {
 /// Answers the render `wire` asked for with `tree`.
 pub(super) fn draws(root: &Entity<Root>, wire: &Value, tree: Value, cx: &mut VisualTestContext) {
     assert_eq!(wire["type"], "plugin.view.render", "{wire}");
-    let message = json!({"type": "plugin.view.tree", "requestId": wire["requestId"], "revision": 1, "tree": tree});
+    // Only a tree of revision 2 says whether it fills its place.
+    let revision = if tree.get("fill").is_some() { 2 } else { 1 };
+    let message =
+        json!({"type": "plugin.view.tree", "requestId": wire["requestId"], "revision": revision, "tree": tree});
     says(root, message, cx);
 }
 
@@ -674,7 +677,7 @@ fn a_handler_s_toast_shows_for_a_while() {
     let view = in_bubble(&root, "p", cx);
     draws(&root, &sent().unwrap(), tree("p", &[button("押す", "go")]), cx);
     let event = json!({"action": "go", "key": null, "value": {"tag": "none"}});
-    view.update(cx, |view, cx| view.press(event, cx));
+    view.update(cx, |view, cx| view.press("go", event, cx));
     let wire = sent().unwrap();
     written.clear();
     says(
@@ -713,6 +716,7 @@ fn a_button_s_event_is_sent_once_the_person_says_yes_to_its_confirm() {
         view.update(cx, |view, cx| {
             cx.emit(Said::Ask(PluginButtonAsk {
                 instance: view.instance.clone(),
+                of: "b1".into(),
                 text: "本当に消しますか？\n元には戻せません。".into(),
                 label: label.to_owned(),
                 danger: true,

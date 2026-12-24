@@ -19,7 +19,7 @@ use gasho_gpui::reply_image::{ReplyImage, reply_image};
 use gasho_gpui::reply_visual;
 use gpui::{
     AnyElement, App, Context, Div, Element, ElementId, FontStyle, FontWeight, Global, GlobalElementId, HighlightStyle,
-    InspectorElementId, LayoutId, Pixels, Point, RenderImage, ScrollEvent, SharedString, StrikethroughStyle,
+    InspectorElementId, LayoutId, Pixels, Point, RenderImage, Rgba, ScrollEvent, SharedString, StrikethroughStyle,
     StyledText, TextAlign, UnderlineStyle, Window, canvas, div, img, prelude::*, px, relative,
 };
 
@@ -30,7 +30,7 @@ use super::focus_ring::FocusRingExt;
 use super::fonts::{is_cjk, mono_text};
 use super::icons::icon;
 use super::reply_visuals;
-use super::rich_text::{CODE_ROOM, Inlines, Link, Piece, RichText, Title, rich_text, runs_of};
+use super::rich_text::{CODE_ROOM, Follow, Inlines, Link, Piece, RichText, Title, rich_text, runs_of};
 use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{BUTTON_KEYS, Stop, Stops};
 use super::theme::*;
@@ -81,8 +81,25 @@ pub(super) struct Md<'a> {
     pub(super) layer: Option<&'a Slots>,
     /// Its text is picked out with the mouse: where its pieces of text say they are drawn.
     pub(super) picks: &'a TextPicks,
+    /// What a plugin's text has of its own.
+    pub(super) plugin: Option<OfPlugin<'a>>,
     pub(super) cx: &'a App,
 }
+
+/// What a text of a plugin's view does on its own (the trial feature wasm-plugins, Gasho Canary's alone).
+#[cfg_attr(not(feature = "canary"), allow(dead_code))]
+pub(super) struct OfPlugin<'a> {
+    /// Takes the links that do something else than open their URL.
+    pub(super) follow: Follow,
+    /// Checks a task or not, by where its box is in the text ([`ListItem::mark`](gasho_gpui::markdown::ListItem::mark)):
+    /// none while they are not pressed.
+    pub(super) task: Option<CheckTask>,
+    /// The lines of its code set off, by their place in it, each with its color and its ground.
+    pub(super) tones: &'a [(usize, Rgba, Rgba)],
+}
+
+/// Checks the task whose box is there, or not.
+pub(super) type CheckTask = Rc<dyn Fn(usize, bool, &mut App)>;
 
 /// What only an agent's reply has: its `gasho-ui` blocks are figures, and its numbers of issues links.
 pub(super) struct Reply<'a> {
@@ -422,11 +439,17 @@ impl Md<'_> {
     fn rich(&self, id: SharedString, inlines: Inlines) -> RichText {
         let stops = self.link_stops(&id, &inlines);
         let peeks = (self.reply.as_ref()).filter(|_| inlines.links.iter().any(|link| link.peek.is_some()));
-        let rich = rich_text(id, Rc::new(inlines)).keys(stops, self.look == Look::Text);
+        let rich = rich_text(id, Rc::new(inlines))
+            .keys(stops, self.look == Look::Text)
+            .follow(self.follow());
         match peeks {
             Some(reply) => rich.peeks(reply.peeks()),
             None => rich,
         }
+    }
+
+    fn follow(&self) -> Option<Follow> {
+        self.plugin.as_ref().map(|plugin| plugin.follow.clone())
     }
 
     /// `inlines` drawn as `id`, a piece of the text in `path`.
@@ -628,13 +651,7 @@ impl Md<'_> {
                             .text_size(px(12.5 * scale))
                             .line_height(relative(1.7))
                             .text_color(alpha(FOREGROUND(), 0xe6))
-                            .child({
-                                let drawn = SharedString::from(expand_tabs(code));
-                                let path = figure.inside(format!("{key}-pre"), Kind::Block);
-                                let mark =
-                                    Mark::new(format!("{key}-code-text"), drawn.clone(), path, Copied::code(code));
-                                self.piece(mono_text(drawn), mark)
-                            }),
+                            .children(self.code_lines(key, code, &figure.inside(format!("{key}-pre"), Kind::Block))),
                     )
                     .scrollbars()
                     .handle(code_stop.scroll())
@@ -642,6 +659,55 @@ impl Md<'_> {
                     .ring_color(RING())
                     .inset(),
             )
+    }
+
+    /// The lines of `code`, in one piece; with some of them set off ([`OfPlugin::tones`]), each of those in a piece of its
+    /// own, as wide as the whole.
+    fn code_lines(&self, key: &str, code: &str, path: &Path) -> Vec<AnyElement> {
+        let piece = |n: usize, code: &str, path: Path| {
+            let name = if n == 0 {
+                format!("{key}-code-text")
+            } else {
+                format!("{key}-code-text-{n}")
+            };
+            let drawn = SharedString::from(expand_tabs(code));
+            let mark = Mark::new(name, drawn.clone(), path, Copied::code(code));
+            self.piece(mono_text(drawn), mark)
+        };
+        let Some(plugin) = self.plugin.as_ref().filter(|plugin| !plugin.tones.is_empty()) else {
+            return vec![piece(0, code, path.clone())];
+        };
+        let lines: Vec<&str> = code.split('\n').collect();
+        let tone_of = |line: usize| (plugin.tones.iter()).find(|(at, ..)| *at == line);
+        let mut pieces = Vec::new();
+        let mut at = 0;
+        while at < lines.len() {
+            let tone = tone_of(at);
+            let end = match tone {
+                Some(_) => at + 1,
+                None => (at..lines.len())
+                    .find(|&line| tone_of(line).is_some())
+                    .unwrap_or(lines.len()),
+            };
+            let shown = piece(
+                at,
+                &lines[at..end].join("\n"),
+                path.inside(format!("{key}-line-{at}"), Kind::Block),
+            );
+            pieces.push(match tone {
+                Some((_, color, ground)) => div()
+                    .mx(px(-14.))
+                    .px(px(14.))
+                    .text_color(*color)
+                    .bg(*ground)
+                    .debug_selector(move || format!("code-line-{at}"))
+                    .child(shown)
+                    .into_any_element(),
+                None => shown,
+            });
+            at = end;
+        }
+        pieces
     }
 
     fn list(&self, key: &str, list: &List, place: Place, numbered: bool, path: &Path) -> Flowed {
@@ -665,7 +731,27 @@ impl Md<'_> {
                 .relative()
                 .min_w_0()
                 .flex()
-                .when_some(item.checked, |row, checked| row.child(task_box(checked, self.scale)))
+                .when_some(item.checked, |row, checked| {
+                    let task = self.plugin.as_ref().and_then(|plugin| plugin.task.clone());
+                    match (task, item.mark) {
+                        (Some(check), Some(mark)) => {
+                            let id = format!("{key}-{i}-task");
+                            let stop = self.stops.stop(id.clone(), self.cx);
+                            let control = div()
+                                .id(SharedString::from(id))
+                                .debug_selector(move || format!("task-{mark}"))
+                                .rounded(px(2.))
+                                .cursor_pointer()
+                                .child(task_mark(checked, true));
+                            let control = stop
+                                .presses(control, BUTTON_KEYS, move |_, cx| check(mark, !checked, cx))
+                                .focus_ring(Some(&stop.focus))
+                                .ring_color(RING());
+                            row.child(task_box(control, self.scale))
+                        }
+                        _ => row.child(task_box(task_mark(checked, false), self.scale)),
+                    }
+                })
                 .child(content.flex_1())
                 .when_some(marker, |row, (marker, color)| {
                     row.child(
@@ -718,6 +804,7 @@ impl Md<'_> {
                     .map(|(r, row)| cells(row, r + 1))
                     .collect(),
                 outline: self.look == Look::Text,
+                follow: self.follow(),
                 picks: self.picks.clone(),
                 path: path.inside(key.to_owned(), Kind::Block),
             })
@@ -769,6 +856,7 @@ pub(super) fn figure_table(key: &str, table: &reply_visual::Table, picks: &TextP
                     head: cells(&table.head),
                     rows: table.rows.iter().map(|row| cells(row)).collect(),
                     outline: false,
+                    follow: None,
                     picks: picks.clone(),
                     path: path.clone(),
                 })
@@ -834,33 +922,36 @@ const TASK_BOX_CHECK: u32 = 0xd7d7d7;
 /// The width of a space in Gen Interface JP, to its size: what follows a task's box before its text.
 const SPACE_EM: f32 = 0.28125;
 
-/// A task's box as Chromium draws a disabled checkbox in the dark (13px), in the middle of its item's first line, 6px
-/// and a space before its text.
-fn task_box(checked: bool, scale: f32) -> impl IntoElement {
+/// A task's box, in the middle of its item's first line, 6px and a space before its text.
+fn task_box(mark: impl IntoElement, scale: f32) -> impl IntoElement {
     div()
         .flex_none()
         .h(px(14. * scale * LEADING))
         .mr(px(6. + 14. * scale * SPACE_EM))
         .flex()
         .items_center()
-        .child(
-            div()
-                .size(px(13.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(2.))
-                .border_1()
-                .border_color(rgb(TASK_BOX_EDGE))
-                .map(|b| {
-                    if checked {
-                        b.bg(rgb(TASK_BOX_EDGE))
-                            .child(icon("task-check", 13., rgb(TASK_BOX_CHECK)))
-                    } else {
-                        b.bg(rgb(TASK_BOX_GROUND))
-                    }
-                }),
-        )
+        .child(mark)
+}
+
+/// The mark of a task: as Chromium draws a disabled checkbox in the dark (13px); one that can be checked (`pressed`) as
+/// the app's own boxes are.
+fn task_mark(checked: bool, pressed: bool) -> impl IntoElement {
+    let (edge, ground, check) = match (pressed, checked) {
+        (false, true) => (rgb(TASK_BOX_EDGE), rgb(TASK_BOX_EDGE), rgb(TASK_BOX_CHECK)),
+        (false, false) => (rgb(TASK_BOX_EDGE), rgb(TASK_BOX_GROUND), rgb(TASK_BOX_CHECK)),
+        (true, true) => (PRIMARY(), PRIMARY(), PRIMARY_FG()),
+        (true, false) => (border_hover(), BACKGROUND(), PRIMARY_FG()),
+    };
+    div()
+        .size(px(13.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(2.))
+        .border_1()
+        .border_color(edge)
+        .bg(ground)
+        .when(checked, |b| b.child(icon("task-check", 13., check)))
 }
 
 /// A table laid out as the browser lays out one 100% wide (`table-layout: auto`): each column between the widest
@@ -874,6 +965,8 @@ struct TableFit {
     rows: Vec<Vec<TableCell>>,
     /// Its links are ringed as Chromium rings an `<a>` ([`RichText::keys`]).
     outline: bool,
+    /// Takes the links that do something else than open their URL.
+    follow: Option<Follow>,
     /// Where its cells say they are drawn, and where it is (a `table`, whose rows are `tr`s and cells `th`s and `td`s).
     picks: TextPicks,
     path: Path,
@@ -951,7 +1044,9 @@ impl TableFit {
     /// The text of the cell `c` of the row `r`.
     fn cell(&self, cell: &TableCell, r: usize, c: usize) -> AnyElement {
         let key = SharedString::from(format!("{}-{r}-{c}", self.key));
-        let text = rich_text(key.clone(), cell.inlines.clone()).keys(cell.stops.clone(), self.outline);
+        let text = rich_text(key.clone(), cell.inlines.clone())
+            .keys(cell.stops.clone(), self.outline)
+            .follow(self.follow.clone());
         let path = (self.path)
             .inside(format!("{}-r{r}", self.key), Kind::Block)
             .inside(key.clone(), Kind::Cell);
@@ -1473,6 +1568,7 @@ mod tests {
     fn numbers_count_on_from_the_first_in_the_muted_color_and_bullets_are_the_text_s_but_in_an_ordered_list() {
         let item = |checked| ListItem {
             checked,
+            mark: None,
             blocks: vec![],
         };
         let list = |ordered, start, items| List {
@@ -1834,6 +1930,7 @@ mod window_tests {
                     pictures: None,
                     layer: None,
                     picks: &detail.text_picks,
+                    plugin: None,
                     cx,
                 };
                 md.text_inlines(&spans).links.len()

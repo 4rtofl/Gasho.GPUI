@@ -34,6 +34,10 @@ fn given(part: &Part) -> Option<Given> {
         Part::Code { .. } => Given::Open(false),
         Part::Field { value, .. } | Part::Select { value, .. } => Given::Text(value.clone()),
         Part::Checkbox { checked, .. } => Given::Check(*checked),
+        // The boxes of its tasks are in it.
+        Part::Markdown {
+            text, on_task: Some(_), ..
+        } => Given::Text(text.clone()),
         _ => return None,
     })
 }
@@ -74,8 +78,10 @@ pub struct ViewState {
     /// The tab shown, and whether a disclosure is open, a group not collapsed, or the lines a code folds are shown: stays
     /// for as long as the view shows, also while its node is gone.
     looks: HashMap<String, Made>,
-    /// How many presses (of a button, a row, a form) were sent to the part.
+    /// How many presses (of a button, a row, a form) were sent to the part, and how many of them it answered: the first
+    /// ones, as they are answered in turn.
     presses: u64,
+    answered: u64,
 }
 
 /// A `ui-event` (protocol's `PluginUiEvent`): what the person did, from the node of `key`.
@@ -220,13 +226,24 @@ impl ViewState {
         self.presses += 1;
     }
 
-    /// The press sent last was answered: a text given from now on is what the part made of it, even one that was typed
-    /// before it.
+    /// The first press not answered yet was: a text given from now on is what the part made of it, even one that was
+    /// typed before it.
     pub fn press_answered(&mut self) {
-        let presses = self.presses;
+        self.answered += 1;
+        let answered = self.answered;
         for made in self.inputs.values_mut() {
-            made.told.retain(|(_, before)| *before == presses);
+            made.told.retain(|(_, before)| *before >= answered);
         }
+    }
+
+    /// The presses not answered yet never are.
+    pub fn presses_lost(&mut self) {
+        self.answered = self.presses;
+    }
+
+    /// What the person made of the value kept by `key` was not taken: it is the part's again.
+    pub fn undo(&mut self, key: &str) {
+        self.inputs.remove(key);
     }
 
     /// The event the `on-change` of the field or select `id` sends with its text now, if it has one.
@@ -258,6 +275,30 @@ impl ViewState {
         let now = !self.checked(tree, id);
         self.make(tree, id, Given::Check(now));
         let event = event_of(tree, id, on_change.as_ref(), json!({"tag": "flag", "val": now}))?;
+        self.tell(tree, id);
+        Some(event)
+    }
+
+    /// Checks or unchecks the `index`th task of the Markdown `id`, whose box is at `mark` in its text: the event its
+    /// `on-task` sends, if it has one and the box is there.
+    pub fn check_task(
+        &mut self,
+        tree: &Tree,
+        id: NodeId,
+        (index, mark): (usize, usize),
+        checked: bool,
+    ) -> Option<Value> {
+        let Some(Part::Markdown { on_task, .. }) = tree.part(id) else {
+            return None;
+        };
+        let mut text = self.text(tree, id);
+        if !matches!(text.get(mark..mark + 3)?, "[ ]" | "[x]" | "[X]") {
+            return None;
+        }
+        let value = json!({"tag": "task", "val": {"index": index, "checked": checked}});
+        let event = event_of(tree, id, on_task.as_ref(), value)?;
+        text.replace_range(mark + 1..mark + 2, if checked { "x" } else { " " });
+        self.type_text(tree, id, &text);
         self.tell(tree, id);
         Some(event)
     }

@@ -53,6 +53,8 @@ pub(super) mod pages;
 mod panels;
 #[cfg(all(test, target_os = "linux"))]
 mod part_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod parts_2_tests;
 mod screen;
 mod target;
 #[cfg(all(test, target_os = "linux"))]
@@ -557,18 +559,19 @@ impl Root {
 
     /// The person said yes to a button's `confirm`: its event goes to the view, if it is still open.
     pub(in crate::ui) fn plugin_button_yes(&mut self, cx: &mut Context<Self>) {
-        let Some(Dialog::PluginButton(PluginButtonAsk { instance, event, .. })) =
-            self.live_mut().and_then(|l| l.dialog.as_ref())
+        let Some(Dialog::PluginButton(PluginButtonAsk {
+            instance, of, event, ..
+        })) = self.live_mut().and_then(|l| l.dialog.as_ref())
         else {
             return;
         };
-        let (instance, event) = (instance.clone(), event.clone());
+        let (instance, of, event) = (instance.clone(), of.clone(), event.clone());
         self.close_modal(cx);
         let view = self
             .live_mut()
             .and_then(|live| live.plugin_views.get(&instance).cloned());
         if let Some(view) = view {
-            view.update(cx, |view, cx| view.press(event, cx));
+            view.update(cx, |view, cx| view.press(&of, event, cx));
         }
     }
 
@@ -583,7 +586,7 @@ impl Root {
             return;
         }
         if view.read(cx).parts.current().is_none() {
-            view.update(cx, |view, _| view.events.lost());
+            view.update(cx, |view, _| view.lose_events());
             return;
         }
         let Some((n, event)) = view.update(cx, |view, _| view.events.next_to_send()) else {
@@ -641,8 +644,8 @@ impl Root {
     }
 
     /// The event `n` of the view was handled: what its handler asked of the screen is done and the view drawn again, or
-    /// the view says why it failed. What the person did meanwhile goes next. Of a view closed since, what it asked is done
-    /// ([`Root::plugin_asks`]); why the button of a notice failed, another notice says.
+    /// the part it was of says why it failed. What the person did meanwhile goes next. Of a view closed since, what it
+    /// asked is done ([`Root::plugin_asks`]); why the button of a notice failed, another notice says.
     fn plugin_event_said(&mut self, instance: &str, n: u64, said: Result<Vec<Value>, String>, cx: &mut Context<Self>) {
         let by_button = notices::by_button(n);
         let Some((key, _)) = self.plugin_origin(instance, cx) else {
@@ -651,31 +654,30 @@ impl Root {
         let view = self
             .live_mut()
             .and_then(|live| live.plugin_views.get(instance).cloned());
+        let (actions, why) = match said {
+            Ok(actions) => (Some(actions), None),
+            Err(why) => (None, Some(why)),
+        };
         if let Some(view) = &view
             && !by_button
-            && !view.update(cx, |view, cx| view.event_said(n, cx))
+            && !view.update(cx, |view, cx| view.event_said(n, why.clone(), cx))
         {
             return;
         }
-        match said {
-            Ok(actions) => {
-                if self.plugin_asks(&key, instance, Some(n), &actions, cx) {
-                    self.tell_plugin_views(&key.plugin, Some(instance), cx);
-                }
-                // What is added to a list is read again as the plugin says that it changed.
-                if !view.is_some_and(|view| view.read(cx).is_added()) {
-                    self.draw_plugin_view(instance, cx);
-                }
+        if let Some(actions) = actions {
+            if self.plugin_asks(&key, instance, Some(n), &actions, cx) {
+                self.tell_plugin_views(&key.plugin, Some(instance), cx);
             }
-            Err(why) => {
-                if let Some(live) = self.live_mut() {
-                    live.plugin_views.origins.answered(instance, n);
-                }
-                match view {
-                    _ if by_button => self.plugin_notice_of(why, Tone::Error, cx),
-                    Some(view) => view.update(cx, |view, cx| view.trouble(why, cx)),
-                    None => {}
-                }
+            // What is added to a list is read again as the plugin says that it changed.
+            if !view.is_some_and(|view| view.read(cx).is_added()) {
+                self.draw_plugin_view(instance, cx);
+            }
+        } else {
+            if let Some(live) = self.live_mut() {
+                live.plugin_views.origins.answered(instance, n);
+            }
+            if let Some(why) = why.filter(|_| by_button) {
+                self.plugin_notice_of(why, Tone::Error, cx);
             }
         }
         if !by_button {

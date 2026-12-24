@@ -49,7 +49,7 @@ fn pressed(
         root.live_mut().unwrap().plugin_views.get(instance).unwrap().clone()
     });
     let event = json!({"action": "do", "key": null, "value": {"tag": "none"}});
-    view.update(cx, |view, cx| view.press(event, cx));
+    view.update(cx, |view, cx| view.press("do", event, cx));
     let event = next_of(sent, "plugin.view.event");
     if how == How::Later {
         says(

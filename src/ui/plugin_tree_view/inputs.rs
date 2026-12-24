@@ -11,10 +11,12 @@ use gpui::{AnyElement, App, Div, div, prelude::*, px};
 
 use super::super::anim::HoverColorsExt;
 use super::super::icons::icon;
+use super::super::scrollbar::ScrollbarsExt;
 use super::super::tab_stops::LINK_KEYS;
 use super::super::theme::*;
 use super::super::tooltip;
 use super::choices::{Choice, Opens};
+use super::layout::filling;
 use super::{Act, Drawing, NodeId, field_stop, framed, hugged, icon_color, plugin_icon, small_button};
 
 /// `control` under its `label`.
@@ -43,12 +45,12 @@ impl Drawing {
                 disabled,
                 ..
             } => {
-                let waits = self.busy && matches!(press, Press::Action(_));
+                let waits = self.waits(id) && matches!(press, Press::Action(_));
                 let says = tooltip.clone().or_else(|| icon.clone().filter(|_| label.is_empty()));
                 let button = small_button(
                     self.id("button", id),
                     label.clone(),
-                    icon.as_deref(),
+                    icon.as_deref().map(|name| self.icon_name(name)),
                     *style,
                     !*disabled && !waits,
                 )
@@ -91,8 +93,9 @@ impl Drawing {
                 disabled,
                 entries,
             } => {
-                let usable = !*disabled && !self.busy;
-                let drawn = icon.as_deref().or(label.is_empty().then_some("ellipsis"));
+                let usable = !*disabled && !self.waits(id);
+                let drawn =
+                    (icon.as_deref().map(|name| self.icon_name(name))).or(label.is_empty().then_some("ellipsis"));
                 let says = (tooltip.clone()).or_else(|| label.is_empty().then(|| "メニュー".to_owned()));
                 let button = small_button(self.id("menu", id), label.clone(), drawn, *style, usable)
                     .when_some(says, |b, says| b.tooltip(tooltip::text(says)));
@@ -142,6 +145,10 @@ impl Drawing {
                         .border_color(if on { FOREGROUND() } else { alpha(FOREGROUND(), 0) })
                         .text_color(if on { FOREGROUND() } else { MUTED_FG() })
                         .hover_now(|s| s.text_color(FOREGROUND()))
+                        .children(
+                            (tab.icon.as_ref())
+                                .and_then(|icon| plugin_icon(self.icon_name(&icon.name), 14., icon_color(icon.tone))),
+                        )
                         .child(tab.label.clone())
                         .children(tab.badge.clone().map(|badge| {
                             div()
@@ -153,7 +160,22 @@ impl Drawing {
                         }));
                     self.changes(head, (&what, id), move || Act::PickTab(id, picks.clone()), cx)
                 });
-                div()
+                let tall = self.tall(id);
+                let shown = child.map(|child| {
+                    if !tall || self.tall(child) {
+                        return self.node(child, cx);
+                    }
+                    let scroll = self.kept.scroll_of(self.tree.state_key(id), 0);
+                    filling(div().id(self.id("tab", id)), true)
+                        .w_full()
+                        .overflow_y_scroll()
+                        .track_scroll(&scroll)
+                        .child(self.node(child, cx))
+                        .scrollbars()
+                        .handle(&scroll)
+                        .into_any_element()
+                });
+                filling(div(), tall)
                     .min_w_0()
                     .w_full()
                     .flex()
@@ -162,18 +184,20 @@ impl Drawing {
                     .child(
                         div()
                             .flex()
+                            .flex_none()
                             .flex_wrap()
                             .gap(px(2.))
                             .border_b_1()
                             .border_color(border())
                             .children(heads),
                     )
-                    .children(child.map(|child| self.node(child, cx)))
+                    .children(shown)
                     .into_any_element()
             }
             Part::Disclosure {
                 summary,
                 icon: named,
+                image,
                 trailing,
                 children,
                 ..
@@ -194,7 +218,11 @@ impl Drawing {
                         14.,
                         MUTED_FG(),
                     ))
-                    .children((named.as_ref()).and_then(|named| plugin_icon(&named.name, 14., icon_color(named.tone))))
+                    .children(
+                        (named.as_ref())
+                            .and_then(|named| plugin_icon(self.icon_name(&named.name), 14., icon_color(named.tone))),
+                    )
+                    .children(self.small_picture(image.as_deref(), 14.))
                     .child(div().min_w_0().child(summary.clone()));
                 div()
                     .min_w_0()
@@ -233,9 +261,9 @@ impl Drawing {
                     let button = small_button(
                         self.id(&what, id),
                         submit.label.clone(),
-                        submit.icon.as_deref(),
+                        submit.icon.as_deref().map(|name| self.icon_name(name)),
                         submit.style,
-                        usable && !self.busy,
+                        usable && !self.waits(id),
                     );
                     if usable {
                         self.sends(button, (&what, id), move || Act::Submit(id, at), cx)
