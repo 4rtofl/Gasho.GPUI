@@ -712,6 +712,36 @@ fn a_card_has_what_the_parts_of_plugin_api_2_ask_too() {
     );
 }
 
+// 4rtofl/Gasho.GPUI#838, in the same words as gasho-web's `PERMISSION_NAMES`: the permissions of plugin API 2.1 are said
+// in words before the plugin is added (CatalogPlugin::asks) and on its card, and one this app does not know as it is.
+#[test]
+fn the_permissions_of_plugin_api_2_1_are_said_in_words_and_an_unknown_one_as_it_is() {
+    let wasm = json!({"api": "2.1", "daemon": "daemon.wasm", "permissions": ["github.read", "github.write", "files.read",
+        "session.read", "session.ask", "future.permission"]});
+    let said = "権限：GitHub を読む、GitHub に書き込む、リポジトリのファイルを読む、セッションの会話を読む、\
+                セッションの写しに質問する、future.permission";
+    let catalog: PluginCatalog = serde_json::from_value(json!({"repo": "r", "checkedAt": 1, "plugins": [
+        {"id": "reader", "version": "1.0.0", "api": "1.21", "wasm": wasm.clone()}]}))
+    .unwrap();
+    assert_eq!(
+        permissions_text(&catalog.plugins[0].asks()).as_deref(),
+        Some(said),
+        "before it is added"
+    );
+    let infos = [info(
+        json!({"id": "reader", "manifest": {"name": "Reader", "version": "1.0.0", "wasm": wasm}}),
+    )];
+    for (what, infos) in [("in the catalog", &infos[..0]), ("installed", &infos[..])] {
+        let entries = plugin_entries(infos, Some(&catalog), &HashSet::new());
+        assert_eq!(entries.len(), 1, "{what}");
+        assert_eq!(
+            permissions_text(&entries[0].permissions).as_deref(),
+            Some(said),
+            "{what}"
+        );
+    }
+}
+
 #[test]
 fn a_tab_a_genre_and_the_words_of_the_search_box_narrow_the_cards() {
     let (infos, catalog) = grid_fixture();
