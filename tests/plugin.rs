@@ -1066,6 +1066,29 @@ fn what_a_gasho_hub_stopped_says_one_thing_to_do() {
     }
 }
 
+// 4rtofl/Gasho.GPUI#866 (6): the built-in Chat goes on with a just-chat of the old make that gasho-hub runs still: nothing
+// tells to update it, and how its daemon part stands is told as before. Stopped by gasho-hub, it says so.
+#[test]
+fn just_chat_that_gasho_hub_runs_still_is_not_told_to_be_updated() {
+    let just_chat = |of: Value| {
+        let mut of = of;
+        of["id"] = json!("just-chat");
+        of["enabled"] = json!(true);
+        of["manifest"] = json!({"version": "1.3.0", "api": "1.30", "web": {"js": "web.js"},
+            "daemon": {"js": "daemon.js"}, "wasm": {"api": "2.0", "daemon": "daemon.wasm"}});
+        told(&info(of), None).0
+    };
+    let running = json!({"hash": "a", "daemon": {"m1": {"state": "running"}}});
+    assert!(just_chat(running).is_empty());
+    let failed = json!({"hash": "a", "daemon": {"m1": {"state": "failed", "error": "落ちた"}}});
+    assert_eq!(
+        just_chat(failed),
+        [("working server で動かせていません。".to_owned(), Tone::Error)]
+    );
+    let stopped = just_chat(json!({"error": OLD_MAKE_NOTE}));
+    assert_eq!(stopped, [(OLD_MAKE_NOTE.to_owned(), Tone::Error)]);
+}
+
 // 4rtofl/Gasho.GPUI#866 (2): it is updated as any other, and then says nothing.
 #[test]
 fn a_plugin_of_the_old_make_is_updated_and_says_nothing_then() {

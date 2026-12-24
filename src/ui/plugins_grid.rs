@@ -1879,6 +1879,36 @@ mod tests {
         assert_eq!(shown("1.1.0", component, cx), (false, false, [false, false]));
     }
 
+    // 4rtofl/Gasho.GPUI#866 (7): of a plugin gasho-hub does not run, whose manifest it tells with none of its parts and
+    // permissions, the detail does not say what it asks of Gasho, nor where it runs. Of any other it does.
+    #[test]
+    fn the_detail_of_a_plugin_gasho_hub_stopped_does_not_say_what_it_does() {
+        let written = std::sync::Arc::new(Written::default());
+        let mut app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
+        let (root, cx) = window(&mut app);
+        cx.update(|_, cx| anim::set_motion_reduced(cx, true));
+        for (id, hash, error, says) in [
+            ("stopped", None, Some(plugin::OLD_MAKE_NOTE), false),
+            ("runs", Some("a"), None, true),
+            ("unsaid", None, None, true),
+            ("kept", Some("a"), Some("読めません。"), true),
+        ] {
+            root.update(cx, |root, _| {
+                live(root).machines.plugins = serde_json::from_value(json!([{"id": id, "enabled": true, "hash": hash,
+                    "error": error, "manifest": {"name": id, "version": "1.0.0", "api": "1.7"}}]))
+                .unwrap();
+            });
+            cx.update(|window, cx| root.update(cx, |root, cx| root.open_plugin_detail(id, window, cx)));
+            redraw(&root, cx);
+            assert!(root.read_with(cx, |root, _| root.modal_open()), "{id}'s detail is open");
+            for row in ["plugin-detail-asks", "plugin-detail-runs-on"] {
+                assert_eq!(cx.debug_bounds(row).is_some(), says, "{id}: {row}");
+            }
+            root.update(cx, |root, cx| root.close_modal(cx));
+            redraw(&root, cx);
+        }
+    }
+
     // 4rtofl/Gasho.GPUI#809 (7), 4rtofl/Gasho.Epic#1546 (5): the detail's ▾ opens its menu over the dialog, where the
     // pointer presses 「外す」: the detail closes, and 「元に戻す」 is offered. A menu drawn under the dialog is not pressed:
     // the dialog's panel, drawn over it, takes the press.

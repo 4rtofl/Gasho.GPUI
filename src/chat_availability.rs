@@ -150,20 +150,25 @@ mod tests {
         }
     }
 
-    /// 4rtofl/Gasho.GPUI#866 (1): Just Chat of the old make is to be updated, as the plugins screen says, and not a
-    /// matter of its plugin API: where gasho-hub stopped it and says why, and where it does not.
+    /// 4rtofl/Gasho.GPUI#866 (6): Just Chat of the old make goes on with a gasho-hub that runs it still, by its plugin
+    /// API as before; (1) where gasho-hub stopped it, it is to be updated, which is no matter of its plugin API.
     #[test]
-    fn just_chat_of_the_old_make_is_to_be_updated() {
-        for api in ["1.24", "1.30"] {
+    fn just_chat_of_the_old_make_goes_on_until_gasho_hub_stops_it() {
+        let old = |api: &str| {
             let mut plugin = just_chat(PluginDaemonState::Running);
             plugin.manifest = serde_json::from_value(serde_json::json!({"version": "1.3.0", "api": api,
-                "web": {"js": "web.js"}, "wasm": {"api": "2.1", "daemon": "daemon.wasm"}}))
+                "web": {"js": "web.js"}, "daemon": {"js": "daemon.js"},
+                "wasm": {"api": "2.0", "daemon": "daemon.wasm"}}))
             .unwrap();
-            assert_eq!(
-                chat_availability(&[plugin.clone()], &machine()),
-                Err(OLD_MAKE_NOTE),
-                "{api}"
-            );
+            plugin
+        };
+        assert_eq!(chat_availability(&[old("1.30")], &machine()), Ok(()));
+        assert_eq!(
+            chat_availability(&[old("1.24")], &machine()),
+            Err("このバージョンのプラグイン API に対応していません。")
+        );
+        for api in ["1.24", "1.30"] {
+            let mut plugin = just_chat(PluginDaemonState::Running);
             plugin.manifest = PluginManifest {
                 api: api.into(),
                 ..PluginManifest::default()
