@@ -6,6 +6,7 @@
 //! the pages.
 
 use crate::ui::theme::rgb;
+use crate::ui::touch::ScrollsDown as _;
 use gasho_gpui::edition;
 use gasho_gpui::hub::ProtocolMismatch;
 use gasho_gpui::worktree::WorktreeEntry;
@@ -57,7 +58,7 @@ pub(super) fn render_worktree(
                     .id("worktree-page")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
+                    .scroll_down()
                     .child(
                         div()
                             .mx_auto()
@@ -95,7 +96,7 @@ pub(super) fn render_worktree(
         .flex_1().min_w_0().h_full().flex().flex_col()
         .when_some(outside_banner, |b, banner| b.child(session_tabs::render_outside_banner(banner, super::window_controls::shown(), cx)))
         .when_some(machine, |b, machine| b.child(session_tabs::render_worktree_tabs(live, machine, tabs, popover, layers, narrow, cx)))
-        .child(div().id("worktree-page").flex_1().min_h_0().overflow_y_scroll().child(
+        .child(div().id("worktree-page").flex_1().min_h_0().scroll_down().child(
             div().mx_auto().w_full().max_w(px(768.)).p_6().flex().flex_col().gap_4().tw_text_sm().text_color(MUTED_FG())
                 .child(home_link("worktree-home", SPACED, &tabs.stops, cx))
                 .child(div().min_w_0().debug_selector(|| "worktree-name".into())
@@ -163,7 +164,7 @@ pub(super) fn render_session_not_shown(
                 .debug_selector(|| "session-not-shown".into())
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
+                .scroll_down()
                 .child(
                     div()
                         .mx_auto()
