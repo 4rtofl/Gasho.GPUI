@@ -52,8 +52,16 @@ fn place(root: &Entity<Root>, id: &str, cx: &mut VisualTestContext) -> Option<us
     ids(root, cx).iter().position(|other| *other == id)
 }
 
+/// Where the tile `id` is laid out: it slides there from where it was.
 fn tile(id: &str, cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
-    cx.debug_bounds(format!("home-tile-{id}").leak())
+    cx.debug_bounds(format!("home-slot-{id}").leak())
+}
+
+/// The tiles have slid to where they are laid out.
+fn settle(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    redraw(root, cx);
+    cx.executor().advance_clock(std::time::Duration::from_secs(1));
+    redraw(root, cx);
 }
 
 fn render(sent: &impl Fn() -> Option<Value>) -> Value {
@@ -112,7 +120,7 @@ fn a_plugin_s_tile_stays_where_it_was_moved(app: &mut TestAppContext) {
     assert_eq!(place(&root, TILE, cx), Some(0));
 
     // By the pointer, from its handle over the right half of the next.
-    redraw(&root, cx);
+    settle(&root, cx);
     let (from, next) = (tile(TILE, cx).unwrap(), tile("busy", cx).unwrap());
     let (none, held) = (Modifiers::none(), Some(gpui::MouseButton::Left));
     let grab = point(from.center().x, from.top() + px(10.));

@@ -23,7 +23,7 @@ use super::super::sidebar::plugin_list::reorder;
 use super::super::sidebar::sorting::SortList;
 use super::super::tab_stops::{Stops, act};
 use super::super::theme::{RED_400, TwText, rgb};
-use super::super::{Live, Root, Screen, SidePanel, plugin_view};
+use super::super::{Live, Root, Screen, SidePanel, plugin_view, terminal};
 
 /// The views of plugins of plugin API 2 (wasm-plugins, 4rtofl/Gasho.Epic#1177), and the app parts that draw them
 /// (`ui/plugin_view.rs`).
@@ -57,6 +57,22 @@ pub(in crate::ui) fn plugin_view_message(root: &mut Root, message: &HubToClient,
     root.plugin_view_message(message, cx)
 }
 
+/// Takes what gasho-hub said of a conversation a view shows, or of what was sent from its message box: whether it is of
+/// no one else.
+pub(in crate::ui) fn plugin_talk_message(root: &mut Root, message: &HubToClient, cx: &mut Context<Root>) -> bool {
+    root.plugin_talk_message(message, cx)
+}
+
+/// The sessions whose conversations the views show, by their working server and id.
+pub(in crate::ui) fn plugin_talks(views: &PluginViews) -> Vec<(String, String)> {
+    views.talks()
+}
+
+/// The terminals in the views, and their focus.
+pub(in crate::ui) fn plugin_terminals(root: &Root) -> impl Iterator<Item = (&Entity<terminal::Panel>, &FocusHandle)> {
+    views(root).into_iter().flat_map(|views| views.terminals())
+}
+
 /// The conversation's text picked, let go of at `at`, offers what the plugins add to it there.
 pub(in crate::ui) fn text_picked(root: &mut Root, at: Point<Pixels>, cx: &mut Context<Root>) {
     root.text_picked(at, cx);
@@ -86,6 +102,11 @@ pub(in crate::ui) fn plugin_layer(root: &Root) -> Option<impl IntoElement + use<
 /// The text fields of the views.
 pub(in crate::ui) fn plugin_view_fields(root: &Root) -> impl Iterator<Item = &Entity<TextInput>> {
     views(root).into_iter().flat_map(|views| views.fields())
+}
+
+/// The text picked in a view with the mouse.
+pub(in crate::ui) fn plugin_picked_text(root: &Root, cx: &App) -> Option<String> {
+    views(root)?.picked_text(cx)
 }
 
 /// Whether a view, or a control in one, has the focus.

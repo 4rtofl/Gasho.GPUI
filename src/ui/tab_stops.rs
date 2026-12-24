@@ -266,6 +266,30 @@ pub(super) fn pressable<E: StatefulInteractiveElement + Styled + IntoElement + '
     control.focus_ring(Some(focus)).into_any_element()
 }
 
+/// [`pressable`], of a control that may hold others (a row with a button at its end): a key does its act with the focus
+/// on it itself, and one that comes up from what it holds goes on.
+#[cfg(feature = "canary")]
+pub(super) fn pressable_itself<E: StatefulInteractiveElement + Styled + IntoElement + 'static>(
+    control: E,
+    focus: &FocusHandle,
+    keys: &'static [&'static str],
+    act: Option<impl Fn(&mut Window, &mut App) + 'static>,
+) -> AnyElement {
+    let Some(act) = act else {
+        return pressable(control, focus, keys, None::<fn(&mut Window, &mut App)>);
+    };
+    let act = Rc::new(act);
+    let (by_key, own) = (act.clone(), focus.clone());
+    let control = control.on_key_down(move |event: &KeyDownEvent, window, cx| {
+        if own.is_focused(window) && presses_with(event, keys) {
+            by_key(window, cx);
+            cx.stop_propagation();
+        }
+    });
+    let by_mouse = move |window: &mut Window, cx: &mut App| act(window, cx);
+    pressable(control, focus, &[], Some(by_mouse))
+}
+
 /// `control`, which the keys come to by `focus`, ringed while they brought it there, that acts by its own click: Enter
 /// and Space give it the click GPUI gives the element with the focus as they are let go.
 pub(super) fn focusable<E: StatefulInteractiveElement + Styled + IntoElement + 'static>(
@@ -301,11 +325,16 @@ pub(super) fn on_keys<E: InteractiveElement>(
     act: impl Fn(&mut Window, &mut App) + 'static,
 ) -> E {
     control.on_key_down(move |event: &KeyDownEvent, window, cx| {
-        if !event.is_held && !event.keystroke.modifiers.modified() && keys.contains(&event.keystroke.key.as_str()) {
+        if presses_with(event, keys) {
             act(window, cx);
             cx.stop_propagation();
         }
     })
+}
+
+/// Whether `event` is one of `keys` going down, by itself.
+fn presses_with(event: &KeyDownEvent, keys: &[&str]) -> bool {
+    !event.is_held && !event.keystroke.modifiers.modified() && keys.contains(&event.keystroke.key.as_str())
 }
 
 /// `holder` of a button of egpui's which `focus` has the keys of, doing `act` as Enter or Space goes down, as
@@ -342,7 +371,8 @@ impl Root {
             || m.platform
             || m.function
             // From the sidebar, which every screen has, to the screen beside it. The Reactions' goes as a session's.
-            || !((tabs_controls(&live.route) && !self.reactions_open()) || self.sidebar.stops.focused(window))
+            || !((tabs_controls(&live.route) && !self.reactions_open()) || self.sidebar.stops.focused(window)
+                || self.updates.stops.focused(window))
             || self.modal_open()
             || self.palette.is_some()
             || self.menu.is_some()
@@ -432,6 +462,7 @@ impl Root {
             })
         };
         (self.accounts.open && self.accounts.has_focus(window, cx))
+            || self.updates.stops.focused(window)
             || (!self.sidebar.narrow && self.sidebar.stops.focused(window))
             // The button that opens the drawer, which gives the keys back as it does.
             || (self.sidebar.narrow
@@ -607,6 +638,7 @@ impl Root {
             ("sidebar", &self.sidebar.stops),
             ("tabs", &self.tab_sort.stops),
             ("files", &self.files.stops),
+            ("updates", &self.updates.stops),
         ];
         for (name, stops) in screens {
             if let Some(id) = stops.focused_id(window) {
