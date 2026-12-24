@@ -35,6 +35,8 @@ mod bubble;
 mod embed_tests;
 mod embeds;
 mod layer;
+#[cfg(all(test, target_os = "linux"))]
+mod list_tests;
 mod on_device;
 mod opening;
 #[cfg(all(test, target_os = "linux"))]
