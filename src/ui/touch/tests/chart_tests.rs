@@ -105,7 +105,6 @@ fn what_a_touch_on_a_chart_tells_stays_until_something_else_is_touched() {
         // The value is the middle one of three; the part of the chart that takes the finger is somewhere down it.
         let mut told = (2..19).map(|i| point(bounds.center().x, bounds.top() + bounds.size.height * (i as f32 / 20.)));
         let at = told
-            .into_iter()
             .find(|&at| {
                 tap(cx, at);
                 settle(&root, cx);
@@ -126,5 +125,52 @@ fn what_a_touch_on_a_chart_tells_stays_until_something_else_is_touched() {
         tap(cx, at);
         settle(&root, cx);
         assert!(written.says(VALUE), "it had gone, and is told anew: {block}");
+    }
+}
+
+/// The window with the sidebar's stack of two Reactions, beside the page where it is `wide`, else in the drawer.
+fn with_reactions(app: &mut TestAppContext, wide: bool) -> (Entity<Root>, &mut VisualTestContext) {
+    let (root, cx) = window(app, true, 0);
+    if wide {
+        let whole = size(px(1194.), px(834.));
+        cx.simulate_resize(whole);
+        let window = cx.update(|window, _| window.window_handle());
+        cx.simulate_window_visual_viewport_change(window, Bounds::new(Point::default(), whole));
+    }
+    let reaction =
+        |id: &str| json!({"id": id, "name": id, "enabled": true, "trigger": {"type": "schedule", "at": "09:00"}});
+    let machines = json!([{
+        "id": "m1", "name": "box", "connected": true, "canAutomations": true, "canReactions": true,
+        "sessions": [{"sessionId": "s1", "cwd": "/r1", "status": "idle", "managed": true}],
+        "automations": [reaction("a0"), reaction("a1")]
+    }]);
+    root.update(cx, |root, cx| {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        live.machines.list = serde_json::from_value(machines).expect("a machine");
+        live.machines.received = true;
+        root.sync_reactions(cx);
+        if !wide {
+            root.open_drawer(cx);
+        }
+    });
+    settle(&root, cx);
+    (root, cx)
+}
+
+// The name of a Reaction in the sidebar's stack; in the drawer, which goes as one is touched, nothing is left lit.
+#[test]
+fn a_reaction_of_the_sidebar_keeps_the_pointer_where_it_was_touched_while_the_sidebar_stays() {
+    for wide in [true, false] {
+        let mut app = TestAppContext::single();
+        let (root, cx) = with_reactions(&mut app, wide);
+        // The first circle, 36px wide, 16px from the stack's left and 8px from its top.
+        let at = laid(cx, "reactions-stack").origin + point(px(16. + 18.), px(8. + 18.));
+        tap(cx, at);
+        settle(&root, cx);
+        let kept = if wide { at } else { point(px(-1.), px(-1.)) };
+        assert_eq!(pointer(cx), kept, "wide: {wide}");
+        root.read_with(cx, |root, _| assert!(root.reactions_open()));
     }
 }

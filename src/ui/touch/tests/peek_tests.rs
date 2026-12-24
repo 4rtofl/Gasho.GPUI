@@ -32,7 +32,7 @@ fn window_of_plugins(app: &mut TestAppContext, touch: bool) -> (Entity<Root>, &m
     ];
     let plugin = |i: usize| {
         let version = if i % 2 == 1 { "1.0.0-canary.20261224" } else { "1.0.0" };
-        let asked = if i == 0 { &asked[..2] } else { &asked };
+        let asked = if i == 0 { &asked[..2] } else { &asked[..] };
         json!({"id": format!("p{i}"), "enabled": true,
             "manifest": {"name": format!("P{i}"), "version": version, "permissions": asked}})
     };
