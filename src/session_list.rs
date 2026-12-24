@@ -299,7 +299,7 @@ impl Mode {
 }
 
 /// What `info` says of its list of the sessions, if it is enabled and has one.
-fn contribution(info: &PluginInfo) -> Option<&Contribution> {
+pub(crate) fn contribution(info: &PluginInfo) -> Option<&Contribution> {
     let wasm = info.manifest.wasm.as_ref().filter(|_| info.enabled)?;
     wasm.contributes.get(CONTRIBUTES)?.first()
 }

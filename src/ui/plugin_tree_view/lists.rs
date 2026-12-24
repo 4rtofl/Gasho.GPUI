@@ -205,8 +205,6 @@ impl Drawing {
             .gap(px(8.))
             .px(px(8.))
             .py(px(6.))
-            .rounded(px(RADIUS_LG))
-            .when(on, |head| head.bg(SURFACE_RAISED()))
             .children(named.as_ref().and_then(|icon| self.tone_icon(id, icon, 16.)))
             .child(words)
             .when(!trailing.is_empty(), |head| {
@@ -237,6 +235,7 @@ impl Drawing {
             .flex()
             .flex_col()
             .rounded(px(RADIUS_LG))
+            .when(on, |row| row.bg(SURFACE_RAISED()))
             .child(head)
             .children(under(meta).map(|meta| meta.flex_wrap().items_center()))
             .children(under(children).map(|children| children.flex_col()))

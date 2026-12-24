@@ -201,6 +201,8 @@ fn a_tile_with_nothing_in_it_is_not_there(app: &mut TestAppContext) {
 #[gpui::test]
 fn the_home_stays_where_it_is_as_the_root_of_a_tile_changes(app: &mut TestAppContext) {
     let (root, cx, sent) = home(app, json!([repos()]));
+    // So low that the home scrolls without the tile too.
+    cx.simulate_resize(size(px(1200.), px(400.)));
     let first = typing_tests::of(&[typing_tests::button("one", json!({}))]);
     draws(&root, &render(&sent), first, cx);
     settle(&root, cx);
@@ -218,6 +220,8 @@ fn the_home_stays_where_it_is_as_the_root_of_a_tile_changes(app: &mut TestAppCon
         let stale = json!({"type": "plugin.view.invalidate", "machine": null, "plugin": "git", "instance": instance});
         says(&root, stale, cx);
         draws(&root, &render(&sent), next, cx);
+        settle(&root, cx);
+        assert!(scroll.max_offset().y > px(40.));
         assert_eq!(scroll.offset().y, px(-40.));
     }
 }
