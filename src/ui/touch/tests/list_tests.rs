@@ -205,7 +205,7 @@ fn a_finger_moved_across_the_repositories_offered_does_not_scroll_them_down() {
 // 完了の条件 8: the lists over the message box, of the skills ("/") and of the emoji (":").
 #[test]
 fn a_finger_moved_across_what_the_message_box_offers_does_not_scroll_it_down() {
-    for (touch, text) in [(true, "/"), (true, ":s"), (false, "/"), (false, ":s")] {
+    for (touch, text) in [(true, "/"), (true, ":ca"), (false, "/"), (false, ":ca")] {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, touch, 0);
         let list = root.update(cx, |root, _| {
