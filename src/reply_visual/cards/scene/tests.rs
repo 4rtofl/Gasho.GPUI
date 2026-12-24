@@ -631,7 +631,7 @@ fn one_thread_draws_the_picture_that_several_do() {
         height: 117,
         smooth: 2,
     };
-    let made = Made::new(&scene, Theme::Light, view, frame.width as f32);
+    let made = Made::new(&scene, Theme::Paper, view, frame.width as f32);
     let by = |threads| draw_on(threads, &made.model, view, frame, &AtomicBool::new(false)).expect("a picture");
     let one = by(1);
     assert!(one.iter().any(|&byte| byte != 0));
