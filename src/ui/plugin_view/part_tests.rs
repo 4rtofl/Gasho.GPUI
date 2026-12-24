@@ -16,7 +16,7 @@ use super::super::tab_stops::session_tests::redraw;
 use super::super::tests::bmp;
 use super::super::{MediaEntry, Root};
 use super::PluginView;
-use super::tests::{bubble_open, button, control, draws, in_bubble, invalidate, says, window, written};
+use super::tests::{bubble_open, button, control, draws, in_bubble, invalidate, opened, place, says, window, written};
 
 /// The part `tag` of `val`, kept by `key`.
 pub(super) fn part(key: &str, tag: &str, val: Value) -> Value {
@@ -108,7 +108,15 @@ fn a_view_s_markdown_is_drawn_as_a_reply_is_with_no_session_open() {
     });
     let markdown =
         "# 見出し\n\n- 一つめ\n- [続き](https://a.example/next)\n\n|列|\n|---|\n|セル|\n\n```rust\nfn main() {}\n```";
-    let view = showing(&root, &sent, of(&[part("m", "markdown", json!(markdown))]), cx);
+    // Beside the screen, as a page is: the bubble goes with its session.
+    let view = opened(&root, "p", cx);
+    draws(
+        &root,
+        &sent().unwrap(),
+        of(&[part("m", "markdown", json!(markdown))]),
+        cx,
+    );
+    place(&root, &view, cx);
     for piece in ["見出し", "一つめ", "続き", "列", "セル", "fn main() {}"] {
         assert!(written.drew(piece), "{piece}");
     }
@@ -120,6 +128,7 @@ fn a_view_s_markdown_is_drawn_as_a_reply_is_with_no_session_open() {
     let copied = cx.read_from_clipboard().and_then(|item| item.text());
     assert_eq!(copied.as_deref(), Some("fn main() {}"));
     // Its text is picked out with the mouse, as a reply's.
+    place(&root, &view, cx);
     let picks = view.read_with(cx, |view, _| view.kept.picks.clone());
     let at = |text: &str, byte: usize| picks.place_in(text, byte).unwrap_or_else(|| panic!("{text} is drawn"));
     let (from, to) = (at("見出し", 0), at("見出し", "見出し".len()));
@@ -152,15 +161,15 @@ fn an_image_is_as_large_as_it_is_and_one_not_read_says_its_alt() {
         image("other", "http://a.example/plain.png", Value::Null),
         column("all", 0..3),
     ]);
-    let view = showing(&root, &sent, shown, cx);
+    let view = in_bubble(&root, "p", cx);
+    // Read already: the test asks the web for nothing.
     view.update(cx, |view, cx| {
         let large = Image::from_bytes(ImageFormat::Bmp, bmp(200, 80)).to_image_data(cx.svg_renderer());
         let mut images = view.kept.images.borrow_mut();
         images.insert(LARGE.into(), MediaEntry::Loaded(large.unwrap()));
         images.insert("https://a.example/gone.png".into(), MediaEntry::Failed);
-        drop(images);
-        cx.notify();
     });
+    draws(&root, &sent().unwrap(), shown, cx);
     redraw(&root, cx);
     let drawn = cx
         .debug_bounds("reply-image:https://a.example/large.png")
