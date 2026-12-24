@@ -36,6 +36,7 @@ mod graph_panel;
 mod heatmap;
 mod home;
 pub mod icons;
+mod image_size;
 mod input;
 #[cfg(feature = "just-chat")]
 mod just_chat;
@@ -2334,13 +2335,21 @@ enum Picture {
 fn decoded(key: &str, mime: &str, bytes: Vec<u8>, svg_renderer: gpui::SvgRenderer) -> (String, MediaEntry) {
     let entry = match gpui::ImageFormat::from_mime_type(mime) {
         None => MediaEntry::Unsupported(mime.to_owned()),
-        Some(format) => match gpui::Image::from_bytes(format, bytes).to_image_data(svg_renderer) {
-            Ok(image) => MediaEntry::Loaded(image),
-            Err(e) => {
-                eprintln!("画像をデコードできませんでした（{key}）: {e}");
-                MediaEntry::Failed
+        Some(format) => {
+            let image = image_size::bounded(format, bytes)
+                .ok_or_else(|| "大きすぎるか、大きさを読めません".to_owned())
+                .and_then(|bytes| {
+                    let image = gpui::Image::from_bytes(format, bytes);
+                    image.to_image_data(svg_renderer).map_err(|e| e.to_string())
+                });
+            match image {
+                Ok(image) => MediaEntry::Loaded(image),
+                Err(e) => {
+                    eprintln!("画像をデコードできませんでした（{key}）: {e}");
+                    MediaEntry::Failed
+                }
             }
-        },
+        }
     };
     (key.to_owned(), entry)
 }

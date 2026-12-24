@@ -120,10 +120,11 @@ impl Drawing {
             let (act, enabled, pick) = (self.act.clone(), enabled.clone(), pick.clone());
             control.on_key_down(move |event: &KeyDownEvent, _: &mut Window, cx: &mut App| {
                 let m = event.keystroke.modifiers;
-                if m.control || m.platform || m.shift {
+                let key = event.keystroke.key.as_str();
+                if m.control || m.platform || (m.shift && key != "tab") {
                     return;
                 }
-                let does = match (event.keystroke.key.as_str(), is_open()) {
+                let does = match (key, is_open()) {
                     ("enter" | "space", _) if event.is_held => None,
                     ("enter" | "space" | "up" | "down", None) => Some(Act::OpenList(node, start)),
                     ("enter" | "space", Some(at)) => {
@@ -135,7 +136,7 @@ impl Drawing {
                     ("home", Some(_)) => end(&enabled, false).map(|at| Act::MoveTo(at, true)),
                     ("end", Some(_)) => end(&enabled, true).map(|at| Act::MoveTo(at, true)),
                     ("tab", Some(_)) => {
-                        // It goes on to the next control.
+                        // It goes on to the next control, or with Shift to the one before.
                         act(Act::CloseList, cx);
                         return;
                     }

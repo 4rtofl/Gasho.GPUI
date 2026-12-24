@@ -30,7 +30,7 @@ use gpui::{AnyElement, App, Div, FontWeight, Pixels, Rgba, SharedString, Window,
 use super::anim::{HoverColorsExt, Hovered};
 use super::icons::{self, icon};
 use super::scrollbar::ScrollbarsExt;
-use super::tab_stops::{BUTTON_KEYS, Stop, pressable};
+use super::tab_stops::{BUTTON_KEYS, Stop, pressable_itself};
 use super::theme::*;
 pub(super) use kept::{Kept, Open};
 use long::{LONG, Long};
@@ -184,7 +184,7 @@ impl Drawing {
             let on = self.act.clone();
             move |_: &mut Window, cx: &mut App| on(act(), cx)
         });
-        pressable(stop.drawn(control), &stop.focus, keys, act)
+        pressable_itself(stop.drawn(control), &stop.focus, keys, act)
     }
 
     /// `control`, which changes what the view keeps: done at once.

@@ -147,14 +147,15 @@ pub fn read(diff: &str) -> Vec<File> {
     // What says of the file rather than of its lines (`index …`, `new file mode …`) is over at the first hunk.
     let mut of_git = false;
     while let Some(line) = lines.next() {
+        // Also within a hunk that was cut short: a line of one starts with its sign.
+        if let Some(said) = line.strip_prefix("diff --git ") {
+            next(&mut files, &mut file);
+            file.path = path_of_git(said);
+            (hunk, of_git) = (None, true);
+            continue;
+        }
         let in_hunk = hunk.as_ref().is_some_and(|hunk| !hunk.done());
         if !in_hunk {
-            if let Some(said) = line.strip_prefix("diff --git ") {
-                next(&mut files, &mut file);
-                file.path = path_of_git(said);
-                (hunk, of_git) = (None, true);
-                continue;
-            }
             if let Some(said) = line.strip_prefix("--- ")
                 && lines.peek().is_some_and(|next| next.starts_with("+++ "))
             {

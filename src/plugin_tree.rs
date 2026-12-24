@@ -859,6 +859,8 @@ impl Tree {
         }
         let mut by_key = HashMap::with_capacity(nodes.len());
         let mut keys = Vec::with_capacity(nodes.len());
+        // How many of each key there were, to go on from.
+        let mut times: HashMap<String, usize> = HashMap::new();
         for (i, node) in nodes.iter().enumerate() {
             let named = match &node.key {
                 Some(key) => format!("k:{key}"),
@@ -866,10 +868,12 @@ impl Tree {
             };
             // Two of the same key, which a plugin is not to give, are kept apart all the same.
             let mut key = named.clone();
-            let mut before = 0;
-            while by_key.contains_key(&key) {
-                before += 1;
-                key = format!("{named} {before}");
+            if by_key.contains_key(&key) {
+                let before = times.entry(named.clone()).or_default();
+                while by_key.contains_key(&key) {
+                    *before += 1;
+                    key = format!("{named} {before}");
+                }
             }
             by_key.insert(key.clone(), i);
             keys.push(key);
@@ -989,8 +993,11 @@ pub struct ViewState {
     pub texts: HashMap<String, String>,
     /// Whether a checkbox is checked.
     pub checks: HashMap<String, bool>,
-    /// The texts of a field its part was told of and has not given back yet, the last one last.
-    told: HashMap<String, VecDeque<String>>,
+    /// The texts of a field its part was told of and has not given back yet, the last one last, each with how many
+    /// presses there were before it.
+    told: HashMap<String, VecDeque<(String, u64)>>,
+    /// How many presses (of a button, a row, a form) were sent to the part.
+    presses: u64,
 }
 
 /// The most texts of a field kept as told.
@@ -1049,7 +1056,9 @@ impl ViewState {
                 return true;
             }
             let given_back = match given_by(new, key) {
-                Some(Given::Text(text)) => (told.get(key)).and_then(|told| told.iter().rposition(|said| said == text)),
+                Some(Given::Text(text)) => {
+                    (told.get(key)).and_then(|told| told.iter().rposition(|(said, _)| said == text))
+                }
                 _ => None,
             };
             if let (Some(at), Some(told)) = (given_back, told.get_mut(key)) {
@@ -1124,7 +1133,22 @@ impl ViewState {
         if told.len() == TOLD {
             told.pop_front();
         }
-        told.push_back(text);
+        told.push_back((text, self.presses));
+    }
+
+    /// A press is sent to the part.
+    pub fn press_sent(&mut self) {
+        self.presses += 1;
+    }
+
+    /// The press sent last was answered: a text given from now on is what the part made of it, even one that was typed
+    /// before it.
+    pub fn press_answered(&mut self) {
+        let presses = self.presses;
+        self.told.retain(|_, told| {
+            told.retain(|(_, before)| *before == presses);
+            !told.is_empty()
+        });
     }
 
     /// The event the `on-change` of the field or select `id` sends with its text now, if it has one.
