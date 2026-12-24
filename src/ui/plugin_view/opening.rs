@@ -329,7 +329,7 @@ impl PluginView {
             return;
         }
         self.close_others(tree, id, cx);
-        if self.away || picker.disabled || self.events.waits(&key) {
+        if picker.disabled || self.waits(&key) {
             return;
         }
         let placeholder = picker.placeholder.clone().unwrap_or_else(|| "絞り込む".to_owned());
@@ -382,7 +382,7 @@ impl PluginView {
     /// `values` are picked in the picker `id`: whether its part is told.
     fn send_pick(&mut self, tree: &Tree, id: NodeId, values: Vec<String>, cx: &mut Context<Self>) -> bool {
         let of = tree.state_key(id);
-        if self.away || self.events.waits(of) {
+        if self.waits(of) {
             return false;
         }
         let event = std::rc::Rc::make_mut(&mut self.state).pick_values(tree, id, values);

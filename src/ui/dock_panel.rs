@@ -16,6 +16,7 @@ use super::icons::icon;
 use super::theme::{
     BACKGROUND, FOREGROUND, MUTED_FG, RADIUS_LG, RADIUS_MD, SURFACE_RAISED, TwShadow, TwText, border, border_hover,
 };
+use super::touch::ScrollsAcross as _;
 use super::{Link, Root, Route, Screen, SidePanel, files_panel, graph_panel, resize_edge, terminal, tooltip, trial};
 
 pub(super) const MIN_WIDTH: f32 = 380.;
@@ -366,7 +367,7 @@ impl Root {
                     .flex()
                     .flex_col()
                     .size_full()
-                    .when(!alone, |b| b.child(self.not_found_heading(panel).beside(cx)))
+                    .when(!alone, |b| b.child(self.not_found_heading(panel, cx).beside(cx)))
                     .child(
                         div()
                             .debug_selector(|| "panel-not-found".into())
@@ -476,6 +477,16 @@ pub(super) struct Heading {
     pub(super) subtitle: Option<SharedString>,
     /// The buttons, which the heading lines up 6px apart (`gap-1.5`).
     pub(super) actions: Vec<AnyElement>,
+    /// What a plugin's view heads its panel with, in the place of them all.
+    pub(super) own: Option<OwnHead>,
+}
+
+/// The heading a plugin's view gives its panel (the trial feature wasm-plugins).
+#[cfg_attr(not(feature = "canary"), allow(dead_code))]
+pub(super) struct OwnHead {
+    pub(super) head: AnyElement,
+    /// There is a way back inside the panel: the one out of it is then a ×, not a second arrow beside it.
+    pub(super) back: bool,
 }
 
 impl Heading {
@@ -502,21 +513,25 @@ impl Heading {
             .py_3()
             .border_b_1()
             .border_color(border())
-            .child(
-                div().min_w_0().flex_1().child(beside_title(self.title)).children(
-                    self.subtitle
-                        .map(|subtitle| div().truncate().tw_text_xs().text_color(MUTED_FG()).child(subtitle)),
-                ),
-            )
-            .when(!self.actions.is_empty(), |b| {
-                b.child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap(px(6.))
-                        .children(self.actions),
-                )
+            .map(|b| match self.own {
+                Some(own) => b.child(own.head),
+                None => b
+                    .child(
+                        div().min_w_0().flex_1().child(beside_title(self.title)).children(
+                            self.subtitle
+                                .map(|subtitle| div().truncate().tw_text_xs().text_color(MUTED_FG()).child(subtitle)),
+                        ),
+                    )
+                    .when(!self.actions.is_empty(), |b| {
+                        b.child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .gap(px(6.))
+                                .children(self.actions),
+                        )
+                    }),
             })
             .child(
                 div()
@@ -554,6 +569,11 @@ impl Heading {
         back: &'static str,
         close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> AnyElement {
+        let out = if self.own.as_ref().is_some_and(|own| own.back) {
+            "x"
+        } else {
+            "arrow-left"
+        };
         div()
             .debug_selector(|| "top-bar-panel".into())
             .flex()
@@ -576,44 +596,53 @@ impl Heading {
                     .hover_group("top-bar-back")
                     .hover_now(|b| b.bg(SURFACE_RAISED()))
                     .child(
-                        icon("arrow-left", 16., MUTED_FG())
+                        icon(out, 16., MUTED_FG())
                             .group_hover_now("top-bar-back", |icon| icon.text_color(FOREGROUND())),
                     )
                     .on_click(close),
             )
-            .child(
-                div()
-                    .debug_selector(|| "top-bar-title".into())
-                    .flex_1()
-                    .min_w(px(64.))
+            .map(|b| match self.own {
+                Some(own) => b.child(
+                    super::window_controls::holds(div().id("top-bar-head"))
+                        .flex_1()
+                        .min_w_0()
+                        .child(own.head),
+                ),
+                None => b
                     .child(
                         div()
-                            .truncate()
-                            .text_size(px(14.))
-                            .line_height(px(14. * 1.25))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.title),
+                            .debug_selector(|| "top-bar-title".into())
+                            .flex_1()
+                            .min_w(px(64.))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(14.))
+                                    .line_height(px(14. * 1.25))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(self.title),
+                            )
+                            .children(self.subtitle.map(|subtitle| {
+                                div()
+                                    .truncate()
+                                    .text_size(px(11.))
+                                    .line_height(px(11. * 1.25))
+                                    .text_color(MUTED_FG())
+                                    .child(subtitle)
+                            })),
                     )
-                    .children(self.subtitle.map(|subtitle| {
-                        div()
-                            .truncate()
-                            .text_size(px(11.))
-                            .line_height(px(11. * 1.25))
-                            .text_color(MUTED_FG())
-                            .child(subtitle)
-                    })),
-            )
-            .when(!self.actions.is_empty(), |b| {
-                b.child(
-                    super::window_controls::holds(div().id("top-bar-actions"))
-                        .flex()
-                        .min_w_0()
-                        .items_center()
-                        .gap(px(6.))
-                        .overflow_x_scroll()
-                        .whitespace_nowrap()
-                        .children(self.actions),
-                )
+                    .when(!self.actions.is_empty(), |b| {
+                        b.child(
+                            super::window_controls::holds(div().id("top-bar-actions"))
+                                .flex()
+                                .min_w_0()
+                                .items_center()
+                                .gap(px(6.))
+                                .scroll_across()
+                                .whitespace_nowrap()
+                                .children(self.actions),
+                        )
+                    }),
             })
             .into_any_element()
     }
@@ -650,15 +679,15 @@ impl Root {
                 cx,
             ),
             (SidePanel::Folder { .. } | SidePanel::File { .. }, Some(_)) => files_panel::heading(self, layer, cx)?,
-            (SidePanel::Plugin(at), Some(_)) => trial::plugin_panel_heading(self, at),
-            (panel, None) => self.not_found_heading(panel),
+            (SidePanel::Plugin(at), Some(_)) => trial::plugin_panel_heading(self, at, cx),
+            (panel, None) => self.not_found_heading(panel, cx),
         };
         Some(heading.in_top_bar(cx))
     }
 
-    fn not_found_heading(&self, panel: &SidePanel) -> Heading {
+    fn not_found_heading(&self, panel: &SidePanel, cx: &App) -> Heading {
         match panel {
-            SidePanel::Plugin(at) => trial::plugin_panel_heading(self, at),
+            SidePanel::Plugin(at) => trial::plugin_panel_heading(self, at, cx),
             _ => not_found_heading(panel),
         }
     }
@@ -675,6 +704,7 @@ fn not_found_heading(panel: &SidePanel) -> Heading {
         title,
         subtitle: None,
         actions: Vec::new(),
+        own: None,
     }
 }
 

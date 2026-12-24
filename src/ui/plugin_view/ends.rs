@@ -212,7 +212,7 @@ impl Root {
     pub(super) fn plugin_view_shows(&mut self, view: &Entity<PluginView>, cx: &mut Context<Self>) {
         let Some(live) = self.live_mut() else { return };
         let mut tiles = live.plugin_views.pages.tiles.values().flatten();
-        if tiles.any(|tile| tile.views.iter().any(|(_, of)| of == view)) {
+        if tiles.any(|tile| tile.views.iter().any(|(_, of)| of == view)) || live.plugin_views.added.has(view) {
             cx.notify();
         }
         if self.live_mut().is_some_and(|live| live.plugin_views.pages.names(view)) {

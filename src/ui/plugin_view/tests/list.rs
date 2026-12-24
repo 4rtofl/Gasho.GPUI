@@ -427,3 +427,24 @@ fn the_worktrees_do_not_show_before_the_list_shown_last(app: &mut TestAppContext
     assert!(worktrees(&root, cx));
     assert_eq!(sidebar(&root, cx).plugin_lists.shown, None);
 }
+
+/// 4rtofl/Gasho.GPUI#852 (11): nor is the list asked for while the window is not seen: once, as it is seen again.
+#[gpui::test]
+fn the_list_is_not_asked_for_while_the_window_is_not_seen(app: &mut TestAppContext) {
+    let (root, cx, sent) = listing(app, &[("今日", &["s1", "s2", "s3"])]);
+    cx.simulate_visibility_change(gpui::WindowVisibility::Hidden);
+    cx.executor().advance_clock(std::time::Duration::from_secs(11));
+    cx.run_until_parked();
+    let refresh = json!({"type": "plugin.view.refresh", "plugin": "rewind"});
+    for _ in 0..3 {
+        says(&root, refresh.clone(), cx);
+    }
+    assert_eq!(sent(), None);
+    assert!(row(&root, "s1", cx).is_some());
+
+    cx.simulate_visibility_change(gpui::WindowVisibility::Visible);
+    cx.run_until_parked();
+    let wire = sent().expect("the list is asked for");
+    answers(&root, &wire, Ok(groups(&[("今日", &["s1", "s2", "s3"])])), cx);
+    assert_eq!(sent(), None);
+}

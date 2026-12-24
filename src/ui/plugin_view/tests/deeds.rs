@@ -104,13 +104,13 @@ fn an_image_the_host_gave_shows_or_says_its_alt() {
     let (written, mut app) = written();
     let (root, cx, sent) = window(&mut app);
     let src = |digit: &str| format!("gasho-asset:m1/{}", digit.repeat(64));
-    let image =
-        |key: &str, src: String, alt: &str| part(key, "image", json!({"src": src, "alt": alt, "maxWidth": null}));
-    let shown = of(&[
+    let image = |key: &str, src: String, alt: &str| part(key, "image", json!({"src": src, "alt": alt, "round": false}));
+    let mut shown = of(&[
         image("a", src("a"), "読めた画像"),
         image("b", src("b"), "読めない画像"),
         column("r", [0, 1]),
     ]);
+    shown["fill"] = json!(false);
     let view = in_bubble(&root, "p", cx);
     view.update(cx, |view, cx| {
         let read = Image::from_bytes(ImageFormat::Bmp, bmp(20, 10)).to_image_data(cx.svg_renderer());
@@ -134,7 +134,7 @@ fn what_fails_once_its_view_is_closed_is_told_by_a_notice(app: &mut TestAppConte
     let (root, cx, sent) = window(app);
     let checkbox = json!({"name": "on", "label": "使う", "checked": false, "switch": false, "disabled": false,
         "onChange": "on"});
-    let shown = of(&[
+    let shown = typing_tests::of(&[
         typing_tests::field("a", json!({"onChange": "typed"})),
         typing_tests::field("b", json!({"keepDraft": true})),
         form(2, &[submit("send", json!({}))], json!({"reset": true})),

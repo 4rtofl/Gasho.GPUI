@@ -29,6 +29,14 @@ mod asks;
 mod deeds;
 /// The ends of the latest reply's card and of the conversation (4rtofl/Gasho.GPUI#844).
 mod ends;
+/// The views as high as their places, and the margins of a full page (4rtofl/Gasho.GPUI#852).
+mod fills;
+/// The views on a device used by touch (4rtofl/Gasho.GPUI#852).
+mod fingers;
+/// The header of a view's tree since plugin API 2.2 (4rtofl/Gasho.GPUI#852).
+mod heads;
+/// What the places of the views know of the screen for them (4rtofl/Gasho.GPUI#852).
+mod here;
 /// The views drawn by an app part (4rtofl/Gasho.GPUI#853).
 mod in_app;
 /// How a view goes on while it shows (4rtofl/Gasho.GPUI#861).
@@ -39,13 +47,16 @@ mod list;
 mod pages;
 /// The panels beside a session and the tabs of a worktree (4rtofl/Gasho.GPUI#842).
 mod panels;
+/// The places of plugin API 2.2 (4rtofl/Gasho.GPUI#852).
+mod places;
 /// The tiles of the home (4rtofl/Gasho.GPUI#844).
 mod tiles;
 /// What the views are told of the app since plugin API 2.2 (4rtofl/Gasho.GPUI#861).
 mod told;
 
-const KINDS: [&str; 4] = [
+const KINDS: [&str; 5] = [
     "plugin.view.render",
+    "plugin.view.contributions",
     "plugin.view.event",
     "plugin.view.close",
     "session.interrupt",
@@ -263,7 +274,12 @@ fn a_view_drawn_again_draws_neither_another_nor_the_conversation() {
 
 /// Keeps room for `view` beside the bubble, as its place in [`Root`]'s drawing does ([`room`]).
 pub(super) fn place(root: &Entity<Root>, view: &Entity<PluginView>, cx: &mut VisualTestContext) {
-    let bounds = Bounds::new(point(px(900.), px(100.)), size(px(300.), px(600.)));
+    place_wide(root, view, 300., cx);
+}
+
+/// [`place`], `width` px wide.
+pub(super) fn place_wide(root: &Entity<Root>, view: &Entity<PluginView>, width: f32, cx: &mut VisualTestContext) {
+    let bounds = Bounds::new(point(px(1200. - width), px(100.)), size(px(width), px(600.)));
     view.read_with(cx, |view, _| view.room.put(Place { bounds, mask: bounds }));
     root.update(cx, |root, cx| root.redraw_plugin_layer(cx));
     cx.run_until_parked();
@@ -848,11 +864,13 @@ impl Root {
                 let app = (self.agent.clone(), cx.weak_entity());
                 let view = cx.new(|cx| PluginView::new(INSTANCE.into(), key, "P".into(), item, open, app, cx));
                 let said = cx.subscribe(&view, Self::plugin_view_said);
+                let heads = cx.observe(&view, |_, _, _| {});
                 let held = Held {
                     view: view.clone(),
                     fields: Vec::new(),
                     embeds: embeds::Held::default(),
                     _said: said,
+                    _heads: heads,
                 };
                 self.live_mut().unwrap().plugin_views.open.insert(INSTANCE.into(), held);
                 view

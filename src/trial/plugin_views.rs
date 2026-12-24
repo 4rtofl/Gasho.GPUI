@@ -14,3 +14,9 @@ pub fn draws_plugin_views(info: &PluginInfo) -> bool {
         .iter()
         .any(|(place, _, _)| !crate::plugin_views::contributed(std::slice::from_ref(info), place, true).is_empty())
 }
+
+/// wasm-plugins: what a plugin adds to the screens with its parts of plugin API 2 alone is drawn here, so its card says
+/// nothing of it.
+pub fn misses_plugin_views(_info: &PluginInfo) -> bool {
+    false
+}

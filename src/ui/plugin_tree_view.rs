@@ -35,7 +35,7 @@ use gasho_gpui::markdown::Block;
 use gasho_gpui::plugin_drafts::Columns;
 pub(super) use gasho_gpui::plugin_tree::ButtonStyle;
 use gasho_gpui::plugin_tree::{
-    Align, Dropped, Gap, NodeId, Part, Pointed, Press, SessionRef, Target, Tone, Tree, UNKNOWN_PART, ViewState,
+    Align, Dropped, Gap, Icon, NodeId, Part, Pointed, Press, SessionRef, Target, Tone, Tree, UNKNOWN_PART, ViewState,
     WorktreeRef,
 };
 use gpui::{AnyElement, App, Div, Entity, Pixels, Rgba, SharedString, Window, div, prelude::*, px};
@@ -57,6 +57,9 @@ pub(super) use windows::{Pick, WINDOW_PRIORITY, opener_of, window_stop};
 
 /// How high a terminal is (gasho-web's `h-72`).
 const TERMINAL_HEIGHT: f32 = 288.;
+/// How wide the title of a section or of a disclosure is at least where something is at its right, unless its words are
+/// less.
+const TITLE_LEAST: f32 = 256.;
 
 /// What the person did in a view, to the nodes of the tree it was drawn from.
 pub(super) enum Act {
@@ -159,7 +162,7 @@ pub(super) struct Drawing {
     pub(super) offset: i64,
     /// What was pressed and not answered yet, by its name: not pressed again until it is ([`Drawing::waits`]).
     pub(super) pressed: HashSet<String>,
-    /// Its part is away for a while: nothing is pressed.
+    /// The working server of its part is away: nothing in it is pressed until it is back.
     pub(super) away: bool,
     /// Those of them that have been waiting for a while.
     pub(super) slow: HashSet<String>,
@@ -229,6 +232,11 @@ fn plugin_icon(name: &str, size: f32, color: Rgba) -> Option<AnyElement> {
         return Some(mark.into_any_element());
     }
     named(name).map(|n| icon(n, size, color).into_any_element())
+}
+
+/// The icon of a view's header, unless this app does not know it.
+pub(super) fn header_icon(icon: &Icon) -> Option<AnyElement> {
+    plugin_icon(&icon.name, 16., icon_color(icon.tone))
 }
 
 /// A box around something: `rounded-lg border`.
@@ -616,6 +624,27 @@ impl Drawing {
             .items_center()
             .gap(px(6.))
             .children(self.children(ids, cx))
+    }
+
+    /// `heading` with `ids` at its right. In a tree of revision 2 they go to a line of their own, from the left, where
+    /// they leave less than its own width to its title, up to [`TITLE_LEAST`], and to the `before` px before that.
+    fn titled(self: &Rc<Self>, heading: impl IntoElement, before: f32, ids: &[NodeId], cx: &App) -> Div {
+        let line = div().flex().items_center().gap(px(8.));
+        if self.tree.revision < 2 {
+            return (line.justify_between().child(heading))
+                .when(!ids.is_empty(), |line| line.child(self.at_the_end(ids, cx)));
+        }
+        if ids.is_empty() {
+            return line.child(heading);
+        }
+        // How wide it is at least counts for nothing as the lines are made: a part of what is not known yet.
+        let least = (div().max_w(px(TITLE_LEAST + before)).min_w_full())
+            .flex()
+            .child(heading);
+        line.flex_wrap()
+            .gap_y(px(4.))
+            .child(div().flex_auto().min_w_0().child(least))
+            .child(self.at_the_end(ids, cx).max_w_full().flex_wrap())
     }
 }
 

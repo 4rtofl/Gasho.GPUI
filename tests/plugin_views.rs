@@ -727,7 +727,7 @@ fn a_tile_says_its_place_and_its_size() {
         {"id": "c", "size": "huge"}, {"id": "d", "size": "large"}, {"id": "e", "size": "stat"}]);
     let git = info(
         json!({"manifest": {"id": "git", "name": "Git", "version": "1.0.0", "api": "1.21",
-        "wasm": {"api": "2.0", "hub": "hub.wasm", "contributes": {"homeTile": tiles}}}}),
+        "wasm": {"api": "2.2", "hub": "hub.wasm", "contributes": {"homeTile": tiles}}}}),
     );
     let said: Vec<_> = (contributed(&[git], "homeTile", true).into_iter())
         .map(|item| {
@@ -783,6 +783,139 @@ fn the_latest_reply_is_of_the_last_message() {
     };
     assert_ne!(ViewKey::new("ok", &open("u1")), ViewKey::new("ok", &open("u2")));
     assert_eq!(ViewKey::new("ok", &open("u1")), ViewKey::new("ok", &open("u1")));
+}
+
+/// The plugin kit for the plugin API 2 `api`, with `contributes`.
+fn kit(api: &str, contributes: Value) -> PluginInfo {
+    info(
+        json!({"id": "kit", "manifest": {"id": "kit", "name": "見本", "version": "1.0.0", "api": "1.21",
+        "wasm": {"api": api, "daemon": "daemon.wasm", "contributes": contributes}}}),
+    )
+}
+
+/// 4rtofl/Gasho.GPUI#852 (3), (4), (5): what a button of a panel and a page say of themselves is read; a value of another
+/// shape is as if it was not written, and what has no id is nothing.
+#[test]
+fn what_plugin_api_2_2_adds_to_a_contribution_is_read_where_it_is_of_its_shape() {
+    use gasho_gpui::plugin::{Layout, When};
+    let plugins = [kit(
+        "2.2",
+        json!({
+            "sessionPanel": [
+                {"id": "list", "label": "PR", "order": 100, "title": "一覧", "when": "github", "opens": "item",
+                    "agents": ["claude", "codex"]},
+                {"id": "plain", "label": "なか"},
+                {"id": "odd", "label": "変", "icon": 7, "order": "100", "title": 5, "when": "elsewhere",
+                    "opens": ["item"], "agents": ["codex", 5], "parts": "daemon"},
+                null, "text", {"label": "名無し"},
+            ],
+            "page": [{"id": "wide", "layout": "full"}, {"id": "odd", "layout": 1}],
+            "pagePanel": {},
+        }),
+    )];
+    let panels = contributed(&plugins, "sessionPanel", true);
+    let ids: Vec<_> = panels.iter().map(|item| item.contribution.id.as_str()).collect();
+    assert_eq!(ids, ["list", "plain", "odd"]);
+    let list = &panels[0].contribution;
+    assert_eq!((list.order, list.title.as_deref()), (Some(100.), Some("一覧")));
+    assert_eq!((list.when, list.opens.as_deref()), (Some(When::Github), Some("item")));
+    assert_eq!(list.agents, Some(vec!["claude".to_owned(), "codex".to_owned()]));
+    for item in &panels[1..] {
+        let c = &item.contribution;
+        assert_eq!(c.order, Some(500.), "{}", c.id);
+        assert!(c.title.is_none() && c.when.is_none() && c.opens.is_none() && c.agents.is_none());
+        assert!(c.icon.is_none() && c.parts.is_none());
+    }
+    let pages: Vec<_> = (contributed(&plugins, "page", true).into_iter())
+        .map(|item| item.contribution.layout)
+        .collect();
+    assert_eq!(pages, [Some(Layout::Full), None]);
+    assert!(contributed(&plugins, "pagePanel", true).is_empty());
+}
+
+/// 4rtofl/Gasho.GPUI#852 (8): a plugin for a plugin API before 2.2 has none of what came with that, whatever it writes;
+/// one for a later one has.
+#[test]
+fn a_plugin_for_plugin_api_2_1_has_nothing_of_2_2() {
+    use gasho_gpui::plugin::TileSize;
+    let of = |api: &str| {
+        kit(
+            api,
+            json!({
+                "sessionPanel": [{"id": "a", "label": "なか", "order": 100, "title": "x", "when": "github",
+                    "opens": "b", "agents": ["codex"]}],
+                "homeTile": [{"id": "n", "after": "busy", "size": "large", "tall": true}],
+                "page": [{"id": "p", "layout": "full"}],
+                "sessionHeader": [{"id": "session-header"}, {"id": "twice"}],
+                "worktreeTabs": [{"id": "worktree-tabs", "parts": ["app"]}],
+            }),
+        )
+    };
+    for api in ["2.0", "2.1"] {
+        let plugins = [of(api)];
+        let first = |place: &str| contributed(&plugins, place, true)[0].contribution.clone();
+        let panel = first("sessionPanel");
+        assert_eq!(panel.label.as_deref(), Some("なか"));
+        assert!(panel.order.is_none() && panel.title.is_none() && panel.when.is_none());
+        assert!(panel.opens.is_none() && panel.agents.is_none());
+        let tile = first("homeTile");
+        assert_eq!((tile.after, tile.size, tile.tall), (None, TileSize::Small, false));
+        assert_eq!(first("page").layout, None);
+        for place in ["sessionHeader", "worktreeTabs"] {
+            assert!(contributed(&plugins, place, true).is_empty(), "{place} of {api}");
+        }
+    }
+    for api in ["2.2", "2.10", "3.0"] {
+        let plugins = [of(api)];
+        assert_eq!(
+            contributed(&plugins, "sessionPanel", true)[0].contribution.order,
+            Some(100.)
+        );
+        // Each once, by the daemon part.
+        for place in ["sessionHeader", "worktreeTabs"] {
+            let items = contributed(&plugins, place, true);
+            assert_eq!(items.len(), 1, "{place} of {api}");
+            assert_eq!(
+                (items[0].place_part, &items[0].contribution.parts),
+                (PartKind::Daemon, &None)
+            );
+        }
+    }
+    assert_eq!(slot("sessionHeader"), Some("session-header"));
+    assert_eq!(slot("worktreeTabs"), Some("worktree-tabs"));
+}
+
+/// 4rtofl/Gasho.GPUI#852 (2): the tabs of a worktree in a plugin's tree, whatever holds them.
+#[test]
+fn the_tabs_of_a_worktree_are_read_from_a_tree() {
+    use gasho_gpui::plugin_views::{AddedTab, added_tabs};
+    let tree = json!({"fill": false, "nodes": [
+        {"part": {"tag": "worktree-tab", "val": {"view": "board", "params": [["tab", "a"]], "label": "カンバン",
+            "icon": {"name": "list", "tone": "neutral"}, "badge": "3", "tooltip": "3 件"}}},
+        {"part": {"tag": "worktree-tab", "val": {"view": "board", "params": [], "label": "一覧"}}},
+        {"part": {"tag": "worktree-tab", "val": {"view": "board"}}},
+        {"part": {"tag": "text", "val": {"text": "文"}}},
+        {"part": {"tag": "stack", "val": {"children": [0, 1, 2, 3]}}},
+    ]});
+    assert_eq!(
+        added_tabs(&tree),
+        [
+            AddedTab {
+                view: "board".into(),
+                params: [("tab".to_owned(), "a".to_owned())].into(),
+                label: "カンバン".into(),
+                icon: Some("list".into()),
+                badge: Some("3".into()),
+                tooltip: Some("3 件".into()),
+            },
+            AddedTab {
+                view: "board".into(),
+                label: "一覧".into(),
+                ..AddedTab::default()
+            },
+        ]
+    );
+    assert!(added_tabs(&json!({"nodes": []})).is_empty());
 }
 
 /// 4rtofl/Gasho.GPUI#861 (7): what changed while the part was away is sent once it is back, and what was pressed is not.

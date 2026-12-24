@@ -6,7 +6,7 @@
 
 use egpui::SidebarLook;
 use gasho_gpui::plugin::{PluginAt, TileSize};
-use gasho_gpui::state::{HubToClient, MachineInfo};
+use gasho_gpui::state::{HubToClient, MachineInfo, SessionInfo};
 use gpui::{
     AnyElement, App, Context, Div, Empty, Entity, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, Pixels,
     Point, SharedString, Window,
@@ -163,7 +163,7 @@ pub(in crate::ui) fn back_to_plugin_detail(_: &mut Root, _: &mut Context<Root>) 
 }
 
 /// No panel goes on beside another session.
-pub(in crate::ui) fn panel_carried_to(_: &Root, _: &str) -> Option<SidePanel> {
+pub(in crate::ui) fn panel_carried_to(_: &Root, _: &str, _: &str) -> Option<SidePanel> {
     None
 }
 
@@ -171,10 +171,11 @@ pub(in crate::ui) fn panel_carried_to(_: &Root, _: &str) -> Option<SidePanel> {
 pub(in crate::ui) fn plugin_buttons(
     _: &Live,
     _: &MachineInfo,
+    _: &SessionInfo,
     _: &SidePanel,
     _: &Stops,
     _: &Context<Root>,
-) -> Vec<AnyElement> {
+) -> Vec<(f64, AnyElement)> {
     Vec::new()
 }
 
@@ -187,11 +188,12 @@ pub(in crate::ui) fn plugin_panel(_: &Root, _: &PluginAt, _alone: bool, _: &Cont
     Empty.into_any_element()
 }
 
-pub(in crate::ui) fn plugin_panel_heading(_: &Root, at: &PluginAt) -> Heading {
+pub(in crate::ui) fn plugin_panel_heading(_: &Root, at: &PluginAt, _: &App) -> Heading {
     Heading {
         title: at.plugin.clone().into(),
         subtitle: None,
         actions: Vec::new(),
+        own: None,
     }
 }
 

@@ -21,6 +21,7 @@
 //! sessions a Reaction started.
 
 use crate::ui::theme::rgb;
+use crate::ui::touch::{ScrollsAcross as _, ScrollsDown as _};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -60,6 +61,7 @@ use super::sortable::{Mode, Sorter};
 use super::tab_stops::{KeyedExt, Stop, Stops, act};
 use super::theme::*;
 use super::tooltip;
+use super::touch;
 use super::{Detail, History, Live, OutsideBanner, Popover, Root, Route, Screen, SidePanel};
 
 /// The tabs put in another order by dragging them, as gasho-web's (`useSortable` with `mode: "row"`), and the order
@@ -981,10 +983,17 @@ fn tab_bar(
             .when_some(launch_title, |b, title| b.tooltip(super::tooltip::text(title)))
     })
     .when_some(menu, |b, key| {
-        b.on_mouse_down(
+        let held = key.clone();
+        let b = b.on_mouse_down(
             MouseButton::Right,
             cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                 this.open_menu(Menu::TabLaunch(key.clone()), event.position, cx);
+            }),
+        );
+        touch::held(
+            b,
+            cx.listener(move |this, at: &Point<Pixels>, _, cx| {
+                this.open_menu(Menu::TabLaunch(held.clone()), *at, cx);
             }),
         )
     })
@@ -1003,7 +1012,7 @@ fn tab_bar(
         .items_center()
         .gap_1()
         .px(px(if narrow { 8. } else { 16. }))
-        .overflow_x_scroll()
+        .scroll_across()
         .child(
             div()
                 .relative()
@@ -1173,6 +1182,7 @@ fn render_tab(
 ) -> Hovered<Stateful<gpui::Div>> {
     let (open_m, open_s) = (machine.id.clone(), session.session_id.clone());
     let (menu_m, menu_s) = (open_m.clone(), open_s.clone());
+    let (held_m, held_s) = (open_m.clone(), open_s.clone());
     let (close_m, close_s) = (machine.id.clone(), session.session_id.clone());
     let keyed = (machine.id.clone(), session.session_id.clone());
     let (open_key, close_key) = (keyed.clone(), keyed);
@@ -1234,6 +1244,18 @@ fn render_tab(
                 );
             }),
         )
+        .map(|tab| {
+            touch::held(
+                tab,
+                cx.listener(move |this, at: &Point<Pixels>, _, cx| {
+                    let menu = Menu::Session {
+                        machine: held_m.clone(),
+                        session_id: held_s.clone(),
+                    };
+                    this.open_menu(menu, *at, cx);
+                }),
+            )
+        })
         .child(
             div()
                 .id(SharedString::from(format!("tab-open-{}", session.session_id)))
@@ -1504,10 +1526,12 @@ fn history_frame(button: Bounds<Pixels>, viewport: Size<Pixels>) -> Bounds<Pixel
 fn place_history(list: Stateful<Div>) -> impl IntoElement {
     canvas(
         move |button, window, cx| {
-            let frame = history_frame(button, window.viewport_size());
+            let seen = touch::visible(window);
+            let button = Bounds::new(button.origin - seen.origin, button.size);
+            let frame = history_frame(button, seen.size);
             let mut list = list.w(frame.size.width).max_h(frame.size.height).into_any_element();
             list.layout_as_root(size(AvailableSpace::MaxContent, AvailableSpace::MaxContent), window, cx);
-            window.defer_draw(list, frame.origin, 1, None);
+            window.defer_draw(list, frame.origin + seen.origin, 1, None);
         },
         |_, _, _, _| {},
     )
@@ -1614,7 +1638,7 @@ fn render_history(
             .max_h(px(384.))
             .min_h_0()
             .track_scroll(&history.scroll)
-            .overflow_y_scroll()
+            .scroll_down()
             .flex()
             .flex_col()
             .children(list.iter().map(|c| {
@@ -1856,14 +1880,9 @@ pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context
                 }),
         )
         .when_some(open, |b, (machine, session)| {
-            let meta = render_meta(machine, session, view.panel, view.popover == Some(Popover::Repos), cx);
-            b.child(meta.children(super::trial::plugin_buttons(
-                live,
-                machine,
-                view.panel,
-                &view.tabs.stops,
-                cx,
-            )))
+            let plugins = super::trial::plugin_buttons(live, machine, session, view.panel, &view.tabs.stops, cx);
+            let repos_open = view.popover == Some(Popover::Repos);
+            b.child(render_meta(machine, session, view.panel, repos_open, plugins, cx))
         })
 }
 
@@ -1889,9 +1908,34 @@ fn render_meta(
     session: &SessionInfo,
     panel: &SidePanel,
     repos_open: bool,
+    plugins: Vec<(f64, AnyElement)>,
     cx: &Context<Root>,
 ) -> gpui::Div {
-    let item = || div().flex().items_center().gap_1().flex_none();
+    // The plugins' items go between these by their order, as gasho-web's: what waits is at 0, the repository at 100, the
+    // branch at 200, the files at 400, the pull requests at 800, the last activity at 900 and the cost at 1000.
+    let mut plugins = plugins.into_iter().peekable();
+    let mut plugins_before = |order: f64| -> Vec<AnyElement> {
+        std::iter::from_fn(|| plugins.next_if(|(of, _)| *of < order))
+            .map(|(_, item)| item)
+            .collect()
+    };
+    // On a device used by touch, one longer than the window is cut at its edge.
+    let cut = touch::on();
+    let item = || {
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .flex_none()
+            .when(cut, |b| b.max_w_full())
+    };
+    let name = |text: String| {
+        if cut {
+            div().min_w_0().truncate().child(text).into_any_element()
+        } else {
+            text.into_any_element()
+        }
+    };
     // `underline-offset-2 hover:text-foreground hover:underline`, in the foreground while what it opens is open.
     let link = |id: &'static str, lit: bool| {
         item()
@@ -1933,13 +1977,17 @@ fn render_meta(
         .gap_y_1()
         .tw_text_xs()
         .text_color(MUTED_FG())
+        .children(plugins_before(0.))
         .when(session.status == SessionStatus::Waiting, |b| {
             b.child(
                 div()
+                    .debug_selector(|| "meta-waiting".into())
+                    .when(cut, |b| b.max_w_full())
                     .text_color(rgb(AMBER_400))
                     .child(waiting_label(session.waiting_for.as_deref()).unwrap_or_else(|| "確認待ち".into())),
             )
         })
+        .children(plugins_before(100.))
         .map(|b| {
             if several {
                 b.child(repo_picker(&session.repos, repos_open, cx)).child(
@@ -1958,12 +2006,13 @@ fn render_meta(
                         .cursor_pointer()
                         .hover_now(|b| b.text_color(FOREGROUND()))
                         .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
-                        .child(repo_text),
+                        .child(name(repo_text)),
                 )
             } else {
-                b.child(item().debug_selector(|| "meta-repo".into()).child(repo_text))
+                b.child(item().debug_selector(|| "meta-repo".into()).child(name(repo_text)))
             }
         })
+        .children(plugins_before(200.))
         .when_some(branch.filter(|_| !several), |b, branch| {
             let tree = github
                 .as_ref()
@@ -1977,13 +2026,16 @@ fn render_meta(
                         link("meta-branch-graph", graph_open)
                             .tooltip(tooltip::text("ブランチグラフを開く"))
                             .on_click(cx.listener(move |this, _, _, cx| this.open_graph(repo.clone(), cx)))
-                            .child(branch),
+                            // The icon before it and the button after it stay.
+                            .when(cut, |b| b.flex_shrink(1.).min_w_0())
+                            .child(name(branch)),
                     )
                     .when_some(tree, |b, url| {
                         b.child(
                             div()
                                 .id("meta-branch-link")
                                 .debug_selector(|| "meta-branch-link".into())
+                                .when(cut, |b| b.flex_none())
                                 .size(px(20.))
                                 .flex()
                                 .items_center()
@@ -2002,6 +2054,7 @@ fn render_meta(
                     }),
             )
         })
+        .children(plugins_before(400.))
         // gasho-daemon 0.11 reads and writes the files of the session's folder.
         .when(daemon_at_least(machine.daemon_version.as_deref(), 0, 11), |b| {
             b.child(
@@ -2015,6 +2068,7 @@ fn render_meta(
                     .child("ファイル"),
             )
         })
+        .children(plugins_before(800.))
         .children(session.pr_links.iter().enumerate().map(|(i, pr)| {
             let url = pr.url.clone();
             let group = SharedString::from(format!("meta-pr-{i}"));
@@ -2039,12 +2093,15 @@ fn render_meta(
                 )
                 .child(format!("#{}", pr.number))
         }))
+        .children(plugins_before(900.))
         .when_some(session.last_activity_at, |b, at| {
             b.child(item().child(format!("最終更新 {}", relative_time(at, now_ms()))))
         })
+        .children(plugins_before(1000.))
         .when_some(session.cost_usd, |b, cost| {
             b.child(item().child(format!("費用 ${cost:.2}")))
         })
+        .children(plugins.map(|(_, item)| item))
 }
 
 /// "複数のリポジトリ…" (gasho-web's `RepoPicker`), and while it is open, the repositories in the session's folder:
@@ -2127,7 +2184,7 @@ fn repo_picker(repos: &[SessionRepo], open: bool, cx: &Context<Root>) -> impl In
         )
         .when(open, |b| {
             b.child(
-                deferred(
+                deferred(touch::fit(
                     div()
                         .id("repos-popover")
                         .debug_selector(|| "repos-popover".into())
@@ -2159,13 +2216,15 @@ fn repo_picker(repos: &[SessionRepo], open: bool, cx: &Context<Root>) -> impl In
                         .child(
                             div()
                                 .id("repos-list")
-                                .max_h(px(320.))
-                                .overflow_y_scroll()
+                                // The popover's heading, padding and border, and its margin, beside it.
+                                .max_h(touch::at_most(320., 60.))
+                                .scroll_down()
                                 .flex()
                                 .flex_col()
                                 .children(rows),
                         ),
-                )
+                    8.,
+                ))
                 .with_priority(1),
             )
         })

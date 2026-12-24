@@ -274,8 +274,11 @@ impl Root {
         }
     }
 
-    /// Asks the part for its tree: once more after the one on its way, if one is.
+    /// Asks the part for its tree: once more after the one on its way, if one is; and as the app is seen, while it is not.
     pub(super) fn ask_session_list(&mut self, cx: &mut Context<Self>) {
+        if self.plugins_unseen() {
+            return;
+        }
         let narrow = self.sidebar.narrow;
         let request_id = self.request_id();
         let of = self.live_mut().and_then(|live| live.plugin_views.list.of.clone());
@@ -292,6 +295,9 @@ impl Root {
             request_id: request_id.clone(),
             plugin: of.plugin,
             place: PLACE.to_owned(),
+            machine: None,
+            session_id: None,
+            worktree: None,
             app,
         });
         if sent.is_err() {
@@ -415,6 +421,9 @@ impl Root {
             request_id: request_id.clone(),
             plugin,
             place: PLACE.to_owned(),
+            machine: None,
+            session_id: None,
+            worktree: None,
             event: on_drop.event(&session.session),
         });
         let moves = &mut live.plugin_views.list.moves;

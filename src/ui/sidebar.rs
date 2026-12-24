@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use gpui::{
     Anchor, Animation, AnimationExt, AnyElement, App, Bounds, Context, Div, ElementId, Entity, FocusHandle, FontWeight,
-    HoverListenerMode, Hsla, MouseButton, MouseDownEvent, Pixels, ScrollHandle, SharedString, Stateful, Window,
+    HoverListenerMode, Hsla, MouseButton, MouseDownEvent, Pixels, Point, ScrollHandle, SharedString, Stateful, Window,
     anchored, canvas, deferred, div, point, prelude::*, px, rgba,
 };
 
@@ -36,7 +36,7 @@ use super::theme::{
     AMBER, CARD, DESTRUCTIVE, EMERALD, FOREGROUND, NEUTRAL_400, NEUTRAL_DOT, Ping, RADIUS_LG, RADIUS_MD, RING,
     SECONDARY, SIDEBAR_BG, SIDEBAR_BORDER, SUBTLE_FG, StatusDot, TwShadow, TwText, UNKNOWN_DOT, alpha, dot, status_dot,
 };
-use super::{Command, Live, Root, Route, Screen, SidebarState, settings, trial, window_controls};
+use super::{Command, Live, Root, Route, Screen, SidebarState, settings, touch, trial, window_controls};
 use sorting::SortList;
 
 #[cfg(feature = "canary")]
@@ -652,6 +652,7 @@ fn rows(root: &Root, live: &Live, sidebar_look: &SidebarLook, cx: &Context<Root>
         .flex()
         .flex_col()
         .gap(px(2.))
+        .children(touch::across("sidebar-across"))
         .children(
             shown
                 .rows
@@ -747,6 +748,9 @@ fn logo(collapsed: bool) -> impl IntoElement {
         row
     }
 }
+
+/// What egpui's foot is high with nothing in it: its line, and its padding.
+const FOOT_ROOM: f32 = 17.;
 
 /// The id of the button the foot holds.
 const FOOT: &str = "sidebar-accounts";
@@ -859,6 +863,13 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
     let login = super::accounts::needs_login(&live.machines.list, super::accounts::unified());
     let (tip, at) = (state.tip.render(), state.tip.accounts.clone());
     let foot = state.stops.stop(FOOT, cx);
+    // egpui draws the drawer from the window's top to its foot: what a device used by touch does not show of them is
+    // kept free, by its header and its foot.
+    let hidden = if state.narrow {
+        touch::hidden()
+    } else {
+        Default::default()
+    };
     let sidebar = Sidebar::new("sidebar")
         .collapsed(state.collapsed)
         .mobile_open(state.drawer)
@@ -870,15 +881,19 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
             }
         }))
         .width_follows(state.edge.dragged().is_some())
-        // Not while a row is dragged, as gasho-web's: no ground, tip or brighter text under the pointer.
-        .hover_enabled(!state.sort.dragging())
+        // Not while a row is dragged, as gasho-web's: no ground, tip or brighter text under the pointer. Nor where a
+        // finger was: egpui's lights it as it is drawn next, and the finger is gone by then ([`touch::unlight`]).
+        .hover_enabled(!state.sort.dragging() && !touch::on())
         .scroll_handle(&state.list_scroll)
         .sections(sections)
         .active_id(active)
         .metrics(move |m| {
             m.expanded_width = width;
             m.collapsed_width = COLLAPSED;
-            m.header_height = HEADER;
+            m.header_height = match f32::from(hidden.top) {
+                top if in_settings && top > 0. => top,
+                top => HEADER + top,
+            };
             m.header_padding_x = Some(HEADER_PADDING);
             m.radius = Some(RADIUS_LG);
             m.radius_small = Some(RADIUS_MD);
@@ -886,10 +901,12 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
             m.fade = SidebarTween::new(0.15, Easing::EASE_OUT);
             m.tip = SidebarTween::new(0.12, Easing::EASE_OUT);
             m.tip_slide = Some(Easing::EASE_IN_OUT);
-            m.drawer_drag = true;
+            // A finger's move scrolls, and drags nothing. A tap is let go before the drawer, pressed, listens for it:
+            // the drawer would go on following the pointer.
+            m.drawer_drag = !touch::on();
             m.drawer_closes_on_press = true;
             m.tabular_nums = true;
-            m.drawer_footer = false;
+            m.drawer_footer = hidden.bottom > px(0.);
             m.window_keys = false;
             m.collapse_button = false;
             // The settings' categories scroll under their title and search box, with nothing cast on them.
@@ -933,8 +950,19 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
             tests::TIP_SAID.with(|said| said.borrow_mut().push(label.to_string()));
             super::tooltip::face(label.clone()).into_any_element()
         })
-        .footer_with(move |look, _, _| accounts_button(entity, look.collapsed, accounts_open, login, at, tip, &foot));
-    if in_settings { sidebar } else { sidebar.header(logo) }
+        .footer_with(move |look, _, _| {
+            if hidden.bottom > px(0.) {
+                // Its line and its room above and below are egpui's.
+                return div().h((hidden.bottom - px(FOOT_ROOM)).max(px(0.))).into_any_element();
+            }
+            accounts_button(entity, look.collapsed, accounts_open, login, at, tip, &foot)
+        });
+    match (in_settings, hidden.top > px(0.)) {
+        (false, false) => sidebar.header(logo),
+        (false, true) => sidebar.header(move |collapsed| div().w_full().pt(hidden.top).child(logo(collapsed))),
+        (true, false) => sidebar,
+        (true, true) => sidebar.header(|_| div()),
+    }
 }
 
 /// What the top bar shows beside the button that opens the sidebar, as gasho-web's on a phone.
@@ -975,10 +1003,12 @@ pub fn render_top_bar(connected: bool, shows: TopBar, stops: &Stops, cx: &Contex
         .around(div().id("sidebar-opener"))
         .flex_none();
     let trigger = on_keys(around, BUTTON_KEYS, act(cx, |this, _, cx| this.open_drawer(cx))).child(trigger);
+    let heads = matches!(shows, TopBar::Panel(_));
     let bar = div()
         .debug_selector(|| "top-bar".into())
         .relative()
-        .h(px(TOP_BAR))
+        // The heading a plugin gives its panel may go on in the next line.
+        .when_else(heads, |b| b.min_h(px(TOP_BAR)).py(px(6.)), |b| b.h(px(TOP_BAR)))
         .flex_none()
         .flex()
         .items_center()
@@ -1417,7 +1447,7 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
         .filter(|description| !description.is_empty());
     let badge = row_badge(entry, row.hidden_waiting, removing);
     let key = entry.key.clone();
-    let menu_key = key.clone();
+    let (menu_key, held_key) = (key.clone(), key.clone());
     let id = SharedString::from(format!("worktree-{}", entry.key));
     // Folded, its name and its line; open, the branch of one that has a name (gasho-web's `worktreeOrigin`).
     let tip = if collapsed {
@@ -1530,7 +1560,11 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
                     .focus_ring(fold_focus.as_ref()),
             )
     });
-    div().relative().child(button).children(fold).into_any_element()
+    touch::held(
+        div().relative().child(button).children(fold),
+        cx.listener(move |this, at: &Point<Pixels>, _, cx| this.open_worktree_menu(&held_key, *at, cx)),
+    )
+    .into_any_element()
 }
 
 /// `rows`, each nested under the last one less deep before it, as gasho-web's items: those nested under one are in a

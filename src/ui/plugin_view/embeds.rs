@@ -365,7 +365,7 @@ impl PluginView {
     /// The card `card` of the board `id` goes on by one place at once, unless it is at the end that way.
     pub(super) fn shift_card(&mut self, tree: &Tree, id: NodeId, card: String, way: Way, cx: &mut Context<Self>) {
         // Not while the move before it is not answered.
-        let Some(at) = (tree.card_at(id, &card)).filter(|_| !self.events.waits(tree.state_key(id))) else {
+        let Some(at) = (tree.card_at(id, &card)).filter(|_| !self.waits(tree.state_key(id))) else {
             return;
         };
         let to = carried_on(tree, id, &card, at, way);
@@ -399,7 +399,7 @@ impl PluginView {
         ) else {
             return;
         };
-        if from == carried.to || self.events.waits(tree.state_key(id)) {
+        if from == carried.to || self.waits(tree.state_key(id)) {
             return;
         }
         let (to, index) = carried.to;

@@ -10,6 +10,7 @@
 //! (`views/devices.tsx`), which `devices` opens and answers.
 
 use crate::ui::theme::rgb;
+use crate::ui::touch::ScrollsDown as _;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -45,7 +46,7 @@ use super::session_tabs::{pings, session_dot};
 use super::theme::*;
 use super::{
     CLONE_QUERY, DEVICE_NAME, FORK_NAME, LaunchPlacement, Live, NAMES_REPLACE, NAMES_SEARCH, REACTION_NAME, Root,
-    Route, SESSION_NAME, Screen, ScrollFocus, WORKTREE_NAME, failed, trial,
+    Route, SESSION_NAME, Screen, ScrollFocus, WORKTREE_NAME, failed, touch, trial,
 };
 
 pub(super) mod account_add;
@@ -587,6 +588,12 @@ impl DialogFocus {
         self.lists.values().map(|list| list.combobox.read(cx).search_input())
     }
 
+    /// The repository last picked of those offered to register with `machine`.
+    #[cfg(all(test, target_os = "linux", feature = "canary"))]
+    pub(super) fn offered_picked(&self, machine: &str, cx: &App) -> Option<SharedString> {
+        self.lists[machine].combobox.read(cx).value().cloned()
+    }
+
     /// The field of a folder to register that has the focus.
     pub(super) fn focused_repo_field(&self, window: &Window, cx: &App) -> Option<&Entity<TextInput>> {
         self.repo_fields
@@ -652,6 +659,24 @@ fn offer_combobox(machine: String, window: &mut Window, cx: &mut Context<Root>) 
                 c.empty = MUTED_FG().into();
             })
     })
+}
+
+/// Over the search box at the top of `list`, drawn by egpui: its menu, on a device used by touch.
+fn search_menu(list: &Entity<Combobox>, cx: &App) -> impl IntoElement + use<> {
+    let search = list.read(cx).search_input().clone();
+    let offers = touch::menu::offers_of(&search);
+    let over = div().debug_selector(|| "repos-search".into()).h(px(40.));
+    let focus = move |window: &mut Window, cx: &mut App| {
+        let focus = search.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+    };
+    let id = "repos-search-menu";
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .child(touch::menu::field(id, over, focus, offers))
 }
 
 /// The stop Tab goes to from the one at `at` (Shift+Tab: back), round the ends and past those that cannot be used now:
@@ -1087,7 +1112,7 @@ pub fn modal_at(
                 .id(id)
                 .occlude()
                 .min_h_0()
-                .overflow_y_scroll()
+                .scroll_down()
                 .when_some(scroll, |b, scroll| b.track_scroll(scroll))
                 .p_5()
                 // The face draws the border: this keeps its place.
@@ -1102,7 +1127,7 @@ pub fn modal_at(
         ));
     deferred(enter::backdrop(
         SharedString::from(format!("{id}-backdrop")),
-        overlay,
+        touch::to_edges(overlay, px(16.)),
         rgba(BACKDROP),
     ))
     .with_priority(priority)
@@ -1555,7 +1580,7 @@ fn render_repos(live: &Live, d: &Repos, focus: &DialogFocus, layer: &Slots, cx: 
                             move || id
                         })
                         .max_h(px(184.))
-                        .overflow_y_scroll()
+                        .scroll_down()
                         .flex()
                         .flex_col()
                         .rounded(px(RADIUS_XL))
@@ -1660,6 +1685,7 @@ fn render_repos(live: &Live, d: &Repos, focus: &DialogFocus, layer: &Slots, cx: 
                 // Its combobox is made as the dialog is kept in step, before it is drawn.
                 (Some(_), None) => div().into_any_element(),
                 (Some(_), Some(list)) => {
+                    let search = list.combobox.read(cx).search_input().focus_handle(cx);
                     // Tab goes on through the dialog from the search box, which keeps the keys it is given.
                     div()
                         .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
@@ -1669,7 +1695,18 @@ fn render_repos(live: &Live, d: &Repos, focus: &DialogFocus, layer: &Slots, cx: 
                                 cx.stop_propagation();
                             }
                         }))
-                        .child(list.combobox.clone())
+                        .child(
+                            div()
+                                .debug_selector(|| "repos-offered".into())
+                                .relative()
+                                .child(touch::typed(
+                                    list.combobox.clone(),
+                                    move |window, _| search.is_focused(window),
+                                    |bounds, _| bounds,
+                                ))
+                                .children(touch::across_over("offered-across"))
+                                .when(touch::on(), |b| b.child(search_menu(&list.combobox, cx))),
+                        )
                         .into_any_element()
                 }
             };
@@ -1897,7 +1934,7 @@ fn render_worktree_names(
                 .id("worktree-names-plan")
                 .mt_3()
                 .max_h(px(256.))
-                .overflow_y_scroll()
+                .scroll_down()
                 .p_1()
                 .flex()
                 .flex_col()
@@ -2035,7 +2072,7 @@ fn render_worktree_remove(
                     .flex_col()
                     // gasho-web's `max-h-48`: the rest scrolls.
                     .max_h(px(192.))
-                    .overflow_y_scroll()
+                    .scroll_down()
                     .p_1()
                     .rounded(px(RADIUS_LG))
                     .border_1()
@@ -2159,7 +2196,7 @@ fn render_end_outside(d: &EndOutside, focus: &DialogFocus, layer: &Slots, cx: &C
                 .id("end-outside-list")
                 .mt_3()
                 .max_h(px(240.))
-                .overflow_y_scroll()
+                .scroll_down()
                 .flex()
                 .flex_col()
                 .p_1()
@@ -3043,32 +3080,36 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
             .anchor(open.anchor)
             .position(open.at)
             .snap_to_window_with_margin(px(8.))
-            .child(enter::panel(
-                open.entrance(),
-                div().min_w(px(208.)).max_w(px(288.)).flex().flex_col(),
-                div()
-                    .rounded(px(RADIUS_XL))
-                    .border_1()
-                    .border_color(border())
-                    .bg(SURFACE())
-                    .shadow(TwShadow::Xl.layers()),
-                div()
-                    .id("context-menu")
-                    .occlude()
-                    .p(px(6.))
-                    .border_1()
-                    .border_color(gpui::transparent_black())
-                    .tw_text_sm()
-                    .text_color(FOREGROUND())
-                    .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_menu(cx)))
-                    // The pointer leaving the items leaves none highlighted (Radix's `onPointerLeave`).
-                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                        if !*hovered && let Some(open) = this.menu.as_mut().filter(|o| o.highlight.is_some()) {
-                            open.highlight = None;
-                            cx.notify();
-                        }
-                    }))
-                    .child(content),
+            .child(touch::fit(
+                enter::panel(
+                    open.entrance(),
+                    div().min_w(px(208.)).max_w(px(288.)).flex().flex_col(),
+                    div()
+                        .rounded(px(RADIUS_XL))
+                        .border_1()
+                        .border_color(border())
+                        .bg(SURFACE())
+                        .shadow(TwShadow::Xl.layers()),
+                    div()
+                        .id("context-menu")
+                        .debug_selector(|| "context-menu".into())
+                        .occlude()
+                        .p(px(6.))
+                        .border_1()
+                        .border_color(gpui::transparent_black())
+                        .tw_text_sm()
+                        .text_color(FOREGROUND())
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_menu(cx)))
+                        // The pointer leaving the items leaves none highlighted (Radix's `onPointerLeave`).
+                        .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                            if !*hovered && let Some(open) = this.menu.as_mut().filter(|o| o.highlight.is_some()) {
+                                open.highlight = None;
+                                cx.notify();
+                            }
+                        }))
+                        .child(content),
+                ),
+                8.,
             )),
     )
     .with_priority(MENU_PRIORITY)

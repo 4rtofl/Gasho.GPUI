@@ -8,7 +8,8 @@
 //! gasho-plugin.json `wasm.contributes` says: the bubble of a reply's text picked ([`bubble`]), the panel beside a
 //! session and the tabs of a worktree ([`panels`]), the plugins' pages and settings ([`pages`]), the tiles of the home
 //! ([`tiles`]), and the ends of the latest reply and of the conversation ([`ends`]). What a plugin adds to the sidebar's
-//! list of the sessions is no view, but a tree that is read ([`list`]).
+//! list of the sessions is no view, but a tree that is read ([`list`]); nor is what it adds to the header over a session
+//! and to a worktree's tabs, which is held as one ([`added`]).
 //!
 //! A place of the screen:
 //!
@@ -35,6 +36,7 @@
 //! buttons and fields are reached by Tab where the place is, Esc closes the bubble or the panel, and a list open in a
 //! view first ([`PluginView::close_inner`]).
 
+mod added;
 mod asks;
 mod bubble;
 mod deeds;
@@ -42,6 +44,7 @@ mod deeds;
 mod embed_tests;
 mod embeds;
 pub(super) mod ends;
+mod head;
 mod layer;
 pub(super) mod list;
 #[cfg(all(test, target_os = "linux"))]
@@ -60,6 +63,7 @@ mod part_tests;
 mod parts_2_tests;
 mod screen;
 mod shortcut;
+mod target;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
 pub(super) mod tiles;
@@ -122,6 +126,8 @@ struct Held {
     /// What it holds of the app's own.
     embeds: embeds::Held,
     _said: Subscription,
+    /// Draws its place again as what heads it changes.
+    _heads: Subscription,
 }
 
 /// The buttons and the tabs that open the views of their places, and what is drawn around them.
@@ -156,11 +162,14 @@ pub(super) struct Views {
     ran: Ran,
     places: panels::Places,
     ends: ends::Ends,
+    added: added::Added,
     pub(super) list: list::SessionList,
     /// The key that is down.
     down: shortcut::Down,
     /// Whose dialog shows over the app.
     dialogs: layer::Dialogs,
+    /// Where the screen was as the views were told last.
+    shown_at: Option<super::trail::Place>,
     layer: Option<Entity<Layer>>,
 }
 
@@ -287,6 +296,13 @@ impl Root {
             view
         });
         let said = cx.subscribe(&view, Self::plugin_view_said);
+        let mut headed = false;
+        let heads = cx.observe(&view, move |_, view, cx| {
+            let heads = view.read(cx).headed && view.read(cx).header().is_some();
+            if std::mem::replace(&mut headed, heads) || heads {
+                cx.notify();
+            }
+        });
         self.live_mut()?.plugin_views.open.insert(
             instance.clone(),
             Held {
@@ -294,6 +310,7 @@ impl Root {
                 fields: Vec::new(),
                 embeds: embeds::Held::default(),
                 _said: said,
+                _heads: heads,
             },
         );
         self.plugin_layer(cx);
@@ -400,6 +417,10 @@ fn leave_part(live: &Live, view: &PluginView) {
     if !view.asked {
         return;
     }
+    if view.is_added() {
+        // Its part keeps nothing of it.
+        return;
+    }
     match view.parts.current() {
         Some(Source::App) => live.plugin_views.apps.close(&view.key.plugin, &view.instance),
         Some(source) => {
@@ -487,12 +508,15 @@ impl Root {
         let Some(source) = view.read(cx).parts.current().cloned() else {
             return;
         };
+        if view.read(cx).is_added() && self.plugins_unseen() {
+            return;
+        }
         let told = self.plugin_told(&view.read(cx).key.plugin);
         let Some(live) = self.live_mut() else { return };
         let kept = (live.plugin_views.all())
             .filter(|other| **other != view)
             .map(|other| other.read(cx))
-            .filter(|other| other.asked && other.parts.current() != Some(&Source::App))
+            .filter(|other| other.asked && !other.is_added() && other.parts.current() != Some(&Source::App))
             .count();
         if !view.read(cx).asked && source != Source::App && kept >= MOST {
             view.update(cx, |view, cx| view.trouble(TOO_MANY.into(), cx));
@@ -520,6 +544,7 @@ impl Root {
         }
         let Some(live) = self.live_mut() else { return };
         let request_id = format!("{instance}-render-{n}");
+        let machine = source.machine().map(str::to_owned);
         let mut context = open.to_json();
         if let Some(told) = told {
             told.tell(&mut context["app"]);
@@ -527,13 +552,26 @@ impl Root {
                 context["drafts"] = json!(drafts);
             }
         }
-        let sent = live.send(&ClientToHub::PluginViewRender {
-            request_id: request_id.clone(),
-            plugin,
-            machine: source.machine().map(str::to_owned),
-            instance: instance.to_owned(),
-            view: context,
-        });
+        let sent = if view.read(cx).is_added() {
+            let (session_id, worktree) = open.view_for.of_list();
+            live.send(&ClientToHub::PluginViewContributions {
+                request_id: request_id.clone(),
+                plugin,
+                place: open.slot.clone(),
+                machine,
+                session_id,
+                worktree,
+                app: context["app"].take(),
+            })
+        } else {
+            live.send(&ClientToHub::PluginViewRender {
+                request_id: request_id.clone(),
+                plugin,
+                machine,
+                instance: instance.to_owned(),
+                view: context,
+            })
+        };
         match sent {
             Ok(()) => {
                 (live.plugin_views.asked).insert(request_id.clone(), Asked::Render(instance.to_owned(), n));
@@ -605,14 +643,14 @@ impl Root {
             Said::Events => self.send_plugin_events(&instance, cx),
             Said::Again => self.draw_plugin_view(&instance, cx),
             Said::Resized => self.follow_end_of(&view, cx),
+            Said::Go(to) => self.go_to_target(&view.read(cx).key.clone(), to, cx),
+            Said::Back(to) => self.return_to_target(&view.read(cx).key.clone(), to, cx),
             Said::Fields => {
                 let fields = view.read(cx).fields();
                 if let Some(held) = (self.live_mut()).and_then(|live| live.plugin_views.open.get_mut(&instance)) {
                     held.fields = fields;
                 }
             }
-            // Its places come with 4rtofl/Gasho.GPUI#852.
-            Said::Go(_) => {}
             Said::Errand(errand) => self.plugin_errand(&view, errand.clone(), cx),
             Said::Ask(asked) => {
                 if self
@@ -695,19 +733,29 @@ impl Root {
             return;
         }
         let Some(live) = self.live_mut() else { return };
-        let session_id = match &view.read(cx).open.view_for {
-            plugin_views::ViewFor::Session { session_id, .. } => Some(session_id.clone()),
-            _ => None,
-        };
+        let (session_id, worktree) = view.read(cx).open.view_for.of_list();
+        let machine = source.machine().map(str::to_owned);
         let request_id = format!("{instance}-event-{n}");
-        let sent = live.send(&ClientToHub::PluginViewEvent {
-            request_id: request_id.clone(),
-            plugin,
-            machine: source.machine().map(str::to_owned),
-            instance: instance.to_owned(),
-            session_id,
-            event,
-        });
+        let sent = if view.read(cx).is_added() {
+            live.send(&ClientToHub::PluginPlaceEvent {
+                request_id: request_id.clone(),
+                plugin,
+                place: view.read(cx).key.slot.clone(),
+                machine,
+                session_id,
+                worktree,
+                event,
+            })
+        } else {
+            live.send(&ClientToHub::PluginViewEvent {
+                request_id: request_id.clone(),
+                plugin,
+                machine,
+                instance: instance.to_owned(),
+                session_id,
+                event,
+            })
+        };
         match sent {
             Ok(()) => {
                 (live.plugin_views.asked).insert(request_id.clone(), Asked::Event(instance.to_owned(), n));
@@ -751,7 +799,10 @@ impl Root {
             if self.plugin_asks(&key, instance, Some(n), &actions, cx) {
                 self.tell_plugin_views(&key.plugin, Some(instance), cx);
             }
-            self.draw_plugin_view(instance, cx);
+            // What is added to a list is read again as the plugin says that it changed.
+            if !view.is_some_and(|view| view.read(cx).is_added()) {
+                self.draw_plugin_view(instance, cx);
+            }
         } else if let Some(live) = self.live_mut() {
             live.plugin_views.origins.answered(instance, n);
         }
@@ -785,7 +836,10 @@ impl Root {
             let info = self.live_mut().and_then(|live| plugin(live, &of).cloned());
             let settings = info.as_ref().map(plugin_views::app_settings);
             let mut changed = view.update(cx, |view, _| view.settings_changed(settings));
-            if let Some(live) = self.live_mut().filter(|_| view.read(cx).goes_on()) {
+            if let Some(live) = self
+                .live_mut()
+                .filter(|_| view.read(cx).goes_on() || view.read(cx).is_added())
+            {
                 let view = view.read(cx);
                 changed |= told::session_key(live, &view.open.view_for) != view.session;
             }

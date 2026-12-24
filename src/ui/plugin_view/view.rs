@@ -15,12 +15,14 @@ use gasho_gpui::hub;
 use gasho_gpui::plugin_drafts::{Owner, OwnerOf};
 use gasho_gpui::plugin_host::asset_of;
 use gasho_gpui::plugin_tree::{
-    Confirm, FieldKind, MenuEntry, NodeId, Part, Press, Sent, SessionRef, Target, Tree, ViewState, WorktreeRef, event,
-    number_text,
+    Confirm, FieldKind, Header, MenuEntry, NodeId, Part, Press, Sent, SessionRef, Target, Tree, ViewState, WorktreeRef,
+    event, number_text,
 };
-use gasho_gpui::plugin_views::{Contributed, Events, Renders, STARTING, Source, ViewFor, ViewKey, ViewOpen, ViewParts};
+use gasho_gpui::plugin_views::{
+    AddedTab, Contributed, Events, Renders, STARTING, Source, ViewFor, ViewKey, ViewOpen, ViewParts, added_tabs,
+};
 use gpui::{
-    AnyElement, AnyView, App, Canvas, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    AnyElement, AnyView, App, Canvas, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
     MouseButton, MouseDownEvent, Pixels, ScrollHandle, StyleRefinement, Subscription, Task, WeakEntity, Window, canvas,
     div, point, prelude::*, px,
 };
@@ -39,18 +41,29 @@ use super::super::plugin_tree_view::{
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::tab_stops::{BUTTON_KEYS, Stops, pressable, reveal};
 use super::super::theme::*;
+use super::super::touch::{self, ScrollsDown as _};
 use super::super::{INPUT, MediaEntry, Root, Screen, decoded};
-use super::Drafts;
 use super::embeds::Errand;
+use super::head::Head;
 use super::on_device::OnDevice;
 use super::opening::{Opened, node_of};
 use super::shortcut::Holding;
+use super::{Drafts, target};
 
 /// How long the typing in a field stops before its part is told of its text (gasho-web's `TYPING_MS`).
 const TYPING: Duration = Duration::from_millis(500);
 
 /// How long what was pressed may take before a spinner shows it (gasho-web's `SLOW_MS`).
 const SLOW: Duration = Duration::from_millis(300);
+
+/// The slots whose place scrolls for the view alone: elsewhere, a conversation or a list does, with the view in it.
+const OWN_PLACES: [&str; 5] = [
+    "answer-selection",
+    "page",
+    "page-panel",
+    "session-panel",
+    "worktree-view",
+];
 
 /// The most roots whose places a view keeps.
 const MOST_PLACES: usize = 100;
@@ -86,9 +99,9 @@ pub(super) enum Said {
     /// Its text fields are others.
     Fields,
     /// A press leads there: anywhere but out of Gasho, where it goes by itself.
-    // Its places read it with 4rtofl/Gasho.GPUI#852.
-    #[allow(dead_code)]
     Go(Target),
+    /// The way back of its header leads there.
+    Back(Target),
     /// Something to do for what it holds of the app's own.
     Errand(Errand),
 }
@@ -155,6 +168,8 @@ pub(in crate::ui) struct PluginView {
     pub(super) silent: bool,
     pub(super) events: Events,
     pub(super) tree: Option<Rc<Tree>>,
+    /// The tabs its tree adds to a worktree's.
+    pub(super) tabs: Vec<AddedTab>,
     /// The working server of its part is away, or is back and has not answered yet: the last tree stays, and nothing in
     /// it is pressed.
     pub(super) away: bool,
@@ -203,6 +218,12 @@ pub(in crate::ui) struct PluginView {
     copied_until: Option<Task<()>>,
     /// The wait for the first of its times drawn to say something else, and when that is.
     waits: Option<(f64, Task<()>)>,
+    /// So of the parts at the end of its header, which its place draws.
+    head_waits: Option<(f64, Task<()>)>,
+    /// Its place heads itself with its header ([`Head`]).
+    pub(super) headed: bool,
+    /// Around its header, where its place draws it.
+    pub(super) head_focus: FocusHandle,
     /// How much later than the clock says it is to it, ms: the tests' way through time.
     #[cfg(test)]
     pub(super) late: f64,
@@ -238,6 +259,7 @@ impl PluginView {
         let kept = Rc::new(Kept::default());
         let scroll = kept.scroll.borrow().clone();
         let moving = kept.moving.clone();
+        let on_screen = target::on_screen(root.clone(), key.clone());
         cx.on_release(|view, cx| {
             let images = view.kept.images.take().into_values();
             for image in images.filter_map(loaded) {
@@ -257,6 +279,7 @@ impl PluginView {
             silent: false,
             events: Events::default(),
             tree: None,
+            tabs: Vec::new(),
             away: false,
             session: String::new(),
             trouble: None,
@@ -268,7 +291,7 @@ impl PluginView {
             root,
             embeds: false,
             placed: Placed::default(),
-            on_screen: None,
+            on_screen: Some(on_screen),
             on_device: Rc::default(),
             sending: HashMap::new(),
             asking: None,
@@ -283,6 +306,9 @@ impl PluginView {
             images_asked: 0,
             copied_until: None,
             waits: None,
+            head_waits: None,
+            headed: false,
+            head_focus: cx.focus_handle(),
             #[cfg(test)]
             late: 0.,
             moving: cx.new(|_| anim::Layer::new(moving)),
@@ -306,6 +332,7 @@ impl PluginView {
 
     /// It goes on as the view `key`, for `open`, as it was: whether that changes what it is drawn from.
     pub(super) fn moved(&mut self, key: ViewKey, open: ViewOpen) -> bool {
+        self.on_screen = Some(target::on_screen(self.root.clone(), key.clone()));
         self.key = key;
         self.reopened(open)
     }
@@ -363,7 +390,8 @@ impl PluginView {
             self.lose_events();
         }
         self.kept.carried.take();
-        self.trouble = why;
+        // Of what is added to a list, what there was stays, as it is.
+        self.trouble = why.filter(|_| !self.is_added());
         cx.notify();
     }
 
@@ -376,8 +404,8 @@ impl PluginView {
         Some(n)
     }
 
-    /// The render `n` was answered: a tree with the revision of its parts, or why there is none. A tree takes the place of the one before; without one, that stays, with why under
-    /// it.
+    /// The render `n` was answered: a tree with the revision of its parts, or why there is none. A tree takes the place
+    /// of the one before; without one, that stays, with why under it.
     pub(super) fn tree_said(&mut self, n: u64, tree: Result<(Value, u32), String>, cx: &mut Context<Self>) -> Next {
         let Some(again) = self.renders.answered(n) else {
             return Next::Nothing;
@@ -386,6 +414,11 @@ impl PluginView {
         if back {
             // An image it could not read meanwhile is read again.
             (self.kept.images.borrow_mut()).retain(|_, image| !matches!(image, MediaEntry::Failed));
+        }
+        if let Ok((tree, _)) = &tree
+            && self.is_added()
+        {
+            self.tabs = added_tabs(tree);
         }
         match tree.and_then(|(tree, revision)| Tree::read(&tree, revision)) {
             Ok(tree) => {
@@ -410,6 +443,12 @@ impl PluginView {
                 self.parts.next_source();
                 self.asked = false;
                 return Next::OtherPart;
+            }
+            Err(why) if self.is_added() => {
+                eprintln!("plugin {} の {} を出せません: {why}", self.key.plugin, self.key.slot);
+                self.tree = None;
+                self.tabs.clear();
+                self.fields.clear();
             }
             Err(why) => {
                 self.kept.carried.take();
@@ -581,6 +620,11 @@ impl PluginView {
         }
     }
 
+    /// Whether the node kept by `of` is not pressed now: it was, and has no answer yet, or its part is away.
+    pub(super) fn waits(&self, of: &str) -> bool {
+        self.away || self.events.waits(of)
+    }
+
     /// No answer comes to what was done.
     pub(super) fn lose_events(&mut self) {
         self.events.lost();
@@ -619,6 +663,30 @@ impl PluginView {
     /// The text picked in it with the mouse.
     pub(super) fn picked_text(&self) -> Option<String> {
         self.kept.picks.text()
+    }
+
+    /// Whether a control in it that shows where the screen is leads somewhere.
+    pub(super) fn leads(&self) -> bool {
+        (self.tree.as_ref()).is_some_and(|tree| {
+            tree.nodes.iter().any(|node| {
+                matches!(
+                    &node.part,
+                    Part::WorktreeTab { .. }
+                        | Part::Button {
+                            press: Press::Open(_),
+                            ..
+                        }
+                        | Part::Row {
+                            press: Some(Press::Open(_)),
+                            ..
+                        }
+                        | Part::Card {
+                            press: Some(Press::Open(_)),
+                            ..
+                        }
+                )
+            })
+        })
     }
 
     /// Whether there is something in it to see, and not only a tree on its way.
@@ -681,14 +749,18 @@ impl PluginView {
 
     /// Whether a control of it has the focus and is no longer drawn.
     pub(super) fn holds_lost_focus(&self, window: &Window) -> bool {
-        (self.stops.focused_stop(window)).is_some_and(|stop| {
-            !self.focus.contains(&stop.focus, window) && !self.dialog_focus.contains(&stop.focus, window)
-        })
+        let drawn = |focus: &FocusHandle| {
+            [&self.focus, &self.head_focus, &self.dialog_focus]
+                .iter()
+                .any(|at| at.contains(focus, window))
+        };
+        (self.stops.focused_stop(window)).is_some_and(|stop| !drawn(&stop.focus))
     }
 
     /// Whether `focus` is not a control of it, but what is around them.
     pub(super) fn is_around(&self, focus: &FocusHandle, window: &Window) -> bool {
         *focus == self.focus
+            || *focus == self.head_focus
             || *focus == self.dialog_focus
             || (self.stops.focused_id(window)).is_some_and(|id| id.starts_with(&window_stop("")))
     }
@@ -700,6 +772,10 @@ impl PluginView {
         let Some(stop) = field.or_else(|| self.stops.focused_stop(window)) else {
             return;
         };
+        // Over what scrolls.
+        if self.headed && self.head_focus.contains(&stop.focus, window) {
+            return;
+        }
         let node = (self.tree.as_ref()).and_then(|tree| Some((tree, self.kept.focused(tree, window, cx)?)));
         let ringed = stop.bounds().dilate(px(RING));
         match node {
@@ -713,17 +789,33 @@ impl PluginView {
         (self.tree.as_ref()).is_some_and(|tree| tree.fill && self.placed.high)
     }
 
+    /// Its place holds it as `placed` says.
+    pub(super) fn placed_as(&mut self, placed: Placed, cx: &mut Context<Self>) {
+        if self.placed != placed {
+            self.placed = placed;
+            cx.notify();
+        }
+    }
+
+    /// Its place is `height` high, where it is all there is in it ([`Kept::least`]).
+    pub(super) fn place_measured(&mut self, height: Pixels, cx: &mut Context<Self>) {
+        if self.kept.least.replace(height) != height && self.edges() {
+            cx.notify();
+        }
+    }
+
     /// Whether it has the room at the edges of its place itself: a split at its root does.
-    // Its places come with 4rtofl/Gasho.GPUI#852.
-    #[allow(dead_code)]
     pub(super) fn edges(&self) -> bool {
         let split =
             |tree: &Rc<Tree>| (tree.root()).is_some_and(|root| matches!(tree.nodes[root].part, Part::Split { .. }));
-        self.placed.edged && self.tree.as_ref().is_some_and(split)
+        self.placed.edged.is_some() && self.tree.as_ref().is_some_and(split)
     }
 
     /// `tree` takes the place of the one shown: scrolled to where one of its root was, if it was shown before.
     fn scroll_to_root(&mut self, tree: &Tree) {
+        if !OWN_PLACES.contains(&self.key.slot.as_str()) {
+            return;
+        }
         let root = |tree: &Tree| {
             tree.root()
                 .map_or_else(String::new, |root| tree.state_key(root).to_owned())
@@ -1091,7 +1183,7 @@ impl PluginView {
     /// numbers is not to be sent, which its field then says. Whether it is sent.
     fn submit(&mut self, tree: &Tree, id: NodeId, at: usize, asked: bool, cx: &mut Context<Self>) -> bool {
         let of = tree.state_key(id);
-        let Some(submit) = tree.submit_of(id, at).filter(|_| !self.events.waits(of)) else {
+        let Some(submit) = tree.submit_of(id, at).filter(|_| !self.waits(of)) else {
             return false;
         };
         let problems = self.state.problems(tree, id);
@@ -1237,7 +1329,7 @@ impl PluginView {
                     _ => (String::new(), false),
                 };
                 let of = tree.state_key(id);
-                if !self.events.waits(of) {
+                if !self.waits(of) {
                     self.ask_first(of, PluginAsks::Press(press.clone()), confirm, &label, danger, cx);
                 }
             }
@@ -1378,7 +1470,7 @@ impl PluginView {
     fn check_task(&mut self, tree: &Tree, id: NodeId, mark: usize, checked: bool, cx: &mut Context<Self>) {
         let of = tree.state_key(id);
         let key = (of.to_owned(), String::new());
-        let Some(index) = self.kept.task_at(&key, mark).filter(|_| !self.events.waits(of)) else {
+        let Some(index) = self.kept.task_at(&key, mark).filter(|_| !self.waits(of)) else {
             return;
         };
         let state = Rc::make_mut(&mut self.state);
@@ -1533,23 +1625,55 @@ impl PluginView {
     /// Its times drawn say something else at `next` first: it is drawn again then, and not before for them. One that is
     /// drawn no more is drawn no more by this either.
     fn wait_for(&mut self, next: Option<f64>, cx: &mut Context<Self>) {
-        let Some(next) = next else {
-            self.waits = None;
-            return;
-        };
-        if self.waits.as_ref().is_some_and(|(at, _)| *at == next) {
-            return;
+        let waits = self.waits.take();
+        self.waits = self.waiting(waits, next, cx);
+    }
+
+    /// The wait for `next`: `waits`, if that is it already.
+    fn waiting(
+        &self,
+        waits: Option<(f64, Task<()>)>,
+        next: Option<f64>,
+        cx: &mut Context<Self>,
+    ) -> Option<(f64, Task<()>)> {
+        let next = next?;
+        if waits.as_ref().is_some_and(|(at, _)| *at == next) {
+            return waits;
         }
         let wait = Duration::from_millis((next - self.now()).max(0.) as u64 + 1);
         let task = cx.spawn(async move |view, cx| {
             cx.background_executor().timer(wait).await;
             view.update(cx, |view, cx| {
-                view.waits = None;
+                for waits in [&mut view.waits, &mut view.head_waits] {
+                    waits.take_if(|(at, _)| *at == next);
+                }
                 cx.notify();
             })
             .ok();
         });
-        self.waits = Some((next, task));
+        Some((next, task))
+    }
+
+    pub(super) fn header(&self) -> Option<&Header> {
+        self.tree.as_ref()?.header.as_ref()
+    }
+
+    /// The parts at the end of its header, drawn with it (`inside`) or by its place, whose times are waited for apart.
+    pub(super) fn header_end(&mut self, inside: bool, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(drawing) = self.drawing(window, cx) else {
+            return Vec::new();
+        };
+        let ends = drawing.tree.header.iter().flat_map(|header| &header.actions);
+        let draw = |cx: &App| -> Vec<AnyElement> { ends.map(|&id| drawing.node(id, cx)).collect() };
+        if inside {
+            return draw(cx);
+        }
+        let of_view = self.kept.next.take();
+        let end = draw(cx);
+        let next = self.kept.next.replace(of_view);
+        let waits = self.head_waits.take();
+        self.head_waits = self.waiting(waits, next, cx);
+        end
     }
 
     fn press_text(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -1573,7 +1697,7 @@ impl PluginView {
             .w_full()
             .flex()
             .flex_col()
-            .overflow_y_scroll()
+            .scroll_down()
             .track_scroll(&self.scroll)
             .child(drawn)
             .scrollbars()
@@ -1617,7 +1741,7 @@ impl PluginView {
             slow: self.slow.clone(),
             holding: self.holding.as_ref().map(|holding| (holding.of.clone(), holding.ms)),
             focused: self.kept.focused(tree, window, cx),
-            window_height: window.viewport_size().height,
+            window_height: touch::room(window).height,
             columns,
             worktree: self.worktree(),
             on_screen: self.on_screen.clone(),
@@ -1656,6 +1780,15 @@ impl PluginView {
             .child(div().min_w_0().tw_text_sm().text_color(color).child(why.to_owned()))
             .children(retry)
             .into_any_element()
+    }
+}
+
+/// `line`, over or under a view that goes to the edges of its place, if it does (`edges`): in the margins of `room`.
+fn beside_edges(edges: bool, room: Div, line: AnyElement) -> AnyElement {
+    if edges {
+        room.flex_none().px_4().child(line).into_any_element()
+    } else {
+        line
     }
 }
 
@@ -1701,7 +1834,7 @@ impl Render for PluginView {
         self.kept.moving.clear();
         self.kept.next.set(None);
         self.kept.placed.set(self.placed);
-        let fills = self.fills();
+        let (fills, edges) = (self.fills(), self.edges());
         // A drag that ended over no column.
         if !cx.has_active_drag() {
             self.kept
@@ -1716,7 +1849,7 @@ impl Render for PluginView {
         if self.holding.is_some() && (window.context_stack().iter()).any(|context| context.contains("TextInput")) {
             self.holding = None;
         }
-        let lines_high = window.viewport_size().height * 0.6;
+        let lines_high = touch::room(window).height * 0.6;
         if self.tree.as_ref().is_some_and(|tree| tree.revision >= 2) {
             for field in self.fields.values() {
                 (field.input).update(cx, |input, _| input.set_max_height(lines_high));
@@ -1728,6 +1861,7 @@ impl Render for PluginView {
         let drawn = match (&self.tree, &self.trouble) {
             (Some(_), _) => self.drawing(window, cx).and_then(|drawing| drawing.root(cx)),
             (None, Some(_)) => None,
+            (None, None) if self.is_added() => None,
             (None, None) => Some(
                 div()
                     .tw_text_sm()
@@ -1737,6 +1871,7 @@ impl Render for PluginView {
             ),
         };
         let trouble = self.trouble.clone().map(|why| self.trouble_line(&why, cx));
+        let head = (!self.headed && self.header().is_some()).then(|| div().mb(px(4.)).child(Head::over(cx.entity())));
         let (height, kept, view) = (self.height.clone(), self.kept.clone(), cx.weak_entity());
         // Drawn from gpui's cache as high as it was: once more, when it is no longer.
         let measured = canvas(
@@ -1776,9 +1911,10 @@ impl Render for PluginView {
                 .gap(px(8.))
                 .on_mouse_down(MouseButton::Left, cx.listener(Self::press_text))
                 .on_mouse_down_out(cx.listener(Self::press_out))
-                .children((self.away && self.shows()).then(offline))
+                .children(head)
+                .children((self.away && self.shows()).then(|| beside_edges(edges, div().pt_4(), offline())))
                 .children(drawn)
-                .children(trouble)
+                .children(trouble.map(|why| beside_edges(edges, div().pb_4(), why)))
                 .child(self.kept.picks.over(self.scroll.clone()))
                 .child(measured),
         )

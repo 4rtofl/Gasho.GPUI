@@ -8,10 +8,10 @@ use std::collections::HashSet;
 
 use gasho_gpui::plugin::{
     ABSORBED_NOTE, CatalogPlugin, PluginCatalog, PluginDaemonState, PluginGenre, PluginInfo, PluginTab, SettingKind,
-    Tone, UpdateAll, UpdateTarget, WEB_PART_NOTE, api_supported, available, by_genre, compare_versions, enabled_themes,
-    filter_entries, genre_name, genre_of, installed, monogram, not_in_catalog, parse_number, permissions_text,
-    plugin_entries, plugin_note, setting_text, setting_value, status_of, step_number, tab_counts, update_targets,
-    updates_of,
+    Tone, UpdateAll, UpdateTarget, WASM_API, WEB_PART_NOTE, api_supported, available, by_genre, compare_versions,
+    enabled_themes, filter_entries, genre_name, genre_of, installed, installed_builtin, monogram, not_in_catalog,
+    parse_number, permissions_text, plugin_entries, plugin_note, setting_text, setting_value, status_of, step_number,
+    tab_counts, update_targets, updates_of,
 };
 use gasho_gpui::state::{ClientToHub, HubToClient, Machines};
 use serde_json::{Value, json};
@@ -198,7 +198,6 @@ fn the_plugin_api_must_have_the_same_major_and_a_minor_up_to_ours() {
     assert!(api_supported("1.24"));
     assert!(api_supported("1.31"));
     assert!(!api_supported("1.32"));
-    assert!(!api_supported("2.0"));
     assert!(!api_supported("1"));
     assert!(!api_supported("x.y"));
 }
@@ -874,6 +873,58 @@ fn a_plugin_for_plugin_api_1_31_can_be_used_and_one_for_1_32_cannot() {
     .unwrap();
     let targets = update_targets(&infos, Some(&catalog));
     assert_eq!(targets.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["new"]);
+}
+
+// 4rtofl/Gasho.GPUI#852 (9): a plugin whose screens are all of plugin API 2 names that alone. It is added and updated as
+// far as this Gasho draws them, and the card of one for a later one says that this Gasho cannot use it.
+#[test]
+fn a_plugin_for_plugin_api_2_can_be_used_up_to_the_one_drawn_here() {
+    let (major, minor) = WASM_API.split_once('.').unwrap();
+    let minor: u32 = minor.parse().unwrap();
+    assert_eq!((major, minor), ("2", 2));
+    let later = format!("2.{}", minor + 1);
+    for api in ["2.0", "2.1", WASM_API] {
+        assert!(api_supported(api), "{api}");
+    }
+    for api in [later.as_str(), "2.10", "2", "2.", "2.2.0", "2.x", "3.0"] {
+        assert!(!api_supported(api), "{api}");
+    }
+    let catalog: PluginCatalog = serde_json::from_value(json!({"repo": "r", "checkedAt": 1, "plugins": [
+        {"id": "moved", "version": "2.0.0", "api": WASM_API}, {"id": "later", "version": "2.0.0", "api": later}]}))
+    .unwrap();
+    let infos: Vec<PluginInfo> = serde_json::from_value(json!([
+        {"id": "moved", "enabled": true, "manifest": {"version": "1.0.0", "api": "1.21"}},
+        {"id": "later", "enabled": true, "manifest": {"version": "1.0.0", "api": "1.21"}}]))
+    .unwrap();
+    let targets = update_targets(&infos, Some(&catalog));
+    assert_eq!(targets.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["moved"]);
+    let entries = plugin_entries(&[], Some(&catalog), &HashSet::new());
+    let status = |id: &str| status_of(entries.iter().find(|e| e.id == id).unwrap(), &[], false, None, false);
+    assert!(status("moved").is_empty());
+    let why = format!("この Gasho では使えません（プラグインの API {later} が要ります）。");
+    assert_eq!(status("later"), [(why, Tone::Warning)]);
+}
+
+// 4rtofl/Gasho.GPUI#852 (9): the Chat this app has works with just-chat for the plugin API it was made for, and for the
+// plugin API 2 as far as this Gasho knows it. What else is built in works for its own alone.
+#[test]
+fn the_built_in_chat_works_with_just_chat_of_plugin_api_2_too() {
+    let of = |id: &str, api: &str| [info(json!({"id": id, "enabled": true, "manifest": {"api": api}}))];
+    for api in ["1.30", "2.0", WASM_API] {
+        assert!(
+            installed_builtin(&of("just-chat", api), "just-chat", "1.30").is_ok(),
+            "{api}"
+        );
+    }
+    for api in ["1.29", "1.31", "2.99", "3.0", ""] {
+        assert!(
+            installed_builtin(&of("just-chat", api), "just-chat", "1.30").is_err(),
+            "{api}"
+        );
+    }
+    let test = "gpui-terminal-test";
+    assert!(installed_builtin(&of(test, "1.22"), test, "1.22").is_ok());
+    assert!(installed_builtin(&of(test, WASM_API), test, "1.22").is_err());
 }
 
 // 4rtofl/Gasho.GPUI#631's completion condition 10, as gasho-web's install dialog: the commands the parts of plugin API 2

@@ -10,7 +10,7 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
-use serde::de::{MapAccess, Visitor};
+use serde::de::{DeserializeOwned, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
@@ -21,13 +21,22 @@ use crate::state::null_as_default;
 /// added and updated from the catalog, as gasho-hub accepts it.
 pub const PLUGIN_API: &str = "1.31";
 
-/// Whether plugins written for `api` ("1.0") can be used: the same major, a minor up to [`PLUGIN_API`]'s.
+/// The plugin API 2 whose views this Gasho draws: a plugin with none but those names it alone (gasho-plugin.json `api`).
+/// Gasho (Stable), which draws none of them, adds and updates the same ones.
+pub const WASM_API: &str = "2.2";
+
+/// Whether plugins written for `api` ("1.0") can be used: a minor up to [`PLUGIN_API`]'s, or [`WASM_API`]'s, of its major.
 pub fn api_supported(api: &str) -> bool {
+    [PLUGIN_API, WASM_API].iter().any(|own| up_to(api, own))
+}
+
+/// Whether `api` is of the same major as `own`, and a minor up to its.
+fn up_to(api: &str, own: &str) -> bool {
     fn parts(api: &str) -> Option<(u32, u32)> {
         let (major, minor) = api.split_once('.')?;
         Some((major.parse().ok()?, minor.parse().ok()?))
     }
-    match (parts(api), parts(PLUGIN_API)) {
+    match (parts(api), parts(own)) {
         (Some((major, minor)), Some((own_major, own_minor))) => major == own_major && minor <= own_minor,
         _ => false,
     }
@@ -54,10 +63,15 @@ fn turned_on<'a>(infos: &'a [PluginInfo], id: &str) -> Result<&'a PluginInfo, &'
     }
 }
 
+/// The plugin of the built-in Chat, which goes on with it once its screens are of plugin API 2.
+const JUST_CHAT: &str = "just-chat";
+
 /// Built-in screens share a specific API contract with their daemon plugin.
 pub fn installed_builtin<'a>(infos: &'a [PluginInfo], id: &str, api: &str) -> Result<&'a PluginInfo, &'a str> {
     let info = turned_on(infos, id)?;
-    if info.manifest.api != api || !api_supported(api) {
+    let own = &info.manifest.api;
+    let serves = own == api || (id == JUST_CHAT && up_to(own, WASM_API));
+    if !serves || !api_supported(api) {
         return Err("このバージョンのプラグイン API に対応していません。");
     }
     if let Some(error) = &info.error {
@@ -130,34 +144,106 @@ pub enum PartKind {
     Unknown,
 }
 
-/// A view a plugin of plugin API 2 adds to a place (`PluginContribution`).
+/// A view a plugin of plugin API 2 adds to a place (`PluginContribution`). gasho-hub passes it on as gasho-plugin.json
+/// has it, so what is of another shape than the plugin API's is as if it was not written; one with no id is none.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Contribution {
     pub id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "well_formed")]
     pub label: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "well_formed")]
     pub icon: Option<String>,
     /// The parts that draw it, in the order an app tries them; none: the part its place belongs to.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "well_formed")]
     pub parts: Option<Vec<PartKind>>,
     /// Where its daemon part draws it, of a page, a page's panel, a plugin's settings or a tile of the home; none: as
     /// [`OnMachines::Pick`].
-    #[serde(default)]
+    #[serde(default, deserialize_with = "well_formed")]
     pub machines: Option<OnMachines>,
-    /// The tile of the home it comes after, of a tile (`homeTile`); none: at the end.
-    #[serde(default)]
-    pub after: Option<String>,
-    /// How large a tile of the home is.
-    #[serde(default)]
-    pub size: TileSize,
-    /// A tile of the home two rows high.
-    #[serde(default)]
-    pub tall: bool,
     /// While a list of the sessions (`sessionCategories`) shows, the tabs over a session leave out the others of its
     /// worktree.
-    #[serde(default, rename = "hideSessionTabs")]
+    #[serde(default, rename = "hideSessionTabs", deserialize_with = "well_formed")]
     pub hide_session_tabs: bool,
+    // Those that follow: plugin API 2.2 ([`Self::before_2_2`]).
+    /// The tile of the home it comes after, of a tile (`homeTile`); none: at the end.
+    #[serde(default, deserialize_with = "well_formed")]
+    pub after: Option<String>,
+    /// How large a tile of the home is.
+    #[serde(default, deserialize_with = "well_formed")]
+    pub size: TileSize,
+    /// A tile of the home two rows high.
+    #[serde(default, deserialize_with = "well_formed")]
+    pub tall: bool,
+    /// Where the button of a panel (`sessionPanel`) comes among those over a session: Gasho's own are at 0 to 1000.
+    #[serde(default, deserialize_with = "well_formed")]
+    pub order: Option<f64>,
+    /// What that button says under the pointer.
+    #[serde(default, deserialize_with = "well_formed")]
+    pub title: Option<String>,
+    /// The sessions it is over.
+    #[serde(default, deserialize_with = "well_formed")]
+    pub when: Option<When>,
+    /// The agents whose sessions it is over; none: any.
+    #[serde(default, deserialize_with = "well_formed")]
+    pub agents: Option<Vec<String>>,
+    /// The panel of the same plugin that shows the button as pressed too, while it is open.
+    #[serde(default, deserialize_with = "well_formed")]
+    pub opens: Option<String>,
+    /// How a page is laid out; none: with margins, as wide as Gasho's own.
+    #[serde(default, deserialize_with = "well_formed")]
+    pub layout: Option<Layout>,
+}
+
+impl Contribution {
+    /// It, of a plugin for a plugin API before 2.2, which has none of what came with that.
+    pub fn before_2_2(self) -> Self {
+        Self {
+            after: None,
+            size: TileSize::default(),
+            tall: false,
+            order: None,
+            title: None,
+            when: None,
+            agents: None,
+            opens: None,
+            layout: None,
+            ..self
+        }
+    }
+}
+
+/// The sessions a button is over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum When {
+    /// Those of a repository on GitHub.
+    Github,
+}
+
+/// How a page is laid out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Layout {
+    /// As wide and as high as the screen, inside the margins of any page.
+    Full,
+}
+
+/// A value of the shape it is to have, or else what it is when left out.
+fn well_formed<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(deserializer: D) -> Result<T, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(deserializer)?).unwrap_or_default())
+}
+
+/// What `wasm.contributes` says, by place: only the contributions that are of their shape.
+fn contributions<'de, D: Deserializer<'de>>(deserializer: D) -> Result<HashMap<String, Vec<Contribution>>, D::Error> {
+    let places: Map<String, Value> = well_formed(deserializer)?;
+    let read = |item| serde_json::from_value(item).ok();
+    Ok(places
+        .into_iter()
+        .map(|(place, items)| match items {
+            Value::Array(items) => (place, items.into_iter().filter_map(read).collect()),
+            _ => (place, Vec::new()),
+        })
+        .collect())
 }
 
 /// How large a tile of the home is: how many of the grid's columns it takes.
@@ -215,7 +301,7 @@ pub struct WasmSpec {
     #[serde(default, deserialize_with = "null_as_default")]
     pub commands: Vec<String>,
     /// What it adds to Gasho's screens, by place ("answerSelection", …), in the manifest's order.
-    #[serde(default, deserialize_with = "null_as_default")]
+    #[serde(default, deserialize_with = "contributions")]
     pub contributes: HashMap<String, Vec<Contribution>>,
 }
 

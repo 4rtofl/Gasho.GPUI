@@ -32,7 +32,7 @@ use super::{
     dock_panel::Heading,
     fonts::cjk_in_sans,
     theme::{MONO, NEUTRAL_100, NEUTRAL_400, RADIUS_LG, RADIUS_MD, alpha, border, quiet_button},
-    trial,
+    touch, trial,
 };
 
 // gasho-web's terminal's colors (`plugins/terminal-view.ts`'s `THEME`): dark, as terminals are, in the light theme too.
@@ -86,10 +86,14 @@ pub(super) struct Panel {
     blinking: Option<Task<()>>,
     /// Hear the focus come to the terminal and leave it.
     focus_heard: Vec<Subscription>,
+    /// Touched or pressed since it has the focus: a device used by touch has its keyboard up only then.
+    touched: bool,
     /// Where the cells were drawn last, for the pointer to tell which it is on.
     geometry: Rc<Cell<Geometry>>,
     /// While text is selected by a drag: where the pointer is, and what scrolls the screen while it is past it.
     drag: Option<(Point<Pixels>, Task<()>)>,
+    /// How far a finger has scrolled the rows beyond a whole one, in rows.
+    scrolled: f32,
     /// The scrollbar on the right of the rows.
     scrollbar: Scrollbar,
     /// Hides the scrollbar a while after the lines scroll.
@@ -130,8 +134,10 @@ impl Panel {
             cursor_on: true,
             blinking: None,
             focus_heard: Vec::new(),
+            touched: false,
             geometry: Rc::default(),
             drag: None,
+            scrolled: 0.,
             scrollbar: Scrollbar::default(),
             scrollbar_hiding: None,
         }
@@ -148,7 +154,10 @@ impl Panel {
         self.focus_heard = vec![
             cx.on_focus_in(&focus, window, |panel, _, cx| panel.blink(true, cx)),
             // gpui tells these as the window stops being the active one and is again, as a browser tells xterm.
-            cx.on_focus_out(&focus, window, |panel, _, _, cx| panel.blink(false, cx)),
+            cx.on_focus_out(&focus, window, |panel, _, _, cx| {
+                panel.touched = false;
+                panel.blink(false, cx);
+            }),
         ];
     }
 
@@ -631,6 +640,7 @@ pub(super) fn heading(root: &Root, cx: &Context<Root>) -> Heading {
             .map(IntoElement::into_any_element)
             .into_iter()
             .collect(),
+        own: None,
     }
 }
 
@@ -687,6 +697,8 @@ impl Render for Panel {
                     cx.listener(|panel, event: &MouseDownEvent, window, cx| {
                         window.focus(&panel.focus, cx);
                         cx.stop_propagation();
+                        panel.touched = true;
+                        touch::ask_keyboard(window);
                         panel.press(event, cx);
                     }),
                 )
@@ -705,7 +717,10 @@ impl Render for Panel {
                 .on_key_down(cx.listener(Self::key_down))
                 .on_scroll(cx.listener(|panel, event: &gpui::ScrollEvent, window, cx| {
                     let height = cell_size(window).height;
-                    let rows = event.delta.pixel_delta(height).y / height;
+                    // A finger moved slowly goes on from the part of a row it has moved by already.
+                    let left = if touch::on() { panel.scrolled } else { 0. };
+                    let rows = left + event.delta.pixel_delta(height).y / height;
+                    panel.scrolled = rows - rows.round();
                     panel.terminal.scroll(rows.round() as isize);
                     cx.stop_propagation();
                     cx.notify();
@@ -1499,6 +1514,10 @@ impl EntityInputHandler for Panel {
     fn character_index_for_point(&mut self, _: Point<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
         None
     }
+
+    fn accepts_text_input(&self, _: &mut Window, _: &mut Context<Self>) -> bool {
+        !touch::on() || self.touched
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -1514,15 +1533,19 @@ mod tests {
         terminal::{Size, Status},
     };
     use gpui::{
-        App, AppContext, Bounds, Entity, Modifiers, MouseButton, MouseDownEvent, Pixels, Subscription, TestAppContext,
-        VisualTestContext, point, px, size,
+        App, AppContext, Bounds, Entity, EntityInputHandler, Modifiers, MouseButton, MouseDownEvent, Pixels,
+        Subscription, TestAppContext, VisualTestContext, point, px, size,
     };
+    #[cfg(feature = "canary")]
+    use gpui::{FocusHandle, ScrollDelta, ScrollEvent, TouchEvent, TouchId, TouchPhase};
     use serde_json::json;
 
     use super::super::builtin_plugins::TERMINAL_TEST;
     use super::super::parts::window_for_test;
     use super::super::terminal_scrollbar::{HELD, HOVER, REST};
     use super::super::tests::{hub_event, root_for_test};
+    #[cfg(feature = "canary")]
+    use super::super::{INPUT, touch::set_for_test};
     use super::super::{Root, Screen};
     use super::{
         BLINK, Geometry, PAINTED_THUMB, Panel, Shape, cell_size, cursor_look, drag_scroll_rows, fit, row_height, spot,
@@ -1726,6 +1749,80 @@ mod tests {
         assert!(on(cx));
         wait(cx, BLINK * 3);
         assert!(on(cx));
+    }
+
+    /// Whether the terminal has the keys of a keyboard, and whether it takes text: the platform has the keyboard of a
+    /// device used by touch up for it then.
+    fn typed_in(root: &Entity<Root>, cx: &mut VisualTestContext) -> (bool, bool) {
+        cx.update(|window, cx| {
+            let panel = root.read(cx).terminal.clone().expect("a terminal is open");
+            let takes = panel.update(cx, |panel, cx| panel.accepts_text_input(window, cx));
+            (root.read(cx).terminal_focused(window), takes)
+        })
+    }
+
+    // 4rtofl/Gasho.GPUI#829's 完了の条件 7: the terminal has the focus as it opens, and the keyboard is up once a finger
+    // touched it, wherever; not as the focus comes back by itself.
+    #[cfg(feature = "canary")]
+    #[gpui::test]
+    fn on_a_device_used_by_touch_the_terminal_takes_text_once_it_is_touched(app: &mut TestAppContext) {
+        set_for_test(true);
+        let (root, cx) = terminal_window(app, "$ ");
+        assert_eq!(typed_in(&root, cx), (true, false), "as it opens");
+        // Away from the cursor, and from what is said over the terminal's bottom while the connection comes back.
+        let middle = at("terminal-host", cx).center();
+        for phase in [TouchPhase::Started, TouchPhase::Ended] {
+            cx.simulate_event(TouchEvent {
+                id: TouchId(1),
+                phase,
+                position: middle,
+                predicted_position: None,
+                force: None,
+            });
+        }
+        drawn(&root, cx);
+        assert_eq!(typed_in(&root, cx), (true, true), "touched");
+
+        let focus = |to: FocusHandle, cx: &mut VisualTestContext| {
+            cx.update(|window, cx| window.focus(&to, cx));
+            drawn(&root, cx);
+        };
+        let [message, terminal] = root.read_with(cx, |root, cx| [root.focus(INPUT, cx), root.terminal_focus.clone()]);
+        focus(message, cx);
+        focus(terminal, cx);
+        assert_eq!(typed_in(&root, cx), (true, false), "the focus came back");
+    }
+
+    // 4rtofl/Gasho.GPUI#829: moved slowly, less than half a row at a time, a finger scrolls the rows as far as it goes.
+    #[cfg(feature = "canary")]
+    #[gpui::test]
+    fn on_a_device_used_by_touch_the_terminal_follows_a_finger_moved_slowly(app: &mut TestAppContext) {
+        let lines: String = (0..200).map(|i| format!("line {i}\r\n")).collect();
+        let (root, cx) = terminal_window(app, &lines);
+        let middle = at("terminal-host", cx).center();
+        let height = cx.update(|window, _| cell_size(window).height);
+        for touch in [false, true] {
+            set_for_test(touch);
+            for _ in 0..15 {
+                cx.simulate_event(ScrollEvent {
+                    position: middle,
+                    delta: ScrollDelta::Pixels(point(px(0.), height * 0.4)),
+                    ..Default::default()
+                });
+            }
+            let back = root.read_with(cx, |root, cx| {
+                let panel = root.terminal.as_ref().unwrap().read(cx);
+                panel.terminal.screen().scrollback()
+            });
+            assert_eq!(back, if touch { 6 } else { 0 }, "used by touch: {touch}");
+        }
+    }
+
+    // 4rtofl/Gasho.GPUI#829's 完了の条件 10.
+    #[gpui::test]
+    fn elsewhere_the_terminal_takes_text_as_it_opens(app: &mut TestAppContext) {
+        let (root, cx) = terminal_window(app, "$ ");
+        assert_eq!(typed_in(&root, cx), (true, true));
     }
 
     // gasho-web's terminal: a drag selects text, Ctrl+Shift+C (and Ctrl+Insert) copy it, a double-click selects a word;

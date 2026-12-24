@@ -10,6 +10,7 @@
 
 use crate::ui::theme::NEUTRAL_300;
 use crate::ui::theme::rgb;
+use crate::ui::touch::ScrollsDown as _;
 use egpui::{SidebarLook, SidebarRow};
 use gasho_gpui::config;
 use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, CODEX, OTHER_AGENTS, QWEN, agent_name};
@@ -27,6 +28,7 @@ use super::super::theme::{
     EMERALD_700, FOREGROUND, INDIGO_600, MUTED_FG, ORANGE_700, RADIUS_MD, RADIUS_XL, ROSE_600, SECONDARY, SKY_600,
     SUBTLE_FG, SURFACE_RAISED, TwText, VIOLET_600, border,
 };
+use super::super::touch;
 use super::super::{HEADING_NEW, HEADING_TITLE, Live, Root, Route, SETTINGS_QUERY, headings};
 use super::{
     EFFORTS, Page, agent_effort_name, agent_efforts, agent_models, default_model_name, offers, scrolled_page, sections,
@@ -160,8 +162,9 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
     let default_agent = server
         .and_then(|s| s.default_agent.as_deref())
         .filter(|_| shows_default_agent(live));
-    // It has only 「Ctrl+Enter で送信する」, so it is there only where the trial feature ctrl-enter-send is Gasho's.
-    let general = gasho_gpui::trial::CTRL_ENTER_SEND.then(|| Row {
+    // It has only 「Ctrl+Enter で送信する」, so it is there only where the trial feature ctrl-enter-send is Gasho's, and
+    // not on a device used by touch, whose return key always breaks the line.
+    let general = (gasho_gpui::trial::CTRL_ENTER_SEND && !touch::on()).then(|| Row {
         id: Category::General,
         name: "一般",
         icon: "settings",
@@ -498,7 +501,7 @@ fn list(page: &Page, rows: &[Row], cx: &Context<Root>) -> AnyElement {
         .flex_1()
         .min_w_0()
         .h_full()
-        .overflow_y_scroll()
+        .scroll_down()
         .child(
             div()
                 .mx_auto()
@@ -710,6 +713,7 @@ pub(super) fn render_sidebar_list(page: &Page, look: &SidebarLook, cx: &Context<
         .flex()
         .flex_col()
         .gap_1()
+        .children(touch::across("settings-across"))
         .children(
             groups(&found, !query.trim().is_empty())
                 .into_iter()

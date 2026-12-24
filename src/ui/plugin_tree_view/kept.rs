@@ -133,6 +133,8 @@ pub(in crate::ui) struct Kept {
     columns: RefCell<HashMap<(String, String), ScrollHandle>>,
     /// How its place holds it, and how wide it was laid out last.
     pub(in crate::ui) placed: Cell<Placed>,
+    /// How high its place is, for a split that goes to the edges of that to be no less.
+    pub(in crate::ui) least: Cell<Pixels>,
     pub(in crate::ui) width: Cell<Option<Pixels>>,
     /// Whether each of its splits has no room for its parts side by side.
     pub(super) splits: RefCell<HashMap<String, bool>>,

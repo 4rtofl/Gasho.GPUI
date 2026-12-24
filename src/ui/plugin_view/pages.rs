@@ -15,28 +15,34 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::{Mutex, PoisonError};
 
+use gasho_gpui::plugin::Layout;
 use gasho_gpui::plugin_views::{self, Contributed, DrawnOn, PagePanel, PagePlace, ViewFor, ViewKey, ViewOpen};
 use gpui::{
     AnyElement, App, Bounds, Context, Entity, FocusHandle, FontWeight, ScrollHandle, SharedString, WeakEntity, Window,
-    div, point, prelude::*, px, size,
+    canvas, div, point, prelude::*, px, size,
 };
 
 use super::super::dialogs::{Dialog, OverDetail, PluginButtonAsk};
 use super::super::dock_panel::{Heading, overlay_shadow};
 use super::super::input::TextInput;
 use super::super::parts::{Spot, drawn_at};
-use super::super::plugin_tree_view::named;
+use super::super::plugin_tree_view::{self, named};
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::select::{SelectOption, select};
 use super::super::sidebar::items::Item;
 use super::super::tab_stops::Stops;
 use super::super::theme::*;
+use super::super::touch::ScrollsDown as _;
 use super::super::{Command, Live, Root, Route, Screen, resize_edge};
+use super::head::{self, Head, Look};
 use super::view::{PluginView, fitted};
 use super::{Views, plugin};
 
 /// How wide a page's content goes (gasho-web's `max-w-5xl`).
 const PAGE_WIDTH: f32 = 1024.;
+/// The margins of a page, and those in a narrow window.
+const MARGIN: f32 = 24.;
+const NARROW_MARGIN: f32 = 16.;
 /// The width of the select of the working server.
 const PICKER: f32 = 220.;
 
@@ -156,8 +162,33 @@ impl Placed {
         self.plan.machines.len() > 1
     }
 
+    /// Whether it is a page as wide as the screen (gasho-plugin.json `layout` "full").
+    fn full(&self) -> bool {
+        (self.plan.views.first()).is_some_and(|one| one.item.contribution.layout == Some(Layout::Full))
+    }
+
+    /// The view that heads it, if it is one's alone: not one of those on each working server.
+    pub(super) fn heading(&self, look: Look, cx: &App) -> Option<Head> {
+        Head::of(self.alone()?, look, cx)
+    }
+
+    /// Its view, if there is one alone, and not one on each working server.
+    fn alone(&self) -> Option<&Entity<PluginView>> {
+        match self.views.as_slice() {
+            [(None, view)] => Some(view),
+            _ => None,
+        }
+    }
+
+    /// Whether its views have nothing to show now, and are not only on their way.
+    fn empty(&self, cx: &App) -> bool {
+        !self.picks() && self.views.iter().all(|(_, view)| view.read(cx).nothing())
+    }
+
     /// The select of the working server, the views and what is over them, or why there are none.
     pub(super) fn body(&self, at: At, root: &WeakEntity<Root>, cx: &App) -> gpui::Div {
+        let of_alone = |is: fn(&PluginView) -> bool| self.alone().is_some_and(|view| is(view.read(cx)));
+        let (fills, edges) = (of_alone(PluginView::fills), of_alone(PluginView::edges));
         let picker = self.picks().then(|| {
             let options = (self.plan.machines.iter())
                 .map(|(_, name)| SelectOption::new(name.clone()))
@@ -168,6 +199,8 @@ impl Placed {
                 root.update(cx, |root, cx| root.pick_page_machine(at, i, cx)).ok();
             };
             div()
+                .flex_none()
+                .when(edges, |b| b.px_4().pt_4())
                 .flex()
                 .items_center()
                 .gap_2()
@@ -187,6 +220,7 @@ impl Placed {
         let views = there.map(|(heading, view)| {
             div()
                 .w_full()
+                .when(fills, |b| b.flex_1().min_h_0())
                 .flex()
                 .flex_col()
                 .gap_2()
@@ -203,6 +237,7 @@ impl Placed {
         let why = (self.plan.why.clone()).map(|why| div().tw_text_sm().text_color(MUTED_FG()).child(why));
         div()
             .w_full()
+            .when(fills, |b| b.flex_1().min_h_0())
             .flex()
             .flex_col()
             .gap_4()
@@ -404,8 +439,29 @@ impl Root {
             }
         }
         if changed {
+            self.place_plugin_pages(cx);
             self.redraw_plugin_layer(cx);
             cx.notify();
+        }
+    }
+
+    /// How the page and its panel hold their views, as wide as the window is: one alone may be as high as they are, and
+    /// goes to the edges of a page of the layout "full" where it has the margins itself.
+    pub(super) fn place_plugin_pages(&mut self, cx: &mut Context<Self>) {
+        let margin = margin(self.sidebar.narrow);
+        let Some(live) = self.live_mut() else { return };
+        for at in [At::Page, At::Panel] {
+            let Some(placed) = live.plugin_views.pages.at(at) else {
+                continue;
+            };
+            let full = at == At::Page && placed.full();
+            if let Some(view) = placed.alone() {
+                let placed = plugin_tree_view::Placed {
+                    high: true,
+                    edged: full.then_some(margin),
+                };
+                view.update(cx, |view, cx| view.placed_as(placed, cx));
+            }
         }
     }
 
@@ -458,7 +514,10 @@ impl Root {
                     continue;
                 };
                 // Scrolled with what is around it.
-                view.update(cx, |view, _| view.scroll_with(&placed.scroll));
+                view.update(cx, |view, _| {
+                    view.scroll_with(&placed.scroll);
+                    view.headed = one.heading.is_none() && at != At::Settings;
+                });
                 kept.push(view.clone());
                 placed.views.push((one.heading.clone().map(Into::into), view));
             }
@@ -559,6 +618,11 @@ impl Root {
         self.show_page_panel(from, None, true, cx);
     }
 
+    /// The panel beside the page that `from` is on closes, as the person pressed what leads to it: a step to go back.
+    pub(super) fn leave_page_panel(&mut self, from: &ViewKey, cx: &mut Context<Self>) {
+        self.show_page_panel(from, None, false, cx);
+    }
+
     fn show_page_panel(&mut self, from: &ViewKey, panel: Option<PagePanel>, replace: bool, cx: &mut Context<Self>) {
         let Some(Route::Plugin(place)) = self.live_mut().map(|live| &live.route) else {
             return;
@@ -611,6 +675,11 @@ impl Root {
     }
 }
 
+/// The margins of a page.
+fn margin(narrow: bool) -> f32 {
+    if narrow { NARROW_MARGIN } else { MARGIN }
+}
+
 /// Whether the view `from` is on a page, or in the panel beside one: where the panels it opens go.
 pub(super) fn on_page(from: &ViewKey) -> bool {
     [At::Page, At::Panel]
@@ -656,7 +725,7 @@ pub(in crate::ui) fn render(root: &Root, width: f32, window: &Window, cx: &Conte
         return within.child(alone).into_any_element();
     }
     let dock = root.dock_in(width);
-    let heading = panel_heading(live).beside_closing(cx.listener(|root, _, _, cx| {
+    let heading = panel_heading(live, false, cx).beside_closing(cx.listener(|root, _, _, cx| {
         root.close_page_panel(cx);
     }));
     let panel = panel()
@@ -677,14 +746,16 @@ pub(in crate::ui) fn render(root: &Root, width: f32, window: &Window, cx: &Conte
     within.child(page()).child(panel).into_any_element()
 }
 
-fn panel_heading(live: &Live) -> Heading {
+fn panel_heading(live: &Live, alone: bool, cx: &App) -> Heading {
     let placed = live.plugin_views.pages.panel.as_ref();
+    let view = placed.and_then(|placed| placed.views.first());
     Heading {
         title: placed
             .map(|placed| placed.plan.title.clone().into())
             .unwrap_or_default(),
         subtitle: None,
         actions: Vec::new(),
+        own: view.and_then(|(_, view)| head::of_panel(view, alone, cx)),
     }
 }
 
@@ -697,7 +768,7 @@ pub(in crate::ui) fn panel_bar(root: &Root, cx: &Context<Root>) -> Option<AnyEle
         let back = cx.listener(|root, _, _, cx| {
             root.close_page_panel(cx);
         });
-        panel_heading(live).in_top_bar_back("戻る", back)
+        panel_heading(live, true, cx).in_top_bar_back("戻る", back)
     })
 }
 
@@ -709,33 +780,98 @@ pub(super) fn in_rooms(views: &Views, root: &Entity<Root>, cx: &App) -> Vec<AnyE
     let rooms = [At::Page, At::Panel].into_iter().filter_map(|at| {
         let placed = pages.at(at)?;
         let body = placed.body(at, &root, cx);
-        let content = if at == At::Page {
-            let title = div()
+        let title = || {
+            div()
+                .debug_selector(|| "plugin-page-title".into())
                 .tw_text_xl()
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(placed.plan.title.clone());
+                .child(placed.plan.title.clone())
+        };
+        let view = placed.alone();
+        let fills = view.is_some_and(|view| view.read(cx).fills());
+        let edges = view.is_some_and(|view| view.read(cx).edges());
+        let mut bar = None;
+        let content = if at == At::Page {
+            let full = placed.full();
+            let look = if full { Look::Bar } else { Look::Page };
+            let head = placed.heading(look, cx).map(IntoElement::into_any_element);
+            // The label of one as wide as the screen shows only where its view leaves nothing else to see.
+            let title = match head {
+                Some(head) if full => {
+                    bar = Some(head);
+                    None
+                }
+                Some(head) => Some(head),
+                None => (!full || placed.empty(cx)).then(|| title().into_any_element()),
+            };
             div()
                 .w_full()
-                .max_w(px(PAGE_WIDTH))
-                .mx_auto()
-                .p(px(if narrow { 16. } else { 24. }))
+                .when(!full, |b| b.max_w(px(PAGE_WIDTH)).mx_auto())
+                .when(fills, |b| b.h_full())
+                .when(!edges, |b| b.p(px(margin(narrow))))
                 .flex()
                 .flex_col()
                 .gap_6()
-                .child(title)
+                .children(title)
                 .child(body)
         } else {
-            div().w_full().p_4().child(body)
+            div()
+                .w_full()
+                .when(fills, |b| b.h_full())
+                .p_4()
+                .flex()
+                .flex_col()
+                .child(body)
         };
-        let scrolled = div()
+        // What is over it takes of the height that it has.
+        let measured = view.filter(|_| edges && !fills && !placed.picks()).map(|view| {
+            let view = view.downgrade();
+            canvas(
+                move |bounds, window, cx| {
+                    window.defer(cx, move |_, cx| {
+                        view.update(cx, |view, cx| view.place_measured(bounds.size.height, cx))
+                            .ok();
+                    });
+                },
+                |_, (), _, _| {},
+            )
+            .absolute()
+            .inset_0()
+        });
+        let area = div()
             .id(at.id())
-            .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&placed.scroll)
+            .relative()
+            .w_full()
+            .flex_1()
+            .min_h_0()
             .text_color(FOREGROUND())
-            .child(content)
-            .scrollbars()
-            .handle(&placed.scroll)
+            .children(measured)
+            .child(content);
+        let area = if fills {
+            // Its view scrolls in itself.
+            area.into_any_element()
+        } else {
+            (area.scroll_down().track_scroll(&placed.scroll).scrollbars())
+                .handle(&placed.scroll)
+                .into_any_element()
+        };
+        let bar = bar.map(|head| {
+            div()
+                .debug_selector(|| "plugin-page-bar".into())
+                .flex_none()
+                .w_full()
+                .px_4()
+                .py_2()
+                .border_b_1()
+                .border_color(border())
+                .child(head)
+        });
+        let shown = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .children(bar)
+            .child(area)
             .into_any_element();
         let spot = placed.spot.clone();
         // A panel over the page, rather than beside it, hides what is under it.
@@ -746,7 +882,7 @@ pub(super) fn in_rooms(views: &Views, root: &Entity<Root>, cx: &App) -> Vec<AnyE
                 Some(over) => left_of(place.mask, over.bounds),
                 None => place.mask,
             };
-            Some((scrolled, place.bounds, mask))
+            Some((shown, place.bounds, mask))
         });
         Some(drawn.into_any_element())
     });

@@ -15,10 +15,10 @@
 //! The window learns which was pressed last from [`watch_input`], on the element its window draws first.
 
 use gpui::{
-    AbsoluteLength, AnyElement, App, BorderStyle, Bounds, Corners, CornersRefinement, Edges, Element, ElementId,
-    FocusHandle, Global, GlobalElementId, Hsla, InspectorElementId, InteractiveElement, Interactivity, IntoElement,
-    LayoutId, PaintQuad, ParentElement, Pixels, StatefulInteractiveElement, StyleRefinement, Styled, Window, point, px,
-    quad, transparent_black,
+    AbsoluteLength, AnyElement, App, BorderStyle, Bounds, Corners, CornersRefinement, DispatchPhase, Edges, Element,
+    ElementId, FocusHandle, Global, GlobalElementId, Hsla, InspectorElementId, InteractiveElement, Interactivity,
+    IntoElement, LayoutId, MouseDownEvent, PaintQuad, ParentElement, Pixels, StatefulInteractiveElement,
+    StyleRefinement, Styled, Window, canvas, point, px, quad, transparent_black,
 };
 
 use super::theme::alpha;
@@ -39,14 +39,23 @@ impl Global for LastInput {}
 
 /// `root`, keeping what is pressed in the window before anything in it handles it: the element the window draws
 /// first, which all it holds is in.
-pub(super) fn watch_input<E: InteractiveElement>(root: E) -> E {
-    root.capture_any_mouse_down(|_, _, cx| {
-        cx.set_global(LastInput::Pointer);
-        egpui::focus::note_mouse_down(cx);
-    })
-    .capture_key_down(|_, _, cx| cx.set_global(LastInput::Keyboard))
-    // egpui's components keep this for themselves, to draw their outlines.
-    .capture_key_down(egpui::focus::note_key_down)
+pub(super) fn watch_input<E: InteractiveElement + ParentElement>(root: E) -> E {
+    // Not `capture_any_mouse_down`, which hears nothing of a press in what is over the rest (`occlude`).
+    let presses = canvas(
+        |_, _, _| (),
+        |_, (), window, _| {
+            window.on_mouse_event(|_: &MouseDownEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture {
+                    cx.set_global(LastInput::Pointer);
+                    egpui::focus::note_mouse_down(cx);
+                }
+            });
+        },
+    );
+    root.child(presses.absolute().size_0())
+        .capture_key_down(|_, _, cx| cx.set_global(LastInput::Keyboard))
+        // egpui's components keep this for themselves, to draw their outlines.
+        .capture_key_down(egpui::focus::note_key_down)
 }
 
 /// Tells egpui that a key has moved the focus where Gasho moved it (Tab), so that its components draw their outline
@@ -400,6 +409,7 @@ pub(super) mod drawn {
 
 #[cfg(test)]
 mod tests {
+    use gpui::prelude::FluentBuilder;
     use gpui::{Context, FocusHandle, Modifiers, Render, TestAppContext, div, point, size};
 
     use super::*;
@@ -529,6 +539,8 @@ mod tests {
     struct Button {
         focus: FocusHandle,
         radius: Pixels,
+        /// Nothing under it is pressed with it, as under a dialog or a menu.
+        over: bool,
     }
 
     impl Render for Button {
@@ -540,17 +552,28 @@ mod tests {
                     .size_20()
                     .rounded(self.radius)
                     .track_focus(&self.focus)
-                    .focus_ring(Some(&self.focus)),
+                    .focus_ring(Some(&self.focus))
+                    .when(self.over, |button| button.occlude()),
             )
         }
     }
 
     #[test]
     fn the_ring_shows_where_the_keyboard_brought_the_focus_and_not_a_click() {
+        rings_by_the_keyboard_alone(false);
+    }
+
+    #[test]
+    fn a_click_in_what_is_over_the_rest_is_one_too() {
+        rings_by_the_keyboard_alone(true);
+    }
+
+    fn rings_by_the_keyboard_alone(over: bool) {
         let mut app = TestAppContext::single();
         let (button, cx) = app.add_window_view(|_, cx| Button {
             focus: cx.focus_handle(),
             radius: px(10.),
+            over,
         });
         let rings = |cx: &mut gpui::VisualTestContext| {
             let before = drawn::times();
@@ -583,6 +606,7 @@ mod tests {
         let (button, cx) = app.add_window_view(|_, cx| Button {
             focus: cx.focus_handle(),
             radius: px(9999.),
+            over: false,
         });
         cx.update(|window, cx| window.focus(&button.read(cx).focus.clone(), cx));
         // Heard only with the focus in the window.
