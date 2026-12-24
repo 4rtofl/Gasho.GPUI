@@ -166,6 +166,24 @@ fn a_press_plays_and_the_next_one_stops() {
     assert!(!is_on("playing"));
 }
 
+// 完了の条件 2: where the app is worked by touch, as on the page of the iPhone.
+#[test]
+fn a_tap_of_a_finger_plays_and_the_next_one_stops() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = with_sound(&mut app, BEATS);
+    let button = shown(cx, "g2-playing").center();
+    finger(&root, cx, button, Point::default(), TouchPhase::Ended);
+    assert_eq!(opened(), 1);
+    assert!(is_on("playing") && is_heard(&hear(&root, cx, 0.2)));
+    let button = shown(cx, "g2-playing").center();
+    finger(&root, cx, button, Point::default(), TouchPhase::Ended);
+    assert!(!is_on("playing"));
+    // A finger that moves over it does not press it.
+    let button = shown(cx, "g2-playing").center();
+    finger(&root, cx, button, point(px(0.), px(-60.)), TouchPhase::Ended);
+    assert!(!is_on("playing"));
+}
+
 // 完了の条件 2
 #[test]
 fn a_sound_that_does_not_repeat_is_off_once_it_ended() {

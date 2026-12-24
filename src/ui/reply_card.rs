@@ -24,7 +24,7 @@ pub(super) use working::task_words;
 use crate::ui::theme::rgb;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use egpui::ai_response::{AIResponse, AIResponseActions, AIResponseHeader, AIResponseStatus};
 use gasho_gpui::markdown::js_space;
@@ -41,6 +41,7 @@ use gpui::{
     Animation, AnyElement, App, Bounds, ContentMask, Context, FontWeight, Hsla, Pixels, ScrollHandle, SharedString,
     TextRun, Transformation, Window, canvas, div, point, prelude::*, px, size,
 };
+use web_time::Instant;
 
 use super::agent_activity::{self, Part, Status, Title};
 use super::anim::{self, Motion, Slots, mix_oklab, motion_reduced};

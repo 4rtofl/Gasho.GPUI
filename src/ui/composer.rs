@@ -312,6 +312,11 @@ fn to_latest(shown: bool, stop: &Stop, cx: &Context<Root>) -> impl IntoElement +
                 .flex()
                 .items_center()
                 .justify_center()
+                .when(shown, |place| {
+                    place
+                        .on_mouse_down(MouseButton::Left, cx.listener(Root::press_over_conversation))
+                        .child(Root::touch_over_conversation())
+                })
                 .child(button)
                 .with_transition("to-latest-fade", risen, FADE, |place, opacity| place.opacity(opacity)),
         )
@@ -5689,3 +5694,6 @@ mod details_tests {
         });
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod press_tests;
