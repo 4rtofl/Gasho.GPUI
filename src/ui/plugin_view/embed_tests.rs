@@ -523,7 +523,6 @@ fn a_card_dragged_goes_on_as_the_board_is_drawn_again(app: &mut TestAppContext) 
 fn a_card_lifted_goes_on_as_the_board_is_drawn_again(app: &mut TestAppContext) {
     let (root, cx, sent) = embedding(app);
     let view = showing(&root, &sent, a_board(), cx);
-    let done = card(&view, "c", cx).left();
     let lift = |cx: &mut VisualTestContext| {
         cx.update(|window, cx| {
             let stop = view.read(cx).stops.get("card-k:b", cx);
@@ -538,7 +537,9 @@ fn a_card_lifted_goes_on_as_the_board_is_drawn_again(app: &mut TestAppContext) {
     lift(cx);
     for tree in [a_board(), a_board_of_more()] {
         shows(&root, &view, &sent, tree, cx);
-        assert_eq!(card(&view, "b", cx).left(), done, "it is still over the column");
+        // The board is scrolled to that column.
+        let c = card(&view, "c", cx);
+        assert_eq!(card(&view, "b", cx).left(), c.left(), "it is still over the column");
     }
     cx.simulate_keystrokes("enter");
     redraw(&root, cx);
