@@ -16,7 +16,7 @@ change.Change("ui_uses_http_crates") {
         change.Waiver {
             rule = "arch/forbidden-dep"
             scope = [ref.component("ui")]
-            reason = "今の破れは 3 か所：src/ui/mod.rs:2310（Root が ureq::Agent を持ち、同じファイルの 2311・2738・2867 行も同じ型を使う）、src/ui/accounts.rs:1357 と src/ui/dialogs/account_add.rs:394（URL を tungstenite::http::Uri で読む）。直し方：Agent は hub の型で包んで持つ、URL は url の crate で読む。3 か所を直したら、この Change を消す。消すまで、ui の中で新しく足した HTTP の crate の import も落ちない。"
+            reason = "今の破れは 3 か所：src/ui/mod.rs の Root（agent と download_agent に ureq::Agent を持ち、同じファイルの run と logout も同じ型を使う）、src/ui/accounts.rs の login_steps と src/ui/dialogs/account_add.rs の opens（URL を tungstenite::http::Uri で読む）。直し方：Agent は hub の型で包んで持つ、URL は url の crate で読む。3 か所を直したら、この Change を消す。消すまで、ui の中で新しく足した HTTP の crate の import も落ちない。"
         }
     ]
 }
