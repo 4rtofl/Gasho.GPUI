@@ -71,10 +71,13 @@ struct Field {
     _said: Subscription,
 }
 
+/// How far the focus ring goes past the edge of a control.
+const RING: f32 = 2.;
+
 /// How a view is drawn in its room ([`room`]).
 #[derive(Clone, Copy, Default)]
 pub(super) struct Within {
-    /// Around what it shows, and scrolled with it.
+    /// Around what it shows, and scrolled with it: the focus ring of what is at its edge shows in it.
     pub(super) padding: f32,
     /// How many tab groups deep it is: Tab comes to it after what is in fewer ([`Root::tab_session`](super::super::Root)).
     pub(super) groups: usize,
@@ -327,9 +330,10 @@ impl PluginView {
             return;
         };
         let node = (self.tree.as_ref()).and_then(|tree| Some((tree, self.kept.focused(tree, window, cx)?)));
+        let ringed = stop.bounds().dilate(px(RING));
         match node {
-            Some((tree, id)) => reveal(stop.bounds(), &self.kept.scrolls_around(tree, id)),
-            None => reveal(stop.bounds(), [&self.scroll]),
+            Some((tree, id)) => reveal(ringed, &self.kept.scrolls_around(tree, id)),
+            None => reveal(ringed, [&self.scroll]),
         }
     }
 

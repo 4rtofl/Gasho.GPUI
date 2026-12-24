@@ -389,6 +389,39 @@ fn the_keys_alone_open_the_panel_and_press_what_is_in_it(app: &mut TestAppContex
     assert_eq!(sent().unwrap()["event"]["action"], "two");
 }
 
+/// The focus ring, 2px around a control, shows whole on those at the edges of the panel, and as Tab scrolls one in.
+#[gpui::test]
+fn the_ring_of_what_is_at_the_panel_s_edge_is_not_cut(app: &mut TestAppContext) {
+    let (root, cx, sent) = screen(app, json!([placed("p", on_m1())]));
+    click(&root, "meta-plugin-p-panel", cx);
+    let keys: Vec<String> = (0..40).map(|i| format!("b{i}")).collect();
+    let buttons: Vec<Value> = keys.iter().map(|key| button(key, key)).collect();
+    draws(&root, &sent().unwrap(), tree("p", &buttons), cx);
+    redraw(&root, cx);
+    let view = shown(&root, cx);
+    let room = view.read_with(cx, |view, _| view.room.get().unwrap().bounds);
+    let mut whole = |back: bool, key: &str| {
+        tab(&root, cx, back);
+        redraw(&root, cx);
+        let focused = cx.update(|window, cx| view.read(cx).stops.focused_id(window).unwrap().to_string());
+        assert_eq!(focused, format!("button-k:{key}"));
+        let ring = control(&view, "button", key, cx).dilate(px(2.));
+        assert!(
+            ring.left() >= room.left()
+                && ring.right() <= room.right()
+                && ring.top() >= room.top()
+                && ring.bottom() <= room.bottom(),
+            "{key}: {ring:?} in {room:?}"
+        );
+    };
+    for key in &keys {
+        whole(false, key);
+    }
+    for key in keys.iter().rev().skip(1) {
+        whole(true, key);
+    }
+}
+
 /// 4rtofl/Gasho.GPUI#842 (5): a plugin's view of a worktree has a tab after the sessions', which shows it under them.
 #[test]
 fn a_plugin_s_tab_of_a_worktree_shows_its_view() {
