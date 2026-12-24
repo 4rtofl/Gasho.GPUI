@@ -730,7 +730,6 @@ fn paint(of: &Rc<Of>, ready: Ready, bounds: Bounds<Pixels>, window: &mut Window,
             return;
         }
         if phase.bubble() {
-            // Not under the message box, which lets what scrolls through.
             let is_over = to_swipe.is_hovered_at(event.position, window);
             if is_over && with(&swiped.card, &swiped.key, |stage| stage.swiped(event)) {
                 cx.stop_propagation();

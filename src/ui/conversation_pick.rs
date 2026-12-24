@@ -1073,7 +1073,7 @@ impl Root {
     }
 
     /// As [`Root::press_over_conversation`], for a finger put down on what this is drawn in, all of it: nothing hidden
-    /// under it is dragged. The finger scrolls or taps as elsewhere.
+    /// under it is dragged, nor turned by a finger that goes across. The finger scrolls or taps as elsewhere.
     pub(super) fn touch_over_conversation() -> impl IntoElement {
         canvas(
             |_, _, _| {},
@@ -1081,6 +1081,16 @@ impl Root {
                 window.on_mouse_event(move |event: &TouchDragEvent, phase, _, cx| {
                     if phase == DispatchPhase::Bubble
                         && event.phase == TouchPhase::Started
+                        && bounds.contains(&event.position)
+                    {
+                        cx.stop_propagation();
+                    }
+                });
+                #[cfg(feature = "canary")]
+                window.on_mouse_event(move |event: &gpui::ScrollEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Bubble
+                        && event.source == gpui::ScrollSource::Touch
+                        && event.delta.pixel_delta(px(1.)).x != px(0.)
                         && bounds.contains(&event.position)
                     {
                         cx.stop_propagation();
