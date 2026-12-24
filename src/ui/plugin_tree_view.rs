@@ -390,6 +390,12 @@ impl Drawing {
         self.away || !self.pressed.is_empty() && self.pressed.contains(self.tree.state_key(id))
     }
 
+    /// Whether a select or a box that sends `on_change` as it changes is not changed now: its part is away, and what is
+    /// picked meanwhile would be done long after.
+    fn holds(&self, on_change: Option<&String>) -> bool {
+        self.away && on_change.is_some()
+    }
+
     /// Whether `press` leads to what is on the screen now.
     fn leads_here(&self, press: &Press, cx: &App) -> bool {
         matches!(press, Press::Open(target) if self.is_on_screen(target, cx))
