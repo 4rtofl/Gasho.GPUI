@@ -4189,6 +4189,26 @@ mod screen_tests {
         assert!(!saved());
     }
 
+    // 4rtofl/Gasho.GPUI#829: the return key of a device used by touch breaks the line whatever is chosen, so there is
+    // nothing to choose; nor is it found by what it was named.
+    #[cfg(all(target_os = "linux", feature = "canary"))]
+    #[gpui::test]
+    fn ctrl_enter_send_is_not_offered_on_a_device_used_by_touch(app: &mut TestAppContext) {
+        let (root, cx) = screen(app, json!({"version": "1.0.0"}), machine(&[], &json!([])));
+        let first = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| {
+                let Screen::Connected(live) = &root.screen else {
+                    panic!("expected connected screen");
+                };
+                let rows = nav::categories(live, root.chat_text_size, &root.notify, root.ctrl_enter_send);
+                (rows[0].id, rows.iter().any(|row| row.id == Category::General))
+            })
+        };
+        assert_eq!(first(&root, cx), (Category::General, true));
+        crate::ui::touch::set_for_test(true);
+        assert_eq!(first(&root, cx), (Category::Display, false));
+    }
+
     // gasho-web's `gasho.settingsOpen`: the plugins' sections left open are kept, by their keys, as other settings are
     // saved.
     #[gpui::test]

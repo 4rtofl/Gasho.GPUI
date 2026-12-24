@@ -10,11 +10,12 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gasho_gpui::config::Config;
+use gasho_gpui::state::MachineMemory;
 use gasho_gpui::worktree;
 use gpui::{
-    Autocapitalize, Bounds, ClipboardItem, Context, Entity, EntityInputHandler, Focusable, Pixels, Point, Render,
-    ScrollHandle, TestAppContext, TouchEvent, TouchId, TouchPhase, VisualTestContext, Window, div, point, prelude::*,
-    px, size,
+    Autocapitalize, Bounds, ClipboardItem, Context, Entity, EntityInputHandler, FocusHandle, Focusable, Pixels, Point,
+    Render, ScrollHandle, TestAppContext, TouchEvent, TouchId, TouchPhase, VisualTestContext, Window, div, point,
+    prelude::*, px, size,
 };
 use serde_json::{Value, json};
 
@@ -24,9 +25,11 @@ use super::super::auth::{asks_server, code_input, server_field};
 use super::super::dialogs::Menu;
 use super::super::input::{InputEvent, TextInput};
 use super::super::parts::window_for_test;
+use super::super::plus_menu::PlusItem;
+use super::super::select::{OnPick, SelectOption, select};
 use super::super::test_hub::{Reply, Server, temp_dir};
 use super::super::tests::root_for_test;
-use super::super::{INPUT, NAME, Root, Route, Screen, URL, WORKTREE_NAME};
+use super::super::{INPUT, NAME, Popover, Root, Route, Screen, URL, WORKTREE_NAME};
 use super::set_for_test;
 
 const WIDTH: f32 = 402.;
@@ -316,6 +319,213 @@ fn a_menu_and_a_popover_open_in_what_the_keyboard_leaves_of_the_window() {
         laid(cx, "list").bottom() <= px(440.),
         "over its button, where the room is"
     );
+}
+
+/// What `popover` is found by once drawn, and the one to try after it: one added to [`Popover`] is to be tried too.
+fn drawn_as(popover: Popover) -> (&'static str, Option<Popover>) {
+    match popover {
+        Popover::History => ("history-popover", Some(Popover::Model)),
+        Popover::Model => ("model-picker", Some(Popover::Effort)),
+        Popover::Effort => ("effort-picker", Some(Popover::Tools)),
+        Popover::Tools => ("tools-picker", Some(Popover::EffortSlider)),
+        Popover::EffortSlider => ("effort-slider", Some(Popover::SentPrompts)),
+        Popover::SentPrompts => ("sent-prompts-menu", Some(Popover::Usage)),
+        Popover::Usage => ("usage-details", Some(Popover::Repos)),
+        Popover::Repos => ("repos-popover", Some(Popover::Plus)),
+        Popover::Plus => ("plus-menu", None),
+    }
+}
+
+/// The window of [`window`], the keyboard up, with `popover` open: as large as it gets, by what opens it as far to the
+/// right as it is on an iPhone.
+fn with_popover(app: &mut TestAppContext, touch: bool, popover: Popover) -> (Entity<Root>, &mut VisualTestContext) {
+    const GB: f64 = 1024. * 1024. * 1024.;
+    let limit = |percent: u32| json!({"percent": percent, "resetsAt": 4_102_444_800_000_f64});
+    let named = |i: usize| json!({"name": format!("Model {i}"), "percent": i, "resetsAt": 4_102_444_800_000_f64});
+    let repo = |i: usize| json!({"path": format!("/r1/{i}"), "branch": "main"});
+    let past = |i: usize| json!({"sessionId": format!("c{i}"), "title": format!("{i} 番目の会話"), "cwd": "/r1"});
+    let many = |one: &dyn Fn(usize) -> Value| (0..20).map(one).collect::<Vec<_>>();
+    let mut session = json!({
+        "sessionId": "s1", "managed": true, "cwd": "/r1", "status": "idle", "model": "Opus 5.5", "effort": "high",
+        "worktree": {"path": "/r1", "repo": "/r1", "branch": "s1"},
+        "context": {"used": 100_000, "size": 200_000, "percent": 50, "at": 0},
+    });
+    match popover {
+        // A chat's, where the others are a session's.
+        Popover::EffortSlider => session["profile"] = json!("chat"),
+        // After why the session waits, on its line.
+        Popover::Repos => {
+            session["status"] = json!("waiting");
+            session["waitingFor"] = json!("permission prompt");
+            session["repos"] = json!(many(&repo));
+        }
+        _ => {}
+    }
+    let machine = json!({
+        "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.60.0", "canReadUsage": true,
+        "features": ["model", "effort", "ultracode", "fast", "files"],
+        "models": [
+            {"id": "default", "name": "Sonnet 5.5"}, {"id": "opus", "name": "Opus 5.5"},
+            {"id": "sonnet", "name": "Sonnet 5.5"}, {"id": "haiku", "name": "Haiku 4.5"}
+        ],
+        "sessions": [session],
+    });
+    let usage = json!({"usage": {
+        "at": 0, "available": true, "fiveHour": limit(12), "sevenDay": limit(40), "models": many(&named)[..8],
+    }});
+    let past = json!(many(&past));
+
+    let (root, cx) = window(app, touch, 60);
+    root.update(cx, |root, cx| {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        live.machines.list = serde_json::from_value(json!([machine])).expect("a machine");
+        let memory = MachineMemory {
+            total: 32. * GB,
+            used: 16. * GB,
+        };
+        live.machines.memory.insert("m1".into(), memory);
+        let usage = serde_json::from_value(usage).expect("the usage");
+        live.machines.usage.insert("m1".into(), usage);
+        let detail = live.detail.as_mut().expect("the session is open");
+        detail.history.list = Some(serde_json::from_value(past).expect("past conversations"));
+        detail.scroll_to_bottom();
+        let item = PlusItem {
+            id: "item",
+            label: "項目".into(),
+            icon: "plus",
+            disabled: None,
+            run: |_, _, _| {},
+        };
+        root.plus_for_test = vec![item; 20];
+        if popover == Popover::Repos && !root.header_open() {
+            root.toggle_header(cx);
+        }
+    });
+    see(&root, cx, KEYBOARD);
+    root.update(cx, |root, _| root.popover = Some(popover));
+    settle(&root, cx);
+    (root, cx)
+}
+
+// 完了の条件 3: each of them, whichever is added.
+#[test]
+fn each_popover_opens_in_what_the_keyboard_leaves_of_the_window() {
+    let all = std::iter::successors(Some(Popover::History), |popover| drawn_as(*popover).1);
+    let out: Vec<String> = all
+        .filter_map(|popover| {
+            let mut app = TestAppContext::single();
+            let (_, cx) = with_popover(&mut app, true, popover);
+            let Some(at) = cx.debug_bounds(drawn_as(popover).0) else {
+                return Some(format!("{popover:?} is not drawn"));
+            };
+            let seen = at.left() >= px(0.)
+                && at.right() <= px(WIDTH)
+                && at.top() >= px(TOP)
+                && at.bottom() <= px(KEYBOARD)
+                && at.size.height > px(0.);
+            (!seen).then(|| format!("{popover:?} at {at:?}"))
+        })
+        .collect();
+    assert!(out.is_empty(), "seen from {TOP} to {KEYBOARD}: {out:#?}");
+}
+
+/// A field to pick one of 20 options, low in the window.
+struct Picking {
+    focus: FocusHandle,
+}
+
+impl Render for Picking {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        super::measure(window);
+        let options = (0..20).map(|i| SelectOption::new(format!("{i}"))).collect();
+        let pick: OnPick = Rc::new(|_, _, _| {});
+        let field = select("s", self.focus.clone(), options, Some(0), Some(pick));
+        div()
+            .size_full()
+            .child(div().absolute().left(px(20.)).top(px(440.)).w(px(360.)).child(field))
+    }
+}
+
+/// The options of [`Picking`] opened by a touch, in a window seen down to `foot`: the field, and the list of them.
+fn options_opened(touch: bool, foot: f32) -> (Bounds<Pixels>, Bounds<Pixels>) {
+    set_for_test(touch);
+    let mut app = TestAppContext::single();
+    let (picking, cx) = app.add_window_view(|_, cx| Picking {
+        focus: cx.focus_handle(),
+    });
+    cx.simulate_resize(size(px(WIDTH), px(HEIGHT)));
+    let window = cx.update(|window, _| window.window_handle());
+    let field = laid(cx, "s-field");
+    tap(cx, field.center());
+    let seen = Bounds::from_corners(point(px(0.), px(TOP)), point(px(WIDTH), px(foot)));
+    cx.simulate_window_visual_viewport_change(window, seen);
+    picking.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    (field, laid(cx, "s-list"))
+}
+
+// 完了の条件 3.
+#[test]
+fn the_options_of_a_field_open_in_what_is_seen_of_the_window() {
+    // The keyboard up, and a window too low for all the list is elsewhere.
+    for foot in [KEYBOARD, TOP + 300.] {
+        let (_, list) = options_opened(true, foot);
+        assert!(
+            list.top() >= px(TOP) && list.bottom() <= px(foot) && list.size.height >= px(200.),
+            "{list:?}, seen from {TOP} to {foot}"
+        );
+    }
+}
+
+/// The emoji found for the end of a text, once it was written in the message box, the keyboard up.
+fn emoji_found(cx: &mut VisualTestContext, root: &Entity<Root>, text: &str) -> Bounds<Pixels> {
+    see(root, cx, KEYBOARD);
+    let at = laid(cx, "message-input").center();
+    tap(cx, at);
+    let field = input(root, cx);
+    field.update(cx, |field, cx| field.set_text_at(text, text.len(), cx));
+    root.update(cx, |root, cx| root.sync_slash(cx));
+    settle(root, cx);
+    laid(cx, "emoji-list")
+}
+
+// 完了の条件 3: the box of a long text leaves less over it than the list takes.
+#[test]
+fn the_emoji_to_pick_for_a_long_text_open_in_what_is_seen_of_the_window() {
+    let text = format!("{}:sm", "一行\n".repeat(30));
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, true, 0);
+    emoji_found(cx, &root, &text);
+    assert_seen(cx, "emoji-list", KEYBOARD);
+}
+
+// 完了の条件 10, of 3: what is moved or made lower on a device used by touch is where it was elsewhere.
+#[test]
+fn what_opens_is_placed_as_before_on_a_device_not_used_by_touch() {
+    let opened = |touch: bool, popover: Popover, by: &str| {
+        let mut app = TestAppContext::single();
+        let (_, cx) = with_popover(&mut app, touch, popover);
+        (laid(cx, by), laid(cx, drawn_as(popover).0))
+    };
+    let (button, slider) = opened(false, Popover::EffortSlider, "pick-effort");
+    assert_eq!((slider.left(), slider.bottom()), (button.left(), button.top() - px(8.)));
+    assert!(slider.right() > px(WIDTH), "{slider:?}");
+
+    let (button, repos) = opened(false, Popover::Repos, "meta-repos");
+    assert_eq!((repos.left(), repos.top()), (button.left(), button.bottom() + px(6.)));
+    assert!(repos.right() > px(WIDTH), "{repos:?}");
+
+    let (footer, details) = opened(false, Popover::Usage, "session-footer");
+    assert_eq!(details.bottom(), footer.top() - px(6.));
+    let (footer, lower) = opened(true, Popover::Usage, "session-footer");
+    assert_eq!(lower.bottom(), footer.top() - px(6.), "in its place, scrolled");
+    assert!(details.size.height > lower.size.height, "{details:?}, {lower:?}");
+
+    let (field, list) = options_opened(false, KEYBOARD);
+    assert_eq!((list.left(), list.top()), (field.left(), field.bottom() + px(4.)));
+    assert_eq!(list.size.height, px(320.));
 }
 
 #[test]

@@ -1546,6 +1546,7 @@ fn render_sent_prompts(
                         }
                     })
                     .id("sent-prompts-menu")
+                    .debug_selector(|| "sent-prompts-menu".into())
                     .flex()
                     .flex_col()
                     .max_h(max_height)
