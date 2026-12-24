@@ -371,7 +371,8 @@ fn the_end_of_a_header_stays_beside_a_short_title(app: &mut TestAppContext) {
         "sessionPanel": [{"id": "list", "label": "会議"}]});
     let (root, cx, sent) = with(app, json!([kit(both)]));
     let header = json!({"title": "会議", "subtitle": "きょう", "actions": [0]});
-    let nodes = json!([action("足す", "add")]);
+    // Beside it, even the narrowest panel has less than 256px left for the title.
+    let nodes = json!([action("新しい会議を始める", "add")]);
     let beside = |at: &str, cx: &mut VisualTestContext| {
         let (words, end) = (bounds(WORDS, cx).unwrap(), bounds(ACTIONS, cx).unwrap());
         assert!(
