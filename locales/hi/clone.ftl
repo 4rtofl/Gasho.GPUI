@@ -150,6 +150,14 @@ clone-lost-registering-server = जोड़ते समय वर्किं�
 clone-lost-registering-hint = साइडबार की सूची में नहीं दिख रहा? { $register }
 clone-lost-registering-server-hint = वर्किंग सर्वर के फिर से कनेक्ट होने के बाद भी साइडबार की सूची में नहीं दिख रहा? { $register }
 
+## A folder made, a clone and a session started from a form closed since, at the top of the window (src/ui/unanswered.rs)
+
+clone-left-folder-made = फ़ोल्डर बनाया गया: { $path }
+clone-left-folder-not-made = फ़ोल्डर नहीं बनाया जा सका: { $why }
+clone-left-cloned = क्लोन हो गया: { $path }
+clone-left-not-cloned = क्लोन नहीं हो सका: { $why }
+clone-left-needs-trust = Claude Code पूछ रहा है कि इस फ़ोल्डर पर भरोसा करना है या नहीं। जवाब देने के लिए सेशन दोबारा शुरू करें।
+
 ## The panel that adds a repository, beside the worktrees' title
 
 clone-add = रिपॉज़िटरी जोड़ें

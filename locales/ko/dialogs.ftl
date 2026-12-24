@@ -158,3 +158,8 @@ dialogs-menu-account-cvp = CVP 켜짐
 dialogs-menu-account-cvp-note = Opus, Sonnet, Mythos 세션의 모델 이름에 ‘CVP’ 표시
 dialogs-menu-account-remove = 제거…
 dialogs-menu-account-logout = 로그아웃…
+
+## Before a button of a plugin's view does what it does
+
+dialogs-plugin-button-title = 확인
+dialogs-plugin-button-yes = 계속

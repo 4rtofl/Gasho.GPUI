@@ -152,6 +152,14 @@ clone-lost-registering-server = Serverul de lucru a pierdut conexiunea la server
 clone-lost-registering-hint = Nu apare în lista din bara laterală? { $register }
 clone-lost-registering-server-hint = Tot nu apare în lista din bara laterală după ce serverul de lucru este din nou conectat? { $register }
 
+## A folder made, a clone and a session started from a form closed since, at the top of the window (src/ui/unanswered.rs)
+
+clone-left-folder-made = Folder creat: { $path }
+clone-left-folder-not-made = Nu s-a putut crea folderul: { $why }
+clone-left-cloned = Depozit clonat: { $path }
+clone-left-not-cloned = Nu s-a putut clona: { $why }
+clone-left-needs-trust = Claude Code întreabă dacă aveți încredere în folder. Porniți din nou sesiunea pentru a răspunde.
+
 ## The panel that adds a repository, beside the worktrees' title
 
 clone-add = Adaugă un depozit

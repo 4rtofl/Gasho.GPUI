@@ -42,6 +42,26 @@ app-hub-outdated = Versi server Gasho (gasho-hub) lebih lama daripada aplikasi i
 app-outdated = Versi aplikasi GPUI (gasho-gpui) lebih lama daripada server Gasho, jadi sebagian fitur tidak akan berfungsi dengan baik. Perbarui aplikasi GPUI.
 app-open-devices = Buka Perangkat
 app-open-releases = Buka rilis aplikasi GPUI
+app-list-unread-newer = Gagal membaca daftar baru dari server Gasho (gasho-hub). Daftar yang ditampilkan adalah daftar sebelumnya, jadi sebagian isinya sudah usang.
+app-list-unread-first = Gagal membaca daftar dari server Gasho (gasho-hub), jadi server kerja dan sesi tidak dapat ditampilkan.
+app-list-unread-update = { $told } Perbarui aplikasi GPUI dan server Gasho ke versi terbaru.
+app-list-unread = Gagal membaca daftar.
+
+## Over the page: a newer version of the app (src/ui/update_band.rs)
+
+app-update-available = { $app } { $version } tersedia.
+app-update-start = Perbarui dan buka kembali
+app-update-by-hand = { $app } { $version } tersedia. Aplikasi ini tidak dapat diperbarui dari sini, jadi perbarui dengan cara yang sama seperti saat menginstalnya.
+app-update-move-app = { $app } { $version } tersedia. Untuk memperbarui dari sini, pindahkan { $app }.app ke folder Aplikasi, lalu buka kembali.
+app-update-downloading = Mengunduh versi { $version } ({ $percent }%)
+app-update-checking = Memeriksa versi { $version }…
+app-update-ready = Versi { $version } sudah siap. Jika aplikasi dibuka kembali, teks yang belum dikirim dan perubahan file yang belum disimpan akan hilang.
+app-update-leave = Buka kembali
+app-update-leaving = Membuka kembali dengan versi { $version }…
+app-update-failed = Gagal memperbarui ke versi { $version }. Anda tetap dapat menggunakan versi saat ini. { $why }
+app-update-again = Coba lagi
+app-update-did-not-start = Versi { $version } gagal dijalankan, jadi aplikasi kembali ke versi sebelumnya, { $this }.
+app-update-not-put = Gagal mengganti aplikasi dengan versi { $version }, jadi aplikasi dibuka kembali dengan versi { $this }.
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
 
@@ -118,6 +138,7 @@ app-register-folder-in-menu = Anda dapat menambahkan folder ini dari “Tambah/k
 
 app-send-failed = Gagal mengirim
 app-not-sent = Gagal mengirim.
+app-sent-unknown-why = Tidak diketahui apakah sudah terkirim. { $why }
 app-sent-unknown = Koneksi ke server Gasho terputus, jadi prompt Anda mungkin belum terkirim. Prompt yang tiba saat Claude bekerja akan muncul di percakapan setelah pekerjaan selesai. Jika tidak muncul, kembalikan ke kotak pesan dan kirim lagi.
 app-sent-unknown-unread = Koneksi ke server Gasho terputus, jadi prompt Anda mungkin belum terkirim. Prompt yang tiba saat Claude bekerja akan muncul di percakapan setelah pekerjaan selesai. Gulir ke atas untuk memuat percakapan yang berlangsung selama koneksi terputus. Jika di sana juga tidak ada, kembalikan prompt ke kotak pesan dan kirim lagi.
 app-task-not-stopped = Gagal menghentikan.
@@ -194,6 +215,7 @@ app-desktop-comment = Aplikasi native { $name }
 
 app-config-no-place = Tidak dapat menentukan lokasi file pengaturan (atur { $variable })
 app-config-failed = Tidak dapat membaca atau menulis file pengaturan: { $error }
+app-settings-not-kept = Gagal menyimpan pengaturan. { $why }
 
 ## Errors of gasho-hub's answers (src/hub.rs)
 
@@ -211,6 +233,8 @@ app-hub-odd-answer = Respons dari { $path } tidak sesuai dengan format respons s
 app-hub-not-ok = { $path } mengembalikan ok: false
 app-hub-not-json = Respons dari { $path } bukan JSON dengan { "{" }"hub"{ "}" }
 app-hub-not-url = hub di { $path } bukan URL: { $value }
+app-hub-redirect-not-followed = { $path } mengalihkan ke alamat lain, tetapi aplikasi ini tidak beralih ke sana secara otomatis. Jika Anda memindahkan server, daftarkan ulang perangkat ini dengan URL baru.
+app-hub-not-followed = { $path } menunjuk ke { $hub }, tetapi aplikasi ini tidak beralih ke sana secara otomatis. Jika Anda memindahkan server, daftarkan ulang perangkat ini dengan URL baru.
 app-hub-no-cookie = Respons server Gasho tidak memiliki cookie gasho_device
 app-hub-refused-too-often = Terlalu banyak percobaan. Tunggu beberapa menit, lalu masukkan kode lagi.
 app-hub-refused-code = Kode salah, sudah digunakan, atau kedaluwarsa.
@@ -228,8 +252,35 @@ app-hub-save-cut = Gagal menyimpan file sampai selesai: { $error }
 app-hub-save-not-placed = Gagal menempatkan file di lokasi penyimpanan: { $error }
 app-hub-no-temporary = Gagal membuat file sementara
 app-hub-no-temporary-why = Gagal membuat file sementara: { $error }
+app-hub-no-connection = Tidak dapat terhubung ke gasho-hub: { $error }
+app-hub-component-refused = Gagal mengunduh komponen ({ $status })
+app-hub-component-refused-why = Gagal mengunduh komponen ({ $status }): { $why }
+app-hub-component-failed = Gagal mengunduh komponen: { $error }
 
-## Errors of the connection to gasho-hub (src/ws.rs)
+## Errors of the app's own updates (src/self_update/, src/hub.rs)
+
+app-update-busy = Pembaruan lain sedang berjalan. Tunggu hingga selesai.
+app-update-unreachable = Tidak dapat terhubung ke situs unduhan: { $error }
+app-update-status = Situs unduhan mengembalikan { $status }
+app-update-answer-unread = Tidak dapat membaca respons dari situs unduhan: { $error }
+app-update-cut = Unduhan terputus di tengah jalan: { $error }
+app-update-no-folder = Tidak dapat membuat folder untuk pembaruan: { $error }
+app-update-no-lock = Tidak dapat memperoleh lock untuk pembaruan: { $error }
+app-update-not-written = Tidak dapat menyimpan hasil unduhan: { $error }
+app-update-wrong-size = Ukuran { $file } adalah { $came } B, sedangkan menurut situs unduhan seharusnya { $told } B
+app-update-wrong-sha256 = SHA-256 { $file } tidak cocok dengan yang diberikan situs unduhan
+app-update-not-unpacked = Tidak dapat mengekstrak { $file }: { $error }
+app-update-bad-path = Arsip berisi tautan, atau path yang mengarah ke luar arsip: { $path }
+app-update-without-app = { $file } tidak berisi aplikasi ini
+app-update-no-program = Arsip tidak berisi program yang dapat dijalankan
+app-update-not-run = Tidak dapat menjalankan versi baru: { $error }
+app-update-run-failed = Tidak dapat menjalankan versi baru ({ $status })
+app-update-says-nothing = Versi baru tidak memberi tahu aplikasi apa itu
+app-update-says-unread = Tidak dapat membaca respons versi baru
+app-update-other-app = Arsip berisi { $found }, bukan { $told }
+app-update-not-started = Tidak dapat memulai proses pembaruan: { $error }
+
+## Errors of the connection to gasho-hub (src/ws/)
 
 app-ws-url = Tidak dapat terhubung ke { $url }: { $error }
 app-ws-cookie = Tidak dapat memasukkan token tersimpan ke cookie
@@ -240,5 +291,14 @@ app-ws-ping = gasho-hub tidak menjawab ping
 app-ws-closed = gasho-hub menutup koneksi
 app-ws-closed-code = gasho-hub menutup koneksi ({ $code })
 app-ws-closed-why = gasho-hub menutup koneksi ({ $code }: { $reason })
+app-ws-cut = Koneksi ke gasho-hub terputus
 app-ws-kind = Tidak dapat menunggu pada jenis koneksi ini
 app-ws-address = Alamat untuk { $host } tidak ditemukan
+
+## Errors of the page the app is in, on the web (src/web_host.rs)
+
+app-page-no-host = Halaman web tidak memiliki gashoHost
+app-page-version = Versi gashoHost tidak cocok (halaman web: { $page }, aplikasi ini: { $app })
+app-page-stopped = Aplikasi berhenti: { $error }
+app-page-no-reason = Halaman web tidak memberikan alasan
+app-page-no-answer = Halaman web tidak merespons

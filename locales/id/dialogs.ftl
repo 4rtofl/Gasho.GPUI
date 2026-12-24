@@ -158,3 +158,8 @@ dialogs-menu-account-cvp = CVP aktif
 dialogs-menu-account-cvp-note = Tampilkan “CVP” di samping nama model pada sesi Opus, Sonnet, dan Mythos
 dialogs-menu-account-remove = Hapus…
 dialogs-menu-account-logout = Logout…
+
+## Before a button of a plugin's view does what it does
+
+dialogs-plugin-button-title = Konfirmasi
+dialogs-plugin-button-yes = Lanjutkan

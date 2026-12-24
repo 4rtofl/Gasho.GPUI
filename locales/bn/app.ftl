@@ -42,6 +42,26 @@ app-hub-outdated = Gasho সার্ভার (gasho-hub) এই অ্যা�
 app-outdated = GPUI অ্যাপটি (gasho-gpui) Gasho সার্ভারের চেয়ে পুরোনো, তাই কিছু জিনিস ঠিকমতো কাজ করবে না। GPUI অ্যাপটি আপডেট করুন।
 app-open-devices = “ডিভাইস” খুলুন
 app-open-releases = GPUI অ্যাপের রিলিজ খুলুন
+app-list-unread-newer = Gasho সার্ভার (gasho-hub) থেকে আসা নতুন তালিকা পড়া যায়নি। এখানে আগের তালিকাটি দেখানো হচ্ছে, তাই এর কিছু তথ্য পুরোনো।
+app-list-unread-first = Gasho সার্ভার (gasho-hub) থেকে আসা তালিকা পড়া যায়নি, তাই ওয়ার্কিং সার্ভার ও সেশন দেখানো যাচ্ছে না।
+app-list-unread-update = { $told } GPUI অ্যাপ ও Gasho সার্ভার সবচেয়ে নতুন ভার্সনে আপডেট করুন।
+app-list-unread = তালিকা পড়া যায়নি।
+
+## Over the page: a newer version of the app (src/ui/update_band.rs)
+
+app-update-available = { $app } { $version } পাওয়া যাচ্ছে।
+app-update-start = আপডেট করে আবার খুলুন
+app-update-by-hand = { $app } { $version } পাওয়া যাচ্ছে। এখান থেকে এটি আপডেট করা যায় না, তাই যেভাবে ইনস্টল করেছিলেন সেভাবেই আপডেট করুন।
+app-update-move-app = { $app } { $version } পাওয়া যাচ্ছে। এখান থেকে আপডেট করতে { $app }.app ফাইলটি Applications ফোল্ডারে সরিয়ে আবার খুলুন।
+app-update-downloading = ভার্সন { $version } ডাউনলোড হচ্ছে ({ $percent }%)
+app-update-checking = ভার্সন { $version } যাচাই করা হচ্ছে…
+app-update-ready = ভার্সন { $version } তৈরি। অ্যাপটি আবার খুললে, যে লেখা এখনও পাঠাননি ও ফাইলের যেসব পরিবর্তন সেভ করেননি, সেগুলো হারিয়ে যাবে।
+app-update-leave = আবার খুলুন
+app-update-leaving = ভার্সন { $version } দিয়ে আবার খোলা হচ্ছে…
+app-update-failed = ভার্সন { $version }-এ আপডেট করা যায়নি। এখনকার ভার্সনটি ব্যবহার করে যেতে পারবেন। { $why }
+app-update-again = আবার চেষ্টা করুন
+app-update-did-not-start = ভার্সন { $version } চালু হয়নি, তাই অ্যাপটি আগের ভার্সন { $this }-এ ফিরে গেছে।
+app-update-not-put = অ্যাপটি ভার্সন { $version } দিয়ে বদলানো যায়নি, তাই ভার্সন { $this } দিয়েই আবার খোলা হয়েছে।
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
 
@@ -118,6 +138,7 @@ app-register-folder-in-menu = ফিল্টার মেনুর “রিপ
 
 app-send-failed = পাঠানো যায়নি
 app-not-sent = পাঠানো যায়নি।
+app-sent-unknown-why = পাঠানো হয়েছে কি না জানা যাচ্ছে না। { $why }
 app-sent-unknown = Gasho সার্ভারের সঙ্গে সংযোগ বিচ্ছিন্ন হয়ে গেছে, তাই আপনার প্রম্পটটি হয়তো পাঠানো হয়নি। Claude কাজ করার সময় কোনো প্রম্পট পৌঁছালে, কাজ শেষ হওয়ার পর সেটি কথোপকথনে দেখা যায়। দেখা না গেলে প্রম্পটটি মেসেজ বক্সে ফিরিয়ে এনে আবার পাঠান।
 app-sent-unknown-unread = Gasho সার্ভারের সঙ্গে সংযোগ বিচ্ছিন্ন হয়ে গেছে, তাই আপনার প্রম্পটটি হয়তো পাঠানো হয়নি। Claude কাজ করার সময় কোনো প্রম্পট পৌঁছালে, কাজ শেষ হওয়ার পর সেটি কথোপকথনে দেখা যায়। সংযোগ না থাকার সময়ের কথোপকথন লোড করতে উপরে স্ক্রল করুন। সেখানেও না থাকলে প্রম্পটটি মেসেজ বক্সে ফিরিয়ে এনে আবার পাঠান।
 app-task-not-stopped = থামানো যায়নি।
@@ -194,6 +215,7 @@ app-desktop-comment = { $name }-এর নেটিভ অ্যাপ
 
 app-config-no-place = সেটিংস ফাইলটি কোথায় থাকবে তা ঠিক করা যাচ্ছে না ({ $variable } সেট করুন)
 app-config-failed = সেটিংস ফাইল পড়া বা লেখা যাচ্ছে না: { $error }
+app-settings-not-kept = সেটিংস সেভ করা যায়নি। { $why }
 
 ## Errors of gasho-hub's answers (src/hub.rs)
 
@@ -211,6 +233,8 @@ app-hub-odd-answer = { $path }-এর সাড়া Gasho সার্ভা�
 app-hub-not-ok = { $path } থেকে ok: false এসেছে
 app-hub-not-json = { $path }-এর সাড়া { "{" }"hub"{ "}" } সহ JSON নয়
 app-hub-not-url = { $path }-এর hub কোনো URL নয়: { $value }
+app-hub-redirect-not-followed = { $path } অন্য ঠিকানায় রিডাইরেক্ট করে, কিন্তু এই অ্যাপ নিজে থেকে সেখানে সংযোগ করে না। সার্ভার সরিয়ে থাকলে নতুন URL দিয়ে আবার নিবন্ধন করুন।
+app-hub-not-followed = { $path } যে { $hub } দেখিয়েছে, এই অ্যাপ নিজে থেকে সেখানে সংযোগ করে না। সার্ভার সরিয়ে থাকলে নতুন URL দিয়ে আবার নিবন্ধন করুন।
 app-hub-no-cookie = Gasho সার্ভারের সাড়ায় gasho_device কুকি নেই
 app-hub-refused-too-often = অনেকবার চেষ্টা করা হয়েছে। কয়েক মিনিট অপেক্ষা করে কোডটি আবার লিখুন।
 app-hub-refused-code = কোডটি ভুল, আগেই ব্যবহার করা হয়েছে বা এর মেয়াদ শেষ হয়ে গেছে।
@@ -228,8 +252,35 @@ app-hub-save-cut = পুরো ফাইলটি সেভ করা যায
 app-hub-save-not-placed = যেখানে সেভ করার কথা, ফাইলটি সেখানে রাখা যায়নি: { $error }
 app-hub-no-temporary = অস্থায়ী ফাইল তৈরি করা যায়নি
 app-hub-no-temporary-why = অস্থায়ী ফাইল তৈরি করা যায়নি: { $error }
+app-hub-no-connection = gasho-hub-এর সঙ্গে সংযোগ করা যাচ্ছে না: { $error }
+app-hub-component-refused = কম্পোনেন্টটি ডাউনলোড করা যায়নি ({ $status })
+app-hub-component-refused-why = কম্পোনেন্টটি ডাউনলোড করা যায়নি ({ $status }): { $why }
+app-hub-component-failed = কম্পোনেন্টটি ডাউনলোড করা যায়নি: { $error }
 
-## Errors of the connection to gasho-hub (src/ws.rs)
+## Errors of the app's own updates (src/self_update/, src/hub.rs)
+
+app-update-busy = আরেকটি আপডেট চলছে। সেটি শেষ হওয়া পর্যন্ত অপেক্ষা করুন।
+app-update-unreachable = ডাউনলোড সাইটের সঙ্গে সংযোগ করা যাচ্ছে না: { $error }
+app-update-status = ডাউনলোড সাইট থেকে { $status } এসেছে
+app-update-answer-unread = ডাউনলোড সাইটের সাড়া পড়া যাচ্ছে না: { $error }
+app-update-cut = ডাউনলোড মাঝপথে থেমে গেছে: { $error }
+app-update-no-folder = আপডেটের জন্য ফোল্ডার তৈরি করা যাচ্ছে না: { $error }
+app-update-no-lock = আপডেটের জন্য লক নেওয়া যাচ্ছে না: { $error }
+app-update-not-written = ডাউনলোড করা ফাইল সেভ করা যাচ্ছে না: { $error }
+app-update-wrong-size = { $file }-এর সাইজ { $came } B, কিন্তু ডাউনলোড সাইট অনুযায়ী { $told } B হওয়ার কথা
+app-update-wrong-sha256 = { $file }-এর SHA-256 ডাউনলোড সাইটে দেওয়া SHA-256-এর সঙ্গে মেলে না
+app-update-not-unpacked = { $file } আনপ্যাক করা যাচ্ছে না: { $error }
+app-update-bad-path = আর্কাইভে কোনো লিংক আছে, অথবা এমন পাথ আছে যা আর্কাইভের বাইরে যায়: { $path }
+app-update-without-app = { $file }-এ এই অ্যাপ নেই
+app-update-no-program = আর্কাইভে চালানোর মতো কোনো প্রোগ্রাম নেই
+app-update-not-run = নতুন ভার্সন চালানো যাচ্ছে না: { $error }
+app-update-run-failed = নতুন ভার্সন চালানো যাচ্ছে না ({ $status })
+app-update-says-nothing = নতুন ভার্সনটি কোন অ্যাপের, তা জানাচ্ছে না
+app-update-says-unread = নতুন ভার্সনের সাড়া পড়া যাচ্ছে না
+app-update-other-app = আর্কাইভে { $told } নয়, { $found } আছে
+app-update-not-started = আপডেটের প্রসেস শুরু করা যাচ্ছে না: { $error }
+
+## Errors of the connection to gasho-hub (src/ws/)
 
 app-ws-url = { $url }-এর সঙ্গে সংযোগ করা যাচ্ছে না: { $error }
 app-ws-cookie = সেভ করা টোকেনটি কুকিতে রাখা যাচ্ছে না
@@ -240,5 +291,14 @@ app-ws-ping = gasho-hub ping-এ সাড়া দিচ্ছে না
 app-ws-closed = gasho-hub সংযোগ বন্ধ করে দিয়েছে
 app-ws-closed-code = gasho-hub সংযোগ বন্ধ করে দিয়েছে ({ $code })
 app-ws-closed-why = gasho-hub সংযোগ বন্ধ করে দিয়েছে ({ $code }: { $reason })
+app-ws-cut = gasho-hub-এর সঙ্গে সংযোগ বিচ্ছিন্ন হয়ে গেছে
 app-ws-kind = এই ধরনের সংযোগের জন্য অপেক্ষা করা যায় না
 app-ws-address = { $host }-এর কোনো ঠিকানা খুঁজে পাওয়া যাচ্ছে না
+
+## Errors of the page the app is in, on the web (src/web_host.rs)
+
+app-page-no-host = পেজে gashoHost নেই
+app-page-version = gashoHost-এর ভার্সন মিলছে না (পেজ: { $page }, এই অ্যাপ: { $app })
+app-page-stopped = অ্যাপটি থেমে গেছে: { $error }
+app-page-no-reason = পেজ কোনো কারণ জানায়নি
+app-page-no-answer = পেজ সাড়া দেয়নি

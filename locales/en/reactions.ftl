@@ -51,6 +51,7 @@ reactions-resume-undecided = You can turn it on once what it does and when are d
 reactions-run-now = Run now
 reactions-run-undecided = You can run it once what it does and when are decided
 reactions-run-needs-pr = This Reaction runs in the worktree of a PR’s branch, so it can’t run now without a PR
+reactions-run-needs-session = This Reaction runs in the folder of a session that stopped, so it can’t run now without one
 reactions-edit = Change name and emoji
 # Beside 削除する and やめる, in little room.
 reactions-delete-note = Deletes its conversation too.
@@ -81,10 +82,17 @@ reactions-when-review-request = When a review is requested on a PR in { $repo }
 # { $time }: such as 09:00. { $days }: of time-weekdays, with reactions-side-by-side between them.
 reactions-when-days = Every { $days } at { $time }
 reactions-when-every-day = Every day at { $time }
+# Of the sessions in a folder.
+reactions-when-stopped-question = When a session stops with a question
+reactions-when-stopped-ended = When a session finishes its turn
+reactions-when-stopped-either = When a session stops with a question or finishes its turn
+# How it stops is one this app does not know.
+reactions-when-stopped = When a session stops
 reactions-when-unknown = A trigger this version of Gasho can’t read
 # Between days of the week, or working servers: { $before } is one or more of them, and { $next } the next.
 reactions-side-by-side = { $before }, { $next }
 reactions-worktree-of-pr = The worktree of the PR’s branch
+reactions-folder-of-stopped = The folder of the session that stopped
 
 ## The conditions on it, listed after reactions-conditions
 
@@ -104,6 +112,12 @@ reactions-if-comment-by = comment by { $author }
 reactions-requested-of = requested from { $reviewer }
 reactions-requested-of-me = requested from you
 reactions-pr-of = PR by { $author }
+# { $folder }: its path.
+reactions-if-session-in = session in { $folder }
+# Of the question the session asks, or of its last reply.
+reactions-if-question = question contains “{ $body }”
+reactions-if-last-reply = last reply contains “{ $body }”
+reactions-if-question-or-reply = question or last reply contains “{ $body }”
 
 ## The event that ran it
 
@@ -111,6 +125,9 @@ reactions-event-review = Review
 reactions-event-checks = CI finished
 reactions-event-comment = Comment
 reactions-event-review-request = Review request
+reactions-event-question = Question from a session
+reactions-event-turn-ended = Turn finished
+reactions-event-stopped = Session stopped
 reactions-event-schedule = Schedule: { $time }
 # By ▷.
 reactions-event-manual = Run manually

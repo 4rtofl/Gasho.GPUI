@@ -154,6 +154,14 @@ clone-lost-registering-server = Робочий сервер втратив з’
 clone-lost-registering-hint = Немає в списку на бічній панелі? { $register }
 clone-lost-registering-server-hint = Немає в списку на бічній панелі й після того, як робочий сервер знову підключився? { $register }
 
+## A folder made, a clone and a session started from a form closed since, at the top of the window (src/ui/unanswered.rs)
+
+clone-left-folder-made = Папку створено: { $path }
+clone-left-folder-not-made = Не вдалося створити папку: { $why }
+clone-left-cloned = Клоновано у { $path }
+clone-left-not-cloned = Не вдалося клонувати: { $why }
+clone-left-needs-trust = Claude Code запитує, чи довіряти папці. Запустіть сеанс ще раз і дайте відповідь.
+
 ## The panel that adds a repository, beside the worktrees' title
 
 clone-add = Додати репозиторій

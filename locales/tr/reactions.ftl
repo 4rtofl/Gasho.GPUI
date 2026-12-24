@@ -45,6 +45,7 @@ reactions-resume-undecided = Ne yapacağı ve ne zaman yapacağı belirlenince a
 reactions-run-now = Şimdi çalıştır
 reactions-run-undecided = Ne yapacağı ve ne zaman yapacağı belirlenince çalıştırabilirsiniz
 reactions-run-needs-pr = Bu Reaction bir PR dalının worktree’sinde çalıştığından PR olmadan şimdi çalıştırılamaz
+reactions-run-needs-session = Bu Reaction, duran bir oturumun klasöründe çalıştığından böyle bir oturum olmadan şimdi çalıştırılamaz
 reactions-edit = Adı ve emojiyi değiştir
 reactions-delete-note = Konuşması da silinir.
 
@@ -72,9 +73,14 @@ reactions-when-comment = { $repo } deposundaki bir issue’ya veya PR’a yorum 
 reactions-when-review-request = { $repo } deposundaki bir PR için inceleme istendiğinde
 reactions-when-days = Her { $days } saat { $time }
 reactions-when-every-day = Her gün saat { $time }
+reactions-when-stopped-question = Bir oturum soru sorup durduğunda
+reactions-when-stopped-ended = Bir oturum turunu bitirdiğinde
+reactions-when-stopped-either = Bir oturum soru sorup durduğunda veya turunu bitirdiğinde
+reactions-when-stopped = Bir oturum durduğunda
 reactions-when-unknown = Gasho’nun bu sürümünün okuyamadığı bir tetikleyici
 reactions-side-by-side = { $before }, { $next }
 reactions-worktree-of-pr = PR dalının worktree’si
+reactions-folder-of-stopped = Duran oturumun klasörü
 
 ## The conditions on it, listed after reactions-conditions
 
@@ -91,6 +97,10 @@ reactions-if-comment-by = yorum yapan: { $author }
 reactions-requested-of = inceleme istenen: { $reviewer }
 reactions-requested-of-me = inceleme istenen: siz
 reactions-pr-of = PR sahibi: { $author }
+reactions-if-session-in = { $folder } içindeki oturum
+reactions-if-question = soruda “{ $body }” geçiyor
+reactions-if-last-reply = son yanıtta “{ $body }” geçiyor
+reactions-if-question-or-reply = soruda veya son yanıtta “{ $body }” geçiyor
 
 ## The event that ran it
 
@@ -98,6 +108,9 @@ reactions-event-review = İnceleme
 reactions-event-checks = CI bitti
 reactions-event-comment = Yorum
 reactions-event-review-request = İnceleme isteği
+reactions-event-question = Oturumdan gelen soru
+reactions-event-turn-ended = Tur bitti
+reactions-event-stopped = Oturum durdu
 reactions-event-schedule = Zamanlama: { $time }
 reactions-event-manual = Elle çalıştırıldı
 reactions-event = { $kind }: { $what }

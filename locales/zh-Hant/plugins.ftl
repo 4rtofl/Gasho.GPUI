@@ -53,6 +53,11 @@ plugins-may-remove-worktree = 刪除 worktree
 plugins-may-notification = 接收工作階段的通知
 plugins-may-terminal = 開啟終端機
 plugins-may-process = 執行指令
+plugins-may-github-read = 讀取 GitHub
+plugins-may-github-write = 寫入 GitHub
+plugins-may-files-read = 讀取存放庫中的檔案
+plugins-may-session-read = 讀取工作階段的對話
+plugins-may-session-ask = 向工作階段的副本提問
 plugins-permissions = 權限：{ $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
@@ -74,6 +79,9 @@ plugins-asks-nothing = 不會操作工作階段或 worktree
 plugins-where = 執行位置
 plugins-where-everywhere = 應用程式和所有工作伺服器
 plugins-where-app = 只在應用程式中
+plugins-where-hub = 應用程式和 Gasho 伺服器
+plugins-where-hub-and-everywhere = 應用程式、Gasho 伺服器和所有工作伺服器
+plugins-where-unknown = 也可能在應用程式以外執行
 plugins-open-settings = 開啟這個外掛程式的設定
 plugins-enabled-at-once = 安裝後會立即啟用。
 plugins-detail-installing = 安裝中…
@@ -122,3 +130,30 @@ plugins-failed-why = { $failed }{ $why }
 plugins-is-missing = 尚未安裝這個外掛程式。
 plugins-is-disabled = 這個外掛程式已停用。
 plugins-api-unsupported = 不支援這個版本的外掛程式 API。
+
+## Its part that runs in the app, a component of WebAssembly, and the views it draws (src/app_part.rs, src/ui/plugin_view.rs)
+
+plugins-part-none = 這個外掛程式沒有在應用程式中執行的元件（app）。
+plugins-part-newer-api = 目前的 Gasho 只能執行外掛程式 API { $api } 以下版本的 app 部分（這個外掛程式使用 { $wanted }）。
+plugins-part-disabled = { $name } 已停用。
+plugins-part-unavailable = 這台電腦無法執行 app 部分。
+plugins-part-no-wasmtime = 無法準備 wasmtime：{ $error }
+plugins-part-no-thread = 無法啟動外掛程式的執行緒：{ $error }
+plugins-part-no-runtime = 無法建立外掛程式的執行環境：{ $error }
+plugins-part-stopped = 外掛程式已停止。
+plugins-part-panicked = Gasho 執行這個外掛程式時發生問題，因此已將它停止。
+plugins-part-failed = 無法完成處理。詳情請查看 Gasho 的記錄檔。
+plugins-component-not-started = 無法啟動元件：{ $error }
+plugins-component-wrong-shape = 元件的格式不正確：{ $error }
+plugins-component-too-large = 元件太大（{ $size } 位元組）。
+plugins-component-unread = 無法讀取元件：{ $error }
+plugins-call-no-answer = Gasho 伺服器沒有回應。
+plugins-call-not-sent = 無法傳送到 Gasho 伺服器。
+plugins-call-bad-json = 這個值不是 JSON。
+plugins-log-call = { $name }：{ $method }
+plugins-view-missing = 這個畫面已不存在。請重新開啟。
+plugins-view-unknown-part = 這個版本的 Gasho 無法顯示這個部分
+plugins-view-bad-tree = 畫面的樹狀結構格式不正確。
+plugins-view-no-part = 外掛程式中負責顯示這個畫面的部分目前沒有執行。
+plugins-view-timed-out = 花費的時間過長，因此已停止。
+plugins-view-session = 工作階段 { $id }

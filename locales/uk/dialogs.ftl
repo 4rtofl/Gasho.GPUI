@@ -198,3 +198,8 @@ dialogs-menu-account-cvp = CVP увімкнено
 dialogs-menu-account-cvp-note = Показувати «CVP» біля назви моделі в сеансах Opus, Sonnet і Mythos
 dialogs-menu-account-remove = Вилучити…
 dialogs-menu-account-logout = Вийти…
+
+## Before a button of a plugin's view does what it does
+
+dialogs-plugin-button-title = Підтвердження
+dialogs-plugin-button-yes = Продовжити

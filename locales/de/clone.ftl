@@ -150,6 +150,14 @@ clone-lost-registering-server = Der Arbeitsserver hat beim Hinzufügen die Verbi
 clone-lost-registering-hint = Fehlt das Repository in der Seitenleiste? { $register }
 clone-lost-registering-server-hint = Fehlt das Repository in der Seitenleiste, obwohl der Arbeitsserver wieder verbunden ist? { $register }
 
+## A folder made, a clone and a session started from a form closed since, at the top of the window (src/ui/unanswered.rs)
+
+clone-left-folder-made = Ordner erstellt: { $path }
+clone-left-folder-not-made = Der Ordner konnte nicht erstellt werden: { $why }
+clone-left-cloned = Geklont nach { $path }
+clone-left-not-cloned = Klonen fehlgeschlagen: { $why }
+clone-left-needs-trust = Claude Code fragt, ob Sie dem Ordner vertrauen. Bitte die Sitzung erneut starten, um zu antworten.
+
 ## The panel that adds a repository, beside the worktrees' title
 
 clone-add = Repository hinzufügen

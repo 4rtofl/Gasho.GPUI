@@ -42,6 +42,26 @@ app-hub-outdated = Gasho-palvelin (gasho-hub) on vanhempi kuin tämä sovellus, 
 app-outdated = GPUI-sovellus (gasho-gpui) on vanhempi kuin Gasho-palvelin, joten kaikki ei toimi oikein. Päivitä GPUI-sovellus.
 app-open-devices = Avaa Laitteet
 app-open-releases = Avaa GPUI-sovelluksen julkaisut
+app-list-unread-newer = Gasho-palvelimen (gasho-hub) uuden luettelon luku ei onnistunut. Näkyvissä on edellinen luettelo, joten osa tiedoista on vanhentunut.
+app-list-unread-first = Gasho-palvelimen (gasho-hub) luettelon luku ei onnistunut, joten työpalvelimia ja istuntoja ei voi näyttää.
+app-list-unread-update = { $told } Päivitä GPUI-sovellus ja Gasho-palvelin uusimpaan versioon.
+app-list-unread = Luettelon luku ei onnistunut.
+
+## Over the page: a newer version of the app (src/ui/update_band.rs)
+
+app-update-available = { $app } { $version } on saatavilla.
+app-update-start = Päivitä ja käynnistä uudelleen
+app-update-by-hand = { $app } { $version } on saatavilla. Päivitys ei onnistu täältä, joten päivitä sovellus samalla tavalla kuin asensit sen.
+app-update-move-app = { $app } { $version } on saatavilla. Jos haluat päivittää täältä, siirrä { $app }.app Apit-kansioon ja käynnistä sovellus uudelleen.
+app-update-downloading = Ladataan versiota { $version } ({ $percent }{ "\u00A0" }%)
+app-update-checking = Tarkistetaan versiota { $version }…
+app-update-ready = Versio { $version } on valmiina. Kun käynnistät sovelluksen uudelleen, lähettämättömät tekstit ja tallentamattomat tiedostomuutokset katoavat.
+app-update-leave = Käynnistä uudelleen
+app-update-leaving = Käynnistetään uudelleen versiolla { $version }…
+app-update-failed = Päivitys versioon { $version } ei onnistunut. Voit jatkaa nykyisen version käyttöä. { $why }
+app-update-again = Yritä uudelleen
+app-update-did-not-start = Versio { $version } ei käynnistynyt, joten edellinen versio { $this } palautettiin.
+app-update-not-put = Sovelluksen vaihto versioon { $version } ei onnistunut, joten versio { $this } käynnistettiin uudelleen.
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
 
@@ -118,6 +138,7 @@ app-register-folder-in-menu = Voit lisätä tämän kansion suodatusvalikon kohd
 
 app-send-failed = Lähetys ei onnistunut
 app-not-sent = Lähetys ei onnistunut.
+app-sent-unknown-why = Lähetys ei ehkä onnistunut. { $why }
 app-sent-unknown = Yhteys Gasho-palvelimeen katkesi, joten kehote ei ehkä lähtenyt. Jos kehote saapuu Clauden työskennellessä, se näkyy keskustelussa vasta työn valmistuttua. Jos sitä ei näy, palauta se viestikenttään ja lähetä uudelleen.
 app-sent-unknown-unread = Yhteys Gasho-palvelimeen katkesi, joten kehote ei ehkä lähtenyt. Jos kehote saapuu Clauden työskennellessä, se näkyy keskustelussa vasta työn valmistuttua. Yhteyskatkon aikainen keskustelu latautuu, kun vierität ylöspäin. Jos kehotetta ei näy sielläkään, palauta se viestikenttään ja lähetä uudelleen.
 app-task-not-stopped = Pysäytys ei onnistunut.
@@ -203,6 +224,7 @@ app-desktop-comment = { $name } natiivina sovelluksena
 
 app-config-no-place = Asetustiedoston sijaintia ei voi päätellä (aseta { $variable })
 app-config-failed = Asetustiedostoa ei voi lukea tai kirjoittaa: { $error }
+app-settings-not-kept = Asetusten tallennus ei onnistunut. { $why }
 
 ## Errors of gasho-hub's answers (src/hub.rs)
 
@@ -220,6 +242,8 @@ app-hub-odd-answer = Polun { $path } vastaus ei ole Gasho-palvelimen muodossa
 app-hub-not-ok = { $path } palautti ok: false
 app-hub-not-json = Polun { $path } vastaus ei ole JSON, jossa on { "{" }"hub"{ "}" }
 app-hub-not-url = Polun { $path } hub-arvo ei ole URL: { $value }
+app-hub-redirect-not-followed = Sovellus ei vaihda automaattisesti osoitteeseen, johon { $path } ohjaa. Jos siirsit palvelimen, rekisteröi tämä laite uudelleen uutta URL:ää käyttäen.
+app-hub-not-followed = Sovellus ei vaihda automaattisesti osoitteeseen { $hub }, johon { $path } ohjaa. Jos siirsit palvelimen, rekisteröi tämä laite uudelleen uutta URL:ää käyttäen.
 app-hub-no-cookie = Gasho-palvelimen vastauksessa ei ole gasho_device-evästettä
 app-hub-refused-too-often = Liian monta yritystä. Odota muutama minuutti ja anna koodi sitten uudelleen.
 app-hub-refused-code = Koodi on virheellinen, jo käytetty tai vanhentunut.
@@ -237,8 +261,35 @@ app-hub-save-cut = Tiedostoa ei voitu tallentaa kokonaan: { $error }
 app-hub-save-not-placed = Tiedostoa ei voitu siirtää tallennuspaikkaan: { $error }
 app-hub-no-temporary = Väliaikaistiedoston luonti ei onnistunut
 app-hub-no-temporary-why = Väliaikaistiedoston luonti ei onnistunut: { $error }
+app-hub-no-connection = Yhteys gasho-hubiin ei onnistu: { $error }
+app-hub-component-refused = Komponentin lataus ei onnistunut ({ $status })
+app-hub-component-refused-why = Komponentin lataus ei onnistunut ({ $status }): { $why }
+app-hub-component-failed = Komponentin lataus ei onnistunut: { $error }
 
-## Errors of the connection to gasho-hub (src/ws.rs)
+## Errors of the app's own updates (src/self_update/, src/hub.rs)
+
+app-update-busy = Toinen päivitys on käynnissä. Odota, että se valmistuu.
+app-update-unreachable = Yhteys lataussivustoon ei onnistu: { $error }
+app-update-status = Lataussivusto palautti tilakoodin { $status }
+app-update-answer-unread = Lataussivuston vastausta ei voi lukea: { $error }
+app-update-cut = Lataus katkesi kesken: { $error }
+app-update-no-folder = Päivitykselle ei voi luoda kansiota: { $error }
+app-update-no-lock = Päivityksen lukitus ei onnistu: { $error }
+app-update-not-written = Ladattua tiedostoa ei voi tallentaa: { $error }
+app-update-wrong-size = Tiedoston { $file } koko on { $came }{ "\u00A0" }t, mutta lataussivuston mukaan sen pitäisi olla { $told }{ "\u00A0" }t
+app-update-wrong-sha256 = Tiedoston { $file } SHA-256 ei vastaa lataussivuston ilmoittamaa
+app-update-not-unpacked = Tiedostoa { $file } ei voi purkaa: { $error }
+app-update-bad-path = Arkistossa on linkki tai arkiston ulkopuolelle johtava polku: { $path }
+app-update-without-app = Tiedostossa { $file } ei ole tätä sovellusta
+app-update-no-program = Arkistossa ei ole suoritettavaa ohjelmaa
+app-update-not-run = Uutta versiota ei voi suorittaa: { $error }
+app-update-run-failed = Uutta versiota ei voi suorittaa ({ $status })
+app-update-says-nothing = Uusi versio ei kerro, mikä sovellus se on
+app-update-says-unread = Uuden version vastausta ei voi lukea
+app-update-other-app = Arkistossa on { $found } eikä { $told }
+app-update-not-started = Päivitysprosessia ei voi käynnistää: { $error }
+
+## Errors of the connection to gasho-hub (src/ws/)
 
 app-ws-url = Yhteys osoitteeseen { $url } ei onnistu: { $error }
 app-ws-cookie = Tallennettua tunnistetta ei voi lisätä evästeeseen
@@ -249,5 +300,14 @@ app-ws-ping = gasho-hub ei vastaa pingiin
 app-ws-closed = gasho-hub sulki yhteyden
 app-ws-closed-code = gasho-hub sulki yhteyden ({ $code })
 app-ws-closed-why = gasho-hub sulki yhteyden ({ $code }: { $reason })
+app-ws-cut = Yhteys gasho-hubiin katkesi
 app-ws-kind = Tällaista yhteyttä ei voi odottaa
 app-ws-address = Osoitetta ei löydy: { $host }
+
+## Errors of the page the app is in, on the web (src/web_host.rs)
+
+app-page-no-host = Sivulta puuttuu gashoHost
+app-page-version = gashoHostin versiot eivät täsmää (sivu: { $page }, tämä sovellus: { $app })
+app-page-stopped = Sovellus pysähtyi: { $error }
+app-page-no-reason = Sivu ei kertonut syytä
+app-page-no-answer = Sivu ei vastannut

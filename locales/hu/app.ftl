@@ -42,6 +42,26 @@ app-hub-outdated = A Gasho-szerver (gasho-hub) régebbi ennél az alkalmazásná
 app-outdated = A GPUI-alkalmazás (gasho-gpui) régebbi a Gasho-szervernél, ezért nem minden működik megfelelően. Frissítse a GPUI-alkalmazást.
 app-open-devices = Eszközök megnyitása
 app-open-releases = A GPUI-alkalmazás kiadásainak megnyitása
+app-list-unread-newer = Nem sikerült beolvasni a Gasho-szervertől (gasho-hub) kapott új listát. Az előző lista látható, ezért egyes adatok elavultak.
+app-list-unread-first = Nem sikerült beolvasni a Gasho-szervertől (gasho-hub) kapott listát, ezért a munkaszerverek és a munkamenetek nem jeleníthetők meg.
+app-list-unread-update = { $told } Frissítse a GPUI-alkalmazást és a Gasho-szervert a legújabb verzióra.
+app-list-unread = Nem sikerült beolvasni a listát.
+
+## Over the page: a newer version of the app (src/ui/update_band.rs)
+
+app-update-available = Új verzió érhető el: { $app } { $version }.
+app-update-start = Frissítés és újranyitás
+app-update-by-hand = Új verzió érhető el: { $app } { $version }. Innen nem frissíthető, ezért ugyanúgy frissítse, ahogyan telepítette.
+app-update-move-app = Új verzió érhető el: { $app } { $version }. Ha innen szeretné frissíteni, helyezze át az alkalmazást ({ $app }.app) az Alkalmazások mappába, és nyissa meg újra.
+app-update-downloading = Új verzió letöltése: { $version } ({ $percent }%)
+app-update-checking = Új verzió ellenőrzése: { $version }…
+app-update-ready = Az új verzió ({ $version }) készen áll. Az alkalmazás újranyitásakor elvesznek az el nem küldött szövegek és a fájlok nem mentett módosításai.
+app-update-leave = Újranyitás
+app-update-leaving = Újranyitás az új verzióval ({ $version })…
+app-update-failed = Nem sikerült erre a verzióra frissíteni: { $version }. A jelenlegi verzió továbbra is használható. { $why }
+app-update-again = Újra
+app-update-did-not-start = Az új verzió ({ $version }) nem indult el, ezért az alkalmazás visszaállt az előző verzióra ({ $this }).
+app-update-not-put = Nem sikerült lecserélni az alkalmazást az új verzióra ({ $version }), ezért a korábbi verzió ({ $this }) nyílt meg újra.
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
 
@@ -118,6 +138,7 @@ app-register-folder-in-menu = Ezt a mappát a szűrőmenü „Adattárak kezelé
 
 app-send-failed = Nem sikerült elküldeni
 app-not-sent = Nem sikerült elküldeni.
+app-sent-unknown-why = Nem tudni, elment-e az üzenet. { $why }
 app-sent-unknown = Megszakadt a kapcsolat a Gasho-szerverrel, ezért lehet, hogy az utasítás nem ment el. A Claude munkája közben érkező utasítás csak a munka végeztével jelenik meg a beszélgetésben. Ha nem jelenik meg, tegye vissza az üzenetmezőbe, és küldje el újra.
 app-sent-unknown-unread = Megszakadt a kapcsolat a Gasho-szerverrel, ezért lehet, hogy az utasítás nem ment el. A Claude munkája közben érkező utasítás csak a munka végeztével jelenik meg a beszélgetésben. A kapcsolat kiesése alatt történtek betöltéséhez görgessen fel. Ha ott sincs, tegye vissza az üzenetmezőbe, és küldje el újra.
 app-task-not-stopped = Nem sikerült leállítani.
@@ -194,6 +215,7 @@ app-desktop-comment = { $name } – natív alkalmazás
 
 app-config-no-place = Nem állapítható meg a beállításfájl helye (állítsa be ezt: { $variable })
 app-config-failed = Nem lehet olvasni vagy írni a beállításfájlt: { $error }
+app-settings-not-kept = Nem sikerült menteni a beállításokat. { $why }
 
 ## Errors of gasho-hub's answers (src/hub.rs)
 
@@ -211,6 +233,8 @@ app-hub-odd-answer = { $path } válasza nem a Gasho-szervertől várt formátum�
 app-hub-not-ok = { $path } ezt adta vissza: ok: false
 app-hub-not-json = { $path } válasza nem { "{" }"hub"{ "}" } alakú JSON
 app-hub-not-url = { $path } hub értéke nem URL: { $value }
+app-hub-redirect-not-followed = Az alkalmazás nem vált át magától arra a címre, ahová { $path } átirányít. Ha áthelyezte a szervert, regisztrálja újra az eszközt az új URL-címmel.
+app-hub-not-followed = { $path } erre a címre mutat: { $hub }. Az alkalmazás nem vált át rá magától. Ha áthelyezte a szervert, regisztrálja újra az eszközt az új URL-címmel.
 app-hub-no-cookie = A Gasho-szerver válaszában nincs gasho_device cookie
 app-hub-refused-too-often = Túl sok próbálkozás. Várjon néhány percet, majd írja be újra a kódot.
 app-hub-refused-code = A kód hibás, már felhasználták, vagy lejárt.
@@ -228,8 +252,35 @@ app-hub-save-cut = Nem sikerült a teljes fájlt menteni: { $error }
 app-hub-save-not-placed = Nem sikerült a fájlt a mentés helyére tenni: { $error }
 app-hub-no-temporary = Nem sikerült ideiglenes fájlt létrehozni
 app-hub-no-temporary-why = Nem sikerült ideiglenes fájlt létrehozni: { $error }
+app-hub-no-connection = Nem lehet csatlakozni a gasho-hubhoz: { $error }
+app-hub-component-refused = Nem sikerült letölteni a komponenst ({ $status })
+app-hub-component-refused-why = Nem sikerült letölteni a komponenst ({ $status }): { $why }
+app-hub-component-failed = Nem sikerült letölteni a komponenst: { $error }
 
-## Errors of the connection to gasho-hub (src/ws.rs)
+## Errors of the app's own updates (src/self_update/, src/hub.rs)
+
+app-update-busy = Folyamatban van egy másik frissítés. Várja meg, amíg befejeződik.
+app-update-unreachable = Nem lehet csatlakozni a letöltési forráshoz: { $error }
+app-update-status = A letöltési forrás ezt adta vissza: { $status }
+app-update-answer-unread = A letöltési forrás válasza nem olvasható: { $error }
+app-update-cut = A letöltés megszakadt: { $error }
+app-update-no-folder = Nem lehet mappát létrehozni a frissítéshez: { $error }
+app-update-no-lock = Nem lehet megszerezni a frissítés zárolását: { $error }
+app-update-not-written = Nem lehet menteni a letöltött fájlt: { $error }
+app-update-wrong-size = { $file } mérete { $came } B, de a letöltési forrás szerint { $told } B
+app-update-wrong-sha256 = { $file } SHA-256 értéke nem egyezik a letöltési forrás által megadottal
+app-update-not-unpacked = Nem lehet kicsomagolni: { $file } ({ $error })
+app-update-bad-path = Az archívum linket vagy az archívumon kívülre mutató útvonalat tartalmaz: { $path }
+app-update-without-app = { $file } nem tartalmazza ezt az alkalmazást
+app-update-no-program = Az archívumban nincs futtatható fájl
+app-update-not-run = Nem lehet futtatni az új verziót: { $error }
+app-update-run-failed = Nem lehet futtatni az új verziót ({ $status })
+app-update-says-nothing = Az új verzió nem adja meg, hogy melyik alkalmazás
+app-update-says-unread = Az új verzió válasza nem olvasható
+app-update-other-app = Az archívum tartalma { $found }, nem pedig { $told }
+app-update-not-started = Nem lehet elindítani a frissítési folyamatot: { $error }
+
+## Errors of the connection to gasho-hub (src/ws/)
 
 app-ws-url = Nem lehet csatlakozni ide: { $url } ({ $error })
 app-ws-cookie = A mentett token nem tehető cookie-ba
@@ -240,5 +291,14 @@ app-ws-ping = A gasho-hub nem válaszol a pingekre
 app-ws-closed = A gasho-hub lezárta a kapcsolatot
 app-ws-closed-code = A gasho-hub lezárta a kapcsolatot ({ $code })
 app-ws-closed-why = A gasho-hub lezárta a kapcsolatot ({ $code }: { $reason })
+app-ws-cut = Megszakadt a kapcsolat a gasho-hubbal
 app-ws-kind = Ilyen típusú kapcsolatra nem lehet várakozni
 app-ws-address = Nem található cím ehhez: { $host }
+
+## Errors of the page the app is in, on the web (src/web_host.rs)
+
+app-page-no-host = Az oldalon nincs gashoHost
+app-page-version = A gashoHost verziói nem egyeznek (az oldalé: { $page }, ezé az alkalmazásé: { $app })
+app-page-stopped = Az alkalmazás leállt: { $error }
+app-page-no-reason = Az oldal nem adott meg okot
+app-page-no-answer = Az oldal nem válaszolt

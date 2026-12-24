@@ -45,6 +45,7 @@ reactions-resume-undecided = Je kunt dit inschakelen zodra vaststaat wat er gebe
 reactions-run-now = Nu uitvoeren
 reactions-run-undecided = Je kunt dit uitvoeren zodra vaststaat wat er gebeurt en wanneer
 reactions-run-needs-pr = Deze Reaction draait in de worktree van de branch van een PR en kan nu niet zonder PR worden uitgevoerd
+reactions-run-needs-session = Deze Reaction draait in de map van een gestopte sessie en kan nu niet zonder zo’n sessie worden uitgevoerd
 reactions-edit = Naam en emoji wijzigen
 reactions-delete-note = Verwijdert ook het gesprek.
 
@@ -72,9 +73,14 @@ reactions-when-comment = Als een issue of PR in { $repo } een opmerking krijgt
 reactions-when-review-request = Als een review wordt gevraagd voor een PR in { $repo }
 reactions-when-days = Elke { $days } om { $time }
 reactions-when-every-day = Elke dag om { $time }
+reactions-when-stopped-question = Als een sessie stopt met een vraag
+reactions-when-stopped-ended = Als een sessie een beurt voltooit
+reactions-when-stopped-either = Als een sessie stopt met een vraag of een beurt voltooit
+reactions-when-stopped = Als een sessie stopt
 reactions-when-unknown = Een trigger die deze versie van Gasho niet kan lezen
 reactions-side-by-side = { $before }, { $next }
 reactions-worktree-of-pr = De worktree van de branch van de PR
+reactions-folder-of-stopped = De map van de gestopte sessie
 
 ## The conditions on it, listed after reactions-conditions
 
@@ -91,6 +97,10 @@ reactions-if-comment-by = opmerking van { $author }
 reactions-requested-of = gevraagd aan { $reviewer }
 reactions-requested-of-me = gevraagd aan jou
 reactions-pr-of = PR van { $author }
+reactions-if-session-in = sessie in { $folder }
+reactions-if-question = vraag bevat “{ $body }”
+reactions-if-last-reply = laatste antwoord bevat “{ $body }”
+reactions-if-question-or-reply = vraag of laatste antwoord bevat “{ $body }”
 
 ## The event that ran it
 
@@ -98,6 +108,9 @@ reactions-event-review = Review
 reactions-event-checks = CI klaar
 reactions-event-comment = Opmerking
 reactions-event-review-request = Reviewverzoek
+reactions-event-question = Vraag van een sessie
+reactions-event-turn-ended = Beurt voltooid
+reactions-event-stopped = Sessie gestopt
 reactions-event-schedule = Schema: { $time }
 reactions-event-manual = Handmatig uitgevoerd
 reactions-event = { $kind }: { $what }

@@ -150,6 +150,14 @@ clone-lost-registering-server = Arbeidsserveren mistet tilkoblingen til Gasho-se
 clone-lost-registering-hint = Ikke på listen i sidepanelet? { $register }
 clone-lost-registering-server-hint = Fortsatt ikke på listen i sidepanelet etter at arbeidsserveren er tilkoblet igjen? { $register }
 
+## A folder made, a clone and a session started from a form closed since, at the top of the window (src/ui/unanswered.rs)
+
+clone-left-folder-made = Mappen er opprettet: { $path }
+clone-left-folder-not-made = Kunne ikke opprette mappen: { $why }
+clone-left-cloned = Repoet er klonet til { $path }
+clone-left-not-cloned = Kunne ikke klone: { $why }
+clone-left-needs-trust = Claude Code spør om du stoler på mappen. Start økten på nytt for å svare.
+
 ## The panel that adds a repository, beside the worktrees' title
 
 clone-add = Legg til repo

@@ -274,7 +274,8 @@ pub fn edge(color: impl Tint) -> Rgba {
     alpha(color, 0x66)
 }
 
-/// A monospace font each platform has; GPUI falls back to its own when it is missing.
+/// A monospace font each platform has; GPUI falls back to its own when it is missing. The web has none a page can
+/// name: `fonts::load` adds it there.
 pub const MONO: &str = if cfg!(target_os = "macos") {
     "Menlo"
 } else if cfg!(target_os = "windows") {

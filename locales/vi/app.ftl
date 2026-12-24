@@ -42,6 +42,26 @@ app-hub-outdated = Máy chủ Gasho (gasho-hub) cũ hơn ứng dụng này nên 
 app-outdated = Ứng dụng GPUI (gasho-gpui) cũ hơn máy chủ Gasho nên một số chức năng sẽ không hoạt động đúng. Hãy cập nhật ứng dụng GPUI.
 app-open-devices = Mở “Thiết bị”
 app-open-releases = Mở trang phát hành của ứng dụng GPUI
+app-list-unread-newer = Không thể đọc danh sách mới từ máy chủ Gasho (gasho-hub). Đang hiển thị danh sách trước đó nên một số thông tin đã cũ.
+app-list-unread-first = Không thể đọc danh sách từ máy chủ Gasho (gasho-hub) nên không thể hiển thị máy chủ làm việc và phiên.
+app-list-unread-update = { $told } Hãy cập nhật ứng dụng GPUI và máy chủ Gasho lên phiên bản mới nhất.
+app-list-unread = Không thể đọc danh sách.
+
+## Over the page: a newer version of the app (src/ui/update_band.rs)
+
+app-update-available = Đã có { $app } phiên bản { $version }.
+app-update-start = Cập nhật và mở lại
+app-update-by-hand = Đã có { $app } phiên bản { $version }. Không thể cập nhật từ đây, nên hãy cập nhật theo cách bạn đã dùng để cài ứng dụng.
+app-update-move-app = Đã có { $app } phiên bản { $version }. Để cập nhật từ đây, hãy chuyển { $app }.app vào thư mục “Ứng dụng” rồi mở lại.
+app-update-downloading = Đang tải xuống phiên bản { $version } ({ $percent }%)
+app-update-checking = Đang kiểm tra phiên bản { $version }…
+app-update-ready = Phiên bản { $version } đã sẵn sàng. Nếu bạn mở lại ứng dụng, nội dung chưa gửi và các thay đổi chưa lưu trong tệp sẽ bị mất.
+app-update-leave = Mở lại
+app-update-leaving = Đang mở lại với phiên bản { $version }…
+app-update-failed = Không thể cập nhật lên phiên bản { $version }. Bạn vẫn có thể dùng phiên bản hiện tại. { $why }
+app-update-again = Thử lại
+app-update-did-not-start = Phiên bản { $version } không khởi động được nên ứng dụng đã được hoàn nguyên về phiên bản trước, { $this }.
+app-update-not-put = Không thể thay ứng dụng bằng phiên bản { $version } nên ứng dụng đã mở lại với phiên bản { $this }.
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
 
@@ -118,6 +138,7 @@ app-register-folder-in-menu = Bạn có thể thêm thư mục này từ “Thê
 
 app-send-failed = Không thể gửi
 app-not-sent = Không thể gửi.
+app-sent-unknown-why = Không rõ đã gửi được hay chưa. { $why }
 app-sent-unknown = Đã mất kết nối với máy chủ Gasho nên có thể prompt của bạn chưa được gửi. Prompt đến khi Claude đang làm việc sẽ xuất hiện trong cuộc trò chuyện sau khi xong việc. Nếu không thấy, hãy đưa prompt lại vào ô nhập và gửi lại.
 app-sent-unknown-unread = Đã mất kết nối với máy chủ Gasho nên có thể prompt của bạn chưa được gửi. Prompt đến khi Claude đang làm việc sẽ xuất hiện trong cuộc trò chuyện sau khi xong việc. Hãy cuộn lên để tải phần trò chuyện diễn ra trong lúc mất kết nối. Nếu ở đó cũng không thấy, hãy đưa prompt lại vào ô nhập và gửi lại.
 app-task-not-stopped = Không thể dừng.
@@ -194,6 +215,7 @@ app-desktop-comment = Ứng dụng gốc của { $name }
 
 app-config-no-place = Không xác định được vị trí của tệp cài đặt (hãy đặt { $variable })
 app-config-failed = Không thể đọc hoặc ghi tệp cài đặt: { $error }
+app-settings-not-kept = Không thể lưu cài đặt. { $why }
 
 ## Errors of gasho-hub's answers (src/hub.rs)
 
@@ -211,6 +233,8 @@ app-hub-odd-answer = Phản hồi từ { $path } không đúng dạng của máy
 app-hub-not-ok = { $path } trả về ok: false
 app-hub-not-json = Phản hồi từ { $path } không phải là JSON có { "{" }"hub"{ "}" }
 app-hub-not-url = hub trong { $path } không phải là URL: { $value }
+app-hub-redirect-not-followed = Ứng dụng không tự chuyển sang địa chỉ mà { $path } chuyển hướng đến. Nếu bạn đã dời máy chủ, hãy đăng ký lại bằng URL mới.
+app-hub-not-followed = Ứng dụng không tự chuyển sang { $hub }, nơi { $path } trỏ đến. Nếu bạn đã dời máy chủ, hãy đăng ký lại bằng URL mới.
 app-hub-no-cookie = Phản hồi của máy chủ Gasho không có cookie gasho_device
 app-hub-refused-too-often = Bạn đã thử quá nhiều lần. Hãy chờ vài phút rồi nhập lại mã.
 app-hub-refused-code = Mã không đúng, đã được sử dụng hoặc đã hết hạn.
@@ -228,8 +252,35 @@ app-hub-save-cut = Không thể lưu toàn bộ tệp: { $error }
 app-hub-save-not-placed = Không thể đặt tệp vào nơi cần lưu: { $error }
 app-hub-no-temporary = Không thể tạo tệp tạm
 app-hub-no-temporary-why = Không thể tạo tệp tạm: { $error }
+app-hub-no-connection = Không thể kết nối với gasho-hub: { $error }
+app-hub-component-refused = Không thể tải component xuống ({ $status })
+app-hub-component-refused-why = Không thể tải component xuống ({ $status }): { $why }
+app-hub-component-failed = Không thể tải component xuống: { $error }
 
-## Errors of the connection to gasho-hub (src/ws.rs)
+## Errors of the app's own updates (src/self_update/, src/hub.rs)
+
+app-update-busy = Một bản cập nhật khác đang được thực hiện. Hãy chờ đến khi xong.
+app-update-unreachable = Không thể kết nối với trang tải xuống: { $error }
+app-update-status = Trang tải xuống trả về { $status }
+app-update-answer-unread = Không thể đọc phản hồi từ trang tải xuống: { $error }
+app-update-cut = Quá trình tải xuống bị gián đoạn: { $error }
+app-update-no-folder = Không thể tạo thư mục cho bản cập nhật: { $error }
+app-update-no-lock = Không thể lấy khóa (lock) để cập nhật: { $error }
+app-update-not-written = Không thể lưu tệp đã tải xuống: { $error }
+app-update-wrong-size = { $file } có kích thước { $came } B, nhưng trang tải xuống ghi { $told } B
+app-update-wrong-sha256 = SHA-256 của { $file } không khớp với giá trị trên trang tải xuống
+app-update-not-unpacked = Không thể giải nén { $file }: { $error }
+app-update-bad-path = Tệp nén có liên kết hoặc đường dẫn trỏ ra ngoài: { $path }
+app-update-without-app = { $file } không chứa ứng dụng này
+app-update-no-program = Tệp nén không có chương trình nào chạy được
+app-update-not-run = Không thể chạy phiên bản mới: { $error }
+app-update-run-failed = Không thể chạy phiên bản mới ({ $status })
+app-update-says-nothing = Phiên bản mới không cho biết đó là ứng dụng nào
+app-update-says-unread = Không thể đọc phản hồi của phiên bản mới
+app-update-other-app = Tệp nén chứa { $found }, không phải { $told }
+app-update-not-started = Không thể khởi chạy tiến trình cập nhật: { $error }
+
+## Errors of the connection to gasho-hub (src/ws/)
 
 app-ws-url = Không thể kết nối với { $url }: { $error }
 app-ws-cookie = Không thể đưa token đã lưu vào cookie
@@ -240,5 +291,14 @@ app-ws-ping = gasho-hub không phản hồi ping
 app-ws-closed = gasho-hub đã đóng kết nối
 app-ws-closed-code = gasho-hub đã đóng kết nối ({ $code })
 app-ws-closed-why = gasho-hub đã đóng kết nối ({ $code }: { $reason })
+app-ws-cut = Đã mất kết nối với gasho-hub
 app-ws-kind = Không thể chờ loại kết nối này
 app-ws-address = Không tìm thấy địa chỉ của { $host }
+
+## Errors of the page the app is in, on the web (src/web_host.rs)
+
+app-page-no-host = Trang không có gashoHost
+app-page-version = Phiên bản của gashoHost không khớp (trang: { $page }, ứng dụng này: { $app })
+app-page-stopped = Ứng dụng đã dừng: { $error }
+app-page-no-reason = Trang không cho biết lý do
+app-page-no-answer = Trang không phản hồi

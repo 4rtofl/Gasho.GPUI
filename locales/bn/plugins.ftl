@@ -53,6 +53,11 @@ plugins-may-remove-worktree = worktree মোছা
 plugins-may-notification = সেশনের বিজ্ঞপ্তি পাওয়া
 plugins-may-terminal = টার্মিনাল খোলা
 plugins-may-process = কমান্ড চালানো
+plugins-may-github-read = GitHub থেকে পড়া
+plugins-may-github-write = GitHub-এ লেখা
+plugins-may-files-read = রিপোজিটরির ফাইল পড়া
+plugins-may-session-read = সেশনের কথোপকথন পড়া
+plugins-may-session-ask = সেশনের কপিতে প্রশ্ন করা
 plugins-permissions = অনুমতি: { $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
@@ -74,6 +79,9 @@ plugins-asks-nothing = সেশন বা worktree-তে কিছু কর�
 plugins-where = কোথায় চলে
 plugins-where-everywhere = অ্যাপে ও সব ওয়ার্কিং সার্ভারে
 plugins-where-app = শুধু অ্যাপে
+plugins-where-hub = অ্যাপে ও Gasho সার্ভারে
+plugins-where-hub-and-everywhere = অ্যাপে, Gasho সার্ভারে ও সব ওয়ার্কিং সার্ভারে
+plugins-where-unknown = অ্যাপের বাইরেও চলতে পারে
 plugins-open-settings = এই প্লাগইনের সেটিংস খুলুন
 plugins-enabled-at-once = ইনস্টল হওয়ার সঙ্গে সঙ্গেই এটি সক্রিয় হয়।
 plugins-detail-installing = ইনস্টল হচ্ছে…
@@ -122,3 +130,30 @@ plugins-failed-why = { $failed } { $why }
 plugins-is-missing = প্লাগইনটি ইনস্টল করা নেই।
 plugins-is-disabled = প্লাগইনটি নিষ্ক্রিয় আছে।
 plugins-api-unsupported = প্লাগইন API-র এই ভার্সন সমর্থিত নয়।
+
+## Its part that runs in the app, a component of WebAssembly, and the views it draws (src/app_part.rs, src/ui/plugin_view.rs)
+
+plugins-part-none = এই প্লাগইনে অ্যাপে চলার মতো কোনো কম্পোনেন্ট (app) নেই।
+plugins-part-newer-api = এই Gasho প্লাগইন API { $api } পর্যন্ত app অংশ চালাতে পারে (এই প্লাগইনের জন্য { $wanted } দরকার)।
+plugins-part-disabled = { $name } নিষ্ক্রিয় আছে।
+plugins-part-unavailable = এই মেশিনে app অংশ চালানো যায় না।
+plugins-part-no-wasmtime = wasmtime প্রস্তুত করা যায়নি: { $error }
+plugins-part-no-thread = প্লাগইনের থ্রেড শুরু করা যাচ্ছে না: { $error }
+plugins-part-no-runtime = প্লাগইন চালানোর ব্যবস্থা করা যাচ্ছে না: { $error }
+plugins-part-stopped = প্লাগইনটি থেমে গেছে।
+plugins-part-panicked = প্লাগইনটি চালাতে গিয়ে Gasho-তে সমস্যা হয়েছে, তাই প্লাগইনটি থামানো হয়েছে।
+plugins-part-failed = কোনো একটি সমস্যা হয়েছে। বিস্তারিত জানতে Gasho-র লগ দেখুন।
+plugins-component-not-started = কম্পোনেন্টটি শুরু করা যায়নি: { $error }
+plugins-component-wrong-shape = কম্পোনেন্টটির গঠন ঠিক নয়: { $error }
+plugins-component-too-large = কম্পোনেন্টটি খুব বড় ({ $size } বাইট)।
+plugins-component-unread = কম্পোনেন্টটি পড়া যায়নি: { $error }
+plugins-call-no-answer = Gasho সার্ভার থেকে সাড়া পাওয়া যায়নি।
+plugins-call-not-sent = Gasho সার্ভারে পাঠানো যায়নি।
+plugins-call-bad-json = মানটি JSON নয়।
+plugins-log-call = { $name }: { $method }
+plugins-view-missing = এই ভিউটি আর নেই। আবার খুলুন।
+plugins-view-unknown-part = Gasho-র এই ভার্সন এই অংশটি দেখাতে পারে না
+plugins-view-bad-tree = ভিউটির ট্রির গঠন ঠিক নয়।
+plugins-view-no-part = প্লাগইনের যে অংশ এই স্ক্রিন দেখায়, সেটি এখন চলছে না।
+plugins-view-timed-out = খুব বেশি সময় লাগছিল, তাই থামানো হয়েছে।
+plugins-view-session = সেশন { $id }

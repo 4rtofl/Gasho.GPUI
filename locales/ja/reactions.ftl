@@ -51,6 +51,7 @@ reactions-resume-undecided = いつ何をするかが決まると入れられま
 reactions-run-now = 今すぐ動かす
 reactions-run-undecided = いつ何をするかが決まると動かせます
 reactions-run-needs-pr = PR のブランチの worktree で動く Reaction は、動かす PR が決まらないので、今すぐは動かせません
+reactions-run-needs-session = 止まったセッションのフォルダーで動く Reaction は、止まったセッションが決まらないので、今すぐは動かせません
 reactions-edit = 名前と絵文字を変える
 # Beside 削除する and やめる, in little room.
 reactions-delete-note = 会話も消えます。
@@ -81,10 +82,17 @@ reactions-when-review-request = { $repo } の PR にレビューの依頼が来�
 # { $time }: such as 09:00. { $days }: of time-weekdays, with reactions-side-by-side between them.
 reactions-when-days = { $days }曜の{ $time }
 reactions-when-every-day = 毎日 { $time }
+# Of the sessions in a folder.
+reactions-when-stopped-question = セッションが質問で止まったとき
+reactions-when-stopped-ended = セッションがターンを終えたとき
+reactions-when-stopped-either = セッションが質問で止まったときか、ターンを終えたとき
+# How it stops is one this app does not know.
+reactions-when-stopped = セッションが止まったとき
 reactions-when-unknown = この版の Gasho では読めないきっかけ
 # Between days of the week, or working servers: { $before } is one or more of them, and { $next } the next.
 reactions-side-by-side = { $before }・{ $next }
 reactions-worktree-of-pr = PR のブランチの worktree
+reactions-folder-of-stopped = 止まったセッションのフォルダー
 
 ## The conditions on it, listed after reactions-conditions
 
@@ -104,6 +112,12 @@ reactions-if-comment-by = { $author } のコメント
 reactions-requested-of = { $reviewer } への依頼
 reactions-requested-of-me = 自分への依頼
 reactions-pr-of = { $author } の PR
+# { $folder }: its path.
+reactions-if-session-in = { $folder } の中のセッション
+# Of the question the session asks, or of its last reply.
+reactions-if-question = 質問に「{ $body }」がある
+reactions-if-last-reply = 最後の返答に「{ $body }」がある
+reactions-if-question-or-reply = 質問か最後の返答に「{ $body }」がある
 
 ## The event that ran it
 
@@ -111,6 +125,9 @@ reactions-event-review = レビュー
 reactions-event-checks = CI の終了
 reactions-event-comment = コメント
 reactions-event-review-request = レビューの依頼
+reactions-event-question = セッションの質問
+reactions-event-turn-ended = ターンの終了
+reactions-event-stopped = セッションの停止
 reactions-event-schedule = 時刻 { $time }
 # By ▷.
 reactions-event-manual = 今すぐ動かした

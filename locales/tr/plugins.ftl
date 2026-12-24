@@ -53,6 +53,11 @@ plugins-may-remove-worktree = Worktree silme
 plugins-may-notification = Oturum bildirimlerini alma
 plugins-may-terminal = Terminal açma
 plugins-may-process = Komut çalıştırma
+plugins-may-github-read = GitHub’dan okuma
+plugins-may-github-write = GitHub’a yazma
+plugins-may-files-read = Depolardaki dosyaları okuma
+plugins-may-session-read = Oturum konuşmalarını okuma
+plugins-may-session-ask = Bir oturumun kopyasında soru sorma
 plugins-permissions = İzinler: { $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
@@ -74,6 +79,9 @@ plugins-asks-nothing = Oturumlar ve worktree’ler üzerinde işlem yapmaz
 plugins-where = Nerede çalışır
 plugins-where-everywhere = Uygulamada ve tüm iş sunucularında
 plugins-where-app = Yalnızca uygulamada
+plugins-where-hub = Uygulamada ve Gasho sunucusunda
+plugins-where-hub-and-everywhere = Uygulamada, Gasho sunucusunda ve tüm iş sunucularında
+plugins-where-unknown = Uygulamanın dışında da çalışabilir
 plugins-open-settings = Bu eklentinin ayarlarını aç
 plugins-enabled-at-once = Yüklenir yüklenmez etkinleşir.
 plugins-detail-installing = Yükleniyor…
@@ -122,3 +130,30 @@ plugins-failed-why = { $failed } { $why }
 plugins-is-missing = Eklenti yüklü değil.
 plugins-is-disabled = Eklenti devre dışı.
 plugins-api-unsupported = Eklenti API’sinin bu sürümü desteklenmiyor.
+
+## Its part that runs in the app, a component of WebAssembly, and the views it draws (src/app_part.rs, src/ui/plugin_view.rs)
+
+plugins-part-none = Bu eklentinin uygulamada çalışan bir bileşeni (app) yok.
+plugins-part-newer-api = Bu Gasho, eklenti API { $api } ve önceki sürümler için hazırlanmış uygulama bölümlerini çalıştırabilir (bu eklentininki { $wanted } için).
+plugins-part-disabled = { $name } devre dışı.
+plugins-part-unavailable = Uygulama bölümleri bu makinede çalıştırılamıyor.
+plugins-part-no-wasmtime = wasmtime hazırlanamadı: { $error }
+plugins-part-no-thread = Eklentinin iş parçacığı başlatılamıyor: { $error }
+plugins-part-no-runtime = Eklentinin çalışma ortamı hazırlanamıyor: { $error }
+plugins-part-stopped = Eklenti durdu.
+plugins-part-panicked = Gasho eklentiyi çalıştırırken bir sorun oluştuğundan eklenti durduruldu.
+plugins-part-failed = Bir sorun oluştu. Ayrıntılar için Gasho’nun günlüğüne bakın.
+plugins-component-not-started = Bileşen başlatılamadı: { $error }
+plugins-component-wrong-shape = Bileşenin biçimi doğru değil: { $error }
+plugins-component-too-large = Bileşen çok büyük ({ $size } bayt).
+plugins-component-unread = Bileşen okunamadı: { $error }
+plugins-call-no-answer = Gasho sunucusu yanıt vermedi.
+plugins-call-not-sent = Gasho sunucusuna gönderilemedi.
+plugins-call-bad-json = Değer JSON değil.
+plugins-log-call = { $name }: { $method }
+plugins-view-missing = Bu görünüm artık yok. Yeniden açın.
+plugins-view-unknown-part = Gasho’nun bu sürümü bu öğeyi gösteremiyor
+plugins-view-bad-tree = Görünümün ağaç yapısı doğru biçimde değil.
+plugins-view-no-part = Eklentinin bu görünümü gösteren bölümü şu anda çalışmıyor.
+plugins-view-timed-out = Çok uzun sürdüğünden durduruldu.
+plugins-view-session = Oturum { $id }

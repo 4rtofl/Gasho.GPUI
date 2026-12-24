@@ -53,6 +53,11 @@ plugins-may-remove-worktree = 删除 worktree
 plugins-may-notification = 接收会话通知
 plugins-may-terminal = 打开终端
 plugins-may-process = 运行命令
+plugins-may-github-read = 读取 GitHub
+plugins-may-github-write = 写入 GitHub
+plugins-may-files-read = 读取仓库中的文件
+plugins-may-session-read = 读取会话中的对话
+plugins-may-session-ask = 向会话的副本提问
 plugins-permissions = 权限：{ $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
@@ -74,6 +79,9 @@ plugins-asks-nothing = 不会操作会话或 worktree
 plugins-where = 运行位置
 plugins-where-everywhere = 应用内和所有工作服务器
 plugins-where-app = 仅在应用内
+plugins-where-hub = 应用内和 Gasho 服务器
+plugins-where-hub-and-everywhere = 应用内、Gasho 服务器和所有工作服务器
+plugins-where-unknown = 也可能在应用之外运行
 plugins-open-settings = 打开此插件的设置
 plugins-enabled-at-once = 安装后立即启用。
 plugins-detail-installing = 正在安装…
@@ -122,3 +130,30 @@ plugins-failed-why = { $failed }{ $why }
 plugins-is-missing = 未安装该插件。
 plugins-is-disabled = 该插件已禁用。
 plugins-api-unsupported = 不支持此版本的插件 API。
+
+## Its part that runs in the app, a component of WebAssembly, and the views it draws (src/app_part.rs, src/ui/plugin_view.rs)
+
+plugins-part-none = 此插件没有在应用中运行的组件（app）。
+plugins-part-newer-api = 此版本的 Gasho 只能运行插件 API { $api } 及更早版本的 app 部分（此插件使用 { $wanted }）。
+plugins-part-disabled = { $name } 已禁用。
+plugins-part-unavailable = 此电脑无法运行 app 部分。
+plugins-part-no-wasmtime = 无法准备 wasmtime：{ $error }
+plugins-part-no-thread = 无法创建插件的线程：{ $error }
+plugins-part-no-runtime = 无法创建插件的运行环境：{ $error }
+plugins-part-stopped = 插件已停止。
+plugins-part-panicked = Gasho 运行该插件时出现问题，因此已将其停止。
+plugins-part-failed = 处理失败。详情请查看 Gasho 的日志。
+plugins-component-not-started = 无法启动组件：{ $error }
+plugins-component-wrong-shape = 组件的格式不正确：{ $error }
+plugins-component-too-large = 组件过大（{ $size } 字节）。
+plugins-component-unread = 无法读取组件：{ $error }
+plugins-call-no-answer = Gasho 服务器没有响应。
+plugins-call-not-sent = 无法发送到 Gasho 服务器。
+plugins-call-bad-json = 该值不是 JSON。
+plugins-log-call = { $name }：{ $method }
+plugins-view-missing = 此视图已不存在。请重新打开。
+plugins-view-unknown-part = 此版本的 Gasho 无法显示此部件
+plugins-view-bad-tree = 视图树的格式不正确。
+plugins-view-no-part = 插件中负责显示此视图的部分当前没有运行。
+plugins-view-timed-out = 耗时过长，已停止。
+plugins-view-session = 会话 { $id }

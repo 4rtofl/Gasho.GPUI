@@ -152,6 +152,14 @@ clone-lost-registering-server = Během přidávání ztratil pracovní server sp
 clone-lost-registering-hint = Není v seznamu v bočním panelu? { $register }
 clone-lost-registering-server-hint = Není v seznamu v bočním panelu ani po opětovném připojení pracovního serveru? { $register }
 
+## A folder made, a clone and a session started from a form closed since, at the top of the window (src/ui/unanswered.rs)
+
+clone-left-folder-made = Vytvořena složka: { $path }
+clone-left-folder-not-made = Složku se nepodařilo vytvořit: { $why }
+clone-left-cloned = Naklonováno do složky { $path }
+clone-left-not-cloned = Klonování se nezdařilo: { $why }
+clone-left-needs-trust = Claude Code se ptá, zda složce důvěřujete. Chcete-li odpovědět, spusťte relaci znovu.
+
 ## The panel that adds a repository, beside the worktrees' title
 
 clone-add = Přidat repozitář

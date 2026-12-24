@@ -45,6 +45,7 @@ reactions-resume-undecided = Du kan slå den til, når det er bestemt, hvad den 
 reactions-run-now = Kør nu
 reactions-run-undecided = Du kan køre den, når det er bestemt, hvad den gør og hvornår
 reactions-run-needs-pr = Denne Reaction kører i det worktree, der hører til en PR’s branch, så den kan ikke køre nu uden en PR
+reactions-run-needs-session = Denne Reaction kører i mappen for en session, der er stoppet, så den kan ikke køre nu uden sådan en session
 reactions-edit = Skift navn og emoji
 reactions-delete-note = Sletter også dens samtale.
 
@@ -72,9 +73,14 @@ reactions-when-comment = Når et issue eller en PR i { $repo } får en kommentar
 reactions-when-review-request = Når der bliver bedt om et review af en PR i { $repo }
 reactions-when-days = Hver { $days } kl. { $time }
 reactions-when-every-day = Hver dag kl. { $time }
+reactions-when-stopped-question = Når en session stopper med et spørgsmål
+reactions-when-stopped-ended = Når en session afslutter sin runde
+reactions-when-stopped-either = Når en session stopper med et spørgsmål eller afslutter sin runde
+reactions-when-stopped = Når en session stopper
 reactions-when-unknown = En udløser, som denne version af Gasho ikke kan læse
 reactions-side-by-side = { $before }, { $next }
 reactions-worktree-of-pr = PR-branchens worktree
+reactions-folder-of-stopped = Mappen for den session, der stoppede
 
 ## The conditions on it, listed after reactions-conditions
 
@@ -91,6 +97,10 @@ reactions-if-comment-by = kommentar fra { $author }
 reactions-requested-of = anmodning til { $reviewer }
 reactions-requested-of-me = anmodning til dig
 reactions-pr-of = PR fra { $author }
+reactions-if-session-in = session i { $folder }
+reactions-if-question = spørgsmålet indeholder “{ $body }”
+reactions-if-last-reply = det sidste svar indeholder “{ $body }”
+reactions-if-question-or-reply = spørgsmålet eller det sidste svar indeholder “{ $body }”
 
 ## The event that ran it
 
@@ -98,6 +108,9 @@ reactions-event-review = Review
 reactions-event-checks = CI færdig
 reactions-event-comment = Kommentar
 reactions-event-review-request = Anmodning om review
+reactions-event-question = Spørgsmål fra en session
+reactions-event-turn-ended = Runde færdig
+reactions-event-stopped = Session stoppet
 reactions-event-schedule = Tidsplan: { $time }
 reactions-event-manual = Kørt manuelt
 reactions-event = { $kind }: { $what }

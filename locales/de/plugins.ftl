@@ -59,6 +59,11 @@ plugins-may-remove-worktree = Worktrees löschen
 plugins-may-notification = Benachrichtigungen von Sitzungen empfangen
 plugins-may-terminal = Terminals öffnen
 plugins-may-process = Befehle ausführen
+plugins-may-github-read = Von GitHub lesen
+plugins-may-github-write = Auf GitHub schreiben
+plugins-may-files-read = Dateien in Repositorys lesen
+plugins-may-session-read = Unterhaltungen von Sitzungen lesen
+plugins-may-session-ask = Fragen an die Kopie einer Sitzung stellen
 plugins-permissions = Berechtigungen: { $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
@@ -80,6 +85,9 @@ plugins-asks-nothing = Führt keine Aktionen an Sitzungen oder Worktrees aus
 plugins-where = Wo es läuft
 plugins-where-everywhere = In der App und auf allen Arbeitsservern
 plugins-where-app = Nur in der App
+plugins-where-hub = In der App und auf dem Gasho-Server
+plugins-where-hub-and-everywhere = In der App, auf dem Gasho-Server und auf allen Arbeitsservern
+plugins-where-unknown = Läuft möglicherweise auch außerhalb der App
 plugins-open-settings = Einstellungen dieses Plugins öffnen
 plugins-enabled-at-once = Nach der Installation ist es sofort aktiviert.
 plugins-detail-installing = Wird installiert …
@@ -128,3 +136,30 @@ plugins-failed-why = { $failed } { $why }
 plugins-is-missing = Das Plugin ist nicht installiert.
 plugins-is-disabled = Das Plugin ist deaktiviert.
 plugins-api-unsupported = Diese Version der Plugin-API wird nicht unterstützt.
+
+## Its part that runs in the app, a component of WebAssembly, and the views it draws (src/app_part.rs, src/ui/plugin_view.rs)
+
+plugins-part-none = Dieses Plugin hat keine Komponente, die in der App läuft (app).
+plugins-part-newer-api = Dieses Gasho kann den app-Teil von Plugins bis Plugin-API { $api } ausführen (dieses Plugin benötigt { $wanted }).
+plugins-part-disabled = { $name } ist deaktiviert.
+plugins-part-unavailable = Auf diesem Rechner kann der app-Teil von Plugins nicht ausgeführt werden.
+plugins-part-no-wasmtime = wasmtime konnte nicht eingerichtet werden: { $error }
+plugins-part-no-thread = Der Thread des Plugins kann nicht gestartet werden: { $error }
+plugins-part-no-runtime = Die Laufzeitumgebung des Plugins kann nicht eingerichtet werden: { $error }
+plugins-part-stopped = Das Plugin wurde gestoppt.
+plugins-part-panicked = Das Plugin wurde gestoppt, weil Gasho beim Ausführen auf ein Problem gestoßen ist.
+plugins-part-failed = Etwas ist schiefgelaufen. Einzelheiten stehen im Protokoll von Gasho.
+plugins-component-not-started = Die Komponente konnte nicht gestartet werden: { $error }
+plugins-component-wrong-shape = Die Komponente hat nicht das richtige Format: { $error }
+plugins-component-too-large = Die Komponente ist zu groß ({ $size } Byte).
+plugins-component-unread = Die Komponente konnte nicht gelesen werden: { $error }
+plugins-call-no-answer = Der Gasho-Server hat nicht geantwortet.
+plugins-call-not-sent = Senden an den Gasho-Server fehlgeschlagen.
+plugins-call-bad-json = Der Wert ist kein JSON.
+plugins-log-call = { $name }: { $method }
+plugins-view-missing = Diese Ansicht gibt es nicht mehr. Bitte erneut öffnen.
+plugins-view-unknown-part = Diese Version von Gasho kann dieses Element nicht anzeigen
+plugins-view-bad-tree = Die Baumstruktur der Ansicht hat nicht das richtige Format.
+plugins-view-no-part = Der Teil des Plugins, der diese Ansicht bereitstellt, läuft nicht.
+plugins-view-timed-out = Der Vorgang hat zu lange gedauert und wurde abgebrochen.
+plugins-view-session = Sitzung { $id }

@@ -42,6 +42,26 @@ app-hub-outdated = Server Gasho (gasho-hub) je starší než tato aplikace, tak�
 app-outdated = Aplikace GPUI (gasho-gpui) je starší než server Gasho, takže některé věci nebudou fungovat správně. Aktualizujte aplikaci GPUI.
 app-open-devices = Otevřít Zařízení
 app-open-releases = Otevřít vydání aplikace GPUI
+app-list-unread-newer = Nový seznam ze serveru Gasho (gasho-hub) se nepodařilo přečíst. Zobrazuje se předchozí seznam, takže je zčásti zastaralý.
+app-list-unread-first = Seznam ze serveru Gasho (gasho-hub) se nepodařilo přečíst, takže pracovní servery a relace nelze zobrazit.
+app-list-unread-update = { $told } Aktualizujte aplikaci GPUI i server Gasho na nejnovější verze.
+app-list-unread = Seznam se nepodařilo přečíst.
+
+## Over the page: a newer version of the app (src/ui/update_band.rs)
+
+app-update-available = K dispozici je verze { $version } aplikace { $app }.
+app-update-start = Aktualizovat a znovu otevřít
+app-update-by-hand = K dispozici je verze { $version } aplikace { $app }. Odsud ji aktualizovat nelze, použijte proto stejný způsob jako při instalaci.
+app-update-move-app = K dispozici je verze { $version } aplikace { $app }. Chcete-li ji aktualizovat odsud, přesuňte { $app }.app do složky Aplikace a znovu ji otevřete.
+app-update-downloading = Stahuje se verze { $version } ({ $percent } %)
+app-update-checking = Ověřuje se verze { $version }…
+app-update-ready = Verze { $version } je připravená. Když aplikaci znovu otevřete, neodeslaný text a neuložené změny v souborech se ztratí.
+app-update-leave = Znovu otevřít
+app-update-leaving = Aplikace se znovu otevírá ve verzi { $version }…
+app-update-failed = Aktualizace na verzi { $version } se nezdařila. Stávající verzi můžete používat dál. { $why }
+app-update-again = Zkusit znovu
+app-update-did-not-start = Verze { $version } se nespustila, takže se aplikace vrátila na předchozí verzi { $this }.
+app-update-not-put = Aplikaci se nepodařilo nahradit verzí { $version }, takže se znovu otevřela ve verzi { $this }.
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
 
@@ -118,6 +138,7 @@ app-register-folder-in-menu = Tuto složku můžete přidat příkazem „Přida
 
 app-send-failed = Odeslání se nezdařilo
 app-not-sent = Odeslání se nezdařilo.
+app-sent-unknown-why = Není jisté, zda se odeslání podařilo. { $why }
 app-sent-unknown = Spojení se serverem Gasho se přerušilo, takže prompt možná nebyl odeslán. Prompt, který dorazí, když Claude pracuje, se v konverzaci objeví až po dokončení práce. Pokud se neobjeví, vraťte ho do pole pro zprávu a odešlete znovu.
 app-sent-unknown-unread = Spojení se serverem Gasho se přerušilo, takže prompt možná nebyl odeslán. Prompt, který dorazí, když Claude pracuje, se v konverzaci objeví až po dokončení práce. Posunutím nahoru načtete, co v konverzaci během odpojení přibylo. Pokud prompt není ani tam, vraťte ho do pole pro zprávu a odešlete znovu.
 app-task-not-stopped = Zastavení se nezdařilo.
@@ -206,6 +227,7 @@ app-desktop-comment = Nativní aplikace { $name }
 
 app-config-no-place = Nelze určit umístění souboru nastavení (nastavte { $variable })
 app-config-failed = Soubor nastavení nelze číst nebo zapisovat: { $error }
+app-settings-not-kept = Nastavení se nepodařilo uložit. { $why }
 
 ## Errors of gasho-hub's answers (src/hub.rs)
 
@@ -223,6 +245,8 @@ app-hub-odd-answer = Odpověď z { $path } nemá podobu odpovědi serveru Gasho
 app-hub-not-ok = { $path } vrací ok: false
 app-hub-not-json = Odpověď z { $path } není JSON s { "{" }"hub"{ "}" }
 app-hub-not-url = Hodnota hub v { $path } není URL: { $value }
+app-hub-redirect-not-followed = Tato aplikace se sama nepřepne na adresu, na kterou přesměrovává { $path }. Pokud jste server přesunuli, zaregistrujte toto zařízení znovu s novou URL.
+app-hub-not-followed = Tato aplikace se sama nepřepne na { $hub }, kam odkazuje { $path }. Pokud jste server přesunuli, zaregistrujte toto zařízení znovu s novou URL.
 app-hub-no-cookie = V odpovědi serveru Gasho chybí cookie gasho_device
 app-hub-refused-too-often = Příliš mnoho pokusů. Počkejte několik minut a zadejte kód znovu.
 app-hub-refused-code = Kód je nesprávný, už použitý, nebo mu vypršela platnost.
@@ -240,8 +264,35 @@ app-hub-save-cut = Nepodařilo se uložit celý soubor: { $error }
 app-hub-save-not-placed = Soubor se nepodařilo umístit tam, kam se měl uložit: { $error }
 app-hub-no-temporary = Nepodařilo se vytvořit dočasný soubor
 app-hub-no-temporary-why = Nepodařilo se vytvořit dočasný soubor: { $error }
+app-hub-no-connection = Nelze se připojit k serveru gasho-hub: { $error }
+app-hub-component-refused = Komponentu se nepodařilo stáhnout ({ $status })
+app-hub-component-refused-why = Komponentu se nepodařilo stáhnout ({ $status }): { $why }
+app-hub-component-failed = Komponentu se nepodařilo stáhnout: { $error }
 
-## Errors of the connection to gasho-hub (src/ws.rs)
+## Errors of the app's own updates (src/self_update/, src/hub.rs)
+
+app-update-busy = Probíhá jiná aktualizace. Počkejte, až skončí.
+app-update-unreachable = Nelze se připojit k webu pro stahování: { $error }
+app-update-status = Web pro stahování vrací { $status }
+app-update-answer-unread = Odpověď webu pro stahování nelze přečíst: { $error }
+app-update-cut = Stahování se přerušilo: { $error }
+app-update-no-folder = Nelze vytvořit složku pro aktualizaci: { $error }
+app-update-no-lock = Nelze získat zámek pro aktualizaci: { $error }
+app-update-not-written = Stažená data nelze uložit: { $error }
+app-update-wrong-size = Soubor { $file } má { $came } B, ale podle webu pro stahování má mít { $told } B
+app-update-wrong-sha256 = SHA-256 souboru { $file } se neshoduje s hodnotou, kterou uvádí web pro stahování
+app-update-not-unpacked = Soubor { $file } nelze rozbalit: { $error }
+app-update-bad-path = Archiv obsahuje odkaz nebo cestu, která vede mimo archiv: { $path }
+app-update-without-app = Soubor { $file } tuto aplikaci neobsahuje
+app-update-no-program = V archivu není žádný spustitelný program
+app-update-not-run = Novou verzi nelze spustit: { $error }
+app-update-run-failed = Novou verzi nelze spustit ({ $status })
+app-update-says-nothing = Nová verze neuvádí, o kterou aplikaci jde
+app-update-says-unread = Odpověď nové verze nelze přečíst
+app-update-other-app = Archiv obsahuje { $found }, ne { $told }
+app-update-not-started = Nelze spustit proces aktualizace: { $error }
+
+## Errors of the connection to gasho-hub (src/ws/)
 
 app-ws-url = Nelze se připojit k { $url }: { $error }
 app-ws-cookie = Uložený token nelze vložit do cookie
@@ -252,5 +303,14 @@ app-ws-ping = gasho-hub neodpovídá na ping
 app-ws-closed = gasho-hub uzavřel spojení
 app-ws-closed-code = gasho-hub uzavřel spojení ({ $code })
 app-ws-closed-why = gasho-hub uzavřel spojení ({ $code }: { $reason })
+app-ws-cut = Spojení se serverem gasho-hub se přerušilo
 app-ws-kind = Na tento druh spojení nelze čekat
 app-ws-address = Nelze najít adresu pro { $host }
+
+## Errors of the page the app is in, on the web (src/web_host.rs)
+
+app-page-no-host = Na stránce chybí gashoHost
+app-page-version = Verze gashoHost se neshodují (stránka: { $page }, tato aplikace: { $app })
+app-page-stopped = Aplikace přestala fungovat: { $error }
+app-page-no-reason = Stránka neuvedla důvod
+app-page-no-answer = Stránka neodpověděla

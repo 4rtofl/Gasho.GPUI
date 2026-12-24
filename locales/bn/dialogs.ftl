@@ -158,3 +158,8 @@ dialogs-menu-account-cvp = CVP চালু
 dialogs-menu-account-cvp-note = Opus, Sonnet ও Mythos সেশনে মডেলের নামের পাশে “CVP” দেখান
 dialogs-menu-account-remove = সরান…
 dialogs-menu-account-logout = লগ আউট করুন…
+
+## Before a button of a plugin's view does what it does
+
+dialogs-plugin-button-title = নিশ্চিত করুন
+dialogs-plugin-button-yes = চালিয়ে যান

@@ -59,6 +59,11 @@ plugins-may-remove-worktree = Worktrees verwijderen
 plugins-may-notification = Meldingen van sessies ontvangen
 plugins-may-terminal = Terminals openen
 plugins-may-process = Opdrachten uitvoeren
+plugins-may-github-read = Van GitHub lezen
+plugins-may-github-write = Naar GitHub schrijven
+plugins-may-files-read = Bestanden in repository’s lezen
+plugins-may-session-read = Gesprekken van sessies lezen
+plugins-may-session-ask = Vragen stellen aan een kopie van een sessie
 plugins-permissions = Rechten: { $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
@@ -80,6 +85,9 @@ plugins-asks-nothing = Doet niets met sessies of worktrees
 plugins-where = Waar de plug-in draait
 plugins-where-everywhere = In de app en op elke werkserver
 plugins-where-app = Alleen in de app
+plugins-where-hub = In de app en op de Gasho-server
+plugins-where-hub-and-everywhere = In de app, op de Gasho-server en op elke werkserver
+plugins-where-unknown = Draait mogelijk ook buiten de app
 plugins-open-settings = Instellingen van deze plug-in openen
 plugins-enabled-at-once = Wordt meteen na het installeren ingeschakeld.
 plugins-detail-installing = Installeren…
@@ -128,3 +136,30 @@ plugins-failed-why = { $failed } { $why }
 plugins-is-missing = De plug-in is niet geïnstalleerd.
 plugins-is-disabled = De plug-in is uitgeschakeld.
 plugins-api-unsupported = Deze versie van de plug-in-API wordt niet ondersteund.
+
+## Its part that runs in the app, a component of WebAssembly, and the views it draws (src/app_part.rs, src/ui/plugin_view.rs)
+
+plugins-part-none = Deze plug-in heeft geen component die in de app draait (app).
+plugins-part-newer-api = Deze Gasho kan het app-deel van plug-ins uitvoeren tot en met plug-in-API { $api } (deze plug-in vereist { $wanted }).
+plugins-part-disabled = { $name } is uitgeschakeld.
+plugins-part-unavailable = Het app-deel van plug-ins kan niet op deze machine draaien.
+plugins-part-no-wasmtime = Kon wasmtime niet gereedmaken: { $error }
+plugins-part-no-thread = Kan de thread van de plug-in niet starten: { $error }
+plugins-part-no-runtime = Kan de runtimeomgeving van de plug-in niet gereedmaken: { $error }
+plugins-part-stopped = De plug-in is gestopt.
+plugins-part-panicked = De plug-in is gestopt, omdat Gasho een probleem had bij het uitvoeren ervan.
+plugins-part-failed = Er is iets misgegaan. Bekijk het logboek van Gasho voor meer informatie.
+plugins-component-not-started = Kon de component niet starten: { $error }
+plugins-component-wrong-shape = De component heeft niet het juiste formaat: { $error }
+plugins-component-too-large = De component is te groot ({ $size } B).
+plugins-component-unread = Kon de component niet lezen: { $error }
+plugins-call-no-answer = De Gasho-server gaf geen antwoord.
+plugins-call-not-sent = Versturen naar de Gasho-server is niet gelukt.
+plugins-call-bad-json = De waarde is geen JSON.
+plugins-log-call = { $name }: { $method }
+plugins-view-missing = Deze weergave bestaat niet meer. Open de weergave opnieuw.
+plugins-view-unknown-part = Deze versie van Gasho kan dit onderdeel niet tonen
+plugins-view-bad-tree = De boomstructuur van de weergave heeft niet het juiste formaat.
+plugins-view-no-part = Het deel van de plug-in dat deze weergave verzorgt, is niet actief.
+plugins-view-timed-out = Dit duurde te lang en is daarom gestopt.
+plugins-view-session = Sessie { $id }

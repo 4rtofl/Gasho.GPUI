@@ -53,6 +53,11 @@ plugins-may-remove-worktree = Memadamkan worktree
 plugins-may-notification = Menerima pemberitahuan sesi
 plugins-may-terminal = Membuka terminal
 plugins-may-process = Menjalankan perintah
+plugins-may-github-read = Membaca daripada GitHub
+plugins-may-github-write = Menulis ke GitHub
+plugins-may-files-read = Membaca fail dalam repositori
+plugins-may-session-read = Membaca perbualan sesi
+plugins-may-session-ask = Mengajukan soalan dalam salinan sesi
 plugins-permissions = Kebenaran: { $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
@@ -74,6 +79,9 @@ plugins-asks-nothing = Tidak mengendalikan sesi atau worktree
 plugins-where = Tempat pemalam berjalan
 plugins-where-everywhere = Dalam aplikasi dan pada setiap pelayan kerja
 plugins-where-app = Dalam aplikasi sahaja
+plugins-where-hub = Dalam aplikasi dan pada pelayan Gasho
+plugins-where-hub-and-everywhere = Dalam aplikasi, pada pelayan Gasho dan pada setiap pelayan kerja
+plugins-where-unknown = Mungkin juga berjalan di luar aplikasi
 plugins-open-settings = Buka tetapan pemalam ini
 plugins-enabled-at-once = Didayakan sebaik sahaja dipasang.
 plugins-detail-installing = Memasang…
@@ -122,3 +130,30 @@ plugins-failed-why = { $failed } { $why }
 plugins-is-missing = Pemalam ini tidak dipasang.
 plugins-is-disabled = Pemalam ini dilumpuhkan.
 plugins-api-unsupported = Versi API pemalam ini tidak disokong.
+
+## Its part that runs in the app, a component of WebAssembly, and the views it draws (src/app_part.rs, src/ui/plugin_view.rs)
+
+plugins-part-none = Pemalam ini tiada komponen yang berjalan dalam aplikasi (app).
+plugins-part-newer-api = Gasho ini hanya boleh menjalankan bahagian app untuk API pemalam { $api } atau lebih lama (pemalam ini untuk { $wanted }).
+plugins-part-disabled = { $name } dilumpuhkan.
+plugins-part-unavailable = Bahagian app tidak boleh dijalankan pada komputer ini.
+plugins-part-no-wasmtime = Tidak dapat menyediakan wasmtime: { $error }
+plugins-part-no-thread = Tidak dapat memulakan bebenang pemalam: { $error }
+plugins-part-no-runtime = Tidak dapat menyediakan persekitaran untuk menjalankan pemalam: { $error }
+plugins-part-stopped = Pemalam terhenti.
+plugins-part-panicked = Pemalam dihentikan kerana Gasho menghadapi masalah semasa menjalankannya.
+plugins-part-failed = Berlaku masalah. Lihat log Gasho untuk butiran.
+plugins-component-not-started = Tidak dapat memulakan komponen: { $error }
+plugins-component-wrong-shape = Bentuk komponen tidak betul: { $error }
+plugins-component-too-large = Komponen terlalu besar ({ $size } bait).
+plugins-component-unread = Tidak dapat membaca komponen: { $error }
+plugins-call-no-answer = Pelayan Gasho tidak menjawab.
+plugins-call-not-sent = Tidak dapat menghantarnya ke pelayan Gasho.
+plugins-call-bad-json = Nilai ini bukan JSON.
+plugins-log-call = { $name }: { $method }
+plugins-view-missing = Paparan ini sudah tiada. Buka sekali lagi.
+plugins-view-unknown-part = Versi Gasho ini tidak dapat memaparkan bahagian ini
+plugins-view-bad-tree = Bentuk struktur pokok paparan tidak betul.
+plugins-view-no-part = Bahagian pemalam yang memaparkan skrin ini tidak berjalan sekarang.
+plugins-view-timed-out = Dihentikan kerana mengambil masa terlalu lama.
+plugins-view-session = Sesi { $id }

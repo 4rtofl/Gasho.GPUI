@@ -45,6 +45,7 @@ reactions-resume-undecided = Zapnout ji půjde, až bude určeno, co a kdy má d
 reactions-run-now = Spustit teď
 reactions-run-undecided = Spustit ji půjde, až bude určeno, co a kdy má dělat
 reactions-run-needs-pr = Tato Reaction běží ve worktree větve PR, takže ji teď bez PR nelze spustit
+reactions-run-needs-session = Tato Reaction běží ve složce zastavené relace, takže ji teď bez takové relace nelze spustit
 reactions-edit = Změnit název a emoji
 reactions-delete-note = Smaže se i její konverzace.
 
@@ -72,9 +73,14 @@ reactions-when-comment = Když issue nebo PR v { $repo } dostane komentář
 reactions-when-review-request = Když si někdo vyžádá review PR v { $repo }
 reactions-when-days = Týdně ({ $days }) v čase { $time }
 reactions-when-every-day = Každý den v čase { $time }
+reactions-when-stopped-question = Když se relace zastaví s otázkou
+reactions-when-stopped-ended = Když relace dokončí kolo
+reactions-when-stopped-either = Když se relace zastaví s otázkou nebo dokončí kolo
+reactions-when-stopped = Když se relace zastaví
 reactions-when-unknown = Spouštěč, který tato verze Gasho neumí přečíst
 reactions-side-by-side = { $before }, { $next }
 reactions-worktree-of-pr = Worktree větve PR
+reactions-folder-of-stopped = Složka zastavené relace
 
 ## The conditions on it, listed after reactions-conditions
 
@@ -91,6 +97,10 @@ reactions-if-comment-by = komentář od uživatele { $author }
 reactions-requested-of = vyžádáno od uživatele { $reviewer }
 reactions-requested-of-me = vyžádáno od vás
 reactions-pr-of = PR uživatele { $author }
+reactions-if-session-in = relace ve složce { $folder }
+reactions-if-question = otázka obsahuje „{ $body }“
+reactions-if-last-reply = poslední odpověď obsahuje „{ $body }“
+reactions-if-question-or-reply = otázka nebo poslední odpověď obsahuje „{ $body }“
 
 ## The event that ran it
 
@@ -98,6 +108,9 @@ reactions-event-review = Review
 reactions-event-checks = Dokončení CI
 reactions-event-comment = Komentář
 reactions-event-review-request = Žádost o review
+reactions-event-question = Otázka v relaci
+reactions-event-turn-ended = Dokončení kola
+reactions-event-stopped = Zastavení relace
 reactions-event-schedule = Naplánováno: { $time }
 reactions-event-manual = Spuštěno ručně
 reactions-event = { $kind }: { $what }

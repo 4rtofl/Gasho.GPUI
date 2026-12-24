@@ -144,6 +144,14 @@ clone-lost-registering-server = เครื่องรันงานขาด
 clone-lost-registering-hint = ถ้าไม่มีในรายการของแถบข้าง { $register }
 clone-lost-registering-server-hint = ถ้ายังไม่มีในรายการของแถบข้าง หลังจากเครื่องรันงานเชื่อมต่ออีกครั้ง { $register }
 
+## A folder made, a clone and a session started from a form closed since, at the top of the window (src/ui/unanswered.rs)
+
+clone-left-folder-made = สร้างโฟลเดอร์แล้ว: { $path }
+clone-left-folder-not-made = สร้างโฟลเดอร์ไม่ได้: { $why }
+clone-left-cloned = โคลนแล้ว: { $path }
+clone-left-not-cloned = โคลนไม่ได้: { $why }
+clone-left-needs-trust = Claude Code ถามว่าจะเชื่อถือโฟลเดอร์นี้ไหม ให้เริ่มเซสชันอีกครั้งเพื่อตอบ
+
 ## The panel that adds a repository, beside the worktrees' title
 
 clone-add = เพิ่มรีโพ

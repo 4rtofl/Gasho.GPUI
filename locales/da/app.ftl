@@ -42,6 +42,26 @@ app-hub-outdated = Gasho-serveren (gasho-hub) er ældre end denne app, så noget
 app-outdated = GPUI-appen (gasho-gpui) er ældre end Gasho-serveren, så noget virker ikke, som det skal. Opdater GPUI-appen.
 app-open-devices = Åbn Enheder
 app-open-releases = Åbn GPUI-appens udgivelser
+app-list-unread-newer = Kunne ikke læse den nye liste fra Gasho-serveren (gasho-hub). Du ser den forrige liste, så noget af den er forældet.
+app-list-unread-first = Kunne ikke læse listen fra Gasho-serveren (gasho-hub), så arbejdsservere og sessioner kan ikke vises.
+app-list-unread-update = { $told } Opdater GPUI-appen og Gasho-serveren til den nyeste version.
+app-list-unread = Kunne ikke læse listen.
+
+## Over the page: a newer version of the app (src/ui/update_band.rs)
+
+app-update-available = { $app } { $version } er tilgængelig.
+app-update-start = Opdater og genstart
+app-update-by-hand = { $app } { $version } er tilgængelig. Appen kan ikke opdateres herfra, så opdater den på samme måde, som du installerede den.
+app-update-move-app = { $app } { $version } er tilgængelig. For at opdatere herfra skal du flytte { $app }.app til mappen Apps og genstarte appen.
+app-update-downloading = Henter version { $version } ({ $percent }%)
+app-update-checking = Tjekker version { $version }…
+app-update-ready = Version { $version } er klar. Når du genstarter appen, mister du tekst, du ikke har sendt, og filændringer, du ikke har gemt.
+app-update-leave = Genstart
+app-update-leaving = Genstarter med version { $version }…
+app-update-failed = Kunne ikke opdatere til version { $version }. Du kan stadig bruge den nuværende version. { $why }
+app-update-again = Prøv igen
+app-update-did-not-start = Version { $version } startede ikke, så appen blev rullet tilbage til den forrige version, { $this }.
+app-update-not-put = Kunne ikke udskifte appen med version { $version }, så den blev genstartet med { $this }.
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
 
@@ -118,6 +138,7 @@ app-register-folder-in-menu = Du kan tilføje mappen via “Tilføj eller fjern 
 
 app-send-failed = Kunne ikke sende
 app-not-sent = Kunne ikke sende.
+app-sent-unknown-why = Kan ikke afgøre, om det blev sendt. { $why }
 app-sent-unknown = Forbindelsen til Gasho-serveren blev afbrudt, så din prompt er måske ikke sendt. En prompt, der når frem, mens Claude arbejder, vises i samtalen, når arbejdet er færdigt. Hvis den ikke dukker op, så læg den tilbage i beskedfeltet, og send den igen.
 app-sent-unknown-unread = Forbindelsen til Gasho-serveren blev afbrudt, så din prompt er måske ikke sendt. En prompt, der når frem, mens Claude arbejder, vises i samtalen, når arbejdet er færdigt. Rul op for at indlæse det, der blev sagt, mens forbindelsen var afbrudt. Hvis den heller ikke er der, så læg den tilbage i beskedfeltet, og send den igen.
 app-task-not-stopped = Kunne ikke stoppe det.
@@ -203,6 +224,7 @@ app-desktop-comment = Den native app til { $name }
 
 app-config-no-place = Kan ikke afgøre, hvor indstillingsfilen skal ligge (angiv { $variable })
 app-config-failed = Kan ikke læse eller skrive til indstillingsfilen: { $error }
+app-settings-not-kept = Kunne ikke gemme indstillingerne. { $why }
 
 ## Errors of gasho-hub's answers (src/hub.rs)
 
@@ -220,6 +242,8 @@ app-hub-odd-answer = Svaret fra { $path } er ikke i det format, en Gasho-server 
 app-hub-not-ok = { $path } returnerede ok: false
 app-hub-not-json = Svaret fra { $path } er ikke JSON med { "{" }"hub"{ "}" }
 app-hub-not-url = hub i { $path } er ikke en URL: { $value }
+app-hub-redirect-not-followed = Appen skifter ikke automatisk til den adresse, { $path } omdirigerer til. Hvis du har flyttet serveren, så registrer enheden igen med den nye URL.
+app-hub-not-followed = Appen skifter ikke automatisk til { $hub }, som { $path } peger på. Hvis du har flyttet serveren, så registrer enheden igen med den nye URL.
 app-hub-no-cookie = Svaret fra Gasho-serveren har ingen gasho_device-cookie
 app-hub-refused-too-often = For mange forsøg. Vent nogle minutter, og indtast så koden igen.
 app-hub-refused-code = Koden er forkert, allerede brugt eller udløbet.
@@ -237,8 +261,35 @@ app-hub-save-cut = Kunne ikke gemme hele filen: { $error }
 app-hub-save-not-placed = Kunne ikke lægge filen der, hvor den skulle gemmes: { $error }
 app-hub-no-temporary = Kunne ikke oprette en midlertidig fil
 app-hub-no-temporary-why = Kunne ikke oprette en midlertidig fil: { $error }
+app-hub-no-connection = Kan ikke oprette forbindelse til gasho-hub: { $error }
+app-hub-component-refused = Kunne ikke hente komponenten ({ $status })
+app-hub-component-refused-why = Kunne ikke hente komponenten ({ $status }): { $why }
+app-hub-component-failed = Kunne ikke hente komponenten: { $error }
 
-## Errors of the connection to gasho-hub (src/ws.rs)
+## Errors of the app's own updates (src/self_update/, src/hub.rs)
+
+app-update-busy = En anden opdatering er i gang. Vent, til den er færdig.
+app-update-unreachable = Kan ikke oprette forbindelse til downloadsiden: { $error }
+app-update-status = Downloadsiden returnerede { $status }
+app-update-answer-unread = Kan ikke læse svaret fra downloadsiden: { $error }
+app-update-cut = Overførslen blev afbrudt: { $error }
+app-update-no-folder = Kan ikke oprette en mappe til opdateringen: { $error }
+app-update-no-lock = Kan ikke få låsen til opdateringen: { $error }
+app-update-not-written = Kan ikke gemme den hentede fil: { $error }
+app-update-wrong-size = { $file } fylder { $came } B, men ifølge downloadsiden skal den fylde { $told } B
+app-update-wrong-sha256 = SHA-256 for { $file } stemmer ikke overens med den, downloadsiden angiver
+app-update-not-unpacked = Kan ikke pakke { $file } ud: { $error }
+app-update-bad-path = Arkivet indeholder et link eller en sti, der fører ud af arkivet: { $path }
+app-update-without-app = { $file } indeholder ikke denne app
+app-update-no-program = Arkivet indeholder ikke noget program, der kan køres
+app-update-not-run = Kan ikke køre den nye version: { $error }
+app-update-run-failed = Kan ikke køre den nye version ({ $status })
+app-update-says-nothing = Den nye version oplyser ikke, hvilken app den er
+app-update-says-unread = Kan ikke læse svaret fra den nye version
+app-update-other-app = Arkivet indeholder { $found }, ikke { $told }
+app-update-not-started = Kan ikke starte opdateringsprocessen: { $error }
+
+## Errors of the connection to gasho-hub (src/ws/)
 
 app-ws-url = Kan ikke oprette forbindelse til { $url }: { $error }
 app-ws-cookie = Kan ikke lægge det gemte token i en cookie
@@ -249,5 +300,14 @@ app-ws-ping = gasho-hub svarer ikke på ping
 app-ws-closed = gasho-hub lukkede forbindelsen
 app-ws-closed-code = gasho-hub lukkede forbindelsen ({ $code })
 app-ws-closed-why = gasho-hub lukkede forbindelsen ({ $code }: { $reason })
+app-ws-cut = Forbindelsen til gasho-hub blev afbrudt
 app-ws-kind = Kan ikke vente på denne type forbindelse
 app-ws-address = Kan ikke finde en adresse for { $host }
+
+## Errors of the page the app is in, on the web (src/web_host.rs)
+
+app-page-no-host = Siden har ingen gashoHost
+app-page-version = Versionerne af gashoHost passer ikke sammen (siden: { $page }, denne app: { $app })
+app-page-stopped = Appen stoppede: { $error }
+app-page-no-reason = Siden angav ingen årsag
+app-page-no-answer = Siden svarede ikke

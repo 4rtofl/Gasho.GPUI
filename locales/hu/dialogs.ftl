@@ -167,3 +167,8 @@ dialogs-menu-account-cvp = CVP bekapcsolva
 dialogs-menu-account-cvp-note = „CVP” megjelenítése a modell neve mellett az Opus-, Sonnet- és Mythos-munkamenetekben
 dialogs-menu-account-remove = Eltávolítás…
 dialogs-menu-account-logout = Kijelentkezés…
+
+## Before a button of a plugin's view does what it does
+
+dialogs-plugin-button-title = Megerősítés
+dialogs-plugin-button-yes = Folytatás

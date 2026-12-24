@@ -45,6 +45,7 @@ reactions-resume-undecided = Dapat diaktifkan setelah apa yang dilakukan dan kap
 reactions-run-now = Jalankan sekarang
 reactions-run-undecided = Dapat dijalankan setelah apa yang dilakukan dan kapan ditentukan
 reactions-run-needs-pr = Reaction ini berjalan di worktree branch PR, jadi tidak dapat dijalankan sekarang tanpa PR
+reactions-run-needs-session = Reaction ini berjalan di folder sesi yang berhenti, jadi tidak dapat dijalankan sekarang tanpa sesi yang berhenti
 reactions-edit = Ubah nama dan emoji
 reactions-delete-note = Percakapannya juga dihapus.
 
@@ -72,9 +73,14 @@ reactions-when-comment = Saat issue atau PR di { $repo } dikomentari
 reactions-when-review-request = Saat review diminta pada PR di { $repo }
 reactions-when-days = Setiap { $days } pukul { $time }
 reactions-when-every-day = Setiap hari pukul { $time }
+reactions-when-stopped-question = Saat sesi berhenti untuk bertanya
+reactions-when-stopped-ended = Saat sesi menyelesaikan gilirannya
+reactions-when-stopped-either = Saat sesi berhenti untuk bertanya atau menyelesaikan gilirannya
+reactions-when-stopped = Saat sesi berhenti
 reactions-when-unknown = Pemicu yang tidak dapat dibaca versi Gasho ini
 reactions-side-by-side = { $before }, { $next }
 reactions-worktree-of-pr = Worktree branch PR
+reactions-folder-of-stopped = Folder sesi yang berhenti
 
 ## The conditions on it, listed after reactions-conditions
 
@@ -91,6 +97,10 @@ reactions-if-comment-by = komentar oleh { $author }
 reactions-requested-of = diminta dari { $reviewer }
 reactions-requested-of-me = diminta dari Anda
 reactions-pr-of = PR oleh { $author }
+reactions-if-session-in = sesi di { $folder }
+reactions-if-question = pertanyaan berisi “{ $body }”
+reactions-if-last-reply = balasan terakhir berisi “{ $body }”
+reactions-if-question-or-reply = pertanyaan atau balasan terakhir berisi “{ $body }”
 
 ## The event that ran it
 
@@ -98,6 +108,9 @@ reactions-event-review = Review
 reactions-event-checks = CI selesai
 reactions-event-comment = Komentar
 reactions-event-review-request = Permintaan review
+reactions-event-question = Pertanyaan dari sesi
+reactions-event-turn-ended = Giliran selesai
+reactions-event-stopped = Sesi berhenti
 reactions-event-schedule = Jadwal: { $time }
 reactions-event-manual = Dijalankan manual
 reactions-event = { $kind }: { $what }

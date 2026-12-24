@@ -61,6 +61,11 @@ plugins-may-remove-worktree = Șterge worktree-uri
 plugins-may-notification = Primește notificările sesiunilor
 plugins-may-terminal = Deschide terminale
 plugins-may-process = Rulează comenzi
+plugins-may-github-read = Citește de pe GitHub
+plugins-may-github-write = Scrie pe GitHub
+plugins-may-files-read = Citește fișierele din depozite
+plugins-may-session-read = Citește conversațiile sesiunilor
+plugins-may-session-ask = Pune întrebări într-o copie a unei sesiuni
 plugins-permissions = Permisiuni: { $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
@@ -82,6 +87,9 @@ plugins-asks-nothing = Nu acționează asupra sesiunilor sau worktree-urilor
 plugins-where = Unde rulează
 plugins-where-everywhere = În aplicație și pe toate serverele de lucru
 plugins-where-app = Doar în aplicație
+plugins-where-hub = În aplicație și pe serverul Gasho
+plugins-where-hub-and-everywhere = În aplicație, pe serverul Gasho și pe toate serverele de lucru
+plugins-where-unknown = Poate rula și în afara aplicației
 plugins-open-settings = Deschide setările acestui plugin
 plugins-enabled-at-once = Se activează imediat după instalare.
 plugins-detail-installing = Se instalează…
@@ -130,3 +138,30 @@ plugins-failed-why = { $failed } { $why }
 plugins-is-missing = Pluginul nu este instalat.
 plugins-is-disabled = Pluginul este dezactivat.
 plugins-api-unsupported = Această versiune a API-ului de pluginuri nu este acceptată.
+
+## Its part that runs in the app, a component of WebAssembly, and the views it draws (src/app_part.rs, src/ui/plugin_view.rs)
+
+plugins-part-none = Acest plugin nu are nicio componentă care să ruleze în aplicație (app).
+plugins-part-newer-api = Acest Gasho poate rula partea app a pluginurilor până la API { $api } (acest plugin necesită API { $wanted }).
+plugins-part-disabled = { $name } este dezactivat.
+plugins-part-unavailable = Partea app a pluginurilor nu poate rula pe acest computer.
+plugins-part-no-wasmtime = Nu s-a putut pregăti wasmtime: { $error }
+plugins-part-no-thread = Nu se poate porni firul de execuție al pluginului: { $error }
+plugins-part-no-runtime = Nu se poate pregăti mediul de execuție al pluginului: { $error }
+plugins-part-stopped = Pluginul s-a oprit.
+plugins-part-panicked = Pluginul a fost oprit, pentru că Gasho a întâmpinat o problemă la rularea lui.
+plugins-part-failed = A apărut o eroare. Pentru detalii, verificați jurnalul Gasho.
+plugins-component-not-started = Nu s-a putut porni componenta: { $error }
+plugins-component-wrong-shape = Componenta nu are forma așteptată: { $error }
+plugins-component-too-large = Componenta este prea mare ({ $size } B).
+plugins-component-unread = Nu s-a putut citi componenta: { $error }
+plugins-call-no-answer = Serverul Gasho nu a răspuns.
+plugins-call-not-sent = Nu s-a putut trimite la serverul Gasho.
+plugins-call-bad-json = Valoarea nu este JSON.
+plugins-log-call = { $name }: { $method }
+plugins-view-missing = Această vizualizare nu mai există. Redeschideți-o.
+plugins-view-unknown-part = Această versiune Gasho nu poate afișa acest element
+plugins-view-bad-tree = Arborele vizualizării nu are forma așteptată.
+plugins-view-no-part = Partea din plugin care afișează acest ecran nu rulează.
+plugins-view-timed-out = Operațiunea a durat prea mult, așa că a fost oprită.
+plugins-view-session = Sesiunea { $id }

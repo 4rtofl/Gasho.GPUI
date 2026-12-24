@@ -190,3 +190,8 @@ dialogs-menu-account-cvp = CVP zapnuto
 dialogs-menu-account-cvp-note = Zobrazuje „CVP“ u názvu modelu v relacích Opus, Sonnet a Mythos
 dialogs-menu-account-remove = Odebrat…
 dialogs-menu-account-logout = Odhlásit…
+
+## Before a button of a plugin's view does what it does
+
+dialogs-plugin-button-title = Potvrzení
+dialogs-plugin-button-yes = Pokračovat

@@ -9,7 +9,6 @@ use crate::ui::theme::rgb;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::Instant;
 
 use egpui::motion::{Easing, Tween};
 use egpui::{ActivityHeatmapColors, HeatDay};
@@ -17,6 +16,7 @@ use gasho_gpui::dashboard::compact;
 use gasho_gpui::i18n::{self, dates};
 use gasho_gpui::state::TokenDay;
 use gpui::{AnyElement, App, Hsla, Window, div, prelude::*};
+use web_time::Instant;
 
 use super::ScrollFocus;
 use super::theme::{NEUTRAL_100, NEUTRAL_500, alpha};

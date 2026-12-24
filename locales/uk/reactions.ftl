@@ -45,6 +45,7 @@ reactions-resume-undecided = Увімкнути можна, коли виріш�
 reactions-run-now = Запустити зараз
 reactions-run-undecided = Запустити можна, коли вирішено, що й коли робити
 reactions-run-needs-pr = Ця Reaction працює у worktree гілки PR, тож без PR запустити її зараз не можна
+reactions-run-needs-session = Ця Reaction працює в папці сеансу, що зупинився, тож без такого сеансу запустити її зараз не можна
 reactions-edit = Змінити назву й емодзі
 reactions-delete-note = Її розмову теж буде видалено.
 
@@ -72,9 +73,14 @@ reactions-when-comment = Коли з’являється коментар до 
 reactions-when-review-request = Коли надходить запит на рев’ю PR у { $repo }
 reactions-when-days = Щотижня: { $days }, { $time }
 reactions-when-every-day = Щодня, { $time }
+reactions-when-stopped-question = Коли сеанс зупиняється із запитанням
+reactions-when-stopped-ended = Коли сеанс завершує хід
+reactions-when-stopped-either = Коли сеанс зупиняється із запитанням або завершує хід
+reactions-when-stopped = Коли сеанс зупиняється
 reactions-when-unknown = Тригер, який ця версія Gasho не може прочитати
 reactions-side-by-side = { $before }, { $next }
 reactions-worktree-of-pr = Worktree гілки PR
+reactions-folder-of-stopped = Папка сеансу, що зупинився
 
 ## The conditions on it, listed after reactions-conditions
 
@@ -91,6 +97,10 @@ reactions-if-comment-by = коментар від { $author }
 reactions-requested-of = запит до { $reviewer }
 reactions-requested-of-me = запит до вас
 reactions-pr-of = PR від { $author }
+reactions-if-session-in = сеанс у папці { $folder }
+reactions-if-question = запитання містить «{ $body }»
+reactions-if-last-reply = остання відповідь містить «{ $body }»
+reactions-if-question-or-reply = запитання або остання відповідь містить «{ $body }»
 
 ## The event that ran it
 
@@ -98,6 +108,9 @@ reactions-event-review = Рев’ю
 reactions-event-checks = CI завершено
 reactions-event-comment = Коментар
 reactions-event-review-request = Запит на рев’ю
+reactions-event-question = Запитання в сеансі
+reactions-event-turn-ended = Хід завершено
+reactions-event-stopped = Сеанс зупинився
 reactions-event-schedule = За розкладом: { $time }
 reactions-event-manual = Запущено вручну
 reactions-event = { $kind }: { $what }

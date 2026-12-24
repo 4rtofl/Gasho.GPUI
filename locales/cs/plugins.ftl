@@ -61,6 +61,11 @@ plugins-may-remove-worktree = Mazat worktree
 plugins-may-notification = Dostávat oznámení o relacích
 plugins-may-terminal = Otevírat terminály
 plugins-may-process = Spouštět příkazy
+plugins-may-github-read = Číst data z GitHubu
+plugins-may-github-write = Zapisovat na GitHub
+plugins-may-files-read = Číst soubory v repozitářích
+plugins-may-session-read = Číst konverzace v relacích
+plugins-may-session-ask = Klást otázky v kopii relace
 plugins-permissions = Oprávnění: { $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
@@ -82,6 +87,9 @@ plugins-asks-nothing = Nepracuje s relacemi ani s worktree
 plugins-where = Kde běží
 plugins-where-everywhere = V aplikaci a na všech pracovních serverech
 plugins-where-app = Jen v aplikaci
+plugins-where-hub = V aplikaci a na serveru Gasho
+plugins-where-hub-and-everywhere = V aplikaci, na serveru Gasho a na všech pracovních serverech
+plugins-where-unknown = Může běžet i mimo aplikaci
 plugins-open-settings = Otevřít nastavení tohoto pluginu
 plugins-enabled-at-once = Po instalaci se hned zapne.
 plugins-detail-installing = Instaluje se…
@@ -130,3 +138,30 @@ plugins-failed-why = { $failed } { $why }
 plugins-is-missing = Plugin není nainstalovaný.
 plugins-is-disabled = Plugin je vypnutý.
 plugins-api-unsupported = Tato verze API pluginů není podporovaná.
+
+## Its part that runs in the app, a component of WebAssembly, and the views it draws (src/app_part.rs, src/ui/plugin_view.rs)
+
+plugins-part-none = Tento plugin nemá žádnou komponentu, která běží v aplikaci (app).
+plugins-part-newer-api = Toto Gasho umí spouštět část „app“ jen u pluginů pro API { $api } nebo starší (tento plugin je pro { $wanted }).
+plugins-part-disabled = Plugin { $name } je vypnutý.
+plugins-part-unavailable = Na tomto počítači nelze část „app“ spustit.
+plugins-part-no-wasmtime = Nepodařilo se připravit wasmtime: { $error }
+plugins-part-no-thread = Nelze spustit vlákno pluginu: { $error }
+plugins-part-no-runtime = Nelze připravit běhové prostředí pluginu: { $error }
+plugins-part-stopped = Plugin se zastavil.
+plugins-part-panicked = Plugin byl zastaven, protože při jeho běhu nastal problém v Gasho.
+plugins-part-failed = Něco se nepovedlo. Podrobnosti najdete v logu Gasho.
+plugins-component-not-started = Komponentu se nepodařilo spustit: { $error }
+plugins-component-wrong-shape = Komponenta nemá správnou podobu: { $error }
+plugins-component-too-large = Komponenta je příliš velká ({ $size } B).
+plugins-component-unread = Komponentu se nepodařilo přečíst: { $error }
+plugins-call-no-answer = Server Gasho neodpověděl.
+plugins-call-not-sent = Odeslání na server Gasho se nezdařilo.
+plugins-call-bad-json = Hodnota není JSON.
+plugins-log-call = { $name }: { $method }
+plugins-view-missing = Toto zobrazení už neexistuje. Otevřete ho znovu.
+plugins-view-unknown-part = Tato verze Gasho neumí tento prvek zobrazit
+plugins-view-bad-tree = Strom zobrazení nemá správnou podobu.
+plugins-view-no-part = Část pluginu, která toto zobrazení vykresluje, teď neběží.
+plugins-view-timed-out = Trvalo to příliš dlouho, proto bylo zpracování zastaveno.
+plugins-view-session = Relace { $id }

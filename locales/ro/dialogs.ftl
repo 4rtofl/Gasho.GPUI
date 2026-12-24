@@ -214,3 +214,8 @@ dialogs-menu-account-cvp = CVP activat
 dialogs-menu-account-cvp-note = Afișează „CVP” lângă numele modelului în sesiunile Opus, Sonnet și Mythos
 dialogs-menu-account-remove = Elimină…
 dialogs-menu-account-logout = Ieși din cont…
+
+## Before a button of a plugin's view does what it does
+
+dialogs-plugin-button-title = Confirmare
+dialogs-plugin-button-yes = Continuă

@@ -158,3 +158,8 @@ dialogs-menu-account-cvp = เปิดใช้ CVP
 dialogs-menu-account-cvp-note = แสดง “CVP” ข้างชื่อโมเดลของเซสชัน Opus, Sonnet และ Mythos
 dialogs-menu-account-remove = นำออก…
 dialogs-menu-account-logout = ออกจากระบบ…
+
+## Before a button of a plugin's view does what it does
+
+dialogs-plugin-button-title = ยืนยัน
+dialogs-plugin-button-yes = ดำเนินการต่อ

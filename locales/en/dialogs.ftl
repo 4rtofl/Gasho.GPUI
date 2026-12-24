@@ -227,3 +227,9 @@ dialogs-menu-account-cvp-note = Show “CVP” by the model name of Opus, Sonnet
 # Of an API connection.
 dialogs-menu-account-remove = Remove…
 dialogs-menu-account-logout = Log out…
+
+## Before a button of a plugin's view does what it does
+
+# The title and the button, for one that has no text of its own.
+dialogs-plugin-button-title = Confirm
+dialogs-plugin-button-yes = Continue

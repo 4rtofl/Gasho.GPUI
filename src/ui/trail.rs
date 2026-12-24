@@ -110,10 +110,6 @@ impl Root {
 
     /// Back to the place left last, or forward to the one gone back from last.
     pub(super) fn travel(&mut self, way: Way, cx: &mut Context<Self>) {
-        // A launch from the home holds the screen where it is.
-        if self.home_launch_busy() {
-            return;
-        }
         let Some(from) = self.place() else {
             return;
         };

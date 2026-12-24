@@ -42,6 +42,26 @@ app-hub-outdated = เซิร์ฟเวอร์ Gasho (gasho-hub) เก่
 app-outdated = แอป GPUI (gasho-gpui) เก่ากว่าเซิร์ฟเวอร์ Gasho บางส่วนจึงอาจทำงานไม่ถูกต้อง โปรดอัปเดตแอป GPUI
 app-open-devices = เปิดหน้าอุปกรณ์
 app-open-releases = เปิดหน้ารีลีสของแอป GPUI
+app-list-unread-newer = อ่านรายการใหม่จากเซิร์ฟเวอร์ Gasho (gasho-hub) ไม่ได้ รายการที่แสดงอยู่คือรายการก่อนหน้า บางส่วนจึงไม่เป็นปัจจุบัน
+app-list-unread-first = อ่านรายการจากเซิร์ฟเวอร์ Gasho (gasho-hub) ไม่ได้ จึงแสดงเครื่องรันงานและเซสชันไม่ได้
+app-list-unread-update = { $told } โปรดอัปเดตแอป GPUI และเซิร์ฟเวอร์ Gasho เป็นเวอร์ชันล่าสุด
+app-list-unread = อ่านรายการไม่ได้
+
+## Over the page: a newer version of the app (src/ui/update_band.rs)
+
+app-update-available = มี { $app } { $version } แล้ว
+app-update-start = อัปเดตและเปิดอีกครั้ง
+app-update-by-hand = มี { $app } { $version } แล้ว อัปเดตจากที่นี่ไม่ได้ ให้อัปเดตด้วยวิธีเดียวกับตอนที่ติดตั้ง
+app-update-move-app = มี { $app } { $version } แล้ว ถ้าต้องการอัปเดตจากที่นี่ ให้ย้าย { $app }.app ไปยังโฟลเดอร์แอปพลิเคชัน แล้วเปิดอีกครั้ง
+app-update-downloading = กำลังดาวน์โหลดเวอร์ชัน { $version } ({ $percent }%)
+app-update-checking = กำลังตรวจสอบเวอร์ชัน { $version }…
+app-update-ready = เวอร์ชัน { $version } พร้อมแล้ว ถ้าเปิดแอปอีกครั้ง ข้อความที่ยังไม่ได้ส่ง และการแก้ไขไฟล์ที่ยังไม่ได้บันทึก จะหายไป
+app-update-leave = เปิดอีกครั้ง
+app-update-leaving = กำลังเปิดอีกครั้งด้วยเวอร์ชัน { $version }…
+app-update-failed = อัปเดตเป็นเวอร์ชัน { $version } ไม่ได้ ยังใช้เวอร์ชันปัจจุบันต่อได้ { $why }
+app-update-again = ลองอีกครั้ง
+app-update-did-not-start = เวอร์ชัน { $version } เปิดไม่ขึ้น จึงย้อนกลับเป็นเวอร์ชันก่อนหน้า { $this } แล้ว
+app-update-not-put = แทนที่แอปด้วยเวอร์ชัน { $version } ไม่ได้ จึงเปิดอีกครั้งด้วยเวอร์ชัน { $this } ตามเดิม
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
 
@@ -118,6 +138,7 @@ app-register-folder-in-menu = เพิ่มโฟลเดอร์นี้�
 
 app-send-failed = ส่งไม่ได้
 app-not-sent = ส่งไม่ได้
+app-sent-unknown-why = ไม่ทราบว่าส่งไปแล้วหรือไม่ { $why }
 app-sent-unknown = การเชื่อมต่อกับเซิร์ฟเวอร์ Gasho ขาดหาย พรอมต์จึงอาจยังไม่ได้ส่ง พรอมต์ที่ไปถึงระหว่างที่ Claude ทำงาน จะแสดงในบทสนทนา หลังจากทำงานเสร็จ ถ้าไม่แสดง ให้นำกลับมาใส่ช่องข้อความ แล้วส่งอีกครั้ง
 app-sent-unknown-unread = การเชื่อมต่อกับเซิร์ฟเวอร์ Gasho ขาดหาย พรอมต์จึงอาจยังไม่ได้ส่ง พรอมต์ที่ไปถึงระหว่างที่ Claude ทำงาน จะแสดงในบทสนทนา หลังจากทำงานเสร็จ เลื่อนขึ้นเพื่อโหลดบทสนทนา ในช่วงที่ขาดการเชื่อมต่อ ถ้าไม่มีในนั้นด้วย ให้นำกลับมาใส่ช่องข้อความ แล้วส่งอีกครั้ง
 app-task-not-stopped = หยุดไม่ได้
@@ -194,6 +215,7 @@ app-desktop-comment = แอปเนทีฟของ { $name }
 
 app-config-no-place = ระบุตำแหน่งของไฟล์การตั้งค่าไม่ได้ (ตั้งค่า { $variable })
 app-config-failed = อ่านหรือเขียนไฟล์การตั้งค่าไม่ได้: { $error }
+app-settings-not-kept = บันทึกการตั้งค่าไม่ได้ { $why }
 
 ## Errors of gasho-hub's answers (src/hub.rs)
 
@@ -211,6 +233,8 @@ app-hub-odd-answer = คำตอบจาก { $path } ไม่ใช่รู
 app-hub-not-ok = { $path } ส่งกลับ ok: false
 app-hub-not-json = คำตอบจาก { $path } ไม่ใช่ JSON ที่มี { "{" }"hub"{ "}" }
 app-hub-not-url = hub ใน { $path } ไม่ใช่ URL: { $value }
+app-hub-redirect-not-followed = { $path } เปลี่ยนเส้นทางไปที่อื่น แต่แอปนี้จะไม่สลับไปโดยอัตโนมัติ ถ้าย้ายเซิร์ฟเวอร์แล้ว ให้ลงทะเบียนใหม่ด้วย URL ใหม่
+app-hub-not-followed = { $path } ชี้ไปที่ { $hub } แต่แอปนี้จะไม่สลับไปโดยอัตโนมัติ ถ้าย้ายเซิร์ฟเวอร์แล้ว ให้ลงทะเบียนใหม่ด้วย URL ใหม่
 app-hub-no-cookie = คำตอบของเซิร์ฟเวอร์ Gasho ไม่มีคุกกี้ gasho_device
 app-hub-refused-too-often = ลองหลายครั้งเกินไป โปรดรอสักสองสามนาที แล้วป้อนรหัสอีกครั้ง
 app-hub-refused-code = รหัสไม่ถูกต้อง ถูกใช้ไปแล้ว หรือหมดอายุแล้ว
@@ -228,8 +252,35 @@ app-hub-save-cut = บันทึกไฟล์ได้ไม่ครบ: { 
 app-hub-save-not-placed = วางไฟล์ในตำแหน่งที่จะบันทึกไม่ได้: { $error }
 app-hub-no-temporary = สร้างไฟล์ชั่วคราวไม่ได้
 app-hub-no-temporary-why = สร้างไฟล์ชั่วคราวไม่ได้: { $error }
+app-hub-no-connection = เชื่อมต่อกับ gasho-hub ไม่ได้: { $error }
+app-hub-component-refused = ดาวน์โหลดคอมโพเนนต์ไม่ได้ ({ $status })
+app-hub-component-refused-why = ดาวน์โหลดคอมโพเนนต์ไม่ได้ ({ $status }): { $why }
+app-hub-component-failed = ดาวน์โหลดคอมโพเนนต์ไม่ได้: { $error }
 
-## Errors of the connection to gasho-hub (src/ws.rs)
+## Errors of the app's own updates (src/self_update/, src/hub.rs)
+
+app-update-busy = มีการอัปเดตอื่นกำลังทำงานอยู่ โปรดรอจนกว่าจะเสร็จ
+app-update-unreachable = เชื่อมต่อกับแหล่งดาวน์โหลดไม่ได้: { $error }
+app-update-status = แหล่งดาวน์โหลดส่งกลับ { $status }
+app-update-answer-unread = อ่านคำตอบจากแหล่งดาวน์โหลดไม่ได้: { $error }
+app-update-cut = การดาวน์โหลดขาดกลางคัน: { $error }
+app-update-no-folder = สร้างโฟลเดอร์สำหรับการอัปเดตไม่ได้: { $error }
+app-update-no-lock = ขอล็อกสำหรับการอัปเดตไม่ได้: { $error }
+app-update-not-written = บันทึกไฟล์ที่ดาวน์โหลดไม่ได้: { $error }
+app-update-wrong-size = { $file } มีขนาด { $came } B แต่แหล่งดาวน์โหลดระบุไว้ { $told } B
+app-update-wrong-sha256 = SHA-256 ของ { $file } ไม่ตรงกับที่แหล่งดาวน์โหลดระบุไว้
+app-update-not-unpacked = แตกไฟล์ { $file } ไม่ได้: { $error }
+app-update-bad-path = ในไฟล์บีบอัดมีลิงก์ หรือมีพาธที่ชี้ออกไปนอกไฟล์: { $path }
+app-update-without-app = ไม่มีแอปนี้ใน { $file }
+app-update-no-program = ไม่มีโปรแกรมที่รันได้ในไฟล์บีบอัด
+app-update-not-run = รันเวอร์ชันใหม่ไม่ได้: { $error }
+app-update-run-failed = รันเวอร์ชันใหม่ไม่ได้ ({ $status })
+app-update-says-nothing = เวอร์ชันใหม่ไม่ได้บอกว่าเป็นแอปใด
+app-update-says-unread = อ่านคำตอบของเวอร์ชันใหม่ไม่ได้
+app-update-other-app = ในไฟล์บีบอัดเป็น { $found } ไม่ใช่ { $told }
+app-update-not-started = เริ่มโปรเซสอัปเดตไม่ได้: { $error }
+
+## Errors of the connection to gasho-hub (src/ws/)
 
 app-ws-url = เชื่อมต่อกับ { $url } ไม่ได้: { $error }
 app-ws-cookie = ใส่โทเค็นที่บันทึกไว้ลงในคุกกี้ไม่ได้
@@ -240,5 +291,14 @@ app-ws-ping = gasho-hub ไม่ตอบ ping
 app-ws-closed = gasho-hub ปิดการเชื่อมต่อ
 app-ws-closed-code = gasho-hub ปิดการเชื่อมต่อ ({ $code })
 app-ws-closed-why = gasho-hub ปิดการเชื่อมต่อ ({ $code }: { $reason })
+app-ws-cut = การเชื่อมต่อกับ gasho-hub ขาดหาย
 app-ws-kind = รอการเชื่อมต่อชนิดนี้ไม่ได้
 app-ws-address = ไม่พบที่อยู่ของ { $host }
+
+## Errors of the page the app is in, on the web (src/web_host.rs)
+
+app-page-no-host = หน้าเว็บไม่มี gashoHost
+app-page-version = เวอร์ชันของ gashoHost ไม่ตรงกัน (หน้าเว็บ: { $page }, แอปนี้: { $app })
+app-page-stopped = แอปหยุดทำงาน: { $error }
+app-page-no-reason = หน้าเว็บไม่ได้บอกสาเหตุ
+app-page-no-answer = หน้าเว็บไม่ตอบกลับ

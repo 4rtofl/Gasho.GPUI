@@ -45,6 +45,7 @@ reactions-resume-undecided = 언제 무엇을 할지 정하면 켤 수 있습니
 reactions-run-now = 지금 실행
 reactions-run-undecided = 언제 무엇을 할지 정하면 실행할 수 있습니다
 reactions-run-needs-pr = PR 브랜치의 worktree에서 실행되는 Reaction이라, 대상 PR 없이는 지금 실행할 수 없습니다
+reactions-run-needs-session = 중지된 세션의 폴더에서 실행되는 Reaction이라, 대상 세션 없이는 지금 실행할 수 없습니다
 reactions-edit = 이름과 이모지 변경
 reactions-delete-note = 대화도 삭제됩니다.
 
@@ -72,9 +73,14 @@ reactions-when-comment = { $repo }의 이슈나 PR에 댓글이 달리면
 reactions-when-review-request = { $repo }의 PR에 리뷰가 요청되면
 reactions-when-days = 매주 { $days }요일 { $time }
 reactions-when-every-day = 매일 { $time }
+reactions-when-stopped-question = 세션이 질문을 남기고 중지되면
+reactions-when-stopped-ended = 세션이 턴을 마치면
+reactions-when-stopped-either = 세션이 질문을 남기고 중지되거나 턴을 마치면
+reactions-when-stopped = 세션이 중지되면
 reactions-when-unknown = 이 버전의 Gasho에서 읽을 수 없는 트리거
 reactions-side-by-side = { $before }, { $next }
 reactions-worktree-of-pr = PR 브랜치의 worktree
+reactions-folder-of-stopped = 중지된 세션의 폴더
 
 ## The conditions on it, listed after reactions-conditions
 
@@ -91,6 +97,10 @@ reactions-if-comment-by = { $author }의 댓글
 reactions-requested-of = { $reviewer }에게 요청
 reactions-requested-of-me = 나에게 요청
 reactions-pr-of = { $author }의 PR
+reactions-if-session-in = { $folder } 안의 세션
+reactions-if-question = 질문에 ‘{ $body }’ 포함
+reactions-if-last-reply = 마지막 응답에 ‘{ $body }’ 포함
+reactions-if-question-or-reply = 질문이나 마지막 응답에 ‘{ $body }’ 포함
 
 ## The event that ran it
 
@@ -98,6 +108,9 @@ reactions-event-review = 리뷰
 reactions-event-checks = CI 종료
 reactions-event-comment = 댓글
 reactions-event-review-request = 리뷰 요청
+reactions-event-question = 세션의 질문
+reactions-event-turn-ended = 턴 종료
+reactions-event-stopped = 세션 중지
 reactions-event-schedule = 예약 시간: { $time }
 reactions-event-manual = 직접 실행
 reactions-event = { $kind }: { $what }

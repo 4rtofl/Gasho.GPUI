@@ -45,6 +45,7 @@ reactions-resume-undecided = เปิดใช้ได้ เมื่อก�
 reactions-run-now = รันเลย
 reactions-run-undecided = รันได้ เมื่อกำหนดแล้วว่าจะทำอะไรเมื่อไร
 reactions-run-needs-pr = Reaction นี้รันใน worktree ของแบรนช์ของ PR จึงรันตอนนี้ไม่ได้ เพราะไม่มี PR ให้รัน
+reactions-run-needs-session = Reaction นี้รันในโฟลเดอร์ของเซสชันที่หยุด จึงรันตอนนี้ไม่ได้ เพราะไม่มีเซสชันที่หยุดให้รัน
 reactions-edit = เปลี่ยนชื่อและอีโมจิ
 reactions-delete-note = บทสนทนาจะถูกลบด้วย
 
@@ -72,9 +73,14 @@ reactions-when-comment = เมื่อ Issue หรือ PR ใน { $repo } 
 reactions-when-review-request = เมื่อมีการขอรีวิว PR ใน { $repo }
 reactions-when-days = ทุกวัน { $days } เวลา { $time }
 reactions-when-every-day = ทุกวัน เวลา { $time }
+reactions-when-stopped-question = เมื่อเซสชันหยุดเพื่อถามคำถาม
+reactions-when-stopped-ended = เมื่อเซสชันทำงานจบรอบ
+reactions-when-stopped-either = เมื่อเซสชันหยุดเพื่อถามคำถาม หรือทำงานจบรอบ
+reactions-when-stopped = เมื่อเซสชันหยุด
 reactions-when-unknown = ทริกเกอร์ที่ Gasho เวอร์ชันนี้อ่านไม่ได้
 reactions-side-by-side = { $before }, { $next }
 reactions-worktree-of-pr = worktree ของแบรนช์ของ PR
+reactions-folder-of-stopped = โฟลเดอร์ของเซสชันที่หยุด
 
 ## The conditions on it, listed after reactions-conditions
 
@@ -91,6 +97,10 @@ reactions-if-comment-by = คอมเมนต์โดย { $author }
 reactions-requested-of = ขอรีวิวจาก { $reviewer }
 reactions-requested-of-me = ขอรีวิวจากคุณ
 reactions-pr-of = PR ของ { $author }
+reactions-if-session-in = เซสชันใน { $folder }
+reactions-if-question = คำถามมี “{ $body }”
+reactions-if-last-reply = คำตอบล่าสุดมี “{ $body }”
+reactions-if-question-or-reply = คำถามหรือคำตอบล่าสุดมี “{ $body }”
 
 ## The event that ran it
 
@@ -98,6 +108,9 @@ reactions-event-review = รีวิว
 reactions-event-checks = CI เสร็จ
 reactions-event-comment = คอมเมนต์
 reactions-event-review-request = คำขอรีวิว
+reactions-event-question = คำถามจากเซสชัน
+reactions-event-turn-ended = จบรอบ
+reactions-event-stopped = เซสชันหยุด
 reactions-event-schedule = ตามเวลา { $time }
 reactions-event-manual = รันด้วยตนเอง
 reactions-event = { $kind }: { $what }

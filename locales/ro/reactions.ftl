@@ -45,6 +45,7 @@ reactions-resume-undecided = Îl puteți activa după ce stabiliți ce face și 
 reactions-run-now = Rulează acum
 reactions-run-undecided = Îl puteți rula după ce stabiliți ce face și când
 reactions-run-needs-pr = Acest Reaction rulează în worktree-ul ramurii unui PR, așa că nu poate rula acum fără un PR
+reactions-run-needs-session = Acest Reaction rulează în folderul unei sesiuni care s-a oprit, așa că nu poate rula acum fără o sesiune oprită
 reactions-edit = Modifică numele și emoji-ul
 reactions-delete-note = Se șterge și conversația lui.
 
@@ -72,9 +73,14 @@ reactions-when-comment = Când un issue sau un PR din { $repo } primește un com
 reactions-when-review-request = Când se cere o recenzie pentru un PR din { $repo }
 reactions-when-days = În fiecare { $days } la { $time }
 reactions-when-every-day = Zilnic la { $time }
+reactions-when-stopped-question = Când o sesiune se oprește pentru a pune o întrebare
+reactions-when-stopped-ended = Când o sesiune își termină runda
+reactions-when-stopped-either = Când o sesiune se oprește pentru a pune o întrebare sau își termină runda
+reactions-when-stopped = Când o sesiune se oprește
 reactions-when-unknown = Un declanșator pe care această versiune Gasho nu îl poate citi
 reactions-side-by-side = { $before }, { $next }
 reactions-worktree-of-pr = Worktree-ul ramurii PR-ului
+reactions-folder-of-stopped = Folderul sesiunii care s-a oprit
 
 ## The conditions on it, listed after reactions-conditions
 
@@ -91,6 +97,10 @@ reactions-if-comment-by = comentariu de la { $author }
 reactions-requested-of = cerere către { $reviewer }
 reactions-requested-of-me = cerere către mine
 reactions-pr-of = PR de la { $author }
+reactions-if-session-in = sesiune din { $folder }
+reactions-if-question = întrebarea conține „{ $body }”
+reactions-if-last-reply = ultimul răspuns conține „{ $body }”
+reactions-if-question-or-reply = întrebarea sau ultimul răspuns conține „{ $body }”
 
 ## The event that ran it
 
@@ -98,6 +108,9 @@ reactions-event-review = Recenzie
 reactions-event-checks = CI terminat
 reactions-event-comment = Comentariu
 reactions-event-review-request = Cerere de recenzie
+reactions-event-question = Întrebare de la o sesiune
+reactions-event-turn-ended = Rundă terminată
+reactions-event-stopped = Sesiune oprită
 reactions-event-schedule = Program: { $time }
 reactions-event-manual = Rulat manual
 reactions-event = { $kind }: { $what }

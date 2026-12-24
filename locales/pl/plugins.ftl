@@ -63,6 +63,11 @@ plugins-may-remove-worktree = Usuwanie worktree
 plugins-may-notification = Odbieranie powiadomień z sesji
 plugins-may-terminal = Otwieranie terminali
 plugins-may-process = Uruchamianie poleceń
+plugins-may-github-read = Odczytywanie danych z GitHub
+plugins-may-github-write = Zapisywanie danych w GitHub
+plugins-may-files-read = Odczytywanie plików w repozytoriach
+plugins-may-session-read = Odczytywanie rozmów w sesjach
+plugins-may-session-ask = Zadawanie pytań w kopii sesji
 plugins-permissions = Uprawnienia: { $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
@@ -84,6 +89,9 @@ plugins-asks-nothing = Nie wykonuje działań na sesjach ani worktree
 plugins-where = Gdzie działa
 plugins-where-everywhere = W aplikacji i na każdym serwerze roboczym
 plugins-where-app = Tylko w aplikacji
+plugins-where-hub = W aplikacji i na serwerze Gasho
+plugins-where-hub-and-everywhere = W aplikacji, na serwerze Gasho i na każdym serwerze roboczym
+plugins-where-unknown = Może działać także poza aplikacją
 plugins-open-settings = Otwórz ustawienia tej wtyczki
 plugins-enabled-at-once = Włącza się od razu po zainstalowaniu.
 plugins-detail-installing = Instalowanie…
@@ -132,3 +140,30 @@ plugins-failed-why = { $failed } { $why }
 plugins-is-missing = Wtyczka nie jest zainstalowana.
 plugins-is-disabled = Wtyczka jest wyłączona.
 plugins-api-unsupported = Ta wersja API wtyczek nie jest obsługiwana.
+
+## Its part that runs in the app, a component of WebAssembly, and the views it draws (src/app_part.rs, src/ui/plugin_view.rs)
+
+plugins-part-none = Ta wtyczka nie ma komponentu, który działa w aplikacji (app).
+plugins-part-newer-api = To Gasho może uruchamiać część „app” wtyczek dla API { $api } lub starszego (ta wtyczka używa { $wanted }).
+plugins-part-disabled = Wtyczka { $name } jest wyłączona.
+plugins-part-unavailable = Na tej maszynie nie można uruchomić części „app”.
+plugins-part-no-wasmtime = Nie udało się przygotować wasmtime: { $error }
+plugins-part-no-thread = Nie można uruchomić wątku wtyczki: { $error }
+plugins-part-no-runtime = Nie można przygotować środowiska uruchomieniowego wtyczki: { $error }
+plugins-part-stopped = Wtyczka przestała działać.
+plugins-part-panicked = Wtyczka została zatrzymana, ponieważ podczas jej wykonywania wystąpił problem w Gasho.
+plugins-part-failed = Coś poszło nie tak. Szczegóły są w dzienniku Gasho.
+plugins-component-not-started = Nie udało się uruchomić komponentu: { $error }
+plugins-component-wrong-shape = Komponent ma nieprawidłową postać: { $error }
+plugins-component-too-large = Komponent jest za duży ({ $size } B).
+plugins-component-unread = Nie udało się odczytać komponentu: { $error }
+plugins-call-no-answer = Serwer Gasho nie odpowiedział.
+plugins-call-not-sent = Nie udało się wysłać danych do serwera Gasho.
+plugins-call-bad-json = Wartość nie jest w formacie JSON.
+plugins-log-call = { $name }: { $method }
+plugins-view-missing = Tego widoku już nie ma. Otwórz go ponownie.
+plugins-view-unknown-part = Ta wersja Gasho nie potrafi wyświetlić tego elementu
+plugins-view-bad-tree = Drzewo widoku ma nieprawidłową postać.
+plugins-view-no-part = Część wtyczki, która wyświetla ten widok, teraz nie działa.
+plugins-view-timed-out = Trwało to zbyt długo, więc zostało zatrzymane.
+plugins-view-session = Sesja { $id }

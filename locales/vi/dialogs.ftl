@@ -158,3 +158,8 @@ dialogs-menu-account-cvp = Đã bật CVP
 dialogs-menu-account-cvp-note = Hiện “CVP” bên cạnh tên mô hình trong các phiên Opus, Sonnet và Mythos
 dialogs-menu-account-remove = Gỡ…
 dialogs-menu-account-logout = Đăng xuất…
+
+## Before a button of a plugin's view does what it does
+
+dialogs-plugin-button-title = Xác nhận
+dialogs-plugin-button-yes = Tiếp tục

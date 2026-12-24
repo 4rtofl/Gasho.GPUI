@@ -150,6 +150,14 @@ clone-lost-registering-server = Le serveur d’exécution a perdu sa connexion a
 clone-lost-registering-hint = Absent de la liste de la barre latérale ? { $register }
 clone-lost-registering-server-hint = Toujours absent de la liste de la barre latérale après la reconnexion du serveur d’exécution ? { $register }
 
+## A folder made, a clone and a session started from a form closed since, at the top of the window (src/ui/unanswered.rs)
+
+clone-left-folder-made = Dossier créé : { $path }
+clone-left-folder-not-made = Impossible de créer le dossier : { $why }
+clone-left-cloned = Dépôt cloné : { $path }
+clone-left-not-cloned = Échec du clonage : { $why }
+clone-left-needs-trust = Claude Code demande si vous faites confiance à ce dossier. Démarrez à nouveau la session pour répondre.
+
 ## The panel that adds a repository, beside the worktrees' title
 
 clone-add = Ajouter un dépôt

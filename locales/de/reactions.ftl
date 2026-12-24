@@ -45,6 +45,7 @@ reactions-resume-undecided = Kann eingeschaltet werden, sobald feststeht, was si
 reactions-run-now = Jetzt ausführen
 reactions-run-undecided = Kann ausgeführt werden, sobald feststeht, was sie wann tut
 reactions-run-needs-pr = Diese Reaction läuft im Worktree des Branches eines PRs und kann ohne PR nicht jetzt ausgeführt werden
+reactions-run-needs-session = Diese Reaction läuft im Ordner einer angehaltenen Sitzung und kann ohne eine solche Sitzung nicht jetzt ausgeführt werden
 reactions-edit = Namen und Emoji ändern
 reactions-delete-note = Auch die Unterhaltung wird gelöscht.
 
@@ -72,9 +73,14 @@ reactions-when-comment = Wenn ein Issue oder PR in { $repo } einen Kommentar erh
 reactions-when-review-request = Wenn bei einem PR in { $repo } ein Review angefordert wird
 reactions-when-days = Wöchentlich { $days } um { $time }
 reactions-when-every-day = Täglich um { $time }
+reactions-when-stopped-question = Wenn eine Sitzung mit einer Frage anhält
+reactions-when-stopped-ended = Wenn eine Sitzung ihre Runde beendet
+reactions-when-stopped-either = Wenn eine Sitzung mit einer Frage anhält oder ihre Runde beendet
+reactions-when-stopped = Wenn eine Sitzung anhält
 reactions-when-unknown = Ein Auslöser, den diese Version von Gasho nicht lesen kann
 reactions-side-by-side = { $before }, { $next }
 reactions-worktree-of-pr = Der Worktree des PR-Branches
+reactions-folder-of-stopped = Der Ordner der angehaltenen Sitzung
 
 ## The conditions on it, listed after reactions-conditions
 
@@ -91,6 +97,10 @@ reactions-if-comment-by = Kommentar von { $author }
 reactions-requested-of = Anfrage an { $reviewer }
 reactions-requested-of-me = Anfrage an Sie
 reactions-pr-of = PR von { $author }
+reactions-if-session-in = Sitzung in { $folder }
+reactions-if-question = Frage enthält „{ $body }“
+reactions-if-last-reply = letzte Antwort enthält „{ $body }“
+reactions-if-question-or-reply = Frage oder letzte Antwort enthält „{ $body }“
 
 ## The event that ran it
 
@@ -98,6 +108,9 @@ reactions-event-review = Review
 reactions-event-checks = CI fertig
 reactions-event-comment = Kommentar
 reactions-event-review-request = Review-Anfrage
+reactions-event-question = Frage einer Sitzung
+reactions-event-turn-ended = Runde beendet
+reactions-event-stopped = Sitzung angehalten
 reactions-event-schedule = Zeitplan: { $time }
 reactions-event-manual = Manuell ausgeführt
 reactions-event = { $kind }: { $what }

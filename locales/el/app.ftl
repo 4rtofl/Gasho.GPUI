@@ -42,6 +42,26 @@ app-hub-outdated = Ο διακομιστής Gasho (gasho-hub) είναι παλ
 app-outdated = Η εφαρμογή GPUI (gasho-gpui) είναι παλαιότερη από τον διακομιστή Gasho και ορισμένα πράγματα δεν θα λειτουργούν σωστά. Ενημερώστε την εφαρμογή GPUI.
 app-open-devices = Άνοιγμα οθόνης «Συσκευές»
 app-open-releases = Άνοιγμα εκδόσεων της εφαρμογής GPUI
+app-list-unread-newer = Δεν ήταν δυνατή η ανάγνωση της νέας λίστας από τον διακομιστή Gasho (gasho-hub). Εμφανίζεται η προηγούμενη λίστα, οπότε ορισμένα στοιχεία δεν είναι ενημερωμένα.
+app-list-unread-first = Δεν ήταν δυνατή η ανάγνωση της λίστας από τον διακομιστή Gasho (gasho-hub), οπότε δεν μπορούν να εμφανιστούν οι διακομιστές εργασίας και οι συνεδρίες.
+app-list-unread-update = { $told } Ενημερώστε την εφαρμογή GPUI και τον διακομιστή Gasho στις πιο πρόσφατες εκδόσεις.
+app-list-unread = Δεν ήταν δυνατή η ανάγνωση της λίστας.
+
+## Over the page: a newer version of the app (src/ui/update_band.rs)
+
+app-update-available = Διαθέσιμη ενημέρωση: { $app } { $version }.
+app-update-start = Ενημέρωση και επανεκκίνηση
+app-update-by-hand = Διαθέσιμη ενημέρωση: { $app } { $version }. Η ενημέρωση δεν μπορεί να γίνει από εδώ, οπότε ενημερώστε την εφαρμογή με τον ίδιο τρόπο που την εγκαταστήσατε.
+app-update-move-app = Διαθέσιμη ενημέρωση: { $app } { $version }. Για να ενημερώσετε την εφαρμογή από εδώ, μετακινήστε το { $app }.app στον φάκελο «Εφαρμογές» και ανοίξτε το ξανά.
+app-update-downloading = Λήψη της έκδοσης { $version } ({ $percent }%)
+app-update-checking = Έλεγχος της έκδοσης { $version }…
+app-update-ready = Η έκδοση { $version } είναι έτοιμη. Με την επανεκκίνηση θα χαθούν το κείμενο που δεν έχετε στείλει και οι αλλαγές σε αρχεία που δεν έχετε αποθηκεύσει.
+app-update-leave = Επανεκκίνηση
+app-update-leaving = Επανεκκίνηση με την έκδοση { $version }…
+app-update-failed = Δεν ήταν δυνατή η ενημέρωση στην έκδοση { $version }. Μπορείτε να συνεχίσετε με την τρέχουσα έκδοση. { $why }
+app-update-again = Επανάληψη
+app-update-did-not-start = Η έκδοση { $version } δεν ξεκίνησε, οπότε έγινε επαναφορά στην προηγούμενη έκδοση, { $this }.
+app-update-not-put = Δεν ήταν δυνατή η εγκατάσταση της έκδοσης { $version }, οπότε η εφαρμογή άνοιξε ξανά με την έκδοση { $this }.
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
 
@@ -118,6 +138,7 @@ app-register-folder-in-menu = Μπορείτε να προσθέσετε αυτ�
 
 app-send-failed = Η αποστολή απέτυχε
 app-not-sent = Η αποστολή απέτυχε.
+app-sent-unknown-why = Δεν είναι γνωστό αν στάλθηκε. { $why }
 app-sent-unknown = Η σύνδεση με τον διακομιστή Gasho χάθηκε, οπότε η προτροπή σας ίσως δεν στάλθηκε. Μια προτροπή που φτάνει ενώ εργάζεται το Claude εμφανίζεται στη συνομιλία μόλις ολοκληρωθεί η εργασία. Αν δεν εμφανιστεί, επαναφέρετέ την στο πλαίσιο μηνύματος και στείλτε την ξανά.
 app-sent-unknown-unread = Η σύνδεση με τον διακομιστή Gasho χάθηκε, οπότε η προτροπή σας ίσως δεν στάλθηκε. Μια προτροπή που φτάνει ενώ εργάζεται το Claude εμφανίζεται στη συνομιλία μόλις ολοκληρωθεί η εργασία. Κάντε κύλιση προς τα πάνω για να φορτωθούν όσα ειπώθηκαν όσο δεν υπήρχε σύνδεση. Αν δεν είναι ούτε εκεί, επαναφέρετέ την στο πλαίσιο μηνύματος και στείλτε την ξανά.
 app-task-not-stopped = Η διακοπή απέτυχε.
@@ -203,6 +224,7 @@ app-desktop-comment = Η εγγενής εφαρμογή του { $name }
 
 app-config-no-place = Δεν είναι δυνατό να βρεθεί η θέση του αρχείου ρυθμίσεων (ορίστε τη μεταβλητή { $variable })
 app-config-failed = Δεν είναι δυνατή η ανάγνωση ή η εγγραφή του αρχείου ρυθμίσεων: { $error }
+app-settings-not-kept = Δεν ήταν δυνατή η αποθήκευση των ρυθμίσεων. { $why }
 
 ## Errors of gasho-hub's answers (src/hub.rs)
 
@@ -220,6 +242,8 @@ app-hub-odd-answer = Η απάντηση από το { $path } δεν έχει �
 app-hub-not-ok = Το { $path } επέστρεψε ok: false
 app-hub-not-json = Η απάντηση από το { $path } δεν είναι JSON με { "{" }"hub"{ "}" }
 app-hub-not-url = Το hub στο { $path } δεν είναι URL: { $value }
+app-hub-redirect-not-followed = Η εφαρμογή δεν μεταβαίνει αυτόματα στη διεύθυνση όπου ανακατευθύνει το { $path }. Αν μεταφέρατε τον διακομιστή, καταχωρίστε ξανά αυτή τη συσκευή με το νέο URL.
+app-hub-not-followed = Η εφαρμογή δεν μεταβαίνει αυτόματα στο { $hub }, στο οποίο παραπέμπει το { $path }. Αν μεταφέρατε τον διακομιστή, καταχωρίστε ξανά αυτή τη συσκευή με το νέο URL.
 app-hub-no-cookie = Η απάντηση του διακομιστή Gasho δεν έχει cookie gasho_device
 app-hub-refused-too-often = Έγιναν πάρα πολλές προσπάθειες. Περιμένετε λίγα λεπτά και πληκτρολογήστε ξανά τον κωδικό.
 app-hub-refused-code = Ο κωδικός είναι λανθασμένος, έχει ήδη χρησιμοποιηθεί ή έχει λήξει.
@@ -237,8 +261,35 @@ app-hub-save-cut = Δεν ήταν δυνατή η αποθήκευση ολόκ
 app-hub-save-not-placed = Δεν ήταν δυνατή η τοποθέτηση του αρχείου στη θέση αποθήκευσης: { $error }
 app-hub-no-temporary = Δεν ήταν δυνατή η δημιουργία προσωρινού αρχείου
 app-hub-no-temporary-why = Δεν ήταν δυνατή η δημιουργία προσωρινού αρχείου: { $error }
+app-hub-no-connection = Δεν είναι δυνατή η σύνδεση με το gasho-hub: { $error }
+app-hub-component-refused = Δεν ήταν δυνατή η λήψη του component ({ $status })
+app-hub-component-refused-why = Δεν ήταν δυνατή η λήψη του component ({ $status }): { $why }
+app-hub-component-failed = Δεν ήταν δυνατή η λήψη του component: { $error }
 
-## Errors of the connection to gasho-hub (src/ws.rs)
+## Errors of the app's own updates (src/self_update/, src/hub.rs)
+
+app-update-busy = Υπάρχει άλλη ενημέρωση σε εξέλιξη. Περιμένετε να ολοκληρωθεί.
+app-update-unreachable = Δεν είναι δυνατή η σύνδεση με τον ιστότοπο λήψης: { $error }
+app-update-status = Ο ιστότοπος λήψης επέστρεψε { $status }
+app-update-answer-unread = Δεν είναι δυνατή η ανάγνωση της απάντησης του ιστότοπου λήψης: { $error }
+app-update-cut = Η λήψη διακόπηκε: { $error }
+app-update-no-folder = Δεν είναι δυνατή η δημιουργία φακέλου για την ενημέρωση: { $error }
+app-update-no-lock = Δεν είναι δυνατό το κλείδωμα για την ενημέρωση: { $error }
+app-update-not-written = Δεν είναι δυνατή η αποθήκευση του αρχείου που λήφθηκε: { $error }
+app-update-wrong-size = Το { $file } έχει μέγεθος { $came } B, αλλά ο ιστότοπος λήψης αναφέρει { $told } B
+app-update-wrong-sha256 = Το SHA-256 του { $file } δεν ταιριάζει με αυτό που αναφέρει ο ιστότοπος λήψης
+app-update-not-unpacked = Δεν είναι δυνατή η αποσυμπίεση του { $file }: { $error }
+app-update-bad-path = Το συμπιεσμένο αρχείο περιέχει σύνδεσμο ή διαδρομή που οδηγεί έξω από αυτό: { $path }
+app-update-without-app = Το { $file } δεν περιέχει αυτή την εφαρμογή
+app-update-no-program = Το συμπιεσμένο αρχείο δεν περιέχει πρόγραμμα που μπορεί να εκτελεστεί
+app-update-not-run = Δεν είναι δυνατή η εκτέλεση της νέας έκδοσης: { $error }
+app-update-run-failed = Δεν είναι δυνατή η εκτέλεση της νέας έκδοσης ({ $status })
+app-update-says-nothing = Η νέα έκδοση δεν αναφέρει ποια εφαρμογή είναι
+app-update-says-unread = Δεν είναι δυνατή η ανάγνωση της απάντησης της νέας έκδοσης
+app-update-other-app = Το συμπιεσμένο αρχείο περιέχει { $found }, όχι { $told }
+app-update-not-started = Δεν είναι δυνατή η έναρξη της διεργασίας ενημέρωσης: { $error }
+
+## Errors of the connection to gasho-hub (src/ws/)
 
 app-ws-url = Δεν είναι δυνατή η σύνδεση με το { $url }: { $error }
 app-ws-cookie = Δεν είναι δυνατή η τοποθέτηση του αποθηκευμένου token σε cookie
@@ -249,5 +300,14 @@ app-ws-ping = Το gasho-hub δεν απαντά στα ping
 app-ws-closed = Το gasho-hub έκλεισε τη σύνδεση
 app-ws-closed-code = Το gasho-hub έκλεισε τη σύνδεση ({ $code })
 app-ws-closed-why = Το gasho-hub έκλεισε τη σύνδεση ({ $code }: { $reason })
+app-ws-cut = Η σύνδεση με το gasho-hub χάθηκε
 app-ws-kind = Δεν είναι δυνατή η αναμονή σε αυτό το είδος σύνδεσης
 app-ws-address = Δεν βρέθηκε διεύθυνση για το { $host }
+
+## Errors of the page the app is in, on the web (src/web_host.rs)
+
+app-page-no-host = Η σελίδα δεν έχει gashoHost
+app-page-version = Οι εκδόσεις του gashoHost δεν ταιριάζουν (σελίδα: { $page }, αυτή η εφαρμογή: { $app })
+app-page-stopped = Η εφαρμογή σταμάτησε: { $error }
+app-page-no-reason = Η σελίδα δεν ανέφερε την αιτία
+app-page-no-answer = Η σελίδα δεν απάντησε

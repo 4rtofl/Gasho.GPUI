@@ -45,6 +45,7 @@ reactions-resume-undecided = यह क्या करेगा और कब, 
 reactions-run-now = अभी चलाएँ
 reactions-run-undecided = यह क्या करेगा और कब, यह तय होने पर ही इसे चलाया जा सकता है
 reactions-run-needs-pr = यह Reaction PR की ब्रांच के worktree में चलता है, इसलिए PR के बिना इसे अभी नहीं चलाया जा सकता
+reactions-run-needs-session = यह Reaction रुके हुए सेशन के फ़ोल्डर में चलता है, इसलिए रुके हुए सेशन के बिना इसे अभी नहीं चलाया जा सकता
 reactions-edit = नाम और इमोजी बदलें
 reactions-delete-note = इसकी बातचीत भी मिट जाएगी।
 
@@ -72,9 +73,14 @@ reactions-when-comment = जब { $repo } के किसी इश्यू �
 reactions-when-review-request = जब { $repo } के किसी PR पर रिव्यू का अनुरोध आए
 reactions-when-days = हर { $days } को { $time } बजे
 reactions-when-every-day = हर दिन { $time } बजे
+reactions-when-stopped-question = जब कोई सेशन सवाल पूछकर रुके
+reactions-when-stopped-ended = जब कोई सेशन अपना टर्न पूरा करे
+reactions-when-stopped-either = जब कोई सेशन सवाल पूछकर रुके या अपना टर्न पूरा करे
+reactions-when-stopped = जब कोई सेशन रुके
 reactions-when-unknown = ऐसा ट्रिगर जिसे Gasho का यह वर्शन नहीं पढ़ सकता
 reactions-side-by-side = { $before }, { $next }
 reactions-worktree-of-pr = PR की ब्रांच का worktree
+reactions-folder-of-stopped = रुके हुए सेशन का फ़ोल्डर
 
 ## The conditions on it, listed after reactions-conditions
 
@@ -91,6 +97,10 @@ reactions-if-comment-by = { $author } का कमेंट
 reactions-requested-of = { $reviewer } से अनुरोध
 reactions-requested-of-me = आपसे अनुरोध
 reactions-pr-of = { $author } का PR
+reactions-if-session-in = { $folder } में मौजूद सेशन
+reactions-if-question = सवाल में “{ $body }” हो
+reactions-if-last-reply = आखिरी जवाब में “{ $body }” हो
+reactions-if-question-or-reply = सवाल या आखिरी जवाब में “{ $body }” हो
 
 ## The event that ran it
 
@@ -98,6 +108,9 @@ reactions-event-review = रिव्यू
 reactions-event-checks = CI पूरा हुआ
 reactions-event-comment = कमेंट
 reactions-event-review-request = रिव्यू का अनुरोध
+reactions-event-question = सेशन का सवाल
+reactions-event-turn-ended = टर्न पूरा हुआ
+reactions-event-stopped = सेशन रुका
 reactions-event-schedule = शेड्यूल: { $time }
 reactions-event-manual = मैन्युअल रूप से चलाया गया
 reactions-event = { $kind }: { $what }

@@ -144,6 +144,14 @@ clone-lost-registering-server = Máy chủ làm việc đã mất kết nối v�
 clone-lost-registering-hint = Không thấy trong danh sách của thanh bên? { $register }
 clone-lost-registering-server-hint = Vẫn không thấy trong danh sách của thanh bên sau khi máy chủ làm việc kết nối lại? { $register }
 
+## A folder made, a clone and a session started from a form closed since, at the top of the window (src/ui/unanswered.rs)
+
+clone-left-folder-made = Đã tạo thư mục: { $path }
+clone-left-folder-not-made = Không thể tạo thư mục: { $why }
+clone-left-cloned = Đã clone vào { $path }
+clone-left-not-cloned = Không thể clone: { $why }
+clone-left-needs-trust = Claude Code đang hỏi bạn có tin cậy thư mục này không. Hãy bắt đầu lại phiên để trả lời.
+
 ## The panel that adds a repository, beside the worktrees' title
 
 clone-add = Thêm kho lưu trữ

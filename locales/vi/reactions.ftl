@@ -45,6 +45,7 @@ reactions-resume-undecided = Bạn có thể bật khi đã quyết định Reac
 reactions-run-now = Chạy ngay
 reactions-run-undecided = Bạn có thể chạy khi đã quyết định Reaction làm gì và khi nào
 reactions-run-needs-pr = Reaction này chạy trong worktree của nhánh PR, nên không thể chạy ngay khi chưa có PR
+reactions-run-needs-session = Reaction này chạy trong thư mục của phiên đã dừng, nên không thể chạy ngay khi chưa có phiên nào như vậy
 reactions-edit = Đổi tên và emoji
 reactions-delete-note = Cuộc trò chuyện cũng sẽ bị xóa.
 
@@ -72,9 +73,14 @@ reactions-when-comment = Khi một issue hoặc PR trong { $repo } có bình lu�
 reactions-when-review-request = Khi có yêu cầu review trên một PR trong { $repo }
 reactions-when-days = { $days } hằng tuần lúc { $time }
 reactions-when-every-day = Hằng ngày lúc { $time }
+reactions-when-stopped-question = Khi một phiên dừng vì có câu hỏi
+reactions-when-stopped-ended = Khi một phiên kết thúc lượt
+reactions-when-stopped-either = Khi một phiên dừng vì có câu hỏi hoặc kết thúc lượt
+reactions-when-stopped = Khi một phiên dừng
 reactions-when-unknown = Điều kiện kích hoạt mà phiên bản Gasho này không đọc được
 reactions-side-by-side = { $before }, { $next }
 reactions-worktree-of-pr = Worktree của nhánh PR
+reactions-folder-of-stopped = Thư mục của phiên đã dừng
 
 ## The conditions on it, listed after reactions-conditions
 
@@ -91,6 +97,10 @@ reactions-if-comment-by = bình luận của { $author }
 reactions-requested-of = yêu cầu { $reviewer } review
 reactions-requested-of-me = yêu cầu bạn review
 reactions-pr-of = PR của { $author }
+reactions-if-session-in = phiên trong { $folder }
+reactions-if-question = câu hỏi có “{ $body }”
+reactions-if-last-reply = phản hồi cuối cùng có “{ $body }”
+reactions-if-question-or-reply = câu hỏi hoặc phản hồi cuối cùng có “{ $body }”
 
 ## The event that ran it
 
@@ -98,6 +108,9 @@ reactions-event-review = Review
 reactions-event-checks = CI kết thúc
 reactions-event-comment = Bình luận
 reactions-event-review-request = Yêu cầu review
+reactions-event-question = Câu hỏi của phiên
+reactions-event-turn-ended = Lượt kết thúc
+reactions-event-stopped = Phiên đã dừng
 reactions-event-schedule = Theo lịch: { $time }
 reactions-event-manual = Chạy thủ công
 reactions-event = { $kind }: { $what }

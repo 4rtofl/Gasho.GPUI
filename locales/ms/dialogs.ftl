@@ -158,3 +158,8 @@ dialogs-menu-account-cvp = CVP didayakan
 dialogs-menu-account-cvp-note = Paparkan “CVP” di sebelah nama model bagi sesi Opus, Sonnet dan Mythos
 dialogs-menu-account-remove = Alih keluar…
 dialogs-menu-account-logout = Log keluar…
+
+## Before a button of a plugin's view does what it does
+
+dialogs-plugin-button-title = Sahkan
+dialogs-plugin-button-yes = Teruskan

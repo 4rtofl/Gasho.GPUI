@@ -56,6 +56,11 @@ plugins-may-remove-worktree = Radera worktrees
 plugins-may-notification = Ta emot notiser från sessioner
 plugins-may-terminal = Öppna terminaler
 plugins-may-process = Köra kommandon
+plugins-may-github-read = Läsa från GitHub
+plugins-may-github-write = Skriva till GitHub
+plugins-may-files-read = Läsa filer i repon
+plugins-may-session-read = Läsa konversationer i sessioner
+plugins-may-session-ask = Ställa frågor i en kopia av en session
 plugins-permissions = Behörigheter: { $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
@@ -77,6 +82,9 @@ plugins-asks-nothing = Styr inte sessioner eller worktrees
 plugins-where = Var det körs
 plugins-where-everywhere = I appen och på alla arbetsservrar
 plugins-where-app = Bara i appen
+plugins-where-hub = I appen och på Gasho-servern
+plugins-where-hub-and-everywhere = I appen, på Gasho-servern och på alla arbetsservrar
+plugins-where-unknown = Kan även köras utanför appen
 plugins-open-settings = Öppna tilläggets inställningar
 plugins-enabled-at-once = Tillägget aktiveras så snart det har installerats.
 plugins-detail-installing = Installerar…
@@ -125,3 +133,30 @@ plugins-failed-why = { $failed } { $why }
 plugins-is-missing = Tillägget är inte installerat.
 plugins-is-disabled = Tillägget är inaktiverat.
 plugins-api-unsupported = Den här versionen av tilläggs-API:et stöds inte.
+
+## Its part that runs in the app, a component of WebAssembly, and the views it draws (src/app_part.rs, src/ui/plugin_view.rs)
+
+plugins-part-none = Det här tillägget har ingen komponent (app) som körs i appen.
+plugins-part-newer-api = Den här versionen av Gasho kan köra appdelar för tilläggs-API { $api } eller tidigare (det här tillägget är gjort för { $wanted }).
+plugins-part-disabled = { $name } är inaktiverat.
+plugins-part-unavailable = Appdelar kan inte köras på den här maskinen.
+plugins-part-no-wasmtime = Kunde inte förbereda wasmtime: { $error }
+plugins-part-no-thread = Kan inte starta tilläggets tråd: { $error }
+plugins-part-no-runtime = Kan inte förbereda tilläggets körmiljö: { $error }
+plugins-part-stopped = Tillägget har stoppats.
+plugins-part-panicked = Tillägget stoppades eftersom ett problem uppstod när Gasho körde det.
+plugins-part-failed = Något gick fel. Mer information finns i Gashos logg.
+plugins-component-not-started = Kunde inte starta komponenten: { $error }
+plugins-component-wrong-shape = Komponenten har fel format: { $error }
+plugins-component-too-large = Komponenten är för stor ({ $size } byte).
+plugins-component-unread = Kunde inte läsa komponenten: { $error }
+plugins-call-no-answer = Gasho-servern svarade inte.
+plugins-call-not-sent = Kunde inte skicka till Gasho-servern.
+plugins-call-bad-json = Värdet är inte JSON.
+plugins-log-call = { $name }: { $method }
+plugins-view-missing = Den här vyn finns inte längre. Öppna den igen.
+plugins-view-unknown-part = Den här versionen av Gasho kan inte visa det här elementet
+plugins-view-bad-tree = Vyns trädstruktur har fel format.
+plugins-view-no-part = Den del av tillägget som visar den här vyn körs inte just nu.
+plugins-view-timed-out = Det tog för lång tid och stoppades därför.
+plugins-view-session = Session { $id }

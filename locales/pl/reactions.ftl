@@ -45,6 +45,7 @@ reactions-resume-undecided = Można ją włączyć, gdy będzie ustalone, co ma 
 reactions-run-now = Uruchom teraz
 reactions-run-undecided = Można ją uruchomić, gdy będzie ustalone, co ma robić i kiedy
 reactions-run-needs-pr = Ta Reaction działa w worktree gałęzi PR, więc nie można jej teraz uruchomić bez PR
+reactions-run-needs-session = Ta Reaction działa w folderze zatrzymanej sesji, więc nie można jej teraz uruchomić bez takiej sesji
 reactions-edit = Zmień nazwę i emoji
 reactions-delete-note = Usuwa też rozmowę.
 
@@ -72,9 +73,14 @@ reactions-when-comment = Gdy zgłoszenie lub PR w { $repo } otrzyma komentarz
 reactions-when-review-request = Gdy pojawi się prośba o recenzję PR w { $repo }
 reactions-when-days = Co tydzień: { $days } o { $time }
 reactions-when-every-day = Codziennie o { $time }
+reactions-when-stopped-question = Gdy sesja zatrzyma się z pytaniem
+reactions-when-stopped-ended = Gdy sesja zakończy turę
+reactions-when-stopped-either = Gdy sesja zatrzyma się z pytaniem lub zakończy turę
+reactions-when-stopped = Gdy sesja się zatrzyma
 reactions-when-unknown = Wyzwalacz, którego ta wersja Gasho nie potrafi odczytać
 reactions-side-by-side = { $before }, { $next }
 reactions-worktree-of-pr = Worktree gałęzi PR
+reactions-folder-of-stopped = Folder zatrzymanej sesji
 
 ## The conditions on it, listed after reactions-conditions
 
@@ -91,6 +97,10 @@ reactions-if-comment-by = komentarz od { $author }
 reactions-requested-of = prośba do { $reviewer }
 reactions-requested-of-me = prośba do Ciebie
 reactions-pr-of = PR od { $author }
+reactions-if-session-in = sesja w { $folder }
+reactions-if-question = pytanie zawiera „{ $body }”
+reactions-if-last-reply = ostatnia odpowiedź zawiera „{ $body }”
+reactions-if-question-or-reply = pytanie lub ostatnia odpowiedź zawiera „{ $body }”
 
 ## The event that ran it
 
@@ -98,6 +108,9 @@ reactions-event-review = Recenzja
 reactions-event-checks = Koniec CI
 reactions-event-comment = Komentarz
 reactions-event-review-request = Prośba o recenzję
+reactions-event-question = Pytanie w sesji
+reactions-event-turn-ended = Koniec tury
+reactions-event-stopped = Zatrzymanie sesji
 reactions-event-schedule = Harmonogram: { $time }
 reactions-event-manual = Uruchomiono ręcznie
 reactions-event = { $kind }: { $what }

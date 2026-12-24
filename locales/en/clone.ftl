@@ -166,6 +166,14 @@ clone-lost-registering-server = The working server lost its connection to the Ga
 clone-lost-registering-hint = Not in the sidebar’s list? { $register }
 clone-lost-registering-server-hint = Still not in the sidebar’s list after the working server is connected again? { $register }
 
+## A folder made, a clone and a session started from a form closed since, at the top of the window (src/ui/unanswered.rs)
+
+clone-left-folder-made = Created the folder: { $path }
+clone-left-folder-not-made = Couldn’t create the folder: { $why }
+clone-left-cloned = Cloned it to { $path }
+clone-left-not-cloned = Couldn’t clone it: { $why }
+clone-left-needs-trust = Claude Code is asking whether you trust the folder. Start the session again to answer.
+
 ## The panel that adds a repository, beside the worktrees' title
 
 clone-add = Add repository

@@ -42,6 +42,26 @@ app-hub-outdated = Pelayan Gasho (gasho-hub) lebih lama daripada aplikasi ini, j
 app-outdated = Aplikasi GPUI (gasho-gpui) lebih lama daripada pelayan Gasho, jadi sesetengah ciri tidak akan berfungsi dengan betul. Kemas kini aplikasi GPUI.
 app-open-devices = Buka Peranti
 app-open-releases = Buka halaman keluaran aplikasi GPUI
+app-list-unread-newer = Tidak dapat membaca senarai baharu daripada pelayan Gasho (gasho-hub). Senarai yang dipaparkan ialah senarai sebelumnya, jadi sebahagiannya sudah usang.
+app-list-unread-first = Tidak dapat membaca senarai daripada pelayan Gasho (gasho-hub), jadi pelayan kerja dan sesi tidak dapat dipaparkan.
+app-list-unread-update = { $told } Kemas kini aplikasi GPUI dan pelayan Gasho kepada versi terkini.
+app-list-unread = Tidak dapat membaca senarai.
+
+## Over the page: a newer version of the app (src/ui/update_band.rs)
+
+app-update-available = { $app } { $version } kini tersedia.
+app-update-start = Kemas kini dan buka semula
+app-update-by-hand = { $app } { $version } kini tersedia. Aplikasi ini tidak boleh dikemas kini dari sini, jadi kemas kini dengan cara yang sama seperti semasa anda memasangnya.
+app-update-move-app = { $app } { $version } kini tersedia. Untuk mengemas kini dari sini, pindahkan { $app }.app ke folder Aplikasi, kemudian buka semula.
+app-update-downloading = Memuat turun versi { $version } ({ $percent }%)
+app-update-checking = Menyemak versi { $version }…
+app-update-ready = Versi { $version } sudah sedia. Jika anda membuka semula aplikasi, teks yang belum dihantar dan perubahan fail yang belum disimpan akan hilang.
+app-update-leave = Buka semula
+app-update-leaving = Membuka semula dengan versi { $version }…
+app-update-failed = Tidak dapat mengemas kini kepada versi { $version }. Anda boleh terus menggunakan versi semasa. { $why }
+app-update-again = Cuba lagi
+app-update-did-not-start = Versi { $version } tidak dapat dimulakan, jadi versi sebelumnya, { $this }, dikembalikan.
+app-update-not-put = Tidak dapat menggantikan aplikasi dengan versi { $version }, jadi aplikasi dibuka semula dengan versi { $this }.
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
 
@@ -118,6 +138,7 @@ app-register-folder-in-menu = Anda boleh menambah folder ini melalui “Urus rep
 
 app-send-failed = Tidak dapat menghantarnya
 app-not-sent = Tidak dapat menghantarnya.
+app-sent-unknown-why = Tidak pasti sama ada gesaan anda telah dihantar. { $why }
 app-sent-unknown = Sambungan ke pelayan Gasho terputus, jadi gesaan anda mungkin tidak dihantar. Gesaan yang tiba semasa Claude bekerja akan muncul dalam perbualan setelah kerja selesai. Jika tidak muncul, letakkannya semula dalam kotak mesej dan hantar sekali lagi.
 app-sent-unknown-unread = Sambungan ke pelayan Gasho terputus, jadi gesaan anda mungkin tidak dihantar. Gesaan yang tiba semasa Claude bekerja akan muncul dalam perbualan setelah kerja selesai. Tatal ke atas untuk memuatkan perbualan yang berlaku semasa sambungan terputus. Jika tiada di situ juga, letakkannya semula dalam kotak mesej dan hantar sekali lagi.
 app-task-not-stopped = Tidak dapat menghentikannya.
@@ -194,6 +215,7 @@ app-desktop-comment = Aplikasi natif { $name }
 
 app-config-no-place = Tidak dapat menentukan lokasi fail tetapan (tetapkan { $variable })
 app-config-failed = Tidak dapat membaca atau menulis fail tetapan: { $error }
+app-settings-not-kept = Tidak dapat menyimpan tetapan. { $why }
 
 ## Errors of gasho-hub's answers (src/hub.rs)
 
@@ -211,6 +233,8 @@ app-hub-odd-answer = Jawapan daripada { $path } bukan dalam bentuk jawapan pelay
 app-hub-not-ok = { $path } memulangkan ok: false
 app-hub-not-json = Jawapan daripada { $path } bukan JSON dengan { "{" }"hub"{ "}" }
 app-hub-not-url = Nilai hub dalam { $path } bukan URL: { $value }
+app-hub-redirect-not-followed = { $path } mengubah hala ke alamat lain, tetapi aplikasi ini tidak bertukar ke alamat itu secara automatik. Jika anda telah memindahkan pelayan, daftar semula dengan URL baharu.
+app-hub-not-followed = Aplikasi ini tidak bertukar secara automatik ke { $hub }, yang ditunjukkan oleh { $path }. Jika anda telah memindahkan pelayan, daftar semula dengan URL baharu.
 app-hub-no-cookie = Jawapan pelayan Gasho tidak mengandungi kuki gasho_device
 app-hub-refused-too-often = Terlalu banyak percubaan. Tunggu beberapa minit, kemudian masukkan kod sekali lagi.
 app-hub-refused-code = Kod ini salah, sudah digunakan atau sudah tamat tempoh.
@@ -228,8 +252,35 @@ app-hub-save-cut = Tidak dapat menyimpan keseluruhan fail: { $error }
 app-hub-save-not-placed = Tidak dapat meletakkan fail di lokasi simpanannya: { $error }
 app-hub-no-temporary = Tidak dapat mencipta fail sementara
 app-hub-no-temporary-why = Tidak dapat mencipta fail sementara: { $error }
+app-hub-no-connection = Tidak dapat menyambung ke gasho-hub: { $error }
+app-hub-component-refused = Tidak dapat memuat turun komponen ({ $status })
+app-hub-component-refused-why = Tidak dapat memuat turun komponen ({ $status }): { $why }
+app-hub-component-failed = Tidak dapat memuat turun komponen: { $error }
 
-## Errors of the connection to gasho-hub (src/ws.rs)
+## Errors of the app's own updates (src/self_update/, src/hub.rs)
+
+app-update-busy = Kemas kini lain sedang dijalankan. Tunggu sehingga selesai.
+app-update-unreachable = Tidak dapat menyambung ke laman muat turun: { $error }
+app-update-status = Laman muat turun memulangkan { $status }
+app-update-answer-unread = Tidak dapat membaca jawapan daripada laman muat turun: { $error }
+app-update-cut = Muat turun terputus: { $error }
+app-update-no-folder = Tidak dapat mencipta folder untuk kemas kini: { $error }
+app-update-no-lock = Tidak dapat memperoleh penguncian untuk kemas kini: { $error }
+app-update-not-written = Tidak dapat menyimpan fail yang dimuat turun: { $error }
+app-update-wrong-size = Saiz { $file } ialah { $came } B, tetapi laman muat turun menyatakan { $told } B
+app-update-wrong-sha256 = SHA-256 bagi { $file } tidak sepadan dengan nilai yang diberikan oleh laman muat turun
+app-update-not-unpacked = Tidak dapat mengekstrak { $file }: { $error }
+app-update-bad-path = Arkib mengandungi pautan, atau laluan yang menghala ke luar arkib: { $path }
+app-update-without-app = { $file } tidak mengandungi aplikasi ini
+app-update-no-program = Arkib tidak mengandungi program yang boleh dijalankan
+app-update-not-run = Tidak dapat menjalankan versi baharu: { $error }
+app-update-run-failed = Tidak dapat menjalankan versi baharu ({ $status })
+app-update-says-nothing = Versi baharu tidak menyatakan identiti aplikasinya
+app-update-says-unread = Tidak dapat membaca jawapan daripada versi baharu
+app-update-other-app = Arkib mengandungi { $found }, bukan { $told }
+app-update-not-started = Tidak dapat memulakan proses kemas kini: { $error }
+
+## Errors of the connection to gasho-hub (src/ws/)
 
 app-ws-url = Tidak dapat menyambung ke { $url }: { $error }
 app-ws-cookie = Tidak dapat memasukkan token yang disimpan ke dalam kuki
@@ -240,5 +291,14 @@ app-ws-ping = gasho-hub tidak menjawab ping
 app-ws-closed = gasho-hub menutup sambungan
 app-ws-closed-code = gasho-hub menutup sambungan ({ $code })
 app-ws-closed-why = gasho-hub menutup sambungan ({ $code }: { $reason })
+app-ws-cut = Sambungan ke gasho-hub terputus
 app-ws-kind = Tidak dapat menunggu sambungan jenis ini
 app-ws-address = Tidak dapat menemui alamat untuk { $host }
+
+## Errors of the page the app is in, on the web (src/web_host.rs)
+
+app-page-no-host = Halaman tidak mempunyai gashoHost
+app-page-version = Versi gashoHost tidak sepadan (halaman: { $page }, aplikasi ini: { $app })
+app-page-stopped = Aplikasi terhenti: { $error }
+app-page-no-reason = Halaman tidak memberikan sebab
+app-page-no-answer = Halaman tidak menjawab

@@ -56,6 +56,11 @@ plugins-may-remove-worktree = worktree मिटाना
 plugins-may-notification = सेशन के नोटिफ़िकेशन पाना
 plugins-may-terminal = टर्मिनल खोलना
 plugins-may-process = कमांड चलाना
+plugins-may-github-read = GitHub से पढ़ना
+plugins-may-github-write = GitHub पर लिखना
+plugins-may-files-read = रिपॉज़िटरी की फ़ाइलें पढ़ना
+plugins-may-session-read = सेशन की बातचीत पढ़ना
+plugins-may-session-ask = सेशन की कॉपी में सवाल पूछना
 plugins-permissions = अनुमतियाँ: { $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
@@ -77,6 +82,9 @@ plugins-asks-nothing = सेशन या worktree पर कोई कार�
 plugins-where = कहाँ चलता है
 plugins-where-everywhere = ऐप में और हर वर्किंग सर्वर पर
 plugins-where-app = सिर्फ़ ऐप में
+plugins-where-hub = ऐप में और Gasho सर्वर पर
+plugins-where-hub-and-everywhere = ऐप में, Gasho सर्वर पर और हर वर्किंग सर्वर पर
+plugins-where-unknown = यह ऐप के बाहर भी चल सकता है
 plugins-open-settings = इस प्लगइन की सेटिंग खोलें
 plugins-enabled-at-once = इंस्टॉल होते ही यह चालू हो जाता है।
 plugins-detail-installing = इंस्टॉल हो रहा है…
@@ -125,3 +133,30 @@ plugins-failed-why = { $failed } { $why }
 plugins-is-missing = प्लगइन इंस्टॉल नहीं है।
 plugins-is-disabled = प्लगइन बंद है।
 plugins-api-unsupported = प्लगइन API के इस वर्शन का सपोर्ट नहीं है।
+
+## Its part that runs in the app, a component of WebAssembly, and the views it draws (src/app_part.rs, src/ui/plugin_view.rs)
+
+plugins-part-none = इस प्लगइन में ऐसा कोई कंपोनेंट (app) नहीं है जो ऐप में चलता हो।
+plugins-part-newer-api = यह Gasho प्लगइन API { $api } तक के app वाले हिस्से ही चला सकता है (इस प्लगइन के लिए { $wanted } चाहिए)।
+plugins-part-disabled = { $name } बंद है।
+plugins-part-unavailable = इस मशीन पर app वाले हिस्से नहीं चल सकते।
+plugins-part-no-wasmtime = wasmtime तैयार नहीं किया जा सका: { $error }
+plugins-part-no-thread = प्लगइन का थ्रेड शुरू नहीं किया जा सकता: { $error }
+plugins-part-no-runtime = प्लगइन चलाने की व्यवस्था नहीं बनाई जा सकती: { $error }
+plugins-part-stopped = प्लगइन रुक गया।
+plugins-part-panicked = प्लगइन चलाते समय Gasho में गड़बड़ी हुई, इसलिए प्लगइन को रोक दिया गया।
+plugins-part-failed = कोई गड़बड़ी हुई। ज़्यादा जानकारी के लिए Gasho का लॉग देखें।
+plugins-component-not-started = कंपोनेंट शुरू नहीं हो सका: { $error }
+plugins-component-wrong-shape = कंपोनेंट सही फ़ॉर्मैट में नहीं है: { $error }
+plugins-component-too-large = कंपोनेंट बहुत बड़ा है ({ $size } बाइट)।
+plugins-component-unread = कंपोनेंट नहीं पढ़ा जा सका: { $error }
+plugins-call-no-answer = Gasho सर्वर से जवाब नहीं मिला।
+plugins-call-not-sent = Gasho सर्वर को भेजा नहीं जा सका।
+plugins-call-bad-json = वैल्यू JSON नहीं है।
+plugins-log-call = { $name }: { $method }
+plugins-view-missing = यह व्यू अब मौजूद नहीं है। इसे फिर से खोलें।
+plugins-view-unknown-part = Gasho का यह वर्शन इस हिस्से को नहीं दिखा सकता
+plugins-view-bad-tree = व्यू का ट्री सही फ़ॉर्मैट में नहीं है।
+plugins-view-no-part = प्लगइन का जो हिस्सा यह स्क्रीन दिखाता है, वह अभी नहीं चल रहा है।
+plugins-view-timed-out = इसमें बहुत ज़्यादा समय लग रहा था, इसलिए इसे रोक दिया गया।
+plugins-view-session = सेशन { $id }

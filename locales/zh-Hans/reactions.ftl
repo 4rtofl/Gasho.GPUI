@@ -45,6 +45,7 @@ reactions-resume-undecided = 决定做什么、何时做之后，才能启用
 reactions-run-now = 立即运行
 reactions-run-undecided = 决定做什么、何时做之后，才能运行
 reactions-run-needs-pr = 此 Reaction 在 PR 分支的 worktree 中运行，没有对应的 PR，因此无法立即运行
+reactions-run-needs-session = 此 Reaction 在已停止的会话的文件夹中运行，没有对应的会话，因此无法立即运行
 reactions-edit = 更改名称和表情符号
 reactions-delete-note = 其对话也会一并删除。
 
@@ -72,9 +73,14 @@ reactions-when-comment = { $repo } 的 issue 或 PR 收到评论时
 reactions-when-review-request = { $repo } 的 PR 收到审查请求时
 reactions-when-days = 每{ $days } { $time }
 reactions-when-every-day = 每天 { $time }
+reactions-when-stopped-question = 会话因提问而停止时
+reactions-when-stopped-ended = 会话完成一轮时
+reactions-when-stopped-either = 会话因提问而停止或完成一轮时
+reactions-when-stopped = 会话停止时
 reactions-when-unknown = 此版本的 Gasho 无法识别的触发条件
 reactions-side-by-side = { $before }、{ $next }
 reactions-worktree-of-pr = PR 分支的 worktree
+reactions-folder-of-stopped = 已停止的会话的文件夹
 
 ## The conditions on it, listed after reactions-conditions
 
@@ -91,6 +97,10 @@ reactions-if-comment-by = { $author } 的评论
 reactions-requested-of = 请求 { $reviewer } 审查
 reactions-requested-of-me = 请求你审查
 reactions-pr-of = { $author } 的 PR
+reactions-if-session-in = { $folder } 中的会话
+reactions-if-question = 提问包含“{ $body }”
+reactions-if-last-reply = 最后一条回复包含“{ $body }”
+reactions-if-question-or-reply = 提问或最后一条回复包含“{ $body }”
 
 ## The event that ran it
 
@@ -98,6 +108,9 @@ reactions-event-review = 审查
 reactions-event-checks = CI 结束
 reactions-event-comment = 评论
 reactions-event-review-request = 审查请求
+reactions-event-question = 会话提问
+reactions-event-turn-ended = 轮次结束
+reactions-event-stopped = 会话停止
 reactions-event-schedule = 定时：{ $time }
 reactions-event-manual = 手动运行
 reactions-event = { $kind }：{ $what }

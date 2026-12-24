@@ -144,6 +144,14 @@ clone-lost-registering-server = 추가하는 동안 작업 서버와 Gasho 서�
 clone-lost-registering-hint = 사이드바 목록에 표시되지 않으면 { $register }
 clone-lost-registering-server-hint = 작업 서버가 다시 연결된 뒤에도 사이드바 목록에 표시되지 않으면 { $register }
 
+## A folder made, a clone and a session started from a form closed since, at the top of the window (src/ui/unanswered.rs)
+
+clone-left-folder-made = 폴더를 만들었습니다: { $path }
+clone-left-folder-not-made = 폴더를 만들지 못했습니다: { $why }
+clone-left-cloned = 복제했습니다: { $path }
+clone-left-not-cloned = 복제하지 못했습니다: { $why }
+clone-left-needs-trust = Claude Code가 이 폴더를 신뢰할지 묻고 있습니다. 세션을 다시 시작해 답변하세요.
+
 ## The panel that adds a repository, beside the worktrees' title
 
 clone-add = 저장소 추가

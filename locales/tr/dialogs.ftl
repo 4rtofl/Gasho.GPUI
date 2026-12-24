@@ -158,3 +158,8 @@ dialogs-menu-account-cvp = CVP etkin
 dialogs-menu-account-cvp-note = Opus, Sonnet ve Mythos oturumlarında model adının yanında “CVP” göster
 dialogs-menu-account-remove = Kaldır…
 dialogs-menu-account-logout = Çıkış yap…
+
+## Before a button of a plugin's view does what it does
+
+dialogs-plugin-button-title = Onayla
+dialogs-plugin-button-yes = Devam et

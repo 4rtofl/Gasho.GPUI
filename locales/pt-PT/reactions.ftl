@@ -45,6 +45,7 @@ reactions-resume-undecided = Pode ativá-la depois de decidir o que ela faz e qu
 reactions-run-now = Executar agora
 reactions-run-undecided = Pode executá-la depois de decidir o que ela faz e quando
 reactions-run-needs-pr = Esta Reaction corre na worktree do ramo de um PR, por isso não pode ser executada agora sem um PR
+reactions-run-needs-session = Esta Reaction corre na pasta da sessão que parou, por isso não pode ser executada agora sem essa sessão
 reactions-edit = Mudar o nome e o emoji
 reactions-delete-note = Também elimina a conversa.
 
@@ -72,9 +73,14 @@ reactions-when-comment = Quando uma issue ou um PR de { $repo } recebe um coment
 reactions-when-review-request = Quando é pedida uma revisão num PR de { $repo }
 reactions-when-days = Todas as semanas ({ $days }) às { $time }
 reactions-when-every-day = Todos os dias às { $time }
+reactions-when-stopped-question = Quando uma sessão para com uma pergunta
+reactions-when-stopped-ended = Quando uma sessão termina o turno
+reactions-when-stopped-either = Quando uma sessão para com uma pergunta ou termina o turno
+reactions-when-stopped = Quando uma sessão para
 reactions-when-unknown = Um acionador que esta versão do Gasho não consegue ler
 reactions-side-by-side = { $before }, { $next }
 reactions-worktree-of-pr = A worktree do ramo do PR
+reactions-folder-of-stopped = A pasta da sessão que parou
 
 ## The conditions on it, listed after reactions-conditions
 
@@ -91,6 +97,10 @@ reactions-if-comment-by = comentário de { $author }
 reactions-requested-of = pedida a { $reviewer }
 reactions-requested-of-me = pedida a si
 reactions-pr-of = PR de { $author }
+reactions-if-session-in = sessão em { $folder }
+reactions-if-question = a pergunta contém “{ $body }”
+reactions-if-last-reply = a última resposta contém “{ $body }”
+reactions-if-question-or-reply = a pergunta ou a última resposta contém “{ $body }”
 
 ## The event that ran it
 
@@ -98,6 +108,9 @@ reactions-event-review = Revisão
 reactions-event-checks = CI terminada
 reactions-event-comment = Comentário
 reactions-event-review-request = Pedido de revisão
+reactions-event-question = Pergunta da sessão
+reactions-event-turn-ended = Turno terminado
+reactions-event-stopped = Sessão parada
 reactions-event-schedule = Horário: { $time }
 reactions-event-manual = Executada manualmente
 reactions-event = { $kind }: { $what }

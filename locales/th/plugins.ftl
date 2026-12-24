@@ -53,6 +53,11 @@ plugins-may-remove-worktree = ลบ worktree
 plugins-may-notification = รับการแจ้งเตือนของเซสชัน
 plugins-may-terminal = เปิดเทอร์มินัล
 plugins-may-process = รันคำสั่ง
+plugins-may-github-read = อ่านจาก GitHub
+plugins-may-github-write = เขียนลง GitHub
+plugins-may-files-read = อ่านไฟล์ในรีโพ
+plugins-may-session-read = อ่านบทสนทนาของเซสชัน
+plugins-may-session-ask = ถามคำถามในสำเนาของเซสชัน
 plugins-permissions = สิทธิ์: { $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
@@ -74,6 +79,9 @@ plugins-asks-nothing = ไม่ทำอะไรกับเซสชันห
 plugins-where = ทำงานที่ไหน
 plugins-where-everywhere = ในแอปและในทุกเครื่องรันงาน
 plugins-where-app = ในแอปเท่านั้น
+plugins-where-hub = ในแอปและในเซิร์ฟเวอร์ Gasho
+plugins-where-hub-and-everywhere = ในแอป ในเซิร์ฟเวอร์ Gasho และในทุกเครื่องรันงาน
+plugins-where-unknown = อาจทำงานนอกแอปด้วย
 plugins-open-settings = เปิดการตั้งค่าของปลั๊กอินนี้
 plugins-enabled-at-once = เปิดใช้ทันทีที่ติดตั้ง
 plugins-detail-installing = กำลังติดตั้ง…
@@ -122,3 +130,30 @@ plugins-failed-why = { $failed } { $why }
 plugins-is-missing = ยังไม่ได้ติดตั้งปลั๊กอินนี้
 plugins-is-disabled = ปลั๊กอินนี้ปิดใช้อยู่
 plugins-api-unsupported = ไม่รองรับ API ปลั๊กอินเวอร์ชันนี้
+
+## Its part that runs in the app, a component of WebAssembly, and the views it draws (src/app_part.rs, src/ui/plugin_view.rs)
+
+plugins-part-none = ปลั๊กอินนี้ไม่มีคอมโพเนนต์ (app) ที่ทำงานในแอป
+plugins-part-newer-api = Gasho นี้รันส่วน app ได้ถึง API ปลั๊กอิน { $api } เท่านั้น (ปลั๊กอินนี้ต้องใช้ { $wanted })
+plugins-part-disabled = { $name } ปิดใช้อยู่
+plugins-part-unavailable = รันส่วน app ในเครื่องนี้ไม่ได้
+plugins-part-no-wasmtime = เตรียม wasmtime ไม่ได้: { $error }
+plugins-part-no-thread = เริ่มเธรดของปลั๊กอินไม่ได้: { $error }
+plugins-part-no-runtime = เตรียมระบบสำหรับรันปลั๊กอินไม่ได้: { $error }
+plugins-part-stopped = ปลั๊กอินหยุดทำงาน
+plugins-part-panicked = Gasho มีปัญหาในการรันปลั๊กอินนี้ จึงหยุดปลั๊กอินแล้ว
+plugins-part-failed = เกิดข้อผิดพลาด ดูรายละเอียดได้ใน log ของ Gasho
+plugins-component-not-started = เริ่มคอมโพเนนต์ไม่ได้: { $error }
+plugins-component-wrong-shape = รูปแบบของคอมโพเนนต์ไม่ถูกต้อง: { $error }
+plugins-component-too-large = คอมโพเนนต์ใหญ่เกินไป ({ $size } ไบต์)
+plugins-component-unread = อ่านคอมโพเนนต์ไม่ได้: { $error }
+plugins-call-no-answer = เซิร์ฟเวอร์ Gasho ไม่ตอบกลับ
+plugins-call-not-sent = ส่งไปยังเซิร์ฟเวอร์ Gasho ไม่ได้
+plugins-call-bad-json = ค่านี้ไม่ใช่ JSON
+plugins-log-call = { $name }: { $method }
+plugins-view-missing = ไม่มีมุมมองนี้แล้ว ให้เปิดอีกครั้ง
+plugins-view-unknown-part = Gasho เวอร์ชันนี้แสดงส่วนนี้ไม่ได้
+plugins-view-bad-tree = รูปแบบทรีของมุมมองไม่ถูกต้อง
+plugins-view-no-part = ส่วนของปลั๊กอินที่แสดงหน้าจอนี้ไม่ได้ทำงานอยู่
+plugins-view-timed-out = ใช้เวลานานเกินไป จึงหยุดแล้ว
+plugins-view-session = เซสชัน { $id }

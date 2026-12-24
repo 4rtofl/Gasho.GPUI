@@ -45,6 +45,7 @@ reactions-resume-undecided = Akkor kapcsolható be, ha eldőlt, mit tegyen és m
 reactions-run-now = Futtatás most
 reactions-run-undecided = Akkor futtatható, ha eldőlt, mit tegyen és mikor
 reactions-run-needs-pr = Ez a Reaction egy PR ágának worktree-jében fut, ezért PR nélkül most nem futtatható
+reactions-run-needs-session = Ez a Reaction egy megállt munkamenet mappájában fut, ezért ilyen munkamenet nélkül most nem futtatható
 reactions-edit = Név és emoji módosítása
 reactions-delete-note = A beszélgetése is törlődik.
 
@@ -72,9 +73,14 @@ reactions-when-comment = Ha megjegyzés érkezik egy issue-hoz vagy PR-hez itt: 
 reactions-when-review-request = Ha véleményezést kérnek egy PR-hez itt: { $repo }
 reactions-when-days = Hetente ({ $days }), { $time }
 reactions-when-every-day = Naponta, { $time }
+reactions-when-stopped-question = Ha egy munkamenet kérdéssel megáll
+reactions-when-stopped-ended = Ha egy munkamenet befejezi a fordulóját
+reactions-when-stopped-either = Ha egy munkamenet kérdéssel megáll, vagy befejezi a fordulóját
+reactions-when-stopped = Ha egy munkamenet megáll
 reactions-when-unknown = A Gasho ezen verziója nem ismeri ezt a kiváltó eseményt
 reactions-side-by-side = { $before }, { $next }
 reactions-worktree-of-pr = A PR ágának worktree-je
+reactions-folder-of-stopped = A megállt munkamenet mappája
 
 ## The conditions on it, listed after reactions-conditions
 
@@ -91,6 +97,10 @@ reactions-if-comment-by = megjegyzés szerzője: { $author }
 reactions-requested-of = felkért véleményező: { $reviewer }
 reactions-requested-of-me = Ön a felkért véleményező
 reactions-pr-of = a PR szerzője: { $author }
+reactions-if-session-in = munkamenet itt: { $folder }
+reactions-if-question = a kérdésben szerepel: „{ $body }”
+reactions-if-last-reply = az utolsó válaszban szerepel: „{ $body }”
+reactions-if-question-or-reply = a kérdésben vagy az utolsó válaszban szerepel: „{ $body }”
 
 ## The event that ran it
 
@@ -98,6 +108,9 @@ reactions-event-review = Véleményezés
 reactions-event-checks = CI vége
 reactions-event-comment = Megjegyzés
 reactions-event-review-request = Véleményezési kérés
+reactions-event-question = Munkamenet kérdése
+reactions-event-turn-ended = Forduló vége
+reactions-event-stopped = Munkamenet megállása
 reactions-event-schedule = Ütemezve: { $time }
 reactions-event-manual = Kézi futtatás
 reactions-event = { $kind }: { $what }

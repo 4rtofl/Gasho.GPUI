@@ -15,8 +15,8 @@ use serde_json::Value;
 
 use crate::{i18n, local_time};
 
-/// What starts an automation's session: an event on GitHub, or a time. `repo`: the repository on GitHub
-/// ("owner/name"). `author`: by this login only. `body`: whose text has this in it, as written.
+/// What starts an automation's session: an event on GitHub, a time, or a session that stopped. `repo`: the repository
+/// on GitHub ("owner/name"). `author`: by this login only. `body`: whose text has this in it, as written.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum AutomationTrigger {
@@ -50,12 +50,22 @@ pub enum AutomationTrigger {
         reviewer: Option<String>,
         author: Option<String>,
     },
+    /// A session that gasho-daemon started stopped, in the folder `folder` or below it (4rtofl/Gasho.Epic#1251).
+    /// `state`: this way only ("question" or "ended"). `body`: whose question, or last reply, has this in it. Told of
+    /// by Gasho Canary only ([`crate::trial::stopped_trigger`]).
+    Session {
+        #[serde(rename = "in")]
+        folder: String,
+        state: Option<String>,
+        body: Option<String>,
+    },
     /// One of a later gasho-daemon, which this app does not know.
     #[serde(other)]
     Unknown,
 }
 
-/// Where an automation starts its session: the worktree that has the pull request's branch checked out, or `path`.
+/// Where an automation starts its session: the worktree that has the pull request's branch checked out (of a session
+/// that stopped, that session's folder), or `path`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum AutomationFolder {
@@ -116,7 +126,7 @@ impl Automation {
     }
 
     /// Whether ▷ can run it now: defined, and in a folder of its own (the worktree of a pull request's branch needs
-    /// one, which ▷ has none of). A paused one runs too.
+    /// one, and the folder of a session that stopped such a session, which ▷ has none of). A paused one runs too.
     pub fn runs_by_hand(&self) -> bool {
         self.defined()
             .is_some_and(|(_, folder, _)| matches!(folder, AutomationFolder::Path { .. }))
@@ -167,12 +177,13 @@ pub fn month_day_time(at: f64, offset: i64) -> String {
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AutomationEvent {
-    /// "review", "checks", "comment", "schedule" or "reviewRequest".
+    /// "review", "checks", "comment", "schedule", "reviewRequest" or "session".
     pub kind: String,
     /// When it happened (ms since the epoch).
     pub at: f64,
     pub repo: Option<String>,
     pub number: Option<u64>,
+    /// The pull request's or the issue's, or the name of the session that stopped.
     pub title: Option<String>,
     /// The review's, comment's or pull request's page on GitHub.
     pub url: Option<String>,
@@ -180,7 +191,7 @@ pub struct AutomationEvent {
     pub author: Option<String>,
     /// For a reviewRequest: of whom the review was requested.
     pub reviewer: Option<String>,
-    /// A review's verdict, or how the checks ended.
+    /// A review's verdict, how the checks ended, or how a session stopped.
     pub state: Option<String>,
 }
 
@@ -298,6 +309,7 @@ pub fn trigger_text(trigger: &AutomationTrigger) -> String {
             }
             _ => filled("reactions-when-every-day", "time", at),
         },
+        AutomationTrigger::Session { state, .. } => i18n::text(crate::trial::stopped_trigger(state.as_deref())).into(),
         AutomationTrigger::Unknown => i18n::text("reactions-when-unknown").into(),
     }
 }
@@ -351,21 +363,27 @@ pub fn condition_texts(trigger: &AutomationTrigger) -> Vec<String> {
                 out.push(filled("reactions-pr-of", "author", author));
             }
         }
+        AutomationTrigger::Session { folder, state, body } => {
+            out = crate::trial::stopped_conditions(folder, state.as_deref(), body.as_deref());
+        }
         _ => {}
     }
     out
 }
 
 /// Where its session starts (gasho-web's `folderText`).
-pub fn folder_text(folder: &AutomationFolder) -> Cow<'_, str> {
-    match folder {
-        AutomationFolder::Path { path } => path.into(),
+pub fn folder_text(automation: &Automation) -> Cow<'_, str> {
+    match (&automation.folder, &automation.trigger) {
+        (None, _) => i18n::text("reactions-folder-undecided"),
+        (Some(AutomationFolder::Path { path }), _) => path.into(),
+        (_, Some(AutomationTrigger::Session { .. })) => i18n::text(crate::trial::STOPPED_FOLDER),
         _ => i18n::text("reactions-worktree-of-pr"),
     }
 }
 
 /// The event a run was for (gasho-web's `eventText`): 「レビュー #12 直す（approver・変更の要求）」, 「時刻 09:00」 (in
-/// the time `offset` seconds east of UTC), 「レビューの依頼 #12 直す（alice への依頼・bob の PR）」.
+/// the time `offset` seconds east of UTC), 「レビューの依頼 #12 直す（alice への依頼・bob の PR）」; of a session that
+/// stopped, as [`crate::trial::stopped_event`] says.
 pub fn event_text(event: &AutomationEvent, offset: i64) -> String {
     let kind = match event.kind.as_str() {
         "review" => i18n::text("reactions-event-review"),
@@ -380,6 +398,11 @@ pub fn event_text(event: &AutomationEvent, offset: i64) -> String {
         "manual" => return i18n::text("reactions-event-manual").into(),
         other => other.into(),
     };
+    if event.kind == "session"
+        && let Some(said) = crate::trial::stopped_event(event.state.as_deref(), event.title.as_deref())
+    {
+        return said;
+    }
     let what = [
         event.number.map(|n| format!("#{n}")),
         event.title.clone().filter(|t| !t.is_empty()),
@@ -520,6 +543,66 @@ mod tests {
         assert_eq!(trigger(r#"{"type":"later","repo":"o/r"}"#), AutomationTrigger::Unknown);
     }
 
+    /// The automations of a session that stopped (4rtofl/Gasho.Epic#1251), as gasho-daemon tells of them: both ways it
+    /// stops, one with words to look for, and either way.
+    const STOPPED: [&str; 3] = [
+        r#"{"type":"session","in":"/w/epic","state":"question"}"#,
+        r#"{"type":"session","in":"/w/epic","state":"ended","body":"❓"}"#,
+        r#"{"type":"session","in":"/w/epic","body":"どちら"}"#,
+    ];
+
+    fn stopped_event(state: &str) -> AutomationEvent {
+        serde_json::from_value(serde_json::json!({
+            "kind": "session", "at": 0, "state": state, "title": "#241 直す", "sessionId": "s", "cwd": "/w/epic/1",
+        }))
+        .unwrap()
+    }
+
+    fn started_where_it_stopped(trigger: &str) -> Automation {
+        automation(serde_json::json!({
+            "id": "a", "name": "answer", "trigger": serde_json::from_str::<Value>(trigger).unwrap(),
+            "folder": {"type": "worktree"}, "prompt": "{session}", "enabled": true, "createdAt": 0, "activeSince": 0,
+        }))
+    }
+
+    #[cfg(feature = "canary")]
+    #[test]
+    fn a_session_that_stopped_is_said_with_how_where_and_which_in_gasho_canary() {
+        let said = [
+            ("セッションが質問で止まったとき", vec!["/w/epic の中のセッション"]),
+            (
+                "セッションがターンを終えたとき",
+                vec!["/w/epic の中のセッション", "最後の返答に「❓」がある"],
+            ),
+            (
+                "セッションが質問で止まったときか、ターンを終えたとき",
+                vec!["/w/epic の中のセッション", "質問か最後の返答に「どちら」がある"],
+            ),
+        ];
+        for (json, (event, conditions)) in STOPPED.into_iter().zip(said) {
+            assert_eq!(trigger_text(&trigger(json)), event, "{json}");
+            assert_eq!(condition_texts(&trigger(json)), conditions, "{json}");
+            assert_eq!(
+                folder_text(&started_where_it_stopped(json)),
+                "止まったセッションのフォルダー"
+            );
+        }
+        // The record: what happened, and the session it happened to.
+        assert_eq!(event_text(&stopped_event("question"), 0), "セッションの質問 #241 直す");
+        assert_eq!(event_text(&stopped_event("ended"), 0), "ターンの終了 #241 直す");
+    }
+
+    #[cfg(not(feature = "canary"))]
+    #[test]
+    fn a_session_that_stopped_is_an_event_gasho_cannot_read() {
+        for json in STOPPED {
+            assert_eq!(trigger_text(&trigger(json)), "この版の Gasho では読めないきっかけ");
+            assert!(condition_texts(&trigger(json)).is_empty());
+            assert_eq!(folder_text(&started_where_it_stopped(json)), "PR のブランチの worktree");
+        }
+        assert_eq!(event_text(&stopped_event("ended"), 0), "session #241 直す（ended）");
+    }
+
     #[test]
     fn the_conditions_are_said_in_gasho_webs_order() {
         assert_eq!(
@@ -591,10 +674,7 @@ mod tests {
         let automations = told.automations.unwrap();
         assert_eq!(automations.len(), 1);
         assert!(automations[0].chrome);
-        assert_eq!(
-            folder_text(automations[0].folder.as_ref().unwrap()),
-            "PR のブランチの worktree"
-        );
+        assert_eq!(folder_text(&automations[0]), "PR のブランチの worktree");
         let absent: Told = serde_json::from_str("{}").unwrap();
         assert!(absent.automations.is_none());
     }

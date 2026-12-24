@@ -144,6 +144,14 @@ clone-lost-registering-server = 在新增途中，工作伺服器與 Gasho 伺�
 clone-lost-registering-hint = 側邊欄的清單中沒有出現嗎？{ $register }
 clone-lost-registering-server-hint = 工作伺服器恢復連線後，側邊欄的清單中還是沒有出現嗎？{ $register }
 
+## A folder made, a clone and a session started from a form closed since, at the top of the window (src/ui/unanswered.rs)
+
+clone-left-folder-made = 已建立資料夾：{ $path }
+clone-left-folder-not-made = 無法建立資料夾：{ $why }
+clone-left-cloned = 已 clone 到：{ $path }
+clone-left-not-cloned = 無法 clone：{ $why }
+clone-left-needs-trust = Claude Code 正在詢問你是否信任這個資料夾。請再次啟動工作階段並回答。
+
 ## The panel that adds a repository, beside the worktrees' title
 
 clone-add = 新增存放庫

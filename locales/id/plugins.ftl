@@ -53,6 +53,11 @@ plugins-may-remove-worktree = Menghapus worktree
 plugins-may-notification = Menerima notifikasi sesi
 plugins-may-terminal = Membuka terminal
 plugins-may-process = Menjalankan perintah
+plugins-may-github-read = Membaca dari GitHub
+plugins-may-github-write = Menulis ke GitHub
+plugins-may-files-read = Membaca file di repositori
+plugins-may-session-read = Membaca percakapan sesi
+plugins-may-session-ask = Mengajukan pertanyaan di salinan sesi
 plugins-permissions = Izin: { $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
@@ -74,6 +79,9 @@ plugins-asks-nothing = Tidak melakukan tindakan pada sesi atau worktree
 plugins-where = Tempat berjalan
 plugins-where-everywhere = Di aplikasi dan semua server kerja
 plugins-where-app = Hanya di aplikasi
+plugins-where-hub = Di aplikasi dan server Gasho
+plugins-where-hub-and-everywhere = Di aplikasi, server Gasho, dan semua server kerja
+plugins-where-unknown = Mungkin juga berjalan di luar aplikasi
 plugins-open-settings = Buka pengaturan plugin ini
 plugins-enabled-at-once = Langsung aktif setelah diinstal.
 plugins-detail-installing = Menginstal…
@@ -122,3 +130,30 @@ plugins-failed-why = { $failed } { $why }
 plugins-is-missing = Plugin belum terinstal.
 plugins-is-disabled = Plugin dinonaktifkan.
 plugins-api-unsupported = Versi API plugin ini tidak didukung.
+
+## Its part that runs in the app, a component of WebAssembly, and the views it draws (src/app_part.rs, src/ui/plugin_view.rs)
+
+plugins-part-none = Plugin ini tidak memiliki komponen yang berjalan di aplikasi (app).
+plugins-part-newer-api = Gasho ini hanya dapat menjalankan bagian app untuk API plugin hingga { $api } (plugin ini memerlukan { $wanted }).
+plugins-part-disabled = Plugin { $name } dinonaktifkan.
+plugins-part-unavailable = Bagian app tidak dapat dijalankan di mesin ini.
+plugins-part-no-wasmtime = Gagal menyiapkan wasmtime: { $error }
+plugins-part-no-thread = Tidak dapat memulai thread plugin: { $error }
+plugins-part-no-runtime = Tidak dapat menyiapkan mekanisme untuk menjalankan plugin: { $error }
+plugins-part-stopped = Plugin berhenti.
+plugins-part-panicked = Plugin dihentikan karena Gasho mengalami masalah saat menjalankannya.
+plugins-part-failed = Terjadi error. Lihat log Gasho untuk detailnya.
+plugins-component-not-started = Gagal menjalankan komponen: { $error }
+plugins-component-wrong-shape = Format komponen tidak benar: { $error }
+plugins-component-too-large = Komponen terlalu besar ({ $size } byte).
+plugins-component-unread = Gagal membaca komponen: { $error }
+plugins-call-no-answer = Tidak ada respons dari server Gasho.
+plugins-call-not-sent = Gagal mengirim ke server Gasho.
+plugins-call-bad-json = Nilainya bukan JSON.
+plugins-log-call = { $name }: { $method }
+plugins-view-missing = Tampilan ini sudah tidak ada. Buka kembali.
+plugins-view-unknown-part = Versi Gasho ini tidak dapat menampilkan bagian ini
+plugins-view-bad-tree = Struktur pohon tampilan ini tidak benar.
+plugins-view-no-part = Bagian plugin yang menampilkan halaman ini sedang tidak berjalan.
+plugins-view-timed-out = Dihentikan karena memakan waktu terlalu lama.
+plugins-view-session = Sesi { $id }

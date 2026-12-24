@@ -45,6 +45,7 @@ reactions-resume-undecided = Voit ottaa sen käyttöön, kun on päätetty, mit�
 reactions-run-now = Aja nyt
 reactions-run-undecided = Voit ajaa sen, kun on päätetty, mitä se tekee ja milloin
 reactions-run-needs-pr = Tämä Reaction toimii PR:n haaran worktreessä, joten sitä ei voi ajaa nyt ilman PR:ää
+reactions-run-needs-session = Tämä Reaction toimii pysähtyneen istunnon kansiossa, joten sitä ei voi ajaa nyt ilman pysähtynyttä istuntoa
 reactions-edit = Vaihda nimi ja emoji
 reactions-delete-note = Poistaa myös sen keskustelun.
 
@@ -72,9 +73,14 @@ reactions-when-comment = Kun repon { $repo } issue tai PR saa kommentin
 reactions-when-review-request = Kun repon { $repo } PR:lle pyydetään katselmointia
 reactions-when-days = Viikoittain { $days } klo { $time }
 reactions-when-every-day = Joka päivä klo { $time }
+reactions-when-stopped-question = Kun istunto pysähtyy kysymykseen
+reactions-when-stopped-ended = Kun istunnon vuoro päättyy
+reactions-when-stopped-either = Kun istunto pysähtyy kysymykseen tai sen vuoro päättyy
+reactions-when-stopped = Kun istunto pysähtyy
 reactions-when-unknown = Tämä Gashon versio ei osaa lukea tätä käynnistintä
 reactions-side-by-side = { $before }, { $next }
 reactions-worktree-of-pr = PR:n haaran worktree
+reactions-folder-of-stopped = Pysähtyneen istunnon kansio
 
 ## The conditions on it, listed after reactions-conditions
 
@@ -91,6 +97,10 @@ reactions-if-comment-by = kommentoija { $author }
 reactions-requested-of = pyydetty käyttäjältä { $reviewer }
 reactions-requested-of-me = pyydetty sinulta
 reactions-pr-of = PR:n tekijä { $author }
+reactions-if-session-in = istunto kansiossa { $folder }
+reactions-if-question = kysymyksessä on ”{ $body }”
+reactions-if-last-reply = viimeisessä vastauksessa on ”{ $body }”
+reactions-if-question-or-reply = kysymyksessä tai viimeisessä vastauksessa on ”{ $body }”
 
 ## The event that ran it
 
@@ -98,6 +108,9 @@ reactions-event-review = Katselmointi
 reactions-event-checks = CI valmistui
 reactions-event-comment = Kommentti
 reactions-event-review-request = Katselmointipyyntö
+reactions-event-question = Istunnon kysymys
+reactions-event-turn-ended = Vuoro päättyi
+reactions-event-stopped = Istunto pysähtyi
 reactions-event-schedule = Ajastus: { $time }
 reactions-event-manual = Ajettu käsin
 reactions-event = { $kind }: { $what }

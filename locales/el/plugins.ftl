@@ -59,6 +59,11 @@ plugins-may-remove-worktree = Διαγραφή worktree
 plugins-may-notification = Λήψη ειδοποιήσεων συνεδριών
 plugins-may-terminal = Άνοιγμα τερματικών
 plugins-may-process = Εκτέλεση εντολών
+plugins-may-github-read = Ανάγνωση δεδομένων από το GitHub
+plugins-may-github-write = Εγγραφή δεδομένων στο GitHub
+plugins-may-files-read = Ανάγνωση αρχείων αποθετηρίων
+plugins-may-session-read = Ανάγνωση συνομιλιών των συνεδριών
+plugins-may-session-ask = Υποβολή ερωτήσεων σε αντίγραφο συνεδρίας
 plugins-permissions = Άδειες: { $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
@@ -80,6 +85,9 @@ plugins-asks-nothing = Δεν επιδρά σε συνεδρίες ή worktree
 plugins-where = Πού εκτελείται
 plugins-where-everywhere = Στην εφαρμογή και σε κάθε διακομιστή εργασίας
 plugins-where-app = Μόνο στην εφαρμογή
+plugins-where-hub = Στην εφαρμογή και στον διακομιστή Gasho
+plugins-where-hub-and-everywhere = Στην εφαρμογή, στον διακομιστή Gasho και σε κάθε διακομιστή εργασίας
+plugins-where-unknown = Μπορεί να εκτελείται και εκτός της εφαρμογής
 plugins-open-settings = Άνοιγμα ρυθμίσεων αυτού του προσθέτου
 plugins-enabled-at-once = Ενεργοποιείται αμέσως μετά την εγκατάσταση.
 plugins-detail-installing = Εγκατάσταση…
@@ -128,3 +136,30 @@ plugins-failed-why = { $failed } { $why }
 plugins-is-missing = Το πρόσθετο δεν είναι εγκατεστημένο.
 plugins-is-disabled = Το πρόσθετο είναι απενεργοποιημένο.
 plugins-api-unsupported = Αυτή η έκδοση του API προσθέτων δεν υποστηρίζεται.
+
+## Its part that runs in the app, a component of WebAssembly, and the views it draws (src/app_part.rs, src/ui/plugin_view.rs)
+
+plugins-part-none = Αυτό το πρόσθετο δεν έχει component που εκτελείται στην εφαρμογή (app).
+plugins-part-newer-api = Αυτό το Gasho εκτελεί τμήματα app για API προσθέτων έως και { $api } (αυτό το πρόσθετο χρειάζεται το { $wanted }).
+plugins-part-disabled = Το { $name } είναι απενεργοποιημένο.
+plugins-part-unavailable = Δεν είναι δυνατή η εκτέλεση τμημάτων app σε αυτόν τον υπολογιστή.
+plugins-part-no-wasmtime = Δεν ήταν δυνατή η προετοιμασία του wasmtime: { $error }
+plugins-part-no-thread = Δεν είναι δυνατή η έναρξη του νήματος του προσθέτου: { $error }
+plugins-part-no-runtime = Δεν είναι δυνατή η προετοιμασία του περιβάλλοντος εκτέλεσης του προσθέτου: { $error }
+plugins-part-stopped = Το πρόσθετο σταμάτησε.
+plugins-part-panicked = Το πρόσθετο διακόπηκε, επειδή παρουσιάστηκε πρόβλημα στο Gasho κατά την εκτέλεσή του.
+plugins-part-failed = Παρουσιάστηκε σφάλμα. Δείτε λεπτομέρειες στο αρχείο καταγραφής του Gasho.
+plugins-component-not-started = Δεν ήταν δυνατή η έναρξη του component: { $error }
+plugins-component-wrong-shape = Το component δεν έχει τη σωστή μορφή: { $error }
+plugins-component-too-large = Το component είναι πολύ μεγάλο ({ $size } B).
+plugins-component-unread = Δεν ήταν δυνατή η ανάγνωση του component: { $error }
+plugins-call-no-answer = Ο διακομιστής Gasho δεν απάντησε.
+plugins-call-not-sent = Δεν ήταν δυνατή η αποστολή στον διακομιστή Gasho.
+plugins-call-bad-json = Η τιμή δεν είναι JSON.
+plugins-log-call = { $name }: { $method }
+plugins-view-missing = Αυτή η οθόνη δεν υπάρχει πια. Ανοίξτε την ξανά.
+plugins-view-unknown-part = Αυτή η έκδοση του Gasho δεν μπορεί να εμφανίσει αυτό το στοιχείο
+plugins-view-bad-tree = Το δέντρο στοιχείων της οθόνης δεν έχει τη σωστή μορφή.
+plugins-view-no-part = Το τμήμα του προσθέτου που εμφανίζει αυτή την οθόνη δεν εκτελείται.
+plugins-view-timed-out = Διακόπηκε, επειδή διαρκούσε πάρα πολύ.
+plugins-view-session = Συνεδρία { $id }

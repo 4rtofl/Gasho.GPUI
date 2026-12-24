@@ -158,3 +158,8 @@ dialogs-menu-account-cvp = 啟用 CVP
 dialogs-menu-account-cvp-note = 在 Opus、Sonnet、Mythos 工作階段的模型名稱旁顯示「CVP」
 dialogs-menu-account-remove = 移除…
 dialogs-menu-account-logout = 登出…
+
+## Before a button of a plugin's view does what it does
+
+dialogs-plugin-button-title = 確認
+dialogs-plugin-button-yes = 繼續

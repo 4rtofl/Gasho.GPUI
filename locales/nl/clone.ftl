@@ -150,6 +150,14 @@ clone-lost-registering-server = De werkserver heeft tijdens het toevoegen de ver
 clone-lost-registering-hint = Staat de map niet in de lijst in de zijbalk? { $register }
 clone-lost-registering-server-hint = Staat de map nog steeds niet in de lijst in de zijbalk als de werkserver weer verbonden is? { $register }
 
+## A folder made, a clone and a session started from a form closed since, at the top of the window (src/ui/unanswered.rs)
+
+clone-left-folder-made = Map gemaakt: { $path }
+clone-left-folder-not-made = Kon de map niet maken: { $why }
+clone-left-cloned = Gekloond naar { $path }
+clone-left-not-cloned = Klonen mislukt: { $why }
+clone-left-needs-trust = Claude Code vraagt of je de map vertrouwt. Start de sessie opnieuw om te antwoorden.
+
 ## The panel that adds a repository, beside the worktrees' title
 
 clone-add = Repository toevoegen

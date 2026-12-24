@@ -53,6 +53,11 @@ plugins-may-remove-worktree = Xóa worktree
 plugins-may-notification = Nhận thông báo của phiên
 plugins-may-terminal = Mở terminal
 plugins-may-process = Chạy lệnh
+plugins-may-github-read = Đọc dữ liệu từ GitHub
+plugins-may-github-write = Ghi dữ liệu lên GitHub
+plugins-may-files-read = Đọc tệp trong kho lưu trữ
+plugins-may-session-read = Đọc cuộc trò chuyện của phiên
+plugins-may-session-ask = Đặt câu hỏi trong bản sao của phiên
 plugins-permissions = Quyền: { $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
@@ -74,6 +79,9 @@ plugins-asks-nothing = Không thao tác với phiên hay worktree
 plugins-where = Nơi chạy
 plugins-where-everywhere = Trong ứng dụng và trên mọi máy chủ làm việc
 plugins-where-app = Chỉ trong ứng dụng
+plugins-where-hub = Trong ứng dụng và trên máy chủ Gasho
+plugins-where-hub-and-everywhere = Trong ứng dụng, trên máy chủ Gasho và trên mọi máy chủ làm việc
+plugins-where-unknown = Có thể chạy cả bên ngoài ứng dụng
 plugins-open-settings = Mở cài đặt của plugin này
 plugins-enabled-at-once = Plugin được bật ngay sau khi cài.
 plugins-detail-installing = Đang cài…
@@ -122,3 +130,30 @@ plugins-failed-why = { $failed } { $why }
 plugins-is-missing = Plugin chưa được cài.
 plugins-is-disabled = Plugin đang tắt.
 plugins-api-unsupported = Phiên bản API plugin này không được hỗ trợ.
+
+## Its part that runs in the app, a component of WebAssembly, and the views it draws (src/app_part.rs, src/ui/plugin_view.rs)
+
+plugins-part-none = Plugin này không có component chạy trong ứng dụng (app).
+plugins-part-newer-api = Gasho này chạy được phần app dùng API plugin { $api } trở xuống (plugin này cần { $wanted }).
+plugins-part-disabled = { $name } đang tắt.
+plugins-part-unavailable = Không thể chạy phần app trên máy tính này.
+plugins-part-no-wasmtime = Không thể chuẩn bị wasmtime: { $error }
+plugins-part-no-thread = Không thể khởi chạy luồng của plugin: { $error }
+plugins-part-no-runtime = Không thể thiết lập môi trường chạy plugin: { $error }
+plugins-part-stopped = Plugin đã dừng.
+plugins-part-panicked = Plugin đã bị dừng vì Gasho gặp sự cố khi chạy plugin này.
+plugins-part-failed = Đã xảy ra lỗi. Hãy xem nhật ký của Gasho để biết chi tiết.
+plugins-component-not-started = Không thể khởi chạy component: { $error }
+plugins-component-wrong-shape = Component không đúng dạng: { $error }
+plugins-component-too-large = Component quá lớn ({ $size } B).
+plugins-component-unread = Không thể đọc component: { $error }
+plugins-call-no-answer = Máy chủ Gasho không phản hồi.
+plugins-call-not-sent = Không thể gửi đến máy chủ Gasho.
+plugins-call-bad-json = Giá trị không phải là JSON.
+plugins-log-call = { $name }: { $method }
+plugins-view-missing = Màn hình này không còn nữa. Hãy mở lại.
+plugins-view-unknown-part = Phiên bản Gasho này không thể hiển thị thành phần này
+plugins-view-bad-tree = Cây thành phần của màn hình không đúng dạng.
+plugins-view-no-part = Phần plugin hiển thị màn hình này hiện không chạy.
+plugins-view-timed-out = Đã dừng vì mất quá nhiều thời gian.
+plugins-view-session = Phiên { $id }

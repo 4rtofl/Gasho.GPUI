@@ -144,6 +144,14 @@ clone-lost-registering-server = যোগ করার সময় ওয়া
 clone-lost-registering-hint = সাইডবারের তালিকায় নেই? { $register }
 clone-lost-registering-server-hint = ওয়ার্কিং সার্ভার আবার সংযুক্ত হওয়ার পরেও সাইডবারের তালিকায় নেই? { $register }
 
+## A folder made, a clone and a session started from a form closed since, at the top of the window (src/ui/unanswered.rs)
+
+clone-left-folder-made = ফোল্ডার তৈরি হয়েছে: { $path }
+clone-left-folder-not-made = ফোল্ডার তৈরি করা যায়নি: { $why }
+clone-left-cloned = ক্লোন হয়েছে: { $path }
+clone-left-not-cloned = ক্লোন করা যায়নি: { $why }
+clone-left-needs-trust = ফোল্ডারটি বিশ্বাস করেন কি না, Claude Code তা জানতে চাইছে। উত্তর দিতে সেশনটি আবার শুরু করুন।
+
 ## The panel that adds a repository, beside the worktrees' title
 
 clone-add = রিপোজিটরি যোগ করুন

@@ -63,6 +63,11 @@ plugins-may-remove-worktree = Удалять worktree
 plugins-may-notification = Получать уведомления сеансов
 plugins-may-terminal = Открывать терминалы
 plugins-may-process = Запускать команды
+plugins-may-github-read = Читать данные с GitHub
+plugins-may-github-write = Записывать данные на GitHub
+plugins-may-files-read = Читать файлы репозиториев
+plugins-may-session-read = Читать беседы сеансов
+plugins-may-session-ask = Задавать вопросы в копии сеанса
 plugins-permissions = Разрешения: { $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
@@ -84,6 +89,9 @@ plugins-asks-nothing = Не управляет сеансами и worktree
 plugins-where = Где работает
 plugins-where-everywhere = В приложении и на всех рабочих серверах
 plugins-where-app = Только в приложении
+plugins-where-hub = В приложении и на сервере Gasho
+plugins-where-hub-and-everywhere = В приложении, на сервере Gasho и на всех рабочих серверах
+plugins-where-unknown = Может работать и вне приложения
 plugins-open-settings = Открыть настройки этого плагина
 plugins-enabled-at-once = Включается сразу после установки.
 plugins-detail-installing = Установка…
@@ -132,3 +140,30 @@ plugins-failed-why = { $failed } { $why }
 plugins-is-missing = Плагин не установлен.
 plugins-is-disabled = Плагин отключён.
 plugins-api-unsupported = Эта версия API плагинов не поддерживается.
+
+## Its part that runs in the app, a component of WebAssembly, and the views it draws (src/app_part.rs, src/ui/plugin_view.rs)
+
+plugins-part-none = В этом плагине нет компонента для работы в приложении (app).
+plugins-part-newer-api = Этот Gasho поддерживает части app с API плагинов { $api } и ниже (этому плагину нужен { $wanted }).
+plugins-part-disabled = Плагин «{ $name }» отключён.
+plugins-part-unavailable = На этом компьютере нельзя запускать части app.
+plugins-part-no-wasmtime = Не удалось подготовить wasmtime: { $error }
+plugins-part-no-thread = Не удаётся запустить поток плагина: { $error }
+plugins-part-no-runtime = Не удаётся подготовить среду выполнения плагина: { $error }
+plugins-part-stopped = Плагин остановился.
+plugins-part-panicked = Плагин остановлен, потому что при его выполнении в Gasho произошёл сбой.
+plugins-part-failed = Произошла ошибка. Подробности — в журнале Gasho.
+plugins-component-not-started = Не удалось запустить компонент: { $error }
+plugins-component-wrong-shape = Неверный формат компонента: { $error }
+plugins-component-too-large = Компонент слишком большой ({ $size } Б).
+plugins-component-unread = Не удалось прочитать компонент: { $error }
+plugins-call-no-answer = Сервер Gasho не ответил.
+plugins-call-not-sent = Не удалось отправить данные на сервер Gasho.
+plugins-call-bad-json = Значение — не JSON.
+plugins-log-call = { $name }: { $method }
+plugins-view-missing = Этого экрана больше нет. Откройте его снова.
+plugins-view-unknown-part = Эта версия Gasho не может показать этот элемент
+plugins-view-bad-tree = Дерево элементов экрана имеет неверный формат.
+plugins-view-no-part = Часть плагина, которая показывает этот экран, сейчас не работает.
+plugins-view-timed-out = Остановлено, потому что выполнялось слишком долго.
+plugins-view-session = Сеанс { $id }

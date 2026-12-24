@@ -144,6 +144,14 @@ clone-lost-registering-server = Koneksi server kerja ke server Gasho terputus sa
 clone-lost-registering-hint = Tidak muncul di daftar bar samping? { $register }
 clone-lost-registering-server-hint = Masih tidak muncul di daftar bar samping setelah server kerja terhubung lagi? { $register }
 
+## A folder made, a clone and a session started from a form closed since, at the top of the window (src/ui/unanswered.rs)
+
+clone-left-folder-made = Folder dibuat: { $path }
+clone-left-folder-not-made = Gagal membuat folder: { $why }
+clone-left-cloned = Berhasil di-clone: { $path }
+clone-left-not-cloned = Gagal meng-clone: { $why }
+clone-left-needs-trust = Claude Code menanyakan apakah Anda memercayai folder ini. Mulai sesi lagi untuk menjawab.
+
 ## The panel that adds a repository, beside the worktrees' title
 
 clone-add = Tambah repositori

@@ -150,6 +150,14 @@ clone-lost-registering-server = El servidor de trabajo perdió la conexión con 
 clone-lost-registering-hint = ¿No está en la lista de la barra lateral? { $register }
 clone-lost-registering-server-hint = ¿Sigue sin estar en la lista de la barra lateral cuando el servidor de trabajo vuelve a conectarse? { $register }
 
+## A folder made, a clone and a session started from a form closed since, at the top of the window (src/ui/unanswered.rs)
+
+clone-left-folder-made = Carpeta creada: { $path }
+clone-left-folder-not-made = No se pudo crear la carpeta: { $why }
+clone-left-cloned = Repositorio clonado: { $path }
+clone-left-not-cloned = No se pudo clonar: { $why }
+clone-left-needs-trust = Claude Code pregunta si confías en la carpeta. Crea la sesión de nuevo para responder.
+
 ## The panel that adds a repository, beside the worktrees' title
 
 clone-add = Añadir repositorio

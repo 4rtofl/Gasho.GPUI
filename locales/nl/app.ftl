@@ -42,6 +42,26 @@ app-hub-outdated = De Gasho-server (gasho-hub) is ouder dan deze app, dus sommig
 app-outdated = De GPUI-app (gasho-gpui) is ouder dan de Gasho-server, dus sommige dingen werken niet goed. Werk de GPUI-app bij.
 app-open-devices = Apparaten openen
 app-open-releases = Releases van de GPUI-app openen
+app-list-unread-newer = Kon de nieuwe lijst van de Gasho-server (gasho-hub) niet lezen. Je ziet nu de vorige lijst, dus een deel ervan is verouderd.
+app-list-unread-first = Kon de lijst van de Gasho-server (gasho-hub) niet lezen, dus werkservers en sessies kunnen niet worden getoond.
+app-list-unread-update = { $told } Werk de GPUI-app en de Gasho-server bij naar de nieuwste versie.
+app-list-unread = Kon de lijst niet lezen.
+
+## Over the page: a newer version of the app (src/ui/update_band.rs)
+
+app-update-available = { $app } { $version } is beschikbaar.
+app-update-start = Bijwerken en opnieuw starten
+app-update-by-hand = { $app } { $version } is beschikbaar. Bijwerken kan hier niet. Doe dat op dezelfde manier als waarop je de app hebt geïnstalleerd.
+app-update-move-app = { $app } { $version } is beschikbaar. Verplaats { $app }.app naar de map Apps en start de app opnieuw om hier te kunnen bijwerken.
+app-update-downloading = Versie { $version } downloaden ({ $percent }%)
+app-update-checking = Versie { $version } controleren…
+app-update-ready = Versie { $version } staat klaar. Als je de app opnieuw start, gaan niet-verstuurde tekst en niet-opgeslagen wijzigingen in bestanden verloren.
+app-update-leave = Opnieuw starten
+app-update-leaving = Opnieuw starten met versie { $version }…
+app-update-failed = Bijwerken naar versie { $version } is niet gelukt. Je kunt de huidige versie blijven gebruiken. { $why }
+app-update-again = Opnieuw proberen
+app-update-did-not-start = Versie { $version } startte niet, dus de vorige versie { $this } is teruggezet.
+app-update-not-put = Kon de app niet vervangen door versie { $version }, dus de app is opnieuw gestart met { $this }.
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
 
@@ -118,6 +138,7 @@ app-register-folder-in-menu = Je kunt deze map toevoegen via “Repository’s b
 
 app-send-failed = Versturen is niet gelukt
 app-not-sent = Versturen is niet gelukt.
+app-sent-unknown-why = Onduidelijk of het versturen is gelukt. { $why }
 app-sent-unknown = De verbinding met de Gasho-server is verbroken, dus je prompt is misschien niet verstuurd. Een prompt die aankomt terwijl Claude bezig is, verschijnt in het gesprek zodra het werk voltooid is. Verschijnt hij niet, zet hem dan terug in het berichtveld en verstuur hem opnieuw.
 app-sent-unknown-unread = De verbinding met de Gasho-server is verbroken, dus je prompt is misschien niet verstuurd. Een prompt die aankomt terwijl Claude bezig is, verschijnt in het gesprek zodra het werk voltooid is. Scrol omhoog om te laden wat er is gezegd terwijl je geen verbinding had. Staat hij daar ook niet, zet hem dan terug in het berichtveld en verstuur hem opnieuw.
 app-task-not-stopped = Stoppen is niet gelukt.
@@ -203,6 +224,7 @@ app-desktop-comment = De native app van { $name }
 
 app-config-no-place = Kan niet bepalen waar het instellingenbestand komt (stel { $variable } in)
 app-config-failed = Kan het instellingenbestand niet lezen of schrijven: { $error }
+app-settings-not-kept = Kon de instellingen niet opslaan. { $why }
 
 ## Errors of gasho-hub's answers (src/hub.rs)
 
@@ -220,6 +242,8 @@ app-hub-odd-answer = Het antwoord van { $path } heeft niet het formaat van een G
 app-hub-not-ok = { $path } gaf ok: false terug
 app-hub-not-json = Het antwoord van { $path } is geen JSON met { "{" }"hub"{ "}" }
 app-hub-not-url = De hub in { $path } is geen URL: { $value }
+app-hub-redirect-not-followed = Deze app schakelt niet automatisch over naar het adres waarnaar { $path } doorstuurt. Heb je de server verplaatst, registreer dit apparaat dan opnieuw met de nieuwe URL.
+app-hub-not-followed = Deze app schakelt niet automatisch over naar { $hub }, waar { $path } naar verwijst. Heb je de server verplaatst, registreer dit apparaat dan opnieuw met de nieuwe URL.
 app-hub-no-cookie = Het antwoord van de Gasho-server bevat geen gasho_device-cookie
 app-hub-refused-too-often = Te veel pogingen. Wacht een paar minuten en voer de code dan opnieuw in.
 app-hub-refused-code = De code is onjuist, al gebruikt of verlopen.
@@ -237,8 +261,35 @@ app-hub-save-cut = Kon het bestand niet volledig opslaan: { $error }
 app-hub-save-not-placed = Kon het bestand niet op de opslaglocatie zetten: { $error }
 app-hub-no-temporary = Kon geen tijdelijk bestand maken
 app-hub-no-temporary-why = Kon geen tijdelijk bestand maken: { $error }
+app-hub-no-connection = Kan geen verbinding maken met gasho-hub: { $error }
+app-hub-component-refused = Kon de component niet downloaden ({ $status })
+app-hub-component-refused-why = Kon de component niet downloaden ({ $status }): { $why }
+app-hub-component-failed = Kon de component niet downloaden: { $error }
 
-## Errors of the connection to gasho-hub (src/ws.rs)
+## Errors of the app's own updates (src/self_update/, src/hub.rs)
+
+app-update-busy = Er is al een andere update bezig. Wacht tot die is voltooid.
+app-update-unreachable = Kan geen verbinding maken met de downloadsite: { $error }
+app-update-status = De downloadsite gaf { $status } terug
+app-update-answer-unread = Kan het antwoord van de downloadsite niet lezen: { $error }
+app-update-cut = De download is afgebroken: { $error }
+app-update-no-folder = Kan geen map maken voor de update: { $error }
+app-update-no-lock = Kan geen vergrendeling krijgen voor de update: { $error }
+app-update-not-written = Kan de download niet opslaan: { $error }
+app-update-wrong-size = { $file } is { $came } B, maar volgens de downloadsite moet het { $told } B zijn
+app-update-wrong-sha256 = De SHA-256 van { $file } komt niet overeen met die van de downloadsite
+app-update-not-unpacked = Kan { $file } niet uitpakken: { $error }
+app-update-bad-path = Het archief bevat een link of een pad dat buiten het archief uitkomt: { $path }
+app-update-without-app = { $file } bevat deze app niet
+app-update-no-program = Het archief bevat geen uitvoerbaar programma
+app-update-not-run = Kan de nieuwe versie niet uitvoeren: { $error }
+app-update-run-failed = Kan de nieuwe versie niet uitvoeren ({ $status })
+app-update-says-nothing = De nieuwe versie geeft niet aan welke app het is
+app-update-says-unread = Kan het antwoord van de nieuwe versie niet lezen
+app-update-other-app = Het archief bevat { $found }, niet { $told }
+app-update-not-started = Kan het updateproces niet starten: { $error }
+
+## Errors of the connection to gasho-hub (src/ws/)
 
 app-ws-url = Kan geen verbinding maken met { $url }: { $error }
 app-ws-cookie = Kan het opgeslagen token niet in een cookie zetten
@@ -249,5 +300,14 @@ app-ws-ping = gasho-hub antwoordt niet op pings
 app-ws-closed = gasho-hub heeft de verbinding gesloten
 app-ws-closed-code = gasho-hub heeft de verbinding gesloten ({ $code })
 app-ws-closed-why = gasho-hub heeft de verbinding gesloten ({ $code }: { $reason })
+app-ws-cut = De verbinding met gasho-hub is verbroken
 app-ws-kind = Kan niet wachten op dit soort verbinding
 app-ws-address = Kan geen adres vinden voor { $host }
+
+## Errors of the page the app is in, on the web (src/web_host.rs)
+
+app-page-no-host = De pagina heeft geen gashoHost
+app-page-version = De versies van gashoHost komen niet overeen (pagina: { $page }, deze app: { $app })
+app-page-stopped = De app is gestopt: { $error }
+app-page-no-reason = De pagina gaf geen reden op
+app-page-no-answer = De pagina gaf geen antwoord

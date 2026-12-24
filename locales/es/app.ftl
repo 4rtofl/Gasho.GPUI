@@ -42,6 +42,26 @@ app-hub-outdated = El servidor de Gasho (gasho-hub) tiene una versión anterior 
 app-outdated = La app GPUI (gasho-gpui) tiene una versión anterior a la del servidor de Gasho, así que algunas cosas no funcionarán bien. Actualiza la app GPUI.
 app-open-devices = Abrir Dispositivos
 app-open-releases = Ver las versiones de la app GPUI
+app-list-unread-newer = No se pudo leer la nueva lista que envió el servidor de Gasho (gasho-hub). Se muestra la lista anterior, así que parte de la información está desactualizada.
+app-list-unread-first = No se pudo leer la lista que envió el servidor de Gasho (gasho-hub), así que no se pueden mostrar los servidores de trabajo ni las sesiones.
+app-list-unread-update = { $told } Actualiza la app GPUI y el servidor de Gasho a la última versión.
+app-list-unread = No se pudo leer la lista.
+
+## Over the page: a newer version of the app (src/ui/update_band.rs)
+
+app-update-available = { $app } { $version } está disponible.
+app-update-start = Actualizar y reabrir
+app-update-by-hand = { $app } { $version } está disponible. La app no se puede actualizar desde aquí, así que actualízala del mismo modo en que la instalaste.
+app-update-move-app = { $app } { $version } está disponible. Para actualizar desde aquí, mueve { $app }.app a la carpeta Aplicaciones y reabre la app.
+app-update-downloading = Descargando la versión { $version } ({ $percent }%)
+app-update-checking = Comprobando la versión { $version }…
+app-update-ready = La versión { $version } está lista. Si reabres la app, se perderán el texto que no hayas enviado y los cambios de archivos que no hayas guardado.
+app-update-leave = Reabrir
+app-update-leaving = Reabriendo con la versión { $version }…
+app-update-failed = No se pudo actualizar a la versión { $version }. Puedes seguir usando la versión actual. { $why }
+app-update-again = Reintentar
+app-update-did-not-start = La versión { $version } no se inició, así que se volvió a la anterior, { $this }.
+app-update-not-put = No se pudo reemplazar la app por la versión { $version }, así que se reabrió la { $this }.
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
 
@@ -118,6 +138,7 @@ app-register-folder-in-menu = Puedes añadir esta carpeta con “Añadir o quita
 
 app-send-failed = No se pudo enviar
 app-not-sent = No se pudo enviar.
+app-sent-unknown-why = No se puede saber si se envió el mensaje. { $why }
 app-sent-unknown = Se perdió la conexión con el servidor de Gasho, así que puede que tu prompt no se haya enviado. Si un prompt llega mientras Claude trabaja, aparece en la conversación cuando termina el trabajo. Si no aparece, devuélvelo al campo de mensaje y envíalo de nuevo.
 app-sent-unknown-unread = Se perdió la conexión con el servidor de Gasho, así que puede que tu prompt no se haya enviado. Si un prompt llega mientras Claude trabaja, aparece en la conversación cuando termina el trabajo. Desplázate hacia arriba para cargar lo que se dijo mientras no había conexión. Si tampoco está ahí, devuélvelo al campo de mensaje y envíalo de nuevo.
 app-task-not-stopped = No se pudo detener.
@@ -203,6 +224,7 @@ app-desktop-comment = La app nativa de { $name }
 
 app-config-no-place = No se puede determinar dónde va el archivo de configuración (define { $variable })
 app-config-failed = No se puede leer ni escribir el archivo de configuración: { $error }
+app-settings-not-kept = No se pudieron guardar los ajustes. { $why }
 
 ## Errors of gasho-hub's answers (src/hub.rs)
 
@@ -220,6 +242,8 @@ app-hub-odd-answer = La respuesta de { $path } no tiene el formato de un servido
 app-hub-not-ok = { $path } devolvió ok: false
 app-hub-not-json = La respuesta de { $path } no es JSON con { "{" }"hub"{ "}" }
 app-hub-not-url = El valor de hub en { $path } no es una URL: { $value }
+app-hub-redirect-not-followed = Esta app no cambia automáticamente a la dirección a la que redirige { $path }. Si moviste el servidor, registra de nuevo el dispositivo con la nueva URL.
+app-hub-not-followed = Esta app no cambia automáticamente a { $hub }, la dirección que indicó { $path }. Si moviste el servidor, registra de nuevo el dispositivo con la nueva URL.
 app-hub-no-cookie = La respuesta del servidor de Gasho no incluye la cookie gasho_device
 app-hub-refused-too-often = Demasiados intentos. Espera unos minutos y vuelve a escribir el código.
 app-hub-refused-code = El código es incorrecto, ya se ha usado o ha caducado.
@@ -237,8 +261,35 @@ app-hub-save-cut = No se pudo guardar el archivo completo: { $error }
 app-hub-save-not-placed = No se pudo colocar el archivo en su destino: { $error }
 app-hub-no-temporary = No se pudo crear un archivo temporal
 app-hub-no-temporary-why = No se pudo crear un archivo temporal: { $error }
+app-hub-no-connection = No se puede conectar con gasho-hub: { $error }
+app-hub-component-refused = No se pudo descargar el componente ({ $status })
+app-hub-component-refused-why = No se pudo descargar el componente ({ $status }): { $why }
+app-hub-component-failed = No se pudo descargar el componente: { $error }
 
-## Errors of the connection to gasho-hub (src/ws.rs)
+## Errors of the app's own updates (src/self_update/, src/hub.rs)
+
+app-update-busy = Hay otra actualización en curso. Espera a que termine.
+app-update-unreachable = No se puede conectar con el sitio de descarga: { $error }
+app-update-status = El sitio de descarga devolvió { $status }
+app-update-answer-unread = No se puede leer la respuesta del sitio de descarga: { $error }
+app-update-cut = La descarga se interrumpió: { $error }
+app-update-no-folder = No se puede crear una carpeta para la actualización: { $error }
+app-update-no-lock = No se puede obtener el bloqueo para la actualización: { $error }
+app-update-not-written = No se puede guardar la descarga: { $error }
+app-update-wrong-size = { $file } ocupa { $came } B, pero el sitio de descarga indica { $told } B
+app-update-wrong-sha256 = El SHA-256 de { $file } no coincide con el que indica el sitio de descarga
+app-update-not-unpacked = No se puede descomprimir { $file }: { $error }
+app-update-bad-path = El archivo comprimido contiene una ruta que lleva fuera de él o un enlace: { $path }
+app-update-without-app = { $file } no contiene esta app
+app-update-no-program = El archivo comprimido no contiene ningún programa ejecutable
+app-update-not-run = No se puede ejecutar la nueva versión: { $error }
+app-update-run-failed = No se puede ejecutar la nueva versión ({ $status })
+app-update-says-nothing = La nueva versión no indica qué app es
+app-update-says-unread = No se puede leer la respuesta de la nueva versión
+app-update-other-app = El archivo comprimido contiene { $found }, no { $told }
+app-update-not-started = No se puede iniciar el proceso de actualización: { $error }
+
+## Errors of the connection to gasho-hub (src/ws/)
 
 app-ws-url = No se puede conectar con { $url }: { $error }
 app-ws-cookie = No se puede poner el token guardado en una cookie
@@ -249,5 +300,14 @@ app-ws-ping = gasho-hub no responde a los pings
 app-ws-closed = gasho-hub cerró la conexión
 app-ws-closed-code = gasho-hub cerró la conexión ({ $code })
 app-ws-closed-why = gasho-hub cerró la conexión ({ $code }: { $reason })
+app-ws-cut = Se perdió la conexión con gasho-hub
 app-ws-kind = No se puede esperar en este tipo de conexión
 app-ws-address = No se encuentra ninguna dirección para { $host }
+
+## Errors of the page the app is in, on the web (src/web_host.rs)
+
+app-page-no-host = La página no tiene gashoHost
+app-page-version = Las versiones de gashoHost no coinciden (la página: { $page }; esta app: { $app })
+app-page-stopped = La app se detuvo: { $error }
+app-page-no-reason = La página no indicó el motivo
+app-page-no-answer = La página no respondió

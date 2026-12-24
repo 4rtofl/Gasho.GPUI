@@ -59,6 +59,11 @@ plugins-may-remove-worktree = Slette worktrees
 plugins-may-notification = Modtage notifikationer fra sessioner
 plugins-may-terminal = Åbne terminaler
 plugins-may-process = Køre kommandoer
+plugins-may-github-read = Læse fra GitHub
+plugins-may-github-write = Skrive til GitHub
+plugins-may-files-read = Læse filer i repositories
+plugins-may-session-read = Læse samtaler i sessioner
+plugins-may-session-ask = Stille spørgsmål i en kopi af en session
 plugins-permissions = Tilladelser: { $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
@@ -80,6 +85,9 @@ plugins-asks-nothing = Udfører ikke handlinger på sessioner eller worktrees
 plugins-where = Hvor det kører
 plugins-where-everywhere = I appen og på alle arbejdsservere
 plugins-where-app = Kun i appen
+plugins-where-hub = I appen og på Gasho-serveren
+plugins-where-hub-and-everywhere = I appen, på Gasho-serveren og på alle arbejdsservere
+plugins-where-unknown = Kører måske også uden for appen
 plugins-open-settings = Åbn pluginets indstillinger
 plugins-enabled-at-once = Det aktiveres, så snart det er installeret.
 plugins-detail-installing = Installerer…
@@ -128,3 +136,30 @@ plugins-failed-why = { $failed } { $why }
 plugins-is-missing = Pluginet er ikke installeret.
 plugins-is-disabled = Pluginet er deaktiveret.
 plugins-api-unsupported = Denne version af plugin-API’en understøttes ikke.
+
+## Its part that runs in the app, a component of WebAssembly, and the views it draws (src/app_part.rs, src/ui/plugin_view.rs)
+
+plugins-part-none = Dette plugin har ingen komponent, der kører i appen (app).
+plugins-part-newer-api = Denne Gasho kan køre app-delen af plugins til og med plugin-API { $api } (dette plugin kræver { $wanted }).
+plugins-part-disabled = { $name } er deaktiveret.
+plugins-part-unavailable = App-delen af plugins kan ikke køre på denne maskine.
+plugins-part-no-wasmtime = Kunne ikke gøre wasmtime klar: { $error }
+plugins-part-no-thread = Kan ikke starte pluginets tråd: { $error }
+plugins-part-no-runtime = Kan ikke gøre pluginets kørselsmiljø klar: { $error }
+plugins-part-stopped = Pluginet stoppede.
+plugins-part-panicked = Pluginet blev stoppet, fordi der opstod et problem i Gasho, da det skulle køres.
+plugins-part-failed = Noget gik galt. Se detaljerne i Gashos log.
+plugins-component-not-started = Kunne ikke starte komponenten: { $error }
+plugins-component-wrong-shape = Komponenten har ikke det rigtige format: { $error }
+plugins-component-too-large = Komponenten er for stor ({ $size } B).
+plugins-component-unread = Kunne ikke læse komponenten: { $error }
+plugins-call-no-answer = Gasho-serveren svarede ikke.
+plugins-call-not-sent = Kunne ikke sende det til Gasho-serveren.
+plugins-call-bad-json = Værdien er ikke JSON.
+plugins-log-call = { $name }: { $method }
+plugins-view-missing = Denne visning findes ikke længere. Åbn den igen.
+plugins-view-unknown-part = Denne version af Gasho kan ikke vise dette element
+plugins-view-bad-tree = Visningens træstruktur har ikke det rigtige format.
+plugins-view-no-part = Den del af pluginet, der står for denne visning, kører ikke.
+plugins-view-timed-out = Det tog for lang tid, så det blev stoppet.
+plugins-view-session = Session { $id }

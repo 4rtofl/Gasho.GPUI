@@ -45,6 +45,7 @@ reactions-resume-undecided = Du kan slå den på når det er bestemt hva den gj�
 reactions-run-now = Kjør nå
 reactions-run-undecided = Du kan kjøre den når det er bestemt hva den gjør og når
 reactions-run-needs-pr = Denne Reaction-en kjører i worktreet for grenen til en PR, så den kan ikke kjøre nå uten en PR
+reactions-run-needs-session = Denne Reaction-en kjører i mappen til en økt som har stoppet, så den kan ikke kjøre nå uten en slik økt
 reactions-edit = Endre navn og emoji
 reactions-delete-note = Sletter også samtalen.
 
@@ -72,9 +73,14 @@ reactions-when-comment = Når en issue eller PR i { $repo } får en kommentar
 reactions-when-review-request = Når noen ber om gjennomgang av en PR i { $repo }
 reactions-when-days = Hver { $days } kl. { $time }
 reactions-when-every-day = Hver dag kl. { $time }
+reactions-when-stopped-question = Når en økt stopper med et spørsmål
+reactions-when-stopped-ended = Når en økt er ferdig med runden sin
+reactions-when-stopped-either = Når en økt stopper med et spørsmål eller er ferdig med runden sin
+reactions-when-stopped = Når en økt stopper
 reactions-when-unknown = En utløser denne versjonen av Gasho ikke kan lese
 reactions-side-by-side = { $before }, { $next }
 reactions-worktree-of-pr = Worktreet for grenen til PR-en
+reactions-folder-of-stopped = Mappen til økten som stoppet
 
 ## The conditions on it, listed after reactions-conditions
 
@@ -91,6 +97,10 @@ reactions-if-comment-by = kommentar av { $author }
 reactions-requested-of = forespurt: { $reviewer }
 reactions-requested-of-me = forespurt: deg
 reactions-pr-of = PR av { $author }
+reactions-if-session-in = økt i { $folder }
+reactions-if-question = spørsmålet inneholder «{ $body }»
+reactions-if-last-reply = det siste svaret inneholder «{ $body }»
+reactions-if-question-or-reply = spørsmålet eller det siste svaret inneholder «{ $body }»
 
 ## The event that ran it
 
@@ -98,6 +108,9 @@ reactions-event-review = Gjennomgang
 reactions-event-checks = CI ferdig
 reactions-event-comment = Kommentar
 reactions-event-review-request = Forespørsel om gjennomgang
+reactions-event-question = Spørsmål fra en økt
+reactions-event-turn-ended = Runde ferdig
+reactions-event-stopped = Økten stoppet
 reactions-event-schedule = Tidsplan: { $time }
 reactions-event-manual = Kjørt manuelt
 reactions-event = { $kind }: { $what }

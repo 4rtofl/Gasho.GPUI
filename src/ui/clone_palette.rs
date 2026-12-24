@@ -18,9 +18,10 @@ use crate::ui::theme::rgb;
 use crate::ui::theme::{NEUTRAL_600, NEUTRAL_700};
 use std::borrow::Cow;
 use std::cell::Cell;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use egpui::{SpotlightSearchHeading, SpotlightSearchMark, SpotlightSearchRow};
+use web_time::Instant;
 
 use gasho_gpui::cloneable::{CloneableRepos, matching_repos};
 use gasho_gpui::folders::{

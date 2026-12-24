@@ -23,6 +23,10 @@ use super::{History, Popover, Root, Route, Screen};
 pub(super) const BUTTON_KEYS: &[&str] = &["enter", "space"];
 /// Enter, as a link takes it.
 pub(super) const LINK_KEYS: &[&str] = &["enter"];
+/// The id of the stop around the buttons at the right of a chat's name, on the Chat page.
+pub(super) const CHAT_ACTIONS: &str = "chat-actions";
+/// The id of the stop around the switch and the buttons at the right of a Reaction's name.
+pub(super) const REACTION_ACTIONS: &str = "reaction-actions";
 
 /// The id of the mark where the message box is, or the card in its place, among the stops over it.
 pub(super) const BOX_PLACE: &str = "box-place";
@@ -337,8 +341,9 @@ impl Root {
             || m.alt
             || m.platform
             || m.function
-            // From the sidebar, which every screen has, to the screen beside it.
-            || !(tabs_controls(&live.route) || self.sidebar.stops.focused(window))
+            // From the sidebar, which every screen has, to the screen beside it. The Reactions' goes as a session's.
+            || !((tabs_controls(&live.route) && !self.reactions_open()) || self.sidebar.stops.focused(window)
+                || self.updates.stops.focused(window))
             || self.modal_open()
             || self.palette.is_some()
             || self.menu.is_some()
@@ -418,7 +423,17 @@ impl Root {
         };
         let grid = &self.plugins.grid;
         let plugin_detail = matches!(live.dialog, Some(Dialog::PluginDetail(_)));
+        // The conversation's controls, those around it, egpui's steps in it, and the cards of questions'.
+        let conversation = || {
+            live.detail.as_ref().is_some_and(|detail| {
+                detail.stops.focused(window)
+                    || detail.over.focused(window)
+                    || self.marked_focused(detail, window, cx).is_some()
+                    || detail.focused_question(window).is_some()
+            })
+        };
         (self.accounts.open && self.accounts.has_focus(window, cx))
+            || self.updates.stops.focused(window)
             || (!self.sidebar.narrow && self.sidebar.stops.focused(window))
             // The button that opens the drawer, which gives the keys back as it does.
             || (self.sidebar.narrow
@@ -428,32 +443,33 @@ impl Root {
                 && self.tab_sort.stops.focused(window))
             || self.open_history().is_some_and(|history| history.stops.focused(window))
             || (plugin_detail
-                && grid
+                && (grid
                     .detail_focus
                     .as_ref()
-                    .is_some_and(|f| f.contains_focused(window, cx)))
+                    .is_some_and(|f| f.contains_focused(window, cx))
+                    // The menu of its split button, before it is drawn.
+                    || super::split_button::menu_open()))
             || (live.detail.as_ref()).is_some_and(|detail| detail.viewing() && detail.viewer_stops.focused(window))
             || match live.route {
                 Route::Devices => self.devices.stops.focused(window),
                 Route::Accounts => self.accounts.has_focus(window, cx),
+                // A Reaction's conversation is beside their list.
                 Route::Automations => {
-                    self.automations.stops.focused(window) || self.automations.sort_focus.is_focused(window)
+                    self.automations.stops.focused(window)
+                        || self.automations.sort_focus.is_focused(window)
+                        || conversation()
                 }
                 Route::Plugins => {
                     // The detail's are among them, and gone with it.
                     let in_closed_detail =
                         !plugin_detail && (grid.detail_focus.as_ref()).is_some_and(|f| f.contains_focused(window, cx));
-                    (grid.stops.focused(window) && !in_closed_detail)
-                        || grid.tab_focus.as_ref().is_some_and(|f| f.is_focused(window))
+                    let of_a_card = grid.stops.focused(window)
+                        // egpui's 「操作 N」 of a card, which has a focus of its own.
+                        || (window.focused(cx)).is_some_and(|focused| grid.stops.holding(&focused, window).is_some());
+                    (of_a_card && !in_closed_detail) || grid.tab_focus.as_ref().is_some_and(|f| f.is_focused(window))
                 }
-                // The conversation's controls, those around it, egpui's steps in it, and the cards of questions'.
-                Route::Session { .. } => live.detail.as_ref().is_some_and(|detail| {
-                    detail.stops.focused(window)
-                        || detail.over.focused(window)
-                        || self.marked_focused(detail, window, cx).is_some()
-                        || detail.focused_question(window).is_some()
-                }),
-                _ => false,
+                Route::Session { .. } => conversation(),
+                _ => (self.chat_stops()).is_some_and(|chat| chat.focused(window) || conversation()),
             }
     }
 
@@ -479,6 +495,31 @@ impl Root {
         if self.accounts.open {
             focus_into(window, cx, |window, cx| self.accounts.has_focus(window, cx));
         }
+    }
+
+    /// The controls of the Chat page, while it is open.
+    pub(super) fn chat_stops(&self) -> Option<&Stops> {
+        #[cfg(feature = "just-chat")]
+        if let Screen::Connected(live) = &self.screen
+            && live.route == Route::JustChat
+        {
+            return Some(&live.chat.stops);
+        }
+        None
+    }
+
+    /// What is around the buttons at the right of a chat's or a Reaction's name, while one that comes and goes has the
+    /// focus: as they ask whether to remove it, or as they wait for what a Reaction's asked.
+    pub(super) fn around_actions(&self, window: &Window, cx: &App) -> Option<FocusHandle> {
+        if let Some(chat) = self.chat_stops() {
+            let removes = chat.focused_id(window)?.starts_with("chat-remove");
+            return removes.then(|| chat.get(CHAT_ACTIONS, cx));
+        }
+        let stops = self.reactions_open().then_some(&self.automations.stops)?;
+        let id = stops.focused_id(window)?;
+        let of_the_name =
+            matches!(&*id, "reaction-switch" | "reaction-run" | "reaction-edit") || id.starts_with("reaction-remove");
+        of_the_name.then(|| stops.get(REACTION_ACTIONS, cx))
     }
 
     /// The past conversations, while their list is open.
@@ -568,18 +609,24 @@ impl Root {
             ("sidebar", &self.sidebar.stops),
             ("tabs", &self.tab_sort.stops),
             ("files", &self.files.stops),
+            ("updates", &self.updates.stops),
         ];
         for (name, stops) in screens {
             if let Some(id) = stops.focused_id(window) {
                 return format!("{name}:{id}");
             }
         }
-        // egpui's button, which keeps its focus to itself.
-        let held = (self.sidebar.stops.0.borrow().iter())
-            .find(|(_, stop)| stop.focus != focused && stop.focus.contains(&focused, window))
-            .map(|(id, _)| id.clone());
-        if let Some(id) = held {
-            return format!("sidebar:{id}");
+        // egpui's buttons, which keep their focus to themselves.
+        for (name, stops) in [("plugins", &self.plugins.grid.stops), ("sidebar", &self.sidebar.stops)] {
+            let held = (stops.0.borrow().iter())
+                .find(|(_, stop)| stop.focus != focused && stop.focus.contains(&focused, window))
+                .map(|(id, _)| id.clone());
+            if let Some(id) = held {
+                return format!("{name}:{id}");
+            }
+        }
+        if let Some(id) = self.chat_stops().and_then(|chat| chat.focused_id(window)) {
+            return format!("chat:{id}");
         }
         let history = self.open_history().and_then(|history| history.stops.focused_id(window));
         if let Some(id) = history {
@@ -721,8 +768,8 @@ pub(super) fn step(back: bool, window: &mut Window, cx: &mut App) {
 impl Root {
     /// Takes Tab (Shift+Tab back) on the open session's screen, as a browser's goes through its page: through the
     /// sidebar, the tabs, the controls of the conversation, the cards of what it asks, the message box and the buttons
-    /// under it, and the panel beside them, in the order they are drawn, bringing the one it comes to into view. True
-    /// where it did.
+    /// under it, and the panel beside them, in the order they are drawn, bringing the one it comes to into view. On the
+    /// Chat page and the Reactions' too, with a conversation or without one. True where it did.
     ///
     /// [`super::parts::Shell`] draws the conversation before the sidebar and the tabs, under them: each part after them
     /// in the page is a tab group one deeper than the one before it, which gpui goes to after what is in no group.
@@ -730,8 +777,13 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return false;
         };
-        if !matches!(live.route, Route::Session { .. })
-            || live.detail.as_ref().is_none_or(|detail| detail.viewing())
+        let there = match live.route {
+            Route::Session { .. } => live.detail.is_some(),
+            Route::Automations => self.reactions_open(),
+            _ => self.chat_stops().is_some(),
+        };
+        if !there
+            || live.detail.as_ref().is_some_and(|detail| detail.viewing())
             || self.palette.is_some()
             || self.menu.is_some()
             // A list open over it has the keys, as Radix's menu keeps Tab; the usage details only show.
@@ -965,7 +1017,7 @@ pub(super) mod session_tests {
     use super::super::test_hub::ws_hub;
     use super::super::tests::{connect_for_test, root_for_test};
     use super::super::theme::{RING, alpha};
-    use super::super::{INPUT, PAGE_QUERY, Root, Screen, SidePanel};
+    use super::super::{INPUT, PAGE_QUERY, RENAME, Root, Screen, SidePanel};
 
     /// A window on the session s1, its conversation `entries` loaded, and what it asks (`requests`). Not `listed`, the
     /// working server does not list it: the conversation is drawn without cards, and with no message box.
@@ -1018,12 +1070,12 @@ pub(super) mod session_tests {
         cx.update(|window, cx| root.read(cx).focus_described(window, cx))
     }
 
-    /// Tab (Shift+Tab, `back`) pressed: in the message box and in the field of the list of the turns, their own, which
-    /// the tests' window does not hear from them.
+    /// Tab (Shift+Tab, `back`) pressed: in the message box and in the fields of the list of the turns and of a chat's
+    /// name, their own, which the tests' window does not hear from them.
     pub(in crate::ui) fn tab(root: &Entity<Root>, cx: &mut VisualTestContext, back: bool) {
         let field = cx.update(|window, cx| {
             let root = root.read(cx);
-            [INPUT, PAGE_QUERY]
+            [INPUT, PAGE_QUERY, RENAME]
                 .into_iter()
                 .find(|&i| root.focus(i, cx).is_focused(window))
         });

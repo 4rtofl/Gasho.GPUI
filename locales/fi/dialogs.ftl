@@ -197,3 +197,8 @@ dialogs-menu-account-cvp = CVP käytössä
 dialogs-menu-account-cvp-note = Näytä ”CVP” mallin nimen vieressä Opus-, Sonnet- ja Mythos-istunnoissa
 dialogs-menu-account-remove = Poista…
 dialogs-menu-account-logout = Kirjaudu ulos…
+
+## Before a button of a plugin's view does what it does
+
+dialogs-plugin-button-title = Vahvista
+dialogs-plugin-button-yes = Jatka

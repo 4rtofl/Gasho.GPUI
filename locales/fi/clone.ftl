@@ -150,6 +150,14 @@ clone-lost-registering-server = Työpalvelimen yhteys Gasho-palvelimeen katkesi 
 clone-lost-registering-hint = Eikö se näy sivupalkin luettelossa? { $register }
 clone-lost-registering-server-hint = Eikö se näy sivupalkin luettelossa, kun työpalvelin on taas yhteydessä? { $register }
 
+## A folder made, a clone and a session started from a form closed since, at the top of the window (src/ui/unanswered.rs)
+
+clone-left-folder-made = Kansio luotiin: { $path }
+clone-left-folder-not-made = Kansion luonti ei onnistunut: { $why }
+clone-left-cloned = Kloonattiin kansioon { $path }
+clone-left-not-cloned = Kloonaus ei onnistunut: { $why }
+clone-left-needs-trust = Claude Code kysyy, luotatko kansioon. Käynnistä istunto uudelleen ja vastaa.
+
 ## The panel that adds a repository, beside the worktrees' title
 
 clone-add = Lisää repo

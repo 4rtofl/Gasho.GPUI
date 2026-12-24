@@ -144,6 +144,14 @@ clone-lost-registering-server = Hozzáadás közben megszakadt a kapcsolat a mun
 clone-lost-registering-hint = Nincs az oldalsáv listáján? { $register }
 clone-lost-registering-server-hint = A munkaszerver újracsatlakozása után sincs az oldalsáv listáján? { $register }
 
+## A folder made, a clone and a session started from a form closed since, at the top of the window (src/ui/unanswered.rs)
+
+clone-left-folder-made = Mappa létrehozva: { $path }
+clone-left-folder-not-made = Nem sikerült létrehozni a mappát: { $why }
+clone-left-cloned = Klónozva ide: { $path }
+clone-left-not-cloned = Nem sikerült klónozni: { $why }
+clone-left-needs-trust = A Claude Code azt kérdezi, hogy megbízik-e a mappában. A válaszadáshoz indítsa el újra a munkamenetet.
+
 ## The panel that adds a repository, beside the worktrees' title
 
 clone-add = Adattár hozzáadása

@@ -45,6 +45,7 @@ reactions-resume-undecided = Du kan slå på den när det är bestämt vad den s
 reactions-run-now = Kör nu
 reactions-run-undecided = Du kan köra den när det är bestämt vad den ska göra och när
 reactions-run-needs-pr = Denna Reaction körs i PR-branchens worktree, så den kan inte köras nu utan en PR
+reactions-run-needs-session = Denna Reaction körs i mappen för en session som har stannat, så den kan inte köras nu utan en sådan session
 reactions-edit = Ändra namn och emoji
 reactions-delete-note = Konversationen raderas också.
 
@@ -72,9 +73,14 @@ reactions-when-comment = När ett ärende eller en PR i { $repo } får en kommen
 reactions-when-review-request = När en granskning begärs för en PR i { $repo }
 reactions-when-days = Varje { $days } kl. { $time }
 reactions-when-every-day = Varje dag kl. { $time }
+reactions-when-stopped-question = När en session stannar med en fråga
+reactions-when-stopped-ended = När en session avslutar sin omgång
+reactions-when-stopped-either = När en session stannar med en fråga eller avslutar sin omgång
+reactions-when-stopped = När en session stannar
 reactions-when-unknown = En utlösare som den här versionen av Gasho inte kan läsa
 reactions-side-by-side = { $before }, { $next }
 reactions-worktree-of-pr = PR-branchens worktree
+reactions-folder-of-stopped = Mappen för sessionen som stannade
 
 ## The conditions on it, listed after reactions-conditions
 
@@ -91,6 +97,10 @@ reactions-if-comment-by = kommentar av { $author }
 reactions-requested-of = begärd från { $reviewer }
 reactions-requested-of-me = begärd från dig
 reactions-pr-of = PR av { $author }
+reactions-if-session-in = session i { $folder }
+reactions-if-question = frågan innehåller ”{ $body }”
+reactions-if-last-reply = det sista svaret innehåller ”{ $body }”
+reactions-if-question-or-reply = frågan eller det sista svaret innehåller ”{ $body }”
 
 ## The event that ran it
 
@@ -98,6 +108,9 @@ reactions-event-review = Granskning
 reactions-event-checks = CI klar
 reactions-event-comment = Kommentar
 reactions-event-review-request = Granskningsbegäran
+reactions-event-question = Fråga från en session
+reactions-event-turn-ended = Omgång klar
+reactions-event-stopped = Sessionen stannade
 reactions-event-schedule = Schema: { $time }
 reactions-event-manual = Kördes manuellt
 reactions-event = { $kind }: { $what }

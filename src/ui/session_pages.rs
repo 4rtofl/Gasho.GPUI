@@ -32,7 +32,9 @@ use gpui::{
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use web_time::Instant;
 
 use super::anim::{self, Course, GroupHoverExt, HoverColorsExt, Slots, Timing};
 use super::clock::Clock;
@@ -3473,9 +3475,9 @@ mod layer_tests {
     use gpui::{Modifiers, ScrollDelta, TestAppContext, VisualTestContext, size};
     use serde_json::json;
 
-    use super::super::Loading;
     use super::super::parts::window_for_test;
     use super::super::tests::root_for_test;
+    use super::super::{Loading, Sending};
     use super::*;
 
     /// How many moving parts the conversation laid out for the layer over it.
@@ -4455,6 +4457,51 @@ mod layer_tests {
         let row = cx.debug_bounds("page-controls").expect("the pages' row");
         assert_eq!(row.origin, card.origin + point(px(1.), px(1.)));
         assert_eq!(row.size.width, card.size.width - px(2.));
+    }
+
+    // gasho-web's session screen says these under what is over the page's foot, the box or the card in its place.
+    #[test]
+    fn the_session_s_state_and_the_inputs_that_may_not_have_been_sent_are_under_the_card_too() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = paged_with(
+            &mut cx,
+            json!({"status": "waiting", "permissionRequests": [{"id": "p1", "toolName": "Bash", "input": "{}"}]}),
+        );
+        fn under(cx: &mut VisualTestContext, name: &'static str) -> bool {
+            cx.run_until_parked();
+            let card = cx.debug_bounds("carded-box").expect("the card");
+            cx.debug_bounds(name)
+                .is_some_and(|line| line.top() >= card.bottom() && line.size.height > px(0.))
+        }
+        let change = |cx: &mut VisualTestContext, change: &dyn Fn(&mut Live)| {
+            root.update(cx, |root, cx| {
+                if let Screen::Connected(live) = &mut root.screen {
+                    change(live);
+                }
+                cx.notify();
+            });
+        };
+        assert!(!under(cx, "session-status") && !under(cx, "composer-unsent"));
+
+        change(cx, &|live| live.machines.list[0].connected = false);
+        assert!(under(cx, "session-status"), "the working server is offline");
+        change(cx, &|live| {
+            live.machines.list[0].connected = true;
+            live.machines.list[0].sessions[0].pending_inputs = 1;
+        });
+        assert!(under(cx, "session-status"), "an input waits");
+        change(cx, &|live| {
+            live.detail.as_mut().unwrap().error = Some("できない理由".into());
+        });
+        assert!(!under(cx, "session-status"), "the error in its place, said by the card");
+
+        root.update(cx, |root, cx| {
+            root.sending_inputs
+                .push(Sending::for_test(("m1", "s1"), "r1", "直して"));
+            root.clear_inflight_inputs();
+            cx.notify();
+        });
+        assert!(under(cx, "composer-unsent"));
     }
 
     // gasho-web's `placeholder`: what sending does on the page shown.

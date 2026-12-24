@@ -42,6 +42,26 @@ app-hub-outdated = Gasho sunucusu (gasho-hub) bu uygulamadan eski olduğundan ba
 app-outdated = GPUI uygulaması (gasho-gpui) Gasho sunucusundan eski olduğundan bazı şeyler düzgün çalışmaz. GPUI uygulamasını güncelleyin.
 app-open-devices = Cihazlar ekranını aç
 app-open-releases = GPUI uygulamasının sürümlerini aç
+app-list-unread-newer = Gasho sunucusundan (gasho-hub) gelen yeni liste okunamadı. Önceki liste gösterildiğinden bazı bilgiler güncel değil.
+app-list-unread-first = Gasho sunucusundan (gasho-hub) gelen liste okunamadı. Bu yüzden iş sunucuları ve oturumlar gösterilemiyor.
+app-list-unread-update = { $told } GPUI uygulamasını ve Gasho sunucusunu en son sürümlerine güncelleyin.
+app-list-unread = Liste okunamadı.
+
+## Over the page: a newer version of the app (src/ui/update_band.rs)
+
+app-update-available = { $app } { $version } sürümü kullanılabilir.
+app-update-start = Güncelle ve yeniden aç
+app-update-by-hand = { $app } { $version } sürümü kullanılabilir. Buradan güncellenemediği için uygulamayı, yüklerken kullandığınız yöntemle güncelleyin.
+app-update-move-app = { $app } { $version } sürümü kullanılabilir. Buradan güncellemek için { $app }.app uygulamasını Uygulamalar klasörüne taşıyıp yeniden açın.
+app-update-downloading = { $version } sürümü indiriliyor (%{ $percent })
+app-update-checking = { $version } sürümü denetleniyor…
+app-update-ready = { $version } sürümü hazır. Uygulamayı yeniden açarsanız göndermediğiniz metinler ve kaydetmediğiniz dosya değişiklikleri kaybolur.
+app-update-leave = Yeniden aç
+app-update-leaving = { $version } sürümüyle yeniden açılıyor…
+app-update-failed = { $version } sürümüne güncellenemedi. Şu anki sürümü kullanmaya devam edebilirsiniz. { $why }
+app-update-again = Tekrar dene
+app-update-did-not-start = { $version } sürümü başlamadığından önceki { $this } sürümüne geri dönüldü.
+app-update-not-put = { $version } sürümüne geçilemediğinden uygulama { $this } sürümüyle yeniden açıldı.
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
 
@@ -118,6 +138,7 @@ app-register-folder-in-menu = Bu klasörü filtre menüsündeki “Depo ekle vey
 
 app-send-failed = Gönderilemedi
 app-not-sent = Gönderilemedi.
+app-sent-unknown-why = Mesajınız gönderilmemiş olabilir. { $why }
 app-sent-unknown = Gasho sunucusuyla bağlantı kesildiğinden isteminiz gönderilmemiş olabilir. Claude çalışırken ulaşan bir istem, iş bitince konuşmada görünür. Görünmezse mesaj kutusuna geri koyup yeniden gönderin.
 app-sent-unknown-unread = Gasho sunucusuyla bağlantı kesildiğinden isteminiz gönderilmemiş olabilir. Claude çalışırken ulaşan bir istem, iş bitince konuşmada görünür. Bağlantı yokken konuşulanları yüklemek için yukarı kaydırın. Orada da yoksa mesaj kutusuna geri koyup yeniden gönderin.
 app-task-not-stopped = Durdurulamadı.
@@ -194,6 +215,7 @@ app-desktop-comment = { $name } masaüstü uygulaması
 
 app-config-no-place = Ayar dosyasının yeri belirlenemiyor ({ $variable } değişkenini ayarlayın)
 app-config-failed = Ayar dosyası okunamıyor veya yazılamıyor: { $error }
+app-settings-not-kept = Ayarlar kaydedilemedi. { $why }
 
 ## Errors of gasho-hub's answers (src/hub.rs)
 
@@ -211,6 +233,8 @@ app-hub-odd-answer = { $path } adresinden gelen yanıt, Gasho sunucusu yanıtı 
 app-hub-not-ok = { $path } şunu döndürdü: ok: false
 app-hub-not-json = { $path } adresinden gelen yanıt, { "{" }"hub"{ "}" } içeren bir JSON değil
 app-hub-not-url = { $path } içindeki hub bir URL değil: { $value }
+app-hub-redirect-not-followed = Bu uygulama, { $path } adresinin yönlendirdiği yere kendiliğinden geçmez. Sunucuyu taşıdıysanız cihazı yeni URL ile yeniden kaydedin.
+app-hub-not-followed = Bu uygulama, { $path } içinde belirtilen { $hub } adresine kendiliğinden geçmez. Sunucuyu taşıdıysanız cihazı yeni URL ile yeniden kaydedin.
 app-hub-no-cookie = Gasho sunucusunun yanıtında gasho_device çerezi yok
 app-hub-refused-too-often = Çok fazla deneme yapıldı. Birkaç dakika bekleyip kodu yeniden girin.
 app-hub-refused-code = Kod yanlış, daha önce kullanılmış veya süresi dolmuş.
@@ -228,8 +252,35 @@ app-hub-save-cut = Dosyanın tamamı kaydedilemedi: { $error }
 app-hub-save-not-placed = Dosya kaydedileceği yere konulamadı: { $error }
 app-hub-no-temporary = Geçici dosya oluşturulamadı
 app-hub-no-temporary-why = Geçici dosya oluşturulamadı: { $error }
+app-hub-no-connection = gasho-hub ile bağlantı kurulamıyor: { $error }
+app-hub-component-refused = Bileşen indirilemedi ({ $status })
+app-hub-component-refused-why = Bileşen indirilemedi ({ $status }): { $why }
+app-hub-component-failed = Bileşen indirilemedi: { $error }
 
-## Errors of the connection to gasho-hub (src/ws.rs)
+## Errors of the app's own updates (src/self_update/, src/hub.rs)
+
+app-update-busy = Başka bir güncelleme sürüyor. Bitmesini bekleyin.
+app-update-unreachable = İndirme kaynağına bağlanılamıyor: { $error }
+app-update-status = İndirme kaynağı şunu döndürdü: { $status }
+app-update-answer-unread = İndirme kaynağından gelen yanıt okunamıyor: { $error }
+app-update-cut = İndirme yarıda kesildi: { $error }
+app-update-no-folder = Güncelleme için klasör oluşturulamıyor: { $error }
+app-update-no-lock = Güncelleme kilidi alınamıyor: { $error }
+app-update-not-written = İndirilen dosya kaydedilemiyor: { $error }
+app-update-wrong-size = { $file } dosyasının boyutu { $came } B, ancak indirme kaynağına göre { $told } B olmalı
+app-update-wrong-sha256 = { $file } dosyasının SHA-256 değeri indirme kaynağındakiyle eşleşmiyor
+app-update-not-unpacked = { $file } arşivi açılamıyor: { $error }
+app-update-bad-path = Arşivde bir bağlantı veya arşivin dışına çıkan bir yol var: { $path }
+app-update-without-app = { $file } içinde bu uygulama yok
+app-update-no-program = Arşivde çalıştırılabilir dosya yok
+app-update-not-run = Yeni sürüm çalıştırılamıyor: { $error }
+app-update-run-failed = Yeni sürüm çalıştırılamıyor ({ $status })
+app-update-says-nothing = Yeni sürüm hangi uygulama olduğunu bildirmiyor
+app-update-says-unread = Yeni sürümün yanıtı okunamıyor
+app-update-other-app = Arşivin içeriği { $told } değil, { $found }
+app-update-not-started = Güncelleme işlemi başlatılamıyor: { $error }
+
+## Errors of the connection to gasho-hub (src/ws/)
 
 app-ws-url = { $url } adresine bağlanılamıyor: { $error }
 app-ws-cookie = Kayıtlı erişim belirteci çereze konulamıyor
@@ -240,5 +291,14 @@ app-ws-ping = gasho-hub ping isteklerine yanıt vermiyor
 app-ws-closed = gasho-hub bağlantıyı kapattı
 app-ws-closed-code = gasho-hub bağlantıyı kapattı ({ $code })
 app-ws-closed-why = gasho-hub bağlantıyı kapattı ({ $code }: { $reason })
+app-ws-cut = gasho-hub ile bağlantı kesildi
 app-ws-kind = Bu tür bir bağlantı için beklenemiyor
 app-ws-address = { $host } için adres bulunamıyor
+
+## Errors of the page the app is in, on the web (src/web_host.rs)
+
+app-page-no-host = Sayfada gashoHost yok
+app-page-version = gashoHost sürümleri uyuşmuyor (sayfa: { $page }, bu uygulama: { $app })
+app-page-stopped = Uygulama durdu: { $error }
+app-page-no-reason = Sayfa bir neden bildirmedi
+app-page-no-answer = Sayfa yanıt vermedi

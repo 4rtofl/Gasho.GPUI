@@ -45,6 +45,7 @@ reactions-resume-undecided = কী করবে ও কখন করবে ত�
 reactions-run-now = এখনই চালান
 reactions-run-undecided = কী করবে ও কখন করবে তা ঠিক হলে চালাতে পারবেন
 reactions-run-needs-pr = এই Reaction কোনো PR-এর ব্রাঞ্চের worktree-তে চলে, তাই PR ছাড়া এখন চালানো যাবে না
+reactions-run-needs-session = এই Reaction থেমে যাওয়া সেশনের ফোল্ডারে চলে, তাই থেমে যাওয়া সেশন ছাড়া এখন চালানো যাবে না
 reactions-edit = নাম ও ইমোজি বদলান
 reactions-delete-note = এর কথোপকথনও মুছে যাবে।
 
@@ -72,9 +73,14 @@ reactions-when-comment = { $repo }-এর কোনো ইস্যু বা PR
 reactions-when-review-request = { $repo }-এর কোনো PR-এ রিভিউয়ের অনুরোধ এলে
 reactions-when-days = প্রতি সপ্তাহে { $days }, { $time }-এ
 reactions-when-every-day = প্রতিদিন { $time }-এ
+reactions-when-stopped-question = কোনো সেশন প্রশ্ন করে থামলে
+reactions-when-stopped-ended = কোনো সেশনের টার্ন শেষ হলে
+reactions-when-stopped-either = কোনো সেশন প্রশ্ন করে থামলে বা তার টার্ন শেষ হলে
+reactions-when-stopped = কোনো সেশন থামলে
 reactions-when-unknown = এমন ট্রিগার যা Gasho-র এই ভার্সন পড়তে পারে না
 reactions-side-by-side = { $before }, { $next }
 reactions-worktree-of-pr = PR-এর ব্রাঞ্চের worktree
+reactions-folder-of-stopped = থেমে যাওয়া সেশনের ফোল্ডার
 
 ## The conditions on it, listed after reactions-conditions
 
@@ -91,6 +97,10 @@ reactions-if-comment-by = { $author }-এর মন্তব্য
 reactions-requested-of = { $reviewer }-এর কাছে অনুরোধ
 reactions-requested-of-me = আপনার কাছে অনুরোধ
 reactions-pr-of = { $author }-এর PR
+reactions-if-session-in = { $folder }-এর ভেতরের সেশন
+reactions-if-question = প্রশ্নে “{ $body }” আছে
+reactions-if-last-reply = শেষ জবাবে “{ $body }” আছে
+reactions-if-question-or-reply = প্রশ্নে বা শেষ জবাবে “{ $body }” আছে
 
 ## The event that ran it
 
@@ -98,6 +108,9 @@ reactions-event-review = রিভিউ
 reactions-event-checks = CI শেষ
 reactions-event-comment = মন্তব্য
 reactions-event-review-request = রিভিউয়ের অনুরোধ
+reactions-event-question = সেশনের প্রশ্ন
+reactions-event-turn-ended = টার্ন শেষ
+reactions-event-stopped = সেশন থেমেছে
 reactions-event-schedule = শিডিউল: { $time }
 reactions-event-manual = ম্যানুয়ালি চালানো হয়েছে
 reactions-event = { $kind }: { $what }

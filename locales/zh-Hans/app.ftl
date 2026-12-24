@@ -42,6 +42,26 @@ app-hub-outdated = Gasho 服务器（gasho-hub）的版本比此应用旧，部�
 app-outdated = GPUI 应用（gasho-gpui）的版本比 Gasho 服务器旧，部分功能可能无法正常使用。请更新 GPUI 应用。
 app-open-devices = 打开“设备”页面
 app-open-releases = 打开 GPUI 应用的发布页面
+app-list-unread-newer = 无法读取从 Gasho 服务器（gasho-hub）收到的新列表。当前显示的是之前收到的列表，因此部分内容不是最新的。
+app-list-unread-first = 无法读取从 Gasho 服务器（gasho-hub）收到的列表，因此无法显示工作服务器和会话。
+app-list-unread-update = { $told }请将 GPUI 应用和 Gasho 服务器更新到最新版本。
+app-list-unread = 无法读取列表。
+
+## Over the page: a newer version of the app (src/ui/update_band.rs)
+
+app-update-available = { $app } { $version } 已发布。
+app-update-start = 更新并重新打开
+app-update-by-hand = { $app } { $version } 已发布。无法从这里更新，请用当初安装时的方式更新。
+app-update-move-app = { $app } { $version } 已发布。将 { $app }.app 移到“应用程序”文件夹并重新打开后，即可从这里更新。
+app-update-downloading = 正在下载版本 { $version }（{ $percent }%）
+app-update-checking = 正在检查版本 { $version }…
+app-update-ready = 版本 { $version } 已准备就绪。重新打开后，尚未发送的文字和未保存的文件更改将会丢失。
+app-update-leave = 重新打开
+app-update-leaving = 正在以版本 { $version } 重新打开…
+app-update-failed = 无法更新到版本 { $version }。你可以继续使用当前版本。{ $why }
+app-update-again = 重试
+app-update-did-not-start = 版本 { $version } 未能启动，因此已恢复到之前的版本 { $this }。
+app-update-not-put = 无法替换为版本 { $version }，因此仍以版本 { $this } 重新打开。
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
 
@@ -118,6 +138,7 @@ app-register-folder-in-menu = 你可以通过筛选菜单中的“添加或移�
 
 app-send-failed = 发送失败
 app-not-sent = 发送失败。
+app-sent-unknown-why = 无法确定是否已发送。{ $why }
 app-sent-unknown = 与 Gasho 服务器的连接已断开，你的提示词可能未发送。Claude 工作期间送达的提示词，会在工作完成后显示在对话中。如果没有显示，请将其放回输入框，然后重新发送。
 app-sent-unknown-unread = 与 Gasho 服务器的连接已断开，你的提示词可能未发送。Claude 工作期间送达的提示词，会在工作完成后显示在对话中。向上滚动可加载断开期间的对话。如果那里也没有，请将其放回输入框，然后重新发送。
 app-task-not-stopped = 停止失败。
@@ -194,6 +215,7 @@ app-desktop-comment = { $name } 原生应用
 
 app-config-no-place = 无法确定设置文件的位置（请设置 { $variable }）
 app-config-failed = 无法读写设置文件：{ $error }
+app-settings-not-kept = 无法保存设置。{ $why }
 
 ## Errors of gasho-hub's answers (src/hub.rs)
 
@@ -211,6 +233,8 @@ app-hub-odd-answer = { $path } 的响应不是 Gasho 服务器的格式
 app-hub-not-ok = { $path } 返回了 ok: false
 app-hub-not-json = { $path } 的响应不是包含 { "{" }"hub"{ "}" } 的 JSON
 app-hub-not-url = { $path } 中的 hub 不是 URL：{ $value }
+app-hub-redirect-not-followed = { $path } 重定向到了其他地址，但此应用不会自动切换过去。如果服务器已迁移，请用新的 URL 重新注册。
+app-hub-not-followed = { $path } 指向了 { $hub }，但此应用不会自动切换过去。如果服务器已迁移，请用新的 URL 重新注册。
 app-hub-no-cookie = Gasho 服务器的响应中没有 gasho_device Cookie
 app-hub-refused-too-often = 尝试次数过多。请等待几分钟，然后重新输入注册码。
 app-hub-refused-code = 注册码不正确、已被使用或已过期。
@@ -228,8 +252,35 @@ app-hub-save-cut = 未能保存完整文件：{ $error }
 app-hub-save-not-placed = 无法将文件放到保存位置：{ $error }
 app-hub-no-temporary = 无法创建临时文件
 app-hub-no-temporary-why = 无法创建临时文件：{ $error }
+app-hub-no-connection = 无法连接到 gasho-hub：{ $error }
+app-hub-component-refused = 无法下载组件（{ $status }）
+app-hub-component-refused-why = 无法下载组件（{ $status }）：{ $why }
+app-hub-component-failed = 无法下载组件：{ $error }
 
-## Errors of the connection to gasho-hub (src/ws.rs)
+## Errors of the app's own updates (src/self_update/, src/hub.rs)
+
+app-update-busy = 另一项更新正在进行。请等待其完成。
+app-update-unreachable = 无法连接到下载站点：{ $error }
+app-update-status = 下载站点返回了 { $status }
+app-update-answer-unread = 无法读取下载站点的响应：{ $error }
+app-update-cut = 下载中途断开：{ $error }
+app-update-no-folder = 无法创建用于更新的文件夹：{ $error }
+app-update-no-lock = 无法获取更新锁：{ $error }
+app-update-not-written = 无法保存下载的文件：{ $error }
+app-update-wrong-size = { $file } 的大小为 { $came } B，与下载站点给出的 { $told } B 不一致
+app-update-wrong-sha256 = { $file } 的 SHA-256 与下载站点给出的不一致
+app-update-not-unpacked = 无法解压 { $file }：{ $error }
+app-update-bad-path = 压缩包中有链接，或有指向压缩包外部的路径：{ $path }
+app-update-without-app = { $file } 中没有此应用
+app-update-no-program = 压缩包中没有可以运行的程序
+app-update-not-run = 无法运行新版本：{ $error }
+app-update-run-failed = 无法运行新版本（{ $status }）
+app-update-says-nothing = 新版本没有说明自己是哪个应用
+app-update-says-unread = 无法读取新版本的响应
+app-update-other-app = 压缩包中的内容是 { $found }，而不是 { $told }
+app-update-not-started = 无法启动更新进程：{ $error }
+
+## Errors of the connection to gasho-hub (src/ws/)
 
 app-ws-url = 无法连接到 { $url }：{ $error }
 app-ws-cookie = 无法将已保存的令牌写入 Cookie
@@ -240,5 +291,14 @@ app-ws-ping = gasho-hub 未响应 ping
 app-ws-closed = gasho-hub 关闭了连接
 app-ws-closed-code = gasho-hub 关闭了连接（{ $code }）
 app-ws-closed-why = gasho-hub 关闭了连接（{ $code }：{ $reason }）
+app-ws-cut = 与 gasho-hub 的连接已断开
 app-ws-kind = 无法等待此类连接
 app-ws-address = 找不到 { $host } 的地址
+
+## Errors of the page the app is in, on the web (src/web_host.rs)
+
+app-page-no-host = 页面中没有 gashoHost
+app-page-version = gashoHost 的版本不一致（页面：{ $page }，此应用：{ $app }）
+app-page-stopped = 应用已停止：{ $error }
+app-page-no-reason = 页面没有给出原因
+app-page-no-answer = 页面没有响应

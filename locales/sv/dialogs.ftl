@@ -200,3 +200,8 @@ dialogs-menu-account-cvp = CVP aktiverat
 dialogs-menu-account-cvp-note = Visa ”CVP” vid modellnamnet i sessioner med Opus, Sonnet och Mythos
 dialogs-menu-account-remove = Ta bort…
 dialogs-menu-account-logout = Logga ut…
+
+## Before a button of a plugin's view does what it does
+
+dialogs-plugin-button-title = Bekräfta
+dialogs-plugin-button-yes = Fortsätt

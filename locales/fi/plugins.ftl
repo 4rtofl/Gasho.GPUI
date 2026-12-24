@@ -59,6 +59,11 @@ plugins-may-remove-worktree = Worktreiden poisto
 plugins-may-notification = Istuntojen ilmoitusten vastaanotto
 plugins-may-terminal = Päätteiden avaus
 plugins-may-process = Komentojen suoritus
+plugins-may-github-read = Tietojen luku GitHubista
+plugins-may-github-write = Tietojen kirjoitus GitHubiin
+plugins-may-files-read = Repojen tiedostojen luku
+plugins-may-session-read = Istuntojen keskustelujen luku
+plugins-may-session-ask = Kysymysten lähetys istunnon kopioon
 plugins-permissions = Luvat: { $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
@@ -80,6 +85,9 @@ plugins-asks-nothing = Ei käsittele istuntoja tai worktreitä
 plugins-where = Missä se toimii
 plugins-where-everywhere = Sovelluksessa ja jokaisella työpalvelimella
 plugins-where-app = Vain sovelluksessa
+plugins-where-hub = Sovelluksessa ja Gasho-palvelimella
+plugins-where-hub-and-everywhere = Sovelluksessa, Gasho-palvelimella ja jokaisella työpalvelimella
+plugins-where-unknown = Voi toimia myös sovelluksen ulkopuolella
 plugins-open-settings = Avaa tämän lisäosan asetukset
 plugins-enabled-at-once = Se otetaan käyttöön heti asennuksen jälkeen.
 plugins-detail-installing = Asennetaan…
@@ -128,3 +136,30 @@ plugins-failed-why = { $failed } { $why }
 plugins-is-missing = Lisäosaa ei ole asennettu.
 plugins-is-disabled = Lisäosa on pois käytöstä.
 plugins-api-unsupported = Tätä lisäosa-API:n versiota ei tueta.
+
+## Its part that runs in the app, a component of WebAssembly, and the views it draws (src/app_part.rs, src/ui/plugin_view.rs)
+
+plugins-part-none = Tässä lisäosassa ei ole sovelluksessa toimivaa komponenttia (app).
+plugins-part-newer-api = Tämä Gasho tukee lisäosien app-osia lisäosa-API:n versioon { $api } asti (tämä lisäosa vaatii version { $wanted }).
+plugins-part-disabled = { $name } on pois käytöstä.
+plugins-part-unavailable = Lisäosien app-osat eivät toimi tällä koneella.
+plugins-part-no-wasmtime = Ohjelman wasmtime valmistelu ei onnistunut: { $error }
+plugins-part-no-thread = Lisäosan säiettä ei voi käynnistää: { $error }
+plugins-part-no-runtime = Lisäosan suoritusympäristöä ei voi valmistella: { $error }
+plugins-part-stopped = Lisäosa pysähtyi.
+plugins-part-panicked = Lisäosa pysäytettiin, koska Gashossa ilmeni ongelma sitä suoritettaessa.
+plugins-part-failed = Jokin meni vikaan. Katso tarkemmat tiedot Gashon lokista.
+plugins-component-not-started = Komponentin käynnistys ei onnistunut: { $error }
+plugins-component-wrong-shape = Komponentti ei ole oikeassa muodossa: { $error }
+plugins-component-too-large = Komponentti on liian suuri ({ $size }{ "\u00A0" }t).
+plugins-component-unread = Komponentin luku ei onnistunut: { $error }
+plugins-call-no-answer = Gasho-palvelin ei vastannut.
+plugins-call-not-sent = Lähetys Gasho-palvelimelle ei onnistunut.
+plugins-call-bad-json = Arvo ei ole JSON-muodossa.
+plugins-log-call = { $name }: { $method }
+plugins-view-missing = Tätä näkymää ei enää ole. Avaa se uudelleen.
+plugins-view-unknown-part = Tämä Gashon versio ei osaa näyttää tätä elementtiä
+plugins-view-bad-tree = Näkymän puurakenne ei ole oikeassa muodossa.
+plugins-view-no-part = Lisäosan osa, joka näyttää tämän näkymän, ei ole käynnissä.
+plugins-view-timed-out = Suoritus kesti liian kauan, joten se pysäytettiin.
+plugins-view-session = Istunto { $id }

@@ -42,6 +42,26 @@ app-hub-outdated = Le serveur Gasho (gasho-hub) est plus ancien que cette applic
 app-outdated = L’application GPUI (gasho-gpui) est plus ancienne que le serveur Gasho : certains éléments ne fonctionneront pas correctement. Mettez l’application GPUI à jour.
 app-open-devices = Ouvrir Appareils
 app-open-releases = Ouvrir les versions de l’application GPUI
+app-list-unread-newer = Impossible de lire la nouvelle liste envoyée par le serveur Gasho (gasho-hub). La liste affichée est la précédente : certains éléments ne sont plus à jour.
+app-list-unread-first = Impossible de lire la liste envoyée par le serveur Gasho (gasho-hub) : les serveurs d’exécution et les sessions ne peuvent pas être affichés.
+app-list-unread-update = { $told } Mettez l’application GPUI et le serveur Gasho à jour vers leur dernière version.
+app-list-unread = Impossible de lire la liste.
+
+## Over the page: a newer version of the app (src/ui/update_band.rs)
+
+app-update-available = { $app } { $version } est disponible.
+app-update-start = Mettre à jour et rouvrir
+app-update-by-hand = { $app } { $version } est disponible. L’application ne peut pas être mise à jour d’ici : mettez-la à jour avec la méthode que vous avez utilisée pour l’installer.
+app-update-move-app = { $app } { $version } est disponible. Pour mettre à jour d’ici, déplacez { $app }.app dans le dossier Applications, puis rouvrez l’application.
+app-update-downloading = Téléchargement de la version { $version } ({ $percent } %)
+app-update-checking = Vérification de la version { $version }…
+app-update-ready = La version { $version } est prête. Si vous rouvrez l’application, le texte non envoyé et les modifications de fichiers non enregistrées seront perdus.
+app-update-leave = Rouvrir
+app-update-leaving = Réouverture avec la version { $version }…
+app-update-failed = Échec de la mise à jour vers la version { $version }. Vous pouvez continuer à utiliser la version actuelle. { $why }
+app-update-again = Réessayer
+app-update-did-not-start = La version { $version } n’a pas démarré : la version précédente, { $this }, a été rétablie.
+app-update-not-put = Impossible de remplacer l’application par la version { $version } : elle a été rouverte en version { $this }.
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
 
@@ -118,6 +138,7 @@ app-register-folder-in-menu = Vous pouvez ajouter ce dossier avec « Ajouter ou
 
 app-send-failed = Échec de l’envoi
 app-not-sent = Échec de l’envoi.
+app-sent-unknown-why = Impossible de savoir si le message a été envoyé. { $why }
 app-sent-unknown = La connexion au serveur Gasho a été perdue : votre prompt n’a peut-être pas été envoyé. Un prompt qui arrive pendant que Claude travaille apparaît dans la conversation une fois le travail terminé. S’il n’apparaît pas, remettez-le dans la zone de saisie et renvoyez-le.
 app-sent-unknown-unread = La connexion au serveur Gasho a été perdue : votre prompt n’a peut-être pas été envoyé. Un prompt qui arrive pendant que Claude travaille apparaît dans la conversation une fois le travail terminé. Faites défiler vers le haut pour charger ce qui s’est dit pendant la déconnexion. S’il n’y est pas non plus, remettez-le dans la zone de saisie et renvoyez-le.
 app-task-not-stopped = Échec de l’arrêt.
@@ -203,6 +224,7 @@ app-desktop-comment = Application native { $name }
 
 app-config-no-place = Impossible de déterminer l’emplacement du fichier de paramètres (définissez { $variable })
 app-config-failed = Impossible de lire ou d’écrire le fichier de paramètres : { $error }
+app-settings-not-kept = Impossible d’enregistrer les paramètres. { $why }
 
 ## Errors of gasho-hub's answers (src/hub.rs)
 
@@ -220,6 +242,8 @@ app-hub-odd-answer = La réponse de { $path } n’est pas celle d’un serveur G
 app-hub-not-ok = { $path } a renvoyé ok: false
 app-hub-not-json = La réponse de { $path } n’est pas un JSON avec { "{" }"hub"{ "}" }
 app-hub-not-url = Le hub indiqué par { $path } n’est pas une URL : { $value }
+app-hub-redirect-not-followed = Cette application ne passe pas automatiquement à l’adresse vers laquelle { $path } redirige. Si vous avez déplacé le serveur, associez à nouveau cet appareil avec la nouvelle URL.
+app-hub-not-followed = Cette application ne passe pas automatiquement à { $hub }, l’adresse indiquée par { $path }. Si vous avez déplacé le serveur, associez à nouveau cet appareil avec la nouvelle URL.
 app-hub-no-cookie = La réponse du serveur Gasho ne contient pas le cookie gasho_device
 app-hub-refused-too-often = Trop de tentatives. Attendez quelques minutes, puis saisissez à nouveau le code.
 app-hub-refused-code = Le code est incorrect, déjà utilisé ou expiré.
@@ -237,8 +261,35 @@ app-hub-save-cut = Impossible d’enregistrer le fichier en entier : { $error }
 app-hub-save-not-placed = Impossible de placer le fichier à l’emplacement d’enregistrement : { $error }
 app-hub-no-temporary = Impossible de créer un fichier temporaire
 app-hub-no-temporary-why = Impossible de créer un fichier temporaire : { $error }
+app-hub-no-connection = Connexion à gasho-hub impossible : { $error }
+app-hub-component-refused = Impossible de télécharger le composant ({ $status })
+app-hub-component-refused-why = Impossible de télécharger le composant ({ $status }) : { $why }
+app-hub-component-failed = Impossible de télécharger le composant : { $error }
 
-## Errors of the connection to gasho-hub (src/ws.rs)
+## Errors of the app's own updates (src/self_update/, src/hub.rs)
+
+app-update-busy = Une autre mise à jour est en cours. Attendez qu’elle se termine.
+app-update-unreachable = Connexion au site de téléchargement impossible : { $error }
+app-update-status = Le site de téléchargement a renvoyé { $status }
+app-update-answer-unread = Impossible de lire la réponse du site de téléchargement : { $error }
+app-update-cut = Le téléchargement a été interrompu : { $error }
+app-update-no-folder = Impossible de créer un dossier pour la mise à jour : { $error }
+app-update-no-lock = Impossible d’obtenir le verrou pour la mise à jour : { $error }
+app-update-not-written = Impossible d’enregistrer le fichier téléchargé : { $error }
+app-update-wrong-size = { $file } fait { $came } o, mais le site de téléchargement indique { $told } o
+app-update-wrong-sha256 = Le SHA-256 du fichier { $file } ne correspond pas à celui indiqué par le site de téléchargement
+app-update-not-unpacked = Impossible de décompresser { $file } : { $error }
+app-update-bad-path = L’archive contient un chemin qui en sort ou un lien : { $path }
+app-update-without-app = { $file } ne contient pas cette application
+app-update-no-program = L’archive ne contient aucun programme exécutable
+app-update-not-run = Impossible d’exécuter la nouvelle version : { $error }
+app-update-run-failed = Impossible d’exécuter la nouvelle version ({ $status })
+app-update-says-nothing = La nouvelle version n’indique pas de quelle application il s’agit
+app-update-says-unread = Impossible de lire la réponse de la nouvelle version
+app-update-other-app = L’archive contient { $found }, et non { $told }
+app-update-not-started = Impossible de lancer le processus de mise à jour : { $error }
+
+## Errors of the connection to gasho-hub (src/ws/)
 
 app-ws-url = Connexion à { $url } impossible : { $error }
 app-ws-cookie = Impossible de mettre le jeton enregistré dans un cookie
@@ -249,5 +300,14 @@ app-ws-ping = gasho-hub ne répond pas aux pings
 app-ws-closed = gasho-hub a fermé la connexion
 app-ws-closed-code = gasho-hub a fermé la connexion ({ $code })
 app-ws-closed-why = gasho-hub a fermé la connexion ({ $code } : { $reason })
+app-ws-cut = La connexion à gasho-hub a été perdue
 app-ws-kind = Impossible d’attendre sur ce type de connexion
 app-ws-address = Aucune adresse trouvée pour { $host }
+
+## Errors of the page the app is in, on the web (src/web_host.rs)
+
+app-page-no-host = La page ne contient pas gashoHost
+app-page-version = Les versions de gashoHost ne correspondent pas (page : { $page }, cette application : { $app })
+app-page-stopped = L’application s’est arrêtée : { $error }
+app-page-no-reason = La page n’a donné aucune raison
+app-page-no-answer = La page n’a pas répondu

@@ -42,6 +42,26 @@ app-hub-outdated = Gasho 서버(gasho-hub)가 이 앱보다 오래된 버전이�
 app-outdated = GPUI 앱(gasho-gpui)이 Gasho 서버보다 오래된 버전이라 일부 기능이 제대로 작동하지 않습니다. GPUI 앱을 업데이트하세요.
 app-open-devices = ‘기기’ 화면 열기
 app-open-releases = GPUI 앱 릴리스 열기
+app-list-unread-newer = Gasho 서버(gasho-hub)에서 받은 새 목록을 읽지 못했습니다. 이전에 받은 목록을 표시하고 있어 일부 내용이 최신이 아닙니다.
+app-list-unread-first = Gasho 서버(gasho-hub)에서 받은 목록을 읽지 못해 작업 서버와 세션을 표시할 수 없습니다.
+app-list-unread-update = { $told } GPUI 앱과 Gasho 서버를 최신 버전으로 업데이트하세요.
+app-list-unread = 목록을 읽지 못했습니다.
+
+## Over the page: a newer version of the app (src/ui/update_band.rs)
+
+app-update-available = { $app } { $version } 버전이 나왔습니다.
+app-update-start = 업데이트 후 다시 열기
+app-update-by-hand = { $app } { $version } 버전이 나왔습니다. 여기서는 업데이트할 수 없으므로 설치할 때와 같은 방법으로 업데이트하세요.
+app-update-move-app = { $app } { $version } 버전이 나왔습니다. { $app }.app을 ‘응용 프로그램’ 폴더로 옮긴 뒤 다시 열면 여기서 업데이트할 수 있습니다.
+app-update-downloading = { $version } 버전 다운로드 중({ $percent }%)
+app-update-checking = { $version } 버전 확인 중…
+app-update-ready = { $version } 버전이 준비되었습니다. 앱을 다시 열면 아직 보내지 않은 글과 저장하지 않은 파일 변경 사항이 사라집니다.
+app-update-leave = 다시 열기
+app-update-leaving = { $version } 버전으로 다시 여는 중…
+app-update-failed = { $version } 버전으로 업데이트하지 못했습니다. 현재 버전을 계속 사용할 수 있습니다. { $why }
+app-update-again = 다시 시도
+app-update-did-not-start = { $version } 버전이 시작되지 않아 이전 버전({ $this })으로 되돌렸습니다.
+app-update-not-put = { $version } 버전으로 교체하지 못해 { $this } 버전 그대로 다시 열었습니다.
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
 
@@ -118,6 +138,7 @@ app-register-folder-in-menu = 필터 메뉴의 ‘저장소 추가 또는 제거
 
 app-send-failed = 보내지 못했습니다
 app-not-sent = 보내지 못했습니다.
+app-sent-unknown-why = 전송되었는지 알 수 없습니다. { $why }
 app-sent-unknown = Gasho 서버와의 연결이 끊어져 프롬프트가 전송되었는지 알 수 없습니다. Claude가 작업하는 동안 도착한 프롬프트는 작업이 끝난 뒤 대화에 표시됩니다. 표시되지 않으면 입력창으로 되돌려 다시 보내세요.
 app-sent-unknown-unread = Gasho 서버와의 연결이 끊어져 프롬프트가 전송되었는지 알 수 없습니다. Claude가 작업하는 동안 도착한 프롬프트는 작업이 끝난 뒤 대화에 표시됩니다. 연결이 끊긴 동안 진행된 대화는 위로 스크롤하면 불러옵니다. 거기에도 없으면 입력창으로 되돌려 다시 보내세요.
 app-task-not-stopped = 중지하지 못했습니다.
@@ -194,6 +215,7 @@ app-desktop-comment = { $name } 네이티브 앱
 
 app-config-no-place = 설정 파일의 위치를 정할 수 없습니다({ $variable } 변수를 설정하세요)
 app-config-failed = 설정 파일을 읽거나 쓸 수 없습니다: { $error }
+app-settings-not-kept = 설정을 저장하지 못했습니다. { $why }
 
 ## Errors of gasho-hub's answers (src/hub.rs)
 
@@ -211,6 +233,8 @@ app-hub-odd-answer = { $path }의 응답이 Gasho 서버의 형식이 아닙니�
 app-hub-not-ok = { $path }에서 ok: false를 반환했습니다
 app-hub-not-json = { $path }의 응답이 { "{" }"hub"{ "}" } 형식의 JSON이 아닙니다
 app-hub-not-url = { $path }의 hub가 URL이 아닙니다: { $value }
+app-hub-redirect-not-followed = { $path }의 리디렉션 대상으로 자동 전환하지 않습니다. 서버를 옮겼다면 새 URL로 다시 등록하세요.
+app-hub-not-followed = { $path }에서 안내한 주소({ $hub })로 자동 전환하지 않습니다. 서버를 옮겼다면 새 URL로 다시 등록하세요.
 app-hub-no-cookie = Gasho 서버의 응답에 gasho_device 쿠키가 없습니다
 app-hub-refused-too-often = 시도 횟수가 너무 많습니다. 몇 분 뒤에 코드를 다시 입력하세요.
 app-hub-refused-code = 코드가 올바르지 않거나, 이미 사용되었거나, 만료되었습니다.
@@ -228,8 +252,35 @@ app-hub-save-cut = 파일을 끝까지 저장하지 못했습니다: { $error }
 app-hub-save-not-placed = 저장할 위치에 파일을 두지 못했습니다: { $error }
 app-hub-no-temporary = 임시 파일을 만들지 못했습니다
 app-hub-no-temporary-why = 임시 파일을 만들지 못했습니다: { $error }
+app-hub-no-connection = gasho-hub에 연결할 수 없습니다: { $error }
+app-hub-component-refused = 컴포넌트를 다운로드하지 못했습니다({ $status })
+app-hub-component-refused-why = 컴포넌트를 다운로드하지 못했습니다({ $status }): { $why }
+app-hub-component-failed = 컴포넌트를 다운로드하지 못했습니다: { $error }
 
-## Errors of the connection to gasho-hub (src/ws.rs)
+## Errors of the app's own updates (src/self_update/, src/hub.rs)
+
+app-update-busy = 다른 업데이트가 진행 중입니다. 끝날 때까지 기다리세요.
+app-update-unreachable = 다운로드 사이트에 연결할 수 없습니다: { $error }
+app-update-status = 다운로드 사이트에서 { $status } 상태를 반환했습니다
+app-update-answer-unread = 다운로드 사이트의 응답을 읽을 수 없습니다: { $error }
+app-update-cut = 다운로드가 중간에 끊겼습니다: { $error }
+app-update-no-folder = 업데이트용 폴더를 만들 수 없습니다: { $error }
+app-update-no-lock = 업데이트용 잠금을 얻을 수 없습니다: { $error }
+app-update-not-written = 다운로드한 파일을 저장할 수 없습니다: { $error }
+app-update-wrong-size = { $file }의 크기({ $came } B)가 다운로드 사이트에서 안내한 크기({ $told } B)와 다릅니다
+app-update-wrong-sha256 = { $file }의 SHA-256이 다운로드 사이트에서 안내한 값과 다릅니다
+app-update-not-unpacked = { $file }의 압축을 풀 수 없습니다: { $error }
+app-update-bad-path = 압축 파일에 링크나 압축 파일 밖을 가리키는 경로가 있습니다: { $path }
+app-update-without-app = { $file }에 이 앱이 들어 있지 않습니다
+app-update-no-program = 압축 파일에 실행할 수 있는 프로그램이 없습니다
+app-update-not-run = 새 버전을 실행할 수 없습니다: { $error }
+app-update-run-failed = 새 버전을 실행할 수 없습니다({ $status })
+app-update-says-nothing = 새 버전에서 어떤 앱인지 응답하지 않습니다
+app-update-says-unread = 새 버전의 응답을 읽을 수 없습니다
+app-update-other-app = 압축 파일의 내용이 { $told }이(가) 아니라 { $found }입니다
+app-update-not-started = 업데이트 프로세스를 시작할 수 없습니다: { $error }
+
+## Errors of the connection to gasho-hub (src/ws/)
 
 app-ws-url = { $url }에 연결할 수 없습니다: { $error }
 app-ws-cookie = 저장된 토큰을 쿠키에 넣을 수 없습니다
@@ -240,5 +291,14 @@ app-ws-ping = gasho-hub가 ping에 응답하지 않습니다
 app-ws-closed = gasho-hub가 연결을 닫았습니다
 app-ws-closed-code = gasho-hub가 연결을 닫았습니다({ $code })
 app-ws-closed-why = gasho-hub가 연결을 닫았습니다({ $code }: { $reason })
+app-ws-cut = gasho-hub와의 연결이 끊어졌습니다
 app-ws-kind = 이 종류의 연결은 기다릴 수 없습니다
 app-ws-address = { $host }의 주소를 찾을 수 없습니다
+
+## Errors of the page the app is in, on the web (src/web_host.rs)
+
+app-page-no-host = 페이지에 gashoHost가 없습니다
+app-page-version = gashoHost의 버전이 일치하지 않습니다(페이지: { $page }, 이 앱: { $app })
+app-page-stopped = 앱이 중지되었습니다: { $error }
+app-page-no-reason = 페이지에서 이유를 알려 주지 않았습니다
+app-page-no-answer = 페이지가 응답하지 않았습니다

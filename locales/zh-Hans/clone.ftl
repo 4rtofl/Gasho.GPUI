@@ -144,6 +144,14 @@ clone-lost-registering-server = 添加期间工作服务器与 Gasho 服务器�
 clone-lost-registering-hint = 侧边栏列表中没有显示？{ $register }
 clone-lost-registering-server-hint = 工作服务器重新连接后，侧边栏列表中仍没有显示？{ $register }
 
+## A folder made, a clone and a session started from a form closed since, at the top of the window (src/ui/unanswered.rs)
+
+clone-left-folder-made = 已创建文件夹：{ $path }
+clone-left-folder-not-made = 无法创建文件夹：{ $why }
+clone-left-cloned = 已克隆到：{ $path }
+clone-left-not-cloned = 克隆失败：{ $why }
+clone-left-needs-trust = Claude Code 正在询问你是否信任此文件夹。请再次启动会话并作答。
+
 ## The panel that adds a repository, beside the worktrees' title
 
 clone-add = 添加仓库

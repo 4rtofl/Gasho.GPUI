@@ -45,6 +45,7 @@ reactions-resume-undecided = Включить можно будет, когда 
 reactions-run-now = Запустить сейчас
 reactions-run-undecided = Запустить можно будет, когда будет решено, что и когда делать
 reactions-run-needs-pr = Эта Reaction работает в worktree ветки PR, поэтому без PR её нельзя запустить сейчас
+reactions-run-needs-session = Эта Reaction работает в папке остановившегося сеанса, поэтому без такого сеанса её нельзя запустить сейчас
 reactions-edit = Изменить имя и эмодзи
 reactions-delete-note = Беседа тоже удалится.
 
@@ -72,9 +73,14 @@ reactions-when-comment = Когда появляется комментарий 
 reactions-when-review-request = Когда запрашивают ревью PR в { $repo }
 reactions-when-days = По { $days } в { $time }
 reactions-when-every-day = Каждый день в { $time }
+reactions-when-stopped-question = Когда сеанс останавливается с вопросом
+reactions-when-stopped-ended = Когда сеанс завершает ход
+reactions-when-stopped-either = Когда сеанс останавливается с вопросом или завершает ход
+reactions-when-stopped = Когда сеанс останавливается
 reactions-when-unknown = Триггер, который эта версия Gasho не понимает
 reactions-side-by-side = { $before }, { $next }
 reactions-worktree-of-pr = Worktree ветки PR
+reactions-folder-of-stopped = Папка остановившегося сеанса
 
 ## The conditions on it, listed after reactions-conditions
 
@@ -91,6 +97,10 @@ reactions-if-comment-by = комментарий от { $author }
 reactions-requested-of = запрошено у { $reviewer }
 reactions-requested-of-me = запрошено у вас
 reactions-pr-of = PR от { $author }
+reactions-if-session-in = сеанс в папке { $folder }
+reactions-if-question = в вопросе есть «{ $body }»
+reactions-if-last-reply = в последнем ответе есть «{ $body }»
+reactions-if-question-or-reply = в вопросе или последнем ответе есть «{ $body }»
 
 ## The event that ran it
 
@@ -98,6 +108,9 @@ reactions-event-review = Ревью
 reactions-event-checks = CI завершён
 reactions-event-comment = Комментарий
 reactions-event-review-request = Запрос ревью
+reactions-event-question = Вопрос в сеансе
+reactions-event-turn-ended = Ход завершён
+reactions-event-stopped = Сеанс остановился
 reactions-event-schedule = По расписанию: { $time }
 reactions-event-manual = Запуск вручную
 reactions-event = { $kind }: { $what }

@@ -53,6 +53,11 @@ plugins-may-remove-worktree = Worktree-k törlése
 plugins-may-notification = Munkamenetek értesítéseinek fogadása
 plugins-may-terminal = Terminálok megnyitása
 plugins-may-process = Parancsok futtatása
+plugins-may-github-read = Olvasás a GitHubról
+plugins-may-github-write = Írás a GitHubra
+plugins-may-files-read = Adattárak fájljainak olvasása
+plugins-may-session-read = Munkamenetek beszélgetéseinek olvasása
+plugins-may-session-ask = Kérdések feltevése egy munkamenet másolatában
 plugins-permissions = Engedélyek: { $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
@@ -74,6 +79,9 @@ plugins-asks-nothing = Nem végez műveletet munkameneteken vagy worktree-ken
 plugins-where = Hol fut
 plugins-where-everywhere = Az alkalmazásban és minden munkaszerveren
 plugins-where-app = Csak az alkalmazásban
+plugins-where-hub = Az alkalmazásban és a Gasho-szerveren
+plugins-where-hub-and-everywhere = Az alkalmazásban, a Gasho-szerveren és minden munkaszerveren
+plugins-where-unknown = Az alkalmazáson kívül is futhat
 plugins-open-settings = A bővítmény beállításainak megnyitása
 plugins-enabled-at-once = A telepítés után azonnal bekapcsol.
 plugins-detail-installing = Telepítés…
@@ -122,3 +130,30 @@ plugins-failed-why = { $failed } { $why }
 plugins-is-missing = A bővítmény nincs telepítve.
 plugins-is-disabled = A bővítmény ki van kapcsolva.
 plugins-api-unsupported = A bővítmény-API ezen verziója nem támogatott.
+
+## Its part that runs in the app, a component of WebAssembly, and the views it draws (src/app_part.rs, src/ui/plugin_view.rs)
+
+plugins-part-none = Ennek a bővítménynek nincs az alkalmazásban futó komponense (app).
+plugins-part-newer-api = Ez a Gasho legfeljebb { $api } verziójú bővítmény-API-hoz készült alkalmazásrészeket tud futtatni (ennek a bővítménynek { $wanted } kell).
+plugins-part-disabled = { $name } ki van kapcsolva.
+plugins-part-unavailable = Ezen a gépen nem futtathatók alkalmazásrészek.
+plugins-part-no-wasmtime = Nem sikerült előkészíteni a wasmtime-ot: { $error }
+plugins-part-no-thread = Nem lehet elindítani a bővítmény szálát: { $error }
+plugins-part-no-runtime = Nem lehet előkészíteni a bővítmény futtatókörnyezetét: { $error }
+plugins-part-stopped = A bővítmény leállt.
+plugins-part-panicked = A Gasho leállította a bővítményt, mert hiba történt a futtatása közben.
+plugins-part-failed = Hiba történt. A részleteket a Gasho naplójában találja.
+plugins-component-not-started = Nem sikerült elindítani a komponenst: { $error }
+plugins-component-wrong-shape = A komponens formátuma nem megfelelő: { $error }
+plugins-component-too-large = A komponens túl nagy ({ $size } bájt).
+plugins-component-unread = Nem sikerült beolvasni a komponenst: { $error }
+plugins-call-no-answer = A Gasho-szerver nem válaszolt.
+plugins-call-not-sent = Nem sikerült elküldeni a Gasho-szervernek.
+plugins-call-bad-json = Az érték nem JSON.
+plugins-log-call = { $name }: { $method }
+plugins-view-missing = Ez a nézet már nem létezik. Nyissa meg újra.
+plugins-view-unknown-part = A Gasho ezen verziója nem tudja megjeleníteni ezt az elemet
+plugins-view-bad-tree = A nézet fastruktúrája nem megfelelő.
+plugins-view-no-part = A bővítménynek az a része, amely ezt a nézetet megjeleníti, most nem fut.
+plugins-view-timed-out = Túl sokáig tartott, ezért a Gasho leállította.
+plugins-view-session = Munkamenet: { $id }

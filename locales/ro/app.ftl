@@ -42,6 +42,26 @@ app-hub-outdated = Serverul Gasho (gasho-hub) are o versiune mai veche decât ac
 app-outdated = Aplicația GPUI (gasho-gpui) are o versiune mai veche decât serverul Gasho, așa că unele funcții nu vor funcționa corect. Actualizați aplicația GPUI.
 app-open-devices = Deschide Dispozitive
 app-open-releases = Deschide versiunile aplicației GPUI
+app-list-unread-newer = Nu s-a putut citi noua listă primită de la serverul Gasho (gasho-hub). Este afișată lista anterioară, așa că unele informații nu sunt la zi.
+app-list-unread-first = Nu s-a putut citi lista primită de la serverul Gasho (gasho-hub), așa că serverele de lucru și sesiunile nu pot fi afișate.
+app-list-unread-update = { $told } Actualizați aplicația GPUI și serverul Gasho la cea mai recentă versiune.
+app-list-unread = Nu s-a putut citi lista.
+
+## Over the page: a newer version of the app (src/ui/update_band.rs)
+
+app-update-available = A apărut { $app } { $version }.
+app-update-start = Actualizează și redeschide
+app-update-by-hand = A apărut { $app } { $version }. Aplicația nu poate fi actualizată de aici, așa că actualizați-o în același mod în care ați instalat-o.
+app-update-move-app = A apărut { $app } { $version }. Pentru a actualiza de aici, mutați { $app }.app în folderul Aplicații și redeschideți aplicația.
+app-update-downloading = Se descarcă versiunea { $version } ({ $percent }%)
+app-update-checking = Se verifică versiunea { $version }…
+app-update-ready = Versiunea { $version } este pregătită. Dacă redeschideți aplicația, se pierd textul netrimis și modificările nesalvate din fișiere.
+app-update-leave = Redeschide
+app-update-leaving = Se redeschide cu versiunea { $version }…
+app-update-failed = Nu s-a putut actualiza la versiunea { $version }. Puteți folosi în continuare versiunea actuală. { $why }
+app-update-again = Încearcă din nou
+app-update-did-not-start = Versiunea { $version } nu a pornit, așa că s-a revenit la versiunea anterioară, { $this }.
+app-update-not-put = Aplicația nu a putut fi înlocuită cu versiunea { $version }, așa că s-a redeschis versiunea { $this }.
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
 
@@ -118,6 +138,7 @@ app-register-folder-in-menu = Puteți adăuga acest folder cu „Adaugă sau eli
 
 app-send-failed = Nu s-a putut trimite
 app-not-sent = Nu s-a putut trimite.
+app-sent-unknown-why = Nu se poate stabili dacă mesajul a fost trimis. { $why }
 app-sent-unknown = Conexiunea la serverul Gasho s-a pierdut, așa că este posibil ca promptul să nu fi fost trimis. Un prompt care ajunge în timp ce Claude lucrează apare în conversație după ce Claude termină. Dacă nu apare, puneți-l înapoi în caseta de mesaj și trimiteți-l din nou.
 app-sent-unknown-unread = Conexiunea la serverul Gasho s-a pierdut, așa că este posibil ca promptul să nu fi fost trimis. Un prompt care ajunge în timp ce Claude lucrează apare în conversație după ce Claude termină. Derulați în sus pentru a încărca ce s-a spus cât timp nu a existat conexiune. Dacă nu apare nici acolo, puneți-l înapoi în caseta de mesaj și trimiteți-l din nou.
 app-task-not-stopped = Nu s-a putut opri.
@@ -206,6 +227,7 @@ app-desktop-comment = Aplicația nativă { $name }
 
 app-config-no-place = Nu se poate stabili locul fișierului de setări (setați { $variable })
 app-config-failed = Fișierul de setări nu poate fi citit sau scris: { $error }
+app-settings-not-kept = Nu s-au putut salva setările. { $why }
 
 ## Errors of gasho-hub's answers (src/hub.rs)
 
@@ -223,6 +245,8 @@ app-hub-odd-answer = Răspunsul de la { $path } nu are forma unui răspuns de la
 app-hub-not-ok = { $path } a returnat ok: false
 app-hub-not-json = Răspunsul de la { $path } nu este JSON cu { "{" }"hub"{ "}" }
 app-hub-not-url = Valoarea hub din { $path } nu este un URL: { $value }
+app-hub-redirect-not-followed = Această aplicație nu trece automat la adresa către care redirecționează { $path }. Dacă ați mutat serverul, înregistrați din nou dispozitivul cu noul URL.
+app-hub-not-followed = Această aplicație nu trece automat la { $hub }, adresa indicată de { $path }. Dacă ați mutat serverul, înregistrați din nou dispozitivul cu noul URL.
 app-hub-no-cookie = Răspunsul serverului Gasho nu conține cookie-ul gasho_device
 app-hub-refused-too-often = Prea multe încercări. Așteptați câteva minute, apoi introduceți din nou codul.
 app-hub-refused-code = Codul este greșit, a fost deja folosit sau a expirat.
@@ -240,8 +264,35 @@ app-hub-save-cut = Nu s-a putut salva tot fișierul: { $error }
 app-hub-save-not-placed = Nu s-a putut pune fișierul în locul ales pentru salvare: { $error }
 app-hub-no-temporary = Nu s-a putut crea un fișier temporar
 app-hub-no-temporary-why = Nu s-a putut crea un fișier temporar: { $error }
+app-hub-no-connection = Nu se poate realiza conexiunea la gasho-hub: { $error }
+app-hub-component-refused = Nu s-a putut descărca componenta ({ $status })
+app-hub-component-refused-why = Nu s-a putut descărca componenta ({ $status }): { $why }
+app-hub-component-failed = Nu s-a putut descărca componenta: { $error }
 
-## Errors of the connection to gasho-hub (src/ws.rs)
+## Errors of the app's own updates (src/self_update/, src/hub.rs)
+
+app-update-busy = O altă actualizare este în curs. Așteptați să se termine.
+app-update-unreachable = Nu se poate realiza conexiunea la site-ul de descărcare: { $error }
+app-update-status = Site-ul de descărcare a returnat { $status }
+app-update-answer-unread = Nu se poate citi răspunsul site-ului de descărcare: { $error }
+app-update-cut = Descărcarea s-a întrerupt: { $error }
+app-update-no-folder = Nu se poate crea un folder pentru actualizare: { $error }
+app-update-no-lock = Nu se poate obține lock-ul pentru actualizare: { $error }
+app-update-not-written = Nu se poate salva fișierul descărcat: { $error }
+app-update-wrong-size = { $file } are { $came } B, dar site-ul de descărcare indică { $told } B
+app-update-wrong-sha256 = Valoarea SHA-256 a fișierului { $file } nu corespunde cu cea indicată de site-ul de descărcare
+app-update-not-unpacked = Nu se poate dezarhiva { $file }: { $error }
+app-update-bad-path = Arhiva conține o cale care duce în afara ei sau un link: { $path }
+app-update-without-app = { $file } nu conține această aplicație
+app-update-no-program = Arhiva nu conține niciun program executabil
+app-update-not-run = Nu se poate rula versiunea nouă: { $error }
+app-update-run-failed = Nu se poate rula versiunea nouă ({ $status })
+app-update-says-nothing = Versiunea nouă nu indică ce aplicație este
+app-update-says-unread = Nu se poate citi răspunsul versiunii noi
+app-update-other-app = Arhiva conține { $found }, nu { $told }
+app-update-not-started = Nu se poate porni procesul de actualizare: { $error }
+
+## Errors of the connection to gasho-hub (src/ws/)
 
 app-ws-url = Nu se poate realiza conexiunea la { $url }: { $error }
 app-ws-cookie = Tokenul salvat nu poate fi pus într-un cookie
@@ -252,5 +303,14 @@ app-ws-ping = gasho-hub nu răspunde la ping
 app-ws-closed = gasho-hub a închis conexiunea
 app-ws-closed-code = gasho-hub a închis conexiunea ({ $code })
 app-ws-closed-why = gasho-hub a închis conexiunea ({ $code }: { $reason })
+app-ws-cut = Conexiunea la gasho-hub s-a pierdut
 app-ws-kind = Nu se poate aștepta pe acest tip de conexiune
 app-ws-address = Nu s-a găsit nicio adresă pentru { $host }
+
+## Errors of the page the app is in, on the web (src/web_host.rs)
+
+app-page-no-host = Pagina nu are gashoHost
+app-page-version = Versiunile gashoHost nu corespund (pagina: { $page }, această aplicație: { $app })
+app-page-stopped = Aplicația s-a oprit: { $error }
+app-page-no-reason = Pagina nu a indicat niciun motiv
+app-page-no-answer = Pagina nu a răspuns

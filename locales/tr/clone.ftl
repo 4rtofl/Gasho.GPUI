@@ -144,6 +144,14 @@ clone-lost-registering-server = Ekleme sırasında iş sunucusunun Gasho sunucus
 clone-lost-registering-hint = Kenar çubuğundaki listede yok mu? { $register }
 clone-lost-registering-server-hint = İş sunucusu yeniden bağlandıktan sonra da kenar çubuğundaki listede yok mu? { $register }
 
+## A folder made, a clone and a session started from a form closed since, at the top of the window (src/ui/unanswered.rs)
+
+clone-left-folder-made = Klasör oluşturuldu: { $path }
+clone-left-folder-not-made = Klasör oluşturulamadı: { $why }
+clone-left-cloned = Klonlandı: { $path }
+clone-left-not-cloned = Klonlanamadı: { $why }
+clone-left-needs-trust = Claude Code bu klasöre güvenip güvenmediğinizi soruyor. Cevaplamak için oturumu yeniden başlatın.
+
 ## The panel that adds a repository, beside the worktrees' title
 
 clone-add = Depo ekle

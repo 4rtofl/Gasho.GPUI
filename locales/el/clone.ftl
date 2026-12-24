@@ -150,6 +150,14 @@ clone-lost-registering-server = Ο διακομιστής εργασίας έχ�
 clone-lost-registering-hint = Δεν είναι στη λίστα της πλαϊνής γραμμής; { $register }
 clone-lost-registering-server-hint = Δεν είναι στη λίστα της πλαϊνής γραμμής ούτε αφού συνδεθεί ξανά ο διακομιστής εργασίας; { $register }
 
+## A folder made, a clone and a session started from a form closed since, at the top of the window (src/ui/unanswered.rs)
+
+clone-left-folder-made = Δημιουργήθηκε ο φάκελος: { $path }
+clone-left-folder-not-made = Δεν ήταν δυνατή η δημιουργία του φακέλου: { $why }
+clone-left-cloned = Κλωνοποιήθηκε στο { $path }
+clone-left-not-cloned = Η κλωνοποίηση απέτυχε: { $why }
+clone-left-needs-trust = Το Claude Code ρωτά αν εμπιστεύεστε τον φάκελο. Ξεκινήστε ξανά τη συνεδρία για να απαντήσετε.
+
 ## The panel that adds a repository, beside the worktrees' title
 
 clone-add = Προσθήκη αποθετηρίου
