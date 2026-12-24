@@ -13,7 +13,7 @@ use std::time::Duration;
 use gasho_gpui::plugin_tree::Part;
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, Render,
-    SharedString, WeakEntity, Window, canvas, deferred, div, prelude::*, px,
+    SharedString, WeakEntity, Window, canvas, deferred, div, prelude::*, px, rgba,
 };
 use web_time::Instant;
 
