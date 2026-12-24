@@ -77,6 +77,7 @@ fn keys(root: &Entity<Root>, keys: &str, cx: &mut VisualTestContext) {
     redraw(root, cx);
 }
 
+#[track_caller]
 fn column(id: &'static str, cx: &mut VisualTestContext) -> Bounds<Pixels> {
     let name: &'static str = match id {
         "todo" => "board-column-todo",
@@ -228,9 +229,7 @@ fn a_column_has_the_count_and_the_width_the_plugin_gives() {
 fn the_width_of_a_column_is_the_person_s(app: &mut TestAppContext) {
     let (root, cx, sent) = window(app);
     let tree = || three([json!({}), json!({"width": 200})], json!({}));
-    let view = opened(&root, "p", cx);
-    draws(&root, &sent().unwrap(), tree(), cx);
-    place(&root, &view, cx);
+    let view = showing(&root, &sent, tree(), cx);
     let wide = |cx: &mut VisualTestContext| [column("todo", cx), column("done", cx)].map(|column| column.size.width);
     assert_eq!(wide(cx), [px(256.), px(200.)]);
 
@@ -254,14 +253,9 @@ fn the_width_of_a_column_is_the_person_s(app: &mut TestAppContext) {
     assert_eq!(sent(), None, "the plugin is not told");
 
     // As the view is closed and opened again.
-    root.update(cx, |root, cx| {
-        let instance = view.read(cx).instance.clone();
-        root.close_plugin_view(&instance, cx);
-    });
+    root.update(cx, |root, cx| root.close_bubble(cx));
     while sent().is_some() {}
-    let again = opened(&root, "p", cx);
-    draws(&root, &sent().unwrap(), tree(), cx);
-    place(&root, &again, cx);
+    let again = showing(&root, &sent, tree(), cx);
     assert_eq!(wide(cx), [px(216.), px(180.)]);
     let edge = control(&again, "edge0", "bd", cx).center();
     for _ in 0..2 {
@@ -373,11 +367,6 @@ fn a_card_with_a_press_is_pressed_and_moved(app: &mut TestAppContext) {
     };
     click(&root, tile, cx);
     assert_eq!(answered(cx).0, "open");
-    at(&root, &view, "tile", "a", cx);
-    keys(&root, "enter", cx);
-    assert_eq!(answered(cx).0, "open");
-    keys(&root, "alt-right", cx);
-    assert_eq!(answered(cx), moved("a", "todo", "done", 0));
 
     let b = control(&view, "card", "b", cx);
     let to = point(b.left() + px(12.), b.bottom() - px(2.));
@@ -394,6 +383,13 @@ fn a_card_with_a_press_is_pressed_and_moved(app: &mut TestAppContext) {
     cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
     redraw(&root, cx);
     assert_eq!(answered(cx), moved("a", "todo", "done", 1));
+
+    // The board scrolls to where the keys move it.
+    at(&root, &view, "tile", "a", cx);
+    keys(&root, "enter", cx);
+    assert_eq!(answered(cx).0, "open");
+    keys(&root, "alt-right", cx);
+    assert_eq!(answered(cx), moved("a", "todo", "done", 0));
     assert_eq!(sent(), None);
 }
 

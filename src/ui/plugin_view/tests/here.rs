@@ -8,6 +8,7 @@
 
 use gasho_gpui::plugin::PluginAt;
 use gasho_gpui::plugin_tree::{SessionRef, Target};
+use gpui::{KeyUpEvent, Keystroke};
 
 use super::super::super::SidePanel;
 use super::super::super::parts::drawn;
@@ -147,6 +148,9 @@ fn a_dialog_and_the_keys_of_the_buttons_wait_for_the_working_server(app: &mut Te
     redraw(&root, cx);
     let presses = |cx: &mut VisualTestContext| {
         cx.simulate_keystrokes("b");
+        cx.simulate_event(KeyUpEvent {
+            keystroke: Keystroke::parse("b").unwrap(),
+        });
         redraw(&root, cx);
         std::iter::from_fn(&sent).find(|wire| wire["type"] == "plugin.view.event")
     };

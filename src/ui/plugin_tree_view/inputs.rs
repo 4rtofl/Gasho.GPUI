@@ -605,9 +605,8 @@ impl Drawing {
                         .into_any_element(),
                     None => control.into_any_element(),
                 };
-                labelled(label, control)
-                    .children(self.under(hint.as_deref(), wrong.map(String::as_str)))
-                    .into_any_element()
+                let field = labelled(label, control).children(self.under(hint.as_deref(), wrong.map(String::as_str)));
+                self.apart(id, field.into_any_element())
             }
             Part::Select {
                 label,
@@ -659,9 +658,9 @@ impl Drawing {
                     Some(Some(value)) => Act::Pick(id, value.clone()),
                     _ => Act::CloseList,
                 };
-                labelled(if in_row { "" } else { label }, self.opens(control, opens, pick, cx))
-                    .children(self.under(hint.as_deref(), error.as_deref()))
-                    .into_any_element()
+                let select = labelled(if in_row { "" } else { label }, self.opens(control, opens, pick, cx))
+                    .children(self.under(hint.as_deref(), error.as_deref()));
+                self.apart(id, select.into_any_element())
             }
             Part::Checkbox {
                 label,

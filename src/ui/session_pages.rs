@@ -930,8 +930,12 @@ impl Root {
     }
 
     /// A question's card that takes the place of the message box takes the keys as it shows: its first option has the
-    /// focus, for ↑↓ to move among the options and Enter to answer.
+    /// focus, for ↑↓ to move among the options and Enter to answer. Not behind the dialog of a plugin's view: once that
+    /// closes.
     pub(super) fn focus_keyed_card(&mut self, window: &mut Window, cx: &mut gpui::App) {
+        if super::trial::plugin_dialog_open(self) {
+            return;
+        }
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };

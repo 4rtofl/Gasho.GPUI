@@ -199,14 +199,13 @@ impl PluginView {
     /// The field that takes the keys as the window or the dialog `id` opens: the one that says so, or else, unless it has
     /// to (`says`), the first.
     pub(super) fn first_field(&self, tree: &Tree, id: NodeId, says: bool, cx: &App) -> Option<FocusHandle> {
-        let open = |at: NodeId| at == id || self.kept.is_window_open(tree, at);
         let mut fields = tree.under(id);
         fields.retain(|&at| {
             matches!(
                 tree.nodes[at].part,
                 Part::Field { disabled: false, .. } | Part::MessageInput { .. }
             ) && tree.window_of(at) == Some(id)
-                && tree.shows(at, &self.state, &open)
+                && self.kept.shows(tree, &self.state, at, Some(id))
         });
         let first = (fields.iter())
             .find(|&&at| {
@@ -546,9 +545,10 @@ impl PluginView {
 
     // ---- its dialog ----
 
-    /// The dialog its tree has: what that is kept by. None while its part is away, which could not be told to close it.
+    /// The dialog its tree has: what that is kept by. None while its part would not hear of it being closed: it is away,
+    /// or lost.
     pub(super) fn wants_dialog(&self) -> Option<String> {
-        let tree = self.tree.as_ref().filter(|_| !self.away)?;
+        let tree = (self.tree.as_ref()).filter(|_| !self.away && !self.silent)?;
         tree.dialog().map(|id| tree.state_key(id).to_owned())
     }
 

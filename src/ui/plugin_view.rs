@@ -163,6 +163,8 @@ pub(super) struct Views {
     ends: ends::Ends,
     added: added::Added,
     pub(super) list: list::SessionList,
+    /// The key that is down.
+    down: shortcut::Down,
     /// Whose dialog shows over the app.
     dialogs: layer::Dialogs,
     /// Where the screen was as the views were told last.
@@ -948,6 +950,11 @@ impl Root {
         }
     }
 
+    /// The dialog of a view that shows over the app.
+    fn plugin_dialog(&self) -> Option<layer::Showing> {
+        self.plugin_views()?.dialogs.showing()
+    }
+
     /// The keys while a view's dialog shows over the app: Tab goes round what it holds, or what is open in it, and Esc
     /// closes the innermost of that. Whether it does; no other key does anything behind it either.
     pub(super) fn plugin_dialog_key(&self, key: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -966,7 +973,7 @@ impl Root {
                 let around = (view.read(cx).window_in_focus(window, cx)).unwrap_or_else(|| showing.focus.clone());
                 self.tab_round(&around, m.shift, window, cx);
             }
-            "escape" if !key.is_held => {
+            "escape" => {
                 view.clone().update(cx, |view, cx| {
                     if !view.close_inner(cx) {
                         view.close_dialog(cx);
