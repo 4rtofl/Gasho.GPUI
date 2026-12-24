@@ -374,7 +374,7 @@ pub(in crate::ui) fn rows(
             };
             let look = look.raised(state.sort.raised(&SortList::Groups, &id), state.sort.dragging());
             let group = heading_of(live, category, folded);
-            let heading = heading::render(&group, i == 0, &[], live, look, state, cx);
+            let heading = heading::render(&group, i == 0, live.machines.list.worktrees(), live, look, state, cx);
             // Its place among the rows counts where they are dragged past it.
             let heading = if movable {
                 (state.sort)
@@ -421,9 +421,9 @@ fn heading_of(live: &Live, category: &Category, folded: bool) -> Group {
     Group {
         id: category.id.clone(),
         title: category.title.clone(),
-        description: String::new(),
-        hint: String::new(),
-        launch: None,
+        description: category.subtitle.clone().unwrap_or_default(),
+        hint: category.tooltip.clone().unwrap_or_default(),
+        launch: category.launch.clone(),
         repo: None,
         folded,
         waiting: category.sessions.iter().filter(waits).count(),

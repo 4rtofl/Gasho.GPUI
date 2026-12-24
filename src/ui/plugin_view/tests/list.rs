@@ -337,12 +337,12 @@ fn starts_sessions(root: &Entity<Root>, can: bool, cx: &mut VisualTestContext) {
     });
 }
 
-/// A group `id` of revision 2 that says 「box」 after its title and 「/repo の説明」 under the pointer, and starts a session in
+/// A group `id` of revision 2 that says 「薄い字」 after its title and 「/repo の説明」 under the pointer, and starts a session in
 /// the worktree `path` of m1.
 fn saying(id: &str, path: &str) -> Value {
-    let val = json!({"id": id, "title": id, "subtitle": "box", "tooltip": "/repo の説明", "collapsed": false,
+    let val = json!({"id": id, "title": id, "subtitle": "薄い字", "tooltip": "/repo の説明", "collapsed": false,
         "children": [], "launch": {"machine": "m1", "path": path}});
-    node(json!({"tag": "group", "val": val}))
+    json!({"key": id, "part": {"tag": "group", "val": val}})
 }
 
 /// 4rtofl/Gasho.GPUI#852 (16): the heading of a group of revision 2 has what it says after its title and under the
@@ -385,12 +385,13 @@ fn a_group_in_a_view_says_the_same_and_starts_nothing() {
     let (root, cx, sent) = window(&mut app);
     has_sessions(&root, "idle", cx);
     starts_sessions(&root, true, cx);
-    in_bubble(&root, "p", cx);
+    let view = in_bubble(&root, "p", cx);
     let tree = json!({"nodes": [saying("a", "/repo")], "fill": false});
     draws(&root, &sent().unwrap(), tree, cx);
     redraw(&root, cx);
-    assert!(written.drew("box"));
-    let (said, _) = tooltip::said_over(cx, "plugin-group-a").expect("it says more under the pointer");
+    assert!(written.drew("薄い字"));
+    let at = format!("plugin-group-{}", kept_by(&view, "a", cx));
+    let (said, _) = tooltip::said_over(cx, at.leak()).expect("it says more under the pointer");
     assert_eq!(said, "/repo の説明");
     assert!(drawn_at(&root, "group-launch-a".into(), cx).is_none());
 }

@@ -113,16 +113,21 @@ impl Drawing {
             Part::Row { .. } => self.row(id, part, cx),
             Part::Table { columns, rows } => self.table(id, columns, rows, cx),
             Part::Board { columns, on_move } => self.board(id, columns, on_move.is_some(), cx),
+            // Its 「＋」 is for the sidebar's lists alone.
             Part::Group {
                 title,
+                subtitle,
+                tooltip: says,
                 icon: named,
                 children,
                 on_drop,
                 ..
             } => {
                 let open = self.state.is_open(&self.tree, id);
+                let named_by = format!("plugin-group-{}", self.tree.state_key(id));
                 let heading = div()
                     .id(self.id("group", id))
+                    .debug_selector(move || named_by)
                     .flex()
                     .items_center()
                     .gap(px(6.))
@@ -142,7 +147,17 @@ impl Drawing {
                         (named.as_ref())
                             .and_then(|named| plugin_icon(self.icon_name(&named.name), 14., icon_color(named.tone))),
                     )
-                    .child(div().min_w_0().truncate().child(title.clone()));
+                    .child(div().min_w_0().truncate().child(title.clone()))
+                    .children(subtitle.clone().map(|subtitle| {
+                        div()
+                            .min_w_0()
+                            .flex_shrink(2.)
+                            .truncate()
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(SUBTLE_FG())
+                            .child(subtitle)
+                    }))
+                    .when_some(says.clone(), |heading, says| heading.tooltip(tooltip::text(says)));
                 div()
                     .min_w_0()
                     .w_full()
