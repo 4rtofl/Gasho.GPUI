@@ -10,11 +10,14 @@ use std::rc::Rc;
 
 use gasho_gpui::plugin_tree::{SessionRef, Target, WorktreeRef};
 use gasho_gpui::plugin_views::ViewFor;
-use gpui::{Bounds, Entity, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext, point, px};
+use gpui::{
+    Background, Bounds, Entity, Hsla, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext, point, px,
+};
 use serde_json::{Value, json};
 
 use super::super::Root;
 use super::super::tab_stops::session_tests::redraw;
+use super::super::theme::{RADIUS_LG, SURFACE_RAISED};
 use super::PluginView;
 use super::part_tests::{click, event, part, showing, shows, text};
 use super::tests::{control, draws, kept_by, opened, place, window, written};
@@ -128,6 +131,57 @@ fn a_row_has_more_under_its_title() {
     cx.simulate_click(on_text, Modifiers::none());
     redraw(&root, cx);
     assert_eq!(event(&root, &sent, cx).0, "open");
+}
+
+/// 4rtofl/Gasho.GPUI#851 (21): the ground of a row that is picked is that of all of it, with what is under its title.
+#[gpui::test]
+fn a_picked_row_has_its_ground_under_all_of_it(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let tree = |selected: bool| {
+        of(&[
+            text("meta", "#17"),
+            text("end", "今日"),
+            text("log", "ログの行"),
+            list_row(
+                "r",
+                json!({"meta": [0], "trailing": [1], "children": [2], "selected": selected,
+                    "press": {"tag": "action", "val": "open"}}),
+            ),
+        ])
+    };
+    let ground = Background::from(Hsla::from(SURFACE_RAISED()));
+    // Those of the ground's color that are drawn in the row (what the view is in may have that color too): how far each
+    // of their sides is from the row's, and how round they are, in device pixels.
+    let grounds = |view: &Entity<PluginView>, cx: &mut VisualTestContext| {
+        let row = control(view, "row", "r", cx);
+        cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let row = row.scale(scale);
+            (window.painted_quads().iter())
+                .filter(|quad| quad.background == ground)
+                .map(|quad| {
+                    let at = quad.bounds;
+                    let off = [
+                        at.left().0 - row.left().0,
+                        at.top().0 - row.top().0,
+                        row.right().0 - at.right().0,
+                        row.bottom().0 - at.bottom().0,
+                    ];
+                    (off, quad.corner_radii.bottom_left.0 / scale)
+                })
+                .filter(|(off, _)| off.iter().all(|off| *off > -1.5))
+                .collect::<Vec<_>>()
+        })
+    };
+    let view = showing(&root, &sent, tree(true), cx);
+    let drawn = grounds(&view, cx);
+    let [(off, round)] = drawn[..] else {
+        panic!("one ground: {drawn:?}");
+    };
+    assert!(off.iter().all(|off| off.abs() < 1.5), "{off:?}");
+    assert_eq!(round, RADIUS_LG);
+    shows(&root, &view, &sent, tree(false), cx);
+    assert_eq!(grounds(&view, cx), []);
 }
 
 /// 4rtofl/Gasho.GPUI#851 (9): a long title goes on in the next lines where it says so, and is cut else.
