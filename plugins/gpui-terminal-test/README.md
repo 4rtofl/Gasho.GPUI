@@ -12,6 +12,8 @@ SPDX-License-Identifier: MPL-2.0
 gasho-hub plugin add --link "$PWD/plugins/gpui-terminal-test"
 ```
 
+ターミナルの画面は、GPUI に組み込んであります。プラグインには component が 1 つは要るので、`app.wasm` には、中身の無い component（8 バイトの頭だけ）を置いています。動かすコードは入っていません。
+
 1. GPUI のプラグイン画面で「GPUI ターミナル試験」を有効にします。セッションのヘッダーにある端末アイコンを押します。
 2. `pwd` を入力して Enter を押し、表示されたパスがセッションのフォルダーと一致することを確かめます。
 3. `stty size` を実行します。ウィンドウの高さやパネルの幅を変え、もう一度実行して行数や列数が変わることを確かめます。
