@@ -13,7 +13,7 @@
 use gasho_gpui::plugin::{PartKind, PluginInfo};
 use gasho_gpui::plugin_views::{
     AnswerPick, DrawnOn, Events, NO_PART, Renders, ScreenAction, Source, ViewAttachment, ViewFor, ViewKey, ViewOpen,
-    ViewParts, contributed, drawn_on, no_part, slot, sources,
+    ViewParts, contributed, drawn_on, latest_reply, no_part, slot, sources,
 };
 use gasho_gpui::state::MachineInfo;
 use serde_json::{Value, json};
@@ -522,4 +522,72 @@ fn a_daemon_part_s_page_is_drawn_on_the_working_servers_that_run_it() {
     assert_ne!(ViewKey::new("kanban", &on("m1")), ViewKey::new("kanban", &on("m2")));
     let wire = on("m2").to_json();
     assert!(wire.get("sessionId").is_none() && wire.get("worktree").is_none());
+}
+
+/// 4rtofl/Gasho.GPUI#844 (1), (2): what a tile of the home says of its place and its size; left out, it is a small one
+/// at the end, as is one of a size this app does not know.
+#[test]
+fn a_tile_says_its_place_and_its_size() {
+    use gasho_gpui::plugin::TileSize;
+    let tiles = json!([{"id": "a", "after": "operations", "size": "medium", "tall": true}, {"id": "b"},
+        {"id": "c", "size": "huge"}, {"id": "d", "size": "large"}, {"id": "e", "size": "stat"}]);
+    let git = info(
+        json!({"manifest": {"id": "git", "name": "Git", "version": "1.0.0", "api": "1.21",
+        "wasm": {"api": "2.0", "hub": "hub.wasm", "contributes": {"homeTile": tiles}}}}),
+    );
+    let said: Vec<_> = (contributed(&[git], "homeTile", true).into_iter())
+        .map(|item| {
+            let c = item.contribution;
+            (c.after, c.size, c.tall)
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            (Some("operations".to_owned()), TileSize::Medium, true),
+            (None, TileSize::Small, false),
+            (None, TileSize::Small, false),
+            (None, TileSize::Large, false),
+            (None, TileSize::Stat, false),
+        ]
+    );
+}
+
+/// 4rtofl/Gasho.GPUI#844 (6): the latest reply is that of the last message the person sent, and another once they send
+/// another; its view is another too.
+#[test]
+fn the_latest_reply_is_of_the_last_message() {
+    use gasho_gpui::state::TranscriptEntry;
+    let entry = |uuid: &str, role: &str, text: &str| {
+        serde_json::from_value::<TranscriptEntry>(
+            json!({"uuid": uuid, "role": role, "blocks": [{"type": "text", "text": text}]}),
+        )
+        .unwrap()
+    };
+    let mut entries = vec![
+        entry("u1", "user", "一つめ"),
+        entry("a1", "assistant", "はい。"),
+        entry("u2", "user", "二つめ"),
+        entry("a2", "assistant", "調べます。"),
+        entry("a3", "assistant", "できました。"),
+    ];
+    let of = |entries: &[TranscriptEntry]| latest_reply(entries, None).map(|reply| (reply.turn, reply.text));
+    let second = ("u2".to_owned(), "調べます。\n\nできました。".to_owned());
+    assert_eq!(of(&entries), Some(second));
+    entries.push(entry("u3", "user", "三つめ"));
+    assert_eq!(of(&entries), Some(("u3".to_owned(), String::new())));
+    assert_eq!(of(&[]), None);
+
+    // Of a turn whose message is not read yet, by the list of the turns.
+    let turns = serde_json::from_value::<Vec<_>>(json!([{"index": 0, "uuid": "u0"}, {"index": 4, "uuid": "u1"}]));
+    let read = latest_reply(&[entry("a1", "assistant", "はい。")], Some(&turns.unwrap())).unwrap();
+    assert_eq!((read.turn.as_str(), read.text.as_str()), ("u1", "はい。"));
+
+    let open = |turn: &str| ViewOpen {
+        slot: "reply-card-end".into(),
+        turn: Some(turn.into()),
+        ..ViewOpen::default()
+    };
+    assert_ne!(ViewKey::new("ok", &open("u1")), ViewKey::new("ok", &open("u2")));
+    assert_eq!(ViewKey::new("ok", &open("u1")), ViewKey::new("ok", &open("u1")));
 }

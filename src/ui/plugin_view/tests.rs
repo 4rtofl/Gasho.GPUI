@@ -21,10 +21,14 @@ use super::super::tests::hub_event;
 use super::super::{INPUT, Route};
 use super::*;
 
+/// The ends of the latest reply's card and of the conversation (4rtofl/Gasho.GPUI#844).
+mod ends;
 /// The pages, the panels beside them and the settings (4rtofl/Gasho.GPUI#843).
 mod pages;
 /// The panels beside a session and the tabs of a worktree (4rtofl/Gasho.GPUI#842).
 mod panels;
+/// The tiles of the home (4rtofl/Gasho.GPUI#844).
+mod tiles;
 
 const KINDS: [&str; 4] = [
     "plugin.view.render",

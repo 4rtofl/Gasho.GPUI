@@ -405,3 +405,14 @@ fn a_card_moved_on_a_board_sends_the_move() {
         )
     );
 }
+
+/// 4rtofl/Gasho.GPUI#844 (8): a tree is empty with no part, or with none but those that only lay out others.
+#[test]
+fn a_tree_with_no_part_to_see_is_empty() {
+    assert!(tree(vec![]).is_empty());
+    assert!(tree(vec![column(&[])]).is_empty());
+    assert!(tree(vec![column(&[]), column(&[0])]).is_empty());
+    assert!(!tree(vec![text("a"), column(&[0])]).is_empty());
+    // One this app does not know is told of where it is.
+    assert!(!tree(vec![node("of a newer Gasho", json!({}))]).is_empty());
+}

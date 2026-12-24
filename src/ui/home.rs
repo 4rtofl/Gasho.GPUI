@@ -2884,7 +2884,7 @@ mod home_window_tests {
 }
 
 #[cfg(all(test, target_os = "linux"))]
-mod tile_sort_tests {
+pub(super) mod tile_sort_tests {
     use std::path::{Path, PathBuf};
     use std::time::Duration;
 
@@ -2896,7 +2896,7 @@ mod tile_sort_tests {
     use super::super::tests::root_for_test;
     use super::*;
 
-    fn config_file() -> PathBuf {
+    pub(in crate::ui) fn config_file() -> PathBuf {
         let path = temp_dir("home-tile-order").join("gpui.json");
         let config = Config {
             server: "http://127.0.0.1:7742".into(),
