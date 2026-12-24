@@ -68,7 +68,7 @@ pub(in crate::ui) struct PluginView {
     pub(super) asked: bool,
     renders: Renders,
     pub(super) events: Events,
-    tree: Option<Tree>,
+    pub(super) tree: Option<Tree>,
     /// Why it could not be drawn (again), or what was done in it failed: under its tree, while it has one.
     pub(super) trouble: Option<String>,
     state: ViewState,
@@ -350,15 +350,17 @@ impl PluginView {
         let again = cx.weak_entity();
         // A view none of whose parts can draw has none to ask again: it is drawn as one can.
         let retry = self.parts.current().map(|_| {
+            let stop = self.stops.stop("again", cx);
+            let button = small_button(
+                format!("{}-again", self.instance).into(),
+                "もう一度".into(),
+                None,
+                ButtonStyle::Secondary,
+                true,
+            );
             pressable(
-                small_button(
-                    format!("{}-again", self.instance).into(),
-                    "もう一度".into(),
-                    None,
-                    ButtonStyle::Secondary,
-                    true,
-                ),
-                &self.stops.get("again", cx),
+                stop.drawn(button),
+                &stop.focus,
                 BUTTON_KEYS,
                 Some(move |_: &mut Window, cx: &mut App| {
                     again.update(cx, |_, cx| cx.emit(Said::Again)).ok();

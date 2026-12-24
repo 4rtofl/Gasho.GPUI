@@ -16,7 +16,7 @@ use serde_json::json;
 use super::super::detail::layer_tests::Written;
 use super::super::parts::{Place, drawn};
 use super::super::sidebar::heading::tests::connect_to;
-use super::super::tab_stops::session_tests::{at, redraw, session};
+use super::super::tab_stops::session_tests::{at, redraw, session, tab};
 use super::super::tests::hub_event;
 use super::super::{INPUT, Route};
 use super::*;
@@ -390,9 +390,20 @@ fn a_view_that_could_not_be_drawn_again_keeps_its_tree_over_why() {
         cx,
     );
     redraw(&root, cx);
-    for shown in ["前の木", "部分が落ちました", "もう一度"] {
+    // Its lines are the frame before's, laid out no more: the tree is the one it draws.
+    let kept = view.read_with(cx, |view, _| format!("{:?}", view.tree));
+    assert!(kept.contains("前の木"), "{kept}");
+    for shown in ["部分が落ちました", "もう一度"] {
         assert!(written.drew(shown), "{shown}");
     }
+    let (of_view, again) = cx.update(|_, cx| {
+        let view = view.read(cx);
+        (view.scroll.bounds(), view.stops.stop("again", cx).bounds())
+    });
+    assert!(
+        again.top() > of_view.top() + px(8.),
+        "under the tree: {again:?} in {of_view:?}"
+    );
     cx.update(|window, cx| {
         let again = view.read(cx).stops.get("again", cx);
         window.focus(&again, cx);
@@ -432,8 +443,8 @@ fn the_keys_alone_reach_and_press_what_is_in_a_view(app: &mut TestAppContext) {
     };
     let mut gone = Vec::new();
     for _ in 0..5 {
-        cx.simulate_keystrokes("tab");
-        redraw(&root, cx);
+        // The first from the message box, which has the keys as the bubble opens.
+        tab(&root, cx, false);
         gone.push(on(cx));
     }
     assert_eq!(gone, ["bubble", "button-k:one", "field", "button-k:two", "bubble"]);

@@ -3773,6 +3773,7 @@ impl Root {
             InputEvent::Tab { back } => {
                 if self.tab_dialog(*back, window, cx)
                     || self.tab_held(*back, window, cx)
+                    || trial::tab_plugin_views(self, *back, window, cx)
                     || (self.sidebar.drawer && trial::tab_item_tiles(self, *back, window, cx))
                 {
                     return;
