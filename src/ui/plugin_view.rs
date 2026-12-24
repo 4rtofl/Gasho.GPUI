@@ -37,6 +37,7 @@
 
 mod asks;
 mod bubble;
+mod deeds;
 #[cfg(all(test, target_os = "linux"))]
 mod embed_tests;
 mod embeds;
@@ -128,6 +129,7 @@ pub(super) struct Views {
     notices: notices::Notices,
     origins: origin::Origins,
     told: told::Told,
+    sent: deeds::Sent,
     /// Where the daemon parts ran last, for the views of a working server that is away.
     ran: Ran,
     places: panels::Places,
@@ -681,6 +683,7 @@ impl Root {
             }
         }
         self.plugin_sends_lost(cx);
+        self.plugin_inputs_lost(cx);
     }
 
     /// The connection came back. gasho-hub forgot the views of the one before: their next render makes each of them

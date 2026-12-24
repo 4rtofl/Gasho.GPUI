@@ -534,6 +534,9 @@ impl Root {
     /// Takes what gasho-hub said of a conversation a view shows, or of what was sent from its message box: whether it is
     /// of no one else.
     pub(in crate::ui) fn plugin_talk_message(&mut self, message: &HubToClient, cx: &mut Context<Self>) -> bool {
+        if self.plugin_input_said(message, cx) {
+            return true;
+        }
         let Some(live) = self.live_mut() else { return false };
         let (machine, session_id) = match message {
             HubToClient::CommandResult { request_id, result, .. } => {

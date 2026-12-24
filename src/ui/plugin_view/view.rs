@@ -12,6 +12,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gasho_gpui::hub;
+use gasho_gpui::plugin_host::asset_of;
 use gasho_gpui::plugin_tree::{FieldKind, Part, Press, SessionRef, Tree, ViewState, number_text};
 use gasho_gpui::plugin_views::{Contributed, Events, Renders, Source, ViewKey, ViewOpen, ViewParts};
 use gpui::{
@@ -30,7 +31,7 @@ use super::super::parts::Spot;
 use super::super::plugin_tree_view::{Act, ButtonStyle, By, Drawing, Kept, Open, data_image, field_stop, small_button};
 use super::super::tab_stops::{BUTTON_KEYS, Stops, pressable, reveal};
 use super::super::theme::*;
-use super::super::{MediaEntry, Root, decoded};
+use super::super::{MediaEntry, Root, Screen, decoded};
 use super::embeds::{Errand, let_go};
 
 /// How long the typing in a field stops before its part is told of its text (gasho-web's `TYPING_MS`).
@@ -292,7 +293,10 @@ impl PluginView {
         let Some(again) = self.renders.answered(n) else {
             return Next::Nothing;
         };
-        self.away = false;
+        if std::mem::take(&mut self.away) {
+            // An image it could not read meanwhile is read again.
+            (self.kept.images.borrow_mut()).retain(|_, image| !matches!(image, MediaEntry::Failed));
+        }
         match tree.and_then(|tree| Tree::from_json(&tree)) {
             Ok(tree) => {
                 self.trouble = None;
@@ -763,12 +767,30 @@ impl PluginView {
             .borrow_mut()
             .insert(src.clone(), MediaEntry::Loading(asked));
         let (agent, svg_renderer, at) = (self.agent.clone(), cx.svg_renderer(), src.clone());
+        // One the host of plugins gave is read through gasho-hub, as the conversation's own.
+        let asset = asset_of(&src).and_then(|(machine, sha256)| {
+            let root = self.root.upgrade()?;
+            let Screen::Connected(live) = &root.read(cx).screen else {
+                return None;
+            };
+            let (server, device) = (live.connected.server.clone(), live.connected.device.clone());
+            Some((
+                server,
+                device,
+                machine.to_owned(),
+                self.key.plugin.clone(),
+                sha256.to_owned(),
+            ))
+        });
         let work = cx.background_executor().spawn(async move {
             // A `data:` URL is as long as its image.
             let named: String = at.chars().take(80).collect();
             let of_view = at.get(..5).is_some_and(|start| start.eq_ignore_ascii_case("data:"));
             let read = if of_view {
                 data_image(&at).ok_or_else(|| "読めない形です".to_owned())
+            } else if let Some((server, device, machine, plugin, sha256)) = asset {
+                (hub::fetch_plugin_asset(&agent, &server, &device, &machine, &plugin, &sha256).await)
+                    .map_err(|e| e.to_string())
             } else {
                 hub::fetch_web_image(&agent, &at).await.map_err(|e| e.to_string())
             };

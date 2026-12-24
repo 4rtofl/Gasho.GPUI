@@ -9,6 +9,7 @@ use std::rc::Rc;
 
 use gasho_gpui::hub::Media;
 use gasho_gpui::markdown::Block;
+use gasho_gpui::plugin_host::asset_of;
 use gasho_gpui::plugin_tree::{self, Part, TextStyle, Tone, folded, time_changes, time_text};
 use gpui::{AnyElement, App, FontWeight, SharedString, div, prelude::*, px, relative};
 
@@ -63,13 +64,13 @@ fn first_line(text: &str) -> String {
     }
 }
 
-/// Whether a view shows the image at `src`: one on the web, or one it holds itself.
+/// Whether a view shows the image at `src`: one on the web, one it holds itself, or one the host of plugins gave.
 fn shown(src: &str) -> bool {
     let starts = |with: &str| {
         src.get(..with.len())
             .is_some_and(|start| start.eq_ignore_ascii_case(with))
     };
-    starts("https://") || starts("data:image/")
+    starts("https://") || starts("data:image/") || asset_of(src).is_some()
 }
 
 impl Drawing {

@@ -7,6 +7,7 @@
 use std::time::Duration;
 
 use gasho_gpui::plugin::PluginAt;
+use gasho_gpui::plugin_tree::SessionRef;
 use gasho_gpui::plugin_views::{ScreenAction, ViewKey};
 use gpui::{AnyElement, ClipboardItem, Context, Task, deferred, div, prelude::*, px};
 use serde_json::Value;
@@ -115,7 +116,14 @@ impl Root {
             | ScreenAction::OpenGasho(_)) => self.go_where_asked(from, to, cx),
             // Done by [`Self::plugin_asks`].
             ScreenAction::Keep { .. } | ScreenAction::Notify(_) => {}
-            ScreenAction::EndTerminal { .. } | ScreenAction::SendInput { .. } => {}
+            ScreenAction::EndTerminal { machine, session_id } => {
+                self.end_plugin_terminal(&from.plugin, &SessionRef { machine, session_id }, cx);
+            }
+            ScreenAction::SendInput {
+                machine,
+                session_id,
+                text,
+            } => self.send_plugin_input(&from.plugin, SessionRef { machine, session_id }, text, cx),
             // Done by [`Self::do_on_screen`].
             ScreenAction::OpenSession { .. }
             | ScreenAction::OpenUrl(_)
