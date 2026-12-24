@@ -13,6 +13,7 @@ use gasho_gpui::plugin_views::PagePanel;
 use super::super::super::SidePanel;
 use super::super::super::trail::Way;
 use super::pages::{go, page, render, view_of, with};
+use super::panels::on_session;
 use super::*;
 
 const HEAD: &str = "plugin-head";
@@ -393,6 +394,84 @@ fn the_end_of_a_header_stays_beside_a_short_title(app: &mut TestAppContext) {
         draws(&root, &render_last(&sent), header.clone(), nodes.clone(), cx);
         assert!(beside(id, cx) < px(256.));
     }
+}
+
+/// 4rtofl/Gasho.GPUI#852 (14): the title and the buttons of a panel beside the session have their top where the × has it;
+/// in the top bar of a narrow window, their middle is the bar's.
+#[gpui::test]
+fn the_header_of_a_panel_beside_the_session_has_its_top_where_the_close_button_has_it(app: &mut TestAppContext) {
+    let (root, cx, sent) = with(app, json!([panels()]));
+    let at = bounds("meta-plugin-kit-list", cx).unwrap();
+    click(&root, at, cx);
+    let header = json!({"title": "PR", "subtitle": "main へ", "actions": [0]});
+    draws(&root, &render(&sent), header, json!([action("足す", "add")]), cx);
+    let (words, end) = (bounds(WORDS, cx).unwrap(), bounds(ACTIONS, cx).unwrap());
+    let close = bounds("panel-close", cx).unwrap();
+    assert!(words.size.height > end.size.height + px(4.), "{words:?} {end:?}");
+    assert_eq!([words.top(), end.top()], [close.top(); 2]);
+
+    cx.simulate_resize(size(px(390.), px(800.)));
+    redraw(&root, cx);
+    redraw(&root, cx);
+    let bar = bounds("top-bar-panel", cx).unwrap();
+    for part in [WORDS, ACTIONS] {
+        let part = bounds(part, cx).unwrap();
+        assert!(
+            (part.center().y - bar.center().y).abs() <= px(1.),
+            "{part:?} in {bar:?}"
+        );
+    }
+}
+
+/// 4rtofl/Gasho.GPUI#852 (15): a title and what is said under it go on in the next lines over a page and the screen of a
+/// worktree, with the buttons at their top; over a page as wide as the screen and a panel, each is cut in its line.
+#[gpui::test]
+fn the_title_of_a_header_goes_on_in_the_next_lines_but_in_a_bar_and_a_panel(app: &mut TestAppContext) {
+    let places = kit(json!({
+        "page": [{"id": "wide", "label": "広い", "layout": "full"}, {"id": "plain", "label": "ふつう"}],
+        "worktreeView": [{"id": "board", "label": "板"}],
+        "sessionPanel": [{"id": "list", "label": "PR"}],
+    }));
+    let (root, cx, sent) = with(app, json!([places]));
+    let long = "とても長い題の Pull request ".repeat(12);
+    // How high a short one is, and where a long one and what is at its end are.
+    let heads = |cx: &mut VisualTestContext| {
+        let mut draw = |said: &str| {
+            let header = json!({"title": said, "subtitle": said, "actions": [0]});
+            let wire = render_last(&sent);
+            draws(&root, &wire, header, json!([action("足す", "add")]), cx);
+            let at = (bounds(WORDS, cx).unwrap(), bounds(ACTIONS, cx).unwrap());
+            let view = view_of(&root, &wire, cx);
+            invalidate(&root, &view, cx);
+            at
+        };
+        let (short, _) = draw("題");
+        let (words, end) = draw(&long);
+        (short.size.height, words, end)
+    };
+
+    for id in ["board", "plain"] {
+        if id == "board" {
+            let at = bounds("tab-plugin-kit-board", cx).unwrap();
+            click(&root, at, cx);
+        } else {
+            go(&root, page("kit", id, &[]), cx);
+        }
+        let (line, words, end) = heads(cx);
+        assert!(words.size.height >= line * 2., "{id}: {line:?} {words:?}");
+        assert_eq!(end.top(), words.top(), "{id}");
+        assert!(end.left() >= words.right(), "{id}: {words:?} {end:?}");
+    }
+
+    go(&root, page("kit", "wide", &[]), cx);
+    let (line, words, _) = heads(cx);
+    assert_eq!(words.size.height, line, "over a page as wide as the screen");
+    root.update(cx, |root, cx| root.go(on_session("m1", "s1"), cx));
+    redraw(&root, cx);
+    let at = bounds("meta-plugin-kit-list", cx).unwrap();
+    click(&root, at, cx);
+    let (line, words, _) = heads(cx);
+    assert_eq!(words.size.height, line, "over a panel");
 }
 
 /// 4rtofl/Gasho.GPUI#852 (7): a header takes the place of a page's label; that of a page as wide as the screen reaches
