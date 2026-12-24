@@ -20,12 +20,13 @@ use super::PluginView;
 use super::part_tests::{click, column, event, of, part, showing, shows, text};
 use super::tests::{bubble_open, control, draws, says, window, written};
 
-const KINDS: [&str; 9] = [
+const KINDS: [&str; 10] = [
     "plugin.view.render",
     "plugin.view.event",
     "terminal.open",
     "terminal.input",
     "terminal.close",
+    "terminal.end",
     "transcript.watch",
     "transcript.get",
     "session.input",
@@ -34,7 +35,9 @@ const KINDS: [&str; 9] = [
 
 /// A window on the session s1 of the working server m1, which has the session s2 in a worktree besides, with the plugin
 /// p, which may open terminals and send to sessions; and what is sent to gasho-hub of [`KINDS`].
-fn embedding(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext, impl Fn() -> Option<Value> + use<>) {
+pub(super) fn embedding(
+    app: &mut TestAppContext,
+) -> (Entity<Root>, &mut VisualTestContext, impl Fn() -> Option<Value> + use<>) {
     let (root, cx, _) = window(app);
     let sent = root.update(cx, |root, cx| {
         let live = root.live_mut().unwrap();
@@ -70,7 +73,7 @@ fn embedding(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext,
 }
 
 /// The next message of `kind` sent.
-fn next(sent: &impl Fn() -> Option<Value>, kind: &str) -> Value {
+pub(super) fn next(sent: &impl Fn() -> Option<Value>, kind: &str) -> Value {
     loop {
         let wire = sent().unwrap_or_else(|| panic!("{kind} is sent"));
         if wire["type"] == kind {
@@ -102,7 +105,7 @@ fn terminal_of(root: &Entity<Root>, cx: &mut VisualTestContext) -> Entity<termin
 }
 
 /// The bubble on a view with a terminal of s2, whose shell is open.
-fn with_terminal(
+pub(super) fn with_terminal(
     root: &Entity<Root>,
     sent: &impl Fn() -> Option<Value>,
     cx: &mut VisualTestContext,

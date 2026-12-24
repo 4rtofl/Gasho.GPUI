@@ -65,6 +65,14 @@ impl Notices {
         self.shown.iter().any(|shown| shown.of.as_deref() == Some(instance))
     }
 
+    /// What each says, and whether it is of an error.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn said_for_test(&self) -> Vec<(String, bool)> {
+        (self.shown.iter())
+            .map(|shown| (shown.notice.message.clone(), shown.notice.tone == Tone::Error))
+            .collect()
+    }
+
     /// Those shown, over `toasts` lines of `toast`; `open` says whether a view is.
     pub(super) fn render(
         &self,

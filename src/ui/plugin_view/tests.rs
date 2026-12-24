@@ -24,6 +24,8 @@ use super::*;
 
 /// What the plugins ask of the screen since plugin API 2.2 (4rtofl/Gasho.GPUI#861).
 mod asks;
+/// What a plugin does by a session since plugin API 2.2, and the images its host gave (4rtofl/Gasho.GPUI#861).
+mod deeds;
 /// The ends of the latest reply's card and of the conversation (4rtofl/Gasho.GPUI#844).
 mod ends;
 /// How a view goes on while it shows (4rtofl/Gasho.GPUI#861).
