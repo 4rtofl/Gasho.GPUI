@@ -17,8 +17,8 @@ use std::cell::{Cell, RefCell};
 use gpui::{
     AnyElement, App, Bounds, Edges, Element, ElementId, GlobalElementId, HitboxBehavior, InspectorElementId,
     IsZero as _, LayoutId, LongPressEvent, Modifiers, MouseMoveEvent, MouseUpEvent, OngoingScroll, Pixels,
-    PlatformInput, Point, ScrollDelta, ScrollEvent, ScrollSource, Size, TouchPhase, WeakFocusHandle, Window, canvas,
-    point, prelude::*, px,
+    PlatformInput, Point, ScrollDelta, ScrollEvent, ScrollSource, Size, TouchDragEvent, TouchPhase, WeakFocusHandle,
+    Window, canvas, point, prelude::*, px,
 };
 
 pub(super) mod menu;
@@ -312,8 +312,10 @@ pub(super) fn held<E: ParentElement + Styled>(
 }
 
 thread_local! {
-    /// Whether the tap told of now is on what [`stays`].
-    static STAYS: Cell<bool> = const { Cell::new(false) };
+    /// Where what [`stays`] is that the tap told of now is on.
+    static TAPPED: Cell<Option<Bounds<Pixels>>> = const { Cell::new(None) };
+    /// The same, of the tap the pointer stays at.
+    static KEPT: Cell<Option<Bounds<Pixels>>> = const { Cell::new(None) };
 }
 
 /// `el`, a figure of egpui's which tells more where the pointer is, and no more once it has gone: on a device used by
@@ -328,7 +330,7 @@ pub(super) fn stays<E: ParentElement + Styled>(el: E) -> E {
             |_, hitbox, window, _| {
                 window.on_mouse_event(move |_: &MouseUpEvent, phase, window, _| {
                     if phase.capture() && window.last_input_was_touch() && hitbox.is_hovered(window) {
-                        STAYS.set(true);
+                        TAPPED.set(Some(hitbox.bounds));
                     }
                 });
             },
@@ -355,14 +357,24 @@ pub(super) fn unlight() -> impl IntoElement {
                 if phase.capture() && window.last_input_was_touch() {
                     // Once what the finger was on is told, too.
                     window.defer(cx, |window, cx| {
-                        if !STAYS.take() {
+                        KEPT.set(TAPPED.take());
+                        if KEPT.get().is_none() {
                             leave(window, cx);
                         }
                     });
                 }
             });
+            // What keeps the pointer is told that it goes before it is moved: egpui's figures forget that it was on them
+            // as they are drawn elsewhere.
+            window.on_mouse_event(|event: &TouchDragEvent, phase, window, cx| {
+                let beside = |kept: Bounds<Pixels>| !kept.contains(&event.start_position);
+                if phase.capture() && event.phase == TouchPhase::Started && KEPT.get().is_some_and(beside) {
+                    leave(window, cx);
+                }
+            });
             window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
-                if phase.capture() && event.source == ScrollSource::Touch && over(event.touch_phase) {
+                let ends = over(event.touch_phase) || KEPT.get().is_some();
+                if phase.capture() && event.source == ScrollSource::Touch && ends {
                     leave(window, cx);
                 }
             });
@@ -379,6 +391,7 @@ pub(super) fn unlight() -> impl IntoElement {
 
 /// Takes the pointer out of the window, once what is being told is told.
 fn leave(window: &Window, cx: &mut App) {
+    KEPT.set(None);
     window.defer(cx, |window, cx| {
         let away = MouseMoveEvent {
             position: point(px(-1.), px(-1.)),
