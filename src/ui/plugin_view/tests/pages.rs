@@ -397,8 +397,8 @@ fn a_button_of_the_settings_asks_over_the_plugin_s_detail() {
     assert_eq!(sent(), None, "neither asked again, closed nor pressed");
 
     press(cx);
-    let yes = cx.debug_bounds("plugin-button-yes").expect("the button that says yes");
-    cx.simulate_click(yes.center(), Modifiers::none());
+    // From 「やめる」, which has the keys as it opens, to the button that says yes.
+    cx.simulate_keystrokes("tab enter");
     assert!(in_detail(cx));
     let event = sent().expect("what was asked about is done");
     assert_eq!(
