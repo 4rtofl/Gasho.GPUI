@@ -10,14 +10,27 @@ mod ui;
 use gpui::{App, WindowOptions, prelude::*};
 
 #[cfg(not(target_family = "wasm"))]
-fn main() {
+fn main() -> std::process::ExitCode {
+    use std::process::ExitCode;
+
+    use gasho_gpui::self_update::{self, Identity};
+
     // `gasho-gpui wasm-check <app.wasm>` in Gasho Canary: runs a component as an app part and says what it drew, with
     // no window (src/trial's `wasm_check`). Gasho has no such command, and starts as ever.
     let args: Vec<String> = std::env::args().collect();
     if let Some(code) = gasho_gpui::trial::wasm_check(&args) {
-        std::process::exit(code);
+        return ExitCode::from(u8::try_from(code).unwrap_or(1));
     }
-    run(gpui_platform::application());
+    let me = Identity::of_this_build();
+    let opened = match self_update::command(std::env::args_os().skip(1), &me) {
+        self_update::Command::Done(code) => return code.into(),
+        self_update::Command::Open(opening) => opening,
+    };
+    run(gpui_platform::application(), opened.back.clone(), move || {
+        // Told to the process that updated the app, if one did: it would put the version before back.
+        opened.opened(&me);
+    });
+    ExitCode::SUCCESS
 }
 
 /// The page starts the app by loading it (docs/web-host.md).
@@ -33,31 +46,37 @@ fn main() {
     web_host::tell_panics();
     // One thread: more need a nightly Rust, and a page that is cross-origin isolated. The browser's fonts draw the emoji,
     // and the Hangul and the Chinese characters Gen Interface JP lacks; no other symbol (`ui::fonts`).
-    run(gpui::Application::with_platform(std::rc::Rc::new(
-        gpui_platform_web::WebPlatform::new_with_backend_and_font_fallback(
-            false,
-            gpui_platform_web::WebBackendPreference::Auto,
-            gpui_platform_web::CanvasFontFallback::EmojiAndCjk,
-        ),
-    )));
+    run(
+        gpui::Application::with_platform(std::rc::Rc::new(
+            gpui_platform_web::WebPlatform::new_with_backend_and_font_fallback(
+                false,
+                gpui_platform_web::WebBackendPreference::Auto,
+                gpui_platform_web::CanvasFontFallback::EmojiAndCjk,
+            ),
+        )),
+        None,
+        || {},
+    );
 }
 
-fn run(app: gpui::Application) {
-    app.with_assets(ui::icons::Icons).run(|cx: &mut App| {
+/// Opens the window, after the update `back` if one did not go through, and calls `opened` once it is open.
+fn run(app: gpui::Application, back: Option<ui::Back>, opened: impl FnOnce() + 'static) {
+    app.with_assets(ui::icons::Icons).run(move |cx: &mut App| {
         // The Dock's and the taskbar's icon on macOS and Linux; Windows has it from the exe, and a page none.
         #[cfg(not(target_family = "wasm"))]
         gasho_gpui::app_icon::show();
         ui::fonts::load(cx);
-        let opening = cx.open_window(window_options(cx), |window, cx| {
+        let opening = cx.open_window(window_options(cx), move |window, cx| {
             // gpui's Wayland window leaves the titlebar's title out of its xdg_toplevel: set here, it gets it.
             window.set_window_title(gasho_gpui::edition::NAME);
             // The frame asked for here draws the first screen: at the one after it, the screen is drawn.
             #[cfg(target_family = "wasm")]
             window.on_next_frame(|window, _| window.on_next_frame(|_, _| gasho_gpui::web_host::ready()));
-            cx.new(|cx| ui::Shell::new(window, cx))
+            cx.new(|cx| ui::Shell::new(back, window, cx))
         });
         cx.spawn(async move |cx| {
             opening.await.expect("open the window");
+            opened();
             cx.update(|cx| cx.activate(true));
         })
         .detach();

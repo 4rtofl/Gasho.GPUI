@@ -106,11 +106,19 @@ mod trail;
 mod trial;
 mod unanswered;
 mod undo_toast;
+#[cfg(all(test, target_os = "linux"))]
+mod unreadable_tests;
+#[cfg(not(target_family = "wasm"))]
+mod update_band;
+#[cfg(target_family = "wasm")]
+#[path = "no_updates.rs"]
+mod update_band;
 #[cfg(feature = "canary")]
 mod week_pace;
 pub mod window_controls;
 
 pub use parts::Shell;
+pub use update_band::Back;
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -631,6 +639,11 @@ struct Live {
     tab_launch_error: Option<SharedString>,
     /// gasho-hub's protocol, when this app cannot use it: told above the screen, which is used all the same.
     protocol: Option<ProtocolMismatch>,
+    /// The list of the connection open now could not be read: told above the screen, over the list before, if any.
+    list_unread: bool,
+    /// What the log was told could not be read on the connection open now, each once: a message that comes over and over
+    /// (a terminal's output) would fill it.
+    unreadable: HashSet<ws::Unreadable>,
     /// A dialog open over the screen besides the launcher's.
     dialog: Option<dialogs::Dialog>,
     /// The GitHub repositories the working servers can clone, read for the clone palette and kept a minute.
@@ -1657,6 +1670,17 @@ impl Detail {
             .is_some_and(|a| !matches!(a, Answer::Failed(_)))
     }
 
+    /// Whether something is written in the card of a permission request (an answer to a question, what to change in a
+    /// plan, why a screen tool is refused) that was not taken yet.
+    #[cfg(not(target_family = "wasm"))]
+    fn answer_written(&self, cx: &App) -> bool {
+        self.forms
+            .iter()
+            .filter(|form| !matches!(self.answers.get(&form.permission_id), Some(Answer::Sent { .. })))
+            .flat_map(|form| &form.fields)
+            .any(|field| !field.read(cx).text().trim().is_empty())
+    }
+
     /// What gasho-web says of a command's result under the box: the error as the working server gave it, else `failed`,
     /// or the warning.
     fn said(&mut self, result: &CommandResult, failed: &'static str) {
@@ -1959,6 +1983,11 @@ impl Live {
         let machines = &self.machines;
         self.starting
             .retain(|(machine, session_id), _| machines.session(machine, session_id).is_none());
+    }
+
+    /// Whether the working servers are not known, and are not waited for: the only list that came could not be read.
+    fn list_unknown(&self) -> bool {
+        self.list_unread && !self.machines.received
     }
 
     /// Why the open session's page does not show it, if it does not (gasho-web's `SessionNotShown`): it is not listed, or
@@ -2559,11 +2588,13 @@ pub struct Root {
     /// ([`gasho_gpui::trial::CTRL_ENTER_SEND`]).
     ctrl_enter_send: bool,
     window_active: bool,
+    /// The app's own updates.
+    updates: update_band::Updates,
     parts: parts::Parts,
 }
 
 impl Root {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(back: Option<Back>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let path = config::path().map_err(|e| e.to_string());
         // Gasho Canary starts from a copy of Gasho's settings, once, where none is set apart by `GASHO_GPUI_CONFIG`.
         if let Ok(path) = &path
@@ -2791,12 +2822,14 @@ impl Root {
             notify,
             ctrl_enter_send,
             window_active: window.is_window_active(),
+            updates: update_band::Updates::of_this_build(back),
             parts: parts::Parts::new(cx),
         };
         root.restore_sidebar(kept);
         #[cfg(target_family = "wasm")]
         on_web::follow(cx);
         root.connect(cx);
+        root.watch_updates(cx);
         root
     }
 
@@ -3060,6 +3093,8 @@ impl Root {
             heading_launch: None,
             tab_launch_error: None,
             protocol: None,
+            list_unread: false,
+            unreadable: HashSet::new(),
             dialog: None,
             cloneable: Cloneable::default(),
             hidden: HiddenTranscripts::default(),
@@ -3224,6 +3259,7 @@ impl Root {
             ws::Event::Connecting => live.link = Link::Connecting,
             ws::Event::Connected => {
                 live.link = Link::Online;
+                live.unreadable.clear();
                 live.connection_lost();
                 // Before the open transcript is asked for (with the snapshot): gasho-hub takes them in order.
                 live.send(&ClientToHub::Features {
@@ -3250,6 +3286,7 @@ impl Root {
             }
             ws::Event::Reconnecting { .. } => {
                 live.link = Link::Reconnecting;
+                live.list_unread = false;
                 live.senju.connection_lost();
                 live.plugin_views.connection_lost();
                 live.connection_lost();
@@ -3389,6 +3426,7 @@ impl Root {
                 };
                 // A year of tokens per day for the home's heatmap, again on each connection.
                 if snapshot {
+                    live.list_unread = false;
                     live.send(&ClientToHub::TokenDaysGet).ok();
                 }
                 let open = match (&message, &mut live.launcher) {
@@ -3584,6 +3622,12 @@ impl Root {
                 self.screen = Screen::Pair;
             }
             ws::Event::Protocol(mismatch) => live.protocol = mismatch,
+            ws::Event::Unreadable(unreadable) => {
+                live.list_unread |= unreadable.is_snapshot();
+                if live.unreadable.insert(unreadable.clone()) {
+                    eprintln!("{unreadable}");
+                }
+            }
         }
         after.any = true;
         self.leave_closed_session(cx);
@@ -5832,6 +5876,11 @@ impl Render for Root {
             .children(
                 live.protocol
                     .map(|mismatch| pages::render_protocol(mismatch, &live.route, self.sidebar.narrow, cx)),
+            )
+            .children(self.render_update(cx))
+            .children(
+                live.list_unread
+                    .then(|| pages::render_list_unread(live, self.sidebar.narrow)),
             )
             .children(
                 self.notice
@@ -9654,6 +9703,8 @@ mod tests {
             heading_launch: None,
             tab_launch_error: None,
             protocol: None,
+            list_unread: false,
+            unreadable: HashSet::new(),
             dialog: None,
             cloneable: Cloneable::default(),
             hidden: HiddenTranscripts::default(),
@@ -9756,6 +9807,7 @@ mod tests {
             notify: config::Notify::default(),
             ctrl_enter_send: false,
             window_active: false,
+            updates: update_band::Updates::default(),
             parts: parts::Parts::new(cx),
         }
     }
