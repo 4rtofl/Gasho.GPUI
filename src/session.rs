@@ -78,6 +78,7 @@ pub async fn pair(agent: &Agent, path: &Path, url: &str, name: &str, code: &str)
         reactions_last: saved.as_ref().and_then(|c| c.reactions_last.clone()),
         session_header_hidden: saved.as_ref().is_some_and(|c| c.session_header_hidden),
         ctrl_enter_send: saved.as_ref().is_some_and(|c| c.ctrl_enter_send),
+        plugin_kept: saved.as_ref().map(|c| c.plugin_kept.clone()).unwrap_or_default(),
         sidebar: saved.map(|c| c.sidebar).unwrap_or_default(),
     };
     config::store(path, &config).await.map_err(file_error)?;

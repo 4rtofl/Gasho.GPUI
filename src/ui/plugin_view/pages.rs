@@ -164,7 +164,7 @@ impl Placed {
 
     /// Whether its views have nothing to show now, and are not only on their way.
     fn empty(&self, cx: &App) -> bool {
-        !self.picks() && self.views.iter().all(|(_, view)| view.read(cx).empty())
+        !self.picks() && self.views.iter().all(|(_, view)| view.read(cx).nothing())
     }
 
     /// The select of the working server, the views and what is over them, or why there are none.
@@ -193,7 +193,9 @@ impl Placed {
                     Some(Rc::new(pick)),
                 )))
         });
-        let views = self.views.iter().map(|(heading, view)| {
+        // One with nothing in it leaves no name over it.
+        let there = (self.views.iter()).filter(|(heading, view)| heading.is_none() || !view.read(cx).nothing());
+        let views = there.map(|(heading, view)| {
             div()
                 .w_full()
                 .flex()
@@ -241,6 +243,12 @@ impl Pages {
             At::Settings => self.settings.as_ref(),
             At::Tile(id) => self.tiles.get(id)?.as_ref(),
         }
+    }
+
+    /// Whether the name of its working server is over `view`, while there is something in it.
+    pub(super) fn names(&self, view: &Entity<PluginView>) -> bool {
+        (At::ALL.into_iter().filter_map(|at| self.at(at)))
+            .any(|placed| (placed.views.iter()).any(|(heading, of)| heading.is_some() && of == view))
     }
 
     fn slot(&mut self, at: At) -> &mut Option<Placed> {
@@ -319,13 +327,15 @@ fn plan(live: &Live, at: At, of: &Of, picked: Option<&str>) -> Plan {
         return none(at.none().into());
     };
     let list = &live.machines.list;
+    let ran = &live.plugin_views.ran;
+    let away = |id: &str| (list.iter().find(|m| m.id == id)).is_some_and(|m| ran.away(info, m));
     let name_of = |id: &str| (list.iter().find(|m| m.id == id)).map_or_else(|| id.to_owned(), |m| m.name.clone());
     let mut plan = Plan {
         title: first.contribution.label.clone().unwrap_or_else(|| name.to_owned()),
         ..Plan::default()
     };
     for item in items {
-        match plugin_views::drawn_on(info, &item.contribution, item.place_part, list) {
+        match plugin_views::drawn_on(info, &item.contribution, item.place_part, list, ran) {
             DrawnOn::Once => plan.views.push(One {
                 item,
                 machine: None,
@@ -340,6 +350,7 @@ fn plan(live: &Live, at: At, of: &Of, picked: Option<&str>) -> Plan {
             }
             DrawnOn::Machines { machines, each: false } => {
                 let machine = (machines.iter().find(|id| Some(id.as_str()) == picked))
+                    .or(machines.iter().find(|id| !away(id)))
                     .or(machines.first())
                     .cloned();
                 plan.picked.clone_from(&machine);
@@ -407,9 +418,15 @@ impl Root {
             .collect();
         let mut kept: Vec<Entity<PluginView>> = Vec::new();
         if let Some(of) = open_at(live, at) {
+            // The same place with other params goes on, but for one of the first parts, which is made anew.
             let mut placed = before
-                .filter(|placed| placed.of == of)
-                .unwrap_or_else(|| Placed::new(of));
+                .filter(|placed| {
+                    placed.of == of
+                        || ((&placed.of.plugin, &placed.of.id) == (&of.plugin, &of.id)
+                            && old.iter().any(|view| view.read(cx).goes_on()))
+                })
+                .unwrap_or_else(|| Placed::new(of.clone()));
+            placed.of = of;
             if matches!(at, At::Tile(_)) {
                 placed.scroll = home;
             }
@@ -432,6 +449,11 @@ impl Root {
                     params: placed.of.params.clone(),
                     ..ViewOpen::default()
                 };
+                let shown = (old.iter())
+                    .find(|view| view.read(cx).item == one.item && view.read(cx).open.view_for == one.view_for());
+                if let Some(view) = shown {
+                    self.move_plugin_view(view, &one.item, open.clone(), cx);
+                }
                 let Some(view) = self.open_plugin_view(&one.item, open, cx) else {
                     continue;
                 };

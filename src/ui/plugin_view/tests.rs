@@ -22,8 +22,14 @@ use super::super::tests::hub_event;
 use super::super::{INPUT, Route};
 use super::*;
 
+/// What the plugins ask of the screen since plugin API 2.2 (4rtofl/Gasho.GPUI#861).
+mod asks;
+/// What a plugin does by a session since plugin API 2.2, and the images its host gave (4rtofl/Gasho.GPUI#861).
+mod deeds;
 /// The ends of the latest reply's card and of the conversation (4rtofl/Gasho.GPUI#844).
 mod ends;
+/// How a view goes on while it shows (4rtofl/Gasho.GPUI#861).
+mod life;
 /// The sidebar's sessions in a plugin's categories (4rtofl/Gasho.GPUI#845).
 mod list;
 /// The pages, the panels beside them and the settings (4rtofl/Gasho.GPUI#843).
@@ -34,6 +40,8 @@ mod panels;
 mod places;
 /// The tiles of the home (4rtofl/Gasho.GPUI#844).
 mod tiles;
+/// What the views are told of the app since plugin API 2.2 (4rtofl/Gasho.GPUI#861).
+mod told;
 
 const KINDS: [&str; 5] = [
     "plugin.view.render",

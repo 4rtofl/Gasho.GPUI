@@ -30,18 +30,24 @@
 //!
 //! What a view holds of the app's own (terminals, a conversation, the rows of sessions and worktrees) is in `embeds.rs`.
 //!
-//! What a handler asks of the screen is done in `screen.rs`: a place that is where one of `ScreenAction` leads fills in
-//! its arm there. The keys: a view's buttons and fields are reached by Tab where the place is, Esc closes the bubble
-//! or the panel, and a list open in a view first ([`PluginView::close_inner`]).
+//! What a plugin asks of the screen comes by `origin.rs`, which leaves out what would take the person from where they went
+//! themselves, and is done in `screen.rs` (`asks.rs` for what came with plugin API 2.2): a place that is where one of
+//! `ScreenAction` leads fills in its arm there. What the views are told of the app is `told.rs`'s. The keys: a view's
+//! buttons and fields are reached by Tab where the place is, Esc closes the bubble or the panel, and a list open in a
+//! view first ([`PluginView::close_inner`]).
 
 mod added;
+mod asks;
 mod bubble;
+mod deeds;
 #[cfg(all(test, target_os = "linux"))]
 mod embed_tests;
 mod embeds;
 pub(super) mod ends;
 mod layer;
 pub(super) mod list;
+mod notices;
+mod origin;
 pub(super) mod pages;
 mod panels;
 #[cfg(all(test, target_os = "linux"))]
@@ -50,6 +56,7 @@ mod screen;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
 pub(super) mod tiles;
+mod told;
 mod view;
 
 /// The app parts of the plugins, and their answers.
@@ -63,7 +70,8 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use gasho_gpui::plugin::PluginInfo;
-use gasho_gpui::plugin_views::{self, Contributed, Source, ViewKey, ViewOpen, ViewParts};
+use gasho_gpui::plugin_host::Ran;
+use gasho_gpui::plugin_views::{self, Contributed, Source, Tone, ViewKey, ViewOpen, ViewParts};
 use gasho_gpui::state::{ClientToHub, HubToClient};
 use gpui::{App, AppContext, Context, Entity, Subscription, Window};
 use serde_json::Value;
@@ -120,6 +128,12 @@ pub(super) struct Views {
     bubble: bubble::Bubble,
     pages: pages::Pages,
     toasts: screen::Toasts,
+    notices: notices::Notices,
+    origins: origin::Origins,
+    told: told::Told,
+    sent: deeds::Sent,
+    /// Where the daemon parts ran last, for the views of a working server that is away.
+    ran: Ran,
     places: panels::Places,
     ends: ends::Ends,
     added: added::Added,
@@ -233,17 +247,49 @@ impl Root {
         Some(view)
     }
 
+    /// `view` goes on as that of `item` for `open`, which are its own but for what it is opened with (its params, the id
+    /// /clear gave its session): whether it does. One of the first parts does not, which is told of them as it is made
+    /// alone.
+    pub(super) fn move_plugin_view(
+        &mut self,
+        view: &Entity<PluginView>,
+        item: &Contributed,
+        mut open: ViewOpen,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !view.read(cx).goes_on() || view.read(cx).item != *item {
+            return false;
+        }
+        let Some(live) = self.live_mut() else { return false };
+        let Some(info) = plugin(live, &item.plugin) else {
+            return false;
+        };
+        open.id.clone_from(&item.contribution.id);
+        open.settings = plugin_views::app_settings(info);
+        let key = ViewKey::new(&item.plugin, &open);
+        if live.plugin_views.all().any(|other| other.read(cx).key == key) {
+            return false;
+        }
+        if view.update(cx, |view, _| view.moved(key, open)) {
+            self.draw_plugin_view(&view.read(cx).instance.clone(), cx);
+        }
+        true
+    }
+
     /// The view `instance` is no longer shown: its part forgets it.
     pub(super) fn close_plugin_view(&mut self, instance: &str, cx: &mut Context<Self>) {
         let Some(live) = self.live_mut() else { return };
         let Some(held) = live.plugin_views.open.remove(instance) else {
             return;
         };
-        live.plugin_views.asked.retain(|_, asked| {
-            let (Asked::Render(of, _) | Asked::Event(of, _)) = asked;
-            of.as_str() != instance
-        });
-        leave_part(live, held.view.read(cx));
+        // What the person did in it is answered still, and what that asks is done.
+        (live.plugin_views.asked).retain(|_, asked| !matches!(asked, Asked::Render(of, _) if of.as_str() == instance));
+        let view = held.view.read(cx);
+        (live.plugin_views.origins).closed(instance, view.key.clone(), view.parts.current().cloned());
+        leave_part(live, view);
+        if live.plugin_views.notices.has(instance) {
+            self.redraw_plugin_layer(cx);
+        }
         self.plugin_view_let_go(held.embeds, cx);
         // The field with the keys may have gone with it.
         cx.notify();
@@ -301,6 +347,17 @@ impl Root {
             return false;
         };
         let info = plugin(live, &view.read(cx).key.plugin).filter(|info| info.enabled);
+        let away = {
+            let of = view.read(cx);
+            let by_daemon = of.away || matches!(of.parts.current(), Some(Source::Daemon(_)));
+            let machine =
+                (of.open.view_for.machine()).and_then(|id| live.machines.list.iter().find(|machine| machine.id == id));
+            by_daemon
+                && of.tree.is_some()
+                && info
+                    .zip(machine)
+                    .is_some_and(|(info, machine)| live.plugin_views.ran.away(info, machine))
+        };
         let (sources, why) = {
             let of = view.read(cx);
             let (item, machine) = (&of.item, of.open.view_for.machine());
@@ -317,6 +374,12 @@ impl Root {
                 None => (Vec::new(), Some(plugin_views::NO_PART.to_owned())),
             }
         };
+        if sources.is_empty() && away {
+            if view.read(cx).parts.current().is_some() || !view.read(cx).away {
+                view.update(cx, |view, cx| view.went_away(cx));
+            }
+            return false;
+        }
         let kept = (view.read(cx).parts.current()).and_then(|now| sources.iter().position(|source| source == now));
         if kept.is_none() {
             leave_part(live, view.read(cx));
@@ -340,13 +403,15 @@ impl Root {
     /// Asks the part that draws the view for its tree: once more after the one on its way, if one is.
     fn draw_plugin_view(&mut self, instance: &str, cx: &mut Context<Self>) {
         let narrow = self.sidebar.narrow;
-        let Some(live) = self.live_mut() else { return };
-        let Some(view) = live.plugin_views.get(instance).cloned() else {
-            return;
-        };
+        let view = self
+            .live_mut()
+            .and_then(|live| live.plugin_views.get(instance).cloned());
+        let Some(view) = view else { return };
         let Some(source) = view.read(cx).parts.current().cloned() else {
             return;
         };
+        let told = self.plugin_told(&view.read(cx).key.plugin);
+        let Some(live) = self.live_mut() else { return };
         let kept = (live.plugin_views.all())
             .filter(|other| **other != view)
             .map(|other| other.read(cx))
@@ -356,7 +421,8 @@ impl Root {
             view.update(cx, |view, cx| view.trouble(TOO_MANY.into(), cx));
             return;
         }
-        let Some(n) = view.update(cx, |view, _| view.ask(narrow)) else {
+        let session = told::session_key(live, &view.read(cx).open.view_for);
+        let Some(n) = view.update(cx, |view, _| view.ask(narrow, session)) else {
             return;
         };
         let (plugin, open) = {
@@ -372,6 +438,10 @@ impl Root {
         let Some(live) = self.live_mut() else { return };
         let request_id = format!("{instance}-render-{n}");
         let machine = source.machine().map(str::to_owned);
+        let mut context = open.to_json();
+        if let Some(told) = told {
+            told.tell(&mut context["app"]);
+        }
         let sent = if view.read(cx).is_added() {
             let (session_id, worktree) = open.view_for.of_list();
             live.send(&ClientToHub::PluginViewContributions {
@@ -381,7 +451,7 @@ impl Root {
                 machine,
                 session_id,
                 worktree,
-                app: open.to_json()["app"].take(),
+                app: context["app"].take(),
             })
         } else {
             live.send(&ClientToHub::PluginViewRender {
@@ -389,7 +459,7 @@ impl Root {
                 plugin,
                 machine,
                 instance: instance.to_owned(),
-                view: open.to_json(),
+                view: context,
             })
         };
         match sent {
@@ -431,6 +501,7 @@ impl Root {
         let Some(view) = live.plugin_views.get(instance).cloned() else {
             return;
         };
+        let was_away = view.read(cx).away;
         let next = view.update(cx, |view, cx| view.tree_said(n, tree, cx));
         if let Some(held) = live.plugin_views.open.get_mut(instance) {
             held.fields = view.read(cx).fields();
@@ -441,6 +512,9 @@ impl Root {
         let holds = view.read(cx).held();
         self.plugin_view_holds(instance, holds, cx);
         self.plugin_view_shows(&view, cx);
+        if was_away && !view.read(cx).away {
+            self.send_plugin_events(instance, cx);
+        }
         if next != Next::Nothing {
             self.draw_plugin_view(instance, cx);
         }
@@ -492,18 +566,36 @@ impl Root {
         let Some(view) = live.plugin_views.get(instance).cloned() else {
             return;
         };
-        let Some(source) = view.read(cx).parts.current().cloned() else {
+        if view.read(cx).away {
+            // What changed goes once it is back.
+            return;
+        }
+        if view.read(cx).parts.current().is_none() {
             view.update(cx, |view, _| view.events.lost());
             return;
-        };
+        }
         let Some((n, event)) = view.update(cx, |view, _| view.events.next_to_send()) else {
             return;
         };
-        let plugin = view.read(cx).key.plugin.clone();
+        self.send_plugin_event(&view, n, event, cx);
+    }
+
+    /// Sends `event`, which the person did in `view`, to its part, as its event `n`.
+    fn send_plugin_event(&mut self, view: &Entity<PluginView>, n: u64, event: Value, cx: &mut Context<Self>) {
+        let (instance, plugin) = {
+            let view = view.read(cx);
+            (view.instance.clone(), view.key.plugin.clone())
+        };
+        let instance = instance.as_str();
+        let Some(source) = view.read(cx).parts.current().cloned() else {
+            return;
+        };
+        self.plugin_event_from_here(instance, n);
         if source == Source::App {
             self.app_part_event(&plugin, instance, n, event, cx);
             return;
         }
+        let Some(live) = self.live_mut() else { return };
         let (session_id, worktree) = view.read(cx).open.view_for.of_list();
         let machine = source.machine().map(str::to_owned);
         let request_id = format!("{instance}-event-{n}");
@@ -537,27 +629,46 @@ impl Root {
     }
 
     /// The event `n` of the view was handled: what its handler asked of the screen is done and the view drawn again, or
-    /// the view says why it failed. What the person did meanwhile goes next.
+    /// the view says why it failed. What the person did meanwhile goes next. Of a view closed since, what it asked is done
+    /// ([`Root::plugin_asks`]); why the button of a notice failed, another notice says.
     fn plugin_event_said(&mut self, instance: &str, n: u64, said: Result<Vec<Value>, String>, cx: &mut Context<Self>) {
+        let by_button = notices::by_button(n);
+        let Some((key, _)) = self.plugin_origin(instance, cx) else {
+            return;
+        };
         let view = self
             .live_mut()
             .and_then(|live| live.plugin_views.get(instance).cloned());
-        let Some(view) = view else { return };
-        if !view.update(cx, |view, cx| view.event_said(n, cx)) {
+        if let Some(view) = &view
+            && !by_button
+            && !view.update(cx, |view, cx| view.event_said(n, cx))
+        {
             return;
         }
         match said {
             Ok(actions) => {
-                let key = view.read(cx).key.clone();
-                self.do_on_screen(&key, &actions, cx);
+                if self.plugin_asks(&key, instance, Some(n), &actions, cx) {
+                    self.tell_plugin_views(&key.plugin, Some(instance), cx);
+                }
                 // What is added to a list is read again as the plugin says that it changed.
-                if !view.read(cx).is_added() {
+                if !view.is_some_and(|view| view.read(cx).is_added()) {
                     self.draw_plugin_view(instance, cx);
                 }
             }
-            Err(why) => view.update(cx, |view, cx| view.trouble(why, cx)),
+            Err(why) => {
+                if let Some(live) = self.live_mut() {
+                    live.plugin_views.origins.answered(instance, n);
+                }
+                match view {
+                    _ if by_button => self.plugin_notice_of(why, Tone::Error, cx),
+                    Some(view) => view.update(cx, |view, cx| view.trouble(why, cx)),
+                    None => {}
+                }
+            }
         }
-        self.send_plugin_events(instance, cx);
+        if !by_button {
+            self.send_plugin_events(instance, cx);
+        }
     }
 }
 
@@ -566,6 +677,9 @@ impl Root {
     /// The plugins or the working servers changed: the app parts follow, and a view whose part no longer draws it, or
     /// that had none, goes to one that does.
     pub(super) fn plugin_views_changed(&mut self, cx: &mut Context<Self>) {
+        if let Some(live) = self.live_mut() {
+            live.plugin_views.ran.told(&live.machines.plugins);
+        }
         let started_again = self.app_parts_changed();
         self.session_list_changed(cx);
         self.plugin_pages_changed(cx);
@@ -579,7 +693,14 @@ impl Root {
             };
             let info = self.live_mut().and_then(|live| plugin(live, &of).cloned());
             let settings = info.as_ref().map(plugin_views::app_settings);
-            let changed = view.update(cx, |view, _| view.settings_changed(settings));
+            let mut changed = view.update(cx, |view, _| view.settings_changed(settings));
+            if let Some(live) = self
+                .live_mut()
+                .filter(|_| view.read(cx).goes_on() || view.read(cx).is_added())
+            {
+                let view = view.read(cx);
+                changed |= told::session_key(live, &view.open.view_for) != view.session;
+            }
             if self.pick_part(&instance, cx) || changed || (app && started_again.contains(&of)) {
                 self.draw_plugin_view(&instance, cx);
             }
@@ -593,6 +714,7 @@ impl Root {
         self.session_list_lost();
         let Some(live) = self.live_mut() else { return };
         live.plugin_views.asked.clear();
+        live.plugin_views.origins.lost();
         live.plugin_views.apps.connection_lost();
         for view in live.plugin_views.all() {
             if view.read(cx).parts.current() != Some(&Source::App) {
@@ -600,6 +722,7 @@ impl Root {
             }
         }
         self.plugin_sends_lost(cx);
+        self.plugin_inputs_lost(cx);
     }
 
     /// The connection came back. gasho-hub forgot the views of the one before: their next render makes each of them
@@ -650,6 +773,9 @@ impl Root {
                 let Some(Asked::Render(instance, n)) = live.plugin_views.asked.remove(request_id) else {
                     return false;
                 };
+                if let Some(view) = live.plugin_views.get(&instance).filter(|_| tree.is_some()) {
+                    view.update(cx, |view, _| view.revision = revision.unwrap_or(1));
+                }
                 let tree = match (tree, error) {
                     (_, Some(why)) => Err(why.clone()),
                     (Some(tree), None) => Ok((tree.clone(), revision.unwrap_or(1))),
@@ -676,6 +802,12 @@ impl Root {
                 machine,
                 instance,
             } => self.plugin_view_invalidated(plugin, instance, &source(machine), cx),
+            HubToClient::PluginViewScreen {
+                plugin,
+                machine,
+                instance,
+                actions,
+            } => self.plugin_view_asks(plugin, &source(machine), instance, actions, cx),
             HubToClient::PluginViewRefresh { plugin, machine } => {
                 live.plugin_views.apps.refreshed(plugin);
                 let source = source(machine);

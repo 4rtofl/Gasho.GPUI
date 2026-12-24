@@ -30,6 +30,7 @@ use super::super::session_tabs::{self, TabSort};
 use super::super::tab_stops::{Stops, act, round_until};
 use super::super::theme::*;
 use super::super::{Live, Root, Route, Screen, SidePanel, pages, tooltip, window_controls};
+use super::origin::view_for_now;
 use super::view::{PluginView, Within, room};
 use super::{Views, added, plugin};
 
@@ -167,7 +168,7 @@ fn over(panel: &Contribution, session: &SessionInfo) -> bool {
 }
 
 /// Whether `item` is of `machine`: its daemon part's component is there (one that does not run now has its view say why),
-/// or another of its parts draws it.
+/// or was and is away for a while, or another of its parts draws it.
 pub(super) fn drawn_on(live: &Live, item: &Contributed, machine: &str) -> bool {
     let Some(info) = plugin(live, &item.plugin) else {
         return false;
@@ -176,7 +177,11 @@ pub(super) fn drawn_on(live: &Live, item: &Contributed, machine: &str) -> bool {
         Some(parts) => parts.contains(&PartKind::Daemon),
         None => item.place_part == PartKind::Daemon,
     };
-    (by_daemon && info.daemon.get(machine).is_some_and(|daemon| daemon.wasm))
+    let away = || {
+        let server = live.machines.list.iter().find(|server| server.id == machine);
+        server.is_some_and(|server| live.plugin_views.ran.away(info, server))
+    };
+    (by_daemon && (info.daemon.get(machine).is_some_and(|daemon| daemon.wasm) || away()))
         || !sources(
             info,
             &item.contribution,
@@ -241,6 +246,7 @@ impl Root {
 
     /// The screen changed: the views of the two places are those they show now.
     pub(in crate::ui) fn follow_plugin_places(&mut self, cx: &mut Context<Self>) {
+        self.tell_plugins_width(cx);
         for kind in [Kind::Panel, Kind::Tab] {
             self.follow_place(kind, cx);
         }
@@ -259,6 +265,12 @@ impl Root {
             (Some(((at, view_for), _)), Some(placed)) if placed.at == *at && placed.view_for == *view_for => return,
             _ => {}
         }
+        // The same place, of the same session under the id /clear gave it: its view goes on, with other params.
+        let goes_on = (wanted.as_ref().zip(placed)).is_some_and(|(((at, view_for), _), placed)| {
+            (&at.plugin, &at.id) == (&placed.at.plugin, &placed.at.id)
+                && view_for_now(live, &placed.view_for) == *view_for
+        });
+        let shown = placed_view(live, kind).filter(|_| goes_on).cloned();
         let before = live.plugin_views.places.of_mut(kind).take();
         if gone {
             self.leave_place(kind, cx);
@@ -270,6 +282,15 @@ impl Root {
                 params: at.params.clone(),
                 ..ViewOpen::default()
             };
+            if let (Some(view), Some(before)) = (shown, &before)
+                && self.move_plugin_view(&view, &item, open.clone(), cx)
+            {
+                let instance = before.instance.clone();
+                if let Some(live) = self.live_mut() {
+                    *live.plugin_views.places.of_mut(kind) = Some(Placed { instance, at, view_for });
+                }
+                return;
+            }
             if let Some(view) = self.open_plugin_view(&item, open, cx) {
                 let instance = view.update(cx, |view, _| {
                     view.within = kind.within();

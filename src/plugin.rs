@@ -232,14 +232,6 @@ fn contributions<'de, D: Deserializer<'de>>(deserializer: D) -> Result<HashMap<S
         .collect())
 }
 
-/// Whether the plugin API 2 `api` ("2.1") is 2.`minor` or later: 2.10 is after 2.2.
-pub fn wasm_api_at_least(api: &str, minor: u32) -> bool {
-    let parts = api
-        .split_once('.')
-        .and_then(|(major, minor)| Some((major.parse::<u32>().ok()?, minor.parse::<u32>().ok()?)));
-    parts.is_some_and(|parts| parts >= (2, minor))
-}
-
 /// How large a tile of the home is: how many of the grid's columns it takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]

@@ -1050,6 +1050,17 @@ pub enum HubToClient {
         machine: Option<String>,
         instance: String,
     },
+    /// What a view asks of the screen by itself, not as the answer to what the person did (protocol's
+    /// `PluginScreenAction`, in order): of the daemon part on `machine`, or of the hub part with none.
+    #[serde(rename = "plugin.view.screen", rename_all = "camelCase")]
+    PluginViewScreen {
+        plugin: String,
+        #[serde(default)]
+        machine: Option<String>,
+        instance: String,
+        #[serde(default, deserialize_with = "null_as_default")]
+        actions: Vec<Value>,
+    },
     /// A plugin's views and contributions to be read again: its daemon part (on `machine`) or its hub part changed what
     /// they show.
     #[serde(rename = "plugin.view.refresh", rename_all = "camelCase")]
@@ -2043,6 +2054,9 @@ pub struct ServerInfo {
     pub commit: Option<String>,
     #[serde(default)]
     pub plugin_api: Option<String>,
+    /// The plugin API 2 it relays the views of ("2.2"). Absent from one that knows up to 2.1.
+    #[serde(default)]
+    pub wasm_api: Option<String>,
     #[serde(default)]
     pub web: Option<String>,
     #[serde(default)]
@@ -3397,6 +3411,7 @@ impl Machines {
             | HubToClient::PluginViewTree { .. }
             | HubToClient::PluginViewResult { .. }
             | HubToClient::PluginViewInvalidate { .. }
+            | HubToClient::PluginViewScreen { .. }
             | HubToClient::PluginViewRefresh { .. }
             | HubToClient::AutomationRun { .. }
             | HubToClient::Unrecognized => return Some(message),

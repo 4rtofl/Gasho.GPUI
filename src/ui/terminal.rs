@@ -72,7 +72,7 @@ pub(super) struct Panel {
     /// The working server and the session whose folder it is of; none: the session it is beside.
     session: Option<(String, String)>,
     focus: FocusHandle,
-    terminal: Terminal,
+    pub(super) terminal: Terminal,
     /// Drawn once: it opens at the size it is drawn at.
     measured: bool,
     /// Reconnected, and the machines and plugins not known again yet.
@@ -506,7 +506,7 @@ impl Root {
         panel.update(cx, |panel, cx| panel.asked(request, failed, cx));
     }
 
-    fn send_terminal(&self, message: &ClientToHub) -> Result<(), gasho_gpui::hub::Error> {
+    pub(super) fn send_terminal(&self, message: &ClientToHub) -> Result<(), gasho_gpui::hub::Error> {
         if let Screen::Connected(live) = &self.screen
             && matches!(live.link, Link::Online)
         {

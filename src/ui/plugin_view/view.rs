@@ -12,6 +12,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gasho_gpui::hub;
+use gasho_gpui::plugin_host::asset_of;
 use gasho_gpui::plugin_tree::{FieldKind, Part, Press, SessionRef, Target, Tree, ViewState, number_text};
 use gasho_gpui::plugin_views::{
     AddedTab, Contributed, Events, Renders, Source, ViewKey, ViewOpen, ViewParts, added_tabs,
@@ -25,13 +26,14 @@ use serde_json::{Map, Value};
 
 use super::super::anim;
 use super::super::dialogs::PluginButtonAsk;
+use super::super::icons::icon;
 use super::super::input::{InputEvent, TextInput};
 use super::super::markdown_view::COPIED_FOR;
 use super::super::parts::Spot;
 use super::super::plugin_tree_view::{Act, ButtonStyle, By, Drawing, Kept, Open, data_image, field_stop, small_button};
 use super::super::tab_stops::{BUTTON_KEYS, Stops, pressable, reveal};
 use super::super::theme::*;
-use super::super::{MediaEntry, Root, decoded};
+use super::super::{MediaEntry, Root, Screen, decoded};
 use super::embeds::{Errand, let_go};
 
 /// How long the typing in a field stops before its part is told of its text (gasho-web's `TYPING_MS`).
@@ -39,6 +41,9 @@ const TYPING: Duration = Duration::from_millis(500);
 
 /// What a view shows while its first tree is on its way.
 const LOADING: &str = "読み込み中…";
+
+/// Over the tree of a view whose working server is away.
+const OFFLINE: &str = "working server がオフラインです。つながると、続きから使えます。";
 
 /// What a view has its host do.
 pub(super) enum Said {
@@ -108,6 +113,13 @@ pub(in crate::ui) struct PluginView {
     pub(super) tree: Option<Rc<Tree>>,
     /// The tabs its tree adds to a worktree's.
     pub(super) tabs: Vec<AddedTab>,
+    /// The revision of the parts its tree is of; 0 before it has one.
+    pub(super) revision: u32,
+    /// The working server of its part is away, or is back and has not answered yet: the last tree stays, and nothing in
+    /// it is pressed.
+    pub(super) away: bool,
+    /// How the session it is for was, as its part was last asked for it.
+    pub(super) session: String,
     /// Why it could not be drawn (again), or what was done in it failed: under its tree, while it has one.
     pub(super) trouble: Option<String>,
     state: Rc<ViewState>,
@@ -183,6 +195,9 @@ impl PluginView {
             events: Events::default(),
             tree: None,
             tabs: Vec::new(),
+            revision: 0,
+            away: false,
+            session: String::new(),
             trouble: None,
             state: Rc::default(),
             fields: HashMap::new(),
@@ -216,6 +231,12 @@ impl PluginView {
         changed
     }
 
+    /// It goes on as the view `key`, for `open`, as it was: whether that changes what it is drawn from.
+    pub(super) fn moved(&mut self, key: ViewKey, open: ViewOpen) -> bool {
+        self.key = key;
+        self.reopened(open)
+    }
+
     /// The plugin's settings are `settings` now (none: the plugin is gone): whether they changed.
     pub(super) fn settings_changed(&mut self, settings: Option<Map<String, Value>>) -> bool {
         match settings {
@@ -227,12 +248,39 @@ impl PluginView {
         }
     }
 
+    /// Whether its part is told what changes of the app while it is open: one of the first parts is told as it is made
+    /// alone.
+    pub(super) fn told_later(&self) -> bool {
+        self.revision != 1 && self.parts.current() != Some(&Source::App)
+    }
+
+    /// Whether it goes on as what it is for changes: one of the first parts is made anew.
+    pub(super) fn goes_on(&self) -> bool {
+        self.revision > 1 && self.parts.current() != Some(&Source::App)
+    }
+
+    /// The working server of the part that draws it is away for a while.
+    pub(super) fn went_away(&mut self, cx: &mut Context<Self>) {
+        self.away = true;
+        self.parts = ViewParts::new(Vec::new());
+        self.asked = false;
+        self.renders.lost();
+        self.events.interrupted();
+        self.kept.carried.take();
+        self.trouble = None;
+        cx.notify();
+    }
+
     /// `parts` draw it from now on; none of them, and why.
     pub(super) fn part_changed(&mut self, parts: ViewParts, why: Option<String>, cx: &mut Context<Self>) {
         self.parts = parts;
         self.asked = false;
         self.renders.lost();
-        self.events.lost();
+        // Back, it is told what changed meanwhile once it has drawn itself.
+        self.away &= matches!(self.parts.current(), Some(Source::Daemon(_)));
+        if !self.away {
+            self.events.lost();
+        }
         self.kept.carried.take();
         // Of what is added to a list, what there was stays, as it is.
         self.trouble = why.filter(|_| !self.is_added());
@@ -240,19 +288,24 @@ impl PluginView {
     }
 
     /// To be drawn (again): the number of the render to ask its part for, unless one is on its way.
-    pub(super) fn ask(&mut self, narrow: bool) -> Option<u64> {
+    pub(super) fn ask(&mut self, narrow: bool, session: String) -> Option<u64> {
         let n = self.renders.ask()?;
         self.open.narrow = narrow;
+        self.session = session;
         self.asked = true;
         Some(n)
     }
 
-    /// The render `n` was answered: a tree with the revision of its parts, or why there is none. A tree takes the place of the one before; without one, that stays, with why under
-    /// it.
+    /// The render `n` was answered: a tree with the revision of its parts, or why there is none. A tree takes the place
+    /// of the one before; without one, that stays, with why under it.
     pub(super) fn tree_said(&mut self, n: u64, tree: Result<(Value, u32), String>, cx: &mut Context<Self>) -> Next {
         let Some(again) = self.renders.answered(n) else {
             return Next::Nothing;
         };
+        if std::mem::take(&mut self.away) {
+            // An image it could not read meanwhile is read again.
+            (self.kept.images.borrow_mut()).retain(|_, image| !matches!(image, MediaEntry::Failed));
+        }
         if let Ok((tree, _)) = &tree
             && self.is_added()
         {
@@ -341,9 +394,9 @@ impl PluginView {
         self.trouble.is_some() || self.tree.as_ref().is_some_and(|tree| !tree.is_empty())
     }
 
-    /// Whether its tree is there, with nothing in it.
-    pub(super) fn empty(&self) -> bool {
-        self.tree.is_some() && !self.shows()
+    /// Whether its tree has nothing in it: it leaves no room.
+    pub(super) fn nothing(&self) -> bool {
+        self.trouble.is_none() && self.tree.as_ref().is_some_and(|tree| tree.is_empty())
     }
 
     /// Its text fields.
@@ -589,7 +642,7 @@ impl PluginView {
     /// A button, a row or a form: its event goes to the part, unless one pressed before is not answered yet. Whether it
     /// does.
     pub(super) fn press(&mut self, event: Value, cx: &mut Context<Self>) -> bool {
-        let taken = self.events.press(event);
+        let taken = !self.away && self.events.press(event);
         if taken {
             Rc::make_mut(&mut self.state).press_sent();
             cx.emit(Said::Events);
@@ -736,12 +789,30 @@ impl PluginView {
             .borrow_mut()
             .insert(src.clone(), MediaEntry::Loading(asked));
         let (agent, svg_renderer, at) = (self.agent.clone(), cx.svg_renderer(), src.clone());
+        // One the host of plugins gave is read through gasho-hub, as the conversation's own.
+        let asset = asset_of(&src).and_then(|(machine, sha256)| {
+            let root = self.root.upgrade()?;
+            let Screen::Connected(live) = &root.read(cx).screen else {
+                return None;
+            };
+            let (server, device) = (live.connected.server.clone(), live.connected.device.clone());
+            Some((
+                server,
+                device,
+                machine.to_owned(),
+                self.key.plugin.clone(),
+                sha256.to_owned(),
+            ))
+        });
         let work = cx.background_executor().spawn(async move {
             // A `data:` URL is as long as its image.
             let named: String = at.chars().take(80).collect();
             let of_view = at.get(..5).is_some_and(|start| start.eq_ignore_ascii_case("data:"));
             let read = if of_view {
                 data_image(&at).ok_or_else(|| "読めない形です".to_owned())
+            } else if let Some((server, device, machine, plugin, sha256)) = asset {
+                (hub::fetch_plugin_asset(&agent, &server, &device, &machine, &plugin, &sha256).await)
+                    .map_err(|e| e.to_string())
             } else {
                 hub::fetch_web_image(&agent, &at).await.map_err(|e| e.to_string())
             };
@@ -861,6 +932,19 @@ impl PluginView {
     }
 }
 
+/// Over a tree left on the screen while its working server is away.
+fn offline() -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .tw_text_xs()
+        .text_color(rgb(AMBER_400))
+        .child(icon("wifi-off", 14., rgb(AMBER_400)))
+        .child(div().min_w_0().child(OFFLINE))
+        .into_any_element()
+}
+
 /// The image of `entry`, for the window to free it.
 fn loaded(entry: MediaEntry) -> Option<std::sync::Arc<gpui::RenderImage>> {
     match entry {
@@ -903,7 +987,7 @@ impl Render for PluginView {
                     }),
                     now,
                     offset: gasho_gpui::local_time::offset_seconds((now / 1000.) as i64),
-                    busy: self.events.pressing(),
+                    busy: self.away || self.events.pressing(),
                     focused: self.kept.focused(tree, window, cx),
                     window_height: window.viewport_size().height,
                 });
@@ -956,6 +1040,7 @@ impl Render for PluginView {
                 .gap(px(8.))
                 .on_mouse_down(MouseButton::Left, cx.listener(Self::press_text))
                 .on_mouse_down_out(cx.listener(Self::press_out))
+                .children((self.away && self.shows()).then(offline))
                 .children(drawn)
                 .children(trouble)
                 .child(self.kept.picks.over(self.scroll.clone()))

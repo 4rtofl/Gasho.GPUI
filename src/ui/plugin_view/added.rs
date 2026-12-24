@@ -9,11 +9,10 @@
 //! Such a tree is no view's ([`adds_to_list`]), but a [`PluginView`] holds it as it does a view's, and draws the
 //! header's: the host asks for it with `plugin.view.contributions`, and tells what the person did in it by its place.
 //! They are asked for the session and the worktree on the screen alone; again as the plugin says that it changed, and,
-//! of a session, as its state changes. While the working server is away, what it gave last stays.
+//! of a session, as its state changes ([`Root::plugin_views_changed`]). While the working server is away, what it gave last stays.
 
 use gasho_gpui::plugin::PluginDaemonState;
 use gasho_gpui::plugin_views::{self, Contributed, SESSION_HEADER, ViewFor, ViewOpen, adds_to_list, contributed};
-use gasho_gpui::state::SessionInfo;
 use gpui::{AnyElement, App, Context, Entity, SharedString, div, prelude::*};
 
 use super::super::{Live, Root, Screen};
@@ -29,8 +28,6 @@ const TABS: &str = "worktreeTabs";
 struct Open {
     item: Contributed,
     view_for: ViewFor,
-    /// The session as it was when it was asked for last.
-    session: Option<SessionInfo>,
     view: Entity<PluginView>,
 }
 
@@ -69,28 +66,6 @@ impl Open {
             _ => TABS,
         }
     }
-}
-
-/// Whether what a plugin is told of the session is the same in both: when it was used last alone is not (gasho-web's
-/// `sessionKey`).
-fn same_state(a: &SessionInfo, b: &SessionInfo) -> bool {
-    let background = |s: &SessionInfo| s.background.iter().map(|task| task.id.clone()).collect::<Vec<_>>();
-    a.status == b.status
-        && a.waiting_for == b.waiting_for
-        && a.awaiting == b.awaiting
-        && a.name == b.name
-        && a.title == b.title
-        && a.git_branch == b.git_branch
-        && a.github == b.github
-        && a.repos == b.repos
-        && a.worktree == b.worktree
-        && a.pr_links == b.pr_links
-        && a.model == b.model
-        && a.effort == b.effort
-        && a.pending_inputs == b.pending_inputs
-        && a.hibernation == b.hibernation
-        && a.previous_session_ids == b.previous_session_ids
-        && background(a) == background(b)
 }
 
 impl Root {
@@ -132,38 +107,18 @@ impl Root {
         wanted
     }
 
-    fn session_of(&self, view_for: &ViewFor) -> Option<&SessionInfo> {
-        let (Screen::Connected(live), ViewFor::Session { machine, session_id }) = (&self.screen, view_for) else {
-            return None;
-        };
-        Some(live.machines.session(machine, session_id)?.1)
-    }
-
     /// The screen changed: what the plugins add is that of the session and of the worktree it shows.
     pub(in crate::ui) fn follow_added(&mut self, cx: &mut Context<Self>) {
         let wanted = self.added_wanted();
         let Some(live) = self.live_mut() else { return };
         let mut before = std::mem::take(&mut live.plugin_views.added.open);
         let mut open = Vec::with_capacity(wanted.len());
-        let mut changed = Vec::new();
         for (item, view_for) in wanted {
             let kept = (before.iter()).position(|of| of.item == item && of.view_for == view_for);
             if let Some(kept) = kept {
-                let mut kept = before.swap_remove(kept);
-                let is = self.session_of(&view_for);
-                let same = kept
-                    .session
-                    .as_ref()
-                    .zip(is)
-                    .is_none_or(|(was, is)| same_state(was, is));
-                if !same {
-                    changed.push(kept.view.read(cx).instance.clone());
-                    kept.session = is.cloned();
-                }
-                open.push(kept);
+                open.push(before.swap_remove(kept));
                 continue;
             }
-            let session = self.session_of(&view_for).cloned();
             let slot = match view_for {
                 ViewFor::Session { .. } => SESSION_HEADER,
                 _ => plugin_views::WORKTREE_TABS,
@@ -174,12 +129,7 @@ impl Root {
                 ..ViewOpen::default()
             };
             if let Some(view) = self.open_plugin_view(&item, of, cx) {
-                open.push(Open {
-                    item,
-                    view_for,
-                    session,
-                    view,
-                });
+                open.push(Open { item, view_for, view });
             }
         }
         if let Some(live) = self.live_mut() {
@@ -194,9 +144,6 @@ impl Root {
                 let instance = gone.view.read(cx).instance.clone();
                 self.close_plugin_view(&instance, cx);
             }
-        }
-        for instance in changed {
-            self.draw_plugin_view(&instance, cx);
         }
     }
 }

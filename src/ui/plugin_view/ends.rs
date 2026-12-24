@@ -209,6 +209,9 @@ impl Root {
         if tiles.any(|tile| tile.views.iter().any(|(_, of)| of == view)) || live.plugin_views.added.has(view) {
             cx.notify();
         }
+        if self.live_mut().is_some_and(|live| live.plugin_views.pages.names(view)) {
+            self.redraw_plugin_layer(cx);
+        }
         self.follow_end_of(view, cx);
     }
 

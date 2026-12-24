@@ -18,7 +18,7 @@ use super::*;
 const BOARD: &str = "plugin:kanban:board";
 
 /// The plugin kanban, with the page board, the panel card and a view of its settings, drawn by its hub part.
-fn kanban() -> Value {
+pub(super) fn kanban() -> Value {
     json!({"id": "kanban", "enabled": true, "hub": {"state": "running"}, "manifest": {"id": "kanban",
         "name": "かんばん", "version": "1.0.0", "api": "1.21", "wasm": {"api": "2.0", "hub": "hub.wasm", "contributes": {
             "page": [{"id": "board", "label": "ボード", "icon": "house"}, {"id": "hidden-page"}],
@@ -35,7 +35,7 @@ fn logs(machines: &str) -> Value {
 }
 
 /// The window on the session s1, with `plugins`.
-fn with(
+pub(super) fn with(
     app: &mut TestAppContext,
     plugins: Value,
 ) -> (Entity<Root>, &mut VisualTestContext, impl Fn() -> Option<Value> + use<>) {
@@ -55,7 +55,7 @@ fn params(of: &[(&str, &str)]) -> BTreeMap<String, String> {
         .collect()
 }
 
-fn page(plugin: &str, page: &str, of: &[(&str, &str)]) -> Route {
+pub(super) fn page(plugin: &str, page: &str, of: &[(&str, &str)]) -> Route {
     Route::Plugin(PagePlace {
         plugin: plugin.into(),
         page: page.into(),
@@ -64,13 +64,13 @@ fn page(plugin: &str, page: &str, of: &[(&str, &str)]) -> Route {
     })
 }
 
-fn go(root: &Entity<Root>, route: Route, cx: &mut VisualTestContext) {
+pub(super) fn go(root: &Entity<Root>, route: Route, cx: &mut VisualTestContext) {
     root.update(cx, |root, cx| root.go(route, cx));
     redraw(root, cx);
 }
 
 /// The render asked for next, past the views told to close.
-fn render(sent: &impl Fn() -> Option<Value>) -> Value {
+pub(super) fn render(sent: &impl Fn() -> Option<Value>) -> Value {
     loop {
         let wire = sent().expect("a view is asked for");
         if wire["type"] == "plugin.view.render" {
@@ -80,7 +80,7 @@ fn render(sent: &impl Fn() -> Option<Value>) -> Value {
 }
 
 /// The view drawn by the render `wire`.
-fn view_of(root: &Entity<Root>, wire: &Value, cx: &mut VisualTestContext) -> Entity<PluginView> {
+pub(super) fn view_of(root: &Entity<Root>, wire: &Value, cx: &mut VisualTestContext) -> Entity<PluginView> {
     let instance = wire["instance"].as_str().unwrap().to_owned();
     root.update(cx, |root, _| live(root).plugin_views.get(&instance).unwrap().clone())
 }
@@ -354,7 +354,7 @@ fn the_hub_part_s_page_shows_with_no_working_server(app: &mut TestAppContext) {
 }
 
 /// Two working servers, box and rack, on which logs runs.
-fn two_machines(root: &Entity<Root>, cx: &mut VisualTestContext) {
+pub(super) fn two_machines(root: &Entity<Root>, cx: &mut VisualTestContext) {
     root.update(cx, |root, _| {
         live(root).machines.list = serde_json::from_value(json!([
             {"id": "m1", "name": "box", "connected": true, "sessions": []},

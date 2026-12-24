@@ -41,7 +41,12 @@ impl Render for Layer {
         let pages = pages::in_rooms(views, &root, cx);
         let bubble = views.bubble.render(views, &root, window, cx);
         let toasts = views.toasts.render();
-        layer.children(rooms).children(pages).children(bubble).children(toasts)
+        let open = |instance: &str| views.get(instance).is_some();
+        let narrow = root.read(cx).sidebar.narrow;
+        let notices = (views.notices).render(narrow, views.toasts.count(), open, &root, cx);
+        (layer.children(rooms).children(pages).children(bubble))
+            .children(toasts)
+            .children(notices)
     }
 }
 

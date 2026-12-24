@@ -17,9 +17,8 @@ use std::collections::{BTreeMap, VecDeque};
 
 use serde_json::{Map, Value, json};
 
-use crate::plugin::{
-    Contribution, OnMachines, PartKind, PluginDaemonState, PluginInfo, SettingKind, wasm_api_at_least,
-};
+use crate::plugin::{Contribution, OnMachines, PartKind, PluginDaemonState, PluginInfo, SettingKind};
+use crate::plugin_host::{Ran, relays};
 use crate::state::MachineInfo;
 
 /// The places a plugin's views can show in, as gasho-plugin.json `wasm.contributes` names them, with the place's slot
@@ -144,23 +143,39 @@ fn daemon_machines<'a>(info: &'a PluginInfo, machines: &'a [MachineInfo]) -> imp
 pub enum DrawnOn {
     /// One, of no working server: by the hub part, by the app part, or by none, which it says itself.
     Once,
-    /// By the daemon part on the working servers `machines`, which run it: on `each`, or on the one of them picked.
+    /// By the daemon part on the working servers `machines`, which run it, or are away: on `each`, or on the one of them
+    /// picked.
     Machines { machines: Vec<String>, each: bool },
 }
 
-/// Where `contribution` is drawn as the parts stand: by the first of them that can ([`sources`]).
+/// Where `contribution` is drawn as the parts stand: by the first of them that can ([`sources`]), or could and is away for
+/// a while, as `ran` has it.
 pub fn drawn_on(
     info: &PluginInfo,
     contribution: &Contribution,
     place_part: PartKind,
     machines: &[MachineInfo],
+    ran: &Ran,
 ) -> DrawnOn {
-    match sources(info, contribution, place_part, true, machines, None).first() {
-        Some(Source::Daemon(_)) => DrawnOn::Machines {
-            machines: daemon_machines(info, machines).map(str::to_owned).collect(),
+    let running: Vec<&str> = daemon_machines(info, machines).collect();
+    let on: Vec<String> = (machines.iter())
+        .filter(|machine| running.contains(&machine.id.as_str()) || ran.away(info, machine))
+        .map(|machine| machine.id.clone())
+        .collect();
+    let parts = (contribution.parts.as_deref()).unwrap_or(std::slice::from_ref(&place_part));
+    let by = parts.iter().find(|part| match part {
+        PartKind::App => runs_app_part(info),
+        PartKind::Daemon => !on.is_empty(),
+        PartKind::Hub => (info.hub.as_ref()).is_some_and(|hub| hub.state == PluginDaemonState::Running),
+        _ => false,
+    });
+    if by == Some(&PartKind::Daemon) {
+        DrawnOn::Machines {
+            machines: on,
             each: contribution.machines == Some(OnMachines::Each),
-        },
-        _ => DrawnOn::Once,
+        }
+    } else {
+        DrawnOn::Once
     }
 }
 
@@ -245,9 +260,9 @@ pub fn contributed(plugins: &[PluginInfo], place: &str, wasm_on: bool) -> Vec<Co
         .filter(|p| p.enabled)
         .filter_map(|p| Some((p, p.manifest.wasm.as_ref()?)))
         .filter_map(|(p, wasm)| Some((p, wasm, wasm.contributes.get(place)?)))
-        .filter(|(_, wasm, _)| !to_list || wasm_api_at_least(&wasm.api, 2))
+        .filter(|(_, wasm, _)| !to_list || relays(Some(&wasm.api), 2))
         .flat_map(|(p, wasm, list)| {
-            let since_2_2 = wasm_api_at_least(&wasm.api, 2);
+            let since_2_2 = relays(Some(&wasm.api), 2);
             // The hub part's places are the daemon part's of a plugin with none.
             let place_part = match place_part {
                 PartKind::Hub if wasm.hub.is_none() => PartKind::Daemon,
@@ -660,6 +675,13 @@ impl Events {
         waited
     }
 
+    /// The part is away for a while: no answer comes, a press that waited is none, and what changed waits on until it is
+    /// back.
+    pub fn interrupted(&mut self) {
+        self.sent = None;
+        self.waiting.retain(|(_, press)| !press);
+    }
+
     /// No answer comes, and what waited is not sent.
     pub fn lost(&mut self) {
         self.sent = None;
@@ -694,9 +716,104 @@ pub enum ScreenAction {
     OpenUrl(String),
     Toast(String),
     CopyText(String),
+    // Since plugin API 2.2.
+    /// A session with a panel of the plugin's beside it.
+    OpenSessionPanel {
+        machine: String,
+        session_id: String,
+        panel: String,
+        params: BTreeMap<String, String>,
+    },
+    /// In the place of the plugin's page open.
+    ReplacePage {
+        page: String,
+        params: BTreeMap<String, String>,
+    },
+    /// In the place of the plugin's screen of that worktree open.
+    ReplaceWorktreeView {
+        machine: String,
+        path: String,
+        view: String,
+        params: BTreeMap<String, String>,
+    },
+    /// A screen of Gasho's own, by its name.
+    OpenGasho(String),
+    /// Keeps `value` on this device under `name` for the plugin, or forgets it without one.
+    Keep {
+        name: String,
+        value: Option<String>,
+    },
+    Notify(Notice),
+    /// Ends the shell of a terminal the plugin shows.
+    EndTerminal {
+        machine: String,
+        session_id: String,
+    },
+    /// Sends a message to a session, as the person's own.
+    SendInput {
+        machine: String,
+        session_id: String,
+        text: String,
+    },
+}
+
+/// What a plugin tells the person (`notify`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notice {
+    pub message: String,
+    pub tone: Tone,
+    /// Under the message.
+    pub detail: Option<String>,
+    pub button: Option<NoticeButton>,
+}
+
+/// A notice's button, which does `action` in the view the notice is of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoticeButton {
+    pub label: String,
+    pub action: String,
+}
+
+/// What a notice is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    Info,
+    Success,
+    Warning,
+    Error,
+}
+
+/// What an action that goes to another place is about: not done once the person went to another themselves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Moves {
+    /// The page, whatever panel is beside it.
+    Page,
+    /// The panel open too.
+    Panel,
 }
 
 impl ScreenAction {
+    /// None for one that leaves the person where they are.
+    pub fn moves(&self) -> Option<Moves> {
+        match self {
+            Self::OpenPanel { .. } | Self::ClosePanel => Some(Moves::Panel),
+            Self::OpenPage { .. }
+            | Self::ReplacePage { .. }
+            | Self::OpenSession { .. }
+            | Self::OpenSessionPanel { .. }
+            | Self::OpenWorktreeView { .. }
+            | Self::ReplaceWorktreeView { .. }
+            | Self::OpenGasho(_) => Some(Moves::Page),
+            Self::OpenUrl(_)
+            | Self::Toast(_)
+            | Self::CopyText(_)
+            | Self::Keep { .. }
+            | Self::Notify(_)
+            | Self::EndTerminal { .. }
+            | Self::SendInput { .. } => None,
+        }
+    }
+
     /// None for one this app does not know (a newer plugin API's).
     pub fn from_json(v: &Value) -> Option<Self> {
         let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
@@ -729,6 +846,53 @@ impl ScreenAction {
             "open-url" => Self::OpenUrl(s("url")),
             "toast" => Self::Toast(s("message")),
             "copy-text" => Self::CopyText(s("text")),
+            "open-session-panel" => Self::OpenSessionPanel {
+                machine: s("machine"),
+                session_id: s("sessionId"),
+                panel: s("panel"),
+                params: params(),
+            },
+            "replace-page" => Self::ReplacePage {
+                page: s("page"),
+                params: params(),
+            },
+            "replace-worktree-view" => Self::ReplaceWorktreeView {
+                machine: s("machine"),
+                path: s("path"),
+                view: s("view"),
+                params: params(),
+            },
+            "open-gasho" => Self::OpenGasho(s("name")),
+            "keep" => Self::Keep {
+                name: s("name"),
+                value: v.get("value").and_then(Value::as_str).map(str::to_owned),
+            },
+            "notify" => Self::Notify(Notice {
+                message: s("message"),
+                tone: match v.get("tone").and_then(Value::as_str) {
+                    Some("success") => Tone::Success,
+                    Some("warning") => Tone::Warning,
+                    Some("error") => Tone::Error,
+                    _ => Tone::Info,
+                },
+                detail: v.get("detail").and_then(Value::as_str).map(str::to_owned),
+                button: v.get("action").filter(|action| action.is_object()).map(|action| {
+                    let s = |k: &str| action.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
+                    NoticeButton {
+                        label: s("label"),
+                        action: s("action"),
+                    }
+                }),
+            }),
+            "end-terminal" => Self::EndTerminal {
+                machine: s("machine"),
+                session_id: s("sessionId"),
+            },
+            "send-input" => Self::SendInput {
+                machine: s("machine"),
+                session_id: s("sessionId"),
+                text: s("text"),
+            },
             _ => return None,
         })
     }

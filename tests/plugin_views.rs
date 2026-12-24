@@ -11,9 +11,10 @@
 #![cfg(feature = "canary")]
 
 use gasho_gpui::plugin::{PartKind, PluginInfo};
+use gasho_gpui::plugin_host::Ran;
 use gasho_gpui::plugin_views::{
-    AnswerPick, DrawnOn, Events, NO_PART, Renders, ScreenAction, Source, ViewAttachment, ViewFor, ViewKey, ViewOpen,
-    ViewParts, contributed, drawn_on, latest_reply, no_part, slot, sources,
+    AnswerPick, DrawnOn, Events, Moves, NO_PART, Notice, NoticeButton, Renders, ScreenAction, Source, Tone,
+    ViewAttachment, ViewFor, ViewKey, ViewOpen, ViewParts, contributed, drawn_on, latest_reply, no_part, slot, sources,
 };
 use gasho_gpui::state::MachineInfo;
 use serde_json::{Value, json};
@@ -292,6 +293,115 @@ fn what_a_handler_asks_of_the_screen_is_read() {
     assert_eq!(read(json!({})), None);
 }
 
+/// 4rtofl/Gasho.GPUI#861 (1): what plugin API 2.2 adds, and which of all of them go to another place: of these, those of
+/// the panels are about the panel open too.
+#[test]
+fn what_a_handler_of_2_2_asks_of_the_screen_is_read() {
+    let read = |v: Value| ScreenAction::from_json(&v).unwrap();
+    let params = || [("a".to_owned(), "1".to_owned())].into();
+    let panel = read(
+        json!({"type": "open-session-panel", "machine": "m1", "sessionId": "s1", "panel": "p",
+        "params": {"a": "1"}}),
+    );
+    assert_eq!(
+        panel,
+        ScreenAction::OpenSessionPanel {
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            panel: "p".into(),
+            params: params()
+        }
+    );
+    let page = read(json!({"type": "replace-page", "page": "p", "params": {"a": "1"}}));
+    assert_eq!(
+        page,
+        ScreenAction::ReplacePage {
+            page: "p".into(),
+            params: params()
+        }
+    );
+    let tab = read(
+        json!({"type": "replace-worktree-view", "machine": "m1", "path": "/w", "view": "v",
+        "params": {"a": "1"}}),
+    );
+    assert_eq!(
+        tab,
+        ScreenAction::ReplaceWorktreeView {
+            machine: "m1".into(),
+            path: "/w".into(),
+            view: "v".into(),
+            params: params()
+        }
+    );
+    let gasho = read(json!({"type": "open-gasho", "name": "home"}));
+    assert_eq!(gasho, ScreenAction::OpenGasho("home".into()));
+    for moving in [panel, page, tab, gasho] {
+        assert_eq!(moving.moves(), Some(Moves::Page), "{moving:?}");
+    }
+    for kind in ["open-panel", "replace-panel", "close-panel"] {
+        assert_eq!(
+            read(json!({"type": kind, "panel": "p"})).moves(),
+            Some(Moves::Panel),
+            "{kind}"
+        );
+    }
+
+    let kept = |value: Option<&str>| ScreenAction::Keep {
+        name: "tab".into(),
+        value: value.map(str::to_owned),
+    };
+    let stays = [
+        (json!({"type": "keep", "name": "tab", "value": "b"}), kept(Some("b"))),
+        (json!({"type": "keep", "name": "tab"}), kept(None)),
+        (json!({"type": "keep", "name": "tab", "value": null}), kept(None)),
+        (
+            json!({"type": "notify", "message": "消しました", "tone": "success", "detail": "feat/x",
+                "action": {"label": "元に戻す", "action": "undo"}}),
+            ScreenAction::Notify(Notice {
+                message: "消しました".into(),
+                tone: Tone::Success,
+                detail: Some("feat/x".into()),
+                button: Some(NoticeButton {
+                    label: "元に戻す".into(),
+                    action: "undo".into(),
+                }),
+            }),
+        ),
+        (
+            json!({"type": "notify", "message": "だめでした", "tone": "of-a-newer-api"}),
+            ScreenAction::Notify(Notice {
+                message: "だめでした".into(),
+                tone: Tone::Info,
+                detail: None,
+                button: None,
+            }),
+        ),
+        (
+            json!({"type": "end-terminal", "machine": "m1", "sessionId": "s1"}),
+            ScreenAction::EndTerminal {
+                machine: "m1".into(),
+                session_id: "s1".into(),
+            },
+        ),
+        (
+            json!({"type": "send-input", "machine": "m1", "sessionId": "s1", "text": "続けて"}),
+            ScreenAction::SendInput {
+                machine: "m1".into(),
+                session_id: "s1".into(),
+                text: "続けて".into(),
+            },
+        ),
+    ];
+    for (asked, action) in stays {
+        assert_eq!(read(asked), action);
+        assert_eq!(action.moves(), None, "{action:?}");
+    }
+    assert_eq!(
+        read(json!({"type": "open-url", "url": "https://a.example"})).moves(),
+        None
+    );
+}
+
 #[test]
 fn a_hub_part_draws_only_while_gasho_hub_runs_it() {
     let i = info(json!({}));
@@ -445,7 +555,7 @@ fn with_page(more: Value, wasm: Value) -> PluginInfo {
 /// Where a plugin's page is drawn.
 fn page_on(info: &PluginInfo, machines: &[MachineInfo]) -> DrawnOn {
     let c = &contributed(std::slice::from_ref(info), "page", true)[0];
-    drawn_on(info, &c.contribution, c.place_part, machines)
+    drawn_on(info, &c.contribution, c.place_part, machines, &Ran::default())
 }
 
 /// 4rtofl/Gasho.GPUI#843 (7): a page belongs to the hub part, which draws it with no working server; of a plugin with
@@ -721,4 +831,24 @@ fn the_tabs_of_a_worktree_are_read_from_a_tree() {
         ]
     );
     assert!(added_tabs(&json!({"nodes": []})).is_empty());
+}
+
+/// 4rtofl/Gasho.GPUI#861 (7): what changed while the part was away is sent once it is back, and what was pressed is not.
+#[test]
+fn what_changed_waits_for_a_part_that_is_away() {
+    let mut events = Events::default();
+    events.change(json!({"action": "typed", "key": "f", "value": 1}));
+    assert!(events.press(json!({"action": "go"})));
+    assert_eq!(
+        events.next_to_send(),
+        Some((1, json!({"action": "typed", "key": "f", "value": 1})))
+    );
+    events.interrupted();
+    assert!(!events.pressing());
+    events.change(json!({"action": "typed", "key": "f", "value": 2}));
+    assert_eq!(
+        events.next_to_send(),
+        Some((2, json!({"action": "typed", "key": "f", "value": 2})))
+    );
+    assert_eq!(events.next_to_send(), None);
 }
