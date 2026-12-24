@@ -79,6 +79,8 @@ pub async fn pair(agent: &Agent, path: &Path, url: &str, name: &str, code: &str)
         session_header_hidden: saved.as_ref().is_some_and(|c| c.session_header_hidden),
         ctrl_enter_send: saved.as_ref().is_some_and(|c| c.ctrl_enter_send),
         plugin_kept: saved.as_ref().map(|c| c.plugin_kept.clone()).unwrap_or_default(),
+        #[cfg(feature = "canary")]
+        plugin_views: saved.as_ref().map(|c| c.plugin_views.clone()).unwrap_or_default(),
         sidebar: saved.map(|c| c.sidebar).unwrap_or_default(),
     };
     config::store(path, &config).await.map_err(file_error)?;

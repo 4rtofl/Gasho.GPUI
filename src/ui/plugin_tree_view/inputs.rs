@@ -6,18 +6,65 @@
 
 use std::rc::Rc;
 
-use gasho_gpui::plugin_tree::{Align, FieldKind, MenuEntry, Part, Press};
-use gpui::{AnyElement, App, Div, div, prelude::*, px};
+use gasho_gpui::plugin_tree::{Align, FieldKind, MenuEntry, Part, Press, SelectOption};
+use gpui::{AnyElement, App, BoxShadow, Div, Pixels, Stateful, div, point, prelude::*, px};
 
-use super::super::anim::HoverColorsExt;
+use super::super::anim::{self, HoverColorsExt};
+use super::super::detail::place;
 use super::super::icons::icon;
 use super::super::scrollbar::ScrollbarsExt;
-use super::super::tab_stops::LINK_KEYS;
+use super::super::tab_stops::{BUTTON_KEYS, LINK_KEYS};
 use super::super::theme::*;
 use super::super::tooltip;
 use super::choices::{Choice, Opens};
 use super::layout::filling;
-use super::{Act, Drawing, NodeId, field_stop, framed, hugged, icon_color, plugin_icon, small_button};
+use super::{
+    Act, ButtonStyle, Drawing, NodeId, field_stop, framed, hugged, icon_color, mark_color, marked_button, plugin_icon,
+    press_key, small_button,
+};
+
+/// What the list of a select shows, and the value each of its lines picks: the options of a group are under its name.
+fn select_choices(options: &[SelectOption], value: &str) -> (Vec<Choice>, Rc<[Option<String>]>) {
+    let mut choices = Vec::new();
+    let mut values = Vec::new();
+    let mut group = None;
+    for option in options {
+        if option.group != group {
+            group = option.group.clone();
+            if let Some(name) = &group {
+                choices.push(Choice::Heading(name.clone()));
+                values.push(None);
+            }
+        }
+        choices.push(Choice::Item {
+            label: option.label.clone(),
+            hint: option.hint.clone(),
+            icon: None,
+            danger: false,
+            enabled: !option.disabled,
+            picked: option.value == value,
+        });
+        values.push(Some(option.value.clone()));
+    }
+    (choices, values.into())
+}
+
+/// A button that is on.
+fn turned_on<E: Styled>(button: E, style: ButtonStyle) -> E {
+    match style {
+        // `ring-2 ring-ring/50`.
+        ButtonStyle::Primary => button.shadow(vec![BoxShadow {
+            color: alpha(RING(), 0x80).into(),
+            offset: point(px(0.), px(0.)),
+            blur_radius: px(0.),
+            spread_radius: px(2.),
+            inset: false,
+        }]),
+        ButtonStyle::Secondary => button.bg(SURFACE_RAISED()).border_color(border_hover()),
+        ButtonStyle::Ghost => button.bg(SECONDARY()),
+        ButtonStyle::Danger => button.bg(soft(rgb(RED_400))),
+    }
+}
 
 /// `control` under its `label`.
 fn labelled(label: &str, control: impl IntoElement) -> Div {
@@ -33,7 +80,102 @@ fn labelled(label: &str, control: impl IntoElement) -> Div {
         .child(control)
 }
 
+/// How high a button is: in revision 2, as high as one with a border, or as the field it is beside.
+const EVEN: f32 = 30.;
+pub(super) const BESIDE: f32 = 34.;
+/// How narrow a field beside its form's buttons gets, before they go under it.
+const FIELD_LEAST: f32 = 160.;
+
 impl Drawing {
+    /// The least height of the button of the node `id`.
+    fn button_height(&self, id: NodeId) -> Pixels {
+        let beside = || {
+            let holder = self.tree.holding(id).next()?;
+            self.tree.only_field(holder)
+        };
+        px(match self.tree.revision {
+            ..2 => 28.,
+            _ if beside().is_some() => BESIDE,
+            _ => EVEN,
+        })
+    }
+
+    /// The icon of `named` for a button of `style`, or a spinner in its place while it waits.
+    fn mark(&self, what: &str, id: NodeId, named: Option<&str>, style: ButtonStyle, waits: bool) -> Option<AnyElement> {
+        if waits {
+            let spin = anim::spinner(
+                self.id(&format!("{what}-spin"), id),
+                "loader-circle",
+                14.,
+                mark_color(style),
+            );
+            return Some(place(spin, Some(&self.kept.moving)));
+        }
+        plugin_icon(self.icon_name(named?), 14., mark_color(style))
+    }
+
+    /// What the button of a press is marked with: a spinner once it has waited for a while, and that it was copied a
+    /// moment ago, in the place of its icon.
+    fn press_mark(&self, id: NodeId, named: Option<&str>, style: ButtonStyle, busy: bool) -> Option<AnyElement> {
+        if !busy && self.kept.copied.borrow().as_deref() == Some(press_key(self.tree.state_key(id)).as_str()) {
+            return Some(icon("check", 14., mark_color(style)).into_any_element());
+        }
+        self.mark(
+            "button",
+            id,
+            named,
+            style,
+            busy || self.slow.contains(self.tree.state_key(id)),
+        )
+    }
+
+    /// What is under a control: what is wrong with it, or else its hint.
+    fn under(&self, hint: Option<&str>, wrong: Option<&str>) -> Option<Div> {
+        let (says, color) = match (wrong, hint) {
+            (Some(wrong), _) => (wrong, rgb(RED_400)),
+            (None, Some(hint)) => (hint, MUTED_FG()),
+            (None, None) => return None,
+        };
+        Some(div().min_w_0().tw_text_xs().text_color(color).child(says.to_owned()))
+    }
+
+    /// The buttons of the form `id`, and what is beside them.
+    fn form_buttons(self: &Rc<Self>, id: NodeId, cx: &App) -> Vec<AnyElement> {
+        let Part::Form {
+            submits,
+            trailing,
+            busy,
+            ..
+        } = &self.tree.nodes[id].part
+        else {
+            return Vec::new();
+        };
+        let slow = *busy || self.slow.contains(self.tree.state_key(id));
+        let height = match self.tree.only_field(id) {
+            Some(_) => BESIDE,
+            None if self.tree.revision >= 2 => EVEN,
+            None => 28.,
+        };
+        let submits = submits.iter().enumerate().map(|(at, submit)| {
+            let what = format!("submit{at}");
+            let usable = self.tree.submit_of(id, at).is_some();
+            let button = marked_button(
+                self.id(&what, id),
+                submit.label.clone(),
+                self.mark(&what, id, submit.icon.as_deref(), submit.style, slow),
+                submit.style,
+                usable && !self.waits(id),
+            )
+            .min_h(px(height));
+            if usable {
+                self.sends(button, (&what, id), move || Act::Submit(id, at), cx)
+            } else {
+                button.into_any_element()
+            }
+        });
+        submits.chain(self.children(trailing, cx)).collect()
+    }
+
     pub(super) fn input_part(self: &Rc<Self>, id: NodeId, part: &Part, cx: &App) -> AnyElement {
         match part {
             Part::Button {
@@ -42,20 +184,42 @@ impl Drawing {
                 style,
                 icon,
                 tooltip,
+                badge,
+                pressed,
+                busy,
                 disabled,
                 ..
             } => {
                 let waits = self.waits(id) && matches!(press, Press::Action(_));
+                let nowhere = matches!(press, Press::Open(target) if !target.leads());
+                let off = *disabled || *busy || nowhere;
                 let says = tooltip.clone().or_else(|| icon.clone().filter(|_| label.is_empty()));
-                let button = small_button(
-                    self.id("button", id),
-                    label.clone(),
-                    icon.as_deref().map(|name| self.icon_name(name)),
-                    *style,
-                    !*disabled && !waits,
-                )
-                .when_some(says, |b, says| b.tooltip(tooltip::text(says)));
-                let button = if *disabled {
+                // One of a name this app has no icon for says what it is, in words.
+                let drawn =
+                    (icon.as_deref()).is_some_and(|name| plugin_icon(self.icon_name(name), 14., MUTED_FG()).is_some());
+                let words = if label.is_empty() && !drawn {
+                    says.clone().unwrap_or_default()
+                } else {
+                    label.clone()
+                };
+                let mark = self.press_mark(id, icon.as_deref(), *style, *busy);
+                let button = marked_button(self.id("button", id), words, mark, *style, !off && !waits)
+                    .min_h(self.button_height(id))
+                    .when(*pressed == Some(true), |b| turned_on(b, *style))
+                    .children(badge.as_ref().filter(|badge| !badge.is_empty()).map(|badge| {
+                        div()
+                            .flex_none()
+                            .px(px(4.))
+                            .rounded(px(RADIUS_SM))
+                            .bg(alpha(FOREGROUND(), 0x1a))
+                            .text_size(px(10.))
+                            .child(badge.clone())
+                    }))
+                    .when_some(says, |b, says| b.tooltip(tooltip::text(says)));
+                let button = if off && tooltip.is_some() && !nowhere {
+                    // It says why it is not pressed: the keys come to it too.
+                    self.keyed(button, ("button", id), BUTTON_KEYS, None::<fn() -> Act>, cx)
+                } else if off {
                     button.into_any_element()
                 } else if matches!(press, Press::Action(_)) {
                     self.sends(button, ("button", id), move || Act::Press(id, None), cx)
@@ -64,26 +228,36 @@ impl Drawing {
                 };
                 hugged(button).into_any_element()
             }
-            Part::Link { label, press, .. } => {
+            Part::Link { label, icon, press } => {
+                let mark = (icon.as_deref()).and_then(|name| plugin_icon(self.icon_name(name), 14., FOREGROUND()));
+                let words = |b: Stateful<Div>| {
+                    b.when(mark.is_some(), |b| b.flex().items_center().gap(px(4.)))
+                        .children(mark)
+                        .child(label.clone())
+                };
                 if let Press::Open(target) = press
                     && !target.leads()
                 {
                     // Nowhere this app goes.
-                    return div()
+                    return words(div().id(self.id("link", id)))
                         .tw_text_sm()
                         .text_color(FOREGROUND())
-                        .child(label.clone())
                         .into_any_element();
                 }
-                let link = div()
-                    .id(self.id("link", id))
+                let waits = self.waits(id) && matches!(press, Press::Action(_));
+                let link = words(div().id(self.id("link", id)))
                     .tw_text_sm()
                     .text_color(FOREGROUND())
                     .underline()
-                    .cursor_pointer()
-                    .child(label.clone());
-                let link = self.keyed(link, ("link", id), LINK_KEYS, Some(move || Act::Press(id, None)), cx);
-                hugged(link).into_any_element()
+                    .when_else(waits, |b| b.opacity(0.5), |b| b.cursor_pointer());
+                let act = (!waits).then_some(move || Act::Press(id, None));
+                let link = self.keyed(link, ("link", id), LINK_KEYS, act, cx);
+                let copied = self.kept.copied.borrow().as_deref() == Some(press_key(self.tree.state_key(id)).as_str());
+                hugged(link)
+                    .when(copied, |b| {
+                        b.child(div().tw_text_xs().text_color(MUTED_FG()).child("コピーしました"))
+                    })
+                    .into_any_element()
             }
             Part::Menu {
                 label,
@@ -98,6 +272,7 @@ impl Drawing {
                     (icon.as_deref().map(|name| self.icon_name(name))).or(label.is_empty().then_some("ellipsis"));
                 let says = (tooltip.clone()).or_else(|| label.is_empty().then(|| "メニュー".to_owned()));
                 let button = small_button(self.id("menu", id), label.clone(), drawn, *style, usable)
+                    .min_h(self.button_height(id))
                     .when_some(says, |b, says| b.tooltip(tooltip::text(says)));
                 let choices = (entries.iter())
                     .map(|entry| match entry {
@@ -249,51 +424,45 @@ impl Drawing {
                     })
                     .into_any_element()
             }
-            Part::Form {
-                children,
-                submits,
-                trailing,
-                ..
-            } => {
-                let submits = submits.iter().enumerate().map(|(at, submit)| {
-                    let what = format!("submit{at}");
-                    let usable = self.tree.submit_of(id, at).is_some();
-                    let button = small_button(
-                        self.id(&what, id),
-                        submit.label.clone(),
-                        submit.icon.as_deref().map(|name| self.icon_name(name)),
-                        submit.style,
-                        usable && !self.waits(id),
-                    );
-                    if usable {
-                        self.sends(button, (&what, id), move || Act::Submit(id, at), cx)
-                    } else {
-                        button.into_any_element()
-                    }
-                });
-                div()
+            Part::Form { children, .. } => {
+                let form = div()
                     .min_w_0()
                     .w_full()
                     .flex()
                     .flex_col()
                     .gap(px(8.))
-                    .child(self.column(id, children, 8., Align::Stretch, cx))
-                    .child(
+                    .child(self.column(id, children, 8., Align::Stretch, cx));
+                if self.tree.only_field(id).is_some() {
+                    return form.into_any_element();
+                }
+                let buttons = self.form_buttons(id, cx);
+                form.when(!buttons.is_empty(), |form| {
+                    form.child(
                         div()
                             .flex()
                             .flex_wrap()
                             .items_center()
-                            .gap(px(8.))
-                            .children(submits)
-                            .children(self.children(trailing, cx)),
+                            .gap(px(if self.tree.revision >= 2 { 6. } else { 8. }))
+                            .children(buttons),
                     )
-                    .into_any_element()
+                })
+                .into_any_element()
             }
-            Part::Field { label, kind, .. } => {
+            Part::Field {
+                label,
+                kind,
+                hint,
+                error,
+                disabled,
+                ..
+            } => {
                 let key = self.tree.state_key(id);
                 let Some(input) = self.kept.inputs.borrow().get(key).cloned() else {
                     return div().into_any_element();
                 };
+                let problem = self.kept.problems.borrow().get(key).cloned();
+                let wrong = problem.as_ref().or(error.as_ref());
+                let form = (self.tree.holding(id).next()).filter(|&form| self.tree.only_field(form) == Some(id));
                 let stop = self.kept.stops.stop(field_stop(key), cx);
                 let control = stop
                     .drawn(framed().id(self.id("field", id)))
@@ -306,13 +475,58 @@ impl Drawing {
                     .when(matches!(kind, FieldKind::Search), |b| {
                         b.child(icon("search", 14., MUTED_FG()))
                     })
-                    .child(div().flex_1().min_w_0().child(input));
-                labelled(label, control).into_any_element()
+                    .child(div().flex_1().min_w_0().child(input))
+                    .when(wrong.is_some(), |b| b.border_color(alpha(rgb(RED_500), 0x99)))
+                    .when(*disabled, |b| b.opacity(0.5))
+                    .when(form.is_some(), |b| {
+                        b.h(px(BESIDE)).min_w_0().flex_grow_1().flex_basis(px(FIELD_LEAST))
+                    });
+                let control = match form {
+                    Some(form) => div()
+                        .min_w_0()
+                        .flex()
+                        .flex_wrap()
+                        .items_start()
+                        .gap(px(6.))
+                        .child(control)
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap(px(6.))
+                                .children(self.form_buttons(form, cx)),
+                        )
+                        .into_any_element(),
+                    None => control.into_any_element(),
+                };
+                labelled(label, control)
+                    .children(self.under(hint.as_deref(), wrong.map(String::as_str)))
+                    .into_any_element()
             }
-            Part::Select { label, options, .. } => {
+            Part::Select {
+                label,
+                options,
+                hint,
+                error,
+                disabled,
+                ..
+            } => {
                 let value = self.state.text(&self.tree, id);
-                // A value none of the options has shows none, as it is.
+                let newer = self.tree.revision >= 2;
+                // A value none of the options has shows none, as it is: in revision 2, that there is one to pick.
                 let shown = options.iter().find(|option| option.value == value);
+                let says = match shown {
+                    Some(option) => match option.hint.as_ref().filter(|_| newer) {
+                        Some(hint) => format!("{}（{hint}）", option.label),
+                        None => option.label.clone(),
+                    },
+                    None if newer => "選んでください".to_owned(),
+                    None => String::new(),
+                };
+                let in_row = (self.tree.holding(id).next())
+                    .is_some_and(|at| newer && matches!(self.tree.nodes[at].part, Part::Stack { row: true, .. }));
                 let control = framed()
                     .id(self.id("select", id))
                     .py(px(6.))
@@ -320,42 +534,35 @@ impl Drawing {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .cursor_pointer()
                     .tw_text_sm()
-                    .text_color(FOREGROUND())
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .min_h(px(20.))
-                            .truncate()
-                            .child(shown.map_or(String::new(), |option| option.label.clone())),
-                    )
+                    .text_color(if shown.is_some() { FOREGROUND() } else { MUTED_FG() })
+                    .when(error.is_some(), |b| b.border_color(alpha(rgb(RED_500), 0x99)))
+                    .when_else(*disabled, |b| b.opacity(0.5), |b| b.cursor_pointer())
+                    .child(div().flex_1().min_w_0().min_h(px(20.)).truncate().child(says))
                     .child(icon("chevron-down", 14., MUTED_FG()));
-                let values: Rc<[String]> = options.iter().map(|option| option.value.clone()).collect();
+                let (choices, values) = select_choices(options, &value);
                 let opens = Opens {
                     what: "select",
                     node: id,
-                    choices: (options.iter())
-                        .map(|option| Choice::Item {
-                            label: option.label.clone(),
-                            hint: option.hint.clone(),
-                            icon: None,
-                            danger: false,
-                            enabled: !option.disabled,
-                            picked: option.value == value,
-                        })
-                        .collect(),
+                    choices,
                     at_end: false,
-                    usable: !options.is_empty(),
+                    usable: !options.is_empty() && !*disabled,
                 };
                 let pick = move |i: usize| match values.get(i) {
-                    Some(value) => Act::Pick(id, value.clone()),
-                    None => Act::CloseList,
+                    Some(Some(value)) => Act::Pick(id, value.clone()),
+                    _ => Act::CloseList,
                 };
-                labelled(label, self.opens(control, opens, pick, cx)).into_any_element()
+                labelled(if in_row { "" } else { label }, self.opens(control, opens, pick, cx))
+                    .children(self.under(hint.as_deref(), error.as_deref()))
+                    .into_any_element()
             }
-            Part::Checkbox { label, switch, .. } => {
+            Part::Checkbox {
+                label,
+                switch,
+                hint,
+                disabled,
+                ..
+            } => {
                 let checked = self.state.checked(&self.tree, id);
                 let mark = if *switch {
                     super::super::theme::switch(self.id("switch", id), checked, true).into_any_element()
@@ -377,12 +584,20 @@ impl Drawing {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .cursor_pointer()
                     .tw_text_sm()
                     .text_color(FOREGROUND())
                     .child(mark)
-                    .child(div().min_w_0().child(label.clone()));
-                self.changes(checkbox, ("checkbox", id), move || Act::Check(id), cx)
+                    .child(
+                        div()
+                            .min_w_0()
+                            .child(label.clone())
+                            .children(self.under(hint.as_deref(), None)),
+                    )
+                    .when(hint.is_some(), |b| b.items_start());
+                if *disabled {
+                    return checkbox.opacity(0.5).into_any_element();
+                }
+                self.changes(checkbox.cursor_pointer(), ("checkbox", id), move || Act::Check(id), cx)
             }
             _ => div().into_any_element(),
         }

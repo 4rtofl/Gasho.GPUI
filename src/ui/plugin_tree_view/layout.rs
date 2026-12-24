@@ -194,18 +194,14 @@ impl Drawing {
         )
     }
 
-    /// Whether the stack `id` is only as wide as what is in it: one in the middle or at the end of a column.
+    /// Whether the stack `id` is only as wide as what is in it: one in a row, for what is beside it to be there, and one
+    /// in the middle or at the end of a column.
     fn hugs(&self, id: NodeId) -> bool {
-        let holder = self.tree.holding(id).next().map(|at| &self.tree.nodes[at].part);
-        self.tree.revision >= 2
-            && matches!(
-                holder,
-                Some(Part::Stack {
-                    row: false,
-                    align: Align::Center | Align::End,
-                    ..
-                })
-            )
+        match self.tree.holding(id).next().map(|at| &self.tree.nodes[at].part) {
+            Some(Part::Stack { row: true, .. }) => !self.fills(id),
+            Some(Part::Stack { align, .. }) => self.tree.revision >= 2 && matches!(align, Align::Center | Align::End),
+            _ => false,
+        }
     }
 
     pub(super) fn stack(self: &Rc<Self>, id: NodeId, part: &Part, cx: &App) -> AnyElement {

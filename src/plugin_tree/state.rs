@@ -8,7 +8,8 @@ use std::collections::{HashMap, VecDeque};
 
 use serde_json::{Value, json};
 
-use super::{Dropped, NodeId, Part, Press, Tree};
+use super::{Dropped, FieldKind, NodeId, Part, Press, Tree};
+use crate::plugin_drafts::left_of;
 
 /// The most values of a node kept as told.
 const TOLD: usize = 32;
@@ -84,6 +85,34 @@ pub struct ViewState {
     answered: u64,
 }
 
+/// The value of a control as its form was sent.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sent {
+    /// The control ([`Tree::state_key`]).
+    pub of: String,
+    /// Of a field with `keep-draft`: its node's own key, and the text sent.
+    pub draft: Option<(String, String)>,
+    value: Given,
+}
+
+/// Why `text` may not be sent as the number of a field from `min` to `max`.
+pub fn range_problem(kind: FieldKind, min: Option<f64>, max: Option<f64>, text: &str) -> Option<String> {
+    if kind != FieldKind::Number || text.trim().is_empty() {
+        return None;
+    }
+    // One with no digit yet is no number: neither more nor less than another.
+    let number: f64 = text.trim().parse().ok()?;
+    if !(min.is_some_and(|min| number < min) || max.is_some_and(|max| number > max)) {
+        return None;
+    }
+    Some(match (min, max) {
+        (Some(min), Some(max)) => format!("{min} から {max} までの数にしてください。"),
+        (Some(min), None) => format!("{min} 以上の数にしてください。"),
+        (None, Some(max)) => format!("{max} 以下の数にしてください。"),
+        (None, None) => return None,
+    })
+}
+
 /// A `ui-event` (protocol's `PluginUiEvent`): what the person did, from the node of `key`.
 pub fn event(action: &str, key: Option<&str>, value: Value) -> Value {
     let mut e = json!({"action": action, "value": value});
@@ -102,9 +131,22 @@ impl ViewState {
     /// The part gave `tree` in the place of the one before: a value it gives now and did not before takes the place of
     /// what the person made of it ([`Made::stays`]).
     pub fn follow(&mut self, tree: &Tree) {
+        self.follow_but(tree, |_| false);
+    }
+
+    /// [`ViewState::follow`], but for the nodes that are `held`, which are still being written in: [`ViewState::settle`]
+    /// has them follow. The nodes of the tree whose value took the place of the person's.
+    pub fn follow_but(&mut self, tree: &Tree, held: impl Fn(&str) -> bool) -> Vec<String> {
         let now = |key: &str| given(tree.part(tree.node_of(key)?)?);
-        self.inputs
-            .retain(|key, made| now(key).is_some_and(|given| made.stays(given)));
+        let mut replaced = Vec::new();
+        self.inputs.retain(|key, made| {
+            let Some(given) = now(key) else { return false };
+            let stays = held(key) || made.stays(given);
+            if !stays {
+                replaced.push(key.clone());
+            }
+            stays
+        });
         self.looks.retain(|key, made| match tree.node_of(key) {
             Some(_) => now(key).is_some_and(|given| made.stays(given)),
             None => true,
@@ -112,6 +154,26 @@ impl ViewState {
         if self.looks.len() > LOOKS {
             self.looks.retain(|key, _| tree.node_of(key).is_some());
         }
+        replaced
+    }
+
+    /// The node kept by `key` is no longer held ([`ViewState::follow_but`]): whether the value `tree` gives it takes the
+    /// place of the person's.
+    pub fn settle(&mut self, tree: &Tree, key: &str) -> bool {
+        let given = tree.node_of(key).and_then(|id| given(tree.part(id)?));
+        let gone = match (self.inputs.get_mut(key), given) {
+            (Some(made), Some(given)) => !made.stays(given),
+            (made, _) => made.is_some(),
+        };
+        if gone {
+            self.inputs.remove(key);
+        }
+        gone
+    }
+
+    /// Whether the person made something of the value of the node kept by `key`.
+    pub fn is_made(&self, key: &str) -> bool {
+        self.inputs.contains_key(key)
     }
 
     /// The value of the node `id` as it shows: what the person made of it, or else the tree's.
@@ -321,10 +383,7 @@ impl ViewState {
     /// drawn. Those of a form in it are that one's.
     pub fn submit_event(&self, tree: &Tree, id: NodeId, at: usize) -> Option<Value> {
         let action = &tree.submit_of(id, at)?.action;
-        let fields: Vec<Value> = tree
-            .under(id)
-            .into_iter()
-            .filter(|&at| tree.form_of(at) == Some(id))
+        let fields: Vec<Value> = (tree.controls_of(id).into_iter())
             .filter_map(|at| match &tree.nodes[at].part {
                 Part::Field { name, .. } | Part::Select { name, .. } => {
                     Some(json!([name, {"tag": "text", "val": self.text(tree, at)}]))
@@ -334,6 +393,61 @@ impl ViewState {
             })
             .collect();
         event_of(tree, id, Some(action), json!({"tag": "form", "val": fields}))
+    }
+
+    /// The values the form `id` sends now.
+    pub fn sends(&self, tree: &Tree, id: NodeId) -> Vec<Sent> {
+        (tree.controls_of(id).into_iter())
+            .filter_map(|at| {
+                let value = self.value(tree, at)?;
+                let draft = tree.draft_of(at).map(|key| (key.to_owned(), self.text(tree, at)));
+                Some(Sent {
+                    of: tree.state_key(at).to_owned(),
+                    draft,
+                    value,
+                })
+            })
+            .collect()
+    }
+
+    /// The part took `sent`, the values of a form with `reset`: they go from its controls, which are as their part gives
+    /// them again. What was typed since stays.
+    pub fn reset(&mut self, tree: &Tree, sent: &[Sent]) {
+        for one in sent {
+            let Some(id) = tree.node_of(&one.of) else { continue };
+            let Some(made) = self.inputs.get(&one.of) else { continue };
+            let left = match (&made.value, &one.value) {
+                (Given::Text(now), Given::Text(sent)) if matches!(tree.nodes[id].part, Part::Field { .. }) => {
+                    left_of(now, sent).map(|left| Given::Text(left.to_owned()))
+                }
+                (now, sent) => (now != sent).then(|| now.clone()),
+            };
+            self.inputs.remove(&one.of);
+            if let Some(left) = left {
+                self.make(tree, id, left);
+            }
+        }
+    }
+
+    /// The event that tells whether something is written in the field `id`, if it has one (`on-edit`).
+    pub fn edit_event(&self, tree: &Tree, id: NodeId, writes: bool) -> Option<Value> {
+        let Part::Field { on_edit, .. } = tree.part(id)? else {
+            return None;
+        };
+        event_of(tree, id, on_edit.as_ref(), json!({"tag": "flag", "val": writes}))
+    }
+
+    /// Why the form `id` may not be sent: its numbers outside what their fields take, by the field.
+    pub fn problems(&self, tree: &Tree, id: NodeId) -> Vec<(String, String)> {
+        (tree.controls_of(id).into_iter())
+            .filter_map(|at| {
+                let Part::Field { kind, min, max, .. } = &tree.nodes[at].part else {
+                    return None;
+                };
+                let why = range_problem(*kind, *min, *max, &self.text(tree, at))?;
+                Some((tree.state_key(at).to_owned(), why))
+            })
+            .collect()
     }
 
     /// The event of `dropped` let go of in the group `id`, if it takes any.

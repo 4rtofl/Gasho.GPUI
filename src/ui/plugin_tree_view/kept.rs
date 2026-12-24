@@ -130,6 +130,8 @@ pub(in crate::ui) struct Kept {
     pub(super) ends: RefCell<HashMap<String, Pixels>>,
     /// Why what was done last to a node of it failed, by the node.
     pub(in crate::ui) failures: RefCell<HashMap<String, String>>,
+    /// Why its fields may not be sent, as the app found, by the field.
+    pub(in crate::ui) problems: RefCell<HashMap<String, String>>,
     heights: RefCell<HashMap<String, Rc<RefCell<Heights>>>>,
     /// The Markdowns in it: by their node, and which of the node's.
     markdowns: RefCell<HashMap<MarkdownKey, Markdown>>,
@@ -176,6 +178,7 @@ impl Kept {
         self.follow_ends(tree);
         self.splits.borrow_mut().retain(|key, _| there(key));
         self.failures.borrow_mut().retain(|key, _| there(key));
+        self.problems.borrow_mut().retain(|key, _| there(key));
         self.placings.borrow_mut().retain(|key, _| there(key));
         self.heights.borrow_mut().retain(|key, _| there(key));
         self.markdowns.borrow_mut().retain(|(key, _), _| there(key));
