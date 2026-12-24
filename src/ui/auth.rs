@@ -9,7 +9,7 @@
 use crate::ui::theme::{NEUTRAL_300, SURFACE, alpha};
 use egpui::OTPInput;
 use gasho_gpui::hub::code_chars;
-use gpui::{AnyElement, Context, Entity, FontWeight, Hsla, Window, div, prelude::*, px, rgba};
+use gpui::{AnyElement, Context, Entity, FontWeight, Hsla, MouseButton, Window, div, prelude::*, px, rgba};
 
 use super::anim::HoverColorsExt;
 use super::icons::icon;
@@ -160,7 +160,24 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
                 "この端末を登録する",
                 "Gasho を使うには、登録コードでこの端末を登録します。",
             ))
-            .children(root.code.clone().map(|code| field("登録コード", code)))
+            .children(root.code.clone().map(|code| {
+                let boxes = field("登録コード", code.clone());
+                if !touch::on() {
+                    return boxes.into_any_element();
+                }
+                // A finger lands between the boxes as well, which take a press each for itself.
+                div()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, window, cx| {
+                            if !this.code_focused(window, cx) {
+                                code.update(cx, |code, cx| code.focus(window, cx));
+                            }
+                        }),
+                    )
+                    .child(boxes)
+                    .into_any_element()
+            }))
             .child(field("この端末の名前", root.inputs[NAME].clone()))
             .when(root.show_server, |b| {
                 b.child(field("サーバー URL", root.inputs[URL].clone()))
