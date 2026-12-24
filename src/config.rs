@@ -14,6 +14,8 @@ use std::io;
 #[cfg(not(target_family = "wasm"))]
 use std::path::Path;
 use std::path::PathBuf;
+#[cfg(not(target_family = "wasm"))]
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
@@ -267,26 +269,51 @@ pub fn load(path: &Path) -> io::Result<Option<Config>> {
     }
 }
 
-/// Writes `config`, readable by the user alone on Unix: the token lets anyone holding it act as this device.
+/// Writes `config`, readable by the user alone on Unix: the token lets anyone holding it act as this device. It goes to a
+/// file beside the one at `path`, renamed over it once whole and on the disk: cut short, the file is as it was.
 #[cfg(not(target_family = "wasm"))]
 pub fn save(path: &Path, config: &Config) -> io::Result<()> {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         create_dir(dir)?;
     }
     let json = serde_json::to_vec_pretty(config)?;
+    let path = follow_links(path)?;
     let mut options = fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create_new(true);
     #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let (temp, mut file) = loop {
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        let temp = path.with_file_name(format!(".gasho-config-{}-{seq}.tmp", std::process::id()));
+        match options.open(&temp) {
+            Ok(file) => break (temp, file),
+            // Left by an app that was killed as it saved, with the same process id.
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    };
+    let written = io::Write::write_all(&mut file, &json).and_then(|()| file.sync_all());
+    drop(file);
+    written.and_then(|()| fs::rename(&temp, &path)).inspect_err(|_| {
+        fs::remove_file(&temp).ok();
+    })
+}
+
+/// The file `path` leads to through symbolic links, there or not: a rename over `path` would replace the link.
+#[cfg(not(target_family = "wasm"))]
+fn follow_links(path: &Path) -> io::Result<PathBuf> {
+    // Links that go around fail here, and end below.
+    if let Err(e) = fs::metadata(path)
+        && e.kind() != io::ErrorKind::NotFound
     {
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-        options.mode(0o600);
-        let file = options.open(path)?;
-        // `mode` applies only to a file it creates: one written before keeps its own until set here.
-        file.set_permissions(fs::Permissions::from_mode(0o600))?;
-        io::Write::write_all(&mut &file, &json)
+        return Err(e);
     }
-    #[cfg(not(unix))]
-    io::Write::write_all(&mut options.open(path)?, &json)
+    let mut path = path.to_owned();
+    while let Ok(to) = fs::read_link(&path) {
+        path = path.parent().unwrap_or(Path::new("")).join(to);
+    }
+    Ok(path)
 }
 
 // Only the folders it creates get 0700: one that is there already (a GASHO_GPUI_CONFIG in /tmp) belongs to others too.
