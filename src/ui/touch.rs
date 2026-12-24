@@ -67,7 +67,7 @@ thread_local! {
 /// Draws this test's windows as on a device used by touch ([`on`]) or not: gpui's tests draw each window on the thread
 /// of their test.
 #[cfg(all(test, target_os = "linux", feature = "canary"))]
-fn set_for_test(on: bool) {
+pub(super) fn set_for_test(on: bool) {
     TEST_ON.with(|cell| cell.set(on));
 }
 

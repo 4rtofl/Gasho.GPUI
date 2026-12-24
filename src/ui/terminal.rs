@@ -1424,15 +1424,19 @@ mod tests {
         terminal::{Size, Status},
     };
     use gpui::{
-        App, AppContext, Bounds, Entity, Modifiers, MouseButton, MouseDownEvent, Pixels, Subscription, TestAppContext,
-        VisualTestContext, point, px, size,
+        App, AppContext, Bounds, Entity, EntityInputHandler, Modifiers, MouseButton, MouseDownEvent, Pixels,
+        Subscription, TestAppContext, VisualTestContext, point, px, size,
     };
+    #[cfg(feature = "canary")]
+    use gpui::{FocusHandle, TouchEvent, TouchId, TouchPhase};
     use serde_json::json;
 
     use super::super::builtin_plugins::TERMINAL_TEST;
     use super::super::parts::window_for_test;
     use super::super::terminal_scrollbar::{HELD, HOVER, REST};
     use super::super::tests::{hub_event, root_for_test};
+    #[cfg(feature = "canary")]
+    use super::super::{INPUT, touch::set_for_test};
     use super::super::{Root, Screen};
     use super::{
         BLINK, Geometry, PAINTED_THUMB, Panel, Shape, cell_size, cursor_look, drag_scroll_rows, fit, row_height, spot,
@@ -1628,6 +1632,56 @@ mod tests {
         assert!(on(cx));
         wait(cx, BLINK * 3);
         assert!(on(cx));
+    }
+
+    /// Whether the terminal has the keys of a keyboard, and whether it takes text: the platform has the keyboard of a
+    /// device used by touch up for it then.
+    fn typed_in(root: &Entity<Root>, cx: &mut VisualTestContext) -> (bool, bool) {
+        cx.update(|window, cx| {
+            root.update(cx, |root, cx| {
+                (root.terminal_focused(window), root.accepts_text_input(window, cx))
+            })
+        })
+    }
+
+    // 4rtofl/Gasho.GPUI#829's 完了の条件 7: the terminal has the focus as it opens, and the keyboard is up once a finger
+    // touched it, wherever; not as the focus comes back by itself.
+    #[cfg(feature = "canary")]
+    #[gpui::test]
+    fn on_a_device_used_by_touch_the_terminal_takes_text_once_it_is_touched(app: &mut TestAppContext) {
+        set_for_test(true);
+        let (root, cx) = terminal_window(app, "$ ");
+        assert_eq!(typed_in(&root, cx), (true, false), "as it opens");
+        // Away from the cursor.
+        let host = at("terminal-host", cx);
+        let below = host.origin + point(host.size.width / 2., host.size.height - px(20.));
+        for phase in [TouchPhase::Started, TouchPhase::Ended] {
+            cx.simulate_event(TouchEvent {
+                id: TouchId(1),
+                phase,
+                position: below,
+                predicted_position: None,
+                force: None,
+            });
+        }
+        drawn(&root, cx);
+        assert_eq!(typed_in(&root, cx), (true, true), "touched");
+
+        let focus = |to: FocusHandle, cx: &mut VisualTestContext| {
+            cx.update(|window, cx| window.focus(&to, cx));
+            drawn(&root, cx);
+        };
+        let [message, terminal] = root.read_with(cx, |root, cx| [root.focus(INPUT, cx), root.terminal_focus.clone()]);
+        focus(message, cx);
+        focus(terminal, cx);
+        assert_eq!(typed_in(&root, cx), (true, false), "the focus came back");
+    }
+
+    // 4rtofl/Gasho.GPUI#829's 完了の条件 10.
+    #[gpui::test]
+    fn elsewhere_the_terminal_takes_text_as_it_opens(app: &mut TestAppContext) {
+        let (root, cx) = terminal_window(app, "$ ");
+        assert_eq!(typed_in(&root, cx), (true, true));
     }
 
     // gasho-web's terminal: a drag selects text, Ctrl+Shift+C (and Ctrl+Insert) copy it, a double-click selects a word;

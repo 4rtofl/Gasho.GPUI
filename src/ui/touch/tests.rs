@@ -24,6 +24,7 @@ use super::super::auth::{asks_server, code_input, server_field};
 use super::super::dialogs::Menu;
 use super::super::input::{InputEvent, TextInput};
 use super::super::parts::window_for_test;
+use super::super::test_hub::{Reply, Server, temp_dir};
 use super::super::tests::root_for_test;
 use super::super::{INPUT, NAME, Root, Route, Screen, URL, WORKTREE_NAME};
 use super::set_for_test;
@@ -614,6 +615,57 @@ fn the_registration_of_a_device_not_used_by_touch_starts_with_its_own_server() {
     let (root, cx) = registering(&mut app, false, None);
     assert_eq!(server(&root, cx), (LOCAL.to_owned(), LOCAL.to_owned()));
     assert!(!root.read_with(cx, |root, _| root.show_server), "folded, as before");
+}
+
+/// 「登録する」 pressed on a device used by `touch` or not, for a server that answers all with 403 and `body`: its URL,
+/// what the form says, and what the server was asked.
+fn refused(touch: bool, body: &'static str) -> (String, String, Vec<String>) {
+    let server = Server::start(move |_| Reply::json(403, body));
+    let dir = temp_dir("shut-out");
+    let path = dir.join("gpui.json");
+    let mut app = TestAppContext::single();
+    let (root, cx) = registering(&mut app, touch, Some(&server.url));
+    root.update(cx, |root, cx| {
+        root.path = Ok(path.clone());
+        root.set_value(NAME, "iPhone", cx);
+        let code = root.code.clone().expect("the form has a code");
+        code.update(cx, |code, cx| code.set_value("ABCDEF23", cx));
+        root.pair(cx);
+    });
+    cx.run_until_parked();
+    let (said, open) = root.read_with(cx, |root, _| (root.message.clone(), root.show_server));
+    assert!(open, "the server's URL is one to check");
+    assert!(!path.exists(), "nothing is kept");
+    std::fs::remove_dir_all(dir).expect("the test's folder");
+    let said = said.expect("it says why").to_string();
+    (server.url.clone(), said, server.routes())
+}
+
+/// What the form says of a server that answers all with 403, on every device but where it is told otherwise.
+fn no_server(url: &str) -> String {
+    format!(
+        "{url} は Gasho サーバーとして答えません（/api/health が 403 を返しました）。/.well-known/gasho-hub が 403 を返しました"
+    )
+}
+
+// gasho-hub's answer to an address not in its GASHO_ALLOW_NETS, as an iPhone's in a VPN may be.
+#[test]
+fn the_registration_says_what_to_do_where_the_server_does_not_allow_the_network() {
+    let (_, said, _) = refused(true, "forbidden");
+    assert_eq!(
+        said,
+        "この端末のネットワークからの接続を、Gasho サーバーが許していません。サーバーの設定（GASHO_ALLOW_NETS）を確かめるか、https:// の URL を使ってください。"
+    );
+    let (url, said, _) = refused(true, "<html></html>");
+    assert_eq!(said, no_server(&url), "another's 403");
+}
+
+// 完了の条件 10.
+#[test]
+fn the_registration_of_a_device_not_used_by_touch_says_and_asks_the_same_as_before_of_a_network_not_allowed() {
+    let (url, said, asked) = refused(false, "forbidden");
+    assert_eq!(said, no_server(&url));
+    assert_eq!(asked, ["GET /api/health", "GET /.well-known/gasho-hub"]);
 }
 
 /// How far the conversation went as a finger moved 120px to the left over it.
