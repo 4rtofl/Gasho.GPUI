@@ -24,6 +24,8 @@ enum Given {
     Open(bool),
     Text(String),
     Check(bool),
+    /// The values checked in a picker.
+    Picked(Vec<String>),
 }
 
 /// What `part` gives, of one the person can change.
@@ -35,6 +37,11 @@ fn given(part: &Part) -> Option<Given> {
         Part::Code { .. } => Given::Open(false),
         Part::Field { value, .. } | Part::Select { value, .. } => Given::Text(value.clone()),
         Part::Checkbox { checked, .. } => Given::Check(*checked),
+        Part::Picker(picker) => Given::Picked(
+            (picker.options.iter().filter(|option| option.checked))
+                .map(|option| option.value.clone())
+                .collect(),
+        ),
         // The boxes of its tasks are in it.
         Part::Markdown {
             text, on_task: Some(_), ..
@@ -193,7 +200,7 @@ impl ViewState {
         };
         let of = match value {
             Given::Tab(_) | Given::Open(_) => &mut self.looks,
-            Given::Text(_) | Given::Check(_) => &mut self.inputs,
+            Given::Text(_) | Given::Check(_) | Given::Picked(_) => &mut self.inputs,
         };
         match of.get_mut(tree.state_key(id)) {
             Some(made) => made.value = value,
@@ -322,6 +329,29 @@ impl ViewState {
         self.type_text(tree, id, value);
         self.tell(tree, id);
         self.change_event(tree, id)
+    }
+
+    /// The values checked in the picker `id`.
+    pub fn picked(&self, tree: &Tree, id: NodeId) -> Vec<String> {
+        match self.value(tree, id) {
+            Some(Given::Picked(values)) => values,
+            _ => Vec::new(),
+        }
+    }
+
+    /// Picks `values` in the picker `id`: the event its `on-pick` sends.
+    pub fn pick_values(&mut self, tree: &Tree, id: NodeId, values: Vec<String>) -> Option<Value> {
+        let Some(Part::Picker(picker)) = tree.part(id) else {
+            return None;
+        };
+        let value = if picker.multiple {
+            json!({"tag": "texts", "val": values})
+        } else {
+            json!({"tag": "text", "val": values.first()?})
+        };
+        self.make(tree, id, Given::Picked(values));
+        self.tell(tree, id);
+        event_of(tree, id, Some(&picker.on_pick), value)
     }
 
     /// Whether the checkbox `id` is checked.

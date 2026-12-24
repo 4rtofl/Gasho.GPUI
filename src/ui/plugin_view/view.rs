@@ -15,8 +15,8 @@ use gasho_gpui::hub;
 use gasho_gpui::plugin_drafts::{Owner, OwnerOf};
 use gasho_gpui::plugin_host::asset_of;
 use gasho_gpui::plugin_tree::{
-    Confirm, FieldKind, Header, MenuEntry, NodeId, Part, Press, Sent, SessionRef, Target, Tree, ViewState, event,
-    number_text,
+    Confirm, FieldKind, Header, MenuEntry, NodeId, Part, Press, Sent, SessionRef, Target, Tree, ViewState, WorktreeRef,
+    event, number_text,
 };
 use gasho_gpui::plugin_views::{
     AddedTab, Contributed, Events, Renders, Source, ViewFor, ViewKey, ViewOpen, ViewParts, added_tabs,
@@ -35,15 +35,19 @@ use super::super::input::{InputEvent, TextInput};
 use super::super::markdown_view::COPIED_FOR;
 use super::super::parts::Spot;
 use super::super::plugin_tree_view::{
-    Act, ButtonStyle, By, Drawing, Kept, Open, Placed, data_image, field_stop, press_key, small_button,
+    Act, ButtonStyle, By, Drawing, Kept, OnScreen, Open, Placed, data_image, field_stop, press_key, small_button,
+    window_stop,
 };
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::tab_stops::{BUTTON_KEYS, Stops, pressable, reveal};
 use super::super::theme::*;
 use super::super::{INPUT, MediaEntry, Root, Screen, decoded};
-use super::embeds::{Errand, let_go};
+use super::Drafts;
+use super::embeds::Errand;
 use super::head::Head;
 use super::on_device::OnDevice;
+use super::opening::{Opened, node_of};
+use super::shortcut::Holding;
 
 /// How long the typing in a field stops before its part is told of its text (gasho-web's `TYPING_MS`).
 const TYPING: Duration = Duration::from_millis(500);
@@ -74,8 +78,12 @@ pub(super) enum Said {
     AskGone,
     /// What this device keeps of it changed ([`OnDevice`]).
     Keep,
+    /// The person changed the widths of the columns of a board of it, which this device keeps too.
+    Widths,
     /// Its part took these drafts, each by its key.
     DraftsSent(Vec<(String, String)>),
+    /// Its text fields are others.
+    Fields,
     /// A press leads there: anywhere but out of Gasho, where it goes by itself.
     Go(Target),
     /// The way back of its header leads there.
@@ -167,16 +175,22 @@ pub(in crate::ui) struct PluginView {
     pub(super) embeds: bool,
     /// How its place holds it.
     pub(super) placed: Placed,
+    /// Whether what a target names is on the screen now: as its place knows it.
+    pub(super) on_screen: Option<OnScreen>,
     /// What this device keeps of the views.
     pub(super) on_device: Rc<OnDevice>,
     /// The forms sent and not answered yet, by their nodes.
     sending: HashMap<String, Sending>,
     /// What the person was asked about last, and the node it is of.
     asking: Option<(String, PluginAsks)>,
+    /// What opens in it.
+    pub(super) opened: Opened,
+    /// The button whose key is held down for it.
+    pub(super) holding: Option<Holding>,
     /// The field to type in at once: it appeared with its last tree.
     autofocus: Option<String>,
     /// What was pressed and has been waiting for its answer for a while; and the waits for that.
-    slow: HashSet<String>,
+    pub(super) slow: HashSet<String>,
     slow_waits: HashMap<String, Task<()>>,
     /// What was being written to the sessions its message box was of.
     pub(super) drafts: Vec<(SessionRef, String)>,
@@ -201,8 +215,9 @@ pub(in crate::ui) struct PluginView {
     pub(super) late: f64,
     /// Draws its parts that move, over it.
     moving: Entity<anim::Layer>,
-    /// Around all it draws.
+    /// Around all it draws, and around its dialog.
     pub(super) focus: FocusHandle,
+    pub(super) dialog_focus: FocusHandle,
     /// Where it was laid out in [`Root`](super::super::Root) last ([`room`]).
     pub(super) room: Spot,
     /// How it is drawn there, as its place has it.
@@ -261,9 +276,12 @@ impl PluginView {
             root,
             embeds: false,
             placed: Placed::default(),
+            on_screen: None,
             on_device: Rc::default(),
             sending: HashMap::new(),
             asking: None,
+            opened: Opened::default(),
+            holding: None,
             autofocus: None,
             slow: HashSet::new(),
             slow_waits: HashMap::new(),
@@ -280,6 +298,7 @@ impl PluginView {
             late: 0.,
             moving: cx.new(|_| anim::Layer::new(moving)),
             focus: cx.focus_handle(),
+            dialog_focus: cx.focus_handle(),
             room: Spot::default(),
             within: Within::default(),
             places: HashMap::new(),
@@ -381,6 +400,7 @@ impl PluginView {
             Ok(tree) => {
                 self.trouble = None;
                 self.take_tree(tree, cx);
+                self.follow_pick(!again);
             }
             Err(why)
                 if self.tree.is_none()
@@ -421,6 +441,10 @@ impl PluginView {
             self.slow.remove(&told.of);
             self.slow_waits.remove(&told.of);
         }
+        if self.look_said(&told.of, why.as_deref(), cx) {
+            return true;
+        }
+        let failed = why.is_some();
         let sending = if told.press {
             self.sending.remove(&told.of)
         } else {
@@ -430,6 +454,9 @@ impl PluginView {
             (Some(why), _) => self.failed(&told.of, why),
             (None, Some(sending)) => self.form_sent(sending, cx),
             (None, None) => {}
+        }
+        if told.press {
+            self.opening_said(&told.of, failed, cx);
         }
         true
     }
@@ -509,33 +536,47 @@ impl PluginView {
     /// It is closed: its part is told of what is typed and not told yet, as one leaves a field.
     pub(super) fn leave(&mut self, cx: &mut Context<Self>) {
         if self.tree.as_ref().is_some_and(|tree| tree.revision >= 2) {
-            let fields: Vec<_> = self.fields.keys().cloned().collect();
+            let tree = self.tree.clone();
+            let mut fields: Vec<_> = self.fields.keys().cloned().collect();
+            fields.sort_by_key(|key| tree.as_ref().and_then(|tree| tree.node_of(key)));
             for key in fields {
                 self.tell_field(&key, cx);
             }
         }
     }
 
-    /// The drafts on their way with a form as it closes, and with which event.
-    pub(super) fn leaving(&self) -> Option<(u64, Owner, Vec<(String, String)>)> {
-        let (n, of) = self.events.press_sent()?;
-        let drafts: Vec<_> = (self.sending.get(of)?.sent.iter())
-            .filter_map(|one| one.draft.clone())
+    /// What its part is not told yet as it closes, by number; and the drafts that go with a form, that of the event on
+    /// its way too, each by its event.
+    pub(super) fn leaving(&mut self) -> (Vec<(u64, Value)>, Vec<(u64, Drafts)>) {
+        let sent = self.events.press_sent().map(|(n, of)| (n, of.to_owned()));
+        let rest = self.events.rest_to_send();
+        let presses = rest.iter().filter(|(.., told)| told.press);
+        let forms = (sent.into_iter())
+            .chain(presses.map(|(n, _, told)| (*n, told.of.clone())))
+            .filter_map(|(n, of)| {
+                let sent = &self.sending.get(&of)?.sent;
+                let drafts: Drafts = sent.iter().filter_map(|one| one.draft.clone()).collect();
+                (!drafts.is_empty()).then_some((n, drafts))
+            })
             .collect();
-        (!drafts.is_empty()).then(|| (n, self.owner(), drafts))
+        (rest.into_iter().map(|(n, event, _)| (n, event)).collect(), forms)
     }
 
     /// What was done to the node kept by `of` failed with `why`, which it says itself, or the view once it is gone; what
     /// was picked in it is as before.
     fn failed(&mut self, of: &str, why: String) {
+        let (pressed, of) = (of, node_of(of));
         (self.kept.carried.borrow_mut()).take_if(|carried| carried.board == of);
         let part = (self.tree.as_ref()).and_then(|tree| Some(&tree.nodes[tree.node_of(of)?].part));
         match part {
             Some(part) => {
-                if matches!(
-                    part,
-                    Part::Select { .. } | Part::Checkbox { .. } | Part::Markdown { .. }
-                ) {
+                let picks = match part {
+                    Part::Select { .. } | Part::Checkbox { .. } | Part::Markdown { .. } => true,
+                    // Not as its list opens.
+                    Part::Picker(_) => pressed == of,
+                    _ => false,
+                };
+                if picks {
                     Rc::make_mut(&mut self.state).undo(of);
                 }
                 self.kept.failures.borrow_mut().insert(of.to_owned(), why);
@@ -560,6 +601,7 @@ impl PluginView {
         self.sending.clear();
         self.slow.clear();
         self.slow_waits.clear();
+        self.looks_lost();
         Rc::make_mut(&mut self.state).presses_lost();
     }
 
@@ -574,16 +616,6 @@ impl PluginView {
         self.lose_events();
         self.kept.carried.take();
         cx.notify();
-    }
-
-    /// Closes the list open in it (a select's, a menu's), or has back the card carried, which Esc does before it closes
-    /// the view: whether there was one.
-    pub(super) fn close_inner(&mut self, cx: &mut Context<Self>) -> bool {
-        let open = self.kept.open.take().is_some() || let_go(&self.kept, self.tree.as_deref());
-        if open {
-            cx.notify();
-        }
-        open
     }
 
     /// It is scrolled by `scroll`, with what is around it in its place.
@@ -609,7 +641,8 @@ impl PluginView {
 
     /// Its text fields.
     pub(super) fn fields(&self) -> Vec<Entity<TextInput>> {
-        self.kept.inputs.borrow().values().cloned().collect()
+        let search = self.kept.pick.borrow().as_ref().map(|pick| pick.input.clone());
+        (self.kept.inputs.borrow().values().cloned()).chain(search).collect()
     }
 
     #[cfg(all(test, target_os = "linux"))]
@@ -649,6 +682,7 @@ impl PluginView {
     /// Whether it, or a control in it, has the focus.
     pub(super) fn focused(&self, window: &Window, cx: &App) -> bool {
         self.focus.contains_focused(window, cx)
+            || self.dialog_focus.contains_focused(window, cx)
             || self.stops.focused(window)
             || (self.kept.inputs.borrow().values()).any(|input| input.read(cx).focus_handle(cx).is_focused(window))
     }
@@ -656,11 +690,19 @@ impl PluginView {
     /// Whether a control of it has the focus and is no longer drawn.
     pub(super) fn holds_lost_focus(&self, window: &Window) -> bool {
         let drawn = |focus: &FocusHandle| {
-            [&self.focus, &self.head_focus]
+            [&self.focus, &self.head_focus, &self.dialog_focus]
                 .iter()
                 .any(|at| at.contains(focus, window))
         };
         (self.stops.focused_stop(window)).is_some_and(|stop| !drawn(&stop.focus))
+    }
+
+    /// Whether `focus` is not a control of it, but what is around them.
+    pub(super) fn is_around(&self, focus: &FocusHandle, window: &Window) -> bool {
+        *focus == self.focus
+            || *focus == self.head_focus
+            || *focus == self.dialog_focus
+            || (self.stops.focused_id(window)).is_some_and(|id| id.starts_with(&window_stop("")))
     }
 
     pub(super) fn reveal_focused(&self, window: &Window, cx: &App) {
@@ -839,6 +881,7 @@ impl PluginView {
             self.height.set(None);
         }
         self.tree = Some(Rc::new(tree));
+        self.follow_holding();
         self.follow_question(cx);
     }
 
@@ -855,10 +898,19 @@ impl PluginView {
         }
         let appears =
             |id: NodeId| (self.tree.as_ref()).is_none_or(|before| before.node_of(tree.state_key(id)).is_none());
+        // Where it shows: one in a window has the keys as that opens, and none behind a dialog does.
+        let shows = |id: NodeId| {
+            let dialog = self.kept.dialog.borrow();
+            tree.shows(id, &self.state, &|at| self.kept.is_window_open(tree, at))
+                && (dialog.as_ref()).is_none_or(|key| tree.holding(id).any(|at| tree.state_key(at) == key))
+        };
         let mut focus = None;
         let owner = self.owner();
         let mut drafts = Vec::new();
         for (id, node) in tree.nodes.iter().enumerate() {
+            if !appears(id) {
+                continue;
+            }
             let Part::Field {
                 value,
                 autofocus,
@@ -866,12 +918,14 @@ impl PluginView {
                 ..
             } = &node.part
             else {
+                let typed_in = matches!(node.part, Part::MessageInput { autofocus: true, .. })
+                    && tree.talk().is_some_and(|talk| talk.input == Some(id));
+                if typed_in && focus.is_none() && shows(id) {
+                    focus = Some(tree.state_key(id).to_owned());
+                }
                 continue;
             };
-            if !appears(id) {
-                continue;
-            }
-            if *autofocus && !*disabled && focus.is_none() {
+            if *autofocus && !*disabled && focus.is_none() && shows(id) {
                 focus = Some(tree.state_key(id).to_owned());
             }
             let draft = tree.draft_of(id).and_then(|key| self.on_device.draft(&owner, key));
@@ -1037,7 +1091,7 @@ impl PluginView {
     pub(super) fn press(&mut self, of: &str, event: Value, cx: &mut Context<Self>) -> bool {
         let taken = !self.away && self.events.press(of, event);
         if taken {
-            self.kept.failures.borrow_mut().remove(of);
+            self.kept.failures.borrow_mut().remove(node_of(of));
             Rc::make_mut(&mut self.state).press_sent();
             self.watch(of, cx);
             cx.emit(Said::Events);
@@ -1101,6 +1155,7 @@ impl PluginView {
         if taken {
             let reset = matches!(tree.nodes[id].part, Part::Form { reset: true, .. });
             self.sending.insert(of.to_owned(), Sending { sent, reset });
+            self.closes_later(tree, id);
         }
         taken
     }
@@ -1158,12 +1213,20 @@ impl PluginView {
     fn does(&mut self, tree: &Tree, id: NodeId, item: Option<usize>, cx: &mut Context<Self>) {
         match tree.press_of(id, item) {
             Some(Press::Action(_)) => {
-                if let Some(event) = self.state.button_event(tree, id, item) {
-                    self.press(tree.state_key(id), event, cx);
+                if let Some(event) = self.state.button_event(tree, id, item)
+                    && self.press(tree.state_key(id), event, cx)
+                {
+                    self.closes_later(tree, id);
                 }
             }
-            Some(Press::Copy(text)) => self.copy_code(press_key(tree.state_key(id)), text.clone(), cx),
-            Some(press) => go(press, cx),
+            Some(Press::Copy(text)) => {
+                self.copy_code(press_key(tree.state_key(id)), text.clone(), cx);
+                self.closes_now(tree, id, cx);
+            }
+            Some(press) => {
+                go(press, cx);
+                self.closes_now(tree, id, cx);
+            }
             None => {}
         }
     }
@@ -1179,10 +1242,10 @@ impl PluginView {
     }
 
     /// Does what the person did to a node of `tree`, the one drawn as they did.
-    fn act(&mut self, tree: &Tree, act: Act, cx: &mut Context<Self>) {
+    pub(super) fn act(&mut self, tree: &Tree, act: Act, cx: &mut Context<Self>) {
         match act {
             Act::Press(id, item) => {
-                self.close_inner(cx);
+                self.close_list(cx);
                 let (Some(confirm), Some(press)) = (tree.confirm_of(id, item), tree.press_of(id, item)) else {
                     self.does(tree, id, item, cx);
                     return;
@@ -1211,8 +1274,15 @@ impl PluginView {
                     return;
                 };
                 match links.get(link) {
-                    Some((_, Press::Action(action))) => self.press_plain(tree, id, action, cx),
-                    Some((_, press)) => go(press, cx),
+                    Some((_, Press::Action(action))) => {
+                        if self.press_plain(tree, id, action, cx) {
+                            self.closes_later(tree, id);
+                        }
+                    }
+                    Some((_, press)) => {
+                        go(press, cx);
+                        self.closes_now(tree, id, cx);
+                    }
                     None => {}
                 }
             }
@@ -1248,14 +1318,14 @@ impl PluginView {
                 self.changed(tree.state_key(id), event, cx);
             }
             Act::Pick(id, value) => {
-                self.close_inner(cx);
+                self.close_list(cx);
                 if self.state.text(tree, id) != value && !self.waits_to_change(tree, id) {
                     let event = Rc::make_mut(&mut self.state).pick(tree, id, &value);
                     self.changed(tree.state_key(id), event, cx);
                 }
             }
-            Act::OpenList(id, at) => {
-                let open = Open::new(tree.state_key(id), at);
+            Act::OpenList(id, part, at) => {
+                let open = Open::new(tree.state_key(id), part, at);
                 self.kept.open.replace(Some(open));
                 cx.notify();
             }
@@ -1266,7 +1336,7 @@ impl PluginView {
                 cx.notify();
             }
             Act::CloseList => {
-                self.close_inner(cx);
+                self.close_list(cx);
             }
             Act::CopyCode(key, code) => self.copy_code(key, code, cx),
             Act::ReadImage(src) => self.read_image(src, cx),
@@ -1279,6 +1349,18 @@ impl PluginView {
             Act::ReadOn => self.read_on(cx),
             Act::Send => self.send_message(cx),
             Act::Interrupt => self.interrupt(cx),
+            Act::Switch(pick) => {
+                self.close_list(cx);
+                if let Some(talk) = tree.talk() {
+                    cx.emit(Said::Errand(Errand::Switch(talk.session, pick)));
+                }
+            }
+            Act::OpenTab(id) => {
+                if let Some(target) = self.worktree().and_then(|worktree| tree.tab_target(id, &worktree)) {
+                    cx.emit(Said::Go(target));
+                    self.closes_now(tree, id, cx);
+                }
+            }
             Act::OpenSession(of) => cx.emit(Said::Errand(Errand::OpenSession(of))),
             Act::OpenWorktree(key) => cx.emit(Said::Errand(Errand::OpenWorktree(key))),
             Act::Drop(id, dropped) => self.dropped(tree, id, &dropped, cx),
@@ -1291,10 +1373,20 @@ impl PluginView {
             Act::LiftCard(board, card) => self.lift_card(tree, board, card, cx),
             Act::CarryCard(board, way) => self.carry_card(tree, board, way, cx),
             Act::PutCard(board) => self.put_card(tree, board, cx),
+            Act::ShiftCard(board, card, way) => self.shift_card(tree, board, card, way, cx),
+            Act::Pull(board, column, pull) => self.pull(tree, board, column, pull, cx),
             Act::MarkdownRead(key, blocks) => {
                 self.kept.markdown_read(&key, blocks);
                 cx.notify();
             }
+            act @ (Act::TogglePopover(_)
+            | Act::ClosePopover(_)
+            | Act::TogglePicker(_)
+            | Act::ClosePicker(_)
+            | Act::PointAt(_)
+            | Act::StepPick(_)
+            | Act::PickOption(_)
+            | Act::CloseDialog) => self.opening(tree, act, cx),
         }
     }
 
@@ -1303,10 +1395,10 @@ impl PluginView {
         tree.revision >= 2 && self.events.telling(tree.state_key(id))
     }
 
-    /// The node `id` pressed where it sends its part `action` with nothing more.
-    fn press_plain(&mut self, tree: &Tree, id: NodeId, action: &str, cx: &mut Context<Self>) {
+    /// The node `id` pressed where it sends its part `action` with nothing more: whether it does.
+    pub(super) fn press_plain(&mut self, tree: &Tree, id: NodeId, action: &str, cx: &mut Context<Self>) -> bool {
         let event = event(action, tree.nodes[id].key.as_deref(), json!({"tag": "none"}));
-        self.press(tree.state_key(id), event, cx);
+        self.press(tree.state_key(id), event, cx)
     }
 
     /// The task of the Markdown `id` whose box is at `mark` in its text is checked, or not: its part is told, and it is
@@ -1417,8 +1509,9 @@ impl PluginView {
     /// The field that appeared to be typed in at once has the keys, unless the person types elsewhere: the message box,
     /// which the app gives them when nothing else has them, is not typed in while it is empty.
     fn focus_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let field = self.autofocus.take().and_then(|key| self.fields.get(&key));
-        let Some(focus) = field.map(|field| field.input.read(cx).focus_handle(cx)) else {
+        let Some(key) = self.autofocus.take() else { return };
+        let input = self.kept.inputs.borrow().get(&key).cloned();
+        let Some(focus) = input.map(|input| input.read(cx).focus_handle(cx)) else {
             return;
         };
         let message_box = self.root.upgrade().map(|root| root.read(cx).inputs[INPUT].clone());
@@ -1440,6 +1533,12 @@ impl PluginView {
         #[cfg(test)]
         let now = now + self.late;
         now
+    }
+
+    /// It is drawn again as the first of its times drawn, those in its dialog too, says something else.
+    pub(super) fn wait_for_times(&mut self, cx: &mut Context<Self>) {
+        let next = [self.kept.next.get(), self.kept.next_in_dialog.get()];
+        self.wait_for(next.into_iter().flatten().min_by(f64::total_cmp), cx);
     }
 
     /// Its times drawn say something else at `next` first: it is drawn again then, and not before for them. One that is
@@ -1474,40 +1573,16 @@ impl PluginView {
         Some((next, task))
     }
 
-    /// What draws `tree`, the one it shows.
-    fn drawing(&self, tree: &Rc<Tree>, window: &Window, cx: &Context<Self>) -> Rc<Drawing> {
-        let (view, of, now) = (cx.weak_entity(), tree.clone(), self.now());
-        Rc::new(Drawing {
-            tree: tree.clone(),
-            state: self.state.clone(),
-            kept: self.kept.clone(),
-            key: format!("plugin-view-{}", self.instance).into(),
-            plugin: self.key.plugin.clone(),
-            root: self.root.upgrade(),
-            act: Rc::new(move |act, cx: &mut App| {
-                view.update(cx, |view, cx| view.act(&of, act, cx)).ok();
-            }),
-            now,
-            offset: gasho_gpui::local_time::offset_seconds((now / 1000.) as i64),
-            pressed: self.events.pressed(),
-            slow: self.slow.clone(),
-            away: self.away,
-            focused: self.kept.focused(tree, window, cx),
-            window_height: window.viewport_size().height,
-        })
-    }
-
     pub(super) fn header(&self) -> Option<&Header> {
         self.tree.as_ref()?.header.as_ref()
     }
 
     /// The parts at the end of its header, drawn with it (`inside`) or by its place, whose times are waited for apart.
     pub(super) fn header_end(&mut self, inside: bool, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let Some(tree) = self.tree.clone() else {
+        let Some(drawing) = self.drawing(window, cx) else {
             return Vec::new();
         };
-        let drawing = self.drawing(&tree, window, cx);
-        let ends = tree.header.iter().flat_map(|header| &header.actions);
+        let ends = drawing.tree.header.iter().flat_map(|header| &header.actions);
         let draw = |cx: &App| -> Vec<AnyElement> { ends.map(|&id| drawing.node(id, cx)).collect() };
         if inside {
             return draw(cx);
@@ -1547,6 +1622,49 @@ impl PluginView {
             .scrollbars()
             .handle(&self.scroll)
             .into_any_element()
+    }
+
+    /// The worktree it is of.
+    fn worktree(&self) -> Option<WorktreeRef> {
+        match &self.open.view_for {
+            ViewFor::Worktree { machine, path } => Some(WorktreeRef {
+                machine: machine.clone(),
+                path: path.clone(),
+            }),
+            _ => None,
+        }
+    }
+
+    /// What draws its tree, or a part of it, as it is now.
+    pub(super) fn drawing(&self, window: &Window, cx: &Context<Self>) -> Option<Rc<Drawing>> {
+        let tree = self.tree.as_ref()?;
+        let (view, of, now) = (cx.weak_entity(), tree.clone(), self.now());
+        let boards = (tree.nodes.iter().enumerate()).filter(|(_, node)| matches!(node.part, Part::Board { .. }));
+        let columns = boards
+            .filter_map(|(id, _)| Some((id, self.columns_of(tree, id)?)))
+            .collect();
+        Some(Rc::new(Drawing {
+            tree: tree.clone(),
+            state: self.state.clone(),
+            kept: self.kept.clone(),
+            key: format!("plugin-view-{}", self.instance).into(),
+            plugin: self.key.plugin.clone(),
+            root: self.root.upgrade(),
+            act: Rc::new(move |act, cx: &mut App| {
+                view.update(cx, |view, cx| view.act(&of, act, cx)).ok();
+            }),
+            now,
+            offset: gasho_gpui::local_time::offset_seconds((now / 1000.) as i64),
+            pressed: self.events.pressed(),
+            slow: self.slow.clone(),
+            away: self.away,
+            holding: self.holding.as_ref().map(|holding| (holding.of.clone(), holding.ms)),
+            focused: self.kept.focused(tree, window, cx),
+            window_height: window.viewport_size().height,
+            columns,
+            worktree: self.worktree(),
+            on_screen: self.on_screen.clone(),
+        }))
     }
 
     /// Why it could not be drawn, or what failed, with 「もう一度」 to have it drawn again.
@@ -1648,7 +1766,12 @@ impl Render for PluginView {
                 .take_if(|carried| carried.by == By::Pointer);
         }
         self.follow_ctrl_enter(cx);
+        self.follow_windows(window, cx);
         self.focus_first(window, cx);
+        // A key held down for a button is one typed, once a field has the keys.
+        if self.holding.is_some() && (window.context_stack().iter()).any(|context| context.contains("TextInput")) {
+            self.holding = None;
+        }
         let lines_high = window.viewport_size().height * 0.6;
         if self.tree.as_ref().is_some_and(|tree| tree.revision >= 2) {
             for field in self.fields.values() {
@@ -1659,7 +1782,7 @@ impl Render for PluginView {
         #[cfg(test)]
         self.kept.made.set(0);
         let drawn = match (&self.tree, &self.trouble) {
-            (Some(tree), _) => self.drawing(tree, window, cx).root(cx),
+            (Some(_), _) => self.drawing(window, cx).and_then(|drawing| drawing.root(cx)),
             (None, Some(_)) => None,
             (None, None) if self.is_added() => None,
             (None, None) => Some(
@@ -1680,10 +1803,9 @@ impl Render for PluginView {
                 let grown = height.replace(now) != now;
                 kept.width.set(Some(bounds.size.width));
                 // Its times are all drawn by now, those of the rows made as they came into view too.
-                let next = kept.next.get();
                 window.defer(cx, move |_, cx| {
                     view.update(cx, |view, cx| {
-                        view.wait_for(next, cx);
+                        view.wait_for_times(cx);
                         if grown {
                             cx.emit(Said::Resized);
                             cx.notify();

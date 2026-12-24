@@ -15,9 +15,9 @@ use gpui::{
 use super::super::anim::HoverColorsExt;
 use super::super::icons::icon;
 use super::super::plugin_tree_view::named;
-use super::super::tab_stops::{BUTTON_KEYS, Stops, pressable, round_until};
+use super::super::tab_stops::{BUTTON_KEYS, Stops, pressable};
 use super::super::theme::*;
-use super::super::{Root, Route, Screen, focus_ring};
+use super::super::{Root, Route, Screen};
 use super::layer::Layer;
 use super::view::fitted;
 use super::{Views, plugin};
@@ -383,11 +383,7 @@ impl Root {
         {
             return false;
         }
-        round_until(back, window, cx, |window, cx| {
-            open.focus.contains_focused(window, cx) && !open.focus.is_focused(window)
-        });
-        focus_ring::moved_by_key(window, cx);
-        self.reveal_in_plugin_view(window, cx);
+        self.tab_round(&open.focus, back, window, cx);
         true
     }
 }

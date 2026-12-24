@@ -10,7 +10,7 @@
 mod common;
 
 use gasho_gpui::config::{self, Config};
-use gasho_gpui::plugin_drafts::{Drafts, MOST, OnDevice, Owner, OwnerOf, TOLD, left_of};
+use gasho_gpui::plugin_drafts::{Drafts, MOST, OnDevice, Owner, OwnerOf, TOLD, Widths, column_width, left_of};
 use serde_json::json;
 
 fn of(of: OwnerOf) -> Owner {
@@ -149,6 +149,7 @@ fn the_drafts_are_kept_with_the_settings() {
             .drafts
             .write(owner, "comment", &format!("書きかけ {n}"), n as f64);
     }
+    on_device.widths.set(&board("board"), "todo", Some(300));
     config.plugin_views = on_device.clone();
     config::save(&path, &config).unwrap();
     let kept = config::load(&path).unwrap().unwrap();
@@ -157,4 +158,38 @@ fn the_drafts_are_kept_with_the_settings() {
         kept.plugin_views.drafts.text(&worktree("/repo"), "comment"),
         Some("書きかけ 1")
     );
+}
+
+fn board(key: &str) -> [&str; 3] {
+    ["gitview", "issues", key]
+}
+
+/// 4rtofl/Gasho.GPUI#851 (9): the widths the person gave the columns of a board, by the plugin, the view, the board and
+/// the column.
+#[test]
+fn the_width_of_a_column_belongs_to_its_board() {
+    let mut widths = Widths::default();
+    assert!(widths.set(&board("board"), "todo", Some(300)));
+    assert!(widths.set(&board("board"), "done", Some(200)));
+    assert!(widths.set(&board("other"), "todo", Some(400)));
+    assert!(widths.set(&["gitview", "pulls", "board"], "todo", Some(500)));
+    assert!(!widths.set(&board("board"), "todo", Some(300)));
+    let of = |widths: &Widths, key: &str, column: &str| widths.of(&board(key)).and_then(|of| of.get(column).copied());
+    assert_eq!(of(&widths, "board", "todo"), Some(300));
+    assert_eq!(of(&widths, "other", "todo"), Some(400));
+    assert_eq!(of(&widths, "none", "todo"), None);
+    // Set back, it is as the plugin has it; a board with none left is not kept.
+    assert!(widths.set(&board("other"), "todo", None));
+    assert!(!widths.set(&board("other"), "todo", None));
+    assert_eq!(widths.of(&board("other")), None);
+    for n in 0..MOST {
+        widths.set(&board(&format!("b{n}")), "todo", Some(300));
+    }
+    assert_eq!(of(&widths, "board", "todo"), None, "the oldest goes");
+    assert_eq!(of(&widths, "b0", "todo"), Some(300));
+}
+
+#[test]
+fn a_column_is_neither_too_narrow_nor_too_wide() {
+    assert_eq!([100., 180.4, 300., 5_000.].map(column_width), [180, 180, 300, 720]);
 }

@@ -3,14 +3,15 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! What a device keeps of the plugins' views once they are closed, and the app is: the texts of the fields with
-//! `keep-draft` (WIT `parts-2.field`), until their form is sent. A draft belongs to the plugin, the id of the view, the
-//! session or the worktree the view is of, and the node's key ([`Owner`]).
+//! `keep-draft` (WIT `parts-2.field`), until their form is sent, and the widths the person gave the columns of boards. A
+//! draft belongs to the plugin, the id of the view, the session or the worktree the view is of, and the node's key
+//! ([`Owner`]); a width to the plugin, the id of the view, the board and the column ([`Widths`]).
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-/// How many drafts are kept in all: past it, the oldest go.
+/// How many drafts are kept in all, and of how many boards the widths: past it, the oldest go.
 pub const MOST: usize = 500;
 /// How many a view is told of (`view.drafts`).
 pub const TOLD: usize = 100;
@@ -21,11 +22,13 @@ pub const TOLD: usize = 100;
 pub struct OnDevice {
     #[serde(skip_serializing_if = "Drafts::is_empty")]
     pub drafts: Drafts,
+    #[serde(skip_serializing_if = "Widths::is_empty")]
+    pub widths: Widths,
 }
 
 impl OnDevice {
     pub fn is_empty(&self) -> bool {
-        self.drafts.is_empty()
+        self.drafts.is_empty() && self.widths.is_empty()
     }
 }
 
@@ -186,4 +189,67 @@ pub fn left_of<'a>(text: &'a str, sent: &str) -> Option<&'a str> {
         return Some(text);
     }
     Some(text.strip_prefix(sent).unwrap_or(text))
+}
+
+/// How narrow a column of a board gets, and how wide.
+const NARROWEST: f32 = 180.;
+const WIDEST: f32 = 720.;
+
+/// `width` as a column of a board may be, px.
+pub fn column_width(width: f32) -> u32 {
+    width.clamp(NARROWEST, WIDEST).round() as u32
+}
+
+/// The widths of the columns of a board, by their ids, px.
+pub type Columns = BTreeMap<String, u32>;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Board {
+    /// The plugin, the id of the view, and what the board is kept by there.
+    of: [String; 3],
+    columns: Columns,
+}
+
+/// The widths the person gave the columns of boards, the board changed last at the end.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Widths(Vec<Board>);
+
+impl Widths {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Those of the board `of` (its plugin, the id of its view, and what it is kept by there), if any was changed.
+    pub fn of(&self, of: &[&str; 3]) -> Option<&Columns> {
+        self.0.iter().find(|board| board.of == *of).map(|board| &board.columns)
+    }
+
+    /// The column `column` of the board `of` is `width` wide from now on, or as its plugin has it: whether that changes
+    /// anything.
+    pub fn set(&mut self, of: &[&str; 3], column: &str, width: Option<u32>) -> bool {
+        let at = self.0.iter().position(|board| board.of == *of);
+        let before = at.and_then(|at| self.0[at].columns.get(column).copied());
+        if before == width {
+            return false;
+        }
+        let mut board = at.map_or_else(
+            || Board {
+                of: of.map(str::to_owned),
+                columns: Columns::new(),
+            },
+            |at| self.0.remove(at),
+        );
+        match width {
+            Some(width) => board.columns.insert(column.to_owned(), width),
+            None => board.columns.remove(column),
+        };
+        if !board.columns.is_empty() {
+            self.0.push(board);
+            let over = self.0.len().saturating_sub(MOST);
+            self.0.drain(..over);
+        }
+        true
+    }
 }

@@ -545,6 +545,47 @@ pub(super) fn next_claude_model(
     })
 }
 
+/// What the next message switches its session to (`session.input`), of a model and an effort level.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Switches {
+    pub(super) model: Option<String>,
+    pub(super) effort: Option<String>,
+    /// For a session of an agent that lists its own models.
+    pub(super) own: OwnSwitch,
+}
+
+/// What of `picks` the next message to `session` switches: only what differs from what it uses now. A session of an API
+/// connection keeps its model.
+pub(super) fn switches(machine: &MachineInfo, session: &SessionInfo, picks: &Picks) -> Switches {
+    let catalog = catalog_of(machine, session);
+    let names = model_names(machine, catalog);
+    let model = picks.model.clone().filter(|id| {
+        api_connection(machine, session).is_none() && model::switches(&names, session.model.as_deref(), id)
+    });
+    // Not an effort level that the model the next reply runs on does not take, by Claude Code's list.
+    let next = next_claude_model(machine, session, picks, catalog);
+    let takes = |level: &String| {
+        (catalog.and_then(|catalog| model::catalog_efforts(catalog, &next))).is_none_or(|levels| levels.contains(level))
+    };
+    let effort = (picks.effort.clone()).filter(|level| {
+        model::supports(&machine.features, "effort") && Some(level) != session.effort.as_ref() && takes(level)
+    });
+    // An agent that lists its own models switches among them instead.
+    let own = (machine.agents.get(session.agent()))
+        .map(|agent| &agent.models)
+        .filter(|models| !models.is_empty())
+        .map_or_else(OwnSwitch::default, |models| {
+            let next = model::next_model(
+                models,
+                session,
+                picks.agent_model.as_deref(),
+                picks.agent_effort.as_deref(),
+            );
+            OwnSwitch::of(&next, session)
+        });
+    Switches { model, effort, own }
+}
+
 /// The API connection `session` runs with (gasho-web's `otherAccount(…)?.api`): its model is the only one offered, and
 /// none of Claude Code's is switched to.
 pub(super) fn api_connection<'a>(machine: &'a MachineInfo, session: &SessionInfo) -> Option<&'a ApiConnection> {

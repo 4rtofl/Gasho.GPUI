@@ -7,8 +7,8 @@
 
 use gasho_gpui::state::ServerInfo;
 use gpui::{
-    Bounds, Entity, EntityInputHandler, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext,
-    point, px,
+    Bounds, Entity, EntityInputHandler, Focusable, Modifiers, MouseButton, Pixels, Point, TestAppContext,
+    VisualTestContext, point, px,
 };
 use serde_json::{Value, json};
 
@@ -262,7 +262,6 @@ fn a_view_s_message_box_sends_to_its_session() {
     );
     assert_eq!(typed(&view, cx), "");
     assert!(!unsent(cx), "sent");
-    let answer = |wire: &Value, result: Value| json!({"type": "command.result", "machine": "m1", "requestId": wire["requestId"], "result": result});
     says(&root, answer(&wire, json!({"ok": true})), cx);
     assert_eq!(typed(&view, cx), "");
 
@@ -629,4 +628,180 @@ fn a_session_there_is_none_of_is_said_not_to_be_found() {
         worktree_item("w", "/none"),
         "このワークツリー（/none）は見つかりません。",
     );
+}
+
+/// A tree of `nodes`, of revision 2.
+fn of_2(nodes: &[Value]) -> Value {
+    json!({"nodes": nodes, "fill": false})
+}
+
+/// The message box `key` of the session s2, of revision 2, with `more`.
+fn message_input_2(key: &str, more: Value) -> Value {
+    let mut val = json!({"session": session_ref("s2"), "pickers": false, "autofocus": false});
+    for (name, value) in more.as_object().unwrap() {
+        val[name] = value.clone();
+    }
+    part(key, "message-input", val)
+}
+
+/// The next event sent: its action, its node's key and its value.
+fn next_event(sent: &impl Fn() -> Option<Value>) -> (String, String, Value) {
+    let wire = next(sent, "plugin.view.event");
+    let of = |name: &str| wire["event"][name].as_str().unwrap().to_owned();
+    (of("action"), of("key"), wire["event"]["value"].clone())
+}
+
+fn answer(wire: &Value, result: Value) -> Value {
+    json!({"type": "command.result", "machine": "m1", "requestId": wire["requestId"], "result": result})
+}
+
+/// 4rtofl/Gasho.GPUI#851 (10): the end of the shell of a terminal is told to its part, but not that of the connection.
+#[test]
+fn the_end_of_a_shell_is_told() {
+    let told = |exit: Value| {
+        let (_, mut app) = written();
+        let (root, cx, sent) = embedding(&mut app);
+        let val = json!({"session": session_ref("s2"), "onExit": "ended"});
+        showing(&root, &sent, of_2(&[part("t", "terminal", val)]), cx);
+        let open = next(&sent, "terminal.open");
+        says(
+            &root,
+            json!({"type": "terminal.opened", "requestId": open["requestId"], "machine": "m1", "terminal": "t1"}),
+            cx,
+        );
+        says(&root, exit, cx);
+        redraw(&root, cx);
+        let events = std::iter::from_fn(&sent).filter(|wire| wire["type"] == "plugin.view.event");
+        events.map(|wire| wire["event"].clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        told(json!({"type": "terminal.exit", "terminal": "t1", "code": 0})),
+        [json!({"action": "ended", "key": "t", "value": {"tag": "none"}})]
+    );
+    let lost = "working server との接続が切れました。";
+    assert!(told(json!({"type": "terminal.exit", "terminal": "t1", "error": lost})).is_empty());
+}
+
+/// 4rtofl/Gasho.GPUI#851 (10): a message its session took is told to the part, and none it did not.
+#[gpui::test]
+fn a_message_sent_is_told(app: &mut TestAppContext) {
+    let (root, cx, sent) = embedding(app);
+    let tree = of_2(&[message_input_2("i", json!({"onSent": "said"}))]);
+    let view = showing(&root, &sent, tree, cx);
+    let at = control(&view, "field", "i", cx);
+    click(&root, at, cx);
+    cx.simulate_input("進めて");
+    cx.simulate_keystrokes("enter");
+    let wire = next(&sent, "session.input");
+    says(&root, answer(&wire, json!({"ok": false, "error": "だめ"})), cx);
+    redraw(&root, cx);
+    assert_eq!(sent(), None);
+    cx.simulate_keystrokes("enter");
+    let wire = next(&sent, "session.input");
+    assert_eq!(sent(), None, "not before it was taken");
+    says(&root, answer(&wire, json!({"ok": true})), cx);
+    assert_eq!(next_event(&sent), ("said".into(), "i".into(), json!({"tag": "none"})));
+}
+
+/// 4rtofl/Gasho.GPUI#851 (10): a message box with `autofocus` is typed in as it appears, unless another field is.
+#[gpui::test]
+fn a_message_box_is_typed_in_as_it_appears(app: &mut TestAppContext) {
+    let (root, cx, sent) = embedding(app);
+    let input = || message_input_2("i", json!({"autofocus": true}));
+    let view = showing(&root, &sent, of_2(&[input()]), cx);
+    redraw(&root, cx);
+    cx.simulate_input("続けて");
+    assert_eq!(typed(&view, cx), "続けて");
+    root.read_with(cx, |root, cx| assert_eq!(root.inputs[INPUT].read(cx).text(), ""));
+
+    // One that appears while the person types elsewhere leaves them there.
+    shows(&root, &view, &sent, of_2(&[text("x", "なし")]), cx);
+    root.update_in(cx, |root, window, cx| {
+        root.inputs[INPUT].update(cx, |input, cx| input.set_text("書きかけ", cx));
+        let own = root.inputs[INPUT].read(cx).focus_handle(cx);
+        window.focus(&own, cx);
+    });
+    redraw(&root, cx);
+    shows(&root, &view, &sent, of_2(&[input()]), cx);
+    redraw(&root, cx);
+    let own = root.update_in(cx, |root, window, cx| {
+        root.inputs[INPUT].read(cx).focus_handle(cx).is_focused(window)
+    });
+    assert!(own);
+}
+
+/// The working server switches the model and the effort level of its sessions, and s2 is one of Claude Code's.
+fn that_switches(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    root.update(cx, |root, _| {
+        let machine = &mut root.live_mut().unwrap().machines.list[0];
+        machine.features = vec!["model".into(), "effort".into()];
+        machine.models = serde_json::from_value(json!([{"id": "opus", "name": "Opus 5.5"},
+            {"id": "sonnet", "name": "Sonnet 5.5"}]))
+        .unwrap();
+        let session = machine.sessions.iter_mut().find(|s| s.session_id == "s2").unwrap();
+        session.agent = None;
+        session.model = Some("Opus 5.5".into());
+        session.effort = Some("high".into());
+    });
+}
+
+/// 4rtofl/Gasho.GPUI#851 (10): the model and the effort level picked by the buttons of a message box are said under it,
+/// and switched to with the next message; what could not be switched is picked no more.
+#[test]
+fn a_message_box_picks_the_model_and_the_effort_level() {
+    let (seen, mut app) = written();
+    let (root, cx, sent) = embedding(&mut app);
+    that_switches(&root, cx);
+    let view = showing(
+        &root,
+        &sent,
+        of_2(&[message_input_2("i", json!({"pickers": true}))]),
+        cx,
+    );
+    assert!(seen.drew("Opus 5.5") && seen.drew("High"));
+    let pick = |what: &str, row: &'static str, cx: &mut VisualTestContext| {
+        let button = control(&view, what, "i", cx);
+        assert!(button.size.height >= px(30.));
+        click(&root, button, cx);
+        let row = cx.debug_bounds(row).expect("its list is open");
+        click(&root, row, cx);
+    };
+    pick("model", "choice-1", cx);
+    pick("effort", "choice-0", cx);
+    assert!(seen.drew("送るときに Sonnet 5.5・Low に切り替えます"));
+    let send = |cx: &mut VisualTestContext| {
+        let at = control(&view, "field", "i", cx);
+        click(&root, at, cx);
+        cx.simulate_input("進めて");
+        cx.simulate_keystrokes("enter");
+        let wire = next(&sent, "session.input");
+        (wire["model"].clone(), wire["effort"].clone(), wire)
+    };
+    let (model, effort, wire) = send(cx);
+    assert_eq!((model, effort), (json!("sonnet"), json!("low")));
+    says(&root, answer(&wire, json!({"ok": true, "unapplied": ["effort"]})), cx);
+    redraw(&root, cx);
+    let (model, effort, _) = send(cx);
+    assert_eq!((model, effort), (json!("sonnet"), Value::Null));
+}
+
+/// What is picked in a view's message box is what the session's own screen has picked, open or not.
+#[gpui::test]
+fn what_is_picked_belongs_to_the_session(app: &mut TestAppContext) {
+    let (root, cx, sent) = embedding(app);
+    that_switches(&root, cx);
+    let view = showing(
+        &root,
+        &sent,
+        of_2(&[message_input_2("i", json!({"pickers": true}))]),
+        cx,
+    );
+    let button = control(&view, "model", "i", cx);
+    click(&root, button, cx);
+    let row = cx.debug_bounds("choice-1").expect("its list is open");
+    click(&root, row, cx);
+    root.update(cx, |root, cx| root.open_session("m1", "s2", cx));
+    redraw(&root, cx);
+    let picked = root.read_with(cx, |root, _| root.detail_ref().unwrap().picks.model.clone());
+    assert_eq!(picked.as_deref(), Some("sonnet"));
 }

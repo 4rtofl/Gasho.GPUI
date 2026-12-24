@@ -403,6 +403,7 @@ impl Render for Shell {
             .track_focus(&root.focus)
             .capture_key_down(window.listener_for(&self.root, Root::copy_picked))
             .map(|shell| super::trial::take_keys(shell, &self.root, window))
+            .map(|shell| super::trial::take_plugin_keys(shell, &self.root, window))
             .on_key_down(window.listener_for(&self.root, Root::key_down))
             .on_mouse_move(window.listener_for(&self.root, |this, event: &MouseMoveEvent, _, cx| {
                 this.drag_edges(event, cx);

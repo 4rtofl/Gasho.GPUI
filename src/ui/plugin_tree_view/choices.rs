@@ -18,7 +18,8 @@ use super::super::focus_ring::FocusRingExt;
 use super::super::icons::icon;
 use super::super::select::{end, step};
 use super::super::theme::*;
-use super::{Act, Drawing, NodeId, Tone, icon_color, plugin_icon};
+use super::windows::{EDGE, OFF, window_look};
+use super::{Act, Drawing, NodeId, Part, Tone, icon_color, plugin_icon};
 
 /// A line of a list.
 pub(super) enum Choice {
@@ -27,6 +28,8 @@ pub(super) enum Choice {
         /// A second line.
         hint: Option<String>,
         icon: Option<String>,
+        /// Whether it is on, of one of several to choose from: a room for that is at its left.
+        check: Option<bool>,
         danger: bool,
         enabled: bool,
         picked: bool,
@@ -47,10 +50,16 @@ impl Choice {
 pub(super) struct Opens {
     /// What the control is called among the view's stops.
     pub(super) what: &'static str,
+    /// The node the control is of, and the one whose list it opens.
+    pub(super) control: NodeId,
     pub(super) node: NodeId,
+    /// Which of the lists of that node it opens, where it has more than one.
+    pub(super) part: &'static str,
     pub(super) choices: Vec<Choice>,
     /// Its right edge at the control's (a menu's), or its left.
     pub(super) at_end: bool,
+    /// Whether the control is as wide as where it is.
+    pub(super) wide: bool,
     /// Whether it can be opened.
     pub(super) usable: bool,
 }
@@ -69,13 +78,18 @@ impl Drawing {
     {
         let Opens {
             what,
+            control: of,
             node,
+            part,
             choices,
             at_end,
+            wide,
             usable,
         } = opens;
+        // A menu of revision 2 is as gasho-web's menus.
+        let as_menu = self.tree.revision >= 2 && matches!(self.tree.nodes[node].part, Part::Menu { .. });
         let key = self.tree.state_key(node);
-        let stop = self.stop(what, node, cx);
+        let stop = self.stop(what, of, cx);
         let enabled: Rc<[bool]> = choices.iter().map(Choice::enabled).collect();
         let start = (choices.iter())
             .position(|choice| {
@@ -92,14 +106,14 @@ impl Drawing {
         let pick = Rc::new(pick);
         let open = {
             let open = self.kept.open.borrow();
-            (open.as_ref().filter(|open| open.key == key && usable)).map(|open| (open.at, open.scroll.clone()))
+            (open.as_ref().filter(|open| open.is(key, part) && usable)).map(|open| (open.at, open.scroll.clone()))
         };
         // Read as a key comes, which may be before what the key before it did is drawn.
         let is_open = {
             let (kept, key) = (self.kept.clone(), key.to_owned());
             move || {
                 (kept.open.borrow().as_ref())
-                    .filter(|open| open.key == key)
+                    .filter(|open| open.is(&key, part))
                     .map(|open| open.at)
             }
         };
@@ -114,13 +128,18 @@ impl Drawing {
                 act(
                     match by_press() {
                         Some(_) => Act::CloseList,
-                        None => Act::OpenList(node, start),
+                        None => Act::OpenList(node, part, start),
                     },
                     cx,
                 );
             });
             let (act, enabled, pick) = (self.act.clone(), enabled.clone(), pick.clone());
-            control.on_key_down(move |event: &KeyDownEvent, _: &mut Window, cx: &mut App| {
+            let own = stop.focus.clone();
+            control.on_key_down(move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
+                // What a card or a row holds has its own keys.
+                if !own.is_focused(window) {
+                    return;
+                }
                 let m = event.keystroke.modifiers;
                 let key = event.keystroke.key.as_str();
                 if m.control || m.platform || (m.shift && key != "tab") {
@@ -128,7 +147,7 @@ impl Drawing {
                 }
                 let does = match (key, is_open()) {
                     ("enter" | "space", _) if event.is_held => None,
-                    ("enter" | "space" | "up" | "down", None) => Some(Act::OpenList(node, start)),
+                    ("enter" | "space" | "up" | "down", None) => Some(Act::OpenList(node, part, start)),
                     ("enter" | "space", Some(at)) => {
                         Some((at.filter(|&at| enabled.get(at) == Some(&true))).map_or(Act::CloseList, |at| pick(at)))
                     }
@@ -152,6 +171,7 @@ impl Drawing {
         });
         let list = open.map(|(at, scroll)| {
             let (act, control) = (self.act.clone(), stop.clone());
+            let high = (self.window_height - px(2. * EDGE)).max(px(120.));
             let list = div()
                 .id(self.id(&format!("{what}-list"), node))
                 .debug_selector({
@@ -159,22 +179,27 @@ impl Drawing {
                     move || name
                 })
                 .occlude()
-                .min_w(stop.bounds().size.width.max(px(160.)))
-                .max_w(px(320.))
-                .max_h(px(320.))
                 .overflow_y_scroll()
                 .track_scroll(&scroll)
-                .p_1()
                 .flex()
                 .flex_col()
-                .rounded(px(RADIUS_LG))
-                .border_1()
-                .border_color(border())
-                .bg(BACKGROUND())
-                .shadow(TwShadow::Lg.layers())
-                .tw_text_sm()
-                .font_weight(FontWeight::NORMAL)
-                .text_color(FOREGROUND())
+                .map(|list| {
+                    if as_menu {
+                        return window_look(list).min_w(px(208.)).max_w(px(288.)).max_h(high).p(px(6.));
+                    }
+                    list.min_w(stop.bounds().size.width.max(px(160.)))
+                        .max_w(px(320.))
+                        .max_h(px(320.))
+                        .p_1()
+                        .rounded(px(RADIUS_LG))
+                        .border_1()
+                        .border_color(border())
+                        .bg(BACKGROUND())
+                        .shadow(TwShadow::Lg.layers())
+                        .tw_text_sm()
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(FOREGROUND())
+                })
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_down_out(move |event: &MouseDownEvent, _, cx| {
                     // A press on the control closes it by its own.
@@ -184,21 +209,22 @@ impl Drawing {
                 })
                 .children(
                     (choices.into_iter().enumerate())
-                        .map(|(i, choice)| self.choice(node, i, choice, at == Some(i), &pick)),
+                        .map(|(i, choice)| self.choice((node, i), choice, (at == Some(i), as_menu), &pick)),
                 );
             let placed = anchored()
                 .anchor(if at_end { Anchor::TopRight } else { Anchor::TopLeft })
-                .snap_to_window_with_margin(px(8.))
+                .snap_to_window_with_margin(px(if as_menu { EDGE } else { 8. }))
                 .child(list);
             div()
                 .absolute()
                 .top_full()
-                .mt(px(4.))
+                .mt(px(if as_menu { OFF } else { 4. }))
                 .map(|under| if at_end { under.right_0() } else { under.left_0() })
                 .child(deferred(placed).with_priority(MENU_PRIORITY))
         });
         div()
             .relative()
+            .when(wide, |b| b.min_w_0().w_full())
             .child(control.focus_ring(Some(&stop.focus)))
             .children(list)
             .into_any_element()
@@ -206,27 +232,29 @@ impl Drawing {
 
     fn choice(
         &self,
-        node: NodeId,
-        i: usize,
+        (node, i): (NodeId, usize),
         choice: Choice,
-        lit: bool,
+        (lit, as_menu): (bool, bool),
         pick: &Rc<impl Fn(usize) -> Act + 'static>,
     ) -> AnyElement {
-        let (label, hint, named, danger, enabled, picked) = match choice {
+        let across = px(if as_menu { 10. } else { 8. });
+        let (label, hint, named, check, danger, enabled, picked) = match choice {
             Choice::Item {
                 label,
                 hint,
                 icon,
+                check,
                 danger,
                 enabled,
                 picked,
-            } => (label, hint, icon, danger, enabled, picked),
+            } => (label, hint, icon, check, danger, enabled, picked),
             Choice::Heading(text) => {
                 return div()
                     .flex_none()
-                    .px(px(8.))
+                    .px(across)
                     .py(px(4.))
                     .tw_text_xs()
+                    .when(as_menu, |b| b.pt(px(6.)).font_weight(FontWeight::MEDIUM))
                     .text_color(MUTED_FG())
                     .child(text)
                     .into_any_element();
@@ -234,46 +262,71 @@ impl Drawing {
             Choice::Text(text, tone) => {
                 return div()
                     .flex_none()
-                    .px(px(8.))
-                    .py(px(4.))
+                    .px(across)
+                    .py(px(if as_menu { 6. } else { 4. }))
                     .tw_text_xs()
                     .text_color(icon_color(tone))
                     .child(text)
                     .into_any_element();
             }
-            Choice::Divider => return div().flex_none().my_1().h(px(1.)).bg(border()).into_any_element(),
+            Choice::Divider => {
+                return div()
+                    .flex_none()
+                    .my(px(if as_menu { 6. } else { 4. }))
+                    .h(px(1.))
+                    .bg(border())
+                    .into_any_element();
+            }
         };
+        // Why it is not picked is said as plainly as the rest.
+        let faint = as_menu && !enabled && hint.is_some();
         let color = match (enabled, danger) {
-            (false, _) => MUTED_FG(),
+            (false, _) if !as_menu => MUTED_FG(),
+            (_, true) if as_menu => rgb(RED_400),
+            (false, _) => FOREGROUND(),
             (true, true) => rgb(RED_400),
             (true, false) => FOREGROUND(),
         };
-        let row: Stateful<Div> = div()
-            .id(self.id(&format!("choice{i}"), node))
-            .debug_selector({
-                let name = format!("choice-{i}");
-                move || name
-            })
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .px(px(8.))
-            .py(px(6.))
-            .rounded(px(6.))
-            .text_color(color)
-            .when(lit && enabled, |row| row.bg(SURFACE_RAISED()))
-            .children(named.and_then(|name| plugin_icon(self.icon_name(&name), 14., color)))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(label)
-                    .children(hint.map(|hint| div().tw_text_xs().text_color(MUTED_FG()).child(hint))),
-            )
-            .when(picked, |row| row.child(icon("check", 14., MUTED_FG())));
+        let row: Stateful<Div> =
+            div()
+                .id(self.id(&format!("choice{i}"), node))
+                .debug_selector({
+                    let name = format!("choice-{i}");
+                    move || name
+                })
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(across)
+                .px(across)
+                .py(px(6.))
+                .rounded(px(if as_menu { RADIUS_LG } else { 6. }))
+                .text_color(color)
+                .when(lit && enabled, |row| row.bg(SURFACE_RAISED()))
+                .children(check.map(|on| {
+                    (div().flex_none().size(px(16.))).when(on, |b| b.child(icon("check", 16., FOREGROUND())))
+                }))
+                .children(
+                    (named.and_then(|name| plugin_icon(self.icon_name(&name), 14., color)))
+                        .map(|mark| div().flex_none().when(faint, |b| b.opacity(0.4)).child(mark)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().when(faint, |b| b.opacity(0.4)).child(label))
+                        .children(hint.map(|hint| div().tw_text_xs().text_color(MUTED_FG()).child(hint))),
+                )
+                .when(picked && check.is_none(), |row| {
+                    row.child(icon("check", 14., MUTED_FG()))
+                });
         if !enabled {
-            return row.opacity(0.6).into_any_element();
+            let row = match (as_menu, faint) {
+                (true, true) => row,
+                (true, false) => row.opacity(0.4),
+                (false, _) => row.opacity(0.6),
+            };
+            return row.into_any_element();
         }
         let (over, act, pick) = (self.act.clone(), self.act.clone(), pick.clone());
         row.cursor_pointer()
