@@ -64,6 +64,16 @@ impl Bubble {
         }
     }
 
+    /// Whether an item of its menu or its 「×」, no longer drawn, still has the keys, as the focus is lost.
+    pub(super) fn holds_lost_focus(&self, window: &Window) -> bool {
+        self.stops.focused(window)
+    }
+
+    /// What is around the menu, or the view with its heading, while it is open.
+    pub(super) fn around(&self) -> Option<&FocusHandle> {
+        self.open.as_ref().map(|open| &open.focus)
+    }
+
     pub(super) fn focused(&self, window: &Window, cx: &App) -> bool {
         (self.open.as_ref()).is_some_and(|open| open.focus.contains_focused(window, cx) || self.stops.focused(window))
     }

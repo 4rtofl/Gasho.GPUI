@@ -474,6 +474,37 @@ fn the_keys_alone_reach_and_press_what_is_in_a_view(app: &mut TestAppContext) {
     assert!(cx.update(|window, cx| view.read(cx).focus.contains_focused(window, cx)));
 }
 
+/// 4rtofl/Gasho.GPUI#846 (8): the keys alone open a view from the menu of the text picked, go on into it, and close it
+/// by its 「×」, after which the message box has them.
+#[gpui::test]
+fn the_keys_alone_open_a_view_from_the_menu_and_close_it(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    root.update(cx, |root, cx| {
+        let item = item(root, "p");
+        root.show_menu(vec![item], of_s1(), point(px(500.), px(200.)), cx);
+    });
+    redraw(&root, cx);
+    tab(&root, cx, false);
+    cx.simulate_keystrokes("enter");
+    redraw(&root, cx);
+    assert!(bubble_open(&root, cx));
+    draws(&root, &sent().unwrap(), tree("p", &[button("押す", "go")]), cx);
+    redraw(&root, cx);
+    cx.simulate_keystrokes("tab");
+    redraw(&root, cx);
+    cx.simulate_keystrokes("tab");
+    redraw(&root, cx);
+    cx.simulate_keystrokes("space");
+    assert_eq!(sent().unwrap()["event"]["action"], "go");
+    cx.simulate_keystrokes("shift-tab");
+    redraw(&root, cx);
+    cx.simulate_keystrokes("enter");
+    redraw(&root, cx);
+    assert!(!bubble_open(&root, cx));
+    assert_eq!(sent().unwrap()["type"], "plugin.view.close");
+    assert_eq!(at(&root, cx), format!("input {INPUT}"));
+}
+
 /// 4rtofl/Gasho.GPUI#846 (9): a button pressed again before the first press is answered sends one event.
 #[gpui::test]
 fn a_button_pressed_twice_sends_one_event_until_it_is_answered(app: &mut TestAppContext) {
