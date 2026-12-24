@@ -54,7 +54,7 @@ ael.Constraint("builds_for_wasm32") {
 
 ael.Invariant("starts_only_with_a_known_host") {
     title = "知らない約束のページでは始めない"
-    category = "compatibility"
+    category = "safety"
     statement = "gashoHost の version がアプリの知らない番号のとき、アプリは始めずに、理由を failed で伝える。"
     scope = [ref.component("web_host")]
 }
