@@ -14,13 +14,14 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gasho_gpui::image_view;
 use gpui::{
     AnyElement, App, Bounds, Canvas, Context, Corners, EntityId, ImageId, Img, KeyDownEvent, Pixels, Point,
     RenderImage, Rgba, SharedString, Task, WeakEntity, Window, canvas, div, point, prelude::*, px, rgba, size,
 };
+use web_time::Instant;
 
 use super::anim::{HoverColorsExt, Motion, Slots, motion_reduced};
 use super::detail::{self, picture_bounds};
