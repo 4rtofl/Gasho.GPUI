@@ -783,6 +783,9 @@ fn enter_presses_the_buttons_of_a_picker(app: &mut TestAppContext) {
     }
 }
 
+/// What draws a view goes away, or is there again.
+type Goes = dyn Fn(&Entity<Root>, bool, &mut VisualTestContext);
+
 /// 4rtofl/Gasho.GPUI#851 (6): a dialog that nothing could close is not over the app: while the part that draws its view
 /// does not run, and while the connection to gasho-hub is lost. It is again once the part draws the view with it.
 #[test]
@@ -806,7 +809,7 @@ fn a_dialog_gives_way_while_nothing_could_close_it() {
         });
         cx.run_until_parked();
     };
-    let goes: [&dyn Fn(&Entity<Root>, bool, &mut VisualTestContext); 2] = [&part_runs, &connected];
+    let goes: [&Goes; 2] = [&part_runs, &connected];
     for go in goes {
         assert!(over(cx) && in_dialog(&view, cx));
         go(&root, false, cx);
