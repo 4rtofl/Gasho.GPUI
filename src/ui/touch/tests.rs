@@ -13,9 +13,9 @@ use gasho_gpui::config::Config;
 use gasho_gpui::state::{MachineMemory, SessionStatus};
 use gasho_gpui::worktree;
 use gpui::{
-    Autocapitalize, Bounds, ClipboardItem, Context, Entity, EntityInputHandler, FocusHandle, Focusable, Pixels, Point,
-    Render, ScrollHandle, TestAppContext, TouchEvent, TouchId, TouchPhase, VisualTestContext, Window, div, point,
-    prelude::*, px, size,
+    Autocapitalize, Bounds, ClipboardItem, Context, Entity, EntityInputHandler, FocusHandle, Focusable, Modifiers,
+    Pixels, Point, Render, ScrollHandle, TestAppContext, TouchEvent, TouchId, TouchPhase, VisualTestContext, Window,
+    div, point, prelude::*, px, size,
 };
 use serde_json::{Value, json};
 
@@ -34,7 +34,7 @@ use super::super::{
     FOLDER_NAME, HEADING_NEW, INPUT, LaunchPlacement, Launcher, NAME, Popover, Root, Route, Screen, Tool, URL,
     WORKTREE_NAME,
 };
-use super::set_for_test;
+use super::{asked_for_test, set_for_test};
 
 mod field_tests;
 mod list_tests;
@@ -978,6 +978,50 @@ fn the_registration_s_code_takes_the_keys_as_it_is_touched_and_its_fields_are_ty
     let url = root.read_with(cx, |root, _| root.inputs[URL].clone());
     let how = cx.update(|window, cx| url.update(cx, |url, cx| url.text_input_configuration(window, cx)));
     assert_eq!((how.autocapitalize, how.autocorrect), (Autocapitalize::None, false));
+}
+
+// 完了の条件 7: a keyboard put away while a field keeps the focus, which the platform brings back by itself only for a
+// touch on the text typed last. Of a field of egpui's added later, `every_field_of_egpui_…` asks for what asks here.
+#[test]
+fn each_touch_on_a_field_asks_for_the_keyboard() {
+    for touch in [true, false] {
+        let asks = |cx: &mut VisualTestContext, at: Point<Pixels>| {
+            let before = asked_for_test();
+            if touch {
+                tap(cx, at);
+            } else {
+                cx.simulate_click(at, Modifiers::default());
+            }
+            cx.run_until_parked();
+            asked_for_test() > before
+        };
+        {
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, touch, 0);
+            let message = laid(cx, "message-input").center();
+            for time in ["first", "again"] {
+                assert_eq!(asks(cx, message), touch, "the message box, {time}");
+                settle(&root, cx);
+            }
+        }
+
+        let mut app = TestAppContext::single();
+        let (root, cx) = registering(&mut app, touch, None);
+        let code = laid(cx, "register-code").center();
+        let name = root.read_with(cx, |root, cx| {
+            root.inputs[NAME].read(cx).bounds().expect("drawn").center()
+        });
+        for (field, at) in [
+            ("code", code),
+            ("code", code),
+            ("name", name),
+            ("name", name),
+            ("code", code),
+        ] {
+            assert_eq!(asks(cx, at), touch, "the registration's {field}");
+            settle(&root, cx);
+        }
+    }
 }
 
 /// The registration's form where the server `saved` is kept, or none is.
