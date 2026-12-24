@@ -74,6 +74,7 @@ pub(super) fn shows(
 }
 
 /// The event sent, answered: its action and its value.
+#[track_caller]
 pub(super) fn event(
     root: &Entity<Root>,
     sent: &impl Fn() -> Option<Value>,
@@ -586,18 +587,13 @@ fn enter_in_a_field_of_lines_does_not_send_its_form(app: &mut TestAppContext) {
 fn a_text_not_sent_with_its_form_is_told_by_its_on_change(app: &mut TestAppContext) {
     let (root, cx, sent) = window(app);
     let form = json!({"action": "send", "submitLabel": "送る", "children": [0]});
-    let shown = of(&[
-        a_field("f", "text", json!("typed")),
-        part("form", "form", form),
-        button("押す", "go"),
-        column("all", 1..3),
-    ]);
+    let shown = of(&[a_field("f", "text", json!("typed")), part("form", "form", form)]);
     let view = showing(&root, &sent, shown, cx);
-    let at = control(&view, "button", "go", cx);
-    click(&root, at, cx);
-    let first = sent().expect("the button is pressed");
     focus_field(&root, &view, cx);
     cx.simulate_keystrokes("a enter");
+    let first = sent().expect("the form is sent");
+    assert_eq!(first["event"]["action"], "send");
+    cx.simulate_keystrokes("b enter");
     cx.executor().advance_clock(Duration::from_millis(600));
     cx.run_until_parked();
     assert_eq!(sent(), None, "one at a time");
@@ -609,7 +605,7 @@ fn a_text_not_sent_with_its_form_is_told_by_its_on_change(app: &mut TestAppConte
     assert_eq!(sent().unwrap()["type"], "plugin.view.render");
     assert_eq!(
         event(&root, &sent, cx),
-        ("typed".into(), json!({"tag": "text", "val": "a"}))
+        ("typed".into(), json!({"tag": "text", "val": "ab"}))
     );
 }
 

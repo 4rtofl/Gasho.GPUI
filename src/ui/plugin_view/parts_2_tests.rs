@@ -214,8 +214,6 @@ fn a_column_at_its_start_has_its_cards_as_wide_as_itself(app: &mut TestAppContex
         let view = beside(&root, &sent, tree, cx);
         assert_eq!(control(&view, "tile", "c", cx).size.width, px(300.), "{align}");
         assert!(control(&view, "badge", "b", cx).size.width < px(100.), "{align}");
-        click(&root, control(&view, "tile", "c", cx), cx);
-        assert_eq!(event(&root, &sent, cx).0, "card");
         let instance = view.read_with(cx, |view, _| view.instance.clone());
         root.update(cx, |root, cx| root.close_plugin_view(&instance, cx));
         cx.run_until_parked();

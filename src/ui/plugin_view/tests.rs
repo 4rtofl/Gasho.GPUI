@@ -153,6 +153,7 @@ fn field(name: &str) -> Value {
 }
 
 /// Answers the render `wire` asked for with `tree`.
+#[track_caller]
 pub(super) fn draws(root: &Entity<Root>, wire: &Value, tree: Value, cx: &mut VisualTestContext) {
     assert_eq!(wire["type"], "plugin.view.render", "{wire}");
     // Only a tree of revision 2 says whether it fills its place.
@@ -169,6 +170,7 @@ pub(super) fn invalidate(root: &Entity<Root>, view: &Entity<PluginView>, cx: &mu
 }
 
 /// Where the control `what` of the node of `view` with the key `key` is.
+#[track_caller]
 pub(super) fn control(view: &Entity<PluginView>, what: &str, key: &str, cx: &mut VisualTestContext) -> Bounds<Pixels> {
     let kept = kept_by(view, key, cx);
     cx.update(|_, cx| view.read(cx).stops.stop(format!("{what}-{kept}"), cx).bounds())
