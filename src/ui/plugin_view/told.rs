@@ -128,10 +128,16 @@ impl Root {
         }
     }
 
+    /// Whether the plugins are told that the app is out of sight: what they add to Gasho's own lists, which is of what is
+    /// on the screen alone, is not asked for until it is seen again.
+    pub(super) fn plugins_unseen(&mut self) -> bool {
+        self.live_mut().is_some_and(|live| live.plugin_views.told.unseen)
+    }
+
     fn tell_plugins_seen(&mut self, cx: &mut Context<Self>) {
         let server = self.live_mut().and_then(|live| live.machines.server.as_ref());
-        if server.is_some_and(|server| plugin_host::relays(server.wasm_api.as_deref(), 2)) {
-            self.draw_plugin_views(PluginView::told_later, cx);
-        }
+        let told = server.is_some_and(|server| plugin_host::relays(server.wasm_api.as_deref(), 2));
+        self.draw_plugin_views(|view| view.is_added() || (told && view.told_later()), cx);
+        self.ask_session_list(cx);
     }
 }

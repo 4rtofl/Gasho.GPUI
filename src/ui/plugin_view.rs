@@ -450,6 +450,9 @@ impl Root {
         let Some(source) = view.read(cx).parts.current().cloned() else {
             return;
         };
+        if view.read(cx).is_added() && self.plugins_unseen() {
+            return;
+        }
         let told = self.plugin_told(&view.read(cx).key.plugin);
         let Some(live) = self.live_mut() else { return };
         let kept = (live.plugin_views.all())

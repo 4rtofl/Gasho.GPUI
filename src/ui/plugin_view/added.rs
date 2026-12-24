@@ -9,7 +9,8 @@
 //! Such a tree is no view's ([`adds_to_list`]), but a [`PluginView`] holds it as it does a view's, and draws the
 //! header's: the host asks for it with `plugin.view.contributions`, and tells what the person did in it by its place.
 //! They are asked for the session and the worktree on the screen alone; again as the plugin says that it changed, and,
-//! of a session, as its state changes ([`Root::plugin_views_changed`]). While the working server is away, what it gave last stays.
+//! of a session, as its state changes ([`Root::plugin_views_changed`]); and not while the app is out of sight, but once as
+//! it is seen again. While the working server is away, what it gave last stays.
 
 use gasho_gpui::plugin::PluginDaemonState;
 use gasho_gpui::plugin_views::{self, Contributed, SESSION_HEADER, ViewFor, ViewOpen, adds_to_list, contributed};
