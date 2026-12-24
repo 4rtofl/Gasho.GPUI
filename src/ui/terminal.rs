@@ -462,7 +462,7 @@ impl Root {
         }
         let info = match panel.api {
             Some(api) => installed_builtin(&live.machines.plugins, &panel.plugin, api),
-            None => installed(&live.machines.plugins, &panel.plugin),
+            None => usable(&live.machines.plugins, &panel.plugin),
         };
         let info = match info {
             Ok(info) => info,

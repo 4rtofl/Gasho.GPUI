@@ -34,7 +34,7 @@ pub fn api_supported(api: &str) -> bool {
 }
 
 /// The plugin `id`, installed, turned on and usable; or why it is not.
-pub fn installed<'a>(infos: &'a [PluginInfo], id: &str) -> Result<&'a PluginInfo, &'a str> {
+pub fn usable<'a>(infos: &'a [PluginInfo], id: &str) -> Result<&'a PluginInfo, &'a str> {
     let info = turned_on(infos, id)?;
     match &info.error {
         Some(error) => Err(error),
