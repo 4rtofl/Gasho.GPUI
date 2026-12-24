@@ -172,8 +172,8 @@ fn the_panel_goes_on_as_its_session_is_cleared(app: &mut TestAppContext) {
     assert!(same);
     assert_eq!(text, "書きかけ");
     redraw(&root, cx);
-    let at = control(&view, "button", "go", cx).center();
-    cx.simulate_click(at, Modifiers::none());
+    let go = control(&view, "button", "go", cx).center();
+    cx.simulate_click(go, Modifiers::none());
     let pressed = event(&sent);
     assert_eq!(
         (&pressed["instance"], &pressed["sessionId"]),
@@ -214,8 +214,8 @@ fn a_view_stays_while_its_working_server_is_away() {
     cx.update(|window, cx| window.focus(&input.read(cx).focus_handle(cx), cx));
     cx.simulate_input("書きかけ");
     cx.simulate_keystrokes("tab");
-    let at = control(&view, "button", "go", cx).center();
-    cx.simulate_click(at, Modifiers::none());
+    let go = control(&view, "button", "go", cx).center();
+    cx.simulate_click(go, Modifiers::none());
     says(&root, plugins("old"), cx);
     says(&root, plugins("stopped"), cx);
     redraw(&root, cx);
