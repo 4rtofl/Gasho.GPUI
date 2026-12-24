@@ -56,7 +56,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - uses: Swatinem/rust-cache@v2
+      # What was built of the same source: a change to the check alone builds nothing.
+      - uses: actions/cache@v4
+        id: built
+        with:
+          path: dist/web
+          key: web-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'build.rs', 'src/**', 'plugins/**', 'assets/**', 'scripts/web.ts') }}
+      - if: steps.built.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@v2
         with:
           key: wasm-app
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -70,8 +77,10 @@ jobs:
             "$RUNNER_TEMP/playwright/node_modules/.bin/playwright-core" install --with-deps chromium
           ) >"$RUNNER_TEMP/chromium.log" 2>&1 &
           chromium=$!
-          node scripts/web.ts
+          [ "$BUILT" = true ] || node scripts/web.ts
           wait "$chromium" || { cat "$RUNNER_TEMP/chromium.log"; exit 1; }
+        env:
+          BUILT: ${{ steps.built.outputs.cache-hit }}
       - uses: actions/upload-artifact@v4
         with:
           name: web

@@ -41,6 +41,19 @@ const BINARYEN: Record<string, [target: string, sha256: string]> = {
   "darwin-arm64": ["arm64-macos", "59b85a599916ea2956cf2cd83d7daf26911b3aa695c2102bb1daf39b818d732c"],
 };
 
+/** What of WebAssembly the program may use: what rustc and wasm-bindgen use for wasm32-unknown-unknown, and WebKit has.
+ * wasm-opt would write with every feature it has, some of which no browser reads yet. */
+const WASM_FEATURES = [
+  "bulk-memory",
+  "bulk-memory-opt",
+  "call-indirect-overlong",
+  "multivalue",
+  "mutable-globals",
+  "nontrapping-float-to-int",
+  "reference-types",
+  "sign-ext",
+];
+
 export interface Locked {
   name: string;
   version: string;
@@ -226,7 +239,7 @@ function build(out: string): void {
   execFileSync(path.join(tools, bindgen, bindgen, "wasm-bindgen"), ["--target", "web", "--no-typescript", "--out-name", "gasho-gpui", "--out-dir", out, built], { stdio: "inherit" });
   const wasm = path.join(out, "gasho-gpui_bg.wasm");
   const before = fs.statSync(wasm).size;
-  execFileSync(path.join(tools, binaryen, `binaryen-${BINARYEN_VERSION}`, "bin", "wasm-opt"), ["-Os", "--all-features", "-o", wasm, wasm], { stdio: "inherit" });
+  execFileSync(path.join(tools, binaryen, `binaryen-${BINARYEN_VERSION}`, "bin", "wasm-opt"), ["-Os", "--mvp-features", ...WASM_FEATURES.map((f) => `--enable-${f}`), "-o", wasm, wasm], { stdio: "inherit" });
   const mib = (bytes: number) => `${(bytes / (1 << 20)).toFixed(1)} MiB`;
   console.log(`built ${path.relative(process.cwd(), out)}/gasho-gpui.js and gasho-gpui_bg.wasm (${mib(fs.statSync(wasm).size)}, ${mib(before)} before wasm-opt)`);
 }

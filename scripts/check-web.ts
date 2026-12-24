@@ -85,7 +85,9 @@ interface Told {
   failed: string[];
   saved: Record<string, unknown>[];
   badge: number[];
-  /** What the page's console said, and what it threw. */
+  /** What the page threw. */
+  broken: string[];
+  /** What the page's console said. */
   console: string[];
 }
 
@@ -119,9 +121,11 @@ const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, ar
 fs.mkdirSync(args.out, { recursive: true });
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-async function until(what: string, ok: () => boolean, ms = 30_000): Promise<void> {
+/** Waits for `ok`, and no longer once the page of `told` says that the app did not load, or stopped. */
+async function until(told: Told, what: string, ok: () => boolean, ms = 30_000): Promise<void> {
   const end = Date.now() + ms;
   while (!ok()) {
+    assert.deepEqual(told.broken, [], `not: ${what}`);
     assert.ok(Date.now() < end, `not in ${ms / 1000} s: ${what}`);
     await sleep(50);
   }
@@ -138,11 +142,11 @@ type Of = (opened: Opened) => void;
 async function open(of: Of, config: unknown, version = 1): Promise<Opened> {
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: Number(args.scale), isMobile: true, hasTouch: true, locale: "ja-JP" });
   const page = (await context.newPage()) as Page;
-  const told: Told = { ready: 0, failed: [], saved: [], badge: [], console: [] };
+  const told: Told = { ready: 0, failed: [], saved: [], badge: [], broken: [], console: [] };
   const sockets = new Map<number, HostSocket>();
   let telling = Promise.resolve<unknown>(undefined);
   const expose = (name: string, f: (...a: never[]) => unknown) => page.exposeFunction(name, f);
-  await expose("gashoPageError", (text: string) => void told.console.push(text));
+  await expose("gashoPageError", (text: string) => void told.broken.push(text));
   await expose("gashoReady", () => void told.ready++);
   await expose("gashoFailed", (why: string) => void told.failed.push(why));
   await expose("gashoSave", (json: string) => void told.saved.push(JSON.parse(json)));
@@ -188,7 +192,7 @@ async function open(of: Of, config: unknown, version = 1): Promise<Opened> {
     };
   }`);
   page.on("console", (m: { type(): string; text(): string }) => void told.console.push(`[${m.type()}] ${m.text().slice(0, 400)}`));
-  page.on("pageerror", (e: Error) => void told.console.push(`[thrown] ${e.message.slice(0, 400)}`));
+  page.on("pageerror", (e: Error) => void told.broken.push(e.message.slice(0, 400)));
   of({ page, told });
   await page.goto(pageUrl);
   return { page, told };
@@ -202,7 +206,7 @@ async function shot(page: Page, name: string): Promise<void> {
 async function opened(of: Of, config: unknown): Promise<Opened> {
   const at = Date.now();
   const { page, told } = await open(of, config);
-  await until("the first screen is drawn", () => told.ready > 0 || told.failed.length > 0, 60_000);
+  await until(told, "the first screen is drawn", () => told.ready > 0 || told.failed.length > 0, 60_000);
   assert.deepEqual(told.failed, []);
   told.console.push(`the first screen in ${Date.now() - at} ms`);
   await page.waitForTimeout(1000);
@@ -246,17 +250,17 @@ async function register(page: Page, url?: string): Promise<void> {
 }
 
 /** The registration screen is back: it registers from there. */
-async function backAtRegistration(page: Page, hub: WebHub): Promise<void> {
+async function backAtRegistration({ page, told }: Opened, hub: WebHub): Promise<void> {
   const before = count(hub, "POST /api/pair");
   await register(page);
-  await until("it registers again", () => count(hub, "POST /api/pair") > before);
+  await until(told, "it registers again", () => count(hub, "POST /api/pair") > before);
 }
 
 const checks: Record<string, (of: Of) => Promise<void>> = {
   // 完了の条件 7
   async version(of) {
     const { page, told } = await open(of, null, 2);
-    await until("failed is told", () => told.failed.length > 0);
+    await until(told, "failed is told", () => told.failed.length > 0);
     assert.match(told.failed[0], /version/);
     await page.waitForTimeout(1000);
     assert.equal(told.ready, 0, "it did not start");
@@ -271,15 +275,15 @@ const checks: Record<string, (of: Of) => Promise<void>> = {
     await shot(page, "pair");
     assert.deepEqual(told.saved, []);
     await register(page, hub.url);
-    await until("the hub is asked to register it", () => count(hub, "POST /api/pair") > 0);
+    await until(told, "the hub is asked to register it", () => count(hub, "POST /api/pair") > 0);
     await shot(page, "pair-filled");
     const asked = JSON.parse(hub.asked.find((a) => a.route === "POST /api/pair")!.body);
     assert.deepEqual(asked, { kind: "browser", name: "iPhone", code: CODE });
-    await until("the token is handed to saveConfig", () => told.saved.some((c) => c.token === phone.token));
+    await until(told, "the token is handed to saveConfig", () => told.saved.some((c) => c.token === phone.token));
     const saved = told.saved.find((c) => c.token === phone.token)!;
     assert.equal(saved.server, hub.url);
     assert.equal(saved.deviceId, phone.deviceId);
-    await until("it connects", () => hub.connections.length > 0);
+    await until(told, "it connects", () => hub.connections.length > 0);
     await hub.close();
   },
 
@@ -287,8 +291,8 @@ const checks: Record<string, (of: Of) => Promise<void>> = {
   async sessions(of) {
     const phone = device();
     const hub = await hubOf(phone);
-    const { page } = await opened(of, { server: hub.url, ...phone });
-    await until("it connects", () => hub.connections.length > 0);
+    const { page, told } = await opened(of, { server: hub.url, ...phone });
+    await until(told, "it connects", () => hub.connections.length > 0);
     const asked = routes(hub);
     for (const route of ["GET /api/health", "GET /api/me", CONNECT]) assert.ok(asked.includes(route), `${route}: ${asked.join(", ")}`);
     await page.waitForTimeout(2000);
@@ -301,11 +305,11 @@ const checks: Record<string, (of: Of) => Promise<void>> = {
     const phone = device();
     const hub = await hubOf(phone);
     const { page, told } = await opened(of, { server: hub.url, ...phone });
-    await until("it connects", () => hub.connections.length === 1);
+    await until(told, "it connects", () => hub.connections.length === 1);
     await page.waitForTimeout(1000);
     const cut = Date.now();
     hub.end();
-    await until("it connects again", () => hub.connections.length === 2);
+    await until(told, "it connects again", () => hub.connections.length === 2);
     const waited = hub.asked.filter((a) => a.route === CONNECT)[1].at - cut;
     assert.ok(waited >= 500, `it waited ${waited} ms to connect again`);
     await page.waitForTimeout(1000);
@@ -314,18 +318,18 @@ const checks: Record<string, (of: Of) => Promise<void>> = {
     await page.waitForTimeout(5000);
     assert.equal(count(hub, CONNECT), 2, "it does not connect again after 4401");
     await shot(page, "after-4401");
-    await backAtRegistration(page, hub);
+    await backAtRegistration({ page, told }, hub);
     assert.ok(told.saved.length > 0);
-    await until("it connects once registered", () => hub.connections.length === 3);
+    await until(told, "it connects once registered", () => hub.connections.length === 3);
     await page.waitForTimeout(1000);
 
     hub.refuses = true;
     hub.end();
-    await until("it tries to connect again", () => count(hub, CONNECT) === 4);
+    await until(told, "it tries to connect again", () => count(hub, CONNECT) === 4);
     await page.waitForTimeout(5000);
     assert.equal(count(hub, CONNECT), 4, "it does not connect again after a 401");
     await shot(page, "after-401");
-    await backAtRegistration(page, hub);
+    await backAtRegistration({ page, told }, hub);
     await hub.close();
   },
 };
@@ -339,6 +343,7 @@ const results = await Promise.all(
     let why: string | undefined;
     try {
       await checks[name]((o) => (shown = o));
+      assert.deepEqual(shown?.told.broken, []);
       assert.deepEqual(shown?.told.console.filter((l) => l.includes("panicked")), []);
     } catch (e) {
       why = e instanceof Error ? e.message : String(e);
