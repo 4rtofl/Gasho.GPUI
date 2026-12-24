@@ -18,7 +18,7 @@ use super::super::tab_stops::session_tests::redraw;
 use super::super::{INPUT, Root, Route, terminal, trial};
 use super::PluginView;
 use super::part_tests::{click, column, event, of, part, showing, shows, text};
-use super::tests::{bubble_open, control, draws, says, window, written};
+use super::tests::{bubble_open, control, draws, kept_by, says, window, written};
 
 const KINDS: [&str; 10] = [
     "plugin.view.render",
@@ -472,8 +472,9 @@ fn a_card_is_carried_to_another_column_by_the_keys(app: &mut TestAppContext) {
     let (root, cx, sent) = embedding(app);
     let view = showing(&root, &sent, a_board(), cx);
     let focus = |cx: &mut VisualTestContext| {
+        let stop = format!("card-{}", kept_by(&view, "b", cx));
         cx.update(|window, cx| {
-            let stop = view.read(cx).stops.get("card-k:b", cx);
+            let stop = view.read(cx).stops.get(&stop, cx);
             window.focus(&stop, cx);
         });
         redraw(&root, cx);
@@ -533,8 +534,9 @@ fn a_card_lifted_goes_on_as_the_board_is_drawn_again(app: &mut TestAppContext) {
     let (root, cx, sent) = embedding(app);
     let view = showing(&root, &sent, a_board(), cx);
     let lift = |cx: &mut VisualTestContext| {
+        let stop = format!("card-{}", kept_by(&view, "b", cx));
         cx.update(|window, cx| {
-            let stop = view.read(cx).stops.get("card-k:b", cx);
+            let stop = view.read(cx).stops.get(&stop, cx);
             window.focus(&stop, cx);
         });
         redraw(&root, cx);

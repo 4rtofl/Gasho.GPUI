@@ -2,30 +2,43 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! A view's tree of a plugin of plugin API 2 (WIT gasho:plugin@2.0.0, interface `parts`, revision 1), as this app draws
-//! it: read from the JSON every part's tree comes as (protocol's `PluginTree`, jco's shape: a variant is `{"tag",
-//! "val"}`, a record's fields in camelCase, an enum in WIT's kebab-case, an option its value or left out). The app part
-//! gives its tree in that shape too (gasho-wasm-host's `tree::check`), so a tree is drawn the same from whichever part.
+//! A view's tree of a plugin of plugin API 2 (WIT gasho:plugin, interfaces `parts`, revision 1, and `parts-2`, revision
+//! 2), as this app draws it: read from the JSON every part's tree comes as (protocol's `PluginTree` and `PluginTree2`,
+//! jco's shape: a variant is `{"tag", "val"}`, a record's fields in camelCase, an enum in WIT's kebab-case, an option its
+//! value or left out). The app part gives its tree in that shape too (gasho-wasm-host's `tree::check`), so a tree is
+//! drawn the same from whichever part.
+//!
+//! [`Part`] is of revision 2's shape, and revision 1 is read into it ([`Tree::read`]): one code draws both, and what
+//! revision 2 adds is off in a tree of revision 1.
 //!
 //! What the app does by itself (the tab shown, a disclosure open, the text typed, a box checked, the option picked)
-//! is kept by the node's key across renders ([`ViewState`]), until the part gives another value ([`ViewState::follow`]);
-//! what the person does goes to the part as a `ui-event` (protocol's `PluginUiEvent`), built here
-//! ([`ViewState::button_event`], [`ViewState::form_event`], …). A part this app does not draw (a newer revision's) is
-//! [`Part::Unknown`], drawn as a frame that says so ([`UNKNOWN_PART`]).
-//!
-//! [`Part`] is what this app draws, and not revision 1 as it is written: what a press does ([`Press`]), an icon with its
-//! tone and what it says ([`Icon`]), why a button is disabled (`tooltip`), are of the shape the next revision
-//! (4rtofl/Gasho.Epic#1677) has too, and revision 1 is read into it.
+//! is kept by the node ([`Tree::state_key`]) across renders ([`ViewState`]), until the part gives another value
+//! ([`ViewState::follow`]); what the person does goes to the part as a `ui-event` (protocol's `PluginUiEvent`), built
+//! here ([`ViewState::button_event`], [`ViewState::form_event`], …). A part this app does not draw (a newer revision's)
+//! is [`Part::Unknown`], drawn as a frame that says so ([`UNKNOWN_PART`]).
 
-use std::collections::{HashMap, VecDeque};
+mod icons;
+mod names;
+mod read;
+mod state;
 
-use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
 
-/// The newest revision of the parts this app draws.
+use serde_json::Value;
+
+pub use icons::ICONS;
+use names::{Names, Spot};
+pub use read::{PARTS, PARTS_2};
+pub use state::{ViewState, event};
+
+/// The newest revision of the parts this app says it draws. It reads those of revision 2 too ([`Tree::read`]).
 pub const REVISION: u32 = 1;
 
 /// What a part this app does not draw shows.
 pub const UNKNOWN_PART: &str = "この部品は、この版の Gasho では出せません";
+
+/// Why a tree cannot be drawn.
+pub const BAD_TREE: &str = "画面の木の形が正しくありません。";
 
 /// The index of a node in [`Tree::nodes`].
 pub type NodeId = usize;
@@ -38,6 +51,8 @@ pub enum Tone {
     Success,
     Warning,
     Danger,
+    /// The purple of a merged pull request.
+    Merged,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -66,6 +81,8 @@ pub enum TextStyle {
     Strong,
     Small,
     Heading,
+    /// In letters of one width.
+    Mono,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -84,6 +101,9 @@ pub enum TimeFormat {
     Date,
     DateTime,
     TimeOfDay,
+    /// How long until then, and how long since then: they move by the second.
+    Remaining,
+    Elapsed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -93,15 +113,36 @@ pub enum FieldKind {
     Multiline,
     Number,
     Search,
+    Date,
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
+/// What a split shows where its place has no room for both of its parts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SplitNarrow {
+    SideAbove,
+    #[default]
+    SideBelow,
+    MainOnly,
+    SideOnly,
+}
+
+/// What sends a form besides its button.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SubmitOn {
+    #[default]
+    Button,
+    Enter,
+    /// ⌘+Enter, or Ctrl+Enter.
+    ModEnter,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SessionRef {
     pub machine: String,
     pub session_id: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct WorktreeRef {
     pub machine: String,
     pub path: String,
@@ -123,19 +164,50 @@ pub struct Talk {
     pub input: Option<NodeId>,
 }
 
+/// What a place is opened with: names and their values.
+pub type Params = Vec<(String, String)>;
+
 /// Where a press leads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
-    /// Opened outside Gasho: an https URL ([`Target::url`]).
+    /// A page of the plugin, by its id.
+    Page {
+        id: String,
+        params: Params,
+    },
+    /// A panel of the plugin, beside what the view shows with.
+    Panel {
+        id: String,
+        params: Params,
+    },
+    SessionPanel {
+        session: SessionRef,
+        panel: String,
+        params: Params,
+    },
+    WorktreeView {
+        worktree: WorktreeRef,
+        view: String,
+        params: Params,
+    },
+    Session(SessionRef),
+    /// Opened outside Gasho: an https or http URL ([`Target::url`]).
     Url(String),
+    /// A screen of Gasho's own, by its name.
+    Gasho(String),
 }
 
 impl Target {
     /// The URL to open, of one that may be.
     pub fn url(&self) -> Option<&str> {
-        let Target::Url(url) = self;
-        let https = url.get(..8).is_some_and(|start| start.eq_ignore_ascii_case("https://"));
-        https.then_some(url.as_str())
+        let Target::Url(url) = self else { return None };
+        let starts = |with: &str| (url.get(..with.len())).is_some_and(|start| start.eq_ignore_ascii_case(with));
+        (starts("https://") || starts("http://")).then_some(url.as_str())
+    }
+
+    /// Whether there is somewhere to go: anywhere but a URL that is not opened.
+    pub fn leads(&self) -> bool {
+        !matches!(self, Target::Url(_)) || self.url().is_some()
     }
 }
 
@@ -149,12 +221,29 @@ pub enum Press {
     Copy(String),
 }
 
+/// What the person is asked before a press does anything.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Confirm {
+    pub text: String,
+    pub detail: Option<String>,
+    /// The label of the button that goes on: that of the part without.
+    pub button: Option<String>,
+}
+
+/// A key that presses a button while the view shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shortcut {
+    pub key: String,
+    /// How long it has to be held, ms: 0 for at once.
+    pub hold_ms: u32,
+}
+
 /// One of Gasho's icons, by its name ([`ICONS`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Icon {
     pub name: String,
-    /// The color of the text around it (none), or of a tone.
-    pub tone: Option<Tone>,
+    /// Of a tone; a neutral one is as muted as an ornament.
+    pub tone: Tone,
     /// What it says as it is pointed at; an ornament without.
     pub label: Option<String>,
 }
@@ -166,15 +255,20 @@ pub struct MenuItem {
     pub icon: Option<String>,
     /// A second line: what it does, or why it is disabled.
     pub hint: Option<String>,
+    /// Whether it is on, of one of several to choose from.
+    pub checked: Option<bool>,
     pub danger: bool,
     pub disabled: bool,
+    pub confirm: Option<Confirm>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum MenuEntry {
-    Item(MenuItem),
+    Item(Box<MenuItem>),
     /// Over the items after it.
     Heading(String),
+    /// A line that is not pressed.
+    Text(String, Tone),
     Divider,
 }
 
@@ -192,8 +286,10 @@ impl MenuEntry {
 pub struct Tab {
     pub id: String,
     pub label: String,
+    pub icon: Option<Icon>,
     pub badge: Option<String>,
-    pub child: NodeId,
+    /// None while it is not the one shown: its part gives it once it is told that it is.
+    pub child: Option<NodeId>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -206,6 +302,14 @@ pub struct Column {
 pub struct BoardColumn {
     pub id: String,
     pub title: String,
+    pub icon: Option<Icon>,
+    /// What it is for, shown as its title is pointed at.
+    pub hint: Option<String>,
+    /// The number after its title, where it is not that of its cards.
+    pub count: Option<u32>,
+    /// How wide it is until the person changes it.
+    pub width: Option<u32>,
+    pub trailing: Vec<NodeId>,
     pub cards: Vec<NodeId>,
 }
 
@@ -213,9 +317,59 @@ pub struct BoardColumn {
 pub struct SelectOption {
     pub value: String,
     pub label: String,
+    pub hint: Option<String>,
+    /// The options of one follow each other, under its name.
+    pub group: Option<String>,
+    pub disabled: bool,
 }
 
-/// A part of a view (WIT `parts.part`), as this app draws it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PickerOption {
+    pub value: String,
+    pub label: String,
+    pub hint: Option<String>,
+    pub group: Option<String>,
+    pub icon: Option<String>,
+    /// A small round picture.
+    pub image: Option<String>,
+    /// A dot of this color ("#d73a4a").
+    pub color: Option<String>,
+    pub checked: bool,
+    pub disabled: bool,
+}
+
+/// A button that opens a list to search and pick from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Picker {
+    pub label: String,
+    pub icon: Option<String>,
+    pub style: ButtonStyle,
+    pub tooltip: Option<String>,
+    pub disabled: bool,
+    pub placeholder: Option<String>,
+    pub options: Vec<PickerOption>,
+    pub multiple: bool,
+    pub on_pick: String,
+    pub on_search: Option<String>,
+    pub on_open: Option<String>,
+    pub on_create: Option<String>,
+    pub busy: bool,
+    pub more: bool,
+    pub error: Option<String>,
+}
+
+/// A button of a form that sends it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Submit {
+    pub label: String,
+    pub action: String,
+    pub style: ButtonStyle,
+    pub icon: Option<String>,
+    pub disabled: bool,
+    pub confirm: Option<Confirm>,
+}
+
+/// A part of a view (WIT `parts-2.part`), as this app draws it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Part {
     Stack {
@@ -225,13 +379,35 @@ pub enum Part {
         spread: bool,
         children: Vec<NodeId>,
     },
+    /// Two parts side by side, `side` the narrower one.
+    Split {
+        main: NodeId,
+        side: NodeId,
+        side_first: bool,
+        side_width: Option<u32>,
+        /// The least width of the main part: with less beside its side, the place is narrow.
+        main_width: Option<u32>,
+        narrow: SplitNarrow,
+    },
     Scroll {
         max_height: Option<u32>,
+        /// Shows its end first, and stays there as it grows.
+        follow_end: bool,
         child: NodeId,
     },
     Section {
         title: String,
+        icon: Option<Icon>,
         trailing: Vec<NodeId>,
+        children: Vec<NodeId>,
+    },
+    Card {
+        tone: Tone,
+        press: Option<Press>,
+        /// In place of `press`: the menu or the popover that a press on it opens.
+        menu: Option<NodeId>,
+        selected: bool,
+        tooltip: Option<String>,
         children: Vec<NodeId>,
     },
     Divider,
@@ -242,22 +418,44 @@ pub enum Part {
         max_lines: Option<u32>,
         selectable: bool,
     },
-    Markdown(String),
+    Markdown {
+        text: String,
+        /// Images shown in place of others in the text, and links that do something else than open their URL: by the
+        /// URL there.
+        images: Vec<(String, String)>,
+        links: Vec<(String, Press)>,
+        /// The person can check the items of its task lists, which this action tells.
+        on_task: Option<String>,
+    },
     Code {
         text: String,
         language: Option<String>,
         max_lines: Option<u32>,
+        /// The lines shown are the last ones.
+        from_end: bool,
+        /// Lines set off, by their place in the whole text.
+        tones: Vec<(u32, Tone)>,
     },
     Diff(String),
     Image {
         src: String,
         alt: String,
         max_width: Option<u32>,
+        round: bool,
+        press: Option<Press>,
     },
     Badge {
         label: String,
         tone: Tone,
         icon: Option<String>,
+        /// A small round picture before the label.
+        image: Option<String>,
+        /// In place of its tone ("#d73a4a").
+        color: Option<String>,
+        tooltip: Option<String>,
+        press: Option<Press>,
+        /// Shows a × that sends this action.
+        on_remove: Option<String>,
     },
     Icon(Icon),
     Time {
@@ -267,16 +465,21 @@ pub enum Part {
     Progress {
         label: Option<String>,
         value: Option<f32>,
+        tone: Tone,
     },
     Empty {
         title: String,
         body: Option<String>,
-        action: Option<NodeId>,
+        icon: Option<Icon>,
+        actions: Vec<NodeId>,
     },
     Callout {
         tone: Tone,
+        /// That of its tone without; one of no name is none.
+        icon: Option<Icon>,
         title: Option<String>,
-        body: String,
+        body: Option<String>,
+        children: Vec<NodeId>,
         actions: Vec<NodeId>,
     },
     Button {
@@ -286,19 +489,39 @@ pub enum Part {
         icon: Option<String>,
         /// Shown as it is pointed at; of a disabled one, why.
         tooltip: Option<String>,
+        badge: Option<String>,
+        /// Whether it is on, of one that turns something on and off.
+        pressed: Option<bool>,
+        /// What it asked for is still going on.
+        busy: bool,
         disabled: bool,
-        confirm: Option<String>,
+        confirm: Option<Confirm>,
+        shortcut: Option<Shortcut>,
     },
     Link {
         label: String,
+        icon: Option<String>,
         press: Press,
     },
     Menu {
         label: String,
         icon: Option<String>,
+        style: ButtonStyle,
         tooltip: Option<String>,
         disabled: bool,
         entries: Vec<MenuEntry>,
+    },
+    Picker(Box<Picker>),
+    /// A button that opens a small window beside it, with parts in it.
+    Popover {
+        label: String,
+        icon: Option<String>,
+        style: ButtonStyle,
+        tooltip: Option<String>,
+        disabled: bool,
+        on_open: Option<String>,
+        stay_open: bool,
+        children: Vec<NodeId>,
     },
     Tabs {
         tabs: Vec<Tab>,
@@ -308,15 +531,30 @@ pub enum Part {
     Disclosure {
         summary: String,
         icon: Option<Icon>,
-        open: bool,
+        image: Option<String>,
         /// At the end of the summary, also while it is closed.
         trailing: Vec<NodeId>,
+        open: bool,
+        on_toggle: Option<String>,
         children: Vec<NodeId>,
     },
-    Form {
-        action: String,
-        submit_label: String,
+    /// Open over the whole app for as long as it is in the tree.
+    Dialog {
+        title: String,
+        wide: bool,
         children: Vec<NodeId>,
+        actions: Vec<NodeId>,
+        on_close: Option<String>,
+    },
+    Form {
+        children: Vec<NodeId>,
+        submits: Vec<Submit>,
+        trailing: Vec<NodeId>,
+        submit_on: SubmitOn,
+        disabled: bool,
+        busy: bool,
+        /// What was sent goes from its fields once it was taken.
+        reset: bool,
     },
     Field {
         name: String,
@@ -324,13 +562,26 @@ pub enum Part {
         kind: FieldKind,
         value: String,
         placeholder: Option<String>,
+        hint: Option<String>,
+        error: Option<String>,
+        /// In UTF-16 units.
+        max_length: Option<u32>,
+        min: Option<f64>,
+        max: Option<f64>,
+        disabled: bool,
+        autofocus: bool,
+        keep_draft: bool,
         on_change: Option<String>,
+        on_edit: Option<String>,
     },
     Select {
         name: String,
         label: String,
         options: Vec<SelectOption>,
         value: String,
+        hint: Option<String>,
+        error: Option<String>,
+        disabled: bool,
         on_change: Option<String>,
     },
     Checkbox {
@@ -338,16 +589,27 @@ pub enum Part {
         label: String,
         checked: bool,
         switch: bool,
+        hint: Option<String>,
+        disabled: bool,
         on_change: Option<String>,
     },
     Rows(Vec<NodeId>),
     Row {
+        icon: Option<Icon>,
         title: String,
+        /// A long title goes on in the next lines.
+        wrap: bool,
         subtitle: Option<String>,
-        icon: Option<String>,
+        /// Under the title, one after the other.
+        meta: Vec<NodeId>,
         trailing: Vec<NodeId>,
+        /// Under all that.
+        children: Vec<NodeId>,
         press: Option<Press>,
+        /// In place of `press`, as that of a card.
+        menu: Option<NodeId>,
         selected: bool,
+        tooltip: Option<String>,
     },
     Table {
         columns: Vec<Column>,
@@ -357,129 +619,52 @@ pub enum Part {
         columns: Vec<BoardColumn>,
         on_move: Option<String>,
     },
-    Terminal(SessionRef),
+    Terminal {
+        session: SessionRef,
+        on_exit: Option<String>,
+    },
     Transcript(SessionRef),
     MessageInput {
         session: SessionRef,
         placeholder: Option<String>,
+        /// Shows its buttons that pick the model and the effort level.
+        pickers: bool,
+        autofocus: bool,
+        on_sent: Option<String>,
     },
     Group {
         id: String,
         title: String,
-        icon: Option<String>,
+        icon: Option<Icon>,
         collapsed: bool,
         children: Vec<NodeId>,
         on_drop: Option<String>,
     },
     SessionItem(SessionRef),
     WorktreeItem(WorktreeRef),
-    /// A part of a newer revision (its tag), or one whose value is not of revision 1's shape.
+    WorktreeTab {
+        view: String,
+        params: Params,
+        label: String,
+        icon: Option<Icon>,
+        badge: Option<String>,
+        tooltip: Option<String>,
+    },
+    /// A part of a newer revision (its tag), or one whose value is not of its revision's shape.
     Unknown(String),
 }
 
-/// The names of Gasho's icons a plugin may use, as gasho-web draws them (its `plugins/tree/icons.tsx`).
-pub const ICONS: [&str; 62] = [
-    "alert-triangle",
-    "archive",
-    "arrow-down",
-    "arrow-left",
-    "arrow-right",
-    "arrow-up",
-    "bell",
-    "book-open",
-    "bot",
-    "bug",
-    "calendar",
-    "check",
-    "chevron-down",
-    "chevron-right",
-    "circle-check",
-    "circle-x",
-    "clipboard",
-    "clock",
-    "code",
-    "copy",
-    "download",
-    "ellipsis",
-    "external-link",
-    "eye",
-    "file",
-    "file-text",
-    "filter",
-    "flag",
-    "folder",
-    "git-branch",
-    "git-commit",
-    "git-merge",
-    "git-pull-request",
-    "globe",
-    "heart",
-    "home",
-    "info",
-    "link",
-    "list",
-    "lock",
-    "message-square",
-    "minus",
-    "pencil",
-    "pin",
-    "play",
-    "plus",
-    "refresh",
-    "refresh-cw",
-    "search",
-    "send",
-    "settings",
-    "sparkles",
-    "square",
-    "star",
-    "tag",
-    "terminal",
-    "trash",
-    "upload",
-    "user",
-    "warning",
-    "x",
-    "zap",
-];
-
-/// The tags of revision 1's parts, in WIT's order.
-pub const PARTS: [&str; 34] = [
-    "stack",
-    "scroll",
-    "section",
-    "divider",
-    "text",
-    "markdown",
-    "code",
-    "diff",
-    "image",
-    "badge",
-    "icon",
-    "time",
-    "progress",
-    "empty",
-    "callout",
-    "button",
-    "link",
-    "menu",
-    "tabs",
-    "disclosure",
-    "form",
-    "field",
-    "select",
-    "checkbox",
-    "rows",
-    "row",
-    "table",
-    "board",
-    "terminal",
-    "transcript",
-    "message-input",
-    "group",
-    "session-item",
-    "worktree-item",
-];
+/// What a view says over its tree (WIT `parts-2.view-header`).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Header {
+    pub title: String,
+    pub subtitle: Option<String>,
+    pub icon: Option<Icon>,
+    /// Where its way back leads.
+    pub back: Option<Target>,
+    /// At its end: buttons, a menu, a time.
+    pub actions: Vec<NodeId>,
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Node {
@@ -487,437 +672,218 @@ pub struct Node {
     pub key: Option<String>,
 }
 
-/// A view's tree: the last node is the root; a part holds only nodes before it, each at most once.
+/// A view's tree: a part holds only nodes before it, each at most once.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Tree {
+    /// The last one is the root, unless it is one of the header's.
     pub nodes: Vec<Node>,
-    /// By node: what its state is kept by ([`Tree::state_key`]), and the node that holds it.
+    /// Of which revision its parts are.
+    pub revision: u32,
+    pub header: Option<Header>,
+    /// The view is as high as its place, which does not scroll.
+    pub fill: bool,
+    /// By node: what its state is kept by ([`Tree::state_key`]), the node that holds it, and whether it takes the height
+    /// that is left ([`Tree::is_tall`]).
     keys: Vec<String>,
     parents: Vec<Option<NodeId>>,
+    tall: Vec<bool>,
     by_key: HashMap<String, NodeId>,
 }
 
-/// Why a tree cannot be drawn.
-pub const BAD_TREE: &str = "画面の木の形が正しくありません。";
-
-fn s(v: &Value, k: &str) -> String {
-    v.get(k).and_then(Value::as_str).unwrap_or_default().to_owned()
-}
-
-fn opt_s(v: &Value, k: &str) -> Option<String> {
-    v.get(k).and_then(Value::as_str).map(str::to_owned)
-}
-
-fn b(v: &Value, k: &str) -> bool {
-    v.get(k).and_then(Value::as_bool).unwrap_or_default()
-}
-
-fn opt_u32(v: &Value, k: &str) -> Option<u32> {
-    v.get(k).and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok())
-}
-
-fn ids(v: Option<&Value>) -> Option<Vec<NodeId>> {
-    v?.as_array()?
-        .iter()
-        .map(|n| n.as_u64().and_then(|n| usize::try_from(n).ok()))
-        .collect()
-}
-
-fn ids_of(v: &Value, k: &str) -> Option<Vec<NodeId>> {
-    match v.get(k) {
-        None | Some(Value::Null) => Some(Vec::new()),
-        some => ids(some),
-    }
-}
-
-fn id_of(v: &Value, k: &str) -> Option<NodeId> {
-    v.get(k)?.as_u64().and_then(|n| usize::try_from(n).ok())
-}
-
-fn tone(v: &Value) -> Tone {
-    match v.get("tone").and_then(Value::as_str) {
-        Some("accent") => Tone::Accent,
-        Some("success") => Tone::Success,
-        Some("warning") => Tone::Warning,
-        Some("danger") => Tone::Danger,
-        _ => Tone::Neutral,
-    }
-}
-
-fn icon(name: &str) -> Icon {
-    Icon {
-        name: name.to_owned(),
-        tone: None,
-        label: None,
-    }
-}
-
-fn session_ref(v: &Value) -> SessionRef {
-    SessionRef {
-        machine: s(v, "machine"),
-        session_id: s(v, "sessionId"),
-    }
-}
-
-/// The part of `tag` with the value `val`; none when the value is not of its shape.
-fn part_of(tag: &str, val: &Value) -> Option<Part> {
-    Some(match tag {
-        "stack" => Part::Stack {
-            row: val.get("direction").and_then(Value::as_str) == Some("row"),
-            gap: match val.get("gap").and_then(Value::as_str) {
-                Some("none") => Gap::None,
-                Some("small") => Gap::Small,
-                Some("large") => Gap::Large,
-                _ => Gap::Medium,
-            },
-            align: match val.get("align").and_then(Value::as_str) {
-                Some("start") => Align::Start,
-                Some("center") => Align::Center,
-                Some("end") => Align::End,
-                _ => Align::Stretch,
-            },
-            spread: b(val, "spread"),
-            children: ids_of(val, "children")?,
-        },
-        "scroll" => Part::Scroll {
-            max_height: opt_u32(val, "maxHeight"),
-            child: id_of(val, "child")?,
-        },
-        "section" => Part::Section {
-            title: s(val, "title"),
-            trailing: ids_of(val, "trailing")?,
-            children: ids_of(val, "children")?,
-        },
-        "divider" => Part::Divider,
-        "text" => Part::Text {
-            text: s(val, "text"),
-            style: match val.get("style").and_then(Value::as_str) {
-                Some("muted") => TextStyle::Muted,
-                Some("strong") => TextStyle::Strong,
-                Some("small") => TextStyle::Small,
-                Some("heading") => TextStyle::Heading,
-                _ => TextStyle::Normal,
-            },
-            tone: tone(val),
-            max_lines: opt_u32(val, "maxLines"),
-            selectable: b(val, "selectable"),
-        },
-        "markdown" => Part::Markdown(val.as_str()?.to_owned()),
-        "code" => Part::Code {
-            text: s(val, "text"),
-            language: opt_s(val, "language"),
-            max_lines: opt_u32(val, "maxLines"),
-        },
-        "diff" => Part::Diff(val.as_str()?.to_owned()),
-        "image" => Part::Image {
-            src: s(val, "src"),
-            alt: s(val, "alt"),
-            max_width: opt_u32(val, "maxWidth"),
-        },
-        "badge" => Part::Badge {
-            label: s(val, "label"),
-            tone: tone(val),
-            icon: opt_s(val, "icon"),
-        },
-        "icon" => Part::Icon(icon(val.as_str()?)),
-        "time" => Part::Time {
-            at: val.get("at")?.as_u64()?,
-            format: match val.get("format").and_then(Value::as_str) {
-                Some("date") => TimeFormat::Date,
-                Some("date-time") => TimeFormat::DateTime,
-                Some("time-of-day") => TimeFormat::TimeOfDay,
-                _ => TimeFormat::Relative,
-            },
-        },
-        "progress" => Part::Progress {
-            label: opt_s(val, "label"),
-            value: val.get("value").and_then(Value::as_f64).map(|v| v as f32),
-        },
-        "empty" => Part::Empty {
-            title: s(val, "title"),
-            body: opt_s(val, "body"),
-            action: id_of(val, "action"),
-        },
-        "callout" => Part::Callout {
-            tone: tone(val),
-            title: opt_s(val, "title"),
-            body: s(val, "body"),
-            actions: ids_of(val, "actions")?,
-        },
-        "button" => Part::Button {
-            label: s(val, "label"),
-            press: Press::Action(s(val, "action")),
-            style: match val.get("style").and_then(Value::as_str) {
-                Some("primary") => ButtonStyle::Primary,
-                Some("ghost") => ButtonStyle::Ghost,
-                Some("danger") => ButtonStyle::Danger,
-                _ => ButtonStyle::Secondary,
-            },
-            icon: opt_s(val, "icon"),
-            tooltip: None,
-            disabled: b(val, "disabled"),
-            confirm: opt_s(val, "confirm"),
-        },
-        "link" => Part::Link {
-            label: s(val, "label"),
-            press: Press::Open(Target::Url(s(val, "url"))),
-        },
-        "menu" => Part::Menu {
-            label: s(val, "label"),
-            icon: opt_s(val, "icon"),
-            tooltip: None,
-            disabled: false,
-            entries: val
-                .get("items")
-                .and_then(Value::as_array)
-                .map(|items| {
-                    items
-                        .iter()
-                        .map(|i| {
-                            MenuEntry::Item(MenuItem {
-                                label: s(i, "label"),
-                                press: Press::Action(s(i, "action")),
-                                icon: opt_s(i, "icon"),
-                                hint: None,
-                                danger: b(i, "danger"),
-                                disabled: b(i, "disabled"),
-                            })
-                        })
-                        .collect()
-                })
-                .unwrap_or_default(),
-        },
-        "tabs" => Part::Tabs {
-            tabs: val
-                .get("tabs")?
-                .as_array()?
-                .iter()
-                .map(|t| {
-                    Some(Tab {
-                        id: s(t, "id"),
-                        label: s(t, "label"),
-                        badge: opt_s(t, "badge"),
-                        child: id_of(t, "child")?,
-                    })
-                })
-                .collect::<Option<_>>()?,
-            selected: s(val, "selected"),
-            on_change: opt_s(val, "onChange"),
-        },
-        "disclosure" => Part::Disclosure {
-            summary: s(val, "summary"),
-            icon: None,
-            open: b(val, "open"),
-            trailing: Vec::new(),
-            children: ids_of(val, "children")?,
-        },
-        "form" => Part::Form {
-            action: s(val, "action"),
-            submit_label: s(val, "submitLabel"),
-            children: ids_of(val, "children")?,
-        },
-        "field" => Part::Field {
-            name: s(val, "name"),
-            label: s(val, "label"),
-            kind: match val.get("kind").and_then(Value::as_str) {
-                Some("multiline") => FieldKind::Multiline,
-                Some("number") => FieldKind::Number,
-                Some("search") => FieldKind::Search,
-                _ => FieldKind::Text,
-            },
-            value: s(val, "value"),
-            placeholder: opt_s(val, "placeholder"),
-            on_change: opt_s(val, "onChange"),
-        },
-        "select" => Part::Select {
-            name: s(val, "name"),
-            label: s(val, "label"),
-            options: val
-                .get("options")
-                .and_then(Value::as_array)
-                .map(|o| {
-                    o.iter()
-                        .map(|o| SelectOption {
-                            value: s(o, "value"),
-                            label: s(o, "label"),
-                        })
-                        .collect()
-                })
-                .unwrap_or_default(),
-            value: s(val, "value"),
-            on_change: opt_s(val, "onChange"),
-        },
-        "checkbox" => Part::Checkbox {
-            name: s(val, "name"),
-            label: s(val, "label"),
-            checked: b(val, "checked"),
-            switch: b(val, "switch"),
-            on_change: opt_s(val, "onChange"),
-        },
-        "rows" => Part::Rows(ids(Some(val))?),
-        "row" => Part::Row {
-            title: s(val, "title"),
-            subtitle: opt_s(val, "subtitle"),
-            icon: opt_s(val, "icon"),
-            trailing: ids_of(val, "trailing")?,
-            press: opt_s(val, "action").map(Press::Action),
-            selected: b(val, "selected"),
-        },
-        "table" => Part::Table {
-            columns: val
-                .get("columns")
-                .and_then(Value::as_array)
-                .map(|c| {
-                    c.iter()
-                        .map(|c| Column {
-                            label: s(c, "label"),
-                            numeric: b(c, "numeric"),
-                        })
-                        .collect()
-                })
-                .unwrap_or_default(),
-            rows: val
-                .get("rows")?
-                .as_array()?
-                .iter()
-                .map(|r| ids(Some(r)))
-                .collect::<Option<_>>()?,
-        },
-        "board" => Part::Board {
-            columns: val
-                .get("columns")?
-                .as_array()?
-                .iter()
-                .map(|c| {
-                    Some(BoardColumn {
-                        id: s(c, "id"),
-                        title: s(c, "title"),
-                        cards: ids_of(c, "cards")?,
-                    })
-                })
-                .collect::<Option<_>>()?,
-            on_move: opt_s(val, "onMove"),
-        },
-        "terminal" => Part::Terminal(session_ref(val)),
-        "transcript" => Part::Transcript(session_ref(val)),
-        "message-input" => Part::MessageInput {
-            session: session_ref(val.get("session")?),
-            placeholder: opt_s(val, "placeholder"),
-        },
-        "group" => Part::Group {
-            id: s(val, "id"),
-            title: s(val, "title"),
-            icon: opt_s(val, "icon"),
-            collapsed: b(val, "collapsed"),
-            children: ids_of(val, "children")?,
-            on_drop: opt_s(val, "onDrop"),
-        },
-        "session-item" => Part::SessionItem(session_ref(val)),
-        "worktree-item" => Part::WorktreeItem(WorktreeRef {
-            machine: s(val, "machine"),
-            path: s(val, "path"),
-        }),
-        _ => return None,
-    })
-}
+/// How deep the nodes of a tree of revision 2 are at most.
+const DEEPEST: usize = 64;
 
 impl Part {
-    /// The nodes it holds, in the order they are drawn.
-    pub fn children(&self) -> Vec<NodeId> {
+    /// The nodes it holds, each with its place there, in the order they are drawn.
+    fn held(&self) -> Vec<(NodeId, Spot<'_>)> {
+        fn all<'a>(ids: &'a [NodeId], spot: Spot<'a>) -> impl Iterator<Item = (NodeId, Spot<'a>)> + 'a {
+            ids.iter().map(move |&id| (id, spot))
+        }
+        let end = Spot::Named("end");
+        let menu = Spot::Named("menu");
         match self {
             Part::Stack { children, .. }
-            | Part::Form { children, .. }
+            | Part::Popover { children, .. }
             | Part::Group { children, .. }
-            | Part::Rows(children) => children.clone(),
-            Part::Scroll { child, .. } => vec![*child],
+            | Part::Rows(children)
+            | Part::Empty { actions: children, .. } => all(children, Spot::Own).collect(),
+            Part::Split { main, side, .. } => vec![(*main, Spot::Named("main")), (*side, Spot::Named("side"))],
+            Part::Scroll { child, .. } => vec![(*child, Spot::Own)],
             Part::Section { trailing, children, .. } | Part::Disclosure { trailing, children, .. } => {
-                trailing.iter().chain(children).copied().collect()
+                all(trailing, end).chain(all(children, Spot::Own)).collect()
             }
-            Part::Empty { action, .. } => action.iter().copied().collect(),
-            Part::Callout { actions, .. } => actions.clone(),
-            Part::Tabs { tabs, .. } => tabs.iter().map(|t| t.child).collect(),
-            Part::Row { trailing, .. } => trailing.clone(),
-            Part::Table { rows, .. } => rows.iter().flatten().copied().collect(),
-            Part::Board { columns, .. } => columns.iter().flat_map(|c| c.cards.iter().copied()).collect(),
+            Part::Card {
+                menu: opened, children, ..
+            } => (opened.iter().map(|&id| (id, menu)))
+                .chain(all(children, Spot::Own))
+                .collect(),
+            Part::Callout { children, actions, .. } | Part::Dialog { children, actions, .. } => {
+                all(children, Spot::Own).chain(all(actions, end)).collect()
+            }
+            Part::Tabs { tabs, .. } => (tabs.iter())
+                .filter_map(|tab| Some((tab.child?, Spot::In(&tab.id))))
+                .collect(),
+            Part::Form { children, trailing, .. } => all(children, Spot::Own).chain(all(trailing, end)).collect(),
+            Part::Row {
+                menu: opened,
+                meta,
+                trailing,
+                children,
+                ..
+            } => (opened.iter().map(|&id| (id, menu)))
+                .chain(all(meta, Spot::Named("meta")))
+                .chain(all(trailing, end))
+                .chain(all(children, Spot::Own))
+                .collect(),
+            Part::Table { rows, .. } => (rows.iter()).flat_map(|row| all(row, Spot::Own)).collect(),
+            Part::Board { columns, .. } => (columns.iter())
+                .flat_map(|column| {
+                    all(&column.trailing, Spot::EndOf(&column.id)).chain(all(&column.cards, Spot::In(&column.id)))
+                })
+                .collect(),
             _ => Vec::new(),
         }
+    }
+
+    /// The nodes it holds, in the order they are drawn.
+    pub fn children(&self) -> Vec<NodeId> {
+        self.held().into_iter().map(|(id, _)| id).collect()
+    }
+
+    /// Whether what it holds can take the height that is left in it.
+    fn passes_height(&self) -> bool {
+        matches!(
+            self,
+            Part::Split { .. } | Part::Tabs { .. } | Part::Stack { row: false, .. }
+        )
+    }
+
+    /// Whether it takes the height that is left where it is, whatever it holds.
+    fn takes_height(&self) -> bool {
+        matches!(
+            self,
+            Part::Scroll { max_height: None, .. }
+                | Part::Terminal { .. }
+                | Part::Transcript(_)
+                | Part::Board { .. }
+                | Part::Split { .. }
+        )
     }
 }
 
 impl Tree {
-    /// The tree of `v` (protocol's `PluginTree`): its nodes whose parts this app does not draw are [`Part::Unknown`].
-    /// An error when it is not a tree whose parts hold only nodes before them, each at most once.
+    /// The tree of `v` (protocol's `PluginTree`), whose parts are of revision 1: [`Tree::read`].
     pub fn from_json(v: &Value) -> Result<Tree, String> {
+        Tree::read(v, 1)
+    }
+
+    /// The tree of `v`, whose parts are of `revision`: its nodes whose parts this app does not draw are
+    /// [`Part::Unknown`]. An error when it is not a tree whose parts hold only nodes before them, each at most once.
+    pub fn read(v: &Value, revision: u32) -> Result<Tree, String> {
         let nodes = v.get("nodes").and_then(Value::as_array).ok_or(BAD_TREE)?;
         let nodes: Vec<Node> = nodes
             .iter()
-            .map(|n| {
-                let part = n.get("part");
-                let tag = part
-                    .and_then(|p| p.get("tag"))
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                let val = part.and_then(|p| p.get("val")).unwrap_or(&Value::Null);
-                Node {
-                    part: part_of(tag, val).unwrap_or_else(|| Part::Unknown(tag.to_owned())),
-                    key: n.get("key").and_then(Value::as_str).map(str::to_owned),
-                }
+            .map(|n| Node {
+                part: Part::read(n.get("part").unwrap_or(&Value::Null), revision),
+                key: n.get("key").and_then(Value::as_str).map(str::to_owned),
             })
             .collect();
+        let header = match v.get("header") {
+            Some(header @ Value::Object(_)) if revision >= 2 => Some(Header::read(header).ok_or(BAD_TREE)?),
+            _ => None,
+        };
+        let fill = revision >= 2 && v.get("fill").and_then(Value::as_bool).unwrap_or_default();
         let mut parents = vec![None; nodes.len()];
+        // What each node takes at most of the height that is left, if it is where it can.
+        let mut could = Vec::with_capacity(nodes.len());
         for (i, node) in nodes.iter().enumerate() {
-            for c in node.part.children() {
+            let children = node.part.children();
+            for &c in &children {
                 if c >= i || parents[c].is_some() {
                     return Err(BAD_TREE.into());
                 }
                 parents[c] = Some(i);
             }
+            could.push(node.part.takes_height() || node.part.passes_height() && children.iter().any(|&c| could[c]));
         }
-        let mut by_key = HashMap::with_capacity(nodes.len());
-        let mut keys = Vec::with_capacity(nodes.len());
-        // How many of each key there were, to go on from.
-        let mut times: HashMap<String, usize> = HashMap::new();
-        for (i, node) in nodes.iter().enumerate() {
-            let named = match &node.key {
-                Some(key) => format!("k:{key}"),
-                None => format!("#{i}"),
-            };
-            // Two of the same key, which a plugin is not to give, are kept apart all the same.
-            let mut key = named.clone();
-            if by_key.contains_key(&key) {
-                let before = times.entry(named.clone()).or_default();
-                while by_key.contains_key(&key) {
-                    *before += 1;
-                    key = format!("{named} {before}");
+        let actions: &[NodeId] = match &header {
+            Some(header) => &header.actions,
+            None => &[],
+        };
+        let mut in_header = HashSet::new();
+        if (actions.iter()).any(|&at| at >= nodes.len() || parents[at].is_some() || !in_header.insert(at)) {
+            return Err(BAD_TREE.into());
+        }
+        let root = nodes.len().checked_sub(1).filter(|root| !in_header.contains(root));
+        let mut depth = vec![1; nodes.len()];
+        let mut tall = vec![false; nodes.len()];
+        for at in (0..nodes.len()).rev() {
+            // Whether it is where it can take the height that is left.
+            let can = match parents[at] {
+                Some(holder) => {
+                    depth[at] = depth[holder] + 1;
+                    tall[holder] && nodes[holder].part.passes_height()
                 }
+                None => fill && root == Some(at),
+            };
+            if revision >= 2 && depth[at] > DEEPEST {
+                return Err(BAD_TREE.into());
             }
-            by_key.insert(key.clone(), i);
-            keys.push(key);
+            tall[at] = can && could[at];
         }
+        let mut names = Names::new(&nodes);
+        if let Some(root) = root {
+            names.name(root, "root");
+        }
+        for (i, &at) in actions.iter().enumerate() {
+            names.name(at, &format!("header {i}"));
+        }
+        // Those that nothing holds are not drawn.
+        for at in (0..nodes.len()).filter(|&at| parents[at].is_none() && root != Some(at) && !in_header.contains(&at)) {
+            names.name(at, &format!("#{at}"));
+        }
+        let Names { keys, by_key, .. } = names;
         Ok(Tree {
-            nodes,
+            revision,
+            header,
+            fill,
             keys,
             parents,
+            tall,
             by_key,
+            nodes,
         })
     }
 
-    /// What the button `id` asks the person before its event is sent (its `confirm`): none for one that does not ask,
-    /// that asks nothing, or that cannot be pressed.
-    pub fn confirm_of(&self, id: NodeId) -> Option<&str> {
-        match self.nodes.get(id).map(|n| &n.part) {
-            Some(Part::Button {
-                confirm: Some(text),
-                disabled: false,
-                ..
-            }) if !text.is_empty() => Some(text),
+    /// What the button `id`, or the item `item` of the menu `id`, asks the person before it does anything: none for one
+    /// that does not ask, that asks nothing, or that cannot be pressed.
+    pub fn confirm_of(&self, id: NodeId, item: Option<usize>) -> Option<&Confirm> {
+        self.press_of(id, item)?;
+        let confirm = match (self.part(id)?, item) {
+            (Part::Button { confirm, .. }, None) => confirm.as_ref(),
+            (Part::Menu { entries, .. }, Some(at)) => entries.get(at)?.item()?.confirm.as_ref(),
             _ => None,
-        }
+        };
+        confirm.filter(|confirm| !confirm.text.is_empty())
     }
 
-    /// The root: the last node.
+    /// The root: the last node, unless there is a header and nothing below it.
     pub fn root(&self) -> Option<NodeId> {
-        self.nodes.len().checked_sub(1)
+        let last = self.nodes.len().checked_sub(1)?;
+        let in_header = (self.header.as_ref()).is_some_and(|header| header.actions.contains(&last));
+        (!in_header).then_some(last)
+    }
+
+    /// Whether there is nothing in it to see: no header, and no part, or none but those that only lay out others.
+    pub fn is_empty(&self) -> bool {
+        let lays_out = |part: &Part| matches!(part, Part::Stack { .. } | Part::Scroll { .. } | Part::Rows(_));
+        self.header.is_none() && self.nodes.iter().all(|node| lays_out(&node.part))
+    }
+
+    /// The nodes that no other holds, of those drawn: those of the header, and the root.
+    pub fn tops(&self) -> Vec<NodeId> {
+        let header = self.header.iter().flat_map(|header| header.actions.iter().copied());
+        header.chain(self.root()).collect()
     }
 
     /// Whether there is nothing in it to see: no part, or none but those that only lay out others.
@@ -930,7 +896,8 @@ impl Tree {
         self.nodes.get(id).map(|n| &n.part)
     }
 
-    /// The name a node's state is kept by: its key, or else its place (which a tree that changes its shape moves).
+    /// The name a node's state is kept by: its key, among those of the nearest node with a key around it, or else its
+    /// place (which a tree that changes its shape moves).
     pub fn state_key(&self, id: NodeId) -> &str {
         self.keys.get(id).map_or("", String::as_str)
     }
@@ -938,6 +905,11 @@ impl Tree {
     /// The node kept by `key` ([`Tree::state_key`]).
     pub fn node_of(&self, key: &str) -> Option<NodeId> {
         self.by_key.get(key).copied()
+    }
+
+    /// Whether the node `id` takes the height that is left in a view as high as its place ([`Tree::fill`]).
+    pub fn is_tall(&self, id: NodeId) -> bool {
+        self.tall.get(id).copied().unwrap_or_default()
     }
 
     /// The nodes that hold `id`, the innermost first.
@@ -962,7 +934,7 @@ impl Tree {
     /// they are drawn. The others, of that session again or of another, show none.
     pub fn talk(&self) -> Option<Talk> {
         let mut talk: Option<Talk> = None;
-        for id in self.under(self.root()?) {
+        for id in self.tops().into_iter().flat_map(|top| self.under(top)) {
             let (session, input) = match &self.nodes[id].part {
                 Part::Transcript(session) => (session, false),
                 Part::MessageInput { session, .. } => (session, true),
@@ -1016,18 +988,26 @@ impl Tree {
             .find(|&at| matches!(self.nodes[at].part, Part::Form { .. }))
     }
 
-    /// What pressing the button, the link or the row `id` does (or the menu's entry `item`): none while it cannot be
-    /// pressed.
+    /// What pressing the node `id` does (or the menu's entry `item`): none while it cannot be pressed.
     pub fn press_of(&self, id: NodeId, item: Option<usize>) -> Option<&Press> {
         match (self.part(id)?, item) {
             (
                 Part::Button {
-                    press, disabled: false, ..
+                    press,
+                    disabled: false,
+                    busy: false,
+                    ..
                 }
                 | Part::Link { press, .. },
                 None,
             ) => Some(press),
-            (Part::Row { press, .. }, None) => press.as_ref(),
+            (
+                Part::Row { press, menu: None, .. }
+                | Part::Card { press, menu: None, .. }
+                | Part::Image { press, .. }
+                | Part::Badge { press, .. },
+                None,
+            ) => press.as_ref(),
             (
                 Part::Menu {
                     entries,
@@ -1038,6 +1018,20 @@ impl Tree {
             ) => entries.get(i)?.item().map(|item| &item.press),
             _ => None,
         }
+    }
+
+    /// The button `at` of the form `id`, while it can be pressed.
+    pub fn submit_of(&self, id: NodeId, at: usize) -> Option<&Submit> {
+        let Part::Form {
+            submits,
+            disabled: false,
+            busy: false,
+            ..
+        } = self.part(id)?
+        else {
+            return None;
+        };
+        submits.get(at).filter(|submit| !submit.disabled)
     }
 
     /// The nodes under `id` (itself included), in the order they are drawn.
@@ -1055,306 +1049,6 @@ impl Tree {
     }
 }
 
-/// What the person made of a view that the app keeps by itself across renders, by node ([`Tree::state_key`]): until the
-/// part gives another value than it gave before ([`ViewState::follow`]).
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct ViewState {
-    /// The tab shown, by tabs.
-    pub tabs: HashMap<String, String>,
-    /// Whether a disclosure is open, a group not collapsed, or the lines a code folds are shown.
-    pub open: HashMap<String, bool>,
-    /// The text typed in a field, or the option picked in a select.
-    pub texts: HashMap<String, String>,
-    /// Whether a checkbox is checked.
-    pub checks: HashMap<String, bool>,
-    /// The texts of a field its part was told of and has not given back yet, the last one last, each with how many
-    /// presses there were before it.
-    told: HashMap<String, VecDeque<(String, u64)>>,
-    /// How many presses (of a button, a row, a form) were sent to the part.
-    presses: u64,
-}
-
-/// The most texts of a field kept as told.
-const TOLD: usize = 32;
-
-/// The value a part gives a node that the person can change.
-#[derive(PartialEq)]
-enum Given<'a> {
-    Tab(&'a str),
-    Open(bool),
-    Text(&'a str),
-    Check(bool),
-}
-
-/// What `tree` gives the node kept by `key`.
-fn given_by<'a>(tree: &'a Tree, key: &str) -> Option<Given<'a>> {
-    given(tree.part(tree.node_of(key)?)?)
-}
-
-fn given(part: &Part) -> Option<Given<'_>> {
-    Some(match part {
-        Part::Tabs { selected, .. } => Given::Tab(selected),
-        Part::Disclosure { open, .. } => Given::Open(*open),
-        Part::Group { collapsed, .. } => Given::Open(!collapsed),
-        Part::Code { .. } => Given::Open(false),
-        Part::Field { value, .. } | Part::Select { value, .. } => Given::Text(value),
-        Part::Checkbox { checked, .. } => Given::Check(*checked),
-        _ => return None,
-    })
-}
-
-/// A `ui-event` (protocol's `PluginUiEvent`): what the person did, from the node of `key`.
-pub fn event(action: &str, key: Option<&str>, value: Value) -> Value {
-    let mut e = json!({"action": action, "value": value});
-    if let Some(key) = key {
-        e["key"] = key.into();
-    }
-    e
-}
-
-impl ViewState {
-    /// The part gave `new` in the place of `old`: a value it gives now and did not before takes the place of what the
-    /// person made of it, and so does what is kept of a node that is gone go. A text the part was told of and only gives
-    /// back is not another: what was typed after it stays.
-    pub fn follow(&mut self, old: &Tree, new: &Tree) {
-        let same = |key: &str| {
-            let now = given_by(new, key);
-            now.is_some() && given_by(old, key) == now
-        };
-        self.tabs.retain(|key, _| same(key));
-        self.open.retain(|key, _| same(key));
-        self.checks.retain(|key, _| same(key));
-        let told = &mut self.told;
-        self.texts.retain(|key, _| {
-            if same(key) {
-                return true;
-            }
-            let given_back = match given_by(new, key) {
-                Some(Given::Text(text)) => {
-                    (told.get(key)).and_then(|told| told.iter().rposition(|(said, _)| said == text))
-                }
-                _ => None,
-            };
-            if let (Some(at), Some(told)) = (given_back, told.get_mut(key)) {
-                told.drain(..=at);
-            }
-            given_back.is_some()
-        });
-        let texts = &self.texts;
-        self.told.retain(|key, _| texts.contains_key(key));
-    }
-
-    /// The tab `tabs` (the node `id`) shows: the one picked, or else the tree's, or the first where it has none of that
-    /// name.
-    pub fn tab(&self, tree: &Tree, id: NodeId) -> Option<String> {
-        let Some(Part::Tabs { tabs, selected, .. }) = tree.nodes.get(id).map(|n| &n.part) else {
-            return None;
-        };
-        let there = |tab: &&String| tabs.iter().any(|t| &t.id == *tab);
-        let picked = (self.tabs.get(tree.state_key(id)).filter(there)).or(Some(selected).filter(there));
-        picked.or(tabs.first().map(|t| &t.id)).cloned()
-    }
-
-    /// Picks `tab` of the tabs `id`: the event its `on-change` sends, if it has one.
-    pub fn pick_tab(&mut self, tree: &Tree, id: NodeId, tab: &str) -> Option<Value> {
-        self.tabs.insert(tree.state_key(id).to_owned(), tab.to_owned());
-        match tree.nodes.get(id).map(|n| &n.part) {
-            Some(Part::Tabs {
-                on_change: Some(action),
-                ..
-            }) => Some(event(
-                action,
-                tree.nodes[id].key.as_deref(),
-                json!({"tag": "text", "val": tab}),
-            )),
-            _ => None,
-        }
-    }
-
-    /// Whether the disclosure `id` is open (or the group `id` not collapsed, or all of the code `id` shown).
-    pub fn is_open(&self, tree: &Tree, id: NodeId) -> bool {
-        let given = matches!(tree.part(id).and_then(given), Some(Given::Open(true)));
-        self.open.get(tree.state_key(id)).copied().unwrap_or(given)
-    }
-
-    /// Opens or closes the disclosure (or group, or folded code) `id`: no event.
-    pub fn toggle(&mut self, tree: &Tree, id: NodeId) {
-        let open = self.is_open(tree, id);
-        self.open.insert(tree.state_key(id).to_owned(), !open);
-    }
-
-    /// The text of the field (or the value of the select) `id`: what was typed, or else the tree's.
-    pub fn text(&self, tree: &Tree, id: NodeId) -> String {
-        if let Some(t) = self.texts.get(tree.state_key(id)) {
-            return t.clone();
-        }
-        match tree.nodes.get(id).map(|n| &n.part) {
-            Some(Part::Field { value, .. } | Part::Select { value, .. }) => value.clone(),
-            _ => String::new(),
-        }
-    }
-
-    /// The text of the field `id` is now `text` (typed): no event. The one its `on-change` sends once the typing stops
-    /// is [`ViewState::change_event`].
-    pub fn type_text(&mut self, tree: &Tree, id: NodeId, text: &str) {
-        self.texts.insert(tree.state_key(id).to_owned(), text.to_owned());
-    }
-
-    /// The part is told of the text of the field `id` as it is now.
-    pub fn tell(&mut self, tree: &Tree, id: NodeId) {
-        let text = self.text(tree, id);
-        let told = self.told.entry(tree.state_key(id).to_owned()).or_default();
-        if told.len() == TOLD {
-            told.pop_front();
-        }
-        told.push_back((text, self.presses));
-    }
-
-    /// A press is sent to the part.
-    pub fn press_sent(&mut self) {
-        self.presses += 1;
-    }
-
-    /// The press sent last was answered: a text given from now on is what the part made of it, even one that was typed
-    /// before it.
-    pub fn press_answered(&mut self) {
-        let presses = self.presses;
-        self.told.retain(|_, told| {
-            told.retain(|(_, before)| *before == presses);
-            !told.is_empty()
-        });
-    }
-
-    /// The event the `on-change` of the field or select `id` sends with its text now, if it has one.
-    pub fn change_event(&self, tree: &Tree, id: NodeId) -> Option<Value> {
-        match tree.nodes.get(id).map(|n| &n.part) {
-            Some(
-                Part::Field {
-                    on_change: Some(action),
-                    ..
-                }
-                | Part::Select {
-                    on_change: Some(action),
-                    ..
-                },
-            ) => Some(event(
-                action,
-                tree.nodes[id].key.as_deref(),
-                json!({"tag": "text", "val": self.text(tree, id)}),
-            )),
-            _ => None,
-        }
-    }
-
-    /// Picks `value` of the select `id`: the event its `on-change` sends, if it has one.
-    pub fn pick(&mut self, tree: &Tree, id: NodeId, value: &str) -> Option<Value> {
-        self.type_text(tree, id, value);
-        self.tell(tree, id);
-        self.change_event(tree, id)
-    }
-
-    /// Whether the checkbox `id` is checked.
-    pub fn checked(&self, tree: &Tree, id: NodeId) -> bool {
-        let given = matches!(
-            tree.nodes.get(id).map(|n| &n.part),
-            Some(Part::Checkbox { checked: true, .. })
-        );
-        self.checks.get(tree.state_key(id)).copied().unwrap_or(given)
-    }
-
-    /// Checks or unchecks the checkbox `id`: the event its `on-change` sends, if it has one.
-    pub fn toggle_check(&mut self, tree: &Tree, id: NodeId) -> Option<Value> {
-        let now = !self.checked(tree, id);
-        self.checks.insert(tree.state_key(id).to_owned(), now);
-        match tree.nodes.get(id).map(|n| &n.part) {
-            Some(Part::Checkbox {
-                on_change: Some(action),
-                ..
-            }) => Some(event(
-                action,
-                tree.nodes[id].key.as_deref(),
-                json!({"tag": "flag", "val": now}),
-            )),
-            _ => None,
-        }
-    }
-
-    /// The event of the button (or the row, the menu's entry `item`) `id` pressed, of one that sends its part an action.
-    pub fn button_event(&self, tree: &Tree, id: NodeId, item: Option<usize>) -> Option<Value> {
-        let Press::Action(action) = tree.press_of(id, item)? else {
-            return None;
-        };
-        Some(event(action, tree.nodes[id].key.as_deref(), json!({"tag": "none"})))
-    }
-
-    /// The event the form `id` sends: the values of the fields, selects and checkboxes in it, by name, typed (a field's
-    /// and a select's as text, a checkbox's as a flag), in the order they are drawn. Those of a form in it are that
-    /// one's.
-    pub fn form_event(&self, tree: &Tree, id: NodeId) -> Option<Value> {
-        let node = tree.nodes.get(id)?;
-        let Part::Form { action, .. } = &node.part else {
-            return None;
-        };
-        let fields: Vec<Value> = tree
-            .under(id)
-            .into_iter()
-            .filter(|&at| tree.form_of(at) == Some(id))
-            .filter_map(|at| match &tree.nodes[at].part {
-                Part::Field { name, .. } | Part::Select { name, .. } => {
-                    Some(json!([name, {"tag": "text", "val": self.text(tree, at)}]))
-                }
-                Part::Checkbox { name, .. } => Some(json!([name, {"tag": "flag", "val": self.checked(tree, at)}])),
-                _ => None,
-            })
-            .collect();
-        Some(event(
-            action,
-            node.key.as_deref(),
-            json!({"tag": "form", "val": fields}),
-        ))
-    }
-
-    /// The event of `dropped` let go of in the group `id`, if it takes any.
-    pub fn drop_event(tree: &Tree, id: NodeId, dropped: &Dropped) -> Option<Value> {
-        let node = tree.nodes.get(id)?;
-        let Part::Group {
-            on_drop: Some(action), ..
-        } = &node.part
-        else {
-            return None;
-        };
-        let dropped = match dropped {
-            Dropped::Session(session) => {
-                json!({"tag": "session", "val": {"machine": session.machine, "sessionId": session.session_id}})
-            }
-            Dropped::Worktree(worktree) => {
-                json!({"tag": "worktree", "val": {"machine": worktree.machine, "path": worktree.path}})
-            }
-        };
-        Some(event(
-            action,
-            node.key.as_deref(),
-            json!({"tag": "drop", "val": dropped}),
-        ))
-    }
-
-    /// The event of the card `card` (a key) moved to `to` (a column's id) at `index`, on the board `id`.
-    pub fn move_event(tree: &Tree, id: NodeId, card: &str, from: &str, to: &str, index: u32) -> Option<Value> {
-        let node = tree.nodes.get(id)?;
-        let Part::Board {
-            on_move: Some(action), ..
-        } = &node.part
-        else {
-            return None;
-        };
-        Some(event(
-            action,
-            node.key.as_deref(),
-            json!({"tag": "move", "val": {"card": card, "fromColumn": from, "toColumn": to, "index": index}}),
-        ))
-    }
-}
-
 /// What a node draws, for its tests and its accessibility: its kind and the texts it shows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Drawn {
@@ -1367,11 +1061,13 @@ pub struct Drawn {
 fn tag_of(part: &Part) -> &'static str {
     match part {
         Part::Stack { .. } => "stack",
+        Part::Split { .. } => "split",
         Part::Scroll { .. } => "scroll",
         Part::Section { .. } => "section",
+        Part::Card { .. } => "card",
         Part::Divider => "divider",
         Part::Text { .. } => "text",
-        Part::Markdown(_) => "markdown",
+        Part::Markdown { .. } => "markdown",
         Part::Code { .. } => "code",
         Part::Diff(_) => "diff",
         Part::Image { .. } => "image",
@@ -1384,8 +1080,11 @@ fn tag_of(part: &Part) -> &'static str {
         Part::Button { .. } => "button",
         Part::Link { .. } => "link",
         Part::Menu { .. } => "menu",
+        Part::Picker(_) => "picker",
+        Part::Popover { .. } => "popover",
         Part::Tabs { .. } => "tabs",
         Part::Disclosure { .. } => "disclosure",
+        Part::Dialog { .. } => "dialog",
         Part::Form { .. } => "form",
         Part::Field { .. } => "field",
         Part::Select { .. } => "select",
@@ -1394,59 +1093,72 @@ fn tag_of(part: &Part) -> &'static str {
         Part::Row { .. } => "row",
         Part::Table { .. } => "table",
         Part::Board { .. } => "board",
-        Part::Terminal(_) => "terminal",
+        Part::Terminal { .. } => "terminal",
         Part::Transcript(_) => "transcript",
         Part::MessageInput { .. } => "message-input",
         Part::Group { .. } => "group",
         Part::SessionItem(_) => "session-item",
         Part::WorktreeItem(_) => "worktree-item",
+        Part::WorktreeTab { .. } => "worktree-tab",
         Part::Unknown(_) => "unknown",
     }
 }
 
 /// The texts a part shows by itself (not those of the nodes it holds), as this app draws them: `time_text` says a time.
-pub fn texts_of(part: &Part, state_tab: Option<&str>, time_text: &dyn Fn(u64, TimeFormat) -> String) -> Vec<String> {
+pub fn texts_of(part: &Part, time_text: &dyn Fn(u64, TimeFormat) -> String) -> Vec<String> {
     let some = |s: &Option<String>| s.iter().cloned().collect::<Vec<_>>();
+    // A button's label, of one that has more than an icon, and what stands after it.
+    let of_button = |label: &String, badge: &Option<String>| -> Vec<String> {
+        (Some(label).filter(|label| !label.is_empty()).into_iter())
+            .chain(badge)
+            .cloned()
+            .collect()
+    };
+    let of_control = |label: &String, hint: &Option<String>, error: &Option<String>| -> Vec<String> {
+        std::iter::once(label.clone())
+            .chain(error.clone().or_else(|| hint.clone()))
+            .collect()
+    };
     match part {
-        Part::Section { title, .. } => vec![title.clone()],
-        Part::Text { text, .. } | Part::Markdown(text) | Part::Diff(text) | Part::Code { text, .. } => {
+        Part::Section { title, .. } | Part::Dialog { title, .. } | Part::Group { title, .. } => vec![title.clone()],
+        Part::Text { text, .. } | Part::Markdown { text, .. } | Part::Diff(text) | Part::Code { text, .. } => {
             vec![text.clone()]
         }
         Part::Image { alt, .. } => vec![alt.clone()],
         Part::Badge { label, .. } | Part::Link { label, .. } => vec![label.clone()],
-        Part::Button { label, .. } | Part::Menu { label, .. } => {
-            if label.is_empty() {
-                Vec::new()
-            } else {
-                vec![label.clone()]
-            }
-        }
+        Part::Button { label, badge, .. } => of_button(label, badge),
+        Part::Menu { label, .. } | Part::Popover { label, .. } => of_button(label, &None),
+        Part::Picker(picker) => of_button(&picker.label, &None),
+        Part::WorktreeTab { label, badge, .. } => of_button(label, badge),
         Part::Time { at, format } => vec![time_text(*at, *format)],
         Part::Progress { label, .. } => some(label),
         Part::Empty { title, body, .. } => std::iter::once(title.clone()).chain(some(body)).collect(),
-        Part::Callout { title, body, .. } => some(title).into_iter().chain([body.clone()]).collect(),
+        Part::Callout { title, body, .. } => some(title).into_iter().chain(some(body)).collect(),
         Part::Tabs { tabs, .. } => tabs
             .iter()
             .map(|t| match &t.badge {
                 Some(b) => format!("{} {b}", t.label),
                 None => t.label.clone(),
             })
-            .chain(state_tab.map(str::to_owned).into_iter().filter(|_| false))
             .collect(),
         Part::Disclosure { summary, .. } => vec![summary.clone()],
-        Part::Form { submit_label, .. } => vec![submit_label.clone()],
-        Part::Field { label, .. } | Part::Select { label, .. } | Part::Checkbox { label, .. } => vec![label.clone()],
+        Part::Form { submits, .. } => submits.iter().map(|submit| submit.label.clone()).collect(),
+        Part::Field { label, hint, error, .. } | Part::Select { label, hint, error, .. } => {
+            of_control(label, hint, error)
+        }
+        Part::Checkbox { label, hint, .. } => of_control(label, hint, &None),
         Part::Row { title, subtitle, .. } => std::iter::once(title.clone()).chain(some(subtitle)).collect(),
         Part::Table { columns, .. } => columns.iter().map(|c| c.label.clone()).collect(),
         Part::Board { columns, .. } => columns.iter().map(|c| c.title.clone()).collect(),
-        Part::Group { title, .. } => vec![title.clone()],
         Part::Unknown(_) => vec![UNKNOWN_PART.to_owned()],
         Part::Stack { .. }
+        | Part::Split { .. }
         | Part::Scroll { .. }
+        | Part::Card { .. }
         | Part::Divider
         | Part::Icon(_)
         | Part::Rows(_)
-        | Part::Terminal(_)
+        | Part::Terminal { .. }
         | Part::Transcript(_)
         | Part::MessageInput { .. }
         | Part::SessionItem(_)
@@ -1454,19 +1166,20 @@ pub fn texts_of(part: &Part, state_tab: Option<&str>, time_text: &dyn Fn(u64, Ti
     }
 }
 
-/// What the tree draws now, node by node from the root, in the order it is drawn: the nodes a closed disclosure, a
-/// collapsed group or a tab not shown holds are left out, as they are not drawn.
+/// What the tree draws now, node by node, those of its header and then from the root, in the order it is drawn: the nodes
+/// a closed disclosure, a collapsed group or a tab not shown holds are left out, as they are not drawn; so are those of a
+/// popover, and the menu that a press on a row or a card opens.
 pub fn drawn(tree: &Tree, state: &ViewState, time_text: &dyn Fn(u64, TimeFormat) -> String) -> Vec<Drawn> {
     let mut out = Vec::new();
-    let Some(root) = tree.root() else { return out };
-    let mut stack = vec![root];
+    let mut stack = tree.tops();
+    stack.reverse();
     while let Some(id) = stack.pop() {
         let part = &tree.nodes[id].part;
         let tab = state.tab(tree, id);
         out.push(Drawn {
             id,
             kind: tag_of(part),
-            texts: texts_of(part, tab.as_deref(), time_text),
+            texts: texts_of(part, time_text),
         });
         let mut children = match part {
             Part::Disclosure { trailing, .. } if !state.is_open(tree, id) => trailing.clone(),
@@ -1474,8 +1187,12 @@ pub fn drawn(tree: &Tree, state: &ViewState, time_text: &dyn Fn(u64, TimeFormat)
             Part::Tabs { tabs, .. } => tabs
                 .iter()
                 .filter(|t| Some(&t.id) == tab.as_ref())
-                .map(|t| t.child)
+                .filter_map(|t| t.child)
                 .collect(),
+            Part::Popover { .. } => Vec::new(),
+            Part::Row { menu: Some(menu), .. } | Part::Card { menu: Some(menu), .. } => {
+                (part.children().into_iter()).filter(|child| child != menu).collect()
+            }
             _ => part.children(),
         };
         children.reverse();
@@ -1497,12 +1214,35 @@ pub fn time_text(at: u64, format: TimeFormat, now: f64, offset: i64) -> String {
             .to_owned(),
         TimeFormat::DateTime => crate::local_time::date_time(at, offset),
         TimeFormat::TimeOfDay => crate::local_time::clock_time(at, offset),
+        TimeFormat::Remaining => length_text(((at - now) / 1000.).ceil()),
+        TimeFormat::Elapsed => length_text(((now - at) / 1000.).floor()),
     }
 }
 
-/// When a time of a part says something else than it does at `now` (ms since the epoch): only one said from now does.
+/// 「12:04」, 「1:02:03」: a length of time in seconds, none below zero.
+fn length_text(seconds: f64) -> String {
+    let all = seconds.max(0.) as u64;
+    let (hours, minutes, seconds) = (all / 3600, all / 60 % 60, all % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
+    }
+}
+
+/// When a time of a part says something else than it does at `now` (ms since the epoch): one said from now, and one that
+/// is counted, until it is over.
 pub fn time_changes(at: u64, format: TimeFormat, now: f64, offset: i64) -> Option<f64> {
-    (format == TimeFormat::Relative).then(|| crate::usage::relative_time_changes_in(at as f64, now, offset))
+    let at = at as f64;
+    match format {
+        TimeFormat::Relative => Some(crate::usage::relative_time_changes_in(at, now, offset)),
+        TimeFormat::Remaining => {
+            let left = ((at - now) / 1000.).ceil();
+            (left > 0.).then(|| at - (left - 1.) * 1000.)
+        }
+        TimeFormat::Elapsed => Some(at + (((now - at) / 1000.).floor().max(0.) + 1.) * 1000.),
+        TimeFormat::Date | TimeFormat::DateTime | TimeFormat::TimeOfDay => None,
+    }
 }
 
 /// The first `max` lines of `text`, and how many come after them: none where there are no more.

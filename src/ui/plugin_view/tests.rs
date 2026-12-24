@@ -145,9 +145,10 @@ fn tree(text: &str, more: &[Value]) -> Value {
     json!({"nodes": nodes})
 }
 
+/// A button of both revisions of the parts: the first names its action, the second what a press does.
 pub(super) fn button(label: &str, action: &str) -> Value {
     json!({"key": action, "part": {"tag": "button", "val": {"label": label, "style": "primary", "icon": null,
-        "disabled": false, "action": action, "confirm": null}}})
+        "disabled": false, "action": action, "press": {"tag": "action", "val": action}, "confirm": null}}})
 }
 
 fn field(name: &str) -> Value {
@@ -170,7 +171,17 @@ pub(super) fn invalidate(root: &Entity<Root>, view: &Entity<PluginView>, cx: &mu
 
 /// Where the control `what` of the node of `view` with the key `key` is.
 pub(super) fn control(view: &Entity<PluginView>, what: &str, key: &str, cx: &mut VisualTestContext) -> Bounds<Pixels> {
-    cx.update(|_, cx| view.read(cx).stops.stop(format!("{what}-k:{key}"), cx).bounds())
+    let kept = kept_by(view, key, cx);
+    cx.update(|_, cx| view.read(cx).stops.stop(format!("{what}-{kept}"), cx).bounds())
+}
+
+/// What the node of `view` with the key `key` is kept by ([`gasho_gpui::plugin_tree::Tree::state_key`]).
+pub(super) fn kept_by(view: &Entity<PluginView>, key: &str, cx: &mut VisualTestContext) -> String {
+    view.read_with(cx, |view, _| {
+        let tree = view.tree.as_ref().expect("it shows a tree");
+        let id = (tree.nodes.iter()).position(|node| node.key.as_deref() == Some(key));
+        tree.state_key(id.expect("a node has the key")).to_owned()
+    })
 }
 
 pub(super) fn bubble_open(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
@@ -818,7 +829,7 @@ impl Root {
         let n = view
             .update(cx, |view, _| view.ask(false))
             .expect("no render on its way");
-        self.plugin_tree_said(INSTANCE, n, Ok(tree), cx);
+        self.plugin_tree_said(INSTANCE, n, Ok((tree, 1)), cx);
     }
 
     /// The input of the field `key` of the view [`Self::show_view_for_test`] opened.

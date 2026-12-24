@@ -223,7 +223,8 @@ impl Root {
         }
         let instance = instance.to_owned();
         cx.spawn(async move |root, cx| {
-            let tree = within(answer, RENDER_WAIT, cx).await;
+            // The app parts this app runs draw revision 1.
+            let tree = within(answer, RENDER_WAIT, cx).await.map(|tree| (tree, 1));
             root.update(cx, |root, cx| root.plugin_tree_said(&instance, n, tree, cx))
                 .ok();
         })

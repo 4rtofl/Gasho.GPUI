@@ -51,7 +51,7 @@ impl PluginView {
         let mut before = self.kept.shells.take();
         let mut shells = HashMap::new();
         for (id, node) in tree.nodes.iter().enumerate() {
-            let Part::Terminal(session) = &node.part else {
+            let Part::Terminal { session, .. } = &node.part else {
                 continue;
             };
             let key = tree.state_key(id).to_owned();
@@ -79,7 +79,7 @@ impl PluginView {
         self.embeds = tree.nodes.iter().any(|node| {
             matches!(
                 node.part,
-                Part::Terminal(_)
+                Part::Terminal { .. }
                     | Part::Transcript(_)
                     | Part::MessageInput { .. }
                     | Part::SessionItem(_)

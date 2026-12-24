@@ -16,7 +16,7 @@ use super::super::markdown_view::sideways_only;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::*;
 use super::long::{LONG, Long};
-use super::{Act, Drawing, NodeId, plugin_icon};
+use super::{Act, Drawing, NodeId, icon_color, plugin_icon};
 
 /// The room at each side of a table's cell.
 const CELL_X: f32 = 8.;
@@ -42,7 +42,7 @@ fn extent(tree: &Tree, id: NodeId) -> f32 {
                 _ => 14.,
             },
         ),
-        Part::Markdown(text) | Part::Code { text, .. } => wide(text, 14.),
+        Part::Markdown { text, .. } | Part::Code { text, .. } => wide(text, 14.),
         Part::Badge { label, icon, .. } => wide(label, 11.) + 12. + if icon.is_some() { 16. } else { 0. },
         Part::Button { label, icon, .. } => wide(label, 14.) + 22. + if icon.is_some() { 20. } else { 0. },
         Part::Menu { label, .. } => wide(label, 14.) + 42.,
@@ -130,7 +130,7 @@ impl Drawing {
                         14.,
                         MUTED_FG(),
                     ))
-                    .children(named.as_deref().and_then(|named| plugin_icon(named, 14., MUTED_FG())))
+                    .children((named.as_ref()).and_then(|named| plugin_icon(&named.name, 14., icon_color(named.tone))))
                     .child(div().min_w_0().truncate().child(title.clone()));
                 div()
                     .min_w_0()
@@ -161,6 +161,7 @@ impl Drawing {
             trailing,
             press,
             selected,
+            ..
         } = part
         else {
             return div().into_any_element();
@@ -177,7 +178,7 @@ impl Drawing {
             .py(px(6.))
             .rounded(px(RADIUS_LG))
             .when(*selected, |row| row.bg(SURFACE_RAISED()))
-            .children(icon.as_deref().and_then(|icon| plugin_icon(icon, 16., MUTED_FG())))
+            .children((icon.as_ref()).and_then(|icon| plugin_icon(&icon.name, 16., icon_color(icon.tone))))
             .child(
                 div()
                     .flex_1()

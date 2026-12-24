@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! A plugin's view drawn from its tree (plugin API 2's parts, revision 1: gasho_gpui::plugin_tree) with the app's own
+//! A plugin's view drawn from its tree (plugin API 2's parts: gasho_gpui::plugin_tree) with the app's own
 //! pieces, in its looks: the same tree from whichever part made it (the app part, the daemon part, the hub part). What
 //! the app keeps of it by itself (the tab shown, a disclosure open, the text typed, a box checked, the option picked)
 //! is the view's [`ViewState`], and what it keeps to draw it (how far a part is scrolled, its images) its [`Kept`]; what
@@ -38,7 +38,7 @@ use super::icons::{self, icon};
 use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{BUTTON_KEYS, Stop, pressable_itself};
 use super::theme::*;
-use super::{Live, Root, Screen};
+use super::{Live, Root, Screen, session_tabs};
 pub(super) use board::{By, Carried, Way, carried_on};
 pub(super) use kept::{Kept, Open, Shell};
 use long::{LONG, Long};
@@ -60,8 +60,8 @@ pub(super) enum Act {
     Check(NodeId),
     /// The option `value` of the select `id` picked.
     Pick(NodeId, String),
-    /// The form `id` sent.
-    Submit(NodeId),
+    /// The form `id` sent by this one of its buttons.
+    Submit(NodeId, usize),
     /// The list of the select or the menu `id` opened, at this one of its choices.
     OpenList(NodeId, Option<usize>),
     /// The list open is at this one of its choices now, brought into view when a key moved there.
@@ -129,6 +129,15 @@ fn tone_color(tone: Tone) -> Rgba {
         Tone::Success => rgb(EMERALD_400),
         Tone::Warning => rgb(AMBER_400),
         Tone::Danger => rgb(RED_400),
+        Tone::Merged => rgb(VIOLET_400),
+    }
+}
+
+/// The color of an icon of a tone: a neutral one is muted.
+fn icon_color(tone: Tone) -> Rgba {
+    match tone {
+        Tone::Neutral => MUTED_FG(),
+        tone => tone_color(tone),
     }
 }
 
@@ -141,7 +150,11 @@ fn gap_px(gap: Gap) -> f32 {
     }
 }
 
+/// The icon of `name` in `color`, or the mark of the agent of that name in its own.
 fn plugin_icon(name: &str, size: f32, color: Rgba) -> Option<AnyElement> {
+    if let Some(mark) = session_tabs::mark_of(name, size) {
+        return Some(mark.into_any_element());
+    }
     named(name).map(|n| icon(n, size, color).into_any_element())
 }
 
@@ -315,8 +328,10 @@ impl Drawing {
             | Part::Table { .. }
             | Part::Diff(_)
             | Part::Code { .. }
-            | Part::Markdown(_)
+            | Part::Markdown { .. }
+            | Part::Split { .. }
             | Part::Scroll { .. }
+            | Part::Card { .. }
             | Part::Section { .. }
             | Part::Tabs { .. }
             | Part::Form { .. }
@@ -326,7 +341,7 @@ impl Drawing {
             | Part::Progress { value: Some(_), .. }
             | Part::Group { .. }
             | Part::Board { .. }
-            | Part::Terminal(_)
+            | Part::Terminal { .. }
             | Part::Transcript(_)
             | Part::MessageInput { .. }
             | Part::SessionItem(_)
@@ -381,7 +396,7 @@ impl Drawing {
                     }))
                     .into_any_element()
             }
-            Part::Scroll { max_height, child } => {
+            Part::Scroll { max_height, child, .. } => {
                 let scroll = self.kept.scroll_of(self.tree.state_key(id), 0);
                 div()
                     .id(self.id("scroll", id))
@@ -399,6 +414,7 @@ impl Drawing {
                 title,
                 trailing,
                 children,
+                ..
             } => div()
                 .min_w_0()
                 .w_full()
@@ -423,9 +439,14 @@ impl Drawing {
                 )
                 .child(self.column(id, children, 8., Align::Stretch, cx))
                 .into_any_element(),
+            // Drawn as they are with 4rtofl/Gasho.GPUI#851's next steps.
+            Part::Split { .. } | Part::Card { .. } | Part::Popover { .. } | Part::Dialog { .. } => {
+                self.column(id, &node.part.children(), 8., Align::Stretch, cx)
+            }
+            Part::Picker(_) | Part::WorktreeTab { .. } => div().into_any_element(),
             Part::Divider => div().w_full().h(px(1.)).my(px(4.)).bg(border()).into_any_element(),
             part @ (Part::Text { .. }
-            | Part::Markdown(_)
+            | Part::Markdown { .. }
             | Part::Code { .. }
             | Part::Image { .. }
             | Part::Badge { .. }
@@ -448,7 +469,7 @@ impl Drawing {
             @ (Part::Rows(_) | Part::Row { .. } | Part::Table { .. } | Part::Board { .. } | Part::Group { .. }) => {
                 self.list_part(id, part, cx)
             }
-            Part::Terminal(_) => {
+            Part::Terminal { .. } => {
                 let shells = self.kept.shells.borrow();
                 let panel = shells.get(self.tree.state_key(id)).map(|shell| shell.panel.clone());
                 div()
@@ -542,9 +563,9 @@ mod tests {
     #[test]
     fn every_icon_a_plugin_may_name_is_drawn() {
         let missing: Vec<_> = (gasho_gpui::plugin_tree::ICONS.iter())
-            .filter(|name| named(name).is_none())
+            .filter(|name| plugin_icon(name, 16., MUTED_FG()).is_none())
             .collect();
         assert!(missing.is_empty(), "{missing:?}");
-        assert_eq!(named("no-such-icon"), None);
+        assert!(plugin_icon("no-such-icon", 16., MUTED_FG()).is_none());
     }
 }
