@@ -50,7 +50,7 @@ function source(platforms = Object.keys(RELEASE_TARGETS), app?: FakeEntry[] | nu
   fs.mkdirSync(path.join(root, "src"), { recursive: true });
   for (const f of ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "build.rs"]) fs.copyFileSync(path.join(ROOT, f), path.join(root, f));
   fs.writeFileSync(path.join(root, "src/main.rs"), "fn main() {}\n");
-  fs.cpSync(path.join(ROOT, "plugins"), path.join(root, "plugins"), { recursive: true });
+  for (const d of ["plugins", "locales"]) fs.cpSync(path.join(ROOT, d), path.join(root, d), { recursive: true });
   for (const l of LICENSES) fs.cpSync(path.join(ROOT, "assets", l), path.join(root, "assets", l));
   for (const { icons } of [GASHO, GASHO_CANARY]) fs.cpSync(path.join(ROOT, icons), path.join(root, icons), { recursive: true });
   writeVersion("1.8.0", root);
