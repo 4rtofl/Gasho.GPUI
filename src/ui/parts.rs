@@ -1003,6 +1003,14 @@ mod tests {
                 let media = &mut root.detail_mut().unwrap().media;
                 media.make_mut().insert("/a.png".into(), MediaEntry::Failed);
             }));
+            // An image opens over the window with nothing read for it: the pill over the conversation goes, and comes back.
+            assert!(drawn_again(&root, &drawn, cx, |root, cx| root.open_viewer(
+                vec!["/a.png".into()],
+                0,
+                cx
+            )));
+            assert!(!drawn_again(&root, &drawn, cx, |root, cx| root.toggle_viewer_size(cx)));
+            assert!(drawn_again(&root, &drawn, cx, |root, cx| root.close_viewer(cx)));
             assert!(drawn_again(&root, &drawn, cx, |root, cx| root
                 .toggle_popover(Popover::SentPrompts, cx)));
             assert!(drawn_again(&root, &drawn, cx, |root, cx| root.scroll_to_latest(cx)));

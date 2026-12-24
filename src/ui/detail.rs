@@ -4673,6 +4673,92 @@ pub(super) mod layer_tests {
         });
     }
 
+    /// The open session, of a message sent, a reply longer than the window and `last`, read to its end, with `media`
+    /// read.
+    fn read_to_its_end(
+        root: &Entity<Root>,
+        cx: &mut VisualTestContext,
+        last: serde_json::Value,
+        media: Vec<(&str, MediaEntry)>,
+    ) {
+        let reply: Vec<String> = (0..200).map(|i| format!("{i} 行目")).collect();
+        root.update(cx, |root, _| {
+            sending(root, true, &[], media);
+            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            transcript.entries = serde_json::from_value(serde_json::json!([
+                {"uuid": "u0", "role": "user", "blocks": [{"type": "text", "text": "直して"}]},
+                {"uuid": "a0", "role": "assistant", "blocks": [{"type": "text", "text": reply.join("\n\n")}]},
+                last
+            ]))
+            .expect("the entries");
+            transcript.revision += 1;
+        });
+        redraw(root, cx);
+        root.update(cx, |root, _| {
+            root.detail_mut().expect("the session is open").scroll_to_bottom();
+        });
+        // The pill comes in from the frame after the one it is first read in, over `FADE` and `RISE`.
+        redraw(root, cx);
+        redraw(root, cx);
+        cx.executor().advance_clock(Duration::from_millis(200));
+        redraw(root, cx);
+    }
+
+    /// Where the pill of the messages sent shows. It is laid out while it is hidden too: its ground tells.
+    fn pill(cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
+        let pill = cx.debug_bounds("sent-prompts-pill")?;
+        let shows = painted_boxes(cx)
+            .iter()
+            .any(|b| b.ground & 0xff == 0xf2 && pill.contains(&b.bounds.center()));
+        shows.then_some(pill)
+    }
+
+    /// Presses `image`, at the end of the conversation, then closes it by Esc: the pill is drawn but while it is open.
+    /// Without [`redraw`], which draws the conversation again whether or not it hears of the image.
+    fn the_pill_goes_while_open(root: &Entity<Root>, cx: &mut VisualTestContext, image: &'static str) {
+        let viewing = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| root.detail_ref().unwrap().viewing())
+        };
+        let shown = pill(cx).expect("the message sent is above: the pill says it");
+        let image = cx.debug_bounds(image).expect("the image is drawn");
+        cx.simulate_click(image.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert!(viewing(root, cx), "the image opens");
+        assert_eq!(cx.debug_bounds("sent-prompts-pill"), None, "not over the image");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(!viewing(root, cx), "Esc closes it");
+        assert_eq!(pill(cx), Some(shown), "back where it was");
+    }
+
+    // 4rtofl/Gasho.Epic#1684: deferred, the pill is drawn over the image open over the whole window.
+    #[test]
+    fn the_pill_of_the_messages_sent_is_not_drawn_over_an_image_of_claude_s_and_is_back_as_it_closes() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        let image = picture(40, 30, cx);
+        let sent = serde_json::json!({"uuid": "a1", "role": "assistant", "blocks": [
+            {"type": "tool_use", "id": "t1", "name": "SendUserFile", "sent": {"files": [{"path": "/repo/a.bmp", "kind": "image"}]}}
+        ]});
+        read_to_its_end(&root, cx, sent, vec![("/repo/a.bmp", image)]);
+        the_pill_goes_while_open(&root, cx, "sent-slot");
+    }
+
+    #[test]
+    fn the_pill_of_the_messages_sent_is_not_drawn_over_an_image_of_the_person_s_and_is_back_as_it_closes() {
+        const SHOT: &str = "/home/me/gasho/attachments/s1/20261210T123456-1-shot.png";
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        let image = picture(40, 30, cx);
+        let sent = serde_json::json!({"uuid": "u1", "role": "user", "blocks": [
+            {"type": "text", "text": format!("見て\n@{SHOT}")}
+        ]});
+        read_to_its_end(&root, cx, sent, vec![(SHOT, image)]);
+        the_pill_goes_while_open(&root, cx, "attachment-thumbnail");
+    }
+
     // As gasho-web's `AttachmentChip`: an image the person sent opens only while its file can be read, over the whole
     // window in a box 70 % of it high (`AttachedImage`).
     #[test]
