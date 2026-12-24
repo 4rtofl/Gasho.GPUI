@@ -911,7 +911,7 @@ impl ViewOpen {
     pub fn to_context(&self, machines: &[MachineInfo]) -> ViewContext {
         let (mut session, mut worktree) = (None, None);
         match &self.view_for {
-            ViewFor::Gasho => {}
+            ViewFor::Gasho | ViewFor::On { .. } => {}
             ViewFor::Session { machine, session_id } => {
                 let sessions = servers_of(machines, None).sessions;
                 session = (sessions.into_iter()).find(|s| &s.machine == machine && &s.id == session_id);
