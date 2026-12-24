@@ -21,7 +21,7 @@ use super::super::sidebar::{slot, worktree_dot};
 use super::super::theme::*;
 use super::super::tooltip;
 use super::inputs::turned_on;
-use super::{Act, ButtonStyle, Drawing, NodeId, hugged, marked_button};
+use super::{Act, ButtonStyle, Drawing, NodeId, hugged, icon_color, marked_button, plugin_icon};
 
 /// The session `of`, or why there is none to show.
 pub(super) fn found<'a>(live: &'a Live, of: &SessionRef) -> Result<(&'a MachineInfo, &'a SessionInfo), String> {
@@ -176,13 +176,7 @@ impl Drawing {
             return div().into_any_element();
         };
         let target = (self.worktree.as_ref()).and_then(|worktree| self.tree.tab_target(id, worktree));
-        let mark = self.mark(
-            "worktreetab",
-            id,
-            icon.as_ref().map(|icon| icon.name.as_str()),
-            ButtonStyle::Ghost,
-            false,
-        );
+        let mark = (icon.as_ref()).and_then(|icon| plugin_icon(self.icon_name(&icon.name), 14., icon_color(icon.tone)));
         let tab = marked_button(
             self.id("worktreetab", id),
             String::new(),

@@ -208,11 +208,16 @@ impl Drawing {
         )
     }
 
-    /// Whether the stack `id` is only as wide as what is in it: one in a row, for what is beside it to be there, and one
-    /// in the middle or at the end of a column.
-    fn hugs(&self, id: NodeId) -> bool {
+    /// Whether the stack or the card `id` is only as wide as what is in it: one beside others, for them to be there, and a
+    /// stack in the middle or at the end of a column.
+    pub(super) fn hugs(&self, id: NodeId) -> bool {
+        if self.tree.is_beside(id) {
+            return !self.fills(id);
+        }
+        if !matches!(self.tree.nodes[id].part, Part::Stack { .. }) {
+            return false;
+        }
         match self.tree.holding(id).next().map(|at| &self.tree.nodes[at].part) {
-            Some(Part::Stack { row: true, .. }) => !self.fills(id),
             Some(Part::Stack { align, .. }) => self.tree.revision >= 2 && matches!(align, Align::Center | Align::End),
             _ => false,
         }
@@ -459,7 +464,7 @@ impl Drawing {
             .id(self.id("tile", id))
             .relative()
             .min_w_0()
-            .w_full()
+            .when_else(self.hugs(id), |look| look.max_w_full(), |look| look.w_full())
             .p(px(12.))
             .rounded(px(RADIUS_XL))
             .border_1()
@@ -510,16 +515,17 @@ impl Drawing {
         opened: NodeId,
         cx: &App,
     ) -> AnyElement {
+        let hugs = matches!(self.tree.nodes[at.1].part, Part::Card { .. }) && self.hugs(at.1);
         let control = if matches!(self.tree.nodes[opened].part, Part::Popover { .. }) {
             let control = self.changes(look, at, move || Act::TogglePopover(opened), cx);
-            self.with_popover(control, opened, (false, true), cx)
+            self.with_popover(control, opened, (false, !hugs), cx)
         } else {
             self.apart(at.1, self.menu_of(opened, look, at, cx))
         };
         let failed = self.kept.failures.borrow().get(self.tree.state_key(opened)).cloned();
         div()
             .min_w_0()
-            .w_full()
+            .when_else(hugs, |b| b.max_w_full(), |b| b.w_full())
             .child(control)
             .children(failed.map(super::failure))
             .into_any_element()
@@ -557,13 +563,15 @@ impl Drawing {
         if !self.in_pressed(id) {
             return control;
         }
+        let hugs = matches!(self.tree.nodes[id].part, Part::Card { .. }) && self.hugs(id);
         let wide = matches!(
             self.tree.nodes[id].part,
             Part::Card { .. } | Part::Row { .. } | Part::Field { .. } | Part::Select { .. }
         );
         div()
             .min_w_0()
-            .when(wide, |b| b.w_full())
+            .when(wide && !hugs, |b| b.w_full())
+            .when(hugs, |b| b.max_w_full())
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(control)
             .into_any_element()
