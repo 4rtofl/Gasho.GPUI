@@ -205,6 +205,28 @@ fn connects_with_the_cookie_and_no_origin_and_follows_the_machines() {
     client.join();
 }
 
+// 4rtofl/Gasho.Epic#1247.
+#[test]
+fn a_message_that_cannot_be_read_is_told_and_the_next_is_read_on_the_same_connection() {
+    let (url, conns) = hub();
+    let (client, events) = start(&url, options());
+    let mut conn = accept(&conns);
+    conn.send(r#"{"type":"snapshot","machines":[{"id":"m1","name":{"ja":"desk"},"connected":true}]}"#);
+    conn.send(r#"{"type":"machine.removed","id":"m1"}"#);
+    let mut told = vec![];
+    until(&events, |e| {
+        told.push(e.clone());
+        matches!(e, Event::Message(_)).then_some(())
+    });
+    assert_eq!(told[..2], [Event::Connecting, Event::Connected]);
+    assert_eq!(told.len(), 4, "{told:?}");
+    assert!(!matches!(told[2], Event::Reconnecting { .. }), "{told:?}");
+    assert_eq!(told[3], Event::Message(HubToClient::MachineRemoved { id: "m1".into() }));
+    conn.send(SNAPSHOT);
+    assert!(matches!(message(&events), HubToClient::Snapshot { .. }));
+    client.join();
+}
+
 #[test]
 fn pings_once_the_snapshot_says_so_and_reconnects_when_no_pong_comes() {
     let (url, conns) = hub();

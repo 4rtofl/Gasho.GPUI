@@ -104,6 +104,8 @@ mod trail;
 mod trial;
 mod unanswered;
 mod undo_toast;
+#[cfg(all(test, target_os = "linux"))]
+mod unreadable_tests;
 #[cfg(feature = "canary")]
 mod week_pace;
 pub mod window_controls;
