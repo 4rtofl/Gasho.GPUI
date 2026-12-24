@@ -297,6 +297,19 @@ fn says_why_it_could_not_register_as_gasho_web() {
             r#"{"error":"a name is needed"}"#,
             "エラー（400）：a name is needed",
         ),
+        // gasho-hub's answer to an address not in its GASHO_ALLOW_NETS, in place of any other part of it.
+        (
+            403,
+            "forbidden",
+            "この端末のネットワークからの接続を、Gasho サーバーが許していません。サーバーの設定（GASHO_ALLOW_NETS）を確かめるか、https:// の URL を使ってください。",
+        ),
+        // Another's: a proxy's page, and what gasho-hub itself refuses.
+        (403, "<html></html>", "エラー（403）：Forbidden"),
+        (
+            403,
+            r#"{"error":"forbidden origin"}"#,
+            "エラー（403）：forbidden origin",
+        ),
         (502, "<html></html>", "エラー（502）：Bad Gateway"),
     ] {
         let server = Server::start(move |_| Reply::json(status, body));

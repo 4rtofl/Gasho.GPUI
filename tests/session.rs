@@ -678,3 +678,22 @@ fn registers_with_the_hub_gasho_web_names_on_another_host() {
     assert_eq!(paired.server, hub_url);
     assert_eq!(config::load(&path).unwrap().unwrap().server, hub_url);
 }
+
+// gasho-hub answers all that an address asks which its GASHO_ALLOW_NETS does not have with 403 and "forbidden": it is
+// told what to do, and nothing more is asked.
+#[test]
+fn a_server_that_does_not_allow_the_network_says_what_to_do() {
+    let server = Server::start(|_| Reply::json(403, "forbidden"));
+    let path = common::temp_dir("shut-out").join("gpui.json");
+    let error = session::pair(&hub::agent(), &path, &server.url, "iPhone", "ABCD").unwrap_err();
+    assert_eq!(
+        error,
+        Error::Other("この端末のネットワークからの接続を、Gasho サーバーが許していません。サーバーの設定（GASHO_ALLOW_NETS）を確かめるか、https:// の URL を使ってください。".into())
+    );
+    assert_eq!(server.routes(), ["GET /api/health"]);
+    assert_eq!(config::load(&path).unwrap(), None);
+
+    let page = Server::start(|_| Reply::json(403, "<html></html>"));
+    let error = session::pair(&hub::agent(), &path, &page.url, "iPhone", "ABCD").unwrap_err();
+    assert!(error.to_string().contains("/api/health が 403 を返しました"), "{error}");
+}
