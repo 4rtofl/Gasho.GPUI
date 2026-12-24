@@ -34,7 +34,9 @@ use std::hash::{BuildHasher, RandomState};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use web_time::Instant;
 
 use super::anim::{self, GroupHoverExt, GroupLit, HoverColors, HoverColorsExt, Motion, Slots, TransitionExt, Turn};
 use super::clock::Clock;

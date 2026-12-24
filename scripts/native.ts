@@ -11,15 +11,16 @@
 // hoc), with a warning when the secrets are missing. How it was signed goes to the step's output `signing` (developer-id,
 // trial or ad-hoc), for the release's step that checks it.
 //
-// darwin's Gasho Canary is put into Gasho Canary.app too (app.ts), which is signed with it and zipped into
+// darwin's is put into an app too, Gasho.app or Gasho Canary.app (app.ts), which is signed with it and zipped into
 // native/<platform>/app.zip: the zip carries the app's modes and signature to the release job, which runs on Linux.
 //
 // It is built for release (cargo build --release), unless GASHO_NATIVE_PROFILE=dev: CI's darwin-arm64 builds it so,
-// with the dependencies cargo test built, to sign it as the release does in a few minutes. Only the profile differs: it
-// is signed and checked the same way. release.yml never sets it.
+// with the dependencies cargo test built, to sign it as the release does in a few minutes, and so does its test
+// (linux-x64), for the job launch to start. Only the profile differs: it is signed and checked the same way.
+// release-build.yml never sets it.
 //
 // It is Gasho, unless GASHO_NATIVE_FEATURES=canary builds Gasho Canary (the cargo feature canary, docs/canary.md):
-// release.yml sets it until 4rtofl/Gasho.Epic#1017 releases the two apps apart.
+// release.yml's release is Gasho Canary's, and stable.yml's Gasho's.
 //
 //   node scripts/native.ts               for this machine
 //   node scripts/native.ts <platform>    for one of RELEASE_TARGETS (the release builds each on a runner of its own:
@@ -29,7 +30,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { APP_IDENTIFIER, APP_ZIP, makeApp, zipApp } from "./app.ts";
+import { APP_ZIP, macApp, makeApp, zipApp } from "./app.ts";
 import { signRelease } from "./sign.ts";
 
 export const ROOT = path.resolve(import.meta.dirname, "..");
@@ -65,14 +66,9 @@ export function sourceHash(root = ROOT): string {
   return h.digest("hex");
 }
 
-/** Whether the build of platform is signed (sign.ts): macOS's alone. */
+/** Whether the build of platform is put into an app too (app.ts) and signed (sign.ts): macOS's alone. */
 export function signs(platform: string): boolean {
   return platform.startsWith("darwin-");
-}
-
-/** Whether the build is put into Gasho Canary.app too: Gasho's own app comes with 4rtofl/Gasho.Epic#1017. */
-export function makesApp(platform: string, features: string[]): boolean {
-  return platform.startsWith("darwin-") && features.includes("canary");
 }
 
 /** cargo's profile: release, or dev for CI (GASHO_NATIVE_PROFILE, above). */
@@ -138,9 +134,10 @@ function build(platform: string, target: string | undefined): void {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gasho-gpui-app-"));
     let signing: string;
     try {
-      const app = makesApp(platform, features) ? makeApp({ program: path.join(dir, name), dir: tmp, version: cargoVersion(), root: ROOT }) : undefined;
-      signing = signRelease(dir, process.env, app ? { file: app, identifier: APP_IDENTIFIER } : undefined);
-      if (app) zipApp(app, path.join(dir, APP_ZIP));
+      const app = macApp(features);
+      const file = makeApp({ app, program: path.join(dir, name), dir: tmp, version: cargoVersion(), root: ROOT });
+      signing = signRelease(dir, process.env, { file, identifier: app.identifier });
+      zipApp(file, path.join(dir, APP_ZIP));
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
