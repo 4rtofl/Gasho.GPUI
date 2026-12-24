@@ -157,7 +157,7 @@ impl Placed {
         self.plan.machines.len() > 1
     }
 
-    /// Whether it is a page that takes all of the screen, with no margins (gasho-plugin.json `layout` "full").
+    /// Whether it is a page as wide as the screen (gasho-plugin.json `layout` "full").
     fn full(&self) -> bool {
         (self.plan.views.first()).is_some_and(|one| one.item.contribution.layout == Some(Layout::Full))
     }
@@ -169,8 +169,6 @@ impl Placed {
 
     /// The select of the working server, the views and what is over them, or why there are none.
     pub(super) fn body(&self, at: At, root: &WeakEntity<Root>, cx: &App) -> gpui::Div {
-        // Without the place's margins, what is beside the views keeps its own.
-        let full = self.full();
         let picker = self.picks().then(|| {
             let options = (self.plan.machines.iter())
                 .map(|(_, name)| SelectOption::new(name.clone()))
@@ -181,7 +179,6 @@ impl Placed {
                 root.update(cx, |root, cx| root.pick_page_machine(at, i, cx)).ok();
             };
             div()
-                .when(full, |b| b.px_4().pt_3())
                 .flex()
                 .items_center()
                 .gap_2()
@@ -199,7 +196,6 @@ impl Placed {
         let views = self.views.iter().map(|(heading, view)| {
             div()
                 .w_full()
-                .when(full && heading.is_some(), |b| b.p_4())
                 .flex()
                 .flex_col()
                 .gap_2()
@@ -698,20 +694,18 @@ pub(super) fn in_rooms(views: &Views, root: &Entity<Root>, cx: &App) -> Vec<AnyE
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(placed.plan.title.clone())
         };
-        let content = if at == At::Page && placed.full() {
-            // Its label shows only where the view leaves nothing else to see.
-            let title = placed.empty(cx).then(|| title().px_4().py_3());
-            div().w_full().flex().flex_col().children(title).child(body)
-        } else if at == At::Page {
+        let content = if at == At::Page {
+            // The label of one as wide as the screen shows only where its view leaves nothing else to see.
+            let full = placed.full();
+            let title = (!full || placed.empty(cx)).then(title);
             div()
                 .w_full()
-                .max_w(px(PAGE_WIDTH))
-                .mx_auto()
+                .when(!full, |b| b.max_w(px(PAGE_WIDTH)).mx_auto())
                 .p(px(if narrow { 16. } else { 24. }))
                 .flex()
                 .flex_col()
                 .gap_6()
-                .child(title())
+                .children(title)
                 .child(body)
         } else {
             div().w_full().p_4().child(body)

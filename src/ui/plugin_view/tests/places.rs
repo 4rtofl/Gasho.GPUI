@@ -262,10 +262,10 @@ fn the_tabs_a_plugin_lists_for_a_worktree_open_its_view_and_are_marked() {
     assert!(bounds(a, cx).is_none() && bounds(b, cx).is_some());
 }
 
-/// 4rtofl/Gasho.GPUI#852 (5): a page with the layout "full" takes all of the page's place, with neither its margins nor
-/// its label, which shows while the view has nothing in it; another page has both.
+/// 4rtofl/Gasho.GPUI#852 (5): a page with the layout "full" is as wide as the screen, inside the margins of any page, and
+/// has not its label over it, which shows while the view has nothing in it.
 #[gpui::test]
-fn a_full_page_has_no_margins_and_no_title(app: &mut TestAppContext) {
+fn a_full_page_is_as_wide_as_the_screen_inside_its_margins(app: &mut TestAppContext) {
     let pages =
         json!({"page": [{"id": "wide", "label": "広い", "layout": "full"}, {"id": "plain", "label": "ふつう"}]});
     let (root, cx, sent) = screen(app, json!({}), json!([kit("kit", pages)]));
@@ -294,12 +294,20 @@ fn a_full_page_has_no_margins_and_no_title(app: &mut TestAppContext) {
         });
         control(&view, "button", "a", cx)
     };
+    cx.simulate_resize(size(px(2000.), px(900.)));
     let (page, title) = open("wide", one(button("いっぱい", "a")), cx);
-    assert_eq!(of_view(cx).origin, page.origin);
+    assert_eq!(of_view(cx).origin, page.origin + point(px(24.), px(24.)));
     assert_eq!(title, None);
     let (page, title) = open("plain", one(button("ふつうの", "a")), cx);
     let view = of_view(cx);
-    assert!(view.left() > page.left() && view.top() > title.unwrap().bottom());
+    assert!(
+        view.left() > page.left() + px(100.),
+        "in the middle: {view:?} in {page:?}"
+    );
+    assert!(view.top() > title.unwrap().bottom());
+    cx.simulate_resize(size(px(600.), px(900.)));
+    let (page, _) = open("wide", one(button("せまい", "a")), cx);
+    assert_eq!(of_view(cx).origin, page.origin + point(px(16.), px(16.)));
     let (_, title) = open("wide", json!({"nodes": []}), cx);
     assert!(title.is_some());
 }

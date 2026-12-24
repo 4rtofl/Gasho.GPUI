@@ -195,7 +195,7 @@ pub enum When {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Layout {
-    /// All of the screen, with no margins.
+    /// As wide and as high as the screen, inside the margins of any page.
     Full,
 }
 
