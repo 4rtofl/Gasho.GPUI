@@ -138,7 +138,7 @@ use gasho_gpui::folders::{daemon_at_least, folder_choices, repo_folder_name};
 use gasho_gpui::hub::{self, Error, ProtocolMismatch};
 use gasho_gpui::image_view::is_attached_image;
 use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome, form_account, launch_account, launch_agent};
-use gasho_gpui::model::{self, OwnSwitch};
+use gasho_gpui::model;
 use gasho_gpui::notify;
 use gasho_gpui::outside::{self, OutsideDismissed};
 use gasho_gpui::palette::{PaletteIndex, PaletteItem, step};
@@ -4443,24 +4443,11 @@ impl Root {
             self.schedule_input(&text, cx);
             return;
         }
-        // Only what differs from what the session uses now is switched; a session of an API connection keeps its model.
+        // Only what differs from what the session uses now is switched.
         let picks = &detail.picks;
+        let pickers::Switches { model, effort, own } = pickers::switches(machine, session, picks);
         let catalog = pickers::catalog_of(machine, session);
-        let names = catalog.map_or_else(|| machine.models.clone(), model::catalog_options);
-        let model = picks.model.clone().filter(|id| {
-            pickers::api_connection(machine, session).is_none() && model::switches(&names, session.model.as_deref(), id)
-        });
-        // Not an effort level that the model the next reply runs on does not take, by Claude Code's list.
         let next = pickers::next_claude_model(machine, session, picks, catalog);
-        let takes = |e: &String| {
-            catalog
-                .and_then(|c| model::catalog_efforts(c, &next))
-                .is_none_or(|levels| levels.contains(e))
-        };
-        let effort = picks
-            .effort
-            .clone()
-            .filter(|e| model::supports(&machine.features, "effort") && Some(e) != session.effort.as_ref() && takes(e));
         let ultracode = picks
             .ultracode
             .filter(|u| model::supports(&machine.features, "ultracode") && *u != session.ultracode);
@@ -4470,21 +4457,6 @@ impl Root {
                 && gasho_gpui::trial::PROMPT_TOOLS
                 && pickers::fast_offered(machine, session, &next, catalog)
         });
-        // An agent that lists its own models switches among them instead.
-        let own = machine
-            .agents
-            .get(session.agent())
-            .map(|agent| &agent.models)
-            .filter(|models| !models.is_empty())
-            .map_or_else(OwnSwitch::default, |models| {
-                let next = model::next_model(
-                    models,
-                    session,
-                    picks.agent_model.as_deref(),
-                    picks.agent_effort.as_deref(),
-                );
-                OwnSwitch::of(&next, session)
-            });
         let attachments = (!detail.attachments.is_empty()).then(|| detail.attachments.clone());
         let file_names = detail.attachments.names();
         let sent_picks = detail.picks.clone();
@@ -6094,6 +6066,7 @@ impl Root {
             self.release_tab(cx);
             self.release_home_tile(cx);
             self.release_sidebar_item(cx);
+            trial::plugin_keys_let_go(self, cx);
         }
         self.mark_open_session_read(cx);
     }
@@ -7155,6 +7128,11 @@ impl Root {
     /// filter, the accounts or the drawer), and are not the screen's shortcuts: gasho-web's `useShortcuts` leaves the
     /// keys pressed in a dialog or a menu to it.
     fn keys_owned(&self) -> bool {
+        self.own_keys() || trial::plugin_dialog_open(self)
+    }
+
+    /// [`Self::keys_owned`], by what is not a plugin's: over the dialog of one of its views too.
+    fn own_keys(&self) -> bool {
         self.palette.is_some()
             || self.modal_open()
             || self.menu.is_some()
@@ -7210,6 +7188,9 @@ impl Root {
         let sorting = sort_key(keystroke);
         let viewing = self.palette.is_none() && !self.modal_open() && self.detail_ref().is_some_and(|d| d.viewing());
         let in_prompt = self.in_prompt(self.focus(INPUT, cx).is_focused(window));
+        if trial::plugin_dialog_key(self, event, window, cx) {
+            return;
+        }
         if let Some(way) = trail::Way::of_key(keystroke) {
             self.travel_shortcut(way, cx);
             return;

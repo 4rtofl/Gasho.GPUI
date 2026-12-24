@@ -10,10 +10,14 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gasho_gpui::config;
-use gasho_gpui::plugin_drafts::{self, Owner};
-use gpui::Context;
+use gasho_gpui::plugin_drafts::{self, Columns, Owner, column_width};
+use gasho_gpui::plugin_tree::{NodeId, Part, Tree};
+use gpui::{Context, Entity};
 
 use super::super::Root;
+use super::super::plugin_tree_view::{Pull, Pulled, wide};
+use super::PluginView;
+use super::view::Said;
 
 /// How long after a change it is written: what is typed meanwhile goes with it.
 const SAVE_AFTER: Duration = Duration::from_millis(500);
@@ -34,6 +38,82 @@ impl OnDevice {
     pub(super) fn write_draft(&self, owner: &Owner, key: &str, text: &str) -> bool {
         let now = gasho_gpui::usage::now_ms();
         self.kept.borrow_mut().drafts.write(owner, key, text, now)
+    }
+}
+
+/// The widths the person gives the columns of its boards.
+impl PluginView {
+    /// What the widths of the board `id` are kept by.
+    fn board_of<'a>(&'a self, tree: &'a Tree, id: NodeId) -> [&'a str; 3] {
+        let own = tree.nodes[id].key.as_deref();
+        let board = own.unwrap_or_else(|| tree.state_key(id));
+        [&self.key.plugin, &self.open.id, board]
+    }
+
+    /// The widths the person gave the columns of the board `id`, if any.
+    pub(super) fn columns_of(&self, tree: &Tree, id: NodeId) -> Option<Columns> {
+        let kept = self.on_device.kept.borrow();
+        kept.widths.of(&self.board_of(tree, id)).cloned()
+    }
+
+    /// Does `pull` to the edge of the column `at` of the board `id`.
+    pub(super) fn pull(&mut self, tree: &Tree, id: NodeId, at: usize, pull: Pull, cx: &mut Context<Self>) {
+        let Part::Board { columns, .. } = &tree.nodes[id].part else {
+            return;
+        };
+        let Some(column) = columns.get(at) else { return };
+        let mut of = column.id.clone();
+        let from = wide(column, self.columns_of(tree, id).as_ref());
+        // None: as its plugin has it.
+        let to = match pull {
+            Pull::Press(_, 2..) => {
+                self.kept.pulled.take();
+                None
+            }
+            Pull::Press(x, _) => {
+                self.kept.pulled.replace(Some(Pulled {
+                    board: tree.state_key(id).to_owned(),
+                    column: of,
+                    x,
+                    from,
+                    to: from,
+                }));
+                cx.notify();
+                return;
+            }
+            Pull::To(x) => {
+                if let Some(pulled) = self.kept.pulled.borrow_mut().as_mut() {
+                    let to = column_width(pulled.from as f32 + f32::from(x - pulled.x));
+                    if to != pulled.to {
+                        pulled.to = to;
+                        cx.notify();
+                    }
+                }
+                return;
+            }
+            Pull::LetGo => {
+                let Some(pulled) = self.kept.pulled.take() else { return };
+                cx.notify();
+                if pulled.to == pulled.from {
+                    return;
+                }
+                // Its part may have drawn the columns in another order meanwhile.
+                of = pulled.column;
+                Some(pulled.to)
+            }
+            Pull::By(by) => {
+                let to = column_width(from as f32 + by);
+                if to == from {
+                    return;
+                }
+                Some(to)
+            }
+        };
+        let changed = (self.on_device.kept.borrow_mut().widths).set(&self.board_of(tree, id), &of, to);
+        if changed {
+            cx.emit(Said::Widths);
+        }
+        cx.notify();
     }
 }
 
@@ -72,6 +152,19 @@ impl Root {
             .ok();
         })
         .detach();
+    }
+
+    /// The widths of the columns of a board of `of` changed: they are kept, and drawn in the other views of the same.
+    pub(super) fn plugin_widths_changed(&mut self, of: &Entity<PluginView>, cx: &mut Context<Self>) {
+        self.keep_plugin_views(cx);
+        let Some(live) = self.live_mut() else { return };
+        let named = |view: &PluginView| (view.key.plugin.clone(), view.open.id.clone());
+        let same = named(of.read(cx));
+        for view in live.plugin_views.all() {
+            if view != of && named(view.read(cx)) == same {
+                view.update(cx, |_, cx| cx.notify());
+            }
+        }
     }
 
     /// The plugin took `sent`, the drafts of `owner` by their keys, from the view `from`: what was written after them

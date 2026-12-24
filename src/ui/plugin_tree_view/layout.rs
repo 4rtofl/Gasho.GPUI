@@ -8,7 +8,9 @@
 use std::rc::Rc;
 
 use gasho_gpui::plugin_tree::{Align, Icon, Part, SplitNarrow, Tone, Tree};
-use gpui::{AnyElement, App, FontWeight, MouseButton, Pixels, ScrollHandle, canvas, div, prelude::*, px};
+use gpui::{
+    AnyElement, App, Div, FontWeight, MouseButton, Pixels, ScrollHandle, Stateful, canvas, div, prelude::*, px,
+};
 
 use super::super::anim::HoverColorsExt;
 use super::super::scrollbar::{ScrollbarsExt, THICKNESS};
@@ -25,7 +27,7 @@ const APART: f32 = 16.;
 const NEAR_END: f32 = 24.;
 
 /// What scrolls the node itself, and the parts of a split that scroll on their own.
-const WHOLE: usize = 0;
+pub(super) const WHOLE: usize = 0;
 const MAIN: usize = 1;
 const ASIDE: usize = 2;
 
@@ -224,7 +226,7 @@ impl Drawing {
         if *row {
             let row = aligned(stack.flex().flex_wrap().gap(px(gap)), *align).when(*spread, |row| row.justify_between());
             return row
-                .children(children.iter().map(|&child| self.in_row(child, cx)))
+                .children(self.in_place(children).map(|child| self.in_row(child, cx)))
                 .into_any_element();
         }
         if !tall && (children.len() > LONG || !*spread && !self.hugs(id)) {
@@ -235,7 +237,7 @@ impl Drawing {
             .when(*spread, |column| {
                 column.when(!tall, |column| column.h_full()).justify_between()
             })
-            .children(children.iter().map(|&child| {
+            .children(self.in_place(children).map(|child| {
                 if tall {
                     self.in_tall(child, *align == Align::Stretch || self.is_place(child), cx)
                 } else {
@@ -243,6 +245,11 @@ impl Drawing {
                 }
             }))
             .into_any_element()
+    }
+
+    /// Those of `ids` that are drawn where they are.
+    fn in_place<'a>(&'a self, ids: &'a [NodeId]) -> impl Iterator<Item = NodeId> + 'a {
+        ids.iter().copied().filter(|&id| !self.is_over_all(id))
     }
 
     /// `child`, in a row with others.
@@ -430,10 +437,10 @@ impl Drawing {
         let Part::Card {
             tone,
             press,
+            menu,
             selected,
             tooltip,
             children,
-            ..
         } = part
         else {
             return div().into_any_element();
@@ -443,6 +450,7 @@ impl Drawing {
             Tone::Neutral => (border(), SURFACE()),
             _ => (alpha(color, 0x4d), alpha(color, 0x0d)),
         };
+        let on = *selected || press.as_ref().is_some_and(|press| self.leads_here(press, cx));
         let look = div()
             .id(self.id("tile", id))
             .relative()
@@ -451,10 +459,10 @@ impl Drawing {
             .p(px(12.))
             .rounded(px(RADIUS_XL))
             .border_1()
-            .border_color(if *selected { border_hover() } else { edge })
+            .border_color(if on { border_hover() } else { edge })
             .bg(ground)
             // `ring-1`: a line around it that takes no room.
-            .when(*selected, |look| {
+            .when(on, |look| {
                 look.child(
                     div()
                         .absolute()
@@ -469,15 +477,48 @@ impl Drawing {
             })
             .child(self.column(id, children, 8., Align::Stretch, cx))
             .when_some(tooltip.clone(), |look, says| look.tooltip(tooltip::text(says)));
-        match press {
-            Some(press) => {
-                let look = look
-                    .cursor_pointer()
-                    .hover_now(|look| look.border_color(border_hover()));
-                self.pressing(look, ("tile", id), press, cx)
-            }
-            None => look.into_any_element(),
+        let lit = |look: Stateful<Div>| {
+            look.cursor_pointer()
+                .hover_now(|look| look.border_color(border_hover()))
+        };
+        match (menu, press) {
+            (Some(menu), _) if self.is_usable(*menu) => self.opened_by(lit(look), ("tile", id), *menu, cx),
+            (None, Some(press)) => self.pressing(lit(look), ("tile", id), press, cx),
+            _ => look.into_any_element(),
         }
+    }
+
+    /// Whether the menu or the popover `id` can be opened.
+    pub(super) fn is_usable(&self, id: NodeId) -> bool {
+        match self.tree.nodes[id].part {
+            Part::Menu { disabled, .. } => !disabled && !self.waits(id),
+            Part::Popover { disabled, .. } => !disabled,
+            _ => false,
+        }
+    }
+
+    /// `look`, a card or a row, which opens the menu or the popover `opened` as it is pressed: that has no button of its
+    /// own there.
+    pub(super) fn opened_by<E: StatefulInteractiveElement + Styled + IntoElement + 'static>(
+        self: &Rc<Self>,
+        look: E,
+        at: (&'static str, NodeId),
+        opened: NodeId,
+        cx: &App,
+    ) -> AnyElement {
+        let control = if matches!(self.tree.nodes[opened].part, Part::Popover { .. }) {
+            let control = self.changes(look, at, move || Act::TogglePopover(opened), cx);
+            self.with_popover(control, opened, (false, true), cx)
+        } else {
+            self.apart(at.1, self.menu_of(opened, look, at, cx))
+        };
+        let failed = self.kept.failures.borrow().get(self.tree.state_key(opened)).cloned();
+        div()
+            .min_w_0()
+            .w_full()
+            .child(control)
+            .children(failed.map(super::failure))
+            .into_any_element()
     }
 
     /// `icon` as large as `size`, of the node `id`; none for one this app has not.

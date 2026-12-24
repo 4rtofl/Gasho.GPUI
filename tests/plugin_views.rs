@@ -305,6 +305,25 @@ fn a_part_pressed_again_is_none_until_it_is_answered_and_the_others_wait_their_t
     assert_eq!(events.next_to_send(), None);
 }
 
+/// 4rtofl/Gasho.GPUI#851 の完了の条件 8：view を閉じるときは、待っているものがすべて、番号の順に出る。
+#[test]
+fn all_that_waits_goes_as_the_view_closes() {
+    let mut events = Events::default();
+    let event = |of: &str| json!({"action": of});
+    assert!(events.press("a", event("a")));
+    assert_eq!(events.next_to_send(), Some((1, event("a"))));
+    events.change("f", event("f"));
+    assert!(events.press("b", event("b")));
+    let told = |of: &str, press: bool| Told { of: of.into(), press };
+    assert_eq!(
+        events.rest_to_send(),
+        [(2, event("f"), told("f", false)), (3, event("b"), told("b", true))]
+    );
+    assert!(events.rest_to_send().is_empty());
+    assert_eq!(events.answered(1), Some(told("a", true)));
+    assert_eq!(events.next_to_send(), None);
+}
+
 #[test]
 fn what_a_handler_asks_of_the_screen_is_read() {
     let read = |v: Value| ScreenAction::from_json(&v);
@@ -547,7 +566,7 @@ fn a_view_is_opened_with_the_session_and_the_pick() {
         open.to_json(),
         json!({"slot": "answer-selection", "id": "meaning", "sessionId": "s1", "selectedText": "合掌",
             "replyText": "合掌です", "textBefore": "", "textAfter": "です",
-            "app": {"kind": "gpui", "revision": 1, "narrow": false, "settings": {}}})
+            "app": {"kind": "gpui", "revision": 2, "narrow": false, "settings": {}}})
     );
     let mut ms = machines();
     ms[0].sessions = vec![SessionInfo {
@@ -588,7 +607,7 @@ fn a_view_is_opened_with_what_its_place_gives() {
         json!({"slot": "worktree-view", "id": "ci", "worktree": "/w", "params": {"run": "7"},
             "filePath": "/w/a.csv",
             "attachment": {"name": "a.csv", "url": "https://hub/a.csv", "mediaType": "text/csv"},
-            "app": {"kind": "gpui", "revision": 1, "narrow": true, "settings": {"dense": true}}})
+            "app": {"kind": "gpui", "revision": 2, "narrow": true, "settings": {"dense": true}}})
     );
     let c = open.to_context(&machines());
     assert_eq!(c.params, [("run".to_owned(), "7".to_owned())]);

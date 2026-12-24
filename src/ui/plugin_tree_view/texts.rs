@@ -18,7 +18,6 @@ use gpui::{AnyElement, App, FontWeight, ObjectFit, Rgba, SharedString, canvas, d
 use super::super::MediaEntry;
 use super::super::anim::{self, HoverColorsExt};
 use super::super::conversation_pick::{Kind, TextPicks};
-use super::super::detail::place;
 use super::super::icons::icon;
 use super::super::markdown_view::{self, CheckTask, CopyCode, Look, Md, OfPlugin, Picture, Pictures, ReadPicture};
 use super::super::theme::*;
@@ -79,7 +78,7 @@ fn shown(src: &str, revision: u32) -> bool {
 }
 
 /// The color `named` ("#d73a4a"), and that of the text that reads better on it, by WCAG's contrast.
-fn on_color(named: &str) -> Option<(Rgba, Rgba)> {
+pub(super) fn on_color(named: &str) -> Option<(Rgba, Rgba)> {
     let hex = named.strip_prefix('#').filter(|hex| hex.len() == 6)?;
     if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
@@ -321,7 +320,7 @@ impl Drawing {
                     .py(px(4.))
                     .tw_text_sm()
                     .text_color(color)
-                    .child(div().flex_none().child(place(spin, Some(&self.kept.moving))))
+                    .child(div().flex_none().child(self.moves(id, spin)))
                     .children(label.clone())
                     .into_any_element()
             }

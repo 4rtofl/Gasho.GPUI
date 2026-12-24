@@ -318,6 +318,53 @@ fn a_round_image_is_as_high_as_wide_and_is_pressed(app: &mut TestAppContext) {
     assert_eq!(event(&root, &sent, cx).0, "who");
 }
 
+/// 4rtofl/Gasho.GPUI#851 (16): the picture of a disclosure is a small one before its summary, and what is at its end shows
+/// while it is closed too.
+#[gpui::test]
+fn a_disclosure_has_a_small_picture_before_its_summary(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let disclosure = |key: &str, more: Value| {
+        let mut val = json!({"summary": "変わったところ", "open": false, "trailing": [], "children": []});
+        for (name, value) in more.as_object().unwrap() {
+            val[name] = value.clone();
+        }
+        part(key, "disclosure", val)
+    };
+    let view = in_bubble(&root, "p", cx);
+    face(&view, cx);
+    let tree = of(&[
+        disclosure("words", json!({})),
+        button("end"),
+        disclosure("picture", json!({"image": FACE, "trailing": [1]})),
+        stack("all", "stretch", &[0, 2]),
+    ]);
+    draws(&root, &sent().unwrap(), tree, cx);
+    redraw(&root, cx);
+    let [words, picture] = ["words", "picture"].map(|key| control(&view, "disclosure", key, cx));
+    assert_eq!(picture.size.width, words.size.width + px(18.));
+    let end = control(&view, "button", "end", cx);
+    assert!(end.left() > picture.right());
+    click(&root, end, cx);
+    assert_eq!(event(&root, &sent, cx).0, "end");
+}
+
+/// 4rtofl/Gasho.GPUI#851 (11): how far a view is scrolled belongs to its root: another starts at its top, and the one before
+/// comes back where it was.
+#[gpui::test]
+fn how_far_a_view_is_scrolled_belongs_to_its_root(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let long = |key: &str| of(&[text("t", &lines(100)), stack(key, "stretch", &[0])]);
+    let view = beside(&root, &sent, long("list"), cx);
+    let scroll = view.read_with(cx, |view, _| view.kept.scroll.clone());
+    assert!(scroll.max_offset().y > px(100.));
+    scroll.set_offset(point(px(0.), px(-90.)));
+    redraw(&root, cx);
+    changes(&root, &view, &sent, long("detail"), cx);
+    assert_eq!(scroll.offset().y, px(0.));
+    changes(&root, &view, &sent, long("list"), cx);
+    assert_eq!(scroll.offset().y, px(-90.));
+}
+
 /// 4rtofl/Gasho.GPUI#851 (4): what a callout and an empty place hold is drawn under their words, and pressed there.
 #[test]
 fn a_callout_and_an_empty_place_hold_what_they_are_given() {
