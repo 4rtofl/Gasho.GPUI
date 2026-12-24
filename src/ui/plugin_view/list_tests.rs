@@ -11,8 +11,8 @@ use std::rc::Rc;
 use gasho_gpui::plugin_tree::{SessionRef, Target, WorktreeRef};
 use gasho_gpui::plugin_views::ViewFor;
 use gpui::{
-    Background, Bounds, Entity, Hsla, Modifiers, MouseButton, Pixels, Rgba, TestAppContext, VisualTestContext, point,
-    px, rgb,
+    Background, Bounds, Entity, Hsla, Modifiers, MouseButton, Pixels, Quad, Rgba, TestAppContext, VisualTestContext,
+    point, px, rgb,
 };
 use serde_json::{Value, json};
 
@@ -524,19 +524,23 @@ fn the_icon_of_a_worktree_s_tab_has_the_color_of_its_tone(app: &mut TestAppConte
     let drawn = |cx: &mut VisualTestContext| {
         let dot = cx.debug_bounds("filled-dot").expect("the icon is drawn");
         cx.update(|window, _| {
-            let middle = dot.center().scale(window.scale_factor());
+            let dot = dot.scale(window.scale_factor());
+            // Not what is under it, or over all of the window: what is as large as it.
+            let is_dot = |quad: &&Quad| {
+                let off = (quad.bounds.size.width.0 - dot.size.width.0).abs();
+                quad.bounds.contains(&dot.center()) && off < 1.5
+            };
             let quads = window.painted_quads();
-            let last = (quads.iter()).rfind(|quad| quad.bounds.contains(&middle));
-            last.expect("it has a color").background
+            quads.iter().find(is_dot).expect("it has a color").background
         })
     };
     let ground = |color: Rgba| Background::from(Hsla::from(color));
     let view = showing(&root, &sent, tree("success"), cx);
-    assert!(drawn(cx) == ground(rgb(EMERALD_400)));
+    assert_eq!(drawn(cx), ground(rgb(EMERALD_400)));
     shows(&root, &view, &sent, tree("danger"), cx);
-    assert!(drawn(cx) == ground(rgb(RED_400)));
+    assert_eq!(drawn(cx), ground(rgb(RED_400)));
     shows(&root, &view, &sent, tree("neutral"), cx);
-    assert!(drawn(cx) == ground(MUTED_FG()));
+    assert_eq!(drawn(cx), ground(MUTED_FG()));
 }
 
 /// The tab of a worktree opens its view in the worktree the view with it is of, and is only words in another.
