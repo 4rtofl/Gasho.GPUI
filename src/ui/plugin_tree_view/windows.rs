@@ -142,16 +142,28 @@ impl Kept {
 
     /// Whether a press at `at` is in a window opened over that of the node kept by `key`: a list, or another window.
     fn is_in_inner(&self, key: &str, at: gpui::Point<Pixels>) -> bool {
-        let in_list = (self.open.borrow().as_ref()).is_some_and(|open| open.scroll.bounds().contains(&at));
-        let in_pick = (self.pick.borrow().as_ref())
-            .is_some_and(|pick| pick.key != key && self.scroll_of(&pick.key, WHOLE).bounds().contains(&at));
-        let popovers = self.popovers.borrow();
-        let inner = popovers.iter().skip_while(|open| *open != key).skip(1);
-        in_list
-            || in_pick
-            || inner
-                .into_iter()
-                .any(|open| self.scroll_of(open, WHOLE).bounds().contains(&at))
+        self.is_in_list(at)
+            || (self.pick.borrow().as_ref()).is_some_and(|pick| pick.key != key && self.is_in(&pick.key, at))
+            || (self.popovers.borrow().iter())
+                .skip_while(|open| *open != key)
+                .skip(1)
+                .any(|open| self.is_in(open, at))
+    }
+
+    /// Whether a press at `at` is in what is open in it, a list or a small window, which may go out of its place.
+    pub(in crate::ui) fn is_in_opened(&self, at: gpui::Point<Pixels>) -> bool {
+        self.is_in_list(at)
+            || (self.pick.borrow().as_ref()).is_some_and(|pick| self.is_in(&pick.key, at))
+            || self.popovers.borrow().iter().any(|open| self.is_in(open, at))
+    }
+
+    fn is_in_list(&self, at: gpui::Point<Pixels>) -> bool {
+        (self.open.borrow().as_ref()).is_some_and(|open| open.scroll.bounds().contains(&at))
+    }
+
+    /// Whether `at` is where the window of the node kept by `key` was drawn last.
+    fn is_in(&self, key: &str, at: gpui::Point<Pixels>) -> bool {
+        self.scroll_of(key, WHOLE).bounds().contains(&at)
     }
 }
 

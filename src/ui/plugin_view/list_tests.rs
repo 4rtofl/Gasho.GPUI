@@ -11,13 +11,14 @@ use std::rc::Rc;
 use gasho_gpui::plugin_tree::{SessionRef, Target, WorktreeRef};
 use gasho_gpui::plugin_views::ViewFor;
 use gpui::{
-    Background, Bounds, Entity, Hsla, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext, point, px,
+    Background, Bounds, Entity, Hsla, Modifiers, MouseButton, Pixels, Quad, Rgba, TestAppContext, VisualTestContext,
+    point, px, rgb,
 };
 use serde_json::{Value, json};
 
 use super::super::Root;
 use super::super::tab_stops::session_tests::redraw;
-use super::super::theme::{RADIUS_LG, SURFACE_RAISED};
+use super::super::theme::{EMERALD_400, MUTED_FG, RADIUS_LG, RED_400, SURFACE_RAISED};
 use super::PluginView;
 use super::part_tests::{click, event, part, showing, shows, text};
 use super::tests::{control, draws, kept_by, opened, place, window, written};
@@ -181,6 +182,25 @@ fn a_picked_row_has_its_ground_under_all_of_it(app: &mut TestAppContext) {
     assert!(drawn.iter().any(|(_, round)| *round == RADIUS_LG), "{drawn:?}");
     shows(&root, &view, &sent, tree(false), cx);
     assert!(grounds(&view, cx).is_empty());
+}
+
+/// 4rtofl/Gasho.GPUI#851 (26): a button at the end of a row leaves it as high as one of a title alone.
+#[gpui::test]
+fn a_button_at_the_end_of_a_row_leaves_it_as_high_as_it_was(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let press = json!({"tag": "action", "val": "open"});
+    let tree = of(&[
+        button("b", json!({})),
+        list_row("alone", json!({"press": press})),
+        list_row("with", json!({"press": press, "trailing": [0]})),
+        part("all", "rows", json!([1, 2])),
+    ]);
+    let view = showing(&root, &sent, tree, cx);
+    let [alone, with] = ["alone", "with"].map(|key| control(&view, "row", key, cx));
+    let button = control(&view, "button", "b", cx);
+    assert_eq!([alone.size.height, with.size.height], [px(32.); 2]);
+    assert_eq!(button.right(), with.right() - px(8.));
+    assert!(button.top() >= with.top() && button.bottom() <= with.bottom());
 }
 
 /// 4rtofl/Gasho.GPUI#851 (9): a long title goes on in the next lines where it says so, and is cut else.
@@ -490,6 +510,37 @@ fn gone(view: &Entity<PluginView>, cx: &mut VisualTestContext) -> Rc<RefCell<Vec
         .detach();
     });
     gone
+}
+
+/// 4rtofl/Gasho.GPUI#851 (25): the icon of the tab of a worktree has the color of its tone.
+#[gpui::test]
+fn the_icon_of_a_worktree_s_tab_has_the_color_of_its_tone(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    // A dot is drawn as a quad, whose color can be told.
+    let tree = |tone: &str| {
+        let val = json!({"view": "files", "params": [], "label": "ファイル", "icon": {"name": "dot", "tone": tone}});
+        of(&[part("tab", "worktree-tab", val)])
+    };
+    let drawn = |cx: &mut VisualTestContext| {
+        let dot = cx.debug_bounds("filled-dot").expect("the icon is drawn");
+        cx.update(|window, _| {
+            let dot = dot.scale(window.scale_factor());
+            // Not what is under it, or over all of the window: what is as large as it.
+            let is_dot = |quad: &&Quad| {
+                let off = (quad.bounds.size.width.0 - dot.size.width.0).abs();
+                quad.bounds.contains(&dot.center()) && off < 1.5
+            };
+            let quads = window.painted_quads();
+            quads.iter().find(is_dot).expect("it has a color").background
+        })
+    };
+    let ground = |color: Rgba| Background::from(Hsla::from(color));
+    let view = showing(&root, &sent, tree("success"), cx);
+    assert_eq!(drawn(cx), ground(rgb(EMERALD_400)));
+    shows(&root, &view, &sent, tree("danger"), cx);
+    assert_eq!(drawn(cx), ground(rgb(RED_400)));
+    shows(&root, &view, &sent, tree("neutral"), cx);
+    assert_eq!(drawn(cx), ground(MUTED_FG()));
 }
 
 /// The tab of a worktree opens its view in the worktree the view with it is of, and is only words in another.

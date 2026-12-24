@@ -4,12 +4,12 @@
 
 //! The place "answerSelection": the bubble over a reply's text picked. Text picked in the conversation offers what the
 //! plugins add there, each by its label, by the text; the one pressed opens its view in a bubble there. It goes as Esc
-//! is pressed, as the conversation is pressed out of it, and as another session or screen is gone to.
+//! is pressed, as anything out of it is pressed, and as another session or screen is gone to.
 
 use gasho_gpui::plugin_views::{self, Contributed, ViewFor, ViewOpen};
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, FontWeight, Pixels, Point, SharedString, Window, anchored, deferred,
-    div, point, prelude::*, px,
+    AnyElement, App, Context, Entity, FocusHandle, FontWeight, MouseButton, MouseDownEvent, Pixels, Point,
+    SharedString, Window, anchored, deferred, div, point, prelude::*, px,
 };
 
 use super::super::anim::HoverColorsExt;
@@ -92,7 +92,7 @@ impl Bubble {
         let shown = match &open.shown {
             Shown::Menu { items, .. } => {
                 let items = items.iter().enumerate().map(|(i, item)| self.item(i, item, root, cx));
-                card("plugin-view-menu", &open.focus)
+                card("plugin-view-menu", &open.focus, root)
                     .p(px(4.))
                     .flex()
                     .flex_col()
@@ -130,7 +130,7 @@ impl Bubble {
                             close.update(cx, |root, cx| root.close_bubble(cx)).ok();
                         }),
                     ));
-                card("plugin-view", &open.focus)
+                card("plugin-view", &open.focus, root)
                     .w(px(WIDTH))
                     .max_h((touch::room(window).height - px(32.)).max(px(120.)))
                     .p(px(12.))
@@ -192,12 +192,18 @@ impl Bubble {
 }
 
 /// The card the menu and the view are drawn in: the pointer does not go through it to the conversation, which neither
-/// picks its text nor offers the menu again.
-fn card(id: &'static str, focus: &FocusHandle) -> gpui::Stateful<gpui::Div> {
+/// picks its text nor offers the menu again. A press anywhere out of it closes it.
+fn card(id: &'static str, focus: &FocusHandle, root: &Entity<Root>) -> gpui::Stateful<gpui::Div> {
+    let root = root.downgrade();
     div()
         .id(id)
         .debug_selector(move || id.into())
         .occlude()
+        .on_mouse_down_out(move |event: &MouseDownEvent, _, cx| {
+            if event.button == MouseButton::Left {
+                root.update(cx, |root, cx| root.press_out_of_bubble(event, cx)).ok();
+            }
+        })
         .track_focus(focus)
         .rounded(px(RADIUS_XL))
         .border_1()
@@ -238,9 +244,29 @@ impl Root {
         self.show_menu(items, open, point(at.x, at.y + px(BELOW)), cx);
     }
 
-    /// The conversation is pressed, the `clicks`th time in a row: the bubble closes. Not by the rest of the presses of a
-    /// button in its view, which may be smaller once the first is answered, and no longer under them: the first of them
-    /// would have closed it, had it been in the conversation. Whether the press is such a one.
+    /// A press out of the bubble, in the conversation or not, closes it (gasho-web's `useAnswerSelection`): not one in
+    /// what its view opened out of it, nor one in what is open over the app, as the question one of its buttons asks.
+    fn press_out_of_bubble(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        if self.keys_owned() || self.detail_ref().is_some_and(|detail| detail.viewing()) {
+            return;
+        }
+        let Some(live) = self.live_mut() else { return };
+        let views = &live.plugin_views;
+        let view = views.bubble.view().and_then(|instance| views.get(instance));
+        if view.is_some_and(|view| view.read(cx).kept.is_in_opened(event.position)) {
+            return;
+        }
+        // Once the press is done with: what is open in the view closes by it too, which its part is told of first.
+        let (clicks, root) = (event.click_count, cx.weak_entity());
+        cx.defer(move |cx| {
+            root.update(cx, |root, cx| root.press_beside_bubble(clicks, cx)).ok();
+        });
+    }
+
+    /// What is out of the bubble, the conversation or the rest, is pressed, the `clicks`th time in a row: the bubble
+    /// closes. Not by the rest of the presses of a button in its view, which may be smaller once the first is answered,
+    /// and no longer under them: the first of them would have closed it, had it been out of it. Whether the press is
+    /// such a one.
     pub(in crate::ui) fn press_beside_bubble(&mut self, clicks: usize, cx: &mut Context<Self>) -> bool {
         let of_view = (self.live_mut()).is_some_and(|live| live.plugin_views.bubble.view().is_some());
         if of_view && clicks > 1 {
