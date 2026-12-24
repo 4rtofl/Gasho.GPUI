@@ -382,15 +382,42 @@ fn a_board() -> Value {
     ])
 }
 
+/// [`a_board`] with the card d too, at the end of 「済み」.
+fn a_board_of_more() -> Value {
+    let columns =
+        json!([{"id": "todo", "title": "やる", "cards": [0, 1]}, {"id": "done", "title": "済み", "cards": [2, 3]}]);
+    of(&[
+        text("a", "カード a"),
+        text("b", "カード b"),
+        text("c", "カード c"),
+        text("d", "カード d"),
+        part("bd", "board", json!({"columns": columns, "onMove": "moved"})),
+    ])
+}
+
+/// [`a_board`] without the cards a and b.
+fn a_board_of_less() -> Value {
+    let columns = json!([{"id": "todo", "title": "やる", "cards": []}, {"id": "done", "title": "済み", "cards": [0]}]);
+    of(&[
+        text("c", "カード c"),
+        part("bd", "board", json!({"columns": columns, "onMove": "moved"})),
+    ])
+}
+
 /// Drags from `from` to `to`, a little at first, and lets go there.
 fn drag(root: &Entity<Root>, from: Point<Pixels>, to: Point<Pixels>, cx: &mut VisualTestContext) {
+    drag_over(from, to, cx);
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    redraw(root, cx);
+}
+
+/// [`drag`], not let go of yet.
+fn drag_over(from: Point<Pixels>, to: Point<Pixels>, cx: &mut VisualTestContext) {
     cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     for at in [from + point(px(4.), px(4.)), to, to + point(px(1.), px(0.)), to] {
         cx.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::none());
         cx.run_until_parked();
     }
-    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
-    redraw(root, cx);
 }
 
 fn moved(card: &str, from: &str, to: &str, index: u32) -> (String, Value) {
@@ -462,6 +489,69 @@ fn a_card_is_carried_to_another_column_by_the_keys(app: &mut TestAppContext) {
         redraw(&root, cx);
     }
     assert_eq!(event(&root, &sent, cx), moved("b", "todo", "done", 0));
+}
+
+/// 4rtofl/Gasho.GPUI#841 (8): a card dragged stays where it is carried as its part draws the board again, and is not
+/// moved once it is gone.
+#[gpui::test]
+fn a_card_dragged_goes_on_as_the_board_is_drawn_again(app: &mut TestAppContext) {
+    let (root, cx, sent) = embedding(app);
+    let view = showing(&root, &sent, a_board(), cx);
+    let (a, c) = (card(&view, "a", cx), card(&view, "c", cx));
+    let to = point(c.left() + px(12.), c.bottom() - px(2.));
+    drag_over(a.center(), to, cx);
+    for tree in [a_board(), a_board_of_more()] {
+        shows(&root, &view, &sent, tree, cx);
+        assert_eq!(card(&view, "a", cx).left(), c.left(), "it is still over the column");
+    }
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    redraw(&root, cx);
+    assert_eq!(event(&root, &sent, cx), moved("a", "todo", "done", 1));
+    draws(&root, &next(&sent, "plugin.view.render"), a_board(), cx);
+    redraw(&root, cx);
+    assert_eq!(sent(), None, "once");
+
+    drag_over(a.center(), to, cx);
+    shows(&root, &view, &sent, a_board_of_less(), cx);
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    redraw(&root, cx);
+    assert_eq!(sent(), None);
+}
+
+/// 4rtofl/Gasho.GPUI#841 (8): the same of a card lifted by the keys.
+#[gpui::test]
+fn a_card_lifted_goes_on_as_the_board_is_drawn_again(app: &mut TestAppContext) {
+    let (root, cx, sent) = embedding(app);
+    let view = showing(&root, &sent, a_board(), cx);
+    let done = card(&view, "c", cx).left();
+    let lift = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let stop = view.read(cx).stops.get("card-k:b", cx);
+            window.focus(&stop, cx);
+        });
+        redraw(&root, cx);
+        for key in ["space", "right"] {
+            cx.simulate_keystrokes(key);
+            redraw(&root, cx);
+        }
+    };
+    lift(cx);
+    for tree in [a_board(), a_board_of_more()] {
+        shows(&root, &view, &sent, tree, cx);
+        assert_eq!(card(&view, "b", cx).left(), done, "it is still over the column");
+    }
+    cx.simulate_keystrokes("enter");
+    redraw(&root, cx);
+    assert_eq!(event(&root, &sent, cx), moved("b", "todo", "done", 1));
+    draws(&root, &next(&sent, "plugin.view.render"), a_board(), cx);
+    redraw(&root, cx);
+    assert_eq!(sent(), None, "once");
+
+    lift(cx);
+    shows(&root, &view, &sent, a_board_of_less(), cx);
+    cx.simulate_keystrokes("enter");
+    redraw(&root, cx);
+    assert_eq!(sent(), None);
 }
 
 /// 4rtofl/Gasho.GPUI#841 (9): what is let go of in a group is told to its part.
