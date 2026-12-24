@@ -66,6 +66,11 @@ plugins-may-remove-worktree = Delete worktrees
 plugins-may-notification = Receive session notifications
 plugins-may-terminal = Open terminals
 plugins-may-process = Run commands
+plugins-may-github-read = Read from GitHub
+plugins-may-github-write = Write to GitHub
+plugins-may-files-read = Read files in repositories
+plugins-may-session-read = Read session conversations
+plugins-may-session-ask = Ask questions in a copy of a session
 # { $permissions }: the texts above, with common-comma between them.
 plugins-permissions = Permissions: { $permissions }
 
@@ -89,6 +94,9 @@ plugins-asks-nothing = Doesn’t act on sessions or worktrees
 plugins-where = Where it runs
 plugins-where-everywhere = In the app and on every working server
 plugins-where-app = Only in the app
+plugins-where-hub = In the app and on the Gasho server
+plugins-where-hub-and-everywhere = In the app, on the Gasho server, and on every working server
+plugins-where-unknown = It may also run outside the app
 plugins-open-settings = Open this plugin’s settings
 plugins-enabled-at-once = It’s enabled as soon as it’s installed.
 plugins-detail-installing = Installing…
@@ -142,3 +150,38 @@ plugins-failed-why = { $failed } { $why }
 plugins-is-missing = The plugin isn’t installed.
 plugins-is-disabled = The plugin is disabled.
 plugins-api-unsupported = This version of the plugin API isn’t supported.
+
+## Its part that runs in the app, a component of WebAssembly, and the views it draws (src/app_part.rs, src/ui/plugin_view.rs)
+
+# app: what the plugin's manifest calls that part.
+plugins-part-none = This plugin has no component that runs in the app (app).
+# { $api }, { $wanted }: such as 2.1.
+plugins-part-newer-api = This Gasho can run app parts for plugin API { $api } or earlier (this plugin’s is for { $wanted }).
+plugins-part-disabled = { $name } is disabled.
+plugins-part-unavailable = App parts can’t run on this computer.
+plugins-part-no-wasmtime = Couldn’t set up wasmtime: { $error }
+plugins-part-no-thread = Can’t start the plugin’s thread: { $error }
+plugins-part-no-runtime = Can’t set up what the plugin runs on: { $error }
+plugins-part-stopped = The plugin stopped.
+# The app itself failed at running it.
+plugins-part-panicked = The plugin was stopped because Gasho had a problem running it.
+plugins-part-failed = Something went wrong. See Gasho’s log for details.
+plugins-component-not-started = Couldn’t start the component: { $error }
+plugins-component-wrong-shape = The component isn’t in the right form: { $error }
+plugins-component-too-large = The component is too large ({ $size } bytes).
+plugins-component-unread = Couldn’t read the component: { $error }
+# What the part asked the Gasho server.
+plugins-call-no-answer = The Gasho server didn’t answer.
+plugins-call-not-sent = Couldn’t send it to the Gasho server.
+plugins-call-bad-json = The value isn’t JSON.
+# In the operations log. { $name }: the plugin. { $method }: what its part called, by its name in the code.
+plugins-log-call = { $name }: { $method }
+# The view is not one the part has open.
+plugins-view-missing = This view no longer exists. Open it again.
+# In place of the part of a view that a newer Gasho draws, such as a button.
+plugins-view-unknown-part = This version of Gasho can’t show this part
+plugins-view-bad-tree = The view’s tree isn’t in the right form.
+plugins-view-no-part = The part of the plugin that shows this screen isn’t running.
+plugins-view-timed-out = It took too long, so it was stopped.
+# In a view, where a session's terminal, its conversation or its row is to be. { $id }: the session's.
+plugins-view-session = Session { $id }

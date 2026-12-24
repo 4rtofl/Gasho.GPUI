@@ -4,7 +4,7 @@
 
 //! Gasho Canary's side of [`crate::trial`]: the trial features outside the screens.
 
-use crate::i18n::{ENGLISH, JAPANESE, Language, TOKI_PONA};
+use crate::i18n::{self, ENGLISH, JAPANESE, Language, TOKI_PONA};
 use crate::state::{ANTIGRAVITY, CODEX, MachineInfo, QWEN};
 
 /// chat-attachments (4rtofl/Gasho.Epic#1002): a chat's box (Just Chat) attaches files as a session's does
@@ -78,3 +78,42 @@ pub const GITHUB_REF_CARDS: bool = true;
 /// display-language (4rtofl/Gasho.Epic#1286): the languages the screens can be in, picked in 設定 › 表示, in the order of
 /// their own names.
 pub static LANGUAGES: [&Language; 3] = [&ENGLISH, &TOKI_PONA, &JAPANESE];
+
+/// session-stopped-reaction (4rtofl/Gasho.Epic#1251): what is said of an automation that starts when a session stopped
+/// ([`crate::automation::AutomationTrigger::Session`]): how it stops, the id of its text…
+pub fn stopped_trigger(state: Option<&str>) -> &'static str {
+    match state {
+        Some("question") => "reactions-when-stopped-question",
+        Some("ended") => "reactions-when-stopped-ended",
+        None => "reactions-when-stopped-either",
+        Some(_) => "reactions-when-stopped",
+    }
+}
+
+/// …the sessions it is of, and the words looked for in what they said last…
+pub fn stopped_conditions(folder: &str, state: Option<&str>, body: Option<&str>) -> Vec<String> {
+    let said = match state {
+        Some("question") => "reactions-if-question",
+        Some("ended") => "reactions-if-last-reply",
+        _ => "reactions-if-question-or-reply",
+    };
+    std::iter::once(i18n::text_with("reactions-if-session-in", [("folder", folder.into())]))
+        .chain(body.map(|body| i18n::text_with(said, [("body", body.into())])))
+        .collect()
+}
+
+/// …where it starts its session, the id of its text too…
+pub const STOPPED_FOLDER: &str = "reactions-folder-of-stopped";
+
+/// …and, of a run, how a session stopped and which: 「セッションの質問 #241 直す」.
+pub fn stopped_event(state: Option<&str>, name: Option<&str>) -> Option<String> {
+    let what = i18n::text(match state {
+        Some("question") => "reactions-event-question",
+        Some("ended") => "reactions-event-turn-ended",
+        _ => "reactions-event-stopped",
+    });
+    Some(match name.filter(|name| !name.is_empty()) {
+        Some(name) => i18n::text_with("reactions-event", [("kind", what.into()), ("what", name.into())]),
+        None => what.into(),
+    })
+}

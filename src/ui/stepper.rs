@@ -14,12 +14,12 @@
 use crate::ui::theme::rgb;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
-use std::time::Instant;
 
 pub(super) use egpui::StepState;
 use egpui::{Stepper, StepperColors, StepperOrientation};
 use gasho_gpui::motion::Spring;
 use gpui::{AnyElement, App, Div, Empty, SharedString, Window, div, prelude::*, px};
+use web_time::Instant;
 
 use super::anim::Slots;
 use super::detail::place;

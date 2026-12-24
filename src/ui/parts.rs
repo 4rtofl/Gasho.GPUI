@@ -29,7 +29,7 @@ use gasho_gpui::usage::now_ms;
 use gpui::{
     AnyElement, AnyView, App, Bounds, Canvas, ContentMask, Context, Element, ElementId, Empty, Entity, GlobalElementId,
     InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection,
-    Pixels, Point, Render, SharedString, Size, Style, StyleRefinement, Task, WeakEntity, Window, canvas, deferred, div,
+    Pixels, Render, SharedString, Size, Style, StyleRefinement, Task, WeakEntity, Window, canvas, deferred, div,
     prelude::*, px, rems,
 };
 
@@ -41,7 +41,7 @@ use super::reply_card;
 use super::theme::{BACKGROUND, FOREGROUND, TwText};
 use super::trail::Way;
 use super::{
-    Loading, PAGE_QUERY, PendingState, Popover, Root, Route, Screen, accounts, attached_image, conversation_pick,
+    Back, Loading, PAGE_QUERY, PendingState, Popover, Root, Route, Screen, accounts, attached_image, conversation_pick,
     dialogs, fonts, palette, sidebar, terminal, window_controls,
 };
 
@@ -374,9 +374,10 @@ pub struct Shell {
 }
 
 impl Shell {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// The window's view, opened after the update `back`, if one did not go through.
+    pub fn new(back: Option<Back>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self {
-            root: cx.new(|cx| Root::new(window, cx)),
+            root: cx.new(|cx| Root::new(back, window, cx)),
         }
     }
 }
@@ -504,7 +505,8 @@ fn follow_sorted(root: &Entity<Root>) -> impl IntoElement {
 
 /// `over` laid out and prepainted first, and `under` after it, once `over` has laid out where it goes; `under` painted
 /// first, under `over`. The mouse finds `under` before `over`, as gpui finds hitboxes in the order they are prepainted:
-/// what [`Root`] draws over the conversation does not hold the mouse from it.
+/// what [`Root`] draws over the conversation does not hold the mouse from it, and stops a press on its way there itself
+/// ([`Root::press_over_conversation`]).
 struct Beneath {
     over: AnyElement,
     under: AnyElement,
@@ -720,8 +722,10 @@ fn draw_conversation(root: &mut Root, window: &mut Window, cx: &mut Context<Root
         .flex()
         .flex_col()
         .on_mouse_down(MouseButton::Left, cx.listener(Root::press_text))
+        .on_mouse_up(MouseButton::Left, cx.listener(Root::release_text))
         .on_mouse_down_out(cx.listener(Root::press_out_of_text))
-        .child(area);
+        .child(area)
+        .children(super::trial::plugin_bubble(live, window, cx));
     // The pages go on under the message box's top corners, which takes the pointer there.
     detail::hit_above(conversation.into_any_element(), detail::under_composer(live))
 }
@@ -782,18 +786,6 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
 }
 
 impl Root {
-    /// Whether `position` is on what is drawn over the end of a conversation shown whole, the message box and the cards
-    /// over it: the mouse finds the conversation there first ([`Beneath`]). The pages end above it
-    /// ([`detail::hit_above`]).
-    pub(super) fn on_message_box(&self, position: Point<Pixels>) -> bool {
-        let Screen::Connected(live) = &self.screen else {
-            return false;
-        };
-        live.shown_turns().is_none()
-            && (live.detail.as_ref().zip(self.parts.conversation_spot.get()))
-                .is_some_and(|(detail, place)| position.y >= place.bounds.bottom() - detail.composer_height)
-    }
-
     /// A second of the work going on has passed: what it says is drawn again, and the transcript is not. The next
     /// second is waited for here, as [`Root`] is not drawn again for it.
     pub(super) fn tick_working(&mut self, cx: &mut Context<Self>) {
@@ -2728,6 +2720,34 @@ mod tests {
         let action = cx.debug_bounds("protocol-action").expect("the band has its button");
         cx.simulate_click(action.center(), gpui::Modifiers::none());
         assert_eq!(route(&root, cx), Route::Devices);
+        assert!(
+            root.read_with(
+                cx,
+                |root, _| matches!(&root.screen, Screen::Connected(live) if live.protocol.is_some())
+            ),
+            "told until a connection says otherwise"
+        );
+    }
+
+    // Each of the two apps is got from its own releases (docs/canary.md): the one marked latest is Gasho Canary's.
+    #[test]
+    fn the_band_of_an_app_that_is_too_old_opens_its_own_releases() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| {
+            serving(root, idle());
+            live(root).protocol = Some(ProtocolMismatch::HubTooNew(2));
+        });
+        let action = cx.debug_bounds("protocol-action").expect("the band has its button");
+        cx.simulate_click(action.center(), gpui::Modifiers::none());
+        let releases = "https://github.com/4rtofl/Gasho.GPUI/releases";
+        let own = if cfg!(feature = "canary") {
+            format!("{releases}/latest")
+        } else {
+            // GitHub finds a tag by its start only up to a whole number: "gpui-stable-v" alone finds none.
+            let major = env!("CARGO_PKG_VERSION").split('.').next().unwrap();
+            format!("{releases}?q=tag%3Agpui-stable-v{major}")
+        };
+        assert_eq!(cx.opened_url(), Some(own));
         assert!(
             root.read_with(
                 cx,

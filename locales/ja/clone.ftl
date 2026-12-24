@@ -160,6 +160,14 @@ clone-lost-registering-server = 登録の途中で working server と Gasho サ�
 clone-lost-registering-hint = サイドバーの一覧に出ないときは、{ $register }
 clone-lost-registering-server-hint = サイドバーの一覧に出ないときは、working server がつながってから、{ $register }
 
+## A folder made, a clone and a session started from a form closed since, at the top of the window (src/ui/unanswered.rs)
+
+clone-left-folder-made = フォルダーを作りました：{ $path }
+clone-left-folder-not-made = フォルダーを作れませんでした：{ $why }
+clone-left-cloned = clone しました：{ $path }
+clone-left-not-cloned = clone できませんでした：{ $why }
+clone-left-needs-trust = Claude Code が、フォルダーを信頼するか確かめています。もう一度起動して、答えてください。
+
 ## The panel that adds a repository, beside the worktrees' title
 
 clone-add = リポジトリを追加

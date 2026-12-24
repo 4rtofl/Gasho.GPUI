@@ -160,6 +160,14 @@ clone-lost-registering-server = mi kama jo la linja pi ilo pali en ilo lawa Gash
 clone-lost-registering-hint = ona li lon ala poka la { $register }
 clone-lost-registering-server-hint = ona li lon ala poka la ilo pali o linja. ni li pini la { $register }
 
+## A folder made, a clone and a session started from a form closed since, at the top of the window (src/ui/unanswered.rs)
+
+clone-left-folder-made = mi pali e poki: { $path }
+clone-left-folder-not-made = mi ken ala pali e poki: { $why }
+clone-left-cloned = mi clone: { $path }
+clone-left-not-cloned = mi ken ala clone: { $why }
+clone-left-needs-trust = ilo Claude Code li wile sona e ni: sina pilin pona ala pilin pona tawa poki. o open sin, o pana e sona.
+
 ## The panel that adds a repository, beside the worktrees' title
 
 clone-add = o kama jo e poki pali

@@ -11,7 +11,6 @@
 
 use crate::ui::theme::rgb;
 use std::borrow::Cow;
-use std::time::Instant;
 
 use gasho_gpui::i18n;
 use gasho_gpui::reply_turns::{self, Step as TurnStep};
@@ -21,6 +20,7 @@ use gasho_gpui::turns;
 use gasho_gpui::usage::{elapsed_time, elapsed_time_changes};
 use gasho_gpui::work_steps::{self, WorkStep, WorkStepStatus};
 use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px, relative};
+use web_time::Instant;
 
 use super::super::accordion::smooth_accordion;
 use super::super::agent_activity::{self, Activity, Look, Status};
@@ -471,7 +471,7 @@ fn activity_of(
     generating: bool,
     waiting: bool,
     drawn: &Drawn<'_>,
-    now: std::time::Instant,
+    now: Instant,
 ) -> Activity {
     state
         .steps_closed

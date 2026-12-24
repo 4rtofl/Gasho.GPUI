@@ -9,7 +9,9 @@
 
 use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use web_time::Instant;
 
 use crate::i18n;
 use crate::state::{LatestVersions, MachineInfo, Machines, ServerInfo, result_lost};

@@ -60,6 +60,11 @@ plugins-may-remove-worktree = weka e worktree
 plugins-may-notification = kute e toki kama pi tenpo pali
 plugins-may-terminal = open e ilo sitelen
 plugins-may-process = pali e nimi lawa
+plugins-may-github-read = lukin lon ilo GitHub
+plugins-may-github-write = sitelen lon ilo GitHub
+plugins-may-files-read = lukin e lipu pi poki pali
+plugins-may-session-read = lukin e toki pi tenpo pali
+plugins-may-session-ask = pana e toki seme tawa sama pi tenpo pali
 # { $permissions }: the texts above, with common-comma between them.
 plugins-permissions = ken: { $permissions }
 
@@ -83,6 +88,9 @@ plugins-asks-nothing = ona li ante ala e tenpo pali, li ante ala e worktree
 plugins-where = ma pali
 plugins-where-everywhere = ilo Gasho en ilo pali ale
 plugins-where-app = ilo Gasho taso
+plugins-where-hub = ilo Gasho en ilo lawa Gasho
+plugins-where-hub-and-everywhere = ilo Gasho en ilo lawa Gasho en ilo pali ale
+plugins-where-unknown = ona li pali lon ilo Gasho, li ken pali lon ilo ante
 plugins-open-settings = o open e nasin pi ilo sin ni
 plugins-enabled-at-once = sina kama jo e ona la ona li pali.
 plugins-detail-installing = mi kama jo e ona…
@@ -136,3 +144,38 @@ plugins-failed-why = { $failed } { $why }
 plugins-is-missing = sina jo ala e ilo sin ni.
 plugins-is-disabled = ilo sin ni li lape.
 plugins-api-unsupported = ilo ni li ken ala kepeken e API pi ilo sin ni.
+
+## Its part that runs in the app, a component of WebAssembly, and the views it draws (src/app_part.rs, src/ui/plugin_view.rs)
+
+# app: what the plugin's manifest calls that part.
+plugins-part-none = ilo sin ni li jo ala e component tawa ilo Gasho (app).
+# { $api }, { $wanted }: such as 2.1.
+plugins-part-newer-api = ilo Gasho ni li ken kepeken e wan app pi API { $api } anu pini (ilo sin ni: { $wanted }).
+plugins-part-disabled = { $name } li lape.
+plugins-part-unavailable = ilo ni li ken ala kepeken e wan app.
+plugins-part-no-wasmtime = mi ken ala open e wasmtime: { $error }
+plugins-part-no-thread = mi ken ala pali e linja pali pi ilo sin: { $error }
+plugins-part-no-runtime = mi ken ala pali e ma pali pi ilo sin: { $error }
+plugins-part-stopped = ilo sin li pini e pali.
+# The app itself failed at running it.
+plugins-part-panicked = mi kepeken e ilo sin la mi pakala. tan ni la mi pini e pali ona.
+plugins-part-failed = pakala li lon. o lukin e lipu pali pi ilo Gasho.
+plugins-component-not-started = mi ken ala open e component: { $error }
+plugins-component-wrong-shape = nasin component li pakala: { $error }
+plugins-component-too-large = component li suli ike ({ $size } B).
+plugins-component-unread = mi ken ala lukin e component: { $error }
+# What the part asked the Gasho server.
+plugins-call-no-answer = ilo lawa Gasho li pana ala e toki.
+plugins-call-not-sent = mi ken ala pana e ona tawa ilo lawa Gasho.
+plugins-call-bad-json = ijo ni li JSON ala.
+# In the operations log. { $name }: the plugin. { $method }: what its part called, by its name in the code.
+plugins-log-call = { $name }: { $method }
+# The view is not one the part has open.
+plugins-view-missing = view ni li lon ala. o open sin e ona.
+# In place of the part of a view that a newer Gasho draws, such as a button.
+plugins-view-unknown-part = nanpa Gasho ni li ken ala sitelen e wan ni
+plugins-view-bad-tree = nasin pi wan lipu li pakala.
+plugins-view-no-part = wan pi ilo sin li pana e lipu ni. ona li pali ala lon tenpo ni.
+plugins-view-timed-out = ona li wile e tenpo mute ike. tan ni la mi pini e pali ona.
+# In a view, where a session's terminal, its conversation or its row is to be. { $id }: the session's.
+plugins-view-session = tenpo pali { $id }

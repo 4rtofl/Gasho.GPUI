@@ -7,9 +7,10 @@
 //! plugin's daemon part agree on (4rtofl/Gasho.Epic#177).
 
 use std::fmt;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::Value;
+use web_time::Instant;
 
 use crate::i18n;
 use crate::state::{ClientToHub, HubToClient, result_lost};

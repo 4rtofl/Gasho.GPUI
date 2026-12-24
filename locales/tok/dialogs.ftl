@@ -185,3 +185,9 @@ dialogs-menu-account-cvp-note = tenpo pali Opus en Sonnet en Mythos la “CVP”
 # Of an API connection.
 dialogs-menu-account-remove = o weka…
 dialogs-menu-account-logout = o tawa selo…
+
+## Before a button of a plugin's view does what it does
+
+# The title and the button, for one that has no text of its own.
+dialogs-plugin-button-title = sina wile ala wile?
+dialogs-plugin-button-yes = o pali

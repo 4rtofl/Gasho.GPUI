@@ -21,9 +21,11 @@ use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, prelude::*, 
 
 use super::anim::{HoverColorsExt, Slots};
 use super::devices::{self, cards};
+use super::focus_ring::FocusRingExt;
 use super::icons::icon;
+use super::radios::Radios;
 use super::theme::*;
-use super::{Live, Root, Screen};
+use super::{Live, Root, Screen, ScrollFocus};
 
 /// What was sent of the Senjus and is not answered yet, and what went wrong.
 #[derive(Default)]
@@ -317,11 +319,25 @@ pub(super) fn senju_card(
         words.push_str(&i18n::text("common-dot"));
     }
     let id = s.id.clone();
+    let stop = devices.stops.stop(format!("senju-policy-{id}"), cx);
+    let focus = ScrollFocus {
+        handle: stop.focus.clone(),
+        layout: stop.scroll().clone(),
+    };
+    let device = id.clone();
+    let radios = Radios::new(
+        // While one is sent, another is not taken ([`Root::set_senju_policy`]), but the keys stay on it.
+        vec![true; POLICIES.len()],
+        POLICIES.iter().position(|policy| policy.id == shown),
+        Some(&focus),
+        &devices.scroll,
+        cx,
+        move |this, at, cx| this.set_senju_policy(&device, POLICIES[at].id, cx),
+    );
     let option = |at: usize, policy: &senju::Policy| {
         let on = shown == policy.id;
         let enabled = sending.is_none();
-        let (device, chosen) = (id.clone(), policy.id);
-        div()
+        let card = div()
             .id(SharedString::from(format!("senju-policy-{}-{at}", s.id)))
             .debug_selector({
                 let id = id.clone();
@@ -337,11 +353,8 @@ pub(super) fn senju_card(
             .border_color(if on { alpha(PRIMARY(), 0xb3) } else { border() })
             .when(on, |b| b.bg(alpha(PRIMARY(), 0x0f)))
             .when(!enabled, |b| b.opacity(0.6))
-            .when(enabled, |b| {
-                b.cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| this.set_senju_policy(&device, chosen, cx)))
-            })
-            .child(radio(on))
+            .when(enabled, |b| b.cursor_pointer())
+            .child(radio(on).focus_ring(radios.focus(at)).browser_outline())
             .child(
                 div()
                     .flex_1()
@@ -367,7 +380,8 @@ pub(super) fn senju_card(
                             }),
                     )
                     .child(div().tw_text_xs().text_color(MUTED_FG()).child(i18n::text(policy.note))),
-            )
+            );
+        radios.option(at, card)
     };
     let error = live.senju.policy_errors.get(&s.id).cloned();
     let status = div()
@@ -820,6 +834,69 @@ mod tests {
         // mac's is off already; operating:
         click(cx, "senju-policy-d2-3");
         assert_eq!(next()["policy"], "operate");
+    }
+
+    // gasho-web's policies are the radio buttons of one name for each Senju: Tab comes to them once, at the one it has,
+    // and an arrow picks the next, round the ends.
+    #[cfg(feature = "canary")]
+    #[gpui::test]
+    fn tab_comes_once_to_a_senjus_policies_and_the_arrows_pick_among_them(app: &mut TestAppContext) {
+        use super::super::tab_stops::session_tests::{at, press_and_let_go, tab, tab_to};
+
+        let (root, cx, next) = window(app, Route::Devices, json!({}));
+        cx.update(|window, _| window.activate_window());
+        cx.simulate_resize(size(px(1200.), px(2400.)));
+        draw(&root, cx);
+        let sending = |root: &Entity<Root>, cx: &mut VisualTestContext, device: &str| {
+            root.read_with(cx, |root, _| match &root.screen {
+                Screen::Connected(live) => live.senju.policy_sending(device),
+                _ => unreachable!("connected"),
+            })
+        };
+        // With the focus on none of them, the keys pick none.
+        for key in ["enter", "space", "down"] {
+            press_and_let_go(&root, cx, key);
+            assert_eq!(sending(&root, cx, "d1"), None, "{key}");
+            assert_eq!(sending(&root, cx, "d2"), None, "{key}");
+        }
+
+        tab(&root, cx, false);
+        let first = at(&root, cx);
+        let mut gone = vec![first.clone()];
+        loop {
+            tab(&root, cx, false);
+            let now = at(&root, cx);
+            if now == first {
+                break;
+            }
+            gone.push(now);
+            assert!(gone.len() < 100, "Tab does not come round: {gone:?}");
+        }
+        let groups: Vec<&String> = gone
+            .iter()
+            .filter(|at| at.starts_with("devices:senju-policy-"))
+            .collect();
+        assert_eq!(
+            groups,
+            ["devices:senju-policy-d1", "devices:senju-policy-d2"],
+            "{gone:?}"
+        );
+
+        tab_to(&root, cx, "devices:senju-policy-d1");
+        press_and_let_go(&root, cx, "down");
+        assert_eq!(
+            fields(&next()),
+            json!({"type": "senju.policy.set", "device": "d1", "policy": "view"})
+        );
+        assert_eq!(sending(&root, cx, "d1"), Some(SenjuPolicy::View));
+        assert_eq!(at(&root, cx), "devices:senju-policy-d1", "on the one picked");
+        tab_to(&root, cx, "devices:senju-policy-d2");
+        press_and_let_go(&root, cx, "up");
+        assert_eq!(
+            fields(&next()),
+            json!({"type": "senju.policy.set", "device": "d2", "policy": "operate"}),
+            "round from the first to the last"
+        );
     }
 
     #[cfg(feature = "canary")]

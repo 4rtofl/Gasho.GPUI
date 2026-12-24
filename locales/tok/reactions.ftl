@@ -48,6 +48,7 @@ reactions-resume-undecided = o wile e ni: seme li pali lon tenpo seme. ni li pin
 reactions-run-now = o pali lon tenpo ni
 reactions-run-undecided = o wile e ni: seme li pali lon tenpo seme. ni li pini la ona li ken pali
 reactions-run-needs-pr = Reaction ni li pali lon worktree pi palisa PR. mi sona ala e PR la ona li ken ala pali lon tenpo ni
+reactions-run-needs-session = Reaction ni li pali lon poki pi tenpo pali awen. mi sona ala e tenpo pali la ona li ken ala pali lon tenpo ni
 reactions-edit = o ante e nimi e sitelen pilin
 # Beside 削除する and やめる, in little room.
 reactions-delete-note = toki ona li weka.
@@ -78,10 +79,17 @@ reactions-when-review-request = PR lon { $repo } li kama jo e wile lukin
 # { $time }: such as 09:00. { $days }: of time-weekdays, with reactions-side-by-side between them.
 reactions-when-days = { $days } la { $time }
 reactions-when-every-day = tenpo suno ale la { $time }
+# Of the sessions in a folder.
+reactions-when-stopped-question = tenpo pali li pana e toki seme, li awen
+reactions-when-stopped-ended = tenpo pali li pini e wan toki
+reactions-when-stopped-either = tenpo pali li pana e toki seme, li awen, anu li pini e wan toki
+# How it stops is one this app does not know.
+reactions-when-stopped = tenpo pali li kama awen
 reactions-when-unknown = nanpa Gasho ni li sona ala e tenpo ni
 # Between days of the week, or working servers: { $before } is one or more of them, and { $next } the next.
 reactions-side-by-side = { $before } · { $next }
 reactions-worktree-of-pr = worktree pi palisa PR
+reactions-folder-of-stopped = poki pi tenpo pali awen
 
 ## The conditions on it, listed after reactions-conditions
 
@@ -101,6 +109,12 @@ reactions-if-comment-by = toki lili tan { $author }
 reactions-requested-of = wile lukin tawa { $reviewer }
 reactions-requested-of-me = wile lukin tawa sina
 reactions-pr-of = PR tan { $author }
+# { $folder }: its path.
+reactions-if-session-in = tenpo pali lon { $folder }
+# Of the question the session asks, or of its last reply.
+reactions-if-question = toki seme li jo e “{ $body }”
+reactions-if-last-reply = toki pini pi jan ilo li jo e “{ $body }”
+reactions-if-question-or-reply = toki seme anu toki pini pi jan ilo li jo e “{ $body }”
 
 ## The event that ran it
 
@@ -108,6 +122,9 @@ reactions-event-review = lukin
 reactions-event-checks = pini CI
 reactions-event-comment = toki lili
 reactions-event-review-request = wile lukin
+reactions-event-question = toki seme tan tenpo pali
+reactions-event-turn-ended = pini pi wan toki
+reactions-event-stopped = awen pi tenpo pali
 reactions-event-schedule = tenpo { $time }
 # By ▷.
 reactions-event-manual = sina open e ona

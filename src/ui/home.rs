@@ -13,7 +13,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use egpui::notification_stack::{NotificationItem, NotificationKind, StackLayout};
 use egpui::{NotificationFocus, NotificationStack};
@@ -30,8 +29,7 @@ use gasho_gpui::motion::Tween;
 use gasho_gpui::notify;
 use gasho_gpui::reply_turns::{cvp_model_label, cvp_tip, model_cvp, session_cvp};
 use gasho_gpui::state::{
-    GashoNotification, LatestVersions, MachineHookEvent, MachineInfo, MachineList, Machines, SessionInfo,
-    SessionStatus, TokenDay,
+    GashoNotification, MachineHookEvent, MachineInfo, MachineList, Machines, SessionInfo, SessionStatus, TokenDay,
 };
 use gasho_gpui::usage::relative_time;
 use gasho_gpui::worktree::basename;
@@ -39,6 +37,7 @@ use gpui::{
     AnyElement, App, Context, CursorStyle, FocusHandle, Font, FontWeight, Hsla, Keystroke, MouseButton, MouseDownEvent,
     Pixels, Point, Rgba, SharedString, TextRun, Window, div, prelude::*, px, relative, rgba,
 };
+use web_time::{SystemTime, UNIX_EPOCH};
 
 use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots, TransitionExt, Transitioned, mix_oklab};
 use super::badge;
@@ -465,10 +464,17 @@ pub fn render_home(
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(i18n::text("home-title")),
                 )
-                .child(div().tw_text_sm().text_color(MUTED_FG()).child(i18n::dotted([
-                    i18n::text_with("home-server-count", [("count", i18n::plain(machines.len()))]),
-                    i18n::text_with("home-session-count", [("count", i18n::plain(rows.len()))]),
-                ]))),
+                .child(
+                    div()
+                        .tw_text_sm()
+                        .text_color(MUTED_FG())
+                        // Not known, and its line kept.
+                        .when(live.list_unknown(), |b| b.invisible())
+                        .child(i18n::dotted([
+                            i18n::text_with("home-server-count", [("count", i18n::plain(machines.len()))]),
+                            i18n::text_with("home-session-count", [("count", i18n::plain(rows.len()))]),
+                        ])),
+                ),
         )
         .child(
             div()
@@ -595,7 +601,7 @@ pub fn render_home(
                 rows,
                 now,
                 tile_inner(Size::Large),
-                live.machines.received,
+                live,
                 &root.parts.root_motion,
                 root.home_tiles.all_sessions,
                 gasho_gpui::trial::PROMPT_TOOLS,
@@ -680,7 +686,7 @@ pub fn render_home(
         false,
         "machines",
         tile(Some(("server", "home-machines")))
-            .child(render_machines(machines, live.machines.latest.as_ref(), now))
+            .child(render_machines(live, now))
             .into_any_element(),
     ));
     tiles.push((
@@ -931,12 +937,23 @@ fn effort_name(effort: &str) -> Option<&'static str> {
     })
 }
 
+/// What the tile `id` says with nothing to show: that the list could not be read, where that is why, else the text
+/// `none`.
+fn nothing(live: &Live, id: &'static str, none: &'static str) -> gpui::Div {
+    let unknown = live.list_unknown();
+    div()
+        .tw_text_sm()
+        .text_color(MUTED_FG())
+        .when(unknown, |b| b.debug_selector(move || format!("home-{id}-unread")))
+        .child(i18n::text(if unknown { "app-list-unread" } else { none }))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_sessions<'a>(
     rows: impl ExactSizeIterator<Item = (&'a MachineInfo, &'a SessionInfo)>,
     now: f64,
     width: f32,
-    received: bool,
+    live: &Live,
     over: &Slots,
     all: bool,
     fast: bool,
@@ -960,11 +977,15 @@ fn render_sessions<'a>(
             .border_1()
             .border_dashed()
             .border_color(white(0x1a))
-            .child(div().tw_text_sm().text_color(MUTED_FG()).child(i18n::text(if received {
-                "home-sessions-none"
-            } else {
-                "home-sessions-loading"
-            })))
+            .child(nothing(
+                live,
+                "sessions",
+                if live.machines.received {
+                    "home-sessions-none"
+                } else {
+                    "home-sessions-loading"
+                },
+            ))
             .child(focusable_button(
                 div()
                     .id("home-launch-empty")
@@ -2022,13 +2043,10 @@ fn render_operations(
         .into_any_element()
 }
 
-fn render_machines(machines: &[MachineInfo], latest: Option<&LatestVersions>, now: f64) -> AnyElement {
+fn render_machines(live: &Live, now: f64) -> AnyElement {
+    let (machines, latest) = (&live.machines.list, live.machines.latest.as_ref());
     if machines.is_empty() {
-        return div()
-            .tw_text_sm()
-            .text_color(MUTED_FG())
-            .child(i18n::text("home-machines-none"))
-            .into_any_element();
+        return nothing(live, "machines", "home-machines-none").into_any_element();
     }
     div()
         .flex()
@@ -2087,11 +2105,7 @@ fn render_machines(machines: &[MachineInfo], latest: Option<&LatestVersions>, no
 fn render_memory(live: &Live) -> AnyElement {
     let machines = &live.machines.list;
     if machines.is_empty() {
-        return div()
-            .tw_text_sm()
-            .text_color(MUTED_FG())
-            .child(i18n::text("home-machines-none"))
-            .into_any_element();
+        return nothing(live, "memory", "home-machines-none").into_any_element();
     }
     div()
         .flex()

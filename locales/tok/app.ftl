@@ -46,6 +46,35 @@ app-hub-outdated = ilo lawa Gasho (gasho-hub) li sin ala, ilo ni li sin. ken la 
 app-outdated = ilo GPUI (gasho-gpui) li sin ala, ilo lawa Gasho li sin. ken la ijo li pakala. o sin e ilo GPUI.
 app-open-devices = o open e lipu ilo
 app-open-releases = o open e lipu pi nanpa sin pi ilo GPUI
+# Over the page too: a list the Gasho server sent could not be read. An earlier one stays in the first, and nothing in
+# the second.
+app-list-unread-newer = mi ken ala lukin e kulupu sin tan ilo lawa Gasho (gasho-hub). sina lukin e kulupu pini. ken la ijo lon ona li sin ala.
+app-list-unread-first = mi ken ala lukin e kulupu tan ilo lawa Gasho (gasho-hub). tan ni la ilo pali en tenpo pali li ken ala lon lipu.
+# { $told }: one of the two above.
+app-list-unread-update = { $told } o sin e ilo GPUI e ilo lawa Gasho.
+# In place of the list.
+app-list-unread = mi ken ala lukin e kulupu.
+
+## Over the page: a newer version of the app (src/ui/update_band.rs)
+
+# { $app }: Gasho or Gasho Canary. Drawn with the button app-update-start.
+app-update-available = nanpa sin { $version } pi ilo { $app } li lon.
+app-update-start = o sin, o open sin
+# In place of the two above, where the app can't replace itself: as it was installed by a package manager, for one.
+app-update-by-hand = nanpa sin { $version } pi ilo { $app } li lon. mi ken ala sin tan ni. sina kama jo e ilo kepeken nasin la o sin e ona kepeken nasin sama.
+app-update-move-app = nanpa sin { $version } pi ilo { $app } li lon. o tawa e { $app }.app tawa poki pi ilo ale, o open sin. ni li pini la mi ken sin tan ni.
+app-update-downloading = mi kama jo e nanpa { $version }… ({ $percent }%)
+app-update-checking = mi lukin e nanpa { $version }…
+# Drawn with the button app-update-leave.
+app-update-ready = nanpa { $version } li ken open. sina open sin la toki pi pana ala en ante lipu pi awen ala li weka.
+app-update-leave = o open sin
+app-update-leaving = mi open sin kepeken nanpa { $version }…
+# { $why }: one of the errors of the app's own updates, below. Drawn with the button app-update-again.
+app-update-failed = mi ken ala sin tawa { $version }. sina ken awen kepeken e nanpa pi tenpo ni. { $why }
+app-update-again = o pali sin
+# Once the app is open again. { $version }: the one that did not go through. { $this }: the one that is open.
+app-update-did-not-start = nanpa { $version } li ken ala open. tan ni la nanpa pini { $this } li kama sin.
+app-update-not-put = mi ken ala ante tawa nanpa { $version }. tan ni la mi open sin kepeken nanpa { $this }.
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
 
@@ -135,6 +164,8 @@ app-register-folder-in-menu = “o ante e kulupu pi poki pali…” lon nena ala
 
 app-send-failed = mi ken ala pana
 app-not-sent = mi ken ala pana.
+# { $why }: common-result-lost.
+app-sent-unknown-why = mi sona ala e ni: ona li kama ala kama. { $why }
 # Over the message box, for a prompt sent as the connection was lost.
 app-sent-unknown = linja tawa ilo lawa Gasho li pakala. mi sona ala e ni: wile li pana ala pana. ilo Claude li pali la wile sina li kama lon toki lon pini pali. ona li kama ala la o tawa e ona tawa poki sitelen, o pana sin.
 app-sent-unknown-unread = linja tawa ilo lawa Gasho li pakala. mi sona ala e ni: wile li pana ala pana. ilo Claude li pali la wile sina li kama lon toki lon pini pali. o tawa sewi lon toki la mi lukin e toki pi tenpo pakala. ona li lon ala la o tawa e ona tawa poki sitelen, o pana sin.
@@ -188,7 +219,7 @@ app-ref-done = pini
 app-ref-not-planned = pali ala
 app-ref-merged = kama wan
 app-ref-closed = pini, wan ala
-# After the name of who opened it, in bold. { $date }: such as 12月20日 17:22.
+# After the name of who opened it, in bold. { $date }: such as Dec 20, 17:22.
 app-ref-issue-opened = { " " }li open e ni lon { $date }
 app-ref-pr-opened = { " " }li open e ni lon { $date }
 app-ref-pr-merged = · ona li pini lon { $date }
@@ -218,6 +249,8 @@ app-desktop-comment = ilo { $name }
 
 app-config-no-place = mi sona ala e ni: lipu pi nasin ilo li lon seme (o pana e { $variable })
 app-config-failed = mi ken ala lukin, li ken ala sitelen lon lipu pi nasin ilo: { $error }
+# { $why }: why, as a sentence.
+app-settings-not-kept = mi ken ala awen e nasin ilo. { $why }
 
 ## Errors of gasho-hub's answers (src/hub.rs)
 
@@ -238,6 +271,9 @@ app-hub-odd-answer = toki tan { $path } li sama ala toki pi ilo lawa Gasho
 app-hub-not-ok = { $path } li pana e ok: false
 app-hub-not-json = toki tan { $path } li JSON { "{" }"hub"{ "}" } ala
 app-hub-not-url = hub lon { $path } li URL ala: { $value }
+# { $path }: such as /.well-known/gasho.json, by which the server at the saved URL says where it is now.
+app-hub-redirect-not-followed = { $path } li tawa e mi tawa URL ante. taso mi ante ala. ilo lawa li tawa la o kama jo sin kepeken URL sin.
+app-hub-not-followed = { $path } li toki e { $hub }. taso mi ante ala tawa ona. ilo lawa li tawa la o kama jo sin kepeken URL sin.
 app-hub-no-cookie = toki pi ilo lawa Gasho li jo ala e Cookie gasho_device
 # Why this device could not be registered.
 app-hub-refused-too-often = pana sina li mute ike. o awen lon tenpo lili, o pana sin e nimi len.
@@ -256,8 +292,41 @@ app-hub-save-cut = mi ken ala awen e lipu ale: { $error }
 app-hub-save-not-placed = mi ken ala pana e lipu tawa poki ona: { $error }
 app-hub-no-temporary = mi ken ala pali e lipu pi tenpo lili
 app-hub-no-temporary-why = mi ken ala pali e lipu pi tenpo lili: { $error }
+app-hub-no-connection = mi ken ala linja tawa ilo gasho-hub: { $error }
+# The component: of a plugin, the part of it that runs in the app.
+app-hub-component-refused = mi ken ala kama jo e component ({ $status })
+app-hub-component-refused-why = mi ken ala kama jo e component ({ $status }): { $why }
+app-hub-component-failed = mi ken ala kama jo e component: { $error }
 
-## Errors of the connection to gasho-hub (src/ws.rs)
+## Errors of the app's own updates (src/self_update/, src/hub.rs)
+
+app-update-busy = sin ante li awen pali. ona li pini ala la o awen.
+# Of where the app's releases are downloaded from.
+app-update-unreachable = mi ken ala linja tawa ma pi nanpa sin: { $error }
+app-update-status = ma pi nanpa sin li pana e { $status }
+app-update-answer-unread = mi ken ala lukin e toki tan ma pi nanpa sin: { $error }
+app-update-cut = mi kama jo la linja li pakala: { $error }
+app-update-no-folder = mi ken ala pali e poki tawa nanpa sin: { $error }
+app-update-no-lock = ken la sin ante li pali. mi ken ala pini e ona: { $error }
+app-update-not-written = mi ken ala awen e lipu pi nanpa sin: { $error }
+# { $file }: the archive's name. { $came }, { $told }: numbers of bytes.
+app-update-wrong-size = suli pi lipu { $file } li { $came } B. taso ma pi nanpa sin li toki e { $told } B
+app-update-wrong-sha256 = SHA-256 pi lipu { $file } li sama ala SHA-256 tan ma pi nanpa sin
+# { $error }: such as app-update-bad-path.
+app-update-not-unpacked = mi ken ala open e poki { $file }: { $error }
+app-update-bad-path = poki li jo e linja anu nasin tawa selo: { $path }
+app-update-without-app = poki { $file } li jo ala e ilo ni
+app-update-no-program = poki li jo ala e ilo pi ken open
+app-update-not-run = mi ken ala open e nanpa sin: { $error }
+app-update-run-failed = mi ken ala open e nanpa sin ({ $status })
+# The new version is asked which app it is, and of which version.
+app-update-says-nothing = nanpa sin li toki ala e ni: ona li ilo seme
+app-update-says-unread = mi ken ala lukin e toki pi nanpa sin
+# { $found }, { $told }: an app's id and its version, such as gasho-gpui 1.2.3.
+app-update-other-app = insa li { $found }. mi wile e { $told }
+app-update-not-started = mi ken ala open e ilo pi ante nanpa: { $error }
+
+## Errors of the connection to gasho-hub (src/ws/)
 
 app-ws-url = mi ken ala linja tawa { $url }: { $error }
 app-ws-cookie = nimi len awen li ken ala kama Cookie
@@ -268,5 +337,16 @@ app-ws-ping = ilo gasho-hub li toki ala tawa ping
 app-ws-closed = ilo gasho-hub li pini e linja
 app-ws-closed-code = ilo gasho-hub li pini e linja ({ $code })
 app-ws-closed-why = ilo gasho-hub li pini e linja ({ $code }: { $reason })
+app-ws-cut = linja tawa ilo gasho-hub li pakala
 app-ws-kind = mi ken ala awen e linja pi nasin ni
 app-ws-address = mi lukin ala e ma pi { $host }
+
+## Errors of the page the app is in, on the web (src/web_host.rs)
+
+# gashoHost: what the page gives the app, by its name in JavaScript.
+app-page-no-host = lipu li jo ala e gashoHost
+# { $page }: a number, or common-unknown.
+app-page-version = version pi gashoHost li sama ala (lipu: { $page }, ilo ni: { $app })
+app-page-stopped = ilo ni li pini e pali: { $error }
+app-page-no-reason = lipu li toki ala e tan
+app-page-no-answer = lipu li pana ala e toki
