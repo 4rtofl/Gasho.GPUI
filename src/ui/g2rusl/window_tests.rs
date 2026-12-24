@@ -11,7 +11,8 @@ use std::time::Duration;
 use gasho_gpui::config;
 use gasho_gpui::state::CommandResult;
 use gpui::{
-    Bounds, Entity, Modifiers, MouseButton, MouseDownEvent, Pixels, TestAppContext, VisualTestContext, point, px, size,
+    Bounds, Entity, Modifiers, MouseButton, MouseDownEvent, Pixels, Point, TestAppContext, TouchEvent, TouchId,
+    TouchPhase, VisualTestContext, point, px, size,
 };
 use serde_json::{Value, json};
 
@@ -348,6 +349,140 @@ fn what_starts_work_is_pulled_to_its_end_or_sent_with_enter() {
     tab_until(&root, cx, |at| at.ends_with("g2-send"));
     press_and_let_go(&root, cx, "enter");
     assert_eq!(next()["text"], "3 台で始めてください。");
+}
+
+/// A finger put down at `from`, moved by `by`, and lifted, or taken by the system (`Cancelled`), as `end` says.
+fn finger(root: &Entity<Root>, cx: &mut VisualTestContext, from: Point<Pixels>, by: Point<Pixels>, end: TouchPhase) {
+    let touch = |cx: &mut VisualTestContext, phase: TouchPhase, part: f32| {
+        cx.simulate_event(TouchEvent {
+            id: TouchId(1),
+            phase,
+            position: point(from.x + by.x * part, from.y + by.y * part),
+            predicted_position: None,
+            force: None,
+        });
+    };
+    touch(cx, TouchPhase::Started, 0.);
+    for step in 1..=4 {
+        touch(cx, TouchPhase::Moved, step as f32 / 4.);
+    }
+    touch(cx, end, 1.);
+    settle(root, cx);
+    for _ in 0..60 {
+        frame(cx, 16);
+    }
+}
+
+/// The middle of the handle of what is pulled, at its start, and how far it goes.
+fn handle(cx: &mut VisualTestContext) -> (Point<Pixels>, Pixels) {
+    let track = shown(cx, "g2-pull");
+    (
+        point(track.left() + px(6. + 22.), track.center().y),
+        track.size.width - px(56.),
+    )
+}
+
+/// The card of `source` in a conversation that goes on far over it and under it, shown whole.
+fn among_much<'a>(app: &'a mut TestAppContext, source: &str) -> (Entity<Root>, &'a mut VisualTestContext) {
+    let much = |uuid: &str| {
+        let text = "一つの段落。\n\n".repeat(60);
+        json!({"uuid": uuid, "role": "assistant", "blocks": [{"type": "text", "text": text}]})
+    };
+    entries(app, json!([asked(), much("a0"), reply("a1", source), much("a2")]))
+}
+
+/// How far down the conversation is.
+fn offset(root: &Entity<Root>, cx: &mut VisualTestContext) -> Pixels {
+    root.read_with(cx, |root, _| root.detail_ref().expect("open").scroll.offset().y)
+}
+
+/// Scrolls the conversation until the middle of `selector` is `y` down the window.
+#[track_caller]
+fn bring(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &'static str, y: Pixels) {
+    let by = y - shown(cx, selector).center().y;
+    root.read_with(cx, |root, _| {
+        let scroll = &root.detail_ref().expect("open").scroll;
+        scroll.set_offset(point(px(0.), scroll.offset().y + by));
+    });
+    settle(root, cx);
+    let at = shown(cx, selector).center().y;
+    assert!((at - y).abs() < px(1.), "{selector} is {at:?} down, not {y:?}");
+}
+
+// 完了の条件 5: where the app is worked by touch, as on the page of the iPhone.
+#[test]
+fn what_starts_work_is_pulled_to_its_end_with_a_finger() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, STARTS);
+    let next = hub(&root, cx, &["session.input"]);
+    settle(&root, cx);
+    let (from, way) = handle(cx);
+    finger(&root, cx, from, point(way * 0.7, px(0.)), TouchPhase::Ended);
+    assert!(!the_card().is_sent(), "lifted before its end, it goes back");
+    finger(&root, cx, from, point(way * 0.97, px(0.)), TouchPhase::Cancelled);
+    assert!(!the_card().is_sent(), "taken by the system, it goes back");
+    finger(&root, cx, from, point(way * 0.97, px(0.)), TouchPhase::Ended);
+    assert_eq!(next()["text"], "3 台で始めてください。");
+    assert!(the_card().is_sent());
+}
+
+// 完了の条件 5・9: the handle alone takes the finger, and the rest of the card scrolls the conversation.
+#[test]
+fn a_finger_beside_the_handle_scrolls_the_conversation() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = among_much(&mut app, STARTS);
+    bring(&root, cx, "g2-pull", px(400.));
+    let before = offset(&root, cx);
+    let (from, _) = handle(cx);
+    let up = point(px(0.), px(-60.));
+    finger(&root, cx, from, up, TouchPhase::Ended);
+    assert_eq!(offset(&root, cx), before, "held by the handle");
+    let groove = shown(cx, "g2-pull").center();
+    finger(&root, cx, groove, up, TouchPhase::Ended);
+    assert!(offset(&root, cx) < before, "scrolled from the groove");
+    assert!(!the_card().is_sent());
+}
+
+// The end of a conversation shown whole goes on under the message box: a finger there is not the card's.
+#[test]
+fn a_finger_on_the_message_box_does_not_pull_the_handle_hidden_under_it() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = among_much(&mut app, STARTS);
+    let over = shown(cx, "message-box");
+    bring(&root, cx, "g2-pull", over.center().y);
+    let (from, way) = handle(cx);
+    assert!(over.contains(&from), "{from:?} in {over:?}");
+    let next = hub(&root, cx, &["session.input"]);
+    settle(&root, cx);
+    finger(&root, cx, from, point(way * 0.97, px(0.)), TouchPhase::Ended);
+    assert!(!the_card().is_sent());
+    drop(next);
+}
+
+// 完了の条件 2: as with the mouse, by the slider's value and by a tap; elsewhere on it the conversation scrolls.
+#[test]
+fn a_slider_is_moved_with_a_finger() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = among_much(&mut app, CONTROLS);
+    bring(&root, cx, "g2-slider-many", px(400.));
+    let many = || the_card().state_json()["many"].clone();
+    let before = offset(&root, cx);
+    let slider = shown(cx, "g2-slider-many");
+    let (middle, half) = (slider.center(), slider.size.width / 2.);
+    assert_eq!(many(), json!(3), "in the middle");
+    finger(&root, cx, middle, point(half, px(-30.)), TouchPhase::Ended);
+    assert_eq!(many(), json!(5));
+    let end = point(slider.right(), middle.y);
+    finger(&root, cx, end, point(-half * 2., px(0.)), TouchPhase::Cancelled);
+    assert_eq!(many(), json!(5), "taken by the system, it is as it was");
+    assert_eq!(offset(&root, cx), before, "held by the slider");
+
+    let start = point(slider.left() + px(1.), middle.y);
+    finger(&root, cx, start, Point::default(), TouchPhase::Ended);
+    assert_eq!(many(), json!(1), "tapped");
+    finger(&root, cx, middle, point(px(0.), px(-60.)), TouchPhase::Ended);
+    assert_eq!(many(), json!(1), "away from its value");
+    assert!(offset(&root, cx) < before, "it scrolls");
 }
 
 /// The mouse pressed on `selector` with `clicks` clicks, moved to the end of the reply, and what is picked of the text
