@@ -7,7 +7,7 @@
 //! updates and closes as the run starts; and, on the grid of cards, what a plugin asks Gasho to do before it is added
 //! (`InstallDialog`), which closes as the card starts adding it.
 
-use gasho_gpui::plugin::{self, CatalogPlugin, UPDATE_ALL_NOTES, UpdateTarget};
+use gasho_gpui::plugin::{self, CatalogPlugin, INSTALL_COMMANDS_NOTE, INSTALL_NOTE, UPDATE_ALL_NOTES, UpdateTarget};
 use gpui::{Context, FontWeight, div, prelude::*, px};
 
 use super::super::theme::*;
@@ -108,17 +108,13 @@ pub(super) fn render(d: &PluginConfirm, focus: &DialogFocus, cx: &Context<Root>)
                                 .gap_x_2()
                                 .text_color(FOREGROUND())
                                 .child(div().font_weight(FontWeight::MEDIUM).child(t.name.clone()))
-                                .child(
-                                    div()
-                                        .tw_text_xs()
-                                        .text_color(MUTED_FG())
-                                        .tabular_nums()
-                                        .child(if t.from.is_empty() {
-                                            t.to.clone()
-                                        } else {
-                                            format!("{} → {}", t.from, t.to)
-                                        }),
-                                ),
+                                .child(div().tw_text_xs().text_color(MUTED_FG()).tabular_nums().child(
+                                    if t.from.is_empty() {
+                                        t.to.clone()
+                                    } else {
+                                        format!("{} → {}", t.from, t.to)
+                                    },
+                                )),
                         )
                         .children(
                             plugin::permissions_text(&t.permissions).map(|p| div().mt_0p5().tw_text_xs().child(p)),
@@ -149,19 +145,25 @@ pub(super) fn render(d: &PluginConfirm, focus: &DialogFocus, cx: &Context<Root>)
                         .border_color(border())
                         .bg(BACKGROUND())
                         .child(div().tw_text_xs().child("Gasho に頼む操作"))
-                        .child(div().mt_1().text_color(FOREGROUND()).children(p.asks().into_iter().map(|x| {
+                        .child(
                             div()
-                                .child(plugin::permission_name(&x).to_owned())
-                                .debug_selector(move || format!("plugin-confirm-permission-{x}"))
-                        })))
+                                .mt_1()
+                                .text_color(FOREGROUND())
+                                .children(p.asks().into_iter().map(|x| {
+                                    div()
+                                        .child(plugin::permission_name(&x).to_owned())
+                                        .debug_selector(move || format!("plugin-confirm-permission-{x}"))
+                                })),
+                        )
                         .when(!p.runs().is_empty(), |b| {
                             b.child(div().mt_2().tw_text_xs().child("動かすコマンド"))
                                 .child(commands(p.runs()))
                         }),
                 )
-                .child("入れると、すぐに有効になります。プラグインは、Gasho の画面と同じ権限で動きます。")
-                .when(p.daemon, |b| {
-                    b.child("working server で動く部分は、すべての working server で動かします（あとから登録したものでも）。")
+                .child(if p.runs().is_empty() {
+                    INSTALL_NOTE.to_owned()
+                } else {
+                    format!("{INSTALL_NOTE}{INSTALL_COMMANDS_NOTE}")
                 }),
             "やめる",
             "入れる",

@@ -991,6 +991,9 @@ fn detail_body(
     let permissions = permission_names(&e.permissions);
     // Told of without them, it would be said to ask for nothing and to run in the screens alone.
     let told = !info.is_some_and(PluginInfo::told_without_parts);
+    let in_app = info.is_some_and(|i| i.manifest.wasm.as_ref().is_some_and(|w| w.app.is_some()));
+    // One of the old make is said not to run, whatever a gasho-hub from before does with its daemon.js.
+    let states = info.filter(|i| e.daemon && !i.of_the_old_make());
     let id = e.id.clone();
     let mut lines: Vec<(String, gpui::Rgba)> = Vec::new();
     if let Some(error) = &state.error {
@@ -1048,7 +1051,7 @@ fn detail_body(
                     .children(lines.into_iter().map(|(t, c)| div().text_color(rgb(c)).child(t))),
             )
         })
-        .when(told || e.daemon, |b| {
+        .when(told || states.is_some(), |b| {
             let asks = || {
                 div()
                     .debug_selector(|| "plugin-detail-asks".into())
@@ -1081,7 +1084,7 @@ fn detail_body(
                     .border_t_1()
                     .border_color(border())
                     .child(div().mb_0p5().tw_text_xs().text_color(MUTED_FG()).child("動く場所"))
-                    .child(runs_on_text(e.runs_on))
+                    .child(runs_on_text(e.runs_on, in_app))
             };
             b.child(
                 div()
@@ -1093,9 +1096,11 @@ fn detail_body(
                     .text_size(px(13.))
                     .children(told.then(asks))
                     .children(told.then(runs_on))
-                    .when_some(info.filter(|_| e.daemon), |b, info| {
-                        b.child(machine_states(info, machines))
-                    }),
+                    .children(states.map(|info| {
+                        div()
+                            .debug_selector(|| "plugin-detail-machines".into())
+                            .child(machine_states(info, machines))
+                    })),
             )
         })
         // What its own part draws of its settings (plugin API 2).
@@ -1231,15 +1236,16 @@ fn detail_actions(e: &PluginEntry, info: &PluginInfo, state: &CardState, cx: &Co
     .render("plugin-detail-actions")
 }
 
-/// The detail's 「動く場所」, in gasho-web's words.
-fn runs_on_text(runs_on: RunsOn) -> &'static str {
-    match runs_on {
-        RunsOn::Screens => "画面の中だけ",
-        RunsOn::Machines => "画面と、すべての working server",
-        RunsOn::Hub => "画面と、Gasho サーバー",
-        RunsOn::HubAndMachines => "画面と、Gasho サーバーと、すべての working server",
-        RunsOn::Unknown => "画面のほかでも動くことがあります",
-    }
+/// The detail's 「動く場所」, in gasho-web's words; and, of a plugin with a part that runs in Gasho Canary (`in_app`), that
+/// it runs in the screens too.
+fn runs_on_text(runs_on: RunsOn, in_app: bool) -> String {
+    let parts = match runs_on {
+        RunsOn::Screens => return "画面の中だけ".into(),
+        RunsOn::Machines => "すべての working server",
+        RunsOn::Hub => "Gasho サーバー",
+        RunsOn::HubAndMachines => "Gasho サーバーと、すべての working server",
+    };
+    format!("{}{parts}", if in_app { "画面と、" } else { "" })
 }
 
 /// How the part on the working servers stands on each of them: it runs on every one while the plugin is enabled.

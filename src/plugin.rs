@@ -933,6 +933,12 @@ pub const UPDATE_ALL_NOTES: [&str; 3] = [
     "この画面を離れると、そのとき更新しているプラグインのあとは更新しません。",
 ];
 
+/// What the dialog before a plugin is added says that it can do, below what it asks (gasho-web's `InstallDialog`).
+pub const INSTALL_NOTE: &str = "入れると、すぐに有効になります。できるのは、上の操作と、セッションや worktree の一覧を読むこと、自分の画面を出すことだけです。";
+
+/// What it says after that of a plugin that may run commands.
+pub const INSTALL_COMMANDS_NOTE: &str = "コマンドは、working server を動かしている人の権限で動きます。";
+
 /// A run of 「すべて更新」 of the plugins screen: what is left, the one being updated (and the request it waits for),
 /// and how each went. Each update is over when gasho-hub answers its `plugin.update`; a failure does not stop the rest.
 /// The 端末 screen's run (`bulk_update`) has the same shape, but waits for the working servers to say how theirs went.
@@ -1106,7 +1112,7 @@ pub struct PluginEntry<'a> {
     pub update: Option<&'a CatalogPlugin>,
 }
 
-/// Where a plugin runs besides Gasho's screens (gasho-web's 「動く場所」 of the detail).
+/// Where a plugin's parts run besides this app (gasho-web's 「動く場所」 of the detail).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunsOn {
     /// Nowhere else: no part runs on the working servers nor on gasho-hub.
@@ -1117,9 +1123,6 @@ pub enum RunsOn {
     Hub,
     /// On gasho-hub and on every working server.
     HubAndMachines,
-    /// Not known: a plugin the catalog alone has, with parts of plugin API 2 (`wasm`) but no `daemon`, which may run
-    /// on gasho-hub or the working servers (the catalog does not say which parts it has).
-    Unknown,
 }
 
 impl RunsOn {
@@ -1136,12 +1139,13 @@ impl RunsOn {
         }
     }
 
-    /// Where the catalog says it runs.
+    /// Where the catalog says it runs: with parts of plugin API 2 (`wasm`) and none on the working servers (`daemon`), on
+    /// gasho-hub.
     pub fn of_catalog(plugin: &CatalogPlugin) -> Self {
         if plugin.daemon {
             Self::Machines
         } else if plugin.wasm.is_some() {
-            Self::Unknown
+            Self::Hub
         } else {
             Self::Screens
         }
