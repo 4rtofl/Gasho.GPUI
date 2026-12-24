@@ -31,6 +31,7 @@ use super::super::select::{SelectOption, select};
 use super::super::sidebar::items::Item;
 use super::super::tab_stops::Stops;
 use super::super::theme::*;
+use super::super::touch::ScrollsDown as _;
 use super::super::{Command, Live, Root, Route, Screen, resize_edge};
 use super::view::{PluginView, fitted};
 use super::{Views, plugin};
@@ -697,7 +698,7 @@ pub(super) fn in_rooms(views: &Views, root: &Entity<Root>, cx: &App) -> Vec<AnyE
         let scrolled = div()
             .id(at.id())
             .size_full()
-            .overflow_y_scroll()
+            .scroll_down()
             .track_scroll(&placed.scroll)
             .text_color(FOREGROUND())
             .child(content)
