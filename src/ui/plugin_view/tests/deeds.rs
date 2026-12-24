@@ -134,7 +134,7 @@ fn what_fails_once_its_view_is_closed_is_told_by_a_notice(app: &mut TestAppConte
     let (root, cx, sent) = window(app);
     let checkbox = json!({"name": "on", "label": "使う", "checked": false, "switch": false, "disabled": false,
         "onChange": "on"});
-    let shown = of(&[
+    let shown = typing_tests::of(&[
         typing_tests::field("a", json!({"onChange": "typed"})),
         typing_tests::field("b", json!({"keepDraft": true})),
         form(2, &[submit("send", json!({}))], json!({"reset": true})),
