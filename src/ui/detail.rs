@@ -656,7 +656,7 @@ pub(super) fn render_conversation(
             )
         });
     if paged {
-        return match touch::prompt::area() {
+        return match super::touch::prompt::area() {
             Some(area) => conversation.relative().child(area).child(composer),
             None => conversation.child(composer),
         };
@@ -702,7 +702,10 @@ pub(super) fn render_conversation(
             .absolute()
             .inset_0(),
         );
-    conversation.relative().children(touch::prompt::area()).child(footer)
+    conversation
+        .relative()
+        .children(super::touch::prompt::area())
+        .child(footer)
 }
 
 /// How far the conversation goes on under the message box's top: [`PAGE_UNDER_COMPOSER`] while it is shown in pages

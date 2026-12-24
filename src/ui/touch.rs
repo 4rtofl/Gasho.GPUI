@@ -394,12 +394,12 @@ pub(super) struct Typed {
     pub(super) bounds: Bounds<Pixels>,
     /// What is drawn of what it is in.
     clip: Bounds<Pixels>,
-    place: Place,
+    place: Spot,
 }
 
 /// Where a field is to the message box, which is drawn over the conversation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Place {
+enum Spot {
     /// It has nothing to do with it.
     Apart,
     /// In the conversation, which goes on under the message box.
@@ -412,7 +412,7 @@ impl Typed {
     /// What is seen of what the field is in.
     pub(super) fn seen(&self, window: &Window) -> Bounds<Pixels> {
         let mut seen = self.clip.intersect(&visible(window));
-        if self.place == Place::Under {
+        if self.place == Spot::Under {
             seen.size.height = seen.size.height.min(prompt::top() - seen.top()).max(px(0.));
         }
         seen
@@ -421,7 +421,7 @@ impl Typed {
     /// Scrolls what the field is in, whatever it is, for the field to be seen, as the finger would: to its top when it
     /// is above it or taller than it, to its bottom when it is under it. Whether it was not seen.
     pub(super) fn reveal(&self, window: &Window, cx: &mut App) -> bool {
-        if self.place == Place::Box {
+        if self.place == Spot::Box {
             return false;
         }
         let (field, seen) = (self.bounds, self.seen(window));
@@ -472,7 +472,7 @@ fn out_of(field: Bounds<Pixels>, seen: Bounds<Pixels>) -> Option<Pixels> {
 thread_local! {
     static TYPED: RefCell<Option<Typed>> = const { RefCell::new(None) };
     /// Where what is painted now is.
-    static PLACE: Cell<Place> = const { Cell::new(Place::Apart) };
+    static PLACE: Cell<Spot> = const { Cell::new(Spot::Apart) };
 }
 
 /// The field typed in on a device used by touch: the last drawn in [`typed`] while it has the focus.
@@ -573,13 +573,13 @@ impl Element for TypedField {
 /// `conversation`, which goes on under the message box: a field in it is brought over that.
 pub(super) fn under_box(conversation: impl IntoElement) -> AnyElement {
     if on() {
-        placed(conversation, Place::Under)
+        placed(conversation, Spot::Under)
     } else {
         conversation.into_any_element()
     }
 }
 
-fn placed(child: impl IntoElement, place: Place) -> AnyElement {
+fn placed(child: impl IntoElement, place: Spot) -> AnyElement {
     let child = child.into_any_element();
     Placed { child, place }.into_any_element()
 }
@@ -587,7 +587,7 @@ fn placed(child: impl IntoElement, place: Place) -> AnyElement {
 /// What [`placed`] draws: the child as it is.
 struct Placed {
     child: AnyElement,
-    place: Place,
+    place: Spot,
 }
 
 impl Element for Placed {

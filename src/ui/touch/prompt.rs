@@ -72,7 +72,7 @@ pub(in crate::ui) fn text(field: AnyElement) -> AnyElement {
             .absolute()
             .inset_0(),
     );
-    super::placed(field, super::Place::Box)
+    super::placed(field, super::Spot::Box)
 }
 
 /// Drawn last under the message box, `beneath` over the end of the conversation: tells the message `input` how high it
