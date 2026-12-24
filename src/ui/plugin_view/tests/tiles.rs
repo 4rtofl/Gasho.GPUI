@@ -14,7 +14,7 @@ const TILE: &str = "git.repos";
 /// The plugin git, whose tiles are `tiles`, drawn by its hub part.
 fn git(tiles: Value) -> Value {
     json!({"id": "git", "enabled": true, "hub": {"state": "running"}, "manifest": {"id": "git", "name": "Git",
-        "version": "1.0.0", "api": "1.21", "wasm": {"api": "2.0", "hub": "hub.wasm",
+        "version": "1.0.0", "api": "1.21", "wasm": {"api": "2.2", "hub": "hub.wasm",
             "contributes": {"homeTile": tiles}}}})
 }
 

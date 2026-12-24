@@ -29,11 +29,14 @@ mod list;
 mod pages;
 /// The panels beside a session and the tabs of a worktree (4rtofl/Gasho.GPUI#842).
 mod panels;
+/// The places of plugin API 2.2 (4rtofl/Gasho.GPUI#852).
+mod places;
 /// The tiles of the home (4rtofl/Gasho.GPUI#844).
 mod tiles;
 
-const KINDS: [&str; 4] = [
+const KINDS: [&str; 5] = [
     "plugin.view.render",
+    "plugin.view.contributions",
     "plugin.view.event",
     "plugin.view.close",
     "session.interrupt",
