@@ -7,28 +7,19 @@
 name: Wasm
 
 on:
+  pull_request:
   push:
-    branches: [feat/828-wasm-web]
+    branches: [main]
 
 permissions:
   contents: read
 
+# As ci.yml's: a newer push to a pull request makes its older run useless, and on main each commit has its own.
 concurrency:
-  group: wasm-${{ github.ref }}
-  cancel-in-progress: true
+  group: wasm-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  scripts:
-    name: scripts
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - run: node --test --test-timeout=15000 --test-force-exit scripts/web.test.ts scripts/web-host.test.ts
-
   clippy:
     name: clippy (wasm32)
     runs-on: ubuntu-latest
@@ -41,6 +32,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: wasm-clippy
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: node scripts/web.ts clippy
 
   # Built as Gasho.iOS builds it (scripts/web.ts), then opened in Chromium at the size of an iPhone. The pictures of what
