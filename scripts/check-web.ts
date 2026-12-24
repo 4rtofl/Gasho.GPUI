@@ -309,8 +309,11 @@ type Rgb = [red: number, green: number, blue: number];
 const PAPER: Rgb = [0xf7, 0xf5, 0xf0];
 const PAPER_DANGER: Rgb = [0xb9, 0x1c, 0x1c];
 
-/** How many pixels of the page are of the color `rgb`, each part of it within `near`, and the box they are in. */
-async function colored(page: Page, rgb: Rgb, near: number): Promise<{ count: number; left: number; top: number; right: number; bottom: number }> {
+type Box = { left: number; top: number; right: number; bottom: number };
+
+/** How many pixels of the page, or of the box `within` of it, are of the color `rgb`, each part of it within `near`, and
+ * the box they are in. */
+async function colored(page: Page, rgb: Rgb, near: number, within: Box = { left: 0, top: 0, right: width, bottom: height }): Promise<Box & { count: number }> {
   const png = (await page.screenshot({})).toString("base64");
   const found = await page.evaluate(`(async () => {
     const image = await createImageBitmap(await (await fetch("data:image/png;base64,${png}")).blob());
@@ -322,6 +325,7 @@ async function colored(page: Page, rgb: Rgb, near: number): Promise<{ count: num
     for (let i = 0; i < data.length; i += 4) {
       if (!${JSON.stringify(rgb)}.every((c, n) => Math.abs(data[i + n] - c) <= ${near})) continue;
       const x = ((i / 4) % image.width) / scale, y = Math.floor(i / 4 / image.width) / scale;
+      if (x < ${within.left} || x > ${within.right} || y < ${within.top} || y > ${within.bottom}) continue;
       at.count++;
       at.left = Math.min(at.left, x);
       at.top = Math.min(at.top, y);
@@ -361,7 +365,8 @@ async function finger(page: Page, x: number, y: number, right: number, down: num
 /** The middle of a ball of a card of solids, by its color as the light of the solids leaves it, and how much higher than
  * wide what is seen of it is. */
 async function ballOf(page: Page, name: "red" | "blue"): Promise<{ x: number; y: number; high: number }> {
-  const ball = await colored(page, name === "red" ? [180, 0, 0] : [0, 0, 180], 76);
+  // In the card alone: the dot of a tab that pings goes through the red as it fades.
+  const ball = await colored(page, name === "red" ? [180, 0, 0] : [0, 0, 180], 76, await cardOf(page));
   assert.ok(ball.count > 300, `the ${name} ball is drawn: ${ball.count} pixels`);
   const high = (ball.bottom - ball.top) / (ball.right - ball.left);
   return { x: (ball.left + ball.right) / 2, y: (ball.top + ball.bottom) / 2, high };
