@@ -79,7 +79,7 @@ use gasho_gpui::plugin_host::Ran;
 use gasho_gpui::plugin_views::{self, Contributed, Source, Tone, ViewKey, ViewOpen, ViewParts};
 use gasho_gpui::state::{ClientToHub, HubToClient};
 use gpui::{App, AppContext, Context, Entity, Subscription, Window};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::dialogs::Dialog;
 use super::input::TextInput;
@@ -456,11 +456,19 @@ impl Root {
             }
             return;
         }
+        // The fields of its own that this device has a draft of, which go with what it is told of the app.
+        let drafts = match &told {
+            Some(_) => self.plugin_draft_keys(&view.read(cx).owner()),
+            None => Vec::new(),
+        };
         let Some(live) = self.live_mut() else { return };
         let request_id = format!("{instance}-render-{n}");
         let mut context = open.to_json();
         if let Some(told) = told {
             told.tell(&mut context["app"]);
+            if !drafts.is_empty() {
+                context["drafts"] = json!(drafts);
+            }
         }
         let sent = live.send(&ClientToHub::PluginViewRender {
             request_id: request_id.clone(),

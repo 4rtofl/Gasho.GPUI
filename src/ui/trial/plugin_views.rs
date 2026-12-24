@@ -41,6 +41,17 @@ pub(in crate::ui) fn plugin_views_changed(root: &mut Root, cx: &mut Context<Root
     root.plugin_views_changed(cx);
 }
 
+/// The session `from` of `machine` goes on as `to` (`/clear`): what this device keeps of the views it had goes with it.
+pub(in crate::ui) fn plugin_session_changed(
+    root: &mut Root,
+    machine: &str,
+    from: &str,
+    to: &str,
+    cx: &mut Context<Root>,
+) {
+    root.plugin_session_changed(machine, from, to, cx);
+}
+
 /// The connection to gasho-hub ended: what the views asked of it has no answer to come.
 pub(in crate::ui) fn plugin_views_lost(root: &mut Root, cx: &mut Context<Root>) {
     root.plugin_views_lost(cx);

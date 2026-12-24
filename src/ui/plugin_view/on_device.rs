@@ -106,14 +106,11 @@ impl Root {
     }
 
     /// The keys of the fields the views of `owner` have a draft of, the newest first (`view.drafts`).
-    // Told with 4rtofl/Gasho.GPUI#861, as what follows is.
-    #[allow(dead_code)]
     pub(in crate::ui) fn plugin_draft_keys(&mut self, owner: &Owner) -> Vec<String> {
         self.plugin_on_device().kept.borrow().drafts.keys(owner)
     }
 
     /// The session `from` of `machine` goes on as `to` (`/clear`): so do the drafts of its views.
-    #[allow(dead_code)]
     pub(in crate::ui) fn plugin_session_changed(
         &mut self,
         machine: &str,

@@ -42,6 +42,16 @@ impl PluginViews {
 /// The plugins or the working servers changed: no view nor app part follows them.
 pub(in crate::ui) fn plugin_views_changed(_: &mut Root, _: &mut Context<Root>) {}
 
+/// Nothing is kept of the views a session had.
+pub(in crate::ui) fn plugin_session_changed(
+    _: &mut Root,
+    _machine: &str,
+    _from: &str,
+    _to: &str,
+    _: &mut Context<Root>,
+) {
+}
+
 /// No view waits for an answer of gasho-hub's.
 pub(in crate::ui) fn plugin_views_lost(_: &mut Root, _: &mut Context<Root>) {}
 
