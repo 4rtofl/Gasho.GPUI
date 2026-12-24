@@ -133,7 +133,8 @@ pub(super) fn render(
                                 ),
                         )
                         .children(
-                            plugin::permissions_text(&t.permissions).map(|p| div().mt_0p5().tw_text_xs().child(p)),
+                            plugin::permissions_text(&t.permissions, &t.commands)
+                                .map(|p| div().mt_0p5().tw_text_xs().child(p)),
                         )
                         .into_any_element()
                 })))

@@ -611,10 +611,14 @@ pub fn permission_name(permission: &str) -> &str {
     }
 }
 
-/// "権限：…" for a plugin that asks for any.
-pub fn permissions_text(permissions: &[String]) -> Option<String> {
+/// "権限：…" for a plugin that asks for any, with the `commands` it may run after what asks to.
+pub fn permissions_text(permissions: &[String], commands: &[String]) -> Option<String> {
+    let name = |permission: &String| match permission_name(permission) {
+        name if permission == "process" && !commands.is_empty() => format!("{name}（{}）", commands.join("・")),
+        name => name.to_owned(),
+    };
     (!permissions.is_empty()).then(|| {
-        let names: Vec<&str> = permissions.iter().map(|p| permission_name(p)).collect();
+        let names: Vec<String> = permissions.iter().map(name).collect();
         format!("権限：{}", names.join("、"))
     })
 }
@@ -869,7 +873,7 @@ pub fn step_number(kind: &SettingKind, typed: &str, saved: &str, up: bool) -> Op
 }
 
 /// One plugin 「すべて更新」 updates: the version it has and the catalog's it is updated to, and the permissions that
-/// version asks for.
+/// version asks for, with the commands it may run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpdateTarget {
     pub id: String,
@@ -877,6 +881,7 @@ pub struct UpdateTarget {
     pub from: String,
     pub to: String,
     pub permissions: Vec<String>,
+    pub commands: Vec<String>,
 }
 
 /// What 「すべて更新」 updates now, by name: the installed plugins with a newer catalog version this Gasho can run (as
@@ -892,7 +897,8 @@ pub fn update_targets(infos: &[PluginInfo], catalog: Option<&PluginCatalog>) -> 
                 name: info.name().to_owned(),
                 from: info.manifest.version.clone(),
                 to: newer.version.clone(),
-                permissions: newer.permissions.clone(),
+                permissions: newer.asks(),
+                commands: newer.runs().to_vec(),
             })
         })
         .collect()
