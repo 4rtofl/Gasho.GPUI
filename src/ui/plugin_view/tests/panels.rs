@@ -240,6 +240,16 @@ fn the_panel_takes_the_width_given_and_the_page_of_a_narrow_window(app: &mut Tes
         gone.push(cx.update(|window, cx| view.read(cx).stops.focused_id(window).unwrap().to_string()));
     }
     assert_eq!(gone, ["button-k:one", "button-k:two", "button-k:one"]);
+    // The drawer opened over it closes first.
+    root.update(cx, |root, cx| {
+        root.sidebar.drawer = true;
+        cx.notify();
+    });
+    redraw(&root, cx);
+    cx.simulate_keystrokes("escape");
+    redraw(&root, cx);
+    assert!(!root.read_with(cx, |root, _| root.sidebar.drawer));
+    assert_eq!(panel(&root, cx), SidePanel::Plugin(plugin_at("panel", &[])));
     cx.simulate_keystrokes("escape");
     redraw(&root, cx);
     assert_eq!(panel(&root, cx), SidePanel::None);
