@@ -99,17 +99,22 @@ fn what_a_press_leads_to_is_marked_while_it_is_on_the_screen(app: &mut TestAppCo
     assert!(is_here(&view, &side, cx));
 }
 
+/// The button `behind`, and a dialog over the app.
+fn with_dialog(behind: Value) -> Value {
+    let dialog = json!({"key": "d", "part": {"tag": "dialog", "val": {"title": "聞く", "wide": false, "children": [1],
+        "actions": [], "onClose": "close"}}});
+    let all = json!({"key": "all", "part": {"tag": "stack", "val": {"direction": "column", "gap": "small",
+        "align": "stretch", "spread": false, "children": [0, 2]}}});
+    json!({"fill": false, "nodes": [behind, action("中", "inside"), dialog, all]})
+}
+
 /// 4rtofl/Gasho.GPUI#851 (6): the dialog of a view in a page, and of one in the conversation, shows over the app; and goes
 /// with its view.
 #[gpui::test]
 fn the_dialog_of_a_view_in_any_place_shows_over_the_app(app: &mut TestAppContext) {
     let kit = kit(json!({"page": [{"id": "list", "label": "一覧"}], "conversationEnd": [{"id": "end"}]}));
     let (root, cx, sent) = with(app, json!([kit]));
-    let dialog = json!({"key": "d", "part": {"tag": "dialog", "val": {"title": "聞く", "wide": false, "children": [1],
-        "actions": [], "onClose": "close"}}});
-    let all = json!({"key": "all", "part": {"tag": "stack", "val": {"direction": "column", "gap": "small",
-        "align": "stretch", "spread": false, "children": [0, 2]}}});
-    let tree = json!({"fill": false, "nodes": [action("後ろ", "behind"), action("中", "inside"), dialog, all]});
+    let tree = with_dialog(action("後ろ", "behind"));
     let asks = |cx: &mut VisualTestContext| {
         draws(&root, &render(&sent), tree.clone(), cx);
         for _ in 0..3 {
@@ -122,4 +127,53 @@ fn the_dialog_of_a_view_in_any_place_shows_over_the_app(app: &mut TestAppContext
     redraw(&root, cx);
     assert!(bounds("plugin-dialog", cx).is_none());
     assert!(asks(cx), "in the page");
+}
+
+/// 4rtofl/Gasho.GPUI#861 (7): while the working server is away, a dialog, which could not be closed, is not over the app,
+/// and no key presses a button; as it is back, so is the dialog.
+#[gpui::test]
+fn a_dialog_and_the_keys_of_the_buttons_wait_for_the_working_server(app: &mut TestAppContext) {
+    let standing = |state: &str| {
+        let mut kit = kit(json!({"page": [{"id": "list", "label": "一覧"}]}));
+        kit["daemon"]["m1"]["state"] = json!(state);
+        json!({"type": "plugins", "plugins": [kit]})
+    };
+    let (root, cx, sent) = with(app, standing("running")["plugins"].clone());
+    go(&root, page("kit", "list", &[]), cx);
+    let mut behind = action("後ろ", "behind");
+    behind["part"]["val"]["shortcut"] = json!({"key": "b", "holdMs": 0});
+    let wire = render(&sent);
+    draws(&root, &wire, json!({"fill": false, "nodes": [behind]}), cx);
+    redraw(&root, cx);
+    let presses = |cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("b");
+        redraw(&root, cx);
+        std::iter::from_fn(&sent).find(|wire| wire["type"] == "plugin.view.event")
+    };
+    let event = presses(cx).expect("the key presses it");
+    let answer = json!({"type": "plugin.view.result", "requestId": event["requestId"]});
+    says(&root, answer, cx);
+    let view = view_of(&root, &wire, cx);
+    invalidate(&root, &view, cx);
+    let gives = |cx: &mut VisualTestContext| {
+        while let Some(wire) = sent() {
+            if wire["type"] == "plugin.view.render" {
+                draws(&root, &wire, with_dialog(behind.clone()), cx);
+            }
+        }
+        for _ in 0..3 {
+            redraw(&root, cx);
+        }
+        bounds("plugin-dialog", cx).is_some()
+    };
+    assert!(gives(cx));
+
+    says(&root, standing("offline"), cx);
+    for _ in 0..3 {
+        redraw(&root, cx);
+    }
+    assert!(bounds("plugin-dialog", cx).is_none());
+    assert_eq!(presses(cx), None);
+    says(&root, standing("running"), cx);
+    assert!(gives(cx));
 }
