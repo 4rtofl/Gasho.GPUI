@@ -4,13 +4,15 @@
 
 //! The images gpui does not read (an AVIF, a HEIC), or reads otherwise than they are to be seen (the largest picture of
 //! an ICO, how many pages a TIFF has): more-images, 4rtofl/Gasho.Epic#1272. A HEIC is read by macOS alone: what is in one
-//! (HEVC) is patented, and Linux and Windows leave its license to each program.
+//! (HEVC) is patented, and Linux and Windows leave its license to each program. The web's app reads neither: the crate
+//! that reads an AVIF does not build for it.
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_family = "wasm")))]
 mod avif;
 mod ico;
 #[cfg(target_os = "macos")]
 mod image_io;
+#[cfg(not(target_family = "wasm"))]
 mod pixels;
 #[cfg(test)]
 mod tests;
@@ -20,7 +22,9 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use gpui::{Image, ImageFormat, RenderImage, SvgRenderer};
+#[cfg(not(target_family = "wasm"))]
 use image::{Frame, RgbaImage};
+#[cfg(not(target_family = "wasm"))]
 use pixels::Pixels;
 
 use super::MediaEntry;
@@ -74,6 +78,8 @@ pub(super) fn read(mime: &str, bytes: &[u8], svg: &SvgRenderer) -> Option<MediaE
         Kind::Heic if not_drawn(HEIC).is_some() => Some(HEIC),
         #[cfg(target_os = "macos")]
         Kind::Avif if !image_io::reads_avif() => Some(AVIF),
+        #[cfg(target_family = "wasm")]
+        Kind::Avif => Some(AVIF),
         _ => None,
     };
     if let Some(mime) = unsupported {
@@ -107,26 +113,31 @@ fn draw(kind: Kind, bytes: &[u8], svg: &SvgRenderer) -> Result<Arc<RenderImage>,
         }
         #[cfg(target_os = "macos")]
         Kind::Avif | Kind::Heic => drawn(image_io::decode(bytes)?),
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_family = "wasm")))]
         Kind::Avif => drawn(avif::decode(bytes)?),
+        #[cfg(target_family = "wasm")]
+        Kind::Avif => Err("it is not read on the web".into()),
         #[cfg(not(target_os = "macos"))]
         Kind::Heic => Err("it is not read on this OS".into()),
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn drawn(pixels: Pixels) -> Result<Arc<RenderImage>, String> {
     let image = RgbaImage::from_raw(pixels.width as u32, pixels.height as u32, pixels.bgra);
     let frame = Frame::new(image.ok_or("its size is not that of its pixels")?);
     Ok(Arc::new(RenderImage::new(vec![frame])))
 }
 
-/// Why an image of type `mime` is not drawn on this OS, where another draws it.
+/// Why an image of type `mime` is not drawn on this OS, or on the web, where another draws it.
 pub(super) fn not_drawn(mime: &str) -> Option<&'static str> {
     match mime {
         #[cfg(not(target_os = "macos"))]
         HEIC => Some("HEIC の画像は、この OS では表示できません。macOS では表示できます。"),
         #[cfg(target_os = "macos")]
         AVIF => Some("AVIF の画像を表示できるのは、macOS 13 からです。"),
+        #[cfg(target_family = "wasm")]
+        AVIF => Some("AVIF の画像は、このアプリでは表示できません。デスクトップ版では表示できます。"),
         _ => None,
     }
 }
