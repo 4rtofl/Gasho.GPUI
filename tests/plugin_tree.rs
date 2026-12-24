@@ -10,8 +10,8 @@
 #![cfg(feature = "canary")]
 
 use gasho_gpui::plugin_tree::{
-    BAD_TREE, Drawn, Dropped, PARTS, Part, SessionRef, TimeFormat, Tree, UNKNOWN_PART, ViewState, WorktreeRef, drawn,
-    event, folded, folded_start, number_text, time_changes, time_text as time_said,
+    BAD_TREE, Drawn, Dropped, FieldKind, PARTS, Part, SessionRef, TimeFormat, Tree, UNKNOWN_PART, ViewState,
+    WorktreeRef, drawn, event, folded, folded_start, number_text, range_problem, time_changes, time_text as time_said,
 };
 use serde_json::{Value, json};
 
@@ -786,4 +786,114 @@ fn nodes_of_one_key_are_kept_apart() {
     let nodes: Vec<Value> = (0..20_000).map(|_| keyed("divider", Value::Null, "same")).collect();
     let many = tree(nodes);
     assert_eq!(many.node_of(many.state_key(19_999)), Some(19_999));
+}
+
+/// A tree of revision 2 of `nodes`, the last of them its root.
+fn newer(nodes: Vec<Value>) -> Tree {
+    Tree::read(&json!({"nodes": nodes, "fill": false}), 2).unwrap()
+}
+
+fn a_field(key: &str, kind: &str, value: &str, more: Value) -> Value {
+    let mut val = json!({"name": key, "label": key, "kind": kind, "value": value, "disabled": false,
+        "autofocus": false, "keepDraft": true});
+    for (name, more) in more.as_object().unwrap() {
+        val[name] = more.clone();
+    }
+    keyed("field", val, key)
+}
+
+fn a_form(children: &[usize], submit_on: &str) -> Value {
+    let submit = json!({"label": "送る", "action": "send", "style": "primary", "disabled": false});
+    let form = json!({"children": children, "submits": [submit], "trailing": [], "submitOn": submit_on,
+        "disabled": false, "busy": false, "reset": true});
+    keyed("form", form, "form")
+}
+
+/// 4rtofl/Gasho.GPUI#851 (6): a number is sent within what its field takes, its ends too; no number is not looked at.
+#[test]
+fn a_number_outside_its_range_is_not_sent() {
+    let says = |min, max, text: &str| range_problem(FieldKind::Number, min, max, text);
+    let both = (Some(1.), Some(2.5));
+    for text in ["1", "2.5", " 2 ", "", "-"] {
+        assert_eq!(says(both.0, both.1, text), None, "{text}");
+    }
+    assert_eq!(
+        says(both.0, both.1, "3").as_deref(),
+        Some("1 から 2.5 までの数にしてください。")
+    );
+    assert_eq!(says(Some(1.), None, "0").as_deref(), Some("1 以上の数にしてください。"));
+    assert_eq!(says(None, Some(5.), "6").as_deref(), Some("5 以下の数にしてください。"));
+    assert_eq!(range_problem(FieldKind::Text, Some(1.), None, "0"), None);
+}
+
+/// 4rtofl/Gasho.GPUI#851 (6): what a form sent goes from its fields, and what was typed since stays.
+#[test]
+fn what_a_form_sent_goes_from_its_fields() {
+    let t = newer(vec![
+        a_field("a", "text", "", json!({})),
+        a_field("b", "text", "前の値", json!({})),
+        a_field("c", "text", "", json!({})),
+        a_form(&[0, 1, 2], "enter"),
+    ]);
+    let mut state = ViewState::default();
+    state.type_text(&t, 0, "送った文");
+    state.type_text(&t, 1, "直した値");
+    state.type_text(&t, 2, "あ");
+    let sent = state.sends(&t, 3);
+    let drafts: Vec<_> = sent.iter().filter_map(|one| one.draft.clone()).collect();
+    assert_eq!(drafts[0], ("a".to_owned(), "送った文".to_owned()));
+    assert_eq!(drafts.len(), 3);
+    state.type_text(&t, 0, "送った文と続き");
+    state.type_text(&t, 2, "い");
+    state.reset(&t, &sent);
+    assert_eq!([0, 1, 2].map(|id| state.text(&t, id)), ["と続き", "前の値", "い"]);
+}
+
+/// 4rtofl/Gasho.GPUI#851 (7): a value given for a field still being written in takes the place of the text once that is
+/// done.
+#[test]
+fn a_value_waits_for_what_is_being_written() {
+    let of = |value: &str| newer(vec![a_field("a", "text", value, json!({}))]);
+    let (before, now) = (of(""), of("別の値"));
+    let mut state = ViewState::default();
+    state.type_text(&before, 0, "がっしょう");
+    let key = before.state_key(0).to_owned();
+    assert!(state.follow_but(&now, |at| at == key).is_empty());
+    state.type_text(&now, 0, "合掌");
+    assert_eq!(state.text(&now, 0), "合掌");
+    assert!(state.settle(&now, &key));
+    assert_eq!(state.text(&now, 0), "別の値");
+    assert!(!state.settle(&now, &key));
+    // One not held is replaced at once.
+    let mut state = ViewState::default();
+    state.type_text(&before, 0, "a");
+    assert_eq!(state.follow_but(&now, |_| false), [key]);
+}
+
+/// 4rtofl/Gasho.GPUI#851 (6): which form Enter sends, and which fields a form has: not those of a dialog in it.
+#[test]
+fn enter_sends_the_form_a_field_is_in() {
+    let dialog = json!({"title": "窓", "wide": false, "children": [1], "actions": []});
+    let of = |on: &str| {
+        newer(vec![
+            a_field("a", "multiline", "", json!({})),
+            a_field("b", "text", "", json!({})),
+            node("dialog", dialog.clone()),
+            a_form(&[0, 2], on),
+        ])
+    };
+    for (on, plain, with_modifier) in [
+        ("enter", Some(3), Some(3)),
+        ("mod-enter", None, Some(3)),
+        ("button", None, None),
+    ] {
+        let t = of(on);
+        assert_eq!(t.sent_by_enter(0, false), plain, "{on}");
+        assert_eq!(t.sent_by_enter(0, true), with_modifier, "{on}");
+        assert_eq!(t.enter_breaks(0), plain.is_none(), "{on}");
+        assert_eq!(t.sent_by_enter(1, true), None);
+        assert_eq!(t.controls_of(3), [0]);
+        assert_eq!(t.only_field(3), None);
+    }
+    assert_eq!(of("enter").draft_of(0), Some("a"));
 }

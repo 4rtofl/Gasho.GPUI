@@ -131,6 +131,8 @@ pub(super) struct Drawing {
     pub(super) pressed: HashSet<String>,
     /// Its part is away for a while: nothing is pressed.
     pub(super) away: bool,
+    /// Those of them that have been waiting for a while.
+    pub(super) slow: HashSet<String>,
     /// The node whose control has the focus.
     pub(super) focused: Option<NodeId>,
     pub(super) window_height: Pixels,
@@ -225,12 +227,36 @@ pub(super) fn small_button(
     style: ButtonStyle,
     enabled: bool,
 ) -> Hovered<gpui::Stateful<Div>> {
-    let words = match style {
+    let mark = icon.and_then(|i| plugin_icon(i, 14., mark_color(style)));
+    marked_button(id, label, mark, style, enabled)
+}
+
+fn words_color(style: ButtonStyle) -> Rgba {
+    match style {
         ButtonStyle::Primary => PRIMARY_FG(),
         ButtonStyle::Secondary | ButtonStyle::Ghost => FOREGROUND(),
         ButtonStyle::Danger => rgb(RED_400),
-    };
-    let mark = if style == ButtonStyle::Ghost { MUTED_FG() } else { words };
+    }
+}
+
+/// The color of the icon of a button.
+fn mark_color(style: ButtonStyle) -> Rgba {
+    if style == ButtonStyle::Ghost {
+        MUTED_FG()
+    } else {
+        words_color(style)
+    }
+}
+
+/// [`small_button`] with `mark` in the place of its icon.
+fn marked_button(
+    id: SharedString,
+    label: String,
+    mark: Option<AnyElement>,
+    style: ButtonStyle,
+    enabled: bool,
+) -> Hovered<gpui::Stateful<Div>> {
+    let words = words_color(style);
     div()
         .id(id.clone())
         .min_w_0()
@@ -252,13 +278,13 @@ pub(super) fn small_button(
             ButtonStyle::Danger => s.bg(soft(rgb(RED_400))),
         })
         .when_else(enabled, |b| b.cursor_pointer(), |b| b.opacity(0.5))
-        .children(icon.and_then(|i| plugin_icon(i, 14., mark)).map(|i| {
+        .children(mark.map(|mark| {
             let id = id.clone();
             div()
                 .flex()
                 .flex_none()
                 .debug_selector(move || format!("{id}-icon"))
-                .child(i)
+                .child(mark)
         }))
         .when(!label.is_empty(), |b| {
             b.child(
@@ -528,6 +554,11 @@ impl Drawing {
             .gap(px(6.))
             .children(self.children(ids, cx))
     }
+}
+
+/// What a text copied by a press of the node kept by `key` is kept by, while that says it was.
+pub(super) fn press_key(key: &str) -> String {
+    format!("press:{key}")
 }
 
 /// What the box around the field `key` ([`Tree::state_key`]) is kept by among the view's stops, for its place.

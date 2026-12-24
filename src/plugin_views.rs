@@ -619,6 +619,18 @@ impl Events {
         self.presses().map(str::to_owned).collect()
     }
 
+    /// Whether anything of `of` is not answered yet.
+    pub fn telling(&self, of: &str) -> bool {
+        let sent = self.sent.iter().map(|(_, told)| told);
+        (sent.chain(self.waiting.iter().map(|(_, told)| told))).any(|told| told.of == of)
+    }
+
+    /// The press on its way, with its number.
+    pub fn press_sent(&self) -> Option<(u64, &str)> {
+        let (n, told) = self.sent.as_ref()?;
+        told.press.then_some((*n, told.of.as_str()))
+    }
+
     /// A press of `of`: whether it is taken.
     pub fn press(&mut self, of: &str, event: Value) -> bool {
         if self.waits(of) {

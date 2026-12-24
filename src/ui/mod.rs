@@ -9565,6 +9565,8 @@ mod tests {
                             session_header_hidden: false,
                             ctrl_enter_send: false,
                             plugin_kept: Default::default(),
+                            #[cfg(feature = "canary")]
+                            plugin_views: Default::default(),
                         },
                     )
                     .unwrap();

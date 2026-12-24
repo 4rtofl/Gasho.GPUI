@@ -105,6 +105,11 @@ pub struct Config {
     /// localStorage is.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub plugin_kept: BTreeMap<String, BTreeMap<String, String>>,
+    /// What this device keeps of the plugins' views (the trial feature wasm-plugins, Gasho Canary's alone): the drafts
+    /// of their fields. Kept through a logout, as gasho-web's localStorage is.
+    #[cfg(feature = "canary")]
+    #[serde(default, skip_serializing_if = "crate::plugin_drafts::OnDevice::is_empty")]
+    pub plugin_views: crate::plugin_drafts::OnDevice,
 }
 
 /// How the panels beside a session were left showing what they show; absent, as a computer's gasho-web shows it first.

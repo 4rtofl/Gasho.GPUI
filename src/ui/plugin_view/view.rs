@@ -7,16 +7,17 @@
 //! ([`super`]), which it tells what to send ([`Said`]).
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
 use gasho_gpui::hub;
+use gasho_gpui::plugin_drafts::{Owner, OwnerOf};
 use gasho_gpui::plugin_host::asset_of;
 use gasho_gpui::plugin_tree::{
-    FieldKind, NodeId, Part, Press, SessionRef, Target, Tree, ViewState, event, number_text,
+    Confirm, FieldKind, MenuEntry, NodeId, Part, Press, Sent, SessionRef, Target, Tree, ViewState, event, number_text,
 };
-use gasho_gpui::plugin_views::{Contributed, Events, Renders, STARTING, Source, ViewKey, ViewOpen, ViewParts};
+use gasho_gpui::plugin_views::{Contributed, Events, Renders, STARTING, Source, ViewFor, ViewKey, ViewOpen, ViewParts};
 use gpui::{
     AnyElement, AnyView, App, Canvas, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
     MouseButton, MouseDownEvent, Pixels, ScrollHandle, StyleRefinement, Subscription, Task, WeakEntity, Window, canvas,
@@ -25,22 +26,26 @@ use gpui::{
 use serde_json::{Map, Value, json};
 
 use super::super::anim;
-use super::super::dialogs::PluginButtonAsk;
+use super::super::dialogs::{PluginAsks, PluginButtonAsk};
 use super::super::icons::icon;
 use super::super::input::{InputEvent, TextInput};
 use super::super::markdown_view::COPIED_FOR;
 use super::super::parts::Spot;
 use super::super::plugin_tree_view::{
-    Act, ButtonStyle, By, Drawing, Kept, Open, Placed, data_image, field_stop, small_button,
+    Act, ButtonStyle, By, Drawing, Kept, Open, Placed, data_image, field_stop, press_key, small_button,
 };
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::tab_stops::{BUTTON_KEYS, Stops, pressable, reveal};
 use super::super::theme::*;
-use super::super::{MediaEntry, Root, Screen, decoded};
+use super::super::{INPUT, MediaEntry, Root, Screen, decoded};
 use super::embeds::{Errand, let_go};
+use super::on_device::OnDevice;
 
 /// How long the typing in a field stops before its part is told of its text (gasho-web's `TYPING_MS`).
 const TYPING: Duration = Duration::from_millis(500);
+
+/// How long what was pressed may take before a spinner shows it (gasho-web's `SLOW_MS`).
+const SLOW: Duration = Duration::from_millis(300);
 
 /// The most roots whose places a view keeps.
 const MOST_PLACES: usize = 100;
@@ -59,8 +64,14 @@ pub(super) enum Said {
     Resized,
     /// 「もう一度」, after its tree did not come.
     Again,
-    /// A button with `confirm` was pressed: the person is asked first.
+    /// What has a `confirm` was pressed: the person is asked first.
     Ask(PluginButtonAsk),
+    /// What it asked about last is gone, or does something else now.
+    AskGone,
+    /// What this device keeps of it changed ([`OnDevice`]).
+    Keep,
+    /// Its part took these drafts, each by its key.
+    DraftsSent(Vec<(String, String)>),
     /// A press leads there: anywhere but out of Gasho, where it goes by itself.
     Go(Target),
     /// Something to do for what it holds of the app's own.
@@ -85,6 +96,10 @@ struct Field {
     told: String,
     /// The wait for the typing to stop.
     typing: Option<Task<()>>,
+    /// Whether something is written in it, as its part was told (`on-edit`).
+    writes: bool,
+    /// The IME was converting in it as another value came for it: it takes that once it is done.
+    held: bool,
     /// The text it was made with, or was given since, before anything was written in it.
     #[cfg(not(target_family = "wasm"))]
     given: String,
@@ -101,6 +116,12 @@ pub(super) struct Within {
     pub(super) padding: f32,
     /// How many tab groups deep it is: Tab comes to it after what is in fewer ([`Root::tab_session`](super::super::Root)).
     pub(super) groups: usize,
+}
+
+/// The values of a form on their way to its part.
+struct Sending {
+    sent: Vec<Sent>,
+    reset: bool,
 }
 
 pub(in crate::ui) struct PluginView {
@@ -136,6 +157,17 @@ pub(in crate::ui) struct PluginView {
     pub(super) embeds: bool,
     /// How its place holds it.
     pub(super) placed: Placed,
+    /// What this device keeps of the views.
+    pub(super) on_device: Rc<OnDevice>,
+    /// The forms sent and not answered yet, by their nodes.
+    sending: HashMap<String, Sending>,
+    /// What the person was asked about last, and the node it is of.
+    asking: Option<(String, PluginAsks)>,
+    /// The field to type in at once: it appeared with its last tree.
+    autofocus: Option<String>,
+    /// What was pressed and has been waiting for its answer for a while; and the waits for that.
+    slow: HashSet<String>,
+    slow_waits: HashMap<String, Task<()>>,
     /// What was being written to the sessions its message box was of.
     pub(super) drafts: Vec<(SessionRef, String)>,
     /// Hears its message box.
@@ -211,6 +243,12 @@ impl PluginView {
             root,
             embeds: false,
             placed: Placed::default(),
+            on_device: Rc::default(),
+            sending: HashMap::new(),
+            asking: None,
+            autofocus: None,
+            slow: HashSet::new(),
+            slow_waits: HashMap::new(),
             drafts: Vec::new(),
             box_said: None,
             agent,
@@ -277,7 +315,7 @@ impl PluginView {
         self.asked = false;
         self.renders.lost();
         self.events.interrupted();
-        Rc::make_mut(&mut self.state).presses_lost();
+        self.presses_lost();
         self.kept.carried.take();
         self.trouble = None;
         cx.notify();
@@ -352,11 +390,112 @@ impl PluginView {
         };
         if told.press {
             Rc::make_mut(&mut self.state).press_answered();
+            self.slow.remove(&told.of);
+            self.slow_waits.remove(&told.of);
         }
-        if let Some(why) = why {
-            self.failed(&told.of, why);
+        let sending = if told.press {
+            self.sending.remove(&told.of)
+        } else {
+            None
+        };
+        match (why, sending) {
+            (Some(why), _) => self.failed(&told.of, why),
+            (None, Some(sending)) => self.form_sent(sending, cx),
+            (None, None) => {}
         }
         true
+    }
+
+    /// Its part took the values of a form: they go from its fields, if it says so, and from the drafts in any case.
+    fn form_sent(&mut self, Sending { sent, reset }: Sending, cx: &mut Context<Self>) {
+        for one in &sent {
+            if let Some(field) = self.fields.get_mut(&one.of) {
+                field.writes = false;
+            }
+        }
+        if let Some(tree) = self.tree.clone().filter(|_| reset) {
+            Rc::make_mut(&mut self.state).reset(&tree, &sent);
+            self.sync_fields(&tree, cx);
+        }
+        let drafts: Vec<_> = sent.into_iter().filter_map(|one| one.draft).collect();
+        if !drafts.is_empty() {
+            cx.emit(Said::DraftsSent(drafts));
+        }
+    }
+
+    /// The fields show the text they have now, as it was changed but by typing.
+    fn sync_fields(&mut self, tree: &Tree, cx: &mut Context<Self>) {
+        for (key, field) in &mut self.fields {
+            let Some(id) = tree.node_of(key) else { continue };
+            let text = self.state.text(tree, id);
+            field.input.update(cx, |input, cx| {
+                if input.text() != text && !input.is_composing() {
+                    input.set_text(&text, cx);
+                }
+            });
+            if !self.state.is_made(key) {
+                field.told = text;
+                field.typing = None;
+            }
+        }
+    }
+
+    /// Whose its drafts are.
+    pub(in crate::ui) fn owner(&self) -> Owner {
+        Owner {
+            plugin: self.key.plugin.clone(),
+            view: self.open.id.clone(),
+            of: match &self.open.view_for {
+                // A page on each of the working servers is one, as gasho-web has it.
+                ViewFor::Gasho | ViewFor::On { .. } => OwnerOf::Plugin,
+                ViewFor::Session { machine, session_id } => OwnerOf::Session {
+                    machine: machine.clone(),
+                    session_id: session_id.clone(),
+                },
+                ViewFor::Worktree { machine, path } => OwnerOf::Worktree {
+                    machine: machine.clone(),
+                    path: path.clone(),
+                },
+            },
+        }
+    }
+
+    /// Another view of the same took `sent`, its drafts by their keys: a field that still has one of them, and is not
+    /// being sent from here, is as its part gives it.
+    pub(super) fn drafts_sent(&mut self, sent: &[(String, String)], cx: &mut Context<Self>) {
+        let Some(tree) = self.tree.clone() else { return };
+        for (key, text) in sent {
+            let field = (0..tree.nodes.len()).find(|&id| tree.draft_of(id) == Some(key));
+            let Some(id) = field.filter(|&id| self.state.text(&tree, id) == *text) else {
+                continue;
+            };
+            let of = tree.state_key(id);
+            let mut sending = self.sending.values().flat_map(|sending| &sending.sent);
+            if self.state.is_made(of) && !sending.any(|one| one.of == of) {
+                Rc::make_mut(&mut self.state).undo(of);
+            }
+        }
+        self.sync_fields(&tree, cx);
+        cx.notify();
+    }
+
+    /// It is closed: its part is told of what is typed and not told yet, as one leaves a field.
+    pub(super) fn leave(&mut self, cx: &mut Context<Self>) {
+        if self.tree.as_ref().is_some_and(|tree| tree.revision >= 2) {
+            let fields: Vec<_> = self.fields.keys().cloned().collect();
+            for key in fields {
+                self.tell_field(&key, cx);
+            }
+        }
+    }
+
+    /// The drafts on their way with a form as it closes, and with which event.
+    pub(super) fn leaving(&self) -> Option<(u64, Owner, Vec<(String, String)>)> {
+        let (n, of) = self.events.press_sent()?;
+        let drafts: Vec<_> = (self.sending.get(of)?.sent.iter())
+            .filter_map(|one| one.draft.clone())
+            .collect();
+        (!drafts.is_empty()).then(|| (n, self.owner(), drafts))
     }
 
     /// What was done to the node kept by `of` failed with `why`, which it says itself, or the view once it is gone; what
@@ -381,6 +520,14 @@ impl PluginView {
     /// No answer comes to what was done.
     pub(super) fn lose_events(&mut self) {
         self.events.lost();
+        self.presses_lost();
+    }
+
+    /// No press is on its way any more, nor the form it sent.
+    fn presses_lost(&mut self) {
+        self.sending.clear();
+        self.slow.clear();
+        self.slow_waits.clear();
         Rc::make_mut(&mut self.state).presses_lost();
     }
 
@@ -457,7 +604,9 @@ impl PluginView {
             let Part::Field { kind, value, .. } = &node.part else {
                 return false;
             };
-            let Some(field) = (self.fields.get(tree.state_key(id))).filter(|_| *kind != FieldKind::Search) else {
+            // A draft comes back once the app is open again.
+            let kept = *kind == FieldKind::Search || tree.draft_of(id).is_some();
+            let Some(field) = (self.fields.get(tree.state_key(id))).filter(|_| !kept) else {
                 return false;
             };
             let text = field.input.read(cx).text();
@@ -534,13 +683,15 @@ impl PluginView {
     /// fields, each kept by its node, say what they do now.
     fn take_tree(&mut self, tree: Tree, cx: &mut Context<Self>) {
         self.scroll_to_root(&tree);
+        self.follow_drafts(&tree, cx);
         let state = Rc::make_mut(&mut self.state);
-        state.follow(&tree);
         let mut fields = HashMap::new();
         for (id, node) in tree.nodes.iter().enumerate() {
             let Part::Field {
                 kind,
                 placeholder,
+                max_length,
+                disabled,
                 #[cfg(not(target_family = "wasm"))]
                 value,
                 ..
@@ -603,10 +754,19 @@ impl PluginView {
                         kind: *kind,
                         told: text,
                         typing: None,
+                        writes: false,
+                        held: false,
                         _said: said,
                     }
                 }
             };
+            field.input.update(cx, |input, _| {
+                input.set_max_len(max_length.map(|max| max as usize));
+                input.set_disabled(*disabled);
+                if *kind == FieldKind::Multiline {
+                    input.set_send_with_modifier(tree.enter_breaks(id));
+                }
+            });
             fields.insert(key, field);
         }
         self.hold(&tree, cx);
@@ -625,6 +785,84 @@ impl PluginView {
             self.height.set(None);
         }
         self.tree = Some(Rc::new(tree));
+        self.follow_question(cx);
+    }
+
+    /// What was typed follows its new `tree`, and the drafts of its fields: that of one that appears shows in the place
+    /// of its value, and goes once its part gives another. A field that appears and is to be typed in at once is.
+    fn follow_drafts(&mut self, tree: &Tree, cx: &mut Context<Self>) {
+        for field in self.fields.values_mut() {
+            field.held = field.input.read(cx).is_composing();
+        }
+        let state = Rc::make_mut(&mut self.state);
+        let replaced = state.follow_but(tree, |key| self.fields.get(key).is_some_and(|field| field.held));
+        for key in replaced {
+            self.replaced(tree, &key, cx);
+        }
+        let appears =
+            |id: NodeId| (self.tree.as_ref()).is_none_or(|before| before.node_of(tree.state_key(id)).is_none());
+        let mut focus = None;
+        let owner = self.owner();
+        let mut drafts = Vec::new();
+        for (id, node) in tree.nodes.iter().enumerate() {
+            let Part::Field {
+                value,
+                autofocus,
+                disabled,
+                ..
+            } = &node.part
+            else {
+                continue;
+            };
+            if !appears(id) {
+                continue;
+            }
+            if *autofocus && !*disabled && focus.is_none() {
+                focus = Some(tree.state_key(id).to_owned());
+            }
+            let draft = tree.draft_of(id).and_then(|key| self.on_device.draft(&owner, key));
+            drafts.extend(draft.filter(|draft| draft != value).map(|draft| (id, draft)));
+        }
+        let state = Rc::make_mut(&mut self.state);
+        for (id, draft) in drafts {
+            state.type_text(tree, id, &draft);
+        }
+        if focus.is_some() {
+            self.autofocus = focus;
+        }
+    }
+
+    /// The value its part gave the field kept by `key` took the place of what was typed: its draft goes too.
+    fn replaced(&mut self, tree: &Tree, key: &str, cx: &mut Context<Self>) {
+        let Some(id) = tree.node_of(key) else { return };
+        if self.state.text(tree, id).is_empty()
+            && let Some(field) = self.fields.get_mut(key)
+        {
+            field.writes = false;
+        }
+        self.write_draft(tree, id, "", cx);
+    }
+
+    /// Keeps `text` as the draft of the field `id`, if it is to be; what its part has, or nothing, is none.
+    fn write_draft(&mut self, tree: &Tree, id: NodeId, text: &str, cx: &mut Context<Self>) {
+        let (Some(key), Part::Field { value, .. }) = (tree.draft_of(id), &tree.nodes[id].part) else {
+            return;
+        };
+        let text = if text == value { "" } else { text };
+        if self.on_device.write_draft(&self.owner(), key, text) {
+            cx.emit(Said::Keep);
+        }
+    }
+
+    /// The question asked last goes once what it is about is gone, or does something else.
+    fn follow_question(&mut self, cx: &mut Context<Self>) {
+        let (Some((of, asks)), Some(tree)) = (&self.asking, &self.tree) else {
+            return;
+        };
+        if !tree.node_of(of).is_some_and(|id| asks.is_of(&tree.nodes[id].part)) {
+            self.asking = None;
+            cx.emit(Said::AskGone);
+        }
     }
 
     /// `event` of the field kept by `key`: its text is told once the typing stops, or at once as the person sends it or
@@ -634,9 +872,13 @@ impl PluginView {
         let (Some(id), Some(field)) = (tree.node_of(key), self.fields.get_mut(key)) else {
             return;
         };
-        let (typed, composing) = {
+        let (typed, composing, secondary) = {
             let input = field.input.read(cx);
-            (input.text().to_owned(), input.is_composing())
+            (
+                input.text().to_owned(),
+                input.is_composing(),
+                input.sent_with_modifier(),
+            )
         };
         let mut text = typed;
         if field.kind == FieldKind::Number && !composing {
@@ -650,7 +892,34 @@ impl PluginView {
                 text = number;
             }
         }
-        Rc::make_mut(&mut self.state).type_text(&tree, id, &text);
+        let edits = self.state.text(&tree, id) != text;
+        let state = Rc::make_mut(&mut self.state);
+        state.type_text(&tree, id, &text);
+        if field.held && !composing {
+            field.held = false;
+            if state.settle(&tree, key) {
+                // Another value came while it was being converted: that is it now.
+                field.typing = None;
+                self.replaced(&tree, key, cx);
+                self.sync_fields(&tree, cx);
+                cx.notify();
+                return;
+            }
+        }
+        if edits {
+            let writes = !text.is_empty();
+            let told = (std::mem::replace(&mut field.writes, writes) != writes)
+                .then(|| state.edit_event(&tree, id, writes))
+                .flatten();
+            if self.kept.problems.borrow_mut().remove(key).is_some() {
+                cx.notify();
+            }
+            self.write_draft(&tree, id, &text, cx);
+            if told.is_some() {
+                self.changed(key, told, cx);
+            }
+        }
+        let Some(field) = self.fields.get_mut(key) else { return };
         match event {
             InputEvent::Edited => {
                 let key = key.to_owned();
@@ -664,16 +933,18 @@ impl PluginView {
                     }
                 }));
             }
-            InputEvent::Submit if tree.form_of(id).is_some() => {
-                let form = (tree.form_of(id)).and_then(|form| Some((form, self.state.form_event(&tree, form)?)));
-                // Not sent while the one before it is not answered, its text is still to be told.
-                if form.is_some_and(|(form, event)| self.press(tree.state_key(form), event, cx))
-                    && let Some(field) = self.fields.get_mut(key)
-                {
-                    field.typing = None;
-                    field.told = text;
+            InputEvent::Submit if tree.form_of(id).is_some() => match tree.sent_by_enter(id, secondary) {
+                Some(form) => {
+                    // Not sent while the one before it is not answered, its text is still to be told.
+                    if self.submit(&tree, form, 0, false, cx)
+                        && let Some(field) = self.fields.get_mut(key)
+                    {
+                        field.typing = None;
+                        field.told = text;
+                    }
                 }
-            }
+                None => self.tell_field(key, cx),
+            },
             InputEvent::Submit | InputEvent::Blur => self.tell_field(key, cx),
             _ => {}
         }
@@ -714,10 +985,133 @@ impl PluginView {
         if taken {
             self.kept.failures.borrow_mut().remove(of);
             Rc::make_mut(&mut self.state).press_sent();
+            self.watch(of, cx);
             cx.emit(Said::Events);
         }
         cx.notify();
         taken
+    }
+
+    /// The press of the node kept by `of` is shown to be waiting once it does for a while.
+    fn watch(&mut self, of: &str, cx: &mut Context<Self>) {
+        let key = of.to_owned();
+        let wait = cx.spawn(async move |view, cx| {
+            cx.background_executor().timer(SLOW).await;
+            view.update(cx, |view, cx| {
+                if view.events.waits(&key) {
+                    view.slow.insert(key);
+                    cx.notify();
+                }
+            })
+            .ok();
+        });
+        self.slow_waits.insert(of.to_owned(), wait);
+    }
+
+    /// Sends the form `id` by its button `at`, once the person said yes to what that asks (`asked`), unless one of its
+    /// numbers is not to be sent, which its field then says. Whether it is sent.
+    fn submit(&mut self, tree: &Tree, id: NodeId, at: usize, asked: bool, cx: &mut Context<Self>) -> bool {
+        let of = tree.state_key(id);
+        let Some(submit) = tree.submit_of(id, at).filter(|_| !self.events.waits(of)) else {
+            return false;
+        };
+        let problems = self.state.problems(tree, id);
+        if !problems.is_empty() {
+            self.kept.problems.borrow_mut().extend(problems);
+            cx.notify();
+            return false;
+        }
+        if let Some(confirm) = (submit.confirm.as_ref()).filter(|_| !asked) {
+            let danger = submit.style == ButtonStyle::Danger;
+            self.ask_first(
+                of,
+                PluginAsks::Submit(submit.clone()),
+                confirm,
+                &submit.label,
+                danger,
+                cx,
+            );
+            return false;
+        }
+        if tree.revision >= 2 {
+            // What a field still waits to tell comes before the form it is in.
+            for control in tree.controls_of(id) {
+                self.tell_field(tree.state_key(control), cx);
+            }
+        }
+        let Some(event) = self.state.submit_event(tree, id, at) else {
+            return false;
+        };
+        let sent = self.state.sends(tree, id);
+        let taken = self.press(of, event, cx);
+        if taken {
+            let reset = matches!(tree.nodes[id].part, Part::Form { reset: true, .. });
+            self.sending.insert(of.to_owned(), Sending { sent, reset });
+        }
+        taken
+    }
+
+    /// Asks the person `confirm` before the node kept by `of` does what `asks` says.
+    fn ask_first(
+        &mut self,
+        of: &str,
+        asks: PluginAsks,
+        confirm: &Confirm,
+        label: &str,
+        danger: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.asking = Some((of.to_owned(), asks.clone()));
+        cx.emit(Said::Ask(PluginButtonAsk {
+            instance: self.instance.clone(),
+            of: of.to_owned(),
+            asks,
+            confirm: confirm.clone(),
+            label: label.to_owned(),
+            danger,
+            since: cx.background_executor().now(),
+            early: Rc::default(),
+        }));
+    }
+
+    /// The person said yes to `asked`: it is done, if it is still there to be.
+    pub(super) fn answered_yes(&mut self, asked: &PluginButtonAsk, cx: &mut Context<Self>) {
+        self.asking = None;
+        let Some(tree) = self.tree.clone() else { return };
+        let Some(id) = tree.node_of(&asked.of) else { return };
+        match &asked.asks {
+            PluginAsks::Submit(submit) => {
+                if let Part::Form { submits, .. } = &tree.nodes[id].part
+                    && let Some(at) = submits.iter().position(|other| other == submit)
+                {
+                    self.submit(&tree, id, at, true, cx);
+                }
+            }
+            PluginAsks::Press(press) => {
+                let items = match &tree.nodes[id].part {
+                    Part::Menu { entries, .. } => (0..entries.len()).map(Some).collect(),
+                    _ => vec![None],
+                };
+                let item = (items.into_iter()).find(|&item| tree.press_of(id, item) == Some(press));
+                if let Some(item) = item {
+                    self.does(&tree, id, item, cx);
+                }
+            }
+        }
+    }
+
+    /// Does what pressing the node `id` (or the item of the menu) does.
+    fn does(&mut self, tree: &Tree, id: NodeId, item: Option<usize>, cx: &mut Context<Self>) {
+        match tree.press_of(id, item) {
+            Some(Press::Action(_)) => {
+                if let Some(event) = self.state.button_event(tree, id, item) {
+                    self.press(tree.state_key(id), event, cx);
+                }
+            }
+            Some(Press::Copy(text)) => self.copy_code(press_key(tree.state_key(id)), text.clone(), cx),
+            Some(press) => go(press, cx),
+            None => {}
+        }
     }
 
     /// The node kept by `of` changed (a field, a tab, a box, a select), with the event of its `on-change`, if it has one.
@@ -735,27 +1129,27 @@ impl PluginView {
         match act {
             Act::Press(id, item) => {
                 self.close_inner(cx);
-                match tree.press_of(id, item) {
-                    Some(Press::Action(_)) => {
-                        let Some(event) = self.state.button_event(tree, id, item) else {
-                            return;
-                        };
-                        match (tree.confirm_of(id, item), &tree.nodes[id].part) {
-                            (Some(asks), Part::Button { label, style, .. }) => cx.emit(Said::Ask(PluginButtonAsk {
-                                instance: self.instance.clone(),
-                                of: tree.state_key(id).to_owned(),
-                                text: asks.text.clone(),
-                                label: label.clone(),
-                                danger: matches!(style, ButtonStyle::Danger),
-                                event,
-                            })),
-                            _ => {
-                                self.press(tree.state_key(id), event, cx);
-                            }
-                        }
+                let (Some(confirm), Some(press)) = (tree.confirm_of(id, item), tree.press_of(id, item)) else {
+                    self.does(tree, id, item, cx);
+                    return;
+                };
+                let (label, danger) = match (&tree.nodes[id].part, item) {
+                    (
+                        Part::Button {
+                            label, tooltip, style, ..
+                        },
+                        _,
+                    ) => {
+                        let named = Some(label).filter(|label| !label.is_empty()).or(tooltip.as_ref());
+                        (named.cloned().unwrap_or_default(), *style == ButtonStyle::Danger)
                     }
-                    Some(press) => go(press, cx),
-                    None => {}
+                    (Part::Menu { entries, .. }, Some(at)) => (entries.get(at).and_then(MenuEntry::item))
+                        .map_or((String::new(), false), |item| (item.label.clone(), item.danger)),
+                    _ => (String::new(), false),
+                };
+                let of = tree.state_key(id);
+                if !self.events.waits(of) {
+                    self.ask_first(of, PluginAsks::Press(press.clone()), confirm, &label, danger, cx);
                 }
             }
             Act::Follow(id, link) => {
@@ -780,9 +1174,7 @@ impl PluginView {
             Act::CheckTask(id, mark, checked) => self.check_task(tree, id, mark, checked, cx),
             Act::Redraw => cx.notify(),
             Act::Submit(id, at) => {
-                if let Some(event) = self.state.submit_event(tree, id, at) {
-                    self.press(tree.state_key(id), event, cx);
-                }
+                self.submit(tree, id, at, false, cx);
             }
             Act::PickTab(id, tab) => {
                 if self.state.tab(tree, id).as_ref() != Some(&tab) {
@@ -795,12 +1187,15 @@ impl PluginView {
                 self.changed(tree.state_key(id), event, cx);
             }
             Act::Check(id) => {
+                if self.waits_to_change(tree, id) {
+                    return;
+                }
                 let event = Rc::make_mut(&mut self.state).toggle_check(tree, id);
                 self.changed(tree.state_key(id), event, cx);
             }
             Act::Pick(id, value) => {
                 self.close_inner(cx);
-                if self.state.text(tree, id) != value {
+                if self.state.text(tree, id) != value && !self.waits_to_change(tree, id) {
                     let event = Rc::make_mut(&mut self.state).pick(tree, id, &value);
                     self.changed(tree.state_key(id), event, cx);
                 }
@@ -847,6 +1242,11 @@ impl PluginView {
                 cx.notify();
             }
         }
+    }
+
+    /// Whether the select or the box `id` waits for its part to have taken what was picked before.
+    fn waits_to_change(&self, tree: &Tree, id: NodeId) -> bool {
+        tree.revision >= 2 && self.events.telling(tree.state_key(id))
     }
 
     /// The node `id` pressed where it sends its part `action` with nothing more.
@@ -958,6 +1358,26 @@ impl PluginView {
         if input.read(cx).is_ctrl_enter_send() != on {
             input.update(cx, |input, _| input.set_ctrl_enter_send(on));
         }
+    }
+
+    /// The field that appeared to be typed in at once has the keys, unless the person types elsewhere: the message box,
+    /// which the app gives them when nothing else has them, is not typed in while it is empty.
+    fn focus_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let field = self.autofocus.take().and_then(|key| self.fields.get(&key));
+        let Some(focus) = field.map(|field| field.input.read(cx).focus_handle(cx)) else {
+            return;
+        };
+        let message_box = self.root.upgrade().map(|root| root.read(cx).inputs[INPUT].clone());
+        window.defer(cx, move |window, cx| {
+            let types = (window.context_stack().iter()).any(|context| context.contains("TextInput"));
+            let waits = message_box.is_some_and(|input| {
+                let input = input.read(cx);
+                input.text().is_empty() && input.focus_handle(cx).is_focused(window)
+            });
+            if waits || !types {
+                window.focus(&focus, cx);
+            }
+        });
     }
 
     /// Now, to it: ms since the epoch.
@@ -1106,6 +1526,13 @@ impl Render for PluginView {
                 .take_if(|carried| carried.by == By::Pointer);
         }
         self.follow_ctrl_enter(cx);
+        self.focus_first(window, cx);
+        let lines_high = window.viewport_size().height * 0.6;
+        if self.tree.as_ref().is_some_and(|tree| tree.revision >= 2) {
+            for field in self.fields.values() {
+                (field.input).update(cx, |input, _| input.set_max_height(lines_high));
+            }
+        }
         self.kept.waits_until.set(None);
         #[cfg(test)]
         self.kept.made.set(0);
@@ -1126,6 +1553,7 @@ impl Render for PluginView {
                     offset: gasho_gpui::local_time::offset_seconds((now / 1000.) as i64),
                     pressed: self.events.pressed(),
                     away: self.away,
+                    slow: self.slow.clone(),
                     focused: self.kept.focused(tree, window, cx),
                     window_height: window.viewport_size().height,
                 });
