@@ -12,7 +12,7 @@ use super::super::Root;
 use super::super::tab_stops::session_tests::redraw;
 use super::PluginView;
 use super::part_tests::{click, event, part, showing, shows, text};
-use super::tests::{bubble_open, control, draws, opened, place, window, written};
+use super::tests::{bubble_open, control, draws, kept_by, opened, place, window, written};
 use super::typing_tests::{asks, button, fails, field, focus, focused, of, row, typed, values, wait, with};
 
 fn popover(key: &str, children: &[usize], more: Value) -> Value {
@@ -103,6 +103,37 @@ fn nothing(sent: &impl Fn() -> Option<Value>) {
     while let Some(wire) = sent() {
         assert_eq!(wire["type"], "plugin.view.render", "{wire}");
     }
+}
+
+/// 4rtofl/Gasho.GPUI#851 (19): the button of a menu, a picker or a popover with a label has a mark at its right that says it
+/// opens something; one with an icon alone has none.
+#[gpui::test]
+fn a_button_with_a_label_says_that_it_opens_something(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let tree = |more: Value| {
+        let mut menu = menu("menu", &[item("do", json!({}))]);
+        menu["part"]["val"] = with(menu["part"]["val"].clone(), more.clone());
+        of(&[
+            text("t", "中身"),
+            popover("popover", &[0], more.clone()),
+            menu,
+            picker(&[option("a", json!({}))], more),
+            row(&[1, 2, 3]),
+        ])
+    };
+    let marked = |view: &Entity<PluginView>, cx: &mut VisualTestContext| {
+        let instance = view.read_with(cx, |view, _| view.instance.clone());
+        ["popover-popover", "menu-menu", "picker-p"].map(|opener| {
+            let (what, key) = opener.split_once('-').unwrap();
+            let kept = kept_by(view, key, cx);
+            let name = format!("plugin-view-{instance}-{what}-{kept}-opens");
+            cx.debug_bounds(Box::leak(name.into_boxed_str())).is_some()
+        })
+    };
+    let view = showing(&root, &sent, tree(json!({"label": "作る"})), cx);
+    assert_eq!(marked(&view, cx), [true; 3]);
+    shows(&root, &view, &sent, tree(json!({"label": "", "icon": "ellipsis"})), cx);
+    assert_eq!(marked(&view, cx), [false; 3]);
 }
 
 /// 4rtofl/Gasho.GPUI#851 (6): a popover opens beside its button and tells its part; it closes once what was pressed in it
