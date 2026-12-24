@@ -3439,6 +3439,7 @@ pub(super) fn markdown_body(
             pictures: None,
             layer: None,
             picks,
+            plugin: None,
             cx,
         },
     )
@@ -3485,6 +3486,7 @@ pub(super) fn reply_body(
             }),
             layer,
             picks: &detail.text_picks,
+            plugin: None,
             cx,
         },
     )

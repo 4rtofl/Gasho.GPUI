@@ -185,7 +185,7 @@ impl Drawing {
                     .child(div().flex_none().child(cards.len().to_string())),
             )
             .children(shown)
-            .when(moves && !self.busy, |b| {
+            .when(moves && !self.waits(id), |b| {
                 let places: Vec<_> = (cards.iter())
                     .filter_map(|&card| Some((self.card_key(card)?.clone(), self.stop("card", card, cx))))
                     .collect();
@@ -262,7 +262,7 @@ impl Drawing {
         stop.drawn(look)
             .track_focus(&stop.focus)
             // None is carried while the one before it is not answered.
-            .when(!self.busy, |look| {
+            .when(!self.waits(board), |look| {
                 look.cursor(CursorStyle::OpenHand)
                     .on_drag(card, move |card: &Card, _, _, cx| {
                         let name = of.first_text(id).unwrap_or_else(|| card.card.clone());

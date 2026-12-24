@@ -46,9 +46,13 @@ impl Render for Layer {
 fn in_room(view: &Entity<PluginView>, cx: &Context<Layer>) -> impl IntoElement + use<> {
     let of = view.read(cx);
     let (spot, scroll, instance) = (of.room.clone(), of.scroll.clone(), of.instance.clone());
+    let fills = of.fills();
     let shown = fitted(view, cx);
     drawn_at(move || {
         let place = spot.get()?;
+        if fills {
+            return Some((shown, place.bounds, place.mask));
+        }
         let scrolled: AnyElement = div()
             .id(gpui::SharedString::from(format!("plugin-room-{instance}")))
             .size_full()

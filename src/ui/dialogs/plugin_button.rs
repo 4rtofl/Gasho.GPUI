@@ -18,6 +18,8 @@ use super::{Control, DialogFocus, Root, danger, pressable_button, primary, secon
 pub struct PluginButtonAsk {
     /// The view the button is of (its `instance`).
     pub instance: String,
+    /// What the button is kept by there.
+    pub of: String,
     /// The button's `confirm`: what is asked, under the label.
     pub text: String,
     /// The button's label: the heading, and the button that says yes.

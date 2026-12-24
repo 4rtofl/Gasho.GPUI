@@ -37,6 +37,8 @@ mod embeds;
 mod layer;
 #[cfg(all(test, target_os = "linux"))]
 mod part_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod parts_2_tests;
 mod screen;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
@@ -424,18 +426,19 @@ impl Root {
 
     /// The person said yes to a button's `confirm`: its event goes to the view, if it is still open.
     pub(in crate::ui) fn plugin_button_yes(&mut self, cx: &mut Context<Self>) {
-        let Some(Dialog::PluginButton(PluginButtonAsk { instance, event, .. })) =
-            self.live_mut().and_then(|l| l.dialog.as_ref())
+        let Some(Dialog::PluginButton(PluginButtonAsk {
+            instance, of, event, ..
+        })) = self.live_mut().and_then(|l| l.dialog.as_ref())
         else {
             return;
         };
-        let (instance, event) = (instance.clone(), event.clone());
+        let (instance, of, event) = (instance.clone(), of.clone(), event.clone());
         self.close_modal(cx);
         let view = self
             .live_mut()
             .and_then(|live| live.plugin_views.get(&instance).cloned());
         if let Some(view) = view {
-            view.update(cx, |view, cx| view.press(event, cx));
+            view.update(cx, |view, cx| view.press(&of, event, cx));
         }
     }
 
@@ -446,7 +449,7 @@ impl Root {
             return;
         };
         let Some(source) = view.read(cx).parts.current().cloned() else {
-            view.update(cx, |view, _| view.events.lost());
+            view.update(cx, |view, _| view.lose_events());
             return;
         };
         let Some((n, event)) = view.update(cx, |view, _| view.events.next_to_send()) else {
@@ -480,22 +483,23 @@ impl Root {
     }
 
     /// The event `n` of the view was handled: what its handler asked of the screen is done and the view drawn again, or
-    /// the view says why it failed. What the person did meanwhile goes next.
+    /// the part it was of says why it failed. What the person did meanwhile goes next.
     fn plugin_event_said(&mut self, instance: &str, n: u64, said: Result<Vec<Value>, String>, cx: &mut Context<Self>) {
         let view = self
             .live_mut()
             .and_then(|live| live.plugin_views.get(instance).cloned());
         let Some(view) = view else { return };
-        if !view.update(cx, |view, cx| view.event_said(n, cx)) {
+        let (actions, why) = match said {
+            Ok(actions) => (Some(actions), None),
+            Err(why) => (None, Some(why)),
+        };
+        if !view.update(cx, |view, cx| view.event_said(n, why, cx)) {
             return;
         }
-        match said {
-            Ok(actions) => {
-                let key = view.read(cx).key.clone();
-                self.do_on_screen(&key, &actions, cx);
-                self.draw_plugin_view(instance, cx);
-            }
-            Err(why) => view.update(cx, |view, cx| view.trouble(why, cx)),
+        if let Some(actions) = actions {
+            let key = view.read(cx).key.clone();
+            self.do_on_screen(&key, &actions, cx);
+            self.draw_plugin_view(instance, cx);
         }
         self.send_plugin_events(instance, cx);
     }

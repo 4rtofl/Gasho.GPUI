@@ -130,7 +130,10 @@ impl Drawing {
                         14.,
                         MUTED_FG(),
                     ))
-                    .children((named.as_ref()).and_then(|named| plugin_icon(&named.name, 14., icon_color(named.tone))))
+                    .children(
+                        (named.as_ref())
+                            .and_then(|named| plugin_icon(self.icon_name(&named.name), 14., icon_color(named.tone))),
+                    )
                     .child(div().min_w_0().truncate().child(title.clone()));
                 div()
                     .min_w_0()
@@ -139,7 +142,7 @@ impl Drawing {
                     .flex_col()
                     .child(self.changes(heading, ("group", id), move || Act::Toggle(id), cx))
                     .when(open, |b| b.child(self.column(id, children, 0., Align::Stretch, cx)))
-                    .when(on_drop.is_some() && !self.busy, |b| {
+                    .when(on_drop.is_some() && !self.waits(id), |b| {
                         let act = self.act.clone();
                         b.rounded(px(RADIUS_LG))
                             .drag_over::<Dropped>(|over, _, _, _| over.bg(SURFACE_RAISED()))
@@ -178,7 +181,9 @@ impl Drawing {
             .py(px(6.))
             .rounded(px(RADIUS_LG))
             .when(*selected, |row| row.bg(SURFACE_RAISED()))
-            .children((icon.as_ref()).and_then(|icon| plugin_icon(&icon.name, 16., icon_color(icon.tone))))
+            .children(
+                (icon.as_ref()).and_then(|icon| plugin_icon(self.icon_name(&icon.name), 16., icon_color(icon.tone))),
+            )
             .child(
                 div()
                     .flex_1()
@@ -204,7 +209,7 @@ impl Drawing {
                     end.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 }))
             })
-            .when(pressed && !self.busy, |row| row.cursor_pointer())
+            .when(pressed && !self.waits(id), |row| row.cursor_pointer())
             .hover_now(move |s| if pressed { s.bg(SURFACE_RAISED()) } else { s });
         match press {
             Some(Press::Action(_)) => self.sends(row, ("row", id), move || Act::Press(id, None), cx),

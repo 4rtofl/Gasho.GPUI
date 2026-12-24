@@ -13,9 +13,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gasho_gpui::markdown::{self, Block, Html};
-use gasho_gpui::plugin_tree::{NodeId, Part, SessionRef, Tree};
+use gasho_gpui::plugin_tree::{NodeId, Part, Press, SessionRef, Tree};
 use gasho_gpui::unified_diff;
-use gpui::{App, Entity, FocusHandle, Focusable, RenderImage, ScrollHandle, Task, Window};
+use gpui::{App, Entity, FocusHandle, Focusable, Pixels, RenderImage, ScrollHandle, Task, Window};
 use web_time::Instant;
 
 use super::super::MediaEntry;
@@ -25,9 +25,13 @@ use super::super::input::TextInput;
 use super::super::tab_stops::Stops;
 use super::super::terminal;
 use super::board::Carried;
+use super::layout::Placed;
 use super::long::Heights;
 use super::talk::Talk;
 use super::{Act, OnAct, field_stop, markdown_key};
+
+/// The most scrollers whose places are kept once their nodes are gone.
+const MOST_SCROLLS: usize = 500;
 
 /// The list open in a view: a select's options, a menu's items.
 pub(in crate::ui) struct Open {
@@ -78,6 +82,25 @@ struct Markdown {
     _reading: Option<Task<()>>,
 }
 
+/// The images and the links that are in the place of others in the text of a Markdown, by the URLs of those.
+pub(super) type InPlace = (Vec<(String, String)>, Vec<(String, Press)>);
+
+/// A Markdown with others in the place of its images and links.
+struct Placing {
+    /// What it is made of.
+    of: Rc<[Block]>,
+    by: InPlace,
+    blocks: Rc<[Block]>,
+}
+
+/// What [`Kept::in_place`] has a link lead to that does something else: with its place among those.
+const LINK: &str = "https://gasho.invalid/press/";
+
+/// Which of the links that do something else the one to `href` is ([`Kept::in_place`]).
+pub(super) fn link_of(href: &str) -> Option<usize> {
+    href.strip_prefix(LINK)?.parse().ok()
+}
+
 /// The key of a node, and which of its Markdowns: the node's own is the one of no name, a conversation's are its messages'.
 pub(in crate::ui) type MarkdownKey = (String, String);
 
@@ -96,9 +119,19 @@ pub(in crate::ui) struct Kept {
     pub(in crate::ui) scroll: ScrollHandle,
     /// The scrollers in it: by their node, and which of the node's.
     scrolls: RefCell<HashMap<(String, usize), ScrollHandle>>,
+    /// How its place holds it, and how wide it was laid out last.
+    pub(in crate::ui) placed: Cell<Placed>,
+    pub(in crate::ui) width: Cell<Option<Pixels>>,
+    /// Whether each of its splits has no room for its parts side by side.
+    pub(super) splits: RefCell<HashMap<String, bool>>,
+    /// How far those of its scrollers that follow their end went as they were laid out last.
+    pub(super) ends: RefCell<HashMap<String, Pixels>>,
+    /// Why what was done last to a node of it failed, by the node.
+    pub(in crate::ui) failures: RefCell<HashMap<String, String>>,
     heights: RefCell<HashMap<String, Rc<RefCell<Heights>>>>,
     /// The Markdowns in it: by their node, and which of the node's.
     markdowns: RefCell<HashMap<MarkdownKey, Markdown>>,
+    placings: RefCell<HashMap<String, Placing>>,
     /// Until when the drawing going on waits for its Markdowns to be read, once it has one to wait for.
     pub(in crate::ui) waits_until: Cell<Option<Instant>>,
     /// No Markdown is read in time.
@@ -133,7 +166,15 @@ impl Kept {
     /// back, for the window to free them.
     pub(in crate::ui) fn follow(&self, tree: &Tree) -> Vec<Arc<RenderImage>> {
         let there = |key: &str| tree.node_of(key).is_some();
-        self.scrolls.borrow_mut().retain(|(key, _), _| there(key));
+        // One scrolled comes back as it was left, in a tree of revision 2.
+        if tree.revision < 2 || self.scrolls.borrow().len() > MOST_SCROLLS {
+            self.scrolls.borrow_mut().retain(|(key, _), _| there(key));
+            self.ends.borrow_mut().retain(|key, _| there(key));
+        }
+        self.follow_ends(tree);
+        self.splits.borrow_mut().retain(|key, _| there(key));
+        self.failures.borrow_mut().retain(|key, _| there(key));
+        self.placings.borrow_mut().retain(|key, _| there(key));
         self.heights.borrow_mut().retain(|key, _| there(key));
         self.markdowns.borrow_mut().retain(|(key, _), _| there(key));
         self.diffs.borrow_mut().retain(|key, _| there(key));
@@ -159,6 +200,9 @@ impl Kept {
         let shows = |src: &str| {
             tree.nodes.iter().enumerate().any(|(id, node)| match &node.part {
                 Part::Image { src: of, .. } => of == src,
+                Part::Badge { image, .. } | Part::Disclosure { image, .. } => image.as_deref() == Some(src),
+                Part::Picker(picker) => picker.options.iter().any(|option| option.image.as_deref() == Some(src)),
+                Part::Markdown { images, .. } if images.iter().any(|(_, to)| to == src) => true,
                 // Written otherwise there, as with `&amp;`, it is told once the text is read.
                 Part::Markdown { text, .. } => {
                     text.contains(src)
@@ -192,20 +236,16 @@ impl Kept {
 
     /// What scrolls the node `id` up and down, the innermost first.
     pub(in crate::ui) fn scrolls_around(&self, tree: &Tree, id: NodeId) -> Vec<ScrollHandle> {
-        tree.holding(id)
-            // One of no `max-height` is as high as what it holds.
-            .filter(|&at| {
-                matches!(
-                    tree.nodes[at].part,
-                    Part::Scroll {
-                        max_height: Some(_),
-                        ..
-                    }
-                )
-            })
-            .map(|at| self.scroll_of(tree.state_key(at), 0))
-            .chain([self.scroll.clone()])
-            .collect()
+        let mut child = id;
+        let mut scrolls = Vec::new();
+        for at in tree.holding(id) {
+            if let Some(which) = self.scrolls(tree, at, child) {
+                scrolls.push(self.scroll_of(tree.state_key(at), which));
+            }
+            child = at;
+        }
+        scrolls.push(self.scroll.clone());
+        scrolls
     }
 
     pub(super) fn heights_of(&self, key: &str) -> Rc<RefCell<Heights>> {
@@ -242,6 +282,53 @@ impl Kept {
         };
         self.markdowns.borrow_mut().insert(key, markdown);
         blocks
+    }
+
+    /// The task of the Markdown `key` whose box is at `mark` is checked, or not, in its text: `now`.
+    pub(in crate::ui) fn task_checked(&self, key: &MarkdownKey, mark: usize, checked: bool, now: &str) {
+        if let Some(markdown) = self.markdowns.borrow_mut().get_mut(key)
+            && let Some(blocks) = &markdown.read
+        {
+            markdown.read = Some(markdown::with_task(blocks, mark, checked).into());
+            markdown.of = now.to_owned();
+        }
+    }
+
+    /// Which of the tasks of the Markdown `key` the one whose box is at `mark` is, in the order they are written.
+    pub(in crate::ui) fn task_at(&self, key: &MarkdownKey, mark: usize) -> Option<usize> {
+        let markdowns = self.markdowns.borrow();
+        let blocks = markdowns.get(key)?.read.as_ref()?;
+        markdown::task_marks(blocks).binary_search(&mark).ok()
+    }
+
+    /// `blocks`, the Markdown of the node kept by `key`, with `by` in the place of its images and links: a link that does
+    /// something else leads to its place among those ([`link_of`]).
+    pub(super) fn in_place(&self, key: &str, blocks: &Rc<[Block]>, by: &InPlace) -> Rc<[Block]> {
+        if let Some(placing) = self.placings.borrow().get(key)
+            && Rc::ptr_eq(&placing.of, blocks)
+            && placing.by == *by
+        {
+            return placing.blocks.clone();
+        }
+        let (images, links) = by;
+        // The last of those by one URL is it, as in a `Map` of them.
+        let images: HashMap<String, &String> = (images.iter()).map(|(url, to)| (markdown::same_url(url), to)).collect();
+        let links: HashMap<String, usize> = (links.iter().enumerate())
+            .map(|(i, (url, _))| (markdown::same_url(url), i))
+            .collect();
+        let placed: Rc<[Block]> = markdown::in_place(
+            blocks,
+            &|url| images.get(&markdown::same_url(url)).map(|to| (*to).clone()),
+            &|url| links.get(&markdown::same_url(url)).map(|i| format!("{LINK}{i}")),
+        )
+        .into();
+        let placing = Placing {
+            of: blocks.clone(),
+            by: by.clone(),
+            blocks: placed.clone(),
+        };
+        self.placings.borrow_mut().insert(key.to_owned(), placing);
+        placed
     }
 
     /// The Markdown `key`, which was being read, is `blocks`.

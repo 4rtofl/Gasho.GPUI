@@ -13,7 +13,7 @@
 //! opened with ([`ViewOpen`], WIT's `view-context`), what it is told apart from the others by ([`ViewKey`]), its renders
 //! ([`Renders`]) and its events ([`Events`]) on their way, and what a handler asks of the screen ([`ScreenAction`]).
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 
 use serde_json::{Map, Value, json};
 
@@ -440,40 +440,68 @@ impl Renders {
     }
 }
 
-/// The events of a view sent to its part, one at a time and in order. A press (a button, a row, a form sent) while
-/// another is not answered yet is none; what changed (a field's text, a box checked) waits for its turn, the newest of a
-/// node's alone.
+/// The events of a view sent to its part, one at a time and in order, each of a part of its tree (by its name). A press (a
+/// button, a row, a form sent) of what waits for the answer to one before is none; what changed (a field's text, a box
+/// checked) waits for its turn, the newest of a part's alone.
 #[derive(Debug, Default)]
 pub struct Events {
     last: u64,
-    /// The number of the one on its way, and whether it is a press.
-    sent: Option<(u64, bool)>,
-    waiting: VecDeque<(Value, bool)>,
+    /// The number of the one on its way.
+    sent: Option<(u64, Told)>,
+    waiting: VecDeque<(Value, Told)>,
+}
+
+/// What an event is of, and whether it is a press.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Told {
+    pub of: String,
+    pub press: bool,
 }
 
 impl Events {
-    /// Whether a press is not answered yet: the view's buttons cannot be pressed meanwhile.
-    pub fn pressing(&self) -> bool {
-        self.sent.is_some_and(|(_, press)| press) || self.waiting.iter().any(|(_, press)| *press)
+    fn presses(&self) -> impl Iterator<Item = &str> {
+        let sent = self.sent.iter().map(|(_, told)| told);
+        (sent.chain(self.waiting.iter().map(|(_, told)| told)))
+            .filter(|told| told.press)
+            .map(|told| told.of.as_str())
     }
 
-    /// A press: whether it is taken.
-    pub fn press(&mut self, event: Value) -> bool {
-        if self.pressing() {
+    /// Whether a press is not answered yet.
+    pub fn pressing(&self) -> bool {
+        self.presses().next().is_some()
+    }
+
+    /// Whether a press of `of` is not answered yet: it cannot be pressed meanwhile.
+    pub fn waits(&self, of: &str) -> bool {
+        self.presses().any(|at| at == of)
+    }
+
+    /// What was pressed and has no answer yet.
+    pub fn pressed(&self) -> HashSet<String> {
+        self.presses().map(str::to_owned).collect()
+    }
+
+    /// A press of `of`: whether it is taken.
+    pub fn press(&mut self, of: &str, event: Value) -> bool {
+        if self.waits(of) {
             return false;
         }
-        self.waiting.push_back((event, true));
+        let of = of.to_owned();
+        self.waiting.push_back((event, Told { of, press: true }));
         true
     }
 
-    pub fn change(&mut self, event: Value) {
-        let of = |e: &Value| (e["action"].clone(), e["key"].clone());
-        if let Some((last, false)) = self.waiting.back_mut()
-            && of(last) == of(&event)
+    /// `of` changed.
+    pub fn change(&mut self, of: &str, event: Value) {
+        if let Some((last, told)) = self.waiting.back_mut()
+            && !told.press
+            && told.of == of
+            && last["action"] == event["action"]
         {
             *last = event;
         } else {
-            self.waiting.push_back((event, false));
+            let of = of.to_owned();
+            self.waiting.push_back((event, Told { of, press: false }));
         }
     }
 
@@ -482,19 +510,15 @@ impl Events {
         if self.sent.is_some() {
             return None;
         }
-        let (event, press) = self.waiting.pop_front()?;
+        let (event, told) = self.waiting.pop_front()?;
         self.last += 1;
-        self.sent = Some((self.last, press));
+        self.sent = Some((self.last, told));
         Some((self.last, event))
     }
 
-    /// The event `n` was answered: whether it was waited for.
-    pub fn answered(&mut self, n: u64) -> bool {
-        let waited = self.sent.is_some_and(|(sent, _)| sent == n);
-        if waited {
-            self.sent = None;
-        }
-        waited
+    /// The event `n` was answered: what it was of, if it was waited for.
+    pub fn answered(&mut self, n: u64) -> Option<Told> {
+        self.sent.take_if(|(sent, _)| *sent == n).map(|(_, told)| told)
     }
 
     /// No answer comes, and what waited is not sent.
