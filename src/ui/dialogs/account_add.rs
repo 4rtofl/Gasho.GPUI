@@ -197,6 +197,12 @@ impl AccountAdd {
         }
     }
 
+    /// Whether something is written in the API connection's form, which opens empty and is not added yet.
+    #[cfg(not(target_family = "wasm"))]
+    pub(in crate::ui) fn form_written(&self, inputs: &[Entity<TextInput>], cx: &App) -> bool {
+        self.api() && (self.fields().iter()).any(|&field| !inputs[field].read(cx).text().trim().is_empty())
+    }
+
     /// Whether 「送る」 sends the code written in `field`.
     fn can_send(&self, online: bool, field: &TextInput) -> bool {
         self.login().is_some()

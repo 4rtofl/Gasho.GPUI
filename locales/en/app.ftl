@@ -55,6 +55,27 @@ app-list-unread-update = { $told } Update the GPUI app and the Gasho server to t
 # In place of the list.
 app-list-unread = Couldn’t read the list.
 
+## Over the page: a newer version of the app (src/ui/update_band.rs)
+
+# { $app }: Gasho or Gasho Canary. Drawn with the button app-update-start.
+app-update-available = { $app } { $version } is available.
+app-update-start = Update and reopen
+# In place of the two above, where the app can't replace itself: as it was installed by a package manager, for one.
+app-update-by-hand = { $app } { $version } is available. It can’t be updated from here, so update it the same way you installed it.
+app-update-move-app = { $app } { $version } is available. To update from here, move { $app }.app to the Applications folder and reopen it.
+app-update-downloading = Downloading version { $version } ({ $percent }%)
+app-update-checking = Checking version { $version }…
+# Drawn with the button app-update-leave.
+app-update-ready = Version { $version } is ready. If you reopen the app, text you haven’t sent and file changes you haven’t saved will be lost.
+app-update-leave = Reopen
+app-update-leaving = Reopening with version { $version }…
+# { $why }: one of the errors of the app's own updates, below. Drawn with the button app-update-again.
+app-update-failed = Couldn’t update to version { $version }. You can keep using the current version. { $why }
+app-update-again = Try again
+# Once the app is open again. { $version }: the one that did not go through. { $this }: the one that is open.
+app-update-did-not-start = Version { $version } didn’t start, so the app went back to the previous version, { $this }.
+app-update-not-put = Couldn’t replace the app with version { $version }, so it reopened as { $this }.
+
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
 
 # Goes back to the home.
@@ -285,6 +306,34 @@ app-hub-no-connection = Can’t connect to gasho-hub: { $error }
 app-hub-component-refused = Couldn’t download the component ({ $status })
 app-hub-component-refused-why = Couldn’t download the component ({ $status }): { $why }
 app-hub-component-failed = Couldn’t download the component: { $error }
+
+## Errors of the app's own updates (src/self_update/, src/hub.rs)
+
+app-update-busy = Another update is in progress. Wait until it finishes.
+# Of where the app's releases are downloaded from.
+app-update-unreachable = Can’t connect to the download site: { $error }
+app-update-status = The download site returned { $status }
+app-update-answer-unread = Can’t read the answer from the download site: { $error }
+app-update-cut = The download was cut off: { $error }
+app-update-no-folder = Can’t create a folder for the update: { $error }
+app-update-no-lock = Can’t get the lock for the update: { $error }
+app-update-not-written = Can’t save the download: { $error }
+# { $file }: the archive's name. { $came }, { $told }: numbers of bytes.
+app-update-wrong-size = { $file } is { $came } B, but the download site says { $told } B
+app-update-wrong-sha256 = The SHA-256 of { $file } doesn’t match the one the download site gives
+# { $error }: such as app-update-bad-path.
+app-update-not-unpacked = Can’t unpack { $file }: { $error }
+app-update-bad-path = The archive has a link, or a path that leads outside it: { $path }
+app-update-without-app = { $file } doesn’t contain this app
+app-update-no-program = The archive has no program that can be run
+app-update-not-run = Can’t run the new version: { $error }
+app-update-run-failed = Can’t run the new version ({ $status })
+# The new version is asked which app it is, and of which version.
+app-update-says-nothing = The new version doesn’t say which app it is
+app-update-says-unread = Can’t read the new version’s answer
+# { $found }, { $told }: an app's id and its version, such as gasho-gpui 1.2.3.
+app-update-other-app = The archive contains { $found }, not { $told }
+app-update-not-started = Can’t start the update process: { $error }
 
 ## Errors of the connection to gasho-hub (src/ws/)
 

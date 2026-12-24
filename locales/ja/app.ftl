@@ -55,6 +55,27 @@ app-list-unread-update = { $told }GPUI アプリと Gasho サーバーを、最�
 # In place of the list.
 app-list-unread = 一覧を読めませんでした。
 
+## Over the page: a newer version of the app (src/ui/update_band.rs)
+
+# { $app }: Gasho or Gasho Canary. Drawn with the button app-update-start.
+app-update-available = { $app } のバージョン { $version } が出ています。
+app-update-start = 更新して開き直す
+# In place of the two above, where the app can't replace itself: as it was installed by a package manager, for one.
+app-update-by-hand = { $app } のバージョン { $version } が出ています。ここからは更新できないので、入れたときと同じ方法で上げてください。
+app-update-move-app = { $app } のバージョン { $version } が出ています。{ $app }.app をアプリケーションフォルダに移して開き直すと、ここから更新できます。
+app-update-downloading = バージョン { $version } をダウンロードしています（{ $percent }%）
+app-update-checking = バージョン { $version } を確かめています…
+# Drawn with the button app-update-leave.
+app-update-ready = バージョン { $version } の準備ができました。開き直すと、書きかけの文と、保存していないファイルの変更は消えます。
+app-update-leave = 開き直す
+app-update-leaving = バージョン { $version } で開き直します…
+# { $why }: one of the errors of the app's own updates, below. Drawn with the button app-update-again.
+app-update-failed = バージョン { $version } に更新できませんでした。今のバージョンのまま使えます。{ $why }
+app-update-again = もう一度
+# Once the app is open again. { $version }: the one that did not go through. { $this }: the one that is open.
+app-update-did-not-start = バージョン { $version } が起動しなかったので、前のバージョン { $this } に戻しました。
+app-update-not-put = バージョン { $version } に置き換えられなかったので、{ $this } のまま開き直しました。
+
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
 
 # Goes back to the home.
@@ -276,6 +297,34 @@ app-hub-no-connection = gasho-hub につながりません: { $error }
 app-hub-component-refused = component を取れませんでした（{ $status }）
 app-hub-component-refused-why = component を取れませんでした（{ $status }）: { $why }
 app-hub-component-failed = component を取れませんでした: { $error }
+
+## Errors of the app's own updates (src/self_update/, src/hub.rs)
+
+app-update-busy = ほかの更新が進んでいます。終わるまで待ってください。
+# Of where the app's releases are downloaded from.
+app-update-unreachable = 配布元につながりません: { $error }
+app-update-status = 配布元が { $status } を返しました
+app-update-answer-unread = 配布元の答えを読めません: { $error }
+app-update-cut = ダウンロードが途中で切れました: { $error }
+app-update-no-folder = 更新のためのフォルダを作れません: { $error }
+app-update-no-lock = 更新のロックを取れません: { $error }
+app-update-not-written = 落としたものを書けません: { $error }
+# { $file }: the archive's name. { $came }, { $told }: numbers of bytes.
+app-update-wrong-size = { $file } の大きさが { $came } バイトで、配布元の { $told } バイトと違います
+app-update-wrong-sha256 = { $file } の SHA-256 が配布元のものと違います
+# { $error }: such as app-update-bad-path.
+app-update-not-unpacked = { $file } を展開できません: { $error }
+app-update-bad-path = アーカイブの外を指すものか、リンクが入っています: { $path }
+app-update-without-app = { $file } に、このアプリが入っていません
+app-update-no-program = アーカイブに、動かせる実行ファイルがありません
+app-update-not-run = 新しい版を動かせません: { $error }
+app-update-run-failed = 新しい版を動かせません（{ $status }）
+# The new version is asked which app it is, and of which version.
+app-update-says-nothing = 新しい版が、どのアプリかを答えません
+app-update-says-unread = 新しい版の答えが読めません
+# { $found }, { $told }: an app's id and its version, such as gasho-gpui 1.2.3.
+app-update-other-app = 中身が { $found } で、{ $told } ではありません
+app-update-not-started = 更新のプロセスを始められません: { $error }
 
 ## Errors of the connection to gasho-hub (src/ws/)
 
