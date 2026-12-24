@@ -276,6 +276,60 @@ fn the_conversation_goes_on_as_the_solids_turn() {
     panic!("the wheel over them does not scroll the conversation");
 }
 
+// 完了の条件 2 and 5, by touch: a finger that goes across turns them, and one that goes up or down scrolls the
+// conversation, which a card as wide as the screen would hold otherwise. Neither does both.
+#[test]
+fn a_finger_across_turns_the_solids_and_one_down_scrolls_the_conversation() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = among_much(&mut app, BALLS);
+    bring(&root, cx, "g2-scene-0", px(400.));
+    until_still(cx);
+    let (at, before) = (shown(cx, "g2-scene-0").center(), offset(&root, cx));
+    finger(&root, cx, at, point(px(60.), px(25.)), TouchPhase::Ended);
+    until_still(cx);
+    let turned = seen();
+    assert!(near(turned.yaw, 0.6) && near(turned.pitch, 0.), "{turned:?}");
+    assert_eq!(offset(&root, cx), before, "the conversation stays");
+    assert!(words().contains("今は none"), "{}", words());
+
+    finger(&root, cx, at, point(px(25.), px(-60.)), TouchPhase::Ended);
+    until_still(cx);
+    assert_eq!(seen(), turned, "they stay");
+    assert!(offset(&root, cx) < before, "the conversation is scrolled");
+
+    // Tapped, what is under the finger is pressed.
+    bring(&root, cx, "g2-scene-0", px(400.));
+    until_still(cx);
+    let at = shown(cx, "g2-press-on-1").center();
+    finger(&root, cx, at, point(px(0.), px(0.)), TouchPhase::Ended);
+    assert!(words().contains("今は near"), "{}", words());
+}
+
+// Nor does the wheel or a trackpad turn them, and under the message box a finger is not theirs.
+#[test]
+fn only_a_finger_on_the_solids_turns_them() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = among_much(&mut app, BALLS);
+    bring(&root, cx, "g2-scene-0", px(400.));
+    until_still(cx);
+    let before = seen();
+    let position = shown(cx, "g2-scene-0").center();
+    cx.simulate_event(ScrollEvent {
+        position,
+        delta: ScrollDelta::Pixels(point(px(40.), px(0.))),
+        ..ScrollEvent::default()
+    });
+    until_still(cx);
+    assert_eq!(seen(), before, "by the wheel");
+
+    let over = shown(cx, "message-box");
+    bring(&root, cx, "g2-scene-0", over.center().y);
+    let at = shown(cx, "g2-scene-0").intersect(&over).center();
+    finger(&root, cx, at, point(px(60.), px(0.)), TouchPhase::Ended);
+    until_still(cx);
+    assert_eq!(seen(), before, "under the message box");
+}
+
 // 完了の条件 5: a drag from them picks no text, however often it is clicked.
 #[test]
 fn a_drag_from_the_solids_picks_no_text() {

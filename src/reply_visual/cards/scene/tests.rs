@@ -11,7 +11,7 @@ use g2rusl::tree::Part as TreePart;
 use g2rusl::{Now, Tree, check};
 
 use super::*;
-use crate::reply_visual::model::draw::{Frame, draw, spread_colors};
+use crate::reply_visual::model::draw::{Frame, draw, draw_on, spread_colors};
 
 const HELIX: &str = include_str!("../../../../tests/fixtures/g2rusl/helix.g2");
 const PLANE: &str = include_str!("../../../../tests/fixtures/g2rusl/plane.g2");
@@ -619,4 +619,25 @@ fn a_surface_has_the_color_of_its_height() {
     let picture = drawn(&scene, above);
     let ([r, _, b, _], [r2, _, b2, _]) = (picture.at(30, 100), picture.at(170, 100));
     assert!(r > 100 && b < 60 && r2 < 60 && b2 > 100, "{r} {b} {r2} {b2}");
+}
+
+// The app on the web (4rtofl/Gasho.Epic#1661) has one thread alone.
+#[test]
+fn one_thread_draws_the_picture_that_several_do() {
+    let scene = scene_of(&tree(HELIX, &[]));
+    let view = view(&scene, [0.; 2]);
+    let frame = Frame {
+        width: 160,
+        height: 117,
+        smooth: 2,
+    };
+    let made = Made::new(&scene, Theme::Light, view, frame.width as f32);
+    let by = |threads| draw_on(threads, &made.model, view, frame, &AtomicBool::new(false)).expect("a picture");
+    let one = by(1);
+    assert!(one.iter().any(|&byte| byte != 0));
+    for several in [2, 5, 8] {
+        assert!(by(several) == one, "{several}");
+    }
+    let unwanted = AtomicBool::new(true);
+    assert_eq!(draw_on(1, &made.model, view, frame, &unwanted), None);
 }
