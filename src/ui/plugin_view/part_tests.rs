@@ -376,8 +376,9 @@ fn what_is_in_a_row_begins_at_its_top_when_it_stretches(app: &mut TestAppContext
         of(&nodes)
     };
     let view = showing(&root, &sent, row("stretch"), cx);
-    let a = control(&view, "button", "a", cx);
-    assert_eq!(a.top(), control(&view, "button", "b", cx).top());
+    let (a, b) = (control(&view, "button", "a", cx), control(&view, "button", "b", cx));
+    assert_eq!(a.top(), b.top());
+    assert_eq!(b.left(), a.right() + px(8.), "each is as wide as what is in it");
     shows(&root, &view, &sent, row("center"), cx);
     let (a, b) = (control(&view, "button", "a", cx), control(&view, "button", "b", cx));
     assert!(a.top() > b.top(), "in the middle: {a:?}, {b:?}");
