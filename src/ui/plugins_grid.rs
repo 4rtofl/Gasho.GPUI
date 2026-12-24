@@ -1035,6 +1035,7 @@ fn detail_body(
         .when(!lines.is_empty(), |b| {
             b.child(
                 div()
+                    .debug_selector(|| "plugin-detail-status".into())
                     .flex()
                     .flex_col()
                     .gap_1()
@@ -1851,7 +1852,8 @@ mod tests {
         let mut app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
         let (root, cx) = window(&mut app);
         cx.update(|_, cx| anim::set_motion_reduced(cx, true));
-        // Whether the card has a line, whether the detail says it, and whether that offers the newer version.
+        // Whether the card has a line, whether the detail has, whether that text is drawn, and whether the newer version
+        // is offered.
         let shown = |version: &str, mut manifest: serde_json::Value, cx: &mut VisualTestContext| {
             manifest["name"] = json!("a");
             manifest["version"] = json!(version);
@@ -1859,20 +1861,22 @@ mod tests {
                 live(root).machines.plugins =
                     serde_json::from_value(json!([{"id": "a", "enabled": true, "manifest": manifest}])).unwrap();
             });
-            redraw(&root, cx);
-            let line = cx.debug_bounds("plugin-card-status-a").is_some();
             written.clear();
+            redraw(&root, cx);
+            let card = cx.debug_bounds("plugin-card-status-a").is_some();
             cx.update(|window, cx| root.update(cx, |root, cx| root.open_plugin_detail("a", window, cx)));
             redraw(&root, cx);
-            let detail = (written.drew(plugin::OLD_MAKE_NOTE), written.drew("v1.1.0 に更新"));
+            let detail = cx.debug_bounds("plugin-detail-status").is_some();
+            // Laid out once for both, which write it alike.
+            let texts = [plugin::OLD_MAKE_NOTE, "v1.1.0 に更新"].map(|text| written.drew(text));
             root.update(cx, |root, cx| root.close_modal(cx));
             redraw(&root, cx);
-            (line, detail.0, detail.1)
+            (card, detail, texts)
         };
         let old = json!({"api": "1.0", "web": {"js": "web.js"}});
-        assert_eq!(shown("1.0.0", old, cx), (true, true, true));
+        assert_eq!(shown("1.0.0", old, cx), (true, true, [true, true]));
         let component = json!({"api": "1.21", "wasm": {"api": "2.0", "daemon": "daemon.wasm"}});
-        assert_eq!(shown("1.1.0", component, cx), (false, false, false));
+        assert_eq!(shown("1.1.0", component, cx), (false, false, [false, false]));
     }
 
     // 4rtofl/Gasho.GPUI#809 (7), 4rtofl/Gasho.Epic#1546 (5): the detail's ▾ opens its menu over the dialog, where the
