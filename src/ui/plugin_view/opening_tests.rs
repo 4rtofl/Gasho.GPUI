@@ -64,11 +64,8 @@ fn shortcut(key: &str, hold: u32) -> Value {
 fn keys(root: &Entity<Root>, keys: &'static str, cx: &mut VisualTestContext) {
     for key in keys.split(' ') {
         cx.simulate_keystrokes(key);
-        cx.simulate_event(KeyUpEvent {
-            keystroke: Keystroke::parse(key).unwrap(),
-        });
+        goes_up(root, key, cx);
     }
-    redraw(root, cx);
 }
 
 /// The keys go to the control `what` of the node `key`.
@@ -105,11 +102,17 @@ fn goes_down(root: &Entity<Root>, key: &'static str, again: bool, cx: &mut Visua
     redraw(root, cx);
 }
 
-fn goes_up(root: &Entity<Root>, key: &'static str, cx: &mut VisualTestContext) {
+/// The key `key` is let go for good: it does not go down again at once, as one held down does under X11.
+fn goes_up(root: &Entity<Root>, key: &str, cx: &mut VisualTestContext) {
+    says_up(key, cx);
+    wait(root, 30, cx);
+}
+
+/// The system says that the key `key` was let go.
+fn says_up(key: &str, cx: &mut VisualTestContext) {
     cx.simulate_event(KeyUpEvent {
         keystroke: Keystroke::parse(key).unwrap(),
     });
-    redraw(root, cx);
 }
 
 /// The popovers of `view` that are open.
@@ -760,6 +763,60 @@ fn a_key_that_comes_again_is_held_down(app: &mut TestAppContext) {
     goes_up(&root, "enter", cx);
     goes("enter", cx);
     assert!(!checked(cx));
+}
+
+/// 4rtofl/Gasho.GPUI#851 (5): X11 says of a key held down, over and over, that it was let go and went down again. gpui
+/// drops what it reads together of that; what comes apart lets no key go.
+#[gpui::test]
+fn a_key_let_go_for_a_moment_is_held_down(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let tree = |hold: u32| of(&[button("a", shortcut("a", hold)), row(&[0])]);
+    let view = showing(&root, &sent, tree(800), cx);
+    go_around(&root, &view, cx);
+    let holding = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.holding.is_some());
+    let again = |cx: &mut VisualTestContext| {
+        says_up("a", cx);
+        wait(&root, 10, cx);
+        goes_down(&root, "a", false, cx);
+    };
+    goes_down(&root, "a", false, cx);
+    for _ in 0..4 {
+        wait(&root, 180, cx);
+        again(cx);
+        assert!(holding(cx));
+    }
+    nothing(&sent);
+    wait(&root, 60, cx);
+    assert_eq!(event(&root, &sent, cx).0, "a");
+    draws(&root, &sent().unwrap(), tree(800), cx);
+    redraw(&root, cx);
+    again(cx);
+    assert!(!holding(cx), "once");
+    goes_up(&root, "a", cx);
+
+    // Let go just before its time, and said to be so just after.
+    goes_down(&root, "a", false, cx);
+    wait(&root, 780, cx);
+    says_up("a", cx);
+    wait(&root, 25, cx);
+    nothing(&sent);
+    wait(&root, 1000, cx);
+    assert!(!holding(cx));
+    nothing(&sent);
+
+    // Another key is let go meanwhile.
+    goes_down(&root, "a", false, cx);
+    says_up("a", cx);
+    goes_up(&root, "x", cx);
+    assert!(!holding(cx));
+
+    shows(&root, &view, &sent, tree(0), cx);
+    goes_down(&root, "a", false, cx);
+    assert_eq!(event(&root, &sent, cx).0, "a");
+    draws(&root, &sent().unwrap(), tree(0), cx);
+    redraw(&root, cx);
+    again(cx);
+    nothing(&sent);
 }
 
 /// 4rtofl/Gasho.GPUI#851 (6): the buttons under the list of a picker are pressed by Enter once they have the keys.
