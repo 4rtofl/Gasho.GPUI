@@ -1672,14 +1672,13 @@ mod tests {
         set_for_test(true);
         let (root, cx) = terminal_window(app, "$ ");
         assert_eq!(typed_in(&root, cx), (true, false), "as it opens");
-        // Away from the cursor.
-        let host = at("terminal-host", cx);
-        let below = host.origin + point(host.size.width / 2., host.size.height - px(20.));
+        // Away from the cursor, and from what is said over the terminal's bottom while the connection comes back.
+        let middle = at("terminal-host", cx).center();
         for phase in [TouchPhase::Started, TouchPhase::Ended] {
             cx.simulate_event(TouchEvent {
                 id: TouchId(1),
                 phase,
-                position: below,
+                position: middle,
                 predicted_position: None,
                 force: None,
             });
