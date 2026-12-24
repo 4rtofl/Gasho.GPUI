@@ -32,6 +32,7 @@ use super::{
     dock_panel::Heading,
     fonts::cjk_in_sans,
     theme::{MONO, NEUTRAL_100, NEUTRAL_400, RADIUS_LG, RADIUS_MD, alpha, border, quiet_button},
+    touch,
 };
 
 // gasho-web's terminal's colors (`plugins/terminal-view.ts`'s `THEME`): dark, as terminals are, in the light theme too.
@@ -77,6 +78,8 @@ pub(super) struct Panel {
     blinking: Option<Task<()>>,
     /// Hear the focus come to the terminal and leave it.
     focus_heard: Vec<Subscription>,
+    /// Touched or pressed since it has the focus: a device used by touch has its keyboard up only then.
+    touched: bool,
     /// Where the cells were drawn last, for the pointer to tell which it is on.
     geometry: Rc<Cell<Geometry>>,
     /// While text is selected by a drag: where the pointer is, and what scrolls the screen while it is past it.
@@ -105,6 +108,7 @@ impl Panel {
             cursor_on: true,
             blinking: None,
             focus_heard: Vec::new(),
+            touched: false,
             geometry: Rc::default(),
             drag: None,
             scrollbar: Scrollbar::default(),
@@ -133,7 +137,12 @@ impl Root {
             panel.focus_heard = vec![
                 cx.on_focus_in(&self.terminal_focus, window, |root, _, cx| root.blink(true, cx)),
                 // gpui tells these as the window stops being the active one and is again, as a browser tells xterm.
-                cx.on_focus_out(&self.terminal_focus, window, |root, _, _, cx| root.blink(false, cx)),
+                cx.on_focus_out(&self.terminal_focus, window, |root, _, _, cx| {
+                    if let Some(panel) = &mut root.terminal {
+                        panel.touched = false;
+                    }
+                    root.blink(false, cx);
+                }),
             ];
             self.terminal = Some(panel);
             self.open_panel(SidePanel::Terminal, cx);
@@ -536,6 +545,13 @@ pub(super) fn render(root: &Root, alone: bool, cx: &Context<Root>) -> AnyElement
                 cx.listener(|root, event: &MouseDownEvent, window, cx| {
                     window.focus(&root.terminal_focus, cx);
                     cx.stop_propagation();
+                    if let Some(panel) = &mut root.terminal {
+                        panel.touched = true;
+                    }
+                    if touch::on() {
+                        // By itself, the platform brings back a keyboard put away only for a touch on the cursor.
+                        window.request_virtual_keyboard();
+                    }
                     root.terminal_press(event, cx);
                 }),
             )
@@ -1408,6 +1424,10 @@ impl EntityInputHandler for Root {
 
     fn character_index_for_point(&mut self, _: Point<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
         None
+    }
+
+    fn accepts_text_input(&self, _: &mut Window, _: &mut Context<Self>) -> bool {
+        !touch::on() || self.terminal.as_ref().is_some_and(|panel| panel.touched)
     }
 }
 
