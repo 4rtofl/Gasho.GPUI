@@ -73,6 +73,8 @@ webpki-roots = "1"
 gpui_platform_web = { version = "0.3.0", default-features = false }
 http = "1"
 js-sys = "0.3"
+# The browser's language, for the language the OS is set to (src/i18n.rs): sys-locale returns none on the web without `js`.
+sys-locale = { version = "0.3", features = ["js"] }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = ["MediaQueryList", "Window", "console"] }
