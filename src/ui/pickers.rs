@@ -651,8 +651,19 @@ pub(super) struct Keys<'a> {
 /// The names on the buttons, which a row with no room for them cuts ([`Row`]).
 #[derive(Default)]
 pub(super) struct Names {
+    /// The window has room for longer ones.
+    wide: bool,
     model: Name,
     effort: Name,
+}
+
+impl Names {
+    pub(super) fn new(wide: bool) -> Self {
+        Self {
+            wide,
+            ..Self::default()
+        }
+    }
 }
 
 /// The buttons [`render`] draws of `pickers`, in `row`, the names on them cut there where it has no room for them.
@@ -673,7 +684,7 @@ pub(super) fn in_row(row: Row, pickers: &Pickers, buttons: Vec<AnyElement>, name
     {
         // The gauge 6px before the level, and ultracode's icon 6px after it.
         let ultracode = pickers.menu && pickers.ultracode.is_some_and(|switch| switch.value);
-        let beside = side(false) * 2. + 16. + 6. + if ultracode { 6. + 14. } else { 0. };
+        let beside = side(names.wide) * 2. + 16. + 6. + if ultracode { 6. + 14. } else { 0. };
         row = row.named(effort, &names.effort, beside, 0.);
     }
     row.children(buttons)
@@ -685,11 +696,11 @@ pub(super) fn render(
     pickers: &Pickers,
     enabled: bool,
     popover: Option<Popover>,
-    wide: bool,
     names: &Names,
     keys: Keys<'_>,
     on: &Listeners<Root>,
 ) -> Vec<AnyElement> {
+    let wide = names.wide;
     let mut buttons = Vec::new();
     if !pickers.models.is_empty() {
         let open = popover == Some(Popover::Model);
@@ -740,7 +751,6 @@ pub(super) fn render(
             slider,
             enabled,
             popover == Some(Popover::Effort),
-            wide,
             names,
             keys,
             on,
@@ -939,12 +949,11 @@ fn effort_menu_button(
     slider: &Slider,
     enabled: bool,
     open: bool,
-    wide: bool,
     names: &Names,
     keys: Keys<'_>,
     on: &Listeners<Root>,
 ) -> AnyElement {
-    let effort = names.effort.clone();
+    let (wide, effort) = (names.wide, names.effort.clone());
     let ultra_on = pickers.ultracode.is_some_and(|u| u.value);
     let pending = slider.pending() || pickers.ultracode.is_some_and(Switch::pending);
     let title = if pending {

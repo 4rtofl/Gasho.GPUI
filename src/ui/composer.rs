@@ -2659,13 +2659,12 @@ fn render_prompt(
     };
     // The model and effort buttons: the session screen's (gasho-web's `Composer`, with the effort level in a menu), or
     // a chat's. Neither is pressed while the working server is offline (`disabled={offline}`).
-    let names = pickers::Names::default();
+    let names = pickers::Names::new(view.wide);
     let pickers = match &toolbar.buttons {
         Buttons::Session(Some(pickers)) | Buttons::Chat(Some(pickers)) => pickers::render(
             pickers,
             managed && machine.connected,
             view.popover,
-            view.wide,
             &names,
             keys,
             &Listeners::of(cx),
