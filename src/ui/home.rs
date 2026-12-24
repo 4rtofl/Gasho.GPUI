@@ -28,8 +28,7 @@ use gasho_gpui::local_time;
 use gasho_gpui::motion::Tween;
 use gasho_gpui::reply_turns::{cvp_model_label, cvp_tip, model_cvp, session_cvp};
 use gasho_gpui::state::{
-    GashoNotification, LatestVersions, MachineHookEvent, MachineInfo, MachineList, Machines, SessionInfo,
-    SessionStatus, TokenDay,
+    GashoNotification, MachineHookEvent, MachineInfo, MachineList, Machines, SessionInfo, SessionStatus, TokenDay,
 };
 use gasho_gpui::usage::relative_time;
 use gasho_gpui::worktree::basename;
@@ -425,11 +424,18 @@ pub fn render_home(
                 .flex()
                 .flex_col()
                 .child(div().tw_text_xl().font_weight(FontWeight::SEMIBOLD).child("ホーム"))
-                .child(div().tw_text_sm().text_color(MUTED_FG()).child(format!(
-                    "{} 台の working server・{} セッション",
-                    machines.len(),
-                    rows.len()
-                ))),
+                .child(
+                    div()
+                        .tw_text_sm()
+                        .text_color(MUTED_FG())
+                        // Not known, and its line kept.
+                        .when(live.list_unknown(), |b| b.invisible())
+                        .child(format!(
+                            "{} 台の working server・{} セッション",
+                            machines.len(),
+                            rows.len()
+                        )),
+                ),
         )
         .child(
             div()
@@ -581,7 +587,7 @@ pub fn render_home(
                 rows,
                 now,
                 tile_inner(Size::Large),
-                live.machines.received,
+                live,
                 &root.parts.root_motion,
                 root.home_tiles.all_sessions,
                 gasho_gpui::trial::PROMPT_TOOLS,
@@ -658,7 +664,7 @@ pub fn render_home(
         false,
         "machines",
         tile(Some(("server", "working server")))
-            .child(render_machines(machines, live.machines.latest.as_ref(), now))
+            .child(render_machines(live, now))
             .into_any_element(),
     ));
     tiles.push((
@@ -909,12 +915,22 @@ fn effort_name(effort: &str) -> Option<&'static str> {
     })
 }
 
+/// What the tile `id` says with nothing to show: that the list could not be read, where that is why, else `none`.
+fn nothing(live: &Live, id: &'static str, none: &'static str) -> gpui::Div {
+    let unknown = live.list_unknown();
+    div()
+        .tw_text_sm()
+        .text_color(MUTED_FG())
+        .when(unknown, |b| b.debug_selector(move || format!("home-{id}-unread")))
+        .child(if unknown { pages::LIST_UNREAD } else { none })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_sessions<'a>(
     rows: impl ExactSizeIterator<Item = (&'a MachineInfo, &'a SessionInfo)>,
     now: f64,
     width: f32,
-    received: bool,
+    live: &Live,
     over: &Slots,
     all: bool,
     fast: bool,
@@ -938,11 +954,15 @@ fn render_sessions<'a>(
             .border_1()
             .border_dashed()
             .border_color(white(0x1a))
-            .child(div().tw_text_sm().text_color(MUTED_FG()).child(if received {
-                "Gasho から起動したセッションはまだありません。"
-            } else {
-                "一覧を待っています…"
-            }))
+            .child(nothing(
+                live,
+                "sessions",
+                if live.machines.received {
+                    "Gasho から起動したセッションはまだありません。"
+                } else {
+                    "一覧を待っています…"
+                },
+            ))
             .child(focusable_button(
                 div()
                     .id("home-launch-empty")
@@ -1929,13 +1949,10 @@ fn render_operations(
         .into_any_element()
 }
 
-fn render_machines(machines: &[MachineInfo], latest: Option<&LatestVersions>, now: f64) -> AnyElement {
+fn render_machines(live: &Live, now: f64) -> AnyElement {
+    let (machines, latest) = (&live.machines.list, live.machines.latest.as_ref());
     if machines.is_empty() {
-        return div()
-            .tw_text_sm()
-            .text_color(MUTED_FG())
-            .child("登録された working server はありません。")
-            .into_any_element();
+        return nothing(live, "machines", "登録された working server はありません。").into_any_element();
     }
     div()
         .flex()
@@ -1995,11 +2012,7 @@ fn render_machines(machines: &[MachineInfo], latest: Option<&LatestVersions>, no
 fn render_memory(live: &Live) -> AnyElement {
     let machines = &live.machines.list;
     if machines.is_empty() {
-        return div()
-            .tw_text_sm()
-            .text_color(MUTED_FG())
-            .child("登録された working server はありません。")
-            .into_any_element();
+        return nothing(live, "memory", "登録された working server はありません。").into_any_element();
     }
     div()
         .flex()

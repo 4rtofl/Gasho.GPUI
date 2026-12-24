@@ -162,12 +162,34 @@ fn any_message_answers_the_ping_until_the_wait_is_over() {
     let now = Instant::now();
     let mut link = open(now);
     link.tick(now + secs(25));
-    assert_eq!(link.socket(link.attempt(), text("{}"), now + secs(30)), []);
+    let steps = link.socket(link.attempt(), text("{}"), now + secs(30));
+    assert!(matches!(steps[..], [Step::Tell(Event::Unreadable(_))]), "{steps:?}");
     assert_eq!(link.deadline(), Some(now + secs(55)));
     link.tick(now + secs(55));
     let late = link.socket(link.attempt(), text(r#"{"type":"pong"}"#), now + secs(63));
     assert_eq!(late[0], Step::Close);
     assert_eq!(link.online(), None);
+}
+
+// 4rtofl/Gasho.Epic#1247.
+#[test]
+fn a_message_that_cannot_be_read_is_told_and_the_next_is_read_on_the_same_connection() {
+    let now = Instant::now();
+    let mut link = Link::new(options(), false);
+    link.start();
+    opened(&mut link, now);
+    let unreadable = r#"{"type":"snapshot","machines":[{"id":"m1","name":{"ja":"desk"},"connected":true}]}"#;
+    let steps = link.socket(link.attempt(), text(unreadable), now);
+    assert!(
+        matches!(&steps[..], [Step::Tell(told)] if !matches!(told, Event::Message(_) | Event::Reconnecting { .. })),
+        "{steps:?}"
+    );
+    assert_eq!(link.online(), Some(link.attempt()));
+    let removed = HubToClient::MachineRemoved { id: "m1".into() };
+    assert_eq!(
+        link.socket(link.attempt(), text(r#"{"type":"machine.removed","id":"m1"}"#), now),
+        [Step::Tell(Event::Message(removed))]
+    );
 }
 
 #[test]

@@ -41,7 +41,7 @@ use super::reply_card;
 use super::theme::{BACKGROUND, FOREGROUND, TwText};
 use super::trail::Way;
 use super::{
-    Loading, PAGE_QUERY, PendingState, Popover, Root, Route, Screen, accounts, attached_image, conversation_pick,
+    Back, Loading, PAGE_QUERY, PendingState, Popover, Root, Route, Screen, accounts, attached_image, conversation_pick,
     dialogs, fonts, palette, sidebar, tab_stops, terminal, touch, window_controls,
 };
 
@@ -385,9 +385,10 @@ struct Looked {
 }
 
 impl Shell {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// The window's view, opened after the update `back`, if one did not go through.
+    pub fn new(back: Option<Back>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self {
-            root: cx.new(|cx| Root::new(window, cx)),
+            root: cx.new(|cx| Root::new(back, window, cx)),
             typed: None,
         }
     }
@@ -2799,6 +2800,34 @@ mod tests {
         let action = cx.debug_bounds("protocol-action").expect("the band has its button");
         cx.simulate_click(action.center(), gpui::Modifiers::none());
         assert_eq!(route(&root, cx), Route::Devices);
+        assert!(
+            root.read_with(
+                cx,
+                |root, _| matches!(&root.screen, Screen::Connected(live) if live.protocol.is_some())
+            ),
+            "told until a connection says otherwise"
+        );
+    }
+
+    // Each of the two apps is got from its own releases (docs/canary.md): the one marked latest is Gasho Canary's.
+    #[test]
+    fn the_band_of_an_app_that_is_too_old_opens_its_own_releases() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| {
+            serving(root, idle());
+            live(root).protocol = Some(ProtocolMismatch::HubTooNew(2));
+        });
+        let action = cx.debug_bounds("protocol-action").expect("the band has its button");
+        cx.simulate_click(action.center(), gpui::Modifiers::none());
+        let releases = "https://github.com/4rtofl/Gasho.GPUI/releases";
+        let own = if cfg!(feature = "canary") {
+            format!("{releases}/latest")
+        } else {
+            // GitHub finds a tag by its start only up to a whole number: "gpui-stable-v" alone finds none.
+            let major = env!("CARGO_PKG_VERSION").split('.').next().unwrap();
+            format!("{releases}?q=tag%3Agpui-stable-v{major}")
+        };
+        assert_eq!(cx.opened_url(), Some(own));
         assert!(
             root.read_with(
                 cx,

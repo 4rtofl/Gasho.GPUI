@@ -1384,16 +1384,28 @@ mod tests {
                 {"id": "both", "name": "Both", "version": "1.0.0", "api": "1.0", "permissions": ["terminal"],
                     "wasm": {"api": "2.0", "permissions": ["terminal", "session.input"], "commands": ["unused"]}},
                 {"id": "one", "name": "One", "version": "1.0.0", "api": "1.0", "permissions": ["session.launch"]},
+                {"id": "newer", "name": "Newer", "version": "1.0.0", "api": "1.0", "wasm": {"api": "2.1",
+                    "permissions": ["github.read", "github.write", "files.read", "session.read", "session.ask", "future"]}},
                 {"id": "none", "name": "None", "version": "1.0.0", "api": "1.0",
                     "wasm": {"api": "2.0", "permissions": [], "commands": ["unused"]}}]}))
             .unwrap();
             super::super::sidebar::heading::tests::connect(root, "plugin.install", cx)
         });
         redraw(&root, cx);
-        let asks: [(&str, &[&str], &[&str]); 3] = [
+        // Those of plugin API 2.1, and one this app does not know (4rtofl/Gasho.GPUI#838).
+        let newer = [
+            "github.read",
+            "github.write",
+            "files.read",
+            "session.read",
+            "session.ask",
+            "future",
+        ];
+        let asks: [(&str, &[&str], &[&str]); 4] = [
             ("word", &["process"], &["claude", "git"]),
             ("both", &["terminal", "session.input"], &[]),
             ("one", &["session.launch"], &[]),
+            ("newer", &newer, &[]),
         ];
         for (id, permissions, commands) in asks {
             root.update(cx, |root, cx| root.grid_install(id, false, false, cx));
@@ -1403,7 +1415,10 @@ mod tests {
                 cx.debug_bounds(format!("plugin-confirm-{kind}-{name}").leak())
                     .is_some()
             };
-            for permission in ["process", "terminal", "session.input", "session.launch"] {
+            for permission in ["process", "terminal", "session.input", "session.launch"]
+                .into_iter()
+                .chain(newer)
+            {
                 assert_eq!(
                     drawn("permission", permission),
                     permissions.contains(&permission),

@@ -26,7 +26,7 @@ use gasho_gpui::plugin_tree::{FieldKind, NodeId, Part, Tree, ViewState};
 use gasho_gpui::plugin_views::{self, Contributed, Source, ViewOpen, ViewParts};
 use gasho_gpui::state::{ClientToHub, HubToClient};
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, MouseButton, Pixels, Point, SharedString, Subscription, Task, Window,
+    AnyElement, App, Context, Entity, FontWeight, MouseButton, Pixels, Point, SharedString, Subscription, Task, Window,
     anchored, deferred, div, point, prelude::*, px,
 };
 use serde_json::Value;
@@ -98,6 +98,8 @@ struct Open {
     loading: bool,
     state: ViewState,
     inputs: HashMap<String, Entity<TextInput>>,
+    /// The text each of [`Self::inputs`] was made with.
+    given: HashMap<String, String>,
     _subscriptions: Vec<Subscription>,
     /// What the handlers said to show (`toast`), the newest last.
     notes: Vec<String>,
@@ -132,6 +134,24 @@ impl Views {
             message,
             HubToClient::PluginResponse { .. } | HubToClient::PluginResult { .. }
         ) && self.parts.as_ref().is_some_and(|p| p.answer(message))
+    }
+
+    /// Whether something is written in a field of the view open: other than what the field was made with, and than what
+    /// the plugin has of it by now. A search is not looked at.
+    pub(super) fn written(&self, cx: &App) -> bool {
+        let Some(open) = &self.open else { return false };
+        let Some(tree) = &open.tree else { return false };
+        tree.nodes.iter().enumerate().any(|(id, node)| {
+            let Part::Field { kind, value, .. } = &node.part else {
+                return false;
+            };
+            let key = tree.state_key(id);
+            let Some(input) = open.inputs.get(&key).filter(|_| *kind != FieldKind::Search) else {
+                return false;
+            };
+            let text = input.read(cx).text();
+            !text.trim().is_empty() && text != value && open.given.get(&key).is_none_or(|given| text != given)
+        })
     }
 
     /// The connection to gasho-hub ended: the app parts' calls waiting have no answer to come.
@@ -406,6 +426,7 @@ impl Root {
             loading: true,
             state: ViewState::default(),
             inputs: HashMap::new(),
+            given: HashMap::new(),
             _subscriptions: Vec::new(),
             notes: Vec::new(),
         });
@@ -593,6 +614,7 @@ impl Root {
                 root.field_said(id, &text, event, cx);
             });
             if let Some(open) = self.live_mut().and_then(|l| l.plugin_views.open.as_mut()) {
+                open.given.insert(key.clone(), input.read(cx).text().to_owned());
                 open.inputs.insert(key, input);
                 open._subscriptions.push(sub);
             }
@@ -771,6 +793,42 @@ impl Root {
                 self.redraw_views(cx);
             }
         }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+impl Root {
+    /// Draws `tree` in the view open, or in one opened for it, as a part's answer.
+    pub(super) fn show_view_for_test(&mut self, tree: Value, cx: &mut Context<Self>) {
+        const INSTANCE: &str = "test";
+        let live = self.live_mut().expect("connected");
+        live.plugin_views.open.get_or_insert_with(|| Open {
+            plugin: "p".into(),
+            label: "P".into(),
+            open: ViewOpen::default(),
+            parts: ViewParts::new(Vec::new()),
+            instance: INSTANCE.into(),
+            generation: 0,
+            at: Point::default(),
+            tree: None,
+            error: None,
+            loading: true,
+            state: ViewState::default(),
+            inputs: HashMap::new(),
+            given: HashMap::new(),
+            _subscriptions: Vec::new(),
+            notes: Vec::new(),
+        });
+        self.view_tree(INSTANCE, 0, Ok(tree), cx);
+    }
+
+    /// The input of the field `key` of the view open.
+    pub(super) fn view_input_for_test(&self, key: &str) -> Entity<TextInput> {
+        let super::Screen::Connected(live) = &self.screen else {
+            panic!("connected");
+        };
+        let open = live.plugin_views.open.as_ref().expect("a view is open");
+        open.inputs[&format!("k:{key}")].clone()
     }
 }
 
@@ -965,6 +1023,7 @@ mod tests {
             loading: false,
             state: ViewState::default(),
             inputs: HashMap::new(),
+            given: HashMap::new(),
             _subscriptions: Vec::new(),
             notes: Vec::new(),
         }
