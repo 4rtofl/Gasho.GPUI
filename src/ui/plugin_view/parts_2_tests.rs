@@ -353,7 +353,7 @@ fn how_far_a_view_is_scrolled_belongs_to_its_root(app: &mut TestAppContext) {
     let (root, cx, sent) = window(app);
     let long = |key: &str| of(&[text("t", &lines(100)), stack(key, "stretch", &[0])]);
     let view = beside(&root, &sent, long("list"), cx);
-    let scroll = view.read_with(cx, |view, _| view.kept.scroll.clone());
+    let scroll = view.read_with(cx, |view, _| view.scroll.clone());
     assert!(scroll.max_offset().y > px(100.));
     scroll.set_offset(point(px(0.), px(-90.)));
     redraw(&root, cx);
