@@ -173,6 +173,8 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
                             if !this.code_focused(window, cx) {
                                 code.update(cx, |code, cx| code.focus(window, cx));
                             }
+                            // Else the screen around it takes the focus.
+                            window.prevent_default();
                         }),
                     )
                     .child(boxes)
