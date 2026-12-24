@@ -304,10 +304,16 @@ impl PluginView {
     }
 
     /// Whether something is written in one of its fields: other than what the field was made with, and than what the
-    /// plugin has of it by now. A search is not looked at.
+    /// plugin has of it by now; or in its message box, and not sent. A search is not looked at.
     #[cfg(not(target_family = "wasm"))]
     pub(super) fn written(&self, cx: &App) -> bool {
         let Some(tree) = &self.tree else { return false };
+        let in_box = |text: &str| !text.trim().is_empty();
+        if self.drafts.iter().any(|(_, text)| in_box(text))
+            || (self.message_box(tree)).is_some_and(|(_, input)| in_box(input.read(cx).text()))
+        {
+            return true;
+        }
         tree.nodes.iter().enumerate().any(|(id, node)| {
             let Part::Field { kind, value, .. } = &node.part else {
                 return false;
