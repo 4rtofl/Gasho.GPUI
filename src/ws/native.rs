@@ -20,7 +20,7 @@ use tungstenite::protocol::frame::coding::CloseCode;
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Connector, Message, WebSocket};
 
-use super::{CLOSE_UNAUTHORIZED, Event, Options, Outgoing, PING, SILENT, SILENT_WAIT, client_url, mismatch_of};
+use super::{CLOSE_UNAUTHORIZED, Event, Options, Outgoing, PING, SILENT, SILENT_WAIT, client_url, mismatch_of, read};
 use crate::config::Device;
 use crate::http::block_on;
 use crate::hub::{self, Agent, Error, ProtocolMismatch};
@@ -452,15 +452,13 @@ impl Worker {
             }
             match socket.read() {
                 Ok(Message::Text(text)) => {
-                    // A message of a known type in a shape this app does not read is skipped, as unknown types are.
-                    if let Ok(message) = serde_json::from_str::<HubToClient>(&text) {
-                        if let HubToClient::Snapshot { heartbeat: on, .. } = &message {
-                            settled = true;
-                            heartbeat = on.then(|| Instant::now() + self.options.heartbeat);
-                            ping_sent = None;
-                        }
-                        self.emit(Event::Message(message));
+                    let event = read(&text);
+                    if let Event::Message(HubToClient::Snapshot { heartbeat: on, .. }) = &event {
+                        settled = true;
+                        heartbeat = on.then(|| Instant::now() + self.options.heartbeat);
+                        ping_sent = None;
                     }
+                    self.emit(event);
                     // Any message answers the ping (gasho-web's `heard`), but not once the wait for it is over: what
                     // was queued meanwhile is not sent on a connection already taken for lost.
                     if ping_sent.is_some_and(|sent| sent.elapsed() < self.options.pong_timeout) {

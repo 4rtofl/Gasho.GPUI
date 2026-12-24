@@ -250,6 +250,26 @@ impl.Bind(ref.component("platform")) {
     ]
 }
 
+ael.Component("self_update") {
+    title = "アプリの自己更新"
+    statement = "自分の新しいリリースを調べ、落として確かめ、今のアプリと置き換え、起動しなければ前の版に戻す。"
+    description = "手順と約束は docs/self-update.md（4rtofl/Gasho.Epic#998）。画面の帯は ui が持つ。wasm32 では組まない（プログラムは、表示するアプリが運ぶ）。"
+    parent = ref.component("library")
+    uses = [
+        ael.Use(ref.component("hub_client")) {purpose = "リリースを読んで落とす（hub.rs の Releases）。HTTP の crate は直に使わない。"}
+        ael.Use(ref.component("platform")) {purpose = "利用者のデータのフォルダーの場所を聞く。"}
+        ael.Use(ref.component("edition")) {purpose = "アプリの ID と、自分のリリースの場所とタグを読む。"}
+    ]
+    forbids = [
+        ael.Forbid(ref.component("gpui")) {per = [ref.decision("self_update_reads_releases")]}
+        ael.Forbid(ref.component("http_stack")) {per = [ref.decision("self_update_reads_releases")]}
+    ]
+}
+
+impl.Bind(ref.component("self_update")) {
+    owns = [impl.glob("src/self_update.rs"), impl.glob("src/self_update/**")]
+}
+
 ael.Component("web_host") {
     title = "ページとの約束事"
     statement = "wasm32 のアプリが、通信・設定の保存・ファイル・通知・バッジを、ページの `globalThis.gashoHost` に頼む入口を持つ。"
