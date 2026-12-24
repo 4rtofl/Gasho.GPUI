@@ -379,8 +379,8 @@ impl Root {
         .detach();
     }
 
-    /// The render `n` of the view was answered: its tree, or why there is none.
-    fn plugin_tree_said(&mut self, instance: &str, n: u64, tree: Result<Value, String>, cx: &mut Context<Self>) {
+    /// The render `n` of the view was answered: its tree with the revision of its parts, or why there is none.
+    fn plugin_tree_said(&mut self, instance: &str, n: u64, tree: Result<(Value, u32), String>, cx: &mut Context<Self>) {
         let Some(live) = self.live_mut() else { return };
         let Some(view) = live.plugin_views.get(instance).cloned() else {
             return;
@@ -408,6 +408,8 @@ impl Root {
         match said {
             Said::Events => self.send_plugin_events(&instance, cx),
             Said::Again => self.draw_plugin_view(&instance, cx),
+            // Its places come with 4rtofl/Gasho.GPUI#852 and 4rtofl/Gasho.GPUI#861.
+            Said::Go(_) => {}
             Said::Errand(errand) => self.plugin_errand(&view, errand.clone(), cx),
             Said::Ask(asked) => {
                 if self
@@ -574,16 +576,16 @@ impl Root {
         match message {
             HubToClient::PluginViewTree {
                 request_id,
+                revision,
                 tree,
                 error,
-                ..
             } => {
                 let Some(Asked::Render(instance, n)) = live.plugin_views.asked.remove(request_id) else {
                     return false;
                 };
                 let tree = match (tree, error) {
                     (_, Some(why)) => Err(why.clone()),
-                    (Some(tree), None) => Ok(tree.clone()),
+                    (Some(tree), None) => Ok((tree.clone(), revision.unwrap_or(1))),
                     (None, None) => Err(gasho_gpui::plugin_tree::BAD_TREE.into()),
                 };
                 self.plugin_tree_said(&instance, n, tree, cx);
