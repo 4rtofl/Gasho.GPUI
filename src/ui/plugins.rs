@@ -1188,7 +1188,7 @@ mod tests {
         // web.js changes nothing.
         let web = json!({"name": "W", "version": "1.0.0", "api": "1.0", "web": "web.js"});
         assert!(!unused("w", web.clone()));
-        let mut both = views(json!({"sessionList": [{"id": "v", "label": "画面"}]}));
+        let mut both = views(json!({"sessionCategories": [{"id": "v", "label": "画面"}]}));
         both["web"] = json!({"js": "web.js"});
         assert_eq!(unused("p", both), !draws);
         // One this app has built in shows its own screen.
