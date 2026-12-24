@@ -21,13 +21,22 @@ use crate::state::null_as_default;
 /// added and updated from the catalog, as gasho-hub accepts it.
 pub const PLUGIN_API: &str = "1.31";
 
-/// Whether plugins written for `api` ("1.0") can be used: the same major, a minor up to [`PLUGIN_API`]'s.
+/// The plugin API 2 whose views this Gasho draws: a plugin with none but those names it alone (gasho-plugin.json `api`).
+/// Gasho (Stable), which draws none of them, adds and updates the same ones.
+pub const WASM_API: &str = "2.2";
+
+/// Whether plugins written for `api` ("1.0") can be used: a minor up to [`PLUGIN_API`]'s, or [`WASM_API`]'s, of its major.
 pub fn api_supported(api: &str) -> bool {
+    [PLUGIN_API, WASM_API].iter().any(|own| up_to(api, own))
+}
+
+/// Whether `api` is of the same major as `own`, and a minor up to its.
+fn up_to(api: &str, own: &str) -> bool {
     fn parts(api: &str) -> Option<(u32, u32)> {
         let (major, minor) = api.split_once('.')?;
         Some((major.parse().ok()?, minor.parse().ok()?))
     }
-    match (parts(api), parts(PLUGIN_API)) {
+    match (parts(api), parts(own)) {
         (Some((major, minor)), Some((own_major, own_minor))) => major == own_major && minor <= own_minor,
         _ => false,
     }
@@ -54,10 +63,15 @@ fn turned_on<'a>(infos: &'a [PluginInfo], id: &str) -> Result<&'a PluginInfo, &'
     }
 }
 
+/// The plugin of the built-in Chat, which goes on with it once its screens are of plugin API 2.
+const JUST_CHAT: &str = "just-chat";
+
 /// Built-in screens share a specific API contract with their daemon plugin.
 pub fn installed_builtin<'a>(infos: &'a [PluginInfo], id: &str, api: &str) -> Result<&'a PluginInfo, &'a str> {
     let info = turned_on(infos, id)?;
-    if info.manifest.api != api || !api_supported(api) {
+    let own = &info.manifest.api;
+    let serves = own == api || (id == JUST_CHAT && up_to(own, WASM_API));
+    if !serves || !api_supported(api) {
         return Err("このバージョンのプラグイン API に対応していません。");
     }
     if let Some(error) = &info.error {
