@@ -160,7 +160,7 @@ impl Kept {
             tree.nodes.iter().enumerate().any(|(id, node)| match &node.part {
                 Part::Image { src: of, .. } => of == src,
                 // Written otherwise there, as with `&amp;`, it is told once the text is read.
-                Part::Markdown(text) => {
+                Part::Markdown { text, .. } => {
                     text.contains(src)
                         || (self
                             .markdowns

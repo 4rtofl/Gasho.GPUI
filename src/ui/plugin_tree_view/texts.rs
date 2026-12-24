@@ -19,7 +19,7 @@ use super::super::detail::place;
 use super::super::markdown_view::{self, CopyCode, Look, Md, Picture, Pictures, ReadPicture};
 use super::super::theme::*;
 use super::super::tooltip;
-use super::{Act, Drawing, NodeId, framed, markdown_key, plugin_icon, tone_color};
+use super::{Act, Drawing, NodeId, framed, icon_color, markdown_key, plugin_icon, tone_color};
 
 /// The image a `data:` URL holds: a PNG, a JPEG, a GIF or a WebP.
 pub(in crate::ui) fn data_image(src: &str) -> Option<Media> {
@@ -167,6 +167,7 @@ impl Drawing {
                     TextStyle::Strong => shown.tw_text_sm().font_weight(FontWeight::SEMIBOLD),
                     TextStyle::Small => shown.tw_text_xs(),
                     TextStyle::Heading => shown.text_size(px(16.)).font_weight(FontWeight::SEMIBOLD),
+                    TextStyle::Mono => shown.tw_text_xs().font_family(MONO),
                 };
                 let shown = shown.when_some(*max_lines, |b, n| b.line_clamp(n as usize).text_ellipsis());
                 let text = match max_lines {
@@ -180,7 +181,7 @@ impl Drawing {
                     shown.child(text).into_any_element()
                 }
             }
-            Part::Markdown(text) => {
+            Part::Markdown { text, .. } => {
                 let blocks = self
                     .kept
                     .blocks_of((key.to_owned(), String::new()), text, &self.act, cx);
@@ -190,6 +191,7 @@ impl Drawing {
                 text,
                 language,
                 max_lines,
+                ..
             } => {
                 let fold = folded(text, *max_lines).filter(|_| !self.state.is_open(&self.tree, id));
                 let (code, more) = fold.map_or((text.as_str(), None), |(code, more)| (code, Some(more)));
@@ -222,7 +224,9 @@ impl Drawing {
                     .child(self.changes(rest, ("more", id), move || Act::Toggle(id), cx))
                     .into_any_element()
             }
-            Part::Image { src, alt, max_width } => match self.picture(src) {
+            Part::Image {
+                src, alt, max_width, ..
+            } => match self.picture(src) {
                 Some(picture) => {
                     let find = |src: &str| self.picture(src);
                     let act = self.act.clone();
@@ -255,7 +259,7 @@ impl Drawing {
                     .child(alt.clone())
                     .into_any_element(),
             },
-            Part::Badge { label, tone, icon } => {
+            Part::Badge { label, tone, icon, .. } => {
                 let color = match tone {
                     Tone::Neutral => MUTED_FG(),
                     tone => tone_color(*tone),
@@ -282,7 +286,7 @@ impl Drawing {
                     .into_any_element()
             }
             Part::Icon(icon) => {
-                let color = icon.tone.map_or(MUTED_FG(), tone_color);
+                let color = icon_color(icon.tone);
                 match plugin_icon(&icon.name, 16., color) {
                     Some(drawn) => div()
                         .id(self.id("icon", id))
@@ -310,7 +314,7 @@ impl Drawing {
                     .tooltip(tooltip::text(whole))
                     .into_any_element()
             }
-            Part::Progress { label, value: None } => {
+            Part::Progress { label, value: None, .. } => {
                 let spin = anim::spinner(self.id("spin", id), "loader-circle", 14., MUTED_FG());
                 div()
                     .flex()
@@ -327,6 +331,7 @@ impl Drawing {
             Part::Progress {
                 label,
                 value: Some(value),
+                ..
             } => div()
                 .min_w_0()
                 .w_full()
@@ -344,7 +349,9 @@ impl Drawing {
                     ),
                 )
                 .into_any_element(),
-            Part::Empty { title, body, action } => div()
+            Part::Empty {
+                title, body, actions, ..
+            } => div()
                 .w_full()
                 .flex()
                 .flex_col()
@@ -361,13 +368,24 @@ impl Drawing {
                         .child(title.clone()),
                 )
                 .children((body.clone()).map(|body| div().tw_text_xs().text_color(MUTED_FG()).child(body)))
-                .children(action.map(|action| div().mt(px(8.)).child(self.node(action, cx))))
+                .when(!actions.is_empty(), |b| {
+                    b.child(
+                        div()
+                            .mt(px(8.))
+                            .flex()
+                            .flex_wrap()
+                            .justify_center()
+                            .gap(px(8.))
+                            .children(self.children(actions, cx)),
+                    )
+                })
                 .into_any_element(),
             Part::Callout {
                 tone,
                 title,
                 body,
                 actions,
+                ..
             } => framed()
                 .min_w_0()
                 .w_full()
@@ -387,12 +405,12 @@ impl Drawing {
                         .text_color(tone_color(*tone))
                         .child(title)
                 }))
-                .child(
+                .children((body.clone()).map(|body| {
                     div()
                         .tw_text_sm()
                         .text_color(FOREGROUND())
-                        .child(SharedString::from(body.clone())),
-                )
+                        .child(SharedString::from(body))
+                }))
                 .when(!actions.is_empty(), |b| {
                     b.child(
                         div()

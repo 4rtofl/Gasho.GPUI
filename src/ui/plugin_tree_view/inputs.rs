@@ -15,7 +15,7 @@ use super::super::tab_stops::LINK_KEYS;
 use super::super::theme::*;
 use super::super::tooltip;
 use super::choices::{Choice, Opens};
-use super::{Act, ButtonStyle, Drawing, NodeId, field_stop, framed, hugged, plugin_icon, small_button, tone_color};
+use super::{Act, Drawing, NodeId, field_stop, framed, hugged, icon_color, plugin_icon, small_button};
 
 /// `control` under its `label`.
 fn labelled(label: &str, control: impl IntoElement) -> Div {
@@ -62,9 +62,9 @@ impl Drawing {
                 };
                 hugged(button).into_any_element()
             }
-            Part::Link { label, press } => {
+            Part::Link { label, press, .. } => {
                 if let Press::Open(target) = press
-                    && target.url().is_none()
+                    && !target.leads()
                 {
                     // Nowhere this app goes.
                     return div()
@@ -86,18 +86,15 @@ impl Drawing {
             Part::Menu {
                 label,
                 icon,
+                style,
                 tooltip,
                 disabled,
                 entries,
             } => {
                 let usable = !*disabled && !self.busy;
-                let (style, drawn) = if label.is_empty() {
-                    (ButtonStyle::Ghost, icon.as_deref().or(Some("ellipsis")))
-                } else {
-                    (ButtonStyle::Secondary, icon.as_deref())
-                };
+                let drawn = icon.as_deref().or(label.is_empty().then_some("ellipsis"));
                 let says = (tooltip.clone()).or_else(|| label.is_empty().then(|| "メニュー".to_owned()));
-                let button = small_button(self.id("menu", id), label.clone(), drawn, style, usable)
+                let button = small_button(self.id("menu", id), label.clone(), drawn, *style, usable)
                     .when_some(says, |b, says| b.tooltip(tooltip::text(says)));
                 let choices = (entries.iter())
                     .map(|entry| match entry {
@@ -107,9 +104,10 @@ impl Drawing {
                             icon: item.icon.clone(),
                             danger: item.danger,
                             enabled: !item.disabled,
-                            picked: false,
+                            picked: item.checked == Some(true),
                         },
                         MenuEntry::Heading(text) => Choice::Heading(text.clone()),
+                        MenuEntry::Text(text, tone) => Choice::Text(text.clone(), *tone),
                         MenuEntry::Divider => Choice::Divider,
                     })
                     .collect();
@@ -125,7 +123,7 @@ impl Drawing {
             }
             Part::Tabs { tabs, .. } => {
                 let shown = self.state.tab(&self.tree, id);
-                let child = tabs.iter().find(|t| Some(&t.id) == shown.as_ref()).map(|t| t.child);
+                let child = (tabs.iter().find(|t| Some(&t.id) == shown.as_ref())).and_then(|t| t.child);
                 let heads = tabs.iter().enumerate().map(|(i, tab)| {
                     let on = Some(&tab.id) == shown.as_ref();
                     let picks = tab.id.clone();
@@ -196,10 +194,7 @@ impl Drawing {
                         14.,
                         MUTED_FG(),
                     ))
-                    .children(
-                        (named.as_ref())
-                            .and_then(|named| plugin_icon(&named.name, 14., named.tone.map_or(MUTED_FG(), tone_color))),
-                    )
+                    .children((named.as_ref()).and_then(|named| plugin_icon(&named.name, 14., icon_color(named.tone))))
                     .child(div().min_w_0().child(summary.clone()));
                 div()
                     .min_w_0()
@@ -227,15 +222,27 @@ impl Drawing {
                     .into_any_element()
             }
             Part::Form {
-                submit_label, children, ..
+                children,
+                submits,
+                trailing,
+                ..
             } => {
-                let submit = small_button(
-                    self.id("submit", id),
-                    submit_label.clone(),
-                    None,
-                    ButtonStyle::Primary,
-                    !self.busy,
-                );
+                let submits = submits.iter().enumerate().map(|(at, submit)| {
+                    let what = format!("submit{at}");
+                    let usable = self.tree.submit_of(id, at).is_some();
+                    let button = small_button(
+                        self.id(&what, id),
+                        submit.label.clone(),
+                        submit.icon.as_deref(),
+                        submit.style,
+                        usable && !self.busy,
+                    );
+                    if usable {
+                        self.sends(button, (&what, id), move || Act::Submit(id, at), cx)
+                    } else {
+                        button.into_any_element()
+                    }
+                });
                 div()
                     .min_w_0()
                     .w_full()
@@ -246,7 +253,11 @@ impl Drawing {
                     .child(
                         div()
                             .flex()
-                            .child(self.sends(submit, ("submit", id), move || Act::Submit(id), cx)),
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(8.))
+                            .children(submits)
+                            .children(self.children(trailing, cx)),
                     )
                     .into_any_element()
             }
@@ -300,10 +311,10 @@ impl Drawing {
                     choices: (options.iter())
                         .map(|option| Choice::Item {
                             label: option.label.clone(),
-                            hint: None,
+                            hint: option.hint.clone(),
                             icon: None,
                             danger: false,
-                            enabled: true,
+                            enabled: !option.disabled,
                             picked: option.value == value,
                         })
                         .collect(),

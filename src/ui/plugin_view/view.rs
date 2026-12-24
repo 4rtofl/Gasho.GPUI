@@ -12,7 +12,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gasho_gpui::hub;
-use gasho_gpui::plugin_tree::{FieldKind, Part, Press, SessionRef, Tree, ViewState, number_text};
+use gasho_gpui::plugin_tree::{FieldKind, Part, Press, SessionRef, Target, Tree, ViewState, number_text};
 use gasho_gpui::plugin_views::{
     AddedTab, Contributed, Events, Renders, Source, ViewKey, ViewOpen, ViewParts, added_tabs,
 };
@@ -50,6 +50,8 @@ pub(super) enum Said {
     Again,
     /// A button with `confirm` was pressed: the person is asked first.
     Ask(PluginButtonAsk),
+    /// A press leads there: anywhere but out of Gasho, where it goes by itself.
+    Go(Target),
     /// Something to do for what it holds of the app's own.
     Errand(Errand),
 }
@@ -244,18 +246,18 @@ impl PluginView {
         Some(n)
     }
 
-    /// The render `n` was answered. A tree takes the place of the one before; without one, that stays, with why under
+    /// The render `n` was answered: a tree with the revision of its parts, or why there is none. A tree takes the place of the one before; without one, that stays, with why under
     /// it.
-    pub(super) fn tree_said(&mut self, n: u64, tree: Result<Value, String>, cx: &mut Context<Self>) -> Next {
+    pub(super) fn tree_said(&mut self, n: u64, tree: Result<(Value, u32), String>, cx: &mut Context<Self>) -> Next {
         let Some(again) = self.renders.answered(n) else {
             return Next::Nothing;
         };
-        if let Ok(tree) = &tree
+        if let Ok((tree, _)) = &tree
             && self.is_added()
         {
             self.tabs = added_tabs(tree);
         }
-        match tree.and_then(|tree| Tree::from_json(&tree)) {
+        match tree.and_then(|(tree, revision)| Tree::read(&tree, revision)) {
             Ok(tree) => {
                 self.trouble = None;
                 self.take_tree(tree, cx);
@@ -350,7 +352,11 @@ impl PluginView {
 
     #[cfg(all(test, target_os = "linux"))]
     pub(super) fn field_for_test(&self, key: &str) -> Entity<TextInput> {
-        self.fields[&format!("k:{key}")].input.clone()
+        let tree = self.tree.as_ref().expect("it shows a tree");
+        let id = (tree.nodes.iter()).position(|node| node.key.as_deref() == Some(key));
+        self.fields[tree.state_key(id.expect("a node has the key"))]
+            .input
+            .clone()
     }
 
     /// Whether something is written in one of its fields: other than what the field was made with, and than what the
@@ -407,9 +413,7 @@ impl PluginView {
     /// fields, each kept by its node, say what they do now.
     fn take_tree(&mut self, tree: Tree, cx: &mut Context<Self>) {
         let state = Rc::make_mut(&mut self.state);
-        if let Some(before) = &self.tree {
-            state.follow(before, &tree);
-        }
+        state.follow(&tree);
         let mut fields = HashMap::new();
         for (id, node) in tree.nodes.iter().enumerate() {
             let Part::Field {
@@ -612,10 +616,10 @@ impl PluginView {
                         let Some(event) = self.state.button_event(tree, id, item) else {
                             return;
                         };
-                        match (tree.confirm_of(id), &tree.nodes[id].part) {
-                            (Some(text), Part::Button { label, style, .. }) => cx.emit(Said::Ask(PluginButtonAsk {
+                        match (tree.confirm_of(id, item), &tree.nodes[id].part) {
+                            (Some(asks), Part::Button { label, style, .. }) => cx.emit(Said::Ask(PluginButtonAsk {
                                 instance: self.instance.clone(),
-                                text: text.to_owned(),
+                                text: asks.text.clone(),
                                 label: label.clone(),
                                 danger: matches!(style, ButtonStyle::Danger),
                                 event,
@@ -625,17 +629,17 @@ impl PluginView {
                             }
                         }
                     }
-                    Some(Press::Open(target)) => {
-                        if let Some(url) = target.url() {
-                            cx.open_url(url);
-                        }
-                    }
+                    Some(Press::Open(target)) => match target.url() {
+                        Some(url) => cx.open_url(url),
+                        None if target.leads() => cx.emit(Said::Go(target.clone())),
+                        None => {}
+                    },
                     Some(Press::Copy(text)) => cx.write_to_clipboard(ClipboardItem::new_string(text.clone())),
                     None => {}
                 }
             }
-            Act::Submit(id) => {
-                if let Some(event) = self.state.form_event(tree, id) {
+            Act::Submit(id, at) => {
+                if let Some(event) = self.state.submit_event(tree, id, at) {
                     self.press(event, cx);
                 }
             }
@@ -646,8 +650,8 @@ impl PluginView {
                 }
             }
             Act::Toggle(id) => {
-                Rc::make_mut(&mut self.state).toggle(tree, id);
-                cx.notify();
+                let event = Rc::make_mut(&mut self.state).toggle(tree, id);
+                self.changed(event, cx);
             }
             Act::Check(id) => {
                 let event = Rc::make_mut(&mut self.state).toggle_check(tree, id);

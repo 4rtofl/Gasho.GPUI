@@ -18,7 +18,7 @@ use super::super::focus_ring::FocusRingExt;
 use super::super::icons::icon;
 use super::super::select::{end, step};
 use super::super::theme::*;
-use super::{Act, Drawing, NodeId, plugin_icon};
+use super::{Act, Drawing, NodeId, Tone, icon_color, plugin_icon};
 
 /// A line of a list.
 pub(super) enum Choice {
@@ -32,6 +32,8 @@ pub(super) enum Choice {
         picked: bool,
     },
     Heading(String),
+    /// A line that is not picked.
+    Text(String, Tone),
     Divider,
 }
 
@@ -226,6 +228,16 @@ impl Drawing {
                     .py(px(4.))
                     .tw_text_xs()
                     .text_color(MUTED_FG())
+                    .child(text)
+                    .into_any_element();
+            }
+            Choice::Text(text, tone) => {
+                return div()
+                    .flex_none()
+                    .px(px(8.))
+                    .py(px(4.))
+                    .tw_text_xs()
+                    .text_color(icon_color(tone))
                     .child(text)
                     .into_any_element();
             }
