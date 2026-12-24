@@ -6,14 +6,15 @@
 //! the pages.
 
 use crate::ui::theme::rgb;
+use gasho_gpui::edition;
 use gasho_gpui::hub::ProtocolMismatch;
 use gasho_gpui::i18n;
 use gasho_gpui::worktree::WorktreeEntry;
-use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, prelude::*, px, rgba};
+use gpui::{AnyElement, Context, Div, FontWeight, SharedString, Stateful, div, prelude::*, px, rgba};
 use std::borrow::Cow;
 use std::time::Duration;
 
-use super::anim::{HoverColorsExt, spinner};
+use super::anim::{HoverColorsExt, Hovered, spinner};
 use super::icons::icon;
 use super::parts::RootLayers;
 use super::scrollbar::ScrollbarsExt;
@@ -263,17 +264,15 @@ fn worktree_place(entry: &WorktreeEntry) -> String {
 
 /// Tailwind 4's amber-500 at 30%, 40% and 10%: the border, a button's border and the ground of a band above the page.
 const BAND_BORDER: u32 = 0xfe9a004d;
-const BAND_BUTTON_BORDER: u32 = 0xfe9a0066;
-const BAND_BG: u32 = 0xfe9a001a;
+pub(super) const BAND_BUTTON_BORDER: u32 = 0xfe9a0066;
+pub(super) const BAND_BG: u32 = 0xfe9a001a;
 /// amber-200: a band's text.
-const BAND_TEXT: u32 = 0xfee685;
+pub(super) const BAND_TEXT: u32 = 0xfee685;
 /// amber-100: a band's buttons.
-const BAND_BUTTON: u32 = 0xfef3c6;
-/// The releases of this app, where a newer one is got.
-const RELEASES: &str = "https://github.com/4rtofl/Gasho.GPUI/releases/latest";
+pub(super) const BAND_BUTTON: u32 = 0xfef3c6;
 
 /// A band above the page, as gasho-web's notices (`App.tsx`): 16 from the sides, 12 while the window is `narrow`.
-fn band(narrow: bool) -> Div {
+pub(super) fn band(narrow: bool) -> Div {
     div()
         .flex_none()
         .flex()
@@ -300,6 +299,29 @@ fn protocol_text(mismatch: ProtocolMismatch) -> Cow<'static, str> {
     })
 }
 
+/// A band's button, `id` its selector too, with the text `label`.
+fn band_button(id: &'static str, label: &str) -> Hovered<Stateful<Div>> {
+    div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .flex_none()
+        .px(px(10.))
+        .py_1()
+        .rounded(px(RADIUS_MD))
+        .border_1()
+        .border_color(rgba(BAND_BUTTON_BORDER))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(BAND_BUTTON))
+        .cursor_pointer()
+        .hover_now(|b| b.bg(rgba(BAND_BG)))
+        .child(i18n::text(label))
+}
+
+/// [`band_button`] to this app's releases.
+fn releases_button(id: &'static str) -> Hovered<Stateful<Div>> {
+    band_button(id, "app-open-releases").on_click(|_, _, cx| cx.open_url(edition::RELEASES))
+}
+
 /// The band that tells gasho-hub and this app do not go together: the screen is used all the same. Its button opens
 /// the 端末 screen at its updates, where gasho-hub is updated (not shown there), or this app's releases.
 pub(super) fn render_protocol(
@@ -308,29 +330,11 @@ pub(super) fn render_protocol(
     narrow: bool,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let button = |label: Cow<'static, str>| {
-        div()
-            .id("protocol-action")
-            .debug_selector(|| "protocol-action".into())
-            .flex_none()
-            .px(px(10.))
-            .py_1()
-            .rounded(px(RADIUS_MD))
-            .border_1()
-            .border_color(rgba(BAND_BUTTON_BORDER))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(rgb(BAND_BUTTON))
-            .cursor_pointer()
-            .hover_now(|b| b.bg(rgba(BAND_BG)))
-            .child(label)
-    };
+    let id = "protocol-action";
     let action = match mismatch {
-        ProtocolMismatch::HubTooOld(_) => (*route != Route::Devices).then(|| {
-            button(i18n::text("app-open-devices")).on_click(cx.listener(|this, _, _, cx| this.open_updates(cx)))
-        }),
-        ProtocolMismatch::HubTooNew(_) => {
-            Some(button(i18n::text("app-open-releases")).on_click(|_, _, cx| cx.open_url(RELEASES)))
-        }
+        ProtocolMismatch::HubTooOld(_) => (*route != Route::Devices)
+            .then(|| band_button(id, "app-open-devices").on_click(cx.listener(|this, _, _, cx| this.open_updates(cx)))),
+        ProtocolMismatch::HubTooNew(_) => Some(releases_button(id)),
     };
     band(narrow)
         .flex_wrap()
@@ -345,6 +349,39 @@ pub(super) fn render_protocol(
                 .child(protocol_text(mismatch)),
         )
         .children(action)
+}
+
+/// What [`render_list_unread`] says: over the list `received` before, if one was; what to update is left to the band
+/// that tells the versions do not go together, where it is `beside` this one.
+fn list_unread_text(received: bool, beside: bool) -> String {
+    let told = i18n::text(if received {
+        "app-list-unread-newer"
+    } else {
+        "app-list-unread-first"
+    });
+    if beside {
+        told.into()
+    } else {
+        i18n::text_with("app-list-unread-update", [("told", told.into())])
+    }
+}
+
+/// The band that tells the list gasho-hub sent could not be read, until one is or the connection ends. Its button opens
+/// this app's releases alone: without the list, the 端末 screen does not know what to update gasho-hub from.
+pub(super) fn render_list_unread(live: &Live, narrow: bool) -> impl IntoElement + use<> {
+    let beside = live.protocol.is_some();
+    band(narrow)
+        .flex_wrap()
+        .gap_y_1()
+        .debug_selector(|| "list-unread".into())
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_color(rgb(BAND_TEXT))
+                .child(list_unread_text(live.machines.received, beside)),
+        )
+        .children((!beside).then(|| releases_button("list-unread-action")))
 }
 
 /// What happened after the screen it belonged to went away, or a request that failed, until it is closed: one at a
@@ -412,6 +449,19 @@ mod tests {
 
         entry.name = None;
         assert_eq!(worktree_place(&entry), "build · /work/tree");
+    }
+
+    #[test]
+    fn the_band_of_the_list_that_could_not_be_read_says_what_is_shown_and_what_to_update() {
+        let update = "GPUI アプリと Gasho サーバーを、最新のバージョンに上げてください。";
+        for (received, shown) in [
+            (false, "working server とセッションを出せません。"),
+            (true, "前に届いた一覧を出しているので、古いところがあります。"),
+        ] {
+            let alone = list_unread_text(received, false);
+            assert!(alone.ends_with(&format!("{shown}{update}")), "{alone}");
+            assert_eq!(format!("{}{update}", list_unread_text(received, true)), alone);
+        }
     }
 }
 

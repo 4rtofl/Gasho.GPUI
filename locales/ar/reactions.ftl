@@ -48,6 +48,7 @@ reactions-resume-undecided = يمكنك تفعيله بعد تحديد ما ال
 reactions-run-now = تشغيل الآن
 reactions-run-undecided = يمكنك تشغيله بعد تحديد ما الذي يفعله ومتى
 reactions-run-needs-pr = يعمل هذا الـ Reaction في worktree فرع الـ PR، لذا لا يمكن تشغيله الآن دون PR
+reactions-run-needs-session = يعمل هذا الـ Reaction في مجلد الجلسة التي توقفت، لذا لا يمكن تشغيله الآن دون جلسة متوقفة
 reactions-edit = تغيير الاسم والرمز التعبيري
 # Beside 削除する and やめる, in little room.
 reactions-delete-note = تُحذف محادثته أيضًا.
@@ -78,10 +79,17 @@ reactions-when-review-request = عند طلب مراجعة PR في { $repo }
 # { $time }: such as 09:00. { $days }: of time-weekdays, with reactions-side-by-side between them.
 reactions-when-days = كل { $days } في { $time }
 reactions-when-every-day = كل يوم في { $time }
+# Of the sessions in a folder.
+reactions-when-stopped-question = عند توقف جلسة لطرح سؤال
+reactions-when-stopped-ended = عند انتهاء جولة في جلسة
+reactions-when-stopped-either = عند توقف جلسة لطرح سؤال أو عند انتهاء جولة فيها
+# How it stops is one this app does not know.
+reactions-when-stopped = عند توقف جلسة
 reactions-when-unknown = مشغّل لا يستطيع هذا الإصدار من Gasho قراءته
 # Between days of the week, or working servers: { $before } is one or more of them, and { $next } the next.
 reactions-side-by-side = { $before } و{ $next }
 reactions-worktree-of-pr = الـ worktree الخاص بفرع الـ PR
+reactions-folder-of-stopped = مجلد الجلسة التي توقفت
 
 ## The conditions on it, listed after reactions-conditions
 
@@ -101,6 +109,12 @@ reactions-if-comment-by = التعليق من { $author }
 reactions-requested-of = الطلب موجّه إلى { $reviewer }
 reactions-requested-of-me = الطلب موجّه إليك
 reactions-pr-of = { "\u200F" }PR من { $author }
+# { $folder }: its path.
+reactions-if-session-in = الجلسة ضمن { $folder }
+# Of the question the session asks, or of its last reply.
+reactions-if-question = السؤال يحتوي على «{ $body }»
+reactions-if-last-reply = الرد الأخير يحتوي على «{ $body }»
+reactions-if-question-or-reply = السؤال أو الرد الأخير يحتوي على «{ $body }»
 
 ## The event that ran it
 
@@ -108,6 +122,9 @@ reactions-event-review = مراجعة
 reactions-event-checks = انتهاء CI
 reactions-event-comment = تعليق
 reactions-event-review-request = طلب مراجعة
+reactions-event-question = سؤال من جلسة
+reactions-event-turn-ended = انتهاء جولة
+reactions-event-stopped = توقف جلسة
 reactions-event-schedule = الموعد: { $time }
 # By ▷.
 reactions-event-manual = تشغيل يدوي

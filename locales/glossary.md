@@ -117,6 +117,7 @@ Gasho・Gasho Canary・Senju・Just Chat・Reactions（1 つは Reaction）・Cl
 | テーマ | theme | سمة | ערכת נושא | |
 | 通知 | notification | إشعار | התראה | |
 | プラグイン | plugin | مكوّن إضافي | תוסף | |
+| component（プラグイン） | component | component | רכיב | プラグインの、アプリの中で動く部分（WebAssembly）。アラビア語は「مكوّن」がプラグインの訳と重なるので、訳さない |
 | 自動処理 | automation | أتمتة | אוטומציה | Reactions の前の名前 |
 | 作りかけ・停止中（Reactions） | draft, paused | مسودة، متوقف مؤقتًا | טיוטה, מושהה | |
 | 入れる・外す（プラグイン） | install, remove | تثبيت، إزالة | התקנה, הסרה | |

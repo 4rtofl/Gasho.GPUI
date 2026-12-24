@@ -43,6 +43,11 @@ impl SortList {
 /// A heading's place among the rows of [`SortList::Moving`].
 const HEADING: &str = "\u{1e}heading\u{1e}";
 
+/// The id of the heading of the category `id` in [`SortList::Moving`].
+pub(super) fn heading_id(id: &str) -> String {
+    format!("{HEADING}{id}")
+}
+
 fn heading_of(id: &str) -> Option<&str> {
     id.strip_prefix(HEADING)
 }
@@ -101,7 +106,7 @@ impl<'a> List<'a> {
             SortList::Moving => self
                 .groups
                 .iter()
-                .flat_map(|g| std::iter::once(format!("{HEADING}{}", g.id)).chain(keys(&g.rows)))
+                .flat_map(|g| std::iter::once(heading_id(&g.id)).chain(keys(&g.rows)))
                 .collect(),
         }
     }
@@ -501,7 +506,7 @@ impl Root {
         );
         self.sidebar.move_error = None;
         if self.sidebar.placing.is_empty() {
-            // Of a drop whose other answers were lost with the connection.
+            // Of a drop whose other answers were left with the sign-out.
             self.sidebar.refused.clear();
         }
         self.sidebar.drops += 1;

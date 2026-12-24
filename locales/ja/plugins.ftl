@@ -60,6 +60,11 @@ plugins-may-remove-worktree = worktree を削除する
 plugins-may-notification = セッションの通知を受け取る
 plugins-may-terminal = ターミナルを開く
 plugins-may-process = コマンドを動かす
+plugins-may-github-read = GitHub を読む
+plugins-may-github-write = GitHub に書き込む
+plugins-may-files-read = リポジトリのファイルを読む
+plugins-may-session-read = セッションの会話を読む
+plugins-may-session-ask = セッションの写しに質問する
 # { $permissions }: the texts above, with common-comma between them.
 plugins-permissions = 権限：{ $permissions }
 
@@ -83,6 +88,9 @@ plugins-asks-nothing = セッションや worktree を操作しません
 plugins-where = 動く場所
 plugins-where-everywhere = 画面と、すべての working server
 plugins-where-app = 画面の中だけ
+plugins-where-hub = 画面と、Gasho サーバー
+plugins-where-hub-and-everywhere = 画面と、Gasho サーバーと、すべての working server
+plugins-where-unknown = 画面のほかでも動くことがあります
 plugins-open-settings = このプラグインの設定を開く
 plugins-enabled-at-once = 入れると、すぐに有効になります。
 plugins-detail-installing = 入れています…
@@ -136,3 +144,38 @@ plugins-failed-why = { $failed }{ $why }
 plugins-is-missing = プラグインがインストールされていません。
 plugins-is-disabled = プラグインが無効です。
 plugins-api-unsupported = このバージョンのプラグイン API に対応していません。
+
+## Its part that runs in the app, a component of WebAssembly, and the views it draws (src/app_part.rs, src/ui/plugin_view.rs)
+
+# app: what the plugin's manifest calls that part.
+plugins-part-none = このプラグインには、アプリで動く component（app）がありません。
+# { $api }, { $wanted }: such as 2.1.
+plugins-part-newer-api = この Gasho はプラグインの API { $api } までの app の部分を動かせます（このプラグインは { $wanted }）。
+plugins-part-disabled = { $name } は無効になっています。
+plugins-part-unavailable = この機械では app の部分を動かせません。
+plugins-part-no-wasmtime = wasmtime を用意できませんでした：{ $error }
+plugins-part-no-thread = プラグインのスレッドを作れません：{ $error }
+plugins-part-no-runtime = プラグインを動かす仕組みを作れません：{ $error }
+plugins-part-stopped = プラグインが止まりました。
+# The app itself failed at running it.
+plugins-part-panicked = プラグインを動かす所で問題が起きたので止めました。
+plugins-part-failed = 処理に失敗しました。詳しくは、Gasho のログを見てください。
+plugins-component-not-started = component を始められませんでした：{ $error }
+plugins-component-wrong-shape = component の形が違います：{ $error }
+plugins-component-too-large = component が大きすぎます（{ $size } バイト）。
+plugins-component-unread = component を読めませんでした：{ $error }
+# What the part asked the Gasho server.
+plugins-call-no-answer = Gasho サーバーから答えがありませんでした。
+plugins-call-not-sent = Gasho サーバーに送れませんでした。
+plugins-call-bad-json = 値が JSON ではありません。
+# In the operations log. { $name }: the plugin. { $method }: what its part called, by its name in the code.
+plugins-log-call = { $name }：{ $method }
+# The view is not one the part has open.
+plugins-view-missing = この view はありません。開き直してください。
+# In place of the part of a view that a newer Gasho draws, such as a button.
+plugins-view-unknown-part = この部品は、この版の Gasho では出せません
+plugins-view-bad-tree = 画面の木の形が正しくありません。
+plugins-view-no-part = この画面を出せる部分が、いま動いていません。
+plugins-view-timed-out = 時間がかかりすぎたので止めました。
+# In a view, where a session's terminal, its conversation or its row is to be. { $id }: the session's.
+plugins-view-session = セッション { $id }

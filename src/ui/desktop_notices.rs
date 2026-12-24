@@ -15,6 +15,8 @@ use gasho_gpui::usage::now_ms;
 use gpui::Context;
 
 use super::Root;
+#[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+use super::Screen;
 
 /// Shows a notification on the desktop, and calls back once it is clicked. The tests keep what they are given instead.
 pub(super) type Show = Box<dyn Fn(Notice, Box<dyn FnOnce() + Send>)>;
@@ -32,7 +34,7 @@ pub(super) fn os(cx: &mut Context<Root>) -> Show {
     .detach();
     let desktop = LazyCell::new(move || {
         notify::Desktop::start(move |told| {
-            tell.send_blocking(told).ok();
+            tell.try_send(told).ok();
         })
     });
     Box::new(move |notice, clicked| desktop.show(notice, clicked))
@@ -71,6 +73,20 @@ impl Root {
         }
     }
 
+    /// Opens the session of the notification pressed on the web, told by its id alone, once gasho-hub told of it: the
+    /// app may have started for it.
+    #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+    pub(super) fn open_pressed_notification(&mut self, cx: &mut Context<Self>) {
+        let (Some(id), Screen::Connected(live)) = (&self.pressed_notification, &self.screen) else {
+            return;
+        };
+        let Some(notification) = live.machines.notifications.iter().find(|n| n.id == *id).cloned() else {
+            return;
+        };
+        self.pressed_notification = None;
+        self.open_notification(&notification.id, &notification.machine, &notification.session_id, cx);
+    }
+
     /// The OS showed a notification, or why it did not.
     pub(super) fn notice_told(&mut self, told: Result<(), String>, cx: &mut Context<Self>) {
         self.settings.notify_failed = told
@@ -89,7 +105,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::super::tests::{hub_event, root_for_test};
-    use super::super::{Screen, ws};
+    use super::super::{Route, ws};
     use super::*;
 
     /// What was shown, as `(title, body)`.
@@ -173,6 +189,27 @@ mod tests {
             connect_again(root, &all, cx);
             connect_again(root, &all, cx);
             assert!(shown.borrow().is_empty());
+        });
+    }
+
+    #[test]
+    fn a_notification_pressed_before_the_list_came_opens_its_session_once_it_did() {
+        run(|root, _, cx| {
+            let opened = |root: &Root| match &root.screen {
+                Screen::Connected(live) => match &live.route {
+                    Route::Session { session_id, .. } => Some(session_id.clone()),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let before = opened(root);
+            root.pressed_notification = Some("n2".into());
+            root.open_pressed_notification(cx);
+            assert_eq!(opened(root), before, "the list has not come");
+            assert_eq!(root.pressed_notification.as_deref(), Some("n2"));
+            root.ws_event(snapshot(&[told("n1", "s1", false), told("n2", "s2", false)]), cx);
+            assert_eq!(opened(root).as_deref(), Some("s2"));
+            assert_eq!(root.pressed_notification, None);
         });
     }
 

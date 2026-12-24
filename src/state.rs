@@ -11,10 +11,11 @@ use std::collections::{HashMap, HashSet};
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use web_time::Instant;
 
 use crate::automation::{Automation, AutomationRun};
 use crate::bulk_update::version_key;
@@ -635,10 +636,12 @@ pub enum ClientToHub {
     },
     /// Calls a method of a plugin's daemon part on a working server, answered with `plugin.response`. `summary` is what
     /// the operations log records for a `write` method.
+    /// With no `machine` (empty), a method of its hub part beside gasho-hub (4rtofl/Gasho.Epic#1176).
     #[serde(rename = "plugin.request", rename_all = "camelCase")]
     PluginRequest {
         request_id: String,
         plugin: String,
+        #[serde(skip_serializing_if = "String::is_empty")]
         machine: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         session_id: Option<String>,
@@ -671,6 +674,36 @@ pub enum ClientToHub {
         plugin: String,
         key: String,
         value: Value,
+    },
+    /// The tree of a view of a plugin's component (plugin API 2), answered with `plugin.view.tree`: of its daemon part on
+    /// `machine`, or of its hub part with none. `instance`: the view's id on this app, which gasho-hub keeps apart from
+    /// other screens'; `view`: protocol's `PluginViewContext`.
+    #[serde(rename = "plugin.view.render", rename_all = "camelCase")]
+    PluginViewRender {
+        request_id: String,
+        plugin: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        machine: Option<String>,
+        instance: String,
+        view: Value,
+    },
+    /// What the person did in a view (`event`: protocol's `PluginUiEvent`), answered with `plugin.view.result`.
+    #[serde(rename = "plugin.view.event", rename_all = "camelCase")]
+    PluginViewEvent {
+        request_id: String,
+        plugin: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        machine: Option<String>,
+        instance: String,
+        event: Value,
+    },
+    /// The view is no longer shown.
+    #[serde(rename = "plugin.view.close", rename_all = "camelCase")]
+    PluginViewClose {
+        plugin: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        machine: Option<String>,
+        instance: String,
     },
     /// Adds a plugin of the catalog and enables it.
     #[serde(rename = "plugin.install", rename_all = "camelCase")]
@@ -959,6 +992,44 @@ pub enum HubToClient {
         result: Option<Value>,
         #[serde(default)]
         error: Option<String>,
+    },
+    /// The tree `plugin.view.render` asked for (protocol's `PluginTree`, in jco's shape), with the revision of its
+    /// parts, or why there is none.
+    #[serde(rename = "plugin.view.tree", rename_all = "camelCase")]
+    PluginViewTree {
+        request_id: String,
+        #[serde(default)]
+        revision: Option<u32>,
+        #[serde(default)]
+        tree: Option<Value>,
+        #[serde(default)]
+        error: Option<String>,
+    },
+    /// How `plugin.view.event` was handled: what to do on the screen (protocol's `PluginScreenAction`, in order), or why
+    /// it failed.
+    #[serde(rename = "plugin.view.result", rename_all = "camelCase")]
+    PluginViewResult {
+        request_id: String,
+        #[serde(default, deserialize_with = "null_as_default")]
+        screen: Vec<Value>,
+        #[serde(default)]
+        error: Option<String>,
+    },
+    /// A view to be drawn again: of the daemon part on `machine`, or of the hub part with none.
+    #[serde(rename = "plugin.view.invalidate", rename_all = "camelCase")]
+    PluginViewInvalidate {
+        plugin: String,
+        #[serde(default)]
+        machine: Option<String>,
+        instance: String,
+    },
+    /// A plugin's views and contributions to be read again: its daemon part (on `machine`) or its hub part changed what
+    /// they show.
+    #[serde(rename = "plugin.view.refresh", rename_all = "camelCase")]
+    PluginViewRefresh {
+        plugin: String,
+        #[serde(default)]
+        machine: Option<String>,
     },
     /// A run of an automation, as it was added or as its summary came (where [`MachineInfo::can_reactions`]).
     #[serde(rename = "automationRun")]
@@ -3296,6 +3367,10 @@ impl Machines {
             | HubToClient::ServerResult { .. }
             | HubToClient::PluginResult { .. }
             | HubToClient::PluginResponse { .. }
+            | HubToClient::PluginViewTree { .. }
+            | HubToClient::PluginViewResult { .. }
+            | HubToClient::PluginViewInvalidate { .. }
+            | HubToClient::PluginViewRefresh { .. }
             | HubToClient::AutomationRun { .. }
             | HubToClient::Unrecognized => return Some(message),
         }

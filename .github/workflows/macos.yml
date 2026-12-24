@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# Checks every push to main on macOS (darwin-check.yml), and any branch when asked:
+#
+#   gh workflow run macos.yml -R 4rtofl/Gasho.GPUI --ref <branch>
+#
+# Not pull requests: macOS runners are few, and a pull request waited hours for one (4rtofl/Gasho.Epic#1549). It is a
+# workflow of its own, not a job of ci.yml: a job skipped on a pull request would count as a success there, and its
+# concurrency must not touch the jobs on Linux and Windows. A release looks at its result (macos-gate.yml), by the name
+# of its check, `macOS / darwin-arm64` (scripts/macos-ci.ts).
+#
+# Of a branch, one run is under way or waits for a runner, and only the newest of the later ones waits behind it. The
+# first is never cancelled, not even while it waits: the newer one would wait from the end of the line again, and none
+# would start while pushes go on.
+name: macOS
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: macOS
+    uses: ./.github/workflows/darwin-check.yml
+
+  # As ci.yml's: the check has saved its cache on main, and only the newest of each job's stays.
+  cache-cleanup:
+    name: cache-cleanup
+    needs: check
+    if: ${{ !cancelled() && github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node scripts/cache-cleanup.ts
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

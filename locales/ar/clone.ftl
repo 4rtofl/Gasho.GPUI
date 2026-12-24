@@ -172,6 +172,14 @@ clone-lost-registering-server = انقطع اتصال خادم العمل بخا
 clone-lost-registering-hint = ألا يظهر في قائمة الشريط الجانبي؟ { $register }
 clone-lost-registering-server-hint = ألا يظهر في قائمة الشريط الجانبي حتى بعد عودة اتصال خادم العمل؟ { $register }
 
+## A folder made, a clone and a session started from a form closed since, at the top of the window (src/ui/unanswered.rs)
+
+clone-left-folder-made = تم إنشاء المجلد: { $path }
+clone-left-folder-not-made = تعذّر إنشاء المجلد: { $why }
+clone-left-cloned = تم الاستنساخ: { $path }
+clone-left-not-cloned = تعذّر الاستنساخ: { $why }
+clone-left-needs-trust = يسأل Claude Code هل تثق بالمجلد. ابدأ الجلسة مرة أخرى للإجابة.
+
 ## The panel that adds a repository, beside the worktrees' title
 
 clone-add = إضافة مستودع

@@ -412,9 +412,55 @@ mod tests {
 }
 
 #[cfg(all(test, target_os = "linux"))]
+mod lost_tests {
+    use gasho_gpui::state::result_lost;
+    use gasho_gpui::ws;
+    use gpui::TestAppContext;
+
+    use super::super::sidebar::heading::tests::{connect, live, machine};
+    use super::super::tests::root_for_test;
+    use super::*;
+
+    // gasho-web's `endWaits`: the text stays in the box, at the time picked, to be sent again.
+    #[test]
+    fn a_message_can_be_scheduled_or_taken_back_again_after_the_connection_was_lost_in_it() {
+        type Ask = fn(&mut Root, &mut Context<Root>);
+        let asks: [(&str, Ask); 2] = [
+            ("schedule.create", |root, cx| {
+                assert!(root.schedule_input("続けて", cx), "it is one to schedule");
+            }),
+            ("schedule.cancel", |root, cx| root.cancel_scheduled("k1", cx)),
+        ];
+        for (kind, ask) in asks {
+            let mut app = TestAppContext::single();
+            let root = app.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(&mut app, |root, cx| {
+                live(root).machines.list = vec![machine()].into();
+                root.set_value(INPUT, "続けて", cx);
+                root.detail_mut().expect("the session is open").send_at = Some(i64::MAX);
+                let sent = connect(root, kind, cx);
+                ask(root, cx);
+                sent().expect(kind);
+                root.ws_event(ws::Event::Reconnecting { error: "lost".into() }, cx);
+                assert_eq!(root.value(INPUT, cx), "続けて");
+                let detail = root.detail_mut().expect("the session is open");
+                assert_eq!(detail.error.as_deref(), Some(&*result_lost()), "{kind}");
+                assert_eq!(detail.send_at, Some(i64::MAX));
+
+                let sent = connect(root, kind, cx);
+                ask(root, cx);
+                sent().unwrap_or_else(|| panic!("{kind}, again"));
+            });
+        }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
 mod window_tests {
     use std::time::Duration;
 
+    use gasho_gpui::state::result_lost;
+    use gasho_gpui::ws;
     use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, size};
     use serde_json::{Value, json};
 
@@ -577,6 +623,30 @@ mod window_tests {
             answer(&second, "k2 はありません", cx).as_deref(),
             Some("k2 はありません")
         );
+    }
+
+    // 4rtofl/Gasho.Epic#1235 (3-2): the answer does not come on the next connection.
+    #[test]
+    fn a_message_whose_taking_back_the_connection_was_lost_in_can_be_taken_back_again() {
+        let kept =
+            json!({"id": "k1", "sessionId": "s1", "text": "続けて", "sendAt": now() + 3_600_000, "state": "waiting"});
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!([kept]));
+        for time in ["at first", "again"] {
+            let (url, next) = ws_hub(&["schedule.cancel"]);
+            root.update(cx, |root, cx| connect_for_test(root, &url, cx));
+            cx.run_until_parked();
+            click(cx, "scheduled-cancel-k1");
+            assert_eq!(next()["id"], "k1", "{time}");
+            root.update(cx, |root, cx| {
+                root.ws_event(ws::Event::Reconnecting { error: "lost".into() }, cx);
+                let detail = root.detail_ref().expect("the session is open");
+                assert!(!cancelling(detail, "k1"), "{time}: its buttons can be pressed");
+                assert_eq!(detail.error.as_deref(), Some(&*result_lost()), "{time}");
+            });
+            cx.executor().advance_clock(Duration::from_millis(100));
+            cx.run_until_parked();
+        }
     }
 
     // `text-rose-300`, of the icon and the time and why it failed alike.

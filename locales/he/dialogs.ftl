@@ -245,3 +245,9 @@ dialogs-menu-account-cvp-note = הצגת "CVP" ליד שם המודל בסשני
 # Of an API connection.
 dialogs-menu-account-remove = הסרה…
 dialogs-menu-account-logout = התנתקות…
+
+## Before a button of a plugin's view does what it does
+
+# The title and the button, for one that has no text of its own.
+dialogs-plugin-button-title = אישור
+dialogs-plugin-button-yes = המשך

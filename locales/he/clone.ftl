@@ -168,6 +168,14 @@ clone-lost-registering-server = החיבור בין שרת העבודה לשרת
 clone-lost-registering-hint = המאגר לא מופיע ברשימה שבסרגל הצד? { $register }
 clone-lost-registering-server-hint = המאגר עדיין לא מופיע ברשימה שבסרגל הצד אחרי ששרת העבודה התחבר שוב? { $register }
 
+## A folder made, a clone and a session started from a form closed since, at the top of the window (src/ui/unanswered.rs)
+
+clone-left-folder-made = התיקייה נוצרה: { $path }
+clone-left-folder-not-made = יצירת התיקייה נכשלה: { $why }
+clone-left-cloned = המאגר שוכפל: { $path }
+clone-left-not-cloned = השכפול נכשל: { $why }
+clone-left-needs-trust = { "\u200F" }Claude Code שואל אם לתת אמון בתיקייה. כדי לענות, יש להתחיל שוב את הסשן.
+
 ## The panel that adds a repository, beside the worktrees' title
 
 clone-add = הוספת מאגר

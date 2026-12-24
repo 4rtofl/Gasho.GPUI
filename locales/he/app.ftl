@@ -46,6 +46,35 @@ app-hub-outdated = הגרסה של שרת Gasho (gasho-hub) ישנה מהגרס�
 app-outdated = הגרסה של אפליקציית GPUI (gasho-gpui) ישנה מהגרסה של שרת Gasho, ולכן חלק מהדברים לא יפעלו כראוי. יש לעדכן את אפליקציית GPUI.
 app-open-devices = פתיחת מסך המכשירים
 app-open-releases = פתיחת דף הגרסאות של אפליקציית GPUI
+# Over the page too: a list the Gasho server sent could not be read. An earlier one stays in the first, and nothing in
+# the second.
+app-list-unread-newer = קריאת הרשימה החדשה משרת Gasho (gasho-hub) נכשלה. מוצגת הרשימה הקודמת, ולכן חלק מהמידע בה לא עדכני.
+app-list-unread-first = קריאת הרשימה משרת Gasho (gasho-hub) נכשלה, ולכן לא ניתן להציג את שרתי העבודה ואת הסשנים.
+# { $told }: one of the two above.
+app-list-unread-update = { $told } יש לעדכן את אפליקציית GPUI ואת שרת Gasho לגרסה האחרונה.
+# In place of the list.
+app-list-unread = קריאת הרשימה נכשלה.
+
+## Over the page: a newer version of the app (src/ui/update_band.rs)
+
+# { $app }: Gasho or Gasho Canary. Drawn with the button app-update-start.
+app-update-available = גרסה { $version } של { $app } זמינה.
+app-update-start = עדכון ופתיחה מחדש
+# In place of the two above, where the app can't replace itself: as it was installed by a package manager, for one.
+app-update-by-hand = גרסה { $version } של { $app } זמינה. לא ניתן לעדכן מכאן, ולכן יש לעדכן באותה דרך שבה האפליקציה הותקנה.
+app-update-move-app = גרסה { $version } של { $app } זמינה. כדי לעדכן מכאן, יש להעביר את { "\u2066" }{ $app }.app{ "\u2069" } לתיקיית היישומים ולפתוח אותו מחדש.
+app-update-downloading = מוריד את גרסה { $version } ({ "\u2066" }{ $percent }%{ "\u2069" })
+app-update-checking = בודק את גרסה { $version }…
+# Drawn with the button app-update-leave.
+app-update-ready = גרסה { $version } מוכנה. בפתיחה מחדש יימחקו טקסט שעדיין לא נשלח ושינויים בקבצים שלא נשמרו.
+app-update-leave = פתיחה מחדש
+app-update-leaving = פותח מחדש בגרסה { $version }…
+# { $why }: one of the errors of the app's own updates, below. Drawn with the button app-update-again.
+app-update-failed = העדכון לגרסה { $version } נכשל. אפשר להמשיך להשתמש בגרסה הנוכחית. { $why }
+app-update-again = ניסיון נוסף
+# Once the app is open again. { $version }: the one that did not go through. { $this }: the one that is open.
+app-update-did-not-start = גרסה { $version } לא נפתחה, ולכן הוחזרה הגרסה הקודמת, { $this }.
+app-update-not-put = ההחלפה לגרסה { $version } נכשלה, ולכן האפליקציה נפתחה מחדש בגרסה { $this }.
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
 
@@ -135,6 +164,8 @@ app-register-folder-in-menu = אפשר להוסיף את התיקייה הזאת
 
 app-send-failed = השליחה נכשלה
 app-not-sent = השליחה נכשלה.
+# { $why }: common-result-lost.
+app-sent-unknown-why = לא ידוע אם השליחה הצליחה. { $why }
 # Over the message box, for a prompt sent as the connection was lost.
 app-sent-unknown = החיבור לשרת Gasho נותק, ולכן ייתכן שההנחיה לא נשלחה. הנחיה שמגיעה בזמן ש-Claude בעבודה מופיעה בשיחה רק אחרי שהעבודה מסתיימת. אם היא לא מופיעה, יש להחזיר אותה לתיבת ההודעה ולשלוח שוב.
 app-sent-unknown-unread = החיבור לשרת Gasho נותק, ולכן ייתכן שההנחיה לא נשלחה. הנחיה שמגיעה בזמן ש-Claude בעבודה מופיעה בשיחה רק אחרי שהעבודה מסתיימת. גלילה למעלה טוענת את מה שנאמר בזמן הניתוק. אם ההנחיה לא מופיעה גם שם, יש להחזיר אותה לתיבת ההודעה ולשלוח שוב.
@@ -230,6 +261,8 @@ app-desktop-comment = אפליקציית שולחן העבודה של { $name }
 
 app-config-no-place = לא ניתן לקבוע את המיקום של קובץ ההגדרות (יש להגדיר את { $variable })
 app-config-failed = לא ניתן לקרוא את קובץ ההגדרות או לכתוב בו: { $error }
+# { $why }: why, as a sentence.
+app-settings-not-kept = שמירת ההגדרות נכשלה. { $why }
 
 ## Errors of gasho-hub's answers (src/hub.rs)
 
@@ -250,6 +283,9 @@ app-hub-odd-answer = התשובה של { $path } היא לא במבנה של ש�
 app-hub-not-ok = { $path } החזיר ok: false
 app-hub-not-json = התשובה של { $path } היא לא JSON עם { "\u2066{\"hub\"}\u2069" }
 app-hub-not-url = הערך של hub ב-{ $path } הוא לא URL: { $value }
+# { $path }: such as /.well-known/gasho.json, by which the server at the saved URL says where it is now.
+app-hub-redirect-not-followed = האפליקציה לא עוברת באופן אוטומטי לכתובת ש-{ $path } מפנה אליה. אם השרת הועבר, יש לרשום את המכשיר מחדש עם ה-URL החדש.
+app-hub-not-followed = האפליקציה לא עוברת באופן אוטומטי ל-{ $hub }, הכתובת שהתקבלה מ-{ $path }. אם השרת הועבר, יש לרשום את המכשיר מחדש עם ה-URL החדש.
 app-hub-no-cookie = בתשובה של שרת Gasho אין Cookie בשם gasho_device
 # Why this device could not be registered.
 app-hub-refused-too-often = יותר מדי ניסיונות. יש להמתין כמה דקות ואז להזין את הקוד שוב.
@@ -268,8 +304,41 @@ app-hub-save-cut = שמירת הקובץ נקטעה באמצע: { $error }
 app-hub-save-not-placed = העברת הקובץ למיקום השמירה נכשלה: { $error }
 app-hub-no-temporary = יצירת קובץ זמני נכשלה
 app-hub-no-temporary-why = יצירת קובץ זמני נכשלה: { $error }
+app-hub-no-connection = לא ניתן להתחבר ל-gasho-hub: { $error }
+# The component: of a plugin, the part of it that runs in the app.
+app-hub-component-refused = הורדת הרכיב נכשלה ({ $status })
+app-hub-component-refused-why = הורדת הרכיב נכשלה ({ $status }): { $why }
+app-hub-component-failed = הורדת הרכיב נכשלה: { $error }
 
-## Errors of the connection to gasho-hub (src/ws.rs)
+## Errors of the app's own updates (src/self_update/, src/hub.rs)
+
+app-update-busy = עדכון אחר מתבצע כעת. יש להמתין עד שיסתיים.
+# Of where the app's releases are downloaded from.
+app-update-unreachable = לא ניתן להתחבר לאתר ההורדות: { $error }
+app-update-status = אתר ההורדות החזיר { $status }
+app-update-answer-unread = לא ניתן לקרוא את התשובה של אתר ההורדות: { $error }
+app-update-cut = ההורדה נקטעה באמצע: { $error }
+app-update-no-folder = לא ניתן ליצור תיקייה לעדכון: { $error }
+app-update-no-lock = לא ניתן לקבל את הנעילה של העדכון: { $error }
+app-update-not-written = לא ניתן לשמור את מה שהורד: { $error }
+# { $file }: the archive's name. { $came }, { $told }: numbers of bytes.
+app-update-wrong-size = הגודל של { $file } הוא { $came } בתים, אבל באתר ההורדות הוא { $told } בתים
+app-update-wrong-sha256 = ה-SHA-256 של { $file } לא תואם לזה שבאתר ההורדות
+# { $error }: such as app-update-bad-path.
+app-update-not-unpacked = לא ניתן לחלץ את { $file }: { $error }
+app-update-bad-path = בארכיון יש קישור, או נתיב שמוביל אל מחוצה לו: { $path }
+app-update-without-app = { $file } לא מכיל את האפליקציה הזאת
+app-update-no-program = אין בארכיון קובץ הפעלה שניתן להריץ
+app-update-not-run = לא ניתן להריץ את הגרסה החדשה: { $error }
+app-update-run-failed = לא ניתן להריץ את הגרסה החדשה ({ $status })
+# The new version is asked which app it is, and of which version.
+app-update-says-nothing = הגרסה החדשה לא מציינת איזו אפליקציה היא
+app-update-says-unread = לא ניתן לקרוא את התשובה של הגרסה החדשה
+# { $found }, { $told }: an app's id and its version, such as gasho-gpui 1.2.3.
+app-update-other-app = הארכיון מכיל את { $found }, ולא את { $told }
+app-update-not-started = לא ניתן להתחיל את תהליך העדכון: { $error }
+
+## Errors of the connection to gasho-hub (src/ws/)
 
 app-ws-url = החיבור ל-{ $url } נכשל: { $error }
 app-ws-cookie = לא ניתן להכניס את הטוקן השמור ל-Cookie
@@ -280,5 +349,16 @@ app-ws-ping = { "\u200F" }gasho-hub לא עונה ל-ping
 app-ws-closed = { "\u200F" }gasho-hub סגר את החיבור
 app-ws-closed-code = { "\u200F" }gasho-hub סגר את החיבור ({ $code })
 app-ws-closed-why = { "\u200F" }gasho-hub סגר את החיבור ({ $code }: { $reason })
+app-ws-cut = החיבור ל-gasho-hub נותק
 app-ws-kind = לא ניתן להמתין לחיבור מהסוג הזה
 app-ws-address = לא נמצאה כתובת עבור { $host }
+
+## Errors of the page the app is in, on the web (src/web_host.rs)
+
+# gashoHost: what the page gives the app, by its name in JavaScript.
+app-page-no-host = אין gashoHost בדף
+# { $page }: a number, or common-unknown.
+app-page-version = הגרסאות של gashoHost לא תואמות (הדף: { $page }, האפליקציה הזאת: { $app })
+app-page-stopped = האפליקציה נעצרה: { $error }
+app-page-no-reason = הדף לא ציין סיבה
+app-page-no-answer = הדף לא ענה

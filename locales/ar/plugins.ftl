@@ -72,6 +72,11 @@ plugins-may-remove-worktree = حذف الـ worktrees
 plugins-may-notification = تلقّي إشعارات الجلسات
 plugins-may-terminal = فتح الطرفيات
 plugins-may-process = تشغيل الأوامر
+plugins-may-github-read = القراءة من GitHub
+plugins-may-github-write = الكتابة في GitHub
+plugins-may-files-read = قراءة ملفات المستودعات
+plugins-may-session-read = قراءة محادثات الجلسات
+plugins-may-session-ask = طرح أسئلة على نسخة من الجلسة
 # { $permissions }: the texts above, with common-comma between them.
 plugins-permissions = الأذونات: { $permissions }
 
@@ -95,6 +100,9 @@ plugins-asks-nothing = لا ينفّذ إجراءات على الجلسات أو
 plugins-where = مكان العمل
 plugins-where-everywhere = في التطبيق وعلى كل خوادم العمل
 plugins-where-app = في التطبيق فقط
+plugins-where-hub = في التطبيق وعلى خادم Gasho
+plugins-where-hub-and-everywhere = في التطبيق وعلى خادم Gasho وعلى كل خوادم العمل
+plugins-where-unknown = قد يعمل أيضًا خارج التطبيق
 plugins-open-settings = فتح إعدادات هذا المكوّن الإضافي
 plugins-enabled-at-once = يُفعَّل فور تثبيته.
 plugins-detail-installing = جارٍ التثبيت…
@@ -148,3 +156,38 @@ plugins-failed-why = { "\u200F" }{ $failed } { $why }
 plugins-is-missing = المكوّن الإضافي غير مثبّت.
 plugins-is-disabled = المكوّن الإضافي معطّل.
 plugins-api-unsupported = هذا الإصدار من واجهة API للمكوّنات الإضافية غير مدعوم.
+
+## Its part that runs in the app, a component of WebAssembly, and the views it draws (src/app_part.rs, src/ui/plugin_view.rs)
+
+# app: what the plugin's manifest calls that part.
+plugins-part-none = ليس لهذا المكوّن الإضافي component يعمل في التطبيق (app).
+# { $api }, { $wanted }: such as 2.1.
+plugins-part-newer-api = يمكن لـ Gasho هذا تشغيل أجزاء app حتى الإصدار { $api } من واجهة API للمكوّنات الإضافية (يتطلب هذا المكوّن الإضافي { $wanted }).
+plugins-part-disabled = { $name } معطّل.
+plugins-part-unavailable = لا يمكن تشغيل أجزاء app على هذا الجهاز.
+plugins-part-no-wasmtime = تعذّر تجهيز wasmtime: { $error }
+plugins-part-no-thread = لا يمكن بدء مؤشر ترابط المكوّن الإضافي: { $error }
+plugins-part-no-runtime = لا يمكن تجهيز بيئة تشغيل المكوّن الإضافي: { $error }
+plugins-part-stopped = توقف المكوّن الإضافي.
+# The app itself failed at running it.
+plugins-part-panicked = أُوقف المكوّن الإضافي بسبب مشكلة في Gasho أثناء تشغيله.
+plugins-part-failed = حدث خطأ. للتفاصيل، راجع سجل Gasho.
+plugins-component-not-started = تعذّر بدء الـ component: { $error }
+plugins-component-wrong-shape = بنية الـ component غير صحيحة: { $error }
+plugins-component-too-large = الـ component كبير جدًا ({ $size } بايت).
+plugins-component-unread = تعذّرت قراءة الـ component: { $error }
+# What the part asked the Gasho server.
+plugins-call-no-answer = لم يستجب خادم Gasho.
+plugins-call-not-sent = تعذّر الإرسال إلى خادم Gasho.
+plugins-call-bad-json = القيمة ليست JSON.
+# In the operations log. { $name }: the plugin. { $method }: what its part called, by its name in the code.
+plugins-log-call = { "\u200F" }{ $name }: { $method }
+# The view is not one the part has open.
+plugins-view-missing = لم يعد هذا العرض موجودًا. أعد فتحه.
+# In place of the part of a view that a newer Gasho draws, such as a button.
+plugins-view-unknown-part = لا يمكن لهذا الإصدار من Gasho عرض هذا الجزء
+plugins-view-bad-tree = بنية شجرة العرض غير صحيحة.
+plugins-view-no-part = جزء المكوّن الإضافي الذي يعرض هذه الشاشة لا يعمل الآن.
+plugins-view-timed-out = استغرق الأمر وقتًا أطول من اللازم، ولذلك أُوقف.
+# In a view, where a session's terminal, its conversation or its row is to be. { $id }: the session's.
+plugins-view-session = الجلسة { $id }

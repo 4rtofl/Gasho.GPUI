@@ -46,6 +46,35 @@ app-hub-outdated = Gasho サーバー（gasho-hub）が、このアプリより�
 app-outdated = GPUI アプリ（gasho-gpui）が、Gasho サーバーより古いバージョンです。うまく動かないところがあります。GPUI アプリを上げてください。
 app-open-devices = 端末の画面を開く
 app-open-releases = GPUI アプリのリリースを開く
+# Over the page too: a list the Gasho server sent could not be read. An earlier one stays in the first, and nothing in
+# the second.
+app-list-unread-newer = Gasho サーバー（gasho-hub）から届いた新しい一覧を読めませんでした。前に届いた一覧を出しているので、古いところがあります。
+app-list-unread-first = Gasho サーバー（gasho-hub）から届いた一覧を読めませんでした。working server とセッションを出せません。
+# { $told }: one of the two above.
+app-list-unread-update = { $told }GPUI アプリと Gasho サーバーを、最新のバージョンに上げてください。
+# In place of the list.
+app-list-unread = 一覧を読めませんでした。
+
+## Over the page: a newer version of the app (src/ui/update_band.rs)
+
+# { $app }: Gasho or Gasho Canary. Drawn with the button app-update-start.
+app-update-available = { $app } のバージョン { $version } が出ています。
+app-update-start = 更新して開き直す
+# In place of the two above, where the app can't replace itself: as it was installed by a package manager, for one.
+app-update-by-hand = { $app } のバージョン { $version } が出ています。ここからは更新できないので、入れたときと同じ方法で上げてください。
+app-update-move-app = { $app } のバージョン { $version } が出ています。{ $app }.app をアプリケーションフォルダに移して開き直すと、ここから更新できます。
+app-update-downloading = バージョン { $version } をダウンロードしています（{ $percent }%）
+app-update-checking = バージョン { $version } を確かめています…
+# Drawn with the button app-update-leave.
+app-update-ready = バージョン { $version } の準備ができました。開き直すと、書きかけの文と、保存していないファイルの変更は消えます。
+app-update-leave = 開き直す
+app-update-leaving = バージョン { $version } で開き直します…
+# { $why }: one of the errors of the app's own updates, below. Drawn with the button app-update-again.
+app-update-failed = バージョン { $version } に更新できませんでした。今のバージョンのまま使えます。{ $why }
+app-update-again = もう一度
+# Once the app is open again. { $version }: the one that did not go through. { $this }: the one that is open.
+app-update-did-not-start = バージョン { $version } が起動しなかったので、前のバージョン { $this } に戻しました。
+app-update-not-put = バージョン { $version } に置き換えられなかったので、{ $this } のまま開き直しました。
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
 
@@ -135,6 +164,8 @@ app-register-folder-in-menu = 絞り込みのメニューの「リポジトリ�
 
 app-send-failed = 送信できませんでした
 app-not-sent = 送れませんでした。
+# { $why }: common-result-lost.
+app-sent-unknown-why = 送れたかが分かりません：{ $why }
 # Over the message box, for a prompt sent as the connection was lost.
 app-sent-unknown = Gasho サーバーとの接続が切れたので、送れたか分かりません。Claude の作業中に届いた指示は、作業が終わってから会話に出ます。出なければ、入力欄に戻して、もう一度送ってください。
 app-sent-unknown-unread = Gasho サーバーとの接続が切れたので、送れたか分かりません。Claude の作業中に届いた指示は、作業が終わってから会話に出ます。切れているあいだに進んだ会話は、上に遡ると読み込みます。そこにも出ていなければ、入力欄に戻して、もう一度送ってください。
@@ -218,6 +249,8 @@ app-desktop-comment = { $name } のネイティブアプリ
 
 app-config-no-place = 設定ファイルの場所が決められません（{ $variable } を設定してください）
 app-config-failed = 設定ファイルを読み書きできません: { $error }
+# { $why }: why, as a sentence.
+app-settings-not-kept = 設定を保存できませんでした。{ $why }
 
 ## Errors of gasho-hub's answers (src/hub.rs)
 
@@ -238,6 +271,9 @@ app-hub-odd-answer = { $path } の答えが Gasho サーバーの形ではあり
 app-hub-not-ok = { $path } が ok: false を返しました
 app-hub-not-json = { $path } の答えが JSON の { "{" }"hub"{ "}" } ではありません
 app-hub-not-url = { $path } の hub が URL ではありません: { $value }
+# { $path }: such as /.well-known/gasho.json, by which the server at the saved URL says where it is now.
+app-hub-redirect-not-followed = { $path } の転送先には、自動では切り替えません。サーバーを移した場合は、新しい URL で登録し直してください。
+app-hub-not-followed = { $path } が案内した { $hub } には、自動では切り替えません。サーバーを移した場合は、新しい URL で登録し直してください。
 app-hub-no-cookie = Gasho サーバーの答えに gasho_device の Cookie がありません
 # Why this device could not be registered.
 app-hub-refused-too-often = 試行が多すぎます。数分待ってから、もう一度入力してください。
@@ -256,8 +292,41 @@ app-hub-save-cut = ファイルを保存し切れませんでした: { $error }
 app-hub-save-not-placed = 保存先にファイルを配置できませんでした: { $error }
 app-hub-no-temporary = 一時ファイルを作成できませんでした
 app-hub-no-temporary-why = 一時ファイルを作成できませんでした: { $error }
+app-hub-no-connection = gasho-hub につながりません: { $error }
+# The component: of a plugin, the part of it that runs in the app.
+app-hub-component-refused = component を取れませんでした（{ $status }）
+app-hub-component-refused-why = component を取れませんでした（{ $status }）: { $why }
+app-hub-component-failed = component を取れませんでした: { $error }
 
-## Errors of the connection to gasho-hub (src/ws.rs)
+## Errors of the app's own updates (src/self_update/, src/hub.rs)
+
+app-update-busy = ほかの更新が進んでいます。終わるまで待ってください。
+# Of where the app's releases are downloaded from.
+app-update-unreachable = 配布元につながりません: { $error }
+app-update-status = 配布元が { $status } を返しました
+app-update-answer-unread = 配布元の答えを読めません: { $error }
+app-update-cut = ダウンロードが途中で切れました: { $error }
+app-update-no-folder = 更新のためのフォルダを作れません: { $error }
+app-update-no-lock = 更新のロックを取れません: { $error }
+app-update-not-written = 落としたものを書けません: { $error }
+# { $file }: the archive's name. { $came }, { $told }: numbers of bytes.
+app-update-wrong-size = { $file } の大きさが { $came } バイトで、配布元の { $told } バイトと違います
+app-update-wrong-sha256 = { $file } の SHA-256 が配布元のものと違います
+# { $error }: such as app-update-bad-path.
+app-update-not-unpacked = { $file } を展開できません: { $error }
+app-update-bad-path = アーカイブの外を指すものか、リンクが入っています: { $path }
+app-update-without-app = { $file } に、このアプリが入っていません
+app-update-no-program = アーカイブに、動かせる実行ファイルがありません
+app-update-not-run = 新しい版を動かせません: { $error }
+app-update-run-failed = 新しい版を動かせません（{ $status }）
+# The new version is asked which app it is, and of which version.
+app-update-says-nothing = 新しい版が、どのアプリかを答えません
+app-update-says-unread = 新しい版の答えが読めません
+# { $found }, { $told }: an app's id and its version, such as gasho-gpui 1.2.3.
+app-update-other-app = 中身が { $found } で、{ $told } ではありません
+app-update-not-started = 更新のプロセスを始められません: { $error }
+
+## Errors of the connection to gasho-hub (src/ws/)
 
 app-ws-url = { $url } に接続できません: { $error }
 app-ws-cookie = 保存済みのトークンを Cookie にできません
@@ -268,5 +337,16 @@ app-ws-ping = gasho-hub が ping に答えません
 app-ws-closed = gasho-hub が接続を閉じました
 app-ws-closed-code = gasho-hub が接続を閉じました（{ $code }）
 app-ws-closed-why = gasho-hub が接続を閉じました（{ $code }: { $reason }）
+app-ws-cut = gasho-hub との接続が切れました
 app-ws-kind = この種類の接続は待てません
 app-ws-address = { $host } のアドレスが見つかりません
+
+## Errors of the page the app is in, on the web (src/web_host.rs)
+
+# gashoHost: what the page gives the app, by its name in JavaScript.
+app-page-no-host = ページに gashoHost がありません
+# { $page }: a number, or common-unknown.
+app-page-version = gashoHost の version が合いません（ページは { $page }、このアプリは { $app }）
+app-page-stopped = アプリが止まりました: { $error }
+app-page-no-reason = ページが理由を言いませんでした
+app-page-no-answer = ページが答えませんでした

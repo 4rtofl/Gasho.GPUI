@@ -49,7 +49,15 @@ mod tests {
                 api: "1.30".into(),
                 ..PluginManifest::default()
             },
-            daemon: [(machine().id, DaemonState { state, error: None })].into(),
+            daemon: [(
+                machine().id,
+                DaemonState {
+                    state,
+                    error: None,
+                    wasm: false,
+                },
+            )]
+            .into(),
             ..PluginInfo::default()
         }
     }

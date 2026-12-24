@@ -48,6 +48,7 @@ reactions-resume-undecided = אפשר להפעיל אחרי שנקבע מה לע
 reactions-run-now = הרצה עכשיו
 reactions-run-undecided = אפשר להריץ אחרי שנקבע מה לעשות ומתי
 reactions-run-needs-pr = ה-Reaction הזה רץ ב-worktree של ענף של PR, ולכן לא ניתן להריץ אותו עכשיו בלי PR
+reactions-run-needs-session = ה-Reaction הזה רץ בתיקייה של סשן שנעצר, ולכן לא ניתן להריץ אותו עכשיו בלי סשן כזה
 reactions-edit = שינוי השם והאימוג׳י
 # Beside 削除する and やめる, in little room.
 reactions-delete-note = גם השיחה תימחק.
@@ -78,10 +79,17 @@ reactions-when-review-request = כשמתבקשת סקירה על PR ב-{ $repo }
 # { $time }: such as 09:00. { $days }: of time-weekdays, with reactions-side-by-side between them.
 reactions-when-days = בכל יום { $days } בשעה { $time }
 reactions-when-every-day = בכל יום בשעה { $time }
+# Of the sessions in a folder.
+reactions-when-stopped-question = כשסשן נעצר כדי לשאול שאלה
+reactions-when-stopped-ended = כשסשן מסיים סבב
+reactions-when-stopped-either = כשסשן נעצר כדי לשאול שאלה או מסיים סבב
+# How it stops is one this app does not know.
+reactions-when-stopped = כשסשן נעצר
 reactions-when-unknown = טריגר שהגרסה הזאת של Gasho לא יכולה לקרוא
 # Between days of the week, or working servers: { $before } is one or more of them, and { $next } the next.
 reactions-side-by-side = { "\u200F" }{ $before }, { $next }
 reactions-worktree-of-pr = ה-worktree של הענף של ה-PR
+reactions-folder-of-stopped = התיקייה של הסשן שנעצר
 
 ## The conditions on it, listed after reactions-conditions
 
@@ -101,6 +109,12 @@ reactions-if-comment-by = תגובה מאת { $author }
 reactions-requested-of = בקשה אל { $reviewer }
 reactions-requested-of-me = בקשה אליך
 reactions-pr-of = ה-PR מאת { $author }
+# { $folder }: its path.
+reactions-if-session-in = סשן בתוך { $folder }
+# Of the question the session asks, or of its last reply.
+reactions-if-question = השאלה מכילה "{ $body }"
+reactions-if-last-reply = התשובה האחרונה מכילה "{ $body }"
+reactions-if-question-or-reply = השאלה או התשובה האחרונה מכילה "{ $body }"
 
 ## The event that ran it
 
@@ -108,6 +122,9 @@ reactions-event-review = סקירה
 reactions-event-checks = ה-CI הסתיים
 reactions-event-comment = תגובה
 reactions-event-review-request = בקשת סקירה
+reactions-event-question = שאלה מסשן
+reactions-event-turn-ended = הסבב הסתיים
+reactions-event-stopped = הסשן נעצר
 reactions-event-schedule = תזמון: { $time }
 # By ▷.
 reactions-event-manual = הרצה ידנית

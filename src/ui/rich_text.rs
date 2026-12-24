@@ -13,7 +13,7 @@ use crate::ui::theme::rgb;
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::{Rc, Weak};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use egpui::motion::{self, Easing, Spring};
 use gasho_gpui::state::GitHubRefKey;
@@ -25,6 +25,7 @@ use gpui::{
     StyledText, Task, TextAlign, TextLayout, TextRun, TextStyle, Window, anchored, deferred, div, fill, font, point,
     px, relative, rgba, size,
 };
+use web_time::Instant;
 
 use super::anim::motion_reduced;
 use super::focus_ring::{focus_visible, paint_link_ring};

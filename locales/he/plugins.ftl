@@ -68,6 +68,11 @@ plugins-may-remove-worktree = מחיקת worktrees
 plugins-may-notification = קבלת התראות על סשנים
 plugins-may-terminal = פתיחת מסופים
 plugins-may-process = הרצת פקודות
+plugins-may-github-read = קריאה מ-GitHub
+plugins-may-github-write = כתיבה ל-GitHub
+plugins-may-files-read = קריאת קבצים במאגרים
+plugins-may-session-read = קריאת שיחות של סשנים
+plugins-may-session-ask = שליחת שאלות לעותק של סשן
 # { $permissions }: the texts above, with common-comma between them.
 plugins-permissions = הרשאות: { $permissions }
 
@@ -91,6 +96,9 @@ plugins-asks-nothing = לא מבצע פעולות בסשנים או ב-worktrees
 plugins-where = היכן הוא פועל
 plugins-where-everywhere = באפליקציה ובכל שרתי העבודה
 plugins-where-app = רק באפליקציה
+plugins-where-hub = באפליקציה ובשרת Gasho
+plugins-where-hub-and-everywhere = באפליקציה, בשרת Gasho ובכל שרתי העבודה
+plugins-where-unknown = ייתכן שהוא פועל גם מחוץ לאפליקציה
 plugins-open-settings = פתיחת ההגדרות של התוסף הזה
 plugins-enabled-at-once = הוא מופעל מיד עם ההתקנה.
 plugins-detail-installing = מתקין…
@@ -144,3 +152,38 @@ plugins-failed-why = { "\u200F" }{ $failed } { $why }
 plugins-is-missing = התוסף לא מותקן.
 plugins-is-disabled = התוסף מושבת.
 plugins-api-unsupported = הגרסה הזאת של ה-API של התוספים לא נתמכת.
+
+## Its part that runs in the app, a component of WebAssembly, and the views it draws (src/app_part.rs, src/ui/plugin_view.rs)
+
+# app: what the plugin's manifest calls that part.
+plugins-part-none = לתוסף הזה אין רכיב שפועל באפליקציה (app).
+# { $api }, { $wanted }: such as 2.1.
+plugins-part-newer-api = הגרסה הזאת של Gasho יכולה להריץ חלקי app עד גרסה { $api } של ה-API של התוספים (התוסף הזה דורש { $wanted }).
+plugins-part-disabled = { $name } מושבת.
+plugins-part-unavailable = לא ניתן להריץ חלקי app במחשב הזה.
+plugins-part-no-wasmtime = הכנת wasmtime נכשלה: { $error }
+plugins-part-no-thread = לא ניתן ליצור את ה-thread של התוסף: { $error }
+plugins-part-no-runtime = לא ניתן להכין את סביבת ההרצה של התוסף: { $error }
+plugins-part-stopped = התוסף נעצר.
+# The app itself failed at running it.
+plugins-part-panicked = התוסף נעצר בגלל בעיה ב-Gasho בזמן ההרצה שלו.
+plugins-part-failed = משהו השתבש. הפרטים מופיעים ביומן של Gasho.
+plugins-component-not-started = הפעלת הרכיב נכשלה: { $error }
+plugins-component-wrong-shape = המבנה של הרכיב שגוי: { $error }
+plugins-component-too-large = הרכיב גדול מדי ({ $size } בתים).
+plugins-component-unread = קריאת הרכיב נכשלה: { $error }
+# What the part asked the Gasho server.
+plugins-call-no-answer = שרת Gasho לא ענה.
+plugins-call-not-sent = השליחה לשרת Gasho נכשלה.
+plugins-call-bad-json = הערך הוא לא JSON.
+# In the operations log. { $name }: the plugin. { $method }: what its part called, by its name in the code.
+plugins-log-call = { "\u200F" }{ $name }: { $method }
+# The view is not one the part has open.
+plugins-view-missing = התצוגה הזאת כבר לא קיימת. יש לפתוח אותה מחדש.
+# In place of the part of a view that a newer Gasho draws, such as a button.
+plugins-view-unknown-part = הגרסה הזאת של Gasho לא יכולה להציג את החלק הזה
+plugins-view-bad-tree = המבנה של עץ התצוגה שגוי.
+plugins-view-no-part = החלק של התוסף שמציג את המסך הזה לא פועל עכשיו.
+plugins-view-timed-out = הפעולה נמשכה זמן רב מדי, ולכן נעצרה.
+# In a view, where a session's terminal, its conversation or its row is to be. { $id }: the session's.
+plugins-view-session = סשן { $id }

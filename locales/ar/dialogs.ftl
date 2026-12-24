@@ -269,3 +269,9 @@ dialogs-menu-account-cvp-note = إظهار «CVP» بجانب اسم النمو�
 # Of an API connection.
 dialogs-menu-account-remove = إزالة…
 dialogs-menu-account-logout = تسجيل الخروج…
+
+## Before a button of a plugin's view does what it does
+
+# The title and the button, for one that has no text of its own.
+dialogs-plugin-button-title = تأكيد
+dialogs-plugin-button-yes = متابعة
