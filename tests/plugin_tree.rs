@@ -609,6 +609,30 @@ fn a_text_only_given_back_does_not_undo_what_was_typed_since() {
     assert_eq!(state.text(&cleared, 6), "");
 }
 
+/// A text the part gives after a press was answered is what it made of that, even one typed before; what was typed since
+/// is still only given back.
+#[test]
+fn a_text_given_after_a_press_is_the_part_s_even_one_typed_before() {
+    let of = |text: &str| of_values("a", false, false, "", text);
+    let (mut state, first) = (ViewState::default(), of(""));
+    for typed in ["ga", "gasho"] {
+        state.type_text(&first, 6, typed);
+        state.tell(&first, 6);
+    }
+    state.press_sent();
+    state.type_text(&first, 6, "gasho 2");
+    state.tell(&first, 6);
+    state.type_text(&first, 6, "gasho 23");
+    state.press_answered();
+    let mut later = state.clone();
+    let again = of("gasho 2");
+    later.follow(&first, &again);
+    assert_eq!(later.text(&again, 6), "gasho 23");
+    let picked = of("ga");
+    state.follow(&first, &picked);
+    assert_eq!(state.text(&picked, 6), "ga");
+}
+
 /// 4rtofl/Gasho.GPUI#840 (5): 「1 分前」 says when it becomes 「2 分前」; a date never changes.
 #[test]
 fn a_time_from_now_says_when_it_changes() {
@@ -659,4 +683,8 @@ fn nodes_of_one_key_are_kept_apart() {
     assert_ne!(t.state_key(0), t.state_key(1));
     assert_eq!(t.node_of(t.state_key(1)), Some(1));
     assert_eq!(t.child_with(2, 1), Some(1));
+    // As many as there are, told apart without looking at all of those before each.
+    let nodes: Vec<Value> = (0..20_000).map(|_| keyed("divider", Value::Null, "same")).collect();
+    let many = tree(nodes);
+    assert_eq!(many.node_of(many.state_key(19_999)), Some(19_999));
 }

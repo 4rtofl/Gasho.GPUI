@@ -133,9 +133,12 @@ impl Kept {
             *open = None;
         }
         let shows = |src: &str| {
-            tree.nodes.iter().any(|node| match &node.part {
+            tree.nodes.iter().enumerate().any(|(id, node)| match &node.part {
                 Part::Image { src: of, .. } => of == src,
-                Part::Markdown(text) => text.contains(src),
+                // Written otherwise there, as with `&amp;`, it is read as the text is.
+                Part::Markdown(text) => {
+                    text.contains(src) || markdown::shows_image(&self.blocks_of(tree.state_key(id), text), src)
+                }
                 _ => false,
             })
         };
@@ -159,7 +162,16 @@ impl Kept {
     /// What scrolls the node `id` up and down, the innermost first.
     pub(in crate::ui) fn scrolls_around(&self, tree: &Tree, id: NodeId) -> Vec<ScrollHandle> {
         tree.holding(id)
-            .filter(|&at| matches!(tree.nodes[at].part, Part::Scroll { .. }))
+            // One of no `max-height` is as high as what it holds.
+            .filter(|&at| {
+                matches!(
+                    tree.nodes[at].part,
+                    Part::Scroll {
+                        max_height: Some(_),
+                        ..
+                    }
+                )
+            })
             .map(|at| self.scroll_of(tree.state_key(at), 0))
             .chain([self.scroll.clone()])
             .collect()

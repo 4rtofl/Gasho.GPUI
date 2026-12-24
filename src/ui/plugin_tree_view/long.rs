@@ -91,10 +91,18 @@ impl Long {
     }
 }
 
-/// The first row at the top of what is in view (from `top` down): the one that stays where it is. One that reaches over
-/// all of the view does where none starts in it.
-fn anchor(tops: &[Pixels], top: Pixels) -> usize {
-    (tops.iter().position(|&at| at >= top)).unwrap_or(tops.len().saturating_sub(1))
+/// The row at the top of what is in view (from `top` down), the start of which stays where it is: the one that reaches
+/// over that top, which may have been pressed in, or, where how high it is is only guessed, the first that starts in
+/// view. `rows`: where each starts, how high it is, and whether that is known.
+fn anchor(rows: impl Iterator<Item = (Pixels, Pixels, bool)>, top: Pixels) -> usize {
+    let mut last = 0;
+    for (row, (at, height, known)) in rows.enumerate() {
+        if at >= top || (known && at + height > top) {
+            return row;
+        }
+        last = row;
+    }
+    last
 }
 
 impl Element for Long {
@@ -159,7 +167,11 @@ impl Element for Long {
             heights[row] = height;
             (element, height)
         };
-        let first = anchor(&tops, top);
+        let first = {
+            let kept = self.heights.borrow();
+            let is_known = |row: usize| kept.of.contains_key(drawing.tree.state_key(self.rows[row]));
+            anchor((0..count).map(|row| (tops[row], known[row], is_known(row))), top)
+        };
         let mut after = tops[first];
         let mut end = first;
         while end < count && after < bottom + px(AROUND) {
@@ -247,14 +259,19 @@ mod tests {
 
     #[test]
     fn the_first_row_that_starts_in_view_stays_where_it_is() {
-        let tops = [px(0.), px(50.), px(100.)];
-        assert_eq!(anchor(&tops, px(-20.)), 0);
-        assert_eq!(anchor(&tops, px(10.)), 1);
-        assert_eq!(anchor(&tops, px(50.)), 1);
-        assert_eq!(
-            anchor(&tops, px(400.)),
-            2,
-            "the last, which reaches over all of the view"
-        );
+        let rows = |known: bool| [0., 50., 100.].map(|at| (px(at), px(50.), known)).into_iter();
+        assert_eq!(anchor(rows(false), px(-20.)), 0);
+        assert_eq!(anchor(rows(false), px(10.)), 1);
+        assert_eq!(anchor(rows(false), px(50.)), 1);
+        assert_eq!(anchor(rows(false), px(400.)), 2);
+    }
+
+    /// 4rtofl/Gasho.GPUI#840: what is pressed in a row that starts over the view opens under the press.
+    #[test]
+    fn a_row_measured_that_reaches_over_the_top_of_the_view_stays_where_it_is() {
+        let rows = |known: bool| [0., 50., 100.].map(|at| (px(at), px(50.), known)).into_iter();
+        assert_eq!(anchor(rows(true), px(10.)), 0);
+        assert_eq!(anchor(rows(true), px(99.)), 1);
+        assert_eq!(anchor(rows(true), px(100.)), 2, "the one before it ends there");
     }
 }

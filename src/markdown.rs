@@ -138,6 +138,48 @@ pub fn parse(text: &str, html: Html) -> Vec<Block> {
     parse_gfm(text, html)
 }
 
+/// How many quotes and lists hold one another as they are read, and, in a line of text, how many emphases and links.
+const DEEPEST: usize = 32;
+
+/// `nodes`, `deep` quotes and lists in, without those deeper than [`DEEPEST`]: what they hold is in their place. What
+/// reads and draws the nodes goes into them as deep as they go, on the stack.
+fn shallow(mut nodes: Vec<mdast::Node>, deep: usize) -> Vec<mdast::Node> {
+    let mut out = Vec::with_capacity(nodes.len());
+    // The next one last.
+    nodes.reverse();
+    while let Some(mut node) = nodes.pop() {
+        let deeper = match &node {
+            mdast::Node::Blockquote(_)
+            | mdast::Node::List(_)
+            | mdast::Node::Emphasis(_)
+            | mdast::Node::Strong(_)
+            | mdast::Node::Delete(_)
+            | mdast::Node::Link(_)
+            | mdast::Node::LinkReference(_) => deep + 1,
+            // The text in it starts anew.
+            mdast::Node::Paragraph(_) | mdast::Node::Heading(_) | mdast::Node::Table(_) => 0,
+            _ => deep,
+        };
+        let of_list = matches!(node, mdast::Node::List(_));
+        if let Some(children) = node.children_mut() {
+            let held = std::mem::take(children);
+            if deeper > DEEPEST {
+                for mut child in held.into_iter().rev() {
+                    // An item is none without its list.
+                    match child.children_mut().filter(|_| of_list) {
+                        Some(of_item) => nodes.extend(std::mem::take(of_item).into_iter().rev()),
+                        None => nodes.push(child),
+                    }
+                }
+                continue;
+            }
+            *children = shallow(held, deeper);
+        }
+        out.push(node);
+    }
+    out
+}
+
 fn parse_gfm(text: &str, html: Html) -> Vec<Block> {
     let options = ParseOptions::gfm();
     let mut source = Cow::Borrowed(text);
@@ -146,9 +188,10 @@ fn parse_gfm(text: &str, html: Html) -> Vec<Block> {
         let Ok(mdast::Node::Root(root)) = ::markdown::to_mdast(&source, &options) else {
             return vec![Block::Paragraph(vec![Inline::Text(text.to_owned())])];
         };
+        let nodes = shallow(root.children, 0);
         let mut cut = Vec::new();
         if source.contains('|') {
-            find_cut_rows(&source, &root.children, &mut cut);
+            find_cut_rows(&source, &nodes, &mut cut);
         }
         if cut.is_empty() {
             let mut reader = Reader {
@@ -158,9 +201,9 @@ fn parse_gfm(text: &str, html: Html) -> Vec<Block> {
                 cited: RefCell::default(),
             };
             if source.contains('[') {
-                reader.collect_definitions(&root.children);
+                reader.collect_definitions(&nodes);
             }
-            let mut blocks = reader.blocks(root.children);
+            let mut blocks = reader.blocks(nodes);
             blocks.extend(reader.footnotes());
             return blocks;
         }
@@ -558,6 +601,29 @@ pub fn js_space(c: char) -> bool {
         '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
             ..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}'
     )
+}
+
+/// Whether an image of `blocks` is the one at `url`.
+#[cfg(feature = "canary")]
+pub fn shows_image(blocks: &[Block], url: &str) -> bool {
+    fn in_line(spans: &[Inline], url: &str) -> bool {
+        spans.iter().any(|span| match span {
+            Inline::Image { url: of, .. } => of == url,
+            Inline::Strong(spans) | Inline::Emphasis(spans) | Inline::Strike(spans) => in_line(spans, url),
+            Inline::Link { label, .. } => in_line(label, url),
+            Inline::Text(_) | Inline::Break | Inline::Code(_) => false,
+        })
+    }
+    blocks.iter().any(|block| match block {
+        Block::Heading { spans, .. } | Block::Paragraph(spans) => in_line(spans, url),
+        Block::List(list) => list.items.iter().any(|item| shows_image(&item.blocks, url)),
+        Block::Quote(blocks) => shows_image(blocks, url),
+        Block::Table(table) => {
+            let mut cells = table.head.iter().chain(table.rows.iter().flatten());
+            cells.any(|cell| in_line(cell, url))
+        }
+        Block::CodeBlock { .. } | Block::Rule | Block::Html(_) => false,
+    })
 }
 
 /// What an image is shown as: `画像：` and its description, or its address when it has none (`ImageLink`).

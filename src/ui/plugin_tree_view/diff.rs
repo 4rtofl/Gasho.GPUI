@@ -109,9 +109,20 @@ fn heading(file: &File) -> Option<impl IntoElement + use<>> {
     )
 }
 
-/// How wide `text` is in the monospace font, in digits.
+/// How wide `text` is in the monospace font, in digits, its tabs as [`expand_tabs`] puts them.
 fn columns(text: &str) -> usize {
-    text.chars().map(|c| if c < '\u{1100}' { 1 } else { 2 }).sum()
+    let mut wide = 0;
+    let mut column = 0;
+    for c in text.chars() {
+        let (of_c, on) = match c {
+            '\t' => (4 - column % 4, 4 - column % 4),
+            c if c < '\u{1100}' => (1, 1),
+            _ => (2, 1),
+        };
+        wide += of_c;
+        column += on;
+    }
+    wide
 }
 
 impl Drawing {
@@ -183,5 +194,13 @@ mod tests {
         .map(|kind| look(kind).0.is_some());
         assert_eq!(grounds, [true, true, false, false, false]);
         assert_ne!(look(LineKind::Added).0, look(LineKind::Removed).0);
+    }
+
+    #[test]
+    fn a_line_is_as_wide_as_its_tabs_are_drawn() {
+        for text in ["", "ab", "\t\tab", "a\tb", "abcd\te"] {
+            assert_eq!(columns(text), expand_tabs(text).len(), "{text:?}");
+        }
+        assert_eq!(columns("合掌"), 4);
     }
 }

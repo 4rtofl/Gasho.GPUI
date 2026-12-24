@@ -26,6 +26,8 @@ use super::{Views, plugin};
 const PLACE: &str = "answerSelection";
 /// The width of the bubble.
 const WIDTH: f32 = 340.;
+/// The room for the focus ring of what is at the edge of the view, which its scrolling would cut.
+const RING_ROOM: f32 = 4.;
 /// How far below the end of the text picked it starts.
 const BELOW: f32 = 10.;
 
@@ -139,6 +141,8 @@ impl Bubble {
                         div()
                             .id("plugin-view-scroll")
                             .min_h_0()
+                            .m(px(-RING_ROOM))
+                            .p(px(RING_ROOM))
                             .flex()
                             .flex_col()
                             .overflow_y_scroll()

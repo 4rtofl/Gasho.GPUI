@@ -99,6 +99,18 @@ fn a_patch_with_no_header_and_lines_alone_are_read_too() {
     assert!(read("").is_empty());
 }
 
+/// A diff cut short in a hunk still names the file after it.
+#[test]
+fn a_file_after_a_hunk_cut_short_is_one_of_its_own() {
+    let files = read(
+        "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,9 +1,9 @@\n a\n-b\ndiff --git a/y b/y\n--- a/y\n+++ b/y\n@@ -1 +1 @@\n-c\n+d\n",
+    );
+    let said: Vec<_> = (files.iter())
+        .map(|file| (file.path.as_deref().unwrap(), file.added, file.removed))
+        .collect();
+    assert_eq!(said, [("x", 0, 1), ("y", 1, 1)]);
+}
+
 #[test]
 fn a_path_git_quotes_is_read_as_it_is() {
     let files = read("--- \"a/\\346\\226\\207.md\"\n+++ \"b/\\346\\226\\207.md\"\n@@ -1 +1 @@\n-a\n+b");

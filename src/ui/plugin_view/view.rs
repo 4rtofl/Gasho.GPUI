@@ -254,7 +254,12 @@ impl PluginView {
     /// The event `n` was answered: whether it was waited for.
     pub(super) fn event_said(&mut self, n: u64, cx: &mut Context<Self>) -> bool {
         cx.notify();
-        self.events.answered(n)
+        let pressing = self.events.pressing();
+        let waited = self.events.answered(n);
+        if pressing && !self.events.pressing() {
+            Rc::make_mut(&mut self.state).press_answered();
+        }
+        waited
     }
 
     pub(super) fn trouble(&mut self, why: String, cx: &mut Context<Self>) {
@@ -355,10 +360,11 @@ impl PluginView {
                     let text = state.text(&tree, id);
                     let input = cx.new(|cx| {
                         let input = TextInput::new(*kind == FieldKind::Multiline, &text, placeholder, cx);
-                        let input = if *kind == FieldKind::Search {
-                            input.search()
-                        } else {
-                            input.bare()
+                        let input = match kind {
+                            FieldKind::Search => input.search(),
+                            // Enter goes on to the next line, as in a `<textarea>`.
+                            FieldKind::Multiline => input.bare().send_with_modifier(),
+                            _ => input.bare(),
                         };
                         input.pass_tab()
                     });
@@ -406,7 +412,11 @@ impl PluginView {
         if field.kind == FieldKind::Number && !composing {
             let number = number_text(&text);
             if number != text {
-                field.input.update(cx, |input, cx| input.set_text(&number, cx));
+                field.input.update(cx, |input, cx| {
+                    // After what is before it now, as far as that is kept.
+                    let cursor = number_text(&text[..input.cursor()]).len();
+                    input.set_text_at(&number, cursor, cx);
+                });
                 text = number;
             }
         }
@@ -425,11 +435,13 @@ impl PluginView {
                 }));
             }
             InputEvent::Submit if tree.form_of(id).is_some() => {
-                field.typing = None;
-                field.told = text;
                 let form = tree.form_of(id).and_then(|form| self.state.form_event(&tree, form));
-                if let Some(event) = form {
-                    self.press(event, cx);
+                // Not sent while a press before it is not answered, its text is still to be told.
+                if form.is_some_and(|event| self.press(event, cx))
+                    && let Some(field) = self.fields.get_mut(key)
+                {
+                    field.typing = None;
+                    field.told = text;
                 }
             }
             InputEvent::Submit | InputEvent::Blur => self.tell_field(key, cx),
@@ -465,12 +477,16 @@ impl PluginView {
         self.changed(event, cx);
     }
 
-    /// A button, a row or a form: its event goes to the part, unless one pressed before is not answered yet.
-    pub(super) fn press(&mut self, event: Value, cx: &mut Context<Self>) {
-        if self.events.press(event) {
+    /// A button, a row or a form: its event goes to the part, unless one pressed before is not answered yet. Whether it
+    /// does.
+    pub(super) fn press(&mut self, event: Value, cx: &mut Context<Self>) -> bool {
+        let taken = self.events.press(event);
+        if taken {
+            Rc::make_mut(&mut self.state).press_sent();
             cx.emit(Said::Events);
         }
         cx.notify();
+        taken
     }
 
     /// A field, a tab, a box or a select changed, with the event of its `on-change`, if it has one.
@@ -500,7 +516,9 @@ impl PluginView {
                                 danger: matches!(style, ButtonStyle::Danger),
                                 event,
                             })),
-                            _ => self.press(event, cx),
+                            _ => {
+                                self.press(event, cx);
+                            }
                         }
                     }
                     Some(Press::Open(target)) => {
@@ -518,8 +536,10 @@ impl PluginView {
                 }
             }
             Act::PickTab(id, tab) => {
-                let event = Rc::make_mut(&mut self.state).pick_tab(tree, id, &tab);
-                self.changed(event, cx);
+                if self.state.tab(tree, id).as_ref() != Some(&tab) {
+                    let event = Rc::make_mut(&mut self.state).pick_tab(tree, id, &tab);
+                    self.changed(event, cx);
+                }
             }
             Act::Toggle(id) => {
                 Rc::make_mut(&mut self.state).toggle(tree, id);

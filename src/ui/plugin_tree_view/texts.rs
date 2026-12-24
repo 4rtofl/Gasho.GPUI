@@ -54,6 +54,15 @@ fn percent_decoded(text: &str) -> Vec<u8> {
     out
 }
 
+/// `text` on one line, with 「…」 where there are more: gpui, which cuts text short by its width, leaves its other lines
+/// under a clamp of one.
+fn first_line(text: &str) -> String {
+    match text.split_once('\n') {
+        Some((first, rest)) if !rest.trim().is_empty() => format!("{}…", first.trim_end()),
+        _ => text.trim_end().to_owned(),
+    }
+}
+
 /// Whether a view shows the image at `src`: one on the web, or one it holds itself.
 fn shown(src: &str) -> bool {
     let starts = |with: &str| {
@@ -159,12 +168,16 @@ impl Drawing {
                     TextStyle::Small => shown.tw_text_xs(),
                     TextStyle::Heading => shown.text_size(px(16.)).font_weight(FontWeight::SEMIBOLD),
                 };
-                let shown = shown.when_some(*max_lines, |b, n| b.line_clamp(n as usize));
+                let shown = shown.when_some(*max_lines, |b, n| b.line_clamp(n as usize).text_ellipsis());
+                let text = match max_lines {
+                    Some(1) => first_line(text),
+                    _ => text.clone(),
+                };
                 if *selectable {
-                    let piece = (self.picks(id)).text_in(Kind::Block, markdown_key(key), text.clone());
+                    let piece = (self.picks(id)).text_in(Kind::Block, markdown_key(key), text);
                     shown.cursor_text().child(piece).into_any_element()
                 } else {
-                    shown.child(text.clone()).into_any_element()
+                    shown.child(text).into_any_element()
                 }
             }
             Part::Markdown(text) => {
