@@ -7,11 +7,11 @@ use std::cmp::Ordering;
 use std::collections::HashSet;
 
 use gasho_gpui::plugin::{
-    ABSORBED_NOTE, CatalogPlugin, OLD_MAKE_NOTE, PluginCatalog, PluginDaemonState, PluginGenre, PluginInfo, PluginTab,
-    SettingKind, Tone, UpdateAll, UpdateTarget, WASM_API, WEB_PART_NOTE, api_supported, available, by_genre,
-    compare_versions, enabled_themes, filter_entries, genre_name, genre_of, installed, installed_builtin, monogram,
-    not_in_catalog, parse_number, permissions_text, plugin_entries, plugin_note, setting_text, setting_value,
-    status_of, step_number, tab_counts, update_targets, updates_of,
+    ABSORBED_NOTE, ABSORBED_PLUGINS, CatalogPlugin, OLD_MAKE_NOTE, PluginCatalog, PluginDaemonState, PluginGenre,
+    PluginInfo, PluginTab, SettingKind, Tone, UpdateAll, UpdateTarget, WASM_API, WEB_PART_NOTE, api_supported,
+    available, by_genre, compare_versions, enabled_themes, filter_entries, genre_name, genre_of, installed,
+    installed_builtin, monogram, not_in_catalog, parse_number, permissions_text, plugin_entries, plugin_note,
+    setting_text, setting_value, status_of, step_number, tab_counts, update_targets, updates_of,
 };
 use gasho_gpui::state::{ClientToHub, HubToClient, Machines};
 use serde_json::{Value, json};
@@ -1048,6 +1048,21 @@ fn a_plugin_of_the_old_make_says_once_that_it_is_to_be_updated() {
             [(other.to_owned(), Tone::Error)],
             "{manifest}"
         );
+    }
+}
+
+// 4rtofl/Gasho.GPUI#866 (1): the gasho-hub that runs none of the old make lists one with no part and no hash, and with why:
+// that is said once. Of one whose parts Gasho took in, which has no newer version, only that it is to be removed.
+#[test]
+fn what_a_gasho_hub_stopped_says_one_thing_to_do() {
+    let stopped = |id: &str| {
+        let info = info(json!({"id": id, "enabled": true, "values": {}, "error": OLD_MAKE_NOTE,
+            "manifest": {"id": id, "name": id, "version": "1.0.0", "api": "1.7"}}));
+        told(&info, None).0
+    };
+    assert_eq!(stopped("git"), [(OLD_MAKE_NOTE.to_owned(), Tone::Error)]);
+    for id in ABSORBED_PLUGINS {
+        assert_eq!(stopped(id), [(ABSORBED_NOTE.to_owned(), Tone::Warning)], "{id}");
     }
 }
 
