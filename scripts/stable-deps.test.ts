@@ -53,3 +53,10 @@ test("Gasho Canary runs the app parts with them", () => {
   const canary = linked(["--features", "canary"]);
   for (const name of WASM) assert.ok(canary.has(name), `Gasho Canary links ${name}`);
 });
+
+// 4rtofl/Gasho.GPUI#853's completion condition 5: neither has the Gasho Canary that runs in a page (docs/web-host.md).
+test("the Gasho Canary of a page is built without them", () => {
+  const page = linked(["--features", "canary", "--filter-platform", "wasm32-unknown-unknown"]);
+  assert.ok(page.has("gasho-gpui"));
+  for (const name of WASM) assert.ok(!page.has(name), `the page links ${name}`);
+});
