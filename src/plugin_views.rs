@@ -17,12 +17,17 @@ use std::collections::{BTreeMap, VecDeque};
 
 use serde_json::{Map, Value, json};
 
-use crate::plugin::{Contribution, PartKind, PluginDaemonState, PluginInfo, SettingKind};
+use crate::plugin::{Contribution, OnMachines, PartKind, PluginDaemonState, PluginInfo, SettingKind};
 use crate::state::MachineInfo;
 
 /// The places a plugin's views can show in, as gasho-plugin.json `wasm.contributes` names them, with the place's slot
 /// (`view-context.slot`) and the part it belongs to (what draws it when its `parts` are left out).
-pub const PLACES: &[(&str, &str, PartKind)] = &[("answerSelection", "answer-selection", PartKind::Daemon)];
+pub const PLACES: &[(&str, &str, PartKind)] = &[
+    ("answerSelection", "answer-selection", PartKind::Daemon),
+    ("page", "page", PartKind::Hub),
+    ("pagePanel", "page-panel", PartKind::Hub),
+    ("settings", "settings", PartKind::Hub),
+];
 
 /// What can draw a view.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,16 +104,42 @@ pub fn sources(
 /// The working server whose daemon part (its component) draws: `machine`, while it runs there; with none, the first
 /// connected one that runs it.
 fn daemon_machine(info: &PluginInfo, machines: &[MachineInfo], machine: Option<&str>) -> Option<String> {
-    machines
-        .iter()
-        .filter(|m| m.connected && machine.is_none_or(|of| of == m.id))
-        .map(|m| m.id.as_str())
-        .find(|id| {
-            info.daemon
-                .get(*id)
-                .is_some_and(|d| d.wasm && d.state == PluginDaemonState::Running)
-        })
+    daemon_machines(info, machines)
+        .find(|id| machine.is_none_or(|of| of == *id))
         .map(str::to_owned)
+}
+
+/// The working servers connected that run `info`'s daemon part (its component), in their order.
+fn daemon_machines<'a>(info: &'a PluginInfo, machines: &'a [MachineInfo]) -> impl Iterator<Item = &'a str> {
+    (machines.iter().filter(|m| m.connected))
+        .map(|m| m.id.as_str())
+        .filter(move |id| (info.daemon.get(*id)).is_some_and(|d| d.wasm && d.state == PluginDaemonState::Running))
+}
+
+/// How many views a contribution that belongs to no working server (a page, a page's panel, a plugin's settings) is
+/// drawn as.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DrawnOn {
+    /// One, of no working server: by the hub part, by the app part, or by none, which it says itself.
+    Once,
+    /// By the daemon part on the working servers `machines`, which run it: on `each`, or on the one of them picked.
+    Machines { machines: Vec<String>, each: bool },
+}
+
+/// Where `contribution` is drawn as the parts stand: by the first of them that can ([`sources`]).
+pub fn drawn_on(
+    info: &PluginInfo,
+    contribution: &Contribution,
+    place_part: PartKind,
+    machines: &[MachineInfo],
+) -> DrawnOn {
+    match sources(info, contribution, place_part, true, machines, None).first() {
+        Some(Source::Daemon(_)) => DrawnOn::Machines {
+            machines: daemon_machines(info, machines).map(str::to_owned).collect(),
+            each: contribution.machines == Some(OnMachines::Each),
+        },
+        _ => DrawnOn::Once,
+    }
 }
 
 /// Why none of the parts of a view for `machine` can draw it, as [`sources`] found none: what is wrong with its daemon
@@ -188,12 +219,18 @@ pub fn contributed(plugins: &[PluginInfo], place: &str, wasm_on: bool) -> Vec<Co
     plugins
         .iter()
         .filter(|p| p.enabled)
-        .filter_map(|p| Some((p, p.manifest.wasm.as_ref()?.contributes.get(place)?)))
-        .flat_map(|(p, list)| {
-            list.iter().map(|c| Contributed {
+        .filter_map(|p| Some((p, p.manifest.wasm.as_ref()?)))
+        .filter_map(|(p, wasm)| Some((p, wasm, wasm.contributes.get(place)?)))
+        .flat_map(|(p, wasm, list)| {
+            // The hub part's places are the daemon part's of a plugin with none.
+            let place_part = match place_part {
+                PartKind::Hub if wasm.hub.is_none() => PartKind::Daemon,
+                part => *part,
+            };
+            list.iter().map(move |c| Contributed {
                 plugin: p.id.clone(),
                 contribution: c.clone(),
-                place_part: *place_part,
+                place_part,
             })
         })
         .collect()
@@ -280,6 +317,10 @@ pub enum ViewFor {
     /// The whole of Gasho: a page, a tile of the home, a plugin's settings.
     #[default]
     Gasho,
+    /// So is it, drawn by the daemon part on `machine` ([`DrawnOn::Machines`]).
+    On {
+        machine: String,
+    },
     Session {
         machine: String,
         session_id: String,
@@ -296,7 +337,7 @@ impl ViewFor {
     pub fn machine(&self) -> Option<&str> {
         match self {
             Self::Gasho => None,
-            Self::Session { machine, .. } | Self::Worktree { machine, .. } => Some(machine),
+            Self::On { machine } | Self::Session { machine, .. } | Self::Worktree { machine, .. } => Some(machine),
         }
     }
 }
@@ -350,7 +391,7 @@ impl ViewOpen {
             v["params"] = json!(self.params);
         }
         match &self.view_for {
-            ViewFor::Gasho => {}
+            ViewFor::Gasho | ViewFor::On { .. } => {}
             ViewFor::Session { session_id, .. } => v["sessionId"] = session_id.clone().into(),
             ViewFor::Worktree { path, .. } => v["worktree"] = path.clone().into(),
         }
@@ -374,6 +415,24 @@ impl ViewOpen {
         }
         v
     }
+}
+
+/// A page of a plugin open on the screen, with the panel beside it: back and forward go over them with what each was
+/// opened with, as gasho-web's `#/plugin/<plugin>/<page>`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PagePlace {
+    pub plugin: String,
+    /// The contribution's id (`contributes.page`).
+    pub page: String,
+    pub params: BTreeMap<String, String>,
+    pub panel: Option<PagePanel>,
+}
+
+/// The panel open beside a plugin's page (`contributes.pagePanel`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PagePanel {
+    pub id: String,
+    pub params: BTreeMap<String, String>,
 }
 
 /// What a view is told apart from the others open by: the same plugin's same contribution, for the same thing and with

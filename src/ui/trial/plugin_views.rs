@@ -6,10 +6,11 @@
 //! parts that draw them.
 
 use gasho_gpui::state::HubToClient;
-use gpui::{App, Context, Entity, IntoElement, Pixels, Point, Window};
+use gpui::{AnyElement, App, Context, Entity, IntoElement, Pixels, Point, Window};
 
 use super::super::input::TextInput;
-use super::super::{Root, Screen, plugin_view};
+use super::super::sidebar::items::Item;
+use super::super::{Live, Root, Screen, plugin_view};
 
 /// The views of plugins of plugin API 2 (wasm-plugins, 4rtofl/Gasho.Epic#1177), and the app parts that draw them
 /// (`ui/plugin_view.rs`).
@@ -59,6 +60,7 @@ pub(in crate::ui) fn follow_plugin_views(root: &Root, cx: &mut Context<Root>) {
         views.forget_rooms(cx);
     }
     root.follow_bubble(cx);
+    root.follow_plugin_pages(cx);
 }
 
 /// What draws the views, over [`Root`].
@@ -94,4 +96,33 @@ pub(in crate::ui) fn plugin_view_focus_lost(root: &Root, window: &mut Window, cx
 /// Brings the control of a view with the focus into view.
 pub(in crate::ui) fn reveal_in_plugin_views(root: &Root, window: &Window, cx: &App) {
     root.reveal_in_plugin_view(window, cx);
+}
+
+/// The plugin's page open, with the panel beside it, `width` wide.
+pub(in crate::ui) fn plugin_page(root: &Root, width: f32, window: &Window, cx: &Context<Root>) -> AnyElement {
+    plugin_view::pages::render(root, width, window, cx)
+}
+
+/// The heading of the panel that takes the place of a plugin's page in a narrow window, for the top bar.
+pub(in crate::ui) fn plugin_panel_bar(root: &Root, cx: &Context<Root>) -> Option<AnyElement> {
+    plugin_view::pages::panel_bar(root, cx)
+}
+
+/// The sidebar's items that open the plugins' pages.
+pub(in crate::ui) fn plugin_page_items(live: &Live) -> Vec<Item> {
+    plugin_view::pages::sidebar_items(live)
+}
+
+/// The view of the settings of the plugin whose detail is open.
+pub(in crate::ui) fn plugin_settings(live: &Live, cx: &Context<Root>) -> Option<AnyElement> {
+    plugin_view::pages::settings(live, cx)
+}
+
+/// The text fields of [`plugin_settings`].
+pub(in crate::ui) fn plugin_settings_fields(root: &Root) -> impl Iterator<Item = &Entity<TextInput>> {
+    let live = match &root.screen {
+        Screen::Connected(live) => Some(live),
+        _ => None,
+    };
+    (live.into_iter()).flat_map(|live| plugin_view::pages::settings_fields(live))
 }

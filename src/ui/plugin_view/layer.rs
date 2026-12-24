@@ -9,6 +9,7 @@ use gpui::{AnyElement, Context, Entity, IntoElement, Render, WeakEntity, Window,
 
 use super::super::parts::drawn_at;
 use super::super::{Root, Screen};
+use super::pages;
 use super::view::{PluginView, fitted};
 
 pub(in crate::ui) struct Layer {
@@ -36,9 +37,10 @@ impl Render for Layer {
         let mut placed: Vec<Entity<PluginView>> = views.all().cloned().collect();
         placed.sort_by_key(Entity::entity_id);
         let rooms: Vec<_> = placed.iter().map(|view| in_room(view, cx)).collect();
+        let pages = pages::in_rooms(views, &root, cx);
         let bubble = views.bubble.render(views, &root, window, cx);
         let toasts = views.toasts.render();
-        layer.children(rooms).children(bubble).children(toasts)
+        layer.children(rooms).children(pages).children(bubble).children(toasts)
     }
 }
 

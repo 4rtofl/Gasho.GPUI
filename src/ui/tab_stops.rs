@@ -810,6 +810,10 @@ impl Root {
 
 /// Whether Tab goes among the controls of the screen at `route`, its fields among them, as a browser's.
 pub(super) fn tabs_controls(route: &Route) -> bool {
+    #[cfg(feature = "canary")]
+    if matches!(route, Route::Plugin(_)) {
+        return true;
+    }
     matches!(
         route,
         Route::Settings

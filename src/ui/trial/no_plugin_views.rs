@@ -5,10 +5,11 @@
 //! No wasm-plugins, in Gasho.
 
 use gasho_gpui::state::HubToClient;
-use gpui::{App, Context, Empty, Entity, Pixels, Point, Window};
+use gpui::{AnyElement, App, Context, Empty, Entity, Pixels, Point, Window};
 
-use super::super::Root;
 use super::super::input::TextInput;
+use super::super::sidebar::items::Item;
+use super::super::{Live, Root};
 
 /// No plugin's view of plugin API 2 is drawn, and no app part runs (no wasm-plugins): nothing is kept for them.
 #[derive(Default)]
@@ -70,3 +71,20 @@ pub(in crate::ui) fn plugin_view_focus_lost(_: &Root, _: &mut Window, _: &mut Co
 }
 
 pub(in crate::ui) fn reveal_in_plugin_views(_: &Root, _: &Window, _: &App) {}
+
+/// No page of a plugin's: no panel beside one, no item in the sidebar, and no view of a plugin's settings.
+pub(in crate::ui) fn plugin_panel_bar(_: &Root, _: &Context<Root>) -> Option<AnyElement> {
+    None
+}
+
+pub(in crate::ui) fn plugin_page_items(_: &Live) -> Vec<Item> {
+    Vec::new()
+}
+
+pub(in crate::ui) fn plugin_settings(_: &Live, _: &Context<Root>) -> Option<AnyElement> {
+    None
+}
+
+pub(in crate::ui) fn plugin_settings_fields(_: &Root) -> impl Iterator<Item = &Entity<TextInput>> {
+    std::iter::empty()
+}

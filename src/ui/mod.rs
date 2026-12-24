@@ -269,6 +269,9 @@ pub enum Route {
     Settings,
     /// The accounts on a screen of their own, which a narrow window's drawer opens (gasho-web's `#/accounts`).
     Accounts,
+    /// A page of a plugin of plugin API 2 (wasm-plugins), with the panel beside it.
+    #[cfg(feature = "canary")]
+    Plugin(gasho_gpui::plugin_views::PagePlace),
 }
 
 impl Route {
@@ -5840,6 +5843,8 @@ impl Render for Root {
             }
             #[cfg(feature = "just-chat")]
             (Route::JustChat, _, _) => just_chat::render(self, live, f32::from(window.viewport_size().width), cx),
+            #[cfg(feature = "canary")]
+            (Route::Plugin(_), _, _) => trial::plugin_page(self, main_width, window, cx),
             (Route::Settings, _, _) => settings::render(&self.settings_page(live), cx),
             (Route::Accounts, _, _) => accounts::render_page(self, live, self.sidebar.narrow, cx),
             (Route::Home | Route::Session { .. }, _, _) => {
@@ -5993,6 +5998,8 @@ fn route_worktree_key(live: &Live) -> Option<Option<String>> {
         }
         #[cfg(feature = "just-chat")]
         Route::JustChat => Some(None),
+        #[cfg(feature = "canary")]
+        Route::Plugin(_) => Some(None),
     }
 }
 
@@ -6930,6 +6937,9 @@ impl Root {
         if let Some(heading) = self.panel_alone().then(|| self.panel_bar(cx)).flatten() {
             return sidebar::TopBar::Panel(heading);
         }
+        if let Some(heading) = trial::plugin_panel_bar(self, cx) {
+            return sidebar::TopBar::Panel(heading);
+        }
         match live.open_session() {
             Some((machine, session)) if matches!(live.route, Route::Session { .. }) && session.managed => {
                 sidebar::TopBar::Session {
@@ -6992,6 +7002,7 @@ impl Root {
         self.form_fields()
             .chain(trial::sidebar_field(&self.sidebar))
             .chain(trial::plugin_view_fields(self).filter(move |_| unobscured))
+            .chain(trial::plugin_settings_fields(self).filter(move |_| self.palette.is_none()))
             .chain(self.accounts.inputs().filter(move |_| unobscured))
             .chain(unobscured.then(|| self.panel_file_input()).flatten())
             .chain(

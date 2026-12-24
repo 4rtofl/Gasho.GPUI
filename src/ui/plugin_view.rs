@@ -30,6 +30,7 @@
 
 mod bubble;
 mod layer;
+pub(super) mod pages;
 mod screen;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
@@ -94,6 +95,7 @@ pub(super) struct Views {
     opened: u64,
     apps: app::Apps,
     bubble: bubble::Bubble,
+    pages: pages::Pages,
     toasts: screen::Toasts,
     layer: Option<Entity<Layer>>,
 }
@@ -114,7 +116,9 @@ impl Views {
 
     /// Whether a view open, or the bubble, has the focus.
     pub(super) fn focused(&self, window: &Window, cx: &App) -> bool {
-        self.bubble.focused(window, cx) || self.all().any(|view| view.read(cx).focused(window, cx))
+        self.bubble.focused(window, cx)
+            || self.pages.focused(window)
+            || self.all().any(|view| view.read(cx).focused(window, cx))
     }
 
     /// What draws the views over [`Root`], once one was opened.
@@ -132,6 +136,7 @@ impl Views {
         for view in self.all() {
             view.read(cx).room.forget();
         }
+        self.pages.forget_rooms();
     }
 }
 
@@ -477,6 +482,7 @@ impl Root {
     /// that had none, goes to one that does.
     pub(super) fn plugin_views_changed(&mut self, cx: &mut Context<Self>) {
         let started_again = self.app_parts_changed();
+        self.plugin_pages_changed(cx);
         let Some(live) = self.live_mut() else { return };
         let views: Vec<_> = live.plugin_views.all().cloned().collect();
         for view in views {
@@ -599,7 +605,8 @@ impl Root {
         }
     }
 
-    /// Esc: closes the list open in the view that has the keys, or else the bubble. Whether it did.
+    /// Esc: closes the list open in the view that has the keys, or else the bubble, or the panel beside a plugin's page.
+    /// Whether it did.
     pub(super) fn escape_plugin_views(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
         let Some(views) = self.plugin_views() else {
             return false;
@@ -608,7 +615,9 @@ impl Root {
         let keyed = (views.all().find(|view| view.read(cx).focused(window, cx)))
             .or(bubble)
             .cloned();
-        keyed.is_some_and(|view| view.update(cx, |view, cx| view.close_inner(cx))) || self.close_bubble(cx)
+        keyed.is_some_and(|view| view.update(cx, |view, cx| view.close_inner(cx)))
+            || self.close_bubble(cx)
+            || (!self.keys_owned() && self.close_page_panel(cx))
     }
 
     /// What had the keys in a view is no longer drawn (a button its new tree has not): the view around it takes them.

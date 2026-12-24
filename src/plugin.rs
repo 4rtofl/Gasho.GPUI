@@ -126,6 +126,21 @@ pub struct Contribution {
     /// The parts that draw it, in the order an app tries them; none: the part its place belongs to.
     #[serde(default)]
     pub parts: Option<Vec<PartKind>>,
+    /// Where its daemon part draws it, of a page, a page's panel, a plugin's settings or a tile of the home; none: as
+    /// [`OnMachines::Pick`].
+    #[serde(default)]
+    pub machines: Option<OnMachines>,
+}
+
+/// The working servers a view of no working server's is drawn on, by its daemon part.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OnMachines {
+    /// Each that runs the part, one view under another.
+    Each,
+    /// One of them, which the person picks; so is a way a newer Gasho has.
+    #[serde(other)]
+    Pick,
 }
 
 /// The parts of plugin API 2 of a plugin (gasho-plugin.json `wasm`, `PluginWasmSpec`).
