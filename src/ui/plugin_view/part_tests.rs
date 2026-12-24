@@ -98,21 +98,9 @@ fn click(root: &Entity<Root>, at: Bounds<Pixels>, cx: &mut VisualTestContext) {
 fn a_view_s_markdown_is_drawn_as_a_reply_is_with_no_session_open() {
     let (written, mut app) = written();
     let (root, cx, sent) = window(&mut app);
-    root.update(cx, |root, cx| {
-        root.live_mut().unwrap().detail = None;
-        cx.notify();
-    });
     let markdown =
         "# 見出し\n\n- 一つめ\n- [続き](https://a.example/next)\n\n|列|\n|---|\n|セル|\n\n```rust\nfn main() {}\n```";
-    // Beside the screen, as a page is: the bubble goes with its session.
-    let view = opened(&root, "p", cx);
-    draws(
-        &root,
-        &sent().unwrap(),
-        of(&[part("m", "markdown", json!(markdown))]),
-        cx,
-    );
-    place(&root, &view, cx);
+    let view = showing(&root, &sent, of(&[part("m", "markdown", json!(markdown))]), cx);
     for piece in ["見出し", "一つめ", "続き", "列", "セル", "fn main() {}"] {
         assert!(written.drew(piece), "{piece}");
     }
@@ -124,7 +112,6 @@ fn a_view_s_markdown_is_drawn_as_a_reply_is_with_no_session_open() {
     let copied = cx.read_from_clipboard().and_then(|item| item.text());
     assert_eq!(copied.as_deref(), Some("fn main() {}"));
     // Its text is picked out with the mouse, as a reply's.
-    place(&root, &view, cx);
     let picks = view.read_with(cx, |view, _| view.kept.picks.clone());
     let at = |text: &str, byte: usize| picks.place_in(text, byte).unwrap_or_else(|| panic!("{text} is drawn"));
     let (from, to) = (at("見出し", 0), at("見出し", "見出し".len()));
@@ -135,6 +122,27 @@ fn a_view_s_markdown_is_drawn_as_a_reply_is_with_no_session_open() {
         root.read_with(cx, |root, cx| root.picked_text(cx)).as_deref(),
         Some("見出し")
     );
+
+    // Beside a screen of no session, as a page is: the bubble goes with its session.
+    root.update(cx, |root, cx| {
+        root.live_mut().unwrap().detail = None;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    while sent().is_some() {}
+    let page = opened(&root, "q", cx);
+    let markdown = "# ページ\n\n- 項目\n\n```rust\nlet a = 1;\n```";
+    draws(
+        &root,
+        &sent().unwrap(),
+        of(&[part("m", "markdown", json!(markdown))]),
+        cx,
+    );
+    place(&root, &page, cx);
+    for piece in ["ページ", "項目", "let a = 1;"] {
+        assert!(written.drew(piece), "{piece}");
+    }
+    assert!(!written.drew("# ページ") && !written.drew("```rust"));
 }
 
 /// A Markdown that takes long to read is shown as it is written meanwhile, and so is one given in its place.
