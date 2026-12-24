@@ -87,7 +87,7 @@ use gasho_gpui::state::{ClientToHub, HubToClient};
 use gpui::{App, AppContext, Context, Entity, FocusHandle, KeyDownEvent, Subscription, Window};
 use serde_json::{Value, json};
 
-use super::dialogs::Dialog;
+use super::dialogs::{Dialog, PluginButtonAsk};
 use super::input::TextInput;
 use super::tab_stops::round_until;
 use super::{Live, Root, Screen, focus_ring};
@@ -616,7 +616,8 @@ impl Root {
                     .live_mut()
                     .is_some_and(|live| live.plugin_views.get(&instance).is_some())
                 {
-                    self.open_dialog(Dialog::PluginButton(asked.clone()), cx);
+                    let over = self.over_plugin_detail();
+                    self.open_dialog(Dialog::PluginButton(PluginButtonAsk { over, ..asked.clone() }), cx);
                 }
             }
             Said::AskGone => self.plugin_question_gone(&instance, cx),
@@ -633,6 +634,8 @@ impl Root {
     fn plugin_question_gone(&mut self, instance: &str, cx: &mut Context<Self>) {
         if let Some(live) = self.live_mut()
             && matches!(&live.dialog, Some(Dialog::PluginButton(asked)) if asked.instance == instance)
+            && !self.back_to_plugin_detail(cx)
+            && let Some(live) = self.live_mut()
         {
             live.dialog = None;
             cx.notify();

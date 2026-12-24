@@ -1145,6 +1145,7 @@ impl PluginView {
             danger,
             since: cx.background_executor().now(),
             early: Rc::default(),
+            over: None,
         }));
     }
 

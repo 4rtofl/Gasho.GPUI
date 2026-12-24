@@ -5956,6 +5956,7 @@ impl Render for Root {
             )
         });
         let turn_sheet = session_pages::turn_sheet(live, &self.inputs[PAGE_QUERY], &self.parts.root_motion, window, cx);
+        let desktop = window.viewport_size().width >= px(plugins_grid::DESKTOP);
         let modal = match (&live.dialog, live.launcher_at(LaunchPlacement::Modal)) {
             (Some(dialogs::Dialog::ClonePalette(d)), _) => Some(clone_palette::render(
                 live,
@@ -5965,13 +5966,9 @@ impl Render for Root {
                 &self.parts.modal_motion,
                 cx,
             )),
-            (Some(dialogs::Dialog::PluginDetail(id)), _) => Some(plugins_grid::detail(
-                live,
-                &self.plugins,
-                id,
-                window.viewport_size().width >= px(plugins_grid::DESKTOP),
-                cx,
-            )),
+            (Some(dialogs::Dialog::PluginDetail(id)), _) => {
+                Some(plugins_grid::detail(live, &self.plugins, id, desktop, cx))
+            }
             (Some(dialog), _) => Some(dialogs::render(
                 live,
                 dialog,
@@ -5991,6 +5988,8 @@ impl Render for Root {
             )),
             (None, None) => None,
         };
+        let under_modal = (live.dialog.as_ref().and_then(dialogs::Dialog::over_detail))
+            .map(|id| plugins_grid::detail(live, &self.plugins, id, desktop, cx));
         let menu = self.menu.as_ref().map(|menu| dialogs::render_menu(live, menu, cx));
         // Before the sidebar, whose filter menu is deferred after it.
         let page = page.when(
@@ -6013,6 +6012,7 @@ impl Render for Root {
             )
             .child(main);
         page.children(turn_sheet)
+            .children(under_modal)
             .children(modal)
             .children(menu)
             .children(palette)
