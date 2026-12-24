@@ -74,8 +74,9 @@ fn the_clock_and_what_is_kept_are_told_to_a_gasho_hub_of_2_2_alone() {
         opened(&root, "p", cx);
         sent().unwrap()
     };
-    let names = |app: &Value| app.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
-    assert_eq!(names(app_of(&old)), ["kind", "narrow", "revision", "settings"]);
+    let mut names: Vec<_> = app_of(&old).as_object().unwrap().keys().cloned().collect();
+    names.sort();
+    assert_eq!(names, ["kind", "narrow", "revision", "settings"]);
 
     let mut app = TestAppContext::single();
     let (root, cx, sent) = told(&mut app, "2.10", &path);

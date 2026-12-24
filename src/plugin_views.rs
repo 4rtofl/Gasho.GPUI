@@ -619,9 +619,104 @@ pub enum ScreenAction {
     OpenUrl(String),
     Toast(String),
     CopyText(String),
+    // Since plugin API 2.2.
+    /// A session with a panel of the plugin's beside it.
+    OpenSessionPanel {
+        machine: String,
+        session_id: String,
+        panel: String,
+        params: BTreeMap<String, String>,
+    },
+    /// In the place of the plugin's page open.
+    ReplacePage {
+        page: String,
+        params: BTreeMap<String, String>,
+    },
+    /// In the place of the plugin's screen of that worktree open.
+    ReplaceWorktreeView {
+        machine: String,
+        path: String,
+        view: String,
+        params: BTreeMap<String, String>,
+    },
+    /// A screen of Gasho's own, by its name.
+    OpenGasho(String),
+    /// Keeps `value` on this device under `name` for the plugin, or forgets it without one.
+    Keep {
+        name: String,
+        value: Option<String>,
+    },
+    Notify(Notice),
+    /// Ends the shell of a terminal the plugin shows.
+    EndTerminal {
+        machine: String,
+        session_id: String,
+    },
+    /// Sends a message to a session, as the person's own.
+    SendInput {
+        machine: String,
+        session_id: String,
+        text: String,
+    },
+}
+
+/// What a plugin tells the person (`notify`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notice {
+    pub message: String,
+    pub tone: Tone,
+    /// Under the message.
+    pub detail: Option<String>,
+    pub button: Option<NoticeButton>,
+}
+
+/// A notice's button, which does `action` in the view the notice is of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoticeButton {
+    pub label: String,
+    pub action: String,
+}
+
+/// What a notice is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    Info,
+    Success,
+    Warning,
+    Error,
+}
+
+/// What an action that goes to another place is about: not done once the person went to another themselves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Moves {
+    /// The page, whatever panel is beside it.
+    Page,
+    /// The panel open too.
+    Panel,
 }
 
 impl ScreenAction {
+    /// None for one that leaves the person where they are.
+    pub fn moves(&self) -> Option<Moves> {
+        match self {
+            Self::OpenPanel { .. } | Self::ClosePanel => Some(Moves::Panel),
+            Self::OpenPage { .. }
+            | Self::ReplacePage { .. }
+            | Self::OpenSession { .. }
+            | Self::OpenSessionPanel { .. }
+            | Self::OpenWorktreeView { .. }
+            | Self::ReplaceWorktreeView { .. }
+            | Self::OpenGasho(_) => Some(Moves::Page),
+            Self::OpenUrl(_)
+            | Self::Toast(_)
+            | Self::CopyText(_)
+            | Self::Keep { .. }
+            | Self::Notify(_)
+            | Self::EndTerminal { .. }
+            | Self::SendInput { .. } => None,
+        }
+    }
+
     /// None for one this app does not know (a newer plugin API's).
     pub fn from_json(v: &Value) -> Option<Self> {
         let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
@@ -654,6 +749,53 @@ impl ScreenAction {
             "open-url" => Self::OpenUrl(s("url")),
             "toast" => Self::Toast(s("message")),
             "copy-text" => Self::CopyText(s("text")),
+            "open-session-panel" => Self::OpenSessionPanel {
+                machine: s("machine"),
+                session_id: s("sessionId"),
+                panel: s("panel"),
+                params: params(),
+            },
+            "replace-page" => Self::ReplacePage {
+                page: s("page"),
+                params: params(),
+            },
+            "replace-worktree-view" => Self::ReplaceWorktreeView {
+                machine: s("machine"),
+                path: s("path"),
+                view: s("view"),
+                params: params(),
+            },
+            "open-gasho" => Self::OpenGasho(s("name")),
+            "keep" => Self::Keep {
+                name: s("name"),
+                value: v.get("value").and_then(Value::as_str).map(str::to_owned),
+            },
+            "notify" => Self::Notify(Notice {
+                message: s("message"),
+                tone: match v.get("tone").and_then(Value::as_str) {
+                    Some("success") => Tone::Success,
+                    Some("warning") => Tone::Warning,
+                    Some("error") => Tone::Error,
+                    _ => Tone::Info,
+                },
+                detail: v.get("detail").and_then(Value::as_str).map(str::to_owned),
+                button: v.get("action").filter(|action| action.is_object()).map(|action| {
+                    let s = |k: &str| action.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
+                    NoticeButton {
+                        label: s("label"),
+                        action: s("action"),
+                    }
+                }),
+            }),
+            "end-terminal" => Self::EndTerminal {
+                machine: s("machine"),
+                session_id: s("sessionId"),
+            },
+            "send-input" => Self::SendInput {
+                machine: s("machine"),
+                session_id: s("sessionId"),
+                text: s("text"),
+            },
             _ => return None,
         })
     }

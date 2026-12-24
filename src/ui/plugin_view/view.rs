@@ -80,6 +80,8 @@ pub(in crate::ui) struct PluginView {
     renders: Renders,
     pub(super) events: Events,
     pub(super) tree: Option<Tree>,
+    /// The revision of the parts its tree is of; 0 before it has one.
+    pub(super) revision: u32,
     /// Why it could not be drawn (again), or what was done in it failed: under its tree, while it has one.
     pub(super) trouble: Option<String>,
     state: ViewState,
@@ -121,6 +123,7 @@ impl PluginView {
             renders: Renders::default(),
             events: Events::default(),
             tree: None,
+            revision: 0,
             trouble: None,
             state: ViewState::default(),
             fields: HashMap::new(),
@@ -151,6 +154,12 @@ impl PluginView {
             }
             _ => false,
         }
+    }
+
+    /// Whether its part is told what changes of the app while it is open: one of the first parts is told as it is made
+    /// alone.
+    pub(super) fn told_later(&self) -> bool {
+        self.revision != 1 && self.parts.current() != Some(&Source::App)
     }
 
     /// `parts` draw it from now on; none of them, and why.

@@ -278,16 +278,21 @@ impl Root {
     pub(super) fn ask_session_list(&mut self, cx: &mut Context<Self>) {
         let narrow = self.sidebar.narrow;
         let request_id = self.request_id();
+        let of = self.live_mut().and_then(|live| live.plugin_views.list.of.clone());
+        let Some(of) = of else { return };
+        let mut app = plugin_views::app_context(narrow, &of.settings);
+        if let Some(told) = self.plugin_told(&of.plugin) {
+            told.tell(&mut app);
+        }
         let Some(live) = self.live_mut() else { return };
         let list = &mut live.plugin_views.list;
-        let Some(of) = list.of.clone() else { return };
         let Some(n) = list.renders.ask() else { return };
         list.asked = Some((request_id.clone(), n));
         let sent = live.send(&ClientToHub::PluginViewContributions {
             request_id: request_id.clone(),
             plugin: of.plugin,
             place: PLACE.to_owned(),
-            app: plugin_views::app_context(narrow, &of.settings),
+            app,
         });
         if sent.is_err() {
             // Not connected: it is asked for as the connection comes.
@@ -401,6 +406,7 @@ impl Root {
         }
         let request_id = self.request_id();
         self.sidebar.move_error = None;
+        self.plugin_event_from_here(&request_id, 0);
         let Some(live) = self.live_mut() else { return };
         let Some(plugin) = live.plugin_views.list.of.as_ref().map(|of| of.plugin.clone()) else {
             return;
@@ -442,6 +448,10 @@ impl Root {
         let Some(at) = (list.moves.iter()).position(|moved| moved.request_id == request_id && !moved.taken) else {
             return false;
         };
+        if said.is_err() {
+            live.plugin_views.origins.forget(request_id);
+        }
+        let list = &mut live.plugin_views.list;
         match said {
             Ok(actions) => {
                 list.moves[at].taken = true;
@@ -450,7 +460,12 @@ impl Root {
                     slot: PLACE.to_owned(),
                     ..ViewOpen::default()
                 };
-                self.do_on_screen(&ViewKey::new(&plugin, &from), &actions, cx);
+                if self.plugin_asks(&ViewKey::new(&plugin, &from), request_id, Some(0), &actions, cx) {
+                    self.tell_plugin_views(&plugin, None, cx);
+                }
+                if let Some(live) = self.live_mut() {
+                    live.plugin_views.origins.forget(request_id);
+                }
                 self.ask_session_list(cx);
             }
             Err(why) => {

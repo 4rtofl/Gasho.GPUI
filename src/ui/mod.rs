@@ -3316,6 +3316,7 @@ impl Root {
                     HubToClient::PluginViewTree { .. }
                         | HubToClient::PluginViewResult { .. }
                         | HubToClient::PluginViewInvalidate { .. }
+                        | HubToClient::PluginViewScreen { .. }
                         | HubToClient::PluginViewRefresh { .. }
                 ) {
                     trial::plugin_view_message(self, &message, cx);
@@ -9520,6 +9521,7 @@ mod tests {
                             reactions_last: None,
                             session_header_hidden: false,
                             ctrl_enter_send: false,
+                            plugin_kept: Default::default(),
                         },
                     )
                     .unwrap();
