@@ -8,17 +8,46 @@
 
 use crate::ui::theme::{NEUTRAL_300, SURFACE, alpha, overlay};
 use egpui::OTPInput;
+use std::rc::Rc;
+
 use gasho_gpui::hub::code_chars;
-use gpui::{AnyElement, Context, Entity, FontWeight, Hsla, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, Context, Entity, FontWeight, Hsla, MouseButton, Window, div, prelude::*, px};
 
 use super::anim::HoverColorsExt;
 use super::icons::icon;
+use super::input::TextInput;
 use super::tab_stops::focusable;
 use super::theme::{
     BACKGROUND, DESTRUCTIVE, FOREGROUND, MONO, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_2XL, RADIUS_LG, RADIUS_MD, TwText,
     border, border_hover, button, quiet_button,
 };
-use super::{CODE_GROUPS, NAME, Root, Screen, URL};
+use super::touch::{ScrollsDown as _, menu};
+use super::{CODE_GROUPS, NAME, Root, Screen, URL, touch};
+
+/// gasho-hub's own port on this machine: what a person running everything on one machine pairs with.
+const DEFAULT_SERVER: &str = "http://localhost:7742";
+/// What a server's URL looks like, as Gasho.Mobile's registration shows it: an address in a Tailscale network.
+const SAMPLE_SERVER: &str = "http://100.64.0.1:7742";
+
+/// The field of the server's URL, holding the one `saved`. With none, it holds this machine's; on a device used by touch,
+/// which runs no gasho-hub, nothing, under a sample.
+pub(super) fn server_field(saved: Option<&str>, cx: &mut Context<TextInput>) -> TextInput {
+    let (first, sample) = if touch::on() {
+        ("", SAMPLE_SERVER)
+    } else {
+        (DEFAULT_SERVER, DEFAULT_SERVER)
+    };
+    TextInput::new(false, saved.unwrap_or(first), sample, cx).tab_stop()
+}
+
+/// Whether the registration's form shows that field from the start: where it holds nothing, for want of a server `saved`
+/// or as the one saved is empty (as the sample app of Gasho.iOS left it).
+pub(super) fn asks_server(saved: Option<&str>) -> bool {
+    touch::on() && saved.is_none_or(|server| server.trim().is_empty())
+}
+
+/// Said on a device used by touch where the server allows no connection from its network (`hub::shuts_out`).
+pub(super) const SHUT_OUT: &str = "この端末のネットワークからの接続を、Gasho サーバーが許していません。サーバーの設定（GASHO_ALLOW_NETS）を確かめるか、https:// の URL を使ってください。";
 
 /// The boxes of a registration code, a character each (gasho-web's `components/ui/otp-input.tsx`, EasyUI's OTP Input
 /// changed for Gasho's codes): the characters of the Gasho server's `codeAlphabet` alone, in capitals, a "-" between
@@ -66,9 +95,7 @@ pub(super) fn code_input(window: &mut Window, cx: &mut Context<Root>) -> Entity<
                 typed.update(cx, |_, cx| cx.notify()).ok();
             })
             .on_complete(move |_, window, cx| {
-                filled
-                    .update(cx, |this, cx| window.focus(&this.focus(NAME, cx), cx))
-                    .ok();
+                filled.update(cx, |this, cx| this.code_filled(window, cx)).ok();
             })
             .on_submit(move |_, _, cx| {
                 root.update(cx, |this, cx| this.pair(cx)).ok();
@@ -76,8 +103,32 @@ pub(super) fn code_input(window: &mut Window, cx: &mut Context<Root>) -> Entity<
     })
 }
 
+impl Root {
+    /// The registration code is whole: the name is typed next.
+    fn code_filled(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Typed on into it: the keyboard of a device used by touch stays.
+        self.inputs[NAME].update(cx, |name, _| name.set_touched(true));
+        window.focus(&self.focus(NAME, cx), cx);
+    }
+
+    /// Fills the boxes of the registration code from the first with that in `text`, as a paste by the keys does.
+    fn paste_code(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let length = CODE_GROUPS.iter().sum();
+        let pasted: String = code_chars(text).chars().take(length).collect();
+        let Some(code) = self.code.clone().filter(|_| !pasted.is_empty()) else {
+            return;
+        };
+        code.update(cx, |code, cx| code.set_value(&pasted, cx));
+        if pasted.chars().count() == length {
+            self.code_filled(window, cx);
+        }
+        cx.notify();
+    }
+}
+
 pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> AnyElement {
     let card = div()
+        .debug_selector(|| "auth-card".into())
         .w(px(384.))
         .flex()
         .flex_col()
@@ -133,7 +184,49 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
                 "この端末を登録する",
                 "Gasho を使うには、登録コードでこの端末を登録します。",
             ))
-            .children(root.code.clone().map(|code| field("登録コード", code)))
+            .children(root.code.clone().map(|code| {
+                let boxes = field("登録コード", code.clone());
+                if !touch::on() {
+                    return boxes.into_any_element();
+                }
+                // A finger lands between the boxes as well, which take a press each for itself.
+                let typed = code.clone();
+                let boxes = div()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, window, cx| {
+                            if !this.code_focused(window, cx) {
+                                code.update(cx, |code, cx| code.focus(window, cx));
+                            }
+                            // Else the screen around it takes the focus.
+                            window.prevent_default();
+                        }),
+                    )
+                    .child(boxes);
+                let (focused, root) = (typed.clone(), cx.entity());
+                let boxes = menu::field(
+                    "register-code-menu",
+                    boxes,
+                    move |window, cx| {
+                        if !focused.read(cx).is_focused(window, cx) {
+                            focused.update(cx, |code, cx| code.focus(window, cx));
+                        }
+                    },
+                    // The code is written nowhere else to be copied from here.
+                    Rc::new(move |_: &App| {
+                        let root = root.clone();
+                        let paste = menu::paste_with(move |text, window, cx| {
+                            root.update(cx, |root, cx| root.paste_code(&text, window, cx));
+                        });
+                        vec![(menu::Item::Paste, Some(paste))]
+                    }),
+                );
+                touch::typed(
+                    boxes,
+                    move |window, cx| typed.read(cx).is_focused(window, cx),
+                    |bounds, _| bounds,
+                )
+            }))
             .child(field("この端末の名前", root.inputs[NAME].clone()))
             .when(root.show_server, |b| {
                 b.child(field("サーバー URL", root.inputs[URL].clone()))
@@ -222,14 +315,17 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
             })
         }
     };
+    let screen = div().flex().justify_center().items_center().p_4().child(card);
+    if !touch::on() {
+        return screen.size_full().bg(BACKGROUND()).into_any_element();
+    }
+    // Where the keyboard leaves less than its height, it starts at the top and scrolls.
     div()
+        .id("auth")
         .size_full()
-        .flex()
-        .justify_center()
-        .items_center()
-        .p_4()
         .bg(BACKGROUND())
-        .child(card)
+        .scroll_down()
+        .child(screen.w_full().min_h_full())
         .into_any_element()
 }
 

@@ -51,9 +51,9 @@ mod parts;
 mod peek_card;
 mod pick_text;
 mod pickers;
-#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+#[cfg(feature = "canary")]
 mod plugin_tree_view;
-#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+#[cfg(feature = "canary")]
 mod plugin_view;
 mod plugins;
 mod plugins_grid;
@@ -100,15 +100,24 @@ mod test_hub;
 mod theme;
 mod toolbar_keys;
 mod tooltip;
+mod touch;
 mod trail;
 mod trial;
 mod unanswered;
 mod undo_toast;
+#[cfg(all(test, target_os = "linux"))]
+mod unreadable_tests;
+#[cfg(not(target_family = "wasm"))]
+mod update_band;
+#[cfg(target_family = "wasm")]
+#[path = "no_updates.rs"]
+mod update_band;
 #[cfg(feature = "canary")]
 mod week_pace;
 pub mod window_controls;
 
 pub use parts::Shell;
+pub use update_band::Back;
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -166,9 +175,6 @@ use composer::{PermissionCard, permission_card};
 use input::{HistoryNav, InputEvent, Nav, TextInput};
 use parts::Versioned;
 use theme::StatusDot;
-
-/// gasho-hub's own port on this machine: what a person running everything on one machine pairs with.
-const DEFAULT_SERVER: &str = "http://localhost:7742";
 
 /// How many transcript entries to ask for at a time.
 const PAGE: u64 = 50;
@@ -629,6 +635,11 @@ struct Live {
     tab_launch_error: Option<SharedString>,
     /// gasho-hub's protocol, when this app cannot use it: told above the screen, which is used all the same.
     protocol: Option<ProtocolMismatch>,
+    /// The list of the connection open now could not be read: told above the screen, over the list before, if any.
+    list_unread: bool,
+    /// What the log was told could not be read on the connection open now, each once: a message that comes over and over
+    /// (a terminal's output) would fill it.
+    unreadable: HashSet<ws::Unreadable>,
     /// A dialog open over the screen besides the launcher's.
     dialog: Option<dialogs::Dialog>,
     /// The GitHub repositories the working servers can clone, read for the clone palette and kept a minute.
@@ -939,12 +950,8 @@ impl Picks {
     /// The session's model is told by the names of Claude Code's `catalog` where there is one.
     fn settle(&mut self, machine: &MachineInfo, session: &SessionInfo, catalog: Option<&[CatalogModel]>) {
         let names = catalog.map_or_else(|| machine.models.clone(), model::catalog_options);
-        let current = model::current(&names, session.model.as_deref());
-        if self
-            .model
-            .as_ref()
-            .is_some_and(|m| current == Some(model::Current::Model(m.clone())))
-        {
+        let switches = |m: &String| model::switches(&names, session.model.as_deref(), m);
+        if self.model.as_ref().is_some_and(|m| !switches(m)) {
             self.model = None;
         }
         if self.effort.is_some() && self.effort == session.effort {
@@ -1014,6 +1021,30 @@ mod picks_tests {
         let mut picks = sent.clone();
         picks.settle(&machine, &session, None);
         assert_eq!((picks.ultracode, picks.fast), (Some(true), None));
+    }
+
+    // 4rtofl/Gasho.GPUI#769's 2: the model picked is no longer picked once the session runs on its default, which
+    // stands for that model.
+    #[test]
+    fn the_model_the_default_stands_for_is_no_longer_picked_once_the_session_runs_on_its_default() {
+        let machine: MachineInfo = serde_json::from_value(serde_json::json!({
+            "id": "m1", "name": "box", "connected": true,
+            "models": [{"id": "default", "name": "Opus 5.5"}, {"id": "opus", "name": "Opus 5.5"},
+                       {"id": "sonnet", "name": "Sonnet 5.5"}]
+        }))
+        .expect("a machine");
+        let session = SessionInfo {
+            model: Some("Opus 5.5 (default)".into()),
+            ..SessionInfo::default()
+        };
+        for (picked, stays) in [("opus", false), ("default", false), ("sonnet", true)] {
+            let mut picks = Picks {
+                model: Some(picked.into()),
+                ..Picks::default()
+            };
+            picks.settle(&machine, &session, None);
+            assert_eq!(picks.model.is_some(), stays, "{picked}");
+        }
     }
 }
 
@@ -1655,6 +1686,17 @@ impl Detail {
             .is_some_and(|a| !matches!(a, Answer::Failed(_)))
     }
 
+    /// Whether something is written in the card of a permission request (an answer to a question, what to change in a
+    /// plan, why a screen tool is refused) that was not taken yet.
+    #[cfg(not(target_family = "wasm"))]
+    fn answer_written(&self, cx: &App) -> bool {
+        self.forms
+            .iter()
+            .filter(|form| !matches!(self.answers.get(&form.permission_id), Some(Answer::Sent { .. })))
+            .flat_map(|form| &form.fields)
+            .any(|field| !field.read(cx).text().trim().is_empty())
+    }
+
     /// What gasho-web says of a command's result under the box: the error as the working server gave it, else `failed`,
     /// or the warning.
     fn said(&mut self, result: &CommandResult, failed: &'static str) {
@@ -1957,6 +1999,11 @@ impl Live {
         let machines = &self.machines;
         self.starting
             .retain(|(machine, session_id), _| machines.session(machine, session_id).is_none());
+    }
+
+    /// Whether the working servers are not known, and are not waited for: the only list that came could not be read.
+    fn list_unknown(&self) -> bool {
+        self.list_unread && !self.machines.received
     }
 
     /// Why the open session's page does not show it, if it does not (gasho-web's `SessionNotShown`): it is not listed, or
@@ -2544,6 +2591,9 @@ pub struct Root {
     /// How many sessions wait for a confirmation, on the app icon.
     app_badge: AppBadge,
     desktop: desktop_notices::Show,
+    /// Has the page allow the notifications ([`Self::ask_to_allow_notices`]).
+    #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+    allow_notices: desktop_notices::Allow,
     /// The id of the notification pressed, until its session opened ([`Self::open_pressed_notification`]).
     #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
     pressed_notification: Option<String>,
@@ -2560,11 +2610,13 @@ pub struct Root {
     #[cfg(feature = "canary")]
     picked_theme: Option<theme::builtin::BuiltinTheme>,
     window_active: bool,
+    /// The app's own updates.
+    updates: update_band::Updates,
     parts: parts::Parts,
 }
 
 impl Root {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(back: Option<Back>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let path = config::path().map_err(|e| e.to_string());
         // Gasho Canary starts from a copy of Gasho's settings, once, where none is set apart by `GASHO_GPUI_CONFIG`.
         if let Ok(path) = &path
@@ -2603,12 +2655,10 @@ impl Root {
             roomy: !saved.as_ref().is_some_and(|c| c.session_header_hidden),
             small: false,
         };
-        let (server, kept) = saved.map_or_else(
-            || (DEFAULT_SERVER.into(), config::Sidebar::default()),
-            |c| (c.server, c.sidebar),
-        );
+        let (server, kept) = saved.map(|c| (c.server, c.sidebar)).unzip();
+        let kept: config::Sidebar = kept.unwrap_or_default();
         let inputs = [
-            cx.new(|cx| TextInput::new(false, &server, DEFAULT_SERVER, cx).tab_stop()),
+            cx.new(|cx| auth::server_field(server.as_deref(), cx)),
             cx.new(|cx| TextInput::new(false, &default_name(), "", cx).max_len(60).tab_stop()),
             cx.new(|cx| {
                 TextInput::new(true, "", composer::PROMPT_PLACEHOLDER, cx)
@@ -2726,7 +2776,7 @@ impl Root {
             palette_opener: None,
             dialog_opener: None,
             dialog_focus: dialogs::DialogFocus::default(),
-            show_server: false,
+            show_server: auth::asks_server(server.as_deref()),
             last_opened: HashMap::new(),
             selected: None,
             kept_sidebar: None,
@@ -2785,6 +2835,8 @@ impl Root {
             app_badge: AppBadge::default(),
             desktop: desktop_notices::os(cx),
             #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+            allow_notices: desktop_notices::page(),
+            #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
             pressed_notification: None,
             settings,
             accounts: accounts::Accounts::default(),
@@ -2796,12 +2848,14 @@ impl Root {
             #[cfg(feature = "canary")]
             picked_theme,
             window_active: window.is_window_active(),
+            updates: update_band::Updates::of_this_build(back),
             parts: parts::Parts::new(cx),
         };
         root.restore_sidebar(kept);
         #[cfg(target_family = "wasm")]
         on_web::follow(cx);
         root.connect(cx);
+        root.watch_updates(cx);
         root
     }
 
@@ -2893,7 +2947,11 @@ impl Root {
     fn connect_done(&mut self, result: Result<Option<Connected>, Error>, cx: &mut Context<Self>) {
         self.retrying = None;
         match result {
-            Ok(Some(connected)) => self.connected(connected, cx),
+            Ok(Some(connected)) => {
+                self.connected(connected, cx);
+                #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+                self.ask_to_allow_notices(cx);
+            }
             Ok(None) => self.screen = Screen::Pair,
             Err(Error::Unauthorized) => {
                 self.message = Some(Error::Unauthorized.to_string().into());
@@ -2951,9 +3009,16 @@ impl Root {
         let [url, name] = [URL, NAME].map(|i| self.value(i, cx));
         let code = auth::dashed(&self.code_value(cx));
         self.message = None;
+        let by_touch = touch::on();
         self.run(
             cx,
-            move |agent, path| async move { session::pair(&agent, &path, &url, &name, &code).await },
+            move |agent, path| async move {
+                let paired = session::pair(&agent, &path, &url, &name, &code).await;
+                if by_touch && matches!(paired, Err(Error::Other(_))) && hub::shuts_out(&agent, &url).await {
+                    return Err(Error::Other(auth::SHUT_OUT.into()));
+                }
+                paired
+            },
             |this, result, cx| match result {
                 Ok(connected) => {
                     if let Some(code) = &this.code {
@@ -2972,7 +3037,10 @@ impl Root {
 
     /// Whether every box of the code and the name are filled, for 「登録する」.
     fn pair_ready(&self, cx: &App) -> bool {
-        self.code_value(cx).len() == CODE_GROUPS.iter().sum::<usize>() && !self.value(NAME, cx).is_empty()
+        self.code_value(cx).len() == CODE_GROUPS.iter().sum::<usize>()
+            && !self.value(NAME, cx).is_empty()
+            // A device used by touch starts with no server ([`auth::server_field`]).
+            && !(touch::on() && self.value(URL, cx).is_empty())
     }
 
     /// Opens the server's URL on the pairing form, to change it.
@@ -3065,6 +3133,8 @@ impl Root {
             heading_launch: None,
             tab_launch_error: None,
             protocol: None,
+            list_unread: false,
+            unreadable: HashSet::new(),
             dialog: None,
             cloneable: Cloneable::default(),
             hidden: HiddenTranscripts::default(),
@@ -3229,6 +3299,7 @@ impl Root {
             ws::Event::Connecting => live.link = Link::Connecting,
             ws::Event::Connected => {
                 live.link = Link::Online;
+                live.unreadable.clear();
                 live.connection_lost();
                 // Before the open transcript is asked for (with the snapshot): gasho-hub takes them in order.
                 live.send(&ClientToHub::Features {
@@ -3247,6 +3318,7 @@ impl Root {
                 self.add_repo_lost();
                 self.clear_inflight_inputs();
                 self.resends_lost(cx);
+                trial::plugin_views_connected(self, cx);
                 self.read_failed_media_again(cx);
                 // gasho-web's `SessionHistory`: the past conversations open are read again as the connection comes back.
                 if self.popover == Some(Popover::History) {
@@ -3255,14 +3327,15 @@ impl Root {
             }
             ws::Event::Reconnecting { .. } => {
                 live.link = Link::Reconnecting;
+                live.list_unread = false;
                 live.senju.connection_lost();
-                live.plugin_views.connection_lost();
                 live.connection_lost();
                 self.remove_in_turn_lost();
                 #[cfg(feature = "canary")]
                 self.add_repo_lost();
                 self.clear_inflight_inputs();
                 self.resends_lost(cx);
+                trial::plugin_views_lost(self, cx);
                 self.panel_connection_lost(cx);
                 self.devices.connection_lost();
                 self.plugins.connection_lost();
@@ -3331,7 +3404,11 @@ impl Root {
                 if let HubToClient::Notification { notification } = &message
                     && !live.machines.notifications.iter().any(|n| n.id == notification.id)
                     && live.machines.notification_is_listed(notification)
-                    && notify::should_show(&self.notify, notification, cx.active_window().is_some())
+                    && notify::should_show(
+                        &self.notify,
+                        notification,
+                        desktop_notices::in_front(desktop_notices::ON_WEB, self.window_active, cx),
+                    )
                 {
                     Self::show_notification(&self.desktop, notification, &live.machines, cx);
                 }
@@ -3341,7 +3418,8 @@ impl Root {
                 let version = live.machines.list.version();
                 let message = live.machines.apply(message);
                 if let Some(known) = known {
-                    Self::show_missed(&self.desktop, &self.notify, &known, &live.machines, cx);
+                    let in_front = desktop_notices::in_front(desktop_notices::ON_WEB, self.window_active, cx);
+                    Self::show_missed(&self.desktop, &self.notify, &known, &live.machines, in_front, cx);
                 }
                 after.machines_changed |= live.machines.list.version() != version;
                 // A Reaction's run, as it starts and as it ends: kept while the Reactions are shown, else left as the
@@ -3394,6 +3472,7 @@ impl Root {
                 };
                 // A year of tokens per day for the home's heatmap, again on each connection.
                 if snapshot {
+                    live.list_unread = false;
                     live.send(&ClientToHub::TokenDaysGet).ok();
                 }
                 let open = match (&message, &mut live.launcher) {
@@ -3589,6 +3668,12 @@ impl Root {
                 self.screen = Screen::Pair;
             }
             ws::Event::Protocol(mismatch) => live.protocol = mismatch,
+            ws::Event::Unreadable(unreadable) => {
+                live.list_unread |= unreadable.is_snapshot();
+                if live.unreadable.insert(unreadable.clone()) {
+                    eprintln!("{unreadable}");
+                }
+            }
         }
         after.any = true;
         self.leave_closed_session(cx);
@@ -3675,6 +3760,7 @@ impl Root {
             return;
         };
         self.sidebar.reveal_focused(window, cx);
+        trial::reveal_in_plugin_views(self, window, cx);
         if let Some(stop) = self.tab_sort.stops.focused_stop(window)
             && let Some(tabs) = stop
                 .within
@@ -3709,6 +3795,16 @@ impl Root {
                 inner.into_iter().chain([&detail.permission_scroll]),
             );
         }
+    }
+
+    /// What the field of a card typed in on a device used by touch scrolls in, the innermost first: a question's is in
+    /// the list of the questions, in that of the cards.
+    fn card_typed_in(&self, window: &Window, cx: &App) -> Option<Vec<&ScrollHandle>> {
+        let detail = self.detail_ref()?;
+        let mut forms = detail.forms.iter();
+        let form = forms.find(|form| form.fields.iter().any(|field| field.read(cx).typed_in(window)))?;
+        let questions = form.question.as_ref().map(|controls| &controls.scroll);
+        Some(questions.into_iter().chain([&detail.permission_scroll]).collect())
     }
 
     fn input_event(&mut self, index: usize, event: &InputEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -3755,6 +3851,7 @@ impl Root {
             InputEvent::Tab { back } => {
                 if self.tab_dialog(*back, window, cx)
                     || self.tab_held(*back, window, cx)
+                    || trial::tab_plugin_views(self, *back, window, cx)
                     || (self.sidebar.drawer && trial::tab_item_tiles(self, *back, window, cx))
                 {
                     return;
@@ -5271,7 +5368,9 @@ impl Root {
     /// pressed, for Ctrl+C to copy what is picked and not to interrupt; what else has it keeps it, as what is pressed
     /// may have just taken it (a field, a link).
     fn press_text(&mut self, event: &gpui::MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        trial::close_plugin_views(self, cx);
+        if trial::press_beside_plugin_views(self, event.click_count, cx) {
+            return;
+        }
         let Some(detail) = self.detail_ref() else {
             return;
         };
@@ -5586,6 +5685,7 @@ impl Render for Root {
         #[cfg(all(test, target_os = "linux"))]
         parts::drawn::count(cx.entity_id());
         self.parts.root_drawn();
+        trial::follow_plugin_views(self, cx);
         self.release_images(cx);
         // A removal asked again opens once no dialog is open, before the home's form comes back in its place.
         self.ask_worktree_again(cx);
@@ -5611,8 +5711,18 @@ impl Render for Root {
         if let Some(opener) = self.closed_opener() {
             self.focus_back(&opener, window, cx);
         }
-        let window_width = f32::from(window.viewport_size().width);
-        self.sidebar.window_height = f32::from(window.viewport_size().height);
+        let room = touch::room(window);
+        let window_width = f32::from(room.width);
+        let height = f32::from(room.height);
+        let was_high = std::mem::replace(&mut self.sidebar.window_height, height);
+        // The keyboard of a device used by touch came or went: read at its end, the conversation stays there.
+        if touch::on()
+            && was_high > 0.
+            && was_high != height
+            && let Some(detail) = self.detail_mut().filter(|detail| detail.near_end())
+        {
+            detail.scroll_to_bottom();
+        }
         let was_narrow = self.sidebar.narrow;
         self.sidebar.fit(window_width);
         // With nothing picked, the Reactions' screen opens a conversation on a computer's window alone.
@@ -5631,7 +5741,7 @@ impl Render for Root {
             detail.transcript_cache.sweep(conversation);
         }
         self.sync_accounts_page();
-        self.top_of_page();
+        self.top_of_page(cx);
         self.accounts.prepare_inputs(cx);
         if self.palette.is_none() && !self.modal_open() && self.detail_ref().is_none_or(|d| !d.viewing()) {
             self.focus_panel_file_input(window, cx);
@@ -5656,8 +5766,10 @@ impl Render for Root {
             && !self.notifications.focused(window, cx)
             && !self.settings.focused(window)
             && !self.screen_control_focused(window, cx)
+            && !trial::plugin_views_focused(self, window, cx)
             && !self.edge_focus.has(window)
             && !on_tile
+            && !reply_visuals::table_searched(window)
             && !self.in_docked_panel(window, cx)
             // The list of the messages sent, the effort level's slider, the model list or the effort menu took the keys
             // from the field as it opened.
@@ -5682,7 +5794,12 @@ impl Render for Root {
             match visible.first() {
                 // The registration code is the first field of the pairing screen.
                 _ if matches!(self.screen, Screen::Pair) && self.code.is_some() => {
-                    if let Some(code) = &self.code {
+                    if touch::on() {
+                        // It takes the keys as it is touched, and has the keyboard up then.
+                        if !self.focus.is_focused(window) {
+                            window.focus(&self.focus, cx);
+                        }
+                    } else if let Some(code) = &self.code {
                         code.update(cx, |code, cx| code.focus(window, cx));
                     }
                 }
@@ -5731,7 +5848,8 @@ impl Render for Root {
                 window.blur(cx);
             }
         }
-        let ctrl_enter_send = self.ctrl_enter_send && gasho_gpui::trial::CTRL_ENTER_SEND;
+        // On a device used by touch, the return key breaks the line, and the button sends.
+        let ctrl_enter_send = (self.ctrl_enter_send && gasho_gpui::trial::CTRL_ENTER_SEND) || touch::on();
         if self.inputs[INPUT].read(cx).is_ctrl_enter_send() != ctrl_enter_send {
             self.inputs[INPUT].update(cx, |input, _| input.set_ctrl_enter_send(ctrl_enter_send));
         }
@@ -5774,8 +5892,8 @@ impl Render for Root {
                     page_query: Some(self.inputs[PAGE_QUERY].clone()),
                     layers: self.parts.layers(),
                     tabs: &self.tab_sort,
-                    wide: window.viewport_size().width >= px(reply_card::WIDE),
-                    tall: window.viewport_size().height,
+                    wide: room.width >= px(reply_card::WIDE),
+                    tall: room.height,
                     toolbar: &self.toolbar_focus,
                     list_active: self.list_keys.active,
                     list_scroll: &self.list_keys.scroll,
@@ -5803,7 +5921,7 @@ impl Render for Root {
                     .into_any_element()
             }
             (Route::Devices, _, _) => {
-                let viewport = f32::from(window.viewport_size().width);
+                let viewport = f32::from(room.width);
                 devices::render(live, &self.devices, viewport, main_width, &self.parts.root_motion, cx)
                     .into_any_element()
             }
@@ -5812,19 +5930,24 @@ impl Render for Root {
             }
             // The list of the Reactions and a conversation, in place of the 「自動処理」 screen (4rtofl/Gasho.Epic#823).
             (Route::Automations, _, _) if reactions::shown(live) => {
-                reactions::render(self, live, f32::from(window.viewport_size().width), main_width, cx)
+                reactions::render(self, live, f32::from(room.width), main_width, cx)
             }
             (Route::Automations, _, _) => {
                 automations::render(live, &self.automations, main_width, self.sidebar.narrow, cx).into_any_element()
             }
             #[cfg(feature = "just-chat")]
-            (Route::JustChat, _, _) => just_chat::render(self, live, f32::from(window.viewport_size().width), cx),
+            (Route::JustChat, _, _) => just_chat::render(self, live, f32::from(room.width), cx),
             (Route::Settings, _, _) => settings::render(&self.settings_page(live), cx),
             (Route::Accounts, _, _) => accounts::render_page(self, live, self.sidebar.narrow, cx),
             (Route::Home | Route::Session { .. }, _, _) => {
                 home::render_home(live, self, main_width, window, cx).into_any_element()
             }
         };
+        #[cfg(feature = "just-chat")]
+        let chat_stopped =
+            just_chat::stopped(live).map(|text| pages::render_chat_stopped(text, self.sidebar.narrow, cx));
+        #[cfg(not(feature = "just-chat"))]
+        let chat_stopped = None::<gpui::Empty>;
         let dock = self
             .dock_layout(main_width)
             .map(|layout| self.parts.docked(layout, main_width));
@@ -5838,11 +5961,17 @@ impl Render for Root {
                 live.protocol
                     .map(|mismatch| pages::render_protocol(mismatch, &live.route, self.sidebar.narrow, cx)),
             )
+            .children(self.render_update(cx))
+            .children(
+                live.list_unread
+                    .then(|| pages::render_list_unread(live, self.sidebar.narrow)),
+            )
             .children(
                 self.notice
                     .clone()
                     .map(|notice| pages::render_notice(notice, self.sidebar.narrow, cx)),
             )
+            .children(chat_stopped)
             .when(self.sidebar.narrow, |b| {
                 b.child(sidebar::render_top_bar(
                     matches!(live.link, Link::Online),
@@ -5872,7 +6001,7 @@ impl Render for Root {
                 self.inputs[PALETTE].clone(),
                 &self.palette_scroll,
                 follow,
-                window.viewport_size(),
+                room,
                 &self.parts.palette_motion,
                 cx,
             )
@@ -5883,7 +6012,7 @@ impl Render for Root {
                 live,
                 d,
                 &self.inputs[CLONE_QUERY],
-                window.viewport_size(),
+                room,
                 &self.parts.modal_motion,
                 cx,
             )),
@@ -5891,7 +6020,7 @@ impl Render for Root {
                 live,
                 &self.plugins,
                 id,
-                window.viewport_size().width >= px(plugins_grid::DESKTOP),
+                room.width >= px(plugins_grid::DESKTOP),
                 cx,
             )),
             (Some(dialog), _) => Some(dialogs::render(
@@ -6071,6 +6200,8 @@ struct ListInputs {
     held: Option<sidebar::sorting::Held>,
     /// [`session_tabs::unread_notified`]: with the machines, which of the palette's dots are bells.
     unread: Vec<(String, String)>,
+    /// [`Machines::failures`]: with the machines, which of them have the mark of an error.
+    failures: HashSet<(String, String)>,
     /// The order of the sidebar's items the palette lists its pages in, while the trial feature `sidebar-items` is on.
     sidebar_items: Option<gasho_gpui::state::SidebarItems>,
     /// [`reactions::shown`]: the palette has 「Reactions」 in place of 「自動処理」.
@@ -6105,6 +6236,7 @@ impl ListInputs {
             unread: session_tabs::unread_notified(&live.machines)
                 .map(|(machine, session_id)| (machine.to_owned(), session_id.to_owned()))
                 .collect(),
+            failures: live.machines.failures().clone(),
             sidebar_items: sidebar::items::kept(live).cloned(),
             reactions: reactions::shown(live),
         }
@@ -6132,6 +6264,7 @@ impl ListInputs {
             row_order,
             held,
             unread,
+            failures,
             sidebar_items,
             reactions,
         } = self;
@@ -6159,6 +6292,7 @@ impl ListInputs {
             && *group_order == sidebar.group_order
             && *row_order == sidebar.row_order
             && *held == sidebar.held
+            && failures == live.machines.failures()
             && unread
                 .iter()
                 .map(|(machine, session_id)| (machine.as_str(), session_id.as_str()))
@@ -6627,7 +6761,7 @@ impl Root {
 
     /// The pages back at their tops as another shows, as gasho-web's `main`, which they all scroll in: before a page
     /// scrolls to a part of itself as it is drawn (the devices' updates, a plugin's settings).
-    fn top_of_page(&mut self) {
+    fn top_of_page(&mut self, cx: &mut Context<Self>) {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
@@ -6645,6 +6779,12 @@ impl Root {
         });
         for scroll in [&self.home_scroll, &self.devices.scroll, &self.settings.scroll] {
             scroll.set_offset(gpui::Point::default());
+        }
+        // Nor is the keyboard of a device used by touch up, until a field of the page is touched.
+        if touch::on() {
+            for input in &self.inputs {
+                input.update(cx, |input, _| input.set_touched(false));
+            }
         }
     }
 
@@ -6911,7 +7051,13 @@ impl Root {
             Some((machine, session)) if matches!(live.route, Route::Session { .. }) && session.managed => {
                 sidebar::TopBar::Session {
                     name: gasho_gpui::state::display_name(session).into(),
-                    state: session_tabs::status_badge("top-bar-ping", machine, session, &self.parts.root_motion),
+                    state: session_tabs::status_badge(
+                        "top-bar-ping",
+                        &live.machines,
+                        machine,
+                        session,
+                        &self.parts.root_motion,
+                    ),
                     toggle: session_tabs::header_toggle("top-bar-header", self.header_open(), &self.tab_sort.stops, cx)
                         .into_any_element(),
                 }
@@ -6968,6 +7114,7 @@ impl Root {
         let settings = matches!(&self.screen, Screen::Connected(live) if live.route == Route::Settings);
         self.form_fields()
             .chain(trial::sidebar_field(&self.sidebar))
+            .chain(trial::plugin_view_fields(self).filter(move |_| unobscured))
             .chain(self.accounts.inputs().filter(move |_| unobscured))
             .chain(unobscured.then(|| self.panel_file_input()).flatten())
             .chain(
@@ -7078,6 +7225,12 @@ impl Root {
             "escape" if rich_text::close_card(cx) => {}
             "tab" if !m.control && !m.alt && !m.platform && !m.function && self.tab_held(m.shift, window, cx) => {}
             "tab"
+                if !m.control
+                    && !m.alt
+                    && !m.platform
+                    && !m.function
+                    && trial::tab_plugin_views(self, m.shift, window, cx) => {}
+            "tab"
                 if self.sidebar.drawer
                     && !m.control
                     && !m.alt
@@ -7114,6 +7267,8 @@ impl Root {
             _ if self.toolbar_key(keystroke, window, cx) => {}
             "tab" if !m.control && !m.alt && !m.platform && !m.function && self.tab_session(m.shift, window, cx) => {}
             "escape" if self.popover.is_some() => self.close_popover(cx),
+            // The bubble over the conversation closes, and the agent goes on.
+            "escape" if trial::escape_plugin_views(self, window, cx) => {}
             "up" | "down" | "home" | "end" | "pageup" | "pagedown" | "enter" | "space"
                 if !m.modified()
                     && self.popover == Some(Popover::SentPrompts)
@@ -8633,7 +8788,7 @@ impl Root {
             return false;
         };
         let catalog = pickers::catalog_of(machine, session);
-        let Some(pickers) = pickers::pickers(machine, session, &detail.picks, catalog) else {
+        let Some(pickers) = pickers::pickers(machine, session, &detail.picks, now_ms(), catalog) else {
             return false;
         };
         let Some(slider) = &pickers.efforts else {
@@ -9662,6 +9817,8 @@ mod tests {
             heading_launch: None,
             tab_launch_error: None,
             protocol: None,
+            list_unread: false,
+            unreadable: HashSet::new(),
             dialog: None,
             cloneable: Cloneable::default(),
             hidden: HiddenTranscripts::default(),
@@ -9755,6 +9912,8 @@ mod tests {
             app_badge: AppBadge::default(),
             desktop: desktop_notices::os(cx),
             #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+            allow_notices: desktop_notices::page(),
+            #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
             pressed_notification: None,
             settings: settings::Settings::default(),
             accounts: accounts::Accounts::default(),
@@ -9766,6 +9925,7 @@ mod tests {
             #[cfg(feature = "canary")]
             picked_theme: None,
             window_active: false,
+            updates: update_band::Updates::default(),
             parts: parts::Parts::new(cx),
         }
     }

@@ -5,6 +5,7 @@
 //! Settings shared with gasho-hub and the conversation text size for this device.
 
 use crate::ui::theme::{AMBER_400, EMERALD_TEXT, HIGHLIGHT, alpha, rgb};
+use crate::ui::touch::ScrollsDown as _;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -544,6 +545,10 @@ impl Root {
             },
             cx,
         );
+        #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+        if on {
+            self.ask_to_allow_notices(cx);
+        }
     }
 
     fn set_notify(&mut self, change: impl FnOnce(&mut config::Notify), cx: &mut Context<Self>) {
@@ -949,7 +954,7 @@ fn scrolled_page(
         .flex_1()
         .min_w_0()
         .h_full()
-        .overflow_y_scroll()
+        .scroll_down()
         .track_scroll(&settings.scroll)
         .py(px(pad_y))
         .flex()
@@ -2605,7 +2610,7 @@ const OTHER_EFFORTS: [(&str, &str, &str); 3] = [
 ];
 
 /// An effort level's name and what it does: as gasho-web names it, or as it is named, saying nothing.
-pub(super) fn agent_effort(effort: &str) -> (&str, &str) {
+fn agent_effort(effort: &str) -> (&str, &str) {
     EFFORTS
         .iter()
         .chain(&OTHER_EFFORTS)
@@ -2613,7 +2618,7 @@ pub(super) fn agent_effort(effort: &str) -> (&str, &str) {
         .map_or((effort, ""), |(_, name, description)| (name, description))
 }
 
-fn agent_effort_name(effort: &str) -> &str {
+pub(super) fn agent_effort_name(effort: &str) -> &str {
     agent_effort(effort).0
 }
 
@@ -3021,6 +3026,39 @@ mod tests {
         ] {
             assert_eq!(card_names(&alias_model_cards(saved, true)), names, "{saved:?}");
         }
+    }
+
+    // 4rtofl/Gasho.GPUI#769's 7: the message box's lists say no more what a model or an effort level is; the settings'
+    // 「既定のモデル」 and 「既定の Effort」 still do, 「既定」 among them.
+    #[test]
+    fn the_default_model_and_effort_still_say_what_each_is() {
+        let list = alias_model_cards(None, true);
+        let said: Vec<_> = list
+            .cards
+            .iter()
+            .map(|c| (c.name.as_str(), c.description.as_deref()))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                ("既定", Some("working server の Claude Code の設定のまま")),
+                ("Opus", Some("複雑な作業にも、普段の作業にも")),
+                ("Fable", Some("いちばん難しい課題に")),
+                ("Sonnet", Some("簡単な作業を効率よく")),
+                ("Haiku", Some("短い質問に、いちばん速く答える")),
+            ]
+        );
+        let efforts: Vec<_> = EFFORTS.iter().map(|(id, ..)| agent_effort(id)).collect();
+        assert_eq!(
+            efforts,
+            [
+                ("Low", "速さを優先する"),
+                ("Medium", "標準"),
+                ("High", "じっくり考える"),
+                ("xHigh", "さらにじっくり考える"),
+                ("Max", "いちばんじっくり考える"),
+            ]
+        );
     }
 
     // 「設定の既定のモデルの一覧を、それから作る」: the working servers' lists, the first one's order, with Mythos 5.2
@@ -3900,6 +3938,60 @@ mod screen_tests {
         });
     }
 
+    // What only the web's app does: the page asks the person, who may refuse (`gashoHost.allowNotifications`).
+    #[gpui::test]
+    fn the_page_is_asked_to_allow_the_notifications_as_they_are_turned_on_and_why_not_is_told(
+        app: &mut TestAppContext,
+    ) {
+        let (root, cx) = screen(app, json!({}), machine(&[], &json!([])));
+        let answers = Rc::new(RefCell::new(Vec::new()));
+        root.update(cx, |root, _| {
+            let answers = answers.clone();
+            root.allow_notices = Box::new(move || {
+                let (answer, answered) = async_channel::bounded(1);
+                answers.borrow_mut().push(answer);
+                Box::pin(async move { answered.recv().await.unwrap() })
+            });
+        });
+        show(&root, cx, Category::Notify);
+        let press = |cx: &mut VisualTestContext| {
+            let switch = at(cx, "notify-enabled");
+            cx.simulate_click(switch.center(), gpui::Modifiers::none());
+            redraw(&root, cx);
+            root.read_with(cx, |root, _| root.notify.enabled)
+        };
+        let asked = || answers.borrow().len();
+        let answer = |cx: &mut VisualTestContext, with: Result<(), String>| {
+            answers.borrow().last().unwrap().try_send(with).unwrap();
+            cx.run_until_parked();
+            root.read_with(cx, |root, _| root.settings.notify_failed.clone())
+        };
+        assert_eq!(asked(), 0);
+
+        assert!(press(cx));
+        assert_eq!(asked(), 1);
+        assert_eq!(
+            answer(cx, Err("許されていません".into())).as_deref(),
+            Some("この端末に通知を出せませんでした：許されていません")
+        );
+        at(cx, "notify-problem");
+        assert!(!press(cx));
+        assert_eq!(asked(), 1, "not as they are turned off");
+
+        assert!(press(cx));
+        assert_eq!(asked(), 2);
+        assert_eq!(answer(cx, Ok(())), None);
+
+        // Not turned on while the app registers or signs out: nothing to ask for.
+        assert!(!press(cx));
+        root.update(cx, |root, cx| {
+            root.task = Some(gpui::Task::ready(()));
+            root.switch_notify(true, cx);
+            assert!(!root.notify.enabled);
+        });
+        assert_eq!(asked(), 2);
+    }
+
     /// The control the keys are at, by its id among the screen's.
     fn focused_stop(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
         cx.update(|window, cx| root.read(cx).settings.stops.focused_id(window).map(|id| id.to_string()))
@@ -4199,6 +4291,26 @@ mod screen_tests {
         switch(&root, cx);
         assert_eq!(state(&root, cx), (off, false, false));
         assert!(!saved());
+    }
+
+    // 4rtofl/Gasho.GPUI#829: the return key of a device used by touch breaks the line whatever is chosen, so there is
+    // nothing to choose; nor is it found by what it was named.
+    #[cfg(all(target_os = "linux", feature = "canary"))]
+    #[gpui::test]
+    fn ctrl_enter_send_is_not_offered_on_a_device_used_by_touch(app: &mut TestAppContext) {
+        let (root, cx) = screen(app, json!({"version": "1.0.0"}), machine(&[], &json!([])));
+        let first = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| {
+                let Screen::Connected(live) = &root.screen else {
+                    panic!("expected connected screen");
+                };
+                let rows = nav::categories(live, root.chat_text_size, &root.notify, root.ctrl_enter_send);
+                (rows[0].id, rows.iter().any(|row| row.id == Category::General))
+            })
+        };
+        assert_eq!(first(&root, cx), (Category::General, true));
+        crate::ui::touch::set_for_test(true);
+        assert_eq!(first(&root, cx), (Category::Display, false));
     }
 
     // gasho-web's `gasho.settingsOpen`: the plugins' sections left open are kept, by their keys, as other settings are

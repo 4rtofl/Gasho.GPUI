@@ -32,6 +32,7 @@ use super::{
     dock_panel::Heading,
     fonts::cjk_in_sans,
     theme::{MONO, NEUTRAL_100, NEUTRAL_400, RADIUS_LG, RADIUS_MD, alpha, border, quiet_button},
+    touch,
 };
 
 // gasho-web's terminal's colors (`plugins/terminal-view.ts`'s `THEME`): dark, as terminals are, in the light theme too.
@@ -77,10 +78,14 @@ pub(super) struct Panel {
     blinking: Option<Task<()>>,
     /// Hear the focus come to the terminal and leave it.
     focus_heard: Vec<Subscription>,
+    /// Touched or pressed since it has the focus: a device used by touch has its keyboard up only then.
+    touched: bool,
     /// Where the cells were drawn last, for the pointer to tell which it is on.
     geometry: Rc<Cell<Geometry>>,
     /// While text is selected by a drag: where the pointer is, and what scrolls the screen while it is past it.
     drag: Option<(Point<Pixels>, Task<()>)>,
+    /// How far a finger has scrolled the rows beyond a whole one, in rows.
+    scrolled: f32,
     /// The scrollbar on the right of the rows.
     scrollbar: Scrollbar,
     /// Hides the scrollbar a while after the lines scroll.
@@ -105,8 +110,10 @@ impl Panel {
             cursor_on: true,
             blinking: None,
             focus_heard: Vec::new(),
+            touched: false,
             geometry: Rc::default(),
             drag: None,
+            scrolled: 0.,
             scrollbar: Scrollbar::default(),
             scrollbar_hiding: None,
         }
@@ -133,7 +140,12 @@ impl Root {
             panel.focus_heard = vec![
                 cx.on_focus_in(&self.terminal_focus, window, |root, _, cx| root.blink(true, cx)),
                 // gpui tells these as the window stops being the active one and is again, as a browser tells xterm.
-                cx.on_focus_out(&self.terminal_focus, window, |root, _, _, cx| root.blink(false, cx)),
+                cx.on_focus_out(&self.terminal_focus, window, |root, _, _, cx| {
+                    if let Some(panel) = &mut root.terminal {
+                        panel.touched = false;
+                    }
+                    root.blink(false, cx);
+                }),
             ];
             self.terminal = Some(panel);
             self.open_panel(SidePanel::Terminal, cx);
@@ -536,6 +548,10 @@ pub(super) fn render(root: &Root, alone: bool, cx: &Context<Root>) -> AnyElement
                 cx.listener(|root, event: &MouseDownEvent, window, cx| {
                     window.focus(&root.terminal_focus, cx);
                     cx.stop_propagation();
+                    if let Some(panel) = &mut root.terminal {
+                        panel.touched = true;
+                    }
+                    touch::ask_keyboard(window);
                     root.terminal_press(event, cx);
                 }),
             )
@@ -555,7 +571,10 @@ pub(super) fn render(root: &Root, alone: bool, cx: &Context<Root>) -> AnyElement
             .on_scroll(cx.listener(|root, event: &gpui::ScrollEvent, window, cx| {
                 if let Some(panel) = &mut root.terminal {
                     let height = cell_size(window).height;
-                    let rows = event.delta.pixel_delta(height).y / height;
+                    // A finger moved slowly goes on from the part of a row it has moved by already.
+                    let left = if touch::on() { panel.scrolled } else { 0. };
+                    let rows = left + event.delta.pixel_delta(height).y / height;
+                    panel.scrolled = rows - rows.round();
                     panel.terminal.scroll(rows.round() as isize);
                     cx.stop_propagation();
                     root.terminal_changed(cx);
@@ -977,7 +996,7 @@ fn key_down(root: &mut Root, event: &KeyDownEvent, window: &mut Window, cx: &mut
         cx.stop_propagation();
     } else if !modifiers.platform && panel.composing.is_empty() {
         let screen = panel.terminal.screen();
-        if let Some(data) = key_sequence(key, screen.application_cursor()) {
+        if let Some(data) = key_sequence(key, screen.application_cursor(), cx.platform_info().os) {
             root.terminal_input(&data, cx);
         } else if key.key_char.is_some() {
             // GPUI's platform input handler delivers printable text and IME commits.
@@ -987,7 +1006,7 @@ fn key_down(root: &mut Root, event: &KeyDownEvent, window: &mut Window, cx: &mut
     }
 }
 
-fn key_sequence(key: &Keystroke, application_cursor: bool) -> Option<String> {
+fn key_sequence(key: &Keystroke, application_cursor: bool, os: gpui::OperatingSystem) -> Option<String> {
     let m = key.modifiers;
     let name = key.key.as_str();
     let modifier = 1 + u8::from(m.shift) + 2 * u8::from(m.alt) + 4 * u8::from(m.control);
@@ -1059,7 +1078,19 @@ fn key_sequence(key: &Keystroke, application_cursor: bool) -> Option<String> {
                 char::from(byte).to_string()
             });
         }
-        _ if m.alt && key.key_char.is_none() && name.len() == 1 => return Some(format!("\x1b{name}")),
+        _ if m.alt => {
+            use gpui::OperatingSystem::{Ios, Mac, Windows};
+            let typed = match key.key_char.as_deref() {
+                // Option types a character on a Mac, and with an iPad's keyboard.
+                Some(_) if matches!(os, Mac | Ios) => return None,
+                // Alt+Space opens the window's menu there.
+                Some(_) if os == Windows && name == "space" => return None,
+                Some(typed) => typed,
+                None if name.len() == 1 => name,
+                None => return None,
+            };
+            return Some(format!("\x1b{typed}"));
+        }
         _ => return None,
     };
     Some(if m.alt { format!("\x1b{data}") } else { data.into() })
@@ -1419,6 +1450,10 @@ impl EntityInputHandler for Root {
     fn character_index_for_point(&mut self, _: Point<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
         None
     }
+
+    fn accepts_text_input(&self, _: &mut Window, _: &mut Context<Self>) -> bool {
+        !touch::on() || self.terminal.as_ref().is_some_and(|panel| panel.touched)
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -1430,22 +1465,28 @@ mod tests {
     use std::time::Duration;
 
     use gasho_gpui::{
-        state::HubToClient,
+        state::{ClientToHub, HubToClient},
         terminal::{Size, Status},
     };
     use gpui::{
-        App, AppContext, Bounds, Entity, Modifiers, MouseButton, MouseDownEvent, Pixels, Subscription, TestAppContext,
+        App, AppContext, Bounds, Entity, EntityInputHandler, KeyDownEvent, Keystroke, Modifiers, MouseButton,
+        MouseDownEvent, OperatingSystem, Pixels, PlatformInfo, PlatformTarget, Subscription, TestAppContext,
         VisualTestContext, point, px, size,
     };
+    #[cfg(feature = "canary")]
+    use gpui::{FocusHandle, ScrollDelta, ScrollEvent, TouchEvent, TouchId, TouchPhase};
     use serde_json::json;
 
     use super::super::builtin_plugins::TERMINAL_TEST;
     use super::super::parts::window_for_test;
     use super::super::terminal_scrollbar::{HELD, HOVER, REST};
     use super::super::tests::{hub_event, root_for_test};
+    #[cfg(feature = "canary")]
+    use super::super::{INPUT, touch::set_for_test};
     use super::super::{Root, Screen};
     use super::{
-        BLINK, Geometry, PAINTED_THUMB, Panel, Shape, cell_size, cursor_look, drag_scroll_rows, fit, row_height, spot,
+        BLINK, Geometry, PAINTED_THUMB, Panel, Shape, cell_size, cursor_look, drag_scroll_rows, fit, key_sequence,
+        row_height, spot,
     };
 
     fn notified<T: 'static>(entity: &Entity<T>, cx: &mut App) -> (Rc<Cell<u32>>, Subscription) {
@@ -1676,6 +1717,79 @@ mod tests {
         assert!(on(cx));
     }
 
+    /// Whether the terminal has the keys of a keyboard, and whether it takes text: the platform has the keyboard of a
+    /// device used by touch up for it then.
+    fn typed_in(root: &Entity<Root>, cx: &mut VisualTestContext) -> (bool, bool) {
+        cx.update(|window, cx| {
+            root.update(cx, |root, cx| {
+                (root.terminal_focused(window), root.accepts_text_input(window, cx))
+            })
+        })
+    }
+
+    // 4rtofl/Gasho.GPUI#829's 完了の条件 7: the terminal has the focus as it opens, and the keyboard is up once a finger
+    // touched it, wherever; not as the focus comes back by itself.
+    #[cfg(feature = "canary")]
+    #[gpui::test]
+    fn on_a_device_used_by_touch_the_terminal_takes_text_once_it_is_touched(app: &mut TestAppContext) {
+        set_for_test(true);
+        let (root, cx) = terminal_window(app, "$ ");
+        assert_eq!(typed_in(&root, cx), (true, false), "as it opens");
+        // Away from the cursor, and from what is said over the terminal's bottom while the connection comes back.
+        let middle = at("terminal-host", cx).center();
+        for phase in [TouchPhase::Started, TouchPhase::Ended] {
+            cx.simulate_event(TouchEvent {
+                id: TouchId(1),
+                phase,
+                position: middle,
+                predicted_position: None,
+                force: None,
+            });
+        }
+        drawn(&root, cx);
+        assert_eq!(typed_in(&root, cx), (true, true), "touched");
+
+        let focus = |to: FocusHandle, cx: &mut VisualTestContext| {
+            cx.update(|window, cx| window.focus(&to, cx));
+            drawn(&root, cx);
+        };
+        let [message, terminal] = root.read_with(cx, |root, cx| [root.focus(INPUT, cx), root.terminal_focus.clone()]);
+        focus(message, cx);
+        focus(terminal, cx);
+        assert_eq!(typed_in(&root, cx), (true, false), "the focus came back");
+    }
+
+    // 4rtofl/Gasho.GPUI#829: moved slowly, less than half a row at a time, a finger scrolls the rows as far as it goes.
+    #[cfg(feature = "canary")]
+    #[gpui::test]
+    fn on_a_device_used_by_touch_the_terminal_follows_a_finger_moved_slowly(app: &mut TestAppContext) {
+        let lines: String = (0..200).map(|i| format!("line {i}\r\n")).collect();
+        let (root, cx) = terminal_window(app, &lines);
+        let middle = at("terminal-host", cx).center();
+        let height = cx.update(|window, _| cell_size(window).height);
+        for touch in [false, true] {
+            set_for_test(touch);
+            for _ in 0..15 {
+                cx.simulate_event(ScrollEvent {
+                    position: middle,
+                    delta: ScrollDelta::Pixels(point(px(0.), height * 0.4)),
+                    ..Default::default()
+                });
+            }
+            let back = root.read_with(cx, |root, _| {
+                root.terminal.as_ref().unwrap().terminal.screen().scrollback()
+            });
+            assert_eq!(back, if touch { 6 } else { 0 }, "used by touch: {touch}");
+        }
+    }
+
+    // 4rtofl/Gasho.GPUI#829's 完了の条件 10.
+    #[gpui::test]
+    fn elsewhere_the_terminal_takes_text_as_it_opens(app: &mut TestAppContext) {
+        let (root, cx) = terminal_window(app, "$ ");
+        assert_eq!(typed_in(&root, cx), (true, true));
+    }
+
     // gasho-web's terminal: a drag selects text, Ctrl+Shift+C (and Ctrl+Insert) copy it, a double-click selects a word;
     // on Linux, what is selected is the primary selection.
     #[gpui::test]
@@ -1808,5 +1922,133 @@ mod tests {
         assert!(lit(REST, 0.5));
         wait(cx, 400);
         assert_eq!(thumb(), None);
+    }
+
+    /// What `keys` (gpui's `alt-b->b`: the key, and the character it types) sends to the shell, on `os`.
+    fn sequence(keys: &'static str, os: OperatingSystem) -> Option<String> {
+        key_sequence(&Keystroke::parse(keys).unwrap(), false, os)
+    }
+
+    // 4rtofl/Gasho.GPUI#870's 完了の条件 1: X11, Wayland and Windows say the character typed with Alt held too.
+    #[test]
+    fn alt_and_a_character_send_esc_and_the_character_elsewhere_than_on_a_mac() {
+        use OperatingSystem::{Android, FreeBsd, Linux, Unknown, Windows};
+        for os in [Linux, FreeBsd, Windows, Android, Unknown] {
+            for (keys, sent) in [
+                ("alt-b->b", "\x1bb"),
+                ("alt-shift-b->B", "\x1bB"),
+                ("alt-.->.", "\x1b."),
+                // Shift is not said of a symbol: its key is the one typed.
+                ("alt-_->_", "\x1b_"),
+                // A key of a layout that is not Latin, whose name is the ASCII one there.
+                ("alt-b->и", "\x1bи"),
+                ("alt-b", "\x1bb"),
+            ] {
+                assert_eq!(sequence(keys, os).as_deref(), Some(sent), "{keys} on {os:?}");
+            }
+        }
+        let space = Keystroke {
+            modifiers: Modifiers::alt(),
+            key: "space".into(),
+            key_char: Some(" ".into()),
+        };
+        assert_eq!(key_sequence(&space, false, Linux).as_deref(), Some("\x1b "));
+        assert_eq!(key_sequence(&space, false, Windows), None, "the window's menu");
+    }
+
+    // AltGr types a character: X11 and Wayland do not say it as Alt, and Windows says it as Ctrl and Alt.
+    #[test]
+    fn a_character_typed_with_altgr_is_not_sent_as_a_key() {
+        assert_eq!(sequence("@->@", OperatingSystem::Linux), None);
+        assert_eq!(sequence("ctrl-alt-7->{", OperatingSystem::Windows), None);
+    }
+
+    // 4rtofl/Gasho.GPUI#870's 完了の条件 2.
+    #[test]
+    fn option_and_a_character_are_left_to_be_typed_on_a_mac() {
+        for os in [OperatingSystem::Mac, OperatingSystem::Ios] {
+            for keys in ["alt-b->∫", "alt-shift-b->ı", "alt-l->@", "alt-.->≥"] {
+                assert_eq!(sequence(keys, os), None, "{keys} on {os:?}");
+            }
+        }
+    }
+
+    // 4rtofl/Gasho.GPUI#870's 完了の条件 3.
+    #[test]
+    fn ctrl_and_alt_and_the_named_keys_with_alt_are_sent_as_ever() {
+        for os in [OperatingSystem::Linux, OperatingSystem::Windows, OperatingSystem::Mac] {
+            for (keys, sent) in [
+                ("ctrl-b", "\x02"),
+                ("ctrl-alt-b", "\x1b\x02"),
+                ("alt-left", "\x1b[1;3D"),
+                ("alt-shift-up", "\x1b[1;4A"),
+                ("alt-delete", "\x1b[3;3~"),
+                ("alt-backspace", "\x1b\x7f"),
+                ("alt-enter", "\x1b\r"),
+            ] {
+                assert_eq!(sequence(keys, os).as_deref(), Some(sent), "{keys} on {os:?}");
+            }
+            assert_eq!(sequence("b->b", os), None, "typed as text");
+        }
+    }
+
+    /// What `typing` in the terminal sends to the shell: kept while the terminal opens, and sent as it does.
+    fn sent(root: &Entity<Root>, cx: &mut VisualTestContext, typing: impl FnOnce(&mut VisualTestContext)) -> String {
+        root.update(cx, |root, _| {
+            let terminal = &mut root.terminal.as_mut().unwrap().terminal;
+            terminal.open("r1".into(), "p".into(), "m1".into(), "s1".into());
+        });
+        typing(cx);
+        let messages = root.update(cx, |root, _| {
+            let terminal = &mut root.terminal.as_mut().unwrap().terminal;
+            terminal.receive(HubToClient::TerminalOpened {
+                request_id: "r1".into(),
+                machine: "m1".into(),
+                terminal: Some("t1".into()),
+                error: None,
+            })
+        });
+        let typed = messages.into_iter().filter_map(|message| match message {
+            ClientToHub::TerminalInput { data, .. } => Some(data),
+            _ => None,
+        });
+        typed.collect()
+    }
+
+    // 4rtofl/Gasho.GPUI#870's 完了の条件 1 and 2, by the host's OS: a page's app on a Mac is a Mac's.
+    #[gpui::test]
+    fn alt_and_a_character_are_typed_in_the_terminal_as_on_its_os(app: &mut TestAppContext) {
+        let (root, cx) = terminal_window(app, "$ ");
+        let on = |cx: &mut VisualTestContext, os, target| cx.set_platform_info(PlatformInfo { os, target });
+        on(cx, OperatingSystem::Linux, PlatformTarget::Native);
+        let typed = sent(&root, cx, |cx| {
+            cx.simulate_keystrokes("alt-b->b alt-shift-b->B alt-.->.")
+        });
+        assert_eq!(typed, "\x1bb\x1bB\x1b.");
+        for target in [PlatformTarget::Native, PlatformTarget::Web] {
+            on(cx, OperatingSystem::Mac, target);
+            let typed = sent(&root, cx, |cx| cx.simulate_keystrokes("alt-b->∫ alt-l->@"));
+            assert_eq!(typed, "∫@", "{target:?}");
+        }
+    }
+
+    // 4rtofl/Gasho.GPUI#870's 完了の条件 4.
+    #[gpui::test]
+    fn alt_and_a_character_send_nothing_while_the_ime_converts(app: &mut TestAppContext) {
+        let (root, cx) = terminal_window(app, "$ ");
+        // The key alone, without the text a simulated one types.
+        let press = |cx: &mut VisualTestContext| {
+            cx.simulate_event(KeyDownEvent {
+                keystroke: Keystroke::parse("alt-b->b").unwrap(),
+                is_held: false,
+                prefer_character_input: false,
+            });
+        };
+        root.update_in(cx, |root, window, cx| {
+            root.replace_and_mark_text_in_range(None, "に", None, window, cx);
+        });
+        assert_eq!(sent(&root, cx, press), "");
+        root.update_in(cx, |root, window, cx| root.unmark_text(window, cx));
+        assert_eq!(sent(&root, cx, press), "\x1bb", "once it is done");
     }
 }

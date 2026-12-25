@@ -20,7 +20,8 @@ use super::dialogs::{Dialog, SchedulePick};
 use super::icons::icon;
 use super::plus_menu::PlusItem;
 use super::theme::*;
-use super::{Detail, INPUT, Root, Screen};
+use super::touch::ScrollsDown as _;
+use super::{Detail, INPUT, Root, Screen, touch};
 
 /// A `schedule.create` or `schedule.cancel` the open session waits the answer to.
 pub(super) struct Waiting {
@@ -218,7 +219,19 @@ pub(super) fn render(
             .flex()
             .flex_col()
             .gap_1()
-            .children(rows)
+            .map(|b| match touch::prompt::share(None) {
+                None => b.children(rows),
+                Some(room) => b.child(
+                    div()
+                        .id("scheduled-scroll")
+                        .max_h(room)
+                        .scroll_down()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .children(rows.map(|row| row.flex_none())),
+                ),
+            })
             .children(chosen)
             .into_any_element(),
     )

@@ -21,6 +21,7 @@
 //! sessions a Reaction started.
 
 use crate::ui::theme::{AMBER, AMBER_200, AMBER_400, HIGHLIGHT, alpha, overlay, rgb};
+use crate::ui::touch::{ScrollsAcross as _, ScrollsDown as _};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -36,7 +37,7 @@ use gasho_gpui::state::{
     SessionInfo, SessionRepo, SessionStatus, agent_name, agent_of, display_name,
 };
 use gasho_gpui::usage::{now_ms, relative_time};
-use gasho_gpui::worktree::{self, basename, shown_status};
+use gasho_gpui::worktree::{self, WorktreeEntry, basename, shown_status};
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Context, Div, FocusHandle, FontWeight, MouseButton, MouseDownEvent,
     Pixels, Point, ScrollEvent, ScrollHandle, SharedString, Size, Stateful, Window, canvas, deferred, div, point,
@@ -60,6 +61,7 @@ use super::sortable::{Mode, Sorter};
 use super::tab_stops::{KeyedExt, Stops, act};
 use super::theme::*;
 use super::tooltip;
+use super::touch;
 use super::{Detail, History, Live, OutsideBanner, Popover, Root, Route, Screen, SidePanel};
 
 /// The tabs put in another order by dragging them, as gasho-web's (`useSortable` with `mode: "row"`), and the order
@@ -616,9 +618,12 @@ pub(super) fn pings(machine: &MachineInfo, session: &SessionInfo) -> bool {
 }
 
 /// A session's dot, or a bell in its place while it has a notification not read yet (gasho-web's `sessionDot`). The
-/// bell shows also while its working server is offline: what was not read stays so.
+/// bell shows also while its working server is offline: what was not read stays so. One an error stopped has the mark
+/// of an error, before either.
 pub(super) fn session_status_dot(machine: &MachineInfo, session: &SessionInfo, unread: &Unread) -> StatusDot {
-    if unread.has(&machine.id, &session.session_id) {
+    if unread.machines.stopped_by_error(machine, session) {
+        StatusDot::Failed
+    } else if unread.has(&machine.id, &session.session_id) {
         StatusDot::Bell
     } else {
         StatusDot::Dot {
@@ -639,15 +644,22 @@ pub(super) fn unread_notified(machines: &Machines) -> impl Iterator<Item = (&str
 }
 
 /// The sessions with a notification not read yet of a kind the home shows, under their own id or one they had before
-/// /clear (gasho-web's `unreadSessions`): their dots show a bell.
+/// /clear (gasho-web's `unreadSessions`): their dots show a bell. With the machines, which tell of those an error
+/// stopped.
 #[derive(Debug)]
-pub(super) struct Unread<'a>(HashSet<(&'a str, &'a str)>);
+pub(super) struct Unread<'a> {
+    sessions: HashSet<(&'a str, &'a str)>,
+    machines: &'a Machines,
+}
 
 impl<'a> Unread<'a> {
     pub(super) fn of(machines: &'a Machines) -> Self {
         let notified: HashSet<(&str, &str)> = unread_notified(machines).collect();
         if notified.is_empty() {
-            return Self(notified);
+            return Self {
+                sessions: notified,
+                machines,
+            };
         }
         let sessions = machines.list.iter().flat_map(|m| {
             let notified = &notified;
@@ -660,12 +672,23 @@ impl<'a> Unread<'a> {
                 })
                 .map(move |s| (m.id.as_str(), s.session_id.as_str()))
         });
-        Self(sessions.collect())
+        Self {
+            sessions: sessions.collect(),
+            machines,
+        }
+    }
+
+    /// Whether an error stopped one of the worktree's sessions, as [`Machines::stopped_by_error`] tells it of a session.
+    pub(super) fn stopped_in(&self, entry: &WorktreeEntry) -> bool {
+        entry.connected
+            && entry.sessions.iter().any(|s| {
+                s.status == SessionStatus::Idle && self.machines.last_turn_failed(&entry.machine_id, &s.session_id)
+            })
     }
 
     /// Whether the session `session_id` of `machine` has one.
     pub(super) fn has(&self, machine: &str, session_id: &str) -> bool {
-        self.0.contains(&(machine, session_id))
+        self.sessions.contains(&(machine, session_id))
     }
 }
 
@@ -933,10 +956,17 @@ fn tab_bar(
             .when_some(launch_title, |b, title| b.tooltip(super::tooltip::text(title)))
     })
     .when_some(menu, |b, key| {
-        b.on_mouse_down(
+        let held = key.clone();
+        let b = b.on_mouse_down(
             MouseButton::Right,
             cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                 this.open_menu(Menu::TabLaunch(key.clone()), event.position, cx);
+            }),
+        );
+        touch::held(
+            b,
+            cx.listener(move |this, at: &Point<Pixels>, _, cx| {
+                this.open_menu(Menu::TabLaunch(held.clone()), *at, cx);
             }),
         )
     })
@@ -955,7 +985,7 @@ fn tab_bar(
         .items_center()
         .gap_1()
         .px(px(if narrow { 8. } else { 16. }))
-        .overflow_x_scroll()
+        .scroll_across()
         .child(
             div()
                 .relative()
@@ -1124,6 +1154,7 @@ fn render_tab(
 ) -> Hovered<Stateful<gpui::Div>> {
     let (open_m, open_s) = (machine.id.clone(), session.session_id.clone());
     let (menu_m, menu_s) = (open_m.clone(), open_s.clone());
+    let (held_m, held_s) = (open_m.clone(), open_s.clone());
     let (close_m, close_s) = (machine.id.clone(), session.session_id.clone());
     let keyed = (machine.id.clone(), session.session_id.clone());
     let (open_key, close_key) = (keyed.clone(), keyed);
@@ -1185,6 +1216,18 @@ fn render_tab(
                 );
             }),
         )
+        .map(|tab| {
+            touch::held(
+                tab,
+                cx.listener(move |this, at: &Point<Pixels>, _, cx| {
+                    let menu = Menu::Session {
+                        machine: held_m.clone(),
+                        session_id: held_s.clone(),
+                    };
+                    this.open_menu(menu, *at, cx);
+                }),
+            )
+        })
         .child(
             div()
                 .id(SharedString::from(format!("tab-open-{}", session.session_id)))
@@ -1455,10 +1498,12 @@ fn history_frame(button: Bounds<Pixels>, viewport: Size<Pixels>) -> Bounds<Pixel
 fn place_history(list: Stateful<Div>) -> impl IntoElement {
     canvas(
         move |button, window, cx| {
-            let frame = history_frame(button, window.viewport_size());
+            let seen = touch::visible(window);
+            let button = Bounds::new(button.origin - seen.origin, button.size);
+            let frame = history_frame(button, seen.size);
             let mut list = list.w(frame.size.width).max_h(frame.size.height).into_any_element();
             list.layout_as_root(size(AvailableSpace::MaxContent, AvailableSpace::MaxContent), window, cx);
-            window.defer_draw(list, frame.origin, 1, None);
+            window.defer_draw(list, frame.origin + seen.origin, 1, None);
         },
         |_, _, _, _| {},
     )
@@ -1565,7 +1610,7 @@ fn render_history(
             .max_h(px(384.))
             .min_h_0()
             .track_scroll(&history.scroll)
-            .overflow_y_scroll()
+            .scroll_down()
             .flex()
             .flex_col()
             .children(list.iter().map(|c| {
@@ -1801,7 +1846,7 @@ pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context
                                 ))
                             })
                             .when(!narrow, |b| {
-                                b.child(status_badge("header-ping", machine, session, over))
+                                b.child(status_badge("header-ping", &live.machines, machine, session, over))
                             }),
                     )
                 }),
@@ -1819,7 +1864,13 @@ pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context
 
 /// The state of the session (gasho-web's `SessionState`): its `StatusBadge`, or "オフライン" while its working server is
 /// not connected.
-pub(super) fn status_badge(id: &'static str, machine: &MachineInfo, session: &SessionInfo, over: &Slots) -> AnyElement {
+pub(super) fn status_badge(
+    id: &'static str,
+    machines: &Machines,
+    machine: &MachineInfo,
+    session: &SessionInfo,
+    over: &Slots,
+) -> AnyElement {
     if !machine.connected {
         return div()
             .flex_none()
@@ -1829,7 +1880,7 @@ pub(super) fn status_badge(id: &'static str, machine: &MachineInfo, session: &Se
             .child("オフライン")
             .into_any_element();
     }
-    badge::status_badge(id, session, over)
+    badge::status_badge(id, session, machines.stopped_by_error(machine, session), over)
 }
 
 /// What the session is in, under its name (gasho-web's line of the header): why it waits, its repositories, or its
@@ -1841,7 +1892,23 @@ fn render_meta(
     repos_open: bool,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let item = || div().flex().items_center().gap_1().flex_none();
+    // On a device used by touch, one longer than the window is cut at its edge.
+    let cut = touch::on();
+    let item = || {
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .flex_none()
+            .when(cut, |b| b.max_w_full())
+    };
+    let name = |text: String| {
+        if cut {
+            div().min_w_0().truncate().child(text).into_any_element()
+        } else {
+            text.into_any_element()
+        }
+    };
     // `underline-offset-2 hover:text-foreground hover:underline`, in the foreground while what it opens is open.
     let link = |id: &'static str, lit: bool| {
         item()
@@ -1886,6 +1953,8 @@ fn render_meta(
         .when(session.status == SessionStatus::Waiting, |b| {
             b.child(
                 div()
+                    .debug_selector(|| "meta-waiting".into())
+                    .when(cut, |b| b.max_w_full())
                     .text_color(rgb(AMBER_400))
                     .child(waiting_label(session.waiting_for.as_deref()).unwrap_or_else(|| "確認待ち".into())),
             )
@@ -1908,10 +1977,10 @@ fn render_meta(
                         .cursor_pointer()
                         .hover_now(|b| b.text_color(FOREGROUND()))
                         .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
-                        .child(repo_text),
+                        .child(name(repo_text)),
                 )
             } else {
-                b.child(item().debug_selector(|| "meta-repo".into()).child(repo_text))
+                b.child(item().debug_selector(|| "meta-repo".into()).child(name(repo_text)))
             }
         })
         .when_some(branch.filter(|_| !several), |b, branch| {
@@ -1927,13 +1996,16 @@ fn render_meta(
                         link("meta-branch-graph", graph_open)
                             .tooltip(tooltip::text("ブランチグラフを開く"))
                             .on_click(cx.listener(move |this, _, _, cx| this.open_graph(repo.clone(), cx)))
-                            .child(branch),
+                            // The icon before it and the button after it stay.
+                            .when(cut, |b| b.flex_shrink(1.).min_w_0())
+                            .child(name(branch)),
                     )
                     .when_some(tree, |b, url| {
                         b.child(
                             div()
                                 .id("meta-branch-link")
                                 .debug_selector(|| "meta-branch-link".into())
+                                .when(cut, |b| b.flex_none())
                                 .size(px(20.))
                                 .flex()
                                 .items_center()
@@ -2077,7 +2149,7 @@ fn repo_picker(repos: &[SessionRepo], open: bool, cx: &Context<Root>) -> impl In
         )
         .when(open, |b| {
             b.child(
-                deferred(
+                deferred(touch::fit(
                     div()
                         .id("repos-popover")
                         .debug_selector(|| "repos-popover".into())
@@ -2109,13 +2181,15 @@ fn repo_picker(repos: &[SessionRepo], open: bool, cx: &Context<Root>) -> impl In
                         .child(
                             div()
                                 .id("repos-list")
-                                .max_h(px(320.))
-                                .overflow_y_scroll()
+                                // The popover's heading, padding and border, and its margin, beside it.
+                                .max_h(touch::at_most(320., 60.))
+                                .scroll_down()
                                 .flex()
                                 .flex_col()
                                 .children(rows),
                         ),
-                )
+                    8.,
+                ))
                 .with_priority(1),
             )
         })
@@ -2153,6 +2227,22 @@ mod tests {
             .iter()
             .map(|s| session_status_dot(machine, s, &unread))
             .collect()
+    }
+
+    // 4rtofl/Gasho.Epic#1753: not the green dot of one at rest, nor the bell of what was not read.
+    #[test]
+    fn a_session_an_error_stopped_has_the_mark_of_an_error_in_place_of_its_dot() {
+        let idle = json!([{"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle"}]);
+        let told = json!([{"id": "n1", "machine": "m1", "sessionId": "s1", "kind": "error", "title": "n1"}]);
+        let mut machines = machines(true, idle, told, None);
+        let mut event = |event: &str| {
+            machines.apply(gasho_gpui::state::HubToClient::Event {
+                event: serde_json::from_value(json!({"machine": "m1", "sessionId": "s1", "event": event})).unwrap(),
+            });
+            dots(&machines)
+        };
+        assert_eq!(event("StopFailure"), [StatusDot::Failed]);
+        assert_eq!(event("UserPromptSubmit"), [StatusDot::Bell]);
     }
 
     #[test]

@@ -77,6 +77,8 @@ chmod +x build-linux-x64/gasho-gpui  # Artifact では実行の権限が落ち�
 # Gasho Canary は -n build-linux-x64-canary
 ```
 
+自己更新を試すときは、`-f version=<x.y.z>`（この版として組む）と `-f updates=http://127.0.0.1:<ポート>/gpui`（ここに新しい版を聞く）を付けて流します（[docs/self-update.md](docs/self-update.md)）。
+
 `build.yml` を変えた PR では、`pull_request` でも走ります（その PR の run から同じように受け取れます）。Artifact は、リリースと同じ ubuntu:22.04 のコンテナ（glibc 2.35）で作るので、それより古い glibc の機械では動きません。動かすには、Ubuntu なら `libxkbcommon-x11-0` が要ります（`sudo apt-get install libxkbcommon-x11-0`）。画面を撮るコンテナ `gasho-senju-spike:xvfb` には、もう入っています。
 
 ### ページで動くアプリ（wasm32）
@@ -92,7 +94,7 @@ node scripts/web.ts
 手元では流しません。PR と main への push の `.github/workflows/wasm.yml` が、次を確かめます。必須のチェックには入っていないので、結果は自分で確かめます。
 
 - `clippy (wasm32)`：警告なしで組めること（`node scripts/web.ts clippy`）。ページで動かすと止まる `std::time::Instant`・`std::time::SystemTime`・`std::thread::spawn` なども、ここで落ちます。時計は `web_time` のものを使います
-- `app (Chromium)`：組んだものを、iPhone の大きさ（402×874）の Chromium で開き、偽の gasho-hub に登録・接続・つなぎ直しをさせること（`scripts/check-web.ts`）
+- `app (Chromium)`：組んだものを、iPhone の大きさ（402×874）の Chromium で開き、偽の gasho-hub に登録・接続・つなぎ直しをさせ、プラグインの daemon の部分の画面を出すこと（`scripts/check-web.ts`）
 
 組んだものは Artifact `web`、画面の画像は Artifact `web-shots` にあります。
 
@@ -103,7 +105,7 @@ node scripts/check-web.ts --web web --size 440x956 --scale 3 --only sessions   #
 
 ページで動くアプリは、機械のフォントを使えません。Gen Interface JP に加えて、等幅の Liberation Mono と、記号のための DejaVu Sans を同梱します（`src/ui/fonts.rs`）。絵文字・ハングル・簡体字だけは、ブラウザーのフォントが補います。どのフォントにも無い記号を画面に足すと、`the_fonts_of_the_web_have_every_symbol_the_app_draws` が落ちます。
 
-egpui 0.3.5 は `std::time::Instant` を使い、wasm32 では動きません。`scripts/web.ts` は、組むときだけ、`web_time` の `Instant` に書き換えた写しを使います。egpui の版を上げたら、この書き換えがまだ要るかを確かめ、`scripts/web.ts` の版を合わせます。wasm-bindgen の版を上げたときも、同じ所の版と SHA-256 を合わせます（`scripts/web.test.ts` が、版の食い違いで落ちます）。
+egpui 0.3.7 は `std::time::Instant` を使い、wasm32 では動きません。`scripts/web.ts` は、組むときだけ、`web_time` の `Instant` に書き換えた写しを使います。egpui の版を上げたら、この書き換えがまだ要るかを確かめ、`scripts/web.ts` の版を合わせます。wasm-bindgen の版を上げたときも、同じ所の版と SHA-256 を合わせます（`scripts/web.test.ts` が、版の食い違いで落ちます）。
 
 ### 前の会話を読み込んだときの表示位置
 

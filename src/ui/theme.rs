@@ -71,6 +71,7 @@ pub const INDIGO_600: u32 = 0x4f39f6;
 pub const BLUE_300: Shade = Shade::washing(0x8ec5ff, 0x1447e6);
 pub const BLUE_400: Shade = Shade::washing(0x51a2ff, 0x155dfc);
 // red-400 is DESTRUCTIVE.
+pub const RED_200: Shade = Shade::new(0xffc9c9, 0x9f0712);
 pub const RED_300: Shade = Shade::washing(0xffa2a2, 0xc10007);
 pub const RED_400: Shade = Shade::washing(0xff6467, 0xc10007);
 pub const RED_500: Shade = Shade::washing(0xfb2c36, 0xe7000b);
@@ -489,11 +490,13 @@ pub(super) fn state_dot(
 }
 
 /// What stands for a state where gasho-web shows its `StatusDot`: a dot of the state's color, pinging or still, or a
-/// bell in its place while a response or a question has not been seen yet.
+/// bell in its place while a response or a question has not been seen yet, or the mark of an error where one stopped
+/// the session.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum StatusDot {
     Dot { color: Rgba, ping: Ping },
     Bell,
+    Failed,
 }
 
 /// `dot`, `size` across (a bell spills out of it), laid out `over` the layer of the cached view it is drawn in, where
@@ -502,6 +505,22 @@ pub(super) enum StatusDot {
 pub(super) fn status_dot(id: impl Into<ElementId>, dot: StatusDot, size: f32, over: Option<&Slots>) -> AnyElement {
     match dot {
         StatusDot::Dot { color, ping } => state_dot(id, color, size, ping, over),
+        StatusDot::Failed => {
+            // Over the dot's place, as the bell is.
+            const MARK: f32 = 14.;
+            let from = px((size - MARK) / 2.);
+            div()
+                .relative()
+                .flex_none()
+                .size(px(size))
+                .child(
+                    super::icons::icon("circle-alert", MARK, rgb(RED_400))
+                        .absolute()
+                        .left(from)
+                        .top(from),
+                )
+                .into_any_element()
+        }
         StatusDot::Bell => {
             let bell = anim::shaking_bell(ElementId::NamedChild(Arc::new(id.into()), "bell".into()), size);
             match over {

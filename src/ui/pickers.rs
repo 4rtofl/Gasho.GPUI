@@ -30,6 +30,7 @@ use super::effort_slider::{self, Change, Level, Slider};
 use super::icons::icon;
 use super::theme::*;
 use super::toolbar_keys::ToolbarFocus;
+use super::touch::row::{Name, Row};
 use super::{Picks, Popover, Root};
 
 /// What picking a model or an effort level keeps in [`Picks`] for the next message.
@@ -142,13 +143,6 @@ impl Tool {
         }
     }
 
-    fn description(self) -> &'static str {
-        match self {
-            Self::Ultracode => "どの作業も複数のエージェントで進める（このセッションだけ）",
-            Self::Fast => "出力を速くする（このセッションだけ。使用量のクレジットを使う）",
-        }
-    }
-
     fn id(self) -> &'static str {
         match self {
             Self::Ultracode => "ultracode",
@@ -195,8 +189,9 @@ impl Pickers {
             let back = Choice {
                 id: BACK.into(),
                 name: "戻る".into(),
-                description: None,
+                note: None,
                 now: false,
+                default: false,
             };
             let opened = std::iter::once(back).chain(self.more.iter().cloned()).collect();
             self.upper = std::mem::replace(&mut self.models, opened);
@@ -283,11 +278,22 @@ fn with_more(listed: model::Listed) -> (Vec<Choice>, Vec<Choice>) {
         top.push(Choice {
             id: MORE.into(),
             name: "その他のモデル".into(),
-            description: None,
+            note: None,
             now: false,
+            default: false,
         });
     }
     (top, listed.more)
+}
+
+/// The id of the row of the model `id` in Claude Code's list `models` and `more`: the default's is that of the model it
+/// stands for, where the list marks one ([`Choice::default`]).
+fn row_of(id: &str, models: &[Choice], more: &[Choice]) -> String {
+    let marked = || models.iter().chain(more).find(|m| m.default);
+    match (id == "default").then(marked).flatten() {
+        Some(model) => model.id.clone(),
+        None => id.to_owned(),
+    }
 }
 
 /// The buttons of `session`'s message box, with what is `picks`ed: none for an agent that neither is Claude Code nor
@@ -296,6 +302,7 @@ pub(super) fn pickers(
     machine: &MachineInfo,
     session: &SessionInfo,
     picks: &Picks,
+    now: f64,
     catalog: Option<&[CatalogModel]>,
 ) -> Option<Pickers> {
     let agent = session.agent();
@@ -322,10 +329,6 @@ pub(super) fn pickers(
             current
         }
     });
-    let current_id = match &current {
-        Some(Current::Model(id)) => Some(id.clone()),
-        _ => None,
-    };
     let api = api_connection(machine, session);
     let picked = picks.model.as_deref().filter(|m| {
         api.is_none()
@@ -345,6 +348,8 @@ pub(super) fn pickers(
             None => (
                 model::claude_choices(
                     &machine.models,
+                    machine.models_at,
+                    now,
                     current.as_ref(),
                     session.model.as_deref(),
                     can_pick_fable,
@@ -354,6 +359,10 @@ pub(super) fn pickers(
             ),
         },
         None => (Vec::new(), Vec::new()),
+    };
+    let current_id = match &current {
+        Some(Current::Model(id)) => Some(row_of(id, &models, &more)),
+        _ => None,
     };
     let listed = |id: &str| models.iter().chain(&more).find(|m| m.id == id);
     let shown = picked
@@ -391,10 +400,11 @@ pub(super) fn pickers(
 }
 
 /// The buttons of the session screen's message box (gasho-web's `Composer`, `views/session.tsx`): for Claude Code, its
-/// models with the default among them ([`model::session_choices`]), the one picked or used shown (the default while
-/// that is not known), its effort levels, and Ultracode and Fast on the button of the `tools` (the trial feature
-/// [`PROMPT_TOOLS`](gasho_gpui::state::PROMPT_TOOLS)), or else Ultracode in the effort menu; for an agent that lists
-/// its own models, as in a chat. None for another agent, or one whose list did not come through.
+/// models with the default among them, or marked on the model it stands for ([`model::session_choices`]), the one
+/// picked or used shown (the default while that is not known), its effort levels, and Ultracode and Fast on the button
+/// of the `tools` (the trial feature [`PROMPT_TOOLS`](gasho_gpui::state::PROMPT_TOOLS)), or else Ultracode in the
+/// effort menu; for an agent that lists its own models, as in a chat. None for another agent, or one whose list did not
+/// come through.
 pub(super) fn session_pickers(
     machine: &MachineInfo,
     session: &SessionInfo,
@@ -433,10 +443,6 @@ pub(super) fn session_pickers(
             current
         }
     });
-    let current_id = match &current {
-        Some(Current::Model(id)) => Some(id.clone()),
-        _ => None,
-    };
     let api = api_connection(machine, session);
     let picked = picks.model.as_deref().filter(|m| {
         api.is_none()
@@ -467,18 +473,19 @@ pub(super) fn session_pickers(
         },
         None => (Vec::new(), Vec::new()),
     };
+    let current_id = match &current {
+        Some(Current::Model(id)) => Some(row_of(id, &models, &more)),
+        _ => None,
+    };
     let shown = if api.is_some() {
         KEEP.into()
     } else {
-        picked
-            .map(str::to_owned)
-            .or_else(|| {
-                current.as_ref().map(|c| match c {
-                    Current::Model(id) => id.clone(),
-                    Current::Keep => KEEP.into(),
-                })
-            })
-            .unwrap_or_else(|| "default".into())
+        match (picked, &current) {
+            (Some(id), _) => row_of(id, &models, &more),
+            (None, Some(Current::Model(id))) => row_of(id, &models, &more),
+            (None, Some(Current::Keep)) => KEEP.into(),
+            (None, None) => row_of("default", &models, &more),
+        }
     };
     let effort = picks.effort.clone().or_else(|| session.effort.clone());
     let efforts = offers("effort")
@@ -525,8 +532,8 @@ pub(super) fn session_pickers(
 }
 
 /// The id of the model of the session screen's list that the next message runs on: the one picked, else the one the
-/// session uses ([`KEEP`] where the list does not have it), else the default. [`KEEP`] for a session of an API
-/// connection, which runs its own.
+/// session uses ([`KEEP`] where the list does not have it), else the default; the model the default stands for where
+/// the `catalog` has it, as the list shows it. [`KEEP`] for a session of an API connection, which runs its own.
 pub(super) fn next_claude_model(
     machine: &MachineInfo,
     session: &SessionInfo,
@@ -536,13 +543,19 @@ pub(super) fn next_claude_model(
     if api_connection(machine, session).is_some() {
         return KEEP.into();
     }
-    picks.model.clone().unwrap_or_else(|| {
-        match model::current(&model_names(machine, catalog), session.model.as_deref()) {
+    let label = session.model.as_deref();
+    let next = picks
+        .model
+        .clone()
+        .unwrap_or_else(|| match model::current(&model_names(machine, catalog), label) {
             Some(Current::Model(id)) => id,
             Some(Current::Keep) => KEEP.into(),
             None => "default".into(),
-        }
-    })
+        });
+    match catalog.and_then(|c| model::catalog_default(c, label)) {
+        Some(model) if next == "default" => model.to_owned(),
+        _ => next,
+    }
 }
 
 /// The API connection `session` runs with (gasho-web's `otherAccount(…)?.api`): its model is the only one offered, and
@@ -647,16 +660,59 @@ pub(super) struct Keys<'a> {
     pub(super) scroll: &'a ScrollHandle,
 }
 
+/// The names on the buttons, which a row with no room for them cuts ([`Row`]).
+#[derive(Default)]
+pub(super) struct Names {
+    /// The window has room for longer ones.
+    wide: bool,
+    model: Name,
+    effort: Name,
+}
+
+impl Names {
+    pub(super) fn new(wide: bool) -> Self {
+        Self {
+            wide,
+            ..Self::default()
+        }
+    }
+}
+
+/// The buttons [`render`] draws of `pickers`, in `row`, the names on them cut there where it has no room for them.
+pub(super) fn in_row(row: Row, pickers: &Pickers, buttons: Vec<AnyElement>, names: &Names) -> Row {
+    /// What is left of the model's name before the effort level is cut, too.
+    const MODEL: f32 = 40.;
+
+    let mut buttons = buttons.into_iter();
+    let mut row = row;
+    if !pickers.models.is_empty()
+        && let Some(model) = buttons.next()
+    {
+        // Its paddings, and its chevron 6px after its name.
+        row = row.named(model, &names.model, 12. + 6. + 14. + 8., MODEL);
+    }
+    if pickers.efforts.is_some()
+        && let Some(effort) = buttons.next()
+    {
+        // The gauge 6px before the level, and ultracode's icon 6px after it.
+        let ultracode = pickers.menu && pickers.ultracode.is_some_and(|switch| switch.value);
+        let beside = side(names.wide) * 2. + 16. + 6. + if ultracode { 6. + 14. } else { 0. };
+        row = row.named(effort, &names.effort, beside, 0.);
+    }
+    row.children(buttons)
+}
+
 /// The buttons, as gasho-web's `ModelPicker` (`components/ui/prompt-input.tsx`) and `EffortSlider` draw them: lower
 /// and narrower where the window is not `wide` (Tailwind's `sm:`).
 pub(super) fn render(
     pickers: &Pickers,
     enabled: bool,
     popover: Option<Popover>,
-    wide: bool,
+    names: &Names,
     keys: Keys<'_>,
     on: &Listeners<Root>,
 ) -> Vec<AnyElement> {
+    let wide = names.wide;
     let mut buttons = Vec::new();
     if !pickers.models.is_empty() {
         let open = popover == Some(Popover::Model);
@@ -665,6 +721,7 @@ pub(super) fn render(
         let (name, cvp) = cvp_name(&name, pickers.cvp.as_ref());
         let tip = cvp.map(cvp_tip);
         let pending = pickers.model_pending;
+        let model = names.model.clone();
         buttons.push(
             div()
                 .relative()
@@ -683,7 +740,7 @@ pub(super) fn render(
                             let mut content = vec![
                                 div()
                                     .id("pick-model-name")
-                                    .max_w(px(if wide { 152. } else { 112. }))
+                                    .max_w(model.at_most(if wide { 152. } else { 112. }))
                                     .truncate()
                                     .when_some(tip, |b, tip| b.tooltip(super::tooltip::text(tip)))
                                     .child(name)
@@ -706,7 +763,7 @@ pub(super) fn render(
             slider,
             enabled,
             popover == Some(Popover::Effort),
-            wide,
+            names,
             keys,
             on,
         ));
@@ -716,6 +773,7 @@ pub(super) fn render(
         let level = slider
             .selected()
             .map_or_else(|| "Effort".to_owned(), |level| level.name.clone());
+        let effort = names.effort.clone();
         buttons.push(
             div()
                 .relative()
@@ -745,10 +803,8 @@ pub(super) fn render(
                             }),
                         )
                         .content(move |state| {
-                            let mut content = vec![
-                                icon("gauge", 16., state.ink).into_any_element(),
-                                level.into_any_element(),
-                            ];
+                            let mut content = vec![icon("gauge", 16., state.ink).into_any_element()];
+                            content.extend(effort.cut(level));
                             if wide {
                                 content.push(icon("chevron-down", 14., state.ink).into_any_element());
                             }
@@ -861,14 +917,8 @@ fn menu_title(title: &'static str) -> impl IntoElement {
 }
 
 /// The item of `tool`, the `row`th of its menu, which itself is the checkbox (gasho-web's `DropdownMenu.CheckboxItem`):
-/// its icon, its name with いまオン while the session uses it, what it does or 送るときに切り替えます while what is
-/// picked differs, and the switch. It keeps the menu open.
+/// its icon, its name and the switch. It keeps the menu open.
 fn tool_row(tool: Tool, switch: Switch, row: usize, lit: bool, on: &Listeners<Root>) -> gpui::Stateful<gpui::Div> {
-    let description = if switch.pending() {
-        "送るときに切り替えます"
-    } else {
-        tool.description()
-    };
     let now = switch.current;
     let icon_color = tool.colors().0;
     menu_item((tool.id(), row), lit, on)
@@ -878,22 +928,7 @@ fn tool_row(tool: Tool, switch: Switch, row: usize, lit: bool, on: &Listeners<Ro
             16.,
             if switch.value { rgb(icon_color) } else { SUBTLE_FG() },
         ))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(menu_name(tool.name().into()))
-                        .when(now, |b| b.child(now_badge("いまオン"))),
-                )
-                .child(menu_description(description.into())),
-        )
+        .child(menu_name(tool.name().into()).flex_1())
         .child(switch_look(tool, switch.value))
         .on_click(on.listener(move |this: &mut Root, _: &ClickEvent, _, cx| this.toggle_prompt_tool(tool, now, cx)))
 }
@@ -905,10 +940,11 @@ fn effort_menu_button(
     slider: &Slider,
     enabled: bool,
     open: bool,
-    wide: bool,
+    names: &Names,
     keys: Keys<'_>,
     on: &Listeners<Root>,
 ) -> AnyElement {
+    let (wide, effort) = (names.wide, names.effort.clone());
     let ultra_on = pickers.ultracode.is_some_and(|u| u.value);
     let pending = slider.pending() || pickers.ultracode.is_some_and(Switch::pending);
     let title = if pending {
@@ -943,10 +979,8 @@ fn effort_menu_button(
                 }),
             )
             .content(move |state| {
-                let mut content = vec![
-                    icon("gauge", 16., state.ink).into_any_element(),
-                    level.into_any_element(),
-                ];
+                let mut content = vec![icon("gauge", 16., state.ink).into_any_element()];
+                content.extend(effort.cut(level));
                 if ultra_on {
                     content.push(icon("workflow", 14., rgb(VIOLET_300)).into_any_element());
                 }
@@ -964,33 +998,16 @@ fn effort_menu_button(
 }
 
 /// The effort menu by its button (gasho-web's `EffortPicker`'s `DropdownMenu.Content`, `w-64 p-1.5 text-sm`, its
-/// `ring-1` outside those 256px, as wide inside its border here): the
-/// title Effort, the levels with what each does (いま on the session's, a check on the one picked), and ultracode
-/// under a line, which keeps the menu open.
+/// `ring-1` outside those 256px, as wide inside its border here): the title Effort, the names of the levels with a check
+/// on the one picked, and ultracode under a line, which keeps the menu open.
 fn effort_menu(pickers: &Pickers, slider: &Slider, keys: Keys<'_>, on: &Listeners<Root>) -> impl IntoElement + use<> {
     let active = keys.active;
     let levels = slider.levels.iter().enumerate().map(|(i, level)| {
         let pick = pickers.pick_effort(level.id.clone());
         let picked = slider.value.as_ref() == Some(&level.id);
-        let now = slider.current.as_ref() == Some(&level.id);
         menu_item(("effort", i), active == Some(i), on)
             .debug_selector(move || format!("effort-row-{i}"))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(menu_name(level.name.clone()))
-                            .when(now, |b| b.child(now_badge("いま"))),
-                    )
-                    .when_some(level.description.clone(), |b, d| b.child(menu_description(d.into()))),
-            )
+            .child(menu_name(level.name.clone()).flex_1())
             .when(picked, |b| b.child(icon("check", 16., rgb(MENU_FG))))
             .on_click(
                 on.listener(move |this: &mut Root, _: &ClickEvent, window: &mut Window, cx| {
@@ -1049,7 +1066,7 @@ pub(super) fn menu_item(id: (&'static str, usize), lit: bool, on: &Listeners<Roo
         .on_hover(on.listener(move |this: &mut Root, hovered: &bool, _, cx| this.hover_list_row(row, *hovered, cx)))
 }
 
-pub(super) fn menu_name(name: String) -> impl IntoElement {
+pub(super) fn menu_name(name: String) -> gpui::Div {
     div()
         .min_w_0()
         .truncate()
@@ -1064,20 +1081,6 @@ pub(super) fn menu_description(text: SharedString) -> impl IntoElement {
         .text_size(px(12.))
         .line_height(px(12. * 20. / 14.))
         .text_color(SUBTLE_FG())
-        .child(text)
-}
-
-/// The effort menu's mark of what the session uses now (gasho-web's `NowBadge`): いま, or いまオン on ultracode.
-fn now_badge(text: &'static str) -> impl IntoElement {
-    div()
-        .flex_none()
-        .rounded_full()
-        .bg(overlay(0x14))
-        .px(px(6.))
-        .py(px(1.))
-        .text_size(px(10.5))
-        .line_height(px(10.5 * 20. / 14.))
-        .text_color(NEUTRAL_400())
         .child(text)
 }
 
@@ -1170,10 +1173,11 @@ fn tipped(id: &'static str, tip: impl Into<SharedString>, button: impl IntoEleme
 struct ModelRow {
     kind: RowKind,
     name: String,
-    /// Under the name: what the model is, or on 「その他のモデル」, the one of its models that is picked.
+    /// Under the name: that the model of an API connection cannot be switched, or on 「その他のモデル」, the one of its
+    /// models that is picked.
     note: Option<String>,
-    /// The session uses it now.
-    now: bool,
+    /// The default stands for it: it has the badge 「既定」.
+    default: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1200,14 +1204,14 @@ fn model_rows(pickers: &Pickers) -> Vec<ModelRow> {
                     RowKind::Model {
                         picked: id == pickers.model,
                     },
-                    m.description.clone(),
+                    m.note.clone(),
                 ),
             };
             ModelRow {
                 kind,
                 name,
                 note,
-                now: m.now,
+                default: m.default,
             }
         })
         .collect()
@@ -1300,10 +1304,16 @@ impl RenderOnce for ModelList {
     }
 }
 
-/// The `at`th row of the model list: its name with いま on the session's, its note, and a check on the one picked; a ›
-/// on 「その他のモデル」, and on 戻る a ‹ and its name alone, gray, in a lower row.
+/// The `at`th row of the model list: its name, with 「既定」 on the model the default stands for, its note, and a check
+/// on the one picked; a › on 「その他のモデル」, and on 戻る a ‹ and its name alone, gray. A row with nothing under its
+/// name is lower.
 fn model_row(row: ModelRow, at: usize, lit: bool, on: &Listeners<Root>) -> gpui::Stateful<gpui::Div> {
-    let ModelRow { kind, name, note, now } = row;
+    let ModelRow {
+        kind,
+        name,
+        note,
+        default,
+    } = row;
     let back = kind == RowKind::Back;
     let mark = |what: &'static str, name: &'static str, ink: Hsla| {
         div()
@@ -1318,7 +1328,7 @@ fn model_row(row: ModelRow, at: usize, lit: bool, on: &Listeners<Root>) -> gpui:
         .id(("model-row", at))
         .debug_selector(move || format!("model-row-{at}"))
         .w_full()
-        .min_h(px(if back { 40. } else { 48. }))
+        .min_h(px(if note.is_none() { 40. } else { 48. }))
         .flex()
         .items_center()
         .gap_3()
@@ -1353,9 +1363,10 @@ fn model_row(row: ModelRow, at: usize, lit: bool, on: &Listeners<Root>) -> gpui:
                                 .text_color(if back { gray } else { ink })
                                 .child(name),
                         )
-                        .when(now, |b| {
+                        .when(default, |b| {
                             b.child(
                                 div()
+                                    .debug_selector(move || format!("model-default-{at}"))
                                     .flex_none()
                                     .rounded_full()
                                     .bg(overlay(0x14))
@@ -1365,7 +1376,7 @@ fn model_row(row: ModelRow, at: usize, lit: bool, on: &Listeners<Root>) -> gpui:
                                     .line_height(relative(1.5))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(gray)
-                                    .child("いま"),
+                                    .child("既定"),
                             )
                         }),
                 )
@@ -1389,8 +1400,8 @@ fn model_row(row: ModelRow, at: usize, lit: bool, on: &Listeners<Root>) -> gpui:
 }
 
 /// A model's name in the list or on the button, with 「CVP」 after the model while the session runs in the program
-/// and the program reaches the model ([`cvp_model_label`]), and the state that says why: the default by the model it
-/// runs ("既定（Sonnet 5.5 CVP）"), none where that is not known ("既定").
+/// and the program reaches the model ([`cvp_model_label`]), and the state that says why: the default's own row by the
+/// model it runs ("既定（Sonnet 5.5 CVP）"), none where that is not known ("既定").
 fn cvp_name<'a>(name: &str, cvp: Option<&'a SessionCvp>) -> (String, Option<&'a SessionCvp>) {
     match name.strip_prefix("既定（").and_then(|rest| rest.strip_suffix('）')) {
         Some(model) => (
@@ -1422,6 +1433,7 @@ fn model_chevron(open: bool, ink: Hsla) -> impl IntoElement {
 /// The dot on a button whose pick differs from what the session uses now (gasho-web's `PendingDot`).
 fn pending_dot() -> impl IntoElement {
     div()
+        .debug_selector(|| "pending-dot".into())
         .absolute()
         .top(px(6.))
         .right(px(4.))
@@ -1484,6 +1496,12 @@ mod tests {
             .collect()
     }
 
+    /// The ids of the models with the badge 「既定」, among the upper rows or the other models.
+    fn badged(p: &Pickers) -> Vec<&str> {
+        let models = p.models.iter().chain(&p.more);
+        models.filter(|c| c.default).map(|c| c.id.as_str()).collect()
+    }
+
     fn names(slider: &Slider) -> Vec<&str> {
         slider.levels.iter().map(|level| level.name.as_str()).collect()
     }
@@ -1492,7 +1510,7 @@ mod tests {
     fn a_chat_of_claude_code_picks_among_its_models_and_effort_levels_and_says_what_it_switches_when_sending() {
         let m = machine();
         let s = chat("Opus 5.5", Some("high"));
-        let p = pickers(&m, &s, &Picks::default(), None).unwrap();
+        let p = pickers(&m, &s, &Picks::default(), 0., None).unwrap();
         assert_eq!(ids(&p.models), ["opus*", "sonnet", "haiku"]);
         assert_eq!(
             (p.model.as_str(), p.model_pending, p.note.as_deref()),
@@ -1513,7 +1531,7 @@ mod tests {
             effort: Some("max".into()),
             ..Picks::default()
         };
-        let p = pickers(&m, &s, &picked, None).unwrap();
+        let p = pickers(&m, &s, &picked, 0., None).unwrap();
         assert_eq!((p.model.as_str(), p.model_pending), ("sonnet", true));
         assert!(p.efforts.as_ref().unwrap().pending());
         assert_eq!(p.note.as_deref(), Some("送るときに Sonnet 5.5・Max に切り替えます"));
@@ -1522,7 +1540,7 @@ mod tests {
             effort: Some("max".into()),
             ..Picks::default()
         };
-        let p = pickers(&m, &s, &effort, None).unwrap();
+        let p = pickers(&m, &s, &effort, 0., None).unwrap();
         assert!(!p.model_pending);
         assert_eq!(p.note.as_deref(), Some("送るときに Opus 5.5・Max に切り替えます"));
     }
@@ -1531,11 +1549,11 @@ mod tests {
     fn the_buttons_are_of_what_the_working_server_switches_and_fable_only_where_it_can_be_picked() {
         let mut m = machine();
         m.features = vec!["model".into()];
-        let p = pickers(&m, &chat("Opus 5.5", None), &Picks::default(), None).unwrap();
+        let p = pickers(&m, &chat("Opus 5.5", None), &Picks::default(), 0., None).unwrap();
         assert!(p.efforts.is_none());
         assert!(!p.models.is_empty());
         m.features = vec!["effort".into()];
-        let p = pickers(&m, &chat("Opus 5.5", None), &Picks::default(), None).unwrap();
+        let p = pickers(&m, &chat("Opus 5.5", None), &Picks::default(), 0., None).unwrap();
         assert!(p.models.is_empty());
         assert!(p.efforts.is_some());
 
@@ -1546,7 +1564,7 @@ mod tests {
             name: "Fable 5".into(),
         });
         pro.claude_subscription_type = Some("pro".into());
-        let p = pickers(&pro, &chat("Fable 5", None), &Picks::default(), None).unwrap();
+        let p = pickers(&pro, &chat("Fable 5", None), &Picks::default(), 0., None).unwrap();
         assert_eq!(
             ids(&p.models),
             [format!("{KEEP}*"), "opus".into(), "sonnet".into(), "haiku".into()]
@@ -1554,7 +1572,7 @@ mod tests {
         assert_eq!(p.models[0].name, "Fable 5");
         assert_eq!(p.model, KEEP);
         pro.claude_subscription_type = Some("max".into());
-        let p = pickers(&pro, &chat("Fable 5", None), &Picks::default(), None).unwrap();
+        let p = pickers(&pro, &chat("Fable 5", None), &Picks::default(), 0., None).unwrap();
         assert_eq!(ids(&p.models), ["opus", "fable*", "sonnet", "haiku"]);
 
         // An agent other than Claude Code that lists no models of its own has none.
@@ -1562,7 +1580,7 @@ mod tests {
             agent: Some("codex".into()),
             ..chat("gpt-6", None)
         };
-        assert_eq!(pickers(&machine(), &codex, &Picks::default(), None), None);
+        assert_eq!(pickers(&machine(), &codex, &Picks::default(), 0., None), None);
     }
 
     #[test]
@@ -1583,7 +1601,7 @@ mod tests {
             agent_effort: Some("low".into()),
             ..chat("a", None)
         };
-        let p = pickers(&m, &s, &Picks::default(), None).unwrap();
+        let p = pickers(&m, &s, &Picks::default(), 0., None).unwrap();
         assert_eq!(ids(&p.models), ["a*", "b"]);
         assert_eq!(
             (p.model.as_str(), p.model_pending, p.note.as_deref()),
@@ -1601,7 +1619,7 @@ mod tests {
             agent_model: Some("b".into()),
             ..Picks::default()
         };
-        let p = pickers(&m, &s, &b, None).unwrap();
+        let p = pickers(&m, &s, &b, 0., None).unwrap();
         assert_eq!((p.model.as_str(), p.model_pending), ("b", true));
         let efforts = p.efforts.as_ref().unwrap();
         assert_eq!(names(efforts), ["High", "xHigh"]);
@@ -1613,12 +1631,12 @@ mod tests {
             agent_effort: Some("xhigh".into()),
             ..s.clone()
         };
-        let p = pickers(&m, &xhigh, &Picks::default(), None).unwrap();
+        let p = pickers(&m, &xhigh, &Picks::default(), 0., None).unwrap();
         assert_eq!(names(p.efforts.as_ref().unwrap()), ["xHigh", "Low", "Medium"]);
 
         // Where Codex switches no effort level, there is no slider.
         m.agents.get_mut("codex").unwrap().operations = Some(vec!["model".into()]);
-        assert_eq!(pickers(&m, &s, &Picks::default(), None).unwrap().efforts, None);
+        assert_eq!(pickers(&m, &s, &Picks::default(), 0., None).unwrap().efforts, None);
     }
 
     fn session(model: Option<&str>, effort: Option<&str>) -> SessionInfo {
@@ -1629,9 +1647,9 @@ mod tests {
         }
     }
 
-    // gasho-web's `Composer`: the session screen lists the default among Claude Code's models, shows the one picked or
-    // used (the default while that is not known), puts no dot on the model button, and has ultracode in its effort
-    // menu.
+    // gasho-web's `Composer`: the session screen lists the default among Claude Code's models while the model it stands
+    // for is not known, shows the one picked or used (the default while that is not known), puts no dot on the model
+    // button, and has ultracode in its effort menu.
     #[test]
     fn the_session_screen_lists_the_default_and_shows_what_is_picked_or_used_without_a_dot() {
         let m = machine();
@@ -1676,7 +1694,7 @@ mod tests {
         // Not known yet: the default.
         let p = session_pickers(&m, &session(None, None), &Picks::default(), now, false, None).unwrap();
         assert_eq!(p.model, "default");
-        // The session's own name for the default names it.
+        // The session's own name for the default tells the row of its model.
         let p = session_pickers(
             &m,
             &session(Some("Sonnet 5.5 (default)"), None),
@@ -1686,10 +1704,8 @@ mod tests {
             None,
         )
         .unwrap();
-        assert_eq!(
-            (p.models[0].name.as_str(), p.models[0].now),
-            ("既定（Sonnet 5.5）", true)
-        );
+        assert_eq!(ids(&p.models), ["opus", "sonnet*", "haiku"]);
+        assert_eq!((p.model.as_str(), badged(&p)), ("sonnet", vec!["sonnet"]));
         // On Pro, no Fable, and a session on it shows as a model the list does not have.
         let mut pro = m.clone();
         pro.models.push(ModelOption {
@@ -1808,7 +1824,10 @@ mod tests {
             ..s
         };
         for (p, screen) in [
-            (pickers(&m, &on_api(chat("qwen3", Some("high"))), &opus, None), false),
+            (
+                pickers(&m, &on_api(chat("qwen3", Some("high"))), &opus, 0., None),
+                false,
+            ),
             (
                 session_pickers(
                     &m,
@@ -1825,7 +1844,7 @@ mod tests {
             assert_eq!(ids(&p.models), [format!("{KEEP}*")], "screen: {screen}");
             assert_eq!(p.models[0].name, "qwen3");
             assert_eq!(
-                p.models[0].description.as_deref(),
+                p.models[0].note.as_deref(),
                 Some("API 接続のモデル（切り替えられません）")
             );
             // What was picked of Claude Code's models is not shown, nor said to be switched to.
@@ -1920,7 +1939,7 @@ mod tests {
         assert_eq!(tools(&p), (Some(OFF), Some(on)));
         assert!(p.tools.unwrap().pending());
         assert_eq!(p.tools.unwrap().title(), "送るときに切り替えます");
-        // The session uses Fast: いまオン, and the button's icon, without a dot.
+        // The session uses Fast: the button's icon, without a dot.
         let s = SessionInfo {
             fast: true,
             ..opus.clone()
@@ -2059,12 +2078,9 @@ mod tests {
         let now = gasho_gpui::usage::now_ms();
         let s = session(Some("Opus 5.5"), Some("high"));
         let p = session_pickers(&m, &s, &Picks::default(), now, true, Some(&catalog)).unwrap();
-        assert_eq!(
-            ids(&p.models),
-            ["default", "opus*", "sonnet", "haiku", "claude-mythos-5-2", MORE]
-        );
-        assert_eq!(p.models[0].name, "既定（Opus 5.5）");
-        assert_eq!(p.models[5].name, "その他のモデル");
+        assert_eq!(ids(&p.models), ["opus*", "sonnet", "haiku", "claude-mythos-5-2", MORE]);
+        assert_eq!(badged(&p), ["opus"]);
+        assert_eq!(p.models[4].name, "その他のモデル");
         assert_eq!(ids(&p.more), ["claude-opus-4-8"]);
         assert_eq!(p.pick_model(MORE), Pick::More(true));
         // Opened: 戻る, then the other models.
@@ -2081,10 +2097,119 @@ mod tests {
         let p = session_pickers(&m, &s, &picked("claude-opus-4-8"), now, true, Some(&catalog)).unwrap();
         assert_eq!(p.model, "claude-opus-4-8");
         assert_eq!(p.choice(&p.model).map(|c| c.name.as_str()), Some("Opus 4.8"));
-        // A chat's list: no default.
-        let p = pickers(&m, &chat("Mythos 5.2", None), &Picks::default(), Some(&catalog)).unwrap();
+        // A chat's list is the same.
+        let p = pickers(&m, &chat("Mythos 5.2", None), &Picks::default(), 0., Some(&catalog)).unwrap();
         assert_eq!(ids(&p.models), ["opus", "sonnet", "haiku", "claude-mythos-5-2*", MORE]);
         assert_eq!(p.model, "claude-mythos-5-2");
+    }
+
+    // 4rtofl/Gasho.GPUI#769's 1 to 3, on the session screen and in a chat: while the model the default stands for is
+    // known, it has the badge and there is no row of the default; a session on its default shows that model as picked,
+    // and picking it keeps the session's.
+    #[test]
+    fn a_session_on_its_default_shows_the_model_it_stands_for_as_picked_and_picking_it_picks_nothing() {
+        let mut m = machine();
+        let now = 1e12;
+        m.models_at = Some(now - 1000.);
+        let catalog = catalog();
+        let on_opus = session(Some("Opus 5.5 (default)"), Some("high"));
+        let chat_on_opus = chat("Opus 5.5 (default)", Some("high"));
+        let none = Picks::default();
+        for (p, rows) in [
+            (session_pickers(&m, &on_opus, &none, now, true, None), 3),
+            (pickers(&m, &chat_on_opus, &none, now, None), 3),
+            (session_pickers(&m, &on_opus, &none, now, true, Some(&catalog)), 5),
+            (pickers(&m, &chat_on_opus, &none, now, Some(&catalog)), 5),
+        ] {
+            let p = p.unwrap();
+            assert_eq!(p.models.len(), rows);
+            assert_eq!(ids(&p.models)[..2], ["opus*", "sonnet"]);
+            assert_eq!((p.model.as_str(), badged(&p)), ("opus", vec!["opus"]));
+            assert_eq!((p.model_pending, p.note.as_deref()), (false, None));
+            assert_eq!(p.pick_model("opus"), Pick::Model(None));
+            assert_eq!(p.pick_model("sonnet"), Pick::Model(Some("sonnet".into())));
+        }
+        // Picked while it ran on another model, the row is no switch either once it runs on its default.
+        let p = pickers(&m, &chat_on_opus, &picked("opus"), now, None).unwrap();
+        assert_eq!((p.model_pending, p.note.as_deref()), (false, None));
+        // On another model, the row with the badge switches to its model, not to the default.
+        for p in [
+            session_pickers(&m, &session(Some("Opus 5.5"), None), &none, now, true, None),
+            pickers(&m, &chat("Opus 5.5", None), &none, now, None),
+        ] {
+            let p = p.unwrap();
+            assert_eq!(ids(&p.models), ["opus*", "sonnet", "haiku"]);
+            assert_eq!((p.model.as_str(), badged(&p)), ("opus", vec!["sonnet"]));
+            assert_eq!(p.pick_model("sonnet"), Pick::Model(Some("sonnet".into())));
+        }
+        // Not known yet what the session uses: the default's model.
+        let p = session_pickers(&m, &session(None, None), &none, now, true, None).unwrap();
+        assert_eq!((p.model.as_str(), ids(&p.models)[0].as_str()), ("sonnet", "opus"));
+        // The default's row was picked before its model was known.
+        let p = session_pickers(
+            &m,
+            &session(Some("Opus 5.5"), None),
+            &picked("default"),
+            now,
+            true,
+            None,
+        )
+        .unwrap();
+        assert_eq!(p.model, "sonnet");
+        // Not known, or read more than a day ago: the row of the default on the session screen, and the session's
+        // model first in a chat.
+        m.models_at = Some(now - 25. * 3_600_000.);
+        let p = session_pickers(&m, &session(None, None), &none, now, true, None).unwrap();
+        assert_eq!(ids(&p.models), ["default", "opus", "sonnet", "haiku"]);
+        assert_eq!((p.model.as_str(), badged(&p)), ("default", vec![]));
+        let gone = session(Some("Opus 3 (default)"), None);
+        let p = session_pickers(&m, &gone, &none, now, true, Some(&catalog)).unwrap();
+        assert_eq!(p.models[0].name, "既定（Opus 3）");
+        assert_eq!((p.model.as_str(), badged(&p)), ("default", vec![]));
+        assert_eq!(p.pick_model("default"), Pick::Model(None));
+        let p = pickers(&m, &chat("Opus 3 (default)", None), &none, now, Some(&catalog)).unwrap();
+        assert_eq!((p.models[0].name.as_str(), p.model.as_str()), ("Opus 3", KEEP));
+    }
+
+    // 1 and 2 where the model is among 「その他のモデル」: its row there has the badge, and 「その他のモデル」 names it.
+    #[test]
+    fn the_model_the_default_stands_for_has_the_badge_among_the_other_models_too() {
+        let m = machine();
+        let catalog = catalog();
+        let s = session(Some("Opus 4.8 (default)"), Some("high"));
+        let p = session_pickers(&m, &s, &Picks::default(), 0., true, Some(&catalog)).unwrap();
+        assert_eq!(ids(&p.models), ["opus", "sonnet", "haiku", "claude-mythos-5-2", MORE]);
+        assert_eq!(
+            (p.model.as_str(), badged(&p)),
+            ("claude-opus-4-8", vec!["claude-opus-4-8"])
+        );
+        assert_eq!(p.pick_model("claude-opus-4-8"), Pick::Model(None));
+        // The effort levels are that model's, drawn as sent.
+        assert_eq!(names(p.efforts.as_ref().unwrap()), ["Low", "Medium", "High", "Max"]);
+        assert_eq!(
+            next_claude_model(&m, &s, &Picks::default(), Some(&catalog)),
+            "claude-opus-4-8"
+        );
+        assert_eq!(model_rows(&p)[4].note.as_deref(), Some("Opus 4.8"));
+        let rows = model_rows(&p.opened(true));
+        assert_eq!(rows[1].kind, RowKind::Model { picked: true });
+        assert!(rows[1].default);
+    }
+
+    // 4: nothing under the models' names but what tells a state: the model picked among 「その他のモデル」, and that the
+    // model of an API connection cannot be switched.
+    #[test]
+    fn the_rows_of_the_models_say_their_names_alone() {
+        let m = machine();
+        let catalog = catalog();
+        let s = session(Some("Opus 3"), None);
+        for catalog in [None, Some(&catalog[..])] {
+            let p = session_pickers(&m, &s, &Picks::default(), 0., true, catalog).unwrap();
+            assert_eq!(p.model, KEEP);
+            assert!(model_rows(&p).iter().all(|row| row.note.is_none()), "{p:?}");
+            let p = pickers(&m, &chat("Opus 3", None), &Picks::default(), 0., catalog).unwrap();
+            assert!(model_rows(&p).iter().all(|row| row.note.is_none()), "{p:?}");
+        }
     }
 
     // 「Effort の段階と Fast の出し方は、選んだモデルの effortLevels・fast に従う（無いモデルでは出さない）」
@@ -2113,7 +2238,7 @@ mod tests {
         let p = at(&picked("haiku"));
         assert_eq!(p.efforts, None);
         // A chat's slider too.
-        let p = pickers(&m, &chat("Haiku 5.5", None), &Picks::default(), Some(&catalog)).unwrap();
+        let p = pickers(&m, &chat("Haiku 5.5", None), &Picks::default(), 0., Some(&catalog)).unwrap();
         assert_eq!(p.efforts, None);
         // A model the list does not have: all of them, as without it.
         let p = session_pickers(
@@ -2211,6 +2336,27 @@ mod window_tests {
         window_at(app, profile, "high")
     }
 
+    /// [`window`] on `model`, whose working server read just now that the default is Sonnet 5.5.
+    fn default_window<'a>(
+        app: &'a mut TestAppContext,
+        profile: Option<&str>,
+        model: &str,
+    ) -> (Entity<Root>, &'a mut VisualTestContext) {
+        let (root, cx) = window(app, profile);
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            let mut machine = live.machines.list[0].clone();
+            machine.models_at = Some(gasho_gpui::usage::now_ms());
+            machine.sessions[0].model = Some(model.into());
+            live.machines.list = vec![machine].into();
+            cx.notify();
+        });
+        cx.run_until_parked();
+        (root, cx)
+    }
+
     fn window_at<'a>(
         app: &'a mut TestAppContext,
         profile: Option<&str>,
@@ -2267,7 +2413,7 @@ mod window_tests {
     }
 
     // gasho-web's ModelPicker in the SDK's MessageInput: a button 36px high, whose list opens 8px over it, 320px wide,
-    // its rows at least 48px high; what is picked is switched to when sending, which the line under the box says.
+    // its rows 40px high; what is picked is switched to when sending, which the line under the box says.
     #[test]
     fn a_chat_s_model_list_opens_over_its_button_and_what_is_picked_is_said_under_the_box() {
         let mut app = TestAppContext::single();
@@ -2283,7 +2429,7 @@ mod window_tests {
         assert_eq!(list.size.width, px(320.));
         assert_eq!((list.left(), list.bottom()), (model.left(), model.top() - px(8.)));
         let sonnet = cx.debug_bounds("model-row-1").expect("Sonnet is listed");
-        assert!(sonnet.size.height >= px(48.), "{sonnet:?}");
+        assert_eq!(sonnet.size.height, px(40.));
         click(sonnet, cx);
         assert_eq!(picks(&root, cx).model.as_deref(), Some("sonnet"));
         assert!(bounds(&root, "model-picker", cx).is_none());
@@ -2298,6 +2444,7 @@ mod window_tests {
                     machine,
                     session,
                     &live.detail.as_ref().expect("the session is open").picks,
+                    0.,
                     None,
                 )
                 .and_then(|p| p.note)
@@ -2313,6 +2460,87 @@ mod window_tests {
         click(opus, cx);
         assert_eq!(picks(&root, cx), Picks::default());
         assert!(bounds(&root, "chat-said", cx).is_none());
+    }
+
+    // 4rtofl/Gasho.GPUI#769's 1, 2 and 4, on the session screen and in a chat: the badge is on the row of the model the
+    // default stands for, right of its name, the check on the one the session uses, and a row is its name alone, 40px
+    // high; picking the row of a session on its default picks nothing.
+    #[test]
+    fn the_badge_of_the_default_is_on_its_model_s_row_and_a_row_is_its_name_alone() {
+        for profile in [None, Some("chat")] {
+            for (model, check) in [("Opus 5.5", "model-check-0"), ("Sonnet 5.5 (default)", "model-check-1")] {
+                let mut app = TestAppContext::single();
+                let (root, cx) = default_window(&mut app, profile, model);
+                let button = bounds(&root, "pick-model", cx).expect("the model button is drawn");
+                click(button, cx);
+                bounds(&root, "model-picker", cx).expect("the list is open");
+                // Opus 5.5, Sonnet 5.5, Haiku 4.5.
+                assert!(cx.debug_bounds("model-row-3").is_none());
+                for row in ["model-row-0", "model-row-1", "model-row-2"] {
+                    let row = cx.debug_bounds(row).expect("three models");
+                    assert_eq!(row.size.height, px(40.), "{profile:?} {model}");
+                }
+                assert!(cx.debug_bounds("model-default-0").is_none());
+                assert!(cx.debug_bounds("model-default-2").is_none());
+                let sonnet = cx.debug_bounds("model-row-1").expect("Sonnet is listed");
+                let badge = cx.debug_bounds("model-default-1").expect("the badge on Sonnet");
+                assert!(badge.left() > sonnet.left() && badge.right() < sonnet.right());
+                assert!(badge.top() >= sonnet.top() && badge.bottom() <= sonnet.bottom());
+                for row in ["model-check-0", "model-check-1", "model-check-2"] {
+                    assert_eq!(
+                        cx.debug_bounds(row).is_some(),
+                        row == check,
+                        "{profile:?} {model} {row}"
+                    );
+                }
+                click(sonnet, cx);
+                let picked = (model == "Opus 5.5").then_some("sonnet");
+                assert_eq!(picks(&root, cx).model.as_deref(), picked, "{profile:?} {model}");
+            }
+        }
+    }
+
+    // 3: the row of the default stays while the model it stands for is not known, with no badge.
+    #[test]
+    fn the_session_screen_s_list_has_the_row_of_the_default_while_its_model_is_not_known() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, None);
+        let button = bounds(&root, "pick-model", cx).expect("the model button is drawn");
+        click(button, cx);
+        bounds(&root, "model-picker", cx).expect("the list is open");
+        // 既定, Opus 5.5, Sonnet 5.5, Haiku 4.5.
+        let row = cx.debug_bounds("model-row-3").expect("four rows");
+        assert_eq!(row.size.height, px(40.));
+        for badge in [
+            "model-default-0",
+            "model-default-1",
+            "model-default-2",
+            "model-default-3",
+        ] {
+            assert!(cx.debug_bounds(badge).is_none(), "{badge}");
+        }
+        click(cx.debug_bounds("model-row-0").expect("the default is listed"), cx);
+        assert_eq!(picks(&root, cx).model.as_deref(), Some("default"));
+    }
+
+    // 5: a level of the effort menu is its name alone, the session's as the others: 8px over and under the name.
+    #[test]
+    fn a_level_of_the_effort_menu_is_its_name_alone() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, None);
+        let effort = bounds(&root, "pick-effort", cx).expect("the effort button is drawn");
+        click(effort, cx);
+        bounds(&root, "effort-picker", cx).expect("the menu is open");
+        for row in [
+            "effort-row-0",
+            "effort-row-1",
+            "effort-row-2",
+            "effort-row-3",
+            "effort-row-4",
+        ] {
+            let row = cx.debug_bounds(row).expect("five levels");
+            assert_eq!(row.size.height, px(36.));
+        }
     }
 
     // gasho-web's EffortSlider: 288px wide, 8px over its button; the thumb's middle goes from 8px to 8px short of the
@@ -2342,12 +2570,19 @@ mod window_tests {
         };
         // High, the third of five.
         assert_eq!(thumb_at(cx), px(8. + 0.5 * 248.));
-        assert!(cx.debug_bounds("effort-now").is_some());
+        // The levels' names are the last of it: nothing says what the one picked does (4rtofl/Gasho.GPUI#769's 5), and
+        // its name is at the right of the heading alone.
+        let name_alone = |cx: &mut VisualTestContext| {
+            let slider = bounds(&root, "effort-slider", cx).expect("the slider is open");
+            let low = cx.debug_bounds("effort-level-0").expect("the names are drawn");
+            assert_eq!(low.bottom(), slider.bottom() - px(12.));
+        };
+        name_alone(cx);
 
         cx.simulate_keystrokes("right");
         assert_eq!(picks(&root, cx).effort.as_deref(), Some("xhigh"));
         assert_eq!(thumb_at(cx), px(8. + 0.75 * 248.));
-        assert!(cx.debug_bounds("effort-now").is_none());
+        name_alone(cx);
         cx.simulate_keystrokes("home");
         assert_eq!(picks(&root, cx).effort.as_deref(), Some("low"));
         assert_eq!(thumb_at(cx), px(8.));
@@ -2387,7 +2622,7 @@ mod window_tests {
     }
 
     // gasho-web's `Composer`: the session screen's model list is its ModelPicker, 320px wide and 8px over its button,
-    // its rows at least 48px high, the default first; its effort level is in a menu (`EffortPicker`, 256px wide), whose
+    // its rows 40px high, the default first while its model is not known; its effort level is in a menu (`EffortPicker`, 256px wide), whose
     // levels close it and whose ultracode keeps it open; no line under the box.
     // Ultracode in the effort menu: Gasho's, without the button of the tools (prompt-tools).
     #[cfg(not(feature = "canary"))]
@@ -2401,7 +2636,7 @@ mod window_tests {
         assert_eq!(list.size.width, px(320.));
         assert_eq!((list.left(), list.bottom()), (model.left(), model.top() - px(8.)));
         let row = cx.debug_bounds("model-row-0").expect("the default is listed");
-        assert!(row.size.height >= px(48.), "{row:?}");
+        assert_eq!(row.size.height, px(40.));
         let sonnet = cx.debug_bounds("model-row-2").expect("Sonnet is listed");
         click(sonnet, cx);
         assert_eq!(picks(&root, cx).model.as_deref(), Some("sonnet"));
@@ -2415,11 +2650,17 @@ mod window_tests {
         assert_eq!((menu.left(), menu.bottom()), (effort.left(), effort.top() - px(8.)));
         assert!(cx.debug_bounds("effort-slider").is_none());
         let ultracode = cx.debug_bounds("ultracode-row").expect("ultracode is in the menu");
+        assert_eq!(ultracode.size.height, px(36.), "its name alone");
         // Without the trial feature prompt-tools: no button of the tools, and no Fast.
         assert!(cx.debug_bounds("pick-tools").is_none());
         assert!(cx.debug_bounds("fast-row").is_none());
+        assert!(cx.debug_bounds("pending-dot").is_none());
         click(ultracode, cx);
         assert_eq!(picks(&root, cx).ultracode, Some(true));
+        // To be switched to: the dot on the button says so, and its row nothing.
+        assert!(bounds(&root, "pending-dot", cx).is_some());
+        let ultracode = cx.debug_bounds("ultracode-row").expect("the menu stays open");
+        assert_eq!(ultracode.size.height, px(36.));
         let max = bounds(&root, "effort-row-4", cx).expect("the menu stays open");
         click(max, cx);
         assert_eq!(picks(&root, cx).effort.as_deref(), Some("max"));
@@ -2730,14 +2971,52 @@ mod window_tests {
         let ultracode = cx.debug_bounds("ultracode-row").expect("Ultracode is in the menu");
         let fast = cx.debug_bounds("fast-row").expect("Fast is in the menu");
         assert!(fast.top() >= ultracode.bottom());
+        assert_eq!(
+            (ultracode.size.height, fast.size.height),
+            (px(36.), px(36.)),
+            "names alone"
+        );
+        assert!(cx.debug_bounds("pending-dot").is_none());
         click(fast, cx);
         assert_eq!(picks(&root, cx).fast, Some(true));
+        // To be switched to: the dot on the button says so, and its row nothing (4rtofl/Gasho.GPUI#769's 6).
+        let dot = bounds(&root, "pending-dot", cx).expect("the dot");
+        let tools = cx.debug_bounds("pick-tools").expect("the button of the tools is drawn");
+        assert!(tools.contains(&dot.center()), "{dot:?} on {tools:?}");
+        let fast = cx.debug_bounds("fast-row").expect("the menu stays open");
+        assert_eq!(fast.size.height, px(36.));
         let ultracode = bounds(&root, "ultracode-row", cx).expect("the menu stays open");
         click(ultracode, cx);
         assert_eq!(picks(&root, cx).ultracode, Some(true));
         let fast = bounds(&root, "fast-row", cx).expect("the menu stays open");
         click(fast, cx);
         assert_eq!(picks(&root, cx).fast, Some(false));
+    }
+
+    // 6 while the session uses a tool: its row is its name alone too, and the button has no dot.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn the_row_of_a_tool_the_session_uses_is_its_name_alone() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = tools_window(&mut app);
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            let mut machine = live.machines.list[0].clone();
+            machine.sessions[0].fast = true;
+            live.machines.list = vec![machine].into();
+            cx.notify();
+        });
+        let tools = bounds(&root, "pick-tools", cx).expect("the button of the tools is drawn");
+        click(tools, cx);
+        let fast = bounds(&root, "fast-row", cx).expect("Fast is in the menu");
+        assert_eq!(fast.size.height, px(36.));
+        assert!(cx.debug_bounds("pending-dot").is_none());
+        // Turned off for the next message: the dot.
+        click(fast, cx);
+        assert_eq!(picks(&root, cx).fast, Some(false));
+        assert!(bounds(&root, "pending-dot", cx).is_some());
     }
 
     // On Sonnet, the menu has no Fast.
@@ -2810,7 +3089,7 @@ mod window_tests {
         let model = bounds(&root, "pick-model", cx).expect("the model button is drawn");
         click(model, cx);
         bounds(&root, "model-picker", cx).expect("the list is open");
-        // 既定, Opus 5.5, Sonnet 5.5, Mythos 5.2, その他のモデル; or 戻る, Opus 4.8, Opus 4.6.
+        // Opus 5.5, Sonnet 5.5, Mythos 5.2, その他のモデル; or 戻る, Opus 4.8, Opus 4.6.
         let within = |root: &Entity<Root>, cx: &mut VisualTestContext| {
             bounds(root, "model-picker", cx).expect("the list is open");
             cx.debug_bounds("model-row-3").is_none()
@@ -2827,7 +3106,7 @@ mod window_tests {
             cx.simulate_keystrokes("right");
             assert_eq!((within(&root, cx), active(&root, cx)), (true, Some(1)));
             cx.simulate_keystrokes(back);
-            assert_eq!((within(&root, cx), active(&root, cx)), (false, Some(4)), "{back}");
+            assert_eq!((within(&root, cx), active(&root, cx)), (false, Some(3)), "{back}");
         }
         cx.simulate_keystrokes("escape");
         assert!(bounds(&root, "model-picker", cx).is_none());
@@ -2861,9 +3140,9 @@ mod window_tests {
         let model = bounds(&root, "pick-model", cx).expect("the model button is drawn");
         click(model, cx);
         bounds(&root, "model-picker", cx).expect("the list is open");
-        // 既定, Opus 5.5, Sonnet 5.5, Mythos 5.2, その他のモデル.
-        assert!(cx.debug_bounds("model-row-5").is_none());
-        let more = cx.debug_bounds("model-row-4").expect("その他のモデル is the last row");
+        // Opus 5.5, Sonnet 5.5, Mythos 5.2, その他のモデル.
+        assert!(cx.debug_bounds("model-row-4").is_none());
+        let more = cx.debug_bounds("model-row-3").expect("その他のモデル is the last row");
         click(more, cx);
         bounds(&root, "model-picker", cx).expect("the list stays open");
         assert!(
@@ -2872,8 +3151,8 @@ mod window_tests {
         );
         let back = cx.debug_bounds("model-row-0").expect("戻る is the first row");
         click(back, cx);
-        assert!(bounds(&root, "model-row-4", cx).is_some(), "back to the upper rows");
-        click(cx.debug_bounds("model-row-4").unwrap(), cx);
+        assert!(bounds(&root, "model-row-3", cx).is_some(), "back to the upper rows");
+        click(cx.debug_bounds("model-row-3").unwrap(), cx);
         let opus_4_8 = bounds(&root, "model-row-1", cx).expect("Opus 4.8 is listed");
         click(opus_4_8, cx);
         assert_eq!(picks(&root, cx).model.as_deref(), Some("claude-opus-4-8"));
@@ -2881,7 +3160,7 @@ mod window_tests {
         // Opened again, it shows the upper rows.
         click(model, cx);
         bounds(&root, "model-picker", cx).expect("the list is open");
-        assert!(cx.debug_bounds("model-row-4").is_some());
+        assert!(cx.debug_bounds("model-row-3").is_some());
     }
 
     // `ModelPicker`'s rows: 「その他のモデル」 has a › and says the model picked among those it opens, with no check;
@@ -2902,12 +3181,12 @@ mod window_tests {
         });
         let model = bounds(&root, "pick-model", cx).expect("the model button is drawn");
         click(model, cx);
-        let more = bounds(&root, "model-row-4", cx).expect("その他のモデル is the last row");
+        let more = bounds(&root, "model-row-3", cx).expect("その他のモデル is the last row");
         assert!(more.size.height >= px(48.), "{more:?}");
-        assert!(cx.debug_bounds("model-note-4-Opus 4.8").is_some(), "the model picked");
-        let into = cx.debug_bounds("model-more-4").expect("a › at its right");
+        assert!(cx.debug_bounds("model-note-3-Opus 4.8").is_some(), "the model picked");
+        let into = cx.debug_bounds("model-more-3").expect("a › at its right");
         assert_eq!((into.size.width, into.right()), (px(16.), more.right() - px(12.)));
-        for row in 0..5 {
+        for row in 0..4 {
             let check = format!("model-check-{row}").leak();
             assert!(cx.debug_bounds(check).is_none(), "no check on the row {row}");
         }
@@ -3084,6 +3363,44 @@ mod send_tests {
             ..Picks::default()
         };
         assert_eq!(sent_on(machine, "default", opus, to_sonnet), json!({"model": "sonnet"}));
+    }
+
+    // 4rtofl/Gasho.GPUI#769's 2: a session on its default switches nothing with the model it stands for, though it was
+    // picked while the session ran on another; from another model, the model itself is sent, not the default.
+    #[test]
+    fn the_model_the_default_stands_for_is_not_sent_from_a_session_on_its_default() {
+        let opus = Picks {
+            model: Some("opus".into()),
+            ..Picks::default()
+        };
+        let on_default = json!({"model": "Opus 5.5 (default)", "effort": "high"});
+        let on_sonnet = json!({"model": "Sonnet 5.5", "effort": "high"});
+        // With Claude Code's list (Gasho Canary's), and with /model's names alone.
+        for machine in [json!({"modelCatalog": catalog_of_opus()}), json!({})] {
+            for profile in ["default", "chat"] {
+                assert_eq!(
+                    sent_on(machine.clone(), profile, on_default.clone(), opus.clone()),
+                    json!({}),
+                    "{profile}"
+                );
+                assert_eq!(
+                    sent_on(machine.clone(), profile, on_sonnet.clone(), opus.clone()),
+                    json!({"model": "opus"}),
+                    "{profile}"
+                );
+            }
+        }
+    }
+
+    /// Claude Code's list, whose default is Opus 5.5.
+    fn catalog_of_opus() -> Value {
+        json!([
+            {"value": "default", "resolvedModel": "claude-opus-5-5", "displayName": "Default (recommended)",
+             "effortLevels": ["low", "medium", "high"]},
+            {"value": "opus", "resolvedModel": "claude-opus-5-5", "displayName": "Opus 5.5",
+             "effortLevels": ["low", "medium", "high"]},
+            {"value": "sonnet", "displayName": "Sonnet 5.5", "effortLevels": ["low", "medium", "high"]}
+        ])
     }
 
     #[test]

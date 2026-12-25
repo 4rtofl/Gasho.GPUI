@@ -10,6 +10,7 @@
 use crate::ui::theme::{NEUTRAL_100, NEUTRAL_200};
 use crate::ui::theme::{Shade, overlay, rgb, shadow};
 use crate::ui::theme::{Tint, alpha};
+use crate::ui::touch::ScrollsDown as _;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
@@ -450,7 +451,7 @@ pub(super) fn render(
         .size_full()
         .flex_1()
         .min_w_0()
-        .overflow_y_scroll()
+        .scroll_down()
         .child(content)
         .scrollbars()
 }
@@ -531,7 +532,7 @@ fn automation_card(
             .when(matches!(a.folder, Some(AutomationFolder::Path { .. })), |b| {
                 b.font_family(MONO)
             })
-            .child(a.folder.as_ref().map_or("まだ決まっていません", folder_text).to_owned()),
+            .child(folder_text(a).to_owned()),
     )];
     if let Some(prompt) = &a.prompt {
         terms.push((term("送る文"), div().min_w_0().font_family(MONO).child(prompt.clone())));
@@ -894,7 +895,7 @@ fn table(
                 div()
                     .id("automation-runs-scroll")
                     .max_h(px(TABLE_HIGH - 44.))
-                    .overflow_y_scroll()
+                    .scroll_down()
                     .track_scroll(&page.table_scroll)
                     .child(div().flex().flex_col().children(body).children(empty)),
             )

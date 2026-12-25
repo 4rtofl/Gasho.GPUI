@@ -10,6 +10,7 @@
 //! enable it, with removing beside it. A removal waits while 「元に戻す」 is offered and is never sent if it is pressed.
 
 use crate::ui::theme::{HIGHLIGHT, rgb};
+use crate::ui::touch::ScrollsDown as _;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
@@ -353,7 +354,7 @@ pub(super) fn render(
         .collect()
     };
     if let Some(toast) = &plugins.grid.removal.toast {
-        let beside = f32::from(window.viewport_size().width) - width;
+        let beside = f32::from(super::touch::room(window).width) - width;
         toast.update(cx, |toast, cx| toast.set_beside(beside, cx));
     }
     let cx: &Context<Root> = cx;
@@ -365,7 +366,7 @@ pub(super) fn render(
     let targets = plugins.update_targets(live);
     let (all_label, running) = update_all_label(plugins, targets.len());
     let all_enabled = online && !running;
-    let desktop = window.viewport_size().width >= px(DESKTOP);
+    let desktop = super::touch::room(window).width >= px(DESKTOP);
     // `max-w-[1080px] md:px-7`.
     let inner = width.min(1080.) - if desktop { 56. } else { 32. };
     let columns = columns(inner, desktop);
@@ -391,7 +392,7 @@ pub(super) fn render(
         .size_full()
         .flex_1()
         .min_w_0()
-        .overflow_y_scroll()
+        .scroll_down()
         .child(
             div()
                 .w_full()
@@ -711,8 +712,10 @@ fn plugin_card(
     let permissions = permission_names(&e.permissions);
     let count = permissions.len();
     let peek = (count > 0).then(|| {
+        let selector = SharedString::from(format!("plugin-card-peek-{}", e.id));
         let chip = row()
-            .id(SharedString::from(format!("plugin-card-peek-{}", e.id)))
+            .id(selector.clone())
+            .debug_selector(move || selector.to_string())
             .h_6()
             .gap_1()
             .px_2()
@@ -1435,16 +1438,28 @@ mod tests {
                 {"id": "both", "name": "Both", "version": "1.0.0", "api": "1.0", "permissions": ["terminal"],
                     "wasm": {"api": "2.0", "permissions": ["terminal", "session.input"], "commands": ["unused"]}},
                 {"id": "one", "name": "One", "version": "1.0.0", "api": "1.0", "permissions": ["session.launch"]},
+                {"id": "newer", "name": "Newer", "version": "1.0.0", "api": "1.0", "wasm": {"api": "2.1",
+                    "permissions": ["github.read", "github.write", "files.read", "session.read", "session.ask", "future"]}},
                 {"id": "none", "name": "None", "version": "1.0.0", "api": "1.0",
                     "wasm": {"api": "2.0", "permissions": [], "commands": ["unused"]}}]}))
             .unwrap();
             super::super::sidebar::heading::tests::connect(root, "plugin.install", cx)
         });
         redraw(&root, cx);
-        let asks: [(&str, &[&str], &[&str]); 3] = [
+        // Those of plugin API 2.1, and one this app does not know (4rtofl/Gasho.GPUI#838).
+        let newer = [
+            "github.read",
+            "github.write",
+            "files.read",
+            "session.read",
+            "session.ask",
+            "future",
+        ];
+        let asks: [(&str, &[&str], &[&str]); 4] = [
             ("word", &["process"], &["claude", "git"]),
             ("both", &["terminal", "session.input"], &[]),
             ("one", &["session.launch"], &[]),
+            ("newer", &newer, &[]),
         ];
         for (id, permissions, commands) in asks {
             root.update(cx, |root, cx| root.grid_install(id, false, false, cx));
@@ -1454,7 +1469,10 @@ mod tests {
                 cx.debug_bounds(format!("plugin-confirm-{kind}-{name}").leak())
                     .is_some()
             };
-            for permission in ["process", "terminal", "session.input", "session.launch"] {
+            for permission in ["process", "terminal", "session.input", "session.launch"]
+                .into_iter()
+                .chain(newer)
+            {
                 assert_eq!(
                     drawn("permission", permission),
                     permissions.contains(&permission),
@@ -1636,6 +1654,44 @@ mod tests {
         });
         advance(&root, cx, UNDO);
         assert_eq!(sent(), None);
+    }
+
+    // 4rtofl/Gasho.GPUI#846 (12): 「入れる」 of the detail goes as the plugin is added, with the focus the press gave it.
+    // The detail keeps the keys: Esc closes it, and Tab goes on in it.
+    #[gpui::test]
+    fn the_detail_keeps_the_keys_once_its_plugin_is_added(app: &mut TestAppContext) {
+        let (root, cx) = window(app);
+        root.update(cx, |root, _| {
+            live(root).machines.catalog = serde_json::from_value(json!({"repo": "r", "checkedAt": 1, "plugins": [
+                {"id": "a", "version": "1.0.0", "api": "1.0"}, {"id": "new", "version": "1.0.0", "api": "1.0"}]}))
+            .unwrap();
+        });
+        cx.update(|window, _| window.activate_window());
+        root.update(cx, |root, cx| root.open_dialog(Dialog::PluginDetail("new".into()), cx));
+        redraw(&root, cx);
+        let button = cx.debug_bounds("plugin-detail-install").expect("「入れる」 is drawn");
+        cx.simulate_click(button.center(), gpui::Modifiers::none());
+        redraw(&root, cx);
+        let on =
+            |cx: &mut VisualTestContext| cx.update(|window, cx| root.read(cx).plugins.grid.stops.focused_id(window));
+        assert_eq!(on(cx).as_deref(), Some("detail-install"), "pressed, it has the focus");
+
+        root.update(cx, |root, _| {
+            let added = json!({"id": "new", "enabled": true, "manifest": {"name": "new", "version": "1.0.0"}});
+            (live(root).machines.plugins).push(serde_json::from_value(added).unwrap());
+        });
+        redraw(&root, cx);
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("plugin-detail-install").is_none(), "added, it is gone");
+        assert!(cx.debug_bounds("plugin-detail-actions").is_some());
+        let detail = root.read_with(cx, |root, _| root.plugins.grid.detail_focus.clone().unwrap());
+        assert!(
+            cx.update(|window, cx| detail.contains_focused(window, cx)),
+            "the detail has the keys"
+        );
+        cx.simulate_keystrokes("escape");
+        redraw(&root, cx);
+        assert!(!root.read_with(cx, |root, _| root.modal_open()), "Esc closes it");
     }
 
     // 4rtofl/Gasho.Epic#1239 (6-8), as the `title` of the line in gasho-web's `PluginCard`: cut short on the card, all of

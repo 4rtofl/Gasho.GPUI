@@ -9,6 +9,7 @@
 //! A repository registered can have a session started from its row, and is lit in the sidebar's list, scrolled to it.
 //! One that cannot be read has no row in the sidebar: the panel tells of it first, and takes it off.
 
+use crate::ui::touch::ScrollsDown as _;
 use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
@@ -35,6 +36,7 @@ use super::super::theme::{
     SUBTLE_FG, SURFACE, SURFACE_RAISED, TwShadow, TwText, alpha, border, rgb,
 };
 use super::super::tooltip;
+use super::super::touch;
 use super::super::{Live, Root, Screen, SidebarState, settings};
 use super::{TITLE_BUTTON, TITLE_GAP, TITLE_RIGHT, section_button};
 
@@ -586,7 +588,7 @@ fn panel(state: &SidebarState, live: &Live, ordered: bool, cx: &Context<Root>) -
                 .id("repo-add-list")
                 .debug_selector(|| "repo-add-list".into())
                 .max_h(px(list_max))
-                .overflow_y_scroll()
+                .scroll_down()
                 .track_scroll(&add.scroll)
                 .flex()
                 .flex_col()
@@ -634,16 +636,19 @@ fn panel(state: &SidebarState, live: &Live, ordered: bool, cx: &Context<Root>) -
             .anchor(corner)
             .offset(offset)
             .snap_to_window_with_margin(px(EDGE))
-            .child(enter::panel(
-                "repo-add-enter",
-                div().w(px(width)).flex().flex_col(),
-                div()
-                    .rounded(px(RADIUS_XL))
-                    .border_1()
-                    .border_color(border())
-                    .bg(SURFACE())
-                    .shadow(TwShadow::Xl2.layers()),
-                body,
+            .child(touch::fit(
+                enter::panel(
+                    "repo-add-enter",
+                    div().w(px(width)).flex().flex_col(),
+                    div()
+                        .rounded(px(RADIUS_XL))
+                        .border_1()
+                        .border_color(border())
+                        .bg(SURFACE())
+                        .shadow(TwShadow::Xl2.layers()),
+                    body,
+                ),
+                EDGE,
             )),
     )
     .with_priority(1)

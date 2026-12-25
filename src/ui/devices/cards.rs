@@ -8,6 +8,7 @@
 //! 「…」 ([`card_items`]); a card says something only when something is to be done about it
 //! ([`gasho_gpui::devices_cards`]). Registering is the 「＋」 by the sections' headings ([`super::register`]).
 
+use crate::ui::touch::ScrollsDown as _;
 use std::iter;
 
 use gasho_gpui::{
@@ -289,7 +290,7 @@ pub(in crate::ui) fn render(
         .size_full()
         .flex_1()
         .min_w_0()
-        .overflow_y_scroll()
+        .scroll_down()
         .track_scroll(&devices.scroll)
         .py(px(py_page))
         .flex()

@@ -4,6 +4,7 @@
 
 use crate::ui::theme::rgb;
 use crate::ui::theme::{HIGHLIGHT, Tint, overlay};
+use crate::ui::touch::{ScrollsAcross as _, ScrollsDown as _};
 use std::{
     cell::{Cell, OnceCell, RefCell},
     collections::HashMap,
@@ -1252,7 +1253,7 @@ pub(super) fn render(
                 .debug_selector(|| "panel-content".into())
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
+                .scroll_down()
                 // A sideways wheel moves the text and the image it is over, never the panel up and down, as Web's.
                 .restrict_scroll_to_axis()
                 .track_scroll(&root.files.scroll)
@@ -2208,7 +2209,7 @@ fn follow_pick(cx: &Context<Root>) -> impl IntoElement + use<> {
 
 /// A box of lines that scroll sideways, and not the wheel's way: the wheel scrolls the panel.
 fn sideways(id: &'static str) -> gpui::Stateful<gpui::Div> {
-    let mut lines = div().id(id).min_w_0().overflow_x_scroll();
+    let mut lines = div().id(id).min_w_0().scroll_across();
     lines.style().restrict_scroll_to_axis = Some(true);
     lines
 }

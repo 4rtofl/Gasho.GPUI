@@ -43,7 +43,7 @@ const MAX_WIDTH: f32 = 480.;
 
 impl Render for Tip {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let room = window.viewport_size().width - px(16.);
+        let room = super::touch::room(window).width - px(16.);
         div()
             .pt(px(UNDER_POINTER))
             .child(face(self.0.clone()).whitespace_normal().max_w(room.min(px(MAX_WIDTH))))

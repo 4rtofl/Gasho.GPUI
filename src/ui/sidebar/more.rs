@@ -19,7 +19,7 @@ use super::super::theme::{
     FOREGROUND, HIGHLIGHT, MUTED_FG, RADIUS_2XL, RADIUS_LG, RADIUS_XL, SUBTLE_FG, SURFACE, TwShadow, TwText, alpha,
     border, rgb,
 };
-use super::super::{Command, Root, Route, Screen};
+use super::super::{Command, Root, Route, Screen, touch};
 use super::items::{Item, Items};
 use super::{count, item_row, lit_icon};
 
@@ -282,16 +282,19 @@ pub(super) fn menu(
             .anchor(corner)
             .offset(offset)
             .snap_to_window_with_margin(px(EDGE))
-            .child(enter::panel(
-                "sidebar-more-enter",
-                div().w(px(WIDTH)).flex().flex_col(),
-                div()
-                    .rounded(px(RADIUS_2XL))
-                    .border_1()
-                    .border_color(border())
-                    .bg(SURFACE())
-                    .shadow(TwShadow::Xl.layers()),
-                body,
+            .child(touch::fit(
+                enter::panel(
+                    "sidebar-more-enter",
+                    div().w(px(WIDTH)).flex().flex_col(),
+                    div()
+                        .rounded(px(RADIUS_2XL))
+                        .border_1()
+                        .border_color(border())
+                        .bg(SURFACE())
+                        .shadow(TwShadow::Xl.layers()),
+                    body,
+                ),
+                EDGE,
             )),
     )
     .with_priority(1)

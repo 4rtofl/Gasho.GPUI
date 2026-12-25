@@ -11,6 +11,7 @@
 //! ran in its tooltip; under the pointer it rises and grows. Pressed, it opens its conversation. Folded to its icons,
 //! the sidebar has a row of its own in their place, with the same dot.
 
+use crate::ui::touch::ScrollsDown as _;
 use egpui::SidebarLook;
 use egpui::motion::{Easing, Tween};
 use egpui::{AvatarStack, AvatarStackItem, AvatarStackOverlap, AvatarStackSize, AvatarStackTooltipMotion};
@@ -32,7 +33,7 @@ use super::super::theme::{
     SECONDARY, SIDEBAR_BG, SIDEBAR_BORDER, SKY_400, SUBTLE_FG, SURFACE, Shade, TwShadow, TwText, alpha, border, rgb,
     shadow,
 };
-use super::super::{Live, Root, SidebarState, tooltip};
+use super::super::{Live, Root, SidebarState, tooltip, touch};
 use super::{item_row, row_text, slot};
 
 /// An avatar's size (`md`, `h-9 w-9`).
@@ -95,7 +96,9 @@ pub(in crate::ui) fn section(
             .into_any_element();
         Some(none)
     } else {
-        Some(stack(&list, reactions, cx).into_any_element())
+        let stack = stack(&list, reactions, cx);
+        // The name of the one touched; the drawer goes as one is, for the Reaction to be seen.
+        Some(if state.narrow { stack } else { touch::stays(stack) }.into_any_element())
     };
     div().flex().flex_col().child(heading).children(body).into_any_element()
 }
@@ -179,7 +182,7 @@ fn unread_dot(size: f32) -> gpui::Div {
 
 /// EasyUI's AvatarStack (`size="md" overlap="md"`, `justify-start px-2 pt-2 pb-1.5`), egpui's: the Reactions of
 /// `list`, five at most and "+N" for the rest.
-fn stack(list: &[Listed<'_>], reactions: &Reactions, cx: &Context<Root>) -> impl IntoElement + use<> {
+fn stack(list: &[Listed<'_>], reactions: &Reactions, cx: &Context<Root>) -> gpui::Div {
     let rest = &list[list.len().min(STACK_MAX)..];
     let offset = local_time::offset_seconds((now_ms() / 1000.) as i64);
     let items: Vec<AvatarStackItem> = list
@@ -408,7 +411,7 @@ fn menu(rest: &[Listed<'_>], reactions: &Reactions, offset: i64, cx: &Context<Ro
                 .px(px(6.))
                 .pb(px(6.))
                 .max_h(px(360.))
-                .overflow_y_scroll()
+                .scroll_down()
                 .track_scroll(&reactions.more_scroll)
                 .children(rows),
         );
@@ -417,16 +420,19 @@ fn menu(rest: &[Listed<'_>], reactions: &Reactions, offset: i64, cx: &Context<Ro
             .anchor(Anchor::TopLeft)
             .offset(point(px(0.), px(MENU_GAP)))
             .snap_to_window_with_margin(px(EDGE))
-            .child(enter::panel(
-                "reactions-more-enter",
-                div().w(px(MENU_WIDTH)).flex().flex_col(),
-                div()
-                    .rounded(px(RADIUS_2XL))
-                    .border_1()
-                    .border_color(border())
-                    .bg(SURFACE())
-                    .shadow(TwShadow::Xl.layers()),
-                body,
+            .child(touch::fit(
+                enter::panel(
+                    "reactions-more-enter",
+                    div().w(px(MENU_WIDTH)).flex().flex_col(),
+                    div()
+                        .rounded(px(RADIUS_2XL))
+                        .border_1()
+                        .border_color(border())
+                        .bg(SURFACE())
+                        .shadow(TwShadow::Xl.layers()),
+                    body,
+                ),
+                EDGE,
             )),
     )
     .with_priority(1)
