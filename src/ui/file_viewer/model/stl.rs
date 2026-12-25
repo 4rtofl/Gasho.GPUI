@@ -50,28 +50,29 @@ fn read_text(text: &[u8], shape: &mut Shape, known: &mut Known) -> Read<()> {
     let mut corners = Vec::new();
     let mut ended = false;
     for mut words in lines(text) {
-        // A whole triangle may be on one line. Of a line that begins with none of these words, no other is one either.
-        let mut told = false;
+        // A whole triangle may be on one line.
         while let Some(word) = words.next() {
             let is = |name: &[u8]| word.eq_ignore_ascii_case(name);
-            if is(b"vertex") {
+            if is(b"facet") {
+                // `normal`, and which way it faces: its corners tell that too.
+                words.nth(3);
+            } else if is(b"outer") {
+                // `loop`
+                words.next();
+            } else if is(b"vertex") {
                 corners.push(three(&mut words).ok_or(BROKEN)?.map(|at| at as f32));
             } else if is(b"endfacet") {
                 let triangle: [[f32; 3]; 3] = corners.as_slice().try_into().map_err(|_| BROKEN)?;
                 add(triangle, shape, known)?;
                 corners.clear();
-            } else if is(b"endsolid") {
-                ended = true;
-                // Its name, which may be any words.
-                break;
-            } else if is(b"solid") {
-                // There may be more than one.
-                ended = false;
-                break;
-            } else if !told && !is(b"facet") && !is(b"outer") && !is(b"endloop") {
+            } else if !is(b"endloop") {
+                // There may be more than one solid.
+                if is(b"solid") || is(b"endsolid") {
+                    ended = is(b"endsolid");
+                }
+                // The rest is its name, or a remark: that may be of any words, also of these.
                 break;
             }
-            told = true;
         }
     }
     // Without its end, the rest of it is missing.
