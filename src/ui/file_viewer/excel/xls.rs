@@ -2,8 +2,9 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! The formats of the cells of an xls file, and which of its formulas have no result. calamine tells no more of these
-//! than which formats are of dates, so the records that say them (MS-XLS) are read here.
+//! The formats of the cells of an xls file, which of its formulas have no result, and the results that are long texts.
+//! calamine tells no more of these than which formats are of dates and how the texts start, so the records that say them
+//! (MS-XLS) are read here.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Read};
@@ -21,6 +22,8 @@ const UNCALCED: u16 = 0x005E;
 const FORMAT: u16 = 0x041E;
 const XF: u16 = 0x00E0;
 const FORMULA: u16 = 0x0006;
+const STRING: u16 = 0x0207;
+const CONTINUE: u16 = 0x003C;
 const NUMBER: u16 = 0x0203;
 const RK: u16 = 0x027E;
 const MUL_RK: u16 = 0x00BD;
@@ -67,12 +70,13 @@ pub(super) fn is_locked(stream: &[u8]) -> bool {
 /// The rows and columns of the formulas that were not calculated before the file of the records `stream` was saved, of
 /// its sheet `sheet`, from 0. Most of what saves one so saves 0 for its result, and asks Excel to calculate it.
 pub(super) fn not_calculated(stream: &[u8], sheet: usize) -> HashSet<(u32, u32)> {
-    // Who wrote the file, or the program: xlwt and JExcelApi have no length before it, as others have.
+    // Who wrote the file, or the program. Others put its length before it, in two bytes, but not xlwt. Nor does
+    // JExcelApi, whose files may have results without letters from the one it started from.
     let name = of_the_book(stream, WRITE_ACCESS).unwrap_or_default();
-    let by_xlwt = name.starts_with(b"None ");
-    let by_jxl = name.starts_with(b"Java Excel API");
-    // OpenOffice, and LibreOffice up to 5.3, ask it of each formula they save, all of which they calculated.
-    let by_calc = name.starts_with(b"\x04\0\0Calc");
+    let by_xlwt = name.get(1).is_some_and(|byte| *byte != 0) && !name.starts_with(b"Java Excel API");
+    // OpenOffice, and LibreOffice up to 5.3, ask it of each formula they save, all of which they calculated. In a file
+    // for Excel 95, the length is one byte.
+    let by_calc = name.starts_with(b"\x04\0\0Calc") || name.starts_with(b"\x04Calc");
     // It is asked of all formulas where the book says no version of Excel calculated it, or the sheet has a record for
     // it, which is before its cells.
     let version = of_the_book(stream, RECALC_ID).and_then(|data| data.get(4..8));
@@ -92,10 +96,11 @@ pub(super) fn not_calculated(stream: &[u8], sheet: usize) -> HashSet<(u32, u32)>
         let asks = options & 2 != 0 && !by_calc;
         let zero = result == [0; 8];
         let without_letters = matches!(result, [3, .., 0xFF, 0xFF]);
-        let without_result = if by_xlwt {
-            without_letters
-        } else if by_jxl {
-            asks && (zero || result == 4f64.to_le_bytes())
+        // JExcelApi writes 4 for the result of each formula it adds to a file, and then these bytes.
+        let of_jxl =
+            asks && result == 4f64.to_le_bytes() && data.get(16..20).is_some_and(|more| more == [0, 0, 0xE0, 0xFC]);
+        let without_result = if of_jxl || (by_xlwt && without_letters) {
+            true
         } else if !asks && !asks_of_all {
             false
         } else if zero || (asks_of_all && without_letters) {
@@ -110,6 +115,33 @@ pub(super) fn not_calculated(stream: &[u8], sheet: usize) -> HashSet<(u32, u32)>
         }
     }
     formulas
+}
+
+/// The results of formulas that are texts too long for a record, by their row and column, of the sheet `sheet`, from 0,
+/// of the file of the records `stream`: calamine does not read the records they go on in.
+pub(super) fn long_results(stream: &[u8], sheet: usize) -> HashMap<(u32, u32), String> {
+    let mut results = HashMap::new();
+    let mut cell = None;
+    let mut records = of_the_sheet(stream, sheet).peekable();
+    while let Some((record, data)) = records.next() {
+        match record {
+            FORMULA => cell = u16_at(data, 0).zip(u16_at(data, 2)),
+            STRING if records.peek().is_some_and(|(next, _)| *next == CONTINUE) => {
+                let mut parts = vec![data.get(2..).and_then(units)];
+                while let Some((_, more)) = records.next_if(|(next, _)| *next == CONTINUE) {
+                    parts.push(units(more));
+                }
+                let text: Option<Vec<Vec<u16>>> = parts.into_iter().collect();
+                if let (Some((row, column)), Some(count), Some(text)) = (cell, u16_at(data, 0), text) {
+                    let mut text = text.concat();
+                    text.truncate(usize::from(count));
+                    results.insert((u32::from(row), u32::from(column)), String::from_utf16_lossy(&text));
+                }
+            }
+            _ => {}
+        }
+    }
+    results
 }
 
 /// The first record `wanted` of those before the sheets.
@@ -228,17 +260,22 @@ fn u16_at(data: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_le_bytes(data.get(at..at + 2)?.try_into().ok()?))
 }
 
-/// The code of a format: after its number, how many characters it has, whether they are of two bytes, and them.
+/// The code of a format: after its number, how many characters it has, and them.
 fn code(data: &[u8]) -> Option<String> {
     let count = usize::from(u16_at(data, 2)?);
-    let text = data.get(5..)?;
-    match data.get(4)? {
-        0 => Some(text.get(..count)?.iter().map(|&b| char::from(b)).collect()),
-        1 => {
-            let units = text.get(..count * 2)?.as_chunks().0.iter();
-            let units: Vec<u16> = units.map(|unit| u16::from_le_bytes(*unit)).collect();
-            Some(String::from_utf16_lossy(&units))
-        }
+    Some(String::from_utf16_lossy(units(data.get(4..)?)?.get(..count)?))
+}
+
+/// The characters of `part`, after the byte that says whether they are of two bytes, in UTF-16.
+fn units(part: &[u8]) -> Option<Vec<u16>> {
+    let (wide, text) = part.split_first()?;
+    match wide {
+        0 => Some(text.iter().map(|&byte| u16::from(byte)).collect()),
+        1 => Some(
+            (text.as_chunks().0.iter())
+                .map(|unit| u16::from_le_bytes(*unit))
+                .collect(),
+        ),
         _ => None,
     }
 }

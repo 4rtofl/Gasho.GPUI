@@ -15,8 +15,8 @@ use std::collections::{BTreeMap, HashSet};
 use std::io::{Cursor, Read as _};
 
 use calamine::{
-    CellErrorType, DataRef, DataType, Dimensions, Range, Reader, SheetType, SheetVisible, Xls, XlsError, XlsOptions,
-    Xlsx, XlsxError,
+    CellErrorType, Data, DataRef, DataType, Dimensions, Range, Reader, SheetType, SheetVisible, Xls, XlsError,
+    XlsOptions, Xlsx, XlsxError,
 };
 
 use self::number_format::{NumberFormat, built_in, serial};
@@ -178,7 +178,8 @@ fn read_xlsx(bytes: &[u8], sheet: usize) -> Result<Sheet, &'static str> {
             if table.ends_before(row) {
                 break;
             }
-            let Some(formula) = cell.formula.filter(|_| no_result(&cell.value)) else {
+            // It has no letters where it is what a 「データ テーブル」 works out, as openpyxl writes it.
+            let Some(formula) = (cell.formula).filter(|formula| !formula.is_empty() && no_result(&cell.value)) else {
                 continue;
             };
             if row != at {
@@ -350,9 +351,12 @@ fn read_xls(bytes: &[u8], sheet: usize) -> Result<Sheet, &'static str> {
     // It has every sheet, which with the formats of a large one would be more than there is memory for.
     drop(book);
     let formats = xls::Formats::read(&stream, code_page, *place);
+    let mut long_results = xls::long_results(&stream, *place);
     let (top, left) = cells.start().unwrap_or_default();
     for (row, column, value) in cells.used_cells() {
         let (row, column) = (top + row as u32, left + column as u32);
+        let whole = long_results.remove(&(row, column)).map(Data::String);
+        let value = whole.as_ref().unwrap_or(value);
         // What calamine does not make a formula of, it says so in place of it.
         let formula = (formulas.get_value((row, column)))
             .filter(|_| not_calculated.contains(&(row, column)))
