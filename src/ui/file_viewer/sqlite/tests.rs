@@ -253,16 +253,49 @@ fn a_text_by_the_name_of_a_database_is_read_as_one() {
     assert_eq!(read(long.as_bytes(), 0), Contents::Refused(NOT_SQLITE.into()));
 }
 
-// Anki has such a table, and its order is known to Anki alone. SQLite counts the rows by an index smaller than the table.
 #[test]
-fn the_rows_are_counted_without_the_index_of_an_order_of_the_app_s_own() {
+fn texts_are_in_the_order_of_their_letters_whatever_the_database_keeps_them_in() {
+    for encoding in ["UTF-8", "UTF-16le", "UTF-16be"] {
+        let bytes = database(&format!(
+            "PRAGMA encoding = '{encoding}'; CREATE TABLE t (v);
+            INSERT INTO t VALUES ('売上'), (''), ('上野'), ('あ'), ('a'), (10), (9);"
+        ));
+        let table = rows(&bytes, 0, Sort::pressed(None, 0), 0);
+        assert_eq!(
+            texts(&table, 0),
+            ["9", "10", "a", "あ", "上野", "売上", ""],
+            "{encoding}"
+        );
+    }
+}
+
+// Anki has such tables, and their order is known to Anki alone: a table without row ids is kept in the order of one.
+#[test]
+fn a_table_in_an_order_of_the_app_s_own_is_read() {
     let bytes = database(
         "CREATE TABLE notes (id INTEGER PRIMARY KEY, name TEXT COLLATE NOCASE, changed INTEGER, config BLOB);
-        CREATE INDEX by_name ON notes (name); INSERT INTO notes (name) VALUES ('b'), ('a');",
+        CREATE INDEX by_name ON notes (name); INSERT INTO notes (name) VALUES ('b'), ('a');
+        CREATE TABLE tags (tag TEXT PRIMARY KEY COLLATE NOCASE, usn) WITHOUT ROWID;
+        INSERT INTO tags VALUES ('b', 1), ('C', 2), ('a', 3);",
     );
     let bytes = put_as(bytes, b"NOCASE", b"UNICAS");
-    assert_eq!(tables(&bytes)[0].rows, Some(2));
-    assert_eq!(texts(&rows(&bytes, 0, Sort::pressed(None, 1), 0), 1), ["a", "b"]);
+    let told = tables(&bytes);
+    assert_eq!([told[0].rows, told[1].rows], [Some(2), Some(3)]);
+    let by = |column| Sort::pressed(None, column);
+    assert_eq!(texts(&rows(&bytes, 0, by(1), 0), 1), ["a", "b"]);
+    assert_eq!(texts(&rows(&bytes, 1, None, 0), 0), ["a", "b", "C"]);
+    assert_eq!(texts(&rows(&bytes, 1, by(0), 0), 0), ["C", "a", "b"]);
+}
+
+// SQLite counts the rows by an index that is smaller than the table.
+#[test]
+fn a_broken_index_leaves_the_rows_to_be_read() {
+    let mut bytes =
+        database("CREATE TABLE t (v, w, x, y); CREATE INDEX by_v ON t (v); INSERT INTO t VALUES ('a', 1, 2, 3);");
+    // The page after the schema's and the table's.
+    bytes[8192..].fill(0xff);
+    assert_eq!(tables(&bytes)[0].rows, Some(1));
+    assert_eq!(texts(&rows(&bytes, 0, Sort::pressed(None, 0), 0), 0), ["a"]);
 }
 
 // Condition 8.
@@ -294,6 +327,11 @@ fn a_broken_database_is_refused_and_one_broken_in_a_table_has_the_others() {
     let last = rows(&broken, 1, None, count / PART);
     assert_eq!(last.row_count(), count % PART);
     assert_eq!(last.cell(count % PART - 1, 0).text, format!("line {count}"));
+    // They are what is put in order.
+    let up = Sort::pressed(None, 0);
+    let first = rows(&broken, 1, up, 0);
+    assert_eq!((first.row_count(), first.cell(0, 0).text), (PART, "line 1"));
+    assert_eq!(rows(&broken, 1, up, count / PART).row_count(), count % PART);
     let asked = Ask {
         table: 1,
         sort: None,
