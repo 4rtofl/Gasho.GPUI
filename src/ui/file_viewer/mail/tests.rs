@@ -131,14 +131,17 @@ fn a_short_name_that_does_not_say_its_encoding_is_read_in_that_of_the_mail() {
             "{kind}"
         );
     }
+    // Also when it is said by a name that mail-parser does not know, as Python writes it.
+    let few = "Subject: a\r\nContent-Type: text/plain; charset=\"cp932\"\r\n\r\n担当: 田中";
+    assert_eq!(mail("cp932", &shift_jis(few)).body, "担当: 田中");
     let greeting = "Subject: Привет\r\nContent-Type: text/plain; charset=koi8-r\r\n\r\na";
     assert_eq!(mail("koi8-r", &KOI8_R.encode(greeting).0).subject, "Привет");
 
     // The text says its own, in which the name of the file is not.
-    for encoding in [ISO_2022_JP, UTF_8] {
+    for (encoding, body) in [(ISO_2022_JP, "資料"), (UTF_8, "資料を送ります。")] {
         let text = format!(
             "Subject: a\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n\
-             --b\r\nContent-Type: text/plain; charset={}\r\n\r\n資料を送ります。\r\n--b\r\n",
+             --b\r\nContent-Type: text/plain; charset={}\r\n\r\n{body}\r\n--b\r\n",
             encoding.name()
         );
         for name in ["予定表.xls", "在庫表.xls"] {
@@ -148,7 +151,7 @@ fn a_short_name_that_does_not_say_its_encoding_is_read_in_that_of_the_mail() {
             let mail = mail(name, &eml);
             assert_eq!(
                 (&*mail.body, &*mail.attachments[0].name),
-                ("資料を送ります。", name),
+                (body, name),
                 "{}",
                 encoding.name()
             );

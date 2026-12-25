@@ -2228,6 +2228,13 @@ mod window {
         // The panel says that this one is empty.
         pressed(&root, cx, "empty.eml");
         assert!(!drawn(cx, "file-viewer") && !drawn(cx, "panel-file-viewer"));
+        // Once a mail is written in it, as a save leaves it, it can be opened.
+        root.update(cx, |root, cx| {
+            root.files.file.as_mut().expect("a file").text = Some("From".into());
+            cx.notify();
+        });
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer") && drawn(cx, "panel-file-viewer"));
 
         pressed(&root, cx, "a.eml");
         assert!(drawn(cx, "file-viewer-mail-subject 資料"));
