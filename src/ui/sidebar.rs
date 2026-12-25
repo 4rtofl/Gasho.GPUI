@@ -2110,16 +2110,20 @@ pub(super) mod tests {
             worktree::worktrees(&[machine]).remove(0)
         };
         let (online, offline) = (entry(true), entry(false));
-        assert_eq!(row_badge(&online, false, false), Some("確認"));
-        assert_eq!(row_badge(&offline, false, false), Some("オフライン"));
-        assert_eq!(row_badge(&online, false, true), Some("削除中"));
-        assert_eq!(row_badge(&offline, false, true), Some("削除中"));
+        assert_eq!(row_badge(&online, false, false, false), Some("確認"));
+        assert_eq!(row_badge(&offline, false, false, false), Some("オフライン"));
+        assert_eq!(row_badge(&online, false, false, true), Some("削除中"));
+        assert_eq!(row_badge(&offline, false, false, true), Some("削除中"));
         let idle = WorktreeEntry {
             sessions: vec![],
             ..online
         };
-        assert_eq!(row_badge(&idle, false, false), None);
-        assert_eq!(row_badge(&idle, true, false), Some("確認"), "one folded under it waits");
+        assert_eq!(row_badge(&idle, false, false, false), None);
+        assert_eq!(
+            row_badge(&idle, true, false, false),
+            Some("確認"),
+            "one folded under it waits"
+        );
     }
 
     // gasho-web's 端末 badge (`updateToTell`, `hubUpdateToTell`) and プラグイン's (`updateCount` + `notInCatalog`).
