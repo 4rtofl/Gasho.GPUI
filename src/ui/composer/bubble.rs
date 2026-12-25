@@ -48,21 +48,17 @@ pub(in crate::ui) enum Source {
 pub(in crate::ui) enum State {
     /// What it waits for did not reach Gasho.
     Unanswerable,
-    /// The working server is offline. Told here only until 4rtofl/Gasho.Epic#1751 tells it in the conversation.
-    Offline,
-    /// Inputs wait to be sent. As [`State::Offline`], only until 4rtofl/Gasho.Epic#1751.
+    /// Inputs wait to be sent.
     Waiting,
 }
 
 impl State {
     /// The state of `session` to tell of, if any. `paged`: the pages list the inputs that wait.
     pub(in crate::ui) fn of(machine: &MachineInfo, session: &SessionInfo, paged: bool) -> Option<Self> {
-        // The box of a session Gasho did not start says why it takes nothing.
-        if !session.managed {
+        // The box of a session Gasho did not start says why it takes nothing; that the working server is offline is said
+        // in the conversation ([`super::super::detail::offline_note`]).
+        if !session.managed || !machine.connected {
             return None;
-        }
-        if !machine.connected {
-            return Some(Self::Offline);
         }
         // Coming back, or why it could not, is said above the box.
         if session.hibernation.as_deref().is_some_and(|h| !h.is_empty()) {
@@ -80,7 +76,6 @@ impl State {
             Self::Unanswerable => {
                 "この確認は Gasho から答えられません。ターミナルか公式アプリで答えてください。".into()
             }
-            Self::Offline => "working server がオフラインです。".into(),
             Self::Waiting => format!("送信待ち {} 件。作業が終わったら順に送ります。", session.pending_inputs).into(),
         }
     }

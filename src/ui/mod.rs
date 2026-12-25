@@ -93,6 +93,8 @@ mod sheet;
 mod shortcuts;
 mod sidebar;
 mod skeleton;
+#[cfg(feature = "canary")]
+mod slash_commands;
 mod sortable;
 mod split_button;
 mod spotlight_card;
@@ -3711,13 +3713,10 @@ impl Root {
                     // The conversation is hidden behind the panel that takes its place.
                     Some(_) if self.panel_alone() => &[],
                     Some(_) if live.open_session().is_some_and(|(_, s)| s.managed) => {
-                        // On the pages, the card of what Claude asks takes the place of the message box.
-                        let carded = live.keyed_card().is_some();
-                        match (listing, carded) {
-                            (true, false) => &[PAGE_QUERY, INPUT],
-                            (false, false) => &[INPUT],
-                            (true, true) => &[PAGE_QUERY],
-                            (false, true) => &[],
+                        if listing {
+                            &[PAGE_QUERY, INPUT]
+                        } else {
+                            &[INPUT]
                         }
                     }
                     Some(_) if listing => &[PAGE_QUERY],
@@ -3813,7 +3812,7 @@ impl Root {
         match event {
             InputEvent::Submit => self.submit(index, window, cx),
             InputEvent::Nav(nav) if self.emoji_matches().is_some() => self.emoji_nav(*nav, cx),
-            InputEvent::Nav(nav) => self.slash_nav(*nav, cx),
+            InputEvent::Nav(nav) => self.slash_key(*nav, window, cx),
             InputEvent::History(nav) if index == INPUT => self.recall_history(*nav, cx),
             InputEvent::History(_) => {}
             InputEvent::Edited if index == INPUT => {
@@ -3935,7 +3934,7 @@ impl Root {
                 SETTINGS_QUERY => self.open_found_setting(cx),
                 HEADING_NEW => self.add_heading(cx),
                 HEADING_TITLE => self.submit_heading_title(window, cx),
-                _ => self.send_input(cx),
+                _ => self.send_written(window, cx),
             },
             Screen::Connecting => {}
         }
@@ -5099,11 +5098,18 @@ impl Root {
     }
 
     /// The round button of the message box: sends, or with nothing written (and no attachments) while the session works, stops it.
-    fn send_or_stop(&mut self, cx: &mut Context<Self>) {
+    fn send_or_stop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let attachments_len = self.detail_ref().map_or(0, |d| d.attachments.len());
         if attachment::is_stop_shown(self.open_busy(), true, &self.value(INPUT, cx), attachments_len) {
             self.interrupt(cx);
         } else {
+            self.send_written(window, cx);
+        }
+    }
+
+    /// Sends what is written in the message box, or does it where it is a command the box does itself.
+    fn send_written(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !trial::take_command(self, window, cx) {
             self.send_input(cx);
         }
     }
@@ -5798,6 +5804,7 @@ impl Render for Root {
         self.focus_keyed_card(window, cx);
         self.clone_palette_focus(window, cx);
         let on_tile = trial::item_tile_focused(self, window, cx);
+        let card_takes_keys = self.card_takes_keys(cx);
         // A screen change can hide the focused field, leaving the keys with nowhere to go.
         let visible = self.visible_fields(cx);
         if !visible.iter().any(|&i| self.focus(i, cx).is_focused(window))
@@ -5835,6 +5842,8 @@ impl Render for Root {
             ) && self.focus.is_focused(window))
             // So did a menu ([`Self::sync_menu_focus`]), as one opened by a key from the sidebar.
             && !(self.menu_keys && self.focus.is_focused(window))
+            // The window has them for the card of what is asked.
+            && !(card_takes_keys && self.focus.is_focused(window))
             && !self.toolbar_focus.has(window)
         {
             // gasho-web's settings put the keys in none of their fields by themselves: their search box lights as it is
@@ -5852,7 +5861,9 @@ impl Render for Root {
                         code.update(cx, |code, cx| code.focus(window, cx));
                     }
                 }
-                Some(&first) if !settings => window.focus(&self.focus(first, cx), cx),
+                Some(&first) if !settings && !(card_takes_keys && first == INPUT) => {
+                    window.focus(&self.focus(first, cx), cx)
+                }
                 // No field: the window's keys come here, for the shortcuts.
                 _ if !self.focus.is_focused(window) => window.focus(&self.focus, cx),
                 _ => {}
@@ -7400,7 +7411,7 @@ impl Root {
                     self.close_panel(cx);
                 }
             }
-            // The card that takes the place of the pages' message box answers with keys.
+            // The card over the pages' message box answers with keys, while no field has them.
             "1" | "2" | "3" | "escape"
                 if !m.modified()
                     && self.palette.is_none()
@@ -8319,7 +8330,7 @@ impl Root {
         // The options, then the tile of the answer written: a radio group's arrows go round them all.
         let choices = controls.options[question].len() + 1;
         let selected = match event.keystroke.key.as_str() {
-            // The card that takes the place of the pages' message box: Enter answers, as its button does.
+            // The card over the pages' message box: Enter answers, as its button does.
             "enter" if !event.is_held && self.card_keyed(permission_id) => {
                 self.answer_questions(permission_id, cx);
                 cx.stop_propagation();
@@ -9232,6 +9243,16 @@ impl Root {
             detail.emoji_active = row;
             cx.notify();
         }
+    }
+
+    /// The keys of the "/" list: Enter with no row chosen sends what was typed ([`Root::slash_nav`]), or does it where it
+    /// is a command the box does itself.
+    fn slash_key(&mut self, nav: Nav, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = self.detail_ref().is_some_and(|d| d.slash_active.is_some());
+        if nav == Nav::Enter && !chosen && trial::take_command(self, window, cx) {
+            return;
+        }
+        self.slash_nav(nav, cx);
     }
 
     /// gasho-web's: no row is chosen until ↑↓ (or the pointer) choose one. Enter puts the chosen row, and sends what was
@@ -10478,12 +10499,12 @@ mod tests {
                     .unwrap(),
                 );
 
-                // The card takes the place of the message box.
+                // The card is over the message box, which stays to write in.
                 let pages = live.composer_pages().unwrap();
                 assert_eq!(pages.card.map(|r| r.id.as_str()), Some("p1"));
                 assert_eq!((pages.prefix, pages.next_number), (None, 3));
                 assert!(root.card_keyed("p1"));
-                assert_eq!(root.visible_fields(cx), &[] as &[usize]);
+                assert_eq!(root.visible_fields(cx), &[INPUT]);
 
                 // What waits on the working server can be taken back; one typed into the work going on cannot.
                 let Screen::Connected(live) = &root.screen else {
@@ -10594,10 +10615,7 @@ mod tests {
                     (&json!("p3"), &json!("deny"))
                 );
 
-                // 指示を書く: the message box comes back until another request asks.
-                root.detail_mut().unwrap().paging.put_card_aside("p3");
-                assert!(!root.card_keyed("p3"));
-                assert_eq!(root.visible_fields(cx), &[INPUT]);
+                // One that cannot be allowed from now on.
                 let Screen::Connected(live) = &mut root.screen else {
                     panic!("expected connected screen");
                 };
@@ -10606,6 +10624,7 @@ mod tests {
                 ]))]
                 .into();
                 assert!(root.card_keyed("p4"));
+                assert_eq!(root.visible_fields(cx), &[INPUT]);
                 assert!(!root.answer_card_key("2", cx));
 
                 if let Screen::Connected(live) = &mut root.screen
