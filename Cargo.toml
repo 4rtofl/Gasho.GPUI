@@ -48,7 +48,7 @@ flate2 = "1.1"
 futures = { version = "0.3", optional = true }
 # The host of plugins' app parts (plugin API 2, WebAssembly components of world gasho:plugin/app-plugin, 4rtofl/Gasho.Epic#1177):
 # what gasho-daemon runs their daemon parts with (wasmtime, WASI's fence, the limits, the checks of a view's tree, the
-# cache of compiled components), of plugin API 2.2, from Gasho.Daemon's branch of 4rtofl/Gasho.Epic#1677. Gasho Canary's alone (the trial feature
+# cache of compiled components), of plugin API 2.2, from Gasho.Daemon's main. Gasho Canary's alone (the trial feature
 # wasm-plugins): Gasho is built without wasmtime (docs/canary.md).
 gasho-wasm-host = { git = "https://github.com/4rtofl/Gasho.Daemon", rev = "95a2ca091ca27077ed5ea50471721d4251bfe402", optional = true }
 notify-rust = { version = "4.19.0", default-features = false, features = ["z"] }
