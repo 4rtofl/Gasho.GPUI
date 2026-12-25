@@ -875,6 +875,8 @@ impl PluginView {
     }
 
     /// It is scrolled by `scroll`, with what is around it in its place.
+    // Said each time its place is seen to, with the same one while it goes on there: what is on its way back to where it was
+    // ([`Kept::returns`]) goes on too.
     pub(super) fn scroll_with(&mut self, scroll: &ScrollHandle) {
         self.scroll = scroll.clone();
         self.kept.scroll.replace(scroll.clone());
@@ -1003,12 +1005,14 @@ impl PluginView {
         if before == now {
             return;
         }
+        self.kept.leave(|of| of.is_none());
         let at = self.places.remove(&now).unwrap_or_default();
         if self.places.len() == MOST_PLACES {
             self.places.clear();
         }
         self.places.insert(before, self.scroll.offset().y);
         self.scroll.set_offset(point(px(0.), at));
+        self.kept.returns(None, &self.scroll, at);
         // As high as it comes out, for it to scroll there at once.
         self.height.set(None);
     }
@@ -1114,6 +1118,7 @@ impl PluginView {
                 .chain(self.message_box(&tree))
                 .collect(),
         );
+        self.kept.return_scrolls(self.tree.as_deref(), &tree);
         for image in self.kept.follow(&tree) {
             cx.defer(move |cx| cx.drop_image(image, None));
         }
@@ -2035,6 +2040,7 @@ impl Render for PluginView {
             move |bounds, window, cx| {
                 let now = Some(bounds.size.height);
                 let grown = height.replace(now) != now;
+                let settles = kept.settle();
                 kept.width.set(Some(bounds.size.width));
                 // Its times are all drawn by now, those of the rows made as they came into view too.
                 window.defer(cx, move |_, cx| {
@@ -2042,6 +2048,8 @@ impl Render for PluginView {
                         view.wait_for_times(cx);
                         if grown {
                             cx.emit(Said::Resized);
+                        }
+                        if grown || settles {
                             cx.notify();
                         }
                     })

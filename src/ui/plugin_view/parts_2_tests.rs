@@ -6,7 +6,9 @@
 
 use std::time::Duration;
 
-use gpui::{Bounds, Entity, Image, ImageFormat, Pixels, TestAppContext, VisualTestContext, point, px, size};
+use gpui::{
+    Bounds, Entity, Image, ImageFormat, Pixels, ScrollHandle, TestAppContext, VisualTestContext, point, px, size,
+};
 use serde_json::{Value, json};
 
 use super::super::plugin_tree_view::Placed;
@@ -77,10 +79,15 @@ fn changes(
 
 /// Whether the button `key` is drawn.
 fn drawn(view: &Entity<PluginView>, key: &str, cx: &mut VisualTestContext) -> bool {
+    label_at(view, key, cx).is_some()
+}
+
+/// Where the label of the button `key` is, if it is drawn.
+fn label_at(view: &Entity<PluginView>, key: &str, cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
     let kept = kept_by(view, key, cx);
     let instance = view.read_with(cx, |view, _| view.instance.clone());
     let name = format!("plugin-view-{instance}-button-{kept}-label");
-    cx.debug_bounds(Box::leak(name.into_boxed_str())).is_some()
+    cx.debug_bounds(Box::leak(name.into_boxed_str()))
 }
 
 /// 4rtofl/Gasho.GPUI#851 (3): a split has its side beside its main part where there is room for both, and otherwise as
@@ -500,6 +507,221 @@ fn how_far_a_view_is_scrolled_belongs_to_its_root(app: &mut TestAppContext) {
     assert_eq!(scroll.offset().y, px(0.));
     changes(&root, &view, &sent, long("list"), cx);
     assert_eq!(scroll.offset().y, px(-90.));
+}
+
+/// The column `list` of 60 rows, each two buttons high (`a0` over `b0`), which are made as they come into view.
+fn high_rows() -> Vec<Value> {
+    let mut nodes = Vec::new();
+    for i in 0..60 {
+        nodes.push(button(&format!("a{i}")));
+        nodes.push(button(&format!("b{i}")));
+        nodes.push(stack(&format!("r{i}"), "stretch", &[3 * i, 3 * i + 1]));
+    }
+    let rows: Vec<usize> = (0..60).map(|i| 3 * i + 2).collect();
+    nodes.push(stack("list", "stretch", &rows));
+    nodes
+}
+
+/// The first of [`high_rows`] that starts in the place of the view, and where it does.
+fn first_row(view: &Entity<PluginView>, cx: &mut VisualTestContext) -> (usize, Pixels) {
+    (0..60)
+        .find_map(|i| {
+            let at = label_at(view, &format!("a{i}"), cx)?.top();
+            (at >= px(100.)).then_some((i, at))
+        })
+        .expect("a row is in view")
+}
+
+/// Scrolled to `to`, and drawn there.
+fn scrolls_to(
+    root: &Entity<Root>,
+    view: &Entity<PluginView>,
+    scroll: &ScrollHandle,
+    to: Pixels,
+    cx: &mut VisualTestContext,
+) {
+    scroll.set_offset(point(px(0.), to));
+    place(root, view, cx);
+    place(root, view, cx);
+}
+
+/// What takes the place of a list as one of its rows is pressed.
+fn detail() -> Value {
+    of(&[text("said", "くわしく"), stack("detail", "stretch", &[0])])
+}
+
+/// 4rtofl/Gasho.GPUI#851 (11): a long list, the rows of which are made as they come into view, comes back with the same row
+/// at its top, however high they are.
+#[gpui::test]
+fn a_long_list_comes_back_with_the_same_row_at_its_top(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let view = beside(&root, &sent, of(&high_rows()), cx);
+    let high = label_at(&view, "a1", cx).unwrap().top() - label_at(&view, "a0", cx).unwrap().top();
+    assert!(high > px(50.), "higher than a row is taken to be: {high:?}");
+    let scroll = view.read_with(cx, |view, _| view.scroll.clone());
+    for to in [-200., -420.] {
+        scrolls_to(&root, &view, &scroll, px(to), cx);
+    }
+    let left = (scroll.offset().y, first_row(&view, cx));
+    assert!(left.1.0 > 0);
+    changes(&root, &view, &sent, detail(), cx);
+    assert_eq!(scroll.offset().y, px(0.));
+    changes(&root, &view, &sent, of(&high_rows()), cx);
+    assert_eq!((scroll.offset().y, first_row(&view, cx)), left);
+}
+
+/// 4rtofl/Gasho.GPUI#851 (11): so does one in a part of a split, which scrolls on its own.
+#[gpui::test]
+fn a_long_list_in_a_split_comes_back_with_the_same_row_at_its_top(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let list = || {
+        let mut nodes = high_rows();
+        let main = nodes.len() - 1;
+        nodes.push(text("beside", "横"));
+        nodes.push(part("side", "scroll", json!({"followEnd": false, "child": main + 1})));
+        let split = json!({"main": main, "side": main + 2, "sideFirst": false, "sideWidth": 100, "mainWidth": 150,
+            "narrow": "side-below"});
+        nodes.push(part("s", "split", split));
+        filling(&nodes)
+    };
+    let view = beside(&root, &sent, list(), cx);
+    view.update(cx, |view, cx| {
+        view.placed.high = true;
+        cx.notify();
+    });
+    changes(&root, &view, &sent, list(), cx);
+    let key = kept_by(&view, "s", cx);
+    // The main part's.
+    let scroll = view.read_with(cx, |view, _| view.kept.scroll_of(&key, 1));
+    assert!(scroll.max_offset().y > px(1000.));
+    for to in [-200., -420.] {
+        scrolls_to(&root, &view, &scroll, px(to), cx);
+    }
+    let left = (scroll.offset().y, first_row(&view, cx));
+    assert!(left.1.0 > 0);
+    changes(&root, &view, &sent, detail(), cx);
+    changes(&root, &view, &sent, list(), cx);
+    assert_eq!((scroll.offset().y, first_row(&view, cx)), left);
+}
+
+/// 4rtofl/Gasho.GPUI#851 (11): a view with a split that has no room for its parts side by side, which are lower so, comes
+/// back where it was.
+#[gpui::test]
+fn a_split_with_no_room_comes_back_where_it_was(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    // 285 px, of the 300 the view has, but not in a card.
+    let split = json!({"main": 2, "side": 5, "sideFirst": false, "sideWidth": 100, "mainWidth": 185,
+        "narrow": "side-below"});
+    let card = json!({"tone": "neutral", "selected": false, "children": [6]});
+    let shown = of(&[
+        button("main"),
+        text("long", &lines(100)),
+        stack("mains", "stretch", &[0, 1]),
+        button("side"),
+        text("short", &lines(60)),
+        stack("sides", "stretch", &[3, 4]),
+        part("s", "split", split),
+        part("c", "card", card),
+        stack("list", "stretch", &[7]),
+    ]);
+    let view = beside(&root, &sent, shown.clone(), cx);
+    let (main, side) = (
+        control(&view, "button", "main", cx),
+        control(&view, "button", "side", cx),
+    );
+    assert!(side.left() == main.left() && side.top() > main.bottom());
+    let scroll = view.read_with(cx, |view, _| view.scroll.clone());
+    let to = px(50.) - scroll.max_offset().y;
+    scrolls_to(&root, &view, &scroll, to, cx);
+    changes(&root, &view, &sent, detail(), cx);
+    changes(&root, &view, &sent, shown, cx);
+    assert_eq!(scroll.offset().y, to);
+}
+
+/// 4rtofl/Gasho.GPUI#851 (11): what holds a Markdown that takes long to read, shown lower as it is written meanwhile, comes
+/// back where it was once that is read: a view, and a scroller in one.
+#[gpui::test]
+fn a_markdown_not_read_yet_comes_back_where_it_was(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let view = beside(&root, &sent, detail(), cx);
+    view.read_with(cx, |view, _| view.kept.slow.set(true));
+    let headings: Vec<String> = (0..60).map(|n| format!("# 見出し {n}")).collect();
+    let markdown = part(
+        "m",
+        "markdown",
+        json!({"text": headings.join("\n"), "images": [], "links": []}),
+    );
+    let within = json!({"maxHeight": 300, "followEnd": false, "child": 0});
+    let whole = of(&[markdown.clone(), stack("list", "stretch", &[0])]);
+    let inner = of(&[markdown, part("s", "scroll", within), stack("list", "stretch", &[1])]);
+    for (shown, in_one) in [(whole, false), (inner, true)] {
+        changes(&root, &view, &sent, shown.clone(), cx);
+        let scroll = if in_one {
+            let key = kept_by(&view, "s", cx);
+            view.read_with(cx, |view, _| view.kept.scroll_of(&key, 0))
+        } else {
+            view.read_with(cx, |view, _| view.scroll.clone())
+        };
+        let to = px(10.) - scroll.max_offset().y;
+        assert!(to < px(-1500.), "it is read: {to:?}");
+        scrolls_to(&root, &view, &scroll, to, cx);
+        changes(&root, &view, &sent, detail(), cx);
+        changes(&root, &view, &sent, shown, cx);
+        assert_eq!(scroll.offset().y, to, "in a scroller: {in_one}");
+        changes(&root, &view, &sent, detail(), cx);
+    }
+}
+
+/// 4rtofl/Gasho.GPUI#851 (11): one with an image comes back where it was once that has come, also where it was left again
+/// before; and stays where the person scrolled it meanwhile.
+#[gpui::test]
+fn an_image_on_its_way_comes_back_where_it_was(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let image = json!({"src": FACE, "alt": "顔", "maxWidth": 200, "round": false});
+    let shown = of(&[
+        text("t", &lines(100)),
+        part("i", "image", image),
+        stack("list", "stretch", &[0, 1]),
+    ]);
+    let view = beside(&root, &sent, detail(), cx);
+    // It is let go of as nothing shows it.
+    let on_its_way = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| {
+            (view.kept.images.borrow_mut()).insert(FACE.into(), MediaEntry::Loading(0));
+        });
+    };
+    let comes = |cx: &mut VisualTestContext| {
+        face(&view, cx);
+        view.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        place(&root, &view, cx);
+    };
+    face(&view, cx);
+    changes(&root, &view, &sent, shown.clone(), cx);
+    let scroll = view.read_with(cx, |view, _| view.scroll.clone());
+    let to = -scroll.max_offset().y;
+    scrolls_to(&root, &view, &scroll, to, cx);
+
+    for left_again in [false, true] {
+        changes(&root, &view, &sent, detail(), cx);
+        on_its_way(cx);
+        changes(&root, &view, &sent, shown.clone(), cx);
+        assert!(scroll.offset().y > to, "it goes no further yet");
+        if left_again {
+            changes(&root, &view, &sent, detail(), cx);
+            on_its_way(cx);
+            changes(&root, &view, &sent, shown.clone(), cx);
+        }
+        comes(cx);
+        assert_eq!(scroll.offset().y, to, "left again: {left_again}");
+    }
+
+    changes(&root, &view, &sent, detail(), cx);
+    on_its_way(cx);
+    changes(&root, &view, &sent, shown, cx);
+    scrolls_to(&root, &view, &scroll, px(-300.), cx);
+    comes(cx);
+    assert_eq!(scroll.offset().y, px(-300.));
 }
 
 /// 4rtofl/Gasho.GPUI#851 (4): what a callout and an empty place hold is drawn under their words, and pressed there.
