@@ -49,9 +49,9 @@ pub mod plugin;
 pub mod plugin_call;
 // The trial feature wasm-plugins' (docs/canary.md): the trees of plugins' views, and the places and parts they are
 // drawn by. Gasho Canary's alone, as the app parts are.
-#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+#[cfg(feature = "canary")]
 pub mod plugin_tree;
-#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+#[cfg(feature = "canary")]
 pub mod plugin_views;
 pub mod prompt_history;
 pub mod question;
