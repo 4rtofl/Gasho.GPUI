@@ -11,9 +11,10 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use gpui::{
-    App, AvailableSpace, BorderStyle, Bounds, Context, Div, Element, ElementId, Entity, FillOptions, FillRule,
-    Focusable, FontWeight, GlobalElementId, InspectorElementId, LayoutId, PathBuilder, PathStyle, Pixels, Point,
-    Render, ScrollHandle, SharedString, Style, Subscription, Task, Window, div, point, prelude::*, px, relative, size,
+    App, AvailableSpace, BorderStyle, Bounds, Context, Div, Element, ElementId, Entity, EntityInputHandler,
+    FillOptions, FillRule, Focusable, FontWeight, GlobalElementId, InspectorElementId, LayoutId, PathBuilder,
+    PathStyle, Pixels, Point, Render, ScrollHandle, SharedString, Style, Subscription, Task, Window, div, point,
+    prelude::*, px, relative, size,
 };
 
 use super::super::focus_ring::focus_visible;
@@ -66,7 +67,7 @@ pub(super) struct FontPane {
     /// Where the field was drawn last, and whether it had the keys then.
     field_at: ScrollHandle,
     typing: bool,
-    /// Whether its text was edited since the pane was drawn, and since it was brought into view.
+    /// Whether its text was edited since the pane was drawn, and since the row of its cursor was brought into view.
     edited: bool,
     follows: bool,
 }
@@ -147,6 +148,20 @@ impl FontPane {
         }));
     }
 
+    /// Where the row of the field with its cursor was drawn last, with the room the field has around its rows.
+    fn cursor_row(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Bounds<Pixels>> {
+        self.field.update(cx, |field, cx| {
+            let picked = field.selected_text_range(true, window, cx)?;
+            let at = if picked.reversed {
+                picked.range.start
+            } else {
+                picked.range.end
+            };
+            let cursor = field.bounds_for_range(at..at, Bounds::default(), window, cx)?;
+            Some(cursor.dilate(px(8.)))
+        })
+    }
+
     fn render_facts(&self) -> Div {
         let selector = format!("font-name {}", self.name);
         div()
@@ -216,8 +231,13 @@ impl Render for FontPane {
         let typing = focus.is_focused(window);
         // What is pressed stays under the pointer, which may go on to pick more of it.
         let reached = typing && !self.typing && focus_visible(&focus, window, cx);
-        if mem::take(&mut self.follows) || reached {
-            reveal(self.field_at.bounds(), [&self.scroll]);
+        let shown = if mem::take(&mut self.follows) {
+            self.cursor_row(window, cx)
+        } else {
+            reached.then(|| self.field_at.bounds())
+        };
+        if let Some(shown) = shown {
+            reveal(shown, [&self.scroll]);
         }
         self.typing = typing;
         // The field grows by a row as a long text is typed, which is known once it is drawn.
