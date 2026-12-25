@@ -11,12 +11,13 @@ use std::sync::atomic::AtomicBool;
 
 use gpui::{
     App, AvailableSpace, BorderStyle, Bounds, Context, Div, Element, ElementId, Entity, FillOptions, FillRule,
-    FontWeight, GlobalElementId, InspectorElementId, LayoutId, PathBuilder, PathStyle, Pixels, Point, Render,
-    SharedString, Style, Subscription, Task, Window, div, point, prelude::*, px, relative, size,
+    Focusable, FontWeight, GlobalElementId, InspectorElementId, LayoutId, PathBuilder, PathStyle, Pixels, Point,
+    Render, ScrollHandle, SharedString, Style, Subscription, Task, Window, div, point, prelude::*, px, relative, size,
 };
 
 use super::super::input::{InputEvent, TextInput};
 use super::super::scrollbar::ScrollbarsExt;
+use super::super::tab_stops::reveal;
 use super::super::theme::{FOREGROUND, MUTED_FG, TwText};
 use super::super::touch::ScrollsDown as _;
 use super::font::{Font, Glyph, Line, Segment, Specimen, Wrap};
@@ -31,6 +32,8 @@ const ROW: f32 = 1.35;
 const MISSING_HEIGHT: f32 = 0.72;
 const MISSING_ROOM: f32 = 0.08;
 const MAX_TYPED: usize = 500;
+/// The room around what the pane shows.
+const PADDING: f32 = 16.;
 
 /// The field of the specimen's text. The Viewer keeps it beside the pane, for the window to leave the keys to it.
 pub(super) fn field(cx: &mut App) -> Entity<TextInput> {
@@ -38,6 +41,7 @@ pub(super) fn field(cx: &mut App) -> Entity<TextInput> {
         TextInput::new(false, "", "見本にする文を入力", cx)
             .field()
             .max_chars(MAX_TYPED)
+            .pass_tab()
     })
 }
 
@@ -56,6 +60,10 @@ pub(super) struct FontPane {
     /// The text `specimen` is of, or that is being read: the font's own characters when there is none.
     text: String,
     reading: Option<Task<()>>,
+    scroll: ScrollHandle,
+    /// Where the field was drawn last, and whether it had the keys then.
+    field_at: ScrollHandle,
+    typing: bool,
 }
 
 impl FontPane {
@@ -89,6 +97,9 @@ impl FontPane {
             _typed: typed,
             text: String::new(),
             reading: None,
+            scroll: ScrollHandle::new(),
+            field_at: ScrollHandle::new(),
+            typing: false,
         }
     }
 
@@ -188,7 +199,12 @@ impl FontPane {
 }
 
 impl Render for FontPane {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let typing = self.field.read(cx).focus_handle(cx).is_focused(window);
+        if typing && !self.typing {
+            reveal(self.field_at.bounds(), [&self.scroll]);
+        }
+        self.typing = typing;
         div()
             .debug_selector(|| "font-pane".into())
             .flex_1()
@@ -202,23 +218,27 @@ impl Render for FontPane {
                     .flex_1()
                     .min_h_0()
                     .scroll_down()
+                    .track_scroll(&self.scroll)
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .gap_4()
-                            .p_4()
+                            .p(px(PADDING))
                             .child(self.render_facts())
                             .child(
                                 div()
+                                    .id("font-field")
                                     .debug_selector(|| "font-field".into())
+                                    .track_scroll(&self.field_at)
                                     .w_full()
                                     .max_w(px(480.))
                                     .child(self.field.clone()),
                             )
                             .child(self.render_specimen()),
                     )
-                    .scrollbars(),
+                    .scrollbars()
+                    .handle(&self.scroll),
             )
     }
 }
@@ -252,12 +272,19 @@ fn row_height(specimen: &Specimen, size: f32) -> f32 {
     size * ((specimen.ascent + specimen.descent) / specimen.units).max(ROW)
 }
 
+/// The room to leave at the left and at the right of the rows, for what is drawn past their ends to be cut nowhere: none
+/// for most fonts, whose characters keep to the pane's own.
+fn margins(specimen: &Specimen, size: f32) -> [f32; 2] {
+    (specimen.reach).map(|reach| (reach * size / specimen.units - PADDING).max(0.))
+}
+
+fn is_space(specimen: &Specimen, glyph: &Glyph) -> bool {
+    (glyph.outline.and_then(|outline| specimen.outlines.get(outline))).is_some_and(|outline| outline.is_empty())
+}
+
 /// The rows of the lines, in `width` px at `size`: the line of each, and which of its glyphs.
 fn rows(specimen: &Specimen, width: f32, size: f32) -> Vec<(&Line, Range<usize>)> {
     let width = width * specimen.units / size;
-    let is_space = |glyph: &Glyph| {
-        (glyph.outline.and_then(|outline| specimen.outlines.get(outline))).is_some_and(|outline| outline.is_empty())
-    };
     let mut rows = Vec::new();
     for line in &specimen.lines {
         let (mut start, mut at, mut end) = (0, 0, 0.);
@@ -272,7 +299,7 @@ fn rows(specimen: &Specimen, width: f32, size: f32) -> Vec<(&Line, Range<usize>)
             end += glyph.advance as f32;
             // A space may stand past the end of a row.
             if end > width
-                && !is_space(glyph)
+                && !is_space(specimen, glyph)
                 && let Some(next) = free.or(tight)
             {
                 rows.push((line, start..next));
@@ -285,6 +312,26 @@ fn rows(specimen: &Specimen, width: f32, size: f32) -> Vec<(&Line, Range<usize>)
         rows.push((line, start..at));
     }
     rows
+}
+
+/// The glyphs of a row of `line` from the left, in the order UAX #9 (L1 and L2) puts them in.
+fn from_the_left<'a>(specimen: &Specimen, line: &'a Line, glyphs: Range<usize>) -> Vec<&'a Glyph> {
+    let glyphs = &line.glyphs[glyphs];
+    // The spaces a row ends with are at its end, whatever is read before them.
+    let written = (glyphs.iter()).rposition(|glyph| !is_space(specimen, glyph));
+    let written = written.map_or(0, |last| last + 1);
+    let mut placed: Vec<(u8, &Glyph)> = (glyphs.iter().enumerate())
+        .map(|(at, glyph)| (if at < written { glyph.level } else { line.rtl.into() }, glyph))
+        .collect();
+    let deepest = placed.iter().map(|(level, _)| *level).max().unwrap_or(0);
+    for depth in (1..=deepest).rev() {
+        for part in placed.chunk_by_mut(|(a, _), (b, _)| (*a >= depth) == (*b >= depth)) {
+            if part[0].0 >= depth {
+                part.reverse();
+            }
+        }
+    }
+    placed.into_iter().map(|(_, glyph)| glyph).collect()
 }
 
 /// What a row is drawn as, in the window: the outlines of its characters, and a box for each that the font lacks.
@@ -306,10 +353,9 @@ impl Ink {
     fn of(specimen: &Specimen, line: &Line, glyphs: Range<usize>, size: f32, width: f32, start: Point<Pixels>) -> Self {
         let scale = size / specimen.units;
         let (mut left, base) = (f32::from(start.x), f32::from(start.y));
-        let mut glyphs: Vec<&Glyph> = line.glyphs[glyphs].iter().collect();
+        let glyphs = from_the_left(specimen, line, glyphs);
         if line.rtl {
             // It ends at the right, where it is read from.
-            glyphs.reverse();
             left += width - glyphs.iter().map(|glyph| glyph.advance as f32 * scale).sum::<f32>();
         }
         let mut ink = Self::default();
@@ -392,7 +438,8 @@ impl Element for Sample {
                 AvailableSpace::Definite(width) => Some(width),
                 _ => None,
             });
-            let rows = rows(&specimen, width.map_or(f32::MAX, f32::from), at).len();
+            let within = width.map_or(f32::MAX, f32::from) - margins(&specimen, at).iter().sum::<f32>();
+            let rows = rows(&specimen, within, at).len();
             size(width.unwrap_or_default(), px(row_height(&specimen, at) * rows as f32))
         });
         (layout, ())
@@ -423,7 +470,8 @@ impl Element for Sample {
         let scale = self.size / specimen.units;
         let height = row_height(specimen, self.size);
         let baseline = (height + (specimen.ascent - specimen.descent) * scale) / 2.;
-        let width = f32::from(bounds.size.width);
+        let [before, after] = margins(specimen, self.size);
+        let width = f32::from(bounds.size.width) - (before + after);
         let view = window.content_mask().bounds;
         for (row, (line, glyphs)) in rows(specimen, width, self.size).into_iter().enumerate() {
             let top = bounds.top() + px(height * row as f32);
@@ -431,7 +479,8 @@ impl Element for Sample {
             if top + px(height * 2.) < view.top() || top - px(height) > view.bottom() {
                 continue;
             }
-            let start = point(bounds.left(), top + px(baseline));
+            // On the edge of a pixel, as gpui draws its text: the feet of the characters are blurred elsewhere.
+            let start = point(bounds.left() + px(before), window.pixel_snap(top + px(baseline)));
             let ink = Ink::of(specimen, line, glyphs, self.size, width, start);
             ink.paint(window);
             #[cfg(test)]
@@ -452,6 +501,7 @@ mod tests {
             advance: 1,
             x: 0,
             y: 0,
+            level: 0,
             wrap: if at > 0 && text.as_bytes()[at - 1] == b'_' {
                 Wrap::Free
             } else {
@@ -462,6 +512,7 @@ mod tests {
             units: 1.,
             ascent: 1.,
             descent: 0.,
+            reach: [0.; 2],
             outlines: vec![vec![Segment::Close], vec![]],
             lines: vec![Line {
                 rtl: false,
@@ -503,13 +554,16 @@ mod tests {
         };
         assert_eq!(starts(&specimen), [Segment::Move([5., 0.]), Segment::Move([35., 0.])]);
         specimen.lines[0].rtl = true;
+        for glyph in &mut specimen.lines[0].glyphs {
+            glyph.level = 1;
+        }
         // The second is at the left of the first, which ends at the right of the row.
         assert_eq!(starts(&specimen), [Segment::Move([65., 0.]), Segment::Move([75., 0.])]);
     }
 
-    /// The characters of `text` in the font of the tests, as a row 100px wide shows them from the left, told by how wide
-    /// they are drawn: A 40px, B 20px, ا 10px and ب 50px.
-    fn from_the_left(text: &str) -> Vec<f32> {
+    /// The characters of `text` in the font of the tests, as a row shows them from the left at 100px, told by how wide they
+    /// are drawn: A 40px, B 20px, ا 10px and ب 50px.
+    fn seen(text: &str) -> Vec<f32> {
         let mut file = include_bytes!("../../../tests/fixtures/font/sample.ttf").to_vec();
         file.extend_from_slice(text.as_bytes());
         let Contents::Font(font) = super::super::font::read(file, text.len()) else {
@@ -539,11 +593,11 @@ mod tests {
 
     #[test]
     fn words_read_from_the_left_and_from_the_right_are_each_in_their_order() {
-        assert_eq!(from_the_left("AB"), [40., 20.]);
-        assert_eq!(from_the_left("اب"), [50., 10.]);
+        assert_eq!(seen("AB"), [40., 20.]);
+        assert_eq!(seen("اب"), [50., 10.]);
         // The one read first is at the left when it is read from the left, and at the right when from the right.
-        assert_eq!(from_the_left("AB با"), [40., 20., 10., 50.]);
-        assert_eq!(from_the_left("با AB"), [40., 20., 10., 50.]);
-        assert_eq!(from_the_left("AB با B"), [40., 20., 10., 50., 20.]);
+        assert_eq!(seen("AB با"), [40., 20., 10., 50.]);
+        assert_eq!(seen("با AB"), [40., 20., 10., 50.]);
+        assert_eq!(seen("AB با B"), [40., 20., 10., 50., 20.]);
     }
 }

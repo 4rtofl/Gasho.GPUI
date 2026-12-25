@@ -7,15 +7,20 @@
 //! the same name as a font of the app would then be used for the app's own text.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
-use harfrust::{Direction, ShapeOptions, Shaper, ShaperData, UnicodeBuffer};
+use harfrust::{Direction, Script, ShapeOptions, Shaper, ShaperData, UnicodeBuffer, script};
 use icu_segmenter::LineSegmenter;
 use icu_segmenter::options::LineBreakOptions;
 use serde::{Deserialize, Serialize};
+use skrifa::bitmap::{BitmapData, BitmapGlyph};
+use skrifa::charmap::Charmap;
 use skrifa::instance::{LocationRef, Size};
 use skrifa::outline::{DrawSettings, OutlinePen};
+use skrifa::raw::TableProvider;
 use skrifa::string::StringId;
 use skrifa::{FontRef, GlyphId, MetadataProvider, OutlineGlyphCollection, Tag};
+use unicode_bidi::{BidiClass, BidiInfo, Level, bidi_class};
 
 use super::super::theme::clip;
 use super::formats::Contents;
@@ -26,24 +31,58 @@ mod tests;
 const BROKEN: &str = "ファイルを開けませんでした。壊れているか、フォントのファイルではありません。";
 const ONLY_IMAGES: &str = "字の形が画像で入っているフォントは、表示できません。";
 const TOO_DETAILED: &str = "字の形が細かすぎるので、表示できません。";
+const TOO_LONG: &str = "字の形が細かいので、この長さの文は表示できません。文を短くすると表示できます。";
 
-/// The most lines and curves of a specimen, which are drawn each time the window is.
+/// The most lines and curves of a specimen, those of each character as many times as it is in it: they are drawn each
+/// time the window is.
 const MAX_SEGMENTS: usize = 200_000;
+/// The farthest a character is given room for past its place, to the size: a broken font can draw it anywhere.
+const MAX_REACH: f32 = 3.;
 /// The longest that is shown of what a font says of itself: its license can be the whole text of one.
 const MAX_SAID: usize = 300;
 
-/// The characters of the specimen, by kind: a font that has none of a kind is said to have none.
-const KINDS: [(&str, &[&str]); 4] = [
-    ("英字", &["ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"]),
-    ("数字", &["0123456789"]),
-    (
-        "ひらがな",
-        &["あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをん"],
-    ),
-    ("漢字", &["春夏秋冬東西南北永国愛書体鷹鬱"]),
+/// Characters of the specimen.
+struct Kind {
+    name: &'static str,
+    /// Those shown of a font that has half of them.
+    sample: &'static [&'static str],
+    /// Whether a character is of the kind: the first of these that another font has are shown, as of one of the parts a
+    /// font of the web comes in. A font that has none is said to have none.
+    holds: fn(char) -> bool,
+}
+
+const DIGITS: &str = "数字";
+const KINDS: [Kind; 4] = [
+    Kind {
+        name: "英字",
+        sample: &["ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"],
+        holds: |c| c.is_ascii_alphabetic(),
+    },
+    Kind {
+        name: DIGITS,
+        sample: &["0123456789"],
+        holds: |c| c.is_ascii_digit(),
+    },
+    Kind {
+        name: "ひらがな",
+        sample: &["あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをん"],
+        holds: |c| matches!(c, 'ぁ'..='ゖ'),
+    },
+    Kind {
+        name: "漢字",
+        sample: &["春夏秋冬東西南北永国愛書体鷹鬱"],
+        holds: |c| {
+            matches!(c, '々' | '〇' | '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}'
+                | '\u{20000}'..='\u{3FFFF}')
+        },
+    },
 ];
-/// How many of its own characters a font shows that has none of any kind, as one of icons.
+/// How many characters of a kind a font shows that has few of its sample.
+const OF_KIND: usize = 30;
+/// How many others a font shows that has no letters, or that is one of icons.
 const OTHERS: usize = 60;
+/// How many characters of a font are looked at for either: it can have every one there is, all of no shape.
+const LOOKED_AT: usize = 5_000;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct Font {
@@ -61,7 +100,9 @@ pub(super) struct Specimen {
     pub(super) units: f32,
     pub(super) ascent: f32,
     pub(super) descent: f32,
-    /// The outline of each glyph, once.
+    /// How far its characters are drawn before their places, and past the ends of those.
+    pub(super) reach: [f32; 2],
+    /// The outline of each glyph, once: nothing of a glyph of no shape, as a space.
     pub(super) outlines: Vec<Vec<Segment>>,
     pub(super) lines: Vec<Line>,
     /// The kinds of characters it has none of.
@@ -73,7 +114,7 @@ pub(super) struct Specimen {
 /// A line of text, its glyphs in the order they are read.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct Line {
-    /// Whether it is read from right to left.
+    /// Whether it starts at the right, as what is read from right to left does.
     pub(super) rtl: bool,
     pub(super) glyphs: Vec<Glyph>,
 }
@@ -85,6 +126,8 @@ pub(super) struct Glyph {
     pub(super) advance: i32,
     pub(super) x: i32,
     pub(super) y: i32,
+    /// How deep it is in parts read the other way (UAX #9): even from left to right, odd from right to left.
+    pub(super) level: u8,
     pub(super) wrap: Wrap,
 }
 
@@ -127,7 +170,7 @@ pub(super) fn read(mut bytes: Vec<u8>, typed: usize) -> Contents {
 fn font(bytes: &[u8], typed: &str) -> Result<Font, &'static str> {
     let font = FontRef::from_index(bytes, 0).map_err(|_| BROKEN)?;
     if font.outline_glyphs().format().is_none() {
-        let images = [b"CBDT", b"EBDT", b"SVG ", b"sbix"]
+        let images = [b"CBDT", b"EBDT", b"SVG ", b"bdat", b"sbix"]
             .iter()
             .any(|tag| font.table_data(Tag::new(tag)).is_some());
         return Err(if images { ONLY_IMAGES } else { BROKEN });
@@ -224,6 +267,7 @@ fn specimen(font: &FontRef<'_>, names: &[Option<String>], typed: &str) -> Result
     let mut setter = Setter {
         font,
         glyphs: font.outline_glyphs(),
+        charmap: font.charmap(),
         shaper: data.shaper(font).build(),
         units: i32::from(metrics.units_per_em),
         outlines: Vec::new(),
@@ -232,47 +276,60 @@ fn specimen(font: &FontRef<'_>, names: &[Option<String>], typed: &str) -> Result
         colored: false,
     };
     let mut lines = Vec::new();
-    let mut absent = Vec::new();
+    let mut absent: Vec<String> = Vec::new();
     if typed.is_empty() {
         for name in names.iter().flatten() {
             let line = setter.line(name)?;
-            if line.glyphs.iter().all(|glyph| glyph.outline.is_some()) {
+            let drawn = name.chars().any(|c| setter.has(c));
+            if drawn && line.glyphs.iter().all(|glyph| glyph.outline.is_some()) {
                 lines.push(line);
                 break;
             }
         }
-        for (kind, texts) in KINDS {
-            let of_kind = (texts.iter())
-                .map(|text| setter.line(text))
-                .collect::<Result<Vec<Line>, _>>()?;
-            if of_kind
-                .iter()
-                .flat_map(|line| &line.glyphs)
-                .all(|glyph| glyph.outline.is_none())
-            {
-                absent.push(kind.to_owned());
+        for kind in &KINDS {
+            let sample = || kind.sample.iter().flat_map(|text| text.chars());
+            if sample().filter(|&c| setter.has(c)).count() * 2 >= sample().count() {
+                for text in kind.sample {
+                    lines.push(setter.line(text)?);
+                }
+                continue;
+            }
+            let of_kind = setter.some(OF_KIND, kind.holds);
+            if of_kind.is_empty() {
+                absent.push(kind.name.into());
             } else {
-                lines.extend(of_kind);
+                lines.push(setter.line(&of_kind)?);
             }
         }
-        if absent.len() == KINDS.len() {
-            let others: String = (font.charmap().mappings())
-                .filter_map(|(code, _)| char::from_u32(code))
-                .filter(|c| !c.is_control() && !c.is_whitespace())
-                .take(OTHERS)
-                .collect();
-            if !others.is_empty() {
-                lines.push(setter.line(&others)?);
-            }
+        let icons = (setter.charmap.mappings()).filter(|&(code, _)| is_private(code));
+        let others = if icons.count() * 2 > setter.charmap.mappings().count() {
+            setter.some(OTHERS, |c| is_private(c.into()))
+        } else if (KINDS.iter()).all(|kind| kind.name == DIGITS || absent.iter().any(|absent| absent == kind.name)) {
+            // Those that go on another character are drawn over each other without one.
+            setter.some(OTHERS, |c| {
+                !(c.is_control()
+                    || c.is_whitespace()
+                    || bidi_class(c) == BidiClass::NSM
+                    || KINDS.iter().any(|kind| (kind.holds)(c)))
+            })
+        } else {
+            String::new()
+        };
+        if !others.is_empty() {
+            lines.push(setter.line(&others)?);
         }
     } else {
-        lines.push(setter.line(typed)?);
+        let line = setter.line(typed);
+        lines.push(line.map_err(|why| if why == TOO_DETAILED { TOO_LONG } else { why })?);
     }
+    let reach = Reach::of(&setter.outlines, &lines);
+    let room = |reach: f32| reach.min(units * MAX_REACH);
     Ok(Specimen {
         units,
-        // Kept to what a font is likely to have, for one that says nothing or something else.
-        ascent: metrics.ascent.clamp(units * 0.8, units * 1.5),
-        descent: (-metrics.descent).clamp(units * 0.2, units),
+        // Kept to what a font is likely to have, for one that says nothing or something else, and to what is drawn.
+        ascent: metrics.ascent.clamp(units * 0.8, units * 1.5).max(room(reach.up)),
+        descent: (-metrics.descent).clamp(units * 0.2, units).max(room(reach.down)),
+        reach: [room(reach.before), room(reach.after)],
         outlines: setter.outlines,
         lines,
         absent,
@@ -280,10 +337,111 @@ fn specimen(font: &FontRef<'_>, names: &[Option<String>], typed: &str) -> Result
     })
 }
 
+/// Whether the character `code` is of a private use area, where a font has its icons.
+fn is_private(code: u32) -> bool {
+    matches!(code, 0xE000..=0xF8FF | 0xF0000..=0x10FFFF)
+}
+
+/// Whether an image shows anything: a font can have one of nothing for a space.
+fn is_seen(image: &BitmapGlyph<'_>) -> bool {
+    let blank = matches!(&image.data, BitmapData::Mask(mask) if mask.data.iter().all(|&dots| dots == 0));
+    !blank && image.width > 0 && image.height > 0
+}
+
+/// How far characters are drawn over and under the baseline, before their places and past the ends of those.
+#[derive(Default)]
+struct Reach {
+    up: f32,
+    down: f32,
+    before: f32,
+    after: f32,
+}
+
+impl Reach {
+    fn of(outlines: &[Vec<Segment>], lines: &[Line]) -> Self {
+        // The left, the bottom, the right and the top of each outline.
+        let boxes: Vec<Option<[f32; 4]>> = (outlines.iter())
+            .map(|outline| {
+                let points = outline.iter().flat_map(|segment| match *segment {
+                    Segment::Move(to) | Segment::Line(to) => [Some(to), None, None],
+                    Segment::Quad(by, to) => [Some(by), Some(to), None],
+                    Segment::Cubic(a, b, to) => [Some(a), Some(b), Some(to)],
+                    Segment::Close => [None; 3],
+                });
+                points.flatten().fold(None, |drawn, [x, y]| {
+                    let [left, bottom, right, top] = drawn.unwrap_or([x, y, x, y]);
+                    Some([left.min(x), bottom.min(y), right.max(x), top.max(y)])
+                })
+            })
+            .collect();
+        let mut reach = Self::default();
+        let characters = (lines.iter()).flat_map(|line| line.glyphs.chunk_by(|_, next| next.wrap == Wrap::Never));
+        for character in characters {
+            let mut glyphs: Vec<&Glyph> = character.iter().collect();
+            if glyphs[0].level % 2 == 1 {
+                glyphs.reverse();
+            }
+            let end: f32 = glyphs.iter().map(|glyph| glyph.advance as f32).sum();
+            let mut at = 0.;
+            for glyph in glyphs {
+                if let Some([left, bottom, right, top]) = glyph.outline.and_then(|outline| boxes[outline]) {
+                    let (x, y) = (at + glyph.x as f32, glyph.y as f32);
+                    reach.up = reach.up.max(y + top);
+                    reach.down = reach.down.max(-(y + bottom));
+                    reach.before = reach.before.max(-(x + left));
+                    reach.after = reach.after.max(x + right - end);
+                }
+                at += glyph.advance as f32;
+            }
+        }
+        reach
+    }
+}
+
+/// A part of a text that is set by itself: all of it is read the same way and is of one script.
+struct Run {
+    text: Range<usize>,
+    level: Level,
+    /// `None` when it is all of characters that every script has, as digits and spaces.
+    script: Option<Script>,
+}
+
+impl Run {
+    /// The runs of `text`, whose bytes are of `levels`.
+    fn of(text: &str, levels: &[Level]) -> Vec<Self> {
+        let mut runs: Vec<Self> = Vec::new();
+        for (at, c) in text.char_indices() {
+            let (level, script, end) = (levels[at], script_of(c), at + c.len_utf8());
+            match runs.last_mut() {
+                Some(run)
+                    if run.level == level && (script.is_none() || run.script.is_none() || run.script == script) =>
+                {
+                    run.text.end = end;
+                    run.script = run.script.or(script);
+                }
+                _ => runs.push(Self {
+                    text: at..end,
+                    level,
+                    script,
+                }),
+            }
+        }
+        runs
+    }
+}
+
+fn script_of(c: char) -> Option<Script> {
+    let mut buffer = UnicodeBuffer::new();
+    buffer.add(c, 0);
+    buffer.guess_segment_properties();
+    Some(buffer.script()).filter(|&of| of != script::UNKNOWN)
+}
+
 /// Sets text in a font.
 struct Setter<'a> {
     font: &'a FontRef<'a>,
     glyphs: OutlineGlyphCollection<'a>,
+    charmap: Charmap<'a>,
     shaper: Shaper<'a>,
     units: i32,
     outlines: Vec<Vec<Segment>>,
@@ -294,74 +452,128 @@ struct Setter<'a> {
 }
 
 impl Setter<'_> {
+    /// Whether the font has something to draw `c` as. Its letters can be of no shape, there to choose an icon by its name.
+    fn has(&self, c: char) -> bool {
+        let glyph = self.charmap.map(c).filter(|&glyph| glyph != GlyphId::NOTDEF);
+        glyph.is_some_and(|glyph| {
+            // One that is broken is told as the line is set.
+            (self.draw(glyph)).map_or(true, |(outline, colored)| !outline.is_empty() || colored)
+        })
+    }
+
+    /// The first characters, `most` of them, that `held` holds and that the font has.
+    fn some(&self, most: usize, held: impl Fn(char) -> bool) -> String {
+        (self.charmap.mappings())
+            .filter_map(|(code, _)| char::from_u32(code))
+            .filter(|&c| held(c))
+            .take(LOOKED_AT)
+            .filter(|&c| self.has(c))
+            .take(most)
+            .collect()
+    }
+
     fn line(&mut self, text: &str) -> Result<Line, &'static str> {
-        let mut buffer = UnicodeBuffer::new();
-        buffer.push_str(text);
-        buffer.guess_segment_properties();
-        let rtl = buffer.direction() == Direction::RightToLeft;
-        let set = self.shaper.shape(buffer, ShapeOptions::new());
+        let read = BidiInfo::new(text, None);
         let breaks: HashSet<usize> = LineSegmenter::new_dictionary(LineBreakOptions::default())
             .segment_str(text)
             .collect();
-        let mut glyphs = Vec::with_capacity(set.len());
+        let mut glyphs = Vec::with_capacity(text.len());
         let mut before = None;
-        for i in 0..set.len() {
-            // They are set from left to right, whichever way they are read.
-            let i = if rtl { set.len() - 1 - i } else { i };
-            let (info, position) = (set.glyph_infos()[i], set.glyph_positions()[i]);
-            let cluster = info.cluster as usize;
-            let wrap = if before.replace(cluster) == Some(cluster) {
-                Wrap::Never
-            } else if breaks.contains(&cluster) {
-                Wrap::Free
+        for run in Run::of(text, &read.levels) {
+            let mut buffer = UnicodeBuffer::new();
+            for (at, c) in text[run.text.clone()].char_indices() {
+                buffer.add(c, (run.text.start + at) as u32);
+            }
+            let rtl = run.level.is_rtl();
+            buffer.set_direction(if rtl {
+                Direction::RightToLeft
             } else {
-                Wrap::Tight
-            };
-            // The glyph 0 stands for every character the font lacks, and can be drawn as anything, or nothing.
-            let (outline, advance) = match info.glyph_id {
-                0 => (None, position.x_advance.max(self.units / 2)),
-                glyph => (Some(self.outline(glyph)?), position.x_advance),
-            };
-            glyphs.push(Glyph {
-                outline,
-                advance,
-                x: position.x_offset,
-                y: position.y_offset,
-                wrap,
+                Direction::LeftToRight
             });
+            if let Some(script) = run.script {
+                buffer.set_script(script);
+            }
+            let set = self.shaper.shape(buffer, ShapeOptions::new());
+            for i in 0..set.len() {
+                // They are set from left to right, whichever way they are read.
+                let i = if rtl { set.len() - 1 - i } else { i };
+                let (info, position) = (set.glyph_infos()[i], set.glyph_positions()[i]);
+                let cluster = info.cluster as usize;
+                let wrap = if before.replace(cluster) == Some(cluster) {
+                    Wrap::Never
+                } else if breaks.contains(&cluster) {
+                    Wrap::Free
+                } else {
+                    Wrap::Tight
+                };
+                // The glyph 0 stands for every character the font lacks, and can be drawn as anything, or nothing.
+                let (outline, advance) = match info.glyph_id {
+                    0 => (None, position.x_advance.max(self.units / 2)),
+                    glyph => (Some(self.outline(glyph)?), position.x_advance),
+                };
+                glyphs.push(Glyph {
+                    outline,
+                    advance,
+                    x: position.x_offset,
+                    y: position.y_offset,
+                    level: run.level.number(),
+                    wrap,
+                });
+            }
         }
-        Ok(Line { rtl, glyphs })
+        Ok(Line {
+            rtl: read.paragraphs.first().is_some_and(|text| text.level.is_rtl()),
+            glyphs,
+        })
     }
 
     /// Where in `outlines` the outline of `glyph` is.
     fn outline(&mut self, glyph: u32) -> Result<usize, &'static str> {
-        if let Some(&known) = self.known.get(&glyph) {
-            return Ok(known);
+        let at = match self.known.get(&glyph) {
+            Some(&known) => known,
+            None => {
+                let (outline, colored) = self.draw(GlyphId::new(glyph))?;
+                self.colored |= colored;
+                self.outlines.push(outline);
+                self.known.insert(glyph, self.outlines.len() - 1);
+                self.outlines.len() - 1
+            }
+        };
+        self.segments += self.outlines[at].len();
+        if self.segments > MAX_SEGMENTS {
+            return Err(TOO_DETAILED);
         }
-        let id = GlyphId::new(glyph);
+        Ok(at)
+    }
+
+    /// The outline of `glyph`, and whether it has colors or is an image, which its outline does not show.
+    fn draw(&self, glyph: GlyphId) -> Result<(Vec<Segment>, bool), &'static str> {
         let mut pen = Pen::default();
         self.glyphs
-            .get(id)
+            .get(glyph)
             .ok_or(BROKEN)?
             .draw(
                 DrawSettings::unhinted(Size::unscaled(), LocationRef::default()),
                 &mut pen,
             )
             .map_err(|_| BROKEN)?;
-        self.segments += pen.0.len();
-        if self.segments > MAX_SEGMENTS {
-            return Err(TOO_DETAILED);
+        let mut outline = pen.0;
+        // Points alone draw nothing.
+        if (outline.iter()).all(|segment| matches!(segment, Segment::Move(_) | Segment::Close)) {
+            outline.clear();
         }
         let is_image = || {
             self.font
                 .bitmap_strikes()
-                .glyph_for_size(Size::unscaled(), id)
-                .is_some()
+                .glyph_for_size(Size::unscaled(), glyph)
+                .is_some_and(|image| is_seen(&image))
         };
-        self.colored |= self.font.color_glyphs().get(id).is_some() || (pen.0.is_empty() && is_image());
-        self.outlines.push(pen.0);
-        self.known.insert(glyph, self.outlines.len() - 1);
-        Ok(self.outlines.len() - 1)
+        let in_svg = || {
+            let svg = self.font.svg().and_then(|svg| svg.glyph_data(glyph));
+            svg.is_ok_and(|drawn| drawn.is_some())
+        };
+        let colored = self.font.color_glyphs().get(glyph).is_some() || in_svg() || (outline.is_empty() && is_image());
+        Ok((outline, colored))
     }
 }
 

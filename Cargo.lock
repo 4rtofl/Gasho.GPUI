@@ -2133,6 +2133,7 @@ dependencies = [
  "tokio",
  "ttf-parser",
  "tungstenite",
+ "unicode-bidi",
  "ureq",
  "url",
  "usvg",
