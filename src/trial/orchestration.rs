@@ -43,8 +43,16 @@ pub struct Picks {
     pub on: bool,
     /// The model picked, with the agent it is of: another agent starts with its default.
     model: Option<(String, String)>,
-    /// What the form had picked as the orchestrator set took its place, and that orchestrator.
-    replaced: Option<(Form, Form)>,
+    /// The orchestrator set, which took the place of what the form had picked.
+    set: Option<Set>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Set {
+    form: Form,
+    model: Option<String>,
+    /// What the form had picked.
+    before: Form,
 }
 
 impl Picks {
@@ -54,8 +62,8 @@ impl Picks {
     pub fn switch(&mut self, form: Form, commander: Option<(Form, Option<String>)>) -> Form {
         self.on = !self.on;
         if !self.on {
-            return match self.replaced.take() {
-                Some((before, set)) if set == form => before,
+            return match self.set.take() {
+                Some(set) if set.form == form => set.before,
                 _ => form,
             };
         }
@@ -65,8 +73,41 @@ impl Picks {
         if let Some(agent) = set.0 {
             self.pick_model(agent, model.as_deref());
         }
-        self.replaced = Some((form, set.clone()));
+        self.set = Some(Set {
+            form: set.clone(),
+            model,
+            before: form,
+        });
         set
+    }
+
+    /// The models the form offers for `agent` ([`model_choices`]). Where its list was not read yet, the model of the
+    /// orchestrator set is still offered: gasho-daemon looks it up as it starts, and says so where there is none such.
+    pub fn choices(
+        &self,
+        machines: &Machines,
+        machine: &MachineInfo,
+        agent: &str,
+        account: Option<&str>,
+        now: f64,
+    ) -> Vec<ModelChoice> {
+        let own = machine.agents.get(agent).filter(|_| agent != CLAUDE);
+        let unread = machine.can_launch_agent_model && own.is_some_and(|info| info.models.is_empty());
+        let set = (self.set.as_ref()).filter(|set| unread && set.form.0 == Some(agent));
+        let Some(model) = set.and_then(|set| set.model.clone()) else {
+            return model_choices(machines, machine, agent, account, now);
+        };
+        let default = ModelChoice {
+            id: None,
+            name: "既定".to_owned(),
+        };
+        vec![
+            default,
+            ModelChoice {
+                name: model.clone(),
+                id: Some(model),
+            },
+        ]
     }
 
     /// Picks a model of `agent`, or none for its default.
@@ -95,7 +136,7 @@ impl Picks {
         now: f64,
     ) -> Option<Orchestration> {
         (self.on && machine.can_launch_orchestration).then(|| {
-            let choices = model_choices(machines, machine, agent, account, now);
+            let choices = self.choices(machines, machine, agent, account, now);
             let at = self.picked(agent, &choices);
             Orchestration {
                 model: choices.into_iter().nth(at).and_then(|choice| choice.id),

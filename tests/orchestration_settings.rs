@@ -338,7 +338,7 @@ fn the_models_of_an_agent_whose_list_is_not_read_yet_are_not_known_to_be_usable_
 
     let offered = |machines: &[MachineInfo]| -> Vec<(String, bool)> {
         let of_codex = known(machines).into_iter().filter(|k| k.of.agent == CODEX);
-        of_codex.map(|k| (k.name, k.read)).collect()
+        of_codex.map(|k| (k.name, k.efforts.is_some())).collect()
     };
     assert_eq!(offered(from_ref(&unread)), [("gpt-6.3-astra".to_owned(), false)]);
     assert_eq!(

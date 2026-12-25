@@ -274,7 +274,7 @@ pub fn defaults(machines: &[MachineInfo]) -> Option<&Defaults> {
         .as_ref()
 }
 
-/// A model that some working server can give work to now.
+/// A model work can be given to: one a working server lists, or one built in, of an agent whose list was not read yet.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Known {
     pub of: ModelRef,
@@ -294,11 +294,8 @@ fn status<'a>(machine: &'a MachineInfo, agent: &str) -> Option<&'a str> {
     info.filter(|_| machine.offers(agent)).map(|info| info.status.as_str())
 }
 
-/// The models `agent` lists on `machine` with its default account, there and logged in.
+/// The models `agent`, logged in on `machine`, lists there with its default account: empty while its list is not read.
 fn listed(machine: &MachineInfo, agent: &str) -> Vec<Known> {
-    if status(machine, agent) != Some("available") {
-        return vec![];
-    }
     let known = |id: &str, name: &str, efforts: Option<Vec<String>>| Known {
         of: ModelRef {
             agent: agent.to_owned(),
@@ -333,33 +330,47 @@ fn listed(machine: &MachineInfo, agent: &str) -> Vec<Known> {
     listed
 }
 
+/// The models of `agent` where it is logged in: those listed, then those built in where its list was not read yet.
+fn of_agent(machines: &[MachineInfo], agent: &str) -> Vec<Known> {
+    let mut read = Vec::new();
+    let mut unread = Vec::new();
+    for machine in orchestrating(machines).filter(|m| status(m, agent) == Some("available")) {
+        let listed = listed(machine, agent);
+        if listed.is_empty() {
+            let built_in = machine.orchestration_defaults.iter().flat_map(|d| &d.models);
+            unread.extend(built_in.map(|p| &p.of).filter(|of| of.agent == agent).map(|of| Known {
+                of: of.clone(),
+                name: name(&[], of),
+                efforts: None,
+            }));
+        }
+        read.extend(listed);
+    }
+    read.extend(unread);
+    read
+}
+
 /// The models work can be given to, each once, by agent: Claude Code's with those of its API connections after them.
 pub fn known(machines: &[MachineInfo]) -> Vec<Known> {
-    let api = |machine: &MachineInfo| -> Vec<Known> {
-        let accounts = machine.agent_accounts(CLAUDE).into_iter().flat_map(|a| &a.accounts);
-        accounts
-            .filter_map(|account| {
-                let api = account.api.as_ref()?;
-                Some(Known {
-                    of: ModelRef {
-                        agent: CLAUDE.to_owned(),
-                        account: Some(account.id.clone()),
-                        model: api.model.clone(),
-                    },
-                    name: api.name.clone(),
-                    efforts: Some(vec![]),
-                })
+    let api = orchestrating(machines)
+        .filter_map(|machine| machine.agent_accounts(CLAUDE))
+        .flat_map(|accounts| &accounts.accounts)
+        .filter_map(|account| {
+            let api = account.api.as_ref()?;
+            Some(Known {
+                of: ModelRef {
+                    agent: CLAUDE.to_owned(),
+                    account: Some(account.id.clone()),
+                    model: api.model.clone(),
+                },
+                name: api.name.clone(),
+                efforts: Some(vec![]),
             })
-            .collect()
-    };
+        });
     let mut seen = HashSet::new();
-    (orchestrating(machines).flat_map(|m| listed(m, CLAUDE)))
-        .chain(orchestrating(machines).flat_map(api))
-        .chain(
-            OTHER_AGENTS
-                .into_iter()
-                .flat_map(|agent| orchestrating(machines).flat_map(move |m| listed(m, agent))),
-        )
+    (of_agent(machines, CLAUDE).into_iter())
+        .chain(api)
+        .chain(OTHER_AGENTS.into_iter().flat_map(|agent| of_agent(machines, agent)))
         .filter(|known| seen.insert(known.of.clone()))
         .collect()
 }
@@ -372,10 +383,10 @@ pub fn name(known: &[Known], of: &ModelRef) -> String {
         .unwrap_or_else(|| of.model.clone())
 }
 
-/// Why no working server can give work to a model, the nearest to its use last.
+/// Whether work can be given to a model, the nearest to it last.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Unusable {
-    /// Its agent is on none.
+pub enum Standing {
+    /// Its agent is on no working server.
     NotInstalled,
     LoggedOut,
     /// How its agent is could not be told.
@@ -384,46 +395,52 @@ pub enum Unusable {
     NoAccount,
     /// Its agent does not list it.
     NotListed,
+    /// Its agent is logged in, and its list was not read yet: gasho-daemon reads it as work is first given.
+    Unread,
+    Usable,
 }
 
-impl Unusable {
-    /// What is said of `of`.
-    pub fn why(self, of: &ModelRef) -> String {
+impl Standing {
+    /// Why `of` cannot be used; none where it can, or where that is not known yet.
+    pub fn why(self, of: &ModelRef) -> Option<String> {
         let agent = agent_name(&of.agent);
-        match self {
+        Some(match self {
             Self::NotInstalled => format!("{agent} が入っていません"),
             Self::LoggedOut => format!("{agent} にログインしていません"),
             Self::Untold => format!("{agent} の状態を確かめられませんでした"),
             Self::NoAccount => "この API 接続がありません".to_owned(),
-            Self::NotListed => format!("{agent} のモデルの一覧にありません"),
-        }
+            Self::NotListed => "どの working server の一覧にもありません".to_owned(),
+            Self::Unread | Self::Usable => return None,
+        })
     }
 }
 
-/// Why no working server can give work to `of`: none where one can, or where its agent's models are not read yet, which
-/// gasho-daemon asks for as the work is given.
-pub fn unusable(machines: &[MachineInfo], of: &ModelRef) -> Option<Unusable> {
+/// Whether work can be given to `of` on some working server.
+pub fn standing(machines: &[MachineInfo], of: &ModelRef) -> Standing {
     let on = |machine: &MachineInfo| {
         if let Some(id) = &of.account {
             let mut accounts = (machine.agent_accounts(&of.agent).into_iter()).flat_map(|a| &a.accounts);
             return match accounts.find(|a| a.id == *id) {
-                None => Some(Unusable::NoAccount),
-                Some(account) => {
-                    let runs = account.api.as_ref().is_none_or(|api| api.model == of.model);
-                    (!runs).then_some(Unusable::NotListed)
-                }
+                None => Standing::NoAccount,
+                Some(account) if account.api.as_ref().is_none_or(|api| api.model == of.model) => Standing::Usable,
+                Some(_) => Standing::NotListed,
             };
         }
         match status(machine, &of.agent) {
-            None => Some(Unusable::NotInstalled),
+            None => Standing::NotInstalled,
             Some("available") => {
                 let listed = listed(machine, &of.agent);
-                (!listed.is_empty() && listed.iter().all(|k| k.of != *of)).then_some(Unusable::NotListed)
+                if listed.is_empty() {
+                    Standing::Unread
+                } else if listed.iter().any(|k| k.of == *of) {
+                    Standing::Usable
+                } else {
+                    Standing::NotListed
+                }
             }
-            Some("loginRequired") => Some(Unusable::LoggedOut),
-            Some(_) => Some(Unusable::Untold),
+            Some("loginRequired") => Standing::LoggedOut,
+            Some(_) => Standing::Untold,
         }
     };
-    let everywhere: Option<Vec<Unusable>> = orchestrating(machines).map(on).collect();
-    everywhere?.into_iter().max()
+    (orchestrating(machines).map(on).max()).unwrap_or(Standing::NotInstalled)
 }

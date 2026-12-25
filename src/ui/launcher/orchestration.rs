@@ -8,7 +8,7 @@
 
 use gasho_gpui::launch::{Orchestration, form_account};
 use gasho_gpui::state::MachineInfo;
-use gasho_gpui::trial::orchestration::{ModelChoice, commander, model_choices};
+use gasho_gpui::trial::orchestration::{ModelChoice, commander};
 use gasho_gpui::usage::now_ms;
 use gpui::{Context, Div, div, prelude::*};
 
@@ -27,7 +27,9 @@ const MODEL: &str = "司令塔のモデル";
 fn models<'a>(live: &'a Live, launcher: &Launcher, machine: &MachineInfo) -> (&'a str, Vec<ModelChoice>) {
     let agent = launcher.effective_agent(machine, live);
     let account = form_account(machine, agent, launcher.account.as_deref());
-    let choices = model_choices(&live.machines, machine, agent, account.as_deref(), now_ms());
+    let choices = launcher
+        .orchestration
+        .choices(&live.machines, machine, agent, account.as_deref(), now_ms());
     (agent, choices)
 }
 

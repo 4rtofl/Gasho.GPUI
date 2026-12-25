@@ -13,7 +13,7 @@ use std::rc::Rc;
 use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, CODEX, ClientToHub, MachineInfo, QWEN, RESULT_LOST, agent_name};
 use gasho_gpui::trial::orchestration::settings::{
     self as kept, Candidate, Commander, Defaults, Known, LEVELS, MAX_CANDIDATES, MAX_NOTE, MAX_ROLE_NAME, MAX_ROLES,
-    MAX_TAG, MAX_TAGS, ModelRef, RECOMMENDED, Role, Unusable,
+    MAX_TAG, MAX_TAGS, ModelRef, RECOMMENDED, Role, Standing,
 };
 use gpui::{
     AnyElement, App, Context, CursorStyle, Div, Entity, Focusable, FontWeight, MouseButton, MouseDownEvent, Pixels,
@@ -488,8 +488,23 @@ impl Drawn<'_> {
         kept::name(&self.known, of)
     }
 
+    /// Why `of` cannot be used; none where it can, or where that is not known yet ([`Self::unread`]).
     fn why(&self, of: &ModelRef) -> Option<String> {
-        kept::unusable(self.machines, of).map(|unusable| unusable.why(of))
+        kept::standing(self.machines, of).why(of)
+    }
+
+    /// That it is not known yet whether `of` can be used.
+    fn unread(&self, of: &ModelRef, id: String) -> Option<Stateful<Div>> {
+        let id = SharedString::from(id);
+        (kept::standing(self.machines, of) == Standing::Unread).then(|| {
+            div()
+                .id(id.clone())
+                .debug_selector(move || id.to_string())
+                .tw_text_xs()
+                .text_color(SUBTLE_FG())
+                .tooltip(tooltip::text(unread_about(of)))
+                .child("使えるかは、まだ分かりません")
+        })
     }
 
     /// A button of a card, as those of the headings'.
@@ -732,10 +747,10 @@ fn commander_row(drawn: &Drawn) -> Div {
                 .map_or("既定のモデル".to_owned(), |_| drawn.name(&of));
             options.push(SelectOption::new(full_name(&of, &name)));
             // Its agent's default model has no name to be listed by.
-            let unusable = kept::unusable(drawn.machines, &of);
-            why = unusable
-                .filter(|&unusable| set.model.is_some() || unusable != Unusable::NotListed)
-                .map(|unusable| unusable.why(&of));
+            let standing = kept::standing(drawn.machines, &of);
+            why = standing
+                .why(&of)
+                .filter(|_| set.model.is_some() || standing != Standing::NotListed);
         }
         picks.push(drawn.set.commander.clone());
         picks.len() - 1
@@ -788,6 +803,12 @@ fn warning(why: String) -> Div {
         .text_color(rgb(AMBER_400))
         .child(icon("triangle-alert", 12., rgb(AMBER_400)))
         .child(div().min_w_0().child(why))
+}
+
+/// Why it is not known yet whether `of` can be used.
+fn unread_about(of: &ModelRef) -> String {
+    let agent = agent_name(&of.agent);
+    format!("gasho-daemon は、最初に作業を任せるときに、{agent} のモデルの一覧を読みます")
 }
 
 /// An effort level's name, 「推奨」 among them.
@@ -905,6 +926,7 @@ fn first_candidates(role: &Role, drawn: &Drawn) -> Div {
             let part = if why.is_some() { "chip-unusable" } else { "chip" };
             let id = SharedString::from(format!("orchestration-{part}-{}-{key}", role.name));
             let own = candidate.effort.as_deref();
+            let unread = kept::standing(drawn.machines, &candidate.of) == Standing::Unread;
             div()
                 .id(id.clone())
                 .debug_selector(move || id.to_string())
@@ -920,6 +942,7 @@ fn first_candidates(role: &Role, drawn: &Drawn) -> Div {
                     b.child(icon("triangle-alert", 12., rgb(AMBER_400)))
                         .tooltip(tooltip::text(why))
                 })
+                .when(unread, |b| b.tooltip(tooltip::text(unread_about(&candidate.of))))
         }))
         .when(more > 0, |b| {
             b.child(div().text_color(SUBTLE_FG()).child(format!("ほか {more} 個")))
@@ -1121,6 +1144,7 @@ fn candidate_row(role: &Role, candidate: &Candidate, i: usize, keys: &[String], 
         })
     });
     let (row_id, why_id) = (id("candidate"), id("why"));
+    let unread = drawn.unread(&candidate.of, id("unread"));
     let (pressed, order) = (key.clone(), keys.to_vec());
     div()
         .id(SharedString::from(row_id.clone()))
@@ -1188,12 +1212,14 @@ fn candidate_row(role: &Role, candidate: &Candidate, i: usize, keys: &[String], 
                                 .when(why.is_some(), |b| b.text_color(MUTED_FG()))
                                 .child(drawn.name(&candidate.of)),
                         )
-                        .child(match why {
-                            Some(why) => warning(why).debug_selector(move || why_id),
-                            None => div()
+                        .child(match (why, unread) {
+                            (Some(why), _) => warning(why).debug_selector(move || why_id).into_any_element(),
+                            (None, Some(unread)) => unread.into_any_element(),
+                            (None, None) => div()
                                 .tw_text_xs()
                                 .text_color(SUBTLE_FG())
-                                .child(agent_label(&candidate.of)),
+                                .child(agent_label(&candidate.of))
+                                .into_any_element(),
                         }),
                 )
                 // Its field takes the press, and does not lift the row.
@@ -1298,20 +1324,21 @@ fn new_role(drawn: &Drawn) -> Div {
 fn models_card(drawn: &Drawn) -> Div {
     let cx = drawn.cx;
     // Those that can be used, then those that cannot: folded, but what is set of them.
-    let usable = drawn.known.iter().map(|k| &k.of);
+    let known = drawn.known.iter().map(|k| &k.of);
     let others: Vec<&ModelRef> = (drawn.set.models.iter().chain(&drawn.defaults.models))
         .map(|p| &p.of)
         .filter(|of| drawn.known.iter().all(|k| k.of != **of))
         .collect();
     let set = |of: &ModelRef| drawn.set.models.iter().any(|p| p.of == *of);
+    let folds = |of: &ModelRef| !set(of) && drawn.why(of).is_some();
     let all = drawn.settings.orchestration.all_models;
     let mut shown: Vec<&ModelRef> = Vec::new();
-    for of in usable.chain(others.iter().copied().filter(|of| all || set(of))) {
+    for of in known.chain(others.iter().copied().filter(|of| all || !folds(of))) {
         if !shown.contains(&of) {
             shown.push(of);
         }
     }
-    let folded = others.iter().filter(|of| !set(of)).count();
+    let folded = others.iter().filter(|of| folds(of)).count();
     let more = (folded > 0).then(|| {
         let label = if all {
             "いま使えないモデルをたたむ".to_owned()
@@ -1429,6 +1456,7 @@ fn model_row(of: &ModelRef, set: bool, drawn: &Drawn) -> Div {
                 .gap(px(6.))
                 .child(name)
                 .children(why.map(warning))
+                .children(drawn.unread(of, format!("orchestration-model-unread-{key}")))
                 .child(body),
         )
         .children(edit)
