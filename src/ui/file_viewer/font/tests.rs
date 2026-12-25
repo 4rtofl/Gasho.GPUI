@@ -15,8 +15,8 @@ const WOFF2: &[u8] = include_bytes!("../../../../tests/fixtures/font/sample.woff
 const SAME_NAME: &[u8] = include_bytes!("../../../../tests/fixtures/font/same-name.ttf");
 /// With two characters of the private use area alone.
 const ICONS: &[u8] = include_bytes!("../../../../tests/fixtures/font/icons.ttf");
-/// The same two, with small letters and digits of no shape: a point alone, as Material Icons has them, whose icons are
-/// chosen by their names.
+/// The same two, with small letters and digits that are there for the icons to be chosen by their names: a point alone, as
+/// Material Icons has them, that takes no room, as those of Lucide.
 const ICONS_BY_NAME: &[u8] = include_bytes!("../../../../tests/fixtures/font/icons-by-name.ttf");
 /// With two kanji that are not of the specimen, as one of the parts Google Fonts gives a Japanese font in. Its name is
 /// in Chinese alone, said for the Mac before it is for Windows.
@@ -163,7 +163,8 @@ fn characters_of_no_shape_are_as_none() {
     assert_eq!(specimen.absent, ["英字", "数字", "ひらがな", "漢字"]);
     assert_eq!(specimen.lines.len(), 1);
     assert_eq!((specimen.lines[0].glyphs.len(), missing(&specimen.lines[0])), (2, 0));
-    assert!(outline(&font(ICONS_BY_NAME, "a"), 0).is_empty(), "as a space");
+    let typed = font(ICONS_BY_NAME, "a1").specimen;
+    assert_eq!(missing(&typed.lines[0]), 2, "they are no name of an icon");
 }
 
 #[test]
@@ -332,9 +333,13 @@ fn a_character_the_font_has_of_no_shape_is_told_apart_unless_it_is_a_space() {
     let mut bytes = IMAGES.to_vec();
     let table = (bytes.windows(4).position(|tag| tag == b"EBLC")).expect("it has images");
     bytes[table..table + 4].copy_from_slice(b"EBLX");
-    let line = &font(&bytes, "A B").specimen.lines[0];
-    let drawn: Vec<bool> = line.glyphs.iter().map(|glyph| glyph.outline.is_some()).collect();
-    assert_eq!(drawn, [true, true, false]);
+    let drawn = |typed: &str| -> Vec<bool> {
+        let line = &font(&bytes, typed).specimen.lines[0];
+        line.glyphs.iter().map(|glyph| glyph.outline.is_some()).collect()
+    };
+    assert_eq!(drawn("A B"), [true, true, false]);
+    // A joiner and a mark of the direction are of no shape in any font.
+    assert!(!drawn("\u{200d}A\u{200e}").contains(&false));
 }
 
 // Condition 5.
