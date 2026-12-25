@@ -50,8 +50,8 @@ pub(super) fn acted(cx: &mut App) {
     cx.default_global::<Acts>().0 += 1;
 }
 
-/// The key pressed last in the window, until it is let go of or a button of the pointer is pressed, and whether the
-/// window was last told of it as it was only kept down.
+/// The key pressed last in the window, until it is let go of, a button of the pointer is pressed or the keys go to
+/// another window, and whether the window was last told of it as it was only kept down.
 #[derive(Default)]
 struct Down {
     key: Option<Keystroke>,
@@ -63,6 +63,11 @@ impl Global for Down {}
 /// Whether the key the window is being told of was pressed before, and is only kept down.
 pub(super) fn kept_down(cx: &App) -> bool {
     cx.try_global::<Down>().is_some_and(|down| down.kept)
+}
+
+/// The keys go to another window, which is told of the one down here as it is let go of.
+pub(super) fn keys_gone(cx: &mut App) {
+    cx.default_global::<Down>().key = None;
 }
 
 /// A button of the pointer is pressed in the window.

@@ -6212,6 +6212,7 @@ impl Root {
             anim::read_reduced_motion(cx);
             self.reconnect_now(cx);
         } else {
+            focus_ring::keys_gone(cx);
             // What is dragged is let go where it is, as gasho-web's `onBlur`: the button's release may go elsewhere.
             self.release_sorted(cx);
             self.release_tab(cx);
