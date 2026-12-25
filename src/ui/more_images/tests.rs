@@ -327,17 +327,45 @@ fn a_tiff_gpui_would_draw_in_other_colors_is_said_not_to_be_read() {
     assert!(said_broken("image/tiff", &differing(0)));
     assert_eq!(seen(&image("image/tiff", &differing(2))).0, (8, 8));
     // So of numbers with a point (3); but not where the samples of each kind are together.
-    let mixed = |more: &[(u16, u32)]| {
+    let refused = |more: &[(u16, u32)]| {
         let tags = [tags_of(8, 8, 4), vec![(338, 0)], more.to_vec()].concat();
-        tiff::samples(&tiff_of(true, &[&tags], &[1; 256]))
-            .expect("an image")
-            .mixed
+        tiff::left_multiplied(&tiff_of(true, &[&tags], &[1; 256])).is_err()
     };
-    assert!(mixed(&[(317, 3)]));
-    assert!(!mixed(&[(317, 2), (284, 2)]) && !mixed(&[]));
+    assert!(refused(&[(317, 3)]));
+    assert!(!refused(&[(317, 2), (284, 2)]) && !refused(&[]));
     // And of tiles side by side.
-    assert!(mixed(&[(322, 4)]));
-    assert!(!mixed(&[(322, 16)]) && !mixed(&[(322, 4), (284, 2)]));
+    assert!(refused(&[(322, 4)]));
+    assert!(!refused(&[(322, 16)]) && !refused(&[(322, 4), (284, 2)]));
+}
+
+/// gpui takes the bits of each byte from the highest, whatever the file says. Those of a JPEG are never the other way round.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_tiff_of_bits_the_other_way_round_is_said_not_to_be_read() {
+    let file = |more: &[(u16, u32)]| {
+        let tags = [tags_of(8, 8, 1), more.to_vec()].concat();
+        tiff_of(true, &[&tags], &[1; 64])
+    };
+    assert!(said_broken("image/tiff", &file(&[(266, 2)])));
+    assert_seen(&image("image/tiff", &file(&[(266, 1)])), (8, 8), [[1, 1, 1, 255]; 4]);
+    assert_eq!(tiff::left_multiplied(&file(&[(266, 2), (259, 7)])), Ok(false));
+}
+
+/// What takes the app down, where a panic (on the web) or a want of memory (anywhere) does: the lowest tiles of a file that
+/// has those of each color together, where they reach past the image, and tiles wider than any image.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_tiff_whose_tiles_would_take_the_app_down_is_not_given_to_gpui() {
+    let given = |more: &[(u16, u32)]| {
+        let tags = [tags_of(8, 8, 3), more.to_vec()].concat();
+        tiff::left_multiplied(&tiff_of(true, &[&tags], &[1; 192])).is_ok()
+    };
+    assert!(!given(&[(284, 2), (322, 16), (323, 16)]));
+    assert!(given(&[(284, 2), (322, 16), (323, 8)]) && given(&[(284, 1), (322, 16), (323, 16)]));
+    assert!(!given(&[(322, u32::MAX), (323, 16)]));
+    // gpui takes the last of a tag that is there twice, and all there are.
+    assert!(!given(&[(322, 16), (322, u32::MAX)]) && given(&[(322, u32::MAX), (322, 16)]));
+    assert!(!given(&[(322, 16); 300]));
 }
 
 /// A file named as another format than it is of.
@@ -429,6 +457,42 @@ fn an_image_not_read_says_why() {
     };
     assert!(not_drawn(&kept).is_some_and(|why| why.starts_with("大きすぎる")));
     assert!(matches!(not_read(&hub::Error::Unreachable), MediaEntry::Failed));
+}
+
+/// A file named as a HEIC, which this OS does not draw, is read whole only where it starts as one of another format.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_named_as_a_heic_is_read_whole_where_it_is_none() {
+    use super::super::test_hub::{Reply, Server};
+
+    let heic = "\0\0\0\x18ftypheic\0\0\0\0mif1heic";
+    for (start, whole) in [(heic, false), ("not an image", false), ("BM", true)] {
+        let file = format!("{start:x<1000}");
+        let of_file = file.clone();
+        let server = Server::start(move |request| {
+            let part = request.header("range").map(|_| &of_file[..START]);
+            Reply {
+                status: if part.is_some() { 206 } else { 200 },
+                headers: vec![("content-type".into(), HEIC.into())],
+                body: part.unwrap_or(&of_file).to_owned(),
+            }
+        });
+        let device = Device {
+            device_id: "dev".into(),
+            token: "tok".into(),
+            name: "desk".into(),
+        };
+        let agent = hub::agent();
+        let read = fetch(&agent, &server.url, &device, "m1", "s1", "/a.heic");
+        let read = gasho_gpui::http::block_on(read).expect("an answer");
+        assert_eq!(read.bytes.len(), if whole { file.len() } else { START }, "{start:?}");
+        assert_eq!(server.requests().len(), if whole { 2 } else { 1 }, "{start:?}");
+        let entry = read_as(&read.mime, &read.bytes);
+        let Some(MediaEntry::Unsupported(mime)) = entry else {
+            panic!("{start:?} is drawn")
+        };
+        assert_eq!(mime == HEIC, !whole, "{start:?} is said to be {mime}");
+    }
 }
 
 /// 完了の条件 6: whatever is lost or changed of a file, it is read or said not to be.

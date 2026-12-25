@@ -665,6 +665,27 @@ fn takes_media_up_to_the_limit() {
     assert_eq!(MAX_MEDIA_BYTES, 10 * 1024 * 1024);
 }
 
+// gasho-hub answers a Range with 206, and an empty file, which has none of it, with 416. What answers with the whole file
+// is not read further.
+#[test]
+fn reads_the_start_of_media_alone() {
+    let start = |status, body: &'static str| {
+        let server = Server::start(move |_| image(status, "image/heic", body));
+        let (agent, device) = (hub::agent(), device());
+        let read = hub::fetch_media_start(&agent, &server.url, &device, "m1", "s1", "/a.heic", 4);
+        let read = block_on(read);
+        assert_eq!(server.requests()[0].header("range"), Some("bytes=0-3"));
+        assert_eq!(server.requests()[0].header("cookie"), Some("gasho_device=dev1.tok1"));
+        read
+    };
+    assert_eq!(start(206, "1234"), Ok(b"1234".to_vec()));
+    assert_eq!(start(206, "12"), Ok(b"12".to_vec()));
+    assert_eq!(start(200, "123456"), Ok(b"1234".to_vec()));
+    assert_eq!(start(416, "range not satisfiable"), Ok(Vec::new()));
+    assert_eq!(start(401, ""), Err(Error::Unauthorized));
+    assert!(matches!(start(404, "ファイルがありません。"), Err(Error::Other(_))));
+}
+
 #[test]
 fn refuses_media_whose_length_is_over_the_limit() {
     let server = Server::start(|_| image(200, "image/png", "123456"));

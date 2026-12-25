@@ -4282,12 +4282,20 @@ mod sent_tests {
     fn a_tiff_offered_as_a_file_is_said_not_to_be_saved_offline() {
         let said = |kind: &str, attach: bool| {
             let files = serde_json::json!({"files": [{"path": "/a.tiff", "kind": kind}], "attach": attach});
-            lost_offline(&serde_json::from_value(files).expect("files sent"))
+            lost_offline(&serde_json::from_value(files).expect("files sent"), &[])
         };
         assert_eq!(said("file", true), Some(not_readable(false, true)));
         assert_eq!(said("image", true), None);
         let shown = cfg!(feature = "canary");
         assert_eq!(said("file", false), Some(not_readable(shown, !shown)));
+        // One this app draws none of is saved, whatever gasho-daemon lists it as.
+        let sent =
+            serde_json::json!({"files": [{"path": "/a.avif", "kind": "image"}, {"path": "/b.png", "kind": "image"}]});
+        let sent: SentFiles = serde_json::from_value(sent).expect("files sent");
+        let never = [&sent.files[0], &sent.files[1]];
+        assert_eq!(lost_offline(&sent, &never), Some(not_readable(false, true)));
+        assert_eq!(lost_offline(&sent, &never[..1]), Some(not_readable(true, true)));
+        assert_eq!(lost_offline(&sent, &[]), Some(not_readable(true, false)));
     }
 
     // As gasho-web's `max-h-full max-w-full` with a border of 1px: never enlarged, shrunk to fit with its proportions.
@@ -4859,7 +4867,10 @@ pub(super) mod layer_tests {
         assert!(cx.debug_bounds("sent-grid").is_none());
         let heics = paths.map(|path| serde_json::from_value(serde_json::json!({"path": path, "kind": "file"})));
         let heics: [SentFile; 3] = heics.map(|heic| heic.expect("a file sent"));
-        assert_eq!(all_never_said(&heics.each_ref()).len(), 1);
+        let said = root.read_with(cx, |root, _| {
+            all_never_said(&heics.each_ref(), root.detail_ref().unwrap()).len()
+        });
+        assert_eq!(said, 1);
         assert!(not_drawn("image/heic").contains("この OS では表示できません"));
         // So is an AVIF, which gasho-daemon lists as an image.
         root.update(cx, |root, _| {
@@ -4886,21 +4897,20 @@ pub(super) mod layer_tests {
         assert_eq!(note_said(&one), "");
     }
 
-    /// 完了の条件 7 of 4rtofl/Gasho.GPUI#695, on this OS (Linux): a HEIC is not asked for, so that nothing moves as the
-    /// answer comes, and one offered as a file is saved as it is pressed.
+    /// 完了の条件 7 of 4rtofl/Gasho.GPUI#695, on this OS (Linux): why a HEIC is not drawn is said before it is read, so that
+    /// nothing moves as the answer comes, and one offered as a file is saved as it is pressed.
     #[cfg(feature = "canary")]
     #[test]
-    fn gasho_canary_asks_for_no_heic_here_and_saves_one_as_it_is_pressed() {
+    fn gasho_canary_says_at_once_that_it_draws_no_heic_here_and_saves_one_as_it_is_pressed() {
         let mut cx = TestAppContext::single();
         let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
-        let read = |root: &Root| {
-            let entry = root.detail_ref().unwrap().media.get("/repo/b.heic");
-            matches!(entry, Some(MediaEntry::Unsupported(mime)) if mime == "image/heic")
-        };
-        root.update(cx, |root, cx| {
-            sending(root, true, &[("/repo/b.heic", "file")], vec![]);
-            root.fetch_media(cx);
-            assert!(read(root), "it says why at once");
+        for media in [vec![], vec![("/repo/b.heic", MediaEntry::Loading(1))]] {
+            root.update(cx, |root, _| sending(root, true, &[("/repo/b.heic", "file")], media));
+            redraw(&root, cx);
+            assert!(cx.debug_bounds("sent-slot").is_none());
+            assert!(cx.debug_bounds("file-chip").is_some() && cx.debug_bounds("sent-said").is_some());
+        }
+        root.update(cx, |root, _| {
             root.detail_mut().unwrap().media.make_mut().clear();
             let entries = &mut root.detail_mut().unwrap().transcript.entries;
             for block in entries.iter_mut().flat_map(|entry| &mut entry.blocks) {
@@ -4916,6 +4926,33 @@ pub(super) mod layer_tests {
         cx.simulate_click(chip.center(), Modifiers::none());
         redraw(&root, cx);
         assert!(cx.did_prompt_for_new_path(), "where to save it is asked");
+    }
+
+    /// A photo made a JPEG on its way that keeps the name of a HEIC: once it is read, it is a picture as any other, and what
+    /// is said of one that is broken is not that it is a HEIC.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn gasho_canary_draws_a_jpeg_named_as_a_heic() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        let files = [("/repo/a.heic", "file"), ("/repo/b.png", "image")];
+        let media = vec![("/repo/a.heic", picture(4, 3, cx)), ("/repo/b.png", picture(4, 3, cx))];
+        root.update(cx, |root, _| sending(root, true, &files, media));
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("sent-grid").is_some(), "both are pictures");
+        assert!(cx.debug_bounds("file-chip").is_none() && cx.debug_bounds("sent-said").is_none());
+        let broken = MediaEntry::Unsupported("image/jpeg".into());
+        assert_eq!(never_said("/repo/a.heic", Some(&broken)), None);
+        for entry in [
+            None,
+            Some(MediaEntry::Failed),
+            Some(MediaEntry::Unsupported("image/heic".into())),
+        ] {
+            assert_eq!(
+                never_said("/repo/a.heic", entry.as_ref()),
+                Some(not_drawn("image/heic"))
+            );
+        }
     }
 
     /// 完了の条件 8 of 4rtofl/Gasho.GPUI#695.
@@ -6556,6 +6593,13 @@ mod attachment_tests {
             let failed = MediaEntry::Failed;
             assert_eq!(shown(on, Some(&failed)), "chip");
             assert_eq!(shown(on, Some(&MediaEntry::Unsupported("image/x-icon".into()))), "chip");
+            // One named as a HEIC, which this OS (Linux) does not draw, has no box until it turns out to be of another format.
+            if cfg!(feature = "canary") {
+                let heic = |entry| attachment_shown("shot.heic", entry, on);
+                assert!(matches!(heic(None), AttachmentShown::Chip));
+                assert!(matches!(heic(Some(&MediaEntry::Loading(1))), AttachmentShown::Chip));
+                assert!(matches!(heic(Some(&loaded)), AttachmentShown::Picture(_)));
+            }
             // A file that is not an image is its chip whatever is known of its path.
             assert!(matches!(
                 attachment_shown("notes.txt", Some(&loaded), on),

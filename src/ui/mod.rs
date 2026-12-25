@@ -12623,10 +12623,11 @@ mod tests {
         });
     }
 
-    /// A TIFF offered as a file and opened, then sent again under its name: it is not opened as it was.
+    /// A TIFF, or an AVIF, which gasho-daemon lists as an image, offered as a file and opened, then sent again under its
+    /// name: it is not opened as it was.
     #[cfg(feature = "canary")]
     #[test]
-    fn gasho_canary_reads_again_a_tiff_offered_as_a_file_that_is_sent_again() {
+    fn gasho_canary_reads_again_a_tiff_or_an_avif_offered_as_a_file_that_is_sent_again() {
         use serde_json::json;
 
         gpui_platform::headless().run(|cx| {
@@ -12637,17 +12638,21 @@ mod tests {
                         "type": "transcript.append", "machine": "m1", "sessionId": "s1",
                         "entries": [{"uuid": uuid, "role": "assistant", "blocks": [{
                             "type": "tool_use", "id": uuid, "name": "SendUserFile",
-                            "sent": {"files": [{"path": "/a.tiff", "kind": "file"}], "attach": true}
+                            "sent": {"files": [
+                                {"path": "/a.tiff", "kind": "file"}, {"path": "/b.avif", "kind": "image"}
+                            ], "attach": true}
                         }]}]
                     }))
                 };
                 root.ws_event(numbered_snapshot(true), cx);
                 root.ws_event(offered("a"), cx);
-                assert!(media_asked(root).is_empty(), "it is not opened yet");
-                let broken = MediaEntry::Unsupported("image/tiff".into());
-                (root.detail_mut().unwrap().media.make_mut()).insert("/a.tiff".into(), broken);
+                assert!(media_asked(root).is_empty(), "neither is opened yet");
+                for (path, mime) in [("/a.tiff", "image/tiff"), ("/b.avif", "image/avif")] {
+                    let broken = MediaEntry::Unsupported(mime.into());
+                    (root.detail_mut().unwrap().media.make_mut()).insert(path.into(), broken);
+                }
                 root.ws_event(offered("b"), cx);
-                assert!(!root.detail_ref().unwrap().media.contains_key("/a.tiff"));
+                assert!(media_asked(root).is_empty(), "neither is kept as it was");
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
