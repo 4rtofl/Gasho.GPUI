@@ -16,7 +16,7 @@ use super::focus_ring::FocusRingExt;
 use super::theme::{FOREGROUND, alpha};
 
 /// The thumb's size; its centre goes from half of it in from the left to half of it in from the right.
-const THUMB: f32 = 16.;
+pub(super) const THUMB: f32 = 16.;
 /// The track's height.
 const TRACK: f32 = 4.;
 /// The slider's height (`h-6`).

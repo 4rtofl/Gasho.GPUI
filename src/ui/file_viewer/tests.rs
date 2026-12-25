@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The conditions of 4rtofl/Gasho.GPUI#661, tried on Gasho Canary's window through a gasho-hub of the test's own
-//! (Linux), and on the parts under it.
+//! (Linux), and on the parts under it; and those of 4rtofl/Gasho.GPUI#729, on a sound.
 
 use std::path::Path;
 
@@ -308,7 +308,7 @@ fn a_file_larger_than_its_format_reads_is_told_the_format_s_own_limit() {
         takes: |_| true,
         max_bytes: 10 * 1024 * 1024,
         too_large: "10MB まで",
-        read: |_| Contents::Unknown,
+        read: |_, _| Contents::Unknown,
     };
     for size in [json.max_bytes + 1, MAX_BYTES + 1] {
         assert_eq!(too_large(&json, "a.json", size), "10MB まで", "{size}");
@@ -316,8 +316,22 @@ fn a_file_larger_than_its_format_reads_is_told_the_format_s_own_limit() {
 }
 
 #[test]
+fn a_sound_is_read_as_one_whatever_the_case_of_its_name() {
+    for (name, id) in [
+        ("a.mp3", "audio"),
+        ("a.wav", "audio"),
+        ("a.m4a", "audio"),
+        ("録音.FLAC", "audio"),
+        ("a.mp3.txt", "text"),
+        ("mp3", "text"),
+    ] {
+        assert_eq!(Format::of(name).map(|format| format.id), Some(id), "{name}");
+    }
+}
+
+#[test]
 fn a_text_is_told_by_its_bytes_and_any_other_file_is_not_read_as_one() {
-    let read = |bytes: &[u8]| (Format::by_id("text").unwrap().read)(bytes.to_vec());
+    let read = |bytes: &[u8]| (Format::by_id("text").unwrap().read)(bytes.to_vec(), 0);
     assert_eq!(read("こんにちは\n".as_bytes()), Contents::Text("こんにちは\n".into()));
     assert_eq!(read(b"PK\x03\x04\x00\x00"), Contents::Unknown, "a NUL");
     assert_eq!(read(b"\x82\xb1\x82\xf1"), Contents::Unknown, "Shift_JIS");
@@ -348,7 +362,7 @@ mod reading {
     }
 
     fn read_by(command: Command, bytes: usize, within: Duration) -> Result<Contents, Failure> {
-        read(command, vec![b'a'; bytes], within, &AtomicBool::new(false))
+        read(command, Arc::new(vec![b'a'; bytes]), within, &AtomicBool::new(false))
     }
 
     #[cfg(unix)]
@@ -427,7 +441,10 @@ mod reading {
             closing.store(true, Ordering::Relaxed);
         });
         let started = Instant::now();
-        assert_eq!(read(endless(), vec![b'a'], WITHIN, &stop), Err(Failure::Stopped));
+        assert_eq!(
+            read(endless(), Arc::new(vec![b'a']), WITHIN, &stop),
+            Err(Failure::Stopped)
+        );
         assert!(started.elapsed() < Duration::from_secs(10), "it was ended");
         closed.join().unwrap();
     }
@@ -460,7 +477,7 @@ mod reading {
 
 #[cfg(target_os = "linux")]
 mod window {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
     use std::process::Command;
     use std::rc::Rc;
     use std::sync::Arc;
@@ -481,7 +498,10 @@ mod window {
     use super::super::super::tooltip;
     use super::super::super::window_controls;
     use super::super::super::{INPUT, PALETTE, Root, Screen, SidePanel};
+    use super::super::output::DEVICE;
+    use super::super::playback::{Shared, lock};
     use super::super::reader::READER;
+    use super::super::sound::TICK;
     use super::super::{MAX_BYTES, Stage, TextPane, text_focused};
 
     const ATTACHED: &str = "/home/me/gasho/attachments/s1/20261222T123456-1-";
@@ -626,7 +646,7 @@ mod window {
         // Its bytes are what they are to be read into, and `cat` answers them as they are.
         let contents: &'static str = json!({ "text": text }).to_string().leak();
         let hub = hub(vec![(name, contents)].leak());
-        let (root, cx) = window(app, &hub, || Command::new("cat"));
+        let (root, cx) = window(app, &hub, || sh("cat"));
         attached(&root, cx, name);
         click(&root, cx, "attachment-chip");
         assert!(drawn(cx, "file-viewer-text"), "{name}");
@@ -1236,6 +1256,423 @@ mod window {
         assert!(drawn(cx, "panel-file-viewer"), "it can be tried again");
     }
 
+    /// A process that reads a sound of ten seconds, as `audio.rs` answers one: 8,000 frames a second, all at a quarter
+    /// of the loudest.
+    fn ten_seconds() -> Command {
+        sh(r#"cat > /dev/null
+            if [ "$0" = 0 ]; then
+                printf '{"sound":{"rate":8000,"frames":80000,"peaks":[64,64,64,64]}}'
+            else
+                awk 'BEGIN {
+                    printf "{\"samples\":[8192"
+                    for (i = 1; i < 160000; i++) printf ",8192"
+                    printf "]}"
+                }'
+            fi"#)
+    }
+
+    thread_local! {
+        /// The sound given to the device of a test, and what tells it to stop.
+        static PLAYED: RefCell<Option<(Shared, Arc<AtomicBool>)>> = const { RefCell::new(None) };
+    }
+
+    fn device(playback: Shared, stop: Arc<AtomicBool>) -> Result<(), String> {
+        PLAYED.set(Some((playback, stop)));
+        Ok(())
+    }
+
+    /// The device, which holds 80ms of the sound, is given `seconds` more of it: how loud they are. The window then has
+    /// the time to look at where it is.
+    fn hear(root: &Entity<Root>, cx: &mut VisualTestContext, seconds: f32) -> f32 {
+        let mut out = vec![0.; (seconds * 8000.) as usize * 2];
+        PLAYED.with_borrow(|played| {
+            let (playback, _) = played.as_ref().expect("the device was given a sound");
+            lock(playback).fill(&mut out, 2, 8000, 640);
+        });
+        for _ in 0..2 {
+            cx.executor().advance_clock(TICK);
+            redraw(root, cx);
+        }
+        out.iter().fold(0_f32, |loudest, side| loudest.max(side.abs()))
+    }
+
+    fn stopped() -> bool {
+        PLAYED.with_borrow(|played| {
+            let (playback, stop) = played.as_ref().expect("the device was given a sound");
+            stop.load(Ordering::Relaxed) && !lock(playback).playing
+        })
+    }
+
+    /// The window with the sound of ten seconds open in the Viewer.
+    fn with_sound<'a>(app: &'a mut TestAppContext, hub: &Server) -> (Entity<Root>, &'a mut VisualTestContext) {
+        DEVICE.set(Some(device));
+        let (root, cx) = window(app, hub, ten_seconds);
+        sent(&root, cx, "/repo/a.mp3");
+        click(&root, cx, "sent-file-chip");
+        (root, cx)
+    }
+
+    /// Presses the waveform `along` of the way.
+    fn press_wave(root: &Entity<Root>, cx: &mut VisualTestContext, along: f32) {
+        let wave = cx.debug_bounds("file-viewer-wave").expect("the waveform is drawn");
+        let at = point(wave.left() + wave.size.width * along, wave.center().y);
+        cx.simulate_click(at, Modifiers::none());
+        redraw(root, cx);
+    }
+
+    // Conditions 1 and 2 of #729. What is read of each format is tried in `audio/tests.rs`, and what a device plays in
+    // `playback/tests.rs`.
+    #[test]
+    fn a_sound_shows_its_length_and_its_waveform_and_plays_pauses_and_goes_where_it_is_pressed() {
+        let hub = hub(&[("a.mp3", "ID3")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = with_sound(&mut app, &hub);
+        assert!(drawn(cx, "file-viewer-facts MP3 ファイル · 3 B"));
+        assert!(drawn(cx, "file-viewer-wave"));
+        assert!(drawn(cx, "player-time 0:00 / 0:10"));
+
+        click(&root, cx, "player-play");
+        assert_eq!(hear(&root, cx, 2.1), 0.25);
+        assert!(drawn(cx, "player-time 0:02 / 0:10"));
+
+        click(&root, cx, "player-play");
+        assert!(stopped());
+        assert_eq!(hear(&root, cx, 2.), 0., "paused");
+        assert!(drawn(cx, "player-time 0:02 / 0:10"));
+
+        press_wave(&root, cx, 0.55);
+        assert!(drawn(cx, "player-time 0:05 / 0:10"));
+        assert_eq!(hear(&root, cx, 1.), 0., "still paused");
+        click(&root, cx, "player-play");
+        assert_eq!(hear(&root, cx, 1.1), 0.25);
+        assert!(drawn(cx, "player-time 0:06 / 0:10"), "from where it was pressed");
+
+        assert_eq!(hear(&root, cx, 10.), 0.25);
+        assert!(drawn(cx, "player-time 0:10 / 0:10"));
+        assert!(!stopped(), "the device is still to play the end of it");
+        assert_eq!(hear(&root, cx, 0.02), 0.);
+        assert!(stopped(), "it ends");
+        assert_eq!(
+            hub.routes().iter().filter(|route| route.starts_with("GET")).count(),
+            1,
+            "the file is fetched once"
+        );
+    }
+
+    #[test]
+    fn a_sound_plays_as_fast_and_as_loud_as_is_picked() {
+        let hub = hub(&[("a.mp3", "ID3")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = with_sound(&mut app, &hub);
+        click(&root, cx, "player-play");
+        click(&root, cx, "player-speed 2×");
+        hear(&root, cx, 2.1);
+        assert!(drawn(cx, "player-time 0:04 / 0:10"));
+
+        let volume = cx.debug_bounds("player-volume").expect("the volume is drawn");
+        cx.simulate_click(point(volume.left() + px(2.), volume.center().y), Modifiers::none());
+        redraw(&root, cx);
+        // What was made ready at the volume before is not in it.
+        assert_eq!(hear(&root, cx, 1.), 0.);
+        assert!(drawn(cx, "player-time 0:06 / 0:10"));
+    }
+
+    // The pointer goes past the ends of the waveform, and over the volume under it.
+    #[test]
+    fn a_waveform_dragged_along_is_followed_outside_it_and_nothing_else_is_moved() {
+        let hub = hub(&[("a.mp3", "ID3")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = with_sound(&mut app, &hub);
+        let wave = cx.debug_bounds("file-viewer-wave").expect("the waveform is drawn");
+        let volume = cx.debug_bounds("player-volume").expect("the volume is drawn");
+        let thumb = cx.debug_bounds("player-volume-thumb").expect("the volume is drawn");
+        let left = Some(MouseButton::Left);
+        cx.simulate_mouse_down(wave.center(), MouseButton::Left, Modifiers::none());
+        redraw(&root, cx);
+        for (to, time) in [
+            (point(wave.left() - px(10.), wave.center().y), "player-time 0:00 / 0:10"),
+            (point(wave.center().x, wave.top() - px(40.)), "player-time 0:05 / 0:10"),
+            (
+                point(wave.right() + px(10.), wave.center().y),
+                "player-time 0:10 / 0:10",
+            ),
+        ] {
+            cx.simulate_mouse_move(to, left, Modifiers::none());
+            redraw(&root, cx);
+            assert!(drawn(cx, time), "{time}");
+        }
+        cx.simulate_mouse_move(volume.center(), left, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(cx.debug_bounds("player-volume-thumb"), Some(thumb), "the volume stays");
+
+        // Let go of outside it, it is followed no more, not even by a press that began elsewhere.
+        let middle = point(wave.center().x, wave.top() - px(40.));
+        cx.simulate_mouse_move(middle, left, Modifiers::none());
+        cx.simulate_mouse_up(middle, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(wave.origin, left, Modifiers::none());
+        redraw(&root, cx);
+        assert!(drawn(cx, "player-time 0:05 / 0:10"));
+
+        // Nor does one move the volume.
+        cx.simulate_mouse_move(volume.center(), left, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(cx.debug_bounds("player-volume-thumb"), Some(thumb), "the volume stays");
+    }
+
+    #[test]
+    fn a_sound_dragged_along_as_it_plays_goes_on_where_it_is_let_go() {
+        let hub = hub(&[("a.mp3", "ID3")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = with_sound(&mut app, &hub);
+        click(&root, cx, "player-play");
+        assert_eq!(hear(&root, cx, 1.), 0.25);
+        let wave = cx.debug_bounds("file-viewer-wave").expect("the waveform is drawn");
+        let left = Some(MouseButton::Left);
+        cx.simulate_mouse_down(wave.center(), MouseButton::Left, Modifiers::none());
+        redraw(&root, cx);
+        // Held where it is, or past its end, it does not stop, nor go on.
+        for (to, time) in [
+            (wave.center(), "player-time 0:05 / 0:10"),
+            (
+                wave.center() + point(wave.size.width, px(0.)),
+                "player-time 0:10 / 0:10",
+            ),
+            (wave.center(), "player-time 0:05 / 0:10"),
+        ] {
+            cx.simulate_mouse_move(to, left, Modifiers::none());
+            assert_eq!(hear(&root, cx, 1.), 0.);
+            assert!(drawn(cx, time), "{time}");
+        }
+        cx.simulate_mouse_up(wave.center(), MouseButton::Left, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(hear(&root, cx, 1.1), 0.25);
+        assert!(drawn(cx, "player-time 0:06 / 0:10"));
+
+        // Let go of where the window is not told, it goes on once the pointer is back.
+        cx.simulate_mouse_down(wave.center(), MouseButton::Left, Modifiers::none());
+        assert_eq!(hear(&root, cx, 0.5), 0.);
+        cx.simulate_mouse_move(wave.center(), None, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(hear(&root, cx, 0.5), 0.25);
+
+        // The volume is followed past its ends too, and the sound plays all along.
+        let volume = cx.debug_bounds("player-volume").expect("the volume is drawn");
+        cx.simulate_mouse_down(volume.center(), MouseButton::Left, Modifiers::none());
+        for (away, loud) in [(-200., 0.), (200., 0.25)] {
+            cx.simulate_mouse_move(volume.center() + point(px(away), px(0.)), left, Modifiers::none());
+            redraw(&root, cx);
+            assert_eq!(hear(&root, cx, 0.5), loud, "{away}");
+        }
+        close(&root, cx);
+    }
+
+    // The mouse opened it, and pressed nothing in it.
+    #[test]
+    fn space_plays_a_sound_as_it_opens() {
+        let hub = hub(&[("a.mp3", "ID3")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = with_sound(&mut app, &hub);
+        cx.simulate_keystrokes("right");
+        redraw(&root, cx);
+        assert!(drawn(cx, "player-time 0:05 / 0:10"));
+        press_and_let_go(&root, cx, "space");
+        assert!(drawn(cx, "file-viewer"), "it is not closed");
+        assert_eq!(hear(&root, cx, 1.), 0.25);
+        close(&root, cx);
+    }
+
+    #[test]
+    fn the_keys_play_and_move_a_sound_once_it_is_pressed() {
+        let hub = hub(&[("a.mp3", "ID3")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = with_sound(&mut app, &hub);
+        press_wave(&root, cx, 0.25);
+        for (key, time) in [
+            ("right", "player-time 0:07 / 0:10"),
+            ("right", "player-time 0:10 / 0:10"),
+            ("left", "player-time 0:05 / 0:10"),
+        ] {
+            cx.simulate_keystrokes(key);
+            redraw(&root, cx);
+            assert!(drawn(cx, time), "{time}");
+        }
+        cx.simulate_keystrokes("space");
+        redraw(&root, cx);
+        assert_eq!(hear(&root, cx, 1.), 0.25);
+        cx.simulate_keystrokes("space");
+        redraw(&root, cx);
+        assert!(stopped());
+        cx.simulate_keystrokes("escape");
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer"), "Esc closes it all the same");
+    }
+
+    // As the Viewer's own buttons: Tab comes to each control of the sound, in the order they are drawn, and the keys press
+    // what it comes to. The mouse leaves the keys to the sound.
+    #[test]
+    fn tab_comes_to_the_controls_of_a_sound_and_the_keys_press_them() {
+        let hub = hub(&[("a.mp3", "ID3")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = with_sound(&mut app, &hub);
+        assert_eq!(
+            tooltip::said_over(cx, "player-play").map(|(said, _)| said),
+            Some("再生".to_owned())
+        );
+        assert_eq!(
+            at(&root, cx),
+            "viewer:play",
+            "not what closes it, which Space would press"
+        );
+        press_and_let_go(&root, cx, "enter");
+        assert_eq!(hear(&root, cx, 1.), 0.25);
+        assert_eq!(at(&root, cx), "viewer:play", "it keeps the keys");
+        press_and_let_go(&root, cx, "space");
+        assert!(stopped(), "Space presses it once");
+
+        tab(&root, cx, false);
+        assert_eq!(at(&root, cx), "viewer:volume");
+        press_and_let_go(&root, cx, "home");
+        press_and_let_go(&root, cx, "space");
+        // What the device had yet to play as it was paused is played again.
+        assert_eq!(hear(&root, cx, 1.2), 0.);
+        assert!(drawn(cx, "player-time 0:02 / 0:10"), "it plays, with no volume");
+
+        for speed in ["0.5×", "0.75×", "1×", "1.25×", "1.5×", "2×"] {
+            tab(&root, cx, false);
+            assert_eq!(at(&root, cx), format!("viewer:speed {speed}"));
+        }
+        press_and_let_go(&root, cx, "enter");
+        hear(&root, cx, 2.1);
+        assert!(drawn(cx, "player-time 0:06 / 0:10"), "twice as fast");
+        for button in ["viewer:open-elsewhere", "viewer:save", "viewer:close"] {
+            tab(&root, cx, false);
+            assert_eq!(at(&root, cx), button);
+        }
+        cx.simulate_keystrokes("left");
+        redraw(&root, cx);
+        assert!(
+            drawn(cx, "player-time 0:01 / 0:10"),
+            "what the keys are on does not take it"
+        );
+
+        click(&root, cx, "player-speed 1×");
+        press_and_let_go(&root, cx, "space");
+        assert!(stopped(), "Space pauses it after the mouse has pressed a speed");
+        close(&root, cx);
+    }
+
+    thread_local! {
+        /// How many processes were started to read the sound of ten minutes.
+        static READ: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// A process that reads a sound of ten minutes, each of whose parts is 22 seconds.
+    fn ten_minutes() -> Command {
+        READ.set(READ.get() + 1);
+        sh(r#"cat > /dev/null
+            if [ "$0" = 0 ]; then
+                printf '{"sound":{"rate":48000,"frames":28800000,"peaks":[64]}}'
+            else
+                printf '{"samples":[0,0]}'
+            fi"#)
+    }
+
+    // A key held down comes thirty times a second, and takes it five seconds on each time.
+    #[test]
+    fn a_sound_taken_along_by_a_key_held_down_is_read_where_the_key_is_let_go() {
+        let hub = hub(&[("a.mp3", "ID3")]);
+        let mut app = TestAppContext::single();
+        DEVICE.set(Some(device));
+        let (root, cx) = window(&mut app, &hub, ten_minutes);
+        sent(&root, cx, "/repo/a.mp3");
+        click(&root, cx, "sent-file-chip");
+        click(&root, cx, "player-play");
+        assert_eq!(READ.get(), 3, "how long it is, the part it is in and the next one");
+        for _ in 0..60 {
+            cx.simulate_keystrokes("right");
+            cx.executor().advance_clock(Duration::from_millis(33));
+            redraw(&root, cx);
+        }
+        assert!(drawn(cx, "player-time 5:00 / 10:00"));
+        assert_eq!(READ.get(), 3, "none of those it passes");
+        for _ in 0..5 {
+            cx.executor().advance_clock(TICK);
+            redraw(&root, cx);
+        }
+        assert_eq!(READ.get(), 5, "the part it is in and the next one");
+        close(&root, cx);
+    }
+
+    // Condition 3 of #729.
+    #[test]
+    fn closing_the_viewer_stops_the_sound() {
+        let hub = hub(&[("a.mp3", "ID3")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = with_sound(&mut app, &hub);
+        click(&root, cx, "player-play");
+        assert_eq!(hear(&root, cx, 1.), 0.25);
+        assert!(!stopped());
+        close(&root, cx);
+        assert!(stopped());
+        assert_eq!(hear(&root, cx, 1.), 0.);
+    }
+
+    // Condition 4 of #729.
+    #[test]
+    fn a_sound_no_device_plays_says_why_and_the_app_goes_on() {
+        let hub = hub(&[("a.mp3", "ID3")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = with_sound(&mut app, &hub);
+        DEVICE.set(Some(|_, _| Err("音を出す機器が見つかりません。".into())));
+        click(&root, cx, "player-play");
+        let said = "file-viewer-sound-said 再生できません。音を出す機器が見つかりません。";
+        assert!(drawn(cx, said));
+        assert!(drawn(cx, "file-viewer-wave") && drawn(cx, "player-time 0:00 / 0:10"));
+
+        // Once there is one, it plays.
+        DEVICE.set(Some(device));
+        click(&root, cx, "player-play");
+        assert!(!drawn(cx, said));
+        assert_eq!(hear(&root, cx, 1.1), 0.25);
+
+        // The device is taken away.
+        PLAYED.with_borrow(|played| lock(&played.as_ref().unwrap().0).fail("外れました。".into()));
+        hear(&root, cx, 1.);
+        assert!(stopped());
+        assert!(drawn(cx, "file-viewer-sound-said 再生できません。外れました。"));
+        assert!(drawn(cx, "player-time 0:01 / 0:10"), "it stays where it was");
+        close(&root, cx);
+    }
+
+    // Condition 5 of #729.
+    #[test]
+    fn a_broken_sound_says_so_and_the_app_goes_on() {
+        let hub = hub(&[("a.mp3", "ID3")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || {
+            sh(r#"cat > /dev/null; printf '{"refused":"壊れています。"}'"#)
+        });
+        sent(&root, cx, "/repo/a.mp3");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "file-viewer-said 壊れています。"));
+        assert!(drawn(cx, "file-viewer-open-elsewhere"));
+        close(&root, cx);
+
+        // One whose first part is read, and whose next one is not.
+        READER.set(Some(ten_seconds));
+        DEVICE.set(Some(device));
+        sent(&root, cx, "/repo/a.mp3");
+        click(&root, cx, "sent-file-chip");
+        READER.set(Some(|| sh("kill -SEGV $$")));
+        click(&root, cx, "player-play");
+        assert!(drawn(
+            cx,
+            "file-viewer-sound-said 再生できません。音を読み取る処理が、途中で止まりました。"
+        ));
+        assert!(stopped());
+        close(&root, cx);
+    }
+
     // A tooltip comes by where its part is, whatever lies over the part: the one of a file pressed before it came
     // (under 500 ms) is not drawn over the Viewer that the press opened.
     #[test]
@@ -1647,7 +2084,7 @@ mod window {
             let contents: &'static str = json!({ "text": text }).to_string().leak();
             let hub = hub(vec![(name, contents)].leak());
             let mut app = TestAppContext::single();
-            let (root, cx) = window(&mut app, &hub, || Command::new("cat"));
+            let (root, cx) = window(&mut app, &hub, || sh("cat"));
             attached(&root, cx, name);
             click(&root, cx, "attachment-chip");
             assert!(drawn(cx, "file-viewer-said 空のファイルです。"), "{name}");

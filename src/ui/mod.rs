@@ -5793,6 +5793,8 @@ impl Render for Root {
         self.sync_accounts_focus(window, cx);
         self.sync_history_focus(window, cx);
         self.sync_viewer_focus(window, cx);
+        #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+        self.sync_viewed_sound_focus(window, cx);
         self.focus_opened_dialog(window, cx);
         if let Some(opener) = self.closed_opener() {
             self.focus_back(&opener, window, cx);
@@ -7352,11 +7354,11 @@ impl Root {
                 if self.reactions.more_open && !m.modified() && self.reactions_more_key(&keystroke.key, cx) => {}
             "escape" if self.modal_open() => self.close_modal(cx),
             "escape" if viewing => self.close_viewer(cx),
-            "left" if viewing => self.step_viewer(-1, cx),
-            "right" if viewing => self.step_viewer(1, cx),
             _ if viewing
                 && self.field_in_focus(window, cx).is_none()
                 && trial::viewed_file_key(self, keystroke, window, cx) => {}
+            "left" if viewing => self.step_viewer(-1, cx),
+            "right" if viewing => self.step_viewer(1, cx),
             "escape" if self.accounts.open => self.close_accounts(cx),
             // As on gasho-web, the preview of an image of the file panel goes on to the other images of its folder.
             "left" | "right"

@@ -10,10 +10,15 @@
 //! The file is read through gasho-hub's `/media/`: its size first, then its bytes when a format may read that many. The
 //! bytes are read into what is shown by a process of its own (`reader.rs`). Closing the Viewer stops both.
 
+mod audio;
 mod formats;
 mod local;
 mod memory;
+mod output;
+mod playback;
+mod player_controls;
 mod reader;
+mod sound;
 #[cfg(test)]
 mod tests;
 mod text;
@@ -33,6 +38,7 @@ use gpui::{
 };
 
 use self::formats::{Contents, Format, LARGE_TEXT, is_text_name, kind};
+use self::sound::SoundPane;
 use self::text::{TextPane, draws_markdown};
 use super::anim::HoverColorsExt;
 use super::dock_panel::panel_button;
@@ -109,6 +115,7 @@ struct FileViewer {
 enum Stage {
     Reading,
     Text(Box<TextPane>),
+    Sound(Box<SoundPane>),
     /// Why what is in the file is not shown.
     Said(SharedString),
 }
@@ -213,9 +220,13 @@ pub(super) fn is_open(detail: &Detail) -> bool {
     detail.file_viewing.open.is_some()
 }
 
-/// Whether the text of the file open in the Viewer has the keys.
+/// Whether the text or the sound of the file open in the Viewer has the keys.
 pub(super) fn text_focused(detail: &Detail, window: &Window) -> bool {
-    matches!(&detail.file_viewing.open, Some(FileViewer { stage: Stage::Text(pane), .. }) if pane.is_focused(window))
+    match detail.file_viewing.open.as_ref().map(|viewer| &viewer.stage) {
+        Some(Stage::Text(pane)) => pane.is_focused(window),
+        Some(Stage::Sound(pane)) => pane.is_focused(window),
+        _ => false,
+    }
 }
 
 /// What is picked of the text of the file open in the Viewer.
@@ -297,7 +308,7 @@ impl Root {
             let Ok(Some(format)) = this.update(cx, |this, cx| this.viewed_file_sized(&stop, size, cx)) else {
                 return;
             };
-            let command = reader::command(format);
+            let command = reader::command(format, 0);
             let stopped = stop.clone();
             let read = cx
                 .background_executor()
@@ -305,10 +316,14 @@ impl Root {
                     let bytes = remote
                         .read(format.max_bytes, &stopped)
                         .map_err(|error| error.to_string())?;
-                    reader::read(command, bytes, reader::WITHIN, &stopped).map_err(|failure| failure.said().to_owned())
+                    let bytes = Arc::new(bytes);
+                    reader::read(command, bytes.clone(), reader::WITHIN, &stopped)
+                        .map(|contents| (contents, bytes))
+                        .map_err(|failure| failure.said().to_owned())
                 })
                 .await;
-            this.update(cx, |this, cx| this.viewed_file_read(&stop, read, cx)).ok();
+            this.update(cx, |this, cx| this.viewed_file_read(&stop, format, read, cx))
+                .ok();
         })
     }
 
@@ -347,16 +362,28 @@ impl Root {
         }
     }
 
-    fn viewed_file_read(&mut self, stop: &Arc<AtomicBool>, read: Result<Contents, String>, cx: &mut Context<Self>) {
+    /// Shows what the file, whose bytes come with it, was read into by `format`, or why it was not.
+    fn viewed_file_read(
+        &mut self,
+        stop: &Arc<AtomicBool>,
+        format: &'static Format,
+        read: Result<(Contents, Arc<Vec<u8>>), String>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(viewer) = self.file_viewer_of(stop) else {
             return;
         };
         viewer.stage = match read {
-            Ok(Contents::Text(text)) if nothing_in(&viewer.name, &text) => Stage::Said("空のファイルです。".into()),
-            Ok(Contents::Text(text)) => Stage::Text(Box::new(TextPane::new(&text, cx))),
-            Ok(Contents::Unknown) if is_text_name(&viewer.name) => Stage::Said(NOT_READ_AS_TEXT.into()),
-            Ok(Contents::Unknown) => Stage::Said(NOT_SHOWN.into()),
-            Err(why) => Stage::Said(why.into()),
+            Ok((Contents::Text(text), _)) if nothing_in(&viewer.name, &text) => {
+                Stage::Said("空のファイルです。".into())
+            }
+            Ok((Contents::Text(text), _)) => Stage::Text(Box::new(TextPane::new(&text, cx))),
+            Ok((Contents::Sound { rate, frames, peaks }, bytes)) => {
+                Stage::Sound(Box::new(SoundPane::new(format, bytes, rate, frames, peaks, cx)))
+            }
+            Ok((Contents::Unknown, _)) if is_text_name(&viewer.name) => Stage::Said(NOT_READ_AS_TEXT.into()),
+            Ok((Contents::Samples(_) | Contents::Unknown, _)) => Stage::Said(NOT_SHOWN.into()),
+            Ok((Contents::Refused(why), _)) | Err(why) => Stage::Said(why.into()),
         };
         cx.notify();
     }
@@ -364,6 +391,13 @@ impl Root {
     fn viewed_text(&mut self) -> Option<&mut TextPane> {
         match &mut self.detail_mut()?.file_viewing.open.as_mut()?.stage {
             Stage::Text(pane) => Some(pane.as_mut()),
+            _ => None,
+        }
+    }
+
+    fn viewed_sound(&mut self) -> Option<&mut SoundPane> {
+        match &mut self.detail_mut()?.file_viewing.open.as_mut()?.stage {
+            Stage::Sound(pane) => Some(pane.as_mut()),
             _ => None,
         }
     }
@@ -688,6 +722,7 @@ fn render_stage(
                 .bg(SURFACE())
                 .child(pane.render(&viewer.name, &root.files, detail, cx));
         }
+        Stage::Sound(pane) => return stage.bg(SURFACE()).child(pane.render(&detail.viewer_stops, cx)),
         Stage::Said(said) => said.clone(),
         Stage::Reading => "読み込み中…".into(),
     };
