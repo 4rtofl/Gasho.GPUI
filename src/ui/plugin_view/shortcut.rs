@@ -13,7 +13,7 @@ use gasho_gpui::plugin_tree::{NodeId, Part, Press, Tree, key_name, same_key};
 use gpui::{App, Context, Entity, Focusable, KeyDownEvent, KeyUpEvent, Modifiers, Task, Window};
 
 use super::super::plugin_tree_view::Act;
-use super::super::{Root, Screen};
+use super::super::{INPUT, Root, Screen};
 use super::view::PluginView;
 
 /// Whether a key held down comes again without being said to be (`is_held`), as under X11.
@@ -28,6 +28,9 @@ pub(super) struct Down {
     last: RefCell<Option<(String, Modifiers)>>,
     /// It was said to be let go, and is unless it goes down again at once.
     going: RefCell<Option<(KeyUpEvent, Task<()>)>>,
+    /// It pressed a button, or is held down for one: held on, it does nothing more, and is not typed in the message box
+    /// that was left.
+    spent: RefCell<Option<String>>,
 }
 
 impl Down {
@@ -38,7 +41,9 @@ impl Down {
         self.going.take();
         let last = self.last.replace(now);
         let again = last.is_some_and(|(last, _)| same_key(&last, key));
-        event.is_held || again && REPEATS_UNSAID
+        let held = event.is_held || again && REPEATS_UNSAID;
+        (self.spent.borrow_mut()).take_if(|spent| !held || !same_key(spent, key));
+        held
     }
 
     /// The key `key` was let go; with other modifiers than it went down with, it may have another name.
@@ -236,7 +241,8 @@ impl Root {
             }
             view.update(cx, |view, cx| view.let_key_go(cx));
         }
-        if held && self.plugin_key_is_spent(&key, window, cx) {
+        let spent = views.down.spent.borrow().is_some() && !self.types_in_field(window, cx);
+        if held && (spent || self.plugin_key_is_spent(&key, window, cx)) {
             cx.stop_propagation();
             return;
         }
@@ -248,6 +254,9 @@ impl Root {
             return;
         };
         if view.update(cx, |view, cx| view.press_by_key(id, &key, cx)) {
+            if let Some(views) = self.plugin_views() {
+                views.down.spent.replace(Some(key));
+            }
             cx.stop_propagation();
         }
     }
@@ -269,14 +278,25 @@ impl Root {
         }
     }
 
+    /// Whether the person types in a field. The message box left for the conversation has the focus still, as gasho-web's
+    /// has not: it is typed in by the keys that press no button.
+    pub(super) fn types_in_field(&self, window: &Window, cx: &App) -> bool {
+        let left = || {
+            let input = self.inputs[INPUT].read(cx);
+            self.detail_ref().is_some_and(|detail| detail.left_box)
+                && input.focus_handle(cx).is_focused(window)
+                && !input.is_composing()
+        };
+        (window.context_stack().iter()).any(|context| context.contains("TextInput")) && !left()
+    }
+
     /// Whether the key `key` may press a button: nothing that has the focus, or that is open, takes it.
     fn plugin_keys_free(&self, key: &str, window: &Window, cx: &Context<Self>) -> bool {
         let Screen::Connected(live) = &self.screen else {
             return false;
         };
         let views = &live.plugin_views;
-        let typing = (window.context_stack().iter()).any(|context| context.contains("TextInput"));
-        if typing
+        if self.types_in_field(window, cx)
             || self.own_keys()
             || self.detail_ref().is_some_and(|detail| detail.viewing())
             || self.terminal_focused(window)

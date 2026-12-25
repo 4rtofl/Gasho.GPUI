@@ -1870,7 +1870,8 @@ impl Render for PluginView {
         self.follow_terminals(window, cx);
         self.focus_first(window, cx);
         // A key held down for a button is one typed, once a field has the keys.
-        if self.holding.is_some() && (window.context_stack().iter()).any(|context| context.contains("TextInput")) {
+        if self.holding.is_some() && (self.root.upgrade()).is_some_and(|root| root.read(cx).types_in_field(window, cx))
+        {
             self.holding = None;
         }
         let lines_high = touch::room(window).height * 0.6;
