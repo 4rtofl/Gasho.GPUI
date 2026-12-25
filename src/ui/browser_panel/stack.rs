@@ -129,6 +129,7 @@ pub(super) fn menu_row(id: &'static str, label: &'static str, enabled: bool) -> 
         .py(px(6.))
         .rounded(px(RADIUS_LG))
         .tw_text_xs()
+        .text_color(NEUTRAL_100())
         .when(enabled, |b| b.cursor_pointer())
         .when(!enabled, |b| b.opacity(0.4))
         .child(label)

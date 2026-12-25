@@ -246,7 +246,7 @@ impl Root {
         self.browser.editing = false;
         self.rest_picking();
         self.release_page(cx);
-        self.end_select(false, cx);
+        self.answer_select(false);
         self.sync_marks();
         self.browser_changed(cx);
     }
