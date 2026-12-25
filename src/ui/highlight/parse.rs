@@ -160,13 +160,17 @@ pub enum Language {
 /// The names and the extensions the syntaxes do not have, or have of another language or of less of it, and one they
 /// have that the code is read by. JavaScript is read by TypeScript's syntax with tags: by its own, a closing tag starts a
 /// regular expression, which goes on over the lines after it.
-const ALIASES: [(&str, &str); 26] = [
+const ALIASES: [(&str, &str); 39] = [
+    ("batch", "bat"),
     ("cjs", "tsx"),
     ("csharp", "cs"),
     ("docker", "dockerfile"),
+    ("elisp", "lisp"),
+    ("fortran", "f90"),
     ("fs", "fsx"),
     ("fsharp", "fsx"),
     ("golang", "go"),
+    ("graphviz", "dot"),
     ("h", "cpp"),
     ("javascript", "tsx"),
     ("js", "tsx"),
@@ -176,15 +180,24 @@ const ALIASES: [(&str, &str); 26] = [
     ("jsx", "tsx"),
     ("mdx", "md"),
     ("mjs", "tsx"),
+    ("mysql", "sql"),
     ("ndjson", "json"),
     ("node", "tsx"),
+    ("obj-c", "m"),
     ("objc", "m"),
     ("objectivec", "m"),
+    ("pgsql", "sql"),
     ("plist", "xml"),
+    ("plsql", "sql"),
     ("postcss", "css"),
+    ("postgres", "sql"),
+    ("postgresql", "sql"),
     ("python3", "py"),
     ("shell", "sh"),
     ("shellscript", "sh"),
+    ("sqlite", "sql"),
+    ("tsql", "sql"),
+    ("vimscript", "vim"),
     ("webmanifest", "json"),
     ("xhtml", "html"),
 ];
