@@ -2153,14 +2153,15 @@ mod window {
         // The panel has the text of one that is all text to show, which is not what it is opened for.
         #[test]
         fn a_pdf_that_is_all_text_opens_in_the_viewer_from_the_panel_too() {
-            let hub = hub(&[("a.PDF", "%PDF")]);
-            let mut app = TestAppContext::single();
-            let (root, cx) = window(&mut app, &hub, || drawer("text", 3, 0));
-            let read = |root: &mut Root, cx: &mut Context<Root>| {
+            fn read(root: &mut Root, cx: &mut Context<Root>) {
                 let file = json!({"path": "a.PDF", "size": 4, "mtime": 1, "text": "%PDF", "writable": true});
                 root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
                 cx.notify();
-            };
+            }
+
+            let hub = hub(&[("a.PDF", "%PDF")]);
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, &hub, || drawer("text", 3, 0));
             root.update(cx, |root, cx| {
                 root.open_file("a.PDF".into(), cx);
                 read(root, cx);
