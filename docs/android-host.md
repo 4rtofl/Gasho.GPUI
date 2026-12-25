@@ -34,6 +34,7 @@ fn android_main(app: android_activity::AndroidApp) {
 - 同じプロセスの中で Activity が作り直され、`android_main` がもう一度呼ばれたら、殻は `set` もやり直します。あとから渡したものが、前のものに代わります
 - `set` を呼ばずに始めると、設定の読み書きと通知は「アプリの殻がホストを渡していません」で失敗します
 - lib は、cargo の feature `canary` を付けて使います。付けないと、指での操作（trial の機能 `touch`）が入りません
+- cargo の `[patch]` は、組むワークスペースの `Cargo.toml` のものだけが効きます。このリポジトリの `Cargo.toml` の `[patch.crates-io.markdown]`（一部の Markdown で落ちる不具合の直し、[4rtofl/Gasho.Epic#1779](https://github.com/4rtofl/Gasho.Epic/issues/1779)）は、殻の `Cargo.toml` にも同じものを書きます。書かないと、その Markdown は、書かれたままの文字で出ます
 
 ## 形
 

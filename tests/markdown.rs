@@ -121,6 +121,32 @@ fn closes_a_fence_never_closed_at_the_end_and_only_with_its_own_mark() {
     assert_eq!(claude("~~~\n```\n~~~"), vec![code("text", "```")]);
 }
 
+/// 4rtofl/Gasho.Epic#1779: markdown-rs 1.0.0 panics on these.
+#[test]
+fn reads_a_list_of_the_other_kind_after_an_item_whose_fence_is_never_closed() {
+    let unclosed = |ordered| list(ordered, 1, false, vec![item(vec![code("text", "")])]);
+    let after = |ordered| list(ordered, 1, false, vec![item(vec![paragraph("a")])]);
+    for (source, ordered) in [
+        ("- ```\n1. a", false),
+        ("- ~~~\n1. a", false),
+        ("1. ```\n- a", true),
+        ("1. ~~~\n- a", true),
+    ] {
+        for html in [Html::Skip, Html::Text] {
+            assert_eq!(parse(source, html), [unclosed(ordered), after(!ordered)], "{source:?}");
+        }
+    }
+}
+
+/// 4rtofl/Gasho.Epic#1779: markdown-rs still panics on this one with the fix Cargo.toml has it with.
+#[test]
+fn leaves_a_text_the_parser_panics_on_as_it_is_written() {
+    let source = "- [\n  -|\n><";
+    for html in [Html::Skip, Html::Text] {
+        assert_eq!(parse(source, html), [paragraph(source)]);
+    }
+}
+
 #[test]
 fn keeps_markdown_and_html_inside_a_fence_as_written() {
     let inside = "# not a heading\n- not a list\n**not bold** `not code`\n> not a quote\n<b>not html</b>";
@@ -493,4 +519,147 @@ fn names_an_image_by_its_description_or_else_its_address() {
         "画像：https://example.test/a.png"
     );
     assert_eq!(image_label("", "javascript:x"), "画像：");
+}
+
+/// How many quotes and lists of `blocks` hold one another.
+fn deep(blocks: &[Block]) -> usize {
+    let of = |block: &Block| match block {
+        Block::Quote(blocks) => 1 + deep(blocks),
+        Block::List(list) => 1 + list.items.iter().map(|item| deep(&item.blocks)).max().unwrap_or(0),
+        _ => 0,
+    };
+    blocks.iter().map(of).max().unwrap_or(0)
+}
+
+/// 4rtofl/Gasho.GPUI#840: Gasho reads a text as it did, however many marks a line of it starts with and however deep they
+/// go.
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_bounds_neither_the_marks_nor_how_deep_they_go() {
+    // As deep as it goes, it is read on the stack.
+    let read = std::thread::Builder::new().stack_size(64 << 20).spawn(|| {
+        for (mark, times) in [("> ", 101), ("- ", 40)] {
+            let read = claude(&format!("# 見出し\n\n{}底\n", mark.repeat(times)));
+            assert_eq!(read[0], heading(1, "見出し"), "{mark:?}");
+            assert_eq!(deep(&read), times, "{mark:?}");
+        }
+    });
+    read.unwrap().join().unwrap();
+}
+
+/// 4rtofl/Gasho.GPUI#840: quotes and lists in one another by the dozen are read 32 deep, and what is deeper is there,
+/// one after another.
+#[cfg(feature = "canary")]
+#[test]
+fn quotes_and_lists_are_read_as_deep_as_they_are_drawn() {
+    fn innermost(blocks: &[Block]) -> &[Block] {
+        match blocks {
+            [Block::Quote(blocks)] => innermost(blocks),
+            [Block::List(list)] if list.items.len() == 1 => innermost(&list.items[0].blocks),
+            blocks => blocks,
+        }
+    }
+    for (mark, times) in [("> ", 100), ("- ", 100), ("> - ", 50)] {
+        let read = claude(&format!("{}底\n", mark.repeat(times)));
+        assert_eq!(deep(&read), 32, "{mark:?}");
+        assert_eq!(innermost(&read), [paragraph("底")], "{mark:?}");
+    }
+    let few = claude(&format!("{}底\n", "> ".repeat(32)));
+    assert_eq!((deep(&few), innermost(&few)), (32, &[paragraph("底")][..]));
+    let emphasized = claude(&format!("{}底{}", "*a ".repeat(200), " b*".repeat(200)));
+    assert_eq!(emphasized.len(), 1);
+}
+
+/// 4rtofl/Gasho.GPUI#840: a line that starts with marks by the hundred, which would take long to read, is left as it is
+/// written.
+#[cfg(feature = "canary")]
+#[test]
+fn a_line_of_very_many_marks_is_left_as_it_is_written() {
+    for mark in ["> ", ">", "- ", "* ", "+ ", "1. ", "12) ", "[^a]: ", "> - 1. "] {
+        let source = format!("# 見出し\n\n  {}底\n", mark.repeat(200));
+        assert_eq!(claude(&source), [paragraph(&source)], "{mark:?}");
+    }
+    // Those of other lines, and what is no mark, are not counted.
+    for source in ["- 項目\n".repeat(200), "-".repeat(200), "**太字** ".repeat(200)] {
+        assert_ne!(claude(&source), [paragraph(&source)], "{source:.20}");
+    }
+}
+
+/// 4rtofl/Gasho.GPUI#840: the lines of a code block are not counted: they hold no marks.
+#[test]
+fn a_line_of_very_many_marks_in_a_code_block_is_code() {
+    let marks = ">".repeat(101);
+    for (opens, closes) in [
+        ("```", "```"),
+        ("```diff", "```"),
+        ("~~~ a`b", "~~~"),
+        ("```", "   ````` \t"),
+        ("````\n```", "````"),
+    ] {
+        for before in ["# 見出し\n\n", "# 見出し\n", "# 見出し\n\n~~~\n<\n~~~\n本文\n"] {
+            let source = format!("{before}{opens}\n{marks}\n{closes}\n\n**本文**\n");
+            for source in [source.replace('\n', "\r\n"), source] {
+                let read = claude(&source);
+                assert_eq!(read[0], heading(1, "見出し"), "{source:?}");
+                assert_eq!(
+                    read.last(),
+                    Some(&Block::Paragraph(vec![Inline::Strong(vec![text("本文")])])),
+                    "{source:?}"
+                );
+                let has = |block: &Block| matches!(block, Block::CodeBlock { code, .. } if code.ends_with(&marks));
+                assert!(read.iter().any(has), "{source:?}");
+            }
+        }
+    }
+}
+
+/// 4rtofl/Gasho.GPUI#840: a line that only seems to be in a code block, or may not be, is counted.
+#[cfg(feature = "canary")]
+#[test]
+fn a_line_of_very_many_marks_that_may_be_out_of_a_code_block_is_counted() {
+    let marks = ">".repeat(101);
+    for (before, after) in [
+        // After one that ended.
+        ("```\na\n```\n", "```\nb\n```\n"),
+        // A fence in a list, in a quote, or indented, which the next one does not open or close as it seems to.
+        ("- ```\n```\n", "```\n"),
+        ("> ~~~\n```\n", "```\n"),
+        ("  ~~~\n```\n  ~~~\n", "```\n"),
+        // In a comment, or another block of HTML.
+        ("<!--\n```\n-->\n", "```\n"),
+        ("- <pre>\n```\n", "```\n"),
+        // One that seems to close, and does not.
+        ("```\n    ```\n```\n", "```\n"),
+        ("```\n\t```\n```\n", "```\n"),
+        // One that seems to open, and does not.
+        ("``` a`b\n", "```\n"),
+        ("|a|\n|-|\n```\n", "```\n"),
+        ("a\n:-\nb\n```\n", "```\n"),
+        ("``\n", "``\n"),
+        // One that is not closed, or not yet.
+        ("```\n", ""),
+        ("```\n", "``` a\n"),
+        ("````\n", "```\n"),
+        ("~~~\n", "```\n"),
+        ("\u{feff}```\n```\n", "```\n"),
+    ] {
+        let source = format!("# 見出し\n\n{before}{marks}\n{after}");
+        let source = match before.strip_prefix('\u{feff}') {
+            Some(before) => format!("\u{feff}{before}{marks}\n{after}"),
+            None => source,
+        };
+        for source in [source.replace('\n', "\r\n"), source.replace('\n', "\r"), source] {
+            assert_eq!(claude(&source), [paragraph(&source)], "{source:?}");
+        }
+    }
+}
+
+/// An image's address as it is read, however it is written.
+#[cfg(feature = "canary")]
+#[test]
+fn an_image_is_known_by_its_address_as_it_is_read() {
+    let read = claude("> - ![図](https://example.test/a.png?x=1&amp;y=2)\n");
+    let shows = |url: &str| gasho_gpui::markdown::shows_image(&read, url);
+    assert!(shows("https://example.test/a.png?x=1&y=2"));
+    assert!(!shows("https://example.test/a.png"));
 }

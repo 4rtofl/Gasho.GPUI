@@ -72,6 +72,8 @@ pub mod schedule;
 pub mod self_update;
 pub mod senju;
 pub mod session;
+#[cfg(feature = "canary")]
+pub mod session_list;
 pub mod sidebar_items;
 pub mod slash;
 pub mod state;
@@ -81,6 +83,9 @@ pub mod transcript_group;
 pub mod trial;
 pub mod turns;
 mod ui;
+// The diffs plugins' views show (the trial feature wasm-plugins).
+#[cfg(feature = "canary")]
+pub mod unified_diff;
 pub mod usage;
 #[cfg(target_family = "wasm")]
 pub mod web_host;
