@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use gasho_gpui::file_text::format_bytes;
 use gasho_gpui::image_view::is_attached_image;
-use gpui::{AnyElement, ClickEvent, Context, ScrollHandle, SharedString, Window, div, prelude::*, px};
+use gpui::{AnyElement, ClickEvent, Context, Keystroke, ScrollHandle, SharedString, Window, div, prelude::*, px};
 
 use super::super::anim::HoverColorsExt;
 use super::super::dock_panel::panel_button;
@@ -26,6 +26,7 @@ use super::super::{Detail, Root, tooltip};
 use super::archive::{Listing, Row};
 use super::formats::Format;
 use super::inner::InnerFile;
+use super::text::scroll_by;
 use super::{FileViewer, Stage};
 
 /// How high a row is, a folder's and a file's: the button to save a file, 26px high, does not make its row higher.
@@ -324,6 +325,20 @@ fn shown(rows: &[Row], folded: &HashSet<usize>) -> Vec<usize> {
 }
 
 impl Root {
+    /// The keys that scroll a page in a browser scroll the list, whatever of the Viewer has the focus, but not under an
+    /// image of it: whether `keystroke` was one of them. Space presses the button it is on.
+    pub(in crate::ui) fn viewed_archive_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
+        let taken = !keystroke.modifiers.modified()
+            && self.detail_ref().is_some_and(|detail| {
+                detail.file_viewing.image.is_none()
+                    && archive_of(detail).is_some_and(|pane| scroll_by(&pane.scroll, &keystroke.key))
+            });
+        if taken {
+            cx.notify();
+        }
+        taken
+    }
+
     /// The file at the row `at` of the archive in the Viewer: what takes it out, where it is, its name and its size.
     fn archived_file(&mut self, at: usize) -> Option<(InnerFile, String, String, u64)> {
         let archive = self.detail_ref()?.file_viewing.open.as_ref()?.path.clone();
