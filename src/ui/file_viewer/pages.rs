@@ -123,15 +123,19 @@ fn read_sized(input: &mut impl BufRead, most: u64) -> io::Result<Vec<u8>> {
 
 /// The process that draws the pages of a file. Dropped, it is ended.
 struct Drawer {
-    process: Child,
+    /// Until it is ended.
+    process: Option<Child>,
     parts: Sender<Part>,
     answers: Receiver<Vec<u8>>,
 }
 
 impl Drop for Drawer {
     fn drop(&mut self) {
-        let _ = self.process.kill();
-        let _ = self.process.wait();
+        if let Some(mut process) = self.process.take() {
+            let _ = process.kill();
+            // The OS takes a while to free all it kept, and what closes the file is the window's thread.
+            std::thread::spawn(move || process.wait());
+        }
     }
 }
 
@@ -167,7 +171,7 @@ impl Drawer {
             });
         }
         Ok(Self {
-            process,
+            process: Some(process),
             parts,
             answers,
         })
