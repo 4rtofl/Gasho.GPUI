@@ -237,7 +237,7 @@ fn tab_comes_to_what_starts_or_opens_a_chat_again(app: &mut TestAppContext) {
     tab_to(&root, cx, "chat:chat-launch");
     root.update(cx, |root, cx| {
         let live = root.chat_live().unwrap();
-        live.chat.opened(&key("c2")).conversation.phase = Phase::OpenFailed("見つかりません。".into());
+        live.chat.opened(&key("c2")).conversation.phase = Phase::OpenFailed(Some("見つかりません。".into()));
         let Ok(chats) = live.chat.lists.get_mut("m1").unwrap() else {
             unreachable!("the chats are read")
         };

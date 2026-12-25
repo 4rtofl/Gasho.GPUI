@@ -63,7 +63,7 @@ fn main() {
 fn run(app: gpui::Application, back: Option<ui::Back>, opened: impl FnOnce() + 'static) {
     app.with_assets(ui::icons::Icons).run(move |cx: &mut App| {
         // The Dock's and the taskbar's icon on macOS and Linux; Windows has it from the exe, and a page none.
-        #[cfg(not(target_family = "wasm"))]
+        #[cfg(target_os = "macos")]
         gasho_gpui::app_icon::show();
         ui::fonts::load(cx);
         let opening = cx.open_window(window_options(cx), move |window, cx| {
@@ -72,7 +72,11 @@ fn run(app: gpui::Application, back: Option<ui::Back>, opened: impl FnOnce() + '
             // The frame asked for here draws the first screen: at the one after it, the screen is drawn.
             #[cfg(target_family = "wasm")]
             window.on_next_frame(|window, _| window.on_next_frame(|_, _| gasho_gpui::web_host::ready()));
-            cx.new(|cx| ui::Shell::new(back, window, cx))
+            let shell = cx.new(|cx| ui::Shell::new(back, window, cx));
+            // Its entry on Linux says what the app is in the language that the shell read from the settings.
+            #[cfg(target_os = "linux")]
+            gasho_gpui::app_icon::show();
+            shell
         });
         cx.spawn(async move |cx| {
             opening.await.expect("open the window");

@@ -68,7 +68,9 @@ pub(super) fn tile_surface() -> Div {
 
 /// A number tile.
 pub(super) struct StatCard {
-    pub(super) label: &'static str,
+    /// Its parts are told apart by it, whatever language its label is in.
+    pub(super) id: &'static str,
+    pub(super) label: SharedString,
     pub(super) icon: &'static str,
     pub(super) value: u64,
     /// How the number is written, as it counts too.
@@ -89,7 +91,7 @@ pub(super) struct CardTrend {
     pub(super) labels: Vec<String>,
     /// The period before, which the pill tells the change from, and what it says of it.
     pub(super) previous: Option<u64>,
-    pub(super) previous_label: &'static str,
+    pub(super) previous_label: SharedString,
     /// Gives the tile the keys, and keeps it in view as they come to it.
     pub(super) focus: ScrollFocus,
     /// A key gave it the focus: egpui rings it then (`focus-visible:ring-2`), in place of its frame.
@@ -168,10 +170,10 @@ pub(super) fn framed_tile(
 
 /// The tile of `card`, its number smaller on a narrow window; still where the OS asks for less motion.
 pub(super) fn stat_card(card: StatCard, wide: bool, reduced: bool) -> AnyElement {
-    let label = card.label;
+    let id = card.id;
     let value_color = rgb(card.value_color.unwrap_or(0xfafafa));
     let keyed = card.trend.as_ref().is_some_and(|trend| trend.keyed);
-    let mut tile = egpui::StatCard::new(SharedString::from(format!("stat-{label}")), label, card.value as f64)
+    let mut tile = egpui::StatCard::new(SharedString::from(format!("stat-{id}")), card.label, card.value as f64)
         .color(Hsla::from(rgb(CHART_BLUE)))
         .format(card.format)
         .period(card.period)
@@ -204,15 +206,15 @@ pub(super) fn stat_card(card: StatCard, wide: bool, reduced: bool) -> AnyElement
                 .overflow_hidden()
                 .bg(alpha(color, 0x29))
                 .child(super::home::meter_fill(
-                    SharedString::from(format!("meter-{label}")),
+                    SharedString::from(format!("meter-{id}")),
                     share,
                     color,
                 )),
         );
     }
     div()
-        .id(SharedString::from(format!("stat-tile-{label}")))
-        .debug_selector(move || format!("stat-card-{label}"))
+        .id(SharedString::from(format!("stat-tile-{id}")))
+        .debug_selector(move || format!("stat-card-{id}"))
         .w_full()
         .flex_grow(1.)
         .min_w_0()
@@ -220,7 +222,7 @@ pub(super) fn stat_card(card: StatCard, wide: bool, reduced: bool) -> AnyElement
         .flex_col()
         .when_some(scroll, |wrapper, scroll| wrapper.track_scroll(&scroll))
         .child(framed_tile(
-            SharedString::from(format!("stat-ring-{label}")),
+            SharedString::from(format!("stat-ring-{id}")),
             keyed,
             tile,
             wide,

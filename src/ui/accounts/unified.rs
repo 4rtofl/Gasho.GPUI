@@ -32,23 +32,23 @@ impl Provider {
     /// The kinds, in the order the list and the 「＋」's menu show them.
     pub(in crate::ui) const ALL: [Self; 4] = [Self::Claude, Self::Codex, Self::Antigravity, Self::Api];
 
-    pub(in crate::ui) fn name(self) -> &'static str {
+    pub(in crate::ui) fn name(self) -> Cow<'static, str> {
         match self {
-            Self::Claude => "Claude Code",
-            Self::Codex => "Codex",
-            Self::Antigravity => "Antigravity",
-            Self::Api => "API 接続",
+            Self::Claude => "Claude Code".into(),
+            Self::Codex => "Codex".into(),
+            Self::Antigravity => "Antigravity".into(),
+            Self::Api => i18n::text("accounts-api"),
         }
     }
 
     /// How an account of the kind is added, in a word, under its name in the 「＋」's menu.
-    pub(in crate::ui) fn how(self) -> &'static str {
-        match self {
-            Self::Claude => "ブラウザーでログインし、コードを貼る",
-            Self::Codex => "ブラウザーでデバイスコードを入れる",
-            Self::Antigravity => "Google でログインし、コードを貼る",
-            Self::Api => "URL・モデル・API キーで登録する",
-        }
+    pub(in crate::ui) fn how(self) -> Cow<'static, str> {
+        i18n::text(match self {
+            Self::Claude => "accounts-how-claude",
+            Self::Codex => "accounts-how-codex",
+            Self::Antigravity => "accounts-how-antigravity",
+            Self::Api => "accounts-how-api",
+        })
     }
 
     /// The agent whose accounts the kind is among: an API connection is one of Claude Code's.
@@ -217,7 +217,7 @@ pub(super) fn render_machine(
                 .px_0()
                 .gap_0()
                 .justify_center()
-                .tooltip(super::super::tooltip::text("アカウントを追加"))
+                .tooltip(super::super::tooltip::text(i18n::text("accounts-add")))
                 .when(enabled, |b| {
                     b.on_click(cx.listener(move |this, _, _, cx| {
                         this.open_account_menu(
@@ -243,7 +243,7 @@ pub(super) fn render_machine(
             .mt_1()
             .tw_text_xs()
             .text_color(MUTED_FG())
-            .child("アカウントがありません。＋から追加してください。")
+            .child(i18n::text("accounts-none-add"))
             .into_any_element()
     } else {
         div()
@@ -327,7 +327,7 @@ fn offline_pill() -> Div {
         .line_height(px(14.))
         .font_weight(FontWeight::NORMAL)
         .text_color(MUTED_FG())
-        .child("オフライン")
+        .child(i18n::text("common-offline"))
 }
 
 /// A gasho-daemon that does not keep accounts: whether its agents are logged in, and what to run to log in.
@@ -338,11 +338,11 @@ fn state_only(m: &MachineInfo) -> Div {
             .mt_1()
             .tw_text_xs()
             .text_color(MUTED_FG())
-            .child(if m.agents.is_empty() {
-                "この gasho-daemon は、エージェントの状態を伝えません。"
+            .child(i18n::text(if m.agents.is_empty() {
+                "accounts-agents-untold"
             } else {
-                "Claude Code も Codex も見つかりませんでした。"
-            });
+                "accounts-no-agents"
+            }));
     }
     div()
         .mt_2()
@@ -350,9 +350,7 @@ fn state_only(m: &MachineInfo) -> Div {
         .flex_col()
         .gap_3()
         .children(agents.into_iter().map(|agent| render_state_only(m, agent)))
-        .child(small_note(
-            "この gasho-daemon は、画面からのログインと切替に対応していません。更新すると使えます。",
-        ))
+        .child(small_note(i18n::text("accounts-daemon-too-old")))
 }
 
 /// What a row says under the account's name: its kind, its plan (an API connection: its model), 「CVP」 for one of
@@ -361,7 +359,7 @@ fn state_only(m: &MachineInfo) -> Div {
 fn about(l: &Listed<'_>) -> String {
     let a = l.account;
     [
-        Some(l.provider.name().to_owned()),
+        Some(l.provider.name().into_owned()),
         if l.provider == Provider::Api {
             a.api.as_ref().map(|api| api.model.clone())
         } else {
@@ -369,7 +367,7 @@ fn about(l: &Listed<'_>) -> String {
         },
         (gasho_gpui::trial::CVP_MODEL_LABEL && l.provider == Provider::Claude && a.cvp == Some(true))
             .then(|| "CVP".to_owned()),
-        (a.status != "available").then(|| status_label(&a.status).to_owned()),
+        (a.status != "available").then(|| status_label(&a.status).into_owned()),
     ]
     .into_iter()
     .flatten()
@@ -393,7 +391,7 @@ fn render_row(
 ) -> AnyElement {
     let a = l.account;
     let stop = |control: &str| stops.get(format!("{}/{}/{}/{control}", m.id, l.agent, a.id), cx);
-    let name = account_name(a).to_owned();
+    let name = account_name(a).into_owned();
     let logged_out = a.status == "loginRequired";
     let sub = about(l);
     let id = SharedString::from(format!("{}/{}", l.agent, a.id));
@@ -403,7 +401,7 @@ fn render_row(
         focusable(
             primary_button(
                 "row-login",
-                "ログイン",
+                i18n::text("accounts-log-in"),
                 Some(icon("log-in", 12., PRIMARY_FG()).into_any_element()),
                 !disabled,
             )
@@ -518,25 +516,17 @@ fn render_asking(
 ) -> Div {
     let stop = |control: &str| stops.get(format!("{machine}/{agent}/{control}"), cx);
     let (text, label, sessions) = match op {
-        Operation::Switch { .. } => (
-            format!(
-                "いま動いている Codex のターンが {} 個あります。切り替えると、Codex を起動し直すので、そのターンは止まります。切り替えますか？",
-                codex_turns(m, agent)
-            ),
-            "止めて切り替える",
-            vec![],
-        ),
+        Operation::Switch { .. } => (ask_switch(codex_turns(m, agent)), "accounts-switch-now", vec![]),
         Operation::Logout { name, in_use, api, .. } => {
             let provider = Provider::of_agent(agent, *api);
+            let name = ("name", name.as_str().into());
             let text = match (in_use.is_empty(), *api) {
-                (true, true) => format!("API 接続「{name}」を消しますか？キーもこの機械から消えます。"),
-                (true, false) => format!("{} の {name} をログアウトしますか？", provider.name()),
-                (false, true) => format!(
-                    "API 接続「{name}」は、次のセッションが使っています。消すと、これらのセッションはこの API 接続で続けられなくなります。それでも消しますか？"
-                ),
-                (false, false) => format!(
-                    "{name} は、次のセッションが使っています。ログアウトすると、これらのセッションはこのアカウントで続けられなくなります。それでもログアウトしますか？"
-                ),
+                (true, true) => i18n::text_with("accounts-ask-remove-api", [name]),
+                (true, false) => {
+                    i18n::text_with("accounts-ask-log-out-of", [("provider", provider.name().into()), name])
+                }
+                (false, true) => i18n::text_with("accounts-ask-remove-api-in-use", [name]),
+                (false, false) => i18n::text_with("accounts-ask-log-out-in-use", [name]),
             };
             let sessions = in_use
                 .iter()
@@ -547,7 +537,12 @@ fn render_asking(
                         .map_or_else(|| id.clone(), display_name)
                 })
                 .collect();
-            (text, if *api { "消す" } else { "ログアウトする" }, sessions)
+            let label = if *api {
+                "accounts-remove-now"
+            } else {
+                "accounts-log-out-now"
+            };
+            (text, label, sessions)
         }
         _ => unreachable!("only logouts and switches are asked"),
     };
@@ -586,12 +581,12 @@ fn render_asking(
                 .justify_end()
                 .gap(px(6.))
                 .child(focusable(
-                    small_button("dismiss", "やめる", None, true)
+                    small_button("dismiss", i18n::text("common-stop-doing"), None, true)
                         .on_click(cx.listener(move |this, _, _, cx| this.dismiss_account(&dismiss, agent, cx))),
                     &stop("dismiss"),
                 ))
                 .child(focusable(
-                    primary_button("confirm", label, None, true).on_click(
+                    primary_button("confirm", i18n::text(label), None, true).on_click(
                         cx.listener(move |this, _, _, cx| this.send_account(&confirm, agent, operation.clone(), cx)),
                     ),
                     &stop("confirm"),
@@ -647,8 +642,8 @@ impl Root {
         let turns = codex_turns(m, agent);
         let operation = Operation::Switch {
             account: a.id.clone(),
-            name: account_name(a).to_owned(),
-            provider: Some(Provider::of(agent, a).name()),
+            name: account_name(a).into_owned(),
+            provider: Some(Provider::of(agent, a)),
         };
         if turns > 0 {
             self.confirm_account(machine, agent, operation, cx);
@@ -671,7 +666,7 @@ impl Root {
         };
         let operation = Operation::Cvp {
             account: a.id.clone(),
-            name: account_name(a).to_owned(),
+            name: account_name(a).into_owned(),
             enabled,
         };
         self.send_account(machine, agent, operation, cx);
@@ -690,7 +685,7 @@ impl Root {
         };
         let operation = Operation::Logout {
             account: a.id.clone(),
-            name: account_name(a).to_owned(),
+            name: account_name(a).into_owned(),
             in_use: vec![],
             api: a.api.is_some(),
         };
@@ -718,7 +713,7 @@ impl Root {
         for row in rows.values_mut() {
             row.notice = None;
         }
-        rows.entry(agent).or_default().notice = Some(Ok(format!("{name} を追加しました。")));
+        rows.entry(agent).or_default().notice = Some(Ok(i18n::text_with("accounts-added", [("name", name.into())])));
         cx.notify();
     }
 }

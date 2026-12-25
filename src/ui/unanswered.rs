@@ -5,8 +5,9 @@
 //! What waits for gasho-hub's answer as the connection is lost, or as the launch form that asked goes: it is told all
 //! the same.
 
+use gasho_gpui::i18n;
 use gasho_gpui::launch::{LaunchFlow, LaunchOutcome};
-use gasho_gpui::state::{CommandResult, HubToClient, RESULT_LOST};
+use gasho_gpui::state::{CommandResult, HubToClient, result_lost};
 use gasho_gpui::worktree::basename;
 use gasho_gpui::ws;
 use gpui::Context;
@@ -46,7 +47,7 @@ impl Root {
                 request_id,
                 machine: String::new(),
                 result: CommandResult {
-                    error: Some(RESULT_LOST.into()),
+                    error: Some(result_lost().into()),
                     ..CommandResult::default()
                 },
             };
@@ -89,12 +90,15 @@ impl Root {
     ) {
         if let Some((tool, _)) = form.working {
             let (made, failed) = match tool {
-                Tool::Folder => ("フォルダーを作りました", "フォルダーを作れませんでした"),
-                Tool::Clone => ("clone しました", "clone できませんでした"),
+                Tool::Folder => ("clone-left-folder-made", "clone-left-folder-not-made"),
+                Tool::Clone => ("clone-left-cloned", "clone-left-not-cloned"),
             };
             let said = match result.path.as_deref().filter(|_| result.ok) {
-                Some(path) => format!("{made}：{path}"),
-                None => format!("{failed}：{}", result.error.as_deref().unwrap_or("理由は不明です")),
+                Some(path) => i18n::text_with(made, [("path", path.into())]),
+                None => {
+                    let why = (result.error.as_deref()).map_or_else(|| i18n::text("app-unknown-reason"), Into::into);
+                    i18n::text_with(failed, [("why", why.into())])
+                }
             };
             self.notice = Some(said.into());
             return cx.notify();
@@ -117,13 +121,15 @@ impl Root {
                 return self.open_failed_launch(launch, None, result.trust_warnings.clone(), cx);
             }
             // Asked over what is being written in the dialog open, it would take its place.
-            Some(LaunchOutcome::NeedsTrust) => {
-                "Claude Code が、フォルダーを信頼するか確かめています。もう一度起動して、答えてください。".to_owned()
-            }
+            Some(LaunchOutcome::NeedsTrust) => i18n::text("clone-left-needs-trust").into(),
             Some(LaunchOutcome::Failed(why)) => why,
             Some(LaunchOutcome::Started { session_id: None, .. }) | None => return,
         };
-        self.notice = Some(format!("「{}」の新しいセッション：{why}", basename(&launch.cwd)).into());
+        let said = i18n::text_with(
+            "app-not-launched-in",
+            [("worktree", basename(&launch.cwd).into()), ("why", why.into())],
+        );
+        self.notice = Some(said.into());
         cx.notify();
     }
 
@@ -142,7 +148,7 @@ impl Root {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use gasho_gpui::state::RESULT_LOST;
+    use gasho_gpui::state::result_lost;
     use gasho_gpui::{worktree, ws};
     use gpui::{Context, TestAppContext, prelude::*};
     use serde_json::{Value, json};
@@ -187,7 +193,7 @@ mod tests {
             lost(root, cx);
             assert!(live(root).heading_launch.is_none(), "the + no longer spins");
             let launcher = live(root).launcher.as_ref().expect("the launcher opens");
-            assert_eq!(launcher.error.as_deref(), Some(RESULT_LOST));
+            assert_eq!(launcher.error.as_deref(), Some(&*result_lost()));
             assert_eq!(root.value(FOLDER, cx), "/app");
         });
     }
@@ -207,14 +213,15 @@ mod tests {
                 }
                 lost(root, cx);
                 assert!(live(root).tab_launch.is_none(), "the + no longer spins");
-                let at_the_top = format!("「wt」の新しいセッション：{RESULT_LOST}");
+                let why = result_lost();
+                let at_the_top = format!("「wt」の新しいセッション：{why}");
                 let by_the_tabs = live(root).tab_launch_error.clone();
                 assert_eq!(
                     (by_the_tabs.as_deref(), root.notice.as_deref()),
                     if closed {
                         (None, Some(at_the_top.as_str()))
                     } else {
-                        (Some(RESULT_LOST), None)
+                        (Some(&*why), None)
                     }
                 );
             });
@@ -239,7 +246,7 @@ mod tests {
             assert!(live(root).removing.is_empty());
             assert_eq!(
                 root.notice.as_deref(),
-                Some(format!("「調査」：{RESULT_LOST}").as_str())
+                Some(format!("「調査」：{}", result_lost()).as_str())
             );
         });
     }
@@ -264,7 +271,7 @@ mod tests {
             assert!(root.sidebar.placing.is_empty(), "the rows are back under their heading");
             assert_eq!(
                 root.sidebar.move_error.as_ref().map(|(text, _)| text.to_string()),
-                Some(format!("「old」「wt」を移せませんでした（{RESULT_LOST}）。"))
+                Some(format!("「old」「wt」を移せませんでした（{}）。", result_lost()))
             );
         });
     }
@@ -390,7 +397,7 @@ mod tests {
                     if connection_lost {
                         lost(root, cx);
                         let notice = root.notice.clone().expect("it says so");
-                        assert!(notice.ends_with(RESULT_LOST), "{notice}");
+                        assert!(notice.ends_with(&*result_lost()), "{notice}");
                     } else {
                         answer(root, &wire, result.clone(), cx);
                         assert_eq!(root.notice.as_deref(), Some(said.as_str()));
@@ -470,7 +477,10 @@ mod tests {
             root.close_modal(cx);
             root.restore_home_launcher(cx);
             let launcher = root.launcher_mut().expect("the form is back");
-            assert_eq!((launcher.busy(), launcher.error.as_deref()), (false, Some(RESULT_LOST)));
+            assert_eq!(
+                (launcher.busy(), launcher.error.as_deref()),
+                (false, Some(&*result_lost()))
+            );
             let Screen::Connected(live) = &root.screen else {
                 unreachable!("the tests' window is connected")
             };

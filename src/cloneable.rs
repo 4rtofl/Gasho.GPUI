@@ -12,7 +12,7 @@ use std::time::Duration;
 use web_time::Instant;
 
 use crate::palette::fold;
-use crate::state::{CloneableRepo, RESULT_LOST};
+use crate::state::{CloneableRepo, result_lost};
 
 /// How long a list read is used without reading it again (`FRESH_MS`).
 pub const FRESH: Duration = Duration::from_secs(60);
@@ -93,7 +93,7 @@ impl Cloneable {
         for kept in self.kept.values_mut() {
             if kept.loading.take().is_some() {
                 kept.at = Some(now);
-                kept.error = Some(RESULT_LOST.into());
+                kept.error = Some(result_lost().into());
             }
         }
     }

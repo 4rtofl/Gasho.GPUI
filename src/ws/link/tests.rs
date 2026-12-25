@@ -151,7 +151,7 @@ fn a_connection_that_does_not_answer_the_ping_is_lost_with_what_was_queued() {
     };
     assert_eq!(
         steps,
-        [Step::Close, Step::Tell(Event::Reconnecting { error: SILENT.into() })]
+        [Step::Close, Step::Tell(Event::Reconnecting { error: silent() })]
     );
     assert_eq!(link.takes(attempt, now + secs(33)), Err(vec![]));
     connects_after(&mut link, SILENT_WAIT, now + secs(33));

@@ -14,6 +14,7 @@
 //! kept by the card it is in ([`super::reply_card`]), which its presses go to.
 
 use crate::ui::theme::rgb;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -21,6 +22,7 @@ use egpui::{
     AIAgentActivity, AIAgentActivityColors, AIAgentActivityVariant, ActivityStatus, AgentActivityDetails,
     AgentActivityIndicator, AgentActivityItemData,
 };
+use gasho_gpui::i18n;
 use gasho_gpui::motion::Spring;
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, prelude::*, px, rgba};
 
@@ -170,7 +172,7 @@ pub(super) fn render(
         .focusable(true)
         .separator(activity.wide)
         .header_status(status)
-        .empty_text("まだ何もしていません")
+        .empty_text(i18n::text("turns-activity-empty"))
         .expanded_ids(open)
         .on_toggle(move |step, _, cx| {
             // The card is gone with the window: nothing to open.
@@ -244,7 +246,7 @@ fn header_status(activity: &Activity, layer: Option<&Slots>) -> Div {
                     .reduced_to(0.),
                     layer,
                 ))
-                .child("実行中")
+                .child(i18n::text("turns-step-running"))
         } else if waiting {
             div()
                 .flex()
@@ -252,12 +254,16 @@ fn header_status(activity: &Activity, layer: Option<&Slots>) -> Div {
                 .gap(px(6.))
                 .text_color(FOREGROUND())
                 .child(div().size(px(6.)).rounded_full().bg(rgb(SKY_400)))
-                .child("待機中")
+                .child(i18n::text("turns-activity-waiting"))
         } else {
-            div().child(format!("{} 件中 {done} 件完了", activity.total))
+            div().child(i18n::text_with(
+                "turns-steps-done",
+                [("count", i18n::plain(activity.total)), ("done", i18n::plain(done))],
+            ))
         })
         .when(errors > 0, |b| {
-            b.child(div().text_color(DESTRUCTIVE()).child(format!("エラー {errors} 件")))
+            let errors = i18n::text_with("turns-step-errors", [("count", i18n::plain(errors))]);
+            b.child(div().text_color(DESTRUCTIVE()).child(errors))
         })
 }
 
@@ -294,9 +300,9 @@ fn peek_line((key, stop): (&str, &Stop), before: usize, all: bool, scale: f32, c
             }),
         )
         .child(if all {
-            "たたむ".to_owned()
+            i18n::text("turns-activity-less")
         } else {
-            format!("ほか {before} 件の作業")
+            i18n::text_with("turns-activity-more", [("count", i18n::plain(before))]).into()
         })
         .hover_group(PEEK_GROUP)
         .hover_now(|s| s.text_color(FOREGROUND()))
@@ -358,13 +364,13 @@ fn activity_status(status: Status) -> ActivityStatus {
 }
 
 /// What a step's state is called (`STATUS_LABELS`), as its circle's `title` says.
-fn status_label(status: ActivityStatus) -> &'static str {
-    match status {
-        ActivityStatus::Running => "実行中",
-        ActivityStatus::Success => "成功",
-        ActivityStatus::Error => "エラー",
-        _ => "結果なし",
-    }
+fn status_label(status: ActivityStatus) -> Cow<'static, str> {
+    i18n::text(match status {
+        ActivityStatus::Running => "turns-step-running",
+        ActivityStatus::Success => "turns-step-success",
+        ActivityStatus::Error => "turns-step-error",
+        _ => "turns-step-no-result",
+    })
 }
 
 /// What a step's line says, in the weight and color its line has.
@@ -380,7 +386,12 @@ fn title(title: &Title) -> Div {
         Title::Said(said) => row.child(div().min_w_0().truncate().child(clip(said, 200))),
         Title::Call { name, summary } => row.children(tool_label(name, summary)),
         Title::Skill(line) => row
-            .child(div().flex_none().text_color(MUTED_FG()).child("スキル"))
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(MUTED_FG())
+                    .child(i18n::text("turns-skill")),
+            )
             .child(
                 div()
                     .flex_1()

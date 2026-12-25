@@ -123,6 +123,7 @@ pub mod window_controls;
 pub use app_update::Back;
 pub use parts::Shell;
 
+use std::borrow::Cow;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -159,10 +160,10 @@ use gasho_gpui::session::{self, Connected};
 use gasho_gpui::slash;
 use gasho_gpui::state::{
     ANTIGRAVITY, CLAUDE, CODEX, CatalogModel, ClientToHub, CommandResult, FEATURES, GashoNotification,
-    HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineInfo, Machines, NOT_CONNECTED, PastConversation,
-    PermissionDecision, PlanMode, QuestionAnswer, RESULT_LOST, SentFileKind, SessionInfo, SessionProfile,
-    SessionStatus, SkillInfo, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole, Watching, WorktreeHeading,
-    agent_of, agent_speaker, display_name,
+    HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode,
+    QuestionAnswer, SentFileKind, SessionInfo, SessionProfile, SessionStatus, SkillInfo, Transcript, TranscriptBlock,
+    TranscriptEntry, TranscriptRole, Watching, WorktreeHeading, agent_of, agent_speaker, display_name, not_connected,
+    result_lost,
 };
 use gasho_gpui::transcript_group;
 use gasho_gpui::turns;
@@ -178,7 +179,7 @@ use gpui::{
 use web_time::Instant;
 
 use composer::{PermissionCard, permission_card};
-use input::{HistoryNav, InputEvent, Nav, TextInput};
+use input::{HistoryNav, InputEvent, Nav, Placeholder, TextInput};
 use parts::Versioned;
 use theme::StatusDot;
 
@@ -762,7 +763,7 @@ impl Launcher {
         let waited = self.flow.connection_lost() | self.working.take().is_some();
         if waited {
             self.notice = None;
-            self.error = Some(RESULT_LOST.into());
+            self.error = Some(result_lost().into());
         }
     }
 
@@ -781,7 +782,12 @@ impl Launcher {
                 None => return Some((machine, session_id)),
             },
             LaunchOutcome::Started { session_id: None, .. } => {
-                self.notice = Some(with_warning("起動しました", &result.warning))
+                self.notice = Some(match &result.warning {
+                    Some(warning) => {
+                        i18n::text_with("app-launched-warning", [("warning", warning.as_str().into())]).into()
+                    }
+                    None => i18n::text("app-launched").into(),
+                })
             }
             LaunchOutcome::NeedsTrust => {}
             LaunchOutcome::Failed(error) => self.error = Some(error.into()),
@@ -886,20 +892,18 @@ fn attached_images(entry: &TranscriptEntry) -> impl Iterator<Item = &str> {
         .map(|file| file.path)
 }
 
-fn with_warning(done: &str, warning: &Option<String>) -> SharedString {
-    match warning {
-        Some(warning) => format!("{done}（{warning}）").into(),
-        None => done.to_owned().into(),
-    }
-}
-
 /// gasho-hub's headings of the worktrees grouped by hand; `None` from an older one, which keeps none.
 fn headings(live: &Live) -> Option<&[gasho_gpui::state::WorktreeHeading]> {
     live.machines.server.as_ref()?.headings.as_deref()
 }
 
 fn failed(what: &str, result: &CommandResult) -> SharedString {
-    format!("{what}: {}", result.error.as_deref().unwrap_or("理由は不明です")).into()
+    format!("{what}: {}", why_failed(result)).into()
+}
+
+/// Why what `result` answers failed, as gasho-hub said it.
+fn why_failed(result: &CommandResult) -> Cow<'_, str> {
+    (result.error.as_deref()).map_or_else(|| i18n::text("app-unknown-reason"), Cow::Borrowed)
 }
 
 /// What is open over the session screen, one at a time.
@@ -1085,7 +1089,7 @@ impl History {
     fn connection_lost(&mut self) {
         let reading = self.reading.take().is_some();
         if self.resuming.take().is_some() || reading {
-            self.error = Some(RESULT_LOST.into());
+            self.error = Some(result_lost().into());
         }
     }
 
@@ -1097,7 +1101,7 @@ impl History {
             if result.ok {
                 self.list = Some(result.history.clone().unwrap_or_default());
             } else {
-                self.error = Some(said("過去の会話を読み込めませんでした。"));
+                self.error = Some(said(&i18n::text("app-history-not-loaded")));
             }
         } else if self.resuming.take_if(|(r, _)| r == id).is_some() {
             match (result.ok, &result.session_id) {
@@ -1106,7 +1110,7 @@ impl History {
                     Some(warning) => self.notice = Some((session_id.clone(), warning.clone().into())),
                     None => return Some(session_id.clone()),
                 },
-                _ => self.error = Some(said("会話を開き直せませんでした。")),
+                _ => self.error = Some(said(&i18n::text("app-history-not-reopened"))),
             }
         }
         None
@@ -1648,7 +1652,7 @@ impl Detail {
     /// An input whose result was lost is not said here: it is kept to put back ([`Unsent`]).
     fn connection_lost(&mut self) {
         if self.loading == Some(Loading::Older) {
-            self.older_error = Some(RESULT_LOST.into());
+            self.older_error = Some(result_lost().into());
         }
         let waited = self.loading == Some(Loading::Last)
             || self.answers.values().any(|a| matches!(a, Answer::Sending { .. }))
@@ -1669,7 +1673,7 @@ impl Detail {
         self.history.connection_lost();
         if waited {
             self.notice = None;
-            self.error = Some(RESULT_LOST.into());
+            self.error = Some(result_lost().into());
         }
     }
 
@@ -1694,11 +1698,11 @@ impl Detail {
 
     /// What gasho-web says of a command's result under the box: the error as the working server gave it, else `failed`,
     /// or the warning.
-    fn said(&mut self, result: &CommandResult, failed: &'static str) {
+    fn said(&mut self, result: &CommandResult, failed: impl Into<SharedString>) {
         self.notice = None;
         self.error = None;
         if !result.ok {
-            self.error = Some(result.error.clone().map_or(failed.into(), Into::into));
+            self.error = Some(result.error.clone().map_or_else(|| failed.into(), Into::into));
         } else if let Some(warning) = &result.warning {
             self.notice = Some(warning.clone().into());
         }
@@ -1783,7 +1787,7 @@ impl Live {
     fn remove_unavailable(&self) -> Option<String> {
         match self.removable_session_machine() {
             Some(machine) => dialogs::session_actions_unavailable(machine),
-            None => Some("セッションを開いているときに使えます。".into()),
+            None => Some(i18n::text("app-palette-no-session").into()),
         }
     }
 
@@ -1825,7 +1829,7 @@ impl Live {
         // gasho-web's HibernationNotice: a wake left without its answer is said in the session's note, not under the box.
         let wake_lost = match (&self.detail, self.open_session()) {
             (Some(detail), Some((_, session))) if detail.waking.is_some() => {
-                Some(composer::WakeError::new(RESULT_LOST.into(), session))
+                Some(composer::WakeError::new(result_lost().into(), session))
             }
             _ => None,
         };
@@ -1925,7 +1929,7 @@ impl Live {
     fn send(&self, message: &ClientToHub) -> Result<(), Error> {
         match &self.ws {
             Some((client, _)) => client.send(message),
-            None => Err(Error::Other(NOT_CONNECTED.into())),
+            None => Err(Error::Other(not_connected().into())),
         }
     }
 
@@ -1933,7 +1937,7 @@ impl Live {
     fn send_with(&self, build: impl FnOnce() -> ClientToHub + Send + 'static) -> Result<(), Error> {
         match &self.ws {
             Some((client, _)) => client.send_with(build),
-            None => Err(Error::Other(NOT_CONNECTED.into())),
+            None => Err(Error::Other(not_connected().into())),
         }
     }
 
@@ -2265,14 +2269,18 @@ impl Live {
                         detail.skills = Some(result.skills.clone().unwrap_or_default());
                     }
                     detail.skills_at = result.ok.then(Instant::now);
-                    detail.skills_error =
-                        (!result.ok).then(|| result.error.clone().unwrap_or_else(|| "読み込めませんでした。".into()));
+                    detail.skills_error = (!result.ok).then(|| {
+                        result
+                            .error
+                            .clone()
+                            .unwrap_or_else(|| i18n::text("app-skills-not-loaded").into())
+                    });
                 } else if detail.stopping.take_if(|(r, _)| *r == request_id).is_some() {
                     detail.stop_said = if result.ok {
                         result.warning.clone().map(|warning| (warning.into(), false))
                     } else {
-                        let error = result.error.as_deref().unwrap_or("止められませんでした。");
-                        Some((error.to_owned().into(), true))
+                        let error = (result.error.clone()).unwrap_or_else(|| i18n::text("app-task-not-stopped").into());
+                        Some((error.into(), true))
                     };
                 } else if detail.waking.take_if(|r| *r == request_id).is_some() {
                     // In the note of the hibernated session, as gasho-web's HibernationNotice says it.
@@ -2283,7 +2291,7 @@ impl Live {
                         detail.wake_error = Some(composer::WakeError::new(error.clone(), session));
                     }
                 } else if detail.cancelling.take_if(|(r, _)| *r == request_id).is_some() {
-                    detail.said(&result, "取り消せませんでした。");
+                    detail.said(&result, i18n::text("app-cancel-failed"));
                 } else if detail.history.reading.as_deref() == Some(&request_id)
                     || detail.history.resuming.as_ref().is_some_and(|(r, _)| *r == request_id)
                 {
@@ -2299,16 +2307,13 @@ impl Live {
                         Answer::Sent { request_id }
                     } else {
                         Answer::Failed(
-                            result
-                                .error
-                                .as_deref()
-                                .unwrap_or("答えられませんでした。")
-                                .to_owned()
+                            (result.error.clone())
+                                .unwrap_or_else(|| i18n::text("app-not-answered").into())
                                 .into(),
                         )
                     };
                 } else if detail.interrupting.take_if(|r| *r == request_id).is_some() {
-                    detail.said(&result, "止められませんでした。");
+                    detail.said(&result, i18n::text("app-task-not-stopped"));
                 }
             }
             _ => {}
@@ -2648,6 +2653,8 @@ impl Root {
         // Before anything of the screens is made: a field keeps the placeholder it is made with.
         let os_language = i18n::os_language();
         i18n::use_language(language_at_start(saved.as_ref(), os_language.as_deref()));
+        // Why there is no path is said on the screens: in their language.
+        let path = path.or_else(|_| config::path().map_err(|e| e.to_string()));
         #[cfg(feature = "canary")]
         let language = settings::language::Picker::new(saved.as_ref(), os_language, cx);
         let settings = settings::Settings::opened(saved.as_ref().map_or(&[], |c| &c.settings_open));
@@ -2673,31 +2680,35 @@ impl Root {
             cx.new(|cx| auth::server_field(server.as_deref(), cx)),
             cx.new(|cx| TextInput::new(false, &default_name(), "", cx).max_len(60).tab_stop()),
             cx.new(|cx| {
-                TextInput::new(true, "", composer::PROMPT_PLACEHOLDER, cx)
+                TextInput::new(true, "", Placeholder::Text(composer::PROMPT_PLACEHOLDER), cx)
                     .prompt()
                     .tab_stop()
             }),
             cx.new(|cx| launch_field(FOLDER, cx)),
             cx.new(|cx| launch_field(LAUNCH_NAME, cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx).chat_name().tab_stop()),
-            cx.new(|cx| TextInput::new(false, "", "worktree・セッション・操作を検索", cx).bare()),
+            cx.new(|cx| TextInput::new(false, "", Placeholder::Text("app-palette-search"), cx).bare()),
             cx.new(|cx| launch_field(FOLDER_NAME, cx)),
             cx.new(|cx| launch_field(CLONE_REPO, cx)),
             cx.new(|cx| launch_field(CLONE_AS, cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
-            cx.new(|cx| settings::heading_field("新しい見出しの名前", cx)),
-            cx.new(|cx| settings::heading_field("見出しの名前", cx)),
+            cx.new(|cx| settings::heading_field(Placeholder::Text("app-new-heading-name"), cx)),
+            cx.new(|cx| settings::heading_field(Placeholder::Text("app-heading-name"), cx)),
             cx.new(|cx| TextInput::new(false, "", "feat/", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
-            cx.new(|cx| TextInput::new(false, "", "指示と 1 行目から絞り込む", cx).tab_stop()),
-            cx.new(|cx| TextInput::new(false, "", "設定を探す", cx).search().tab_stop()),
+            cx.new(|cx| TextInput::new(false, "", Placeholder::Text("app-filter-conversations"), cx).tab_stop()),
+            cx.new(|cx| {
+                TextInput::new(false, "", Placeholder::Text("app-search-settings"), cx)
+                    .search()
+                    .tab_stop()
+            }),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_chars(dialogs::session_fork::MAX_SESSION_NAME)),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
             cx.new(|cx| TextInput::new(false, "", "", cx).palette_box()),
-            cx.new(|cx| TextInput::new(false, "", "コード", cx).small_code()),
+            cx.new(|cx| TextInput::new(false, "", Placeholder::Text("app-login-code"), cx).small_code()),
             cx.new(|cx| {
-                TextInput::new(false, "", "例：社内の推論サーバー", cx)
+                TextInput::new(false, "", Placeholder::Text("app-api-name"), cx)
                     .form()
                     .max_len(gasho_gpui::api_account::MAX_NAME)
             }),
@@ -2711,7 +2722,7 @@ impl Root {
             cx.new(|cx| TextInput::new(false, "", "200000", cx).form().mono()),
             cx.new(|cx| TextInput::new(false, "", "", cx).form().mono().right_room(36.)),
             cx.new(|cx| {
-                TextInput::new(false, "", "例：epic-review", cx)
+                TextInput::new(false, "", Placeholder::Text("app-reaction-name"), cx)
                     .form()
                     .max_chars(reactions::MAX_NAME)
             }),
@@ -3025,7 +3036,7 @@ impl Root {
             move |agent, path| async move {
                 let paired = session::pair(&agent, &path, &url, &name, &code).await;
                 if by_touch && matches!(paired, Err(Error::Other(_))) && hub::shuts_out(&agent, &url).await {
-                    return Err(Error::Other(auth::SHUT_OUT.into()));
+                    return Err(Error::Other(i18n::text(auth::SHUT_OUT).into()));
                 }
                 paired
             },
@@ -3105,7 +3116,10 @@ impl Root {
                         dialog.busy = false;
                         dialog.error = Some(e.to_string().into());
                     }
-                    None => this.notice = Some(format!("ログアウトできませんでした: {e}").into()),
+                    None => {
+                        let error = ("error", e.to_string().into());
+                        this.notice = Some(i18n::text_with("app-log-out-failed", [error]).into());
+                    }
                 }
                 this.open_ws(cx);
             }
@@ -3602,11 +3616,15 @@ impl Root {
                         }
                         (_, true) => {}
                         (_, false) => {
-                            let why = result.error.as_deref().unwrap_or("起動できませんでした。");
+                            let why = (result.error.clone()).unwrap_or_else(|| i18n::text("app-not-launched").into());
                             if tab.handed {
-                                self.notice = Some(format!("「{}」の新しいセッション：{why}", tab.title).into());
+                                let said = i18n::text_with(
+                                    "app-not-launched-in",
+                                    [("worktree", tab.title.as_str().into()), ("why", why.into())],
+                                );
+                                self.notice = Some(said.into());
                             } else if let Screen::Connected(live) = &mut self.screen {
-                                live.tab_launch_error = Some(why.to_owned().into());
+                                live.tab_launch_error = Some(why.into());
                             }
                         }
                     }
@@ -4439,13 +4457,13 @@ impl Root {
         if !detail.attachments.is_empty() && !attachment::allows_attachments(machine, session) {
             if let Some(detail) = &mut live.detail {
                 detail.notice = None;
-                detail.error = Some("このセッションではファイルを添付できません。添付を外してください。".into());
+                detail.error = Some(i18n::text("app-attach-remove").into());
                 cx.notify();
             }
             return;
         }
         if let Err(err) = attachment::validate_send(&raw_text, &detail.attachments, over) {
-            if err == attachment::SHELL_TAKES_NO_FILES {
+            if err == attachment::shell_takes_no_files() {
                 self.say_attach_error(err.into(), cx);
             } else if !err.is_empty()
                 && let Some(detail) = &mut live.detail
@@ -4594,7 +4612,7 @@ impl Root {
             if let Some(detail) = self.detail_mut()
                 && detail.transcript.is_for(&sending.key.0, &sending.key.1)
             {
-                detail.error.take_if(|error| error.as_str() == RESULT_LOST);
+                detail.error.take_if(|error| error.as_str() == result_lost());
             }
             if let Screen::Connected(live) = &mut self.screen
                 && let Some((_, session)) = live.machines.session(&sending.key.0, &sending.key.1)
@@ -4658,12 +4676,12 @@ impl Root {
             }
             if !first.attachments.is_empty() {
                 over = Some(if detail.attachments.len() < attachment::MAX_FILES {
-                    format!(
-                        "添付できるのは、合わせて {} MB までです",
-                        attachment::MAX_TOTAL_BYTES / (1024 * 1024)
+                    i18n::text_with(
+                        "composer-attach-too-large-together",
+                        [("size", i18n::plain(attachment::MAX_TOTAL_BYTES / (1024 * 1024)))],
                     )
                 } else {
-                    format!("添付できるファイルは {} 個までです", attachment::MAX_FILES)
+                    i18n::text_with("composer-attach-too-many", [("count", attachment::MAX_FILES.into())])
                 });
             }
         }
@@ -4913,7 +4931,7 @@ impl Root {
                 }
                 // A command put back opens no "/" list, which would be over what the bubble says of it.
                 detail.slash_closed = Some(sending.typed);
-                detail.said(result, "送れませんでした。");
+                detail.said(result, i18n::text("app-not-sent"));
                 detail.attach_error = None;
             }
             cx.notify();
@@ -4930,7 +4948,7 @@ impl Root {
                 draft.attachments = sending.attachments;
                 draft.thumbs = sending.thumbs;
             }
-            self.notice = Some(failed("送信できませんでした", result));
+            self.notice = Some(failed(&i18n::text("app-send-failed"), result));
         }
     }
 
@@ -5167,17 +5185,14 @@ impl Root {
         };
         let shell = self.shell_input_open(cx);
         if shell {
-            self.say_attach_error("シェルのコマンドには、ファイルを添付できません。".into(), cx);
+            self.say_attach_error(i18n::text("composer-attach-shell").into(), cx);
             return;
         }
         if self
             .detail_ref()
             .is_some_and(|d| d.attachments.len() >= attachment::MAX_FILES)
         {
-            self.say_attach_error(
-                format!("添付できるファイルは {} 個までです", attachment::MAX_FILES).into(),
-                cx,
-            );
+            self.say_attach_error(attachment::too_many_files().into(), cx);
             return;
         }
         self.pick_files(machine, session_id, cx);
@@ -5190,7 +5205,7 @@ impl Root {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some("添付するファイルを選択".into()),
+            prompt: Some(i18n::text("app-attach-pick").into()),
         });
         cx.spawn(async move |this, cx| {
             let Ok(result) = rx.await else {
@@ -5208,7 +5223,8 @@ impl Root {
                     Ok(_) => {}
                     Err(e) => {
                         if let Some(detail) = this.detail_mut() {
-                            detail.error = Some(format!("ファイル選択を開けませんでした: {e}").into());
+                            let error = ("error", e.to_string().into());
+                            detail.error = Some(i18n::text_with("app-attach-pick-failed", [error]).into());
                             cx.notify();
                         }
                     }
@@ -5284,8 +5300,6 @@ impl Root {
         };
         let svg_renderer = cx.svg_renderer();
         let work = cx.background_executor().spawn(async move {
-            let max_mb = attachment::MAX_FILE_BYTES / (1024 * 1024);
-            let total_mb = attachment::MAX_TOTAL_BYTES / (1024 * 1024);
             let mut count = existing_count;
             let mut total_bytes = existing_bytes;
             let mut accepted = Vec::new();
@@ -5294,15 +5308,15 @@ impl Root {
                 let ext = image_extension(image.format);
                 let size = image.bytes.len();
                 if size > attachment::MAX_FILE_BYTES {
-                    pre_errors.push(format!("image.{ext} は {max_mb} MB を超えています"));
+                    pre_errors.push(attachment::too_large(&format!("image.{ext}")));
                     continue;
                 }
                 if count >= attachment::MAX_FILES {
-                    pre_errors.push(format!("添付できるファイルは {} 個までです", attachment::MAX_FILES));
+                    pre_errors.push(attachment::too_many_files());
                     continue;
                 }
                 if total_bytes.saturating_add(size) > attachment::MAX_TOTAL_BYTES {
-                    pre_errors.push(format!("添付できるのは、合わせて {total_mb} MB までです"));
+                    pre_errors.push(attachment::too_large_together());
                     continue;
                 }
                 let mime = image.format.mime_type().to_owned();
@@ -5372,7 +5386,7 @@ impl Root {
             return;
         }
         if !can_attach {
-            self.say_attach_error("このセッションではファイルを添付できません。".into(), cx);
+            self.say_attach_error(i18n::text("app-attach-unavailable").into(), cx);
             return;
         }
         let Some(detail) = self.detail_mut() else {
@@ -5584,7 +5598,8 @@ impl Root {
                             && detail.saving_file.as_ref().is_some_and(|(id, _)| *id == op_id)
                         {
                             detail.saving_file = None;
-                            detail.error = Some(format!("保存先ダイアログを開けませんでした: {e}").into());
+                            let error = ("error", e.to_string().into());
+                            detail.error = Some(i18n::text_with("app-save-where-failed", [error]).into());
                             cx.notify();
                         }
                     })
@@ -5618,11 +5633,13 @@ impl Root {
                     match result {
                         Ok(_) => {
                             detail.error = None;
-                            detail.notice = Some(format!("保存しました: {}", picked.display()).into());
+                            let path = ("path", picked.display().to_string().into());
+                            detail.notice = Some(i18n::text_with("app-file-saved", [path]).into());
                         }
                         Err(e) => {
                             detail.notice = None;
-                            detail.error = Some(format!("保存できませんでした: {e}").into());
+                            let error = ("error", e.to_string().into());
+                            detail.error = Some(i18n::text_with("app-file-not-saved", [error]).into());
                         }
                     }
                     cx.notify();
@@ -6273,6 +6290,8 @@ struct ListInputs {
     sidebar_items: Option<gasho_gpui::state::SidebarItems>,
     /// [`reactions::shown`]: the palette has 「Reactions」 in place of 「自動処理」.
     reactions: bool,
+    /// The one the headings and the palette's commands are in.
+    language: &'static i18n::Language,
 }
 
 impl ListInputs {
@@ -6306,6 +6325,7 @@ impl ListInputs {
             failures: live.machines.failures().clone(),
             sidebar_items: sidebar::items::kept(live).cloned(),
             reactions: reactions::shown(live),
+            language: i18n::in_use(),
         }
     }
 
@@ -6334,10 +6354,12 @@ impl ListInputs {
             failures,
             sidebar_items,
             reactions,
+            language,
         } = self;
         let sidebar = &root.sidebar;
         *machines == live.machines.list.version()
             && *reactions == reactions::shown(live)
+            && *language == i18n::in_use()
             && sidebar_items.as_ref() == sidebar::items::kept(live)
             && kept_headings.as_deref() == headings(live)
             && *plugins == live.machines.plugins
@@ -6591,7 +6613,7 @@ impl Root {
             self.unplace_held(&placing);
             self.sidebar.refused.push(Refused {
                 key: placing.key,
-                reason: result.error.clone().unwrap_or_else(|| "理由は不明です".into()),
+                reason: why_failed(result).into_owned(),
                 drop: placing.drop,
             });
         }
@@ -6613,12 +6635,22 @@ impl Root {
                 .iter()
                 .find(|e| e.key == r.key)
                 .map_or(r.key.as_str(), WorktreeEntry::title);
-            names.push_str(&format!("「{title}」"));
+            names = if names.is_empty() {
+                i18n::text_with("app-worktree-not-moved-first", [("worktree", title.into())])
+            } else {
+                i18n::text_with(
+                    "app-worktree-not-moved-next",
+                    [("worktrees", names.into()), ("worktree", title.into())],
+                )
+            };
             if !reasons.contains(&r.reason.as_str()) {
                 reasons.push(&r.reason);
             }
         }
-        let text = format!("{names}を移せませんでした（{}）。", reasons.join("、"));
+        let text = i18n::text_with(
+            "app-worktree-not-moved",
+            [("worktrees", names.into()), ("reason", i18n::listed(reasons).into())],
+        );
         let clear = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(MOVE_ERROR).await;
             this.update(cx, |this, cx| {
@@ -6668,7 +6700,7 @@ impl Root {
     /// Keeps how the sidebar was left, so that the app opens it the same next time, and tells when it cannot.
     fn keep_sidebar(&mut self) {
         if let Err(e) = self.write_sidebar() {
-            self.notice = Some(format!("サイドバーの状態を保存できませんでした。{e}").into());
+            self.notice = Some(i18n::text_with("app-sidebar-not-kept", [("error", e.into())]).into());
         }
     }
 
@@ -6703,7 +6735,7 @@ impl Root {
             let path = self.path.as_ref().map_err(Clone::clone)?;
             let mut saved = config::load(path)
                 .map_err(|e| e.to_string())?
-                .ok_or_else(|| "設定ファイルが見つかりません。".to_owned())?;
+                .ok_or_else(|| i18n::text("settings-file-missing").into_owned())?;
             if saved.sidebar == *sidebar {
                 return Ok(());
             }
@@ -7567,15 +7599,24 @@ impl Root {
                 keys: Vec::new(),
                 unavailable: None,
             };
-        let operation =
-            |label: &str, icon: &'static str, command: Command| entry("操作", label, String::new(), icon, command);
-        let page = |label: &str, icon: &'static str, route: Route| {
-            entry("ページ", label, String::new(), icon, Command::Go(route))
+        let [actions, pages, in_worktrees, in_sessions] = [
+            "app-palette-actions",
+            "app-palette-pages",
+            "app-palette-worktrees",
+            "app-palette-sessions",
+        ]
+        .map(i18n::text);
+        // Those whose name is the text `id`.
+        let operation = |id: &str, icon: &'static str, command: Command| {
+            entry(&actions, &i18n::text(id), String::new(), icon, command)
+        };
+        let page = |id: &str, icon: &'static str, route: Route| {
+            entry(&pages, &i18n::text(id), String::new(), icon, Command::Go(route))
         };
         let sidebar = if self.sidebar.narrow || self.sidebar.collapsed {
-            "サイドバーを開く"
+            "app-palette-open-sidebar"
         } else {
-            "サイドバーを畳む"
+            "app-palette-fold-sidebar"
         };
         let several = live.machines.list.len() > 1;
         let unread = session_tabs::Unread::of(&live.machines);
@@ -7589,39 +7630,39 @@ impl Root {
                 unavailable: lists
                     .worktree_from(1)
                     .is_none()
-                    .then(|| "サイドバーの一番下の worktree です。".into()),
-                ..operation("1 つ下の worktree へ移る", "arrow-down", Command::Next)
+                    .then(|| i18n::text("app-palette-no-next").into()),
+                ..operation("app-palette-next", "arrow-down", Command::Next)
             },
             PaletteEntry {
                 keys: palette::shortcut_keys(true, "↑"),
                 unavailable: lists
                     .worktree_from(-1)
                     .is_none()
-                    .then(|| "サイドバーの一番上の worktree です。".into()),
-                ..operation("1 つ上の worktree へ移る", "arrow-up", Command::Previous)
+                    .then(|| i18n::text("app-palette-no-previous").into()),
+                ..operation("app-palette-previous", "arrow-up", Command::Previous)
             },
             PaletteEntry {
                 keys: palette::shortcut_keys(true, "W"),
                 unavailable: live.remove_unavailable(),
-                ..operation("開いているセッションを削除…", "trash-2", Command::RemoveSession)
+                ..operation("app-palette-delete-session", "trash-2", Command::RemoveSession)
             },
-            operation("新しいセッション…", "plus", Command::Launch),
-            operation("リポジトリを登録・解除…", "folder-git-2", Command::Repos),
-            operation("リポジトリを clone…", "book-open", Command::CloneRepo),
+            operation("app-palette-new-session", "plus", Command::Launch),
+            operation("app-palette-repos", "folder-git-2", Command::Repos),
+            operation("app-palette-clone", "book-open", Command::CloneRepo),
         ];
         // The sidebar's pages, in its order, those hidden in 「その他のツール」 too; its 「Reactions」 while they show; and
         // 「アカウント」, which a narrow window's sidebar has in place of the button at its foot.
         items.extend(
             sidebar::items::ordered(live)
                 .into_iter()
-                .map(|item| entry("ページ", item.label, String::new(), item.icon, item.open)),
+                .map(|item| entry(&pages, &item.label, String::new(), item.icon, item.open)),
         );
         if reactions::shown(live) {
-            items.push(entry("ページ", "Reactions", String::new(), "smile", Command::Reactions));
+            items.push(entry(&pages, "Reactions", String::new(), "smile", Command::Reactions));
         }
-        items.push(page("設定", "settings", Route::Settings));
+        items.push(page("app-palette-settings", "settings", Route::Settings));
         if self.sidebar.narrow {
-            items.push(page("アカウント", "circle-user-round", Route::Accounts));
+            items.push(page("app-palette-accounts", "circle-user-round", Route::Accounts));
         }
 
         let all = live.machines.list.shared_worktrees();
@@ -7648,8 +7689,8 @@ impl Root {
         for w in worktrees {
             // What the name given to it stands in for (gasho-web's `worktreeOrigin`).
             let origin = w.name.as_ref().map(|_| match &w.branch {
-                Some(branch) => format!("ブランチ {branch}"),
-                None => format!("フォルダー {}", w.label),
+                Some(branch) => i18n::text_with("app-palette-branch", [("branch", branch.as_str().into())]),
+                None => i18n::text_with("app-palette-folder", [("folder", w.label.as_str().into())]),
             });
             let description = [
                 w.repo.as_deref(),
@@ -7663,7 +7704,7 @@ impl Root {
             items.push(PaletteEntry {
                 dot: Some((format!("worktree-{}", w.key).into(), sidebar::worktree_dot(w, &unread))),
                 ..entry(
-                    "worktree",
+                    &in_worktrees,
                     w.title(),
                     description,
                     "folder-git-2",
@@ -7695,7 +7736,7 @@ impl Root {
                         session_tabs::session_status_dot(machine, s, &unread),
                     )),
                     ..entry(
-                        "セッション",
+                        &in_sessions,
                         &display_name(s),
                         description.clone(),
                         "terminal",
@@ -7721,13 +7762,13 @@ fn launch_field(index: usize, cx: &mut Context<TextInput>) -> TextInput {
 
 /// What a field of [`LAUNCH_FIELDS`] says while empty, while no launch form is open (the clone dialog uses some of
 /// them).
-fn launch_placeholder(index: usize) -> &'static str {
+fn launch_placeholder(index: usize) -> Placeholder {
     match index {
-        FOLDER => "/home/me/project",
-        FOLDER_NAME => "例：my-workspace",
-        CLONE_REPO => "owner/name か GitHub の URL",
-        CLONE_AS => "空ならリポジトリの名前",
-        _ => "",
+        FOLDER => "/home/me/project".into(),
+        FOLDER_NAME => Placeholder::Text("app-folder-name"),
+        CLONE_REPO => Placeholder::Text("app-clone-repo"),
+        CLONE_AS => Placeholder::Text("app-clone-folder"),
+        _ => "".into(),
     }
 }
 
@@ -7747,14 +7788,14 @@ impl Root {
             ))
         });
         let repo = self.inputs[CLONE_REPO].read(cx).text().trim().to_owned();
-        let placeholders: [(usize, String); 4] = match shown {
+        let placeholders: [(usize, Placeholder); 4] = match shown {
             Some(name) => [
                 (LAUNCH_NAME, name.into()),
-                (FOLDER, launcher::FOLDER_PLACEHOLDER.into()),
-                (CLONE_REPO, launcher::REPO_PLACEHOLDER.into()),
-                (CLONE_AS, repo_folder_name(&repo).unwrap_or_default()),
+                (FOLDER, Placeholder::Text(launcher::FOLDER_PLACEHOLDER)),
+                (CLONE_REPO, Placeholder::Text(launcher::REPO_PLACEHOLDER)),
+                (CLONE_AS, repo_folder_name(&repo).unwrap_or_default().into()),
             ],
-            None => [LAUNCH_NAME, FOLDER, CLONE_REPO, CLONE_AS].map(|i| (i, launch_placeholder(i).to_owned())),
+            None => [LAUNCH_NAME, FOLDER, CLONE_REPO, CLONE_AS].map(|i| (i, launch_placeholder(i))),
         };
         for (i, placeholder) in placeholders {
             self.inputs[i].update(cx, |input, cx| input.set_placeholder(placeholder, cx));
@@ -7949,7 +7990,7 @@ impl Root {
         let (machine, cwd) = self.launcher_cwd(cx)?;
         if cwd.is_empty() {
             let launcher = self.launcher_mut()?;
-            launcher.error = Some("フォルダーを入力してください".into());
+            launcher.error = Some(i18n::text("app-folder-missing").into());
             cx.notify();
             return None;
         }
@@ -8172,7 +8213,7 @@ impl Root {
                     let fields: Vec<_> = (0..questions.len())
                         .map(|q| {
                             let field = cx.new(|cx| {
-                                TextInput::new(true, "", "その他（自分の言葉で答える）", cx)
+                                TextInput::new(true, "", Placeholder::Text("app-other-answer"), cx)
                                     .question()
                                     .tab_stop()
                             });
@@ -8215,14 +8256,9 @@ impl Root {
                 PermissionCard::Plan(_) => {
                     // Enter breaks the line, and Ctrl+Enter (⌘+Enter) sends it back (gasho-web's `sendOnModEnter`).
                     let field = cx.new(|cx| {
-                        TextInput::new(
-                            true,
-                            "",
-                            "直してほしいところを書いてください。Claude は計画を立て直します",
-                            cx,
-                        )
-                        .send_with_modifier()
-                        .pass_tab()
+                        TextInput::new(true, "", Placeholder::Text("app-plan-feedback"), cx)
+                            .send_with_modifier()
+                            .pass_tab()
                     });
                     let permission = request.id.clone();
                     cx.subscribe(&field, move |this, _, event, cx| {
@@ -8241,8 +8277,7 @@ impl Root {
                 }
                 PermissionCard::Screen(_) => {
                     // 断る opens it; Ctrl+Enter (⌘+Enter) refuses with what was written, as 断る does.
-                    let placeholder =
-                        format!("断る理由や、代わりにしてほしいことを {speaker} に伝えます（書かなくても断れます）");
+                    let placeholder = i18n::text_with("app-screen-feedback", [("agent", speaker.as_str().into())]);
                     let field = cx.new(|cx| {
                         TextInput::new(true, "", placeholder, cx)
                             .send_with_modifier()
@@ -8779,7 +8814,7 @@ impl Root {
             detail.background_open = open;
         }
         if let Err(e) = self.save_config(|saved| saved.background_hidden = !open) {
-            self.notice = Some(format!("バックグラウンドの一覧の開閉を保存できませんでした。{e}").into());
+            self.notice = Some(i18n::text_with("app-background-not-kept", [("error", e.into())]).into());
         }
         cx.notify();
     }
@@ -9098,16 +9133,13 @@ impl Root {
             .collect();
         // gasho-web's `commandsNote`: said while no skill is listed at all.
         let note: Option<SharedString> = if !machine.can_list_skills {
-            Some(
-                "この working server の gasho-daemon は古いため、スキルの候補を出せません。gasho-daemon を更新してください。"
-                    .into(),
-            )
+            Some(i18n::text("app-skills-outdated").into())
         } else if skills.is_some_and(|s| !s.is_empty()) {
             None
         } else if let Some(error) = &detail.skills_error {
-            Some(format!("スキルを読み込めませんでした：{error}").into())
+            Some(i18n::text_with("app-skills-failed", [("error", error.as_str().into())]).into())
         } else if detail.skills_request.is_some() || skills.is_none() {
-            Some("スキルを読み込んでいます…".into())
+            Some(i18n::text("app-skills-loading").into())
         } else {
             None
         };
@@ -12144,7 +12176,7 @@ mod tests {
                         .unwrap()
                         .error
                         .as_ref()
-                        .is_some_and(|e| e == NOT_CONNECTED)
+                        .is_some_and(|e| e == &*not_connected())
                 };
 
                 // Beside the conversation: Esc in its message box stops the work, and the panel stays.

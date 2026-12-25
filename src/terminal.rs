@@ -9,6 +9,7 @@
 
 use std::{cmp::Ordering, num::NonZeroU16, ops::Range};
 
+use crate::i18n;
 use crate::state::{ClientToHub, HubToClient};
 
 /// What this app's `terminal.open` request IDs start with, to tell its answers from other ones.
@@ -197,7 +198,7 @@ impl Terminal {
                         .chain(self.input(&queued))
                         .collect();
                 }
-                (_, error) => self.fail(error.unwrap_or_else(|| "ターミナルを開けませんでした。".into())),
+                (_, error) => self.fail(error.unwrap_or_else(|| i18n::text("files-terminal-not-opened").into())),
             },
             HubToClient::TerminalOutput { terminal, data, reset } if self.id() == Some(&terminal) => {
                 if reset {
@@ -214,9 +215,9 @@ impl Terminal {
             }
             HubToClient::TerminalExit { terminal, code, error } if self.id() == Some(&terminal) => {
                 self.status = Status::Exited(match (error, code) {
-                    (Some(error), _) => format!("ターミナルが終了しました：{error}"),
-                    (None, Some(code)) => format!("シェルが終了しました（終了コード {code}）。"),
-                    (None, None) => "シェルが終了しました。".into(),
+                    (Some(error), _) => i18n::text_with("files-terminal-exited-error", [("error", error.into())]),
+                    (None, Some(code)) => i18n::text_with("files-terminal-exited-code", [("code", i18n::plain(code))]),
+                    (None, None) => i18n::text("files-terminal-exited").into(),
                 });
             }
             _ => {}

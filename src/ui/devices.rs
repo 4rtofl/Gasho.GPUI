@@ -2,12 +2,13 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-use std::{cell::Cell, collections::HashMap, time::Duration};
+use std::{borrow::Cow, cell::Cell, collections::HashMap, time::Duration};
 
 use gasho_gpui::{
     bulk_update::{self, UpdateAll, UpdateTarget},
     hub::{self, DeviceInfo, PairingCode},
-    state::{ClientToHub, CommandResult, NOT_CONNECTED},
+    i18n,
+    state::{ClientToHub, CommandResult, not_connected},
     usage::now_ms,
 };
 use gpui::{
@@ -121,7 +122,9 @@ enum DeviceReply {
 
 /// What is said of a device gasho-hub does not have any more, over the screen: with it gone, its dialog has nothing left
 /// to do. The band has a button that reads the list again ([`Root::read_devices_again`]).
-pub(super) const DEVICE_GONE: &str = "端末が見つかりません。ほかの画面で登録を取り消したかもしれません。";
+pub(super) fn device_gone() -> Cow<'static, str> {
+    i18n::text("devices-gone")
+}
 
 /// Why gasho-hub did not do what was asked of the devices.
 #[derive(Debug, PartialEq, Eq)]
@@ -277,9 +280,9 @@ impl Root {
                 // As gasho-web's `sendCommand` that is not answered.
                 Some(d) => {
                     d.request = None;
-                    d.error = Some("応答がありませんでした。".into());
+                    d.error = Some(i18n::text("common-no-reply").into());
                 }
-                None if open => self.notice = Some("更新の開始を確認できませんでした。".into()),
+                None if open => self.notice = Some(i18n::text("devices-start-unconfirmed").into()),
                 // Of 「すべて更新」 left with the screen, which gasho-web does not tell of.
                 None => {}
             }
@@ -360,7 +363,7 @@ impl Root {
             }
             Err(Refusal::Gone) => {
                 self.close_device_dialog();
-                self.notice = Some(DEVICE_GONE.into());
+                self.notice = Some(device_gone().into());
             }
             Err(Refusal::Said(error)) if in_dialog && register::open_in(&self.screen) => self.code_issued(Err(error)),
             Err(Refusal::Said(error)) => match self.device_dialog().filter(|_| in_dialog) {
@@ -376,7 +379,7 @@ impl Root {
         cx.notify();
     }
 
-    /// 「一覧を読み込み直す」 of the band [`DEVICE_GONE`]: the devices' screen, its list read again.
+    /// 「一覧を読み込み直す」 of the band [`device_gone`]: the devices' screen, its list read again.
     pub(super) fn read_devices_again(&mut self, cx: &mut Context<Self>) {
         self.notice = None;
         if self.devices_open() {
@@ -580,14 +583,14 @@ impl Root {
     /// Sends the command that updates `target`, and waits for its answer (`devices_result`).
     fn send_update(&mut self, target: UpdateTarget) -> Result<String, String> {
         if self.devices.update_pending(target.machine.as_deref()) {
-            return Err("更新を始めています".into());
+            return Err(i18n::text("devices-already-starting").into());
         }
         let request_id = self.request_id();
         let Screen::Connected(live) = &self.screen else {
-            return Err(NOT_CONNECTED.into());
+            return Err(not_connected().into());
         };
         if !matches!(live.link, Link::Online) {
-            return Err(NOT_CONNECTED.into());
+            return Err(not_connected().into());
         }
         let message = match &target.machine {
             Some(machine) => ClientToHub::DaemonUpdate {
@@ -676,7 +679,7 @@ impl Root {
                     result
                         .error
                         .clone()
-                        .unwrap_or_else(|| "更新を始められませんでした。".into())
+                        .unwrap_or_else(|| i18n::text("devices-start-failed").into())
                         .into(),
                 );
             } else if let Screen::Connected(live) = &mut self.screen {
@@ -684,7 +687,7 @@ impl Root {
             }
         } else if !result.ok && !in_all && self.devices_open() {
             // Off the screen, as `devices_tick`.
-            self.notice = Some(super::failed("更新を始められませんでした", result));
+            self.notice = Some(super::failed(&i18n::text("devices-start-failed-why"), result));
         }
         if result.ok {
             self.devices.started.insert(target.machine, target.version);
@@ -724,7 +727,7 @@ pub(super) fn render_rename(
                 .tw_text_base()
                 .debug_selector(|| "device-rename-title".into())
                 .font_weight(FontWeight::SEMIBOLD)
-                .child("名前を変更"),
+                .child(i18n::text("common-rename")),
         )
         .child(
             div()
@@ -732,7 +735,7 @@ pub(super) fn render_rename(
                 .mt_4()
                 // `disabled:opacity-60`, while the name sent waits.
                 .child(
-                    field_label("名前").child(
+                    field_label(i18n::text("common-name")).child(
                         div()
                             .when(d.busy, |b| b.opacity(0.6))
                             .child(inputs[DEVICE_NAME].clone()),
@@ -747,7 +750,7 @@ pub(super) fn render_rename(
                 .justify_end()
                 .gap_2()
                 .child(pressable_button(
-                    secondary("device-rename-cancel", "キャンセル", !d.busy),
+                    secondary("device-rename-cancel", i18n::text("common-cancel"), !d.busy),
                     focus.get(&Control::Cancel),
                     !d.busy,
                     cx,
@@ -756,11 +759,7 @@ pub(super) fn render_rename(
                 .child(pressable_button(
                     primary(
                         "device-rename-save",
-                        if d.busy {
-                            "変更しています…"
-                        } else {
-                            "変更する"
-                        },
+                        i18n::text(if d.busy { "common-changing" } else { "common-change" }),
                         ready,
                     ),
                     focus.get(&Control::Confirm),
@@ -799,7 +798,7 @@ pub(super) fn render_revoke(d: &DeviceDialog, focus: &DialogFocus, cx: &Context<
                 .justify_end()
                 .gap_2()
                 .child(pressable_button(
-                    secondary("device-revoke-cancel", "キャンセル", !d.busy),
+                    secondary("device-revoke-cancel", i18n::text("common-cancel"), !d.busy),
                     focus.get(&Control::Cancel),
                     !d.busy,
                     cx,
@@ -808,11 +807,11 @@ pub(super) fn render_revoke(d: &DeviceDialog, focus: &DialogFocus, cx: &Context<
                 .child(pressable_button(
                     danger(
                         "device-revoke-run",
-                        if d.busy {
-                            "取り消しています…"
+                        i18n::text(if d.busy {
+                            "devices-unregistering"
                         } else {
-                            "登録を取り消す"
-                        },
+                            "devices-unregister"
+                        }),
                         !d.busy,
                     ),
                     focus.get(&Control::Confirm),
@@ -841,7 +840,7 @@ fn changes_link(id: impl Into<ElementId>, from: &str, url: String, cx: &Context<
         .cursor_pointer()
         .text_color(FOREGROUND())
         .hover_now(|s| s.underline())
-        .child(format!("{from} からの変更を GitHub で見る"))
+        .child(i18n::text_with("devices-changes-since", [("version", from.into())]))
         .child(icon("external-link", 14., FOREGROUND()))
         .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
 }
@@ -850,8 +849,8 @@ fn changes_link(id: impl Into<ElementId>, from: &str, url: String, cx: &Context<
 /// its lines, and the version it goes from where it shows the changes.
 pub(super) fn one_update_text(live: &Live, target: &UpdateTarget) -> (String, Vec<String>, Option<String>) {
     let back = target.back;
-    let ask = if back { "戻しますか" } else { "更新しますか" };
     let v = &target.version;
+    let with_version = |id: &str| i18n::text_with(id, [("version", v.as_str().into())]);
     match &target.machine {
         Some(id) => {
             let machine = live.machines.list.iter().find(|m| m.id == *id);
@@ -859,58 +858,65 @@ pub(super) fn one_update_text(live: &Live, target: &UpdateTarget) -> (String, Ve
             let installed = update.is_some_and(|u| u.installed.contains(v));
             let (inputs, requests) = machine.map(bulk_update::pending_work).unwrap_or_default();
             let mut lines = vec![
-                if installed {
-                    format!("入っている {v} に切り替えて、gasho-daemon を動かし直します。")
+                with_version(if installed {
+                    "devices-machine-switches"
                 } else {
-                    format!(
-                        "{v} を取り込み、起動できることを確かめてから切り替えて、gasho-daemon を動かし直します。うまくいかなかったときは、何も変えません。"
-                    )
-                },
-                "セッションは止まりません。動かし直すあいだ（10秒ほど）は、この working server の様子が届きません。"
-                    .into(),
+                    "devices-machine-installs"
+                }),
+                i18n::text("devices-machine-restart").into(),
             ];
             // A version older than the running one may not go back by itself.
             if let Some(ms) = update.and_then(|u| u.trial_ms).filter(|_| !back) {
-                lines.push(format!(
-                    "新しいバージョンがうまく起動しなかったとき（{}のうちに止まったとき）は、自動で前のバージョンに戻します。",
-                    bulk_update::trial_length(ms)
+                lines.push(i18n::text_with(
+                    "devices-machine-goes-back",
+                    [("length", bulk_update::trial_length(ms).into())],
                 ));
             }
             if inputs > 0 {
-                lines.push(format!("送るのを待っている入力が {inputs} 件あります。送り終えてから切り替えます。5分たっても残っているときは、更新をやめます。"));
+                lines.push(i18n::text_with("devices-inputs-wait", [("count", i18n::plain(inputs))]));
             }
             if requests > 0 {
-                lines.push(format!("権限の確認を待っているものが {requests} 件あります。動かし直したあとは Gasho から答えられなくなるので、ターミナルか公式アプリで答えてください。"));
+                lines.push(i18n::text_with(
+                    "devices-requests-wait",
+                    [("count", i18n::plain(requests))],
+                ));
             }
             let from = machine.and_then(|m| m.daemon_version.clone()).filter(|_| !back);
-            (
-                format!("「{}」の gasho-daemon を {v} に{ask}？", target.name),
-                lines,
-                from,
-            )
+            let title = i18n::text_with(
+                if back {
+                    "devices-revert-machine-title"
+                } else {
+                    "devices-update-machine-title"
+                },
+                [("name", target.name.as_str().into()), ("version", v.as_str().into())],
+            );
+            (title, lines, from)
         }
         None => {
             let server = live.machines.server.as_ref();
             let lines = vec![
-                "起動し直すあいだ（数秒）、Gasho につながりません。セッションは動き続けます。".into(),
-                BACK_BY_ITSELF.into(),
+                i18n::text("devices-hub-restart").into(),
+                i18n::text("devices-goes-back").into(),
             ];
             let from = server.map(|s| s.version.clone()).filter(|_| !back);
-            (format!("Gasho サーバーを {v} に{ask}？"), lines, from)
+            let title = with_version(if back {
+                "devices-revert-hub-title"
+            } else {
+                "devices-update-hub-title"
+            });
+            (title, lines, from)
         }
     }
 }
 
-/// What the dialogs of the Gasho server's update and of this app's say of a version that does not start.
-const BACK_BY_ITSELF: &str = "うまく起動しなかったときは、自動で前のバージョンに戻します。";
-
 /// What the dialog of this app's update to `version` says it does: its title and its lines.
 pub(super) fn app_update_text(version: &str) -> (String, Vec<String>) {
     let lines = vec![
-        "ダウンロードして確かめてから、アプリを開き直します。".into(),
-        BACK_BY_ITSELF.into(),
+        i18n::text("devices-app-installs").into(),
+        i18n::text("devices-goes-back").into(),
     ];
-    (format!("GPUI を {version} に更新しますか？"), lines)
+    let title = i18n::text_with("devices-update-app-title", [("version", version.into())]);
+    (title, lines)
 }
 
 /// The dialog of an update: one (its button waits for the answer, and a refusal shows in it), or all of
@@ -941,20 +947,21 @@ pub(super) fn render_update(
                 let url = bulk_update::changes_url(target.machine.is_none(), &from, &target.version);
                 (from, url)
             });
-            let label = if busy {
-                "始めています…"
+            let label = i18n::text(if busy {
+                "devices-update-starting"
             } else if target.back {
-                "戻す"
+                "devices-revert-run"
             } else {
-                "更新する"
-            };
+                "devices-update-run"
+            });
             (title, one(lines, changes), label.into())
         }
         UpdateAsk::App(version) => {
             let (title, lines) = app_update_text(version);
             let this = env!("CARGO_PKG_VERSION");
             let changes = (this.to_owned(), bulk_update::app_changes_url(this, version));
-            (title, one(lines, Some(changes)), "更新する".into())
+            let label = i18n::text("devices-update-run").into();
+            (title, one(lines, Some(changes)), label)
         }
         UpdateAsk::All(targets) => {
             let items = bulk_update::items(&live.machines, targets);
@@ -979,7 +986,7 @@ pub(super) fn render_update(
                     let versions = match item.changes.clone() {
                         Some(url) => versions
                             .cursor_pointer()
-                            .tooltip(tooltip::text("変更を GitHub で見る"))
+                            .tooltip(tooltip::text(i18n::text("devices-changes-tip")))
                             .hover_now(|s| s.underline().text_color(FOREGROUND()))
                             .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
                             .into_any_element(),
@@ -989,12 +996,18 @@ pub(super) fn render_update(
                     let inputs = (item.inputs > 0).then(|| {
                         div()
                             .debug_selector(|| format!("update-all-inputs-{i}"))
-                            .child(format!("送るのを待っている入力が {} 件あります。送り終えてから切り替えます。5分たっても残っているときは、この working server の更新をやめます。", item.inputs))
+                            .child(i18n::text_with(
+                                "devices-inputs-wait-one",
+                                [("count", i18n::plain(item.inputs))],
+                            ))
                     });
                     let requests = (item.requests > 0).then(|| {
                         div()
                             .debug_selector(|| format!("update-all-requests-{i}"))
-                            .child(format!("権限の確認を待っているものが {} 件あります。動かし直したあとは Gasho から答えられなくなるので、ターミナルか公式アプリで答えてください。", item.requests))
+                            .child(i18n::text_with(
+                                "devices-requests-wait",
+                                [("count", i18n::plain(item.requests))],
+                            ))
                     });
                     div()
                         .flex()
@@ -1034,8 +1047,12 @@ pub(super) fn render_update(
                 .text_size(px(13.))
                 .text_color(MUTED_FG())
                 .child(list)
-                .child(div().child(bulk_update::ALL_NOTE));
-            (bulk_update::all_title(&items), body, "更新する".into())
+                .child(div().child(bulk_update::all_note()));
+            (
+                bulk_update::all_title(&items),
+                body,
+                i18n::text("devices-update-run").into(),
+            )
         }
     };
     div()
@@ -1051,7 +1068,7 @@ pub(super) fn render_update(
                 .justify_end()
                 .gap_2()
                 .child(pressable_button(
-                    secondary("device-update-cancel", "キャンセル", !busy),
+                    secondary("device-update-cancel", i18n::text("common-cancel"), !busy),
                     focus.get(&Control::Cancel),
                     !busy,
                     cx,
@@ -1069,26 +1086,26 @@ pub(super) fn render_update(
 
 /// The device a dialog is for: its kind and its name when the dialog opened.
 fn target_label(d: &DeviceDialog) -> String {
-    format!("{}「{}」", kind_label(&d.kind), d.name)
+    i18n::text_with(
+        "devices-named",
+        [("kind", kind_label(&d.kind).into()), ("name", d.name.as_str().into())],
+    )
 }
 
 /// This device is 「この端末」, as its row's badge says, where gasho-web's says this browser.
 fn revoke_title(d: &DeviceDialog) -> String {
     if d.current {
-        "この端末の登録を取り消しますか？".into()
+        i18n::text("devices-unregister-this-title").into()
     } else {
-        format!("{}の登録を取り消しますか？", target_label(d))
+        i18n::text_with("devices-unregister-title", [("device", target_label(d).into())])
     }
 }
 
 fn revoke_description(d: &DeviceDialog) -> String {
     if d.current {
-        format!(
-            "いま使っているこの端末（「{}」）です。取り消すと登録の画面に戻り、もう一度登録するまで使えません。",
-            d.name
-        )
+        i18n::text_with("devices-unregister-this-note", [("name", d.name.as_str().into())])
     } else {
-        "取り消すと、もう一度登録するまで使えません。".into()
+        i18n::text("devices-unregister-note").into()
     }
 }
 
@@ -1100,12 +1117,12 @@ pub(super) fn note(text: impl Into<SharedString>) -> Div {
     div().tw_text_xs().text_color(MUTED_FG()).child(text.into())
 }
 
-fn kind_label(kind: &str) -> &str {
+fn kind_label(kind: &str) -> Cow<'_, str> {
     match kind {
-        "machine" => "working server",
-        "browser" => "ブラウザ",
-        "senju" => "Senju",
-        other => other,
+        "machine" => i18n::text("devices-kind-machine"),
+        "browser" => i18n::text("devices-kind-browser"),
+        "senju" => "Senju".into(),
+        other => other.into(),
     }
 }
 
@@ -1393,7 +1410,7 @@ mod dialog_tests {
                 assert_eq!(dialog(root), Some((None, None)));
                 // Not connected: it says so in the dialog, which stays open.
                 root.run_device_update(cx);
-                assert_eq!(dialog(root), Some((None, Some(NOT_CONNECTED.into()))));
+                assert_eq!(dialog(root), Some((None, Some(not_connected().into()))));
 
                 // Sent: 「始めています…」 until the answer comes; a refusal shows in the dialog.
                 root.devices.pending.insert("r1".into(), (target.clone(), now_ms()));
@@ -1979,8 +1996,9 @@ mod dialog_tests {
     ) {
         let (root, cx) = screen(app);
         type Fail = fn(&mut Root, &mut Context<Root>);
+        let offline = not_connected();
         let failures: [(&str, Fail); 3] = [
-            (NOT_CONNECTED, |root, cx| root.check_latest(cx)),
+            (&*offline, |root, cx| root.check_latest(cx)),
             (
                 "更新を始められませんでした: 処理中の命令があります",
                 |root, cx| {
@@ -2330,7 +2348,7 @@ mod dialog_tests {
             root.read_with(cx, |root, _| registration(root).tab),
             RegisterTab::Machine
         );
-        assert_eq!(bounds(cx, "register-tab-working server").size.height, px(32.));
+        assert_eq!(bounds(cx, "register-tab-machine").size.height, px(32.));
     }
 
     // gasho-web's buttons: Tab goes through the 「＋」s and the cards' 「…」s as a browser's; a 「…」 opened by Enter is

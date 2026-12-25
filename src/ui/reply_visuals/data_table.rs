@@ -16,6 +16,7 @@ use egpui::data_table::{
     CellValue, ColumnAlign, ColumnWidth, DataTable, DataTableColumn, DataTableRow, DeltaPill, Density, GoodWhen, RowId,
     Sort, Sparkline,
 };
+use gasho_gpui::i18n;
 use gasho_gpui::reply_visual::Format;
 use gasho_gpui::reply_visual::table::{SortValue, cell_text, sort_value};
 use gpui::{
@@ -26,7 +27,7 @@ use serde_json::Value;
 
 use super::body::SERIES;
 use crate::ui::conversation_pick::{Copied, Kind, Mark, Path, Picked, TextPicks};
-use crate::ui::input::{InputEvent, TextInput};
+use crate::ui::input::{InputEvent, Placeholder, TextInput};
 use crate::ui::theme::{BACKGROUND, MUTED_FG, NEUTRAL_400, quiet_button, rgb};
 use crate::ui::touch;
 
@@ -36,9 +37,9 @@ const PAGE: usize = 20;
 const SEARCH_FROM: usize = 10;
 
 /// What the search box says while empty.
-const SEARCH: &str = "行を検索…";
+const SEARCH: &str = "visuals-rows-search";
 /// What the button that empties it says, where no row says what is typed in it.
-const CLEAR: &str = "検索を解除";
+const CLEAR: &str = "visuals-rows-clear-search";
 
 /// A row as the table takes it: its place in the block as its id (a column may be keyed "id").
 #[derive(Clone)]
@@ -133,19 +134,24 @@ fn table(
         .searchable(many && !touch::on())
         // A short table has no toolbar: its rows are counted at a glance.
         .show_count(many)
-        .search_placeholder(SEARCH)
+        .search_placeholder(i18n::text(SEARCH))
         .labels(|l| {
-            l.count = |n| format!("{n} 件");
-            l.selected = |n| format!("{n} 件を選択中");
-            l.clear_selection = "解除".into();
-            l.default_order = "並べ替え：既定の順".into();
-            l.sort_by = |header| format!("並べ替え：{header}");
-            l.no_results = "該当するものがありません".into();
-            l.empty = "まだ何もありません。".into();
-            l.no_matches = |query| format!("「{query}」に当たる行はありません。");
-            l.clear_search = CLEAR.into();
-            l.showing = |shown, total| format!("{total} 件中 {shown} 件を表示");
-            l.show_more = |n| format!("さらに {n} 件を表示");
+            l.count = |n| i18n::text_with("visuals-rows-count", [("count", i18n::plain(n))]);
+            l.selected = |n| i18n::text_with("visuals-rows-selected", [("count", i18n::plain(n))]);
+            l.clear_selection = i18n::text("visuals-rows-clear-selection").into();
+            l.default_order = i18n::text("visuals-rows-default-order").into();
+            l.sort_by = |header| i18n::text_with("visuals-rows-sort-by", [("column", header.into())]);
+            l.no_results = i18n::text("visuals-rows-no-results").into();
+            l.empty = i18n::text("visuals-rows-empty").into();
+            l.no_matches = |query| i18n::text_with("visuals-rows-no-matches", [("query", query.into())]);
+            l.clear_search = i18n::text(CLEAR).into();
+            l.showing = |shown, total| {
+                i18n::text_with(
+                    "visuals-rows-showing",
+                    [("shown", i18n::plain(shown)), ("total", i18n::plain(total))],
+                )
+            };
+            l.show_more = |n| i18n::text_with("visuals-rows-show-more", [("count", i18n::plain(n))]);
         })
         .default_sort(default_sort(spec))
         .page_size(PAGE)
@@ -162,7 +168,7 @@ fn table(
 /// The app's own search box of `rows`, in place of EGPUI's on a device used by touch: the one of these to open a menu as
 /// it is pressed long, and to be brought over the keyboard.
 fn search_box(rows: &[Row], columns: &[Value], cx: &mut gpui::Context<DataTable<Row>>) -> Entity<TextInput> {
-    let search = cx.new(|cx| TextInput::new(false, "", SEARCH, cx).field());
+    let search = cx.new(|cx| TextInput::new(false, "", Placeholder::Text(SEARCH), cx).field());
     let (rows, columns) = (rows.to_vec(), columns.to_vec());
     cx.subscribe(&search, move |table, search, event, cx| {
         if matches!(event, InputEvent::Edited) {
@@ -210,9 +216,12 @@ fn searched_by(table: DataTable<Row>, search: Entity<TextInput>) -> DataTable<Ro
                 .gap_3()
                 .tw_text_sm()
                 .text_color(MUTED_FG())
-                .child(format!("「{}」に当たる行はありません。", typed.read(cx).text().trim()))
+                .child(i18n::text_with(
+                    "visuals-rows-no-matches",
+                    [("query", typed.read(cx).text().trim().into())],
+                ))
                 .child(
-                    quiet_button("table-search-clear", CLEAR, true)
+                    quiet_button("table-search-clear", i18n::text(CLEAR), true)
                         .debug_selector(|| "table-search-clear".into())
                         .on_click(move |_, _, cx| {
                             search.update(cx, |search, cx| {

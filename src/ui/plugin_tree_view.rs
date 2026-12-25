@@ -13,8 +13,9 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use gasho_gpui::i18n;
 pub(super) use gasho_gpui::plugin_tree::ButtonStyle;
-use gasho_gpui::plugin_tree::{Align, FieldKind, Gap, NodeId, Part, TextStyle, Tone, Tree, UNKNOWN_PART, ViewState};
+use gasho_gpui::plugin_tree::{Align, FieldKind, Gap, NodeId, Part, TextStyle, Tone, Tree, ViewState, unknown_part};
 use gpui::{AnyElement, App, Div, Entity, FontWeight, MouseButton, Rgba, SharedString, Window, div, prelude::*, px};
 
 use super::anim::{HoverColorsExt, Hovered};
@@ -758,7 +759,10 @@ impl Drawing<'_> {
             Part::Terminal(s) | Part::Transcript(s) | Part::SessionItem(s) => framed()
                 .tw_text_xs()
                 .text_color(MUTED_FG())
-                .child(format!("セッション {}", s.session_id))
+                .child(i18n::text_with(
+                    "plugins-view-session",
+                    [("id", s.session_id.as_str().into())],
+                ))
                 .into_any_element(),
             Part::MessageInput { placeholder, .. } => framed()
                 .tw_text_sm()
@@ -795,7 +799,7 @@ impl Drawing<'_> {
             Part::Unknown(_) => framed()
                 .tw_text_xs()
                 .text_color(MUTED_FG())
-                .child(UNKNOWN_PART)
+                .child(unknown_part())
                 .into_any_element(),
         }
     }

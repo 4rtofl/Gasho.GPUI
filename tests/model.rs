@@ -381,6 +381,7 @@ fn a_session_of_an_api_connection_offers_its_model_alone() {
         [Choice {
             id: KEEP.into(),
             name: "qwen3".into(),
+            default_on: None,
             note: Some("API 接続のモデル（切り替えられません）".into()),
             now: true,
             default: false,

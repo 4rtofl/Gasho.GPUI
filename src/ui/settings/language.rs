@@ -19,7 +19,7 @@ use std::cell::OnceCell;
 use super::super::anim::{HoverColors, HoverColorsExt};
 use super::super::focus_ring::FocusRingExt;
 use super::super::icons::icon;
-use super::super::input::{InputEvent, TextInput};
+use super::super::input::{InputEvent, Placeholder, TextInput};
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::search_bar::{BarShape, shaped_search_bar};
 use super::super::tab_stops::{BUTTON_KEYS, act, pressable};
@@ -67,7 +67,7 @@ impl Picker {
     /// With the language the settings kept, on an OS set to `os`.
     pub(in crate::ui) fn new(saved: Option<&Config>, os: Option<String>, cx: &mut Context<Root>) -> Self {
         let search = cx.new(|cx| {
-            TextInput::new(false, "", i18n::text("language-search"), cx)
+            TextInput::new(false, "", Placeholder::Text("language-search"), cx)
                 .search()
                 .pass_tab()
         });
@@ -512,10 +512,7 @@ impl Root {
         let picked = self.language.looked;
         self.language.picked = picked;
         put_in(self.language.language_of(picked));
-        // Made in the language before: the field's placeholder and the sample of a conversation.
-        self.language.search.update(cx, |input, cx| {
-            input.set_placeholder(i18n::text("language-search"), cx);
-        });
+        // Made in the language before: the sample of a conversation.
         self.settings.sample = OnceCell::new();
         self.language.error = self
             .save_config(|saved| saved.language = picked.map(|language| language.tag.to_owned()))

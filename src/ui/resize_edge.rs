@@ -7,6 +7,7 @@
 //! back to its own width; with the focus, ←/→ move it by 8. A width it is let go at, or moved to by a key, is kept.
 
 use crate::ui::theme::rgb;
+use gasho_gpui::i18n;
 use gasho_gpui::motion::Tween;
 use gpui::{
     App, Context, CursorStyle, FocusHandle, HoverListenerMode, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent,
@@ -27,7 +28,6 @@ const LINE_WIDTH: f32 = 2.;
 const LINE_HOVER: u32 = 0x404040;
 /// The line of an edge the keyboard brought the focus to (`dark:group-focus-visible:bg-neutral-600`).
 const LINE_FOCUS: u32 = 0x525252;
-const TIP: &str = "ドラッグで幅を変える（ダブルクリックで元の幅）";
 
 /// A pane whose edge changes its width.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -144,7 +144,7 @@ pub(super) fn render(pane: Pane, root: &Root, window: &Window, cx: &Context<Root
         .w(px(HIT_WIDTH))
         .track_focus(focus)
         .cursor(CursorStyle::ResizeLeftRight)
-        .tooltip(tooltip::text(TIP))
+        .tooltip(tooltip::text(i18n::text("app-resize-tip")))
         .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
         .on_hover(cx.listener(move |this, over: &bool, _, cx| {
             this.edge_mut(pane).hovered = *over;

@@ -6,7 +6,10 @@
 //! `components/memory-meters.tsx` and `lib/token-days.ts` work it out: the sessions by state, the instructions sent
 //! and the tokens used in the last 24 hours, the latest operations and the memory of each working server.
 
+use std::borrow::Cow;
+
 use crate::digits::grouped;
+use crate::i18n::{self, number_units, plain};
 use crate::state::{CODEX, MachineHookEvent, MachineInfo, MachineMemory, SessionInfo, SessionStatus, TokenUsage};
 use crate::worktree::{basename, shown_status};
 
@@ -119,18 +122,20 @@ pub fn summary_of<'a>(rows: impl IntoIterator<Item = (&'a MachineInfo, &'a Sessi
         count.count += 1;
         match count.count {
             1 => count.names = session_label(session),
-            2 => {
-                count.names.push('、');
-                count.names.push_str(&session_label(session));
-            }
+            2 => count.names = i18n::listed([&count.names, &session_label(session)]),
             _ => {}
         }
     }
     for state in [&mut summary.busy, &mut summary.waiting, &mut summary.idle] {
         match state.count {
-            0 => state.names = "なし".into(),
+            0 => state.names = i18n::text("common-none").into(),
             1 | 2 => {}
-            n => state.names.push_str(&format!(" ほか {} 件", n - 2)),
+            n => {
+                state.names = i18n::text_with(
+                    "home-names-more",
+                    [("names", state.names.as_str().into()), ("count", plain(n - 2))],
+                );
+            }
         }
     }
     summary
@@ -267,53 +272,53 @@ pub fn counts_codex(machines: &[MachineInfo]) -> bool {
 }
 
 /// What the tokens tile's total holds, under it.
-pub fn tokens_period(machines: &[MachineInfo]) -> &'static str {
-    if counts_codex(machines) {
-        "過去24時間（Claude Code と Codex）"
+pub fn tokens_period(machines: &[MachineInfo]) -> Cow<'static, str> {
+    i18n::text(if counts_codex(machines) {
+        "home-last-day-both"
     } else {
-        "過去24時間（サブエージェントを含む）"
-    }
+        "home-last-day-subagents"
+    })
 }
 
 /// The note under the heatmap, on how its days are told and what they hold.
-pub fn heatmap_note(machines: &[MachineInfo]) -> &'static str {
-    if counts_codex(machines) {
-        "日本時間で1日を区切っています。Claude Code はサブエージェントを含み、Codex はサブエージェントを除きます。"
+pub fn heatmap_note(machines: &[MachineInfo]) -> Cow<'static, str> {
+    i18n::text(if counts_codex(machines) {
+        "home-heatmap-note-both"
     } else {
-        "日本時間で1日を区切っています（サブエージェントを含む）。"
-    }
+        "home-heatmap-note"
+    })
 }
 
 /// What a session card's count of tokens holds, as its tooltip tells.
-pub fn session_tokens_title(s: &SessionInfo) -> &'static str {
-    if s.agent() == CODEX {
-        "このセッションでこれまでに使ったトークン（サブエージェントを除く）"
+pub fn session_tokens_title(s: &SessionInfo) -> Cow<'static, str> {
+    i18n::text(if s.agent() == CODEX {
+        "home-session-tokens-without"
     } else {
-        "このセッションでこれまでに使ったトークン（サブエージェントを含む）"
-    }
+        "home-session-tokens-with"
+    })
 }
 
-/// A number at a glance, as `Intl.NumberFormat("ja-JP", { notation: "compact", maximumFractionDigits: 1 })` writes it
-/// from ten thousand on: 1,847 / 7.6万 / 14万 / 1.2億.
+/// A number at a glance, as `Intl.NumberFormat` with `{ notation: "compact", maximumFractionDigits: 1 }` writes it from
+/// the smallest unit on: 1,847 / 7.6万 / 14万 / 1.2億, and 1.8K / 75.8K / 140K / 120M in English.
 pub fn compact(n: u64) -> String {
-    if n < 10_000 {
+    let (digits, units) = number_units();
+    let step = 10_f64.powi(digits as i32);
+    if (n as f64) < step || units.is_empty() {
         return grouped(n);
     }
-    const UNITS: [(f64, &str); 3] = [(1e4, "万"), (1e8, "億"), (1e12, "兆")];
-    let mut at = UNITS.iter().rposition(|(size, _)| n as f64 >= *size).unwrap_or(0);
-    let mut tenths = (n as f64 / UNITS[at].0 * 10.).round();
+    let size = |at: usize| step.powi(at as i32 + 1);
+    let mut at = (0..units.len()).rev().find(|&at| n as f64 >= size(at)).unwrap_or(0);
+    let mut tenths = (n as f64 / size(at) * 10.).round();
     // 9999.96万 rounds to the next unit's 1.
-    if tenths >= 100_000. && at + 1 < UNITS.len() {
+    if tenths >= step * 10. && at + 1 < units.len() {
         at += 1;
-        tenths = (n as f64 / UNITS[at].0 * 10.).round();
+        tenths = (n as f64 / size(at) * 10.).round();
     }
-    let whole = (tenths / 10.).floor() as u64;
-    let fraction = tenths as u64 % 10;
-    let whole = grouped(whole);
-    if fraction == 0 {
-        format!("{whole}{}", UNITS[at].1)
-    } else {
-        format!("{whole}.{fraction}{}", UNITS[at].1)
+    let whole = grouped((tenths / 10.).floor() as u64);
+    let unit = &units[at];
+    match tenths as u64 % 10 {
+        0 => format!("{whole}{unit}"),
+        fraction => format!("{whole}.{fraction}{unit}"),
     }
 }
 
@@ -325,7 +330,7 @@ pub fn share(part: u64, whole: u64) -> String {
         0.
     };
     if pct > 0. && pct < 0.1 {
-        return "0.1% 未満".into();
+        return i18n::text("number-under-a-tenth-percent").into();
     }
     let rounded = (pct * 10.).round() / 10.;
     if rounded.fract() == 0. {
@@ -370,11 +375,11 @@ pub enum MemoryLevel {
 
 impl MemoryLevel {
     /// What is written beside the percent, besides its color.
-    pub fn word(self) -> Option<&'static str> {
+    pub fn word(self) -> Option<Cow<'static, str>> {
         match self {
             Self::Normal => None,
-            Self::Caution => Some("注意"),
-            Self::Warning => Some("警告"),
+            Self::Caution => Some(i18n::text("home-memory-caution")),
+            Self::Warning => Some(i18n::text("home-memory-warning")),
         }
     }
 }
@@ -412,8 +417,8 @@ pub fn memory_meter(memory: &MachineMemory) -> MemoryMeter {
 pub fn waiting_label(waiting_for: Option<&str>) -> Option<String> {
     match waiting_for? {
         "" => None,
-        "permission prompt" => Some("権限の確認".into()),
-        "input needed" => Some("回答待ち".into()),
+        "permission prompt" => Some(i18n::text("home-needs-permission").into()),
+        "input needed" => Some(i18n::text("home-needs-answer").into()),
         other => Some(other.into()),
     }
 }
@@ -559,16 +564,17 @@ pub fn screen_device(e: &MachineHookEvent) -> Option<&str> {
 
 /// 「画面の操作 N 回・<the latest call's Senju>」, with 「ほか」 where the calls used more Senjus than it.
 pub fn screen_operations_text(calls: &[&MachineHookEvent]) -> String {
-    let count = format!("画面の操作 {} 回", calls.len());
+    let count = ("count", plain(calls.len()));
     let mut devices = calls.iter().filter_map(|e| screen_device(e));
     let Some(latest) = devices.next() else {
-        return count;
+        return i18n::text_with("home-did-screen-times", [count]);
     };
-    if devices.any(|d| d != latest) {
-        format!("{count}・{latest} ほか")
+    let id = if devices.any(|d| d != latest) {
+        "home-did-screen-times-on-others"
     } else {
-        format!("{count}・{latest}")
-    }
+        "home-did-screen-times-on"
+    };
+    i18n::text_with(id, [count, ("device", latest.into())])
 }
 
 /// The last part of a folder's path, or the path.
@@ -590,13 +596,18 @@ fn strip_marks(mut text: &str, is_mark: impl Fn(&str) -> bool) -> &str {
     }
 }
 
+/// What was done, the text `id`, and `to`, what it was done to.
+fn did(id: &str, to: &str) -> String {
+    i18n::text_with("home-did-what", [("did", i18n::text(id).into()), ("what", to.into())])
+}
+
 /// One operation in words: the instruction's text, or what was done. The device that asked is left out.
 pub fn operation_text(e: &MachineHookEvent) -> String {
     let raw = e.summary.as_deref().unwrap_or("");
     // A call of a screen tool: its summary as gasho-daemon wrote it.
     if is_screen_operation(&e.event) {
         return match raw.trim() {
-            "" => "画面の操作".into(),
+            "" => i18n::text("home-did-screen").into(),
             summary => summary.to_owned(),
         };
     }
@@ -609,45 +620,49 @@ pub fn operation_text(e: &MachineHookEvent) -> String {
     match event {
         "Gasho:plugin.enable" => {
             let on = summary.ends_with("[on]");
-            let name = strip_marks(summary, |m| m == "on" || m == "off");
-            format!("プラグインを{}にした：{name}", if on { "有効" } else { "無効" })
+            let what = if on {
+                "home-did-enable-plugin"
+            } else {
+                "home-did-disable-plugin"
+            };
+            did(what, strip_marks(summary, |m| m == "on" || m == "off"))
         }
-        "Gasho:plugin.machines" => format!("プラグインを動かす working server を変更：{summary}"),
+        "Gasho:plugin.machines" => did("home-did-move-plugin", summary),
         "Gasho:plugin.setting" => {
             let name = summary.split(" = ").next().unwrap_or(summary);
-            format!("プラグインの設定を変更：{name}")
+            did("home-did-set-plugin", name)
         }
-        "Gasho:plugin.install" => format!("プラグインを追加：{summary}"),
-        "Gasho:plugin.update" => format!("プラグインを更新：{summary}"),
-        "Gasho:plugin.remove" => format!("プラグインを外した：{}", strip_marks(summary, |m| m == "link")),
+        "Gasho:plugin.install" => did("home-did-add-plugin", summary),
+        "Gasho:plugin.update" => did("home-did-update-plugin", summary),
+        "Gasho:plugin.remove" => did("home-did-remove-plugin", strip_marks(summary, |m| m == "link")),
         "Gasho:plugin.call" => summary.to_owned(),
-        "Gasho:daemon.update" => format!("gasho-daemon を更新：{summary}"),
+        "Gasho:daemon.update" => did("home-did-update-daemon", summary),
         // A plugin's terminal (plugin API 1.22): "Name：folder".
         "Gasho:terminal.open" | "Gasho:terminal.close" | "Gasho:terminal.end" => {
             let what = match event {
-                "Gasho:terminal.open" => "ターミナルを開いた",
-                "Gasho:terminal.close" => "ターミナルを閉じた",
-                _ => "ターミナルを終了",
+                "Gasho:terminal.open" => "home-did-open-terminal",
+                "Gasho:terminal.close" => "home-did-close-terminal",
+                _ => "home-did-end-terminal",
             };
-            match summary.split('：').next().unwrap_or("") {
-                "" => what.to_owned(),
-                plugin => format!("{what}：{plugin}"),
+            match summary.split('\u{ff1a}').next().unwrap_or("") {
+                "" => i18n::text(what).into(),
+                plugin => did(what, plugin),
             }
         }
         "Gasho:session.launch" | "Gasho:folder.create" => {
             let dir = strip_marks(summary, |m| m == "trust");
             let what = if event == "Gasho:folder.create" {
-                "フォルダーを作成"
+                "home-did-create-folder"
             } else if dir == summary {
-                "起動"
+                "home-did-start"
             } else {
-                "信頼して起動"
+                "home-did-trust-and-start"
             };
-            format!("{what}：{}", last_folder(dir))
+            did(what, last_folder(dir))
         }
-        "Gasho:repo.clone" => format!("clone：{}", summary.split(" → ").next().unwrap_or(summary)),
-        "Gasho:repo.register" => format!("リポジトリを登録：{}", last_folder(summary)),
-        "Gasho:repo.unregister" => format!("リポジトリを解除：{}", last_folder(summary)),
+        "Gasho:repo.clone" => did("home-did-clone", summary.split(" → ").next().unwrap_or(summary)),
+        "Gasho:repo.register" => did("home-did-add-repo", last_folder(summary)),
+        "Gasho:repo.unregister" => did("home-did-remove-repo", last_folder(summary)),
         "Gasho:file.write" => {
             let file = strip_marks(summary, |m| {
                 m == "new"
@@ -655,56 +670,53 @@ pub fn operation_text(e: &MachineHookEvent) -> String {
                         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
             });
             let made = summary[file.len()..].contains("[new]");
-            let name = file.rsplit('/').next().unwrap_or(file);
-            format!(
-                "{}：{name}",
-                if made {
-                    "ファイルを作成"
-                } else {
-                    "ファイルを保存"
-                }
-            )
+            let what = if made {
+                "home-did-create-file"
+            } else {
+                "home-did-save-file"
+            };
+            did(what, file.rsplit('/').next().unwrap_or(file))
         }
-        "Gasho:session.interrupt" => "作業を止めた".into(),
+        "Gasho:session.interrupt" => i18n::text("home-did-interrupt").into(),
         "Gasho:session.stopTask" => {
             let title = strip_marks(summary, |m| {
                 ["all", "shell", "monitor", "agent", "workflow"].contains(&m)
             });
             if title.is_empty() {
-                "バックグラウンドのタスクをすべて止めた".into()
+                i18n::text("home-did-stop-tasks").into()
             } else {
-                format!("バックグラウンドのタスクを止めた：{title}")
+                did("home-did-stop-task", title)
             }
         }
-        "Gasho:session.rename" if !summary.is_empty() => format!("名前を変更：{summary}"),
-        "Gasho:session.rename" => "名前を変えた".into(),
+        "Gasho:session.rename" if !summary.is_empty() => did("home-did-rename", summary),
+        "Gasho:session.rename" => i18n::text("home-did-rename-unnamed").into(),
         // "name [pin]", "name [unpin]".
         "Gasho:session.pin" => {
             let what = if summary.ends_with("[unpin]") {
-                "タブの固定を解除"
+                "home-did-unpin"
             } else {
-                "タブを固定"
+                "home-did-pin"
             };
             match strip_marks(summary, |m| m == "pin" || m == "unpin") {
-                "" => what.to_owned(),
-                name => format!("{what}：{name}"),
+                "" => i18n::text(what).into(),
+                name => did(what, name),
             }
         }
-        "Gasho:session.fork" if !summary.is_empty() => format!("フォーク：{summary}"),
-        "Gasho:session.fork" => "フォークした".into(),
-        "Gasho:session.remove" if !summary.is_empty() => format!("削除：{summary}"),
-        "Gasho:session.remove" => "セッションを削除した".into(),
-        "Gasho:session.end" => format!("Gasho の外の会話を終了：{summary}"),
+        "Gasho:session.fork" if !summary.is_empty() => did("home-did-fork", summary),
+        "Gasho:session.fork" => i18n::text("home-did-fork-unnamed").into(),
+        "Gasho:session.remove" if !summary.is_empty() => did("home-did-delete", summary),
+        "Gasho:session.remove" => i18n::text("home-did-delete-unnamed").into(),
+        "Gasho:session.end" => did("home-did-end-outside", summary),
         "Gasho:worktree.remove" => {
             let dir = strip_marks(summary, |m| {
                 m == "force" || ["branch: ", "sessions: ", "via: "].iter().any(|p| m.starts_with(p))
             });
-            let force = if summary[dir.len()..].contains("[force]") {
-                "（変更を捨てて）"
+            let what = if summary[dir.len()..].contains("[force]") {
+                "home-did-delete-worktree-force"
             } else {
-                ""
+                "home-did-delete-worktree"
             };
-            format!("worktree を削除{force}：{}", last_folder(dir))
+            did(what, last_folder(dir))
         }
         "Gasho:permission.answer" => answer_text(summary),
         _ => {
@@ -734,9 +746,9 @@ pub fn operation_text(e: &MachineHookEvent) -> String {
             if !text.is_empty() {
                 text.to_owned()
             } else if files > 0 {
-                format!("ファイルを {files} 件送った")
+                i18n::text_with("home-did-send-files", [("count", files.into())])
             } else {
-                "指示を送った".into()
+                i18n::text("home-did-send-prompt").into()
             }
         }
     }
@@ -750,19 +762,20 @@ fn answer_text(summary: &str) -> String {
         None => ("", ""),
     };
     let mut what = match kind {
-        "allow" => "許可",
-        "always" => "今後も許可",
-        "deny" => "拒否",
-        "answer" => "質問に回答",
-        "approve" => "計画を承認",
-        "revise" => "計画の修正を依頼",
-        _ => "権限の確認に回答",
+        "allow" => "home-did-allow",
+        "always" => "home-did-allow-always",
+        "deny" => "home-did-deny",
+        "answer" => "home-did-answer",
+        "approve" => "home-did-approve",
+        "revise" => "home-did-revise",
+        // A mark this app does not know: what follows it is not told either.
+        _ => return i18n::text("home-did-answer-permission").into(),
     };
-    let mut rest = if what == "権限の確認に回答" { "" } else { rest };
+    let mut rest = rest;
     if kind == "deny" {
         for (tool, stopped) in [
-            ("AskUserQuestion", "質問に答えずに止めた"),
-            ("ExitPlanMode", "計画を承認せずに止めた"),
+            ("AskUserQuestion", "home-did-stop-at-question"),
+            ("ExitPlanMode", "home-did-stop-at-plan"),
         ] {
             if let Some(after) = rest.strip_prefix(tool)
                 && (after.is_empty() || after.starts_with(char::is_whitespace))
@@ -773,8 +786,8 @@ fn answer_text(summary: &str) -> String {
         }
     }
     if rest.is_empty() {
-        what.to_owned()
+        i18n::text(what).into()
     } else {
-        format!("{what}：{rest}")
+        did(what, rest)
     }
 }

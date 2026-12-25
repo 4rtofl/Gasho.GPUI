@@ -8,6 +8,7 @@
 //! over the text, and 「やめる」 beside a button that says the label again. Its event goes to the view's part only when
 //! the person says yes, and only while that view is still open.
 
+use gasho_gpui::i18n;
 use gpui::{Context, FontWeight, div, prelude::*};
 use serde_json::Value;
 
@@ -30,7 +31,10 @@ pub struct PluginButtonAsk {
 
 pub(super) fn render(d: &PluginButtonAsk, focus: &DialogFocus, cx: &Context<Root>) -> impl IntoElement + use<> {
     let (heading, yes) = if d.label.is_empty() {
-        ("確かめる".to_owned(), "続ける".to_owned())
+        (
+            i18n::text("dialogs-plugin-button-title").into_owned(),
+            i18n::text("dialogs-plugin-button-yes").into_owned(),
+        )
     } else {
         (d.label.clone(), d.label.clone())
     };
@@ -52,7 +56,7 @@ pub(super) fn render(d: &PluginButtonAsk, focus: &DialogFocus, cx: &Context<Root
                 .justify_end()
                 .gap_2()
                 .child(pressable_button(
-                    secondary("plugin-button-cancel", "やめる", true),
+                    secondary("plugin-button-cancel", i18n::text("common-stop-doing"), true),
                     focus.get(&Control::Cancel),
                     true,
                     cx,

@@ -8,11 +8,14 @@
 //! Tab goes through all of them in the order they show (gasho-web's form is all HTML controls).
 
 use crate::ui::theme::rgb;
+use std::borrow::Cow;
 use std::rc::Rc;
 
+use fluent_bundle::FluentValue;
 use gasho_gpui::folders::{
     child_path, daemon_at_least, folder_choices, folder_name_problem, repo_folder_name, repo_problem,
 };
+use gasho_gpui::i18n;
 use gasho_gpui::launch::{LaunchFlow, account_choices, agent_choices, launch_account, offers_agent_choice};
 use gasho_gpui::state::{AgentAccount, CLAUDE, CODEX, ClientToHub, CommandResult, MachineInfo, Machines, agent_name};
 use gasho_gpui::usage::{account_usage_line, now_ms};
@@ -35,15 +38,12 @@ use super::select::{OnPick, SelectOption, select};
 use super::theme::*;
 use super::{CLONE_AS, CLONE_REPO, FOLDER, FOLDER_NAME, LAUNCH_NAME, Launcher, Live, Root, Screen, ScrollFocus, Tool};
 
-/// The title of the form, on the home and in the dialog.
-const TITLE: &str = "新しいセッションを起動する";
-const FOLDER_LABEL: &str = "フォルダー";
-/// The last choice of the folder field, which shows a field to type a folder in (gasho-web's `OTHER`).
-const OTHER: &str = "ほかのフォルダーを入力する…";
-/// What the field of a folder typed in says while empty (gasho-web's `placeholder`).
-pub(super) const FOLDER_PLACEHOLDER: &str = "/home/rg/repos/…（絶対パス）";
-/// What the field of the repository to clone says while empty.
-pub(super) const REPO_PLACEHOLDER: &str = "例：owner/repo";
+/// The name of the folder field, by its id.
+const FOLDER_LABEL: &str = "common-folder";
+/// What the field of a folder typed in says while empty (gasho-web's `placeholder`), by its id.
+pub(super) const FOLDER_PLACEHOLDER: &str = "clone-launch-folder-example";
+/// What the field of the repository to clone says while empty, by its id.
+pub(super) const REPO_PLACEHOLDER: &str = "clone-launch-repo-example";
 /// The most a session's name takes (gasho-web's `maxLength={60}`).
 pub(super) const NAME_MAX: usize = 60;
 
@@ -188,15 +188,15 @@ pub(super) fn stops(live: &Live, launcher: &Launcher, inputs: &[Entity<TextInput
 }
 
 /// What the name's field says while empty (gasho-web's `placeholder`): who names a session started without one.
-pub(super) fn name_placeholder(machine: &MachineInfo, agent: &str) -> &'static str {
-    if agent == CODEX {
-        "空なら、Codex が付けます"
+pub(super) fn name_placeholder(machine: &MachineInfo, agent: &str) -> Cow<'static, str> {
+    i18n::text(if agent == CODEX {
+        "clone-launch-name-by-codex"
     } else if agent != CLAUDE || can_make(machine) {
         // gasho-daemon 0.10.0 and later name a session started without one after its first message.
-        "空なら、最初のメッセージから付けます"
+        "clone-launch-name-by-message"
     } else {
-        "例：Bobert の調査"
-    }
+        "clone-launch-name-example"
+    })
 }
 
 /// The form as a dialog: what moves in it is laid out over `layer`, the dialogs' layer.
@@ -295,7 +295,7 @@ fn content(
 ) -> gpui::Div {
     let candidates = candidates(live);
     // gasho-web's home form `text-sm font-medium`; the dialog's `text-base font-semibold tracking-tight`.
-    let title = div().child(TITLE).map(|b| {
+    let title = div().child(i18n::text("clone-launch-title")).map(|b| {
         if dialog {
             b.tw_text_base().font_weight(FontWeight::SEMIBOLD)
         } else {
@@ -315,11 +315,20 @@ fn content(
             .debug_selector(|| "launcher-no-machine".into())
             .tw_text_sm()
             .text_color(MUTED_FG())
-            .child("起動できる working server がありません。接続していて、セッションのターミナルを作れる working server が必要です（gasho-daemon の doctor の「端末」）。")
+            .child(i18n::text("clone-launch-no-server"))
             .into_any_element(),
         Some(machine) => match &launcher.started {
             Some((_, _, warning)) => render_started(warning.clone(), &drawn),
-            None => render_form(&live.machines, machine, &candidates, launcher, inputs, live, layer, &drawn),
+            None => render_form(
+                &live.machines,
+                machine,
+                &candidates,
+                launcher,
+                inputs,
+                live,
+                layer,
+                &drawn,
+            ),
         },
     };
     div().flex().flex_col().gap_4().child(header).child(body)
@@ -361,7 +370,7 @@ fn render_started(warning: SharedString, drawn: &Drawn) -> AnyElement {
                 .tw_text_sm()
                 .text_color(FOREGROUND())
                 .child(icon("check", 16., rgb(EMERALD_400)))
-                .child("起動しました。"),
+                .child(i18n::text("clone-launch-started")),
         )
         .child(
             div()
@@ -374,7 +383,7 @@ fn render_started(warning: SharedString, drawn: &Drawn) -> AnyElement {
                 .child(warning),
         )
         .child(div().flex().justify_end().child(pressable_button(
-            super::dialogs::primary("launch-open", "セッションを開く", true),
+            super::dialogs::primary("launch-open", i18n::text("clone-launch-open"), true),
             drawn.get(Control::LaunchOpen),
             true,
             drawn.cx,
@@ -416,18 +425,18 @@ fn render_form(
         selected,
         drawn.pick(move |this, i, cx| this.launcher_machine(&ids[i], cx)),
     );
-    let name_label = if agent == CLAUDE {
-        "名前（任意。公式アプリにこの名前で出ます）"
+    let name_label = i18n::text(if agent == CLAUDE {
+        "clone-launch-name-claude"
     } else {
-        "名前（任意）"
-    };
+        "clone-launch-name"
+    });
     form = form.child(
         div()
             .flex()
             .when(!drawn.wide, |b| b.flex_col())
             .gap_3()
             .child(
-                field_label("working server")
+                field_label(i18n::text("clone-launch-server"))
                     .debug_selector(|| "launch-machine-label".into())
                     .flex_1()
                     .min_w_0()
@@ -461,7 +470,7 @@ fn render_form(
             drawn.pick(move |this, i, cx| this.pick_launch_agent(agents[i], cx)),
         );
         form = form.child(
-            field_label("エージェント").child(field).children(
+            field_label(i18n::text("clone-launch-agent")).child(field).children(
                 choices
                     .into_iter()
                     .filter_map(|(_, problem)| problem)
@@ -489,7 +498,7 @@ fn render_form(
             .map(|a| SelectOption::new(account_label(a, usage(a))))
             .collect();
         let ids: Vec<String> = accounts.iter().map(|a| a.id.clone()).collect();
-        form = form.child(field_label("アカウント").child(select(
+        form = form.child(field_label(i18n::text("common-account")).child(select(
             "launch-account",
             drawn.handle(Control::LaunchAccount),
             options,
@@ -506,21 +515,22 @@ fn render_form(
     let options = choices
         .iter()
         .map(|f| SelectOption::new(f.clone()))
-        .chain([SelectOption::new(OTHER)])
+        .chain([SelectOption::new(i18n::text("clone-launch-other-folder"))])
         .collect();
     let values: Vec<Option<String>> = choices.iter().cloned().map(Some).chain([None]).collect();
+    let label = i18n::text(FOLDER_LABEL);
     // Only Claude Code trusts folders (gasho-web's `agent === "claude"`).
     let tip = (agent == CLAUDE).then(|| {
-        let says = if can_make {
-            "一覧には、Claude Code が信頼しているフォルダーと、その親フォルダーが出ます。Claude Code がまだ信頼していないフォルダーで起動するときは、信頼するかを先に確かめます。"
+        let says = i18n::text(if can_make {
+            "clone-launch-folders-note"
         } else {
-            "一覧に出るのは、Claude Code がすでに信頼しているフォルダーです。ほかのフォルダーは、ターミナルで一度 claude を起動して信頼してから使ってください。"
-        };
-        info_tip_at("launch-folder", FOLDER_LABEL, says, drawn.get(Control::Tip), cx).max_width(DIALOG_TIP)
+            "clone-launch-folders-note-old"
+        });
+        info_tip_at("launch-folder", &label, says, drawn.get(Control::Tip), cx).max_width(DIALOG_TIP)
     });
     let label = match tip {
-        Some(tip) => tipped_label(FOLDER_LABEL, tip),
-        None => field_label(FOLDER_LABEL),
+        Some(tip) => tipped_label(label, tip),
+        None => field_label(label),
     };
     let mut folders = div().flex().flex_col().gap_2().child(label.child(select(
         "launch-folder",
@@ -560,7 +570,7 @@ fn render_form(
                         }
                     })
                     .child(icon(name, 14., rgb(if on { FOREGROUND() } else { MUTED_FG() })))
-                    .child(label),
+                    .child(i18n::text(label)),
                 drawn.get(control),
                 enabled,
                 cx,
@@ -575,22 +585,22 @@ fn render_form(
                 .child(tool_button(
                     "tool-folder",
                     "folder-plus",
-                    "新しいフォルダー",
+                    "clone-launch-new-folder",
                     Tool::Folder,
                     Control::ToolFolder,
                 ))
                 .child(tool_button(
                     "tool-clone",
                     "folder-git-2",
-                    "GitHub から clone",
+                    "clone-launch-from-github",
                     Tool::Clone,
                     Control::ToolClone,
                 )),
         );
     } else {
-        folders = folders.child(div().tw_text_xs().text_color(MUTED_FG()).child(format!(
-            "フォルダーの作成と clone は、{} の gasho-daemon を 0.10.0 以上に更新すると使えます。",
-            machine.name
+        folders = folders.child(div().tw_text_xs().text_color(MUTED_FG()).child(i18n::text_with(
+            "clone-launch-tools-old",
+            [("server", machine.name.as_str().into())],
         )));
     }
     let working = launcher.working.as_ref().map(|(t, _)| *t);
@@ -600,17 +610,17 @@ fn render_form(
             let ready = !busy && !name.is_empty() && !composing;
             folders = folders.child(
                 tool_panel()
-                    .child(field_label("選んだフォルダーの中に作るフォルダーの名前").child(inputs[FOLDER_NAME].clone()))
+                    .child(field_label(i18n::text("clone-launch-new-folder-name")).child(inputs[FOLDER_NAME].clone()))
                     .child(
                         tool_footer(child_path(&cwd, if name.is_empty() { "…" } else { &name })).child(
                             pressable_button(
                                 tool_action(
                                     "make-folder",
-                                    if working == Some(Tool::Folder) {
-                                        "作っています…"
+                                    i18n::text(if working == Some(Tool::Folder) {
+                                        "clone-launch-making"
                                     } else {
-                                        "作る"
-                                    },
+                                        "clone-launch-make"
+                                    }),
                                     ready,
                                 ),
                                 drawn.get(Control::MakeFolder),
@@ -633,19 +643,17 @@ fn render_form(
             };
             folders = folders.child(
                 tool_panel()
-                    .child(field_label("リポジトリ（owner/name か、GitHub の URL）").child(inputs[CLONE_REPO].clone()))
-                    .child(
-                        field_label("フォルダーの名前（任意。空ならリポジトリの名前）").child(inputs[CLONE_AS].clone()),
-                    )
+                    .child(field_label(i18n::text("clone-launch-repo")).child(inputs[CLONE_REPO].clone()))
+                    .child(field_label(i18n::text("clone-launch-clone-name")).child(inputs[CLONE_AS].clone()))
                     .child(
                         tool_footer(child_path(&cwd, &target)).child(pressable_button(
                             tool_action(
                                 "clone-here",
-                                if working == Some(Tool::Clone) {
-                                    "clone しています…"
+                                i18n::text(if working == Some(Tool::Clone) {
+                                    "clone-launch-cloning"
                                 } else {
-                                    "clone する"
-                                },
+                                    "clone-launch-clone"
+                                }),
                                 ready,
                             )
                             .when(working == Some(Tool::Clone), |b| {
@@ -660,11 +668,11 @@ fn render_form(
                             |this, _, cx| this.clone_in_launcher(cx),
                         )),
                     )
-                    .child(div().tw_text_xs().text_color(MUTED_FG()).child(WithCommand {
-                        before: format!("{} の GitHub CLI で ", machine.name),
-                        command: "gh repo clone",
-                        after: " します。gh のログインが要ります。大きいリポジトリでは数分かかります。",
-                    })),
+                    .child(div().tw_text_xs().text_color(MUTED_FG()).child(WithCommand::of(
+                        "clone-launch-clone-note",
+                        "gh repo clone",
+                        [("server", machine.name.as_str().into())],
+                    ))),
             );
         }
         None => {}
@@ -704,7 +712,7 @@ fn render_form(
                 )
                 .when(shown, |b| {
                     b.child(pressable_button(
-                        tool_action("pick-made", "このフォルダーを選ぶ", !busy),
+                        tool_action("pick-made", i18n::text("clone-launch-pick-made"), !busy),
                         drawn.get(Control::PickMade),
                         !busy,
                         cx,
@@ -729,11 +737,11 @@ fn render_form(
                     // `rounded-lg px-3 py-2 text-sm`, its icon 6px before its words (`gap-1.5`).
                     button_marked(
                         "launch",
-                        if launcher.flow.is_sending() {
-                            "起動しています…（最大30秒）"
+                        i18n::text(if launcher.flow.is_sending() {
+                            "clone-launch-starting"
                         } else {
-                            "起動する"
-                        },
+                            "clone-launch-start"
+                        }),
                         Some(icon("plus", 16., PRIMARY_FG()).into_any_element()),
                         ready,
                     )
@@ -779,7 +787,6 @@ fn tool_footer(target: String) -> gpui::Div {
 /// Claude Code asks whether to trust the folder: the launch is sent again with `trust` only when the person agrees.
 fn render_trust(cwd: &str, warnings: &[String], enabled: bool, drawn: &Drawn) -> impl IntoElement + use<> {
     let cx = drawn.cx;
-    let text = |t: &'static str| div().text_color(alpha(AMBER_100, 0xe6)).child(t);
     div()
         .flex()
         .flex_col()
@@ -798,17 +805,21 @@ fn render_trust(cwd: &str, warnings: &[String], enabled: bool, drawn: &Drawn) ->
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(rgb(AMBER_200))
                 .child(icon("triangle-alert", 16., rgb(AMBER_200)))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child("このフォルダーは、まだ Claude Code に信頼されていません"),
-                ),
+                .child(div().flex_1().min_w_0().child(i18n::text("clone-trust-title"))),
         )
-        .child(div().font_family(MONO).tw_text_xs().text_color(alpha(AMBER_100, 0xcc)).child(mono_text(cwd.to_owned())))
-        .child(text(
-            "信頼すると、Claude Code はこのフォルダーのファイルを読み書きし、コマンドを実行できるようになります。フォルダーの中の設定（.claude/settings.json の許可や hooks など）も使われます。自分で作ったものや、よく知っているリポジトリだけを信頼してください。信頼したことは Claude Code に保存され、次からは確かめません。",
-        ).debug_selector(|| "confirm-says".into()))
+        .child(
+            div()
+                .font_family(MONO)
+                .tw_text_xs()
+                .text_color(alpha(AMBER_100, 0xcc))
+                .child(mono_text(cwd.to_owned())),
+        )
+        .child(
+            div()
+                .debug_selector(|| "confirm-says".into())
+                .text_color(alpha(AMBER_100, 0xe6))
+                .child(i18n::text("clone-trust-note")),
+        )
         .when(!warnings.is_empty(), |b| {
             b.child(
                 div()
@@ -820,7 +831,7 @@ fn render_trust(cwd: &str, warnings: &[String], enabled: bool, drawn: &Drawn) ->
                             .tw_text_xs()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(AMBER_200))
-                            .child("Claude Code からの注意"),
+                            .child(i18n::text("clone-trust-warnings")),
                     )
                     .children(warnings.iter().map(|w| {
                         div()
@@ -838,7 +849,7 @@ fn render_trust(cwd: &str, warnings: &[String], enabled: bool, drawn: &Drawn) ->
             div()
                 .tw_text_xs()
                 .text_color(alpha(AMBER_100, 0xb3))
-                .child("フォルダーの .mcp.json に MCP サーバーがあっても、Gasho は有効にしません（使わない設定にして起動します）。"),
+                .child(i18n::text("clone-trust-mcp")),
         )
         .child(
             div()
@@ -846,14 +857,14 @@ fn render_trust(cwd: &str, warnings: &[String], enabled: bool, drawn: &Drawn) ->
                 .justify_end()
                 .gap_2()
                 .child(pressable_button(
-                    secondary("trust-cancel", "やめる", true),
+                    secondary("trust-cancel", i18n::text("common-stop-doing"), true),
                     drawn.get(Control::TrustCancel),
                     true,
                     cx,
                     |this, _, cx| this.cancel_trust(cx),
                 ))
                 .child(pressable_button(
-                    primary("trust", "信頼して起動する", enabled),
+                    primary("trust", i18n::text("clone-trust-start"), enabled),
                     drawn.get(Control::Trust),
                     enabled,
                     cx,
@@ -863,7 +874,7 @@ fn render_trust(cwd: &str, warnings: &[String], enabled: bool, drawn: &Drawn) ->
 }
 
 /// A button of the form's tools (gasho-web's `cn(BUTTON_SECONDARY, "ml-auto h-8 shrink-0 px-3")`).
-fn tool_action(id: &'static str, label: &'static str, enabled: bool) -> Hovered<Stateful<Div>> {
+fn tool_action(id: &'static str, label: impl Into<SharedString>, enabled: bool) -> Hovered<Stateful<Div>> {
     secondary(id, label, enabled).ml_auto().h(px(32.)).px_3()
 }
 
@@ -872,7 +883,15 @@ fn tool_action(id: &'static str, label: &'static str, enabled: bool) -> Hovered<
 struct WithCommand {
     before: String,
     command: &'static str,
-    after: &'static str,
+    after: String,
+}
+
+impl WithCommand {
+    /// The text `id`, with `command` in its place of that name.
+    fn of<'a>(id: &str, command: &'static str, args: impl IntoIterator<Item = (&'a str, FluentValue<'a>)>) -> Self {
+        let (before, after) = i18n::around(id, "command", args);
+        Self { before, command, after }
+    }
 }
 
 impl RenderOnce for WithCommand {
@@ -900,7 +919,7 @@ impl RenderOnce for WithCommand {
 fn account_label(account: &AgentAccount, usage: Option<String>) -> String {
     let name = account_choice_name(account);
     let name = if account.is_default {
-        format!("{name}（既定）")
+        i18n::text_with("clone-launch-account-default", [("name", name.into())])
     } else {
         name
     };
@@ -1044,7 +1063,7 @@ impl Root {
         }
         let name = self.value(FOLDER_NAME, cx);
         if let Some(problem) = folder_name_problem(&name) {
-            return self.tool_problem(problem, cx);
+            return self.tool_problem(&problem, cx);
         }
         self.send_tool(
             Tool::Folder,
@@ -1064,15 +1083,15 @@ impl Root {
         }
         let repo = self.value(CLONE_REPO, cx);
         let name = self.value(CLONE_AS, cx);
-        let problem = repo_problem(&repo).or(if name.is_empty() {
-            repo_folder_name(&repo)
-                .is_none()
-                .then_some("clone 先のフォルダーの名前を入れてください。")
-        } else {
-            folder_name_problem(&name)
+        let problem = repo_problem(&repo).or_else(|| {
+            if name.is_empty() {
+                (repo_folder_name(&repo).is_none()).then(|| i18n::text("clone-launch-clone-name-empty"))
+            } else {
+                folder_name_problem(&name)
+            }
         });
         if let Some(problem) = problem {
-            return self.tool_problem(problem, cx);
+            return self.tool_problem(&problem, cx);
         }
         self.send_tool(
             Tool::Clone,
@@ -1098,11 +1117,11 @@ impl Root {
         };
         let path = result.path.clone().filter(|_| result.ok);
         let Some(path) = path else {
-            let otherwise = match tool {
-                Tool::Folder => "フォルダーを作れませんでした。",
-                Tool::Clone => "clone できませんでした。",
-            };
-            let said = result.error.as_deref().unwrap_or(otherwise);
+            let otherwise = i18n::text(match tool {
+                Tool::Folder => "clone-launch-not-made",
+                Tool::Clone => "clone-failed-unknown",
+            });
+            let said = result.error.as_deref().unwrap_or(&otherwise);
             launcher.tool_error = Some(said.to_owned().into());
             cx.notify();
             return;
@@ -1115,14 +1134,15 @@ impl Root {
                 launcher.tool = None;
                 launcher.flow.cancel();
                 launcher.folder = (machine, Some(path.clone()));
-                launcher.made_notice = Some(("フォルダーを作って、選びました".into(), path, false));
+                launcher.made_notice = Some((i18n::text("clone-launch-made").into(), path, false));
                 self.set_value(FOLDER_NAME, "", cx);
             }
             Tool::Clone => {
                 // The folder picked stays, so that more repositories can be cloned next to this one.
                 let repo = self.value(CLONE_REPO, cx);
                 if let Some(launcher) = self.launcher_mut() {
-                    launcher.made_notice = Some((format!("{repo} を clone しました").into(), path, true));
+                    let cloned = i18n::text_with("clone-launch-cloned", [("repo", repo.into())]);
+                    launcher.made_notice = Some((cloned.into(), path, true));
                 }
                 self.set_value(CLONE_REPO, "", cx);
                 self.set_value(CLONE_AS, "", cx);

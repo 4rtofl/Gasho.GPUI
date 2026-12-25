@@ -45,6 +45,7 @@ mod app;
 use std::collections::HashMap;
 use std::time::Duration;
 
+use gasho_gpui::i18n;
 use gasho_gpui::plugin::PluginInfo;
 use gasho_gpui::plugin_views::{self, Contributed, Source, ViewKey, ViewOpen, ViewParts};
 use gasho_gpui::state::{ClientToHub, HubToClient};
@@ -63,13 +64,13 @@ pub(super) use view::{PluginView, fitted, room};
 
 /// The most views gasho-hub keeps of a connection.
 const MOST: usize = 200;
-/// Why a view past [`MOST`] is not drawn.
-const TOO_MANY: &str = "開いているプラグインの画面が多すぎます。ほかの画面を閉じてください。";
+/// Why a view past [`MOST`] is not drawn, by its id.
+const TOO_MANY: &str = "plugins-view-too-many";
 /// How long gasho-hub may take to answer for a tree (it cuts one at 15 s), and for an event (63 s).
 const TREE_WAIT: Duration = Duration::from_secs(20);
 const EVENT_WAIT: Duration = Duration::from_secs(75);
-/// Why a part did not answer in time.
-const NO_ANSWER: &str = "時間がかかりすぎたので止めました。";
+/// Why a part did not answer in time, by its id.
+const NO_ANSWER: &str = "plugins-view-timed-out";
 
 /// What was asked of gasho-hub for the view of an instance: a render or an event, by its number.
 enum Asked {
@@ -268,7 +269,7 @@ impl Root {
                         .then(|| plugin_views::no_part(info, &item.contribution, item.place_part, machines, machine));
                     (sources, why)
                 }
-                None => (Vec::new(), Some(plugin_views::NO_PART.to_owned())),
+                None => (Vec::new(), Some(plugin_views::no_part_runs())),
             }
         };
         let files = info.and_then(|info| info.hash.clone());
@@ -305,7 +306,7 @@ impl Root {
             .filter(|other| other.asked && other.parts.current() != Some(&Source::App))
             .count();
         if !view.read(cx).asked && source != Source::App && kept >= MOST {
-            view.update(cx, |view, cx| view.trouble(TOO_MANY.into(), cx));
+            view.update(cx, |view, cx| view.trouble(i18n::text(TOO_MANY).into(), cx));
             return;
         }
         let Some(n) = view.update(cx, |view, _| view.ask(narrow)) else {
@@ -350,10 +351,10 @@ impl Root {
                     .and_then(|live| live.plugin_views.asked.remove(&request_id));
                 match asked {
                     Some(Asked::Render(instance, n)) => {
-                        root.plugin_tree_said(&instance, n, Err(NO_ANSWER.into()), cx);
+                        root.plugin_tree_said(&instance, n, Err(i18n::text(NO_ANSWER).into()), cx);
                     }
                     Some(Asked::Event(instance, n)) => {
-                        root.plugin_event_said(&instance, n, Err(NO_ANSWER.into()), cx);
+                        root.plugin_event_said(&instance, n, Err(i18n::text(NO_ANSWER).into()), cx);
                     }
                     None => {}
                 }
@@ -562,7 +563,7 @@ impl Root {
                 let tree = match (tree, error) {
                     (_, Some(why)) => Err(why.clone()),
                     (Some(tree), None) => Ok(tree.clone()),
-                    (None, None) => Err(gasho_gpui::plugin_tree::BAD_TREE.into()),
+                    (None, None) => Err(gasho_gpui::plugin_tree::bad_tree()),
                 };
                 self.plugin_tree_said(&instance, n, tree, cx);
             }

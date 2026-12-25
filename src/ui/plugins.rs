@@ -8,15 +8,17 @@
 
 use crate::ui::theme::SURFACE;
 use crate::ui::theme::rgb;
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
 use std::rc::Rc;
 
+use gasho_gpui::i18n;
 use gasho_gpui::plugin::{
     self, PluginCatalog, PluginDaemonState, PluginInfo, PluginSetting, SettingKind, UpdateAll, UpdateTarget,
 };
-use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, NOT_CONNECTED, RESULT_LOST};
+use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, not_connected, result_lost};
 use gpui::{
     AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, Rgba, SharedString, Stateful,
     Subscription, Task, Window, div, prelude::*, px,
@@ -27,7 +29,7 @@ use super::anim::{self, HoverColorsExt, Hovered, Slots};
 use super::devices::{note, row};
 use super::dialogs::{Dialog, PluginAsk};
 use super::icons::icon;
-use super::input::{InputEvent, TextInput};
+use super::input::{InputEvent, Placeholder, TextInput};
 use super::select::{OnPick, SelectOption, select};
 use super::settings::Settings;
 use super::tab_stops::Stops;
@@ -60,13 +62,13 @@ impl Op {
         }
     }
 
-    pub(super) fn failure(self) -> &'static str {
-        match self {
-            Self::Enable | Self::Setting => "変えられませんでした。",
-            Self::Put => "入れられませんでした。",
-            Self::Update => "更新できませんでした。",
-            Self::Remove => "外せませんでした。",
-        }
+    pub(super) fn failure(self) -> Cow<'static, str> {
+        i18n::text(match self {
+            Self::Enable | Self::Setting => "common-not-changed",
+            Self::Put => "plugins-not-installed-now",
+            Self::Update => "plugins-not-updated",
+            Self::Remove => "plugins-not-removed",
+        })
     }
 }
 
@@ -122,7 +124,7 @@ pub(super) struct Plugins {
 impl Plugins {
     pub(super) fn new(cx: &mut Context<Root>) -> Self {
         let search = cx.new(|cx| {
-            TextInput::new(false, "", "名前・できることで探す", cx)
+            TextInput::new(false, "", Placeholder::Text("plugins-search"), cx)
                 .search()
                 .pass_tab()
         });
@@ -161,17 +163,17 @@ impl Plugins {
     pub(super) fn connection_lost(&mut self) {
         let requests: Vec<String> = self.pending.values().map(|p| p.request_id.clone()).collect();
         for request_id in requests {
-            let finished = self.finish(&request_id, false, Some(RESULT_LOST.into()));
+            let finished = self.finish(&request_id, false, Some(result_lost().into()));
             if let Some((plugin, _)) = finished
                 && self.grid.removal.sent.remove(&plugin)
             {
-                self.errors.insert(plugin, RESULT_LOST.into());
+                self.errors.insert(plugin, result_lost().into());
             }
         }
         for (plugin, changes) in self.changes.drain() {
             for (asked, _) in changes {
                 self.setting_errors
-                    .insert((plugin.clone(), asked.key), RESULT_LOST.into());
+                    .insert((plugin.clone(), asked.key), result_lost().into());
             }
         }
         self.leave();
@@ -221,7 +223,7 @@ impl Plugins {
             .as_mut()
             .is_some_and(|all| all.answered(request_id, ok, why.as_deref()));
         if !ok && !in_all {
-            let error = why.unwrap_or_else(|| pending.op.failure().to_owned());
+            let error = why.unwrap_or_else(|| pending.op.failure().into());
             self.fail(&plugin, pending.op, error.into());
         } else if let Some(asked) = self.setting_sent.remove(&plugin)
             && let Some(typed) = asked.typed
@@ -292,15 +294,15 @@ impl Root {
             return None;
         };
         if live.send(&build(request_id.clone())).is_err() {
-            return Some(Err(NOT_CONNECTED.into()));
+            return Some(Err(not_connected().into()));
         }
         let id = request_id.clone();
         let timer = cx.background_executor().timer(op.wait());
         let timeout = cx.spawn(async move |this, cx| {
             timer.await;
             this.update(cx, |this, cx| {
-                const NO_ANSWER: &str = "応答がありませんでした。";
-                if let Some((plugin, op)) = this.plugins.finish(&id, false, Some(NO_ANSWER.into())) {
+                let no_answer = i18n::text("common-no-reply").into();
+                if let Some((plugin, op)) = this.plugins.finish(&id, false, Some(no_answer)) {
                     this.plugin_free(&plugin, op, cx);
                 }
             })
@@ -509,7 +511,7 @@ impl Root {
             self.plugins.setting_sent.insert(plugin.to_owned(), asked);
             // Not `plugin_command`: why the plugin was not removed stays on its card.
             if let Some(Err(e)) = self.send_plugin_command(plugin, Op::Setting, build, cx) {
-                let error = format!("{}{e}", Op::Setting.failure());
+                let error = plugin::failed_why(&Op::Setting.failure(), &e.to_string());
                 self.plugins.fail(plugin, Op::Setting, error.into());
             }
         }
@@ -774,8 +776,18 @@ pub(super) fn update_all_button(label: String, running: bool, enabled: bool, lay
 /// What 「すべて更新」 says: how many it can update, or which one it is updating.
 pub(super) fn update_all_label(plugins: &Plugins, count: usize) -> (String, bool) {
     match (plugins.all.as_ref()).and_then(|all| all.progress().or_else(|| all.waiting())) {
-        Some((index, total, target)) => (format!("更新しています（{index}/{total}）：{}", target.name), true),
-        None => (format!("すべて更新（{count}）"), false),
+        Some((index, total, target)) => {
+            let args = [
+                ("index", i18n::plain(index)),
+                ("total", i18n::plain(total)),
+                ("name", target.name.as_str().into()),
+            ];
+            (i18n::text_with("plugins-updating-all", args), true)
+        }
+        None => (
+            i18n::text_with("plugins-update-all", [("count", i18n::plain(count))]),
+            false,
+        ),
     }
 }
 
@@ -800,14 +812,14 @@ pub(super) fn catalog_status(catalog: Option<&PluginCatalog>) -> Option<Div> {
             div()
                 .tw_text_sm()
                 .text_color(MUTED_FG())
-                .child("Gasho サーバーに入っているプラグインです。"),
+                .child(i18n::text("plugins-on-server")),
         );
     };
     catalog.error.as_ref().map(|error| {
-        div()
-            .tw_text_xs()
-            .text_color(rgb(RED_400))
-            .child(format!("一覧を読めませんでした：{error}"))
+        div().tw_text_xs().text_color(rgb(RED_400)).child(i18n::text_with(
+            "plugins-catalog-failed",
+            [("why", error.as_str().into())],
+        ))
     })
 }
 
@@ -820,16 +832,18 @@ pub(super) fn web_unused(info: &PluginInfo) -> bool {
 }
 
 /// The dot and the words of a daemon part's state (gasho-web's `STATE`): none for a state it has no words for.
-pub(super) fn state_look(state: Option<PluginDaemonState>) -> (Option<&'static str>, gpui::Rgba, Rgba) {
-    let muted = MUTED_FG();
-    match state {
-        Some(PluginDaemonState::Running) => (Some("動いている"), rgb(EMERALD_400), rgb(EMERALD_400)),
-        Some(PluginDaemonState::Old) => (Some("gasho-daemon が古い"), rgb(AMBER_400), rgb(AMBER_400)),
-        Some(PluginDaemonState::Failed) => (Some("失敗"), rgb(RED_400), rgb(RED_400)),
-        Some(PluginDaemonState::Offline) => (Some("オフライン"), MUTED_FG(), alpha(MUTED_FG(), 0x80)),
-        Some(s @ (PluginDaemonState::Stopped | PluginDaemonState::Off)) => (Some(s.label()), MUTED_FG(), muted),
-        Some(PluginDaemonState::Unknown) | None => (None, MUTED_FG(), alpha(MUTED_FG(), 0x80)),
-    }
+pub(super) fn state_look(state: Option<PluginDaemonState>) -> (Option<Cow<'static, str>>, gpui::Rgba, Rgba) {
+    let words = state
+        .filter(|s| *s != PluginDaemonState::Unknown)
+        .map(PluginDaemonState::label);
+    let (color, dot) = match state {
+        Some(PluginDaemonState::Running) => (rgb(EMERALD_400), rgb(EMERALD_400)),
+        Some(PluginDaemonState::Old) => (rgb(AMBER_400), rgb(AMBER_400)),
+        Some(PluginDaemonState::Failed) => (rgb(RED_400), rgb(RED_400)),
+        Some(PluginDaemonState::Stopped | PluginDaemonState::Off) => (MUTED_FG(), MUTED_FG()),
+        Some(PluginDaemonState::Offline | PluginDaemonState::Unknown) | None => (MUTED_FG(), alpha(MUTED_FG(), 0x80)),
+    };
+    (words, color, dot)
 }
 
 /// The settings a plugin built into this app keeps itself, above those of its manifest: Just Chat's working server.
@@ -1021,7 +1035,7 @@ fn setting_row(
                     div()
                         .text_size(px(11.))
                         .text_color(MUTED_FG())
-                        .child("すべての端末で共通の設定"),
+                        .child(i18n::text("plugins-setting-shared")),
                 )
                 .children(
                     (plugins.setting_errors.get(&(info.id.clone(), key.to_owned())))
@@ -1110,8 +1124,8 @@ mod tests {
                 waiting(root, "b", "r2", Op::Remove, cx);
                 root.plugins.connection_lost();
                 assert!(root.plugins.pending.is_empty());
-                assert_eq!(root.plugins.errors["a"], RESULT_LOST);
-                assert_eq!(root.plugins.errors["b"], RESULT_LOST);
+                assert_eq!(root.plugins.errors["a"], &*result_lost());
+                assert_eq!(root.plugins.errors["b"], &*result_lost());
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -1124,7 +1138,7 @@ mod tests {
             root.update(cx, |root, cx| {
                 root.set_plugin_enabled("github", false, cx);
                 assert!(root.plugins.pending.is_empty());
-                assert_eq!(root.plugins.errors["github"], NOT_CONNECTED);
+                assert_eq!(root.plugins.errors["github"], &*not_connected());
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -1323,7 +1337,7 @@ mod tests {
             root.plugins.connection_lost();
             assert!(root.plugins.pending.is_empty());
             for lost in ["limit", "token"] {
-                assert_eq!(root.plugins.setting_errors[&key(lost)], RESULT_LOST, "{lost}");
+                assert_eq!(root.plugins.setting_errors[&key(lost)], &*result_lost(), "{lost}");
             }
             // Connected again, only what is changed then is sent.
             let sent = connect_to(root, vec!["plugin.setting"], cx);
@@ -1361,7 +1375,7 @@ mod tests {
             assert_eq!(sent().expect("the change")["key"], "limit");
             root.plugins.connection_lost();
             assert!(!hidden(root));
-            assert_eq!(why(root).as_deref(), Some(RESULT_LOST));
+            assert_eq!(why(root).as_deref(), Some(&*result_lost()));
 
             let sent = connect_to(root, KINDS.to_vec(), cx);
             change_and_remove(root, cx);
@@ -1692,7 +1706,7 @@ mod tests {
             root.plugins.connection_lost();
             assert!(root.plugins.pending.is_empty());
             assert!(!root.plugins.updating_all());
-            assert_eq!(root.plugins.errors["a"], RESULT_LOST);
+            assert_eq!(root.plugins.errors["a"], &*result_lost());
 
             let sent = connect_to(root, vec!["plugin.enable", "plugin.update"], cx);
             root.start_plugin_update_all(targets[..1].to_vec(), cx);
@@ -1735,7 +1749,7 @@ mod tests {
                 root.update_plugin("b", cx);
                 assert!(!root.plugins.all.as_ref().unwrap().failures.contains_key("b"));
                 // Its own update says on the card why it could not be sent.
-                assert_eq!(root.plugins.errors["b"], NOT_CONNECTED);
+                assert_eq!(root.plugins.errors["b"], &*not_connected());
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });

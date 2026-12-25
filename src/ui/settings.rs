@@ -6,6 +6,7 @@
 
 use crate::ui::theme::rgb;
 use crate::ui::touch::ScrollsDown as _;
+use std::borrow::Cow;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -21,7 +22,7 @@ use gasho_gpui::notify;
 use gasho_gpui::plugin::PluginInfo;
 use gasho_gpui::state::{
     ANTIGRAVITY, AgentDefault, AgentDefaultField, AgentModel, CLAUDE, CODEX, CatalogModel, ClientToHub, CommandResult,
-    MAX_HEADING_TITLE, MachineInfo, OTHER_AGENTS, QWEN, RESULT_LOST, TranscriptEntry, WorktreeHeading, agent_name,
+    MAX_HEADING_TITLE, MachineInfo, OTHER_AGENTS, QWEN, TranscriptEntry, WorktreeHeading, agent_name, result_lost,
 };
 use gasho_gpui::transcript_group;
 use gasho_gpui::usage::now_ms;
@@ -40,7 +41,7 @@ use super::fonts::mono_text;
 use super::gauge::{GaugeStep, Pick};
 use super::icons::icon;
 use super::info_tip::info_tip;
-use super::input::TextInput;
+use super::input::{Placeholder, TextInput};
 use super::range::{OnChange, range};
 use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stops, act, act_on_key_down, pressable};
@@ -89,55 +90,35 @@ enum Section {
 }
 
 impl Section {
-    /// Its icon and title.
+    /// Its icon and title: none for the agents' defaults, whose cards say their own ([`default_agent_switch`],
+    /// [`claude_cards`], [`agent_cards`]).
     fn heading(self) -> (Option<&'static str>, SharedString) {
         let (glyph, title) = match self {
-            Self::Text => return (Some("type"), i18n::text("settings-text-size").into()),
-            Self::Agent => return (None, "既定のエージェント".into()),
-            Self::Model => ("cpu", "Claude Code の既定のモデル"),
-            Self::Effort => ("gauge", "Claude Code の既定の Effort"),
-            Self::Codex => ("cpu", "Codex の既定のモデルと Effort"),
-            Self::Antigravity => ("cpu", "Antigravity の既定のモデルと Effort"),
-            Self::Qwen => ("cpu", "Qwen Code の既定のモデルと Effort"),
+            Self::Agent | Self::Model | Self::Effort | Self::Codex | Self::Antigravity | Self::Qwen => {
+                return (None, "".into());
+            }
+            Self::Text => ("type", "settings-text-size"),
             // gasho-web's 「Gasho を開いていないときも」: this app notifies while it runs, as the OS's notifications.
-            Self::Notify => ("bell", "この端末に通知する"),
-            Self::Home => ("home", "ホームに出す通知"),
-            Self::Headings => ("tag", "worktree の見出し"),
-            Self::SidebarItems => ("list", "サイドバーの項目"),
-            Self::CtrlEnterSend => ("keyboard", "Ctrl+Enter で送信する"),
-            Self::Versions => ("info", "バージョン"),
+            Self::Notify => ("bell", "settings-notify"),
+            Self::Home => ("home", "settings-home-notify"),
+            Self::Headings => ("tag", "settings-headings"),
+            Self::SidebarItems => ("list", "settings-items"),
+            Self::CtrlEnterSend => ("keyboard", "settings-ctrl-enter-send"),
+            Self::Versions => ("info", "settings-versions"),
         };
-        (Some(glyph), title.into())
+        (Some(glyph), i18n::text(title).into())
     }
 
     /// What the 「i」 beside its title says, last whether it is of this device alone or the same on every one: nothing of
     /// the versions, nor of what the agents' categories have cards of their own for ([`claude_cards`]).
     fn says(self) -> Option<SharedString> {
         let says = match self {
-            Self::Text => return Some(i18n::text("settings-text-size-description").into()),
-            Self::Notify => concat!(
-                "Gasho が動いているあいだ、セッションの名前と通知の種類だけを OS の通知で出します。会話の中身は出しません。",
-                "Gasho を前面に出しているあいだは、この端末には通知しません。この端末だけの設定です。"
-            ),
-            Self::Home => concat!(
-                "ホームの通知の一覧と「ホーム」の横の数、サイドバーとタブのベルに出す種類です。",
-                "オフにした種類の通知も残り、この端末に届く通知は「この端末に通知する」で決めます。どの端末でも同じです。"
-            ),
-            Self::Headings => concat!(
-                "サイドバーの worktree の分け方「手で決めた状態」の見出しです。",
-                "サイドバーの worktree の一覧の ▤ のメニューで、分け方を「手で決めた状態」にすると、この順に見出しが並びます。",
-                "worktree の行を見出しへドラッグすると、その見出しに入ります。どの見出しにも入れていない worktree と、",
-                "消した見出しにあった worktree は、最後の「その他」に並びます。見出しと、worktree を入れた見出しは、",
-                "どの端末でも同じです。"
-            ),
-            Self::SidebarItems => concat!(
-                "ドラッグか ↑↓ で並べ替えます。プラグインが足した項目は、スイッチを切るとサイドバーから隠れ、",
-                "「設定」の上の「その他のツール」から開けます。どの端末でも同じです。"
-            ),
-            Self::CtrlEnterSend => concat!(
-                "オンのときは、入力欄で Enter は改行になり、Ctrl+Enter（macOS は ⌘+Enter）で送信します。",
-                "オフのときは、Enter で送信し、Shift+Enter で改行します。この端末だけの設定です。"
-            ),
+            Self::Text => "settings-text-size-description",
+            Self::Notify => "settings-notify-description",
+            Self::Home => "settings-home-notify-description",
+            Self::Headings => "settings-headings-description",
+            Self::SidebarItems => "settings-items-description",
+            Self::CtrlEnterSend => "settings-ctrl-enter-send-description",
             Self::Agent
             | Self::Model
             | Self::Effort
@@ -146,7 +127,7 @@ impl Section {
             | Self::Qwen
             | Self::Versions => return None,
         };
-        Some(says.into())
+        Some(i18n::text(says).into())
     }
 }
 
@@ -217,7 +198,7 @@ impl HeadingChanges {
         drop(self.pending.remove(at));
         if let Some(error) = error {
             self.renamed = None;
-            self.error = Some(format!("保存できませんでした：{error}").into());
+            self.error = Some(i18n::text_with("settings-not-saved", [("error", error.into())]).into());
         }
         true
     }
@@ -359,7 +340,8 @@ impl Settings {
     }
 
     fn result(&mut self, id: &str, result: &CommandResult) -> bool {
-        let refused = (!result.ok).then(|| result.error.as_deref().unwrap_or("Gasho サーバーが断りました。"));
+        let unsaid = i18n::text("settings-refused");
+        let refused = (!result.ok).then(|| result.error.as_deref().unwrap_or(&unsaid));
         if self.headings.answered(id, refused) || self.items.answered(id, refused) {
             return false;
         }
@@ -367,7 +349,7 @@ impl Settings {
             result
                 .error
                 .clone()
-                .map_or("変えられませんでした。".into(), SharedString::from)
+                .map_or_else(|| i18n::text("common-not-changed").into(), SharedString::from)
         };
         let error = (!result.ok).then(why);
         if self.home_kinds.answered(id, error.clone()) {
@@ -378,10 +360,11 @@ impl Settings {
     }
 
     fn timeout(&mut self, id: &str) -> bool {
-        let error = Some(SharedString::from("応答がありませんでした。"));
-        self.headings.answered(id, Some("答えが来ませんでした。"))
+        let no_reply = i18n::text("common-no-reply");
+        let error = Some(SharedString::from(no_reply.clone()));
+        self.headings.answered(id, Some(&i18n::text("settings-no-answer")))
             || self.home_kinds.answered(id, error.clone())
-            || self.items.answered(id, Some("応答がありませんでした。"))
+            || self.items.answered(id, Some(&no_reply))
             || self.finish(id, error).is_some()
     }
 
@@ -412,21 +395,21 @@ impl Settings {
             &mut self.qwen,
         ] {
             if change.pending.take().is_some() {
-                change.error = Some(RESULT_LOST.into());
+                change.error = Some(result_lost().into());
             }
         }
         let headings = &mut self.headings;
         if !headings.pending.is_empty() {
             headings.pending.clear();
             headings.renamed = None;
-            headings.error = Some(format!("保存できませんでした：{RESULT_LOST}").into());
+            headings.error = Some(i18n::text_with("settings-not-saved", [("error", result_lost().into())]).into());
         }
         self.items.connection_lost();
         let home = &mut self.home_kinds;
         if !home.pending.is_empty() {
             home.pending.clear();
             home.sent = None;
-            home.error = Some(RESULT_LOST.into());
+            home.error = Some(result_lost().into());
         }
     }
 }
@@ -462,7 +445,7 @@ impl Root {
         self.settings.ctrl_enter_send_error = self
             .save_config(|saved| saved.ctrl_enter_send = on)
             .err()
-            .map(|e| format!("送信のしかたを保存できませんでした。{e}").into());
+            .map(|e| i18n::text_with("settings-ctrl-enter-send-not-saved", [("error", e.into())]).into());
         cx.notify();
     }
 
@@ -510,7 +493,7 @@ impl Root {
         self.settings.notify_error = self
             .save_config(|saved| saved.notify = Some(notify))
             .err()
-            .map(|e| format!("通知の設定を保存できませんでした。{e}").into());
+            .map(|e| i18n::text_with("settings-notify-not-saved", [("error", e.into())]).into());
         cx.notify();
     }
 
@@ -647,7 +630,7 @@ impl Root {
         headings.error = None;
         cx.notify();
         if let Err(e) = live.send(&message) {
-            headings.error = Some(format!("保存できませんでした：{e}").into());
+            headings.error = Some(i18n::text_with("settings-not-saved", [("error", e.to_string().into())]).into());
             return false;
         }
         let id = request_id.clone();
@@ -667,7 +650,8 @@ impl Root {
 
     fn heading_title_fits(&mut self, title: &str, cx: &mut Context<Self>) -> bool {
         if title.encode_utf16().count() > MAX_HEADING_TITLE {
-            self.settings.headings.error = Some(format!("見出しの名前は {MAX_HEADING_TITLE} 文字までです。").into());
+            let max = i18n::plain(MAX_HEADING_TITLE);
+            self.settings.headings.error = Some(i18n::text_with("settings-headings-too-long", [("max", max)]).into());
             cx.notify();
             return false;
         }
@@ -1008,9 +992,9 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
             Section::Headings,
             div()
                 .child(if headings.is_empty() {
-                    "なし".to_owned()
+                    i18n::text("common-none").into()
                 } else {
-                    format!("{} 個", headings.len())
+                    i18n::text_with("settings-headings-count", [("count", i18n::plain(headings.len()))])
                 })
                 .into_any_element(),
             None,
@@ -1176,28 +1160,24 @@ fn default_agent_switch(page: &Page, agent: &'static str, cx: &Context<Root>) ->
     let current = default_agent(page.live).0?;
     let settings = page.settings;
     let on = current == agent;
-    let name = agent_name(agent);
     let says = if agent == CLAUDE {
-        "「＋」で Claude Code を起動します。ほかのエージェントを既定にすると、オフになります。どの端末でも同じです。"
-            .to_owned()
+        i18n::text("settings-default-agent-claude").into()
     } else {
-        format!(
-            "「＋」で {name} を起動します。{name} を使えない working server では、Claude Code を起動します。オフにすると、Claude Code に戻ります。どの端末でも同じです。"
-        )
+        i18n::text_with("settings-default-agent-other", [("agent", agent_name(agent).into())])
     };
     let enabled = !(agent == CLAUDE && on) && settings.agent.pending.is_none();
     let to = if on { CLAUDE } else { agent };
     let switch = pressable(
         switch(SharedString::from(format!("default-agent-switch-{agent}")), on, enabled)
             .debug_selector(move || format!("default-agent-switch-{agent}"))
-            .tooltip(tooltip::text("既定のエージェントにする")),
+            .tooltip(tooltip::text(i18n::text("settings-default-agent"))),
         &settings.stops.get(format!("default-agent-switch-{agent}"), cx),
         BUTTON_KEYS,
         enabled.then(|| act(cx, move |this, _, cx| this.set_default(Section::Agent, Some(to), cx))),
     );
     Some(card(
         format!("default-agent-{agent}"),
-        "既定のエージェントにする".into(),
+        i18n::text("settings-default-agent").into(),
         Some(says.into()),
         Some(switch),
         notes(error(settings.agent.error.as_ref())),
@@ -1342,12 +1322,12 @@ struct DefaultModelCards {
 /// `missing`): Fable where only the Pro plan is, or a model no working server's list has.
 fn missing_model_card(current: &str) -> ModelCard {
     let (name, why) = match current {
-        "fable" => ("Fable", "Pro プランでは使えません"),
-        _ => (current, "どの working server の一覧にもありません"),
+        "fable" => ("Fable", "settings-model-not-on-pro"),
+        _ => (current, "settings-model-not-anywhere"),
     };
     ModelCard {
         name: name.into(),
-        description: Some(why.into()),
+        description: Some(i18n::text(why).into()),
         disabled: true,
         toggles: false,
     }
@@ -1382,8 +1362,8 @@ fn default_model_cards(catalog: &[CatalogModel], current: Option<&str>, open: bo
     for m in top {
         if m.value == "default" {
             list.cards.push(ModelCard {
-                name: "既定".into(),
-                description: Some("working server の Claude Code の設定のまま".into()),
+                name: i18n::text("common-default").into(),
+                description: Some(as_set_in(CLAUDE)),
                 disabled: false,
                 toggles: false,
             });
@@ -1407,7 +1387,7 @@ fn default_model_cards(catalog: &[CatalogModel], current: Option<&str>, open: bo
         list.at = Some(list.cards.len());
     }
     list.cards.push(ModelCard {
-        name: "その他のモデル".into(),
+        name: i18n::text("settings-more-models").into(),
         description: behind.filter(|_| !open).map(|m| card(m).name),
         disabled: false,
         toggles: true,
@@ -1460,20 +1440,20 @@ fn alias_model_cards(current: Option<&str>, offers_fable: bool) -> DefaultModelC
         picks: Vec::new(),
         at: None,
     };
-    for (id, name, description) in model::MODELS {
-        if id == "fable" && !offers_fable {
+    for m in model::MODELS {
+        if m.id == "fable" && !offers_fable {
             continue;
         }
-        if id == current {
+        if m.id == current {
             list.at = Some(list.cards.len());
         }
-        let (value, description) = match id {
-            "default" => (None, "working server の Claude Code の設定のまま"),
-            _ => (Some(id.to_owned()), description),
+        let (value, description) = match m.id {
+            "default" => (None, as_set_in(CLAUDE)),
+            _ => (Some(m.id.to_owned()), m.note().into()),
         };
         list.cards.push(ModelCard {
-            name: name.into(),
-            description: Some(description.into()),
+            name: m.name().into(),
+            description: Some(description),
             disabled: false,
             toggles: false,
         });
@@ -1513,15 +1493,8 @@ fn claude_cards(page: &Page, cx: &Context<Root>) -> Vec<Div> {
     });
     shown.push(card(
         (Section::Model as usize).to_string(),
-        "モデル".into(),
-        Some(
-            concat!(
-                "新しく起動する Claude Code のセッション（画面、プラグイン、gasho-daemon session launch）のモデルです。",
-                "起動したあとは、入力欄でそのセッションだけ切り替えられます。開き直し・フォークには使いません。",
-                "どの端末でも同じです。"
-            )
-            .into(),
-        ),
+        i18n::text("common-model").into(),
+        Some(i18n::text("settings-claude-model-description").into()),
         None,
         notes(error(settings.model.error.as_ref())),
         Some(
@@ -1535,10 +1508,12 @@ fn claude_cards(page: &Page, cx: &Context<Root>) -> Vec<Div> {
                     None => model_cards("claude-model", cards, at, pick, page, cx),
                 })
                 .when(has_pro && catalog.is_none(), |b| {
-                    b.child(div().tw_text_xs().text_color(MUTED_FG()).child(concat!(
-                        "Pro プランの working server では Fable を使えません。",
-                        "既定のモデルが Fable でも、Claude Code の既定のモデルで起動します。"
-                    )))
+                    b.child(
+                        div()
+                            .tw_text_xs()
+                            .text_color(MUTED_FG())
+                            .child(i18n::text("settings-no-fable-on-pro")),
+                    )
                 }),
         ),
         settings,
@@ -1546,29 +1521,17 @@ fn claude_cards(page: &Page, cx: &Context<Root>) -> Vec<Div> {
     ));
     let effort = server.default_effort.as_deref();
     let at = EFFORTS.iter().position(|(id, ..)| Some(*id) == effort);
-    let steps = EFFORTS
-        .iter()
-        .map(|(_, name, description)| GaugeStep {
-            name: (*name).into(),
-            description: (*description).into(),
-        })
-        .collect();
+    let steps = EFFORTS.iter().map(|(id, ..)| effort_step(id)).collect();
     let pick = settings.effort.pending.is_none().then(|| {
         Rc::new(cx.listener(|this, &i: &Option<usize>, _, cx| {
             this.set_default(Section::Effort, i.map(|i| EFFORTS[i].0), cx);
         })) as PickOrOwn
     });
-    let own = "working server の Claude Code の設定（effortLevel）のまま起動します。".into();
+    let own = i18n::text("settings-claude-effort-own").into();
     shown.push(card(
         (Section::Effort as usize).to_string(),
         "Effort".into(),
-        Some(
-            concat!(
-                "新しく起動する Claude Code のセッションの Effort です。モデルにその Effort が無いときは、",
-                "そのモデルにある近い Effort で起動します。開き直し・フォークには使いません。どの端末でも同じです。"
-            )
-            .into(),
-        ),
+        Some(i18n::text("settings-claude-effort-description").into()),
         None,
         notes(error(settings.effort.error.as_ref())),
         Some(effort_tabs(
@@ -1620,14 +1583,14 @@ fn agent_cards(page: &Page, agent: &'static str, cx: &Context<Root>) -> Vec<Div>
         .chain(models.iter().map(|m| Some(m.id.clone())))
         .collect();
     let cards = std::iter::once(ModelCard {
-        name: "既定".into(),
-        description: Some(format!("working server の {name} の設定のまま")),
+        name: i18n::text("common-default").into(),
+        description: Some(as_set_in(agent)),
         disabled: false,
         toggles: false,
     })
     .chain(unlisted.map(|id| ModelCard {
         name: id.to_owned(),
-        description: Some("一覧にありません".into()),
+        description: Some(i18n::text("settings-model-not-listed").into()),
         disabled: false,
         toggles: false,
     }))
@@ -1645,20 +1608,15 @@ fn agent_cards(page: &Page, agent: &'static str, cx: &Context<Root>) -> Vec<Div>
         });
         Rc::new(move |i, window: &mut Window, cx: &mut App| listener(&i, window, cx)) as PickCard
     });
-    let how = if model::adjusts_effort(agent) {
-        format!("working server の {name} に無いモデルは使わずに起動し、そのモデルに無い Effort は近いものに寄せて、")
+    let description = if model::adjusts_effort(agent) {
+        "settings-agent-model-description-near"
     } else {
-        format!("working server の {name} に無いモデルや Effort は使わずに起動し、")
+        "settings-agent-model-description"
     };
     shown.push(card(
         (section as usize).to_string(),
-        "モデル".into(),
-        Some(
-            format!(
-                "新しく起動する {name} のセッション（画面、プラグイン、gasho-daemon session launch）のモデルと Effort です。{how}そのことを画面に出します。開き直し・フォークには使いません。どの端末でも同じです。"
-            )
-            .into(),
-        ),
+        i18n::text("common-model").into(),
+        Some(i18n::text_with(description, [("agent", name.into())]).into()),
         None,
         notes(error(change.error.as_ref())),
         Some(
@@ -1666,14 +1624,14 @@ fn agent_cards(page: &Page, agent: &'static str, cx: &Context<Root>) -> Vec<Div>
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(
-                    model_cards(id, cards, at, pick, page, cx)
-                        .debug_selector(move || format!("{id}-field")),
-                )
+                .child(model_cards(id, cards, at, pick, page, cx).debug_selector(move || format!("{id}-field")))
                 .when(models.is_empty(), |b| {
-                    b.child(div().tw_text_xs().text_color(MUTED_FG()).child(format!(
-                        "{name} のセッションを開くと、{name} のモデルの一覧から選べます。"
-                    )))
+                    b.child(
+                        div()
+                            .tw_text_xs()
+                            .text_color(MUTED_FG())
+                            .child(i18n::text_with("settings-no-models-yet", [("agent", name.into())])),
+                    )
                 }),
         ),
         settings,
@@ -1696,7 +1654,10 @@ fn agent_cards(page: &Page, agent: &'static str, cx: &Context<Root>) -> Vec<Div>
                         .debug_selector(move || format!("{agent}-no-effort"))
                         .tw_text_xs()
                         .text_color(MUTED_FG())
-                        .child(format!("{} には Effort がありません。", model.name)),
+                        .child(i18n::text_with(
+                            "settings-model-without-effort",
+                            [("model", model.name.as_str().into())],
+                        )),
                 )
             });
         shown.push(card(
@@ -1930,8 +1891,8 @@ fn heading_name_stop(id: &str) -> String {
 fn heading_button(
     id: impl Into<gpui::ElementId>,
     glyph: &'static str,
-    label: Option<&'static str>,
-    title: Option<&'static str>,
+    label: Option<SharedString>,
+    title: Option<SharedString>,
     secondary: bool,
     act: Option<impl Fn(&mut Window, &mut App) + 'static>,
     stop: String,
@@ -1988,7 +1949,7 @@ fn heading_button(
 }
 
 /// The field of a heading's name, which takes no more than its `maxLength` (gasho-web's `HeadingSettingsSection`).
-pub(super) fn heading_field(placeholder: &'static str, cx: &mut Context<TextInput>) -> TextInput {
+pub(super) fn heading_field(placeholder: impl Into<Placeholder>, cx: &mut Context<TextInput>) -> TextInput {
     TextInput::new(false, "", placeholder, cx)
         .field()
         .tab_stop()
@@ -2068,7 +2029,7 @@ fn heading_list(
                 ("heading-up", i),
                 "arrow-up",
                 None,
-                Some("上へ"),
+                Some(i18n::text("settings-move-up").into()),
                 false,
                 (i > 0).then(|| act(cx, move |this, _, cx| this.move_heading(&up, -1, cx))),
                 key("up"),
@@ -2079,7 +2040,7 @@ fn heading_list(
                 ("heading-down", i),
                 "arrow-down",
                 None,
-                Some("下へ"),
+                Some(i18n::text("settings-move-down").into()),
                 false,
                 (i + 1 < count).then(|| act(cx, move |this, _, cx| this.move_heading(&down, 1, cx))),
                 key("down"),
@@ -2089,7 +2050,7 @@ fn heading_list(
             .child(heading_button(
                 ("heading-remove", i),
                 "trash-2",
-                Some("消す"),
+                Some(i18n::text("settings-headings-delete").into()),
                 None,
                 false,
                 Some(act(cx, move |this, _, cx| this.remove_heading(&remove, cx))),
@@ -2106,7 +2067,7 @@ fn heading_list(
             div()
                 .tw_text_xs()
                 .text_color(MUTED_FG())
-                .child("見出しはありません。どの worktree も「その他」に並びます。")
+                .child(i18n::text("settings-headings-none"))
         } else {
             div()
                 .flex()
@@ -2129,7 +2090,7 @@ fn heading_list(
                 .child(heading_button(
                     "heading-add",
                     "plus",
-                    Some("見出しを足す"),
+                    Some(i18n::text("settings-headings-add").into()),
                     None,
                     true,
                     typed.then(|| act(cx, |this, _, cx| this.add_heading(cx))),
@@ -2170,7 +2131,7 @@ fn notify_switch(notify: &config::Notify, settings: &Settings, cx: &Context<Root
     pressable(
         switch("notify-enabled", on, true)
             .debug_selector(|| "notify-enabled".into())
-            .tooltip(tooltip::text("この端末に通知する")),
+            .tooltip(tooltip::text(i18n::text("settings-notify"))),
         &settings.stops.get("notify-enabled", cx),
         BUTTON_KEYS,
         Some(act(cx, move |this, _, cx| this.switch_notify(!on, cx))),
@@ -2182,7 +2143,7 @@ fn ctrl_enter_send_switch(on: bool, settings: &Settings, cx: &Context<Root>) -> 
     pressable(
         switch("ctrl-enter-send", on, true)
             .debug_selector(|| "ctrl-enter-send".into())
-            .tooltip(tooltip::text("Ctrl+Enter で送信する")),
+            .tooltip(tooltip::text(i18n::text("settings-ctrl-enter-send"))),
         &settings.stops.get("ctrl-enter-send", cx),
         BUTTON_KEYS,
         Some(act(cx, move |this, _, cx| this.set_ctrl_enter_send(!on, cx))),
@@ -2196,7 +2157,7 @@ fn notify_choices(notify: &config::Notify, settings: &Settings, cx: &Context<Roo
         return div()
             .tw_text_xs()
             .text_color(MUTED_FG())
-            .child("オンにすると、通知する種類を選べます。");
+            .child(i18n::text("settings-notify-choose"));
     }
     kind_list(notify::KINDS.iter().enumerate().map(|(index, (kind, label, note))| {
         let on = notify.kinds.iter().any(|k| k == kind);
@@ -2262,13 +2223,13 @@ fn kind_list(rows: impl Iterator<Item = AnyElement>) -> Div {
 
 /// A kind of notification, its name over its note, as a row that turns it on and off with the switch put at its end
 /// (gasho-web's `<label className="flex cursor-pointer items-center justify-between gap-3 p-3">` around a `Switch`),
-/// which the keys come to. `list` and `index` name it for the tests.
+/// which the keys come to. `label` and `note` are the ids of their texts, and `list` and `index` name it for the tests.
 #[allow(clippy::too_many_arguments)]
 fn kind_row(
     index: usize,
     list: &'static str,
-    label: &'static str,
-    note: &'static str,
+    label: &str,
+    note: &str,
     on: bool,
     enabled: bool,
     settings: &Settings,
@@ -2288,8 +2249,8 @@ fn kind_row(
                 .flex_1()
                 .min_w_0()
                 .debug_selector(move || format!("{list}-{index}"))
-                .child(div().tw_text_sm().child(label))
-                .child(div().tw_text_xs().text_color(MUTED_FG()).child(note)),
+                .child(div().tw_text_sm().child(i18n::text(label)))
+                .child(div().tw_text_xs().text_color(MUTED_FG()).child(i18n::text(note))),
         )
         .child(switch((list, index), on, enabled).debug_selector(move || format!("{list}-switch-{index}")));
     pressable(
@@ -2312,15 +2273,15 @@ fn toggled_kinds(kinds: &[String], kind: &str, on: bool) -> Vec<String> {
 
 /// The kinds the home shows, as the closed section tells them.
 fn home_kinds_summary(kinds: &[String]) -> String {
-    let shown: Vec<&str> = notify::KINDS
+    let shown: Vec<Cow<str>> = notify::KINDS
         .iter()
         .filter(|(kind, ..)| kinds.iter().any(|k| k == kind))
-        .map(|(_, label, _)| *label)
+        .map(|(_, label, _)| i18n::text(label))
         .collect();
     match shown.len() {
-        0 => "なし".to_owned(),
-        n if n == notify::KINDS.len() => "すべて".to_owned(),
-        _ => shown.join("・"),
+        0 => i18n::text("common-none").into(),
+        n if n == notify::KINDS.len() => i18n::text("common-all").into(),
+        _ => i18n::dotted(shown),
     }
 }
 
@@ -2557,8 +2518,8 @@ fn default_model_name(machines: &[MachineInfo], current: Option<&str>) -> Option
             .filter(|name| !name.is_empty()),
         None => model::MODELS
             .into_iter()
-            .find(|&(id, ..)| id == current && (id != "fable" || offers_fable(machines)))
-            .map(|(_, name, _)| name.to_owned()),
+            .find(|m| m.id == current && (m.id != "fable" || offers_fable(machines)))
+            .map(|m| m.name().into()),
     };
     Some(name.unwrap_or_else(|| current.to_owned()))
 }
@@ -2591,26 +2552,47 @@ fn agent_efforts<'a>(models: &[&'a AgentModel], model: Option<&str>) -> Vec<&'a 
         .collect()
 }
 
-/// The effort levels gasho-web knows beside Claude Code's, with their names and what they do (`OTHER_EFFORTS`,
-/// `components/session-controls.tsx`).
-const OTHER_EFFORTS: [(&str, &str, &str); 3] = [
-    // Qwen Code's none stops its thinking, as Codex's does: not the English "None".
-    ("none", "思考なし", "考えずに答える"),
-    ("minimal", "Minimal", "ほとんど考えずに答える"),
-    ("ultra", "Ultra", "いちばんじっくり考え、作業を自動で分けて進める"),
+/// The effort levels gasho-web knows beside Claude Code's, with their names and the ids of the texts of what they do
+/// (`OTHER_EFFORTS`, `components/session-controls.tsx`).
+const OTHER_EFFORTS: [(&str, &str, &str); 2] = [
+    ("minimal", "Minimal", "settings-effort-minimal-note"),
+    ("ultra", "Ultra", "settings-effort-ultra-note"),
 ];
 
 /// An effort level's name and what it does: as gasho-web names it, or as it is named, saying nothing.
-fn agent_effort(effort: &str) -> (&str, &str) {
+fn agent_effort(effort: &str) -> (Cow<'_, str>, Cow<'static, str>) {
+    // Qwen Code's none stops its thinking, as Codex's does: not the English "None".
+    if effort == "none" {
+        return (
+            i18n::text("settings-effort-none"),
+            i18n::text("settings-effort-none-note"),
+        );
+    }
     EFFORTS
         .iter()
         .chain(&OTHER_EFFORTS)
         .find(|(id, ..)| *id == effort)
-        .map_or((effort, ""), |(_, name, description)| (name, description))
+        .map_or((effort.into(), "".into()), |&(_, name, description)| {
+            (name.into(), i18n::text(description))
+        })
 }
 
-pub(super) fn agent_effort_name(effort: &str) -> &str {
+pub(super) fn agent_effort_name(effort: &str) -> Cow<'_, str> {
     agent_effort(effort).0
+}
+
+/// The effort level `effort` as a tab.
+fn effort_step(effort: &str) -> GaugeStep {
+    let (name, description) = agent_effort(effort);
+    GaugeStep {
+        name: name.into_owned().into(),
+        description: description.into(),
+    }
+}
+
+/// What 「既定」 among the models of `agent` says it does.
+fn as_set_in(agent: &str) -> String {
+    i18n::text_with("settings-model-own", [("agent", agent_name(agent).into())])
 }
 
 /// Why a saved default of `agent` will not be used as it is (gasho-web's `agentDefaultProblems`, `lib/agents.ts`):
@@ -2624,8 +2606,9 @@ fn agent_default_problems(agent: &str, models: &[&AgentModel], saved: Option<&Ag
     let listed = models.iter().find(|m| Some(m.id.as_str()) == saved.model.as_deref());
     let mut problems = Vec::new();
     if let Some(model) = saved.model.as_deref().filter(|_| listed.is_none()) {
-        problems.push(format!(
-            "既定のモデル「{model}」は、どの working server の {name} の一覧にもありません。起動では使わず、{name} の既定のモデルで始めます。"
+        problems.push(i18n::text_with(
+            "settings-default-model-gone",
+            [("model", model.into()), ("agent", name.into())],
         ));
     }
     let Some(effort) = saved
@@ -2638,18 +2621,26 @@ fn agent_default_problems(agent: &str, models: &[&AgentModel], saved: Option<&Ag
     // Antigravity's and Qwen Code's gasho-daemon moves an effort level the model does not have to a near one it has.
     let adjusts = model::adjusts_effort(agent);
     problems.push(match listed {
-        Some(model) if adjusts && model.efforts.is_empty() => format!(
-            "{} には Effort がありません。既定の Effort「{effort}」は使わずに起動します。",
-            model.name
+        Some(model) if adjusts && model.efforts.is_empty() => i18n::text_with(
+            "settings-default-effort-without",
+            [("model", model.name.as_str().into()), ("effort", effort.into())],
         ),
-        Some(model) if adjusts && agent_efforts(models, None).contains(&effort) => format!(
-            "既定の Effort「{effort}」は、{0} にはありません。起動では、{0} の近い Effort に寄せます。",
-            model.name
+        Some(model) if adjusts && agent_efforts(models, None).contains(&effort) => i18n::text_with(
+            "settings-default-effort-near",
+            [("model", model.name.as_str().into()), ("effort", effort.into())],
         ),
-        _ => {
-            let on = listed.map_or_else(|| format!("{name} のどのモデルでも"), |m| format!("{} では", m.name));
-            format!("既定の Effort「{effort}」は、{on}選べません。起動では使わず、{name} の既定の Effort で始めます。")
-        }
+        Some(model) => i18n::text_with(
+            "settings-default-effort-not-on-model",
+            [
+                ("model", model.name.as_str().into()),
+                ("effort", effort.into()),
+                ("agent", name.into()),
+            ],
+        ),
+        None => i18n::text_with(
+            "settings-default-effort-not-on-any",
+            [("effort", effort.into()), ("agent", name.into())],
+        ),
     });
     problems
 }
@@ -2673,7 +2664,7 @@ fn effort_tabs(
         .and_then(|at| steps.get(at))
         .map_or(own, |step| step.description.clone());
     let (count, picked) = (steps.len() + 1, at.map_or(0, |at| at + 1));
-    let tabs = std::iter::once("既定".into())
+    let tabs = std::iter::once(i18n::text("common-default").into())
         .chain(steps.into_iter().map(|step| step.name))
         .collect();
     let pick = pick.map(|pick| {
@@ -2718,18 +2709,8 @@ fn agent_effort_picker(
     focus: &Stops,
     cx: &Context<Root>,
 ) -> Div {
-    let name = agent_name(agent);
     let at = steps.iter().position(|&id| Some(id) == effort);
-    let gauge_steps = steps
-        .iter()
-        .map(|&id| {
-            let (name, description) = agent_effort(id);
-            GaugeStep {
-                name: name.to_owned().into(),
-                description: description.to_owned().into(),
-            }
-        })
-        .collect();
+    let gauge_steps = steps.iter().map(|id| effort_step(id)).collect();
     let ids: Vec<String> = steps.iter().map(|&id| id.to_owned()).collect();
     let pick = change.pending.is_none().then(|| {
         Rc::new(cx.listener(move |this, &i: &Option<usize>, _, cx| {
@@ -2737,7 +2718,7 @@ fn agent_effort_picker(
             this.set_agent_default(agent, AgentDefaultField::Effort, effort, cx);
         })) as PickOrOwn
     });
-    let own = format!("{name} の設定のまま起動します。").into();
+    let own = i18n::text_with("settings-agent-effort-own", [("agent", agent_name(agent).into())]).into();
     let focus = focus.get(format!("{agent}-effort-tabs"), cx);
     effort_tabs("agent-effort", gauge_steps, at, own, pick, &focus)
 }
@@ -2752,8 +2733,6 @@ struct VersionRow {
     newer: Option<(String, bool)>,
 }
 
-const UNKNOWN: &str = "不明";
-
 /// The versions running now (gasho-web's `versionRows`): the Gasho server with its commit, this app's build, the plugin
 /// API, and each working server's gasho-daemon with its plugin API and whether it is offline. A newer version published
 /// takes its row to the updates of the 端末 screen.
@@ -2765,10 +2744,11 @@ fn version_rows(live: &Live) -> Vec<VersionRow> {
         (bulk_update::version_key(published) > bulk_update::version_key(running))
             .then(|| (published.to_owned(), can.is_some()))
     };
+    let unknown = || i18n::text("common-unknown").into_owned();
     let hub_version = server.map(|s| s.version.as_str()).filter(|v| !v.is_empty());
     let hub = VersionRow {
-        label: "Gasho サーバー（gasho-hub）".into(),
-        value: hub_version.unwrap_or(UNKNOWN).into(),
+        label: i18n::text("settings-versions-hub").into(),
+        value: hub_version.map_or_else(unknown, str::to_owned),
         details: server
             .and_then(|s| s.commit.as_deref())
             .map(|commit| format!("commit {commit}"))
@@ -2782,16 +2762,14 @@ fn version_rows(live: &Live) -> Vec<VersionRow> {
     };
     // gasho-web's 「画面のビルド」 is its own build; this app's is its version.
     let build = VersionRow {
-        label: "画面のビルド".into(),
+        label: i18n::text("settings-versions-build").into(),
         value: format!("gasho-gpui {}", env!("CARGO_PKG_VERSION")),
         details: vec![],
         newer: None,
     };
     let plugin_api = VersionRow {
-        label: "プラグインの API".into(),
-        value: server
-            .and_then(|s| s.plugin_api.clone())
-            .unwrap_or_else(|| UNKNOWN.into()),
+        label: i18n::text("settings-versions-plugin-api").into(),
+        value: server.and_then(|s| s.plugin_api.clone()).unwrap_or_else(unknown),
         details: vec![],
         newer: None,
     };
@@ -2799,14 +2777,14 @@ fn version_rows(live: &Live) -> Vec<VersionRow> {
         .into_iter()
         .chain(live.machines.list.iter().map(|m| {
             VersionRow {
-                label: format!("gasho-daemon（{}）", m.name),
-                value: m.daemon_version.clone().unwrap_or_else(|| UNKNOWN.into()),
+                label: i18n::text_with("settings-versions-daemon", [("name", m.name.as_str().into())]),
+                value: m.daemon_version.clone().unwrap_or_else(unknown),
                 details: m
                     .plugin_api
                     .as_ref()
-                    .map(|api| format!("プラグインの API {api}"))
+                    .map(|api| i18n::text_with("settings-versions-plugin-api-of", [("version", api.into())]))
                     .into_iter()
-                    .chain((!m.connected).then(|| "オフライン".to_owned()))
+                    .chain((!m.connected).then(|| i18n::text("common-offline").into()))
                     .collect(),
                 newer: newer(
                     m.daemon_version.as_deref(),
@@ -2822,12 +2800,15 @@ fn version_rows(live: &Live) -> Vec<VersionRow> {
 fn versions_text(rows: &[VersionRow]) -> String {
     rows.iter()
         .map(|row| {
-            let details = if row.details.is_empty() {
-                String::new()
-            } else {
-                format!("（{}）", row.details.join("・"))
-            };
-            format!("{}: {}{details}", row.label, row.value)
+            let version = format!("{}: {}", row.label, row.value);
+            if row.details.is_empty() {
+                return version;
+            }
+            let details = i18n::dotted(&row.details);
+            i18n::text_with(
+                "settings-versions-line",
+                [("version", version.into()), ("details", details.into())],
+            )
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -2858,9 +2839,9 @@ fn copy_button(text: String, copied: bool, settings: &Settings, cx: &Context<Roo
             Spring::SNAPPY,
             move |label, along| {
                 let (glyph, words, color) = if copied {
-                    ("check", "コピーしました", rgb(EMERALD))
+                    ("check", "settings-versions-copied", rgb(EMERALD))
                 } else {
-                    ("copy", "バージョンをコピー", FOREGROUND())
+                    ("copy", "settings-versions-copy", FOREGROUND())
                 };
                 let shown = if copied { along } else { 1. - along };
                 label
@@ -2870,7 +2851,7 @@ fn copy_button(text: String, copied: bool, settings: &Settings, cx: &Context<Roo
                     .gap(px(6.))
                     .text_color(rgb(color))
                     .child(icon(glyph, 14., rgb(color)))
-                    .child(words)
+                    .child(i18n::text(words))
             },
         ));
     pressable(
@@ -2929,9 +2910,9 @@ fn versions(live: &Live, settings: &Settings, cx: &Context<Root>) -> Div {
                     )
                     .children(row.newer.map(|(version, updatable)| {
                         let (tone, words) = if updatable {
-                            (Tone::Success, format!("{version} に更新できます"))
+                            (Tone::Success, "settings-versions-update")
                         } else {
-                            (Tone::Neutral, format!("{version} が公開されています"))
+                            (Tone::Neutral, "settings-versions-newer")
                         };
                         pressable(
                             div()
@@ -2940,12 +2921,12 @@ fn versions(live: &Live, settings: &Settings, cx: &Context<Root>) -> Div {
                                 .flex_none()
                                 .rounded_full()
                                 .cursor_pointer()
-                                .tooltip(tooltip::text("端末の画面の、更新の欄を開きます"))
+                                .tooltip(tooltip::text(i18n::text("settings-versions-open-updates")))
                                 .child(badge(
                                     ("version-newer-badge", i),
                                     tone,
                                     Some(Ping::Still),
-                                    words.into(),
+                                    i18n::text_with(words, [("version", version.into())]).into(),
                                     None,
                                 )),
                             &settings.stops.get(format!("version-newer-{i}"), cx),
@@ -3040,6 +3021,7 @@ mod tests {
             ]
         );
         let efforts: Vec<_> = EFFORTS.iter().map(|(id, ..)| agent_effort(id)).collect();
+        let efforts: Vec<_> = efforts.iter().map(|(name, note)| (&**name, &**note)).collect();
         assert_eq!(
             efforts,
             [
@@ -3434,7 +3416,7 @@ mod tests {
                 assert_eq!(shown(root), ["permission", "idle"]);
                 assert_eq!(
                     root.settings.home_kinds.error.as_ref().map(SharedString::as_str),
-                    Some(RESULT_LOST)
+                    Some(&*result_lost())
                 );
 
                 if let Screen::Connected(live) = &mut root.screen
@@ -3530,7 +3512,7 @@ mod tests {
                 root.set_home_kind("permission", true, cx);
                 assert_eq!(
                     root.settings.home_kinds.error.as_ref().map(SharedString::as_str),
-                    Some(gasho_gpui::state::NOT_CONNECTED)
+                    Some(&*gasho_gpui::state::not_connected())
                 );
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
@@ -3547,7 +3529,7 @@ mod tests {
 
         for change in [&settings.model, &settings.effort] {
             assert!(change.pending.is_none());
-            assert_eq!(change.error.as_ref().map(SharedString::as_str), Some(RESULT_LOST));
+            assert_eq!(change.error.as_ref().map(SharedString::as_str), Some(&*result_lost()));
         }
         assert!(!settings.timeout("model"));
         assert!(!settings.timeout("effort"));

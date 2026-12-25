@@ -2,26 +2,29 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
+use std::borrow::Cow;
+
 use gasho_gpui_just_chat::JustChat;
 
+use crate::i18n;
 use crate::plugin::{PluginDaemonState, PluginInfo, installed_builtin};
 use crate::state::{MachineInfo, SessionProfile};
 
 /// Whether this working server can serve Just Chat, with a reason to show when it cannot.
-pub fn chat_availability<'a>(plugins: &'a [PluginInfo], machine: &MachineInfo) -> Result<(), &'a str> {
+pub fn chat_availability<'a>(plugins: &'a [PluginInfo], machine: &MachineInfo) -> Result<(), Cow<'a, str>> {
     let plugin = installed_builtin(plugins, JustChat::ID, JustChat::API)?;
     if !machine.connected {
-        return Err("working server がオフラインです。");
+        return Err(i18n::text("common-working-server-offline"));
     }
     if !machine.profiles.contains(&SessionProfile::Chat) {
-        return Err("この gasho-daemon はチャットを起動できません。");
+        return Err(i18n::text("chat-daemon-cannot"));
     }
-    const DAEMON_NOT_RUNNING: &str = "Just Chat の daemon の部分が動いていません。";
-    match plugin.daemon.get(&machine.id) {
-        Some(daemon) if daemon.state == PluginDaemonState::Running => Ok(()),
-        Some(daemon) => Err(daemon.error.as_deref().unwrap_or(DAEMON_NOT_RUNNING)),
-        None => Err(DAEMON_NOT_RUNNING),
+    let daemon = plugin.daemon.get(&machine.id);
+    if daemon.is_some_and(|daemon| daemon.state == PluginDaemonState::Running) {
+        return Ok(());
     }
+    let error = daemon.and_then(|daemon| daemon.error.as_deref());
+    Err(error.map_or_else(|| i18n::text("chat-part-stopped"), Cow::Borrowed))
 }
 
 #[cfg(test)]
@@ -65,7 +68,7 @@ mod tests {
         plugin.id = "another-plugin".into();
         assert_eq!(
             chat_availability(&[plugin], &machine()),
-            Err("プラグインがインストールされていません。")
+            Err("プラグインがインストールされていません。".into())
         );
     }
 
@@ -73,7 +76,10 @@ mod tests {
     fn disabled_just_chat_is_unavailable() {
         let mut plugin = just_chat(PluginDaemonState::Running);
         plugin.enabled = false;
-        assert_eq!(chat_availability(&[plugin], &machine()), Err("プラグインが無効です。"));
+        assert_eq!(
+            chat_availability(&[plugin], &machine()),
+            Err("プラグインが無効です。".into())
+        );
     }
 
     #[test]
@@ -82,7 +88,7 @@ mod tests {
         plugin.manifest.api = "1.24".into();
         assert_eq!(
             chat_availability(&[plugin], &machine()),
-            Err("このバージョンのプラグイン API に対応していません。")
+            Err("このバージョンのプラグイン API に対応していません。".into())
         );
     }
 
@@ -98,14 +104,14 @@ mod tests {
         ] {
             assert_eq!(
                 chat_availability(&[just_chat(state)], &machine()),
-                Err("Just Chat の daemon の部分が動いていません。")
+                Err("Just Chat の daemon の部分が動いていません。".into())
             );
         }
         let mut other = machine();
         other.id = "another-server".into();
         assert_eq!(
             chat_availability(&[just_chat(PluginDaemonState::Running)], &other),
-            Err("Just Chat の daemon の部分が動いていません。")
+            Err("Just Chat の daemon の部分が動いていません。".into())
         );
     }
 
@@ -115,7 +121,7 @@ mod tests {
         machine.connected = false;
         assert_eq!(
             chat_availability(&[just_chat(PluginDaemonState::Running)], &machine),
-            Err("working server がオフラインです。")
+            Err("working server がオフラインです。".into())
         );
     }
 
@@ -125,7 +131,7 @@ mod tests {
         machine.profiles.clear();
         assert_eq!(
             chat_availability(&[just_chat(PluginDaemonState::Running)], &machine),
-            Err("この gasho-daemon はチャットを起動できません。")
+            Err("この gasho-daemon はチャットを起動できません。".into())
         );
     }
 

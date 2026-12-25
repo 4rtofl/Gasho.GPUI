@@ -4,10 +4,12 @@
 
 //! Gasho Canary's side of [`super`]: the trial features the screens have, each in a module of its own.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use egpui::SidebarLook;
 use gasho_gpui::config::Config;
+use gasho_gpui::i18n;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
 use gasho_gpui::state::{MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
@@ -80,7 +82,9 @@ pub(in crate::ui) fn sends_later(detail: &Detail) -> bool {
 
 /// Where the clone's screen says a repository it could not register can be (add-repo, 4rtofl/Gasho.Epic#1225, as are
 /// those that follow).
-pub(in crate::ui) const REGISTER_HINT: &str = "サイドバーの「リポジトリを追加」から、このフォルダーを登録できます。";
+pub(in crate::ui) fn register_hint() -> Cow<'static, str> {
+    i18n::text("app-register-folder-in-panel")
+}
 
 /// The button beside the worktrees' title that brings a repository in: 「リポジトリを追加」, with its panel. `ordered`: the
 /// button that puts the order back is at its right.

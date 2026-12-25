@@ -11,6 +11,7 @@
 use crate::ui::theme::rgb;
 use crate::ui::touch::ScrollsDown as _;
 
+use gasho_gpui::i18n;
 use gasho_gpui::motion::{self, Ping, Tween};
 use gasho_gpui::state::SessionAwaiting;
 use gasho_gpui::work_steps::{self, StepsProgress, WorkStep, WorkStepStatus};
@@ -43,7 +44,7 @@ const MARK: f32 = 20.;
 /// What the card's header says while the agent waits (`waitingLabel`): 「作業中 · 18:44 から」, from when it said it
 /// waits.
 pub(super) fn label(awaiting: &SessionAwaiting, clock: &Clock) -> String {
-    format!("作業中 · {} から", clock.time_of_day(awaiting.at))
+    i18n::text_with("turns-working-since", [("time", clock.time_of_day(awaiting.at).into())])
 }
 
 /// How far the card and the steps go out at the right of the column in a pages' box `width` wide
@@ -168,7 +169,7 @@ fn aside(
                         .text_size(chat_px(13., scale))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(FOREGROUND())
-                        .child("作業工程"),
+                        .child(i18n::text("turns-waiting-steps")),
                 )
                 .child(progress_words(work_steps::steps_progress(steps), scale)),
         )
@@ -250,7 +251,10 @@ fn line(
                         .text_size(chat_px(12., scale))
                         .text_color(MUTED_FG())
                         .tabular_nums()
-                        .child(format!("作業工程 {} / {}", progress.at, progress.of)),
+                        .child(i18n::text_with(
+                            "turns-waiting-steps-at",
+                            [("step", i18n::plain(progress.at)), ("steps", i18n::plain(progress.of))],
+                        )),
                 )
                 .child(
                     div()
@@ -371,7 +375,7 @@ fn list(
 /// What the agent waits for and what it does then, under the step now (`data-waiting-for`).
 fn awaited(awaiting: &SessionAwaiting, scale: f32) -> gpui::Div {
     // `text-blue-700 dark:text-blue-300`.
-    let term = |words: &'static str| div().text_color(rgb(BLUE_300)).child(words);
+    let term = |id: &str| div().text_color(rgb(BLUE_300)).child(i18n::text(id));
     let what = |words: &str| div().text_color(FOREGROUND()).child(words.to_owned());
     div()
         .debug_selector(|| "waiting-for".into())
@@ -380,9 +384,9 @@ fn awaited(awaiting: &SessionAwaiting, scale: f32) -> gpui::Div {
         .flex_col()
         .text_size(chat_px(12., scale))
         .line_height(relative(1.625))
-        .child(term("待っているもの"))
+        .child(term("turns-awaiting-what"))
         .child(what(&awaiting.waits_for))
-        .child(term("終わったら").mt(px(2.)))
+        .child(term("turns-awaiting-then").mt(px(2.)))
         .child(what(&awaiting.then))
 }
 

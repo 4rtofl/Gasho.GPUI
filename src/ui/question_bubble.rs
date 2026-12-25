@@ -20,6 +20,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use egpui::motion::{self, Transition};
+use gasho_gpui::i18n;
 use gasho_gpui::motion::{Spring, Tween, ease};
 use gasho_gpui::question_bubbles::QuestionBubbles;
 use gpui::{
@@ -273,7 +274,7 @@ fn face(selector: String, look: Look, arrow: Rc<Cell<Arrow>>) -> Div {
         .text_color(rgb(0xffffff))
         .shadow(TwShadow::Xl.layers())
         .opacity(look.opacity)
-        .child("✋質問")
+        .child(i18n::text("composer-question-bubble"))
         .child(bubble::pointer(k, arrow))
 }
 

@@ -7,6 +7,7 @@
 //! it and cuts it into 15-minute slots by the [`Clock`] where the app runs.
 
 use crate::dashboard::civil_from_days;
+use crate::i18n::{self, dates};
 use crate::state::{CodexLimitWindow, SessionInfo};
 
 /// How long a slot of the picker is, in ms.
@@ -123,7 +124,19 @@ pub fn month_weeks(day: i64) -> Vec<[Option<i64>; 7]> {
 pub fn send_at_label(at: i64, clock: Clock) -> String {
     let (_, month, day) = civil_from_days(day_of(at, clock));
     let (hour, minute) = time_of_day(at, clock);
-    format!("{month}月{day}日 {hour}時{minute:02}分")
+    i18n::text_with(
+        "composer-schedule-at",
+        [
+            ("date", dates::month_day(month, day).into()),
+            ("hour", i18n::plain(hour)),
+            ("minute", format!("{minute:02}").into()),
+        ],
+    )
+}
+
+/// 「12月18日 9時00分に送信」: that a message is sent at `at`.
+pub fn sends_at_label(at: i64, clock: Clock) -> String {
+    i18n::text_with("composer-schedule-sends", [("time", send_at_label(at, clock).into())])
 }
 
 /// "9:00" of a slot on the clock.

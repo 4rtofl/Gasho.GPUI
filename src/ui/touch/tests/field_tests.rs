@@ -23,7 +23,7 @@ pub(super) fn assert_typed_in_view(cx: &mut VisualTestContext) {
 fn refusing(app: &mut TestAppContext, touch: bool) -> (Entity<Root>, &mut VisualTestContext) {
     let (root, cx) = registering(app, touch, None);
     root.update(cx, |root, cx| {
-        root.message = Some(SHUT_OUT.into());
+        root.message = Some(gasho_gpui::i18n::text(SHUT_OUT).into());
         cx.notify();
     });
     settle(&root, cx);

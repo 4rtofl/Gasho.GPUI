@@ -17,6 +17,7 @@ use egpui::{
     SpotlightSearchBar, SpotlightSearchHeading, SpotlightSearchHighlight, SpotlightSearchKeys, SpotlightSearchRow,
     SpotlightSearchSpot,
 };
+use gasho_gpui::i18n;
 use gpui::{
     AnyElement, App, Context, Entity, FontWeight, ListAlignment, ListOffset, ListState, MouseButton, Pixels,
     SharedString, Size, deferred, div, prelude::*, px, rgba,
@@ -219,7 +220,10 @@ pub fn render(
             .justify_center()
             .tw_text_sm()
             .text_color(MUTED_FG())
-            .child(format!("「{}」に合うものがありません", input.read(cx).text().trim()))
+            .child(i18n::text_with(
+                "app-palette-none",
+                [("query", input.read(cx).text().trim().into())],
+            ))
             .into_any_element()
     } else {
         // What the list shows, short of its height cap: so many rows are not made to be measured.
@@ -328,10 +332,10 @@ pub fn render(
                 .border_color(border())
                 .tw_text_xs()
                 .text_color(MUTED_FG())
-                .child(keycaps(["↑", "↓"]).label("移動"))
-                .child(keycaps(["↵"]).label("実行"))
+                .child(keycaps(["↑", "↓"]).label(i18n::text("app-palette-move")))
+                .child(keycaps(["↵"]).label(i18n::text("app-palette-run")))
                 .child(div().flex_1())
-                .child(keycaps(shortcut_keys(false, "K")).label("開く・閉じる")),
+                .child(keycaps(shortcut_keys(false, "K")).label(i18n::text("app-palette-toggle"))),
         );
     let width = f32::from(viewport.width);
     let overlay = div()

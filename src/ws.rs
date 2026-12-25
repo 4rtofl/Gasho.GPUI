@@ -13,6 +13,7 @@ use serde::Deserialize;
 
 use crate::hub::{self, Error, ProtocolMismatch};
 use crate::state::{ClientToHub, HubToClient};
+use crate::{i18n, not_shown};
 
 #[cfg(any(target_family = "wasm", test))]
 mod link;
@@ -119,12 +120,12 @@ impl Unreadable {
 
 impl fmt::Display for Unreadable {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let kind = self.kind.as_deref().unwrap_or("type は不明");
-        write!(
+        let kind = self.kind.as_deref().unwrap_or(not_shown!("type は不明"));
+        not_shown!(write!(
             f,
             "Gasho サーバーからのメッセージを読めませんでした（{kind}）: {}",
             self.why
-        )
+        ))
     }
 }
 
@@ -132,7 +133,7 @@ impl fmt::Display for Unreadable {
 /// own, and without the place, so that the same error reads the same in each message.
 fn why(error: &serde_json::Error) -> String {
     if !error.is_data() {
-        return "JSON として読めません".into();
+        return not_shown!("JSON として読めません").into();
     }
     let text = error.to_string();
     let place = format!(" at line {} column {}", error.line(), error.column());
@@ -150,7 +151,7 @@ fn why(error: &serde_json::Error) -> String {
             let found = found.split(['`', '"']).next().unwrap_or_default();
             format!("{}, expected {expected}", found.trim_end())
         }
-        _ => "形が違います".into(),
+        _ => not_shown!("形が違います").into(),
     }
 }
 
@@ -188,7 +189,9 @@ impl Outgoing {
 const PING: &str = r#"{"type":"ping"}"#;
 
 /// Told where nothing came after a ping.
-const SILENT: &str = "gasho-hub が ping に答えません";
+fn silent() -> String {
+    i18n::text("app-ws-ping").into()
+}
 
 /// What `/ws/client` of the gasho-hub at `server` is opened at: the latest operations only, as the instructions are
 /// counted from their times (`sentAt`). An older gasho-hub ignores it and sends those of 48 hours.

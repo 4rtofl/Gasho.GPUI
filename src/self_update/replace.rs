@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use super::place::Place;
 use super::{APPLYING, BACK, HELD, Identity, REPLACE, STARTED, lock, run};
+use crate::not_shown;
 
 /// How long each step may take.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,9 +84,10 @@ pub fn replace(plan: &Path) -> Result<(), String> {
         Ok(Some(held)) => Ok(held),
         Ok(None) => {
             say(BUSY);
-            Err(format!("{} はほかが持っています", path.display()))
+            Err(not_shown!(format!("{} はほかが持っています", path.display())))
         }
-        Err(e) => Err(format!("{} をロックできません: {e}", path.display())),
+        // The app shows what is said before [`READY`]: no words here, since this process does not know its language.
+        Err(e) => Err(format!("{}: {e}", path.display())),
     };
     let _applying = hold(&work.join(APPLYING))?;
     let _installer = place.installer_lock().map(|path| hold(&path)).transpose()?;
@@ -97,25 +99,25 @@ pub fn replace(plan: &Path) -> Result<(), String> {
             break held;
         }
         if from.elapsed() >= plan.limits.leave {
-            return Err("アプリが終わらないので、置き換えませんでした".into());
+            return Err(not_shown!("アプリが終わらないので、置き換えませんでした").into());
         }
         thread::sleep(run::EVERY);
     };
 
     if let Err(e) = put(&plan) {
         open_before(&place, &plan, NOT_PUT);
-        return Err(format!("置き換えられませんでした: {e}"));
+        return Err(not_shown!(format!("置き換えられませんでした: {e}")));
     }
     say("replaced");
     let started = run::on_its_own(&place.program(), [OsStr::new(STARTED), plan.started.as_os_str()])
         .spawn()
-        .map_err(|e| format!("起動できません: {e}"))
+        .map_err(|e| not_shown!(format!("起動できません: {e}")))
         .and_then(|mut child| watch(&mut child, &plan).inspect_err(|_| run::end(&mut child)));
     if let Err(why) = started {
         let back = take_back(&plan);
         open_before(&place, &plan, NOT_STARTED);
-        back.map_err(|e| format!("{why}。前の版も戻せませんでした: {e}"))?;
-        return Err(format!("{why}。前の版に戻しました"));
+        back.map_err(|e| not_shown!(format!("{why}。前の版も戻せませんでした: {e}")))?;
+        return Err(not_shown!(format!("{why}。前の版に戻しました")));
     }
     settle(&place, &plan);
     say("done");
@@ -133,7 +135,10 @@ fn put(plan: &Plan) -> io::Result<()> {
     run::patiently(|| fs::rename(&plan.target, &plan.old))?;
     run::patiently(|| fs::rename(&plan.new, &plan.target)).inspect_err(|_| {
         if let Err(e) = run::patiently(|| fs::rename(&plan.old, &plan.target)) {
-            say(&format!("前の版は {} に残っています: {e}", plan.old.display()));
+            say(&not_shown!(format!(
+                "前の版は {} に残っています: {e}",
+                plan.old.display()
+            )));
         }
     })
 }
@@ -146,7 +151,7 @@ fn take_back(plan: &Plan) -> io::Result<()> {
 
 fn open_before(place: &Place, plan: &Plan, why: &str) {
     if let Err(e) = run::on_its_own(&place.program(), [BACK, &plan.to.version, why]).spawn() {
-        say(&format!("前の版を開けません: {e}"));
+        say(&not_shown!(format!("前の版を開けません: {e}")));
     }
 }
 
@@ -162,19 +167,21 @@ fn watch(child: &mut Child, plan: &Plan) -> Result<(), String> {
                 .and_then(|said| serde_json::from_slice::<Identity>(&said).ok())
         {
             if said != plan.to {
-                return Err(format!("{} {} が起動しました", said.app, said.version));
+                return Err(not_shown!(format!("{} {} が起動しました", said.app, said.version)));
             }
             opened = Some(Instant::now());
         }
         match child.try_wait() {
             Ok(None) => {}
             Ok(Some(status)) if opened.is_some() && status.success() => return Ok(()),
-            Ok(Some(status)) => return Err(format!("新しい版が終わりました（{status}）")),
-            Err(e) => return Err(format!("新しい版を見られません: {e}")),
+            Ok(Some(status)) => return Err(not_shown!(format!("新しい版が終わりました（{status}）"))),
+            Err(e) => return Err(not_shown!(format!("新しい版を見られません: {e}"))),
         }
         match opened {
             Some(at) if at.elapsed() >= plan.limits.settle => return Ok(()),
-            None if from.elapsed() >= plan.limits.start => return Err("新しい版が起動を知らせません".into()),
+            None if from.elapsed() >= plan.limits.start => {
+                return Err(not_shown!("新しい版が起動を知らせません").into());
+            }
             _ => thread::sleep(run::EVERY),
         }
     }
@@ -189,7 +196,7 @@ fn settle(place: &Place, plan: &Plan) {
     if version.is_file()
         && let Err(e) = fs::write(&version, format!("{}\n", plan.to.version))
     {
-        say(&format!("{} を書けません: {e}", version.display()));
+        say(&not_shown!(format!("{} を書けません: {e}", version.display())));
     }
     let (new, there) = (plan.new.with_file_name("licenses"), place.folder().join("licenses"));
     if there.is_dir()

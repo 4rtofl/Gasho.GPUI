@@ -12,8 +12,8 @@
 
 use gasho_gpui::plugin::{PartKind, PluginInfo};
 use gasho_gpui::plugin_views::{
-    AnswerPick, AppTries, Events, NO_PART, Renders, ScreenAction, Source, ViewAttachment, ViewFor, ViewKey, ViewOpen,
-    ViewParts, contributed, no_part, slot, sources,
+    AnswerPick, AppTries, Events, Renders, ScreenAction, Source, ViewAttachment, ViewFor, ViewKey, ViewOpen, ViewParts,
+    contributed, no_part, no_part_runs, slot, sources,
 };
 use gasho_gpui::state::MachineInfo;
 use serde_json::{Value, json};
@@ -197,7 +197,7 @@ fn a_session_s_view_is_drawn_on_its_own_working_server_alone() {
     assert!(why(&elsewhere, &machines(), Some("m1")).starts_with("m1 で"));
     // Of no working server's, none runs it.
     let nowhere = by_daemon(json!({}));
-    assert_eq!(why(&nowhere, &machines(), None), NO_PART);
+    assert_eq!(why(&nowhere, &machines(), None), no_part_runs());
 }
 
 /// 4rtofl/Gasho.GPUI#846 の完了の条件 6：描き直しを待つあいだに何度頼まれても、頼み直しは 1 回だけ。

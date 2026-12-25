@@ -9,7 +9,7 @@
 // Gasho Canary's alone, as the trial feature wasm-plugins is (docs/canary.md).
 #![cfg(feature = "canary")]
 
-use gasho_gpui::plugin_tree::{BAD_TREE, Drawn, PARTS, Part, TimeFormat, Tree, UNKNOWN_PART, ViewState, drawn, event};
+use gasho_gpui::plugin_tree::{Drawn, PARTS, Part, TimeFormat, Tree, ViewState, bad_tree, drawn, event, unknown_part};
 use serde_json::{Value, json};
 
 fn node(tag: &str, val: Value) -> Value {
@@ -260,17 +260,17 @@ fn an_unknown_part_says_it_cannot_be_shown() {
     assert_eq!(t.nodes[0].part, Part::Unknown("hologram".into()));
     assert_eq!(
         outline(&t, &ViewState::default()),
-        vec![("stack", vec![]), ("unknown", s(&[UNKNOWN_PART]))]
+        vec![("stack", vec![]), ("unknown", s(&[&unknown_part()]))]
     );
-    assert_eq!(UNKNOWN_PART, "この部品は、この版の Gasho では出せません");
+    assert_eq!(unknown_part(), "この部品は、この版の Gasho では出せません");
 }
 
 #[test]
 fn a_tree_whose_part_holds_a_later_node_or_one_twice_is_refused() {
     let ahead = json!({"nodes": [column(&[1]), text("a")]});
-    assert_eq!(Tree::from_json(&ahead), Err(BAD_TREE.to_string()));
+    assert_eq!(Tree::from_json(&ahead), Err(bad_tree()));
     let twice = json!({"nodes": [text("a"), column(&[0]), column(&[0, 1])]});
-    assert_eq!(Tree::from_json(&twice), Err(BAD_TREE.to_string()));
+    assert_eq!(Tree::from_json(&twice), Err(bad_tree()));
     assert!(Tree::from_json(&json!({"x": 1})).is_err());
 }
 

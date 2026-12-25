@@ -11,6 +11,7 @@ use egpui::{
     TrafficChannel, TrafficPoint, TrafficRange,
 };
 use gasho_gpui::dashboard::civil_from_days;
+use gasho_gpui::i18n::{self, JAPANESE, dates};
 use gasho_gpui::reply_visual::{Format, MAX_SERIES, Style, currency_digits};
 use gasho_gpui::usage::parse_iso;
 use gpui::{AnyElement, App, SharedString, Window, canvas, div, hsla, prelude::*, px};
@@ -28,8 +29,8 @@ pub(super) const SERIES: [u32; MAX_SERIES] = [
     0x338ced, 0xe76624, 0x00a888, 0xd28e05, 0xe24d8b, 0x0aac23, 0x9887ef, 0xeb6263,
 ];
 
-/// What a chart says when it has nothing to draw.
-const NO_DATA: &str = "データがありません";
+/// The text of a chart that has nothing to draw.
+const NO_DATA: &str = "visuals-no-data";
 
 fn animated(turn: VisualTurn, reduced: bool) -> bool {
     turn != VisualTurn::Past && !reduced
@@ -71,7 +72,7 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
                 } else {
                     DonutChartVariant::Donut
                 })
-                .center_label(spec["centerLabel"].as_str().unwrap_or("合計").to_owned())
+                .center_label(text_or(spec, "centerLabel", "visuals-total"))
                 .format_value(move |n| format.full(total_or_part(n, &numbers)))
                 .size(200.)
                 .animated(animate)
@@ -86,7 +87,7 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
                 .iter()
                 .map(|d| HeatDay::new(text(d, "date"), number(&d["value"])))
                 .collect();
-            let unit = spec["unit"].as_str().unwrap_or("件").to_owned();
+            let unit = text_or(spec, "unit", "visuals-unit");
             let map = heatmap::calendar(id.clone(), data, end, weeks, unit, animate).format(move |n| format.full(n));
             // EGPUI drops weeks that do not fit, including them neither in the cells nor in the total.
             div()
@@ -97,7 +98,7 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
                 .child(
                     div()
                         .debug_selector(|| "heatmap-weeks".into())
-                        .min_w(px(20. + 14. * weeks as f32 - 3.))
+                        .min_w(px(heatmap::label_width() + 14. * weeks as f32 - 3.))
                         .child(heatmap::growing(SharedString::from(format!("{key}-born")), map)),
                 )
                 .into_any_element()
@@ -134,8 +135,8 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
                 .format_tick(move |n| tick.tick(n))
                 .show_legend(series.len() > 1)
                 .labels(|l| {
-                    l.total = "合計".into();
-                    l.empty = NO_DATA.into();
+                    l.total = i18n::text("visuals-total").into();
+                    l.empty = i18n::text(NO_DATA).into();
                 })
                 .lean_labels(true)
                 .animated(animate)
@@ -153,12 +154,12 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
                 .stages(stages)
                 .format_value(move |n| format.full(n))
                 .labels(|l| {
-                    l.conversion = "全体の転換率".into();
-                    l.drop_prefix = "一番大きな抜け：".into();
-                    l.value = "数".into();
-                    l.of_top = "最初から".into();
-                    l.next = "次の段階まで".into();
-                    l.empty = NO_DATA.into();
+                    l.conversion = i18n::text("visuals-conversion").into();
+                    l.drop_prefix = i18n::text("visuals-biggest-drop").into();
+                    l.value = i18n::text("visuals-count").into();
+                    l.of_top = i18n::text("visuals-of-first-stage").into();
+                    l.next = i18n::text("visuals-to-next-stage").into();
+                    l.empty = i18n::text(NO_DATA).into();
                 })
                 // Gasho: a stage larger than the one before it says 「+16%」, not 「−-16%」.
                 .signed_changes(true)
@@ -190,7 +191,7 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
                 .value_size(if md.wide { 40. } else { 36. })
                 .background(BACKGROUND())
                 .ring(alpha(0xffffff, 0x12))
-                .empty_label("データが足りません")
+                .empty_label(i18n::text("visuals-too-little-data"))
                 .show_legend(channels.len() > 1)
                 .animated(animate)
                 .into_any_element()
@@ -205,16 +206,16 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
                 .collect::<Option<_>>()?;
             let chart = InteractiveAreaChart::new(id)
                 .data(data)
-                .title(spec["title"].as_str().unwrap_or("推移").to_owned())
+                .title(text_or(spec, "title", "visuals-trend"))
                 .height(220.)
                 .format(move |n| format.full(n))
                 .format_tick(move |n| tick.tick(n))
                 .format_date(|ms| {
                     let (y, m, d) = day_of(ms);
-                    format!("{y}年{m}月{d}日")
+                    dates::year_month_day(y, m, d)
                 })
                 .format_axis_date(axis_date)
-                .range_prefix("直近 ")
+                .range_prefix(i18n::text("visuals-last-range"))
                 .calendar_ticks(true)
                 .good_when(match spec["goodWhen"].as_str() {
                     Some("down") => AreaGoodWhen::Down,
@@ -243,7 +244,7 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
             };
             Earnings::new(id)
                 .periods(periods)
-                .title(spec["title"].as_str().unwrap_or("収益").to_owned())
+                .title(text_or(spec, "title", "visuals-earnings"))
                 .currency(currency)
                 // A total of 10,000 or more without its fraction digits, as Web writes it.
                 .format_money(move |n, big| {
@@ -253,9 +254,9 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
                     }
                     .full(n)
                 })
-                .total_label("合計")
-                .format_share(|share| format!("全体の {share}"))
-                .point_labels(|i| format!("{i} 点目"), "")
+                .total_label(i18n::text("visuals-total"))
+                .format_share(|share| i18n::text_with("visuals-share-of-total", [("share", share.into())]))
+                .point_labels(|i| i18n::text_with("visuals-point", [("number", i18n::plain(i))]), "")
                 .good_when(if spec["goodWhen"] == "down" {
                     GoodWhen::Down
                 } else {
@@ -305,26 +306,31 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
                 .price_precision(currency_digits(&currency))
                 .currency(currency)
                 .height(280.)
-                .locale(CandlestickLocale::JaJp)
+                .locale(if *i18n::in_use() == JAPANESE {
+                    CandlestickLocale::JaJp
+                } else {
+                    CandlestickLocale::EnUs
+                })
                 .labels(|l| {
-                    l.no_data = "データなし".into();
-                    l.as_of = "{date} 時点".into();
-                    l.as_of_volume = " · 出来高 {volume}".into();
-                    l.waiting = "データを待っています".into();
-                    l.no_readout = "OHLCV のデータがありません".into();
-                    l.open = "始値".into();
-                    l.high = "高値".into();
-                    l.low = "安値".into();
-                    l.close = "終値".into();
-                    l.volume = "出来高".into();
-                    l.loading = "データを読み込んでいます…".into();
-                    l.error = "グラフを描けません".into();
-                    l.empty = NO_DATA.into();
+                    l.no_data = i18n::text("visuals-candles-no-price").into();
+                    // egpui fills the places in as it draws them.
+                    l.as_of = i18n::text_with("visuals-candles-as-of", [("date", "{date}".into())]).into();
+                    l.as_of_volume = i18n::text_with("visuals-candles-volume", [("volume", "{volume}".into())]).into();
+                    l.waiting = i18n::text("visuals-candles-waiting").into();
+                    l.no_readout = i18n::text("visuals-candles-no-readout").into();
+                    l.open = i18n::text("visuals-open").into();
+                    l.high = i18n::text("visuals-high").into();
+                    l.low = i18n::text("visuals-low").into();
+                    l.close = i18n::text("visuals-close").into();
+                    l.volume = i18n::text("visuals-volume").into();
+                    l.loading = i18n::text("visuals-candles-loading").into();
+                    l.error = i18n::text("visuals-candles-error").into();
+                    l.empty = i18n::text(NO_DATA).into();
                     // Web leaves EasyUI's 「Try again」 and the empty chart's sentence in English.
                     l.hints = [
-                        "ホイールで拡大".into(),
-                        "ドラッグで移動".into(),
-                        "ダブルクリックで戻す".into(),
+                        i18n::text("visuals-candles-zoom").into(),
+                        i18n::text("visuals-candles-pan").into(),
+                        i18n::text("visuals-candles-reset").into(),
                     ];
                 })
                 .compact(!md.wide)
@@ -334,10 +340,17 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
             let chart = chart.timeframes(
                 frames
                     .into_iter()
-                    .map(|(label, bars)| CandlestickTimeframe::new(label, bars))
+                    .map(|(label, bars)| match bars {
+                        Some(_) => CandlestickTimeframe::new(label, bars),
+                        None => CandlestickTimeframe::new(i18n::text(ALL_BARS), None),
+                    })
                     .collect(),
             );
-            let chart = if all { chart.default_timeframe(ALL_BARS) } else { chart };
+            let chart = if all {
+                chart.default_timeframe(i18n::text(ALL_BARS))
+            } else {
+                chart
+            };
             // Web's `rounded-[20px] ring-1 ring-[var(--cc-border)]`, over the card's own shadows.
             let ring = egpui::focus::outline(px(20.), 1., 0., alpha(0xffffff, 0x14).into())
                 .debug_selector(|| "candlestick-ring".into());
@@ -407,8 +420,10 @@ fn traffic_range(r: &Value, ids: &[String]) -> Option<TrafficRange> {
 
 /// A traffic card's title and unit, as Web's `TrafficCard` has them when the block does not.
 fn traffic_words(spec: &Value) -> (String, String) {
-    let or = |field, default: &str| spec[field].as_str().unwrap_or(default).to_owned();
-    (or("title", "流入"), or("unit", "件"))
+    (
+        text_or(spec, "title", "visuals-traffic"),
+        text_or(spec, "unit", "visuals-unit"),
+    )
 }
 
 /// The year, month and day of a moment (UTC milliseconds).
@@ -416,19 +431,20 @@ fn day_of(ms: f64) -> (i64, i64, i64) {
     civil_from_days((ms / 86_400_000.).floor() as i64)
 }
 
-/// A tick under an area chart of `len` points as Web writes it with `Intl.DateTimeFormat("ja-JP")`: the weekday for a
-/// week or so, the month and day, or the month alone for many points.
+/// A tick under an area chart of `len` points as Web writes it with `Intl.DateTimeFormat`: the weekday for a week or
+/// so, the month and day, or the month alone for many points.
 fn axis_date(ms: f64, len: usize, narrow: bool) -> String {
     let (_, m, d) = day_of(ms);
     if len <= 10 {
+        // The first of January 1970 was a Thursday.
         let day = (ms / 86_400_000.).floor() as i64;
-        ["木", "金", "土", "日", "月", "火", "水"][day.rem_euclid(7) as usize].to_owned()
+        dates::weekday((day + 4).rem_euclid(7) as usize)
     } else if narrow {
         format!("{m}/{d}")
     } else if len <= 60 {
-        format!("{m}月{d}日")
+        dates::month_day(m, d)
     } else {
-        format!("{m}月")
+        dates::months().into_iter().nth(m as usize - 1).unwrap_or_default()
     }
 }
 
@@ -462,7 +478,7 @@ fn earnings_period(p: &Value) -> Option<EarningsPeriod> {
     let mut period = EarningsPeriod::new(text(p, "id"), text(p, "label"))
         .trend(p["trend"].as_array()?.iter().map(number).collect())
         .sources(sources)
-        .comparison(p["comparison"].as_str().unwrap_or("前の期間と比べて").to_owned());
+        .comparison(text_or(p, "comparison", "visuals-since-previous-period"));
     if let Some(previous) = p["previous"].as_f64() {
         period = period.previous(previous);
     }
@@ -477,11 +493,11 @@ fn earnings_period(p: &Value) -> Option<EarningsPeriod> {
     Some(period)
 }
 
-/// The range of all of a candlestick chart's bars.
-const ALL_BARS: &str = "全期間";
+/// The text of the range of all of a candlestick chart's bars.
+const ALL_BARS: &str = "visuals-candles-all";
 
 /// A candlestick chart's ranges (Web's `CANDLE_FRAMES`, by bars of trading days): those shorter than its `bars`, and
-/// all of them; none when no range is shorter.
+/// all of them ([`ALL_BARS`]); none when no range is shorter.
 fn candle_frames(bars: usize) -> Vec<(&'static str, Option<usize>)> {
     let mut frames: Vec<_> = [("1M", 22), ("3M", 66), ("6M", 132)]
         .into_iter()
@@ -555,6 +571,13 @@ fn text(item: &Value, field: &str) -> String {
     item[field].as_str().unwrap_or_default().to_owned()
 }
 
+/// The text at `field`, or the one `id` in the language the screens are in where the block has none.
+fn text_or(item: &Value, field: &str, id: &str) -> String {
+    item[field]
+        .as_str()
+        .map_or_else(|| i18n::text(id).into(), str::to_owned)
+}
+
 fn number(value: &Value) -> f64 {
     value.as_f64().unwrap_or_default()
 }
@@ -563,7 +586,7 @@ fn trend_labels(s: &Value, count: usize) -> Vec<SharedString> {
     (0..count)
         .map(|i| match s["trendLabels"][i].as_str() {
             Some(label) => label.to_owned().into(),
-            None => format!("{} 番目", i + 1).into(),
+            None => i18n::text_with("visuals-nth", [("number", i18n::plain(i + 1))]).into(),
         })
         .collect()
 }
@@ -604,7 +627,7 @@ fn stat(id: SharedString, s: &Value, spec: &Value, animate: bool) -> Stat {
         card = card
             .delta(delta)
             .delta_pill(true)
-            .delta_tooltip(tooltip::text("前の期間と比べて"));
+            .delta_tooltip(tooltip::text(i18n::text("visuals-since-previous-period")));
     }
     // One point makes no line.
     if let Some(trend) = s["trend"].as_array().filter(|trend| trend.len() > 1) {

@@ -10,7 +10,7 @@
 #![cfg_attr(not(feature = "canary"), allow(dead_code, unused_imports))]
 
 use gasho_gpui::automation::AutomationRun;
-use gasho_gpui::state::{RESULT_LOST, TranscriptTurn};
+use gasho_gpui::state::{TranscriptTurn, result_lost};
 use gasho_gpui::usage::iso_time;
 use gasho_gpui::ws;
 use gpui::{Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, size};
@@ -301,13 +301,13 @@ fn the_screen_lists_the_reactions_beside_the_conversation_of_the_one_opened_last
     for drawn in [
         "reaction-new",
         "reaction-runs",
-        "reaction-group-有効",
-        "reaction-group-作りかけ",
+        "reaction-group-Enabled",
+        "reaction-group-Draft",
         "reaction-chat",
     ] {
         assert!(at(cx, drawn).is_some(), "{drawn}");
     }
-    assert!(at(cx, "reaction-group-停止中").is_none(), "no group with none");
+    assert!(at(cx, "reaction-group-Paused").is_none(), "no group with none");
     assert!(at(cx, "reaction-chat").unwrap().left() >= list.right());
     root.update(cx, |root, _| {
         assert_eq!(root.detail_ref().map(|d| d.transcript.session_id.as_str()), Some("c1"));
@@ -829,7 +829,7 @@ fn what_was_asked_on_a_connection_lost_says_that_its_result_is_not_known(app: &m
         root.run_reaction("m1", "a1", cx);
         sent().expect("automation.run");
         root.reactions_connection_lost();
-        assert_eq!(root.reactions.error("m1/a1"), Some(RESULT_LOST));
+        assert_eq!(root.reactions.error("m1/a1"), Some(&*result_lost()));
     });
 }
 

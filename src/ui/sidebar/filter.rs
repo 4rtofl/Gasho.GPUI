@@ -11,6 +11,7 @@
 use crate::ui::touch::ScrollsDown as _;
 use std::collections::HashSet;
 
+use gasho_gpui::i18n;
 use gasho_gpui::motion::{CubicBezier, Tween};
 use gasho_gpui::worktree::RepoChoice;
 use gasho_gpui::worktree::grouping::Grouping;
@@ -65,14 +66,14 @@ pub(in crate::ui) enum FilterItem {
     Manage,
 }
 
-/// The groupings offered, with the ids and names of their items (gasho-web's `worktree-groupings.ts`). An older
-/// gasho-hub keeps no headings: 「手で決めた状態」 is not offered.
+/// The groupings offered, with the ids of their items and of their names' texts (gasho-web's `worktree-groupings.ts`).
+/// An older gasho-hub keeps no headings: 「手で決めた状態」 is not offered.
 fn groupings(manual_offered: bool) -> impl Iterator<Item = (Grouping, &'static str, &'static str)> {
     [
-        (Grouping::Flat, "group-flat", "分けない"),
-        (Grouping::Repo, "group-repo", "リポジトリごと"),
-        (Grouping::Status, "group-status", "作業中・待機中"),
-        (Grouping::Manual, "group-manual", "手で決めた状態"),
+        (Grouping::Flat, "group-flat", "sidebar-filter-flat"),
+        (Grouping::Repo, "group-repo", "sidebar-filter-by-repo"),
+        (Grouping::Status, "group-status", "sidebar-filter-by-status"),
+        (Grouping::Manual, "group-manual", "sidebar-filter-by-hand"),
     ]
     .into_iter()
     .filter(move |(grouping, ..)| *grouping != Grouping::Manual || manual_offered)
@@ -95,13 +96,14 @@ pub(super) fn label(choices: &[RepoChoice], narrowed: &HashSet<String>, grouping
         .filter(|c| narrowed.contains(&c.key))
         .map(|c| c.name.as_str())
         .collect();
-    let picked = (!picked.is_empty()).then(|| format!("絞り込み：{}", picked.join("、")));
+    let picked = (!picked.is_empty())
+        .then(|| i18n::text_with("sidebar-filter-on-repos", [("repos", i18n::listed(picked).into())]));
     let grouped = groupings(true)
         .find(|(g, ..)| *g == grouping && *g != Grouping::Flat)
-        .map(|(.., name)| format!("分け方：{name}"));
-    match picked.into_iter().chain(grouped).collect::<Vec<_>>().join("、") {
-        states if states.is_empty() => "絞り込みと分け方".into(),
-        states => format!("絞り込みと分け方（{states}）"),
+        .map(|(.., name)| i18n::text_with("sidebar-filter-on-grouping", [("grouping", i18n::text(name).into())]));
+    match i18n::listed(picked.into_iter().chain(grouped)) {
+        states if states.is_empty() => i18n::text("sidebar-filter-button").into(),
+        states => i18n::text_with("sidebar-filter-button-on", [("states", states.into())]),
     }
 }
 
@@ -154,7 +156,7 @@ pub(super) fn button(
 /// The menu, at its button's right, or below it.
 fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
     let still = anim::motion_reduced(cx);
-    let label = |text: &'static str| {
+    let label = |id: &str| {
         div()
             .flex_none()
             .px(px(10.))
@@ -162,15 +164,15 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
             .pb(px(6.))
             .tw_text_xs()
             .text_color(MUTED_FG())
-            .child(text)
+            .child(i18n::text(id))
     };
-    let section = |label_text: Option<&'static str>| {
+    let section = |label_id: Option<&str>| {
         div()
             .flex_none()
             .flex()
             .flex_col()
             .child(div().my_1().h(px(1.)).bg(border()))
-            .children(label_text.map(label))
+            .children(label_id.map(label))
     };
     let all_items = items(filter.choices, filter.manual_offered);
     let highlight = filter.highlight;
@@ -241,7 +243,7 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
         item(
             id.into(),
             radio(SharedString::from(format!("{id}-mark")), filter.grouping == grouping).into_any_element(),
-            text.into_any_element(),
+            i18n::text(text).into_any_element(),
             FilterItem::Grouping(grouping),
         )
     });
@@ -270,26 +272,26 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
                 cx.notify();
             }
         }))
-        .child(label("リポジトリで絞り込む"))
+        .child(label("sidebar-filter-repos"))
         .child(item(
             "repo-all".into(),
             checkbox("repo-check-all", all, still).into_any_element(),
-            "すべて".into_any_element(),
+            i18n::text("common-all").into_any_element(),
             FilterItem::Repo(None),
         ))
         .children(repos)
-        .child(section(Some("分け方")).children(groupings))
-        .child(section(Some("表示")).child(item(
+        .child(section(Some("sidebar-filter-grouping")).children(groupings))
+        .child(section(Some("sidebar-filter-view")).child(item(
             "nest".into(),
             checkbox("nest-check", filter.nested, still).into_any_element(),
-            "worktree を入れ子にする".into_any_element(),
+            i18n::text("sidebar-filter-nest").into_any_element(),
             FilterItem::Nest,
         )))
         .when(trial::registers_in_filter(), |b| {
             b.child(section(None).child(item(
                 "repo-manage".into(),
                 icon("folder-git-2", 16., MUTED_FG()).into_any_element(),
-                "リポジトリを登録・解除…".into_any_element(),
+                i18n::text("sidebar-filter-manage").into_any_element(),
                 FilterItem::Manage,
             )))
         })

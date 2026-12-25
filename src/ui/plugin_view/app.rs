@@ -13,6 +13,7 @@ use futures::StreamExt as _;
 use futures::channel::{mpsc, oneshot};
 use futures::future::{Either, select};
 use gasho_gpui::app_part::{self, AppHub, AppPartOptions, AppParts, EVENT_WAIT, RENDER_WAIT};
+use gasho_gpui::i18n;
 use gasho_gpui::plugin_views::{Source, ViewOpen};
 use gasho_gpui::state::{ClientToHub, HubToClient};
 use gpui::{Context, Task};
@@ -35,7 +36,7 @@ impl AppHub for UiHub {
     fn send(&self, message: ClientToHub) -> Result<(), String> {
         self.0
             .unbounded_send(Said::Send(Box::new(message)))
-            .map_err(|_| app_part::NOT_SENT.to_owned())
+            .map_err(|_| app_part::not_sent())
     }
 
     fn invalidate(&self, plugin: &str, instance: &str) {
@@ -106,8 +107,8 @@ async fn within<T>(
     let timer = cx.background_executor().timer(wait);
     match select(answer, Box::pin(timer)).await {
         Either::Left((Ok(said), _)) => said,
-        Either::Left((Err(_), _)) => Err(app_part::STOPPED.into()),
-        Either::Right(_) => Err(NO_ANSWER.into()),
+        Either::Left((Err(_), _)) => Err(app_part::stopped()),
+        Either::Right(_) => Err(i18n::text(NO_ANSWER).into()),
     }
 }
 
@@ -212,9 +213,11 @@ impl Root {
         open: &ViewOpen,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let parts = self.app_parts(cx).ok_or("この機械では app の部分を動かせません。")?;
-        let live = self.live_mut().ok_or(app_part::STOPPED)?;
-        let info = plugin(live, plugin_id).ok_or(app_part::STOPPED)?;
+        let parts = self
+            .app_parts(cx)
+            .ok_or_else(|| i18n::text("plugins-part-unavailable"))?;
+        let live = self.live_mut().ok_or_else(app_part::stopped)?;
+        let info = plugin(live, plugin_id).ok_or_else(app_part::stopped)?;
         parts.ensure(info)?;
         let component = app_part::app_component(info).map(|(sha256, _)| sha256.to_owned());
         let answer = parts.render(plugin_id, instance, open.to_context(&live.machines.list));
@@ -242,7 +245,7 @@ impl Root {
     ) {
         let parts = self.live_mut().and_then(|live| live.plugin_views.apps.parts.clone());
         let Some(parts) = parts else {
-            self.plugin_event_said(instance, n, Err(app_part::STOPPED.into()), cx);
+            self.plugin_event_said(instance, n, Err(app_part::stopped()), cx);
             return;
         };
         let answer = parts.event(plugin, instance, event);

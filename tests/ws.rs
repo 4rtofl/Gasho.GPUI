@@ -15,8 +15,8 @@ use gasho_gpui::config::Device;
 use gasho_gpui::hub::{self, ProtocolMismatch};
 use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome};
 use gasho_gpui::state::{
-    ClientToHub, CommandResult, HubToClient, InputFile, Machines, NOT_CONNECTED, PastConversation, PermissionDecision,
-    PlanMode, QuestionAnswer, SessionStatus, TokenDay,
+    ClientToHub, CommandResult, HubToClient, InputFile, Machines, PastConversation, PermissionDecision, PlanMode,
+    QuestionAnswer, SessionStatus, TokenDay, not_connected,
 };
 use gasho_gpui::ws::{Client, Event, Options};
 use serde_json::{Value, json};
@@ -829,12 +829,12 @@ fn sending_while_not_connected_says_so_as_gasho_web() {
         client.send(&input("r1", "offline")),
         client.send_with(|| input("r2", "offline")),
     ] {
-        assert_eq!(sent.unwrap_err().to_string(), NOT_CONNECTED);
+        assert_eq!(sent.unwrap_err().to_string(), &*not_connected());
     }
     client.stop();
     assert_eq!(
         client.send(&input("r3", "late")).unwrap_err().to_string(),
-        NOT_CONNECTED
+        &*not_connected()
     );
     client.join();
 }

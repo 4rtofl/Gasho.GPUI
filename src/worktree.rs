@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::i18n;
 use crate::state::{MachineInfo, SessionInfo, SessionStatus};
 
 pub mod grouping;
@@ -75,8 +76,8 @@ impl WorktreeEntry {
     /// What a name given to it stands in for: its branch, or its folder (gasho-web's `worktreeOrigin`).
     pub fn origin(&self) -> String {
         match &self.branch {
-            Some(branch) => format!("ブランチ {branch}"),
-            None => format!("フォルダー {}", self.label),
+            Some(branch) => i18n::text_with("sidebar-worktree-branch", [("branch", branch.as_str().into())]),
+            None => i18n::text_with("sidebar-worktree-folder", [("folder", self.label.as_str().into())]),
         }
     }
 
@@ -155,11 +156,14 @@ pub const MAX_NAME: usize = 60;
 pub fn name_problem(name: &str) -> Option<String> {
     let trimmed = name.trim();
     if trimmed.is_empty() {
-        Some("名前を入れてください。".into())
+        Some(i18n::text("sidebar-name-empty").into())
     } else if trimmed.encode_utf16().count() > MAX_NAME {
-        Some(format!("名前は{MAX_NAME}文字までです。"))
+        Some(i18n::text_with(
+            "sidebar-name-too-long",
+            [("count", i18n::plain(MAX_NAME))],
+        ))
     } else if trimmed.chars().any(char::is_control) {
-        Some("名前に改行や制御文字は使えません。".into())
+        Some(i18n::text("sidebar-name-control").into())
     } else {
         None
     }
@@ -242,18 +246,21 @@ pub fn removal_asks(s: &SessionInfo) -> bool {
 /// Why the worktree cannot be removed, for people; `None` when it can.
 pub fn remove_problem(machine: &MachineInfo, entry: &WorktreeEntry) -> Option<String> {
     let Some(repo) = &entry.repo_folder else {
-        return Some("git のリポジトリの外のフォルダーは、Gasho からは削除できません。".into());
+        return Some(i18n::text("sidebar-delete-outside").into());
     };
     if *repo == entry.path {
-        return Some("リポジトリの main の worktree（リポジトリのフォルダーそのもの）は削除できません。".into());
+        return Some(i18n::text("sidebar-delete-main").into());
     }
     if !machine.connected {
-        return Some(format!("{} はオフラインです。", machine.name));
+        return Some(i18n::text_with(
+            "common-is-offline",
+            [("name", machine.name.as_str().into())],
+        ));
     }
     if !machine.can_remove_worktree {
-        return Some(format!(
-            "{} の gasho-daemon は古いため、worktree を削除できません。gasho-daemon を更新してください。",
-            machine.name
+        return Some(i18n::text_with(
+            "sidebar-delete-outdated",
+            [("machine", machine.name.as_str().into())],
         ));
     }
     None
@@ -419,15 +426,19 @@ pub fn worktrees(machines: &[MachineInfo]) -> Vec<WorktreeEntry> {
 /// (gasho-web's `unregisterRepoProblem`).
 pub fn unregister_problem(machine: &MachineInfo, path: &str) -> Option<String> {
     if !machine.connected {
-        return Some(format!("{} はオフラインです。", machine.name));
+        return Some(i18n::text_with(
+            "common-is-offline",
+            [("name", machine.name.as_str().into())],
+        ));
     }
     let Some(repos) = &machine.repos else {
-        return Some(format!(
-            "{} の gasho-daemon は古いため、リポジトリの登録を外せません。gasho-daemon を更新してください。",
-            machine.name
+        return Some(i18n::text_with(
+            "sidebar-remove-outdated",
+            [("machine", machine.name.as_str().into())],
         ));
     };
-    (!repos.iter().any(|r| r.path == path)).then(|| format!("{} に登録していないリポジトリです。", machine.name))
+    (!repos.iter().any(|r| r.path == path))
+        .then(|| i18n::text_with("sidebar-remove-not-added", [("machine", machine.name.as_str().into())]))
 }
 
 /// What the sidebar lists of a repository once it is taken off its working server (gasho-web's `UnregisterPlan`).

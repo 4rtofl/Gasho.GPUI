@@ -13,6 +13,8 @@ use std::sync::LazyLock;
 
 use ::markdown::{ParseOptions, mdast};
 
+use crate::i18n;
+
 pub mod card;
 
 /// What becomes of the raw HTML in a text.
@@ -579,7 +581,7 @@ pub fn image_label(alt: &str, url: &str) -> String {
     } else {
         alt.to_owned()
     };
-    format!("画像：{shown}")
+    i18n::text_with("conversation-image-named", [("name", shown.into())])
 }
 
 #[cfg(test)]

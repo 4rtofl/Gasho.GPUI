@@ -10,6 +10,7 @@ use js_sys::{Array, Uint8Array};
 use wasm_bindgen::JsValue;
 
 use super::{Request, SendError, Times};
+use crate::i18n;
 use crate::web_host::{self, field};
 
 #[derive(Clone)]
@@ -65,7 +66,7 @@ impl Request<'_> {
         });
         match answered.recv().await {
             Ok(answer) => answer.map_err(SendError),
-            Err(_) => Err(SendError("ページが答えませんでした".to_owned())),
+            Err(_) => Err(SendError(i18n::text("app-page-no-answer").into())),
         }
     }
 }

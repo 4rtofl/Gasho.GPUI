@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use gasho_gpui::devices_cards::{CardNote, Missed, NotUpdated, Part, Tone};
 use gasho_gpui::edition;
+use gasho_gpui::i18n;
 pub use gasho_gpui::self_update::Back;
 use gasho_gpui::self_update::feed::{self, Feed, Version};
 use gasho_gpui::self_update::place::{ByHand, Place};
@@ -78,10 +79,10 @@ enum Action {
 impl Action {
     fn label(self) -> String {
         match self {
-            Self::Update(version) => format!("{version} に更新"),
-            Self::Retry => "もう一度".into(),
-            Self::Release(_) => "リリースを開く".into(),
-            Self::Leave => "開き直す".into(),
+            Self::Update(version) => of_version("devices-menu-update", version),
+            Self::Retry => i18n::text("app-update-again").into(),
+            Self::Release(_) => i18n::text("app-update-open-release").into(),
+            Self::Leave => i18n::text("app-update-leave").into(),
         }
     }
 }
@@ -116,33 +117,43 @@ impl State {
                 let (text, done) = match step {
                     Step::Downloading { done, total } => {
                         let percent = (done * 100).checked_div(*total).unwrap_or_default().min(100);
-                        let text = format!("{version} をダウンロードしています（{percent}%）");
+                        let text = i18n::text_with(
+                            "app-update-downloading",
+                            [("version", version.to_string().into()), ("percent", percent.into())],
+                        );
                         (text, percent as f32 / 100.)
                     }
-                    Step::Checking => (format!("{version} を確かめています…"), 1.),
+                    Step::Checking => (of_version("app-update-checking", *version), 1.),
                 };
                 (said(Tone::Muted, text), None, Some(done))
             }
             Self::Waiting(Offer { version, .. }, _) => {
-                let lost = if unsaved {
-                    "書きかけの文と、保存していないファイルの変更は"
+                let id = if unsaved {
+                    "app-update-ready-unsaved"
                 } else {
-                    "書きかけの文は"
+                    "app-update-ready"
                 };
-                let text = format!("{version} の準備ができました。開き直すと、{lost}消えます。");
+                let text = of_version(id, *version);
                 (said(Tone::Warn, text), Some(Action::Leave), None)
             }
-            Self::Leaving(version) => (said(Tone::Muted, format!("{version} で開き直します…")), None, None),
+            Self::Leaving(version) => (
+                said(Tone::Muted, of_version("app-update-leaving", *version)),
+                None,
+                None,
+            ),
             Self::Failed(Offer { version, .. }, why) => {
                 // What the system said of it comes after a colon ([`self_update::Error`]): under the sentence.
                 let (why, detail) = match why.split_once(": ") {
                     Some((why, detail)) => (why, Some(detail.to_owned())),
                     None => (why.as_str(), None),
                 };
-                let why = why.trim_end_matches('。');
+                let why = why.trim_end_matches(gasho_gpui::not_shown!(['。', '.']));
                 let note = CardNote {
                     tone: Tone::Error,
-                    text: format!("{version} に更新できませんでした。{why}。"),
+                    text: i18n::text_with(
+                        "app-update-failed",
+                        [("version", version.to_string().into()), ("why", why.into())],
+                    ),
                     detail,
                     command: None,
                 };
@@ -437,21 +448,27 @@ impl Root {
 
 fn back_text(back: &Back) -> String {
     let (to, this) = (&back.version, Identity::of_this_build().version);
-    if back.was_put {
-        format!("{to} が起動しなかったので、{this} に戻しました。")
+    let id = if back.was_put {
+        "app-update-did-not-start"
     } else {
-        format!("{to} に置き換えられなかったので、{this} のまま開き直しました。")
-    }
+        "app-update-not-put"
+    };
+    i18n::text_with(id, [("version", to.as_str().into()), ("this", this.into())])
 }
 
 fn by_hand_text(version: Version, why: ByHand) -> String {
     match why {
-        ByHand::Elsewhere => format!("{version} が出ています。入れたときと同じ方法で上げてください。"),
-        ByHand::Translocated => format!(
-            "{version} が出ています。{}.app をアプリケーションフォルダに移して開き直すと、ここから更新できます。",
-            edition::NAME
+        ByHand::Elsewhere => of_version("app-update-by-hand", version),
+        ByHand::Translocated => i18n::text_with(
+            "app-update-move-app",
+            [("version", version.to_string().into()), ("app", edition::NAME.into())],
         ),
     }
+}
+
+/// The text `id`, which names a version.
+fn of_version(id: &str, version: Version) -> String {
+    i18n::text_with(id, [("version", version.to_string().into())])
 }
 
 #[cfg(all(test, target_os = "linux"))]

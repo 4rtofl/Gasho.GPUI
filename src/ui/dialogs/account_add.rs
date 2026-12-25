@@ -12,18 +12,19 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use gasho_gpui::api_account::{self, ApiForm};
+use gasho_gpui::i18n;
 use gasho_gpui::state::{AccountLogin, AgentAccount, ApiKey, ClientToHub, CommandResult, MachineInfo};
-use gpui::{App, ClipboardItem, Context, Entity, FontWeight, Window, div, prelude::*, px};
+use gpui::{App, ClipboardItem, Context, Entity, FontWeight, SharedString, Window, div, prelude::*, px};
 
 use super::super::accounts::unified::{Provider, provider_mark};
 use super::super::accounts::{account_name, primary_button, small_button, spaced};
 use super::super::anim::{self, HoverColors, HoverColorsExt, Slots};
 use super::super::icons::icon;
-use super::super::input::TextInput;
+use super::super::input::{Placeholder, TextInput};
 use super::super::stepper::{self, Step, StepState};
 use super::super::theme::*;
 use super::super::{ACCOUNT_CODE, API_KEY, API_MODEL, API_NAME, API_TOKENS, API_URL};
-use super::{Control, Dialog, DialogFocus, LOST, Root, Screen, Stop, pressable_button, primary, secondary};
+use super::{Control, Dialog, DialogFocus, Root, Screen, Stop, lost, pressable_button, primary, secondary};
 
 /// How long the answers are waited for (gasho-web's `LOGIN_START_WAIT_MS`, `LOGIN_CODE_WAIT_MS`, `ACCOUNT_WAIT_MS`).
 const START_WAIT: Duration = Duration::from_secs(25);
@@ -31,7 +32,6 @@ const CODE_WAIT: Duration = Duration::from_secs(45);
 const API_WAIT: Duration = Duration::from_secs(30);
 /// How long the account logged in is waited for once the login has ended, to name it.
 const NAMED_WAIT: Duration = Duration::from_secs(3);
-const NO_REPLY: &str = "応答がありませんでした。";
 
 /// What was added, as the dialog says it at its end.
 #[derive(Clone, Debug, PartialEq)]
@@ -48,8 +48,8 @@ impl Added {
             _ => super::super::accounts::plan_label(a.plan.as_deref()),
         });
         Self {
-            name: account.map_or_else(|| provider.name().to_owned(), |a| account_name(a).to_owned()),
-            detail: [Some(provider.name().to_owned()), plan]
+            name: account.map_or_else(|| provider.name().into_owned(), |a| account_name(a).into_owned()),
+            detail: [Some(provider.name().into_owned()), plan]
                 .into_iter()
                 .flatten()
                 .collect::<Vec<_>>()
@@ -177,13 +177,13 @@ impl AccountAdd {
 
     pub(super) fn connection_lost(&mut self) {
         if self.start_request.take().is_some() {
-            self.start_error = Some(LOST.into());
+            self.start_error = Some(lost().into());
         }
         if self.code_request.take().is_some() {
-            self.code_error = Some(LOST.into());
+            self.code_error = Some(lost().into());
         }
         if self.api_request.take().is_some() {
-            self.api_error = Some(LOST.into());
+            self.api_error = Some(lost().into());
         }
     }
 
@@ -269,7 +269,7 @@ impl AccountAdd {
                         result
                             .error
                             .clone()
-                            .unwrap_or_else(|| "ログインを始められませんでした。".into()),
+                            .unwrap_or_else(|| i18n::text("accounts-login-not-started").into()),
                     )
                 }
             }
@@ -282,12 +282,13 @@ impl AccountAdd {
                     result
                         .error
                         .clone()
-                        .unwrap_or_else(|| "コードが通りませんでした。".into()),
+                        .unwrap_or_else(|| i18n::text("accounts-code-refused").into()),
                 );
             }
         } else if let Some((_, form)) = self.api_request.take_if(|(r, _)| r == request_id) {
             if !result.ok {
-                self.api_error = Some(result.error.clone().unwrap_or_else(|| "登録できませんでした。".into()));
+                self.api_error =
+                    Some((result.error.clone()).unwrap_or_else(|| i18n::text("common-not-registered").into()));
                 return true;
             }
             // Its name and model come with the next capabilities: what was typed until then.
@@ -327,9 +328,9 @@ pub(super) fn render(
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let title = if d.api() {
-        "API 接続を登録".to_owned()
+        i18n::text("accounts-add-api-title").into()
     } else {
-        format!("{} のアカウントを追加", d.provider.name())
+        i18n::text_with("accounts-add-title", [("provider", d.provider.name().into())])
     };
     let busy = d.busy();
     let header = div()
@@ -347,7 +348,10 @@ pub(super) fn render(
                         .mt(px(2.))
                         .tw_text_xs()
                         .text_color(MUTED_FG())
-                        .child(format!("{} に保存します", d.machine_name)),
+                        .child(i18n::text_with(
+                            "accounts-add-saved-on",
+                            [("machine", d.machine_name.as_str().into())],
+                        )),
                 ),
         )
         .child(pressable_button(
@@ -425,12 +429,15 @@ fn render_added(added: &Added, focus: &DialogFocus, cx: &Context<Root>) -> gpui:
                                 .truncate()
                                 .tw_text_xs()
                                 .text_color(MUTED_FG())
-                                .child(format!("{} を追加しました", added.detail)),
+                                .child(i18n::text_with(
+                                    "accounts-add-done",
+                                    [("detail", added.detail.as_str().into())],
+                                )),
                         ),
                 ),
         )
         .child(div().mt_5().flex().justify_end().child(pressable_button(
-            primary("account-add-done", "閉じる", true),
+            primary("account-add-done", i18n::text("common-close"), true),
             focus.get(&Control::Confirm),
             true,
             cx,
@@ -458,7 +465,7 @@ fn render_login(
             .gap(px(6.))
             .child(div().w_full().tw_text_xs().text_color(rgb(RED_400)).child(error))
             .child(pressable_button(
-                small_button("account-add-restart", "もう一度始める", None, online),
+                small_button("account-add-restart", i18n::text("accounts-login-again"), None, online),
                 focus.get(&Control::AccountRestart),
                 online,
                 cx,
@@ -477,7 +484,7 @@ fn render_login(
                 b.child(pressable_button(
                     primary_button(
                         "account-add-page",
-                        "認証のページを開く",
+                        i18n::text("accounts-open-login-page"),
                         Some(icon("external-link", 12., PRIMARY_FG()).into_any_element()),
                         true,
                     ),
@@ -504,7 +511,7 @@ fn render_login(
             .child(pressable_button(
                 small_button(
                     "account-add-copy",
-                    "URL をコピー",
+                    i18n::text("accounts-copy-url"),
                     Some(icon("copy", 12., FOREGROUND()).into_any_element()),
                     true,
                 )
@@ -529,14 +536,14 @@ fn render_login(
                     .over(layer)
                     .into_any_element(),
             )
-            .child("ログインを始めています…")
+            .child(i18n::text("accounts-login-starting"))
     };
     let page = Step {
-        title: if antigravity {
-            "Google アカウントでログインする"
+        title: i18n::text(if antigravity {
+            "accounts-step-google"
         } else {
-            "認証のページを開いて、ログインする"
-        }
+            "accounts-step-page"
+        })
         .into(),
         state: if d.opened {
             StepState::Complete
@@ -555,7 +562,7 @@ fn render_login(
         Some(l) if !l.needs_code => vec![
             page,
             Step {
-                title: "ページで次のコードを入れる".into(),
+                title: i18n::text("accounts-step-enter-code").into(),
                 state: next,
                 description: l.user_code.clone().map(|user_code| {
                     let copied = user_code.clone();
@@ -577,7 +584,7 @@ fn render_login(
                             .tw_text_base()
                             .cursor_pointer()
                             .hover_colors(HoverColors::default().border(border(), border_hover()))
-                            .tooltip(super::super::tooltip::text("コピー"))
+                            .tooltip(super::super::tooltip::text(i18n::text("common-copy")))
                             .child(spaced(&user_code))
                             .child(icon("copy", 14., MUTED_FG())),
                         focus.get(&Control::AccountDeviceCode),
@@ -591,7 +598,7 @@ fn render_login(
                 opens: None,
             },
             Step {
-                title: "ログインが終わるのを待つ".into(),
+                title: i18n::text("accounts-step-wait").into(),
                 state: StepState::Upcoming,
                 description: Some(
                     div()
@@ -602,7 +609,7 @@ fn render_login(
                         .tw_text_xs()
                         .text_color(MUTED_FG())
                         .child(stepper::progress_ring("account-add-wait", Some(layer)))
-                        .child("ログインが終わるのを待っています…")
+                        .child(i18n::text("accounts-login-waiting"))
                         .into_any_element(),
                 ),
                 opens: None,
@@ -614,11 +621,11 @@ fn render_login(
             vec![
                 page,
                 Step {
-                    title: if antigravity {
-                        "ページに出た認可コードを貼り付ける"
+                    title: i18n::text(if antigravity {
+                        "accounts-step-paste-code-google"
                     } else {
-                        "ログインのあとにページに出るコードを貼り付ける"
-                    }
+                        "accounts-step-paste-code"
+                    })
                     .into(),
                     state: next,
                     description: Some(
@@ -636,7 +643,7 @@ fn render_login(
                             .child(pressable_button(
                                 primary_button(
                                     "account-add-send-code",
-                                    "送る",
+                                    i18n::text("accounts-send-code"),
                                     sending.then(|| {
                                         anim::spinner("account-add-code-spin", "loader-circle", 12., PRIMARY_FG())
                                             .over(layer)
@@ -664,7 +671,7 @@ fn render_login(
             b.child(div().mt_3().tw_text_xs().text_color(rgb(RED_400)).child(problem))
         })
         .child(div().mt_6().flex().justify_end().child(pressable_button(
-            secondary("account-add-cancel", "取り消す", true),
+            secondary("account-add-cancel", i18n::text("accounts-cancel-login"), true),
             focus.get(&Control::Cancel),
             true,
             cx,
@@ -673,12 +680,12 @@ fn render_login(
 }
 
 /// A field of the form: its label over it, and what it is for under it (gasho-web's `Field`).
-fn field(label: &'static str, hint: Option<&'static str>, input: impl IntoElement) -> gpui::Div {
+fn field(label: impl Into<SharedString>, hint: Option<SharedString>, input: impl IntoElement) -> gpui::Div {
     div()
         .flex()
         .flex_col()
         .gap(px(6.))
-        .child(div().tw_text_xs().text_color(MUTED_FG()).child(label))
+        .child(div().tw_text_xs().text_color(MUTED_FG()).child(label.into()))
         .child(input)
         .when_some(hint, |b, hint| {
             b.child(
@@ -694,7 +701,7 @@ fn field(label: &'static str, hint: Option<&'static str>, input: impl IntoElemen
 
 /// The field of the API's URL.
 pub(in crate::ui) fn api_url_field(cx: &mut Context<TextInput>) -> TextInput {
-    TextInput::new(false, "", "Anthropic 互換の API の URL", cx)
+    TextInput::new(false, "", Placeholder::Text("accounts-api-url"), cx)
         .form()
         .mono()
 }
@@ -734,11 +741,11 @@ fn render_api(
                 .rounded(px(RADIUS_SM))
                 .cursor_pointer()
                 .child(icon(if shown { "eye-off" } else { "eye" }, 14., MUTED_FG()))
-                .tooltip(super::super::tooltip::text(if shown {
-                    "キーを隠す"
+                .tooltip(super::super::tooltip::text(i18n::text(if shown {
+                    "accounts-api-key-hide"
                 } else {
-                    "キーを見る"
-                })),
+                    "accounts-api-key-show"
+                }))),
             focus.get(&Control::AccountKeyShown),
             true,
             cx,
@@ -748,27 +755,26 @@ fn render_api(
         .flex()
         .flex_col()
         .gap_3()
-        .child(field("名前", None, inputs[API_NAME].clone()))
+        .child(field(i18n::text("common-name"), None, inputs[API_NAME].clone()))
         .child(field("URL", None, inputs[API_URL].clone()))
         .child(
             div()
                 .flex()
                 .gap_2()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(field("モデル名", None, inputs[API_MODEL].clone())),
-                )
+                .child(div().flex_1().min_w_0().child(field(
+                    i18n::text("accounts-api-model"),
+                    None,
+                    inputs[API_MODEL].clone(),
+                )))
                 .child(div().w(px(128.)).flex_none().child(field(
-                    "コンテキスト（任意）",
+                    i18n::text("accounts-api-context"),
                     None,
                     inputs[API_TOKENS].clone(),
                 ))),
         )
         .child(field(
-            "API キー",
-            Some("この working server にだけ保存します。Gasho サーバーには残しません"),
+            i18n::text("accounts-api-key"),
+            Some(i18n::text("accounts-api-key-note").into()),
             div().relative().child(inputs[API_KEY].clone()).child(eye),
         ))
         .when_some(d.api_error.clone(), |b, error| {
@@ -781,7 +787,7 @@ fn render_api(
                 .justify_end()
                 .gap_2()
                 .child(pressable_button(
-                    secondary("account-add-api-cancel", "キャンセル", !busy),
+                    secondary("account-add-api-cancel", i18n::text("common-cancel"), !busy),
                     focus.get(&Control::Cancel),
                     !busy,
                     cx,
@@ -790,11 +796,7 @@ fn render_api(
                 .child(pressable_button(
                     primary(
                         "account-add-api-send",
-                        if busy {
-                            "登録しています…"
-                        } else {
-                            "登録する"
-                        },
+                        i18n::text(if busy { "common-registering" } else { "common-register" }),
                         ready,
                     ),
                     focus.get(&Control::Confirm),
@@ -869,7 +871,7 @@ impl Root {
                     this.dialog_result(
                         &request_id,
                         &CommandResult {
-                            error: Some(NO_REPLY.into()),
+                            error: Some(i18n::text("common-no-reply").into()),
                             ..Default::default()
                         },
                         cx,
@@ -1186,6 +1188,6 @@ mod tests {
         let mut d = AccountAdd::new(&m, Provider::Claude);
         d.start_request = Some("r1".into());
         d.connection_lost();
-        assert_eq!(d.start_error.as_deref(), Some(LOST));
+        assert_eq!(d.start_error, Some(lost().into()));
     }
 }

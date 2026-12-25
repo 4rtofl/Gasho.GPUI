@@ -19,6 +19,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(not(target_family = "wasm"))]
+use crate::i18n;
 use crate::worktree::grouping::Grouping;
 
 /// On the web, the page keeps the settings in place of a file.
@@ -246,7 +248,7 @@ pub fn path() -> io::Result<PathBuf> {
     resolve_path(std::env::consts::OS, |name| std::env::var_os(name)).ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::NotFound,
-            format!("設定ファイルの場所が決められません（{PATH_VAR} を設定してください）"),
+            i18n::text_with("app-config-no-place", [("variable", PATH_VAR.into())]),
         )
     })
 }

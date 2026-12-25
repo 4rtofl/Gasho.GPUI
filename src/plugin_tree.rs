@@ -10,17 +10,22 @@
 //! What the app does by itself (the tab shown, a disclosure open, the text typed, a box checked, the option picked)
 //! is kept by the node's key across renders ([`ViewState`]); what the person does goes to the part as a `ui-event`
 //! (protocol's `PluginUiEvent`), built here ([`ViewState::button_event`], [`ViewState::form_event`], …). A part this app
-//! does not draw (a newer revision's) is [`Part::Unknown`], drawn as a frame that says so ([`UNKNOWN_PART`]).
+//! does not draw (a newer revision's) is [`Part::Unknown`], drawn as a frame that says so ([`unknown_part`]).
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use serde_json::{Value, json};
+
+use crate::i18n;
 
 /// The newest revision of the parts this app draws.
 pub const REVISION: u32 = 1;
 
 /// What a part this app does not draw shows.
-pub const UNKNOWN_PART: &str = "この部品は、この版の Gasho では出せません";
+pub fn unknown_part() -> Cow<'static, str> {
+    i18n::text("plugins-view-unknown-part")
+}
 
 /// The index of a node in [`Tree::nodes`].
 pub type NodeId = usize;
@@ -344,7 +349,9 @@ pub struct Tree {
 }
 
 /// Why a tree cannot be drawn.
-pub const BAD_TREE: &str = "画面の木の形が正しくありません。";
+pub fn bad_tree() -> String {
+    i18n::text("plugins-view-bad-tree").into()
+}
 
 fn s(v: &Value, k: &str) -> String {
     v.get(k).and_then(Value::as_str).unwrap_or_default().to_owned()
@@ -677,7 +684,7 @@ impl Tree {
     /// The tree of `v` (protocol's `PluginTree`): its nodes whose parts this app does not draw are [`Part::Unknown`].
     /// An error when it is not a tree whose parts hold only nodes before them, each at most once.
     pub fn from_json(v: &Value) -> Result<Tree, String> {
-        let nodes = v.get("nodes").and_then(Value::as_array).ok_or(BAD_TREE)?;
+        let nodes = v.get("nodes").and_then(Value::as_array).ok_or_else(bad_tree)?;
         let nodes: Vec<Node> = nodes
             .iter()
             .map(|n| {
@@ -697,7 +704,7 @@ impl Tree {
         for (i, node) in nodes.iter().enumerate() {
             for c in node.part.children() {
                 if c >= i || held[c] {
-                    return Err(BAD_TREE.into());
+                    return Err(bad_tree());
                 }
                 held[c] = true;
             }
@@ -1034,7 +1041,7 @@ pub fn texts_of(part: &Part, state_tab: Option<&str>, time_text: &dyn Fn(u64, Ti
         Part::Table { columns, .. } => columns.iter().map(|c| c.label.clone()).collect(),
         Part::Board { columns, .. } => columns.iter().map(|c| c.title.clone()).collect(),
         Part::Group { title, .. } => vec![title.clone()],
-        Part::Unknown(_) => vec![UNKNOWN_PART.to_owned()],
+        Part::Unknown(_) => vec![unknown_part().into()],
         Part::Stack { .. }
         | Part::Scroll { .. }
         | Part::Divider

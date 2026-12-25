@@ -6,7 +6,8 @@
 //! 4rtofl/Gasho.Epic#1223, Gasho Canary's alone): a line over the limit's bar, and 「現在：7日中3日目」 beside its reset.
 //! A bar that ends left of the line has used less than an even use of the week would have, one past it more.
 
-use gasho_gpui::usage::{LimitKind, LimitRow, span_name};
+use gasho_gpui::i18n;
+use gasho_gpui::usage::LimitRow;
 use gpui::{Div, div, prelude::*, px, relative};
 
 use super::footer::small;
@@ -33,7 +34,7 @@ struct WeekPace {
 impl WeekPace {
     /// None for a limit that is not a week's, and once its week has ended or while its end is not known.
     fn of(row: &LimitRow, now: f64) -> Option<Self> {
-        let resets_at = row.resets_at.filter(|&at| at > now && is_weekly(row))?;
+        let resets_at = row.resets_at.filter(|&at| at > now && row.weekly)?;
         let passed = (now - (resets_at - WEEK_MS)).max(0.);
         Some(Self {
             passed: (passed / WEEK_MS) as f32,
@@ -42,16 +43,7 @@ impl WeekPace {
     }
 
     fn label(self) -> String {
-        format!("現在：7日中{}日目", self.day)
-    }
-}
-
-/// Codex's windows are told by their length alone, which the row has in words.
-fn is_weekly(row: &LimitRow) -> bool {
-    match row.kind {
-        LimitKind::SevenDay | LimitKind::SevenDaySonnet | LimitKind::Model => true,
-        LimitKind::Window => row.span == Some(span_name(WEEK_MS / 60_000.)),
-        LimitKind::FiveHour => false,
+        i18n::text_with("usage-week-day", [("day", i18n::plain(self.day))])
     }
 }
 

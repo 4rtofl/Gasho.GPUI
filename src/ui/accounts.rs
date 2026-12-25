@@ -10,12 +10,14 @@
 use crate::ui::theme::Tint;
 use crate::ui::theme::rgb;
 use crate::ui::touch::ScrollsDown as _;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::time::Duration;
 
+use gasho_gpui::i18n;
 use gasho_gpui::state::{
     ANTIGRAVITY, AccountLogin, AgentAccount, AgentAccounts, CLAUDE, CODEX, ClientToHub, CommandResult, MachineInfo,
-    Machines, RESULT_LOST, SessionStatus, agent_name, display_name,
+    Machines, SessionStatus, agent_name, display_name, result_lost,
 };
 use gasho_gpui::usage::{account_usage_line, antigravity_usage_lines, now_ms};
 use gpui::{
@@ -25,7 +27,7 @@ use gpui::{
 
 use super::anim::{self, HoverColors, HoverColorsExt, Hovered, Slots};
 use super::icons::icon;
-use super::input::{InputEvent, TextInput};
+use super::input::{InputEvent, Placeholder, TextInput};
 use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{Stops, focusable};
 use super::theme::{
@@ -38,7 +40,6 @@ pub(super) mod unified;
 
 /// The agents whose accounts the list shows without unified-accounts (whose usage is read), in its order.
 const AGENTS: [&str; 2] = [CLAUDE, CODEX];
-const NO_REPLY: &str = "応答がありませんでした。";
 
 /// Whether the trial feature unified-accounts is Gasho's ([`gasho_gpui::trial::UNIFIED_ACCOUNTS`]): what the accounts
 /// are called and how Antigravity's mark looks follow it wherever they are drawn.
@@ -104,7 +105,7 @@ enum Operation {
     Switch {
         account: String,
         name: String,
-        provider: Option<&'static str>,
+        provider: Option<unified::Provider>,
     },
     /// Sets whether Claude Code's account is in the Cyber Verification Program (`account.cvp.set`).
     Cvp {
@@ -173,7 +174,7 @@ impl AgentUi {
             // Gone with one more account listed, it is done (Codex's, which no command answers); else it says
             // nothing, as gasho-web.
             if self.pending.is_none() && count > login.count {
-                self.notice = Some(Ok("ログインしました。".into()));
+                self.notice = Some(Ok(i18n::text("accounts-logged-in").into()));
             }
             self.clear_login();
         }
@@ -192,7 +193,7 @@ impl AgentUi {
             return;
         }
         if !result.ok {
-            let error = result.error.clone().unwrap_or_else(|| "できませんでした。".into());
+            let error = (result.error.clone()).unwrap_or_else(|| i18n::text("accounts-failed").into());
             if matches!(operation, Operation::Code(_)) {
                 self.code_error = Some(error);
             } else {
@@ -200,13 +201,14 @@ impl AgentUi {
             }
             return;
         }
-        let done = match operation {
+        let named = |id: &str, name: String| i18n::text_with(id, [("name", name.into())]);
+        let done: String = match operation {
             Operation::Start(before) => {
                 if self.login.is_some() {
                     return;
                 }
                 if count > before {
-                    "ログインしました。".to_owned()
+                    i18n::text("accounts-logged-in").into()
                 } else {
                     if let Some(info) = &result.login {
                         self.login = Some(LoginProgress {
@@ -226,24 +228,25 @@ impl AgentUi {
                 if matches!(operation, Operation::Cancel(_)) {
                     return;
                 }
-                "ログインしました。".to_owned()
+                i18n::text("accounts-logged-in").into()
             }
-            Operation::Logout { name, api: true, .. } => format!("{name} を消しました。"),
-            Operation::Logout { name, .. } => format!("{name} をログアウトしました。"),
+            Operation::Logout { name, api: true, .. } => named("accounts-removed", name),
+            Operation::Logout { name, .. } => named("accounts-logged-out", name),
             Operation::Cvp {
                 name, enabled: true, ..
-            } => format!(
-                "{name} の CVP を有効にしました。このアカウントの Opus・Sonnet・Mythos のセッションで、モデル名に「CVP」と出します。"
-            ),
-            Operation::Cvp { name, .. } => format!("{name} の CVP を無効にしました。"),
+            } => named("accounts-cvp-on", name),
+            Operation::Cvp { name, .. } => named("accounts-cvp-off", name),
             Operation::Switch { name, provider, .. } => {
-                let done = match provider {
-                    Some(provider) => format!("{name} を {provider} の既定にしました。"),
-                    None => format!("{name} に切り替えました。"),
-                };
-                match result.stopped_turns.filter(|&n| n > 0) {
-                    Some(turns) => format!("{done}Codex のターンが {turns} 個止まりました。"),
-                    None => format!("{done}新しく始めるセッションから使います。"),
+                let name = ("name", name.into());
+                let provider = provider.map(|provider| ("provider", provider.name().into()));
+                let stopped = (result.stopped_turns.filter(|&n| n > 0)).map(|turns| ("count", i18n::plain(turns)));
+                match (provider, stopped) {
+                    (Some(provider), Some(count)) => {
+                        i18n::text_with("accounts-default-set-stopped", [name, provider, count])
+                    }
+                    (Some(provider), None) => i18n::text_with("accounts-default-set", [name, provider]),
+                    (None, Some(count)) => i18n::text_with("accounts-switched-stopped", [name, count]),
+                    (None, None) => i18n::text_with("accounts-switched", [name]),
                 }
             }
         };
@@ -340,7 +343,7 @@ impl Accounts {
         self.usage_read = None;
         for row in self.machines.values_mut().flat_map(|agents| agents.values_mut()) {
             if row.pending.take().is_some() {
-                row.notice = Some(Err(RESULT_LOST.into()));
+                row.notice = Some(Err(result_lost().into()));
             }
             row.code = None;
             row.confirm = None;
@@ -379,7 +382,11 @@ impl Accounts {
                     && login.info.needs_code
                     && row.code.is_none()
                 {
-                    let field = cx.new(|cx| TextInput::new(false, "", "コード", cx).small_code().pass_tab());
+                    let field = cx.new(|cx| {
+                        TextInput::new(false, "", Placeholder::Text("accounts-code"), cx)
+                            .small_code()
+                            .pass_tab()
+                    });
                     let machine = machine.clone();
                     let id = login.info.login_id.clone();
                     let submit = cx.subscribe(&field, move |root, _, event, cx| {
@@ -449,12 +456,12 @@ pub(super) fn needs_login(machines: &[MachineInfo], unified: bool) -> bool {
 }
 
 /// An agent's state, as gasho-web's `AGENT_STATUS_LABEL` says it.
-fn status_label(status: &str) -> &'static str {
-    match status {
-        "available" => "使えます",
-        "loginRequired" => "ログインしていません",
-        _ => "状態を確かめられませんでした",
-    }
+fn status_label(status: &str) -> Cow<'static, str> {
+    i18n::text(match status {
+        "available" => "accounts-state-ready",
+        "loginRequired" => "accounts-state-logged-out",
+        _ => "accounts-state-unchecked",
+    })
 }
 
 /// A plan as Claude Code (subscriptionType) and Codex (planType) name it, as people call it (gasho-web's `planLabel`).
@@ -476,18 +483,20 @@ pub(in crate::ui) fn plan_label(plan: Option<&str>) -> Option<String> {
 
 /// What an account is called: an API connection's name, its address, or for one that does not tell it, where it is.
 /// With unified-accounts, "home" is called as any other: it is not told apart (gasho-web's `accountName`).
-pub(super) fn account_name(account: &AgentAccount) -> &str {
+pub(super) fn account_name(account: &AgentAccount) -> Cow<'_, str> {
     if let Some(api) = &account.api {
-        return &api.name;
+        return api.name.as_str().into();
     }
-    account
-        .email
-        .as_deref()
-        .unwrap_or(if account.id == "home" && !unified() {
-            "この機械の既存のログイン"
-        } else {
-            "アドレスの分からないアカウント"
-        })
+    account.email.as_deref().map_or_else(
+        || {
+            i18n::text(if account.id == "home" && !unified() {
+                "accounts-home"
+            } else {
+                "accounts-no-address"
+            })
+        },
+        Cow::Borrowed,
+    )
 }
 
 /// What an account is called among those to pick from: an API connection, also by its model (gasho-web's
@@ -495,7 +504,7 @@ pub(super) fn account_name(account: &AgentAccount) -> &str {
 pub(super) fn account_choice_name(account: &AgentAccount) -> String {
     match &account.api {
         Some(api) => format!("{} · {}", api.name, api.model),
-        None => account_name(account).to_owned(),
+        None => account_name(account).into_owned(),
     }
 }
 
@@ -675,7 +684,7 @@ impl Root {
                                 &machine,
                                 &id,
                                 &CommandResult {
-                                    error: Some(NO_REPLY.into()),
+                                    error: Some(i18n::text("common-no-reply").into()),
                                     ..Default::default()
                                 },
                             );
@@ -811,7 +820,7 @@ pub(super) fn render(root: &Root, live: &Live, window: &Window, cx: &Context<Roo
                         .pt_3()
                         .pb_2()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child("アカウント"),
+                        .child(i18n::text("accounts-title")),
                 )
                 .child(
                     div()
@@ -852,7 +861,7 @@ pub(super) fn render_page(root: &Root, live: &Live, narrow: bool, cx: &Context<R
                         .debug_selector(|| "accounts-title".into())
                         .tw_text_xl()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child("アカウント"),
+                        .child(i18n::text("accounts-title")),
                 )
                 .child(panel(root, live, &root.parts.root_motion, cx)),
         )
@@ -876,11 +885,11 @@ fn panel(root: &Root, live: &Live, layer: &Slots, cx: &Context<Root>) -> Div {
                     .px_1()
                     .py_2()
                     .text_color(MUTED_FG())
-                    .child(if live.machines.received {
-                        "working server がまだありません。"
+                    .child(i18n::text(if live.machines.received {
+                        "accounts-no-machines"
                     } else {
-                        "working server の一覧を待っています…"
-                    }),
+                        "accounts-awaiting-machines"
+                    })),
             )
         })
         .children(machines.into_iter().map(|m| {
@@ -932,24 +941,20 @@ fn render_machine(
                             .line_height(px(14.))
                             .font_weight(FontWeight::NORMAL)
                             .text_color(MUTED_FG())
-                            .child("オフライン"),
+                            .child(i18n::text("common-offline")),
                     )
                 }),
         )
         .when(agents.is_empty(), |b| {
             // A gasho-daemon that manages accounts tells its agents: one that tells none
             // found neither (`m.agents` is absent from one that does not look for them).
-            b.child(
-                div()
-                    .mt_1()
-                    .tw_text_xs()
-                    .text_color(MUTED_FG())
-                    .child(if managed || !m.agents.is_empty() {
-                        "Claude Code も Codex も見つかりませんでした。"
-                    } else {
-                        "この gasho-daemon は、エージェントの状態を伝えません。"
-                    }),
-            )
+            b.child(div().mt_1().tw_text_xs().text_color(MUTED_FG()).child(i18n::text(
+                if managed || !m.agents.is_empty() {
+                    "accounts-no-agents"
+                } else {
+                    "accounts-agents-untold"
+                },
+            )))
         })
         .when(!agents.is_empty(), |b| {
             b.child(
@@ -976,11 +981,7 @@ fn render_machine(
                             render_state_only(m, agent).into_any_element()
                         }
                     }))
-                    .when(!managed, |b| {
-                        b.child(small_note(
-                            "この gasho-daemon は、画面からのログインと切替に対応していません。更新すると使えます。",
-                        ))
-                    }),
+                    .when(!managed, |b| b.child(small_note(i18n::text("accounts-daemon-too-old")))),
             )
         })
 }
@@ -1005,7 +1006,7 @@ fn render_state_only(machine: &MachineInfo, agent: &'static str) -> Div {
                 .mt(px(2.))
                 .flex()
                 .items_baseline()
-                .child(info.map_or("状態が分かりません", |i| status_label(&i.status)))
+                .child(info.map_or_else(|| i18n::text("accounts-state-unknown"), |i| status_label(&i.status)))
                 .children(plan.map(|plan| div().ml(px(6.)).tw_text_xs().text_color(MUTED_FG()).child(plan))),
         )
         .when(info.is_some_and(|i| i.status == "loginRequired"), |b| {
@@ -1015,7 +1016,7 @@ fn render_state_only(machine: &MachineInfo, agent: &'static str) -> Div {
                     .mt_1()
                     .tw_text_xs()
                     .text_color(MUTED_FG())
-                    .child("working server でこのコマンドを実行して、ログインしてください。"),
+                    .child(i18n::text("accounts-log-in-by-command")),
             )
             .child(
                 command_line(
@@ -1083,16 +1084,20 @@ fn render_agent(
                         .child(agent_name(agent)),
                 )
                 .when(login.is_none(), |b| {
-                    let label = if accounts.iter().any(|a| a.status == "available") {
-                        "アカウントを追加"
+                    let label = i18n::text(if accounts.iter().any(|a| a.status == "available") {
+                        "accounts-add"
                     } else {
-                        "ログイン"
-                    };
+                        "accounts-log-in"
+                    });
                     b.child(focusable(
                         small_button(
                             "start",
                             label,
-                            Some(mark("log-in", starting.then(|| (ElementId::from("start-spin"), layer)), FOREGROUND())),
+                            Some(mark(
+                                "log-in",
+                                starting.then(|| (ElementId::from("start-spin"), layer)),
+                                FOREGROUND(),
+                            )),
                             enabled,
                         )
                         .when(enabled, |b| b.on_click(send(Operation::Start(accounts.len())))),
@@ -1101,7 +1106,13 @@ fn render_agent(
                 }),
         )
         .when(accounts.is_empty() && login.is_none(), |b| {
-            b.child(div().mt_1().tw_text_xs().text_color(MUTED_FG()).child("アカウントがありません。"))
+            b.child(
+                div()
+                    .mt_1()
+                    .tw_text_xs()
+                    .text_color(MUTED_FG())
+                    .child(i18n::text("accounts-none")),
+            )
         })
         .child(
             div()
@@ -1110,7 +1121,7 @@ fn render_agent(
                 .flex_col()
                 .gap_1()
                 .children(accounts.into_iter().map(|a| {
-                    let name = account_name(a).to_owned();
+                    let name = account_name(a).into_owned();
                     let switch = Operation::Switch {
                         account: a.id.clone(),
                         name: name.clone(),
@@ -1118,7 +1129,7 @@ fn render_agent(
                     };
                     let line = [
                         plan_label(a.plan.as_deref()),
-                        (a.status != "available").then(|| status_label(&a.status).to_owned()),
+                        (a.status != "available").then(|| status_label(&a.status).into_owned()),
                     ]
                     .into_iter()
                     .flatten()
@@ -1165,28 +1176,36 @@ fn render_agent(
                                     .into_any_element()
                             });
                             b.child(focusable(
-                                small_button("default", "既定にする", spinner, enabled).when(enabled, |b| {
-                                    if codex_turns(machine, agent) > 0 {
-                                        b.on_click(ask(switch))
-                                    } else {
-                                        b.on_click(send(switch))
-                                    }
-                                }),
+                                small_button("default", i18n::text("accounts-make-default"), spinner, enabled).when(
+                                    enabled,
+                                    |b| {
+                                        if codex_turns(machine, agent) > 0 {
+                                            b.on_click(ask(switch))
+                                        } else {
+                                            b.on_click(send(switch))
+                                        }
+                                    },
+                                ),
                                 &stop(&format!("{}/default", a.id)),
                             ))
                         })
                         .when(a.status != "loginRequired", |b| {
                             let focus = stop(&format!("{}/logout", a.id));
                             b.child(focusable(
-                                small_button("logout", "ログアウト", Some(mark("log-out", None, FOREGROUND())), enabled)
-                                    .when(enabled, |b| {
-                                        b.on_click(ask(Operation::Logout {
-                                            account: a.id.clone(),
-                                            name,
-                                            in_use: vec![],
-                                            api: false,
-                                        }))
-                                    }),
+                                small_button(
+                                    "logout",
+                                    i18n::text("accounts-log-out"),
+                                    Some(mark("log-out", None, FOREGROUND())),
+                                    enabled,
+                                )
+                                .when(enabled, |b| {
+                                    b.on_click(ask(Operation::Logout {
+                                        account: a.id.clone(),
+                                        name,
+                                        in_use: vec![],
+                                        api: false,
+                                    }))
+                                }),
                                 &focus,
                             ))
                         })
@@ -1195,36 +1214,27 @@ fn render_agent(
         .when_some(login, |b, l| {
             let code = ui.and_then(|r| r.code.as_ref()).map(|code| code.field.clone());
             let code_error = ui.and_then(|r| r.code_error.clone());
-            b.child(login_steps(l, code, code_error, online, &doing, &stop, layer, cx, &send))
+            b.child(login_steps(
+                l, code, code_error, online, &doing, &stop, layer, cx, &send,
+            ))
         })
         .when_some(confirm, |b, operation| {
             let id = machine.id.clone();
             let (text, label) = match operation {
-                Operation::Switch { .. } => (
-                    format!(
-                        "いま動いている Codex のターンが {} 個あります。切り替えると、Codex を起動し直すので、そのターンは止まります。切り替えますか？",
-                        codex_turns(machine, agent)
-                    ),
-                    "止めて切り替える",
-                ),
+                Operation::Switch { .. } => (ask_switch(codex_turns(machine, agent)), "accounts-switch-now"),
                 Operation::Logout {
                     account: id, in_use, ..
                 } => {
                     let account = known.and_then(|a| a.accounts.iter().find(|a| a.id == *id));
-                    let name = account.map_or("このアカウント", account_name);
-                    let text = if in_use.is_empty() {
-                        format!(
-                            "{name} をログアウトしますか？{}",
-                            if account.is_some_and(|a| a.is_default) {
-                                "既定のアカウントなので、既定はこの機械の既存のログインに戻ります。"
-                            } else {
-                                ""
-                            }
-                        )
+                    let name = account.map_or_else(|| i18n::text("accounts-this-one"), account_name);
+                    let asks = if !in_use.is_empty() {
+                        "accounts-ask-log-out-in-use"
+                    } else if account.is_some_and(|a| a.is_default) {
+                        "accounts-ask-log-out-default"
                     } else {
-                        format!("{name} は、次のセッションが使っています。ログアウトすると、これらのセッションはこのアカウントで続けられなくなります。それでもログアウトしますか？")
+                        "accounts-ask-log-out"
                     };
-                    (text, "ログアウトする")
+                    (i18n::text_with(asks, [("name", name.into())]), "accounts-log-out-now")
                 }
                 _ => unreachable!(),
             };
@@ -1253,12 +1263,19 @@ fn render_agent(
                     .tw_text_xs()
                     .child(text)
                     .when(!sessions.is_empty(), |b| {
-                        b.child(div().mt_1().pl_4().flex().flex_col().children(sessions.into_iter().map(|name| {
+                        b.child(
                             div()
-                                .relative()
-                                .child(div().absolute().left(px(-12.)).child("•"))
-                                .child(name)
-                        })))
+                                .mt_1()
+                                .pl_4()
+                                .flex()
+                                .flex_col()
+                                .children(sessions.into_iter().map(|name| {
+                                    div()
+                                        .relative()
+                                        .child(div().absolute().left(px(-12.)).child("•"))
+                                        .child(name)
+                                })),
+                        )
                     })
                     .child(
                         div()
@@ -1267,12 +1284,13 @@ fn render_agent(
                             .justify_end()
                             .gap(px(6.))
                             .child(focusable(
-                                small_button("dismiss", "やめる", None, true)
+                                small_button("dismiss", i18n::text("common-stop-doing"), None, true)
                                     .on_click(cx.listener(move |this, _, _, cx| this.dismiss_account(&id, agent, cx))),
                                 &stop("dismiss"),
                             ))
                             .child(focusable(
-                                primary_button("confirm", label, None, true).on_click(send(operation.clone())),
+                                primary_button("confirm", i18n::text(label), None, true)
+                                    .on_click(send(operation.clone())),
                                 &stop("confirm"),
                             )),
                     ),
@@ -1285,6 +1303,11 @@ fn render_agent(
             };
             b.child(div().mt(px(6.)).tw_text_xs().text_color(rgb(color)).child(text.clone()))
         })
+}
+
+/// What is asked before switching Codex's default, which stops its turns under way.
+fn ask_switch(turns: usize) -> String {
+    i18n::text_with("accounts-ask-switch", [("count", i18n::plain(turns))])
 }
 
 /// An account's usage under its name, as gasho-web's `AccountUsage`: its share of each limit, else that it has none,
@@ -1318,8 +1341,8 @@ fn usage_note(known: Option<&gasho_gpui::state::MachineUsage>, agent: &str) -> O
     let reading = known.is_some_and(|k| k.reading);
     let text = match &line {
         Some(line) => line.clone(),
-        None if none => "Claude.ai のプランではないので、使用量の上限はありません".into(),
-        None if reading => "使用量を読んでいます…".into(),
+        None if none => i18n::text("accounts-no-limits").into(),
+        None if reading => i18n::text("accounts-reading-usage").into(),
         None => known.and_then(|k| k.error.clone())?,
     };
     let warn = line.is_none() && !none && !reading;
@@ -1342,7 +1365,7 @@ fn default_badge() -> Div {
         .font_weight(FontWeight::MEDIUM)
         .text_color(PRIMARY())
         .child(icon("check", 10., PRIMARY()))
-        .child("既定")
+        .child(i18n::text("common-default"))
 }
 
 /// A login under way, as gasho-web's `LoginSteps`: the page to open, and Claude Code's code typed here or Codex's
@@ -1383,11 +1406,7 @@ where
         .border_color(border())
         .bg(SURFACE())
         .tw_text_xs()
-        .child(
-            div()
-                .text_color(MUTED_FG())
-                .child("1. 認証のページを開いて、ログインしてください。"),
-        )
+        .child(div().text_color(MUTED_FG()).child(i18n::text("accounts-login-page")))
         .child(
             div()
                 .flex()
@@ -1397,7 +1416,7 @@ where
                     b.child(focusable(
                         primary_button(
                             "auth-page",
-                            "認証のページを開く",
+                            i18n::text("accounts-open-login-page"),
                             Some(icon("external-link", 12., PRIMARY_FG()).into_any_element()),
                             true,
                         )
@@ -1419,7 +1438,7 @@ where
                 .child(focusable(
                     small_button(
                         "copy-url",
-                        "URL をコピー",
+                        i18n::text("accounts-copy-url"),
                         Some(icon("copy", 12., FOREGROUND()).into_any_element()),
                         true,
                     )
@@ -1434,7 +1453,7 @@ where
                     .child(
                         div()
                             .text_color(MUTED_FG())
-                            .child("2. ページで次のコードを入れてください。"),
+                            .child(i18n::text("accounts-login-enter-code")),
                     )
                     .child(focusable(
                         // `mt-1 rounded-md border bg-background px-2 py-1 font-mono text-base tracking-[0.15em]`.
@@ -1471,7 +1490,7 @@ where
                     .child(
                         div()
                             .text_color(MUTED_FG())
-                            .child("2. ログインのあとにページに出るコードを貼り付けてください。"),
+                            .child(i18n::text("accounts-login-paste-code")),
                     )
                     .child(
                         div()
@@ -1481,7 +1500,7 @@ where
                             .child(focusable(
                                 primary_button(
                                     "send-code",
-                                    "送る",
+                                    i18n::text("accounts-send-code"),
                                     sending.then(|| {
                                         anim::spinner("send-code-spin", "loader-circle", 12., PRIMARY_FG())
                                             .over(layer)
@@ -1503,7 +1522,7 @@ where
                     .gap(px(6.))
                     .text_color(MUTED_FG())
                     .child(anim::spinner("waiting-spin", "loader-circle", 12., MUTED_FG()).over(layer))
-                    .child("ログインが終わるのを待っています…"),
+                    .child(i18n::text("accounts-login-waiting")),
             )
         })
         .when_some(error, |b, error| b.child(div().text_color(rgb(RED_400)).child(error)))
@@ -1511,7 +1530,7 @@ where
             div().flex().justify_end().child(focusable(
                 small_button(
                     "cancel-login",
-                    "取り消す",
+                    i18n::text("accounts-cancel-login"),
                     Some(mark(
                         "x",
                         cancelling.then(|| (ElementId::from("cancel-login-spin"), layer)),
@@ -1603,7 +1622,7 @@ mod tests {
         accounts.connection_lost();
         let row = accounts.machines.get_mut("first").unwrap().get_mut(CODEX).unwrap();
         assert!(row.pending.is_none());
-        assert_eq!(row.notice, Some(Err(RESULT_LOST.into())));
+        assert_eq!(row.notice, Some(Err(result_lost().into())));
 
         row.pending = Some(("retry".into(), switch()));
         accounts.result(

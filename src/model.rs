@@ -5,6 +5,9 @@
 //! Which of the /model picker's models a session uses, as gasho-web's `views/session.tsx` (`currentModel`) tells, and
 //! what a message box offers to switch it to (`lib/session-models.ts`, `lib/agents.ts`).
 
+use std::borrow::Cow;
+
+use crate::i18n;
 use crate::state::{ANTIGRAVITY, AgentModel, CatalogModel, ModelOption, QWEN, SessionInfo};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,22 +104,50 @@ pub fn fast_works(models: &[ModelOption], id: &str, label: Option<&str>) -> bool
 
 /// The models of Claude Code's /model picker, with what each is for, which the settings say (gasho-web's `MODELS`,
 /// `components/session-controls.tsx`). The working server names them with their versions ("Opus 5.5").
-pub const MODELS: [(&str, &str, &str); 5] = [
-    ("default", "既定", "Claude Code の既定（おすすめ）のモデル"),
-    ("opus", "Opus", "複雑な作業にも、普段の作業にも"),
-    ("fable", "Fable", "いちばん難しい課題に"),
-    ("sonnet", "Sonnet", "簡単な作業を効率よく"),
-    ("haiku", "Haiku", "短い質問に、いちばん速く答える"),
+pub const MODELS: [Model; 5] = [
+    Model::new("default", None, "composer-model-default-note"),
+    Model::new("opus", Some("Opus"), "composer-model-opus-note"),
+    Model::new("fable", Some("Fable"), "composer-model-fable-note"),
+    Model::new("sonnet", Some("Sonnet"), "composer-model-sonnet-note"),
+    Model::new("haiku", Some("Haiku"), "composer-model-haiku-note"),
 ];
+
+/// One of [`MODELS`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Model {
+    pub id: &'static str,
+    /// None: the default, which is said in the language the screens are in.
+    name: Option<&'static str>,
+    /// The id of the text that says what it is for.
+    note: &'static str,
+}
+
+impl Model {
+    const fn new(id: &'static str, name: Option<&'static str>, note: &'static str) -> Self {
+        Self { id, name, note }
+    }
+
+    pub fn name(self) -> Cow<'static, str> {
+        self.name.map_or_else(|| i18n::text("common-default"), Cow::Borrowed)
+    }
+
+    /// What it is for.
+    pub fn note(self) -> Cow<'static, str> {
+        i18n::text(self.note)
+    }
+}
 
 /// The first of [`claude_choices`] when the session's model is none of them: picking it switches nothing.
 pub const KEEP: &str = "keep";
 
 /// A model to pick in a list that always has one picked (gasho-web's `PromptModel`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Choice {
     pub id: String,
     pub name: String,
+    /// The model the default runs on, where this is the default's own row and that is known: `name` says it
+    /// ([`default_name`]).
+    pub default_on: Option<String>,
     /// Said under its name: that the model of an API connection cannot be switched.
     pub note: Option<String>,
     /// The session uses it now, by itself or by the default that stands for it: picking it switches nothing.
@@ -131,6 +162,7 @@ impl Choice {
         Self {
             id: id.into(),
             name: name.into(),
+            default_on: None,
             note: None,
             now: true,
             default: false,
@@ -138,9 +170,21 @@ impl Choice {
     }
 }
 
-/// The default's row where the model it stands for is not known or has no row: by its name where it is.
-fn default_name(stands_for: Option<&str>) -> String {
-    stands_for.map_or_else(|| "既定".to_owned(), |name| format!("既定（{name}）"))
+/// The default's name where the model it stands for is not known or has no row: by that one's name where it is known,
+/// 「既定（Sonnet 5.5）」.
+pub fn default_name(stands_for: Option<&str>) -> String {
+    match stands_for {
+        Some(name) => i18n::text_with("composer-model-default-on", [("model", name.into())]),
+        None => i18n::text("common-default").into(),
+    }
+}
+
+/// The default's own row ([`default_name`]).
+fn default_row(stands_for: Option<&str>, current: Option<&Current>) -> Choice {
+    Choice {
+        default_on: stands_for.map(str::to_owned),
+        ..choice("default", &default_name(stands_for), current, None)
+    }
 }
 
 /// Claude Code's models where one is always picked (gasho-web's `claudeModelOptions`): those the working server read
@@ -163,17 +207,17 @@ pub fn claude_choices(
     };
     let (mut choices, _) = picker_choices(models, models_at, now, current, label, listed);
     if !choices.iter().any(|c| c.now) {
-        choices.insert(0, Choice::keep(KEEP, kept_name(label)));
+        choices.insert(0, Choice::keep(KEEP, &kept_name(label)));
     }
     choices
 }
 
 /// The name of a chat's model that its list does not have.
-fn kept_name(label: Option<&str>) -> &str {
+fn kept_name(label: Option<&str>) -> Cow<'_, str> {
     label
         .map(without_default)
         .filter(|name| !name.is_empty())
-        .unwrap_or("いまのモデル")
+        .map_or_else(|| i18n::text("composer-model-now"), Cow::Borrowed)
 }
 
 /// The /model picker's models that are `listed`, but for the default, with the names the working server read ("Opus
@@ -200,8 +244,11 @@ fn picker_choices<'a>(
     let default = stands_for.and_then(|name| named(models, name));
     let choices = MODELS
         .iter()
-        .filter(|(id, ..)| *id != "default" && listed(id))
-        .map(|&(id, name, _)| choice(id, read(id).unwrap_or(name), current, default))
+        .filter(|m| m.id != "default" && listed(m.id))
+        .map(|m| {
+            let name = read(m.id).map_or_else(|| m.name(), Cow::Borrowed);
+            choice(m.id, &name, current, default)
+        })
         .collect();
     (choices, stands_for)
 }
@@ -213,6 +260,7 @@ fn choice(id: &str, name: &str, current: Option<&Current>, default: Option<&str>
     Choice {
         id: id.into(),
         name: name.into(),
+        default_on: None,
         note: None,
         now: uses(id) || is_default && uses("default"),
         default: is_default,
@@ -223,7 +271,7 @@ fn choice(id: &str, name: &str, current: Option<&Current>, default: Option<&str>
 /// which Claude Code's models cannot replace. Picking it switches nothing (gasho-web's `apiModelOptions`).
 pub fn api_choices(model: &str) -> Vec<Choice> {
     vec![Choice {
-        note: Some("API 接続のモデル（切り替えられません）".into()),
+        note: Some(i18n::text("composer-model-api-note").into()),
         ..Choice::keep(KEEP, model)
     }]
 }
@@ -255,7 +303,7 @@ pub fn session_choices(
     };
     let (mut choices, stands_for) = picker_choices(models, models_at, now, current, label, listed);
     if !choices.iter().any(|c| c.default) && listed("default") {
-        choices.insert(0, choice("default", &default_name(stands_for), current, None));
+        choices.insert(0, default_row(stands_for, current));
     }
     if current == Some(&Current::Keep)
         && let Some(label) = label.map(str::trim).filter(|l| !l.is_empty())
@@ -348,11 +396,11 @@ pub fn catalog_default<'a>(catalog: &'a [CatalogModel], label: Option<&str>) -> 
     default_runs_on(catalog, label).map(|m| m.value.as_str())
 }
 
-/// What a model of Claude Code's list is for, as the settings say it (gasho-web's `catalogDescription`): in Gasho's Japanese where it is one of
-/// /model's aliases ([`MODELS`]) or is told of in an alias's words (Opus 4.8 is "For complex work and everyday tasks", as
-/// Opus is); else as Claude Code tells it.
+/// What a model of Claude Code's list is for, as the settings say it (gasho-web's `catalogDescription`): in Gasho's own
+/// words where it is one of /model's aliases ([`MODELS`]) or is told of in an alias's words (Opus 4.8 is "For complex
+/// work and everyday tasks", as Opus is); else as Claude Code tells it.
 pub fn catalog_description(m: &CatalogModel, catalog: &[CatalogModel]) -> Option<String> {
-    let own = |id: &str| MODELS.iter().find(|(alias, ..)| *alias == id).map(|(_, _, text)| *text);
+    let own = |id: &str| MODELS.iter().find(|m| m.id == id).map(|m| m.note());
     let told = m.description.as_deref().filter(|d| !d.is_empty());
     own(&m.value)
         .or_else(|| {
@@ -361,8 +409,8 @@ pub fn catalog_description(m: &CatalogModel, catalog: &[CatalogModel]) -> Option
                 .filter(|o| o.value != "default" && o.description.as_deref() == Some(told))
                 .find_map(|o| own(&o.value))
         })
-        .or(told)
-        .map(str::to_owned)
+        .or(told.map(Cow::Borrowed))
+        .map(Cow::into_owned)
 }
 
 /// The list of Claude Code's models where it read them ([`arrange`]), with Claude Code's names. The model the default
@@ -380,7 +428,7 @@ pub fn catalog_choices(
     let default = catalog_default(catalog, label);
     let row = |m: &CatalogModel| {
         if m.value == "default" {
-            return choice(&m.value, &default_name(own_default(label)), current, None);
+            return default_row(own_default(label), current);
         }
         let name = if m.display_name.is_empty() {
             &m.value
@@ -396,13 +444,15 @@ pub fn catalog_choices(
         more: more.into_iter().filter(shown).map(row).collect(),
     };
     let keep = if session_screen {
-        (label.map(str::trim)).filter(|l| !l.is_empty() && current == Some(&Current::Keep))
+        (label.map(str::trim))
+            .filter(|l| !l.is_empty() && current == Some(&Current::Keep))
+            .map(Cow::Borrowed)
     } else {
         let marked = listed.top.iter().chain(&listed.more).any(|c| c.now);
         (!marked).then(|| kept_name(label))
     };
     if let Some(name) = keep {
-        listed.top.insert(0, Choice::keep(KEEP, name));
+        listed.top.insert(0, Choice::keep(KEEP, &name));
     }
     listed
 }
@@ -441,6 +491,7 @@ pub fn own_choices(models: &[AgentModel], current: Option<&str>) -> Vec<Choice> 
         .map(|m| Choice {
             id: m.id.clone(),
             name: m.name.clone(),
+            default_on: None,
             note: None,
             now: current == Some(m.id.as_str()),
             default: false,

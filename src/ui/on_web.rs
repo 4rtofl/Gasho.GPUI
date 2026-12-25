@@ -6,7 +6,7 @@
 //! page tells them.
 
 use gasho_gpui::attachment::{self, IncomingFile};
-use gasho_gpui::{config, hub, web_host};
+use gasho_gpui::{config, hub, i18n, web_host};
 use gpui::Context;
 
 use super::{Root, SentFile, decode_thumbnail};
@@ -18,7 +18,7 @@ pub(super) fn follow(cx: &mut Context<Root>) {
     cx.spawn(async move |this, cx| {
         while let Ok(why) = unsaved.recv().await {
             let told = this.update(cx, |this, cx| {
-                this.notice = Some(format!("設定を保存できませんでした。{why}").into());
+                this.notice = Some(i18n::text_with("app-settings-not-kept", [("why", why.into())]).into());
                 cx.notify();
             });
             if told.is_err() {
@@ -60,7 +60,8 @@ impl Root {
                         if let Some(detail) = this.detail_mut()
                             && detail.transcript.is_for(&machine, &session_id)
                         {
-                            detail.error = Some(format!("ファイル選択を開けませんでした: {e}").into());
+                            detail.error =
+                                Some(i18n::text_with("app-attach-pick-failed", [("error", e.into())]).into());
                             cx.notify();
                         }
                         return;
@@ -106,7 +107,7 @@ impl Root {
                 {
                     detail.saving_file = None;
                     if let Err(e) = shared {
-                        detail.error = Some(format!("保存できませんでした: {e}").into());
+                        detail.error = Some(i18n::text_with("app-file-not-saved", [("error", e.into())]).into());
                     }
                     cx.notify();
                 }

@@ -1050,7 +1050,7 @@ fn registering<'a>(
 fn server(root: &Entity<Root>, cx: &mut VisualTestContext) -> (String, String) {
     root.read_with(cx, |root, cx| {
         let field = root.inputs[URL].read(cx);
-        (field.text().to_owned(), field.placeholder().to_owned())
+        (field.text().to_owned(), field.placeholder().to_string())
     })
 }
 

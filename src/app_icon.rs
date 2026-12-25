@@ -15,6 +15,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::{i18n, not_shown};
+
 /// The windows' `app_id`, and the name of the desktop entry and of its icon: the build's own.
 pub const APP_ID: &str = crate::edition::APP_ID;
 
@@ -111,17 +113,18 @@ pub fn remove_replaced(data: &Path, exe: &Path) -> io::Result<bool> {
 /// The desktop entry that starts `exe`. `None` when `exe` cannot be written in one (not UTF-8, or a control character).
 pub fn desktop_entry(exe: &Path) -> Option<String> {
     let exec = exec_value(exe.to_str()?)?;
+    let name = crate::edition::NAME;
     Some(format!(
         "[Desktop Entry]\n\
          Type=Application\n\
          Name={name}\n\
-         Comment={name} のネイティブアプリ\n\
+         Comment={comment}\n\
          Exec={exec}\n\
          Icon={APP_ID}\n\
          StartupWMClass={APP_ID}\n\
          Terminal=false\n\
          Categories=Development;\n",
-        name = crate::edition::NAME,
+        comment = i18n::text_with("app-desktop-comment", [("name", name.into())]),
     ))
 }
 
@@ -165,10 +168,10 @@ pub fn install(data: &Path, exe: &Path) -> io::Result<Installed> {
     let entry = desktop_entry(exe).ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!(
+            not_shown!(format!(
                 "実行ファイルの場所をデスクトップのエントリーに書けません: {}",
                 exe.display()
-            ),
+            )),
         )
     })?;
     let icon = write_if_changed(&icon_path(data), LINUX_ICON)?;
@@ -210,11 +213,13 @@ fn install_here() -> io::Result<Installed> {
     if !exe.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
-            format!("実行ファイルが見つかりません: {}", exe.display()),
+            not_shown!(format!("実行ファイルが見つかりません: {}", exe.display())),
         ));
     }
-    let data = data_dir(|name| std::env::var_os(name))
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "XDG_DATA_HOME も HOME もありません"))?;
+    let data = data_dir(|name| std::env::var_os(name)).ok_or_else(|| {
+        let error = not_shown!("XDG_DATA_HOME も HOME もありません");
+        io::Error::new(io::ErrorKind::NotFound, error)
+    })?;
     let installed = install(&data, &exe)?;
     remove_replaced(&data, &exe)?;
     Ok(installed)

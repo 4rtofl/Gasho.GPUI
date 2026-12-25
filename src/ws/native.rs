@@ -20,11 +20,12 @@ use tungstenite::protocol::frame::coding::CloseCode;
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Connector, Message, WebSocket};
 
-use super::{CLOSE_UNAUTHORIZED, Event, Options, Outgoing, PING, SILENT, SILENT_WAIT, client_url, mismatch_of, read};
+use super::{CLOSE_UNAUTHORIZED, Event, Options, Outgoing, PING, SILENT_WAIT, client_url, mismatch_of, read, silent};
 use crate::config::Device;
 use crate::http::block_on;
 use crate::hub::{self, Agent, Error, ProtocolMismatch};
-use crate::state::{ClientToHub, HubToClient, NOT_CONNECTED};
+use crate::i18n;
+use crate::state::{ClientToHub, HubToClient, not_connected};
 
 /// The thread that keeps the connection. Dropping it stops the thread without waiting for it; after [`Client::stop`]
 /// the thread sends no more events.
@@ -71,19 +72,22 @@ impl Client {
         emit: impl FnMut(Event) + Send + 'static,
     ) -> Result<Self, Error> {
         let url = client_url(server)?;
-        let mut request = url
-            .as_str()
-            .into_client_request()
-            .map_err(|e| Error::Other(format!("{url} に接続できません: {e}")))?;
+        let mut request = url.as_str().into_client_request().map_err(|e| {
+            Error::Other(i18n::text_with(
+                "app-ws-url",
+                [("url", url.as_str().into()), ("error", e.to_string().into())],
+            ))
+        })?;
         let cookie = HeaderValue::from_str(&hub::cookie(device))
-            .map_err(|_| Error::Other("保存済みのトークンを Cookie にできません".into()))?;
+            .map_err(|_| Error::Other(i18n::text("app-ws-cookie").into()))?;
         request.headers_mut().insert("cookie", cookie);
         let stop = Arc::new(AtomicBool::new(false));
         let online = Arc::new(AtomicBool::new(false));
         let check = Arc::new(AtomicBool::new(false));
         let (outbox, queued) = mpsc::channel();
-        let poller =
-            Arc::new(Poller::new().map_err(|e| Error::Other(format!("WebSocket を待つ仕組みを作れません: {e}")))?);
+        let poller = Poller::new()
+            .map_err(|e| Error::Other(i18n::text_with("app-ws-no-wait", [("error", e.to_string().into())])))?;
+        let poller = Arc::new(poller);
         let wakes = Arc::new(AtomicU64::new(0));
         let worker = Worker {
             request,
@@ -101,7 +105,7 @@ impl Client {
         let thread = thread::Builder::new()
             .name("gasho-ws".into())
             .spawn(move || worker.run())
-            .map_err(|e| Error::Other(format!("WebSocket のスレッドを作れません: {e}")))?;
+            .map_err(|e| Error::Other(i18n::text_with("app-ws-no-thread", [("error", e.to_string().into())])))?;
         Ok(Self {
             stop,
             online,
@@ -129,7 +133,7 @@ impl Client {
 
     fn check_online(&self) -> Result<(), Error> {
         if self.stop.load(Ordering::SeqCst) || !self.online.load(Ordering::SeqCst) {
-            return Err(Error::Other(NOT_CONNECTED.into()));
+            return Err(Error::Other(not_connected().into()));
         }
         Ok(())
     }
@@ -137,7 +141,7 @@ impl Client {
     fn queue(&self, outgoing: Outgoing) -> Result<(), Error> {
         self.outbox
             .send(outgoing)
-            .map_err(|_| Error::Other(NOT_CONNECTED.into()))?;
+            .map_err(|_| Error::Other(not_connected().into()))?;
         self.wake();
         Ok(())
     }
@@ -319,7 +323,7 @@ impl Worker {
                 }
                 End::Silent => {
                     backoff = self.options.min_backoff;
-                    self.emit(Event::Reconnecting { error: SILENT.into() });
+                    self.emit(Event::Reconnecting { error: silent() });
                     if matches!(self.sleep(SILENT_WAIT.min(backoff)), Slept::Stopped) {
                         return;
                     }
@@ -376,7 +380,7 @@ impl Worker {
                 Err(End::Unauthorized)
             }
             Err(HandshakeError::Failure(e)) => Err(lost(e.to_string())),
-            Err(HandshakeError::Interrupted(_)) => Err(lost("ハンドシェイクが時間切れになりました".into())),
+            Err(HandshakeError::Interrupted(_)) => Err(lost(i18n::text("app-ws-handshake").into())),
         }
     }
 
@@ -474,11 +478,17 @@ impl Worker {
                         return End::Unauthorized;
                     }
                     let error = match frame {
-                        Some(f) if !f.reason.is_empty() => {
-                            format!("gasho-hub が接続を閉じました（{}: {}）", f.code, f.reason)
+                        Some(f) if !f.reason.is_empty() => i18n::text_with(
+                            "app-ws-closed-why",
+                            [
+                                ("code", f.code.to_string().into()),
+                                ("reason", f.reason.to_string().into()),
+                            ],
+                        ),
+                        Some(f) if f.code != CloseCode::Status => {
+                            i18n::text_with("app-ws-closed-code", [("code", f.code.to_string().into())])
                         }
-                        Some(f) if f.code != CloseCode::Status => format!("gasho-hub が接続を閉じました（{}）", f.code),
-                        _ => "gasho-hub が接続を閉じました".into(),
+                        _ => i18n::text("app-ws-closed").into(),
                     };
                     return End::Lost(error, settled);
                 }
@@ -517,7 +527,7 @@ fn tcp_of(stream: &MaybeTlsStream<TcpStream>) -> io::Result<&TcpStream> {
     match stream {
         MaybeTlsStream::Plain(tcp) => Ok(tcp),
         MaybeTlsStream::Rustls(tls) => Ok(tls.get_ref()),
-        _ => Err(io::Error::other("この種類の接続は待てません")),
+        _ => Err(io::Error::other(i18n::text("app-ws-kind"))),
     }
 }
 
@@ -537,7 +547,10 @@ fn tcp_connect(uri: &Uri, timeout: Duration) -> io::Result<TcpStream> {
         .port_u16()
         .unwrap_or(if uri.scheme_str() == Some("wss") { 443 } else { 80 });
     let addrs: Vec<SocketAddr> = (host, port).to_socket_addrs()?.collect();
-    let mut last = io::Error::new(io::ErrorKind::NotFound, format!("{host} のアドレスが見つかりません"));
+    let mut last = io::Error::new(
+        io::ErrorKind::NotFound,
+        i18n::text_with("app-ws-address", [("host", host.into())]),
+    );
     for addr in addrs {
         match TcpStream::connect_timeout(&addr, timeout) {
             Ok(stream) => return Ok(stream),

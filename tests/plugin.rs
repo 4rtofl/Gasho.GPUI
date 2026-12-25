@@ -6,6 +6,7 @@ use std::cmp::Ordering;
 
 use std::collections::HashSet;
 
+use gasho_gpui::i18n;
 use gasho_gpui::plugin::{
     ABSORBED_NOTE, CatalogPlugin, PluginCatalog, PluginDaemonState, PluginGenre, PluginInfo, PluginTab, SettingKind,
     Tone, UpdateAll, UpdateTarget, WEB_PART_NOTE, api_supported, available, by_genre, compare_versions, enabled_themes,
@@ -622,7 +623,7 @@ fn a_plugin_gasho_took_in_and_a_second_theme_are_told_on_their_cards() {
         {"id": "c-theme", "enabled": false, "hash": "h", "manifest": {"name": "Off", "theme": {}}},
         {"id": "d-theme", "enabled": true, "manifest": {"name": "Unread", "theme": {}}}]))
     .unwrap();
-    assert_eq!(plugin_note(&infos, &infos[0]).as_deref(), Some(ABSORBED_NOTE));
+    assert_eq!(plugin_note(&infos, &infos[0]), Some(i18n::text(ABSORBED_NOTE).into()));
     let ids: Vec<&str> = enabled_themes(&infos).iter().map(|i| i.id.as_str()).collect();
     assert_eq!(ids, ["a-theme", "b-theme"]);
     // The first by id is the one in use: the other is asked to be disabled.
@@ -796,7 +797,7 @@ fn what_is_to_know_of_a_plugin_comes_most_pressing_first() {
             ("GashoPlugins の一覧にありません。".to_owned(), Tone::Warning),
             ("注意".to_owned(), Tone::Warning),
             ("開発中（リンクで入れたもの）".to_owned(), Tone::Muted),
-            (WEB_PART_NOTE.to_owned(), Tone::Muted),
+            (i18n::text(WEB_PART_NOTE).into_owned(), Tone::Muted),
         ]
     );
     let old = entries.iter().find(|e| e.id == "old").unwrap();

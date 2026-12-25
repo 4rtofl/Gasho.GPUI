@@ -12,8 +12,11 @@
 //! [`PROMPT_TOOLS`](gasho_gpui::state::PROMPT_TOOLS)); without it, Ultracode is in the effort menu.
 
 use crate::ui::theme::rgb;
+use std::borrow::Cow;
+
 use egpui::PromptToolButton;
 use egpui::motion::animate_from;
+use gasho_gpui::i18n;
 use gasho_gpui::model::{self, Choice, Current, KEEP, OwnSwitch};
 use gasho_gpui::motion::{Tween, ease};
 use gasho_gpui::reply_turns::{cvp_model_label, cvp_tip, model_cvp};
@@ -173,12 +176,15 @@ impl Tools {
 
     /// The button's tooltip (gasho-web's `title`): 送るときに切り替えます while any is pending, else the tools offered
     /// ("Ultracode と Fast").
-    pub(super) fn title(self) -> String {
+    pub(super) fn title(self) -> Cow<'static, str> {
         if self.pending() {
-            return "送るときに切り替えます".into();
+            return i18n::text("composer-switches-on-send");
         }
-        let names: Vec<&str> = self.rows().map(|(tool, _)| tool.name()).collect();
-        names.join(" と ")
+        match (self.ultracode, self.fast) {
+            (Some(_), Some(_)) => i18n::text("composer-tools-both"),
+            (None, Some(_)) => Tool::Fast.name().into(),
+            _ => Tool::Ultracode.name().into(),
+        }
     }
 }
 
@@ -188,7 +194,8 @@ impl Pickers {
         if more && !self.more.is_empty() {
             let back = Choice {
                 id: BACK.into(),
-                name: "戻る".into(),
+                name: i18n::text("common-back").into(),
+                default_on: None,
                 note: None,
                 now: false,
                 default: false,
@@ -254,10 +261,10 @@ pub(super) fn catalog_of<'a>(machine: &'a MachineInfo, session: &SessionInfo) ->
 fn model_names<'a>(
     machine: &'a MachineInfo,
     catalog: Option<&[CatalogModel]>,
-) -> std::borrow::Cow<'a, [gasho_gpui::state::ModelOption]> {
+) -> Cow<'a, [gasho_gpui::state::ModelOption]> {
     match catalog {
-        Some(catalog) => std::borrow::Cow::Owned(model::catalog_options(catalog)),
-        None => std::borrow::Cow::Borrowed(&machine.models),
+        Some(catalog) => Cow::Owned(model::catalog_options(catalog)),
+        None => Cow::Borrowed(&machine.models),
     }
 }
 
@@ -277,7 +284,8 @@ fn with_more(listed: model::Listed) -> (Vec<Choice>, Vec<Choice>) {
     if !listed.more.is_empty() {
         top.push(Choice {
             id: MORE.into(),
-            name: "その他のモデル".into(),
+            name: i18n::text("composer-model-others").into(),
+            default_on: None,
             note: None,
             now: false,
             default: false,
@@ -643,12 +651,8 @@ fn own_pickers(
 }
 
 fn note(model: Option<String>, effort: Option<String>) -> String {
-    let names: Vec<String> = [model, effort]
-        .into_iter()
-        .flatten()
-        .filter(|n| !n.is_empty())
-        .collect();
-    format!("送るときに {} に切り替えます", names.join("・"))
+    let names = i18n::dotted([model, effort].into_iter().flatten().filter(|n| !n.is_empty()));
+    i18n::text_with("composer-switches-on-send-to", [("names", names.into())])
 }
 
 /// What the keys need of the buttons: the focus they take, and the row of their open list that is lit, and how far
@@ -717,8 +721,7 @@ pub(super) fn render(
     if !pickers.models.is_empty() {
         let open = popover == Some(Popover::Model);
         let shown = pickers.choice(&pickers.model).or(pickers.models.first());
-        let name = shown.map(|m| m.name.clone()).unwrap_or_default();
-        let (name, cvp) = cvp_name(&name, pickers.cvp.as_ref());
+        let (name, cvp) = shown.map(|m| cvp_name(m, pickers.cvp.as_ref())).unwrap_or_default();
         let tip = cvp.map(cvp_tip);
         let pending = pickers.model_pending;
         let model = names.model.clone();
@@ -782,9 +785,9 @@ pub(super) fn render(
                     tipped(
                         "pick-effort-tip",
                         if pending {
-                            "送るときに切り替えます"
+                            i18n::text("composer-switches-on-send")
                         } else {
-                            "Effort"
+                            "Effort".into()
                         },
                         button(
                             "pick-effort",
@@ -896,7 +899,7 @@ fn tools_menu(tools: Tools, keys: Keys<'_>, on: &Listeners<Root>) -> impl IntoEl
         .rows()
         .enumerate()
         .map(|(i, (tool, switch))| tool_row(tool, switch, i, keys.active == Some(i), on).into_any_element());
-    let rows = std::iter::once(menu_title("ツール").into_any_element())
+    let rows = std::iter::once(menu_title(i18n::text("composer-tools-heading")).into_any_element())
         .chain(rows)
         .collect();
     // `w-72` inside its ring, drawn outside it: the border here is inside.
@@ -905,7 +908,7 @@ fn tools_menu(tools: Tools, keys: Keys<'_>, on: &Listeners<Root>) -> impl IntoEl
 }
 
 /// The title of a menu of the toolbar (`text-[12px] text-neutral-500`).
-fn menu_title(title: &'static str) -> impl IntoElement {
+fn menu_title(title: Cow<'static, str>) -> impl IntoElement {
     div()
         .px(px(10.))
         .pt_1()
@@ -948,11 +951,11 @@ fn effort_menu_button(
     let ultra_on = pickers.ultracode.is_some_and(|u| u.value);
     let pending = slider.pending() || pickers.ultracode.is_some_and(Switch::pending);
     let title = if pending {
-        "送るときに切り替えます"
+        i18n::text("composer-switches-on-send")
     } else if pickers.ultracode.is_some() {
-        "Effort と Ultracode"
+        i18n::text("composer-effort-and-ultracode")
     } else {
-        "Effort"
+        "Effort".into()
     };
     let level = slider
         .selected()
@@ -1031,7 +1034,7 @@ fn effort_menu(pickers: &Pickers, slider: &Slider, keys: Keys<'_>, on: &Listener
             ))
             .into_any_element()
     });
-    let rows = std::iter::once(menu_title("Effort").into_any_element())
+    let rows = std::iter::once(menu_title("Effort".into()).into_any_element())
         .chain(levels)
         .chain(ultracode)
         .collect();
@@ -1205,7 +1208,7 @@ fn model_rows(pickers: &Pickers) -> Vec<ModelRow> {
         .zip(row_names(pickers))
         .map(|(m, name)| {
             let (kind, note) = match m.id.as_str() {
-                MORE => (RowKind::More, behind.map(|b| cvp_name(&b.name, pickers.cvp.as_ref()).0)),
+                MORE => (RowKind::More, behind.map(|b| cvp_name(b, pickers.cvp.as_ref()).0)),
                 BACK => (RowKind::Back, None),
                 id => (
                     RowKind::Model {
@@ -1383,7 +1386,7 @@ fn model_row(row: ModelRow, at: usize, lit: bool, on: &Listeners<Root>) -> gpui:
                                     .line_height(relative(1.5))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(gray)
-                                    .child("既定"),
+                                    .child(i18n::text("common-default")),
                             )
                         }),
                 )
@@ -1409,20 +1412,20 @@ fn model_row(row: ModelRow, at: usize, lit: bool, on: &Listeners<Root>) -> gpui:
 /// A model's name in the list or on the button, with 「CVP」 after the model while the session runs in the program
 /// and the program reaches the model ([`cvp_model_label`]), and the state that says why: the default's own row by the
 /// model it runs ("既定（Sonnet 5.5 CVP）"), none where that is not known ("既定").
-fn cvp_name<'a>(name: &str, cvp: Option<&'a SessionCvp>) -> (String, Option<&'a SessionCvp>) {
-    match name.strip_prefix("既定（").and_then(|rest| rest.strip_suffix('）')) {
-        Some(model) => (
-            format!("既定（{}）", cvp_model_label(model, cvp)),
-            model_cvp(model, cvp),
+fn cvp_name<'a>(model: &Choice, cvp: Option<&'a SessionCvp>) -> (String, Option<&'a SessionCvp>) {
+    match &model.default_on {
+        Some(on) => (
+            model::default_name(Some(&cvp_model_label(on.as_str(), cvp))),
+            model_cvp(on, cvp),
         ),
-        None => (cvp_model_label(name, cvp), model_cvp(name, cvp)),
+        None => (cvp_model_label(model.name.as_str(), cvp), model_cvp(&model.name, cvp)),
     }
 }
 
 /// The names of the models in the list, as on the button ([`cvp_name`]).
 fn row_names(pickers: &Pickers) -> Vec<String> {
     (pickers.models.iter())
-        .map(|m| cvp_name(&m.name, pickers.cvp.as_ref()).0)
+        .map(|m| cvp_name(m, pickers.cvp.as_ref()).0)
         .collect()
 }
 
@@ -2906,16 +2909,34 @@ mod window_tests {
 
         // The default by the model it runs, and the button by the model shown.
         let sonnet = Some(&account);
+        let model = |name: &str| Choice {
+            name: name.into(),
+            ..Choice::default()
+        };
+        let default_on = |model: &str| Choice {
+            name: model::default_name(Some(model)),
+            default_on: Some(model.into()),
+            ..Choice::default()
+        };
         assert_eq!(
-            cvp_name("既定（Sonnet 5.5）", sonnet),
+            cvp_name(&default_on("Sonnet 5.5"), sonnet),
             ("既定（Sonnet 5.5 CVP）".to_owned(), sonnet)
         );
         assert_eq!(
-            cvp_name("既定（Fable 5.2）", sonnet),
+            cvp_name(&default_on("Fable 5.2"), sonnet),
             ("既定（Fable 5.2）".to_owned(), None)
         );
-        assert_eq!(cvp_name("Mythos 5.2", sonnet), ("Mythos 5.2 CVP".to_owned(), sonnet));
-        assert_eq!(cvp_name("Haiku 4.5", sonnet), ("Haiku 4.5".to_owned(), None));
+        assert_eq!(
+            cvp_name(&model("Mythos 5.2"), sonnet),
+            ("Mythos 5.2 CVP".to_owned(), sonnet)
+        );
+        assert_eq!(cvp_name(&model("Haiku 4.5"), sonnet), ("Haiku 4.5".to_owned(), None));
+        i18n::use_language_on_this_thread(&i18n::ENGLISH);
+        assert_eq!(
+            cvp_name(&default_on("Sonnet 5.5"), sonnet),
+            ("Default (Sonnet 5.5 CVP)".to_owned(), sonnet)
+        );
+        i18n::use_language_on_this_thread(&i18n::JAPANESE);
 
         let mut app = TestAppContext::single();
         let off = SessionCvp {

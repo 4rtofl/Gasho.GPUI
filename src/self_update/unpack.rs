@@ -9,6 +9,8 @@ use std::fs::{self, File};
 use std::io::{self, BufReader, Read, Seek};
 use std::path::{Path, PathBuf};
 
+use crate::i18n;
+
 /// Unpacks `archive` (a `.zip`, else a `.tar.gz`) into `dir`, which is empty.
 pub fn unpack(archive: &Path, dir: &Path) -> io::Result<()> {
     let file = BufReader::new(File::open(archive)?);
@@ -42,7 +44,7 @@ fn inside(name: &str) -> io::Result<PathBuf> {
 fn refused(name: &str) -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidData,
-        format!("アーカイブの外を指すものか、リンクが入っています: {name}"),
+        i18n::text_with("app-update-bad-path", [("path", name.into())]),
     )
 }
 

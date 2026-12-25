@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 use crate::ui::theme::rgb;
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use gasho_gpui::chat_availability::chat_availability;
@@ -258,7 +259,7 @@ fn can_start(machine: &MachineInfo) -> bool {
 fn source_problem(live: &Live, machine: &MachineInfo) -> Option<String> {
     chat_availability(&live.machines.plugins, machine)
         .err()
-        .map(str::to_owned)
+        .map(Cow::into_owned)
 }
 
 /// The working server new chats start on: the one of Just Chat's settings (`chosen`) while it is listed and starts
@@ -284,15 +285,13 @@ fn live_chat_machine(live: &Live) -> Option<&MachineInfo> {
 
 /// Why no new chat can be started on the working server at all, as gasho-web's Just Chat says it (`machineProblem`).
 fn machine_problem(live: &Live, machine: &MachineInfo) -> Option<String> {
-    let name = &machine.name;
+    let name = machine.name.as_str();
     if !machine.connected {
-        Some(format!("{name} はオフラインです。"))
+        Some(i18n::text_with("common-is-offline", [("name", name.into())]))
     } else if !can_start(machine) {
-        Some(format!(
-            "{name} の gasho-daemon はチャットを起動できません。gasho-daemon を更新してください。"
-        ))
+        Some(i18n::text_with("chat-server-outdated", [("server", name.into())]))
     } else if source_problem(live, machine).is_some() {
-        Some(format!("{name} で Just Chat が動いていません。"))
+        Some(i18n::text_with("chat-server-part-stopped", [("server", name.into())]))
     } else {
         None
     }
@@ -309,25 +308,24 @@ pub(super) fn stopped(live: &Live) -> Option<String> {
 /// Why the working server cannot start a chat of `agent`, as gasho-web's Just Chat says it after the button's name
 /// (`agentProblem`): one that does not tell its agents starts only Claude Code, and Antigravity needs a gasho-daemon
 /// that starts it as a chat.
-fn agent_problem(machine: &MachineInfo, agent: Agent) -> Option<&'static str> {
+fn agent_problem(machine: &MachineInfo, agent: Agent) -> Option<Cow<'static, str>> {
     if machine.agents.is_empty() {
-        return (agent != Agent::Claude)
-            .then_some("この working server の gasho-daemon は、このエージェントを起動できません。");
+        return (agent != Agent::Claude).then(|| i18n::text("chat-agent-outdated"));
     }
     let Some(info) = machine.agents.get(agent.id()) else {
-        return Some("この working server に入っていません。");
+        return Some(i18n::text("chat-agent-not-installed"));
     };
     if info.status == "loginRequired" {
-        Some("ログインが要ります。")
+        Some(i18n::text("chat-agent-logged-out"))
     } else if !info.can_launch {
-        Some("この working server では起動できません。")
+        Some(i18n::text("chat-agent-cannot"))
     } else if agent == Agent::Antigravity
         && !info
             .operations
             .as_ref()
             .is_some_and(|operations| operations.iter().any(|op| op == "chat"))
     {
-        Some("この working server の gasho-daemon は、このエージェントのチャットに対応していません。")
+        Some(i18n::text("chat-agent-no-chats"))
     } else {
         None
     }
@@ -356,11 +354,12 @@ fn chat_session<'a>(live: &'a Live, key: &Key, chat: &Chat) -> Option<&'a Sessio
     session(machine(live, &key.machine)?, id)
 }
 
-fn title<'a>(chat: &'a Chat, session: Option<&'a SessionInfo>) -> &'a str {
-    chat.title(
+fn title<'a>(chat: &'a Chat, session: Option<&'a SessionInfo>) -> Cow<'a, str> {
+    let title = chat.title(
         session.and_then(|s| s.title.as_deref()),
         session.and_then(|s| s.name.as_deref()),
-    )
+    );
+    title.map_or_else(|| i18n::text("chat-new-chat"), Cow::Borrowed)
 }
 
 fn last_used(chat: &Chat, session: Option<&SessionInfo>) -> f64 {
@@ -452,7 +451,7 @@ impl Root {
                     if let Some(live) = this.chat_live() {
                         live.chat.calls.forget(&request_id);
                     }
-                    this.chat_result(&request_id, Err("応答がありませんでした。".into()), cx);
+                    this.chat_result(&request_id, Err(i18n::text("common-no-reply").into()), cx);
                     this.chat_sync(cx);
                 })
                 .ok();
@@ -497,7 +496,10 @@ impl Root {
             if result.ok {
                 Ok(result.session_id.as_ref().map_or(Value::Null, |id| json!(id)))
             } else {
-                Err(result.error.clone().unwrap_or_else(|| "理由は不明です。".into()))
+                Err(result
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| i18n::text("chat-unknown-reason").into()))
             },
             cx,
         );
@@ -537,7 +539,7 @@ impl Root {
                 Ok(chat) => state.put(&key.machine, chat),
                 // Its session came to be listed meanwhile: its conversation shows already.
                 Err(_) if *state.phase(&key) == Phase::Open => {}
-                Err(error) => state.opened(&key).conversation.phase = Phase::OpenFailed(error),
+                Err(error) => state.opened(&key).conversation.phase = Phase::OpenFailed(Some(error)),
             },
             operation @ (Operation::Launch(_) | Operation::Resume(_)) => {
                 let (key, starting) = match operation {
@@ -550,7 +552,7 @@ impl Root {
                         .as_str()
                         .filter(|id| !id.is_empty())
                         .map(str::to_owned)
-                        .ok_or_else(|| "セッションの ID が返りませんでした。".into())
+                        .ok_or_else(|| i18n::text("chat-no-session-id").into())
                 }) {
                     Ok(session_id) => {
                         state.start_errors.remove(&key);
@@ -588,12 +590,12 @@ impl Root {
                     }
                     Err(error) => {
                         let opened = state.opened(&key);
-                        let session = match opened.given {
-                            Given::Launched => "セッションは起動しましたが、",
-                            Given::Resumed => "会話は再開しましたが、",
-                            Given::Renewed => "セッションを",
+                        let not_kept = match opened.given {
+                            Given::Launched => "chat-launched-not-kept",
+                            Given::Resumed => "chat-resumed-not-kept",
+                            Given::Renewed => "chat-session-not-kept",
                         };
-                        opened.error = Some(format!("{session}チャットの一覧に覚えられませんでした：{error}"));
+                        opened.error = Some(i18n::text_with(not_kept, [("error", error.into())]));
                         state.unattached.insert(key, session_id);
                     }
                 }
@@ -609,11 +611,14 @@ impl Root {
             },
             Operation::End(key) => match result {
                 Ok(_) => {
-                    state.opened(&key).conversation.phase =
-                        Phase::OpenFailed("チャットのセッションを終了しました。".into());
+                    let ended = i18n::text("chat-session-ended").into();
+                    state.opened(&key).conversation.phase = Phase::OpenFailed(Some(ended));
                     self.chat_remove(key, cx);
                 }
-                Err(error) => state.not_removed(&key, format!("セッションを終了できませんでした：{error}")),
+                Err(error) => {
+                    let why = i18n::text_with("chat-session-not-ended", [("error", error.into())]);
+                    state.not_removed(&key, why);
+                }
             },
             Operation::Remove(key) => match result {
                 Ok(_) => {
@@ -642,13 +647,14 @@ impl Root {
             .retain(|_, operation| !matches!(operation, Operation::List(_) | Operation::Open(_)));
         let ids: Vec<_> = live.chat.pending.keys().cloned().collect();
         for id in ids {
-            self.chat_result(&id, Err(RESULT_LOST.into()), cx);
+            self.chat_result(&id, Err(result_lost().into()), cx);
         }
     }
 }
 
 fn decode<T: serde::de::DeserializeOwned>(result: Result<Value, String>) -> Result<T, String> {
-    serde_json::from_value(result?).map_err(|e| format!("Just Chat の応答を読み取れませんでした。{e}"))
+    serde_json::from_value(result?)
+        .map_err(|e| i18n::text_with("chat-answer-unread", [("error", e.to_string().into())]))
 }
 
 impl Root {
@@ -840,7 +846,12 @@ impl Root {
             request: request.clone(),
             chat: None,
         });
-        let create = call(&machine, "create", json!(agent.new_chat()), Some("チャットを作る"));
+        let create = call(
+            &machine,
+            "create",
+            json!(agent.new_chat()),
+            Some(&i18n::text("chat-log-create")),
+        );
         self.chat_send(Operation::Create(machine), request, Outbound::Plugin(create), cx);
     }
 
@@ -861,7 +872,7 @@ impl Root {
                 .is_none_or(|m| machine_problem(live, m).is_some() || agent_problem(m, chat.options.agent).is_some())
         {
             live.chat.open_started(&key);
-            live.chat.opened(&key).error = Some("この working server ではチャットを起動できません。".into());
+            live.chat.opened(&key).error = Some(i18n::text("chat-server-cannot").into());
             return;
         }
         live.chat.opened(&key).conversation.phase = Phase::Starting;
@@ -880,7 +891,7 @@ impl Root {
                 &key.machine,
                 "attach",
                 json!({"id": key.chat, "sessionId": session_id}),
-                Some("チャットのセッションを覚える"),
+                Some(&i18n::text("chat-log-attach")),
             ),
             cx,
         );
@@ -936,7 +947,7 @@ impl Root {
         }
         let Some(key) = live.chat.selected() else { return };
         let Some(chat) = live.chat.chat(key) else { return };
-        let name = title(chat, chat_session(live, key, chat)).to_owned();
+        let name = title(chat, chat_session(live, key, chat)).into_owned();
         let saving = (live.chat.pending.values()).any(|o| matches!(o, Operation::Rename(of) if of == key));
         self.inputs[RENAME].update(cx, |input, cx| {
             input.set_placeholder(name, cx);
@@ -979,7 +990,7 @@ impl Root {
                     &key.machine,
                     "rename",
                     json!({"id": key.chat, "title": title}),
-                    Some("チャットの名前を変える"),
+                    Some(&i18n::text("chat-log-rename")),
                 ),
                 cx,
             );
@@ -1037,7 +1048,7 @@ impl Root {
                 &key.machine,
                 "remove",
                 json!({"id": key.chat}),
-                Some("チャットを削除する"),
+                Some(&i18n::text("chat-log-delete")),
             ),
             cx,
         );
@@ -1047,15 +1058,13 @@ impl Root {
 /// Why the working server chosen was not kept, as gasho-web's Just Chat says it: `error`, without the words the settings
 /// of the other plugins begin with, or gasho-web's own (`setShared`) where it gives no reason.
 fn not_kept(error: &str) -> String {
-    let why = error
-        .strip_prefix(super::plugins::Op::Setting.failure())
-        .unwrap_or(error);
+    let why = (error.strip_prefix(&*super::plugins::Op::Setting.failure())).map_or(error, str::trim_start);
     let why = if why.is_empty() {
-        "値を保存できませんでした。"
+        i18n::text("chat-value-not-saved")
     } else {
-        why
+        why.into()
     };
-    format!("覚えられませんでした：{why}")
+    i18n::text_with("chat-setting-not-kept", [("why", why.into())])
 }
 
 /// Just Chat's section of Gasho's settings, as gasho-web's Just Chat draws it there (`Settings`): the working server new
@@ -1073,17 +1082,17 @@ pub(super) fn settings(
     JUST_CHAT.installed(std::slice::from_ref(info))?;
     let candidates: Vec<_> = machines.iter().filter(|m| can_start(m)).collect();
     let current = chat_machine(machines, chosen(info)).map(|m| m.id.as_str());
-    let note = |text: &'static str| div().tw_text_xs().text_color(MUTED_FG()).child(text);
+    let note = |id: &str| div().tw_text_xs().text_color(MUTED_FG()).child(i18n::text(id));
     let control = if candidates.is_empty() {
-        note("チャットを起動できる working server がありません。チャットに対応した gasho-daemon に更新してください。")
-            .into_any_element()
+        note("chat-no-server").into_any_element()
     } else {
         let options = (candidates.iter())
             .map(|m| {
                 if m.connected {
                     super::select::SelectOption::new(m.name.clone())
                 } else {
-                    super::select::SelectOption::new(format!("{}（オフライン）", m.name)).disabled()
+                    let label = i18n::text_with("chat-settings-offline", [("server", m.name.as_str().into())]);
+                    super::select::SelectOption::new(label).disabled()
                 }
             })
             .collect();
@@ -1115,11 +1124,11 @@ pub(super) fn settings(
                     .gap(px(6.))
                     .tw_text_sm()
                     .font_weight(FontWeight::MEDIUM)
-                    .child("working server")
+                    .child(i18n::text("chat-settings-server"))
                     .child(super::info_tip::info_tip(
                         "chat-server",
-                        "working server",
-                        "新しいチャットを、この working server で起動する。今あるチャットは、作った working server で動き続ける。",
+                        &i18n::text("chat-settings-server"),
+                        i18n::text("chat-settings-server-note"),
                         stops,
                         cx,
                     )),
@@ -1277,7 +1286,7 @@ mod tests {
         let problems = |machine: &MachineInfo| Agent::ALL.map(|agent| agent_problem(machine, agent));
         // One that does not tell its agents starts only Claude Code.
         let old = "この working server の gasho-daemon は、このエージェントを起動できません。";
-        assert_eq!(problems(&machine), [None, Some(old), Some(old)]);
+        assert_eq!(problems(&machine), [None, Some(old.into()), Some(old.into())]);
 
         machine.agents = serde_json::from_value(json!({
             "claude": { "status": "loginRequired", "canLaunch": true },
@@ -1287,9 +1296,9 @@ mod tests {
         assert_eq!(
             problems(&machine),
             [
-                Some("ログインが要ります。"),
-                Some("この working server では起動できません。"),
-                Some("この working server に入っていません。"),
+                Some("ログインが要ります。".into()),
+                Some("この working server では起動できません。".into()),
+                Some("この working server に入っていません。".into()),
             ]
         );
 
@@ -1304,7 +1313,7 @@ mod tests {
             [
                 None,
                 None,
-                Some("この working server の gasho-daemon は、このエージェントのチャットに対応していません。"),
+                Some("この working server の gasho-daemon は、このエージェントのチャットに対応していません。".into()),
             ]
         );
         machine.agents.get_mut("antigravity").unwrap().operations = Some(vec!["chat".into()]);
@@ -1578,7 +1587,7 @@ mod tests {
             let chat = root.chat_live().unwrap().chat.chat(&key).unwrap().clone();
             let has = title(&chat, None);
             assert!(!has.is_empty());
-            assert_eq!(root.inputs[RENAME].read(cx).placeholder(), has);
+            assert_eq!(root.inputs[RENAME].read(cx).placeholder(), *has);
         });
 
         cx.simulate_input("abc");

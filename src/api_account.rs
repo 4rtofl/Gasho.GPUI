@@ -8,6 +8,8 @@
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
+use crate::i18n;
+
 /// The longest name, in characters.
 pub const MAX_NAME: usize = 64;
 /// The longest model, in characters.
@@ -31,12 +33,11 @@ pub struct ApiForm {
 /// The form's fields as typed (the key apart, which is checked by [`key_problem`]), or what is wrong with the first
 /// field that is wrong.
 pub fn checked(name: &str, url: &str, model: &str, context_tokens: &str) -> Result<ApiForm, String> {
-    let name =
-        text_of(name, MAX_NAME).ok_or(format!("名前は、制御文字を含まない 1〜{MAX_NAME} 文字にしてください。"))?;
+    let name = text_of(name, MAX_NAME)
+        .ok_or_else(|| i18n::text_with("accounts-api-name-wrong", [("max", i18n::plain(MAX_NAME))]))?;
     let url = url_of(url)?;
-    let model = text_of(model, MAX_MODEL).ok_or(format!(
-        "モデル名は、制御文字を含まない 1〜{MAX_MODEL} 文字にしてください。"
-    ))?;
+    let model = text_of(model, MAX_MODEL)
+        .ok_or_else(|| i18n::text_with("accounts-api-model-wrong", [("max", i18n::plain(MAX_MODEL))]))?;
     let tokens = context_tokens.trim();
     let context_tokens = if tokens.is_empty() {
         None
@@ -44,8 +45,9 @@ pub fn checked(name: &str, url: &str, model: &str, context_tokens: &str) -> Resu
         match tokens.parse::<u64>() {
             Ok(n) if (1..=MAX_CONTEXT_TOKENS).contains(&n) => Some(n),
             _ => {
-                return Err(format!(
-                    "コンテキストのトークン数は、1〜{MAX_CONTEXT_TOKENS} にしてください。"
+                return Err(i18n::text_with(
+                    "accounts-api-context-wrong",
+                    [("max", i18n::plain(MAX_CONTEXT_TOKENS))],
                 ));
             }
         }
@@ -69,14 +71,14 @@ fn text_of(text: &str, max: usize) -> Option<String> {
 pub fn key_problem(key: &str) -> Option<String> {
     let k = key.trim();
     (k.is_empty() || k.len() > MAX_KEY || k.chars().any(|c| c.is_control() || c.is_whitespace()))
-        .then(|| format!("API キーは、空白と制御文字を含まない 1〜{MAX_KEY} バイトの 1 行にしてください。"))
+        .then(|| i18n::text_with("accounts-api-key-wrong", [("max", i18n::plain(MAX_KEY))]))
 }
 
 /// A URL its sessions may send the key to: https, or http to this machine, a private address or a Tailscale address
 /// (where nothing on the way reads it). Without a user name or password, which would be logged and shown with it.
 pub fn url_of(url: &str) -> Result<String, String> {
     let url = url.trim();
-    let bad = || "URL が正しくありません。".to_string();
+    let bad = || i18n::text("accounts-api-url-wrong").into_owned();
     if url.len() > MAX_URL || url.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return Err(bad());
     }
@@ -85,18 +87,15 @@ pub fn url_of(url: &str) -> Result<String, String> {
     } else if let Some(r) = url.strip_prefix("http://") {
         (false, r)
     } else {
-        return Err("URL は https:// か http:// で始めてください。".into());
+        return Err(i18n::text("accounts-api-url-scheme").into());
     };
     let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
     if authority.contains('@') {
-        return Err("ユーザー名やパスワードを含む URL は使えません。".into());
+        return Err(i18n::text("accounts-api-url-login").into());
     }
     let host = host_of(authority).ok_or_else(bad)?;
     if !https && !is_near(&host) {
-        return Err(
-            "http の URL は、このマシン・プライベートアドレス・Tailscale のアドレスだけに使えます。ほかは https にしてください。"
-                .into(),
-        );
+        return Err(i18n::text("accounts-api-url-far").into());
     }
     Ok(url.to_string())
 }

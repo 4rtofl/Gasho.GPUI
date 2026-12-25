@@ -17,6 +17,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 use serde_json::{Map, Value, json};
 
+use crate::i18n;
 use crate::plugin::{Contribution, PartKind, PluginDaemonState, PluginInfo, SettingKind};
 use crate::state::MachineInfo;
 
@@ -51,8 +52,10 @@ impl Source {
     }
 }
 
-/// Why none of a view's parts can draw it.
-pub const NO_PART: &str = "この画面を出せる部分が、いま動いていません。";
+/// Why none of a view's parts can draw it, where no more is known.
+pub fn no_part_runs() -> String {
+    i18n::text("plugins-view-no-part").into()
+}
 
 /// Whether this app runs `info`'s app part.
 #[cfg(not(target_family = "wasm"))]
@@ -125,24 +128,27 @@ pub fn no_part(
         None => place_part == PartKind::Daemon,
     };
     let Some(machine) = machine.filter(|_| by_daemon) else {
-        return NO_PART.to_owned();
+        return no_part_runs();
     };
     let Some(server) = machines.iter().find(|m| m.id == machine) else {
-        return "この画面の working server が見つかりません。".to_owned();
+        return i18n::text("plugins-view-server-missing").into();
     };
     if !server.connected {
-        return format!("{} につながっていないので、この画面を出せません。", server.name);
+        return i18n::text_with("plugins-view-server-offline", [("server", server.name.as_str().into())]);
     }
     let why = match info.daemon.get(machine) {
         // Its daemon.js, of plugin API 1.
-        Some(daemon) if daemon.state == PluginDaemonState::Running => "画面を出せない版が動いています".to_owned(),
-        Some(daemon) => daemon.error.clone().unwrap_or_else(|| daemon.state.label().to_owned()),
-        None => "入っていません".to_owned(),
+        Some(daemon) if daemon.state == PluginDaemonState::Running => i18n::text("plugins-view-why-old").into(),
+        Some(daemon) => (daemon.error.clone()).unwrap_or_else(|| daemon.state.label().into()),
+        None => i18n::text("plugins-view-why-not-there").into(),
     };
-    format!(
-        "{} で {} を使えないので、この画面を出せません（{why}）。",
-        server.name,
-        info.name()
+    i18n::text_with(
+        "plugins-view-unusable",
+        [
+            ("server", server.name.as_str().into()),
+            ("plugin", info.name().into()),
+            ("why", why.into()),
+        ],
     )
 }
 

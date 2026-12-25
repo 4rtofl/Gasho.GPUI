@@ -7,7 +7,10 @@
 //! line is a phone's: numbers only, the memory opening the details too. What does not fit its width wraps onto a
 //! second line, which its height keeps out of sight.
 
+use std::borrow::Cow;
+
 use crate::ui::theme::rgb;
+use gasho_gpui::i18n;
 use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, MachineInfo, MachineMemory, MachineUsage, SessionInfo};
 use gasho_gpui::usage::{
     LimitRow, LimitSource, LimitsView, Tone, agy_model_name, antigravity_rows, clamp_percent, codex_plan_name,
@@ -171,9 +174,13 @@ fn dot(connected: bool) -> impl IntoElement {
 
 /// "接続中 · この端末", as the footer and a phone's details say it.
 fn connection_text(connected: bool, device: &str) -> String {
-    let state = if connected { "接続中" } else { "再接続中…" };
+    let state = i18n::text(if connected {
+        "common-connected"
+    } else {
+        "usage-reconnecting"
+    });
     if device.is_empty() {
-        state.to_owned()
+        state.into()
     } else {
         format!("{state} · {device}")
     }
@@ -331,7 +338,8 @@ pub fn render(
                         let percent = memory_percent(memory);
                         memory_item.child(percent_text(percent, tone_text(memory_tone(percent))))
                     }
-                    None => memory_item.child(if machine.connected { "–" } else { "オフライン" }),
+                    None if machine.connected => memory_item.child("–"),
+                    None => memory_item.child(i18n::text("common-offline")),
                 };
                 b.child(item(true).child(memory_item))
             } else {
@@ -343,11 +351,11 @@ pub fn render(
                             .flex()
                             .items_center()
                             .gap(px(6.))
-                            .tooltip(tooltip::text(if connected {
-                                "Gasho サーバーに接続中"
+                            .tooltip(tooltip::text(i18n::text(if connected {
+                                "usage-connected-tip"
                             } else {
-                                "Gasho サーバーに再接続しています"
-                            }))
+                                "usage-reconnecting-tip"
+                            })))
                             .child(dot(connected))
                             .child(
                                 div()
@@ -375,7 +383,7 @@ pub fn render(
                         item(false).child(
                             opener("footer-context")
                                 .child(ring(percent))
-                                .when(!phone, |b| b.child("コンテキスト"))
+                                .when(!phone, |b| b.child(i18n::text("usage-context")))
                                 .child(percent_text(percent, tone_text(tone(context.percent))))
                                 .when(wide(TOKENS_FROM), |b| {
                                     b.child(div().debug_selector(|| "footer-tokens".into()).child(format!(
@@ -432,10 +440,10 @@ pub fn render(
 /// The working server's memory as the home screen's tile shows it: the share and the amount (`amount`), the level by
 /// color. An offline server shows no old value, and one whose gasho-daemon does not tell its memory says so.
 fn memory_item(machine: &MachineInfo, memory: Option<&MachineMemory>, amount: bool) -> impl IntoElement + use<> {
-    let name = div()
-        .max_w(px(160.))
-        .truncate()
-        .child(format!("{} メモリ", machine.name));
+    let name = div().max_w(px(160.)).truncate().child(i18n::text_with(
+        "usage-machine-memory",
+        [("machine", machine.name.as_str().into())],
+    ));
     let item = div().flex().items_center().gap(px(6.)).child(name);
     match memory {
         Some(memory) => {
@@ -451,11 +459,11 @@ fn memory_item(machine: &MachineInfo, memory: Option<&MachineMemory>, amount: bo
                     )
                 })
         }
-        None => item.child(if machine.connected {
-            "未対応"
+        None => item.child(i18n::text(if machine.connected {
+            "usage-memory-unsupported"
         } else {
-            "オフライン"
-        }),
+            "common-offline"
+        })),
     }
 }
 
@@ -490,6 +498,11 @@ pub(super) fn small(text: impl Into<gpui::SharedString>) -> gpui::Div {
     div().tw_text_xs().text_color(MUTED_FG()).child(text.into())
 }
 
+/// Where values are from, the text `id`, and how long before `now` they were told: at `at`.
+fn told(id: &str, at: f64, now: f64) -> String {
+    i18n::text_with(id, [("when", relative_time(at, now).into())])
+}
+
 /// One limit: its share, and when it starts again; dimmed, without its share, once it has.
 fn render_limit(row: &LimitRow, now: f64) -> AnyElement {
     let percent = row.shown_percent(now);
@@ -511,7 +524,7 @@ fn render_limit(row: &LimitRow, now: f64) -> AnyElement {
 /// What the details say of the limits of the Claude.ai plan, besides them (gasho-web's `UsageDetails`): a note while
 /// there are none to show or the models' are missing, and why they could not be read.
 struct Notes {
-    note: Option<&'static str>,
+    note: Option<Cow<'static, str>>,
     problem: Option<String>,
     /// Reading them again can help: the last read failed.
     reread: bool,
@@ -523,7 +536,7 @@ impl Notes {
         let outdated = machine.connected && !machine.can_read_usage;
         let error = known.and_then(|k| k.error.clone());
         let mut problem = if outdated {
-            Some("この working server の gasho-daemon は古いため、モデルごとの週の上限を読めません。".to_owned())
+            Some(i18n::text("usage-models-outdated").into())
         } else {
             error.clone()
         };
@@ -537,19 +550,17 @@ impl Notes {
         let models_note = if has_usage || problem.is_some() {
             None
         } else if known.and_then(|k| k.usage.as_ref()).is_some_and(|u| !u.available) {
-            Some("この working server の Claude Code のログインでは、モデルごとの週の上限を読めません。")
+            Some("usage-models-by-login")
         } else if reading {
-            Some("モデルごとの週の上限を読んでいます…")
+            Some("usage-reading-models")
         } else {
             None
         };
         let note = match view {
             None if problem.is_some() => None,
-            None if reading => Some("使用量の上限を読んでいます…"),
-            None => Some("使用量の上限は、Claude.ai のプランで使っているとき、最初の返答のあとに出ます。"),
-            Some(LimitsView::NoPlan) => Some(
-                "この working server の Claude Code は Claude.ai のプランで使っていないので、使用量の上限はありません。",
-            ),
+            None if reading => Some("usage-reading"),
+            None => Some("usage-none-yet"),
+            Some(LimitsView::NoPlan) => Some("usage-no-plan"),
             Some(LimitsView::Shown { .. }) => models_note,
         };
         if let Some(problem) = &mut problem
@@ -557,10 +568,10 @@ impl Notes {
             && !has_usage
             && !outdated
         {
-            problem.push_str(" モデルごとの週の上限は出せません。");
+            *problem = i18n::text_with("usage-models-not-shown", [("problem", problem.as_str().into())]);
         }
         Self {
-            note,
+            note: note.map(i18n::text),
             problem,
             reread: error.is_some() && !outdated && machine.connected,
         }
@@ -608,7 +619,7 @@ fn render_details(
         section(false)
             .debug_selector(|| "usage-memory".into())
             .child(heading(
-                format!("{} のメモリ", machine.name),
+                i18n::text_with("usage-memory-of", [("machine", machine.name.as_str().into())]),
                 Some(percent),
                 tone_text(memory_tone(percent)),
             ))
@@ -617,18 +628,19 @@ fn render_details(
     let context_part = session.context.as_ref().map(|context| {
         let percent = clamp_percent(context.percent);
         section(memory.is_some())
-            .child(heading("コンテキスト".into(), Some(percent), FOREGROUND()))
+            .child(heading(i18n::text("usage-context").into(), Some(percent), FOREGROUND()))
             .child(meter(percent, tone_bar(tone(context.percent))))
-            .child(small(format!(
-                "{} / {} トークン",
-                group_digits(context.used),
-                group_digits(context.size)
+            .child(small(i18n::text_with(
+                "usage-context-tokens",
+                [
+                    ("used", group_digits(context.used).into()),
+                    ("size", group_digits(context.size).into()),
+                ],
             )))
-            .child(small(format!("最後の返答の時点（{}）", relative_time(context.at, now))))
+            .child(small(told("usage-from-reply", context.at, now)))
     });
     let divided = session.context.is_some() || memory.is_some();
-    let offline =
-        (!machine.connected).then(|| small("working server がオフラインです。最後に受け取った値を出しています。"));
+    let offline = (!machine.connected).then(|| small(i18n::text("usage-offline")));
     let limits_part = if limits.claude {
         Some(claude_limits(machine, limits, divided, now, cx).into_any_element())
     } else if let Some(at) = limits.agy_at.filter(|_| !limits.rows.is_empty()) {
@@ -636,21 +648,23 @@ fn render_details(
             section(divided)
                 .gap_2()
                 .children(limits.rows.iter().map(|row| render_limit(row, now)))
-                .child(small(format!("agy usage から読んだ値（{}）", relative_time(at, now))))
+                .child(small(told("usage-from-agy", at, now)))
                 .into_any_element(),
         )
     } else {
         let codex = session.codex_limits.as_ref().filter(|_| !limits.rows.is_empty());
         codex.map(|codex| {
-            let plan = codex_plan_name(codex.plan.as_deref());
+            let source = match codex_plan_name(codex.plan.as_deref()) {
+                Some(plan) => i18n::text_with(
+                    "usage-from-codex-plan",
+                    [("plan", plan.into()), ("when", relative_time(codex.at, now).into())],
+                ),
+                None => told("usage-from-codex", codex.at, now),
+            };
             section(divided)
                 .gap_2()
                 .children(limits.rows.iter().map(|row| render_limit(row, now)))
-                .child(small(format!(
-                    "Codex{}から受け取った値（{}）",
-                    plan.map_or_else(String::new, |p| format!("（{p} プラン）")),
-                    relative_time(codex.at, now)
-                )))
+                .child(small(source))
                 .into_any_element()
         })
     };
@@ -717,8 +731,8 @@ fn claude_limits(
     let (latest, older): (Vec<_>, Vec<_>) = limits.rows.iter().partition(|r| r.at.is_none());
     let source = match &limits.view {
         Some(LimitsView::Shown { source, at, .. }) => Some(match source {
-            LimitSource::Usage => format!("Claude.ai から読んだ値（{}）", relative_time(*at, now)),
-            LimitSource::StatusLine => format!("最後の返答の時点（{}）", relative_time(*at, now)),
+            LimitSource::Usage => told("usage-from-claude", *at, now),
+            LimitSource::StatusLine => told("usage-from-reply", *at, now),
         }),
         _ => None,
     };
@@ -733,7 +747,7 @@ fn claude_limits(
             b.children(source.map(small))
         })
         .children(older.into_iter().map(|row| render_limit(row, now)))
-        .children(older_at.map(|at| small(format!("Claude.ai から読んだ値（{}）", relative_time(at, now)))))
+        .children(older_at.map(|at| small(told("usage-from-claude", at, now))))
         .children(notes.note.map(small))
         .when_some(notes.problem, |b, problem| {
             b.child(
@@ -772,16 +786,12 @@ fn claude_limits(
                                     b.cursor_pointer()
                                         .on_click(cx.listener(|this, _, _, cx| this.reread_usage(cx)))
                                 })
-                                .child("読み直す"),
+                                .child(i18n::text("usage-read-again")),
                         )
                     }),
             )
         })
-        .when(!machine.connected, |b| {
-            b.child(small(
-                "working server がオフラインです。最後に受け取った値を出しています。",
-            ))
-        })
+        .when(!machine.connected, |b| b.child(small(i18n::text("usage-offline"))))
 }
 
 /// "64,000".
@@ -831,7 +841,7 @@ mod notes_tests {
         let m = machine(true, true);
         let none = Notes::of(&m, None, None);
         assert_eq!(
-            none.note,
+            none.note.as_deref(),
             Some("使用量の上限は、Claude.ai のプランで使っているとき、最初の返答のあとに出ます。")
         );
         assert_eq!((none.problem, none.reread), (None, false));
@@ -840,15 +850,15 @@ mod notes_tests {
             ..MachineUsage::default()
         };
         assert_eq!(
-            Notes::of(&m, Some(&reading), None).note,
+            Notes::of(&m, Some(&reading), None).note.as_deref(),
             Some("使用量の上限を読んでいます…")
         );
         assert_eq!(
-            Notes::of(&m, Some(&reading), reported().as_ref()).note,
+            Notes::of(&m, Some(&reading), reported().as_ref()).note.as_deref(),
             Some("モデルごとの週の上限を読んでいます…")
         );
         assert_eq!(
-            Notes::of(&m, None, Some(&LimitsView::NoPlan)).note,
+            Notes::of(&m, None, Some(&LimitsView::NoPlan)).note.as_deref(),
             Some(
                 "この working server の Claude Code は Claude.ai のプランで使っていないので、使用量の上限はありません。"
             )
@@ -858,7 +868,7 @@ mod notes_tests {
             ..MachineUsage::default()
         };
         assert_eq!(
-            Notes::of(&m, Some(&unavailable), reported().as_ref()).note,
+            Notes::of(&m, Some(&unavailable), reported().as_ref()).note.as_deref(),
             Some("この working server の Claude Code のログインでは、モデルごとの週の上限を読めません。")
         );
         // What was read from Claude.ai has the models' limits.

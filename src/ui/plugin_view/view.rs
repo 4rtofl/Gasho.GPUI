@@ -10,6 +10,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use gasho_gpui::i18n;
 use gasho_gpui::plugin_tree::{FieldKind, NodeId, Part, Tree, ViewState};
 use gasho_gpui::plugin_views::{AppTries, Contributed, Events, Renders, Source, ViewKey, ViewOpen, ViewParts};
 use gpui::{
@@ -25,8 +26,8 @@ use super::super::plugin_tree_view::{Act, ButtonStyle, Drawing, field_stop, smal
 use super::super::tab_stops::{BUTTON_KEYS, Stops, pressable, reveal};
 use super::super::theme::*;
 
-/// What a view shows while its first tree is on its way.
-const LOADING: &str = "読み込み中…";
+/// What a view shows while its first tree is on its way, by its id.
+const LOADING: &str = "common-loading";
 
 /// What a view has its host do.
 pub(super) enum Said {
@@ -397,7 +398,7 @@ impl PluginView {
             let stop = self.stops.stop("again", cx);
             let button = small_button(
                 format!("{}-again", self.instance).into(),
-                "もう一度".into(),
+                i18n::text("common-retry").into(),
                 None,
                 ButtonStyle::Secondary,
                 true,
@@ -471,7 +472,7 @@ impl Render for PluginView {
                 div()
                     .tw_text_sm()
                     .text_color(MUTED_FG())
-                    .child(LOADING)
+                    .child(i18n::text(LOADING))
                     .into_any_element(),
             ),
         };

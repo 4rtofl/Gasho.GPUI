@@ -9,10 +9,12 @@
 //! says what the working server's `gh` read of it (`github.refs`): what a session's screen keeps while it is open
 //! ([`RefCache`]), and what the card says of it ([`card`]).
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::Range;
 
 use crate::digits::grouped;
+use crate::i18n::{self, dates};
 use crate::state::{
     CommandResult, GitHubRefItem, GitHubRefKey, GitHubRefKind, GitHubRefState, GitHubRefsError, GitHubRepo,
     GitHubStateReason, MachineInfo, Machines, SessionInfo,
@@ -49,7 +51,7 @@ const BETWEEN: [&str; 15] = [
 ];
 
 /// What joins the numbers of a row (`#73・#74`), with or without spaces.
-const JOINS: [char; 7] = ['・', '、', ',', '，', '〜', '～', '~'];
+const JOINS: [char; 7] = crate::not_shown!(['・', '、', ',', '，', '〜', '～', '~']);
 
 /// What a branch's name or a file's path begins with, not an owner's: `feat/usage` and `docs/canary.md` are no
 /// repositories, unless they are known.
@@ -411,7 +413,9 @@ fn name_at_end(text: &str, dots: bool) -> &str {
 /// `text` without what may stand between a repository's name and its number at its end ([`BETWEEN`]).
 fn without_between(mut text: &str) -> &str {
     loop {
-        text = text.trim_end_matches(|c: char| space(c) || matches!(c, 'の' | '（' | '(' | '「' | '『' | '【' | '['));
+        text = text.trim_end_matches(|c: char| {
+            space(c) || crate::not_shown!(matches!(c, 'の' | '（' | '(' | '「' | '『' | '【' | '['))
+        });
         let before = BETWEEN.iter().find_map(|between| {
             let at = text.len().checked_sub(between.len())?;
             let word = text.get(at..)?.eq_ignore_ascii_case(between) && name_at_end(&text[..at], true).is_empty();
@@ -545,14 +549,14 @@ impl Look {
         }
     }
 
-    pub fn word(self) -> &'static str {
+    pub fn word(self) -> Cow<'static, str> {
         match self {
-            Self::IssueOpen | Self::PrOpen => "Open",
-            Self::IssueDone => "完了",
-            Self::IssueNotPlanned => "見送り",
-            Self::PrMerged => "マージ済み",
-            Self::PrClosed => "閉じた",
-            Self::PrDraft => "Draft",
+            Self::IssueOpen | Self::PrOpen => "Open".into(),
+            Self::IssueDone => i18n::text("app-ref-done"),
+            Self::IssueNotPlanned => i18n::text("app-ref-not-planned"),
+            Self::PrMerged => i18n::text("app-ref-merged"),
+            Self::PrClosed => i18n::text("app-ref-closed"),
+            Self::PrDraft => "Draft".into(),
         }
     }
 
@@ -654,15 +658,16 @@ pub enum Card {
 pub fn card(key: &GitHubRefKey, kept: Option<&Kept>, offset: i64) -> Card {
     match kept {
         None | Some(Kept::Asked(_)) => Card::Loading,
-        Some(Kept::Missing) => Card::Missing(format!("#{} は見つかりません", key.number)),
+        Some(Kept::Missing) => Card::Missing(i18n::text_with(
+            "app-ref-missing",
+            [("number", i18n::plain(key.number))],
+        )),
         Some(Kept::Failed(error)) => Card::Failed {
-            title: "GitHub から取れませんでした".into(),
+            title: i18n::text("app-ref-failed").into(),
             why: match error {
-                GitHubRefsError::GhAuth => {
-                    Some("この機械の gh がログインしていません。ターミナルで gh auth login を流すと出ます。".into())
-                }
-                GitHubRefsError::RateLimit => Some("API の上限に当たりました。しばらくすると出ます。".into()),
-                GitHubRefsError::GhMissing => Some("この機械に gh が入っていません。".into()),
+                GitHubRefsError::GhAuth => Some(i18n::text("app-ref-gh-logged-out").into()),
+                GitHubRefsError::RateLimit => Some(i18n::text("app-ref-rate-limit").into()),
+                GitHubRefsError::GhMissing => Some(i18n::text("app-ref-gh-missing").into()),
                 GitHubRefsError::Failed => None,
             },
         },
@@ -672,7 +677,11 @@ pub fn card(key: &GitHubRefKey, kept: Option<&Kept>, offset: i64) -> Card {
 
 fn item_card(key: &GitHubRefKey, item: &GitHubRefItem, offset: i64) -> ItemCard {
     let look = Look::of(item);
-    let when = |iso: &str| day(iso, offset).unwrap_or_else(|| iso.to_owned());
+    // The text `id` with the time `iso`.
+    let when = |id: &str, iso: &str| {
+        let date = day(iso, offset).unwrap_or_else(|| iso.to_owned());
+        i18n::text_with(id, [("date", date.into())])
+    };
     let author = match &item.author {
         Some(a) => Author {
             name: if a.bot && !a.login.ends_with("[bot]") {
@@ -690,9 +699,9 @@ fn item_card(key: &GitHubRefKey, item: &GitHubRefItem, offset: i64) -> ItemCard 
         },
     };
     let said = match (&item.merged_at, item.kind) {
-        (Some(merged), GitHubRefKind::Pr) if look == Look::PrMerged => format!("· {} に閉じました", when(merged)),
-        (_, GitHubRefKind::Pr) => format!("が {} に開きました", when(&item.created_at)),
-        (_, GitHubRefKind::Issue) => format!("が {} に起票しました", when(&item.created_at)),
+        (Some(merged), GitHubRefKind::Pr) if look == Look::PrMerged => when("app-ref-pr-merged", merged),
+        (_, GitHubRefKind::Pr) => when("app-ref-pr-opened", &item.created_at),
+        (_, GitHubRefKind::Issue) => when("app-ref-issue-opened", &item.created_at),
     };
     let (pr, issue) = match item.kind {
         GitHubRefKind::Pr => {
@@ -708,9 +717,9 @@ fn item_card(key: &GitHubRefKey, item: &GitHubRefItem, offset: i64) -> ItemCard 
                 deleted: format!("−{}", grouped(del)),
                 blocks: blocks(add, del),
                 files: if files > 0 {
-                    format!("{files} ファイル")
+                    i18n::text_with("app-ref-files", [("count", i18n::plain(files))])
                 } else {
-                    "差分なし".into()
+                    i18n::text("app-ref-no-changes").into()
                 },
                 changed: files > 0,
                 branches: format!("{head} → {base}"),
@@ -722,16 +731,23 @@ fn item_card(key: &GitHubRefKey, item: &GitHubRefItem, offset: i64) -> ItemCard 
             let issue = IssueFacts {
                 labels: item.labels.clone(),
                 sub_issues: if subs.total > 0 {
-                    format!("sub-issue {}/{}", subs.completed, subs.total)
+                    i18n::text_with(
+                        "app-ref-sub-issues",
+                        [
+                            ("done", i18n::plain(subs.completed)),
+                            ("total", i18n::plain(subs.total)),
+                        ],
+                    )
                 } else {
-                    "sub-issue なし".into()
+                    i18n::text("app-ref-no-sub-issues").into()
                 },
                 has_sub_issues: subs.total > 0,
-                comments: (item.comments > 0).then(|| format!("コメント {}", item.comments)),
+                comments: (item.comments > 0)
+                    .then(|| i18n::text_with("app-ref-comments", [("count", i18n::plain(item.comments))])),
                 closed: (item.state != GitHubRefState::Open)
                     .then_some(item.closed_at.as_deref())
                     .flatten()
-                    .map(|closed| format!("{} に閉じた", when(closed))),
+                    .map(|closed| when("app-ref-closed-on", closed)),
             };
             (None, Some(issue))
         }
@@ -777,11 +793,16 @@ pub fn blocks(add: u64, del: u64) -> [Block; 5] {
     squares
 }
 
-/// The ISO 8601 time `iso` as its month, day and time of day `offset` seconds east of UTC: 「12月20日 17:22」.
+/// The ISO 8601 time `iso` as its month, day and time of day `offset` seconds east of UTC: 「12月20日 17:22」, "Dec 20,
+/// 17:22".
 pub fn day(iso: &str, offset: i64) -> Option<String> {
     let at = crate::usage::parse_iso(iso)?;
     let seconds = (at / 1000.).floor() as i64 + offset;
     let (_, month, day) = crate::dashboard::civil_from_days(seconds.div_euclid(86_400));
     let of_day = seconds.rem_euclid(86_400);
-    Some(format!("{month}月{day}日 {}:{:02}", of_day / 3600, of_day / 60 % 60))
+    let time = format!("{}:{:02}", of_day / 3600, of_day / 60 % 60);
+    Some(i18n::text_with(
+        "time-date-time",
+        [("date", dates::month_day(month, day).into()), ("time", time.into())],
+    ))
 }

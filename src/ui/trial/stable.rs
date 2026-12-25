@@ -4,10 +4,12 @@
 
 //! Gasho's side of [`super`]: none of the trial features.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use egpui::SidebarLook;
 use gasho_gpui::config::Config;
+use gasho_gpui::i18n;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
 use gasho_gpui::state::{MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
@@ -66,15 +68,16 @@ pub(in crate::ui) fn sends_later(_: &Detail) -> bool {
 }
 
 /// Where the clone's screen says a repository it could not register can be.
-pub(in crate::ui) const REGISTER_HINT: &str =
-    "絞り込みのメニューの「リポジトリを登録・解除…」から、このフォルダーを登録できます。";
+pub(in crate::ui) fn register_hint() -> Cow<'static, str> {
+    i18n::text("app-register-folder-in-menu")
+}
 
 /// The button beside the worktrees' title that brings a repository in: it clones one from GitHub.
 pub(in crate::ui) fn repo_button(root: &Root, _: &Live, _ordered: bool, cx: &Context<Root>) -> AnyElement {
     let state = &root.sidebar;
     sidebar::section_button("repo-clone", "book-open", false, false)
         .debug_selector(|| "repo-clone".into())
-        .tooltip(tooltip::text("リポジトリを clone"))
+        .tooltip(tooltip::text(i18n::text("sidebar-clone")))
         .on_click(cx.listener(|this, _, window, cx| {
             this.close_drawer(cx);
             this.open_clone(window, cx);

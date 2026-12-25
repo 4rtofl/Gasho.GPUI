@@ -11,9 +11,10 @@
 use std::collections::HashMap;
 
 use crate::ui::theme::rgb;
+use gasho_gpui::i18n;
 use gasho_gpui::senju::{self, POLICIES, SenjuState};
 use gasho_gpui::state::{
-    ClientToHub, CommandResult, MachineInfo, RESULT_LOST, ScreenGrant, SenjuInfo, SenjuPolicy, SessionInfo,
+    ClientToHub, CommandResult, MachineInfo, ScreenGrant, SenjuInfo, SenjuPolicy, SessionInfo, result_lost,
 };
 use gasho_gpui::usage::{now_ms, relative_time};
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, prelude::*, px, rgba};
@@ -61,8 +62,8 @@ impl SenjuOps {
             if result.ok {
                 self.errors.remove(&(machine, session_id));
             } else {
-                let error = result.error.as_deref().unwrap_or("やめさせられませんでした。");
-                self.errors.insert((machine, session_id), error.to_owned().into());
+                let error = (result.error.clone()).map_or_else(|| i18n::text("senju-not-revoked"), Into::into);
+                self.errors.insert((machine, session_id), error.into());
             }
             return true;
         }
@@ -70,8 +71,8 @@ impl SenjuOps {
             if result.ok {
                 self.policy_errors.remove(&device);
             } else {
-                let error = result.error.as_deref().unwrap_or("変えられませんでした。");
-                self.policy_errors.insert(device, error.to_owned().into());
+                let error = (result.error.clone()).map_or_else(|| i18n::text("common-not-changed"), Into::into);
+                self.policy_errors.insert(device, error.into());
             }
             return true;
         }
@@ -81,10 +82,10 @@ impl SenjuOps {
     /// The connection is lost: what was sent is not answered.
     pub(super) fn connection_lost(&mut self) {
         for (_, (machine, session_id, _)) in self.revoking.drain() {
-            self.errors.insert((machine, session_id), RESULT_LOST.into());
+            self.errors.insert((machine, session_id), result_lost().into());
         }
         for (_, (device, _)) in self.policies.drain() {
-            self.policy_errors.insert(device, RESULT_LOST.into());
+            self.policy_errors.insert(device, result_lost().into());
         }
     }
 }
@@ -201,11 +202,11 @@ pub(super) fn grants_strip(
     let free = machine.connected && revoking.is_none();
     let row = |at: usize, grant: &ScreenGrant| {
         let (machine_id, session_id, device) = (machine.id.clone(), s.session_id.clone(), grant.device.clone());
-        let label = if revoking == Some(grant.device.as_str()) {
-            "送信中…"
+        let label = i18n::text(if revoking == Some(grant.device.as_str()) {
+            "common-sending"
         } else {
-            "やめさせる"
-        };
+            "senju-revoke"
+        });
         div()
             .flex()
             .min_w_0()
@@ -260,7 +261,7 @@ pub(super) fn grants_strip(
                     .items_center()
                     .gap_2()
                     .child(
-                        strip_button("screen-grant", "画面を許す", connected)
+                        strip_button("screen-grant", i18n::text("senju-grant"), connected)
                             .bg(rgba(0xffffff0f))
                             .text_color(FOREGROUND())
                             .hover_now(move |b| if connected { b.bg(rgba(0xffffff1a)) } else { b })
@@ -305,17 +306,17 @@ pub(super) fn senju_card(
     let sending = live.senju.policy_sending(&s.id);
     let shown = sending.unwrap_or_else(|| senju::policy_of(s));
     let mut parts = vec![match state {
-        SenjuState::Offline => format!(
-            "オフライン・{}",
-            cards::last_seen(s.last_seen, |at| relative_time(at, now_ms()))
-        ),
-        _ => senju::state_text(state).to_owned(),
+        SenjuState::Offline => i18n::dotted([
+            senju::state_text(state).into_owned(),
+            cards::last_seen(s.last_seen, |at| relative_time(at, now_ms())),
+        ]),
+        _ => senju::state_text(state).into(),
     }];
-    parts.extend(s.platform.as_deref().and_then(senju::platform_text).map(str::to_owned));
+    parts.extend(s.platform.as_deref().and_then(senju::platform_text).map(String::from));
     let version = s.version.as_ref().map(|v| format!("gasho-senju {v}"));
-    let mut words = parts.join("・");
+    let mut words = i18n::dotted(parts);
     if version.is_some() {
-        words.push('・');
+        words.push_str(&i18n::text("common-dot"));
     }
     let id = s.id.clone();
     let stop = devices.stops.stop(format!("senju-policy-{id}"), cx);
@@ -367,18 +368,18 @@ pub(super) fn senju_card(
                             .gap(px(6.))
                             .text_size(px(13.))
                             .font_weight(FontWeight::MEDIUM)
-                            .child(policy.label)
+                            .child(i18n::text(policy.label))
                             .when(policy.id == SenjuPolicy::Ask, |b| {
                                 b.child(
                                     div()
                                         .tw_text_xs()
                                         .font_weight(FontWeight::NORMAL)
                                         .text_color(MUTED_FG())
-                                        .child("既定"),
+                                        .child(i18n::text("common-default")),
                                 )
                             }),
                     )
-                    .child(div().tw_text_xs().text_color(MUTED_FG()).child(policy.note)),
+                    .child(div().tw_text_xs().text_color(MUTED_FG()).child(i18n::text(policy.note))),
             );
         radios.option(at, card)
     };
@@ -422,6 +423,7 @@ pub(super) fn senju_card(
         ))
         .children(cards::notes(&format!("senju-{}", s.id), senju::notes(s), wide))
         .when_some(s.operator.as_ref(), |b, operator| {
+            let (before, after) = i18n::around("senju-operator", "session", []);
             b.child(
                 div()
                     .debug_selector(|| "senju-operator".into())
@@ -433,12 +435,13 @@ pub(super) fn senju_card(
                     .py_2()
                     .text_size(px(13.))
                     .text_color(MUTED_FG())
-                    .child("操作しているセッション：")
+                    .child(before)
                     .child(
                         div()
                             .text_color(alpha(FOREGROUND(), 0xe6))
                             .child(senju::screen_session_name(operator, &live.machines.list)),
-                    ),
+                    )
+                    .child(after),
             )
         })
         .child(
@@ -453,7 +456,7 @@ pub(super) fn senju_card(
                         .mb_2()
                         .tw_text_xs()
                         .text_color(MUTED_FG())
-                        .child("セッションに許すこと"),
+                        .child(i18n::text("senju-policy-heading")),
                 )
                 .child(
                     div()
@@ -515,8 +518,8 @@ mod tests {
         senju.policies.insert("r2".into(), ("d2".into(), SenjuPolicy::Off));
         senju.connection_lost();
         assert!(senju.revoking.is_empty() && senju.policies.is_empty());
-        assert_eq!(senju.errors[&grant], RESULT_LOST);
-        assert_eq!(senju.policy_errors["d2"], RESULT_LOST);
+        assert_eq!(senju.errors[&grant], &*result_lost());
+        assert_eq!(senju.policy_errors["d2"], &*result_lost());
     }
 
     /// DELL-PC, which the session s2 operates, and mac, which no session may use.
@@ -1008,9 +1011,9 @@ mod tests {
     ) {
         let (root, cx) = devices_screen(app);
         let (senju, browsers) = (
-            cx.debug_bounds("devices-heading-Senju")
+            cx.debug_bounds("devices-heading-senju")
                 .expect("the Senjus' heading is drawn"),
-            cx.debug_bounds("devices-heading-ブラウザ")
+            cx.debug_bounds("devices-heading-browsers")
                 .expect("the browsers' heading is drawn"),
         );
         assert_eq!((senju.left(), senju.size), (browsers.left(), browsers.size));

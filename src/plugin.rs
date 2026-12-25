@@ -7,6 +7,7 @@
 //! installed plugins, the catalog's plugins by genre, and the settings it may change. Only the managing is here: a
 //! plugin's web part and daemon part are not run by this app (4rtofl/Gasho.GPUI#53).
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -14,6 +15,7 @@ use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
 
+use crate::i18n;
 use crate::palette::fold;
 use crate::state::null_as_default;
 
@@ -34,19 +36,19 @@ pub fn api_supported(api: &str) -> bool {
 }
 
 /// Built-in screens share a specific API contract with their daemon plugin.
-pub fn installed_builtin<'a>(infos: &'a [PluginInfo], id: &str, api: &str) -> Result<&'a PluginInfo, &'a str> {
+pub fn installed_builtin<'a>(infos: &'a [PluginInfo], id: &str, api: &str) -> Result<&'a PluginInfo, Cow<'a, str>> {
     let info = infos
         .iter()
         .find(|info| info.id == id)
-        .ok_or("プラグインがインストールされていません。")?;
+        .ok_or_else(|| i18n::text("plugins-is-missing"))?;
     if !info.enabled {
-        return Err("プラグインが無効です。");
+        return Err(i18n::text("plugins-is-disabled"));
     }
     if info.manifest.api != api || !api_supported(api) {
-        return Err("このバージョンのプラグイン API に対応していません。");
+        return Err(i18n::text("plugins-api-unsupported"));
     }
     if let Some(error) = &info.error {
-        return Err(error);
+        return Err(error.into());
     }
     Ok(info)
 }
@@ -67,16 +69,16 @@ pub enum PluginDaemonState {
 }
 
 impl PluginDaemonState {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Running => "動いている",
-            Self::Stopped => "起動中",
-            Self::Off => "動かさない",
-            Self::Old => "gasho-daemon が古い",
-            Self::Failed => "失敗",
-            Self::Offline => "オフライン",
-            Self::Unknown => "不明",
-        }
+    pub fn label(self) -> Cow<'static, str> {
+        i18n::text(match self {
+            Self::Running => "plugins-state-running",
+            Self::Stopped => "plugins-state-stopped",
+            Self::Off => "plugins-state-off",
+            Self::Old => "plugins-state-old",
+            Self::Failed => "plugins-state-failed",
+            Self::Offline => "common-offline",
+            Self::Unknown => "common-unknown",
+        })
     }
 }
 
@@ -436,30 +438,30 @@ pub struct PluginCatalog {
 
 /// What a plugin may do, in the words the screen uses (gasho-web's `PERMISSION_NAMES`); a permission it has no words
 /// for is shown as it is.
-pub fn permission_name(permission: &str) -> &str {
-    match permission {
-        "session.input" => "セッションに発言を送る",
-        "session.launch" => "セッションを起動する",
-        "session.remove" => "セッションを削除する",
-        "worktree.remove" => "worktree を削除する",
-        "session.notification" => "セッションの通知を受け取る",
-        "terminal" => "ターミナルを開く",
-        "process" => "コマンドを動かす",
+pub fn permission_name(permission: &str) -> Cow<'_, str> {
+    i18n::text(match permission {
+        "session.input" => "plugins-may-input",
+        "session.launch" => "plugins-may-launch",
+        "session.remove" => "plugins-may-remove-session",
+        "worktree.remove" => "plugins-may-remove-worktree",
+        "session.notification" => "plugins-may-notification",
+        "terminal" => "plugins-may-terminal",
+        "process" => "plugins-may-process",
         // Of plugin API 2.1.
-        "github.read" => "GitHub を読む",
-        "github.write" => "GitHub に書き込む",
-        "files.read" => "リポジトリのファイルを読む",
-        "session.read" => "セッションの会話を読む",
-        "session.ask" => "セッションの写しに質問する",
-        other => other,
-    }
+        "github.read" => "plugins-may-github-read",
+        "github.write" => "plugins-may-github-write",
+        "files.read" => "plugins-may-files-read",
+        "session.read" => "plugins-may-session-read",
+        "session.ask" => "plugins-may-session-ask",
+        other => return other.into(),
+    })
 }
 
 /// "権限：…" for a plugin that asks for any.
 pub fn permissions_text(permissions: &[String]) -> Option<String> {
     (!permissions.is_empty()).then(|| {
-        let names: Vec<&str> = permissions.iter().map(|p| permission_name(p)).collect();
-        format!("権限：{}", names.join("、"))
+        let names = i18n::listed(permissions.iter().map(|p| permission_name(p)));
+        i18n::text_with("plugins-permissions", [("permissions", names.into())])
     })
 }
 
@@ -467,8 +469,8 @@ pub fn permissions_text(permissions: &[String]) -> Option<String> {
 /// screen asks for one still installed to be removed.
 pub const ABSORBED_PLUGINS: [&str; 4] = ["better-worktree-list", "worktree-status", "pondering", "image-preview"];
 
-/// What the plugins screen tells on the card of such a plugin.
-pub const ABSORBED_NOTE: &str = "Gasho の本体に取り込みました。外してください。";
+/// The text of what the plugins screen tells on the card of such a plugin.
+pub const ABSORBED_NOTE: &str = "plugins-absorbed";
 
 /// The enabled themes, the one in use first (by id), as gasho-web's `enabledThemes`.
 pub fn enabled_themes(infos: &[PluginInfo]) -> Vec<&PluginInfo> {
@@ -485,16 +487,12 @@ pub fn enabled_themes(infos: &[PluginInfo]) -> Vec<&PluginInfo> {
 /// not run.)
 pub fn plugin_note(infos: &[PluginInfo], info: &PluginInfo) -> Option<String> {
     if ABSORBED_PLUGINS.contains(&info.id.as_str()) {
-        return Some(ABSORBED_NOTE.to_owned());
+        return Some(i18n::text(ABSORBED_NOTE).into());
     }
     let themes = enabled_themes(infos);
     let (in_use, others) = themes.split_first()?;
-    others.iter().any(|t| t.id == info.id).then(|| {
-        format!(
-            "テーマが2つ以上有効です。当てているのは {} です。使わないテーマを無効にしてください。",
-            in_use.name()
-        )
-    })
+    (others.iter().any(|t| t.id == info.id))
+        .then(|| i18n::text_with("plugins-two-themes", [("theme", in_use.name().into())]))
 }
 
 /// Orders two plugin versions ("1.2.0", "1.2.0-beta.1"): `Less` when `a` is older than `b`, as gasho-hub orders them.
@@ -658,10 +656,11 @@ pub fn setting_text(value: Option<&Value>) -> String {
 }
 
 /// What a typed number is saved as, or why it cannot be (a number setting's bounds are checked by gasho-hub too).
-pub fn parse_number(text: &str) -> Result<Value, &'static str> {
-    let number: f64 = text.trim().parse().map_err(|_| "数を入れてください。")?;
+pub fn parse_number(text: &str) -> Result<Value, Cow<'static, str>> {
+    let not_a_number = || i18n::text("plugins-not-a-number");
+    let number: f64 = text.trim().parse().map_err(|_| not_a_number())?;
     if !number.is_finite() {
-        return Err("数を入れてください。");
+        return Err(not_a_number());
     }
     // A whole number is sent as one, as JavaScript's JSON does.
     let value = if number.fract() == 0.0 && number.abs() < 9e15 {
@@ -669,7 +668,7 @@ pub fn parse_number(text: &str) -> Result<Value, &'static str> {
     } else {
         serde_json::Number::from_f64(number)
             .map(Value::Number)
-            .ok_or("数を入れてください。")?
+            .ok_or_else(not_a_number)?
     };
     Ok(value)
 }
@@ -742,12 +741,17 @@ pub fn update_targets(infos: &[PluginInfo], catalog: Option<&PluginCatalog>) -> 
         .collect()
 }
 
-/// What the dialog that asks first says under the list of what it updates (gasho-web's `ConfirmPluginUpdates`).
+/// The texts the dialog that asks first has under the list of what it updates (gasho-web's `ConfirmPluginUpdates`).
 pub const UPDATE_ALL_NOTES: [&str; 3] = [
-    "1つずつ順に、GashoPlugins の新しいバージョンを取ってきて入れ替えます。入れ替えると、開いている画面と gasho-daemon で、すぐに新しいバージョンが動きます。",
-    "うまくいかなかったプラグインはそのままにして、残りを続けます。",
-    "この画面を離れると、そのとき更新しているプラグインのあとは更新しません。",
+    "plugins-update-all-how",
+    "plugins-update-all-failed-one",
+    "plugins-update-all-leaving",
 ];
+
+/// `failed`, which says what could not be done, and then `why`.
+pub fn failed_why(failed: &str, why: &str) -> String {
+    i18n::text_with("plugins-failed-why", [("failed", failed.into()), ("why", why.into())])
+}
 
 /// A run of 「すべて更新」 of the plugins screen: what is left, the one being updated (and the request it waits for),
 /// and how each went. Each update is over when gasho-hub answers its `plugin.update`; a failure does not stop the rest.
@@ -862,15 +866,19 @@ impl UpdateAll {
     }
 
     fn fail(&mut self, target: UpdateTarget, why: &str) {
-        let text = format!("{} に更新できませんでした。{why}", target.to);
+        let failed = i18n::text_with("plugins-not-updated-to", [("version", target.to.into())]);
+        let text = if why.is_empty() {
+            failed
+        } else {
+            failed_why(&failed, why)
+        };
         self.failures.insert(target.id, text);
     }
 }
 
-/// What the plugins screen says of an enabled plugin whose web part this app does not run (4rtofl/Gasho.GPUI#53): what
-/// it adds to gasho-web's screens is not shown here.
-pub const WEB_PART_NOTE: &str =
-    "画面に足す部分は、Gasho のデスクトップ版では動きません（ブラウザーの Gasho で使えます）。";
+/// The text of what the plugins screen says of an enabled plugin whose web part this app does not run
+/// (4rtofl/Gasho.GPUI#53): what it adds to gasho-web's screens is not shown here.
+pub const WEB_PART_NOTE: &str = "plugins-web-part";
 
 /// The tabs of the grid of cards (gasho-web's `PluginTab`): what is installed, the catalog (installed or not), and what
 /// can be updated now.
@@ -885,12 +893,12 @@ pub enum PluginTab {
 impl PluginTab {
     pub const ALL: [PluginTab; 3] = [Self::Installed, Self::Find, Self::Updates];
 
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Installed => "入れているもの",
-            Self::Find => "探す",
-            Self::Updates => "更新",
-        }
+    pub fn label(self) -> Cow<'static, str> {
+        i18n::text(match self {
+            Self::Installed => "plugins-tab-installed",
+            Self::Find => "plugins-tab-find",
+            Self::Updates => "plugins-tab-updates",
+        })
     }
 }
 
@@ -1134,34 +1142,35 @@ pub fn status_of(
         let states: Vec<Option<PluginDaemonState>> =
             machines.iter().map(|m| info.daemon.get(*m).map(|d| d.state)).collect();
         if states.contains(&Some(PluginDaemonState::Failed)) {
-            out.push(("working server で動かせていません。".into(), Tone::Error));
+            out.push((i18n::text("plugins-not-running").into(), Tone::Error));
         }
         if states.contains(&Some(PluginDaemonState::Old)) {
-            out.push(("gasho-daemon が古い working server があります。".into(), Tone::Warning));
+            out.push((i18n::text("plugins-old-daemon").into(), Tone::Warning));
         }
     }
     if missing {
-        out.push(("GashoPlugins の一覧にありません。".into(), Tone::Warning));
+        out.push((i18n::text("plugins-not-in-catalog").into(), Tone::Warning));
     }
     if let Some(note) = note {
         out.push((note.to_owned(), Tone::Warning));
     }
     if let Some(u) = entry.update.filter(|u| !api_supported(&u.api)) {
-        out.push((format!("{} は API {} が要ります。", u.version, u.api), Tone::Muted));
+        let needs = [("version", u.version.as_str().into()), ("api", u.api.as_str().into())];
+        out.push((i18n::text_with("plugins-version-needs-api", needs), Tone::Muted));
     }
     if !info.enabled {
-        out.push(("無効にしています。".into(), Tone::Muted));
+        out.push((i18n::text("plugins-disabled").into(), Tone::Muted));
     }
     if info.dev {
-        out.push(("開発中（リンクで入れたもの）".into(), Tone::Muted));
+        out.push((i18n::text("plugins-in-development").into(), Tone::Muted));
     }
     if web_unused && info.enabled {
-        out.push((WEB_PART_NOTE.into(), Tone::Muted));
+        out.push((i18n::text(WEB_PART_NOTE).into(), Tone::Muted));
     }
     out
 }
 
 /// Why a plugin of the catalog cannot be added: the plugin API it needs.
 pub fn needs_api(api: &str) -> String {
-    format!("この Gasho では使えません（プラグインの API {api} が要ります）。")
+    i18n::text_with("plugins-needs-api", [("api", api.into())])
 }

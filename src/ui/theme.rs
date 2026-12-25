@@ -10,6 +10,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, LazyLock};
 
+use gasho_gpui::i18n;
 use gasho_gpui::motion::Tween;
 use gpui::{
     AnyElement, App, BoxShadow, ClipboardItem, ElementId, FontFeatures, Hsla, IntoElement, ParentElement, Rgba,
@@ -342,7 +343,7 @@ pub(super) fn command_line(id: impl Into<ElementId>, command: String) -> Hovered
         .text_size(px(11.))
         .text_color(color)
         .cursor_pointer()
-        .tooltip(super::tooltip::text("コピー"))
+        .tooltip(super::tooltip::text(i18n::text("common-copy")))
         .hover_colors(HoverColors::default().border(border(), border_hover()))
         .child(
             div()

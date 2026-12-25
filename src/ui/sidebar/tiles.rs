@@ -10,6 +10,7 @@
 
 use std::cell::{Cell, RefCell};
 
+use gasho_gpui::i18n;
 use gpui::{
     Anchor, AnyElement, App, Context, Div, FocusHandle, FontWeight, KeyDownEvent, MouseButton, Role, SharedString,
     Window, anchored, deferred, div, point, prelude::*, px,
@@ -47,18 +48,19 @@ struct Mark {
 }
 
 impl Mark {
-    /// `count` things to look at: `what` they are.
-    fn count(count: usize, what: &str) -> Self {
+    /// `count` things to look at: the text `says` tells what they are.
+    fn count(count: usize, says: &str) -> Self {
         Self {
             count: Some(count),
-            says: format!("{what}が {count} 件あります"),
+            says: i18n::text_with(says, [("count", count.into())]),
         }
     }
 
-    fn dot(says: impl Into<String>) -> Self {
+    /// The text `says`, of no number.
+    fn dot(says: &str) -> Self {
         Self {
             count: None,
-            says: says.into(),
+            says: i18n::text(says).into(),
         }
     }
 
@@ -67,10 +69,12 @@ impl Mark {
         let badge = item.badge.as_deref()?;
         Some(match badge.parse::<usize>() {
             // Those the catalog no longer lists are counted too, and are no updates.
-            Ok(count) if item.page == "plugins" && count == plugins::update_count(live) => Self::count(count, "更新"),
-            Ok(count) => Self::count(count, "知らせ"),
+            Ok(count) if item.page == "plugins" && count == plugins::update_count(live) => {
+                Self::count(count, "sidebar-mark-updates")
+            }
+            Ok(count) => Self::count(count, "sidebar-mark-notices"),
             // 端末's 「更新」.
-            Err(_) => Self::dot(format!("{badge}があります")),
+            Err(_) => Self::dot("sidebar-mark-update"),
         })
     }
 }
@@ -89,7 +93,7 @@ enum Pick {
 struct Tile {
     /// The page it is ([`route_page`]), or [`MORE`].
     page: &'static str,
-    label: &'static str,
+    label: SharedString,
     icon: &'static str,
     mark: Option<Mark>,
     /// Its page is open, or, of 「その他のツール」, that of an item hidden in it.
@@ -98,11 +102,11 @@ struct Tile {
 }
 
 impl Tile {
-    /// The item `page` that opens `route`, one the sidebar always has.
-    fn fixed(page: &'static str, label: &'static str, icon: &'static str, route: Route, live: &Live) -> Self {
+    /// The item `page` that opens `route`, one the sidebar always has; `label` is the id of its name.
+    fn fixed(page: &'static str, label: &str, icon: &'static str, route: Route, live: &Live) -> Self {
         Self {
             page,
-            label,
+            label: i18n::text(label).into(),
             icon,
             mark: None,
             current: live.route == route,
@@ -118,12 +122,9 @@ impl Tile {
         }
     }
 
-    /// Its name, and what its mark tells after `between`.
-    fn named(&self, between: &str) -> String {
-        match &self.mark {
-            Some(mark) => format!("{}{between}{}", self.label, mark.says),
-            None => self.label.to_owned(),
-        }
+    /// Its name, and what its mark tells.
+    fn words(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.label.as_ref()).chain(self.mark.as_ref().map(|mark| mark.says.as_str()))
     }
 }
 
@@ -134,7 +135,7 @@ fn tiles(root: &Root, live: &Live, items: &items::Items) -> Vec<Tile> {
     let mut tiles: Vec<Tile> = (items.shown.iter())
         .map(|item| Tile {
             page: item.page,
-            label: item.label,
+            label: item.label.clone(),
             icon: item.icon,
             mark: Mark::of(item, live),
             current: open == Some(item.page),
@@ -146,19 +147,31 @@ fn tiles(root: &Root, live: &Live, items: &items::Items) -> Vec<Tile> {
     if !items.hidden.is_empty() {
         tiles.push(Tile {
             page: MORE,
-            label: "その他のツール",
+            label: i18n::text("sidebar-more").into(),
             icon: "ellipsis",
-            mark: (items.hidden_badge() > 0).then(|| Mark::count(items.hidden_badge(), "知らせ")),
+            mark: (items.hidden_badge() > 0).then(|| Mark::count(items.hidden_badge(), "sidebar-mark-notices")),
             current: items.hides(open),
             pick: Pick::More,
         });
     }
-    tiles.push(Tile::fixed("settings", "設定", "settings", Route::Settings, live));
+    tiles.push(Tile::fixed(
+        "settings",
+        "sidebar-settings",
+        "settings",
+        Route::Settings,
+        live,
+    ));
     if root.sidebar.narrow {
         let login = accounts::needs_login(&live.machines.list, accounts::unified());
         tiles.push(Tile {
-            mark: login.then(|| Mark::dot("要ログイン")),
-            ..Tile::fixed("accounts", "アカウント", "circle-user-round", Route::Accounts, live)
+            mark: login.then(|| Mark::dot("sidebar-accounts-login")),
+            ..Tile::fixed(
+                "accounts",
+                "sidebar-accounts",
+                "circle-user-round",
+                Route::Accounts,
+                live,
+            )
         });
     }
     tiles
@@ -254,7 +267,7 @@ fn draw(tile: &Tile, state: &SidebarState, hidden: &[items::Item], named: bool, 
             move || selector.to_string()
         })
         .role(Role::Button)
-        .aria_label(tile.named("、"))
+        .aria_label(i18n::listed(tile.words()))
         .aria_selected(tile.current)
         .when(tile.pick == Pick::More, |b| b.aria_expanded(listing))
         .w_full()
@@ -384,6 +397,7 @@ fn corner(mark: &Mark, page: &'static str) -> Div {
 /// The name of `tile` under it, as the folded sidebar's tooltip.
 fn name(tile: &Tile) -> impl IntoElement + use<> {
     let page = tile.page;
+    let words = tile.words().collect::<Vec<_>>().join("\u{3000}");
     deferred(
         anchored()
             .anchor(Anchor::TopLeft)
@@ -392,7 +406,7 @@ fn name(tile: &Tile) -> impl IntoElement + use<> {
             .child(
                 div()
                     .debug_selector(move || format!("tile-name-{page}"))
-                    .child(tooltip::face(tile.named("\u{3000}").into())),
+                    .child(tooltip::face(words.into())),
             ),
     )
     .with_priority(1)
@@ -507,6 +521,7 @@ mod tests {
     use std::cell::RefCell;
     use std::time::Duration;
 
+    use gasho_gpui::i18n;
     use gpui::{Bounds, Entity, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext, point, px, size};
     use serde_json::{Value, json};
 
@@ -655,7 +670,7 @@ mod tests {
             *tiles.borrow_mut() = ["one", "two", "three"]
                 .map(|page| Tile {
                     page,
-                    label: page,
+                    label: page.into(),
                     icon: "puzzle",
                     mark: None,
                     current: false,
@@ -842,7 +857,7 @@ mod tests {
                 };
                 (super::tiles(root, live, &items::items(live)).iter())
                     .filter(|tile| tile.mark.is_some())
-                    .map(|tile| tile.named("、"))
+                    .map(|tile| i18n::listed(tile.words()))
                     .collect::<Vec<_>>()
             })
         };

@@ -16,6 +16,7 @@ use egpui::SidebarLook;
 use egpui::motion::{Easing, Tween};
 use egpui::{AvatarStack, AvatarStackItem, AvatarStackOverlap, AvatarStackSize, AvatarStackTooltipMotion};
 use gasho_gpui::automation::{glyph, month_day_time};
+use gasho_gpui::i18n;
 use gasho_gpui::local_time;
 use gasho_gpui::usage::now_ms;
 use gpui::{
@@ -91,7 +92,7 @@ pub(in crate::ui) fn section(
             .pb_1()
             .tw_text_xs()
             .text_color(MUTED_FG())
-            .child("Reaction はまだありません")
+            .child(i18n::text("sidebar-reactions-none"))
             .into_any_element();
         Some(none)
     } else {
@@ -114,7 +115,11 @@ fn fold_button(folded: bool, stop: &Stop, cx: &Context<Root>) -> impl IntoElemen
         .size(px(20.))
         .rounded(px(RADIUS_MD))
         .cursor_pointer()
-        .tooltip(tooltip::text(if folded { "開く" } else { "畳む" }))
+        .tooltip(tooltip::text(i18n::text(if folded {
+            "sidebar-reactions-unfold"
+        } else {
+            "sidebar-reactions-fold"
+        })))
         .on_click(cx.listener(|this, _, _, cx| this.toggle_fold_reactions(cx)))
         .hover_group(FOLD)
         .hover_now(|b| b.bg(SECONDARY()))
@@ -303,7 +308,7 @@ fn menu(rest: &[Listed<'_>], reactions: &Reactions, offset: i64, cx: &Context<Ro
         let selector = format!("reactions-more-{key}");
         let note = match r.automation.last_run_at.filter(|at| *at > 0.) {
             Some(at) => month_day_time(at, offset),
-            None => "まだ動いていません".into(),
+            None => i18n::text("sidebar-reactions-not-run").into(),
         };
         div()
             .id(SharedString::from(selector.clone()))
@@ -386,7 +391,7 @@ fn menu(rest: &[Listed<'_>], reactions: &Reactions, offset: i64, cx: &Context<Ro
                         .tw_text_xs()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(NEUTRAL_400())
-                        .child("動いた順"),
+                        .child(i18n::text("sidebar-reactions-by-run")),
                 )
                 .child(
                     div()

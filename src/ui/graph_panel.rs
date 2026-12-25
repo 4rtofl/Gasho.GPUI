@@ -10,6 +10,7 @@ use std::ops::Range;
 
 use gasho_gpui::graph_layout::{GraphLayout, GraphRow, LANE_COLORS, layout_graph};
 use gasho_gpui::hub::{branch_url, encode_uri_component};
+use gasho_gpui::i18n;
 use gasho_gpui::local_time;
 use gasho_gpui::state::{GitBranch, GitChanges, GitCommit, GitGraph, SessionInfo};
 use gasho_gpui::usage::{now_ms, relative_time};
@@ -136,14 +137,11 @@ impl Root {
         self.graph.branches_open = !self.graph.branches_open;
         let folded = !self.graph.branches_open;
         if let Err(e) = self.save_config(|saved| saved.panel_flags.branches_folded = folded) {
-            self.notice = Some(format!("ブランチの一覧の開閉を保存できませんでした。{e}").into());
+            self.notice = Some(i18n::text_with("graph-branches-not-kept", [("error", e.into())]).into());
         }
         cx.notify();
     }
 }
-
-/// The panel's title, as gasho-web's.
-pub(super) const TITLE: &str = "ブランチグラフ";
 
 /// The panel's title, the folder of the repository it shows, and its buttons: GitHub's page of it, and reloading.
 pub(super) fn heading(
@@ -174,7 +172,7 @@ pub(super) fn heading(
     // Its arrows alone, as gasho-web's (`aria-label` and `title` 「再読み込み」), turning while it is read.
     let reload = panel_button("graph-reload", can_reload)
         .debug_selector(|| "graph-reload".into())
-        .tooltip(tooltip::text("再読み込み"))
+        .tooltip(tooltip::text(i18n::text("common-reload")))
         .child(if panel.loading {
             anim::spinner("graph-reload-spin", "refresh-cw", 14., anim::dimmed(FOREGROUND()))
                 .over(layer)
@@ -187,7 +185,7 @@ pub(super) fn heading(
         })
         .into_any_element();
     Heading {
-        title: TITLE.into(),
+        title: i18n::text("graph-title").into(),
         subtitle: Some(root.into()),
         actions: github.into_iter().chain([reload]).collect(),
     }
@@ -240,7 +238,7 @@ pub(super) fn render(
                                 .when_some(offline, |body, offline| body.child(status(&offline, MUTED_FG())))
                                 .when_some(panel.error.as_ref(), |body, error| body.child(status(error, RED_400)))
                                 .when(graph.is_none() && panel.loading, |body| {
-                                    body.child(status("読み込み中…", MUTED_FG()))
+                                    body.child(status(&i18n::text("common-loading"), MUTED_FG()))
                                 })
                                 .when_some(panel.shown.as_ref(), |body, shown| {
                                     body.child(branch_list(&shown.graph, panel.branches_open, cx))
@@ -326,35 +324,33 @@ fn summary(graph: &GitGraph, at: Option<f64>) -> Div {
                     graph
                         .head
                         .clone()
-                        .unwrap_or_else(|| "特定のブランチを指していません（detached HEAD）".into()),
+                        .unwrap_or_else(|| i18n::text("graph-detached").into()),
                 ),
         )
         .when_some(graph.changes.as_ref(), |summary, changes| {
             summary.child(changes_label(changes))
         })
         .when_some(at, |summary, at| {
-            summary.child(format!(
-                "{} に読み込み",
-                local_time::clock_time(at, local_time::offset_seconds((at / 1000.) as i64))
-            ))
+            let time = local_time::clock_time(at, local_time::offset_seconds((at / 1000.) as i64));
+            summary.child(i18n::text_with("graph-read-at", [("time", time.into())]))
         })
 }
 
 fn changes_label(changes: &GitChanges) -> String {
     let counts = [
-        ("ステージ済み", changes.staged),
-        ("未ステージ", changes.unstaged),
-        ("未追跡", changes.untracked),
+        ("graph-staged", changes.staged),
+        ("graph-unstaged", changes.unstaged),
+        ("graph-untracked", changes.untracked),
     ];
     let parts: Vec<_> = counts
-        .iter()
+        .into_iter()
         .filter(|(_, count)| *count > 0)
-        .map(|(label, count)| format!("{label} {count}"))
+        .map(|(id, count)| i18n::text_with(id, [("count", i18n::plain(count))]))
         .collect();
     if parts.is_empty() {
-        "未コミットの変更なし".into()
+        i18n::text("graph-no-changes").into()
     } else {
-        format!("未コミットの変更：{}", parts.join("・"))
+        i18n::text_with("graph-changes", [("changes", i18n::dotted(parts).into())])
     }
 }
 
@@ -406,7 +402,10 @@ fn branch_list(graph: &GitGraph, open: bool, cx: &Context<Root>) -> Div {
                     MUTED_FG(),
                     Tween::TRANSITION,
                 ))
-                .child(format!("ブランチ（{}）", branches.len()))
+                .child(i18n::text_with(
+                    "graph-branches",
+                    [("count", i18n::plain(branches.len()))],
+                ))
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_graph_branches(cx))),
         )
         .when(open && !branches.is_empty(), |section| {
@@ -481,7 +480,7 @@ fn branch_row(graph: &GitGraph, branch: &GitBranch, index: usize, head: bool) ->
                     .px(px(6.))
                     .text_size(px(11.))
                     .text_color(rgb(EMERALD_300))
-                    .child("チェックアウト中"),
+                    .child(i18n::text("graph-checked-out")),
             )
         })
         .child(
@@ -505,7 +504,7 @@ fn branch_row(graph: &GitGraph, branch: &GitBranch, index: usize, head: bool) ->
                             .justify_center()
                             .cursor_pointer()
                             .rounded(px(RADIUS_SM))
-                            .tooltip(tooltip::text("GitHub で開く"))
+                            .tooltip(tooltip::text(i18n::text("graph-open-on-github")))
                             .hover_group(link.clone())
                             .hover_now(|button| button.bg(SURFACE_RAISED()))
                             .child(
@@ -531,14 +530,20 @@ fn upstream_state(branch: &GitBranch, index: usize) -> Stateful<Div> {
     let upstream = branch.upstream.clone().unwrap_or_default();
     if branch.upstream_gone {
         state
-            .tooltip(tooltip::text(format!("{upstream} は削除されています")))
-            .child("上流は削除済み")
+            .tooltip(tooltip::text(i18n::text_with(
+                "graph-upstream-gone-tip",
+                [("upstream", upstream.into())],
+            )))
+            .child(i18n::text("graph-upstream-gone"))
     } else if branch.upstream.is_none() {
-        state.child("上流なし")
+        state.child(i18n::text("graph-no-upstream"))
     } else if ahead == 0 && behind == 0 {
         state
-            .tooltip(tooltip::text(format!("{upstream} と同じ")))
-            .child("同期済み")
+            .tooltip(tooltip::text(i18n::text_with(
+                "graph-in-sync-tip",
+                [("upstream", upstream.into())],
+            )))
+            .child(i18n::text("graph-in-sync"))
     } else {
         state
             .when(ahead > 0, |state| {
@@ -546,8 +551,9 @@ fn upstream_state(branch: &GitBranch, index: usize) -> Stateful<Div> {
                     div()
                         .id(("graph-ahead", index))
                         .text_color(rgb(AMBER_300))
-                        .tooltip(tooltip::text(format!(
-                            "{upstream} にまだ push していないコミット {ahead} 件"
+                        .tooltip(tooltip::text(i18n::text_with(
+                            "graph-ahead",
+                            [("count", i18n::plain(ahead)), ("upstream", upstream.as_str().into())],
                         )))
                         .child(format!("↑{ahead}")),
                 )
@@ -557,8 +563,9 @@ fn upstream_state(branch: &GitBranch, index: usize) -> Stateful<Div> {
                     div()
                         .id(("graph-behind", index))
                         .text_color(rgb(SKY_300))
-                        .tooltip(tooltip::text(format!(
-                            "{upstream} にあって、まだ取り込んでいないコミット {behind} 件"
+                        .tooltip(tooltip::text(i18n::text_with(
+                            "graph-behind",
+                            [("count", i18n::plain(behind)), ("upstream", upstream.as_str().into())],
                         )))
                         .child(format!("↓{behind}")),
                 )
@@ -586,13 +593,14 @@ impl Columns {
 }
 
 fn commits(graph: &GitGraph, columns: Columns, cx: &Context<Root>) -> Div {
-    let section = div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(div().tw_text_sm().font_weight(FontWeight::MEDIUM).child("コミット"));
+    let section = div().flex().flex_col().gap_2().child(
+        div()
+            .tw_text_sm()
+            .font_weight(FontWeight::MEDIUM)
+            .child(i18n::text("graph-commits")),
+    );
     if graph.commits.is_empty() {
-        return section.child(status("コミットはまだありません。", MUTED_FG()));
+        return section.child(status(&i18n::text("graph-no-commits"), MUTED_FG()));
     }
     section
         .child(list().py_1().child(lazy_rows(
@@ -605,12 +613,10 @@ fn commits(graph: &GitGraph, columns: Columns, cx: &Context<Root>) -> Div {
             }),
         )))
         .when(graph.truncated, |section| {
-            section.child(
-                div()
-                    .tw_text_xs()
-                    .text_color(MUTED_FG())
-                    .child(format!("新しいものから {} 件を表示しています。", graph.commits.len())),
-            )
+            section.child(div().tw_text_xs().text_color(MUTED_FG()).child(i18n::text_with(
+                "graph-truncated",
+                [("count", i18n::plain(graph.commits.len()))],
+            )))
         })
 }
 
@@ -739,7 +745,7 @@ fn commit_row(
         .child(
             div()
                 .id(("graph-commit-time", index))
-                .w(px(64.))
+                .w(px(time_width()))
                 .flex_none()
                 .whitespace_nowrap()
                 .text_right()
@@ -763,6 +769,13 @@ fn commit_row(
         })
 }
 
+/// The width of the commits' times, one for all of them so that the authors stay in a column: more where the language
+/// says a time at length (“59 minutes ago”).
+fn time_width() -> f32 {
+    let long = relative_time(0., 59. * 60_000.).chars().count() > 8;
+    if long { 90. } else { 64. }
+}
+
 fn short_hash(graph: &GitGraph, commit: &GitCommit, index: usize) -> Hovered<Stateful<Div>> {
     let url = github_url(graph).map(|url| format!("{url}/commit/{}", encode_uri_component(&commit.hash)));
     let short: String = commit.hash.chars().take(7).collect();
@@ -775,7 +788,9 @@ fn short_hash(graph: &GitGraph, commit: &GitCommit, index: usize) -> Hovered<Sta
         .text_color(MUTED_FG())
         .font_family(MONO)
         .child(short)
-        .when(opens, |hash| hash.tooltip(tooltip::text("GitHub でコミットを開く")))
+        .when(opens, |hash| {
+            hash.tooltip(tooltip::text(i18n::text("graph-open-commit")))
+        })
         .hover_now(move |hash| {
             if opens {
                 hash.text_color(FOREGROUND()).underline()
@@ -839,7 +854,7 @@ fn refs(
             "HEAD".into(),
             "head",
             false,
-            "HEAD（特定のブランチを指していません）".into(),
+            i18n::text("graph-head-detached").into(),
         ));
     }
     badges.extend(refs.into_iter().enumerate().map(|(i, reference)| {
@@ -849,20 +864,23 @@ fn refs(
         let on_remote = upstream.is_some_and(|upstream| synced.contains(upstream));
         let name = &reference.name;
         let title = match reference.kind.as_str() {
-            "local" => format!(
-                "{name}{}{}",
-                if Some(name.as_str()) == head_branch {
-                    "（チェックアウト中）"
-                } else {
-                    ""
-                },
-                upstream
-                    .filter(|_| on_remote)
-                    .map(|upstream| format!("。{upstream} と同じコミット"))
-                    .unwrap_or_default()
-            ),
-            "remote" => format!("{name}（リモート）"),
-            _ => format!("タグ {name}"),
+            "local" => {
+                let checked_out = Some(name.as_str()) == head_branch;
+                match upstream.filter(|_| on_remote) {
+                    Some(upstream) => i18n::text_with(
+                        if checked_out {
+                            "graph-ref-checked-out-synced"
+                        } else {
+                            "graph-ref-synced"
+                        },
+                        [("name", name.as_str().into()), ("upstream", upstream.into())],
+                    ),
+                    None if checked_out => i18n::text_with("graph-ref-checked-out", [("name", name.as_str().into())]),
+                    None => name.clone(),
+                }
+            }
+            "remote" => i18n::text_with("graph-ref-remote", [("name", name.as_str().into())]),
+            _ => i18n::text_with("graph-ref-tag", [("name", name.as_str().into())]),
         };
         badge(
             (index, i + 1),

@@ -10,9 +10,11 @@
 //! window is narrow, the list and the right take the whole width in turn, as Just Chat's do.
 
 use crate::ui::touch::ScrollsDown as _;
+use std::borrow::Cow;
 use std::rc::Rc;
 
-use gasho_gpui::automation::{Automation, glyph};
+use gasho_gpui::automation::{Automation, glyph, side_by_side};
+use gasho_gpui::i18n;
 use gasho_gpui::state::CLAUDE;
 use gasho_gpui::usage::now_ms;
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, Window, div, prelude::*, px};
@@ -49,7 +51,7 @@ pub(in crate::ui) fn render(root: &Root, live: &Live, window_width: f32, width: 
     let picked = root.reactions.picked(&list, narrow);
     let pane = &root.reactions.pane;
     let main = if !live.machines.received {
-        note("読み込み中…").into_any_element()
+        note(i18n::text("common-loading")).into_any_element()
     } else {
         match (pane, picked) {
             (Pane::Runs, _) => runs_pane(root, live, narrow, width, cx),
@@ -57,10 +59,7 @@ pub(in crate::ui) fn render(root: &Root, live: &Live, window_width: f32, width: 
             (Pane::Chat { machine, id }, None) if root.reactions.chats.contains_key(&key(machine, id)) => {
                 preparing().into_any_element()
             }
-            (Pane::Chat { .. }, None) => {
-                note("この Reaction は見つかりません。削除されたか、その working server がオフラインです。")
-                    .into_any_element()
-            }
+            (Pane::Chat { .. }, None) => note(i18n::text("reactions-not-found")).into_any_element(),
             (Pane::Latest, None) => none_yet(live, &root.automations.stops, cx),
         }
     };
@@ -177,7 +176,7 @@ fn reaction_list(
                                 .justify_center()
                                 .child(icon("history", 16., if runs_open { FOREGROUND() } else { MUTED_FG() })),
                         )
-                        .child(div().flex_1().min_w_0().child("記録"))
+                        .child(div().flex_1().min_w_0().child(i18n::text("reactions-history")))
                         .keyed(
                             &stops.stop_in("reaction-runs", scroll, cx),
                             act(cx, |this, _, cx| this.open_reaction_runs(cx)),
@@ -191,7 +190,7 @@ fn reaction_list(
                             .py_3()
                             .tw_text_xs()
                             .text_color(MUTED_FG())
-                            .child("読み込み中…"),
+                            .child(i18n::text("common-loading")),
                     )
                 })
                 // Narrow, as there is no right to say so with its button (gasho-web's `md:hidden`).
@@ -203,12 +202,12 @@ fn reaction_list(
                             .py_3()
                             .tw_text_xs()
                             .text_color(MUTED_FG())
-                            .child("Reaction はまだありません"),
+                            .child(i18n::text("reactions-none-yet")),
                     )
                 })
                 .children(groups.into_iter().map(|(group, items)| {
                     div()
-                        .debug_selector(move || format!("reaction-group-{}", group.title()))
+                        .debug_selector(move || format!("reaction-group-{group:?}"))
                         .mt_2()
                         .flex()
                         .flex_col()
@@ -233,7 +232,7 @@ fn older_note(live: &Live) -> Option<Div> {
     if older.is_empty() {
         return None;
     }
-    let names: Vec<&str> = older.iter().map(|m| m.name.as_str()).collect();
+    let names = side_by_side(older.iter().map(|m| m.name.clone()));
     Some(
         div()
             .debug_selector(|| "reactions-older".into())
@@ -245,11 +244,18 @@ fn older_note(live: &Live) -> Option<Div> {
             .tw_text_xs()
             .line_height(gpui::relative(1.625))
             .text_color(MUTED_FG())
-            .child(div().mt(px(2.)).flex_none().child(icon("triangle-alert", 14., rgb(AMBER_400))))
-            .child(div().flex_1().min_w_0().child(format!(
-                "{} の gasho-daemon は古いので、その自動処理はここに出ません。gasho-daemon を更新すると、Reaction として出ます。",
-                names.join("・")
-            ))),
+            .child(
+                div()
+                    .mt(px(2.))
+                    .flex_none()
+                    .child(icon("triangle-alert", 14., rgb(AMBER_400))),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(i18n::text_with("reactions-older-daemon", [("names", names.into())])),
+            ),
     )
 }
 
@@ -307,7 +313,7 @@ fn new_button(
                 .on_click(cx.listener(|this, _, window, cx| this.open_reaction_dialog(None, window, cx)))
         })
         .child(icon(mark, 16., FOREGROUND()))
-        .child("新しい Reaction")
+        .child(i18n::text("reactions-new"))
         .keyed_if(
             &stops.stop(id, cx),
             enabled.then(|| act(cx, |this, window, cx| this.open_reaction_dialog(None, window, cx))),
@@ -315,7 +321,7 @@ fn new_button(
 }
 
 /// A line at the top left of the right, across it (gasho-web's `<p className="p-6 text-sm …">`).
-fn note(text: &'static str) -> Div {
+fn note(text: Cow<'static, str>) -> Div {
     div()
         .debug_selector(|| "reactions-note".into())
         .p_6()
@@ -351,7 +357,7 @@ fn preparing() -> Div {
                     .flex_none()
                     .child(detail::place(spinner, None)),
             )
-            .child("会話を用意しています…"),
+            .child(i18n::text("reactions-chat-preparing")),
     )
 }
 
@@ -371,7 +377,7 @@ fn none_yet(live: &Live, stops: &Stops, cx: &Context<Root>) -> AnyElement {
             div()
                 .text_size(px(18.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child("Reaction はまだありません"),
+                .child(i18n::text("reactions-none-yet")),
         )
         .child(
             div()
@@ -379,7 +385,7 @@ fn none_yet(live: &Live, stops: &Stops, cx: &Context<Root>) -> AnyElement {
                 .tw_text_sm()
                 .line_height(gpui::relative(1.625))
                 .text_color(MUTED_FG())
-                .child("絵文字と名前を決めて作り、そのあとの会話で、いつ何をするかを決めます。"),
+                .child(i18n::text("reactions-none-yet-how")),
         )
         .child(new_button(live, "reaction-start", "plus", true, stops, cx))
         .into_any_element()
@@ -450,7 +456,13 @@ fn runs_pane(root: &Root, live: &Live, narrow: bool, width: f32, cx: &Context<Ro
     let rows = Some(records.of(&machines)).filter(|rows| !rows.is_empty() || !records.loading(&connected));
     let errors: Vec<String> = (live.machines.list.iter())
         .filter(|m| m.can_reactions)
-        .filter_map(|m| Some(format!("{}：{}", m.name, records.error(&m.id)?)))
+        .filter_map(|m| {
+            let why = records.error(&m.id)?;
+            Some(i18n::text_with(
+                "reactions-history-failed",
+                [("server", m.name.as_str().into()), ("why", why.into())],
+            ))
+        })
         .collect();
     let clock = &Clock::new(now_ms());
     let room = if narrow { width } else { width - LIST_WIDTH };
@@ -478,12 +490,12 @@ fn runs_pane(root: &Root, live: &Live, narrow: bool, width: f32, cx: &Context<Ro
                 .text_size(px(14.))
                 .line_height(px(20.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child("記録")
+                .child(i18n::text("reactions-history"))
                 .into_any_element(),
             div()
                 .tw_text_xs()
                 .text_color(MUTED_FG())
-                .child("Reaction が動いたときの記録")
+                .child(i18n::text("reactions-history-note"))
                 .into_any_element(),
             None,
             narrow,
@@ -547,14 +559,19 @@ fn chat_pane(root: &Root, live: &Live, r: &Listed<'_>, narrow: bool, wide: bool,
             .flex_none()
             .items_center()
             .gap(px(6.))
-            .child(div().tw_text_xs().text_color(MUTED_FG()).child("会話も消えます。"))
+            .child(
+                div()
+                    .tw_text_xs()
+                    .text_color(MUTED_FG())
+                    .child(i18n::text("reactions-delete-note")),
+            )
             .child(small_button(
                 "reaction-remove-yes",
-                if reactions.removing(&key) {
-                    "削除しています…"
+                i18n::text(if reactions.removing(&key) {
+                    "common-deleting"
                 } else {
-                    "削除する"
-                },
+                    "common-delete-now"
+                }),
                 true,
                 online && !busy,
                 stops,
@@ -563,7 +580,7 @@ fn chat_pane(root: &Root, live: &Live, r: &Listed<'_>, narrow: bool, wide: bool,
             ))
             .child(small_button(
                 "reaction-remove-no",
-                "やめる",
+                i18n::text("common-stop-doing"),
                 false,
                 !busy,
                 stops,
@@ -576,13 +593,13 @@ fn chat_pane(root: &Root, live: &Live, r: &Listed<'_>, narrow: bool, wide: bool,
             .into_any_element()
     } else {
         let can_switch = !a.draft && !busy && online;
-        let tip = if a.draft {
-            "いつ何をするかが決まると入れられます"
+        let tip = i18n::text(if a.draft {
+            "reactions-resume-undecided"
         } else if a.enabled {
-            "止める"
+            "reactions-pause"
         } else {
-            "動かす"
-        };
+            "reactions-resume"
+        });
         let (m, i, on) = (machine.clone(), id.clone(), a.enabled);
         let by_key = (machine.clone(), id.clone());
         let toggle = switch("reaction-switch", a.enabled, can_switch)
@@ -604,7 +621,8 @@ fn chat_pane(root: &Root, live: &Live, r: &Listed<'_>, narrow: bool, wide: bool,
         // gasho-web's `runningNow`: while a post of it works, it is not run again.
         let running_now = (live.reaction_records.posts(&machine, &id).iter()).any(|run| run.working());
         let run = (!a.draft).then(|| {
-            let why = cannot_run(a).or(running_now.then_some("動いています"));
+            let why = cannot_run(a).or_else(|| running_now.then(|| i18n::text("reactions-running")));
+            let can_run = why.is_none() && !busy && online;
             let face = if reactions.running(&key) {
                 Face::Spinner
             } else {
@@ -614,8 +632,8 @@ fn chat_pane(root: &Root, live: &Live, r: &Listed<'_>, narrow: bool, wide: bool,
             icon_button(
                 "reaction-run",
                 face,
-                why.unwrap_or("今すぐ動かす"),
-                why.is_none() && !busy && online,
+                why.unwrap_or_else(|| i18n::text("reactions-run-now")),
+                can_run,
                 stops,
                 cx,
                 move |this, _, cx| this.run_reaction(&m, &i, cx),
@@ -625,7 +643,7 @@ fn chat_pane(root: &Root, live: &Live, r: &Listed<'_>, narrow: bool, wide: bool,
         let edit = icon_button(
             "reaction-edit",
             Face::Icon("pencil"),
-            "名前と絵文字を変える",
+            i18n::text("reactions-edit"),
             online,
             stops,
             cx,
@@ -635,7 +653,7 @@ fn chat_pane(root: &Root, live: &Live, r: &Listed<'_>, narrow: bool, wide: bool,
         let remove = icon_button(
             "reaction-remove",
             Face::Icon("trash-2"),
-            "削除",
+            i18n::text("common-delete"),
             online && !busy,
             stops,
             cx,
@@ -671,9 +689,9 @@ fn chat_pane(root: &Root, live: &Live, r: &Listed<'_>, narrow: bool, wide: bool,
     });
     let conversation = match live.detail.as_ref().filter(|d| root.reactions.shows(r, d)) {
         // Before the conversation open, as gasho-web's: what is written in its box stays with it.
-        _ if !r.machine.connected => notice(format!(
-            "{} はオフラインです。つながると、続きから会話できます。",
-            r.machine.name
+        _ if !r.machine.connected => notice(i18n::text_with(
+            "reactions-offline",
+            [("server", r.machine.name.as_str().into())],
         ))
         .debug_selector(|| "reaction-offline".into())
         .into_any_element(),
@@ -772,7 +790,7 @@ enum Face {
 fn icon_button(
     id: &'static str,
     face: Face,
-    label: &'static str,
+    label: Cow<'static, str>,
     enabled: bool,
     stops: &Stops,
     cx: &Context<Root>,
@@ -836,7 +854,7 @@ fn chat_failed(why: &str, machine: String, id: String, stops: &Stops, cx: &Conte
         .flex_col()
         .tw_text_sm()
         .text_color(MUTED_FG())
-        .child("会話を用意できませんでした。")
+        .child(i18n::text("reactions-chat-failed"))
         .child(
             div()
                 .debug_selector(|| "reaction-chat-error".into())
@@ -846,7 +864,7 @@ fn chat_failed(why: &str, machine: String, id: String, stops: &Stops, cx: &Conte
         )
         .child(
             div().mt_3().flex().child(
-                super::super::dialogs::primary("reaction-chat-retry", "もう一度", true)
+                super::super::dialogs::primary("reaction-chat-retry", i18n::text("common-retry"), true)
                     .debug_selector(|| "reaction-chat-retry".into())
                     .on_click(cx.listener(move |this, _, _, cx| this.retry_reaction_chat(&machine, &id, cx)))
                     .keyed(
@@ -862,7 +880,7 @@ fn chat_failed(why: &str, machine: String, id: String, stops: &Stops, cx: &Conte
 /// Just Chat's `BUTTON` (`b7`), or its `DANGER` in red.
 fn small_button(
     id: &'static str,
-    label: &'static str,
+    label: Cow<'static, str>,
     danger: bool,
     enabled: bool,
     stops: &Stops,
@@ -907,12 +925,12 @@ fn small_button(
 
 /// What the first screen of a conversation with no page yet says to write in it: of a draft, what to decide; of one
 /// defined, what can be changed there (gasho-web's `empty`).
-pub(super) fn intro_text(a: &Automation) -> &'static str {
-    if a.draft {
-        "この会話で、いつ何をするかを決めます。たとえば「PR にレビューが付いたら、その worktree で指摘を直して」と書いてください。"
+pub(super) fn intro_text(a: &Automation) -> Cow<'static, str> {
+    i18n::text(if a.draft {
+        "reactions-intro-draft"
     } else {
-        "この会話で、出来事・条件・送る文を変えたり、止めたりできます。動いた結果は、ここに投稿されます。"
-    }
+        "reactions-intro"
+    })
 }
 
 /// The first screen of a conversation with no page yet: the Reaction's glyph and name, and what to write.

@@ -67,7 +67,7 @@ pub async fn os_reduces_motion() -> Result<bool, String> {
 /// Whether the browser says that the OS asks for less motion (`prefers-reduced-motion: reduce`).
 #[cfg(target_family = "wasm")]
 pub async fn os_reduces_motion() -> Result<bool, String> {
-    let window = web_sys::window().ok_or("ページの window がありません")?;
+    let window = web_sys::window().ok_or(crate::not_shown!("ページの window がありません"))?;
     let query = window
         .match_media("(prefers-reduced-motion: reduce)")
         .map_err(|e| crate::web_host::reason(&e))?;

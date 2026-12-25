@@ -60,7 +60,7 @@ pub(super) enum Look {
 }
 
 /// What a link a card does not open says once the pointer rests on it (`Link`'s `title`).
-const DISABLED_LINK: &str = "安全のためリンクを無効にしました";
+const DISABLED_LINK: &str = "conversation-link-disabled";
 
 /// Where a text's Markdown is drawn.
 pub(super) struct Md<'a> {
@@ -1273,7 +1273,7 @@ impl Built<'_> {
                             self.add(label, style);
                             if self.text.len() > start {
                                 self.dotted.push(start..self.text.len());
-                                self.title(start, DISABLED_LINK.into());
+                                self.title(start, i18n::text(DISABLED_LINK).into());
                             }
                         }
                     }
@@ -1301,7 +1301,7 @@ impl Built<'_> {
                             self.push(&label, style, false);
                             if self.text.len() > start {
                                 self.dotted.push(start..self.text.len());
-                                self.title(start, DISABLED_LINK.into());
+                                self.title(start, i18n::text(DISABLED_LINK).into());
                             }
                         }
                         None => self.push(&label, style, false),

@@ -4,7 +4,6 @@
 
 //! Gasho's side of [`crate::trial`]: none of the trial features.
 
-use crate::automation::{PR_WORKTREE, UNREADABLE_TRIGGER};
 use crate::i18n::{JAPANESE, Language};
 use crate::state::{ANTIGRAVITY, CODEX, MachineInfo, QWEN};
 
@@ -68,9 +67,10 @@ pub const GITHUB_REF_CARDS: bool = false;
 /// display-language: the screens are in Japanese, whatever the OS's language and the one saved.
 pub static LANGUAGES: [&Language; 1] = [&JAPANESE];
 
-/// session-stopped-reaction: an automation that starts when a session stopped is one of an event not known…
+/// session-stopped-reaction: an automation that starts when a session stopped is one of an event not known (the id of
+/// the text that says so)…
 pub fn stopped_trigger(_state: Option<&str>) -> &'static str {
-    UNREADABLE_TRIGGER
+    "reactions-when-unknown"
 }
 
 /// …with no conditions said…
@@ -79,7 +79,7 @@ pub fn stopped_conditions(_folder: &str, _state: Option<&str>, _body: Option<&st
 }
 
 /// …its folder said as that of any other…
-pub const STOPPED_FOLDER: &str = PR_WORKTREE;
+pub const STOPPED_FOLDER: &str = "reactions-worktree-of-pr";
 
 /// …and a run of it has no words of its own: its event is written as gasho-daemon told it.
 pub fn stopped_event(_state: Option<&str>, _name: Option<&str>) -> Option<String> {

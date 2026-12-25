@@ -1,0 +1,105 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# gasho-web's words for the work going on (src/working/phrase.rs), in its order of the languages: a language's place picks
+# it. A language's tag in brackets (BCP 47), then its words, one to a line.
+
+[ja]
+考え中
+思案中
+熟考中
+沈思黙考中
+頭をひねっています
+知恵を絞っています
+練っています
+こねています
+煮込んでいます
+醸しています
+ひらめき待ち
+段取り中
+吟味しています
+組み立てています
+うなっています
+腕を組んでいます
+
+[en]
+Pondering
+Mulling
+Musing
+Ruminating
+Noodling
+Tinkering
+Puzzling
+Brewing
+Simmering
+Percolating
+Contemplating
+Deliberating
+Cogitating
+Brainstorming
+Untangling
+Crafting
+Weaving
+Whittling
+Kneading
+Wrangling
+
+[ko]
+생각하는 중
+궁리하는 중
+고민하는 중
+숙고하는 중
+곰곰이 생각하는 중
+머리를 굴리는 중
+뚝딱뚝딱 만드는 중
+실타래를 푸는 중
+차근차근 정리하는 중
+아이디어를 굽는 중
+끙끙대는 중
+이리저리 맞춰 보는 중
+
+[zh-Hans]
+思考中
+琢磨中
+酝酿中
+构思中
+推敲中
+斟酌中
+沉思中
+冥思苦想中
+绞尽脑汁中
+捣鼓中
+盘算中
+理清头绪中
+灵感孵化中
+慢慢炖着
+
+[de]
+Grübeln
+Nachdenken
+Tüfteln
+Sinnieren
+Werkeln
+Basteln
+Brüten
+Knobeln
+Abwägen
+Köcheln
+Ausklamüsern
+Durchdenken
+Herumprobieren
+Sortieren
+Feilen
+Entwirren
+
+[tok]
+mi pali
+mi toki insa
+lawa mi li pali
+mi alasa e sona
+mi lukin e lipu
+mi pona e ijo
+mi kama sona
+mi pali e nasin
+mi pali e ilo

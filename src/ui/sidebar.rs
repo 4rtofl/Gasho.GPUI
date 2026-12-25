@@ -7,6 +7,7 @@
 
 use crate::ui::theme::rgb;
 use crate::ui::theme::{NEUTRAL_300, NEUTRAL_900, NEUTRAL_950};
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -14,6 +15,7 @@ use std::sync::Arc;
 
 use egpui::motion::{Easing, Tween as SidebarTween};
 use egpui::{Sidebar, SidebarLook, SidebarRow, SidebarSection, SidebarTrigger};
+use gasho_gpui::i18n;
 use gasho_gpui::worktree::grouping::{Group, Grouping};
 use gasho_gpui::worktree::{RepoChoice, Row, WorktreeEntry, WorktreeStatus};
 use std::time::Duration;
@@ -113,7 +115,8 @@ pub struct List<'a> {
 /// 端末's badge: gasho-daemon on a working server, or the Gasho server itself, can be updated (gasho-web's
 /// `updateToTell`, `hubUpdateToTell`), or a newer version of this app is out.
 fn devices_badge(live: &Live) -> Option<String> {
-    (live.app_update || !gasho_gpui::bulk_update::targets(&live.machines).is_empty()).then(|| "更新".to_owned())
+    (live.app_update || !gasho_gpui::bulk_update::targets(&live.machines).is_empty())
+        .then(|| i18n::text("sidebar-devices-update").into())
 }
 
 /// プラグイン's badge: how many plugins the catalog has a newer version of, or no longer lists.
@@ -133,9 +136,9 @@ impl List<'_> {
             .map(|c| c.name.as_str())
             .collect();
         if narrowed.is_empty() {
-            "worktree".to_owned()
+            i18n::text("sidebar-worktrees").into()
         } else {
-            format!("worktree · {}", narrowed.join("、"))
+            i18n::text_with("sidebar-worktrees-of", [("repos", i18n::listed(narrowed).into())])
         }
     }
 }
@@ -380,8 +383,8 @@ fn pages(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
                 act(cx, move |this, _, cx| this.open_sidebar_item(by_key.clone(), cx)),
             )
     };
-    let row = |id: String, label: &'static str, name: &'static str, badge: Option<String>| {
-        item_row(look, id, collapsed.then(|| label.into()))
+    let row = |id: String, label: SharedString, name: &'static str, badge: Option<String>| {
+        item_row(look, id, collapsed.then(|| label.clone()))
             .content(lit_icon(name))
             .when(labelled, |b| {
                 b.child(div().flex_1().min_w_0().truncate().opacity(labels).child(label))
@@ -393,7 +396,7 @@ fn pages(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
     let page = |item: &items::Item| {
         let id = format!("nav-{}", item.page);
         keyed(
-            row(id.clone(), item.label, item.icon, item.badge.clone()),
+            row(id.clone(), item.label.clone(), item.icon, item.badge.clone()),
             id,
             item.open.clone(),
         )
@@ -422,7 +425,12 @@ fn pages(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
         .children(items.shown.iter().map(page))
         .children(more)
         .child(keyed(
-            row("nav-settings".into(), "設定", "settings", None),
+            row(
+                "nav-settings".into(),
+                i18n::text("sidebar-settings").into(),
+                "settings",
+                None,
+            ),
             "nav-settings".into(),
             Command::Go(Route::Settings),
         ))
@@ -431,16 +439,21 @@ fn pages(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
         .when(state.narrow, |b| {
             let login = super::accounts::needs_login(&live.machines.list, super::accounts::unified());
             b.child(
-                row("nav-accounts".into(), "アカウント", "circle-user-round", None)
-                    .when(login, |b| {
-                        b.child(
-                            div()
-                                .debug_selector(|| "nav-accounts-login".into())
-                                .flex_none()
-                                .child(count("要ログイン")),
-                        )
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| this.pick_page(Route::Accounts, cx))),
+                row(
+                    "nav-accounts".into(),
+                    i18n::text("sidebar-accounts").into(),
+                    "circle-user-round",
+                    None,
+                )
+                .when(login, |b| {
+                    b.child(
+                        div()
+                            .debug_selector(|| "nav-accounts-login".into())
+                            .flex_none()
+                            .child(count(i18n::text("sidebar-accounts-login"))),
+                    )
+                })
+                .on_click(cx.listener(|this, _, _, cx| this.pick_page(Route::Accounts, cx))),
             )
         })
         // Folded, the Reactions are a row of their own under the pages (4rtofl/Gasho.Epic#823).
@@ -535,7 +548,7 @@ fn title(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
                 b.child(
                     section_button("order-reset", "list-restart", false, false)
                         .debug_selector(|| "order-reset".into())
-                        .tooltip(super::tooltip::text("最後に使った順に戻す"))
+                        .tooltip(super::tooltip::text(i18n::text("sidebar-order-reset")))
                         .on_click(cx.listener(|this, _, _, cx| this.reset_order(cx)))
                         .keyed(
                             &state.stops.stop("order-reset", cx),
@@ -774,7 +787,7 @@ fn accounts_button(
                     hovered.update(cx, |this, cx| {
                         let tip = &mut this.sidebar.tip;
                         if over && collapsed && !open {
-                            tip.show(Some("アカウント".into()), tip.accounts.get());
+                            tip.show(Some(i18n::text("sidebar-accounts").into()), tip.accounts.get());
                         } else {
                             tip.go();
                         }
@@ -806,7 +819,7 @@ fn accounts_button(
                             )
                         }),
                 )
-                .when(!collapsed, |b| b.child("アカウント"))
+                .when(!collapsed, |b| b.child(i18n::text("sidebar-accounts")))
                 .on_click(move |_, _, cx| toggle(cx))
                 .keyed(stop, move |_, cx| by_key(cx)),
         )
@@ -1046,7 +1059,7 @@ pub fn render_top_bar(connected: bool, shows: TopBar, stops: &Stops, cx: &Contex
                 .flex_none()
                 .tw_text_xs()
                 .text_color(DESTRUCTIVE())
-                .child("再接続中…"),
+                .child(i18n::text("sidebar-reconnecting")),
         )
     })
     .children(toggle.map(|toggle| {
@@ -1205,11 +1218,11 @@ fn count(label: impl Into<SharedString>) -> AnyElement {
 }
 
 /// What a row's badge says of a session an error stopped.
-const FAILED: &str = "エラー";
+const FAILED: &str = "sidebar-state-failed";
 
 /// [`row_badge`]'s words, on red where they are of an error.
-fn row_count(badge: &'static str) -> AnyElement {
-    if badge == FAILED {
+fn row_count(badge: Cow<'static, str>) -> AnyElement {
+    if badge == i18n::text(FAILED) {
         tinted_count(badge, alpha(RED_500, 0x38), RED_200)
     } else {
         count(badge)
@@ -1417,15 +1430,15 @@ struct RowStyle {
 /// What a worktree's row tells at its right (gasho-web's `worktreeRow`): that it is removed in the background, that its
 /// working server is offline, that one of its sessions, or of those folded under it, waits for an answer, or that an
 /// error stopped one of its sessions (`failed`).
-fn row_badge(entry: &WorktreeEntry, hidden_waiting: bool, failed: bool, removing: bool) -> Option<&'static str> {
+fn row_badge(entry: &WorktreeEntry, hidden_waiting: bool, failed: bool, removing: bool) -> Option<Cow<'static, str>> {
     if removing {
-        Some("削除中")
+        Some(i18n::text("sidebar-worktree-deleting"))
     } else if !entry.connected {
-        Some("オフライン")
+        Some(i18n::text("common-offline"))
     } else if entry.waits() || hidden_waiting {
-        Some("確認")
+        Some(i18n::text("sidebar-worktree-waiting"))
     } else if failed {
-        Some(FAILED)
+        Some(i18n::text(FAILED))
     } else {
         None
     }
@@ -1557,7 +1570,11 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
                     .cursor_pointer()
                     .hover_group(FOLD)
                     .child(fold_chevron(row.folded))
-                    .tooltip(super::tooltip::text(if row.folded { "開く" } else { "畳む" }))
+                    .tooltip(super::tooltip::text(i18n::text(if row.folded {
+                        "sidebar-worktree-unfold"
+                    } else {
+                        "sidebar-worktree-fold"
+                    })))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if !this.sidebar.sort.swallows_click() {
                             this.toggle_fold_worktree(&key, cx);
@@ -1623,7 +1640,7 @@ pub(super) mod tests {
     use std::time::Duration;
 
     use gasho_gpui::config;
-    use gasho_gpui::state::{CommandResult, MachineInfo, NOT_CONNECTED, SessionStatus};
+    use gasho_gpui::state::{CommandResult, MachineInfo, SessionStatus, not_connected};
     use gasho_gpui::worktree::{self, grouping};
     use gasho_gpui::ws;
     use gpui::{Entity, Keystroke, MouseMoveEvent, Point, point};
@@ -2110,10 +2127,10 @@ pub(super) mod tests {
             worktree::worktrees(&[machine]).remove(0)
         };
         let (online, offline) = (entry(true), entry(false));
-        assert_eq!(row_badge(&online, false, false, false), Some("確認"));
-        assert_eq!(row_badge(&offline, false, false, false), Some("オフライン"));
-        assert_eq!(row_badge(&online, false, false, true), Some("削除中"));
-        assert_eq!(row_badge(&offline, false, false, true), Some("削除中"));
+        assert_eq!(row_badge(&online, false, false, false), Some("確認".into()));
+        assert_eq!(row_badge(&offline, false, false, false), Some("オフライン".into()));
+        assert_eq!(row_badge(&online, false, false, true), Some("削除中".into()));
+        assert_eq!(row_badge(&offline, false, false, true), Some("削除中".into()));
         let idle = WorktreeEntry {
             sessions: vec![],
             ..online
@@ -2121,7 +2138,7 @@ pub(super) mod tests {
         assert_eq!(row_badge(&idle, false, false, false), None);
         assert_eq!(
             row_badge(&idle, true, false, false),
-            Some("確認"),
+            Some("確認".into()),
             "one folded under it waits"
         );
     }
@@ -2847,8 +2864,10 @@ pub(super) mod tests {
                 if matches!(live.dialog, Some(super::super::dialogs::Dialog::RepoUnregister(_))))
         });
         assert!(open, "m1 has /r1 registered");
-        let folder = cx.debug_bounds("fact-フォルダー").expect("its folder");
-        let server = cx.debug_bounds("fact-working server").expect("its working server");
+        let folder = cx.debug_bounds("fact-common-folder").expect("its folder");
+        let server = cx
+            .debug_bounds("fact-dialogs-working-server")
+            .expect("its working server");
         assert_eq!(folder.left(), server.left());
         assert!(server.top() > folder.top());
     }
@@ -4655,7 +4674,7 @@ pub(super) mod tests {
                 assert!(root.escape_last(true, cx));
                 assert!(root.sidebar.drawer);
                 let error = root.detail_ref().and_then(|d| d.error.clone()).unwrap_or_default();
-                assert_eq!(error, NOT_CONNECTED);
+                assert_eq!(error, &*not_connected());
 
                 // Once the session stopped, Esc closes the drawer, even from the message box, and the panel stays.
                 let Screen::Connected(live) = &mut root.screen else {
@@ -4805,7 +4824,7 @@ pub(super) mod tests {
             )
             .unwrap(),
         });
-        assert_eq!(shown(&machines), (StatusDot::Failed, Some("エラー")));
+        assert_eq!(shown(&machines), (StatusDot::Failed, Some("エラー".into())));
 
         machines.notifications = vec![
             serde_json::from_value(
@@ -4813,17 +4832,17 @@ pub(super) mod tests {
             )
             .unwrap(),
         ];
-        assert_eq!(shown(&machines), (StatusDot::Bell, Some("エラー")));
+        assert_eq!(shown(&machines), (StatusDot::Bell, Some("エラー".into())));
 
         // Another that waits for an answer comes first, and one that works keeps its dot.
         machines.notifications.clear();
         machines.list[0].sessions[1].status = SessionStatus::Waiting;
-        assert_eq!(shown(&machines).1, Some("確認"));
+        assert_eq!(shown(&machines).1, Some("確認".into()));
         machines.list[0].sessions[1].status = SessionStatus::Busy;
         let working = StatusDot::Dot {
             color: rgb(AMBER),
             ping: Ping::Pinging,
         };
-        assert_eq!(shown(&machines), (working, Some("エラー")));
+        assert_eq!(shown(&machines), (working, Some("エラー".into())));
     }
 }

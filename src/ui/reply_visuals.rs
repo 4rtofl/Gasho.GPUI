@@ -14,8 +14,10 @@ mod window_tests;
 
 pub(super) use data_table::searched as table_searched;
 
+use std::borrow::Cow;
 use std::time::Duration;
 
+use gasho_gpui::i18n;
 use gasho_gpui::reply_visual::{LANG, Read, Visual};
 use gpui::{
     AnyElement, Bounds, BoxShadow, FontWeight, Hsla, PathBuilder, Pixels, SharedString, StyledText, Window, canvas,
@@ -83,17 +85,21 @@ pub(super) fn layout(component: &str) -> Layout {
 pub(super) const JSON_COPIED_FOR: Duration = Duration::from_millis(1600);
 
 /// What 「表で見る」 says: 「表を閉じる」 once the table is open.
-pub(super) fn table_label(open: bool) -> &'static str {
-    if open { "表を閉じる" } else { "表で見る" }
+pub(super) fn table_label(open: bool) -> Cow<'static, str> {
+    i18n::text(if open {
+        "visuals-hide-table"
+    } else {
+        "visuals-show-table"
+    })
 }
 
 /// What 「JSON をコピー」 says: 「コピーしました」 for a while once it copied.
-pub(super) fn copy_label(copied: bool) -> &'static str {
-    if copied {
-        "コピーしました"
+pub(super) fn copy_label(copied: bool) -> Cow<'static, str> {
+    i18n::text(if copied {
+        "visuals-json-copied"
     } else {
-        "JSON をコピー"
-    }
+        "visuals-copy-json"
+    })
 }
 
 /// The key under which the figure of `key` keeps its table open.
@@ -182,7 +188,7 @@ pub(super) fn figure(key: &str, visual: &Visual, spec: &serde_json::Value, md: &
             let (text, code) = (px(11.5), px(SOURCE_SIZE));
             let shift = baseline(md, sans(), text, text * LEADING) - baseline(md, MONO, code, code * LEADING);
             let path = path.inside(format!("{key}-source"), Kind::Block);
-            let label = SharedString::from("出どころ：");
+            let label = SharedString::from(i18n::text("visuals-source"));
             let label = md.piece(
                 StyledText::new(label.clone()),
                 Mark::new(format!("{key}-source-label"), label, path.clone(), Copied::Drawn),
@@ -215,7 +221,7 @@ pub(super) fn figure(key: &str, visual: &Visual, spec: &serde_json::Value, md: &
                     actions.child(action(
                         (format!("{key}-show-table"), "figure-show-table"),
                         ("table-2", None),
-                        table_label(open),
+                        table_label(open).into(),
                         md,
                         move |root, _, cx| root.toggle_fold(&toggle, cx),
                     ))
@@ -230,7 +236,7 @@ pub(super) fn figure(key: &str, visual: &Visual, spec: &serde_json::Value, md: &
                         } else {
                             ("copy", None)
                         },
-                        copy_label(copied),
+                        copy_label(copied).into(),
                         md,
                         move |root, _, cx| root.copy_code(&copy_key, &json, JSON_COPIED_FOR, cx),
                     )
@@ -267,7 +273,7 @@ fn said(md: &Md, path: &Path, kind: Kind, key: String, text: impl Into<SharedStr
 fn action<F>(
     (id, selector): (String, &'static str),
     (mark, mark_color): (&'static str, Option<Hsla>),
-    label: &'static str,
+    label: SharedString,
     md: &Md,
     press: F,
 ) -> impl IntoElement + use<F>
@@ -301,7 +307,7 @@ where
             ))
             .text_color(text)
             .child(icon(mark, 14., mark_color.unwrap_or(text)))
-            .child(label)
+            .child(label.clone())
     })
     .focus_ring(Some(&stop.focus))
     .ring_color(RING())
@@ -310,8 +316,8 @@ where
 /// What a block being made says, with the name of the part it is for, as far as it is written.
 pub(super) fn being_made_label(named: Option<&str>) -> String {
     match named {
-        Some(name) => format!("図を用意しています…（{name}）"),
-        None => "図を用意しています…".to_owned(),
+        Some(name) => i18n::text_with("visuals-being-made-named", [("name", name.into())]),
+        None => i18n::text("visuals-being-made").into(),
     }
 }
 
@@ -365,14 +371,15 @@ pub(super) fn being_made(key: &str, named: Option<&str>, layer: Option<&Slots>) 
 /// What the heading of a block that cannot be drawn says, with the part it names.
 pub(super) fn not_drawn_heading(component: Option<&str>) -> String {
     match component {
-        Some(component) => format!("図を描けませんでした（{component}）"),
-        None => "図を描けませんでした".to_owned(),
+        Some(component) => i18n::text_with("visuals-not-drawn-named", [("name", component.into())]),
+        None => i18n::text("visuals-not-drawn").into(),
     }
 }
 
 /// The line that counts the reasons not shown, when there are some.
 pub(super) fn more_reasons(errors: usize) -> Option<String> {
-    (errors > ERRORS_SHOWN).then(|| format!("ほかに {} 件", errors - ERRORS_SHOWN))
+    (errors > ERRORS_SHOWN)
+        .then(|| i18n::text_with("visuals-more-reasons", [("count", i18n::plain(errors - ERRORS_SHOWN))]))
 }
 
 /// The key under which the block of `key` that cannot be drawn shows its source, once opened.
@@ -518,7 +525,7 @@ fn source(key: &str, code: &str, md: &Md, path: &Path) -> impl IntoElement + use
                 .cursor_pointer()
                 .hover_now(|b| b.text_color(FOREGROUND()))
                 .child(disclosure(open))
-                .child("元のブロックを見る"),
+                .child(i18n::text("visuals-show-block")),
             BUTTON_KEYS,
             act(md.cx, move |this, _, cx| this.toggle_fold(&toggle, cx)),
         )
@@ -633,10 +640,13 @@ mod tests {
 
     #[test]
     fn what_the_buttons_under_a_figure_say_is_gasho_web_s() {
-        assert_eq!((table_label(false), table_label(true)), ("表で見る", "表を閉じる"));
+        assert_eq!(
+            (table_label(false), table_label(true)),
+            ("表で見る".into(), "表を閉じる".into())
+        );
         assert_eq!(
             (copy_label(false), copy_label(true)),
-            ("JSON をコピー", "コピーしました")
+            ("JSON をコピー".into(), "コピーしました".into())
         );
         assert_eq!(JSON_COPIED_FOR, Duration::from_millis(1600));
     }
