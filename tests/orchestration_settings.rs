@@ -11,7 +11,7 @@ use std::slice::from_ref;
 
 use gasho_gpui::state::{CLAUDE, CODEX, ClientToHub, MachineInfo, Machines, ServerInfo};
 use gasho_gpui::trial::orchestration::settings::{
-    Candidate, Defaults, ModelRef, Settings, Unusable, defaults, known, name, split_tags, unusable,
+    Candidate, Defaults, ModelRef, Settings, Standing, defaults, known, name, split_tags, standing,
 };
 use gasho_gpui::trial::orchestration::{Picks, commander};
 use serde_json::{Value, json};
@@ -265,58 +265,87 @@ fn the_models_offered_are_those_the_working_servers_can_use_by_their_names() {
     assert_eq!(name(&known, &of(CODEX, "gpt-5")), "gpt-5");
 }
 
+/// Codex on a working server, how it is and the models it lists.
+fn codex(status: &str, models: Value) -> Value {
+    json!({"agents": {"codex": {"canLaunch": true, "status": status, "models": models}}})
+}
+
 // 完了の条件 5.
 #[test]
 fn a_model_that_no_working_server_can_use_says_why() {
-    let codex = |status: &str, models: Value| json!({"codex": {"canLaunch": true, "status": status, "models": models}});
     let astra = of(CODEX, "gpt-6.3-astra");
     let good = machine(json!({}));
-    let logged_out = machine(json!({"agents": codex("loginRequired", json!([]))}));
+    let logged_out = machine(codex("loginRequired", json!([])));
     let without = machine(json!({"agents": {}}));
     let other = json!([{"id": "gpt-6", "name": "GPT-6", "efforts": []}]);
-    let unlisted = machine(json!({"agents": codex("available", other)}));
-    let unread = machine(json!({"agents": codex("available", json!([]))}));
-    let why = unusable;
+    let unlisted = machine(codex("available", other));
 
-    assert_eq!(why(from_ref(&good), &astra), None);
-    assert_eq!(why(from_ref(&logged_out), &astra), Some(Unusable::LoggedOut));
-    assert_eq!(why(from_ref(&without), &astra), Some(Unusable::NotInstalled));
-    assert_eq!(why(from_ref(&unlisted), &astra), Some(Unusable::NotListed));
-    // gasho-daemon asks for the list it has not read yet as the work is given.
-    assert_eq!(why(&[unread], &astra), None);
+    assert_eq!(standing(from_ref(&good), &astra), Standing::Usable);
+    assert_eq!(standing(from_ref(&logged_out), &astra), Standing::LoggedOut);
+    assert_eq!(standing(from_ref(&without), &astra), Standing::NotInstalled);
+    assert_eq!(standing(from_ref(&unlisted), &astra), Standing::NotListed);
     // Only where none can use it, and then what is nearest to its use.
-    assert_eq!(why(&[without.clone(), logged_out.clone(), good.clone()], &astra), None);
-    assert_eq!(
-        why(&[without.clone(), logged_out.clone()], &astra),
-        Some(Unusable::LoggedOut)
-    );
-    assert_eq!(why(&[unlisted, logged_out], &astra), Some(Unusable::NotListed));
+    let one_can = [without.clone(), logged_out.clone(), good.clone()];
+    assert_eq!(standing(&one_can, &astra), Standing::Usable);
+    let none_can = [without.clone(), logged_out.clone()];
+    assert_eq!(standing(&none_can, &astra), Standing::LoggedOut);
+    assert_eq!(standing(&[unlisted, logged_out], &astra), Standing::NotListed);
     // A working server whose gasho-daemon cannot give work to it is none of them.
     let older = machine(json!({"orchestrationDefaults": null}));
-    assert_eq!(why(&[older, without], &astra), Some(Unusable::NotInstalled));
+    assert_eq!(standing(&[older, without], &astra), Standing::NotInstalled);
 
-    assert_eq!(why(from_ref(&good), &of(CLAUDE, "opus")), None);
-    assert_eq!(why(from_ref(&good), &of(CLAUDE, "fable")), Some(Unusable::NotListed));
+    assert_eq!(standing(from_ref(&good), &of(CLAUDE, "opus")), Standing::Usable);
+    assert_eq!(standing(from_ref(&good), &of(CLAUDE, "fable")), Standing::NotListed);
     let claude_out = json!({"agents": {"claude": {"canLaunch": true, "status": "loginRequired"}}});
     let claude_out = machine(claude_out);
     assert_eq!(
-        why(from_ref(&claude_out), &of(CLAUDE, "opus")),
-        Some(Unusable::LoggedOut)
+        standing(from_ref(&claude_out), &of(CLAUDE, "opus")),
+        Standing::LoggedOut
     );
     // An API connection has a key of its own.
     let api = |id: &str| ModelRef {
         account: Some(id.into()),
         ..of(CLAUDE, "qwen3")
     };
-    assert_eq!(why(&[claude_out], &api("api")), None);
-    assert_eq!(why(&[good], &api("gone")), Some(Unusable::NoAccount));
-    for (unusable, says) in [
-        (Unusable::NotInstalled, "Codex が入っていません"),
-        (Unusable::LoggedOut, "Codex にログインしていません"),
-        (Unusable::NotListed, "Codex のモデルの一覧にありません"),
+    assert_eq!(standing(&[claude_out], &api("api")), Standing::Usable);
+    assert_eq!(standing(&[good], &api("gone")), Standing::NoAccount);
+    for (standing, says) in [
+        (Standing::NotInstalled, Some("Codex が入っていません")),
+        (Standing::LoggedOut, Some("Codex にログインしていません")),
+        (Standing::NotListed, Some("どの working server の一覧にもありません")),
+        (Standing::Unread, None),
+        (Standing::Usable, None),
     ] {
-        assert_eq!(unusable.why(&astra), says);
+        assert_eq!(standing.why(&astra).as_deref(), says);
     }
+}
+
+// gasho-daemon reads the list of an agent besides Claude Code as work is first given (4rtofl/Gasho.Daemon#503): until
+// then its models are not said to be unusable, and those built in are offered.
+#[test]
+fn the_models_of_an_agent_whose_list_is_not_read_yet_are_not_known_to_be_usable_or_not() {
+    let astra = of(CODEX, "gpt-6.3-astra");
+    let unread = machine(codex("available", json!([])));
+    assert_eq!(standing(from_ref(&unread), &astra), Standing::Unread);
+    assert_eq!(standing(from_ref(&unread), &of(CODEX, "gpt-7")), Standing::Unread);
+    // One that says it cannot be used elsewhere is still not known here, and one that can use it settles it.
+    let logged_out = machine(codex("loginRequired", json!([])));
+    assert_eq!(standing(&[logged_out, unread.clone()], &astra), Standing::Unread);
+    assert_eq!(
+        standing(&[unread.clone(), machine(json!({}))], &astra),
+        Standing::Usable
+    );
+
+    let offered = |machines: &[MachineInfo]| -> Vec<(String, bool)> {
+        let of_codex = known(machines).into_iter().filter(|k| k.of.agent == CODEX);
+        of_codex.map(|k| (k.name, k.read)).collect()
+    };
+    assert_eq!(offered(from_ref(&unread)), [("gpt-6.3-astra".to_owned(), false)]);
+    assert_eq!(
+        offered(&[unread, machine(json!({}))]),
+        [("GPT-6.3 Astra".to_owned(), true)],
+        "once, as it is listed"
+    );
 }
 
 // 完了の条件 6: the form starts the orchestrator set as it is switched on, where it can start there.
@@ -357,6 +386,35 @@ fn switched_on_the_form_picks_the_orchestrator_set_and_switched_off_what_it_had(
     assert_eq!(commander(&codex, &without), None);
     assert_eq!(commander(&Machines::default(), &m1), None);
     assert_eq!(picks.switch(before.clone(), None), before);
+}
+
+// gasho-daemon looks the model up in the agent's list as it starts, and says why where it has none such: the one set is
+// not left out because the list was not read yet.
+#[test]
+fn the_orchestrator_set_starts_with_its_model_also_before_its_agent_s_list_is_read() {
+    let mut machines = Machines::default();
+    let set = json!({"orchestration": {"commander": {"agent": "codex", "model": "gpt-6.3-astra"}}});
+    machines.server = Some(serde_json::from_value(set).unwrap());
+    let unread = machine(codex("available", json!([])));
+    let mut picks = Picks::default();
+    let names = |picks: &Picks, agent: &str| -> Vec<String> {
+        let choices = picks.choices(&machines, &unread, agent, None, 0.);
+        choices.into_iter().map(|c| c.name).collect()
+    };
+    let asked = |picks: &Picks| picks.launch(&machines, &unread, CODEX, None, 0.).unwrap().model;
+    assert!(names(&picks, CODEX).is_empty());
+    picks.switch((None, None), commander(&machines, &unread));
+    assert_eq!(names(&picks, CODEX), ["既定", "gpt-6.3-astra"]);
+    assert_eq!(asked(&picks).as_deref(), Some("gpt-6.3-astra"));
+    // Its default can be picked, and the one set again.
+    picks.pick_model(CODEX, None);
+    assert_eq!(names(&picks, CODEX), ["既定", "gpt-6.3-astra"]);
+    assert_eq!(asked(&picks), None);
+    // It is Codex's alone, and is not sent where gasho-daemon does not take it.
+    assert!(!names(&picks, CLAUDE).contains(&"gpt-6.3-astra".to_owned()));
+    let mut older = unread.clone();
+    older.can_launch_agent_model = false;
+    assert!(picks.choices(&machines, &older, CODEX, None, 0.).is_empty());
 }
 
 #[test]

@@ -372,6 +372,34 @@ mod canary {
         assert!(!drawn(cx, "orchestration-why-claude//opus"));
     }
 
+    // Logged in and its list not read yet, an agent's models are not said to be unusable: it is said that it is not
+    // known yet, and they are not among those folded away.
+    #[test]
+    fn a_candidate_whose_agent_s_models_are_not_read_yet_says_so() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({"orchestration": {}}), true);
+        let unread = "orchestration-unread-codex//gpt-6.3-astra";
+        press(&root, cx, ROLE);
+        assert!(!drawn(cx, unread));
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!()
+            };
+            let codex = live.machines.list[0].agents.get_mut("codex");
+            codex.expect("Codex").models.clear();
+        });
+        settle(&root, cx);
+        assert!(drawn(cx, unread));
+        assert!(!drawn(cx, "orchestration-why-codex//gpt-6.3-astra"));
+        // Folded, it still takes the role.
+        press(&root, cx, ROLE);
+        assert!(drawn(cx, "orchestration-chip-設計・調査-codex//gpt-6.3-astra"));
+        assert!(!drawn(
+            cx,
+            "orchestration-chip-unusable-設計・調査-codex//gpt-6.3-astra"
+        ));
+    }
+
     // 完了の条件 7.
     #[test]
     fn where_it_cannot_be_set_what_to_update_is_said_instead() {
