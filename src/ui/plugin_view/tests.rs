@@ -328,6 +328,67 @@ fn the_views_open_are_asked_for_again_as_the_connection_comes_back(app: &mut Tes
     );
 }
 
+/// 4rtofl/Gasho.GPUI#846 (4): a view its app part could not draw is drawn by its daemon part again once its working
+/// server is back, and its buttons work.
+#[gpui::test]
+fn a_view_its_app_part_could_not_draw_stays_with_its_daemon_part(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let plugin = |components: Value| {
+        let mut plugin = a_plugin("p", on_m1());
+        plugin["hash"] = json!("h1");
+        plugin["manifest"]["wasm"]["app"] = json!("app.wasm");
+        plugin["manifest"]["wasm"]["contributes"]["answerSelection"][0]["parts"] = json!(["app", "daemon"]);
+        plugin["components"] = components;
+        serde_json::from_value(json!([plugin])).unwrap()
+    };
+    root.update(cx, |root, _| {
+        root.live_mut().unwrap().machines.plugins = plugin(json!([]))
+    });
+    let view = in_bubble(&root, "p", cx);
+    let first = sent().unwrap();
+    // As its app part comes to be asked first, with nothing drawn yet; none is run here.
+    root.update(cx, |root, cx| {
+        let component = json!([{"part": "app", "sha256": "b".repeat(64), "size": 10}]);
+        root.live_mut().unwrap().machines.plugins = plugin(component);
+        let instance = view.read(cx).instance.clone();
+        let n = view.update(cx, |view, cx| {
+            let sources = vec![Source::App, Source::Daemon("m1".into())];
+            view.part_changed(ViewParts::new(sources), None, cx);
+            view.tries.files(Some("h1".into()));
+            view.ask(false).unwrap()
+        });
+        root.plugin_tree_said(&instance, n, Err("動かせません".into()), cx);
+    });
+    let by_daemon = sent().unwrap();
+    assert_eq!(by_daemon["machine"], "m1");
+    draws(&root, &by_daemon, tree("p", &[button("押す", "go")]), cx);
+
+    let connect = |on: bool, cx: &mut VisualTestContext| {
+        root.update(cx, |root, cx| {
+            root.live_mut().unwrap().machines.list[0].connected = on;
+            root.plugin_views_changed(cx);
+        });
+        cx.run_until_parked();
+    };
+    connect(false, cx);
+    let (drawn_by, why) = view.read_with(cx, |view, _| (view.parts.current().cloned(), view.trouble.clone()));
+    assert_eq!(drawn_by, None, "not the app part: {why:?}");
+    assert!(why.is_some_and(|why| why.contains("box")));
+    connect(true, cx);
+    let again = std::iter::from_fn(&sent).find(|wire| wire["type"] == "plugin.view.render");
+    let again = again.expect("its daemon part is asked again");
+    assert_eq!(
+        (&again["machine"], &again["instance"]),
+        (&json!("m1"), &first["instance"])
+    );
+    draws(&root, &again, tree("p", &[button("押す", "go")]), cx);
+    redraw(&root, cx);
+    let at = control(&view, "button", "go", cx);
+    cx.simulate_click(at.center(), Modifiers::none());
+    let event = std::iter::from_fn(&sent).find(|wire| wire["type"] == "plugin.view.event");
+    assert_eq!(event.expect("the button works")["event"]["action"], "go");
+}
+
 /// 4rtofl/Gasho.GPUI#846 (5): the view of a session is not asked for on another working server than its own, and says
 /// why it cannot be shown.
 #[test]
