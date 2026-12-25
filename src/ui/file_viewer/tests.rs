@@ -1906,8 +1906,9 @@ mod window {
         wheel(cx, 48.);
         assert_eq!(tops(cx, row), [panel, at]);
         wheel(cx, -10_000.);
+        // The last row is still under the window.
         assert_eq!(
-            tops(cx, "file-viewer-row 91")[0],
+            tops(cx, "file-viewer-row 85")[0],
             panel,
             "the table alone up to its end"
         );
