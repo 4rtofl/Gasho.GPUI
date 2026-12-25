@@ -296,7 +296,10 @@ mod window {
     use std::time::Duration;
 
     use gasho_gpui::state::{TranscriptBlock, TranscriptEntry, TranscriptRole};
-    use gpui::{Entity, Modifiers, TestAppContext, TestDispatcher, VisualTestContext, px, size};
+    use gpui::{
+        ClipboardItem, Entity, Modifiers, MouseButton, ScrollDelta, ScrollWheelEvent, TestAppContext, TestDispatcher,
+        VisualTestContext, point, px, size,
+    };
     use serde_json::json;
 
     use super::super::super::detail::layer_tests::Written;
@@ -874,6 +877,8 @@ mod window {
     const SAMPLE: &[u8] = include_bytes!("../../../tests/fixtures/font/sample.ttf");
     /// Of the same name as the app's own font, with A and B alone.
     const SAME_NAME: &[u8] = include_bytes!("../../../tests/fixtures/font/same-name.ttf");
+    /// With an f drawn far past its own place, over and under its row too.
+    const DECORATED: &[u8] = include_bytes!("../../../tests/fixtures/font/decorated.ttf");
 
     /// A process that answers what the app reads the font `file` into, for each of the texts `typed`: it is told how
     /// many of the last bytes it is given are the text. The file on the test's gasho-hub is not looked at.
@@ -1042,5 +1047,119 @@ mod window {
         type_text(&root, cx, "B");
         assert!(drawn(cx, "font-size 48"), "the next text is read all the same");
         close(&root, cx);
+    }
+
+    #[test]
+    fn tab_goes_to_the_field_of_a_font_which_comes_into_view() {
+        let hub = hub(&[("a.ttf", "font")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = font_opened(&mut app, &hub, || reads_font(SAMPLE, &["", "A"]));
+        tab_until(&root, cx, |at| at == "viewer:close");
+        let pane = cx.debug_bounds("font-pane").expect("the font is drawn");
+        cx.simulate_event(ScrollWheelEvent {
+            position: pane.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-1000.))),
+            ..ScrollWheelEvent::default()
+        });
+        redraw(&root, cx);
+        let field = |cx: &mut VisualTestContext| cx.debug_bounds("font-field").expect("the field is drawn");
+        assert!(field(cx).bottom() < pane.top(), "it is scrolled out of view");
+
+        tab(&root, cx, false);
+        assert_eq!(at(&root, cx), "viewer:field");
+        redraw(&root, cx);
+        assert!(field(cx).top() >= pane.top() && field(cx).bottom() <= pane.bottom());
+        type_text(&root, cx, "A");
+        assert!(near(largest_row().1, [19.2, 33.6]), "the keys are typed in it");
+
+        for stop in ["viewer:open-elsewhere", "viewer:save", "viewer:close", "viewer:field"] {
+            tab(&root, cx, false);
+            assert_eq!(at(&root, cx), stop);
+        }
+        tab(&root, cx, true);
+        assert_eq!(at(&root, cx), "viewer:close");
+    }
+
+    // A file opened by the keys leaves what was picked of the conversation picked.
+    #[test]
+    fn what_is_picked_in_the_field_of_a_font_is_copied_before_what_is_of_the_conversation() {
+        let hub = hub(&[("a.ttf", "font")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_font(SAMPLE, &["", "A"]));
+        attached(&root, cx, "a.ttf");
+        let picks = root.read_with(cx, |root, _| root.detail_ref().unwrap().text_picks.clone());
+        let place = |at: usize| picks.place_in("見て", at).expect("the message is drawn");
+        let (from, to) = (place(0), place("見て".len()));
+        cx.simulate_mouse_move(from, None, Modifiers::none());
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        root.update(cx, |root, cx| {
+            root.open_file_viewer(format!("{ATTACHED}a.ttf"), "a.ttf".into(), None, cx);
+        });
+        redraw(&root, cx);
+        tab_until(&root, cx, |at| at == "viewer:field");
+        assert_eq!(picks.text().as_deref(), Some("見て"));
+        type_text(&root, cx, "A");
+        cx.simulate_keystrokes("ctrl-a");
+        cx.simulate_keystrokes("ctrl-c");
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()).as_deref(),
+            Some("A")
+        );
+    }
+
+    /// The left, the top, the right and the bottom of what is drawn as a row.
+    fn extent(ink: &Ink) -> [f32; 4] {
+        let points = ink.outlines.iter().filter_map(|segment| match *segment {
+            Segment::Move(to) | Segment::Line(to) => Some(to),
+            _ => None,
+        });
+        points.fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |[l, t, r, b], [x, y]| {
+            [l.min(x), t.min(y), r.max(x), b.max(y)]
+        })
+    }
+
+    #[test]
+    fn a_character_drawn_past_its_place_is_cut_nowhere_and_lies_over_no_other_row() {
+        const TEXT: &str = concat!(
+            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        );
+        let hub = hub(&[("a.ttf", "font")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = font_opened(&mut app, &hub, || reads_font(DECORATED, &["", TEXT]));
+        click(&root, cx, "font-field");
+        cx.write_to_clipboard(ClipboardItem::new_string(TEXT.into()));
+        cx.simulate_keystrokes("ctrl-v");
+        type_text(&root, cx, "");
+        let rows = PAINTED.take();
+        let pane = cx.debug_bounds("font-pane").expect("the font is drawn");
+        for (row, ink) in &rows {
+            let [left, _, right, _] = extent(ink);
+            assert!(
+                left > f32::from(pane.left()) - 0.5 && right < f32::from(pane.right()) + 0.5,
+                "{row:?} from {left} to {right} in {pane:?}"
+            );
+        }
+        let [first, second] = [0, 1].map(|row| extent(&rows[&(48, row)]));
+        // Each stands on the edge of a pixel.
+        assert!(first[3] < second[1] + 0.5, "{first:?} over {second:?}");
+        let heading = cx.debug_bounds("font-size 48").expect("the size is said");
+        assert!(first[1] > f32::from(heading.bottom()), "{first:?} over {heading:?}");
+    }
+
+    // What is drawn as a shape is blurred where it ends inside a pixel. The window of the tests has 2 to a px.
+    #[test]
+    fn a_row_stands_on_the_edge_of_a_pixel() {
+        let hub = hub(&[("a.ttf", "font")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = font_opened(&mut app, &hub, || reads_font(SAMPLE, &["", "A"]));
+        click(&root, cx, "font-field");
+        type_text(&root, cx, "A");
+        for (row, ink) in PAINTED.take() {
+            let bottom = extent(&ink)[3] * 2.;
+            assert!((bottom - bottom.round()).abs() < 0.01, "{row:?} stands at {bottom}");
+        }
     }
 }

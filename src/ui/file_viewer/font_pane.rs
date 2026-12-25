@@ -506,4 +506,44 @@ mod tests {
         // The second is at the left of the first, which ends at the right of the row.
         assert_eq!(starts(&specimen), [Segment::Move([65., 0.]), Segment::Move([75., 0.])]);
     }
+
+    /// The characters of `text` in the font of the tests, as a row 100px wide shows them from the left, told by how wide
+    /// they are drawn: A 40px, B 20px, ا 10px and ب 50px.
+    fn from_the_left(text: &str) -> Vec<f32> {
+        let mut file = include_bytes!("../../../tests/fixtures/font/sample.ttf").to_vec();
+        file.extend_from_slice(text.as_bytes());
+        let Contents::Font(font) = super::super::font::read(file, text.len()) else {
+            panic!("it is a font");
+        };
+        let specimen = font.specimen;
+        let line = &specimen.lines[0];
+        let row = Ink::of(
+            &specimen,
+            line,
+            0..line.glyphs.len(),
+            100.,
+            1000.,
+            point(px(0.), px(0.)),
+        );
+        let mut drawn: Vec<[f32; 2]> = Vec::new();
+        for segment in &row.outlines {
+            match (*segment, drawn.last_mut()) {
+                (Segment::Move([x, _]), _) => drawn.push([x, x]),
+                (Segment::Line([x, _]), Some([left, right])) => (*left, *right) = (left.min(x), right.max(x)),
+                _ => {}
+            }
+        }
+        drawn.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        drawn.iter().map(|[left, right]| (right - left).round()).collect()
+    }
+
+    #[test]
+    fn words_read_from_the_left_and_from_the_right_are_each_in_their_order() {
+        assert_eq!(from_the_left("AB"), [40., 20.]);
+        assert_eq!(from_the_left("اب"), [50., 10.]);
+        // The one read first is at the left when it is read from the left, and at the right when from the right.
+        assert_eq!(from_the_left("AB با"), [40., 20., 10., 50.]);
+        assert_eq!(from_the_left("با AB"), [40., 20., 10., 50.]);
+        assert_eq!(from_the_left("AB با B"), [40., 20., 10., 50., 20.]);
+    }
 }

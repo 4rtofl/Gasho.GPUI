@@ -6,7 +6,7 @@
 //! triangles that are told by their corners. How it is drawn is tried in `file_viewer/tests.rs`.
 
 use super::super::formats::Contents;
-use super::{BROKEN, Font, Line, ONLY_IMAGES, Segment, Wrap, read};
+use super::{BROKEN, Font, Line, ONLY_IMAGES, Segment, TOO_LONG, Wrap, read};
 
 const TTF: &[u8] = include_bytes!("../../../../tests/fixtures/font/sample.ttf");
 const OTF: &[u8] = include_bytes!("../../../../tests/fixtures/font/sample.otf");
@@ -15,6 +15,15 @@ const WOFF2: &[u8] = include_bytes!("../../../../tests/fixtures/font/sample.woff
 const SAME_NAME: &[u8] = include_bytes!("../../../../tests/fixtures/font/same-name.ttf");
 /// With two characters of the private use area alone.
 const ICONS: &[u8] = include_bytes!("../../../../tests/fixtures/font/icons.ttf");
+/// The same two, with small letters and digits of no shape: a point alone, as Material Icons has them, whose icons are
+/// chosen by their names.
+const ICONS_BY_NAME: &[u8] = include_bytes!("../../../../tests/fixtures/font/icons-by-name.ttf");
+/// With two kanji that are not of the specimen, as one of the parts Google Fonts gives a Japanese font in.
+const KANJI: &[u8] = include_bytes!("../../../../tests/fixtures/font/kanji.ttf");
+/// With the digits and two symbols alone, as Noto Emoji.
+const SYMBOLS: &[u8] = include_bytes!("../../../../tests/fixtures/font/symbols.ttf");
+/// With an A of 1000 lines, B, and an f that has colors in an SVG as well.
+const DECORATED: &[u8] = include_bytes!("../../../../tests/fixtures/font/decorated.ttf");
 
 fn contents(file: &[u8], typed: &str) -> Contents {
     let mut bytes = file.to_vec();
@@ -111,6 +120,48 @@ fn a_font_of_other_characters_shows_some_of_those() {
     assert_eq!(specimen.absent, ["英字", "数字", "ひらがな", "漢字"]);
     assert_eq!(specimen.lines.len(), 1);
     assert_eq!((specimen.lines[0].glyphs.len(), missing(&specimen.lines[0])), (2, 0));
+}
+
+#[test]
+fn characters_of_no_shape_are_as_none() {
+    let specimen = font(ICONS_BY_NAME, "").specimen;
+    assert_eq!(specimen.absent, ["英字", "数字", "ひらがな", "漢字"]);
+    assert_eq!(specimen.lines.len(), 1);
+    assert_eq!((specimen.lines[0].glyphs.len(), missing(&specimen.lines[0])), (2, 0));
+    assert!(outline(&font(ICONS_BY_NAME, "a"), 0).is_empty(), "as a space");
+}
+
+#[test]
+fn a_font_of_other_kanji_shows_those() {
+    let specimen = font(KANJI, "").specimen;
+    assert_eq!(specimen.absent, ["英字", "数字", "ひらがな"]);
+    assert_eq!(specimen.lines.len(), 1);
+    assert_eq!((specimen.lines[0].glyphs.len(), missing(&specimen.lines[0])), (2, 0));
+}
+
+#[test]
+fn a_font_of_digits_and_symbols_shows_both() {
+    let specimen = font(SYMBOLS, "").specimen;
+    assert_eq!(specimen.absent, ["英字", "ひらがな", "漢字"]);
+    let counts: Vec<usize> = specimen.lines.iter().map(|line| line.glyphs.len()).collect();
+    assert_eq!(counts, [10, 2]);
+    assert!(specimen.lines.iter().all(|line| missing(line) == 0));
+}
+
+#[test]
+fn a_character_with_colors_in_an_svg_is_said_to_have_them() {
+    assert!(font(DECORATED, "Bf").specimen.colored);
+    assert!(!font(DECORATED, "B").specimen.colored);
+}
+
+// Each is drawn as many times as it is in the text, whenever the window is.
+#[test]
+fn a_text_of_too_many_lines_is_refused_until_it_is_shorter() {
+    assert_eq!(
+        contents(DECORATED, &"A".repeat(500)),
+        Contents::Refused(TOO_LONG.into())
+    );
+    assert_eq!(font(DECORATED, &"A".repeat(100)).specimen.lines[0].glyphs.len(), 100);
 }
 
 // Condition 2.
