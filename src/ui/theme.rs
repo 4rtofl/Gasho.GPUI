@@ -170,8 +170,6 @@ pub(super) fn draw_with(values: &BTreeMap<String, String>, cx: &mut App) -> bool
 /// Sets egpui's theme, which its components draw with, in the colors in use: run it again as [`set`] changes them.
 pub(super) fn set_egpui_theme(cx: &mut App) {
     cx.set_global(egpui_theme());
-    // gasho-web's figures have `outline-none`: the rings of their own are all they show.
-    egpui::focus::set_chart_outline(Some(gpui::transparent_black()), cx);
 }
 
 fn egpui_theme() -> egpui::Theme {
