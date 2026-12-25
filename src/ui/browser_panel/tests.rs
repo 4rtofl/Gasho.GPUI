@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use super::super::parts::window_for_test;
 use super::super::tab_stops::session_tests::hub;
 use super::super::tests::root_for_test;
+use super::super::touch::set_for_test;
 use super::super::{LaunchPlacement, Link, ws};
 use super::look::{self, Body};
 use super::*;
@@ -700,4 +701,36 @@ fn in_a_narrow_window_the_browser_takes_the_conversation_s_place() {
     assert_eq!(cx.debug_bounds("browser-full"), None);
     click(&root, cx, "browser-back-to-session");
     assert!(!root.read_with(cx, |root, _| root.browser_shown()));
+}
+
+/// Not for an iPhone (4rtofl/Gasho.Epic#1554): on a device used by touch, however wide its window, no button opens the
+/// browser, and nothing else does.
+#[test]
+fn a_device_used_by_touch_has_no_way_to_the_browser() {
+    for touch in [true, false] {
+        set_for_test(touch);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({}));
+        // A narrow window's header, which has the button, starts closed.
+        root.update(cx, |root, _| root.header.small = true);
+        for (width, height) in [(1400., 900.), (402., 874.)] {
+            cx.simulate_resize(size(px(width), px(height)));
+            redraw(&root, cx);
+            bounds(cx, "session-header");
+            assert_eq!(cx.debug_bounds("header-browser").is_some(), !touch, "{width}");
+            root.update(cx, |root, cx| root.open_panel(SidePanel::Browser, cx));
+            redraw(&root, cx);
+            assert_eq!(root.read_with(cx, |root, _| root.browser_shown()), !touch, "{width}");
+            assert_eq!(cx.debug_bounds("browser-panel").is_some(), !touch, "{width}");
+            root.update(cx, |root, cx| root.close_panel(cx));
+        }
+        // Nor does it come back with its session.
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        redraw(&root, cx);
+        root.update(cx, |root, cx| {
+            root.browser.left.insert(("m1".into(), "s1".into()));
+            root.browser_comes_back(cx);
+        });
+        assert_eq!(root.read_with(cx, |root, _| root.browser_shown()), !touch);
+    }
 }
