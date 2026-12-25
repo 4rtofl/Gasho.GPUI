@@ -1019,7 +1019,7 @@ pub(super) fn render_update(
                     |this, _, cx| this.close_modal(cx),
                 ))
                 .child(pressable_button(
-                    primary("device-update-run", confirm, !busy),
+                    primary("device-update-run", confirm, !busy).debug_selector(|| "device-update-run".into()),
                     focus.get(&Control::Confirm),
                     !busy,
                     cx,
