@@ -902,7 +902,7 @@ fn effort_about(role: &Role, effort: &str) -> String {
     let usual = effort_name(&recommended.effort);
     let hard = recommended.hard.as_deref().map(effort_name);
     let hard = hard.map(|hard| format!("（難しい作業は {hard}）")).unwrap_or_default();
-    format!("普段は {usual} で動かします。司令塔が作業の難しさに合わせて変えることがあります{hard}。")
+    format!("普段は {usual} です。司令塔が作業に合わせて変えることもあります{hard}。")
 }
 
 /// An effort level in its column: one that was `set` says so, and is brighter than one left to the orchestrator.
