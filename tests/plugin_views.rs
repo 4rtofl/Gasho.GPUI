@@ -311,6 +311,20 @@ fn a_view_told_to_be_drawn_again_while_it_is_being_is_asked_once_more() {
     assert_eq!(renders.answered(4), Some(false));
 }
 
+/// 4rtofl/Gasho.GPUI#861 (16): the next render to be asked for is told apart from the one on its way.
+#[test]
+fn the_render_to_come_is_not_the_one_on_its_way() {
+    let mut renders = Renders::default();
+    assert_eq!(renders.to_come(), 1);
+    assert_eq!(renders.ask(), Some(1));
+    assert_eq!(renders.to_come(), 2);
+    assert_eq!(renders.ask(), None);
+    assert_eq!(renders.to_come(), 2);
+    renders.lost();
+    assert_eq!(renders.to_come(), 2);
+    assert_eq!(renders.ask(), Some(2));
+}
+
 /// 4rtofl/Gasho.GPUI#846 の完了の条件 9・4rtofl/Gasho.GPUI#851 の完了の条件 12：同じ部品の 1 回めの答えが来るまで、次の
 /// 押しは届かない。別の部品の押しと打った字は、順に届く。
 #[test]

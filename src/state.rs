@@ -1049,6 +1049,10 @@ pub enum HubToClient {
         #[serde(default)]
         machine: Option<String>,
         instance: String,
+        /// The part no longer has the view (it started again, or is of another version, or its gasho-daemon connected
+        /// again). An older gasho-hub does not say.
+        #[serde(default)]
+        anew: bool,
     },
     /// What a view asks of the screen by itself, not as the answer to what the person did (protocol's
     /// `PluginScreenAction`, in order): of the daemon part on `machine`, or of the hub part with none.
