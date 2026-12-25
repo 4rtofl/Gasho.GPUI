@@ -1081,21 +1081,49 @@ mod window {
     }
 
     #[test]
-    fn a_long_text_is_seen_to_its_end_as_it_is_typed_in_a_low_window() {
+    fn a_long_text_is_seen_to_its_end_as_it_is_typed_and_stays_where_it_is_pressed() {
         let hub = hub(&[("a.ttf", "font")]);
         let mut app = TestAppContext::single();
         let (root, cx) = font_opened(&mut app, &hub, || reads_font(SAMPLE, &["", &"あ".repeat(400)]));
-        cx.simulate_resize(size(px(1000.), px(480.)));
+        cx.simulate_resize(size(px(1000.), px(400.)));
         redraw(&root, cx);
         click(&root, cx, "font-field");
-        let of_a_row = cx.debug_bounds("font-field").expect("the field is drawn").size.height;
+        let field = |cx: &mut VisualTestContext| cx.debug_bounds("font-field").expect("the field is drawn");
+        let pane = |cx: &mut VisualTestContext| cx.debug_bounds("font-pane").expect("the font is drawn");
+        let of_a_row = field(cx);
         cx.write_to_clipboard(ClipboardItem::new_string("あ".repeat(400)));
         cx.simulate_keystrokes("ctrl-v");
         type_text(&root, cx, "");
-        let field = cx.debug_bounds("font-field").expect("the field is drawn");
-        let pane = cx.debug_bounds("font-pane").expect("the font is drawn");
-        assert!(field.size.height > of_a_row * 5., "it goes on in more rows: {field:?}");
-        assert!(field.bottom() < pane.bottom() + px(1.), "{field:?} in {pane:?}");
+        let typed = field(cx);
+        assert!(
+            typed.size.height > of_a_row.size.height * 3.,
+            "it goes on in more rows: {typed:?}"
+        );
+        assert!(typed.top() < of_a_row.top(), "it had gone on under the pane");
+        assert!(
+            typed.bottom() < pane(cx).bottom() + px(1.),
+            "{typed:?} in {:?}",
+            pane(cx)
+        );
+
+        tab(&root, cx, false);
+        assert_eq!(at(&root, cx), "viewer:open-elsewhere");
+        cx.simulate_event(ScrollEvent {
+            position: typed.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-150.))),
+            ..ScrollEvent::default()
+        });
+        redraw(&root, cx);
+        let scrolled = field(cx);
+        assert!(scrolled.top() < pane(cx).top(), "its first rows are out of view");
+        cx.simulate_click(scrolled.bottom_left() + point(px(20.), px(-20.)), Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(at(&root, cx), "viewer:field");
+        assert_eq!(
+            field(cx),
+            scrolled,
+            "what is pressed does not move from under the pointer"
+        );
     }
 
     // A file opened by the keys leaves what was picked of the conversation picked.

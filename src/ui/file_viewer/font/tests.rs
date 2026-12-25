@@ -28,6 +28,9 @@ const LETTERED_ICONS: &[u8] = include_bytes!("../../../../tests/fixtures/font/le
 const NERD: &[u8] = include_bytes!("../../../../tests/fixtures/font/nerd.ttf");
 /// With letters alone, which only a table for the old Mac (cmap 6) tells the glyphs of.
 const OLD: &[u8] = include_bytes!("../../../../tests/fixtures/font/old.ttf");
+/// With letters of Cyrillic, and an A and a zero of kanji alone of those a specimen has, as a part of a font split for
+/// the web.
+const CYRILLIC: &[u8] = include_bytes!("../../../../tests/fixtures/font/cyrillic.ttf");
 /// With two letters of Hebrew, after a sign and two marks that go on a letter.
 const MARKS: &[u8] = include_bytes!("../../../../tests/fixtures/font/marks.ttf");
 /// With images of 8px as well: one of nothing for the space, one beside the outline of A, and one alone for B.
@@ -145,8 +148,9 @@ fn characters_of_no_shape_are_as_none() {
 fn a_font_of_other_kanji_shows_those() {
     let specimen = font(KANJI, "").specimen;
     assert_eq!(specimen.absent, ["英字", "数字", "ひらがな"]);
-    assert_eq!(specimen.lines.len(), 1);
-    assert_eq!((specimen.lines[0].glyphs.len(), missing(&specimen.lines[0])), (2, 0));
+    let counts: Vec<usize> = specimen.lines.iter().map(|line| line.glyphs.len()).collect();
+    assert_eq!(counts, [2, 1], "its kanji, then its sign");
+    assert!(specimen.lines.iter().all(|line| missing(line) == 0));
 }
 
 #[test]
@@ -174,6 +178,18 @@ fn letters_alone_are_shown_of_a_font_that_has_no_other_kind() {
         let counts: Vec<usize> = specimen.lines.iter().map(|line| line.glyphs.len()).collect();
         assert_eq!(counts, [26, 26], "{kind}");
     }
+}
+
+#[test]
+fn a_font_of_another_script_shows_it_beside_the_few_letters_it_has() {
+    let specimen = font(CYRILLIC, "").specimen;
+    assert_eq!(
+        specimen.absent,
+        ["数字", "ひらがな", "漢字"],
+        "a zero alone is no kanji"
+    );
+    let counts: Vec<usize> = specimen.lines.iter().map(|line| line.glyphs.len()).collect();
+    assert_eq!(counts, [1, 6]);
 }
 
 #[test]
