@@ -8,7 +8,13 @@
 
 use crate::launch::Orchestration;
 use crate::model::{Choice, Listed, catalog_choices, own_choices, session_choices};
-use crate::state::{CLAUDE, MachineInfo, Machines};
+use crate::state::{CLAUDE, MachineInfo, Machines, QWEN};
+
+/// Whether gasho-daemon starts an orchestrator of `agent` on `machine`: none of Qwen Code, which work can still be given
+/// to.
+pub fn can_orchestrate(machine: &MachineInfo, agent: &str) -> bool {
+    machine.can_launch_orchestration && agent != QWEN
+}
 
 /// A model the orchestrator can start with.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,7 +49,7 @@ impl Picks {
     }
 
     /// What a launch of `agent` with `account` on `machine` asks for: nothing while it is off, or where gasho-daemon does
-    /// not take it. `now` is as [`model_choices`] takes it.
+    /// not take it ([`can_orchestrate`]). `now` is as [`model_choices`] takes it.
     pub fn launch(
         &self,
         machines: &Machines,
@@ -52,7 +58,7 @@ impl Picks {
         account: Option<&str>,
         now: f64,
     ) -> Option<Orchestration> {
-        (self.on && machine.can_launch_orchestration).then(|| {
+        (self.on && can_orchestrate(machine, agent)).then(|| {
             let choices = model_choices(machines, machine, agent, account, now);
             let at = self.picked(agent, &choices);
             Orchestration {
