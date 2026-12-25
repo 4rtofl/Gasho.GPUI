@@ -58,8 +58,11 @@ enum Token {
     Point,
     Comma,
     Percent,
-    /// `E+` (true) or `E-`.
-    Exponent(bool),
+    /// `E+` or `E-`, whose letter is shown as it is written.
+    Exponent {
+        letter: char,
+        plus: bool,
+    },
     General,
     /// `@`: the text of the cell.
     Text,
@@ -78,9 +81,10 @@ enum Token {
     SecondFraction(usize),
     /// `[h]`, `[m]` or `[s]`: all the hours, minutes or seconds there are.
     Elapsed(char, usize),
-    /// `AM/PM`, or `A/P` (short).
+    /// `AM/PM`, or `A/P` (short), whose letters are shown as small as they are written.
     AmPm {
         short: bool,
+        small: bool,
     },
 }
 
@@ -145,6 +149,8 @@ impl Compare {
 pub(super) struct NumberFormat {
     /// For the numbers: at least one.
     sections: Vec<Section>,
+    /// Whether the file has one of them alone, which is not the negative numbers' own.
+    alone: bool,
     /// For a text, which is shown as it is without.
     text: Option<Vec<Token>>,
 }
@@ -184,7 +190,15 @@ impl NumberFormat {
                 ..Section::default()
             });
         }
-        Self { sections, text }
+        let alone = sections.len() == 1;
+        // Excel shows the numbers that no section is for as it does those without a format.
+        if sections.len() < 3 && sections.iter().all(|section| section.condition.is_some()) {
+            sections.push(Section {
+                tokens: vec![Token::General],
+                ..Section::default()
+            });
+        }
+        Self { sections, alone, text }
     }
 
     /// `text` as the cell shows it.
@@ -229,8 +243,8 @@ impl NumberFormat {
         if sections.iter().take(2).any(|section| section.condition.is_some()) {
             let place = |value: f64| {
                 let holds = |(at, section): (usize, &Section)| match section.condition {
-                    Some((compare, with)) => compare.holds(value, with),
-                    None => at > 0 || value > 0.,
+                    Some((compare, with)) if at < 2 => compare.holds(value, with),
+                    _ => at > 0 || value > 0.,
                 };
                 sections.iter().enumerate().position(holds).unwrap_or(0)
             };
@@ -242,7 +256,8 @@ impl NumberFormat {
                 // What the first leaves to the second: `[>=0]#,##0;▲#,##0`.
                 None => at == 1 && matches!(sections[0].condition, Some((Compare::Greater | Compare::AtLeast, 0.))),
             };
-            return (section, !negatives || section.says_by_color(&sections[place(-value)]));
+            let signed = self.alone || !negatives || section.says_by_color(&sections[place(-value)]);
+            return (section, signed);
         }
         match sections.len() {
             2.. if value < 0. => (&sections[1], sections[1].says_by_color(&sections[0])),
@@ -260,7 +275,7 @@ fn is_date(token: &Token) -> bool {
             | Token::Point
             | Token::Comma
             | Token::Percent
-            | Token::Exponent(_)
+            | Token::Exponent { .. }
             | Token::General
             | Token::Text
     )
@@ -365,8 +380,20 @@ fn token<'a>(left: &'a str, before: &[Token]) -> (Option<Token>, &'a str) {
         '_' => (literal(" "), next().1),
         '*' => (None, next().1),
         _ if starts("General") => (Some(Token::General), &left[7..]),
-        _ if starts("AM/PM") => (Some(Token::AmPm { short: false }), &left[5..]),
-        _ if starts("A/P") => (Some(Token::AmPm { short: true }), &left[3..]),
+        _ if starts("AM/PM") => (
+            Some(Token::AmPm {
+                short: false,
+                small: false,
+            }),
+            &left[5..],
+        ),
+        _ if starts("A/P") => (
+            Some(Token::AmPm {
+                short: true,
+                small: c == 'a',
+            }),
+            &left[3..],
+        ),
         '0' | '#' | '?' => (Some(Token::Digit(c)), after),
         '.' => {
             let zeros = after.chars().take_while(|&c| c == '0').count();
@@ -380,7 +407,13 @@ fn token<'a>(left: &'a str, before: &[Token]) -> (Option<Token>, &'a str) {
         ',' => (Some(Token::Comma), after),
         '%' => (Some(Token::Percent), after),
         '@' => (Some(Token::Text), after),
-        'E' | 'e' if after.starts_with(['+', '-']) => (Some(Token::Exponent(after.starts_with('+'))), &after[1..]),
+        'E' | 'e' if after.starts_with(['+', '-']) => (
+            Some(Token::Exponent {
+                letter: c,
+                plus: after.starts_with('+'),
+            }),
+            &after[1..],
+        ),
         'y' | 'Y' => word(Token::Year(run)),
         'm' | 'M' => word(Token::Month(run)),
         'd' | 'D' => word(Token::Day(run)),
@@ -500,7 +533,7 @@ fn show_number(section: &Section, value: f64, signed: bool) -> String {
         };
     };
 
-    let exponent = tokens.iter().position(|token| matches!(token, Token::Exponent(_)));
+    let exponent = tokens.iter().position(|token| matches!(token, Token::Exponent { .. }));
     let end = exponent.unwrap_or(tokens.len());
     let point = tokens[..end].iter().position(|token| *token == Token::Point);
     let whole = &tokens[..point.unwrap_or(end)];
@@ -541,11 +574,13 @@ fn show_number(section: &Section, value: f64, signed: bool) -> String {
         shown.push('.');
         shown.push_str(&fraction_part(part, &after));
     }
-    if let Some(at) = exponent {
-        shown.push('E');
+    if let Some(at) = exponent
+        && let Token::Exponent { letter, plus } = tokens[at]
+    {
+        shown.push(letter);
         if power < 0 {
             shown.push('-');
-        } else if tokens[at] == Token::Exponent(true) {
+        } else if plus {
             shown.push('+');
         }
         shown.push_str(&whole_part(&tokens[at + 1..], &power.abs().to_string(), false));
@@ -830,15 +865,20 @@ fn show_date(section: &Section, value: f64, from_1904: bool, signed: bool) -> St
         Token::Elapsed('h', run) => padded(all_seconds / 3600, *run),
         Token::Elapsed('m', run) => padded(all_seconds / 60, *run),
         Token::Elapsed(_, run) => padded(all_seconds, *run),
-        Token::AmPm { short: false } if section.japanese => {
+        Token::AmPm { short: false, .. } if section.japanese => {
             let name = if hour < 12 { "午前" } else { "午後" };
             name.into()
         }
-        Token::AmPm { short } => {
-            let name = if hour < 12 { "AM" } else { "PM" };
+        Token::AmPm { short, small } => {
+            let name = match (hour < 12, *small) {
+                (true, false) => "AM",
+                (false, false) => "PM",
+                (true, true) => "am",
+                (false, true) => "pm",
+            };
             name[..if *short { 1 } else { 2 }].into()
         }
-        Token::Digit(_) | Token::Exponent(_) | Token::General | Token::Text => String::new(),
+        Token::Digit(_) | Token::Exponent { .. } | Token::General | Token::Text => String::new(),
     });
     minus.to_owned() + &shown.collect::<String>()
 }
