@@ -2,22 +2,29 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-# Checks every pull request and every push to main on the three platforms the app is for: the format once, then the
-# lints and the tests on Linux (each a check of its own), macOS and Windows. macOS and Windows run both in one job, since
-# their runners are few. Each builds the tests' app part of plugin API 2 (wasm-probe) for the tests first. GPUI links
-# with each platform's own libraries (Wayland and X11 on Linux, Metal on macOS, DirectX on Windows), so a build on one
-# says little about the others.
+# Checks every pull request and every push to main: the format once, then the lints and the tests on Linux (each a check
+# of its own) and Windows (both in one job, since its runners are few). macOS, the third platform the app is for, is
+# checked on main and before a release, by workflows of its own (macos.yml, darwin-check.yml, macos-gate.yml): its
+# runners are fewer still (4rtofl/Gasho.Epic#1549). Each builds the tests' app part of plugin API 2 (wasm-probe) for the
+# tests first. GPUI links with each platform's own libraries (Wayland and X11 on Linux, Metal on macOS, DirectX on
+# Windows), so a build on one says little about the others.
 #
 # Each job lints and tests both apps one commit builds (docs/canary.md): Gasho, the default build, then Gasho Canary,
 # with the cargo feature canary. The checks keep their names, which the ruleset requires.
 #
+# Linux's are built in a container of ubuntu:22.04, as the release builds linux-x64 (release-build.yml), and the program they
+# build is started on Ubuntu 22.04 and 24.04 (launch).
+#
 # The jobs keep their target/ with Swatinem/rust-cache: only a run on main saves it, and a pull request reads main's. After
 # a run on main, cache-cleanup deletes each job's older caches, so that only the newest stays.
+#
+# The organization runs 20 jobs at once, of all its repositories, first come first served. So that the long jobs (linux,
+# other) leave some for the short ones, no more than 4 of each of their checks run at once, over all runs of CI: 4 of
+# clippy (linux-x64), 4 of test (linux-x64) and 4 of windows-x64 (the concurrency of linux; 4rtofl/Gasho.Epic#1799).
 name: CI
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
 
@@ -44,6 +51,19 @@ jobs:
   linux:
     name: ${{ matrix.command }} (linux-x64)
     runs-on: ubuntu-latest
+    container: ubuntu:22.04
+    # The cap of the heavy jobs, for the job other too (*heavy). One job at a time runs in a group, so a check has as many
+    # at once as it has groups: the numbers at the end of the name, which the last digit of the run's number picks. To
+    # change the cap, change them here, and WINDOWS_CAP and LINUX_CAP in scripts/ci-workflow.test.ts. With `queue: max`,
+    # up to 100 jobs wait in a group (pending, with no runner); by default, a new one would cancel the one waiting.
+    concurrency: &heavy
+      group: >-
+        ci-heavy-${{ matrix.command || 'windows' }}-${{
+        (endsWith(github.run_number, '0') || endsWith(github.run_number, '4') || endsWith(github.run_number, '8')) && '0' ||
+        (endsWith(github.run_number, '1') || endsWith(github.run_number, '5') || endsWith(github.run_number, '9')) && '1' ||
+        (endsWith(github.run_number, '2') || endsWith(github.run_number, '6')) && '2' ||
+        '3' }}
+      queue: max
     strategy:
       fail-fast: false
       matrix:
@@ -58,13 +78,24 @@ jobs:
               cargo test --locked
               cargo test --locked --features canary
     steps:
+      # The same as the release's (.github/workflows/release-build.yml, scripts/linux-build.test.ts).
+      - name: Ubuntu 22.04's libraries and Rust
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential ca-certificates curl git pkg-config \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig-dev libfreetype-dev
+          curl -fsSL --retry 3 -o /tmp/rustup-init https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-unknown-linux-gnu/rustup-init
+          echo "dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13  /tmp/rustup-init" | sha256sum -c
+          chmod +x /tmp/rustup-init
+          /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+        env:
+          DEBIAN_FRONTEND: noninteractive
       - uses: actions/checkout@v4
-      - run: >-
-          sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
-          libx11-xcb-dev libfontconfig-dev libfreetype-dev
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.command }}
+          # With the system: what the runner's own Ubuntu built (aws-lc's C) is not for the container's older glibc.
+          key: ${{ matrix.command }}-ubuntu-22.04
           save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: |
             .
@@ -79,20 +110,67 @@ jobs:
         name: the tests' component
         run: node scripts/wasm-probe.ts >>"$GITHUB_ENV"
       - run: ${{ matrix.run }}
+      # linux-x64's gasho-gpui, Gasho Canary as the release builds it, but a dev build with the dependencies the test
+      # built, in its archive, checked as the release's: it needs no glibc newer than Ubuntu 22.04's
+      # (scripts/check-release.ts). The job launch starts it.
+      - if: matrix.command == 'test'
+        name: native
+        run: node scripts/native.ts
+        env:
+          GASHO_NATIVE_PROFILE: dev
+          GASHO_NATIVE_FEATURES: canary
+      - if: matrix.command == 'test'
+        name: archive
+        run: node scripts/pack.ts && node scripts/check-release.ts
+        env:
+          GASHO_NATIVE_FEATURES: canary
+      - if: matrix.command == 'test'
+        uses: actions/upload-artifact@v4
+        with:
+          name: launch-linux-x64
+          path: dist/release/gasho-gpui-linux-x64.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
 
-  other:
-    name: ${{ matrix.platform }}
-    runs-on: ${{ matrix.os }}
+  # The program the job linux built, started on each Ubuntu it is for, in a bare container with only the libraries it
+  # runs with: paired with a stand-in gasho-hub, in Xvfb with Mesa's software Vulkan, it must connect, open its window
+  # and keep running (scripts/check-launch.ts).
+  launch:
+    name: launch (ubuntu-${{ matrix.ubuntu }})
+    needs: linux
+    runs-on: ubuntu-latest
+    container: ubuntu:${{ matrix.ubuntu }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
-      # A draft pull request leaves darwin-arm64 out, since macOS runners are few; leaving draft (ready_for_review) runs
-      # it. Out of the matrix, not skipped by `if`: GitHub counts a skipped required check as a success, and the sub PR's
-      # auto-merge would then merge without macOS.
       matrix:
-        include: >-
-          ${{ fromJSON(github.event.pull_request.draft
-          && '[{"platform":"windows-x64","os":"windows-latest"}]'
-          || '[{"platform":"darwin-arm64","os":"macos-15"},{"platform":"windows-x64","os":"windows-latest"}]') }}
+        ubuntu: ["22.04", "24.04"]
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends libxkbcommon-x11-0 mesa-vulkan-drivers xvfb xauth x11-utils
+        env:
+          DEBIAN_FRONTEND: noninteractive
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: launch-linux-x64
+          path: dist/release
+      - run: |
+          mkdir -p dist/launch
+          tar -xzf dist/release/gasho-gpui-linux-x64.tar.gz -C dist/launch
+          xvfb-run -a -s "-screen 0 1600x1000x24" node scripts/check-launch.ts dist/launch/gasho-gpui
+
+  # Its id is in the names of its caches.
+  other:
+    name: windows-x64
+    runs-on: windows-latest
+    # Without a matrix, its groups are ci-heavy-windows-*.
+    concurrency: *heavy
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
@@ -117,48 +195,6 @@ jobs:
         run: cargo test --locked
       - name: test (canary)
         run: cargo test --locked --features canary
-      # darwin-arm64's gasho-gpui, signed as the release signs it (scripts/sign.ts), with the hardened runtime, but with a
-      # certificate made for the run (a trial): Developer ID's is a secret of the release alone (release.yml). A dev build,
-      # with the dependencies the test built, in a few minutes: only the profile differs from the release's, and it is
-      # signed and checked the same way (scripts/native.ts). Unpacked from its archive, it is started paired with a
-      # stand-in gasho-hub, and must connect, open its window and keep running under the hardened runtime
-      # (scripts/check-launch.ts). It is Gasho Canary, as the release builds it until 4rtofl/Gasho.Epic#1017 and as the
-      # app parts of plugin API 2 need (the trial feature wasm-plugins): its dependencies are the canary test's.
-      - if: matrix.platform == 'darwin-arm64'
-        name: sign
-        run: node --test scripts/sign.test.ts
-      - if: matrix.platform == 'darwin-arm64'
-        name: native (trial)
-        run: node scripts/native.ts
-        env:
-          GASHO_SIGNING: trial
-          GASHO_NATIVE_PROFILE: dev
-          GASHO_NATIVE_FEATURES: canary
-      - if: matrix.platform == 'darwin-arm64'
-        name: archive
-        run: node scripts/pack.ts && node scripts/check-release.ts
-        env:
-          GASHO_SIGNING_REQUIRED: trial
-          GASHO_NATIVE_FEATURES: canary
-      - if: matrix.platform == 'darwin-arm64'
-        name: launch
-        run: |
-          mkdir -p dist/launch
-          tar -xzf dist/release/gasho-gpui-darwin-arm64.tar.gz -C dist/launch
-          node scripts/check-launch.ts dist/launch/gasho-gpui
-      # The signed gasho-gpui (Gasho Canary) runs an app part, with the code wasmtime compiles, under the hardened
-      # runtime: its entitlements let it (scripts/gasho-gpui.entitlements). It draws the tests' component's view and
-      # handles an event of it (`gasho-gpui wasm-check`). This Mac runs it without allow-unsigned-executable-memory too,
-      # which a Mac with System Integrity Protection on does not (4rtofl/Gasho.Epic#1319): csrutil says which this one
-      # is, and sign.test.ts checks the entitlements.
-      - if: matrix.platform == 'darwin-arm64'
-        name: wasm (signed)
-        run: |
-          csrutil status
-          codesign -d --entitlements - dist/launch/gasho-gpui
-          out=$(dist/launch/gasho-gpui wasm-check "$GASHO_APP_PROBE")
-          echo "$out"
-          node -e 'const v = JSON.parse(process.argv[1]); if (!v.tree?.nodes?.length) throw new Error("no tree");' "$out"
 
   # The Cloudflare Worker of gasho.4rtofl.org/gpui/ (infra/install): its tests, on Node.js 24's own test runner, need
   # no npm install.

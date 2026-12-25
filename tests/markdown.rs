@@ -121,6 +121,32 @@ fn closes_a_fence_never_closed_at_the_end_and_only_with_its_own_mark() {
     assert_eq!(claude("~~~\n```\n~~~"), vec![code("text", "```")]);
 }
 
+/// 4rtofl/Gasho.Epic#1779: markdown-rs 1.0.0 panics on these.
+#[test]
+fn reads_a_list_of_the_other_kind_after_an_item_whose_fence_is_never_closed() {
+    let unclosed = |ordered| list(ordered, 1, false, vec![item(vec![code("text", "")])]);
+    let after = |ordered| list(ordered, 1, false, vec![item(vec![paragraph("a")])]);
+    for (source, ordered) in [
+        ("- ```\n1. a", false),
+        ("- ~~~\n1. a", false),
+        ("1. ```\n- a", true),
+        ("1. ~~~\n- a", true),
+    ] {
+        for html in [Html::Skip, Html::Text] {
+            assert_eq!(parse(source, html), [unclosed(ordered), after(!ordered)], "{source:?}");
+        }
+    }
+}
+
+/// 4rtofl/Gasho.Epic#1779: markdown-rs still panics on this one with the fix Cargo.toml has it with.
+#[test]
+fn leaves_a_text_the_parser_panics_on_as_it_is_written() {
+    let source = "- [\n  -|\n><";
+    for html in [Html::Skip, Html::Text] {
+        assert_eq!(parse(source, html), [paragraph(source)]);
+    }
+}
+
 #[test]
 fn keeps_markdown_and_html_inside_a_fence_as_written() {
     let inside = "# not a heading\n- not a list\n**not bold** `not code`\n> not a quote\n<b>not html</b>";

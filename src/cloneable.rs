@@ -7,7 +7,9 @@
 //! made meanwhile is there the next time.
 
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use web_time::Instant;
 
 use crate::palette::fold;
 use crate::state::{CloneableRepo, RESULT_LOST};

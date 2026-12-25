@@ -142,13 +142,25 @@ pub(super) fn run_if_asked() {
 fn answer(format: Option<OsString>, max_memory: Option<OsString>, part: Option<OsString>) -> Option<()> {
     let format = Format::by_id(format?.to_str()?)?;
     memory::limit(max_memory?.to_str()?.parse().ok()?);
-    let part: usize = part?.to_str()?.parse().ok()?;
     if format.is_video() {
-        return video::serve(part as u64, std::io::stdin(), std::io::stdout()).ok();
+        // As long as the app has it open: it ends as its standard input does.
+        let size = part?.to_str()?.parse().ok()?;
+        return video::serve(size, std::io::stdin(), std::io::stdout()).ok();
     }
+    // The app ends it before that, unless the app itself is gone.
+    end_after(WITHIN + Duration::from_secs(5));
+    let part = part?.to_str()?.parse().ok()?;
     let mut bytes = Vec::new();
     std::io::stdin().lock().read_to_end(&mut bytes).ok()?;
     let mut output = std::io::stdout().lock();
     serde_json::to_writer(&mut output, &(format.read)(bytes, part)).ok()?;
     output.flush().ok()
+}
+
+/// Ends this process once `within` has passed, whatever it does.
+pub(super) fn end_after(within: Duration) {
+    std::thread::spawn(move || {
+        std::thread::sleep(within);
+        std::process::exit(1);
+    });
 }

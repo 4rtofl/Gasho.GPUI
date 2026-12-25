@@ -34,22 +34,31 @@ pub(super) struct Playback {
     part_frames: u64,
     /// The parts of it read that are near where it is, by their numbers from 0.
     parts: Vec<(u64, Vec<i16>)>,
+    /// Until it is paused, or the device has played its end.
     pub(super) playing: bool,
+    /// It is being dragged along, silent until it is let go.
+    dragged: bool,
     /// It stays where it is while this is set, playing or not: the pictures it goes with are not there yet.
-    pub(super) waits: bool,
+    pub(super) stands: bool,
     /// Why it stopped by itself.
     pub(super) failed: Option<String>,
     /// Of 100.
     pub(super) volume: u16,
     pub(super) speed: f64,
-    /// The frame it is at, which goes on by the speed.
+    /// The frame it is taken from next, which goes on by the speed.
     at: f64,
+    /// The frame that is heard: those between them are ready, or held by the device.
+    heard: f64,
     /// The frame after the last one taken: what is taken next goes on from it.
     follows: i64,
     /// What is taken, at the speed picked and at its own frames a second. The device is between its frames `TAPS / 2 - 1`
     /// and `TAPS / 2`, `along` of the way.
     ready: VecDeque<Frame>,
     along: f64,
+    /// The silent frames the device was given after its end.
+    after: usize,
+    /// The frames of the sound the device was given since it was taken elsewhere.
+    given: usize,
 }
 
 impl Playback {
@@ -65,14 +74,18 @@ impl Playback {
             part_frames,
             parts: Vec::new(),
             playing: false,
-            waits: false,
+            dragged: false,
+            stands: false,
             failed: None,
             volume: 100,
             speed: 1.,
             at: 0.,
+            heard: 0.,
             follows: 0,
             ready: VecDeque::new(),
             along: 0.,
+            after: 0,
+            given: 0,
         };
         playback.go_to(0);
         playback
@@ -99,13 +112,16 @@ impl Playback {
 
     /// Where it is, in seconds.
     pub(super) fn at(&self) -> f64 {
-        self.at / f64::from(self.rate)
+        self.heard / f64::from(self.rate)
     }
 
-    /// Plays from where it is, or from its start once it ended.
+    /// Plays from what was heard last, or from its start once it ended: what the device had yet to play as it was let go
+    /// was not heard.
     pub(super) fn play(&mut self) {
         if self.at >= self.frames as f64 {
             self.go_to(0);
+        } else {
+            self.go_to(self.heard.round() as u64);
         }
         self.failed = None;
         self.playing = true;
@@ -120,16 +136,31 @@ impl Playback {
         self.failed = Some(why);
     }
 
-    /// Goes to `seconds` from its start, or to its nearest end.
+    /// Goes to `seconds` from its start, or to its nearest end, where it stops at once.
     pub(super) fn seek(&mut self, seconds: f64) {
         self.go_to((seconds * f64::from(self.rate)).round() as u64);
+        self.playing &= self.dragged || self.at < self.frames as f64;
+    }
+
+    /// Goes to `seconds` from its start until it is let go: silent, and without stopping at its end.
+    pub(super) fn drag(&mut self, seconds: f64) {
+        self.dragged = true;
+        self.seek(seconds);
+    }
+
+    /// Goes on from where it was dragged to, or stops at its end.
+    pub(super) fn let_go(&mut self) {
+        self.dragged = false;
+        self.playing &= self.at < self.frames as f64;
     }
 
     fn go_to(&mut self, frame: u64) {
         let frame = frame.min(self.frames);
-        self.at = frame as f64;
+        (self.at, self.heard) = (frame as f64, frame as f64);
         self.follows = frame as i64;
         self.along = 0.;
+        self.after = 0;
+        self.given = 0;
         self.ready.clear();
         self.ready.extend([[0.; 2]; TAPS / 2 - 1]);
     }
@@ -143,10 +174,18 @@ impl Playback {
         self.parts.iter().any(|(kept, _)| *kept == part)
     }
 
-    /// The part to be read next: the one it is in, or the one after.
+    /// The part to be read next: the one it is in, or the one after. None is while it is dragged along.
     pub(super) fn wanted(&self) -> Option<u64> {
+        if self.dragged {
+            return None;
+        }
         let last = self.frames.saturating_sub(1) / self.part_frames;
         (self.part()..=last).take(2).find(|&part| !self.has(part))
+    }
+
+    /// Whether it is silent while what it plays next is being read.
+    pub(super) fn waits(&self) -> bool {
+        self.playing && !self.dragged && self.at < self.frames as f64 && !self.has_next()
     }
 
     /// Keeps the part `part`, read, and of the others those beside the one it is in.
@@ -156,18 +195,32 @@ impl Playback {
         self.parts.push((part, samples));
     }
 
-    /// Fills `out` with what a device of so many `channels` and of `rate` frames a second plays next: silence while it is
-    /// paused or waits, and while the part it is in is being read.
-    pub(super) fn fill(&mut self, out: &mut [f32], channels: usize, rate: u32) {
+    /// Fills `out` with what a device of so many `channels` and of `rate` frames a second plays next, after the `held`
+    /// frames it was given and has yet to play: silence while it is paused, dragged along or stands, while the part it is
+    /// in is being read, and after its end. It stops once all the device holds is that last silence: a device that is let
+    /// go plays no more of what it holds.
+    pub(super) fn fill(&mut self, out: &mut [f32], channels: usize, rate: u32, held: usize) {
         out.fill(0.);
+        if self.stands {
+            return;
+        }
+        if self.after > 0 && self.after >= held {
+            self.playing = false;
+            self.heard = self.frames as f64;
+        }
+        if !self.playing || self.dragged {
+            return;
+        }
         let volume = f32::from(self.volume) / 100.;
         for frame in out.chunks_exact_mut(channels.max(1)) {
-            if !self.playing || self.waits {
-                return;
-            }
             let Some(sides) = self.next(rate.max(1)) else {
-                return;
+                if self.at < self.frames as f64 {
+                    return;
+                }
+                self.after += 1;
+                continue;
             };
+            self.given += 1;
             let [left, right] = sides.map(|side| side * volume);
             match frame {
                 [one] => *one = (left + right) / 2.,
@@ -175,6 +228,21 @@ impl Playback {
                 [] => {}
             }
         }
+        self.hear(rate, held);
+    }
+
+    /// Tells what is heard as the device, of `rate` frames a second, has yet to play `held` of those it was given. It does
+    /// not go back as the speed changes.
+    fn hear(&mut self, rate: u32, held: usize) {
+        let held = held.min(self.given + self.after).saturating_sub(self.after);
+        let held = held as f64 * f64::from(self.rate) / f64::from(rate.max(1));
+        let ready = if self.at < self.frames as f64 {
+            self.ready.len() as f64 - (TAPS / 2 - 1) as f64 - self.along
+        } else {
+            0.
+        };
+        let heard = self.at.min(self.frames as f64) - (ready + held) * self.speed;
+        self.heard = self.heard.max(heard);
     }
 
     fn next(&mut self, rate: u32) -> Option<Frame> {
@@ -215,22 +283,32 @@ impl Playback {
         sum.map(|side| side / weights)
     }
 
-    /// Takes the next 20ms to be played: none when it ended, which stops it, or while they are being read.
+    /// The frames it takes at once, 20ms of them, and how far from where it is it looks for those that go on best.
+    fn counts(&self) -> (i64, i64) {
+        let count = i64::from(self.rate / 50).max(1);
+        (count, count / 2)
+    }
+
+    /// Whether what it takes next is read.
+    fn has_next(&self) -> bool {
+        let (count, near) = self.counts();
+        let last = (self.at as u64 + (2 * count + near) as u64).min(self.frames - 1);
+        (self.part()..=last / self.part_frames).all(|part| self.has(part))
+    }
+
+    /// Takes the next 20ms to be played: none when it ended, or while they are being read.
     ///
     /// At another speed than its own, what goes on from the last ones fades into the frames near where it is now that are
     /// most like them (WSOLA): its waves are left out or played again whole, and it stays as high as it was.
     fn take(&mut self) -> Option<()> {
         if self.at >= self.frames as f64 {
             self.at = self.frames as f64;
-            self.playing = false;
             return None;
         }
-        let count = i64::from(self.rate / 50).max(1);
-        let near = count / 2;
-        let last = (self.at as u64 + (2 * count + near) as u64).min(self.frames - 1);
-        if !(self.part()..=last / self.part_frames).all(|part| self.has(part)) {
+        if !self.has_next() {
             return None;
         }
+        let (count, near) = self.counts();
         let from = if self.speed == 1. {
             self.at = self.follows as f64;
             self.follows

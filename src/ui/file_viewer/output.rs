@@ -23,6 +23,7 @@ use system::play;
 mod tests;
 
 const NO_DEVICE: &str = "音を出す機器が見つかりません。";
+const BUSY: &str = "音を出す機器を、ほかのアプリが使っています。";
 
 /// Why a device there is does not play, as it says it.
 fn not_played(why: impl std::fmt::Display) -> String {
@@ -94,7 +95,7 @@ impl Output {
                 // As many as the time that went by has, however long it slept.
                 let due = (started.elapsed().as_secs_f64() * f64::from(RATE)) as usize;
                 out.resize(due - taken, 0.);
-                lock(&playback).fill(&mut out, 1, RATE);
+                lock(&playback).fill(&mut out, 1, RATE, 0);
                 taken = due;
             }
         });

@@ -31,8 +31,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, AsyncApp, Context, Div, FocusHandle, ObjectFit, SharedString, Stateful, Task, WeakEntity, Window,
-    canvas, div, img, prelude::*, px, relative, rgba,
+    AnyElement, App, AsyncApp, Context, Div, FocusHandle, Keystroke, ObjectFit, SharedString, Stateful, Task,
+    WeakEntity, Window, canvas, div, img, prelude::*, px, relative, rgba,
 };
 
 use self::messages::Facts;
@@ -40,11 +40,12 @@ use self::movie::SAME;
 use self::reading::{By, Picture, Reading};
 use self::source::Source;
 use super::super::Root;
+use super::super::tab_stops::Stops;
 use super::super::theme::{FOREGROUND, MUTED_FG, PRIMARY, RED_400, SURFACE, TwText, alpha, rgb};
 use super::formats::Format;
 use super::output::Output;
 use super::playback::{Playback, Shared, lock};
-use super::player_controls::{OnPress, Played, Press, controls, keys, seeks};
+use super::player_controls::{OnPress, Played, Press, controls, keys, seeks, skips};
 use super::reader::Failure;
 use super::{FileViewer, Remote, Stage};
 
@@ -92,7 +93,7 @@ pub(super) struct VideoPane {
     ready: VecDeque<Picture>,
     /// There are no more after them.
     ended: bool,
-    /// Since when it waits for its pictures.
+    /// Since when it waits for its pictures, or for its sound.
     waits: Option<Instant>,
     /// Why it cannot be read any more, and why it plays without its sound.
     failed: Option<SharedString>,
@@ -104,9 +105,11 @@ pub(super) struct VideoPane {
     touched: Instant,
     drawn: Option<Look>,
     focus: FocusHandle,
-    volume_focus: FocusHandle,
-    /// Where it is, is being dragged along.
+    /// The keys have not come to it yet since it opened.
+    pub(super) opened: bool,
+    /// Where it is, or its volume, is being dragged along.
     held: Rc<Cell<bool>>,
+    volume_held: Rc<Cell<bool>>,
 }
 
 /// It is shown over the whole screen.
@@ -227,14 +230,15 @@ impl VideoPane {
             touched: cx.background_executor().now(),
             drawn: None,
             focus: cx.focus_handle(),
-            volume_focus: cx.focus_handle(),
+            opened: true,
             held: Rc::default(),
+            volume_held: Rc::default(),
         }
     }
 
     /// Whether it has the keys, once it is pressed.
     pub(super) fn is_focused(&self, window: &Window) -> bool {
-        self.focus.is_focused(window) || self.volume_focus.is_focused(window)
+        self.focus.is_focused(window)
     }
 
     /// Whether it takes the whole screen, in place of the Viewer.
@@ -243,15 +247,15 @@ impl VideoPane {
     }
 
     fn play(&mut self) {
-        let ended = {
+        let again = {
             let mut playback = lock(&self.playback);
-            let ended = playback.at() >= playback.length();
+            let at = playback.at();
             playback.play();
-            playback.waits = !self.ended && self.ready.len() < START_WITH;
-            ended
+            playback.stands = !self.ended && self.ready.len() < START_WITH;
+            at > 0. && playback.at() == 0.
         };
-        if ended {
-            self.seek(0.);
+        if again {
+            self.look_there();
         }
         self.failed = None;
         self.mute = None;
@@ -264,10 +268,15 @@ impl VideoPane {
 
     /// Goes to `seconds` from its start, or to its nearest end.
     fn seek(&mut self, seconds: f64) {
+        lock(&self.playback).seek(seconds);
+        self.look_there();
+    }
+
+    /// Has the picture where it was gone to read, and those after it.
+    fn look_there(&mut self) {
         let mut playback = lock(&self.playback);
-        playback.seek(seconds);
-        // Until the picture there is read, also where the device asks for more before it is looked at.
-        playback.waits = true;
+        // Until it is, also where the device asks for more before it is looked at.
+        playback.stands = true;
         self.go_to = Some(playback.at());
         self.gone += 1;
         self.ready.clear();
@@ -280,7 +289,12 @@ impl VideoPane {
         let no_device = lock(&self.playback).failed.take();
         if let Some(why) = no_device {
             self.mute = Some(format!("音を出せません。{why}").into());
-            lock(&self.playback).playing = true;
+            let mut playback = lock(&self.playback);
+            // From what was heard last: the device had yet to play the rest of what it was given.
+            let at = playback.at();
+            playback.seek(at);
+            playback.playing = at < playback.length();
+            drop(playback);
             self.output = Some(Output::silent(self.playback.clone()));
         }
         let mut playback = lock(&self.playback);
@@ -290,12 +304,12 @@ impl VideoPane {
         }
         let behind = (self.shown.as_ref()).is_none_or(|shown| shown.at + BEHIND < at);
         if self.go_to.is_some() || (self.ready.is_empty() && !self.ended && behind) {
-            playback.waits = true;
+            playback.stands = true;
         } else if self.ended || self.ready.len() >= START_WITH {
-            playback.waits = false;
+            playback.stands = false;
         }
         let playing = playback.playing;
-        self.waits = (playing && playback.waits).then(|| self.waits.unwrap_or(now));
+        self.waits = (playing && (playback.stands || playback.waits())).then(|| self.waits.unwrap_or(now));
         drop(playback);
         if !playing {
             self.output = None;
@@ -415,7 +429,8 @@ impl VideoPane {
         }
     }
 
-    pub(super) fn render(&self, cx: &Context<Root>) -> AnyElement {
+    /// The keys come to its controls by `stops`.
+    pub(super) fn render(&self, stops: &Stops, cx: &Context<Root>) -> AnyElement {
         let played = {
             let playback = lock(&self.playback);
             Played {
@@ -441,7 +456,7 @@ impl VideoPane {
             .children(self.failed.clone().map(|why| said(why, true)))
             .children(mute.map(|why| said(why, false)))
             .child(div().px_4().pt_2().child(seeks(progress(&played), &self.held, &press)))
-            .child(controls(&played, &self.volume_focus, &press));
+            .child(controls(&played, &self.volume_held, stops, &press, cx));
         let pictures = self.pictures(slow, &press, cx);
         let player = div()
             .id("file-viewer-player")
@@ -638,7 +653,11 @@ impl Root {
                 pane.play();
                 pane.ticking = Some(tick(cx));
             }
-            Press::Seek(share) => pane.seek(share * length),
+            Press::Seek(share) => {
+                lock(&pane.playback).drag(share * length);
+                pane.look_there();
+            }
+            Press::LetGo => lock(&pane.playback).let_go(),
             Press::Skip(by) => pane.seek(at + by),
             Press::Volume(volume) => lock(&pane.playback).volume = volume,
             Press::Speed(speed) => lock(&pane.playback).speed = speed,
@@ -646,6 +665,20 @@ impl Root {
         }
         self.go_on_with_viewed_video(cx);
         self.redraw_overlays(cx);
+    }
+
+    /// ← and → take the video back and on, whatever of the Viewer has the keys: whether `keystroke` was one of them.
+    pub(in crate::ui) fn viewed_video_key(
+        &mut self,
+        keystroke: &Keystroke,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(press) = skips(keystroke).filter(|_| self.viewed_video().is_some()) else {
+            return false;
+        };
+        self.press_viewed_video(press, window, cx);
+        true
     }
 
     /// Goes on with the video, and draws it again where it changed: false once it does not play.

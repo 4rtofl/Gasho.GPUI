@@ -6,11 +6,13 @@
 //! Part 0 of the file is how long the sound is and how loud all along; each part after it, [`PART`] frames to be
 //! played (`playback.rs`), as the whole of a long one would fill the memory.
 
+use std::cell::OnceCell;
 use std::io::Cursor;
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
-use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
+use symphonia::core::codecs::audio::well_known::{CODEC_ID_AAC, CODEC_ID_MP3};
+use symphonia::core::codecs::audio::{AudioCodecId, AudioCodecParameters, AudioDecoder, AudioDecoderOptions};
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
 use symphonia::core::io::MediaSourceStream;
@@ -18,8 +20,10 @@ use symphonia::core::meta::MetadataOptions;
 use symphonia::core::packet::Packet;
 use symphonia::core::units::TimeBase;
 
+use self::mend::mend;
 use super::formats::Contents;
 
+mod mend;
 #[cfg(test)]
 mod tests;
 
@@ -30,9 +34,20 @@ pub(super) const PART: u64 = 1 << 20;
 const LEAD: u64 = 40_000;
 /// The most peaks the waveform is drawn from.
 const MAX_PEAKS: usize = 2048;
-/// How long a sound is decoded for its waveform, of the 30 seconds its file is read in. The rest of a longer one is drawn
-/// silent, and is played all the same.
-const DRAWN_WITHIN: Duration = Duration::from_secs(15);
+/// How long a sound is decoded for its waveform, which is waited for before it can be played.
+const DRAWN_WITHIN: Duration = Duration::from_secs(3);
+/// How many frames in a row of one that takes longer are decoded, or are not: more than what an mp3's packets need of
+/// those before them.
+const RUN: u64 = 20_000;
+/// The most frames a second a sound has: a file that tells more is broken, and 20ms of it would fill the app's memory.
+const MAX_RATE: u32 = 768_000;
+/// The frames of each packet of an AAC sound, as an m4a's.
+const AAC_FRAMES: u64 = 1024;
+/// The ticks a second the packets of an mp3 are measured in: a whole number of them is a frame at any rate of an mp3.
+const MP3_TICKS: u32 = 14_112_000;
+/// How many frames before a packet its first ones are made of too, where its rate is not the sound's: as many of the
+/// highest rate of an mp3 as one of the lowest lasts.
+const BEFORE: usize = 6;
 const BROKEN: &str = "この音声は再生できません。ファイルが壊れているか、対応していない形式です。";
 
 pub(super) fn read(bytes: Vec<u8>, part: usize) -> Contents {
@@ -48,24 +63,63 @@ pub(super) fn read(bytes: Vec<u8>, part: usize) -> Contents {
 
 /// How long the sound is, and how loud all along; none when nothing of it can be decoded.
 fn facts(bytes: Vec<u8>) -> Option<Contents> {
+    // From where the first of it is decoded, once all of it is read.
+    let started = OnceCell::new();
+    drawn(bytes, |from, frames| {
+        let until = from.saturating_add(RUN).min(frames);
+        started.get_or_init(Instant::now).elapsed() > DRAWN_WITHIN.mul_f64(until as f64 / frames.max(1) as f64)
+    })
+}
+
+/// [`facts`], but for the runs of [`RUN`] frames there is no time to decode, which are drawn as loud as the one before
+/// them: `late` tells one by the frame it starts at, of as many as the sound has.
+fn drawn(bytes: Vec<u8>, late: impl Fn(u64, u64) -> bool) -> Option<Contents> {
     let mut sound = Sound::open(bytes)?;
-    let started = Instant::now();
+    let mut packets = Vec::new();
+    while let Some(packet) = sound.packet() {
+        packets.push(packet);
+    }
+    let frames = sound.frame();
     let mut peaks = Peaks::default();
-    let mut decoded_any = false;
-    while let Some((from, packet)) = sound.packet() {
-        let decoded = if started.elapsed() < DRAWN_WITHIN {
-            sound.decode(&packet)
-        } else {
+    let (mut decoded_any, mut next_run, mut left_out) = (false, 0, false);
+    // Those left out go on until a packet is decoded: an mp3's may need those before it.
+    let (mut in_a_gap, mut loudest) = (false, 0_f32);
+    for (at, packet) in packets {
+        if at.start >= next_run {
+            next_run = at.start.saturating_add(RUN);
+            left_out = decoded_any && late(at.start, frames);
+            if left_out {
+                in_a_gap = true;
+            } else if in_a_gap {
+                sound.decoder.reset();
+            } else {
+                loudest = 0.;
+            }
+        }
+        let decoded = if left_out {
             Vec::new()
+        } else {
+            sound.decode(&at, &packet)
         };
-        decoded_any |= !decoded.is_empty();
-        for i in 0..(sound.frame() - from) as usize {
-            peaks.add(decoded.get(i).map_or(0., |[left, right]| left.abs().max(right.abs())));
+        if !decoded.is_empty() {
+            decoded_any = true;
+            if in_a_gap {
+                (in_a_gap, loudest) = (false, 0.);
+            }
+        }
+        for i in 0..(at.end - at.start) as usize {
+            let loud = if in_a_gap {
+                loudest
+            } else {
+                decoded.get(i).map_or(0., |[left, right]| left.abs().max(right.abs()))
+            };
+            loudest = loudest.max(loud);
+            peaks.add(loud);
         }
     }
     decoded_any.then(|| Contents::Sound {
         rate: sound.rate,
-        frames: sound.frame(),
+        frames,
         peaks: (peaks.heights.iter()).map(|height| (height * 255.) as u8).collect(),
     })
 }
@@ -75,16 +129,16 @@ fn samples(bytes: Vec<u8>, frames: Range<u64>) -> Option<Vec<i16>> {
     let mut sound = Sound::open(bytes)?;
     let mut samples = Vec::new();
     let mut ended = true;
-    while let Some((from, packet)) = sound.packet() {
-        let until = sound.frame();
-        if from >= frames.end {
+    while let Some((at, packet)) = sound.packet() {
+        if at.start >= frames.end {
             ended = false;
             break;
         }
-        if until.saturating_add(LEAD) < frames.start {
+        if at.end.saturating_add(LEAD) < frames.start {
             continue;
         }
-        for (frame, sides) in (from..until).zip(sound.decode(&packet)) {
+        let decoded = sound.decode(&at, &packet);
+        for (frame, sides) in at.zip(decoded) {
             if !frames.contains(&frame) {
                 continue;
             }
@@ -107,6 +161,61 @@ fn samples(bytes: Vec<u8>, frames: Range<u64>) -> Option<Vec<i16>> {
     Some(samples)
 }
 
+fn decoder(params: &AudioCodecParameters) -> Option<Box<dyn AudioDecoder>> {
+    // Not gapless: symphonia 0.6.1 gives an mp3's packets the length of all their frames, and its decoder then trims the
+    // delay and the padding from what it decodes, which leaves fewer frames than the packets tell.
+    symphonia::default::get_codecs()
+        .make_audio_decoder(params, &AudioDecoderOptions::default().gapless(false))
+        .ok()
+}
+
+/// How many ticks `packet`, of the codec `codec`, lasts.
+fn ticks(codec: AudioCodecId, packet: &Packet) -> u64 {
+    match codec {
+        CODEC_ID_AAC => AAC_FRAMES,
+        CODEC_ID_MP3 => told_by_mp3(&packet.data).map_or(0, |(frames, rate)| frames * u64::from(MP3_TICKS / rate)),
+        _ => packet.dur.get(),
+    }
+}
+
+/// How many frames `packet`, of an mp3, has, and how many of them a second lasts, as its header tells.
+fn told_by_mp3(packet: &[u8]) -> Option<(u64, u32)> {
+    let [_, version, rate, ..] = packet else {
+        return None;
+    };
+    let rate = *[44_100, 48_000, 32_000].get(usize::from((rate >> 2) & 3))?;
+    match (version >> 3) & 3 {
+        3 => Some((1152, rate)),
+        2 => Some((576, rate / 2)),
+        0 => Some((576, rate / 4)),
+        _ => None,
+    }
+}
+
+/// `frames`, which go on from those of `before`, made `count` of them that last as long. Each is made of those near it,
+/// the nearer the more: of as many of them as it lasts, so that what is too high for fewer frames is left out.
+fn stretched(before: &[[f32; 2]], frames: &[[f32; 2]], count: usize) -> Vec<[f32; 2]> {
+    let all = [before, frames].concat();
+    let step = frames.len() as f64 / count as f64;
+    let near = step.max(1.);
+    (1..=count)
+        .map(|i| {
+            // So far back that none of those near it is of the next packet.
+            let at = before.len() as f64 + i as f64 * step - near;
+            let mut sum = [0.; 2];
+            let mut weights = 0.;
+            let from = (at - near).max(0.) as usize;
+            for (i, frame) in all.iter().enumerate().take((at + near) as usize + 1).skip(from) {
+                let weight = (1. - (i as f64 - at).abs() / near).max(0.) as f32;
+                sum[0] += frame[0] * weight;
+                sum[1] += frame[1] * weight;
+                weights += weight;
+            }
+            sum.map(|side| side / weights)
+        })
+        .collect()
+}
+
 /// A sound being read from its start.
 struct Sound {
     format: Box<dyn FormatReader>,
@@ -118,10 +227,13 @@ struct Sound {
     tick: TimeBase,
     /// The ticks of the packets read.
     ticks: u64,
+    /// The last frames decoded, [`BEFORE`] at most.
+    before: Vec<[f32; 2]>,
 }
 
 impl Sound {
-    fn open(bytes: Vec<u8>) -> Option<Self> {
+    fn open(mut bytes: Vec<u8>) -> Option<Self> {
+        mend(&mut bytes);
         let source = MediaSourceStream::new(Box::new(Cursor::new(bytes)), Default::default());
         let format = symphonia::default::get_probe()
             .probe(
@@ -133,15 +245,18 @@ impl Sound {
             .ok()?;
         let track = format.default_track(TrackType::Audio)?;
         let params = track.codec_params.as_ref()?.audio()?;
-        // Not gapless: symphonia 0.6.1 gives an mp3's packets the length of all their frames, and its decoder then trims the
-        // delay and the padding from what it decodes, which leaves fewer frames than the packets tell.
-        let decoder = symphonia::default::get_codecs()
-            .make_audio_decoder(params, &AudioDecoderOptions::default().gapless(false))
-            .ok()?;
+        let decoder = decoder(params)?;
         let rate = (decoder.codec_params().sample_rate)
             .or(params.sample_rate)
-            .filter(|&rate| rate > 0)?;
-        let tick = track.time_base.or_else(|| TimeBase::try_from_recip(rate))?;
+            .filter(|rate| (1..=MAX_RATE).contains(rate))?;
+        // An m4a tells how long each packet is, in ticks that may be longer than a frame, and some recorders tell it by the
+        // clock: a frame more or less than the packet has would be a gap in the sound at each.
+        let tick = match params.codec {
+            CODEC_ID_AAC => None,
+            CODEC_ID_MP3 => TimeBase::try_from_recip(MP3_TICKS),
+            _ => track.time_base,
+        }
+        .or_else(|| TimeBase::try_from_recip(rate))?;
         let track = track.id;
         Some(Self {
             format,
@@ -150,6 +265,7 @@ impl Sound {
             rate,
             tick,
             ticks: 0,
+            before: Vec::new(),
         })
     }
 
@@ -159,27 +275,46 @@ impl Sound {
         (ticks / u128::from(self.tick.denom.get())) as u64
     }
 
-    /// The next packet of the sound, and the frame it starts at. A file cut short ends where it is cut.
-    fn packet(&mut self) -> Option<(u64, Packet)> {
+    /// The next packet of the sound, and the frames it has. A file cut short ends where it is cut.
+    fn packet(&mut self) -> Option<(Range<u64>, Packet)> {
         loop {
             let packet = self.format.next_packet().ok()??;
             if packet.track_id == self.track {
                 let from = self.frame();
-                self.ticks = self.ticks.saturating_add(packet.dur.get());
-                return Some((from, packet));
+                let ticks = ticks(self.decoder.codec_params().codec, &packet);
+                self.ticks = self.ticks.saturating_add(ticks);
+                return Some((from..self.frame(), packet));
             }
         }
     }
 
-    /// The frames of `packet`, none of a broken one.
-    fn decode(&mut self, packet: &Packet) -> Vec<[f32; 2]> {
-        let Ok(decoded) = self.decoder.decode(packet) else {
+    /// The frames of `packet`, which are those `at` of the sound: none of a broken one.
+    fn decode(&mut self, at: &Range<u64>, packet: &Packet) -> Vec<[f32; 2]> {
+        let decoded = self.decoder.decode(packet).map(|decoded| {
+            let channels = decoded.spec().channels().count().max(1);
+            let mut samples: Vec<f32> = Vec::new();
+            decoded.copy_to_vec_interleaved(&mut samples);
+            let frames: Vec<_> = samples.chunks_exact(channels).map(sides).collect();
+            (decoded.spec().rate(), frames)
+        });
+        // The channels and the rate of an mp3 joined from others may change on the way, and its decoder takes only packets
+        // of those the first one has: the packets after one it does not take go to another.
+        if decoded.is_err()
+            && self.decoder.codec_params().codec == CODEC_ID_MP3
+            && let Some(another) = decoder(self.decoder.codec_params())
+        {
+            self.decoder = another;
+        }
+        let Ok((rate, frames)) = decoded else {
             return Vec::new();
         };
-        let channels = decoded.spec().channels().count().max(1);
-        let mut samples: Vec<f32> = Vec::new();
-        decoded.copy_to_vec_interleaved(&mut samples);
-        samples.chunks_exact(channels).map(sides).collect()
+        let last = frames[frames.len().saturating_sub(BEFORE)..].to_vec();
+        let before = std::mem::replace(&mut self.before, last);
+        if rate == self.rate {
+            frames
+        } else {
+            stretched(&before, &frames, (at.end - at.start) as usize)
+        }
     }
 }
 

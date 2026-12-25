@@ -10,19 +10,21 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Bounds, Context, FocusHandle, SharedString, Task, Window, canvas, div, fill, point, prelude::*,
-    px, size,
+    AnyElement, App, Bounds, Context, FocusHandle, Keystroke, SharedString, Task, Window, canvas, div, fill, point,
+    prelude::*, px, size,
 };
 
 use super::super::Root;
-use super::super::theme::{FOREGROUND, RED_400, TwText, alpha, rgb};
+use super::super::tab_stops::Stops;
+use super::super::theme::{FOREGROUND, MUTED_FG, RED_400, TwText, alpha, rgb};
+use super::Stage;
 use super::formats::{Contents, Format};
 use super::output::Output;
 use super::playback::{Playback, Shared, lock};
-use super::player_controls::{OnPress, Played, Press, controls, keys, seeks};
+use super::player_controls::{OnPress, Played, Press, controls, keys, seeks, skips};
 use super::reader::{self, Failure};
 
 /// How often, while it plays, it is shown where it is and looked at whether the next part is to be read.
@@ -30,6 +32,10 @@ pub(super) const TICK: Duration = Duration::from_millis(50);
 /// How wide a bar of the waveform is, and how far from the next.
 const BAR: f32 = 2.;
 const BAR_STEP: f32 = 3.;
+/// How long it is silent while its next part is read before that is told.
+const WAITED: Duration = Duration::from_millis(500);
+/// How long after a key took it elsewhere the part it is in is read: longer than until the next one of a key held down.
+const LET_GO: Duration = Duration::from_millis(150);
 
 pub(super) struct SoundPane {
     format: &'static Format,
@@ -42,14 +48,18 @@ pub(super) struct SoundPane {
     output: Option<Output>,
     ticking: Option<Task<()>>,
     reading: Option<Reading>,
-    /// The part that was to be read as it was last looked at.
-    wanted: Option<u64>,
+    /// When a key took it elsewhere, since it plays.
+    skipped: Option<Instant>,
+    /// Since when it has waited for its next part.
+    waits_since: Option<Instant>,
     /// Why it does not play.
     said: Option<SharedString>,
     focus: FocusHandle,
-    volume_focus: FocusHandle,
-    /// Its waveform is being dragged along.
+    /// The keys have not come to it yet since it opened.
+    opened: bool,
+    /// Its waveform, or its volume, is being dragged along.
     held: Rc<Cell<bool>>,
+    volume_held: Rc<Cell<bool>>,
 }
 
 /// What reads a part, which stops as this is dropped.
@@ -89,20 +99,23 @@ impl SoundPane {
             output: None,
             ticking: None,
             reading: None,
-            wanted: None,
+            skipped: None,
+            waits_since: None,
             said: None,
             focus: cx.focus_handle(),
-            volume_focus: cx.focus_handle(),
+            opened: true,
             held: Rc::default(),
+            volume_held: Rc::default(),
         }
     }
 
     /// Whether it has the keys, once it is pressed.
     pub(super) fn is_focused(&self, window: &Window) -> bool {
-        self.focus.is_focused(window) || self.volume_focus.is_focused(window)
+        self.focus.is_focused(window)
     }
 
-    pub(super) fn render(&self, cx: &Context<Root>) -> impl IntoElement + use<> {
+    /// The keys come to its controls by `stops`.
+    pub(super) fn render(&self, stops: &Stops, cx: &Context<Root>) -> impl IntoElement + use<> {
         let played = {
             let playback = lock(&self.playback);
             Played {
@@ -114,6 +127,8 @@ impl SoundPane {
                 full: None,
             }
         };
+        let now = cx.background_executor().now();
+        let waited = self.waits_since.is_some_and(|since| now - since >= WAITED);
         let me = cx.weak_entity();
         let press: OnPress = Rc::new(move |press, _, cx| {
             me.update(cx, |this, cx| this.press_viewed_sound(press, cx)).ok();
@@ -140,14 +155,27 @@ impl SoundPane {
             .text_color(FOREGROUND())
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .px_4()
                     .py_6()
-                    .child(seeks(wave, &self.held, &press)),
+                    .child(seeks(wave, &self.held, &press))
+                    // In the room under the waveform, which stays as high.
+                    .when(waited, |b| {
+                        b.child(
+                            div()
+                                .absolute()
+                                .left_4()
+                                .bottom_1()
+                                .tw_text_xs()
+                                .text_color(MUTED_FG())
+                                .child("読み込み中…"),
+                        )
+                    }),
             )
             .children(self.said.clone().map(said))
-            .child(controls(&played, &self.volume_focus, &press))
+            .child(controls(&played, &self.volume_held, stops, &press, cx))
     }
 }
 
@@ -193,10 +221,41 @@ fn waveform(peaks: Rc<[u8]>, played: f32) -> impl IntoElement {
 }
 
 impl Root {
+    /// Gives the keys to what plays the sound, or the video, as it opens: the Viewer opened with them on what closes it, which Space
+    /// would press. They stay where the keys themselves have taken them, which is shown.
+    pub(in crate::ui) fn sync_viewed_sound_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(detail) = self.detail_mut() else {
+            return;
+        };
+        let opened = match detail.file_viewing.open.as_mut().map(|viewer| &mut viewer.stage) {
+            Some(Stage::Sound(pane)) => &mut pane.opened,
+            Some(Stage::Video(pane)) => &mut pane.opened,
+            _ => return,
+        };
+        if *opened && let Some(focused) = detail.viewer_stops.focused_id(window) {
+            *opened = false;
+            if focused == "close" && !window.last_input_was_keyboard() {
+                window.focus(&detail.viewer_stops.get("play", cx), cx);
+            }
+        }
+    }
+
+    /// ← and → take the sound back and on, whatever of the Viewer has the keys: whether `keystroke` was one of them.
+    pub(in crate::ui) fn viewed_sound_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
+        let Some(press) = skips(keystroke).filter(|_| self.viewed_sound().is_some()) else {
+            return false;
+        };
+        self.press_viewed_sound(press, cx);
+        true
+    }
+
     fn press_viewed_sound(&mut self, press: Press, cx: &mut Context<Self>) {
         let Some(pane) = self.viewed_sound() else {
             return;
         };
+        if matches!(press, Press::Skip(_)) {
+            pane.skipped = Some(cx.background_executor().now());
+        }
         let mut playback = lock(&pane.playback);
         let plays = matches!(press, Press::PlayOrPause) && !playback.playing;
         match press {
@@ -204,8 +263,9 @@ impl Root {
             Press::PlayOrPause => playback.pause(),
             Press::Seek(share) => {
                 let to = share * playback.length();
-                playback.seek(to);
+                playback.drag(to);
             }
+            Press::LetGo => playback.let_go(),
             Press::Skip(by) => {
                 let to = playback.at() + by;
                 playback.seek(to);
@@ -214,12 +274,10 @@ impl Root {
             Press::Speed(speed) => playback.speed = speed,
             Press::FullScreen => {}
         }
-        let wanted = playback.wanted();
         drop(playback);
         if plays {
             pane.said = None;
-            // Read at once: it is not being dragged along.
-            pane.wanted = wanted;
+            pane.skipped = None;
             pane.output = Some(Output::open(pane.playback.clone()));
             pane.ticking = Some(cx.spawn(async move |this, cx| {
                 loop {
@@ -241,10 +299,13 @@ impl Root {
         let Some(pane) = self.viewed_sound() else {
             return false;
         };
-        let (playing, failed, wanted) = {
+        let (playing, failed, wanted, waits) = {
             let mut playback = lock(&pane.playback);
-            (playback.playing, playback.failed.take(), playback.wanted())
+            let failed = playback.failed.take();
+            (playback.playing, failed, playback.wanted(), playback.waits())
         };
+        let now = cx.background_executor().now();
+        pane.waits_since = waits.then(|| pane.waits_since.unwrap_or(now));
         if let Some(why) = failed {
             pane.said = Some(why.into());
         }
@@ -252,13 +313,12 @@ impl Root {
             pane.output = None;
             pane.reading = None;
         } else if let Some(part) = wanted
-            // Dragged along, it is not read at each place it passes.
-            && pane.wanted == wanted
+            // Taken along by a key held down, it is not read at each place it passes.
+            && pane.skipped.is_none_or(|at| now - at >= LET_GO)
             && pane.reading.as_ref().is_none_or(|reading| reading.part != part)
         {
             pane.read(part, cx);
         }
-        pane.wanted = wanted;
         self.redraw_overlays(cx);
         playing
     }
@@ -275,7 +335,9 @@ impl Root {
             Ok(Contents::Samples(samples)) => playback.keep(reading.part, samples),
             Ok(Contents::Refused(why)) => playback.fail(why),
             Ok(_) => playback.fail(super::NOT_SHOWN.into()),
-            Err(failure) => playback.fail(failure.said().into()),
+            // What the failure says is of a file that could not be opened.
+            Err(Failure::TimedOut) => playback.fail("30 秒たっても音を読み終わらないので、止めました。".into()),
+            Err(_) => playback.fail("音を読み取る処理が、途中で止まりました。".into()),
         }
         drop(playback);
         self.go_on_with_viewed_sound(cx);
