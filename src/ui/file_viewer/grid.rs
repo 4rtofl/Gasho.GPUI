@@ -661,7 +661,7 @@ fn kind(kinds: &[SharedString], column: usize) -> Option<&SharedString> {
 }
 
 /// `width`, in hundredths of the size of the letters, in whole pixels.
-pub(super) fn pixels(width: usize) -> f32 {
+fn pixels(width: usize) -> f32 {
     (width as f32 * TEXT_SIZE / 100.).ceil()
 }
 
@@ -946,7 +946,7 @@ pub(super) fn name_said(name: &str) -> String {
 }
 
 /// The first `most` letters of `text`, on one line.
-pub(super) fn one_line(text: &str, most: usize) -> String {
+fn one_line(text: &str, most: usize) -> String {
     let letters = text.chars().take(most);
     letters.map(|c| if c.is_control() { ' ' } else { c }).collect()
 }
