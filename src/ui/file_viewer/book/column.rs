@@ -417,6 +417,8 @@ pub(super) struct Wanted {
 /// What has the focus.
 pub(super) enum Focus {
     Control(Focused),
+    /// The text around them, once it is pressed.
+    Text,
     /// Something else of the Viewer.
     Beside,
     /// Nothing of the Viewer: a palette over it, say, which gives the focus back as it closes.
@@ -515,7 +517,7 @@ impl Column {
     fn reveal(&self, focus: &Focus, heights: &mut Heights) -> bool {
         let focused = match focus {
             Focus::Control(focused) => focused,
-            Focus::Beside => {
+            Focus::Text | Focus::Beside => {
                 heights.focused = None;
                 return false;
             }
@@ -601,23 +603,28 @@ impl Element for Column {
         let focus = (self.focused.as_ref()).map_or(Focus::Away, |focused| focused(window, cx));
         let focused = match &focus {
             Focus::Control(focused) => Some(focused.part),
-            Focus::Beside => None,
+            Focus::Text | Focus::Beside => None,
             // The focus is given back to what is drawn alone.
             Focus::Away => self.heights.borrow().focused.as_ref().map(|(part, _)| *part),
         };
-        let reached = reached(&self.controls, focused);
-        // Of `reached`, those that nothing else has made.
-        let apart = RefCell::new(BTreeSet::<usize>::new());
+        // The parts Tab goes on to, and those of them that nothing else has made.
+        let reached_apart = RefCell::new((BTreeSet::<usize>::new(), BTreeSet::<usize>::new()));
         let kept = |shown: &Range<usize>| {
             let mut kept = self.kept.clone();
             if !kept.is_empty() {
                 kept.insert(shown.end);
             }
-            let alone = reached
-                .iter()
-                .filter(|part| !shown.contains(*part) && !kept.contains(*part));
-            apart.borrow_mut().extend(alone);
+            let reached = if matches!(focus, Focus::Text) {
+                // From where it is read.
+                let next = self.controls.partition_point(|control| *control < shown.start);
+                self.controls.get(next).copied().into_iter().collect()
+            } else {
+                reached(&self.controls, focused)
+            };
+            let is_apart = |part: &&usize| !shown.contains(*part) && !kept.contains(*part);
+            let apart = reached.iter().filter(is_apart).copied().collect();
             kept.extend(&reached);
+            *reached_apart.borrow_mut() = (reached, apart);
             kept
         };
         let mut parts = BTreeMap::new();
@@ -626,7 +633,7 @@ impl Element for Column {
         let placed = heights.place(fit, scrolled, view.size.height.into(), kept, |part| {
             #[cfg(all(test, target_os = "linux"))]
             MADE.set(MADE.get() + 1);
-            let apart = apart.borrow().contains(&part);
+            let apart = reached_apart.borrow().1.contains(&part);
             let mut element = (self.part)(Wanted { part, apart }, window, cx);
             let height = element.layout_as_root(space, window, cx).height;
             parts.insert(part, element);
@@ -658,7 +665,7 @@ impl Element for Column {
         Made {
             parts,
             shown: placed.shown,
-            reached,
+            reached: reached_apart.into_inner().0,
         }
     }
 

@@ -80,6 +80,8 @@ pub(super) struct BookPane {
     /// The size of the text, which starts as the conversation's.
     text_size: u16,
     toc_scroll: ScrollHandle,
+    /// The entry that had the focus of the Viewer last: a palette over it gives the focus back as it closes.
+    focused_entry: Cell<Option<usize>>,
     /// In a narrow window, the table of contents is shown in place of the chapter.
     toc_open: bool,
     /// What is picked of the text, to be copied.
@@ -317,6 +319,7 @@ impl BookPane {
             chapter: Shown::Reading(Reading::start(None, move |_| Ok(first), cx)),
             text_size,
             toc_scroll: ScrollHandle::new(),
+            focused_entry: Cell::new(None),
             toc_open: false,
             picks: TextPicks::default(),
             copying: Cell::new(false),
@@ -448,9 +451,13 @@ impl BookPane {
                     }),
                 )
                 .focused_from(move |window, cx| {
-                    let (detail, _) = view.read(cx).shown_book()?;
-                    let stop = detail.viewer_stops.focused_id(window)?;
-                    stop.strip_prefix(ENTRY_STOP)?.parse().ok()
+                    let (detail, pane) = view.read(cx).shown_book()?;
+                    let stop = detail.viewer_stops.focused_id(window);
+                    if stop.is_some() || pane.is_focused(window) {
+                        let entry = stop.and_then(|stop| stop.strip_prefix(ENTRY_STOP)?.parse().ok());
+                        pane.focused_entry.set(entry);
+                    }
+                    pane.focused_entry.get()
                 }),
             )
             .scrollbars()
@@ -537,7 +544,7 @@ impl BookPane {
             let stops = &detail.viewer_stops;
             let Some((id, stop)) = stops.focused_id(window).zip(stops.focused_stop(window)) else {
                 return if pane.is_focused(window) {
-                    Focus::Beside
+                    Focus::Text
                 } else {
                     Focus::Away
                 };
