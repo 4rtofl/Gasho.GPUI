@@ -1130,7 +1130,7 @@ pub(super) const MODAL_PRIORITY: usize = 2;
 
 /// Where a plugin's detail (its dialog, or its sheet) is drawn among what is deferred: with the popovers (1), not
 /// over them as the other dialogs are. Its 「外す」 is in the menu of egpui's split button, which draws it at 1 and
-/// cannot be told otherwise (egpui 0.3.5). gpui 0.3.0 draws what is deferred by its priority, a menu deferred in a
+/// cannot be told otherwise (egpui 0.3.7). gpui 0.3.0 draws what is deferred by its priority, a menu deferred in a
 /// dialog among the rest, so at 2 the dialog would hide it and take the presses on it (4rtofl/Gasho.Epic#1546). Of one
 /// priority, gpui draws them in the order they were deferred: the menu, deferred as the detail is drawn, is drawn
 /// after it, over it. What else is deferred at 1 on the plugins screen is deferred before the detail, under it: the

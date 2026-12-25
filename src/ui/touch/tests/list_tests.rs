@@ -319,7 +319,7 @@ fn every_list_that_scrolls_down_is_kept_from_a_move_across() {
     }
     let files = without("overflow_x_scroll(", "fn scroll_across");
     assert!(files.is_empty(), "it is to be `scroll_across()`: {files:?}");
-    // What scrolls down of egpui's (0.3.5), which has no way to be told.
+    // What scrolls down of egpui's (0.3.7), which has no way to be told.
     let lists = [
         "Sidebar",
         "SheetBody",
