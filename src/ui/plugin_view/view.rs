@@ -13,14 +13,14 @@ use std::time::Duration;
 
 use gasho_gpui::hub;
 use gasho_gpui::plugin_drafts::{Owner, OwnerOf};
-use gasho_gpui::plugin_host::asset_of;
+use gasho_gpui::plugin_host::{Away, asset_of};
 use gasho_gpui::plugin_tree::{
     Confirm, FieldKind, Header, MenuEntry, NodeId, Part, Press, Sent, SessionRef, Target, Tree, ViewState, WorktreeRef,
     event, number_text,
 };
 use gasho_gpui::plugin_views::{
-    AddedTab, AppTries, Contributed, Events, Renders, STARTING, Source, ViewFor, ViewKey, ViewOpen, ViewParts,
-    added_tabs,
+    AddedTab, AppTries, Contributed, Events, OLD_DAEMON, Renders, STARTING, Source, ViewFor, ViewKey, ViewOpen,
+    ViewParts, added_tabs,
 };
 use gpui::{
     AnyElement, AnyView, App, Canvas, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
@@ -177,6 +177,8 @@ pub(in crate::ui) struct PluginView {
     /// The working server of its part is away, or is back and has not answered yet: the last tree stays, and nothing in
     /// it is pressed.
     pub(super) away: bool,
+    /// Why its part is, while it is.
+    away_why: Away,
     /// How the session it is for was, as its part was last asked for it.
     pub(super) session: String,
     /// Why it could not be drawn (again), or what was done in it failed: under its tree, while it has one.
@@ -289,6 +291,7 @@ impl PluginView {
             tree: None,
             tabs: Vec::new(),
             away: false,
+            away_why: Away::default(),
             session: String::new(),
             trouble: None,
             state: Rc::default(),
@@ -386,6 +389,13 @@ impl PluginView {
         self.close_what_waits();
         self.trouble = None;
         cx.notify();
+    }
+
+    /// Its part is away because of `why`, which it says.
+    pub(super) fn away_because(&mut self, why: Away, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.away_why, why) != why {
+            cx.notify();
+        }
     }
 
     /// Closes the list open in it, unless what is picked in it is only kept: that goes on while its part is away.
@@ -1828,16 +1838,22 @@ fn beside_edges(edges: bool, room: Div, line: AnyElement) -> AnyElement {
     }
 }
 
-/// Over a tree left on the screen while its working server is away.
-fn offline() -> AnyElement {
+/// Over a tree left on the screen while its part is away because of `why`.
+fn away_line(why: Away) -> AnyElement {
+    let (mark, said) = match why {
+        Away::Offline => (Some("wifi-off"), OFFLINE),
+        Away::Starting => (None, STARTING),
+        Away::Old => (Some("triangle-alert"), OLD_DAEMON),
+    };
+    let color = if mark.is_some() { rgb(AMBER_400) } else { MUTED_FG() };
     div()
         .flex()
         .items_center()
         .gap(px(6.))
         .tw_text_xs()
-        .text_color(rgb(AMBER_400))
-        .child(icon("wifi-off", 14., rgb(AMBER_400)))
-        .child(div().min_w_0().child(OFFLINE))
+        .text_color(color)
+        .children(mark.map(|mark| icon(mark, 14., color)))
+        .child(div().min_w_0().child(said))
         .into_any_element()
 }
 
@@ -1950,7 +1966,9 @@ impl Render for PluginView {
                 .on_mouse_down(MouseButton::Left, cx.listener(Self::press_text))
                 .on_mouse_down_out(cx.listener(Self::press_out))
                 .children(head)
-                .children((self.away && self.shows()).then(|| beside_edges(edges, div().pt_4(), offline())))
+                .children(
+                    (self.away && self.shows()).then(|| beside_edges(edges, div().pt_4(), away_line(self.away_why))),
+                )
                 .children(drawn)
                 .children(trouble.map(|why| beside_edges(edges, div().pb_4(), why)))
                 .child(self.kept.picks.over(self.scroll.clone()))

@@ -54,6 +54,18 @@ impl Now {
     }
 }
 
+/// Why a component that ran on a working server is away, and is to be there again.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Away {
+    /// The working server is.
+    #[default]
+    Offline,
+    /// The working server is there, and starts it.
+    Starting,
+    /// The gasho-daemon there is too old for it.
+    Old,
+}
+
 /// Where the daemon parts were last seen to run as components, by plugin and working server. While a working server is
 /// away, and until its gasho-daemon has started its plugins again, gasho-hub does not say: it is then as it was before, so
 /// that the views stay on the screen (gasho-web's `runsComponent`).
@@ -83,12 +95,24 @@ impl Ran {
 
     /// Whether `info`'s component on `machine`, which ran there, is away, and is to be there again.
     pub fn away(&self, info: &PluginInfo, machine: &MachineInfo) -> bool {
+        self.why_away(info, machine).is_some()
+    }
+
+    /// Why it is, if it is.
+    pub fn why_away(&self, info: &PluginInfo, machine: &MachineInfo) -> Option<Away> {
+        if !self.0.contains(&(info.id.clone(), machine.id.clone())) {
+            return None;
+        }
         let state = info.daemon.get(&machine.id).map(|daemon| daemon.state);
-        let waits = matches!(
-            state,
-            Some(PluginDaemonState::Offline | PluginDaemonState::Old | PluginDaemonState::Stopped)
-        );
-        (waits || !machine.connected) && self.0.contains(&(info.id.clone(), machine.id.clone()))
+        match state {
+            _ if !machine.connected => Some(Away::Offline),
+            Some(PluginDaemonState::Offline) => Some(Away::Offline),
+            Some(PluginDaemonState::Stopped) => Some(Away::Starting),
+            // Of a gasho-daemon that has not told of its plugins yet, as it has just connected, gasho-hub says so too.
+            Some(PluginDaemonState::Old) if machine.plugin_api.is_none() => Some(Away::Starting),
+            Some(PluginDaemonState::Old) => Some(Away::Old),
+            _ => None,
+        }
     }
 }
 

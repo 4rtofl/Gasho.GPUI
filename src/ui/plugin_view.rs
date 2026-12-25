@@ -450,11 +450,9 @@ impl Root {
             let by_daemon = of.away || matches!(of.parts.current(), Some(Source::Daemon(_)));
             let machine =
                 (of.open.view_for.machine()).and_then(|id| live.machines.list.iter().find(|machine| machine.id == id));
-            by_daemon
-                && of.tree.is_some()
-                && info
-                    .zip(machine)
-                    .is_some_and(|(info, machine)| live.plugin_views.ran.away(info, machine))
+            info.zip(machine)
+                .filter(|_| by_daemon && of.tree.is_some())
+                .and_then(|(info, machine)| live.plugin_views.ran.why_away(info, machine))
         };
         let (sources, why) = {
             let of = view.read(cx);
@@ -475,10 +473,13 @@ impl Root {
         };
         let files = info.and_then(|info| info.hash.clone());
         view.update(cx, |view, _| view.tries.files(files));
-        if sources.is_empty() && away {
-            if view.read(cx).parts.current().is_some() || !view.read(cx).away {
-                view.update(cx, |view, cx| view.went_away(cx));
-            }
+        if let Some(why) = away.filter(|_| sources.is_empty()) {
+            view.update(cx, |view, cx| {
+                if view.parts.current().is_some() || !view.away {
+                    view.went_away(cx);
+                }
+                view.away_because(why, cx);
+            });
             return false;
         }
         let kept = (view.read(cx).parts.current()).and_then(|now| sources.iter().position(|source| source == now));

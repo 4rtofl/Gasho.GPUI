@@ -232,7 +232,7 @@ pub fn no_part(
 }
 
 /// What a view's place says where the gasho-daemon is too old for its plugin.
-const OLD_DAEMON: &str =
+pub const OLD_DAEMON: &str =
     "この working server の gasho-daemon は古いので、このプラグインを動かせません。gasho-daemon を更新してください。";
 
 /// Why none of the parts that stand so draws a view of no working server's (gasho-web's `whyStill`).
