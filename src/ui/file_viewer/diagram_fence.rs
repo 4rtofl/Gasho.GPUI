@@ -5,21 +5,25 @@
 //! The blocks of code in Mermaid of the conversation, and of a Markdown's file, drawn as the diagrams they say, with
 //! the ways to see the text, to see the diagram over the whole window and to save it. One that says none is its text,
 //! under why. Each is read once, as it is first drawn, a few at a time, and is its text until then. It is painted while
-//! it is near what is seen.
+//! it is near what is seen. None is as high as its text: what is read under one stays where it is as one takes the place
+//! of the other ([`hold`]).
 
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gasho_gpui::image_view::{Point, Size, fit_scale};
 use gasho_gpui::markdown::is_mermaid;
 use gpui::{
-    AnyElement, App, Context, Div, IntoElement, Pixels, RenderImage, ScrollHandle, SharedString, Stateful, Task,
-    Window, canvas, div, img, prelude::*, px,
+    AnyElement, App, AvailableSpace, Bounds, Context, Div, Element, ElementId, EntityId, GlobalElementId,
+    InspectorElementId, IntoElement, LayoutId, Pixels, RenderImage, ScrollHandle, SharedString, Stateful, Style, Task,
+    Window, canvas, div, img, prelude::*, px, size,
 };
 
 use super::super::anim::Hovered;
 use super::super::conversation_pick::{Copied, Kind, Mark, Path};
-use super::super::detail::VisualTurn;
+use super::super::detail::{AnchorElement, VisualTurn};
 use super::super::dock_panel::panel_button;
 use super::super::files_panel::view_toggle;
 use super::super::focus_ring::Ringed;
@@ -29,11 +33,11 @@ use super::super::markdown_view::{Md, expand_tabs};
 use super::super::tab_stops::act;
 use super::super::theme::{FOREGROUND, MUTED_FG, RADIUS_XL, SURFACE_RAISED, TwText, border, rgb};
 use super::super::tooltip;
-use super::super::{Root, Screen, SidePanel};
+use super::super::{Detail, Root, SidePanel};
 use super::diagram::{self, Drawing, Reading, Saved, read_apart};
 use super::diagram_pane::outcome;
 use super::mermaid::GROUND;
-use super::views::only_text;
+use super::views::{View, only_text};
 
 /// What a diagram that is no file is called.
 const NAME: &str = "Mermaid の図";
@@ -60,6 +64,29 @@ pub(super) struct Fences {
     saving: bool,
     /// What came of saving one in the file panel, which may be all there is to see.
     saved: Option<(Fence, Saved)>,
+    /// Those drawn since [`hold`] was last asked for.
+    laid: RefCell<HashMap<Fence, Laid>>,
+}
+
+/// How a block is shown.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shown {
+    /// As its text, while it is read.
+    Asked,
+    /// As its text under why it is no diagram.
+    Failed,
+    Text,
+    Diagram,
+}
+
+/// A block as it is drawn, with what it is laid out as once it is.
+type Laid = (Shown, Rc<Cell<Option<LayoutId>>>);
+
+/// Where a block is in what scrolls it, as if that were not scrolled.
+struct Place {
+    shown: Shown,
+    top: Pixels,
+    bottom: Pixels,
 }
 
 /// A block of code: where it is, and its text. The same text may be in several places.
@@ -134,6 +161,73 @@ impl Painted {
     }
 }
 
+/// The room a [`Picture`] takes: `Size`, or less where there is less, as high for its width. What is as wide as what is in
+/// it, as the bubble of what the person says is, asks it how wide that is.
+struct Room(Size);
+
+impl IntoElement for Room {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for Room {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        _: &mut App,
+    ) -> (LayoutId, ()) {
+        let Size { width, height } = self.0;
+        let layout = window.request_measured_layout(Style::default(), move |known, available, _, _| {
+            let wide = known.width.unwrap_or(match available.width {
+                AvailableSpace::Definite(room) => px(width).min(room),
+                AvailableSpace::MinContent => px(0.),
+                AvailableSpace::MaxContent => px(width),
+            });
+            size(wide, known.height.unwrap_or(wide * (height / width)))
+        });
+        (layout, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut Window,
+        _: &mut App,
+    ) {
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        _: &mut Window,
+        _: &mut App,
+    ) {
+    }
+}
+
 impl RenderOnce for Picture {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Self { key, drawing } = self;
@@ -145,9 +239,10 @@ impl RenderOnce for Picture {
         div()
             .debug_selector(|| "diagram-picture".into())
             .relative()
-            .w_full()
-            .max_w(px(drawing.size.width * scale))
-            .aspect_ratio(drawing.size.width / drawing.size.height)
+            .child(Room(Size {
+                width: drawing.size.width * scale,
+                height: drawing.size.height * scale,
+            }))
             .child(
                 canvas(
                     move |bounds, window, cx| {
@@ -158,12 +253,13 @@ impl RenderOnce for Picture {
                     |_, (), _, _| {},
                 )
                 .absolute()
-                .size_full(),
+                .inset_0(),
             )
             .children(image.map(|image| {
                 img(image)
                     .debug_selector(|| "diagram-painted".into())
                     .absolute()
+                    .inset_0()
                     .size_full()
             }))
     }
@@ -185,26 +281,48 @@ pub(in crate::ui) fn render(
     }
     let text = || md.code_block(key, lang, code, path).into_any_element();
     let fences = &md.detail.file_viewing.fences;
-    let Some(says) = fences.read.get(code) else {
-        return Some(
-            div()
-                .relative()
-                .min_w_0()
-                .child(text())
-                .child(ask(code, md.cx))
-                .into_any_element(),
-        );
-    };
-    let shown = div().min_w_0().flex().flex_col().gap_2();
-    let drawing = match says {
-        Ok(drawing) => drawing,
-        Err(why) => return Some(shown.child(only_text(why)).child(text()).into_any_element()),
-    };
     let fence = Fence {
         key: key.to_owned().into(),
         code: code.to_owned().into(),
     };
-    let source = fences.sources.contains(&fence);
+    let column = || div().min_w_0().flex().flex_col().gap_2();
+    let (shown, block) = match fences.read.get(code) {
+        None => {
+            let asked = div().relative().min_w_0().child(text());
+            (Shown::Asked, asked.child(ask(fence.code.clone(), md.cx)))
+        }
+        Some(Err(why)) => (Shown::Failed, column().child(only_text(why)).child(text())),
+        Some(Ok(drawing)) => {
+            let source = fences.sources.contains(&fence);
+            let (body, tools) = drawn(&fence, source, drawing, text, md, path);
+            let shown = if source { Shown::Text } else { Shown::Diagram };
+            (shown, column().child(body).child(tools))
+        }
+    };
+    // What is in a box that scrolls by itself moves nothing out of it.
+    if md.picks.is_in_box() {
+        return Some(block.into_any_element());
+    }
+    let layout = Rc::new(Cell::new(None));
+    fences.laid.borrow_mut().insert(fence, (shown, layout.clone()));
+    let block = AnchorElement {
+        child: block.into_any_element(),
+        layout,
+        restore: None,
+    };
+    Some(block.into_any_element())
+}
+
+/// The block `fence` that says `drawing`, as that or as its text (`source`), and what is under it.
+fn drawn(
+    fence: &Fence,
+    source: bool,
+    drawing: &Arc<Drawing>,
+    text: impl FnOnce() -> AnyElement,
+    md: &Md,
+    path: &Path,
+) -> (AnyElement, Div) {
+    let fences = &md.detail.file_viewing.fences;
     let body = if source {
         text()
     } else {
@@ -222,13 +340,78 @@ pub(in crate::ui) fn render(
                 key: fence.key.clone(),
                 drawing: drawing.clone(),
             })
-            .child(unseen(key, code, md, path))
+            .child(unseen(&fence.key, &fence.code, md, path))
             .into_any_element()
     };
-    let saved = fences.saved.as_ref().filter(|(of, _)| *of == fence);
+    let saved = fences.saved.as_ref().filter(|(of, _)| of == fence);
     let saved = saved.map(|(_, saved)| outcome(saved));
-    let tools = tools(&fence, source, drawing, !fences.saving, md).children(saved);
-    Some(shown.child(body).child(tools).into_any_element())
+    let tools = tools(fence, source, drawing, !fences.saving, md).children(saved);
+    (body, tools)
+}
+
+/// Keeps what is read of a text where it is as a block above it, or one it is in, is shown another way: drawn before
+/// what `scroll` scrolls, which the blocks of `detail` drawn last are in, for it to be placed there in the same frame.
+/// One read while the text is scrolled to its end (`at_end`) leaves it there.
+pub(in crate::ui) fn hold(detail: &Detail, scroll: &ScrollHandle, at_end: bool) -> AnyElement {
+    let laid = detail.file_viewing.fences.laid.take();
+    let is_gliding = detail.glide.get().is_some();
+    let scroll = scroll.clone();
+    canvas(
+        move |_, window, _| {
+            let places: HashMap<Fence, Place> = laid
+                .into_iter()
+                .filter_map(|(fence, (shown, layout))| {
+                    let bounds = window.layout_bounds(layout.get()?);
+                    let (top, bottom) = (bounds.top(), bounds.bottom());
+                    Some((fence, Place { shown, top, bottom }))
+                })
+                .collect();
+            window.with_global_id("diagrams".into(), |id, window| {
+                window.with_element_state(id, |last: Option<HashMap<Fence, Place>>, _| {
+                    if let Some(last) = last {
+                        keep_in_place(&last, &places, &scroll, at_end, is_gliding);
+                    }
+                    ((), places)
+                });
+            });
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .size_0()
+    .into_any_element()
+}
+
+fn keep_in_place(
+    last: &HashMap<Fence, Place>,
+    now: &HashMap<Fence, Place>,
+    scroll: &ScrollHandle,
+    at_end: bool,
+    is_gliding: bool,
+) {
+    let changed: Vec<(&Place, &Place)> = last
+        .iter()
+        .filter_map(|(fence, last)| Some((last, now.get(fence)?)))
+        .filter(|(last, now)| last.shown != now.shown)
+        .collect();
+    if at_end && changed.iter().any(|(last, _)| last.shown == Shown::Asked) {
+        scroll.scroll_to_bottom();
+        return;
+    }
+    if is_gliding {
+        return;
+    }
+    let (view, mut offset) = (scroll.bounds(), scroll.offset());
+    // The lowest one that begins above what is seen: what is under it is where it was if its end is.
+    let above = changed
+        .into_iter()
+        .filter(|(last, _)| last.top + offset.y < view.top())
+        .max_by_key(|(last, _)| last.bottom);
+    if let Some((last, now)) = above {
+        // Of one that went on under what is seen, its end is seen instead.
+        offset.y = (last.bottom + offset.y).min(view.bottom()) - now.bottom;
+        scroll.set_offset(offset);
+    }
 }
 
 /// The text a diagram is drawn from, for what is picked across the diagram to have it when it is copied.
@@ -249,9 +432,8 @@ fn unseen(key: &str, code: &str, md: &Md, path: &Path) -> Div {
 }
 
 /// Has the diagram `code` says read, once it is drawn.
-fn ask(code: &str, cx: &Context<Root>) -> impl IntoElement + use<> {
+fn ask(code: SharedString, cx: &Context<Root>) -> impl IntoElement + use<> {
     let root = cx.entity().downgrade();
-    let code = SharedString::from(code.to_owned());
     canvas(
         move |_, _, cx| {
             cx.defer(move |cx| {
@@ -334,14 +516,6 @@ fn pressed(
         .button(button, Some(act(md.cx, move |root, _, cx| f(root, cx))))
 }
 
-/// The first row of the conversation in view, and how far below the top of the view it is.
-fn first_in_view(scroll: &ScrollHandle) -> Option<(usize, Pixels)> {
-    // The rows are the scroll view's children after its first one, as `detail.rs` lays them out.
-    let first = scroll.top_item().saturating_sub(1);
-    let bounds = scroll.bounds_for_item(first + 1)?;
-    Some((first, bounds.top() + scroll.offset().y - scroll.bounds().top()))
-}
-
 impl Root {
     /// Reads the diagram `code` says, unless it was, or as many as may be are being read: it is asked for again as it is
     /// drawn.
@@ -360,19 +534,12 @@ impl Root {
     }
 
     fn fence_read(&mut self, code: SharedString, read: Result<Arc<Drawing>, SharedString>, cx: &mut Context<Self>) {
-        let on_pages = matches!(&self.screen, Screen::Connected(live) if live.shown_turns().is_some());
         let Some(detail) = self.detail_mut() else {
             return;
         };
         let fences = &mut detail.file_viewing.fences;
         fences.reading.retain(|(text, _)| *text != code);
         fences.read.insert(code, read);
-        // It is not as high as its text: what is read stays where it is, as when an image comes.
-        if detail.near_end() {
-            detail.scroll_to_bottom();
-        } else if !on_pages && detail.glide.get().is_none() && detail.prepend_anchor.get().is_none() {
-            detail.prepend_anchor.set(first_in_view(&detail.scroll));
-        }
         self.fences_changed(cx);
     }
 
@@ -396,7 +563,8 @@ impl Root {
     }
 
     /// Asks where to save the diagram of `fence`, and does. What came of it is said by it in the file panel, under the
-    /// Viewer where it is there (`on_viewer`), and by the message box of the conversation, or once those are closed.
+    /// Viewer where it is there (`on_viewer`), and by the message box of the conversation, or once those are closed or
+    /// show the text it is in as it is written.
     fn save_fence(&mut self, fence: Fence, drawing: Arc<Drawing>, on_viewer: bool, cx: &mut Context<Self>) {
         let panel = match &self.panel {
             SidePanel::File { path } if fence.key.starts_with(IN_PANEL) => Some(path.clone()),
@@ -426,16 +594,37 @@ impl Root {
                     return;
                 };
                 detail.file_viewing.fences.saving = false;
-                match saved {
-                    Some(saved) if in_panel => detail.file_viewing.fences.saved = Some((fence, saved)),
-                    Some(saved) => this.say_diagram_saved(session, saved, cx),
-                    None => {}
+                if let Some(saved) = saved {
+                    if in_panel {
+                        detail.file_viewing.fences.saved = Some((fence, saved.clone()));
+                    }
+                    if !in_panel || !this.panel_draws_text() {
+                        this.say_diagram_saved(session, saved, cx);
+                    }
                 }
                 this.fences_changed(cx);
             })
             .ok();
         })
         .detach();
+    }
+
+    /// Has what came of saving the diagram `pane` shows said in its place, unless that is seen and says it.
+    pub(super) fn diagram_saved(&mut self, pane: EntityId, session: u64, saved: Saved, cx: &mut Context<Self>) {
+        let shows = |view: Option<&View>| view.is_some_and(|view| view.is(pane));
+        if shows(self.files.view.view()) && self.panel_draws_text() {
+            return;
+        }
+        let source = self.files.source;
+        let viewer = self.detail_mut().and_then(|detail| detail.file_viewing.open.as_mut());
+        if let Some(viewer) = viewer {
+            if shows(viewer.stage.view(viewer.source.unwrap_or(source))) {
+                return;
+            }
+            // Shown as its text there.
+            viewer.pressed |= shows(viewer.stage.view(false));
+        }
+        self.say_diagram_saved(session, saved, cx);
     }
 
     /// Has the conversation of `session` say what came of saving a diagram, if it is still open.

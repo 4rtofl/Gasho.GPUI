@@ -7,7 +7,7 @@
 //! it, in [`View`].
 
 use gasho_gpui::file_text::base_name;
-use gpui::{AnyElement, AnyView, App, Context, Div, Entity, ScrollHandle, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, AnyView, App, Context, Div, Entity, EntityId, ScrollHandle, SharedString, div, prelude::*, px};
 
 use super::super::Root;
 use super::super::input::TextInput;
@@ -60,6 +60,11 @@ impl View {
     /// It, in a column that it takes no more than the height of.
     pub(super) fn drawn(&self) -> AnyView {
         self.drawn.clone()
+    }
+
+    /// Whether `pane` draws it.
+    pub(super) fn is(&self, pane: EntityId) -> bool {
+        self.drawn.entity_id() == pane
     }
 
     pub(super) fn field(&self) -> Option<&Entity<TextInput>> {

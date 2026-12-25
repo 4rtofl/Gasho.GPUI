@@ -60,7 +60,7 @@ use super::theme::{FOREGROUND, MUTED_FG, RADIUS_XL, SURFACE, TwText, border};
 use super::touch::ScrollsDown as _;
 use super::{Detail, INPUT, PAGE_QUERY, Root, Screen, SidePanel, enter, icons::icon, tooltip, window_controls};
 
-pub(super) use self::diagram_fence::render as render_fence;
+pub(super) use self::diagram_fence::{hold as hold_fences, render as render_fence};
 pub(super) use self::views::PanelView;
 
 /// The largest file whose contents are read, whatever its format.
@@ -290,13 +290,7 @@ pub(super) fn field(root: &Root) -> Option<&Entity<TextInput>> {
     let detail = root.detail_ref()?;
     let view = match &detail.file_viewing.open {
         Some(viewer) => viewer.stage.view(viewer.source(&root.files)),
-        None => root.files.view.view().filter(|_| {
-            !root.files.source
-                && !detail.viewing()
-                && matches!(root.panel, SidePanel::File { .. })
-                // Nor while the text is edited.
-                && root.panel_file_input().is_none()
-        }),
+        None => (root.files.view.view()).filter(|_| !detail.viewing() && root.panel_draws_text()),
     };
     view?.field()
 }
@@ -333,6 +327,12 @@ pub(super) fn back_to(detail: &mut Detail) -> Option<FocusHandle> {
 }
 
 impl Root {
+    /// Whether the file panel shows the text it has as what it says, if it says anything.
+    fn panel_draws_text(&self) -> bool {
+        // Nor while the text is edited.
+        !self.files.source && matches!(self.panel, SidePanel::File { .. }) && self.panel_file_input().is_none()
+    }
+
     /// The file at `path` of the open session, while its working server is connected.
     fn remote(&self, path: &str) -> Option<Remote> {
         let Screen::Connected(live) = &self.screen else {
@@ -900,10 +900,12 @@ fn render_stage(
             Stage::OnlyText(why, _) => Some(only_text(why)),
             _ => None,
         };
+        let text = pane.render(&viewer.name, &root.files, detail, cx).into_any_element();
         return stage
             .bg(SURFACE())
             .children(why.map(|why| why.px_3().py_2().border_b_1().border_color(border())))
-            .child(pane.render(&viewer.name, &root.files, detail, cx));
+            .child(hold_fences(detail, &pane.scroll, false))
+            .child(text);
     }
     let said = match &viewer.stage {
         Stage::Said(said) => said.clone(),

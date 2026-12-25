@@ -1183,6 +1183,7 @@ pub(super) fn render(
     // shows: their end has the room of both below it, to stop where it stops above the box.
     let under_box = detail::under_composer(live);
     let under = under_box + if pill.is_some() { PILL_ROOM } else { 0. };
+    let hold = trial::hold_text(detail, &paging.scroll, false);
     div()
         .relative()
         .flex_1()
@@ -1191,6 +1192,7 @@ pub(super) fn render(
         .flex_col()
         // Before the page: its prepaint scrolls the page before the page is placed in the frame.
         .child(detail.text_picks.autoscroll_frames(paging.scroll.clone()))
+        .children(hold)
         .child(
             div()
                 .id("session-page")

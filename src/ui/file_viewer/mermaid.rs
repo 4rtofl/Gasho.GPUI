@@ -9,6 +9,8 @@
 //! frames laid out around them. The colors are the app's dark ones, on a ground of their own ([`GROUND`]).
 
 use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
@@ -275,11 +277,11 @@ pub(super) fn width(text: &str, style: &TextStyle) -> f64 {
 }
 
 /// `text` with an emoji made of several as the first of them, a flag as its letters and a number in a keycap as the
-/// number. A font makes one shape of each, and Gen Interface JP one of every part: `usvg` then takes none of the shapes
-/// of the other font for that line, and draws boxes in place of all its emoji.
+/// number, and none as how it looks: the font each is of makes one shape of all of it, and Gen Interface JP one of every
+/// part, which `usvg` cannot put together ([`apart`]).
 fn plain(text: &str) -> Cow<'_, str> {
     const FIRST_LETTER: u32 = 0x1f1e6;
-    let is_part = |c: char| matches!(c, '\u{200d}' | '\u{20e3}' | '\u{1f1e6}'..='\u{1f1ff}' | '\u{1f3fb}'..='\u{1f3ff}' | '\u{e0020}'..='\u{e007f}');
+    let is_part = |c: char| matches!(c, '\u{200d}' | '\u{20e3}' | '\u{fe0e}' | '\u{fe0f}' | '\u{1f1e6}'..='\u{1f1ff}' | '\u{1f3fb}'..='\u{1f3ff}' | '\u{e0020}'..='\u{e007f}');
     if !text.contains(is_part) {
         return text.into();
     }
@@ -289,10 +291,8 @@ fn plain(text: &str) -> Cow<'_, str> {
     while let Some(c) = chars.next() {
         match c {
             // Joined to the one before it, with how it looks.
-            '\u{200d}' if chars.next_if(|&c| is_emoji(c)).is_some() => {
-                chars.next_if_eq(&'\u{fe0f}');
-            }
-            '\u{20e3}' => plain.truncate(plain.trim_end_matches('\u{fe0f}').len()),
+            '\u{200d}' if chars.next_if(|&c| is_emoji(c)).is_some() => {}
+            '\u{20e3}' | '\u{fe0e}' | '\u{fe0f}' => {}
             '\u{1f1e6}'..='\u{1f1ff}' => plain.extend(char::from_u32(u32::from(c) - FIRST_LETTER + u32::from('A'))),
             // The color of a skin.
             '\u{1f3fb}'..='\u{1f3ff}' if plain.ends_with(is_emoji) => {}
@@ -327,9 +327,32 @@ fn is_light(fill: &str) -> bool {
     parse_css_color(fill).is_some_and(|fill| INK.contrast(fill.composite(Color::rgb(red, green, blue), 1.)) < 4.5)
 }
 
-/// What joins others or picks how they look.
+/// What joins others, picks how they look or which way they are written.
 fn takes_no_room(c: char) -> bool {
-    c.is_control() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{fe00}'..='\u{fe0f}')
+    c.is_control()
+        || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}')
+        || matches!(c, '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}')
+}
+
+/// Whether Gen Interface JP has no shape of `c`, and one is to be seen.
+fn lacks(c: char) -> bool {
+    FACES[0].glyph_index(c).is_none() && !takes_no_room(c)
+}
+
+/// What is drawn on the letter before it, as one with it.
+fn is_drawn_on(c: char) -> bool {
+    matches!(c, '\u{300}'..='\u{36f}' | '\u{1ab0}'..='\u{1aff}' | '\u{1dc0}'..='\u{1dff}' | '\u{200d}')
+        || matches!(c, '\u{20d0}'..='\u{20ff}' | '\u{302a}'..='\u{302f}' | '\u{3099}' | '\u{309a}')
+        || matches!(c, '\u{fe00}'..='\u{fe0f}' | '\u{fe20}'..='\u{fe2f}' | '\u{ff9e}' | '\u{ff9f}')
+        || matches!(c, '\u{1f3fb}'..='\u{1f3ff}' | '\u{e0020}'..='\u{e007f}' | '\u{e0100}'..='\u{e01ef}')
+}
+
+/// Whether any font has one shape of `c`, whatever is beside it: a symbol, an emoji, or a letter of Chinese or Korean.
+fn is_one_shape(c: char) -> bool {
+    !is_drawn_on(c)
+        && (matches!(c, '\u{2010}'..='\u{2bff}' | '\u{2e80}'..='\u{9fff}' | '\u{ac00}'..='\u{d7a3}')
+            || matches!(c, '\u{f900}'..='\u{faff}' | '\u{fe30}'..='\u{fe4f}' | '\u{ff00}'..='\u{ffef}')
+            || matches!(c, '\u{1d400}'..='\u{1d7ff}' | '\u{1f000}'..='\u{1faff}' | '\u{20000}'..='\u{3ffff}'))
 }
 
 /// What an SVG is read with: a picture it names is not looked for on this device.
@@ -343,6 +366,150 @@ pub(super) fn options() -> usvg::Options<'static> {
     }
 }
 
+/// The tags of `svg` and what is between them, each with the number of the `text` it is in, or none.
+fn parts(svg: &str) -> Vec<(&str, Option<usize>)> {
+    let (mut parts, mut rest) = (Vec::new(), svg);
+    let (mut texts, mut inside) = (0, false);
+    while !rest.is_empty() {
+        let is_tag = rest.starts_with('<');
+        let end = if is_tag {
+            let mut quote: Option<char> = None;
+            rest.find(|c: char| {
+                match quote {
+                    None if matches!(c, '"' | '\'') => quote = Some(c),
+                    Some(open) if open == c => quote = None,
+                    _ => {}
+                }
+                quote.is_none() && c == '>'
+            })
+            .map_or(rest.len(), |at| at + 1)
+        } else {
+            rest.find('<').unwrap_or(rest.len())
+        };
+        let (part, after) = rest.split_at(end);
+        rest = after;
+        let is = |tag: &str| {
+            let after = part.strip_prefix(tag);
+            // Not a `textPath`.
+            after.is_some_and(|after| !after.starts_with(char::is_alphabetic))
+        };
+        if is("<text") && !part.ends_with("/>") {
+            texts += 1;
+            inside = true;
+        }
+        parts.push((part, inside.then_some(texts)));
+        inside &= !is("</text");
+    }
+    parts
+}
+
+/// What the family of a letter's font is called in a diagram, before its number: the OS's that has a letter Gen
+/// Interface JP lacks.
+const OTHER: &str = "gasho-other-";
+
+/// `svg` with the letters Gen Interface JP lacks in spans of their own, each in the first of the others of `fonts` that
+/// has it, by its number. `usvg` looks for one font for a line as a whole: it draws all of the line in the one that has
+/// all of its letters, wider than it was measured, and boxes where the two make another number of shapes of it, as Gen
+/// Interface JP makes one of `->`.
+///
+/// A line with a letter that is drawn as one with others, as Thai's and Hindi's are, is left to it as a whole.
+fn apart(
+    svg: &str,
+    first: &[fontdb::ID],
+    fonts: &mut Arc<fontdb::Database>,
+) -> (String, HashMap<char, usize>, Vec<fontdb::ID>) {
+    let parts = parts(svg);
+    let mut lacked = HashMap::<usize, HashSet<char>>::new();
+    for (part, text) in &parts {
+        if let Some(text) = text.filter(|_| !part.starts_with('<')) {
+            let lacked = lacked.entry(text).or_default();
+            lacked.extend(part.chars().filter(|&c| lacks(c)));
+        }
+    }
+    let mut left = HashSet::<char>::new();
+    loop {
+        let whole = |text: &HashSet<char>| text.iter().any(|c| !is_one_shape(*c) || left.contains(c));
+        let (out, kept): (HashMap<_, _>, HashMap<_, _>) = lacked.into_iter().partition(|(_, text)| whole(text));
+        lacked = kept;
+        if out.is_empty() {
+            break;
+        }
+        left.extend(out.into_values().flatten());
+    }
+    let find = usvg::FontResolver::default_fallback_selector();
+    let mut others: Vec<fontdb::ID> = Vec::new();
+    let mut other_of = HashMap::new();
+    for c in lacked.into_values().flatten().collect::<HashSet<_>>() {
+        if let Some(font) = find(c, first, fonts) {
+            let known = others.iter().position(|other| *other == font);
+            other_of.insert(
+                c,
+                known.unwrap_or_else(|| {
+                    others.push(font);
+                    others.len() - 1
+                }),
+            );
+        }
+    }
+    if other_of.is_empty() {
+        return (svg.to_owned(), other_of, others);
+    }
+
+    let mut spans = String::with_capacity(svg.len() * 2);
+    let mut baseline = baseline_of("");
+    for (part, text) in parts {
+        if part.starts_with('<') || text.is_none() {
+            if part.starts_with("<text ") {
+                baseline = baseline_of(part);
+            }
+            spans.push_str(part);
+            continue;
+        }
+        let mut open = None;
+        let mut chars = part.chars().peekable();
+        let mut at_first = true;
+        while let Some(c) = chars.next() {
+            let drawn_on = chars.peek().is_some_and(|&next| is_drawn_on(next));
+            let other = other_of.get(&c).filter(|_| !drawn_on);
+            if other != open {
+                if open.is_some() {
+                    spans.push_str("</tspan>");
+                }
+                if let Some(other) = other {
+                    // The shapes of a line are those of its first font, among which the others' are put.
+                    if at_first {
+                        spans.push('\u{200b}');
+                    }
+                    let _ = write!(spans, r#"<tspan style="font-family:{OTHER}{other}" {baseline}>"#);
+                }
+                open = other;
+            }
+            spans.push(c);
+            at_first = false;
+        }
+        if open.is_some() {
+            spans.push_str("</tspan>");
+        }
+    }
+    (spans, other_of, others)
+}
+
+/// What has a span of another font in the `text` whose tag is `tag` stand on the line of the letters beside it. How far
+/// that is from the middle of them, by which the `text` may be placed, is up to the font.
+fn baseline_of(tag: &str) -> String {
+    let face = &FACES[0];
+    let (ascent, descent) = (f32::from(face.ascender()), f32::from(face.descender()));
+    let above = if tag.contains(r#"dominant-baseline="central""#) {
+        (ascent + descent) / 2.
+    } else if tag.contains(r#"dominant-baseline="middle""#) {
+        face.x_height().map_or(0., f32::from) / 2.
+    } else {
+        return r#"dominant-baseline="no-change""#.into();
+    };
+    let above = above / f32::from(face.units_per_em()) * 100.;
+    format!(r#"dominant-baseline="auto" alignment-baseline="auto" baseline-shift="-{above}%""#)
+}
+
 /// The SVG `svg` with its letters laid out in Gen Interface JP, and in the OS's fonts where it lacks one.
 pub(super) fn shaped(svg: &str) -> Option<usvg::Tree> {
     shaped_in(svg, fontdb::Database::load_system_fonts)
@@ -352,27 +519,46 @@ pub(super) fn shaped(svg: &str) -> Option<usvg::Tree> {
 pub(super) fn shaped_in(svg: &str, load: impl FnOnce(&mut fontdb::Database)) -> Option<usvg::Tree> {
     let svg = &plain(svg);
     let mut fonts = fontdb::Database::new();
-    for file in GEN_INTERFACE_JP_FILES {
-        fonts.load_font_source(fontdb::Source::Binary(Arc::new(file)));
-    }
-    let lacks = |c: char| FACES[0].glyph_index(c).is_none() && !takes_no_room(c);
-    if svg.chars().any(lacks) {
+    let first: Vec<_> = GEN_INTERFACE_JP_FILES
+        .into_iter()
+        .flat_map(|file| fonts.load_font_source(fontdb::Source::Binary(Arc::new(file))))
+        .collect();
+    let some_lacked = svg.chars().any(lacks);
+    if some_lacked {
         load(&mut fonts);
     }
+    let mut fonts = Arc::new(fonts);
+    let (svg, other_of, others) = if some_lacked {
+        apart(svg, &first, &mut fonts)
+    } else {
+        (svg.to_string(), HashMap::new(), Vec::new())
+    };
+    let find = usvg::FontResolver::default_fallback_selector();
     let options = usvg::Options {
         font_resolver: usvg::FontResolver {
             // Whatever family a diagram names, one not measured is not drawn.
-            select_font: Box::new(|font, fonts| {
+            select_font: Box::new(move |font, fonts| {
+                if let Some(usvg::FontFamily::Named(name)) = font.families().first()
+                    && let Some(number) = name.strip_prefix(OTHER)
+                    && let Some(other) = number.parse::<usize>().ok().and_then(|number| others.get(number))
+                {
+                    return Some(*other);
+                }
                 fonts.query(&fontdb::Query {
                     families: &[fontdb::Family::Name(GEN_INTERFACE_JP)],
                     weight: fontdb::Weight(font.weight()),
                     ..fontdb::Query::default()
                 })
             }),
-            select_fallback: usvg::FontResolver::default_fallback_selector(),
+            select_fallback: Box::new(move |c, used, fonts| {
+                if !first.contains(&used[0]) || other_of.contains_key(&c) {
+                    return None;
+                }
+                find(c, used, fonts)
+            }),
         },
-        fontdb: Arc::new(fonts),
+        fontdb: fonts,
         ..options()
     };
-    usvg::Tree::from_str(svg, &options).ok()
+    usvg::Tree::from_str(&svg, &options).ok()
 }

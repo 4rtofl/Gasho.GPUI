@@ -260,8 +260,8 @@ impl DiagramPane {
             .ok();
     }
 
-    /// Asks where to save it, and does, also when what shows it is closed meanwhile: the conversation then says what
-    /// came of it.
+    /// Asks where to save it, and does, also when what shows it is closed meanwhile, or shows its text: what came of it
+    /// is then said there ([`Root::diagram_saved`]).
     fn save(&mut self, cx: &mut Context<Self>) {
         if self.saving {
             return;
@@ -275,15 +275,17 @@ impl DiagramPane {
             .ok()
             .flatten();
         let saving = diagram::save(self.drawing.clone(), &self.name, cx);
+        let pane = cx.entity_id();
         cx.spawn(async move |this, cx| {
             let saved = saving.await;
-            let said = this.update(cx, |this, cx| {
+            this.update(cx, |this, cx| {
                 this.saving = false;
                 this.saved.clone_from(&saved);
                 cx.notify();
-            });
-            if let (Err(_), Some(saved), Some(session)) = (said, saved, session) {
-                root.update(cx, |root, cx| root.say_diagram_saved(session, saved, cx))
+            })
+            .ok();
+            if let (Some(saved), Some(session)) = (saved, session) {
+                root.update(cx, |root, cx| root.diagram_saved(pane, session, saved, cx))
                     .ok();
             }
         })

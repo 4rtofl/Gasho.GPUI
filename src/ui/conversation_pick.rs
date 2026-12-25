@@ -609,6 +609,12 @@ impl TextPicks {
         }
     }
 
+    /// Whether the pieces made with these are in a box that scrolls on its own.
+    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    pub(super) fn is_in_box(&self) -> bool {
+        !self.boxes.is_empty()
+    }
+
     /// Which these are, apart from the others.
     pub(super) fn place(&self) -> usize {
         Rc::as_ptr(&self.state).addr()

@@ -85,6 +85,10 @@ pub(in crate::ui) fn diagram(
     None
 }
 
+pub(in crate::ui) fn hold_text(_: &Detail, _: &ScrollHandle, _at_end: bool) -> Option<AnyElement> {
+    None
+}
+
 /// The panel shows a text as its lines, as Markdown or as a picture, and as nothing else.
 #[derive(Default)]
 pub(in crate::ui) struct PanelView;

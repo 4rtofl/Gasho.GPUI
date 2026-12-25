@@ -1260,12 +1260,14 @@ pub(super) fn render(
         _ => return div().into_any_element(),
     };
     let heading = (!alone).then(|| heading(root, layer, cx)).flatten();
+    let hold = trial::hold_text(detail, &root.files.scroll, false);
     div()
         .size_full()
         .min_w_0()
         .flex()
         .flex_col()
         .children(heading.map(|heading| heading.beside(cx)))
+        .children(hold)
         .child(
             div()
                 .id("files-panel-content")

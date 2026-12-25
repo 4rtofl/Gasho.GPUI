@@ -1323,6 +1323,7 @@ fn render_transcript(
     } else {
         rows
     };
+    let hold = super::trial::hold_text(detail, &detail.scroll, detail.near_end());
     div()
         .relative()
         .flex_1()
@@ -1332,6 +1333,7 @@ fn render_transcript(
         // Before the transcript: its prepaint scrolls the transcript before the transcript is placed in the frame.
         .child(glide_frames(detail.glide.clone(), detail.scroll.clone()))
         .child(detail.text_picks.autoscroll_frames(detail.scroll.clone()))
+        .children(hold)
         .child(rows)
         .child(render_sent_prompts(
             grouped.sent.clone(),
@@ -1999,10 +2001,10 @@ fn paint_shine(word: &SharedString, bounds: Bounds<Pixels>, phase: f32, window: 
 }
 
 // The new row bounds must be available before the scroll view prepaints its children and hitboxes.
-struct AnchorElement {
-    child: AnyElement,
-    layout: Rc<Cell<Option<LayoutId>>>,
-    restore: Option<(ScrollHandle, Pixels)>,
+pub(super) struct AnchorElement {
+    pub(super) child: AnyElement,
+    pub(super) layout: Rc<Cell<Option<LayoutId>>>,
+    pub(super) restore: Option<(ScrollHandle, Pixels)>,
 }
 
 impl Element for AnchorElement {
@@ -2046,6 +2048,10 @@ impl Element for AnchorElement {
             let mut offset = scroll.offset();
             offset.y = bounds.top() + *top - window.layout_bounds(id).top();
             scroll.set_offset(offset);
+        }
+        if self.restore.is_none() {
+            // It is of this frame alone.
+            self.layout.set(None);
         }
         self.child.prepaint(window, cx);
     }

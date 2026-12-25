@@ -4,7 +4,7 @@
 
 //! file-viewer in Gasho Canary on a computer: the Viewer of the files of any format (`ui/file_viewer.rs`).
 
-use gpui::{AnyElement, App, Context, Entity, FocusHandle, Keystroke, Pixels, Size, Window};
+use gpui::{AnyElement, App, Context, Entity, FocusHandle, Keystroke, Pixels, ScrollHandle, Size, Window};
 
 use super::super::conversation_pick::Path;
 use super::super::input::TextInput;
@@ -113,4 +113,10 @@ pub(in crate::ui) fn diagram(
     path: &Path,
 ) -> Option<AnyElement> {
     viewer::render_fence(key, lang, code, open, md, path)
+}
+
+/// Before what `scroll` scrolls, once the texts in it are made: what is read of them stays where it is as a diagram
+/// takes the place of its text, or at their end (`at_end`).
+pub(in crate::ui) fn hold_text(detail: &Detail, scroll: &ScrollHandle, at_end: bool) -> Option<AnyElement> {
+    Some(viewer::hold_fences(detail, scroll, at_end))
 }
