@@ -333,9 +333,15 @@ fn a_tiff_gpui_would_draw_in_other_colors_is_said_not_to_be_read() {
     };
     assert!(refused(&[(317, 3)]));
     assert!(!refused(&[(317, 2), (284, 2)]) && !refused(&[]));
-    // And of tiles side by side.
-    assert!(refused(&[(322, 4)]));
-    assert!(!refused(&[(322, 16)]) && !refused(&[(322, 4), (284, 2)]));
+    // And of tiles side by side that go past the image, or whose lights or bytes are to be turned.
+    assert!(refused(&[(322, 3)]) && refused(&[(322, 4), (262, 0)]));
+    assert!(!refused(&[(322, 16)]) && !refused(&[(322, 3), (284, 2)]) && !refused(&[(322, 4)]));
+    let deep = |little| {
+        let tags = [tags_of(8, 8, 4), vec![(338, 0), (322, 4), (258, 16)]].concat();
+        tiff::left_multiplied(&tiff_of(little, &[&tags], &[1; 512]))
+    };
+    assert_eq!(deep(cfg!(target_endian = "little")), Ok(false));
+    assert!(deep(cfg!(target_endian = "big")).is_err());
 }
 
 /// gpui takes the bits of each byte from the highest, whatever the file says. Those of a JPEG are never the other way round.

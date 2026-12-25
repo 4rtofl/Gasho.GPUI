@@ -3073,6 +3073,29 @@ mod tests {
         }
     }
 
+    /// What Git LFS leaves in the place of a TIFF it did not get is a text, which gasho-daemon gives with it.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn gasho_canary_shows_a_tiff_that_is_a_text_as_one() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = panel_window(&mut app, false);
+        let text = "version https://git-lfs.github.com/spec/v1\n";
+        let data = gasho_gpui::attachment::base64_encode(text.as_bytes());
+        let file = json!({
+            "path": "a.tiff", "size": text.len(), "mtime": 0, "writable": true, "text": text,
+            "otherImage": {"mime": "image/tiff", "data": data}
+        });
+        root.update(cx, |root, cx| {
+            root.open_file("a.tiff".into(), cx);
+            root.panel_file_received(serde_json::from_value(file).unwrap(), cx);
+        });
+        cx.run_until_parked();
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("panel-file-text").is_some());
+        assert!(cx.debug_bounds("panel-image").is_none());
+    }
+
     /// A gasho-daemon from before 4rtofl/Gasho.Daemon#377 gives no image of a TIFF: what it says of any other file (that it
     /// is over 1 MB, or no text) is not what is the matter.
     #[cfg(feature = "canary")]
@@ -3167,6 +3190,8 @@ mod tests {
             open_bytes(&root, cx, path, file);
             assert!(root.read_with(cx, |root, _| root.files.image.is_none()), "{path}");
             assert!(cx.debug_bounds("panel-image").is_none(), "{path}");
+            let kept = root.read_with(cx, |root, _| root.files.file.as_ref().unwrap().other_image.is_some());
+            assert!(!kept, "{path} is not kept, as it is not drawn");
         }
     }
 

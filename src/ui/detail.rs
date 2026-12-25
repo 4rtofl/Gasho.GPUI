@@ -4938,31 +4938,57 @@ pub(super) mod layer_tests {
         assert!(cx.did_prompt_for_new_path(), "where to save it is asked");
     }
 
-    /// A photo made a JPEG on its way that keeps the name of a HEIC: once it is read, it is a picture as any other, and what
-    /// is said of one that is broken is not that it is a HEIC.
+    /// A photo made a JPEG on its way that keeps the name of a HEIC: once it is read, it is a picture as any other, also as
+    /// it is read again, and what is said of one that is broken is not that it is a HEIC.
     #[cfg(feature = "canary")]
     #[test]
     fn gasho_canary_draws_a_jpeg_named_as_a_heic() {
+        const PATH: &str = "/home/me/gasho/attachments/s1/20261210T123456-1-a.heic";
         let mut cx = TestAppContext::single();
         let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
-        let files = [("/repo/a.heic", "file"), ("/repo/b.png", "image")];
-        let media = vec![("/repo/a.heic", picture(4, 3, cx)), ("/repo/b.png", picture(4, 3, cx))];
-        root.update(cx, |root, _| sending(root, true, &files, media));
-        redraw(&root, cx);
-        assert!(cx.debug_bounds("sent-grid").is_some(), "both are pictures");
-        assert!(cx.debug_bounds("file-chip").is_none() && cx.debug_bounds("sent-said").is_none());
-        let broken = MediaEntry::Unsupported("image/jpeg".into());
-        assert_eq!(never_said("/repo/a.heic", Some(&broken)), None);
-        for entry in [
-            None,
-            Some(MediaEntry::Failed),
-            Some(MediaEntry::Unsupported("image/heic".into())),
-        ] {
-            assert_eq!(
-                never_said("/repo/a.heic", entry.as_ref()),
-                Some(not_drawn("image/heic"))
-            );
-        }
+        let files = [(PATH, "file"), ("/repo/b.png", "image")];
+        let media = vec![("/repo/b.png", picture(4, 3, cx))];
+        root.update(cx, |root, _| {
+            sending(root, true, &files, media);
+            // The user sent it too.
+            let transcript = &mut root.detail_mut().unwrap().transcript;
+            transcript.entries.push(TranscriptEntry {
+                uuid: "u".into(),
+                role: TranscriptRole::User,
+                blocks: [TranscriptBlock::Text {
+                    text: format!("見て\n@{PATH}"),
+                }]
+                .into(),
+                ..TranscriptEntry::default()
+            });
+            transcript.revision += 1;
+        });
+        // Whether it is a picture, or its place, beside the other one; else it is a file to save.
+        let read = |entry, cx: &mut VisualTestContext| {
+            root.update(cx, |root, cx| {
+                let media = root.detail_mut().unwrap().media.make_mut();
+                media.insert(PATH.into(), MediaEntry::Loading(1));
+                if let Some(entry) = entry {
+                    root.media_done(PATH, 1, entry, cx);
+                }
+            });
+            redraw(&root, cx);
+            let (grid, said) = (cx.debug_bounds("sent-grid"), cx.debug_bounds("sent-said"));
+            assert_ne!(grid.is_some(), said.is_some());
+            let failed = root.read_with(cx, |root, _| {
+                let entry = root.detail_ref().unwrap().media.get(PATH);
+                matches!(entry, Some(MediaEntry::Failed | MediaEntry::Unsupported(_)))
+            });
+            let chip = cx.debug_bounds("attachment-chip").is_some();
+            assert_eq!(chip, failed || said.is_some());
+            grid.is_some()
+        };
+        assert!(!read(None, cx) && !read(Some(MediaEntry::Failed), cx));
+        let drawn = picture(4, 3, cx);
+        assert!(read(Some(drawn), cx) && read(None, cx) && read(Some(MediaEntry::Failed), cx));
+        // One sent in its place that is a HEIC.
+        assert!(!read(Some(MediaEntry::Unsupported("image/heic".into())), cx) && !read(None, cx));
+        assert!(read(Some(MediaEntry::Unsupported("image/jpeg".into())), cx));
     }
 
     /// 完了の条件 8 of 4rtofl/Gasho.GPUI#695.
@@ -6603,13 +6629,6 @@ mod attachment_tests {
             let failed = MediaEntry::Failed;
             assert_eq!(shown(on, Some(&failed)), "chip");
             assert_eq!(shown(on, Some(&MediaEntry::Unsupported("image/x-icon".into()))), "chip");
-            // One named as a HEIC, which this OS (Linux) does not draw, has no box until it turns out to be of another format.
-            if cfg!(feature = "canary") {
-                let heic = |entry| attachment_shown("shot.heic", entry, on);
-                assert!(matches!(heic(None), AttachmentShown::Chip));
-                assert!(matches!(heic(Some(&MediaEntry::Loading(1))), AttachmentShown::Chip));
-                assert!(matches!(heic(Some(&loaded)), AttachmentShown::Picture(_)));
-            }
             // A file that is not an image is its chip whatever is known of its path.
             assert!(matches!(
                 attachment_shown("notes.txt", Some(&loaded), on),
