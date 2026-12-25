@@ -222,7 +222,7 @@ mod canary {
             [
                 (
                     "GPT-6.3 Astra から GPT-6.2 Sol に替えました".to_owned(),
-                    "Codex の週の上限に達して止まったため".to_owned()
+                    "Codex の週の上限に達したため".to_owned()
                 ),
                 (
                     "GPT-6.2 Sol から Opus 5.5 に替えました".to_owned(),
