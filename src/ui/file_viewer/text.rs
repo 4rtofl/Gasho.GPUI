@@ -46,6 +46,8 @@ pub(super) struct TextPane {
     /// Has the keys once the text is pressed, for Space to scroll it and press no button.
     focus: FocusHandle,
     pub(super) scroll: ScrollHandle,
+    /// The text of a mail, which is wrapped whichever way the panel's is left.
+    of_mail: bool,
 }
 
 /// Scrolls what `scroll` does as `key` does a page in a browser: whether it is a key that does.
@@ -73,7 +75,22 @@ impl TextPane {
             markdown_picks: TextPicks::default(),
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
+            of_mail: false,
         }
+    }
+
+    /// The text of a mail, which `scroll` scrolls with what is said above it.
+    pub(super) fn of_mail(text: &str, scroll: ScrollHandle, cx: &App) -> Self {
+        Self {
+            scroll,
+            of_mail: true,
+            ..Self::new(text, cx)
+        }
+    }
+
+    /// Whether the text is wrapped, when the panel's is left so or not (`wrap`).
+    pub(super) fn wrapped(&self, wrap: bool) -> bool {
+        wrap || self.of_mail
     }
 
     /// Whether the text pressed has the keys.
@@ -221,8 +238,9 @@ impl TextPane {
             );
         let follow = follow_pick(
             |root| {
-                let at = usize::from(root.files.wrap);
+                let wrap = root.files.wrap;
                 let pane = root.viewed_text()?;
+                let at = usize::from(pane.wrapped(wrap));
                 Some((&mut pane.picks[at], &pane.scroll))
             },
             cx,
@@ -312,12 +330,17 @@ impl Root {
         let Some(detail) = self.detail_ref() else {
             return false;
         };
+        // Under an image of the file that holds it, it is not seen.
+        if detail.file_viewing.image.is_some() {
+            return false;
+        }
         let on_button = (detail.viewer_stops.focused_id(window)).is_some_and(|id| !id.starts_with(MARKDOWN));
         let markdown = (detail.file_viewing.open.as_ref()).is_some_and(|v| draws_markdown(&v.name, &self.files));
         let wrap = self.files.wrap;
         let Some(pane) = self.viewed_text() else {
             return false;
         };
+        let wrap = pane.wrapped(wrap);
         let modifiers = keystroke.modifiers;
         let taken = match keystroke.key.as_str() {
             "a" if modifiers.secondary(cx) && !modifiers.alt && !modifiers.shift => {

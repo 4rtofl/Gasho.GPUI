@@ -264,9 +264,12 @@ pub(super) fn text_focused(detail: &Detail, window: &Window) -> bool {
 
 /// What is picked of the text of the file open in the Viewer.
 pub(super) fn picked_text(root: &Root) -> Option<String> {
-    let viewer = root.detail_ref()?.file_viewing.open.as_ref()?;
+    let viewing = &root.detail_ref()?.file_viewing;
+    let viewer = viewing.open.as_ref()?;
     match &viewer.stage {
         Stage::Text(pane) => pane.picked(draws_markdown(&viewer.name, &root.files), root.files.wrap),
+        // Under an image of the mail, it is not seen.
+        Stage::Mail(pane) if viewing.image.is_none() => pane.text()?.picked(false, true),
         _ => None,
     }
 }
@@ -795,7 +798,7 @@ fn render_stage(
         .text_color(FOREGROUND())
         // The second of a double click on the row it was opened by presses nothing of it.
         .when(
-            viewer.inner.is_some() || matches!(viewer.stage, Stage::Archive(_)),
+            viewer.inner.is_some() || matches!(viewer.stage, Stage::Archive(_) | Stage::Mail(_)),
             |b| {
                 b.capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, cx| {
                     let detail = this.detail_mut();
