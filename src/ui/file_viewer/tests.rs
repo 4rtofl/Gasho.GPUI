@@ -2153,6 +2153,34 @@ mod window {
         assert_eq!(at(&root, cx), "viewer:book-entry-2");
     }
 
+    // A paragraph may begin above the view, and a code be higher than that.
+    #[test]
+    fn tab_does_not_go_back_from_the_text_to_what_is_above_the_view() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, || {
+            let link = |name: &str| format!(r#"<a href="https://example.com/{name}">{name}</a>"#);
+            let chapter = format!(
+                "<p>{}{}{}</p><pre>{}</pre><p>{}</p>{}",
+                link("above"),
+                "段落".repeat(200),
+                link("below"),
+                "let a = 1;\n".repeat(200),
+                link("after"),
+                "<p>段落</p>".repeat(100)
+            );
+            book_of([&chapter, "<p>b</p>", "<p>c</p>"], &[])
+        });
+        for (down, part, link) in [(60., 0, 1), (600., 2, 0)] {
+            wheel(&root, cx, down);
+            click(&root, cx, "file-viewer-stage");
+            tab(&root, cx, false);
+            let (start, end) = (format!("viewer:file-viewer-book-0-{part}-"), format!("-link-{link}"));
+            let at = at(&root, cx);
+            assert!(at.starts_with(&start) && at.ends_with(&end), "{at}, not {start}…{end}");
+        }
+    }
+
     // As `the_palette_closed_over_the_viewer_gives_it_the_keys_back`, wherever the text is read meanwhile.
     #[test]
     fn the_palette_closed_over_a_book_gives_a_link_out_of_view_the_keys_back_and_leaves_the_text_there() {
@@ -2335,6 +2363,25 @@ mod window {
         let before = entry(cx).expect("it is in view");
         press(cx, "down");
         assert!(entry(cx).is_none_or(|top| top < before), "{before:?}");
+    }
+
+    // Its headings turn out higher than told, and its end further down than the bar has it.
+    #[test]
+    fn the_end_of_a_chapter_little_higher_than_the_view_is_come_to_at_once() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, || {
+            let chapter = "<h1>見出し</h1><p>段落</p>".repeat(20);
+            book_of([&chapter, "<p>b</p>", "<p>c</p>"], &[])
+        });
+        let mut end = || {
+            cx.simulate_keystrokes("end");
+            redraw(&root, cx);
+            let last = cx.debug_bounds("file-viewer-book-part 0 39").expect("it is in view");
+            f32::from(last.top())
+        };
+        let (once, twice) = (end(), end());
+        assert!((once - twice).abs() <= 1., "{once}, then {twice}");
     }
 
     #[test]

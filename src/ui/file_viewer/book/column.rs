@@ -795,6 +795,20 @@ mod tests {
         }
     }
 
+    // The end told is nearer than it turns out to be.
+    #[test]
+    fn the_end_asked_for_is_come_to_also_from_little_above_it() {
+        let mut heights = heights();
+        at(&mut heights, 30_600., 995, 90.);
+        let end = heights.total(&fit(500.)) - f64::from(HIGH);
+        heights.go_to_end();
+        let (last, scrolled) = at(&mut heights, end, 999, 90.);
+        assert!((last + 90. - HIGH).abs() < 0.1, "{last}");
+        // Once: it is scrolled from there as from anywhere.
+        let (now, _) = at(&mut heights, scrolled - 40., 999, 90.);
+        assert!((now - last - 40.).abs() < 0.1, "{now}");
+    }
+
     #[test]
     fn no_part_is_passed_over_by_steps_to_the_end() {
         let mut heights = heights();
