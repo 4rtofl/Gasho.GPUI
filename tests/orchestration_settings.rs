@@ -7,6 +7,8 @@
 
 #![cfg(feature = "canary")]
 
+use std::slice::from_ref;
+
 use gasho_gpui::state::{CLAUDE, CODEX, ClientToHub, MachineInfo, Machines, ServerInfo};
 use gasho_gpui::trial::orchestration::settings::{
     Candidate, Defaults, ModelRef, Settings, Unusable, defaults, known, name, split_tags, unusable,
@@ -276,10 +278,10 @@ fn a_model_that_no_working_server_can_use_says_why() {
     let unread = machine(json!({"agents": codex("available", json!([]))}));
     let why = unusable;
 
-    assert_eq!(why(&[good.clone()], &astra), None);
-    assert_eq!(why(&[logged_out.clone()], &astra), Some(Unusable::LoggedOut));
-    assert_eq!(why(&[without.clone()], &astra), Some(Unusable::NotInstalled));
-    assert_eq!(why(&[unlisted.clone()], &astra), Some(Unusable::NotListed));
+    assert_eq!(why(from_ref(&good), &astra), None);
+    assert_eq!(why(from_ref(&logged_out), &astra), Some(Unusable::LoggedOut));
+    assert_eq!(why(from_ref(&without), &astra), Some(Unusable::NotInstalled));
+    assert_eq!(why(from_ref(&unlisted), &astra), Some(Unusable::NotListed));
     // gasho-daemon asks for the list it has not read yet as the work is given.
     assert_eq!(why(&[unread], &astra), None);
     // Only where none can use it, and then what is nearest to its use.
@@ -293,12 +295,12 @@ fn a_model_that_no_working_server_can_use_says_why() {
     let older = machine(json!({"orchestrationDefaults": null}));
     assert_eq!(why(&[older, without], &astra), Some(Unusable::NotInstalled));
 
-    assert_eq!(why(&[good.clone()], &of(CLAUDE, "opus")), None);
-    assert_eq!(why(&[good.clone()], &of(CLAUDE, "fable")), Some(Unusable::NotListed));
+    assert_eq!(why(from_ref(&good), &of(CLAUDE, "opus")), None);
+    assert_eq!(why(from_ref(&good), &of(CLAUDE, "fable")), Some(Unusable::NotListed));
     let claude_out = json!({"agents": {"claude": {"canLaunch": true, "status": "loginRequired"}}});
     let claude_out = machine(claude_out);
     assert_eq!(
-        why(&[claude_out.clone()], &of(CLAUDE, "opus")),
+        why(from_ref(&claude_out), &of(CLAUDE, "opus")),
         Some(Unusable::LoggedOut)
     );
     // An API connection has a key of its own.
