@@ -1354,12 +1354,8 @@ mod window {
         assert_eq!(cx.debug_bounds("file-viewer-column A").unwrap(), heading);
 
         // So far down, f32 has no smaller step than 0.125: a slow scroll moves the table all the same.
-        let down = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-            root.update(cx, |root, _| {
-                -root.viewed_table().expect("the table is read").place().1.y
-            })
-        };
-        let before = down(&root, cx);
+        let down = |cx: &mut VisualTestContext| -cx.debug_bounds("file-viewer-cell A50001 r50001").unwrap().top();
+        let before = down(cx);
         for _ in 0..40 {
             cx.simulate_event(ScrollEvent {
                 position: table.center(),
@@ -1367,8 +1363,7 @@ mod window {
                 ..ScrollEvent::default()
             });
         }
-        let moved = f32::from(down(&root, cx) - before);
-        assert!((moved - 2.).abs() <= 0.25, "{moved}");
+        assert_eq!(down(cx) - before, px(2.), "it is drawn there by itself");
 
         // The keys go on from the cell picked, and the table scrolls to the one they come to.
         cx.simulate_keystrokes("pagedown pagedown down");

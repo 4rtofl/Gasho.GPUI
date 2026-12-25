@@ -32,11 +32,11 @@ fn row(table: &Table, row: usize) -> Vec<&str> {
 /// An xlsx of one sheet, whose rows are `rows` in XML. A cell's `s` is a place in `kinds`, which has the numbers of
 /// formats: those of Excel's own, and those `codes` says the codes of.
 fn xlsx(codes: &[(u32, &str)], kinds: &[u32], rows: &str) -> Vec<u8> {
-    xlsx_with("", codes, kinds, rows)
+    xlsx_by("Microsoft Excel", "", codes, kinds, rows)
 }
 
-/// As [`xlsx`], with `calculation` after the sheets of the workbook, in XML.
-fn xlsx_with(calculation: &str, codes: &[(u32, &str)], kinds: &[u32], rows: &str) -> Vec<u8> {
+/// As [`xlsx`], which says `application` wrote it, with `calculation` after the sheets of the workbook, in XML.
+fn xlsx_by(application: &str, calculation: &str, codes: &[(u32, &str)], kinds: &[u32], rows: &str) -> Vec<u8> {
     let codes: Vec<String> = (codes.iter())
         .map(|(id, code)| format!("<numFmt numFmtId='{id}' formatCode='{code}'/>"))
         .collect();
@@ -47,6 +47,10 @@ fn xlsx_with(calculation: &str, codes: &[(u32, &str)], kinds: &[u32], rows: &str
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for (name, part) in [
         ("_rels/.rels", related("officeDocument", "xl/workbook.xml")),
+        (
+            "docProps/app.xml",
+            format!("<Properties><Application>{application}</Application></Properties>"),
+        ),
         (
             "xl/_rels/workbook.xml.rels",
             related("worksheet", "worksheets/sheet1.xml"),
@@ -83,6 +87,11 @@ fn record(id: u16, data: &[&[u8]]) -> Vec<u8> {
 /// An xls of one sheet, of the kind `sheet` (0, or 2 for a chart), whose cells are the records `cells`, all of one
 /// format: `format` is what its record has after its number. `version` is 0x0600, or 0x0500 for one of Excel 95.
 fn xls(version: u16, sheet: u8, format: &[u8], cells: &[Vec<u8>]) -> Vec<u8> {
+    xls_with(&[], version, sheet, format, cells)
+}
+
+/// As [`xls`], with the records `more` before the sheet's.
+fn xls_with(more: &[u8], version: u16, sheet: u8, format: &[u8], cells: &[Vec<u8>]) -> Vec<u8> {
     let begins = |kind: u16| record(0x0809, &[&version.to_le_bytes(), &kind.to_le_bytes(), &[0; 4]]);
     let ends = record(0x000A, &[]);
     let name: &[u8] = if version == 0x0600 { b"\x01\0a" } else { b"\x01a" };
@@ -91,6 +100,7 @@ fn xls(version: u16, sheet: u8, format: &[u8], cells: &[Vec<u8>]) -> Vec<u8> {
             begins(0x0005),
             // Shift_JIS, where a text says no other encoding.
             record(0x0042, &[&932u16.to_le_bytes()]),
+            more.to_vec(),
             record(0x041E, &[&164u16.to_le_bytes(), format]),
             record(0x00E0, &[&0u16.to_le_bytes(), &164u16.to_le_bytes(), &[0; 16]]),
             record(0x0085, &[&sheet_at.to_le_bytes(), &[0, sheet], name]),
@@ -167,8 +177,8 @@ fn a_formula_without_a_result_is_read_as_it_is_written() {
     assert_eq!([table.cell(0, 0).text, table.cell(1, 0).text], ["2", "=A1*3"]);
 }
 
-// XlsxWriter, which pandas writes with, saves 0 for each result, or a text without letters where it is told to, and
-// asks Excel to work them out. EPPlus asks it too, of results it has worked out.
+// XlsxWriter, which pandas writes with, saves 0 for each result it is not given, and asks Excel to work them out. Apache
+// POI saves 0 too, unless it has calculated. EPPlus, which asks it as well, saves the results it has worked out alone.
 #[test]
 fn a_formula_not_calculated_yet_is_read_as_it_is_written() {
     let zeros = "<row r='1'><c><f>SUM(B1:C1)</f><v>0</v></c><c><v>0</v></c><c><v>5</v></c>
@@ -177,13 +187,18 @@ fn a_formula_not_calculated_yet_is_read_as_it_is_written() {
     let with_a_result = format!("{zeros}<row r='2'><c><f>C1*2</f><v>10</v></c></row>");
     let as_written = ["=SUM(B1:C1)", "0", "5", "=TODAY()", "", "=SORT(B1:C1)"];
     let results = ["0", "0", "5", "1900/1/0", "", "=SORT(B1:C1)"];
-    for (calculation, rows, shown) in [
-        ("<calcPr calcId='124519' fullCalcOnLoad='1'/>", zeros, as_written),
-        ("<calcPr calcId='191029'/>", zeros, results),
-        ("<calcPr fullCalcOnLoad='1'/>", with_a_result.as_str(), results),
+    let (excel, poi) = ("Microsoft Excel", "Apache POI");
+    let of_xlsxwriter = "<calcPr calcId='124519' fullCalcOnLoad='1'/>";
+    for (application, calculation, rows, shown) in [
+        (excel, of_xlsxwriter, zeros, as_written),
+        (excel, of_xlsxwriter, with_a_result.as_str(), as_written),
+        (excel, "<calcPr calcId='124519'/>", zeros, results),
+        (excel, "<x:calcPr fullCalcOnLoad='1'/>", zeros, results),
+        (poi, "", zeros, as_written),
+        (poi, "", with_a_result.as_str(), results),
     ] {
-        let (_, table) = sheet(&xlsx_with(calculation, &[], &[0, 14], rows), 0);
-        assert_eq!(row(&table, 0), shown, "{calculation}");
+        let (_, table) = sheet(&xlsx_by(application, calculation, &[], &[0, 14], rows), 0);
+        assert_eq!(row(&table, 0), shown, "{application} {calculation}");
     }
 }
 
@@ -199,6 +214,24 @@ fn a_formula_whose_result_is_an_empty_text_shows_nothing() {
     let (_, table) = sheet(&book, 0);
     assert_eq!(row(&table, 0), ["", "", "=1+1"]);
     assert_eq!(row(&table, 1), ["=A1", "済"]);
+}
+
+// xlwt, which pandas wrote xls files with, saves a text without letters for each result. Of another program, it is one.
+#[test]
+fn a_formula_of_an_xls_without_its_result_is_read_as_it_is_written() {
+    let result = [3u8, 0, 0, 0, 0, 0, 0xFF, 0xFF];
+    // `1+2`: two numbers, and what adds them.
+    let formula = record(
+        0x0006,
+        &[&[0; 6], &result, &[0; 6], &[7, 0, 0x1E, 1, 0, 0x1E, 2, 0, 0x03]],
+    );
+    let general = [&[7, 0, 0][..], b"General"].concat();
+    let user = record(0x005C, &[format!("{:112}", "None").as_bytes()]);
+    for (user, shown) in [(user, vec!["=1+2", "3"]), (Vec::new(), vec!["", "3"])] {
+        let three = record(0x0203, &[&[0, 0, 1, 0, 0, 0], &3f64.to_le_bytes()]);
+        let (_, table) = sheet(&xls_with(&user, 0x0600, 0, &general, &[formula.clone(), three]), 0);
+        assert_eq!(row(&table, 0), shown);
+    }
 }
 
 // Condition 3: calamine says these as Excel in English shows them.
