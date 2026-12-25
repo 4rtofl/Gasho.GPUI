@@ -432,13 +432,13 @@ pub fn SUBTLE_ON_GRAY() -> Rgba {
 /// [`FOREGROUND`] on a ground that is dark in every theme.
 #[allow(non_snake_case)]
 pub fn FOREGROUND_ON_DARK() -> Rgba {
-    FOREGROUND()
+    if is_light() { gpui::rgb(0xfafafa) } else { FOREGROUND() }
 }
 
 /// [`MUTED_FG`] on a ground that is dark in every theme.
 #[allow(non_snake_case)]
 pub fn MUTED_ON_DARK() -> Rgba {
-    MUTED_FG()
+    if is_light() { gpui::rgb(0xa1a1a1) } else { MUTED_FG() }
 }
 
 /// `--border`: white at 10%.
