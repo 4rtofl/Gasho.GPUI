@@ -115,11 +115,13 @@ fn a_zip_a_tar_gz_and_a_7z_are_listed_in_their_folders_with_how_many_files_and_h
     }
 }
 
-// Made where the clock is 5:45 ahead of UTC, by the `zip` of macOS and Linux.
+// Made where the clock is 5:45 ahead of UTC: by the `zip` of macOS and Linux, and by `ditto`, as the Finder does.
 #[test]
 fn a_zip_made_in_another_time_zone_says_when_its_file_was_changed_by_the_clock_here() {
-    let listing = listed("kathmandu.zip", &fixture("kathmandu.zip"));
-    assert_eq!(listing.rows[0].modified, Some(here(1_765_704_125)));
+    for name in ["kathmandu.zip", "ditto.zip"] {
+        let listing = listed(name, &fixture(name));
+        assert_eq!(listing.rows[0].modified, Some(here(1_765_704_125)), "{name}");
+    }
 
     // One that keeps only what the clock showed there says that.
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
@@ -340,6 +342,36 @@ fn a_file_with_holes_in_a_tar_gz_is_listed_and_taken_out_as_it_was() {
     holes[..4].copy_from_slice(b"head");
     holes[4096..4100].copy_from_slice(b"tail");
     assert_eq!(taken(&bytes, &listing, "holes.db"), Ok(holes));
+
+    // Its older ways, where the holes are told apart from the data: a file of the data alone is not given for it.
+    for name in ["holes-0.0.tar.gz", "holes-0.1.tar.gz"] {
+        let bytes = fixture(name);
+        let listing = listed(name, &bytes);
+        let last = seen(&listing).pop();
+        assert_eq!(last.as_deref(), Some("holes.db 41943040"), "{name}");
+        assert_eq!(listing.files, 1, "{name}");
+        assert_eq!(taken(&bytes, &listing, "holes.db"), Err(UNSUPPORTED), "{name}");
+    }
+}
+
+// `tar` keeps a file of two names once, and only says of the second what the first is.
+#[test]
+fn a_file_of_two_names_in_a_tar_gz_is_listed_and_taken_out_by_either() {
+    let mut tar = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
+    let mut header = tar::Header::new_ustar();
+    header.set_size(5);
+    tar.append_data(&mut header, "src/a.txt", &b"hello"[..]).unwrap();
+    for (name, of) in [("src/b.txt", "src/a.txt"), ("src/c.txt", "gone.txt")] {
+        let mut header = tar::Header::new_ustar();
+        header.set_entry_type(tar::EntryType::Link);
+        header.set_size(0);
+        tar.append_link(&mut header, name, of).unwrap();
+    }
+    let bytes = tar.into_inner().unwrap().finish().unwrap();
+    let listing = listed("a file of two names", &bytes);
+    assert_eq!(seen(&listing), ["src/", "  a.txt 5", "  b.txt 5", "  c.txt 0"]);
+    assert_eq!(taken(&bytes, &listing, "b.txt"), Ok(b"hello".to_vec()));
+    assert_eq!(taken(&bytes, &listing, "c.txt"), Err(NO_FILE));
 }
 
 #[test]

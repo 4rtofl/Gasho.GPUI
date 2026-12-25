@@ -179,7 +179,8 @@ fn a_text_is_told_by_its_bytes_and_any_other_file_is_not_read_as_one() {
 /// `tests/file_viewer.rs`.
 #[cfg(unix)]
 mod reading {
-    use std::process::Command;
+    use std::io::Read;
+    use std::process::{ChildStdout, Command};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
@@ -187,7 +188,7 @@ mod reading {
     use super::super::TOO_LARGE;
     use super::super::formats::{Contents, Format};
     use super::super::inner::InnerFile;
-    use super::super::reader::{Failure, READER, WITHIN, read};
+    use super::super::reader::{Failure, READER, WITHIN, read, take};
 
     fn sh(script: &str) -> Command {
         let mut command = Command::new("sh");
@@ -309,6 +310,26 @@ mod reading {
         let started = Instant::now();
         assert_eq!(opened("exec cat /dev/zero"), Err(TOO_LARGE.into()));
         assert!(started.elapsed() < WITHIN, "it was not read to its end");
+    }
+
+    // On a slow disk of the network, a small file is still being written when the process that gave it is long gone.
+    #[test]
+    fn what_is_slow_to_be_kept_is_waited_for_once_the_process_has_ended() {
+        let slow = |mut file: ChildStdout| {
+            std::thread::sleep(Duration::from_secs(6));
+            let mut text = String::new();
+            file.read_to_string(&mut text)
+                .map(|_| text)
+                .map_err(|error| error.to_string())
+        };
+        let kept = take(
+            sh("printf hello"),
+            Arc::new(Vec::new()),
+            slow,
+            WITHIN,
+            &AtomicBool::new(false),
+        );
+        assert_eq!(kept, Ok("hello".to_owned()));
     }
 
     // Condition 6 of #727: the name in the archive has no part in where the file goes. One over 50 MB is saved too.
