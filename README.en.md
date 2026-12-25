@@ -90,6 +90,7 @@ The desktop app connects to a Gasho server (`gasho-hub`) and `gasho-daemon` runn
 ```sh
 # 1. Install the Gasho server and generate a pairing code
 curl -fsSL https://gasho.4rtofl.org/hub/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
 gasho-hub pair
 
 # 2. Install gasho-daemon (replace <PAIRING_CODE> with the code above)

@@ -90,6 +90,7 @@ Gasho アプリは、同じマシンまたはリモートマシンで動く Gash
 ```sh
 # 1. Gasho サーバーをインストールして登録コードを発行
 curl -fsSL https://gasho.4rtofl.org/hub/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
 gasho-hub pair
 
 # 2. gasho-daemon をインストール（<登録コード> を上で発行したコードに置換）
