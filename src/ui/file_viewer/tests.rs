@@ -2901,6 +2901,13 @@ mod window {
         scroll(&root, cx, -5_000.);
         assert!(drawn(cx, "file-viewer-cell A1 1"));
 
+        // Pressed again in the list, it has them read again, as a sheet of Excel has.
+        READER.set(Some(million));
+        click(&root, cx, "file-viewer-database-table log 1,000,000 行");
+        assert!(!drawn(cx, "file-viewer-cut 読み取れなかった行があります。"));
+        scroll(&root, cx, 5_000.);
+        assert!(drawn(cx, "file-viewer-cell A5001 5001"));
+
         close(&root, cx);
         READER.set(Some(|| {
             sh(r#"cat > /dev/null
@@ -2923,11 +2930,12 @@ mod window {
     fn the_names_and_the_types_are_on_one_line_and_said_whole_where_they_are_cut() {
         let hub = hub(&[("app.db", "SQLite")]);
         let mut app = TestAppContext::single();
-        let (_, cx) = opened_database(&mut app, &hub, || {
+        let (root, cx) = opened_database(&mut app, &hub, || {
             sh(r#"cat > /dev/null
                 if [ "$PART" = 0 ]; then
                     printf '{"tables":{"tables":[{"name":"a\\nb","rows":0,"columns":['
-                    printf '{"name":"c","kind":"VARCHAR(255) CHARACTER SET\\nutf8mb4 COLLATE utf8mb4_bin"}]}],"wal":false}}'
+                    printf '{"name":"c","kind":"VARCHAR(255) CHARACTER SET\\nutf8mb4 COLLATE utf8mb4_bin"}]},'
+                    printf '{"name":"nameless","rows":3,"columns":[{"name":"","kind":"INTEGER"}]}],"wal":false}}'
                 else
                     printf '{"rows":{"rows":[],"widths":[],"merged":[],"cut":false}}'
                 fi"#)
@@ -2942,6 +2950,9 @@ mod window {
             let said = tooltip::said_over(cx, part).map(|(said, _)| said);
             assert_eq!(said.as_deref(), Some(whole));
         }
+        // SQLite takes a name of no letters too: the app crashed as it drew the table.
+        click(&root, cx, "file-viewer-database-table nameless 3 行");
+        assert!(drawn(cx, "file-viewer-heading A INTEGER"));
     }
 
     #[test]

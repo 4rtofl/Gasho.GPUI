@@ -302,6 +302,47 @@ mod tests {
         assert_eq!(first(&cx), "up", "all of it is read");
     }
 
+    // One far down a long table put in order takes seconds, and the table may be scrolled on in the meantime.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_part_long_in_reading_gives_way_to_those_in_view() {
+        let mut cx = gpui::TestAppContext::single();
+        let pane = cx.new(|_| {
+            let mut pane = pane();
+            pane.places = Rc::new(Places::of(&pane.table, 10_000, &[]));
+            pane
+        });
+        pane.update(&mut cx, |pane, cx| {
+            let mut reads = |scrolled: usize, long: bool| {
+                pane.scroll
+                    .set_offset(point(px(0.), px(-(scrolled as f32) * ROW_HEIGHT)));
+                if let Some(reading) = pane.parts.as_mut().and_then(|parts| parts.reading.as_mut()) {
+                    reading.long = long;
+                }
+                pane.read_in_view(cx);
+                pane.parts
+                    .as_ref()
+                    .and_then(|parts| parts.reading.as_ref())
+                    .map(|reading| reading.part)
+            };
+            assert_eq!(reads(0, false), Some(0));
+            assert_eq!(reads(5_500, false), Some(0), "it may be there in no time");
+            assert_eq!(reads(100, true), Some(0), "it is in view");
+            assert_eq!(reads(5_500, true), Some(5));
+            // The first of the rows in another order, which are shown from the top once they are there.
+            pane.sort_by(0, cx);
+            let reading = pane
+                .parts
+                .as_mut()
+                .and_then(|parts| parts.reading.as_mut())
+                .expect("they are read");
+            reading.long = true;
+            pane.read_in_view(cx);
+            let parts = pane.parts.as_ref().expect("it is read in parts");
+            assert_eq!(parts.reading.as_ref().map(|reading| reading.part), Some(0));
+        });
+    }
+
     // The tables take much memory together, and so do the rows of one that is scrolled through.
     #[cfg(target_os = "linux")]
     #[test]
