@@ -20,7 +20,7 @@ use super::card::{self, Card};
 use crate::ui::anim::set_motion_reduced;
 use crate::ui::parts::drawn;
 use crate::ui::tab_stops::session_tests::{self as keys, at, hub, press_and_let_go, redraw, tab_until};
-use crate::ui::{Root, Screen};
+use crate::ui::{Root, Route, Screen};
 
 const BEATS: &str = include_str!("../../../tests/fixtures/g2rusl/beats.g2");
 const CHECKLIST: &str = include_str!("../../../tests/fixtures/g2rusl/checklist.g2");
@@ -272,6 +272,45 @@ fn a_message_that_was_not_sent_gives_the_card_back() {
     answer(&root, cx, json!({"ok": false, "error": "忙しい"}));
     assert!(!the_card().is_sent());
     assert!(is_shown(cx, "g2-error"));
+    assert_eq!(the_card().error().as_deref(), Some("忙しい"));
+}
+
+// 完了の条件 3: with no answer, the message may have come there: it can be sent again, once the conversation was looked at.
+#[test]
+fn a_message_that_may_have_been_sent_is_said_to_be_so() {
+    const MAYBE: &str = "届いたかどうか分かりません。会話に出ていなければ、もう一度送ってください。";
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, CHOOSE);
+    click(&root, cx, "g2-plan-0");
+    let next = hub(&root, cx, &["session.input"]);
+    settle(&root, cx);
+    let send = |cx: &mut VisualTestContext| {
+        click(&root, cx, "g2-send");
+        next();
+        assert!(the_card().is_sent());
+    };
+    let said = |cx: &mut VisualTestContext, when: &str| {
+        settle(&root, cx);
+        assert!(!the_card().is_sent(), "{when}: it can be sent again");
+        assert_eq!(the_card().error().as_deref(), Some(MAYBE), "{when}");
+        assert!(is_shown(cx, "g2-error"));
+    };
+
+    send(cx);
+    root.update(cx, |root, cx| root.resends_lost(cx));
+    said(cx, "the connection lost");
+    // As gasho-hub says it of its working server.
+    for error in [
+        "working server から応答がありません。",
+        "working server との接続が切れました。",
+    ] {
+        send(cx);
+        answer(&root, cx, json!({"ok": false, "error": error}));
+        said(cx, error);
+    }
+    send(cx);
+    cx.executor().advance_clock(Duration::from_secs(161));
+    said(cx, "no answer");
 }
 
 // 完了の条件 3: the values go with the app, but not that it was sent, so that work is not started twice.
@@ -349,6 +388,138 @@ fn what_starts_work_is_pulled_to_its_end_or_sent_with_enter() {
     tab_until(&root, cx, |at| at.ends_with("g2-send"));
     press_and_let_go(&root, cx, "enter");
     assert_eq!(next()["text"], "3 台で始めてください。");
+}
+
+/// A conversation of two turns shown by pages, on the page of the card of `source`, the first.
+fn paged<'a>(app: &'a mut TestAppContext, source: &str) -> (Entity<Root>, &'a mut VisualTestContext) {
+    let said = |uuid: &str, role: &str, text: &str| json!({"uuid": uuid, "role": role, "blocks": [{"type": "text", "text": text}]});
+    let (root, cx) = entries(
+        app,
+        json!([
+            asked(),
+            reply("a1", source),
+            said("u2", "user", "続けて"),
+            said("a2", "assistant", "終わりました。")
+        ]),
+    );
+    root.update(cx, |root, _| {
+        let transcript = &mut root.detail_mut().expect("open").transcript;
+        transcript.turns = serde_json::from_value(json!([
+            {"index": 0, "uuid": "u1", "prompt": "見せて", "endTs": "2026-12-13T03:10:00Z"},
+            {"index": 2, "uuid": "u2", "prompt": "続けて", "endTs": "2026-12-13T03:40:00Z"}
+        ]))
+        .expect("turns");
+    });
+    page(&root, cx, 0);
+    (root, cx)
+}
+
+/// Shows the page `at`: the card is on the first alone.
+fn page(root: &Entity<Root>, cx: &mut VisualTestContext, at: usize) {
+    root.update(cx, |root, cx| root.go_page(at, cx));
+    settle(root, cx);
+    assert!(is_shown(cx, "session-page"));
+    assert_eq!(is_shown(cx, "g2-card"), at == 0, "the page {at}");
+}
+
+// 完了の条件 5: a mouse let go where the window does not hear of it lets the handle go, wherever the mouse is by then.
+#[test]
+fn what_is_let_go_unheard_goes_back_and_starts_nothing() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, STARTS);
+    let _hub = hub(&root, cx, &["session.input"]);
+    settle(&root, cx);
+    let (from, way) = handle(cx);
+    let to = |part: f32| point(from.x + way * part, from.y);
+    for part in [0.3, 0.97] {
+        cx.simulate_mouse_move(from, None, Modifiers::none());
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(to(part), MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(to(0.98), None, Modifiers::none());
+        settle(&root, cx);
+        assert!(!the_card().is_sent(), "pulled to {part}");
+        for _ in 0..60 {
+            frame(cx, 16);
+        }
+    }
+    pull(&root, cx, 0.97);
+    assert!(the_card().is_sent(), "it is pulled again");
+}
+
+// 完了の条件 5: what is held as the page is turned is let go, and starts nothing as the page is shown again.
+#[test]
+fn what_is_held_as_the_page_is_turned_is_let_go() {
+    // Both can be moved with a finger, and what one was held by does not move the other.
+    const BOTH: &str = r#"state many = 1
+<Card title="始める">
+  <Slider bind={many} label="台数" min={1} max={5} step={1} />
+  <Send text={`${many} 台で始めてください。`} starts>始める</Send>
+</Card>"#;
+    let mut app = TestAppContext::single();
+    let (root, cx) = paged(&mut app, BOTH);
+    // The pages turn at once: the card is where it was.
+    cx.update(|_, cx| set_motion_reduced(cx, true));
+    let _hub = hub(&root, cx, &["session.input"]);
+    page(&root, cx, 0);
+    let (from, way) = handle(cx);
+    let to = |part: f32| point(from.x + way * part, from.y);
+
+    cx.simulate_mouse_move(from, None, Modifiers::none());
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(to(0.3), MouseButton::Left, Modifiers::none());
+    page(&root, cx, 1);
+    cx.simulate_mouse_up(to(0.3), MouseButton::Left, Modifiers::none());
+    page(&root, cx, 0);
+    for button in [None, Some(MouseButton::Left)] {
+        cx.simulate_mouse_move(to(0.98), button, Modifiers::none());
+        settle(&root, cx);
+        assert!(!the_card().is_sent(), "the mouse, {button:?}");
+    }
+    cx.simulate_mouse_up(to(0.98), MouseButton::Left, Modifiers::none());
+    settle(&root, cx);
+    assert!(!the_card().is_sent(), "the mouse let go of something else");
+
+    let touch = |cx: &mut VisualTestContext, phase: TouchPhase, position: Point<Pixels>| {
+        cx.simulate_event(TouchEvent {
+            id: TouchId(1),
+            phase,
+            position,
+            predicted_position: None,
+            force: None,
+        });
+    };
+    let slider = shown(cx, "g2-slider-many");
+    // At its first value, which is at its left end.
+    let thumb = point(slider.left() + px(2.), slider.center().y);
+    for (held, moved, by) in [(from, thumb, slider.size.width), (thumb, from, way * 0.5)] {
+        touch(cx, TouchPhase::Started, held);
+        touch(cx, TouchPhase::Moved, held + point(px(20.), px(0.)));
+        page(&root, cx, 1);
+        touch(cx, TouchPhase::Ended, held + point(px(20.), px(0.)));
+        page(&root, cx, 0);
+        let before = the_card().state_json()["many"].clone();
+        finger(&root, cx, moved, point(by, px(0.)), TouchPhase::Ended);
+        assert!(
+            !the_card().is_sent(),
+            "a finger put down at {held:?} and then at {moved:?}"
+        );
+        if moved == from {
+            assert_eq!(the_card().state_json()["many"], before, "the slider is not held");
+        } else {
+            assert_eq!(the_card().state_json()["many"], json!(5), "the slider alone moved");
+            // Back at its left end, where the next finger takes it.
+            finger(
+                &root,
+                cx,
+                point(slider.right() - px(2.), thumb.y),
+                point(-by, px(0.)),
+                TouchPhase::Ended,
+            );
+            assert_eq!(the_card().state_json()["many"], json!(1));
+        }
+    }
+    finger(&root, cx, from, point(way * 0.97, px(0.)), TouchPhase::Ended);
+    assert!(the_card().is_sent(), "the handle is taken again");
 }
 
 /// A finger put down at `from`, moved by `by`, and lifted, or taken by the system (`Cancelled`), as `end` says.
@@ -715,23 +886,45 @@ fn a_clock_goes_on_only_while_the_card_is_seen_in_the_window_at_the_front() {
     let ahead = clock("day") - behind;
     assert!(ahead > 0. && ahead <= 3.01, "goes on from where it was: {ahead}");
 
-    // Out of sight, under the window.
-    let card = the_card();
-    root.update(cx, |root, _| {
-        root.detail_ref()
-            .expect("open")
-            .paging
-            .scroll
-            .set_offset(point(px(0.), px(0.)));
-    });
-    cx.simulate_resize(size(px(1400.), px(120.)));
-    settle(&root, cx);
-    if !card.is_seen() {
+    drop(root);
+
+    // Scrolled out of sight, and seen again.
+    let mut app = TestAppContext::single();
+    let (root, cx) = among_much(&mut app, SUN);
+    let stands = |cx: &mut VisualTestContext, how: &str| {
+        assert!(!the_card().is_seen(), "{how}");
         let hidden = clock("day");
         frame(cx, 50);
         frame(cx, 50);
-        assert_eq!(clock("day"), hidden, "out of sight");
-    }
+        assert_eq!(clock("day"), hidden, "{how}");
+    };
+    let goes = |cx: &mut VisualTestContext, how: &str| {
+        frame(cx, 50);
+        assert!(the_card().is_seen(), "{how}");
+        let before = clock("day");
+        frame(cx, 50);
+        assert!(clock("day") > before, "{how}");
+    };
+    bring(&root, cx, "g2-title", px(400.));
+    goes(cx, "scrolled to");
+    root.read_with(cx, |root, _| {
+        let scroll = &root.detail_ref().expect("open").scroll;
+        scroll.set_offset(point(px(0.), px(0.)));
+    });
+    settle(&root, cx);
+    stands(cx, "scrolled away");
+    bring(&root, cx, "g2-title", px(400.));
+    goes(cx, "scrolled back to");
+    drop(root);
+
+    // On a page that is not shown, and shown again.
+    let mut app = TestAppContext::single();
+    let (root, cx) = paged(&mut app, SUN);
+    goes(cx, "on the page shown");
+    page(&root, cx, 1);
+    stands(cx, "on another page");
+    page(&root, cx, 0);
+    goes(cx, "on the page shown again");
 }
 
 // 完了の条件 8
@@ -822,6 +1015,77 @@ fn a_pull_request_is_read_while_it_is_seen_and_what_it_says_changes_the_card() {
     settle(&root, cx);
     assert!(is_shown(cx, "g2-live"));
     assert!(words().contains("CI が落ちました"));
+}
+
+// 完了の条件 10: read while it is seen, and no more: not on a page that was turned, nor behind another screen.
+#[test]
+fn a_pull_request_is_not_read_while_the_card_is_not_seen() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = paged(&mut app, LIVE);
+    // Whether it was asked for in the next minutes.
+    let asks = |cx: &mut VisualTestContext| {
+        let before = the_card().asked_at();
+        for _ in 0..3 {
+            cx.executor().advance_clock(Duration::from_secs(61));
+            settle(&root, cx);
+        }
+        the_card().asked_at() != before
+    };
+    assert!(asks(cx), "seen");
+    page(&root, cx, 1);
+    assert!(!asks(cx), "on another page");
+    page(&root, cx, 0);
+    assert!(asks(cx), "seen again");
+    root.update(cx, |root, cx| {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        live.route = Route::Plugins;
+        cx.notify();
+    });
+    settle(&root, cx);
+    assert!(!is_shown(cx, "g2-card"));
+    assert!(!asks(cx), "behind another screen");
+}
+
+// What a drawing has out of its frame is not drawn over what is around it.
+#[test]
+fn a_drawing_is_cut_at_its_frame() {
+    // Its shapes go over the title and the slider.
+    const OUT: &str = r##"state many = 3
+<Card title="はみ出す">
+  <Canvas width={400} height={100} label="枠の外まで">
+    <Rect x={-300} y={-300} w={1000} h={1000} fill="#123456" />
+  </Canvas>
+  <Slider bind={many} label="数" min={1} max={5} step={1} />
+</Card>"##;
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, OUT);
+    for width in [500., 1400.] {
+        wide(&root, cx, width);
+        frame(cx, 16);
+        let frame = shown(cx, "g2-picture").dilate(px(1.));
+        let (scale, quads) = cx.update(|window, _| (window.scale_factor(), window.painted_quads()));
+        let own = gpui::Hsla::from(gpui::rgb(0x123456));
+        let painted: Vec<_> = (quads.into_iter())
+            .filter(|quad| quad.background.as_solid() == Some(own))
+            .map(|quad| {
+                quad.bounds
+                    .intersect(&quad.content_mask.bounds)
+                    .map(|at| px(at.0 / scale))
+            })
+            .collect();
+        assert!(!painted.is_empty(), "{width}: it is drawn");
+        for part in painted {
+            assert!(
+                part.left() >= frame.left()
+                    && part.right() <= frame.right()
+                    && part.top() >= frame.top()
+                    && part.bottom() <= frame.bottom(),
+                "{width}: {part:?} in {frame:?}"
+            );
+        }
+    }
 }
 
 // 完了の条件 10: the session's own state and steps.

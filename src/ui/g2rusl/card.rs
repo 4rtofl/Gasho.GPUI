@@ -523,6 +523,11 @@ pub(super) mod seen {
             self.seen.get()
         }
 
+        /// When its pull requests were asked for last.
+        pub(in crate::ui::g2rusl) fn asked_at(&self) -> Option<Instant> {
+            self.live.asked_at.get()
+        }
+
         pub(in crate::ui::g2rusl) fn tree_json(&self) -> String {
             serde_json::to_string(&*self.tree()).expect("a tree")
         }
