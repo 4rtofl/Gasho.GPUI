@@ -57,7 +57,7 @@ enum State {
 
 /// What the card says of a [`State`], and its button.
 struct Card {
-    note: Option<(Tone, String)>,
+    note: Option<CardNote>,
     action: Option<Action>,
     /// How much of the new version is downloaded (0 to 1): a bar over the note.
     done: Option<f32>,
@@ -89,17 +89,25 @@ impl Action {
 impl State {
     /// `unsaved`: a file's changes are not saved, which opening the new version loses.
     fn card(&self, unsaved: bool) -> Card {
+        let said = |tone, text| {
+            Some(CardNote {
+                tone,
+                text,
+                detail: None,
+                command: None,
+            })
+        };
         let (note, action, done) = match self {
             Self::Quiet => (None, None, None),
             Self::Back(back) => (
-                Some((Tone::Warn, back_text(back))),
+                said(Tone::Warn, back_text(back)),
                 Version::parse(&back.version).map(Action::Release),
                 None,
             ),
             Self::Offered(Offer { version, how }) => match how {
                 How::Replace(_) => (None, Some(Action::Update(*version)), None),
                 How::ByHand(why) => (
-                    Some((Tone::Muted, by_hand_text(*version, *why))),
+                    said(Tone::Muted, by_hand_text(*version, *why)),
                     Some(Action::Release(*version)),
                     None,
                 ),
@@ -113,7 +121,7 @@ impl State {
                     }
                     Step::Checking => (format!("{version} を確かめています…"), 1.),
                 };
-                (Some((Tone::Muted, text)), None, Some(done))
+                (said(Tone::Muted, text), None, Some(done))
             }
             Self::Waiting(Offer { version, .. }, _) => {
                 let lost = if unsaved {
@@ -122,14 +130,24 @@ impl State {
                     "書きかけの文は"
                 };
                 let text = format!("{version} の準備ができました。開き直すと、{lost}消えます。");
-                (Some((Tone::Warn, text)), Some(Action::Leave), None)
+                (said(Tone::Warn, text), Some(Action::Leave), None)
             }
-            Self::Leaving(version) => (Some((Tone::Muted, format!("{version} で開き直します…"))), None, None),
-            Self::Failed(Offer { version, .. }, why) => (
-                Some((Tone::Error, format!("{version} に更新できませんでした。{why}"))),
-                Some(Action::Retry),
-                None,
-            ),
+            Self::Leaving(version) => (said(Tone::Muted, format!("{version} で開き直します…")), None, None),
+            Self::Failed(Offer { version, .. }, why) => {
+                // What the system said of it comes after a colon ([`self_update::Error`]): under the sentence.
+                let (why, detail) = match why.split_once(": ") {
+                    Some((why, detail)) => (why, Some(detail.to_owned())),
+                    None => (why.as_str(), None),
+                };
+                let why = why.trim_end_matches('。');
+                let note = CardNote {
+                    tone: Tone::Error,
+                    text: format!("{version} に更新できませんでした。{why}。"),
+                    detail,
+                    command: None,
+                };
+                (Some(note), Some(Action::Retry), None)
+            }
         };
         Card { note, action, done }
     }
@@ -360,12 +378,7 @@ impl Root {
         let Card { note, action, done } = self.updates.state.card(self.unsaved_files(cx));
         AppUpdate {
             part: self.updates.part(),
-            note: note.map(|(tone, text)| CardNote {
-                tone,
-                text,
-                detail: None,
-                command: None,
-            }),
+            note,
             action: action.map(|action| self.app_update_button(action, cx)),
             done,
         }

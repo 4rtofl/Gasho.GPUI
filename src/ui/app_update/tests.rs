@@ -144,7 +144,10 @@ fn state(root: &Entity<Root>, cx: &VisualTestContext) -> &'static str {
 /// What the card's note says, how it looks, and the button beside it.
 fn card(state: &State) -> (Option<(Tone, String)>, Option<String>) {
     let Card { note, action, .. } = state.card(false);
-    (note, action.map(|action| action.label()))
+    (
+        note.map(|note| (note.tone, note.text)),
+        action.map(|action| action.label()),
+    )
 }
 
 const BUTTONS: [&str; 4] = ["app-update", "app-retry", "app-release", "app-leave"];
@@ -358,8 +361,19 @@ fn an_app_that_cannot_replace_itself_has_the_release_to_open_and_says_how() {
 // 完了の条件 7.
 #[test]
 fn a_failed_download_is_told_with_why_and_can_be_tried_again() {
+    let failed = |why: &str| State::Failed(offer(None), why.into());
+    let cut = failed("ダウンロードが途中で切れました: Peer disconnected");
     assert_eq!(
-        card(&State::Failed(offer(None), "ダウンロードが途中で切れました。".into())),
+        cut.card(false).note.unwrap().detail.as_deref(),
+        Some("Peer disconnected")
+    );
+    let busy = "ほかの更新が進んでいます。終わるまで待ってください。";
+    assert_eq!(
+        card(&failed(busy)).0.unwrap().1,
+        format!("999.0.0 に更新できませんでした。{busy}")
+    );
+    assert_eq!(
+        card(&cut),
         (
             Some((
                 Tone::Error,
@@ -521,7 +535,8 @@ fn an_update_waits_for_the_person_while_something_is_written() {
         let says = |unsaved| {
             let Card { note, action, .. } = root.updates.state.card(unsaved);
             assert_eq!(action.unwrap().label(), "開き直す");
-            note.unwrap()
+            let note = note.unwrap();
+            (note.tone, note.text)
         };
         assert_eq!(
             says(false),
