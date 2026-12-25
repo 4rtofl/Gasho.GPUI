@@ -2,11 +2,14 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! What a TIFF says of its images: how many of them are pages, and, for gpui, how large the first is, which is the one
-//! drawn, and what its pixels are of.
+//! What a TIFF says of its images: how many of them are pages, and, for gpui, whether it reads the first, which is the one
+//! drawn, as it is.
 
 use std::collections::HashSet;
 use std::ops::Range;
+
+#[cfg(not(target_os = "macos"))]
+use super::pixels::{MAX_PIXELS, MAX_SIDE};
 
 /// `NewSubfileType`: what an image of the file is.
 const KIND: usize = 254;
@@ -76,16 +79,22 @@ impl<'a> Tiff<'a> {
         .take(MAX_IMAGES)
     }
 
-    /// How many numbers the tag `name` has, of the image whose tags are at `tags`, and the first of them.
+    /// How many numbers the tag `name` has, of the image whose tags are at `tags`, and the first of them. Of a tag that is
+    /// there more than once, the last that is of numbers, as gpui takes it.
     fn tag(&self, tags: &Range<usize>, name: usize) -> Option<(usize, usize)> {
-        let tag = (tags.clone().step_by(self.entry()).take(MAX_TAGS)).find(|&tag| self.number(tag, 2) == Some(name))?;
-        let size = match self.number(tag + 2, 2)? {
-            1 => 1,
-            3 => 2,
-            4 => 4,
-            16 => 8,
-            _ => return None,
+        let named = |tag: usize| {
+            let size = match self.number(tag + 2, 2)? {
+                1 => 1,
+                3 => 2,
+                4 | 13 => 4,
+                16 | 18 => 8,
+                _ => return None,
+            };
+            (self.number(tag, 2)? == name).then_some((tag, size))
         };
+        let (tag, size) = (tags.clone().step_by(self.entry()).take(MAX_TAGS))
+            .rev()
+            .find_map(named)?;
         let value = if self.big { 12 } else { 8 };
         let count = self.number(tag + 4, value - 4)?;
         // They are in the tag, or it says where they are when they do not fit in it.
@@ -107,51 +116,59 @@ pub(super) fn pages(bytes: &[u8]) -> usize {
     Tiff::of(bytes).map_or(0, count).max(1)
 }
 
-/// How wide and how high the first image is.
+/// Whether gpui reads the first image as it is, and leaves its colors multiplied by their alpha; or why it does not.
 #[cfg(not(target_os = "macos"))]
-pub(super) fn size(bytes: &[u8]) -> Option<(usize, usize)> {
+pub(super) fn left_multiplied(bytes: &[u8]) -> Result<bool, String> {
     const HEIGHT: usize = 257;
-
-    let tiff = Tiff::of(bytes)?;
-    let tags = tiff.images().next()?;
-    Some((tiff.tag(&tags, WIDTH)?.1, tiff.tag(&tags, HEIGHT)?.1))
-}
-
-/// What a pixel of the first image is of, as far as gpui does not mind it.
-#[cfg(not(target_os = "macos"))]
-pub(super) struct Samples {
-    /// How many bytes they take.
-    pub bytes: usize,
-    /// Whether the colors are multiplied by their alpha.
-    pub multiplied: bool,
-    /// Whether gpui mixes up the pixels: they have samples that it leaves out, and either each is written as how it
-    /// differs from the one before, which gpui then does not find, or they are in tiles side by side, which gpui then
-    /// writes over each other.
-    pub mixed: bool,
-}
-
-#[cfg(not(target_os = "macos"))]
-pub(super) fn samples(bytes: &[u8]) -> Option<Samples> {
     const BITS: usize = 258;
+    const COMPRESSION: usize = 259;
+    const JPEG: usize = 7;
+    /// `FillOrder`: 2 where the bits of each byte are the other way round, but in a JPEG.
+    const FILL_ORDER: usize = 266;
     const SAMPLES: usize = 277;
     /// `PlanarConfiguration`: whether the samples of each kind are together (2), apart from the others.
     const PLANAR: usize = 284;
-    const TILE_WIDTH: usize = 322;
     /// 1 where each is written as it is.
     const PREDICTOR: usize = 317;
+    const TILE_WIDTH: usize = 322;
+    const TILE_HEIGHT: usize = 323;
     /// `ExtraSamples`: of each sample that is no color, whether it is an alpha that the colors are multiplied by (1), one
     /// they are not (2), or anything else (0).
     const EXTRA: usize = 338;
 
-    let tiff = Tiff::of(bytes)?;
-    let tags = tiff.images().next()?;
-    let one = |name| tiff.tag(&tags, name).map_or(1, |(_, first)| first);
+    let tiff = Tiff::of(bytes).ok_or("it is no TIFF")?;
+    let tags = tiff.images().next().ok_or("it has no image")?;
+    if tags.len() > MAX_TAGS * tiff.entry() {
+        return Err("it has too many tags".into());
+    }
+    let number = |name| tiff.tag(&tags, name).map(|(_, first)| first);
+    let one = |name| number(name).unwrap_or(1);
+    let (width, height) = number(WIDTH).zip(number(HEIGHT)).ok_or("it does not say its size")?;
+    let tile = (number(TILE_WIDTH).unwrap_or(0), number(TILE_HEIGHT).unwrap_or(0));
+    let samples = one(SAMPLES);
+
+    // gpui makes room for all of it before it reads any, however large a broken file says it is, and then for its pixels,
+    // of 4 bytes each. So it does for a line of a tile, which may be wider than the image.
+    let line = width.max(tile.0);
+    let pixel = samples.saturating_mul(one(BITS).div_ceil(8)).max(4);
+    if line.max(height) > MAX_SIDE || line.saturating_mul(height).saturating_mul(pixel) > MAX_PIXELS * 4 {
+        return Err(format!("its size is {width} × {height}, its tiles' width {}", tile.0));
+    }
+    if one(FILL_ORDER) == 2 && one(COMPRESSION) != JPEG {
+        return Err("gpui takes its bits the wrong way round".into());
+    }
+    let together = one(PLANAR) == 2 && samples > 1;
+    // It takes only the lowest tiles of the first kind to end with the image, and panics at those of the last.
+    if together && tile.1 != 0 && !height.is_multiple_of(tile.1) {
+        return Err("gpui does not find where its tiles end".into());
+    }
+    // It mixes up the pixels where they have samples that it leaves out, and either each is written as how it differs from
+    // the one before, which it then does not find, or they are in tiles side by side, which it writes over each other.
     let (extra, alpha) = tiff.tag(&tags, EXTRA).unwrap_or_default();
-    let tiled = (tiff.tag(&tags, TILE_WIDTH)).is_some_and(|(_, tile)| tile < one(WIDTH));
-    let left_out = one(PLANAR) != 2 && extra > usize::from(matches!(alpha, 1 | 2));
-    Some(Samples {
-        bytes: one(SAMPLES).saturating_mul(one(BITS).div_ceil(8)),
-        multiplied: alpha == 1,
-        mixed: left_out && (tiled || one(PREDICTOR) != 1),
-    })
+    let left_out = !together && extra > usize::from(matches!(alpha, 1 | 2));
+    let side_by_side = tile.0 != 0 && tile.0 < width;
+    if left_out && (side_by_side || one(PREDICTOR) != 1) {
+        return Err("gpui mixes up its samples".into());
+    }
+    Ok(alpha == 1)
 }

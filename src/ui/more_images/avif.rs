@@ -42,19 +42,21 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Pixels, String> {
             return Err(format!("it has {} of {columns} × {rows} tiles", file.grid_tile_count()));
         }
         let first = Frame::decode(&file.tile_data(0).map_err(said)?)?;
+        let (width, height) = (first.width, first.height);
         let whole = |size: u32, tile: usize, tiles: usize| if size == 0 { tile * tiles } else { size as usize };
         let mut pixels = Pixels::new(
-            whole(grid.output_width, first.width, columns),
-            whole(grid.output_height, first.height, rows),
+            whole(grid.output_width, width, columns),
+            whole(grid.output_height, height, rows),
         )?;
-        for tile in 0..columns * rows {
-            let at = (tile % columns * first.width, tile / columns * first.height);
+        first.paint(coding, &mut pixels, (0, 0))?;
+        for tile in 1..columns * rows {
+            let at = (tile % columns * width, tile / columns * height);
             // A broken file may have any number of them out of the picture.
             if at.0 >= pixels.width || at.1 >= pixels.height {
                 continue;
             }
             let frame = Frame::decode(&file.tile_data(tile).map_err(said)?)?;
-            if (frame.width, frame.height) != (first.width, first.height) {
+            if (frame.width, frame.height) != (width, height) {
                 return Err("its tiles are not all of one size".into());
             }
             frame.paint(coding, &mut pixels, at)?;

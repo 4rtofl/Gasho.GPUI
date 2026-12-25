@@ -25,8 +25,6 @@ use gasho_gpui::http::Agent;
 use gasho_gpui::hub;
 use gpui::{Image, ImageFormat, RenderImage, SvgRenderer};
 use image::{Frame, RgbaImage};
-#[cfg(not(target_os = "macos"))]
-use pixels::MAX_SIDE;
 use pixels::Pixels;
 
 use super::MediaEntry;
@@ -153,23 +151,9 @@ fn draw(kind: Kind, bytes: &[u8], svg: &SvgRenderer) -> Result<Arc<RenderImage>,
             };
             #[cfg(not(target_os = "macos"))]
             let (image, full) = {
-                let (width, height) = tiff::size(bytes).ok_or("it has no image")?;
-                let samples = tiff::samples(bytes).ok_or("it has no image")?;
-                // gpui makes room for all of it before it reads any, however large a broken file says it is, and then for
-                // its pixels, of 4 bytes each.
-                let room = width.saturating_mul(height).saturating_mul(samples.bytes.max(4));
-                if width.max(height) > MAX_SIDE || room > pixels::MAX_PIXELS * 4 {
-                    return Err(format!("its size is {width} × {height}"));
-                }
-                if samples.mixed {
-                    return Err("gpui mixes up its samples".into());
-                }
+                let multiplied = tiff::left_multiplied(bytes)?;
                 let image = by_gpui(ImageFormat::Tiff, bytes.to_vec())?;
-                let image = if samples.multiplied {
-                    unmultiplied(&image)?
-                } else {
-                    image
-                };
+                let image = if multiplied { unmultiplied(&image)? } else { image };
                 (image, None)
             };
             keep_note(&image, tiff::pages(bytes), full);
