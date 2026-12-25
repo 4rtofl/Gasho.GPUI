@@ -160,6 +160,10 @@ pub(in crate::ui) fn image_note(_: &Arc<RenderImage>) -> Option<String> {
     None
 }
 
+pub(in crate::ui) fn panel_file(file: FileContent) -> FileContent {
+    file
+}
+
 /// The image the file panel shows of `file`: an image not every screen draws is a file that is not text.
 pub(in crate::ui) fn panel_image(file: &FileContent) -> Option<FileImage> {
     file.image.clone()

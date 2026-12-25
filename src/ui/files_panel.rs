@@ -497,6 +497,7 @@ impl Root {
     }
 
     pub(super) fn panel_file_received(&mut self, file: FileContent, cx: &mut Context<Self>) {
+        let file = trial::panel_file(file);
         let image = trial::panel_image(&file);
         let old = self.files.file.as_ref().filter(|_| self.files.image.is_some());
         let drawn = old.is_some_and(|old| trial::same_picture(old, &file));
@@ -611,10 +612,8 @@ impl Root {
                 .is_some_and(|focus| focus.is_focused(window))
     }
 
-    /// Whether the panel's image has the keys. One that turned out to be a text is not drawn as an image, and has none.
     pub(super) fn panel_image_focused(&self, window: &Window) -> bool {
         matches!(&self.panel, SidePanel::File { path } if is_previewed_image(path))
-            && self.files.file.as_ref().is_none_or(|file| file.text.is_none())
             && self
                 .files
                 .image_focus
@@ -2010,8 +2009,7 @@ fn file_view(
     stage: f32,
     cx: &Context<Root>,
 ) -> AnyElement {
-    // One that is a text is shown as that.
-    if is_previewed_image(path) && file.text.is_none() {
+    if is_previewed_image(path) {
         let notice = if let Some(why) = trial::no_panel_image(path, file) {
             Some(why)
         } else if files.image.is_some() {

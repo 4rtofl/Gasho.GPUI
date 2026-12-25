@@ -175,22 +175,30 @@ pub(in crate::ui) fn image_note(image: &Arc<RenderImage>) -> Option<String> {
     more_images::note(image)
 }
 
-/// The image the file panel shows of `file`, one not every screen draws too, unless that is a text: what Git LFS leaves in
-/// the place of a file it did not get is one.
-pub(in crate::ui) fn panel_image(file: &FileContent) -> Option<FileImage> {
-    image_of(file).cloned()
+/// `file` as the file panel keeps it. A TIFF or a HEIC that is a text, as what Git LFS leaves in the place of one it did not
+/// get, is an image that cannot be read, as a PNG that is one: gasho-daemon gives the text of these alone.
+pub(in crate::ui) fn panel_file(mut file: FileContent) -> FileContent {
+    if is_more_image(&file.path) {
+        file.text = None;
+    }
+    file
 }
 
-fn image_of(file: &FileContent) -> Option<&FileImage> {
-    let other = file.other_image.as_ref().filter(|_| file.text.is_none());
-    file.image.as_ref().or(other)
+/// The image the file panel shows of `file`, one not every screen draws too.
+pub(in crate::ui) fn panel_image(file: &FileContent) -> Option<FileImage> {
+    file.image.as_ref().or(file.other_image.as_ref()).cloned()
+}
+
+/// Whether [`panel_image`] gives one, whose data is not to be copied as the panel is drawn.
+fn has_image(file: &FileContent) -> bool {
+    file.image.is_some() || file.other_image.is_some()
 }
 
 /// Why the file panel has no image of `file`, at `path`, for what this app or its gasho-daemon does not do: one from before
 /// 4rtofl/Gasho.Daemon#377 says of a TIFF and a HEIC what it says of any file that is not text.
 pub(in crate::ui) fn no_panel_image(path: &str, file: &FileContent) -> Option<String> {
     const MOST: u64 = 5 * 1024 * 1024;
-    if image_of(file).is_some() || !is_more_image(path) {
+    if has_image(file) || !is_more_image(path) {
         return None;
     }
     if let Some(MediaEntry::Unsupported(mime)) = never_drawn(path) {
@@ -203,7 +211,7 @@ pub(in crate::ui) fn no_panel_image(path: &str, file: &FileContent) -> Option<St
 
 /// Whether the picture of the file panel stays as `new` comes in the place of `old`: it is the same image.
 pub(in crate::ui) fn same_picture(old: &FileContent, new: &FileContent) -> bool {
-    image_of(new).is_some() && old.path == new.path && old.hash.is_some() && old.hash == new.hash
+    has_image(new) && old.path == new.path && old.hash.is_some() && old.hash == new.hash
 }
 
 /// The image at `path`, read through gasho-hub's `/media/`, as far as its format is one this app draws.
