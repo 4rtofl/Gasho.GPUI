@@ -34,6 +34,9 @@ const MAX_FILE: u64 = 64 * 1024 * 1024;
 const MAX_PICTURES: usize = 40 * 1024 * 1024;
 /// How long the pictures of a chapter are read, of the time the process is given: the text is not lost for them.
 const PICTURES_WITHIN: Duration = Duration::from_secs(20);
+/// How many pictures of a chapter may take too long before no other is read: each is still being read then, with all it
+/// takes of the memory the process is given.
+const MAX_LATE: usize = 2;
 
 const BROKEN: &str = "ファイルを開けませんでした。壊れているか、EPUB のファイルではありません。";
 const DRM: &str = "この電子書籍には DRM が付いているので、開けません。DRM は、コピーを防ぐ仕組みです。";
@@ -557,6 +560,9 @@ struct Album<'a> {
     room: usize,
     /// Whether there was no time or no room for some.
     is_short: bool,
+    /// How many there are, and how many took too long.
+    count: usize,
+    late: usize,
     /// Which of the chapter's images each is.
     numbers: HashMap<Source, Option<usize>>,
 }
@@ -584,6 +590,8 @@ impl<'a> Album<'a> {
             within,
             room,
             is_short: false,
+            count: sources.len(),
+            late: 0,
             numbers: HashMap::new(),
         }
     }
@@ -594,11 +602,14 @@ impl<'a> Album<'a> {
             return *number;
         }
         let left = self.within.saturating_sub(self.started.elapsed());
-        let image = if left.is_zero() {
+        let image = if left.is_zero() || self.late == MAX_LATE {
             self.is_short = true;
             None
         } else {
-            self.drawable(source).and_then(|bytes| self.picture(bytes, left / 2))
+            // One that takes long, as an SVG can, leaves some to those after it.
+            let is_last = self.numbers.len() + 1 == self.count;
+            let within = if is_last { left } else { left / 2 };
+            self.drawable(source).and_then(|bytes| self.picture(bytes, within))
         };
         let number = image.and_then(|image| {
             let Some(room) = self.room.checked_sub(image.data.len()) else {
@@ -613,16 +624,17 @@ impl<'a> Album<'a> {
         number
     }
 
-    /// The picture `bytes`, read `within` that time: half of what is left, so that one that takes long, as an SVG can,
-    /// leaves some to those after it.
+    /// The picture `bytes`, read `within` that time.
     fn picture(&mut self, bytes: Vec<u8>, within: Duration) -> Option<Image> {
         let widest = self.widest;
         match picture::in_time(within, move || picture::read(&bytes, widest)) {
             Ok(image) => image,
-            Err(why) => {
-                self.is_short |= why == RecvTimeoutError::Timeout;
+            Err(RecvTimeoutError::Timeout) => {
+                self.is_short = true;
+                self.late += 1;
                 None
             }
+            Err(RecvTimeoutError::Disconnected) => None,
         }
     }
 

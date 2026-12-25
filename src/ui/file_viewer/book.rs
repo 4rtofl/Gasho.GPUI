@@ -43,7 +43,7 @@ use super::text::scroll_by;
 use super::{FileViewer, NOT_SHOWN, Stage, WIDE};
 #[cfg(all(test, target_os = "linux"))]
 pub(super) use column::MADE;
-use column::{Extent, Focused, Heights, Wanted, column};
+use column::{Extent, Focus, Focused, Heights, Wanted, column};
 
 const EMPTY: &str = "この章には、表示できる本文がありません。";
 /// The widest the text is, so that its lines can be read.
@@ -414,14 +414,15 @@ impl BookPane {
         // Nor later, when what is picked was not drawn.
         self.copying.set(false);
         self.picking_all.set(false);
+        let has_text = matches!(self.chapter, Shown::Read(_)) && (wide || !self.toc_open);
         div()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
             .text_color(FOREGROUND())
-            // Around all of it: a chapter whose text was pressed may go, and the keys of what is not drawn go nowhere.
-            .track_focus(&self.focus)
+            // A chapter whose text was pressed may go, and the keys of what is not drawn go nowhere.
+            .when(!has_text, |b| b.track_focus(&self.focus))
             .children(title)
             .child(shown.flex_1().min_h_0())
             .child(self.render_ways(wide, detail, cx))
@@ -530,12 +531,24 @@ impl BookPane {
         }
         let (view, key) = (cx.entity(), self.key());
         let focused = move |window: &Window, cx: &App| {
-            let stops = &view.read(cx).shown_book()?.0.viewer_stops;
-            let id = stops.focused_id(window)?;
-            let part = part_of(id.strip_prefix("copy-").unwrap_or(&id), &key)?;
-            let stop = stops.focused_stop(window)?;
-            let by_key = focus_visible(&stop.focus, window, cx);
-            Some(Focused { part, id, stop, by_key })
+            let Some((detail, pane)) = view.read(cx).shown_book() else {
+                return Focus::Away;
+            };
+            let stops = &detail.viewer_stops;
+            let Some((id, stop)) = stops.focused_id(window).zip(stops.focused_stop(window)) else {
+                return if pane.is_focused(window) {
+                    Focus::Beside
+                } else {
+                    Focus::Away
+                };
+            };
+            match part_of(id.strip_prefix("copy-").unwrap_or(&id), &key) {
+                Some(part) => {
+                    let by_key = focus_visible(&stop.focus, window, cx);
+                    Focus::Control(Focused { part, id, stop, by_key })
+                }
+                None => Focus::Beside,
+            }
         };
         let parts = column(
             chapter.heights.clone(),
@@ -569,6 +582,8 @@ impl BookPane {
             .relative()
             .flex()
             .flex_col()
+            // Tab goes on from there to what the text has.
+            .track_focus(&self.focus)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {

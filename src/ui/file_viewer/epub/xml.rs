@@ -263,7 +263,7 @@ fn element(tag: &BytesStart, start: usize) -> Element {
 /// these out.
 fn ends_at(open: &str, next: &str) -> bool {
     match open {
-        "li" | "p" | "tr" => next == open,
+        "a" | "li" | "p" | "tr" => next == open,
         "dd" | "dt" => matches!(next, "dd" | "dt"),
         "head" => next == "body",
         "td" | "th" => matches!(next, "td" | "th" | "tr"),

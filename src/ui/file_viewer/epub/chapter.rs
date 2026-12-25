@@ -363,6 +363,7 @@ impl Writer<'_> {
             "blockquote" if self.nested < MAX_NESTED => self.quotation(element, style),
             "menu" | "ol" | "ul" if self.nested < MAX_NESTED => self.list(element, style),
             "table" if self.nested < MAX_NESTED => self.table(element, style),
+            "a" if is_note(element) => self.raised(element, style, math::superscript, '^'),
             "a" => {
                 let link = (element.attribute("href").and_then(safe_href)).filter(|link| opens(link));
                 match link {
@@ -594,6 +595,11 @@ impl Writer<'_> {
     fn ruby(&mut self, element: &Element, style: &Style) {
         let mut reading = String::new();
         self.ruby_base(element, style, &mut reading);
+        self.reading(&mut reading, style);
+    }
+
+    /// Writes `reading`, that of the letters before it, which then is none.
+    fn reading(&mut self, reading: &mut String, style: &Style) {
         // Dots beside the letters, which stress them.
         let is_stress = |c| {
             matches!(
@@ -604,11 +610,28 @@ impl Writer<'_> {
         if !reading.chars().all(is_stress) {
             self.text(&format!("（{reading}）"), style);
         }
+        reading.clear();
     }
 
-    /// Writes what the readings in `element` are of, and adds them to `reading`.
+    /// Writes what the readings in `element` are of, and adds them to `reading`. Before letters whose own is empty, as of
+    /// the kana between kanji, what is read by then is written.
     fn ruby_base(&mut self, element: &Element, style: &Style, reading: &mut String) {
-        for node in &element.children {
+        // Whether the reading that comes next is empty, at each of the nodes.
+        let mut is_empty = false;
+        let mut without: Vec<bool> = (element.children.iter().rev())
+            .map(|node| match node {
+                Node::Element(part) if part.name == "rt" => {
+                    is_empty = part.text().is_empty();
+                    false
+                }
+                _ => is_empty,
+            })
+            .collect();
+        without.reverse();
+        for (node, without) in element.children.iter().zip(without) {
+            if without && !reading.is_empty() {
+                self.reading(reading, style);
+            }
             match node {
                 Node::Element(part) => match part.name.as_str() {
                     "rt" => reading.push_str(&part.text()),
@@ -672,7 +695,11 @@ impl Writer<'_> {
             if self.cut {
                 break;
             }
-            if matches!(node, Node::Text(text) if text.trim().is_empty()) {
+            let is_none = match node {
+                Node::Text(text) => text.trim().is_empty(),
+                Node::Element(element) => element.attribute("hidden").is_some(),
+            };
+            if is_none {
                 continue;
             }
             let own = match node {
@@ -692,18 +719,15 @@ impl Writer<'_> {
             // A list right in a list, as many books write it, is of the item before it.
             let goes_on = matches!(node, Node::Element(list) if matches!(list.name.as_str(), "menu" | "ol" | "ul"));
             let flows = self.apart(|writer| writer.node(node, style));
-            let mut blocks = match items.pop() {
-                Some(item) if goes_on => item.blocks,
-                Some(item) => {
-                    items.push(item);
-                    Vec::new()
-                }
-                None if goes_on => {
+            let mut checked = own.and_then(checked);
+            let mut blocks = Vec::new();
+            if goes_on {
+                let Some(item) = items.pop() else {
                     self.written.extend(flows);
                     continue;
-                }
-                None => Vec::new(),
-            };
+                };
+                (checked, blocks) = (item.checked, item.blocks);
+            }
             // What is between the items is one as well, but where there is nothing of it, as of the number of a page.
             let mut is_item = own.is_some();
             let mut parted = false;
@@ -723,7 +747,8 @@ impl Writer<'_> {
                     Flow::Block(_) | Flow::Anchor(_) => self.written.push(flow),
                     Flow::Picture { .. } | Flow::Drawing { .. } => {
                         if !blocks.is_empty() {
-                            items.push(item(mem::take(&mut blocks)));
+                            let blocks = mem::take(&mut blocks);
+                            items.push(ListItem { checked, blocks });
                         }
                         self.items(kind, start, mem::take(&mut items));
                         self.written.push(flow);
@@ -732,7 +757,7 @@ impl Writer<'_> {
                 }
             }
             if !parted && (is_item || goes_on) {
-                items.push(item(blocks));
+                items.push(ListItem { checked, blocks });
             }
             if is_item && !goes_on {
                 number = number.saturating_add(1);
@@ -809,6 +834,15 @@ impl Writer<'_> {
                     }
                 }
                 parts.push(flows);
+                if columns == 0
+                    && let Some(last) = line.last_mut()
+                {
+                    // There are no more columns.
+                    if !last.is_empty() && !text.is_empty() {
+                        last.push(Inline::Break);
+                    }
+                    last.append(&mut text);
+                }
                 for _ in 0..columns {
                     if spanned.len() == line.len() {
                         spanned.push(0);
@@ -932,10 +966,6 @@ fn lettered(number: u32, kind: &str) -> Option<String> {
     Some(label)
 }
 
-fn item(blocks: Vec<Block>) -> ListItem {
-    ListItem { checked: None, blocks }
-}
-
 /// The rows of the table `element`, and not those of a table in it, in the order they are shown in: the foot may be
 /// written before the body.
 fn rows_of<'a>(element: &'a Element, rows: &mut Vec<&'a Element>) {
@@ -960,6 +990,26 @@ fn alt(image: &Element) -> &str {
     image.attribute("alt").unwrap_or_default().trim()
 }
 
+/// Whether the link `element` leads to a note: its text is the note's number, which the styles of many books raise.
+fn is_note(element: &Element) -> bool {
+    element.has_word("type", "noteref")
+        || element.has_word("role", "doc-noteref")
+        || element.has_word("class", "footnote-ref")
+}
+
+/// Whether the task that `item`, or what is first in it, is of is done. None where it is no task.
+fn checked(item: &Element) -> Option<bool> {
+    let is_blank = |node: &&Node| matches!(node, Node::Text(text) if text.trim().is_empty());
+    let Some(Node::Element(first)) = item.children.iter().find(|node| !is_blank(node)) else {
+        return None;
+    };
+    match first.name.as_str() {
+        "input" if first.attribute("type") == Some("checkbox") => Some(first.attribute("checked").is_some()),
+        "div" | "label" | "p" | "span" => checked(first),
+        _ => None,
+    }
+}
+
 /// Whether the book calls what is in `element` a letter that the fonts do not have, drawn as a picture in the text.
 fn is_gaiji(element: &Element) -> bool {
     (element.attribute("class").unwrap_or_default())
@@ -972,7 +1022,8 @@ fn drawn_in<'a>(element: &'a Element, images: &mut Vec<&'a Element>, shapes: &mu
     for part in element.elements() {
         match part.name.as_str() {
             "image" => images.push(part),
-            "circle" | "ellipse" | "line" | "path" | "polygon" | "polyline" | "rect" | "text" | "use" => *shapes = true,
+            "circle" | "ellipse" | "foreignobject" | "line" | "path" | "polygon" | "polyline" | "rect" | "text"
+            | "use" => *shapes = true,
             // What others are drawn with.
             "clippath" | "defs" | "filter" | "marker" | "mask" | "pattern" | "symbol" => {}
             _ => drawn_in(part, images, shapes),

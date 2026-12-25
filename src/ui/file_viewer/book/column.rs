@@ -181,8 +181,9 @@ pub(super) struct Heights {
     shown: Range<usize>,
     /// How far down the box was scrolled then.
     scrolled: f64,
-    /// The control that had the focus then, and for how many frames more it is brought into view.
-    focused: Option<SharedString>,
+    /// The part and the id of the control that had the focus of the Viewer last, and for how many frames more it is
+    /// brought into view.
+    focused: Option<(usize, SharedString)>,
     reveals: u8,
 }
 
@@ -413,6 +414,15 @@ pub(super) struct Wanted {
     pub(super) apart: bool,
 }
 
+/// What has the focus.
+pub(super) enum Focus {
+    Control(Focused),
+    /// Something else of the Viewer.
+    Beside,
+    /// Nothing of the Viewer: a palette over it, say, which gives the focus back as it closes.
+    Away,
+}
+
 /// A control in a part, which has the focus.
 pub(super) struct Focused {
     pub(super) part: usize,
@@ -423,7 +433,7 @@ pub(super) struct Focused {
 }
 
 type MakePart = dyn Fn(Wanted, &mut Window, &mut App) -> AnyElement;
-type FindFocused = dyn Fn(&Window, &App) -> Option<Focused>;
+type FindFocused = dyn Fn(&Window, &App) -> Focus;
 
 /// The parts of `heights`, each made by `part`, in the box `scroll` scrolls. Their text is `scale` times as large as a
 /// conversation's.
@@ -488,32 +498,36 @@ impl Column {
         self
     }
 
-    /// Tab goes through the controls in the parts `controls`, `focused` giving the one with the focus: those it goes on
-    /// to are drawn out of view too, and the one a key brings the focus to comes into view.
+    /// Tab goes through the controls in the parts `controls`, `focused` telling whether one has the focus: those it goes
+    /// on to are drawn out of view too, and the one a key brings the focus to comes into view.
     pub(super) fn focused_from(
         mut self,
         controls: Rc<[usize]>,
-        focused: impl Fn(&Window, &App) -> Option<Focused> + 'static,
+        focused: impl Fn(&Window, &App) -> Focus + 'static,
     ) -> Self {
         self.controls = controls;
         self.focused = Some(Box::new(focused));
         self
     }
 
-    /// Brings `focused` into view once a key gave it the focus, however the parts around it turn out. Whether it moved.
-    fn reveal(&self, focused: Option<&Focused>, heights: &mut Heights) -> bool {
-        let id = focused.map(|focused| &focused.id);
-        if heights.focused.as_ref() != id {
-            heights.focused = id.cloned();
-            heights.reveals = if focused.is_some_and(|focused| focused.by_key) {
-                REVEALS
-            } else {
-                0
-            };
-        }
-        let Some(focused) = focused.filter(|_| heights.reveals > 0) else {
-            return false;
+    /// Brings the control with the focus into view once a key gave it that, however the parts around it turn out; but not
+    /// as it is given back, for the text to stay where it is read. Whether it moved.
+    fn reveal(&self, focus: &Focus, heights: &mut Heights) -> bool {
+        let focused = match focus {
+            Focus::Control(focused) => focused,
+            Focus::Beside => {
+                heights.focused = None;
+                return false;
+            }
+            Focus::Away => return false,
         };
+        if (heights.focused.as_ref()).is_none_or(|(_, id)| *id != focused.id) {
+            heights.focused = Some((focused.part, focused.id.clone()));
+            heights.reveals = if focused.by_key { REVEALS } else { 0 };
+        }
+        if heights.reveals == 0 {
+            return false;
+        }
         let before = self.scroll.offset().y;
         reveal(focused.stop.bounds(), [&self.scroll]);
         let moved = (self.scroll.offset().y - before).abs() > px(0.5);
@@ -584,10 +598,16 @@ impl Element for Column {
         let (view, offset) = (self.scroll.bounds(), self.scroll.offset());
         let fit = self.fit(bounds.size.width, window);
         let space = size(AvailableSpace::Definite(bounds.size.width), AvailableSpace::MinContent);
-        let focused = self.focused.as_ref().and_then(|focused| focused(window, cx));
-        let reached = reached(&self.controls, focused.as_ref().map(|focused| focused.part));
+        let focus = (self.focused.as_ref()).map_or(Focus::Away, |focused| focused(window, cx));
+        let focused = match &focus {
+            Focus::Control(focused) => Some(focused.part),
+            Focus::Beside => None,
+            // The focus is given back to what is drawn alone.
+            Focus::Away => self.heights.borrow().focused.as_ref().map(|(part, _)| *part),
+        };
+        let reached = reached(&self.controls, focused);
         // Of `reached`, those that nothing else has made.
-        let apart = RefCell::new(BTreeSet::new());
+        let apart = RefCell::new(BTreeSet::<usize>::new());
         let kept = |shown: &Range<usize>| {
             let mut kept = self.kept.clone();
             if !kept.is_empty() {
@@ -626,7 +646,7 @@ impl Element for Column {
         if moved {
             (self.scroll).set_offset(point(offset.x, px(-placed.scrolled as f32)));
         }
-        let revealed = self.reveal(focused.as_ref(), &mut heights);
+        let revealed = self.reveal(&focus, &mut heights);
         if moved
             || revealed
             || placed.again
