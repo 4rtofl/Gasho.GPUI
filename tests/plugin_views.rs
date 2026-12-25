@@ -118,8 +118,6 @@ fn a_view_whose_app_part_cannot_run_is_drawn_by_its_daemon_part() {
     assert!(sources(&js, &c.contribution, c.place_part, true, &machines(), Some("m1")).is_empty());
 }
 
-/// 4rtofl/Gasho.GPUI#846 の完了の条件 5：セッションの場所の view は、その working server で部分が動いていないとき、別の
-/// working server には頼まず、出せないわけを言う。
 /// 4rtofl/Gasho.GPUI#846 (4): an app part that could not draw a view is passed over as the working servers come and go,
 /// until the plugin has other files.
 #[test]
@@ -152,7 +150,7 @@ fn an_app_part_that_could_not_draw_a_view_is_passed_over_until_its_plugin_change
     alone.asked();
     alone.answered(Some(&app), false, false);
     assert_eq!(alone.pick(Some("h1"), vec![app.clone()], false), [app.clone()]);
-    assert_eq!(alone.pick(Some("h1"), both(), false), [daemon]);
+    assert_eq!(alone.pick(Some("h1"), both(), false), [daemon.clone()]);
     alone.answered(Some(&app), true, false);
     assert_eq!(alone.pick(Some("h1"), both(), true), both(), "it could, after all");
     // One that drew it and fails later goes on.
@@ -160,6 +158,8 @@ fn an_app_part_that_could_not_draw_a_view_is_passed_over_until_its_plugin_change
     assert_eq!(alone.pick(Some("h1"), both(), true), both());
 }
 
+/// 4rtofl/Gasho.GPUI#846 の完了の条件 5：セッションの場所の view は、その working server で部分が動いていないとき、別の
+/// working server には頼まず、出せないわけを言う。
 #[test]
 fn a_session_s_view_is_drawn_on_its_own_working_server_alone() {
     let by_daemon = |daemon: Value| info(json!({"components": [], "daemon": daemon}));
