@@ -48,6 +48,12 @@ fn send_words(root: &WeakEntity<Root>, card: &Card, text: &Arc<str>, cx: &mut Ap
     if card.is_sent() {
         return;
     }
+    // What the person wrote may be in it, which no check of the card's text knows of.
+    if let Some(why) = g2rusl::refused_send(text) {
+        card.not_sent(why);
+        card.redraw(cx);
+        return;
+    }
     card.sending(text.clone());
     let sender = card.key.sender();
     let sent = root.update(cx, |root, cx| {
