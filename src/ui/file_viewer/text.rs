@@ -37,6 +37,32 @@ pub(super) fn draws_markdown(name: &str, files: &Files) -> bool {
     is_markdown(name) && !files.source
 }
 
+/// Has `scroll` scroll as `keystroke` does a page in a browser: whether it is one that does. Space does not on a button
+/// (`on_button`), which it presses.
+pub(super) fn scroll_by(scroll: &ScrollHandle, keystroke: &Keystroke, on_button: bool) -> bool {
+    let modifiers = keystroke.modifiers;
+    let key = match keystroke.key.as_str() {
+        "space" if on_button || modifiers.control || modifiers.alt || modifiers.platform => return false,
+        "space" if modifiers.shift => "pageup",
+        "space" => "pagedown",
+        _ if modifiers.modified() => return false,
+        key => key,
+    };
+    let (at, end) = (scroll.offset(), scroll.max_offset().y);
+    let page = scroll.bounds().size.height * PAGE;
+    let y = match key {
+        "up" => at.y + px(ARROW),
+        "down" => at.y - px(ARROW),
+        "pageup" => at.y + page,
+        "pagedown" => at.y - page,
+        "home" => px(0.),
+        "end" => -end,
+        _ => return false,
+    };
+    scroll.set_offset(point(at.x, y.clamp(-end, px(0.))));
+    true
+}
+
 pub(super) struct TextPane {
     shown: Shown,
     /// What is picked of the text, to be copied: of its lines, and of them wrapped, which can be other pieces of it.
@@ -94,23 +120,6 @@ impl TextPane {
             let pieces = self.pieces(wrap);
             self.picks[usize::from(wrap)].all(&pieces);
         }
-    }
-
-    /// Scrolls the text as `key` does a page in a browser: whether it is a key that does.
-    fn scroll_by(&self, key: &str) -> bool {
-        let (at, end) = (self.scroll.offset(), self.scroll.max_offset().y);
-        let page = self.scroll.bounds().size.height * PAGE;
-        let y = match key {
-            "up" => at.y + px(ARROW),
-            "down" => at.y - px(ARROW),
-            "pageup" => at.y + page,
-            "pagedown" => at.y - page,
-            "home" => px(0.),
-            "end" => -end,
-            _ => return false,
-        };
-        self.scroll.set_offset(point(at.x, y.clamp(-end, px(0.))));
-        true
     }
 
     /// Whether `at`, out of the text, is on the scrollbar beside it.
@@ -317,9 +326,7 @@ impl Root {
                 pane.pick_all(markdown, wrap);
                 true
             }
-            "space" if on_button || modifiers.control || modifiers.alt || modifiers.platform => false,
-            "space" => pane.scroll_by(if modifiers.shift { "pageup" } else { "pagedown" }),
-            key => !modifiers.modified() && pane.scroll_by(key),
+            _ => scroll_by(&pane.scroll, keystroke, on_button),
         };
         if taken {
             cx.notify();

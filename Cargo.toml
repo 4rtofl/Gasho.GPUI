@@ -43,6 +43,9 @@ web-time = "1.1"
 # flate2, sha2, tar and zip check and unpack the app's own updates (src/self_update.rs), as Gasho.Installer does: flate2 and
 # sha2 at the versions gpui 0.3.0 already brings in Cargo.lock.
 flate2 = "1.1"
+# In Gasho Canary, the pages of a book in the Viewer that are in no Unicode (src/ui/file_viewer/epub/xml.rs): the version
+# wasmtime already brings in Cargo.lock.
+encoding_rs = { version = "0.8", optional = true }
 # The app parts' stores take what is asked of them and answer over channels, and wait on both at once
 # (src/app_part.rs): the version gpui 0.3.0 already brings in Cargo.lock. Gasho Canary's alone, as the app parts.
 futures = { version = "0.3", optional = true }
@@ -51,10 +54,15 @@ futures = { version = "0.3", optional = true }
 # cache of compiled components), from Gasho.Daemon's main at #1175's merge. Gasho Canary's alone (the trial feature
 # wasm-plugins): Gasho is built without wasmtime (docs/canary.md).
 gasho-wasm-host = { git = "https://github.com/4rtofl/Gasho.Daemon", rev = "c2bc7c0781adb3318ecfa786a1ec6cbf3d1aa3fc", optional = true }
+# In Gasho Canary, the pictures of a book in the Viewer (src/ui/file_viewer/epub/picture.rs), made no larger than they are
+# drawn: the version and the formats gpui 0.3.0 already brings in Cargo.lock.
+image = { version = "0.25", default-features = false, optional = true }
 notify-rust = { version = "4.19.0", default-features = false, features = ["z"] }
 # The WebSocket thread waits on its socket and on what is queued to send at once (src/ws/native.rs): the version gpui 0.3.0
 # already brings in Cargo.lock.
 polling = "3.12"
+# In Gasho Canary, the pages of a book in the Viewer (src/ui/file_viewer/epub/xml.rs), with the letters HTML has names for.
+quick-xml = { version = "0.42", features = ["escape-html"], optional = true }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 sha2 = "0.11"
 tar = { version = "0.4", default-features = false }
@@ -65,7 +73,8 @@ tokio = { version = "1", default-features = false, features = ["net", "rt", "syn
 tungstenite = { version = "0.30", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
 ureq = "3"
 webpki-roots = "1"
-# Only deflate: what the release's zips are written with (scripts/pack.ts, and macOS's ditto).
+# Only deflate: what the release's zips are written with (scripts/pack.ts, and macOS's ditto), and the files of a book in
+# Gasho Canary's Viewer (src/ui/file_viewer/epub.rs).
 zip = { version = "9.10", default-features = false, features = ["deflate-flate2"] }
 
 # The page the web's app is in, asked by JavaScript, with the crates gpui_platform's web side already brings in
@@ -126,7 +135,7 @@ default = ["just-chat"]
 just-chat = ["dep:gasho-gpui-just-chat"]
 # Gasho Canary (docs/canary.md): its own name, ids, icon and settings, and the trial features. Without it, Gasho.
 # wasm-plugins' app parts run with gasho-wasm-host (wasmtime), which Gasho is built without.
-canary = ["dep:gasho-wasm-host", "dep:futures", "dep:tokio"]
+canary = ["dep:gasho-wasm-host", "dep:encoding_rs", "dep:futures", "dep:tokio", "dep:image", "dep:quick-xml"]
 
 [dependencies.gasho-gpui-just-chat]
 path = "plugins/just-chat"

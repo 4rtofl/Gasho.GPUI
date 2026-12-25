@@ -33,7 +33,7 @@ fn answers_a_text_and_that_another_file_is_none() {
         (&b"PK\x03\x04\x00\x00"[..], r#""unknown""#),
         (&b""[..], r#"{"text":""}"#),
     ] {
-        let read = read(&["text", GIB], bytes);
+        let read = read(&["text", GIB, "0"], bytes);
         assert!(read.status.success(), "{read:?}");
         assert_eq!(String::from_utf8(read.stdout).unwrap(), answer);
     }
@@ -42,16 +42,54 @@ fn answers_a_text_and_that_another_file_is_none() {
 #[test]
 fn a_file_that_takes_more_memory_than_it_may_ends_the_process() {
     let text = vec![b'a'; 8 * 1024 * 1024];
-    let read = read(&["text", "4194304"], &text);
+    let read = read(&["text", "4194304", "0"], &text);
     assert!(!read.status.success(), "{:?}", read.status);
     assert!(read.stdout.len() < text.len());
 }
 
 #[test]
 fn a_format_it_does_not_have_is_an_error_and_opens_no_window() {
-    for args in [&["nothing", GIB][..], &["text"], &["text", "much"], &[]] {
+    for args in [
+        &["nothing", GIB, "0"][..],
+        &["text"],
+        &["text", GIB],
+        &["text", "much", "0"],
+        &["text", GIB, "first"],
+        &[],
+    ] {
         let read = read(args, b"a");
         assert_eq!(read.status.code(), Some(1), "{args:?}");
         assert!(read.stdout.is_empty(), "{args:?}");
     }
+}
+
+// Conditions 1, 4 and 5 of 4rtofl/Gasho.GPUI#728, by the app and in the memory it gives itself.
+#[test]
+fn answers_a_chapter_of_a_book_at_a_time_and_why_one_does_not_open() {
+    let answer = |bytes: &[u8], chapter: &str| {
+        let read = read(&["epub", GIB, chapter], bytes);
+        assert!(read.status.success(), "{read:?}");
+        String::from_utf8(read.stdout).unwrap()
+    };
+    let book = include_bytes!("fixtures/epub/three-chapters.epub");
+    let [first, second] = ["0", "1"].map(|chapter| answer(book, chapter));
+    for chapter in [&first, &second] {
+        assert!(
+            chapter.contains("三つの章の本") && chapter.contains("第三章　夜"),
+            "{chapter}"
+        );
+    }
+    assert!(first.contains("朝（あさ）の光が") && !first.contains("窓の外を見た。"));
+    assert!(second.contains("窓の外を見た。") && !second.contains("朝（あさ）の光が"));
+
+    let locked = answer(include_bytes!("fixtures/epub/drm.epub"), "0");
+    assert!(
+        locked.starts_with(r#"{"refused":"#) && locked.contains("DRM"),
+        "{locked}"
+    );
+    let broken = answer(&book[..book.len() / 2], "0");
+    assert!(
+        broken.starts_with(r#"{"refused":"#) && broken.contains("壊れている"),
+        "{broken}"
+    );
 }

@@ -680,6 +680,16 @@ impl TextPicks {
         state.range() != before
     }
 
+    /// The keys of the pieces the pick goes by, which are to be drawn for it to be known: those it starts and ends in,
+    /// and those of the word or paragraph picked first. None while there is no pick.
+    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    pub(super) fn held(&self) -> Vec<SharedString> {
+        let state = self.state.borrow();
+        (state.ends.iter().chain(&state.base))
+            .flat_map(|(from, to)| [from.key.clone(), to.key.clone()])
+            .collect()
+    }
+
     /// Whether `position` is on a piece that can be seen.
     fn on_text(&self, position: Point<Pixels>) -> bool {
         (self.state.borrow().drawn.iter()).any(|piece| piece.shown().contains(&position))
@@ -789,6 +799,12 @@ impl TextPicks {
 
     /// The text picked, as Chromium copies it.
     pub(super) fn text(&self) -> Option<String> {
+        self.text_with_lines(|_| false)
+    }
+
+    /// [`Self::text`] of what has long paragraphs drawn in parts: a piece is the next line of the one before it where
+    /// `is_line` says so of its key.
+    pub(super) fn text_with_lines(&self, is_line: impl Fn(&str) -> bool) -> Option<String> {
         let state = self.state.borrow();
         let range @ ((first, _), (last, _)) = state.range()?;
         let mut writer = Writer::default();
@@ -802,7 +818,9 @@ impl TextPicks {
         }
         for i in first..=last {
             let piece = &state.drawn[i];
-            if i > first {
+            if i > first && is_line(&piece.key) {
+                writer.write("\n");
+            } else if i > first {
                 writer.between(&state.drawn[i - 1].path, &piece.path, i < last || !ends_outside);
             }
             let (from, to, _) = state.in_piece(range, i);
