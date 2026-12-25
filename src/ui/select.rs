@@ -5,9 +5,9 @@
 //! A field to pick one of a few options, as a browser's `<select>` is: it shows the option picked, and opens the list of
 //! them under it when pressed, or with Enter, Space or Alt+↓. Closed, ↑/↓ pick the option before or after the one picked,
 //! and Home and End the first and the last; open, they move the highlight, Enter or Space picks it, and Esc or a press
-//! outside closes the list, as does the field scrolled out of view. An option that is not enabled is shown but not picked.
-//! gasho-web's settings draw it as `FIELD` (`views/settings.tsx`); the list is drawn here, where a browser has the OS draw
-//! it.
+//! outside closes the list, as do the keys going elsewhere and the field scrolled out of view. An option that is not
+//! enabled is shown but not picked. gasho-web's settings draw it as `FIELD` (`views/settings.tsx`); the list is drawn
+//! here, where a browser has the OS draw it.
 
 use crate::ui::theme::rgb;
 use crate::ui::touch::ScrollsDown as _;
@@ -123,7 +123,13 @@ impl RenderOnce for Select {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = window.use_keyed_state(self.id.clone(), cx, |_, _| Open::default());
         let Open { open, highlight, .. } = *state.read(cx);
-        let open = open && self.pick.is_some();
+        let focused = self.focus.is_focused(window);
+        // It closes as the keys go elsewhere, over which it would stay, or as none can be picked, and does not open again
+        // by itself.
+        if open && !(focused && self.pick.is_some()) {
+            state.update(cx, |state, _| state.open = false);
+        }
+        let Open { open, .. } = *state.read(cx);
         let enabled: Rc<[bool]> = self.options.iter().map(|option| option.enabled).collect();
         let selected = self.selected;
         let label = selected
@@ -131,7 +137,6 @@ impl RenderOnce for Select {
             .map(|option| option.label.clone())
             .unwrap_or_default();
         let id = self.id.clone();
-        let focused = self.focus.is_focused(window);
         let opening = {
             let state = state.clone();
             let enabled = enabled.clone();

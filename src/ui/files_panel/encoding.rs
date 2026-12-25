@@ -9,7 +9,7 @@
 use std::{cell::Cell, collections::HashMap, rc::Rc};
 
 use gasho_gpui::state::FileContent;
-use gpui::{AnyElement, App, Context, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, Context, KeyDownEvent, Window, div, prelude::*, px};
 
 use super::super::select::{OnPick, Select, SelectOption};
 use super::super::theme::{AMBER_400, rgb};
@@ -227,15 +227,23 @@ pub(in crate::ui) fn in_line(files: &Files, offered: bool, online: bool, cx: &Co
             let listener = cx.listener(|root, &choice: &usize, _, cx| root.pick_file_encoding(choice, cx));
             Rc::new(move |choice, window: &mut Window, cx: &mut App| listener(&choice, window, cx)) as OnPick
         });
-        // The field keeps a list left open by its id, of which each file has one while another can be picked and one while
-        // none can: the list does not open again in another file, nor once one can be picked again.
+        // The field keeps a list left open by its id: each file has its own, for the list not to be open in another file.
         let file = files
             .key(false)
             .map(|key| [&*key.machine, &*key.session_id, &*key.path].join("\n"));
-        let id = format!("file-encoding-box {} {}", pick.is_some(), file.unwrap_or_default());
+        let id = format!("file-encoding-box {}", file.unwrap_or_default());
         stop.drawn(div().id(id))
             .flex_none()
             .w(px(FIELD_WIDTH))
+            // The field keeps the keys as the wheel scrolls it away: those it takes bring it back into view first.
+            .capture_key_down(cx.listener(|root, event: &KeyDownEvent, window, cx| {
+                let (key, m) = (event.keystroke.key.as_str(), event.keystroke.modifiers);
+                let own = matches!(key, "enter" | "space" | "up" | "down" | "home" | "end");
+                if own && !(m.control || m.platform || m.shift) {
+                    root.reveal_focused(window, cx);
+                    cx.notify();
+                }
+            }))
             // As in a browser's `select`, ← → turn none of the conversation's pages.
             .on_key_down(|event, _, cx| {
                 if matches!(event.keystroke.key.as_str(), "left" | "right") && !event.keystroke.modifiers.modified() {
