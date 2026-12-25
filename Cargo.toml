@@ -50,7 +50,7 @@ futures = { version = "0.3", optional = true }
 # what gasho-daemon runs their daemon parts with (wasmtime, WASI's fence, the limits, the checks of a view's tree, the
 # cache of compiled components), of plugin API 2.2, from Gasho.Daemon's branch of 4rtofl/Gasho.Epic#1677. Gasho Canary's alone (the trial feature
 # wasm-plugins): Gasho is built without wasmtime (docs/canary.md).
-gasho-wasm-host = { git = "https://github.com/4rtofl/Gasho.Daemon", rev = "3585dfbcb2f7d6cd8725619ef879854d981a2015", optional = true }
+gasho-wasm-host = { git = "https://github.com/4rtofl/Gasho.Daemon", rev = "64bc992501af24679e3ac8ca01f3580cc9533ca1", optional = true }
 notify-rust = { version = "4.19.0", default-features = false, features = ["z"] }
 # The WebSocket thread waits on its socket and on what is queued to send at once (src/ws/native.rs): the version gpui 0.3.0
 # already brings in Cargo.lock.
