@@ -898,6 +898,7 @@ mod tests {
     #[test]
     fn while_it_goes_on_being_zoomed_one_picture_of_a_page_is_kept() {
         let mut pane = pane(1, 1., 0.);
+        let first = pane.near(DRAWN)[0];
         for step in 0..20 {
             pane.view.zoom = Zoom::At(1. + step as f32 / 100.);
             let part = pane.near(DRAWN)[0];
@@ -906,7 +907,7 @@ mod tests {
             pane.view.zoom = Zoom::At(3.);
             pane.let_go(&pane.near(DRAWN));
             assert_eq!(pane.drawn.len(), 1, "{step}");
-            assert_eq!(pane.drawn[0].0, part);
+            assert_eq!(pane.drawn[0].0, first);
         }
     }
 
@@ -1096,6 +1097,22 @@ mod tests {
         assert_eq!(pane.next(&wanted), None);
         let said = pane.said(0).expect("it is white");
         assert!(said.starts_with("このページは表示できません。"), "{said}");
+    }
+
+    // One less sharp can be drawn after another: of a page zoomed out, and in again before all of it was there.
+    #[test]
+    fn the_sharpest_drawn_of_a_page_is_over_the_others_and_what_is_for_this_zoom_over_all() {
+        let mut pane = pane(2, 1., 0.);
+        let now = pane.near(0.)[0];
+        let at = |zoom: f32| Part {
+            scale: now.scale * zoom,
+            ..now
+        };
+        for part in [at(4.), now, at(0.5), at(2.), Part { page: 1, ..now }] {
+            draw(&mut pane, part);
+        }
+        let order: Vec<f32> = pane.layers(0).iter().map(|(part, _)| part.scale / now.scale).collect();
+        assert_eq!(order, [0.5, 2., 4., 1.]);
     }
 
     #[test]

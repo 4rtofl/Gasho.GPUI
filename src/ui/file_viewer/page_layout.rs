@@ -476,15 +476,17 @@ mod tests {
             let wanted = layout.parts(Spot::default(), 0.5, 1.);
             layout.of_use(drawn, &wanted, Spot::default(), 1., 1.)
         };
-        let [first, second, third, now] = [0.33, 0.4, 0.45, 0.5].map(|zoom| whole(&sheets, 0, zoom));
+        let [first, second, third, now] = [0.3, 0.4, 0.45, 0.5].map(|zoom| whole(&sheets, 0, zoom));
         assert_eq!(of_use(&[first]), [true]);
-        assert_eq!(of_use(&[first, second, third]), [false, false, true]);
+        assert_eq!(of_use(&[first, second, third]), [true, false, true]);
         assert_eq!(of_use(&[third, now]), [false, true]);
+        // The first is there once the pages are zoomed out again.
+        assert_eq!(of_use(&[first, now]), [true, true]);
         // One of another page does not take its place, nor a part of it the whole.
-        assert_eq!(of_use(&[first, whole(&sheets, 1, 0.4)]), [true, true]);
-        let corner = Part { height: 100, ..second };
-        assert_eq!(of_use(&[first, corner]), [true, true]);
-        assert_eq!(of_use(&[corner, third]), [false, true]);
+        assert_eq!(of_use(&[second, whole(&sheets, 1, 0.45)]), [true, true]);
+        let corner = |part: Part| Part { height: 100, ..part };
+        assert_eq!(of_use(&[second, corner(third)]), [true, false]);
+        assert_eq!(of_use(&[corner(second), third]), [false, true]);
         // Away from the box, neither is.
         assert_eq!(
             of_use(&[whole(&sheets, 8, 0.4), whole(&sheets, 8, 0.5)]),
@@ -493,7 +495,7 @@ mod tests {
     }
 
     #[test]
-    fn of_what_is_drawn_as_the_pages_are_zoomed_on_and_on_the_last_is_kept_and_what_is_all_there_is() {
+    fn as_the_pages_are_zoomed_on_and_on_what_others_show_nearly_as_sharp_is_let_go_of() {
         let sheets = Sheets::new(vec![A4]);
         let layout = at(&sheets, 4.);
         // The corner of the page, ever less of it.
@@ -506,15 +508,14 @@ mod tests {
             let wanted = layout.parts(Spot::default(), 0.5, 1.);
             layout.of_use(drawn, &wanted, Spot::default(), 1., 1.)
         };
-        assert_eq!(of_use(&corners), [true, false, true, true, true]);
+        assert_eq!(of_use(&corners), [true, false, false, true, false]);
         let mut drawn = vec![whole(&sheets, 0, 1.)];
         drawn.extend(corners);
-        assert_eq!(of_use(&drawn), [true, false, false, true, true, true]);
+        assert_eq!(of_use(&drawn), [true, false, true, false, false, true]);
     }
 
-    // It is there once the pages are zoomed out again, or scrolled.
     #[test]
-    fn what_was_drawn_for_another_zoom_is_kept_where_the_page_is_not_all_drawn_again() {
+    fn what_was_drawn_for_another_zoom_is_kept_until_what_is_as_sharp_shows_it() {
         let sheets = Sheets::new(vec![A4]);
         let layout = at(&sheets, 4.);
         let parts = |margin: f32| layout.parts(Spot::default(), margin, 1.);
@@ -523,19 +524,37 @@ mod tests {
             panic!("{:?}", parts(0.5));
         };
         let first = whole(&sheets, 0, 1.);
-        assert_eq!(of_use(&[first, near]), [true, true]);
-        // Not what it shows as well.
+        // What was read, for one step of the zoom, and not the first, which is blurred.
+        let mut drawn = vec![first];
+        drawn.extend(at(&sheets, 3.).parts(Spot::default(), 10., 1.));
+        assert_eq!(of_use(&drawn), [true, true, true]);
+        drawn.extend(parts(10.));
+        assert_eq!(of_use(&drawn), [true, false, false, true, true, true, true]);
+        // Once what is near is drawn again, the first is enough for the rest.
         let corner = Part {
             width: 800,
             height: 800,
             ..whole(&sheets, 0, 2.)
         };
+        assert_eq!(of_use(&[first, corner]), [true, true]);
         assert_eq!(of_use(&[first, corner, near]), [true, false, true]);
-        let mut all = vec![first];
-        all.extend(parts(10.));
-        assert_eq!(of_use(&all), [false, true, true, true, true]);
         // One of a page too far away to be drawn again yet.
         assert_eq!(layout.of_use(&[first], &[], Spot::default(), 1., 1.), [true]);
+    }
+
+    #[test]
+    fn what_is_in_the_box_once_the_pages_are_zoomed_out_again_is_kept() {
+        // One page of nine parts at 100 %, each 2963 pixels high.
+        let sheets = Sheets::new(vec![PageSize {
+            width: 600.,
+            height: 20_000.,
+        }]);
+        let first = at(&sheets, 1.).parts(Spot::default(), 10., 1.);
+        assert_eq!(first.len(), 3);
+        // Two boxes and a half under the end of the first at 400 %, which are less than one at 100 %.
+        let scrolled = Spot { x: 0., y: 13_364. };
+        let of_use = at(&sheets, 4.).of_use(&first, &[], scrolled, 1., 1.);
+        assert_eq!(of_use, [true, true, false]);
     }
 
     #[test]
