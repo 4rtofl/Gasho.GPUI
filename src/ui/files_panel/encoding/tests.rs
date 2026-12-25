@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use gpui::{Entity, Modifiers, MouseButton, MouseDownEvent, TestAppContext, VisualTestContext, px, size};
+use gpui::{Entity, Keystroke, Modifiers, MouseButton, MouseDownEvent, TestAppContext, VisualTestContext, px, size};
 use serde_json::{Value, json};
 
 use super::super::Write;
@@ -154,6 +154,17 @@ fn another_encoding_picked_reads_the_file_again_in_it() {
     assert_eq!(next()["encoding"], "auto");
     assert!(drawn(cx, "file-view-only"), "while it is read");
     assert!(!drawn(cx, "edit-panel-file"));
+
+    // Made UTF-8 meanwhile, it is edited again; or cannot be written, as any file.
+    for writable in [true, false] {
+        answer(
+            &root,
+            cx,
+            json!({"text": "日本語", "encoding": "UTF-8", "writable": writable}),
+        );
+        assert!(drawn(cx, "edit-panel-file"));
+        assert!(!drawn(cx, "file-view-only"));
+    }
 }
 
 #[test]
@@ -301,10 +312,53 @@ fn the_keys_come_to_the_field_and_pick_another_encoding() {
     assert_eq!(next()["encoding"], "EUC-JP");
     answer(&root, cx, json!({"text": "日本語", "encoding": "EUC-JP"}));
     assert_eq!(at(&root, cx), "files:file-encoding");
+    for key in ["left", "right"] {
+        let key = Keystroke::parse(key).unwrap();
+        let taken = cx.update(|window, cx| window.dispatch_keystroke(key, cx));
+        assert!(taken, "not the conversation's pages'");
+    }
 }
 
 #[test]
-fn what_is_picked_of_a_markdown_goes_as_it_is_read_in_another_encoding() {
+fn a_list_left_open_as_the_connection_was_lost_does_not_open_again() {
+    let (url, next) = ws_hub(&["file.get"]);
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, &url, true);
+    next();
+    answer(&root, cx, json!({"text": "日本語", "encoding": "Shift_JIS"}));
+    click(&root, cx, "file-encoding-field");
+    assert!(drawn(cx, "file-encoding-list"));
+    told(&root, cx, false, false);
+    assert!(!drawn(cx, "file-encoding-list"));
+    told(&root, cx, true, true);
+    next();
+    answer(&root, cx, json!({"text": "日本語", "encoding": "Shift_JIS"}));
+    assert!(drawn(cx, "file-encoding-field"));
+    assert!(!drawn(cx, "file-encoding-list"));
+}
+
+/// Draws the panel once what moves in it is still, and picks the word `place` finds there.
+fn pick_word(
+    root: &Entity<Root>,
+    cx: &mut VisualTestContext,
+    place: impl FnOnce(&Root) -> Option<gpui::Point<gpui::Pixels>>,
+) {
+    cx.executor().advance_clock(Duration::from_secs(1));
+    root.update(cx, |root, cx| root.parts.redraw_dock(cx));
+    cx.run_until_parked();
+    let position = root.read_with(cx, |root, _| place(root)).expect("its text is drawn");
+    cx.simulate_event(MouseDownEvent {
+        button: MouseButton::Left,
+        position,
+        modifiers: Modifiers::none(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    cx.simulate_mouse_up(position, MouseButton::Left, Modifiers::none());
+}
+
+#[test]
+fn what_is_picked_of_a_text_goes_as_it_is_read_in_another_encoding() {
     let (url, next) = ws_hub(&["file.get"]);
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app, &url, true);
@@ -316,21 +370,8 @@ fn what_is_picked_of_a_markdown_goes_as_it_is_read_in_another_encoding() {
         cx,
         json!({"path": "notes.md", "text": "abc def", "encoding": "Shift_JIS"}),
     );
-    cx.executor().advance_clock(Duration::from_secs(1));
-    root.update(cx, |root, cx| root.parts.redraw_dock(cx));
-    cx.run_until_parked();
     let picked = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.files.picked_text());
-    let word = root
-        .read_with(cx, |root, _| root.files.picks.place_in("abc def", 1))
-        .expect("its text is drawn");
-    cx.simulate_event(MouseDownEvent {
-        button: MouseButton::Left,
-        position: word,
-        modifiers: Modifiers::none(),
-        click_count: 2,
-        first_mouse: false,
-    });
-    cx.simulate_mouse_up(word, MouseButton::Left, Modifiers::none());
+    pick_word(&root, cx, |root| root.files.picks.place_in("abc def", 1));
     assert_eq!(picked(cx).as_deref(), Some("abc"));
     // By the keys: a press of the mouse outside the text lets go of it by itself.
     cx.update(|window, cx| {
@@ -345,6 +386,15 @@ fn what_is_picked_of_a_markdown_goes_as_it_is_read_in_another_encoding() {
         json!({"path": "notes.md", "text": "ghi jkl", "encoding": "EUC-JP"}),
     );
     assert_eq!(picked(cx), None);
+
+    // Of lines, not of Markdown.
+    root.update(cx, |root, cx| root.open_file("a.csv".into(), cx));
+    answer(&root, cx, json!({"text": "abc def", "encoding": "Shift_JIS"}));
+    let picked = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.files.pick.ends.is_some());
+    pick_word(&root, cx, |root| root.files.pick.place_in(0, 1));
+    assert!(picked(cx));
+    answer(&root, cx, json!({"text": "ghi jkl", "encoding": "EUC-JP"}));
+    assert!(!picked(cx));
 }
 
 /// The field has the one the file is read in again, and another is picked instead.
