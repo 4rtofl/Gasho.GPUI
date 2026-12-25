@@ -237,8 +237,17 @@ fn after_mark(text: &str) -> Option<&str> {
         return Some(after);
     }
     if let Some(note) = text.strip_prefix("[^") {
-        let (label, after) = note.split_once("]:")?;
-        return (!label.contains(['[', ']', ' ', '\t'])).then_some(after);
+        // A bracket or a backslash of its name may be escaped.
+        let mut name = note.char_indices();
+        while let Some((at, char)) = name.next() {
+            match char {
+                ']' => return note[at + 1..].strip_prefix(':'),
+                '[' | ' ' | '\t' => return None,
+                '\\' if note[at + 1..].starts_with(['[', ']', '\\']) => _ = name.next(),
+                _ => {}
+            }
+        }
+        return None;
     }
     let digits = text.bytes().take_while(u8::is_ascii_digit).count();
     let after = match digits {
