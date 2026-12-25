@@ -337,7 +337,7 @@ pub(in crate::ui) fn plugin_list_notice(root: &Root, live: &Live) -> Option<Shar
 
 /// Why the sidebar does not show the list of the sessions of `plugin`, for its detail.
 pub(in crate::ui) fn plugin_list_trouble(live: &Live, plugin: &str) -> Option<String> {
-    let why = live.plugin_views.list.trouble(plugin)?;
+    let why = live.plugin_views.list.trouble(&live.machines.plugins, plugin)?;
     Some(format!("サイドバーのセッションの一覧：{why}"))
 }
 

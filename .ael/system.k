@@ -295,6 +295,7 @@ ael.Component("app_parts") {
         ael.Use(ref.component("screen_state")) {purpose = "プラグインの情報と /ws/client の型（plugin.request・plugin.view.*）を使う。"}
         ael.Use(ref.component("platform")) {purpose = "木の時刻を、UTC からのずれで出す。"}
         ael.Use(ref.component("wasm_host")) {purpose = "app.wasm を wasmtime で動かし、木を確かめる。"}
+        ael.Use(ref.component("local_config")) {purpose = "サイドバーのセッションの一覧で、この端末で並べ替えた順と閉じた見出しを当て、最後に出した一覧を待つために、設定ファイルに残すそれらの型（PluginList・ShownList）を使う。"}
     ]
     forbids = [
         ael.Forbid(ref.component("gpui")) {per = [ref.decision("state_without_io")]}
