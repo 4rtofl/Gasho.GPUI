@@ -30,7 +30,7 @@ fn android_main(app: android_activity::AndroidApp) {
 ```
 
 - `run` の 2 つめ（通らなかった更新）は、Android ではいつも `None` です。3 つめは、窓が開いたあとに 1 回呼ばれます
-- 素材（アイコン）とフォントは、`run` が入れます。殻が `with_assets` を呼ぶ必要はありません
+- 素材（アイコン）とフォントは、`run` が入れます。殻が `with_assets` を呼ぶ必要はありません。フォントは、Gen Interface JP のほかに、ページと同じく、等幅の Liberation Mono と、記号の DejaVu Sans も lib に入っています。ライセンスの文は `assets/licenses/` にあります
 - 同じプロセスの中で Activity が作り直され、`android_main` がもう一度呼ばれたら、殻は `set` もやり直します。あとから渡したものが、前のものに代わります
 - `set` を呼ばずに始めると、設定の読み書きと通知は「アプリの殻がホストを渡していません」で失敗します
 - lib は、cargo の feature `canary` を付けて使います。付けないと、指での操作（trial の機能 `touch`）が入りません

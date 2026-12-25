@@ -25,7 +25,7 @@ SPDX-FileCopyrightText = [
 ]
 SPDX-License-Identifier = "OFL-1.1"
 
-# The monospaced font of the web's app (src/ui/fonts.rs), from Liberation Fonts 2.1.5.
+# The monospaced font of the web's app and of Android's (src/ui/fonts.rs), from Liberation Fonts 2.1.5.
 [[annotations]]
 path = [
   "assets/fonts/LiberationMono-*.ttf",
@@ -38,7 +38,7 @@ SPDX-FileCopyrightText = [
 ]
 SPDX-License-Identifier = "OFL-1.1"
 
-# What the web's app draws the symbols with that the two above lack (src/ui/fonts.rs): DejaVuSans.ttf of
+# What the web's app and Android's draw the symbols with that the two above lack (src/ui/fonts.rs): DejaVuSans.ttf of
 # dejavu-fonts-ttf-2.37, unchanged, with its LICENSE.
 [[annotations]]
 path = [
