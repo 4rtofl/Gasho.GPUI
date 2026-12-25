@@ -608,6 +608,8 @@ fn render_stage(
     };
     let selector = format!("file-viewer-said {said}");
     stage
+        // As under a text: the conversation, seen through the window's dark, would run into the words.
+        .bg(SURFACE())
         .items_center()
         .justify_center()
         .gap_3()
