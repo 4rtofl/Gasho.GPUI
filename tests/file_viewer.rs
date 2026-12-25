@@ -10,6 +10,7 @@
 
 use std::io::{Read, Write};
 use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -61,14 +62,14 @@ fn lists_an_archive_and_gives_a_file_of_it_as_it_is_or_says_why_not() {
         let (contents, part) = archive(bytes, "shot.png");
         assert_eq!(contents["archive"]["files"], 4);
         assert_eq!(contents["archive"]["size"], 125);
-        let taken = run("--take-file", &["archive", GIB, &part], bytes);
+        let taken = run("--take-file", &["archive", GIB, &part, "30"], bytes);
         assert_eq!(taken.status.code(), Some(0), "{taken:?}");
         assert_eq!(taken.stdout, fixture!("shot.png"));
     }
 
     let bytes = fixture!("password.zip");
     let (_, part) = archive(bytes, "aes.txt");
-    let taken = run("--take-file", &["archive", GIB, &part], bytes);
+    let taken = run("--take-file", &["archive", GIB, &part, "30"], bytes);
     assert_eq!(taken.status.code(), Some(4), "{taken:?}");
     assert!(taken.stdout.is_empty());
     assert_eq!(
@@ -97,7 +98,7 @@ fn gives_a_file_larger_than_the_memory_it_may_hold() {
 
     for bytes in [zip, tar] {
         let (_, part) = archive(&bytes, "zeros.bin");
-        let taken = run("--take-file", &["archive", "16777216", &part], &bytes);
+        let taken = run("--take-file", &["archive", "16777216", &part, "30"], &bytes);
         assert_eq!(taken.status.code(), Some(0), "{:?}", String::from_utf8(taken.stderr));
         assert_eq!(taken.stdout.len(), SIZE);
     }
@@ -117,7 +118,7 @@ fn a_broken_archive_is_said_to_be_and_its_reading_ends_as_any_other() {
         assert_eq!(read.status.code(), Some(0), "{read:?}");
         let contents: Value = serde_json::from_slice(&read.stdout).unwrap();
         assert!(contents["refused"].is_string(), "{contents}");
-        let taken = run("--take-file", &["archive", GIB, "0"], bytes);
+        let taken = run("--take-file", &["archive", GIB, "0", "30"], bytes);
         assert_eq!(taken.status.code(), Some(4), "{taken:?}");
     }
 }
@@ -159,4 +160,31 @@ fn a_format_it_does_not_have_is_an_error_and_opens_no_window() {
             assert!(read.stdout.is_empty(), "{asked} {args:?}");
         }
     }
+    // How long it has to take a file out is told as well.
+    for args in [&["archive", GIB, "0"][..], &["archive", GIB, "0", "long"]] {
+        let taken = run("--take-file", args, fixture!("folders.zip"));
+        assert_eq!(taken.status.code(), Some(1), "{args:?}");
+        assert!(taken.stdout.is_empty(), "{args:?}");
+    }
+}
+
+// The app, which ends it once its time is over, may be gone by then.
+#[test]
+fn it_ends_by_itself_soon_after_the_time_it_has_to_take_a_file_out() {
+    let started = Instant::now();
+    let mut app = Command::new(env!("CARGO_BIN_EXE_gasho-gpui"))
+        .args(["--take-file", "archive", GIB, "0", "1"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    // Its archive never comes to its end.
+    let input = app.stdin.take();
+    assert_eq!(app.wait().unwrap().code(), Some(1));
+    drop(input);
+    let took = started.elapsed();
+    assert!(
+        took >= Duration::from_secs(1) && took < Duration::from_secs(25),
+        "{took:?}"
+    );
 }

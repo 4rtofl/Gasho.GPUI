@@ -544,8 +544,10 @@ mod taking {
         assert_eq!(refused, Err("だめ".into()));
         assert_eq!(there(), 0, "nothing is left of it");
 
-        // It is told which file, and to take it out.
-        READER.set(Some(|| sh(r#"[ "$0 $1" = "7 take" ] && head -c 60000000 /dev/zero"#)));
+        // It is told which file, to take it out, and that it has 10 minutes to.
+        READER.set(Some(|| {
+            sh(r#"[ "$0 $1 $2" = "7 take 600" ] && head -c 60000000 /dev/zero"#)
+        }));
         assert_eq!(inner().saving()(&to).ok(), Some(60_000_000));
         assert_eq!(std::fs::metadata(&to).unwrap().len(), 60_000_000);
         assert_eq!(there(), 1);
@@ -1459,6 +1461,22 @@ mod window {
         click(&root, cx, "file-viewer-entry-save notes.txt");
         assert!(drawn(cx, "file-viewer-archive"), "the button does not open the file");
         assert!(cx.did_prompt_for_new_path());
+        // Each says why it cannot be pressed: one file is saved at a time.
+        assert!(drawn(cx, "file-viewer-entry-saving notes.txt"));
+        assert!(!drawn(cx, "file-viewer-entry-saving big.bin"));
+        for (button, said) in [
+            ("file-viewer-entry-save notes.txt", "この端末に保存する"),
+            (
+                "file-viewer-entry-save big.bin",
+                "ほかのファイルを保存しています。終わったら、保存できます。",
+            ),
+        ] {
+            assert_eq!(
+                tooltip::said_over(cx, button).map(|(said, _)| said).as_deref(),
+                Some(said),
+                "{button}"
+            );
+        }
         let to = picked.clone();
         cx.simulate_new_path_selection(move |_| Some(to));
         redraw(&root, cx);
@@ -1466,8 +1484,9 @@ mod window {
         for folder in [&folder, &folder.join("in")] {
             assert_eq!(std::fs::read_dir(folder).unwrap().count(), 1, "{folder:?}");
         }
-        let notice = root.read_with(cx, |root, _| root.detail_ref().unwrap().notice.clone());
-        assert_eq!(notice.as_deref(), Some(&*format!("保存しました: {}", picked.display())));
+        assert!(!drawn(cx, "file-viewer-entry-saving notes.txt"));
+        let said = format!("file-viewer-outcome 保存しました: {}", picked.display());
+        assert!(drawn(cx, said.leak()), "it is said under the list");
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
@@ -1804,18 +1823,131 @@ mod window {
         let folder = std::env::temp_dir().join(format!("gasho-gpui-closed-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let picked = folder.join("big.bin");
-        click(&root, cx, "file-viewer-entry big.bin");
-        click(&root, cx, "file-viewer-save");
+        let said: &'static str = format!("file-viewer-outcome 保存しました: {}", picked.display()).leak();
+        for another in [false, true] {
+            click(&root, cx, "file-viewer-entry big.bin");
+            click(&root, cx, "file-viewer-save");
+            cx.simulate_keystrokes("escape");
+            redraw(&root, cx);
+            assert!(drawn(cx, "file-viewer-archive"));
+            if another {
+                click(&root, cx, "file-viewer-entry notes.txt");
+            }
+            let to = picked.clone();
+            cx.simulate_new_path_selection(move |_| Some(to));
+            redraw(&root, cx);
+            assert_eq!(std::fs::read(&picked).unwrap(), b"big");
+            if another {
+                assert!(drawn(cx, "file-viewer-text"));
+                assert!(!drawn(cx, said), "it is not of the file open");
+                cx.simulate_keystrokes("escape");
+                redraw(&root, cx);
+            }
+            assert!(drawn(cx, said), "another opened since: {another}");
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// How far down the list open in the Viewer is scrolled, and how far it can be.
+    fn list_scrolled(root: &Entity<Root>, cx: &mut VisualTestContext) -> (Pixels, Pixels) {
+        root.read_with(cx, |root, _| {
+            match &root.detail_ref().unwrap().file_viewing.open.as_ref().unwrap().stage {
+                Stage::Archive(pane) => (-pane.scroll.offset().y, pane.scroll.max_offset().y),
+                _ => panic!("an archive is open"),
+            }
+        })
+    }
+
+    // As a text's: whatever of the Viewer has the focus.
+    #[test]
+    fn the_keys_scroll_the_list_of_an_archive() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, many);
+        sent(&root, cx, "/repo/a.zip");
+        click(&root, cx, "sent-file-chip");
+        let (_, end) = list_scrolled(&root, cx);
+        assert!(end > px(5000.), "{end:?}");
+        let mut press = |keys: &str| {
+            cx.simulate_keystrokes(keys);
+            redraw(&root, cx);
+            list_scrolled(&root, cx).0
+        };
+        let line = press("down");
+        assert!(line > px(0.), "a line");
+        assert!(press("pagedown") > line + px(200.), "a page");
+        assert_eq!(press("pageup"), line, "and back");
+        assert_eq!(press("up"), px(0.));
+        assert_eq!(press("end"), end);
+        assert_eq!(press("home"), px(0.));
+    }
+
+    #[test]
+    fn the_keys_do_not_scroll_the_list_under_an_image_of_it() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = archive_open(&mut app, &hub);
+        cx.simulate_resize(size(px(1400.), px(220.)));
+        redraw(&root, cx);
+        assert!(list_scrolled(&root, cx).1 > px(0.), "it is higher than its box");
+        click(&root, cx, "file-viewer-entry shot.png");
+        assert!(drawn(cx, "attached-viewer-stage"));
+        let before = list_scrolled(&root, cx).0;
+        cx.simulate_keystrokes("end");
+        redraw(&root, cx);
+        assert_eq!(list_scrolled(&root, cx).0, before);
+    }
+
+    // On Windows the window's own buttons are at its top right, over everything: the × of the image was under theirs,
+    // and one pressed again where the first was ended the app.
+    #[test]
+    fn an_image_in_an_archive_is_closed_where_its_archive_is() {
+        let hub = hub(&[("a.zip", "PK")]);
+        for shown in [false, true] {
+            window_controls::show_for_test(shown);
+            let mut app = TestAppContext::single();
+            let (root, cx) = archive_open(&mut app, &hub);
+            let close = cx.debug_bounds("file-viewer-close").expect("the archive's");
+            click(&root, cx, "file-viewer-entry shot.png");
+            let image = cx.debug_bounds("attached-viewer-close").expect("the image's");
+            assert_eq!(image, close, "beside the window's own: {shown}");
+        }
+        window_controls::show_for_test(false);
+    }
+
+    // As one opened from the conversation: from its top, with the lines of its code from their start.
+    #[test]
+    fn the_code_of_a_markdown_in_an_archive_is_shown_from_its_start_each_time_one_is_opened() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || {
+            sh(r#"bytes=$(cat)
+                case "$1 $bytes" in
+                  "take "*) printf code ;;
+                  *code) printf '{"text":"```\\n%s\\n```"}' "$(printf '%0600d' 0)" ;;
+                  *) printf '%s' '{"archive":{"files":1,"size":4,"cut":false,"rows":[
+                    {"name":"notes.md","depth":0,"modified":null,"file":{"part":0,"size":4}}]}}' ;;
+                esac"#)
+        });
+        sent(&root, cx, "/repo/a.zip");
+        click(&root, cx, "sent-file-chip");
+        let code = |cx: &mut VisualTestContext| {
+            click(&root, cx, "file-viewer-entry notes.md");
+            root.read_with(cx, |root, cx| {
+                let stops = &root.detail_ref().unwrap().viewer_stops;
+                stops.stop("file-viewer-0-code", cx).scroll().clone()
+            })
+        };
+        let lines = code(cx);
+        assert!(lines.max_offset().x > px(200.), "it is wider than the window");
+        lines.set_offset(point(px(-200.), px(0.)));
+        redraw(&root, cx);
         cx.simulate_keystrokes("escape");
         redraw(&root, cx);
         assert!(drawn(cx, "file-viewer-archive"));
-        let to = picked.clone();
-        cx.simulate_new_path_selection(move |_| Some(to));
-        redraw(&root, cx);
-        assert_eq!(std::fs::read(&picked).unwrap(), b"big");
-        let said = format!("file-viewer-outcome 保存しました: {}", picked.display());
-        assert!(drawn(cx, said.leak()));
-        std::fs::remove_dir_all(&folder).unwrap();
+        let lines = code(cx);
+        assert!(lines.max_offset().x > px(200.), "it is drawn again");
+        assert_eq!(lines.offset().x, px(0.));
     }
 
     #[test]

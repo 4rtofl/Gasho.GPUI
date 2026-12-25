@@ -53,7 +53,7 @@ pub(super) struct ArchivePane {
     opened: Option<usize>,
     /// A click began on the list: until then it is the second of a double click on what the list took the place of.
     clicked: bool,
-    scroll: ScrollHandle,
+    pub(super) scroll: ScrollHandle,
 }
 
 impl ArchivePane {
