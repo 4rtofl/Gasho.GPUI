@@ -92,6 +92,13 @@ pub fn parts(address: &str) -> (String, String) {
     (host, if rest == "/" { String::new() } else { rest })
 }
 
+/// The address of a page as another app may be given it: of the web alone. A page can lead its tab to an address of any
+/// scheme, and the device may open some by an app of its own.
+pub fn outside(address: &str) -> Option<String> {
+    let url = Url::parse(address).ok()?;
+    matches!(url.scheme(), "http" | "https").then(|| url.into())
+}
+
 /// Whether the page came over https.
 pub fn is_secure(address: &str) -> bool {
     address.starts_with("https://")

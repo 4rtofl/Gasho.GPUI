@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gasho_gpui::browser::input::{Button, Pace};
-use gasho_gpui::browser::recent::{self, Recent};
+use gasho_gpui::browser::recent::{self, Keeper, Recent};
 use gasho_gpui::browser::{
     self, Frame, Frames, History, PageSize, PageWidth, Port, Request, State, Status, Tab, address,
 };
@@ -48,6 +48,9 @@ pub(super) fn offered() -> bool {
 const SETTLED: Duration = Duration::from_millis(80);
 /// How long the ports and the selected text are waited for (docs/browser.md).
 const ANSWERED: Duration = Duration::from_secs(5);
+/// How long the pages opened of late wait to be written: a page can change its title without end, and those that come
+/// meanwhile are written at once.
+const KEPT: Duration = Duration::from_secs(1);
 /// How long the data is waited to be cleared.
 const CLEARED: Duration = Duration::from_secs(30);
 const NO_ANSWER: &str = "応答がありませんでした。";
@@ -85,6 +88,9 @@ pub(super) struct Browser {
     /// The sessions left with their browser beside them: it comes back as they do.
     left: HashSet<Of>,
     recent: Vec<Recent>,
+    keeper: Arc<Keeper>,
+    /// They are to be written in a while.
+    keeping: bool,
 }
 
 /// The view on the browser.
@@ -200,6 +206,14 @@ impl Browser {
         cx.subscribe(&address, |root, _, event, cx| root.browser_address_event(event, cx))
             .detach();
         let root = cx.weak_entity();
+        let keeper = Arc::<Keeper>::default();
+        let last = keeper.clone();
+        // The app's, not the window's: the window may be gone by then, and its state with it.
+        App::on_app_quit(cx, move |_| {
+            write_recent(&last);
+            async {}
+        })
+        .detach();
         Self {
             of: None,
             view: View::Waiting,
@@ -221,6 +235,8 @@ impl Browser {
             focus_page: false,
             left: HashSet::new(),
             recent: Vec::new(),
+            keeper,
+            keeping: false,
         }
     }
 
@@ -255,12 +271,36 @@ fn release(drawn: Option<Drawn>, cx: &mut App) {
     }
 }
 
+fn write_recent(keeper: &Keeper) {
+    if let Err(error) = keeper.write() {
+        eprintln!("最近開いたページを保存できませんでした: {error}");
+    }
+}
+
 impl Root {
     /// Reads the pages opened of late, kept beside the settings.
     pub(super) fn read_recent_pages(&mut self) {
         if let Ok(path) = &self.path {
             self.browser.recent = recent::load(&recent::path(path));
         }
+    }
+
+    /// Writes them, off the window's thread and in a while; at once as the app quits.
+    fn keep_recent_pages(&mut self, cx: &mut Context<Self>) {
+        let Ok(path) = &self.path else { return };
+        let keeper = self.browser.keeper.clone();
+        keeper.put(recent::path(path), self.browser.recent.clone());
+        if std::mem::replace(&mut self.browser.keeping, true) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(KEPT).await;
+            this.update(cx, |this, _| this.browser.keeping = false).ok();
+            cx.background_executor()
+                .spawn(async move { write_recent(&keeper) })
+                .await;
+        })
+        .detach();
     }
 
     pub(super) fn browser_shown(&self) -> bool {
@@ -641,12 +681,14 @@ impl Root {
         if asks {
             self.ask_ports(cx);
         }
-        if let (Some((url, title)), Some((machine, _))) = (opened, &self.browser.of)
-            && recent::remember(&mut self.browser.recent, machine, &url, &title)
-            && let Ok(path) = &self.path
-            && let Err(error) = recent::save(&recent::path(path), &self.browser.recent)
-        {
-            eprintln!("最近開いたページを保存できませんでした: {error}");
+        let remembered = match (opened, &self.browser.of) {
+            (Some((url, title)), Some((machine, _))) => {
+                recent::remember(&mut self.browser.recent, machine, &url, &title)
+            }
+            _ => false,
+        };
+        if remembered {
+            self.keep_recent_pages(cx);
         }
         self.browser_changed(cx);
     }
