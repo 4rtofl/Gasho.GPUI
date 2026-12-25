@@ -1437,6 +1437,9 @@ struct Detail {
     /// The `schedule.create` and `schedule.cancel` not answered yet.
     #[cfg(feature = "canary")]
     scheduling: Vec<scheduled::Waiting>,
+    /// Waits for the next minute, while the screen says how long until a message goes.
+    #[cfg(feature = "canary")]
+    send_tick: Option<Task<()>>,
     transcript_cache: detail::TranscriptCache,
     /// What the reply cards of the conversation keep of their own.
     reply_cards: reply_card::Cards,
@@ -1565,6 +1568,8 @@ impl Detail {
             send_at: None,
             #[cfg(feature = "canary")]
             scheduling: Vec::new(),
+            #[cfg(feature = "canary")]
+            send_tick: None,
             transcript_cache: detail::TranscriptCache::default(),
             reply_cards: reply_card::Cards::default(),
             text_picks: conversation_pick::TextPicks::default(),
@@ -5727,6 +5732,8 @@ impl Render for Root {
         self.restore_home_launcher(cx);
         self.working = self.sync_working(cx);
         self.ask_usage_each_minute(cx);
+        #[cfg(feature = "canary")]
+        self.tick_send_times(cx);
         self.sync_sent_page();
         let app_update = self.updates.newer();
         if let Some(live) = self.live_mut() {
