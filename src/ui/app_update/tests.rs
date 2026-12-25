@@ -384,6 +384,25 @@ fn a_failed_download_is_told_with_why_and_can_be_tried_again() {
     );
 }
 
+// Chinese has a colon of its own, French a space before it, and Hindi and Bengali another full stop.
+#[cfg(feature = "canary")]
+#[test]
+fn a_failed_download_is_told_with_why_in_every_language() {
+    let told = |why: &str| State::Failed(offer(None), why.into()).card(false).note.unwrap();
+    for language in gasho_gpui::trial::LANGUAGES {
+        i18n::use_language_on_this_thread(language);
+        let error = "Peer disconnected: os error 54";
+        let cut = told(&i18n::text_with("app-update-cut", [("error", error.into())]));
+        assert_eq!(cut.detail.as_deref(), Some(error), "{language:?}");
+        let said = cut.text.trim_end_matches(['。', '.', '।']);
+        let left = |c: char| c.is_whitespace() || matches!(c, ':' | '：');
+        assert!(!said.ends_with(left), "{language:?}: {said:?}");
+        let busy = i18n::text("app-update-busy");
+        let text = told(&busy).text;
+        assert!(text.ends_with(&*busy), "{language:?}: {text:?}");
+    }
+}
+
 // 完了の条件 8.
 #[test]
 fn the_version_before_says_that_it_is_there_again() {

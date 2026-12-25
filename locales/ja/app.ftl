@@ -209,6 +209,9 @@ app-agy-hub-outdated = Gasho サーバーを { $version } 以降に更新する�
 
 ## The card of an issue or a pull request of GitHub (src/github_refs.rs)
 
+# The state of the issue or the pull request: open, or a draft.
+app-ref-open = Open
+app-ref-draft = Draft
 app-ref-done = 完了
 app-ref-not-planned = 見送り
 app-ref-merged = マージ済み

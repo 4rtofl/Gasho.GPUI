@@ -12,6 +12,8 @@
 use std::borrow::Cow;
 use std::sync::OnceLock;
 
+use gasho_gpui::i18n::{self, Language};
+use gasho_gpui::trial::LANGUAGES;
 use gpui::{
     App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels, SharedString, StyledText,
     TextRun, Window,
@@ -48,7 +50,32 @@ const SYSTEM_UI: &str = ".SystemUIFont";
 
 static SANS: OnceLock<&'static str> = OnceLock::new();
 
-/// Adds Gen Interface JP to the app's fonts, or picks the font [`sans`] gives when it cannot be added.
+/// The tags of the languages set in a font of the OS's, each with it.
+static OF_THE_OS: OnceLock<Vec<(&'static str, &'static str)>> = OnceLock::new();
+
+/// The fonts of macOS, Windows and Linux that set the language `tag`, where Gen Interface JP does not: it has the letters
+/// of Chinese as Japanese writes them, and lacks some, which would stand among them in another font.
+fn of_the_os(tag: &str) -> &'static [&'static str] {
+    match tag {
+        "zh-Hans" => &[
+            "PingFang SC",
+            "Microsoft YaHei UI",
+            "Noto Sans CJK SC",
+            "Noto Sans SC",
+            "Source Han Sans SC",
+        ],
+        "zh-Hant" => &[
+            "PingFang TC",
+            "Microsoft JhengHei UI",
+            "Noto Sans CJK TC",
+            "Noto Sans TC",
+            "Source Han Sans TC",
+        ],
+        _ => &[],
+    }
+}
+
+/// Adds Gen Interface JP to the app's fonts, or picks the font [`sans`] gives when it cannot be added; finds the OS's.
 pub fn load(cx: &App) {
     let files = GEN_INTERFACE_JP_FILES.iter().map(|&file| Cow::Borrowed(file)).collect();
     let family = match cx.text_system().add_fonts(files) {
@@ -59,6 +86,13 @@ pub fn load(cx: &App) {
         }
     };
     SANS.get_or_init(|| family);
+    let tags = LANGUAGES.iter().map(|language| language.tag);
+    let tags: Vec<_> = tags.filter(|tag| !of_the_os(tag).is_empty()).collect();
+    if !tags.is_empty() {
+        let installed = cx.text_system().all_font_names();
+        let found = |tag| Some((tag, first_installed(of_the_os(tag), &installed)?));
+        OF_THE_OS.get_or_init(|| tags.into_iter().filter_map(found).collect());
+    }
     #[cfg(target_family = "wasm")]
     {
         let files = LIBERATION_MONO_FILES.into_iter().chain([DEJAVU_SANS_FILE]);
@@ -68,16 +102,27 @@ pub fn load(cx: &App) {
     }
 }
 
-/// The family of the UI's text: Gen Interface JP once [`load`] added it.
+/// The family of the UI's text in the language the screens are in: Gen Interface JP once [`load`] added it.
 pub fn sans() -> &'static str {
-    SANS.get().copied().unwrap_or(GEN_INTERFACE_JP)
+    sans_of(i18n::in_use())
+}
+
+/// The family of text in `language`.
+pub(super) fn sans_of(language: &Language) -> &'static str {
+    let mut found = OF_THE_OS.get().into_iter().flatten();
+    match found.find(|(tag, _)| *tag == language.tag) {
+        Some(&(_, family)) => family,
+        None => SANS.get().copied().unwrap_or(GEN_INTERFACE_JP),
+    }
 }
 
 fn stand_in(installed: &[String]) -> &'static str {
-    STAND_INS
-        .into_iter()
-        .find(|family| installed.iter().any(|name| name == family))
-        .unwrap_or(SYSTEM_UI)
+    first_installed(&STAND_INS, installed).unwrap_or(SYSTEM_UI)
+}
+
+fn first_installed(families: &[&'static str], installed: &[String]) -> Option<&'static str> {
+    let mut families = families.iter().copied();
+    families.find(|family| installed.iter().any(|name| name == family))
 }
 
 /// Kana, kanji, CJK punctuation and full-width forms: what a monospaced font lacks and gasho-web shows in Gen
@@ -95,10 +140,10 @@ pub(super) fn is_cjk(c: char) -> bool {
 
 /// `runs` of `text` with each stretch of CJK in them set in [`sans`], the rest as it was.
 pub fn cjk_in_sans(text: &str, runs: Vec<TextRun>) -> Vec<TextRun> {
-    if text.is_ascii() || runs.iter().all(|run| run.font.family.as_ref() == sans()) {
+    let family = sans();
+    if text.is_ascii() || runs.iter().all(|run| run.font.family.as_ref() == family) {
         return runs;
     }
-    let family = sans();
     let mut split = Vec::with_capacity(runs.len());
     let mut start = 0;
     for run in runs {
@@ -215,6 +260,8 @@ impl Element for MonoText {
 mod tests {
     use gpui::{Hsla, font};
 
+    use gasho_gpui::trial::NOT_ON_WEB;
+
     use super::*;
 
     fn run(len: usize, family: &'static str) -> TextRun {
@@ -268,7 +315,7 @@ mod tests {
         );
     }
 
-    /// The characters of the app's own text: its source without the comments and the tests.
+    /// The characters of the app's own text: its source without the comments, the tests and the names of the languages.
     fn drawn(dir: &std::path::Path, found: &mut std::collections::BTreeMap<char, String>) {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
@@ -278,7 +325,8 @@ mod tests {
             } else if name.ends_with(".rs") && !name.ends_with("tests.rs") {
                 let source = std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
                 let app = source.split("#[cfg(test)]\nmod tests {").next().unwrap();
-                for line in app.lines().filter(|line| !line.trim_start().starts_with("//")) {
+                let lines = app.lines().filter(|line| !line.trim_start().starts_with("//"));
+                for line in lines.filter(|line| !line.contains("= language!(")) {
                     let code = line.split(" // ").next().unwrap();
                     for c in code.chars().filter(|c| !c.is_ascii()) {
                         found.entry(c).or_insert_with(|| path.display().to_string());
@@ -308,6 +356,20 @@ mod tests {
             &mut found,
         );
         assert!(found.contains_key(&'✻'), "the source is read");
+        for language in LANGUAGES.iter().filter(|language| !NOT_ON_WEB.contains(&language.tag)) {
+            let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("locales")
+                .join(language.tag);
+            let mut texts = language.name.to_owned();
+            let files = std::fs::read_dir(folder).unwrap().map(|file| file.unwrap().path());
+            for file in files.filter(|file| file.extension().is_some_and(|extension| extension == "ftl")) {
+                let file = std::fs::read_to_string(file).unwrap();
+                texts.extend(file.lines().filter(|line| !line.starts_with('#')));
+            }
+            for c in texts.chars().filter(|c| !c.is_ascii()) {
+                found.entry(c).or_insert_with(|| language.tag.into());
+            }
+        }
         // What the agents write in their replies.
         for c in "✔✘❯➜➤⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏".chars() {
             found.insert(c, "a reply".into());
@@ -321,5 +383,22 @@ mod tests {
         let installed = ["Arial".to_owned(), "Yu Gothic UI".to_owned(), "Noto Sans JP".to_owned()];
         assert_eq!(stand_in(&installed), "Noto Sans JP");
         assert_eq!(stand_in(&["Arial".to_owned()]), SYSTEM_UI);
+    }
+
+    #[test]
+    fn chinese_is_set_in_the_os_s_font_for_its_script() {
+        let of = |tag, installed: &[&str]| {
+            let installed: Vec<_> = installed.iter().map(|&name| name.to_owned()).collect();
+            first_installed(of_the_os(tag), &installed)
+        };
+        let mac = ["Helvetica", "PingFang HK", "PingFang SC", "PingFang TC"];
+        assert_eq!(of("zh-Hans", &mac), Some("PingFang SC"));
+        assert_eq!(of("zh-Hant", &mac), Some("PingFang TC"));
+        let windows = ["Microsoft JhengHei UI", "Microsoft YaHei UI", "Segoe UI"];
+        assert_eq!(of("zh-Hans", &windows), Some("Microsoft YaHei UI"));
+        assert_eq!(of("zh-Hant", &windows), Some("Microsoft JhengHei UI"));
+        assert_eq!(of("zh-Hans", &["Noto Sans CJK SC"]), Some("Noto Sans CJK SC"));
+        assert_eq!(of("zh-Hans", &["Segoe UI"]), None);
+        assert_eq!(of("ja", &mac), None);
     }
 }

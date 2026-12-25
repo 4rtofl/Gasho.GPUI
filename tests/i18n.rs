@@ -2,8 +2,10 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
+use gasho_gpui::dashboard::compact;
 use gasho_gpui::i18n::{
-    ENGLISH, JAPANESE, Language, around, dates, dotted, listed, plain, resolve, use_language_on_this_thread,
+    ENGLISH, JAPANESE, Language, around, dates, decimal, dotted, grouped, listed, plain, resolve,
+    use_language_on_this_thread,
 };
 
 /// A language with only one text of its own.
@@ -163,11 +165,13 @@ fn dates_are_written_as_the_language_writes_them() {
     assert_eq!(dates::year_month(2026, 1), "2026年1月");
     assert_eq!(dates::year_month_day(2026, 12, 16), "2026年12月16日");
     assert_eq!(dates::year_month_day_weekday(2026, 12, 16, 3), "2026年12月16日(水)");
+    assert_eq!(dates::month_day_in_figures(12, "06"), "12/06");
     use_language_on_this_thread(&ENGLISH);
     assert_eq!(dates::month_day(12, 6), "Dec 6");
     assert_eq!(dates::year_month(2026, 1), "Jan 2026");
     assert_eq!(dates::year_month_day(2026, 12, 16), "Dec 16, 2026");
     assert_eq!(dates::year_month_day_weekday(2026, 12, 16, 3), "Wed, Dec 16, 2026");
+    assert_eq!(dates::year_month_day_in_figures(2026, 12, 6), "12/6/2026");
 }
 
 #[test]
@@ -201,4 +205,226 @@ fn a_number_is_written_without_its_digits_grouped_where_it_is_told_so() {
     assert_eq!(items(1234.into()), "1,234 items");
     assert_eq!(items(plain(1234)), "1234 items");
     assert_eq!(items(plain(1)), "1 item");
+}
+
+#[test]
+fn numbers_are_grouped_and_given_decimals_as_the_language_writes_them() {
+    static OWN: Language = Language::new(
+        "tlh",
+        "tlhIngan Hol",
+        &[concat!(
+            "number-group = .\nnumber-decimal = ,\nnumber-units = 3 k { \"mil\\u00A0M\" }\n",
+            "number-in-units = { $number }{ \"\\u00A0\" }{ $unit }\nitems = { $count } items\n",
+        )],
+    );
+    let items = |language: &'static Language| language.text_with("items", [("count", 1234.into())]);
+    assert_eq!((grouped(1_234_567), decimal("1.5")), ("1,234,567".into(), "1.5".into()));
+    assert_eq!((compact(9_999), compact(12_345)), ("9,999".into(), "1.2万".into()));
+    // By the language of the text, whichever the screens are in.
+    assert_eq!(items(&OWN), "1.234 items");
+    use_language_on_this_thread(&OWN);
+    assert_eq!((grouped(1_234_567), decimal("1.5")), ("1.234.567".into(), "1,5".into()));
+    assert_eq!((compact(999), compact(12_345)), ("999".into(), "12,3\u{a0}k".into()));
+    assert_eq!(compact(1_234_000_000), "1.234\u{a0}mil\u{a0}M");
+    assert_eq!(
+        JAPANESE.text_with("conversation-tool-result", [("count", 1234.into())]),
+        "結果（1,234 文字）"
+    );
+}
+
+/// Gasho Canary's thirty languages (4rtofl/Gasho.Epic#1291).
+#[cfg(feature = "canary")]
+mod thirty {
+    use std::collections::BTreeSet;
+
+    use gasho_gpui::attachment::format_bytes;
+    use gasho_gpui::i18n::{CZECH, FRENCH, GERMAN, POLISH, ROMANIAN, RUSSIAN, SPANISH, UKRAINIAN};
+    use gasho_gpui::trial::LANGUAGES;
+    use gasho_gpui::usage::relative_time;
+
+    use super::*;
+
+    /// The ids of the texts in `files`, each with the names it fills in.
+    fn texts(files: &str) -> Vec<(&str, BTreeSet<&str>)> {
+        let mut texts: Vec<(&str, BTreeSet<&str>)> = Vec::new();
+        for line in files.lines().filter(|line| !line.starts_with('#')) {
+            if line.starts_with(|c: char| c.is_ascii_alphabetic())
+                && let Some((id, _)) = line.split_once(" =")
+            {
+                texts.push((id, BTreeSet::new()));
+            }
+            let names = line.split('$').skip(1).map(|rest| {
+                let end = rest.find(|c: char| !c.is_ascii_alphanumeric() && c != '-');
+                &rest[..end.unwrap_or(rest.len())]
+            });
+            if let Some((_, own)) = texts.last_mut() {
+                own.extend(names);
+            }
+        }
+        texts
+    }
+
+    #[test]
+    fn every_text_is_each_language_s_own_whatever_the_number_in_it() {
+        let japanese = files("ja");
+        let texts = texts(&japanese);
+        assert!(texts.len() > 2000, "{}", texts.len());
+        assert_eq!(LANGUAGES.len(), 30);
+        for language in LANGUAGES {
+            for (id, names) in &texts {
+                assert!(language.has(id), "{id} is not in {language:?}");
+                // A mistake in one stops here.
+                let numbers: &[i32] = if names.is_empty() { &[1] } else { &[1, 2, 5] };
+                for n in numbers {
+                    language.text_with(id, names.iter().map(|name| (*name, (*n).into())));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_number_takes_the_form_it_has_in_each_language() {
+        let tools = |language: &'static Language| {
+            [1, 2, 5, 21, 22].map(|n: usize| language.text_with("conversation-tools", [("count", n.into())]))
+        };
+        assert_eq!(
+            tools(&RUSSIAN),
+            [
+                "1 вызов инструмента",
+                "2 вызова инструмента",
+                "5 вызовов инструмента",
+                "21 вызов инструмента",
+                "22 вызова инструмента",
+            ]
+        );
+        assert_eq!(
+            tools(&POLISH),
+            [
+                "1 wywołanie narzędzia",
+                "2 wywołania narzędzia",
+                "5 wywołań narzędzia",
+                "21 wywołań narzędzia",
+                "22 wywołania narzędzia",
+            ]
+        );
+        const DAY: f64 = 86_400_000.;
+        let days = |language: &'static Language| {
+            use_language_on_this_thread(language);
+            [3., 5., 21.].map(|n| relative_time(0., n * DAY))
+        };
+        assert_eq!(days(&CZECH), ["před 3 dny", "před 5 dny", "před 21 dny"]);
+        assert_eq!(days(&UKRAINIAN), ["3 дні тому", "5 днів тому", "21 день тому"]);
+        assert_eq!(days(&ROMANIAN), ["acum 3 zile", "acum 5 zile", "acum 21 de zile"]);
+    }
+
+    #[test]
+    fn dates_and_sizes_are_written_as_each_language_writes_them() {
+        for (language, day, size) in [
+            (&GERMAN, "6.12.", "1,5 KB"),
+            (&FRENCH, "6/12", "1,5 Ko"),
+            (&RUSSIAN, "6.12", "1,5 КБ"),
+        ] {
+            use_language_on_this_thread(language);
+            assert_eq!(
+                (dates::month_day_in_figures(12, "6"), format_bytes(1536)),
+                (day.into(), size.into()),
+                "{language:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn numbers_are_written_as_each_language_writes_them() {
+        for (language, whole, half, large) in [
+            (&GERMAN, "1.234.567", "1,5", "12,3\u{a0}Tsd."),
+            (&SPANISH, "1.234.567", "1,5", "12,3\u{a0}mil"),
+            (&FRENCH, "1\u{202f}234\u{202f}567", "1,5", "12,3\u{a0}k"),
+            (&RUSSIAN, "1\u{a0}234\u{a0}567", "1,5", "12,3\u{a0}тыс."),
+        ] {
+            use_language_on_this_thread(language);
+            assert_eq!(
+                (grouped(1_234_567), decimal("1.5"), compact(12_345)),
+                (whole.into(), half.into(), large.into()),
+                "{language:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_os_s_language_is_found_by_its_script_or_by_where_it_is_spoken() {
+        for (os, tag) in [
+            ("zh", "zh-Hans"),
+            ("zh-CN", "zh-Hans"),
+            ("zh-SG", "zh-Hans"),
+            ("zh-Hans-JP", "zh-Hans"),
+            ("zh-Hans-HK", "zh-Hans"),
+            ("zh-TW", "zh-Hant"),
+            ("zh-HK", "zh-Hant"),
+            ("zh-MO", "zh-Hant"),
+            ("zh-Hant-JP", "zh-Hant"),
+            ("pt", "pt-BR"),
+            ("pt-BR", "pt-BR"),
+            ("pt-PT", "pt-PT"),
+            ("pt-AO", "pt-PT"),
+            ("nb-NO", "nb"),
+            ("nn-NO", "nb"),
+            ("no", "nb"),
+            ("de-AT", "de"),
+            ("es-419", "es"),
+            ("ko-KR", "ko"),
+            ("ja-JP", "ja"),
+            // Not among them: Arabic, and Filipino, which only begins as Finnish does.
+            ("ar-EG", "en"),
+            ("fil-PH", "en"),
+        ] {
+            assert_eq!(resolve(&LANGUAGES, None, Some(os)).tag, tag, "{os}");
+        }
+    }
+
+    /// The writing `c` is of, but for the Latin letters: names are in them in every language.
+    fn writing(c: char) -> Option<&'static str> {
+        Some(match c {
+            '\u{370}'..='\u{3ff}' | '\u{1f00}'..='\u{1fff}' => "Greek",
+            '\u{400}'..='\u{52f}' => "Cyrillic",
+            // Bengali ends its sentences with Devanagari's marks.
+            '\u{964}' | '\u{965}' => return None,
+            '\u{900}'..='\u{97f}' => "Devanagari",
+            '\u{980}'..='\u{9ff}' => "Bengali",
+            '\u{e00}'..='\u{e7f}' => "Thai",
+            '\u{1100}'..='\u{11ff}' | '\u{3130}'..='\u{318f}' | '\u{ac00}'..='\u{d7af}' => "Hangul",
+            '\u{3040}'..='\u{30ff}' => "kana",
+            '\u{3400}'..='\u{9fff}' => "Han",
+            '\u{3000}'..='\u{303f}' | '\u{ff01}'..='\u{ff60}' => "wide marks",
+            _ => return None,
+        })
+    }
+
+    #[test]
+    fn no_text_has_the_letters_of_another_language() {
+        for language in LANGUAGES {
+            let own: &[&str] = match language.tag {
+                "el" => &["Greek"],
+                "ru" | "uk" => &["Cyrillic"],
+                "hi" => &["Devanagari"],
+                "bn" => &["Bengali"],
+                "th" => &["Thai"],
+                "ko" => &["Hangul"],
+                "ja" => &["kana", "Han", "wide marks"],
+                "zh-Hans" | "zh-Hant" => &["Han", "wide marks"],
+                _ => &[],
+            };
+            let texts = files(language.tag);
+            let lines = || texts.lines().filter(|line| !line.starts_with('#'));
+            let others: Vec<&str> = lines()
+                .filter(|line| line.chars().filter_map(writing).any(|writing| !own.contains(&writing)))
+                .collect();
+            assert!(others.is_empty(), "{language:?}: {others:#?}");
+            for writing_of in own {
+                assert!(
+                    lines().any(|line| line.chars().any(|c| writing(c) == Some(writing_of))),
+                    "{language:?} has no {writing_of}"
+                );
+            }
+        }
+    }
 }

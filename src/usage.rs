@@ -41,7 +41,7 @@ pub fn short_tokens(n: u64) -> String {
             format!("{}", v.round())
         } else {
             let s = format!("{v:.1}");
-            s.strip_suffix(".0").map_or(s.clone(), str::to_owned)
+            i18n::decimal(s.strip_suffix(".0").unwrap_or(&s))
         }
     };
     match n {
@@ -62,7 +62,8 @@ pub fn memory_percent(memory: &MachineMemory) -> u32 {
 /// "17.0 / 32.0 GB".
 pub fn memory_amount(memory: &MachineMemory) -> String {
     const GB: f64 = 1024. * 1024. * 1024.;
-    format!("{:.1} / {:.1} GB", memory.used / GB, memory.total / GB)
+    let amount = format!("{:.1} / {:.1}", memory.used / GB, memory.total / GB);
+    i18n::bytes("number-gigabytes", &amount)
 }
 
 /// The memory's level: from 80% a caution, from 90% a warning, as gasho-web's meters color it.
@@ -626,7 +627,7 @@ pub fn short_reset_in(kind: LimitKind, resets_at: f64, now: f64, offset: i64) ->
         format!("{}:{:02}", minute / 60, minute % 60)
     } else {
         let (_, month, date) = crate::dashboard::civil_from_days(day);
-        format!("{month}/{date}")
+        i18n::dates::month_day_in_figures(month, &date.to_string())
     };
     i18n::text_with("usage-reset-until", [("time", until.into())])
 }

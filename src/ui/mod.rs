@@ -2640,7 +2640,6 @@ impl Root {
         let saved = path.as_deref().ok().and_then(|path| config::load(path).ok().flatten());
         // The theme in use when the app was left, from the first frame on (gasho-web's index.html).
         theme::set(&trial::theme_at_start(saved.as_ref()));
-        theme::set_egpui_theme(cx);
         #[cfg(feature = "canary")]
         let picked_theme = settings::themes::picked(saved.as_ref());
         let chat_text_size = saved
@@ -2653,6 +2652,8 @@ impl Root {
         // Before anything of the screens is made: a field keeps the placeholder it is made with.
         let os_language = i18n::os_language();
         i18n::use_language(language_at_start(saved.as_ref(), os_language.as_deref()));
+        // Its font is the language's.
+        theme::set_egpui_theme(cx);
         // Why there is no path is said on the screens: in their language.
         let path = path.or_else(|_| config::path().map_err(|e| e.to_string()));
         #[cfg(feature = "canary")]

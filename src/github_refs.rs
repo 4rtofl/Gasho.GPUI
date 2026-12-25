@@ -13,8 +13,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::Range;
 
-use crate::digits::grouped;
-use crate::i18n::{self, dates};
+use crate::i18n::{self, dates, grouped};
 use crate::state::{
     CommandResult, GitHubRefItem, GitHubRefKey, GitHubRefKind, GitHubRefState, GitHubRefsError, GitHubRepo,
     GitHubStateReason, MachineInfo, Machines, SessionInfo,
@@ -551,12 +550,12 @@ impl Look {
 
     pub fn word(self) -> Cow<'static, str> {
         match self {
-            Self::IssueOpen | Self::PrOpen => "Open".into(),
+            Self::IssueOpen | Self::PrOpen => i18n::text("app-ref-open"),
             Self::IssueDone => i18n::text("app-ref-done"),
             Self::IssueNotPlanned => i18n::text("app-ref-not-planned"),
             Self::PrMerged => i18n::text("app-ref-merged"),
             Self::PrClosed => i18n::text("app-ref-closed"),
-            Self::PrDraft => "Draft".into(),
+            Self::PrDraft => i18n::text("app-ref-draft"),
         }
     }
 

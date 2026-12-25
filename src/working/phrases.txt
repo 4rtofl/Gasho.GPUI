@@ -2,8 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-# gasho-web's words for the work going on (src/working/phrase.rs), in its order of the languages: a language's place picks
-# it. A language's tag in brackets (BCP 47), then its words, one to a line.
+# The words for the work going on (src/working/phrase.rs). A language's tag in brackets (BCP 47), then its words, one to a
+# line. The first six languages are gasho-web's, in its order: a language's place picks it. Another is added at the end.
 
 [ja]
 考え中
@@ -103,3 +103,401 @@ mi pona e ijo
 mi kama sona
 mi pali e nasin
 mi pali e ilo
+
+[id]
+Berpikir
+Merenung
+Menimbang-nimbang
+Berpikir keras
+Memutar otak
+Mengutak-atik
+Mengurai benang kusut
+Merangkai ide
+Menyusun kepingan puzzle
+Meracik solusi
+Memoles detail
+Menggodok gagasan
+Menunggu ilham
+
+[ms]
+Berfikir
+Berfikir dalam-dalam
+Menimbang-nimbang
+Mencari akal
+Memerah otak
+Mencongak
+Meleraikan kekusutan
+Merangka idea
+Mencantumkan kepingan
+Menyusun fikiran
+Memperhalusi butiran
+Memeram idea
+Menunggu ilham
+
+[cs]
+Přemýšlení
+Přemítání
+Dumání
+Hloubání
+Uvažování
+Rozvažování
+Bádání
+Kutění
+Lámání hlavy
+Rozplétání nitek
+Skládání dílků
+Pilování detailů
+Zrání nápadů
+Čekání na inspiraci
+
+[da]
+Tænker
+Grubler
+Funderer
+Overvejer
+Spekulerer
+Nørkler
+Brygger på en idé
+Reder trådene ud
+Vejer for og imod
+Samler brikkerne
+Finpudser
+Lader det simre
+Lægger hovedet i blød
+Venter på inspiration
+
+[es]
+Pensando
+Reflexionando
+Meditando
+Cavilando
+Rumiando
+Sopesando
+Dándole vueltas
+Devanándose los sesos
+Atando cabos
+Desenredando la madeja
+Tejiendo ideas
+Puliendo detalles
+Cocinando a fuego lento
+Esperando la inspiración
+
+[fr]
+Réflexion
+Cogitation
+Rumination
+Méditation
+Pesée du pour et du contre
+Remue-méninges
+Bricolage
+Mijotage
+Démêlage des fils
+Assemblage
+Peaufinage
+Tissage d’idées
+Tri des idées
+Quête d’inspiration
+
+[it]
+Sta pensando
+Sta riflettendo
+Sta meditando
+Sta ponderando
+Sta ragionando
+Sta rimuginando
+Sta soppesando le opzioni
+Sta riordinando le idee
+Si sta arrovellando
+Si sta spremendo le meningi
+Sta sbrogliando la matassa
+Sta mettendo insieme i pezzi
+Sta limando i dettagli
+Sta maturando un’idea
+Sta cercando l’ispirazione
+
+[hu]
+Gondolkodás
+Töprengés
+Tűnődés
+Elmélkedés
+Fontolgatás
+Latolgatás
+Agyalás
+Fejtörés
+Ötletelés
+Bütykölés
+Csiszolgatás
+Gondolatok rendezése
+Szálak kibogozása
+Ötletek érlelése
+Ihletre várás
+
+[nl]
+Nadenken
+Peinzen
+Overpeinzen
+Mijmeren
+Wikken en wegen
+Puzzelen
+Knutselen
+Sleutelen
+Broeden op een idee
+Brainstormen
+Uitpluizen
+Ontwarren
+Bijschaven
+Sudderen
+
+[nb]
+Tenker
+Grubler
+Funderer
+Grunner
+Overveier
+Filosoferer
+Pusler
+Nøster opp trådene
+Veier for og imot
+Setter sammen bitene
+Finpusser
+Lar det putre
+Legger hodet i bløt
+Venter på inspirasjon
+
+[pl]
+Rozmyślanie
+Rozważanie
+Dumanie
+Główkowanie
+Majsterkowanie
+Medytowanie
+Łamanie sobie głowy
+Burza mózgów
+Rozplątywanie wątków
+Ważenie argumentów
+Składanie elementów
+Szlifowanie szczegółów
+Dojrzewanie pomysłu
+Czekanie na natchnienie
+
+[pt-BR]
+Pensando
+Refletindo
+Ponderando
+Matutando
+Ruminando
+Cogitando
+Meditando
+Quebrando a cabeça
+Juntando as peças
+Desatando os nós
+Tecendo ideias
+Lapidando os detalhes
+Amadurecendo a ideia
+Esperando a inspiração
+
+[pt-PT]
+A pensar
+A refletir
+A ponderar
+A matutar
+A magicar
+A meditar
+A cogitar
+A dar voltas à cabeça
+A juntar as peças
+A desatar os nós
+A tecer ideias
+A limar arestas
+A amadurecer a ideia
+À espera de inspiração
+
+[ro]
+Se gândește
+Se reflectează
+Se meditează
+Se cugetă
+Se chibzuiește
+Se cântăresc variantele
+Se rumegă ideea
+Își frământă mintea
+Se descurcă ițele
+Se pun piesele cap la cap
+Se țes idei
+Se șlefuiesc detaliile
+Se coace o idee
+Se așteaptă inspirația
+
+[fi]
+Miettii
+Pohtii
+Tuumii
+Pyörittelee ajatusta
+Harkitsee
+Punnitsee vaihtoehtoja
+Pähkäilee
+Järkeilee
+Mietiskelee
+Näpertelee
+Selvittää vyyhtiä
+Kokoaa palasia
+Hioo yksityiskohtia
+Hautoo ideaa
+Odottaa inspiraatiota
+
+[sv]
+Tänker
+Funderar
+Grubblar
+Begrundar
+Klurar
+Överväger
+Pysslar
+Lägger pussel
+Väger för och emot
+Reder ut trådarna
+Finslipar
+Låter det puttra
+Bryr sin hjärna
+Väntar på inspiration
+
+[vi]
+Đang suy nghĩ
+Đang ngẫm nghĩ
+Đang suy ngẫm
+Đang cân nhắc
+Đang trầm tư
+Đang vắt óc
+Đang động não
+Đang mày mò
+Đang gỡ rối
+Đang sắp xếp ý tưởng
+Đang ghép các mảnh lại
+Đang trau chuốt
+Đang ấp ủ ý tưởng
+Đang chờ cảm hứng
+
+[tr]
+Düşünüyor
+Kafa yoruyor
+Kafa patlatıyor
+Ölçüp biçiyor
+Fikir yürütüyor
+Derin derin düşünüyor
+Enine boyuna tartıyor
+Beyin fırtınası yapıyor
+Düğümleri çözüyor
+Parçaları birleştiriyor
+İnce ayar yapıyor
+Fikrini olgunlaştırıyor
+İlham bekliyor
+
+[el]
+Σκέφτεται
+Συλλογίζεται
+Στοχάζεται
+Αναλογίζεται
+Μελετά
+Ζυγίζει τις επιλογές
+Σπάει το κεφάλι του
+Ξεμπλέκει το κουβάρι
+Ενώνει τα κομμάτια
+Υφαίνει ιδέες
+Βάζει τις σκέψεις σε σειρά
+Δουλεύει τις λεπτομέρειες
+Ωριμάζει μια ιδέα
+Περιμένει έμπνευση
+
+[ru]
+Думает
+Размышляет
+Обдумывает
+Раздумывает
+Соображает
+Кумекает
+Собирается с мыслями
+Взвешивает варианты
+Ломает голову
+Распутывает клубок
+Складывает пазл
+Шлифует детали
+Вынашивает идею
+Ждёт вдохновения
+
+[uk]
+Думає
+Міркує
+Розмірковує
+Обмірковує
+Роздумує
+Метикує
+Збирається з думками
+Зважує варіанти
+Сушить голову
+Розплутує клубок
+Складає пазл
+Шліфує деталі
+Виношує ідею
+Чекає натхнення
+
+[hi]
+सोच-विचार जारी
+चिंतन जारी
+मनन जारी
+मंथन जारी
+गहरी सोच में
+उधेड़बुन में
+दिमागी कसरत जारी
+विकल्प तौले जा रहे हैं
+गुत्थी सुलझ रही है
+कड़ियाँ जुड़ रही हैं
+विचार पक रहे हैं
+बारीकियाँ निखर रही हैं
+प्रेरणा का इंतज़ार
+
+[bn]
+ভাবছে
+চিন্তা করছে
+ভেবে দেখছে
+গভীরভাবে ভাবছে
+মাথা খাটাচ্ছে
+মাথা ঘামাচ্ছে
+হিসাব কষছে
+জট ছাড়াচ্ছে
+টুকরোগুলো জোড়া দিচ্ছে
+ভাবনা গোছাচ্ছে
+ঘষামাজা করছে
+বুদ্ধি আঁটছে
+অনুপ্রেরণার অপেক্ষা করছে
+
+[th]
+กำลังคิด
+กำลังขบคิด
+กำลังครุ่นคิด
+กำลังไตร่ตรอง
+กำลังใคร่ครวญ
+กำลังตรึกตรอง
+กำลังชั่งใจ
+กำลังเค้นสมอง
+กำลังระดมความคิด
+กำลังคลี่ปม
+กำลังปะติดปะต่อ
+กำลังเรียบเรียงความคิด
+กำลังขัดเกลา
+กำลังบ่มไอเดีย
+กำลังรอแรงบันดาลใจ
+
+[zh-Hant]
+思考中
+琢磨中
+醞釀中
+構思中
+推敲中
+斟酌中
+沉思中
+盤算中
+絞盡腦汁中
+腦力激盪中
+理清頭緒中
+小火慢燉中
+等待靈感中

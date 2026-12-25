@@ -493,8 +493,10 @@ fn render_row(
                         }),
                 )
                 .child(
+                    // On more lines where the language says the state at length, beside the button to log in.
                     small_note(sub)
-                        .truncate()
+                        .line_clamp(3)
+                        .text_ellipsis()
                         .when(logged_out, |b| b.text_color(rgb(AMBER_400))),
                 )
                 .children(usage),

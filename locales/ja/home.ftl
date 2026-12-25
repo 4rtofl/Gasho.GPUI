@@ -25,6 +25,8 @@ home-sent = 送った指示
 home-tokens = トークン
 # Under the number of the sessions in a state, which: { $names } is two of them, { $count } how many more there are.
 home-names-more = { $names } ほか { $count } 件
+# In place of the names of the sessions, where none is in the state.
+home-names-none = なし
 home-last-day = 過去24時間
 home-last-day-both = 過去24時間（Claude Code と Codex）
 home-last-day-subagents = 過去24時間（サブエージェントを含む）
@@ -47,6 +49,8 @@ home-queued = 送信待ち { $count }
 home-session-tokens = { $total } トークン
 home-session-tokens-with = このセッションでこれまでに使ったトークン（サブエージェントを含む）
 home-session-tokens-without = このセッションでこれまでに使ったトークン（サブエージェントを除く）
+# What a session has cost, on its card. { $cost }: US dollars, such as 1.27.
+home-cost = ${ $cost }
 # What a waiting session waits for, where there is little room, and in words.
 home-needs-permission = 権限の確認
 home-needs-answer = 回答待ち

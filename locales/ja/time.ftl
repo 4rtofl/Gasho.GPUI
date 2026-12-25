@@ -38,5 +38,8 @@ time-month-day = { $month }{ $day }日
 time-year-month = { $year }年{ $month }
 time-year-month-day = { $year }年{ $month }{ $day }日
 time-year-month-day-weekday = { $year }年{ $month }{ $day }日({ $weekday })
+# The same in figures alone, where there is little room; { $day } may be 06.
+time-month-day-figures = { $month }/{ $day }
+time-year-month-day-figures = { $year }/{ $month }/{ $day }
 # { $date } is time-month-day, and { $time } such as 9:05.
 time-date-time = { $date } { $time }

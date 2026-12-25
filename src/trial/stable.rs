@@ -67,6 +67,9 @@ pub const GITHUB_REF_CARDS: bool = false;
 /// display-language: the screens are in Japanese, whatever the OS's language and the one saved.
 pub static LANGUAGES: [&Language; 1] = [&JAPANESE];
 
+/// …and Gasho is not built for the web.
+pub const NOT_ON_WEB: [&str; 0] = [];
+
 /// session-stopped-reaction: an automation that starts when a session stopped is one of an event not known (the id of
 /// the text that says so)…
 pub fn stopped_trigger(_state: Option<&str>) -> &'static str {

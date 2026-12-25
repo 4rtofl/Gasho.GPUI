@@ -27,7 +27,8 @@ pub fn date_time(at: f64, offset: i64) -> String {
     let (year, month, day) = crate::dashboard::civil_from_days(seconds.div_euclid(86_400));
     let of_day = seconds.rem_euclid(86_400);
     format!(
-        "{year}/{month}/{day} {}:{:02}:{:02}",
+        "{} {}:{:02}:{:02}",
+        crate::i18n::dates::year_month_day_in_figures(year, month, day),
         of_day / 3600,
         of_day / 60 % 60,
         of_day % 60

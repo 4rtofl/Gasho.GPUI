@@ -12,12 +12,13 @@ use gasho_gpui::i18n::{self, ENGLISH, JAPANESE, Language, resolve};
 use gasho_gpui::trial::LANGUAGES;
 use gpui::{
     App, Context, Div, Entity, Focusable, FontWeight, KeyDownEvent, Role, ScrollHandle, SharedString, Window, div,
-    point, prelude::*, px,
+    point, prelude::*, px, relative,
 };
 use std::cell::OnceCell;
 
 use super::super::anim::{HoverColors, HoverColorsExt};
 use super::super::focus_ring::FocusRingExt;
+use super::super::fonts::{sans, sans_of};
 use super::super::icons::icon;
 use super::super::input::{InputEvent, Placeholder, TextInput};
 use super::super::scrollbar::ScrollbarsExt;
@@ -25,7 +26,7 @@ use super::super::search_bar::{BarShape, shaped_search_bar};
 use super::super::tab_stops::{BUTTON_KEYS, act, pressable};
 use super::super::theme::{
     BACKGROUND, EMERALD_300, FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_MD, RADIUS_XL, SURFACE,
-    TwText, alpha, border, input_border, rgb,
+    TwText, alpha, border, input_border, rgb, set_egpui_theme,
 };
 use super::super::touch::ScrollsDown as _;
 use super::super::{Root, Route, Screen};
@@ -234,6 +235,7 @@ fn language_row(
     let tag = row.map_or("os", |language| language.tag);
     let name = row.map_or_else(|| i18n::text("language-of-os"), |language| language.name.into());
     let name = SharedString::from(name);
+    let family = row.map_or_else(sans, sans_of);
     let lit = alpha(FOREGROUND(), 0x12);
     div()
         .id(SharedString::from(format!("language-{tag}")))
@@ -253,7 +255,7 @@ fn language_row(
             div()
                 .flex_1()
                 .min_w_0()
-                .child(div().tw_text_sm().truncate().child(name))
+                .child(div().font_family(family).tw_text_sm().truncate().child(name))
                 .child(
                     div()
                         .text_size(px(11.))
@@ -323,6 +325,7 @@ fn looked_at(page: &Page, beside: bool, cx: &Context<Root>) -> Div {
                 .flex_none()
                 .child(
                     div()
+                        .font_family(sans_of(language))
                         .text_size(px(30.))
                         .line_height(px(42.))
                         .font_weight(FontWeight::SEMIBOLD)
@@ -383,6 +386,7 @@ fn picture(language: &'static Language) -> Div {
     };
     div()
         .debug_selector(move || format!("language-sample-{tag}"))
+        .font_family(sans_of(language))
         .flex()
         .rounded(px(12.))
         .border_1()
@@ -393,7 +397,8 @@ fn picture(language: &'static Language) -> Div {
         .child(
             div()
                 .flex_none()
-                .w(px(124.))
+                .min_w(px(124.))
+                .max_w(relative(0.5))
                 .h_full()
                 .flex()
                 .flex_col()
@@ -512,6 +517,7 @@ impl Root {
         let picked = self.language.looked;
         self.language.picked = picked;
         put_in(self.language.language_of(picked));
+        set_egpui_theme(cx);
         // Made in the language before: the sample of a conversation.
         self.settings.sample = OnceCell::new();
         self.language.error = self

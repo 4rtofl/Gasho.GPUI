@@ -848,17 +848,18 @@ fn extension_lower(name: &str) -> Option<String> {
 /// Formats a byte count for attachment chips, matching gasho-web's `formatBytes`.
 pub fn format_bytes(n: usize) -> String {
     if n < 1024 {
-        return format!("{n} B");
+        return i18n::bytes("number-bytes", &n.to_string());
     }
     if n < 1024 * 1024 {
         let kb = n as f64 / 1024.0;
-        return if n < 10240 {
-            format!("{kb:.1} KB")
+        let kb = if n < 10240 {
+            format!("{kb:.1}")
         } else {
-            format!("{kb:.0} KB")
+            format!("{kb:.0}")
         };
+        return i18n::bytes("number-kilobytes", &kb);
     }
-    format!("{:.1} MB", n as f64 / 1024.0 / 1024.0)
+    i18n::bytes("number-megabytes", &format!("{:.1}", n as f64 / 1024.0 / 1024.0))
 }
 
 /// Encodes `bytes` in standard Base64 (RFC 4648 with `=` padding).

@@ -2087,7 +2087,10 @@ fn render_meta(
             )))
         })
         .when_some(session.cost_usd, |b, cost| {
-            b.child(item().child(i18n::text_with("tabs-cost", [("cost", format!("{cost:.2}").into())])))
+            b.child(item().child(i18n::text_with(
+                "tabs-cost",
+                [("cost", i18n::decimal(&format!("{cost:.2}")).into())],
+            )))
         })
 }
 
