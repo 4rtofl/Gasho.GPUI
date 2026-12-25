@@ -255,6 +255,10 @@ impl Element for Long {
 
 #[cfg(test)]
 mod tests {
+    use gasho_gpui::plugin_tree::Tree;
+    use serde_json::json;
+
+    use super::super::Kept;
     use super::*;
 
     #[test]
@@ -273,5 +277,33 @@ mod tests {
         assert_eq!(anchor(rows(true), px(10.)), 0);
         assert_eq!(anchor(rows(true), px(99.)), 1);
         assert_eq!(anchor(rows(true), px(100.)), 2, "the one before it ends there");
+    }
+
+    /// 4rtofl/Gasho.GPUI#851 (11): the heights of the rows of a column that is gone are there as it comes back, until there
+    /// are too many of them.
+    #[test]
+    fn the_heights_of_a_column_gone_stay_until_there_are_many() {
+        let tree = |key: &str| {
+            let val = json!({"direction": "column", "gap": "none", "align": "stretch", "spread": false,
+                "children": []});
+            Tree::read(
+                &json!({"nodes": [{"key": key, "part": {"tag": "stack", "val": val}}], "fill": false}),
+                2,
+            )
+            .unwrap()
+        };
+        let (list, detail) = (tree("list"), tree("detail"));
+        let kept = Kept::default();
+        let count = || kept.heights_of(list.state_key(0)).borrow().of.len();
+        let came_out = |rows: std::ops::Range<usize>| {
+            let heights = kept.heights_of(list.state_key(0));
+            (heights.borrow_mut().of).extend(rows.map(|row| (format!("r{row}"), px(54.))));
+        };
+        came_out(0..100);
+        kept.follow(&detail);
+        assert_eq!(count(), 100);
+        came_out(100..20_001);
+        kept.follow(&detail);
+        assert_eq!(count(), 0);
     }
 }
