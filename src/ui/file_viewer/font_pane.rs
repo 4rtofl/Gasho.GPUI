@@ -64,7 +64,7 @@ pub(super) struct FontPane {
     text: String,
     reading: Option<Task<()>>,
     pub(super) scroll: ScrollHandle,
-    /// Whether the field had the keys as the pane was drawn last, and where its cursor was.
+    /// Whether the field had the keys as the pane was drawn last, and where its cursor was, unless all of it was picked.
     typing: bool,
     cursor: Option<usize>,
     /// Whether its text was edited since the pane was drawn, and since the row of its cursor was brought into view.
@@ -234,15 +234,20 @@ impl Render for FontPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let typing = self.field.read(cx).focus_handle(cx).is_focused(window);
         let cursor = self.cursor(window, cx);
-        // The keys bring the cursor into view as they come to it and as they move it. What is pressed stays under the
-        // pointer, which may go on to pick more of it.
-        let moved = typing && (!self.typing || cursor != self.cursor) && window.last_input_was_keyboard();
+        // The keys bring the cursor into view as they come to it and as they move it, but for the keys that pick all of
+        // the text. What is pressed stays under the pointer, which may go on to pick more of it.
+        let field = self.field.read(cx);
+        let all = field.selected_range() == (0..field.text().len());
+        let followed = cursor.filter(|_| !all);
+        let moved = typing
+            && (!self.typing || (followed.is_some() && followed != self.cursor))
+            && window.last_input_was_keyboard();
         if (mem::take(&mut self.follows) || moved)
             && let Some(row) = cursor.and_then(|at| self.row_of(at, window, cx))
         {
             reveal(row, [&self.scroll]);
         }
-        (self.typing, self.cursor) = (typing, cursor);
+        (self.typing, self.cursor) = (typing, followed);
         // The field grows by a row as a long text is typed, which is known once it is drawn.
         if mem::take(&mut self.edited) {
             self.follows = true;

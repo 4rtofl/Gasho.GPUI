@@ -452,9 +452,17 @@ fn script_of(c: char) -> Option<Script> {
     Some(buffer.script()).filter(|&of| of != script::UNKNOWN)
 }
 
-/// Whether nothing is to be drawn as `c`: a space, or what fills the place of a letter of Hangul or of Braille.
+/// Whether `c` is of no shape in any font: a space, a mark that only says how what is beside it is set or read, or what
+/// fills the place of a letter of Hangul or of Braille.
 fn is_blank(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '\u{115f}' | '\u{1160}' | '\u{2800}' | '\u{3164}' | '\u{ffa0}')
+    use BidiClass::{BN, FSI, LRE, LRI, LRO, NSM, PDF, PDI, RLE, RLI, RLO};
+    c.is_whitespace()
+        || matches!(
+            bidi_class(c),
+            BN | NSM | LRE | RLE | LRO | RLO | PDF | LRI | RLI | FSI | PDI
+        )
+        || matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}')
+        || matches!(c, '\u{115f}' | '\u{1160}' | '\u{2800}' | '\u{3164}' | '\u{ffa0}')
 }
 
 /// Sets text in a font.
@@ -561,7 +569,6 @@ impl Setter<'_> {
                 // Some fonts have those they lack as glyphs of no shape. A space is one too, and so is a part of a sign that
                 // another part draws.
                 if outline.is_some_and(|at| self.outlines[at].is_empty())
-                    && position.x_advance > 0
                     && of.chars().next().is_some_and(|c| !is_blank(c) && !self.has(c))
                 {
                     outline = None;
