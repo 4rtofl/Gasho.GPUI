@@ -158,6 +158,12 @@ fn a_slider_stops_at_its_steps() {
     assert_eq!(snap(-3., 0., 100., 10.), 0.);
     // The last step may be shorter.
     assert_eq!(snap(10., 0., 10., 3.), 9.);
+    // As large as whole numbers go, with no noise and none of it lost.
+    assert_eq!(snap(12_345_678.4, 0., 1e8, 1.), 12_345_678.);
+    assert_eq!(snap(10_000_000.3, 0., 2e7, 0.1), 10_000_000.3);
+    let most = 9_007_199_254_740_991.;
+    assert_eq!(snap(most, 0., most, 1.), most);
+    assert_eq!(snap(-most, -most, 0., 1.), -most);
 }
 
 // 完了の条件 2 の「絵がすぐ変わる」: it goes there smoothly, and gets there.
@@ -220,9 +226,10 @@ fn the_sides_and_the_sliders_fit_their_room() {
     let (picture, rest) = layout::beside(700.);
     assert!((picture + rest + layout::BESIDE - 700.).abs() < 0.01);
     assert!((picture / rest - 1.22).abs() < 0.01);
-    assert_eq!(layout::bars(600.), 36);
-    for room in [190f32, 220., 280., 400.] {
-        assert!(layout::bars(room) as f32 * 7. - 4. + 60. <= room, "{room}");
+    assert_eq!(layout::bars(600., 30.), 36);
+    for (room, value) in [(190f32, 30.), (220., 60.), (280., 60.), (280., 130.), (400., 200.)] {
+        let bars = layout::bars(room, value) as f32 * 7. - 4.;
+        assert!(bars + layout::SLIDER_VALUE + value <= room, "{value} in {room}");
     }
     // Two in a row, or one where they would be too narrow, and beside a picture.
     assert_eq!(layout::each(600., false), 288.);
