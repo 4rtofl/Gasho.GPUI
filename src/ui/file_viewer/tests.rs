@@ -2149,7 +2149,7 @@ mod window {
               "take 2 "*) printf old ;;
               *hello) printf '{"text":"hello"}' ;;
               *old) printf '%s' '{"mail":{"subject":"","from":"","to":"","cc":"","date":"","attachments":[],
-                "body":"","note":"本文はありません。"}}' ;;
+                "body":"","note":"本文に文字はありません。"}}' ;;
               *) printf '%s' '{"mail":{"subject":"資料","from":"山田 花子 <hanako@example.jp>",
                 "to":"佐藤 太郎 <taro@example.jp>","cc":"","date":"2025/12/14 15:07:05","attachments":[
                 {"name":"shot.png","size":98},{"name":"notes.txt","size":5},{"name":"old.eml","size":3}],
@@ -2208,6 +2208,26 @@ mod window {
         );
     }
 
+    // What the panel has of it as a text is how it was sent, and not what it says.
+    #[test]
+    fn a_mail_that_is_a_text_opens_from_the_panel_too() {
+        let hub = hub(&[("a.eml", "From")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, mail);
+        let file = json!({"path": "a.eml", "size": 4, "mtime": 1, "text": "From", "writable": true});
+        root.update(cx, |root, cx| {
+            root.open_file("a.eml".into(), cx);
+            root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+            cx.notify();
+        });
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer-mail-subject 資料"));
+        close(&root, cx);
+        assert!(drawn(cx, "panel-file-text"), "the panel shows it as before");
+        click(&root, cx, "panel-file-viewer");
+        assert!(drawn(cx, "file-viewer-mail-subject 資料"));
+    }
+
     // Condition 3 of #746.
     #[test]
     fn a_file_pressed_in_a_mail_opens_over_it_and_closing_it_goes_back_there() {
@@ -2238,7 +2258,7 @@ mod window {
         // A mail attached to it opens as it did itself.
         click(&root, cx, "file-viewer-attachment old.eml");
         assert!(drawn(cx, "file-viewer-mail-subject （件名なし）"));
-        assert!(drawn(cx, "file-viewer-mail-note 本文はありません。"));
+        assert!(drawn(cx, "file-viewer-mail-note 本文に文字はありません。"));
         assert!(!drawn(cx, "file-viewer-lines"));
         click(&root, cx, "file-viewer-close");
         assert!(drawn(cx, subject), "the mail is back");
@@ -2434,6 +2454,19 @@ mod window {
             let picked = copied(cx).expect("a text");
             assert!(picked.starts_with("3 行目\n4 行目\n"), "{wrap}: {picked}");
         }
+    }
+
+    // Space goes on with the mail, and does not close it by the button that had the keys as it opened.
+    #[test]
+    fn what_is_said_above_the_text_of_a_mail_gives_it_the_keys_when_pressed() {
+        let hub = hub(&[("a.eml", "From")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = mail_read_by(&mut app, &hub, long_mail);
+        assert_eq!(at(&root, cx), "viewer:close");
+        click(&root, cx, "file-viewer-mail-subject （件名なし）");
+        press_and_let_go(&root, cx, "space");
+        assert!(drawn(cx, "file-viewer-mail"), "it is not closed");
+        assert!(list_scrolled(&root, cx).0 > px(100.));
     }
 
     // What is under the image is not seen.
