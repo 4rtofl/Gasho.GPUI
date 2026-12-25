@@ -11,7 +11,7 @@ use egpui::SidebarLook;
 use gasho_gpui::config::Config;
 use gasho_gpui::hub;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
-use gasho_gpui::state::{FileContent, FileImage, MachineInfo, SessionInfo};
+use gasho_gpui::state::{FileContent, FileImage, MachineInfo, SentFile, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
@@ -150,7 +150,7 @@ pub(in crate::ui) fn not_drawn(_mime: &str) -> Option<&'static str> {
     None
 }
 
-pub(in crate::ui) fn image_pages(_: &Arc<RenderImage>) -> Option<String> {
+pub(in crate::ui) fn image_note(_: &Arc<RenderImage>) -> Option<String> {
     None
 }
 
@@ -170,6 +170,11 @@ pub(in crate::ui) fn same_picture(_old: &FileContent, _new: &FileContent) -> boo
 
 pub(in crate::ui) fn never_drawn(_path: &str) -> Option<MediaEntry> {
     None
+}
+
+/// An image that cannot be shown is not offered to be saved.
+pub(in crate::ui) fn saved_unread(_: &SentFile) -> bool {
+    false
 }
 
 pub(in crate::ui) fn not_read(_: &hub::Error) -> MediaEntry {

@@ -44,8 +44,8 @@ unsafe extern "C" {
     fn CGDataProviderCopyData(provider: CGDataProviderRef) -> CFDataRef;
 }
 
-/// The file's picture, made smaller where its longest side is over `side`.
-pub(super) fn decode(bytes: &[u8], side: usize) -> Result<Pixels, String> {
+/// The file's picture, made smaller where its longest side is over `side`; and how large it was, where it is.
+pub(super) fn decode(bytes: &[u8], side: usize) -> Result<(Pixels, Option<(usize, usize)>), String> {
     let source = source(bytes).ok_or("ImageIO did not take it")?;
     let image = picture(&source, side).ok_or("ImageIO did not read it")?;
     let mut pixels = Pixels::new(image.width(), image.height())?;
@@ -72,7 +72,17 @@ pub(super) fn decode(bytes: &[u8], side: usize) -> Result<Pixels, String> {
         return Err("ImageIO drew nothing of it".into());
     }
     pixels.unmultiply();
-    Ok(pixels)
+    let full = full_size(&source).filter(|&(width, height)| width.max(height) > pixels.width.max(pixels.height));
+    // As it is turned to be shown.
+    let turned = |(width, height): (usize, usize)| {
+        if (width > height) == (pixels.width > pixels.height) {
+            (width, height)
+        } else {
+            (height, width)
+        }
+    };
+    let full = full.map(turned);
+    Ok((pixels, full))
 }
 
 /// Whether this macOS reads AVIF: it does from 13 on.
@@ -125,13 +135,14 @@ fn picture(source: &CFType, side: usize) -> Option<CGImage> {
     }
 }
 
-/// Whether ImageIO reads all of the picture of `source`: it gives no pixels of one that is cut short.
-fn is_whole(source: &CFType) -> bool {
-    // SAFETY: as for `picture`; and the data is released by what it is wrapped in, unless it is null.
+/// The picture of `source` as it is written, neither turned nor made smaller, whose pixels are read `at_once` or as they
+/// are asked for.
+fn written(source: &CFType, at_once: bool) -> Option<CGImage> {
+    // SAFETY: as for `picture`.
     unsafe {
         let at_once = (
             key(kCGImageSourceShouldCacheImmediately),
-            CFBoolean::true_value().as_CFType(),
+            CFBoolean::from(at_once).as_CFType(),
         );
         let options = CFDictionary::from_CFType_pairs(&[at_once]);
         let image = CGImageSourceCreateImageAtIndex(
@@ -139,10 +150,21 @@ fn is_whole(source: &CFType) -> bool {
             CGImageSourceGetPrimaryImageIndex(source.as_CFTypeRef()),
             options.as_concrete_TypeRef(),
         );
-        if image.is_null() {
-            return false;
-        }
-        let image = CGImage::from_ptr(image);
+        (!image.is_null()).then(|| CGImage::from_ptr(image))
+    }
+}
+
+fn full_size(source: &CFType) -> Option<(usize, usize)> {
+    written(source, false).map(|image| (image.width(), image.height()))
+}
+
+/// Whether ImageIO reads all of the picture of `source`: it gives no pixels of one that is cut short.
+fn is_whole(source: &CFType) -> bool {
+    let Some(image) = written(source, true) else {
+        return false;
+    };
+    // SAFETY: the image is held as its data is copied, which is released by what it is wrapped in, unless it is null.
+    unsafe {
         let data = CGDataProviderCopyData(CGImageGetDataProvider(image.as_ptr()));
         if data.is_null() {
             return false;

@@ -33,6 +33,10 @@ const ICO: &str = "image/x-icon";
 const TIFF: &str = "image/tiff";
 /// In the place of the type of an image that is not read, as its file is too large.
 const TOO_LARGE: &str = "too large";
+/// The type of a file whose own is not known.
+const UNTOLD: &str = "application/octet-stream";
+
+const BROKEN: &str = "画像を読めませんでした（壊れているか、対応していない画像です）";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind {
@@ -134,12 +138,16 @@ fn draw(kind: Kind, bytes: &[u8], svg: &SvgRenderer) -> Result<Arc<RenderImage>,
         Kind::Tiff => {
             let (width, height) = tiff::size(bytes).ok_or("it has no image")?;
             #[cfg(target_os = "macos")]
-            let image = drawn(image_io::decode(bytes, pixels::longest_side(width, height))?)?;
+            let (image, full) = {
+                let (pixels, full) = image_io::decode(bytes, pixels::longest_side(width, height))?;
+                (drawn(pixels)?, full)
+            };
             #[cfg(not(target_os = "macos"))]
-            let image = {
+            let (image, full) = {
                 let samples = tiff::samples(bytes).ok_or("it has no image")?;
-                // gpui makes room for all of it before it reads any, however large a broken file says it is.
-                let room = width.saturating_mul(height).saturating_mul(samples.bytes);
+                // gpui makes room for all of it before it reads any, however large a broken file says it is, and then for
+                // its pixels, of 4 bytes each.
+                let room = width.saturating_mul(height).saturating_mul(samples.bytes.max(4));
                 if width.max(height) > MAX_SIDE || room > pixels::MAX_PIXELS * 4 {
                     return Err(format!("its size is {width} × {height}"));
                 }
@@ -147,17 +155,23 @@ fn draw(kind: Kind, bytes: &[u8], svg: &SvgRenderer) -> Result<Arc<RenderImage>,
                     return Err("gpui mixes up its samples".into());
                 }
                 let image = by_gpui(ImageFormat::Tiff, bytes.to_vec())?;
-                if samples.multiplied {
+                let image = if samples.multiplied {
                     unmultiplied(&image)?
                 } else {
                     image
-                }
+                };
+                (image, None)
             };
-            keep_pages(&image, tiff::pages(bytes));
+            keep_note(&image, tiff::pages(bytes), full);
             Ok(image)
         }
         #[cfg(target_os = "macos")]
-        Kind::Avif | Kind::Heic => drawn(image_io::decode(bytes, MAX_SIDE)?),
+        Kind::Avif | Kind::Heic => {
+            let (pixels, full) = image_io::decode(bytes, MAX_SIDE)?;
+            let image = drawn(pixels)?;
+            keep_note(&image, 1, full);
+            Ok(image)
+        }
         #[cfg(not(any(target_os = "macos", target_family = "wasm")))]
         Kind::Avif => drawn(avif::decode(bytes)?),
         #[cfg(target_family = "wasm")]
@@ -189,18 +203,18 @@ fn unmultiplied(image: &RenderImage) -> Result<Arc<RenderImage>, String> {
 /// Why an image of type `mime`, or one kept as [`TOO_LARGE`], is not drawn: none where no app of Gasho's reads the type.
 pub(super) fn not_drawn(mime: &str) -> Option<&'static str> {
     match mime {
-        TOO_LARGE => Some("大きすぎるので表示しません。表示できる画像は 10MB までです。"),
+        TOO_LARGE => Some("大きすぎるので表示しません（表示できるのは 10MB まで）"),
         #[cfg(target_family = "wasm")]
-        AVIF => Some("AVIF の画像は、このアプリでは表示できません。デスクトップ版では表示できます。"),
+        AVIF => Some("このアプリでは表示できません（AVIF はデスクトップ版だけ）"),
         #[cfg(target_family = "wasm")]
-        HEIC => Some("HEIC の画像は、このアプリでは表示できません。macOS のデスクトップ版では表示できます。"),
+        HEIC => Some("このアプリでは表示できません（HEIC は macOS のデスクトップ版だけ）"),
         #[cfg(not(any(target_os = "macos", target_family = "wasm")))]
-        HEIC => Some("HEIC の画像は、この OS では表示できません。macOS では表示できます。"),
+        HEIC => Some("この OS では表示できません（HEIC は macOS だけ）"),
         #[cfg(target_os = "macos")]
-        AVIF if !image_io::reads_avif() => Some("AVIF の画像を表示できるのは、macOS 13 からです。"),
-        _ if Kind::of(mime, b"").is_some() || ImageFormat::from_mime_type(mime).is_some() => {
-            Some("画像を読めませんでした。壊れているか、大きすぎるか、対応していない形の画像です。")
-        }
+        AVIF if !image_io::reads_avif() => Some("この macOS では表示できません（AVIF は macOS 13 から）"),
+        // An older gasho-daemon tells no type of the files that are shown as images by their names.
+        UNTOLD => Some(BROKEN),
+        _ if Kind::of(mime, b"").is_some() || ImageFormat::from_mime_type(mime).is_some() => Some(BROKEN),
         _ => None,
     }
 }
@@ -224,21 +238,25 @@ pub(super) fn not_read(error: &hub::Error) -> MediaEntry {
     }
 }
 
-/// How many pages the TIFFs of more than one have, by the image of their first, while it is held.
-static PAGES: Mutex<Vec<(Weak<RenderImage>, usize)>> = Mutex::new(Vec::new());
+/// What there is to say of the images beside their size, by each, while it is held.
+static NOTES: Mutex<Vec<(Weak<RenderImage>, String)>> = Mutex::new(Vec::new());
 
-fn keep_pages(image: &Arc<RenderImage>, pages: usize) {
-    if pages > 1 {
-        let mut kept = PAGES.lock().unwrap_or_else(PoisonError::into_inner);
+/// Keeps that `image` is the first of `pages`, and how large it was in `full` before it was made smaller, where it was.
+fn keep_note(image: &Arc<RenderImage>, pages: usize, full: Option<(usize, usize)>) {
+    let pages = (pages > 1).then(|| format!("1 / {pages} ページ"));
+    let full = full.map(|(width, height)| format!("縮めて表示（元は {width} × {height} px）"));
+    let said: Vec<_> = pages.into_iter().chain(full).collect();
+    if !said.is_empty() {
+        let mut kept = NOTES.lock().unwrap_or_else(PoisonError::into_inner);
         kept.retain(|(image, _)| image.strong_count() > 0);
-        kept.push((Arc::downgrade(image), pages));
+        kept.push((Arc::downgrade(image), said.join("・")));
     }
 }
 
-/// How many pages the TIFF whose first is `image` has, where it has more than that one.
-pub(super) fn pages(image: &Arc<RenderImage>) -> Option<usize> {
-    let kept = PAGES.lock().unwrap_or_else(PoisonError::into_inner);
+/// Which page `image` is of the TIFF it was read from, where that has others, and that it was made smaller, where it was.
+pub(super) fn note(image: &Arc<RenderImage>) -> Option<String> {
+    let kept = NOTES.lock().unwrap_or_else(PoisonError::into_inner);
     (kept.iter())
         .find(|(first, _)| std::ptr::eq(first.as_ptr(), Arc::as_ptr(image)))
-        .map(|(_, pages)| *pages)
+        .map(|(_, note)| note.clone())
 }

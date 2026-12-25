@@ -5,12 +5,14 @@
 //! An AVIF where the OS does not read it for every person (Linux, Windows): its boxes by zenavif-parse, and what is in
 //! them (AV1) by rav1d. Its colors are drawn as sRGB, as gpui draws those of the images it reads itself.
 
+use re_rav1d::dav1d::pixel::YUVRange;
 use re_rav1d::dav1d::{Decoder, Picture, PixelLayout, PlanarImageComponent, Plane, Settings};
-use zenavif_parse::{AV1Metadata, AvifParser, CleanAperture, ColorInformation};
+use zenavif_parse::{AvifParser, CleanAperture, ColorInformation};
 
 use super::pixels::{MAX_PIXELS, Pixels};
 
-/// The matrices the colors are made with (ITU-T H.273) that are read otherwise than by their shares.
+/// The matrices the colors are made with (ITU-T H.273): none said, and those that are read otherwise than by their shares.
+const UNSAID: u16 = 2;
 const IDENTITY: u16 = 0;
 const YCGCO: u16 = 8;
 
@@ -45,13 +47,13 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Pixels, String> {
         for tile in 0..(columns * rows).min(file.grid_tile_count()) {
             let frame = Frame::decode(&file.tile_data(tile).map_err(said)?)?;
             let at = (tile % columns * first.width, tile / columns * first.height);
-            frame.paint(coding, &mut pixels, at);
+            frame.paint(coding, &mut pixels, at)?;
         }
         pixels
     } else {
         let frame = Frame::decode(&file.primary_data().map_err(said)?)?;
         let mut pixels = Pixels::new(frame.width, frame.height)?;
-        frame.paint(coding, &mut pixels, (0, 0));
+        frame.paint(coding, &mut pixels, (0, 0))?;
         pixels
     };
     if let Some(alpha) = file.alpha_data() {
@@ -125,7 +127,6 @@ struct Range {
 
 impl Frame {
     fn decode(av1: &[u8]) -> Result<Self, String> {
-        let header = AV1Metadata::parse_sequence_header_prefix(av1).map_err(|error| format!("{error:?}"))?;
         let mut settings = Settings::new();
         // On this thread, which is not the window's.
         settings.set_n_threads(1);
@@ -152,7 +153,10 @@ impl Frame {
                 .collect(),
             shared: shared.unwrap_or_default(),
             depth: picture.bits_per_component().map_or(8, |bits| bits.0),
-            coding: (u16::from(header.matrix_coefficients), header.full_range),
+            coding: (
+                picture.matrix_coefficients() as u16,
+                picture.color_range() == YUVRange::Full,
+            ),
         })
     }
 
@@ -192,17 +196,19 @@ impl Frame {
     }
 
     /// Draws it into `pixels`, its corner at `at`, as far as it reaches there.
-    fn paint(&self, coding: Option<(u16, bool)>, pixels: &mut Pixels, at: (usize, usize)) {
+    fn paint(&self, coding: Option<(u16, bool)>, pixels: &mut Pixels, at: (usize, usize)) -> Result<(), String> {
         let (matrix, full) = coding.unwrap_or(self.coding);
         let range = self.range(full);
-        // The shares of red and of blue in the brightness: BT.709, FCC, SMPTE 240M and BT.2020. BT.601 for the others,
-        // and where none is said.
+        // The shares of red and of blue in the brightness: BT.709, FCC, SMPTE 240M and BT.2020; and BT.601, also where none
+        // is said, and where they do not matter.
         let (red, blue) = match matrix {
             1 => (0.2126, 0.0722),
             4 => (0.3, 0.11),
             7 => (0.212, 0.087),
             9 | 10 => (0.2627, 0.0593),
-            _ => (0.299, 0.114),
+            UNSAID | 5 | 6 | IDENTITY | YCGCO => (0.299, 0.114),
+            _ if self.planes.len() == 1 => (0.299, 0.114),
+            _ => return Err(format!("its colors are made with the matrix {matrix}")),
         };
         let green = 1. - red - blue;
         let byte = |color: f32| (color * 255.).round().clamp(0., 255.) as u8;
@@ -236,6 +242,7 @@ impl Frame {
                 pixel[..3].copy_from_slice(&[byte(b), byte(g), byte(r)]);
             }
         }
+        Ok(())
     }
 
     /// Sets how opaque `pixels` are to its brightness, stretched over them.

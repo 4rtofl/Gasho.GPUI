@@ -2463,8 +2463,8 @@ fn attachment_thumbnail(
     cx: &Context<Root>,
 ) -> AnyElement {
     let open = open_attachment(path, name);
-    let page = match &shown {
-        AttachmentShown::Picture(image) => page_said(image),
+    let note = match &shown {
+        AttachmentShown::Picture(image) => note_said(image),
         _ => String::new(),
     };
     stop.presses(
@@ -2473,7 +2473,7 @@ fn attachment_thumbnail(
         act(cx, move |this, _, cx| open(this, cx)),
     )
     .debug_selector(|| "attachment-thumbnail".into())
-    .tooltip(tooltip::text(format!("{path}（{page}押すと表示）")))
+    .tooltip(tooltip::text(format!("{path}（{note}押すと表示）")))
     // A flex box, for the picture to be as high as it: in a block, gpui sizes an image by its own shape.
     .flex()
     .flex_none()
@@ -3554,6 +3554,17 @@ fn not_readable(media: bool, files: bool) -> &'static str {
     }
 }
 
+/// What of `sent` cannot be done while the working server is offline.
+fn lost_offline(sent: &SentFiles) -> Option<&'static str> {
+    // An image gasho-daemon lists as a file is one to save where it is offered as that, or is not shown by this app.
+    let to_save = |f: &SentFile| {
+        f.kind == SentFileKind::File && (sent.attach || !f.is_image() || trial::never_drawn(&f.path).is_some())
+    };
+    let media = !sent.attach && sent.files.iter().any(|f| !to_save(f));
+    let files = sent.files.iter().any(to_save);
+    (media || files).then(|| not_readable(media, files))
+}
+
 /// An image the person sent, which the conversation does not show: said so (gasho-web's `image` block).
 pub(super) fn image_mark(scale: f32) -> Div {
     div()
@@ -3581,14 +3592,10 @@ pub(super) fn render_sent(
 ) -> impl IntoElement + use<> {
     let online = files.online;
     let (shown, listed, viewable) = sent_layout(sent);
-    let to_save = |f: &SentFile| f.kind == SentFileKind::File && !f.is_image();
-    let media = !sent.attach && sent.files.iter().any(|f| !to_save(f));
-    let downloadable = sent.files.iter().any(to_save);
-    // gasho-daemon lists it as a file to save, and it still is one where it cannot be shown.
     let unread = |f: &SentFile| {
         let entry = detail.media.get(f.path.as_str());
         let failed = matches!(entry, Some(MediaEntry::Failed | MediaEntry::Unsupported(_)));
-        f.kind == SentFileKind::File && (failed || trial::never_drawn(&f.path).is_some())
+        trial::saved_unread(f) && (failed || trial::never_drawn(&f.path).is_some())
     };
     let open = |path: &str| viewable.iter().position(|v| v == path).map(|i| (viewable.clone(), i));
     let picture = |i: usize, file: &SentFile, cell: bool| {
@@ -3616,7 +3623,7 @@ pub(super) fn render_sent(
         .flex()
         .flex_col()
         .gap_2()
-        .when(!online && (media || downloadable), |b| {
+        .when_some((!online).then(|| lost_offline(sent)).flatten(), |b, lost| {
             b.child(
                 div()
                     .flex()
@@ -3625,7 +3632,7 @@ pub(super) fn render_sent(
                     .tw_text_xs_by(scale)
                     .text_color(MUTED_FG())
                     .child(icon("image-off", 14., MUTED_FG()))
-                    .child(not_readable(media, downloadable)),
+                    .child(lost),
             )
         })
         .when(online && shown.len() == 1, |b| b.child(picture(0, shown[0], false)))
@@ -3822,7 +3829,7 @@ fn sent_picture(
                 .tooltip(tooltip::text(format!(
                     "{}（{}押すと大きく表示）",
                     file_name(path),
-                    page_said(&image)
+                    note_said(&image)
                 )))
                 .cursor_pointer()
                 .when_some(open, |b, (paths, index)| {
@@ -3890,9 +3897,9 @@ fn sent_picture(
     }
 }
 
-/// Which page of the file `image` is, before what a press of it does; nothing where the file has no others.
-fn page_said(image: &Arc<gpui::RenderImage>) -> String {
-    trial::image_pages(image).map_or_else(String::new, |page| format!("{page}。"))
+/// What there is to say of `image` ([`trial::image_note`]), before what a press of it does.
+fn note_said(image: &Arc<gpui::RenderImage>) -> String {
+    trial::image_note(image).map_or_else(String::new, |note| format!("{note}。"))
 }
 
 /// Says that an image of type `mime` is not drawn.
@@ -4073,8 +4080,8 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
         (Some(MediaEntry::Unsupported(mime)), _) => stage.child(said(not_drawn(mime))).into_any_element(),
         _ => stage.into_any_element(),
     };
-    let pages = match detail.media.get(&path) {
-        Some(MediaEntry::Loaded(image)) => trial::image_pages(image),
+    let note = match detail.media.get(&path) {
+        Some(MediaEntry::Loaded(image)) => trial::image_note(image),
         _ => None,
     };
     // `focus-visible:ring-white/60`.
@@ -4129,7 +4136,7 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
                             .child(format!("{} / {}", viewer.index + 1, viewer.paths.len())),
                     )
                 })
-                .when_some(pages, |b, pages| {
+                .when_some(note, |b, note| {
                     b.child(
                         div()
                             .debug_selector(|| "viewer-pages".into())
@@ -4138,7 +4145,7 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
                             .tw_text_xs()
                             .tabular_nums()
                             .text_color(rgba(0xffffff99))
-                            .child(pages),
+                            .child(note),
                     )
                 })
                 .when(!path.is_empty() && online, |b| {

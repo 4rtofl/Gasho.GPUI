@@ -132,7 +132,7 @@ impl From<MediaEntry> for PreviewImage {
         match read {
             MediaEntry::Loading(_) => Self::Loading,
             MediaEntry::Loaded(image) => Self::Ready(image),
-            MediaEntry::Unsupported(mime) => Self::Failed(detail::not_drawn(&mime)),
+            MediaEntry::Unsupported(mime) => Self::Failed(format!("{}。", detail::not_drawn(&mime))),
             MediaEntry::Failed => Self::Failed("画像を読めませんでした。".into()),
         }
     }
@@ -2638,8 +2638,8 @@ fn image_preview(
                 .child(icon(name, 20., FOREGROUND()))
         })
     });
-    let pages = match &files.image {
-        Some(PreviewImage::Ready(image)) => trial::image_pages(image),
+    let note = match &files.image {
+        Some(PreviewImage::Ready(image)) => trial::image_note(image),
         _ => None,
     };
     let natural = geometry.map(|(natural, ..)| natural);
@@ -2667,9 +2667,9 @@ fn image_preview(
                 .when_some(position, |b, position| {
                     b.child(message(position, MUTED_FG()).tabular_nums())
                 })
-                .when_some(pages, |b, pages| {
+                .when_some(note, |b, note| {
                     b.child(
-                        message(pages, MUTED_FG())
+                        message(note, MUTED_FG())
                             .debug_selector(|| "panel-image-pages".into())
                             .tabular_nums(),
                     )

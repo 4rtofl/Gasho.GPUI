@@ -56,12 +56,12 @@ fn stand_in(entry: Option<&MediaEntry>, online: bool) -> Option<StandIn> {
 }
 
 /// Why the image cannot be shown.
-fn why_not(entry: Option<&MediaEntry>) -> &'static str {
+fn why_not(entry: Option<&MediaEntry>) -> String {
     let why = match entry {
         Some(MediaEntry::Unsupported(mime)) => trial::not_drawn(mime),
         _ => None,
     };
-    why.unwrap_or(UNREADABLE)
+    why.map_or_else(|| UNREADABLE.to_owned(), |why| format!("{why}。"))
 }
 
 /// The image's size and the stage's, and where the image is in the stage; none until both are known.
@@ -217,7 +217,7 @@ pub(super) fn render(
         Some(MediaEntry::Loaded(image)) => Some(image.clone()),
         _ => None,
     };
-    let pages = image.as_ref().and_then(trial::image_pages);
+    let note = image.as_ref().and_then(trial::image_note);
     let why = why_not(entry);
     let geometry = image.as_ref().and_then(|image| geometry(image, viewer));
     // gasho-web's `sm:`, from 640px on: wider margins.
@@ -331,7 +331,7 @@ pub(super) fn render(
             .tabular_nums()
             .text_color(MUTED_FG())
             .child(format!("{} × {} px", natural.width, natural.height))
-            .children(pages.map(|pages| div().debug_selector(|| "attached-viewer-pages".into()).child(pages)))
+            .children(note.map(|note| div().debug_selector(|| "attached-viewer-pages".into()).child(note)))
             .child(
                 div()
                     .ml_auto()

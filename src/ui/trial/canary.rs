@@ -12,7 +12,7 @@ use gasho_gpui::config::Config;
 use gasho_gpui::hub;
 use gasho_gpui::image_view::is_more_image;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
-use gasho_gpui::state::{FileContent, FileImage, MachineInfo, SessionInfo};
+use gasho_gpui::state::{FileContent, FileImage, MachineInfo, SentFile, SentFileKind, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
@@ -163,9 +163,9 @@ pub(in crate::ui) fn not_drawn(mime: &str) -> Option<&'static str> {
     more_images::not_drawn(mime)
 }
 
-/// Which page `image` is of the TIFF it was read from, where that has others.
-pub(in crate::ui) fn image_pages(image: &Arc<RenderImage>) -> Option<String> {
-    more_images::pages(image).map(|pages| format!("1 / {pages} ページ"))
+/// What is said of `image` beside its size: which page it is of a TIFF that has others, and that it is drawn smaller.
+pub(in crate::ui) fn image_note(image: &Arc<RenderImage>) -> Option<String> {
+    more_images::note(image)
 }
 
 /// The image the file panel shows of `file`, one not every screen draws too.
@@ -173,15 +173,20 @@ pub(in crate::ui) fn panel_image(file: &FileContent) -> Option<FileImage> {
     file.image.as_ref().or(file.other_image.as_ref()).cloned()
 }
 
+/// Whether [`panel_image`] gives one, whose data is not to be copied as the panel is drawn.
+fn has_image(file: &FileContent) -> bool {
+    file.image.is_some() || file.other_image.is_some()
+}
+
 /// Why the file panel has no image of `file`, at `path`, for what this app or its gasho-daemon does not do: one from before
 /// 4rtofl/Gasho.Daemon#377 says of a TIFF and a HEIC what it says of any file that is not text.
 pub(in crate::ui) fn no_panel_image(path: &str, file: &FileContent) -> Option<String> {
     const MOST: u64 = 5 * 1024 * 1024;
-    if panel_image(file).is_some() || !is_more_image(path) {
+    if has_image(file) || !is_more_image(path) {
         return None;
     }
     if let Some(MediaEntry::Unsupported(mime)) = never_drawn(path) {
-        return not_drawn(&mime).map(str::to_owned);
+        return not_drawn(&mime).map(|why| format!("{why}。"));
     }
     (file.size <= MOST).then(|| {
         "この working server の gasho-daemon は古いため、この画像を表示できません。gasho-daemon を更新してください。".into()
@@ -190,12 +195,18 @@ pub(in crate::ui) fn no_panel_image(path: &str, file: &FileContent) -> Option<St
 
 /// Whether the picture of the file panel stays as `new` comes in the place of `old`: it is the same image.
 pub(in crate::ui) fn same_picture(old: &FileContent, new: &FileContent) -> bool {
-    panel_image(new).is_some() && old.path == new.path && old.hash.is_some() && old.hash == new.hash
+    has_image(new) && old.path == new.path && old.hash.is_some() && old.hash == new.hash
 }
 
 /// What is kept in the place of the image at `path` where it is not asked for: this app draws none of its format.
 pub(in crate::ui) fn never_drawn(path: &str) -> Option<MediaEntry> {
     more_images::never_drawn(path)
+}
+
+/// Whether the image `file` Claude sent is offered to be saved where it cannot be shown: gasho-daemon lists it as a file, or
+/// it is an AVIF, which is not shown everywhere.
+pub(in crate::ui) fn saved_unread(file: &SentFile) -> bool {
+    file.kind == SentFileKind::File || file.path.to_ascii_lowercase().ends_with(".avif")
 }
 
 /// What is kept in the place of an image that could not be read for `error`.

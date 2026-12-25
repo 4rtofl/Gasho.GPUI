@@ -130,6 +130,9 @@ pub(super) struct Samples {
 pub(super) fn samples(bytes: &[u8]) -> Option<Samples> {
     const BITS: usize = 258;
     const SAMPLES: usize = 277;
+    /// `PlanarConfiguration`: whether the samples of each kind are together (2), apart from the others.
+    const PLANAR: usize = 284;
+    /// 1 where each is written as it is.
     const PREDICTOR: usize = 317;
     /// `ExtraSamples`: of each sample that is no color, whether it is an alpha that the colors are multiplied by (1), one
     /// they are not (2), or anything else (0).
@@ -142,6 +145,6 @@ pub(super) fn samples(bytes: &[u8]) -> Option<Samples> {
     Some(Samples {
         bytes: one(SAMPLES).saturating_mul(one(BITS).div_ceil(8)),
         multiplied: alpha == 1,
-        mixed: one(PREDICTOR) == 2 && extra > usize::from(matches!(alpha, 1 | 2)),
+        mixed: one(PREDICTOR) != 1 && one(PLANAR) != 2 && extra > usize::from(matches!(alpha, 1 | 2)),
     })
 }
