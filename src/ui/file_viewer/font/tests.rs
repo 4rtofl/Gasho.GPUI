@@ -325,6 +325,18 @@ fn a_letter_with_a_mark_the_font_lacks_is_told_apart_whatever_table_the_font_has
     }
 }
 
+// As some fonts have the kanji and the signs they were not drawn for.
+#[test]
+fn a_character_the_font_has_of_no_shape_is_told_apart_unless_it_is_a_space() {
+    // The images it has are told of no more, one of which was all of its B.
+    let mut bytes = IMAGES.to_vec();
+    let table = (bytes.windows(4).position(|tag| tag == b"EBLC")).expect("it has images");
+    bytes[table..table + 4].copy_from_slice(b"EBLX");
+    let line = &font(&bytes, "A B").specimen.lines[0];
+    let drawn: Vec<bool> = line.glyphs.iter().map(|glyph| glyph.outline.is_some()).collect();
+    assert_eq!(drawn, [true, true, false]);
+}
+
 // Condition 5.
 #[test]
 fn a_broken_font_is_refused() {
