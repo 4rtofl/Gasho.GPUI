@@ -358,6 +358,12 @@ impl JsonPane {
         COPIES[usize::from(self.tree.holders(value).next().is_some())]
     }
 
+    /// Whether `drawn` is the tree still. The mouse presses what the last frame drew: the file may have been read again
+    /// since, and its values be others.
+    fn is_still(&self, drawn: &Arc<Tree>) -> bool {
+        Arc::ptr_eq(&self.tree, drawn)
+    }
+
     /// Opens or closes what holds others.
     fn press(&mut self, value: usize, cx: &mut Context<Self>) {
         self.current = value;
@@ -601,6 +607,7 @@ impl JsonPane {
         });
         let row = SharedString::from(format!("json-row-{value}"));
         let known = tree.clone();
+        let drawn = tree.clone();
         div()
             .id(("json-row", value))
             .debug_selector(move || format!("json-row {}", known.known(value)))
@@ -615,8 +622,10 @@ impl JsonPane {
             .when(found, |b| b.bg(soft(AMBER)))
             .when(holds, |b| b.cursor_pointer())
             .on_click(cx.listener(move |this, _, window, cx| {
-                this.press(value, cx);
-                this.take_keys(ROW, window, cx);
+                if this.is_still(&drawn) {
+                    this.press(value, cx);
+                    this.take_keys(ROW, window, cx);
+                }
             }))
             .hover_group(row.clone())
             .hover_now(|b| b.bg(SURFACE_RAISED()))
@@ -666,6 +675,7 @@ impl JsonPane {
         };
         let copied = self.copied == Some((value, part));
         let tree = self.tree.clone();
+        let drawn = tree.clone();
         let button = div()
             .id(id)
             .debug_selector(move || format!("{id} {}", tree.known_place(value)))
@@ -684,9 +694,11 @@ impl JsonPane {
             .on_click(cx.listener(move |this, _, window, cx| {
                 // Not the row's press too, which opens it.
                 cx.stop_propagation();
-                this.current = value;
-                this.copy(value, part, cx);
-                this.take_keys(id, window, cx);
+                if this.is_still(&drawn) {
+                    this.current = value;
+                    this.copy(value, part, cx);
+                    this.take_keys(id, window, cx);
+                }
             }));
         if !current {
             return button.into_any_element();

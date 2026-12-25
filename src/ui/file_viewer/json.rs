@@ -822,7 +822,8 @@ fn is_identifier(name: &str) -> bool {
     let is_mark = |c: char| matches!(c, '_' | '$');
     let mut characters = name.chars();
     characters.next().is_some_and(|c| c.is_alphabetic() || is_mark(c))
-        && characters.all(|c| c.is_alphanumeric() || is_mark(c))
+        // Other numbers, as the `²` of `m²`, are in no name.
+        && characters.all(|c| c.is_alphabetic() || matches!(c, '0'..='9' | '０'..='９') || is_mark(c))
 }
 
 /// The characters of a text: of what is between the quotes of a string, when it is `escaped`.
@@ -990,15 +991,17 @@ fn place_of(query: &str, characters: &[char]) -> Option<Range<usize>> {
     let ends = |at: usize| characters.get(at).is_none_or(|&next| !joins(next));
     // A letter may be written as a few characters, which are the one only together.
     let overlap = 4 * query.chars().count();
+    let at_once = LOOKED_IN.max(overlap);
     let (start, end) = (0..characters.len())
-        .step_by(LOOKED_IN)
+        .step_by(at_once)
         .map(|start| {
-            let end = characters.len().min(start + LOOKED_IN + overlap);
+            let end = characters.len().min(start + at_once + overlap);
             (start, (end..=characters.len()).find(|&end| ends(end)).unwrap_or(end))
         })
         .find(|&(start, end)| has(&characters[start..end]))?;
     let ends: Vec<usize> = (start + 1..=end).filter(|&end| ends(end)).collect();
     let end = *ends.get(ends.partition_point(|&end| !has(&characters[start..end])))?;
-    let first = (start..end).rev().find(|&first| has(&characters[first..end]))?;
-    Some(first..end)
+    let starts: Vec<usize> = (start..end).collect();
+    let after = starts.partition_point(|&first| has(&characters[first..end]));
+    Some(*starts.get(after.checked_sub(1)?)?..end)
 }
