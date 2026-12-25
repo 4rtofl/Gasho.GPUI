@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 use std::fmt::Write;
+use std::ops::Range;
 
 use gasho_gpui::file_text::normalize_newlines;
 use gasho_gpui::palette::fold;
@@ -25,8 +26,12 @@ const FIRST_ROWS: usize = 100;
 const DRAWN_CHARACTERS: usize = 600;
 /// The most characters of either that its tooltip says.
 const TOLD_CHARACTERS: usize = 1000;
-/// How many characters before what is found are seen with it, where the start of the text is not.
+/// How many characters before what is found are seen with it at most, where the start of the text is not.
 const BEFORE_FOUND: usize = 8;
+/// How wide the `…` in place of what is cut is at most ([`width`]).
+const CUT: f32 = 1.;
+/// What is searched for is looked for in so many characters at once.
+const LOOKED_IN: usize = 4096;
 
 /// A text that is JSON or JSONL, with where its values are.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -634,41 +639,44 @@ impl Tree {
     }
 
     fn value_of(&self, place: usize, most: usize) -> String {
-        match self.kind(place) {
-            Kind::Text => format!("\"{}\"", drawn(self.said(place), true, most)),
-            _ => {
-                let mut blank = false;
-                let on_one_line = self.said(place).filter_map(move |c| {
-                    let after_blank = std::mem::replace(&mut blank, c.is_whitespace());
-                    match (after_blank, blank) {
-                        (true, true) => None,
-                        (false, true) => Some(' '),
-                        _ => Some(c),
-                    }
-                });
-                drawn(on_one_line, false, most)
+        let text = self.kind(place) == Kind::Text;
+        let said = drawn(self.on_one_line(place), text, most);
+        if text { format!("\"{said}\"") } else { said }
+    }
+
+    /// What it says, the blank between the parts of what holds others as one space.
+    fn on_one_line(&self, place: usize) -> impl Iterator<Item = char> {
+        let text = self.kind(place) == Kind::Text;
+        let (mut in_string, mut escaped, mut blank) = (text, false, false);
+        self.said(place).filter_map(move |c| {
+            if !text {
+                let ends = c == '"' && !escaped;
+                escaped = in_string && c == '\\' && !escaped;
+                in_string ^= ends;
             }
-        }
+            let after_blank = std::mem::replace(&mut blank, !in_string && c.is_whitespace());
+            match (after_blank, blank) {
+                (true, true) => None,
+                (false, true) => Some(' '),
+                _ => Some(c),
+            }
+        })
     }
 
-    /// Its name from a little before where `query` is in it, when that is not in the first `room` ([`width`]) of it.
-    pub(super) fn name_from(&self, place: usize, query: &str, room: f32) -> Option<String> {
-        let start = start_to_see(self.name(place)?, query, room)?;
-        Some(format!(
-            "…{}",
-            drawn(self.name(place)?.skip(start), true, DRAWN_CHARACTERS)
-        ))
-    }
-
-    /// As [`Tree::name_from`], what a value that holds none says.
-    pub(super) fn value_from(&self, place: usize, query: &str, room: f32) -> Option<String> {
-        if self.holds(place) {
-            return None;
+    /// Where what [`Tree::find`] found the value by is in its name, or else in what it says.
+    pub(super) fn locate(&self, place: usize, query: &str) -> Option<Found> {
+        let query = fold(query);
+        let in_name = (self.name(place)).and_then(|name| Found::look(name.collect(), &query, true));
+        if in_name.is_some() || self.holds(place) {
+            return in_name;
         }
-        let start = start_to_see(self.said(place), query, room)?;
-        let quoted = self.kind(place) == Kind::Text;
-        let rest = drawn(self.said(place).skip(start), quoted, DRAWN_CHARACTERS);
-        Some(format!("…{rest}{}", if quoted { "\"" } else { "" }))
+        let text = self.kind(place) == Kind::Text;
+        let found = Found::look(self.on_one_line(place).collect(), &query, text)?;
+        Some(Found {
+            in_name: false,
+            in_quotes: text,
+            ..found
+        })
     }
 
     /// How many values it holds: `[2]`, `{3}`.
@@ -716,37 +724,45 @@ impl Tree {
         if query.is_empty() {
             return Vec::new();
         }
-        // A row shows a line break as it is written, and so it may be typed.
-        let as_written = query.contains('\\');
+        // A row shows a line break as JSON writes it, and so it may be typed.
+        let as_drawn = query.contains('\\');
         let mut text = String::new();
-        let mut has_query = |characters: &mut dyn Iterator<Item = char>| {
+        let mut has_query = |characters: &mut dyn Iterator<Item = char>, quoted: bool| {
             text.clear();
             text.extend(characters);
             fold(&text).contains(&query)
+                || as_drawn && quoted && fold(&drawn(text.chars(), true, usize::MAX)).contains(&query)
         };
         (0..self.nodes.len())
             .filter(|&place| {
-                let holds = self.holds(place);
-                self.name(place).is_some_and(|mut name| has_query(&mut name))
-                    || !holds && has_query(&mut self.said(place))
-                    || as_written && (self.written_name(place)).is_some_and(|name| has_query(&mut name.chars()))
-                    || as_written && !holds && has_query(&mut self.written(place).chars())
+                self.name(place).is_some_and(|mut name| has_query(&mut name, true))
+                    || !self.holds(place) && has_query(&mut self.said(place), self.kind(place) == Kind::Text)
             })
             .collect()
     }
 
-    /// Where the values that hold others, and the one at `also`, are in `now`, the same file read again: those of the
-    /// same names and numbers all the way to them.
-    pub(super) fn places_in(&self, now: &Tree, also: usize) -> HashMap<usize, usize> {
-        let step = self.step(also);
+    /// Where the values that hold others, and those at `also`, are in `now`, the same file read again: those of the same
+    /// names and numbers all the way to them.
+    pub(super) fn places_in(&self, now: &Tree, also: &[usize]) -> HashMap<usize, usize> {
+        let steps: Vec<_> = also.iter().map(|&place| self.step(place)).collect();
+        // Of the values an object has by the same name, the first is the first, and so on.
+        let mut times = HashMap::new();
         let mut places_now = HashMap::new();
         for place in 0..now.nodes.len() {
-            if now.holds(place) || now.step(place) == step {
-                places_now.insert((now.parent(place), now.step(place)), place);
+            let step = now.step(place);
+            if now.holds(place) || steps.contains(&step) {
+                let time = times.entry((now.parent(place), step)).or_insert(0_usize);
+                places_now.insert((now.parent(place), step, *time), place);
+                *time += 1;
             }
         }
+        let mut times = HashMap::new();
         let mut places: HashMap<usize, usize> = HashMap::new();
-        for place in (0..self.nodes.len()).filter(|&place| self.holds(place) || place == also) {
+        for place in 0..self.nodes.len() {
+            let step = self.step(place);
+            if !self.holds(place) && !steps.contains(&step) {
+                continue;
+            }
             let parent = match self.parent(place) {
                 Some(parent) => match places.get(&parent) {
                     Some(&parent) => Some(parent),
@@ -754,9 +770,11 @@ impl Tree {
                 },
                 None => None,
             };
-            if let Some(&now) = places_now.get(&(parent, self.step(place))) {
+            let time = times.entry((parent, step)).or_insert(0_usize);
+            if let Some(&now) = places_now.get(&(parent, step, *time)) {
                 places.insert(place, now);
             }
+            *time += 1;
         }
         places
     }
@@ -871,21 +889,94 @@ pub(super) fn width(text: impl IntoIterator<Item = char>) -> f32 {
     text.into_iter().map(|c| if c.is_ascii() { 0.6 } else { 1. }).sum()
 }
 
-/// The place in `characters` of the first to be seen for `query` to be, when it is not in the first `room` of them.
-fn start_to_see(characters: impl Iterator<Item = char>, query: &str, room: f32) -> Option<usize> {
-    let query = fold(query);
-    let (mut folded, mut seen) = (String::new(), 0.);
-    for (i, c) in characters.enumerate() {
-        if c.is_ascii() {
-            folded.push(c.to_ascii_lowercase());
-        } else {
-            folded.push_str(&fold(c.encode_utf8(&mut [0; 4])));
+/// What is searched for in a name or in what a value says, and what is around it.
+pub(super) struct Found {
+    /// In the name, not in what the value says.
+    pub(super) in_name: bool,
+    /// Whether a row has what it is in in quotes.
+    in_quotes: bool,
+    /// Whether a row has the characters as JSON writes them, which they are not yet.
+    escaped: bool,
+    /// What is before it, from the start of the text or as much as a row has of it.
+    before: Vec<char>,
+    from_start: bool,
+    found: Vec<char>,
+    after: Vec<char>,
+}
+
+impl Found {
+    /// `query`, which is folded, in the `characters` of a name; `escaped`: a row has them as JSON writes them.
+    fn look(characters: Vec<char>, query: &str, escaped: bool) -> Option<Self> {
+        let (characters, at, escaped) = match place_of(query, &characters) {
+            Some(at) => (characters, at, escaped),
+            None if escaped && query.contains('\\') => {
+                let characters: Vec<char> = drawn(characters.into_iter(), true, usize::MAX).chars().collect();
+                let at = place_of(query, &characters)?;
+                (characters, at, false)
+            }
+            None => return None,
+        };
+        let from = at.start.saturating_sub(DRAWN_CHARACTERS);
+        let to = characters.len().min(at.end + DRAWN_CHARACTERS);
+        Some(Self {
+            in_name: true,
+            in_quotes: false,
+            escaped,
+            before: characters[from..at.start].to_vec(),
+            from_start: from == 0,
+            after: characters[at.end..to].to_vec(),
+            found: characters[at].to_vec(),
+        })
+    }
+
+    /// The text from a little before it, unless it is seen in the first `room` ([`width`]) of the whole.
+    pub(super) fn seen_in(&self, room: f32) -> Option<String> {
+        let wide = |characters: &[char]| width(self.drawn(characters.iter()).chars());
+        let quote = if self.in_quotes { "\"" } else { "" };
+        let (quoted, found) = (width(quote.chars()), wide(&self.found));
+        let after = (wide(&self.after) + quoted).min(CUT);
+        if self.from_start && quoted + wide(&self.before) + found + after <= room {
+            return None;
         }
-        seen += width([c]);
-        if folded.ends_with(&query) {
-            let before = query.chars().count() + BEFORE_FOUND;
-            return (seen > room).then(|| (i + 1).saturating_sub(before));
+        // Between what is cut before it and after it.
+        let mut left = room - 2. * CUT - found;
+        let before = (self.before.iter().rev().take(BEFORE_FOUND))
+            .take_while(|&&c| {
+                left -= wide(&[c]);
+                left >= 0.
+            })
+            .count();
+        let start = self.before.len() - before;
+        if self.from_start && start == 0 {
+            return None;
+        }
+        let seen = self.before[start..].iter().chain(&self.found).chain(&self.after);
+        Some(format!("…{}{quote}", self.drawn(seen)))
+    }
+
+    fn drawn<'a>(&self, characters: impl Iterator<Item = &'a char>) -> String {
+        drawn(characters.copied(), self.escaped, usize::MAX)
+    }
+}
+
+/// Where the first `query`, which is folded, is in `characters` once they are folded too.
+fn place_of(query: &str, characters: &[char]) -> Option<Range<usize>> {
+    let has = |characters: &[char]| fold(&characters.iter().collect::<String>()).contains(query);
+    // A letter may be written as a few characters, which are the one only together.
+    let overlap = 4 * query.chars().count();
+    let (start, end) = (0..characters.len())
+        .step_by(LOOKED_IN)
+        .map(|start| (start, characters.len().min(start + LOOKED_IN + overlap)))
+        .find(|&(start, end)| has(&characters[start..end]))?;
+    let (mut without, mut with) = (start, end);
+    while with - without > 1 {
+        let middle = without.midpoint(with);
+        if has(&characters[start..middle]) {
+            with = middle;
+        } else {
+            without = middle;
         }
     }
-    None
+    let first = (start..with).rev().find(|&first| has(&characters[first..with]))?;
+    Some(first..with)
 }

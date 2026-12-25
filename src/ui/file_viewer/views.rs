@@ -5,7 +5,7 @@
 //! A text that is also drawn as what it says, as a JSON is as a tree: 「表示」 shows that and 「テキスト」 the text, in the
 //! Viewer and in the file panel. To add one: its format in [`PANEL_FORMATS`], and what draws it, in [`View`].
 
-use gpui::{AnyElement, AnyView, App, Context, Div, Entity, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, AnyView, App, Context, Div, Entity, ScrollHandle, SharedString, div, prelude::*, px};
 
 use super::super::Root;
 use super::super::input::TextInput;
@@ -27,9 +27,8 @@ pub(super) struct View {
 }
 
 impl View {
-    /// `stops`: the parts the keys come to where it is shown.
-    pub(super) fn json(document: Document, stops: Stops, in_viewer: bool, cx: &mut App) -> Self {
-        let pane = cx.new(|cx| JsonPane::new(Tree::new(document), Place { stops, in_viewer }, cx));
+    pub(super) fn json(document: Document, place: Place, cx: &mut App) -> Self {
+        let pane = cx.new(|cx| JsonPane::new(Tree::new(document), place, cx));
         Self {
             field: Some(pane.read(cx).search().clone()),
             drawn: pane.into(),
@@ -66,13 +65,15 @@ pub(in crate::ui) struct PanelView {
 }
 
 impl PanelView {
-    /// The panel, the parts of which that the keys come to are `stops`, has the text of the file at `path`, or none. The
-    /// same as before is left as it is open, and so is as much as there is of it in the same file written since.
+    /// The panel, the parts of which that the keys come to are `stops` and which scrolls by `scroll`, has the text of the
+    /// file at `path`, or none. The same as before is left as it is open, and so is as much as there is of it in the same
+    /// file written since.
     pub(in crate::ui) fn read(
         &mut self,
         path: &str,
         text: Option<&SharedString>,
         stops: &Stops,
+        scroll: &ScrollHandle,
         cx: &mut Context<Root>,
     ) {
         let format = Format::of(path).filter(|format| PANEL_FORMATS.contains(&format.id));
@@ -93,7 +94,13 @@ impl PanelView {
                     pane.update(cx, |pane, cx| pane.read_again(Tree::new(document), cx));
                     self.read.take()
                 }
-                None => Some(Ok(View::json(document, stops.clone(), false, cx))),
+                None => {
+                    let place = Place {
+                        stops: stops.clone(),
+                        within: Some(scroll.clone()),
+                    };
+                    Some(Ok(View::json(document, place, cx)))
+                }
             },
             Contents::OnlyText { why, .. } => Some(Err(why.into())),
             _ => None,

@@ -4,7 +4,7 @@
 
 //! No file-viewer: in Gasho, and in Gasho Canary on the web, where the app can start no process to read a file with.
 
-use gpui::{AnyElement, Context, Entity, Pixels, SharedString, Size, Window};
+use gpui::{AnyElement, Context, Entity, Pixels, ScrollHandle, SharedString, Size, Window};
 
 use super::super::input::TextInput;
 use super::super::tab_stops::Stops;
@@ -53,7 +53,15 @@ pub(in crate::ui) fn panel_file_button(_: &Detail, _path: &str, _: &Context<Root
 pub(in crate::ui) struct PanelView;
 
 impl PanelView {
-    pub(in crate::ui) fn read(&mut self, _path: &str, _text: Option<&SharedString>, _: &Stops, _: &mut Context<Root>) {}
+    pub(in crate::ui) fn read(
+        &mut self,
+        _path: &str,
+        _text: Option<&SharedString>,
+        _: &Stops,
+        _: &ScrollHandle,
+        _: &mut Context<Root>,
+    ) {
+    }
 
     pub(in crate::ui) fn is_drawn(&self) -> bool {
         false

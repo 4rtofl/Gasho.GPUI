@@ -185,6 +185,62 @@ fn what_a_japanese_input_method_writes_wide_or_a_mac_apart_is_found() {
     assert_eq!(found("ガス"), ["half"]);
 }
 
+// Condition 3: a row may have no room for it from the start of what it is in.
+#[test]
+fn what_is_found_is_seen_from_a_little_before_it_as_there_is_room() {
+    let seen = |text: &str, query: &str, room: f32| {
+        let tree = tree(read, text);
+        let found = tree.locate(tree.find(query)[0], query).expect("it is there");
+        found.seen_in(room)
+    };
+    let text = r#"["0123456789needle0123456789"]"#;
+    assert_eq!(seen(text, "NEEDLE", 20.), None, "all of it");
+    assert_eq!(seen(text, "NEEDLE", 12.), None, "it is before what is cut");
+    assert_eq!(
+        seen(text, "NEEDLE", 11.).as_deref(),
+        Some("…23456789needle0123456789\"")
+    );
+    assert_eq!(seen(text, "NEEDLE", 7.5).as_deref(), Some("…789needle0123456789\""));
+    assert_eq!(seen(text, "NEEDLE", 1.).as_deref(), Some("…needle0123456789\""));
+    assert_eq!(seen(r#"["needle0123456789"]"#, "needle", 1.), None, "from the start");
+    assert_eq!(
+        seen(r#"{"0123456789needle":0}"#, "needle", 7.5).as_deref(),
+        Some("…789needle")
+    );
+    // Across where it is looked for at once, in a character that is a few folded, and in a few that are one.
+    for (query, found) in [("needle", "needle"), ("株", "㈱"), ("ガス", "ｶﾞｽ")] {
+        for before in LOOKED_IN - 9..LOOKED_IN + 2 {
+            let text = format!("[\"{}{found}\"]", "x".repeat(before));
+            assert_eq!(
+                seen(&text, query, 30.),
+                Some(format!("…xxxxxxxx{found}\"")),
+                "{query} at {before}"
+            );
+        }
+    }
+}
+
+// A log is written on, and an object may have a name twice.
+#[test]
+fn a_value_is_where_it_was_in_the_file_read_again() {
+    let before = tree(read, r#"{"a":{"x":[0]},"a":{"y":[1]},"b":[[2],3]}"#);
+    let now = tree(read, r#"{"new":[9],"a":{"x":[0]},"a":{"y":[1]},"b":[[2],4,5]}"#);
+    let places = before.places_in(&now, &[at(&before, "b[1] = 3")]);
+    let mut places: Vec<(usize, usize)> = places.into_iter().collect();
+    places.sort_unstable();
+    // The whole, `a` and its `x`, the other `a` and its `y`, `b`, its first and, of what holds none, its second.
+    assert_eq!(
+        places,
+        [(0, 0), (1, 3), (2, 4), (4, 6), (5, 7), (7, 9), (8, 10), (10, 12)]
+    );
+
+    let line = |text: &str| tree(read_lines, text);
+    let (before, now) = (line("[1]\n[2]\n"), line("[1]\n[2]\n[3]\n"));
+    let places = before.places_in(&now, &[]);
+    assert_eq!(places.len(), 2);
+    assert_eq!(now.known(places[&at(&before, "2: = [1]")]), "2: = [1]");
+}
+
 // Condition 4.
 #[test]
 fn the_way_to_a_value_is_copied_as_it_is_written_in_code_and_the_value_as_what_it_says() {

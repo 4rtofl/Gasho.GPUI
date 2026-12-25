@@ -38,6 +38,7 @@ use gpui::{
 };
 
 use self::formats::{Contents, Format, MAX_TEXT, kind};
+use self::json_pane::Place;
 use self::text::TextPane;
 use self::views::{View, only_text};
 use super::anim::HoverColorsExt;
@@ -371,7 +372,8 @@ impl Root {
             Ok(Contents::Json(document)) => {
                 let text = document.text();
                 let text = (text.len() <= MAX_TEXT).then(|| Box::new(TextPane::new(text, cx)));
-                Stage::Drawn(View::json(document, stops, true, cx), text)
+                let place = Place { stops, within: None };
+                Stage::Drawn(View::json(document, place, cx), text)
             }
             Ok(Contents::Refused(why)) => Stage::Said(why.into()),
             Ok(Contents::Unknown) => Stage::Said(NOT_SHOWN.into()),

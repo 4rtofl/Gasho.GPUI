@@ -301,7 +301,7 @@ impl Files {
     fn read_view(&mut self, cx: &mut Context<Root>) {
         let path = self.key(false).map(|key| key.path.clone()).unwrap_or_default();
         let text = self.shown.as_ref().map(|shown| &shown.text);
-        self.view.read(&path, text, &self.stops, cx);
+        self.view.read(&path, text, &self.stops, &self.scroll, cx);
     }
 
     fn creating(&self) -> bool {
@@ -472,6 +472,7 @@ impl Root {
         self.files.active = active;
         self.files.dir = dir;
         self.files.at = at;
+        self.files.scroll = ScrollHandle::new();
         self.files.shown = file.as_ref().and_then(|file| file.text.as_deref()).map(Shown::new);
         self.files.read_view(cx);
         let image = file.as_ref().and_then(|file| file.image.clone());
@@ -485,7 +486,6 @@ impl Root {
         self.files.create = None;
         self.files.pick = Pick::default();
         self.files.picks = TextPicks::default();
-        self.files.scroll = ScrollHandle::new();
         if let Some(draft) = self.files.draft() {
             let wrap = self.files.wrap;
             let scroll = self.files.scroll.clone();
