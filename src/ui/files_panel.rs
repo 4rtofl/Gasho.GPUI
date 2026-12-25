@@ -2492,6 +2492,53 @@ mod svg_tests {
         });
     }
 
+    // Condition 7 of 4rtofl/Gasho.GPUI#730: a JSON is edited as its text, and drawn again as it is saved.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn a_json_saved_is_drawn_again_from_the_text_written() {
+        use super::super::test_hub::ws_hub;
+        use super::super::tests::connect_for_test;
+
+        gpui_platform::headless().run(|cx| {
+            let (url, next) = ws_hub(&["file.write"]);
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                online(root);
+                connect_for_test(root, &url, cx);
+                root.open_file("a.json".into(), cx);
+                root.panel_file_received(read("a.json", json!({"text": "[1]", "hash": "h1"})), cx);
+                assert!(root.files.view.is_drawn());
+                assert!(trial::file_field(root).is_some(), "its search may have the keys");
+
+                root.edit_panel_file(cx);
+                assert!(
+                    trial::file_field(root).is_none(),
+                    "it is not seen while the text is edited"
+                );
+                for (text, drawn) in [("[1, 2", false), ("[1, 2]", true)] {
+                    let draft = root.files.draft().expect("the editor is open");
+                    draft.input.update(cx, |input, cx| input.set_text(text, cx));
+                    root.save_panel_file(cx);
+                    let wire = next();
+                    assert_eq!((&wire["path"], &wire["content"]), (&json!("a.json"), &json!(text)));
+                    let result: CommandResult = serde_json::from_value(json!({
+                        "ok": true, "written": {"hash": text, "size": text.len(), "mtime": 1}
+                    }))
+                    .unwrap();
+                    root.panel_file_result(wire["requestId"].as_str().unwrap(), &result, cx);
+                    assert_eq!(root.files.view.is_drawn(), drawn, "{text}");
+                    assert_eq!(root.files.view.only_text().is_some(), !drawn, "{text}");
+                }
+                if let Screen::Connected(live) = &mut root.screen
+                    && let Some((client, _)) = live.ws.take()
+                {
+                    client.join();
+                }
+            });
+            cx.spawn(async move |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
     // 4rtofl/Gasho.Epic#489: while the text is edited, 表示・テキスト is not offered; it shows the text being edited.
     #[test]
     fn the_views_are_not_offered_while_the_text_is_edited() {

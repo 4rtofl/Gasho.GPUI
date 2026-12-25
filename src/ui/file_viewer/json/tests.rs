@@ -101,6 +101,38 @@ fn each_line_of_a_jsonl_is_a_row_that_opens_and_one_that_is_no_json_leaves_the_o
     );
 }
 
+// A log is written in pieces of so many bytes, one of which may end inside a character.
+#[test]
+fn a_jsonl_whose_last_character_is_there_in_part_has_its_lines_all_the_same() {
+    let whole = "{\"msg\":\"開始\"}\n{\"msg\":\"処".as_bytes();
+    for missing in [1, 2] {
+        let cut = whole[..whole.len() - missing].to_vec();
+        let Contents::Json(document) = read_lines(cut.clone()) else {
+            panic!("the line before it is JSON");
+        };
+        let tree = Tree::new(document);
+        assert_eq!(
+            rows(&tree, &tree.open_at_first()),
+            ["1: = {1}", "2: = {\"msg\":\""],
+            "{missing}"
+        );
+        assert_eq!(read(cut), Contents::Unknown, "a JSON is there whole or not at all");
+    }
+}
+
+#[test]
+fn a_line_ends_with_a_cr_alone_too_as_in_its_text() {
+    let lines = tree(read_lines, "{\"a\":1}\r{\"b\":2}\r\n[3]");
+    assert_eq!(
+        rows(&lines, &lines.open_at_first()),
+        ["1: = {1}", "2: = {1}", "3: = [1]"]
+    );
+    let Contents::OnlyText { why, .. } = read("{\r\"a\": 1\r\"b\": 2\r}".into()) else {
+        panic!("a comma is missing");
+    };
+    assert!(why.contains("（3 行目）"), "{why}");
+}
+
 #[test]
 fn the_formats_are_told_by_the_name_of_the_file() {
     for (name, id) in [
@@ -130,12 +162,27 @@ fn a_name_or_a_value_is_found_whatever_its_case_and_with_all_that_holds_it() {
         "as it is read, not as it is written"
     );
     assert_eq!(found("14"), ["Users[1].id = 314"]);
+    assert_eq!(
+        found(r"NEEDLE\n"),
+        ["Users[1].name = \"needle\\n\""],
+        "as its row shows it"
+    );
     assert_eq!(found("ない"), Vec::<String>::new());
     assert_eq!(found(""), Vec::<String>::new());
     let holders: Vec<String> = (tree.holders(at(&tree, "Users[1].id = 314")))
         .map(|holder| tree.known(holder))
         .collect();
     assert_eq!(holders, ["Users[1] = {2}", "Users = [2]", " = {2}"]);
+}
+
+// As the app's other searches find it (`palette.rs`).
+#[test]
+fn what_a_japanese_input_method_writes_wide_or_a_mac_apart_is_found() {
+    let tree = tree(read, "{\"name\":1,\"file\":\"か\u{3099}.txt\",\"half\":\"ｶﾞｽ\"}");
+    let found = |query: &str| -> Vec<String> { tree.find(query).into_iter().map(|at| tree.path(at)).collect() };
+    assert_eq!(found("ｎａｍｅ"), ["name"]);
+    assert_eq!(found("が"), ["file"], "a kana and its mark apart are the one letter");
+    assert_eq!(found("ガス"), ["half"]);
 }
 
 // Condition 4.
@@ -192,6 +239,8 @@ fn a_json_that_breaks_the_grammar_is_a_text_with_the_line_it_breaks_it_on() {
         ("[tru]", 1),
         ("[1}", 1),
         ("// a\n{}", 1),
+        // Blank, but not to JSON.
+        ("{\n  \"a\": 1\n}\n\u{3000}\n", 4),
     ] {
         let why = format!("JSON の文法が間違っています（{line} 行目）。テキストで表示しています。");
         assert_eq!(
@@ -254,6 +303,20 @@ fn a_row_has_the_start_of_what_is_long_on_one_line() {
     assert_eq!(long.copied(1), "あ".repeat(400));
     assert_eq!(long.drawn_value(2), r#""a\tb\u0001""#);
     assert_eq!(long.drawn_value(3), r#"{ "a" : 1 }"#);
+}
+
+#[test]
+fn a_row_tells_a_line_break_from_the_two_characters_it_is_written_with() {
+    let tree = tree(read, r#"{"a":["C:\\new","C:\new","say \"hi\""],"b\\n":0,"b\n":0,"":0}"#);
+    let values: Vec<String> = (2..5).map(|at| tree.drawn_value(at)).collect();
+    assert_eq!(
+        values,
+        [r#""C:\\new""#, r#""C:\new""#, r#""say \"hi\"""#],
+        "as JSON writes them"
+    );
+    let names: Vec<Option<String>> = (5..8).map(|at| tree.drawn_name(at)).collect();
+    // The empty one is seen to be there.
+    assert_eq!(names, [r"b\\n", r"b\n", r#""""#].map(|name| Some(name.to_owned())));
 }
 
 // Read by calling itself for what a value holds, it would run out of the stack.
