@@ -7,7 +7,8 @@
 //! it and cuts it into 15-minute slots by the [`Clock`] where the app runs.
 
 use crate::dashboard::civil_from_days;
-use crate::state::{CodexLimitWindow, SessionInfo};
+use crate::state::SessionInfo;
+use crate::usage::{LimitKind, LimitRow, clamp_percent, span_name};
 
 /// How long a slot of the picker is, in ms.
 pub const SLOT_MS: i64 = 15 * 60_000;
@@ -40,32 +41,38 @@ pub fn next_slot(at: i64, clock: Clock) -> i64 {
     at + SLOT_MS - shown.rem_euclid(SLOT_MS)
 }
 
-/// When the session's plan's usage starts again: the 5-hour limit's, else the weekly one's, if one is told. Codex
-/// tells each window's length: 300 minutes is the 5-hour one, 10080 the week.
-pub fn reset_time(session: &SessionInfo) -> Option<i64> {
-    if let Some(limits) = &session.limits {
-        return limits
-            .five_hour
-            .as_ref()
-            .or(limits.seven_day.as_ref())
-            .map(|w| w.resets_at as i64);
-    }
-    let codex = session.codex_limits.as_ref()?;
-    let windows: Vec<&CodexLimitWindow> = [&codex.primary, &codex.secondary].into_iter().flatten().collect();
-    let of_length = |minutes: f64| {
-        windows
-            .iter()
-            .find(|w| w.minutes == Some(minutes))
-            .and_then(|w| w.resets_at)
+/// When the usage of the session's plan starts again after `now`, by `limits`, those its footer shows: with some of
+/// them used up, once the last of these does; else as the 5-hour limit does, else the weekly one.
+fn reset_time(session: &SessionInfo, limits: &[LimitRow], now: i64) -> Option<i64> {
+    let model = session.model.as_deref().unwrap_or_default().to_lowercase();
+    let resets: Vec<(&LimitRow, i64)> = limits
+        .iter()
+        // Those named with their group are of all of Antigravity's: which one the session's model is of is not known.
+        .filter(|row| row.group.is_none())
+        .filter_map(|row| Some((row, row.resets_at? as i64)))
+        .filter(|&(_, at)| at > now)
+        .collect();
+    let holds = |row: &LimitRow| match row.kind {
+        LimitKind::SevenDaySonnet => model.contains("sonnet"),
+        LimitKind::Model => (row.model.as_ref()).is_some_and(|name| model.contains(&name.to_lowercase())),
+        LimitKind::FiveHour | LimitKind::SevenDay | LimitKind::Window => true,
     };
-    of_length(300.).or_else(|| of_length(10_080.)).map(|at| at as i64)
+    let used_up = resets
+        .iter()
+        .filter(|(row, _)| clamp_percent(row.percent) == 100 && holds(row))
+        .map(|&(_, at)| at)
+        .max();
+    let first = |is: fn(&LimitRow) -> bool| resets.iter().find(|(row, _)| is(row)).map(|&(_, at)| at);
+    used_up
+        .or_else(|| first(|row| row.kind == LimitKind::FiveHour))
+        // Codex tells its week by its length, which the row has in words.
+        .or_else(|| first(|row| row.kind == LimitKind::SevenDay || row.span == Some(span_name(10_080.))))
 }
 
-/// The time the picker starts on: the slot after the session's plan's usage starts again (5 hours first, else the
-/// week), or after `now` when neither is told or it has passed.
-pub fn default_send_at(session: &SessionInfo, now: i64, clock: Clock) -> i64 {
-    let from = reset_time(session).filter(|&reset| reset > now).unwrap_or(now);
-    next_slot(from, clock)
+/// The time the picker starts on: the slot after the usage of the session's plan starts again ([`reset_time`]), or
+/// after `now` when that is not known.
+pub fn default_send_at(session: &SessionInfo, limits: &[LimitRow], now: i64, clock: Clock) -> i64 {
+    next_slot(reset_time(session, limits, now).unwrap_or(now), clock)
 }
 
 /// The day of `at` on the clock: days since 1970-01-01.
@@ -124,6 +131,25 @@ pub fn send_at_label(at: i64, clock: Clock) -> String {
     let (_, month, day) = civil_from_days(day_of(at, clock));
     let (hour, minute) = time_of_day(at, clock);
     format!("{month}月{day}日 {hour}時{minute:02}分")
+}
+
+/// "12月26日 2時45分に送信（3時間10分後）" of a message that goes at `at`.
+pub fn sending_label(at: i64, now: i64, clock: Clock) -> String {
+    format!("{}に送信（{}）", send_at_label(at, clock), time_left(at, now))
+}
+
+/// How long until `at`, cut to the minute and past a day to the hour, without the units that are 0: "45分後",
+/// "3時間10分後", "2日3時間後"; "まもなく" within the minute, and once it has passed.
+fn time_left(at: i64, now: i64) -> String {
+    let minutes = (at - now).max(0) / 60_000;
+    match (minutes / 1440, minutes / 60 % 24, minutes % 60) {
+        (0, 0, 0) => "まもなく".into(),
+        (0, 0, m) => format!("{m}分後"),
+        (0, h, 0) => format!("{h}時間後"),
+        (0, h, m) => format!("{h}時間{m}分後"),
+        (d, 0, _) => format!("{d}日後"),
+        (d, h, _) => format!("{d}日{h}時間後"),
+    }
 }
 
 /// "9:00" of a slot on the clock.

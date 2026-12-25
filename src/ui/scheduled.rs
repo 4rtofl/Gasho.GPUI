@@ -9,14 +9,17 @@
 //! which 変更 moves (`schedule.edit`) and 取り消し takes back (`schedule.cancel`). gasho-daemon keeps and sends them:
 //! nothing here calls an AI.
 
+use std::time::Duration;
+
 use gasho_gpui::local_time::offset_seconds;
-use gasho_gpui::schedule::{default_send_at, next_slot, send_at_label};
+use gasho_gpui::schedule::{default_send_at, next_slot, send_at_label, sending_label};
 use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, ScheduledMessage, SessionInfo};
 use gasho_gpui::usage::now_ms;
 use gpui::{AnyElement, Context, SharedString, Window, div, prelude::*, px, rgba};
 
 use super::anim::HoverColorsExt;
 use super::dialogs::{Dialog, SchedulePick};
+use super::footer::Limits;
 use super::icons::icon;
 use super::plus_menu::PlusItem;
 use super::theme::*;
@@ -137,11 +140,17 @@ pub(super) fn render(
             .bg(alpha(if failed { ROSE_500 } else { SKY_400 }, 0x1a))
             .text_color(row_ink(failed))
     };
+    let now = now();
     let rows = of_session(machine, session).map(|m| {
         let failed = m.failed();
         let (id, at) = (m.id.clone(), m.send_at as i64);
         let busy = cancelling(detail, &id);
         let cancel_id = id.clone();
+        let said = if failed {
+            format!("{}の予約は失敗しました", send_at_label(at, clock))
+        } else {
+            sending_label(at, now, clock)
+        };
         row(failed)
             .debug_selector({
                 let id = id.clone();
@@ -154,11 +163,14 @@ pub(super) fn render(
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .child(if failed {
-                        format!("{}の予約は失敗しました", send_at_label(at, clock))
-                    } else {
-                        format!("{}に送信", send_at_label(at, clock))
-                    })
+                    .child(
+                        div()
+                            .debug_selector({
+                                let said = said.clone();
+                                move || format!("scheduled-says-{said}")
+                            })
+                            .child(said),
+                    )
                     .children(m.error.clone().filter(|_| failed))
                     .child(div().truncate().text_color(MUTED_FG()).child(m.text.clone())),
             )
@@ -181,6 +193,7 @@ pub(super) fn render(
     });
     let busy = creating(detail);
     let chosen = chosen_at(detail, carded).map(|at| {
+        let said = sending_label(at, now, clock);
         row(false)
             .items_center()
             .debug_selector(|| "schedule-chosen".into())
@@ -190,7 +203,11 @@ pub(super) fn render(
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .child(format!("{}に送信", send_at_label(at, clock))),
+                    .debug_selector({
+                        let said = said.clone();
+                        move || format!("schedule-chosen-{said}")
+                    })
+                    .child(said),
             )
             .child(link(
                 "schedule-chosen-edit".into(),
@@ -238,6 +255,39 @@ pub(super) fn render(
 }
 
 impl Root {
+    /// While the screen says how long until a message goes, draws it again as each minute of the clock begins, when
+    /// that reads otherwise: the times picked are on the minute.
+    pub(super) fn tick_send_times(&mut self, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        let picking = matches!(live.dialog, Some(Dialog::Schedule(_)));
+        let waiting =
+            (live.open_session()).is_some_and(|(machine, session)| of_session(machine, session).any(|m| !m.failed()));
+        let Some(detail) = &mut live.detail else {
+            return;
+        };
+        if !picking && !waiting && detail.send_at.is_none() {
+            detail.send_tick = None;
+            return;
+        }
+        detail.send_tick.get_or_insert_with(|| {
+            cx.spawn(async move |this, cx| {
+                // Just past it: on it, the minute that ends is still whole.
+                let wait = 60_001 - now().rem_euclid(60_000);
+                cx.background_executor().timer(Duration::from_millis(wait as u64)).await;
+                this.update(cx, |this, cx| {
+                    if let Some(detail) = this.detail_mut() {
+                        detail.send_tick = None;
+                    }
+                    // Drawn again, to wait for the next minute.
+                    cx.notify();
+                })
+                .ok();
+            })
+        });
+    }
+
     /// Opens the dialog picking when to send: for the message being written (`editing` none), on the time picked
     /// before or the slot after the session's plan's usage starts again; for a kept message, on its time.
     pub(super) fn open_schedule(
@@ -259,7 +309,10 @@ impl Root {
         let initial = match &editing {
             Some((_, at)) if *at > now => *at,
             Some(_) => next_slot(now, clock),
-            None => (detail.send_at.filter(|&at| at > now)).unwrap_or_else(|| default_send_at(session, now, clock)),
+            None => (detail.send_at.filter(|&at| at > now)).unwrap_or_else(|| {
+                let limits = Limits::of(live, machine, session).rows;
+                default_send_at(session, &limits, now, clock)
+            }),
         };
         let dialog = SchedulePick::new(&machine.id, editing.map(|(id, _)| id), initial, now, clock);
         let opener = self.dialog_opener_now(window, cx);
