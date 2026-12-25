@@ -120,19 +120,32 @@ pub(super) struct Document {
 
 pub(super) fn parse(bytes: &[u8]) -> Document {
     let text = decoded(bytes);
-    let mut reader = Reader::from_str(&text);
-    let config = reader.config_mut();
-    config.check_end_names = false;
-    config.allow_unmatched_ends = true;
-    config.allow_dangling_amp = true;
+    let from = |start: usize| {
+        let mut reader = Reader::from_str(&text[start..]);
+        let config = reader.config_mut();
+        config.check_end_names = false;
+        config.allow_unmatched_ends = true;
+        config.allow_dangling_amp = true;
+        reader
+    };
     let mut tree = Tree {
         file: &text,
         ..Tree::default()
     };
+    // Where in the file the reader started.
+    let mut began = 0;
+    let mut reader = from(began);
     let whole = loop {
         let start = tree.read;
+        if is_sign(&text[start..]) {
+            tree.text("<");
+            tree.read = start + 1;
+            began = tree.read;
+            reader = from(began);
+            continue;
+        }
         let event = reader.read_event();
-        tree.read = reader.buffer_position() as usize;
+        tree.read = began + reader.buffer_position() as usize;
         match event {
             Ok(Event::Start(tag)) => {
                 let element = element(&tag, start);
@@ -159,6 +172,14 @@ pub(super) fn parse(bytes: &[u8]) -> Document {
         tree.close();
     }
     Document { root: tree.root, whole }
+}
+
+/// Whether `text` begins with a `<` of the text itself, as of `x < y`, which the page should have as `&lt;`: a browser
+/// takes it for one where no name of HTML follows. Read as a tag, it would take the text up to the next `>` with it.
+fn is_sign(text: &str) -> bool {
+    text.strip_prefix('<').is_some_and(|after| {
+        !after.starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '/' | '!' | '?' | '_'))
+    })
 }
 
 /// The text of a file of a book, which is in UTF-8 or UTF-16; or, in books older than their format, in what the file says
@@ -217,6 +238,17 @@ fn element(tag: &BytesStart, start: usize) -> Element {
     }
 }
 
+/// Whether an element called `open` ends where one called `next` starts right in it: HTML lets a page leave the ends of
+/// these out.
+fn ends_at(open: &str, next: &str) -> bool {
+    match open {
+        "li" | "p" | "tr" => next == open,
+        "dd" | "dt" => matches!(next, "dd" | "dt"),
+        "td" | "th" => matches!(next, "td" | "th" | "tr"),
+        _ => false,
+    }
+}
+
 /// What `&…;` stands for; itself, when nothing is known by that name.
 fn resolved(letter: &BytesRef) -> String {
     if let Ok(Some(c)) = letter.resolve_char_ref() {
@@ -260,6 +292,9 @@ impl Tree<'_> {
     }
 
     fn open(&mut self, element: Element) {
+        while self.open.last().is_some_and(|open| ends_at(&open.name, &element.name)) {
+            self.close();
+        }
         self.drawings += usize::from(element.name == "svg");
         self.open.push(element);
     }

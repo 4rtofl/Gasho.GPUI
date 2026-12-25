@@ -39,6 +39,7 @@ const DRM: &str = "この電子書籍には DRM が付いているので、開�
 const NO_CHAPTER: &str = "この章のファイルを読み取れないので、本文を表示できません。";
 const BROKEN_CHAPTER: &str = "この章のファイルが壊れているので、読み取れたところまでを表示しています。";
 const LONG_CHAPTER: &str = "この章は長いので、途中までを表示しています。";
+const MANY_PICTURES: &str = "この章は画像が多いので、一部の画像を表示していません。";
 
 /// A book, with one of its chapters.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -516,15 +517,19 @@ fn read_chapter(files: &mut Files, path: &str, wanted: &HashSet<String>) -> Chap
             }
         }
     }
-    chapter.note = if cut {
-        Some(LONG_CHAPTER.into())
-    } else if document.whole {
-        None
-    } else if chapter.parts.is_empty() {
-        Some(NO_CHAPTER.into())
+    let is_short = album.is_short;
+    let note = if cut {
+        Some(LONG_CHAPTER)
+    } else if !document.whole {
+        Some(if chapter.parts.is_empty() {
+            NO_CHAPTER
+        } else {
+            BROKEN_CHAPTER
+        })
     } else {
-        Some(BROKEN_CHAPTER.into())
+        is_short.then_some(MANY_PICTURES)
     };
+    chapter.note = note.map(str::to_owned);
     chapter
 }
 
@@ -533,11 +538,13 @@ struct Album<'a> {
     files: &'a mut Files,
     /// The file of the chapter, which what its drawings lead to is said from.
     page: &'a str,
-    /// The longest side of each.
-    side: u32,
+    /// How wide each is sent at most.
+    widest: u32,
     started: Instant,
     /// How much more they may take in the answer.
     room: usize,
+    /// Whether there was no time or no room for some.
+    is_short: bool,
     /// Which of the chapter's images each is.
     numbers: HashMap<Source, Option<usize>>,
 }
@@ -560,9 +567,10 @@ impl<'a> Album<'a> {
         Self {
             files,
             page,
-            side: picture::longest_side(&sizes),
+            widest: picture::widest(&sizes),
             started,
             room: MAX_PICTURES,
+            is_short: false,
             numbers: HashMap::new(),
         }
     }
@@ -572,15 +580,20 @@ impl<'a> Album<'a> {
         if let Some(number) = self.numbers.get(source) {
             return *number;
         }
-        let image = (self.started.elapsed() < PICTURES_WITHIN)
-            .then(|| self.drawable(source))
-            .flatten()
-            .and_then(|bytes| picture::read(&bytes, self.side))
-            .filter(|image| image.data.len() <= self.room);
-        let number = image.map(|image| {
-            self.room -= image.data.len();
+        let image = if self.started.elapsed() < PICTURES_WITHIN {
+            (self.drawable(source)).and_then(|bytes| picture::read(&bytes, self.widest))
+        } else {
+            self.is_short = true;
+            None
+        };
+        let number = image.and_then(|image| {
+            let Some(room) = self.room.checked_sub(image.data.len()) else {
+                self.is_short = true;
+                return None;
+            };
+            self.room = room;
             images.push(image);
-            images.len() - 1
+            Some(images.len() - 1)
         });
         self.numbers.insert(source.clone(), number);
         number

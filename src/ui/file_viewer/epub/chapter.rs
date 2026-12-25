@@ -27,7 +27,7 @@ const BLOCK_ROOM: usize = 16;
 /// answer is JSON, which serde_json reads 128 deep, and a list in a list takes five of them.
 const MAX_NESTED: usize = 12;
 const MAX_COLUMNS: usize = 100;
-/// The most lines of a paragraph, or items of a list, in one part of a chapter ([`parted`]).
+/// The most lines of a paragraph, items of a list, or blocks of a quotation in one part of a chapter ([`parted`]).
 const MAX_LINES: usize = 40;
 /// The line between two others that is left empty, which Markdown has no block for.
 const EMPTY_LINE: &str = "\u{a0}";
@@ -74,8 +74,9 @@ pub(super) fn flows(
     (writer.written, writer.cut)
 }
 
-/// `block` in parts to be drawn right under each other: a paragraph of many lines, as a book that was a text file has, or
-/// a long list, of which only what is in view is drawn then.
+/// `block` in parts to be drawn right under each other: a paragraph of many lines, as a book that was a text file has, a
+/// long list, or a long quotation, as which a whole chapter may be written for its margins. Only what is in view is drawn
+/// then.
 pub(super) fn parted(block: Block) -> Vec<Block> {
     match block {
         Block::Paragraph(spans) => {
@@ -107,6 +108,15 @@ pub(super) fn parted(block: Block) -> Vec<Block> {
                 parts.push(Block::List(mem::replace(&mut list, more)));
             }
             parts.push(Block::List(list));
+            parts
+        }
+        Block::Quote(mut blocks) => {
+            let mut parts = Vec::new();
+            while blocks.len() > MAX_LINES {
+                let rest = blocks.split_off(MAX_LINES);
+                parts.push(Block::Quote(mem::replace(&mut blocks, rest)));
+            }
+            parts.push(Block::Quote(blocks));
             parts
         }
         block => vec![block],
@@ -154,6 +164,16 @@ enum Piece {
     Break,
 }
 
+impl Piece {
+    /// Whether nothing of it is seen.
+    fn is_blank(&self) -> bool {
+        match self {
+            Self::Text(text, _) => text.trim().is_empty(),
+            Self::Break => true,
+        }
+    }
+}
+
 /// The text of the paragraph being written.
 #[derive(Default)]
 struct Line {
@@ -198,10 +218,7 @@ impl Line {
 
     /// Whether nothing of it is seen.
     fn is_blank(&self) -> bool {
-        self.pieces.iter().all(|piece| match piece {
-            Piece::Text(text, _) => text.trim().is_empty(),
-            Piece::Break => true,
-        })
+        self.pieces.iter().all(Piece::is_blank)
     }
 
     /// Its text, without the line breaks at its ends.
@@ -270,15 +287,19 @@ impl Writer<'_> {
         }
     }
 
-    /// Whether `image`, which is in `element`, is there for a letter that the fonts do not have: it is small, and in a
-    /// text; or the book calls it so.
+    /// Whether `image`, which is in `element`, is there for a letter that the fonts do not have: it is small, in a text,
+    /// and said to be one; or the book calls it so.
     fn stands_for_a_letter(&mut self, image: &Element, element: &Element) -> bool {
         if alt(image).is_empty() || image.attribute("hidden").is_some() {
             return false;
         }
+        // One that is not in the fonts may have a mark after it for its form.
+        let mut letters = alt(image).chars().skip(1);
+        let is_one = letters.all(|c| matches!(c, '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}'));
         let is_written = |node: &Node| matches!(node, Node::Text(text) if !text.trim().is_empty());
         is_gaiji(element)
-            || ((!self.line.is_blank() || element.children.iter().any(is_written))
+            || (is_one
+                && (!self.line.is_blank() || element.children.iter().any(is_written))
                 && image.attribute("src").is_some_and(|src| (self.is_letter)(src)))
     }
 
@@ -381,9 +402,28 @@ impl Writer<'_> {
         let name = element.attribute("name").filter(|_| element.name == "a");
         for anchor in [element.attribute("id"), name].into_iter().flatten() {
             if self.wanted.contains(anchor) {
+                self.end_lines_before();
                 self.written.push(Flow::Anchor(anchor.to_owned()));
             }
         }
+    }
+
+    /// Ends the paragraph being written before its last line, as a place is at that one: some books have a chapter in a
+    /// paragraph whose lines are parted by `br`.
+    fn end_lines_before(&mut self) {
+        let is_break = |piece: &Piece| matches!(piece, Piece::Break);
+        let Some(at) = self.line.pieces.iter().rposition(is_break) else {
+            return;
+        };
+        if self.line.pieces[..at].iter().all(Piece::is_blank) {
+            return;
+        }
+        let last = Line {
+            pieces: self.line.pieces.split_off(at + 1),
+            space: self.line.space.take(),
+        };
+        self.end_line();
+        self.line = last;
     }
 
     fn line_break(&mut self) {
@@ -560,20 +600,18 @@ impl Writer<'_> {
         mem::replace(&mut self.written, before)
     }
 
-    /// A quotation, in parts where a picture is in it.
+    /// A quotation, in parts where a picture is in it, or a place that is gone to.
     fn quotation(&mut self, element: &Element, style: &Style) {
         let mut blocks = Vec::new();
         for flow in self.apart(|writer| writer.children(element, style)) {
-            match flow {
-                Flow::Block(block) => blocks.push(block),
-                Flow::Anchor(_) => self.written.push(flow),
-                Flow::Picture { .. } | Flow::Drawing { .. } => {
-                    if !blocks.is_empty() {
-                        self.block(Block::Quote(mem::take(&mut blocks)));
-                    }
-                    self.written.push(flow);
-                }
+            if let Flow::Block(block) = flow {
+                blocks.push(block);
+                continue;
             }
+            if !blocks.is_empty() {
+                self.block(Block::Quote(mem::take(&mut blocks)));
+            }
+            self.written.push(flow);
         }
         if !blocks.is_empty() {
             self.block(Block::Quote(blocks));
@@ -581,7 +619,8 @@ impl Writer<'_> {
     }
 
     /// A list, in parts where a picture is in it: what is after the picture in its item is after the list, and the
-    /// items after that one are in a list whose numbers go on.
+    /// items after that one are in a list whose numbers go on. So are the items from one with a place that is gone to,
+    /// and from one that the book gives another number than the next.
     fn list(&mut self, element: &Element, style: &Style) {
         let ordered = element.name == "ol" && !self.in_contents;
         let first = element.attribute("start").and_then(|start| start.trim().parse().ok());
@@ -594,6 +633,16 @@ impl Writer<'_> {
             }
             if matches!(node, Node::Text(text) if text.trim().is_empty()) {
                 continue;
+            }
+            let given = match node {
+                Node::Element(item) if ordered && item.name == "li" => item.attribute("value"),
+                _ => None,
+            };
+            if let Some(given) = given.and_then(|value| value.trim().parse::<u32>().ok())
+                && given != number
+            {
+                self.items(ordered, start, mem::take(&mut items));
+                number = given;
             }
             if items.is_empty() && ordered {
                 start = number;
@@ -617,6 +666,13 @@ impl Writer<'_> {
             for flow in flows {
                 match flow {
                     Flow::Block(block) if !parted => blocks.push(block),
+                    Flow::Anchor(_) if !parted => {
+                        self.items(ordered, start, mem::take(&mut items));
+                        if ordered {
+                            start = number.saturating_sub(u32::from(goes_on));
+                        }
+                        self.written.push(flow);
+                    }
                     Flow::Block(_) | Flow::Anchor(_) => self.written.push(flow),
                     Flow::Picture { .. } | Flow::Drawing { .. } => {
                         if !blocks.is_empty() {
@@ -654,8 +710,9 @@ impl Writer<'_> {
     }
 
     /// A table. A row with a picture in it is out of the table, whose cells have lines alone: what is in its cells is drawn
-    /// one after another, between the rows before it and those after it, which are under the same heading. A table of a
-    /// single column only lays the page out, and is drawn as what is in it.
+    /// one after another, between the rows before it and those after it, which are under the same heading. So are the rows
+    /// from one with a place that is gone to. A table of a single column only lays the page out, and is drawn as what is
+    /// in it.
     fn table(&mut self, element: &Element, style: &Style) {
         let mut rows = Vec::new();
         rows_of(element, &mut rows);
@@ -673,7 +730,7 @@ impl Writer<'_> {
                 break;
             }
             let mut line: Vec<Vec<Inline>> = Vec::new();
-            let mut parts: Vec<Vec<Flow>> = Vec::new();
+            let mut parts: Vec<Vec<Flow>> = vec![self.apart(|writer| writer.anchors(row))];
             for cell in cells(row) {
                 while spanned.get(line.len()).is_some_and(|rows| *rows > 0) {
                     spanned[line.len()] -= 1;
@@ -709,7 +766,11 @@ impl Writer<'_> {
                 self.written.extend(parts.into_iter().flatten());
             } else {
                 let is_anchor = |flow: &Flow| matches!(flow, Flow::Anchor(_));
-                self.written.extend(parts.into_iter().flatten().filter(is_anchor));
+                let mut anchors = parts.into_iter().flatten().filter(is_anchor).peekable();
+                if anchors.peek().is_some() && !table.rows.is_empty() {
+                    self.rows(&mut table, spanned.len());
+                }
+                self.written.extend(anchors);
                 // Its first row, whether the book says that it is the heading or not.
                 match &table.head {
                     Some(_) => table.rows.push(line),

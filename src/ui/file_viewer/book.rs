@@ -720,7 +720,7 @@ impl Root {
         let above = match (parts.get(item), before) {
             // As far as an item is from the one before it, or a line from a line.
             (Some(Part::Rest(Block::List(_))), _) => 4.,
-            (Some(Part::Rest(_)), _) => 0.,
+            (Some(Part::Rest(Block::Paragraph(_))), _) => 0.,
             (_, Some(before)) => margins(before).1.max(above),
             (_, None) => 24.,
         };

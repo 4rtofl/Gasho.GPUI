@@ -18,33 +18,38 @@ use super::Image;
 
 /// The largest picture decoded, in bytes once it is.
 const MAX_DECODED: u64 = 256 * 1024 * 1024;
-/// The longest side of a picture sent, in pixels: the text's width on a screen of twice the pixels.
-const MAX_SIDE: u32 = 1600;
+/// How wide a picture is sent at most, in pixels: as the text is on a screen of twice the pixels.
+const MAX_WIDTH: u32 = 1600;
+/// How high, which is as high as what draws it takes everywhere.
+const MAX_HEIGHT: u32 = 8192;
 /// The most pixels of a chapter's pictures together, which take four bytes each once they are drawn.
 const MAX_PIXELS: f64 = 48_000_000.;
 /// So many pictures are sent in full, however large they are.
-pub(super) const ALWAYS_IN_FULL: usize = (MAX_PIXELS / (MAX_SIDE * MAX_SIDE) as f64) as usize;
+pub(super) const ALWAYS_IN_FULL: usize = (MAX_PIXELS / (MAX_WIDTH * MAX_HEIGHT) as f64) as usize;
+/// A drawing is drawn at first at so much of its size, which only tells how large it is.
+const GLIMPSE: f32 = 1. / 64.;
 /// How high a picture is that may stand for a letter of the text it is in, in pixels.
 const LETTER: u32 = 40;
 const JPEG_QUALITY: u8 = 90;
 
-/// The longest side that the pictures of a chapter, which are of `sizes`, are sent with, for all of them to fit: the small
-/// ones among them leave their room to the large ones. None is a picture whose size is not known.
-pub(super) fn longest_side(sizes: &[Option<(u32, u32)>]) -> u32 {
+/// How wide the pictures of a chapter, which are of `sizes`, are sent at most, for all of them to fit: the small ones
+/// among them leave their room to the large ones. None is a picture whose size is not known.
+pub(super) fn widest(sizes: &[Option<(u32, u32)>]) -> u32 {
     const STEP: u32 = 50;
-    let pixels = |side: u32| -> f64 {
+    let pixels = |widest: u32| -> f64 {
         (sizes.iter())
             .map(|size| {
-                let (width, height) = size.unwrap_or((MAX_SIDE, MAX_SIDE));
-                let scale = (f64::from(side) / f64::from(width.max(height).max(1))).min(1.);
-                f64::from(width) * f64::from(height) * scale * scale
+                let (width, height) = size.unwrap_or((MAX_WIDTH, MAX_WIDTH));
+                let [width, height] = [width, height].map(|side| f64::from(side.max(1)));
+                let scale = (f64::from(widest) / width).min(f64::from(MAX_HEIGHT) / height).min(1.);
+                width * height * scale * scale
             })
             .sum()
     };
-    (1..=MAX_SIDE / STEP)
+    (1..=MAX_WIDTH / STEP)
         .rev()
         .map(|steps| steps * STEP)
-        .find(|side| pixels(*side) <= MAX_PIXELS)
+        .find(|widest| pixels(*widest) <= MAX_PIXELS)
         .unwrap_or(STEP)
 }
 
@@ -64,19 +69,19 @@ pub(super) fn is_picture(bytes: &[u8]) -> bool {
     image::guess_format(bytes).is_ok()
 }
 
-/// The picture `bytes`, or the SVG, which leads to no file (`drawing.rs`), its longest side `side` at most. None when it
-/// cannot be read, or is too large to be.
-pub(super) fn read(bytes: &[u8], side: u32) -> Option<Image> {
+/// The picture `bytes`, or the SVG, which leads to no file (`drawing.rs`), `widest` wide at most. None when it cannot be
+/// read, or is too large to be.
+pub(super) fn read(bytes: &[u8], widest: u32) -> Option<Image> {
     let (picture, photo, scale) = if is_picture(bytes) {
         let (picture, photo) = decoded(bytes)?;
         (picture, photo, 1.)
     } else {
-        // An SVG is drawn at twice its size, for a screen of twice the pixels.
-        (drawn(bytes)?, false, gpui::SMOOTH_SVG_SCALE_FACTOR)
+        let (picture, scale) = drawn(bytes)?;
+        (picture, false, scale)
     };
     let [width, height] = [picture.width(), picture.height()].map(|side| (side as f32 / scale).round().max(1.) as u32);
-    let picture = if picture.width().max(picture.height()) > side {
-        picture.resize(side, side, FilterType::Triangle)
+    let picture = if picture.width() > widest || picture.height() > MAX_HEIGHT {
+        picture.resize(widest, MAX_HEIGHT, FilterType::Triangle)
     } else {
         picture
     };
@@ -103,8 +108,18 @@ fn decoded(bytes: &[u8]) -> Option<(DynamicImage, bool)> {
     Some((picture, photo))
 }
 
-fn drawn(svg: &[u8]) -> Option<DynamicImage> {
-    let drawn = gpui::SvgRenderer::new(Arc::new(())).render_single_frame(svg, 1.).ok()?;
+/// The SVG, and how many times its size it is drawn at: twice, for a screen of twice the pixels; but no larger than it is
+/// sent, as each of its layers takes as many pixels again.
+fn drawn(svg: &[u8]) -> Option<(DynamicImage, f32)> {
+    let renderer = gpui::SvgRenderer::new(Arc::new(()));
+    let svg = renderer.parse_svg(svg).ok()?;
+    // Nothing is drawn of a small one.
+    let scale = renderer.render_parsed(&svg, GLIMPSE).map_or(1., |glimpse| {
+        let size = glimpse.size(0);
+        let [width, height] = [size.width.0, size.height.0].map(|side| side as f32 / GLIMPSE);
+        (MAX_WIDTH as f32 / width).min(MAX_HEIGHT as f32 / height).min(1.)
+    });
+    let drawn = renderer.render_parsed(&svg, scale).ok()?;
     let size = drawn.size(0);
     let (width, height) = (u32::try_from(size.width.0).ok()?, u32::try_from(size.height.0).ok()?);
     let mut pixels = drawn.as_bytes(0)?.to_vec();
@@ -112,7 +127,8 @@ fn drawn(svg: &[u8]) -> Option<DynamicImage> {
     for pixel in pixels.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
-    RgbaImage::from_raw(width, height, pixels).map(DynamicImage::ImageRgba8)
+    let picture = RgbaImage::from_raw(width, height, pixels).map(DynamicImage::ImageRgba8)?;
+    Some((picture, scale * gpui::SMOOTH_SVG_SCALE_FACTOR))
 }
 
 /// `picture` on white where it can be seen through, as on a book's page: black lines on nothing would be lost on the

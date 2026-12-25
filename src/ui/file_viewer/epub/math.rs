@@ -47,6 +47,14 @@ fn set(element: &Element, on_a_line: &mut bool) -> String {
         "maction" | "semantics" => part(0),
         "mfrac" => {
             let (over, under) = (part(0), part(1));
+            // One over the other with no line between, as in a binomial coefficient, is no fraction.
+            if element
+                .attribute("linethickness")
+                .is_some_and(|line| line.trim().starts_with('0'))
+            {
+                *on_a_line = false;
+                return format!("{over}; {under}");
+            }
             // `2x/3`, but `3/(2x)`.
             let over = if over.chars().all(char::is_alphanumeric) {
                 over
