@@ -13,8 +13,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Bounds, Context, FocusHandle, SharedString, Task, Window, canvas, div, fill, point, prelude::*,
-    px, size,
+    AnyElement, App, Bounds, Context, FocusHandle, Keystroke, SharedString, Task, Window, canvas, div, fill, point,
+    prelude::*, px, size,
 };
 
 use super::super::Root;
@@ -24,7 +24,7 @@ use super::Stage;
 use super::formats::{Contents, Format};
 use super::output::Output;
 use super::playback::{Playback, Shared, lock};
-use super::player_controls::{OnPress, Played, Press, controls, keys, seeks};
+use super::player_controls::{OnPress, Played, Press, controls, keys, seeks, skips};
 use super::reader::{self, Failure};
 
 /// How often, while it plays, it is shown where it is and looked at whether the next part is to be read.
@@ -34,6 +34,8 @@ const BAR: f32 = 2.;
 const BAR_STEP: f32 = 3.;
 /// How long it is silent while its next part is read before that is told.
 const WAITED: Duration = Duration::from_millis(500);
+/// How long after a key took it elsewhere the part it is in is read: longer than until the next one of a key held down.
+const LET_GO: Duration = Duration::from_millis(150);
 
 pub(super) struct SoundPane {
     format: &'static Format,
@@ -46,8 +48,8 @@ pub(super) struct SoundPane {
     output: Option<Output>,
     ticking: Option<Task<()>>,
     reading: Option<Reading>,
-    /// The part that was to be read as it was last looked at.
-    wanted: Option<u64>,
+    /// When a key took it elsewhere, since it plays.
+    skipped: Option<Instant>,
     /// Since when it has waited for its next part.
     waits_since: Option<Instant>,
     /// Why it does not play.
@@ -97,7 +99,7 @@ impl SoundPane {
             output: None,
             ticking: None,
             reading: None,
-            wanted: None,
+            skipped: None,
             waits_since: None,
             said: None,
             focus: cx.focus_handle(),
@@ -237,10 +239,22 @@ impl Root {
         }
     }
 
+    /// ← and → take the sound back and on, whatever of the Viewer has the keys: whether `keystroke` was one of them.
+    pub(in crate::ui) fn viewed_sound_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
+        let Some(press) = skips(keystroke).filter(|_| self.viewed_sound().is_some()) else {
+            return false;
+        };
+        self.press_viewed_sound(press, cx);
+        true
+    }
+
     fn press_viewed_sound(&mut self, press: Press, cx: &mut Context<Self>) {
         let Some(pane) = self.viewed_sound() else {
             return;
         };
+        if matches!(press, Press::Skip(_)) {
+            pane.skipped = Some(cx.background_executor().now());
+        }
         let mut playback = lock(&pane.playback);
         let plays = matches!(press, Press::PlayOrPause) && !playback.playing;
         match press {
@@ -258,12 +272,10 @@ impl Root {
             Press::Volume(volume) => playback.volume = volume,
             Press::Speed(speed) => playback.speed = speed,
         }
-        let wanted = playback.wanted();
         drop(playback);
         if plays {
             pane.said = None;
-            // Read at once: it is not being taken along by a key held down.
-            pane.wanted = wanted;
+            pane.skipped = None;
             pane.output = Some(Output::open(pane.playback.clone()));
             pane.ticking = Some(cx.spawn(async move |this, cx| {
                 loop {
@@ -300,12 +312,11 @@ impl Root {
             pane.reading = None;
         } else if let Some(part) = wanted
             // Taken along by a key held down, it is not read at each place it passes.
-            && pane.wanted == wanted
+            && pane.skipped.is_none_or(|at| now - at >= LET_GO)
             && pane.reading.as_ref().is_none_or(|reading| reading.part != part)
         {
             pane.read(part, cx);
         }
-        pane.wanted = wanted;
         self.redraw_overlays(cx);
         playing
     }
@@ -322,7 +333,9 @@ impl Root {
             Ok(Contents::Samples(samples)) => playback.keep(reading.part, samples),
             Ok(Contents::Refused(why)) => playback.fail(why),
             Ok(_) => playback.fail(super::NOT_SHOWN.into()),
-            Err(failure) => playback.fail(failure.said().into()),
+            // What the failure says is of a file that could not be opened.
+            Err(Failure::TimedOut) => playback.fail("30 秒たっても音を読み終わらないので、止めました。".into()),
+            Err(_) => playback.fail("音を読み取る処理が、途中で止まりました。".into()),
         }
         drop(playback);
         self.go_on_with_viewed_sound(cx);

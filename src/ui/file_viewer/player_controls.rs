@@ -10,8 +10,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, Div, HitboxBehavior, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    SharedString, Stateful, Window, canvas, div, prelude::*, px,
+    App, Bounds, Div, HitboxBehavior, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, SharedString, Stateful, Window, canvas, div, prelude::*, px,
 };
 
 use super::super::anim::HoverColorsExt;
@@ -59,11 +59,12 @@ fn clock(seconds: f64) -> String {
     }
 }
 
-/// Where what is played is, and how long it is: one of less than a second in tenths of it.
+/// Where what is played is, and how long it is: one of less than a second in tenths of it, of which it has one at least.
 fn time(at: f64, length: f64) -> String {
     let told = |seconds: f64| {
         if length < 1. {
-            format!("0:00.{}", (seconds * 10.) as u64)
+            let least = u64::from(seconds >= length);
+            format!("0:00.{}", ((seconds * 10.) as u64).max(least))
         } else {
             clock(seconds)
         }
@@ -266,22 +267,25 @@ pub(super) fn seeks(surface: Stateful<Div>, held: &Rc<Cell<bool>>, press: &OnPre
     ))
 }
 
-/// What the keys do where what is played has them: Space plays and pauses it, ← and → take it back and on.
+/// What the keys do where what is played has them: Space plays and pauses it.
 pub(super) fn keys(press: &OnPress) -> impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static + use<> {
     let press = press.clone();
     move |event, window, cx| {
-        if event.keystroke.modifiers.modified() {
-            return;
+        let keystroke = &event.keystroke;
+        if keystroke.key == "space" && !keystroke.modifiers.modified() && !event.is_held {
+            cx.stop_propagation();
+            press(Press::PlayOrPause, window, cx);
         }
-        let pressed = match event.keystroke.key.as_str() {
-            "space" if event.is_held => return,
-            "space" => Press::PlayOrPause,
-            "left" => Press::Skip(-SKIP),
-            "right" => Press::Skip(SKIP),
-            _ => return,
-        };
-        cx.stop_propagation();
-        press(pressed, window, cx);
+    }
+}
+
+/// What `keystroke` does whatever has the keys: ← and → take what is played back and on.
+pub(super) fn skips(keystroke: &Keystroke) -> Option<Press> {
+    match keystroke.key.as_str() {
+        _ if keystroke.modifiers.modified() => None,
+        "left" => Some(Press::Skip(-SKIP)),
+        "right" => Some(Press::Skip(SKIP)),
+        _ => None,
     }
 }
 
