@@ -10,8 +10,7 @@
 //! input is said in one bubble over the box ([`bubble`]), or over the card in its place.
 
 use crate::ui::theme::{
-    AMBER, AMBER_400, DESTRUCTIVE_ON_RED, NEUTRAL_700, RED_400, Shade, alpha, edge, over_shadow, overlay, rgb, soft,
-    well,
+    AMBER, AMBER_400, DESTRUCTIVE_ON_RED, NEUTRAL_700, RED_400, Shade, alpha, over_shadow, overlay, rgb, soft, well,
 };
 use crate::ui::touch::ScrollsDown as _;
 use std::rc::Rc;

@@ -20,7 +20,7 @@
 //! earlier version of the screen) still goes among the pinned tabs, and its menu unpins it, back before the other
 //! sessions a Reaction started.
 
-use crate::ui::theme::{AMBER, AMBER_200, AMBER_400, HIGHLIGHT, alpha, overlay, rgb};
+use crate::ui::theme::{AMBER, AMBER_200, HIGHLIGHT, alpha, overlay, rgb};
 use crate::ui::touch::{ScrollsAcross as _, ScrollsDown as _};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
