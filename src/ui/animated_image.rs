@@ -420,7 +420,7 @@ impl Root {
     /// The keys of the image shown over the window, or of the one with the focus in the file panel: Space plays or
     /// stops it, 「,」 and 「.」 go to the frame before and after. They are taken before the part with the focus: under the
     /// viewer, that is the picture pressed in the conversation, which Space would open again. Space is a button's, once
-    /// the keys brought the focus to it: the first of the viewer's has the focus as it opens, whatever opened it.
+    /// Tab came to it: the first of the viewer's has the focus as it opens.
     pub(super) fn frame_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
         let press = match key.key.as_str() {
@@ -441,7 +441,7 @@ impl Root {
             let playback = viewer.or(detail.attached.as_ref().map(|viewer| &viewer.playback))?;
             // 「保存」 is a link, which Space does not press.
             let at_button = (detail.viewer_stops.focused_id(window)).is_some_and(|id| &*id != "save");
-            Some((playback, at_button && focus_ring::brought_by_keys(cx)))
+            Some((playback, at_button && focus_ring::tabbed_to_focus(window, cx)))
         });
         let (playback, at_button) = match viewed {
             Some(viewed) => viewed,

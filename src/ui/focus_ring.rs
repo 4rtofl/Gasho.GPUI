@@ -42,13 +42,15 @@ impl Global for LastInput {}
 pub(super) fn watch_input<E: InteractiveElement>(root: E) -> E {
     root.capture_any_mouse_down(|_, _, cx| {
         #[cfg(feature = "canary")]
-        cx.set_global(Brought::default());
+        cx.set_global(TabbedTo::default());
         cx.set_global(LastInput::Pointer);
         egpui::focus::note_mouse_down(cx);
     })
     .capture_key_down(|_, _window, cx| {
         #[cfg(feature = "canary")]
-        note_brought(_window, cx);
+        if !tabbed_to_focus(_window, cx) {
+            cx.set_global(TabbedTo::default());
+        }
         cx.set_global(LastInput::Keyboard);
     })
     // egpui's components keep this for themselves, to draw their outlines.
@@ -59,6 +61,8 @@ pub(super) fn watch_input<E: InteractiveElement>(root: E) -> E {
 /// there.
 pub(super) fn moved_by_key(window: &mut Window, cx: &mut App) {
     if let Some(focus) = window.focused(cx) {
+        #[cfg(feature = "canary")]
+        cx.set_global(TabbedTo(Some(focus.downgrade())));
         egpui::focus::focus_from_key(&focus, window, cx);
     }
 }
@@ -78,32 +82,20 @@ pub(super) fn focus_visible(focus: &FocusHandle, window: &Window, cx: &App) -> b
     focus.is_focused(window) && by_keyboard(cx)
 }
 
-/// What had the focus as the last key went down, and whether a key had brought it there: none once the pointer is used
-/// again. [`focus_visible`] cannot tell once another key was pressed with the focus where the pointer had left it.
+/// What Tab brought the focus to last: none once the pointer is used, or a key with the focus elsewhere.
+/// [`focus_visible`] is also of what has the focus on its own, as the first button of a viewer the keys opened.
 #[cfg(feature = "canary")]
 #[derive(Default)]
-struct Brought {
-    focus: Option<gpui::WeakFocusHandle>,
-    by_keys: bool,
-}
+struct TabbedTo(Option<gpui::WeakFocusHandle>);
 
 #[cfg(feature = "canary")]
-impl Global for Brought {}
+impl Global for TabbedTo {}
 
-/// Keeps [`Brought`], before the key going down is the last thing pressed.
+/// Whether Tab brought the focus to what has it.
 #[cfg(feature = "canary")]
-fn note_brought(window: &Window, cx: &mut App) {
-    let focus = window.focused(cx).map(|focus| focus.downgrade());
-    if (cx.try_global::<Brought>()).is_none_or(|brought| brought.focus != focus) {
-        let by_keys = by_keyboard(cx);
-        cx.set_global(Brought { focus, by_keys });
-    }
-}
-
-/// Whether the keys brought the focus to what has it, as one of them goes down.
-#[cfg(feature = "canary")]
-pub(super) fn brought_by_keys(cx: &App) -> bool {
-    cx.try_global::<Brought>().is_some_and(|brought| brought.by_keys)
+pub(super) fn tabbed_to_focus(window: &Window, cx: &App) -> bool {
+    let to = cx.try_global::<TabbedTo>().and_then(|to| to.0.as_ref());
+    to.is_some_and(|to| window.focused(cx).is_some_and(|focus| *to == focus))
 }
 
 fn by_keyboard(cx: &App) -> bool {
