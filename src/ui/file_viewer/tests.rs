@@ -1989,6 +1989,75 @@ mod window {
         assert_eq!(at(&root, cx), "viewer:close");
     }
 
+    /// How far down the font open in the Viewer is scrolled.
+    fn font_scrolled(root: &Entity<Root>, cx: &mut VisualTestContext) -> Pixels {
+        root.read_with(cx, |root, cx| {
+            match &root.detail_ref().unwrap().file_viewing.open.as_ref().unwrap().stage {
+                Stage::Font(pane, _) => -pane.read(cx).scroll.offset().y,
+                _ => panic!("a font is open"),
+            }
+        })
+    }
+
+    #[test]
+    fn the_keys_scroll_a_font_as_they_do_a_text() {
+        let hub = hub(&[("a.ttf", "font")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = font_opened(&mut app, &hub, || reads_font(SAMPLE, &["", "A"]));
+        cx.simulate_resize(size(px(1000.), px(400.)));
+        redraw(&root, cx);
+        let press = |cx: &mut VisualTestContext, keys: &str| {
+            cx.simulate_keystrokes(keys);
+            redraw(&root, cx);
+            font_scrolled(&root, cx)
+        };
+        let line = press(cx, "down");
+        assert!(line > px(0.), "a line");
+        let page = press(cx, "pagedown");
+        assert!(page > line + px(100.), "a page");
+        assert_eq!(press(cx, "pageup"), line, "and back");
+        assert!(press(cx, "end") > page);
+        assert_eq!(press(cx, "home"), px(0.));
+
+        // Space presses the button it is on, and scrolls once the font was pressed.
+        click(&root, cx, "font-name ガショー見本 Bold（Gasho Sample Bold）");
+        assert!(press(cx, "space") > px(100.));
+        assert_eq!(press(cx, "shift-space"), px(0.));
+
+        // The field has no use for Page Down, which scrolls what it is in, until it is typed in again.
+        tab(&root, cx, false);
+        assert_eq!(at(&root, cx), "viewer:field");
+        assert!(press(cx, "pagedown") > px(100.));
+        assert_eq!(press(cx, "pageup"), px(0.));
+        press(cx, "pagedown");
+        type_text(&root, cx, "A");
+        let field = cx.debug_bounds("font-field").expect("the field is drawn");
+        let pane = cx.debug_bounds("font-pane").expect("the font is drawn");
+        assert!(field.top() > pane.top() - px(3.), "{field:?} in {pane:?}");
+    }
+
+    #[test]
+    fn the_palette_closed_over_a_font_gives_its_field_the_keys_back() {
+        let hub = hub(&[("a.ttf", "font")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = font_opened(&mut app, &hub, || reads_font(SAMPLE, &["", "A", "AB", "ABB"]));
+        cx.update(|window, _| window.activate_window());
+        settle(&root, cx);
+        click(&root, cx, "font-field");
+        type_text(&root, cx, "A");
+        for closes in ["ctrl-k", "escape"] {
+            cx.simulate_keystrokes("ctrl-k");
+            settle(&root, cx);
+            assert!(root.read_with(cx, |root, _| root.palette.is_some()));
+            cx.simulate_keystrokes(closes);
+            settle(&root, cx);
+            assert!(root.read_with(cx, |root, _| root.palette.is_none()));
+            assert_eq!(at(&root, cx), "viewer:field", "closed by {closes}");
+            type_text(&root, cx, "B");
+        }
+        assert!(near(largest_row().1, [57.6, 33.6]), "what was typed goes on");
+    }
+
     #[test]
     fn a_long_text_is_seen_to_its_end_as_it_is_typed_and_stays_where_it_is_pressed() {
         let hub = hub(&[("a.ttf", "font")]);
