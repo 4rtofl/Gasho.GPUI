@@ -12,7 +12,7 @@
 # newer one asks for its newer glibc, and does not start on an older one. scripts/check-release.ts refuses a program that
 # needs a glibc newer than 22.04's (2.35).
 #
-# The caller asks macos-gate.yml first whether the macOS check of the commit passed, and calls this only then.
+# The caller calls this only once the macOS check of the commit passed (scripts/macos-ci.ts, macos-gate.yml).
 #
 # What a release has, how macOS's is signed and with which secrets: release.yml and docs/release.md「リリース」.
 name: Release build
