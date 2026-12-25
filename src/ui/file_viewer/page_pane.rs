@@ -19,9 +19,9 @@ use image::{Frame, RgbaImage};
 use super::super::Root;
 use super::super::dock_panel::panel_button;
 use super::super::icons::icon;
-use super::super::scrollbar::ScrollbarsExt;
+use super::super::scrollbar::{ScrollbarsExt, THICKNESS};
 use super::super::tab_stops::{Stops, act};
-use super::super::theme::{MUTED_FG, TwText};
+use super::super::theme::{MUTED_FG, SURFACE, TwText, border};
 use super::super::tooltip;
 use super::Stage;
 use super::page_layout::{Layout, MAX_ZOOM, MIN_ZOOM, Sheets, Spot, next_zoom};
@@ -54,7 +54,7 @@ struct View {
 
 struct Drawing {
     part: Part,
-    /// Set while it is out of view.
+    /// Set while it is out of view, or keeps what is in view waiting.
     unwanted: Arc<AtomicBool>,
     /// It has taken [`SLOW`].
     slow: bool,
@@ -76,8 +76,8 @@ pub(super) struct PagePane {
 
 fn why_not(failure: &Failure) -> &'static str {
     match failure {
-        Failure::TimedOut => "このページは表示できません。30 秒たっても描き終わらないので、止めました。",
-        Failure::Crashed | Failure::Stopped => "このページは表示できません。描く処理が、途中で止まりました。",
+        Failure::TimedOut => "30 秒たっても描き終わらないので、止めました。",
+        Failure::Crashed | Failure::Stopped => "描く処理が、途中で止まりました。",
     }
 }
 
@@ -149,10 +149,10 @@ impl PagePane {
         self.look(View { zoom, ..self.view }, top);
     }
 
-    /// The parts to draw, the first one first.
-    fn wanted(&self) -> Vec<Part> {
+    /// The parts within `margin` of the box, to be drawn the first one first.
+    fn near(&self, margin: f32) -> Vec<Part> {
         self.layout()
-            .map(|layout| layout.parts(self.scrolled(), DRAWN, self.view.device))
+            .map(|layout| layout.parts(self.scrolled(), margin, self.view.device))
             .unwrap_or_default()
     }
 
@@ -160,29 +160,29 @@ impl PagePane {
         self.drawn.iter().any(|(drawn, _)| drawn == part)
     }
 
+    /// Whether `part` is still to be drawn.
+    fn lacks(&self, part: &Part) -> bool {
+        !self.has(part) && !self.failed.iter().any(|(page, ..)| *page == part.page)
+    }
+
+    /// Whether what is being drawn is none of what is `wanted`, or is out of the box, where another part waits for it.
+    fn keeps_waiting(&self, wanted: &[Part]) -> bool {
+        self.drawing.as_ref().is_some_and(|Drawing { part, .. }| {
+            let in_box = self.near(0.);
+            !wanted.contains(part) || !in_box.contains(part) && in_box.iter().any(|part| self.lacks(part))
+        })
+    }
+
     /// Lets go of what is away from the box, and of what was drawn for another zoom once there is what replaces it.
     fn let_go(&mut self, wanted: &[Part]) {
         let Some(layout) = self.layout() else {
             return;
         };
-        let kept = layout.parts(self.scrolled(), KEPT, self.view.device);
-        let scale = layout.scale(self.view.device);
-        let replaced = |page: usize| {
-            wanted
-                .iter()
-                .filter(|part| part.page == page)
-                .all(|part| self.has(part))
-        };
-        let keeps: Vec<bool> = self
-            .drawn
-            .iter()
-            .map(|(part, _)| {
-                kept.contains(part)
-                    || part.scale != scale && kept.iter().any(|near| near.page == part.page) && !replaced(part.page)
-            })
-            .collect();
-        let mut keeps = keeps.into_iter();
-        self.drawn.retain(|_| keeps.next().unwrap_or_default());
+        let device = self.view.device;
+        let scale = layout.scale(device);
+        let drawn: Vec<Part> = self.drawn.iter().map(|(part, _)| *part).collect();
+        let mut of_use = layout.of_use(&drawn, wanted, self.scrolled(), KEPT, device).into_iter();
+        self.drawn.retain(|_| of_use.next().unwrap_or_default());
         self.failed.retain(|(_, at, _)| *at == scale);
     }
 
@@ -203,44 +203,44 @@ impl PagePane {
                 .collect::<Vec<_>>()
         });
         let root = cx.entity().downgrade();
+        let mut scroller = div()
+            .id("file-viewer-pages")
+            .debug_selector(|| "file-viewer-pages".into())
+            .flex_1()
+            .min_h_0()
+            .overflow_scroll()
+            .track_scroll(&self.scroll)
+            .child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .w(px(width))
+                    .h(px(height))
+                    .children(pages.into_iter().flatten())
+                    .children(layout.map(|layout| self.bar_rooms(&layout)).into_iter().flatten())
+                    // Before the box they are in, which the wheel otherwise scrolls.
+                    .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
+                        if event.modifiers.control || event.modifiers.secondary(cx) {
+                            let up = f32::from(event.delta.pixel_delta(px(WHEEL_LINE)).y);
+                            // A trackpad's pinch comes as one of its own, on every OS: with Ctrl too, this is a wheel.
+                            this.zoom_viewed_pages(wheel_factor(up, false), event.position, cx);
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .on_pinch(cx.listener(|this, event: &PinchEvent, _, cx| {
+                        this.zoom_viewed_pages(1. + event.delta, event.position, cx);
+                        cx.stop_propagation();
+                    })),
+            );
+        // Aslant too, over a page wider than the box.
+        scroller.style().allow_concurrent_scroll = Some(true);
         div()
             .relative()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .id("file-viewer-pages")
-                    .debug_selector(|| "file-viewer-pages".into())
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_scroll()
-                    .track_scroll(&self.scroll)
-                    .child(
-                        div()
-                            .relative()
-                            .flex_none()
-                            .w(px(width))
-                            .h(px(height))
-                            .children(pages.into_iter().flatten())
-                            // Before the box they are in, which the wheel otherwise scrolls.
-                            .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
-                                if event.modifiers.control || event.modifiers.secondary(cx) {
-                                    let up = f32::from(event.delta.pixel_delta(px(WHEEL_LINE)).y);
-                                    let factor = wheel_factor(up, event.modifiers.control);
-                                    this.zoom_viewed_pages(factor, event.position, cx);
-                                    cx.stop_propagation();
-                                }
-                            }))
-                            .on_pinch(cx.listener(|this, event: &PinchEvent, _, cx| {
-                                this.zoom_viewed_pages(1. + event.delta, event.position, cx);
-                                cx.stop_propagation();
-                            })),
-                    )
-                    .scrollbars()
-                    .handle(&self.scroll),
-            )
+            .child(scroller.scrollbars().handle(&self.scroll))
             .child(
                 canvas(
                     move |_, window, cx| {
@@ -256,22 +256,74 @@ impl PagePane {
             )
     }
 
-    /// A sheet of white, with what is drawn of the page or why nothing is.
+    /// What is under the scrollbars, over pages wider than the box: on their white, the thumbs would not be seen.
+    fn bar_rooms(&self, layout: &Layout) -> impl Iterator<Item = AnyElement> + use<> {
+        let (width, height) = layout.content();
+        // No further than the pages go, which these would otherwise make longer.
+        let left = self.scrolled().x.clamp(0., width - layout.width);
+        let top = self.scrolled().y.clamp(0., height - layout.height);
+        let (across, down) = (width > layout.width, height > layout.height);
+        let room = |side: &'static str, x: f32, y: f32, width: f32, height: f32| {
+            div()
+                .debug_selector(move || format!("file-viewer-bar-room {side}"))
+                .absolute()
+                .left(px(x))
+                .top(px(y))
+                .w(px(width))
+                .h(px(height))
+                .bg(SURFACE())
+                .into_any_element()
+        };
+        let right = (across && down).then(|| {
+            let x = left + layout.width - THICKNESS;
+            room("right", x, top, THICKNESS, layout.height)
+        });
+        let under = across.then(|| {
+            let y = top + layout.height - THICKNESS;
+            room("under", left, y, layout.width, THICKNESS)
+        });
+        right.into_iter().chain(under)
+    }
+
+    /// Why the page `page` is white, or not drawn again as it is zoomed.
+    fn said(&self, page: usize) -> Option<String> {
+        let drawn = self.drawn.iter().any(|(part, _)| part.page == page);
+        if let Some((_, _, why)) = self.failed.iter().find(|(failed, ..)| *failed == page) {
+            let zoomed = if drawn { "、この倍率では" } else { "" };
+            return Some(format!("このページは{zoomed}表示できません。{why}"));
+        }
+        // They are drawn one after another: it can be another that takes long.
+        let slow = self.drawing.as_ref().is_some_and(|drawing| drawing.slow);
+        (slow && !drawn).then(|| "描いています…".to_owned())
+    }
+
+    /// A sheet of white, with what is drawn of the page and what is said of it.
     fn page(&self, layout: &Layout, page: usize) -> AnyElement {
         let sheet = layout.page(page);
         let scale = layout.scale(self.view.device);
-        let failed = self.failed.iter().find(|(failed, ..)| *failed == page);
         let mut drawn: Vec<_> = self.drawn.iter().filter(|(part, _)| part.page == page).collect();
         // Over what is stretched until it is there.
         drawn.sort_by_key(|(part, _)| part.scale == scale);
-        let said = match (failed, &self.drawing) {
-            (Some((_, _, why)), _) => Some(*why),
-            (None, Some(drawing)) if drawing.part.page == page && drawing.slow && drawn.is_empty() => {
-                Some("描いています…")
-            }
-            _ => None,
-        };
-        let parts = drawn.into_iter().filter(|_| failed.is_none()).map(|(part, image)| {
+        // At the top of what is in the box, however far down the page that is.
+        let seen = layout.seen(page, self.scrolled());
+        let room = if drawn.is_empty() { 48. } else { 12. };
+        let said = self.said(page).map(|said| {
+            let selector = format!("file-viewer-page {} {said}", page + 1);
+            div()
+                .debug_selector(move || selector)
+                .absolute()
+                .left(px(seen.x))
+                .top(px(seen.y))
+                .w(px(seen.width))
+                .bg(rgb(0xffffff))
+                .px_6()
+                .py(px(room))
+                .text_center()
+                .tw_text_sm()
+                .text_color(rgb(0x52525c))
+                .child(said)
+        });
+        let parts = drawn.into_iter().map(|(part, image)| {
             let on_page = layout.on_page(part);
             img(image.clone())
                 .absolute()
@@ -292,16 +344,9 @@ impl PagePane {
             // Paper, whatever the theme.
             .bg(rgb(0xffffff))
             .children(parts)
-            .children(said.map(|said| {
-                div()
-                    .debug_selector(move || format!("file-viewer-page {} {said}", page + 1))
-                    .px_6()
-                    .py(px(48.))
-                    .text_center()
-                    .tw_text_sm()
-                    .text_color(rgb(0x52525c))
-                    .child(said)
-            }))
+            .children(said)
+            // The edge of the paper, on a surface as light.
+            .child(div().absolute().inset_0().border_1().border_color(border()))
             .into_any_element()
     }
 
@@ -433,16 +478,13 @@ impl Root {
         let Stage::Pages(pane) = &mut viewer.stage else {
             return;
         };
-        let wanted = pane.wanted();
+        let wanted = pane.near(DRAWN);
         pane.let_go(&wanted);
         if let Some(drawing) = &pane.drawing {
-            let unwanted = !wanted.contains(&drawing.part);
-            drawing.unwanted.store(unwanted, Ordering::Relaxed);
+            drawing.unwanted.store(pane.keeps_waiting(&wanted), Ordering::Relaxed);
             return;
         }
-        let next = wanted
-            .into_iter()
-            .find(|part| !pane.has(part) && !pane.failed.iter().any(|(page, ..)| *page == part.page));
+        let next = wanted.into_iter().find(|part| pane.lacks(part));
         let Some((part, mut pages)) = next.zip(pane.pages.take_if(|_| next.is_some())) else {
             return;
         };

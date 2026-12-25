@@ -46,6 +46,11 @@ pub(super) struct Rect {
     pub(super) height: f32,
 }
 
+/// How far what is `long` from `start` is from the box that has `room` from `from`, in such boxes: 0 in it.
+fn away(start: f32, long: f32, from: f32, room: f32) -> f32 {
+    (from - (start + long)).max(start - (from + room)).max(0.) / room
+}
+
 /// The pages of a file, by their size.
 pub(super) struct Sheets {
     sizes: Vec<PageSize>,
@@ -177,6 +182,62 @@ impl Layout<'_> {
         }
     }
 
+    /// What of `page` is in the box scrolled by `scrolled`, from the page's top left corner.
+    pub(super) fn seen(&self, page: usize, scrolled: Spot) -> Rect {
+        let sheet = self.page(page);
+        let side = |start: f32, long: f32, from: f32, room: f32| {
+            let first = (from - start).clamp(0., long);
+            (first, (from + room - start).clamp(first, long) - first)
+        };
+        let (x, width) = side(sheet.x, sheet.width, scrolled.x, self.width);
+        let (y, height) = side(sheet.y, sheet.height, scrolled.y, self.height);
+        Rect { x, y, width, height }
+    }
+
+    /// Whether `over` shows all that `part` does of their page, but for what two zooms round otherwise.
+    fn covers(&self, over: &Part, part: &Part) -> bool {
+        let edges = |part: &Part| {
+            let (page, on_page) = (self.page(part.page), self.on_page(part));
+            let (right, bottom) = (on_page.x + on_page.width, on_page.y + on_page.height);
+            [-on_page.x, -on_page.y, right.min(page.width), bottom.min(page.height)]
+        };
+        over.page == part.page && std::iter::zip(edges(over), edges(part)).all(|(over, part)| over >= part - 2.)
+    }
+
+    /// Which of `drawn`, in the order they were drawn, are of use with the pages scrolled by `scrolled`: those within
+    /// `margin` of the box. One drawn for another zoom is until there is what replaces it: one drawn after it that shows
+    /// as much, or what is `wanted` of its page.
+    pub(super) fn of_use(
+        &self,
+        drawn: &[Part],
+        wanted: &[Part],
+        scrolled: Spot,
+        margin: f32,
+        device: f32,
+    ) -> Vec<bool> {
+        let scale = self.scale(device);
+        let replaced = |k: usize, part: &Part| {
+            drawn[k + 1..].iter().any(|later| self.covers(later, part))
+                || wanted
+                    .iter()
+                    .filter(|wanted| wanted.page == part.page)
+                    .all(|wanted| drawn.contains(wanted))
+        };
+        drawn
+            .iter()
+            .enumerate()
+            .map(|(k, part)| self.away(part, scrolled) <= margin && (part.scale == scale || !replaced(k, part)))
+            .collect()
+    }
+
+    /// How far `part` is from the box scrolled by `scrolled`, in boxes.
+    fn away(&self, part: &Part, scrolled: Spot) -> f32 {
+        let (sheet, on_page) = (self.page(part.page), self.on_page(part));
+        let across = away(sheet.x + on_page.x, on_page.width, scrolled.x, self.width);
+        let down = away(sheet.y + on_page.y, on_page.height, scrolled.y, self.height);
+        across.max(down)
+    }
+
     /// The parts of the pages in the box scrolled by `scrolled`, and within `margin` of its size around it, for a screen
     /// of `device` pixels to the window's: those in the box first, then the closest to it.
     pub(super) fn parts(&self, scrolled: Spot, margin: f32, device: f32) -> Vec<Part> {
@@ -188,24 +249,24 @@ impl Layout<'_> {
             let (width, height) = ((size.width * scale).ceil() as u32, (size.height * scale).ceil() as u32);
             let (columns, rows) = (width.div_ceil(MAX_SIDE), height.div_ceil(MAX_SIDE));
             for row in 0..rows {
+                let (y, end) = (height * row / rows, height * (row + 1) / rows);
+                let (top, high) = (sheet.y + y as f32 / device, (end - y) as f32 / device);
+                if away(top, high, scrolled.y, self.height) > margin {
+                    continue;
+                }
                 for column in 0..columns {
-                    let (x, y) = (width * column / columns, height * row / rows);
+                    let x = width * column / columns;
                     let part = Part {
                         page,
                         scale,
                         x,
                         y,
                         width: width * (column + 1) / columns - x,
-                        height: height * (row + 1) / rows - y,
+                        height: end - y,
                     };
-                    let on_page = self.on_page(&part);
-                    let away = |start: f32, long: f32, from: f32, room: f32| {
-                        (from - (start + long)).max(start - (from + room)).max(0.) / room
-                    };
-                    let across = away(sheet.x + on_page.x, on_page.width, scrolled.x, self.width);
-                    let down = away(sheet.y + on_page.y, on_page.height, scrolled.y, self.height);
-                    if across.max(down) <= margin {
-                        parts.push((across.max(down), part));
+                    let away = self.away(&part, scrolled);
+                    if away <= margin {
+                        parts.push((away, part));
                     }
                 }
             }
