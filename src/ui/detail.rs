@@ -452,7 +452,6 @@ pub struct UnsentView {
     pub count: usize,
     /// The first has a text, or files the box takes now: 入力欄に戻す is enabled.
     pub can_put_back: bool,
-    pub unread: bool,
 }
 
 /// What the "/" list shows (gasho-web's `matches` and `commandsNote`): the skills the name typed could be, each with
@@ -480,8 +479,7 @@ pub struct View<'a> {
     /// The emoji the ":" list shows, while it shows, and how long the name typed is (to underline it in theirs).
     pub emoji: Option<(Vec<emoji::Match>, usize)>,
     pub pending: &'a [Pending],
-    /// The inputs of the open session that may not have been sent ([`super::Unsent`]): how many, whether the first has
-    /// a text to put back, and whether it was sent before the first entry of the conversation read.
+    /// The inputs of the open session that may not have been sent ([`super::Unsent`]).
     pub unsent: Option<UnsentView>,
     pub outside_banner: Option<OutsideBanner>,
     /// The field of the list of the turns: the conversation shows a turn at a time where it has its turns (the session

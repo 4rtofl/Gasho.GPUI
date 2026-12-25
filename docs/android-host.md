@@ -77,7 +77,7 @@ pub type Opened = Box<dyn Fn(String) + Send + Sync>;
 
 ## Android では組まないもの
 
-自分の更新（`self_update`）と更新の帯、デスクトップのエントリーとアイコン（`app_icon`）、窓のボタン（`src/ui/window_controls.rs`）、プラグインのアプリで動く部分（`app_part`。wasmtime）は、Android 向けでは組みません。プラグインの画面は、ページと同じく、daemon の部分か hub の部分で描きます。
+自分の更新（`self_update`）とその画面（`src/ui/app_update.rs`）、デスクトップのエントリーとアイコン（`app_icon`）、窓のボタン（`src/ui/window_controls.rs`）、プラグインのアプリで動く部分（`app_part`。wasmtime）は、Android 向けでは組みません。プラグインの画面は、ページと同じく、daemon の部分か hub の部分で描きます。
 
 ## 端末のトークン
 
