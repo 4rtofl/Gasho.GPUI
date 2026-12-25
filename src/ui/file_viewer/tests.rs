@@ -894,10 +894,18 @@ mod window {
         assert_eq!(at(&root, cx), "viewer:open-elsewhere", "it keeps the keys");
 
         tab(&root, cx, false);
-        press_and_let_go(&root, cx, "enter");
-        settle(&root, cx);
-        assert!(cx.did_prompt_for_new_path(), "where to save it is asked");
-        assert_eq!(at(&root, cx), "viewer:save", "it keeps the keys");
+        cx.update(|window, _| window.activate_window());
+        for _ in 0..2 {
+            cx.simulate_keystrokes("enter");
+            settle(&root, cx);
+            assert!(cx.did_prompt_for_new_path(), "where to save it is asked");
+            assert_eq!(at(&root, cx), "viewer:save", "it keeps the keys");
+            // The OS's dialog, open by then, is told of the key as it is let go of, and this window is not.
+            cx.deactivate_window();
+            cx.simulate_new_path_selection(|_| None);
+            cx.update(|window, _| window.activate_window());
+            settle(&root, cx);
+        }
 
         tab(&root, cx, false);
         press_and_let_go(&root, cx, "enter");
