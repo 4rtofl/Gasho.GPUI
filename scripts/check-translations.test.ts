@@ -9,7 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { check } from "./check-translations.ts";
+import { check, textsOf } from "./check-translations.ts";
 import { ROOT } from "./native.ts";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gpui-translations-"));
@@ -231,6 +231,59 @@ test("a language added is checked as the others are", () => {
   assert.ok(project.problems().some((problem) => /home-title.*locales\/fr\//.test(problem)));
 });
 
+test("a word that is not in a language's glossary fails where the glossary lists the words it has", () => {
+  const project = new Project();
+  project.edit("src/i18n.rs", "pub static JAPANESE", 'pub static TOKI_PONA: Language = language!("tok", "toki pona");\npub static JAPANESE');
+  project.edit("locales/ja/home.ftl", "home-title = ホーム", "home-title = GitHub のホーム");
+  project.edit("locales/en/home.ftl", "home-title = Home", "home-title = Home of GitHub");
+  for (const [tag, name] of [["ja", "トキポナ"], ["en", "Toki Pona"]]) {
+    project.write(`locales/${tag}/home.ftl`, `${project.read(`locales/${tag}/home.ftl`)}language-name-tok = ${name}\n`);
+  }
+  project.write(
+    "locales/tok/home.ftl",
+    `home-title = tomo GitHub
+home-waiting = { $count } li wile e sina{ " " }(Gasho).
+language-name-en = toki Inli
+language-name-ja = toki Nijon
+language-name-tok = toki pona
+`,
+  );
+  project.write(
+    "locales/tok/glossary.md",
+    `# The glossary
+
+| Japanese | toki pona |
+| --- | --- |
+| 小屋 | \`cabin\` |
+
+## 単語
+
+\`e\`・\`li\`・\`pona\`・\`sina\`・\`toki\`・\`tomo\`・\`wile\`
+
+## 名前
+
+- \`Gasho\`・\`Inli\`（英語）・\`Nijon\`
+`,
+  );
+  assert.deepEqual(project.problems({ locked: false }), []);
+
+  for (const [from, to, word] of [
+    ["tomo GitHub", "tomo kijetesantakalu GitHub", "kijetesantakalu"],
+    ["tomo GitHub", "Home", "Home"],
+    ["tomo GitHub", "tomo ホーム", "ホーム"],
+    // Only what the glossary lists, not all it says.
+    ["tomo GitHub", "cabin GitHub", "cabin"],
+    // A name is one where the Japanese says it.
+    ["li wile e sina", "li wile e GitHub", "GitHub"],
+  ]) {
+    const other = project.read("locales/tok/home.ftl");
+    project.edit("locales/tok/home.ftl", from, to);
+    only(project.problems({ locked: false }), word, /locales\/tok\/home\.ftl:[12]/, "locales/tok/glossary.md");
+    project.write("locales/tok/home.ftl", other);
+    assert.deepEqual(project.problems({ locked: false }), []);
+  }
+});
+
 test("a file of translations the app does not build in fails", () => {
   const project = new Project();
   project.edit("src/home.rs", "home-title", "about-title");
@@ -243,6 +296,36 @@ test("a file of translations the app does not build in fails", () => {
 
 test("this repository passes", () => {
   assert.deepEqual(check(ROOT, { locked: true }), { problems: [], written: [] });
+});
+
+// Many of them could be `pini` (to end) or `weka` (away): 4rtofl/Gasho.Epic#1311.
+test("in toki pona, what is not to be mixed up is said in other words", () => {
+  const { languages } = textsOf(ROOT);
+  for (const apart of [
+    ["home-did-allow", "home-did-allow-always", "home-did-deny"],
+    ["composer-permission-allow", "composer-permission-deny", "composer-send", "composer-send-stop"],
+    ["senju-answer-once", "senju-answer-session", "senju-answer-move", "senju-ask-refuse"],
+    ["senju-grant-confirm", "senju-revoke", "common-cancel"],
+    ["composer-plan-auto", "composer-plan-edits", "composer-plan-revise", "composer-plan-stop"],
+    ["composer-question-answer", "composer-question-stop"],
+    ["composer-background-stop", "composer-background-hide", "composer-unsent-put-back", "composer-waiting-cancel"],
+    ["turns-state-done", "turns-task-stop", "turns-step-stopped", "turns-steps-hide", "tabs-delete-asks"],
+    ["reactions-pause", "reactions-resume", "reactions-run-now", "common-delete-now", "common-stop-doing"],
+    ["dialogs-menu-delete", "dialogs-menu-rename", "dialogs-menu-unregister", "dialogs-menu-fork", "dialogs-menu-pin", "dialogs-menu-unpin"],
+    ["dialogs-worktree-remove-forced", "common-delete-now", "common-cancel", "common-close"],
+    ["common-paste", "common-copy", "common-cut", "common-select-all", "composer-send", "common-delete"],
+    ["plugins-enable", "plugins-disable", "plugins-remove", "plugins-update"],
+    ["devices-update-run", "devices-revert-run", "devices-unregister", "common-cancel"],
+    ["files-save-tip", "files-overwrite", "files-stop-editing", "files-discard-and-reload", "files-terminal-end"],
+    ["accounts-log-in", "accounts-log-out", "accounts-remove-now", "accounts-make-default"],
+  ]) {
+    const said = apart.map((id) => {
+      const text = languages.get("tok")?.get(id)?.source;
+      assert.ok(text, `toki pona has ${id}`);
+      return text;
+    });
+    assert.equal(new Set(said).size, said.length, apart.map((id, i) => `${id}: ${said[i]}`).join("\n"));
+  }
 });
 
 test("every agent reads the same skill on translating", () => {

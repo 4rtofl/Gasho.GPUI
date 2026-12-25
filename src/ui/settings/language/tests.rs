@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 
 use gasho_gpui::config;
-use gasho_gpui::i18n::{ENGLISH, JAPANESE, in_use, use_language_on_this_thread};
+use gasho_gpui::i18n::{ENGLISH, JAPANESE, TOKI_PONA, in_use, use_language_on_this_thread};
 use gasho_gpui::state::TranscriptBlock;
 use gpui::{Entity, Focusable, Modifiers, SharedString, TestAppContext, VisualTestContext, size};
 use serde_json::json;
@@ -36,6 +36,16 @@ const IN_ENGLISH: [&str; 7] = [
     "The text of the conversation on the session screen. The message box stays the same. This setting is for this device only.",
     "Search languages",
     "The login button sometimes can’t be pressed. Find out why and fix it",
+];
+
+const IN_TOKI_PONA: [&str; 7] = [
+    "lukin",
+    "sitelen toki 14px",
+    "Gasho (nanpa wan)",
+    "suli pi sitelen toki",
+    "ni li sitelen toki lon tenpo pali. sitelen lon poki sitelen li ante ala. nasin ni li lon ilo ni taso.",
+    "o alasa e nasin toki",
+    "tenpo la mi ken ala luka e nena pi kama insa. o alasa e tan. o pona e ona",
 ];
 
 /// 「表示」 in a window of its own, in Japanese, and the file its settings are kept in.
@@ -103,6 +113,18 @@ fn the_display_settings_are_in_the_language_picked_once_the_button_is_pressed(ap
     assert_eq!(width(cx), japanese);
 }
 
+// 4rtofl/Gasho.Epic#1311
+#[gpui::test]
+fn the_display_settings_are_in_toki_pona_once_it_is_picked(app: &mut TestAppContext) {
+    let (root, path, cx) = display(app);
+    press(&root, cx, "language-tok");
+    press(&root, cx, "language-use");
+    assert_eq!(in_use(), &TOKI_PONA);
+    assert_eq!(said(&root, cx), IN_TOKI_PONA);
+    let saved = config::load(&path).unwrap();
+    assert_eq!(language_at_start(saved.as_ref(), Some("ja-JP")), &TOKI_PONA);
+}
+
 #[gpui::test]
 fn a_language_looked_at_changes_the_sample_alone(app: &mut TestAppContext) {
     let (root, path, cx) = display(app);
@@ -143,21 +165,23 @@ fn a_language_is_found_by_its_name_in_itself_in_japanese_and_in_english(app: &mu
             (root.language.search).update(cx, |input, cx| input.set_text(query, cx));
         });
         redraw(&root, cx);
-        ["os", "en", "ja"].map(|row| drawn(cx, &format!("language-{row}")))
+        ["os", "en", "tok", "ja"].map(|row| drawn(cx, &format!("language-{row}")))
     };
-    for language in [&JAPANESE, &ENGLISH] {
+    for language in [&JAPANESE, &ENGLISH, &TOKI_PONA] {
         use_language_on_this_thread(language);
         for (query, found) in [
-            ("English", [false, true, false]),
-            ("英語", [false, true, false]),
-            ("日本語", [false, false, true]),
-            ("Japanese", [false, false, true]),
-            ("ｊａｐａｎ", [false, false, true]),
-            ("tlhIngan Hol", [false, false, false]),
-            ("", [true, true, true]),
+            ("English", [false, true, false, false]),
+            ("英語", [false, true, false, false]),
+            ("日本語", [false, false, false, true]),
+            ("Japanese", [false, false, false, true]),
+            ("toki pona", [false, false, true, false]),
+            ("トキポナ", [false, false, true, false]),
+            ("ｊａｐａｎ", [false, false, false, true]),
+            ("tlhIngan Hol", [false; 4]),
+            ("", [true; 4]),
         ] {
             assert_eq!(search(cx, query), found, "{query} in {language:?}");
-            assert_eq!(drawn(cx, "language-none-found"), found == [false; 3], "{query}");
+            assert_eq!(drawn(cx, "language-none-found"), found == [false; 4], "{query}");
         }
     }
 }
@@ -183,11 +207,13 @@ fn the_languages_are_looked_at_and_picked_by_the_keys(app: &mut TestAppContext) 
     assert_eq!(key(cx, "tab"), None);
     assert_eq!(focused_stop(&root, cx).as_deref(), Some("language-list"));
     assert_eq!(key(cx, "down"), Some(&ENGLISH));
+    assert_eq!(key(cx, "down"), Some(&TOKI_PONA));
     assert_eq!(key(cx, "down"), Some(&JAPANESE));
     assert_eq!(key(cx, "down"), None);
     assert_eq!(key(cx, "up"), Some(&JAPANESE));
     assert_eq!(key(cx, "home"), None);
     assert_eq!(key(cx, "end"), Some(&JAPANESE));
+    assert_eq!(key(cx, "up"), Some(&TOKI_PONA));
     assert_eq!(key(cx, "up"), Some(&ENGLISH));
     assert_eq!(in_use(), &JAPANESE);
     key(cx, "tab");

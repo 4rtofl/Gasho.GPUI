@@ -6,6 +6,7 @@
 // the app, in the required check fmt (.github/workflows/ci.yml):
 //   - every text is in every folder of locales/, and fills in the same names there as in Japanese
 //   - no translation is of a Japanese text changed since (locales/<tag>/translated-from.txt)
+//   - a language whose glossary lists the words it has (locales/<tag>/glossary.md) is written in those alone
 //   - every text is asked for in src/, and every one asked for is there
 //   - no Japanese is written in src/, but in the tests and in what no screen shows (not_shown! of src/i18n.rs)
 //
@@ -25,6 +26,7 @@ import { ROOT } from "./native.ts";
 /** The language the texts are written in, and the others translated from. */
 const SOURCE = "ja";
 const RECORD = "translated-from.txt";
+const GLOSSARY = "glossary.md";
 const RUN = "node scripts/check-translations.ts";
 
 const RECORD_HEADER = `# SPDX-FileCopyrightText: 2026 4rtofl
@@ -226,8 +228,20 @@ const at = (text: Text): string => `${text.file}:${text.line}`;
 
 const quoted = (text: string): string => `"${text.replace(/\s+/g, " ")}"`;
 
+/** The words in `text`, and the names in Latin letters where it is Japanese. */
+const wordsIn = (text: string): string[] => text.match(/\p{Script=Latin}+|\p{L}+/gu) ?? [];
+
+/** The words and the names the glossary of the language `tag` lists, for one that is written in those alone. */
+function listed(root: string, tag: string): Set<string> | null {
+  const lists = read(root, `locales/${tag}/${GLOSSARY}`)
+    .split(/^## /m)
+    .filter((section) => /^(?:単語|名前)\n/.test(section));
+  if (lists.length === 0) return null;
+  return new Set(lists.flatMap((list) => [...list.matchAll(/`([^`]+)`/g)].flatMap(([, words]) => wordsIn(words))));
+}
+
 /** The texts of each folder of `locales/`, by their ids, and what is wrong with their files. */
-function textsOf(root: string): { languages: Map<string, Map<string, Text>>; problems: string[] } {
+export function textsOf(root: string): { languages: Map<string, Map<string, Text>>; problems: string[] } {
   const languages = new Map<string, Map<string, Text>>();
   const problems: string[] = [];
   for (const tag of fs.readdirSync(path.join(root, "locales")).sort()) {
@@ -318,16 +332,27 @@ export function check(root: string, { locked = false, stillFits = [] }: Options 
     if (!built.includes(`/${name}"`)) problems.push(`locales/*/${name} is not built into the app: add it to language! in src/i18n.rs`);
   }
 
-  // Each translation fills in the names the Japanese does, and is of the Japanese there is now.
+  // Each translation fills in the names the Japanese does, is of the Japanese there is now, and has only the words its
+  // language is to be written in.
   const old = new Map<string, Text[]>();
   for (const [tag, own] of languages) {
     if (tag === SOURCE) continue;
     const record = `locales/${tag}/${RECORD}`;
     const lines = new Map(listOf(read(root, record)).map((line) => [line.split(" ")[0], line]));
     const now: string[] = [];
+    const words = listed(root, tag);
     for (const [id, text] of own) {
       const from = source.get(id);
       if (!from) continue;
+      if (words) {
+        const names = new Set(wordsIn(from.source));
+        // Not the names it fills in, the forms by a number, nor what is quoted for Fluent's sake.
+        const said = text.source.replace(/\$[\w-]+|\*?\[[\w.-]+\]|\{\s*"[^"]*"\s*\}/g, " ");
+        const others = [...new Set(wordsIn(said))].filter((word) => !words.has(word) && !names.has(word));
+        if (others.length > 0) {
+          problems.push(`${id} says ${others.join(", ")} in ${at(text)}, which neither locales/${tag}/${GLOSSARY} lists nor the Japanese says: ${quoted(from.source)}`);
+        }
+      }
       const lost = [...from.named].filter((name) => !text.named.has(name) || (from.shown.has(name) && !text.shown.has(name)));
       if (lost.length > 0) problems.push(`${id} leaves out ${lost.join(", ")} in ${at(text)}, which the Japanese fills in: ${quoted(from.source)}`);
       const unknown = [...text.named].filter((name) => !from.named.has(name));

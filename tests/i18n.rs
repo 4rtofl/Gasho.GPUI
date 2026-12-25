@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 use gasho_gpui::i18n::{
-    ENGLISH, JAPANESE, Language, around, dates, dotted, listed, plain, resolve, use_language_on_this_thread,
+    ENGLISH, JAPANESE, Language, TOKI_PONA, around, dates, dotted, listed, plain, resolve, use_language_on_this_thread,
 };
 
 /// A language with only one text of its own.
@@ -157,6 +157,25 @@ fn no_english_text_has_japanese_in_it() {
     assert!(files("ja").contains(is_japanese));
 }
 
+// Not `mute` (many), as toki pona has it: 4rtofl/Gasho.Epic#1311.
+#[test]
+fn toki_pona_says_numbers_in_digits() {
+    let texts = files("tok");
+    let counting = texts.lines().filter_map(|line| {
+        let (id, text) = line.split_once(" = ")?;
+        (!id.starts_with('#') && text.contains("{ $count }") && text.matches('$').count() == 1).then_some(id)
+    });
+    let mut counted = 0;
+    for id in counting {
+        for (count, said) in [(1, "1"), (12, "12"), (1234, "1,234")] {
+            let text = TOKI_PONA.text_with(id, [("count", count.into())]);
+            assert!(text.contains(said), "{id}: {text}");
+        }
+        counted += 1;
+    }
+    assert!(counted > 50, "{counted}");
+}
+
 #[test]
 fn dates_are_written_as_the_language_writes_them() {
     assert_eq!(dates::month_day(12, 6), "12月6日");
@@ -168,6 +187,14 @@ fn dates_are_written_as_the_language_writes_them() {
     assert_eq!(dates::year_month(2026, 1), "Jan 2026");
     assert_eq!(dates::year_month_day(2026, 12, 16), "Dec 16, 2026");
     assert_eq!(dates::year_month_day_weekday(2026, 12, 16, 3), "Wed, Dec 16, 2026");
+    use_language_on_this_thread(&TOKI_PONA);
+    assert_eq!(dates::month_day(12, 6), "mun 12 suno 6");
+    assert_eq!(dates::year_month(2026, 1), "sike 2026 mun 1");
+    assert_eq!(dates::year_month_day(2026, 12, 16), "sike 2026 mun 12 suno 16");
+    assert_eq!(
+        dates::year_month_day_weekday(2026, 12, 16, 3),
+        "sike 2026 mun 12 suno 16 (telo)"
+    );
 }
 
 #[test]

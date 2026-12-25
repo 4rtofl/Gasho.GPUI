@@ -1019,7 +1019,16 @@ mod tests {
                     let rows = categories(live, root.chat_text_size, &root.notify, root.ctrl_enter_send);
                     ids(&search(&rows, query)).contains(&Category::Display)
                 };
-                for query in ["テーマ", "配色", "ayu", "言語", "Language", "English", "日本語"] {
+                for query in [
+                    "テーマ",
+                    "配色",
+                    "ayu",
+                    "言語",
+                    "Language",
+                    "English",
+                    "日本語",
+                    "toki pona",
+                ] {
                     assert_eq!(in_display(query), cfg!(feature = "canary"), "{query}");
                 }
                 assert!(in_display("会話の文字の大きさ") && !in_display("text size"));

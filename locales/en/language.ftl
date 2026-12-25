@@ -29,3 +29,4 @@ language-sample-send = Send
 
 language-name-en = English
 language-name-ja = Japanese
+language-name-tok = Toki Pona

@@ -1242,6 +1242,7 @@ language-description 23df5eea 8c9f21cb
 language-in-use 72a0772b e9f9320d
 language-name-en 57b8fc27 ba118bf7
 language-name-ja 77710aed be4ee906
+language-name-tok 0adca1e5 27e6bc3e
 language-none-found c911a6fe 58d29fba
 language-not-saved 85152121 3dc5e4a8
 language-of-os 89b7894b c40833a8
