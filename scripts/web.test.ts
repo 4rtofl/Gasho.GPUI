@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
-import { lockedCrates, namesStdInstant, strayCrates, withWebTime } from "./web.ts";
+import { lockedCrates, namesStdInstant, strayCrates, withEgpuiFrom, withWebTime } from "./web.ts";
 
 const LOCK = fs.readFileSync(new URL("../Cargo.lock", import.meta.url), "utf8");
 
@@ -25,6 +25,13 @@ test("web-time's Instant takes the place of std's, in every spelling of a use, a
   }
   assert.ok(namesStdInstant("use std::{rc::Rc, time::{Duration, Instant}};"));
   assert.ok(namesStdInstant("use std::time::Instant as Now;"));
+});
+
+test("the copy of egpui goes in the one table of patches, which Cargo.toml may have", () => {
+  const manifest = '[package]\nname = "a"\n';
+  const patched = `${manifest}\n[patch.crates-io]\negpui = { path = "/egpui" }\n`;
+  assert.equal(withEgpuiFrom(manifest, "/egpui"), patched);
+  assert.equal(withEgpuiFrom(`${manifest}\n[patch.crates-io]\ngpui = "1"\n`, "/egpui"), `${patched}gpui = "1"\n`);
 });
 
 test("a crate of another version than Cargo.lock's is told", () => {

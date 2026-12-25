@@ -358,21 +358,21 @@ fn state_only(m: &MachineInfo) -> Div {
 /// its plan alone: 「使えます」 tells nothing here).
 fn about(l: &Listed<'_>) -> String {
     let a = l.account;
-    [
-        Some(l.provider.name().into_owned()),
-        if l.provider == Provider::Api {
-            a.api.as_ref().map(|api| api.model.clone())
-        } else {
-            plan_label(a.plan.as_deref())
-        },
-        (gasho_gpui::trial::CVP_MODEL_LABEL && l.provider == Provider::Claude && a.cvp == Some(true))
-            .then(|| "CVP".to_owned()),
-        (a.status != "available").then(|| status_label(&a.status).into_owned()),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>()
-    .join(" · ")
+    i18n::in_a_row(
+        [
+            Some(l.provider.name().into_owned()),
+            if l.provider == Provider::Api {
+                a.api.as_ref().map(|api| api.model.clone())
+            } else {
+                plan_label(a.plan.as_deref())
+            },
+            (gasho_gpui::trial::CVP_MODEL_LABEL && l.provider == Provider::Claude && a.cvp == Some(true))
+                .then(|| "CVP".to_owned()),
+            (a.status != "available").then(|| status_label(&a.status).into_owned()),
+        ]
+        .into_iter()
+        .flatten(),
+    )
 }
 
 /// A row: the kind's mark, the account's name and 「既定」, its kind and plan (an API connection: its model), its

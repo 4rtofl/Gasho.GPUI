@@ -7,9 +7,9 @@
 use std::path::PathBuf;
 
 use gasho_gpui::config;
-use gasho_gpui::i18n::{ENGLISH, JAPANESE, in_use, use_language_on_this_thread};
+use gasho_gpui::i18n::{ARABIC, ENGLISH, HEBREW, JAPANESE, in_use, use_language_on_this_thread};
 use gasho_gpui::state::TranscriptBlock;
-use gpui::{Entity, Focusable, Modifiers, SharedString, TestAppContext, VisualTestContext, size};
+use gpui::{Entity, Focusable, LayoutDirection, Modifiers, SharedString, TestAppContext, VisualTestContext, size};
 use serde_json::json;
 
 use super::super::super::theme::builtin::BuiltinTheme;
@@ -103,6 +103,24 @@ fn the_display_settings_are_in_the_language_picked_once_the_button_is_pressed(ap
     assert_eq!(width(cx), japanese);
 }
 
+// 4rtofl/Gasho.Epic#1310.
+#[gpui::test]
+fn the_window_is_turned_as_a_language_read_from_the_right_is_picked_and_back(app: &mut TestAppContext) {
+    let (root, _, cx) = display(app);
+    let turned = |cx: &mut VisualTestContext| {
+        let (list, looked) = (at(cx, "language-list"), at(cx, "language-looked"));
+        let turned = cx.update(|window, _| window.layout_direction()) == LayoutDirection::RightToLeft;
+        assert_eq!(looked.right() < list.left(), turned, "{looked:?} {list:?}");
+        turned
+    };
+    assert!(!turned(cx));
+    for (picked, from_right) in [("ar", true), ("he", true), ("en", false), ("ar", true), ("ja", false)] {
+        press(&root, cx, &format!("language-{picked}"));
+        press(&root, cx, "language-use");
+        assert_eq!(turned(cx), from_right, "{picked}");
+    }
+}
+
 #[gpui::test]
 fn a_language_looked_at_changes_the_sample_alone(app: &mut TestAppContext) {
     let (root, path, cx) = display(app);
@@ -114,6 +132,28 @@ fn a_language_looked_at_changes_the_sample_alone(app: &mut TestAppContext) {
     assert_eq!(config::load(&path).unwrap().unwrap().language, None);
     // The mark stays by the one set.
     assert!(drawn(cx, "language-os-set") && !drawn(cx, "language-en-set"));
+}
+
+// 4rtofl/Gasho.Epic#1310: before it is picked too.
+#[gpui::test]
+fn the_sample_starts_from_the_side_its_language_is_read_from(app: &mut TestAppContext) {
+    let (root, _, cx) = display(app);
+    let sides = [("ar", true), ("ja", false), ("he", true), ("en", false)];
+    for screens in ["ja", "ar"] {
+        press(&root, cx, &format!("language-{screens}"));
+        press(&root, cx, "language-use");
+        for (looked, from_right) in sides {
+            press(&root, cx, &format!("language-{looked}"));
+            let sample = at(cx, &format!("language-sample-{looked}"));
+            let on_right = |at: gpui::Bounds<gpui::Pixels>| at.center().x > sample.center().x;
+            let (sidebar, send) = (at(cx, "language-sample-sidebar"), at(cx, "language-sample-send"));
+            assert_eq!(
+                (on_right(sidebar), on_right(send)),
+                (from_right, !from_right),
+                "{looked}, on screens in {screens}"
+            );
+        }
+    }
 }
 
 #[gpui::test]
@@ -182,13 +222,16 @@ fn the_languages_are_looked_at_and_picked_by_the_keys(app: &mut TestAppContext) 
     // One control, as radios are, the arrows going round.
     assert_eq!(key(cx, "tab"), None);
     assert_eq!(focused_stop(&root, cx).as_deref(), Some("language-list"));
-    assert_eq!(key(cx, "down"), Some(&ENGLISH));
-    assert_eq!(key(cx, "down"), Some(&JAPANESE));
+    for language in [&ENGLISH, &HEBREW, &ARABIC, &JAPANESE] {
+        assert_eq!(key(cx, "down"), Some(language));
+    }
     assert_eq!(key(cx, "down"), None);
     assert_eq!(key(cx, "up"), Some(&JAPANESE));
     assert_eq!(key(cx, "home"), None);
     assert_eq!(key(cx, "end"), Some(&JAPANESE));
-    assert_eq!(key(cx, "up"), Some(&ENGLISH));
+    assert_eq!(key(cx, "up"), Some(&ARABIC));
+    assert_eq!(key(cx, "home"), None);
+    assert_eq!(key(cx, "down"), Some(&ENGLISH));
     assert_eq!(in_use(), &JAPANESE);
     key(cx, "tab");
     assert_eq!(focused_stop(&root, cx).as_deref(), Some("language-use"));

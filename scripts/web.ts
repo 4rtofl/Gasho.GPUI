@@ -187,6 +187,13 @@ disallowed-methods = [
 ]
 `;
 
+/** Cargo.toml with egpui from the folder `egpui`, in the table of what it already takes in the place of crates.io's. */
+export function withEgpuiFrom(manifest: string, egpui: string): string {
+  const table = "[patch.crates-io]\n";
+  const line = `egpui = { path = ${JSON.stringify(egpui)} }\n`;
+  return manifest.includes(`\n${table}`) ? manifest.replace(`\n${table}`, () => `\n${table}${line}`) : `${manifest}\n${table}${line}`;
+}
+
 /** The folder cargo is run in. */
 export function workspace(): string {
   const lock = fs.readFileSync(path.join(ROOT, "Cargo.lock"), "utf8");
@@ -198,7 +205,7 @@ export function workspace(): string {
     if (!fs.lstatSync(link, { throwIfNoEntry: false })) fs.symlinkSync(path.join(ROOT, name), link);
   }
   const manifest = fs.readFileSync(path.join(ROOT, "Cargo.toml"), "utf8");
-  fs.writeFileSync(path.join(dir, "Cargo.toml"), `${manifest}\n[patch.crates-io]\negpui = { path = ${JSON.stringify(egpui)} }\n`);
+  fs.writeFileSync(path.join(dir, "Cargo.toml"), withEgpuiFrom(manifest, egpui));
   fs.writeFileSync(path.join(dir, "clippy.toml"), CLIPPY);
   fs.writeFileSync(path.join(dir, "Cargo.lock"), lock);
   // Takes the copy into Cargo.lock: what else cargo would change is told before anything is built.

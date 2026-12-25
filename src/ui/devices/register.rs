@@ -17,6 +17,7 @@ use super::super::{
     clock::Clock,
     dialogs::{Control, Dialog, DialogFocus, pressable_button, secondary},
     icons::icon,
+    reading,
     theme::{
         FOREGROUND, MONO, MUTED_FG, RADIUS_LG, RADIUS_XL, RED_400, SURFACE_HOVER, SURFACE_RAISED, TwText, alpha,
         border, command_line, rgb,
@@ -292,6 +293,7 @@ fn code_line(
         .flex()
         .whitespace_nowrap()
         .children(code.code.chars().map(|c| div().mr(px(30. * 0.2)).child(c.to_string())));
+    let spaced = reading::left_to_right(spaced);
     div()
         .flex()
         .flex_wrap()
@@ -384,7 +386,7 @@ fn tabs(at: RegisterTab, focus: &DialogFocus, cx: &Context<Root>) -> Div {
             .on_click(cx.listener(move |this, _, _, cx| this.pick_register_tab(tab, cx)))
             // The keys reach only the tab picked, which has the focus.
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                let picked = match event.keystroke.key.as_str() {
+                let picked = match reading::along(&event.keystroke.key) {
                     "left" | "home" => RegisterTab::Browser,
                     "right" | "end" => RegisterTab::Machine,
                     _ => return,

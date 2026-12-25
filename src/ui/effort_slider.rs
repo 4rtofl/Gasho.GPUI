@@ -17,6 +17,7 @@ use gpui::{
 use super::Root;
 use super::anim::{HoverColors, HoverColorsExt, Listeners};
 use super::composer::picker_face;
+use super::reading;
 use super::settings::agent_effort_name;
 use super::theme::*;
 use super::touch;
@@ -85,7 +86,7 @@ impl Slider {
         let last = self.levels.len().checked_sub(1)?;
         let at = self.shown();
         let steps = if shift || key.starts_with("page") { 10 } else { 1 };
-        Some(match key {
+        Some(match reading::along(key) {
             "home" => 0,
             "end" => last,
             "left" | "down" | "pagedown" => at.saturating_sub(steps),

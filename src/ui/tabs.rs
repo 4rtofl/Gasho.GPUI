@@ -159,9 +159,11 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
+    use gasho_gpui::i18n::{ARABIC, use_language_on_this_thread};
     use gpui::{Context, Entity, Modifiers, Render, TestAppContext, VisualTestContext, Window, point};
 
     use super::*;
+    use crate::ui::reading;
 
     /// Three tabs, the second picked, and what was picked of them; with `focus`, the round tabs that switch a panel.
     struct Bar {
@@ -197,7 +199,7 @@ mod tests {
             div()
                 .p_10()
                 .w(px(400.))
-                .child(div().debug_selector(|| "bar".into()).child(bar))
+                .child(div().debug_selector(|| "bar".into()).child(reading::keys_along(bar)))
         }
     }
 
@@ -238,6 +240,21 @@ mod tests {
             cx.simulate_keystrokes(keys);
             cx.run_until_parked();
             assert!(cx.update(|window, _| focus.is_focused(window)), "{keys}");
+        }
+        assert_eq!(picked(&bar, cx), [2, 0, 2, 0, 2]);
+    }
+
+    // 4rtofl/Gasho.Epic#1310: the first tab is on the right there.
+    #[gpui::test]
+    fn the_keys_go_as_the_tabs_lie_on_screens_read_from_right_to_left(app: &mut TestAppContext) {
+        use_language_on_this_thread(&ARABIC);
+        let (bar, cx) = bar(true, app);
+        let focus = bar.read_with(cx, |bar, _| bar.focus.clone().expect("given"));
+        cx.update(|window, cx| window.focus(&focus, cx));
+        cx.run_until_parked();
+        for keys in ["left", "left", "right", "home", "end"] {
+            cx.simulate_keystrokes(keys);
+            cx.run_until_parked();
         }
         assert_eq!(picked(&bar, cx), [2, 0, 2, 0, 2]);
     }

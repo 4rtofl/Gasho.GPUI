@@ -4,15 +4,17 @@
 
 //! A browser's slider (`<input type="range">`), as gasho-web's settings have it (`h-6 min-w-0 flex-1
 //! accent-foreground`): a track whose part up to the thumb is in the accent color, and a round thumb, `min` on the left
-//! and `max` on the right, by steps of 1. ←/↓ take it a step lower, →/↑ a step higher, Page Down and Page Up a tenth of
-//! the way (a step at least), Home and End to the ends; a press on it takes it to the step nearest, and so does a drag.
-//! The browser draws its own: this one is a 4px track and a 16px thumb in its place.
+//! and `max` on the right, by steps of 1. ←/↓ take it a step lower, →/↑ a step higher (← and → the other way round
+//! where the screens are read from right to left), Page Down and Page Up a tenth of the way (a step at least), Home and
+//! End to the ends; a press on it takes it to the step nearest, and so does a drag. The browser draws its own: this one
+//! is a 4px track and a 16px thumb in its place.
 
 use std::rc::Rc;
 
 use gpui::{App, FocusHandle, KeyDownEvent, MouseButton, MouseMoveEvent, Window, div, prelude::*, px, relative};
 
 use super::focus_ring::FocusRingExt;
+use super::reading;
 use super::theme::{FOREGROUND, alpha};
 
 /// The thumb's size; its centre goes from half of it in from the left to half of it in from the right.
@@ -28,7 +30,7 @@ pub(super) type OnChange = Rc<dyn Fn(u16, &mut Window, &mut App)>;
 /// Where `key` takes the slider from `value`, between `min` and `max`: none for a key it does not take.
 fn stepped(key: &str, value: u16, min: u16, max: u16) -> Option<u16> {
     let page = ((max - min) / 10).max(1);
-    Some(match key {
+    Some(match reading::along(key) {
         "left" | "down" => value.saturating_sub(1).max(min),
         "right" | "up" => (value + 1).min(max),
         "pagedown" => value.saturating_sub(page).max(min),
@@ -170,6 +172,8 @@ pub(super) fn range(
 
 #[cfg(test)]
 mod tests {
+    use gasho_gpui::i18n::{HEBREW, use_language_on_this_thread};
+
     use super::*;
 
     // A browser's range: a step with the arrows, a tenth of the way with Page Up and Page Down, the ends with Home and
@@ -191,5 +195,14 @@ mod tests {
         assert_eq!([at("pageup", 14), at("pagedown", 12)], [Some(15), Some(12)]);
         assert_eq!(stepped("pageup", 0, 0, 100), Some(10));
         assert_eq!(at("tab", 14), None);
+    }
+
+    // 4rtofl/Gasho.Epic#1310: the least is on the right there.
+    #[test]
+    fn left_takes_it_a_step_higher_on_screens_read_from_right_to_left() {
+        use_language_on_this_thread(&HEBREW);
+        let at = |key| stepped(key, 14, 12, 20);
+        assert_eq!([at("left"), at("up")], [Some(15), Some(15)]);
+        assert_eq!([at("right"), at("down")], [Some(13), Some(13)]);
     }
 }

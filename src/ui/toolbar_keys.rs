@@ -30,6 +30,7 @@ use web_time::Instant;
 use super::dialogs::Dialog;
 use super::focus_ring::focus_by_last_input;
 use super::pickers::{BACK, MORE, Pick, Pickers, Tool};
+use super::reading;
 use super::{History, INPUT, Popover, Root, Screen, trial};
 
 /// The buttons of the toolbar that take the focus.
@@ -438,7 +439,7 @@ impl Root {
         }
         let at = self.list_keys.active.unwrap_or(0).min(n - 1);
         let within = pickers.models[0].id == BACK;
-        let to = match key {
+        let to = match reading::along(key) {
             "down" => (at + 1) % n,
             "up" => (at + n - 1) % n,
             "home" => 0,

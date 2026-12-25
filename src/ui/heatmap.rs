@@ -19,6 +19,7 @@ use gpui::{AnyElement, App, Hsla, Window, div, prelude::*};
 use web_time::Instant;
 
 use super::ScrollFocus;
+use super::reading;
 use super::theme::{NEUTRAL_100, NEUTRAL_500, alpha};
 use super::touch;
 
@@ -58,17 +59,18 @@ pub(super) fn activity_heatmap(
             .w_full()
             .min_w_0()
             .track_scroll(&focus.layout)
-            .child(growing("token-heatmap-born", heatmap)),
+            .child(reading::keys_along(growing("token-heatmap-born", heatmap))),
     )
     .into_any_element()
 }
 
-/// The width of the names of the weekdays beside the cells: of one letter in Japanese, of three in English.
+/// The width of the names of the weekdays beside the cells: of one letter in Japanese, of three in English, and whole
+/// in Arabic, which does not shorten them.
 pub(super) fn label_width() -> f32 {
-    if dates::weekdays().iter().all(|name| name.chars().count() == 1) {
-        20.
-    } else {
-        30.
+    match dates::weekdays().iter().map(|name| name.chars().count()).max() {
+        Some(1) => 20.,
+        Some(..=3) => 30.,
+        _ => 44.,
     }
 }
 

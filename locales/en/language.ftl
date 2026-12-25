@@ -27,5 +27,7 @@ language-sample-send = Send
 
 ## The languages' names, `language-name-` and the tag of each
 
+language-name-ar = Arabic
 language-name-en = English
+language-name-he = Hebrew
 language-name-ja = Japanese

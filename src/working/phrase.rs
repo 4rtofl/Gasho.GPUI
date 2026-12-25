@@ -19,7 +19,11 @@ pub struct Phrase {
     pub lang: &'static str,
 }
 
-/// gasho-web's words by their languages, in its order: a language's place picks it.
+/// How many of the languages of [`phrases`] are gasho-web's: the first ones, which it picks among.
+const OF_GASHO_WEB: usize = 6;
+
+/// The words by their languages: gasho-web's in its order, where a language's place picks it, then those of the other
+/// languages the screens can be in.
 fn phrases() -> &'static [(&'static str, Vec<&'static str>)] {
     static PHRASES: OnceLock<Vec<(&str, Vec<&str>)>> = OnceLock::new();
     PHRASES.get_or_init(|| {
@@ -36,14 +40,14 @@ fn phrases() -> &'static [(&'static str, Vec<&'static str>)] {
 }
 
 impl Phrase {
-    /// The word for `seed` (`<session>/<start of the work>`): each language as likely as the others, then each of
-    /// its words. On screens in another language than Japanese, of the words in that language alone, or in English
-    /// where it has none (4rtofl/Gasho.Epic#1290).
+    /// The word for `seed` (`<session>/<start of the work>`): each language of gasho-web's as likely as the others,
+    /// then each of its words. On screens in another language than Japanese, of the words in that language alone, or in
+    /// English where it has none (4rtofl/Gasho.Epic#1290).
     pub fn pick(seed: &str) -> Self {
         let phrases = phrases();
         let used = i18n::in_use();
         let (lang, list) = if *used == JAPANESE {
-            &phrases[hash(&format!("lang:{seed}")) as usize % phrases.len()]
+            &phrases[hash(&format!("lang:{seed}")) as usize % OF_GASHO_WEB]
         } else {
             let of = |tag: &str| phrases.iter().find(|(lang, _)| *lang == tag);
             (of(used.tag).or_else(|| of(ENGLISH.tag))).expect("English has its words")
@@ -77,13 +81,15 @@ mod tests {
 
     #[test]
     fn on_screens_in_another_language_than_japanese_the_word_is_in_theirs() {
-        use crate::i18n::{ENGLISH, use_language_on_this_thread};
+        use crate::i18n::{ARABIC, ENGLISH, HEBREW, use_language_on_this_thread};
 
         let seeds: Vec<_> = (0..200).map(|i| format!("s{i}/1731580000000")).collect();
         let langs = |seeds: &[String]| -> HashSet<_> { seeds.iter().map(|seed| Phrase::pick(seed).lang).collect() };
         assert_eq!(langs(&seeds).len(), 6);
-        use_language_on_this_thread(&ENGLISH);
-        assert_eq!(langs(&seeds), HashSet::from(["en"]));
+        for language in [&ENGLISH, &ARABIC, &HEBREW] {
+            use_language_on_this_thread(language);
+            assert_eq!(langs(&seeds), HashSet::from([language.tag]));
+        }
     }
 
     #[test]
@@ -124,7 +130,7 @@ mod tests {
             seen.entry(phrase.lang).or_default().insert(phrase.text);
             *counts.entry(phrase.lang).or_default() += 1;
         }
-        for (lang, list) in phrases() {
+        for (lang, list) in &phrases()[..OF_GASHO_WEB] {
             assert_eq!(seen[lang].len(), list.len(), "{lang}");
             // A sixth of 6000 is 1000.
             assert!((800..1200).contains(&counts[lang]), "{counts:?}");

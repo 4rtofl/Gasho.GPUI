@@ -48,6 +48,7 @@ use super::heatmap::activity_heatmap;
 use super::icons::icon;
 use super::info_tip::{InfoTip, info_tip_at};
 use super::pages;
+use super::reading;
 use super::screens::{self, SenjuOps};
 use super::scrollbar::ScrollbarsExt;
 use super::sortable::{Mode, Sorter};
@@ -1124,11 +1125,7 @@ fn session_card(
         .as_ref()
         .map_or_else(|| basename(&s.cwd).to_owned(), |g| format!("{}/{}", g.owner, g.name));
     let branch = s.git_branch.clone().filter(|b| !(b == "HEAD" && s.github.is_none()));
-    let place = [Some(repo), branch, Some(machine.name.clone())]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ");
+    let place = i18n::in_a_row([Some(repo), branch, Some(machine.name.clone())].into_iter().flatten());
     let tokens = s.tokens.as_ref().map(usage_total).filter(|t| *t > 0);
     let (machine_id, session_id) = (machine.id.clone(), s.session_id.clone());
     let muted = MUTED_FG();
@@ -1434,7 +1431,7 @@ impl Root {
             return;
         }
         let index = self.home_tiles.ids.iter().position(|&tile| tile == id).unwrap();
-        let to = match key.key.as_str() {
+        let to = match reading::along(&key.key) {
             "left" | "up" => index.checked_sub(1),
             "right" | "down" => Some(index + 1),
             "home" => Some(0),

@@ -713,7 +713,7 @@ fn mark_view(key: &str, mark: Mark, over: &Slots) -> AnyElement {
             .font_family(MONO)
             .tw_text_xs()
             .text_color(rgb(EMERALD_300))
-            .child(format!("→ {version}"))
+            .child(i18n::from_to(None, &version))
             .into_any_element(),
         Mark::Done => icon("check", 16., rgb(EMERALD_300)).into_any_element(),
         Mark::Warn => icon("triangle-alert", 16., rgb(AMBER_400)).into_any_element(),
@@ -805,7 +805,7 @@ fn app_card(app: AppUpdate, beside: bool, wide: bool, over: &Slots) -> AnyElemen
         .flex()
         .flex_wrap()
         .child(div().font_family(MONO).child(app_version()))
-        .child(format!(" · {}", i18n::text("devices-this-app")));
+        .child(i18n::in_a_row(["", &i18n::text("devices-this-app")]));
     let (at_right, under) = if beside { (app.action, None) } else { (None, app.action) };
     // In line with the notes under the name.
     let inset = |b: Div| b.px_4().when(wide, |b| b.pl_12());

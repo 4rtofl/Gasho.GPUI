@@ -50,6 +50,7 @@ use super::icons::icon;
 use super::input::TextInput;
 use super::markdown_view::{self, Look, Md, Pictures};
 use super::parts::RootLayers;
+use super::reading;
 use super::scrollbar::{Scrollbars, ScrollbarsExt, THICKNESS};
 use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stop, act};
 use super::theme::*;
@@ -2638,7 +2639,7 @@ fn shell_card(
             .bg(bubble_ground())
             .tw_text_sm_by(scale)
             .when_some(command, |b, command| {
-                b.child(
+                b.child(reading::left_to_right(
                     div()
                         .flex()
                         .items_start()
@@ -2656,7 +2657,7 @@ fn shell_card(
                                 .child("!"),
                         )
                         .child(div().flex_1().min_w_0().child(command)),
-                )
+                ))
             })
             .when_some(output, |b, (stdout, stderr)| {
                 let scroll = picks.scroll_of(key.to_owned());
@@ -5169,6 +5170,35 @@ pub(super) mod layer_tests {
         assert!(copied(&root, cx).is_none(), "and no longer");
     }
 
+    // 4rtofl/Gasho.Epic#1310: its words and its numbers as they are read, and Gasho's own under it as the screens are.
+    #[test]
+    fn a_figure_in_english_starts_at_the_left_over_what_is_in_arabic() {
+        i18n::use_language_on_this_thread(&i18n::ARABIC);
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        let mut drawn = |title: &str| {
+            let block = format!(
+                r#"{{"component": "bar-chart", "title": "{title}", "source": "log",
+                "series": [{{"key": "a", "label": "A"}}], "data": [{{"label": "1", "a": 1}}, {{"label": "2", "a": 2}}]}}"#
+            );
+            root.update(cx, |root, _| {
+                sending(root, true, &[], vec![]);
+                replied(root, &format!("```gasho-ui\n{block}\n```"));
+                follow(root);
+            });
+            redraw(&root, cx);
+            let mut at = |name| cx.debug_bounds(name).expect(name);
+            let (tile, title) = (at("figure-tile"), at("figure-title"));
+            let (source, copy) = (at("figure-source"), at("figure-copy-json"));
+            assert!(copy.right() < source.left(), "{copy:?} {source:?}");
+            assert!(source.right() > tile.right() - px(5.), "{source:?} {tile:?}");
+            (title.left() - tile.left(), tile.right() - title.right())
+        };
+        assert_eq!(drawn("Requests").0, px(20.));
+        assert_eq!(drawn("الطلبات").1, px(20.));
+    }
+
     #[test]
     fn the_figures_replace_their_tables_in_a_reply() {
         for (selector, fields) in [
@@ -5304,12 +5334,62 @@ pub(super) mod layer_tests {
 
         fn layout_line(&self, text: &str, font_size: Pixels, runs: &[gpui::FontRun]) -> gpui::LineLayout {
             self.0.lock().expect("not poisoned").push(text.to_owned());
-            gpui::NoopTextSystem.layout_line(text, font_size, runs)
+            as_shown(text, gpui::NoopTextSystem.layout_line(text, font_size, runs))
         }
 
         fn recommended_rendering_mode(&self, font_id: gpui::FontId, font_size: Pixels) -> gpui::TextRenderingMode {
             gpui::NoopTextSystem.recommended_rendering_mode(font_id, font_size)
         }
+    }
+
+    /// `layout`, the letters of `text` in its order, in the order a platform shows them: those read from right to left
+    /// that way, and the pieces of the line from the side its first letter is read from.
+    fn as_shown(text: &str, mut layout: gpui::LineLayout) -> gpui::LineLayout {
+        use gpui::LayoutDirection::{self, LeftToRight, RightToLeft};
+        let line = LayoutDirection::of_text(text).unwrap_or_default();
+        let read = |c: char| match LayoutDirection::of_text(c.encode_utf8(&mut [0; 4])) {
+            None if c.is_ascii_digit() => LeftToRight,
+            read => read.unwrap_or(line),
+        };
+        let runs = layout
+            .runs
+            .iter_mut()
+            .filter(|_| text.chars().any(|c| read(c) == RightToLeft));
+        for run in runs {
+            let mut at = Pixels::ZERO;
+            let glyphs = std::mem::take(&mut run.glyphs).into_vec();
+            let ends = glyphs
+                .iter()
+                .skip(1)
+                .map(|glyph| glyph.position.x)
+                .chain([layout.width]);
+            let widths: Vec<_> = glyphs
+                .iter()
+                .zip(ends)
+                .map(|(glyph, end)| end - glyph.position.x)
+                .collect();
+            let mut letters: Vec<_> = glyphs.into_iter().zip(widths).collect();
+            let direction =
+                |(glyph, _): &(gpui::ShapedGlyph, Pixels)| read(text[glyph.index..].chars().next().expect("a letter"));
+            if line == RightToLeft {
+                letters.reverse();
+            }
+            // The pieces read the other way than the line.
+            for piece in letters.chunk_by_mut(|a, b| direction(a) == direction(b)) {
+                if direction(&piece[0]) != line {
+                    piece.reverse();
+                }
+            }
+            run.glyphs = letters
+                .into_iter()
+                .map(|(mut glyph, width)| {
+                    glyph.position.x = at;
+                    at += width;
+                    glyph
+                })
+                .collect();
+        }
+        layout
     }
 
     // 4rtofl/Gasho.Epic#1073: a candlestick chart names the company and the exchange its block writes, and no others

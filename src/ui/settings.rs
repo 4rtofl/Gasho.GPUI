@@ -43,6 +43,7 @@ use super::icons::icon;
 use super::info_tip::info_tip;
 use super::input::{Placeholder, TextInput};
 use super::range::{OnChange, range};
+use super::reading;
 use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stops, act, act_on_key_down, pressable};
 use super::tabs::animated_tabs;
@@ -2694,7 +2695,13 @@ fn effort_tabs(
                         }
                     }
                 })
-                .child(animated_tabs(id, tabs, Some(picked), pick, Some(focus))),
+                .child(reading::keys_along(animated_tabs(
+                    id,
+                    tabs,
+                    Some(picked),
+                    pick,
+                    Some(focus),
+                ))),
         )
         .child(div().tw_text_xs().text_color(MUTED_FG()).child(description))
 }

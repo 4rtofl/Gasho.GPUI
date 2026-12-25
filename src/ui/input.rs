@@ -15,14 +15,15 @@ use gasho_gpui::text_edit::TextBuffer;
 use gpui::{
     App, AvailableSpace, Bounds, ClipboardEntry, ClipboardItem, Context, CursorStyle, Element, ElementId,
     ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, Font, FontStyle, FontWeight,
-    GlobalElementId, Image, KeyDownEvent, Keystroke, LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, PaintQuad, Pixels, Point, ScrollHandle, SharedString, StrikethroughStyle, Style, Subscription,
-    TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, WrappedLine, div, fill, point, prelude::*, px,
-    relative, rgba, size,
+    GlobalElementId, HorizontalMap, Image, KeyDownEvent, Keystroke, LayoutDirection, LayoutId, Modifiers, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ScrollHandle, SharedString,
+    StrikethroughStyle, Style, Subscription, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, WrappedLine,
+    div, fill, point, prelude::*, px, relative, rgba, size,
 };
 
 use super::fonts::cjk_in_sans;
 use super::md_input::{self, DisplayLine};
+use super::reading;
 use super::theme::NEUTRAL_500;
 use super::theme::{
     BACKGROUND, FOREGROUND, MONO, MUTED_FG, RADIUS_LG, RADIUS_MD, RADIUS_XL, RING, SUBTLE_FG, SURFACE, SURFACE_RAISED,
@@ -279,9 +280,26 @@ struct StyledLine {
     bottom: Pixels,
     /// The line's font size: an empty fence is as tall as it.
     font_size: Pixels,
+    /// How wide its text's room is, where it is drawn the other way round than the field: code in a message read from
+    /// right to left.
+    turned: Option<Pixels>,
 }
 
 impl StyledLine {
+    /// The side its text is drawn from in a field drawn from that of `field`.
+    fn direction(&self, field: LayoutDirection) -> LayoutDirection {
+        if self.turned.is_some() {
+            LayoutDirection::LeftToRight
+        } else {
+            field
+        }
+    }
+
+    /// A place in its text's room for one in the field's coordinates, and the other way round.
+    fn across(&self, at: Point<Pixels>) -> Point<Pixels> {
+        point(self.turned.map_or(at.x, |width| width - at.x), at.y)
+    }
+
     /// The fence of a code block, its marks hidden, is a sliver (gasho-web's `cm-md-fence`, `lineHeight: 0.25rem`):
     /// the browser draws the empty line as tall as its font, 12.9px in the code's 0.86em of 15px.
     fn row_height(&self, line_height: Pixels) -> Pixels {
@@ -474,6 +492,10 @@ impl LayoutLine {
                 .inner
                 .wrap_boundary_offset(boundary_ix)
                 .map(|at| line.line.to_text(at)),
+            Self::Painted(line) if !line.is_left_to_right() => {
+                let (row, _) = line.row_extents().into_iter().nth(boundary_ix + 1)?;
+                Some(row.start)
+            }
             Self::Painted(line) => {
                 let boundary = line.wrap_boundaries().get(boundary_ix)?;
                 let run = line.runs().get(boundary.run_ix)?;
@@ -510,21 +532,68 @@ impl LayoutLine {
         ((y / height).floor().max(0.) as usize).min(self.row_count() - 1)
     }
 
-    /// Where the text starts on each row, from the field's left.
-    fn left(&self) -> Pixels {
+    /// Whether what comes first is on the left throughout it, in a field drawn from the side `direction` says.
+    fn is_left_to_right(&self, direction: LayoutDirection) -> bool {
         match self {
-            Self::Styled(line) => line.left,
-            _ => px(0.),
+            Self::Styled(line) => line.turned.is_none() && line.inner.is_left_to_right(direction),
+            Self::Painted(line) => direction == LayoutDirection::LeftToRight && line.is_left_to_right(),
+            #[cfg(all(test, target_os = "linux"))]
+            Self::TestWrapped { .. } => true,
         }
     }
 
-    fn position_for_index(&self, index: usize, line_height: Pixels) -> Option<Point<Pixels>> {
+    /// The part of the line that is on the row `row`.
+    fn row_range(&self, row: usize) -> Range<usize> {
+        let start = row.checked_sub(1).and_then(|before| self.wrap_boundary_offset(before));
+        start.unwrap_or(0)..self.wrap_boundary_offset(row).unwrap_or(self.len())
+    }
+
+    /// Where the cursor goes at `index` on the row `row`, which holds it or ends at it, from where the line starts.
+    fn position_in_row(
+        &self,
+        row: usize,
+        index: usize,
+        line_height: Pixels,
+        direction: LayoutDirection,
+    ) -> Option<Point<Pixels>> {
         match self {
             Self::Styled(line) => line
                 .inner
-                .position_for_index(line.line.to_shown(index), line.row_height(line_height))
-                .map(|at| at + line.offset()),
-            Self::Painted(line) => line.position_for_index(index, line_height),
+                .position_in_row(
+                    row,
+                    line.line.to_shown(index),
+                    line.row_height(line_height),
+                    line.direction(direction),
+                )
+                .map(|at| line.across(at) + line.offset()),
+            Self::Painted(line) => line.caret_position_in_row(row, index, line_height, direction),
+            #[cfg(all(test, target_os = "linux"))]
+            Self::TestWrapped { .. } => {
+                let at = self.position_for_index(index, line_height, direction)?;
+                let top = line_height * row as f32;
+                Some(point(if at.y == top { at.x } else { px(0.) }, top))
+            }
+        }
+    }
+
+    /// Where the cursor goes at `index`, from where the line starts in a field drawn from the side `direction` says:
+    /// at the end of a row rather than at the start of the next one.
+    fn position_for_index(
+        &self,
+        index: usize,
+        line_height: Pixels,
+        direction: LayoutDirection,
+    ) -> Option<Point<Pixels>> {
+        match self {
+            Self::Styled(line) => line
+                .inner
+                .position_for_index(
+                    line.line.to_shown(index),
+                    line.row_height(line_height),
+                    line.direction(direction),
+                )
+                .map(|at| line.across(at) + line.offset()),
+            Self::Painted(line) => line.caret_position(index, line_height, direction),
             #[cfg(all(test, target_os = "linux"))]
             Self::TestWrapped { len, stops, boundaries } => {
                 let x_for = |idx: usize| {
@@ -550,19 +619,24 @@ impl LayoutLine {
         }
     }
 
-    fn closest_index_for_position(&self, position: Point<Pixels>, line_height: Pixels) -> Result<usize, usize> {
+    fn closest_index_for_position(
+        &self,
+        position: Point<Pixels>,
+        line_height: Pixels,
+        direction: LayoutDirection,
+    ) -> Result<usize, usize> {
         match self {
             Self::Styled(line) => {
                 let height = line.row_height(line_height);
-                let mut at = position - line.offset();
+                let mut at = line.across(position - line.offset());
                 let rows = height * line.inner.row_count() as f32;
                 at.y = at.y.clamp(px(0.), (rows - px(1.)).max(px(0.)));
                 line.inner
-                    .closest_index_for_position(at, height)
+                    .closest_index_for_position(at, height, line.direction(direction))
                     .map(|i| line.line.to_text(i))
                     .map_err(|i| line.line.to_text(i))
             }
-            Self::Painted(line) => line.closest_index_for_position(position, line_height),
+            Self::Painted(line) => Ok(line.closest_caret_index(position, line_height, direction)),
             #[cfg(all(test, target_os = "linux"))]
             Self::TestWrapped { len, stops, boundaries } => {
                 let x_for = |idx: usize| {
@@ -628,8 +702,26 @@ impl Unit {
     }
 }
 
+/// The side a field's text is drawn from, and where the coordinates it is drawn in are in the window: a field drawn
+/// from left to right on a screen read from right to left has its own.
+#[derive(Clone, Copy, Default)]
+struct Flow {
+    direction: LayoutDirection,
+    map: HorizontalMap,
+}
+
+impl Flow {
+    fn of(window: &Window) -> Self {
+        Self {
+            direction: window.layout_direction(),
+            map: window.horizontal_map(),
+        }
+    }
+}
+
 #[derive(Clone)]
 struct PaintMetrics {
+    flow: Flow,
     origin: Point<Pixels>,
     width: Pixels,
     font_size: Pixels,
@@ -640,6 +732,7 @@ struct PaintMetrics {
 /// The lines of a field as painted: one for each line of its text, wrapped to the field's width.
 struct Layout {
     lines: Rc<[LayoutLine]>,
+    flow: Flow,
     origin: Point<Pixels>,
     line_height: Pixels,
     /// Whether the placeholder was painted in place of the empty text.
@@ -704,13 +797,16 @@ impl Layout {
                     && pref < base_row + rows
                 {
                     let sub = pref - base_row;
-                    if sub > 0 && Self::wrap_boundary_offset(line, sub - 1) == Some(local) {
-                        return (point(line.left(), y + line.row_top(sub, self.line_height)), pref);
+                    if sub > 0
+                        && Self::wrap_boundary_offset(line, sub - 1) == Some(local)
+                        && let Some(at) = line.position_in_row(sub, local, self.line_height, self.flow.direction)
+                    {
+                        return (point(at.x, y + at.y), pref);
                     }
                 }
                 let at = line
-                    .position_for_index(local, self.line_height)
-                    .unwrap_or_else(|| point(line.left(), line.row_top(0, self.line_height)));
+                    .position_for_index(local, self.line_height, self.flow.direction)
+                    .unwrap_or_default();
                 let sub = line.row_at(at.y, self.line_height);
                 return (point(at.x, y + at.y), base_row + sub);
             }
@@ -748,7 +844,7 @@ impl Layout {
                 }
                 let sub = line.row_at(local.y, self.line_height).min(rows - 1);
                 let index = line
-                    .closest_index_for_position(local, self.line_height)
+                    .closest_index_for_position(local, self.line_height, self.flow.direction)
                     .unwrap_or_else(|index| index);
                 return (start + index, base_row + sub);
             }
@@ -757,6 +853,64 @@ impl Layout {
             y += height;
         }
         (0, 0)
+    }
+
+    /// The line that the visual row `row` is of, where it starts in the text, and which of its rows it is.
+    fn line_of_row(&self, row: usize) -> Option<(&LayoutLine, usize, usize)> {
+        let mut start = 0;
+        let mut base = 0;
+        for line in self.lines.iter() {
+            let rows = line.row_count();
+            if row < base + rows {
+                return Some((line, start, row - base));
+            }
+            start += line.len() + 1;
+            base += rows;
+        }
+        None
+    }
+
+    /// The part of the text that is on the visual row `row`.
+    fn row_range(&self, row: usize) -> Option<Range<usize>> {
+        let (line, start, sub) = self.line_of_row(row)?;
+        let range = line.row_range(sub);
+        Some(start + range.start..start + range.end)
+    }
+
+    /// The offset of `text` where the cursor goes next from `cursor` on the visual row `row`, to the screen's right with
+    /// `right`, or none at that end of the row.
+    ///
+    /// Where letters read from left to right and from right to left meet, the places on the screen do not go as the
+    /// offsets do, and two offsets may share one.
+    fn beside(&self, text: &str, cursor: usize, row: usize, right: bool) -> Option<usize> {
+        let (line, start, sub) = self.line_of_row(row)?;
+        let range = line.row_range(sub);
+        let x = |index: usize| {
+            let at = line.position_in_row(sub, index, self.line_height, self.flow.direction)?;
+            Some(match self.flow.direction {
+                LayoutDirection::LeftToRight => at.x,
+                LayoutDirection::RightToLeft => -at.x,
+            })
+        };
+        let from = x(cursor.checked_sub(start)?)?;
+        let mut next: Option<(Pixels, usize)> = None;
+        let row = &text[start + range.start..start + range.end];
+        let offsets = row.char_indices().map(|(at, _)| at).chain([row.len()]);
+        for index in offsets.map(|at| range.start + at) {
+            let away = if right { x(index)? - from } else { from - x(index)? };
+            // The places of one offset told twice may differ by a rounding.
+            if away < px(0.01) {
+                continue;
+            }
+            let offset = start + index;
+            let nearer = next.is_none_or(|(known, at)| {
+                away < known - px(0.01) || away < known + px(0.01) && offset.abs_diff(cursor) < at.abs_diff(cursor)
+            });
+            if nearer {
+                next = Some((away, offset));
+            }
+        }
+        next.map(|(_, offset)| offset)
     }
 
     fn offset_on_visual_row(&self, x: Pixels, target_row: usize) -> (usize, usize) {
@@ -821,6 +975,7 @@ struct ShapedFrom {
     placeholder: Option<SharedString>,
     font: Font,
     font_size: Pixels,
+    direction: LayoutDirection,
     /// How its Markdown looks, which the cursor moved may change.
     looks: Option<Rc<[Look]>>,
 }
@@ -1239,9 +1394,16 @@ impl TextInput {
         if wrap && metrics.width <= px(0.) {
             return;
         }
-        let shaped = self.shaped_with(metrics.font, metrics.font_size, wrap.then_some(metrics.width), shape);
+        let shaped = self.shaped_with(
+            metrics.font,
+            metrics.font_size,
+            wrap.then_some(metrics.width),
+            metrics.flow.direction,
+            shape,
+        );
         self.layout = Some(Layout {
             lines: shaped.lines,
+            flow: metrics.flow,
             origin: metrics.origin,
             line_height: metrics.line_height,
             placeholder: self.buffer.text().is_empty(),
@@ -1255,6 +1417,7 @@ impl TextInput {
         font: Font,
         font_size: Pixels,
         wrap_width: Option<Pixels>,
+        direction: LayoutDirection,
         mut shape: impl FnMut(SharedString, Pixels, &[TextRun], Option<Pixels>) -> Vec<LayoutLine>,
     ) -> Shaped {
         let selected = self.buffer.selected_range();
@@ -1267,6 +1430,7 @@ impl TextInput {
             placeholder: self.buffer.text().is_empty().then(|| self.placeholder.words()),
             font,
             font_size,
+            direction,
             looks,
         };
         if shapes.from.as_ref() != Some(&from) {
@@ -1275,7 +1439,7 @@ impl TextInput {
             return shaped.clone();
         }
         let lines = match &from.looks {
-            Some(looks) => self.shape_markdown(looks, &from.font, font_size, wrap_width, &mut shape),
+            Some(looks) => self.shape_markdown(looks, &from.font, font_size, wrap_width, direction, &mut shape),
             None => {
                 let (text, runs, _) = self.runs_with_font(&mut shapes, &from.font);
                 shape(text, font_size, &runs, wrap_width)
@@ -1330,6 +1494,7 @@ impl TextInput {
         font: &Font,
         font_size: Pixels,
         wrap_width: Option<Pixels>,
+        direction: LayoutDirection,
         shape: &mut impl FnMut(SharedString, Pixels, &[TextRun], Option<Pixels>) -> Vec<LayoutLine>,
     ) -> Vec<LayoutLine> {
         let text = self.buffer.text();
@@ -1346,9 +1511,11 @@ impl TextInput {
             let Some(inner) = shape(line.shown.clone().into(), size, &runs, wrap).into_iter().next() else {
                 return Vec::new();
             };
+            let turned = line.style.code_block && direction == LayoutDirection::RightToLeft;
             lines.push(LayoutLine::Styled(Box::new(StyledLine {
                 inner,
                 line,
+                turned: wrap.filter(|_| turned),
                 left,
                 right,
                 top,
@@ -1360,10 +1527,36 @@ impl TextInput {
         lines
     }
 
-    fn shaped(&self, window: &mut Window, font: Font, font_size: Pixels, wrap_width: Option<Pixels>) -> Shaped {
-        self.shaped_with(font, font_size, wrap_width, |text, font_size, runs, wrap_width| {
-            Self::shape_window_lines(window, text, font_size, runs, wrap_width)
-        })
+    fn shaped(
+        &self,
+        window: &mut Window,
+        font: Font,
+        font_size: Pixels,
+        wrap_width: Option<Pixels>,
+        direction: LayoutDirection,
+    ) -> Shaped {
+        self.shaped_with(
+            font,
+            font_size,
+            wrap_width,
+            direction,
+            |text, font_size, runs, wrap_width| Self::shape_window_lines(window, text, font_size, runs, wrap_width),
+        )
+    }
+
+    /// Whether its text is drawn from left to right on screens read from right to left too, as a browser's `dir="ltr"`
+    /// for code and `dir="auto"` for the rest: what is in it, or its placeholder, starts with a letter read so.
+    fn stays_left_to_right(&self) -> bool {
+        let code = self.mono || self.font_mono || self.small_code || self.palette_box || self.masked;
+        let text = self.buffer.text();
+        let read = if text.is_empty() {
+            LayoutDirection::of_text(&self.placeholder.words())
+        } else if code {
+            None
+        } else {
+            LayoutDirection::of_text(text)
+        };
+        read.map_or(code, |direction| direction == LayoutDirection::LeftToRight)
     }
 
     fn ensure_layout(&mut self, window: &mut Window) {
@@ -1507,12 +1700,12 @@ impl TextInput {
                 cx.stop_propagation();
                 return;
             }
-            "left" if line_edge => keep_visual_line = self.move_to_row_edge(false, shift),
-            "right" if line_edge => keep_visual_line = self.move_to_row_edge(true, shift),
-            "left" if word => self.buffer.move_word_left(shift),
-            "right" if word => self.buffer.move_word_right(shift),
-            "left" => self.buffer.move_left(shift),
-            "right" => self.buffer.move_right(shift),
+            key @ ("left" | "right") if line_edge => {
+                keep_visual_line = self.move_to_row_edge(self.is_onward(key), shift);
+            }
+            key @ ("left" | "right") if word && self.is_onward(key) => self.buffer.move_word_right(shift),
+            "left" | "right" if word => self.buffer.move_word_left(shift),
+            key @ ("left" | "right") => keep_visual_line = self.move_beside(key, shift),
             "up" | "down" | "pageup" | "pagedown" if self.buffer.is_composing() => return,
             "up" if text_edge => self.buffer.move_to(0, shift),
             "down" if text_edge => self.buffer.move_to(self.buffer.text().len(), shift),
@@ -1664,6 +1857,76 @@ impl TextInput {
         }
     }
 
+    /// Whether `key`, ← or →, goes on in the text on the cursor's line: → does in one read from left to right, ← in the
+    /// others, which the first letter of the line tells, or else the side the field is drawn from.
+    fn is_onward(&self, key: &str) -> bool {
+        let Some(layout) = self.layout.as_ref().filter(|layout| !layout.placeholder) else {
+            return key == "right";
+        };
+        let (_, row) = layout.position_with_row(self.buffer.cursor(), self.visual_line);
+        let turned = match layout.line_of_row(row) {
+            Some((LayoutLine::Styled(line), ..)) => line.turned.is_some(),
+            _ => false,
+        };
+        let (start, end) = self.line_at_cursor();
+        let read = if turned {
+            LayoutDirection::LeftToRight
+        } else {
+            LayoutDirection::of_text(&self.buffer.text()[start..end]).unwrap_or(layout.flow.direction)
+        };
+        (key == "right") == (read == LayoutDirection::LeftToRight)
+    }
+
+    /// ← and →: to the character that shows on that side, or from a selection, without `extend`, to its end on that
+    /// side. Whether the cursor's row is kept, as [`Self::move_to_row_edge`]'s.
+    fn move_beside(&mut self, key: &str, extend: bool) -> bool {
+        let right = key == "right";
+        let cursor = self.buffer.cursor();
+        let turned = self
+            .layout
+            .as_ref()
+            .filter(|layout| !layout.placeholder)
+            .and_then(|layout| {
+                let (_, row) = layout.position_with_row(cursor, self.visual_line);
+                let (line, ..) = layout.line_of_row(row)?;
+                (!line.is_left_to_right(layout.flow.direction)).then_some((layout, row))
+            });
+        let Some((layout, row)) = turned else {
+            if right {
+                self.buffer.move_right(extend);
+            } else {
+                self.buffer.move_left(extend);
+            }
+            return false;
+        };
+        let onward = self.is_onward(key);
+        let selected = self.buffer.selected_range();
+        if !extend && !selected.is_empty() {
+            let (start, end) = (layout.position(selected.start), layout.position(selected.end));
+            let toward_end = if start.y == end.y && start.x != end.x {
+                right == ((end.x > start.x) == (layout.flow.direction == LayoutDirection::LeftToRight))
+            } else {
+                onward
+            };
+            let to = if toward_end { selected.end } else { selected.start };
+            self.buffer.move_to(to, false);
+            return false;
+        }
+        let (to, row) = if let Some(to) = layout.beside(self.buffer.text(), cursor, row, right) {
+            (to, row)
+        } else {
+            // Past that end of the row: to the row under it, or to the one over it.
+            let next = if onward { Some(row + 1) } else { row.checked_sub(1) };
+            let Some((row, range)) = next.and_then(|row| Some((row, layout.row_range(row)?))) else {
+                return self.visual_line.is_some();
+            };
+            (if onward { range.start } else { range.end }, row)
+        };
+        self.buffer.move_to(to, extend);
+        self.visual_line = Some(row);
+        true
+    }
+
     /// Where the line the cursor is on starts and ends.
     fn line_at_cursor(&self) -> (usize, usize) {
         let cursor = self.buffer.cursor();
@@ -1678,12 +1941,12 @@ impl TextInput {
         let (line_start, line_end) = self.line_at_cursor();
         let row = self.layout.as_ref().filter(|l| !l.placeholder).map(|layout| {
             let (_, row) = layout.position_with_row(self.buffer.cursor(), self.visual_line);
-            let start = layout.offset_on_visual_row(px(0.), row).0.clamp(line_start, line_end);
-            let end = layout
-                .offset_on_visual_row(px(f32::MAX / 4.), row)
-                .0
-                .clamp(line_start, line_end);
-            (row, start, end)
+            let range = layout.row_range(row).unwrap_or(line_start..line_end);
+            (
+                row,
+                range.start.clamp(line_start, line_end),
+                range.end.clamp(line_start, line_end),
+            )
         });
         row.unwrap_or((0, line_start, line_end))
     }
@@ -1857,10 +2120,18 @@ impl TextInput {
             n if n >= 3 => Some(Unit::Line),
             _ => None,
         };
+        let at = self.in_text(event.position, window);
         match unit {
-            Some(unit) if !event.modifiers.shift => self.select_unit_at(event.position, unit, cx),
-            _ => self.mouse_to(event.position, event.modifiers.shift, cx),
+            Some(unit) if !event.modifiers.shift => self.select_unit_at(at, unit, cx),
+            _ => self.mouse_to(at, event.modifiers.shift, cx),
         }
+    }
+
+    /// Where the mouse is among the text, for where an event of the field's box says it is.
+    fn in_text(&self, position: Point<Pixels>, window: &Window) -> Point<Pixels> {
+        self.layout.as_ref().map_or(position, |layout| {
+            window.horizontal_map().point_in(layout.flow.map, position)
+        })
     }
 
     /// Selects the word or the line at `position`, and keeps it for a drag from it.
@@ -1889,7 +2160,7 @@ impl TextInput {
     fn mouse_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.selecting {
             self.ensure_layout(window);
-            self.mouse_to(event.position, true, cx);
+            self.mouse_to(self.in_text(event.position, window), true, cx);
         }
     }
 
@@ -2021,12 +2292,15 @@ impl TextInput {
         } else {
             layout.position(range.end)
         };
-        let width = if end.y == start.y && end.x > start.x {
-            end.x - start.x
+        let (left, width) = if end.y == start.y && end.x != start.x {
+            (start.x.min(end.x), (end.x - start.x).abs())
         } else {
-            px(2.)
+            (start.x, px(2.))
         };
-        Some(Bounds::new(layout.origin + start, size(width, layout.line_height)))
+        Some(Bounds::new(
+            layout.origin + point(left, start.y),
+            size(width, layout.line_height),
+        ))
     }
 }
 
@@ -2131,6 +2405,12 @@ impl Render for TextInput {
             }));
         }
         let multiline = self.buffer.is_multiline();
+        let text = TextElement { input: cx.entity() };
+        let text = if self.stays_left_to_right() {
+            reading::left_to_right(text)
+        } else {
+            text.into_any_element()
+        };
         let field = div()
             .id(ElementId::from(("text-input", cx.entity_id().as_u64() as usize)))
             .key_context("TextInput")
@@ -2231,8 +2511,13 @@ impl Render for TextInput {
                     .track_scroll(&self.scroll)
                     .when(!wrap, |b| b.scroll_across())
             })
-            .child(TextElement { input: cx.entity() })
-            .into_any_element();
+            .child(text);
+        // A file's editor scrolls sideways as its lines go.
+        let field = if self.editor_wrap.is_some() {
+            reading::left_to_right(field)
+        } else {
+            field.into_any_element()
+        };
         let field = self.held(field, cx);
         if !self.typed_in(window) {
             return field;
@@ -2293,6 +2578,7 @@ impl Element for TextElement {
         let font = text_style.font();
         let font_size = text_style.font_size.to_pixels(window.rem_size());
         let line_height = window.line_height();
+        let direction = window.layout_direction();
         let mut style = Style::default();
         if wrap {
             style.size.width = relative(1.).into();
@@ -2305,7 +2591,7 @@ impl Element for TextElement {
             });
             let shaped = input
                 .read(cx)
-                .shaped(window, font.clone(), font_size, width.filter(|_| wrap));
+                .shaped(window, font.clone(), font_size, width.filter(|_| wrap), direction);
             let content_width = if wrap {
                 width.unwrap_or_default()
             } else {
@@ -2330,9 +2616,11 @@ impl Element for TextElement {
         let font_size = text_style.font_size.to_pixels(window.rem_size());
         let line_height = window.line_height();
         let wrap_width = (input.editor_wrap != Some(false)).then_some(bounds.size.width);
-        let shaped = input.shaped(window, text_style.font(), font_size, wrap_width);
+        let flow = Flow::of(window);
+        let shaped = input.shaped(window, text_style.font(), font_size, wrap_width, flow.direction);
         let layout = Layout {
             lines: shaped.lines,
+            flow,
             origin: bounds.origin,
             line_height,
             placeholder: input.buffer.text().is_empty(),
@@ -2364,8 +2652,10 @@ impl Element for TextElement {
         window.handle_input(&focus, ElementInputHandler::new(bounds, self.input.clone()), cx);
         let line_height = window.line_height();
         let placeholder = self.input.read(cx).buffer.text().is_empty();
+        let flow = Flow::of(window);
         let layout = Layout {
             lines: prepaint.lines.clone(),
+            flow,
             origin: bounds.origin,
             line_height,
             placeholder,
@@ -2403,6 +2693,7 @@ impl Element for TextElement {
         }
         let style = window.text_style();
         let metrics = PaintMetrics {
+            flow,
             origin: bounds.origin,
             width: bounds.size.width,
             font_size: style.font_size.to_pixels(window.rem_size()),
@@ -2417,7 +2708,7 @@ impl Element for TextElement {
             input.layout = Some(layout);
             input.last_paint = Some(metrics);
             if let Some(at) = input.pressed.take() {
-                input.mouse_to(at, false, cx);
+                input.mouse_to(window.outer_horizontal_map().point_in(flow.map, at), false, cx);
                 window.on_next_frame(|window, _| window.refresh());
             }
         });
@@ -2483,7 +2774,28 @@ fn paint_styled(
     let text_origin = origin + line.offset();
     // Inline code's ground: `rounded-md` (0.375rem), `py-0.5` inside the row.
     let text_width = width - line.left - line.right;
-    for ground in &line.line.grounds {
+    let direction = window.layout_direction();
+    let plain = line.inner.is_left_to_right(direction);
+    if !plain {
+        let pieces = line
+            .line
+            .grounds
+            .iter()
+            .flat_map(|ground| painted.bounds_for_range(ground.clone(), row_height, line.direction(direction)));
+        for piece in pieces {
+            window.paint_quad(
+                fill(
+                    Bounds::new(
+                        text_origin + piece.origin + point(px(0.), px(2.)),
+                        size(piece.size.width, row_height - px(4.)),
+                    ),
+                    SURFACE_RAISED(),
+                )
+                .corner_radii(px(6.)),
+            );
+        }
+    }
+    for ground in line.line.grounds.iter().filter(|_| plain) {
         let (Some(from), Some(to)) = (
             painted.position_for_index(ground.start, row_height),
             painted.position_for_index(ground.end, row_height),
@@ -2509,16 +2821,25 @@ fn paint_styled(
             piece(point(px(0.), to.y), to.x);
         }
     }
-    painted
-        .paint_background(text_origin, row_height, TextAlign::Left, None, window, cx)
-        .ok();
-    painted
-        .paint(text_origin, row_height, TextAlign::Left, None, window, cx)
-        .ok();
+    let mut paint = |window: &mut Window| {
+        painted
+            .paint_background(text_origin, row_height, TextAlign::Left, None, window, cx)
+            .ok();
+        painted
+            .paint(text_origin, row_height, TextAlign::Left, None, window, cx)
+            .ok();
+    };
+    if line.turned.is_some() {
+        window.with_left_to_right(Bounds::new(text_origin, size(text_width, height)), paint);
+    } else {
+        paint(window);
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]
 mod key_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod reading_tests;
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
@@ -2675,10 +2996,16 @@ mod tests {
             field.update(cx, |field, cx| {
                 let shape = |field: &TextInput| {
                     let shaped = std::cell::RefCell::new(None);
-                    field.shaped_with(gpui::font("monospace"), px(14.), Some(px(200.)), |text, _, _, _| {
-                        *shaped.borrow_mut() = Some(text.to_string());
-                        unwrapped(&text)
-                    });
+                    field.shaped_with(
+                        gpui::font("monospace"),
+                        px(14.),
+                        Some(px(200.)),
+                        LayoutDirection::LeftToRight,
+                        |text, _, _, _| {
+                            *shaped.borrow_mut() = Some(text.to_string());
+                            unwrapped(&text)
+                        },
+                    );
                     shaped.into_inner()
                 };
                 assert_eq!(shape(field).as_deref(), Some("続けて指示する"));
@@ -2710,6 +3037,7 @@ mod tests {
                         gpui::font("monospace"),
                         px(size),
                         width.map(px),
+                        LayoutDirection::LeftToRight,
                         move |text, _, _, _| {
                             log.borrow_mut().push((text.to_string(), text.as_ptr() as usize));
                             unwrapped(&text)
@@ -2770,14 +3098,19 @@ mod tests {
             field.update(cx, |field, cx| {
                 let shape = |field: &TextInput| {
                     let shaped = RefCell::new(Vec::new());
-                    let lines =
-                        field.shaped_with(gpui::font("monospace"), px(16.), Some(px(400.)), |text, size, _, _| {
+                    let lines = field.shaped_with(
+                        gpui::font("monospace"),
+                        px(16.),
+                        Some(px(400.)),
+                        LayoutDirection::LeftToRight,
+                        |text, size, _, _| {
                             shaped.borrow_mut().push((text.to_string(), f32::from(size)));
                             unwrapped(&text)
-                        });
+                        },
+                    );
                     (shaped.into_inner(), lines)
                 };
-                let room = md_input::CODE_ROOM;
+                let room = super::super::rich_text::CODE_ROOM;
                 field.focused = false;
                 let (shaped, lines) = shape(field);
                 assert_eq!(
@@ -2785,6 +3118,7 @@ mod tests {
                     [(format!("太字 と {room}code{room}"), 16.), ("見出し".into(), 20.)]
                 );
                 let layout = Layout {
+                    flow: Flow::default(),
                     lines: lines.lines,
                     origin: point(px(0.), px(0.)),
                     line_height: px(24.),
@@ -2825,10 +3159,16 @@ mod tests {
                     for end in 1..=text.len() {
                         field.set_text_at(&text[..end], end, cx);
                         shaped.clear();
-                        field.shaped_with(gpui::font("monospace"), px(16.), Some(px(400.)), |text, _, _, _| {
-                            shaped.push(text.to_string());
-                            unwrapped(&text)
-                        });
+                        field.shaped_with(
+                            gpui::font("monospace"),
+                            px(16.),
+                            Some(px(400.)),
+                            LayoutDirection::LeftToRight,
+                            |text, _, _, _| {
+                                shaped.push(text.to_string());
+                                unwrapped(&text)
+                            },
+                        );
                         assert_eq!(field.text(), &text[..end]);
                     }
                     assert_eq!(shaped, drawn);
@@ -2848,6 +3188,7 @@ mod tests {
         };
         let layout = Layout {
             lines: lines.into(),
+            flow: Flow::default(),
             origin: point(px(0.), px(0.)),
             line_height: px(20.),
             placeholder: false,
@@ -3316,12 +3657,15 @@ mod tests {
             assert!(total_rows >= 3, "expected >= 3 wrapped visual rows, got {total_rows}");
             // Sanity-check: GPUI's raw `position_for_index` maps wrap boundary 0 to row 0's end (the bug we guard).
             let b0 = Layout::wrap_boundary_offset(&wrapped, 0).unwrap();
-            let raw_b0 = wrapped.position_for_index(b0, line_height).unwrap();
+            let raw_b0 = wrapped
+                .position_for_index(b0, line_height, LayoutDirection::LeftToRight)
+                .unwrap();
             assert_eq!(raw_b0.y, px(0.));
 
             prompt.update(cx, |p, cx| {
                 p.set_text_at(text, 0, cx);
                 p.layout = Some(Layout {
+                    flow: Flow::default(),
                     lines: vec![wrapped].into(),
                     origin: point(px(0.), px(0.)),
                     line_height,
@@ -3427,6 +3771,7 @@ mod tests {
             events.borrow_mut().clear();
             prompt.update(cx, |p, cx| {
                 p.layout = Some(Layout {
+                    flow: Flow::default(),
                     lines: Vec::new().into(),
                     origin: point(px(0.), px(0.)),
                     line_height,
@@ -3474,6 +3819,7 @@ mod tests {
             };
             prompt.update(cx, |p, cx| {
                 p.last_paint = Some(PaintMetrics {
+                    flow: Flow::default(),
                     origin: point(px(0.), px(0.)),
                     width: glyph_w * 8.,
                     font_size: px(15.),

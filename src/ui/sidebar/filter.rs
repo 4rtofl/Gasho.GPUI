@@ -224,7 +224,7 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
                                 .debug_selector(move || selector)
                                 .tw_text_xs()
                                 .text_color(MUTED_FG())
-                                .child(format!(" · {}", choice.machine_name)),
+                                .child(i18n::in_a_row(["", &choice.machine_name])),
                         )
                     })
                     .flex()

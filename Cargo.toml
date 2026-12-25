@@ -165,3 +165,10 @@ strip = "none"
 # wasm-bindgen reads what the linker would strip; scripts/web.ts drops the rest with wasm-opt.
 [profile.web.package.gasho-gpui]
 strip = "none"
+
+# gpui 0.3.0 and what lays windows out from right to left (4rtofl/Gasho.Epic#1310), for egpui too. FORK.md there lists
+# what it changes; the fork goes once a gpui on crates.io lays windows out so.
+[patch.crates-io]
+gpui = { git = "https://github.com/4rtofl/gpui", rev = "6323f04862eec36dd78056f7697d9d234a92480a" }
+gpui_platform = { git = "https://github.com/4rtofl/gpui", rev = "6323f04862eec36dd78056f7697d9d234a92480a" }
+gpui_platform_web = { git = "https://github.com/4rtofl/gpui", rev = "6323f04862eec36dd78056f7697d9d234a92480a" }

@@ -546,7 +546,7 @@ fn chat_pane(root: &Root, live: &Live, r: &Listed<'_>, narrow: bool, wide: bool,
         .tw_text_xs()
         .text_color(MUTED_FG())
         .children(mark_of(CLAUDE, 14.))
-        .child(format!("{} · Claude", r.machine.name));
+        .child(i18n::in_a_row([r.machine.name.as_str(), "Claude"]));
     let (machine, id) = (r.machine.id.clone(), a.id.clone());
     let stops = &root.automations.stops;
     let actions = stops.stop(REACTION_ACTIONS, cx);

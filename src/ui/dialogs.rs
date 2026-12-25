@@ -1675,7 +1675,10 @@ fn render_repos(live: &Live, d: &Repos, focus: &DialogFocus, layer: &Slots, cx: 
                                                         .flex_none()
                                                         .tw_text_xs()
                                                         .text_color(MUTED_FG())
-                                                        .child(format!(" · {}", worktrees(r.worktrees.len() as u64))),
+                                                        .child(i18n::in_a_row([
+                                                            "",
+                                                            &worktrees(r.worktrees.len() as u64),
+                                                        ])),
                                                 ),
                                         )
                                         .child(
@@ -1871,7 +1874,7 @@ fn render_worktree_name(
                 .tw_text_xs()
                 .text_color(MUTED_FG())
                 .tooltip(super::tooltip::text(d.path.clone()))
-                .child(mono_text(format!("{} · {}", d.origin, d.machine_name))),
+                .child(mono_text(i18n::in_a_row([&d.origin, &d.machine_name]))),
         )
         .child(
             div()
@@ -3002,7 +3005,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                     // The account in the muted color after the agent (gasho-web's `text-muted-foreground` span).
                     let from = item.label.len();
                     let label = match item.account_name {
-                        Some(name) => format!("{} · {name}", item.label),
+                        Some(name) => format!("{}{}", item.label, i18n::in_a_row(["", &name])),
                         None => item.label.to_string(),
                     };
                     let muted = from..label.len();
@@ -3022,7 +3025,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                 return div().into_any_element();
             };
             let problem = worktree::unregister_problem(m, path);
-            let place = format!("{} · {path}", m.name);
+            let place = i18n::in_a_row([&m.name, path]);
             div()
                 .child(
                     div()

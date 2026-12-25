@@ -37,6 +37,7 @@ use super::anim::{self, Layer, Slots};
 use super::clock::Clock;
 use super::detail::{self, Files, WorkingSlot};
 use super::focus_ring;
+use super::reading;
 use super::reply_card;
 use super::theme::{BACKGROUND, FOREGROUND, TwText};
 use super::trail::Way;
@@ -399,10 +400,14 @@ struct Looked {
 impl Shell {
     /// The window's view, opened after the update `back`, if one did not go through.
     pub fn new(back: Option<Back>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self {
-            root: cx.new(|cx| Root::new(back, window, cx)),
-            typed: None,
-        }
+        let root = cx.new(|cx| Root::new(back, window, cx));
+        Self::over(root, window)
+    }
+
+    /// The view of `window` over `root`, from the side that the language in use is read from.
+    fn over(root: Entity<Root>, window: &mut Window) -> Self {
+        window.set_layout_direction(reading::direction());
+        Self { root, typed: None }
     }
 }
 
@@ -899,10 +904,7 @@ pub(super) fn window_for_test(
     app: &mut gpui::TestAppContext,
     root: impl FnOnce(&mut Context<Root>) -> Root,
 ) -> (Entity<Root>, &mut gpui::VisualTestContext) {
-    let (shell, cx) = app.add_window_view(|_, cx| Shell {
-        root: cx.new(root),
-        typed: None,
-    });
+    let (shell, cx) = app.add_window_view(|window, cx| Shell::over(cx.new(root), window));
     let root = shell.read_with(cx, |shell, _| shell.root.clone());
     // What `Root::new` listens to of its window.
     cx.update(|window, cx| {
@@ -3022,6 +3024,53 @@ mod tests {
         cx.simulate_keystrokes("right");
         assert_eq!(dock_now(&root, cx).size.width, px(612.));
         assert_eq!(kept(&path).panel_width, Some(612));
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    // 4rtofl/Gasho.Epic#1310: the sidebar on the right, the panel on the left, and the edge between each and the
+    // conversation dragged as the mouse goes.
+    #[test]
+    fn the_sidebar_is_on_the_right_where_the_language_is_read_from_the_right() {
+        use gasho_gpui::i18n::{ARABIC, use_language_on_this_thread};
+        use_language_on_this_thread(&ARABIC);
+        let path = config_path();
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1600., |root| {
+            serving(root, idle());
+            root.path = Ok(path.clone());
+        });
+        let none = gpui::Modifiers::none();
+        let dock = dock_now(&root, cx);
+        let (logo, conversation) = (
+            cx.debug_bounds("sidebar-logo").expect("drawn"),
+            cx.debug_bounds("conversation").expect("drawn"),
+        );
+        assert!(logo.left() > conversation.right(), "{logo:?} {conversation:?}");
+        assert_eq!(dock.left(), px(0.));
+        assert!(dock.right() <= conversation.left(), "{dock:?} {conversation:?}");
+
+        let sidebar = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.sidebar.width);
+        let edge = cx.debug_bounds("sidebar-resize").expect("drawn").center();
+        assert!(
+            edge.x > conversation.right() - px(8.) && edge.x < logo.left(),
+            "{edge:?}"
+        );
+        let was = sidebar(cx);
+        cx.simulate_mouse_down(edge, MouseButton::Left, none);
+        cx.simulate_mouse_move(edge - point(px(40.), px(0.)), MouseButton::Left, none);
+        cx.simulate_mouse_up(edge - point(px(40.), px(0.)), MouseButton::Left, none);
+        assert_eq!(sidebar(cx), was + 40.);
+        dock_now(&root, cx);
+        let edge = cx.debug_bounds("sidebar-resize").expect("drawn").center();
+        cx.simulate_click(edge, none);
+        cx.simulate_keystrokes("right");
+        assert_eq!(sidebar(cx), was + 32.);
+
+        let edge = cx.debug_bounds("dock-resize").expect("drawn").center();
+        cx.simulate_mouse_down(edge, MouseButton::Left, none);
+        cx.simulate_mouse_move(edge - point(px(30.), px(0.)), MouseButton::Left, none);
+        cx.simulate_mouse_up(edge - point(px(30.), px(0.)), MouseButton::Left, none);
+        assert_eq!(dock_now(&root, cx).size.width, dock.size.width - px(30.));
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 

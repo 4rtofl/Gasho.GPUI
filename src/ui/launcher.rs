@@ -924,7 +924,7 @@ fn account_label(account: &AgentAccount, usage: Option<String>) -> String {
         name
     };
     match usage {
-        Some(usage) => format!("{name} · {usage}"),
+        Some(usage) => i18n::in_a_row([name, usage]),
         None => name,
     }
 }

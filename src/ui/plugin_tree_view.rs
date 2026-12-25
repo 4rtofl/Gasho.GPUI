@@ -21,6 +21,7 @@ use gpui::{AnyElement, App, Div, Entity, FontWeight, MouseButton, Rgba, SharedSt
 use super::anim::{HoverColorsExt, Hovered};
 use super::icons::{self, icon};
 use super::input::TextInput;
+use super::reading;
 use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stops, pressable};
 use super::theme::*;
 
@@ -290,36 +291,40 @@ impl Drawing<'_> {
                     .child(text.clone())
                     .into_any_element()
             }
-            Part::Markdown(text) => div()
-                .tw_text_sm()
-                .text_color(FOREGROUND())
-                .whitespace_normal()
-                .child(text.clone())
-                .into_any_element(),
-            Part::Code { text, max_lines, .. } => framed()
-                .bg(BACKGROUND())
-                .font_family(MONO)
-                .text_size(px(12.))
-                .text_color(FOREGROUND())
-                .when_some(*max_lines, |b, n| b.line_clamp(n as usize))
-                .child(text.clone())
-                .into_any_element(),
-            Part::Diff(text) => framed()
-                .bg(BACKGROUND())
-                .font_family(MONO)
-                .text_size(px(12.))
-                .flex()
-                .flex_col()
-                .children(text.lines().map(|line| {
-                    let color = match line.chars().next() {
-                        Some('+') => rgb(EMERALD_400),
-                        Some('-') => rgb(RED_400),
-                        Some('@') => rgb(SKY_400),
-                        _ => MUTED_FG(),
-                    };
-                    div().text_color(color).child(line.to_owned())
-                }))
-                .into_any_element(),
+            Part::Markdown(text) => reading::as_it_reads(
+                text,
+                div()
+                    .tw_text_sm()
+                    .text_color(FOREGROUND())
+                    .whitespace_normal()
+                    .child(text.clone()),
+            ),
+            Part::Code { text, max_lines, .. } => reading::left_to_right(
+                framed()
+                    .bg(BACKGROUND())
+                    .font_family(MONO)
+                    .text_size(px(12.))
+                    .text_color(FOREGROUND())
+                    .when_some(*max_lines, |b, n| b.line_clamp(n as usize))
+                    .child(text.clone()),
+            ),
+            Part::Diff(text) => reading::left_to_right(
+                framed()
+                    .bg(BACKGROUND())
+                    .font_family(MONO)
+                    .text_size(px(12.))
+                    .flex()
+                    .flex_col()
+                    .children(text.lines().map(|line| {
+                        let color = match line.chars().next() {
+                            Some('+') => rgb(EMERALD_400),
+                            Some('-') => rgb(RED_400),
+                            Some('@') => rgb(SKY_400),
+                            _ => MUTED_FG(),
+                        };
+                        div().text_color(color).child(line.to_owned())
+                    })),
+            ),
             Part::Image { alt, max_width, .. } => framed()
                 .tw_text_xs()
                 .text_color(MUTED_FG())

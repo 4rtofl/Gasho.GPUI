@@ -2,8 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-# gasho-web's words for the work going on (src/working/phrase.rs), in its order of the languages: a language's place picks
-# it. A language's tag in brackets (BCP 47), then its words, one to a line.
+# The words for the work going on (src/working/phrase.rs). A language's tag in brackets (BCP 47), then its words, one to a
+# line. The first six languages are gasho-web's, in its order: a language's place picks it. Another is added at the end.
 
 [ja]
 考え中
@@ -103,3 +103,33 @@ mi pona e ijo
 mi kama sona
 mi pali e nasin
 mi pali e ilo
+
+[ar]
+قيد التفكير
+تأمّل
+تمعّن
+تقليب الأفكار
+ترتيب الأفكار
+نسج الأفكار
+فك الخيوط
+عصف ذهني
+موازنة الخيارات
+تركيب القطع
+صقل التفاصيل
+طبخ على نار هادئة
+بانتظار الإلهام
+
+[he]
+חושב
+מהרהר
+שוקל
+מתלבט
+מגלגל רעיונות
+טווה רעיונות
+מסדר מחשבות
+מתיר קשרים
+שובר את הראש
+מרכיב את החלקים
+מלטש פרטים
+מבשל על אש קטנה
+מחכה להשראה

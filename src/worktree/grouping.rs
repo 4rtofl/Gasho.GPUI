@@ -299,14 +299,14 @@ fn repo_groups(entries: &[WorktreeEntry], several: bool) -> (Vec<Group>, Vec<usi
     }
     for (i, (group, &(entry, folder, title))) in groups.iter_mut().zip(&details).enumerate() {
         // The folder goes before the server's name: on a phone, only the start of the description shows.
-        group.description = [wheres.remove(&i), several.then(|| entry.machine_name.clone())]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(" · ");
+        group.description = i18n::in_a_row(
+            [wheres.remove(&i), several.then(|| entry.machine_name.clone())]
+                .into_iter()
+                .flatten(),
+        );
         group.hint = match (folder, title) {
-            (Some(folder), _) => format!("{} · {folder}", entry.machine_name),
-            (None, Some(title)) => format!("{} · {title}", entry.machine_name),
+            (Some(folder), _) => i18n::in_a_row([entry.machine_name.as_str(), folder]),
+            (None, Some(title)) => i18n::in_a_row([entry.machine_name.as_str(), title]),
             (None, None) => i18n::text_with(
                 "sidebar-group-outside-tip",
                 [("machine", entry.machine_name.as_str().into())],

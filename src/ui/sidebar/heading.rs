@@ -88,16 +88,16 @@ pub(super) fn render(
                 .into_any_element();
         }
         // Named by the tooltip: its title, its description and its count.
-        let tip = [
-            Some(group.title.as_str()),
-            Some(group.description.as_str()),
-            badge.as_deref(),
-        ]
-        .into_iter()
-        .flatten()
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(" · ");
+        let tip = i18n::in_a_row(
+            [
+                Some(group.title.as_str()),
+                Some(group.description.as_str()),
+                badge.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            .filter(|part| !part.is_empty()),
+        );
         let by_key = id.clone();
         return item_row(look.row, row.clone(), Some(tip.into()))
             .lit(look.lit)

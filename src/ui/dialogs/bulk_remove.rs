@@ -238,15 +238,15 @@ pub(super) fn render(d: &BulkRemove, focus: &DialogFocus, cx: &Context<Root>) ->
             .child(t.entry.title().to_owned())
     };
     let targets = d.targets.iter().enumerate().filter(|(_, t)| !t.left_out).map(|(i, t)| {
-        let place = [
-            t.entry.repo.clone(),
-            Some(t.entry.machine_name.clone()),
-            (t.inside > 0).then(|| i18n::text_with("dialogs-sessions", [("count", i18n::plain(t.inside))])),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ");
+        let place = i18n::in_a_row(
+            [
+                t.entry.repo.clone(),
+                Some(t.entry.machine_name.clone()),
+                (t.inside > 0).then(|| i18n::text_with("dialogs-sessions", [("count", i18n::plain(t.inside))])),
+            ]
+            .into_iter()
+            .flatten(),
+        );
         div()
             .px_2()
             .py(px(6.))

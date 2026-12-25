@@ -38,6 +38,21 @@ use super::tooltip;
 /// cannot change inside a text in GPUI, so its padding is spaces in the text.
 pub const CODE_ROOM: &str = "\u{2009}\u{2005}";
 
+/// [`CODE_ROOM`] before and after inline code in a text with letters read from the right, with the marks that keep the
+/// code from left to right in it: `f()` would have its brackets on the left. Where the code ends a line, its last mark
+/// but one keeps the room on its right: spaces at the end of a line go to where the line ends (rule L1 of UAX #9).
+pub const CODE_OPEN: &str = "\u{2066}\u{2009}\u{2005}";
+pub const CODE_CLOSE: &str = "\u{2009}\u{2005}\u{200e}\u{2069}";
+
+/// What is drawn before and after inline code in a text, `from_right` with letters read from the right.
+pub(super) fn code_rooms(from_right: bool) -> (&'static str, &'static str) {
+    if from_right {
+        (CODE_OPEN, CODE_CLOSE)
+    } else {
+        (CODE_ROOM, CODE_ROOM)
+    }
+}
+
 /// The room above and under inline code (`py-0.5`).
 const CODE_ROOM_Y: f32 = 2.;
 
@@ -956,7 +971,8 @@ pub(super) struct LineStretch {
     descent: Pixels,
 }
 
-/// Where `range` of `text` is drawn: a stretch for each line it is on, as GPUI's text paints its lines.
+/// Where `range` of `text` is drawn: a stretch for each line it is on, as GPUI's text paints its lines, or more where
+/// the text has words read from right to left among others.
 pub(super) fn lines_of(
     layout: &TextLayout,
     text: &str,
@@ -965,6 +981,7 @@ pub(super) fn lines_of(
     bounds: Bounds<Pixels>,
 ) -> Vec<LineStretch> {
     let line_height = layout.line_height();
+    let one_way = layout.is_left_to_right();
     let mut stretches = Vec::new();
     let mut line_start = text[..range.start].rfind('\n').map_or(0, |i| i + 1);
     loop {
@@ -986,7 +1003,18 @@ pub(super) fn lines_of(
             )
             .collect();
         let baseline = (line_height - laid.ascent - laid.descent) / 2. + laid.ascent;
-        for (row, &start) in starts.iter().enumerate() {
+        if !one_way {
+            // Where the words go both ways, a stretch of the text is in several places of a line.
+            let boxes = layout.bounds_for_range(from + line_start..to.max(from) + line_start, align);
+            stretches.extend(boxes.into_iter().map(|place| LineStretch {
+                left: place.left(),
+                right: place.right(),
+                top: place.top(),
+                baseline: place.top() + baseline,
+                descent: laid.descent,
+            }));
+        }
+        for (row, &start) in starts.iter().enumerate().take_while(|_| one_way) {
             let next = starts.get(row + 1).copied();
             let end = next.unwrap_or(line_end - line_start);
             let (a, b) = (from.max(start), to.min(end));
@@ -1032,6 +1060,9 @@ pub(super) fn index_at(
     bounds: Bounds<Pixels>,
     position: Point<Pixels>,
 ) -> (usize, bool) {
+    if !layout.is_left_to_right() {
+        return layout.closest_caret_index(position, align);
+    }
     let line_height = layout.line_height();
     let lines = layout.line_layouts();
     let last = lines.len().saturating_sub(1);

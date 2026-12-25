@@ -142,19 +142,24 @@ pub(super) fn render(
                     .min_w_0()
                     .flex_col()
                     .gap(px(2.))
-                    .child(
-                        // `tracking-wide`: gpui spaces no letters, so each character has its space after it.
-                        div()
+                    .child({
+                        let now = i18n::text("turns-now");
+                        let line = div()
                             .flex()
                             .text_size(px(11.))
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(MUTED_FG())
-                            .children(
-                                i18n::text("turns-now")
-                                    .chars()
+                            .text_color(MUTED_FG());
+                        if i18n::reads_right_to_left() {
+                            // Arabic joins its letters, which it could not one by one.
+                            line.child(now)
+                        } else {
+                            // `tracking-wide`: gpui spaces no letters, so each character has its space after it.
+                            line.children(
+                                now.chars()
                                     .map(|c| div().mr(px(0.025 * 11.)).child(SharedString::from(c.to_string()))),
-                            ),
-                    )
+                            )
+                        }
+                    })
                     .child(words),
             )
     });
@@ -235,7 +240,11 @@ fn step_count(calls: usize, errors: usize, scale: f32) -> gpui::Div {
         .tabular_nums()
         .child(tools_said(calls))
         .when(errors > 0, |b| {
-            b.child(div().text_color(rgb(RED)).child(format!(" · {}", errors_said(errors))))
+            b.child(
+                div()
+                    .text_color(rgb(RED))
+                    .child(i18n::in_a_row(["", &errors_said(errors)])),
+            )
         })
 }
 

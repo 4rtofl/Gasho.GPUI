@@ -70,7 +70,9 @@ macro_rules! language {
     };
 }
 
+pub static ARABIC: Language = language!("ar", "العربية");
 pub static ENGLISH: Language = language!("en", "English");
+pub static HEBREW: Language = language!("he", "עברית");
 pub static JAPANESE: Language = language!("ja", "日本語");
 
 impl Language {
@@ -86,6 +88,11 @@ impl Language {
     /// Its name in `language`.
     pub fn name_in(&self, language: &'static Language) -> Cow<'static, str> {
         language.text(&format!("language-name-{}", self.tag))
+    }
+
+    /// Whether it is read from right to left.
+    pub fn reads_right_to_left(&self) -> bool {
+        matches!(self.tag, "ar" | "he")
     }
 
     /// The text `id`, which has nothing to fill in.
@@ -122,9 +129,9 @@ impl Language {
     fn read(&self) -> FluentBundle<FluentResource> {
         let tag = self.tag.parse().expect("a language is named by its BCP 47 tag");
         let mut texts = FluentBundle::new_concurrent(vec![tag]);
-        // The marks Fluent puts around what it fills in, for text read in both directions, would be in every text copied
-        // or compared.
-        texts.set_use_isolating(false);
+        // The marks Fluent puts around what it fills in keep an English name in an Arabic text from moving the words
+        // beside it. In the other languages they would only be in every text copied or compared.
+        texts.set_use_isolating(self.reads_right_to_left());
         texts.set_formatter(Some(|value, _| match value {
             // Fluent's NUMBER groups the digits unless told not to; fluent-bundle leaves that to its user.
             FluentValue::Number(n) if n.options.use_grouping && n.value >= 0. && n.value.fract() == 0. => {
@@ -221,6 +228,11 @@ pub fn text_with<'a>(id: &str, args: impl IntoIterator<Item = (&'a str, FluentVa
     in_use().text_with(id, args)
 }
 
+/// Whether the screens are in a language read from right to left.
+pub fn reads_right_to_left() -> bool {
+    in_use().reads_right_to_left()
+}
+
 /// The texts the text `id` lists, with spaces between them: the names of the months, for one.
 pub fn list(id: &str) -> Vec<String> {
     text(id).split_whitespace().map(str::to_owned).collect()
@@ -235,9 +247,12 @@ pub fn around<'a>(
 ) -> (String, String) {
     // Of the characters kept for a program's own use: in no text.
     const HERE: &str = "\u{e000}";
-    let mut text = text_with(id, args.into_iter().chain([(place, HERE.into())]));
-    let after = (text.find(HERE)).map_or_else(String::new, |at| text.split_off(at)[HERE.len()..].to_owned());
-    (text, after)
+    let text = text_with(id, args.into_iter().chain([(place, HERE.into())]));
+    let (before, after) = text.split_once(HERE).unwrap_or((&text, ""));
+    // The marks around the place (`Language::read`) hold nothing now.
+    let before = before.strip_suffix('\u{2068}').unwrap_or(before);
+    let after = after.strip_prefix('\u{2069}').unwrap_or(after);
+    (before.to_owned(), after.to_owned())
 }
 
 /// The number `n` written without its digits grouped: `1234`, not `1,234`.
@@ -253,24 +268,65 @@ pub fn plain<'a>(n: impl Into<FluentValue<'a>>) -> FluentValue<'a> {
 
 /// 「a、b」, "a, b": things listed in a sentence.
 pub fn listed<T: AsRef<str>>(items: impl IntoIterator<Item = T>) -> String {
-    joined(items, "common-comma")
+    joined(items, &text("common-comma"))
 }
 
 /// 「a・b」, "a · b": things put side by side, each by itself.
 pub fn dotted<T: AsRef<str>>(items: impl IntoIterator<Item = T>) -> String {
-    joined(items, "common-dot")
+    joined(items, &text("common-dot"))
+}
+
+/// "a · b": names, places and times in a row, with the same dot in every language. After an empty first one, the rest of
+/// a row whose start is drawn apart from it: " · b".
+pub fn in_a_row<T: AsRef<str>>(items: impl IntoIterator<Item = T>) -> String {
+    joined(items, " · ")
 }
 
 fn joined<T: AsRef<str>>(items: impl IntoIterator<Item = T>, between: &str) -> String {
-    let between = text(between);
-    let mut joined = String::new();
-    for (i, item) in items.into_iter().enumerate() {
-        if i > 0 {
-            joined.push_str(&between);
+    let mut items = items.into_iter();
+    let Some(first) = items.next() else {
+        return String::new();
+    };
+    let mut joined = first.as_ref().to_owned();
+    for (i, item) in items.enumerate() {
+        if i == 0 {
+            joined = starting(&joined);
         }
-        joined.push_str(item.as_ref());
+        joined.push_str(between);
+        joined.push_str(&apart(item.as_ref()));
     }
     joined
+}
+
+/// 「1.2 → 1.3」: what changes, and what it changes to, or that alone (「→ 1.3」). The arrow goes as the line is read.
+pub fn from_to(from: Option<&str>, to: &str) -> String {
+    if !reads_right_to_left() {
+        return from.map_or_else(|| format!("→ {to}"), |from| format!("{from} → {to}"));
+    }
+    let to = apart(to);
+    let line = from.map_or_else(|| starting(""), starting);
+    let space = if from.is_some() { " " } else { "" };
+    format!("{line}{space}← {to}")
+}
+
+/// `item` where a line put together of several starts: from the right on screens read from there, whatever the item is
+/// in. A name in English would start it from the left.
+pub fn starting(item: &str) -> String {
+    if !reads_right_to_left() {
+        return item.to_owned();
+    }
+    let item = if item.is_empty() { String::new() } else { apart(item) };
+    format!("\u{200f}{item}")
+}
+
+/// `item` with the marks that keep its letters from being put in order together with those beside it, as Fluent puts
+/// around what a text takes ([`Language::text_with`]).
+pub fn apart(item: &str) -> String {
+    if reads_right_to_left() {
+        format!("\u{2068}{item}\u{2069}")
+    } else {
+        item.to_owned()
+    }
 }
 
 /// The units large numbers are cut short with in the language the screens are in, the smallest first, and how many

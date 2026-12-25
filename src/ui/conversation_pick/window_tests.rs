@@ -456,3 +456,38 @@ fn a_link_in_a_plan_is_opened_by_a_click_and_a_button_pressed_twice_picks_nothin
     double(cx, point(plan.center().x, plan.bottom() + px(4.)));
     assert_eq!(card.text(), None);
 }
+
+// 4rtofl/Gasho.Epic#1310: a reply starts from the side its first letter is read from, and code from the left.
+#[test]
+fn replies_are_drawn_and_picked_from_the_side_they_are_read_from() {
+    gasho_gpui::i18n::use_language_on_this_thread(&gasho_gpui::i18n::ARABIC);
+    let (arabic, english, code) = ("مرحبا بالعالم", "Hello world", "let a = b;");
+    let mut app = TestAppContext::single();
+    let entries = json!([
+        said("u", "user", "?"),
+        said(
+            "a",
+            "assistant",
+            &format!("{arabic}\n\n{english}\n\n```rust\n{code}\n```")
+        ),
+    ]);
+    let (root, cx) = window(&mut app, json!({}), entries, 900.);
+    let (picks, _) = picks(&root, cx);
+    let conversation = cx.debug_bounds("conversation").expect("drawn");
+    let [arabic_at, english_at, code_at] = [arabic, english, code].map(|text| place(&picks, text, 0).x);
+    assert!(
+        english_at < conversation.center().x,
+        "{english_at:?} in {conversation:?}"
+    );
+    assert!(code_at < conversation.center().x, "{code_at:?} in {conversation:?}");
+    assert!(arabic_at > conversation.center().x, "{arabic_at:?} in {conversation:?}");
+    assert!(place(&picks, english, 5).x > english_at);
+    assert!(place(&picks, code, 5).x > code_at);
+    assert_eq!(copied(cx, &picks, english, english), english);
+    assert_eq!(copied(cx, &picks, code, code), code);
+    // With the code's language and the button that copies it.
+    assert_eq!(
+        copied(cx, &picks, arabic, code),
+        format!("{arabic}\n\n{english}\n\nrust\n\nنسخ\n{code}")
+    );
+}

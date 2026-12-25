@@ -1637,7 +1637,7 @@ fn render_history(
                     let stop = history.stops.stop_in(row.clone(), &history.scroll, cx);
                     let when = relative_time(c.last_activity_at, now);
                     let second = match history_place(&c.cwd, folder) {
-                        Some(place) => format!("{when} · {place}"),
+                        Some(place) => i18n::in_a_row([when.as_str(), place]),
                         None => when,
                     };
                     div()
@@ -1755,7 +1755,7 @@ pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context
     let name = open.map_or_else(|| detail.transcript.session_id.clone(), |(_, s)| display_name(s));
     let machine_name = open.map_or_else(|| detail.transcript.machine.clone(), |(m, _)| m.name.clone());
     let place = match open {
-        Some((_, s)) => format!("{machine_name} · {}", s.cwd),
+        Some((_, s)) => i18n::in_a_row([&machine_name, &s.cwd]),
         None => machine_name,
     };
     let mark = open
@@ -2095,14 +2095,14 @@ fn render_meta(
 /// picking one opens it on GitHub.
 fn repo_picker(repos: &[SessionRepo], open: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
     let text = |repo: &SessionRepo, muted: bool| {
-        let detail = [
-            repo.github.as_ref().map(|g| format!("{}/{}", g.owner, g.name)),
-            repo.branch.clone(),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ");
+        let detail = i18n::in_a_row(
+            [
+                repo.github.as_ref().map(|g| format!("{}/{}", g.owner, g.name)),
+                repo.branch.clone(),
+            ]
+            .into_iter()
+            .flatten(),
+        );
         div()
             .flex_1()
             .min_w_0()
@@ -2915,6 +2915,27 @@ mod dragging {
         let kept = config::load(&path).unwrap().unwrap().outside_dismissed;
         assert!(!kept.is_visible(&repo(), &ids(&["o1"])));
         assert!(kept.is_visible(&repo(), &ids(&["o1", "o2"])));
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    // 4rtofl/Gasho.Epic#1310: the first tab on the right, and a tab dragged over the others there.
+    #[test]
+    fn the_tabs_lie_from_the_right_and_are_dragged_so_where_the_language_is_read_from_the_right() {
+        gasho_gpui::i18n::use_language_on_this_thread(&gasho_gpui::i18n::HEBREW);
+        let path = config_file(BTreeMap::new());
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &path, &S, 1400.);
+        assert_eq!(shown(cx, &S), ["s3", "s2", "s1"]);
+        let (s1, s3) = (tab(cx, "s1"), tab(cx, "s3"));
+        let none = Modifiers::none();
+        cx.simulate_mouse_down(s3.center(), MouseButton::Left, none);
+        let to = s1.center() + point(px(10.), px(0.));
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), none);
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), none);
+        assert_eq!(tab(cx, "s3").origin, s1.origin, "no further than the first");
+        cx.simulate_mouse_up(to, MouseButton::Left, none);
+        assert!(!root.read_with(cx, |root, _| root.tab_sort.sort.dragging()));
+        assert_eq!(saved(&path), BTreeMap::from([(repo(), ids(&["s3", "s1", "s2"]))]));
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 

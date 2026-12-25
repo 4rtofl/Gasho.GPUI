@@ -36,6 +36,8 @@ cargo test --locked
 cargo test --locked --features canary
 ```
 
+GPUI は、crates.io の `gpui` 0.3.0 に、画面の並びを左右逆にする指定を足した [4rtofl/gpui](https://github.com/4rtofl/gpui) を使います。`Cargo.toml` の `[patch.crates-io]` で commit を指します（変えた中身は、その `FORK.md`）。
+
 Linux では GPUI の build に次のライブラリーが要ります（Debian・Ubuntu の名前）。
 
 ```sh

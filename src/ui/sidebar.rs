@@ -1458,11 +1458,11 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
     } = style;
     let description = (grouping != Grouping::Repo)
         .then(|| {
-            [entry.repo.clone(), several.then(|| entry.machine_name.clone())]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join(" · ")
+            i18n::in_a_row(
+                [entry.repo.clone(), several.then(|| entry.machine_name.clone())]
+                    .into_iter()
+                    .flatten(),
+            )
         })
         .filter(|description| !description.is_empty());
     let badge = row_badge(entry, row.hidden_waiting, failed, removing);
@@ -1472,7 +1472,7 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
     // Folded, its name and its line; open, the branch of one that has a name (gasho-web's `worktreeOrigin`).
     let tip = if collapsed {
         Some(match &description {
-            Some(description) => format!("{} · {description}", entry.title()),
+            Some(description) => i18n::in_a_row([entry.title(), description]),
             None => entry.title().to_owned(),
         })
     } else {

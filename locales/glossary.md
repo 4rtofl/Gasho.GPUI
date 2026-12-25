@@ -14,103 +14,116 @@ Gasho・Gasho Canary・Senju・Just Chat・Reactions（1 つは Reaction）・Cl
 
 ## 機械とつなぎ方
 
-| 日本語 | 英語 | 何を指すか |
-| --- | --- | --- |
-| working server | working server | gasho-daemon が動き、エージェントを動かす機械。server だけにすると、Gasho サーバーと区別が付かない |
-| Gasho サーバー | Gasho server | gasho-hub が動く機械。端末と working server がつながる |
-| 端末（Gasho を使う機械） | device | Gasho を開いているパソコンやスマートフォン。「この端末」は this device |
-| 端末・ターミナル（文字の画面） | terminal | コマンドを打つ画面。「端末で claude を起動して」の「端末」はこちら |
-| 端末を登録する | register this device | Gasho サーバーに、端末を使えるようにする |
-| 登録コード | registration code | 端末や working server を登録するときに入れるコード |
-| 登録を取り消す（端末） | unregister | その端末や working server を、使えないようにする |
-| 更新する・戻す（版） | update, revert | |
-| オフライン | offline | 機械がつながっていない |
+| 日本語 | 英語 | アラビア語 | ヘブライ語 | 何を指すか |
+| --- | --- | --- | --- | --- |
+| working server | working server | خادم العمل | שרת העבודה | gasho-daemon が動き、エージェントを動かす機械。server だけにすると、Gasho サーバーと区別が付かない |
+| Gasho サーバー | Gasho server | خادم Gasho | שרת Gasho | gasho-hub が動く機械。端末と working server がつながる |
+| 端末（Gasho を使う機械） | device | جهاز | מכשיר | Gasho を開いているパソコンやスマートフォン。「この端末」は this device |
+| この機械 | this machine | هذه الآلة | המחשב הזה | 表示している working server の機械。端末と別の語にする |
+| 端末・ターミナル（文字の画面） | terminal | الطرفية | מסוף | コマンドを打つ画面。「端末で claude を起動して」の「端末」はこちら |
+| 端末を登録する | register this device | تسجيل هذا الجهاز | רישום המכשיר הזה | Gasho サーバーに、端末を使えるようにする |
+| 登録コード | registration code | رمز التسجيل | קוד רישום | 端末や working server を登録するときに入れるコード |
+| 登録を取り消す（端末） | unregister | إلغاء تسجيل | ביטול הרישום | その端末や working server を、使えないようにする |
+| 更新する・戻す（版） | update, revert | تحديث، الرجوع إلى الإصدار السابق | עדכון, חזרה לגרסה הקודמת | |
+| オフライン | offline | غير متصل | לא מחובר | 機械がつながっていない |
 
 ## リポジトリ
 
-| 日本語 | 英語 | 何を指すか |
-| --- | --- | --- |
-| リポジトリ | repository | |
-| リポジトリを追加・登録する | add a repository | サイドバーに出るようにする |
-| 登録を外す | remove | 一覧から除く。フォルダーは残る |
-| 削除する | delete | フォルダーやデータが消える。remove と使い分ける |
-| worktree | worktree | Git の worktree。訳さず、複数は worktrees |
-| ブランチ | branch | |
-| フォルダー | folder | |
-| 信頼する | trust | Claude Code が、フォルダーの中で動くことを許す |
-| 見出し（サイドバー） | heading | worktree を分けて並べる名前 |
-| 手で決めた状態 | your own statuses | 見出しごとに worktree を分ける、分け方の 1 つ |
-| 置き場所（clone） | location | clone を入れるフォルダー |
+| 日本語 | 英語 | アラビア語 | ヘブライ語 | 何を指すか |
+| --- | --- | --- | --- | --- |
+| リポジトリ | repository | مستودع | מאגר | |
+| リポジトリを追加・登録する | add a repository | إضافة مستودع | הוספת מאגר | サイドバーに出るようにする |
+| 登録を外す | remove | إزالة | הסרה | 一覧から除く。フォルダーは残る |
+| 削除する | delete | حذف | מחיקה | フォルダーやデータが消える。remove と使い分ける |
+| worktree | worktree | worktree | worktree | Git の worktree。訳さず、複数は worktrees |
+| ブランチ | branch | فرع | ענף | |
+| フォルダー | folder | مجلد | תיקייה | |
+| 信頼する | trust | الوثوق | מתן אמון | Claude Code が、フォルダーの中で動くことを許す |
+| 見出し（サイドバー） | heading | عنوان | כותרת | worktree を分けて並べる名前 |
+| 手で決めた状態 | your own statuses | حالاتك الخاصة | סטטוסים משלך | 見出しごとに worktree を分ける、分け方の 1 つ |
+| 置き場所（clone） | location | الموقع | מיקום | clone を入れるフォルダー |
+| clone する | clone | استنساخ | שכפול | |
+| コミット | commit | إيداع | commit | ヘブライ語では訳さず、複数は commits |
+| push・pull | push, pull | دفع، سحب | דחיפה, משיכה | |
+| レビュー | review | مراجعة | סקירה | PR のレビュー |
 
 ## セッションと会話
 
-| 日本語 | 英語 | 何を指すか |
-| --- | --- | --- |
-| セッション | session | gasho-daemon が起動し、画面から見て操作できる、エージェント 1 つ分 |
-| 起動する | start | セッションを始める |
-| 開き直す | reopen | 終わった会話を、新しいセッションで続ける |
-| 休止・再開 | pause, resume | 「再開中」は Resuming |
-| フォーク | fork | 会話を途中から分ける |
-| 会話 | conversation | |
-| 過去の会話 | past conversations | |
-| チャット | chat | Just Chat の会話 |
-| 指示 | prompt | 使う人がエージェントに送る文 |
-| 発言 | message | 会話の中の 1 つの文。だれのものでも使う |
-| 返答 | reply | エージェントの答え |
-| やりとり | turn | 1 つの指示と、その返答までのひとまとまり |
-| 入力欄 | message box | |
-| 添付 | attachment, attach | |
-| 予約（メッセージ） | schedule | 時刻を決めて送る |
-| エージェント | agent | |
-| サブエージェント | subagent | |
-| ツール | tool | 「ツールの呼び出し」は tool call |
-| スキル | skill | |
-| 途中の発言 | message along the way | 作業の途中で、エージェントが書いた文 |
-| 作業の工程 | steps | |
-| バックグラウンドで実行中 | running in the background | |
-| 公式アプリ | the official app | Claude のアプリ |
+| 日本語 | 英語 | アラビア語 | ヘブライ語 | 何を指すか |
+| --- | --- | --- | --- | --- |
+| セッション | session | جلسة | סשן | gasho-daemon が起動し、画面から見て操作できる、エージェント 1 つ分 |
+| 起動する | start | بدء | התחלה | セッションを始める |
+| 開き直す | reopen | إعادة الفتح | פתיחה מחדש | 終わった会話を、新しいセッションで続ける |
+| 休止・再開 | pause, resume | إيقاف مؤقت، استئناف | השהיה, המשך | 「再開中」は Resuming |
+| フォーク | fork | تفريع | פיצול | 会話を途中から分ける |
+| 会話 | conversation | محادثة | שיחה | |
+| 過去の会話 | past conversations | المحادثات السابقة | שיחות קודמות | |
+| チャット | chat | دردشة | צ׳אט | Just Chat の会話 |
+| 指示 | prompt | توجيه | הנחיה | 使う人がエージェントに送る文 |
+| 発言 | message | رسالة | הודעה | 会話の中の 1 つの文。だれのものでも使う |
+| 返答 | reply | رد | תשובה | エージェントの答え |
+| やりとり | turn | جولة | סבב | 1 つの指示と、その返答までのひとまとまり |
+| 入力欄 | message box | مربع الرسالة | תיבת ההודעה | |
+| 添付 | attachment, attach | مرفق، إرفاق | קובץ מצורף, צירוף | |
+| 予約（メッセージ） | schedule | جدولة | תזמון | 時刻を決めて送る |
+| エージェント | agent | وكيل | סוכן | |
+| サブエージェント | subagent | وكيل فرعي | תת־סוכן | |
+| ツール | tool | أداة | כלי | 「ツールの呼び出し」は tool call |
+| スキル | skill | مهارة | מיומנות | |
+| 途中の発言 | message along the way | رسالة أثناء العمل | הודעה במהלך העבודה | 作業の途中で、エージェントが書いた文 |
+| 作業の工程 | steps | الخطوات | שלבים | |
+| バックグラウンドで実行中 | running in the background | يعمل في الخلفية | פועל ברקע | |
+| 公式アプリ | the official app | التطبيق الرسمي | האפליקציה הרשמית | Claude のアプリ |
 
 ## 確認と状態
 
-| 日本語 | 英語 | 何を指すか |
-| --- | --- | --- |
-| 確認待ち | waiting for you | 権限の確認・質問・計画の承認に、使う人が答えるのを待っている。狭い所では Waiting |
-| 入力待ち | ready for input | 作業が終わり、次の指示を待っている。確認待ちと違う語にする |
-| 作業中 | working | |
-| 完了 | done | |
-| 不明 | unknown | |
-| 権限の確認 | permission request | |
-| 許可・拒否 | allow, deny | |
-| 質問 | question | |
-| 計画・承認 | plan, approve | |
-| 見る・操作する（Senju） | view, control | 画面を見るだけか、押す・打つまでするか |
-| 中断 | interrupted | 使う人が作業や返答を止めた |
+| 日本語 | 英語 | アラビア語 | ヘブライ語 | 何を指すか |
+| --- | --- | --- | --- | --- |
+| 確認待ち | waiting for you | بانتظارك | ממתין לך | 権限の確認・質問・計画の承認に、使う人が答えるのを待っている。狭い所では Waiting |
+| 入力待ち | ready for input | جاهز للإدخال | מוכן לקלט | 作業が終わり、次の指示を待っている。確認待ちと違う語にする |
+| 作業中 | working | قيد العمل | בעבודה | |
+| 待機中 | idle | خامل | פנוי | 次の指示を待っている、作業していない状態 |
+| 完了 | done | تم | הסתיים | |
+| 不明 | unknown | غير معروف | לא ידוע | |
+| 権限の確認 | permission request | طلب إذن | בקשת הרשאה | |
+| 許可・拒否 | allow, deny | سماح، رفض | אישור, דחייה | |
+| 質問 | question | سؤال | שאלה | |
+| 計画・承認 | plan, approve | خطة، موافقة | תוכנית, אישור | |
+| 見る・操作する（Senju） | view, control | عرض، تحكّم | צפייה, שליטה | 画面を見るだけか、押す・打つまでするか |
+| 中断 | interrupted | تمت المقاطعة | הופסק | 使う人が作業や返答を止めた |
 
 ## アカウントと使用量
 
-| 日本語 | 英語 | 何を指すか |
-| --- | --- | --- |
-| アカウント | account | |
-| ログイン・ログアウト | log in, log out | 名詞は login, logout |
-| 使用量 | usage | |
-| 上限 | limit | 「週の上限」は weekly limit |
-| モデル | model | |
-| API 接続 | API connection | URL とキーで登録する、モデルのつなぎ先 |
+| 日本語 | 英語 | アラビア語 | ヘブライ語 | 何を指すか |
+| --- | --- | --- | --- | --- |
+| アカウント | account | حساب | חשבון | |
+| ログイン・ログアウト | log in, log out | تسجيل الدخول، تسجيل الخروج | התחברות, התנתקות | 名詞は login, logout |
+| 使用量 | usage | الاستخدام | שימוש | |
+| 上限 | limit | الحد | מגבלה | 「週の上限」は weekly limit |
+| モデル | model | نموذج | מודל | |
+| トークン | token | رمز | טוקן | モデルが読み書きした量の単位。アラビア語では登録コードと同じ語なので、見出しは `الرموز (tokens)` と書く |
+| コンテキスト | context | السياق | הקשר | |
+| プラン（契約） | plan | خطة | מסלול | Claude.ai や Codex の契約。ヘブライ語では、エージェントの計画と別の語にする |
+| API 接続 | API connection | اتصال API | חיבור API | URL とキーで登録する、モデルのつなぎ先 |
 
 ## 画面
 
-| 日本語 | 英語 | 何を指すか |
-| --- | --- | --- |
-| ホーム・設定・端末・プラグイン | Home, Settings, Devices, Plugins | サイドバーの項目 |
-| サイドバー・フッター・タブ | sidebar, footer, tab | |
-| 通知 | notification | |
-| プラグイン | plugin | |
-| 自動処理 | automation | Reactions の前の名前 |
-| 作りかけ・停止中（Reactions） | draft, paused | |
-| 入れる・外す（プラグイン） | install, remove | |
-| 有効・無効 | enable, disable | |
-| その他のツール | More tools | サイドバーから隠した項目が入る |
-| 既定 | default | 「標準に戻す」は Reset to default |
-| 絞り込む・並べ替える | filter, sort | 手でドラッグして並べ替えるのは reorder |
-| 固定する・固定を解除 | pin, unpin | |
-| キャンセル・元に戻す・コピー・送信 | Cancel, Undo, Copy, Send | |
+| 日本語 | 英語 | アラビア語 | ヘブライ語 | 何を指すか |
+| --- | --- | --- | --- | --- |
+| ホーム・設定・端末・プラグイン | Home, Settings, Devices, Plugins | الرئيسية، الإعدادات، الأجهزة، المكوّنات الإضافية | בית, הגדרות, מכשירים, תוספים | サイドバーの項目 |
+| サイドバー・フッター・タブ | sidebar, footer, tab | الشريط الجانبي، التذييل، علامة تبويب | סרגל הצד, השורה התחתונה, כרטיסייה | |
+| ヘッダー | header | الترويسة | שורת הכותרת | |
+| ブランチグラフ | branch graph | مخطط الفروع | גרף הענפים | |
+| テーマ | theme | سمة | ערכת נושא | |
+| 通知 | notification | إشعار | התראה | |
+| プラグイン | plugin | مكوّن إضافي | תוסף | |
+| component（プラグイン） | component | component | רכיב | プラグインの、アプリの中で動く部分（WebAssembly）。アラビア語は「مكوّن」がプラグインの訳と重なるので、訳さない |
+| 自動処理 | automation | أتمتة | אוטומציה | Reactions の前の名前 |
+| 作りかけ・停止中（Reactions） | draft, paused | مسودة، متوقف مؤقتًا | טיוטה, מושהה | |
+| 入れる・外す（プラグイン） | install, remove | تثبيت، إزالة | התקנה, הסרה | |
+| 有効・無効 | enable, disable | تفعيل، تعطيل | הפעלה, השבתה | |
+| その他のツール | More tools | أدوات أخرى | כלים נוספים | サイドバーから隠した項目が入る |
+| 既定 | default | افتراضي | ברירת מחדל | 「標準に戻す」は Reset to default |
+| 絞り込む・並べ替える | filter, sort | تصفية، فرز | סינון, מיון | 手でドラッグして並べ替えるのは reorder |
+| 固定する・固定を解除 | pin, unpin | تثبيت، إلغاء التثبيت | הצמדה, ביטול ההצמדה | |
+| キャンセル・元に戻す・コピー・送信 | Cancel, Undo, Copy, Send | إلغاء، تراجع، نسخ، إرسال | ביטול, ביטול הפעולה, העתקה, שליחה | |

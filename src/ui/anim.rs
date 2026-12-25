@@ -41,6 +41,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use egpui::{Icon, MorphingIcon};
+use gasho_gpui::i18n;
 use gasho_gpui::motion::{self, DurationSpring, Ping, Spring, Tween};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Bounds, ContentMask, Context, ElementId, Empty, Global, GlobalElementId,
@@ -48,7 +49,7 @@ use gpui::{
     prelude::*, px, radians,
 };
 
-use super::icons::icon;
+use super::icons::{self, icon};
 use super::theme::{AMBER, FOREGROUND, Tint};
 
 mod focus;
@@ -316,7 +317,11 @@ impl Element for Held {
         window: &mut Window,
         _: &mut App,
     ) {
-        self.at.set(Some((bounds, window.content_mask().bounds)));
+        // The layer draws it out of the code or the like it may be in, which has places of its own on screens read from
+        // right to left.
+        let (own, outer) = (window.horizontal_map(), window.outer_horizontal_map());
+        let place = |bounds| own.bounds_in(outer, bounds);
+        self.at.set(Some((place(bounds), place(window.content_mask().bounds))));
     }
 
     fn paint(
@@ -602,13 +607,19 @@ impl Turn {
         }
     }
 
-    /// The part of a turn made, open.
+    /// The part of a turn made, open: less than 0 the other way round, to point down from the left.
     fn open(self) -> f32 {
         match self {
+            Self::Quarter if i18n::reads_right_to_left() => -0.25,
             Self::Quarter => 0.25,
             Self::Half => 0.5,
         }
     }
+}
+
+/// Turned by the part `turned` of a turn, which `percentage` takes from 0 to 1 only.
+fn turned_by(turned: f32) -> Transformation {
+    Transformation::rotate(radians(turned * std::f32::consts::TAU))
 }
 
 /// As [`chevron`], lit as the text is while `group`, the line it is on, is hovered: it takes the line's color in
@@ -625,7 +636,7 @@ pub(super) fn chevron_lit(
     icon(turn.icon(), size, color)
         .group_hover_now(group, |icon| icon.text_color(FOREGROUND()))
         .with_transition(id, if open { turn.open() } else { 0. }, tween, |icon, turned| {
-            icon.map_element(|icon| icon.with_transformation(Transformation::rotate(percentage(turned))))
+            icon.map_element(|icon| icon.with_transformation(turned_by(turned)))
         })
 }
 
@@ -647,7 +658,7 @@ pub(super) fn chevron(
         tween,
         move |icon, turned| {
             icon.debug_selector(|| format!("{name}-turned-{:.0}", turned * 360.))
-                .with_transformation(Transformation::rotate(percentage(turned)))
+                .with_transformation(turned_by(turned))
         },
     )
 }
@@ -664,7 +675,7 @@ pub(super) fn morphing_icon(
     cx: &App,
 ) -> MorphingIcon {
     let color = color.into();
-    let icon = |name: &str| Icon::path(format!("icons/{name}.svg")).size(px(size)).color(color);
+    let icon = |name: &str| Icon::path(icons::path(name)).size(px(size)).color(color);
     MorphingIcon::new(id, icon(from), icon(to))
         .active(active)
         .size(size)
@@ -675,6 +686,7 @@ pub(super) fn morphing_icon(
 mod tests {
     use std::time::{Duration, Instant};
 
+    use gasho_gpui::i18n::{ARABIC, use_language_on_this_thread};
     use gasho_gpui::motion::ease;
     use gpui::{point, size};
 
@@ -733,6 +745,9 @@ mod tests {
             (Turn::Quarter.icon(), Turn::Half.icon()),
             ("chevron-right", "chevron-down")
         );
+        // Pointing left at first, it goes the other way round to point down.
+        use_language_on_this_thread(&ARABIC);
+        assert_eq!((Turn::Quarter.open(), Turn::Half.open()), (-0.25, 0.5));
     }
 
     #[test]

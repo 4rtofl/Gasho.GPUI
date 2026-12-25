@@ -2,8 +2,11 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
+use std::collections::BTreeMap;
+
 use gasho_gpui::i18n::{
-    ENGLISH, JAPANESE, Language, around, dates, dotted, listed, plain, resolve, use_language_on_this_thread,
+    ARABIC, ENGLISH, HEBREW, JAPANESE, Language, around, dates, dotted, from_to, in_a_row, listed, plain,
+    reads_right_to_left, resolve, use_language_on_this_thread,
 };
 
 /// A language with only one text of its own.
@@ -157,6 +160,136 @@ fn no_english_text_has_japanese_in_it() {
     assert!(files("ja").contains(is_japanese));
 }
 
+/// The texts of a language by their ids, as its files write them.
+fn written(tag: &str) -> BTreeMap<String, String> {
+    let mut texts: Vec<(String, String)> = Vec::new();
+    for line in files(tag).lines().filter(|line| !line.starts_with('#')) {
+        if let Some((id, text)) = line.split_once(" =").filter(|(id, _)| !id.starts_with(' ')) {
+            texts.push((id.to_owned(), text.to_owned()));
+        } else if let Some((_, text)) = texts.last_mut() {
+            text.push_str(line);
+        }
+    }
+    texts.into_iter().collect()
+}
+
+// That each text is there at all: scripts/check-translations.ts.
+#[test]
+fn what_japanese_words_say_is_said_in_arabic_and_in_hebrew_by_words_of_theirs() {
+    // The units large numbers are cut short with are K, M, B and T in both, dates only put days, months and years side
+    // by side, and the yuan has its sign.
+    let shared = [
+        "number-units",
+        "time-month-day",
+        "time-year-month",
+        "time-year-month-day",
+        "visuals-yuan",
+    ];
+    let japanese = written("ja");
+    for (tag, letters) in [("ar", '\u{0600}'..='\u{06ff}'), ("he", '\u{0590}'..='\u{05ff}')] {
+        let texts = written(tag);
+        let in_others: Vec<&String> = japanese
+            .iter()
+            .filter(|(id, text)| {
+                text.contains(|c: char| c.is_alphabetic() && is_japanese(c)) && !shared.contains(&id.as_str())
+            })
+            .filter(|(id, _)| !texts[*id].contains(|c: char| letters.contains(&c)))
+            .map(|(id, _)| id)
+            .collect();
+        assert!(in_others.is_empty(), "{tag}: {in_others:#?}");
+    }
+}
+
+// A line is laid out from the side its first letter is read from: one that starts with a name in English would have its
+// words the wrong way round, but for a mark before it.
+#[test]
+fn no_arabic_nor_hebrew_text_starts_from_the_left() {
+    let from_right = |c: char| matches!(c, '\u{0590}'..='\u{08ff}');
+    for tag in ["ar", "he"] {
+        let texts = files(tag);
+        let mut wrong = Vec::new();
+        // The line that chooses among the texts of a number has none itself.
+        let lines = texts
+            .lines()
+            .filter(|line| !line.starts_with('#') && !line.ends_with("->"));
+        for line in lines {
+            let text = line.trim_start();
+            let start = [" = ", "] "]
+                .iter()
+                .filter_map(|end| Some(text.find(end)? + end.len()))
+                .min();
+            let text = &text[start.unwrap_or(0)..];
+            // What is filled in is marked off, and so passed over.
+            let mut first = None;
+            let mut rest = text;
+            while first.is_none() && !rest.is_empty() {
+                if let Some(filled) = rest.strip_prefix("{ $") {
+                    rest = filled.split_once('}').map_or("", |(_, rest)| rest);
+                } else if rest.starts_with("{ \"\\u2066") {
+                    rest = rest.split_once("\\u2069\" }").map_or("", |(_, rest)| rest);
+                } else if rest.starts_with("{ \"\\u200F") {
+                    first = Some(true);
+                } else {
+                    let c = rest.chars().next().unwrap();
+                    first = c.is_alphabetic().then(|| from_right(c));
+                    rest = &rest[c.len_utf8()..];
+                }
+            }
+            // With no letter of its own, a text that is filled in starts from the left too, whatever is filled in.
+            let wrong_side = match first {
+                Some(first) => !first && text.contains(from_right),
+                None => text.contains("{ $"),
+            };
+            if wrong_side {
+                wrong.push(line);
+            }
+        }
+        assert!(wrong.is_empty(), "{tag}: {wrong:#?}");
+    }
+}
+
+#[test]
+fn arabic_and_hebrew_are_read_from_right_to_left() {
+    for (language, from_right) in [(&ARABIC, true), (&HEBREW, true), (&ENGLISH, false), (&JAPANESE, false)] {
+        use_language_on_this_thread(language);
+        assert_eq!(reads_right_to_left(), from_right, "{language:?}");
+    }
+}
+
+#[test]
+fn what_is_filled_in_is_marked_off_in_a_language_read_from_right_to_left_alone() {
+    const RUN: [&str; 1] = ["run = On { $where }, run { $command }.\n"];
+    static FROM_RIGHT: Language = Language::new("he", "", &RUN);
+    static FROM_LEFT: Language = Language::new("tlh", "", &RUN);
+    let run = |language: &'static Language| language.text_with("run", [("where", "a".into()), ("command", "b".into())]);
+    assert_eq!(run(&FROM_LEFT), "On a, run b.");
+    assert_eq!(run(&FROM_RIGHT), "On \u{2068}a\u{2069}, run \u{2068}b\u{2069}.");
+    // What is drawn there by itself is marked off by that: half a pair would be left on each side of it.
+    use_language_on_this_thread(&FROM_RIGHT);
+    assert_eq!(
+        around("run", "command", [("where", "a".into())]),
+        ("On \u{2068}a\u{2069}, run ".to_owned(), ".".to_owned())
+    );
+}
+
+// The Arabic and Hebrew texts mark off by themselves what is read from left to right with a sign at its end, or between
+// what is filled in.
+#[test]
+fn a_mark_written_in_a_text_is_not_marked_off_itself() {
+    static OWN: Language = Language::new(
+        "ar",
+        "",
+        &[
+            r#"at = { "\u2066" }{ $hour }:{ $minute }{ "\u2069" }, { "\u2066/rename\u2069" }
+"#,
+        ],
+    );
+    assert_eq!(
+        OWN.text_with("at", [("hour", "17".into()), ("minute", "05".into())]),
+        "\u{2066}\u{2068}17\u{2069}:\u{2068}05\u{2069}\u{2069}, \u{2066}/rename\u{2069}"
+    );
+}
+
 #[test]
 fn dates_are_written_as_the_language_writes_them() {
     assert_eq!(dates::month_day(12, 6), "12月6日");
@@ -177,6 +310,35 @@ fn a_list_is_put_together_as_the_language_does() {
     use_language_on_this_thread(&ENGLISH);
     assert_eq!(listed(["a", "b"]), "a, b");
     assert_eq!(dotted(["a", "b", "c"]), "a · b · c");
+    // Names in English one after the other from the right, each still from the left.
+    use_language_on_this_thread(&ARABIC);
+    assert_eq!(listed(["a", "b"]), "\u{200f}\u{2068}a\u{2069}، \u{2068}b\u{2069}");
+    assert_eq!(listed(["a"]), "a");
+    assert_eq!(listed::<&str>([]), "");
+}
+
+#[test]
+fn what_is_in_a_row_has_the_same_dot_in_every_language() {
+    for language in [&JAPANESE, &ENGLISH] {
+        use_language_on_this_thread(language);
+        assert_eq!(in_a_row(["a", "b"]), "a · b");
+        assert_eq!(in_a_row(["", "b"]), " · b");
+    }
+    use_language_on_this_thread(&ARABIC);
+    assert_eq!(in_a_row(["a", "b"]), "\u{200f}\u{2068}a\u{2069} · \u{2068}b\u{2069}");
+    assert_eq!(in_a_row(["", "b"]), "\u{200f} · \u{2068}b\u{2069}");
+}
+
+#[test]
+fn the_arrow_to_what_something_becomes_goes_as_the_line_is_read() {
+    assert_eq!(from_to(Some("1.2"), "1.3"), "1.2 → 1.3");
+    assert_eq!(from_to(None, "1.3"), "→ 1.3");
+    use_language_on_this_thread(&HEBREW);
+    assert_eq!(
+        from_to(Some("1.2"), "1.3"),
+        "\u{200f}\u{2068}1.2\u{2069} ← \u{2068}1.3\u{2069}"
+    );
+    assert_eq!(from_to(None, "1.3"), "\u{200f}← \u{2068}1.3\u{2069}");
 }
 
 #[test]
