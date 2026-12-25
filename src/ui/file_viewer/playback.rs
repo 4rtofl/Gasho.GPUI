@@ -49,6 +49,10 @@ pub(super) struct Playback {
     along: f64,
     /// The silent frames the device was given after its end.
     after: usize,
+    /// The frames of the sound the device was given since it was taken elsewhere, and how long those it had yet to play
+    /// last, in seconds, as it was given the last ones.
+    given: usize,
+    unheard: f64,
 }
 
 impl Playback {
@@ -66,6 +70,8 @@ impl Playback {
             ready: VecDeque::new(),
             along: 0.,
             after: 0,
+            given: 0,
+            unheard: 0.,
         };
         playback.go_to(0);
         playback
@@ -86,10 +92,15 @@ impl Playback {
         self.at / f64::from(self.rate)
     }
 
-    /// Plays from where it is, or from its start once it ended.
+    /// Plays from what was heard last, or from its start once it ended: what the device had yet to play as it was let go
+    /// was not heard.
     pub(super) fn play(&mut self) {
         if self.at >= self.frames as f64 {
             self.go_to(0);
+        } else if self.given > 0 {
+            let ready = self.ready.len() as f64 - (TAPS / 2 - 1) as f64 - self.along;
+            let back = (ready + self.unheard * f64::from(self.rate)) * self.speed;
+            self.go_to((self.at - back).max(0.).round() as u64);
         }
         self.failed = None;
         self.playing = true;
@@ -116,6 +127,7 @@ impl Playback {
         self.follows = frame as i64;
         self.along = 0.;
         self.after = 0;
+        (self.given, self.unheard) = (0, 0.);
         self.ready.clear();
         self.ready.extend([[0.; 2]; TAPS / 2 - 1]);
     }
@@ -133,6 +145,11 @@ impl Playback {
     pub(super) fn wanted(&self) -> Option<u64> {
         let last = self.frames.saturating_sub(1) / PART;
         (self.part()..=last).take(2).find(|&part| !self.has(part))
+    }
+
+    /// Whether it is silent while what it plays next is being read.
+    pub(super) fn waits(&self) -> bool {
+        self.playing && self.at < self.frames as f64 && !self.has_next()
     }
 
     /// Keeps the part `part`, read, and of the others those beside the one it is in.
@@ -163,6 +180,8 @@ impl Playback {
                 self.after += 1;
                 continue;
             };
+            self.given += 1;
+            self.unheard = held.min(self.given) as f64 / f64::from(rate.max(1));
             let [left, right] = sides.map(|side| side * volume);
             match frame {
                 [one] => *one = (left + right) / 2.,
@@ -210,6 +229,19 @@ impl Playback {
         sum.map(|side| side / weights)
     }
 
+    /// The frames it takes at once, 20ms of them, and how far from where it is it looks for those that go on best.
+    fn counts(&self) -> (i64, i64) {
+        let count = i64::from(self.rate / 50).max(1);
+        (count, count / 2)
+    }
+
+    /// Whether what it takes next is read.
+    fn has_next(&self) -> bool {
+        let (count, near) = self.counts();
+        let last = (self.at as u64 + (2 * count + near) as u64).min(self.frames - 1);
+        (self.part()..=last / PART).all(|part| self.has(part))
+    }
+
     /// Takes the next 20ms to be played: none when it ended, or while they are being read.
     ///
     /// At another speed than its own, what goes on from the last ones fades into the frames near where it is now that are
@@ -219,12 +251,10 @@ impl Playback {
             self.at = self.frames as f64;
             return None;
         }
-        let count = i64::from(self.rate / 50).max(1);
-        let near = count / 2;
-        let last = (self.at as u64 + (2 * count + near) as u64).min(self.frames - 1);
-        if !(self.part()..=last / PART).all(|part| self.has(part)) {
+        if !self.has_next() {
             return None;
         }
+        let (count, near) = self.counts();
         let from = if self.speed == 1. {
             self.at = self.follows as f64;
             self.follows
