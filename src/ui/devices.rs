@@ -1991,8 +1991,8 @@ mod dialog_tests {
         }
 
         let (root, cx) = screen(app);
-        let opened: [fn(&mut Root, &DeviceInfo, &mut Context<Root>) -> bool; 2] =
-            [Root::open_device_rename, Root::open_device_revoke];
+        type Open = fn(&mut Root, &DeviceInfo, &mut Context<Root>) -> bool;
+        let opened: [Open; 2] = [Root::open_device_rename, Root::open_device_revoke];
         for open in opened {
             root.update(cx, |root, cx| {
                 let device = root.devices.rows.as_ref().expect("listed")[0].clone();
