@@ -270,12 +270,16 @@ fn specimen(font: &FontRef<'_>, names: &[Option<String>], typed: &str) -> Result
         glyphs: font.outline_glyphs(),
         charmap: font.charmap(),
         shaper: data.shaper(font).build(),
+        stray: GlyphId::NOTDEF,
         units: i32::from(metrics.units_per_em),
         outlines: Vec::new(),
         known: HashMap::new(),
         segments: 0,
         colored: false,
     };
+    if !setter.charmap.has_map() {
+        setter.stray = setter.alone(char::MAX);
+    }
     let mut lines = Vec::new();
     let mut absent: Vec<String> = Vec::new();
     if typed.is_empty() {
@@ -452,6 +456,9 @@ struct Setter<'a> {
     glyphs: OutlineGlyphCollection<'a>,
     charmap: Charmap<'a>,
     shaper: Shaper<'a>,
+    /// What a character that is not in ASCII is set as when the font lacks it, beside the glyph 0: one of its own, where
+    /// only a table for the old Mac tells its glyphs, as harfrust takes the character for the code 0 there.
+    stray: GlyphId,
     units: i32,
     outlines: Vec<Vec<Segment>>,
     /// Where in `outlines` a glyph is.
@@ -463,21 +470,28 @@ struct Setter<'a> {
 impl Setter<'_> {
     /// Whether the font has something to draw `c` as. Its letters can be of no shape, there to choose an icon by its name.
     fn has(&self, c: char) -> bool {
+        // skrifa does not read every table that the text is set by.
         let glyph = if self.charmap.has_map() {
-            self.charmap.map(c)
+            self.charmap.map(c).unwrap_or(GlyphId::NOTDEF)
         } else {
-            // skrifa does not read every table that the text is set by.
-            let mut buffer = UnicodeBuffer::new();
-            buffer.add(c, 0);
-            buffer.guess_segment_properties();
-            let set = self.shaper.shape(buffer, ShapeOptions::new());
-            set.glyph_infos().first().map(|info| GlyphId::new(info.glyph_id))
+            self.alone(c)
         };
-        let glyph = glyph.filter(|&glyph| glyph != GlyphId::NOTDEF);
-        glyph.is_some_and(|glyph| {
-            // One that is broken is told as the line is set.
-            (self.draw(glyph)).map_or(true, |(outline, colored)| !outline.is_empty() || colored)
-        })
+        // One that is broken is told as the line is set.
+        !self.lacks(c, glyph) && (self.draw(glyph)).map_or(true, |(outline, colored)| !outline.is_empty() || colored)
+    }
+
+    /// What `c` is set as with nothing beside it.
+    fn alone(&self, c: char) -> GlyphId {
+        let mut buffer = UnicodeBuffer::new();
+        buffer.add(c, 0);
+        buffer.guess_segment_properties();
+        let set = self.shaper.shape(buffer, ShapeOptions::new());
+        (set.glyph_infos().first()).map_or(GlyphId::NOTDEF, |info| GlyphId::new(info.glyph_id))
+    }
+
+    /// Whether `glyph`, which `c` is set as, stands for a character the font lacks.
+    fn lacks(&self, c: char, glyph: GlyphId) -> bool {
+        glyph == GlyphId::NOTDEF || (glyph == self.stray && !c.is_ascii())
     }
 
     /// The first characters, `most` of them, that `held` holds and that the font has.
@@ -525,10 +539,12 @@ impl Setter<'_> {
                 } else {
                     Wrap::Tight
                 };
-                // The glyph 0 stands for every character the font lacks, and can be drawn as anything, or nothing.
-                let (outline, advance) = match info.glyph_id {
-                    0 => (None, position.x_advance.max(self.units / 2)),
-                    glyph => (Some(self.outline(glyph)?), position.x_advance),
+                let c = text[cluster..].chars().next().unwrap_or_default();
+                // What stands for the characters the font lacks can be drawn as anything, or nothing.
+                let (outline, advance) = if self.lacks(c, GlyphId::new(info.glyph_id)) {
+                    (None, position.x_advance.max(self.units / 2))
+                } else {
+                    (Some(self.outline(info.glyph_id)?), position.x_advance)
                 };
                 glyphs.push(Glyph {
                     outline,
