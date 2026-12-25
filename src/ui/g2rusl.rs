@@ -185,8 +185,6 @@ fn frame(md: &Md, key: &str, card: &Rc<Card>, path: &Path) -> AnyElement {
     let Some(root) = layout::card(&tree) else {
         return div().into_any_element();
     };
-    // Seen again only as what is over the conversation is drawn (`Card::frame`).
-    card.seen.set(false);
     #[cfg(all(test, target_os = "linux"))]
     card.selectors.borrow_mut().clear();
     let path = path.inside(key.to_owned(), Kind::Block);
@@ -336,10 +334,12 @@ fn clock(ui: &Ui) -> AnyElement {
     let (card, root) = (ui.card.clone(), ui.md.cx.weak_entity());
     card.root.replace(Some(root.clone()));
     let id = SharedString::from(format!("{}-g2-clock", ui.key));
+    let shown_at = SharedString::from(format!("{}-g2-shown", ui.key));
     let over = Motion::new(id, Animation::new(STILL), move |_| {
-        let (card, root) = (card.clone(), root.clone());
+        let (card, root, shown_at) = (card.clone(), root.clone(), shown_at.clone());
         canvas(
             move |_, window, cx| {
+                card.show(shown_at, window, cx);
                 card.frame(window, cx);
                 live::look(&card, &root, cx);
             },
@@ -498,7 +498,7 @@ pub(super) fn sent(
     error: Option<&str>,
     cx: &mut Context<Root>,
 ) {
-    let Some(answered) = card::answered(session, sender, error) else {
+    let Some(answered) = card::answered(session, sender, error.map(send::why)) else {
         return;
     };
     if let Some(card) = answered.sent

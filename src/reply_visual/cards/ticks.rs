@@ -35,7 +35,13 @@ pub fn between(low: f64, high: f64, step: f64) -> Vec<f64> {
 
 /// `n` without the noise of its calculation: 0.30000000000000004 is 0.3.
 pub fn tidy(n: f64) -> f64 {
-    let rounded = (n * 1e9).round() / 1e9;
+    // Up to what whole numbers are exact to: a larger one has fewer figures behind its point to be noisy in.
+    const EXACT: f64 = 9_007_199_254_740_992.;
+    let mut ten = 1e9;
+    while ten > 1. && (n * ten).abs() >= EXACT {
+        ten /= 10.;
+    }
+    let rounded = (n * ten).round() / ten;
     // -0 is written "-0".
     if rounded.is_finite() { rounded + 0. } else { n }
 }

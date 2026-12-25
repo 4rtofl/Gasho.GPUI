@@ -11,7 +11,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::super::player::{TICK, turned_on};
 use super::*;
-use crate::ui::Route;
 use crate::ui::sound_output::{DEVICE, Shared, lock};
 
 /// A sound of half a second, whose card tells where it is, and which a square of its drawing turns on too.

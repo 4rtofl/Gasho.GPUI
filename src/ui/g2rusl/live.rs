@@ -31,7 +31,7 @@ pub(super) struct Reading {
     /// Someone looks at it every [`LOOK`].
     looking: Cell<bool>,
     /// When GitHub was asked last, and the request not answered yet.
-    asked_at: Cell<Option<Instant>>,
+    pub(super) asked_at: Cell<Option<Instant>>,
     request: RefCell<Option<String>>,
     /// Why it is not read, said under the card.
     pub(super) trouble: Cell<Option<&'static str>>,
