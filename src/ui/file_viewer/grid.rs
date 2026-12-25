@@ -222,6 +222,7 @@ impl TablePane {
                     .min_w_0()
                     .h(px(TEXT_LINES * LINE_HEIGHT))
                     .scroll_down()
+                    .restrict_scroll_to_axis()
                     .track_scroll(&self.text_scroll)
                     .child(div().debug_selector(|| "file-viewer-picked-text".into()).child(text))
                     .scrollbars()
