@@ -1759,6 +1759,30 @@ mod window {
         assert!(!drawn(cx, "file-viewer"));
     }
 
+    // As in Gasho: what is under the palette closes as well while the key is held.
+    #[test]
+    fn an_image_of_the_conversation_still_closes_by_a_key_held_down() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        root.update(cx, |root, cx| {
+            root.open_attached_image("/repo/shot.png".into(), "shot.png".into(), cx);
+            root.palette = Some(0);
+        });
+        redraw(&root, cx);
+        assert!(drawn(cx, "attached-viewer-stage"));
+        for is_held in [false, true] {
+            assert!(drawn(cx, "attached-viewer-stage"), "held: {is_held}");
+            cx.simulate_event(KeyDownEvent {
+                keystroke: Keystroke::parse("escape").unwrap(),
+                is_held,
+                prefer_character_input: false,
+            });
+            redraw(&root, cx);
+        }
+        assert!(!drawn(cx, "attached-viewer-stage"));
+    }
+
     // The header alone tells of 40000 × 40000 pixels, 6 GB as they are decoded, which this process would hold; and of
     // one 20000 pixels high, which the GPU takes nowhere and nothing would be seen of.
     #[test]
