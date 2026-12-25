@@ -27,7 +27,7 @@ use super::super::tooltip;
 use super::super::{Detail, Root};
 use super::Stage;
 use super::model::Model;
-use super::model::draw::{Frame, View, draw};
+use super::model::draw::{Depths, Frame, View, draw};
 
 /// A model of more triangles is drawn with no more pixels than the window's as it is moved, whatever the screen's.
 const MANY: usize = 100_000;
@@ -76,6 +76,7 @@ impl Drop for Drawing {
 struct Drawn {
     look: Look,
     picture: Arc<RenderImage>,
+    depths: Depths,
     /// The one of the same view that was to take its place, finer or for another box, and took too long to draw, as it
     /// would the next time too.
     undrawn: Option<Look>,
@@ -459,7 +460,8 @@ impl Root {
         };
         let at = at - bounds.center();
         let size = [bounds.size.width.into(), bounds.size.height.into()];
-        let view = (pane.view).zoomed(factor, [at.x.into(), at.y.into()], size, pane.model.half());
+        let depths = pane.drawn.as_ref().map(|drawn| &drawn.depths);
+        let view = (pane.view).zoomed(factor, [at.x.into(), at.y.into()], size, pane.model.half(), depths);
         // The wheel may have turned to the side alone.
         if view != pane.view {
             self.change_viewed_model(cx, |pane| pane.view = view);
@@ -489,9 +491,9 @@ impl Root {
         let asked = unwanted.clone();
         let drawn = cx.background_executor().spawn(async move {
             let Frame { width, height, .. } = look.frame;
-            let pixels = draw(&model, look.view, look.frame, &asked, Instant::now() + LONGEST)?;
+            let (pixels, depths) = draw(&model, look.view, look.frame, &asked, Instant::now() + LONGEST)?;
             let picture = RgbaImage::from_raw(width as u32, height as u32, pixels)?;
-            Some(Arc::new(RenderImage::new([ImageFrame::new(picture)])))
+            Some((Arc::new(RenderImage::new([ImageFrame::new(picture)])), depths))
         });
         let drawing = cx.spawn(async move |this, cx| {
             let drawn = drawn.await;
@@ -507,7 +509,7 @@ impl Root {
     }
 
     /// The picture being drawn is there; none, when it was stopped or could not be drawn.
-    fn viewed_model_drawn(&mut self, look: Look, drawn: Option<Arc<RenderImage>>, cx: &mut Context<Self>) {
+    fn viewed_model_drawn(&mut self, look: Look, drawn: Option<(Arc<RenderImage>, Depths)>, cx: &mut Context<Self>) {
         let Some(pane) = self.viewed_model() else {
             return;
         };
@@ -515,10 +517,11 @@ impl Root {
             return;
         };
         match drawn {
-            Some(picture) => {
+            Some((picture, depths)) => {
                 pane.drawn = Some(Drawn {
                     look,
                     picture,
+                    depths,
                     undrawn: None,
                 });
             }

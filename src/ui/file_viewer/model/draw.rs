@@ -27,6 +27,8 @@ const SHADE: f32 = 0.3;
 const BLACK: f32 = 0.3 * 255.;
 /// How many triangles are drawn before it is looked whether the picture is still wanted.
 const LOOK: usize = 256;
+/// How many pixels across what [`Depths`] tells apart is.
+const CELL: usize = 2;
 /// What hides at least this much hides all, but for rounding.
 const SOLID: f32 = 254.5 / 255.;
 
@@ -97,8 +99,16 @@ impl View {
     }
 
     /// Zoomed by `factor` about `at`, so far to the right of the middle of a box of `size` and down from it. It does not
-    /// get smaller than it fits, nor leaves the box. The model reaches `half` from its middle along each axis.
-    pub(in crate::ui::file_viewer) fn zoomed(self, factor: f32, at: [f32; 2], size: [f32; 2], half: [f32; 3]) -> Self {
+    /// get smaller than it fits, nor leaves the box. The model reaches `half` from its middle along each axis, and is as
+    /// near as `depths` tells of the picture that is there.
+    pub(in crate::ui::file_viewer) fn zoomed(
+        self,
+        factor: f32,
+        at: [f32; 2],
+        size: [f32; 2],
+        half: [f32; 3],
+        depths: Option<&Depths>,
+    ) -> Self {
         let zoom = (self.zoom * factor).clamp(1., MOST_ZOOM);
         if zoom == self.zoom {
             return self;
@@ -106,15 +116,20 @@ impl View {
         let scale = reach(size) * self.zoom;
         let [right, up, near] = self.ways();
         let under: [f32; 3] = from_fn(|axis| self.about[axis] + (right[axis] * at[0] - up[axis] * at[1]) / scale);
-        // What is there is taken to be where the block about the model is met: deeper in it, it would be turned about
-        // what is behind it. Past the block, it is the nearest of it.
-        let (mut from, mut to) = (f32::NEG_INFINITY, f32::INFINITY);
-        for axis in 0..3 {
-            let [a, b] = [-half[axis], half[axis]].map(|end| (end - under[axis]) / near[axis]);
-            from = from.max(a.min(b));
-            to = to.min(a.max(b));
-        }
-        let nearer = if from <= to { to } else { 0. };
+        // It is turned about what is seen there. Where that is not known, it is taken to be where the block about the
+        // model is met: deeper in it, it would be turned about what is behind it. Past the block, it is the nearest of it.
+        let of_block = || {
+            let (mut from, mut to) = (f32::NEG_INFINITY, f32::INFINITY);
+            for axis in 0..3 {
+                let [a, b] = [-half[axis], half[axis]].map(|end| (end - under[axis]) / near[axis]);
+                from = from.max(a.min(b));
+                to = to.min(a.max(b));
+            }
+            if from <= to { to } else { 0. }
+        };
+        let nearer = depths
+            .and_then(|depths| depths.nearer(&self, under))
+            .unwrap_or_else(of_block);
         let there: [f32; 3] = from_fn(|axis| (under[axis] + near[axis] * nearer).clamp(-half[axis], half[axis]));
         // It stays there, as what is in the middle goes toward it.
         let about = from_fn(|axis| {
@@ -168,6 +183,7 @@ impl Frame {
 }
 
 /// Where the points of a model are in the samples of a picture.
+#[derive(Clone, Copy)]
 struct Camera {
     /// The sine and the cosine of each.
     yaw: (f32, f32),
@@ -211,15 +227,44 @@ impl Camera {
     }
 }
 
-/// `model` drawn as `view`: its pixels from the top left, each blue, green, red and how much it hides. None once it is
-/// `unwanted`, or when it is not done by `until`.
+/// How near what is seen in a picture is.
+pub(in crate::ui::file_viewer) struct Depths {
+    camera: Camera,
+    /// How many samples across a cell is, and how many cells a row has.
+    cell: usize,
+    columns: usize,
+    /// The nearest sample of each cell.
+    nearest: Vec<f32>,
+}
+
+impl Depths {
+    /// How much nearer than `place`, in the model, what is seen there is. None where nothing is that hides what is behind
+    /// it, and once `view` is another way than that of the picture.
+    fn nearer(&self, view: &View, place: [f32; 3]) -> Option<f32> {
+        let camera = &self.camera;
+        if (camera.yaw, camera.pitch) != (view.yaw.sin_cos(), view.pitch.sin_cos()) {
+            return None;
+        }
+        let [x, y, near] = camera.sample(place);
+        let [column, row] = [x, y].map(|at| (at / self.cell as f32).floor());
+        if column < 0. || column >= self.columns as f32 || row < 0. {
+            return None;
+        }
+        let nearest = *self.nearest.get(row as usize * self.columns + column as usize)?;
+        // The back of what has one side is not where it is seen: it was put farther than any of the model is.
+        (nearest.abs() <= camera.reach * 2.).then(|| (nearest - near) / camera.reach)
+    }
+}
+
+/// `model` drawn as `view`: its pixels from the top left, each blue, green, red and how much it hides, and how near it is
+/// in them. None once it is `unwanted`, or when it is not done by `until`.
 pub(in crate::ui::file_viewer) fn draw(
     model: &Model,
     view: View,
     frame: Frame,
     unwanted: &AtomicBool,
     until: Instant,
-) -> Option<Vec<u8>> {
+) -> Option<(Vec<u8>, Depths)> {
     let given_up = &|| unwanted.load(Ordering::Relaxed) || Instant::now() >= until;
     // One is left to the window.
     let threads = std::thread::available_parallelism().map_or(1, |all| (all.get() - 1).clamp(1, 8));
@@ -239,12 +284,16 @@ pub(in crate::ui::file_viewer) fn draw(
     let samples = &samples;
     let seen_through = &seen_through(model, camera, samples);
     let mut picture = vec![0; frame.width * frame.height * 4];
-    let rows = frame.height.div_ceil(threads);
+    let columns = frame.width.div_ceil(CELL);
+    let mut nearest = vec![f32::NEG_INFINITY; columns * frame.height.div_ceil(CELL)];
+    // No cell is in two bands.
+    let rows = frame.height.div_ceil(threads).next_multiple_of(CELL);
     let drawn = std::thread::scope(|scope| {
         let bands: Vec<_> = picture
             .chunks_mut(rows * frame.width * 4)
+            .zip(nearest.chunks_mut(rows / CELL * columns))
             .enumerate()
-            .map(|(at, pixels)| {
+            .map(|(at, (pixels, nearest))| {
                 scope.spawn(move || {
                     let mut band = Band::new(
                         frame.width * frame.smooth,
@@ -254,6 +303,7 @@ pub(in crate::ui::file_viewer) fn draw(
                     let drawn = band.draw(model, camera, samples, seen_through, given_up);
                     if drawn {
                         band.average(frame.smooth, pixels);
+                        band.keep_nearest(CELL * frame.smooth, columns, nearest);
                     }
                     drawn
                 })
@@ -267,7 +317,13 @@ pub(in crate::ui::file_viewer) fn draw(
         return None;
     }
     color_beside(&mut picture, frame.width);
-    Some(picture)
+    let depths = Depths {
+        camera: *camera,
+        cell: CELL * frame.smooth,
+        columns,
+        nearest,
+    };
+    Some((picture, depths))
 }
 
 /// Gives a pixel nothing is drawn on the color of one beside it, as it goes on hiding nothing. Of a picture that is shown
@@ -606,6 +662,17 @@ impl Band {
             let [red, green, blue, hides] = sum;
             if let Some(blue_mean) = blue.checked_div(hides) {
                 *pixel = [blue_mean, green / hides, red / hides, hides / samples].map(|channel| channel as u8);
+            }
+        }
+    }
+
+    /// Puts how near the nearest sample of each cell is in `nearest`, a row of which has so many `columns`.
+    fn keep_nearest(&self, cell: usize, columns: usize, nearest: &mut [f32]) {
+        for (rows, cells) in self.nearest.chunks(self.width * cell).zip(nearest.chunks_mut(columns)) {
+            for row in rows.chunks(self.width) {
+                for (samples, nearest) in row.chunks(cell).zip(cells.iter_mut()) {
+                    *nearest = samples.iter().copied().fold(*nearest, f32::max);
+                }
             }
         }
     }
