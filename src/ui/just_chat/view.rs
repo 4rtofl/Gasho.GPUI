@@ -8,12 +8,14 @@
 //! (768px), the list and the right take the whole width in turn, and an arrow at the right's top left goes back to the
 //! list.
 
+use crate::ui::touch::ScrollsDown as _;
 use gasho_gpui::local_time;
 use gasho_gpui::state::agent_name;
 use gpui::Div;
 
 use super::*;
 use crate::ui::focus_ring::{FocusRingExt, Ringed};
+use crate::ui::pages;
 use crate::ui::sidebar;
 use crate::ui::tab_stops::{CHAT_ACTIONS, KeyedExt, LINK_KEYS, Stop, act};
 use crate::ui::window_controls;
@@ -89,6 +91,10 @@ pub(in crate::ui) fn render(root: &Root, live: &Live, window_width: f32, cx: &Co
         match (&state.page, open) {
             // The chat open and the list go on showing while the connection is lost.
             (_, Some((key, chat))) => chat_view(root, live, key, chat, online, narrow, wide, cx),
+            _ if !online && live.list_unread => {
+                let unread = div().debug_selector(|| "chat-list-unread".into());
+                notice_of(unread.child(pages::LIST_UNREAD)).into_any_element()
+            }
             _ if !online => notice("Gasho サーバーへの接続を待っています…"),
             (Page::Chat(key), None) => {
                 let waiting = machine(live, &key.machine)
@@ -196,7 +202,7 @@ fn chat_list(
                 .flex_col()
                 .min_h_0()
                 .flex_1()
-                .overflow_y_scroll()
+                .scroll_down()
                 .track_scroll(&state.list_scroll)
                 .px_2()
                 .pb_2()

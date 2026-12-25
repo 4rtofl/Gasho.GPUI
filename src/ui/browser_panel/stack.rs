@@ -16,6 +16,7 @@ use super::super::anim::{GroupHoverExt, HoverColorsExt};
 use super::super::icons::icon;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::*;
+use super::super::touch::ScrollsDown as _;
 use super::super::{Root, tooltip};
 use super::look::{panel_width, tool};
 use super::{BarMenu, bubble};
@@ -217,7 +218,7 @@ pub(super) fn render(root: &Root, over: bool, cx: &Context<Root>) -> AnyElement 
                     .id("browser-stack-list")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
+                    .scroll_down()
                     .track_scroll(scroll)
                     .child(div().p_2().children(rows).when(empty, |b| {
                         b.child(

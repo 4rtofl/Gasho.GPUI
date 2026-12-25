@@ -11,11 +11,12 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gasho_gpui::browser::comments::{Comment, Stack, images, message};
 use gasho_gpui::browser::{Element, MAX_MARKS, Mark, Rect, Request, same_page, shot};
 use gpui::{Context, Entity, Focusable, ScrollHandle, Window, prelude::*};
+use web_time::Instant;
 
 use super::super::input::{InputEvent, TextInput};
 use super::super::{MAX_INPUT, NotSent, Root, Screen, failed, over_limit};
@@ -124,6 +125,15 @@ impl Root {
     /// How many of them are not sent.
     pub(super) fn comments_kept(&self) -> usize {
         self.stack().map_or(0, |stack| stack.kept().count())
+    }
+
+    /// Whether a comment is in the bubble or in a session's stack, not sent. One on its way, or whose result was lost, is
+    /// with the message it went in ([`Root::sending_inputs`], [`Root::unsent`]).
+    #[cfg(not(target_family = "wasm"))]
+    pub(in crate::ui) fn comments_written(&self, cx: &gpui::App) -> bool {
+        let comments = &self.browser.comments;
+        comments.stacks.values().any(|stack| stack.kept().next().is_some())
+            || (comments.bubble.is_some() && !comments.field.read(cx).text().trim().is_empty())
     }
 
     pub(super) fn can_post_comments(&self) -> bool {

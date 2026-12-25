@@ -33,7 +33,7 @@ mod tests;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gasho_gpui::browser::input::{Button, Pace};
 use gasho_gpui::browser::recent::{self, Recent};
@@ -46,6 +46,7 @@ use gpui::{
     App, Bounds, ClipboardItem, Context, Entity, FocusHandle, Focusable, Pixels, RenderImage, ScrollHandle, Task,
     Window, WindowVisibility, prelude::*,
 };
+use web_time::Instant;
 
 use super::dialogs::{BrowserData, Dialog};
 use super::input::{InputEvent, TextInput};
@@ -55,6 +56,12 @@ use console::Console;
 pub(super) use look::{header_button, render};
 use page::PageInput;
 use pick::Pick;
+
+/// Whether the browser is for this device: not for one used by touch, an iPhone, whose screens have none
+/// (4rtofl/Gasho.Epic#1554). The button is drawn by it, and [`Root::open_panel`] opens the panel by it.
+pub(super) fn offered() -> bool {
+    !super::touch::on()
+}
 
 /// How long the panel's size is to have stayed the same for the page to be laid out in it.
 const SETTLED: Duration = Duration::from_millis(80);

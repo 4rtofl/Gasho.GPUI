@@ -9,6 +9,8 @@ use gpui::{Entity, EntityInputHandler, Modifiers, MouseButton, TestAppContext, V
 use serde_json::{Value, json};
 
 use super::super::tab_stops::session_tests::hub;
+use super::super::touch::set_for_test;
+use super::super::trial;
 use super::tests::{bounds, click, frame, on_page, open, redraw, state, tell, window};
 use super::*;
 
@@ -317,6 +319,59 @@ fn comments_are_kept_in_the_stack_and_sent_together() {
         let key = ("m1".to_owned(), "s1".to_owned());
         assert_eq!(root.pending_inputs[&key].len(), 1);
     });
+}
+
+// The stacks are in memory alone: the app is not updated, which opens it anew, before the person is asked.
+#[test]
+fn a_comment_not_sent_is_seen_before_the_app_is_opened_anew() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, json!({}));
+    let hub = hub(&root, cx, &["browser.open", "browser.element.get", "session.input"]);
+    let seen = |cx: &mut VisualTestContext| root.read_with(cx, |root, cx| root.something_written(cx));
+    page_open(&root, cx, &hub);
+    pick(&root, cx, &hub, "a", (100., 70.));
+    assert!(!seen(cx), "nothing is written yet");
+    cx.simulate_input("一つ目");
+    assert!(seen(cx), "in the bubble");
+    cx.simulate_keystrokes("enter");
+    redraw(&root, cx);
+    assert_eq!(stack(&root, cx), ["一つ目"]);
+    assert!(seen(cx), "in the stack");
+    post_all(&root, cx);
+    let sent = hub();
+    assert!(seen(cx), "on its way");
+    answer(&root, cx, &sent, true);
+    assert!(!seen(cx), "sent");
+}
+
+// The browser is not for an iPhone (4rtofl/Gasho.Epic#1554), nor is any of what goes from its page to the agent: it is
+// all in the panel, which does not open there.
+#[test]
+fn a_device_used_by_touch_has_no_way_to_the_comments() {
+    for touch in [false, true] {
+        set_for_test(touch);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({}));
+        if touch {
+            root.update(cx, |root, cx| root.open_panel(SidePanel::Browser, cx));
+        } else {
+            let hub = hub(&root, cx, &["browser.open"]);
+            page_open(&root, cx, &hub);
+        }
+        // Not even with its stack left open.
+        root.update(cx, |root, cx| root.toggle_stack(cx));
+        redraw(&root, cx);
+        for id in [
+            "browser-comment",
+            "browser-comment-more",
+            "browser-stack",
+            "browser-camera",
+            "browser-console-button",
+        ] {
+            assert_eq!(cx.debug_bounds(id).is_some(), !touch, "{id}");
+        }
+        assert_eq!(root.read_with(cx, |root, _| trial::panel_extra(root)) > 0., !touch);
+    }
 }
 
 // 3

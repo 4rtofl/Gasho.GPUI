@@ -7,6 +7,7 @@
 //! the app keeps of it by itself (the tab shown, a disclosure open, the text typed, a box checked, the option picked)
 //! is the view's [`ViewState`]; what the person does goes to `act` ([`Act`]), which sends the part its `ui-event`.
 
+use crate::ui::touch::ScrollsDown as _;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -184,7 +185,7 @@ impl Drawing<'_> {
             }
             Part::Scroll { max_height, child } => div()
                 .id(self.id("scroll", id))
-                .overflow_y_scroll()
+                .scroll_down()
                 .when_some(*max_height, |b, h| b.max_h(px(h as f32)))
                 .child(self.node(*child))
                 .into_any_element(),

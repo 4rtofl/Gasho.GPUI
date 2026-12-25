@@ -19,13 +19,14 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gasho_gpui::motion::{MotionValue, Spring};
 use gpui::{
     AnyElement, App, Bounds, ContentMask, CursorStyle, ElementId, GlobalElementId, InspectorElementId, LayoutId,
     Pixels, Point, ScrollHandle, Window, point, prelude::*, px, size,
 };
+use web_time::Instant;
 
 /// A press becomes a drag once the pointer has moved this far (px); a shorter move is still a click.
 pub(super) const DRAG_THRESHOLD: f32 = 4.;

@@ -6,13 +6,10 @@
 
 use egpui::SidebarLook;
 use gasho_gpui::browser::AgentState;
-use gasho_gpui::state::{CommandResult, HubToClient, MachineInfo, SessionInfo};
+use gasho_gpui::state::{CommandResult, MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
-use gpui::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, Pixels, Point, ScrollHandle,
-    Window,
-};
+use gpui::{AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, ScrollHandle, Window};
 
 use super::super::dialogs::Menu;
 use super::super::input::TextInput;
@@ -20,8 +17,8 @@ use super::super::plus_menu::PlusItem;
 use super::super::settings::{Settings, item_look};
 use super::super::sidebar::{add_repo, tiles};
 use super::super::{
-    Detail, Live, Root, SidePanel, SidebarState, browser_panel, dialogs, dock_panel, plugin_view, question_bubble,
-    scheduled, week_pace,
+    Detail, Live, Root, SidePanel, SidebarState, browser_panel, dialogs, dock_panel, question_bubble, scheduled,
+    week_pace,
 };
 
 /// The items the trial features add to the open session's 「＋」 after 「ファイルを添付」, each where the working server
@@ -184,45 +181,18 @@ pub(in crate::ui) fn item_look_card(sidebar: &SidebarState, settings: &Settings,
     Some(item_look::card(sidebar, settings, cx))
 }
 
-/// The views of plugins of plugin API 2 (wasm-plugins, 4rtofl/Gasho.Epic#1177), and the app parts that draw them
-/// (`ui/plugin_view.rs`).
-pub(in crate::ui) use plugin_view::Views as PluginViews;
-
-/// The plugins or the working servers changed: the app parts follow.
-pub(in crate::ui) fn plugin_views_changed(root: &mut Root, cx: &mut Context<Root>) {
-    root.plugin_views_changed(cx);
-}
-
-/// What gasho-hub said that is the plugins' views' (their trees, their handlers' answers, what changed of them):
-/// whether it was.
-pub(in crate::ui) fn plugin_view_message(root: &mut Root, message: &HubToClient, cx: &mut Context<Root>) -> bool {
-    root.plugin_view_message(message, cx)
-}
-
-/// The conversation's text picked, let go of at `at`, offers what the plugins add to it there.
-pub(in crate::ui) fn text_picked(root: &mut Root, at: Point<Pixels>, cx: &mut Context<Root>) {
-    root.text_picked(at, cx);
-}
-
-/// A press in the conversation out of the bubble: it goes.
-pub(in crate::ui) fn close_plugin_views(root: &mut Root, cx: &mut Context<Root>) {
-    root.close_plugin_views(cx);
-}
-
-/// The menu of the text picked, or the view open in the bubble, over the conversation.
-pub(in crate::ui) fn plugin_bubble(live: &Live, window: &Window, cx: &mut Context<Root>) -> Option<AnyElement> {
-    plugin_view::bubble(live, window, cx)
-}
-
 /// The button of the session's header that opens the IntegratedBrowser beside the conversation (integrated-browser,
-/// 4rtofl/Gasho.Epic#1554), with a mark while `session`'s agent operates it unseen.
+/// 4rtofl/Gasho.Epic#1554), with a mark while `session`'s agent operates it unseen. None
+/// where there is no browser for this device ([`browser_panel::offered`]).
 pub(in crate::ui) fn browser_button(
     panel: &SidePanel,
     session: &SessionInfo,
     cx: &Context<Root>,
 ) -> Option<AnyElement> {
-    let acting = browser_operated(session).then(|| session.agent());
-    Some(browser_panel::header_button(*panel == SidePanel::Browser, acting, cx).into_any_element())
+    browser_panel::offered().then(|| {
+        let acting = browser_operated(session).then(|| session.agent());
+        browser_panel::header_button(*panel == SidePanel::Browser, acting, cx).into_any_element()
+    })
 }
 
 /// [`browser_button`] beside the button that shows the header, while the header is hidden and `session`'s agent operates
@@ -298,6 +268,12 @@ pub(in crate::ui) fn panel_extra(root: &Root) -> f32 {
     } else {
         0.
     }
+}
+
+/// Whether a comment on a page is written and not sent, in whichever session: they are in memory alone.
+#[cfg(not(target_family = "wasm"))]
+pub(in crate::ui) fn comments_written(root: &Root, cx: &App) -> bool {
+    root.comments_written(cx)
 }
 
 /// Whether the message `request`, sent to the session `key`, was taken (`sent`) is known now; whether it was of

@@ -21,8 +21,11 @@ Gasho.GPUI は、1 つのコミットから 2 つのアプリを組みます（[
 | --- | --- | --- |
 | 名前（窓の題、通知、デスクトップのエントリー、Windows の製品名） | `Gasho` | `Gasho Canary` |
 | 窓の `app_id`（Wayland）・`WM_CLASS`（X11）、デスクトップのエントリーとアイコンの名前 | `gasho-gpui` | `gasho-gpui-canary` |
-| macOS の bundle id（`Gasho Canary.app` の `CFBundleIdentifier` と署名の identifier。tar.gz の裸の `gasho-gpui` の署名の identifier は [#1017](https://github.com/4rtofl/Gasho.Epic/issues/1017) まで `org.4rtofl.gasho-gpui` のまま。Gasho の `.app` はまだ無い） | `org.4rtofl.gasho-gpui` | `org.4rtofl.gasho-gpui-canary` |
+| macOS の bundle id（`.app` の `CFBundleIdentifier` と署名の identifier。`Gasho.app` と `Gasho Canary.app` のもの。tar.gz の裸の `gasho-gpui` の署名の identifier は、どちらも `org.4rtofl.gasho-gpui`） | `org.4rtofl.gasho-gpui` | `org.4rtofl.gasho-gpui-canary` |
 | 設定ファイル（`gasho/` の下） | `gpui.json` | `gpui-canary.json` |
+| 自分の新しいリリースを調べる先（[自己更新](self-update.md)） | `/gpui/stable/latest.json` | `/gpui/latest.json` |
+| リリースのタグ | `gpui-stable-v<版>` | `gpui-v<版>` |
+| 「GPUI アプリのリリースを開く」が開くページ（アプリが Gasho サーバーより古いときと、一覧を読めなかったとき） | タグが `gpui-stable-v<メジャー版>` で始まるリリースの一覧 | `releases/latest` |
 | アイコン | `assets/icon/` | `assets/icon-canary/`（色相を回した仮の絵） |
 
 値は `src/edition.rs` にまとまっています。Windows の exe の名前とアイコンは、`build.rs` が `CARGO_FEATURE_CANARY` を見て選びます。
@@ -56,7 +59,7 @@ trial の機能（gasho-hub の Beta の機能だったもの）は、Gasho Cana
 | add-repo | Canary だけのモジュール（`ui/sidebar/add_repo.rs`） | サイドバーの「リポジトリを追加」のボタンとパネル（登録・clone・読めないリポジトリの登録の解除）と、worktree の行のメニューの「登録を外す…」。「リポジトリの登録」のダイアログは開かない |
 | week-pace | Canary だけのモジュール（`ui/week_pace.rs`） | セッションのフッターの詳しい表示の、週の上限の棒の縦線（今が週のどこか）と「現在：7日中3日目」 |
 | sidebar-tiles | Canary だけのモジュール（`ui/sidebar/tiles.rs`・`ui/settings/item_look.rs`） | サイドバーの上の項目を、アイコンだけのタイルで出す設定（設定 › サイドバーの「サイドバーの項目の表示」）と、そのタイル |
-| integrated-browser | Canary だけのモジュール（`browser`・`ui/browser_panel.rs`・`ui/dialogs/browser_data.rs`）、`asks_for_browser`・定数 `INTEGRATED_BROWSER` | セッションのヘッダーの地球のボタンと、会話の横のパネルに出る、working server で動くブラウザー。ページの要素に付けるコメントと、会話に添付するページの画像と Console、エージェントが操作しているあいだのカーソルと、操作を代わる・返すボタンもここにある。セッションの起動でブラウザーの道具を頼むのは `asks_for_browser`（`session.launch` の `browser`。`canLaunchBrowser` を言う gasho-daemon にだけ送る）、サイトを開く許可のカードは定数 `INTEGRATED_BROWSER` |
+| integrated-browser | Canary だけのモジュール（`browser`・`ui/browser_panel.rs`・`ui/dialogs/browser_data.rs`）、`asks_for_browser`・定数 `INTEGRATED_BROWSER` | セッションのヘッダーの地球のボタンと、会話の横のパネルに出る、working server で動くブラウザー。ページの要素に付けるコメントと、会話に添付するページの画像と Console、エージェントが操作しているあいだのカーソルと、操作を代わる・返すボタンもここにある。指で使う端末（iPhone）には、サイトを開く許可のカードのほかは出さない。セッションの起動でブラウザーの道具を頼むのは `asks_for_browser`（`session.launch` の `browser`。`canLaunchBrowser` を言う gasho-daemon にだけ送る）、サイトを開く許可のカードは定数 `INTEGRATED_BROWSER` |
 | sidebar-items | 定数 `SIDEBAR_ITEMS` | サイドバーの項目の並べ替え・隠す・「その他のツール」 |
 | unified-accounts | 定数 `UNIFIED_ACCOUNTS` | working server ごとにまとめたアカウントの一覧 |
 | prompt-tools | 定数 `PROMPT_TOOLS` | 入力欄のツールのボタン（Ultracode と Fast） |
@@ -68,9 +71,11 @@ trial の機能（gasho-hub の Beta の機能だったもの）は、Gasho Cana
 | qwen-code | 定数 `OTHER_AGENTS`・`offers_agent` | Qwen Code のセッション |
 | chat-attachments | 定数 `CHAT_ATTACHMENTS` | Just Chat の入力欄へのファイルの添付 |
 | ctrl-enter-send | 定数 `CTRL_ENTER_SEND` | 設定の「一般」の「Ctrl+Enter で送信する」 |
+| touch | 定数 `TOUCH` | 指で使う端末（iPhone）で、画面を見えている範囲に収め、長押しでメニューを開き、入力欄に触れたときだけキーボードを出す。改行キーはいつも改行するので、「Ctrl+Enter で送信する」は出さない。指で使う端末でなければ、Canary でも今と同じ |
 | github-ref-cards | 定数 `GITHUB_REF_CARDS` | 返答の Issue・PR の番号のリンクと、ポインターを置くと出るカード |
+| session-stopped-reaction | `stopped_trigger`・`stopped_conditions`・`stopped_event`・定数 `STOPPED_FOLDER` | セッションが質問で止まったとき・ターンを終えたときに動く Reaction の、きっかけ・条件・フォルダー・起動の記録の文。Gasho では「この版の Gasho では読めないきっかけ」になる |
 | cvp-model-label | 定数 `CVP_MODEL_LABEL` | Cyber Verification Program のセッションのモデル名の後ろの「CVP」と、アカウントの一覧の「CVP が有効」 |
-| wasm-plugins | Canary だけのモジュール（`app_part`・`plugin_tree`・`plugin_views`・`ui/plugin_view.rs`・`ui/plugin_tree_view.rs`・`ui/dialogs/plugin_button.rs`。依存の gasho-wasm-host（wasmtime）も feature `canary` だけで入る） | plugin API 2 のプラグインの view（回答の文字を選んだときの吹き出し）と、アプリで動かす app の部分（wasmtime） |
+| wasm-plugins | Canary だけのモジュール（`app_part`・`plugin_tree`・`plugin_views`・`ui/plugin_view.rs`・`ui/plugin_tree_view.rs`・`ui/dialogs/plugin_button.rs`。依存の gasho-wasm-host（wasmtime）も feature `canary` だけで入る） | plugin API 2 のプラグインの view（回答の文字を選んだときの吹き出し）と、アプリで動かす app の部分（wasmtime）。ページで動く Gasho Canary（[web-host.md](web-host.md)）には、wasmtime が無いので入れない |
 
 gasho-daemon は、どちらのアプリにも同じ `can*` を送ります。Gasho が出さないものは、Gasho の側で出しません（Qwen Code は、gasho-daemon が見つければいつも知らせるので、Gasho は一覧から外します）。
 
@@ -81,8 +86,13 @@ cargo build                       # Gasho
 cargo build --features canary     # Gasho Canary
 ```
 
-CI（`ci.yml`）は、`clippy (linux-x64)`・`test (linux-x64)`・`darwin-arm64`・`windows-x64` のそれぞれで、Gasho と Gasho Canary の両方を clippy と test にかけます。チェックの名前は変わりません。試験のうち、片方のアプリだけのものは `#[cfg(feature = "canary")]` か `#[cfg(not(feature = "canary"))]` で分け、同じ窓を 2 つのアプリで描いて違いを確かめる試験は `src/ui/trial/tests.rs` にあります。
+CI は、`ci.yml` の `clippy (linux-x64)`・`test (linux-x64)`・`windows-x64` と、`macos.yml`（main への push で流れる）の `darwin-arm64` のそれぞれで、Gasho と Gasho Canary の両方を clippy と test にかけます。チェックの名前は変わりません。試験のうち、片方のアプリだけのものは `#[cfg(feature = "canary")]` か `#[cfg(not(feature = "canary"))]` で分け、同じ窓を 2 つのアプリで描いて違いを確かめる試験は `src/ui/trial/tests.rs` にあります。
 
 `build.yml` は、Artifact `build-linux-x64`（Gasho）と `build-linux-x64-canary`（Gasho Canary）を作ります。
 
-リリース（`release.yml`）は、2 つのアプリを別々に出す [4rtofl/Gasho.Epic#1017](https://github.com/4rtofl/Gasho.Epic/issues/1017) まで、Gasho Canary を組みます（`GASHO_NATIVE_FEATURES=canary`）。これまでのリリースでは Beta の機能をみなが使えたので、trial の機能を持たない Gasho に替えると、使っていた機能が消えるためです。macOS では、裸の `gasho-gpui` の tar.gz のほかに、`Gasho Canary.app` の zip も出します（`scripts/app.ts`。README の「配り方」）。`.app` を作るのは Gasho Canary だけで、Gasho の `.app` は #1017 で作ります。
+リリースは、アプリごとに別です（README の「リリース」）。
+
+- Gasho Canary：`release.yml` が 15 分ごとに出します（タグ `gpui-v<版>`、`GASHO_NATIVE_FEATURES=canary`）。2 つのアプリに分ける前のリリースでは Beta の機能をみなが使えたので、同じ名前のファイルを Gasho に替えると、使っていた機能が消えます。そのため、これまでのタグとファイルの名前は Gasho Canary が使います
+- Gasho：人が Gasho Canary の版を選び、`stable.yml` で切り出します（タグ `gpui-stable-v<版>`）
+
+macOS では、裸の `gasho-gpui` の tar.gz のほかに、`Gasho Canary.app` か `Gasho.app` の zip も出します（`scripts/app.ts`）。`scripts/check-release.ts` は、もう片方のアプリのものが混じったリリースを通しません。

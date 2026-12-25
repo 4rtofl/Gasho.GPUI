@@ -6,6 +6,7 @@
 //! the IME its text, selection and where to show its window through `gpui::EntityInputHandler`.
 
 use crate::ui::theme::rgb;
+use crate::ui::touch::{ScrollsAcross as _, ScrollsDown as _};
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
 use gasho_gpui::md_looks::{self, LineStyle, Look};
@@ -26,6 +27,8 @@ use super::theme::{
     BACKGROUND, FOREGROUND, MONO, MUTED_FG, RADIUS_LG, RADIUS_MD, RADIUS_XL, RING, SUBTLE_FG, SURFACE, SURFACE_RAISED,
     TwText, alpha, border, border_hover, input_border, with_ring,
 };
+
+mod touch_menu;
 
 pub(super) fn clipboard_images(item: ClipboardItem) -> Vec<Image> {
     item.into_entries()
@@ -215,6 +218,8 @@ pub struct TextInput {
     prompt: bool,
     /// A file editor, with the chosen line wrapping.
     editor_wrap: Option<bool>,
+    /// The room there is for the message, on a device used by touch ([`super::touch::prompt`]).
+    room: Option<Pixels>,
     /// Enter puts in a line break, and Ctrl+Enter (⌘+Enter) sends.
     send_with_modifier: bool,
     /// Enter sends, Shift+Enter (Alt+Enter) puts in a line break, and Ctrl+Enter (⌘+Enter) sends too: gasho-web's
@@ -238,6 +243,11 @@ pub struct TextInput {
     /// Whether a Ctrl+K adds what it deletes to what the one before it kept: nothing but deleting came between them,
     /// as NSTextView's.
     kill_appends: bool,
+    /// Touched since it took the focus or another screen opened: until then, a device used by touch keeps its keyboard
+    /// down ([`super::touch`]).
+    touched: bool,
+    /// Where a long press opened its menu ([`touch_menu`]).
+    touch_menu: Option<super::touch::menu::Opened>,
 }
 
 /// A shaped logical line inside [`Layout`]: painted by GPUI in production, or a faithful GPUI wrap-boundary model in
@@ -880,6 +890,7 @@ impl TextInput {
             masked: false,
             prompt: false,
             editor_wrap: None,
+            room: None,
             send_with_modifier: false,
             enter_sends: false,
             read_only: false,
@@ -890,7 +901,41 @@ impl TextInput {
             focused: false,
             blur: None,
             kill_appends: false,
+            touched: false,
+            touch_menu: None,
         }
+    }
+
+    /// Where it was last drawn: the box of a field of several lines, the text of one of one line.
+    #[cfg(all(test, target_os = "linux", feature = "canary"))]
+    pub(super) fn bounds(&self) -> Option<Bounds<Pixels>> {
+        if self.buffer.is_multiline() {
+            return Some(self.scroll.bounds());
+        }
+        let text = self.last_paint.as_ref()?;
+        Some(Bounds::new(text.origin, size(text.width, text.line_height)))
+    }
+
+    /// Whether a device used by touch has its keyboard up for the field.
+    pub(super) fn typed_in(&self, window: &Window) -> bool {
+        super::touch::on() && self.touched && self.focus.is_focused(window)
+    }
+
+    /// Where it is typed in, drawn at `bounds`: in all of it, but on the cursor's line of a file's editor, which is as
+    /// high as its text.
+    fn typed_at(&self, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+        match &self.layout {
+            Some(layout) if self.editor_wrap.is_some() => {
+                let (at, _) = layout.position_with_row(self.buffer.cursor(), self.visual_line);
+                Bounds::new(layout.origin + at, size(px(1.), layout.line_height))
+            }
+            _ => bounds,
+        }
+    }
+
+    /// Whether a device used by touch has its keyboard up for the field while it has the focus.
+    pub(super) fn set_touched(&mut self, touched: bool) {
+        self.touched = touched;
     }
 
     /// The message box of the session screen: no box of its own; Enter sends, Shift+Enter puts in a line break.
@@ -1368,7 +1413,12 @@ impl TextInput {
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
         let shift = modifiers.shift;
-        let secondary = if mac { modifiers.platform } else { modifiers.control };
+        // An iPhone's keyboard has both ⌘ and Ctrl.
+        let secondary = if mac {
+            modifiers.platform
+        } else {
+            modifiers.control || (super::touch::on() && modifiers.platform)
+        };
         let plain = !modifiers.modified();
         let plain_or_shift = !(Modifiers {
             shift: false,
@@ -1726,6 +1776,17 @@ impl TextInput {
         self.changed(cx);
     }
 
+    pub(super) fn room(&self) -> Option<Pixels> {
+        self.room
+    }
+
+    /// There is `room` for the message now: less than there was, the cursor's line is kept in view.
+    pub(super) fn set_room(&mut self, room: Pixels, cx: &mut Context<Self>) {
+        self.follow_cursor |= self.room.is_none_or(|was| room < was);
+        self.room = Some(room);
+        cx.notify();
+    }
+
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.kill_appends = false;
         let shapes = self.shapes.get_mut();
@@ -1777,7 +1838,9 @@ impl TextInput {
         if self.read_only {
             return;
         }
+        self.touched = true;
         window.focus(&self.focus, cx);
+        super::touch::ask_keyboard(window);
         self.ensure_layout(window);
         self.selecting = true;
         self.selecting_from = None;
@@ -2040,6 +2103,10 @@ impl EntityInputHandler for TextInput {
         let offset = layout.offset(point - layout.origin);
         Some(self.buffer.offset_to_utf16(offset))
     }
+
+    fn accepts_text_input(&self, _: &mut Window, _: &mut Context<Self>) -> bool {
+        self.touched || !super::touch::on()
+    }
 }
 
 impl Render for TextInput {
@@ -2048,10 +2115,16 @@ impl Render for TextInput {
         // Away from the field, every mark of its Markdown is hidden (gasho-web's `view.hasFocus`).
         self.focused = focused;
         if self.blur.is_none() {
-            self.blur = Some(cx.on_blur(&self.focus, window, |_, _, cx| cx.emit(InputEvent::Blur)));
+            self.blur = Some(cx.on_blur(&self.focus, window, |this, _, cx| {
+                this.touched = false;
+                if this.touch_menu.take().is_some() {
+                    cx.notify();
+                }
+                cx.emit(InputEvent::Blur);
+            }));
         }
         let multiline = self.buffer.is_multiline();
-        div()
+        let field = div()
             .id(ElementId::from(("text-input", cx.entity_id().as_u64() as usize)))
             .key_context("TextInput")
             .track_focus(&self.focus)
@@ -2126,7 +2199,8 @@ impl Render for TextInput {
                     .line_height(px(20.))
             })
             .when(self.prompt, |b| {
-                b.px(px(12.))
+                b.debug_selector(|| "message-input".into())
+                    .px(px(12.))
                     .py(px(8.))
                     .border_0()
                     .bg(gpui::transparent_black())
@@ -2134,8 +2208,9 @@ impl Render for TextInput {
                     .line_height(px(24.))
             })
             .when(multiline && self.editor_wrap.is_none(), |b| {
-                b.max_h(px(if self.prompt { PROMPT_MAX_HEIGHT } else { 160. }))
-                    .overflow_y_scroll()
+                let most = px(if self.prompt { PROMPT_MAX_HEIGHT } else { 160. });
+                b.max_h(self.room.map_or(most, |room| room.min(most)))
+                    .scroll_down()
                     .track_scroll(&self.scroll)
             })
             .when(self.comment, |b| {
@@ -2151,10 +2226,21 @@ impl Render for TextInput {
                     .text_size(px(12.5))
                     .line_height(px(20.))
                     .track_scroll(&self.scroll)
-                    .when(!wrap, |b| b.overflow_x_scroll())
+                    .when(!wrap, |b| b.scroll_across())
             })
             .child(TextElement { input: cx.entity() })
-            .into_any_element()
+            .into_any_element();
+        let field = self.held(field, cx);
+        if !self.typed_in(window) {
+            return field;
+        }
+        let input = cx.entity();
+        let focus = self.focus.clone();
+        super::touch::typed(
+            field,
+            move |window, _| focus.is_focused(window),
+            move |bounds, cx| input.read(cx).typed_at(bounds),
+        )
     }
 }
 

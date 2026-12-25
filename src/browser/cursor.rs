@@ -7,9 +7,10 @@
 //! the page is drawn.
 
 use std::f32::consts::PI;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::Deserialize;
+use web_time::Instant;
 
 use super::PageSpace;
 use crate::motion::ease;
