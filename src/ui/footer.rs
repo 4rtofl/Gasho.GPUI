@@ -187,17 +187,17 @@ fn known_usage<'a>(live: &'a Live, machine: &MachineInfo, session: &SessionInfo)
 /// The limits of the session's plan, as the footer and the details show them: of the Claude.ai plan in a session of
 /// Claude Code (`view`), of the plan Codex uses in a session of Codex, and in a session of Antigravity those of its
 /// model's group, as `agy usage` told them of its account (4rtofl/Gasho.Epic#1053).
-struct Limits<'a> {
+pub(super) struct Limits<'a> {
     claude: bool,
     /// When gasho-daemon read Antigravity's, in a session of Antigravity whose account's are read.
     agy_at: Option<f64>,
     known: Option<&'a MachineUsage>,
     view: Option<LimitsView>,
-    rows: Vec<LimitRow>,
+    pub(super) rows: Vec<LimitRow>,
 }
 
 impl<'a> Limits<'a> {
-    fn of(live: &'a Live, machine: &MachineInfo, session: &SessionInfo) -> Self {
+    pub(super) fn of(live: &'a Live, machine: &MachineInfo, session: &SessionInfo) -> Self {
         if reads_agy_usage(machine, session) {
             let known = live
                 .machines
