@@ -1563,6 +1563,25 @@ mod window {
         assert_eq!(at(&root, cx), "viewer:archive-save-1", "it keeps the keys");
     }
 
+    // Space goes on with what was pressed, and does not close the Viewer by the button that had the keys as it opened.
+    #[test]
+    fn what_is_pressed_in_the_list_by_the_mouse_has_the_keys_from_then() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, archive);
+        cx.update(|window, _| window.activate_window());
+        sent(&root, cx, "/repo/a.zip");
+        click(&root, cx, "sent-file-chip");
+        assert_eq!(at(&root, cx), "viewer:close");
+        click(&root, cx, "file-viewer-entry images");
+        assert!(!drawn(cx, "file-viewer-entry shot.png"));
+        press_and_let_go(&root, cx, "space");
+        assert!(drawn(cx, "file-viewer-entry shot.png"), "it is unfolded again");
+        click(&root, cx, "file-viewer-entry-save notes.txt");
+        assert!(cx.did_prompt_for_new_path());
+        assert_eq!(at(&root, cx), "viewer:archive-save-1");
+    }
+
     // Tab goes on while an image is read. The buttons under what is said meanwhile go as the image comes.
     #[test]
     fn an_image_that_comes_takes_the_keys_from_a_button_that_goes() {
@@ -1821,19 +1840,28 @@ mod window {
         let (root, cx) = window(&mut app, &hub, || {
             sh(concat!(
                 r#"cat > /dev/null
-                case $1 in
-                  take) cat '"#,
+                case "$1 $0" in
+                  "take 0") cat '"#,
                 env!("CARGO_MANIFEST_DIR"),
                 r#"/tests/fixtures/archive/shot.png' ;;
-                  *) printf '%s' '{"archive":{"files":1,"size":98,"cut":false,"rows":[
-                    {"name":"shot.jpg","depth":0,"modified":null,"file":{"part":0,"size":98}}]}}' ;;
+                  "take 1") # A BMP of one pixel.
+                    printf 'BM\072\000\000\000\000\000\000\000\066\000\000\000\050\000\000\000'
+                    printf '\001\000\000\000\001\000\000\000\001\000\030\000\000\000\000\000\004\000\000\000'
+                    printf '\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\377\000' ;;
+                  *) printf '%s' '{"archive":{"files":2,"size":156,"cut":false,"rows":[
+                    {"name":"shot.jpg","depth":0,"modified":null,"file":{"part":0,"size":98}},
+                    {"name":"dot.png","depth":0,"modified":null,"file":{"part":1,"size":58}}]}}' ;;
                 esac"#
             ))
         });
         sent(&root, cx, "/repo/a.zip");
         click(&root, cx, "sent-file-chip");
-        click(&root, cx, "file-viewer-entry shot.jpg");
-        assert!(drawn(cx, "attached-viewer-stage"));
+        for image in ["file-viewer-entry shot.jpg", "file-viewer-entry dot.png"] {
+            click(&root, cx, image);
+            assert!(drawn(cx, "attached-viewer-stage"), "{image}");
+            cx.simulate_keystrokes("escape");
+            redraw(&root, cx);
+        }
     }
 
     // The window's dark ground, which fades in as the Viewer opens over the conversation, stays as the image takes the
