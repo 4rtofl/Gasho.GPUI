@@ -5789,6 +5789,8 @@ impl Render for Root {
         self.sync_accounts_focus(window, cx);
         self.sync_history_focus(window, cx);
         self.sync_viewer_focus(window, cx);
+        #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+        self.sync_viewed_sound_focus(window, cx);
         self.focus_opened_dialog(window, cx);
         if let Some(opener) = self.closed_opener() {
             self.focus_back(&opener, window, cx);

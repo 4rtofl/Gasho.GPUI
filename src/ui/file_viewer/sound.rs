@@ -19,7 +19,8 @@ use gpui::{
 
 use super::super::Root;
 use super::super::tab_stops::Stops;
-use super::super::theme::{FOREGROUND, RED_400, TwText, alpha, rgb};
+use super::super::theme::{FOREGROUND, MUTED_FG, RED_400, TwText, alpha, rgb};
+use super::Stage;
 use super::formats::{Contents, Format};
 use super::output::Output;
 use super::playback::{Playback, Shared, lock};
@@ -31,6 +32,8 @@ pub(super) const TICK: Duration = Duration::from_millis(50);
 /// How wide a bar of the waveform is, and how far from the next.
 const BAR: f32 = 2.;
 const BAR_STEP: f32 = 3.;
+/// How many times in a row it is looked at, silent while its next part is read, before that is told.
+const WAITED: usize = 10;
 
 pub(super) struct SoundPane {
     format: &'static Format,
@@ -45,11 +48,16 @@ pub(super) struct SoundPane {
     reading: Option<Reading>,
     /// The part that was to be read as it was last looked at.
     wanted: Option<u64>,
+    /// How many times in a row it was looked at while it waited for its next part.
+    waited: usize,
     /// Why it does not play.
     said: Option<SharedString>,
     focus: FocusHandle,
-    /// Its waveform is being dragged along.
+    /// The keys have not come to it yet since it opened.
+    opened: bool,
+    /// Its waveform, or its volume, is being dragged along.
     held: Rc<Cell<bool>>,
+    volume_held: Rc<Cell<bool>>,
 }
 
 /// What reads a part, which stops as this is dropped.
@@ -90,9 +98,12 @@ impl SoundPane {
             ticking: None,
             reading: None,
             wanted: None,
+            waited: 0,
             said: None,
             focus: cx.focus_handle(),
+            opened: true,
             held: Rc::default(),
+            volume_held: Rc::default(),
         }
     }
 
@@ -139,14 +150,27 @@ impl SoundPane {
             .text_color(FOREGROUND())
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .px_4()
                     .py_6()
-                    .child(seeks(wave, &self.held, &press)),
+                    .child(seeks(wave, &self.held, &press))
+                    // In the room under the waveform, which stays as high.
+                    .when(self.waited > WAITED, |b| {
+                        b.child(
+                            div()
+                                .absolute()
+                                .left_4()
+                                .bottom_1()
+                                .tw_text_xs()
+                                .text_color(MUTED_FG())
+                                .child("読み込み中…"),
+                        )
+                    }),
             )
             .children(self.said.clone().map(said))
-            .child(controls(&played, stops, &press, cx))
+            .child(controls(&played, &self.volume_held, stops, &press, cx))
     }
 }
 
@@ -192,6 +216,25 @@ fn waveform(peaks: Rc<[u8]>, played: f32) -> impl IntoElement {
 }
 
 impl Root {
+    /// Gives the keys to what plays the sound as it opens: the Viewer opened with them on what closes it, which Space
+    /// would press.
+    pub(in crate::ui) fn sync_viewed_sound_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(detail) = self.detail_mut() else {
+            return;
+        };
+        let Some(Stage::Sound(pane)) = detail.file_viewing.open.as_mut().map(|viewer| &mut viewer.stage) else {
+            return;
+        };
+        if pane.opened
+            && let Some(focused) = detail.viewer_stops.focused_id(window)
+        {
+            pane.opened = false;
+            if focused == "close" {
+                window.focus(&detail.viewer_stops.get("play", cx), cx);
+            }
+        }
+    }
+
     fn press_viewed_sound(&mut self, press: Press, cx: &mut Context<Self>) {
         let Some(pane) = self.viewed_sound() else {
             return;
@@ -239,10 +282,12 @@ impl Root {
         let Some(pane) = self.viewed_sound() else {
             return false;
         };
-        let (playing, failed, wanted) = {
+        let (playing, failed, wanted, waits) = {
             let mut playback = lock(&pane.playback);
-            (playback.playing, playback.failed.take(), playback.wanted())
+            let failed = playback.failed.take();
+            (playback.playing, failed, playback.wanted(), playback.waits())
         };
+        pane.waited = if waits { pane.waited + 1 } else { 0 };
         if let Some(why) = failed {
             pane.said = Some(why.into());
         }

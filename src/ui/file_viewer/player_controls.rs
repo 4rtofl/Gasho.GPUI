@@ -10,13 +10,13 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, Div, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, SharedString, Stateful,
-    Window, canvas, div, prelude::*, px,
+    App, Bounds, Div, HitboxBehavior, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    SharedString, Stateful, Window, canvas, div, prelude::*, px,
 };
 
 use super::super::anim::HoverColorsExt;
 use super::super::icons::icon;
-use super::super::range::range;
+use super::super::range::{THUMB, range};
 use super::super::tab_stops::{KeyedExt, Stops};
 use super::super::theme::{FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_LG, SURFACE_RAISED, TwText, border};
 use super::super::tooltip;
@@ -58,17 +58,35 @@ fn clock(seconds: f64) -> String {
     }
 }
 
+/// Where what is played is, and how long it is: one of less than a second in tenths of it.
+fn time(at: f64, length: f64) -> String {
+    let told = |seconds: f64| {
+        if length < 1. {
+            format!("0:00.{}", (seconds * 10.) as u64)
+        } else {
+            clock(seconds)
+        }
+    };
+    format!("{} / {}", told(at), told(length))
+}
+
 /// The row of the controls, each of which the keys come to by `stops`. A press of the mouse on a button leaves the keys
-/// to what is played ([`keys`]).
-pub(super) fn controls(played: &Played, stops: &Stops, press: &OnPress, cx: &App) -> impl IntoElement + use<> {
+/// to what is played ([`keys`]). `volume_held` keeps, between two frames, that the volume is being dragged along.
+pub(super) fn controls(
+    played: &Played,
+    volume_held: &Rc<Cell<bool>>,
+    stops: &Stops,
+    press: &OnPress,
+    cx: &App,
+) -> impl IntoElement + use<> {
     let (name, tip) = if played.playing {
         ("pause", "一時停止")
     } else {
         ("play", "再生")
     };
-    let time = format!("{} / {}", clock(played.at), clock(played.length));
+    let time = time(played.at, played.length);
     let selector = format!("player-time {time}");
-    let (play, play_by_key, volume) = (press.clone(), press.clone(), press.clone());
+    let (play, play_by_key, volume, volume_dragged) = (press.clone(), press.clone(), press.clone(), press.clone());
     div()
         .flex_none()
         .flex()
@@ -109,14 +127,24 @@ pub(super) fn controls(played: &Played, stops: &Stops, press: &OnPress, cx: &App
                 .items_center()
                 .gap_2()
                 .child(icon("volume-2", 16., MUTED_FG()))
-                .child(div().w(px(120.)).flex().child(range(
-                    "player-volume",
-                    &stops.get("volume", cx),
-                    played.volume,
-                    0,
-                    100,
-                    Rc::new(move |to, window, cx| volume(Press::Volume(to), window, cx)),
-                ))),
+                .child(
+                    div()
+                        .relative()
+                        .w(px(120.))
+                        .flex()
+                        .child(range(
+                            "player-volume",
+                            &stops.get("volume", cx),
+                            played.volume,
+                            0,
+                            100,
+                            Rc::new(move |to, window, cx| volume(Press::Volume(to), window, cx)),
+                        ))
+                        .child(dragged(volume_held, move |x, bounds, window, cx| {
+                            let along = share(x - px(THUMB / 2.), bounds.left(), bounds.size.width - px(THUMB));
+                            volume_dragged(Press::Volume((along * 100.).round() as u16), window, cx);
+                        })),
+                ),
         )
         .child(speeds(played.speed, stops, press, cx))
 }
@@ -154,39 +182,67 @@ fn speeds(speed: f64, stops: &Stops, press: &OnPress, cx: &App) -> impl IntoElem
         }))
 }
 
+/// How far `x` is of the way along `width` from `left`, of 1: at the nearest end when it is past it.
+fn share(x: Pixels, left: Pixels, width: Pixels) -> f64 {
+    if width > px(0.) {
+        f64::from((x - left) / width).clamp(0., 1.)
+    } else {
+        0.
+    }
+}
+
+/// Lies over what is pressed and dragged along, and tells `to` where the pointer is from the press on until it is let go,
+/// also outside it, and what it lies over. What else the pointer goes over meanwhile is not moved. `held` keeps, between
+/// two frames, that it is the one pressed.
+fn dragged<To: Fn(Pixels, Bounds<Pixels>, &mut Window, &mut App) + 'static>(
+    held: &Rc<Cell<bool>>,
+    to: To,
+) -> impl IntoElement + use<To> {
+    let [pressed, moved, released] = std::array::from_fn(|_| held.clone());
+    let to = Rc::new(to);
+    let pressed_to = to.clone();
+    canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+        move |bounds, hitbox, window, _| {
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                if phase.bubble() && event.button == MouseButton::Left && hitbox.is_hovered(window) {
+                    pressed.set(true);
+                    pressed_to(event.position.x, bounds, window, cx);
+                }
+            });
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                if !phase.capture() || !moved.get() {
+                    return;
+                }
+                if event.pressed_button == Some(MouseButton::Left) {
+                    cx.stop_propagation();
+                    to(event.position.x, bounds, window, cx);
+                } else {
+                    // It was let go where the window is not told.
+                    moved.set(false);
+                }
+            });
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, _, _| {
+                if phase.capture() && event.button == MouseButton::Left {
+                    released.set(false);
+                }
+            });
+        },
+    )
+    .absolute()
+    .inset_0()
+    .size_full()
+}
+
 /// `surface`, along which what is played goes from its left end to its right one, taking it where it is pressed and
 /// dragged to. `held` keeps, between two frames, that it is the one pressed.
 pub(super) fn seeks(surface: Stateful<Div>, held: &Rc<Cell<bool>>, press: &OnPress) -> Stateful<Div> {
-    let bounds = Rc::new(Cell::new(None::<Bounds<Pixels>>));
-    let drawn = bounds.clone();
     let press = press.clone();
-    let seek = move |x: Pixels, window: &mut Window, cx: &mut App| {
-        if let Some(bounds) = bounds.get().filter(|bounds| bounds.size.width > px(0.)) {
-            let share = f64::from((x - bounds.left()) / bounds.size.width).clamp(0., 1.);
-            press(Press::Seek(share), window, cx);
-        }
-    };
-    let dragged = seek.clone();
-    let [pressed, moved, released, released_out] = std::array::from_fn(|_| held.clone());
     surface
         .cursor_pointer()
-        .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, window, cx| {
-            pressed.set(true);
-            seek(event.position.x, window, cx);
-        })
-        .on_mouse_move(move |event: &MouseMoveEvent, window, cx| {
-            if moved.get() && event.pressed_button == Some(MouseButton::Left) {
-                dragged(event.position.x, window, cx);
-            }
-        })
-        .on_mouse_up(MouseButton::Left, move |_, _, _| released.set(false))
-        .on_mouse_up_out(MouseButton::Left, move |_, _, _| released_out.set(false))
-        .child(
-            canvas(move |bounds, _, _| drawn.set(Some(bounds)), |_, _, _, _| {})
-                .absolute()
-                .inset_0()
-                .size_full(),
-        )
+        .child(dragged(held, move |x, bounds, window, cx| {
+            press(Press::Seek(share(x, bounds.left(), bounds.size.width)), window, cx);
+        }))
 }
 
 /// What the keys do where what is played has them: Space plays and pauses it, ← and → take it back and on.
