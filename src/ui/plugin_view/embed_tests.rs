@@ -1005,6 +1005,7 @@ fn a_view_says_once_that_the_working_server_of_its_session_is_offline() {
                 "entries": [said("a", "assistant", "直しました")]});
             says(&root, page, cx);
             redraw(&root, cx);
+            assert!(written.drew("直しました"));
         }
         for connected in [false, true] {
             written.clear();
@@ -1020,7 +1021,10 @@ fn a_view_says_once_that_the_working_server_of_its_session_is_offline() {
                     "connected: {connected}, read: {read}: {words}"
                 );
             }
-            assert_eq!(written.drew("直しました"), read, "connected: {connected}");
+            // What was read is laid out no more. Its row stays: with the one that says it is offline under it, or with the
+            // one of what is not read over it.
+            let rows = ["talk-row-0", "talk-row-1", "talk-row-2"].map(|row| cx.debug_bounds(row).is_some());
+            assert_eq!(rows, [nodes.len() > 1, read, false], "connected: {connected}");
         }
     }
 }
