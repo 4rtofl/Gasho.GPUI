@@ -4,11 +4,21 @@
 
 //! No wasm-plugins, in Gasho.
 
-use gasho_gpui::state::HubToClient;
-use gpui::{App, Context, Empty, Entity, Pixels, Point, Window};
+use egpui::SidebarLook;
+use gasho_gpui::plugin::{PluginAt, TileSize};
+use gasho_gpui::state::{HubToClient, MachineInfo};
+use gpui::{
+    AnyElement, App, Context, Div, Empty, Entity, FocusHandle, IntoElement, Pixels, Point, SharedString, Window,
+};
 
-use super::super::Root;
+use super::super::dock_panel::Heading;
+use super::super::home::TileOrder;
 use super::super::input::TextInput;
+use super::super::session_tabs::TabSort;
+use super::super::sidebar::items::Item;
+use super::super::sidebar::sorting::SortList;
+use super::super::tab_stops::Stops;
+use super::super::{Live, Root, Route, SidePanel, terminal};
 
 /// No plugin's view of plugin API 2 is drawn, and no app part runs (no wasm-plugins): nothing is kept for them.
 #[derive(Default)]
@@ -42,6 +52,20 @@ pub(in crate::ui) fn plugin_view_message(_: &mut Root, _: &HubToClient, _: &mut 
     false
 }
 
+/// No view shows a conversation: what gasho-hub says of one goes on its way.
+pub(in crate::ui) fn plugin_talk_message(_: &mut Root, _: &HubToClient, _: &mut Context<Root>) -> bool {
+    false
+}
+
+pub(in crate::ui) fn plugin_talks(_: &PluginViews) -> Vec<(String, String)> {
+    Vec::new()
+}
+
+/// No view has a terminal.
+pub(in crate::ui) fn plugin_terminals(_: &Root) -> impl Iterator<Item = (&Entity<terminal::Panel>, &FocusHandle)> {
+    std::iter::empty()
+}
+
 /// The conversation's text picked offers no plugin's view.
 pub(in crate::ui) fn text_picked(_: &mut Root, _: Point<Pixels>, _: &mut Context<Root>) {}
 
@@ -62,6 +86,10 @@ pub(in crate::ui) fn plugin_view_fields(_: &Root) -> impl Iterator<Item = &Entit
     std::iter::empty()
 }
 
+pub(in crate::ui) fn plugin_picked_text(_: &Root, _: &App) -> Option<String> {
+    None
+}
+
 pub(in crate::ui) fn plugin_views_focused(_: &Root, _: &Window, _: &App) -> bool {
     false
 }
@@ -79,3 +107,175 @@ pub(in crate::ui) fn plugin_view_focus_lost(_: &Root, _: &mut Window, _: &mut Co
 }
 
 pub(in crate::ui) fn reveal_in_plugin_views(_: &Root, _: &Window, _: &App) {}
+
+/// No page of a plugin's: no panel beside one, no item in the sidebar, and no view of a plugin's settings.
+pub(in crate::ui) fn plugin_panel_bar(_: &Root, _: &Context<Root>) -> Option<AnyElement> {
+    None
+}
+
+pub(in crate::ui) fn plugin_page_items(_: &Live) -> Vec<Item> {
+    Vec::new()
+}
+
+pub(in crate::ui) fn plugin_settings(_: &Live, _: &Context<Root>) -> Option<AnyElement> {
+    None
+}
+
+pub(in crate::ui) fn plugin_settings_fields(_: &Root) -> impl Iterator<Item = &Entity<TextInput>> {
+    std::iter::empty()
+}
+
+/// A worktree has no plugin's tab: one kept open in it by Gasho Canary is let go.
+pub(in crate::ui) const PLUGIN_TABS: bool = false;
+
+pub(in crate::ui) fn follow_plugin_places(_: &mut Root, _: &mut Context<Root>) {}
+
+pub(in crate::ui) fn focus_plugin_panel(_: &mut Root, _: &mut Window, _: &mut Context<Root>) {}
+
+/// No question is over the detail of a plugin.
+pub(in crate::ui) fn back_to_plugin_detail(_: &mut Root, _: &mut Context<Root>) -> bool {
+    false
+}
+
+/// No panel goes on beside another session.
+pub(in crate::ui) fn panel_carried_to(_: &Root, _: &str) -> Option<SidePanel> {
+    None
+}
+
+/// No button over a session, and no tab of a worktree, is a plugin's.
+pub(in crate::ui) fn plugin_buttons(
+    _: &Live,
+    _: &MachineInfo,
+    _: &SidePanel,
+    _: &Stops,
+    _: &Context<Root>,
+) -> Vec<AnyElement> {
+    Vec::new()
+}
+
+pub(in crate::ui) fn plugin_tabs(_: &Live, _: &TabSort, _before: usize, _: &Context<Root>) -> Vec<AnyElement> {
+    Vec::new()
+}
+
+/// A plugin's panel and tab, which nothing opens here.
+pub(in crate::ui) fn plugin_panel(_: &Root, _: &PluginAt, _alone: bool, _: &Context<Root>) -> AnyElement {
+    Empty.into_any_element()
+}
+
+pub(in crate::ui) fn plugin_panel_heading(_: &Root, at: &PluginAt) -> Heading {
+    Heading {
+        title: at.plugin.clone().into(),
+        subtitle: None,
+        actions: Vec::new(),
+    }
+}
+
+pub(in crate::ui) fn plugin_tab_page(_: &Root, _: &Live, _: &str, _: &str, _: &Context<Root>) -> AnyElement {
+    Empty.into_any_element()
+}
+
+/// The home's tiles are Gasho's own: saved in their order, unless it is the first one.
+pub(in crate::ui) fn saved_tiles(saved: &[String]) -> Vec<String> {
+    saved.to_vec()
+}
+
+pub(in crate::ui) fn tiles_to_save(order: &[&'static str], defaults: &[&'static str], _: &[String]) -> Vec<String> {
+    if order == defaults {
+        return Vec::new();
+    }
+    order.iter().map(|&id| id.to_owned()).collect()
+}
+
+pub(in crate::ui) fn plugin_tiles(
+    _: &Live,
+    _: &TileOrder,
+    _: &Context<Root>,
+) -> Vec<(TileSize, &'static str, AnyElement)> {
+    Vec::new()
+}
+
+pub(in crate::ui) fn tall_home_tile(_: &Live, _: &str) -> bool {
+    false
+}
+
+pub(in crate::ui) fn tab_in_home_tile(_: &Root, _back: bool, _: &mut Window, _: &mut App) -> bool {
+    false
+}
+
+pub(in crate::ui) fn enter_home_tile(_: &Root, _: &FocusHandle, _: &mut Window, _: &mut App) -> bool {
+    false
+}
+
+/// Nothing at the end of a reply or of the conversation.
+#[derive(Default)]
+pub(in crate::ui) struct ConversationEnds;
+
+pub(in crate::ui) fn conversation_ends(_: &Root) -> ConversationEnds {
+    ConversationEnds
+}
+
+pub(in crate::ui) fn reply_card_end(_: &ConversationEnds, _: &App) -> Option<Div> {
+    None
+}
+
+pub(in crate::ui) fn conversation_end(_: &ConversationEnds, _: &App) -> Option<Div> {
+    None
+}
+
+/// The sidebar lists the worktrees, and no plugin's categories of the sessions in their place.
+pub(in crate::ui) fn plugin_list_title(_: &Root, _: &Live, _: &SidebarLook, _: &Context<Root>) -> Option<AnyElement> {
+    None
+}
+
+pub(in crate::ui) fn plugin_list_rows(_: &Root, _: &Live, _: &SidebarLook, _: &Context<Root>) -> Option<AnyElement> {
+    None
+}
+
+pub(in crate::ui) fn plugin_row_id(_: &Root, _: &Live) -> Option<SharedString> {
+    None
+}
+
+pub(in crate::ui) fn plugin_list_ids(_: &Root, _: &SortList) -> Option<Vec<String>> {
+    None
+}
+
+pub(in crate::ui) fn reorder_plugin_list(
+    _: &mut Root,
+    _: &SortList,
+    next: Vec<String>,
+    _: &mut Context<Root>,
+) -> Option<Vec<String>> {
+    Some(next)
+}
+
+pub(in crate::ui) fn fold_plugin_category(_: &mut Root, _: &str, _: &mut Context<Root>) -> bool {
+    false
+}
+
+pub(in crate::ui) fn hold_plugin_list(_: &mut Root, _on: bool) {}
+
+pub(in crate::ui) fn plugin_list_made(_: &Root, _: &Live) -> Option<u64> {
+    None
+}
+
+pub(in crate::ui) fn plugin_list_notice(_: &Root, _: &Live) -> Option<SharedString> {
+    None
+}
+
+pub(in crate::ui) fn session_from(_: &Root, _: &Live, _step: isize) -> Option<Option<(String, String)>> {
+    None
+}
+
+/// A session removed goes to the tab beside it.
+pub(in crate::ui) fn route_after_removal(_: &Root, _machine: &str, _session_id: &str) -> Option<Route> {
+    None
+}
+
+/// The tabs over a session are those of all the sessions of its worktree, with the 「＋」 that starts one there.
+pub(in crate::ui) fn hides_session_tabs(_: &Live) -> bool {
+    false
+}
+
+pub(in crate::ui) fn no_session(_: &Live, _: Option<&MachineInfo>, _: &TabSort, _: &Context<Root>) -> Vec<AnyElement> {
+    vec![super::NO_SESSION.into_any_element()]
+}

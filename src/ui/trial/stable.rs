@@ -74,7 +74,7 @@ pub(in crate::ui) const REGISTER_HINT: &str =
     "絞り込みのメニューの「リポジトリを登録・解除…」から、このフォルダーを登録できます。";
 
 /// The button beside the worktrees' title that brings a repository in: it clones one from GitHub.
-pub(in crate::ui) fn repo_button(root: &Root, _: &Live, _ordered: bool, cx: &Context<Root>) -> AnyElement {
+pub(in crate::ui) fn repo_button(root: &Root, _: &Live, _beside: usize, cx: &Context<Root>) -> AnyElement {
     let state = &root.sidebar;
     sidebar::section_button("repo-clone", "book-open", false, false)
         .debug_selector(|| "repo-clone".into())

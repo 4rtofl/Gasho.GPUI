@@ -8,10 +8,10 @@
 //! plugin's web part and daemon part are not run by this app (4rtofl/Gasho.GPUI#53).
 
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use serde::de::{MapAccess, Visitor};
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
 use crate::palette::fold;
@@ -33,15 +33,30 @@ pub fn api_supported(api: &str) -> bool {
     }
 }
 
-/// Built-in screens share a specific API contract with their daemon plugin.
-pub fn installed_builtin<'a>(infos: &'a [PluginInfo], id: &str, api: &str) -> Result<&'a PluginInfo, &'a str> {
+/// The plugin `id`, installed, turned on and usable; or why it is not.
+pub fn usable<'a>(infos: &'a [PluginInfo], id: &str) -> Result<&'a PluginInfo, &'a str> {
+    let info = turned_on(infos, id)?;
+    match &info.error {
+        Some(error) => Err(error),
+        None => Ok(info),
+    }
+}
+
+fn turned_on<'a>(infos: &'a [PluginInfo], id: &str) -> Result<&'a PluginInfo, &'a str> {
     let info = infos
         .iter()
         .find(|info| info.id == id)
         .ok_or("プラグインがインストールされていません。")?;
-    if !info.enabled {
-        return Err("プラグインが無効です。");
+    if info.enabled {
+        Ok(info)
+    } else {
+        Err("プラグインが無効です。")
     }
+}
+
+/// Built-in screens share a specific API contract with their daemon plugin.
+pub fn installed_builtin<'a>(infos: &'a [PluginInfo], id: &str, api: &str) -> Result<&'a PluginInfo, &'a str> {
+    let info = turned_on(infos, id)?;
     if info.manifest.api != api || !api_supported(api) {
         return Err("このバージョンのプラグイン API に対応していません。");
     }
@@ -126,6 +141,59 @@ pub struct Contribution {
     /// The parts that draw it, in the order an app tries them; none: the part its place belongs to.
     #[serde(default)]
     pub parts: Option<Vec<PartKind>>,
+    /// Where its daemon part draws it, of a page, a page's panel, a plugin's settings or a tile of the home; none: as
+    /// [`OnMachines::Pick`].
+    #[serde(default)]
+    pub machines: Option<OnMachines>,
+    /// The tile of the home it comes after, of a tile (`homeTile`); none: at the end.
+    #[serde(default)]
+    pub after: Option<String>,
+    /// How large a tile of the home is.
+    #[serde(default)]
+    pub size: TileSize,
+    /// A tile of the home two rows high.
+    #[serde(default)]
+    pub tall: bool,
+    /// While a list of the sessions (`sessionCategories`) shows, the tabs over a session leave out the others of its
+    /// worktree.
+    #[serde(default, rename = "hideSessionTabs")]
+    pub hide_session_tabs: bool,
+}
+
+/// How large a tile of the home is: how many of the grid's columns it takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TileSize {
+    /// A number's.
+    Stat,
+    Medium,
+    Large,
+    /// So is one of a size a newer Gasho has.
+    #[default]
+    #[serde(other)]
+    Small,
+}
+
+/// The working servers a view of no working server's is drawn on, by its daemon part.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OnMachines {
+    /// Each that runs the part, one view under another.
+    Each,
+    /// One of them, which the person picks; so is a way a newer Gasho has.
+    #[serde(other)]
+    Pick,
+}
+
+/// A view of a plugin that is a place of the screen of its own (the panel beside a session, a tab of a worktree): the
+/// contribution `id` of `plugin`, opened with `params`. Kept in the history of the places gone through and in
+/// [`crate::config::Sidebar`]; only Gasho Canary goes to one (the trial feature wasm-plugins).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginAt {
+    pub plugin: String,
+    pub id: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub params: BTreeMap<String, String>,
 }
 
 /// The parts of plugin API 2 of a plugin (gasho-plugin.json `wasm`, `PluginWasmSpec`).

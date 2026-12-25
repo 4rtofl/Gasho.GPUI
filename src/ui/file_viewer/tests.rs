@@ -1787,7 +1787,7 @@ mod window {
             first_mouse: false,
         });
         cx.simulate_mouse_up(word, MouseButton::Left, Modifiers::none());
-        assert!(root.read_with(cx, |root, _| root.picked_text()).is_some());
+        assert!(root.read_with(cx, |root, cx| root.picked_text(cx)).is_some());
 
         root.update(cx, |root, cx| {
             root.open_file_viewer(format!("{ATTACHED}notes.txt"), "notes.txt".into(), None, cx);
