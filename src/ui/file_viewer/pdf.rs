@@ -9,6 +9,7 @@ use std::sync::{Arc, LazyLock};
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_interpret::font::{FallbackFontQuery, FontData, FontQuery};
 use hayro::hayro_interpret::util::TransformExt;
+use hayro::hayro_syntax::object::dict::keys::USER_UNIT;
 use hayro::hayro_syntax::page::Page;
 use hayro::hayro_syntax::{DecryptionError, LoadPdfError, Pdf};
 use hayro::kurbo::Affine;
@@ -37,6 +38,12 @@ pub(super) fn open(bytes: Vec<u8>) -> Result<Pdf, String> {
     Err(why.to_owned())
 }
 
+/// How many points one of `page`'s units is: more than one on a sheet of over 14,400 of them.
+fn unit(page: &Page<'_>) -> f32 {
+    let unit = page.raw().get::<f32>(USER_UNIT);
+    unit.filter(|unit| unit.is_finite() && *unit > 0.).unwrap_or(1.)
+}
+
 pub(super) fn sizes(pdf: &Pdf) -> Vec<PageSize> {
     // A broken page's can be no number, or none a page has.
     let side = |points: f32| {
@@ -51,8 +58,8 @@ pub(super) fn sizes(pdf: &Pdf) -> Vec<PageSize> {
         .map(|page| {
             let (width, height) = page.render_dimensions();
             PageSize {
-                width: side(width),
-                height: side(height),
+                width: side(width * unit(page)),
+                height: side(height * unit(page)),
             }
         })
         .collect()
@@ -88,7 +95,7 @@ impl<'a> Drawing<'a> {
         let mut context = RenderContext::new(side(part.width), side(part.height));
         if let Some(page) = self.pages.get(part.page) {
             let transform = Affine::translate((-f64::from(part.x), -f64::from(part.y)))
-                * Affine::scale(f64::from(part.scale))
+                * Affine::scale(f64::from(part.scale * unit(page)))
                 * page.initial_transform(true).to_kurbo();
             // A picture enlarged is smooth, as a page scanned at a low resolution is read.
             let settings = RenderSettings {
