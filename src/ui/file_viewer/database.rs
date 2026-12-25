@@ -120,18 +120,16 @@ impl DatabasePane {
             left.update(cx, |left, _| left.leave());
         }
         self.shown = table;
-        let panes = || self.panes.iter().enumerate();
-        let kept: usize = panes()
-            .filter_map(|(_, pane)| pane.as_ref())
-            .map(|pane| pane.read(cx).size())
-            .sum();
+        let kept: usize = (self.panes.iter().flatten()).map(|pane| pane.read(cx).size()).sum();
         if kept > MAX_KEPT {
-            for pane in panes()
-                .filter(|(i, _)| *i != table)
-                .filter_map(|(_, pane)| pane.as_ref())
-            {
+            let others = self.panes.iter().enumerate().filter(|(i, _)| *i != table);
+            for pane in others.filter_map(|(_, pane)| pane.as_ref()) {
                 pane.update(cx, |pane, _| pane.let_go());
             }
+        }
+        // Rows that could not be read are read again, also as the table is picked while it is shown.
+        if let Some(pane) = self.table() {
+            pane.update(cx, |pane, cx| pane.try_again(cx));
         }
         if let Some(DatabaseTable {
             rows: Some(rows),

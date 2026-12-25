@@ -12,8 +12,9 @@ use std::process::Command;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
-use gpui::{Context, Point, SharedString, point, px};
+use gpui::{Context, Point, SharedString, Task, point, px};
 
 use super::super::formats::Contents;
 use super::super::reader::{self, Failure};
@@ -28,6 +29,8 @@ const AHEAD: usize = 300;
 /// The most the rows that are read take together, in bytes: past it, only those read last are kept. The parts in view
 /// and beside it, two at most, take less.
 const MAX_KEPT: usize = 192 * 1024 * 1024;
+/// How long a part is read for before one in view is read in its place, once it is in view no more.
+const LONG: Duration = Duration::from_millis(300);
 const CUT: &str = "大きい値があるので、表示していない行があります。";
 
 /// Starts what reads the part of this number, from 0, of the rows put in this order.
@@ -39,16 +42,31 @@ pub(super) struct Parts {
     /// The file.
     bytes: Arc<Vec<u8>>,
     /// One part is read at a time.
-    reading: Option<Reading>,
+    reading: Option<ReadingPart>,
     /// Another order was asked for since the rows there are were read: they are read anew in it, from the first.
     anew: bool,
     /// Where the cell picked is, its text and whether that is said in place of a value, once its row was let go of.
     picked: Option<((usize, usize), String, bool)>,
-    /// Why some of the rows are not shown.
-    pub(super) said: Option<SharedString>,
+    /// Some of the rows are too large to be shown.
+    cut: bool,
+    /// Why some of the rows could not be read.
+    unread: Option<SharedString>,
+}
+
+struct ReadingPart {
+    part: usize,
+    /// It is read for longer than [`LONG`], which `_long` tells.
+    long: bool,
+    _long: Task<()>,
+    _reading: Reading,
 }
 
 impl Parts {
+    /// Why some of the rows are not shown.
+    pub(super) fn said(&self) -> Option<SharedString> {
+        self.unread.clone().or_else(|| self.cut.then(|| CUT.into()))
+    }
+
     /// The cell `picked`, whose row was let go of.
     pub(super) fn let_go_of(&self, picked: &Merged) -> Option<Cell<'_>> {
         let (_, text, said) = (self.picked.as_ref()).filter(|(at, ..)| *at == (picked.top, picked.left))?;
@@ -91,6 +109,7 @@ impl TablePane {
         read: ReadPart,
         keys: Keys,
     ) -> Self {
+        let heading = heading.with_columns(kinds.len());
         Self {
             places: Rc::new(Places::of(&heading, count, &kinds)),
             rows: Rows::Read(Rc::default()),
@@ -101,7 +120,8 @@ impl TablePane {
                 reading: None,
                 anew: false,
                 picked: None,
-                said: None,
+                cut: false,
+                unread: None,
             }),
             // No other is read whole, and the rows are put into this one while nothing else has it.
             latest: Arc::default(),
@@ -125,11 +145,22 @@ impl TablePane {
             return;
         };
         parts.picked = Some(kept);
+        parts.unread = None;
         Rc::make_mut(shown).0.clear();
         Arc::make_mut(&mut self.table).keep_heading();
         // They are of other rows from now on.
         self.drawn.spans.borrow_mut().clear();
         *self.drawn.picked.borrow_mut() = None;
+    }
+
+    /// The rows that could not be read are read again once they are in view.
+    pub(in crate::ui::file_viewer) fn try_again(&mut self, cx: &mut Context<Self>) {
+        if let (Rows::Read(shown), Some(parts)) = (&mut self.rows, &mut self.parts)
+            && parts.unread.take().is_some()
+        {
+            Rc::make_mut(shown).0.retain(|_, rows| !rows.is_empty());
+            cx.notify();
+        }
     }
 
     /// Reads the rows in the order asked for now: false of a table that is not read a part at a time.
@@ -147,11 +178,13 @@ impl TablePane {
         let (Rows::Read(read), Some(parts)) = (&self.rows, &self.parts) else {
             return;
         };
-        if parts.reading.is_some() {
+        if parts.anew {
+            if parts.reading.is_none() {
+                self.read_part(0, cx);
+            }
             return;
         }
-        if parts.anew {
-            self.read_part(0, cx);
+        if parts.reading.as_ref().is_some_and(|reading| !reading.long) {
             return;
         }
         let top = -f64::from(self.scroll.offset().y);
@@ -159,7 +192,13 @@ impl TablePane {
         let height = f64::from(self.scroll.bounds().size.height).max(1.);
         let view = self.places.rows_between(top, top + height);
         let near = view.start.saturating_sub(AHEAD)..(view.end + AHEAD).min(self.places.rows);
-        if let Some(part) = read.unread(view).or_else(|| read.unread(near)) {
+        let part = if let Some(reading) = &parts.reading {
+            let near = near.start / PART..near.end.div_ceil(PART);
+            read.unread(view).filter(|_| !near.contains(&reading.part))
+        } else {
+            read.unread(view).or_else(|| read.unread(near))
+        };
+        if let Some(part) = part {
             self.read_part(part, cx);
         }
     }
@@ -177,7 +216,23 @@ impl TablePane {
             let read = read.await;
             this.update(cx, |this, cx| this.part_read(part, read, cx)).ok();
         });
-        parts.reading = Some(Reading { stop, _task: task });
+        let long = cx.background_executor().timer(LONG);
+        let long = cx.spawn(async move |this, cx| {
+            long.await;
+            this.update(cx, |this, cx| {
+                if let Some(reading) = this.parts.as_mut().and_then(|parts| parts.reading.as_mut()) {
+                    reading.long = true;
+                    cx.notify();
+                }
+            })
+            .ok();
+        });
+        parts.reading = Some(ReadingPart {
+            part,
+            long: false,
+            _long: long,
+            _reading: Reading { stop, _task: task },
+        });
     }
 
     fn part_read(&mut self, part: usize, read: Result<Contents, Failure>, cx: &mut Context<Self>) {
@@ -186,11 +241,8 @@ impl TablePane {
         };
         parts.reading = None;
         let anew = std::mem::take(&mut parts.anew);
-        let (rows, said) = match read {
-            Ok(Contents::Rows(rows)) => {
-                let said = rows.is_cut().then(|| CUT.into());
-                (rows, said)
-            }
+        let (rows, unread) = match read {
+            Ok(Contents::Rows(rows)) => (rows, None),
             Ok(Contents::Refused(why)) => (Table::default(), Some(why.into())),
             Ok(_) | Err(_) => (Table::default(), Some(UNREAD.into())),
         };
@@ -202,16 +254,19 @@ impl TablePane {
         };
         if anew {
             // Until now, the rows were those of the order before.
-            parts.said = None;
+            parts.cut = false;
             parts.picked = None;
             self.picked.0 = 0;
             self.text_scroll.set_offset(Point::default());
             self.scroll.set_offset(point(self.scroll.offset().x, px(0.)));
             self.drawn.left.set(0.);
         }
+        parts.cut |= rows.is_cut();
+        if unread.is_some() {
+            parts.unread = unread;
+        }
         let rows = Arc::make_mut(&mut self.table).append(rows);
         Rc::make_mut(shown).0.insert(part, rows);
-        parts.said = said.or(parts.said.take());
         let places = Places::of(&self.table, self.places.rows, &self.kinds);
         let offset = self.scroll.offset();
         let left = places.kept_from(&self.places, -f32::from(offset.x));
@@ -226,6 +281,8 @@ mod tests {
     #[cfg(target_os = "linux")]
     use gpui::AppContext as _;
 
+    #[cfg(target_os = "linux")]
+    use super::super::ROW_HEIGHT;
     use super::*;
 
     #[test]

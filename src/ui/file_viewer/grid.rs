@@ -510,7 +510,7 @@ impl Render for TablePane {
         }
         self.on_heading = on_heading;
         let cut = match &self.parts {
-            Some(parts) => parts.said.clone(),
+            Some(parts) => parts.said(),
             None => self.table.is_cut().then(|| {
                 let rows = with_commas(self.table.row_count());
                 let within = if self.table.is_cut_in_row() { "の途中" } else { "" };
