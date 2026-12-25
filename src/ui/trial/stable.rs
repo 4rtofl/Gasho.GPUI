@@ -4,22 +4,25 @@
 
 //! Gasho's side of [`super`]: none of the trial features.
 
+use std::collections::BTreeMap;
+
 use egpui::SidebarLook;
-use gasho_gpui::state::{HubToClient, MachineInfo, SessionInfo};
+use gasho_gpui::config::Config;
+use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
+use gasho_gpui::state::{MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, Pixels, Point, ScrollHandle,
-    Size, StatefulInteractiveElement, Window,
+    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, ScrollHandle,
+    StatefulInteractiveElement, Window,
 };
 
 use super::super::dialogs::Menu;
 use super::super::input::TextInput;
 use super::super::plus_menu::PlusItem;
-use super::super::settings::Settings;
+use super::super::settings::{Page, Settings};
 use super::super::tab_stops::{KeyedExt, act};
 use super::super::{Detail, Live, Root, SidebarState, sidebar, tooltip};
-use super::OpenFile;
 
 /// The open session's 「＋」 has no items beyond 「ファイルを添付」: the box keeps its attach button.
 pub(in crate::ui) fn plus_items(_live: &Live) -> Vec<PlusItem> {
@@ -132,41 +135,32 @@ pub(in crate::ui) fn limit_reset(_: &LimitRow, _now: f64, reset: Div) -> Div {
     reset
 }
 
-/// Only an image opens over the whole window (no file-viewer): the chip of another file does what it did…
-pub(in crate::ui) fn opens_file(_path: &str, _name: &str) -> Option<OpenFile> {
+/// The window opens in the colors of the theme plugin enabled last (no theme-setting), whatever `gpui.json` says was
+/// picked…
+pub(in crate::ui) fn theme_at_start(saved: Option<&Config>) -> BTreeMap<String, String> {
+    saved.map(|c| c.theme.clone()).unwrap_or_default()
+}
+
+/// …and is drawn in those of the one enabled among `plugins`.
+pub(in crate::ui) fn theme_in_use(_: &Root, plugins: &[PluginInfo]) -> BTreeMap<String, String> {
+    super::super::theme::of_plugins(plugins)
+}
+
+/// 設定 › 表示 has no themes to pick from.
+pub(in crate::ui) fn theme_card(_: &Page, _: &Context<Root>) -> Option<Div> {
     None
 }
 
-pub(in crate::ui) fn viewing_file(_: &Detail) -> bool {
-    false
-}
+pub(in crate::ui) const THEME_WORDS: &str = "";
 
-pub(in crate::ui) fn file_text_focused(_: &Detail, _: &Window) -> bool {
-    false
-}
-
-pub(in crate::ui) fn close_file(_: &mut Detail) {}
-
-pub(in crate::ui) fn close_inner_file(_: &mut Detail) -> bool {
-    false
-}
-
-pub(in crate::ui) fn file_viewer(
-    _: &Root,
-    _online: bool,
-    _window: Size<Pixels>,
-    _: &Context<Root>,
-) -> Option<AnyElement> {
-    None
-}
-
-/// …and the file panel says why it does not show one, and no more.
-pub(in crate::ui) fn panel_file_asked(_: &mut Root, _path: &str) {}
-
-pub(in crate::ui) fn panel_file_read(_: &mut Root, _path: &str, _shown: bool, _: &mut Context<Root>) {}
-
-pub(in crate::ui) fn panel_file_button(_: &Detail, _path: &str, _: &Context<Root>) -> Option<AnyElement> {
-    None
+/// What the card of the plugin `entry` says of it on the plugins screen, `status` making it with the note on it.
+pub(in crate::ui) fn plugin_status(
+    entry: &PluginEntry,
+    plugins: &[PluginInfo],
+    status: impl FnOnce(Option<&str>) -> Vec<(String, Tone)>,
+) -> Vec<(String, Tone)> {
+    let note = entry.info.and_then(|info| plugin::plugin_note(plugins, info));
+    status(note.as_deref())
 }
 
 /// The sidebar's items are rows with their names (no sidebar-tiles), whatever `gpui.json` says…
@@ -195,38 +189,5 @@ pub(in crate::ui) fn tab_item_tiles(_: &Root, _back: bool, _: &mut Window, _: &m
 pub(in crate::ui) const ITEM_LOOK: bool = false;
 
 pub(in crate::ui) fn item_look_card(_: &SidebarState, _: &Settings, _: &Context<Root>) -> Option<Div> {
-    None
-}
-
-/// No plugin's view of plugin API 2 is drawn, and no app part runs (no wasm-plugins): nothing is kept for them.
-#[derive(Default)]
-pub(in crate::ui) struct PluginViews {
-    _none: (),
-}
-
-impl PluginViews {
-    /// No app part waits for an answer of gasho-hub's.
-    pub(in crate::ui) fn answer(&self, _: &HubToClient) -> bool {
-        false
-    }
-
-    pub(in crate::ui) fn connection_lost(&self) {}
-}
-
-/// The plugins or the working servers changed: no app part follows them.
-pub(in crate::ui) fn plugin_views_changed(_: &mut Root, _: &mut Context<Root>) {}
-
-/// What gasho-hub says of plugins' views is none of this app's, which asks for none: it goes on its way.
-pub(in crate::ui) fn plugin_view_message(_: &mut Root, _: &HubToClient, _: &mut Context<Root>) -> bool {
-    false
-}
-
-/// The conversation's text picked offers no plugin's view.
-pub(in crate::ui) fn text_picked(_: &mut Root, _: Point<Pixels>, _: &mut Context<Root>) {}
-
-pub(in crate::ui) fn close_plugin_views(_: &mut Root, _: &mut Context<Root>) {}
-
-/// Nothing over the conversation.
-pub(in crate::ui) fn plugin_bubble(_: &Live, _: &Window, _: &mut Context<Root>) -> Option<AnyElement> {
     None
 }

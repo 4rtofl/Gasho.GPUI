@@ -29,6 +29,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use gasho_gpui::attachment::remote_file_name;
 use gasho_gpui::config::Device;
 use gasho_gpui::file_text::{format_bytes, is_markdown};
+use gasho_gpui::http::block_on;
 use gasho_gpui::hub;
 use gasho_gpui::image_view::is_previewed_image;
 use gpui::{AnyElement, Context, FontWeight, Pixels, SharedString, Size, Task, Window, div, prelude::*, px, rgba};
@@ -41,7 +42,9 @@ use self::text::TextPane;
 use super::anim::HoverColorsExt;
 use super::dock_panel::panel_button;
 use super::files_panel::view_options;
+use super::tab_stops::act;
 use super::theme::{MUTED_FG, RADIUS_XL, RED_400, SURFACE, TwText, border, rgb};
+use super::touch::ScrollsDown as _;
 use super::{Detail, Root, Screen, SidePanel, enter, icons::icon, tooltip};
 
 /// What writes the file to the path it is given, once it is moved to a thread of its own.
@@ -55,6 +58,11 @@ const NOT_SHOWN: &str = "この形式の中身は表示できません。";
 /// Reads a file and ends the process, when the app was started for that rather than to show its window (`reader.rs`).
 pub(crate) fn read_if_asked() {
     reader::run_if_asked();
+}
+
+/// Takes away the files saved before for other apps to open and no longer used, while the app starts.
+pub(crate) fn clear_unused_files() {
+    std::thread::spawn(|| local::sweep(&std::env::temp_dir(), std::time::SystemTime::now()));
 }
 
 /// What the open session has of the Viewer.
@@ -155,7 +163,7 @@ fn contents(command: Command, bytes: Vec<u8>, stop: &AtomicBool) -> Result<(Cont
         .map_err(|failure| failure.said().to_owned())
 }
 
-/// A file on a working server, read through gasho-hub.
+/// A file on a working server, read through gasho-hub, on the thread that asks: not the window's.
 struct Remote {
     server: String,
     device: Device,
@@ -166,18 +174,18 @@ struct Remote {
 
 impl Remote {
     fn size(&self) -> Result<u64, hub::Error> {
-        hub::media_size(
+        block_on(hub::media_size(
             &hub::agent(),
             &self.server,
             &self.device,
             &self.machine,
             &self.session_id,
             &self.path,
-        )
+        ))
     }
 
     fn read(&self, max_bytes: u64, stop: &AtomicBool) -> Result<Vec<u8>, hub::Error> {
-        hub::fetch_media_until(
+        block_on(hub::fetch_media_until(
             &hub::download_agent(),
             &self.server,
             &self.device,
@@ -186,12 +194,12 @@ impl Remote {
             &self.path,
             max_bytes as usize,
             stop,
-        )
+        ))
         .map(|media| media.bytes)
     }
 
     fn save(&self, to: &Path) -> Result<u64, hub::Error> {
-        hub::download_media(
+        block_on(hub::download_media(
             &hub::download_agent(),
             &self.server,
             &self.device,
@@ -199,7 +207,7 @@ impl Remote {
             &self.session_id,
             &self.path,
             to,
-        )
+        ))
     }
 }
 
@@ -552,12 +560,24 @@ pub(super) fn panel_file_button(detail: &Detail, path: &str, cx: &Context<Root>)
 
 /// The Viewer over the whole window, as an image opens (`attached_image.rs`): the file's name and the close button above
 /// the box of what is in it (70 % of the window high), and under it the file's kind and size, and what can be done with
-/// it. `window`: the window's size, which the box and the margins follow.
+/// it. The keys come to its buttons as to the image's. `window`: the window's size, which the box and the margins follow.
 pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Context<Root>) -> Option<AnyElement> {
     let detail = root.detail_ref()?;
     let viewer = detail.file_viewing.open.as_ref()?;
     // gasho-web's `sm:`, from 640px on: wider margins.
     let wide = window.width >= px(640.);
+    let close = div()
+        .id("file-viewer-close")
+        .debug_selector(|| "file-viewer-close".into())
+        .tooltip(tooltip::text_on_viewer("閉じる（Esc）"))
+        .size(px(36.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .cursor_pointer()
+        .hover_now(|b| b.bg(rgba(0xffffff1a)))
+        .child(icon("x", 20., rgba(0xffffffd9)));
     let shown = div()
         .flex_1()
         .min_h_0()
@@ -584,19 +604,10 @@ pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Conte
                         .child(SharedString::from(viewer.name.clone())),
                 )
                 .child(
-                    div()
-                        .id("file-viewer-close")
-                        .debug_selector(|| "file-viewer-close".into())
-                        .tooltip(tooltip::text_on_viewer("閉じる（Esc）"))
-                        .size(px(36.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded_full()
-                        .cursor_pointer()
-                        .hover_now(|b| b.bg(rgba(0xffffff1a)))
-                        .child(icon("x", 20., rgba(0xffffffd9)))
-                        .on_click(cx.listener(|this, _, _, cx| this.close_viewer(cx))),
+                    (detail.viewer_stops.stop("close", cx))
+                        .button(close, Some(act(cx, |this, _, cx| this.close_viewer(cx))))
+                        // `focus-visible:ring-white/60`, as the image's.
+                        .ring_color(rgba(0xffffff99)),
                 ),
         )
         .child(
@@ -604,7 +615,7 @@ pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Conte
                 .id("file-viewer-body")
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
+                .scroll_down()
                 .px(px(if wide { 16. } else { 8. }))
                 .pb(px(if wide { 16. } else { 8. }))
                 .child(
@@ -669,6 +680,8 @@ fn render_stage(
     };
     let selector = format!("file-viewer-said {said}");
     stage
+        // As under a text: the conversation, seen through the window's dark, would run into the words.
+        .bg(SURFACE())
         .items_center()
         .justify_center()
         .gap_3()
@@ -694,9 +707,10 @@ fn render_info(
     let text = matches!(viewer.stage, Stage::Text(_));
     let facts = viewer.facts();
     let selector = format!("file-viewer-facts {facts}");
+    // A button waiting for what it was pressed for does nothing more and keeps the keys, as the image's 「保存」 does.
     let can_open = online && !viewer.opening;
     let open = viewer.opens_elsewhere().then(|| {
-        panel_button("file-viewer-open-elsewhere", can_open)
+        let button = panel_button("file-viewer-open-elsewhere", can_open)
             .debug_selector(|| "file-viewer-open-elsewhere".into())
             .tooltip(tooltip::text_on_viewer(
                 "この端末に読み取り専用で保存して、OS が決めているアプリで開く",
@@ -706,10 +720,11 @@ fn render_info(
                 "開いています…"
             } else {
                 "別のアプリで開く"
-            })
-            .when(can_open, |b| {
-                b.on_click(cx.listener(|this, _, _, cx| this.open_viewed_file_elsewhere(cx)))
-            })
+            });
+        let press = act(cx, |this, _, cx| this.open_viewed_file_elsewhere(cx));
+        (detail.viewer_stops.stop("open-elsewhere", cx))
+            .button(button, online.then_some(press))
+            .button_outline()
     });
     let saving = detail.saving_file.is_some();
     let can_save = online && !saving;
@@ -717,10 +732,15 @@ fn render_info(
         .debug_selector(|| "file-viewer-save".into())
         .tooltip(tooltip::text_on_viewer("この端末に保存する"))
         .child(icon("download", 14., MUTED_FG()))
-        .child(if saving { "保存中…" } else { "保存" })
-        .when(can_save, |b| {
-            b.on_click(cx.listener(|this, _, _, cx| this.save_viewed_file(cx)))
-        });
+        .child(if saving { "保存中…" } else { "保存" });
+    let press = act(cx, move |this, _, cx| {
+        if !saving {
+            this.save_viewed_file(cx);
+        }
+    });
+    let save = (detail.viewer_stops.stop("save", cx))
+        .button(save, online.then_some(press))
+        .button_outline();
     div()
         .flex()
         .flex_wrap()
