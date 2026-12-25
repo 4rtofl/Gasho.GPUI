@@ -907,7 +907,11 @@ fn entry(uuid: &str, text: &str) -> TranscriptEntry {
         uuid: uuid.into(),
         ts: None,
         role: TranscriptRole::User,
-        blocks: vec![TranscriptBlock::Text { text: text.into() }].into(),
+        blocks: vec![TranscriptBlock::Text {
+            text: text.into(),
+            html: vec![],
+        }]
+        .into(),
         interrupted: false,
         is_sidechain: false,
         compaction: None,
@@ -1016,7 +1020,10 @@ fn an_unknown_role_is_unknown_and_reads_the_rest() {
     assert_eq!(entries[0].role, TranscriptRole::Unknown);
     assert_eq!(
         entries[0].blocks.as_ref(),
-        vec![TranscriptBlock::Text { text: "x".into() }]
+        vec![TranscriptBlock::Text {
+            text: "x".into(),
+            html: vec![]
+        }]
     );
     // One without its blocks cannot be drawn (gasho-web's `readableEntries`).
     assert!(entries[1].unreadable && entries[1].blocks.is_empty());

@@ -427,3 +427,30 @@ fn a_message_of_comments_is_as_it_is_written_in_gasho() {
     assert_eq!(drawn(cx, "user-said"), cfg!(not(feature = "canary")));
     assert_eq!(drawn(cx, "comment-sent-0"), cfg!(feature = "canary"));
 }
+
+/// A ticket of HTML in a reply (html-in-reply): Gasho shows it as it is written, whatever gasho-daemon can do, and Gasho
+/// Canary its card.
+#[test]
+fn a_ticket_of_html_is_as_it_is_written_in_gasho() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    let machine = json!({"type": "machine", "machine": {
+        "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.99.0", "canHtml": true, "canLaunchHtml": true,
+        "sessions": [{"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle", "startedAt": 1}]
+    }});
+    let machine = ws::Event::Message(serde_json::from_value(machine).expect("a machine"));
+    root.update(cx, |root, cx| {
+        root.ws_event(machine, cx);
+        let entry = json!({"uuid": "a", "role": "assistant", "blocks": [{"type": "text",
+            "text": "[html:k3v9x0q27mwd]", "html": [{"ticket": "k3v9x0q27mwd", "path": "a.html", "pages": []}]}]});
+        let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+        transcript.loaded = true;
+        transcript.entries = vec![serde_json::from_value(entry).expect("an entry")];
+        transcript.revision += 1;
+        root.parts.conversation.update(cx, |_, cx| cx.notify());
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_eq!(drawn(cx, "html-card"), cfg!(feature = "canary"));
+    assert!(!drawn(cx, "html-panel"));
+}
