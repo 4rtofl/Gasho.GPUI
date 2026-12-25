@@ -2321,9 +2321,12 @@ mod window {
         });
         sent(&root, cx, "/repo/a.ipynb");
         click(&root, cx, "sent-file-chip");
-        let (first, last) = ("notebook-cell 1 code", "notebook-cell 200 code");
-        assert!(drawn(cx, first));
-        assert!(!drawn(cx, last));
+        // The last is drawn too, for Tab to go to it.
+        let [first, far, last] = [
+            "notebook-cell 1 code",
+            "notebook-cell 100 code",
+            "notebook-cell 200 code",
+        ];
         let stage = cx.debug_bounds("file-viewer-stage").expect("the box is drawn");
         let mut scroll = |by: f32| {
             cx.simulate_event(ScrollEvent {
@@ -2332,8 +2335,10 @@ mod window {
                 ..Default::default()
             });
             redraw(&root, cx);
+            assert!(!drawn(cx, far), "{by}");
             [first, last].map(|cell| cx.debug_bounds(cell).is_some_and(|cell| stage.intersects(&cell)))
         };
+        assert_eq!(scroll(0.), [true, false]);
         assert_eq!(scroll(-1_000_000.), [false, true], "to the end");
         assert_eq!(scroll(1_000_000.), [true, false], "and back");
     }
@@ -2389,13 +2394,13 @@ mod window {
         (root, cx)
     }
 
-    /// Two presses there, which pick a word.
-    fn press_twice(root: &Entity<Root>, cx: &mut VisualTestContext, at: Point<Pixels>) {
+    /// The last of so many presses there: two pick a word, and three a paragraph.
+    fn press(root: &Entity<Root>, cx: &mut VisualTestContext, at: Point<Pixels>, clicks: usize) {
         cx.simulate_event(MouseDownEvent {
             button: MouseButton::Left,
             position: at,
             modifiers: Modifiers::none(),
-            click_count: 2,
+            click_count: clicks,
             first_mouse: false,
         });
         cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
@@ -2448,7 +2453,7 @@ mod window {
                 read_in_panel(&root, cx, "a.ipynb", &words());
             }
             for (at, word) in first_words(cx) {
-                press_twice(&root, cx, at);
+                press(&root, cx, at, 2);
                 assert_eq!(copied(cx).as_deref(), Some(word), "{place}");
             }
             // Across the Markdown, the code and what is over it.
@@ -2464,6 +2469,87 @@ mod window {
                 "{place}: {across:?}"
             );
         }
+    }
+
+    // What is pressed is picked up to the text after it, which may be far under a long result.
+    #[test]
+    fn the_code_pressed_is_picked_without_that_of_the_cells_after_it() {
+        let hub = hub(&[("a.ipynb", "{}")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = notebook_open(&mut app, &hub, || {
+            let long = printed(&"1\n".repeat(200));
+            let cells = ["gamma", "delta", "omega"].map(|source| code(Some(1), source, long.clone()));
+            reads(notebook::read, &cells_of(&cells))
+        });
+        let [first, last] = [1, 3].map(|n| cell(cx, n, "code").expect("Tab goes to it from anywhere"));
+        let code = cx.debug_bounds("code-scroll").expect("that of the last");
+        let y = first.top() + (code.center().y - last.top());
+        press(&root, cx, point(code.left() + px(17.), y), 3);
+        assert_eq!(copied(cx).as_deref().map(str::trim), Some("gamma"));
+        press(&root, cx, point(code.right() - px(20.), y), 2);
+        let after = copied(cx).unwrap_or_default();
+        assert!(!after.contains("delta") && !after.contains("omega"), "{after:?}");
+    }
+
+    // A wheel, or End, may go far at once: to a text drawn only then, with those between not drawn yet.
+    #[test]
+    fn all_that_a_drag_was_scrolled_over_is_copied() {
+        let hub = hub(&[("a.ipynb", "{}")]);
+        let mut app = TestAppContext::single();
+        let (_root, cx) = notebook_open(&mut app, &hub, || {
+            let cells: Vec<_> = (1..=100).map(|n| markdown(&format!("word{n}"))).collect();
+            reads(notebook::read, &cells_of(&cells))
+        });
+        let first = cell(cx, 1, "markdown").expect("it is drawn");
+        let from = point(first.left() + px(53.), first.top() + px(10.));
+        let to = cx.debug_bounds("notebook").expect("the notebook is drawn").center();
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+        cx.simulate_event(ScrollEvent {
+            position: to,
+            delta: ScrollDelta::Pixels(point(px(0.), px(-1_000_000.))),
+            ..Default::default()
+        });
+        let picked = copied(cx).expect("a text");
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        let words: Vec<usize> = (picked.lines())
+            .filter_map(|line| line.strip_prefix("word")?.parse().ok())
+            .collect();
+        assert!(words.len() > 60, "{picked:?}");
+        assert!(words.iter().copied().eq(1..=words.len()), "{picked:?}");
+    }
+
+    // Only what is near the view is drawn, and gpui forgets how far a box is scrolled that is not.
+    #[test]
+    fn a_wide_table_scrolled_far_from_is_as_far_across_as_it_was() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        let row: String = (10..90).map(|n| format!("| c{n} ")).collect();
+        let mut cells = vec![markdown(&format!("{row}|\n{}|\n{row}|", "|---".repeat(80)))];
+        cells.extend((1..=30).map(|n| code(Some(n), "x", printed("1\n2\n3\n"))));
+        read_in_panel(&root, cx, "a.ipynb", &cells_of(&cells));
+        let table = cell(cx, 1, "markdown").expect("it is drawn");
+        let at = point(table.left() + px(200.), table.top() + px(16.));
+        let there = |cx: &mut VisualTestContext| {
+            press(&root, cx, at, 3);
+            copied(cx).expect("the text of a cell")
+        };
+        let first = there(cx);
+        cx.simulate_event(ScrollEvent {
+            position: at,
+            delta: ScrollDelta::Pixels(point(px(-600.), px(0.))),
+            ..Default::default()
+        });
+        redraw(&root, cx);
+        let across = there(cx);
+        assert_ne!(across, first);
+        wheel(&root, cx, "panel-file-view", -1_000_000.);
+        // What is picked is always drawn: nothing of the table is any more.
+        click(&root, cx, "notebook-output 31.1 text: 1");
+        assert_eq!(cell(cx, 1, "markdown"), None);
+        wheel(&root, cx, "panel-file-view", 1_000_000.);
+        assert_eq!(there(cx), across);
     }
 
     // Of what code wrote, all of that alone: it may be long, and what the person means to take from the notebook.
@@ -2612,6 +2698,15 @@ mod window {
         let [at, last] = tops(cx);
         assert_eq!(at, panel, "the notebook alone, to its end");
         assert!(last < first - 100.);
+        // A mouse's turns by lines, which are as high as gpui takes them to be.
+        wheel(&root, cx, view, 2.);
+        cx.simulate_event(ScrollEvent {
+            position: cx.debug_bounds(view).expect("the notebook is drawn").center(),
+            delta: ScrollDelta::Lines(point(0., -3.)),
+            ..Default::default()
+        });
+        redraw(&root, cx);
+        assert_eq!(tops(cx), [panel, last], "the notebook alone, the last of it");
         wheel(&root, cx, view, -100.);
         let [at, last] = tops(cx);
         assert!(at < panel, "from its end on, the panel");
@@ -2691,24 +2786,39 @@ mod window {
             code(None, "", output)
         };
         let small = base64_encode(&bmp(80, 40));
+        // Attached to a cell, it is in base64 whatever it is.
+        let svg =
+            br#"<svg xmlns="http://www.w3.org/2000/svg" width="90" height="60"><rect width="9" height="9"/></svg>"#;
+        let attached = json!({
+            "cell_type": "markdown", "metadata": {}, "source": "![a](attachment:a.svg)",
+            "attachments": {"a.svg": {"image/svg+xml": base64_encode(svg)}},
+        });
+        // All of its frames are decoded at once, each 16,000px square whatever is drawn in it.
+        let frame = b"\x2c\0\0\0\0\x01\0\x01\0\x80\0\0\0\xff\xff\xff\x02\x02\x4c\x01\0";
+        let gif = [&b"GIF89a\x80\x3e\x80\x3e\0\0\0"[..], frame, frame, b"\x3b"].concat();
         let cells = cells_of(&[
             picture("image/png", &small, json!({})),
             picture("image/bmp", &small, json!({"width": 100})),
             picture("image/bmp", &base64_encode(&bmp(20_000, 1)), json!({})),
             picture("image/png", "AAAA", json!({})),
+            attached,
+            picture("image/gif", &base64_encode(&gif), json!({})),
         ]);
         read_in_panel(&root, cx, "a.ipynb", &cells);
         for (part, height) in [
             ("notebook-output 1.1 picture", 40.),
             ("notebook-output 2.1 picture", 50.),
+            ("notebook-output 5.1 picture", 60.),
         ] {
             let drawn = cx.debug_bounds(part).unwrap_or_else(|| panic!("{part} is drawn"));
             assert!((f32::from(drawn.size.height) - height).abs() < 1., "{part}: {drawn:?}");
         }
-        assert!(drawn(
-            cx,
-            "notebook-output 3.1 said: 画像が大きすぎるので、表示できません。"
-        ));
+        for part in [
+            "notebook-output 3.1 said: 画像が大きすぎるので、表示できません。",
+            "notebook-output 6.1 said: 画像が大きすぎるので、表示できません。",
+        ] {
+            assert!(drawn(cx, part), "{part}");
+        }
         assert!(drawn(cx, "notebook-output 4.1 said: 画像を表示できませんでした。"));
     }
 

@@ -330,6 +330,8 @@ fn control_characters_are_never_a_text() {
         ("\u{1b}[38;5;28mdef\u{1b}[39m", "def"),
         ("\u{1b}[?25l\u{1b}[2K\u{1b}[1Aa\u{1b}(B", "a"),
         ("\u{1b}]8;;https://example.test\u{1b}\\link\u{1b}]8;;\u{7}", "link"),
+        // Pictures, of terminals that draw them.
+        ("a\u{1b}Pq#0~~\u{1b}\\b\u{1b}_Gf=100;AAAA\u{1b}\\c", "abc"),
         ("a\u{7}\u{7f}b", "ab"),
         ("cut\u{1b}[3", "cut"),
         ("cut\u{1b}", "cut"),
@@ -458,6 +460,17 @@ fn what_is_too_long_to_be_drawn_is_left_out_and_said_so() {
         read.cells[0].outputs,
         [picture("image/png", &figure, Some((640., 480.)))]
     );
+    // Nor is one left out because there is too much code.
+    let figure = png(640, 480) + &"A".repeat(MAX_BYTES / PART_OF_ALL);
+    let output = json!({"output_type": "display_data", "data": {"image/png": figure}});
+    let mut cells = vec![json!({"cell_type": "code", "source": "plot()", "outputs": [output]})];
+    cells.extend(vec![cell(&"a".repeat(MAX_TEXT / PART_OF_ALL)); PART_OF_ALL + 1]);
+    let read = notebook(&json!({"cells": cells}).to_string());
+    assert_eq!(read.left_out, 2);
+    assert_eq!(
+        read.cells[0].outputs,
+        [picture("image/png", &figure, Some((640., 480.)))]
+    );
 }
 
 /// What is read is sent on as a JSON, of which the app takes a part only (`reader.rs`).
@@ -508,11 +521,12 @@ fn what_is_no_notebook_is_its_text_and_why() {
             "{text}"
         );
     }
-    let large = format!("{{{}", " ".repeat(MAX_TEXT));
-    assert_eq!(
-        read(large.into()),
-        Contents::Refused("JSON の文法が間違っています（1 行目）。テキストで表示できるのは、1MB までです。".into())
-    );
+    for large in [format!("{{{}", " ".repeat(MAX_TEXT)), " ".repeat(MAX_TEXT + 1)] {
+        assert_eq!(
+            read(large.into()),
+            Contents::Refused("JSON の文法が間違っています（1 行目）。テキストで表示できるのは、1MB までです。".into())
+        );
+    }
     assert_eq!(read(Vec::new()), Contents::Text(String::new()));
     assert_eq!(read(b"PK\x03\x04\x00".to_vec()), Contents::Unknown);
 }

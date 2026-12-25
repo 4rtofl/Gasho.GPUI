@@ -1072,6 +1072,23 @@ mod tests {
         assert_eq!(parts_between(&[], 0., 100.), 0..0);
     }
 
+    // Condition 3.
+    #[test]
+    fn the_colors_of_a_result_are_on_the_characters_they_are_of() {
+        let written = super::super::ansi::read("ab\n\u{1b}[31mあc\u{1b}[0md\u{1b}[1me\nf\n");
+        let lines = ShownLines::new(Tone::Plain, written);
+        let pieces = |i: usize| -> Vec<_> {
+            let line = lines.line(i).expect("the line is there");
+            (line.pieces.into_iter())
+                .map(|piece| (piece.range, piece.style.color, piece.style.font_weight))
+                .collect()
+        };
+        assert!(pieces(0).is_empty());
+        let (red, bold) = (Some(Hsla::from(rgb(RED_400))), Some(FontWeight::SEMIBOLD));
+        assert_eq!(pieces(1), [(0..4, red, None), (5..6, None, bold)]);
+        assert_eq!(pieces(2), [(0..1, None, bold)]);
+    }
+
     // A text made for a white ground, or for a black one, as by Rich and by the errors of IPython.
     #[test]
     fn any_color_of_a_text_is_read_on_a_dark_ground_and_on_a_light_one() {
