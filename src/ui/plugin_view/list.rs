@@ -11,18 +11,24 @@
 //! that tree says where it is.
 
 use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::time::Duration;
 
 use gasho_gpui::config::{PluginList, ShownList};
+use gasho_gpui::plugin::PluginInfo;
 use gasho_gpui::plugin_views::{self, Renders, ViewKey, ViewOpen};
 use gasho_gpui::session_list::{self, Category, Mode, PLACE, Said};
 use gasho_gpui::state::{ClientToHub, HubToClient, display_name};
 use gasho_gpui::worktree::{self, grouping::Held};
-use gpui::Context;
+use gpui::{Context, Task};
 use serde_json::{Map, Value};
 
 use super::super::{Live, Root, Route, Screen};
 use super::{EVENT_WAIT, NO_ANSWER, TREE_WAIT};
+
+/// How long a hub part has to start before the worktrees are listed, as gasho-web waits.
+const START_WAIT: Duration = Duration::from_secs(15);
 
 /// Whose list is asked for: as one of these changes, it is asked for anew.
 #[derive(Clone, PartialEq)]
@@ -85,6 +91,9 @@ pub(in crate::ui) struct SessionList {
     moves: Vec<Move>,
     /// The categories as they showed when the list was held.
     held: Option<Vec<Held>>,
+    /// The plugins whose hub part has not started, each until it is `late`.
+    starting: HashMap<String, Task<()>>,
+    late: HashSet<String>,
     /// The tabs over a session leave out the others of its worktree, as [`Root`] was drawn last.
     hides_tabs: Cell<bool>,
     shown: RefCell<Option<(Inputs, Rc<Shown>)>>,
@@ -95,10 +104,9 @@ impl SessionList {
         self.hides_tabs.get()
     }
 
-    /// Why the list of `plugin` could not be shown, if it is the one asked for.
-    pub(in crate::ui) fn trouble(&self, plugin: &str) -> Option<&str> {
-        let said = self.said.as_ref().filter(|said| said.plugin == plugin)?;
-        said.tree.as_ref().err().map(String::as_str)
+    /// Why the list of `plugin`, one of `plugins`, cannot be shown.
+    pub(in crate::ui) fn trouble(&self, plugins: &[PluginInfo], plugin: &str) -> Option<String> {
+        session_list::trouble(plugins, self.said.as_ref(), &self.late, plugin)
     }
 
     /// What was asked for has no answer to come.
@@ -116,6 +124,7 @@ impl Root {
             &live.machines.plugins,
             live.plugin_views.list.said.as_ref(),
             self.sidebar.plugin_lists.shown.as_ref(),
+            &live.plugin_views.list.late,
         )
     }
 
@@ -249,7 +258,31 @@ impl Root {
             list.of = of;
             self.ask_session_list(cx);
         }
+        self.wait_for_hub_parts(cx);
         self.remember_session_list();
+    }
+
+    /// The hub parts that have not started are waited for, from when they were first told of so.
+    fn wait_for_hub_parts(&mut self, cx: &mut Context<Self>) {
+        let Some(live) = self.live_mut() else { return };
+        let starting = session_list::starting(&live.machines.plugins);
+        let list = &mut live.plugin_views.list;
+        list.starting.retain(|id, _| starting.contains(id));
+        list.late.retain(|id| starting.contains(id));
+        for id in starting {
+            list.starting.entry(id.clone()).or_insert_with(|| {
+                cx.spawn(async move |root, cx| {
+                    cx.background_executor().timer(START_WAIT).await;
+                    root.update(cx, |root, cx| {
+                        if let Some(live) = root.live_mut() {
+                            live.plugin_views.list.late.insert(id);
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+                })
+            });
+        }
     }
 
     /// Keeps which plugin's list shows, for the next start of the app, or that none does any more.

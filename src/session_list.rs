@@ -351,10 +351,46 @@ pub fn source(plugins: &[PluginInfo]) -> Option<(&PluginInfo, &Contribution)> {
         .min_by(|(a, _), (b, _)| worktree::by_name(a.name(), b.name()))
 }
 
+/// The plugins with a list whose hub part stands as `state`.
+fn hub_parts(plugins: &[PluginInfo], state: PluginDaemonState) -> impl Iterator<Item = &PluginInfo> {
+    plugins
+        .iter()
+        .filter(move |info| contribution(info).is_some() && (info.hub.as_ref()).is_some_and(|hub| hub.state == state))
+}
+
+/// The ids of the plugins with a list whose hub part has not started yet.
+pub fn starting(plugins: &[PluginInfo]) -> HashSet<String> {
+    hub_parts(plugins, PluginDaemonState::Stopped)
+        .map(|info| info.id.clone())
+        .collect()
+}
+
+/// Why the list of the plugin `id` cannot be shown: what it `said`, or, as none runs, why its hub part does not; those of
+/// `late` did not start in time.
+pub fn trouble(plugins: &[PluginInfo], said: Option<&Said>, late: &HashSet<String>, id: &str) -> Option<String> {
+    if source(plugins).is_some() {
+        let said = said.filter(|said| said.plugin == id)?;
+        return said.tree.as_ref().err().cloned();
+    }
+    let is = |info: &&PluginInfo| info.id == id;
+    if let Some(info) = hub_parts(plugins, PluginDaemonState::Failed).find(is) {
+        let why = info.hub.as_ref().and_then(|hub| hub.error.clone());
+        return Some(why.unwrap_or_else(|| PluginDaemonState::Failed.label().to_owned()));
+    }
+    let stopped = hub_parts(plugins, PluginDaemonState::Stopped).find(is)?;
+    late.contains(&stopped.id).then(|| "まだ起動していません".to_owned())
+}
+
 /// What the sidebar lists, by what is known: `received`, whether gasho-hub told of its `plugins`; what the list's
 /// plugin `said`; and the plugin whose list this app showed last, `shown`, which is waited for as the app starts, and
-/// while its hub part does.
-pub fn mode(received: bool, plugins: &[PluginInfo], said: Option<&Said>, shown: Option<&ShownList>) -> Mode {
+/// while its hub part does, unless it is one of `late`, which did not in time.
+pub fn mode(
+    received: bool,
+    plugins: &[PluginInfo],
+    said: Option<&Said>,
+    shown: Option<&ShownList>,
+    late: &HashSet<String>,
+) -> Mode {
     if let Some((info, contribution)) = source(plugins) {
         let hide_tabs = contribution.hide_session_tabs;
         return match said.filter(|said| said.plugin == info.id && said.hash == info.hash) {
@@ -369,25 +405,32 @@ pub fn mode(received: bool, plugins: &[PluginInfo], said: Option<&Said>, shown: 
             None => Mode::Pending { hide_tabs },
         };
     }
-    let Some(shown) = shown else {
+    let starts =
+        |id: &str| !late.contains(id) && hub_parts(plugins, PluginDaemonState::Stopped).any(|info| info.id == id);
+    if let Some(shown) = shown.filter(|shown| !received || starts(&shown.plugin)) {
+        return Mode::Pending {
+            hide_tabs: shown.hide_tabs,
+        };
+    }
+    let by_name = |a: &&PluginInfo, b: &&PluginInfo| worktree::by_name(a.name(), b.name());
+    if let Some(info) = hub_parts(plugins, PluginDaemonState::Failed).min_by(by_name) {
         return Mode::Gasho {
-            failed: None,
+            failed: Some(info.name().to_owned()),
+            forget: true,
+        };
+    }
+    // It may start yet, and is waited for again as the app starts next.
+    let stopped = hub_parts(plugins, PluginDaemonState::Stopped)
+        .filter(|info| late.contains(&info.id))
+        .min_by(by_name);
+    if let Some(info) = stopped {
+        return Mode::Gasho {
+            failed: Some(info.name().to_owned()),
             forget: false,
         };
-    };
-    let starts = plugins.iter().any(|info| {
-        info.id == shown.plugin
-            && contribution(info).is_some()
-            && (info.hub.as_ref()).is_some_and(|hub| hub.state == PluginDaemonState::Stopped)
-    });
-    if !received || starts {
-        Mode::Pending {
-            hide_tabs: shown.hide_tabs,
-        }
-    } else {
-        Mode::Gasho {
-            failed: None,
-            forget: true,
-        }
+    }
+    Mode::Gasho {
+        failed: None,
+        forget: shown.is_some(),
     }
 }
