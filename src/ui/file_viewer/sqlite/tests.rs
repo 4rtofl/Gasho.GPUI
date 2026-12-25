@@ -17,6 +17,16 @@ fn database(sql: &str) -> Vec<u8> {
     db.serialize(MAIN_DB).unwrap().to_vec()
 }
 
+/// `bytes` with each `from` in them put as `to`, which is as long: in SQLite's own copy of the SQL a table was made by.
+fn put_as(mut bytes: Vec<u8>, from: &[u8], to: &[u8]) -> Vec<u8> {
+    for at in 0..bytes.len() - from.len() {
+        if bytes[at..].starts_with(from) {
+            bytes[at..at + from.len()].copy_from_slice(to);
+        }
+    }
+    bytes
+}
+
 fn read(bytes: &[u8], part: usize) -> Contents {
     let format = Format::of("App.SQLite3").expect("a format reads it");
     (format.read)(bytes.to_vec(), part)
@@ -243,6 +253,18 @@ fn a_text_by_the_name_of_a_database_is_read_as_one() {
     assert_eq!(read(long.as_bytes(), 0), Contents::Refused(NOT_SQLITE.into()));
 }
 
+// Anki has such a table, and its order is known to Anki alone. SQLite counts the rows by an index smaller than the table.
+#[test]
+fn the_rows_are_counted_without_the_index_of_an_order_of_the_app_s_own() {
+    let bytes = database(
+        "CREATE TABLE notes (id INTEGER PRIMARY KEY, name TEXT COLLATE NOCASE, changed INTEGER, config BLOB);
+        CREATE INDEX by_name ON notes (name); INSERT INTO notes (name) VALUES ('b'), ('a');",
+    );
+    let bytes = put_as(bytes, b"NOCASE", b"UNICAS");
+    assert_eq!(tables(&bytes)[0].rows, Some(2));
+    assert_eq!(texts(&rows(&bytes, 0, Sort::pressed(None, 1), 0), 1), ["a", "b"]);
+}
+
 // Condition 8.
 #[test]
 fn a_broken_database_is_refused_and_one_broken_in_a_table_has_the_others() {
@@ -263,8 +285,15 @@ fn a_broken_database_is_refused_and_one_broken_in_a_table_has_the_others() {
     let middle = broken.len() / 2;
     broken[middle..middle + 40_960].fill(0xff);
     let told = tables(&broken);
-    assert_eq!((told[0].rows, told[1].rows), (Some(1), None));
+    assert_eq!((told[0].rows, told[0].broken), (Some(1), false));
     assert_eq!(texts(&rows(&broken, 0, None, 0), 0), ["fine"]);
+    // Those before the first that cannot be read.
+    let count = told[1].rows.expect("some of them are read");
+    assert!((9_000..11_000).contains(&count) && told[1].broken, "{:?}", told[1]);
+    assert_eq!(rows(&broken, 1, None, 0).row_count(), PART);
+    let last = rows(&broken, 1, None, count / PART);
+    assert_eq!(last.row_count(), count % PART);
+    assert_eq!(last.cell(count % PART - 1, 0).text, format!("line {count}"));
     let asked = Ask {
         table: 1,
         sort: None,
@@ -281,11 +310,7 @@ fn a_name_that_is_no_utf_8_leaves_the_rest_of_the_database_to_be_read() {
         CREATE TABLE yyyy (v);",
     );
     for name in [b"zzzz", b"kkkk", b"yyyy"] {
-        for at in 0..bytes.len() - name.len() {
-            if bytes[at..].starts_with(name) {
-                bytes[at..at + name.len()].copy_from_slice(b"\x96\xbc\x91O");
-            }
-        }
+        bytes = put_as(bytes, name, b"\x96\xbc\x91O");
     }
     let name = "\u{fffd}\u{fffd}\u{fffd}O";
     let told = tables(&bytes);
@@ -304,6 +329,15 @@ fn a_name_that_is_no_utf_8_leaves_the_rest_of_the_database_to_be_read() {
         part: 0,
     };
     assert_eq!(read(&bytes, asked.number()), Contents::Refused(UNREAD.into()));
+}
+
+#[test]
+fn the_rows_read_are_as_many_as_there_are_also_where_the_last_have_no_text() {
+    let bytes = database(
+        "CREATE TABLE t (v); INSERT INTO t VALUES ('a'), (''), (''); CREATE TABLE u (v); INSERT INTO u VALUES ('');",
+    );
+    assert_eq!(rows(&bytes, 0, None, 0).row_count(), 3);
+    assert_eq!(rows(&bytes, 1, None, 0).row_count(), 1);
 }
 
 #[test]

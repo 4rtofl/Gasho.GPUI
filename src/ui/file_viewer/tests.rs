@@ -2925,6 +2925,38 @@ mod window {
         }
     }
 
+    #[test]
+    fn it_is_said_that_some_of_the_rows_are_not_there_and_why() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_database(&mut app, &hub, || {
+            sh(r#"cat > /dev/null
+                table() { printf '{"name":"%s","rows":2,"broken":%s,"columns":[{"name":"v","kind":""}]}' "$1" "$2"; }
+                rows() { printf '{"rows":{"rows":[%s],"widths":[65],"merged":[],"cut":%s}}' "$1" "$2"; }
+                case "$PART" in
+                0) printf '{"tables":{"tables":[%s,%s,%s,%s],"wal":false}}' \
+                    "$(table all false)" "$(table large false)" "$(table fewer false)" "$(table broken true)" ;;
+                1 | 4) rows '"a","b"' false ;;
+                2) rows '"a"' true ;;
+                3) rows '"a"' false ;;
+                esac"#)
+        });
+        let large = "file-viewer-cut 大きい値があるので、表示していない行があります。";
+        let unread = "file-viewer-cut 読み取れなかった行があります。";
+        for (table, said) in [
+            ("file-viewer-database-table all 2 行", None),
+            ("file-viewer-database-table large 2 行", Some(large)),
+            ("file-viewer-database-table fewer 2 行", Some(unread)),
+            // There may be more after those that are read.
+            ("file-viewer-database-table broken 2 行以上", Some(unread)),
+        ] {
+            click(&root, cx, table);
+            for other in [large, unread] {
+                assert_eq!(drawn(cx, other), said == Some(other), "{table}: {other}");
+            }
+        }
+    }
+
     // What made the table may have been written over lines, and have a type as long as a sentence.
     #[test]
     fn the_names_and_the_types_are_on_one_line_and_said_whole_where_they_are_cut() {

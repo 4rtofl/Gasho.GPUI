@@ -423,6 +423,30 @@ mod tests {
         });
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_rows_read_first_are_let_go_of_once_they_take_much_memory() {
+        let mut cx = gpui::TestAppContext::single();
+        let pane = cx.new(|_| {
+            let mut pane = pane();
+            pane.places = Rc::new(Places::of(&pane.table, 10_000, &[]));
+            let parts = pane.parts.as_mut().expect("it is read in parts");
+            // Two of the rows, with what keeps each.
+            parts.max_kept = pane.table.size() + 2 * (size_of::<String>() + "\u{7f}file".len());
+            pane
+        });
+        for (part, kept) in [(0, vec![0]), (3, vec![0, 3]), (5, vec![5]), (0, vec![0, 5])] {
+            pane.update(&mut cx, |pane, cx| pane.read_part(part, cx));
+            cx.run_until_parked();
+            let read = pane.read_with(&cx, |pane, _| {
+                (0..10)
+                    .filter(|part| pane.rows.at(part * PART).is_some())
+                    .collect::<Vec<_>>()
+            });
+            assert_eq!(read, kept);
+        }
+    }
+
     // Further down, the numbers of the first column may be longer, and the column wider.
     #[test]
     fn the_columns_in_view_stay_where_they_are_as_those_before_them_get_wider() {

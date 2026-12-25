@@ -96,7 +96,7 @@ fn answers_the_tables_of_a_database_and_leaves_it_and_its_folder_as_they_were() 
     for (part, answer) in [
         (
             "0",
-            r#"{"tables":{"tables":[{"name":"t","rows":1,"columns":[{"name":"v","kind":"TEXT"}]}],"wal":true}}"#,
+            r#"{"tables":{"tables":[{"name":"t","rows":1,"broken":false,"columns":[{"name":"v","kind":"TEXT"}]}],"wal":true}}"#,
         ),
         (
             "1",
