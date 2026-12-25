@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use super::super::formats::{Contents, Format};
 use super::draw::{Frame, View, draw};
 use super::glb::thinned;
-use super::{BROKEN, EMPTY, Look, Model, PLAIN, Paint, Shape, UNPAINTED, dot, minus};
+use super::{BROKEN, EMPTY, Hides, Look, Model, PLAIN, Paint, Part, Shape, UNPAINTED, dot, minus};
 
 const WIDTH: usize = 200;
 const HEIGHT: usize = 100;
@@ -880,6 +880,12 @@ fn a_glb_has_its_colors_whichever_way_it_tells_them() {
             assert!((f32::from(channel) - expected * 0.727).abs() < 2., "{name}: {seen:?}");
         }
     }
+    // The window is told of it in a text, which has no number that has no end.
+    let model = red_sheet(|_, document| {
+        document["materials"][0] = json!({"alphaMode": "MASK", "alphaCutoff": -1e300});
+    });
+    let cut = |part: &Part| matches!(part.paint.hides, Hides::From(least) if least.is_finite());
+    assert!(model.parts.iter().any(cut));
     // Black is seen by the light its surface gives back: on the dark of the window, it would not tell its form.
     for light in [0., 0.01] {
         let model = red_sheet(|_, document| {
@@ -1162,6 +1168,13 @@ fn a_picture_is_laid_on_as_the_file_says() {
     }
     let wide = laid(json!({}), json!({"scale": [0.5, 1]}));
     assert_eq!(wide.quarters(), [RED, RED, BLUE, BLUE]);
+    // As Assimp writes the places of an obj that has three numbers for each.
+    let glb = sheets_of(&png(), |lists, document| {
+        let places = lists.floats(&PLACES.map(|[u, v]| [u, v, 0.]));
+        document["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_0"] = json!(places);
+    });
+    let laid_so = Drawn::new(&model("glb", &glb), View::FRONT);
+    assert_eq!(laid_so.quarters(), [RED, GREEN, BLUE, WHITE]);
 
     // Between two of its pixels, one goes over into the other, but for one of few pixels which is to be sharp.
     let [red, green, ..] = laid(json!({}), json!({})).at(97, 40);

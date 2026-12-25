@@ -1597,7 +1597,11 @@ mod window {
         });
         redraw(&root, cx);
         assert!(drawn(cx, "file-viewer-model-drawn"));
-        assert_eq!(looked_at(&root, cx), (View::TOP, Some(View::FRONT)));
+        assert_eq!(
+            looked_at(&root, cx),
+            (View::FRONT, Some(View::FRONT)),
+            "it is turned from what is seen"
+        );
         // Looked at another way by then, it is drawn that way.
         root.update(cx, |root, cx| {
             root.change_viewed_model(cx, |pane| pane.view = View::TOP);
@@ -1606,6 +1610,19 @@ mod window {
         });
         redraw(&root, cx);
         assert_eq!(looked_at(&root, cx), (View::SIDE, Some(View::SIDE)));
+        // Without the fine picture the rough one stays, and the other is not begun again as the model is pressed.
+        root.update(cx, |root, cx| {
+            root.change_viewed_model(cx, |pane| pane.view = View::TOP);
+        });
+        while !root.read_with(cx, |root, _| model_pane(root).is_drawing_finely()) {
+            assert!(cx.executor().tick(), "the fine picture is drawn after the rough one");
+        }
+        root.update(cx, |root, cx| {
+            root.viewed_model_took_too_long(cx);
+            root.change_viewed_model(cx, |_| {});
+            assert!(!model_pane(root).is_drawing());
+        });
+        assert_eq!(looked_at(&root, cx), (View::TOP, Some(View::TOP)));
 
         let Contents::Model(model) = read_obj(BLOCK.into()) else {
             panic!("it is a model");
