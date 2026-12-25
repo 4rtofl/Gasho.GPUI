@@ -1548,10 +1548,58 @@ mod window {
             tab(&root, cx, false);
             assert_eq!(at(&root, cx), button);
         }
+        cx.simulate_keystrokes("left");
+        redraw(&root, cx);
+        assert!(
+            drawn(cx, "player-time 0:01 / 0:10"),
+            "what the keys are on does not take it"
+        );
 
         click(&root, cx, "player-speed 1×");
         press_and_let_go(&root, cx, "space");
         assert!(stopped(), "Space pauses it after the mouse has pressed a speed");
+        close(&root, cx);
+    }
+
+    thread_local! {
+        /// How many processes were started to read the sound of ten minutes.
+        static READ: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// A process that reads a sound of ten minutes, each of whose parts is 22 seconds.
+    fn ten_minutes() -> Command {
+        READ.set(READ.get() + 1);
+        sh(r#"cat > /dev/null
+            if [ "$0" = 0 ]; then
+                printf '{"sound":{"rate":48000,"frames":28800000,"peaks":[64]}}'
+            else
+                printf '{"samples":[0,0]}'
+            fi"#)
+    }
+
+    // A key held down comes thirty times a second, and takes it five seconds on each time.
+    #[test]
+    fn a_sound_taken_along_by_a_key_held_down_is_read_where_the_key_is_let_go() {
+        let hub = hub(&[("a.mp3", "ID3")]);
+        let mut app = TestAppContext::single();
+        DEVICE.set(Some(device));
+        let (root, cx) = window(&mut app, &hub, ten_minutes);
+        sent(&root, cx, "/repo/a.mp3");
+        click(&root, cx, "sent-file-chip");
+        click(&root, cx, "player-play");
+        assert_eq!(READ.get(), 3, "how long it is, the part it is in and the next one");
+        for _ in 0..60 {
+            cx.simulate_keystrokes("right");
+            cx.executor().advance_clock(Duration::from_millis(33));
+            redraw(&root, cx);
+        }
+        assert!(drawn(cx, "player-time 5:00 / 10:00"));
+        assert_eq!(READ.get(), 3, "none of those it passes");
+        for _ in 0..5 {
+            cx.executor().advance_clock(TICK);
+            redraw(&root, cx);
+        }
+        assert_eq!(READ.get(), 5, "the part it is in and the next one");
         close(&root, cx);
     }
 
@@ -1619,7 +1667,7 @@ mod window {
         click(&root, cx, "player-play");
         assert!(drawn(
             cx,
-            "file-viewer-sound-said 再生できません。ファイルを開けませんでした。中身を読み取る処理が、途中で止まりました。"
+            "file-viewer-sound-said 再生できません。音を読み取る処理が、途中で止まりました。"
         ));
         assert!(stopped());
         close(&root, cx);

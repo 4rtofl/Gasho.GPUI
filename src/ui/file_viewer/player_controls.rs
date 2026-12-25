@@ -302,6 +302,8 @@ mod tests {
         assert_eq!(time(0., 0.52), "0:00.0 / 0:00.5");
         assert_eq!(time(0.52, 0.52), "0:00.5 / 0:00.5");
         assert_eq!(time(0.97, 0.97), "0:00.9 / 0:00.9");
+        assert_eq!(time(0., 0.05), "0:00.0 / 0:00.1", "it has a length");
+        assert_eq!(time(0.05, 0.05), "0:00.1 / 0:00.1", "it is at its end");
         assert_eq!(time(0.5, 1.), "0:00 / 0:01");
     }
 }
