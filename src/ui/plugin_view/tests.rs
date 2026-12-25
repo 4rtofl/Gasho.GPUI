@@ -39,6 +39,8 @@ mod list;
 mod pages;
 /// The panels beside a session and the tabs of a worktree (4rtofl/Gasho.GPUI#842).
 mod panels;
+/// What opens in the view of a plugin's settings, in the plugin's detail (4rtofl/Gasho.GPUI#851).
+mod settings;
 /// The tiles of the home (4rtofl/Gasho.GPUI#844).
 mod tiles;
 /// What the views are told of the app since plugin API 2.2 (4rtofl/Gasho.GPUI#861).
