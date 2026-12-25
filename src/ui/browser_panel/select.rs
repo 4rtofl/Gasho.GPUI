@@ -150,7 +150,13 @@ impl Root {
     }
 
     /// Closes the list: with what is `chosen` of it, or without, as it was given up.
-    pub(super) fn end_select(&mut self, chosen: bool, cx: &mut Context<Self>) {
+    fn end_select(&mut self, chosen: bool, cx: &mut Context<Self>) {
+        self.answer_select(chosen);
+        self.browser_changed(cx);
+    }
+
+    /// [`Self::end_select`] without the panel told to be drawn again: as it is drawn, it cannot be.
+    pub(super) fn answer_select(&mut self, chosen: bool) {
         let Some(open) = self.browser.open_mut() else { return };
         let Some(menu) = open.select.take() else { return };
         // One alone is chosen where no more can be.
@@ -162,7 +168,6 @@ impl Root {
             id: menu.id,
             selected: chosen.then_some(menu.chosen),
         });
-        self.browser_changed(cx);
     }
 
     /// The option `i` is picked: the list closes with it, but where any number can be.
