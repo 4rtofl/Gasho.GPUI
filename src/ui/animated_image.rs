@@ -18,8 +18,9 @@ use std::time::Duration;
 
 use gasho_gpui::image_view;
 use gpui::{
-    AnyElement, App, Bounds, Canvas, Context, Corners, EntityId, ImageId, Img, KeyDownEvent, MouseButton, Pixels,
-    Point, RenderImage, Rgba, SharedString, Task, Window, canvas, div, point, prelude::*, px, rgba, size,
+    AnyElement, App, Bounds, Canvas, Context, Corners, EntityId, ImageId, Img, KeyDownEvent, MouseButton,
+    MouseDownEvent, Pixels, Point, RenderImage, Rgba, SharedString, Task, Window, canvas, div, point, prelude::*, px,
+    rgba, size,
 };
 use web_time::Instant;
 
@@ -239,12 +240,14 @@ pub(super) fn sent(
         pressed.press(Press::Toggle, cx);
         cx.notify();
     }));
+    // The terminal lets go of the keys, and the conversation of what was picked of it.
+    let over = Rc::new(cx.listener(Root::press_over_conversation));
     let by_key = playback.has_button(cx).then(|| {
         let toggle = toggle.clone();
         stop.holder(BUTTON_KEYS, move |window, cx| toggle(window, cx))
     });
     let part = Motion::timing_itself(key.clone(), move |_| {
-        let (key, stop, toggle) = (key.clone(), stop.clone(), toggle.clone());
+        let (key, stop, over, toggle) = (key.clone(), stop.clone(), over.clone(), toggle.clone());
         let (playback, asking) = (playback.clone(), playback.clone());
         let (of, image) = (image.clone(), image.clone());
         canvas(
@@ -252,7 +255,7 @@ pub(super) fn sent(
                 let picture = picture_bounds(natural, slot, cell);
                 let reduced = motion_reduced(cx);
                 let mut button =
-                    (playback.has_button(cx)).then(|| play_button(key, playback.plays(reduced), &stop, toggle));
+                    (playback.has_button(cx)).then(|| play_button(key, playback.plays(reduced), &stop, over, toggle));
                 if let Some(button) = &mut button {
                     button.layout_as_root(size(px(BUTTON), px(BUTTON)).into(), window, cx);
                     button.prepaint_at(button_at(picture, slot), window, cx);
@@ -292,8 +295,15 @@ fn toggle_face(plays: bool) -> (&'static str, &'static str) {
     if plays { ("pause", "停止") } else { ("play", "再生") }
 }
 
-/// The button over an image that `plays` or not, ringed while the keys are at `stop`, which they press it by.
-fn play_button(id: SharedString, plays: bool, stop: &Stop, toggle: Toggle) -> AnyElement {
+/// The button over an image that `plays` or not, ringed while the keys are at `stop`, which they press it by. `over`
+/// stops a press on it ([`Root::press_over_conversation`]).
+fn play_button(
+    id: SharedString,
+    plays: bool,
+    stop: &Stop,
+    over: Rc<impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static>,
+    toggle: Toggle,
+) -> AnyElement {
     let (name, title) = toggle_face(plays);
     div()
         .id(SharedString::from(format!("{id}-{name}")))
@@ -308,7 +318,7 @@ fn play_button(id: SharedString, plays: bool, stop: &Stop, toggle: Toggle) -> An
         .cursor_pointer()
         // The image under it opens where it is pressed. It does not keep the mouse from what is under it, among which
         // gpui counts the message box, drawn over the conversation: it would be pressed through the box.
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Left, move |event, window, cx| over(event, window, cx))
         .hover_now(|b| b.bg(rgba(0x000000cc)))
         .on_click(move |_, window, cx| {
             cx.stop_propagation();

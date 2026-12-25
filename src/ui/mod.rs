@@ -2410,7 +2410,7 @@ fn read_gif(bytes: Vec<u8>) -> Result<Arc<gpui::RenderImage>, String> {
         match frame {
             Ok(mut frame) => {
                 // gpui draws BGRA.
-                for pixel in frame.buffer_mut().chunks_exact_mut(4) {
+                for pixel in frame.buffer_mut().as_chunks_mut::<4>().0 {
                     pixel.swap(0, 2);
                 }
                 frames.push(frame);
