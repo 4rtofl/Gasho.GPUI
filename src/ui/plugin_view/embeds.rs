@@ -635,6 +635,11 @@ impl Root {
             | HubToClient::TranscriptAppend {
                 machine, session_id, ..
             } => (machine, session_id),
+            // It changes no working server, and the row of the session says it.
+            HubToClient::Event { event } if event.event == "StopFailure" => {
+                self.embeds_changed(cx);
+                return false;
+            }
             _ => return false,
         };
         let views: Vec<_> = (live.plugin_views.open.values())
