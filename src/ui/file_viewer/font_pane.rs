@@ -61,8 +61,9 @@ pub(super) struct FontPane {
     text: String,
     reading: Option<Task<()>>,
     scroll: ScrollHandle,
-    /// Where the field was drawn last, and whether it had the keys then.
+    /// Where the field was drawn last; how tall it had been drawn before, and whether it had the keys then.
     field_at: ScrollHandle,
+    field_height: Pixels,
     typing: bool,
 }
 
@@ -99,6 +100,7 @@ impl FontPane {
             reading: None,
             scroll: ScrollHandle::new(),
             field_at: ScrollHandle::new(),
+            field_height: px(0.),
             typing: false,
         }
     }
@@ -201,10 +203,12 @@ impl FontPane {
 impl Render for FontPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let typing = self.field.read(cx).focus_handle(cx).is_focused(window);
-        if typing && !self.typing {
-            reveal(self.field_at.bounds(), [&self.scroll]);
+        let field = self.field_at.bounds();
+        // It grows by a row as a long text is typed.
+        if typing && (!self.typing || field.size.height > self.field_height) {
+            reveal(field, [&self.scroll]);
         }
-        self.typing = typing;
+        (self.typing, self.field_height) = (typing, field.size.height);
         div()
             .debug_selector(|| "font-pane".into())
             .flex_1()

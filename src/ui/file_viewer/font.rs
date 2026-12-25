@@ -71,10 +71,8 @@ const KINDS: [Kind; 4] = [
     Kind {
         name: "漢字",
         sample: &["春夏秋冬東西南北永国愛書体鷹鬱"],
-        holds: |c| {
-            matches!(c, '々' | '〇' | '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}'
-                | '\u{20000}'..='\u{3FFFF}')
-        },
+        // Not U+F900 on, which other fonts have icons at.
+        holds: |c| matches!(c, '々' | '〇' | '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{20000}'..='\u{3FFFF}'),
     },
 ];
 /// How many characters of a kind a font shows that has few of its sample.
@@ -288,35 +286,41 @@ fn specimen(font: &FontRef<'_>, names: &[Option<String>], typed: &str) -> Result
         }
         for kind in &KINDS {
             let sample = || kind.sample.iter().flat_map(|text| text.chars());
-            if sample().filter(|&c| setter.has(c)).count() * 2 >= sample().count() {
+            let has = sample().filter(|&c| setter.has(c)).count();
+            let of_kind = if has * 2 < sample().count() {
+                setter.some(OF_KIND, kind.holds)
+            } else {
+                String::new()
+            };
+            if !of_kind.is_empty() {
+                lines.push(setter.line(&of_kind)?);
+            } else if has > 0 {
                 for text in kind.sample {
                     lines.push(setter.line(text)?);
                 }
-                continue;
-            }
-            let of_kind = setter.some(OF_KIND, kind.holds);
-            if of_kind.is_empty() {
-                absent.push(kind.name.into());
             } else {
-                lines.push(setter.line(&of_kind)?);
+                absent.push(kind.name.into());
             }
         }
         let icons = (setter.charmap.mappings()).filter(|&(code, _)| is_private(code));
         let others = if icons.count() * 2 > setter.charmap.mappings().count() {
-            setter.some(OTHERS, |c| is_private(c.into()))
+            [setter.some(OTHERS, |c| is_private(c.into())), String::new()]
         } else if (KINDS.iter()).all(|kind| kind.name == DIGITS || absent.iter().any(|absent| absent == kind.name)) {
             // Those that go on another character are drawn over each other without one.
-            setter.some(OTHERS, |c| {
+            let is_other = |c: char| {
                 !(c.is_control()
                     || c.is_whitespace()
                     || bidi_class(c) == BidiClass::NSM
                     || KINDS.iter().any(|kind| (kind.holds)(c)))
-            })
+            };
+            let letters = setter.some(OTHERS, |c| c.is_alphabetic() && is_other(c));
+            let signs = setter.some(OTHERS - letters.chars().count(), |c| !c.is_alphabetic() && is_other(c));
+            [letters, signs]
         } else {
-            String::new()
+            [String::new(), String::new()]
         };
-        if !others.is_empty() {
-            lines.push(setter.line(&others)?);
+        for others in others.iter().filter(|others| !others.is_empty()) {
+            lines.push(setter.line(others)?);
         }
     } else {
         let line = setter.line(typed);
@@ -454,7 +458,17 @@ struct Setter<'a> {
 impl Setter<'_> {
     /// Whether the font has something to draw `c` as. Its letters can be of no shape, there to choose an icon by its name.
     fn has(&self, c: char) -> bool {
-        let glyph = self.charmap.map(c).filter(|&glyph| glyph != GlyphId::NOTDEF);
+        let glyph = if self.charmap.has_map() {
+            self.charmap.map(c)
+        } else {
+            // skrifa does not read every table that the text is set by.
+            let mut buffer = UnicodeBuffer::new();
+            buffer.add(c, 0);
+            buffer.guess_segment_properties();
+            let set = self.shaper.shape(buffer, ShapeOptions::new());
+            set.glyph_infos().first().map(|info| GlyphId::new(info.glyph_id))
+        };
+        let glyph = glyph.filter(|&glyph| glyph != GlyphId::NOTDEF);
         glyph.is_some_and(|glyph| {
             // One that is broken is told as the line is set.
             (self.draw(glyph)).map_or(true, |(outline, colored)| !outline.is_empty() || colored)
