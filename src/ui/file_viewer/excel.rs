@@ -153,7 +153,7 @@ fn read_xlsx(bytes: &[u8], sheet: usize) -> Result<Sheet, &'static str> {
         let (row, column) = cell.get_position();
         // Not one whose result is a text without letters, as `=IF(A1="","",A1)` often has.
         empty |= cell.get_value().is_empty();
-        zero |= number(cell.get_value()) == Some(0.);
+        zero |= is_zero(cell.get_value());
         let (text, number) = shown_value(cell.get_value(), format, from_1904);
         if !table.put(row as usize, column as usize, &text, number) {
             break;
@@ -161,9 +161,13 @@ fn read_xlsx(bytes: &[u8], sheet: usize) -> Result<Sheet, &'static str> {
     }
     drop(cells);
     // What writes a file without calculating leaves the results out, as openpyxl and EPPlus do, or saves 0 for them.
-    let not_calculated =
-        zero && (by_xlsxwriter(bytes) || (by_poi(bytes) && has_zeros_alone(&mut book, name).map_err(why)?));
-    let no_result = |value: &DataRef| value.is_empty() || (not_calculated && number(value) == Some(0.));
+    let not_calculated = zero
+        && match zeros(bytes) {
+            Zeros::Results => false,
+            Zeros::NoResults => true,
+            Zeros::NoResultsIfAlone => has_zeros_alone(&mut book, name).map_err(why)?,
+        };
+    let no_result = |value: &DataRef| value.is_empty() || (not_calculated && is_zero(value));
     // The formula says more than an empty cell, and a 0 would be taken for the result.
     if empty || not_calculated {
         let mut cells = book.worksheet_cells_reader(name).map_err(why)?;
@@ -192,18 +196,40 @@ fn read_xlsx(bytes: &[u8], sheet: usize) -> Result<Sheet, &'static str> {
     Ok((names(sheets), table.done()))
 }
 
-/// Whether XlsxWriter, which does not calculate, wrote the xlsx, or what is made after it in another language: it says
-/// this number and asks Excel to calculate as it opens the file. Excel 2007, which has the number too, does not ask.
-fn by_xlsxwriter(bytes: &[u8]) -> bool {
-    elements(&part(bytes, "xl/workbook.xml"), "calcPr").any(|element| {
-        attribute(element, "calcId=") == Some("124519")
-            && attribute(element, "fullCalcOnLoad=").is_some_and(|asked| asked == "1" || asked == "true")
-    })
+/// What the zeros are that an xlsx has for the results of its formulas.
+enum Zeros {
+    Results,
+    /// The program that wrote it does not calculate.
+    NoResults,
+    /// It calculates where it is told to: then some result is another.
+    NoResultsIfAlone,
 }
 
-/// Whether Apache POI wrote the xlsx, which calculates where it is told to.
-fn by_poi(bytes: &[u8]) -> bool {
-    part(bytes, "docProps/app.xml").contains(">Apache POI<")
+/// By what tells the program that wrote the xlsx.
+fn zeros(bytes: &[u8]) -> Zeros {
+    let book = part(bytes, "xl/workbook.xml");
+    let calculation = elements(&book, "calcPr").next().unwrap_or_default();
+    let asked = attribute(calculation, "fullCalcOnLoad=").unwrap_or_default();
+    match (attribute(calculation, "calcId=").unwrap_or_default(), asked) {
+        // XlsxWriter, with what is made after it in other languages, and PhpSpreadsheet told not to calculate. Excel
+        // 2007, which has the first number too, does not ask to calculate as the file is opened.
+        ("124519" | "999999", "1") => Zeros::NoResults,
+        // NPOI and Apache POI told to ask it, also of a file of Excel's: EPPlus, which always does, has neither.
+        ("0", "1") | (_, "true") => Zeros::NoResultsIfAlone,
+        _ => {
+            let about = part(bytes, "docProps/app.xml");
+            if about.contains(">Apache POI<") || about.contains(">NPOI<") {
+                Zeros::NoResultsIfAlone
+            } else {
+                Zeros::Results
+            }
+        }
+    }
+}
+
+/// Whether the result `value` of a formula is 0, as a number or, as PhpSpreadsheet saves it, a text.
+fn is_zero(value: &DataRef) -> bool {
+    number(value) == Some(0.) || value.get_string() == Some("0")
 }
 
 /// Whether the sheet `name` has formulas with a 0, and none with another result.
@@ -214,7 +240,7 @@ fn has_zeros_alone(book: &mut Xlsx<Cursor<&[u8]>>, name: &str) -> Result<bool, X
         if cell.formula.is_none() || cell.value.is_empty() || cell.value.get_string() == Some("") {
             continue;
         }
-        if number(&cell.value) != Some(0.) {
+        if !is_zero(&cell.value) {
             return Ok(false);
         }
         zero = true;
@@ -311,10 +337,11 @@ fn read_xls(bytes: &[u8], sheet: usize) -> Result<Sheet, &'static str> {
     let from_1904 = book.has_1904_epoch();
     let mut table = TableBuilder::new(merged(book.merge_cells_by_sheet_name(name).map_err(why)?));
     let cells = book.worksheet_range(name).map_err(why)?;
-    let formulas = if xls::by_xlwt(&stream) {
-        book.worksheet_formula(name).map_err(why)?
-    } else {
+    let not_calculated = xls::not_calculated(&stream, *place);
+    let formulas = if not_calculated.is_empty() {
         Range::default()
+    } else {
+        book.worksheet_formula(name).map_err(why)?
     };
     // It has every sheet, which with the formats of a large one would be more than there is memory for.
     drop(book);
@@ -324,10 +351,11 @@ fn read_xls(bytes: &[u8], sheet: usize) -> Result<Sheet, &'static str> {
         let (row, column) = (top + row as u32, left + column as u32);
         // What calamine does not make a formula of, it says so in place of it.
         let formula = (formulas.get_value((row, column)))
+            .filter(|_| not_calculated.contains(&(row, column)))
             .filter(|formula| !formula.is_empty() && !formula.starts_with("Unrecognised formula"));
         let (text, number) = match formula {
-            Some(formula) if value.get_string() == Some("") => (format!("={formula}"), false),
-            _ => shown_value(value, formats.of_cell(row, column), from_1904),
+            Some(formula) => (format!("={formula}"), false),
+            None => shown_value(value, formats.of_cell(row, column), from_1904),
         };
         if !table.put(row as usize, column as usize, &text, number) {
             break;

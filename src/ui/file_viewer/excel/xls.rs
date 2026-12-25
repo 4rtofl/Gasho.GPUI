@@ -2,10 +2,10 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! The formats of the cells of an xls file. calamine keeps no more of them than which are dates, so the records that say
-//! them (MS-XLS) are read here.
+//! The formats of the cells of an xls file, and which of its formulas have no result. calamine tells no more of these
+//! than which formats are of dates, so the records that say them (MS-XLS) are read here.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Read};
 
 use super::number_format::{NumberFormat, built_in};
@@ -16,6 +16,8 @@ const BOUND_SHEET: u16 = 0x0085;
 const CODE_PAGE: u16 = 0x0042;
 const FILE_PASS: u16 = 0x002F;
 const WRITE_ACCESS: u16 = 0x005C;
+const RECALC_ID: u16 = 0x01C1;
+const UNCALCED: u16 = 0x005E;
 const FORMAT: u16 = 0x041E;
 const XF: u16 = 0x00E0;
 const FORMULA: u16 = 0x0006;
@@ -62,16 +64,67 @@ pub(super) fn is_locked(stream: &[u8]) -> bool {
     of_the_book(stream, FILE_PASS).is_some()
 }
 
-/// Whether xlwt wrote the file of the records `stream`, which gives each formula a text without letters for its result: the
-/// name of who wrote it is `None`, unless it is told one, with no length before it as others have.
-pub(super) fn by_xlwt(stream: &[u8]) -> bool {
-    of_the_book(stream, WRITE_ACCESS).is_some_and(|name| name.starts_with(b"None "))
+/// The rows and columns of the formulas that were not calculated before the file of the records `stream` was saved, of
+/// its sheet `sheet`, from 0. xlwt saves a text without letters for each result. Apache POI and PhpSpreadsheet save 0,
+/// and ask Excel to calculate them; they ask it of those they calculated too, some of which then have another result.
+pub(super) fn not_calculated(stream: &[u8], sheet: usize) -> HashSet<(u32, u32)> {
+    // The name of who wrote the file is `None`, unless xlwt is told one, with no length before it as others have.
+    let by_xlwt = of_the_book(stream, WRITE_ACCESS).is_some_and(|name| name.starts_with(b"None "));
+    // It is asked of all formulas where the book says no version of Excel calculated it, or the sheet has a record for
+    // it, which is before its cells.
+    let version = of_the_book(stream, RECALC_ID).and_then(|data| data.get(4..8));
+    let mut asks_of_all = version.is_some_and(|version| version == [0; 4]);
+    let mut formulas = HashSet::new();
+    for (record, data) in of_the_sheet(stream, sheet) {
+        asks_of_all |= record == UNCALCED;
+        let (FORMULA, Some(row), Some(column), Some(result), Some(options)) = (
+            record,
+            u16_at(data, 0),
+            u16_at(data, 2),
+            data.get(6..14),
+            u16_at(data, 14),
+        ) else {
+            continue;
+        };
+        let without_letters = matches!(result, [3, .., 0xFF, 0xFF]);
+        let asks = !without_letters && (asks_of_all || options & 2 != 0);
+        if asks && result != [0; 8] {
+            return HashSet::new();
+        }
+        if asks || (without_letters && by_xlwt) {
+            formulas.insert((u32::from(row), u32::from(column)));
+        }
+    }
+    formulas
 }
 
 /// The first record `wanted` of those before the sheets.
 fn of_the_book(stream: &[u8], wanted: u16) -> Option<&[u8]> {
     let mut records = records(stream).take_while(|(record, _)| *record != EOF);
     records.find(|(record, _)| *record == wanted).map(|(_, data)| data)
+}
+
+/// The records of the sheet `sheet`, from 0, but those of a chart in it, which has a BOF and an EOF of its own.
+fn of_the_sheet(stream: &[u8], sheet: usize) -> impl Iterator<Item = (u16, &[u8])> {
+    let mut sheets = records(stream)
+        .take_while(|(record, _)| *record != EOF)
+        .filter(|(record, _)| *record == BOUND_SHEET);
+    let start = sheets
+        .nth(sheet)
+        .and_then(|(_, data)| Some(u32::from_le_bytes(data.get(..4)?.try_into().ok()?)));
+    let sheet = start.and_then(|start| stream.get(start as usize..)).unwrap_or_default();
+    let mut depth = 0;
+    let with_depth = records(sheet).map_while(move |(record, data)| {
+        match record {
+            BOF => depth += 1,
+            EOF => depth -= 1,
+            _ => {}
+        }
+        (depth > 0).then_some((depth, record, data))
+    });
+    with_depth
+        .filter(|(depth, ..)| *depth == 1)
+        .map(|(_, record, data)| (record, data))
 }
 
 impl Formats {
@@ -90,7 +143,6 @@ impl Formats {
         let mut codes = HashMap::new();
         let mut version = EXCEL_97;
         let mut kinds = Vec::new();
-        let mut sheets = Vec::new();
         for (record, data) in records(stream) {
             match record {
                 BOF => version = u16_at(data, 0)?,
@@ -103,7 +155,6 @@ impl Formats {
                     codes.insert(u16_at(data, 0)?, code);
                 }
                 XF => kinds.push(u16_at(data, 2)?),
-                BOUND_SHEET => sheets.push(u32::from_le_bytes(data.get(..4)?.try_into().ok()?) as usize),
                 EOF => break,
                 _ => {}
             }
@@ -112,7 +163,7 @@ impl Formats {
             Some(Some(code)) => NumberFormat::new(code),
             _ => NumberFormat::new(built_in(u32::from(*id))),
         });
-        Some((kinds.collect(), cells(stream.get(*sheets.get(sheet)?..)?)))
+        Some((kinds.collect(), cells(of_the_sheet(stream, sheet))))
     }
 
     pub(super) fn of_cell(&self, row: u32, column: u32) -> &NumberFormat {
@@ -122,16 +173,11 @@ impl Formats {
     }
 }
 
-/// The kind of each cell of the sheet whose records `stream` starts with.
-fn cells(stream: &[u8]) -> Kinds {
+/// The kind of each cell of the sheet that has the records `records`.
+fn cells<'a>(records: impl Iterator<Item = (u16, &'a [u8])>) -> Kinds {
     let mut cells = Kinds::new();
-    // A chart in the sheet has records of its own, between a BOF and an EOF.
-    let mut depth = 0;
-    for (record, data) in records(stream) {
+    for (record, data) in records {
         match record {
-            BOF => depth += 1,
-            EOF => depth -= 1,
-            _ if depth != 1 => {}
             FORMULA | NUMBER | RK | LABEL_SST | LABEL | BOOLEAN | RICH_STRING => {
                 if let (Some(row), Some(column), Some(kind)) = (u16_at(data, 0), u16_at(data, 2), u16_at(data, 4)) {
                     cells.insert((u32::from(row), u32::from(column)), kind);
@@ -148,9 +194,6 @@ fn cells(stream: &[u8]) -> Kinds {
                 }
             }
             _ => {}
-        }
-        if depth == 0 {
-            break;
         }
     }
     cells
