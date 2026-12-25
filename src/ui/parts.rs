@@ -2795,13 +2795,14 @@ mod tests {
             root.notice = Some("知らせ".into());
             live(root).protocol = Some(ProtocolMismatch::HubTooOld(0));
         });
-        let inset = |cx: &mut VisualTestContext, band: &'static str, text: &'static str| {
+        // The band begins with its icon.
+        let inset = |cx: &mut VisualTestContext, band: &'static str, icon: &'static str| {
             let band = cx.debug_bounds(band).expect("the band is drawn");
-            let text = cx.debug_bounds(text).expect("its text is drawn");
-            text.left() - band.left()
+            let icon = cx.debug_bounds(icon).expect("its icon is drawn");
+            icon.left() - band.left()
         };
-        assert_eq!(inset(cx, "protocol", "protocol-text"), px(16.));
-        assert_eq!(inset(cx, "notice", "notice-text"), px(16.));
+        assert_eq!(inset(cx, "protocol", "protocol-icon"), px(16.));
+        assert_eq!(inset(cx, "notice", "notice-icon"), px(16.));
         let protocol = cx.debug_bounds("protocol").unwrap();
         let notice = cx.debug_bounds("notice").unwrap();
         assert!(
@@ -2812,8 +2813,8 @@ mod tests {
         cx.simulate_resize(size(px(700.), px(900.)));
         root.update(cx, |_, cx| cx.notify());
         cx.run_until_parked();
-        assert_eq!(inset(cx, "protocol", "protocol-text"), px(12.));
-        assert_eq!(inset(cx, "notice", "notice-text"), px(12.));
+        assert_eq!(inset(cx, "protocol", "protocol-icon"), px(12.));
+        assert_eq!(inset(cx, "notice", "notice-icon"), px(12.));
 
         let close = cx.debug_bounds("notice-close").expect("the notice has its ×");
         cx.simulate_click(close.center(), gpui::Modifiers::none());

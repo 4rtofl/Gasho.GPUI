@@ -857,6 +857,8 @@ fn start_screen(live: &Live, online: bool, narrow: bool, cx: &Context<Root>) -> 
                     act(cx, |root, _, cx| root.chat_settings(cx)),
                 ));
             let reasons: Vec<String> = match &problem {
+                // The band above the page says it.
+                Some(_) if stopped(live).is_some() => Vec::new(),
                 Some(problem) => vec![problem.clone()],
                 None => problems
                     .iter()
