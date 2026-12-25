@@ -756,6 +756,113 @@ fn a_card_is_worked_with_the_keys_alone() {
     assert_eq!(next()["text"], "案 B で進めてください。");
 }
 
+// 完了の条件 2 と 6: of numbers larger than f32 counts one by one, as yen and bytes are.
+#[test]
+fn a_wide_range_is_gone_through_and_fits_the_card() {
+    const WIDE: &str = r#"state yen = 30000000
+state bytes = -20000000000
+<Card title="大きい数">
+  <Slider bind={yen} label="予算" min={0} max={100000000} unit="円" />
+  <Step bind={bytes} label="差" min={-30000000000} max={0} unit="バイト" />
+  <Text>{`予算は ${yen}、差は ${bytes}`}</Text>
+</Card>"#;
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, WIDE);
+    let yen = || the_card().state_json()["yen"].as_f64();
+    let slider = shown(cx, "g2-slider-yen");
+    tab_until(&root, cx, |at| at.ends_with("g2-yen"));
+    cx.simulate_keystrokes("right");
+    settle(&root, cx);
+    let after = yen().expect("it moved");
+    assert!(after > 3e7 && after < 3.1e7, "a little further: {after}");
+    cx.simulate_keystrokes("end");
+    settle(&root, cx);
+    assert_eq!(yen(), Some(1e8));
+    // Pressed at 3 tenths of its way.
+    let at = point(slider.left() + slider.size.width * 0.3, slider.center().y);
+    cx.simulate_click(at, Modifiers::none());
+    settle(&root, cx);
+    let pressed = yen().expect("set");
+    assert!((pressed - 3e7).abs() < 1e6, "{pressed}");
+    assert_eq!(pressed, pressed.round(), "a whole step");
+
+    click(&root, cx, "g2-bytes-next");
+    assert_eq!(the_card().state_json()["bytes"].as_f64(), Some(-19_999_999_999.));
+    assert!(words().contains("差は -19999999999"), "{}", words());
+
+    for width in [320., 500., 1400.] {
+        wide(&root, cx, width);
+        let card = shown(cx, "g2-card");
+        for part in ["g2-slider-yen", "g2-at-yen", "g2-bytes-next"] {
+            let part = shown(cx, part);
+            assert!(
+                part.left() >= card.left() && part.right() <= card.right(),
+                "{width}: {part:?} in {card:?}"
+            );
+        }
+        let (slider, at) = (shown(cx, "g2-slider-yen"), shown(cx, "g2-at-yen"));
+        assert!(!slider.intersects(&at), "{width}: {slider:?} over {at:?}");
+    }
+}
+
+// 完了の条件 3: what the list offers no more is sent no more.
+#[test]
+fn what_is_gone_from_a_checklist_is_not_sent() {
+    const FEWER: &str = r#"data all = ["a", "b", "c"]
+state most = 3
+state picks = []
+let some = all.filter((x, i) => i < most)
+<Card title="選ぶ">
+  <Step bind={most} label="数" min={1} max={3} />
+  <Checklist bind={picks} label="直すもの"><Each of={some} as="x"><Option value={x} /></Each></Checklist>
+  <Send text={`${join(picks)} を直してください。`} when={count(picks) > 0}>送る</Send>
+</Card>"#;
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, FEWER);
+    let next = hub(&root, cx, &["session.input"]);
+    settle(&root, cx);
+    click(&root, cx, "g2-picks-0");
+    click(&root, cx, "g2-picks-2");
+    assert!(the_card().tree_json().contains("a、c を直してください。"));
+    click(&root, cx, "g2-most-back");
+    assert!(!is_shown(cx, "g2-picks-2"));
+    click(&root, cx, "g2-send");
+    assert_eq!(next()["text"], "a を直してください。");
+}
+
+// 完了の条件 3 と 5: gasho-daemon runs what starts with "!" in the shell, and a card is an agent's.
+#[test]
+fn what_would_be_a_command_of_the_shell_is_not_sent_and_the_card_says_why() {
+    for starts in ["", " starts"] {
+        let source = format!(
+            "state what = \"\"\n<Card title=\"頼む\">\n  <Field bind={{what}} label=\"すること\" />\n  <Send text={{what}}{starts}>頼む</Send>\n</Card>"
+        );
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &source);
+        let next = hub(&root, cx, &["session.input"]);
+        settle(&root, cx);
+        let send = |cx: &mut VisualTestContext| match starts {
+            "" => click(&root, cx, "g2-send"),
+            _ => pull(&root, cx, 0.97),
+        };
+        for text in ["!ls", "　 !ls"] {
+            the_card().set_for_test("what", text);
+            settle(&root, cx);
+            send(cx);
+            assert!(!the_card().is_sent(), "{text}{starts}");
+            assert!(root.read_with(cx, |root, _| root.resends.is_empty()), "{text}{starts}");
+            assert!(is_shown(cx, "g2-error"), "{text}{starts}");
+            let why = the_card().error().expect("why it was not sent");
+            assert!(why.contains('!'), "{why}");
+        }
+        // Written as words, it goes.
+        the_card().set_for_test("what", "ls を実行してください");
+        settle(&root, cx);
+        send(cx);
+        assert_eq!(next()["text"], "ls を実行してください", "{starts}");
+    }
+}
+
 // 完了の条件 6: what is checked, stepped, written and opened.
 #[test]
 fn the_other_controls_are_worked_with_the_keys_too() {

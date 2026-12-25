@@ -158,6 +158,12 @@ fn a_slider_stops_at_its_steps() {
     assert_eq!(snap(-3., 0., 100., 10.), 0.);
     // The last step may be shorter.
     assert_eq!(snap(10., 0., 10., 3.), 9.);
+    // As large as whole numbers go, with no noise and none of it lost.
+    assert_eq!(snap(12_345_678.4, 0., 1e8, 1.), 12_345_678.);
+    assert_eq!(snap(10_000_000.3, 0., 2e7, 0.1), 10_000_000.3);
+    let most = 9_007_199_254_740_991.;
+    assert_eq!(snap(most, 0., most, 1.), most);
+    assert_eq!(snap(-most, -most, 0., 1.), -most);
 }
 
 // 完了の条件 2 の「絵がすぐ変わる」: it goes there smoothly, and gets there.
