@@ -439,6 +439,38 @@ fn orchestration_in_the_menu_of_a_plus_opens_the_form_there_with_it_on_and_start
     }
 }
 
+// Where a session is of Qwen Code unless another agent is picked, the form opens on Claude Code, which can be an
+// orchestrator, and stays on it switched off.
+#[cfg(feature = "canary")]
+#[test]
+fn orchestration_in_the_menu_opens_on_claude_code_where_qwen_code_is_the_default() {
+    let (url, next) = ws_hub(&["session.launch"]);
+    let mut app = TestAppContext::single();
+    let (root, cx) = page(&mut app, true, false);
+    root.update(cx, |root, cx| {
+        connect_for_test(root, &url, cx);
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        let qwen = json!({"canLaunch": true, "status": "available"});
+        let agents = &mut live.machines.list[0].agents;
+        agents.insert(QWEN.to_owned(), serde_json::from_value(qwen).unwrap());
+        live.machines.server = Some(serde_json::from_value(json!({"defaultAgent": QWEN})).unwrap());
+    });
+    settle(&root, cx);
+    right_press(&root, cx, PLUSES[0]);
+    press(&root, cx, IN_MENU);
+    let mut want = as_before();
+    want["orchestration"] = json!(true);
+    let (sent, id) = launched(&root, cx, &next);
+    assert_eq!(sent, want);
+
+    refused(&root, cx, &id);
+    press(&root, cx, SWITCH);
+    assert!(cx.debug_bounds(SWITCH).is_some());
+    assert_eq!(launched(&root, cx, &next).0, as_before());
+}
+
 // Pressed as it is, a 「＋」 starts a session at once, as before.
 #[test]
 fn a_plus_pressed_starts_without_orchestration_at_once() {

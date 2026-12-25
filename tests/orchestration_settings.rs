@@ -394,6 +394,9 @@ fn switched_on_the_form_picks_the_orchestrator_set_and_switched_off_what_it_had(
     let without = machine(json!({"agents": {}, "accounts": null}));
     assert_eq!(commander(&api, &without), None);
     assert_eq!(commander(&codex, &without), None);
+    let qwen = json!({"qwen": {"canLaunch": true, "status": "available", "models": []}});
+    let with_qwen = machine(json!({"agents": qwen}));
+    assert_eq!(commander(&set(json!({"agent": "qwen"})), &with_qwen), None);
     assert_eq!(commander(&Machines::default(), &m1), None);
     assert_eq!(picks.switch(before.clone(), None), before);
 }

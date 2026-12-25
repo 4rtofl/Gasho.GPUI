@@ -344,6 +344,35 @@ mod canary {
         );
     }
 
+    // gasho-daemon starts no orchestrator of Qwen Code, and gives it work.
+    #[test]
+    fn qwen_code_is_offered_for_a_role_and_not_as_the_orchestrator() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({"orchestration": {}}), true);
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            let models = json!([{"id": "qwen4-coder", "name": "Qwen4 Coder", "efforts": []}]);
+            let qwen = json!({"canLaunch": true, "status": "available", "models": models});
+            let agents = &mut live.machines.list[0].agents;
+            agents.insert("qwen".to_owned(), serde_json::from_value(qwen).unwrap());
+        });
+        settle(&root, cx);
+        // None set, then Claude Code's default, Opus and Haiku, and Codex's default and Astra.
+        press(&root, cx, "orchestration-commander-field");
+        assert!(drawn(cx, "orchestration-commander-option-5"));
+        assert!(!drawn(cx, "orchestration-commander-option-6"));
+        press(&root, cx, "orchestration-commander-option-0");
+
+        press(&root, cx, ROLE);
+        press(&root, cx, "orchestration-add-model-field");
+        assert!(
+            drawn(cx, "orchestration-add-model-option-2"),
+            "after Haiku, which the role does not have either"
+        );
+    }
+
     // The candidates are also put in order by dragging them, as the sidebar's items are; Esc puts them back.
     #[test]
     fn a_candidate_dragged_over_another_goes_before_it() {
