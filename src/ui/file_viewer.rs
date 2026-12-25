@@ -55,6 +55,7 @@ type SaveTo = Box<dyn FnOnce(&Path) -> Result<u64, hub::Error> + Send>;
 
 /// The largest file whose contents are read, whatever its format.
 const MAX_BYTES: u64 = 50 * 1024 * 1024;
+const SAVING_ANOTHER: &str = "ほかのファイルを保存しています。終わったら、保存できます。";
 const TOO_LARGE: &str =
     "50MB を超える大きなファイルなので、中身は表示しません。「保存」を押すと、この端末に保存できます。";
 const NOT_SHOWN: &str = "この形式の中身は表示できません。";
@@ -834,7 +835,7 @@ fn render_info(
     let save = panel_button("file-viewer-save", can_save)
         .debug_selector(|| "file-viewer-save".into())
         .tooltip(tooltip::text_on_viewer(if saving && !saving_it {
-            "ほかのファイルを保存しています。終わったら、保存できます。"
+            SAVING_ANOTHER
         } else {
             "この端末に保存する"
         }))

@@ -27,7 +27,7 @@ use super::archive::{Listing, Row};
 use super::formats::Format;
 use super::inner::InnerFile;
 use super::text::scroll_by;
-use super::{FileViewer, Stage};
+use super::{FileViewer, SAVING_ANOTHER, Stage};
 
 /// How high a row is, a folder's and a file's: the button to save a file, 26px high, does not make its row higher.
 const ROW_HEIGHT: f32 = 37.;
@@ -119,9 +119,8 @@ impl ArchivePane {
                 let Some(detail) = root.detail_ref() else {
                     return Vec::new();
                 };
-                let can_save = detail.saving_file.is_none();
                 archive_of(detail)
-                    .map(|pane| pane.rows(rows, wide, can_save, &detail.viewer_stops, cx))
+                    .map(|pane| pane.rows(rows, wide, detail, cx))
                     .unwrap_or_default()
             }),
         )
@@ -163,20 +162,25 @@ impl ArchivePane {
             }))
     }
 
-    fn rows(
-        &self,
-        rows: Range<usize>,
-        wide: bool,
-        can_save: bool,
-        stops: &Stops,
-        cx: &Context<Root>,
-    ) -> Vec<AnyElement> {
+    fn rows(&self, rows: Range<usize>, wide: bool, detail: &Detail, cx: &Context<Root>) -> Vec<AnyElement> {
+        let archive = detail.file_viewing.open.as_ref().map_or("", |viewer| &viewer.path);
+        // One file is saved at a time.
+        let saving = (detail.saving_file.as_ref())
+            .map(|(_, path)| path.strip_prefix(archive).and_then(|path| path.strip_prefix('/')));
         rows.filter_map(|i| self.shown.get(i))
-            .map(|&at| self.row(at, wide, can_save, stops, cx))
+            .map(|&at| self.row(at, wide, saving, &detail.viewer_stops, cx))
             .collect()
     }
 
-    fn row(&self, at: usize, wide: bool, can_save: bool, stops: &Stops, cx: &Context<Root>) -> AnyElement {
+    /// `saving`: where in the archive the file being saved is, or none when it is another's.
+    fn row(
+        &self,
+        at: usize,
+        wide: bool,
+        saving: Option<Option<&str>>,
+        stops: &Stops,
+        cx: &Context<Root>,
+    ) -> AnyElement {
         let row = &self.listing.rows[at];
         let stop = stops.stop_in(format!("{ROW}{at}"), &self.scroll, cx);
         let folded = self.folded.contains(&at);
@@ -191,11 +195,22 @@ impl ArchivePane {
             .is_none()
             .then(|| icon(if folded { "chevron-right" } else { "chevron-down" }, 14., MUTED_FG()));
         let save = row.file.map(|_| {
-            let name = row.name.clone();
-            let button = panel_button(("file-viewer-entry-save", at), can_save)
+            let (name, saved) = (row.name.clone(), row.name.clone());
+            let saving_it = (saving.flatten()).is_some_and(|path| path.ends_with(&row.name) && path == self.path(at));
+            let button = panel_button(("file-viewer-entry-save", at), saving.is_none())
                 .debug_selector(move || format!("file-viewer-entry-save {name}"))
-                .tooltip(tooltip::text_on_viewer("この端末に保存する"))
-                .child("保存");
+                .tooltip(tooltip::text_on_viewer(if saving.is_some() && !saving_it {
+                    SAVING_ANOTHER
+                } else {
+                    "この端末に保存する"
+                }))
+                .child(if saving_it {
+                    div()
+                        .debug_selector(move || format!("file-viewer-entry-saving {saved}"))
+                        .child("保存中…")
+                } else {
+                    div().child("保存")
+                });
             let stop = stops.stop_in(format!("{SAVE}{at}"), &self.scroll, cx);
             let button = button
                 .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
@@ -268,7 +283,8 @@ impl ArchivePane {
             .child(
                 div()
                     .flex_none()
-                    .w(px(52.))
+                    // Wider for 「保存中…」 alone.
+                    .min_w(px(52.))
                     .h_full()
                     .flex()
                     .justify_end()
