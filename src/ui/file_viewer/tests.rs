@@ -958,6 +958,7 @@ mod window {
         assert_eq!(copied(cx).as_deref(), Some("題"));
         for control in [
             "viewer:table",
+            "viewer:picked",
             "viewer:sheets",
             "viewer:open-elsewhere",
             "viewer:save",
@@ -972,6 +973,13 @@ mod window {
         press_and_let_go(&root, cx, "right");
         assert_eq!(copied(cx).as_deref(), Some("¥1,980"));
 
+        tab(&root, cx, false);
+        press_and_let_go(&root, cx, "up");
+        assert_eq!(at(&root, cx), "viewer:table", "a text all in view scrolls for no key");
+        assert!(drawn(cx, "file-viewer-picked A1 題"));
+        press_and_let_go(&root, cx, "down");
+
+        tab(&root, cx, false);
         tab(&root, cx, false);
         press_and_let_go(&root, cx, "right");
         settle(&root, cx);
@@ -988,6 +996,40 @@ mod window {
             drawn(cx, "file-viewer-picked B2 ¥1,980"),
             "the first sheet is as it was left"
         );
+    }
+
+    #[test]
+    fn the_keys_scroll_the_text_of_a_cell_with_more_lines_than_there_is_room_for() {
+        let hub = hub(&[("book.xlsx", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened(&mut app, &hub, || {
+            sh(r#"cat > /dev/null
+                printf '{"sheet":{"names":["a"],"table":{"rows":["\1771\\n2\\n3\\n4\\n5\\n6","\177next"],'
+                printf '"widths":[300],"merged":[],"cut":false}}}'"#)
+        });
+        let top = |cx: &mut VisualTestContext| f32::from(cx.debug_bounds("file-viewer-picked-text").unwrap().top());
+        let first = top(cx);
+        tab(&root, cx, false);
+        tab(&root, cx, false);
+        assert_eq!(at(&root, cx), "viewer:picked");
+        // Six lines of 20px, two of them in view.
+        for (key, scrolled) in [
+            ("down", 20.),
+            ("pagedown", 60.),
+            ("pagedown", 80.),
+            ("up", 60.),
+            ("home", 0.),
+            ("end", 80.),
+        ] {
+            press_and_let_go(&root, cx, key);
+            assert_eq!((first - top(cx)).round(), scrolled, "{key}");
+        }
+        assert_eq!(at(&root, cx), "viewer:picked");
+
+        tab(&root, cx, true);
+        press_and_let_go(&root, cx, "down");
+        assert!(drawn(cx, "file-viewer-picked A2 next"));
+        assert_eq!(top(cx), first, "another cell is read from its first line");
     }
 
     // What is picked of the conversation is copied before what has the keys can copy, and a file opened by a key leaves

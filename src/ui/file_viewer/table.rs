@@ -616,7 +616,26 @@ mod tests {
         }
     }
 
-    // The window draws a table that is not empty.
+    // The window draws a table that is not empty, which has a column then.
+    #[test]
+    fn a_table_cut_at_its_first_row_with_a_cell_has_what_fits_of_it_or_is_empty() {
+        let small = || TableBuilder {
+            max_size: 100,
+            ..TableBuilder::default()
+        };
+        let mut table = small();
+        let text = "a".repeat(60);
+        assert!(table.put(1, 0, &text, false) && !table.put(1, 1, &text, false));
+        let table = table.done();
+        assert!(table.is_cut());
+        assert_eq!(table.row_count(), 2);
+        assert_eq!(texts(&table, 1), [text]);
+
+        let mut table = small();
+        table.fill(1, &BTreeMap::from([(0, "=".repeat(200))]));
+        assert!(table.done().is_empty());
+    }
+
     #[test]
     fn a_text_of_the_marks_alone_makes_no_cell() {
         let mut table = TableBuilder::default();

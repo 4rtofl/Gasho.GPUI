@@ -204,16 +204,33 @@ fn the_formats_excel_names_by_number_alone_are_those_of_excel_in_japanese() {
 // Condition 3, of files that write their dates in words (ISO 8601), as Excel's 「Strict Open XML」 does.
 #[test]
 fn a_date_written_in_words_and_a_text_are_read_as_their_cells_show_them() {
-    let codes = [(164, r#"yyyy"年"m"月"d"日""#), (165, r#"@"様""#)];
+    let codes = [(164, r#"yyyy"年"m"月"d"日""#), (165, r#"@"様""#), (166, ";;;")];
     let book = xlsx(
         &codes,
-        &[164, 21, 165, 0],
+        &[164, 21, 165, 166],
         r#"<row r="1"><c s="0" t="d"><v>2026-12-22</v></c><c s="1" t="d"><v>2026-12-22T13:05:09</v></c>
-             <c s="2" t="str"><v>田中</v></c><c s="0" t="d"><v>12月</v></c></row>"#,
+             <c s="2" t="str"><v>田中</v></c><c s="3" t="b"><v>1</v></c><c s="0" t="d"><v>12月</v></c></row>"#,
     );
     let (_, table) = sheet(&book, 0);
-    assert_eq!(row(&table, 0), ["2026年12月22日", "13:05:09", "田中様", "12月"]);
-    assert!(table.cell(0, 0).number && !table.cell(0, 3).number);
+    // `;;;` is how TRUE is hidden under a box that is checked.
+    assert_eq!(row(&table, 0), ["2026年12月22日", "13:05:09", "田中様", "", "12月"]);
+    assert!(table.cell(0, 0).number && !table.cell(0, 4).number);
+}
+
+// Condition 3. Excel has 元年 in an attribute of its own, beside a code for those that do not know it.
+#[test]
+fn the_first_year_of_an_era_is_shown_as_the_file_says_it() {
+    let code = |language: &str| {
+        let shown = r#"ggge"年"m"月""#;
+        format!("[$]{shown};@' x16r2:formatCode16='[$-{language}]{shown};@")
+    };
+    let (gannen, plain) = (code("ja-JP-x-gannen"), code("ja-JP"));
+    let book = xlsx(
+        &[(176, gannen.as_str()), (177, plain.as_str())],
+        &[176, 177],
+        "<row r='1'><c s='0'><v>43586</v></c><c s='1'><v>43586</v></c><c s='0'><v>46378</v></c></row>",
+    );
+    assert_eq!(row(&sheet(&book, 0).1, 0), ["令和元年5月", "令和1年5月", "令和8年12月"]);
 }
 
 #[test]
@@ -232,8 +249,16 @@ fn an_xls_shows_its_numbers_and_texts_by_the_formats_it_has() {
     let code = b"0\"\x8C\x8F\";\"\x81\xA3\"0\"\xB6\xCC\xDE\"";
     let format = [&[code.len() as u8][..], code].concat();
     let numbers = [number_record(0, 10.), number_record(1, -5.)];
-    let (_, table) = sheet(&xls(0x0500, 0, &format, &numbers), 0);
-    assert_eq!([row(&table, 0), row(&table, 1)], [["10件"], ["▲5ｶﾌﾞ"]]);
+    let book = xls(0x0500, 0, &format, &numbers);
+    // A Mac has a number of its own for the same encoding.
+    let mut of_a_mac = book.clone();
+    let says = record(0x0042, &[&932u16.to_le_bytes()]);
+    let at = book.windows(says.len()).position(|bytes| bytes == says).unwrap();
+    of_a_mac[at + 4..at + 6].copy_from_slice(&10001u16.to_le_bytes());
+    for book in [book, of_a_mac] {
+        let (_, table) = sheet(&book, 0);
+        assert_eq!([row(&table, 0), row(&table, 1)], [["10件"], ["▲5ｶﾌﾞ"]]);
+    }
 }
 
 // Condition 5.
