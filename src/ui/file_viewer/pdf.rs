@@ -24,7 +24,8 @@ const BROKEN: &str = "ファイルを開けませんでした。PDF として読
 const LOCKED: &str = "パスワードが付いているので、開けません。";
 const UNKNOWN_LOCK: &str = "この PDF の暗号化の方式には対応していないので、開けません。";
 
-/// The longest side of a page, in points. Acrobat makes none over 14,400, but what prints all of a web page on one does.
+/// The longest side of a page, in points: one that is longer is shown smaller. Acrobat makes none over 14,400, but what
+/// prints all of a web page on one does.
 const MAX_POINTS: f32 = 100_000.;
 
 /// The PDF `bytes` are, or why it cannot be opened.
@@ -38,10 +39,13 @@ pub(super) fn open(bytes: Vec<u8>) -> Result<Pdf, String> {
     Err(why.to_owned())
 }
 
-/// How many points one of `page`'s units is: more than one on a sheet of over 14,400 of them.
+/// How many points one of `page`'s units is shown as: more than one on a sheet of over 14,400 of them.
 fn unit(page: &Page<'_>) -> f32 {
+    let (width, height) = page.render_dimensions();
     let unit = page.raw().get::<f32>(USER_UNIT);
-    unit.filter(|unit| unit.is_finite() && *unit > 0.).unwrap_or(1.)
+    unit.filter(|unit| unit.is_finite() && *unit > 0.)
+        .unwrap_or(1.)
+        .min(MAX_POINTS / width.max(height))
 }
 
 pub(super) fn sizes(pdf: &Pdf) -> Vec<PageSize> {
