@@ -123,6 +123,8 @@ pub(super) fn left_multiplied(bytes: &[u8]) -> Result<bool, String> {
     const BITS: usize = 258;
     const COMPRESSION: usize = 259;
     const JPEG: usize = 7;
+    const PHOTOMETRIC: usize = 262;
+    const WHITE_IS_ZERO: usize = 0;
     /// `FillOrder`: 2 where the bits of each byte are the other way round, but in a JPEG.
     const FILL_ORDER: usize = 266;
     const SAMPLES: usize = 277;
@@ -162,12 +164,15 @@ pub(super) fn left_multiplied(bytes: &[u8]) -> Result<bool, String> {
     if together && tile.1 != 0 && !height.is_multiple_of(tile.1) {
         return Err("gpui does not find where its tiles end".into());
     }
-    // It mixes up the pixels where they have samples that it leaves out, and either each is written as how it differs from
-    // the one before, which it then does not find, or they are in tiles side by side, which it writes over each other.
+    // It mixes up the pixels where they have samples that it leaves out, and each is written as how it differs from the one
+    // before, which it then does not find. So it does where they are in tiles side by side: it writes what of a tile is past
+    // the image over the start of the next line, and turns the bytes and the lights of that start with those of the tile.
     let (extra, alpha) = tiff.tag(&tags, EXTRA).unwrap_or_default();
     let left_out = !together && extra > usize::from(matches!(alpha, 1 | 2));
     let side_by_side = tile.0 != 0 && tile.0 < width;
-    if left_out && (side_by_side || one(PREDICTOR) != 1) {
+    let turned = one(PHOTOMETRIC) == WHITE_IS_ZERO || (one(BITS) > 8 && tiff.little != cfg!(target_endian = "little"));
+    let mixed = side_by_side && (!width.is_multiple_of(tile.0) || turned);
+    if left_out && (mixed || one(PREDICTOR) != 1) {
         return Err("gpui mixes up its samples".into());
     }
     Ok(alpha == 1)

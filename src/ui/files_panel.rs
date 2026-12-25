@@ -2008,7 +2008,8 @@ fn file_view(
     stage: f32,
     cx: &Context<Root>,
 ) -> AnyElement {
-    if is_previewed_image(path) {
+    // One that is a text is shown as that.
+    if is_previewed_image(path) && file.text.is_none() {
         let notice = if let Some(why) = trial::no_panel_image(path, file) {
             Some(why)
         } else if files.image.is_some() {

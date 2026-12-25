@@ -2416,10 +2416,14 @@ pub(super) fn user_text(
                     .children(sent.into_iter().enumerate().map(|(j, file)| {
                         let id = format!("attachment-{key}-{j}");
                         let stop = detail.stops.stop(id.clone(), cx);
-                        let entry = detail.media.get(file.path);
-                        match attachment_shown(file.name, entry, files) {
+                        let never = never_said(file.path, detail);
+                        let shown = match never {
+                            Some(_) => AttachmentShown::Chip,
+                            None => attachment_shown(file.name, detail.media.get(file.path), files),
+                        };
+                        match shown {
                             AttachmentShown::Chip => {
-                                attachment_chip((&id, &stop), file.path, file.name, entry, files.online, scale, cx)
+                                attachment_chip((&id, &stop), file.path, file.name, never, files.online, scale, cx)
                                     .into_any_element()
                             }
                             shown => attachment_thumbnail((&id, &stop), file.path, file.name, shown, cx),
@@ -2444,7 +2448,7 @@ enum AttachmentShown {
 /// read, or being read or about to be. Its chip again while the server is away or when it could not be read or shown,
 /// as gasho-web's `AttachmentChip` falls back to it; the chip still opens what was read.
 fn attachment_shown(name: &str, entry: Option<&MediaEntry>, files: Files) -> AttachmentShown {
-    if !files.thumbnails || !files.online || !is_attached_image(name) || never_said(name, entry).is_some() {
+    if !files.thumbnails || !files.online || !is_attached_image(name) {
         return AttachmentShown::Chip;
     }
     match entry {
@@ -2514,19 +2518,20 @@ fn open_attachment(path: &str, name: &str) -> impl Fn(&mut Root, &mut Context<Ro
 }
 
 /// A file the user sent, by its name (gasho-web's `AttachmentChip`). An image opens over the whole window, to be zoomed,
-/// while the working server is connected (`online`); the other files do nothing.
+/// while the working server is connected (`online`); the other files do nothing. `never` is why this app draws no image of
+/// its format.
 fn attachment_chip(
     (id, stop): (&str, &Stop),
     path: &str,
     name: &str,
-    entry: Option<&MediaEntry>,
+    never: Option<String>,
     online: bool,
     scale: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let image = online && is_attached_image(name);
     let open = open_attachment(path, name);
-    let said = match never_said(path, entry) {
+    let said = match never {
         _ if !image => path.to_owned(),
         Some(why) => format!("{path}：{why}"),
         None => format!("{path}（押すと表示）"),
@@ -3598,7 +3603,7 @@ pub(super) fn render_sent(
     let (shown, listed, viewable) = sent_layout(sent);
     let entry = |f: &SentFile| detail.media.get(f.path.as_str());
     // Those of a format this app does not draw are listed to be saved, under why.
-    let (never, shown): (Vec<_>, Vec<_>) = (shown.into_iter()).partition(|f| never_said(&f.path, entry(f)).is_some());
+    let (never, shown): (Vec<_>, Vec<_>) = (shown.into_iter()).partition(|f| never_said(&f.path, detail).is_some());
     let said = if online {
         all_never_said(&never, detail)
     } else {
@@ -3606,7 +3611,7 @@ pub(super) fn render_sent(
     };
     let unread = |f: &SentFile| {
         let failed = matches!(entry(f), Some(MediaEntry::Failed | MediaEntry::Unsupported(_)));
-        trial::saved_unread(f) && (failed || never_said(&f.path, entry(f)).is_some())
+        trial::saved_unread(f) && (failed || never_said(&f.path, detail).is_some())
     };
     // By its place among the files sent: one may come among those shown, or listed, only once it was read.
     let place = |file: &SentFile| {
@@ -3914,24 +3919,17 @@ fn note_said(image: &Arc<gpui::RenderImage>) -> String {
     trial::image_note(image).map_or_else(String::new, |note| format!("{note}。"))
 }
 
-/// Why this app draws no image of the format the file at `path` is named as, unless what was read of it, `entry`, is of
-/// another.
-fn never_said(path: &str, entry: Option<&MediaEntry>) -> Option<String> {
-    let MediaEntry::Unsupported(named) = trial::never_drawn(path)? else {
-        return None;
-    };
-    match entry {
-        Some(MediaEntry::Loaded(_)) => None,
-        Some(MediaEntry::Unsupported(mime)) if *mime != named => None,
-        _ => Some(not_drawn(&named)),
+/// Why this app draws no image of the format the file at `path` is named as, unless it was read to be of another.
+fn never_said(path: &str, detail: &Detail) -> Option<String> {
+    match trial::never_drawn(path).filter(|_| !detail.misnamed.contains(path))? {
+        MediaEntry::Unsupported(mime) => Some(not_drawn(&mime)),
+        _ => None,
     }
 }
 
 /// Why none of `files` is drawn: once for those of the same format.
 fn all_never_said(files: &[&SentFile], detail: &Detail) -> Vec<String> {
-    let said = files
-        .iter()
-        .filter_map(|f| never_said(&f.path, detail.media.get(f.path.as_str())));
+    let said = files.iter().filter_map(|f| never_said(&f.path, detail));
     let mut said: Vec<_> = said.collect();
     said.sort();
     said.dedup();

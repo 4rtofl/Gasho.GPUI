@@ -1377,6 +1377,9 @@ struct Detail {
     /// The images Claude sent in this session, by their path on the working server, and those of its replies drawn as
     /// pictures, by that path or their address on the web.
     media: Versioned<HashMap<String, MediaEntry>>,
+    /// The paths whose files were read to be of another format than the one of their names, which this app draws none of
+    /// ([`trial::never_drawn`]). It is not said of them as they are read again either.
+    misnamed: HashSet<String>,
     /// The images of Claude's replies asked for with `file.get`, by their path from the session's folder: where they are
     /// kept in `media`, and the generation they were asked with.
     asked_files: HashMap<String, (String, u64)>,
@@ -1541,6 +1544,7 @@ impl Detail {
             composer_height: px(0.),
             toggled: Versioned::default(),
             media: Versioned::default(),
+            misnamed: HashSet::new(),
             asked_files: HashMap::new(),
             cwd: None,
             reading: Reading::default(),
@@ -4351,6 +4355,17 @@ impl Root {
             MediaEntry::Loaded(image) => Some(image.clone()),
             _ => None,
         };
+        if let Some(MediaEntry::Unsupported(named)) = trial::never_drawn(path) {
+            match &entry {
+                MediaEntry::Unsupported(mime) if *mime == named => {
+                    detail.misnamed.remove(path);
+                }
+                MediaEntry::Loaded(_) | MediaEntry::Unsupported(_) => {
+                    detail.misnamed.insert(path.to_owned());
+                }
+                MediaEntry::Loading(_) | MediaEntry::Failed => {}
+            }
+        }
         *slot = entry;
         // The image pushes what is below it down: the latest entries stay in view when they were. An image the user
         // sent is shown over the conversation, which it leaves where it was.
