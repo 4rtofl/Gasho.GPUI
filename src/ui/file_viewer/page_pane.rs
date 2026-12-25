@@ -893,6 +893,52 @@ mod tests {
     }
 
     #[test]
+    fn why_a_part_is_white_is_said_in_it_and_over_none_of_what_is_drawn() {
+        // Four parts of 2000 by 2667 pixels, from 12 pixels right and down.
+        let mut pane = pane(1, 5., 2400.);
+        let [above, under] = pane.near(0.)[..] else {
+            panic!("{:?}", pane.near(0.));
+        };
+        pane.failed.push((0, above.scale, "だめだった。"));
+        let said_on = |pane: &PagePane| pane.said_on(&pane.layout().unwrap(), 0).map(|(_, on, room)| (on, room));
+        // The one with more of it in the box.
+        let (on, room) = said_on(&pane).expect("both are white");
+        assert_eq!((on.y, on.height, room), (under.y as f32, 2988. - under.y as f32, 48.));
+
+        draw(&mut pane, under);
+        let end = 12. + above.height as f32;
+        pane.scroll.set_offset(point(px(0.), px(30. - end)));
+        let (on, room) = said_on(&pane).expect("a line of it is seen");
+        assert!(
+            (on.height - 30.).abs() < 0.1 && (room - 5.).abs() < 0.1,
+            "{on:?} {room}"
+        );
+        pane.scroll.set_offset(point(px(0.), px(10. - end)));
+        assert!(pane.said(0).is_some() && said_on(&pane).is_none(), "no line of it is");
+
+        // Beside each other: one letter over the other in a narrow one.
+        for (seen, is_said) in [(200., true), (40., false)] {
+            pane.drawn.clear();
+            pane.scroll
+                .set_offset(point(px(seen - 12. - above.width as f32), px(0.)));
+            let parts = pane.near(0.);
+            let beside = *parts.iter().find(|part| part.x > 0).expect("the one at the right");
+            draw(&mut pane, beside);
+            let on = said_on(&pane).map(|(on, _)| on.width.round());
+            assert_eq!(on, is_said.then_some(seen), "{seen}");
+        }
+
+        // All of a page as narrow.
+        pane.sheets = Sheets::new(vec![PageSize {
+            width: 60.,
+            height: 80.,
+        }]);
+        pane.view.zoom = Zoom::At(1.);
+        pane.failed = vec![(0, pane.near(0.)[0].scale, "だめだった。")];
+        assert_eq!(said_on(&pane).map(|(on, _)| on.width.round()), Some(80.));
+    }
+
+    #[test]
     fn a_page_that_was_not_drawn_for_another_zoom_is_tried_after_the_others_in_the_box() {
         // Two pages in the box, and one near it.
         let mut pane = pane(3, 0.4, 0.);
