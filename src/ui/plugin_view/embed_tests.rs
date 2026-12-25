@@ -6,6 +6,7 @@
 //! things are dragged to (4rtofl/Gasho.GPUI#841).
 
 use gasho_gpui::state::ServerInfo;
+use gasho_gpui::ws;
 use gpui::{
     Bounds, Entity, EntityInputHandler, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext,
     point, px,
@@ -275,6 +276,31 @@ fn a_view_s_message_box_sends_to_its_session() {
     assert_eq!(typed(&view, cx), "もう一つ");
     assert!(unsent(cx), "it came back");
     assert!(written.drew("受け取れません"));
+}
+
+/// 4rtofl/Gasho.GPUI#841 (4), as 4rtofl/Gasho.Epic#1561 has it of a session's own box: one the connection ended before
+/// the answer of may have been sent. It is said so, and neither comes back to the box nor is sent again.
+#[test]
+fn a_message_with_no_answer_is_said_to_be_sent_or_not() {
+    let (written, mut app) = written();
+    let (root, cx, sent) = embedding(&mut app);
+    let view = showing(&root, &sent, of(&[message_input("i", "s2")]), cx);
+    let at = control(&view, "field", "i", cx);
+    click(&root, at, cx);
+    cx.simulate_input("進めて");
+    cx.simulate_keystrokes("enter");
+    next(&sent, "session.input");
+    root.update(cx, |root, cx| {
+        root.ws_event(ws::Event::Reconnecting { error: String::new() }, cx);
+    });
+    redraw(&root, cx);
+    assert_eq!(typed(&view, cx), "");
+    assert!(written.drew("接続が切れたので、送れたかが分かりません。会話で確かめてください。"));
+    root.update(cx, |root, cx| root.ws_event(ws::Event::Connected, cx));
+    redraw(&root, cx);
+    assert_eq!(typed(&view, cx), "");
+    let again = std::iter::from_fn(&sent).find(|wire| wire["type"] == "session.input");
+    assert_eq!(again, None);
 }
 
 /// 4rtofl/Gasho.GPUI#841 (5): the conversation of a view, and what is being written in its message box, are apart from
