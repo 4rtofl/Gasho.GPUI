@@ -14,7 +14,7 @@
 #
 # The caller asks macos-gate.yml first whether the macOS check of the commit passed, and calls this only then.
 #
-# What a release has, how macOS's is signed and with which secrets: release.yml and README.md「リリース」.
+# What a release has, how macOS's is signed and with which secrets: release.yml and docs/release.md「リリース」.
 name: Release build
 
 on:
