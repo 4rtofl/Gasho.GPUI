@@ -85,7 +85,7 @@ pub(in crate::ui) fn diagram(
     None
 }
 
-pub(in crate::ui) fn hold_text(_: &Detail, _: &ScrollHandle, _at_end: bool) -> Option<AnyElement> {
+pub(in crate::ui) fn hold_text(_: &Detail, _within: Option<&ScrollHandle>) -> Option<AnyElement> {
     None
 }
 
@@ -113,6 +113,10 @@ impl PanelView {
     }
 
     pub(in crate::ui) fn only_text(&self) -> Option<AnyElement> {
+        None
+    }
+
+    pub(in crate::ui) fn said(&self, _path: &str) -> Option<AnyElement> {
         None
     }
 }

@@ -16,14 +16,14 @@ use std::sync::Arc;
 use gasho_gpui::image_view::{Point, Size, fit_scale};
 use gasho_gpui::markdown::is_mermaid;
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Context, Div, Element, ElementId, EntityId, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, Pixels, RenderImage, ScrollHandle, SharedString, Stateful, Style, Task,
-    Window, canvas, div, img, prelude::*, px, size,
+    AnyElement, App, AvailableSpace, Bounds, Context, Div, Element, ElementId, GlobalElementId, InspectorElementId,
+    IntoElement, LayoutId, Pixels, RenderImage, ScrollHandle, SharedString, Stateful, Style, Task, Window, canvas, div,
+    img, prelude::*, px, size,
 };
 
 use super::super::anim::Hovered;
 use super::super::conversation_pick::{Copied, Kind, Mark, Path};
-use super::super::detail::{AnchorElement, VisualTurn};
+use super::super::detail::{AnchorElement, Glide, VisualTurn};
 use super::super::dock_panel::panel_button;
 use super::super::files_panel::view_toggle;
 use super::super::focus_ring::Ringed;
@@ -35,9 +35,8 @@ use super::super::theme::{FOREGROUND, MUTED_FG, RADIUS_XL, SURFACE_RAISED, TwTex
 use super::super::tooltip;
 use super::super::{Detail, Root, SidePanel};
 use super::diagram::{self, Drawing, Reading, Saved, read_apart};
-use super::diagram_pane::outcome;
 use super::mermaid::GROUND;
-use super::views::{View, only_text};
+use super::views::only_text;
 
 /// What a diagram that is no file is called.
 const NAME: &str = "Mermaid の図";
@@ -62,8 +61,6 @@ pub(super) struct Fences {
     /// Those shown as their text.
     sources: HashSet<Fence>,
     saving: bool,
-    /// What came of saving one in the file panel, which may be all there is to see.
-    saved: Option<(Fence, Saved)>,
     /// Those drawn since [`hold`] was last asked for.
     laid: RefCell<HashMap<Fence, Laid>>,
 }
@@ -343,19 +340,18 @@ fn drawn(
             .child(unseen(&fence.key, &fence.code, md, path))
             .into_any_element()
     };
-    let saved = fences.saved.as_ref().filter(|(of, _)| of == fence);
-    let saved = saved.map(|(_, saved)| outcome(saved));
-    let tools = tools(fence, source, drawing, !fences.saving, md).children(saved);
-    (body, tools)
+    (body, tools(fence, source, drawing, !fences.saving, md))
 }
 
 /// Keeps what is read of a text where it is as a block above it, or one it is in, is shown another way: drawn before
-/// what `scroll` scrolls, which the blocks of `detail` drawn last are in, for it to be placed there in the same frame.
-/// One read while the text is scrolled to its end (`at_end`) leaves it there.
-pub(in crate::ui) fn hold(detail: &Detail, scroll: &ScrollHandle, at_end: bool) -> AnyElement {
+/// what `within` scrolls, which the blocks of `detail` drawn last are in, for it to be placed there in the same frame.
+/// Without that, it is the whole conversation, which is also left at its end as one is read, and gets where it glides to.
+pub(in crate::ui) fn hold(detail: &Detail, within: Option<&ScrollHandle>) -> AnyElement {
     let laid = detail.file_viewing.fences.laid.take();
-    let is_gliding = detail.glide.get().is_some();
-    let scroll = scroll.clone();
+    let whole = within.is_none();
+    let at_end = whole && detail.near_end();
+    let glide = whole.then(|| (detail.glide.clone(), detail.jumping));
+    let scroll = within.unwrap_or(&detail.scroll).clone();
     canvas(
         move |_, window, _| {
             let places: HashMap<Fence, Place> = laid
@@ -369,7 +365,8 @@ pub(in crate::ui) fn hold(detail: &Detail, scroll: &ScrollHandle, at_end: bool) 
             window.with_global_id("diagrams".into(), |id, window| {
                 window.with_element_state(id, |last: Option<HashMap<Fence, Place>>, _| {
                     if let Some(last) = last {
-                        keep_in_place(&last, &places, &scroll, at_end, is_gliding);
+                        let glide = glide.as_ref().map(|(glide, jumping)| (&**glide, *jumping));
+                        keep_in_place(&last, &places, &scroll, at_end, glide);
                     }
                     ((), places)
                 });
@@ -382,12 +379,13 @@ pub(in crate::ui) fn hold(detail: &Detail, scroll: &ScrollHandle, at_end: bool) 
     .into_any_element()
 }
 
+/// `glide` is what the text glides by, to a message at its top or else (`false`) to its end.
 fn keep_in_place(
     last: &HashMap<Fence, Place>,
     now: &HashMap<Fence, Place>,
     scroll: &ScrollHandle,
     at_end: bool,
-    is_gliding: bool,
+    glide: Option<(&Cell<Option<Glide>>, bool)>,
 ) {
     let changed: Vec<(&Place, &Place)> = last
         .iter()
@@ -398,19 +396,23 @@ fn keep_in_place(
         scroll.scroll_to_bottom();
         return;
     }
-    if is_gliding {
-        return;
-    }
     let (view, mut offset) = (scroll.bounds(), scroll.offset());
-    // The lowest one that begins above what is seen: what is under it is where it was if its end is.
-    let above = changed
-        .into_iter()
-        .filter(|(last, _)| last.top + offset.y < view.top())
-        .max_by_key(|(last, _)| last.bottom);
-    if let Some((last, now)) = above {
+    // The lowest one that begins above `y` of the text: what is under it went as far as its end did.
+    let above = |y: Pixels| {
+        let above = changed.iter().filter(|(last, _)| last.top < y);
+        above.max_by_key(|(last, _)| last.bottom)
+    };
+    if let Some((last, now)) = above(view.top() - offset.y) {
         // Of one that went on under what is seen, its end is seen instead.
         offset.y = (last.bottom + offset.y).min(view.bottom()) - now.bottom;
         scroll.set_offset(offset);
+    }
+    if let Some((glide, jumping)) = glide
+        && let Some(gliding) = glide.get()
+    {
+        let edge = if jumping { view.top() } else { view.bottom() };
+        let by = above(edge - gliding.to()).map_or(px(0.), |(last, now)| now.bottom - last.bottom);
+        glide.set(Some(gliding.go_on(offset.y, gliding.to() - by)));
     }
 }
 
@@ -499,7 +501,7 @@ fn tools(fence: &Fence, source: bool, drawing: &Arc<Drawing>, can_save: bool, md
         )
         .child(
             pressed(save, format!("diagram-save-{key}"), md, move |root, cx| {
-                root.save_fence(of.clone(), saved.clone(), on_viewer, cx);
+                root.save_fence(&of, saved.clone(), cx);
             })
             .button_outline(),
         )
@@ -562,45 +564,26 @@ impl Root {
         cx.notify();
     }
 
-    /// Asks where to save the diagram of `fence`, and does. What came of it is said by it in the file panel, under the
-    /// Viewer where it is there (`on_viewer`), and by the message box of the conversation, or once those are closed or
-    /// show the text it is in as it is written.
-    fn save_fence(&mut self, fence: Fence, drawing: Arc<Drawing>, on_viewer: bool, cx: &mut Context<Self>) {
-        let panel = match &self.panel {
-            SidePanel::File { path } if fence.key.starts_with(IN_PANEL) => Some(path.clone()),
-            _ => None,
-        };
-        let Some(detail) = self.detail_mut() else {
+    /// Asks where to save the diagram of `fence`, and does.
+    fn save_fence(&mut self, fence: &Fence, drawing: Arc<Drawing>, cx: &mut Context<Self>) {
+        let detail = self.detail_mut().filter(|detail| !detail.file_viewing.fences.saving);
+        let Some(detail) = detail else {
             return;
         };
-        if detail.file_viewing.fences.saving {
-            return;
-        }
         detail.file_viewing.fences.saving = true;
-        detail.file_viewing.fences.saved = None;
-        detail.error = None;
-        detail.notice = None;
-        if let Some(viewer) = detail.file_viewing.open.as_mut().filter(|_| on_viewer) {
-            viewer.pressed = true;
-        }
         let session = detail.id;
+        let in_panel = fence.key.starts_with(IN_PANEL);
+        self.saving_diagram(in_panel, cx);
         self.fences_changed(cx);
         let saving = diagram::save(drawing, NAME, cx);
         cx.spawn(async move |this, cx| {
             let saved = saving.await;
             this.update(cx, |this, cx| {
-                let in_panel = matches!(&this.panel, SidePanel::File { path } if Some(path) == panel.as_ref());
-                let Some(detail) = this.detail_mut().filter(|detail| detail.id == session) else {
-                    return;
-                };
-                detail.file_viewing.fences.saving = false;
+                if let Some(detail) = this.detail_mut().filter(|detail| detail.id == session) {
+                    detail.file_viewing.fences.saving = false;
+                }
                 if let Some(saved) = saved {
-                    if in_panel {
-                        detail.file_viewing.fences.saved = Some((fence, saved.clone()));
-                    }
-                    if !in_panel || !this.panel_draws_text() {
-                        this.say_diagram_saved(session, saved, cx);
-                    }
+                    this.saved_diagram(in_panel, saved, cx);
                 }
                 this.fences_changed(cx);
             })
@@ -609,33 +592,40 @@ impl Root {
         .detach();
     }
 
-    /// Has what came of saving the diagram `pane` shows said in its place, unless that is seen and says it.
-    pub(super) fn diagram_saved(&mut self, pane: EntityId, session: u64, saved: Saved, cx: &mut Context<Self>) {
-        let shows = |view: Option<&View>| view.is_some_and(|view| view.is(pane));
-        if shows(self.files.view.view()) && self.panel_draws_text() {
-            return;
+    /// A diagram of the file panel (`in_panel`), or of elsewhere, is about to be saved: what came of saving the one
+    /// before is said no more.
+    pub(super) fn saving_diagram(&mut self, in_panel: bool, cx: &mut Context<Self>) {
+        self.files.view.saved = None;
+        if !in_panel && let Some(detail) = self.detail_mut() {
+            detail.error = None;
+            detail.notice = None;
         }
-        let source = self.files.source;
-        let viewer = self.detail_mut().and_then(|detail| detail.file_viewing.open.as_mut());
-        if let Some(viewer) = viewer {
-            if shows(viewer.stage.view(viewer.source.unwrap_or(source))) {
-                return;
-            }
-            // Shown as its text there.
-            viewer.pressed |= shows(viewer.stage.view(false));
-        }
-        self.say_diagram_saved(session, saved, cx);
+        cx.notify();
     }
 
-    /// Has the conversation of `session` say what came of saving a diagram, if it is still open.
-    pub(super) fn say_diagram_saved(&mut self, session: u64, saved: Saved, cx: &mut Context<Self>) {
-        let Some(detail) = self.detail_mut().filter(|detail| detail.id == session) else {
+    /// Says what came of saving a diagram in the one place where it is seen by then, however the diagram is shown, if it
+    /// still is: under the Viewer; else under the file of the panel, where that had it or takes the conversation's place;
+    /// else by the message box.
+    pub(super) fn saved_diagram(&mut self, in_panel: bool, saved: Saved, cx: &mut Context<Self>) {
+        let panel = match &self.panel {
+            SidePanel::File { path } if in_panel || self.panel_alone() => Some(path.clone()),
+            _ => None,
+        };
+        let Some(detail) = self.detail_mut() else {
             return;
         };
-        (detail.notice, detail.error) = match saved {
-            Ok(said) => (Some(said), None),
-            Err(said) => (None, Some(said)),
-        };
+        let viewer = detail.file_viewing.open.as_mut();
+        if let Some(path) = panel.filter(|_| viewer.is_none()) {
+            self.files.view.saved = Some((path, saved));
+        } else {
+            if let Some(viewer) = viewer {
+                viewer.pressed = true;
+            }
+            (detail.notice, detail.error) = match saved {
+                Ok(said) => (Some(said), None),
+                Err(said) => (None, Some(said)),
+            };
+        }
         cx.notify();
     }
 }

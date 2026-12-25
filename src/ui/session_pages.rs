@@ -1183,7 +1183,7 @@ pub(super) fn render(
     // shows: their end has the room of both below it, to stop where it stops above the box.
     let under_box = detail::under_composer(live);
     let under = under_box + if pill.is_some() { PILL_ROOM } else { 0. };
-    let hold = trial::hold_text(detail, &paging.scroll, false);
+    let hold = trial::hold_text(detail, Some(&paging.scroll));
     div()
         .relative()
         .flex_1()

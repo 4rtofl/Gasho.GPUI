@@ -1251,16 +1251,17 @@ pub(super) fn render(
         now: now_ms(),
         times: shows_times(width, vertical_bar_room(&root.files.scroll)),
     };
-    let contents = match &root.panel {
-        SidePanel::Folder { path } => render_folder(&root.files, path, name, &shown, cx),
+    let (contents, said) = match &root.panel {
+        SidePanel::Folder { path } => (render_folder(&root.files, path, name, &shown, cx), None),
         SidePanel::File { path } => {
             let stage = (root.sidebar.window_height * 0.7).max(STAGE_MIN_HEIGHT);
-            render_file(&root.files, detail, path, name, &shown, stage, cx)
+            let file = render_file(&root.files, detail, path, name, &shown, stage, cx);
+            (file, root.files.view.said(path))
         }
         _ => return div().into_any_element(),
     };
     let heading = (!alone).then(|| heading(root, layer, cx)).flatten();
-    let hold = trial::hold_text(detail, &root.files.scroll, false);
+    let hold = trial::hold_text(detail, Some(&root.files.scroll));
     div()
         .size_full()
         .min_w_0()
@@ -1284,6 +1285,7 @@ pub(super) fn render(
                 .scrollbars()
                 .handle(&root.files.scroll),
         )
+        .children(said)
         .into_any_element()
 }
 

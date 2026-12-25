@@ -125,7 +125,7 @@ struct FileViewer {
     stop: Arc<AtomicBool>,
     /// It is being saved for another app to open.
     opening: bool,
-    /// 「保存」 or 「別のアプリで開く」 was pressed: what came of it is shown.
+    /// 「保存」 or 「別のアプリで開く」 was pressed, or a diagram was saved: what came of it is shown.
     pressed: bool,
     /// Whether a diagram opened by itself is shown as its text; a file is as the file panel shows one.
     source: Option<bool>,
@@ -290,7 +290,13 @@ pub(super) fn field(root: &Root) -> Option<&Entity<TextInput>> {
     let detail = root.detail_ref()?;
     let view = match &detail.file_viewing.open {
         Some(viewer) => viewer.stage.view(viewer.source(&root.files)),
-        None => (root.files.view.view()).filter(|_| !detail.viewing() && root.panel_draws_text()),
+        None => root.files.view.view().filter(|_| {
+            !root.files.source
+                && !detail.viewing()
+                && matches!(root.panel, SidePanel::File { .. })
+                // Nor while the text is edited.
+                && root.panel_file_input().is_none()
+        }),
     };
     view?.field()
 }
@@ -327,12 +333,6 @@ pub(super) fn back_to(detail: &mut Detail) -> Option<FocusHandle> {
 }
 
 impl Root {
-    /// Whether the file panel shows the text it has as what it says, if it says anything.
-    fn panel_draws_text(&self) -> bool {
-        // Nor while the text is edited.
-        !self.files.source && matches!(self.panel, SidePanel::File { .. }) && self.panel_file_input().is_none()
-    }
-
     /// The file at `path` of the open session, while its working server is connected.
     fn remote(&self, path: &str) -> Option<Remote> {
         let Screen::Connected(live) = &self.screen else {
@@ -904,7 +904,7 @@ fn render_stage(
         return stage
             .bg(SURFACE())
             .children(why.map(|why| why.px_3().py_2().border_b_1().border_color(border())))
-            .child(hold_fences(detail, &pane.scroll, false))
+            .child(hold_fences(detail, Some(&pane.scroll)))
             .child(text);
     }
     let said = match &viewer.stage {
@@ -1026,7 +1026,7 @@ pub(super) fn told_of(detail: &mut Detail, path: &str) {
     }
 }
 
-/// What came of 「保存」 or 「別のアプリで開く」, which the conversation says under the Viewer.
+/// What came of 「保存」, 「別のアプリで開く」 or saving a diagram, which the conversation says under the Viewer.
 fn render_outcome(detail: &Detail, viewer: &FileViewer) -> Option<impl IntoElement + use<>> {
     let (said, color) = match (&detail.error, &detail.notice) {
         _ if !viewer.pressed => return None,

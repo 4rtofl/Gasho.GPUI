@@ -7,13 +7,13 @@
 //! it, in [`View`].
 
 use gasho_gpui::file_text::base_name;
-use gpui::{AnyElement, AnyView, App, Context, Div, Entity, EntityId, ScrollHandle, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, AnyView, App, Context, Div, Entity, ScrollHandle, SharedString, div, prelude::*, px};
 
 use super::super::Root;
 use super::super::input::TextInput;
 use super::super::tab_stops::Stops;
-use super::super::theme::{AMBER_400, MUTED_FG, RADIUS_XL, SURFACE, TwText, border, rgb};
-use super::diagram::{Reading, read_apart};
+use super::super::theme::{AMBER_400, MUTED_FG, RADIUS_XL, RED_400, SURFACE, TwText, border, rgb};
+use super::diagram::{Reading, Saved, read_apart};
 use super::diagram_pane::DiagramPane;
 use super::formats::{Contents, Format};
 use super::json::{Document, Tree};
@@ -62,11 +62,6 @@ impl View {
         self.drawn.clone()
     }
 
-    /// Whether `pane` draws it.
-    pub(super) fn is(&self, pane: EntityId) -> bool {
-        self.drawn.entity_id() == pane
-    }
-
     pub(super) fn field(&self) -> Option<&Entity<TextInput>> {
         self.field.as_ref()
     }
@@ -99,6 +94,9 @@ pub(in crate::ui) struct PanelView {
     diagram: Option<Entity<DiagramPane>>,
     /// While it is read by a process of its own. What was read of the same file before is shown until then.
     reading: Option<Reading>,
+    /// What came of saving a diagram while the panel shows the file at a path. The conversation may not be there to say
+    /// it, and the diagram may be shown as its text by then, or be another.
+    pub(super) saved: Option<(String, Saved)>,
 }
 
 impl PanelView {
@@ -113,9 +111,15 @@ impl PanelView {
         scroll: &ScrollHandle,
         cx: &mut Context<Root>,
     ) {
+        if self.saved.as_ref().is_some_and(|(of, _)| of != path) {
+            self.saved = None;
+        }
         let format = Format::of(path).filter(|format| PANEL_FORMATS.contains(&format.id));
         let Some((format, text)) = format.zip(text) else {
-            *self = Self::default();
+            *self = Self {
+                saved: self.saved.take(),
+                ..Self::default()
+            };
             return;
         };
         let same = |(read_path, read): &(String, SharedString)| read_path == path && read == text;
@@ -230,5 +234,27 @@ impl PanelView {
     pub(in crate::ui) fn only_text(&self) -> Option<AnyElement> {
         let why = self.read.as_ref()?.as_ref().err()?;
         Some(only_text(why).into_any_element())
+    }
+
+    /// What came of saving a diagram, under the file at `path`.
+    pub(in crate::ui) fn said(&self, path: &str) -> Option<AnyElement> {
+        let (_, saved) = self.saved.as_ref().filter(|(of, _)| of == path)?;
+        let (said, color) = match saved {
+            Ok(said) => (said, MUTED_FG()),
+            Err(said) => (said, rgb(RED_400)),
+        };
+        Some(
+            div()
+                .debug_selector(|| "diagram-saved".into())
+                .flex_none()
+                .px_4()
+                .py_2()
+                .border_t_1()
+                .border_color(border())
+                .tw_text_xs()
+                .text_color(color)
+                .child(said.clone())
+                .into_any_element(),
+        )
     }
 }

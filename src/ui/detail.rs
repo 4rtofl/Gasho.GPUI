@@ -921,6 +921,24 @@ impl Glide {
     }
 }
 
+#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+impl Glide {
+    pub(super) fn to(&self) -> Pixels {
+        self.to
+    }
+
+    /// What is above it, or on its way, is of another height: it goes on from `at`, where the transcript is put, `to`
+    /// where that is now.
+    pub(super) fn go_on(self, at: Pixels, to: Pixels) -> Self {
+        Self {
+            from: self.from + (at - self.put),
+            to,
+            put: at,
+            ..self
+        }
+    }
+}
+
 /// Scrolls the transcript on along its glide, if it glides. `true` while it goes on.
 fn glide_on(glide: &Cell<Option<Glide>>, scroll: &ScrollHandle, now: Instant) -> bool {
     let Some(mut gliding) = glide.get() else {
@@ -1323,7 +1341,7 @@ fn render_transcript(
     } else {
         rows
     };
-    let hold = super::trial::hold_text(detail, &detail.scroll, detail.near_end());
+    let hold = super::trial::hold_text(detail, None);
     div()
         .relative()
         .flex_1()

@@ -13,7 +13,7 @@ use gasho_gpui::image_view::{
     Point, Size, View, WHEEL_LINE, changed, fit_scale, fit_view, movable, move_view, wheel_factor,
 };
 use gpui::{
-    App, Bounds, Context, CursorStyle, DispatchPhase, Div, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    App, Bounds, Context, CursorStyle, DispatchPhase, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, ObjectFit, PinchEvent, Pixels, Render, RenderImage, ScrollEvent, SharedString, Task, WeakEntity,
     Window, canvas, div, img, prelude::*, px,
 };
@@ -22,9 +22,9 @@ use super::super::Root;
 use super::super::dock_panel::panel_button;
 use super::super::icons::icon;
 use super::super::tab_stops::Stop;
-use super::super::theme::{MUTED_FG, RADIUS_XL, RED_400, TwText, border, rgb};
+use super::super::theme::{MUTED_FG, RADIUS_XL, TwText, border, rgb};
 use super::super::tooltip;
-use super::diagram::{self, Drawing, Saved};
+use super::diagram::{self, Drawing};
 use super::dim;
 use super::json_pane::Place;
 use super::mermaid::GROUND;
@@ -62,7 +62,6 @@ pub(super) struct DiagramPane {
     /// It could not be painted, and is not tried again.
     failed: bool,
     saving: bool,
-    saved: Option<Saved>,
 }
 
 impl DiagramPane {
@@ -92,7 +91,6 @@ impl DiagramPane {
             painting: None,
             failed: false,
             saving: false,
-            saved: None,
         }
     }
 
@@ -260,33 +258,26 @@ impl DiagramPane {
             .ok();
     }
 
-    /// Asks where to save it, and does, also when what shows it is closed meanwhile, or shows its text: what came of it
-    /// is then said there ([`Root::diagram_saved`]).
+    /// Asks where to save it, and does, also when what shows it is closed meanwhile.
     fn save(&mut self, cx: &mut Context<Self>) {
         if self.saving {
             return;
         }
-        self.saving = true;
-        self.saved = None;
-        cx.notify();
         let root = self.root.clone();
-        let session = root
-            .read_with(cx, |root, _| root.detail_ref().map(|detail| detail.id))
-            .ok()
-            .flatten();
+        let in_panel = self.place.within.is_some();
+        root.update(cx, |root, cx| root.saving_diagram(in_panel, cx)).ok();
+        self.saving = true;
+        cx.notify();
         let saving = diagram::save(self.drawing.clone(), &self.name, cx);
-        let pane = cx.entity_id();
         cx.spawn(async move |this, cx| {
             let saved = saving.await;
             this.update(cx, |this, cx| {
                 this.saving = false;
-                this.saved.clone_from(&saved);
                 cx.notify();
             })
             .ok();
-            if let (Some(saved), Some(session)) = (saved, session) {
-                root.update(cx, |root, cx| root.diagram_saved(pane, session, saved, cx))
-                    .ok();
+            if let Some(saved) = saved {
+                root.update(cx, |root, cx| root.saved_diagram(in_panel, saved, cx)).ok();
             }
         })
         .detach();
@@ -300,7 +291,7 @@ impl DiagramPane {
         }
     }
 
-    /// Over the stage: what came of saving it, how large it is shown, and what can be done with it.
+    /// Over the stage: how large it is shown, and what can be done with it.
     fn render_tools(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let scale = self
             .geometry()
@@ -339,7 +330,6 @@ impl DiagramPane {
             .tw_text_xs()
             .tabular_nums()
             .text_color(MUTED_FG())
-            .children(self.saved.as_ref().map(outcome))
             .child(
                 div()
                     .ml_auto()
@@ -500,19 +490,6 @@ impl Render for DiagramPane {
             .child(self.render_tools(cx))
             .child(self.render_stage(cx))
     }
-}
-
-/// What came of saving a diagram, by its tools.
-pub(super) fn outcome(saved: &Saved) -> Div {
-    let (said, color) = match saved {
-        Ok(said) => (said, MUTED_FG()),
-        Err(said) => (said, rgb(RED_400)),
-    };
-    div()
-        .debug_selector(|| "diagram-saved".into())
-        .min_w_0()
-        .text_color(color)
-        .child(said.clone())
 }
 
 /// Lets go of a picture the window drew, once what draws it is done.

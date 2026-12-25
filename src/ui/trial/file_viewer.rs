@@ -115,8 +115,8 @@ pub(in crate::ui) fn diagram(
     viewer::render_fence(key, lang, code, open, md, path)
 }
 
-/// Before what `scroll` scrolls, once the texts in it are made: what is read of them stays where it is as a diagram
-/// takes the place of its text, or at their end (`at_end`).
-pub(in crate::ui) fn hold_text(detail: &Detail, scroll: &ScrollHandle, at_end: bool) -> Option<AnyElement> {
-    Some(viewer::hold_fences(detail, scroll, at_end))
+/// Before what `within` scrolls, once the texts in it are made, or without that, before the whole conversation: what is
+/// read of them stays where it is as a diagram takes the place of its text.
+pub(in crate::ui) fn hold_text(detail: &Detail, within: Option<&ScrollHandle>) -> Option<AnyElement> {
+    Some(viewer::hold_fences(detail, within))
 }

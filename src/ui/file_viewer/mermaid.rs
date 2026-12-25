@@ -347,11 +347,14 @@ fn is_drawn_on(c: char) -> bool {
         || matches!(c, '\u{1f3fb}'..='\u{1f3ff}' | '\u{e0020}'..='\u{e007f}' | '\u{e0100}'..='\u{e01ef}')
 }
 
-/// Whether any font has one shape of `c`, whatever is beside it: a symbol, an emoji, or a letter of Chinese or Korean.
+/// Whether any font has one shape of `c`, whatever is beside it, as of a symbol, an emoji, or a letter of Chinese or
+/// Korean.
 fn is_one_shape(c: char) -> bool {
     !is_drawn_on(c)
         && (matches!(c, '\u{2010}'..='\u{2bff}' | '\u{2e80}'..='\u{9fff}' | '\u{ac00}'..='\u{d7a3}')
             || matches!(c, '\u{f900}'..='\u{faff}' | '\u{fe30}'..='\u{fe4f}' | '\u{ff00}'..='\u{ffef}')
+            // Those of a font's own, as the marks for a terminal are, and what stands for one that could not be read.
+            || matches!(c, '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..='\u{10ffff}' | '\u{fffc}' | '\u{fffd}')
             || matches!(c, '\u{1d400}'..='\u{1d7ff}' | '\u{1f000}'..='\u{1faff}' | '\u{20000}'..='\u{3ffff}'))
 }
 
@@ -407,17 +410,16 @@ fn parts(svg: &str) -> Vec<(&str, Option<usize>)> {
 /// Interface JP lacks.
 const OTHER: &str = "gasho-other-";
 
+/// What the family of a line left to `usvg` is called there: Gen Interface JP, by another name.
+const WHOLE: &str = "gasho-whole";
+
 /// `svg` with the letters Gen Interface JP lacks in spans of their own, each in the first of the others of `fonts` that
-/// has it, by its number. `usvg` looks for one font for a line as a whole: it draws all of the line in the one that has
-/// all of its letters, wider than it was measured, and boxes where the two make another number of shapes of it, as Gen
-/// Interface JP makes one of `->`.
+/// has it, by its number in those returned. `usvg` looks for one font for a line as a whole: it draws all of the line in
+/// the one that has all of its letters, wider than it was measured, and boxes where the two make another number of
+/// shapes of it, as Gen Interface JP makes one of `->`.
 ///
-/// A line with a letter that is drawn as one with others, as Thai's and Hindi's are, is left to it as a whole.
-fn apart(
-    svg: &str,
-    first: &[fontdb::ID],
-    fonts: &mut Arc<fontdb::Database>,
-) -> (String, HashMap<char, usize>, Vec<fontdb::ID>) {
+/// A line with a letter that is drawn as one with others, as Thai's and Hindi's are, is left to it ([`WHOLE`]).
+fn apart(svg: &str, first: &[fontdb::ID], fonts: &mut Arc<fontdb::Database>) -> (String, Vec<fontdb::ID>) {
     let parts = parts(svg);
     let mut lacked = HashMap::<usize, HashSet<char>>::new();
     for (part, text) in &parts {
@@ -426,16 +428,8 @@ fn apart(
             lacked.extend(part.chars().filter(|&c| lacks(c)));
         }
     }
-    let mut left = HashSet::<char>::new();
-    loop {
-        let whole = |text: &HashSet<char>| text.iter().any(|c| !is_one_shape(*c) || left.contains(c));
-        let (out, kept): (HashMap<_, _>, HashMap<_, _>) = lacked.into_iter().partition(|(_, text)| whole(text));
-        lacked = kept;
-        if out.is_empty() {
-            break;
-        }
-        left.extend(out.into_values().flatten());
-    }
+    let (lacked, whole): (HashMap<_, _>, HashMap<_, _>) =
+        (lacked.into_iter()).partition(|(_, text)| text.iter().all(|&c| is_one_shape(c)));
     let find = usvg::FontResolver::default_fallback_selector();
     let mut others: Vec<fontdb::ID> = Vec::new();
     let mut other_of = HashMap::new();
@@ -451,18 +445,19 @@ fn apart(
             );
         }
     }
-    if other_of.is_empty() {
-        return (svg.to_owned(), other_of, others);
-    }
 
     let mut spans = String::with_capacity(svg.len() * 2);
     let mut baseline = baseline_of("");
     for (part, text) in parts {
-        if part.starts_with('<') || text.is_none() {
+        let Some(text) = text.filter(|_| !part.starts_with('<')) else {
             if part.starts_with("<text ") {
                 baseline = baseline_of(part);
             }
             spans.push_str(part);
+            continue;
+        };
+        if whole.contains_key(&text) {
+            let _ = write!(spans, r#"<tspan style="font-family:{WHOLE}" {baseline}>{part}</tspan>"#);
             continue;
         }
         let mut open = None;
@@ -491,7 +486,7 @@ fn apart(
             spans.push_str("</tspan>");
         }
     }
-    (spans, other_of, others)
+    (spans, others)
 }
 
 /// What has a span of another font in the `text` whose tag is `tag` stand on the line of the letters beside it. How far
@@ -523,35 +518,48 @@ pub(super) fn shaped_in(svg: &str, load: impl FnOnce(&mut fontdb::Database)) -> 
         .into_iter()
         .flat_map(|file| fonts.load_font_source(fontdb::Source::Binary(Arc::new(file))))
         .collect();
+    // The same by the other name: the font a line is looked at in first tells whether others are looked for.
+    let mut whole = Vec::new();
+    for &id in &first {
+        if let Some(mut face) = fonts.face(id).cloned() {
+            face.families = vec![(WHOLE.into(), fontdb::Language::English_UnitedStates)];
+            whole.push(fonts.push_face_info(face));
+        }
+    }
     let some_lacked = svg.chars().any(lacks);
     if some_lacked {
         load(&mut fonts);
     }
     let mut fonts = Arc::new(fonts);
-    let (svg, other_of, others) = if some_lacked {
+    let (svg, others) = if some_lacked {
         apart(svg, &first, &mut fonts)
     } else {
-        (svg.to_string(), HashMap::new(), Vec::new())
+        (svg.to_string(), Vec::new())
     };
     let find = usvg::FontResolver::default_fallback_selector();
     let options = usvg::Options {
         font_resolver: usvg::FontResolver {
             // Whatever family a diagram names, one not measured is not drawn.
             select_font: Box::new(move |font, fonts| {
-                if let Some(usvg::FontFamily::Named(name)) = font.families().first()
-                    && let Some(number) = name.strip_prefix(OTHER)
-                    && let Some(other) = number.parse::<usize>().ok().and_then(|number| others.get(number))
-                {
+                let named = match font.families().first() {
+                    Some(usvg::FontFamily::Named(name)) => name.as_str(),
+                    _ => "",
+                };
+                let number = named
+                    .strip_prefix(OTHER)
+                    .and_then(|number| number.parse::<usize>().ok());
+                if let Some(other) = number.and_then(|number| others.get(number)) {
                     return Some(*other);
                 }
+                let family = if named == WHOLE { WHOLE } else { GEN_INTERFACE_JP };
                 fonts.query(&fontdb::Query {
-                    families: &[fontdb::Family::Name(GEN_INTERFACE_JP)],
+                    families: &[fontdb::Family::Name(family)],
                     weight: fontdb::Weight(font.weight()),
                     ..fontdb::Query::default()
                 })
             }),
             select_fallback: Box::new(move |c, used, fonts| {
-                if !first.contains(&used[0]) || other_of.contains_key(&c) {
+                if !whole.contains(&used[0]) {
                     return None;
                 }
                 find(c, used, fonts)
