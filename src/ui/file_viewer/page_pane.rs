@@ -35,6 +35,9 @@ const DRAWN: f32 = 0.5;
 const KEPT: f32 = 1.;
 /// How long a page is white in the box before it says that it is being drawn.
 const SLOW: Duration = Duration::from_secs(1);
+/// The least width that what is said of a page is read in, and the height of its lines.
+const SAID_WIDTH: f32 = 120.;
+const SAID_LINE: f32 = 20.;
 /// What a trackpad scrolls comes closer together than this until the swipe ends.
 const SWIPE: Duration = Duration::from_millis(150);
 
@@ -411,7 +414,7 @@ impl PagePane {
         .size_full()
     }
 
-    /// Where the page `page` is white in the box, from the page's top left corner: the first of its parts there that
+    /// Where the page `page` is white in the box, from the page's top left corner: the largest there of its parts that
     /// nothing drawn shows, for another zoom either.
     fn white(&self, page: usize) -> Option<Rect> {
         let layout = self.layout()?;
@@ -420,7 +423,8 @@ impl PagePane {
         (self.near(0.).into_iter())
             .filter(|part| part.page == page)
             .map(|part| layout.on_page(&part).within(seen))
-            .find(|area| !layout.shows(&drawn, page, *area))
+            .filter(|area| !layout.shows(&drawn, page, *area))
+            .min_by(|a, b| (b.width * b.height).total_cmp(&(a.width * a.height)))
     }
 
     /// Why the page `page` is white, or not drawn again as it is zoomed: none where all that is in the box is drawn.
@@ -439,6 +443,18 @@ impl PagePane {
         (slow && self.white(page).is_some()).then(|| "描いています…".to_owned())
     }
 
+    /// What is said of the page `page`, where on it, and how far under the top of that: in what is white of it, or else
+    /// at the top of what is in the box, however far down the page that is. Nothing where too little is white to read it.
+    fn said_on(&self, layout: &Layout, page: usize) -> Option<(String, Rect, f32)> {
+        let said = self.said(page)?;
+        let Some(white) = self.white(page) else {
+            return Some((said, layout.seen(page, self.scrolled()), 12.));
+        };
+        let wide = white.width >= SAID_WIDTH.min(layout.page(page).width);
+        let room = (white.height - SAID_LINE) / 2.;
+        (wide && room >= 0.).then(|| (said, white, room.min(48.)))
+    }
+
     /// A sheet of white, with what is drawn of the page and what is said of it.
     fn page(&self, layout: &Layout, page: usize) -> AnyElement {
         let sheet = layout.page(page);
@@ -446,11 +462,7 @@ impl PagePane {
         let mut drawn: Vec<_> = self.drawn.iter().filter(|(part, _)| part.page == page).collect();
         // Over what is stretched until it is there.
         drawn.sort_by_key(|(part, _)| part.scale == scale);
-        // Where it is white in the box, or else at the top of what is in it, however far down the page that is.
-        let white = self.white(page);
-        let room = if white.is_some() { 48. } else { 12. };
-        let on = white.unwrap_or_else(|| layout.seen(page, self.scrolled()));
-        let said = self.said(page).map(|said| {
+        let said = self.said_on(layout, page).map(|(said, on, room)| {
             let selector = format!("file-viewer-page {} {said}", page + 1);
             div()
                 .debug_selector(move || selector)
@@ -458,13 +470,18 @@ impl PagePane {
                 .left(px(on.x))
                 .top(px(on.y))
                 .w(px(on.width))
-                .bg(rgb(0xffffff))
-                .px_6()
-                .py(px(room))
-                .text_center()
-                .tw_text_sm()
-                .text_color(rgb(0x52525c))
-                .child(said)
+                .h(px(on.height))
+                .overflow_hidden()
+                .child(
+                    div()
+                        .bg(rgb(0xffffff))
+                        .px_3()
+                        .py(px(room))
+                        .text_center()
+                        .tw_text_sm()
+                        .text_color(rgb(0x52525c))
+                        .child(said),
+                )
         });
         let parts = drawn.into_iter().map(|(part, image)| {
             let on_page = layout.on_page(part);
