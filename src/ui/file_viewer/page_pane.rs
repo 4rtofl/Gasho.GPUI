@@ -35,9 +35,10 @@ const DRAWN: f32 = 0.5;
 const KEPT: f32 = 1.;
 /// How long a page is white in the box before it says that it is being drawn.
 const SLOW: Duration = Duration::from_secs(1);
-/// The least width that what is said of a page is read in, the space at each side of it there, and the size of its
-/// letters and its lines.
+/// The least width that what is said of a page is read in, in full and in short, the space at each side of it there, and
+/// the size of its letters and its lines.
 const SAID_WIDTH: f32 = 120.;
+const SHORT_WIDTH: f32 = 74.;
 const SAID_BESIDE: f32 = 12.;
 const SAID_LETTER: f32 = 14.;
 const SAID_LINE: f32 = 20.;
@@ -101,6 +102,19 @@ fn why_not(failure: &Failure) -> &'static str {
         Failure::TimedOut => "30 秒たっても描き終わらないので、止めました。",
         Failure::Crashed | Failure::Stopped => "描く処理が、途中で止まりました。",
     }
+}
+
+/// The largest of `areas` that is `least` wide and has room for all of `said`, and how much above and under it there.
+fn place(said: &str, least: f32, areas: &[Rect]) -> Option<(Rect, f32)> {
+    // Its letters are as wide as they are high, and a line can end one before it is full.
+    let long = said.chars().count() as f32 * SAID_LETTER;
+    let lines = |width: f32| (long / (width - 2. * SAID_BESIDE - SAID_LETTER)).ceil();
+    areas
+        .iter()
+        .filter(|on| on.width >= least)
+        .map(|on| (*on, (on.height - lines(on.width) * SAID_LINE) / 2.))
+        .filter(|(_, room)| *room >= 0.)
+        .max_by(|(a, _), (b, _)| a.area().total_cmp(&b.area()))
 }
 
 fn spot(at: Point<Pixels>) -> Spot {
@@ -442,14 +456,19 @@ impl PagePane {
             .collect()
     }
 
+    /// Why the page `page` could not be drawn for this zoom.
+    fn failure(&self, page: usize) -> Option<&'static str> {
+        let scale = self.layout()?.scale(self.view.device);
+        let failed = |(failed, at, _): &&(usize, f32, _)| *failed == page && *at == scale;
+        self.failed.iter().find(failed).map(|(_, _, why)| *why)
+    }
+
     /// Why the page `page` is white, or not drawn again as it is zoomed: none where all that is in the box is drawn.
     fn said(&self, page: usize) -> Option<String> {
         if self.undrawn(page).is_empty() {
             return None;
         }
-        let scale = self.layout()?.scale(self.view.device);
-        let failed = |(failed, at, _): &&(usize, f32, _)| *failed == page && *at == scale;
-        if let Some((_, _, why)) = self.failed.iter().find(failed) {
+        if let Some(why) = self.failure(page) {
             let drawn = self.drawn.iter().any(|(part, _)| part.page == page);
             let zoomed = if drawn { "、この倍率では" } else { "" };
             return Some(format!("このページは{zoomed}表示できません。{why}"));
@@ -458,26 +477,25 @@ impl PagePane {
         (slow && !self.white(page).is_empty()).then(|| "描いています…".to_owned())
     }
 
-    /// What is said of the page `page`, where on it, and how far under the top of that: where it is white, or else on what
-    /// was drawn for another zoom. Never on what is drawn for this one, and nothing where there is no room for all of it.
+    /// What is said of the page `page`, where on it, and how far under the top of that: in short where there is no room
+    /// for all of it, and nothing where there is none for that either. Never on what is drawn for this zoom, and on what
+    /// was for another one only of a page that could not be, where too little of it is white.
     fn said_on(&self, page: usize) -> Option<(String, Rect, f32)> {
         let said = self.said(page)?;
-        let white = self.white(page);
-        let (areas, most) = if white.is_empty() {
-            (self.undrawn(page), 12.)
-        } else {
-            (white, 48.)
+        let (short, stretched) = match self.failure(page) {
+            Some(_) => ("描けません", self.undrawn(page)),
+            None => ("描画中…", Vec::new()),
         };
-        // Its letters are as wide as they are high, and a line can end one before it is full.
-        let long = said.chars().count() as f32 * SAID_LETTER;
-        let lines = |width: f32| (long / (width - 2. * SAID_BESIDE - SAID_LETTER)).ceil();
-        let (on, room) = areas
+        let places = [(self.white(page), 48.), (stretched, 12.)];
+        [(said, SAID_WIDTH), (short.to_owned(), SHORT_WIDTH)]
             .into_iter()
-            .filter(|on| on.width >= SAID_WIDTH)
-            .map(|on| (on, (on.height - lines(on.width) * SAID_LINE) / 2.))
-            .filter(|(_, room)| *room >= 0.)
-            .min_by(|(a, _), (b, _)| b.area().total_cmp(&a.area()))?;
-        Some((said, on, room.min(most)))
+            .find_map(|(said, least)| {
+                let (on, room) = places.iter().find_map(|(areas, most)| {
+                    let (on, room) = place(&said, least, areas)?;
+                    Some((on, room.min(*most)))
+                })?;
+                Some((said, on, room))
+            })
     }
 
     /// A sheet of white, with what is drawn of the page and what is said of it.
