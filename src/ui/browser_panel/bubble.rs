@@ -12,7 +12,7 @@ use gasho_gpui::browser::{Rect, same_page};
 use gpui::{AnyElement, Context, Div, FontWeight, PathBuilder, SharedString, canvas, div, point, prelude::*, px, rgba};
 
 use super::super::Root;
-use super::super::question_bubble::{EDGE, GROUND};
+use super::super::bubble::{EDGE, GROUND};
 use super::super::theme::*;
 use super::look::tool;
 use super::page::bounds_of;
