@@ -223,8 +223,8 @@ pub(super) fn error_count(errors: u32) -> Div {
         .flex()
         .justify_center()
         .rounded(px(9.))
-        .bg(rgb(RED_400))
-        .text_color(rgb(0x0a0a0a))
+        .bg(DESTRUCTIVE())
+        .text_color(BACKGROUND())
         .text_size(px(10.))
         .line_height(px(14.))
         .font_weight(FontWeight::SEMIBOLD)
@@ -335,16 +335,16 @@ pub(super) fn render_entry(i: usize, entry: &Entry) -> Div {
         .px_4()
         .py(px(3.))
         .border_t_1()
-        .border_color(alpha(0xffffff, 0x0a))
+        .border_color(alpha(border(), 0x66))
         .font_family(MONO)
         .text_size(px(12.))
         .line_height(px(18.))
         .text_color(match entry.level {
-            Level::Error => rgb(RED_400),
+            Level::Error => DESTRUCTIVE(),
             Level::Warning => rgb(AMBER_400),
             Level::Info => MUTED_FG(),
         })
-        .when(is_error, |b| b.bg(alpha(RED_400, 0x0f)))
+        .when(is_error, |b| b.bg(alpha(DESTRUCTIVE(), 0x0f)))
         .child(div().flex_1().min_w_0().child(entry.text.clone()))
         .children(entry.source.clone().map(|source| {
             div()
