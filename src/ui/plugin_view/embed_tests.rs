@@ -505,6 +505,10 @@ fn what_is_written_in_a_message_box_goes_on_as_its_session_is_cleared(app: &mut 
     cx.simulate_input("書きかけ");
     clears(&root, cx);
     assert_eq!(typed(&view, cx), "書きかけ");
+    assert!(
+        cx.debug_bounds("plugin-view-send").is_some(),
+        "the box stays, though its part names the session by the old id"
+    );
     // One it drew before it knew, then.
     for id in ["s2", "s9"] {
         goes_to(&root, &view, &sent, id, cx);
