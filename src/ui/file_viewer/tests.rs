@@ -2379,7 +2379,8 @@ mod window {
             };
             let long = format!("{}{}", "段落".repeat(100), link("端"));
             let (short, lines) = (link("短い言葉を並べる"), "ここは一つの行です<br/>".repeat(40));
-            let chapter = [table("注意", &long), table(&short, &lines)].concat();
+            let word = link(&format!("internationalization{}", " a".repeat(300)));
+            let chapter = [table("注意", &long), table(&short, &lines), table(&link("Type"), &word)].concat();
             book_of([&chapter, "<p>b</p>", "<p>c</p>"], &[])
         });
         let mut link = |part: usize| {
@@ -2399,6 +2400,12 @@ mod window {
         assert!(at_the_end.right() <= view.right(), "{at_the_end:?} in {view:?}");
         let (short, _) = link(1);
         assert!(short.size.height < px(30.), "{short:?} is on a line");
+        // A column of a word that has just the room it needs, beside the only one that can be narrower.
+        let (word, _) = link(2);
+        assert!(word.size.height < px(30.), "{word:?} is on a line");
+        let (beside, _) = link(2);
+        let part = (cx.debug_bounds("file-viewer-book-part 0 2")).expect("the table is drawn");
+        assert!(beside.right() <= part.right(), "{beside:?} in {part:?}");
     }
 
     // Its headings turn out higher than told, and its end further down than the bar has it.
