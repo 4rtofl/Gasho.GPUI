@@ -581,6 +581,23 @@ mod tests {
         }
     }
 
+    // 4rtofl/Gasho.Epic#1779: markdown-rs 1.0.0 panics on it from "1." on.
+    #[test]
+    fn a_numbered_list_after_a_bullet_s_unclosed_code_block_is_drawn_as_it_is_typed() {
+        let text = "- ```\n1. a";
+        for end in 1..=text.len() {
+            assert!(parse(&text[..end]).is_some(), "{:?}", &text[..end]);
+        }
+        assert_eq!(shown(text, Some(text.len())), "• ```\n1. a");
+        assert_eq!(shown(text, None), "\n1. a");
+    }
+
+    // 4rtofl/Gasho.Epic#1779: markdown-rs still panics on it with the fix Cargo.toml has it with.
+    #[test]
+    fn a_text_the_parser_panics_on_has_no_looks() {
+        assert_eq!(parse("- [\n  -|\n><"), None);
+    }
+
     #[test]
     fn an_indented_code_block_that_starts_with_a_fence_s_mark_stays_as_typed() {
         for text in ["前\n\n    ~/bin/run.sh\n    ls", "前\n\n    ```js\n    ls"] {
