@@ -123,13 +123,17 @@ export interface WebHub {
   connections: Record<string, unknown>[][];
   /** Whether /ws/client refuses the device, with 401. */
   refuses: boolean;
+  /** Whether /ws/client is cut before it opens, as while the server cannot be reached. */
+  down: boolean;
+  /** Sends a message on the connections open now. */
+  tell(message: unknown): void;
   /** Ends the connections open now: with a close code, or cut with none. */
   end(code?: number): void;
   close(): Promise<void>;
 }
 
 /** A stand-in for gasho-hub on 127.0.0.1. `code` registers `device`, which it then knows; `snapshot` is what it sends on
- * /ws/client as it opens, and `answer` what it sends for a message. */
+ * /ws/client as it opens, as it is by then, and `answer` what it sends for a message. */
 export function startWebHub(opts: {
   device: Device;
   code: string;
@@ -147,6 +151,10 @@ export function startWebHub(opts: {
     asked: [],
     connections: [],
     refuses: false,
+    down: false,
+    tell(message) {
+      for (const s of open) s.write(frame(TEXT, Buffer.from(JSON.stringify(message)), false));
+    },
     end(closeCode) {
       for (const s of open) {
         if (closeCode === undefined) s.destroy();
@@ -196,6 +204,7 @@ export function startWebHub(opts: {
     const p = pathOf(req);
     hub.asked.push({ route: `${req.method} ${p}`, at: Date.now(), body: "" });
     socket.on("error", () => {});
+    if (hub.down) return void socket.destroy();
     const key = req.headers["sec-websocket-key"];
     if (hub.refuses || p !== "/ws/client" || !known(req) || typeof key !== "string") {
       socket.end("HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");

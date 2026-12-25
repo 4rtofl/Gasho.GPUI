@@ -6,6 +6,7 @@
 //! `components/memory-meters.tsx` and `lib/token-days.ts` work it out: the sessions by state, the instructions sent
 //! and the tokens used in the last 24 hours, the latest operations and the memory of each working server.
 
+use crate::digits::grouped;
 use crate::state::{CODEX, MachineHookEvent, MachineInfo, MachineMemory, SessionInfo, SessionStatus, TokenUsage};
 use crate::worktree::{basename, shown_status};
 
@@ -316,19 +317,6 @@ pub fn compact(n: u64) -> String {
     }
 }
 
-/// 1847 → "1,847".
-pub fn grouped(n: u64) -> String {
-    let digits = n.to_string();
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
-}
-
 /// A share in percent with one decimal; one too small for that is not shown as 0.
 pub fn share(part: u64, whole: u64) -> String {
     let pct = if whole > 0 {
@@ -428,16 +416,6 @@ pub fn waiting_label(waiting_for: Option<&str>) -> Option<String> {
         "input needed" => Some("回答待ち".into()),
         other => Some(other.into()),
     }
-}
-
-/// What a session waits for, on its card.
-pub fn waiting_text(s: &SessionInfo) -> String {
-    match s.permission_requests.last().map(|r| r.tool_name.as_str()) {
-        Some("AskUserQuestion") => return "質問への回答を待っています".into(),
-        Some("ExitPlanMode") => return "計画の承認を待っています".into(),
-        _ => {}
-    }
-    waiting_label(s.waiting_for.as_deref()).unwrap_or_else(|| "確認を待っています".into())
 }
 
 /// The operations the home screen lists, by the event gasho-hub records, with the icon each shows.

@@ -11,11 +11,18 @@ settings-display = 表示
 settings-display-value = 会話の文字 { $size }px
 # What 「設定を探す」 finds 「表示」 by, never shown.
 settings-display-words = 会話の文字の大きさ 見本 標準に戻す
-# Beside a heading: the settings under it are kept on this device.
-settings-this-device = この端末だけ
+
+settings-theme = テーマ
+settings-theme-description = 画面全体の配色です。選ぶまでは、有効にしているテーマのプラグインの配色になります。この端末だけの設定です。
+# Gasho's own theme. The others go by their names, the same in every language.
+settings-theme-gasho = Gasho（標準）
+settings-theme-not-saved = テーマを保存できませんでした。{ $error }
+# What 「設定を探す」 finds 「表示」 by where it has 「テーマ」, besides the themes' names, never shown.
+settings-theme-words = テーマ 配色
 
 settings-text-size = 会話の文字の大きさ
-settings-text-size-description = セッション画面の会話の文字です。入力欄の文字は変わりません。
+# In the bubble of the 「i」 beside the title, as the other cards' descriptions are; last, where the setting is kept.
+settings-text-size-description = セッション画面の会話の文字です。入力欄の文字は変わりません。この端末だけの設定です。
 # Right after the size, such as 14px.
 settings-text-size-standard = （標準）
 settings-text-size-reset = 標準に戻す
@@ -29,6 +36,11 @@ settings-sample-request = ログインのボタンが押せないことがある
 settings-sample-cause = 原因は、ボタンを押せなくする条件でした。メールアドレスの前後に**空白**が入っていると、形式が正しくないと判定されていました。
 settings-sample-trimmed = 前後の空白を除いてから判定するように直しました
 settings-sample-tested = `LoginForm` のテストを1件足しました
+
+## The 「i」 beside a title (src/ui/info_tip.rs), of the other screens too
+
+# What it is read out as.
+settings-about = { $title }の説明
 
 ## Errors
 

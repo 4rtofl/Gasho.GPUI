@@ -20,7 +20,7 @@ use std::sync::{OnceLock, PoisonError, RwLock};
 use fluent_bundle::concurrent::FluentBundle;
 use fluent_bundle::{FluentArgs, FluentResource, FluentValue};
 
-use crate::dashboard::grouped;
+use crate::digits::grouped;
 
 /// A language the screens can be in.
 pub struct Language {
@@ -198,4 +198,15 @@ pub fn text(id: &str) -> Cow<'static, str> {
 /// The text `id` with `args` in the language the screens are in ([`Language::text_with`]).
 pub fn text_with<'a>(id: &str, args: impl IntoIterator<Item = (&'a str, FluentValue<'a>)>) -> String {
     in_use().text_with(id, args)
+}
+
+/// The number `n` written without its digits grouped: `1234`, not `1,234`.
+pub fn plain<'a>(n: impl Into<FluentValue<'a>>) -> FluentValue<'a> {
+    match n.into() {
+        FluentValue::Number(mut n) => {
+            n.options.use_grouping = false;
+            FluentValue::Number(n)
+        }
+        other => other,
+    }
 }

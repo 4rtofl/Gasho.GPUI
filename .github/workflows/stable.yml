@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-# Releases Gasho, the Stable app (4rtofl/Gasho.GPUI#776), when a person starts it (README.md「Gasho（Stable）を出す」):
+# Releases Gasho, the Stable app (4rtofl/Gasho.GPUI#776), when a person starts it (docs/release.md「Gasho（Stable）を出す」):
 #
 #   cut   moves the branch `stable` to the tag of a published version of Gasho Canary, and releases Gasho from it
 #   fix   releases what was merged into `stable` since the last Stable, with z one higher; nothing when there is nothing
@@ -104,7 +104,7 @@ jobs:
       - name: The deploy key is set
         run: |
           if [ "$SET" != true ]; then
-            echo "::error::secret の STABLE_DEPLOY_KEY がありません（README.md「Gasho（Stable）を出す」）"
+            echo "::error::secret の STABLE_DEPLOY_KEY がありません（docs/release.md「Gasho（Stable）を出す」）"
             exit 1
           fi
         env:
