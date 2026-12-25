@@ -2043,7 +2043,9 @@ mod window {
         }
         // To pick all of it leaves in view what is looked at.
         let out_of_view = press(cx, "pagedown");
-        assert_eq!(press(cx, "ctrl-a"), out_of_view);
+        for keys in ["ctrl-a", "ctrl-c"] {
+            assert_eq!(press(cx, keys), out_of_view, "{keys}");
+        }
         assert!(press(cx, "right") < out_of_view, "to its end");
     }
 
@@ -2140,6 +2142,12 @@ mod window {
         tab(&root, cx, true);
         assert_eq!(at(&root, cx), "viewer:field");
         ends_in_view(cx);
+        // They go on to its start, and pick all of it on the way.
+        cx.simulate_keystrokes("ctrl-shift-home");
+        redraw(&root, cx);
+        let field = cx.debug_bounds("font-field").expect("the field is drawn");
+        let pane = cx.debug_bounds("font-pane").expect("the font is drawn");
+        assert!(field.top() > pane.top() - px(3.), "{field:?} in {pane:?}");
     }
 
     // A file opened by the keys leaves what was picked of the conversation picked.

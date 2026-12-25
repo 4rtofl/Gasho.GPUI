@@ -336,6 +336,10 @@ fn a_character_the_font_has_of_no_shape_is_told_apart_unless_it_has_none_in_any_
         ("CB", &[true][..]),
         // A joiner, and a mark of the direction.
         ("\u{200d}A\u{200e}", &[true; 3][..]),
+        // One the font lacks, and what says that it is drawn in color.
+        ("☀\u{fe0f}", &[false, true][..]),
+        // One of Thai, which is set as two.
+        ("\u{e33}", &[false][..]),
     ] {
         let line = &font(IMAGES, text).specimen.lines[0];
         let drawn: Vec<bool> = line.glyphs.iter().map(|glyph| glyph.outline.is_some()).collect();
