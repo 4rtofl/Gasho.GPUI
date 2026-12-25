@@ -450,7 +450,8 @@ impl PagePane {
         let Some(white) = self.white(page) else {
             return Some((said, layout.seen(page, self.scrolled()), 12.));
         };
-        let wide = white.width >= SAID_WIDTH.min(layout.page(page).width);
+        // All of a narrow page is wide enough, but for what the screen's pixels round it by.
+        let wide = white.width >= SAID_WIDTH.min(layout.page(page).width - 1.);
         let room = (white.height - SAID_LINE) / 2.;
         (wide && room >= 0.).then(|| (said, white, room.min(48.)))
     }

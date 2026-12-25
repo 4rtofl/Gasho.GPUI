@@ -143,8 +143,27 @@ fn with_squares(font: &[u8]) -> FontData {
     Arc::new(map_every_character(font).unwrap_or_else(|| font.to_vec()))
 }
 
-/// The characters that are not seen: those that control, and the marks of where a text goes or is joined.
-const UNSEEN: [(u32, u32); 4] = [(0, 0x9f), (0x200b, 0x200f), (0x2028, 0x202e), (0x2060, 0x206f)];
+/// The characters that are not seen: those that control or end a line, and those Unicode has ignored where they are not
+/// known (`Default_Ignorable_Code_Point`), as the marks of where a text goes or is joined.
+const UNSEEN: [(u32, u32); 17] = [
+    (0, 0x9f),
+    (0x34f, 0x34f),
+    (0x61c, 0x61c),
+    (0x115f, 0x1160),
+    (0x17b4, 0x17b5),
+    (0x180b, 0x180f),
+    (0x200b, 0x200f),
+    (0x2028, 0x202e),
+    (0x2060, 0x206f),
+    (0x3164, 0x3164),
+    (0xfe00, 0xfe0f),
+    (0xfeff, 0xfeff),
+    (0xffa0, 0xffa0),
+    (0xfff0, 0xfffb),
+    (0x1bca0, 0x1bca3),
+    (0x1d173, 0x1d17a),
+    (0xe0000, 0xe0fff),
+];
 
 /// `font` with a square for each character it has not, but nothing for one of [`UNSEEN`]. For a character that maps to no
 /// glyph, hayro draws the glyph whose number is the character's in the PDF: any other character's. It does so too where
