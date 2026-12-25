@@ -36,7 +36,9 @@ use gasho_wasm_host::screens::{Later, Screen};
 use gasho_wasm_host::views::{self, Drawn, Event, Ui};
 use gasho_wasm_host::wasmtime::component::{Accessor, Linker};
 use gasho_wasm_host::wasmtime::{self, Store};
-use gasho_wasm_host::watch::{HANDLE_LIMIT, MEMORY_EXCEEDED, RENDER_LIMIT, TIMED_OUT, Watch};
+use gasho_wasm_host::watch::{
+    COPIED_TOO_MUCH, HANDLE_LIMIT, MEMORY_EXCEEDED, RENDER_LIMIT, TIMED_OUT, Watch, copied_too_much,
+};
 use serde_json::{Map, Value};
 
 pub use imports::{AppHub, CALL_WAIT, NO_ANSWER, NOT_SENT, Servers};
@@ -723,6 +725,8 @@ impl Job {
                     MEMORY_EXCEEDED.into()
                 } else if watch.cut() {
                     TIMED_OUT.into()
+                } else if copied_too_much(e) {
+                    COPIED_TOO_MUCH.into()
                 } else {
                     format!("{e:#}")
                 }
@@ -844,6 +848,8 @@ impl Serve<'_> {
             MEMORY_EXCEEDED.into()
         } else if self.watch.cut() {
             TIMED_OUT.into()
+        } else if copied_too_much(e) {
+            COPIED_TOO_MUCH.into()
         } else {
             format!("{e:#}")
         }
