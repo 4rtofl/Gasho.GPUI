@@ -2143,6 +2143,10 @@ mod window {
         click(&root, cx, "file-viewer-stage");
         tab(&root, cx, false);
         assert_eq!(at(&root, cx), "viewer:book-previous", "there is no more in the text");
+        click(&root, cx, "file-viewer-stage");
+        tab(&root, cx, true);
+        let last = at(&root, cx);
+        assert!(last.starts_with("viewer:file-viewer-book-0-303-"), "{last}");
         // A chapter without a link or a code.
         click(&root, cx, "file-viewer-book-entry 章 2");
         click(&root, cx, "file-viewer-book-part 1 0");
@@ -2380,7 +2384,12 @@ mod window {
             let long = format!("{}{}", "段落".repeat(100), link("端"));
             let (short, lines) = (link("短い言葉を並べる"), "ここは一つの行です<br/>".repeat(40));
             let word = link(&format!("internationalization{}", " a".repeat(300)));
-            let chapter = [table("注意", &long), table(&short, &lines), table(&link("Type"), &word)].concat();
+            let chapter = [
+                table("注意", &long),
+                table(&short, &lines),
+                table(&link("1939-1945"), &word),
+            ]
+            .concat();
             book_of([&chapter, "<p>b</p>", "<p>c</p>"], &[])
         });
         let mut link = |part: usize| {

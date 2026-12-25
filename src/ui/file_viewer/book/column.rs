@@ -817,6 +817,11 @@ mod tests {
         // Once: it is scrolled from there as from anywhere.
         let (now, _) = at(&mut heights, scrolled - 40., 999, 90.);
         assert!((now - last - 40.).abs() < 0.1, "{now}");
+        // Nor once another place is asked for before they are drawn.
+        heights.go_to_end();
+        heights.go_to(5);
+        let (_, scrolled) = at(&mut heights, scrolled, 5, 90.);
+        assert_eq!(at(&mut heights, scrolled, 5, 90.).0, 0.);
     }
 
     #[test]
