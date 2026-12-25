@@ -749,6 +749,7 @@ fn a_button_s_event_is_sent_once_the_person_says_yes_to_its_confirm() {
                 label: label.to_owned(),
                 danger: true,
                 event: event.clone(),
+                over: None,
             }));
         });
         redraw(&root, cx);

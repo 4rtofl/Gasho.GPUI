@@ -593,6 +593,7 @@ impl PluginView {
                                 label: label.clone(),
                                 danger: matches!(style, ButtonStyle::Danger),
                                 event,
+                                over: None,
                             })),
                             _ => {
                                 self.press(event, cx);

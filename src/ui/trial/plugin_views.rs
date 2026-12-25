@@ -165,6 +165,12 @@ pub(in crate::ui) fn follow_plugin_places(root: &mut Root, cx: &mut Context<Root
 /// [`Root`] is being drawn: the keys go to the plugin's panel just opened.
 pub(in crate::ui) fn focus_plugin_panel(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     root.focus_plugin_panel(window, cx);
+    root.focus_plugin_detail(window, cx);
+}
+
+/// The question open over the detail of a plugin closes: whether there was one, which that is open again after.
+pub(in crate::ui) fn back_to_plugin_detail(root: &mut Root, cx: &mut Context<Root>) -> bool {
+    root.back_to_plugin_detail(cx)
 }
 
 /// The plugin's panel open beside the session that goes on beside another of the working server `machine`.
