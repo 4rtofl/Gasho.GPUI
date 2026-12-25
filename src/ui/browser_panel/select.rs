@@ -161,7 +161,7 @@ impl Root {
     }
 
     /// Closes the list: with what is `chosen` of it, or without, as it was given up.
-    pub(super) fn end_select(&mut self, chosen: bool, cx: &mut Context<Self>) {
+    fn end_select(&mut self, chosen: bool, cx: &mut Context<Self>) {
         self.answer_select(chosen);
         self.browser_changed(cx);
     }

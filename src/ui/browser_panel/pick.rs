@@ -69,7 +69,7 @@ impl Root {
             return;
         }
         self.release_page(cx);
-        self.end_select(false, cx);
+        self.answer_select(false);
         self.browser.menu = None;
         self.browser.editing = false;
         self.browser.focus_page = true;
