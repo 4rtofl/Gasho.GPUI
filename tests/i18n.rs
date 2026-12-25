@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-use gasho_gpui::i18n::{ENGLISH, JAPANESE, Language, resolve};
+use gasho_gpui::i18n::{ENGLISH, JAPANESE, Language, plain, resolve};
 
 /// A language with only one text of its own.
 static ONE_TEXT: Language = Language::new("tlh", "tlhIngan Hol", &["settings-display = HaSta\n"]);
@@ -22,11 +22,11 @@ fn a_text_with_no_translation_is_in_english() {
 #[test]
 fn a_text_takes_the_form_its_number_has_in_the_language() {
     let tools =
-        |language: &'static Language, count: usize| language.text_with("conversation-tools", [("count", count.into())]);
+        |language: &'static Language, count: usize| language.text_with("conversation-tools", [("count", plain(count))]);
     assert_eq!(tools(&ENGLISH, 1), "1 tool call");
     assert_eq!(tools(&ENGLISH, 2), "2 tool calls");
     assert_eq!(tools(&JAPANESE, 1), "ツール 1 回");
-    assert_eq!(tools(&JAPANESE, 1234), "ツール 1,234 回");
+    assert_eq!(tools(&JAPANESE, 1234), "ツール 1234 回");
 }
 
 #[test]
@@ -96,7 +96,7 @@ fn the_display_settings_say_in_japanese_what_they_said() {
     }
     for (id, args, said) in [
         ("settings-display-value", ("size", 14.into()), "会話の文字 14px"),
-        ("conversation-tools", ("count", 2.into()), "ツール 2 回"),
+        ("conversation-tools", ("count", plain(1234)), "ツール 1234 回"),
         ("conversation-tool-result", ("count", 1234.into()), "結果（1,234 文字）"),
         ("conversation-tool-error", ("count", 0.into()), "エラー（0 文字）"),
         (

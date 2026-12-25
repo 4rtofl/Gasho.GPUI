@@ -2828,6 +2828,11 @@ pub(super) fn result_label(content: &str, is_error: bool) -> String {
     }
 }
 
+/// How many calls the line they are folded into stands for: "ツール 1234 回", its digits not grouped as a result's length is.
+fn calls_label(count: usize) -> String {
+    i18n::text_with("conversation-tools", [("count", i18n::plain(count))])
+}
+
 /// A labelled part of a fold: a call's input, or its result.
 pub(super) struct FoldPart<'a> {
     pub(super) label: String,
@@ -3079,7 +3084,7 @@ fn tools_fold(
                         .debug_selector(|| "tools-count".into())
                         .flex_none()
                         .tabular_nums()
-                        .child(i18n::text_with("conversation-tools", [("count", calls.len().into())])),
+                        .child(calls_label(calls.len())),
                 )
                 .when_some(latest.filter(|_| !open), |b, latest| {
                     b.child(
@@ -5880,6 +5885,7 @@ mod tests {
             ]
         );
         assert_eq!(parts(1)[1].0, "結果（1,234 文字）");
+        assert_eq!(calls_label(1234), "ツール 1234 回");
         assert_eq!(parts(2)[1], ("エラー（0 文字）".into(), "（出力なし）".into(), true));
         // An input cut short is shown as it is, and a call without its result says so.
         assert_eq!(
