@@ -25,6 +25,8 @@ use super::*;
 
 /// What the plugins ask of the screen since plugin API 2.2 (4rtofl/Gasho.GPUI#861).
 mod asks;
+/// What the person did in a view as its part goes and comes back (4rtofl/Gasho.GPUI#861).
+mod back;
 /// What closes the bubble over the text picked (4rtofl/Gasho.GPUI#852).
 mod bubble;
 /// What a plugin does by a session since plugin API 2.2, and the images its host gave (4rtofl/Gasho.GPUI#861).
@@ -43,6 +45,8 @@ mod here;
 mod in_app;
 /// The keys of the buttons, beside a conversation (4rtofl/Gasho.GPUI#853).
 mod keys;
+/// Going elsewhere from the view of a plugin's settings (4rtofl/Gasho.GPUI#852).
+mod leaving;
 /// How a view goes on while it shows (4rtofl/Gasho.GPUI#861).
 mod life;
 /// The sidebar's sessions in a plugin's categories (4rtofl/Gasho.GPUI#845).
@@ -53,6 +57,8 @@ mod pages;
 mod panels;
 /// The places of plugin API 2.2 (4rtofl/Gasho.GPUI#852).
 mod places;
+/// What opens in the view of a plugin's settings, in the plugin's detail (4rtofl/Gasho.GPUI#851).
+mod settings;
 /// The keys of the terminals in the views (4rtofl/Gasho.GPUI#853).
 mod shells;
 /// The tiles of the home (4rtofl/Gasho.GPUI#844).
@@ -143,9 +149,23 @@ pub(super) fn part_runs(root: &Entity<Root>, runs: bool, cx: &mut VisualTestCont
 
 /// The bubble opened on the view of `plugin`, as its item of the menu of the text picked is pressed.
 pub(super) fn in_bubble(root: &Entity<Root>, plugin: &str, cx: &mut VisualTestContext) -> Entity<PluginView> {
+    in_bubble_as(root, plugin, of_s1(), cx)
+}
+
+/// A view of the settings of `plugin`. Its place in the plugin's detail comes with the pages of plugins
+/// (4rtofl/Gasho.GPUI#843): the bubble draws it here, over that.
+pub(super) fn settings_of(root: &Entity<Root>, plugin: &str, cx: &mut VisualTestContext) -> Entity<PluginView> {
+    let open = ViewOpen {
+        slot: "settings".into(),
+        ..of_s1()
+    };
+    in_bubble_as(root, plugin, open, cx)
+}
+
+fn in_bubble_as(root: &Entity<Root>, plugin: &str, open: ViewOpen, cx: &mut VisualTestContext) -> Entity<PluginView> {
     let view = root.update(cx, |root, cx| {
         let item = item(root, plugin);
-        root.show_menu(vec![item], of_s1(), point(px(500.), px(200.)), cx);
+        root.show_menu(vec![item], open, point(px(500.), px(200.)), cx);
         root.open_bubble_item(0, cx);
         let live = root.live_mut().unwrap();
         let instance = live.plugin_views.bubble.view().unwrap().to_owned();

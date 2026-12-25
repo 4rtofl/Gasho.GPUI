@@ -203,7 +203,8 @@ impl Root {
         self.plugin_on_device().kept.borrow().drafts.keys(owner)
     }
 
-    /// The session `from` of `machine` goes on as `to` (`/clear`): so do the drafts of its views.
+    /// The session `from` of `machine` goes on as `to` (`/clear`): so do the drafts of its views, and the views'
+    /// conversations with it.
     pub(in crate::ui) fn plugin_session_changed(
         &mut self,
         machine: &str,
@@ -211,6 +212,7 @@ impl Root {
         to: &str,
         cx: &mut Context<Self>,
     ) {
+        self.plugin_talks_cleared(machine, from, to, cx);
         let on_device = self.plugin_on_device();
         let changed = (on_device.kept.borrow_mut().drafts).session_changed(machine, from, to);
         if changed {

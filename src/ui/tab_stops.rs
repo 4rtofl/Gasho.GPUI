@@ -17,7 +17,7 @@ use gpui::{
 
 use super::dialogs::Dialog;
 use super::focus_ring::{FocusRingExt, Ringed};
-use super::{History, Popover, Root, Route, Screen};
+use super::{History, Popover, Root, Route, Screen, trial};
 
 /// Enter and Space, as a `button` takes them.
 pub(super) const BUTTON_KEYS: &[&str] = &["enter", "space"];
@@ -424,6 +424,10 @@ impl Root {
             || self.sidebar.drawer
         {
             return false;
+        }
+        // What is open in the settings of the detail holds them first.
+        if detail.is_some() && trial::tab_plugin_window(self, back, window, cx) {
+            return true;
         }
         let history = history.filter(|_| !accounts && detail.is_none() && viewed.is_none());
         let held = round_until(back, window, cx, |window, cx| match (viewed, detail, history) {

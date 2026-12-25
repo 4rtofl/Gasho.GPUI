@@ -260,6 +260,9 @@ impl Root {
         }
         if ended {
             // It starts again with none of its views.
+            if let Some(view) = live.plugin_views.get(instance).cloned() {
+                view.update(cx, |view, _| view.made_anew());
+            }
             for other in self.app_views_ended(plugin_id, |view| view.instance != instance && !view.lost, cx) {
                 self.draw_plugin_view(&other, cx);
             }

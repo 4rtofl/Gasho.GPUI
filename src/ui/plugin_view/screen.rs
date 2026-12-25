@@ -78,10 +78,18 @@ impl Root {
                 ScreenAction::CopyText(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
                 ScreenAction::OpenUrl(url) if url.starts_with("https://") => cx.open_url(&url),
                 ScreenAction::OpenUrl(_) => {}
-                ScreenAction::OpenSession { machine, session_id } => self.open_session(&machine, &session_id, cx),
+                ScreenAction::OpenSession { machine, session_id } => {
+                    self.open_asked_session(&SessionRef { machine, session_id }, cx);
+                }
                 to => self.go_to_plugin_place(from, to, cx),
             }
         }
+    }
+
+    /// The session `of`, which a view leads to.
+    pub(super) fn open_asked_session(&mut self, of: &SessionRef, cx: &mut Context<Self>) {
+        self.open_session(&of.machine, &of.session_id, cx);
+        self.leave_plugin_detail(cx);
     }
 
     /// Goes where a view of `from`'s plugin asks, among the places of the plugins' views: a page, and, from a page, the

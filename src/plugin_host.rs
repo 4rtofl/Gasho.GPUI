@@ -55,10 +55,9 @@ impl Now {
 }
 
 /// Why a component that ran on a working server is away, and is to be there again.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Away {
     /// The working server is.
-    #[default]
     Offline,
     /// The working server is there, and starts it.
     Starting,

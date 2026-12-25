@@ -48,8 +48,8 @@ impl Root {
                     self.leave_page_panel(from, cx);
                     return;
                 }
-                matches!(&self.screen, Screen::Connected(live)
-                    if matches!(&live.route, Route::Plugin(place) if place.panel.is_some()))
+                // It takes the place of another by itself ([`Self::open_page_panel`]).
+                false
             }
             Target::Panel { .. } | Target::SessionPanel { .. } => {
                 here || (from.slot == SESSION_HEADER && self.is_panel_beside(from, to))
@@ -99,7 +99,7 @@ impl Root {
                 params: named(params),
             },
             Target::Session(session) => {
-                self.open_session(&session.machine, &session.session_id, cx);
+                self.open_asked_session(session, cx);
                 return;
             }
             Target::Url(_) => {
@@ -121,6 +121,7 @@ impl Root {
             self.open_target(from, to, cx);
             return;
         }
+        self.leave_plugin_detail(cx);
         if let SidePanel::Plugin(_) = self.panel {
             self.keys_to_plugin_panel();
         }
