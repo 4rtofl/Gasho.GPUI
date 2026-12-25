@@ -3667,8 +3667,7 @@ mod tests {
                 let (stream, _) = listener.accept().unwrap();
                 stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
                 let mut socket = tungstenite::accept(stream).unwrap();
-                // The watch, but in Gasho Canary, whose settings leave the session shown behind them.
-                for _ in 0..4 + usize::from(!trial::SETTINGS_MODAL) {
+                for _ in 0..5 {
                     let wire: Value = serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
                     sent_tx.send(wire).unwrap();
                 }
@@ -3725,12 +3724,11 @@ mod tests {
                 };
 
                 root.go(Route::Settings, cx);
-                if !trial::SETTINGS_MODAL {
-                    assert_eq!(next()["type"], "transcript.watch");
-                }
+                root.ws_event(server_update("first", Some("high")), cx);
+                // Sent as the settings open, or in Gasho Canary, which stays on the session, once gasho-hub is heard.
+                assert_eq!(next()["type"], "transcript.watch");
 
                 // First's high is not Second's: once the model is saved, the effort is set back to None.
-                root.ws_event(server_update("first", Some("high")), cx);
                 root.set_agent_default(CODEX, AgentDefaultField::Model, Some("second"), cx);
                 let model = sent(&next(), "model", json!("second"));
                 root.settings_result(&model, &ok, cx);
@@ -3777,8 +3775,7 @@ mod tests {
                 let (stream, _) = listener.accept().unwrap();
                 stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
                 let mut socket = tungstenite::accept(stream).unwrap();
-                // The watch, but in Gasho Canary, whose settings leave the session shown behind them.
-                for _ in 0..2 + usize::from(!trial::SETTINGS_MODAL) {
+                for _ in 0..3 {
                     let wire: Value = serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
                     sent_tx.send(wire).unwrap();
                 }
@@ -3835,11 +3832,10 @@ mod tests {
                 };
 
                 root.go(Route::Settings, cx);
-                if !trial::SETTINGS_MODAL {
-                    let watch = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-                    assert_eq!(watch["type"], "transcript.watch");
-                }
                 root.ws_event(server_update("pro", "high"), cx);
+                // Sent as the settings open, or in Gasho Canary, which stays on the session, once gasho-hub is heard.
+                let watch = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                assert_eq!(watch["type"], "transcript.watch");
                 check_choices(root, "pro", "high", &["low", "high"]);
                 for (field, field_name, value, model, effort) in [
                     (AgentDefaultField::Model, "model", "flash", "flash", "high"),
