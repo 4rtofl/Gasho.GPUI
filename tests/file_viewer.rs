@@ -143,7 +143,7 @@ fn reads_a_mail_and_gives_a_file_attached_to_it_as_it_is() {
         assert_eq!(mail["subject"], "打ち合わせの日程と、資料の表について（①と②）");
         assert_eq!(mail["from"], "山田 花子 <hanako@example.jp>");
         assert_eq!(mail["attachments"][0]["name"], "shot.png");
-        let taken = run("--take-file", &["mail", GIB, "0"], bytes);
+        let taken = run("--take-file", &["mail", GIB, "0", "30"], bytes);
         assert_eq!(taken.status.code(), Some(0), "{taken:?}");
         assert_eq!(taken.stdout, fixture!("shot.png"));
     }
@@ -177,7 +177,7 @@ fn a_broken_mail_is_said_to_be_and_its_reading_ends_as_any_other() {
     ] {
         let contents = mail(bytes);
         assert!(contents["refused"].is_string(), "{contents}");
-        let taken = run("--take-file", &["mail", GIB, "0"], bytes);
+        let taken = run("--take-file", &["mail", GIB, "0", "30"], bytes);
         assert_eq!(taken.status.code(), Some(4), "{taken:?}");
     }
 }
