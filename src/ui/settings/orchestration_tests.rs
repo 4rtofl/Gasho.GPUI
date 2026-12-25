@@ -268,15 +268,18 @@ mod canary {
                 settle(&root, cx);
             }
         };
+        let drop_it = |cx: &mut VisualTestContext| {
+            let at = place(cx, "claude//fable");
+            cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+            settle(&root, cx);
+        };
         drag(cx);
         root.update(cx, |root, cx| assert!(root.cancel_candidate_drag(cx)));
-        cx.simulate_mouse_up(place(cx, "claude//fable"), MouseButton::Left, Modifiers::none());
-        settle(&root, cx);
+        drop_it(cx);
         assert!(place(cx, "claude//fable").y < place(cx, "claude//opus").y);
 
         drag(cx);
-        cx.simulate_mouse_up(place(cx, "claude//fable"), MouseButton::Left, Modifiers::none());
-        settle(&root, cx);
+        drop_it(cx);
         let candidates = json!([
             {"agent": "claude", "model": "opus"},
             {"agent": "claude", "model": "fable"},
