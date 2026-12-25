@@ -14,10 +14,10 @@
 //! stop these transitions where the OS asks for less motion, and nor does this.
 
 use std::time::Duration;
-use std::time::Instant;
 
 use gasho_gpui::motion::{CubicBezier, Tween};
 use gpui::{Bounds, Pixels, Point, point, px, size};
+use web_time::Instant;
 
 use super::anim::Course;
 

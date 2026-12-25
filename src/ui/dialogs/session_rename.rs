@@ -9,8 +9,9 @@ use crate::ui::theme::rgb;
 use gasho_gpui::dashboard::session_label;
 use gasho_gpui::state::{ANTIGRAVITY, CODEX, ClientToHub, CommandResult, QWEN};
 use gasho_gpui::worktree::name_problem;
-use gpui::{Context, Entity, FontWeight, SharedString, Window, div, prelude::*};
+use gpui::{Context, Entity, SharedString, Window, div, prelude::*};
 
+use super::super::info_tip::info_tip_at;
 use super::super::input::TextInput;
 use super::super::theme::*;
 use super::{
@@ -63,6 +64,8 @@ impl SessionRename {
     }
 }
 
+const TITLE: &str = "名前を変更";
+
 /// Where else renaming a session of `agent` changes its name (gasho-web's `NameDialog`).
 pub fn rename_says(agent: &str) -> &'static str {
     match agent {
@@ -81,15 +84,11 @@ pub(super) fn render(
     focus: &DialogFocus,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let title = div()
-        .tw_text_base()
-        .font_weight(FontWeight::SEMIBOLD)
-        .child("名前を変更");
     if let Some(notice) = &d.notice {
         return div()
             .flex()
             .flex_col()
-            .child(title)
+            .child(super::tipped_title(TITLE, None))
             .child(
                 div()
                     .mt_2()
@@ -114,17 +113,18 @@ pub(super) fn render(
     let busy = d.busy.is_some();
     let field = inputs[SESSION_NAME].read(cx);
     let ready = d.ready(field.text()) && !field.is_composing();
+    let tip = info_tip_at(
+        "session-rename",
+        TITLE,
+        rename_says(&d.agent),
+        focus.get(&Control::Tip),
+        cx,
+    )
+    .max_width(super::DIALOG_TIP);
     div()
         .flex()
         .flex_col()
-        .child(title)
-        .child(
-            div()
-                .mt_2()
-                .tw_text_sm()
-                .text_color(MUTED_FG())
-                .child(rename_says(&d.agent)),
-        )
+        .child(super::tipped_title(TITLE, Some(tip)))
         .child(
             div()
                 .mt_4()

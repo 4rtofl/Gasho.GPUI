@@ -11,6 +11,8 @@ use std::ops::Range;
 
 use ::markdown::{ParseOptions, mdast::Node};
 
+use crate::markdown::caught;
+
 /// How a part of the text looks. Offsets are UTF-8 bytes of the text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Look {
@@ -59,9 +61,10 @@ impl LineStyle {
     }
 }
 
-/// Parses `text` as gasho-web's editor does (GFM). `None` only where MDX's syntax fails, which GFM has none of.
+/// Parses `text` as gasho-web's editor does (GFM). `None` where markdown-rs panics on it, and where MDX's syntax fails,
+/// which GFM has none of.
 pub fn parse(text: &str) -> Option<Node> {
-    ::markdown::to_mdast(text, &ParseOptions::gfm()).ok()
+    caught(|| ::markdown::to_mdast(text, &ParseOptions::gfm()))?.ok()
 }
 
 /// How `text` looks while the selection (its ranges) is in it: the marks of what a range touches are shown. Without
@@ -579,6 +582,23 @@ mod tests {
             assert_eq!(code_lines(text, None), lines(true), "{text}");
             assert_eq!(code_lines(text, Some(text.len())), lines(false), "{text}");
         }
+    }
+
+    // 4rtofl/Gasho.Epic#1779: markdown-rs 1.0.0 panics on it from "1." on.
+    #[test]
+    fn a_numbered_list_after_a_bullet_s_unclosed_code_block_is_drawn_as_it_is_typed() {
+        let text = "- ```\n1. a";
+        for end in 1..=text.len() {
+            assert!(parse(&text[..end]).is_some(), "{:?}", &text[..end]);
+        }
+        assert_eq!(shown(text, Some(text.len())), "• ```\n1. a");
+        assert_eq!(shown(text, None), "\n1. a");
+    }
+
+    // 4rtofl/Gasho.Epic#1779: markdown-rs still panics on it with the fix Cargo.toml has it with.
+    #[test]
+    fn a_text_the_parser_panics_on_has_no_looks() {
+        assert_eq!(parse("- [\n  -|\n><"), None);
     }
 
     #[test]

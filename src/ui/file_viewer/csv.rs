@@ -9,7 +9,7 @@
 #[cfg(test)]
 mod tests;
 
-use super::formats::{self, Contents};
+use super::formats::{self, Contents, LARGE_TEXT, MAX_TEXT};
 use super::sort::number;
 use super::table::TableBuilder;
 
@@ -31,10 +31,12 @@ fn read_parted(bytes: Vec<u8>, delimiter: char) -> Contents {
         table.put(row, column, value, number(value).is_some())
     });
     let table = table.done();
-    if table.is_empty() {
+    if !table.is_empty() {
+        Contents::Table(table)
+    } else if text.len() <= MAX_TEXT {
         Contents::Text(text)
     } else {
-        Contents::Table(table)
+        Contents::Refused(LARGE_TEXT.into())
     }
 }
 

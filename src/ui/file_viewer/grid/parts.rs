@@ -13,7 +13,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use gpui::{Context, FocusHandle, ScrollHandle, SharedString, point, px};
+use gpui::{Context, Point, SharedString, point, px};
 
 use super::super::formats::Contents;
 use super::super::reader::{self, Failure};
@@ -21,7 +21,7 @@ use super::super::sheets::Reading;
 use super::super::sort::Sort;
 use super::super::sqlite::UNREAD;
 use super::super::table::{PART, Table};
-use super::{Places, Rows, TablePane};
+use super::{Keys, Places, Rows, TablePane};
 
 /// How many rows above and below those in view are read before they are scrolled to.
 const AHEAD: usize = 300;
@@ -73,12 +73,11 @@ impl TablePane {
         count: usize,
         bytes: Arc<Vec<u8>>,
         read: ReadPart,
-        focus: FocusHandle,
+        keys: Keys,
     ) -> Self {
         Self {
-            places: Rc::new(Places::new(&heading, count, &kinds)),
+            places: Rc::new(Places::of(&heading, count, &kinds)),
             rows: Rows::Read(Rc::default()),
-            table: Arc::new(heading),
             kinds: kinds.into(),
             parts: Some(Parts {
                 read,
@@ -86,11 +85,9 @@ impl TablePane {
                 reading: None,
                 said: None,
             }),
-            sort: None,
-            sorting: None,
-            picked: (0, 0),
-            focus,
-            scroll: ScrollHandle::new(),
+            // No other is read whole, and the rows are put into this one while nothing else has it.
+            latest: Arc::default(),
+            ..Self::new(heading, None, keys)
         }
     }
 
@@ -147,15 +144,20 @@ impl TablePane {
             // Until now, the rows were those of the order before.
             parts.said = None;
             self.picked = (0, 0);
+            self.text_scroll.set_offset(Point::default());
             self.scroll.set_offset(point(self.scroll.offset().x, px(0.)));
+            self.drawn.left.set(0.);
         }
         if anew || table.size() + rows.size() > MAX_KEPT {
             table.keep_heading();
             shown.0.clear();
+            // They are of other rows now.
+            self.drawn.spans.borrow_mut().clear();
+            *self.drawn.picked.borrow_mut() = None;
         }
         shown.0.insert(part, table.append(rows));
         parts.said = said.or(parts.said.take());
-        self.places = Rc::new(Places::new(&self.table, self.places.rows, &self.kinds));
+        self.places = Rc::new(Places::of(&self.table, self.places.rows, &self.kinds));
         cx.notify();
     }
 }

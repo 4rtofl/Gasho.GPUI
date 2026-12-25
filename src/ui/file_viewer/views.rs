@@ -5,16 +5,13 @@
 //! A text that is also drawn as what it says, as a CSV is as a table: 「表示」 shows that and 「テキスト」 the text, in
 //! the Viewer and in the file panel. To add one: its format in [`PANEL_FORMATS`], and what draws it, in [`View`].
 
-use std::sync::Arc;
-
-use gpui::{AnyElement, AnyView, App, Context, FocusHandle, SharedString, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, Context, Entity, ScrollHandle, SharedString, Window, div, prelude::*, px};
 
 use super::super::Root;
+use super::super::tab_stops::{Stop, Stops};
 use super::super::theme::{RADIUS_XL, SURFACE, border};
-use super::database::DatabasePane;
 use super::formats::{Contents, Format};
-use super::grid::TablePane;
-use super::sqlite::DatabaseTable;
+use super::grid::{self, Keys, TablePane};
 use super::table::Table;
 
 /// The formats of `formats.rs` that the file panel reads too. It has the text already, of 1MB at most, and reads it in
@@ -23,42 +20,26 @@ const PANEL_FORMATS: [&str; 2] = ["csv", "tsv"];
 
 /// What a file is drawn as.
 pub(super) struct View {
-    drawn: AnyView,
-    /// Has the keys once it is pressed.
-    focus: FocusHandle,
+    table: Entity<TablePane>,
+    /// Where the keys come to it.
+    stop: Stop,
 }
 
 impl View {
-    pub(super) fn table(table: Table, cx: &mut App) -> Self {
-        let pane = cx.new(|cx| TablePane::new(table, cx));
+    pub(super) fn table(table: Table, keys: Keys, cx: &mut App) -> Self {
         Self {
-            focus: pane.read(cx).focus().clone(),
-            drawn: pane.into(),
+            stop: keys.table(cx),
+            table: cx.new(|_| TablePane::new(table, None, keys)),
         }
     }
 
-    /// The database `bytes`, read by `format`, of the tables `tables`; `wal`, in WAL mode.
-    pub(super) fn database(
-        format: &'static Format,
-        bytes: Arc<Vec<u8>>,
-        tables: Vec<DatabaseTable>,
-        wal: bool,
-        cx: &mut App,
-    ) -> Self {
-        let pane = cx.new(|cx| DatabasePane::new(format, bytes, tables, wal, cx));
-        Self {
-            focus: pane.read(cx).focus().clone(),
-            drawn: pane.into(),
-        }
+    pub(super) fn as_table(&self) -> &Entity<TablePane> {
+        &self.table
     }
 
     /// It, in a column that it takes no more than the height of.
-    pub(super) fn drawn(&self) -> AnyView {
-        self.drawn.clone()
-    }
-
-    pub(super) fn is_focused(&self, window: &Window) -> bool {
-        self.focus.is_focused(window)
+    pub(super) fn drawn(&self) -> impl IntoElement + use<> {
+        grid::with_keys(&self.table, &self.stop)
     }
 }
 
@@ -67,12 +48,23 @@ impl View {
 pub(in crate::ui) struct PanelView {
     /// The file's path and its text, as they were read.
     of: Option<(String, SharedString)>,
+    /// What that file was drawn as last, also while its text is no table: written anew, it is empty at first.
     view: Option<View>,
+    is_drawn: bool,
 }
 
 impl PanelView {
-    /// The panel has the text of the file at `path`, or none. The same as before is left as it is.
-    pub(in crate::ui) fn read(&mut self, path: &str, text: Option<&SharedString>, cx: &mut Context<Root>) {
+    /// The panel, the parts of which that the keys come to are `stops` and which scrolls by `scroll`, has the text of the
+    /// file at `path`, or none. The same as before is left as it is, and so is as much as there is of it in the same file
+    /// written since.
+    pub(in crate::ui) fn read(
+        &mut self,
+        path: &str,
+        text: Option<&SharedString>,
+        stops: &Stops,
+        scroll: &ScrollHandle,
+        cx: &mut Context<Root>,
+    ) {
         let format = Format::of(path).filter(|format| PANEL_FORMATS.contains(&format.id));
         let Some((format, text)) = format.zip(text) else {
             *self = Self::default();
@@ -82,24 +74,38 @@ impl PanelView {
         if self.of.as_ref().is_some_and(same) {
             return;
         }
-        self.view = match (format.read)(text.as_bytes().to_vec(), 0) {
-            Contents::Table(table) => Some(View::table(table, cx)),
-            _ => None,
-        };
+        if self.of.as_ref().is_some_and(|(read_path, _)| read_path != path) {
+            self.view = None;
+        }
+        let read = (format.read)(text.as_bytes().to_vec(), 0);
+        self.is_drawn = matches!(read, Contents::Table(_));
+        if let Contents::Table(table) = read {
+            match &self.view {
+                Some(view) => view.as_table().update(cx, |pane, cx| pane.read_again(table, cx)),
+                None => {
+                    let keys = Keys {
+                        stops: stops.clone(),
+                        within: Some(scroll.clone()),
+                    };
+                    self.view = Some(View::table(table, keys, cx));
+                }
+            }
+        }
         self.of = Some((path.to_owned(), text.clone()));
     }
 
-    pub(super) fn view(&self) -> Option<&View> {
-        self.view.as_ref()
+    /// Whether it has the focus, one of `stops`, the panel's.
+    pub(super) fn has_keys(&self, stops: &Stops, window: &Window) -> bool {
+        self.is_drawn() && grid::have_keys(stops, window)
     }
 
     pub(in crate::ui) fn is_drawn(&self) -> bool {
-        self.view.is_some()
+        self.is_drawn
     }
 
     /// What the text is drawn as, in a box at most `height` high, which it scrolls in.
     pub(in crate::ui) fn render(&self, height: f32) -> Option<AnyElement> {
-        let view = self.view()?;
+        let view = self.view.as_ref().filter(|_| self.is_drawn)?;
         Some(
             div()
                 .debug_selector(|| "panel-file-view".into())

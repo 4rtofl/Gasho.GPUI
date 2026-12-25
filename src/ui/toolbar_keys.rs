@@ -20,15 +20,17 @@
 //! Opened with the pointer, the model list lights the model picked, and the effort menu nothing; the pointer lights the
 //! row it comes onto, the model list's staying lit once it leaves.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gasho_gpui::attachment;
 use gasho_gpui::transcript_group::is_shell_input;
 use gpui::{App, FocusHandle, Keystroke, ScrollHandle, Window};
+use web_time::Instant;
 
+use super::dialogs::Dialog;
 use super::focus_ring::focus_by_last_input;
 use super::pickers::{BACK, MORE, Pick, Pickers, Tool};
-use super::{History, INPUT, Popover, Root, Screen};
+use super::{History, INPUT, Popover, Root, Screen, trial};
 
 /// The buttons of the toolbar that take the focus.
 pub(super) struct ToolbarFocus {
@@ -86,11 +88,22 @@ impl Root {
             Some(history) => Some(history.stops.get(History::LIST, cx)),
             None => (self.files.stops.focused(window))
                 .then(|| self.panel_focus.clone())
-                .or_else(|| self.around_actions(window, cx)),
+                .or_else(|| self.around_actions(window, cx))
+                // 「入れる」 of a plugin's detail, which its other buttons take the place of once it is added.
+                .or_else(|| {
+                    let open = matches!(&self.screen, Screen::Connected(live)
+                        if matches!(live.dialog, Some(Dialog::PluginDetail(_))));
+                    (open && self.plugins.grid.stops.focused(window))
+                        .then(|| self.plugins.grid.detail_focus.clone())
+                        .flatten()
+                }),
         };
         if let Some(around) = around.filter(|around| self.focus.contains(around, window)) {
             window.focus(&around, cx);
             window.on_next_frame(|window, _| window.refresh());
+            return;
+        }
+        if trial::plugin_view_focus_lost(self, window, cx) {
             return;
         }
         let of_session = matches!(&self.screen, Screen::Connected(live) if live.detail.as_ref().is_some_and(|detail| {

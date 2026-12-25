@@ -20,8 +20,8 @@ use std::time::Duration;
 
 use gpui::{
     Anchor, Animation, AnimationExt, AnyElement, App, Bounds, Context, Div, ElementId, Entity, FocusHandle, FontWeight,
-    HoverListenerMode, Hsla, MouseButton, MouseDownEvent, Pixels, ScrollHandle, SharedString, Stateful, Window,
-    anchored, canvas, deferred, div, point, prelude::*, px, rgba,
+    HoverListenerMode, Hsla, MouseButton, MouseDownEvent, Pixels, Point, Rgba, ScrollHandle, SharedString, Stateful,
+    Window, anchored, canvas, deferred, div, point, prelude::*, px, rgba,
 };
 
 use gasho_gpui::motion::{Tween, ease};
@@ -33,10 +33,11 @@ use super::icons::icon;
 use super::session_tabs::Unread;
 use super::tab_stops::{self, BUTTON_KEYS, KeyedExt, Stop, Stops, act, on_keys};
 use super::theme::{
-    AMBER, CARD, DESTRUCTIVE, EMERALD, FOREGROUND, NEUTRAL_400, NEUTRAL_DOT, Ping, RADIUS_LG, RADIUS_MD, RING,
-    SECONDARY, SIDEBAR_BG, SIDEBAR_BORDER, SUBTLE_FG, StatusDot, TwShadow, TwText, UNKNOWN_DOT, alpha, dot, status_dot,
+    AMBER, CARD, DESTRUCTIVE, EMERALD, FOREGROUND, NEUTRAL_400, NEUTRAL_DOT, Ping, RADIUS_LG, RADIUS_MD, RED_200,
+    RED_500, RING, SECONDARY, SIDEBAR_BG, SIDEBAR_BORDER, SUBTLE_FG, StatusDot, Tint, TwShadow, TwText, UNKNOWN_DOT,
+    alpha, dot, status_dot,
 };
-use super::{Command, Live, Root, Route, Screen, SidebarState, settings, trial, window_controls};
+use super::{Command, Live, Root, Route, Screen, SidebarState, settings, touch, trial, window_controls};
 use sorting::SortList;
 
 #[cfg(feature = "canary")]
@@ -110,9 +111,9 @@ pub struct List<'a> {
 }
 
 /// 端末's badge: gasho-daemon on a working server, or the Gasho server itself, can be updated (gasho-web's
-/// `updateToTell`, `hubUpdateToTell`).
+/// `updateToTell`, `hubUpdateToTell`), or a newer version of this app is out.
 fn devices_badge(live: &Live) -> Option<String> {
-    (!gasho_gpui::bulk_update::targets(&live.machines).is_empty()).then(|| "更新".to_owned())
+    (live.app_update || !gasho_gpui::bulk_update::targets(&live.machines).is_empty()).then(|| "更新".to_owned())
 }
 
 /// プラグイン's badge: how many plugins the catalog has a newer version of, or no longer lists.
@@ -634,6 +635,7 @@ fn rows(root: &Root, live: &Live, sidebar_look: &SidebarLook, cx: &Context<Root>
         .flex()
         .flex_col()
         .gap(px(2.))
+        .children(touch::across("sidebar-across"))
         .children(
             shown
                 .rows
@@ -652,12 +654,23 @@ fn rows(root: &Root, live: &Live, sidebar_look: &SidebarLook, cx: &Context<Root>
                     (!group.folded && rows.len() > 1).then(|| SortList::Rows(id.clone()))
                 };
                 let look = look.raised(state.sort.raised(&SortList::Groups, &id), state.sort.dragging());
+                let heading = heading::render(group, first, list.entries, live, look, state, cx);
+                // Not dragged as a row is, but its place among the rows counts (gasho-web's `movable.heading`).
+                let heading = if manual {
+                    let id = sorting::heading_id(&id);
+                    state
+                        .sort
+                        .item(SortList::Moving, id, generation, heading)
+                        .into_any_element()
+                } else {
+                    heading
+                };
                 let body = div()
                     .flex_none()
                     .flex()
                     .flex_col()
                     .gap(px(2.))
-                    .child(heading::render(group, first, list.entries, live, look, state, cx))
+                    .child(heading)
                     // The pointer holds the heading: the rows under it, as gasho-web's, are not lit by it.
                     .children(
                         rows.iter()
@@ -718,6 +731,9 @@ fn logo(collapsed: bool) -> impl IntoElement {
         row
     }
 }
+
+/// What egpui's foot is high with nothing in it: its line, and its padding.
+const FOOT_ROOM: f32 = 17.;
 
 /// The id of the button the foot holds.
 const FOOT: &str = "sidebar-accounts";
@@ -829,6 +845,13 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
     let login = super::accounts::needs_login(&live.machines.list, super::accounts::unified());
     let (tip, at) = (state.tip.render(), state.tip.accounts.clone());
     let foot = state.stops.stop(FOOT, cx);
+    // egpui draws the drawer from the window's top to its foot: what a device used by touch does not show of them is
+    // kept free, by its header and its foot.
+    let hidden = if state.narrow {
+        touch::hidden()
+    } else {
+        Default::default()
+    };
     let sidebar = Sidebar::new("sidebar")
         .collapsed(state.collapsed)
         .mobile_open(state.drawer)
@@ -840,15 +863,19 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
             }
         }))
         .width_follows(state.edge.dragged().is_some())
-        // Not while a row is dragged, as gasho-web's: no ground, tip or brighter text under the pointer.
-        .hover_enabled(!state.sort.dragging())
+        // Not while a row is dragged, as gasho-web's: no ground, tip or brighter text under the pointer. Nor where a
+        // finger was: egpui's lights it as it is drawn next, and the finger is gone by then ([`touch::unlight`]).
+        .hover_enabled(!state.sort.dragging() && !touch::on())
         .scroll_handle(&state.list_scroll)
         .sections(sections)
         .active_id(active)
         .metrics(move |m| {
             m.expanded_width = width;
             m.collapsed_width = COLLAPSED;
-            m.header_height = HEADER;
+            m.header_height = match f32::from(hidden.top) {
+                top if in_settings && top > 0. => top,
+                top => HEADER + top,
+            };
             m.header_padding_x = Some(HEADER_PADDING);
             m.radius = Some(RADIUS_LG);
             m.radius_small = Some(RADIUS_MD);
@@ -856,10 +883,12 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
             m.fade = SidebarTween::new(0.15, Easing::EASE_OUT);
             m.tip = SidebarTween::new(0.12, Easing::EASE_OUT);
             m.tip_slide = Some(Easing::EASE_IN_OUT);
-            m.drawer_drag = true;
+            // A finger's move scrolls, and drags nothing. A tap is let go before the drawer, pressed, listens for it:
+            // the drawer would go on following the pointer.
+            m.drawer_drag = !touch::on();
             m.drawer_closes_on_press = true;
             m.tabular_nums = true;
-            m.drawer_footer = false;
+            m.drawer_footer = hidden.bottom > px(0.);
             m.window_keys = false;
             m.collapse_button = false;
             // The settings' categories scroll under their title and search box, with nothing cast on them.
@@ -903,17 +932,29 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
             tests::TIP_SAID.with(|said| said.borrow_mut().push(label.to_string()));
             super::tooltip::face(label.clone()).into_any_element()
         })
-        .footer_with(move |look, _, _| accounts_button(entity, look.collapsed, accounts_open, login, at, tip, &foot));
-    if in_settings { sidebar } else { sidebar.header(logo) }
+        .footer_with(move |look, _, _| {
+            if hidden.bottom > px(0.) {
+                // Its line and its room above and below are egpui's.
+                return div().h((hidden.bottom - px(FOOT_ROOM)).max(px(0.))).into_any_element();
+            }
+            accounts_button(entity, look.collapsed, accounts_open, login, at, tip, &foot)
+        });
+    match (in_settings, hidden.top > px(0.)) {
+        (false, false) => sidebar.header(logo),
+        (false, true) => sidebar.header(move |collapsed| div().w_full().pt(hidden.top).child(logo(collapsed))),
+        (true, false) => sidebar,
+        (true, true) => sidebar.header(|_| div()),
+    }
 }
 
 /// What the top bar shows beside the button that opens the sidebar, as gasho-web's on a phone.
 pub enum TopBar {
     Logo,
-    /// The session on the page: its name and its state, and, at the bar's right, the header's toggle.
+    /// The session on the page: its name and its state (none is said while it waits for an answer or is offline), and,
+    /// at the bar's right, the header's toggle.
     Session {
         name: SharedString,
-        state: AnyElement,
+        state: Option<AnyElement>,
         toggle: AnyElement,
     },
     /// The heading of the panel that takes the page's place ([`super::dock_panel::Heading::in_top_bar`]).
@@ -992,7 +1033,7 @@ pub fn render_top_bar(connected: bool, shows: TopBar, stops: &Stops, cx: &Contex
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(name),
             )
-            .child(div().debug_selector(|| "top-bar-state".into()).flex_none().child(state)),
+            .children(state.map(|state| div().debug_selector(|| "top-bar-state".into()).flex_none().child(state))),
             Some(toggle),
         ),
         TopBar::Panel(heading) => (bar.child(heading), None),
@@ -1160,17 +1201,35 @@ pub(super) fn slot(child: impl IntoElement) -> impl IntoElement {
 }
 
 /// A badge at the right of a row, which fades in as it comes.
-fn count(label: impl Into<SharedString>) -> impl IntoElement {
+fn count(label: impl Into<SharedString>) -> AnyElement {
+    tinted_count(label, SECONDARY(), NEUTRAL_300())
+}
+
+/// What a row's badge says of a session an error stopped.
+const FAILED: &str = "エラー";
+
+/// [`row_badge`]'s words, on red where they are of an error.
+fn row_count(badge: &'static str) -> AnyElement {
+    if badge == FAILED {
+        tinted_count(badge, alpha(RED_500, 0x38), RED_200)
+    } else {
+        count(badge)
+    }
+}
+
+/// [`count`] on `ground`, its words in `color`.
+fn tinted_count(label: impl Into<SharedString>, ground: Rgba, color: impl Tint) -> AnyElement {
     div()
         .flex_none()
         .px(px(6.))
         .rounded(px(RADIUS_MD))
-        .bg(SECONDARY())
+        .bg(ground)
         .text_size(px(11.))
         .tabular_nums()
-        .text_color(NEUTRAL_300())
+        .text_color(color.tint())
         .child(label.into())
         .with_animation("badge", BADGE.animation(), |badge, opacity| badge.opacity(opacity))
+        .into_any_element()
 }
 
 /// A button at the right of a section's title (gasho-web's `SECTION_BUTTON`): its icon bright while it is `on`, and
@@ -1217,7 +1276,8 @@ fn status_ping(status: WorktreeStatus) -> Ping {
 }
 
 /// A worktree's dot: that of its most pressing session, which pings while it works or waits, and a bell in its place
-/// while one of its sessions has a notification not read yet (gasho-web's `worktreeDot`).
+/// while one of its sessions has a notification not read yet (gasho-web's `worktreeDot`). With all its sessions at rest
+/// and one an error stopped, the mark of an error: the row's badge says so also beside a bell or another that works.
 pub(super) fn worktree_dot(entry: &WorktreeEntry, unread: &Unread) -> StatusDot {
     if entry
         .sessions
@@ -1227,6 +1287,9 @@ pub(super) fn worktree_dot(entry: &WorktreeEntry, unread: &Unread) -> StatusDot 
         return StatusDot::Bell;
     }
     let status = entry.status();
+    if status == WorktreeStatus::Idle && unread.stopped_in(entry) {
+        return StatusDot::Failed;
+    }
     StatusDot::Dot {
         color: status_color(status),
         ping: status_ping(status),
@@ -1290,6 +1353,7 @@ fn render_row(
         open: list.open == Some(entry.key.as_str()),
         selected: list.selection.contains(&entry.key),
         removing: list.removals.removing(&entry.key),
+        failed: unread.stopped_in(entry),
         dot: worktree_dot(entry, unread),
         several,
         grouping: list.grouping,
@@ -1342,6 +1406,8 @@ struct RowStyle {
     open: bool,
     selected: bool,
     removing: bool,
+    /// An error stopped one of its sessions.
+    failed: bool,
     dot: StatusDot,
     several: bool,
     grouping: Grouping,
@@ -1350,14 +1416,17 @@ struct RowStyle {
 }
 
 /// What a worktree's row tells at its right (gasho-web's `worktreeRow`): that it is removed in the background, that its
-/// working server is offline, or that one of its sessions, or of those folded under it, waits for an answer.
-fn row_badge(entry: &WorktreeEntry, hidden_waiting: bool, removing: bool) -> Option<&'static str> {
+/// working server is offline, that one of its sessions, or of those folded under it, waits for an answer, or that an
+/// error stopped one of its sessions (`failed`).
+fn row_badge(entry: &WorktreeEntry, hidden_waiting: bool, failed: bool, removing: bool) -> Option<&'static str> {
     if removing {
         Some("削除中")
     } else if !entry.connected {
         Some("オフライン")
     } else if entry.waits() || hidden_waiting {
         Some("確認")
+    } else if failed {
+        Some(FAILED)
     } else {
         None
     }
@@ -1368,6 +1437,7 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
     let RowStyle {
         selected,
         removing,
+        failed,
         dot,
         several,
         grouping,
@@ -1383,9 +1453,9 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
                 .join(" · ")
         })
         .filter(|description| !description.is_empty());
-    let badge = row_badge(entry, row.hidden_waiting, removing);
+    let badge = row_badge(entry, row.hidden_waiting, failed, removing);
     let key = entry.key.clone();
-    let menu_key = key.clone();
+    let (menu_key, held_key) = (key.clone(), key.clone());
     let id = SharedString::from(format!("worktree-{}", entry.key));
     // Folded, its name and its line; open, the branch of one that has a name (gasho-web's `worktreeOrigin`).
     let tip = if collapsed {
@@ -1441,7 +1511,7 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
                     }),
             )
         })
-        .when(!collapsed, |b| b.when_some(badge, |b, badge| b.child(count(badge))))
+        .when(!collapsed, |b| b.when_some(badge, |b, badge| b.child(row_count(badge))))
         .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
             if this.sidebar.sort.swallows_click() {
                 // The release of a row dragged, which opens nothing.
@@ -1498,7 +1568,11 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
                     .focus_ring(fold_focus.as_ref()),
             )
     });
-    div().relative().child(button).children(fold).into_any_element()
+    touch::held(
+        div().relative().child(button).children(fold),
+        cx.listener(move |this, at: &Point<Pixels>, _, cx| this.open_worktree_menu(&held_key, *at, cx)),
+    )
+    .into_any_element()
 }
 
 /// `rows`, each nested under the last one less deep before it, as gasho-web's items: those nested under one are in a
@@ -2037,16 +2111,20 @@ pub(super) mod tests {
             worktree::worktrees(&[machine]).remove(0)
         };
         let (online, offline) = (entry(true), entry(false));
-        assert_eq!(row_badge(&online, false, false), Some("確認"));
-        assert_eq!(row_badge(&offline, false, false), Some("オフライン"));
-        assert_eq!(row_badge(&online, false, true), Some("削除中"));
-        assert_eq!(row_badge(&offline, false, true), Some("削除中"));
+        assert_eq!(row_badge(&online, false, false, false), Some("確認"));
+        assert_eq!(row_badge(&offline, false, false, false), Some("オフライン"));
+        assert_eq!(row_badge(&online, false, false, true), Some("削除中"));
+        assert_eq!(row_badge(&offline, false, false, true), Some("削除中"));
         let idle = WorktreeEntry {
             sessions: vec![],
             ..online
         };
-        assert_eq!(row_badge(&idle, false, false), None);
-        assert_eq!(row_badge(&idle, true, false), Some("確認"), "one folded under it waits");
+        assert_eq!(row_badge(&idle, false, false, false), None);
+        assert_eq!(
+            row_badge(&idle, true, false, false),
+            Some("確認"),
+            "one folded under it waits"
+        );
     }
 
     // gasho-web's 端末 badge (`updateToTell`, `hubUpdateToTell`) and プラグイン's (`updateCount` + `notInCatalog`).
@@ -3301,6 +3379,342 @@ pub(super) mod tests {
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
+    /// A window `width` wide whose sidebar shows 「手で決めた状態」: /a under h1, none under h2, and /b (the one open) and /c
+    /// under 「その他」. The `worktree.place` its gasho-hub is sent.
+    fn manual_window(
+        app: &mut gpui::TestAppContext,
+        width: f32,
+    ) -> (
+        Entity<Root>,
+        &mut gpui::VisualTestContext,
+        impl Fn() -> Option<serde_json::Value> + use<>,
+    ) {
+        let (root, cx) = super::super::parts::window_for_test(app, |cx| {
+            let mut root = saving_root(&paired(), cx).0;
+            with_headings(&mut root);
+            root.sidebar.grouping = Grouping::Manual;
+            root
+        });
+        let sent = root.update(cx, |root, cx| heading::tests::connect(root, "worktree.place", cx));
+        cx.simulate_resize(gpui::size(px(width), px(900.)));
+        cx.run_until_parked();
+        (root, cx, sent)
+    }
+
+    /// Once what slides in the sidebar, or the drawer, is where it goes.
+    fn settle(root: &Entity<Root>, cx: &mut gpui::VisualTestContext) {
+        for _ in 0..2 {
+            cx.run_until_parked();
+            cx.executor().advance_clock(Duration::from_millis(800));
+            root.update(cx, |_, cx| cx.notify());
+        }
+    }
+
+    /// The item `id` of the sidebar's list held at `grab` by the mouse, moved until its top is to show at `top`, and let
+    /// go. Where its top showed before that.
+    fn dragged(
+        root: &Entity<Root>,
+        cx: &mut gpui::VisualTestContext,
+        id: &str,
+        grab: Point<Pixels>,
+        top: Pixels,
+    ) -> Pixels {
+        use gpui::{Modifiers, MouseButton};
+
+        let item = format!("sortable-{id}");
+        let to = grab + point(px(0.), top - laid(root, cx, item.clone()).top());
+        let (none, held) = (Modifiers::none(), Some(MouseButton::Left));
+        cx.simulate_mouse_down(grab, MouseButton::Left, none);
+        for _ in 0..2 {
+            cx.simulate_mouse_move(to, held, none);
+        }
+        assert!(root.read_with(cx, |root, _| root.sidebar.sort.dragging()), "{id}");
+        let shown = laid(root, cx, item).top();
+        cx.simulate_mouse_up(to, MouseButton::Left, none);
+        cx.run_until_parked();
+        shown
+    }
+
+    /// [`dragged`], the row of the worktree at `path` held at its middle.
+    fn dragged_row(root: &Entity<Root>, cx: &mut gpui::VisualTestContext, path: &str, top: Pixels) -> Pixels {
+        let key = worktree::key("m1", path);
+        let grab = laid(root, cx, format!("sortable-{key}")).center();
+        dragged(root, cx, &key, grab, top)
+    }
+
+    /// The middle of the heading `id` with the room over it: a row dragged goes past the heading once its top is above
+    /// that, or its bottom below.
+    fn heading_middle(root: &Entity<Root>, cx: &mut gpui::VisualTestContext, id: &str) -> Pixels {
+        laid(root, cx, format!("heading-{id}")).center().y - px(heading::ABOVE / 2.)
+    }
+
+    fn near(a: Pixels, b: Pixels) -> bool {
+        (a - b).abs() < px(1.)
+    }
+
+    // 4rtofl/Gasho.Epic#1542, as it was reported: a row was lifted, but neither followed the mouse nor went anywhere.
+    #[test]
+    fn a_row_dragged_under_its_heading_follows_the_mouse_and_takes_the_place_it_is_let_go_in() {
+        let mut app = gpui::TestAppContext::single();
+        let (root, cx, _sent) = manual_window(&mut app, 1400.);
+        let opened = root.read_with(cx, |root, _| route(root));
+        let b = laid(&root, cx, format!("sortable-{}", worktree::key("m1", "/b")));
+        let c = laid(&root, cx, format!("sortable-{}", worktree::key("m1", "/c")));
+        assert!(b.top() < c.top());
+        let top = b.top() - px(4.);
+        let shown = dragged_row(&root, cx, "/c", top);
+        assert!(near(shown, top), "under the pointer: {shown:?}, not {top:?}");
+        root.read_with(cx, |root, _| {
+            assert_eq!(
+                shown_groups(root),
+                groups_of(&[("h1", &["/a"]), ("h2", &[]), (grouping::OTHER, &["/c", "/b"])])
+            );
+            assert!(
+                root.sidebar.placing.is_empty(),
+                "gasho-hub keeps no order within a heading"
+            );
+            assert_eq!(route(root), opened, "the button let go on it does not open it");
+            let path = root.path.clone().unwrap();
+            let keys = ["/c", "/b"].map(|p| worktree::key("m1", p));
+            assert_eq!(saved(&path).row_order[&Grouping::Manual][grouping::OTHER], keys);
+            std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        });
+    }
+
+    // 4rtofl/Gasho.Epic#1542, gasho-web's `MovableGroupItems`: the row is under the heading above the place it is let go
+    // in, and never above the first heading.
+    #[test]
+    fn a_row_dragged_past_a_heading_goes_under_it_where_it_is_let_go_and_gasho_hub_is_told_once() {
+        /// Where the row's top is taken.
+        enum To {
+            /// Just above the middle of this heading, coming from below it.
+            Above(&'static str),
+            /// Just far enough down for its bottom to be below the middle of this heading.
+            Below(&'static str),
+            /// Just above the middle of the row of this worktree.
+            Before(&'static str),
+            /// Over everything in the list.
+            Top,
+        }
+        type Shown = [(&'static str, &'static [&'static str]); 3];
+        let cases: [(&str, To, Option<&str>, Shown); 4] = [
+            // Under h2, which has no row.
+            (
+                "/c",
+                To::Above(grouping::OTHER),
+                Some("h2"),
+                [("h1", &["/a"]), ("h2", &["/c"]), (grouping::OTHER, &["/b"])],
+            ),
+            (
+                "/c",
+                To::Before("/a"),
+                Some("h1"),
+                [("h1", &["/c", "/a"]), ("h2", &[]), (grouping::OTHER, &["/b"])],
+            ),
+            (
+                "/b",
+                To::Top,
+                Some("h1"),
+                [("h1", &["/b", "/a"]), ("h2", &[]), (grouping::OTHER, &["/c"])],
+            ),
+            // Under none.
+            (
+                "/a",
+                To::Below(grouping::OTHER),
+                None,
+                [("h1", &[]), ("h2", &[]), (grouping::OTHER, &["/a", "/b", "/c"])],
+            ),
+        ];
+        for (path, to, heading, groups) in cases {
+            let mut app = gpui::TestAppContext::single();
+            let (root, cx, sent) = manual_window(&mut app, 1400.);
+            let opened = root.read_with(cx, |root, _| route(root));
+            let first = heading_middle(&root, cx, "h1") - px((28. + heading::ABOVE) / 2.);
+            let row = |cx: &mut gpui::VisualTestContext, path: &str| {
+                laid(&root, cx, format!("sortable-{}", worktree::key("m1", path)))
+            };
+            let top = match to {
+                To::Above(id) => heading_middle(&root, cx, id) - px(2.),
+                To::Below(id) => heading_middle(&root, cx, id) + px(2.) - row(cx, path).size.height,
+                To::Before(path) => row(cx, path).center().y - px(2.),
+                To::Top => first - px(40.),
+            };
+            let shown = dragged_row(&root, cx, path, top);
+            // No higher than the first heading.
+            let expected = top.max(first);
+            assert!(near(shown, expected), "{path}: {shown:?}, not {expected:?}");
+            let wire = sent().unwrap_or_else(|| panic!("{path} is put under {heading:?}"));
+            assert_eq!(
+                (
+                    wire["machine"].as_str(),
+                    wire["path"].as_str(),
+                    wire["heading"].as_str()
+                ),
+                (Some("m1"), Some(path), heading)
+            );
+            root.read_with(cx, |root, _| {
+                assert_eq!(root.sidebar.placing.len(), 1, "{path}: told once");
+                assert_eq!(shown_groups(root), groups_of(&groups), "{path}");
+                assert_eq!(route(root), opened, "{path}");
+                std::fs::remove_dir_all(root.path.as_ref().unwrap().parent().unwrap()).unwrap();
+            });
+        }
+    }
+
+    // 4rtofl/Gasho.Epic#1542: a folded heading takes a row as another does, and then shows it only if it is the one open.
+    #[test]
+    fn a_row_dragged_under_a_folded_heading_goes_there_and_shows_only_if_it_is_the_one_open() {
+        let cases: [(&str, &[&str], &[&str]); 2] = [("/c", &[], &["/b"]), ("/b", &["/b"], &["/c"])];
+        for (path, folded, rest) in cases {
+            let mut app = gpui::TestAppContext::single();
+            let (root, cx, sent) = manual_window(&mut app, 1400.);
+            root.update(cx, |root, cx| root.toggle_fold_group("h1", cx));
+            // The headings under it slide up.
+            settle(&root, cx);
+            // The open row among them, which [`shown_groups`] knows nothing of.
+            let shown = |root: &Entity<Root>, cx: &mut gpui::VisualTestContext| -> Vec<(String, Vec<String>)> {
+                root.read_with(cx, |root, _| {
+                    let Screen::Connected(live) = &root.screen else {
+                        panic!("expected connected screen");
+                    };
+                    let lists = root.lists(live);
+                    let paths = |g: &Group| -> Vec<String> {
+                        g.rows.iter().map(|r| lists.entries[r.index].path.clone()).collect()
+                    };
+                    lists.groups.iter().map(|g| (g.id.clone(), paths(g))).collect()
+                })
+            };
+            assert!(shown(&root, cx)[0].1.is_empty(), "/a is hidden");
+            let top = heading_middle(&root, cx, "h2") - px(2.);
+            let drawn = dragged_row(&root, cx, path, top);
+            assert!(near(drawn, top), "{path}: {drawn:?}, not {top:?}");
+            let wire = sent().unwrap_or_else(|| panic!("{path} is put under h1"));
+            assert_eq!(
+                (wire["path"].as_str(), wire["heading"].as_str()),
+                (Some(path), Some("h1"))
+            );
+            assert_eq!(
+                shown(&root, cx),
+                groups_of(&[("h1", folded), ("h2", &[]), (grouping::OTHER, rest)])
+            );
+            root.update(cx, |root, cx| root.toggle_fold_group("h1", cx));
+            let mut unfolded = shown(&root, cx).remove(0).1;
+            unfolded.sort();
+            assert_eq!(unfolded, ["/a", path]);
+            let path = root.read_with(cx, |root, _| root.path.clone().unwrap());
+            std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        }
+    }
+
+    // 4rtofl/Gasho.Epic#1542, gasho-web's `movesOfDrop`.
+    #[test]
+    fn a_selected_row_dragged_under_another_heading_takes_the_others_selected_with_it() {
+        let mut app = gpui::TestAppContext::single();
+        let (root, cx, sent) = manual_window(&mut app, 1400.);
+        root.update(cx, |root, _| {
+            root.sidebar.selection = ["/b", "/c"].iter().map(|p| worktree::key("m1", p)).collect();
+        });
+        let top = heading_middle(&root, cx, grouping::OTHER) - px(2.);
+        dragged_row(&root, cx, "/c", top);
+        for path in ["/b", "/c"] {
+            let wire = sent().unwrap_or_else(|| panic!("{path} is put under h2"));
+            assert_eq!(
+                (wire["path"].as_str(), wire["heading"].as_str()),
+                (Some(path), Some("h2"))
+            );
+        }
+        root.read_with(cx, |root, _| {
+            assert_eq!(shown_groups(root), groups_of(&[("h1", &["/a"]), ("h2", &["/b", "/c"])]));
+            std::fs::remove_dir_all(root.path.as_ref().unwrap().parent().unwrap()).unwrap();
+        });
+    }
+
+    // 4rtofl/Gasho.Epic#1542: in the drawer of a narrow window, and in the sidebar folded to its icons, whose headings
+    // are lines.
+    #[test]
+    fn a_row_goes_under_another_heading_in_the_drawer_and_among_the_icons_too() {
+        for icons in [false, true] {
+            let mut app = gpui::TestAppContext::single();
+            let (root, cx, sent) = manual_window(&mut app, if icons { 1400. } else { 740. });
+            root.update(cx, |root, cx| {
+                if icons {
+                    root.toggle_sidebar(cx);
+                } else {
+                    root.open_drawer(cx);
+                }
+            });
+            settle(&root, cx);
+            root.read_with(cx, |root, _| {
+                assert_eq!((root.sidebar.collapsed, root.sidebar.drawer), (icons, !icons));
+            });
+            let middle = if icons {
+                laid(&root, cx, format!("heading-divider-{}", grouping::OTHER))
+                    .center()
+                    .y
+            } else {
+                heading_middle(&root, cx, grouping::OTHER)
+            };
+            let top = middle - px(2.);
+            let shown = dragged_row(&root, cx, "/c", top);
+            assert!(near(shown, top), "icons: {icons}, {shown:?}, not {top:?}");
+            let wire = sent().unwrap_or_else(|| panic!("/c is put under h2, icons: {icons}"));
+            assert_eq!(
+                (wire["path"].as_str(), wire["heading"].as_str()),
+                (Some("/c"), Some("h2"))
+            );
+            root.read_with(cx, |root, _| {
+                assert_eq!(
+                    shown_groups(root),
+                    groups_of(&[("h1", &["/a"]), ("h2", &["/c"]), (grouping::OTHER, &["/b"])])
+                );
+                assert_eq!(root.sidebar.drawer, !icons, "still open");
+                std::fs::remove_dir_all(root.path.as_ref().unwrap().parent().unwrap()).unwrap();
+            });
+        }
+    }
+
+    // A heading dragged takes its category along, in 「手で決めた状態」 too, whose headings are in the list of its rows as
+    // well; and the rows of another grouping are dragged within their category.
+    #[test]
+    fn the_headings_and_the_rows_of_another_grouping_are_dragged_by_the_mouse() {
+        for grouping in [Grouping::Manual, Grouping::Repo] {
+            let mut app = gpui::TestAppContext::single();
+            let (root, cx, _sent) = manual_window(&mut app, 1400.);
+            root.update(cx, |root, cx| root.pick_grouping(grouping, cx));
+            let ids = |root: &Entity<Root>, cx: &mut gpui::VisualTestContext| -> Vec<String> {
+                let groups = root.read_with(cx, |root, _| shown_groups(root));
+                groups.into_iter().map(|(id, _)| id).collect()
+            };
+            let before = ids(&root, cx);
+            let grab = laid(&root, cx, format!("heading-{}", before[1])).center();
+            let top = laid(&root, cx, format!("sortable-{}", before[0])).top() + px(4.);
+            let shown = dragged(&root, cx, &before[1], grab, top);
+            assert!(near(shown, top), "{grouping:?}: {shown:?}, not {top:?}");
+            let mut after = before.clone();
+            after.swap(0, 1);
+            assert_eq!(ids(&root, cx), after, "{grouping:?}");
+            root.read_with(cx, |root, _| {
+                let path = root.path.clone().unwrap();
+                assert_eq!(saved(&path).group_order[&grouping], after);
+                assert!(root.sidebar.placing.is_empty(), "no row went under another heading");
+                std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+            });
+        }
+
+        let mut app = gpui::TestAppContext::single();
+        let (root, cx, _sent) = manual_window(&mut app, 1400.);
+        root.update(cx, |root, cx| root.pick_grouping(Grouping::Repo, cx));
+        let b = laid(&root, cx, format!("sortable-{}", worktree::key("m1", "/b")));
+        let top = b.top() + px(4.);
+        let shown = dragged_row(&root, cx, "/c", top);
+        assert!(near(shown, top), "{shown:?}, not {top:?}");
+        root.read_with(cx, |root, _| {
+            let rows: Vec<Vec<String>> = shown_groups(root).into_iter().map(|(_, rows)| rows).collect();
+            assert!(rows.contains(&vec!["/c".to_owned(), "/b".to_owned()]), "{rows:?}");
+            std::fs::remove_dir_all(root.path.as_ref().unwrap().parent().unwrap()).unwrap();
+        });
+    }
+
     /// A gasho-hub on this computer, `root` connected to it, telling the first `messages` sent to it.
     fn connected_hub(
         root: &mut Root,
@@ -4356,5 +4770,61 @@ pub(super) mod tests {
         serving(&mut machines, false);
         assert_eq!(dots(&machines), [StatusDot::Bell, dot(UNKNOWN_DOT(), Ping::Still)]);
         assert_eq!(status_color(WorktreeStatus::None), NEUTRAL_DOT(), "without sessions");
+    }
+
+    // 4rtofl/Gasho.Epic#1753: the row says 「エラー」 of one an error stopped; what was not read keeps its bell.
+    #[test]
+    fn a_worktree_with_a_session_an_error_stopped_says_so_and_has_no_green_dot() {
+        let mut machines = gasho_gpui::state::Machines::default();
+        machines.list = vec![
+            serde_json::from_value::<MachineInfo>(serde_json::json!({
+                "id": "m1", "name": "box", "connected": true, "sessions": [
+                    {"sessionId": "s1", "cwd": "/a", "managed": true, "status": "idle"},
+                    {"sessionId": "s2", "cwd": "/a", "managed": true, "status": "idle"}
+                ]
+            }))
+            .unwrap(),
+        ]
+        .into();
+        let shown = |machines: &gasho_gpui::state::Machines| {
+            let unread = Unread::of(machines);
+            let entry = &machines.list.worktrees()[0];
+            (
+                worktree_dot(entry, &unread),
+                row_badge(entry, false, unread.stopped_in(entry), false),
+            )
+        };
+        let still = StatusDot::Dot {
+            color: rgb(EMERALD),
+            ping: Ping::Still,
+        };
+        assert_eq!(shown(&machines), (still, None));
+
+        machines.apply(gasho_gpui::state::HubToClient::Event {
+            event: serde_json::from_value(
+                serde_json::json!({"machine": "m1", "sessionId": "s1", "event": "StopFailure"}),
+            )
+            .unwrap(),
+        });
+        assert_eq!(shown(&machines), (StatusDot::Failed, Some("エラー")));
+
+        machines.notifications = vec![
+            serde_json::from_value(
+                serde_json::json!({"id": "n1", "machine": "m1", "sessionId": "s1", "kind": "error", "title": "n1"}),
+            )
+            .unwrap(),
+        ];
+        assert_eq!(shown(&machines), (StatusDot::Bell, Some("エラー")));
+
+        // Another that waits for an answer comes first, and one that works keeps its dot.
+        machines.notifications.clear();
+        machines.list[0].sessions[1].status = SessionStatus::Waiting;
+        assert_eq!(shown(&machines).1, Some("確認"));
+        machines.list[0].sessions[1].status = SessionStatus::Busy;
+        let working = StatusDot::Dot {
+            color: rgb(AMBER),
+            ping: Ping::Pinging,
+        };
+        assert_eq!(shown(&machines), (working, Some("エラー")));
     }
 }

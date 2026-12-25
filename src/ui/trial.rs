@@ -17,8 +17,26 @@ pub(super) use canary::*;
 #[cfg(not(feature = "canary"))]
 pub(super) use stable::*;
 
+#[cfg(feature = "canary")]
+mod plugin_views;
+#[cfg(not(feature = "canary"))]
+#[path = "trial/no_plugin_views.rs"]
+mod plugin_views;
+
+pub(super) use plugin_views::*;
+
+#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+mod file_viewer;
+#[cfg(not(all(feature = "canary", not(target_family = "wasm"))))]
+#[path = "trial/no_file_viewer.rs"]
+mod file_viewer;
+
+pub(super) use file_viewer::*;
+
 /// Opens a file of the conversation as its chip is pressed.
 pub(super) type OpenFile = Box<dyn Fn(&mut super::Root, &mut gpui::Context<super::Root>)>;
 
+#[cfg(all(test, target_os = "linux"))]
+mod slash_command_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;

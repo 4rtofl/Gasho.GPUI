@@ -321,6 +321,30 @@ fn a_button_pressed_sends_its_action_and_its_nodes_key() {
     );
 }
 
+/// ボタンの `confirm`（WIT の「Asks the person with this text before the action.」）：文のあるボタンは、押したあと、その文で
+/// 確かめてから event を送る。文の無いもの、空のもの、押せないものは確かめない。
+#[test]
+fn a_button_with_confirm_says_what_to_ask_before_its_event_is_sent() {
+    let button = |label: &str, confirm: Value, disabled: bool| json!({"label": label, "action": "remove", "style": "danger", "icon": null, "disabled": disabled, "confirm": confirm});
+    let t = tree(vec![
+        keyed("button", button("消す", json!("本当に消しますか？"), false), "b1"),
+        keyed("button", button("消す", Value::Null, false), "b2"),
+        keyed("button", button("消す", json!(""), false), "b3"),
+        keyed("button", button("消す", json!("止めたボタン"), true), "b4"),
+        text("ボタンでない"),
+        column(&[0, 1, 2, 3, 4]),
+    ]);
+    assert_eq!(t.confirm_of(0), Some("本当に消しますか？"));
+    for id in [1, 2, 3, 4, 5, 6] {
+        assert_eq!(t.confirm_of(id), None, "node {id}");
+    }
+    // The event sent once the person says yes is the button's own.
+    assert_eq!(
+        ViewState::default().button_event(&t, 0, None),
+        Some(json!({"action": "remove", "key": "b1", "value": {"tag": "none"}}))
+    );
+}
+
 /// 完了の条件 4：フォームは、中の欄の値を名前で、型つきで送る。
 #[test]
 fn a_form_sends_its_fields_by_name() {

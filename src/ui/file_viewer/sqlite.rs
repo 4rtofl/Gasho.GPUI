@@ -185,7 +185,7 @@ fn rows(db: &Connection, ask: Ask) -> rusqlite::Result<Table> {
     ))?;
     let columns = statement.column_count();
     let mut rows = statement.query([PART as i64, ask.part.saturating_mul(PART) as i64])?;
-    let mut table = TableBuilder::default();
+    let mut table = TableBuilder::under_heading();
     let mut at = 0;
     'rows: while let Some(row) = rows.next()? {
         for column in 0..columns {

@@ -4,7 +4,8 @@
 
 //! What is read of a CSV and of a TSV: conditions 2, 3, 6 and 7 of 4rtofl/Gasho.GPUI#731.
 
-use super::super::formats::{Contents, Format};
+use super::super::formats::{Contents, Format, LARGE_TEXT, MAX_TEXT};
+use super::super::sort::{Sort, order};
 use super::super::table::Table;
 
 fn read(name: &str, bytes: &[u8]) -> Contents {
@@ -24,7 +25,7 @@ fn tables(text: &str) -> [(&'static str, Table); 2] {
 }
 
 fn row(table: &Table, row: usize) -> Vec<&str> {
-    table.cells(row).map(|cell| cell.text).collect()
+    table.spans(row).iter().map(|span| table.at(row, span).text).collect()
 }
 
 // Conditions 2 and 7.
@@ -86,6 +87,35 @@ fn a_file_with_no_value_is_its_text_and_one_that_is_no_text_is_not_read() {
         );
         assert_eq!(read(name, b"PK\x03\x04\x00\x00"), Contents::Unknown, "{name}: a NUL");
     }
+}
+
+// Condition 5, and that nothing waits long for a file as large: how long it takes grows with the file alone.
+#[test]
+fn a_csv_of_100_000_rows_is_read_and_put_in_order_at_once() {
+    let rows: String = (1..=100_000).map(|i| format!("{i},名前 {i},\"{i}\n\"\n")).collect();
+    let started = std::time::Instant::now();
+    let Contents::Table(table) = read("a.csv", format!("id,名前,メモ\n{rows}").as_bytes()) else {
+        panic!("it is a table");
+    };
+    assert_eq!(table.row_count(), 100_001);
+    assert_eq!(row(&table, 100_000), ["100000", "名前 100000", "100000\n"]);
+    let sort = Sort {
+        column: 0,
+        descending: true,
+    };
+    assert_eq!(order(&table, sort)[..2], [100_000, 99_999]);
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
+}
+
+// With no value it is no table, and it is no text to be shown either.
+#[test]
+fn a_file_of_delimiters_alone_is_no_text_larger_than_one_is_shown() {
+    let lines = ",\n".repeat(MAX_TEXT / 2);
+    assert_eq!(read("a.csv", lines.as_bytes()), Contents::Text(lines.clone()));
+    assert_eq!(
+        read("a.csv", (lines + "\n").as_bytes()),
+        Contents::Refused(LARGE_TEXT.into())
+    );
 }
 
 // As Excel reads one: all that follows is in the value.

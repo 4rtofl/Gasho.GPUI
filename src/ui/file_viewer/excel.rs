@@ -11,16 +11,23 @@ mod number_format;
 mod tests;
 mod xls;
 
-use std::io::Cursor;
+use std::collections::{BTreeMap, HashSet};
+use std::io::{Cursor, Read as _};
 
-use calamine::{DataType, Dimensions, Reader, SheetVisible, Xls, XlsError, Xlsx, XlsxError};
+use calamine::{
+    DataRef, DataType, Dimensions, Reader, SheetType, SheetVisible, Xls, XlsError, XlsOptions, Xlsx, XlsxError,
+};
 
-use self::number_format::{NumberFormat, built_in};
+use self::number_format::{NumberFormat, built_in, serial};
 use super::formats::Contents;
 use super::table::{Merged, Table, TableBuilder};
 
-const LOCKED: &str = "パスワードが付いているので、開けません。";
+const LOCKED: &str = "パスワードなどで保護されているので、開けません。";
 const BROKEN: &str = "ファイルを開けませんでした。壊れているか、Excel のファイルではありません。";
+
+/// The numbers old files have for the encoding of their texts, where Excel in Japanese wrote them.
+const SHIFT_JIS: u16 = 932;
+const SHIFT_JIS_OF_A_MAC: u16 = 10001;
 
 /// What an xls file starts with, as other files of Office before 2007 and those with a password do.
 const COMPOUND_FILE: &[u8] = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1";
@@ -58,23 +65,29 @@ fn names(sheets: Vec<(usize, String)>) -> Vec<String> {
     sheets.into_iter().map(|(_, name)| name).collect()
 }
 
-/// What a cell shows, `number` showing the numbers and the dates, and whether it is one of them.
-fn shown_value(value: &impl DataType, number: impl Fn(f64) -> String) -> (String, bool) {
-    let shown = value.get_datetime().map(|date| date.as_f64());
-    if let Some(value) = shown
+fn number(value: &impl DataType) -> Option<f64> {
+    (value.get_datetime().map(|date| date.as_f64()))
         .or(value.get_float())
         .or(value.get_int().map(|value| value as f64))
-    {
-        return (number(value), true);
+}
+
+/// What a cell with `value` shows by its format, and whether it is a number or a date.
+fn shown_value(value: &impl DataType, format: &NumberFormat, from_1904: bool) -> (String, bool) {
+    let number = number(value).or_else(|| serial(value.get_datetime_iso()?, from_1904));
+    if let Some(number) = number {
+        return (format.show(number, from_1904), true);
     }
     let text = if let Some(value) = value.get_bool() {
-        if value { "TRUE" } else { "FALSE" }.to_owned()
+        format.show_text(if value { "TRUE" } else { "FALSE" })
     } else if let Some(error) = value.get_error() {
         error.to_string()
     } else if let Some(date) = value.get_datetime_iso() {
         date.replace('T', " ")
     } else {
-        value.get_string().unwrap_or_default().to_owned()
+        value
+            .get_string()
+            .map(|text| format.show_text(text))
+            .unwrap_or_default()
     };
     (text, false)
 }
@@ -104,46 +117,118 @@ fn read_xlsx(bytes: &[u8], sheet: usize) -> Result<Sheet, &'static str> {
         Err(XlsxError::NotAWorksheet(_)) => return Ok((names(sheets), table.done())),
         Err(error) => return Err(why(error)),
     };
+    let gannen = gannen_formats(bytes);
     let formats: Vec<NumberFormat> = (cells.styles().iter())
-        .map(|style| NumberFormat::new(style.number_format.as_ref().map_or("General", code)))
+        .map(|style| match &style.number_format {
+            Some(format) if format.format_id.is_some_and(|id| gannen.contains(&id)) => {
+                NumberFormat::new(&format!("[$-ja-JP-x-gannen]{}", code(format)))
+            }
+            format => NumberFormat::new(format.as_ref().map_or("General", code)),
+        })
         .collect();
     let unformatted = NumberFormat::new("General");
-    // The cells with nothing to show, which may be of formulas without a result.
-    let mut blank = false;
+    // What writes the file and does not calculate leaves the results out, as openpyxl, or saves 0 for them, as
+    // XlsxWriter, and asks Excel to work them out as it opens the file.
+    let calculated = !elements(&part(bytes, "xl/workbook.xml"), "calcPr ")
+        .filter_map(|element| attribute(element, "fullCalcOnLoad="))
+        .any(|asked| asked == "1" || asked == "true");
+    let no_result = |value: &DataRef| value.is_empty() || (!calculated && number(value) == Some(0.));
+    // There are cells without a result, if they are of formulas.
+    let mut missing = false;
     while let Some((cell, style)) = cells.next_cell_with_style_id().map_err(why)? {
         let format = formats.get(style).unwrap_or(&unformatted);
         let (row, column) = cell.get_position();
-        let (text, number) = shown_value(cell.get_value(), |value| format.show(value, from_1904));
-        blank |= text.is_empty();
+        let (text, number) = shown_value(cell.get_value(), format, from_1904);
+        // Not one whose result is a text without letters, as `=IF(A1="","",A1)` often has.
+        missing |= no_result(cell.get_value());
         if !table.put(row as usize, column as usize, &text, number) {
-            blank = false;
             break;
         }
     }
     drop(cells);
-    // What wrote the file and does not calculate, as openpyxl, leaves the results out until Excel opens it: the formula
-    // says more than an empty cell.
-    if blank {
+    // The formula says more than an empty cell, and a 0 would be taken for the result.
+    if missing {
         let mut cells = book.worksheet_cells_reader(name).map_err(why)?;
+        // The formulas of the row `at`, which are put in it at once: it may have thousands of them.
+        let (mut at, mut formulas) = (0, BTreeMap::new());
         while let Some(cell) = cells.next_cell_with_formula().map_err(why)? {
-            if let Some(formula) = cell.formula
-                && shown_value(&cell.value, |value| value.to_string()).0.is_empty()
-                && !table.put(cell.pos.0 as usize, cell.pos.1 as usize, &format!("={formula}"), false)
-            {
+            let (row, column) = (cell.pos.0 as usize, cell.pos.1 as usize);
+            if table.ends_before(row) {
                 break;
             }
+            let Some(formula) = cell.formula.filter(|_| no_result(&cell.value)) else {
+                continue;
+            };
+            if row != at {
+                table.fill(at, &std::mem::take(&mut formulas));
+                at = row;
+            }
+            // Excel does not show what its files have before the names newer than their format.
+            let formula = ["_xlfn.", "_xlws.", "_xlpm."]
+                .iter()
+                .fold(formula, |formula, before| formula.replace(before, ""));
+            formulas.insert(column, format!("={formula}"));
         }
+        table.fill(at, &formulas);
     }
     Ok((names(sheets), table.done()))
+}
+
+/// The numbers of the formats of an xlsx which write the first year of an era as 元年. Excel says it in an attribute
+/// calamine does not read, `x16r2:formatCode16="[$-ja-JP-x-gannen]ggge…"`, beside `formatCode="[$]ggge…"` for older ones.
+fn gannen_formats(bytes: &[u8]) -> HashSet<u32> {
+    elements(&part(bytes, "xl/styles.xml"), "numFmt ")
+        .filter(|element| attribute(element, "formatCode16=").is_some_and(|code| code.contains("gannen")))
+        .filter_map(|element| attribute(element, "numFmtId=")?.parse().ok())
+        .collect()
+}
+
+/// The part `name` of an xlsx, in XML, for what calamine does not tell of it: as much as what is looked for is within.
+fn part(bytes: &[u8], name: &str) -> String {
+    let mut read = Vec::new();
+    if let Ok(mut file) = zip::ZipArchive::new(Cursor::new(bytes))
+        && let Ok(part) = file.by_name(name)
+    {
+        // What was read before an error is as good.
+        part.take(1 << 20).read_to_end(&mut read).ok();
+    }
+    String::from_utf8_lossy(&read).into_owned()
+}
+
+/// The elements of `xml` that start with `name`.
+fn elements<'a>(xml: &'a str, name: &'a str) -> impl Iterator<Item = &'a str> {
+    xml.split('<').filter(move |element| element.starts_with(name))
+}
+
+/// What `element` has after `name`, in quotes.
+fn attribute<'a>(element: &'a str, name: &str) -> Option<&'a str> {
+    let (_, value) = element.split_once(name)?;
+    let quote = value.chars().next()?;
+    value.strip_prefix(quote)?.split(quote).next()
 }
 
 /// The code of a cell's format. calamine gives those a file names by their number alone as Excel in English shows them,
 /// and none for those of Japanese.
 fn code(format: &calamine::NumberFormat) -> &str {
-    match (format.format_id, format.format_code.as_str()) {
-        (Some(id @ 14), "mm-dd-yy") | (Some(id @ 22), "m/d/yy h:mm") | (Some(id), "General") => built_in(id),
-        (_, code) => code,
-    }
+    let code = format.format_code.as_str();
+    let Some(id) = format.format_id else {
+        return code;
+    };
+    let in_english = match id {
+        14 => "mm-dd-yy",
+        22 => "m/d/yy h:mm",
+        37 => "#,##0 ;(#,##0)",
+        38 => "#,##0 ;[Red](#,##0)",
+        39 => "#,##0.00;(#,##0.00)",
+        40 => "#,##0.00;[Red](#,##0.00)",
+        41 => r#"_(* #,##0_);_(* (#,##0);_(* "-"_);_(@_)"#,
+        42 => r#"_($* #,##0_);_($* (#,##0);_($* "-"_);_(@_)"#,
+        43 => r#"_(* #,##0.00_);_(* (#,##0.00);_(* "-"??_);_(@_)"#,
+        44 => r#"_($* #,##0.00_);_($* (#,##0.00);_($* "-"??_);_(@_)"#,
+        47 => "mmss.0",
+        _ => "General",
+    };
+    if code == in_english { built_in(id) } else { code }
 }
 
 fn read_xls(bytes: &[u8], sheet: usize) -> Result<Sheet, &'static str> {
@@ -151,17 +236,33 @@ fn read_xls(bytes: &[u8], sheet: usize) -> Result<Sheet, &'static str> {
         XlsError::Password => LOCKED,
         _ => BROKEN,
     };
-    let mut book: Xls<_> = Xls::new(Cursor::new(bytes)).map_err(why)?;
+    let stream = xls::stream(bytes);
+    // calamine tells only of the ways to lock a file newer than the first.
+    if xls::is_locked(&stream) {
+        return Err(LOCKED);
+    }
+    let mut code_page = xls::code_page(&stream).unwrap_or(SHIFT_JIS);
+    let mut options = XlsOptions::default();
+    if code_page == SHIFT_JIS_OF_A_MAC {
+        // calamine reads no file that says this one.
+        code_page = SHIFT_JIS;
+        options.force_codepage = Some(SHIFT_JIS);
+    }
+    let mut book: Xls<_> = Xls::new_with_options(Cursor::new(bytes), options).map_err(why)?;
     let sheets = shown(book.sheets_metadata());
     let (place, name) = sheets.get(sheet).ok_or(BROKEN)?;
+    // The cells of a chart are the numbers it draws, which Excel does not show.
+    if book.sheets_metadata()[*place].typ == SheetType::ChartSheet {
+        return Ok((names(sheets), Table::default()));
+    }
     let from_1904 = book.has_1904_epoch();
     let cells = book.worksheet_range(name).map_err(why)?;
-    let formats = xls::Formats::read(bytes, *place);
+    let formats = xls::Formats::read(&stream, code_page, *place);
     let mut table = TableBuilder::new(merged(book.merge_cells_by_sheet_name(name).map_err(why)?));
     let (top, left) = cells.start().unwrap_or_default();
     for (row, column, value) in cells.used_cells() {
         let (row, column) = (top + row as u32, left + column as u32);
-        let (text, number) = shown_value(value, |value| formats.show(row, column, value, from_1904));
+        let (text, number) = shown_value(value, formats.of_cell(row, column), from_1904);
         if !table.put(row as usize, column as usize, &text, number) {
             break;
         }

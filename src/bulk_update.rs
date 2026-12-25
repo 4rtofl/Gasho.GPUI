@@ -8,7 +8,9 @@
 //! does not stop the rest.
 
 use std::collections::{HashMap, VecDeque};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use web_time::Instant;
 
 use crate::state::{LatestVersions, MachineInfo, Machines, RESULT_LOST, ServerInfo};
 
@@ -135,6 +137,12 @@ pub fn changes_url(hub: bool, from: &str, to: &str) -> String {
         tag(from),
         tag(to)
     )
+}
+
+/// The changes between two versions of this app, Gasho or Gasho Canary, on GitHub.
+pub fn app_changes_url(from: &str, to: &str) -> String {
+    let tag = crate::edition::RELEASE_TAG;
+    format!("https://github.com/4rtofl/Gasho.GPUI/compare/{tag}{from}...{tag}{to}")
 }
 
 /// A trial's length as the screen says it: in minutes when whole ones, else in seconds (gasho-web's `trialLength`).

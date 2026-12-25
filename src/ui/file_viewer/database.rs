@@ -8,18 +8,18 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{
-    AnyElement, Context, Entity, FocusHandle, Render, SharedString, WeakEntity, Window, div, prelude::*, px, relative,
-};
+use gpui::{AnyElement, App, Context, Entity, SharedString, WeakEntity, div, prelude::*, px, relative};
 
+use super::super::Root;
 use super::super::anim::HoverColorsExt;
 use super::super::files_panel::TEXT_SIZE;
 use super::super::lazy_rows::lazy_rows;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::{FOREGROUND, MUTED_FG, SURFACE_RAISED, TwText, border};
 use super::super::tooltip;
+use super::super::touch::ScrollsDown as _;
 use super::formats::Format;
-use super::grid::{TablePane, with_commas};
+use super::grid::{Keys, TablePane, with_commas};
 use super::reader;
 use super::sqlite::{Ask, DatabaseTable};
 use super::table::TableBuilder;
@@ -38,8 +38,7 @@ pub(super) struct DatabasePane {
     shown: usize,
     /// What was written last may be in another file.
     wal: bool,
-    /// The rows' keys, whichever table's are shown.
-    focus: FocusHandle,
+    keys: Keys,
 }
 
 impl DatabasePane {
@@ -49,7 +48,8 @@ impl DatabasePane {
         bytes: Arc<Vec<u8>>,
         tables: Vec<DatabaseTable>,
         wal: bool,
-        cx: &mut Context<Self>,
+        keys: Keys,
+        cx: &mut App,
     ) -> Self {
         let mut pane = Self {
             format,
@@ -58,19 +58,19 @@ impl DatabasePane {
             tables: tables.into(),
             shown: 0,
             wal,
-            focus: cx.focus_handle(),
+            keys,
         };
         pane.show(0, cx);
         pane
     }
 
-    /// Has the keys once a cell is pressed.
-    pub(super) fn focus(&self) -> &FocusHandle {
-        &self.focus
+    /// The rows of the table picked, if they can be read.
+    pub(super) fn table(&self) -> Option<&Entity<TablePane>> {
+        self.panes.get(self.shown)?.as_ref()
     }
 
     /// Shows the rows of the table `table`.
-    fn show(&mut self, table: usize, cx: &mut Context<Self>) {
+    fn show(&mut self, table: usize, cx: &mut App) {
         self.shown = table;
         if let Some(DatabaseTable {
             rows: Some(rows),
@@ -92,39 +92,93 @@ impl DatabasePane {
                 *rows,
                 self.bytes.clone(),
                 read,
-                self.focus.clone(),
+                self.keys.clone(),
             );
             self.panes[table] = Some(cx.new(|_| pane));
         }
-        cx.notify();
     }
 
-    fn render_tables(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let (tables, shown, me) = (self.tables.clone(), self.shown, cx.weak_entity());
+    /// The tables and the rows of the one picked: a press in them brings the keys to the rows.
+    pub(super) fn render(&self, cx: &Context<Root>) -> impl IntoElement + use<> {
+        let rows = match self.table() {
+            Some(pane) => pane.clone().into_any_element(),
+            None => {
+                let said = if self.tables.is_empty() { NO_TABLES } else { UNREAD };
+                div()
+                    .debug_selector(|| format!("file-viewer-database-said {said}"))
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .px_6()
+                    .text_center()
+                    .tw_text_sm()
+                    .text_color(MUTED_FG())
+                    .child(said)
+                    .into_any_element()
+            }
+        };
+        let wal = self.wal.then(|| {
+            div()
+                .debug_selector(|| "file-viewer-database-wal".into())
+                .flex_none()
+                .px_3()
+                .py_2()
+                .border_t_1()
+                .border_color(border())
+                .tw_text_xs()
+                .text_color(MUTED_FG())
+                .child(WAL)
+        });
+        let focus = self.keys.table(cx).focus;
+        div()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .flex()
+            .track_focus(&focus.tab_stop(self.table().is_some()))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(240.))
+                    .max_w(relative(0.4))
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .border_r_1()
+                    .border_color(border())
+                    .text_size(px(TEXT_SIZE))
+                    .child(self.render_tables(cx))
+                    .children(wal),
+            )
+            .child(div().flex_1().min_w_0().min_h_0().flex().flex_col().child(rows))
+    }
+
+    fn render_tables(&self, cx: &Context<Root>) -> impl IntoElement + use<> {
+        let (tables, shown, root) = (self.tables.clone(), self.shown, cx.weak_entity());
         div()
             .id("file-viewer-database-tables")
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
+            .scroll_down()
             .child(lazy_rows(tables.len(), move |rows, _, _| {
-                rows.map(|i| table_row(&tables[i], i, i == shown, &me)).collect()
+                rows.map(|i| table_row(&tables[i], i, i == shown, &root)).collect()
             }))
             .scrollbars()
     }
 }
 
 /// The table `table`, the `i`th of the list: pressed, its rows are shown.
-fn table_row(table: &DatabaseTable, i: usize, picked: bool, pane: &WeakEntity<DatabasePane>) -> AnyElement {
+fn table_row(table: &DatabaseTable, i: usize, picked: bool, root: &WeakEntity<Root>) -> AnyElement {
     let count = table.rows.map(|rows| format!("{} 行", with_commas(rows)));
-    let selector = format!(
-        "file-viewer-database-table {} {}",
-        table.name,
-        count.as_deref().unwrap_or_default()
-    );
-    let pane = pane.clone();
+    let root = root.clone();
     div()
         .id(("file-viewer-database-table", i))
-        .debug_selector(move || selector)
+        .debug_selector(|| {
+            let count = count.as_deref().unwrap_or_default();
+            format!("file-viewer-database-table {} {count}", table.name)
+        })
         .tooltip(tooltip::text_on_viewer(table.name.clone()))
         .w_full()
         .h(px(32.))
@@ -152,63 +206,17 @@ fn table_row(table: &DatabaseTable, i: usize, picked: bool, pane: &WeakEntity<Da
                 .child(count)
         }))
         .on_click(move |_, _, cx| {
-            pane.update(cx, |pane, cx| pane.show(i, cx)).ok();
+            root.update(cx, |root, cx| root.show_viewed_table(i, cx)).ok();
         })
         .into_any_element()
 }
 
-impl Render for DatabasePane {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let rows = match self.panes.get(self.shown) {
-            Some(Some(pane)) => pane.clone().into_any_element(),
-            table => {
-                let said = if table.is_some() { UNREAD } else { NO_TABLES };
-                div()
-                    .debug_selector(move || format!("file-viewer-database-said {said}"))
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .px_6()
-                    .text_center()
-                    .tw_text_sm()
-                    .text_color(MUTED_FG())
-                    .child(said)
-                    .into_any_element()
-            }
-        };
-        let wal = self.wal.then(|| {
-            div()
-                .debug_selector(|| "file-viewer-database-wal".into())
-                .flex_none()
-                .px_3()
-                .py_2()
-                .border_t_1()
-                .border_color(border())
-                .tw_text_xs()
-                .text_color(MUTED_FG())
-                .child(WAL)
-        });
-        div()
-            .flex_1()
-            .min_h_0()
-            .min_w_0()
-            .flex()
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(240.))
-                    .max_w(relative(0.4))
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .border_r_1()
-                    .border_color(border())
-                    .text_size(px(TEXT_SIZE))
-                    .child(self.render_tables(cx))
-                    .children(wal),
-            )
-            .child(div().flex_1().min_w_0().min_h_0().flex().flex_col().child(rows))
+impl Root {
+    /// Shows the rows of the table `table` of the database in the Viewer.
+    fn show_viewed_table(&mut self, table: usize, cx: &mut Context<Self>) {
+        if let Some(pane) = self.viewed_database() {
+            pane.show(table, cx);
+            cx.notify();
+        }
     }
 }

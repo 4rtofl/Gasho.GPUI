@@ -83,7 +83,9 @@ pub(super) enum Look {
     /// With no frame, in the conversation while the agent works (`bare`, `peek`, `title="Activity"`): its header does
     /// not open it; the timeline shows its latest steps, and the ones before too once `all` (「ほか N 件の作業」 was
     /// pressed). `waiting`: the agent said it waits to go on, which the header says when nothing runs (`statusLabel`).
-    Peek { all: bool, waiting: bool },
+    /// `asking`: the session waits for an answer, which the header says before anything else, and what runs stands
+    /// still.
+    Peek { all: bool, waiting: bool, asking: bool },
 }
 
 /// How many of the latest steps an activity that peeks shows (`peek={2}`).
@@ -129,7 +131,7 @@ pub(super) fn render(
     let reduced = motion_reduced(cx);
     let scale = activity.scale;
     let status = header_status(&activity, layer);
-    let Look::Peek { all, .. } = activity.look;
+    let Look::Peek { all, asking, .. } = activity.look;
     let before = (activity.hidden > 0).then(|| {
         let stop = stops.stop(format!("activity-peek-{}", activity.key), cx);
         peek_line((&activity.key, &stop), activity.hidden, all, scale, cx)
@@ -195,9 +197,9 @@ pub(super) fn render(
         })
         .spinner(move |step, _, _| {
             let id = SharedString::from(format!("activity-step-running-{spinner_key}-{step}"));
-            spinner(id, layer.as_ref())
+            running_mark(id, asking, layer.as_ref())
         })
-        .status_tooltip(|status, window, cx| super::tooltip::text(status_label(status))(window, cx))
+        .status_tooltip(move |status, window, cx| super::tooltip::text(status_label(status, asking))(window, cx))
         .animated(!reduced)
         .metrics(move |m| {
             m.title_size = 13. * scale;
@@ -217,12 +219,27 @@ pub(super) fn render(
         .into_any_element()
 }
 
-/// How the steps go, beside the header's title: one runs, the agent waits, or how many are done; and how many failed.
+/// That the session waits for an answer, in an activity: a still dot and 「確認待ち」, in amber.
+pub(super) fn asking_label() -> Div {
+    div()
+        .debug_selector(|| "activity-asking".into())
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(rgb(AMBER_400))
+        .child(div().size(px(6.)).rounded_full().bg(rgb(AMBER_400)))
+        .child("確認待ち")
+}
+
+/// How the steps go, beside the header's title: the session waits for an answer, one runs, the agent waits, or how many
+/// are done; and how many failed.
 fn header_status(activity: &Activity, layer: Option<&Slots>) -> Div {
     let key = &activity.key;
     let (done, errors) = (activity.done, activity.errors);
     let scale = activity.scale;
-    let waiting = matches!(activity.look, Look::Peek { waiting: true, .. });
+    let Look::Peek { waiting, asking, .. } = activity.look;
     div()
         .flex()
         .flex_none()
@@ -231,8 +248,11 @@ fn header_status(activity: &Activity, layer: Option<&Slots>) -> Div {
         .tw_text_xs_by(scale)
         .text_color(MUTED_FG())
         .tabular_nums()
-        .child(if activity.running {
+        .child(if asking {
+            asking_label()
+        } else if activity.running {
             div()
+                .debug_selector(|| "activity-running".into())
                 .flex()
                 .items_center()
                 .gap(px(6.))
@@ -329,20 +349,24 @@ fn colors(c: &mut AIAgentActivityColors) {
     c.chevron_hover = FOREGROUND().into();
 }
 
-/// What turns in the circle of a step under way.
-fn spinner(id: SharedString, layer: Option<&Slots>) -> AnyElement {
+/// What is in the circle of a step under way: it turns, and stands still while the session waits for an answer
+/// (`asking`).
+fn running_mark(id: SharedString, asking: bool, layer: Option<&Slots>) -> AnyElement {
+    if asking {
+        return icon("pause", 12., rgb(AMBER_400)).into_any_element();
+    }
     place(anim::spinner(id, "rotate-cw", 12., FOREGROUND()).reduced_to(0.), layer)
 }
 
 /// A step's state in its circle of 18, as a row of a call shows it: the one running turns its icon, with a ring
-/// outside.
-pub(super) fn state_circle(status: Status, key: &str, layer: Option<&Slots>) -> AgentActivityIndicator {
+/// outside ([`running_mark`]).
+pub(super) fn state_circle(status: Status, key: &str, asking: bool, layer: Option<&Slots>) -> AgentActivityIndicator {
     let id = SharedString::from(format!("activity-step-running-{key}"));
     let circle = AgentActivityIndicator::new(id.clone(), activity_status(status))
         .variant(AIAgentActivityVariant::Bare)
         .colors(colors);
     if status == Status::Running {
-        circle.spinner(spinner(id, layer))
+        circle.spinner(running_mark(id, asking, layer))
     } else {
         circle
     }
@@ -357,9 +381,11 @@ fn activity_status(status: Status) -> ActivityStatus {
     }
 }
 
-/// What a step's state is called (`STATUS_LABELS`), as its circle's `title` says.
-fn status_label(status: ActivityStatus) -> &'static str {
+/// What a step's state is called (`STATUS_LABELS`), as its circle's `title` says: one under way waits while the session
+/// waits for an answer (`asking`).
+fn status_label(status: ActivityStatus, asking: bool) -> &'static str {
     match status {
+        ActivityStatus::Running if asking => "確認待ち",
         ActivityStatus::Running => "実行中",
         ActivityStatus::Success => "成功",
         ActivityStatus::Error => "エラー",

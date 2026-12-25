@@ -37,6 +37,19 @@ fn numbers_are_put_in_order_by_how_large_they_are() {
     // IDs, of more digits than a float tells apart.
     let ids = ["1234567890123456790", "1234567890123456789", "1234567890123456791"];
     assert_eq!(sorted(&ids)[1], [ids[2], ids[0], ids[1]]);
+    let below = ["-1234567890123456789", "-1234567890123456790"];
+    assert_eq!(sorted(&below)[0], [below[1], below[0]]);
+}
+
+// The formats of Excel for money, which a CSV saved by it has as they are shown.
+#[test]
+fn an_amount_below_zero_is_a_number_wherever_its_sign_is() {
+    assert_eq!(sorted(&["¥1,980", "¥-980", "¥300"])[0], ["¥-980", "¥300", "¥1,980"]);
+    assert_eq!(
+        sorted(&["$5.00", "($1,234.00)", "$(6.00)", "(7)"])[0],
+        ["($1,234.00)", "(7)", "$(6.00)", "$5.00"]
+    );
+    assert_eq!(sorted(&["1,200", "▲ 300", "500"])[0], ["▲ 300", "500", "1,200"]);
 }
 
 #[test]
@@ -61,6 +74,13 @@ fn rows_alike_stay_as_they_are_in_the_file() {
     let sort = |descending| order(&table, Sort { column: 0, descending });
     assert_eq!(sort(false), [2, 4, 1, 3]);
     assert_eq!(sort(true), [1, 3, 2, 4]);
+    // However each is written.
+    assert_eq!(
+        sorted(&["1,200", "1.0", "1", "1200"]),
+        [["1.0", "1", "1,200", "1200"], ["1,200", "1200", "1.0", "1"]]
+    );
+    let nothing = ["0.0%", "-0.0%", "▲0", "0"];
+    assert_eq!(sorted(&nothing), [nothing, nothing]);
 }
 
 #[test]
@@ -89,6 +109,11 @@ fn a_number_may_have_commas_a_currency_and_a_percent_sign_and_a_date_is_none() {
         (".5", 0.5),
         ("-1,234,567.8", -1_234_567.8),
         ("$1,000", 1000.),
+        ("¥ 1,000", 1000.),
+        ("￥-5", -5.),
+        ("△5%", -5.),
+        ("▲ 1,234.5", -1234.5),
+        ("\u{2212}5", -5.),
         ("-3.2%", -3.2),
         ("007", 7.),
     ] {
@@ -106,11 +131,18 @@ fn a_number_may_have_commas_a_currency_and_a_percent_sign_and_a_date_is_none() {
         "12,34,567",
         "1.2,3",
         "1,2345",
+        "1,2e5",
+        "1e3,000",
         "2026-12-22",
         "2026/12/22",
         "12:30",
         "1.2.3",
         "--1",
+        "-¥-1",
+        "-(1)",
+        "(-1)",
+        "(1",
+        "()",
         "5 個",
         "a1",
     ] {

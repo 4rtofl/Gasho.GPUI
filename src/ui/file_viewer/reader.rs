@@ -53,7 +53,7 @@ impl Failure {
 
 #[cfg(test)]
 thread_local! {
-    /// What reads the files of a test in place of the app, which a test is not. It is given the part of the file alone.
+    /// What reads the files of a test in place of the app, which a test is not. `$PART` tells it the part of the file.
     pub(super) static READER: std::cell::Cell<Option<fn() -> Command>> = const { std::cell::Cell::new(None) };
 }
 
@@ -62,7 +62,7 @@ pub(super) fn command(format: &Format, part: usize) -> Command {
     #[cfg(test)]
     if let Some(reader) = READER.get() {
         let mut reader = reader();
-        reader.arg(part.to_string());
+        reader.env("PART", part.to_string());
         return reader;
     }
     // On Linux, the file the app runs from, also after an update put another in its place.
@@ -140,6 +140,8 @@ pub(super) fn run_if_asked() {
 
 fn answer(format: Option<OsString>, max_memory: Option<OsString>, part: Option<OsString>) -> Option<()> {
     let format = Format::by_id(format?.to_str()?)?;
+    // The app ends it before that, unless the app itself is gone.
+    end_after(WITHIN + Duration::from_secs(5));
     memory::limit(max_memory?.to_str()?.parse().ok()?);
     let part = part?.to_str()?.parse().ok()?;
     let mut bytes = Vec::new();
@@ -147,4 +149,12 @@ fn answer(format: Option<OsString>, max_memory: Option<OsString>, part: Option<O
     let mut output = std::io::stdout().lock();
     serde_json::to_writer(&mut output, &(format.read)(bytes, part)).ok()?;
     output.flush().ok()
+}
+
+/// Ends this process once `within` has passed, whatever it does.
+pub(super) fn end_after(within: Duration) {
+    std::thread::spawn(move || {
+        std::thread::sleep(within);
+        std::process::exit(1);
+    });
 }
