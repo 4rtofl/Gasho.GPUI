@@ -532,19 +532,19 @@ mod tests {
     use super::super::table::TableBuilder;
     use super::*;
 
-    /// Two columns, 56 and 140 wide, and `rows` rows beside a gutter.
-    fn places(rows: usize) -> Places {
+    /// Two columns, 56 and 139 wide, and `rows` rows beside a gutter.
+    fn table(rows: usize) -> Table {
         let mut table = TableBuilder::default();
         table.put(0, 1, "123456789012345", true);
         table.put(rows - 1, 0, "end", false);
-        Places::new(&table.done())
+        table.done()
     }
 
     // Condition 6.
     #[test]
     fn only_the_rows_and_columns_in_view_are_made() {
-        let places = places(100_000);
-        assert_eq!(places.lefts, [0., 56., 196.]);
+        let places = Places::new(&table(100_000));
+        assert_eq!(places.lefts, [0., 56., 195.]);
         // From the middle of row 50,001 on, 240 high.
         let top = 50_000.5 * f64::from(ROW_HEIGHT);
         assert_eq!(places.rows_between(top, top + 240.), 50_000..50_011);
@@ -559,19 +559,125 @@ mod tests {
 
     #[test]
     fn the_cell_pressed_is_the_one_drawn_there_however_far_the_table_is_scrolled() {
-        let places = places(100_000);
-        let at = |x: f32, y: f32| point(px(places.gutter + x), px(ROW_HEIGHT + y));
-        let still = Point::default();
-        assert_eq!(places.cell_at(at(55., 23.), still), Some((0, 0)));
-        assert_eq!(places.cell_at(at(56., 24.), still), Some((1, 1)));
-        let scrolled = point(px(-50.), px(-24. * 90_000.));
-        assert_eq!(places.cell_at(at(5., 30.), scrolled), Some((90_001, 0)));
-        assert_eq!(places.cell_at(at(6., 30.), scrolled), Some((90_001, 1)));
+        let places = Places::new(&table(100_000));
+        // Where the window has the first cell in view: with the whole Viewer scrolled, not where the table starts.
+        let origin = point(px(140.), px(70.));
+        let cell_at = |x: f32, y: f32, left: f32, top: f64| {
+            places.cell_at(origin + point(px(x), px(y)), View { origin, left, top })
+        };
+        assert_eq!(cell_at(55., 23., 0., 0.), Some((0, 0)));
+        assert_eq!(cell_at(56., 24., 0., 0.), Some((1, 1)));
+        let far = 24. * 90_000.;
+        assert_eq!(cell_at(5., 30., 50., far), Some((90_001, 0)));
+        assert_eq!(cell_at(6., 30., 50., far), Some((90_001, 1)));
         // The name of a column, the number of a row, and past the last cell.
-        assert_eq!(places.cell_at(at(10., -1.), scrolled), None);
-        assert_eq!(places.cell_at(at(-1., 10.), scrolled), None);
-        assert_eq!(places.cell_at(at(196., 0.), still), None);
-        assert_eq!(places.cell_at(at(0., 24. * 100_000.), still), None);
+        assert_eq!(cell_at(10., -1., 50., far), None);
+        assert_eq!(cell_at(-1., 10., 50., far), None);
+        assert_eq!(cell_at(195., 0., 0., 0.), None);
+        assert_eq!(cell_at(0., 24., 0., 24. * 99_999.), None);
+    }
+
+    #[test]
+    fn the_keys_go_from_cell_to_cell_and_past_merged_ones() {
+        let title = Merged {
+            top: 1,
+            left: 0,
+            bottom: 2,
+            right: 1,
+        };
+        let mut cells = TableBuilder::new([title]);
+        cells.put(1, 0, "title", false);
+        cells.put(0, 2, "c1", false);
+        cells.put(9, 1, "b10", false);
+        let mut pane = TablePane::new(cells.done(), Some(((0, 1), Point::default())));
+        for (key, picked) in [
+            ("down", (1, 0)),
+            // In the column it came from.
+            ("down", (3, 1)),
+            ("up", (1, 0)),
+            ("right", (2, 2)),
+            ("left", (1, 0)),
+            ("up", (0, 1)),
+            ("up", (0, 1)),
+            ("home", (0, 0)),
+            ("left", (0, 0)),
+            ("end", (0, 2)),
+            ("right", (0, 2)),
+        ] {
+            assert!(pane.go(key));
+            let cell = pane.picked();
+            assert_eq!((cell.top, cell.left), picked, "{key}");
+        }
+        for _ in 0..20 {
+            assert!(pane.go("pagedown"));
+        }
+        assert_eq!(pane.picked, (9, 2));
+        assert!(!pane.go("enter"));
+    }
+
+    #[test]
+    fn a_cell_is_scrolled_into_view_as_little_as_that_takes() {
+        assert_eq!(nearest(100., 120.0..144., 200.), 100.);
+        assert_eq!(nearest(100., 72.0..96., 200.), 72.);
+        assert_eq!(nearest(100., 288.0..312., 200.), 112.);
+        // Larger than the room, from its start.
+        assert_eq!(nearest(100., 120.0..500., 200.), 120.);
+    }
+
+    // Past 2^24 px down, at row 699,051, an f32 tells every other pixel.
+    #[test]
+    fn a_slow_scroll_moves_a_long_table_however_far_down_it_is() {
+        let (scroll, left) = (ScrollHandle::new(), Cell::new(0.));
+        let start = -20_000_000.;
+        scroll.set_offset(point(px(0.), px(start)));
+        for _ in 0..10 {
+            let delta = point(px(0.), px(-1.));
+            Grid::keep_left(&scroll, &left, delta);
+            // As the scroller then moves it.
+            scroll.set_offset(scroll.offset() + delta);
+        }
+        let moved = f64::from(scroll.offset().y) - f64::from(start);
+        assert!((moved + left.get() + 10.).abs() < 0.001, "{moved} and {}", left.get());
+        assert!(moved <= -8., "{moved}");
+    }
+
+    #[test]
+    fn a_text_goes_on_over_the_cells_without_one_up_to_the_next_that_has_one() {
+        let merged = Merged {
+            top: 3,
+            left: 2,
+            bottom: 3,
+            right: 3,
+        };
+        let long = "とても長い文字がここに入っています";
+        let mut cells = TableBuilder::new([merged]);
+        for (row, column, text, number) in [
+            (0, 0, long, false),
+            (1, 0, long, false),
+            (1, 2, "c2", false),
+            (2, 0, "12345678901234567890123456789", true),
+            (3, 1, long, false),
+            (3, 2, "merged", false),
+            (4, 0, "short", false),
+            (4, 5, "f5", false),
+        ] {
+            cells.put(row, column, text, number);
+        }
+        let cells = cells.done();
+        let mut places = Places::new(&cells);
+        places.lefts = (0..7).map(|column| column as f32 * 56.).collect();
+        let grid = Grid {
+            picked: cells.merged_with(0, 0),
+            table: Rc::new(cells),
+            places: Rc::new(places),
+            scroll: ScrollHandle::new(),
+            drawn: Rc::default(),
+        };
+        // 17 letters of 12.125px, and 17px beside them: over four columns.
+        for (row, column, last) in [(0, 0, 3), (1, 0, 1), (2, 0, 0), (3, 1, 1), (4, 0, 0), (4, 5, 5)] {
+            let spans = grid.table.spans(row);
+            assert_eq!(grid.last_under(row, column, &spans, &[merged]), last, "{row}, {column}");
+        }
     }
 
     #[test]

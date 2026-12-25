@@ -295,7 +295,10 @@ mod window {
     use std::time::Duration;
 
     use gasho_gpui::state::{TranscriptBlock, TranscriptEntry, TranscriptRole};
-    use gpui::{Entity, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px, size};
+    use gpui::{
+        Entity, Modifiers, MouseButton, MouseDownEvent, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
+        point, px, size,
+    };
     use serde_json::json;
 
     use super::super::super::parts::{painted_boxes, window_for_test};
@@ -810,10 +813,10 @@ mod window {
         sh(r#"cat > /dev/null
             names='"names":["売上","内訳"]'
             if [ "$0" = 0 ]; then
-                printf '{"sheet":{%s,"table":{"rows":["\177題","\177日付\302\200¥1,980"],"widths":[10,6],' "$names"
+                printf '{"sheet":{%s,"table":{"rows":["\177題","\177日付\302\200¥1,980"],"widths":[194,362],' "$names"
                 printf '"merged":[{"top":0,"left":0,"bottom":0,"right":1}],"cut":false}}}'
             else
-                printf '{"sheet":{%s,"table":{"rows":["\177second"],"widths":[6],"merged":[],"cut":true}}}' "$names"
+                printf '{"sheet":{%s,"table":{"rows":["\177second"],"widths":[330],"merged":[],"cut":true}}}' "$names"
             fi"#)
     }
 
@@ -826,6 +829,12 @@ mod window {
         sent(&root, cx, "/repo/book.xlsx");
         click(&root, cx, "sent-file-chip");
         (root, cx)
+    }
+
+    /// What Ctrl+C copies.
+    fn copied(cx: &mut VisualTestContext) -> Option<String> {
+        cx.simulate_keystrokes("ctrl-c");
+        cx.read_from_clipboard().and_then(|item| item.text())
     }
 
     fn click_tab(root: &Entity<Root>, cx: &mut VisualTestContext, first: bool) {
@@ -886,7 +895,7 @@ mod window {
                 awk 'BEGIN {
                     printf "{\"sheet\":{\"names\":[\"a\"],\"table\":{\"rows\":["
                     for (i = 1; i <= 100000; i++) printf "%s\"\177r%d\"", (i > 1 ? "," : ""), i
-                    printf "],\"widths\":[7],\"merged\":[],\"cut\":false}}}"
+                    printf "],\"widths\":[300],\"merged\":[],\"cut\":false}}}"
                 }'"#)
         });
         assert!(drawn(cx, "file-viewer-cell A1 r1"));
@@ -905,6 +914,20 @@ mod window {
         assert!(!drawn(cx, "file-viewer-cell A1 r1"));
         assert!(!drawn(cx, "file-viewer-cell A50100 r50100"));
         assert_eq!(cx.debug_bounds("file-viewer-column A").unwrap(), heading);
+
+        // The keys go on from the cell picked, and the table scrolls to the one they come to.
+        cx.simulate_keystrokes("pagedown pagedown down");
+        redraw(&root, cx);
+        let row = 1 + root.update(cx, |root, _| {
+            root.viewed_table().expect("the table is read").place().0.0
+        });
+        assert!((20..200).contains(&row), "two pages down: {row}");
+        for shown in ["cell", "picked"] {
+            assert!(
+                drawn(cx, format!("file-viewer-{shown} A{row} r{row}").leak()),
+                "{shown} {row}"
+            );
+        }
     }
 
     // Condition 7 of #709.
@@ -915,8 +938,6 @@ mod window {
         let (root, cx) = opened(&mut app, &hub, two_sheets);
         click(&root, cx, "file-viewer-cell B2 ¥1,980");
         assert!(drawn(cx, "file-viewer-picked B2 ¥1,980"));
-        cx.simulate_keystrokes("ctrl-c");
-        let copied = |cx: &mut VisualTestContext| cx.read_from_clipboard().and_then(|item| item.text());
         assert_eq!(copied(cx).as_deref(), Some("¥1,980"));
 
         // Pressed at its end, over a column it has no text in, a merged cell is the one it starts in.
@@ -924,7 +945,72 @@ mod window {
         cx.simulate_click(point(title.right() - px(5.), title.center().y), Modifiers::none());
         redraw(&root, cx);
         assert!(drawn(cx, "file-viewer-picked A1 題"));
-        cx.simulate_keystrokes("ctrl-c");
+        assert_eq!(copied(cx).as_deref(), Some("題"));
+    }
+
+    // Condition 7 of #709: Ctrl+C copies the cell picked with the focus on any part of the Viewer.
+    #[test]
+    fn the_keys_alone_go_from_cell_to_cell_and_from_sheet_to_sheet() {
+        let hub = hub(&[("book.xlsx", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened(&mut app, &hub, two_sheets);
+        assert_eq!(at(&root, cx), "viewer:close", "where it is as the Viewer opens");
+        assert_eq!(copied(cx).as_deref(), Some("題"));
+        for control in [
+            "viewer:table",
+            "viewer:sheets",
+            "viewer:open-elsewhere",
+            "viewer:save",
+            "viewer:close",
+            "viewer:table",
+        ] {
+            tab(&root, cx, false);
+            assert_eq!(at(&root, cx), control);
+        }
+        press_and_let_go(&root, cx, "down");
+        assert!(drawn(cx, "file-viewer-picked A2 日付"));
+        press_and_let_go(&root, cx, "right");
+        assert_eq!(copied(cx).as_deref(), Some("¥1,980"));
+
+        tab(&root, cx, false);
+        press_and_let_go(&root, cx, "right");
+        settle(&root, cx);
+        assert!(drawn(cx, "file-viewer-cell A1 second"));
+        assert_eq!(at(&root, cx), "viewer:sheets", "it keeps the keys");
+        assert_eq!(copied(cx).as_deref(), Some("second"));
+        press_and_let_go(&root, cx, "left");
+        assert!(
+            drawn(cx, "file-viewer-picked B2 ¥1,980"),
+            "the first sheet is as it was left"
+        );
+    }
+
+    // What is picked of the conversation is copied before what has the keys can copy, and a file opened by a key leaves
+    // it picked.
+    #[test]
+    fn a_cell_is_copied_and_not_what_was_picked_of_the_conversation_before() {
+        let hub = hub(&[("book.xlsx", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, two_sheets);
+        let entry = json!({"uuid": "a", "role": "assistant", "blocks": [{"type": "text", "text": "前の段落。"}]});
+        said(&root, cx, serde_json::from_value(entry).expect("an entry"));
+        let picks = root.read_with(cx, |root, _| root.detail_ref().unwrap().text_picks.clone());
+        let word = picks.place_in("前の段落。", 0).expect("the paragraph is drawn");
+        cx.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position: word,
+            modifiers: Modifiers::none(),
+            click_count: 3,
+            first_mouse: false,
+        });
+        cx.simulate_mouse_up(word, MouseButton::Left, Modifiers::none());
+        assert_eq!(copied(cx).as_deref(), Some("前の段落。"));
+
+        root.update(cx, |root, cx| {
+            root.open_file_viewer("/repo/book.xlsx".into(), "book.xlsx".into(), None, cx)
+        });
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer-picked A1 題"));
         assert_eq!(copied(cx).as_deref(), Some("題"));
     }
 
@@ -954,10 +1040,31 @@ mod window {
         ));
         click_tab(&root, cx, true);
         assert!(drawn(cx, "file-viewer-cell A1 題"));
-        // Its tab reads it again.
+        // Its tab reads it again, also pressed while it is the one shown.
+        click_tab(&root, cx, false);
+        assert!(!drawn(cx, "file-viewer-cell A1 second"));
         READER.set(Some(two_sheets));
         click_tab(&root, cx, false);
         assert!(drawn(cx, "file-viewer-cell A1 second"));
+    }
+
+    #[test]
+    fn a_sheet_without_a_cell_says_so_and_is_read_once() {
+        const EMPTY: &str = "file-viewer-sheet-said このシートには、表示できるセルがありません。";
+        let hub = hub(&[("book.xlsx", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened(&mut app, &hub, two_sheets);
+        READER.set(Some(|| {
+            sh(
+                r#"cat > /dev/null; printf '{"sheet":{"names":[],"table":{"rows":[],"widths":[],"merged":[],"cut":false}}}'"#,
+            )
+        }));
+        click_tab(&root, cx, false);
+        assert!(drawn(cx, EMPTY));
+        READER.set(Some(|| sh("kill -SEGV $$")));
+        click_tab(&root, cx, true);
+        click_tab(&root, cx, false);
+        assert!(drawn(cx, EMPTY));
     }
 
     // A tooltip comes by where its part is, whatever lies over the part: the one of a file pressed before it came

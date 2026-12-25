@@ -254,7 +254,7 @@ mod tests {
     use super::*;
 
     fn texts(table: &Table, row: usize) -> Vec<&str> {
-        table.cells(row).map(|cell| cell.text).collect()
+        table.spans(row).iter().map(|span| table.at(row, span).text).collect()
     }
 
     #[test]
@@ -287,22 +287,128 @@ mod tests {
         assert!(!table.is_cut());
     }
 
+    const TITLE: Merged = Merged {
+        top: 0,
+        left: 0,
+        bottom: 0,
+        right: 9,
+    };
+
     #[test]
-    fn a_merged_cell_widens_no_column_and_ends_where_the_texts_do() {
-        let title = Merged {
-            top: 0,
-            left: 0,
-            bottom: 0,
-            right: 9,
-        };
-        let away = Merged { top: 50, ..title };
-        let mut table = TableBuilder::new([title, away]);
-        table.put(0, 0, "とても長い、表の題", false);
+    fn a_merged_cell_widens_no_column_and_ends_where_its_text_does() {
+        let away = Merged { top: 50, ..TITLE };
+        let mut table = TableBuilder::new([TITLE, away]);
+        table.put(0, 0, "表の題", false);
         table.put(1, 0, "日付", false);
         table.put(1, 1, "1234", true);
         let table = table.done();
-        assert_eq!(table.widths(), [4, 4]);
-        assert_eq!(table.merged(), [Merged { right: 1, ..title }]);
+        assert_eq!(table.widths(), [2 * 97, 4 * 65]);
+        assert_eq!(table.merged(), [Merged { right: 1, ..TITLE }]);
+    }
+
+    // The total of an invoice, merged over columns with nothing else in them, was as wide as the first of these.
+    #[test]
+    fn the_text_of_a_merged_cell_has_room_past_the_columns_with_texts() {
+        let total = Merged {
+            top: 1,
+            left: 1,
+            bottom: 1,
+            right: 3,
+        };
+        let mut table = TableBuilder::new([total]);
+        table.put(0, 0, "品名", false);
+        table.put(1, 1, "¥1,234,567,890", true);
+        let table = table.done();
+        assert_eq!(table.merged(), [Merged { right: 3, ..total }]);
+        let room: usize = table.widths()[1..=3].iter().map(|width| column_width(*width)).sum();
+        assert!(room >= text_width("¥1,234,567,890") + AROUND, "{room}");
+
+        // Of two narrow columns, a number still has its room, and a text is cut.
+        for (number, widths) in [(true, true), (false, false)] {
+            let mut table = TableBuilder::new([Merged { right: 1, ..TITLE }]);
+            let text = "123456789012345";
+            table.put(0, 0, text, number);
+            table.put(1, 0, "a", false);
+            table.put(1, 1, "b", false);
+            let table = table.done();
+            let room: usize = table.widths().iter().map(|width| column_width(*width)).sum();
+            assert_eq!(room >= text_width(text) + AROUND, widths, "{room}");
+        }
+    }
+
+    // A title in the first cell had its column as wide as it is, and the table beside it out of view.
+    #[test]
+    fn a_long_text_first_in_its_row_goes_on_over_the_empty_columns_after_its_own() {
+        let title = "2026年度 第3四半期 部門別の売上の実績（単位は千円）";
+        let with = |cells: &[(usize, usize, &str)]| {
+            let mut table = TableBuilder::default();
+            table.put(0, 0, title, false);
+            for (row, column, text) in cells {
+                table.put(*row, *column, text, false);
+            }
+            table.done().widths().to_vec()
+        };
+        let room = |widths: &[usize]| widths.iter().map(|width| column_width(*width)).sum::<usize>();
+        // Over as many empty columns as it needs…
+        let widths = with(&[(1, 0, "No."), (1, 1, "部門")]);
+        assert_eq!(widths[..2], [text_width("No."), 2 * 97]);
+        assert!(room(&widths) >= text_width(title) + AROUND, "{widths:?}");
+        // …up to the next text, where these have room for it.
+        let day = "作成日";
+        let widths = with(&[(0, 8, day), (1, 0, "No.")]);
+        assert_eq!((widths[0], widths.len()), (text_width("No."), 9));
+        assert_eq!(with(&[(0, 2, day), (1, 0, "No.")])[0], text_width(title));
+        // With a text beside it, and in the last column that has one, its column is as wide as it is.
+        assert_eq!(with(&[(0, 1, day)])[0], text_width(title));
+        assert_eq!(with(&[]), [text_width(title)]);
+    }
+
+    // As Gen Interface JP draws them at 12.5px, read off the font: a column as wide as this many halfwidth characters
+    // cut them.
+    #[test]
+    fn a_text_is_taken_to_be_as_wide_as_it_is_drawn() {
+        for (text, drawn) in [
+            ("▲12.3%", 52.6),
+            ("1000%", 44.7),
+            ("SUMMARY", 65.1),
+            ("CUSTOMER_NAME", 113.5),
+            ("★★★★☆", 65.3),
+            ("①②③④⑤⑥", 71.4),
+        ] {
+            let width = text_width(text) as f64 * 12.5 / 100.;
+            assert!((drawn..drawn * 1.12).contains(&width), "{text}: {width}");
+        }
+        // Not twice as wide as its letters.
+        assert_eq!(text_width("りんご"), 3 * 97);
+        assert_eq!(text_width(&"あ".repeat(100)), MAX_WIDTH);
+    }
+
+    #[test]
+    fn a_row_left_without_texts_is_filled_at_once() {
+        let mut table = TableBuilder::default();
+        table.put(0, 1, "b1", false);
+        table.put(1, 0, "a2", false);
+        assert!(table.fill(0, &BTreeMap::from([(0, "=B1".into()), (3, "=A1".into())])));
+        assert!(table.fill(3, &BTreeMap::from([(1, "=A2".into())])));
+        let table = table.done();
+        assert_eq!(texts(&table, 0), ["=B1", "b1", "", "=A1"]);
+        assert_eq!(texts(&table, 1), ["a2"]);
+        assert_eq!(texts(&table, 3), ["", "=A2"]);
+
+        // Too large, it ends before the row that was not filled.
+        let mut table = TableBuilder {
+            max_size: 100,
+            ..TableBuilder::default()
+        };
+        for row in 0..5 {
+            table.put(row, 0, "a", false);
+        }
+        assert!(table.fill(1, &BTreeMap::from([(1, "=".repeat(20))])));
+        assert!(!table.fill(3, &BTreeMap::from([(1, "=".repeat(60))])));
+        assert!(!table.fill(4, &BTreeMap::from([(1, "=".into())])));
+        let table = table.done();
+        assert!(table.is_cut());
+        assert_eq!(table.row_count(), 3);
     }
 
     // An answer longer than the Viewer takes would show nothing at all.

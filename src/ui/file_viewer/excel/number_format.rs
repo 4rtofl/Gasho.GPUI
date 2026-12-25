@@ -726,6 +726,9 @@ mod tests {
         shows("m/d h:mm", &[(NOW, "12/22 13:05")]);
         shows("mm:ss", &[(NOW, "05:09")]);
         shows("h:mm AM/PM", &[(NOW, "1:05 PM"), (0.5, "12:00 PM"), (0., "12:00 AM")]);
+        shows("[$-411]AM/PM h:mm;@", &[(NOW, "午後 1:05"), (0.25, "午前 6:00")]);
+        shows("[$-ja-JP]dddd", &[(NOW, "火曜日")]);
+        shows("[$-409]h:mm AM/PM", &[(NOW, "1:05 PM")]);
         shows("[h]:mm:ss", &[(1.5, "36:00:00"), (0.25, "6:00:00")]);
         shows("[mm]:ss.0", &[(0.0625 + 0.25 / 86400., "90:00.3")]);
         // 13:00, whose part of a day is a little less than it.
@@ -750,6 +753,71 @@ mod tests {
             &[(1234.5, "$1,234.50"), (-1234.5, "$(1,234.50)"), (0., "$-")],
         );
         shows("#,##0\"円\"", &[(1980., "1,980円")]);
+        // Excel in Japanese writes its sign of the yen as this one, which its fonts draw as that.
+        shows("\"\\\"#,##0;\"\\\"\\-#,##0", &[(1980., "¥1,980"), (-1980., "¥-1,980")]);
+        shows("\\\\#,##0", &[(1980., "¥1,980")]);
+        shows("[$\\-411]#,##0", &[(1980., "¥1,980")]);
+    }
+
+    #[test]
+    fn the_formats_a_file_names_by_number_are_those_of_excel_in_japanese() {
+        for (id, shown) in [
+            (14, "2026/12/22"),
+            (27, "R8.12.22"),
+            (28, "令和8年12月22日"),
+            (29, "令和8年12月22日"),
+            (31, "2026年12月22日"),
+            (33, "13時05分09秒"),
+            (36, "R8.12.22"),
+            (54, "令和8年12月22日"),
+            (55, "2026年12月"),
+            (57, "R8.12.22"),
+            (58, "令和8年12月22日"),
+        ] {
+            assert_eq!(NumberFormat::new(built_in(id)).show(NOW, false), shown, "{id}");
+        }
+    }
+
+    #[test]
+    fn a_text_is_shown_as_its_format_writes_it() {
+        for (code, text, shown) in [
+            ("@\"様\"", "田中", "田中様"),
+            ("General;General;General;\"→ \"@", "田中", "→ 田中"),
+            ("0;-0;0;@\" 御中\"", "田中商店", "田中商店 御中"),
+            // What is left around a text is not kept, and the spaces it has itself are.
+            ("#,##0_);(#,##0);\"-\"_);_(@_)", "  内訳 ", "  内訳 "),
+            (";;;", "見えない", ""),
+            (";;", "見える", "見える"),
+            ("yyyy/m/d", "未定", "未定"),
+            ("General", "田中", "田中"),
+            ("@", "0012", "0012"),
+        ] {
+            assert_eq!(NumberFormat::new(code).show_text(text), shown, "{code}");
+        }
+        // A number in a cell for texts.
+        shows("@\"様\"", &[(5., "5様")]);
+        shows(";;;", &[(5., ""), (-5., ""), (0., "")]);
+    }
+
+    #[test]
+    fn a_date_written_in_words_is_the_number_excel_keeps() {
+        for (iso, number) in [
+            ("2026-12-22T13:05:09", NOW),
+            ("2026-12-22", 46378.),
+            ("2026-12-22T13:05:09.000Z", NOW),
+            ("1900-03-01", 61.),
+            ("1900-02-28", 59.),
+            ("1900-01-01", 1.),
+            ("2000-02-29", 36585.),
+            ("18:00:00", 0.75),
+        ] {
+            let read = serial(iso, false).unwrap_or(f64::NAN);
+            assert!((read - number).abs() < 1e-6, "{iso}: {read}");
+        }
+        assert_eq!(serial("2026-12-22", true), Some(44916.));
+        for iso in ["", "T", "12月22日", "2026-13-01", "2026-12-22-1", "1:2:3:4", "-1-1-1"] {
+            assert_eq!(serial(iso, false), None, "{iso}");
+        }
     }
 
     #[test]
@@ -781,6 +849,7 @@ mod tests {
         shows("000-0000", &[(1500001., "150-0001"), (600001., "060-0001")]);
         shows("#,##0,", &[(1234567., "1,235")]);
         shows("0.0,,\"M\"", &[(12345678., "12.3M")]);
+        shows("#,##0,.0", &[(1234567., "1,234.6")]);
         shows(
             "0.00E+00",
             &[(12345., "1.23E+04"), (0.00099999, "1.00E-03"), (0., "0.00E+00")],
@@ -790,12 +859,20 @@ mod tests {
             "[>=1000]#,##0\"以上\";[<0]\"負\"0;0",
             &[(1500., "1,500以上"), (5., "5"), (-5., "負5")],
         );
+        // What is left to the second section is of the negative numbers, which it marks itself.
+        shows("[>=0]#,##0;▲#,##0", &[(1500., "1,500"), (-1500., "▲1,500")]);
+        shows("[Blue][>0]0.0%;[Red]▲0.0%", &[(0.5, "50.0%"), (-0.5, "▲50.0%")]);
+        shows("[>=100]0;0\"未満\"", &[(-5., "-5未満")]);
         shows("0;;", &[(3., "3"), (-3., ""), (0., "")]);
         shows("\"なし\"", &[(3., "なし")]);
         shows("General\"件\"", &[(3., "3件"), (-3., "-3件")]);
         // A fraction is not written as one.
         shows("# ?/?", &[(0.5, "0.5")]);
         shows("0/8", &[(0.5, "0.5")]);
+        // A `/` written as a text is one.
+        shows("0\"/10\"", &[(8., "8/10")]);
+        shows("0000\"/\"00\"/\"00", &[(20261222., "2026/12/22")]);
+        shows("0000\\/00\\/00", &[(20261222., "2026/12/22")]);
     }
 
     #[test]
@@ -847,6 +924,7 @@ mod tests {
             for value in [0., -1.5, 1e300, 1e-300, f64::NAN, f64::INFINITY, 46378.5] {
                 NumberFormat::new(code).show(value, false);
             }
+            NumberFormat::new(code).show_text("text");
         }
         for id in 0..70 {
             NumberFormat::new(built_in(id)).show(NOW, false);
