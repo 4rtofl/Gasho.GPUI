@@ -53,6 +53,8 @@ const MAX_WIDTH: f32 = 380.;
 
 /// What a press of the mouse outside a bubble does, told where what it tells of is.
 type PressOutside = Box<dyn Fn(&MouseDownEvent, Bounds<Pixels>, &mut Window, &mut App)>;
+/// What is done once what a bubble tells of is out of view.
+type OutOfView = Box<dyn Fn(&mut App)>;
 
 /// The bubble `id`, there while `shown`, that `says` something of the element it is a child of.
 pub(super) fn bubble(id: impl Into<SharedString>, shown: bool, says: impl IntoElement) -> Bubble {
@@ -76,7 +78,7 @@ pub(super) struct Bubble {
     max_width: f32,
     lead: Option<f32>,
     on_press_outside: Option<PressOutside>,
-    on_out_of_view: Option<Box<dyn Fn(&mut App)>>,
+    on_out_of_view: Option<OutOfView>,
 }
 
 impl Bubble {
@@ -209,9 +211,9 @@ impl RenderOnce for Bubble {
 
 /// How a bubble looks on its way: how far it is from its place, towards what it tells of, and its opacity.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Look {
-    away: f32,
-    opacity: f32,
+pub(super) struct Look {
+    pub(super) away: f32,
+    pub(super) opacity: f32,
 }
 
 impl Look {
@@ -224,8 +226,9 @@ impl Look {
     }
 }
 
-/// How the bubble kept by `key` looks now, `shown` or on its way out; `None` once it is gone.
-fn coming(window: &mut Window, cx: &mut App, key: SharedString, shown: bool) -> Option<Look> {
+/// How the bubble kept by `key` looks now, `shown` or on its way out; `None` once it is gone. A bubble laid out in the
+/// flow of the screen, which [`bubble`] is not, comes and goes by it alike.
+pub(super) fn coming(window: &mut Window, cx: &mut App, key: SharedString, shown: bool) -> Option<Look> {
     if anim::motion_reduced(cx) {
         return shown.then(|| Look::at(1.));
     }
