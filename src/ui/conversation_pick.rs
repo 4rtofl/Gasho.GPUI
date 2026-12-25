@@ -680,12 +680,14 @@ impl TextPicks {
         state.range() != before
     }
 
-    /// The keys of the pieces the pick starts and ends in, in no order of the two; none while there is no pick.
+    /// The keys of the pieces the pick goes by, which are to be drawn for it to be known: those it starts and ends in,
+    /// and those of the word or paragraph picked first. None while there is no pick.
     #[cfg(all(feature = "canary", not(target_family = "wasm")))]
-    pub(super) fn ends(&self) -> Option<[SharedString; 2]> {
+    pub(super) fn held(&self) -> Vec<SharedString> {
         let state = self.state.borrow();
-        let (from, to) = state.ends.as_ref()?;
-        Some([from.key.clone(), to.key.clone()])
+        (state.ends.iter().chain(&state.base))
+            .flat_map(|(from, to)| [from.key.clone(), to.key.clone()])
+            .collect()
     }
 
     /// Whether `position` is on a piece that can be seen.

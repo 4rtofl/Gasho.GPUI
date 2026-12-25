@@ -8,7 +8,8 @@
 
 mod column;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
 use std::mem;
 use std::ops::Range;
 use std::rc::Rc;
@@ -20,8 +21,8 @@ use gasho_gpui::file_text::decode_base64;
 use gasho_gpui::markdown::Block;
 use gpui::{
     AnyElement, App, ClipboardItem, Context, Entity, FocusHandle, FontWeight, ImageFormat, KeyDownEvent, MouseButton,
-    MouseDownEvent, Pixels, RenderImage, ScrollHandle, SharedString, SvgRenderer, Task, Window, div, img, point,
-    prelude::*, px,
+    MouseDownEvent, Pixels, RenderImage, ScrollHandle, SharedString, SvgRenderer, Task, Window, canvas, div, img,
+    point, prelude::*, px,
 };
 
 use super::super::anim::HoverColorsExt;
@@ -79,6 +80,8 @@ pub(super) struct BookPane {
     toc_open: bool,
     /// What is picked of the text, to be copied.
     picks: TextPicks,
+    /// It is copied as the chapter is drawn next: with all of its parts laid out, which are not otherwise.
+    copying: Cell<bool>,
     /// Takes the keys once the text is pressed.
     focus: FocusHandle,
 }
@@ -262,6 +265,7 @@ impl BookPane {
             toc_scroll: ScrollHandle::new(),
             toc_open: false,
             picks: TextPicks::default(),
+            copying: Cell::new(false),
             focus: cx.focus_handle(),
         }
     }
@@ -290,15 +294,12 @@ impl BookPane {
         self.toc_scroll.set_offset(point(px(0.), -scrolled));
     }
 
-    /// The parts of the chapter that what is picked is in.
-    fn picked_parts(&self) -> Option<Range<usize>> {
-        let of = |key: &SharedString| {
-            let part = key.strip_prefix(&format!("{}-", self.key()))?.split('-').next()?;
-            part.parse::<usize>().ok()
-        };
-        let [from, to] = self.picks.ends()?;
-        let (from, to) = (of(&from)?, of(&to)?);
-        Some(from.min(to)..from.max(to) + 1)
+    /// The parts of the chapter that what is picked goes by.
+    fn held_parts(&self) -> BTreeSet<usize> {
+        let before = format!("{}-", self.key());
+        (self.picks.held().iter())
+            .filter_map(|key| key.strip_prefix(&before)?.split('-').next()?.parse().ok())
+            .collect()
     }
 
     /// What the keys of the chapter's text begin with, before the number of the part.
@@ -355,6 +356,8 @@ impl BookPane {
                 self.render_chapter(cx)
             })
         };
+        // Nor later, when what is picked was not drawn.
+        self.copying.set(false);
         div()
             .flex_1()
             .min_h_0()
@@ -462,14 +465,27 @@ impl BookPane {
             root.viewed_chapter_part(part, window.viewport_size().height, cx)
                 .unwrap_or_else(|| div().into_any_element())
         });
+        let copying = self.copying.take();
+        let mut kept = self.held_parts();
+        if copying && let (Some(first), Some(last)) = (kept.first().copied(), kept.last().copied()) {
+            kept.extend(first..last);
+        }
         let parts = column(
             chapter.heights.clone(),
             &chapter.scroll,
             chat_scale(self.text_size),
             make,
         )
-        // While a pick is dragged, its end goes to what comes into view.
-        .keeps(self.picked_parts(), self.picks.dragging());
+        .keeps(kept);
+        let copy = copying.then(|| {
+            let picks = self.picks.clone();
+            let copy = move |_, _: &mut Window, cx: &mut App| {
+                if let Some(text) = picks.text() {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                }
+            };
+            canvas(copy, |_, (), _, _| {}).absolute()
+        });
         div()
             .flex_1()
             .min_h_0()
@@ -507,6 +523,7 @@ impl BookPane {
                     .handle(&chapter.scroll),
             )
             .child(self.picks.over(chapter.scroll.clone()))
+            .children(copy)
             .into_any_element()
     }
 
@@ -794,9 +811,8 @@ impl Root {
         let Some(pane) = self.viewed_book() else {
             return;
         };
-        if let Some(text) = pane.picks.text() {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
-        }
+        pane.copying.set(true);
+        cx.notify();
         cx.stop_propagation();
     }
 

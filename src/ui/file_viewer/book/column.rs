@@ -10,7 +10,7 @@
 //! thread that draws the window, whenever the window's width changes.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -27,6 +27,9 @@ use super::{SIDE, TEXT_WIDTH, picture_width};
 /// The size of the text at a scale of 1, and how high a line is to it, as `markdown_view.rs` has them.
 const TEXT: f32 = 14.;
 const LINE: f32 = 1.625;
+/// So many times as far as the view is high from the top, the parts above it are laid out too ([`Heights::laid`]): more
+/// than a page of the bar goes.
+const NEAR: f64 = 2.;
 
 #[cfg(all(test, target_os = "linux"))]
 thread_local! {
@@ -157,6 +160,10 @@ pub(super) struct Heights {
     of: Vec<f32>,
     /// What they are the heights in.
     fit: Option<Fit>,
+    /// How wide the column was as they were laid out last: as `fit` has it, but for the room of the bar.
+    width: f32,
+    /// So many of the first ones are as they were laid out, and none is as told.
+    laid: usize,
     /// How far under the top of what scrolls the first part is: once those out of view above turn out higher or lower
     /// than was told, this is no longer 0, for what is in view not to move.
     top: f64,
@@ -164,6 +171,8 @@ pub(super) struct Heights {
     at: (usize, f32),
     /// The parts that were in view.
     shown: Range<usize>,
+    /// How far down the box was scrolled then.
+    scrolled: f64,
 }
 
 /// The parts in view.
@@ -174,6 +183,8 @@ struct Placed {
     top: f32,
     /// How far down the box is scrolled then.
     scrolled: f64,
+    /// Whether they are to be placed once more as the box rests.
+    again: bool,
 }
 
 impl Heights {
@@ -183,9 +194,12 @@ impl Heights {
             extents,
             of: Vec::new(),
             fit: None,
+            width: 0.,
+            laid: 0,
             top: 0.,
             at: (0, 0.),
             shown: 0..0,
+            scrolled: 0.,
         }
     }
 
@@ -198,10 +212,27 @@ impl Heights {
     /// How high they are together in `fit`.
     fn total(&self, fit: &Fit) -> f64 {
         if self.fit.is_some_and(|own| own.is(fit)) {
-            (self.top + self.sum(0..self.of.len())).max(0.)
+            let count = self.of.len();
+            let grown: f64 = (self.at.0..count).map(|part| f64::from(self.grown(part, fit))).sum();
+            (self.top + self.sum(0..count) + grown).max(0.)
         } else {
             self.extents.iter().map(|extent| f64::from(extent.height(fit))).sum()
         }
+    }
+
+    /// How much higher than it was laid out last the part `part` is in `fit`, which is as wide but for the room of the
+    /// bar: a picture, which is lower there. Were it told as high as it was, a chapter that fits with that room given up
+    /// alone would be told to fit without, and its bar come and go with each frame.
+    fn grown(&self, part: usize, fit: &Fit) -> f32 {
+        let extent = &self.extents[part];
+        if fit.width == self.width || !matches!(extent, Extent::Picture { .. }) {
+            return 0.;
+        }
+        let own = Fit {
+            width: self.width,
+            ..*fit
+        };
+        extent.height(fit) - extent.height(&own)
     }
 
     fn sum(&self, parts: Range<usize>) -> f64 {
@@ -210,12 +241,12 @@ impl Heights {
 
     /// The parts in a view `high` high of a box scrolled `scrolled` down. `measure` lays one out and tells how high it
     /// is: each in view, and those that `kept` has besides, given the ones in view.
-    fn place(
+    fn place<K: IntoIterator<Item = usize>>(
         &mut self,
         fit: Fit,
         scrolled: f64,
         high: f32,
-        kept: impl FnOnce(&Range<usize>) -> Range<usize>,
+        kept: impl FnOnce(&Range<usize>) -> K,
         mut measure: impl FnMut(usize) -> f32,
     ) -> Placed {
         let mut measured = |heights: &mut Self, part: usize| {
@@ -227,7 +258,18 @@ impl Heights {
             self.of = self.extents.iter().map(|extent| extent.height(&fit)).collect();
             self.fit = Some(fit);
             self.top = 0.;
+            self.laid = 0;
+        } else if fit.width != self.width {
+            for part in 0..self.of.len() {
+                let grown = self.grown(part, &fit);
+                self.of[part] += grown;
+                if part < self.at.0 {
+                    self.top -= f64::from(grown);
+                }
+            }
+            self.laid = 0;
         }
+        self.width = fit.width;
         let count = self.of.len();
         // As far as the bar goes, by a leap: that was told from parts not laid out yet, which a step does not pass over.
         let to_end = !anew
@@ -275,14 +317,23 @@ impl Heights {
             }
         }
         let shown = first..end;
-        let kept = kept(&shown);
-        for part in kept.start..kept.end.min(count) {
-            if !shown.contains(&part) {
+        for part in kept(&shown) {
+            if part < count && !shown.contains(&part) {
                 measured(self, part);
             }
         }
+        // Near the first, once nothing scrolls the box: a page of its bar, which stops where the box is put elsewhere on
+        // its way, goes from there with nothing left to turn out higher or lower than told.
+        let near = first > self.laid && scrolled < NEAR * f64::from(high);
+        let rests = near && !anew && (scrolled - self.scrolled).abs() < 0.01;
+        if rests {
+            for part in self.laid..first {
+                measured(self, part);
+            }
+            self.laid = first;
+        }
         let before = self.sum(0..first);
-        let scrolled = if anew || first == 0 || scrolled < f64::from(high) {
+        let scrolled = if anew || rests || first == 0 || scrolled < f64::from(high) {
             // Near the first, which is where the box starts.
             self.top = 0.;
             before - f64::from(top)
@@ -295,7 +346,13 @@ impl Heights {
         };
         self.at = (first, -top / self.of[first].max(1.));
         self.shown = shown.clone();
-        Placed { shown, top, scrolled }
+        self.scrolled = scrolled;
+        Placed {
+            shown,
+            top,
+            scrolled,
+            again: near && !rests,
+        }
     }
 
     /// The part at the top of the view of a box scrolled `scrolled` down, and where it is from there.
@@ -337,8 +394,7 @@ pub(super) fn column(
         heights,
         scroll: scroll.clone(),
         scale,
-        kept: None,
-        to_view: false,
+        kept: BTreeSet::new(),
         part: Box::new(part),
     }
 }
@@ -347,8 +403,7 @@ pub(super) struct Column {
     heights: Rc<RefCell<Heights>>,
     scroll: ScrollHandle,
     scale: f32,
-    kept: Option<Range<usize>>,
-    to_view: bool,
+    kept: BTreeSet<usize>,
     part: Box<MakePart>,
 }
 
@@ -359,11 +414,10 @@ pub(super) struct Made {
 }
 
 impl Column {
-    /// Lays `parts` out also while they are out of view, for what is picked of them to be known; and, `to_view`, those
-    /// between them and the ones in view.
-    pub(super) fn keeps(mut self, parts: Option<Range<usize>>, to_view: bool) -> Self {
+    /// Lays `parts` out also while they are out of view, for what is picked of them to be known; and with them the one
+    /// after those in view, which a pick at their end goes to.
+    pub(super) fn keeps(mut self, parts: BTreeSet<usize>) -> Self {
         self.kept = parts;
-        self.to_view = to_view;
         self
     }
 
@@ -438,10 +492,9 @@ impl Element for Column {
         let (view, offset) = (self.scroll.bounds(), self.scroll.offset());
         let fit = self.fit(bounds.size.width, window);
         let space = size(AvailableSpace::Definite(bounds.size.width), AvailableSpace::MinContent);
-        let kept = |shown: &Range<usize>| match &self.kept {
-            Some(kept) if self.to_view => kept.start.min(shown.start)..kept.end.max(shown.end),
-            Some(kept) => kept.clone(),
-            None => shown.clone(),
+        let kept = |shown: &Range<usize>| {
+            let next = Some(shown.end).filter(|next| !self.kept.is_empty() && !self.kept.contains(next));
+            self.kept.iter().copied().chain(next)
         };
         let mut parts = BTreeMap::new();
         let mut heights = self.heights.borrow_mut();
@@ -468,7 +521,7 @@ impl Element for Column {
         if moved {
             (self.scroll).set_offset(point(offset.x, px(-placed.scrolled as f32)));
         }
-        if moved || (heights.total(&fit) - f64::from(f32::from(bounds.size.height))).abs() > 1. {
+        if moved || placed.again || (heights.total(&fit) - f64::from(f32::from(bounds.size.height))).abs() > 1. {
             // Laid out again, as high as the parts turned out.
             window.request_animation_frame();
         }
