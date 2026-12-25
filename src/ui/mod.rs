@@ -2377,20 +2377,60 @@ enum Picture {
     Text(String),
 }
 
-/// The image of the file `bytes`: of a GIF, as far as it can be read ([`attachment::whole_gif`]).
-fn image_of(format: gpui::ImageFormat, bytes: Vec<u8>) -> gpui::Image {
-    let bytes = match format {
-        gpui::ImageFormat::Gif => attachment::whole_gif(bytes),
-        _ => bytes,
-    };
-    gpui::Image::from_bytes(format, bytes)
+/// The image of the file `bytes`, or why there is none.
+fn read_image(
+    format: gpui::ImageFormat,
+    bytes: Vec<u8>,
+    svg_renderer: gpui::SvgRenderer,
+) -> Result<Arc<gpui::RenderImage>, String> {
+    match format {
+        gpui::ImageFormat::Gif => read_gif(bytes),
+        _ => (gpui::Image::from_bytes(format, bytes).to_image_data(svg_renderer)).map_err(|error| error.to_string()),
+    }
+}
+
+/// How many errors in a row a GIF is read past. The next frame may be read after one (its data was not of its size), but
+/// where the file is cut short, or is no longer a GIF, the same error comes back for ever.
+const GIF_ERRORS: usize = 64;
+
+/// The frames of the GIF `bytes` that can be read, as gpui reads them; but gpui reads past every error, and so never
+/// comes to the end of a GIF gone wrong, and takes as much memory as a file says its picture is large.
+fn read_gif(bytes: Vec<u8>) -> Result<Arc<gpui::RenderImage>, String> {
+    use image::{AnimationDecoder as _, ImageDecoder as _};
+
+    let read = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes));
+    let mut gif = read.map_err(|error| error.to_string())?;
+    let mut limits = image::Limits::no_limits();
+    // Three pictures of 4 bytes a pixel: the frame, what it is drawn over, and the two together.
+    limits.max_alloc = Some(3 * 4 * attachment::MAX_THUMBNAIL_PIXELS);
+    gif.set_limits(limits).map_err(|error| error.to_string())?;
+    let mut frames = Vec::new();
+    let mut errors = 0;
+    for frame in gif.into_frames() {
+        match frame {
+            Ok(mut frame) => {
+                // gpui draws BGRA.
+                for pixel in frame.buffer_mut().chunks_exact_mut(4) {
+                    pixel.swap(0, 2);
+                }
+                frames.push(frame);
+                errors = 0;
+            }
+            Err(_) if errors == GIF_ERRORS => break,
+            Err(_) => errors += 1,
+        }
+    }
+    if frames.is_empty() {
+        return Err("GIF could not be decoded: all frames failed".into());
+    }
+    Ok(Arc::new(gpui::RenderImage::new(frames)))
 }
 
 /// The image `key` of type `mime` decoded, or that it cannot be shown, as [`Root::media_done`] keeps it.
 fn decoded(key: &str, mime: &str, bytes: Vec<u8>, svg_renderer: gpui::SvgRenderer) -> (String, MediaEntry) {
     let entry = match gpui::ImageFormat::from_mime_type(mime) {
         None => MediaEntry::Unsupported(mime.to_owned()),
-        Some(format) => match image_of(format, bytes).to_image_data(svg_renderer) {
+        Some(format) => match read_image(format, bytes, svg_renderer) {
             Ok(image) => MediaEntry::Loaded(image),
             Err(e) => {
                 eprintln!("画像をデコードできませんでした（{key}）: {e}");
@@ -8941,7 +8981,12 @@ impl Root {
     fn step_viewer(&mut self, by: isize, cx: &mut Context<Self>) {
         if let Some(viewer) = self.detail_mut().and_then(|d| d.viewer.as_mut()) {
             let len = viewer.paths.len() as isize;
-            viewer.index = (viewer.index as isize + by).rem_euclid(len.max(1)) as usize;
+            let index = (viewer.index as isize + by).rem_euclid(len.max(1)) as usize;
+            if index != viewer.index {
+                // The keys are not for the image it was at, while the next one is read.
+                viewer.playback = Default::default();
+            }
+            viewer.index = index;
             viewer.actual = false;
         }
         self.read_viewed_image(cx);
@@ -9420,7 +9465,7 @@ fn decode_thumbnail(
             let as_wide = gpui::SvgSize::Size(gpui::size(edge, edge));
             renderer.render_parsed(&svg, as_wide).ok()?
         }
-        gpui::ImageFormat::Gif => decode(attachment::first_gif_frame(bytes)?).0?,
+        gpui::ImageFormat::Gif => read_gif(attachment::first_gif_frame(bytes)?).ok()?,
         _ => {
             let (decoded, file) = decode(std::mem::take(bytes));
             *bytes = file;

@@ -41,6 +41,8 @@ impl Global for LastInput {}
 /// first, which all it holds is in.
 pub(super) fn watch_input<E: InteractiveElement>(root: E) -> E {
     root.capture_any_mouse_down(|_, _, cx| {
+        #[cfg(feature = "canary")]
+        cx.set_global(Brought::default());
         cx.set_global(LastInput::Pointer);
         egpui::focus::note_mouse_down(cx);
     })
@@ -76,9 +78,10 @@ pub(super) fn focus_visible(focus: &FocusHandle, window: &Window, cx: &App) -> b
     focus.is_focused(window) && by_keyboard(cx)
 }
 
-/// What had the focus as the last key went down, and whether a key had brought it there. [`focus_visible`] cannot tell
-/// once another key was pressed with the focus where the pointer had left it.
+/// What had the focus as the last key went down, and whether a key had brought it there: none once the pointer is used
+/// again. [`focus_visible`] cannot tell once another key was pressed with the focus where the pointer had left it.
 #[cfg(feature = "canary")]
+#[derive(Default)]
 struct Brought {
     focus: Option<gpui::WeakFocusHandle>,
     by_keys: bool,

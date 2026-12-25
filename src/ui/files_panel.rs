@@ -536,7 +536,7 @@ impl Root {
                 }
                 Picture::Svg(bytes) => (ImageFormat::Svg, bytes),
             };
-            match super::image_of(format, bytes).to_image_data(svg) {
+            match super::read_image(format, bytes, svg) {
                 Ok(image) => PreviewImage::Ready(image),
                 Err(error) => PreviewImage::Failed(format!("画像をデコードできませんでした。{error}")),
             }
@@ -1966,14 +1966,17 @@ fn picture_box() -> gpui::Div {
 }
 
 /// gasho-web's ground of a picture, which shows what of it is transparent (`repeating-conic-gradient(#ffffff0d 0% 25%,
-/// transparent 0% 50%)` in squares of 16px): squares of 8px, every other one white at 5%. In one quad, as the panel is
-/// drawn again for each frame of an image that moves.
+/// transparent 0% 50%)` in squares of 16px): squares of 8px, every other one white at 5%, the first at its top left. In
+/// one quad, as the panel is drawn again for each frame of an image that moves.
 fn checkerboard() -> impl IntoElement {
     canvas(
         |_, _, _| (),
         |bounds, (), window, _| {
-            let squares = gpui::checkerboard(rgba(0xffffff0d), 8. * window.scale_factor());
-            window.paint_quad(gpui::fill(bounds, squares));
+            const CELL: f32 = 8.;
+            let squares = gpui::checkerboard(rgba(0xffffff0d), CELL * window.scale_factor());
+            // gpui leaves the first square out: it is one to the left, which the box cuts.
+            let from = gpui::point(bounds.left() - px(CELL), bounds.top());
+            window.paint_quad(gpui::fill(Bounds::from_corners(from, bounds.bottom_right()), squares));
         },
     )
     .absolute()

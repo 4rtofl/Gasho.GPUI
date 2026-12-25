@@ -494,79 +494,37 @@ fn tiff_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
 
 /// The first frame of a GIF, as a GIF of its own; `None` of one cut short or with no frame.
 pub fn first_gif_frame(bytes: &[u8]) -> Option<Vec<u8>> {
-    let mut at = first_gif_block(bytes)?;
-    loop {
-        let end = after_gif_block(bytes, at)?;
-        if bytes[at] == GIF_PICTURE {
-            let mut frame = bytes.get(..end)?.to_vec();
-            frame.push(GIF_END);
-            return Some(frame);
+    // How long the colour table is that a field of flags tells of.
+    let colours = |flags: u8| {
+        if flags & 0x80 == 0 {
+            0
+        } else {
+            3usize << ((flags & 7) + 1)
         }
-        at = end;
-    }
-}
-
-/// A GIF as far as it can be read: one cut short, or that goes wrong between two frames, ends after its last whole
-/// block. gpui's decoder passes over an error and asks for the next frame, and is given the same error for ever there.
-pub fn whole_gif(mut bytes: Vec<u8>) -> Vec<u8> {
-    let Some(mut at) = first_gif_block(&bytes) else {
-        return bytes;
     };
-    while let Some(end) = after_gif_block(&bytes, at) {
-        at = end;
-    }
-    if bytes.get(at) != Some(&GIF_END) {
-        bytes.truncate(at);
-        bytes.push(GIF_END);
-    }
-    bytes
-}
-
-/// What a block of a GIF starts with: an extension, a picture, and the end of them all.
-const GIF_EXTENSION: u8 = 0x21;
-const GIF_PICTURE: u8 = 0x2c;
-const GIF_END: u8 = 0x3b;
-
-/// Where the blocks of a GIF start: after its head and its colours.
-fn first_gif_block(bytes: &[u8]) -> Option<usize> {
-    Some(13 + gif_colours(*bytes.get(10)?))
-}
-
-/// How long the colour table is that a field of flags of a GIF tells of.
-fn gif_colours(flags: u8) -> usize {
-    if flags & 0x80 == 0 {
-        0
-    } else {
-        3usize << ((flags & 7) + 1)
-    }
-}
-
-/// Where the extension or the picture at `at` of a GIF ends; `None` where neither is, whole and as the `gif` crate takes
-/// it.
-fn after_gif_block(bytes: &[u8], at: usize) -> Option<usize> {
-    let mut at = match *bytes.get(at)? {
-        // Its label, then its data. What tells how the next picture is shown (0xf9) is 4 bytes long.
-        GIF_EXTENSION => match *bytes.get(at + 1)? {
-            0xf9 if (bytes.get(at + 2), bytes.get(at + 7)) != (Some(&4), Some(&0)) => return None,
-            0x01 | 0xf9 | 0xfe | 0xff => at + 2,
-            _ => return None,
-        },
-        // Where it goes, its colours, how many bits its codes start with, then its data.
-        GIF_PICTURE => {
-            let bits = at + 10 + gif_colours(*bytes.get(at + 9)?);
-            if !(1..=11).contains(bytes.get(bits)?) {
-                return None;
+    // Where the blocks of data at `at` end: each its length and as many bytes, an empty one last.
+    let after_data = |mut at: usize| {
+        loop {
+            let length = usize::from(*bytes.get(at)?);
+            at += 1 + length;
+            if length == 0 {
+                return Some(at);
             }
-            bits + 1
         }
-        _ => return None,
     };
-    // The data is in blocks, each its length and as many bytes, an empty one last.
+    let mut at = 13 + colours(*bytes.get(10)?);
     loop {
-        let length = usize::from(*bytes.get(at)?);
-        at += 1 + length;
-        if length == 0 {
-            return Some(at);
+        match *bytes.get(at)? {
+            // An extension: its label, then its data.
+            0x21 => at = after_data(at + 2)?,
+            // The picture: where it goes, its colours, how its codes are written, then its data.
+            0x2c => {
+                let end = after_data(at + 10 + colours(*bytes.get(at + 9)?) + 1)?;
+                let mut frame = bytes.get(..end)?.to_vec();
+                frame.push(0x3b);
+                return Some(frame);
+            }
+            _ => return None,
         }
     }
 }

@@ -402,8 +402,9 @@ pub(super) fn over_the_images(draw: impl Fn() -> AnyElement + 'static, layer: Op
                     // The layer gives it the width it was laid out in, rounded.
                     .flex_none()
                     .whitespace_nowrap()
-                    // Pressed, it does not open the image under it.
-                    .block_mouse_except_scroll()
+                    // Pressed, it does not open the image under it. It keeps the mouse from nothing else, as
+                    // [`play_button`] does not.
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(draw())
                     .into_any_element()
             };

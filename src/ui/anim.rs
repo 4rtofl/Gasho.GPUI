@@ -270,6 +270,17 @@ struct Slot {
     at: At,
 }
 
+/// A part as its layer draws it ([`Slots::shown`]).
+struct Shown {
+    motion: Motion,
+    /// Where it was laid out.
+    bounds: Bounds<Pixels>,
+    /// What it is cut to, for the pointer.
+    clip: Bounds<Pixels>,
+    /// What it is cut to, as it is drawn.
+    drawn: Bounds<Pixels>,
+}
+
 /// The parts that move in a cached view, where the view laid them out, for its [`Layer`] to draw them, and how much of
 /// the view's end is under a part that takes the pointer there ([`Slots::end_under`]).
 #[derive(Clone, Default)]
@@ -294,9 +305,8 @@ impl Slots {
         self.0.borrow().iter().any(|slot| slot.motion.animation.is_none())
     }
 
-    /// The parts laid out where they can be seen in `view`, where they were laid out, and the bounds they are cut to:
-    /// for the pointer, and as they are drawn.
-    fn shown(&self, view: Bounds<Pixels>) -> Vec<(Motion, Bounds<Pixels>, Bounds<Pixels>, Bounds<Pixels>)> {
+    /// The parts laid out where they can be seen in `view`.
+    fn shown(&self, view: Bounds<Pixels>) -> Vec<Shown> {
         let end = view.bottom() - self.1.get();
         self.0
             .borrow()
@@ -308,7 +318,12 @@ impl Slots {
                 if slot.motion.animation.is_none() && (clip.bottom() - end).abs() < px(0.5) {
                     drawn.size.height = view.bottom() - clip.top();
                 }
-                (bounds.intersects(&drawn)).then(|| (slot.motion.clone(), bounds, clip, drawn))
+                bounds.intersects(&drawn).then(|| Shown {
+                    motion: slot.motion.clone(),
+                    bounds,
+                    clip,
+                    drawn,
+                })
             })
             .collect()
     }
@@ -398,13 +413,13 @@ impl Render for Layer {
                 slots
                     .shown(view)
                     .into_iter()
-                    .map(|(motion, bounds, clip, drawn)| {
-                        let mut part = motion.into_any_element();
-                        window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
-                            part.layout_as_root(bounds.size.into(), window, cx);
-                            part.prepaint_at(bounds.origin, window, cx);
+                    .map(|shown| {
+                        let mut part = shown.motion.into_any_element();
+                        window.with_content_mask(Some(ContentMask { bounds: shown.clip }), |window| {
+                            part.layout_as_root(shown.bounds.size.into(), window, cx);
+                            part.prepaint_at(shown.bounds.origin, window, cx);
                         });
-                        (part, drawn)
+                        (part, shown.drawn)
                     })
                     .collect::<Vec<_>>()
             },
@@ -837,8 +852,11 @@ mod tests {
         laid_out(&slots, "not-laid-out", None);
         let shown = slots.shown(view);
         assert_eq!(shown.len(), 1);
-        assert_eq!(shown[0].0.id, ElementId::from("laid-out"));
-        assert_eq!((shown[0].1, shown[0].2, shown[0].3), (spot(20.), view, view));
+        assert_eq!(shown[0].motion.id, ElementId::from("laid-out"));
+        assert_eq!(
+            (shown[0].bounds, shown[0].clip, shown[0].drawn),
+            (spot(20.), view, view)
+        );
 
         // A cached view drawn from its last frame lays nothing out again: the layer goes on drawing what it laid out.
         assert_eq!(slots.shown(view).len(), 1);
