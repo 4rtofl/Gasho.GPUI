@@ -31,11 +31,12 @@ use super::super::plugin_view::list::{Shown, open_session_key};
 use super::super::session_tabs::{Unread, agent_mark, other_account, session_status_dot};
 use super::super::sortable::previewed;
 use super::super::tab_stops::{BUTTON_KEYS, KeyedExt, act};
-use super::super::theme::{MUTED_FG, RADIUS_LG, SKY_400, SUBTLE_FG, rgb, status_dot};
+use super::super::theme::{MUTED_FG, RADIUS_LG, SKY_400, SUBTLE_FG, StatusDot, rgb, status_dot};
 use super::super::{LaunchPlacement, Live, Root, Route, Screen, tooltip, touch, trial};
 use super::sorting::{GroupDrop, SortList, group_drop, heading_id, items_by_group, with_rows};
 use super::{
-    Look, SidebarLook, count, heading, item_row, lit_icon, section_button, slot, sortable, title_bar, title_frame,
+    FAILED, Look, SidebarLook, count, heading, item_row, lit_icon, row_count, section_button, slot, sortable,
+    title_bar, title_frame,
 };
 
 /// The sessions of `category` that show: folded, the one open alone (where the person is).
@@ -440,7 +441,7 @@ fn menu_of(session: &SessionRef) -> Menu {
 }
 
 /// The row of `session`: its dot, its name over the line the plugin's list has for it, its agent, its account and what it
-/// runs in the background, and whether it is offline or waits for an answer.
+/// runs in the background, and whether it is offline, waits for an answer or was stopped by an error.
 fn session_row(
     machine: &MachineInfo,
     session: &SessionInfo,
@@ -460,12 +461,17 @@ fn session_row(
     let background = if machine.connected { session.background.len() } else { 0 };
     let account = other_account(machine, session).map(account_name);
     let agent = marks.then(|| agent_mark("agent", session.agent())).flatten();
+    let dot = session_status_dot(machine, session, unread);
     let badge = if !machine.connected {
-        Some(count("オフライン").into_any_element())
+        Some(count("オフライン"))
     } else if session.status == SessionStatus::Waiting {
         let selector = format!("session-waits-{id}");
         let waits = div().flex_none().debug_selector(move || selector);
         Some(waits.child(count("確認")).into_any_element())
+    } else if dot == StatusDot::Failed {
+        let selector = format!("session-failed-{id}");
+        let failed = div().flex_none().debug_selector(move || selector);
+        Some(failed.child(row_count(FAILED)).into_any_element())
     } else {
         None
     };
@@ -508,7 +514,7 @@ fn session_row(
         .when(description.is_some(), |b| b.py_1().min_h(px(44.)))
         .child(slot(status_dot(
             SharedString::from(format!("session-ping-{}", listed.key)),
-            session_status_dot(machine, session, unread),
+            dot,
             10.,
             look.over,
         )))
