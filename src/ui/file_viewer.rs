@@ -543,6 +543,7 @@ impl Root {
                 if opens
                     && matches!(&this.panel, SidePanel::File { path: shown } if *shown == path)
                     && !this.keys_owned()
+                    && this.panel_file_input().is_none()
                     && this
                         .detail_ref()
                         .is_some_and(|detail| !detail.viewing() && detail.file_viewing.written == written)

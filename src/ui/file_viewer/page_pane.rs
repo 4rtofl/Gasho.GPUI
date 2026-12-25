@@ -81,7 +81,7 @@ pub(super) struct PagePane {
     pages: Option<Pages>,
     drawing: Option<Drawing>,
     drawn: Vec<(Part, Arc<RenderImage>)>,
-    /// The pages that could not be drawn, at which scale the last time, and why.
+    /// The pages that could not be drawn, at which scale, and why.
     failed: Vec<(usize, f32, &'static str)>,
     waits: Vec<Wait>,
     /// Whether the last swipe on a trackpad zooms, and when it last did or scrolled.
@@ -715,10 +715,7 @@ impl Root {
             Ok(image) => pane.drawn.push((part, image)),
             // It went out of view.
             Err(Failure::Stopped) => {}
-            Err(failure) => {
-                pane.failed.retain(|(page, ..)| *page != part.page);
-                pane.failed.push((part.page, part.scale, why_not(&failure)));
-            }
+            Err(failure) => pane.failed.push((part.page, part.scale, why_not(&failure))),
         }
         self.draw_viewed_pages(cx);
         cx.notify();
