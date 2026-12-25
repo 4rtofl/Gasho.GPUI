@@ -211,10 +211,13 @@ impl PluginView {
         }
     }
 
-    /// `session` took a message of its box: its part is told.
-    fn message_taken(&mut self, session: &SessionRef, cx: &mut Context<Self>) {
+    /// The session of its conversation `from` took a message of its box: its part is told, unless it shows another by now.
+    fn message_taken(&mut self, from: &Sender, cx: &mut Context<Self>) {
+        if from.among(&mut self.kept.talk.borrow_mut()).is_none() {
+            return;
+        }
         let Some(tree) = self.tree.clone() else { return };
-        let talk = tree.talk().filter(|talk| talk.session == *session);
+        let talk = tree.talk().filter(|talk| talk.session == from.session);
         let Some(id) = talk.and_then(|talk| talk.input) else {
             return;
         };
@@ -754,7 +757,7 @@ impl Root {
             Some(view) => view.update(cx, |view, cx| {
                 let why = view.message_said(&sent.from, sent.message.as_ref(), result, cx);
                 if result.ok && sent.message.is_some() {
-                    view.message_taken(&sent.from.session, cx);
+                    view.message_taken(&sent.from, cx);
                 }
                 why
             }),
