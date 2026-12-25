@@ -12,7 +12,7 @@ use gpui::{
 use serde_json::{Value, json};
 
 use super::super::parts::window_for_test;
-use super::super::tab_stops::session_tests::{at, hub, press_and_let_go, redraw as redraw_once, tab_to};
+use super::super::tab_stops::session_tests::{at, hub as connected, press_and_let_go, redraw as redraw_once, tab_to};
 use super::super::tests::root_for_test;
 use super::super::ws;
 use super::cards::Card;
@@ -48,7 +48,8 @@ fn with_card() -> Value {
     reply(&format!("作りました。\n\n[html:{TICKET}]\n\n見てください。"))
 }
 
-/// A window on the session s1, whose conversation is `entries`; its working server says it draws HTML, or not.
+/// A window on the session s1, whose conversation is `entries`; its working server says it draws HTML, or not. It is not
+/// seen, for nothing to be asked for, until there is a [`hub`] to hear it.
 fn window(app: &mut TestAppContext, entries: Value, draws: bool) -> (Entity<Root>, &mut VisualTestContext) {
     let (root, cx) = window_for_test(app, move |cx| {
         let mut root = root_for_test("m1", "s1", cx);
@@ -61,12 +62,20 @@ fn window(app: &mut TestAppContext, entries: Value, draws: bool) -> (Entity<Root
         transcript.loaded = true;
         transcript.entries = serde_json::from_value(entries).unwrap();
         transcript.revision += 1;
+        root.html.window_hidden = true;
         root
     });
     cx.update(|window, _| window.activate_window());
     cx.simulate_resize(size(px(1400.), px(900.)));
     redraw(&root, cx);
     (root, cx)
+}
+
+/// The next message of `kinds` the window sends to gasho-hub, from when it is seen.
+fn hub(root: &Entity<Root>, cx: &mut VisualTestContext, kinds: &'static [&'static str]) -> impl Fn() -> Value + use<> {
+    let next = connected(root, cx, kinds);
+    root.update(cx, |root, cx| root.html_window_changed(true, 1., cx));
+    next
 }
 
 fn machine(draws: bool, connected: bool) -> Value {
