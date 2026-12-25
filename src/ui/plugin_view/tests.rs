@@ -719,13 +719,17 @@ fn the_viewer_does_not_open_by_itself_over_a_view_in_use(app: &mut TestAppContex
     draws(&root, &wire, tree("q", &[field("f")]), cx);
     place(&root, &view, cx);
     for typed in [true, false] {
-        root.update(cx, |root, cx| {
-            root.close_panel(cx);
-            pressed(root, &hub, cx);
-            if typed {
-                let input = view.read(cx).fields()[0].clone();
-                input.update(cx, |input, cx| input.set_text("書きかけ", cx));
-            }
+        cx.update(|window, cx| {
+            root.update(cx, |root, cx| {
+                root.close_panel(cx);
+                pressed(root, &hub, cx);
+                if typed {
+                    let input = view.read(cx).fields()[0].clone();
+                    input.update(cx, |input, cx| {
+                        input.replace_text_in_range(None, "書きかけ", window, cx)
+                    });
+                }
+            });
         });
         redraw(&root, cx);
         assert_eq!(cx.debug_bounds("file-viewer").is_none(), typed, "typed: {typed}");

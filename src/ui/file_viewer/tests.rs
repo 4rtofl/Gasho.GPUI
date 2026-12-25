@@ -480,12 +480,13 @@ mod window {
 
     use gasho_gpui::state::{MachineInfo, TranscriptBlock, TranscriptEntry, TranscriptRole};
     use gpui::{
-        Entity, Modifiers, MouseButton, MouseDownEvent, Pixels, ScrollDelta, ScrollEvent, TestAppContext,
-        VisualTestContext, Window, point, px, size,
+        AppContext as _, Entity, EntityInputHandler as _, ExternalPaths, FileDropEvent, Modifiers, MouseButton,
+        MouseDownEvent, Pixels, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, Window, point, px, size,
     };
     use serde_json::json;
 
     use super::super::super::focus_ring::focus_visible;
+    use super::super::super::input::TextInput;
     use super::super::super::parts::{painted_boxes, window_for_test};
     use super::super::super::tab_stops::session_tests::{at, press_and_let_go, session, settle, tab, tab_until};
     use super::super::super::test_hub::{Reply, Server};
@@ -912,7 +913,7 @@ mod window {
         };
         tab(&root, cx, false);
         assert!(ringed(cx), "come to by Tab");
-        click(&root, cx, "file-viewer-wrap");
+        click(&root, cx, "file-wrap");
         settle(&root, cx);
         assert_eq!(at(&root, cx), "viewer:wrap");
         assert!(!ringed(cx), "pressed by the mouse");
@@ -1273,6 +1274,29 @@ mod window {
             assert!(drawn(cx, "file-viewer"), "let go of: {heard}");
             close(&root, cx);
         }
+    }
+
+    // Gone out of the window, they are heard of no more, and the button that drags them is not its own.
+    #[test]
+    fn a_file_pressed_in_the_panel_opens_once_the_files_dragged_over_the_window_are_gone() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        cx.simulate_event(FileDropEvent::Entered {
+            position: point(px(700.), px(450.)),
+            paths: ExternalPaths::default(),
+        });
+        pressed_in_panel(&root, cx, "a.zip");
+        cx.executor().advance_clock(Duration::from_secs(1));
+        redraw(&root, cx);
+        assert!(
+            !drawn(cx, "file-viewer"),
+            "it would keep from them where they are let go of"
+        );
+        cx.simulate_event(FileDropEvent::Exited);
+        cx.executor().advance_clock(Duration::from_secs(1));
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer"));
     }
 
     // Gone back to, or once its session is opened again, the file is asked for by the panel alone.
@@ -1870,26 +1894,34 @@ mod window {
     #[test]
     fn a_file_of_the_panel_does_not_open_over_what_the_person_went_on_to() {
         let hub = hub(&[("a.zip", "PK")]);
-        for typed in [true, false] {
+        for to in ["the message box", "a field in a reply", "the filter"] {
             let mut app = TestAppContext::single();
             let (root, cx) = window(&mut app, &hub, no_text);
             let file = json!({"path": "a.zip", "size": 4, "mtime": 1, "binary": true, "writable": true});
-            root.update(cx, |root, cx| {
-                root.open_file("a.zip".into(), cx);
-                root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
-                if typed {
-                    root.set_value(INPUT, "書きかけ", cx);
-                } else {
-                    root.sidebar.filter_open = true;
-                }
-                cx.notify();
+            cx.update(|window, cx| {
+                root.update(cx, |root, cx| {
+                    root.open_file("a.zip".into(), cx);
+                    root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+                    let field = match to {
+                        "the message box" => Some(root.inputs[INPUT].clone()),
+                        // As the search box of a table, which the window has no list of.
+                        "a field in a reply" => Some(cx.new(|cx| TextInput::new(false, "", "", cx))),
+                        _ => {
+                            root.sidebar.filter_open = true;
+                            None
+                        }
+                    };
+                    if let Some(field) = field {
+                        field.update(cx, |field, cx| {
+                            field.replace_text_in_range(None, "書きかけ", window, cx)
+                        });
+                    }
+                    cx.notify();
+                });
             });
             redraw(&root, cx);
-            assert!(!drawn(cx, "file-viewer"), "typed: {typed}");
-            assert!(
-                drawn(cx, "panel-file-viewer"),
-                "typed: {typed}: the panel has the way to it"
-            );
+            assert!(!drawn(cx, "file-viewer"), "{to}");
+            assert!(drawn(cx, "panel-file-viewer"), "{to}: the panel has the way to it");
         }
     }
 
