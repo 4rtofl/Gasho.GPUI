@@ -1000,6 +1000,8 @@ fn taking(role: &Role, takes: Option<&Candidate>, drawn: &Drawn) -> Div {
         return div()
             .debug_selector(move || id)
             .min_w_0()
+            // As high as a model's name.
+            .h(px(20.))
             .flex()
             .items_center()
             .gap_2()
@@ -1346,7 +1348,7 @@ fn candidate_row(
                 .flex()
                 .flex_col()
                 .child(line().child(name.flex_1()).child(steps).child(remove))
-                .child(line().child(note).child(effort)),
+                .child(line().items_start().child(note).child(effort)),
         )
     };
     let (rest, over) = if lifted {
