@@ -116,6 +116,32 @@ enum DeviceReply {
     Revoked(String),
 }
 
+/// What is said of a device gasho-hub does not have any more, over the screen: with it gone, its dialog has nothing left
+/// to do. The band has a button that reads the list again ([`Root::read_devices_again`]).
+pub(super) const DEVICE_GONE: &str = "端末が見つかりません。ほかの画面で登録を取り消したかもしれません。";
+
+/// Why gasho-hub did not do what was asked of the devices.
+#[derive(Debug, PartialEq, Eq)]
+enum Refusal {
+    /// The device to rename or to revoke is not registered any more.
+    Gone,
+    Said(String),
+}
+
+impl From<&str> for Refusal {
+    fn from(said: &str) -> Self {
+        Self::Said(said.into())
+    }
+}
+
+/// The refusal `error` is, of a request that names a device or not.
+fn refusal(names_device: bool, error: hub::Error) -> Refusal {
+    match error {
+        hub::Error::NotFound(_) if names_device => Refusal::Gone,
+        error => Refusal::Said(error.to_string()),
+    }
+}
+
 pub(super) struct Devices {
     /// The devices registered, as gasho-hub listed them.
     rows: Option<Vec<DeviceInfo>>,
@@ -275,6 +301,7 @@ impl Root {
             request,
             DeviceRequest::Pairing | DeviceRequest::Rename { .. } | DeviceRequest::Revoke(_)
         );
+        let names_device = matches!(request, DeviceRequest::Rename { .. } | DeviceRequest::Revoke(_));
         let server = live.connected.server.clone();
         let device = live.connected.device.clone();
         let agent = self.agent.clone();
@@ -297,7 +324,7 @@ impl Root {
             let result = work.await;
             this.update(cx, |this, cx| {
                 this.devices.http = None;
-                this.device_answered(in_dialog, result.map_err(|error| error.to_string()), cx);
+                this.device_answered(in_dialog, result.map_err(|error| refusal(names_device, error)), cx);
             })
             .ok();
         });
@@ -306,8 +333,9 @@ impl Root {
         true
     }
 
-    /// What gasho-hub answered: a change closes its dialog and shows in the list, a refusal stays in the dialog.
-    fn device_answered(&mut self, in_dialog: bool, result: Result<DeviceReply, String>, cx: &mut Context<Self>) {
+    /// What gasho-hub answered: a change closes its dialog and shows in the list, a refusal stays in the dialog, unless
+    /// the device is gone.
+    fn device_answered(&mut self, in_dialog: bool, result: Result<DeviceReply, Refusal>, cx: &mut Context<Self>) {
         let changed = matches!(result, Ok(DeviceReply::Renamed { .. } | DeviceReply::Revoked(_)));
         if std::mem::take(&mut self.devices.reload) || changed {
             self.devices_reload(cx);
@@ -327,8 +355,12 @@ impl Root {
                 }
                 self.close_device_dialog();
             }
-            Err(error) if in_dialog && register::open_in(&self.screen) => self.code_issued(Err(error)),
-            Err(error) => match self.device_dialog().filter(|_| in_dialog) {
+            Err(Refusal::Gone) => {
+                self.close_device_dialog();
+                self.notice = Some(DEVICE_GONE.into());
+            }
+            Err(Refusal::Said(error)) if in_dialog && register::open_in(&self.screen) => self.code_issued(Err(error)),
+            Err(Refusal::Said(error)) => match self.device_dialog().filter(|_| in_dialog) {
                 Some(dialog) => {
                     dialog.busy = false;
                     dialog.error = Some(error.into());
@@ -337,6 +369,17 @@ impl Root {
                 None if in_dialog => self.notice = Some(error.into()),
                 None => self.devices.error = Some(error),
             },
+        }
+        cx.notify();
+    }
+
+    /// 「一覧を読み込み直す」 of the band [`DEVICE_GONE`]: the devices' screen, its list read again.
+    pub(super) fn read_devices_again(&mut self, cx: &mut Context<Self>) {
+        self.notice = None;
+        if self.devices_open() {
+            self.devices_reload(cx);
+        } else {
+            self.go(Route::Devices, cx);
         }
         cx.notify();
     }

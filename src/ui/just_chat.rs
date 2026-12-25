@@ -292,10 +292,18 @@ fn machine_problem(live: &Live, machine: &MachineInfo) -> Option<String> {
             "{name} の gasho-daemon はチャットを起動できません。gasho-daemon を更新してください。"
         ))
     } else if source_problem(live, machine).is_some() {
-        Some(format!("{name} で Just Chat の daemon の部分が動いていません。"))
+        Some(format!("{name} で Just Chat が動いていません。"))
     } else {
         None
     }
+}
+
+/// What the band above the Chat page says while Just Chat does not run on the working server new chats start on, though
+/// that one is connected and could start them: the first screen then does not say it too.
+pub(super) fn stopped(live: &Live) -> Option<String> {
+    let machine = (live.route == Route::JustChat).then(|| live_chat_machine(live))??;
+    (machine.connected && can_start(machine) && source_problem(live, machine).is_some())
+        .then(|| machine_problem(live, machine))?
 }
 
 /// Why the working server cannot start a chat of `agent`, as gasho-web's Just Chat says it after the button's name

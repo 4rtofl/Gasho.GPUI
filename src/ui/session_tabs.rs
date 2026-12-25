@@ -37,7 +37,7 @@ use gasho_gpui::state::{
     SessionInfo, SessionRepo, SessionStatus, agent_name, agent_of, display_name,
 };
 use gasho_gpui::usage::{now_ms, relative_time};
-use gasho_gpui::worktree::{self, basename, shown_status};
+use gasho_gpui::worktree::{self, WorktreeEntry, basename, shown_status};
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Context, Div, FocusHandle, FontWeight, MouseButton, MouseDownEvent,
     Pixels, Point, ScrollEvent, ScrollHandle, SharedString, Size, Stateful, Window, canvas, deferred, div, point,
@@ -622,9 +622,12 @@ pub(super) fn pings(machine: &MachineInfo, session: &SessionInfo) -> bool {
 }
 
 /// A session's dot, or a bell in its place while it has a notification not read yet (gasho-web's `sessionDot`). The
-/// bell shows also while its working server is offline: what was not read stays so.
+/// bell shows also while its working server is offline: what was not read stays so. One an error stopped has the mark
+/// of an error, before either.
 pub(super) fn session_status_dot(machine: &MachineInfo, session: &SessionInfo, unread: &Unread) -> StatusDot {
-    if unread.has(&machine.id, &session.session_id) {
+    if unread.machines.stopped_by_error(machine, session) {
+        StatusDot::Failed
+    } else if unread.has(&machine.id, &session.session_id) {
         StatusDot::Bell
     } else {
         StatusDot::Dot {
@@ -645,15 +648,22 @@ pub(super) fn unread_notified(machines: &Machines) -> impl Iterator<Item = (&str
 }
 
 /// The sessions with a notification not read yet of a kind the home shows, under their own id or one they had before
-/// /clear (gasho-web's `unreadSessions`): their dots show a bell.
+/// /clear (gasho-web's `unreadSessions`): their dots show a bell. With the machines, which tell of those an error
+/// stopped.
 #[derive(Debug)]
-pub(super) struct Unread<'a>(HashSet<(&'a str, &'a str)>);
+pub(super) struct Unread<'a> {
+    sessions: HashSet<(&'a str, &'a str)>,
+    machines: &'a Machines,
+}
 
 impl<'a> Unread<'a> {
     pub(super) fn of(machines: &'a Machines) -> Self {
         let notified: HashSet<(&str, &str)> = unread_notified(machines).collect();
         if notified.is_empty() {
-            return Self(notified);
+            return Self {
+                sessions: notified,
+                machines,
+            };
         }
         let sessions = machines.list.iter().flat_map(|m| {
             let notified = &notified;
@@ -666,12 +676,23 @@ impl<'a> Unread<'a> {
                 })
                 .map(move |s| (m.id.as_str(), s.session_id.as_str()))
         });
-        Self(sessions.collect())
+        Self {
+            sessions: sessions.collect(),
+            machines,
+        }
+    }
+
+    /// Whether an error stopped one of the worktree's sessions, as [`Machines::stopped_by_error`] tells it of a session.
+    pub(super) fn stopped_in(&self, entry: &WorktreeEntry) -> bool {
+        entry.connected
+            && entry.sessions.iter().any(|s| {
+                s.status == SessionStatus::Idle && self.machines.last_turn_failed(&entry.machine_id, &s.session_id)
+            })
     }
 
     /// Whether the session `session_id` of `machine` has one.
     pub(super) fn has(&self, machine: &str, session_id: &str) -> bool {
-        self.0.contains(&(machine, session_id))
+        self.sessions.contains(&(machine, session_id))
     }
 }
 
@@ -1833,7 +1854,7 @@ pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context
                                 ))
                             })
                             .when(!narrow, |b| {
-                                b.child(status_badge("header-ping", machine, session, over))
+                                b.child(status_badge("header-ping", &live.machines, machine, session, over))
                             }),
                     )
                 }),
@@ -1851,7 +1872,13 @@ pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context
 
 /// The state of the session (gasho-web's `SessionState`): its `StatusBadge`, or "オフライン" while its working server is
 /// not connected.
-pub(super) fn status_badge(id: &'static str, machine: &MachineInfo, session: &SessionInfo, over: &Slots) -> AnyElement {
+pub(super) fn status_badge(
+    id: &'static str,
+    machines: &Machines,
+    machine: &MachineInfo,
+    session: &SessionInfo,
+    over: &Slots,
+) -> AnyElement {
     if !machine.connected {
         return div()
             .flex_none()
@@ -1861,7 +1888,7 @@ pub(super) fn status_badge(id: &'static str, machine: &MachineInfo, session: &Se
             .child("オフライン")
             .into_any_element();
     }
-    badge::status_badge(id, session, over)
+    badge::status_badge(id, session, machines.stopped_by_error(machine, session), over)
 }
 
 /// What the session is in, under its name (gasho-web's line of the header): why it waits, its repositories, or its

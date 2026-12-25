@@ -22,13 +22,13 @@ use gasho_gpui::config;
 use gasho_gpui::dashboard::{
     self, MemoryLevel, OperationRow, SCREEN_OPERATIONS_ICON, StatusSummary, TokenTrend, Trend, compact, home_order,
     memory_meter, operation_icon, operation_text, recent_operations, sent_trend, session_label, share, summary_of,
-    token_day_of, token_trend_of, usage_total, waiting_text,
+    token_day_of, token_trend_of, usage_total,
 };
 use gasho_gpui::local_time;
 use gasho_gpui::motion::Tween;
 use gasho_gpui::reply_turns::{cvp_model_label, cvp_tip, model_cvp, session_cvp};
 use gasho_gpui::state::{
-    GashoNotification, MachineHookEvent, MachineInfo, MachineList, Machines, SessionInfo, SessionStatus, TokenDay,
+    GashoNotification, MachineHookEvent, MachineInfo, MachineList, Machines, SessionInfo, TokenDay,
 };
 use gasho_gpui::usage::relative_time;
 use gasho_gpui::worktree::basename;
@@ -95,6 +95,8 @@ const TILE_IDS: [&str; 12] = [
 ];
 
 const HEATMAP: &str = "token-heatmap";
+/// What the heatmap shows, rather than what kind of chart it is.
+const HEATMAP_TITLE: &str = "トークンの使用量";
 
 /// The tiles that take the focus themselves, before the handle they are moved by: the number tiles with a trend, and
 /// the heatmap.
@@ -645,7 +647,8 @@ pub fn render_home(
         Size::Large,
         false,
         HEATMAP,
-        tile(Some(("calendar-days", "トークンのヒートマップ")))
+        tile(Some(("calendar-days", HEATMAP_TITLE)))
+            .debug_selector(|| format!("home-titled-{HEATMAP_TITLE}"))
             .child(render_heatmap(live, now, |days, end| {
                 activity_heatmap(days, end, root.home_tiles.cards[HEATMAP].clone(), reduced)
             }))
@@ -880,7 +883,7 @@ pub(super) fn meter_fill(id: SharedString, share: f32, color: impl Tint) -> Tran
 
 /// A state as a session card shows it, laid out `over` [`Root`]'s layer: gasho-web's `StatusBadge`, or "オフライン" while
 /// the working server is not connected.
-fn status_badge(machine: &MachineInfo, s: &SessionInfo, over: &Slots) -> AnyElement {
+fn status_badge(machines: &Machines, machine: &MachineInfo, s: &SessionInfo, over: &Slots) -> AnyElement {
     if !machine.connected {
         return div()
             .flex_none()
@@ -889,7 +892,7 @@ fn status_badge(machine: &MachineInfo, s: &SessionInfo, over: &Slots) -> AnyElem
             .into_any_element();
     }
     let ping = SharedString::from(format!("home-ping-{}-{}", machine.id, s.session_id));
-    badge::status_badge(ping, s, over)
+    badge::status_badge(ping, s, machines.stopped_by_error(machine, s), over)
 }
 
 fn chip(label: impl Into<SharedString>, ground: Rgba, color: impl Tint) -> impl IntoElement {
@@ -1000,7 +1003,19 @@ fn render_sessions<'a>(
                     .borrow_mut()
                     .button("sessions", format!("card-{}-{}", m.id, s.session_id), cx);
                 let strip = grants.and_then(|ops| screens::grants_strip(ops, m, s, cx));
-                session_card(m, s, now, card_width, over, fast, cvp, strip, &focus, cx)
+                session_card(
+                    &live.machines,
+                    m,
+                    s,
+                    now,
+                    card_width,
+                    over,
+                    fast,
+                    cvp,
+                    strip,
+                    &focus,
+                    cx,
+                )
             }),
         ))
         // `mt-3 text-xs text-muted-foreground hover:text-foreground`.
@@ -1040,6 +1055,7 @@ fn render_sessions<'a>(
 /// `SessionCard`).
 #[allow(clippy::too_many_arguments)]
 fn session_card(
+    machines: &Machines,
     machine: &MachineInfo,
     s: &SessionInfo,
     now: f64,
@@ -1051,7 +1067,6 @@ fn session_card(
     focus: &ScrollFocus,
     cx: &Context<Root>,
 ) -> AnyElement {
-    let waiting = machine.connected && s.status == SessionStatus::Waiting;
     let repo = s
         .github
         .as_ref()
@@ -1065,22 +1080,19 @@ fn session_card(
     let tokens = s.tokens.as_ref().map(usage_total).filter(|t| *t > 0);
     let (machine_id, session_id) = (machine.id.clone(), s.session_id.clone());
     let muted = MUTED_FG();
-    // `rounded-xl ring-1`, waiting in amber: of the card, or of the box round it and its strip.
+    // `rounded-xl ring-1`, the same whatever the state, which its badge alone says (4rtofl/Gasho.Epic#1753): of the
+    // card, or of the box round it and its strip.
     let face = |b: gpui::Stateful<gpui::Div>| {
-        b.rounded(px(RADIUS_XL)).border_1().map(|b| {
-            if waiting {
-                b.bg(alpha(AMBER, 0x0f))
-                    .border_color(alpha(AMBER, 0x66))
-                    .hover_now(|b| b.border_color(alpha(AMBER, 0x99)))
-            } else {
-                b.bg(white(0x08))
-                    .border_color(white(0x0f))
-                    .hover_now(|b| b.bg(white(0x0d)).border_color(white(0x1f)))
-            }
-        })
+        b.rounded(px(RADIUS_XL))
+            .border_1()
+            .bg(white(0x08))
+            .border_color(white(0x0f))
+            .hover_now(|b| b.bg(white(0x0d)).border_color(white(0x1f)))
     };
+    let selector = s.session_id.clone();
     let card = div()
         .id(SharedString::from(format!("card-{}-{}", machine.id, s.session_id)))
+        .debug_selector(move || format!("home-card-{selector}"))
         .min_w_0()
         .flex()
         .flex_col()
@@ -1104,7 +1116,7 @@ fn session_card(
                 .gap_2()
                 .tw_text_xs()
                 .text_color(muted)
-                .child(status_badge(machine, s, over))
+                .child(status_badge(machines, machine, s, over))
                 .child(
                     div().flex_none().child(
                         s.last_activity_at
@@ -1129,9 +1141,6 @@ fn session_card(
                 )
                 .child(div().w_full().truncate().tw_text_xs().text_color(muted).child(place)),
         )
-        .when(waiting, |b| {
-            b.child(div().tw_text_xs().text_color(rgb(AMBER_400)).child(waiting_text(s)))
-        })
         .child(
             div()
                 .mt_auto()
