@@ -113,11 +113,12 @@ impl TablePane {
     }
 
     fn pick(&mut self, cell: (usize, usize)) {
-        if self.picked != cell {
-            // Another cell is read from its first line.
+        let before = self.picked();
+        self.picked = cell;
+        // Another cell is read from its first line.
+        if self.picked() != before {
             self.text_scroll.set_offset(Point::default());
         }
-        self.picked = cell;
     }
 
     /// Scrolls the text of the cell picked by `key`: false where all of it is in view, or for a key that scrolls none.

@@ -14,7 +14,9 @@ mod xls;
 use std::collections::{BTreeMap, HashSet};
 use std::io::{Cursor, Read as _};
 
-use calamine::{DataType, Dimensions, Reader, SheetType, SheetVisible, Xls, XlsError, XlsOptions, Xlsx, XlsxError};
+use calamine::{
+    DataRef, DataType, Dimensions, Reader, SheetType, SheetVisible, Xls, XlsError, XlsOptions, Xlsx, XlsxError,
+};
 
 use self::number_format::{NumberFormat, built_in, serial};
 use super::formats::Contents;
@@ -63,12 +65,15 @@ fn names(sheets: Vec<(usize, String)>) -> Vec<String> {
     sheets.into_iter().map(|(_, name)| name).collect()
 }
 
-/// What a cell with `value` shows by its format, and whether it is a number or a date.
-fn shown_value(value: &impl DataType, format: &NumberFormat, from_1904: bool) -> (String, bool) {
-    let number = (value.get_datetime().map(|date| date.as_f64()))
+fn number(value: &impl DataType) -> Option<f64> {
+    (value.get_datetime().map(|date| date.as_f64()))
         .or(value.get_float())
         .or(value.get_int().map(|value| value as f64))
-        .or_else(|| serial(value.get_datetime_iso()?, from_1904));
+}
+
+/// What a cell with `value` shows by its format, and whether it is a number or a date.
+fn shown_value(value: &impl DataType, format: &NumberFormat, from_1904: bool) -> (String, bool) {
+    let number = number(value).or_else(|| serial(value.get_datetime_iso()?, from_1904));
     if let Some(number) = number {
         return (format.show(number, from_1904), true);
     }
@@ -122,22 +127,27 @@ fn read_xlsx(bytes: &[u8], sheet: usize) -> Result<Sheet, &'static str> {
         })
         .collect();
     let unformatted = NumberFormat::new("General");
-    // There are cells without a value, which may be of formulas without a result.
-    let mut blank = false;
+    // What writes the file and does not calculate leaves the results out, as openpyxl, or saves 0 for them, as
+    // XlsxWriter, and asks Excel to work them out as it opens the file.
+    let calculated = !elements(&part(bytes, "xl/workbook.xml"), "calcPr ")
+        .filter_map(|element| attribute(element, "fullCalcOnLoad="))
+        .any(|asked| asked == "1" || asked == "true");
+    let no_result = |value: &DataRef| value.is_empty() || (!calculated && number(value) == Some(0.));
+    // There are cells without a result, if they are of formulas.
+    let mut missing = false;
     while let Some((cell, style)) = cells.next_cell_with_style_id().map_err(why)? {
         let format = formats.get(style).unwrap_or(&unformatted);
         let (row, column) = cell.get_position();
         let (text, number) = shown_value(cell.get_value(), format, from_1904);
         // Not one whose result is a text without letters, as `=IF(A1="","",A1)` often has.
-        blank |= cell.get_value().is_empty();
+        missing |= no_result(cell.get_value());
         if !table.put(row as usize, column as usize, &text, number) {
             break;
         }
     }
     drop(cells);
-    // What wrote the file and does not calculate, as openpyxl, leaves the results out until Excel opens it: the formula
-    // says more than an empty cell.
-    if blank {
+    // The formula says more than an empty cell, and a 0 would be taken for the result.
+    if missing {
         let mut cells = book.worksheet_cells_reader(name).map_err(why)?;
         // The formulas of the row `at`, which are put in it at once: it may have thousands of them.
         let (mut at, mut formulas) = (0, BTreeMap::new());
@@ -146,13 +156,17 @@ fn read_xlsx(bytes: &[u8], sheet: usize) -> Result<Sheet, &'static str> {
             if table.ends_before(row) {
                 break;
             }
-            let Some(formula) = cell.formula.filter(|_| cell.value.is_empty()) else {
+            let Some(formula) = cell.formula.filter(|_| no_result(&cell.value)) else {
                 continue;
             };
             if row != at {
                 table.fill(at, &std::mem::take(&mut formulas));
                 at = row;
             }
+            // Excel does not show what its files have before the names newer than their format.
+            let formula = ["_xlfn.", "_xlws.", "_xlpm."]
+                .iter()
+                .fold(formula, |formula, before| formula.replace(before, ""));
             formulas.insert(column, format!("={formula}"));
         }
         table.fill(at, &formulas);
@@ -163,18 +177,27 @@ fn read_xlsx(bytes: &[u8], sheet: usize) -> Result<Sheet, &'static str> {
 /// The numbers of the formats of an xlsx which write the first year of an era as 元年. Excel says it in an attribute
 /// calamine does not read, `x16r2:formatCode16="[$-ja-JP-x-gannen]ggge…"`, beside `formatCode="[$]ggge…"` for older ones.
 fn gannen_formats(bytes: &[u8]) -> HashSet<u32> {
-    let mut styles = Vec::new();
-    if let Ok(mut file) = zip::ZipArchive::new(Cursor::new(bytes))
-        && let Ok(part) = file.by_name("xl/styles.xml")
-    {
-        // The formats are what it starts with. What was read before an error is as good.
-        part.take(1 << 20).read_to_end(&mut styles).ok();
-    }
-    (String::from_utf8_lossy(&styles).split('<'))
-        .filter(|element| element.starts_with("numFmt "))
+    elements(&part(bytes, "xl/styles.xml"), "numFmt ")
         .filter(|element| attribute(element, "formatCode16=").is_some_and(|code| code.contains("gannen")))
         .filter_map(|element| attribute(element, "numFmtId=")?.parse().ok())
         .collect()
+}
+
+/// The part `name` of an xlsx, in XML, for what calamine does not tell of it: as much as what is looked for is within.
+fn part(bytes: &[u8], name: &str) -> String {
+    let mut read = Vec::new();
+    if let Ok(mut file) = zip::ZipArchive::new(Cursor::new(bytes))
+        && let Ok(part) = file.by_name(name)
+    {
+        // What was read before an error is as good.
+        part.take(1 << 20).read_to_end(&mut read).ok();
+    }
+    String::from_utf8_lossy(&read).into_owned()
+}
+
+/// The elements of `xml` that start with `name`.
+fn elements<'a>(xml: &'a str, name: &'a str) -> impl Iterator<Item = &'a str> {
+    xml.split('<').filter(move |element| element.starts_with(name))
 }
 
 /// What `element` has after `name`, in quotes.
@@ -214,6 +237,10 @@ fn read_xls(bytes: &[u8], sheet: usize) -> Result<Sheet, &'static str> {
         _ => BROKEN,
     };
     let stream = xls::stream(bytes);
+    // calamine tells only of the ways to lock a file newer than the first.
+    if xls::is_locked(&stream) {
+        return Err(LOCKED);
+    }
     let mut code_page = xls::code_page(&stream).unwrap_or(SHIFT_JIS);
     let mut options = XlsOptions::default();
     if code_page == SHIFT_JIS_OF_A_MAC {

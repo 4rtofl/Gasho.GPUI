@@ -8,7 +8,7 @@
 //! A row is one string of its cells, not a string a cell: a sheet has millions of them, which the window takes in and
 //! lets go of at once.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
@@ -239,7 +239,7 @@ impl TableBuilder {
         self.table.cut && row >= self.table.rows.len()
     }
 
-    /// Puts `texts`, by their columns, in the cells of a row that were left without one, all at once, after every
+    /// Puts `texts`, by their columns, in the cells of a row, in place of what they had, all at once, after every
     /// [`TableBuilder::put`]. Where the table is too large with them, its last rows go for those before to have theirs.
     pub(super) fn fill(&mut self, row: usize, texts: &BTreeMap<usize, String>) {
         if texts.is_empty() || self.ends_before(row) {
@@ -282,12 +282,19 @@ impl TableBuilder {
 /// How wide the texts of each column of `rows` are, and of as many empty columns after them as the texts drawn over more
 /// columns than their own take.
 fn widths(rows: &[String], merged: &[Merged]) -> Vec<usize> {
-    let merged: HashMap<(usize, usize), usize> = merged.iter().map(|m| ((m.top, m.left), m.right)).collect();
+    let mut merged = merged.to_vec();
+    merged.sort_by_key(|merged| merged.top);
+    let mut merged = merged.into_iter().peekable();
+    // Those that have begun, by their first columns.
+    let mut begun = BTreeMap::new();
     let mut widths: Vec<usize> = Vec::new();
     // The widest text of those that go on over the columns after their own, up to the next that has a text.
     let mut over: BTreeMap<(usize, usize), usize> = BTreeMap::new();
     let mut over_merged = Vec::new();
     for (row, texts) in rows.iter().enumerate() {
+        while let Some(merged) = merged.next_if(|merged| merged.top <= row) {
+            begun.insert(merged.left, merged);
+        }
         let mut texts = cells(texts)
             .enumerate()
             .filter(|(_, cell)| !cell.text.is_empty())
@@ -299,8 +306,12 @@ fn widths(rows: &[String], merged: &[Merged]) -> Vec<usize> {
             }
             let width = text_width(cell.text);
             let next = texts.peek().map_or(usize::MAX, |(next, _)| *next);
-            match merged.get(&(row, column)) {
-                Some(&right) if right > column => over_merged.push((column, right, width, cell.number)),
+            match merged_at(&mut begun, row, column) {
+                // Only the first of the cells merged is drawn.
+                Some(merged) if (merged.top, merged.left) != (row, column) => {}
+                Some(merged) if merged.right > column => {
+                    over_merged.push((column, merged.right, width, cell.number));
+                }
                 None if first && next > column + 1 && !cell.number && width > MAX_FIRST => {
                     let widest = over.entry((column, next)).or_default();
                     *widest = (*widest).max(width);
@@ -328,6 +339,17 @@ fn widths(rows: &[String], merged: &[Merged]) -> Vec<usize> {
         }
     }
     widths
+}
+
+/// The cells merged with the one at `row` and `column`, of those `begun`, which loses the ones that end before the row.
+fn merged_at(begun: &mut BTreeMap<usize, Merged>, row: usize, column: usize) -> Option<Merged> {
+    while let Some((&left, merged)) = begun.range(..=column).next_back() {
+        if merged.bottom >= row {
+            return Some(*merged).filter(|merged| merged.has(row, column));
+        }
+        begun.remove(&left);
+    }
+    None
 }
 
 /// How wide the columns from `left` up to `end` are together, or as many of them as have room for a text `width` wide.

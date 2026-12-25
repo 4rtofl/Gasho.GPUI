@@ -14,6 +14,7 @@ const BOF: u16 = 0x0809;
 const EOF: u16 = 0x000A;
 const BOUND_SHEET: u16 = 0x0085;
 const CODE_PAGE: u16 = 0x0042;
+const FILE_PASS: u16 = 0x002F;
 const FORMAT: u16 = 0x041E;
 const XF: u16 = 0x00E0;
 const FORMULA: u16 = 0x0006;
@@ -22,6 +23,7 @@ const RK: u16 = 0x027E;
 const MUL_RK: u16 = 0x00BD;
 const LABEL_SST: u16 = 0x00FD;
 const LABEL: u16 = 0x0204;
+const BOOLEAN: u16 = 0x0205;
 const RICH_STRING: u16 = 0x00D6;
 
 /// The version a file of Excel 97 and later says in its first record. An older one has its texts otherwise.
@@ -51,9 +53,18 @@ pub(super) fn stream(bytes: &[u8]) -> Vec<u8> {
 
 /// The number of the encoding the file of the records `stream` says its texts are in, unless they are in UTF-16.
 pub(super) fn code_page(stream: &[u8]) -> Option<u16> {
+    u16_at(of_the_book(stream, CODE_PAGE)?, 0)
+}
+
+/// Whether the file of the records `stream` has a password, by which the rest of them is made unreadable.
+pub(super) fn is_locked(stream: &[u8]) -> bool {
+    of_the_book(stream, FILE_PASS).is_some()
+}
+
+/// The first record `wanted` of those before the sheets.
+fn of_the_book(stream: &[u8], wanted: u16) -> Option<&[u8]> {
     let mut records = records(stream).take_while(|(record, _)| *record != EOF);
-    let (_, data) = records.find(|(record, _)| *record == CODE_PAGE)?;
-    u16_at(data, 0)
+    records.find(|(record, _)| *record == wanted).map(|(_, data)| data)
 }
 
 impl Formats {
@@ -114,7 +125,7 @@ fn cells(stream: &[u8]) -> Kinds {
             BOF => depth += 1,
             EOF => depth -= 1,
             _ if depth != 1 => {}
-            FORMULA | NUMBER | RK | LABEL_SST | LABEL | RICH_STRING => {
+            FORMULA | NUMBER | RK | LABEL_SST | LABEL | BOOLEAN | RICH_STRING => {
                 if let (Some(row), Some(column), Some(kind)) = (u16_at(data, 0), u16_at(data, 2), u16_at(data, 4)) {
                     cells.insert((u32::from(row), u32::from(column)), kind);
                 }
