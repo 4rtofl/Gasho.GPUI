@@ -5948,6 +5948,7 @@ mod tests {
     fn a_plan_s_fold_says_that_it_was_put_forward_and_not_its_input() {
         let entries: Vec<TranscriptEntry> = serde_json::from_value(serde_json::json!([
             {"uuid": "a1", "role": "assistant", "blocks": [
+                {"type": "tool_use", "id": "t0", "name": "Bash", "input": "{\"command\":\"ls\"}"},
                 {"type": "tool_use", "id": "t1", "name": "ExitPlanMode", "input": "{\"plan\":\"# 計画\"}"}
             ]}
         ]))
@@ -5957,7 +5958,7 @@ mod tests {
             panic!("expected one run of calls: {items:?}");
         };
         for skills in [true, false] {
-            let shown = CallShown::of(&calls[0], &entries, skills);
+            let shown = CallShown::of(&calls[1], &entries, skills);
             assert_eq!((shown.name, &*shown.summary), ("計画を出した", ""));
         }
     }

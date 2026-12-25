@@ -157,7 +157,10 @@ fn enter_and_space_answer_nothing_while_no_button_of_the_card_has_the_focus(app:
     assert!(detail(&root, cx, |detail| detail.toggled.contains("perm-input-p1")));
     assert_eq!(answers(&root, cx), 0);
 
-    // On the pages, the window has the keys for the card over the message box.
+    // On the pages, the window has the keys for the card over the message box, once the space written there is gone.
+    root.update(cx, |root, cx| {
+        root.inputs[INPUT].update(cx, |input, cx| input.set_text("", cx))
+    });
     in_pages(&root, cx, turns());
     let window = root.read_with(cx, |root, _| root.focus.clone());
     cx.update(|w, cx| w.focus(&window, cx));
