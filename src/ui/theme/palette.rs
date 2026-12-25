@@ -415,16 +415,18 @@ pub fn DESTRUCTIVE_ON_RED() -> Rgba {
     }
 }
 
-/// [`MUTED_FG`] of words on a gray ground: [`HIGHLIGHT`], neutral-800 or -900, or an [`overlay`](super::overlay).
+/// [`MUTED_FG`] of words on a ground set off from the screen's, always or under the pointer: [`HIGHLIGHT`], neutral-800
+/// or -900, an [`overlay`](super::overlay), a wash of a color. In Light it has 4.5:1 on white and `--surface` alone, and
+/// is neutral-400 here.
 #[allow(non_snake_case)]
 pub fn MUTED_ON_GRAY() -> Rgba {
-    MUTED_FG()
+    if is_light() { NEUTRAL_400() } else { MUTED_FG() }
 }
 
-/// [`SUBTLE_FG`] of words on a gray ground, as [`MUTED_ON_GRAY`].
+/// [`SUBTLE_FG`] of words on such a ground, as [`MUTED_ON_GRAY`].
 #[allow(non_snake_case)]
 pub fn SUBTLE_ON_GRAY() -> Rgba {
-    SUBTLE_FG()
+    if is_light() { NEUTRAL_400() } else { SUBTLE_FG() }
 }
 
 /// [`FOREGROUND`] on a ground that is dark in every theme.

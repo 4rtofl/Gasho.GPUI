@@ -246,7 +246,7 @@ pub(super) fn grants_strip(
             .pt_2()
             .pb(px(10.))
             .text_size(px(11.))
-            .text_color(MUTED_FG())
+            .text_color(MUTED_ON_GRAY())
             .child(
                 div()
                     .flex()
@@ -373,7 +373,7 @@ pub(super) fn senju_card(
                                     div()
                                         .tw_text_xs()
                                         .font_weight(FontWeight::NORMAL)
-                                        .text_color(MUTED_FG())
+                                        .text_color(MUTED_ON_GRAY())
                                         .child("既定"),
                                 )
                             }),

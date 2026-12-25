@@ -51,8 +51,9 @@ use super::sortable::{Mode, Sorter};
 use super::stat_card::{self, CHART_AMBER, CHART_BLUE, CHART_RED, CardTrend, StatCard, stat_card, tile_surface};
 use super::tab_stops;
 use super::theme::{
-    AMBER, AMBER_300, AMBER_400, BACKGROUND, EMERALD, FOREGROUND, MUTED_FG, NEUTRAL_400, PRIMARY, PRIMARY_FG,
-    RADIUS_2XL, RADIUS_LG, RADIUS_XL, RING, SURFACE, TwShadow, TwText, VIOLET, VIOLET_200, alpha, with_ring,
+    AMBER, AMBER_300, AMBER_400, BACKGROUND, EMERALD, FOREGROUND, MUTED_FG, MUTED_ON_GRAY, NEUTRAL_400, PRIMARY,
+    PRIMARY_FG, RADIUS_2XL, RADIUS_LG, RADIUS_XL, RING, SURFACE, TwShadow, TwText, VIOLET, VIOLET_200, alpha,
+    with_ring,
 };
 use super::theme::{CYAN, CYAN_200, NEUTRAL_200, NEUTRAL_500, NEUTRAL_600, NEUTRAL_800};
 use super::tooltip;
@@ -1098,7 +1099,7 @@ fn session_card(
         .join(" · ");
     let tokens = s.tokens.as_ref().map(usage_total).filter(|t| *t > 0);
     let (machine_id, session_id) = (machine.id.clone(), s.session_id.clone());
-    let muted = MUTED_FG();
+    let muted = MUTED_ON_GRAY();
     // `rounded-xl ring-1`, the same whatever the state, which its badge alone says (4rtofl/Gasho.Epic#1753): of the
     // card, or of the box round it and its strip.
     let face = |b: gpui::Stateful<gpui::Div>| {
@@ -1178,13 +1179,13 @@ fn session_card(
                                 .id("card-model")
                                 .flex_none()
                                 .tooltip(tooltip::text(cvp_tip(cvp)))
-                                .child(chip(cvp_model_label(model, Some(cvp)), overlay(0x0f), MUTED_FG())),
+                                .child(chip(cvp_model_label(model, Some(cvp)), overlay(0x0f), MUTED_ON_GRAY())),
                         ),
-                        None => b.child(chip(model, overlay(0x0f), MUTED_FG())),
+                        None => b.child(chip(model, overlay(0x0f), MUTED_ON_GRAY())),
                     }
                 })
                 .when_some(s.effort.as_deref().and_then(effort_name), |b, effort| {
-                    b.child(chip(effort, overlay(0x0f), MUTED_FG()))
+                    b.child(chip(effort, overlay(0x0f), MUTED_ON_GRAY()))
                 })
                 .when(s.ultracode, |b| {
                     b.child(chip("Ultracode", alpha(VIOLET, 0x26), VIOLET_200))
@@ -1862,7 +1863,7 @@ fn render_operations(
                             .text_color(FOREGROUND())
                             .child(text),
                     )
-                    .child(div().truncate().tw_text_xs().text_color(MUTED_FG()).child(under)),
+                    .child(div().truncate().tw_text_xs().text_color(MUTED_ON_GRAY()).child(under)),
             )
     };
     let opening = |row: gpui::Stateful<gpui::Div>, key: String, opens: Option<(String, String)>| match opens {
