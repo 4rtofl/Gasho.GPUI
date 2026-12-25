@@ -805,6 +805,11 @@ mod tests {
         let turns = vec![turn(0, "a", "1"), turn(3, "b", "2")];
         assert_eq!(pill_label(&turns, TurnState::Work, None), "2 件目を作業中 · 見る");
         assert_eq!(pill_label(&turns, TurnState::Done, None), "最新（2 件目）に戻る");
+        // What is asked is over the message box on every page: the pill does not say it again.
+        let at_work = ("b".to_owned(), TurnState::Work);
+        for away in [None, Some(&at_work)] {
+            assert_eq!(pill_label(&turns, TurnState::Wait, away), "最新（2 件目）に戻る");
+        }
         let away = ("b".to_owned(), TurnState::Work);
         assert_eq!(pill_label(&turns, TurnState::Done, Some(&away)), "2 件目が完了 · 見る");
         let away = ("a".to_owned(), TurnState::Done);
@@ -859,6 +864,13 @@ mod tests {
         );
         assert_eq!(skill_line(SKILL_TOOL, r#"{"skill":"pdf"}"#).as_deref(), Some("pdf"));
         assert_eq!(skill_line("Bash", r#"{"skill":"pdf"}"#), None);
+    }
+
+    // 4rtofl/Gasho.Epic#1751, 完了の条件 5.
+    #[test]
+    fn a_plan_s_line_says_that_it_was_put_forward() {
+        assert_eq!(plan_line("ExitPlanMode"), Some("計画を出した"));
+        assert_eq!(plan_line("Bash"), None);
     }
 
     #[test]

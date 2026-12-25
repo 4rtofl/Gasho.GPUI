@@ -290,7 +290,7 @@ fn with_long_names(app: &mut TestAppContext, touch: bool) -> (Entity<Root>, &mut
     let branch = "feat/829-touch-a-branch-whose-name-is-longer-than-the-window-is";
     let url = "https://github.com/o/r";
     let changes = json!({
-        "gitBranch": branch, "status": "waiting", "waitingFor": "ほかの作業が終わるまで、ここで長いあいだ待っているところです。終わったら続けます",
+        "gitBranch": branch,
         "github": {"owner": "an-organization-with-a-long-name", "name": "a-repository-with-a-long-name-too", "url": url},
     });
     let (root, cx) = window_with(app, touch, changes);
@@ -308,13 +308,7 @@ fn with_long_names(app: &mut TestAppContext, touch: bool) -> (Entity<Root>, &mut
 fn the_long_names_over_the_conversation_are_cut_and_what_is_beside_them_stays() {
     let mut app = TestAppContext::single();
     let (_, cx) = with_long_names(&mut app, true);
-    for selector in [
-        "meta-waiting",
-        "meta-repo",
-        "meta-branch-graph",
-        "meta-branch-link",
-        "meta-files",
-    ] {
+    for selector in ["meta-repo", "meta-branch-graph", "meta-branch-link", "meta-files"] {
         assert_seen(cx, selector, HEIGHT - FOOT);
     }
     let [branch, link] = ["meta-branch-graph", "meta-branch-link"].map(|selector| laid(cx, selector));

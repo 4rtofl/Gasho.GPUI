@@ -1024,6 +1024,27 @@ mod window_tests {
         assert!(drawn(cx, "visual-not-drawn"));
     }
 
+    // 4rtofl/Gasho.Epic#1751, 完了の条件 3: while the session waits for an answer, the activity says 確認待ち, and nothing
+    // turns; with the steps of set_steps, they say it.
+    #[test]
+    fn while_an_answer_is_waited_for_the_activity_says_so() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, session("waiting", false, false), conversation(false));
+        assert!(drawn(cx, "activity-asking"));
+        assert!(!drawn(cx, "activity-running"));
+        let ids = moving(&root, cx);
+        assert!(ids.is_empty(), "nothing turns: {ids:?}");
+
+        change(&root, cx, session("busy", false, false), conversation(false));
+        assert!(!drawn(cx, "activity-asking"));
+        assert!(drawn(cx, "activity-running"));
+
+        change_steps(&root, cx, session("waiting", false, false), working());
+        assert!(drawn(cx, "work-steps") && drawn(cx, "activity-asking"));
+        change_steps(&root, cx, session("busy", false, false), working());
+        assert!(drawn(cx, "work-steps") && !drawn(cx, "activity-asking"));
+    }
+
     // `AIAgentActivity peek={2}`: the latest two steps, under a line that shows the ones before and takes them away.
     // The call of `gasho-daemon session wait` is not one of them.
     #[test]

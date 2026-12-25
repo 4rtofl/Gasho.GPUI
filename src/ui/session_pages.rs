@@ -3284,10 +3284,7 @@ mod tests {
     fn the_pages_say_why_they_have_no_page_yet() {
         let mut detail = Detail::new("m1", "s1", false);
         assert_eq!(no_page(&detail, false), NoPage::Offline);
-        assert_eq!(
-            NoPage::Offline.text(),
-            "working server がオフラインなので、会話を読めません。つながったら読み込みます。"
-        );
+        assert_eq!(NoPage::Offline.text(), "", "the note at the end of the page says it");
         assert_eq!(no_page(&detail, true), NoPage::Loading);
         detail.loading = Some(super::super::Loading::Last);
         assert_eq!(no_page(&detail, false), NoPage::Loading, "asked for, offline or not");
@@ -3305,17 +3302,6 @@ mod tests {
         detail.transcript.turns = Some(Vec::new());
         assert_eq!(no_page(&detail, true), NoPage::Empty);
         assert_eq!(NoPage::Empty.text(), "まだ会話がありません");
-    }
-
-    // gasho-web's `WaitingView`: how long it has waited, by the second (`useNow(1_000)`).
-    #[test]
-    fn a_page_waiting_for_the_person_says_how_long_it_has() {
-        let clock = Clock::new(1_797_130_800_000.);
-        assert_eq!(waited(Some(clock.now - 65_400.), &clock), " · 1:05");
-        // Drawn again as the next second comes.
-        assert_eq!(clock.changes.get(), clock.now + 600.);
-        assert_eq!(waited(Some(clock.now + 5_000.), &clock), " · 0:00");
-        assert_eq!(waited(None, &clock), "");
     }
 
     // gasho-web's `WorkingView`: `(skillLines && skillLine(tool)) || (tool.summary ?? toolSummary(tool.input))`.
@@ -3336,6 +3322,10 @@ mod tests {
             )
         };
         let ls = |s: &str| Some(s.to_owned());
+        assert_eq!(
+            call("ExitPlanMode", r##"{"plan":"# 計画"}"##, None),
+            (ls("計画を出した"), ls("計画を出した"))
+        );
         assert_eq!(
             call("Bash", r#"{"command":"ls -la"}"#, None),
             (ls("ls -la"), ls("ls -la"))
@@ -3665,10 +3655,10 @@ mod layer_tests {
         (root, cx, next)
     }
 
-    // 4rtofl/Gasho.Epic#537: a question's card that takes the message box's place has its first option focused as it
-    // shows; ↓ moves to the next and chooses it, and Enter on it answers.
+    // 4rtofl/Gasho.Epic#537: a question's card over the pages' message box has its first option focused as it shows; ↓
+    // moves to the next and chooses it, and Enter on it answers.
     #[test]
-    fn a_question_s_card_in_the_box_s_place_focuses_its_first_option_and_enter_answers() {
+    fn a_question_s_card_over_the_pages_box_focuses_its_first_option_and_enter_answers() {
         let mut cx = TestAppContext::single();
         let (root, cx, next) = asking(
             &mut cx,
@@ -3708,9 +3698,9 @@ mod layer_tests {
         assert_eq!(wire["answers"], json!([{"picked": [1]}]));
     }
 
-    // 4rtofl/Gasho.Epic#537: a permission's card in the message box's place answers 1 with 許可 and 3 with 拒否.
+    // 4rtofl/Gasho.Epic#537: a permission's card over the pages' message box answers 1 with 許可 and 3 with 拒否.
     #[test]
-    fn a_permission_s_card_in_the_box_s_place_allows_with_1_and_refuses_with_3() {
+    fn a_permission_s_card_over_the_pages_box_allows_with_1_and_refuses_with_3() {
         for (key, decision) in [("1", "allow"), ("3", "deny")] {
             let mut cx = TestAppContext::single();
             let (root, cx, next) = asking(
@@ -4062,48 +4052,34 @@ mod layer_tests {
         );
     }
 
-    // 4rtofl/Gasho.Epic#1139: gasho-web's `ScheduledMessages` is over the card that takes the box's place too, and the
-    // page stops above it; `ChosenSendAt` is not (`!carded`), and is back with 指示を書く.
+    // 4rtofl/Gasho.Epic#1139: what is kept to send later, and the time picked for what is being written, are over the
+    // frame of what is asked and of the box too, and the page stops above them.
     #[cfg(feature = "canary")]
     #[test]
-    fn the_scheduled_messages_stay_over_the_card_that_takes_the_message_box_s_place() {
+    fn the_scheduled_messages_stay_over_what_is_asked_over_the_message_box() {
         let mut app = TestAppContext::single();
         let (root, cx) = paged_with(
             &mut app,
             json!({"status": "waiting", "permissionRequests": [{"id": "p1", "toolName": "Bash", "input": "{}"}]}),
         );
         schedule(&root, cx, &["k1"], true);
-        let card = cx.debug_bounds("carded-box").expect("the card");
-        let kept = cx
-            .debug_bounds("scheduled-k1")
-            .expect("the kept message, over the card");
-        assert!(kept.bottom() <= card.top(), "{kept:?} {card:?}");
-        assert!(cx.debug_bounds("schedule-chosen").is_none(), "not the time picked");
+        let frame = cx.debug_bounds("asking-box").expect("what is asked, and the box");
+        for over in ["scheduled-k1", "schedule-chosen"] {
+            let kept = cx
+                .debug_bounds(over)
+                .unwrap_or_else(|| panic!("{over}, over the frame"));
+            assert!(kept.bottom() <= frame.top(), "{over}: {kept:?} {frame:?}");
+        }
         let column = cx.debug_bounds("composer-column").expect("what is under the page");
         assert_eq!(drawn(&root, cx, "session-page").bottom(), column.top());
 
-        // With nothing kept, the card is the first under the page.
-        schedule(&root, cx, &[], true);
-        let card = cx.debug_bounds("carded-box").expect("the card");
+        // With nothing kept, the frame is the first under the page.
+        schedule(&root, cx, &[], false);
+        let frame = cx.debug_bounds("asking-box").expect("what is asked, and the box");
         assert_eq!(
             drawn(&root, cx, "session-page").bottom(),
-            card.top() + px(RADIUS_COMPOSER)
+            frame.top() + px(RADIUS_COMPOSER)
         );
-    }
-
-    // `ml-auto min-h-9` in a row `px-1 pt-2`, in the box's `p-2` and its line.
-    #[test]
-    fn the_button_to_write_under_a_card_is_36px_high_at_the_foot_of_the_box() {
-        let mut app = TestAppContext::single();
-        let (_root, cx) = paged_with(
-            &mut app,
-            json!({"status": "waiting", "permissionRequests": [{"id": "p1", "toolName": "Bash", "input": "{}"}]}),
-        );
-        let card = cx.debug_bounds("carded-box").expect("the card");
-        let write = cx.debug_bounds("write-instead").expect("the button");
-        assert_eq!(write.size.height, px(36.));
-        assert_eq!(write.bottom(), card.bottom() - px(8. + 1.));
-        assert_eq!(write.right(), card.right() - px(4. + 8. + 1.));
     }
 
     // A swipe of the trackpad sideways over the page flips it, as a finger does gasho-web's (`SWIPE_PX`): 60px or more
@@ -4423,24 +4399,23 @@ mod layer_tests {
         }
     }
 
-    // While Claude asks, its card takes the message box's place (`-mx-2 -mt-2 mb-2`), with the row at its top.
+    // While Claude asks, the row is at the top of the frame of what it asks and of the box.
     #[test]
-    fn the_ticks_are_at_the_top_of_the_card_that_takes_the_message_box_s_place() {
+    fn the_ticks_are_at_the_top_of_what_is_asked_over_the_message_box() {
         let mut cx = TestAppContext::single();
         let (_root, cx) = paged_with(
             &mut cx,
             json!({"status": "waiting", "permissionRequests": [{"id": "p1", "toolName": "Bash", "input": "{}"}]}),
         );
-        assert!(cx.debug_bounds("message-box").is_none());
-        let card = cx.debug_bounds("carded-box").expect("the card");
+        let frame = cx.debug_bounds("asking-box").expect("what is asked, and the box");
         let row = cx.debug_bounds("page-controls").expect("the pages' row");
-        assert_eq!(row.origin, card.origin + point(px(1.), px(1.)));
-        assert_eq!(row.size.width, card.size.width - px(2.));
+        assert_eq!(row.origin, frame.origin);
+        assert_eq!(row.size.width, frame.size.width);
     }
 
-    // gasho-web's session screen says these under what is over the page's foot, the box or the card in its place.
+    // gasho-web's session screen says these under the box, while something is asked over it too.
     #[test]
-    fn the_session_s_state_and_the_inputs_that_may_not_have_been_sent_are_under_the_card_too() {
+    fn the_session_s_state_and_the_inputs_that_may_not_have_been_sent_are_under_the_box_while_something_is_asked() {
         let mut cx = TestAppContext::single();
         let (root, cx) = paged_with(
             &mut cx,
@@ -4448,9 +4423,9 @@ mod layer_tests {
         );
         fn under(cx: &mut VisualTestContext, name: &'static str) -> bool {
             cx.run_until_parked();
-            let card = cx.debug_bounds("carded-box").expect("the card");
+            let frame = cx.debug_bounds("asking-box").expect("what is asked, and the box");
             cx.debug_bounds(name)
-                .is_some_and(|line| line.top() >= card.bottom() && line.size.height > px(0.))
+                .is_some_and(|line| line.top() >= frame.bottom() && line.size.height > px(0.))
         }
         let change = |cx: &mut VisualTestContext, change: &dyn Fn(&mut Live)| {
             root.update(cx, |root, cx| {
@@ -4462,17 +4437,12 @@ mod layer_tests {
         };
         assert!(!under(cx, "session-status") && !under(cx, "composer-unsent"));
 
-        change(cx, &|live| live.machines.list[0].connected = false);
-        assert!(under(cx, "session-status"), "the working server is offline");
-        change(cx, &|live| {
-            live.machines.list[0].connected = true;
-            live.machines.list[0].sessions[0].pending_inputs = 1;
-        });
+        change(cx, &|live| live.machines.list[0].sessions[0].pending_inputs = 1);
         assert!(under(cx, "session-status"), "an input waits");
         change(cx, &|live| {
             live.detail.as_mut().unwrap().error = Some("できない理由".into());
         });
-        assert!(!under(cx, "session-status"), "the error in its place, said by the card");
+        assert!(under(cx, "session-status"), "the error in its place");
 
         root.update(cx, |root, cx| {
             root.sending_inputs

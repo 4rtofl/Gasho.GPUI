@@ -3641,10 +3641,7 @@ mod said_tests {
             Some(("送信待ち 2 件。作業が終わったら順に送ります。".into(), MUTED_FG()))
         );
         machine.connected = false;
-        assert_eq!(
-            line(&machine, &detail),
-            Some(("working server がオフラインです。".into(), MUTED_FG()))
-        );
+        assert_eq!(line(&machine, &detail), None, "said in the conversation");
         detail.notice = Some("あとで送ります。".into());
         assert_eq!(
             line(&machine, &detail),
@@ -4017,8 +4014,8 @@ mod chat_box_tests {
         root.read_with(cx, |root, _| assert_eq!(root.sending_inputs.len(), 2));
     }
 
-    // `views/session.tsx`'s `status`: the error, else the warning, else the working server offline, the messages
-    // waiting, or what the session waits for.
+    // `views/session.tsx`'s `status`: the error, else the warning, else the messages waiting, or what the session waits
+    // for. That the working server is offline is said in the conversation (4rtofl/Gasho.Epic#1751).
     #[test]
     fn the_line_under_the_box_says_the_session_s_state_as_gasho_web_s() {
         let machine = |connected: bool| -> MachineInfo {
@@ -4036,7 +4033,7 @@ mod chat_box_tests {
         assert_eq!(said(&machine(true), &session(json!({})), &detail, false), None);
         assert_eq!(
             said(&machine(false), &session(json!({"pendingInputs": 2})), &detail, false),
-            Some(("working server がオフラインです。".into(), MUTED_FG()))
+            None
         );
         assert_eq!(
             said(
@@ -4107,7 +4104,10 @@ mod chat_box_tests {
             assert!(root.slash_matches(cx).is_none());
             assert!(root.emoji_matches().is_none());
         });
-        assert!(cx.debug_bounds("session-status").is_some(), "says it is offline");
+        assert!(
+            cx.debug_bounds("session-status").is_none(),
+            "the conversation says it is offline"
+        );
         let model = cx.debug_bounds("pick-model");
         if let Some(model) = model {
             cx.simulate_click(model.center(), Modifiers::none());
@@ -5298,9 +5298,9 @@ mod says_tests {
         assert_eq!(said(json!({"status": "busy"})), None);
 
         assert_eq!(
-            status_of(false, json!({"status": "waiting"}), false).as_deref(),
-            Some("working server がオフラインです。"),
-            "offline"
+            status_of(false, json!({"status": "waiting"}), false),
+            None,
+            "offline, which the conversation says"
         );
         assert_eq!(
             said(json!({"status": "waiting", "hibernation": "resuming"})),
@@ -5767,5 +5767,7 @@ mod details_tests {
     }
 }
 
+#[cfg(all(test, target_os = "linux"))]
+mod panel_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod press_tests;

@@ -1265,6 +1265,26 @@ mod tests {
         assert_eq!(first_line("#タグ"), "タグ");
     }
 
+    // 4rtofl/Gasho.Epic#1751, 完了の条件 5: a plan is a long Markdown text, whose JSON says nothing on a line.
+    #[test]
+    fn a_plan_s_step_says_that_it_was_put_forward_and_not_its_input() {
+        let input = serde_json::json!({"plan": "# 計画\n\n1. 直す"}).to_string();
+        for summary in [None, Some("# 計画")] {
+            let entries = entries(serde_json::json!([
+                {"uuid": "a1", "role": "assistant", "blocks": [
+                    {"type": "tool_use", "id": "t1", "name": "ExitPlanMode", "input": input, "summary": summary}
+                ]}
+            ]));
+            let items = gasho_gpui::transcript_group::group(&entries);
+            let steps = reply_turns::reply_steps(&items, &entries, true);
+            let [step] = steps.as_slice() else {
+                panic!("one step");
+            };
+            assert!(matches!(step_title(step, &entries), Title::Said(said) if said == "計画を出した"));
+            assert_eq!(step_parts(step, &entries)[0].label, "入力", "open, as any call");
+        }
+    }
+
     // gasho-web's `toolResultsOf(entries, generating, before)` (4rtofl/Gasho.Epic#1005): the calls the latest page goes
     // on with from the page before are as their results say, wherever those came, there or on the latest page; one
     // without its result has stopped, though the latest page is at work and nothing was written after it on its page.

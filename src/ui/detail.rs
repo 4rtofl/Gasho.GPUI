@@ -4378,7 +4378,12 @@ mod history_tests {
         let note = |text| Some(InPlace::Note(text));
         assert_eq!(
             said(&detail, false, false),
-            note("working server がオフラインなので、会話を読めません。つながったら読み込みます。")
+            Some(InPlace::Offline),
+            "the note at the end of the conversation says it"
+        );
+        assert_eq!(
+            offline_said("作業機"),
+            "working server「作業機」がオフラインです。つながったら、続きを読み込みます。"
         );
         assert_eq!(said(&detail, true, false), note("読み込み中…"));
         detail.loading = Some(Loading::Last);
@@ -5892,6 +5897,25 @@ mod tests {
             unreachable!();
         };
         assert!(std::ptr::eq(shown.result.unwrap().0, content.as_str()));
+    }
+
+    // 4rtofl/Gasho.Epic#1751, 完了の条件 5: in the conversation shown whole too.
+    #[test]
+    fn a_plan_s_fold_says_that_it_was_put_forward_and_not_its_input() {
+        let entries: Vec<TranscriptEntry> = serde_json::from_value(serde_json::json!([
+            {"uuid": "a1", "role": "assistant", "blocks": [
+                {"type": "tool_use", "id": "t1", "name": "ExitPlanMode", "input": "{\"plan\":\"# 計画\"}"}
+            ]}
+        ]))
+        .unwrap();
+        let items = transcript_group::group(&entries);
+        let [Item::ToolRun { calls, .. }] = items.as_slice() else {
+            panic!("expected one run of calls: {items:?}");
+        };
+        for skills in [true, false] {
+            let shown = CallShown::of(&calls[0], &entries, skills);
+            assert_eq!((shown.name, &*shown.summary), ("計画を出した", ""));
+        }
     }
 
     // gasho-web's `callParts` and `skillLine`, on the pages.
