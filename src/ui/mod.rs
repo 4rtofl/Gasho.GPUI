@@ -11721,6 +11721,7 @@ mod tests {
                         (Stop::Control(Control::Close), true),
                         (Stop::Control(Control::LaunchMachine), true),
                         (Stop::Field(LAUNCH_NAME), true),
+                        (Stop::Control(Control::Tip), true),
                         (Stop::Control(Control::LaunchFolder), true),
                         (Stop::Control(Control::ToolFolder), true),
                         (Stop::Control(Control::ToolClone), true),
@@ -11732,6 +11733,7 @@ mod tests {
                 assert_eq!(
                     order(root, cx)[3..],
                     [
+                        (Stop::Control(Control::Tip), true),
                         (Stop::Control(Control::LaunchFolder), true),
                         (Stop::Field(FOLDER), true),
                         (Stop::Control(Control::ToolFolder), false),

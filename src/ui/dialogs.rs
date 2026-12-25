@@ -1049,11 +1049,29 @@ impl Menu {
 
 /// A label over what it names.
 pub fn field_label(label: impl Into<SharedString>) -> gpui::Div {
+    under_label(div().child(label.into()))
+}
+
+/// [`field_label`], with the 「i」 that says more of what it names.
+pub(super) fn tipped_label(label: &'static str, tip: InfoTip) -> gpui::Div {
+    // As high as without the 「i」.
+    under_label(
+        div()
+            .h(px(16.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .child(label)
+            .child(tip),
+    )
+}
+
+fn under_label(label: gpui::Div) -> gpui::Div {
     div()
         .flex()
         .flex_col()
         .gap(px(6.))
-        .child(div().tw_text_xs().text_color(MUTED_FG()).child(label.into()))
+        .child(label.tw_text_xs().text_color(MUTED_FG()))
 }
 
 /// A box in a color at 10%, for what is said of a result.

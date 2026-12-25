@@ -1100,10 +1100,22 @@ pub(super) fn settings(
             .flex()
             .flex_col()
             .gap(px(6.))
-            .child(div().tw_text_sm().font_weight(FontWeight::MEDIUM).child("working server"))
-            .child(note(
-                "新しいチャットを、この working server で起動する。今あるチャットは、作った working server で動き続ける。",
-            ))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .tw_text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child("working server")
+                    .child(super::info_tip::info_tip(
+                        "chat-server",
+                        "working server",
+                        "新しいチャットを、この working server で起動する。今あるチャットは、作った working server で動き続ける。",
+                        stops,
+                        cx,
+                    )),
+            )
             .child(control)
             .children(error.map(|error| div().tw_text_xs().text_color(rgb(RED_400)).child(not_kept(error))))
             .into_any_element(),
