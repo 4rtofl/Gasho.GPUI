@@ -25,7 +25,8 @@ pub(super) fn mend(bytes: &mut Vec<u8>) {
 
 /// Tells how long a wav and the sound in it are, where it tells otherwise: some apps leave some bytes of its head out of
 /// its length, and one that is sent as it is made, or was not finished, tells that no sound is in it, or the most there
-/// can be.
+/// can be. Its parts before the sound, but for its format, get a name symphonia skips: it loses its place after a list of
+/// an odd length, and takes some for broken.
 fn tell_lengths(bytes: &mut [u8]) {
     let part = |bytes: &[u8], at: usize| {
         let [name @ .., a, b, c, d] = *bytes.get(at..)?.first_chunk::<8>()?;
@@ -47,6 +48,9 @@ fn tell_lengths(bytes: &mut [u8]) {
             bytes[4..8].copy_from_slice(&(all as u32).to_le_bytes());
             return;
         }
+        if name != *b"fmt " {
+            bytes[at..at + 4].copy_from_slice(b"JUNK");
+        }
         at += 8 + length.next_multiple_of(2);
     }
 }
@@ -61,14 +65,14 @@ fn drop_last_tag(bytes: &mut Vec<u8>) {
     }
 }
 
-/// Blanks the tags an mp3 joined from others has on the way: what looks like a packet in a picture there would be
-/// played.
+/// Blanks the tags after the first packet of an mp3: those one joined from others has on the way, and an APE one at its
+/// end. What looks like a packet in a picture there would be played.
 fn blank_tags(bytes: &mut [u8]) {
     let mut at = 0;
     while let Some(end) = tag_end(bytes, at) {
         at = end;
     }
-    while let Some(on) = bytes[at..].windows(3).position(|three| three == b"ID3") {
+    while let Some(on) = (bytes[at..].windows(3)).position(|three| three == b"ID3" || three == b"APE") {
         let from = at + on;
         at = from + 3;
         if let Some(end) = tag_end(bytes, from) {
@@ -78,20 +82,27 @@ fn blank_tags(bytes: &mut [u8]) {
     }
 }
 
-/// Where the ID3v2 tag at `at` of `bytes` ends, if there is one.
+/// Where the ID3v2 or the APE tag that starts at `at` of `bytes` ends, if there is one.
 fn tag_end(bytes: &[u8], at: usize) -> Option<usize> {
-    let &[b'I', b'D', b'3', 2..=4, _, flags, a, b, c, d] = bytes.get(at..at + 10)? else {
-        return None;
+    let tag = bytes.get(at..)?;
+    let length = if tag.starts_with(b"APETAGEX") {
+        let [a, b, c, d, _, _, _, _, _, _, _, flags] = *tag.get(12..)?.first_chunk()?;
+        // Of all but its head: its foot starts as its head does, but for this flag.
+        (flags & 0x20 != 0).then_some(32 + u32::from_le_bytes([a, b, c, d]) as usize)?
+    } else {
+        let [b'I', b'D', b'3', 2..=4, _, flags, a, b, c, d] = *tag.first_chunk()? else {
+            return None;
+        };
+        // Of what is in it, in seven bits of each byte: its head, and its foot if it has one, are 10 bytes each.
+        if (a | b | c | d) & 0x80 != 0 {
+            return None;
+        }
+        let inside = [a, b, c, d]
+            .iter()
+            .fold(0, |length, part| (length << 7) | usize::from(*part));
+        inside + if flags & 0x10 == 0 { 10 } else { 20 }
     };
-    // Its length is in seven bits of each byte.
-    if (a | b | c | d) & 0x80 != 0 {
-        return None;
-    }
-    let length = [a, b, c, d]
-        .iter()
-        .fold(0, |length, part| (length << 7) | usize::from(*part));
-    let foot = if flags & 0x10 == 0 { 0 } else { 10 };
-    Some(at + 10 + length + foot).filter(|end| *end <= bytes.len())
+    Some(at + length).filter(|end| *end <= bytes.len())
 }
 
 /// What is in the boxes named `name`, of an m4a, that lie one after another in `within`.

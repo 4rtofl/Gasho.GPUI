@@ -45,6 +45,9 @@ const MAX_RATE: u32 = 768_000;
 const AAC_FRAMES: u64 = 1024;
 /// The ticks a second the packets of an mp3 are measured in: a whole number of them is a frame at any rate of an mp3.
 const MP3_TICKS: u32 = 14_112_000;
+/// How many frames before a packet its first ones are made of too, where its rate is not the sound's: as many of the
+/// highest rate of an mp3 as one of the lowest lasts.
+const BEFORE: usize = 6;
 const BROKEN: &str = "この音声は再生できません。ファイルが壊れているか、対応していない形式です。";
 
 pub(super) fn read(bytes: Vec<u8>, part: usize) -> Contents {
@@ -189,18 +192,26 @@ fn told_by_mp3(packet: &[u8]) -> Option<(u64, u32)> {
     }
 }
 
-/// `frames`, which go on from `last`, made `count` of them that last as long, each on the line between the two it is
-/// between.
-fn stretched(last: [f32; 2], frames: &[[f32; 2]], count: usize) -> Vec<[f32; 2]> {
-    let frame = |i: usize| {
-        let of_these = i.checked_sub(1).and_then(|i| frames.get(i).or(frames.last()));
-        of_these.copied().unwrap_or(last)
-    };
+/// `frames`, which go on from those of `before`, made `count` of them that last as long. Each is made of those near it,
+/// the nearer the more: of as many of them as it lasts, so that what is too high for fewer frames is left out.
+fn stretched(before: &[[f32; 2]], frames: &[[f32; 2]], count: usize) -> Vec<[f32; 2]> {
+    let all = [before, frames].concat();
+    let step = frames.len() as f64 / count as f64;
+    let near = step.max(1.);
     (1..=count)
         .map(|i| {
-            let at = (i * frames.len()) as f64 / count as f64;
-            let [before, after] = [at as usize, at as usize + 1].map(frame);
-            std::array::from_fn(|side| before[side] + (after[side] - before[side]) * at.fract() as f32)
+            // So far back that none of those near it is of the next packet.
+            let at = before.len() as f64 + i as f64 * step - near;
+            let mut sum = [0.; 2];
+            let mut weights = 0.;
+            let from = (at - near).max(0.) as usize;
+            for (i, frame) in all.iter().enumerate().take((at + near) as usize + 1).skip(from) {
+                let weight = (1. - (i as f64 - at).abs() / near).max(0.) as f32;
+                sum[0] += frame[0] * weight;
+                sum[1] += frame[1] * weight;
+                weights += weight;
+            }
+            sum.map(|side| side / weights)
         })
         .collect()
 }
@@ -216,8 +227,8 @@ struct Sound {
     tick: TimeBase,
     /// The ticks of the packets read.
     ticks: u64,
-    /// The frame decoded last.
-    last: [f32; 2],
+    /// The last frames decoded, [`BEFORE`] at most.
+    before: Vec<[f32; 2]>,
 }
 
 impl Sound {
@@ -254,7 +265,7 @@ impl Sound {
             rate,
             tick,
             ticks: 0,
-            last: [0.; 2],
+            before: Vec::new(),
         })
     }
 
@@ -294,14 +305,16 @@ impl Sound {
         {
             self.decoder = another;
         }
-        let Ok((rate, mut frames)) = decoded else {
+        let Ok((rate, frames)) = decoded else {
             return Vec::new();
         };
-        if rate != self.rate {
-            frames = stretched(self.last, &frames, (at.end - at.start) as usize);
+        let last = frames[frames.len().saturating_sub(BEFORE)..].to_vec();
+        let before = std::mem::replace(&mut self.before, last);
+        if rate == self.rate {
+            frames
+        } else {
+            stretched(&before, &frames, (at.end - at.start) as usize)
         }
-        self.last = frames.last().copied().unwrap_or(self.last);
-        frames
     }
 }
 
