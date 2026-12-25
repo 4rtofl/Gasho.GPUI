@@ -253,6 +253,11 @@ pub(super) fn quiet() -> gpui::Rgba {
     MUTED_ON_GRAY()
 }
 
+/// The lines of Markdown: a quote's, a rule, a table's and those around code.
+pub(super) fn line() -> gpui::Rgba {
+    border()
+}
+
 /// The marker of a list's item, and its color: `1. ` in the muted color, `• ` in the text's (`list-disc`); none for a
 /// task, nor for any item of a bulleted task list (`contains-task-list`, no `list-disc`). An ordered list's
 /// `marker:text-muted-foreground` reaches the markers of every list in it (`numbered`) too.
@@ -314,15 +319,11 @@ impl Md<'_> {
                         .enumerate()
                         .map(|(i, block)| self.block(&format!("{key}-{i}"), block, Place::Flow, numbered, &path)),
                 );
-                let quote = quote
-                    .border_l_2()
-                    .border_color(border())
-                    .pl(px(12.))
-                    .text_color(quiet());
+                let quote = quote.border_l_2().border_color(line()).pl(px(12.)).text_color(quiet());
                 Flowed::new(quote, top.max(8.), bottom.max(8.))
             }
             Block::Table(table) => Flowed::new(self.table(key, table, path), 12., 12.),
-            Block::Rule => Flowed::new(div().h(px(1.)).bg(border()), 16., 16.),
+            Block::Rule => Flowed::new(div().h(px(1.)).bg(line()), 16., 16.),
             Block::Html(text) => Flowed::new(div().min_w_0().child(text.clone()), 0., 0.),
         }
     }
@@ -553,7 +554,7 @@ impl Md<'_> {
                     .bottom(px(-1.))
                     .rounded(px(RADIUS_XL + 1.))
                     .border_1()
-                    .border_color(border()),
+                    .border_color(line()),
             )
             .child(
                 div()
@@ -685,7 +686,7 @@ impl Md<'_> {
             .map(sideways_only)
             .rounded(px(RADIUS_LG))
             .border_1()
-            .border_color(border())
+            .border_color(line())
             .text_size(px(13. * self.scale))
             .child(TableFit {
                 key: SharedString::from(key.to_owned()),
@@ -731,7 +732,7 @@ pub(super) fn figure_table(key: &str, table: &reply_visual::Table, picks: &TextP
         .flex_col()
         .rounded(px(RADIUS_LG))
         .border_1()
-        .border_color(border())
+        .border_color(line())
         .child(
             div()
                 .id(SharedString::from(format!("{key}-table")))
@@ -756,7 +757,7 @@ pub(super) fn figure_table(key: &str, table: &reply_visual::Table, picks: &TextP
             frame.child(
                 div()
                     .border_t_1()
-                    .border_color(border())
+                    .border_color(line())
                     .px(px(FIGURE_CELL_X))
                     .py(px(6.))
                     .text_size(px(11.5))
@@ -969,7 +970,7 @@ impl TableFit {
                                 .px(px(self.look.cell_x()))
                                 .py(px(6.))
                                 .when(!(figure && last), |b| b.border_b_1())
-                                .border_color(if head { border() } else { border_60() })
+                                .border_color(if head { line() } else { alpha(line(), 0x99) })
                                 .when(!head && self.numeric(c), |b| b.whitespace_nowrap().tabular_nums())
                                 .when_some(*align, |b, align| {
                                     b.text_align(match align {

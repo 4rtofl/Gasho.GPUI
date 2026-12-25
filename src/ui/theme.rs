@@ -892,6 +892,9 @@ mod tests {
         let sunk = [(SURFACE(), 0x33), (SURFACE(), 0x4d), (sent, 0x40)].map(|(on, deep)| drawn_on(on, well(deep)));
         for ground in [&[BACKGROUND(), SURFACE(), CARD(), sent][..], &sunk].concat() {
             read("a list's number and a quote", markdown_view::quiet(), ground);
+            // On white it is 1.26.
+            let line = contrast(drawn_on(ground, markdown_view::line()), ground);
+            assert!(line >= 1.2, "a quote's line: {line:.2} on #{:06x}", to_hex(ground));
         }
         read("a step not come to yet", clone_palette::dimmed(), SURFACE());
         for ground in [&cards[..], &chips, &rows, &plain, &[sent], &sunk].concat() {
