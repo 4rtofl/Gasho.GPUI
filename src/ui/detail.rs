@@ -862,7 +862,7 @@ pub(super) fn render_transcript_area(
             )
             .into_any_element()
         }
-        None => render_transcript(detail, view, files, scale, clock, cx).into_any_element(),
+        None => render_transcript(detail, view, files, offline(live), scale, clock, cx).into_any_element(),
     }
 }
 
@@ -956,6 +956,9 @@ enum InPlace {
     /// Why the latest page could not be read, with a button to ask for it again.
     Failed(String),
     Note(&'static str),
+    /// Not asked for while the working server is offline, which the note at the end of the conversation says
+    /// ([`offline_note`]): it is read once that connects.
+    Offline,
 }
 
 fn in_place_of_entries(detail: &Detail, online: bool, pending: bool) -> Option<InPlace> {
@@ -964,11 +967,11 @@ fn in_place_of_entries(detail: &Detail, online: bool, pending: bool) -> Option<I
     if let Some(error) = detail.transcript_error.as_ref().filter(|_| none) {
         return Some(InPlace::Failed(format!("会話を読み込めませんでした：{error}")));
     }
+    if !transcript.loaded && detail.loading.is_none() && !online {
+        return Some(InPlace::Offline);
+    }
     Some(InPlace::Note(
-        if !transcript.loaded && detail.loading.is_none() && !online {
-            // Not asked for while offline: it is read once the working server connects.
-            "working server がオフラインなので、会話を読めません。つながったら読み込みます。"
-        } else if !transcript.loaded || (detail.loading.is_some() && none) {
+        if !transcript.loaded || (detail.loading.is_some() && none) {
             "読み込み中…"
         } else if none && !pending {
             "まだ会話がありません"
@@ -976,6 +979,43 @@ fn in_place_of_entries(detail: &Detail, online: bool, pending: bool) -> Option<I
             return None;
         },
     ))
+}
+
+/// The name of the open session's working server while that is offline.
+pub(super) fn offline(live: &Live) -> Option<&str> {
+    let (machine, _) = live.open_session().filter(|(machine, _)| !machine.connected)?;
+    Some(&machine.name)
+}
+
+/// What the conversation says of its working server, `name`, being offline.
+fn offline_said(name: &str) -> String {
+    format!("working server「{name}」がオフラインです。つながったら、続きを読み込みます。")
+}
+
+/// [`offline_said`] at the end of the conversation, shown whole or a turn at a time: the one place of the session's
+/// screen that says it (4rtofl/Gasho.Epic#1751).
+pub(super) fn offline_note(name: &str) -> gpui::Div {
+    div()
+        .debug_selector(|| "offline-note".into())
+        .flex()
+        .items_start()
+        .gap(px(10.))
+        .px(px(14.))
+        .py(px(10.))
+        .rounded(px(14.))
+        .border_1()
+        .border_color(border())
+        .bg(SURFACE())
+        .text_size(px(13.))
+        .line_height(px(20.))
+        .text_color(MUTED_FG())
+        .child(
+            div()
+                .flex_none()
+                .mt(px(2.))
+                .child(icon("circle-alert", 16., MUTED_FG())),
+        )
+        .child(div().min_w_0().child(offline_said(name)))
 }
 
 /// Why the conversation could not be read, while entries are on screen: an older page, or the conversation read again.
@@ -1023,6 +1063,7 @@ fn render_transcript(
     detail: &Detail,
     view: &TranscriptView<'_>,
     files: Files,
+    offline: Option<&str>,
     scale: f32,
     clock: &Clock,
     cx: &Context<Root>,
@@ -1095,7 +1136,7 @@ fn render_transcript(
                     |this, _, cx| this.reload(cx),
                 )),
             Some(InPlace::Note(said)) => note(said),
-            None => div(),
+            Some(InPlace::Offline) | None => div(),
         }
     };
     let entries = &transcript.entries;
@@ -1263,6 +1304,7 @@ fn render_transcript(
         .when_some(view.working.clone(), |b, (work, slot)| {
             b.child(column(working_slot(work, clock.now, scale, slot)).flex_none())
         })
+        .children(offline.map(|name| column(offline_note(name)).flex_none()))
         // `pb-12` under the rows, and the message box over the end of the conversation.
         .child(div().flex_none().h(px(32.) + detail.composer_height))
         .scrollbars()
@@ -2845,13 +2887,14 @@ impl<'a> FoldPart<'a> {
 }
 
 /// A call's tool and what it worked on, on one line of a fold. A long name (an MCP tool's) is cut with "…" too: what it
-/// worked on first, as it takes only the room the name leaves, then the name, once nothing of the other is left.
+/// worked on first, as it takes only the room the name leaves, then the name, once nothing of the other is left. What
+/// is said in place of a tool's name ([`turns::plan_line`]) is in the conversation's letters.
 pub(super) fn tool_label(name: &str, summary: &str) -> [gpui::Div; 2] {
     [
         div()
             .min_w_0()
             .truncate()
-            .font_family(MONO)
+            .when(name.is_ascii(), |b| b.font_family(MONO))
             .font_weight(FontWeight::MEDIUM)
             .text_color(alpha(FOREGROUND(), 0xe6))
             .child(name.to_owned()),
@@ -2886,9 +2929,10 @@ impl<'a> CallShown<'a> {
             TranscriptBlock::ToolUse {
                 name, input, summary, ..
             } => Self {
-                name,
+                name: turns::plan_line(name).unwrap_or(name),
                 summary: match skills.then(|| turns::skill_line(name, input)).flatten() {
                     Some(line) => line.into(),
+                    None if turns::plan_line(name).is_some() => "".into(),
                     None => summary.as_deref().map_or_else(|| tool_summary(input), Cow::Borrowed),
                 },
                 input,
@@ -4376,7 +4420,12 @@ mod history_tests {
         let note = |text| Some(InPlace::Note(text));
         assert_eq!(
             said(&detail, false, false),
-            note("working server がオフラインなので、会話を読めません。つながったら読み込みます。")
+            Some(InPlace::Offline),
+            "the note at the end of the conversation says it"
+        );
+        assert_eq!(
+            offline_said("作業機"),
+            "working server「作業機」がオフラインです。つながったら、続きを読み込みます。"
         );
         assert_eq!(said(&detail, true, false), note("読み込み中…"));
         detail.loading = Some(Loading::Last);
@@ -5890,6 +5939,26 @@ mod tests {
             unreachable!();
         };
         assert!(std::ptr::eq(shown.result.unwrap().0, content.as_str()));
+    }
+
+    // 4rtofl/Gasho.Epic#1751, 完了の条件 5: in the conversation shown whole too.
+    #[test]
+    fn a_plan_s_fold_says_that_it_was_put_forward_and_not_its_input() {
+        let entries: Vec<TranscriptEntry> = serde_json::from_value(serde_json::json!([
+            {"uuid": "a1", "role": "assistant", "blocks": [
+                {"type": "tool_use", "id": "t0", "name": "Bash", "input": "{\"command\":\"ls\"}"},
+                {"type": "tool_use", "id": "t1", "name": "ExitPlanMode", "input": "{\"plan\":\"# 計画\"}"}
+            ]}
+        ]))
+        .unwrap();
+        let items = transcript_group::group(&entries);
+        let [Item::ToolRun { calls, .. }] = items.as_slice() else {
+            panic!("expected one run of calls: {items:?}");
+        };
+        for skills in [true, false] {
+            let shown = CallShown::of(&calls[1], &entries, skills);
+            assert_eq!((shown.name, &*shown.summary), ("計画を出した", ""));
+        }
     }
 
     // gasho-web's `callParts` and `skillLine`, on the pages.

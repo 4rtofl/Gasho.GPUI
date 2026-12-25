@@ -28,7 +28,7 @@ pub(super) const CHAT_ACTIONS: &str = "chat-actions";
 /// The id of the stop around the switch and the buttons at the right of a Reaction's name.
 pub(super) const REACTION_ACTIONS: &str = "reaction-actions";
 
-/// The id of the mark where the message box is, or the card in its place, among the stops over it.
+/// The id of the mark where the message box is, with what is asked at its top, among the stops over it.
 pub(super) const BOX_PLACE: &str = "box-place";
 
 /// A control the keys come to: its focus, and where it was drawn last ([`Stop::drawn`]), to bring it into view as they
@@ -792,8 +792,8 @@ impl Root {
         {
             return false;
         }
-        // A card took the message box's place, and left the keys to the window: from there, as a browser goes on from
-        // where the box was, not from the top of the page.
+        // The card of what is asked over the message box left the keys to the window: from where the card and the box
+        // are, not from the top of the page.
         if let Some(detail) = live.detail.as_ref().filter(|_| self.focus.is_focused(window)) {
             window.focus(&detail.over.get(BOX_PLACE, cx), cx);
         }
