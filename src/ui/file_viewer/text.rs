@@ -14,7 +14,7 @@ use gpui::{
 };
 
 use super::super::conversation_pick::TextPicks;
-use super::super::detail::markdown_body;
+use super::super::detail::markdown_body_on_viewer;
 use super::super::files_panel::{
     Files, LINE_HEIGHT, MAX_NUMBERED_LINES, Shown, TEXT_SIZE, follow_pick, gutter_width, line_number, sideways,
 };
@@ -28,6 +28,9 @@ use super::super::{Detail, Root};
 /// How far an arrow scrolls the text, and how much of what is seen of it Page Down does, as Chromium.
 const ARROW: f32 = 40.;
 const PAGE: f32 = 0.875;
+
+/// What the ids of the Markdown drawn begin with, those of its links and its code among them.
+const MARKDOWN: &str = "file-viewer";
 
 /// Whether the text of the file `name` is drawn as Markdown, as `files`, the panel's, are left to be shown.
 pub(super) fn draws_markdown(name: &str, files: &Files) -> bool {
@@ -125,12 +128,12 @@ impl TextPane {
                 .px_4()
                 .py_3()
                 .track_focus(&self.focus)
-                .child(markdown_body(
-                    "file-viewer",
+                .child(markdown_body_on_viewer(
+                    MARKDOWN,
                     self.shown.markdown(&self.shown.text),
                     detail,
-                    1.,
                     &self.markdown_picks,
+                    &self.scroll,
                     cx,
                 ))
                 .on_mouse_down(
@@ -284,7 +287,7 @@ impl TextPane {
 
 impl Root {
     /// The keys that scroll a page in a browser scroll the text, and Ctrl+A (⌘A) picks all of it, whatever of the Viewer
-    /// has the focus: whether `keystroke` was one of them. Space presses the button it is on.
+    /// has the focus: whether `keystroke` was one of them. Space presses the button it is on, and no link or code.
     pub(in crate::ui) fn viewed_text_key(
         &mut self,
         keystroke: &Keystroke,
@@ -294,7 +297,7 @@ impl Root {
         let Some(detail) = self.detail_ref() else {
             return false;
         };
-        let on_button = detail.viewer_stops.focused(window);
+        let on_button = (detail.viewer_stops.focused_id(window)).is_some_and(|id| !id.starts_with(MARKDOWN));
         let markdown = (detail.file_viewing.open.as_ref()).is_some_and(|v| draws_markdown(&v.name, &self.files));
         let wrap = self.files.wrap;
         let Some(pane) = self.viewed_text() else {

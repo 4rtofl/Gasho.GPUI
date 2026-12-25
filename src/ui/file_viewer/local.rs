@@ -10,6 +10,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use gpui::App;
+
+use super::super::default_download_dir;
 use super::formats::extension;
 
 /// What the name of each folder a file is saved in begins with ([`new_folder`]).
@@ -34,6 +37,7 @@ const PROGRAMS: &[&str] = &[
     "appref-ms",
     "appx",
     "appxbundle",
+    "au3",
     "bat",
     "chm",
     "cmd",
@@ -72,6 +76,7 @@ const PROGRAMS: &[&str] = &[
     "vbe",
     "vbs",
     "ws",
+    "wsb",
     "wsc",
     "wsf",
     "wsh",
@@ -119,6 +124,7 @@ const PROGRAMS: &[&str] = &[
     "pyz",
     "pyzw",
     "rb",
+    "rbw",
     "sh",
     "tcl",
     "zsh",
@@ -183,9 +189,57 @@ fn shortened(name: String) -> String {
 /// Saves the file `name` by `save`, which is told where, for another app to open: where it is. Those saved before go
 /// first, once unused.
 pub(super) fn keep<E: ToString>(name: &str, save: impl FnOnce(&Path) -> Result<u64, E>) -> Result<PathBuf, String> {
+    clear_unused();
     let temp = std::env::temp_dir();
-    sweep(&temp, SystemTime::now());
-    keep_in(&temp, name, save)
+    let place = if cfg!(target_os = "linux") {
+        place_among(
+            Path::new("/var/lib/snapd/desktop/applications"),
+            default_download_dir(),
+            temp,
+        )
+    } else {
+        temp
+    };
+    keep_in(&place, name, save)
+}
+
+/// Where a file is kept on Linux: in `temp`, the folder of temporary files, unless `apps`, where the snaps' launchers
+/// are, has any. An app installed as a snap has a `/tmp` of its own, and finds only what is in the home folder: a file
+/// for it is kept in `downloads`.
+pub(super) fn place_among(apps: &Path, downloads: PathBuf, temp: PathBuf) -> PathBuf {
+    let mut apps = std::fs::read_dir(apps).into_iter().flatten().flatten();
+    if apps.any(|app| app.path().extension().is_some_and(|extension| extension == "desktop")) {
+        downloads
+    } else {
+        temp
+    }
+}
+
+/// Has the app the OS has for `file` open it.
+pub(super) fn open(file: &Path, cx: &App) {
+    // Without a desktop environment, `xdg-open` ends only as the app it opened does. gpui's own way has one of the few
+    // threads of its background tasks wait for that.
+    #[cfg(all(target_os = "linux", not(test)))]
+    {
+        let mut open = std::process::Command::new("xdg-open");
+        open.arg(file);
+        if let Some(environment) = cx.graphical_environment() {
+            environment.apply_to(&mut open);
+        }
+        std::thread::spawn(move || open.status());
+    }
+    #[cfg(not(all(target_os = "linux", not(test))))]
+    cx.open_with_system(file);
+}
+
+/// Takes away the files kept for other apps, wherever they are, and no longer used.
+pub(super) fn clear_unused() {
+    let now = SystemTime::now();
+    sweep(&std::env::temp_dir(), now);
+    // macOS would ask the person whether the app may look there.
+    if cfg!(target_os = "linux") {
+        sweep(&default_download_dir(), now);
+    }
 }
 
 /// As [`keep`], in the folder `temp`.

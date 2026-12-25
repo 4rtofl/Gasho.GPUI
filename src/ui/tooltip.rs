@@ -52,9 +52,9 @@ impl Render for Tip {
     }
 }
 
-/// Whether the Viewer of a file lies over the whole window, and nothing over it. A tooltip comes by the bounds of its part, whatever lies over
-/// the part: one waiting to come as the Viewer opens (the pointer rested on the file for less than 500ms) would be drawn
-/// over the Viewer.
+/// Whether the Viewer of a file lies over the whole window, and nothing over it. A tooltip comes by the bounds of its
+/// part, whatever lies over the part: one waiting to come as the Viewer opens (the pointer rested on the file for less
+/// than 500ms) would be drawn over the Viewer.
 struct Covered(bool);
 
 impl Global for Covered {}

@@ -4,7 +4,7 @@
 
 //! file-viewer in Gasho Canary on a computer: the Viewer of the files of any format (`ui/file_viewer.rs`).
 
-use gpui::{AnyElement, Context, Keystroke, Pixels, Size, Window};
+use gpui::{AnyElement, App, Context, Keystroke, Pixels, Size, Window};
 
 use super::super::{Detail, Root, file_viewer as viewer};
 use super::OpenFile;
@@ -56,8 +56,8 @@ pub(in crate::ui) fn file_viewer(
 }
 
 /// The file panel opens the file at `path` of the session's folder…
-pub(in crate::ui) fn panel_file_asked(root: &mut Root, path: &str) {
-    root.panel_file_asked(path);
+pub(in crate::ui) fn panel_file_asked(root: &mut Root, path: &str, cx: &App) {
+    root.panel_file_asked(path, cx);
 }
 
 /// …and has read it: the Viewer opens one the panel has nothing of to show (`shown`)…

@@ -402,7 +402,7 @@ impl Root {
     }
 
     pub(super) fn open_file(&mut self, path: String, cx: &mut Context<Self>) {
-        trial::panel_file_asked(self, &path);
+        trial::panel_file_asked(self, &path, cx);
         self.open_panel(SidePanel::File { path }, cx);
     }
 

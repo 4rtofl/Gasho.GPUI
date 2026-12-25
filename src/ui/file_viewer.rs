@@ -29,7 +29,7 @@ use gasho_gpui::http::block_on;
 use gasho_gpui::hub;
 use gasho_gpui::image_view::is_previewed_image;
 use gpui::{
-    AnyElement, Context, FontWeight, Pixels, Rgba, SharedString, Size, Task, Window, div, prelude::*, px, rgba,
+    AnyElement, App, Context, FontWeight, Pixels, Rgba, SharedString, Size, Task, Window, div, prelude::*, px, rgba,
 };
 
 use self::formats::{Contents, Format, LARGE_TEXT, is_text_name, kind};
@@ -37,10 +37,11 @@ use self::text::{TextPane, draws_markdown};
 use super::anim::HoverColorsExt;
 use super::dock_panel::panel_button;
 use super::files_panel::view_options_on_viewer;
+use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::act;
 use super::theme::{FOREGROUND, MUTED_FG, RADIUS_XL, SURFACE, TwText, border};
 use super::touch::ScrollsDown as _;
-use super::{Detail, Root, Screen, SidePanel, enter, icons::icon, tooltip, window_controls};
+use super::{Detail, INPUT, PAGE_QUERY, Root, Screen, SidePanel, enter, icons::icon, tooltip, window_controls};
 
 /// The largest file whose contents are read, whatever its format.
 const MAX_BYTES: u64 = 50 * 1024 * 1024;
@@ -58,7 +59,7 @@ pub(crate) fn read_if_asked() {
 
 /// Takes away the files saved before for other apps to open and no longer used, while the app starts.
 pub(crate) fn clear_unused_files() {
-    std::thread::spawn(|| local::sweep(&std::env::temp_dir(), std::time::SystemTime::now()));
+    std::thread::spawn(local::clear_unused);
 }
 
 /// What the open session has of the Viewer.
@@ -66,6 +67,8 @@ pub(crate) fn clear_unused_files() {
 pub(super) struct FileViewing {
     open: Option<FileViewer>,
     panel: Option<PanelFile>,
+    /// What the fields of the conversation had as the file panel was asked for its file ([`Root::written`]).
+    written: Vec<String>,
 }
 
 /// The file opened last in the file panel.
@@ -129,6 +132,12 @@ impl FileViewer {
     fn opens_elsewhere(&self) -> bool {
         self.size.is_some_and(|size| size <= MAX_BYTES) && !local::is_program(&local::local_name(&self.name))
     }
+}
+
+/// Whether there is nothing to see in `text`, of the file `name`, as the file panel says of it too.
+fn nothing_in(name: &str, text: &str) -> bool {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    text.is_empty() || is_markdown(name) && text.trim().is_empty()
 }
 
 /// The format that reads the file `name` of `size` bytes, or why what is in it is not shown.
@@ -331,7 +340,7 @@ impl Root {
             return;
         };
         viewer.stage = match read {
-            Ok(Contents::Text(text)) if text.is_empty() => Stage::Said("空のファイルです。".into()),
+            Ok(Contents::Text(text)) if nothing_in(&viewer.name, &text) => Stage::Said("空のファイルです。".into()),
             Ok(Contents::Text(text)) => Stage::Text(Box::new(TextPane::new(&text, cx))),
             Ok(Contents::Unknown) if is_text_name(&viewer.name) => Stage::Said(NOT_READ_AS_TEXT.into()),
             Ok(Contents::Unknown) => Stage::Said(NOT_SHOWN.into()),
@@ -388,7 +397,7 @@ impl Root {
                     viewer.opening = false;
                 }
                 if let Ok(file) = &kept {
-                    cx.open_with_system(file);
+                    local::open(file, cx);
                 }
                 if let Some(detail) =
                     (this.detail_mut()).filter(|detail| detail.transcript.is_for(&machine, &session_id))
@@ -417,8 +426,21 @@ impl Root {
     }
 
     /// The file at `path` of the session's folder is opened in the file panel, which is about to read it.
-    pub(super) fn panel_file_asked(&mut self, path: &str) {
+    pub(super) fn panel_file_asked(&mut self, path: &str, cx: &App) {
         self.set_panel_file(Some((path, PanelFileAt::Asked)));
+        let written = self.written(cx);
+        if let Some(detail) = self.detail_mut() {
+            detail.file_viewing.written = written;
+        }
+    }
+
+    /// What the fields of the conversation have: the message box, the box that narrows the turns, and the cards'.
+    fn written(&self, cx: &App) -> Vec<String> {
+        [&self.inputs[INPUT], &self.inputs[PAGE_QUERY]]
+            .into_iter()
+            .chain(self.form_fields())
+            .map(|field| field.read(cx).text().to_owned())
+            .collect()
     }
 
     /// The panel read the file at `path`, and has what is in it to show, or not (`shown`): the Viewer then opens it, once,
@@ -472,13 +494,14 @@ impl Root {
                     Err(_) => return this.set_panel_file(Some((&path, PanelFileAt::Readable))),
                 };
                 this.set_panel_file(Some((&path, PanelFileAt::Readable)));
-                // Not over what was opened meanwhile.
+                // Not over what was opened meanwhile, nor while the person writes on: the Viewer takes the keys.
+                let written = this.written(cx);
                 if opens
                     && matches!(&this.panel, SidePanel::File { path: shown } if *shown == path)
-                    && this.palette.is_none()
-                    && this.menu.is_none()
-                    && !this.modal_open()
-                    && this.detail_ref().is_some_and(|detail| !detail.viewing())
+                    && !this.keys_owned()
+                    && this
+                        .detail_ref()
+                        .is_some_and(|detail| !detail.viewing() && detail.file_viewing.written == written)
                 {
                     this.open_file_viewer(full, remote_file_name(&path).to_owned(), Some(size), cx);
                 }
@@ -606,7 +629,8 @@ pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Conte
                         .child(render_stage(root, detail, viewer, window, cx))
                         .child(render_info(root, detail, viewer, online, cx))
                         .children(render_outcome(detail, viewer)),
-                ),
+                )
+                .scrollbars(),
         );
     Some(
         enter::backdrop(
