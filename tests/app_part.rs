@@ -482,11 +482,17 @@ fn why_a_part_trapped_is_one_line_and_the_log_has_all_of_it() {
             wait(run.parts.render("probe", "v1", view("ok", &[]))).unwrap();
             does(&run, "v1", "trap").unwrap_err()
         };
-        assert!(!why.is_empty() && why.lines().count() == 1, "{why}");
-        assert!(!why.contains(FUNCTIONS), "{why}");
-        assert_eq!(run.parts.status("probe"), Some(PartStatus::Failed(why)));
-        let logs = run.hub.logs.lock().unwrap();
-        assert!(logs.iter().any(|line| line.contains(FUNCTIONS)), "{logs:?}");
+        assert!(
+            why.starts_with("プラグインの中でエラーが起きたので、止まりました（"),
+            "{why}"
+        );
+        assert!(why.lines().count() == 1 && !why.contains(FUNCTIONS), "{why}");
+        assert_eq!(run.parts.status("probe"), Some(PartStatus::Failed(why.clone())));
+        assert_eq!(does(&run, "v1", "press"), Err(why), "so is what is asked after");
+        wait_until("its thread logs all of it once it has answered", || {
+            let logs = run.hub.logs.lock().unwrap();
+            logs.iter().any(|line| line.contains(FUNCTIONS))
+        });
     }
 }
 
