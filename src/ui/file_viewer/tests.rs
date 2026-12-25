@@ -1208,7 +1208,7 @@ mod window {
                 unreachable!("the tests' window is connected")
             };
             live.connected.server = hub.url.clone();
-            // On its pages, a question's card takes the message box's place, and the keys.
+            // On its pages, a question's card over the message box takes the keys.
             live.detail.as_mut().unwrap().transcript.turns =
                 serde_json::from_value(json!([{"index": 0, "uuid": "u", "prompt": "見て"}])).expect("a turn");
         });
