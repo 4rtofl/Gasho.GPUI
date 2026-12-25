@@ -22,9 +22,13 @@ pub(in crate::ui) fn viewing_file(detail: &Detail) -> bool {
     viewer::is_open(detail)
 }
 
-/// Whether the text of the file open in the Viewer has the keys, which the window then leaves to it.
-pub(in crate::ui) fn file_text_focused(detail: &Detail, window: &Window) -> bool {
-    viewer::text_focused(detail, window)
+/// What the file panel draws the text of a CSV as, in place of its lines (file-viewer, 4rtofl/Gasho.Epic#1265).
+pub(in crate::ui) use super::super::file_viewer::PanelView;
+
+/// Whether the text of the file open in the Viewer has the keys, or the table of one in the file panel: the window then
+/// leaves them to it.
+pub(in crate::ui) fn file_text_focused(root: &Root, window: &Window) -> bool {
+    viewer::text_focused(root, window)
 }
 
 /// The keys that scroll the text of the file open in the Viewer, and pick all of it: whether `keystroke` was one.
@@ -38,8 +42,8 @@ pub(in crate::ui) fn viewed_file_key(
 }
 
 /// What is picked of the text of the file open in the Viewer, which Ctrl+C (⌘C) copies.
-pub(in crate::ui) fn picked_of_viewed_file(root: &Root) -> Option<String> {
-    viewer::picked_text(root)
+pub(in crate::ui) fn picked_of_viewed_file(root: &Root, cx: &App) -> Option<String> {
+    viewer::picked_text(root, cx)
 }
 
 /// The conversation is about to say what came of saving the file at `path`.

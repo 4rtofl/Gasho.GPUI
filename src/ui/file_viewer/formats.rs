@@ -8,7 +8,10 @@
 use serde::{Deserialize, Serialize};
 
 use super::table::Table;
-use super::{MAX_BYTES, TOO_LARGE, excel};
+use super::{MAX_BYTES, TOO_LARGE, csv, excel};
+
+/// The largest text shown as one, as gasho-daemon reads one for the file panel.
+pub(super) const MAX_TEXT: usize = 1024 * 1024;
 
 /// What the bytes of a file are read into, by the process that reads them (`reader.rs`), for the window to draw.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -20,6 +23,8 @@ pub(super) enum Contents {
         names: Vec<String>,
         table: Table,
     },
+    /// The rows of a CSV, the first of them their heading.
+    Table(Table),
     /// Why the file cannot be read: it has a password, or is broken.
     Refused(String),
     /// The bytes are not of the format.
@@ -48,10 +53,23 @@ static FORMATS: &[Format] = &[
         read: excel::read,
     },
     Format {
+        id: "csv",
+        takes: |name| has_extension(name, &["csv"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        read: csv::read,
+    },
+    Format {
+        id: "tsv",
+        takes: |name| has_extension(name, &["tsv"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        read: csv::read_tabs,
+    },
+    Format {
         id: "text",
         takes: |_| true,
-        // As gasho-daemon reads one for the file panel.
-        max_bytes: 1024 * 1024,
+        max_bytes: MAX_TEXT as u64,
         too_large: "この形式の中身は表示できません（テキストのファイルなら、1MB まで表示できます）。",
         read: |bytes, _| text(bytes),
     },
@@ -84,7 +102,7 @@ impl Format {
 }
 
 /// A text as gasho-daemon tells one for the file panel: UTF-8, with no NUL.
-fn text(bytes: Vec<u8>) -> Contents {
+pub(super) fn text(bytes: Vec<u8>) -> Contents {
     match String::from_utf8(bytes) {
         Ok(text) if !text.contains('\0') => Contents::Text(text),
         _ => Contents::Unknown,

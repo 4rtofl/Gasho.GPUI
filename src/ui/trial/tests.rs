@@ -309,6 +309,26 @@ fn gasho_opens_no_viewer_of_a_file() {
     assert_eq!(hub.routes(), Vec::<String>::new());
 }
 
+/// Gasho (4rtofl/Gasho.GPUI#731): a CSV in the file panel is its text, as any other file's.
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_shows_a_csv_as_its_text_alone() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    for (path, text) in [("a.csv", "a,b\n1,2\n"), ("a.tsv", "a\tb\n1\t2\n")] {
+        let file = json!({"path": path, "size": text.len(), "mtime": 1, "text": text, "writable": true});
+        root.update(cx, |root, cx| {
+            root.open_file(path.into(), cx);
+            root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+        });
+        settle(&root, cx);
+        assert!(drawn(cx, "panel-file-text"), "{path}");
+        for part in ["panel-file-view", "file-viewer-table", "file-source-0"] {
+            assert!(!drawn(cx, part), "{path}: {part}");
+        }
+    }
+}
+
 /// Gasho: the sidebar's items are rows with their names, and 設定 › サイドバー has no card of how they show
 /// (sidebar-tiles), with a `gpui.json` that Gasho Canary wrote too.
 #[cfg(not(feature = "canary"))]

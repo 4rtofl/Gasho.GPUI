@@ -9,7 +9,10 @@
 //!
 //! The file is read through gasho-hub's `/media/`: its size first, then its bytes when a format may read that many. The
 //! bytes are read into what is shown by a process of its own (`reader.rs`). Closing the Viewer stops both.
+//!
+//! A text that is also drawn as what it says, as a CSV is as a table, is drawn so in the file panel too (`views.rs`).
 
+mod csv;
 mod excel;
 mod formats;
 mod grid;
@@ -17,10 +20,12 @@ mod local;
 mod memory;
 mod reader;
 mod sheets;
+mod sort;
 mod table;
 #[cfg(test)]
 mod tests;
 mod text;
+mod views;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -33,14 +38,15 @@ use gasho_gpui::http::block_on;
 use gasho_gpui::hub;
 use gasho_gpui::image_view::is_previewed_image;
 use gpui::{
-    AnyElement, App, Context, FontWeight, KeyDownEvent, Pixels, Rgba, SharedString, Size, Task, Window, div,
+    AnyElement, App, Context, Entity, FontWeight, KeyDownEvent, Pixels, Rgba, SharedString, Size, Task, Window, div,
     prelude::*, px, rgba,
 };
 
-use self::formats::{Contents, Format, LARGE_TEXT, is_text_name, kind};
-use self::grid::TablePane;
+use self::formats::{Contents, Format, LARGE_TEXT, MAX_TEXT, is_text_name, kind};
+use self::grid::{Keys, TablePane};
 use self::sheets::SheetsPane;
 use self::text::{TextPane, draws_markdown};
+use self::views::View;
 use super::anim::HoverColorsExt;
 use super::dock_panel::panel_button;
 use super::files_panel::view_options_on_viewer;
@@ -50,6 +56,8 @@ use super::theme::{FOREGROUND, MUTED_FG, RADIUS_XL, SURFACE, TwText, border};
 use super::touch::ScrollsDown as _;
 use super::{Detail, INPUT, PAGE_QUERY, Root, Screen, SidePanel, enter, icons::icon, tooltip, window_controls};
 
+pub(super) use self::views::PanelView;
+
 /// The largest file whose contents are read, whatever its format.
 const MAX_BYTES: u64 = 50 * 1024 * 1024;
 const TOO_LARGE: &str =
@@ -58,10 +66,6 @@ const NOT_SHOWN: &str = "この形式の中身は表示できません。";
 const NOT_READ_AS_TEXT: &str =
     "UTF-8 のテキストとして読めないので、中身は表示できません。文字コードが違うか、テキストではありません。";
 const OFFLINE: &str = "working server がオフラインなので、ファイルを読めません。つながってから、開き直してください。";
-/// The id of the table shown among the stops of the Viewer.
-const TABLE: &str = "table";
-/// The text of the cell picked in it.
-const PICKED: &str = "picked";
 
 /// Reads a file and ends the process, when the app was started for that rather than to show its window (`reader.rs`).
 pub(crate) fn read_if_asked() {
@@ -121,8 +125,37 @@ enum Stage {
     Reading,
     Text(Box<TextPane>),
     Sheets(Box<SheetsPane>),
+    /// A text drawn as what it says, and the text itself unless it is too large to be shown as one.
+    Drawn(View, Option<Box<TextPane>>),
     /// Why what is in the file is not shown.
     Said(SharedString),
+}
+
+impl Stage {
+    /// The text it shows: of one drawn as what it says, while the text is asked for (`source`).
+    fn text(&self, source: bool) -> Option<&TextPane> {
+        match self {
+            Stage::Text(pane) => Some(pane),
+            Stage::Drawn(_, pane) if source => pane.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// What it shows a text drawn as.
+    fn view(&self, source: bool) -> Option<&View> {
+        match self {
+            Stage::Drawn(view, pane) if !source || pane.is_none() => Some(view),
+            _ => None,
+        }
+    }
+
+    /// The table it shows, whatever file it is of.
+    fn table(&self, source: bool) -> Option<&Entity<TablePane>> {
+        match self {
+            Stage::Sheets(pane) => pane.table(),
+            _ => self.view(source).map(View::as_table),
+        }
+    }
 }
 
 impl Drop for FileViewer {
@@ -225,20 +258,35 @@ pub(super) fn is_open(detail: &Detail) -> bool {
     detail.file_viewing.open.is_some()
 }
 
-/// Whether the text of the file open in the Viewer has the keys.
-pub(super) fn text_focused(detail: &Detail, window: &Window) -> bool {
-    matches!(&detail.file_viewing.open, Some(FileViewer { stage: Stage::Text(pane), .. }) if pane.is_focused(window))
+/// Whether the text of the file open in the Viewer has the keys, or, while nothing is open over the window, what the
+/// file panel draws one as.
+pub(super) fn text_focused(root: &Root, window: &Window) -> bool {
+    let Some(detail) = root.detail_ref() else {
+        return false;
+    };
+    let source = root.files.source;
+    match &detail.file_viewing.open {
+        Some(viewer) => viewer.stage.text(source).is_some_and(|pane| pane.is_focused(window)),
+        None => {
+            !source
+                && !detail.viewing()
+                && matches!(root.panel, SidePanel::File { .. })
+                // Nor while the text is edited.
+                && root.panel_file_input().is_none()
+                && root.files.view.has_keys(&root.files.stops, window)
+        }
+    }
 }
 
 /// What is picked of the text of the file open in the Viewer, or the text of the cell picked of its table.
-pub(super) fn picked_text(root: &Root) -> Option<String> {
+pub(super) fn picked_text(root: &Root, cx: &App) -> Option<String> {
     let viewer = root.detail_ref()?.file_viewing.open.as_ref()?;
-    match &viewer.stage {
-        Stage::Text(pane) => pane.picked(draws_markdown(&viewer.name, &root.files), root.files.wrap),
-        // An empty cell leaves what was copied before.
-        Stage::Sheets(pane) => Some(pane.table()?.picked_text().to_owned()).filter(|text| !text.is_empty()),
-        _ => None,
+    let source = root.files.source;
+    if let Some(pane) = viewer.stage.text(source) {
+        return pane.picked(draws_markdown(&viewer.name, &root.files), root.files.wrap);
     }
+    // An empty cell leaves what was copied before.
+    Some(viewer.stage.table(source)?.read(cx).picked_text().to_owned()).filter(|text| !text.is_empty())
 }
 
 pub(super) fn close(detail: &mut Detail) {
@@ -373,6 +421,13 @@ impl Root {
         read: Result<(Contents, Arc<Vec<u8>>), String>,
         cx: &mut Context<Self>,
     ) {
+        let keys = Keys {
+            stops: self
+                .detail_ref()
+                .map(|detail| detail.viewer_stops.clone())
+                .unwrap_or_default(),
+            within: None,
+        };
         let Some(viewer) = self.file_viewer_of(stop) else {
             return;
         };
@@ -382,7 +437,16 @@ impl Root {
             }
             Ok((Contents::Text(text), _)) => Stage::Text(Box::new(TextPane::new(&text, cx))),
             Ok((Contents::Sheet { names, table }, bytes)) => {
-                Stage::Sheets(Box::new(SheetsPane::new(format, bytes, names, table)))
+                Stage::Sheets(Box::new(SheetsPane::new(format, bytes, names, table, keys, cx)))
+            }
+            Ok((Contents::Table(table), bytes)) => {
+                let text = if bytes.len() <= MAX_TEXT {
+                    std::str::from_utf8(&bytes).ok()
+                } else {
+                    None
+                };
+                let text = text.map(|text| Box::new(TextPane::new(text, cx)));
+                Stage::Drawn(View::table(table, keys, cx), text)
             }
             Ok((Contents::Unknown, _)) if is_text_name(&viewer.name) => Stage::Said(NOT_READ_AS_TEXT.into()),
             Ok((Contents::Unknown, _)) => Stage::Said(NOT_SHOWN.into()),
@@ -391,9 +455,12 @@ impl Root {
         cx.notify();
     }
 
+    /// The text shown, also of a file that may be drawn as what it says.
     fn viewed_text(&mut self) -> Option<&mut TextPane> {
+        let source = self.files.source;
         match &mut self.detail_mut()?.file_viewing.open.as_mut()?.stage {
             Stage::Text(pane) => Some(pane.as_mut()),
+            Stage::Drawn(_, pane) if source => pane.as_deref_mut(),
             _ => None,
         }
     }
@@ -406,8 +473,17 @@ impl Root {
     }
 
     /// The table shown, whatever file it is of.
-    fn viewed_table(&mut self) -> Option<&mut TablePane> {
-        self.viewed_sheets()?.table_mut()
+    fn viewed_table(&self) -> Option<&Entity<TablePane>> {
+        let viewer = self.detail_ref()?.file_viewing.open.as_ref()?;
+        viewer.stage.table(self.files.source)
+    }
+
+    /// The keys that pick another cell of the table, wherever in the Viewer the focus is ([`TablePane::key_down`]).
+    fn viewed_table_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let table = self.viewed_table().cloned();
+        if table.is_some_and(|table| table.update(cx, |table, cx| table.key_down(event, window, cx))) {
+            cx.stop_propagation();
+        }
     }
 
     fn save_viewed_file(&mut self, cx: &mut Context<Self>) {
@@ -684,7 +760,6 @@ pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Conte
                 .children(render_outcome(detail, viewer))
                 .scrollbars(),
         );
-    let [table, picked] = [TABLE, PICKED].map(|stop| detail.viewer_stops.get(stop, cx));
     Some(
         enter::backdrop(
             "file-viewer-backdrop",
@@ -697,9 +772,7 @@ pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Conte
                 .flex()
                 .flex_col()
                 .text_color(rgba(0xffffffff))
-                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                    this.viewed_table_key(event, &table, &picked, window, cx)
-                }))
+                .on_key_down(cx.listener(Root::viewed_table_key))
                 .child(enter::fade_in("file-viewer-enter", shown)),
             rgba(0x000000e6),
         )
@@ -728,15 +801,19 @@ fn render_stage(
         .border_1()
         .border_color(border())
         .text_color(FOREGROUND());
+    let source = root.files.source;
+    if let Some(view) = viewer.stage.view(source) {
+        return stage.bg(SURFACE()).child(view.drawn());
+    }
+    if let Some(pane) = viewer.stage.text(source) {
+        return stage
+            .bg(SURFACE())
+            .child(pane.render(&viewer.name, &root.files, detail, cx));
+    }
     let said = match &viewer.stage {
-        Stage::Text(pane) => {
-            return stage
-                .bg(SURFACE())
-                .child(pane.render(&viewer.name, &root.files, detail, cx));
-        }
         Stage::Sheets(pane) => return stage.bg(SURFACE()).child(pane.render(detail, cx)),
         Stage::Said(said) => said.clone(),
-        Stage::Reading => "読み込み中…".into(),
+        _ => "読み込み中…".into(),
     };
     let selector = format!("file-viewer-said {said}");
     stage
@@ -762,7 +839,12 @@ fn render_info(
     online: bool,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let text = matches!(viewer.stage, Stage::Text(_));
+    // Whether it has a text to be shown one way or another, and whether it is also drawn as what it says.
+    let (text, drawn) = match &viewer.stage {
+        Stage::Text(_) => (true, is_markdown(&viewer.name)),
+        Stage::Drawn(_, text) => (text.is_some(), true),
+        _ => (false, false),
+    };
     let facts = viewer.facts();
     let selector = format!("file-viewer-facts {facts}");
     // A button waiting for what it was pressed for does nothing more and keeps the keys, as the image's 「保存」 does.
@@ -822,8 +904,7 @@ fn render_info(
         .child(div().debug_selector(move || selector).child(facts))
         // It goes to the right by itself, and the buttons with it.
         .when(text, |b| {
-            let markdown = is_markdown(&viewer.name);
-            b.child(view_options_on_viewer(&root.files, markdown, &detail.viewer_stops, cx))
+            b.child(view_options_on_viewer(&root.files, drawn, &detail.viewer_stops, cx))
         })
         .child(
             div()

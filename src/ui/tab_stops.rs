@@ -141,9 +141,10 @@ pub(super) trait KeyedExt: ParentElement + Styled + IntoElement + 'static {
 
 impl<E: ParentElement + Styled + IntoElement + 'static> KeyedExt for E {}
 
-/// The focus of each control of a screen the keys come to, by its id, made as it is first drawn.
-#[derive(Default)]
-pub(super) struct Stops(RefCell<HashMap<SharedString, Stop>>);
+/// The focus of each control of a screen the keys come to, by its id, made as it is first drawn. A clone has the same
+/// ones, for a part of the screen that draws itself.
+#[derive(Clone, Default)]
+pub(super) struct Stops(Rc<RefCell<HashMap<SharedString, Stop>>>);
 
 impl Stops {
     /// The focus of the control `id`.

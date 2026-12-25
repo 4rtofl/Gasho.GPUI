@@ -59,6 +59,20 @@ fn answers_the_sheet_asked_for_of_a_workbook_and_why_another_is_refused() {
 }
 
 #[test]
+fn answers_the_rows_of_a_csv_and_of_a_tsv_as_a_table() {
+    for (format, text) in [("csv", "a,b\n1,\"x\ny\"\n"), ("tsv", "a\tb\n1\t\"x\ny\"\n")] {
+        let read = read(&[format, GIB, "0"], text.as_bytes());
+        assert!(read.status.success(), "{read:?}");
+        assert_eq!(
+            String::from_utf8(read.stdout).unwrap(),
+            "{\"table\":{\"headed\":true,\"rows\":[\"\u{7f}a\u{7f}b\",\"\u{80}1\u{7f}x\\ny\"],\
+             \"widths\":[65,139],\"merged\":[],\"cut\":false,\"cutInRow\":false}}",
+            "{format}"
+        );
+    }
+}
+
+#[test]
 fn a_file_that_takes_more_memory_than_it_may_ends_the_process() {
     let text = vec![b'a'; 8 * 1024 * 1024];
     let read = read(&["text", "4194304", "0"], &text);

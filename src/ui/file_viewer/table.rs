@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! A table of texts, as the process that reads a file (`reader.rs`) answers one and the window draws it (`grid.rs`): a
-//! sheet of an Excel file, and whatever other file is read into rows and columns.
+//! sheet of an Excel file, the rows of a CSV, and whatever other file is read into rows and columns.
 //!
 //! A row is one string of its cells, not a string a cell: a sheet has millions of them, which the window takes in and
 //! lets go of at once.
@@ -20,10 +20,12 @@ const NUMBER: char = '\u{80}';
 /// The most of a table's rows, in bytes of JSON: with what is said beside them, the answer is within the 64 MiB
 /// `reader.rs` takes.
 const MAX_ROWS: usize = 56 * 1024 * 1024;
+/// How many columns there is room beside the rows to tell the widths of: as many as a sheet of Excel has at most.
+const COLUMNS: usize = 16_384;
 /// The most merged cells of a table.
 const MAX_MERGED: usize = 100_000;
 /// The widest a column is told to be for its texts.
-const MAX_WIDTH: usize = 4000;
+pub(super) const MAX_WIDTH: usize = 4000;
 /// The room for a text in the narrowest column, and what a column has beside that room: 8px on each side, and the line
 /// after it.
 const NARROWEST: usize = 312;
@@ -35,6 +37,10 @@ const MAX_FIRST: usize = 1200;
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Table {
+    /// Its first row is the heading of the others, which are put in order by it (`sort.rs`): such a table has no
+    /// merged cells.
+    #[serde(default)]
+    headed: bool,
     /// Each with its cells up to the last that has a text.
     rows: Vec<String>,
     /// How wide the texts of each column are: in hundredths of the size of their letters.
@@ -42,6 +48,9 @@ pub(super) struct Table {
     merged: Vec<Merged>,
     /// It has more rows, which were too much to answer.
     cut: bool,
+    /// So was the rest of the last row it has.
+    #[serde(default)]
+    cut_in_row: bool,
 }
 
 /// Cells drawn as one, the first of them: rows and columns from 0, the last ones in it.
@@ -88,8 +97,21 @@ impl Table {
         self.rows.is_empty()
     }
 
+    pub(super) fn is_headed(&self) -> bool {
+        self.headed
+    }
+
+    /// The first of its rows, after the heading.
+    pub(super) fn first_row(&self) -> usize {
+        usize::from(self.headed)
+    }
+
     pub(super) fn is_cut(&self) -> bool {
         self.cut
+    }
+
+    pub(super) fn is_cut_in_row(&self) -> bool {
+        self.cut_in_row
     }
 
     pub(super) fn widths(&self) -> &[usize] {
@@ -134,6 +156,11 @@ impl Table {
         }
     }
 
+    /// Where the cell at `row` and `column` is.
+    pub(super) fn span(&self, row: usize, column: usize) -> Span {
+        spans(self.row(row)).nth(column).unwrap_or_default()
+    }
+
     pub(super) fn cell(&self, row: usize, column: usize) -> Cell<'_> {
         cells(self.row(row)).nth(column).unwrap_or_default()
     }
@@ -165,6 +192,8 @@ pub(super) struct TableBuilder {
     table: Table,
     /// How many cells the last row has.
     columns: usize,
+    /// How many columns there is room for the widths of.
+    widest: usize,
     /// The bytes of the rows, as JSON, and the most there may be.
     size: usize,
     max_size: usize,
@@ -177,6 +206,13 @@ impl Default for TableBuilder {
 }
 
 impl TableBuilder {
+    /// Of a table whose first row is its heading.
+    pub(super) fn headed() -> Self {
+        let mut made = Self::default();
+        made.table.headed = true;
+        made
+    }
+
     pub(super) fn new(merged: impl IntoIterator<Item = Merged>) -> Self {
         Self {
             table: Table {
@@ -184,6 +220,7 @@ impl TableBuilder {
                 ..Table::default()
             },
             columns: 0,
+            widest: COLUMNS,
             size: 0,
             max_size: MAX_ROWS,
         }
@@ -198,20 +235,28 @@ impl TableBuilder {
         if text.chars().all(|c| [TEXT, NUMBER].contains(&c)) {
             return true;
         }
+        let first_row = self.table.first_row();
         let rows = &mut self.table.rows;
         let new_rows = (row + 1).saturating_sub(rows.len());
         let first = if new_rows > 0 { 0 } else { self.columns };
         // `"…",` around a row, and a mark before each cell, that of a number longer than the other.
-        let more = new_rows * 3 + (column + 1).saturating_sub(first) + usize::from(number) + json_len(text);
+        let cells = (column + 1).saturating_sub(first) + usize::from(number) + json_len(text);
+        // `4000,` of a column.
+        let more = new_rows * 3 + cells + (column + 1).saturating_sub(self.widest) * 5;
         if self.size + more > self.max_size {
             self.table.cut = true;
-            // The row that does not fit, unless it is the only one with a cell.
-            if new_rows == 0 && rows[..rows.len() - 1].iter().any(|row| !row.is_empty()) {
-                self.drop_last_row();
+            // The row that does not fit goes, unless it is the only one with a cell under the heading.
+            if new_rows == 0 {
+                if rows[..rows.len() - 1].iter().skip(first_row).any(|row| !row.is_empty()) {
+                    self.drop_last_row();
+                } else {
+                    self.table.cut_in_row = true;
+                }
             }
             return false;
         }
         self.size += more;
+        self.widest = self.widest.max(column + 1);
         if new_rows > 0 {
             rows.resize(row + 1, String::new());
             self.columns = 0;
@@ -263,7 +308,7 @@ impl TableBuilder {
 
     pub(super) fn done(self) -> Table {
         let mut table = self.table;
-        table.widths = widths(&table.rows, &table.merged);
+        table.widths = widths(&table.rows, &table.merged, table.headed);
         // The rows with a cell may all have been too large.
         if table.widths.is_empty() {
             table.rows.clear();
@@ -280,8 +325,8 @@ impl TableBuilder {
 }
 
 /// How wide the texts of each column of `rows` are, and of as many empty columns after them as the texts drawn over more
-/// columns than their own take.
-fn widths(rows: &[String], merged: &[Merged]) -> Vec<usize> {
+/// columns than their own take: none where the columns have names (`headed`), as each text is under its own.
+fn widths(rows: &[String], merged: &[Merged], headed: bool) -> Vec<usize> {
     let mut merged = merged.to_vec();
     merged.sort_by_key(|merged| merged.top);
     let mut merged = merged.into_iter().peekable();
@@ -312,7 +357,7 @@ fn widths(rows: &[String], merged: &[Merged]) -> Vec<usize> {
                 Some(merged) if merged.right > column => {
                     over_merged.push((column, merged.right, width, cell.number));
                 }
-                None if first && next > column + 1 && !cell.number && width > MAX_FIRST => {
+                None if !headed && first && next > column + 1 && !cell.number && width > MAX_FIRST => {
                     let widest = over.entry((column, next)).or_default();
                     *widest = (*widest).max(width);
                 }
@@ -676,6 +721,7 @@ mod tests {
         assert!(table.put(1, 0, &text, false) && !table.put(1, 1, &text, false));
         let table = table.done();
         assert!(table.is_cut());
+        assert!(table.is_cut_in_row());
         assert_eq!(table.row_count(), 2);
         assert_eq!(texts(&table, 1), [text]);
 
@@ -706,11 +752,39 @@ mod tests {
         }
         assert!(!table.put(rows, 0, "more", false));
         let table = table.done();
-        assert!(table.is_cut());
+        assert!(table.is_cut() && !table.is_cut_in_row(), "the rows it has are whole");
         assert_eq!(table.row_count(), rows);
         assert_eq!(table.cell(rows - 1, 1).text, quotes);
         let answer = serde_json::to_vec(&table).unwrap().len();
         assert!((MAX / 10 * 9..MAX + 100).contains(&answer), "{answer}");
+    }
+
+    // Nor would one of a row of very many cells, how wide each is being said too.
+    #[test]
+    fn a_table_of_too_many_columns_to_answer_is_cut_at_one() {
+        const MAX: usize = 200_000;
+        let mut table = TableBuilder {
+            max_size: MAX,
+            ..TableBuilder::default()
+        };
+        let columns = (0..).take_while(|&column| table.put(0, column, "a", false)).count();
+        let table = table.done();
+        assert!(table.is_cut());
+        assert_eq!((table.row_count(), table.widths().len()), (1, columns));
+        let answer = serde_json::to_vec(&table).unwrap().len();
+        assert!(answer < MAX + 100_000, "{answer}");
+
+        // The one row under a heading is all there is to see too.
+        let mut table = TableBuilder {
+            max_size: 100,
+            ..TableBuilder::headed()
+        };
+        table.put(0, 0, "n", false);
+        let columns = (0..).take_while(|&column| table.put(1, column, "a", false)).count();
+        assert!(columns > 10);
+        let table = table.done();
+        assert!(table.is_cut_in_row());
+        assert_eq!((table.row_count(), table.widths().len()), (2, columns));
     }
 
     #[test]

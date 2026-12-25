@@ -227,6 +227,8 @@ pub(super) struct Files {
     reads: HashMap<FileKey, (FileContent, f64)>,
     /// The text of `file`.
     shown: Option<Shown>,
+    /// What that text is drawn as, beside its Markdown and its picture.
+    pub(super) view: trial::PanelView,
     pub(super) error: Option<String>,
     pub(super) loading: bool,
     drafts: HashMap<FileKey, Draft>,
@@ -258,7 +260,7 @@ pub(super) struct Files {
     picks: TextPicks,
     /// The text shown, which takes Ctrl+C once it is clicked.
     text_focus: Option<FocusHandle>,
-    /// The folders over the list or the file, and the rows of the list.
+    /// The folders over the list or the file, the rows of the list, and the parts of what a file is drawn as.
     pub(super) stops: Stops,
 }
 
@@ -289,6 +291,13 @@ impl Files {
             .as_ref()
             .filter(|(_, is_folder)| *is_folder == folder)
             .map(|(key, _)| key)
+    }
+
+    /// Reads the text now shown for what it is drawn as.
+    fn read_view(&mut self, cx: &mut Context<Root>) {
+        let path = self.key(false).map(|key| key.path.clone()).unwrap_or_default();
+        let text = self.shown.as_ref().map(|shown| &shown.text);
+        self.view.read(&path, text, &self.stops, &self.scroll, cx);
     }
 
     fn draft(&self) -> Option<&Draft> {
@@ -463,7 +472,11 @@ impl Root {
         self.files.active = active;
         self.files.dir = dir;
         self.files.at = at;
+        self.files.scroll = ScrollHandle::new();
         self.files.shown = file.as_ref().and_then(|file| file.text.as_deref()).map(Shown::new);
+        // The one before may be of the same path in another session.
+        self.files.view = Default::default();
+        self.files.read_view(cx);
         let image = file.as_ref().and_then(|file| file.image.clone());
         self.files.file = file;
         if self.files.file.is_some() {
@@ -475,7 +488,6 @@ impl Root {
         self.files.create = None;
         self.files.pick = Pick::default();
         self.files.picks = TextPicks::default();
-        self.files.scroll = ScrollHandle::new();
         if let Some(draft) = self.files.draft() {
             let wrap = self.files.wrap;
             let scroll = self.files.scroll.clone();
@@ -496,6 +508,7 @@ impl Root {
         }
         self.files.at = Some(at);
         self.files.shown = file.text.as_deref().map(Shown::new);
+        self.files.read_view(cx);
         self.files.file = Some(file);
         self.files.text_focus.get_or_insert_with(|| cx.focus_handle());
         self.draw_panel_picture(image, cx);
@@ -1054,6 +1067,9 @@ impl Root {
                     }
                 }
                 if active {
+                    if result.ok {
+                        self.files.read_view(cx);
+                    }
                     if result.ok && result.written.is_none() {
                         self.reload_panel(cx);
                     } else if result.ok && is_svg(&key.path) {
@@ -1786,7 +1802,8 @@ fn render_file(
                     b.child(div().text_color(rgb(AMBER_400)).child("未保存の変更があります"))
                 })
                 .when(lines.is_some(), |b| {
-                    b.child(view_options(files, has_views(path) && draft.is_none(), cx))
+                    let drawn = has_views(path) || files.view.is_drawn();
+                    b.child(view_options(files, drawn && draft.is_none(), cx))
                 }),
         );
     }
@@ -2099,6 +2116,11 @@ fn file_view(
     };
     if shown.text.is_empty() {
         return notice("空のファイルです。", MUTED_FG()).into_any_element();
+    }
+    if !files.source
+        && let Some(view) = files.view.render(stage)
+    {
+        return view;
     }
     if is_markdown(path) && !files.source {
         files.picks.forget_drawn();
@@ -2877,6 +2899,46 @@ mod tests {
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
+    }
+
+    // Condition 1 of 4rtofl/Gasho.GPUI#731: the text of a table is edited as any other's.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn a_csv_is_edited_as_its_text_and_is_then_a_table_of_the_text_saved() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = panel_window(&mut app, false);
+        root.update(cx, |root, cx| {
+            root.open_file("a.csv".into(), cx);
+            root.panel_message(file("a.csv", "a,b\n1,2\n"), cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("file-viewer-cell B2 2").is_some());
+
+        root.update(cx, |root, cx| root.edit_panel_file(cx));
+        cx.run_until_parked();
+        root.read_with(cx, |root, cx| {
+            let draft = root.files.draft().expect("the editor is open");
+            assert_eq!(draft.input.read(cx).text(), "a,b\n1,2\n");
+        });
+        for part in ["panel-file-view", "file-source-0"] {
+            assert!(cx.debug_bounds(part).is_none(), "{part} while edited");
+        }
+
+        root.update(cx, |root, cx| {
+            let key = root.files.key(false).unwrap().clone();
+            root.files.writes.insert(
+                "save".into(),
+                Write::Save {
+                    key: key.clone(),
+                    value: "a,b\n1,3\n".into(),
+                },
+            );
+            let result = json!({"ok": true, "written": {"hash": "h2", "size": 8, "mtime": 1}});
+            root.panel_file_result("save", &serde_json::from_value(result).unwrap(), cx);
+            root.finish_discard(&key, false, cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("file-viewer-cell B2 3").is_some());
     }
 
     #[test]

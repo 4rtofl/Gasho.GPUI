@@ -12,7 +12,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use egpui::TabItem;
-use gpui::{AnyElement, Context, FocusHandle, ScrollHandle, SharedString, Task, canvas, div, prelude::*, px};
+use gpui::{
+    AnyElement, App, Context, Entity, FocusHandle, ScrollHandle, SharedString, Task, canvas, div, prelude::*, px,
+};
 
 use super::super::gauge::Pick;
 use super::super::tab_stops::reveal_across;
@@ -21,7 +23,7 @@ use super::super::theme::{MUTED_FG, TwText, border};
 use super::super::touch::ScrollsAcross as _;
 use super::super::{Detail, Root};
 use super::formats::{Contents, Format};
-use super::grid::{Place, TablePane};
+use super::grid::{Keys, Place, TablePane};
 use super::reader::{self, Failure};
 use super::table::Table;
 
@@ -41,6 +43,7 @@ pub(super) struct SheetsPane {
     /// Where the person was in those let go of since ([`SheetsPane::let_go`]).
     places: HashMap<usize, Place>,
     shown: usize,
+    keys: Keys,
     tabs: ScrollHandle,
     /// The tab scrolled into view last, and whether it had the focus.
     revealed: Rc<Cell<(usize, bool)>>,
@@ -49,7 +52,7 @@ pub(super) struct SheetsPane {
 enum Sheet {
     Unread,
     Reading(Reading),
-    Read(TablePane),
+    Read(Entity<TablePane>),
     Empty,
     /// Why it could not be read.
     Said(SharedString),
@@ -68,19 +71,26 @@ impl Drop for Reading {
 }
 
 impl Sheet {
-    fn of(table: Table, place: Option<Place>) -> Self {
+    fn of(table: Table, place: Option<Place>, keys: Keys, cx: &mut App) -> Self {
         if table.is_empty() {
             Sheet::Empty
         } else {
-            Sheet::Read(TablePane::new(table, place))
+            Sheet::Read(cx.new(|_| TablePane::new(table, place, keys)))
         }
     }
 }
 
 impl SheetsPane {
     /// The workbook `bytes`, read by `format`, of the sheets `names`, with the first of them.
-    pub(super) fn new(format: &'static Format, bytes: Arc<Vec<u8>>, names: Vec<String>, first: Table) -> Self {
-        let mut sheets = vec![Sheet::of(first, None)];
+    pub(super) fn new(
+        format: &'static Format,
+        bytes: Arc<Vec<u8>>,
+        names: Vec<String>,
+        first: Table,
+        keys: Keys,
+        cx: &mut App,
+    ) -> Self {
+        let mut sheets = vec![Sheet::of(first, None, keys.clone(), cx)];
         sheets.resize_with(names.len().max(1), || Sheet::Unread);
         Self {
             format,
@@ -89,30 +99,24 @@ impl SheetsPane {
             sheets,
             places: HashMap::new(),
             shown: 0,
+            keys,
             tabs: ScrollHandle::new(),
             revealed: Rc::default(),
         }
     }
 
-    pub(super) fn table(&self) -> Option<&TablePane> {
+    pub(super) fn table(&self) -> Option<&Entity<TablePane>> {
         match self.sheets.get(self.shown)? {
             Sheet::Read(pane) => Some(pane),
             _ => None,
         }
     }
 
-    pub(super) fn table_mut(&mut self) -> Option<&mut TablePane> {
-        match self.sheets.get_mut(self.shown)? {
-            Sheet::Read(pane) => Some(pane),
-            _ => None,
-        }
-    }
-
     /// Keeps no more of the sheets than [`MAX_KEPT`].
-    fn let_go(&mut self) {
+    fn let_go(&mut self, cx: &App) {
         let kept: usize = (self.sheets.iter())
             .map(|sheet| match sheet {
-                Sheet::Read(pane) => pane.size(),
+                Sheet::Read(pane) => pane.read(cx).size(),
                 _ => 0,
             })
             .sum();
@@ -121,7 +125,7 @@ impl SheetsPane {
                 if i != self.shown
                     && let Sheet::Read(pane) = sheet
                 {
-                    self.places.insert(i, pane.place());
+                    self.places.insert(i, pane.read(cx).place());
                     *sheet = Sheet::Unread;
                 }
             }
@@ -146,16 +150,9 @@ impl SheetsPane {
                 .child(said)
                 .into_any_element()
         };
-        let focus = detail.viewer_stops.get(super::TABLE, cx);
+        let focus = self.keys.table(cx).focus;
         let sheet = match self.sheets.get(self.shown) {
-            Some(Sheet::Read(pane)) => pane
-                .render(
-                    ("file-viewer-sheet", self.shown).into(),
-                    &focus,
-                    &detail.viewer_stops.get(super::PICKED, cx),
-                    cx,
-                )
-                .into_any_element(),
+            Some(Sheet::Read(pane)) => pane.clone().into_any_element(),
             Some(Sheet::Empty) => said(EMPTY.into()),
             Some(Sheet::Said(why)) => said(why.clone()),
             _ => said("読み込み中…".into()),
@@ -272,12 +269,12 @@ impl Root {
             return;
         }
         *asked = match read {
-            Ok(Contents::Sheet { table, .. }) => Sheet::of(table, pane.places.remove(&sheet)),
+            Ok(Contents::Sheet { table, .. }) => Sheet::of(table, pane.places.remove(&sheet), pane.keys.clone(), cx),
             Ok(Contents::Refused(why)) => Sheet::Said(why.into()),
             Ok(_) => Sheet::Said(super::NOT_SHOWN.into()),
             Err(failure) => Sheet::Said(failure.said().into()),
         };
-        pane.let_go();
+        pane.let_go(cx);
         cx.notify();
     }
 }
