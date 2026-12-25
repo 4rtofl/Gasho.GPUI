@@ -793,7 +793,7 @@ state bytes = -20000000000
 
     click(&root, cx, "g2-bytes-next");
     assert_eq!(the_card().state_json()["bytes"].as_f64(), Some(-19_999_999_999.));
-    assert!(words().contains("差は -19999999999"), "{}", words());
+    assert!(words().contains("差は -19,999,999,999"), "{}", words());
 
     for width in [320., 500., 1400.] {
         wide(&root, cx, width);
@@ -1170,9 +1170,11 @@ fn a_drawing_is_cut_at_its_frame() {
     <Rect x={-300} y={-300} w={1000} h={1000} fill="#123456" />
   </Canvas>
   <Slider bind={many} label="数" min={1} max={5} step={1} />
+  <Text>{`数は ${many}`}</Text>
 </Card>"##;
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app, OUT);
+    assert!(is_shown(cx, "g2-card"), "it is read");
     for width in [500., 1400.] {
         wide(&root, cx, width);
         frame(cx, 16);
