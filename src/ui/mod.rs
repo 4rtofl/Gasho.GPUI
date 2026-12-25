@@ -7394,7 +7394,7 @@ impl Root {
                 if self.reactions.more_open && !m.modified() && self.reactions_more_key(&keystroke.key, cx) => {}
             "escape" if self.modal_open() => self.close_modal(cx),
             // Held down, it closes no more than what it was pressed on: not what a file closed was opened from.
-            "escape" if viewing && event.is_held => {}
+            "escape" if viewing && over_file && event.is_held => {}
             "escape" if viewing => self.close_viewer(cx),
             "left" if viewing => self.step_viewer(-1, cx),
             "right" if viewing => self.step_viewer(1, cx),
