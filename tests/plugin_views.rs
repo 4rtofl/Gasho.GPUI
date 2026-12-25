@@ -13,9 +13,9 @@
 use gasho_gpui::plugin::{PartKind, PluginInfo};
 use gasho_gpui::plugin_host::Ran;
 use gasho_gpui::plugin_views::{
-    AnswerPick, DrawnOn, Events, Moves, NO_PART, Notice, NoticeButton, Renders, STARTING, ScreenAction, Source, Told,
-    Tone, ViewAttachment, ViewFor, ViewKey, ViewOpen, ViewParts, contributed, drawn_on, latest_reply, no_part, slot,
-    sources,
+    AnswerPick, AppTries, DrawnOn, Events, Moves, NO_PART, Notice, NoticeButton, Renders, STARTING, ScreenAction,
+    Source, Told, Tone, ViewAttachment, ViewFor, ViewKey, ViewOpen, ViewParts, contributed, drawn_on, latest_reply,
+    no_part, slot, sources,
 };
 use gasho_gpui::state::MachineInfo;
 use serde_json::{Value, json};
@@ -148,6 +148,46 @@ fn a_view_whose_app_part_cannot_run_is_drawn_by_its_daemon_part() {
     // A daemon part that runs daemon.js (plugin API 1) draws no tree.
     let js: PluginInfo = info(json!({"daemon": {"m1": {"state": "running", "wasm": false}}, "components": []}));
     assert!(sources(&js, &c.contribution, c.place_part, true, &machines(), Some("m1")).is_empty());
+}
+
+/// 4rtofl/Gasho.GPUI#846 (4): an app part that could not draw a view is passed over as the working servers come and go,
+/// until the plugin has other files.
+#[test]
+fn an_app_part_that_could_not_draw_a_view_is_passed_over_until_its_plugin_changes() {
+    let (app, daemon) = (Source::App, Source::Daemon("m1".into()));
+    let both = || vec![app.clone(), daemon.clone()];
+    let of = |hash: &str| Some(hash.to_owned());
+    let mut tries = AppTries::default();
+    tries.files(of("h1"));
+    assert_eq!(tries.pick(Some("h1"), both(), false), both());
+    tries.asked();
+    tries.answered(Some(&app), false, false);
+    assert_eq!(tries.pick(Some("h1"), both(), false), [daemon.clone()]);
+    tries.asked();
+    tries.answered(Some(&daemon), true, false);
+    // The working server goes, and comes back.
+    assert_eq!(tries.pick(Some("h1"), vec![app.clone()], true), []);
+    assert_eq!(tries.pick(Some("h1"), both(), true), [daemon.clone()]);
+    assert_eq!(tries.pick(Some("h2"), both(), true), both(), "another version");
+    // Its answer is of the files it was asked with.
+    tries.files(of("h2"));
+    tries.asked();
+    tries.files(of("h3"));
+    tries.answered(Some(&app), false, false);
+    assert_eq!(tries.pick(Some("h3"), both(), false), both());
+
+    // While no other part can draw it and none did, it is asked again.
+    let mut alone = AppTries::default();
+    alone.files(of("h1"));
+    alone.asked();
+    alone.answered(Some(&app), false, false);
+    assert_eq!(alone.pick(Some("h1"), vec![app.clone()], false), [app.clone()]);
+    assert_eq!(alone.pick(Some("h1"), both(), false), [daemon.clone()]);
+    alone.answered(Some(&app), true, false);
+    assert_eq!(alone.pick(Some("h1"), both(), true), both(), "it could, after all");
+    // One that drew it and fails later goes on.
+    alone.answered(Some(&app), false, true);
+    assert_eq!(alone.pick(Some("h1"), both(), true), both());
 }
 
 /// 4rtofl/Gasho.GPUI#846 の完了の条件 5：セッションの場所の view は、その working server で部分が動いていないとき、別の
@@ -936,4 +976,36 @@ fn what_changed_waits_for_a_part_that_is_away() {
         Some((2, json!({"action": "typed", "key": "f", "value": 2})))
     );
     assert_eq!(events.next_to_send(), None);
+}
+
+/// 4rtofl/Gasho.GPUI#861 (7): what changed and has no answer as the part goes is sent again once it is back, as it is by
+/// then; what was pressed is not. While the connection is lost, what is pressed goes alone, to be said why it is not done.
+#[test]
+fn what_changed_and_was_not_answered_is_sent_again() {
+    let typed = |value: u32| json!({"action": "typed", "key": "f", "value": value});
+    let mut events = Events::default();
+    events.change("f", typed(1));
+    assert_eq!(events.next_to_send(), Some((1, typed(1))));
+    events.interrupted();
+    assert_eq!(events.answered(1), None);
+    assert_eq!(events.next_to_send(), Some((2, typed(1))));
+    events.change("f", typed(2));
+    events.interrupted();
+    assert_eq!(events.next_to_send(), Some((3, typed(2))));
+    assert!(events.answered(3).is_some());
+    assert_eq!(events.next_to_send(), None);
+
+    let go = json!({"action": "go"});
+    assert!(events.press("go", go.clone()));
+    assert_eq!(events.next_to_send(), Some((4, go.clone())));
+    events.interrupted();
+    assert_eq!(events.next_to_send(), None);
+
+    events.change("f", typed(3));
+    assert!(events.press("go", go.clone()));
+    assert_eq!(events.press_to_send(), Some((5, go)));
+    assert_eq!(events.press_to_send(), None, "one at a time");
+    assert!(events.answered(5).is_some());
+    assert_eq!(events.press_to_send(), None);
+    assert_eq!(events.next_to_send(), Some((6, typed(3))));
 }

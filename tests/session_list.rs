@@ -8,12 +8,14 @@
 // Gasho Canary's alone, as the trial feature wasm-plugins is (docs/canary.md).
 #![cfg(feature = "canary")]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use gasho_gpui::config::{PluginList, ShownList};
 use gasho_gpui::plugin::PluginInfo;
 use gasho_gpui::plugin_tree::Tree;
-use gasho_gpui::session_list::{Category, Mode, OTHER, Said, arrange, categories, mode, moved, source};
+use gasho_gpui::session_list::{
+    Category, Mode, OTHER, Said, arrange, categories, mode, moved, source, starting, trouble,
+};
 use gasho_gpui::state::MachineInfo;
 use gasho_gpui::worktree::{grouping::Held, key, worktrees};
 use serde_json::{Value, json};
@@ -218,6 +220,9 @@ fn the_list_of_the_plugin_shown_last_is_waited_for() {
         plugin: "x".into(),
         hide_tabs: true,
     };
+    let mode = |received, plugins: &[PluginInfo], said: Option<&Said>, shown: Option<&ShownList>| {
+        mode(received, plugins, said, shown, &HashSet::new())
+    };
     let pending = Mode::Pending { hide_tabs: true };
     let gasho = |failed: Option<&str>, forget| Mode::Gasho {
         failed: failed.map(str::to_owned),
@@ -259,6 +264,72 @@ fn the_list_of_the_plugin_shown_last_is_waited_for() {
         mode(true, &plugins, Some(&said("h1", Err("落ちました".into()))), Some(&last)),
         gasho(Some("X"), true)
     );
+}
+
+/// 4rtofl/Gasho.GPUI#845 (6), (7): a hub part that failed is not waited for, and one that does not start is no more once
+/// it is late: the worktrees are listed, and why is said.
+#[test]
+fn a_hub_part_that_does_not_run_is_said() {
+    let last = ShownList {
+        plugin: "x".into(),
+        hide_tabs: true,
+    };
+    let gasho = |failed: &str, forget| Mode::Gasho {
+        failed: Some(failed.into()),
+        forget,
+    };
+    let why = |plugins: &[PluginInfo], late: &HashSet<String>, id: &str| trouble(plugins, None, late, id);
+    let (none, late) = (HashSet::new(), HashSet::from(["x".to_owned()]));
+    let failed = plugin("x", "X", json!({"state": "failed", "error": "落ちました"}));
+    let stopped = plugin("x", "X", json!({"state": "stopped"}));
+    let of = [failed.clone()];
+    for shown in [Some(&last), None] {
+        assert_eq!(mode(true, &of, None, shown, &none), gasho("X", true));
+    }
+    assert_eq!(why(&of, &none, "x").as_deref(), Some("落ちました"));
+    assert_eq!(why(&of, &none, "y"), None);
+    assert_eq!(
+        why(&[plugin("x", "X", json!({"state": "failed"}))], &none, "x").as_deref(),
+        Some("失敗")
+    );
+
+    let of = [stopped.clone()];
+    assert_eq!(
+        mode(true, &of, None, Some(&last), &none),
+        Mode::Pending { hide_tabs: true }
+    );
+    assert_eq!(why(&of, &none, "x"), None, "it may start yet");
+    for shown in [Some(&last), None] {
+        // Not forgotten: the next start of the app waits for it again.
+        assert_eq!(mode(true, &of, None, shown, &late), gasho("X", false));
+    }
+    assert_eq!(why(&of, &late, "x").as_deref(), Some("まだ起動していません"));
+    assert_eq!(starting(&of), late);
+    assert_eq!(starting(&[failed.clone()]), none);
+
+    // The one shown last is waited for first; and the list of another that runs shows.
+    let other = |hub| plugin("a", "A", hub);
+    let of = [other(json!({"state": "failed"})), stopped.clone()];
+    assert_eq!(
+        mode(true, &of, None, Some(&last), &none),
+        Mode::Pending { hide_tabs: true }
+    );
+    assert_eq!(mode(true, &of, None, Some(&last), &late), gasho("A", true));
+    let of = [other(running()), failed.clone()];
+    assert_eq!(
+        mode(true, &of, None, Some(&last), &none),
+        Mode::Pending { hide_tabs: true }
+    );
+    assert_eq!(why(&of, &none, "x"), None);
+    // One turned off says nothing.
+    let mut off = failed;
+    off.enabled = false;
+    let forgotten = Mode::Gasho {
+        failed: None,
+        forget: true,
+    };
+    assert_eq!(mode(true, &[off.clone()], None, Some(&last), &none), forgotten);
+    assert_eq!(why(&[off], &none, "x"), None);
 }
 
 /// 4rtofl/Gasho.GPUI#845 (4): what is told of a session dropped in a group.

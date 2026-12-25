@@ -19,7 +19,8 @@ use gasho_gpui::plugin_tree::{
     event, number_text,
 };
 use gasho_gpui::plugin_views::{
-    AddedTab, Contributed, Events, Renders, STARTING, Source, ViewFor, ViewKey, ViewOpen, ViewParts, added_tabs,
+    AddedTab, AppTries, Contributed, Events, Renders, STARTING, Source, ViewFor, ViewKey, ViewOpen, ViewParts,
+    added_tabs,
 };
 use gpui::{
     AnyElement, AnyView, App, Canvas, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
@@ -161,11 +162,14 @@ pub(in crate::ui) struct PluginView {
     pub(super) item: Contributed,
     pub(super) open: ViewOpen,
     pub(super) parts: ViewParts,
+    pub(super) tries: AppTries,
     /// Whether the part that draws it was asked for it, and is to be told once it closes.
     pub(super) asked: bool,
     renders: Renders,
     /// The part that draws it is lost (it runs no more, the connection to gasho-hub ended), or has not drawn it since.
     pub(super) silent: bool,
+    /// The connection to gasho-hub ended, and it was not drawn since: what the person changes waits until then.
+    pub(super) lost: bool,
     pub(super) events: Events,
     pub(super) tree: Option<Rc<Tree>>,
     /// The tabs its tree adds to a worktree's.
@@ -274,9 +278,11 @@ impl PluginView {
             item,
             open,
             parts: ViewParts::new(Vec::new()),
+            tries: AppTries::default(),
             asked: false,
             renders: Renders::default(),
             silent: false,
+            lost: false,
             events: Events::default(),
             tree: None,
             tabs: Vec::new(),
@@ -400,6 +406,7 @@ impl PluginView {
         // Back, it is told what changed meanwhile once it has drawn itself.
         self.away &= matches!(self.parts.current(), Some(Source::Daemon(_)));
         if !self.away {
+            self.lost = false;
             self.lose_events();
         }
         self.kept.carried.take();
@@ -414,6 +421,7 @@ impl PluginView {
         self.open.narrow = narrow;
         self.session = session;
         self.asked = true;
+        self.tries.asked();
         Some(n)
     }
 
@@ -433,14 +441,16 @@ impl PluginView {
         {
             self.tabs = added_tabs(tree);
         }
-        match tree.and_then(|(tree, revision)| Tree::read(&tree, revision)) {
+        let tree = tree.and_then(|(tree, revision)| Tree::read(&tree, revision));
+        (self.tries).answered(self.parts.current(), tree.is_ok(), self.tree.is_some());
+        match tree {
             Ok(tree) => {
                 self.trouble = None;
                 self.silent = false;
                 self.take_tree(tree, cx);
                 self.follow_pick(!again);
-                if back {
-                    // What was looked for as it went away had no answer.
+                if back || self.lost {
+                    // What was looked for as it went away, or as the connection ended, had no answer.
                     self.look(cx);
                 }
             }
@@ -591,7 +601,7 @@ impl PluginView {
     /// What its part is not told yet as it closes, by number; and what the person did that has no answer yet, that on its
     /// way too, with the drafts that go with a form.
     pub(super) fn leaving(&mut self) -> Untold {
-        let sent = self.events.on_its_way().cloned();
+        let sent = self.events.on_its_way().map(|(n, told)| (n, told.clone()));
         let rest = self.events.rest_to_send();
         let done = (sent.iter().map(|(n, told)| (*n, told)))
             .chain(rest.iter().map(|(n, _, told)| (*n, told)))
@@ -659,10 +669,13 @@ impl PluginView {
         cx.notify();
     }
 
+    /// The connection to gasho-hub ended: what was pressed is lost with it, and what changed is told once it is back.
     pub(super) fn connection_lost(&mut self, cx: &mut Context<Self>) {
         self.silent = true;
+        self.lost = true;
         self.renders.lost();
-        self.lose_events();
+        self.events.interrupted();
+        self.presses_lost();
         self.kept.carried.take();
         cx.notify();
     }
@@ -1468,13 +1481,13 @@ impl PluginView {
     }
 
     /// Whether the select or the box `id` waits for its part to have taken what was picked before, or, where it tells it
-    /// of what is picked, to be back.
+    /// of what is picked, to be back. While the connection is lost, what is picked takes the place of what was before.
     fn waits_to_change(&self, tree: &Tree, id: NodeId) -> bool {
         let tells = matches!(
             &tree.nodes[id].part,
             Part::Select { on_change: Some(_), .. } | Part::Checkbox { on_change: Some(_), .. }
         );
-        self.away && tells || tree.revision >= 2 && self.events.telling(tree.state_key(id))
+        self.away && tells || !self.lost && tree.revision >= 2 && self.events.telling(tree.state_key(id))
     }
 
     /// The node `id` pressed where it sends its part `action` with nothing more: whether it does.

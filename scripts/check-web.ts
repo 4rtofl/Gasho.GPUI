@@ -5,8 +5,10 @@
 // Opens the web's Gasho Canary (web.ts) in Chromium at the size of an iPhone, with a gashoHost of Node.js's and a
 // stand-in for gasho-hub (web-host.ts), and checks what 4rtofl/Gasho.GPUI#828 says of it: it registers, connects, tells
 // the list of sessions, connects again after a cut and not once its token is refused, and starts only with a gashoHost
-// it knows; and, for 4rtofl/Gasho.GPUI#846, that it draws the view of a plugin's daemon part. It is worked with the
-// keyboard, taps and the mouse, as a person would. What each check showed is kept as a picture.
+// it knows; for 4rtofl/Gasho.GPUI#846, that it draws the view of a plugin's daemon part; and, for 4rtofl/Gasho.GPUI#868,
+// that its notifications show while the page is not seen, and that the page is asked to allow them as they are turned on,
+// and as the app opens with them on. It is worked with the keyboard, taps and the mouse, as a person would. What each
+// check showed is kept as a picture.
 //
 //   node scripts/check-web.ts [--web dist/web] [--out dist/web-shots] [--size 402x874] [--scale 1] [--only pair,sessions]
 //
@@ -87,6 +89,10 @@ interface Told {
   failed: string[];
   saved: Record<string, unknown>[];
   badge: number[];
+  /** The ids of the notifications it was to show. */
+  notices: string[];
+  /** How many times it was asked to allow the notifications. */
+  allows: number;
   /** What the page threw. */
   broken: string[];
   /** What the page's console said. */
@@ -150,7 +156,7 @@ type Of = (opened: Opened) => void;
 async function open(of: Of, config: unknown, version = 1): Promise<Opened> {
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: Number(args.scale), isMobile: true, hasTouch: true, locale: "ja-JP" });
   const page = (await context.newPage()) as Page;
-  const told: Told = { ready: 0, failed: [], saved: [], badge: [], broken: [], console: [] };
+  const told: Told = { ready: 0, failed: [], saved: [], badge: [], notices: [], allows: 0, broken: [], console: [] };
   const sockets = new Map<number, HostSocket>();
   let telling = Promise.resolve<unknown>(undefined);
   const expose = (name: string, f: (...a: never[]) => unknown) => page.exposeFunction(name, f);
@@ -159,6 +165,8 @@ async function open(of: Of, config: unknown, version = 1): Promise<Opened> {
   await expose("gashoFailed", (why: string) => void told.failed.push(why));
   await expose("gashoSave", (json: string) => void told.saved.push(JSON.parse(json)));
   await expose("gashoBadge", (n: number) => void told.badge.push(n));
+  await expose("gashoNotify", (id: string) => void told.notices.push(id));
+  await expose("gashoAllow", () => void told.allows++);
   await expose("gashoHttp", async (request: Omit<HttpRequest, "body"> & { body: number[] | null }) => {
     const { status, headers, body } = await hostHttp({ ...request, body: request.body && Uint8Array.from(request.body) });
     return { status, headers, body: [...body] };
@@ -192,7 +200,12 @@ async function open(of: Of, config: unknown, version = 1): Promise<Opened> {
       },
       pickFiles: async () => [],
       shareFile: async () => false,
-      notify: async () => {},
+      notify: ({ id }) => gashoNotify(id),
+      // Answered by the check (gashoAllowed), as the person answers the system.
+      allowNotifications: () => new Promise((allow, refuse) => {
+        globalThis.gashoAllowed = (why) => (why === undefined ? allow() : refuse(new Error(why)));
+        gashoAllow();
+      }),
       onNotificationOpened: () => {},
       setBadge: (count) => void gashoBadge(count),
       ready: () => void gashoReady(),
@@ -284,6 +297,29 @@ async function backAtRegistration({ page, told }: Opened, hub: WebHub): Promise<
   const before = count(hub, "POST /api/pair");
   await register(page);
   await until(told, "it registers again", () => count(hub, "POST /api/pair") > before);
+}
+
+const notification = (id: string, sessionId: string) => ({ id, machine: "m1", sessionId, at: Date.now(), kind: "done", title: id, read: false });
+
+/** Has the page seen, or not, as an iPhone's app in front and in the back is. */
+async function see(page: Page, seen: boolean): Promise<void> {
+  await page.evaluate(`{
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => ${seen ? '"visible"' : '"hidden"'} });
+    Object.defineProperty(document, "hasFocus", { configurable: true, value: () => ${seen} });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }`);
+  await page.waitForTimeout(300);
+}
+
+/** The switch of 「この端末に通知する」, at the end of the first card of 「通知」. */
+const NOTIFY_SWITCH: [number, number] = [width - 51, 195];
+
+/** Opens 「通知」 of the settings from the home: the sidebar, 「設定」 and 「通知」. */
+async function openNotifySettings(page: Page): Promise<void> {
+  for (const [x, y] of [[28, 24], [62, 234], [width / 2, 280]]) {
+    await page.touchscreen.tap(x, y);
+    await page.waitForTimeout(1000);
+  }
 }
 
 const checks: Record<string, (of: Of) => Promise<void>> = {
@@ -402,6 +438,98 @@ const checks: Record<string, (of: Of) => Promise<void>> = {
     assert.equal(count(hub, CONNECT), 4, "it does not connect again after a 401");
     await shot(page, "after-401");
     await backAtRegistration({ page, told }, hub);
+    await hub.close();
+  },
+
+  // 4rtofl/Gasho.GPUI#868 の完了の条件 1〜3
+  async notify(of) {
+    const phone = device();
+    const notifications: unknown[] = [];
+    const hub = await hubOf(phone, { snapshot: { notifications } });
+    const tell = (id: string, sessionId: string) => {
+      const told = notification(id, sessionId);
+      notifications.push(told);
+      hub.tell({ type: "notification", notification: told });
+    };
+    const { page, told } = await opened(of, { server: hub.url, ...phone, notify: { enabled: true, kinds: ["done"] } });
+    await until(told, "it connects", () => hub.connections.length === 1);
+    await until(told, "the page is asked to allow them as the app opens with them on", () => told.allows > 0, 5000);
+    await see(page, true);
+    tell("seen", "s1");
+    await page.waitForTimeout(1500);
+    assert.deepEqual(told.notices, [], "none while the page is seen");
+
+    await see(page, false);
+    tell("unseen", "s2");
+    await until(told, "one that comes while the page is not seen shows", () => told.notices.length > 0, 5000);
+    await page.waitForTimeout(1500);
+    assert.deepEqual(told.notices, ["unseen"], "once");
+
+    // Cut, and connected again while it is still not seen.
+    notifications.push(notification("missed", "s3"));
+    hub.end();
+    await until(told, "it connects again", () => hub.connections.length === 2);
+    await until(told, "the one missed shows", () => told.notices.length > 1, 5000);
+    await page.waitForTimeout(1500);
+    assert.deepEqual(told.notices, ["unseen", "missed"]);
+
+    // Cut while it is not seen, and connected again only once it is seen.
+    const tries = count(hub, CONNECT);
+    hub.down = true;
+    hub.end();
+    notifications.push(notification("back", "s1"));
+    await until(told, "it tries to connect again", () => count(hub, CONNECT) > tries);
+    assert.equal(hub.connections.length, 2);
+    await see(page, true);
+    hub.down = false;
+    await until(told, "it connects once seen", () => hub.connections.length === 3);
+    await page.waitForTimeout(1500);
+    assert.deepEqual(told.notices, ["unseen", "missed"], "none once the page is seen");
+    assert.equal(told.allows, 1, "asked once, and not as it connects again");
+    await hub.close();
+  },
+
+  // 4rtofl/Gasho.GPUI#868 の完了の条件 4 と 5
+  async allow(of) {
+    const phone = device();
+    const hub = await hubOf(phone);
+    const { page, told } = await opened(of, { server: hub.url, ...phone });
+    await until(told, "it connects", () => hub.connections.length === 1);
+    await page.waitForTimeout(1000);
+    assert.equal(told.allows, 0, "not asked as the app opens with them off");
+    await openNotifySettings(page);
+    /** Presses the switch, and gives the screen once it is `on`. */
+    const turn = async (on: boolean) => {
+      const saved = told.saved.length;
+      await page.touchscreen.tap(...NOTIFY_SWITCH);
+      await until(told, `the notifications are turned ${on ? "on" : "off"}`, () => told.saved.length > saved, 5000);
+      assert.equal((told.saved.at(-1)!.notify as { enabled: boolean }).enabled, on);
+      await page.waitForTimeout(1000);
+      return page.screenshot({});
+    };
+    const answer = async (why?: string) => {
+      await page.evaluate(`gashoAllowed(${JSON.stringify(why)})`);
+      await page.waitForTimeout(1000);
+      return page.screenshot({});
+    };
+
+    const on = await turn(true);
+    assert.equal(told.allows, 1, "asked once as they are turned on");
+    assert.ok(on.equals(await answer()), "nothing is said once they are allowed");
+    await shot(page, "notify-on");
+    await turn(false);
+    assert.equal(told.allows, 1, "not asked as they are turned off");
+
+    assert.ok(on.equals(await turn(true)));
+    assert.equal(told.allows, 2);
+    assert.ok(!on.equals(await answer("通知が許されていません")), "why they are refused is told");
+    await shot(page, "notify-refused");
+    await turn(false);
+
+    // A page from before it was asked to.
+    await page.evaluate("void delete gashoHost.allowNotifications");
+    assert.ok(on.equals(await turn(true)));
+    assert.equal(told.allows, 2);
     await hub.close();
   },
 };
