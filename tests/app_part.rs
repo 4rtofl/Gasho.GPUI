@@ -25,7 +25,7 @@ use gasho_wasm_host::cache::{SHA256_MISMATCH, sha256_hex};
 use gasho_wasm_host::core::{AppInfo, ViewContext};
 use gasho_wasm_host::screens::NO_PERMISSION;
 use gasho_wasm_host::views::{Drawn, OLD_APP};
-use gasho_wasm_host::watch::TIMED_OUT;
+use gasho_wasm_host::watch::{COPIED_TOO_MUCH, TIMED_OUT};
 use serde_json::{Map, Value, json};
 
 /// The tests' component of plugin API 2.2, or none on a person's machine without it.
@@ -463,6 +463,22 @@ fn a_part_that_traps_as_it_handles_goes_on_once_its_views_are_drawn_again() {
             assert_eq!(does(&run, view_id, "go").unwrap().len(), 1, "{view_id}");
         }
     }
+}
+
+/// 4rtofl/Gasho.GPUI#853 (1): a part that gives the app more than it takes in one call ends, and says so in Japanese, as
+/// gasho-daemon does.
+#[test]
+fn a_part_that_gives_too_much_at_once_ends_with_why() {
+    let Some(bytes) = probe() else { return };
+    let info = info(&sha256_hex(&bytes));
+    let run = run_in(dir("huge"), bytes);
+    run.parts.ensure(&info).unwrap();
+    wait(run.parts.render("probe", "v1", view("ok", &[]))).unwrap();
+    assert_eq!(does(&run, "v1", "huge"), Err(COPIED_TOO_MUCH.into()));
+    assert_eq!(
+        run.parts.status("probe"),
+        Some(PartStatus::Failed(COPIED_TOO_MUCH.into()))
+    );
 }
 
 #[test]

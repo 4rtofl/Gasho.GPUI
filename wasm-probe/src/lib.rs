@@ -15,7 +15,7 @@
 // - "spin": a render that never ends. "trap": a render that panics. "bad": a tree whose part names a node after it.
 //
 // Their handle: "call" calls the method "echo" of the daemon part on the working server of the param "machine" (or
-// "m1") and toasts its answer; "hub" calls the hub part's "echo"; "spin" never ends; "trap" panics; "fail" fails with a
+// "m1") and toasts its answer; "hub" calls the hub part's "echo"; "spin" never ends; "trap" panics; "huge" toasts 65 MB; "fail" fails with a
 // user error; "changed" toasts what lifecycle.changed was told; "sandbox" tries what the view "sandbox" shows and toasts
 // "tried"; anything else toasts "<action> <key> <value>". What the views of 2.2 do besides, ui_2.rs says.
 use std::cell::RefCell;
@@ -248,6 +248,7 @@ impl View {
                 spin();
             }
             "trap" => panic!("probe: trap"),
+            "huge" => screen.toast(&"x".repeat(65 << 20)),
             "fail" => return Err(user("probe: handle failed")),
             "changed" => screen.toast(&Value::Array(CHANGED.lock().unwrap().clone()).to_string()),
             "sandbox" => {
