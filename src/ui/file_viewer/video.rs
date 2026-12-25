@@ -37,7 +37,7 @@ use gpui::{
 
 use self::messages::Facts;
 use self::movie::SAME;
-use self::reading::{By, Picture, Reading};
+use self::reading::{By, Picture, Reading, Why};
 use self::source::Source;
 use super::super::Root;
 use super::super::tab_stops::Stops;
@@ -226,18 +226,18 @@ impl Opening {
         }
     }
 
-    fn start(self) -> Result<(Reading, Facts), String> {
+    fn start(self) -> Result<(Reading, Facts), Why> {
         Reading::start(self.by, self.source, self.stop)
     }
 
     /// What is told of the video, and its first picture, made for the box `within`.
-    fn first(self, within: (u32, u32)) -> Result<Opened, String> {
+    fn first(self, within: (u32, u32)) -> Result<Opened, Why> {
         let (mut reading, facts) = self.start()?;
         let first = reading.picture(Some(0.), 0., within)?;
         Ok(Opened {
             reading,
             facts,
-            first: first.ok_or_else(|| Failure::Crashed.said().to_owned())?,
+            first: first.ok_or(Failure::Crashed)?,
         })
     }
 }
@@ -345,6 +345,14 @@ impl VideoPane {
         self.ended = false;
     }
 
+    /// Has the picture it is paused at made again, where it was for less room than there is now.
+    fn look_closer(&mut self) {
+        let coarse = (self.shown.as_ref()).is_some_and(|shown| shown.is_coarse(self.within.get()));
+        if coarse && self.go_to.is_none() && self.failed.is_none() && !lock(&self.playback).playing {
+            self.look_there();
+        }
+    }
+
     /// Shows the picture there is to show at `now`, or has the sound wait for it: whether it looks another way.
     fn go_on(&mut self, now: Instant) -> bool {
         // Only the device says that it failed: the pictures go on without it.
@@ -429,7 +437,7 @@ impl VideoPane {
             let mut reading = match (reading, opening) {
                 (Some(reading), _) => reading,
                 (None, Some(opening)) => opening.start()?.0,
-                (None, None) => return Err(Failure::Crashed.said().to_owned()),
+                (None, None) => return Err(Why::from(Failure::Crashed)),
             };
             let done = match work {
                 Work::At(at) => Done::At(reading.picture(Some(at), late, within)?),
@@ -439,7 +447,7 @@ impl VideoPane {
             Ok((reading, done))
         });
         self.working = Some(cx.spawn(async move |this, cx| {
-            let done = done.await;
+            let done = done.await.map_err(Why::going_on);
             this.update(cx, |this, cx| this.viewed_video_worked(&stop, gone, done, cx))
                 .ok();
         }));
@@ -555,6 +563,7 @@ impl VideoPane {
     fn pictures(&self, slow: bool, press: &OnPress, cx: &Context<Root>) -> Stateful<Div> {
         let press = press.clone();
         let within = self.within.clone();
+        let resized = cx.weak_entity();
         let seen = self.full.as_ref().map(|full| full.seen.clone());
         let me = cx.weak_entity();
         div()
@@ -572,7 +581,12 @@ impl VideoPane {
                     move |bounds, window, cx| {
                         let [width, height] = [bounds.size.width, bounds.size.height]
                             .map(|side| (f32::from(side) * window.scale_factor()).ceil() as u32);
-                        within.set((width.max(1), height.max(1)));
+                        let size = (width.max(1), height.max(1));
+                        if within.replace(size) != size {
+                            cx.defer(move |cx| {
+                                resized.update(cx, |this, cx| this.go_on_with_viewed_video(cx)).ok();
+                            });
+                        }
                         match seen {
                             Some(seen) if window.is_fullscreen() => seen.set(true),
                             Some(seen) if seen.get() => cx.defer(move |cx| {
@@ -681,7 +695,7 @@ impl Root {
                     pane.ticking = Some(tick(cx));
                     Stage::Video(Box::new(pane))
                 }
-                Err(why) => Stage::Said(why.into()),
+                Err(why) => Stage::Said(why.opening().into()),
             };
             this.go_on_with_viewed_video(cx);
             cx.notify();
@@ -742,6 +756,7 @@ impl Root {
         let Some(pane) = self.viewed_video() else {
             return false;
         };
+        pane.look_closer();
         let changed = pane.go_on(now);
         pane.start_work(cx);
         let playing = lock(&pane.playback).playing;

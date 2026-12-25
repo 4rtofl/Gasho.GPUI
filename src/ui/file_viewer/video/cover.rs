@@ -6,7 +6,7 @@
 //! of it is played there. The videos are read one at a time, each no further than its first picture; one that cannot be
 //! stays the file it was.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -22,7 +22,7 @@ use super::super::super::{Detail, Root, Screen, tooltip};
 use super::super::formats::Format;
 use super::super::player_controls::clock;
 use super::Opening;
-use super::reading::Picture;
+use super::reading::{Picture, Why};
 
 /// The box the pictures are made for: the largest they are drawn in, on a screen of two pixels to one.
 const WITHIN: (u32, u32) = (960, 540);
@@ -33,8 +33,8 @@ const WIDE: f32 = 16. / 9.;
 #[derive(Default)]
 pub(in crate::ui) struct Covers {
     covers: HashMap<String, Cover>,
-    /// Those to be read, in their order.
-    waiting: VecDeque<String>,
+    /// Those to be read, the last first: the conversation is at its end.
+    waiting: Vec<String>,
     reading: Option<Task<()>>,
     /// Set as the session closes, to stop what reads them; it also tells these from another session's.
     stop: Arc<AtomicBool>,
@@ -49,7 +49,7 @@ enum Cover {
     },
     /// It cannot be played here.
     Refused,
-    /// gasho-hub did not tell its size: it may be read later.
+    /// gasho-hub did not tell its size, or did not give its bytes: it may be read later.
     Failed,
 }
 
@@ -97,7 +97,7 @@ impl Root {
             for path in entry.blocks.iter().flat_map(shown_videos) {
                 if !covers.covers.contains_key(path) && format_of(path).is_some() {
                     covers.covers.insert(path.to_owned(), Cover::Reading);
-                    covers.waiting.push_back(path.to_owned());
+                    covers.waiting.push(path.to_owned());
                 }
             }
         }
@@ -112,7 +112,7 @@ impl Root {
             return;
         };
         covers.reading = None;
-        let Some(path) = covers.waiting.pop_front() else {
+        let Some(path) = covers.waiting.pop() else {
             return;
         };
         let stop = covers.stop.clone();
@@ -134,6 +134,7 @@ impl Root {
                     });
                     match opened.await {
                         Ok((picture, length)) => Cover::Read { picture, length },
+                        Err(Why::Away(_)) => Cover::Failed,
                         Err(_) => Cover::Refused,
                     }
                 }

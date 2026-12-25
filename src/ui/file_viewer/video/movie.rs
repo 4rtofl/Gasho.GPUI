@@ -16,8 +16,10 @@ pub(super) const NO_PICTURE: &str = "このファイルには、映像があり�
 
 /// How far apart, in seconds, two times may be told and be the same: a decoder rounds those it is given.
 pub(super) const SAME: f64 = 0.000_5;
-/// The coded pictures in a row that cannot be decoded before the video is given up.
+/// The coded pictures in a row that cannot be decoded before the video is given up; and those left out because they need
+/// one that could not be, 20 seconds of most videos.
 const GIVEN_UP_AFTER: u32 = 30;
+const LEFT_AFTER: u32 = 600;
 /// The late pictures left out at once before one is shown all the same.
 const LEFT_OUT: usize = 8;
 
@@ -33,6 +35,8 @@ pub(super) struct Sample {
     pub(super) at: f64,
     /// No picture coded after it is shown before this.
     pub(super) settled: f64,
+    /// It needs no other to be decoded.
+    pub(super) key: bool,
 }
 
 /// The coded pictures of a video, in the order they are decoded.
@@ -50,6 +54,10 @@ pub(super) trait Decoder {
     fn finish(&mut self, decoded: &mut Vec<Decoded>) -> Result<(), String>;
     /// The next sample does not go on from the last.
     fn reset(&mut self) -> Result<(), String>;
+    /// After a sample it cannot decode, it decodes no other until one that needs none.
+    fn needs_key(&self) -> bool {
+        false
+    }
 }
 
 /// A video as it was opened.
@@ -57,6 +65,8 @@ pub(super) struct Movie {
     /// In seconds.
     pub(super) length: f64,
     pub(super) turn: Turn,
+    /// How many times wider than high its pixels are, before they are turned.
+    pub(super) pixel: f64,
     /// Its sound, or why it is not played; none of a video that has none.
     pub(super) voice: Option<Result<Voice, String>>,
     pub(super) pictures: Pictures,
@@ -83,7 +93,9 @@ pub(super) struct Pictures {
     /// Those shown before this need others that were not decoded.
     from: f64,
     ended: bool,
+    /// Those that could not be decoded since one last was, and those left out since.
     failed: u32,
+    left: u32,
     /// The one after the last given, decoded to tell it was the last.
     after: Option<Decoded>,
     /// How much later they are shown than their samples tell, and when no more of them are. The decoder is told the times
@@ -102,6 +114,7 @@ impl Pictures {
             from: 0.,
             ended: false,
             failed: 0,
+            left: 0,
             after: None,
             late: 0.,
             end: f64::INFINITY,
@@ -123,7 +136,7 @@ impl Pictures {
         self.settled = f64::NEG_INFINITY;
         self.from = f64::NEG_INFINITY;
         self.ended = false;
-        self.failed = 0;
+        (self.failed, self.left) = (0, 0);
         let mut shown = self.decoded()?;
         while let Some(next) = self.decoded()? {
             if next.at > at + SAME {
@@ -191,6 +204,13 @@ impl Pictures {
                         self.from = sample.at - SAME;
                     }
                     self.settled = sample.settled;
+                    if self.failed > 0 && !sample.key && self.decoder.needs_key() {
+                        self.left += 1;
+                        if self.left == LEFT_AFTER {
+                            return Err(BROKEN.into());
+                        }
+                        continue;
+                    }
                     self.decoder.decode(&sample, &mut decoded)
                 }
                 None => {
@@ -199,7 +219,8 @@ impl Pictures {
                 }
             };
             match done {
-                Ok(()) => self.failed = 0,
+                Ok(()) if self.ended && self.left >= GIVEN_UP_AFTER => return Err(BROKEN.into()),
+                Ok(()) => (self.failed, self.left) = (0, 0),
                 Err(why) => {
                     self.failed += 1;
                     if self.failed == GIVEN_UP_AFTER {

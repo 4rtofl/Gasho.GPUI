@@ -28,7 +28,9 @@ pub(super) struct Decoded {
     pub(super) planes: [Plane; 3],
     /// How many times fewer chromas than lumas it has across and down, as a power of two.
     pub(super) fewer: (u32, u32),
-    /// Its colors take all of a byte.
+    /// Its colors are those of BT.709, or else of BT.601, where that is told.
+    pub(super) hd: Option<bool>,
+    /// They take all of a byte.
     pub(super) full: bool,
 }
 
@@ -63,43 +65,91 @@ fn halved(lumas: usize) -> usize {
     lumas.div_ceil(2)
 }
 
-/// `decoded` turned by `turn`, as many whole times smaller as still fills the box `within`: what is told of it, and its
-/// planes one after the other.
-pub(super) fn fitted(decoded: &Decoded, turn: Turn, within: (u32, u32)) -> (Shown, Vec<u8>) {
-    let (across, down) = if turn.sideways() { (within.1, within.0) } else { within };
-    let times = (decoded.width / across.max(1) as usize)
-        .max(decoded.height / down.max(1) as usize)
-        .max(1);
+/// How many times wider than high each pixel is of a video coded in `coded` of them across and down, and to be shown in
+/// `shown`: once where that is not told, or cannot be.
+pub(super) fn pixel(shown: (f64, f64), coded: (f64, f64)) -> f64 {
+    let pixel = shown.0 * coded.1 / (shown.1 * coded.0);
+    if (0.25..=4.).contains(&pixel) && (pixel - 1.).abs() > 0.01 {
+        pixel
+    } else {
+        1.
+    }
+}
+
+/// How many whole times smaller a picture of `whole` is made, to still fill the box `within`.
+pub(super) fn times(whole: (u32, u32), within: (u32, u32)) -> u32 {
+    (whole.0 / within.0.max(1)).max(whole.1 / within.1.max(1)).max(1)
+}
+
+/// `decoded`, whose pixels are `pixel` times wider than high, turned by `turn` and made as many [`times`] smaller as
+/// still fills the box `within`: what is told of it, and its planes one after the other.
+pub(super) fn fitted(decoded: &Decoded, turn: Turn, pixel: f64, within: (u32, u32)) -> (Shown, Vec<u8>) {
+    let upright = |width: usize, height: usize| {
+        let (width, height) = (width as u32, height as u32);
+        if turn.sideways() {
+            (height, width)
+        } else {
+            (width, height)
+        }
+    };
+    let whole = (decoded.width as f64 * pixel).round() as usize;
+    let whole_upright = upright(whole, decoded.height);
+    let times_smaller = times(whole_upright, within);
+    let times = times_smaller as usize;
     let [width, height] = [decoded.width, decoded.height].map(|side| (side / times).max(1));
-    let mut planes = Vec::with_capacity(width * height + 2 * halved(width) * halved(height));
+    // As it is coded, and as it is shown.
+    let wide = if pixel == 1. { width } else { (whole / times).max(1) };
+    let mut planes = Vec::with_capacity(wide * height + 2 * halved(wide) * halved(height));
     for (i, plane) in decoded.planes.iter().enumerate() {
         let bytes = &decoded.buffers[plane.buffer];
-        let (size, block) = if i == 0 {
-            ((width, height), (times, times))
+        let (size, wide, block) = if i == 0 {
+            ((width, height), wide, (times, times))
         } else {
             let block = |fewer: u32| ((2 * times) >> fewer).max(1);
             (
                 (halved(width), halved(height)),
+                halved(wide),
                 (block(decoded.fewer.0), block(decoded.fewer.1)),
             )
         };
-        let small = averaged(bytes, *plane, size, block);
-        turned(&small, size, turn, &mut planes);
+        let mut small = averaged(bytes, *plane, size, block);
+        if wide != size.0 {
+            small = widened(&small, size.0, wide);
+        }
+        turned(&small, (wide, size.1), turn, &mut planes);
     }
-    let (width, height) = if turn.sideways() {
-        (height, width)
-    } else {
-        (width, height)
-    };
+    let (width, height) = upright(wide, height);
     let shown = Shown {
         at: decoded.at,
-        width: width as u32,
-        height: height as u32,
+        width,
+        height,
+        whole: whole_upright,
+        times: times_smaller,
         // Of a video that does not tell, what players take it for by its size.
-        hd: decoded.width.min(decoded.height) >= 720,
+        hd: (decoded.hd).unwrap_or(decoded.width.min(decoded.height) >= 720),
         full: decoded.full,
     };
     (shown, planes)
+}
+
+/// `plane`, `from` wide, made `to` wide: each of a line is between the two nearest to it.
+fn widened(plane: &[u8], from: usize, to: usize) -> Vec<u8> {
+    // Each after which, and how far after it, in 1/256ths.
+    let places: Vec<(usize, u32)> = (0..to)
+        .map(|x| {
+            let at = (x as f64 + 0.5) * from as f64 / to as f64 - 0.5;
+            let at = at.clamp(0., (from - 1) as f64);
+            (at as usize, (at.fract() * 256.) as u32)
+        })
+        .collect();
+    (plane.chunks_exact(from))
+        .flat_map(|line| {
+            places.iter().map(move |&(at, along)| {
+                let [one, next] = [at, (at + 1).min(from - 1)].map(|at| u32::from(line[at]));
+                ((one * (256 - along) + next * along) >> 8) as u8
+            })
+        })
+        .collect()
 }
 
 /// The plane `plane` of `bytes` in `width` by `height`, each the average of a block of `across` by `down`.

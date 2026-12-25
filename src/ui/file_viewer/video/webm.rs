@@ -25,7 +25,7 @@ use symphonia::default::formats::MkvReader;
 
 use super::file::File;
 use super::movie::{self, BROKEN, Movie, NO_PICTURE, Pictures, SAME, not_played};
-use super::picture::Turn;
+use super::picture::{Turn, pixel};
 use super::voice::{self, Packets, Voice};
 use super::vp9::{Vp9, is_key};
 
@@ -91,6 +91,7 @@ pub(super) fn open(file: &File) -> Result<Movie, String> {
         }
     }
     let pictures = pictures?;
+    let pixel = webm.borrow().pixel(pictures.track);
     let voice = sound.map(|(params, packets)| {
         let packets = Box::new(packets);
         match params.codec {
@@ -102,6 +103,7 @@ pub(super) fn open(file: &File) -> Result<Movie, String> {
     Ok(Movie {
         length,
         turn: Turn::None,
+        pixel,
         voice,
         pictures: Pictures::new(Box::new(pictures), Box::new(Vp9::new())),
     })
@@ -128,6 +130,8 @@ struct Webm {
     file: File,
     /// What symphonia is to have read before a cluster.
     head: Arc<[u8]>,
+    /// What it tells of its tracks.
+    tracks: Vec<u8>,
     /// Where what is in its segment starts: the places it tells of are from there.
     segment: u64,
     /// Where its index is, until it is read.
@@ -170,15 +174,19 @@ impl Webm {
 
         let mut head = file.part(0, header)?;
         head.extend_from_slice(&ENDLESS);
-        for id in [INFO, TRACKS] {
+        let mut whole = |id: u64| {
             let at = place(id)?;
             let end = element(&mut file, at).filter(|found| found.id == id)?.end?;
-            head.append(&mut file.part(at, end.checked_sub(at)?)?);
-        }
+            file.part(at, end.checked_sub(at)?)
+        };
+        let (info, tracks) = (whole(INFO)?, whole(TRACKS)?);
+        head.extend_from_slice(&info);
+        head.extend_from_slice(&tracks);
         let index = place(INDEX);
         let mut webm = Self {
             file,
             head: head.into(),
+            tracks,
             segment: segment.from,
             index,
             known: Vec::new(),
@@ -188,6 +196,24 @@ impl Webm {
         let start = webm.start(first).unwrap_or(0);
         webm.known.push(Cluster { from: first, start });
         Some(webm)
+    }
+
+    /// How many times wider than high the pixels of the track `track` are: it tells how large it is coded and shown.
+    fn pixel(&self, track: u32) -> f64 {
+        let told = |track: &[u8], id: u64| {
+            let (_, told) = elements(track, &[0xe0]).find(|(of, _)| *of == id)?;
+            Some(whole(told) as f64)
+        };
+        (elements(&self.tracks, &[TRACKS]))
+            .filter(|(id, _)| *id == 0xae)
+            .map(|(_, track)| track)
+            .find(|of| told(of, 0xd7) == Some(f64::from(track)))
+            .and_then(|track| {
+                let coded = (told(track, 0xb0)?, told(track, 0xba)?);
+                let shown = (told(track, 0x54b0), told(track, 0x54ba));
+                Some(pixel((shown.0.unwrap_or(coded.0), shown.1.unwrap_or(coded.1)), coded))
+            })
+            .unwrap_or(1.)
     }
 
     /// Reads it from `cluster` on.
@@ -394,6 +420,7 @@ impl movie::Samples for Coded {
         let packet = self.packet()?;
         Some(movie::Sample {
             at: seconds(packet.pts.get(), self.tick),
+            key: is_key(&packet.data),
             data: packet.data.into_vec(),
             // A webm has its pictures in the order they are shown.
             settled: f64::INFINITY,

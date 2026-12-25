@@ -11,11 +11,11 @@ use std::mem::ManuallyDrop;
 use windows::Win32::Media::MediaFoundation::{
     CLSID_MSH264DecoderMFT, IMFMediaBuffer, IMFMediaType, IMFSample, IMFTransform, MF_E_NOTACCEPTING,
     MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_SIZE,
-    MF_MT_MAJOR_TYPE, MF_MT_MINIMUM_DISPLAY_APERTURE, MF_MT_SUBTYPE, MF_MT_VIDEO_NOMINAL_RANGE, MF_VERSION,
-    MFMediaType_Video, MFNominalRange_0_255, MFSTARTUP_LITE, MFT_MESSAGE_COMMAND_DRAIN, MFT_MESSAGE_COMMAND_FLUSH,
-    MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, MFT_MESSAGE_NOTIFY_END_OF_STREAM, MFT_MESSAGE_NOTIFY_START_OF_STREAM,
-    MFT_MESSAGE_TYPE, MFT_OUTPUT_DATA_BUFFER, MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MFVideoArea, MFVideoFormat_H264,
-    MFVideoFormat_NV12,
+    MF_MT_MAJOR_TYPE, MF_MT_MINIMUM_DISPLAY_APERTURE, MF_MT_SUBTYPE, MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_YUV_MATRIX,
+    MF_VERSION, MFMediaType_Video, MFNominalRange_0_255, MFSTARTUP_LITE, MFT_MESSAGE_COMMAND_DRAIN,
+    MFT_MESSAGE_COMMAND_FLUSH, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, MFT_MESSAGE_NOTIFY_END_OF_STREAM,
+    MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_MESSAGE_TYPE, MFT_OUTPUT_DATA_BUFFER, MFT_OUTPUT_STREAM_PROVIDES_SAMPLES,
+    MFVideoArea, MFVideoFormat_H264, MFVideoFormat_NV12, MFVideoTransferMatrix_BT601, MFVideoTransferMatrix_BT709,
 };
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
@@ -100,6 +100,7 @@ struct Layout {
     top: usize,
     width: usize,
     height: usize,
+    hd: Option<bool>,
     full: bool,
 }
 
@@ -259,6 +260,11 @@ impl Layout {
                     top,
                     width: shown_width.min(width.saturating_sub(left)),
                     height: shown_height.min(lines.saturating_sub(top)),
+                    hd: match kind.GetUINT32(&MF_MT_YUV_MATRIX) {
+                        Ok(matrix) if matrix == MFVideoTransferMatrix_BT601.0 as u32 => Some(false),
+                        Ok(matrix) if matrix == MFVideoTransferMatrix_BT709.0 as u32 => Some(true),
+                        _ => None,
+                    },
                     full: (kind.GetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE))
                         .is_ok_and(|range| range == MFNominalRange_0_255.0 as u32),
                 });
@@ -298,6 +304,7 @@ impl Layout {
                 chroma(1),
             ],
             fewer: (1, 1),
+            hd: self.hd,
             full: self.full,
         })
     }

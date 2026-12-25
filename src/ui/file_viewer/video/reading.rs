@@ -17,7 +17,7 @@ use gpui::RenderImage;
 use super::super::formats::Format;
 use super::super::reader::{self, Failure, WITHIN};
 use super::messages::{Answer, Ask, Facts, receive, send};
-use super::picture::bgra;
+use super::picture::{bgra, times};
 use super::source::Source;
 
 /// How often it is looked at whether the Viewer was closed.
@@ -49,14 +49,60 @@ impl By {
     }
 }
 
+/// Why nothing, or nothing more, is read of a video.
+#[derive(Debug)]
+pub(super) enum Why {
+    /// It is not played here.
+    Refused(String),
+    /// The bytes of its file did not come: they may the next time.
+    Away(String),
+    /// What reads it failed.
+    Failed(Failure),
+}
+
+impl From<Failure> for Why {
+    fn from(failure: Failure) -> Self {
+        Why::Failed(failure)
+    }
+}
+
+impl Why {
+    /// As it is said while the video opens.
+    pub(super) fn opening(self) -> String {
+        match self {
+            Why::Refused(why) | Why::Away(why) => why,
+            Why::Failed(failure) => failure.said().into(),
+        }
+    }
+
+    /// As it is said once it did.
+    pub(super) fn going_on(self) -> String {
+        match self {
+            Why::Failed(Failure::Crashed) => "動画を読み取る処理が、途中で止まりました。".into(),
+            Why::Failed(Failure::TimedOut) => "30 秒たっても動画を読み終わらないので、止めました。".into(),
+            why => why.opening(),
+        }
+    }
+}
+
 /// A picture of a video, to be drawn.
 #[derive(Clone)]
 pub(super) struct Picture {
     /// When it is shown, in seconds.
     pub(super) at: f64,
     pub(super) image: Arc<RenderImage>,
+    /// Its size were it not made smaller, and how many times it was.
+    whole: (u32, u32),
+    times: u32,
     /// The bytes it takes.
     pub(super) bytes: usize,
+}
+
+impl Picture {
+    /// Whether it was made smaller than it would be for the box `within`.
+    pub(super) fn is_coarse(&self, within: (u32, u32)) -> bool {
+        times(self.whole, within) < self.times
+    }
 }
 
 pub(super) struct Reading {
@@ -78,8 +124,7 @@ impl Drop for Reading {
 
 impl Reading {
     /// Starts to read the video `source`, given up once `stop` is set: what it is told of, or why it is not played.
-    pub(super) fn start(by: By, source: Source, stop: Arc<AtomicBool>) -> Result<(Self, Facts), String> {
-        let crashed = || Failure::Crashed.said().to_owned();
+    pub(super) fn start(by: By, source: Source, stop: Arc<AtomicBool>) -> Result<(Self, Facts), Why> {
         let (input, output, process): (Box<dyn Write + Send>, Box<dyn Read + Send>, _) = match by {
             By::Process(mut command) => {
                 let mut process = command
@@ -87,9 +132,9 @@ impl Reading {
                     .stdout(Stdio::piped())
                     .stderr(Stdio::null())
                     .spawn()
-                    .map_err(|_| crashed())?;
+                    .map_err(|_| Failure::Crashed)?;
                 let pipes = process.stdin.take().zip(process.stdout.take());
-                let (input, output) = pipes.ok_or_else(crashed)?;
+                let (input, output) = pipes.ok_or(Failure::Crashed)?;
                 (Box::new(input), Box::new(output), Some(process))
             }
             #[cfg(test)]
@@ -120,7 +165,7 @@ impl Reading {
         };
         match reading.answer()? {
             (Answer::Facts(facts), _) => Ok((reading, facts)),
-            _ => Err(crashed()),
+            _ => Err(Failure::Crashed.into()),
         }
     }
 
@@ -130,40 +175,42 @@ impl Reading {
         go_to: Option<f64>,
         late: f64,
         within: (u32, u32),
-    ) -> Result<Option<Picture>, String> {
+    ) -> Result<Option<Picture>, Why> {
         self.ask(&Ask::Picture { go_to, late, within })?;
         let (shown, planes) = match self.answer()? {
             (Answer::Picture(shown), planes) => (shown, planes),
             (Answer::Ended, _) => return Ok(None),
-            _ => return Err(Failure::Crashed.said().into()),
+            _ => return Err(Failure::Crashed.into()),
         };
         let pixels = bgra(&shown, &planes)
             .and_then(|pixels| image::RgbaImage::from_raw(shown.width, shown.height, pixels))
-            .ok_or_else(|| Failure::Crashed.said().to_owned())?;
+            .ok_or(Failure::Crashed)?;
         Ok(Some(Picture {
             at: shown.at,
+            whole: shown.whole,
+            times: shown.times,
             bytes: pixels.len(),
             image: Arc::new(RenderImage::new(vec![image::Frame::new(pixels)])),
         }))
     }
 
     /// The left and the right of each frame of the part `part` of the sound.
-    pub(super) fn sound(&mut self, part: u64) -> Result<Vec<i16>, String> {
+    pub(super) fn sound(&mut self, part: u64) -> Result<Vec<i16>, Why> {
         self.ask(&Ask::Sound(part))?;
         match self.answer()? {
             (Answer::Sound, bytes) => Ok((bytes.as_chunks::<2>().0.iter())
                 .map(|&two| i16::from_le_bytes(two))
                 .collect()),
-            _ => Err(Failure::Crashed.said().into()),
+            _ => Err(Failure::Crashed.into()),
         }
     }
 
-    fn ask(&mut self, ask: &Ask) -> Result<(), String> {
-        send(&mut self.input, ask, &[]).map_err(|_| Failure::Crashed.said().into())
+    fn ask(&mut self, ask: &Ask) -> Result<(), Why> {
+        send(&mut self.input, ask, &[]).map_err(|_| Failure::Crashed.into())
     }
 
     /// The next answer, once it has the bytes of the file it asks for on its way. The time those take is not its own.
-    fn answer(&mut self) -> Result<(Answer, Vec<u8>), String> {
+    fn answer(&mut self) -> Result<(Answer, Vec<u8>), Why> {
         let mut deadline = Instant::now() + WITHIN;
         let failure = loop {
             if self.stop.load(Ordering::Relaxed) {
@@ -177,13 +224,13 @@ impl Reading {
                     }
                     deadline = Instant::now() + WITHIN;
                 }
-                Ok(Some((Answer::Refused(why), _))) => return Err(why),
+                Ok(Some((Answer::Refused(why), _))) => return Err(Why::Refused(why)),
                 Ok(Some(answer)) => return Ok(answer),
                 Ok(None) | Err(RecvTimeoutError::Disconnected) => break Failure::Crashed,
                 Err(RecvTimeoutError::Timeout) if Instant::now() >= deadline => break Failure::TimedOut,
                 Err(RecvTimeoutError::Timeout) => {}
             }
         };
-        Err(failure.said().into())
+        Err(failure.into())
     }
 }

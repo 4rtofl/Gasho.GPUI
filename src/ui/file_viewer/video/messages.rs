@@ -71,6 +71,9 @@ pub(super) struct Shown {
     pub(super) at: f64,
     pub(super) width: u32,
     pub(super) height: u32,
+    /// Its size were it not made smaller, and how many times it was.
+    pub(super) whole: (u32, u32),
+    pub(super) times: u32,
     /// Its colors are those of BT.709, not of BT.601.
     pub(super) hd: bool,
     /// They take all of a byte, not 16 to 235.

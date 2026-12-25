@@ -78,6 +78,7 @@ unsafe extern "C" {
     static kCFTypeDictionaryKeyCallBacks: c_void;
     static kCFTypeDictionaryValueCallBacks: c_void;
     fn CFRelease(object: *const c_void);
+    fn CFEqual(one: *const c_void, other: *const c_void) -> u8;
     fn CFNumberCreate(allocator: *const c_void, kind: isize, value: *const c_void) -> *const c_void;
     fn CFDictionaryCreate(
         allocator: *const c_void,
@@ -127,6 +128,12 @@ unsafe extern "C" {
 #[link(name = "CoreVideo", kind = "framework")]
 unsafe extern "C" {
     static kCVPixelBufferPixelFormatTypeKey: *const c_void;
+    static kCVImageBufferYCbCrMatrixKey: *const c_void;
+    static kCVImageBufferYCbCrMatrix_ITU_R_601_4: *const c_void;
+    static kCVImageBufferYCbCrMatrix_ITU_R_709_2: *const c_void;
+    static kCVImageBufferYCbCrMatrix_ITU_R_2020: *const c_void;
+    static kCVImageBufferYCbCrMatrix_SMPTE_240M_1995: *const c_void;
+    fn CVBufferGetAttachment(buffer: *mut c_void, key: *const c_void, mode: *mut u32) -> *const c_void;
     fn CVPixelBufferLockBaseAddress(buffer: *mut c_void, flags: u64) -> i32;
     fn CVPixelBufferUnlockBaseAddress(buffer: *mut c_void, flags: u64) -> i32;
     fn CVPixelBufferGetWidth(buffer: *mut c_void) -> usize;
@@ -300,7 +307,6 @@ impl Decoder for Hardware {
                 Ok(())
             }
             Err(_) => {
-                // The pictures up to the next that needs no other are lost with it.
                 self.session = None;
                 Err(BROKEN.into())
             }
@@ -313,6 +319,11 @@ impl Decoder for Hardware {
 
     fn reset(&mut self) -> Result<(), String> {
         Ok(())
+    }
+
+    // The session it goes on with is a new one.
+    fn needs_key(&self) -> bool {
+        true
     }
 }
 
@@ -354,6 +365,17 @@ unsafe fn copied(picture: *mut c_void, at: f64) -> Option<Decoded> {
             Some((bytes?, stride))
         };
         let planes = plane(0, height).zip(plane(1, height.div_ceil(2)));
+        let matrix = CVBufferGetAttachment(picture, kCVImageBufferYCbCrMatrixKey, null_mut());
+        let is = |name: *const c_void| !matrix.is_null() && CFEqual(matrix, name) != 0;
+        let hd = if is(kCVImageBufferYCbCrMatrix_ITU_R_601_4) {
+            Some(false)
+        } else {
+            // The others are nearer to those of BT.709.
+            let near = is(kCVImageBufferYCbCrMatrix_ITU_R_709_2)
+                || is(kCVImageBufferYCbCrMatrix_ITU_R_2020)
+                || is(kCVImageBufferYCbCrMatrix_SMPTE_240M_1995);
+            near.then_some(true)
+        };
         CVPixelBufferUnlockBaseAddress(picture, READ_ONLY);
         let ((lumas, stride), (chromas, chroma_stride)) = planes?;
         let chroma = |from: usize| Plane {
@@ -378,6 +400,7 @@ unsafe fn copied(picture: *mut c_void, at: f64) -> Option<Decoded> {
                 chroma(1),
             ],
             fewer: (1, 1),
+            hd,
             full: false,
         })
     }

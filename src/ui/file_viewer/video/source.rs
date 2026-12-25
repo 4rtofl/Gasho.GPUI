@@ -13,6 +13,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::Duration;
 
 use super::super::reader::Failure;
+use super::reading::Why;
 
 /// gasho-hub asks a working server for as much of a file at once.
 pub(super) const BLOCK: u64 = 1024 * 1024;
@@ -29,7 +30,7 @@ const LOOK: Duration = Duration::from_millis(50);
 /// Reads as many bytes of a file as are asked for, from a place in it on, until what is given last is set.
 pub(in super::super) type Parts = Arc<dyn Fn(u64, usize, &AtomicBool) -> Result<Vec<u8>, String> + Send + Sync>;
 
-type Part = Result<Arc<Vec<u8>>, String>;
+type Part = Result<Arc<Vec<u8>>, Why>;
 
 pub(super) struct Source {
     parts: Parts,
@@ -56,10 +57,10 @@ impl Source {
         }
     }
 
-    pub(super) fn read(&mut self, from: u64, length: u64) -> Result<Vec<u8>, String> {
+    pub(super) fn read(&mut self, from: u64, length: u64) -> Result<Vec<u8>, Why> {
         let end = (from.checked_add(length))
             .filter(|&end| end <= self.size && length <= BLOCK)
-            .ok_or_else(|| Failure::Crashed.said().to_owned())?;
+            .ok_or(Failure::Crashed)?;
         let from_one = (self.ends.iter()).position(|&ended| (ended..=ended + AFTER).contains(&from));
         // Every file is read on from its start.
         let goes_on = from < BLOCK || from_one.is_some();
@@ -82,7 +83,7 @@ impl Source {
 
     /// What is kept or read of the file from `at` on, and a little before it, with where it starts: what is after it is
     /// read meanwhile when it `goes_on`, and nothing after `end` when it does not.
-    fn part(&mut self, at: u64, end: u64, goes_on: bool) -> Result<(u64, Arc<Vec<u8>>), String> {
+    fn part(&mut self, at: u64, end: u64, goes_on: bool) -> Result<(u64, Arc<Vec<u8>>), Why> {
         let has = |start: u64, part: &[u8]| (start..start + part.len() as u64).contains(&at);
         let block = at / BLOCK * BLOCK;
         let kept = self.kept.iter().position(|(start, part)| has(*start, part));
@@ -96,7 +97,7 @@ impl Source {
             (at, self.wait(&self.start(at, end - at))?)
         };
         if !has(start, &part) {
-            return Err(Failure::Crashed.said().into());
+            return Err(Failure::Crashed.into());
         }
         self.kept.push_back((start, part.clone()));
         let mut bytes: usize = self.kept.iter().map(|(_, part)| part.len()).sum();
@@ -122,7 +123,7 @@ impl Source {
         let (parts, stop) = (self.parts.clone(), self.stop.clone());
         let length = length.min(self.size - from) as usize;
         std::thread::spawn(move || {
-            let _ = read.send(parts(from, length, &stop).map(Arc::new));
+            let _ = read.send(parts(from, length, &stop).map(Arc::new).map_err(Why::Away));
         });
         reading
     }
@@ -130,12 +131,12 @@ impl Source {
     fn wait(&self, reading: &Receiver<Part>) -> Part {
         loop {
             if self.stop.load(Ordering::Relaxed) {
-                return Err(Failure::Stopped.said().into());
+                return Err(Failure::Stopped.into());
             }
             match reading.recv_timeout(LOOK) {
                 Ok(part) => return part,
                 Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return Err(Failure::Crashed.said().into()),
+                Err(RecvTimeoutError::Disconnected) => return Err(Failure::Crashed.into()),
             }
         }
     }

@@ -14,7 +14,7 @@ use symphonia::core::codecs::audio::well_known::CODEC_ID_AAC;
 use super::file::File;
 use super::h264;
 use super::movie::{self, BROKEN, Decoder, Movie, NO_PICTURE, Pictures, not_played};
-use super::picture::Turn;
+use super::picture::{Turn, pixel};
 use super::voice::{self, Packet, Packets, Voice};
 use super::vp9::Vp9;
 
@@ -61,9 +61,21 @@ pub(super) fn open(file: &File) -> Result<Movie, String> {
     Ok(Movie {
         length,
         turn,
+        pixel: pixel_of(track, &mp4),
         voice,
         pictures: Pictures::new(Box::new(pictures), decoder).placed(late, end),
     })
+}
+
+/// How many times wider than high the pixels of `track` are: it tells how large it is shown, before it is turned.
+fn pixel_of(track: &Track, mp4: &Mp4) -> f64 {
+    let coded = match &track.trak(mp4).mdia.minf.stbl.stsd.contents {
+        StsdBoxContent::Avc1(entry) => (entry.width, entry.height),
+        StsdBoxContent::Vp09(entry) => (entry.width, entry.height),
+        _ => return 1.,
+    };
+    let shown = (f64::from(track.width), f64::from(track.height));
+    pixel(shown, (f64::from(coded.0), f64::from(coded.1)))
 }
 
 /// The tracks of `mp4` that are of `handler` and have something in them.
@@ -256,6 +268,7 @@ impl movie::Samples for Coded {
                 i64::MAX => f64::INFINITY,
                 ticks => seconds(ticks, sample),
             },
+            key: sample.is_sync,
         })
     }
 }
