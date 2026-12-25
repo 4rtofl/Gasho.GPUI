@@ -36,13 +36,16 @@ pub struct AttachedViewer {
     stage: Option<Bounds<Pixels>>,
     /// Where the pointer was as the image is dragged.
     drag: Option<gpui::Point<Pixels>>,
+    /// It takes the place of a file open over the window (`file_viewer.rs`), and gives it back.
+    in_file: bool,
 }
 
 impl AttachedViewer {
-    pub(super) fn new(path: String, name: String) -> Self {
+    pub(super) fn new(path: String, name: String, in_file: bool) -> Self {
         Self {
             path,
             name,
+            in_file,
             view: None,
             stage: None,
             drag: None,
@@ -102,7 +105,7 @@ impl Root {
         };
         let read = online && matches!(detail.media.get(&path), None | Some(MediaEntry::Failed));
         detail.viewer = None;
-        detail.attached = Some(AttachedViewer::new(path.clone(), name));
+        detail.attached = Some(AttachedViewer::new(path.clone(), name, false));
         if read {
             self.spawn_media(path, cx);
         }
@@ -402,18 +405,25 @@ pub(super) fn render(
                 .child(div().flex().flex_col().gap_2().child(stage).children(info))
                 .scrollbars(),
         );
+    // By the names of the file's, what it takes the place of goes on: it does not fade in anew, the conversation seen
+    // through it.
+    let [backdrop, over, entrance] = if viewer.in_file {
+        ["file-viewer-backdrop", "file-viewer", "file-viewer-enter"]
+    } else {
+        ["attached-viewer-backdrop", "attached-viewer", "attached-viewer-enter"]
+    };
     enter::backdrop(
-        "attached-viewer-backdrop",
+        backdrop,
         super::touch::to_edges(
             div()
-                .id("attached-viewer")
+                .id(over)
                 .absolute()
                 .inset_0()
                 .occlude()
                 .flex()
                 .flex_col()
                 .text_color(rgba(0xffffffff))
-                .child(enter::fade_in("attached-viewer-enter", shown)),
+                .child(enter::fade_in(entrance, shown)),
             px(0.),
         ),
         rgba(0x000000e6),

@@ -87,14 +87,23 @@ fn image_type(name: &str) -> Option<&'static str> {
 
 /// Closes what is open over the file that holds it, and nothing else: false when nothing is.
 pub(in crate::ui) fn close_inner(detail: &mut Detail) -> bool {
-    if close_image(detail) {
-        return true;
-    }
+    let image = close_image(detail);
     let viewing = &mut detail.file_viewing;
-    let Some(holder) = viewing.under.pop() else {
-        return false;
+    if !image {
+        let Some(mut holder) = viewing.under.pop() else {
+            return false;
+        };
+        // What comes of a button pressed over it is still to be shown.
+        holder.pressed |= viewing.open.take().is_some_and(|closed| closed.pressed);
+        viewing.open = Some(holder);
+    }
+    viewing.back = match &viewing.open {
+        Some(FileViewer {
+            stage: Stage::Archive(pane),
+            ..
+        }) => pane.opener(),
+        _ => None,
     };
-    viewing.open = Some(holder);
     true
 }
 
@@ -215,16 +224,19 @@ impl Root {
                 return;
             }
         };
-        let name = viewer.name.clone();
+        let (name, pressed) = (viewer.name.clone(), viewer.pressed);
         self.images.push(image.clone());
         let Some(detail) = self.detail_mut() else {
             return;
         };
         let viewing = &mut detail.file_viewing;
         viewing.open = viewing.under.pop();
+        if let Some(holder) = &mut viewing.open {
+            holder.pressed |= pressed;
+        }
         viewing.image = Some(key.clone());
         detail.media.make_mut().insert(key.clone(), MediaEntry::Loaded(image));
-        detail.attached = Some(AttachedViewer::new(key, name));
+        detail.attached = Some(AttachedViewer::new(key, name, true));
     }
 
     /// Asks where to save `file`, first called by `name` alone: where it was in the file that holds it, as `../../a`,

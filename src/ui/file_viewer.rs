@@ -73,6 +73,8 @@ pub(super) struct FileViewing {
     under: Vec<FileViewer>,
     /// The image opened from the file open, by its key among the images of the conversation.
     image: Option<String>,
+    /// The control to give the keys back to, as what was opened from it closes.
+    back: Option<SharedString>,
     panel: Option<PanelFile>,
 }
 
@@ -226,6 +228,12 @@ pub(super) fn close(detail: &mut Detail) {
     close_image(detail);
     detail.file_viewing.open = None;
     detail.file_viewing.under.clear();
+    detail.file_viewing.back = None;
+}
+
+/// The control in the Viewer that a file closed since was opened by, once.
+pub(super) fn back(detail: &mut Detail) -> Option<SharedString> {
+    detail.file_viewing.back.take()
 }
 
 impl Root {

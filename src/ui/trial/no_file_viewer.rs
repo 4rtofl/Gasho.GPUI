@@ -4,7 +4,7 @@
 
 //! No file-viewer: in Gasho, and in Gasho Canary on the web, where the app can start no process to read a file with.
 
-use gpui::{AnyElement, Context, Pixels, Size, Window};
+use gpui::{AnyElement, Context, Pixels, SharedString, Size, Window};
 
 use super::super::{Detail, Root};
 use super::OpenFile;
@@ -26,6 +26,10 @@ pub(in crate::ui) fn close_file(_: &mut Detail) {}
 
 pub(in crate::ui) fn close_inner_file(_: &mut Detail) -> bool {
     false
+}
+
+pub(in crate::ui) fn inner_file_opener(_: &mut Detail) -> Option<SharedString> {
+    None
 }
 
 pub(in crate::ui) fn file_viewer(

@@ -4,7 +4,7 @@
 
 //! file-viewer in Gasho Canary on a computer: the Viewer of the files of any format (`ui/file_viewer.rs`).
 
-use gpui::{AnyElement, Context, Pixels, Size, Window};
+use gpui::{AnyElement, Context, Pixels, SharedString, Size, Window};
 
 use super::super::{Detail, Root, file_viewer as viewer};
 use super::OpenFile;
@@ -34,6 +34,11 @@ pub(in crate::ui) fn close_file(detail: &mut Detail) {
 /// Closes a file or an image opened from an archive in the Viewer, which is then shown again: false when none is open.
 pub(in crate::ui) fn close_inner_file(detail: &mut Detail) -> bool {
     viewer::close_inner(detail)
+}
+
+/// The control of the Viewer such a file was opened by, once it has closed.
+pub(in crate::ui) fn inner_file_opener(detail: &mut Detail) -> Option<SharedString> {
+    viewer::back(detail)
 }
 
 pub(in crate::ui) fn file_viewer(

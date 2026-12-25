@@ -11,25 +11,34 @@ use std::sync::Arc;
 
 use gasho_gpui::file_text::format_bytes;
 use gasho_gpui::image_view::is_attached_image;
-use gpui::{AnyElement, Context, ScrollHandle, div, prelude::*, px};
+use gpui::{AnyElement, Context, ScrollHandle, SharedString, Window, div, prelude::*, px};
 
 use super::super::anim::HoverColorsExt;
 use super::super::dock_panel::panel_button;
+use super::super::focus_ring::FocusRingExt as _;
 use super::super::icons::icon;
 use super::super::lazy_rows::lazy_rows;
 use super::super::scrollbar::ScrollbarsExt;
+use super::super::tab_stops::{BUTTON_KEYS, Stops, act};
 use super::super::theme::{FOREGROUND, MUTED_FG, SKY_400, SURFACE_RAISED, TwText, border, rgb};
 use super::super::touch::ScrollsDown as _;
-use super::super::{Root, tooltip};
+use super::super::{Detail, Root, tooltip};
 use super::archive::{Listing, Row};
 use super::formats::Format;
 use super::inner::InnerFile;
+use super::{FileViewer, Stage};
 
 /// How high a row is, a folder's and a file's: the button to save a file, 26px high, does not make its row higher.
 const ROW_HEIGHT: f32 = 37.;
-/// How far a row is from the one of the folder it is in, up to the depth where its name would have no room left.
+/// How far a row is from the one of the folder it is in, up to the depth where its name would have no room left: in a
+/// window from 640px wide on, and in a narrower one.
 const STEP: f32 = 18.;
-const DEEPEST: usize = 16;
+const DEEPEST: usize = 12;
+const DEEPEST_NARROW: usize = 5;
+
+/// What the ids of a row and of its button begin with among the controls of the Viewer, before the number of the row.
+const ROW: &str = "archive-row-";
+const SAVE: &str = "archive-save-";
 
 pub(super) struct ArchivePane {
     /// The archive the files are taken out of, and its format.
@@ -40,6 +49,8 @@ pub(super) struct ArchivePane {
     folded: HashSet<usize>,
     /// The rows in no folded folder.
     shown: Vec<usize>,
+    /// The row whose file was opened last.
+    opened: Option<usize>,
     scroll: ScrollHandle,
 }
 
@@ -51,6 +62,7 @@ impl ArchivePane {
             folded: HashSet::new(),
             shown: (0..listing.rows.len()).collect(),
             listing,
+            opened: None,
             scroll: ScrollHandle::new(),
         }
     }
@@ -62,6 +74,11 @@ impl ArchivePane {
             self.listing.files,
             format_bytes(self.listing.size)
         )
+    }
+
+    /// The control the file opened last was opened by, which has the keys again as the file closes.
+    pub(super) fn opener(&self) -> Option<SharedString> {
+        self.opened.map(|at| format!("{ROW}{at}").into())
     }
 
     fn fold(&mut self, folder: usize) {
@@ -91,15 +108,20 @@ impl ArchivePane {
 
     /// `wide`: there is room for when each was changed.
     pub(super) fn render(&self, wide: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
+        let view = cx.entity();
         let rows = lazy_rows(
             self.shown.len(),
             cx.processor(move |root: &mut Root, rows: Range<usize>, _, cx| {
-                let can_save = root.detail_ref().is_some_and(|detail| detail.saving_file.is_none());
-                root.viewed_archive()
-                    .map(|pane| pane.rows(rows, wide, can_save, cx))
+                let Some(detail) = root.detail_ref() else {
+                    return Vec::new();
+                };
+                let can_save = detail.saving_file.is_none();
+                archive_of(detail)
+                    .map(|pane| pane.rows(rows, wide, can_save, &detail.viewer_stops, cx))
                     .unwrap_or_default()
             }),
-        );
+        )
+        .focused_from(move |window, cx| focused_row(view.read(cx).detail_ref()?, window));
         let cut = self.listing.cut.then(|| {
             format!(
                 "ファイルが多いので、{} 行めまで表示しています。",
@@ -111,6 +133,7 @@ impl ArchivePane {
             .min_h_0()
             .flex()
             .flex_col()
+            .text_color(FOREGROUND())
             .child(
                 div()
                     .id("file-viewer-archive")
@@ -137,14 +160,22 @@ impl ArchivePane {
             }))
     }
 
-    fn rows(&self, rows: Range<usize>, wide: bool, can_save: bool, cx: &Context<Root>) -> Vec<AnyElement> {
+    fn rows(
+        &self,
+        rows: Range<usize>,
+        wide: bool,
+        can_save: bool,
+        stops: &Stops,
+        cx: &Context<Root>,
+    ) -> Vec<AnyElement> {
         rows.filter_map(|i| self.shown.get(i))
-            .map(|&at| self.row(at, wide, can_save, cx))
+            .map(|&at| self.row(at, wide, can_save, stops, cx))
             .collect()
     }
 
-    fn row(&self, at: usize, wide: bool, can_save: bool, cx: &Context<Root>) -> AnyElement {
+    fn row(&self, at: usize, wide: bool, can_save: bool, stops: &Stops, cx: &Context<Root>) -> AnyElement {
         let row = &self.listing.rows[at];
+        let stop = stops.stop_in(format!("{ROW}{at}"), &self.scroll, cx);
         let folded = self.folded.contains(&at);
         let (mark, color) = match row.file {
             None if folded => ("folder", rgb(SKY_400)),
@@ -158,42 +189,52 @@ impl ArchivePane {
             .then(|| icon(if folded { "chevron-right" } else { "chevron-down" }, 14., MUTED_FG()));
         let save = row.file.map(|_| {
             let name = row.name.clone();
-            panel_button(("file-viewer-entry-save", at), can_save)
+            let button = panel_button(("file-viewer-entry-save", at), can_save)
                 .debug_selector(move || format!("file-viewer-entry-save {name}"))
                 .tooltip(tooltip::text_on_viewer("この端末に保存する"))
-                .child("保存")
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    // Its row would open it, also while another file is saved.
-                    cx.stop_propagation();
-                    if can_save {
-                        this.save_archived_file(at, cx);
-                    }
-                }))
+                .child("保存");
+            let press = act(cx, move |this, _, cx| {
+                // Its row would open it, also while another file is saved.
+                cx.stop_propagation();
+                this.save_archived_file(at, cx);
+            });
+            (stops.stop_in(format!("{SAVE}{at}"), &self.scroll, cx))
+                .button(button, Some(press))
+                .button_outline()
         });
-        let name = row.name.clone();
+        let deepest = if wide { DEEPEST } else { DEEPEST_NARROW };
+        let (name, called) = (row.name.clone(), row.name.clone());
         div()
             .id(("file-viewer-entry", at))
             .debug_selector(move || format!("file-viewer-entry {name}"))
+            .relative()
             .w_full()
             .h(px(ROW_HEIGHT))
             .flex()
             .items_center()
             .gap_2()
-            .pl(px(12. + STEP * row.depth.min(DEEPEST) as f32))
+            .pl(px(12. + STEP * row.depth.min(deepest) as f32))
             .pr_3()
             .border_b_1()
             .border_color(border())
             .cursor_pointer()
             .hover_now(|b| b.bg(SURFACE_RAISED()))
+            // Before its button, as Tab goes through them.
+            .child(stop.holder(
+                BUTTON_KEYS,
+                act(cx, move |this, window, cx| this.press_archived(at, window, cx)),
+            ))
             .child(div().flex_none().w(px(14.)).children(chevron))
             .child(icon(mark, 16., color))
             .child(
                 div()
+                    .id(("file-viewer-entry-name", at))
+                    .debug_selector(move || format!("file-viewer-entry-name {called}"))
+                    .tooltip(tooltip::text_on_viewer(row.name.clone()))
                     .flex_1()
                     .min_w_0()
                     .truncate()
                     .tw_text_sm()
-                    .text_color(FOREGROUND())
                     .child(row.name.clone()),
             )
             .child(
@@ -211,9 +252,30 @@ impl ArchivePane {
                     })),
             )
             .child(div().flex_none().w(px(52.)).flex().justify_end().children(save))
-            .on_click(cx.listener(move |this, _, _, cx| this.press_archived(at, cx)))
+            .on_click(cx.listener(move |this, _, window, cx| this.press_archived(at, window, cx)))
+            .focus_ring(Some(&stop.focus))
+            // The rows are as wide as the box that cuts them.
+            .inset()
             .into_any_element()
     }
+}
+
+/// The archive open in the Viewer.
+fn archive_of(detail: &Detail) -> Option<&ArchivePane> {
+    match &detail.file_viewing.open {
+        Some(FileViewer {
+            stage: Stage::Archive(pane),
+            ..
+        }) => Some(pane),
+        _ => None,
+    }
+}
+
+/// The place, among the rows shown, of the one that has the focus or whose button has it.
+fn focused_row(detail: &Detail, window: &Window) -> Option<usize> {
+    let focused = detail.viewer_stops.focused_id(window)?;
+    let at = focused.strip_prefix(ROW).or_else(|| focused.strip_prefix(SAVE))?;
+    archive_of(detail)?.shown.binary_search(&at.parse().ok()?).ok()
 }
 
 /// The rows in no folder of `folded`.
@@ -252,9 +314,16 @@ impl Root {
     }
 
     /// The row `at` is pressed: a file opens, and a folder is folded or unfolded.
-    fn press_archived(&mut self, at: usize, cx: &mut Context<Self>) {
+    fn press_archived(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((file, path, name, size)) = self.archived_file(at) {
+            if let Some(pane) = self.viewed_archive() {
+                pane.opened = Some(at);
+            }
             self.open_inner_file(file, path, name, size, cx);
+            // The row goes with the list: the keys come to the first button, as when the Viewer opens.
+            if let Some(detail) = self.detail_ref() {
+                window.focus(&detail.viewer_stops.get("close", cx), cx);
+            }
         } else if let Some(pane) = self.viewed_archive() {
             pane.fold(at);
             cx.notify();
@@ -262,6 +331,9 @@ impl Root {
     }
 
     fn save_archived_file(&mut self, at: usize, cx: &mut Context<Self>) {
+        if self.detail_ref().is_none_or(|detail| detail.saving_file.is_some()) {
+            return;
+        }
         let Some((file, path, name, _)) = self.archived_file(at) else {
             return;
         };
