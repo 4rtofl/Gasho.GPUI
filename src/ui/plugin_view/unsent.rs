@@ -5,7 +5,8 @@
 //! What was sent from the message box of a view as the connection to gasho-hub was lost: it may have been sent or not.
 //! It is kept by its session with what that one's own box sent so ([`Root::unsent`](super::super::Root), gasho-web's
 //! `useUnsent`), whatever the view shows since: it is put back in the box of the view when asked, and goes once a
-//! conversation read shows it. Each view is told how many there are of its session ([`Talk::unsent`]).
+//! conversation read shows it or what was sent after it, and as the person writes on or closes the bubble that tells of
+//! it. Each view is told how many there are of its session ([`Talk::unsent`]).
 
 use std::collections::HashMap;
 
@@ -13,11 +14,12 @@ use gasho_gpui::attachment::AttachmentQueue;
 use gasho_gpui::plugin_tree::SessionRef;
 use gpui::{App, Context, Entity};
 
+use super::super::composer::bubble::Source;
 use super::super::detail::UnsentView;
 use super::super::plugin_tree_view::Talk;
 use super::super::{Root, Screen, Unsent, settle_unsent_list};
 use super::PluginView;
-use super::embeds::Message;
+use super::embeds::{Errand, Message};
 
 fn key(of: &SessionRef) -> (String, String) {
     (of.machine.clone(), of.session_id.clone())
@@ -33,8 +35,13 @@ impl Root {
             if !there {
                 continue;
             }
-            let list = self.unsent.entry(key(&session)).or_default();
+            let key = key(&session);
+            let waited = (self.pending_inputs.get(&key).into_iter().flatten())
+                .map(|pending| pending.request_id.clone())
+                .collect();
+            let list = self.unsent.entry(key).or_default();
             list.push(Unsent {
+                waited,
                 text: message.text,
                 attachments: AttachmentQueue::default(),
                 thumbs: HashMap::new(),
@@ -48,25 +55,28 @@ impl Root {
         cx.notify();
     }
 
-    /// The conversations the views show may have some of them by now: those were sent.
+    /// The conversations the views show may have some of them by now: those were sent. As they have one sent after them,
+    /// the person has gone on without them.
     pub(super) fn settle_unsent(&mut self, cx: &mut Context<Self>) {
-        if self.unsent.is_empty() {
-            return;
-        }
         let Some(live) = self.live_mut() else { return };
         let views: Vec<_> = live.plugin_views.all().cloned().collect();
         let mut gone = false;
         for view in views {
-            let talk = view.read(cx).kept.talk.borrow();
-            let Some(talk) = talk.as_ref().filter(|talk| talk.reads) else {
+            let mut talk = view.read(cx).kept.talk.borrow_mut();
+            let Some(talk) = talk.as_mut().filter(|talk| talk.reads) else {
                 continue;
             };
+            let delivered = talk.delivered();
+            if delivered.is_some() {
+                talk.goes_on();
+            }
             let key = key(&talk.session);
             let Some(list) = self.unsent.get_mut(&key) else {
                 continue;
             };
             let before = list.len();
             settle_unsent_list(list, talk.transcript());
+            list.retain(|unsent| delivered.is_none_or(|at| unsent.at >= at));
             gone |= list.len() < before;
             if list.is_empty() {
                 self.unsent.remove(&key);
@@ -86,7 +96,6 @@ impl Root {
             count: list.len(),
             // The box of a view takes no files.
             can_put_back: !first.text.is_empty(),
-            unread: first.after < talk.transcript().start,
         })
     }
 
@@ -151,17 +160,9 @@ impl Root {
         cx.notify();
     }
 
-    /// Forgets the oldest of them of the session `of`, as [`Root::dismiss_unsent`] does on its own screen.
+    /// Forgets those of the session `of`, as [`Root::dismiss_unsent`] does on its own screen.
     pub(super) fn forget_unsent(&mut self, of: &SessionRef, cx: &mut Context<Self>) {
-        let key = key(of);
-        if let Some(list) = self.unsent.get_mut(&key) {
-            if !list.is_empty() {
-                list.remove(0);
-            }
-            if list.is_empty() {
-                self.unsent.remove(&key);
-            }
-        }
+        self.unsent.remove(&key(of));
         self.tell_unsent(cx);
         cx.notify();
     }
@@ -171,6 +172,29 @@ impl PluginView {
     /// Whether it has the message box of the session `of`.
     fn has_box_of(&self, of: &SessionRef) -> bool {
         (self.kept.talk.borrow().as_ref()).is_some_and(|talk| talk.session == *of && talk.input.is_some())
+    }
+
+    /// The bubble over its message box, which tells of `source`, is closed.
+    pub(super) fn close_said(&mut self, source: Source, cx: &mut Context<Self>) {
+        if source == Source::Unsent {
+            self.of_unsent(Errand::ForgetUnsent, cx);
+        } else if let Some(talk) = self.kept.talk.borrow_mut().as_mut() {
+            talk.say_no_more();
+        }
+        cx.notify();
+    }
+
+    /// The person wrote in its message box: all its bubble had to say goes, as that of the session's own box does
+    /// ([`Root::box_rewritten`]).
+    pub(super) fn box_rewritten(&mut self, cx: &mut Context<Self>) {
+        let told = (self.kept.talk.borrow_mut().as_mut()).is_some_and(|talk| {
+            talk.say_no_more();
+            talk.unsent.is_some()
+        });
+        if told {
+            self.of_unsent(Errand::ForgetUnsent, cx);
+        }
+        cx.notify();
     }
 
     /// `text` is in its message box after what is written there, which has the keys.

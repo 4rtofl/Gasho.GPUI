@@ -371,8 +371,7 @@ impl Root {
             || m.platform
             || m.function
             // From the sidebar, which every screen has, to the screen beside it. The Reactions' goes as a session's.
-            || !((tabs_controls(&live.route) && !self.reactions_open()) || self.sidebar.stops.focused(window)
-                || self.updates.stops.focused(window))
+            || !((tabs_controls(&live.route) && !self.reactions_open()) || self.sidebar.stops.focused(window))
             || self.modal_open()
             || self.palette.is_some()
             || self.menu.is_some()
@@ -466,7 +465,6 @@ impl Root {
             })
         };
         (self.accounts.open && self.accounts.has_focus(window, cx))
-            || self.updates.stops.focused(window)
             || (!self.sidebar.narrow && self.sidebar.stops.focused(window))
             // The button that opens the drawer, which gives the keys back as it does.
             || (self.sidebar.narrow
@@ -642,7 +640,6 @@ impl Root {
             ("sidebar", &self.sidebar.stops),
             ("tabs", &self.tab_sort.stops),
             ("files", &self.files.stops),
-            ("updates", &self.updates.stops),
         ];
         for (name, stops) in screens {
             if let Some(id) = stops.focused_id(window) {

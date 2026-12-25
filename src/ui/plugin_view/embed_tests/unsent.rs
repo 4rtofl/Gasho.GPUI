@@ -13,7 +13,7 @@ use super::super::super::Sending;
 use super::super::super::plugin_tree_view::Act;
 use super::*;
 
-fn loses(root: &Entity<Root>, cx: &mut VisualTestContext) {
+pub(super) fn loses(root: &Entity<Root>, cx: &mut VisualTestContext) {
     root.update(cx, |root, cx| {
         root.ws_event(ws::Event::Reconnecting { error: String::new() }, cx);
     });
@@ -21,7 +21,12 @@ fn loses(root: &Entity<Root>, cx: &mut VisualTestContext) {
 }
 
 /// The connection is back, and the part draws the view again: `shown`.
-fn comes_back(root: &Entity<Root>, sent: &impl Fn() -> Option<Value>, shown: Value, cx: &mut VisualTestContext) {
+pub(super) fn comes_back(
+    root: &Entity<Root>,
+    sent: &impl Fn() -> Option<Value>,
+    shown: Value,
+    cx: &mut VisualTestContext,
+) {
     while sent().is_some() {}
     root.update(cx, |root, cx| root.ws_event(ws::Event::Connected, cx));
     draws(root, &next(sent, "plugin.view.render"), shown, cx);
@@ -29,7 +34,7 @@ fn comes_back(root: &Entity<Root>, sent: &impl Fn() -> Option<Value>, shown: Val
 }
 
 /// What is kept of the session `id` that may not have been sent, the oldest first.
-fn kept(root: &Entity<Root>, id: &str, cx: &mut VisualTestContext) -> Vec<String> {
+pub(super) fn kept(root: &Entity<Root>, id: &str, cx: &mut VisualTestContext) -> Vec<String> {
     root.read_with(cx, |root, _| {
         let list = root.unsent.get(&("m1".to_owned(), id.to_owned()));
         (list.into_iter().flatten()).map(|unsent| unsent.text.clone()).collect()
@@ -45,23 +50,45 @@ fn told(view: &Entity<PluginView>, cx: &mut VisualTestContext) -> Option<(usize,
     })
 }
 
-fn drawn(cx: &mut VisualTestContext) -> bool {
-    cx.debug_bounds("plugin-view-unsent").is_some()
+pub(super) fn drawn(cx: &mut VisualTestContext) -> bool {
+    cx.debug_bounds("plugin-view-bubble").is_some()
 }
 
-/// The button `what` of what the view says of them is pressed.
-fn presses(root: &Entity<Root>, view: &Entity<PluginView>, what: &str, cx: &mut VisualTestContext) {
+/// The button `what` of the bubble over the message box is pressed.
+pub(super) fn presses(root: &Entity<Root>, view: &Entity<PluginView>, what: &str, cx: &mut VisualTestContext) {
     let at = control(view, what, "i", cx);
     click(root, at, cx);
     redraw(root, cx);
 }
 
-fn box_of(id: &str) -> Value {
+pub(super) fn box_of(id: &str) -> Value {
     of(&[message_input("i", id)])
 }
 
+/// `text` is sent from the message box without a key pressed in it, which would have what the bubble tells of forgotten:
+/// what gasho-hub is sent.
+pub(super) fn sends_unwritten(
+    root: &Entity<Root>,
+    view: &Entity<PluginView>,
+    sent: &impl Fn() -> Option<Value>,
+    text: &str,
+    cx: &mut VisualTestContext,
+) -> Value {
+    let at = control(view, "field", "i", cx);
+    click(root, at, cx);
+    view.update(cx, |view, cx| {
+        let input = view.fields()[0].clone();
+        input.update(cx, |input, cx| input.set_text(text, cx));
+        view.send_message(cx);
+    });
+    redraw(root, cx);
+    let wire = next(sent, "session.input");
+    assert_eq!(wire["text"], text);
+    wire
+}
+
 /// The conversation of s2 over its message box.
-fn with_conversation() -> Value {
+pub(super) fn with_conversation() -> Value {
     of(&[
         on_session("c", "transcript", "s2"),
         message_input("i", "s2"),
@@ -94,14 +121,16 @@ fn a_message_the_connection_was_lost_in_is_put_back_after_what_is_written() {
     assert_eq!(next(&sent, "session.input")["text"], "書きかけ\n進めて！");
 }
 
-/// One closed goes, and is not put back.
+/// They go as the bubble is closed, however many there are, and are not put back.
 #[gpui::test]
 fn a_message_that_may_not_have_been_sent_goes_as_it_is_closed(app: &mut TestAppContext) {
     let (root, cx, sent) = embedding(app);
     let view = showing(&root, &sent, box_of("s2"), cx);
     sends(&root, &view, &sent, "進めて", cx);
+    sends(&root, &view, &sent, "続けて", cx);
     loses(&root, cx);
-    presses(&root, &view, "closeunsent", cx);
+    assert_eq!(told(&view, cx), Some((2, true)));
+    presses(&root, &view, "closesaid", cx);
     assert!(!drawn(cx));
     assert!(kept(&root, "s2", cx).is_empty());
     assert_eq!(typed(&view, cx), "");
@@ -122,7 +151,7 @@ fn a_message_that_may_not_have_been_sent_waits_for_its_session(app: &mut TestApp
     goes_to(&root, &view, &sent, "s2", cx);
     assert_eq!((told(&view, cx), drawn(cx)), (Some((1, true)), true));
 
-    sends(&root, &view, &sent, "二", cx);
+    sends_unwritten(&root, &view, &sent, "二", cx);
     cx.simulate_keystrokes("escape");
     redraw(&root, cx);
     assert!(!bubble_open(&root, cx));

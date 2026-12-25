@@ -900,15 +900,12 @@ fn an_input_of_a_reaction_the_connection_was_lost_in_is_told_and_put_back(app: &
         root.update(cx, |root, cx| root.open_reaction("m1", "a1", cx));
         redraw(&root, cx);
         assert!(at(cx, "composer-column").is_some(), "{width}: its conversation is open");
-        assert!(at(cx, "composer-unsent").is_none(), "{width}: nothing was sent");
+        assert!(at(cx, "bubble-unsent").is_none(), "{width}: nothing was sent");
 
         send_on_a_connection_lost(&root, cx, "直して");
-        assert!(
-            at(cx, "composer-unsent").is_some(),
-            "{width}: it may not have been sent"
-        );
+        assert!(at(cx, "bubble-unsent").is_some(), "{width}: it may not have been sent");
         assert_eq!(put_back(&root, cx), "直して", "{width}");
-        assert!(at(cx, "composer-unsent").is_none(), "{width}: it is in the box");
+        assert!(at(cx, "bubble-unsent").is_none(), "{width}: it is in the box");
     }
 }
 
@@ -917,10 +914,10 @@ fn an_input_of_a_reaction_the_connection_was_lost_in_is_told_and_put_back(app: &
 fn what_tells_of_an_input_of_a_reaction_goes_as_it_is_closed(app: &mut TestAppContext) {
     let (root, cx) = window(app, 1280., true, Route::Automations);
     send_on_a_connection_lost(&root, cx, "直して");
-    assert!(at(cx, "composer-unsent").is_some());
+    assert!(at(cx, "bubble-unsent").is_some());
     root.update(cx, |root, cx| root.dismiss_unsent(cx));
     redraw(&root, cx);
-    assert!(at(cx, "composer-unsent").is_none());
+    assert!(at(cx, "bubble-unsent").is_none());
     root.update(cx, |root, cx| assert_eq!(root.value(INPUT, cx), ""));
 }
 
@@ -935,16 +932,19 @@ fn each_reaction_tells_of_its_own_input_and_puts_that_back(app: &mut TestAppCont
     send_on_a_connection_lost(&root, cx, "a1 へ");
     open(cx, "a2");
     assert_eq!(open_session(&root, cx).as_deref(), Some("c2"));
-    assert!(at(cx, "composer-unsent").is_none(), "that was sent to the other");
+    assert!(at(cx, "bubble-unsent").is_none(), "that was sent to the other");
     send_on_a_connection_lost(&root, cx, "a2 へ");
-    assert!(at(cx, "composer-unsent").is_some());
+    assert!(at(cx, "bubble-unsent").is_some());
     assert_eq!(put_back(&root, cx), "a2 へ");
-    assert!(at(cx, "composer-unsent").is_none());
+    assert!(
+        at(cx, "composer-bubble").is_none(),
+        "nor that its conversation was being read"
+    );
 
     open(cx, "a1");
-    assert!(at(cx, "composer-unsent").is_some(), "still there on the way back");
+    assert!(at(cx, "bubble-unsent").is_some(), "still there on the way back");
     assert_eq!(put_back(&root, cx), "a1 へ");
-    assert!(at(cx, "composer-unsent").is_none());
+    assert!(at(cx, "bubble-unsent").is_none());
 }
 
 /// The files `names` to attach, in a folder of their own.
@@ -1008,7 +1008,7 @@ fn files_attached_in_a_reaction_s_box_are_sent_and_put_back_with_its_text(app: &
 
     assert_eq!(put_back(&root, cx), "見て");
     assert_eq!(attached(&root, cx), names);
-    assert!(at(cx, "composer-unsent").is_none());
+    assert!(at(cx, "bubble-unsent").is_none());
     std::fs::remove_dir_all(chosen.parent().unwrap()).ok();
 }
 
