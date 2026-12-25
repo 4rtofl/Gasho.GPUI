@@ -6,7 +6,7 @@
 //! (Linux), and on the parts under it.
 
 use super::formats::{Contents, Format, kind};
-use super::local::{is_program, keep, keep_in, local_name, sweep};
+use super::local::{is_program, keep, keep_in, local_name, place_among, sweep};
 use super::{MAX_BYTES, TOO_LARGE, format_for};
 
 // Condition 3, whose list is the same on every OS.
@@ -33,6 +33,9 @@ fn a_file_the_os_would_run_is_a_program_whatever_its_case_or_what_follows_its_na
         "a.diagcab",
         "a.pyzw",
         "a.ahk",
+        "a.au3",
+        "a.rbw",
+        "a.wsb",
         "report.pdf.exe",
         // Windows drops what ends these names as it saves them.
         "a.exe.",
@@ -76,11 +79,19 @@ fn a_name_is_saved_as_every_os_can_save_it() {
 // Linux and macOS take no name over 255 bytes, which are 85 of these letters, and Windows no path over 260 characters.
 #[test]
 fn a_name_longer_than_an_os_takes_is_saved_shortened_with_its_extension() {
+    // Windows counts in UTF-16.
+    let fits = |name: &str| {
+        if cfg!(windows) {
+            name.encode_utf16().count() <= 150
+        } else {
+            name.len() <= 255
+        }
+    };
     let long = "議".repeat(120);
     let file = keep(&format!("{long}.zip"), |to| std::fs::write(to, b"PK").map(|()| 2)).unwrap();
     let saved = file.file_name().unwrap().to_str().unwrap();
     assert!(saved.starts_with("議議") && saved.ends_with("議.zip"), "{saved}");
-    assert!(saved.len() <= 255, "{saved}");
+    assert!(fits(saved), "{saved}");
     assert!(!cfg!(windows) || file.to_str().unwrap().encode_utf16().count() < 260);
     let _ = std::fs::remove_dir_all(file.parent().unwrap());
 
@@ -91,7 +102,7 @@ fn a_name_longer_than_an_os_takes_is_saved_shortened_with_its_extension() {
         format!("a{}", ".b".repeat(300)),
     ] {
         let saved = local_name(&name);
-        assert!(saved.len() <= 255 && saved.starts_with(['議', 'a']), "{saved}");
+        assert!(fits(&saved) && saved.starts_with(['議', 'a']), "{saved}");
         assert!(!saved.ends_with('.'), "{saved}");
     }
     // Shortened to a program's name, it is one.
@@ -117,6 +128,20 @@ fn a_file_kept_for_another_app_has_its_name_and_only_this_person_reads_it() {
     for file in [file, again] {
         let _ = std::fs::remove_dir_all(file.parent().unwrap());
     }
+}
+
+// An app installed as a snap has a `/tmp` of its own: it was told there was no such file.
+#[test]
+fn a_file_is_kept_where_an_app_installed_as_a_snap_finds_it() {
+    let folder = std::env::temp_dir().join(format!("gasho-gpui-snaps-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    let place = || place_among(&folder.join("apps"), "/home/me/Downloads".into(), "/tmp".into());
+    assert_eq!(place().to_str(), Some("/tmp"), "no snaps");
+    std::fs::create_dir_all(folder.join("apps")).unwrap();
+    assert_eq!(place().to_str(), Some("/tmp"), "none that opens files");
+    std::fs::write(folder.join("apps/firefox_firefox.desktop"), "").unwrap();
+    assert_eq!(place().to_str(), Some("/home/me/Downloads"));
+    std::fs::remove_dir_all(&folder).unwrap();
 }
 
 #[test]
@@ -385,7 +410,9 @@ mod reading {
 
 #[cfg(target_os = "linux")]
 mod window {
+    use std::cell::Cell;
     use std::process::Command;
+    use std::rc::Rc;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
@@ -402,7 +429,7 @@ mod window {
     use super::super::super::tests::root_for_test;
     use super::super::super::tooltip;
     use super::super::super::window_controls;
-    use super::super::super::{PALETTE, Root, Screen, SidePanel};
+    use super::super::super::{INPUT, PALETTE, Root, Screen, SidePanel};
     use super::super::reader::READER;
     use super::super::{MAX_BYTES, Stage, TextPane};
 
@@ -1130,6 +1157,20 @@ mod window {
         click(&root, cx, "sent-file-chip");
         assert!(drawn(cx, "file-viewer"));
         assert!(!drawn(cx, "sent-prompts-pill"));
+
+        // It is a part of the conversation, which is drawn again only as what it is drawn from changes.
+        let told = Rc::new(Cell::new(false));
+        let conversation = root.read_with(cx, |root, _| root.parts.conversation.clone());
+        cx.update(|_, cx| {
+            let told = told.clone();
+            cx.observe(&conversation, move |_, _| told.set(true)).detach();
+        });
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert!(!told.get());
+        root.update(cx, |root, cx| root.close_viewer(cx));
+        cx.run_until_parked();
+        assert!(told.get(), "as the Viewer closes, for the button to come back");
     }
 
     // On Windows the window's own buttons lie at its top right, over everything: pressed where the Viewer's × was seen,
@@ -1355,6 +1396,113 @@ mod window {
         settle(&root, cx);
         assert_eq!(shown(&root, cx), (true, !before.1));
         assert_eq!(at(&root, cx), "viewer:wrap");
+    }
+
+    // As in the panel and the conversation: Tab comes to the links and the code of a Markdown, and brings them into view.
+    #[test]
+    fn the_links_and_the_code_of_a_markdown_are_come_to_by_tab() {
+        let mut app = TestAppContext::single();
+        let text = format!(
+            "[上](https://example.com/up)\n\n```\nlet a = 1;\n```\n\n{}[下](https://example.com/down)",
+            "段落\n\n".repeat(100)
+        );
+        let (_hub, root, cx) = text_open(&mut app, "notes.md", &text);
+        cx.update(|window, _| window.activate_window());
+        settle(&root, cx);
+        assert_eq!(at(&root, cx), "viewer:close");
+        let mut next = || {
+            tab(&root, cx, false);
+            (at(&root, cx), scrolled(&root, cx))
+        };
+        let (link, _) = next();
+        assert!(
+            link.starts_with("viewer:file-viewer-") && link.contains("-link-"),
+            "{link}"
+        );
+        let (copy, _) = next();
+        assert!(copy.starts_with("viewer:copy-file-viewer-"), "{copy}");
+        let (code, scrolled) = next();
+        assert!(code.ends_with("-code"), "{code}");
+        assert_eq!(scrolled, px(0.), "all of them are seen");
+        let (link, scrolled) = next();
+        assert!(link.contains("-link-"), "{link}");
+        assert!(scrolled > px(1000.), "the last link comes into view: {scrolled:?}");
+        assert_eq!(next().0, "viewer:show-drawn", "then the buttons");
+    }
+
+    // The panel says so of them too: a box with nothing in it said nothing.
+    #[test]
+    fn a_text_with_nothing_to_see_is_said_to_be_empty() {
+        for (name, text) in [("a.txt", ""), ("mark.txt", "\u{feff}"), ("blank.md", "\n  \n")] {
+            let contents: &'static str = json!({ "text": text }).to_string().leak();
+            let hub = hub(vec![(name, contents)].leak());
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, &hub, || Command::new("cat"));
+            attached(&root, cx, name);
+            click(&root, cx, "attachment-chip");
+            assert!(drawn(cx, "file-viewer-said 空のファイルです。"), "{name}");
+        }
+    }
+
+    // The Viewer takes the keys as it opens: what was typed on would be lost, and Enter would press its 「閉じる」.
+    #[test]
+    fn a_file_of_the_panel_does_not_open_over_what_the_person_went_on_to() {
+        let hub = hub(&[("a.zip", "PK")]);
+        for typed in [true, false] {
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, &hub, no_text);
+            let file = json!({"path": "a.zip", "size": 4, "mtime": 1, "binary": true, "writable": true});
+            root.update(cx, |root, cx| {
+                root.open_file("a.zip".into(), cx);
+                root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+                if typed {
+                    root.set_value(INPUT, "書きかけ", cx);
+                } else {
+                    root.sidebar.filter_open = true;
+                }
+                cx.notify();
+            });
+            redraw(&root, cx);
+            assert!(!drawn(cx, "file-viewer"), "typed: {typed}");
+            assert!(
+                drawn(cx, "panel-file-viewer"),
+                "typed: {typed}: the panel has the way to it"
+            );
+        }
+    }
+
+    // What lies under the Viewer is not seen: the screen's keys do nothing to it.
+    #[test]
+    fn the_keys_of_the_screen_do_nothing_under_the_viewer() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.machines.list = serde_json::from_value(json!([{
+                "id": "m1", "name": "box", "connected": true, "sessions": [
+                    {"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle"},
+                    {"sessionId": "s2", "cwd": "/other", "managed": true, "status": "idle"}
+                ]
+            }]))
+            .expect("a machine");
+        });
+        sent(&root, cx, "/repo/a.zip");
+        click(&root, cx, "sent-file-chip");
+        let collapsed = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.sidebar.collapsed);
+        let before = collapsed(cx);
+        // One at a time: down then up would come back to the worktree open.
+        for key in ["ctrl-alt-down", "ctrl-alt-up", "ctrl-b"] {
+            cx.simulate_keystrokes(key);
+            redraw(&root, cx);
+            assert!(drawn(cx, "file-viewer"), "{key}");
+            assert_eq!(collapsed(cx), before, "{key}");
+        }
+        close(&root, cx);
+        cx.simulate_keystrokes("ctrl-b");
+        assert_ne!(collapsed(cx), before, "closed, they are the screen's again");
     }
 
     // Under the Viewer nothing says its tooltip, but the Viewer's own parts and what lies over it do.
