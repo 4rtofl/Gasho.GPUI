@@ -78,6 +78,8 @@ mod reconnect;
 mod ref_card;
 mod registered_again;
 mod reply_card;
+#[cfg(feature = "canary")]
+mod reply_html;
 mod reply_visuals;
 mod resize_edge;
 mod rich_text;
@@ -880,7 +882,7 @@ fn attached_images(entry: &TranscriptEntry) -> impl Iterator<Item = &str> {
     texts
         .iter()
         .filter_map(|block| match block {
-            TranscriptBlock::Text { text } => Some(text.lines()),
+            TranscriptBlock::Text { text, .. } => Some(text.lines()),
             _ => None,
         })
         .flatten()
@@ -1448,6 +1450,9 @@ struct Detail {
     /// kept by gasho-daemon (`schedule.create`) instead of sent at once (4rtofl/Gasho.Epic#849).
     #[cfg(feature = "canary")]
     send_at: Option<i64>,
+    /// The cards of the HTML in the replies ([`reply_html`]).
+    #[cfg(feature = "canary")]
+    html: reply_html::Shared,
     /// The `schedule.create` and `schedule.cancel` not answered yet.
     #[cfg(feature = "canary")]
     scheduling: Vec<scheduled::Waiting>,
@@ -1580,6 +1585,8 @@ impl Detail {
             cancelling: None,
             #[cfg(feature = "canary")]
             send_at: None,
+            #[cfg(feature = "canary")]
+            html: reply_html::Shared::default(),
             #[cfg(feature = "canary")]
             scheduling: Vec::new(),
             #[cfg(feature = "canary")]
@@ -2465,6 +2472,9 @@ enum SidePanel {
     /// The IntegratedBrowser ([`browser_panel`]).
     #[cfg(feature = "canary")]
     Browser,
+    /// The HTML of a card of a reply ([`reply_html`]).
+    #[cfg(feature = "canary")]
+    Html,
 }
 
 pub struct Root {
@@ -2589,6 +2599,8 @@ pub struct Root {
     terminal_focus: FocusHandle,
     #[cfg(feature = "canary")]
     browser: browser_panel::Browser,
+    #[cfg(feature = "canary")]
+    html: reply_html::Html,
     /// What the panel beside the conversation holds, which takes the keys as it is clicked, as a page's element does:
     /// Esc pressed in it closes it ([`Self::in_docked_panel`]).
     panel_focus: FocusHandle,
@@ -2840,6 +2852,8 @@ impl Root {
             terminal_focus: cx.focus_handle(),
             #[cfg(feature = "canary")]
             browser: browser_panel::Browser::new(cx),
+            #[cfg(feature = "canary")]
+            html: reply_html::Html::new(cx),
             panel_focus: cx.focus_handle(),
             panel_width,
             background_open,
@@ -3413,6 +3427,11 @@ impl Root {
                 #[cfg(feature = "canary")]
                 if message.is_browser() {
                     self.browser_message(message, cx);
+                    return;
+                }
+                #[cfg(feature = "canary")]
+                if message.is_html() {
+                    self.html_message(message, cx);
                     return;
                 }
                 after.media_was.get_or_insert_with(|| MediaState::of(live));
@@ -9718,7 +9737,11 @@ mod tests {
                     .map(|text| TranscriptEntry {
                         uuid: text.into(),
                         role: TranscriptRole::User,
-                        blocks: vec![TranscriptBlock::Text { text: text.into() }].into(),
+                        blocks: vec![TranscriptBlock::Text {
+                            text: text.into(),
+                            html: vec![],
+                        }]
+                        .into(),
                         ..TranscriptEntry::default()
                     })
                     .to_vec();
@@ -10109,6 +10132,8 @@ mod tests {
             terminal_focus: cx.focus_handle(),
             #[cfg(feature = "canary")]
             browser: browser_panel::Browser::new(cx),
+            #[cfg(feature = "canary")]
+            html: reply_html::Html::new(cx),
             panel_focus: cx.focus_handle(),
             panel_width: None,
             background_open: true,

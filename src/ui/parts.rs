@@ -152,6 +152,13 @@ pub(super) struct Parts {
     /// The IntegratedBrowser of the side panel: a frame of its page draws it again, and not the rest.
     #[cfg(feature = "canary")]
     pub(super) browser: Entity<Part>,
+    /// The pages of the HTML in the replies, drawn over the conversation, which has their places: a frame of one draws
+    /// them, and not the conversation ([`super::reply_html`]).
+    #[cfg(feature = "canary")]
+    pub(super) html_pages: Entity<Part>,
+    /// The panel with one of them.
+    #[cfg(feature = "canary")]
+    pub(super) html_panel: Entity<Part>,
     /// The parts of [`Root`] that go on moving, drawn over it: their frames draw it, and not [`Root`]. In [`Root`], a
     /// [`super::anim::Motion`] is laid out `.over(&root.parts.root_motion)`.
     pub(super) over_root: Entity<Layer>,
@@ -219,6 +226,10 @@ impl Parts {
             terminal: part(draw_terminal, cx),
             #[cfg(feature = "canary")]
             browser: part(super::browser_panel::render, cx),
+            #[cfg(feature = "canary")]
+            html_pages: part(super::reply_html::render_pages, cx),
+            #[cfg(feature = "canary")]
+            html_panel: part(super::reply_html::render_panel, cx),
             over_root: cx.new(|_| Layer::new(root_motion.clone())),
             root_motion,
             beneath_root: cx.new(|_| Layer::new(beneath_motion.clone())),
@@ -259,6 +270,12 @@ impl Parts {
         self.popover_motion.clear();
         self.modal_motion.clear();
         self.palette_motion.clear();
+    }
+
+    /// Whether the conversation is on the screen, as [`Root`] was last laid out.
+    #[cfg(feature = "canary")]
+    pub(super) fn conversation_laid(&self) -> bool {
+        self.conversation_spot.get().is_some()
     }
 
     /// Where the conversation goes, laid out as it is in the message box's column: [`Shell`] draws it there.
@@ -312,6 +329,7 @@ impl Parts {
                 let place = spot.get()?;
                 Some((AnyView::from(layer).into_any_element(), place.bounds, place.mask))
             }))
+            .children(super::trial::over_conversation(self))
             .child(drawn_at(move || {
                 let (spot, layer) = over_conversation;
                 let place = spot.get()?;
@@ -700,6 +718,8 @@ struct ConversationKey {
     /// What the cards of Claude's replies say of the session, and what they keep of their own.
     cards: Option<reply_card::CardsOf>,
     reply_cards: u64,
+    /// What the cards of the HTML in the replies show, but their pages.
+    html: u64,
 }
 
 impl Root {
@@ -751,6 +771,7 @@ impl Root {
             pages: live.shown_turns().is_some(),
             cards: reply_card::cards_of(live),
             reply_cards: detail.reply_cards.version(),
+            html: super::trial::html_looks(detail),
         })
     }
 
@@ -794,6 +815,7 @@ fn draw_conversation(root: &mut Root, window: &mut Window, cx: &mut Context<Root
     };
     detail.transcript_cache.hold();
     detail.text_picks.forget_drawn();
+    super::trial::forget_html_drawn(detail);
     root.parts.working_slot.set(None);
     let key = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
     let view = detail::TranscriptView {

@@ -17,6 +17,7 @@ use gasho_gpui::github_refs::{self, Paragraph, Reading};
 use gasho_gpui::markdown::{self, Alignment, Block, Inline, List, Table};
 use gasho_gpui::reply_image::{ReplyImage, reply_image};
 use gasho_gpui::reply_visual;
+use gasho_gpui::state::ReplyHtml;
 use gpui::{
     AnyElement, App, Context, Div, Element, ElementId, FontStyle, FontWeight, Global, GlobalElementId, HighlightStyle,
     InspectorElementId, LayoutId, Pixels, Point, RenderImage, ScrollEvent, SharedString, StrikethroughStyle,
@@ -35,7 +36,7 @@ use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{BUTTON_KEYS, Stop, act};
 use super::theme::*;
 use super::touch::ScrollsAcross as _;
-use super::{Detail, MediaEntry, Root};
+use super::{Detail, MediaEntry, Root, trial};
 
 /// How long a copy button says it copied (`useCopy`).
 pub(super) const COPIED_FOR: Duration = Duration::from_millis(1800);
@@ -73,6 +74,9 @@ pub(super) struct Md<'a> {
     /// A reply's numbers of issues and pull requests are links with their cards (the trial feature `github-ref-cards`,
     /// on a working server that reads GitHub).
     pub(super) github_refs: bool,
+    /// The HTML a reply has, each with the number of its entry: its tickets are cards (the trial feature
+    /// `html-in-reply`).
+    pub(super) html: &'a [(u64, &'a ReplyHtml)],
     pub(super) visual_turn: VisualTurn,
     /// The window is at least 640px wide (Tailwind's `sm:`): a figure's tile has `sm:p-5`.
     pub(super) wide: bool,
@@ -112,12 +116,19 @@ pub(super) fn body(key: &str, blocks: &[Block], md: &Md) -> AnyElement {
         blocks
             .iter()
             .enumerate()
-            .map(|(i, block)| md.block(&format!("{key}-{i}"), block, Place::Flow, false, &path)),
+            .flat_map(|(i, block)| md.whole(&format!("{key}-{i}"), block, &path)),
     )
     .0
     .text_size(px(14. * md.scale))
     .line_height(relative(LEADING))
     .into_any_element()
+}
+
+/// A part of a paragraph with cards among its lines.
+#[cfg_attr(not(feature = "canary"), allow(dead_code))]
+pub(super) enum Shown {
+    Text(Vec<Inline>),
+    Card(AnyElement),
 }
 
 /// A block, and its margins above and under it.
@@ -260,6 +271,29 @@ fn marker(list: &List, item: usize, numbered: bool) -> Option<(String, Option<gp
 }
 
 impl Md<'_> {
+    /// A block of the text itself, in no other: a paragraph's tickets of HTML are cards, between its other lines.
+    fn whole(&self, key: &str, block: &Block, path: &Path) -> Vec<Flowed> {
+        let parts = match block {
+            Block::Paragraph(spans) => trial::html_in(key, spans, self, path),
+            _ => None,
+        };
+        let Some(parts) = parts else {
+            return vec![self.block(key, block, Place::Flow, false, path)];
+        };
+        (parts.into_iter().enumerate())
+            .map(|(i, part)| match part {
+                Shown::Text(spans) => self.block(
+                    &format!("{key}-{i}"),
+                    &Block::Paragraph(spans),
+                    Place::Flow,
+                    false,
+                    path,
+                ),
+                Shown::Card(card) => Flowed::new(card, 16., 16.),
+            })
+            .collect()
+    }
+
     /// `numbered`: the block is in an ordered list. `path`: the blocks it is in.
     fn block(&self, key: &str, block: &Block, place: Place, numbered: bool, path: &Path) -> Flowed {
         match block {
@@ -1836,7 +1870,11 @@ mod window_tests {
             uuid: uuid.into(),
             ts: None,
             role,
-            blocks: vec![TranscriptBlock::Text { text: text.into() }].into(),
+            blocks: vec![TranscriptBlock::Text {
+                text: text.into(),
+                html: vec![],
+            }]
+            .into(),
             interrupted: false,
             is_sidechain: false,
             compaction: None,
@@ -1869,6 +1907,7 @@ mod window_tests {
                     reply,
                     data_table: false,
                     github_refs,
+                    html: &[],
                     visual_turn: super::VisualTurn::Past,
                     wide: false,
                     pictures: None,

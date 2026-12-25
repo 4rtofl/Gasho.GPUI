@@ -55,6 +55,12 @@ pub fn asks_for_browser(_machine: Option<&MachineInfo>) -> bool {
 /// …and the question about a site such a tool is to open is shown as any other permission.
 pub const INTEGRATED_BROWSER: bool = false;
 
+/// html-in-reply: sessions are started without the tool that puts HTML in a reply (`session.launch`'s `html`), whatever
+/// the working server takes.
+pub fn asks_for_html(_machine: Option<&MachineInfo>) -> bool {
+    false
+}
+
 /// reactions: the automations are shown as 「自動処理」.
 pub const REACTIONS: bool = false;
 

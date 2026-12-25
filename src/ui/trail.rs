@@ -72,9 +72,17 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return None;
         };
+        let panel = self.panel.clone();
+        // The panel of a card of a reply is not gone back to: the card, not the place, has it.
+        #[cfg(feature = "canary")]
+        let panel = if panel == SidePanel::Html {
+            SidePanel::None
+        } else {
+            panel
+        };
         Some(Place {
             route: live.route.clone(),
-            panel: self.panel.clone(),
+            panel,
         })
     }
 

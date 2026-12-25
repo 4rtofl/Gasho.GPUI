@@ -9,21 +9,26 @@ use std::collections::BTreeMap;
 use egpui::SidebarLook;
 use gasho_gpui::browser::AgentState;
 use gasho_gpui::config::Config;
+use gasho_gpui::html;
+use gasho_gpui::markdown::Inline;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
 use gasho_gpui::state::{CommandResult, MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, ScrollHandle, Window};
 
-use super::super::conversation_pick::TextPicks;
+use super::super::anim::Slots;
+use super::super::conversation_pick::{Path, TextPicks};
 use super::super::dialogs::Menu;
 use super::super::input::TextInput;
+use super::super::markdown_view::{Md, Shown};
+use super::super::parts::Parts;
 use super::super::plus_menu::PlusItem;
 use super::super::settings::{Page, Settings, item_look, themes};
 use super::super::sidebar::{add_repo, tiles};
 use super::super::{
-    Detail, Live, Root, SidePanel, SidebarState, browser_panel, dialogs, dock_panel, question_bubble, scheduled,
-    slash_commands, week_pace,
+    Detail, Live, Root, SidePanel, SidebarState, browser_panel, dialogs, dock_panel, question_bubble, reply_html,
+    scheduled, slash_commands, week_pace,
 };
 
 /// The items the trial features add to the open session's 「＋」 after 「ファイルを添付」, each where the working server
@@ -261,7 +266,7 @@ fn browser_operated(session: &SessionInfo) -> bool {
 
 /// How wide the panel open is at the most: a page has more to show than the rest, and has what the conversation leaves.
 pub(in crate::ui) fn panel_max_width(root: &Root) -> f32 {
-    if root.browser_shown() {
+    if root.browser_shown() || root.html_shown() {
         f32::INFINITY
     } else {
         dock_panel::MAX_WIDTH
@@ -276,17 +281,17 @@ pub(in crate::ui) fn kept_panel_width(width: f32) -> f32 {
 
 /// Whether the panel beside the conversation takes its place.
 pub(in crate::ui) fn panel_is_full(root: &Root) -> bool {
-    root.browser_shown() && root.browser.is_full()
+    root.browser_shown() && root.browser.is_full() || root.html_shown() && root.html.is_full()
 }
 
 /// Whether the panel lies over the conversation, and over what the conversation has over itself.
 pub(in crate::ui) fn panel_over_conversation(root: &Root) -> bool {
-    root.browser_shown() && root.dock_layout(root.room()).is_some_and(|dock| dock.overlay)
+    (root.browser_shown() || root.html_shown()) && root.dock_layout(root.room()).is_some_and(|dock| dock.overlay)
 }
 
 /// Whether the panel alone in a narrow window has a bar of its own in place of the top bar.
 pub(in crate::ui) fn panel_has_bar(root: &Root) -> bool {
-    root.browser_shown() && root.panel_alone()
+    (root.browser_shown() || root.html_shown()) && root.panel_alone()
 }
 
 /// The field of the browser's address, while it is written.
@@ -295,12 +300,12 @@ pub(in crate::ui) fn panel_field(root: &Root) -> Option<&Entity<TextInput>> {
 }
 
 pub(in crate::ui) fn panel_keeps_focus(root: &Root, window: &Window, cx: &App) -> bool {
-    root.browser_keeps_focus(window, cx)
+    root.browser_keeps_focus(window, cx) || root.html_keeps_focus(window, cx)
 }
 
-/// Whether the keys go to the browser's page.
+/// Whether the keys go to the browser's page, or to one in a reply.
 pub(in crate::ui) fn page_focused(root: &Root, window: &Window) -> bool {
-    root.page_focused(window)
+    root.page_focused(window) || root.html_page_focused(window)
 }
 
 /// Esc in the browser's bars, before it closes the panel; whether it did anything.
@@ -359,4 +364,55 @@ pub(in crate::ui) fn input_refused(root: &mut Root, result: &CommandResult, cx: 
 /// names and the comments, in place of what the agent is told of them.
 pub(in crate::ui) fn comments_sent(key: &str, text: &str, picks: &TextPicks, scale: f32) -> Option<AnyElement> {
     browser_panel::sent::render(key, text, picks, scale)
+}
+
+/// Whether the replies of the open session have the cards of their HTML (html-in-reply, 4rtofl/Gasho.Epic#1787).
+pub(in crate::ui) fn html_in_replies(live: &Live) -> bool {
+    reply_html::shown_in(live)
+}
+
+/// The paragraph `spans` of a reply, `key` in it, with its tickets as the cards of `md.html` (html-in-reply); none where
+/// it has none.
+pub(in crate::ui) fn html_in(key: &str, spans: &[Inline], md: &Md, path: &Path) -> Option<Vec<Shown>> {
+    if md.html.is_empty() {
+        return None;
+    }
+    let mut cards = Vec::new();
+    let parts = html::parts(spans, |ticket| {
+        let (entry, html) = md.html.iter().find(|(_, html)| html.ticket == ticket)?;
+        let card = reply_html::in_reply(&format!("{key}-html-{ticket}"), *entry, html, md, path)?;
+        cards.push(Some(card));
+        Some(cards.len() - 1)
+    })?;
+    let shown = parts.into_iter().filter_map(|part| match part {
+        html::Part::Text(spans) => Some(Shown::Text(spans)),
+        html::Part::Card(at) => cards[at].take().map(Shown::Card),
+    });
+    Some(shown.collect())
+}
+
+/// What the agent's `call` that goes on, its name and its input, makes, where that is HTML for its reply.
+pub(in crate::ui) fn html_made(
+    key: &str,
+    call: (&str, &str),
+    offered: bool,
+    layer: Option<&Slots>,
+) -> Option<AnyElement> {
+    let made = offered && html::is_show_tool(call.0);
+    made.then(|| reply_html::making(key, html::shown_path(call.1).as_deref(), layer))
+}
+
+/// Counts the changes the cards of `detail`'s HTML are drawn again for.
+pub(in crate::ui) fn html_looks(detail: &Detail) -> u64 {
+    detail.html.borrow().looks()
+}
+
+/// The conversation is drawn anew.
+pub(in crate::ui) fn forget_html_drawn(detail: &Detail) {
+    detail.html.borrow_mut().forget_drawn();
+}
+
+/// What is drawn over the conversation from what it laid out: the pages of the HTML in the replies.
+pub(in crate::ui) fn over_conversation(parts: &Parts) -> Option<AnyElement> {
+    Some(reply_html::layer(&parts.html_pages))
 }

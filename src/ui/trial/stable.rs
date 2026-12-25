@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 use egpui::SidebarLook;
 use gasho_gpui::config::Config;
+use gasho_gpui::markdown::Inline;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
 use gasho_gpui::state::{CommandResult, MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
@@ -17,9 +18,12 @@ use gpui::{
     StatefulInteractiveElement, Window,
 };
 
-use super::super::conversation_pick::TextPicks;
+use super::super::anim::Slots;
+use super::super::conversation_pick::{Path, TextPicks};
 use super::super::dialogs::Menu;
 use super::super::input::TextInput;
+use super::super::markdown_view::{Md, Shown};
+use super::super::parts::Parts;
 use super::super::plus_menu::PlusItem;
 use super::super::settings::{Page, Settings};
 use super::super::tab_stops::{KeyedExt, act};
@@ -277,5 +281,34 @@ pub(in crate::ui) fn input_refused(_: &mut Root, _: &CommandResult, _: &mut Cont
 
 /// Each message the person sent is as it is written.
 pub(in crate::ui) fn comments_sent(_key: &str, _text: &str, _: &TextPicks, _scale: f32) -> Option<AnyElement> {
+    None
+}
+
+/// The tickets of HTML in the replies are as they are written (no html-in-reply).
+pub(in crate::ui) fn html_in_replies(_: &Live) -> bool {
+    false
+}
+
+pub(in crate::ui) fn html_in(_key: &str, _: &[Inline], md: &Md, _: &Path) -> Option<Vec<Shown>> {
+    debug_assert!(md.html.is_empty());
+    None
+}
+
+pub(in crate::ui) fn html_made(
+    _key: &str,
+    _call: (&str, &str),
+    _offered: bool,
+    _: Option<&Slots>,
+) -> Option<AnyElement> {
+    None
+}
+
+pub(in crate::ui) fn html_looks(_: &Detail) -> u64 {
+    0
+}
+
+pub(in crate::ui) fn forget_html_drawn(_: &Detail) {}
+
+pub(in crate::ui) fn over_conversation(_: &Parts) -> Option<AnyElement> {
     None
 }

@@ -412,6 +412,7 @@ fn launch_command(request_id: String, key: &Key, chat: &Chat, tables: bool) -> C
         tables,
         // A chat has no browser beside it.
         browser: false,
+        html: false,
     }
 }
 

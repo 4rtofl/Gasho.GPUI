@@ -1398,7 +1398,7 @@ fn texts(entry: &TranscriptEntry) -> String {
         .blocks
         .iter()
         .filter_map(|b| match b {
-            TranscriptBlock::Text { text } => Some(text.as_str()),
+            TranscriptBlock::Text { text, .. } => Some(text.as_str()),
             _ => None,
         })
         .collect::<Vec<_>>()
@@ -1684,7 +1684,7 @@ fn page_view(
                 .iter()
                 .enumerate()
                 .filter_map(|(b, block)| match block {
-                    TranscriptBlock::Text { text } => Some(detail::user_text(
+                    TranscriptBlock::Text { text, .. } => Some(detail::user_text(
                         &format!("{key}-{}-{b}", first + at as u64),
                         text,
                         true,
@@ -2065,12 +2065,14 @@ fn answers(
             (detail.transcript_cache.markdown(text), Look::Text)
         };
         let n = first + at as u64;
+        let html: Vec<_> = detail::html_of(&entries[at], n).collect();
         div()
             .debug_selector(move || format!("page-answer-{n}"))
             .tw_text_sm_by(scale)
             .child(detail::reply_body(
                 &format!("page-answer-{n}"),
                 &blocks,
+                &html,
                 look,
                 detail,
                 files,
