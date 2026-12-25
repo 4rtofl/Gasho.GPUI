@@ -48,6 +48,13 @@ pub(super) fn field(cx: &mut App) -> Entity<TextInput> {
     })
 }
 
+/// What is picked of the field: from where, and where the cursor is, in UTF-16.
+#[derive(Clone, Copy, PartialEq)]
+struct Picked {
+    from: usize,
+    cursor: usize,
+}
+
 pub(super) struct FontPane {
     format: &'static Format,
     /// The file's bytes, which each text typed is read with.
@@ -64,9 +71,11 @@ pub(super) struct FontPane {
     text: String,
     reading: Option<Task<()>>,
     pub(super) scroll: ScrollHandle,
-    /// Whether the field had the keys as the pane was drawn last, and where its cursor was, unless all of it was picked.
+    /// Whether the field had the keys as the pane was drawn last, and what was picked of it.
     typing: bool,
-    cursor: Option<usize>,
+    picked: Option<Picked>,
+    /// Whether the key pressed last in the pane picks all of the field.
+    picks_all: bool,
     /// Whether its text was edited since the pane was drawn, and since the row of its cursor was brought into view.
     edited: bool,
     follows: bool,
@@ -110,7 +119,8 @@ impl FontPane {
             reading: None,
             scroll: ScrollHandle::new(),
             typing: false,
-            cursor: None,
+            picked: None,
+            picks_all: false,
             edited: false,
             follows: false,
         }
@@ -148,13 +158,18 @@ impl FontPane {
         }));
     }
 
-    /// Where the cursor is in the text of the field.
-    fn cursor(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<usize> {
+    fn picked(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Picked> {
         let picked = (self.field).update(cx, |field, cx| field.selected_text_range(true, window, cx))?;
         Some(if picked.reversed {
-            picked.range.start
+            Picked {
+                from: picked.range.end,
+                cursor: picked.range.start,
+            }
         } else {
-            picked.range.end
+            Picked {
+                from: picked.range.start,
+                cursor: picked.range.end,
+            }
         })
     }
 
@@ -233,21 +248,17 @@ impl FontPane {
 impl Render for FontPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let typing = self.field.read(cx).focus_handle(cx).is_focused(window);
-        let cursor = self.cursor(window, cx);
-        // The keys bring the cursor into view as they come to it and as they move it, but for the keys that pick all of
-        // the text. What is pressed stays under the pointer, which may go on to pick more of it.
-        let field = self.field.read(cx);
-        let all = field.selected_range() == (0..field.text().len());
-        let followed = cursor.filter(|_| !all);
-        let moved = typing
-            && (!self.typing || (followed.is_some() && followed != self.cursor))
-            && window.last_input_was_keyboard();
+        let picked = self.picked(window, cx);
+        // The keys bring the cursor into view as they come to it and as they move it, but for those that pick all of the
+        // text. What is pressed stays under the pointer, which may go on to pick more of it.
+        let moved =
+            typing && (!self.typing || (picked != self.picked && !self.picks_all)) && window.last_input_was_keyboard();
         if (mem::take(&mut self.follows) || moved)
-            && let Some(row) = cursor.and_then(|at| self.row_of(at, window, cx))
+            && let Some(row) = picked.and_then(|picked| self.row_of(picked.cursor, window, cx))
         {
             reveal(row, [&self.scroll]);
         }
-        (self.typing, self.cursor) = (typing, followed);
+        (self.typing, self.picked) = (typing, picked);
         // The field grows by a row as a long text is typed, which is known once it is drawn.
         if mem::take(&mut self.edited) {
             self.follows = true;
@@ -260,6 +271,10 @@ impl Render for FontPane {
             .flex()
             .flex_col()
             .text_color(FOREGROUND())
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                let keystroke = &event.keystroke;
+                this.picks_all = keystroke.key == "a" && keystroke.modifiers.secondary(cx);
+            }))
             // The field, of one line, leaves them: they scroll what it is in, as a page in a browser.
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 let keystroke = &event.keystroke;

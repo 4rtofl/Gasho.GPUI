@@ -530,7 +530,6 @@ impl Setter<'_> {
             .segment_str(text)
             .collect();
         let mut glyphs = Vec::with_capacity(text.len());
-        let mut before = None;
         for run in Run::of(text, &read.levels) {
             let mut buffer = UnicodeBuffer::new();
             for (at, c) in text[run.text.clone()].char_indices() {
@@ -546,57 +545,76 @@ impl Setter<'_> {
                 buffer.set_script(script);
             }
             let set = self.shaper.shape(buffer, ShapeOptions::new());
-            // Where the text of each glyph starts.
-            let mut starts: Vec<usize> = set.glyph_infos().iter().map(|info| info.cluster as usize).collect();
-            starts.sort_unstable();
-            for i in 0..set.len() {
-                // They are set from left to right, whichever way they are read.
-                let i = if rtl { set.len() - 1 - i } else { i };
-                let (info, position) = (set.glyph_infos()[i], set.glyph_positions()[i]);
-                let cluster = info.cluster as usize;
-                let wrap = if before.replace(cluster) == Some(cluster) {
-                    Wrap::Never
-                } else if breaks.contains(&cluster) {
-                    Wrap::Free
-                } else {
-                    Wrap::Tight
-                };
-                let next = starts.get(starts.partition_point(|&at| at <= cluster));
-                let of = &text[cluster..next.copied().unwrap_or(run.text.end)];
-                // What stands for the characters the font lacks can be drawn as anything, or nothing.
-                let glyph = GlyphId::new(info.glyph_id);
-                let mut outline = if self.lacks(of, glyph) {
-                    None
-                } else {
-                    Some(self.outline(info.glyph_id)?)
-                };
-                // Some fonts have those they lack as glyphs of no shape. A space is one too, and so is a part of a sign that
-                // another part draws.
-                if outline.is_some_and(|at| self.outlines[at].is_empty())
-                    && !self.shows(glyph)
-                    && of.chars().next().is_some_and(|c| !is_blank(c) && !self.has(c))
-                {
-                    outline = None;
+            let (infos, positions) = (set.glyph_infos(), set.glyph_positions());
+            // They are set from left to right, whichever way they are read.
+            let mut order: Vec<usize> = (0..set.len()).collect();
+            if rtl {
+                order.reverse();
+            }
+            // The glyphs of one character with the marks on it, or of more that are drawn as one, are of one cluster.
+            let mut clusters = order.chunk_by(|&a, &b| infos[a].cluster == infos[b].cluster).peekable();
+            while let Some(cluster) = clusters.next() {
+                let start = infos[cluster[0]].cluster as usize;
+                let end = clusters
+                    .peek()
+                    .map_or(run.text.end, |next| infos[next[0]].cluster as usize);
+                let of = text.get(start..end).unwrap_or_default();
+                let ids: Vec<GlyphId> = cluster.iter().map(|&i| GlyphId::new(infos[i].glyph_id)).collect();
+                // One character can be set as two glyphs, both of which the font then lacks.
+                let mut lacked = 0..of.chars().count();
+                for (at, (&i, outline)) in cluster.iter().zip(self.character(of, &ids)?).enumerate() {
+                    if outline.is_none() && lacked.next().is_none() {
+                        continue;
+                    }
+                    let position = positions[i];
+                    glyphs.push(Glyph {
+                        outline,
+                        advance: if outline.is_some() {
+                            position.x_advance
+                        } else {
+                            position.x_advance.max(self.units / 2)
+                        },
+                        x: position.x_offset,
+                        y: position.y_offset,
+                        level: run.level.number(),
+                        wrap: if at > 0 {
+                            Wrap::Never
+                        } else if breaks.contains(&start) {
+                            Wrap::Free
+                        } else {
+                            Wrap::Tight
+                        },
+                    });
                 }
-                let advance = if outline.is_some() {
-                    position.x_advance
-                } else {
-                    position.x_advance.max(self.units / 2)
-                };
-                glyphs.push(Glyph {
-                    outline,
-                    advance,
-                    x: position.x_offset,
-                    y: position.y_offset,
-                    level: run.level.number(),
-                    wrap,
-                });
             }
         }
         Ok(Line {
             rtl: read.paragraphs.first().is_some_and(|text| text.level.is_rtl()),
             glyphs,
         })
+    }
+
+    /// Where in `outlines` each of `glyphs` is, which `text` is set as: a character with the marks on it, or more that are
+    /// drawn as one. `None` for what the font lacks.
+    fn character(&mut self, text: &str, glyphs: &[GlyphId]) -> Result<Vec<Option<usize>>, &'static str> {
+        let mut outlines = Vec::with_capacity(glyphs.len());
+        for &glyph in glyphs {
+            // What stands for the characters the font lacks can be drawn as anything, or nothing.
+            outlines.push(if self.lacks(text, glyph) {
+                None
+            } else {
+                Some(self.outline(glyph.to_u32())?)
+            });
+        }
+        // Some fonts have those they lack as glyphs of no shape.
+        let is_empty = |outline: &Option<usize>| outline.is_some_and(|at| self.outlines[at].is_empty());
+        if outlines.iter().all(is_empty)
+            && !glyphs.iter().any(|&glyph| self.shows(glyph))
+            && text.chars().next().is_some_and(|c| !is_blank(c) && !self.has(c))
+        {
+            outlines[0] = None;
+        }
+        Ok(outlines)
     }
 
     /// Where in `outlines` the outline of `glyph` is.
