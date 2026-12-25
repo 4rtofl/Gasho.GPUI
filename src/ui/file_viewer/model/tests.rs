@@ -15,7 +15,7 @@ use image::{DynamicImage, GrayImage, ImageFormat, Luma, RgbaImage};
 use serde_json::{Value, json};
 
 use super::super::formats::{Contents, Format};
-use super::draw::{Frame, View, draw};
+use super::draw::{Depths, Frame, View, draw};
 use super::glb::thinned;
 use super::{BROKEN, EMPTY, Look, Model, PLAIN, Paint, Shape, UNPAINTED, dot, minus};
 
@@ -263,12 +263,14 @@ fn later() -> Instant {
     Instant::now() + Duration::from_secs(600)
 }
 
-struct Drawn(Vec<u8>);
+/// The pixels, and how near what is in them is.
+struct Drawn(Vec<u8>, Depths);
 
 impl Drawn {
     fn new(model: &Model, view: View) -> Self {
         let frame = Frame::new([WIDTH as f32, HEIGHT as f32], 1., 2);
-        Self(draw(model, view, frame, &AtomicBool::new(false), later()).unwrap())
+        let (pixels, depths) = draw(model, view, frame, &AtomicBool::new(false), later()).unwrap();
+        Self(pixels, depths)
     }
 
     /// The pixel there: red, green, blue and how much it hides.
@@ -741,14 +743,14 @@ fn a_model_is_turned_with_the_pointer_and_zoomed_about_it() {
     let half = block.half();
     let [[_, right], _] = Drawn::new(&block, View::FRONT).extent();
     let at = [right - WIDTH as f32 / 2., 0.];
-    let zoomed = View::FRONT.zoomed(2., at, size, half);
+    let zoomed = View::FRONT.zoomed(2., at, size, half, None);
     let [[left, still], [top, bottom]] = Drawn::new(&block, zoomed).extent();
     assert!(near(still, right), "{still} is at {right}");
     assert_eq!(left, 0., "it goes past the box");
     let [_, [top_before, bottom_before]] = Drawn::new(&block, View::FRONT).extent();
     assert!(near(bottom - top, (bottom_before - top_before) * 2.));
     assert_eq!(
-        zoomed.zoomed(0.1, at, size, half),
+        zoomed.zoomed(0.1, at, size, half, None),
         View::FRONT,
         "nor smaller than it fits"
     );
@@ -757,16 +759,16 @@ fn a_model_is_turned_with_the_pointer_and_zoomed_about_it() {
     for zoom in [3., 1000.] {
         let view = View::FRONT
             .turned([33., 21.])
-            .zoomed(zoom, [20., -10.], size, half)
+            .zoomed(zoom, [20., -10.], size, half, None)
             .turned([90., -15.]);
         let factor = if zoom > 100. { 2. } else { 1. };
         for at in [[0., 0.], [31., 17.], [-44., 5.], [13., -29.]] {
-            assert_eq!(view.zoomed(factor, at, size, half), view, "{zoom}, {at:?}");
+            assert_eq!(view.zoomed(factor, at, size, half, None), view, "{zoom}, {at:?}");
         }
     }
 
     // Where the model is not, it is zoomed about the nearest of it.
-    let under = View::FRONT.zoomed(4., [0., 45.], size, half);
+    let under = View::FRONT.zoomed(4., [0., 45.], size, half, None);
     assert_eq!(Drawn::new(&block, under).at(100, 50)[3], 255, "it stays in the box");
 
     // It is turned about what is looked at, no faster than before it was zoomed: a corner in front stays where it is,
@@ -775,7 +777,7 @@ fn a_model_is_turned_with_the_pointer_and_zoomed_about_it() {
         let [[_, right], [top, _]] = Drawn::new(&block, view).extent();
         [right, top]
     };
-    let corner = View::FRONT.zoomed(6., [35., -8.], size, half);
+    let corner = View::FRONT.zoomed(6., [35., -8.], size, half, None);
     let (before, after) = (edges(corner), edges(corner.turned([30., 0.])));
     assert!(
         (after[0] - before[0]).abs() < 3. && near(after[1], before[1]),
@@ -786,9 +788,44 @@ fn a_model_is_turned_with_the_pointer_and_zoomed_about_it() {
         b"v 0 0 0\nv 200 0 0\nv 200 10 0\nv 0 10 0\nv 0 0 10\nv 200 0 10\nv 200 10 10\nv 0 10 10\n\
           f 5 6 7 8\nf 4 3 2 1\nf 8 7 3 4\nf 1 2 6 5\nf 2 3 7 6\nf 5 8 4 1\n",
     );
-    let end = View::FRONT.zoomed(6., [46., 0.], size, rod.half());
+    let end = View::FRONT.zoomed(6., [46., 0.], size, rod.half(), None);
     for by in [[0., 0.], [360., 0.], [720., 0.], [-720., 180.], [1800., 0.]] {
         assert_eq!(Drawn::new(&rod, end.turned(by)).at(100, 50)[3], 255, "{by:?}");
+    }
+}
+
+// Condition 2: also what is deep in a model, as the bottom of a box is.
+#[test]
+fn what_is_seen_in_a_hollow_stays_there_as_it_is_turned() {
+    // A frame, and a sheet as far behind it as it is wide.
+    let hollow = model(
+        "obj",
+        b"v 0 0 100\nv 100 0 100\nv 100 100 100\nv 0 100 100\nv 2 2 100\nv 98 2 100\nv 98 98 100\nv 2 98 100\n\
+          v 65 45 0\nv 75 45 0\nv 75 55 0\nv 65 55 0\n\
+          f 1 2 6 5\nf 2 3 7 6\nf 3 4 8 7\nf 4 1 5 8\nf 9 10 11 12\n",
+    );
+    let size = [WIDTH as f32, HEIGHT as f32];
+    let whole = Drawn::new(&hollow, View::FRONT);
+    let at = [REACH * 20. / (3f32.sqrt() * 50.), 0.];
+    let zoomed = View::FRONT.zoomed(8., at, size, hollow.half(), Some(&whole.1));
+    // The frame is past the box.
+    let edges = |view: View| Drawn::new(&hollow, view).extent().concat();
+    let before = edges(zoomed);
+    assert!(near(before[1] - before[0], 44.), "{before:?}");
+    for by in [[40., 0.], [0., 40.]] {
+        let after = edges(zoomed.turned(by));
+        assert!(
+            before
+                .iter()
+                .zip(&after)
+                .all(|(before, after)| (before - after).abs() < 3.),
+            "{by:?}: {before:?} to {after:?}"
+        );
+    }
+    // Turned since, or where nothing is, it is not known how near that is.
+    for (view, at) in [(View::FRONT.turned([9., 0.]), at), (View::FRONT, [0., 0.])] {
+        let zoomed = |depths: Option<&Depths>| view.zoomed(8., at, size, hollow.half(), depths);
+        assert_eq!(zoomed(Some(&whole.1)), zoomed(None));
     }
 }
 
@@ -1259,7 +1296,7 @@ fn a_fine_picture_is_where_the_rough_one_was() {
         let middle = |scale: f32, smooth: usize| {
             let frame = Frame::new(size, scale, smooth);
             let view = View::FRONT.turned([40., 30.]);
-            let drawn = draw(&block, view, frame, &AtomicBool::new(false), later()).unwrap();
+            let (drawn, _) = draw(&block, view, frame, &AtomicBool::new(false), later()).unwrap();
             let mut sum = [0f64; 3];
             for (at, pixel) in drawn.as_chunks::<4>().0.iter().enumerate() {
                 let hides = f64::from(pixel[3]);
@@ -1285,7 +1322,7 @@ fn a_fine_picture_is_where_the_rough_one_was() {
 fn what_is_beside_a_model_in_a_rough_picture_has_its_color() {
     let frame = Frame::new([WIDTH as f32, HEIGHT as f32], 1., 1);
     let sheets = red_sheet(|_, _| {});
-    let drawn = draw(&sheets, View::FRONT, frame, &AtomicBool::new(false), later()).unwrap();
+    let (drawn, _) = draw(&sheets, View::FRONT, frame, &AtomicBool::new(false), later()).unwrap();
     let at = |x: usize, y: usize| drawn.as_chunks::<4>().0[y * WIDTH + x];
     let left = (0..WIDTH).find(|&x| at(x, 50)[3] > 0).unwrap();
     let top = (0..HEIGHT).find(|&y| at(100, y)[3] > 0).unwrap();
@@ -1304,9 +1341,9 @@ fn what_is_beside_a_model_in_a_rough_picture_has_its_color() {
 fn a_picture_that_is_unwanted_is_left() {
     let frame = Frame::new([WIDTH as f32, HEIGHT as f32], 1., 1);
     let block = model("stl", &stl(""));
-    assert_eq!(draw(&block, View::FRONT, frame, &AtomicBool::new(true), later()), None);
+    assert!(draw(&block, View::FRONT, frame, &AtomicBool::new(true), later()).is_none());
     let now = Instant::now();
-    assert_eq!(draw(&block, View::FRONT, frame, &AtomicBool::new(false), now), None);
+    assert!(draw(&block, View::FRONT, frame, &AtomicBool::new(false), now).is_none());
 }
 
 // Condition 6.
