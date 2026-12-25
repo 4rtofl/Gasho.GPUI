@@ -947,6 +947,59 @@ fn each_reaction_tells_of_its_own_input_and_puts_that_back(app: &mut TestAppCont
     assert!(at(cx, "bubble-unsent").is_none());
 }
 
+// 4rtofl/Gasho.Epic#1271: the conversation has no layer here, and the window draws the frames of an image in it: one out
+// of sight asks for none.
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn an_image_scrolled_out_of_sight_in_a_reaction_s_conversation_asks_for_no_frames(app: &mut TestAppContext) {
+    use super::super::{MediaEntry, parts::drawn, tests::gif};
+
+    let (root, cx) = window(app, 1280., true, Route::Automations);
+    redraw(&root, cx);
+    root.update(cx, |root, cx| {
+        let image = gpui::Image::from_bytes(gpui::ImageFormat::Gif, gif(&[10, 10]));
+        let image = image.to_image_data(cx.svg_renderer()).expect("a GIF");
+        let detail = live(root).detail.as_mut().expect("its conversation is open");
+        detail.transcript.loaded = true;
+        detail.transcript.entries = serde_json::from_value(json!([
+            {"uuid": "e0", "role": "assistant", "blocks": [
+                {"type": "tool_use", "id": "f1", "name": "SendUserFile", "input": "{}",
+                    "sent": {"files": [{"path": "/repo/a.gif", "kind": "image"}]}}
+            ]},
+            {"uuid": "e1", "role": "assistant", "blocks": [{"type": "text", "text": "一つの段落。\n\n".repeat(80)}]}
+        ]))
+        .unwrap();
+        detail.transcript.revision += 1;
+        detail
+            .media
+            .make_mut()
+            .insert("/repo/a.gif".into(), MediaEntry::Loaded(image));
+    });
+    // How often the window is drawn in two seconds, ten rounds of the image's frames, `y` down its conversation.
+    let drawn_in_2s = |cx: &mut VisualTestContext, y: f32| {
+        root.update(cx, |root, _| {
+            let detail = live(root).detail.as_ref().expect("its conversation is open");
+            detail.scroll.set_offset(gpui::point(gpui::px(0.), gpui::px(-y)));
+        });
+        redraw(&root, cx);
+        let pass = |cx: &mut VisualTestContext| {
+            for _ in 0..20 {
+                cx.executor().advance_clock(std::time::Duration::from_millis(100));
+                cx.run_until_parked();
+            }
+        };
+        // What it had asked for where it was.
+        pass(cx);
+        let before = drawn::times(root.entity_id());
+        pass(cx);
+        drawn::times(root.entity_id()) - before
+    };
+    let played = drawn_in_2s(cx, 0.);
+    assert!(played >= 20, "{played}");
+    assert_eq!(drawn_in_2s(cx, 1500.), 0, "out of sight");
+    assert!(drawn_in_2s(cx, 0.) >= 20, "in sight again");
+}
+
 /// The files `names` to attach, in a folder of their own.
 #[cfg(feature = "canary")]
 fn files_to_attach<const N: usize>(test: &str, names: [&str; N]) -> [std::path::PathBuf; N] {

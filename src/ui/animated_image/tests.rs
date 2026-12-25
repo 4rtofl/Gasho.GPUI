@@ -12,12 +12,15 @@ use std::time::Duration;
 use gasho_gpui::attachment::base64_encode;
 use gasho_gpui::file_text::decode_base64;
 use gpui::{Entity, Image, ImageFormat, Modifiers, RenderImage, TestAppContext, VisualTestContext, point, px, size};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::super::anim::set_motion_reduced;
+use super::super::focus_ring;
 use super::super::parts::{drawn, window_for_test};
+use super::super::tab_stops::session_tests::{at, press_and_let_go, tab, tab_to, tab_until};
 use super::super::tests::{gif, root_for_test};
-use super::super::{INPUT, MediaEntry, Root, Screen};
+use super::super::theme::RADIUS_COMPOSER;
+use super::super::{INPUT, MediaEntry, Root, Route, Screen};
 use super::Playback;
 
 /// A WebP of 40 × 30 with three frames, shown for 100ms, 200ms and 300ms.
@@ -120,6 +123,51 @@ fn press(cx: &mut VisualTestContext, selector: &'static str) {
         .center();
     cx.simulate_click(at, Modifiers::none());
     cx.run_until_parked();
+}
+
+/// The image `path` as it was read.
+fn image(root: &Entity<Root>, cx: &mut VisualTestContext, path: &str) -> Arc<RenderImage> {
+    root.read_with(cx, |root, _| {
+        match root.detail_ref().and_then(|detail| detail.media.get(path)) {
+            Some(MediaEntry::Loaded(image)) => image.clone(),
+            _ => panic!("{path} is read"),
+        }
+    })
+}
+
+/// Which frames of `image` were drawn so far: gpui keeps those it drew.
+fn frames_drawn(cx: &mut VisualTestContext, image: &RenderImage) -> Vec<usize> {
+    cx.update(|window, _| {
+        (0..image.frame_count())
+            .filter(|&frame| window.has_image_frame_atlas_entry(image.id, frame))
+            .collect()
+    })
+}
+
+/// The GIF of three frames as the panel is given it, in `file.get`'s answer.
+fn panel_file(bytes: &[u8]) -> Value {
+    json!({
+        "path": "pics/a.gif", "size": 1, "mtime": 0, "writable": true,
+        "image": {"mime": "image/gif", "data": base64_encode(bytes)}
+    })
+}
+
+/// The file of [`panel_file`] open in the panel, `bytes` read just now.
+fn read_in_panel(root: &Entity<Root>, cx: &mut VisualTestContext, bytes: &[u8]) {
+    root.update(cx, |root, cx| {
+        root.open_file("pics/a.gif".into(), cx);
+        let file = serde_json::from_value(panel_file(bytes)).expect("a file");
+        root.panel_file_received(file, cx);
+    });
+    cx.run_until_parked();
+    redraw(root, cx);
+}
+
+/// Whether what has the focus is ringed, as the keys brought the focus to it.
+fn ringed(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
+    let before = focus_ring::drawn::times();
+    redraw(root, cx);
+    focus_ring::drawn::times() > before
 }
 
 /// Whether the buttons under the image say `said`, as 「3 / 24」.
@@ -394,16 +442,7 @@ fn an_image_the_user_sent_and_one_in_the_panel_are_played_alike() {
     redraw(&root, cx);
     assert!(cx.debug_bounds("frame-toggle").is_none());
 
-    root.update(cx, |root, cx| {
-        root.open_file("pics/a.gif".into(), cx);
-        let file = json!({
-            "path": "pics/a.gif", "size": 1, "mtime": 0, "writable": true,
-            "image": {"mime": "image/gif", "data": base64_encode(&super::super::tests::gif(&[10, 20, 30]))}
-        });
-        root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
-    });
-    cx.run_until_parked();
-    redraw(&root, cx);
+    read_in_panel(&root, cx, &super::super::tests::gif(&[10, 20, 30]));
     played(cx);
 }
 
@@ -421,4 +460,305 @@ fn a_frame_of_no_time_is_shown_for_a_tenth_of_a_second() {
     // Seen again after ten thousand rounds, where it would have been.
     let later = start + Duration::from_millis(220 * 10_000 + 150);
     assert_eq!(playback.advance(&image, later, false), 1);
+}
+
+// 完了の条件 1, 2 and 6: the frame it is at is the one drawn, in the conversation and in the viewer.
+#[test]
+fn the_frame_an_image_is_at_is_the_one_drawn() {
+    for sent in moving() {
+        let path = sent.0;
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, false, vec![sent.clone()]);
+        let playing = image(&root, cx, path);
+        assert_eq!(frames_drawn(cx, &playing), [0], "{path}");
+        pass(cx, 100);
+        assert_eq!(frames_drawn(cx, &playing), [0, 1], "{path}");
+        pass(cx, 200);
+        assert_eq!(frames_drawn(cx, &playing), [0, 1, 2], "{path}");
+
+        // Still in the conversation, the frames are the viewer's.
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, true, vec![sent]);
+        open_viewer(&root, cx, &[path]);
+        let viewed = image(&root, cx, path);
+        assert_eq!(frames_drawn(cx, &viewed), [0], "{path}");
+        cx.simulate_keystrokes(",");
+        assert_eq!(frames_drawn(cx, &viewed), [0, 2], "{path}");
+    }
+}
+
+// The buttons under an image are the window's others: Tab comes to them, and Enter or Space presses the one it is at.
+#[test]
+fn the_keys_come_to_the_buttons_under_an_image_and_press_them() {
+    let mut app = TestAppContext::single();
+    let [gif, _] = moving();
+    let path = gif.0;
+    let (root, cx) = window(&mut app, true, vec![gif]);
+    cx.update(|window, _| window.activate_window());
+
+    let pressed = |root: &Entity<Root>, cx: &mut VisualTestContext, of: &str| {
+        assert!(says(cx, "1 / 3"), "{of}");
+        tab_to(root, cx, &format!("{of}:frame-next"));
+        assert!(ringed(root, cx), "{of}");
+        press_and_let_go(root, cx, "enter");
+        assert!(says(cx, "2 / 3"), "{of}: Enter");
+        press_and_let_go(root, cx, "space");
+        assert!(says(cx, "3 / 3"), "{of}: Space");
+        // Its own keys, wherever the focus is among its buttons.
+        cx.simulate_keystrokes(",");
+        assert!(says(cx, "2 / 3"), "{of}: 「,」");
+        tab(root, cx, true);
+        assert_eq!(at(root, cx), format!("{of}:frame-toggle"));
+        press_and_let_go(root, cx, "space");
+        pass(cx, 200);
+        assert!(says(cx, "3 / 3"), "{of}: played");
+        press_and_let_go(root, cx, "enter");
+        pass(cx, 1000);
+        assert!(says(cx, "3 / 3"), "{of}: stopped");
+        tab(root, cx, true);
+        assert_eq!(at(root, cx), format!("{of}:frame-previous"));
+        press_and_let_go(root, cx, "space");
+        assert!(says(cx, "2 / 3"), "{of}");
+    };
+
+    open_viewer(&root, cx, &[path]);
+    pressed(&root, cx, "viewer");
+    // The keys brought to another button, Space is that one's.
+    tab_to(&root, cx, "viewer:close");
+    press_and_let_go(&root, cx, "space");
+    redraw(&root, cx);
+    assert_eq!(viewed(&root, cx), None);
+
+    root.update(cx, |root, cx| root.open_attached_image(path.into(), "a.gif".into(), cx));
+    redraw(&root, cx);
+    redraw(&root, cx);
+    pressed(&root, cx, "viewer");
+    root.update(cx, |root, cx| root.close_viewer(cx));
+    redraw(&root, cx);
+
+    read_in_panel(&root, cx, &super::super::tests::gif(&[10, 20, 30]));
+    pressed(&root, cx, "files");
+}
+
+// Opened by the pointer, the viewer gives its first button the focus with no ring: Space plays the image all the same,
+// after another of its keys too.
+#[test]
+fn space_plays_an_image_opened_by_the_pointer_and_presses_no_button() {
+    let mut app = TestAppContext::single();
+    let [gif, _] = moving();
+    let path = gif.0;
+    let (root, cx) = window(&mut app, true, vec![gif]);
+    cx.update(|window, _| window.activate_window());
+    root.update(cx, |root, cx| root.open_attached_image(path.into(), "a.gif".into(), cx));
+    redraw(&root, cx);
+    redraw(&root, cx);
+    assert_eq!(at(&root, cx), "viewer:close");
+    cx.simulate_keystrokes(".");
+    assert!(says(cx, "2 / 3"));
+    press_and_let_go(&root, cx, "space");
+    assert!(
+        root.read_with(cx, |root, _| root.detail_ref().is_some_and(|detail| detail.viewing())),
+        "still open"
+    );
+    pass(cx, 200);
+    assert!(says(cx, "3 / 3"), "played");
+}
+
+// The button over an image in the conversation, where the OS asks for less motion, is one of its controls.
+#[test]
+fn the_keys_come_to_the_button_that_plays_an_image_in_the_conversation() {
+    for sent in moving() {
+        let path = sent.0;
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, true, vec![sent]);
+        cx.update(|window, _| window.activate_window());
+        tab_until(&root, cx, |at| at.starts_with("session:play-"));
+        assert!(ringed(&root, cx), "{path}");
+        for (key, plays) in [("space", true), ("enter", false), ("enter", true)] {
+            let before = frame(&root, cx, path);
+            press_and_let_go(&root, cx, key);
+            assert_eq!(viewed(&root, cx), None, "{path}: {key} does not open the image");
+            pass(cx, 300);
+            assert_eq!(frame(&root, cx, path) != before, plays, "{path}: {key}");
+        }
+    }
+}
+
+// An image stopped stays so as the OS asks for less motion no more, and can still be played.
+#[test]
+fn an_image_stopped_in_the_conversation_keeps_its_button() {
+    let mut app = TestAppContext::single();
+    let [gif, _] = moving();
+    let path = gif.0;
+    let (root, cx) = window(&mut app, true, vec![gif]);
+    press(cx, "sent-play");
+    pass(cx, 100);
+    press(cx, "sent-play");
+    assert_eq!(frame(&root, cx, path), 1);
+    cx.update(|_, cx| {
+        set_motion_reduced(cx, false);
+        cx.refresh_windows();
+    });
+    redraw(&root, cx);
+    pass(cx, 1000);
+    assert_eq!(frame(&root, cx, path), 1, "still stopped");
+    press(cx, "sent-play");
+    pass(cx, 200);
+    assert_eq!(frame(&root, cx, path), 2, "played again");
+}
+
+// Read again as it is (the panel's 再読み込み, or connected again), an image of the panel stays at the frame it was
+// stopped at; written meanwhile, it is another.
+#[test]
+fn an_image_of_the_panel_read_again_stays_where_it_was_stopped() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, false, Vec::new());
+    let bytes = gif(&[10, 20, 30]);
+    read_in_panel(&root, cx, &bytes);
+    press(cx, "frame-toggle");
+    press(cx, "frame-next");
+    assert!(says(cx, "2 / 3"));
+    read_in_panel(&root, cx, &bytes);
+    assert!(says(cx, "2 / 3"), "the same image");
+    pass(cx, 1000);
+    assert!(says(cx, "2 / 3"), "still stopped");
+    read_in_panel(&root, cx, &gif(&[10, 20, 30, 40]));
+    assert!(says(cx, "1 / 4"), "another");
+}
+
+// Each frame draws the panel again: the squares behind the image are one quad, not one each.
+#[test]
+fn the_squares_behind_an_image_of_the_panel_are_painted_at_once() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, false, Vec::new());
+    read_in_panel(&root, cx, &gif(&[10, 20, 30]));
+    assert!(says(cx, "1 / 3"));
+    let quads = cx.update(|window, _| window.painted_quads().len());
+    assert!(quads < 1000, "{quads}");
+}
+
+/// The conversation of [`window`], in one page where `paged`, with 60 paragraphs before the images sent and after them.
+fn between_texts(root: &Entity<Root>, cx: &mut VisualTestContext, paged: bool) {
+    root.update(cx, |root, _| {
+        let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+        let said = |uuid: &str| {
+            let text = "一つの段落。\n\n".repeat(60);
+            serde_json::from_value(json!({
+                "uuid": uuid, "role": "assistant", "blocks": [{"type": "text", "text": text}]
+            }))
+            .expect("an entry")
+        };
+        transcript.entries.insert(0, said("before"));
+        transcript.entries.push(said("after"));
+        let asked = json!({"uuid": "u", "role": "user", "blocks": [{"type": "text", "text": "撮って"}]});
+        (transcript.entries).insert(0, serde_json::from_value(asked).expect("an entry"));
+        if paged {
+            let turns = json!([{"index": 0, "uuid": "u", "prompt": "撮って", "endTs": "2026-12-13T03:10:00Z"}]);
+            transcript.turns = serde_json::from_value(turns).expect("turns");
+        }
+        transcript.revision += 1;
+    });
+    redraw(root, cx);
+}
+
+/// Scrolls the conversation for `selector`, drawn in it, to be `y` down the window at its top.
+fn bring(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &'static str, y: gpui::Pixels) {
+    for _ in 0..3 {
+        let top = cx.debug_bounds(selector).expect("it is drawn").top();
+        root.update(cx, |root, _| {
+            let detail = root.detail_ref().expect("the session is open");
+            let paged = detail.transcript.turns.is_some();
+            let scroll = if paged { &detail.paging.scroll } else { &detail.scroll };
+            let offset = scroll.offset();
+            scroll.set_offset(point(offset.x, offset.y + y - top));
+        });
+        redraw(root, cx);
+    }
+    let top = cx.debug_bounds(selector).expect("it is drawn").top();
+    assert!((top - y).abs() <= px(1.), "{top:?}, not {y:?}");
+}
+
+// The conversation goes on under the message box, which takes what is pressed over it.
+#[test]
+fn the_button_over_an_image_is_not_pressed_through_the_message_box() {
+    let mut app = TestAppContext::single();
+    let [gif, _] = moving();
+    let path = gif.0;
+    let (root, cx) = window(&mut app, true, vec![gif]);
+    between_texts(&root, cx, false);
+    let message_box = cx.debug_bounds("message-box").expect("the box is drawn");
+    bring(&root, cx, "sent-play", message_box.center().y - px(super::BUTTON / 2.));
+    let button = cx
+        .debug_bounds("sent-play")
+        .expect("the button is under the box")
+        .center();
+    assert!(message_box.contains(&button), "{button:?}");
+    cx.simulate_click(button, Modifiers::none());
+    pass(cx, 1000);
+    assert_eq!(frame(&root, cx, path), 0, "it is not played");
+    assert_eq!(viewed(&root, cx), None, "nor opened");
+}
+
+// A page goes on under the message box's top corners, and what is drawn over it does too.
+#[test]
+fn an_image_on_a_page_is_drawn_down_to_the_message_box_s_corners() {
+    let mut app = TestAppContext::single();
+    let [gif, _] = moving();
+    let (root, cx) = window(&mut app, false, vec![gif]);
+    between_texts(&root, cx, true);
+    let drew = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+        root.read_with(cx, |root, cx| root.parts.over_conversation.read(cx).drew())
+    };
+    let box_top = cx.debug_bounds("message-box").expect("the box is drawn").top();
+    bring(&root, cx, "sent-slot", box_top + px(RADIUS_COMPOSER / 2.));
+    assert_eq!(drew(&root, cx), 1, "beside its corners");
+    bring(&root, cx, "sent-slot", box_top + px(RADIUS_COMPOSER + 8.));
+    assert_eq!(drew(&root, cx), 0, "all behind it");
+}
+
+// What the conversation shows is let go of once another screen takes its place.
+#[test]
+fn an_image_played_is_not_kept_once_the_conversation_is_left() {
+    let mut app = TestAppContext::single();
+    let [gif, _] = moving();
+    let path = gif.0;
+    let (root, cx) = window(&mut app, false, vec![gif]);
+    let shown = Arc::downgrade(&image(&root, cx, path));
+    assert!(shown.upgrade().is_some());
+    root.update(cx, |root, cx| root.go(Route::Home, cx));
+    redraw(&root, cx);
+    redraw(&root, cx);
+    assert!(shown.upgrade().is_none());
+}
+
+// gpui reads on for ever in a GIF that does not say where it ends, or that goes wrong between two frames.
+#[test]
+fn a_gif_cut_short_or_gone_wrong_shows_the_frames_whole_in_it() {
+    let mut app = TestAppContext::single();
+    let whole = gif(&[10, 20, 30]);
+    let frame = (whole.len() - 1 - 19) / 3;
+    let at = |frames: usize| 19 + frames * frame;
+    let with = |place: usize, byte: u8| {
+        let mut bytes = whole.clone();
+        bytes[place] = byte;
+        bytes
+    };
+    for (bytes, frames, how) in [
+        (whole.clone(), Some(3), "whole"),
+        (whole[..at(3)].to_vec(), Some(3), "with no end"),
+        (whole[..at(3) - 3].to_vec(), Some(2), "cut in its last frame"),
+        (with(at(3), 0x99), Some(3), "with something else in its end's place"),
+        (with(at(1) + 1, 0x99), Some(1), "with an extension of no known kind"),
+        (with(at(2) + 18, 0), Some(2), "with a frame whose codes have no size"),
+        (whole[..at(0) + 4].to_vec(), None, "cut in its first frame"),
+        (whole[..at(0)].to_vec(), None, "of no frame"),
+        (whole[..8].to_vec(), None, "cut in its head"),
+    ] {
+        let (_, entry) = app.update(|cx| super::super::decoded("a.gif", "image/gif", bytes, cx.svg_renderer()));
+        let read = match entry {
+            MediaEntry::Loaded(image) => Some(image.frame_count()),
+            _ => None,
+        };
+        assert_eq!(read, frames, "{how}");
+    }
 }
