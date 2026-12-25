@@ -120,7 +120,7 @@ test("stable is not moved before the macOS check passed, and a run that finds it
   assert.doesNotMatch(canary, /\n {2}waiting:\n/);
 });
 
-// 7: the ruleset of stable asks for these (README.md).
+// 7: the ruleset of stable asks for these (docs/release.md).
 test("a pull request to stable runs the checks main requires", () => {
   const ci = code("ci.yml");
   // No branch is named: a pull request to any runs them. Only a push to main does.
@@ -129,8 +129,8 @@ test("a pull request to stable runs the checks main requires", () => {
   const contributing = read("CONTRIBUTING.md");
   const listed = contributing.slice(contributing.indexOf("## 必須のチェック"), contributing.indexOf("- `epic-approved`"));
   assert.deepEqual([...listed.matchAll(/^- `([^`]+)`/gm)].map((m) => m[1]), required);
-  // The ruleset a person makes from README asks for the same: a check that no pull request gets would hold every one.
-  const ruleset = JSON.parse(/<<'JSON'\n([\s\S]*?)\n *JSON\n/.exec(read("README.md"))?.[1] ?? "");
+  // The ruleset a person makes from docs/release.md asks for the same: a check that no pull request gets would hold every one.
+  const ruleset = JSON.parse(/<<'JSON'\n([\s\S]*?)\n *JSON\n/.exec(read("docs/release.md"))?.[1] ?? "");
   const rule = ruleset.rules.find((r: { type: string }) => r.type === "required_status_checks");
   assert.deepEqual(rule.parameters.required_status_checks.map((c: { context: string }) => c.context), required);
   assert.match(job(ci, "fmt"), /name: fmt\n/);
@@ -151,10 +151,8 @@ test("the macOS check signs Gasho.app too, checks it as the release does, and st
 });
 
 // 8
-test("README says how to cut a Stable, how to fix it, and what a person sets up", () => {
-  const readme = read("README.md");
-  // 4rtofl/Gasho.Epic's documents point to the section「リリース」for how the workflow is started.
-  const release = readme.slice(readme.indexOf("\n## リリース\n"));
-  const section = release.slice(release.indexOf("### Gasho（Stable）を出す"), release.indexOf("### 署名"));
+test("docs/release.md says how to cut a Stable, how to fix it, and what a person sets up", () => {
+  const release = read("docs/release.md");
+  const section = release.slice(release.indexOf("\n## Gasho（Stable）を出す\n"), release.indexOf("\n## 署名\n"));
   for (const said of ["stable.yml", "gpui-stable-v", "cherry-pick", "STABLE_DEPLOY_KEY", "ルールセット", "Deploy keys", "`stable.json` の `gpui`", "gh workflow run stable.yml", "GPUI_PRERELEASE", "macos.yml", "macOS の確かめ"]) assert.ok(section.includes(said), said);
 });
