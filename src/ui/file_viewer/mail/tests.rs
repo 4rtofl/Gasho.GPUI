@@ -9,10 +9,10 @@ use std::io::{Cursor, Write};
 use std::path::Path;
 
 use cfb::CompoundFile;
-use encoding_rs::SHIFT_JIS;
+use encoding_rs::{EUC_JP, ISO_2022_JP, SHIFT_JIS, UTF_8};
 
 use super::super::formats::{Contents, Format};
-use super::{BROKEN, MAX_BODY, Mail, NO_BODY, NO_CONTENTS, ONLY_RTF, here, read, take};
+use super::{BROKEN, EMBEDDED, MAX_BODY, Mail, NO_BODY, NO_CONTENTS, ONLY_RTF, SEALED, here, read, take};
 
 fn fixture(name: &str) -> Vec<u8> {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
@@ -78,6 +78,60 @@ fn a_mail_in_iso_2022_jp_and_the_same_from_outlook_are_read_alike() {
     }
 }
 
+// Condition 1, of what older mail programs and scripts write: as it is, in an encoding that is not said, or by a name that
+// mail-parser does not know.
+#[test]
+fn a_mail_that_does_not_say_its_encoding_is_read_in_it() {
+    for encoding in [ISO_2022_JP, SHIFT_JIS, EUC_JP, UTF_8] {
+        for kind in ["", "; charset=us-ascii", "; charset=cp932"] {
+            let eml = format!(
+                "From: \"表 花子\" <hanako@example.jp>\r\nTo: 中村 太郎 <taro@example.jp>\r\nSubject: 表の件\r\n\
+                 Content-Type: multipart/mixed; boundary=b\r\n\r\n\
+                 --b\r\nContent-Type: text/plain{kind}\r\n\r\nソフトの表です。\r\n\
+                 --b\r\nContent-Type: text/csv; name=\"表計算.csv\"\r\nContent-Disposition: attachment\r\n\r\na,b\r\n\
+                 --b\r\nContent-Type: message/rfc822\r\n\r\nSubject: 前の件\r\n\r\na\r\n--b--\r\n"
+            );
+            let name = format!("{}{kind}", encoding.name());
+            let mail = mail(&name, &encoding.encode(&eml).0);
+            assert_eq!(mail.from, "表 花子 <hanako@example.jp>", "{name}");
+            assert_eq!(mail.to, "中村 太郎 <taro@example.jp>", "{name}");
+            assert_eq!((&*mail.subject, &*mail.body), ("表の件", "ソフトの表です。"), "{name}");
+            let names: Vec<&str> = mail.attachments.iter().map(|file| &*file.name).collect();
+            assert_eq!(names, ["表計算.csv", "前の件.eml"], "{name}");
+        }
+    }
+    // As Python writes them.
+    let cp932 = concat!(
+        "Subject: =?cp932?b?ie+LY4LMjI8=?=\r\nContent-Type: application/x-other\r\n",
+        "Content-Disposition: attachment; filename*=cp932''%95%5C.csv\r\n\r\na"
+    );
+    let cp932 = mail("cp932", cp932.as_bytes());
+    assert_eq!((&*cp932.subject, &*cp932.attachments[0].name), ("会議の件", "表.csv"));
+
+    // Windows' own Roman letters stay what they are, and one in UTF-8 that is cut within a letter is not taken for another.
+    let roman = b"Subject: a\r\nContent-Type: text/plain; charset=us-ascii\r\n\r\nr\xe9sum\xe9";
+    assert_eq!(mail("roman", roman).body, "résumé");
+    let cut = "Subject: a\r\n\r\n表の件です。".as_bytes();
+    assert!(mail("cut", &cut[..cut.len() - 1]).body.starts_with("表の件です"));
+}
+
+#[test]
+fn who_a_mail_is_to_and_when_it_was_sent_are_read_as_some_programs_say_them() {
+    let eml = concat!(
+        "\u{feff}From: a@example.jp\r\nDate: Fri, 12 Sep 1997 10:11:12 JST\r\n",
+        "To: undisclosed-recipients:;\r\nTo: b@example.jp\r\nCc: 営業: c@example.jp, d@example.jp;\r\n\r\na"
+    );
+    // A mark of the encoding or an empty line may be before the first of its lines.
+    for eml in [eml, &format!("\r\n{}", eml.trim_start_matches('\u{feff}'))] {
+        let mail = mail("eml", eml.as_bytes());
+        assert_eq!(mail.from, "a@example.jp");
+        assert_eq!(mail.to, "undisclosed-recipients, b@example.jp");
+        assert_eq!(mail.cc, "c@example.jp, d@example.jp");
+        // 01:11:12 in UTC.
+        assert_eq!(mail.date, here(874_026_672));
+    }
+}
+
 // Conditions 3 and 4: what is opened and what is saved are what `take` gives.
 #[test]
 fn an_attachment_is_given_as_it_was_attached() {
@@ -132,6 +186,44 @@ fn a_mail_of_html_alone_is_read_as_its_text() {
     );
     let empty = mail("empty", empty.as_bytes());
     assert_eq!((&*empty.body, empty.attachments.len()), ("hello", 0));
+
+    // What a mailing list adds is not all there is.
+    let footer = concat!(
+        "From: a@example.jp\r\nContent-Type: multipart/mixed; boundary=a\r\n\r\n",
+        "--a\r\nContent-Type: multipart/alternative; boundary=b\r\n\r\n",
+        "--b\r\nContent-Type: text/plain\r\n\r\n\r\n",
+        "--b\r\nContent-Type: text/html\r\n\r\n<p>hello</p>\r\n--b--\r\n",
+        "--a\r\nContent-Type: text/plain\r\n\r\nthe list\r\n--a--\r\n"
+    );
+    let words = mail("footer", footer.as_bytes()).body;
+    assert_eq!(words.split_whitespace().collect::<Vec<_>>(), ["hello", "the", "list"]);
+
+    // The end of the head is left out, as HTML allows.
+    let html = "<html><head><meta charset=utf-8><title>題</title><BODY class=a><p>本文</p></BODY></html>";
+    let eml = format!("From: a@example.jp\r\nContent-Type: text/html\r\n\r\n{html}");
+    let msg = msg(&[("10130102", html.as_bytes())], &[(0x3fde, 65001)]);
+    for bytes in [eml.as_bytes(), &msg] {
+        assert_eq!(mail("no end of the head", bytes).body, "本文");
+    }
+}
+
+// RFC 3676: a line that ends in a space goes on in the next, as Thunderbird and Apple Mail send a long one.
+#[test]
+fn a_line_folded_to_be_sent_is_one_again() {
+    let flowed = |kind: &str, text: &str| {
+        let eml = format!("From: a@example.jp\r\nContent-Type: text/plain; {kind}\r\n\r\n{text}");
+        mail(kind, eml.as_bytes()).body
+    };
+    let text = "one \r\ntwo\r\n\r\n> three \r\n> four \r\nfive\r\n >six\r\n-- \r\nme";
+    assert_eq!(
+        flowed("format=flowed", text),
+        "one two\n\n> three four \nfive\n>six\n-- \nme"
+    );
+    assert_eq!(
+        flowed("format=flowed; delsp=yes", "https://example.jp/ \r\na/b"),
+        "https://example.jp/a/b"
+    );
+    assert_eq!(flowed("charset=utf-8", "one \r\ntwo"), "one \ntwo");
 }
 
 #[test]
@@ -147,6 +239,21 @@ fn a_picture_shown_in_the_text_is_an_attachment_too_and_one_with_no_name_is_give
     assert_eq!(names, ["添付 1.jpg", "添付 2"]);
     assert_eq!(mail.body, "hello");
     assert_eq!(taken(picture.as_bytes(), 0), Ok(b"jpeg".into()));
+}
+
+// Gmail's own form of the text beside its HTML (AMP) is no file that was attached.
+#[test]
+fn a_text_in_a_form_for_gmail_alone_is_not_an_attachment() {
+    let amp = concat!(
+        "From: a@example.jp\r\nContent-Type: multipart/alternative; boundary=b\r\n\r\n",
+        "--b\r\nContent-Type: text/plain\r\n\r\nhello\r\n",
+        "--b\r\nContent-Type: text/x-amp-html\r\n\r\n<html amp4email></html>\r\n",
+        "--b\r\nContent-Type: text/calendar\r\n\r\nBEGIN:VCALENDAR\r\n--b--\r\n"
+    );
+    let mail = mail("amp", amp.as_bytes());
+    let names: Vec<&str> = mail.attachments.iter().map(|file| &*file.name).collect();
+    assert_eq!(names, ["添付 1.ics"]);
+    assert_eq!(taken(amp.as_bytes(), 0), Ok(b"BEGIN:VCALENDAR".into()));
 }
 
 // Condition 2, of a msg that is not in Unicode: an older Outlook's, or one saved as 「Outlook メッセージ形式」.
@@ -165,6 +272,30 @@ fn a_msg_in_the_code_page_of_windows_is_read_in_it() {
     }
     let utf_8 = msg(&[("0037001E", "表の件".as_bytes())], &[(0x3fde, 65001)]);
     assert_eq!(mail("utf-8", &utf_8).subject, "表の件");
+
+    // ISO-2022-JP may turn back to Roman letters and at once to Japanese.
+    let twice = msg(&[("10130102", b"\x1b$BI=\x1b(B\x1b$B7o\x1b(B")], &[(0x3fde, 50220)]);
+    assert_eq!(mail("twice", &twice).body, "表件");
+}
+
+// A picture or a table that Outlook keeps as an object is in the mail, unlike a file shared by its link.
+#[test]
+fn an_object_put_in_the_text_of_a_msg_is_said_to_be_one() {
+    let mut file = CompoundFile::open(Cursor::new(msg(&[("0037001F", &utf_16("件名"))], &[]))).unwrap();
+    let object = "/__attach_version1.0_#00000000/__substg1.0_3701000D";
+    file.create_storage_all(object).unwrap();
+    let mut stream = file.create_stream(format!("{object}/CONTENTS")).unwrap();
+    stream.write_all(b"picture").unwrap();
+    drop(stream);
+    file.create_storage("/__attach_version1.0_#00000001").unwrap();
+    // One it is to that says nothing of them leaves the rest of the mail to be read.
+    file.create_storage("/__recip_version1.0_#00000000").unwrap();
+    let bytes = file.into_inner().into_inner();
+    let mail = mail("object", &bytes);
+    let sizes: Vec<u64> = mail.attachments.iter().map(|file| file.size).collect();
+    assert_eq!((&*mail.subject, sizes), ("件名", vec![7, 0]));
+    assert_eq!(taken(&bytes, 0), Err(EMBEDDED));
+    assert_eq!(taken(&bytes, 1), Err(NO_CONTENTS));
 }
 
 #[test]
@@ -177,9 +308,29 @@ fn a_mail_whose_text_is_not_shown_says_why() {
         ("件名", "", Some(ONLY_RTF))
     );
 
-    for none in [msg(&[("0037001F", &subject)], &[]), b"Subject: a\r\n\r\n".to_vec()] {
+    // Outlook keeps the text in RTF too, also when nothing was written.
+    let nothing = msg(&[("1000001F", &utf_16(" \r\n")), ("10090102", b"LZFu")], &[]);
+    for none in [
+        msg(&[("0037001F", &subject)], &[]),
+        nothing,
+        b"Subject: a\r\n\r\n".to_vec(),
+    ] {
         let none = mail("none", &none);
         assert_eq!((&*none.body, none.note.as_deref()), ("", Some(NO_BODY)));
+    }
+
+    // It has a text, which is encrypted.
+    for sealed in [
+        "Content-Type: application/pkcs7-mime; smime-type=enveloped-data; name=smime.p7m\r\n\r\na",
+        "Content-Type: application/x-pkcs7-mime\r\n\r\na",
+        concat!(
+            "Content-Type: multipart/encrypted; protocol=\"application/pgp-encrypted\"; boundary=b\r\n\r\n",
+            "--b\r\nContent-Type: application/pgp-encrypted\r\n\r\nVersion: 1\r\n",
+            "--b\r\nContent-Type: application/octet-stream\r\n\r\na\r\n--b--\r\n"
+        ),
+    ] {
+        let mail = mail(sealed, format!("Subject: a\r\n{sealed}").as_bytes());
+        assert_eq!((&*mail.body, mail.note.as_deref()), ("", Some(SEALED)), "{sealed}");
     }
 
     let long = format!("Subject: a\r\n\r\n{}", "あ".repeat(MAX_BODY));
@@ -196,13 +347,23 @@ fn what_is_said_of_a_mail_is_one_line_and_not_endless() {
         &msg(
             &[
                 ("0037001F", &utf_16("a\r\nb\u{202e}c")),
-                ("0E04001F", &utf_16(&"x; ".repeat(5000))),
+                ("0E04001F", &utf_16(&"x; ".repeat(50_000))),
             ],
             &[],
         ),
     );
     assert!(!mail.subject.contains(['\r', '\n', '\u{202e}']), "{:?}", mail.subject);
-    assert!(mail.to.chars().count() <= 1001 && mail.to.ends_with('…'));
+    assert!(mail.to.chars().count() <= 10_001 && mail.to.ends_with('…'));
+}
+
+// A mail to a whole department says all it is to.
+#[test]
+fn a_mail_to_many_says_each_of_them() {
+    let to: Vec<String> = (0..150)
+        .map(|at| format!("山田 花子 {at} <hanako.{at}@example.jp>"))
+        .collect();
+    let eml = format!("Subject: a\r\nTo: {}\r\n\r\na", to.join(",\r\n "));
+    assert_eq!(mail("many", eml.as_bytes()).to, to.join(", "));
 }
 
 // Condition 7.
