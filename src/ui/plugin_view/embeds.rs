@@ -213,19 +213,33 @@ impl PluginView {
 
     /// The session of its conversation `from` took a message of its box: its part is told, unless it shows another by now.
     fn message_taken(&mut self, from: &Sender, cx: &mut Context<Self>) {
-        if from.among(&mut self.kept.talk.borrow_mut()).is_none() {
-            return;
+        match from.among(&mut self.kept.talk.borrow_mut()) {
+            Some(talk) => talk.untold = true,
+            None => return,
         }
-        let Some(tree) = self.tree.clone() else { return };
-        let talk = tree.talk().filter(|talk| talk.session == from.session);
-        let Some(id) = talk.and_then(|talk| talk.input) else {
+        self.tell_taken(cx);
+    }
+
+    /// Its part is told of the messages taken that it was not told of: once for all of them, and after it answered to what
+    /// it was told of those before.
+    pub(super) fn tell_taken(&mut self, cx: &mut Context<Self>) {
+        let session = (self.kept.talk.borrow().as_ref())
+            .filter(|talk| talk.untold)
+            .map(|talk| talk.session.clone());
+        let (Some(session), Some(tree)) = (session, self.tree.clone()) else {
             return;
         };
-        if let Part::MessageInput {
-            on_sent: Some(action), ..
-        } = &tree.nodes[id].part
+        let talk = tree.talk().filter(|talk| talk.session == session);
+        if let Some(id) = talk.and_then(|talk| talk.input)
+            && let Part::MessageInput {
+                on_sent: Some(action), ..
+            } = &tree.nodes[id].part
+            && !self.press_plain(&tree, id, action, cx)
         {
-            self.press_plain(&tree, id, action, cx);
+            return;
+        }
+        if let Some(talk) = self.kept.talk.borrow_mut().as_mut() {
+            talk.untold = false;
         }
     }
 

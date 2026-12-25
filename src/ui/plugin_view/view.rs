@@ -354,6 +354,7 @@ impl PluginView {
                 self.silent = false;
                 self.take_tree(tree, cx);
                 self.follow_pick(!again);
+                self.tell_taken(cx);
             }
             Err(why)
                 if self.tree.is_none()
@@ -404,6 +405,7 @@ impl PluginView {
         }
         if told.press {
             self.opening_said(&told.of, failed, cx);
+            self.tell_taken(cx);
         }
         true
     }

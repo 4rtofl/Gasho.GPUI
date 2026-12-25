@@ -88,6 +88,8 @@ pub(in crate::ui) struct Talk {
     pub(in crate::ui) reads: bool,
     /// What is being written, in a view with its `message-input`.
     pub(in crate::ui) input: Option<Entity<TextInput>>,
+    /// The session took a message that the view's part is not told of yet.
+    pub(in crate::ui) untold: bool,
     transcript: Transcript,
     asked: Option<Asked>,
     /// The session can be read: its working server is connected and has it.
@@ -117,6 +119,7 @@ impl Talk {
             session,
             reads: false,
             input: None,
+            untold: false,
             asked: None,
             online: false,
             items: Rc::new([]),
