@@ -359,6 +359,7 @@ fn the_text_is_put_together_as_a_browser_does() {
             "<p><ruby>漢字<rt>かんじ</rt> </ruby>の</p>",
             vec![p("漢字（かんじ）の")],
         ),
+        ("<p><ruby>漢字 <rt>かんじ</rt></ruby></p>", vec![p("漢字（かんじ）")]),
         ("<p>x<sup>2</sup> H<sub>2</sub>O <sup>*</sup></p>", vec![p("x² H₂O *")]),
         // Not read as one with what it is after: 10a+b, eT.
         (
@@ -387,6 +388,12 @@ fn the_text_is_put_together_as_a_browser_does() {
                 <math><mi>x</mi></math></mjx-assistive-mml></mjx-container> b</p>"#,
             vec![p("a x b")],
         ),
+        // And as Wikisource did, with a picture of it.
+        (
+            r#"<div class="mwe-math-element"><div class="mwe-math-mathml-display" style="display: none;"><math
+                display="block"><mi>x</mi></math></div><img src="x.svg" aria-hidden="true" alt="x"/></div>"#,
+            vec![p("x")],
+        ),
         (
             "<p>1<sup>ère</sup> A<sup>TM</sup> b<sup>注</sup> c<sup>[1,2]</sup></p>",
             vec![p("1ère ATM b注 c[¹,²]")],
@@ -407,6 +414,11 @@ fn the_text_is_put_together_as_a_browser_does() {
         // The type of what a link leads to is none of the book's own.
         (
             r##"<p>1990<a type="text/html" epub:type="noteref" href="#n">1</a></p>"##,
+            vec![p("1990¹")],
+        ),
+        // It may have a place in it.
+        (
+            r##"<p>1990<a epub:type="noteref" href="#n"><a id="r1"/>1</a></p>"##,
             vec![p("1990¹")],
         ),
         // The words that a note is of are no number of it.
@@ -456,6 +468,13 @@ fn the_text_is_put_together_as_a_browser_does() {
                 open: None,
             }],
         ),
+        // As HTML reads what was written for Windows.
+        ("<p>don&#146;t &#x93;x&#148;&#133;</p>", vec![p("don’t “x”…")]),
+        // Word's own names for what is in a text are none of HTML's.
+        (
+            r#"<p>at <st1:address w:st="on">10 Main St</st1:address> then<o:p></o:p></p>"#,
+            vec![p("at 10 Main St then")],
+        ),
         // Its lines may be boxes.
         (
             "<pre>a<div>b</div><div><span>  c</span>\n</div><div>d</div>e<table><tr><td>1 </td><td>f</td></tr></table></pre>",
@@ -494,6 +513,15 @@ fn only_a_link_out_of_the_book_is_a_link() {
     };
     assert_eq!(
         blocks(r#"<p><a href="https://example.com/" epub:type="noteref">1865</a></p>"#),
+        [Block::Paragraph(vec![link])]
+    );
+    // A place in it does not end it.
+    let link = Inline::Link {
+        label: text("see here"),
+        url: "https://example.com/".into(),
+    };
+    assert_eq!(
+        blocks(r#"<p><a href="https://example.com/">see <a id="p12"/>here</a></p>"#),
         [Block::Paragraph(vec![link])]
     );
     // One above the line, as pandoc writes `^[1](https://example.com/)^`.
@@ -788,6 +816,27 @@ c</pre>"#;
         chapter_of(page, &[("1.png", &small), ("large.png", &large)]).parts,
         [code("a; (1)\nb"), map, code("c")]
     );
+}
+
+#[test]
+fn a_picture_above_the_line_is_shown_too() {
+    let picture = Flow::Picture {
+        href: Some("x.png".into()),
+        alt: String::new(),
+    };
+    let link = |label: &str| Inline::Link {
+        label: text(label),
+        url: "https://example.com/".into(),
+    };
+    for (html, before) in [
+        (r#"<p>a<sup>2<img src="x.png"/></sup></p>"#, p("a²")),
+        (
+            r#"<p><sup><a href="https://example.com/">1</a><img src="x.png"/></sup></p>"#,
+            Block::Paragraph(vec![link("¹")]),
+        ),
+    ] {
+        assert_eq!(read_body(html), [Flow::Block(before), picture.clone()]);
+    }
 }
 
 #[test]
