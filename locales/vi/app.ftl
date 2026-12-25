@@ -47,21 +47,21 @@ app-list-unread-first = Không thể đọc danh sách từ máy chủ Gasho (ga
 app-list-unread-update = { $told } Hãy cập nhật ứng dụng GPUI và máy chủ Gasho lên phiên bản mới nhất.
 app-list-unread = Không thể đọc danh sách.
 
-## Over the page: a newer version of the app (src/ui/update_band.rs)
+## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
-app-update-available = Đã có { $app } phiên bản { $version }.
-app-update-start = Cập nhật và mở lại
-app-update-by-hand = Đã có { $app } phiên bản { $version }. Không thể cập nhật từ đây, nên hãy cập nhật theo cách bạn đã dùng để cài ứng dụng.
-app-update-move-app = Đã có { $app } phiên bản { $version }. Để cập nhật từ đây, hãy chuyển { $app }.app vào thư mục “Ứng dụng” rồi mở lại.
-app-update-downloading = Đang tải xuống phiên bản { $version } ({ $percent }%)
-app-update-checking = Đang kiểm tra phiên bản { $version }…
-app-update-ready = Phiên bản { $version } đã sẵn sàng. Nếu bạn mở lại ứng dụng, nội dung chưa gửi và các thay đổi chưa lưu trong tệp sẽ bị mất.
+app-update-by-hand = Đã có { $version }. Hãy cập nhật theo cách bạn đã dùng để cài ứng dụng.
+app-update-move-app = Đã có { $version }. Để cập nhật từ đây, hãy chuyển { $app }.app vào thư mục “Ứng dụng” rồi mở lại.
+app-update-downloading = Đang tải xuống { $version } ({ $percent }%)
+app-update-checking = Đang kiểm tra { $version }…
+app-update-ready = { $version } đã sẵn sàng. Nếu bạn mở lại ứng dụng, nội dung chưa gửi sẽ bị mất.
+app-update-ready-unsaved = { $version } đã sẵn sàng. Nếu bạn mở lại ứng dụng, nội dung chưa gửi và các thay đổi chưa lưu trong tệp sẽ bị mất.
 app-update-leave = Mở lại
-app-update-leaving = Đang mở lại với phiên bản { $version }…
-app-update-failed = Không thể cập nhật lên phiên bản { $version }. Bạn vẫn có thể dùng phiên bản hiện tại. { $why }
+app-update-leaving = Đang mở lại với { $version }…
+app-update-failed = Không thể cập nhật lên { $version }. { $why }.
 app-update-again = Thử lại
-app-update-did-not-start = Phiên bản { $version } không khởi động được nên ứng dụng đã được hoàn nguyên về phiên bản trước, { $this }.
-app-update-not-put = Không thể thay ứng dụng bằng phiên bản { $version } nên ứng dụng đã mở lại với phiên bản { $this }.
+app-update-open-release = Mở trang phát hành
+app-update-did-not-start = { $version } không khởi động được nên ứng dụng đã được hoàn nguyên về { $this }.
+app-update-not-put = Không thể thay ứng dụng bằng { $version } nên ứng dụng đã mở lại với { $this }.
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
 
@@ -138,9 +138,6 @@ app-register-folder-in-menu = Bạn có thể thêm thư mục này từ “Thê
 
 app-send-failed = Không thể gửi
 app-not-sent = Không thể gửi.
-app-sent-unknown-why = Không rõ đã gửi được hay chưa. { $why }
-app-sent-unknown = Đã mất kết nối với máy chủ Gasho nên có thể prompt của bạn chưa được gửi. Prompt đến khi Claude đang làm việc sẽ xuất hiện trong cuộc trò chuyện sau khi xong việc. Nếu không thấy, hãy đưa prompt lại vào ô nhập và gửi lại.
-app-sent-unknown-unread = Đã mất kết nối với máy chủ Gasho nên có thể prompt của bạn chưa được gửi. Prompt đến khi Claude đang làm việc sẽ xuất hiện trong cuộc trò chuyện sau khi xong việc. Hãy cuộn lên để tải phần trò chuyện diễn ra trong lúc mất kết nối. Nếu ở đó cũng không thấy, hãy đưa prompt lại vào ô nhập và gửi lại.
 app-task-not-stopped = Không thể dừng.
 app-not-answered = Không thể gửi câu trả lời.
 app-cancel-failed = Không thể hủy.
@@ -220,6 +217,7 @@ app-settings-not-kept = Không thể lưu cài đặt. { $why }
 ## Errors of gasho-hub's answers (src/hub.rs)
 
 app-hub-unauthorized = Thiết bị này chưa được đăng ký.
+app-hub-shuts-out = Máy chủ Gasho không cho phép kết nối từ mạng của thiết bị này. Hãy kiểm tra cài đặt của máy chủ (GASHO_ALLOW_NETS) hoặc dùng URL https://.
 app-hub-too-old = gasho-hub này quá cũ. Giao thức của gasho-hub là { $protocol }, còn ứng dụng này hỗ trợ { $from }–{ $to }.
 app-hub-too-new = Ứng dụng GPUI này quá cũ. Giao thức của gasho-hub là { $protocol }, còn ứng dụng này hỗ trợ { $from }–{ $to }.
 app-hub-url = URL phải bắt đầu bằng http:// hoặc https://: { $url }

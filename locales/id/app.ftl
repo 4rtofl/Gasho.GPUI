@@ -47,21 +47,21 @@ app-list-unread-first = Gagal membaca daftar dari server Gasho (gasho-hub), jadi
 app-list-unread-update = { $told } Perbarui aplikasi GPUI dan server Gasho ke versi terbaru.
 app-list-unread = Gagal membaca daftar.
 
-## Over the page: a newer version of the app (src/ui/update_band.rs)
+## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
-app-update-available = { $app } { $version } tersedia.
-app-update-start = Perbarui dan buka kembali
-app-update-by-hand = { $app } { $version } tersedia. Aplikasi ini tidak dapat diperbarui dari sini, jadi perbarui dengan cara yang sama seperti saat menginstalnya.
-app-update-move-app = { $app } { $version } tersedia. Untuk memperbarui dari sini, pindahkan { $app }.app ke folder Aplikasi, lalu buka kembali.
-app-update-downloading = Mengunduh versi { $version } ({ $percent }%)
-app-update-checking = Memeriksa versi { $version }…
-app-update-ready = Versi { $version } sudah siap. Jika aplikasi dibuka kembali, teks yang belum dikirim dan perubahan file yang belum disimpan akan hilang.
+app-update-by-hand = { $version } tersedia. Perbarui dengan cara yang sama seperti saat menginstalnya.
+app-update-move-app = { $version } tersedia. Untuk memperbarui dari sini, pindahkan { $app }.app ke folder Aplikasi, lalu buka kembali.
+app-update-downloading = Mengunduh { $version } ({ $percent }%)
+app-update-checking = Memeriksa { $version }…
+app-update-ready = { $version } sudah siap. Jika aplikasi dibuka kembali, teks yang belum dikirim akan hilang.
+app-update-ready-unsaved = { $version } sudah siap. Jika aplikasi dibuka kembali, teks yang belum dikirim dan perubahan file yang belum disimpan akan hilang.
 app-update-leave = Buka kembali
-app-update-leaving = Membuka kembali dengan versi { $version }…
-app-update-failed = Gagal memperbarui ke versi { $version }. Anda tetap dapat menggunakan versi saat ini. { $why }
+app-update-leaving = Membuka kembali dengan { $version }…
+app-update-failed = Gagal memperbarui ke { $version }. { $why }.
 app-update-again = Coba lagi
-app-update-did-not-start = Versi { $version } gagal dijalankan, jadi aplikasi kembali ke versi sebelumnya, { $this }.
-app-update-not-put = Gagal mengganti aplikasi dengan versi { $version }, jadi aplikasi dibuka kembali dengan versi { $this }.
+app-update-open-release = Buka rilis
+app-update-did-not-start = { $version } gagal dijalankan, jadi aplikasi kembali ke { $this }.
+app-update-not-put = Gagal mengganti aplikasi dengan { $version }, jadi aplikasi dibuka kembali dengan { $this }.
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
 
@@ -138,9 +138,6 @@ app-register-folder-in-menu = Anda dapat menambahkan folder ini dari “Tambah/k
 
 app-send-failed = Gagal mengirim
 app-not-sent = Gagal mengirim.
-app-sent-unknown-why = Tidak diketahui apakah sudah terkirim. { $why }
-app-sent-unknown = Koneksi ke server Gasho terputus, jadi prompt Anda mungkin belum terkirim. Prompt yang tiba saat Claude bekerja akan muncul di percakapan setelah pekerjaan selesai. Jika tidak muncul, kembalikan ke kotak pesan dan kirim lagi.
-app-sent-unknown-unread = Koneksi ke server Gasho terputus, jadi prompt Anda mungkin belum terkirim. Prompt yang tiba saat Claude bekerja akan muncul di percakapan setelah pekerjaan selesai. Gulir ke atas untuk memuat percakapan yang berlangsung selama koneksi terputus. Jika di sana juga tidak ada, kembalikan prompt ke kotak pesan dan kirim lagi.
 app-task-not-stopped = Gagal menghentikan.
 app-not-answered = Gagal mengirim jawaban.
 app-cancel-failed = Gagal membatalkan.
@@ -220,6 +217,7 @@ app-settings-not-kept = Gagal menyimpan pengaturan. { $why }
 ## Errors of gasho-hub's answers (src/hub.rs)
 
 app-hub-unauthorized = Perangkat ini tidak terdaftar.
+app-hub-shuts-out = Server Gasho tidak mengizinkan koneksi dari jaringan perangkat ini. Periksa pengaturan server (GASHO_ALLOW_NETS), atau gunakan https:// di URL-nya.
 app-hub-too-old = gasho-hub ini versi lama. Protokolnya { $protocol }, sedangkan aplikasi ini mendukung { $from }–{ $to }.
 app-hub-too-new = Aplikasi GPUI ini versi lama. Protokol gasho-hub adalah { $protocol }, sedangkan aplikasi ini mendukung { $from }–{ $to }.
 app-hub-url = URL harus diawali dengan http:// atau https://: { $url }

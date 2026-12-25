@@ -7,7 +7,7 @@
 ## The card in 設定 › 表示
 
 language = Jazyk
-language-description = Jazyk rozhraní Gasho. Obsah konverzací se nemění.
+language-description = Jazyk rozhraní Gasho. Obsah konverzací se nemění. Toto nastavení platí jen pro toto zařízení.
 language-search = Hledat jazyk
 language-none-found = Žádný jazyk nenalezen
 language-of-os = Podle systému

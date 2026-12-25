@@ -46,9 +46,6 @@ home-session-tokens-without = 이 세션이 지금까지 사용한 토큰(서브
 home-cost = ${ $cost }
 home-needs-permission = 권한 요청
 home-needs-answer = 답변 대기
-home-waits-for-answer = 질문에 대한 답변을 기다리고 있습니다
-home-waits-for-plan = 계획 승인을 기다리고 있습니다
-home-waits = 확인을 기다리고 있습니다
 
 ## The notifications
 
@@ -68,7 +65,7 @@ home-tokens-output = 출력
 home-tokens-cache-write = 캐시 쓰기
 home-tokens-cache-read = 캐시 읽기
 home-tokens-cache-read-note = 캐시 읽기는 그때까지의 대화를 매번 다시 읽은 양입니다.
-home-heatmap = 토큰 히트맵
+home-heatmap = 토큰 사용량
 home-heatmap-loading = 불러오는 중…
 home-heatmap-none = 아직 사용한 토큰이 없습니다. Gasho에서 시작한 세션이 토큰을 사용하면 날짜별 사용량이 여기에 표시됩니다.
 home-heatmap-outdated = 날짜별 토큰 수를 보내는 gasho-daemon이 없습니다. gasho-daemon을 업데이트하면 여기에 표시됩니다.

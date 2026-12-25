@@ -7,8 +7,6 @@
 ## The form that starts a session
 
 clone-launch-title = Запустити новий сеанс
-clone-launch-note = Запускає сеанс на робочому сервері. Писати в нього можна з Gasho.
-clone-launch-note-claude = Запускає { $command } на робочому сервері. Писати в сеанс можна з Gasho, а керувати ним — також з офіційного застосунку.
 clone-launch-no-server = Жоден робочий сервер не може запустити сеанс. Потрібен підключений робочий сервер, на якому можна відкривати термінали для сеансів (див. рядок про термінали в gasho-daemon doctor).
 clone-launch-server = Робочий сервер
 clone-launch-name = Назва (опційно)

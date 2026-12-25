@@ -37,7 +37,7 @@ reactions-not-found = Không tìm thấy Reaction này. Reaction đã bị xóa,
 reactions-chat-preparing = Đang chuẩn bị cuộc trò chuyện…
 reactions-chat-failed = Không thể chuẩn bị cuộc trò chuyện.
 reactions-offline = { $server } đang ngoại tuyến. Bạn có thể trò chuyện tiếp khi máy chủ kết nối lại.
-reactions-intro-draft = Hãy quyết định trong cuộc trò chuyện này Reaction sẽ làm gì và khi nào. Ví dụ, hãy viết “Khi có review yêu cầu thay đổi trên một PR trong 4rtofl/Gasho.Epic, hãy chạy /auto-review-triage trong worktree của PR đó”.
+reactions-intro-draft = Hãy quyết định trong cuộc trò chuyện này Reaction sẽ làm gì và khi nào. Ví dụ, hãy viết “Khi một PR được review, hãy vào worktree của PR đó và sửa những điểm được góp ý”.
 reactions-intro = Trong cuộc trò chuyện này, bạn có thể đổi sự kiện, điều kiện và prompt, hoặc tạm dừng Reaction. Kết quả mỗi lần chạy sẽ được đăng ở đây.
 reactions-pause = Tạm dừng
 reactions-resume = Tiếp tục
@@ -51,8 +51,7 @@ reactions-delete-note = Cuộc trò chuyện cũng sẽ bị xóa.
 
 ## Its dialog
 
-reactions-new-note = Chọn emoji và tên hiển thị trong thanh bên và danh sách. Sau khi tạo, bạn sẽ quyết định Reaction làm gì và khi nào trong cuộc trò chuyện của nó.
-reactions-edit-note = Đổi emoji và tên hiển thị trong thanh bên và danh sách.
+reactions-new-note = Sau khi tạo, bạn sẽ quyết định Reaction làm gì và khi nào trong cuộc trò chuyện của nó.
 reactions-emoji = Emoji làm biểu tượng
 reactions-no-emoji = Không có emoji (chữ cái đầu của tên)
 reactions-create = Tạo

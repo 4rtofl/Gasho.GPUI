@@ -52,7 +52,7 @@ dialogs-repo-unregister-failed = Depo kaldırılamadı.
 
 ## Naming a worktree, and several at once
 
-dialogs-worktree-name-note = Kenar çubuğu, tüm cihazlarda dal adı yerine bu adı gösterir. Dal adına dönmek için adı temizleyin.
+dialogs-worktree-name-note = Dal adına dönmek için adı temizleyin.
 dialogs-worktree-name-clear = Adı temizle
 dialogs-worktree-names-title = { $count } worktree’yi yeniden adlandır
 dialogs-worktree-names-note = Aranan metni, geçerli adlarda (adı olmayanlarda dal adında) geçtiği her yerde değiştirir.

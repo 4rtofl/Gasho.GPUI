@@ -7,6 +7,7 @@
 //! for the states of sessions. The colors a theme plugin can set (`--background` …, the neutral grays) are read as the
 //! screen is drawn ([`palette`]); Tailwind's other colors are the constants here.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, LazyLock};
 
 use gasho_gpui::i18n;
@@ -20,6 +21,8 @@ use super::anim::{self, HoverColors, HoverColorsExt, Hovered, Slots, TransitionE
 use super::fonts::mono_text;
 use super::icons::icon;
 
+#[cfg(feature = "canary")]
+pub(super) mod builtin;
 mod palette;
 pub use palette::*;
 
@@ -61,6 +64,7 @@ pub const INDIGO_600: u32 = 0x4f39f6;
 pub const BLUE_300: u32 = 0x8ec5ff;
 pub const BLUE_400: u32 = 0x51a2ff;
 // red-400 is DESTRUCTIVE.
+pub const RED_200: u32 = 0xffc9c9;
 pub const RED_300: u32 = 0xffa2a2;
 pub const RED_400: u32 = 0xff6467;
 pub const RED_500: u32 = 0xfb2c36;
@@ -152,6 +156,17 @@ pub trait TwText: Styled + Sized {
 }
 
 impl<E: Styled> TwText for E {}
+
+/// Draws every window in the theme's `values` from now on ([`set`]), egpui's components with them. Whether a color
+/// changed.
+pub(super) fn draw_with(values: &BTreeMap<String, String>, cx: &mut App) -> bool {
+    let changed = set(values);
+    if changed {
+        set_egpui_theme(cx);
+        cx.refresh_windows();
+    }
+    changed
+}
 
 /// Sets egpui's theme, which its components draw with, in the colors in use: run it again as [`set`] changes them.
 pub(super) fn set_egpui_theme(cx: &mut App) {
@@ -459,11 +474,13 @@ pub(super) fn state_dot(
 }
 
 /// What stands for a state where gasho-web shows its `StatusDot`: a dot of the state's color, pinging or still, or a
-/// bell in its place while a response or a question has not been seen yet.
+/// bell in its place while a response or a question has not been seen yet, or the mark of an error where one stopped
+/// the session.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum StatusDot {
     Dot { color: Rgba, ping: Ping },
     Bell,
+    Failed,
 }
 
 /// `dot`, `size` across (a bell spills out of it), laid out `over` the layer of the cached view it is drawn in, where
@@ -472,6 +489,22 @@ pub(super) enum StatusDot {
 pub(super) fn status_dot(id: impl Into<ElementId>, dot: StatusDot, size: f32, over: Option<&Slots>) -> AnyElement {
     match dot {
         StatusDot::Dot { color, ping } => state_dot(id, color, size, ping, over),
+        StatusDot::Failed => {
+            // Over the dot's place, as the bell is.
+            const MARK: f32 = 14.;
+            let from = px((size - MARK) / 2.);
+            div()
+                .relative()
+                .flex_none()
+                .size(px(size))
+                .child(
+                    super::icons::icon("circle-alert", MARK, rgb(RED_400))
+                        .absolute()
+                        .left(from)
+                        .top(from),
+                )
+                .into_any_element()
+        }
         StatusDot::Bell => {
             let bell = anim::shaking_bell(ElementId::NamedChild(Arc::new(id.into()), "bell".into()), size);
             match over {

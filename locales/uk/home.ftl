@@ -56,9 +56,6 @@ home-session-tokens-without = Токени, використані цим сеа
 home-cost = ${ $cost }
 home-needs-permission = Запит дозволу
 home-needs-answer = Чекає на відповідь
-home-waits-for-answer = Чекає, доки ви відповісте на запитання
-home-waits-for-plan = Чекає, доки ви схвалите план
-home-waits = Чекає на вас
 
 ## The notifications
 
@@ -78,7 +75,7 @@ home-tokens-output = Вихідні
 home-tokens-cache-write = Запис у кеш
 home-tokens-cache-read = Читання з кешу
 home-tokens-cache-read-note = Читання з кешу — це вся попередня розмова, яку щоразу зчитують наново.
-home-heatmap = Теплова карта токенів
+home-heatmap = Використання токенів
 home-heatmap-loading = Завантаження…
 home-heatmap-none = Токени ще не використовувалися. Коли їх використає сеанс, запущений із Gasho, тут з’явиться кількість за кожен день.
 home-heatmap-outdated = Жоден gasho-daemon не надсилає кількість токенів за днями. Оновіть gasho-daemon, щоб бачити її тут.

@@ -9,7 +9,6 @@
 settings-title = Настройки
 settings-none-found = Подходящих настроек нет.
 settings-agents-heading = По умолчанию для новых сеансов
-settings-every-device = Одинаково на всех устройствах
 
 ## 一般
 
@@ -19,7 +18,7 @@ settings-general-value-off = Отправка по Ctrl+Enter: выкл.
 settings-general-words = отправка отправлять по Ctrl+Enter новая строка перенос Enter
 
 settings-ctrl-enter-send = Отправлять по Ctrl+Enter
-settings-ctrl-enter-send-description = Если включено, Enter в поле ввода начинает новую строку, а Ctrl+Enter (⌘+Enter в macOS) отправляет. Если выключено, Enter отправляет, а Shift+Enter начинает новую строку.
+settings-ctrl-enter-send-description = Если включено, Enter в поле ввода начинает новую строку, а Ctrl+Enter (⌘+Enter в macOS) отправляет. Если выключено, Enter отправляет, а Shift+Enter начинает новую строку. Действует только на этом устройстве.
 settings-ctrl-enter-send-not-saved = Не удалось сохранить способ отправки. { $error }
 
 ## 表示
@@ -27,10 +26,16 @@ settings-ctrl-enter-send-not-saved = Не удалось сохранить сп
 settings-display = Отображение
 settings-display-value = Текст беседы { $size }px
 settings-display-words = текст беседы размер шрифт образец сбросить по умолчанию
-settings-this-device = Только это устройство
+
+settings-theme = Тема
+settings-theme-description = Цвета всего экрана. Пока вы не выберете тему, используются цвета включённого плагина темы. Действует только на этом устройстве.
+settings-theme-gasho = Gasho (по умолчанию)
+settings-theme-not-saved = Не удалось сохранить тему. { $error }
+settings-theme-plugin-note = Тему можно выбрать в настройках, в разделе «Отображение».
+settings-theme-words = тема цветовая схема цвета оформление
 
 settings-text-size = Размер текста беседы
-settings-text-size-description = Текст беседы на экране сеанса. Поле ввода не меняется.
+settings-text-size-description = Текст беседы на экране сеанса. Поле ввода не меняется. Действует только на этом устройстве.
 settings-text-size-standard = { " " }(по умолчанию)
 settings-text-size-reset = Сбросить
 settings-text-size-smaller = Меньше
@@ -42,6 +47,10 @@ settings-sample-request = Кнопка входа иногда не нажима
 settings-sample-cause = Причина была в условии, которое отключает кнопку. Адрес почты с **пробелами** в начале или в конце считался неверным.
 settings-sample-trimmed = Теперь пробелы в начале и в конце адреса убираются до проверки
 settings-sample-tested = Добавлен тест для `LoginForm`
+
+## The 「i」 beside a title (src/ui/info_tip.rs), of the other screens too
+
+settings-about = Подробнее: { $title }
 
 ## 通知
 
@@ -56,13 +65,13 @@ settings-notifications-off = Выкл.
 settings-notifications-words = колокольчик уведомления на рабочем столе уведомлять на этом устройстве уведомления на главной готово ждёт вас готов к вводу ошибка
 
 settings-notify = Уведомлять на этом устройстве
-settings-notify-description = Пока Gasho работает, системные уведомления показывают только имя сеанса и вид уведомления, но не содержимое беседы. Пока Gasho на переднем плане, это устройство не получает уведомлений.
+settings-notify-description = Пока Gasho работает, системные уведомления показывают только имя сеанса и вид уведомления, но не содержимое беседы. Пока Gasho на переднем плане, это устройство не получает уведомлений. Действует только на этом устройстве.
 settings-notify-choose = Включите, чтобы выбрать, о чём уведомлять.
 settings-notify-not-saved = Не удалось сохранить настройки уведомлений. { $error }
 settings-notify-not-shown = Не удалось показать уведомление на этом устройстве: { $why }
 
 settings-home-notify = Уведомления на главной
-settings-home-notify-description = Виды уведомлений в списке на главной, в числе рядом с пунктом «Главная» и на колокольчиках в боковой панели и на вкладках. Одинаково на всех устройствах. Уведомления отключённых видов тоже сохраняются. Какие из них приходят на это устройство, определяет настройка «Уведомлять на этом устройстве».
+settings-home-notify-description = Виды уведомлений в списке на главной, в числе рядом с пунктом «Главная» и на колокольчиках в боковой панели и на вкладках. Уведомления отключённых видов тоже сохраняются. Какие из них приходят на это устройство, определяет настройка «Уведомлять на этом устройстве». Одинаково на всех устройствах.
 
 settings-notify-done = Готово
 settings-notify-done-note = Когда агент закончит ответ
@@ -82,13 +91,13 @@ settings-agent-words = агент по умолчанию модель Effort
 settings-qwen-words = агент по умолчанию модель Effort без размышлений
 
 settings-default-agent = Агент по умолчанию
-settings-default-agent-claude = «+» запускает Claude Code. Выключается, если сделать агентом по умолчанию другого.
-settings-default-agent-other = «+» запускает { $agent }, а на рабочем сервере, где { $agent } недоступен, — Claude Code. Выключите, чтобы вернуться к Claude Code.
+settings-default-agent-claude = «+» запускает Claude Code. Выключается, если сделать агентом по умолчанию другого. Одинаково на всех устройствах.
+settings-default-agent-other = «+» запускает { $agent }, а на рабочем сервере, где { $agent } недоступен, — Claude Code. Выключите, чтобы вернуться к Claude Code. Одинаково на всех устройствах.
 
-settings-claude-model-description = Модель для новых сеансов Claude Code, запущенных в приложении, плагином или через gasho-daemon session launch. После запуска модель сеанса можно сменить в поле ввода. Не действует, когда сеанс открывают снова или создают его форк.
-settings-claude-effort-description = Effort для новых сеансов Claude Code. Если у модели такого нет, сеанс запустится с ближайшим из доступных. Не действует, когда сеанс открывают снова или создают его форк.
-settings-agent-model-description = Модель и Effort для новых сеансов { $agent }, запущенных в приложении, плагином или через gasho-daemon session launch. Если модели или Effort нет в { $agent } на рабочем сервере, сеанс запустится без них, и об этом будет сообщение на экране. Не действует, когда сеанс открывают снова или создают его форк.
-settings-agent-model-description-near = Модель и Effort для новых сеансов { $agent }, запущенных в приложении, плагином или через gasho-daemon session launch. Если в { $agent } на рабочем сервере нет этой модели, сеанс запустится без неё. Если у модели нет такого Effort, используется ближайший. В обоих случаях об этом будет сообщение на экране. Не действует, когда сеанс открывают снова или создают его форк.
+settings-claude-model-description = Модель для новых сеансов Claude Code, запущенных в приложении, плагином или через gasho-daemon session launch. После запуска модель сеанса можно сменить в поле ввода. Не действует, когда сеанс открывают снова или создают его форк. Одинаково на всех устройствах.
+settings-claude-effort-description = Effort для новых сеансов Claude Code. Если у модели такого нет, сеанс запустится с ближайшим из доступных. Не действует, когда сеанс открывают снова или создают его форк. Одинаково на всех устройствах.
+settings-agent-model-description = Модель и Effort для новых сеансов { $agent }, запущенных в приложении, плагином или через gasho-daemon session launch. Если модели или Effort нет в { $agent } на рабочем сервере, сеанс запустится без них, и об этом будет сообщение на экране. Не действует, когда сеанс открывают снова или создают его форк. Одинаково на всех устройствах.
+settings-agent-model-description-near = Модель и Effort для новых сеансов { $agent }, запущенных в приложении, плагином или через gasho-daemon session launch. Если в { $agent } на рабочем сервере нет этой модели, сеанс запустится без неё. Если у модели нет такого Effort, используется ближайший. В обоих случаях об этом будет сообщение на экране. Не действует, когда сеанс открывают снова или создают его форк. Одинаково на всех устройствах.
 
 settings-model-own = Как настроено в { $agent } на рабочем сервере
 settings-model-not-listed = Нет в списке
@@ -129,8 +138,9 @@ settings-sidebar-value-items = { $count ->
    *[other] { $count } пунктов · скрыто: { $hidden }
 }
 settings-sidebar-words = разделы worktree свои статусы пункты боковой панели изменить порядок ещё инструменты вернуть исходный порядок
+
 settings-item-look = Вид пунктов боковой панели
-settings-item-look-description = Как показывать пункты в верхней части боковой панели, от «Главная» до «Настройки».
+settings-item-look-description = Как показывать пункты в верхней части боковой панели, от «Главная» до «Настройки». Действует только на этом устройстве.
 settings-item-look-names = С названиями
 settings-item-look-standard = (по умолчанию)
 settings-item-look-tiles = Только значки
@@ -138,7 +148,7 @@ settings-item-look-not-saved = Не удалось сохранить вид п�
 settings-item-look-words = вид пунктов боковой панели с названиями только значки плитки
 
 settings-items = Пункты боковой панели
-settings-items-description = Меняйте порядок перетаскиванием или кнопками ↑↓. Выключите пункт, добавленный плагином, чтобы скрыть его из боковой панели; его можно будет открыть через «Ещё инструменты» над пунктом «Настройки».
+settings-items-description = Меняйте порядок перетаскиванием или кнопками ↑↓. Выключите пункт, добавленный плагином, чтобы скрыть его из боковой панели; его можно будет открыть через «Ещё инструменты» над пунктом «Настройки». Одинаково на всех устройствах.
 settings-items-reset = Вернуть исходный порядок
 settings-items-drag = Перетащите, чтобы изменить порядок
 settings-items-show = Показывать «{ $item }» в боковой панели
@@ -156,14 +166,13 @@ settings-items-more-empty = Появляется, только если есть
 settings-items-last = Всегда в конце
 
 settings-headings = Разделы worktree
-settings-headings-description = Разделы для группировки worktree «Свои статусы» в боковой панели. Одинаково на всех устройствах.
+settings-headings-description = Разделы для группировки worktree «Свои статусы» в боковой панели. Чтобы увидеть их в этом порядке, откройте меню ▤ списка worktree в боковой панели и выберите группировку «Свои статусы». Перетащите worktree на раздел, чтобы поместить его туда. Worktree без раздела и те, чей раздел удалён, собраны в конце, в разделе «Другое». Разделы и worktree в них одинаковы на всех устройствах.
 settings-headings-count = { $count ->
     [one] { $count } раздел
     [few] { $count } раздела
     [many] { $count } разделов
    *[other] { $count } разделов
 }
-settings-headings-help = Чтобы увидеть разделы в этом порядке, откройте меню ▤ списка worktree в боковой панели и выберите группировку «Свои статусы». Перетащите worktree на раздел, чтобы поместить его туда. Worktree без раздела и те, чей раздел удалён, собраны в конце, в разделе «Другое». Разделы и worktree в них одинаковы на всех устройствах.
 settings-headings-none = Разделов пока нет. Все worktree собраны в разделе «Другое».
 settings-headings-add = Добавить раздел
 settings-headings-delete = Удалить
@@ -175,13 +184,11 @@ settings-move-down = Переместить вниз
 
 settings-plugins = Плагины
 settings-plugins-words = настройки плагинов
-settings-plugin-description = Настройки плагина.
 
 ## バージョン
 
 settings-versions = Версии
 settings-versions-words = версии gasho-hub gasho-daemon gasho-gpui API плагинов копировать обновить
-settings-versions-description = Версии Gasho, работающие сейчас. Сообщая о проблеме, скопируйте их все и вставьте в сообщение.
 settings-versions-hub = Сервер Gasho (gasho-hub)
 settings-versions-build = Сборка приложения
 settings-versions-plugin-api = API плагинов

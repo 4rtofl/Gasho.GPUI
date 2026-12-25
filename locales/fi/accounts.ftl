@@ -7,8 +7,6 @@
 ## The list (src/ui/accounts.rs, src/ui/accounts/unified.rs)
 
 accounts-title = Tilit
-accounts-note = Kunkin työpalvelimen tilit: Claude Code, Codex, Antigravity ja API-yhteydet.
-accounts-note-two-agents = Kunkin työpalvelimen Claude Code- ja Codex-tilit.
 accounts-no-machines = Ei vielä työpalvelimia.
 accounts-awaiting-machines = Odotetaan työpalvelinten luetteloa…
 accounts-no-agents = Claude Codea tai Codexia ei löytynyt.

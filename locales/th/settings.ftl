@@ -9,7 +9,6 @@
 settings-title = การตั้งค่า
 settings-none-found = ไม่มีการตั้งค่าที่ตรงกัน
 settings-agents-heading = ค่าเริ่มต้นของเซสชันใหม่
-settings-every-device = เหมือนกันทุกอุปกรณ์
 
 ## 一般
 
@@ -19,7 +18,7 @@ settings-general-value-off = ส่งด้วย Ctrl+Enter: ปิด
 settings-general-words = ส่งด้วย Ctrl+Enter ขึ้นบรรทัดใหม่ ส่งข้อความ Return
 
 settings-ctrl-enter-send = ส่งด้วย Ctrl+Enter
-settings-ctrl-enter-send-description = เมื่อเปิดตัวเลือกนี้ Enter จะขึ้นบรรทัดใหม่ในช่องข้อความ และ Ctrl+Enter (⌘+Enter ใน macOS) จะส่ง เมื่อปิดตัวเลือกนี้ Enter จะส่ง และ Shift+Enter จะขึ้นบรรทัดใหม่
+settings-ctrl-enter-send-description = เมื่อเปิดตัวเลือกนี้ Enter จะขึ้นบรรทัดใหม่ในช่องข้อความ และ Ctrl+Enter (⌘+Enter ใน macOS) จะส่ง เมื่อปิดตัวเลือกนี้ Enter จะส่ง และ Shift+Enter จะขึ้นบรรทัดใหม่ การตั้งค่านี้ใช้เฉพาะในอุปกรณ์นี้
 settings-ctrl-enter-send-not-saved = บันทึกวิธีส่งข้อความไม่ได้ { $error }
 
 ## 表示
@@ -27,10 +26,16 @@ settings-ctrl-enter-send-not-saved = บันทึกวิธีส่งข�
 settings-display = การแสดงผล
 settings-display-value = ตัวอักษรบทสนทนา { $size }px
 settings-display-words = ขนาดตัวอักษรของบทสนทนา ฟอนต์ ตัวอย่าง คืนค่าเริ่มต้น
-settings-this-device = เฉพาะอุปกรณ์นี้
+
+settings-theme = ธีม
+settings-theme-description = สีของทั้งหน้าจอ ถ้ายังไม่ได้เลือกธีม จะใช้สีของปลั๊กอินธีมที่เปิดใช้อยู่ การตั้งค่านี้ใช้เฉพาะในอุปกรณ์นี้
+settings-theme-gasho = Gasho (ค่าเริ่มต้น)
+settings-theme-not-saved = บันทึกธีมไม่ได้ { $error }
+settings-theme-plugin-note = เลือกธีมได้ที่ “การแสดงผล” ในการตั้งค่า
+settings-theme-words = ธีม สี ชุดสี โทนสี
 
 settings-text-size = ขนาดตัวอักษรของบทสนทนา
-settings-text-size-description = ตัวอักษรของบทสนทนาในหน้าเซสชัน ตัวอักษรในช่องข้อความจะไม่เปลี่ยน
+settings-text-size-description = ตัวอักษรของบทสนทนาในหน้าเซสชัน ตัวอักษรในช่องข้อความจะไม่เปลี่ยน การตั้งค่านี้ใช้เฉพาะในอุปกรณ์นี้
 settings-text-size-standard = { " " }(ค่าเริ่มต้น)
 settings-text-size-reset = คืนค่าเริ่มต้น
 settings-text-size-smaller = เล็กลง
@@ -43,6 +48,10 @@ settings-sample-cause = สาเหตุคือเงื่อนไขท�
 settings-sample-trimmed = แก้ให้ตัดช่องว่างหน้าและหลังอีเมลออก ก่อนตรวจสอบแล้ว
 settings-sample-tested = เพิ่มเทสต์ของ `LoginForm` 1 รายการแล้ว
 
+## The 「i」 beside a title (src/ui/info_tip.rs), of the other screens too
+
+settings-about = เกี่ยวกับ “{ $title }”
+
 ## 通知
 
 settings-notifications = การแจ้งเตือน
@@ -51,13 +60,13 @@ settings-notifications-off = ปิด
 settings-notifications-words = กระดิ่ง การแจ้งเตือนบนเดสก์ท็อป แจ้งเตือนในอุปกรณ์นี้ การแจ้งเตือนในหน้าแรก เสร็จแล้ว รอคุณตอบ พร้อมรับคำสั่ง ข้อผิดพลาด
 
 settings-notify = แจ้งเตือนในอุปกรณ์นี้
-settings-notify-description = ระหว่างที่ Gasho ทำงาน การแจ้งเตือนของระบบ จะแสดงเฉพาะชื่อเซสชัน และประเภทการแจ้งเตือน ไม่แสดงเนื้อหาในบทสนทนา ถ้าเปิด Gasho อยู่ด้านหน้า จะไม่แจ้งเตือนในอุปกรณ์นี้
+settings-notify-description = ระหว่างที่ Gasho ทำงาน การแจ้งเตือนของระบบ จะแสดงเฉพาะชื่อเซสชัน และประเภทการแจ้งเตือน ไม่แสดงเนื้อหาในบทสนทนา ถ้าเปิด Gasho อยู่ด้านหน้า จะไม่แจ้งเตือนในอุปกรณ์นี้ การตั้งค่านี้ใช้เฉพาะในอุปกรณ์นี้
 settings-notify-choose = เปิดเพื่อเลือกประเภทที่จะแจ้งเตือน
 settings-notify-not-saved = บันทึกการตั้งค่าการแจ้งเตือนไม่ได้ { $error }
 settings-notify-not-shown = แสดงการแจ้งเตือนในอุปกรณ์นี้ไม่ได้: { $why }
 
 settings-home-notify = การแจ้งเตือนในหน้าแรก
-settings-home-notify-description = ประเภทที่จะแสดง ในรายการแจ้งเตือนของหน้าแรก ในตัวเลขข้าง “หน้าแรก” และที่กระดิ่งในแถบข้างและแท็บ เหมือนกันทุกอุปกรณ์ การแจ้งเตือนประเภทที่ปิดไว้ จะยังเก็บอยู่ ส่วนการแจ้งเตือนที่ส่งถึงอุปกรณ์นี้ กำหนดได้ที่ “แจ้งเตือนในอุปกรณ์นี้”
+settings-home-notify-description = ประเภทที่จะแสดง ในรายการแจ้งเตือนของหน้าแรก ในตัวเลขข้าง “หน้าแรก” และที่กระดิ่งในแถบข้างและแท็บ การแจ้งเตือนประเภทที่ปิดไว้ จะยังเก็บอยู่ ส่วนการแจ้งเตือนที่ส่งถึงอุปกรณ์นี้ กำหนดได้ที่ “แจ้งเตือนในอุปกรณ์นี้” การตั้งค่านี้เหมือนกันทุกอุปกรณ์
 
 settings-notify-done = เสร็จแล้ว
 settings-notify-done-note = เมื่อเอเจนต์ตอบเสร็จ
@@ -77,13 +86,13 @@ settings-agent-words = เอเจนต์เริ่มต้น โมเ�
 settings-qwen-words = เอเจนต์เริ่มต้น โมเดล Effort ไม่คิด
 
 settings-default-agent = ตั้งเป็นเอเจนต์เริ่มต้น
-settings-default-agent-claude = “+” จะเริ่ม Claude Code ตัวเลือกนี้จะปิด เมื่อตั้งเอเจนต์อื่นเป็นค่าเริ่มต้น
-settings-default-agent-other = “+” จะเริ่ม { $agent } หรือเริ่ม Claude Code ในเครื่องรันงานที่ใช้ { $agent } ไม่ได้ ปิดตัวเลือกนี้เพื่อกลับไปใช้ Claude Code
+settings-default-agent-claude = “+” จะเริ่ม Claude Code ตัวเลือกนี้จะปิด เมื่อตั้งเอเจนต์อื่นเป็นค่าเริ่มต้น การตั้งค่านี้เหมือนกันทุกอุปกรณ์
+settings-default-agent-other = “+” จะเริ่ม { $agent } หรือเริ่ม Claude Code ในเครื่องรันงานที่ใช้ { $agent } ไม่ได้ ปิดตัวเลือกนี้เพื่อกลับไปใช้ Claude Code การตั้งค่านี้เหมือนกันทุกอุปกรณ์
 
-settings-claude-model-description = โมเดลของเซสชัน Claude Code ที่เริ่มใหม่ (จากหน้าจอ ปลั๊กอิน หรือ gasho-daemon session launch) หลังเริ่มแล้ว สลับโมเดลเฉพาะเซสชันนั้นได้ ในช่องข้อความ ไม่ใช้เมื่อเปิดเซสชันอีกครั้งหรือฟอร์ก
-settings-claude-effort-description = Effort ของเซสชัน Claude Code ที่เริ่มใหม่ ถ้าโมเดลไม่มี Effort นั้น จะเริ่มด้วยระดับใกล้เคียงที่โมเดลมี ไม่ใช้เมื่อเปิดเซสชันอีกครั้งหรือฟอร์ก
-settings-agent-model-description = โมเดลและ Effort ของเซสชัน { $agent } ที่เริ่มใหม่ (จากหน้าจอ ปลั๊กอิน หรือ gasho-daemon session launch) ถ้า { $agent } ในเครื่องรันงานไม่มีค่าใด จะเริ่มโดยไม่ใช้ค่านั้น และแจ้งในหน้าจอ ไม่ใช้เมื่อเปิดเซสชันอีกครั้งหรือฟอร์ก
-settings-agent-model-description-near = โมเดลและ Effort ของเซสชัน { $agent } ที่เริ่มใหม่ (จากหน้าจอ ปลั๊กอิน หรือ gasho-daemon session launch) ถ้า { $agent } ในเครื่องรันงานไม่มีโมเดลนั้น จะเริ่มโดยไม่ใช้โมเดลนั้น ถ้าโมเดลไม่มี Effort นั้น จะใช้ระดับที่ใกล้เคียง ทั้งสองกรณีจะแจ้งในหน้าจอ ไม่ใช้เมื่อเปิดเซสชันอีกครั้งหรือฟอร์ก
+settings-claude-model-description = โมเดลของเซสชัน Claude Code ที่เริ่มใหม่ (จากหน้าจอ ปลั๊กอิน หรือ gasho-daemon session launch) หลังเริ่มแล้ว สลับโมเดลเฉพาะเซสชันนั้นได้ ในช่องข้อความ ไม่ใช้เมื่อเปิดเซสชันอีกครั้งหรือฟอร์ก การตั้งค่านี้เหมือนกันทุกอุปกรณ์
+settings-claude-effort-description = Effort ของเซสชัน Claude Code ที่เริ่มใหม่ ถ้าโมเดลไม่มี Effort นั้น จะเริ่มด้วยระดับใกล้เคียงที่โมเดลมี ไม่ใช้เมื่อเปิดเซสชันอีกครั้งหรือฟอร์ก การตั้งค่านี้เหมือนกันทุกอุปกรณ์
+settings-agent-model-description = โมเดลและ Effort ของเซสชัน { $agent } ที่เริ่มใหม่ (จากหน้าจอ ปลั๊กอิน หรือ gasho-daemon session launch) ถ้า { $agent } ในเครื่องรันงานไม่มีค่าใด จะเริ่มโดยไม่ใช้ค่านั้น และแจ้งในหน้าจอ ไม่ใช้เมื่อเปิดเซสชันอีกครั้งหรือฟอร์ก การตั้งค่านี้เหมือนกันทุกอุปกรณ์
+settings-agent-model-description-near = โมเดลและ Effort ของเซสชัน { $agent } ที่เริ่มใหม่ (จากหน้าจอ ปลั๊กอิน หรือ gasho-daemon session launch) ถ้า { $agent } ในเครื่องรันงานไม่มีโมเดลนั้น จะเริ่มโดยไม่ใช้โมเดลนั้น ถ้าโมเดลไม่มี Effort นั้น จะใช้ระดับที่ใกล้เคียง ทั้งสองกรณีจะแจ้งในหน้าจอ ไม่ใช้เมื่อเปิดเซสชันอีกครั้งหรือฟอร์ก การตั้งค่านี้เหมือนกันทุกอุปกรณ์
 
 settings-model-own = ตามที่ตั้งไว้ใน { $agent } ของเครื่องรันงาน
 settings-model-not-listed = ไม่มีในรายการ
@@ -114,8 +123,9 @@ settings-sidebar-value-no-headings = ไม่มีหัวข้อ worktree
 settings-sidebar-value-headings = หัวข้อ worktree { $count } รายการ
 settings-sidebar-value-items = { $count } รายการ · ซ่อน { $hidden }
 settings-sidebar-words = หัวข้อ worktree สถานะที่กำหนดเอง รายการในแถบข้าง สลับลำดับ เครื่องมือเพิ่มเติม คืนลำดับเดิม
+
 settings-item-look = การแสดงรายการในแถบข้าง
-settings-item-look-description = วิธีแสดงรายการด้านบนของแถบข้าง ตั้งแต่ “หน้าแรก” ถึง “การตั้งค่า”
+settings-item-look-description = วิธีแสดงรายการด้านบนของแถบข้าง ตั้งแต่ “หน้าแรก” ถึง “การตั้งค่า” การตั้งค่านี้ใช้เฉพาะในอุปกรณ์นี้
 settings-item-look-names = แสดงชื่อด้วย
 settings-item-look-standard = (ค่าเริ่มต้น)
 settings-item-look-tiles = เฉพาะไอคอน
@@ -123,7 +133,7 @@ settings-item-look-not-saved = บันทึกการแสดงราย�
 settings-item-look-words = การแสดงรายการในแถบข้าง แสดงชื่อด้วย เฉพาะไอคอน ไทล์
 
 settings-items = รายการในแถบข้าง
-settings-items-description = ลากหรือใช้ ↑↓ เพื่อสลับลำดับ ปิดรายการที่ปลั๊กอินเพิ่มไว้ เพื่อซ่อนจากแถบข้าง แต่ยังเปิดได้จาก “เครื่องมือเพิ่มเติม” เหนือ “การตั้งค่า”
+settings-items-description = ลากหรือใช้ ↑↓ เพื่อสลับลำดับ ปิดรายการที่ปลั๊กอินเพิ่มไว้ เพื่อซ่อนจากแถบข้าง แต่ยังเปิดได้จาก “เครื่องมือเพิ่มเติม” เหนือ “การตั้งค่า” การตั้งค่านี้เหมือนกันทุกอุปกรณ์
 settings-items-reset = คืนลำดับเดิม
 settings-items-drag = ลากเพื่อสลับลำดับ
 settings-items-show = แสดง { $item } ในแถบข้าง
@@ -136,9 +146,8 @@ settings-items-more-empty = แสดงเฉพาะเมื่อมีร�
 settings-items-last = อยู่ท้ายสุดเสมอ
 
 settings-headings = หัวข้อ worktree
-settings-headings-description = หัวข้อที่ใช้เมื่อแถบข้างจัดกลุ่ม worktree ตาม “สถานะที่กำหนดเอง” เหมือนกันทุกอุปกรณ์
+settings-headings-description = หัวข้อที่ใช้เมื่อแถบข้างจัดกลุ่ม worktree ตาม “สถานะที่กำหนดเอง” หากต้องการดูหัวข้อตามลำดับนี้ ให้เปิดเมนู ▤ ของรายการ worktree ในแถบข้าง แล้วจัดกลุ่มตาม “สถานะที่กำหนดเอง” ลาก worktree ไปที่หัวข้อเพื่อจัดเข้าหัวข้อนั้น worktree ที่ไม่ได้อยู่ในหัวข้อใด และ worktree ของหัวข้อที่ลบไปแล้ว จะอยู่ใน “อื่นๆ” ท้ายสุด หัวข้อและ worktree ในหัวข้อเหมือนกันทุกอุปกรณ์
 settings-headings-count = { $count } หัวข้อ
-settings-headings-help = หากต้องการดูหัวข้อตามลำดับนี้ ให้เปิดเมนู ▤ ของรายการ worktree ในแถบข้าง แล้วจัดกลุ่มตาม “สถานะที่กำหนดเอง” ลาก worktree ไปที่หัวข้อเพื่อจัดเข้าหัวข้อนั้น worktree ที่ไม่ได้อยู่ในหัวข้อใด และ worktree ของหัวข้อที่ลบไปแล้ว จะอยู่ใน “อื่นๆ” ท้ายสุด หัวข้อและ worktree ในหัวข้อเหมือนกันทุกอุปกรณ์
 settings-headings-none = ยังไม่มีหัวข้อ worktree ทั้งหมดจะอยู่ใน “อื่นๆ”
 settings-headings-add = เพิ่มหัวข้อ
 settings-headings-delete = ลบ
@@ -150,13 +159,11 @@ settings-move-down = เลื่อนลง
 
 settings-plugins = ปลั๊กอิน
 settings-plugins-words = การตั้งค่าปลั๊กอิน
-settings-plugin-description = การตั้งค่าของปลั๊กอินนี้
 
 ## バージョン
 
 settings-versions = เวอร์ชัน
 settings-versions-words = เวอร์ชัน gasho-hub gasho-daemon gasho-gpui API ปลั๊กอิน คัดลอก อัปเดต
-settings-versions-description = เวอร์ชันของ Gasho ที่ใช้อยู่ตอนนี้ เมื่อแจ้งปัญหา ให้คัดลอกทั้งหมดแล้ววางไปด้วย
 settings-versions-hub = เซิร์ฟเวอร์ Gasho (gasho-hub)
 settings-versions-build = บิลด์ของแอป
 settings-versions-plugin-api = API ปลั๊กอิน

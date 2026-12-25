@@ -52,7 +52,7 @@ dialogs-repo-unregister-failed = 無法移除存放庫。
 
 ## Naming a worktree, and several at once
 
-dialogs-worktree-name-note = 側邊欄會以這個名稱取代分支名稱，所有裝置都會顯示相同的名稱。清除名稱後，會恢復顯示分支名稱。
+dialogs-worktree-name-note = 清除名稱後，會恢復顯示分支名稱。
 dialogs-worktree-name-clear = 清除名稱
 dialogs-worktree-names-title = 重新命名 { $count } 個 worktree
 dialogs-worktree-names-note = 將目前名稱（沒有名稱時則為分支名稱）中符合「尋找」的文字，全部換成「取代為」的文字。

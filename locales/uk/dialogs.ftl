@@ -67,7 +67,7 @@ dialogs-repo-unregister-failed = Не вдалося вилучити репоз
 
 ## Naming a worktree, and several at once
 
-dialogs-worktree-name-note = На бічній панелі всіх пристроїв буде ця назва замість гілки. Щоб знову показувати гілку, очистьте назву.
+dialogs-worktree-name-note = Щоб знову показувати гілку, очистьте назву.
 dialogs-worktree-name-clear = Очистити назву
 dialogs-worktree-names-title = Перейменувати { $count } worktree
 dialogs-worktree-names-note = Замінює шуканий текст усюди в поточних назвах (або в назві гілки, якщо власної назви немає).

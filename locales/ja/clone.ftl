@@ -7,10 +7,7 @@
 ## The form that starts a session
 
 clone-launch-title = 新しいセッションを起動する
-clone-launch-note = working server でセッションを起動します。Gasho から入力できます。
-# { $command }: claude --remote-control, in the font of code.
-clone-launch-note-claude = working server で { $command } を起動します。Gasho から入力でき、公式アプリからも操作できます。
-clone-launch-no-server = 起動できる working server がありません。接続していて、セッションの端末を作れる working server が必要です（gasho-daemon の doctor の「端末」）。
+clone-launch-no-server = 起動できる working server がありません。接続していて、セッションのターミナルを作れる working server が必要です（gasho-daemon の doctor の「端末」）。
 # Over the field that picks one.
 clone-launch-server = working server
 clone-launch-name = 名前（任意）
@@ -26,7 +23,7 @@ clone-launch-account-default = { $name }（既定）
 clone-launch-other-folder = ほかのフォルダーを入力する…
 clone-launch-folder-example = /home/rg/repos/…（絶対パス）
 clone-launch-folders-note = 一覧には、Claude Code が信頼しているフォルダーと、その親フォルダーが出ます。Claude Code がまだ信頼していないフォルダーで起動するときは、信頼するかを先に確かめます。
-clone-launch-folders-note-old = 一覧に出るのは、Claude Code がすでに信頼しているフォルダーです。ほかのフォルダーは、端末で一度 claude を起動して信頼してから使ってください。
+clone-launch-folders-note-old = 一覧に出るのは、Claude Code がすでに信頼しているフォルダーです。ほかのフォルダーは、ターミナルで一度 claude を起動して信頼してから使ってください。
 clone-launch-start = 起動する
 clone-launch-starting = 起動しています…（最大30秒）
 # With a warning under it, and the next as its button.

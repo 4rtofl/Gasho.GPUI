@@ -47,21 +47,21 @@ app-list-unread-first = Gasho সার্ভার (gasho-hub) থেকে আ
 app-list-unread-update = { $told } GPUI অ্যাপ ও Gasho সার্ভার সবচেয়ে নতুন ভার্সনে আপডেট করুন।
 app-list-unread = তালিকা পড়া যায়নি।
 
-## Over the page: a newer version of the app (src/ui/update_band.rs)
+## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
-app-update-available = { $app } { $version } পাওয়া যাচ্ছে।
-app-update-start = আপডেট করে আবার খুলুন
-app-update-by-hand = { $app } { $version } পাওয়া যাচ্ছে। এখান থেকে এটি আপডেট করা যায় না, তাই যেভাবে ইনস্টল করেছিলেন সেভাবেই আপডেট করুন।
-app-update-move-app = { $app } { $version } পাওয়া যাচ্ছে। এখান থেকে আপডেট করতে { $app }.app ফাইলটি Applications ফোল্ডারে সরিয়ে আবার খুলুন।
-app-update-downloading = ভার্সন { $version } ডাউনলোড হচ্ছে ({ $percent }%)
-app-update-checking = ভার্সন { $version } যাচাই করা হচ্ছে…
-app-update-ready = ভার্সন { $version } তৈরি। অ্যাপটি আবার খুললে, যে লেখা এখনও পাঠাননি ও ফাইলের যেসব পরিবর্তন সেভ করেননি, সেগুলো হারিয়ে যাবে।
+app-update-by-hand = { $version } পাওয়া যাচ্ছে। যেভাবে ইনস্টল করেছিলেন সেভাবেই আপডেট করুন।
+app-update-move-app = { $version } পাওয়া যাচ্ছে। এখান থেকে আপডেট করতে { $app }.app ফাইলটি Applications ফোল্ডারে সরিয়ে আবার খুলুন।
+app-update-downloading = { $version } ডাউনলোড হচ্ছে ({ $percent }%)
+app-update-checking = { $version } যাচাই করা হচ্ছে…
+app-update-ready = { $version } তৈরি। অ্যাপটি আবার খুললে, যে লেখা এখনও পাঠাননি তা হারিয়ে যাবে।
+app-update-ready-unsaved = { $version } তৈরি। অ্যাপটি আবার খুললে, যে লেখা এখনও পাঠাননি ও ফাইলের যেসব পরিবর্তন সেভ করেননি, সেগুলো হারিয়ে যাবে।
 app-update-leave = আবার খুলুন
-app-update-leaving = ভার্সন { $version } দিয়ে আবার খোলা হচ্ছে…
-app-update-failed = ভার্সন { $version }-এ আপডেট করা যায়নি। এখনকার ভার্সনটি ব্যবহার করে যেতে পারবেন। { $why }
+app-update-leaving = { $version } দিয়ে আবার খোলা হচ্ছে…
+app-update-failed = { $version }-এ আপডেট করা যায়নি। { $why }।
 app-update-again = আবার চেষ্টা করুন
-app-update-did-not-start = ভার্সন { $version } চালু হয়নি, তাই অ্যাপটি আগের ভার্সন { $this }-এ ফিরে গেছে।
-app-update-not-put = অ্যাপটি ভার্সন { $version } দিয়ে বদলানো যায়নি, তাই ভার্সন { $this } দিয়েই আবার খোলা হয়েছে।
+app-update-open-release = রিলিজ খুলুন
+app-update-did-not-start = { $version } চালু হয়নি, তাই অ্যাপটি { $this }-এ ফিরে গেছে।
+app-update-not-put = অ্যাপটি { $version } দিয়ে বদলানো যায়নি, তাই { $this } দিয়েই আবার খোলা হয়েছে।
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
 
@@ -138,9 +138,6 @@ app-register-folder-in-menu = ফিল্টার মেনুর “রিপ
 
 app-send-failed = পাঠানো যায়নি
 app-not-sent = পাঠানো যায়নি।
-app-sent-unknown-why = পাঠানো হয়েছে কি না জানা যাচ্ছে না। { $why }
-app-sent-unknown = Gasho সার্ভারের সঙ্গে সংযোগ বিচ্ছিন্ন হয়ে গেছে, তাই আপনার প্রম্পটটি হয়তো পাঠানো হয়নি। Claude কাজ করার সময় কোনো প্রম্পট পৌঁছালে, কাজ শেষ হওয়ার পর সেটি কথোপকথনে দেখা যায়। দেখা না গেলে প্রম্পটটি মেসেজ বক্সে ফিরিয়ে এনে আবার পাঠান।
-app-sent-unknown-unread = Gasho সার্ভারের সঙ্গে সংযোগ বিচ্ছিন্ন হয়ে গেছে, তাই আপনার প্রম্পটটি হয়তো পাঠানো হয়নি। Claude কাজ করার সময় কোনো প্রম্পট পৌঁছালে, কাজ শেষ হওয়ার পর সেটি কথোপকথনে দেখা যায়। সংযোগ না থাকার সময়ের কথোপকথন লোড করতে উপরে স্ক্রল করুন। সেখানেও না থাকলে প্রম্পটটি মেসেজ বক্সে ফিরিয়ে এনে আবার পাঠান।
 app-task-not-stopped = থামানো যায়নি।
 app-not-answered = উত্তর পাঠানো যায়নি।
 app-cancel-failed = বাতিল করা যায়নি।
@@ -220,6 +217,7 @@ app-settings-not-kept = সেটিংস সেভ করা যায়ন�
 ## Errors of gasho-hub's answers (src/hub.rs)
 
 app-hub-unauthorized = এই ডিভাইস নিবন্ধিত নয়।
+app-hub-shuts-out = Gasho সার্ভার এই ডিভাইসের নেটওয়ার্ক থেকে সংযোগের অনুমতি দেয় না। সার্ভারের সেটিংস (GASHO_ALLOW_NETS) দেখুন, অথবা https:// দিয়ে শুরু হওয়া URL ব্যবহার করুন।
 app-hub-too-old = এই gasho-hub খুব পুরোনো। এর প্রোটোকল { $protocol }, আর এই অ্যাপ { $from }–{ $to } নিয়ে কাজ করে।
 app-hub-too-new = এই GPUI অ্যাপ খুব পুরোনো। gasho-hub-এর প্রোটোকল { $protocol }, আর এই অ্যাপ { $from }–{ $to } নিয়ে কাজ করে।
 app-hub-url = URL-এর শুরুতে http:// বা https:// থাকতে হবে: { $url }

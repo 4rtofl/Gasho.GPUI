@@ -8,20 +8,16 @@
 
 composer-model-default-on = Standard ({ $model })
 composer-model-default-note = Claude Codes standardmodell (rekommenderas)
-composer-model-default-note-checked = Claude Codes standardmodell (rekommenderas, kontrollerades { $ago })
 composer-model-opus-note = För komplext arbete och vardagliga uppgifter
 composer-model-fable-note = För de svåraste problemen
 composer-model-sonnet-note = Effektiv för enkla uppgifter
 composer-model-haiku-note = Snabbast svar på korta frågor
 composer-model-now = Nuvarande modell
-composer-model-now-note = Modellen som sessionen använder nu
 composer-model-api-note = API-anslutningens modell (kan inte bytas)
 
 ## Other models, the effort level and the tools, over their buttons (src/ui/pickers.rs)
 
 composer-model-others = Andra modeller
-composer-now = Nu
-composer-tool-on-now = På just nu
 composer-switches-on-send = Byter när du skickar
 composer-switches-on-send-to = Byter till { $names } när du skickar
 composer-effort-low = Prioriterar snabbhet
@@ -32,8 +28,6 @@ composer-effort-max = Tänker så noggrant det går
 composer-effort-and-ultracode = Effort och Ultracode
 composer-tools-heading = Verktyg
 composer-tools-both = Ultracode och Fast
-composer-ultracode-note = Använder flera agenter för varje uppgift (bara i den här sessionen)
-composer-fast-note = Ger snabbare svar (bara i den här sessionen, förbrukar användningskrediter)
 
 ## The message box
 
@@ -55,17 +49,15 @@ composer-hint-send = { $keys } för att skicka
 composer-hint-run = { $keys } för att köra shell-kommandot
 composer-hint-break = { $keys } för ny rad
 composer-hint-not-started-here = Sessionen startades inte från Gasho, så du kan inte skicka till den
-composer-not-sent = Kunde inte skicka. Texten är tillbaka i meddelandefältet.
-composer-too-long = Meddelandet är för långt
+composer-too-long = Meddelandet är för långt. Det får innehålla högst 20{ "\u00A0" }000 tecken.
 composer-waiting-to-send = { $count ->
     [one] { $count } meddelande väntar. Det skickas när arbetet är klart.
    *[other] { $count } meddelanden väntar. De skickas i tur och ordning när arbetet är klart.
 }
-composer-question-not-arrived = Frågan har inte nått Gasho, så svara på den i terminalen eller den officiella appen. (Det händer när gasho-daemon startas om eller frågans tidsgräns går ut innan du svarar, eller när sessionen startades före en uppdatering.)
-composer-waiting-elsewhere = Väntar på dig. Svara i terminalen eller den officiella appen.
+composer-waiting-elsewhere = Du kan inte svara på det här från Gasho. Svara i terminalen eller den officiella appen.
+composer-unsent = Anslutningen bröts, så det är osäkert om din senaste prompt kom fram.
 composer-unsent-put-back = Lägg tillbaka i meddelandefältet
 composer-unsent-put-back-of = Lägg tillbaka i meddelandefältet ({ $count } kvar)
-composer-unsent-dismiss = Stäng
 
 ## Attachments (src/attachment.rs)
 
@@ -98,6 +90,7 @@ composer-waiting-sending = Skickar…
 composer-waiting-until-done = Skickas när arbetet är klart
 composer-waiting-until-done-turn = Skickas när arbetet är klart · blir omgång { $turn }
 composer-waiting-for-step = Kommer fram efter det aktuella steget · kan inte avbrytas
+composer-waiting-until-step = Kommer fram efter det aktuella steget
 composer-waiting-for-answer = Kommer fram när du har svarat på begäran
 composer-waiting-to-join = Läggs till i arbetet med föregående prompt
 
@@ -106,6 +99,7 @@ composer-waiting-to-join = Läggs till i arbetet med föregående prompt
 composer-schedule = Schemalägg ett meddelande
 composer-schedule-at = { $date } kl. { $hour }:{ $minute }
 composer-schedule-sends = Skickas den { $time }
+composer-schedule-sends-note = Skickas den { $time }, även om Gasho är stängt.
 composer-schedule-failed = Kunde inte skicka meddelandet den { $time }
 composer-schedule-change = Ändra
 composer-schedule-cancel = Avbryt
@@ -116,7 +110,6 @@ composer-schedule-not-kept = Kunde inte schemalägga meddelandet.
 composer-schedule-not-canceled = Kunde inte avbryta sändningen.
 composer-schedule-heading = Schemalägg ett meddelande
 composer-schedule-edit-heading = Ändra när meddelandet skickas
-composer-schedule-note = gasho-daemon skickar meddelandet till den här sessionen vid den tid du väljer, även om Gasho är stängt.
 composer-schedule-time = Tid
 composer-schedule-pick-later = Det går inte att välja en tid som har passerat.
 composer-schedule-confirm = Bekräfta

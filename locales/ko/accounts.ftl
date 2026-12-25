@@ -7,8 +7,6 @@
 ## The list (src/ui/accounts.rs, src/ui/accounts/unified.rs)
 
 accounts-title = 계정
-accounts-note = 작업 서버별 Claude Code, Codex, Antigravity, API 연결 계정입니다.
-accounts-note-two-agents = 작업 서버별 Claude Code와 Codex 계정입니다.
 accounts-no-machines = 아직 작업 서버가 없습니다.
 accounts-awaiting-machines = 작업 서버 목록을 기다리는 중…
 accounts-no-agents = Claude Code와 Codex를 찾지 못했습니다.

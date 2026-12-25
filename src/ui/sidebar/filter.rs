@@ -8,6 +8,7 @@
 //! rows scroll in a box of about eight rows, which shrinks first on a low window, while the parts under it show whole.
 //! Pressing outside it, or its button again, closes it.
 
+use crate::ui::touch::ScrollsDown as _;
 use std::collections::HashSet;
 
 use gasho_gpui::i18n;
@@ -27,7 +28,7 @@ use super::super::tab_stops::{KeyedExt, Stop, act};
 use super::super::theme::{
     FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_XL, SURFACE, SURFACE_RAISED, TwShadow, TwText, border,
 };
-use super::super::{Root, tooltip, trial};
+use super::super::{Root, tooltip, touch, trial};
 
 /// The room between the menu and its button, and between the menu and the window's edges (gasho-web's `GAP`, `EDGE`).
 const GAP: f32 = 4.;
@@ -211,7 +212,7 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
             .flex_shrink(1.)
             .min_h(px(BOX_MIN))
             .max_h(px(BOX_MAX))
-            .overflow_y_scroll()
+            .scroll_down()
             .children(filter.choices.iter().map(|choice| {
                 let checked = filter.narrowed.contains(&choice.key);
                 let name = div()
@@ -253,7 +254,7 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
         .max_h(px((filter.window_height - 2. * EDGE).max(BOX_MIN)))
         .flex()
         .flex_col()
-        .overflow_y_scroll()
+        .scroll_down()
         .p(px(6.))
         // The face draws the border: this keeps its place.
         .border_1()
@@ -305,16 +306,19 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
             .anchor(corner)
             .offset(offset)
             .snap_to_window_with_margin(px(EDGE))
-            .child(enter::panel(
-                "repo-filter-enter",
-                div().min_w(px(208.)).max_w(px(288.)).flex().flex_col(),
-                div()
-                    .rounded(px(RADIUS_XL))
-                    .border_1()
-                    .border_color(border())
-                    .bg(SURFACE())
-                    .shadow(TwShadow::Xl.layers()),
-                body,
+            .child(touch::fit(
+                enter::panel(
+                    "repo-filter-enter",
+                    div().min_w(px(208.)).max_w(px(288.)).flex().flex_col(),
+                    div()
+                        .rounded(px(RADIUS_XL))
+                        .border_1()
+                        .border_color(border())
+                        .bg(SURFACE())
+                        .shadow(TwShadow::Xl.layers()),
+                    body,
+                ),
+                EDGE,
             )),
     )
     .with_priority(1)

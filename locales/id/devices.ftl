@@ -12,6 +12,9 @@ devices-browsers = Browser
 devices-add-machine = Daftarkan server kerja
 devices-add-browser = Daftarkan browser
 devices-shown-once-connected = Ditampilkan setelah terhubung ke server Gasho.
+devices-gone = Perangkat tidak ditemukan. Pendaftarannya mungkin sudah dibatalkan di halaman lain.
+devices-this-app = Aplikasi ini
+devices-reload = Muat ulang daftar
 devices-no-machines = Belum ada server kerja
 devices-no-senju = Belum ada Senju
 
@@ -39,6 +42,7 @@ devices-db-failing-note = Selama itu, peristiwa, notifikasi, dan tindakan tidak 
 devices-checking = Memeriksa versi terbaru
 devices-update-out = { $version } tersedia
 devices-can-update = Siap diperbarui: { $names }
+devices-can-update-app = Siap diperbarui: { $app }
 devices-update-by-command = Perbarui dengan perintah langsung di mesinnya: { $names }
 devices-machine-count = { $count } server kerja
 devices-updated-to = Diperbarui ke { $version }
@@ -104,6 +108,7 @@ devices-update-machine-title = Perbarui gasho-daemon di “{ $name }” ke { $ve
 devices-revert-machine-title = Kembalikan gasho-daemon di “{ $name }” ke { $version }?
 devices-update-hub-title = Perbarui server Gasho ke { $version }?
 devices-revert-hub-title = Kembalikan server Gasho ke { $version }?
+devices-update-app-title = Perbarui aplikasi GPUI ke { $version }?
 devices-update-all-title = Perbarui { $count } item?
 devices-update-all-title-to = Perbarui { $count } item ke { $version }?
 devices-update-run = Perbarui
@@ -118,12 +123,9 @@ devices-machine-goes-back = Jika versi baru tidak berjalan dengan baik (berhenti
 devices-inputs-wait = { $count } prompt sedang menunggu dikirim. Peralihan dilakukan setelah semuanya terkirim. Jika setelah 5 menit masih ada yang menunggu, pembaruan dibatalkan.
 devices-inputs-wait-one = { $count } prompt sedang menunggu dikirim. Peralihan dilakukan setelah semuanya terkirim. Jika setelah 5 menit masih ada yang menunggu, pembaruan server kerja ini dibatalkan.
 devices-requests-wait = { $count } permintaan izin sedang menunggu. Setelah dimulai ulang, Anda tidak dapat menjawabnya dari Gasho, jadi jawablah di terminal atau aplikasi resmi.
-devices-hub-switches = Beralih ke { $version } yang sudah terinstal, lalu memulai ulang server Gasho.
-devices-hub-installs = Menginstal { $version }, memeriksa apakah versi itu dapat dijalankan dan membuka database (salinannya), lalu beralih ke versi itu dan memulai ulang server Gasho. Jika tidak berhasil, tidak ada yang diubah.
-devices-hub-drains = Sebelum dimulai ulang, server Gasho menunggu perintah yang sedang diproses selesai (mengirim ke sesi, memulai sesi, menambahkan plugin, dan sebagainya). Selama itu server tidak menerima perintah baru, dan pembaruan dibatalkan jika perintah belum selesai setelah 2 menit.
-devices-hub-restart = Selama dimulai ulang (beberapa detik), Anda tidak dapat terhubung ke Gasho. Sesi tetap berjalan di server kerja.
-devices-hub-goes-back = Jika versi baru tidak berjalan dengan baik (berhenti dalam 1 menit), versi sebelumnya dikembalikan secara otomatis.
-devices-hub-reloads = Halaman yang terbuka dimuat ulang ke tampilan baru setelah terhubung lagi. Halaman dengan tulisan yang belum dikirim di kotak pesan bertanya dahulu sebelum dimuat ulang.
+devices-hub-restart = Selama dimulai ulang (beberapa detik), Anda tidak dapat terhubung ke Gasho. Sesi tetap berjalan.
+devices-goes-back = Jika tidak berjalan dengan baik, versi sebelumnya dikembalikan secara otomatis.
+devices-app-installs = Mengunduh dan memeriksa versi baru, lalu membuka kembali aplikasi.
 devices-update-all-note = Pembaruan dilakukan berurutan dari atas ke bawah. Sesi tidak berhenti. Jika Anda meninggalkan halaman ini, sisanya tidak diperbarui.
 
 ## Why an update did not go
@@ -137,8 +139,6 @@ devices-gave-up = Pembaruan ke { $version } belum selesai setelah 10 menit, jadi
 
 ## The dialogs that rename a device and take its registration back
 
-devices-rename-machine-note = Mengubah nama yang muncul di daftar perangkat dan bar samping. Nama yang sama muncul di semua perangkat.
-devices-rename-note = Mengubah nama yang muncul di daftar perangkat. Nama yang sama muncul di semua perangkat.
 devices-unregistering = Membatalkan pendaftaran…
 devices-unregister-this-title = Batalkan pendaftaran perangkat ini?
 devices-unregister-this-note = Ini perangkat yang sedang Anda gunakan (“{ $name }”). Jika pendaftarannya dibatalkan, Anda kembali ke halaman pendaftaran dan tidak dapat menggunakan Gasho di sini sampai mendaftar lagi.

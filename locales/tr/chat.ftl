@@ -44,7 +44,8 @@ chat-keep-session = Oturumu listeye kaydet
 ## Why no chat can be started
 
 chat-server-outdated = { $server } üzerindeki gasho-daemon sohbet başlatamıyor. gasho-daemon’u güncelleyin.
-chat-server-part-stopped = Just Chat’in daemon bölümü { $server } üzerinde çalışmıyor.
+chat-server-part-stopped = { $server } üzerinde Just Chat çalışmıyor.
+chat-open-plugins = Eklentiler ekranını aç
 chat-server-cannot = Bu iş sunucusunda sohbet başlatılamaz.
 chat-no-server = Sohbet başlatabilecek iş sunucusu yok. Sohbetleri destekleyen bir gasho-daemon sürümüne güncelleyin.
 chat-daemon-cannot = Bu gasho-daemon sohbet başlatamıyor.

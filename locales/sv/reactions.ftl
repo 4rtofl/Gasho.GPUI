@@ -37,7 +37,7 @@ reactions-not-found = Denna Reaction hittades inte. Den har raderats, eller så 
 reactions-chat-preparing = Förbereder konversationen…
 reactions-chat-failed = Kunde inte förbereda konversationen.
 reactions-offline = { $server } är offline. Du kan fortsätta konversationen där du slutade när den är ansluten igen.
-reactions-intro-draft = Bestäm i den här konversationen vad som ska göras och när. Skriv till exempel ”När en granskning begär ändringar i en PR i 4rtofl/Gasho.Epic, kör /auto-review-triage i dess worktree.”
+reactions-intro-draft = Bestäm i den här konversationen vad som ska göras och när. Skriv till exempel ”När en PR har granskats, gå till dess worktree och åtgärda det som påpekas.”
 reactions-intro = I den här konversationen kan du ändra händelse, villkor och prompt, eller pausa. Resultatet av varje körning publiceras här.
 reactions-pause = Pausa
 reactions-resume = Återuppta
@@ -51,8 +51,7 @@ reactions-delete-note = Konversationen raderas också.
 
 ## Its dialog
 
-reactions-new-note = Välj emoji och namn som ska visas i sidofältet och listan. När den har skapats bestämmer du i dess konversation vad den ska göra och när.
-reactions-edit-note = Ändra emoji och namn som visas i sidofältet och listan.
+reactions-new-note = När den har skapats bestämmer du i dess konversation vad den ska göra och när.
 reactions-emoji = Emoji för ikonen
 reactions-no-emoji = Ingen emoji (namnets initial)
 reactions-create = Skapa

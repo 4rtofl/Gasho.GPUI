@@ -87,6 +87,7 @@ sidebar-launch-failed = Tidak dapat memulakan sesi.
 
 sidebar-state-resuming = Meneruskan
 sidebar-state-waiting = Menunggu
+sidebar-state-failed = Ralat
 
 ## Why a worktree cannot be named so, or deleted, or a repository removed (src/worktree.rs)
 

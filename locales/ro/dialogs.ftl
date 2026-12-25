@@ -68,7 +68,7 @@ dialogs-repo-unregister-failed = Nu s-a putut elimina depozitul.
 
 ## Naming a worktree, and several at once
 
-dialogs-worktree-name-note = Bara laterală afișează acest nume în locul ramurii, pe toate dispozitivele. Ștergeți numele pentru a reveni la ramură.
+dialogs-worktree-name-note = Ștergeți numele pentru a reveni la ramură.
 dialogs-worktree-name-clear = Șterge numele
 dialogs-worktree-names-title = { $count ->
     [one] Redenumește { $count } worktree

@@ -37,7 +37,7 @@ reactions-not-found = Deze Reaction is niet te vinden. De Reaction is verwijderd
 reactions-chat-preparing = Het gesprek wordt voorbereid…
 reactions-chat-failed = Kon het gesprek niet voorbereiden.
 reactions-offline = { $server } is offline. Zodra de verbinding er weer is, kun je het gesprek voortzetten.
-reactions-intro-draft = Bepaal in dit gesprek wat de Reaction doet en wanneer. Schrijf bijvoorbeeld “Als een review wijzigingen vraagt in een PR in 4rtofl/Gasho.Epic, voer dan /auto-review-triage uit in de worktree ervan.”
+reactions-intro-draft = Bepaal in dit gesprek wat de Reaction doet en wanneer. Schrijf bijvoorbeeld “Als een PR een review krijgt, los de genoemde punten dan op in de worktree ervan.”
 reactions-intro = In dit gesprek kun je de gebeurtenis, de voorwaarden en de prompt wijzigen of de Reaction pauzeren. Elke keer dat de Reaction wordt uitgevoerd, verschijnt het resultaat hier.
 reactions-pause = Pauzeren
 reactions-resume = Hervatten
@@ -51,8 +51,7 @@ reactions-delete-note = Verwijdert ook het gesprek.
 
 ## Its dialog
 
-reactions-new-note = Kies de emoji en naam voor de zijbalk en de lijst. Als de Reaction is gemaakt, bepaal je in het gesprek ervan wat er gebeurt en wanneer.
-reactions-edit-note = Wijzig de emoji en naam die in de zijbalk en de lijst staan.
+reactions-new-note = Als de Reaction is gemaakt, bepaal je in het gesprek ervan wat er gebeurt en wanneer.
 reactions-emoji = Emoji als pictogram
 reactions-no-emoji = Geen emoji (de initialen van de naam)
 reactions-create = Maken

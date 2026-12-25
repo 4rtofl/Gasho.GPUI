@@ -113,6 +113,8 @@ pub enum Error {
     Protocol(ProtocolMismatch),
     /// Nothing answered at the URL.
     Unreachable,
+    /// gasho-hub answered 404: it has no device of the id asked for. What it says is of it.
+    NotFound(String),
     /// gasho-hub did not register this device: its URL is right, and what it says is of the code or the name.
     Refused(String),
     Other(String),
@@ -130,7 +132,7 @@ impl fmt::Display for Error {
             Error::Unauthorized => f.write_str(&i18n::text("app-hub-unauthorized")),
             Error::Protocol(mismatch) => mismatch.fmt(f),
             Error::Unreachable => f.write_str(&i18n::text("app-hub-unreachable")),
-            Error::Refused(message) | Error::Other(message) => f.write_str(message),
+            Error::NotFound(message) | Error::Refused(message) | Error::Other(message) => f.write_str(message),
         }
     }
 }
@@ -417,6 +419,16 @@ async fn check_health_by(agent: &Agent, url: &str, lead: Lead) -> Result<(), Err
     Ok(())
 }
 
+/// Whether the gasho-hub at `url` allows no connection from this device's network: it answers all that an address asks
+/// which its `GASHO_ALLOW_NETS` does not have with 403 and "forbidden", not in JSON.
+pub async fn shuts_out(agent: &Agent, url: &str) -> bool {
+    let Ok(url) = normalize_url(url) else { return false };
+    let Ok(mut response) = agent.get(format!("{url}/api/health")).call().await else {
+        return false;
+    };
+    response.status() == 403 && read_body(&mut response).is_ok_and(|body| body.trim() == "forbidden")
+}
+
 async fn well_known(agent: &Agent, url: &str, lead: Lead) -> Result<String, Error> {
     let mut response = lead
         .get(agent, &format!("{url}{WELL_KNOWN_PATH}"))
@@ -613,8 +625,12 @@ pub async fn revoke_device(agent: &Agent, server: &str, device: &Device, id: &st
 
 fn device_response(response: Result<Response, SendError>, expected: u16) -> Result<Response, Error> {
     let mut response = response.map_err(|_| Error::Unreachable)?;
-    if response.status() != expected {
-        return Err(status_error(&mut response));
+    let status = response.status();
+    if status != expected {
+        return Err(match status_error(&mut response) {
+            Error::Other(message) if status == 404 => Error::NotFound(message),
+            error => error,
+        });
     }
     Ok(response)
 }

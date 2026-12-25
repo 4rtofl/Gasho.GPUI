@@ -7,7 +7,7 @@
 ## The card in 設定 › 表示
 
 language = ভাষা
-language-description = Gasho-র স্ক্রিনের ভাষা। কথোপকথনের লেখা যেমন আছে তেমনই থাকে।
+language-description = Gasho-র স্ক্রিনের ভাষা। কথোপকথনের লেখা যেমন আছে তেমনই থাকে। এই সেটিংস শুধু এই ডিভাইসের জন্য।
 language-search = ভাষা খুঁজুন
 language-none-found = কোনো ভাষা পাওয়া যায়নি
 language-of-os = সিস্টেমের সেটিং অনুযায়ী

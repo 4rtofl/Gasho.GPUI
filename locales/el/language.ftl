@@ -7,7 +7,7 @@
 ## The card in 設定 › 表示
 
 language = Γλώσσα
-language-description = Η γλώσσα στις οθόνες του Gasho. Το περιεχόμενο των συνομιλιών δεν αλλάζει.
+language-description = Η γλώσσα στις οθόνες του Gasho. Το περιεχόμενο των συνομιλιών δεν αλλάζει. Ισχύει μόνο σε αυτή τη συσκευή.
 language-search = Αναζήτηση γλωσσών
 language-none-found = Δεν βρέθηκαν γλώσσες
 language-of-os = Όπως στο σύστημα

@@ -8,7 +8,7 @@
 
 use std::borrow::Cow;
 
-use crate::i18n::{self, number_units, plain};
+use crate::i18n::{self, grouped, number_units, plain};
 use crate::state::{CODEX, MachineHookEvent, MachineInfo, MachineMemory, SessionInfo, SessionStatus, TokenUsage};
 use crate::worktree::{basename, shown_status};
 
@@ -321,11 +321,6 @@ pub fn compact(n: u64) -> String {
     i18n::in_units(number, &units[at])
 }
 
-/// 1847 → "1,847", as the language the screens are in writes it.
-pub fn grouped(n: u64) -> String {
-    i18n::in_use().grouped(n)
-}
-
 /// A share in percent with one decimal; one too small for that is not shown as 0.
 pub fn share(part: u64, whole: u64) -> String {
     let pct = if whole > 0 {
@@ -428,16 +423,6 @@ pub fn waiting_label(waiting_for: Option<&str>) -> Option<String> {
         "input needed" => Some(i18n::text("home-needs-answer").into()),
         other => Some(other.into()),
     }
-}
-
-/// What a session waits for, on its card.
-pub fn waiting_text(s: &SessionInfo) -> String {
-    match s.permission_requests.last().map(|r| r.tool_name.as_str()) {
-        Some("AskUserQuestion") => return i18n::text("home-waits-for-answer").into(),
-        Some("ExitPlanMode") => return i18n::text("home-waits-for-plan").into(),
-        _ => {}
-    }
-    waiting_label(s.waiting_for.as_deref()).unwrap_or_else(|| i18n::text("home-waits").into())
 }
 
 /// The operations the home screen lists, by the event gasho-hub records, with the icon each shows.

@@ -44,7 +44,8 @@ chat-keep-session = Αποθήκευση της συνεδρίας στη λίσ
 ## Why no chat can be started
 
 chat-server-outdated = Το gasho-daemon στον { $server } δεν μπορεί να ξεκινήσει συζητήσεις. Ενημερώστε το gasho-daemon.
-chat-server-part-stopped = Το τμήμα daemon του Just Chat δεν εκτελείται στον { $server }.
+chat-server-part-stopped = Το Just Chat δεν εκτελείται στον { $server }.
+chat-open-plugins = Άνοιγμα οθόνης «Πρόσθετα»
 chat-server-cannot = Δεν είναι δυνατή η έναρξη συζητήσεων σε αυτόν τον διακομιστή εργασίας.
 chat-no-server = Κανένας διακομιστής εργασίας δεν μπορεί να ξεκινήσει συζήτηση. Ενημερώστε το gasho-daemon σε έκδοση που υποστηρίζει συζητήσεις.
 chat-daemon-cannot = Αυτό το gasho-daemon δεν μπορεί να ξεκινήσει συζητήσεις.

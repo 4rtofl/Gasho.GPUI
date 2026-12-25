@@ -12,6 +12,9 @@ devices-browsers = ब्राउज़र
 devices-add-machine = वर्किंग सर्वर रजिस्टर करें
 devices-add-browser = ब्राउज़र रजिस्टर करें
 devices-shown-once-connected = Gasho सर्वर से कनेक्ट होने पर दिखेगा।
+devices-gone = डिवाइस नहीं मिला। हो सकता है कि किसी और स्क्रीन से इसका रजिस्ट्रेशन हटा दिया गया हो।
+devices-this-app = यह ऐप
+devices-reload = सूची फिर से लोड करें
 devices-no-machines = अभी कोई वर्किंग सर्वर नहीं है
 devices-no-senju = अभी कोई Senju नहीं है
 
@@ -42,6 +45,7 @@ devices-db-failing-note = इस दौरान इवेंट, नोटि�
 devices-checking = सबसे नए वर्शन की जाँच हो रही है
 devices-update-out = { $version } उपलब्ध है
 devices-can-update = अपडेट के लिए तैयार: { $names }
+devices-can-update-app = अपडेट के लिए तैयार: { $app }
 devices-update-by-command = इन्हें उसी मशीन पर कमांड चलाकर अपडेट करें: { $names }
 devices-machine-count = { $count } वर्किंग सर्वर
 devices-updated-to = { $version } पर अपडेट हो गया
@@ -107,6 +111,7 @@ devices-update-machine-title = “{ $name }” पर gasho-daemon को { $ver
 devices-revert-machine-title = “{ $name }” पर gasho-daemon के वर्शन { $version } पर वापस जाएँ?
 devices-update-hub-title = Gasho सर्वर को { $version } पर अपडेट करें?
 devices-revert-hub-title = Gasho सर्वर के वर्शन { $version } पर वापस जाएँ?
+devices-update-app-title = GPUI ऐप को { $version } पर अपडेट करें?
 devices-update-all-title = { $count } आइटम अपडेट करें?
 devices-update-all-title-to = { $count } आइटम { $version } पर अपडेट करें?
 devices-update-run = अपडेट करें
@@ -130,12 +135,9 @@ devices-requests-wait = { $count ->
     [one] अनुमति के { $count } अनुरोध को जवाब का इंतज़ार है। रीस्टार्ट के बाद Gasho से उसका जवाब नहीं दिया जा सकेगा, इसलिए टर्मिनल या आधिकारिक ऐप में जवाब दें।
    *[other] अनुमति के { $count } अनुरोधों को जवाब का इंतज़ार है। रीस्टार्ट के बाद Gasho से उनका जवाब नहीं दिया जा सकेगा, इसलिए टर्मिनल या आधिकारिक ऐप में जवाब दें।
 }
-devices-hub-switches = पहले से इंस्टॉल { $version } पर स्विच करके Gasho सर्वर को रीस्टार्ट किया जाता है।
-devices-hub-installs = { $version } इंस्टॉल करके जाँचा जाता है कि वह शुरू हो सकता है और डेटाबेस (की कॉपी) खोल सकता है या नहीं। फिर उस पर स्विच करके Gasho सर्वर को रीस्टार्ट किया जाता है। ऐसा न हो पाने पर कुछ भी नहीं बदला जाता।
-devices-hub-drains = रीस्टार्ट से पहले, चल रहे कमांड पूरे होने का इंतज़ार किया जाता है (सेशन में भेजना, सेशन शुरू करना, प्लगइन जोड़ना वगैरह)। इस दौरान नए कमांड नहीं लिए जाते और 2 मिनट बाद भी काम पूरा न होने पर अपडेट रद्द हो जाता है।
-devices-hub-restart = रीस्टार्ट के दौरान (कुछ सेकंड) Gasho से कनेक्ट नहीं किया जा सकता। सेशन वर्किंग सर्वर पर चलते रहते हैं।
-devices-hub-goes-back = अगर नया वर्शन ठीक से शुरू नहीं होता (1 मिनट के अंदर रुक जाता है), तो पिछला वर्शन अपने-आप वापस आ जाता है।
-devices-hub-reloads = खुले हुए पेज फिर से कनेक्ट होने पर नई स्क्रीन के साथ दोबारा लोड होते हैं। अगर किसी पेज के मैसेज बॉक्स में ऐसा कुछ लिखा है जो भेजा नहीं गया, तो वह लोड होने से पहले पूछता है।
+devices-hub-restart = रीस्टार्ट के दौरान (कुछ सेकंड) Gasho से कनेक्ट नहीं किया जा सकता। सेशन चलते रहते हैं।
+devices-goes-back = ठीक से शुरू न होने पर पिछला वर्शन अपने-आप वापस आ जाता है।
+devices-app-installs = डाउनलोड और जाँच के बाद ऐप फिर से खुलता है।
 devices-update-all-note = अपडेट ऊपर से नीचे के क्रम में होते हैं। सेशन नहीं रुकते। यह स्क्रीन छोड़ने पर बाकी अपडेट नहीं होते।
 
 ## Why an update did not go
@@ -149,8 +151,6 @@ devices-gave-up = { $version } पर अपडेट 10 मिनट बाद 
 
 ## The dialogs that rename a device and take its registration back
 
-devices-rename-machine-note = डिवाइस की सूची और साइडबार में दिखने वाला नाम बदलता है। हर डिवाइस पर यही नाम दिखता है।
-devices-rename-note = डिवाइस की सूची में दिखने वाला नाम बदलता है। हर डिवाइस पर यही नाम दिखता है।
 devices-unregistering = रजिस्ट्रेशन हटाया जा रहा है…
 devices-unregister-this-title = इस डिवाइस का रजिस्ट्रेशन हटाएँ?
 devices-unregister-this-note = आप अभी इसी डिवाइस (“{ $name }”) का इस्तेमाल कर रहे हैं। रजिस्ट्रेशन हटाने पर आप वापस रजिस्ट्रेशन स्क्रीन पर पहुँच जाएँगे और फिर से रजिस्टर करने तक यहाँ Gasho इस्तेमाल नहीं कर पाएँगे।

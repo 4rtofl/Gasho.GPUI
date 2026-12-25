@@ -58,7 +58,7 @@ dialogs-repo-unregister-failed = रिपॉज़िटरी नहीं ह
 
 ## Naming a worktree, and several at once
 
-dialogs-worktree-name-note = हर डिवाइस के साइडबार में ब्रांच की जगह यह नाम दिखता है। फिर से ब्रांच दिखाने के लिए नाम हटा दें।
+dialogs-worktree-name-note = फिर से ब्रांच दिखाने के लिए नाम हटा दें।
 dialogs-worktree-name-clear = नाम हटाएँ
 dialogs-worktree-names-title = { $count ->
     [one] { $count } worktree का नाम बदलें

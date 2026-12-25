@@ -55,26 +55,25 @@ app-list-unread-update = { $told }GPUI アプリと Gasho サーバーを、最�
 # In place of the list.
 app-list-unread = 一覧を読めませんでした。
 
-## Over the page: a newer version of the app (src/ui/update_band.rs)
+## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
-# { $app }: Gasho or Gasho Canary. Drawn with the button app-update-start.
-app-update-available = { $app } のバージョン { $version } が出ています。
-app-update-start = 更新して開き直す
-# In place of the two above, where the app can't replace itself: as it was installed by a package manager, for one.
-app-update-by-hand = { $app } のバージョン { $version } が出ています。ここからは更新できないので、入れたときと同じ方法で上げてください。
-app-update-move-app = { $app } のバージョン { $version } が出ています。{ $app }.app をアプリケーションフォルダに移して開き直すと、ここから更新できます。
-app-update-downloading = バージョン { $version } をダウンロードしています（{ $percent }%）
-app-update-checking = バージョン { $version } を確かめています…
+# Where the app can't replace itself: as it was installed by a package manager, for one.
+app-update-by-hand = { $version } が出ています。入れたときと同じ方法で上げてください。
+app-update-move-app = { $version } が出ています。{ $app }.app をアプリケーションフォルダに移して開き直すと、ここから更新できます。
+app-update-downloading = { $version } をダウンロードしています（{ $percent }%）
+app-update-checking = { $version } を確かめています…
 # Drawn with the button app-update-leave.
-app-update-ready = バージョン { $version } の準備ができました。開き直すと、書きかけの文と、保存していないファイルの変更は消えます。
+app-update-ready = { $version } の準備ができました。開き直すと、書きかけの文は消えます。
+app-update-ready-unsaved = { $version } の準備ができました。開き直すと、書きかけの文と、保存していないファイルの変更は消えます。
 app-update-leave = 開き直す
-app-update-leaving = バージョン { $version } で開き直します…
+app-update-leaving = { $version } で開き直します…
 # { $why }: one of the errors of the app's own updates, below. Drawn with the button app-update-again.
-app-update-failed = バージョン { $version } に更新できませんでした。今のバージョンのまま使えます。{ $why }
+app-update-failed = { $version } に更新できませんでした。{ $why }。
 app-update-again = もう一度
+app-update-open-release = リリースを開く
 # Once the app is open again. { $version }: the one that did not go through. { $this }: the one that is open.
-app-update-did-not-start = バージョン { $version } が起動しなかったので、前のバージョン { $this } に戻しました。
-app-update-not-put = バージョン { $version } に置き換えられなかったので、{ $this } のまま開き直しました。
+app-update-did-not-start = { $version } が起動しなかったので、{ $this } に戻しました。
+app-update-not-put = { $version } に置き換えられなかったので、{ $this } のまま開き直しました。
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
 
@@ -164,11 +163,6 @@ app-register-folder-in-menu = 絞り込みのメニューの「リポジトリ�
 
 app-send-failed = 送信できませんでした
 app-not-sent = 送れませんでした。
-# { $why }: common-result-lost.
-app-sent-unknown-why = 送れたかが分かりません：{ $why }
-# Over the message box, for a prompt sent as the connection was lost.
-app-sent-unknown = Gasho サーバーとの接続が切れたので、送れたか分かりません。Claude の作業中に届いた指示は、作業が終わってから会話に出ます。出なければ、入力欄に戻して、もう一度送ってください。
-app-sent-unknown-unread = Gasho サーバーとの接続が切れたので、送れたか分かりません。Claude の作業中に届いた指示は、作業が終わってから会話に出ます。切れているあいだに進んだ会話は、上に遡ると読み込みます。そこにも出ていなければ、入力欄に戻して、もう一度送ってください。
 app-task-not-stopped = 止められませんでした。
 app-not-answered = 答えられませんでした。
 app-cancel-failed = 取り消せませんでした。
@@ -234,7 +228,7 @@ app-ref-comments = コメント { $count }
 app-ref-closed-on = { $date } に閉じた
 app-ref-missing = #{ $number } は見つかりません
 app-ref-failed = GitHub から取れませんでした
-app-ref-gh-logged-out = この機械の gh がログインしていません。端末で gh auth login を流すと出ます。
+app-ref-gh-logged-out = この機械の gh がログインしていません。ターミナルで gh auth login を流すと出ます。
 app-ref-rate-limit = API の上限に当たりました。しばらくすると出ます。
 app-ref-gh-missing = この機械に gh が入っていません。
 
@@ -258,6 +252,7 @@ app-settings-not-kept = 設定を保存できませんでした。{ $why }
 ## Errors of gasho-hub's answers (src/hub.rs)
 
 app-hub-unauthorized = この端末は登録されていません。
+app-hub-shuts-out = この端末のネットワークからの接続を、Gasho サーバーが許していません。サーバーの設定（GASHO_ALLOW_NETS）を確かめるか、https:// の URL を使ってください。
 app-hub-too-old = 接続先の gasho-hub が古すぎます。 接続先の protocol は { $protocol }、このアプリの対応範囲は { $from }〜{ $to } です。
 app-hub-too-new = この GPUI アプリが古すぎます。 接続先の protocol は { $protocol }、このアプリの対応範囲は { $from }〜{ $to } です。
 app-hub-url = URL は http:// か https:// で始めてください: { $url }

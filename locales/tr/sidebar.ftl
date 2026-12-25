@@ -87,6 +87,7 @@ sidebar-launch-failed = Oturum başlatılamadı.
 
 sidebar-state-resuming = Sürdürülüyor
 sidebar-state-waiting = Bekliyor
+sidebar-state-failed = Hata
 
 ## Why a worktree cannot be named so, or deleted, or a repository removed (src/worktree.rs)
 

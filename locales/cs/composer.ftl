@@ -8,20 +8,16 @@
 
 composer-model-default-on = Výchozí ({ $model })
 composer-model-default-note = Výchozí (doporučený) model Claude Code
-composer-model-default-note-checked = Výchozí (doporučený) model Claude Code (ověřeno { $ago })
 composer-model-opus-note = Pro složité úkoly i každodenní práci
 composer-model-fable-note = Pro nejtěžší problémy
 composer-model-sonnet-note = Efektivní pro jednoduché úkoly
 composer-model-haiku-note = Nejrychlejší odpovědi na krátké otázky
 composer-model-now = Aktuální model
-composer-model-now-note = Model, který tato relace právě používá
 composer-model-api-note = Model připojení k API (nelze přepnout)
 
 ## Other models, the effort level and the tools, over their buttons (src/ui/pickers.rs)
 
 composer-model-others = Další modely
-composer-now = Teď
-composer-tool-on-now = Teď zapnuto
 composer-switches-on-send = Přepne se při odeslání
 composer-switches-on-send-to = Při odeslání se přepne na { $names }
 composer-effort-low = Upřednostňuje rychlost
@@ -32,8 +28,6 @@ composer-effort-max = Přemýšlí co nejdůkladněji
 composer-effort-and-ultracode = Effort a Ultracode
 composer-tools-heading = Nástroje
 composer-tools-both = Ultracode a Fast
-composer-ultracode-note = Na každý úkol použije několik agentů (jen v této relaci)
-composer-fast-note = Zrychlí výstup (jen v této relaci, čerpá kredity na využití)
 
 ## The message box
 
@@ -55,18 +49,16 @@ composer-hint-send = { $keys } odešle zprávu
 composer-hint-run = { $keys } spustí příkaz shellu
 composer-hint-break = { $keys } vloží nový řádek
 composer-hint-not-started-here = Tato relace nebyla spuštěna z Gasho, takže do ní nelze nic odeslat
-composer-not-sent = Odeslání se nezdařilo. Text je zpět v poli pro zprávu.
-composer-too-long = Zpráva je příliš dlouhá
+composer-too-long = Zpráva je příliš dlouhá. Může mít nejvýše 20 000 znaků.
 composer-waiting-to-send = { $count ->
     [one] { $count } zpráva čeká na odeslání. Odešle se po dokončení práce.
     [few] { $count } zprávy čekají na odeslání. Odešlou se postupně po dokončení práce.
    *[other] { $count } zpráv čeká na odeslání. Odešlou se postupně po dokončení práce.
 }
-composer-question-not-arrived = Tato otázka do Gasho nedorazila, proto na ni odpovězte v terminálu nebo v oficiální aplikaci. (Stává se to, když se gasho-daemon restartuje nebo otázka vyprší dřív, než odpovíte, nebo když byla relace spuštěna před aktualizací.)
-composer-waiting-elsewhere = Čeká na vás. Odpovězte v terminálu nebo v oficiální aplikaci.
+composer-waiting-elsewhere = Na tuto žádost nelze z Gasho odpovědět. Odpovězte v terminálu nebo v oficiální aplikaci.
+composer-unsent = Spojení se přerušilo, takže poslední prompt možná nedorazil.
 composer-unsent-put-back = Vrátit do pole pro zprávu
 composer-unsent-put-back-of = Vrátit do pole pro zprávu (zbývá { $count })
-composer-unsent-dismiss = Zavřít
 
 ## Attachments (src/attachment.rs)
 
@@ -101,6 +93,7 @@ composer-waiting-sending = Odesílá se…
 composer-waiting-until-done = Odešle se po dokončení práce
 composer-waiting-until-done-turn = Odešle se po dokončení práce · bude to kolo { $turn }
 composer-waiting-for-step = Doručí se po aktuálním kroku · nelze zrušit
+composer-waiting-until-step = Doručí se po aktuálním kroku
 composer-waiting-for-answer = Doručí se, až odpovíte na žádost
 composer-waiting-to-join = Připojí se k práci na předchozím promptu
 
@@ -109,6 +102,7 @@ composer-waiting-to-join = Připojí se k práci na předchozím promptu
 composer-schedule = Naplánovat zprávu
 composer-schedule-at = { $date } { $hour }:{ $minute }
 composer-schedule-sends = Odešle se { $time }
+composer-schedule-sends-note = Odešle se { $time }, i když bude Gasho zavřené.
 composer-schedule-failed = Zprávu naplánovanou na { $time } se nepodařilo odeslat
 composer-schedule-change = Změnit
 composer-schedule-cancel = Zrušit
@@ -119,7 +113,6 @@ composer-schedule-not-kept = Naplánování se nezdařilo.
 composer-schedule-not-canceled = Zrušení se nezdařilo.
 composer-schedule-heading = Naplánovat zprávu
 composer-schedule-edit-heading = Změnit čas odeslání
-composer-schedule-note = gasho-daemon zprávu ve zvoleném čase odešle do této relace, i když bude Gasho zavřené.
 composer-schedule-time = Čas
 composer-schedule-pick-later = Nelze vybrat čas v minulosti.
 composer-schedule-confirm = Potvrdit

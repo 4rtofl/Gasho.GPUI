@@ -153,6 +153,7 @@ plugins-part-none = このプラグインには、アプリで動く component�
 plugins-part-newer-api = この Gasho はプラグインの API { $api } までの app の部分を動かせます（このプラグインは { $wanted }）。
 plugins-part-disabled = { $name } は無効になっています。
 plugins-part-unavailable = この機械では app の部分を動かせません。
+plugins-part-not-here = この画面では、プラグインの app の部分を動かせません。
 plugins-part-no-wasmtime = wasmtime を用意できませんでした：{ $error }
 plugins-part-no-thread = プラグインのスレッドを作れません：{ $error }
 plugins-part-no-runtime = プラグインを動かす仕組みを作れません：{ $error }
@@ -176,6 +177,13 @@ plugins-view-missing = この view はありません。開き直してくださ
 plugins-view-unknown-part = この部品は、この版の Gasho では出せません
 plugins-view-bad-tree = 画面の木の形が正しくありません。
 plugins-view-no-part = この画面を出せる部分が、いま動いていません。
+plugins-view-server-missing = この画面の working server が見つかりません。
+plugins-view-server-offline = { $server } につながっていないので、この画面を出せません。
+# { $why }: one of the two after it, plugins-state-off and the others like it, or what failed.
+plugins-view-unusable = { $server } で { $plugin } を使えないので、この画面を出せません（{ $why }）。
+plugins-view-why-old = 画面を出せない版が動いています
+plugins-view-why-not-there = 入っていません
+plugins-view-too-many = 開いているプラグインの画面が多すぎます。ほかの画面を閉じてください。
 plugins-view-timed-out = 時間がかかりすぎたので止めました。
 # In a view, where a session's terminal, its conversation or its row is to be. { $id }: the session's.
 plugins-view-session = セッション { $id }

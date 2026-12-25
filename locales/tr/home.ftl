@@ -46,9 +46,6 @@ home-session-tokens-without = Bu oturumun şimdiye kadar kullandığı token’l
 home-cost = ${ $cost }
 home-needs-permission = İzin isteği
 home-needs-answer = Cevap bekliyor
-home-waits-for-answer = Bir soruyu cevaplamanızı bekliyor
-home-waits-for-plan = Planı onaylamanızı bekliyor
-home-waits = Sizi bekliyor
 
 ## The notifications
 
@@ -68,7 +65,7 @@ home-tokens-output = Çıktı
 home-tokens-cache-write = Önbelleğe yazma
 home-tokens-cache-read = Önbellekten okuma
 home-tokens-cache-read-note = Önbellekten okuma, o ana kadarki konuşmanın her seferinde yeniden okunmasıdır.
-home-heatmap = Token ısı haritası
+home-heatmap = Token kullanımı
 home-heatmap-loading = Yükleniyor…
 home-heatmap-none = Henüz token kullanılmadı. Gasho’dan başlatılan bir oturum token kullanınca günlük miktarlar burada görünür.
 home-heatmap-outdated = Günlük token sayılarını gönderen bir gasho-daemon yok. Bunları burada görmek için gasho-daemon’u güncelleyin.

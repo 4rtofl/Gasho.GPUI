@@ -93,6 +93,7 @@ sidebar-launch-failed = Kunne ikke starte økten.
 
 sidebar-state-resuming = Gjenopptar
 sidebar-state-waiting = Venter
+sidebar-state-failed = Feil
 
 ## Why a worktree cannot be named so, or deleted, or a repository removed (src/worktree.rs)
 

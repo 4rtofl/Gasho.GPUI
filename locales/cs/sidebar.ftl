@@ -95,6 +95,7 @@ sidebar-launch-failed = Relaci se nepodařilo spustit.
 
 sidebar-state-resuming = Obnovuje se
 sidebar-state-waiting = Čeká
+sidebar-state-failed = Chyba
 
 ## Why a worktree cannot be named so, or deleted, or a repository removed (src/worktree.rs)
 

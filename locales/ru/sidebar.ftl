@@ -97,6 +97,7 @@ sidebar-launch-failed = Не удалось запустить сеанс.
 
 sidebar-state-resuming = Возобновление
 sidebar-state-waiting = Ждёт вас
+sidebar-state-failed = Ошибка
 
 ## Why a worktree cannot be named so, or deleted, or a repository removed (src/worktree.rs)
 

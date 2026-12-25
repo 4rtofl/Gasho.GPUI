@@ -7,8 +7,6 @@
 ## The form that starts a session
 
 clone-launch-title = Mulai sesi baru
-clone-launch-note = Memulai sesi di server kerja. Anda dapat mengetik ke sesi itu dari Gasho.
-clone-launch-note-claude = Menjalankan { $command } di server kerja. Anda dapat mengetik ke sesi itu dari Gasho, dan juga menggunakannya dari aplikasi resmi.
 clone-launch-no-server = Tidak ada server kerja yang dapat memulai sesi. Diperlukan server kerja yang terhubung dan dapat membuka terminal untuk sesi (lihat baris tentang terminal di gasho-daemon doctor).
 clone-launch-server = Server kerja
 clone-launch-name = Nama (opsional)

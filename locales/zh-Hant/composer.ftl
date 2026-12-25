@@ -8,20 +8,16 @@
 
 composer-model-default-on = 預設（{ $model }）
 composer-model-default-note = Claude Code 的預設（建議）模型
-composer-model-default-note-checked = Claude Code 的預設（建議）模型（{ $ago }確認）
 composer-model-opus-note = 複雜工作和日常任務都適用
 composer-model-fable-note = 適合最困難的問題
 composer-model-sonnet-note = 有效率地處理簡單任務
 composer-model-haiku-note = 以最快的速度回答簡短問題
 composer-model-now = 目前的模型
-composer-model-now-note = 這個工作階段目前使用的模型
 composer-model-api-note = API 連線的模型（無法切換）
 
 ## Other models, the effort level and the tools, over their buttons (src/ui/pickers.rs)
 
 composer-model-others = 其他模型
-composer-now = 目前
-composer-tool-on-now = 已開啟
 composer-switches-on-send = 傳送時切換
 composer-switches-on-send-to = 傳送時切換到 { $names }
 composer-effort-low = 速度優先
@@ -32,8 +28,6 @@ composer-effort-max = 盡可能仔細地思考
 composer-effort-and-ultracode = Effort 和 Ultracode
 composer-tools-heading = 工具
 composer-tools-both = Ultracode 和 Fast
-composer-ultracode-note = 每項任務都使用多個代理程式（僅限這個工作階段）
-composer-fast-note = 加快輸出速度（僅限這個工作階段，會消耗用量額度）
 
 ## The message box
 
@@ -55,14 +49,12 @@ composer-hint-send = { $keys } 傳送
 composer-hint-run = { $keys } 執行 Shell 指令
 composer-hint-break = { $keys } 換行
 composer-hint-not-started-here = 這個工作階段不是從 Gasho 啟動的，因此無法傳送訊息
-composer-not-sent = 無法傳送。你輸入的內容已放回輸入框。
-composer-too-long = 輸入的內容太長
+composer-too-long = 輸入的內容太長。請控制在 20,000 個字元以內。
 composer-waiting-to-send = 有 { $count } 則訊息等待傳送。工作完成後會依序傳送。
-composer-question-not-arrived = 這個問題沒有送達 Gasho，請在終端機或官方應用程式中回答。（如果在你回答之前 gasho-daemon 重新啟動或問題逾時，或工作階段是在更新前啟動的，就會發生這種情況）
-composer-waiting-elsewhere = 等你回應。請在終端機或官方應用程式中回答。
+composer-waiting-elsewhere = 無法從 Gasho 回應這個要求。請在終端機或官方應用程式中回應。
+composer-unsent = 連線已中斷，無法確定最後一個提示詞是否已送達。
 composer-unsent-put-back = 放回輸入框
 composer-unsent-put-back-of = 放回輸入框（剩下 { $count } 則）
-composer-unsent-dismiss = 關閉
 
 ## Attachments (src/attachment.rs)
 
@@ -89,6 +81,7 @@ composer-waiting-sending = 傳送中…
 composer-waiting-until-done = 工作完成後傳送
 composer-waiting-until-done-turn = 工作完成後傳送 · 會成為第 { $turn } 回合
 composer-waiting-for-step = 目前的步驟結束後送達 · 無法取消
+composer-waiting-until-step = 目前的步驟結束後送達
 composer-waiting-for-answer = 你回應要求後送達
 composer-waiting-to-join = 會加入前一個提示詞的工作
 
@@ -97,6 +90,7 @@ composer-waiting-to-join = 會加入前一個提示詞的工作
 composer-schedule = 排程訊息
 composer-schedule-at = { $date } { $hour }:{ $minute }
 composer-schedule-sends = 將於 { $time } 傳送
+composer-schedule-sends-note = 將於 { $time } 傳送，即使關閉 Gasho 也會傳送。
 composer-schedule-failed = { $time } 的訊息傳送失敗
 composer-schedule-change = 變更
 composer-schedule-cancel = 取消
@@ -107,7 +101,6 @@ composer-schedule-not-kept = 無法排程。
 composer-schedule-not-canceled = 無法取消。
 composer-schedule-heading = 排程訊息
 composer-schedule-edit-heading = 變更傳送時間
-composer-schedule-note = gasho-daemon 會在你選擇的時間將訊息傳送到這個工作階段。即使關閉 Gasho 也會傳送。
 composer-schedule-time = 時間
 composer-schedule-pick-later = 無法選擇過去的時間。
 composer-schedule-confirm = 確定

@@ -46,9 +46,6 @@ home-session-tokens-without = Token yang digunakan oleh sesi ini setakat ini (ti
 home-cost = ${ $cost }
 home-needs-permission = Permintaan kebenaran
 home-needs-answer = Menunggu jawapan
-home-waits-for-answer = Menunggu anda menjawab soalan
-home-waits-for-plan = Menunggu anda meluluskan rancangan
-home-waits = Menunggu anda
 
 ## The notifications
 
@@ -68,7 +65,7 @@ home-tokens-output = Output
 home-tokens-cache-write = Penulisan cache
 home-tokens-cache-read = Pembacaan cache
 home-tokens-cache-read-note = Pembacaan cache ialah perbualan setakat itu yang dibaca semula setiap kali.
-home-heatmap = Peta haba token
+home-heatmap = Penggunaan token
 home-heatmap-loading = Memuatkan…
 home-heatmap-none = Belum ada token digunakan. Apabila sesi yang dimulakan daripada Gasho menggunakannya, jumlah bagi setiap hari akan muncul di sini.
 home-heatmap-outdated = Tiada gasho-daemon yang menghantar jumlah token harian. Kemas kini gasho-daemon untuk melihatnya di sini.

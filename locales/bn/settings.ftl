@@ -9,7 +9,6 @@
 settings-title = সেটিংস
 settings-none-found = কোনো সেটিংস মেলেনি।
 settings-agents-heading = নতুন সেশনের ডিফল্ট
-settings-every-device = সব ডিভাইসে একই
 
 ## 一般
 
@@ -19,7 +18,7 @@ settings-general-value-off = Ctrl+Enter দিয়ে পাঠানো: ব�
 settings-general-words = Ctrl+Enter দিয়ে পাঠানো পাঠান নতুন লাইন লাইন ব্রেক Enter Return
 
 settings-ctrl-enter-send = Ctrl+Enter দিয়ে পাঠানো
-settings-ctrl-enter-send-description = চালু থাকলে মেসেজ বক্সে Enter চাপলে নতুন লাইন শুরু হয়, আর Ctrl+Enter (macOS-এ ⌘+Enter) চাপলে পাঠানো হয়। বন্ধ থাকলে Enter চাপলে পাঠানো হয়, আর Shift+Enter চাপলে নতুন লাইন শুরু হয়।
+settings-ctrl-enter-send-description = চালু থাকলে মেসেজ বক্সে Enter চাপলে নতুন লাইন শুরু হয়, আর Ctrl+Enter (macOS-এ ⌘+Enter) চাপলে পাঠানো হয়। বন্ধ থাকলে Enter চাপলে পাঠানো হয়, আর Shift+Enter চাপলে নতুন লাইন শুরু হয়। এই সেটিংস শুধু এই ডিভাইসের জন্য।
 settings-ctrl-enter-send-not-saved = মেসেজ কীভাবে পাঠানো হবে তা সেভ করা যায়নি। { $error }
 
 ## 表示
@@ -27,10 +26,16 @@ settings-ctrl-enter-send-not-saved = মেসেজ কীভাবে পা�
 settings-display = ডিসপ্লে
 settings-display-value = কথোপকথনের লেখা { $size }px
 settings-display-words = কথোপকথনের লেখার আকার টেক্সট ফন্ট সাইজ নমুনা ডিফল্টে ফেরান
-settings-this-device = শুধু এই ডিভাইস
+
+settings-theme = থিম
+settings-theme-description = পুরো স্ক্রিনের রঙ। কোনো থিম বেছে না নেওয়া পর্যন্ত, আপনার সক্রিয় করা থিম প্লাগইনের রঙ ব্যবহার হয়। এই সেটিংস শুধু এই ডিভাইসের জন্য।
+settings-theme-gasho = Gasho (ডিফল্ট)
+settings-theme-not-saved = থিম সেভ করা যায়নি। { $error }
+settings-theme-plugin-note = সেটিংসের “ডিসপ্লে” থেকে থিম বেছে নিতে পারবেন।
+settings-theme-words = থিম রঙ রং কালার স্কিম
 
 settings-text-size = কথোপকথনের লেখার আকার
-settings-text-size-description = সেশনের স্ক্রিনে কথোপকথনের লেখা। মেসেজ বক্সের লেখা আগের মতোই থাকে।
+settings-text-size-description = সেশনের স্ক্রিনে কথোপকথনের লেখা। মেসেজ বক্সের লেখা আগের মতোই থাকে। এই সেটিংস শুধু এই ডিভাইসের জন্য।
 settings-text-size-standard = { " " }(ডিফল্ট)
 settings-text-size-reset = ডিফল্টে ফেরান
 settings-text-size-smaller = ছোট করুন
@@ -43,6 +48,10 @@ settings-sample-cause = যে শর্তে বাটনটি নিষ্�
 settings-sample-trimmed = এখন যাচাইয়ের আগে ঠিকানার আগে-পরের স্পেস বাদ দেওয়া হয়
 settings-sample-tested = `LoginForm`-এর একটি টেস্ট যোগ করা হয়েছে
 
+## The 「i」 beside a title (src/ui/info_tip.rs), of the other screens too
+
+settings-about = “{ $title }” সম্পর্কে
+
 ## 通知
 
 settings-notifications = বিজ্ঞপ্তি
@@ -51,13 +60,13 @@ settings-notifications-off = বন্ধ
 settings-notifications-words = ঘণ্টা বেল ডেস্কটপ বিজ্ঞপ্তি নোটিফিকেশন এই ডিভাইসে জানান হোমের বিজ্ঞপ্তি সম্পন্ন আপনার অপেক্ষায় ইনপুটের জন্য তৈরি ত্রুটি
 
 settings-notify = এই ডিভাইসে জানান
-settings-notify-description = Gasho চলার সময় সিস্টেমের বিজ্ঞপ্তিতে শুধু সেশনের নাম ও বিজ্ঞপ্তির ধরন দেখা যায়, কথোপকথনের লেখা কখনও নয়। Gasho সামনে খোলা থাকলে এই ডিভাইসে বিজ্ঞপ্তি আসে না।
+settings-notify-description = Gasho চলার সময় সিস্টেমের বিজ্ঞপ্তিতে শুধু সেশনের নাম ও বিজ্ঞপ্তির ধরন দেখা যায়, কথোপকথনের লেখা কখনও নয়। Gasho সামনে খোলা থাকলে এই ডিভাইসে বিজ্ঞপ্তি আসে না। এই সেটিংস শুধু এই ডিভাইসের জন্য।
 settings-notify-choose = কোন কোন বিষয়ে জানানো হবে তা বেছে নিতে এটি চালু করুন।
 settings-notify-not-saved = বিজ্ঞপ্তির সেটিংস সেভ করা যায়নি। { $error }
 settings-notify-not-shown = এই ডিভাইসে বিজ্ঞপ্তি দেখানো যায়নি: { $why }
 
 settings-home-notify = হোমের বিজ্ঞপ্তি
-settings-home-notify-description = হোমের তালিকায়, “হোম”-এর পাশের সংখ্যায় এবং সাইডবার ও ট্যাবের ঘণ্টায় যে ধরনের বিজ্ঞপ্তি দেখা যায়। সব ডিভাইসে একই। বন্ধ করা ধরনের বিজ্ঞপ্তিও জমা থাকে। এই ডিভাইসে কোনগুলো আসবে তা “এই ডিভাইসে জানান” দিয়ে ঠিক হয়।
+settings-home-notify-description = হোমের তালিকায়, “হোম”-এর পাশের সংখ্যায় এবং সাইডবার ও ট্যাবের ঘণ্টায় যে ধরনের বিজ্ঞপ্তি দেখা যায়। বন্ধ করা ধরনের বিজ্ঞপ্তিও জমা থাকে। এই ডিভাইসে কোনগুলো আসবে তা “এই ডিভাইসে জানান” দিয়ে ঠিক হয়। সব ডিভাইসে একই।
 
 settings-notify-done = সম্পন্ন
 settings-notify-done-note = এজেন্ট জবাব শেষ করলে
@@ -77,13 +86,13 @@ settings-agent-words = ডিফল্ট এজেন্ট মডেল Effort
 settings-qwen-words = ডিফল্ট এজেন্ট মডেল Effort ভাবনা ছাড়া
 
 settings-default-agent = এটিকে ডিফল্ট এজেন্ট করুন
-settings-default-agent-claude = “+” চাপলে Claude Code শুরু হয়। অন্য এজেন্টকে ডিফল্ট করলে এটি বন্ধ হয়ে যায়।
-settings-default-agent-other = “+” চাপলে { $agent } শুরু হয়। যে ওয়ার্কিং সার্ভারে { $agent } ব্যবহার করা যায় না, সেখানে Claude Code শুরু হয়। এটি বন্ধ করলে আবার Claude Code ডিফল্ট হয়।
+settings-default-agent-claude = “+” চাপলে Claude Code শুরু হয়। অন্য এজেন্টকে ডিফল্ট করলে এটি বন্ধ হয়ে যায়। সব ডিভাইসে একই।
+settings-default-agent-other = “+” চাপলে { $agent } শুরু হয়। যে ওয়ার্কিং সার্ভারে { $agent } ব্যবহার করা যায় না, সেখানে Claude Code শুরু হয়। এটি বন্ধ করলে আবার Claude Code ডিফল্ট হয়। সব ডিভাইসে একই।
 
-settings-claude-model-description = নতুন Claude Code সেশনের মডেল। সেশন স্ক্রিন, প্লাগইন বা gasho-daemon session launch, যেখান থেকেই শুরু হোক, এটিই ব্যবহার হয়। শুরু হওয়ার পর মেসেজ বক্সে শুধু সেই সেশনের মডেল বদলাতে পারবেন। সেশন আবার খোলা বা ফর্ক করার সময় এটি ব্যবহার হয় না।
-settings-claude-effort-description = নতুন Claude Code সেশনের Effort। মডেলে এই Effort না থাকলে তার সবচেয়ে কাছের Effort দিয়ে সেশন শুরু হয়। সেশন আবার খোলা বা ফর্ক করার সময় এটি ব্যবহার হয় না।
-settings-agent-model-description = নতুন { $agent } সেশনের মডেল ও Effort। সেশন স্ক্রিন, প্লাগইন বা gasho-daemon session launch, যেখান থেকেই শুরু হোক, এটিই ব্যবহার হয়। ওয়ার্কিং সার্ভারের { $agent }-এ এর কোনোটি না থাকলে সেটি ছাড়াই সেশন শুরু হয় এবং স্ক্রিনে তা জানানো হয়। সেশন আবার খোলা বা ফর্ক করার সময় এটি ব্যবহার হয় না।
-settings-agent-model-description-near = নতুন { $agent } সেশনের মডেল ও Effort। সেশন স্ক্রিন, প্লাগইন বা gasho-daemon session launch, যেখান থেকেই শুরু হোক, এটিই ব্যবহার হয়। ওয়ার্কিং সার্ভারের { $agent }-এ মডেলটি না থাকলে সেটি ছাড়াই সেশন শুরু হয়। মডেলে Effort-টি না থাকলে সবচেয়ে কাছেরটি ব্যবহার হয়। দুই ক্ষেত্রেই স্ক্রিনে তা জানানো হয়। সেশন আবার খোলা বা ফর্ক করার সময় এটি ব্যবহার হয় না।
+settings-claude-model-description = নতুন Claude Code সেশনের মডেল। সেশন স্ক্রিন, প্লাগইন বা gasho-daemon session launch, যেখান থেকেই শুরু হোক, এটিই ব্যবহার হয়। শুরু হওয়ার পর মেসেজ বক্সে শুধু সেই সেশনের মডেল বদলাতে পারবেন। সেশন আবার খোলা বা ফর্ক করার সময় এটি ব্যবহার হয় না। সব ডিভাইসে একই।
+settings-claude-effort-description = নতুন Claude Code সেশনের Effort। মডেলে এই Effort না থাকলে তার সবচেয়ে কাছের Effort দিয়ে সেশন শুরু হয়। সেশন আবার খোলা বা ফর্ক করার সময় এটি ব্যবহার হয় না। সব ডিভাইসে একই।
+settings-agent-model-description = নতুন { $agent } সেশনের মডেল ও Effort। সেশন স্ক্রিন, প্লাগইন বা gasho-daemon session launch, যেখান থেকেই শুরু হোক, এটিই ব্যবহার হয়। ওয়ার্কিং সার্ভারের { $agent }-এ এর কোনোটি না থাকলে সেটি ছাড়াই সেশন শুরু হয় এবং স্ক্রিনে তা জানানো হয়। সেশন আবার খোলা বা ফর্ক করার সময় এটি ব্যবহার হয় না। সব ডিভাইসে একই।
+settings-agent-model-description-near = নতুন { $agent } সেশনের মডেল ও Effort। সেশন স্ক্রিন, প্লাগইন বা gasho-daemon session launch, যেখান থেকেই শুরু হোক, এটিই ব্যবহার হয়। ওয়ার্কিং সার্ভারের { $agent }-এ মডেলটি না থাকলে সেটি ছাড়াই সেশন শুরু হয়। মডেলে Effort-টি না থাকলে সবচেয়ে কাছেরটি ব্যবহার হয়। দুই ক্ষেত্রেই স্ক্রিনে তা জানানো হয়। সেশন আবার খোলা বা ফর্ক করার সময় এটি ব্যবহার হয় না। সব ডিভাইসে একই।
 
 settings-model-own = ওয়ার্কিং সার্ভারের { $agent }-এ যা সেট করা আছে
 settings-model-not-listed = তালিকায় নেই
@@ -114,8 +123,9 @@ settings-sidebar-value-no-headings = worktree-র শিরোনাম নে�
 settings-sidebar-value-headings = worktree-র { $count }টি শিরোনাম
 settings-sidebar-value-items = { $count }টি আইটেম · { $hidden }টি লুকানো
 settings-sidebar-words = worktree-র শিরোনাম নিজের স্ট্যাটাস সাইডবারের আইটেম ক্রম বদলান আরও টুল শুরুর ক্রমে ফেরান
+
 settings-item-look = সাইডবারের আইটেম কীভাবে দেখাবে
-settings-item-look-description = সাইডবারের উপরের দিকে “হোম” থেকে “সেটিংস” পর্যন্ত আইটেমগুলো যেভাবে দেখায়।
+settings-item-look-description = সাইডবারের উপরের দিকে “হোম” থেকে “সেটিংস” পর্যন্ত আইটেমগুলো যেভাবে দেখায়। এই সেটিংস শুধু এই ডিভাইসের জন্য।
 settings-item-look-names = নামসহ
 settings-item-look-standard = (ডিফল্ট)
 settings-item-look-tiles = শুধু আইকন
@@ -123,7 +133,7 @@ settings-item-look-not-saved = সাইডবারের আইটেম ক�
 settings-item-look-words = সাইডবারের আইটেম কীভাবে দেখাবে নামসহ শুধু আইকন টাইল
 
 settings-items = সাইডবারের আইটেম
-settings-items-description = ক্রম বদলাতে টেনে আনুন বা ↑↓ ব্যবহার করুন। প্লাগইনের যোগ করা আইটেম বন্ধ করলে সেটি সাইডবার থেকে লুকানো হয়; তারপরও “সেটিংস”-এর উপরের “আরও টুল” থেকে খুলতে পারবেন।
+settings-items-description = ক্রম বদলাতে টেনে আনুন বা ↑↓ ব্যবহার করুন। প্লাগইনের যোগ করা আইটেম বন্ধ করলে সেটি সাইডবার থেকে লুকানো হয়; তারপরও “সেটিংস”-এর উপরের “আরও টুল” থেকে খুলতে পারবেন। সব ডিভাইসে একই।
 settings-items-reset = শুরুর ক্রমে ফেরান
 settings-items-drag = ক্রম বদলাতে টেনে আনুন
 settings-items-show = সাইডবারে { $item } দেখান
@@ -136,9 +146,8 @@ settings-items-more-empty = শুধু কোনো আইটেম লুক�
 settings-items-last = সবসময় শেষে থাকে
 
 settings-headings = worktree-র শিরোনাম
-settings-headings-description = সাইডবারে worktree “নিজের স্ট্যাটাস” অনুযায়ী গ্রুপ করলে এই শিরোনামগুলো ব্যবহার হয়। সব ডিভাইসে একই।
+settings-headings-description = সাইডবারে worktree “নিজের স্ট্যাটাস” অনুযায়ী গ্রুপ করলে এই শিরোনামগুলো ব্যবহার হয়। এগুলো এই ক্রমে দেখতে সাইডবারে worktree-র তালিকার ▤ মেনু খুলে “নিজের স্ট্যাটাস” অনুযায়ী গ্রুপ করুন। কোনো worktree টেনে শিরোনামের উপর ছাড়লে সেটি ওই শিরোনামের নিচে চলে যায়। যেসব worktree কোনো শিরোনামে রাখা হয়নি বা যেগুলোর শিরোনাম মুছে ফেলা হয়েছে, সেগুলো শেষে “অন্যান্য”-এর নিচে থাকে। শিরোনাম ও তার নিচের worktree সব ডিভাইসে একই।
 settings-headings-count = { $count }টি শিরোনাম
-settings-headings-help = শিরোনামগুলো এই ক্রমে দেখতে সাইডবারে worktree-র তালিকার ▤ মেনু খুলে “নিজের স্ট্যাটাস” অনুযায়ী গ্রুপ করুন। কোনো worktree টেনে শিরোনামের উপর ছাড়লে সেটি ওই শিরোনামের নিচে চলে যায়। যেসব worktree কোনো শিরোনামে রাখা হয়নি বা যেগুলোর শিরোনাম মুছে ফেলা হয়েছে, সেগুলো শেষে “অন্যান্য”-এর নিচে থাকে। শিরোনাম ও তার নিচের worktree সব ডিভাইসে একই।
 settings-headings-none = এখনও কোনো শিরোনাম নেই। সব worktree “অন্যান্য”-এর নিচে থাকে।
 settings-headings-add = শিরোনাম যোগ করুন
 settings-headings-delete = মুছুন
@@ -150,13 +159,11 @@ settings-move-down = নিচে সরান
 
 settings-plugins = প্লাগইন
 settings-plugins-words = প্লাগইনের সেটিংস
-settings-plugin-description = প্লাগইনটির সেটিংস।
 
 ## バージョン
 
 settings-versions = ভার্সন
 settings-versions-words = ভার্সন সংস্করণ gasho-hub gasho-daemon gasho-gpui প্লাগইন API কপি আপডেট
-settings-versions-description = এখন চালু থাকা Gasho-র ভার্সন। কোনো সমস্যা জানানোর সময় সব একসঙ্গে কপি করে পেস্ট করুন।
 settings-versions-hub = Gasho সার্ভার (gasho-hub)
 settings-versions-build = অ্যাপের বিল্ড
 settings-versions-plugin-api = প্লাগইন API

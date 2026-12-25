@@ -44,7 +44,8 @@ chat-keep-session = Salvează sesiunea în listă
 ## Why no chat can be started
 
 chat-server-outdated = gasho-daemon de pe { $server } nu poate porni chaturi. Actualizați gasho-daemon.
-chat-server-part-stopped = Componenta daemon a Just Chat nu rulează pe { $server }.
+chat-server-part-stopped = Just Chat nu rulează pe { $server }.
+chat-open-plugins = Deschide Pluginuri
 chat-server-cannot = Pe acest server de lucru nu se pot porni chaturi.
 chat-no-server = Niciun server de lucru nu poate porni un chat. Actualizați la un gasho-daemon compatibil cu chaturile.
 chat-daemon-cannot = Acest gasho-daemon nu poate porni chaturi.

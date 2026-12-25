@@ -46,9 +46,6 @@ home-session-tokens-without = Số token phiên này đã dùng đến nay (khô
 home-cost = ${ $cost }
 home-needs-permission = Yêu cầu cấp quyền
 home-needs-answer = Chờ câu trả lời
-home-waits-for-answer = Đang chờ bạn trả lời câu hỏi
-home-waits-for-plan = Đang chờ bạn phê duyệt kế hoạch
-home-waits = Đang chờ bạn
 
 ## The notifications
 
@@ -68,7 +65,7 @@ home-tokens-output = Đầu ra
 home-tokens-cache-write = Ghi bộ nhớ đệm
 home-tokens-cache-read = Đọc bộ nhớ đệm
 home-tokens-cache-read-note = Đọc bộ nhớ đệm là phần cuộc trò chuyện tính đến lúc đó, được đọc lại mỗi lần.
-home-heatmap = Bản đồ nhiệt token
+home-heatmap = Mức sử dụng token
 home-heatmap-loading = Đang tải…
 home-heatmap-none = Chưa dùng token nào. Khi một phiên được bắt đầu từ Gasho dùng token, số lượng mỗi ngày sẽ hiện ở đây.
 home-heatmap-outdated = Không có gasho-daemon nào gửi số token theo ngày. Hãy cập nhật gasho-daemon để xem ở đây.

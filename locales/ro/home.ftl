@@ -54,9 +54,6 @@ home-session-tokens-without = Tokenii folosiți până acum de această sesiune 
 home-cost = ${ $cost }
 home-needs-permission = Cerere de permisiune
 home-needs-answer = Așteaptă răspuns
-home-waits-for-answer = Așteaptă răspunsul la o întrebare
-home-waits-for-plan = Așteaptă aprobarea planului
-home-waits = Vă așteaptă
 
 ## The notifications
 
@@ -76,7 +73,7 @@ home-tokens-output = Ieșire
 home-tokens-cache-write = Scrieri în cache
 home-tokens-cache-read = Citiri din cache
 home-tokens-cache-read-note = Citirile din cache reprezintă conversația de până atunci, recitită de fiecare dată.
-home-heatmap = Harta termică a tokenilor
+home-heatmap = Utilizarea tokenilor
 home-heatmap-loading = Se încarcă…
 home-heatmap-none = Niciun token folosit deocamdată. După ce o sesiune pornită din Gasho consumă tokeni, aici apare cantitatea pentru fiecare zi.
 home-heatmap-outdated = Niciun gasho-daemon nu trimite tokenii pe zile. Actualizați gasho-daemon pentru a-i vedea aici.

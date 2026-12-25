@@ -87,6 +87,7 @@ sidebar-launch-failed = Nem sikerült elindítani a munkamenetet.
 
 sidebar-state-resuming = Folytatódik
 sidebar-state-waiting = Önre vár
+sidebar-state-failed = Hiba
 
 ## Why a worktree cannot be named so, or deleted, or a repository removed (src/worktree.rs)
 

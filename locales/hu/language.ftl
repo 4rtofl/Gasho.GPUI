@@ -7,7 +7,7 @@
 ## The card in 設定 › 表示
 
 language = Nyelv
-language-description = A Gasho képernyőinek nyelve. A beszélgetések tartalma nem változik.
+language-description = A Gasho képernyőinek nyelve. A beszélgetések tartalma nem változik. Ez a beállítás csak ezen az eszközön érvényes.
 language-search = Nyelv keresése
 language-none-found = Nincs találat
 language-of-os = Rendszerbeállítás szerint

@@ -8,20 +8,16 @@
 
 composer-model-default-on = 기본값({ $model })
 composer-model-default-note = Claude Code의 기본(권장) 모델
-composer-model-default-note-checked = Claude Code의 기본(권장) 모델({ $ago } 확인)
 composer-model-opus-note = 복잡한 작업과 일상 작업에 모두 적합
 composer-model-fable-note = 가장 어려운 문제에 적합
 composer-model-sonnet-note = 간단한 작업을 효율적으로
 composer-model-haiku-note = 짧은 질문에 가장 빠르게 응답
 composer-model-now = 현재 모델
-composer-model-now-note = 이 세션이 지금 사용하는 모델
 composer-model-api-note = API 연결의 모델(전환할 수 없음)
 
 ## Other models, the effort level and the tools, over their buttons (src/ui/pickers.rs)
 
 composer-model-others = 다른 모델
-composer-now = 현재
-composer-tool-on-now = 현재 켜짐
 composer-switches-on-send = 보낼 때 전환합니다
 composer-switches-on-send-to = 보낼 때 { $names }(으)로 전환합니다
 composer-effort-low = 속도 우선
@@ -32,8 +28,6 @@ composer-effort-max = 최대한 깊이 생각
 composer-effort-and-ultracode = Effort 및 Ultracode
 composer-tools-heading = 도구
 composer-tools-both = Ultracode 및 Fast
-composer-ultracode-note = 모든 작업을 여러 에이전트로 진행(이 세션만)
-composer-fast-note = 출력 속도를 높임(이 세션만, 사용량 크레딧 사용)
 
 ## The message box
 
@@ -55,14 +49,12 @@ composer-hint-send = { $keys }로 보내기
 composer-hint-run = { $keys }로 셸 명령 실행
 composer-hint-break = { $keys }로 줄바꿈
 composer-hint-not-started-here = Gasho에서 시작한 세션이 아니므로 보낼 수 없습니다
-composer-not-sent = 보내지 못했습니다. 작성한 내용은 입력창에 되돌려 놓았습니다.
-composer-too-long = 메시지가 너무 깁니다
+composer-too-long = 메시지가 너무 깁니다. 20,000자 이하로 줄이세요.
 composer-waiting-to-send = 보낼 메시지 { $count }개가 대기 중입니다. 작업이 끝나면 순서대로 보냅니다.
-composer-question-not-arrived = 이 질문은 Gasho에 전달되지 않았으므로 터미널이나 공식 앱에서 답변하세요. (답변하기 전에 gasho-daemon이 다시 시작되거나 질문 시간이 초과된 경우, 또는 업데이트 전에 시작한 세션인 경우에 발생합니다.)
-composer-waiting-elsewhere = 확인을 기다리고 있습니다. 터미널이나 공식 앱에서 답변하세요.
+composer-waiting-elsewhere = 이 요청에는 Gasho에서 답변할 수 없습니다. 터미널이나 공식 앱에서 답변하세요.
+composer-unsent = 연결이 끊어져 마지막 프롬프트가 전달되었는지 알 수 없습니다.
 composer-unsent-put-back = 입력창으로 되돌리기
 composer-unsent-put-back-of = 입력창으로 되돌리기({ $count }개 남음)
-composer-unsent-dismiss = 닫기
 
 ## Attachments (src/attachment.rs)
 
@@ -89,6 +81,7 @@ composer-waiting-sending = 보내는 중…
 composer-waiting-until-done = 작업이 끝나면 보냅니다
 composer-waiting-until-done-turn = 작업이 끝나면 보냅니다 · { $turn }번째 턴이 됩니다
 composer-waiting-for-step = 현재 단계가 끝나면 전달됩니다 · 취소할 수 없습니다
+composer-waiting-until-step = 현재 단계가 끝나면 전달됩니다
 composer-waiting-for-answer = 요청에 답변하면 전달됩니다
 composer-waiting-to-join = 앞 프롬프트의 작업에 합쳐집니다
 
@@ -97,6 +90,7 @@ composer-waiting-to-join = 앞 프롬프트의 작업에 합쳐집니다
 composer-schedule = 메시지 예약
 composer-schedule-at = { $date } { $hour }:{ $minute }
 composer-schedule-sends = { $time }에 전송
+composer-schedule-sends-note = Gasho를 닫아 두어도 { $time }에 전송됩니다.
 composer-schedule-failed = { $time }에 예약한 메시지를 보내지 못했습니다
 composer-schedule-change = 변경
 composer-schedule-cancel = 취소
@@ -107,7 +101,6 @@ composer-schedule-not-kept = 예약하지 못했습니다.
 composer-schedule-not-canceled = 취소하지 못했습니다.
 composer-schedule-heading = 메시지 예약
 composer-schedule-edit-heading = 예약 시간 변경
-composer-schedule-note = 선택한 시간에 gasho-daemon이 이 세션으로 보냅니다. Gasho를 닫아 두어도 전송됩니다.
 composer-schedule-time = 시간
 composer-schedule-pick-later = 지난 시간은 선택할 수 없습니다.
 composer-schedule-confirm = 확인

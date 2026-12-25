@@ -12,6 +12,9 @@ devices-browsers = เบราว์เซอร์
 devices-add-machine = ลงทะเบียนเครื่องรันงาน
 devices-add-browser = ลงทะเบียนเบราว์เซอร์
 devices-shown-once-connected = จะแสดงเมื่อเชื่อมต่อกับเซิร์ฟเวอร์ Gasho แล้ว
+devices-gone = ไม่พบอุปกรณ์ อาจมีการยกเลิกการลงทะเบียนจากหน้าจออื่นแล้ว
+devices-this-app = แอปนี้
+devices-reload = โหลดรายการใหม่
 devices-no-machines = ยังไม่มีเครื่องรันงาน
 devices-no-senju = ยังไม่มี Senju
 
@@ -39,6 +42,7 @@ devices-db-failing-note = ระหว่างนี้ จะไม่บั�
 devices-checking = กำลังตรวจหาเวอร์ชันล่าสุด
 devices-update-out = มีเวอร์ชัน { $version } แล้ว
 devices-can-update = อัปเดตได้: { $names }
+devices-can-update-app = อัปเดตได้: { $app }
 devices-update-by-command = อัปเดตด้วยคำสั่งในเครื่องนั้นเอง: { $names }
 devices-machine-count = เครื่องรันงาน { $count } เครื่อง
 devices-updated-to = อัปเดตเป็น { $version } แล้ว
@@ -104,6 +108,7 @@ devices-update-machine-title = อัปเดต gasho-daemon ใน “{ $name
 devices-revert-machine-title = ย้อน gasho-daemon ใน “{ $name }” กลับเป็น { $version } ไหม
 devices-update-hub-title = อัปเดตเซิร์ฟเวอร์ Gasho เป็น { $version } ไหม
 devices-revert-hub-title = ย้อนเซิร์ฟเวอร์ Gasho กลับเป็น { $version } ไหม
+devices-update-app-title = อัปเดตแอป GPUI เป็น { $version } ไหม
 devices-update-all-title = อัปเดต { $count } รายการไหม
 devices-update-all-title-to = อัปเดต { $count } รายการเป็น { $version } ไหม
 devices-update-run = อัปเดต
@@ -118,12 +123,9 @@ devices-machine-goes-back = ถ้าเวอร์ชันใหม่เร�
 devices-inputs-wait = มี { $count } พรอมต์รอส่งอยู่ จะสลับหลังจากส่งหมดแล้ว ถ้าผ่านไป 5 นาทียังไม่หมด จะยกเลิกการอัปเดต
 devices-inputs-wait-one = มี { $count } พรอมต์รอส่งอยู่ จะสลับหลังจากส่งหมดแล้ว ถ้าผ่านไป 5 นาทียังไม่หมด จะยกเลิกการอัปเดตเครื่องรันงานนี้
 devices-requests-wait = มีคำขอสิทธิ์รออยู่ { $count } รายการ หลังรีสตาร์ตจะตอบจาก Gasho ไม่ได้ ให้ตอบในเทอร์มินัลหรือแอปทางการ
-devices-hub-switches = สลับไปใช้ { $version } ที่ติดตั้งไว้แล้ว และรีสตาร์ตเซิร์ฟเวอร์ Gasho
-devices-hub-installs = ติดตั้ง { $version } ตรวจสอบว่าเริ่มทำงาน และเปิดฐานข้อมูลได้ (ใช้สำเนา) แล้วจึงสลับและรีสตาร์ตเซิร์ฟเวอร์ Gasho ถ้าไม่สำเร็จ จะไม่มีอะไรเปลี่ยนแปลง
-devices-hub-drains = ก่อนรีสตาร์ต จะรอให้คำสั่งที่ทำอยู่เสร็จก่อน (เช่น การส่งไปยังเซสชัน การเริ่มเซสชัน การเพิ่มปลั๊กอิน) ระหว่างนั้นจะไม่รับคำสั่งใหม่ และจะยกเลิกการอัปเดต ถ้าผ่านไป 2 นาทียังไม่เสร็จ
-devices-hub-restart = ระหว่างรีสตาร์ต (ไม่กี่วินาที) จะเชื่อมต่อกับ Gasho ไม่ได้ เซสชันยังทำงานต่อในเครื่องรันงาน
-devices-hub-goes-back = ถ้าเวอร์ชันใหม่เริ่มไม่ถูกต้อง (หยุดภายใน 1 นาที) จะกลับไปใช้เวอร์ชันก่อนหน้าโดยอัตโนมัติ
-devices-hub-reloads = หน้าที่เปิดอยู่จะโหลดหน้าจอใหม่ เมื่อกลับมาเชื่อมต่อ หน้าที่มีข้อความค้างในช่องข้อความ จะถามก่อนโหลดใหม่
+devices-hub-restart = ระหว่างรีสตาร์ต (ไม่กี่วินาที) จะเชื่อมต่อกับ Gasho ไม่ได้ เซสชันยังทำงานต่อ
+devices-goes-back = ถ้าเริ่มไม่ถูกต้อง จะกลับไปใช้เวอร์ชันก่อนหน้าโดยอัตโนมัติ
+devices-app-installs = ดาวน์โหลดและตรวจสอบก่อน แล้วจึงเปิดแอปอีกครั้ง
 devices-update-all-note = อัปเดตตามลำดับจากบนลงล่าง เซสชันจะไม่หยุด ถ้าออกจากหน้านี้ จะไม่อัปเดตรายการที่เหลือ
 
 ## Why an update did not go
@@ -137,8 +139,6 @@ devices-gave-up = การอัปเดตเป็น { $version } ไม่
 
 ## The dialogs that rename a device and take its registration back
 
-devices-rename-machine-note = เปลี่ยนชื่อที่แสดงในรายการอุปกรณ์ และแถบข้าง ทุกอุปกรณ์จะแสดงชื่อเดียวกัน
-devices-rename-note = เปลี่ยนชื่อที่แสดงในรายการอุปกรณ์ ทุกอุปกรณ์จะแสดงชื่อเดียวกัน
 devices-unregistering = กำลังยกเลิก…
 devices-unregister-this-title = ยกเลิกการลงทะเบียนอุปกรณ์นี้ไหม
 devices-unregister-this-note = นี่คืออุปกรณ์ที่คุณใช้อยู่ (“{ $name }”) ถ้ายกเลิก จะกลับไปหน้าลงทะเบียน และใช้ Gasho ที่นี่ไม่ได้จนกว่าจะลงทะเบียนใหม่

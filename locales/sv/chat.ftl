@@ -44,7 +44,8 @@ chat-keep-session = Spara sessionen i listan
 ## Why no chat can be started
 
 chat-server-outdated = gasho-daemon på { $server } kan inte starta chattar. Uppdatera gasho-daemon.
-chat-server-part-stopped = Just Chats daemon-del körs inte på { $server }.
+chat-server-part-stopped = Just Chat körs inte på { $server }.
+chat-open-plugins = Öppna Tillägg
 chat-server-cannot = Det går inte att starta chattar på den här arbetsservern.
 chat-no-server = Ingen arbetsserver kan starta en chatt. Uppdatera till en version av gasho-daemon som har stöd för chattar.
 chat-daemon-cannot = Den här versionen av gasho-daemon kan inte starta chattar.

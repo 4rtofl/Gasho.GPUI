@@ -12,6 +12,9 @@ devices-browsers = Браузери
 devices-add-machine = Зареєструвати робочий сервер
 devices-add-browser = Зареєструвати браузер
 devices-shown-once-connected = З’явиться після підключення до сервера Gasho.
+devices-gone = Пристрій не знайдено. Можливо, його реєстрацію скасовано на іншому екрані.
+devices-this-app = Цей застосунок
+devices-reload = Перезавантажити список
 devices-no-machines = Робочих серверів ще немає
 devices-no-senju = Senju ще немає
 
@@ -39,6 +42,7 @@ devices-db-failing-note = Тим часом події, сповіщення т�
 devices-checking = Перевірка наявності нових версій
 devices-update-out = Доступно { $version }
 devices-can-update = Можна оновити: { $names }
+devices-can-update-app = Можна оновити: { $app }
 devices-update-by-command = Оновіть командою на самій машині: { $names }
 devices-machine-count = { $count ->
     [one] { $count } робочий сервер
@@ -109,6 +113,7 @@ devices-update-machine-title = Оновити gasho-daemon на «{ $name }» д
 devices-revert-machine-title = Повернути gasho-daemon на «{ $name }» до { $version }?
 devices-update-hub-title = Оновити сервер Gasho до { $version }?
 devices-revert-hub-title = Повернути сервер Gasho до { $version }?
+devices-update-app-title = Оновити застосунок GPUI до { $version }?
 devices-update-all-title = { $count ->
     [one] Оновити { $count } сервер?
     [few] Оновити { $count } сервери?
@@ -148,12 +153,9 @@ devices-requests-wait = { $count ->
     [many] { $count } запитів дозволу чекають на вас. Після перезапуску відповісти з Gasho не можна буде, тож дайте відповідь у терміналі чи офіційному застосунку.
    *[other] { $count } запитів дозволу чекають на вас. Після перезапуску відповісти з Gasho не можна буде, тож дайте відповідь у терміналі чи офіційному застосунку.
 }
-devices-hub-switches = Перемикає на вже встановлену версію { $version } і перезапускає сервер Gasho.
-devices-hub-installs = Встановлює { $version }, перевіряє, чи ця версія запускається й відкриває базу даних (її копію), потім перемикає на неї й перезапускає сервер Gasho. Якщо щось піде не так, нічого не зміниться.
-devices-hub-drains = Перезапуск почнеться, коли завершаться поточні команди (надсилання в сеанс, запуск сеансу, додавання плагіна тощо). Тим часом нові команди не приймаються, а якщо поточні не завершаться за 2 хвилини, оновлення буде скасовано.
-devices-hub-restart = Під час перезапуску (кілька секунд) підключитися до Gasho не можна. Сеанси на робочих серверах працюватимуть далі.
-devices-hub-goes-back = Якщо нова версія не запуститься як слід (зупиниться менш ніж за 1 хвилину), автоматично повернеться попередня.
-devices-hub-reloads = Коли з’єднання відновиться, відкриті сторінки завантажать нові екрани. Сторінка з ненадісланою чернеткою в полі повідомлення спершу запитає, чи перезавантажитися.
+devices-hub-restart = Під час перезапуску (кілька секунд) підключитися до Gasho не можна. Сеанси працюватимуть далі.
+devices-goes-back = Якщо нова версія не запуститься як слід, автоматично повернеться попередня.
+devices-app-installs = Завантажує оновлення, перевіряє його, потім перезапускає застосунок.
 devices-update-all-note = Оновлення йдуть згори вниз. Сеанси не зупиняться. Якщо залишити цей екран, решту не буде оновлено.
 
 ## Why an update did not go
@@ -167,8 +169,6 @@ devices-gave-up = Оновлення до { $version } не завершилос
 
 ## The dialogs that rename a device and take its registration back
 
-devices-rename-machine-note = Змінює назву в списку пристроїв і на бічній панелі. Вона однакова на всіх пристроях.
-devices-rename-note = Змінює назву в списку пристроїв. Вона однакова на всіх пристроях.
 devices-unregistering = Скасування реєстрації…
 devices-unregister-this-title = Скасувати реєстрацію цього пристрою?
 devices-unregister-this-note = Це пристрій, яким ви зараз користуєтеся («{ $name }»). Після скасування відкриється екран реєстрації, і ви не зможете користуватися Gasho тут, доки не зареєструєте пристрій знову.

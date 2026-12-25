@@ -9,7 +9,6 @@
 settings-title = Ayarlar
 settings-none-found = Eşleşen ayar yok.
 settings-agents-heading = Yeni oturumların varsayılanları
-settings-every-device = Tüm cihazlarda aynı
 
 ## 一般
 
@@ -19,7 +18,7 @@ settings-general-value-off = Ctrl+Enter ile gönder: Kapalı
 settings-general-words = Ctrl+Enter ile gönder Enter yeni satır satır sonu Return gönderme
 
 settings-ctrl-enter-send = Ctrl+Enter ile gönder
-settings-ctrl-enter-send-description = Açıkken, mesaj kutusunda Enter yeni satıra geçer, Ctrl+Enter (macOS’te ⌘+Enter) gönderir. Kapalıyken Enter gönderir, Shift+Enter yeni satıra geçer.
+settings-ctrl-enter-send-description = Açıkken, mesaj kutusunda Enter yeni satıra geçer, Ctrl+Enter (macOS’te ⌘+Enter) gönderir. Kapalıyken Enter gönderir, Shift+Enter yeni satıra geçer. Bu ayar yalnızca bu cihaz için geçerlidir.
 settings-ctrl-enter-send-not-saved = Mesajların nasıl gönderileceği kaydedilemedi. { $error }
 
 ## 表示
@@ -27,10 +26,16 @@ settings-ctrl-enter-send-not-saved = Mesajların nasıl gönderileceği kaydedil
 settings-display = Görünüm
 settings-display-value = Konuşma metni { $size }px
 settings-display-words = konuşma metni boyutu yazı tipi yazı boyutu örnek varsayılana dön
-settings-this-device = Yalnızca bu cihaz
+
+settings-theme = Tema
+settings-theme-description = Tüm ekranın renkleri. Tema seçene kadar, etkin olan tema eklentisinin renkleri kullanılır. Bu ayar yalnızca bu cihaz için geçerlidir.
+settings-theme-gasho = Gasho (varsayılan)
+settings-theme-not-saved = Tema kaydedilemedi. { $error }
+settings-theme-plugin-note = Temayı Ayarlar’daki “Görünüm” bölümünden seçebilirsiniz.
+settings-theme-words = tema renk düzeni renk şeması renkler
 
 settings-text-size = Konuşma metni boyutu
-settings-text-size-description = Oturum ekranındaki konuşmanın metni. Mesaj kutusu değişmez.
+settings-text-size-description = Oturum ekranındaki konuşmanın metni. Mesaj kutusu değişmez. Bu ayar yalnızca bu cihaz için geçerlidir.
 settings-text-size-standard = { " " }(varsayılan)
 settings-text-size-reset = Varsayılana dön
 settings-text-size-smaller = Küçült
@@ -43,6 +48,10 @@ settings-sample-cause = Sorun, düğmeyi devre dışı bırakan koşuldan kaynak
 settings-sample-trimmed = Artık denetimden önce adresin başındaki ve sonundaki boşluklar siliniyor
 settings-sample-tested = `LoginForm` için bir test eklendi
 
+## The 「i」 beside a title (src/ui/info_tip.rs), of the other screens too
+
+settings-about = “{ $title }” hakkında
+
 ## 通知
 
 settings-notifications = Bildirimler
@@ -51,13 +60,13 @@ settings-notifications-off = Kapalı
 settings-notifications-words = zil masaüstü bildirimleri bu cihazda bildirim göster ana sayfadaki bildirimler tamamlandı sizi bekliyor yeni istem için hazır hata
 
 settings-notify = Bu cihazda bildirim göster
-settings-notify-description = Gasho çalışırken sistem bildirimlerinde yalnızca oturumun adı ve bildirimin türü gösterilir, konuşmanın içeriği gösterilmez. Gasho öndeyken bu cihaza bildirim gönderilmez.
+settings-notify-description = Gasho çalışırken sistem bildirimlerinde yalnızca oturumun adı ve bildirimin türü gösterilir, konuşmanın içeriği gösterilmez. Gasho öndeyken bu cihaza bildirim gönderilmez. Bu ayar yalnızca bu cihaz için geçerlidir.
 settings-notify-choose = Hangi bildirimleri alacağınızı seçmek için bunu açın.
 settings-notify-not-saved = Bildirim ayarları kaydedilemedi. { $error }
 settings-notify-not-shown = Bu cihazda bildirim gösterilemedi: { $why }
 
 settings-home-notify = Ana sayfadaki bildirimler
-settings-home-notify-description = Ana sayfadaki listede, “Ana sayfa” yanındaki sayıda ve kenar çubuğu ile sekmelerdeki zillerde gösterilen türler. Tüm cihazlarda aynıdır. Kapattığınız türlerdeki bildirimler yine de saklanır. Bu cihaza hangilerinin ulaşacağını “Bu cihazda bildirim göster” belirler.
+settings-home-notify-description = Ana sayfadaki listede, “Ana sayfa” yanındaki sayıda ve kenar çubuğu ile sekmelerdeki zillerde gösterilen türler. Kapattığınız türlerdeki bildirimler yine de saklanır. Bu cihaza hangilerinin ulaşacağını “Bu cihazda bildirim göster” belirler. Tüm cihazlarda aynıdır.
 
 settings-notify-done = Tamamlandı
 settings-notify-done-note = Ajan yanıtını bitirdiğinde
@@ -77,13 +86,13 @@ settings-agent-words = varsayılan ajan model Effort
 settings-qwen-words = varsayılan ajan model Effort düşünme yok
 
 settings-default-agent = Varsayılan ajan yap
-settings-default-agent-claude = “+” Claude Code’u başlatır. Başka bir ajanı varsayılan yaptığınızda bu kapanır.
-settings-default-agent-other = “+” { $agent } ile, { $agent } kullanamayan iş sunucularında ise Claude Code ile oturum başlatır. Claude Code’a dönmek için bunu kapatın.
+settings-default-agent-claude = “+” Claude Code’u başlatır. Başka bir ajanı varsayılan yaptığınızda bu kapanır. Tüm cihazlarda aynıdır.
+settings-default-agent-other = “+” { $agent } ile, { $agent } kullanamayan iş sunucularında ise Claude Code ile oturum başlatır. Claude Code’a dönmek için bunu kapatın. Tüm cihazlarda aynıdır.
 
-settings-claude-model-description = Yeni Claude Code oturumlarının modeli (ekrandan, bir eklentiden veya gasho-daemon session launch ile başlatılanlar). Oturum başladıktan sonra modelini mesaj kutusundan değiştirebilirsiniz. Bir oturumu yeniden açarken veya çatallarken kullanılmaz.
-settings-claude-effort-description = Yeni Claude Code oturumlarının Effort düzeyi. Modelde bu düzey yoksa oturum, modeldeki en yakın düzeyle başlar. Bir oturumu yeniden açarken veya çatallarken kullanılmaz.
-settings-agent-model-description = Yeni { $agent } oturumlarının modeli ve Effort düzeyi (ekrandan, bir eklentiden veya gasho-daemon session launch ile başlatılanlar). İş sunucusundaki { $agent } bunlardan birini desteklemiyorsa oturum onsuz başlar ve bu, ekranda belirtilir. Bir oturumu yeniden açarken veya çatallarken kullanılmaz.
-settings-agent-model-description-near = Yeni { $agent } oturumlarının modeli ve Effort düzeyi (ekrandan, bir eklentiden veya gasho-daemon session launch ile başlatılanlar). İş sunucusundaki { $agent } bu modeli desteklemiyorsa oturum onsuz başlar. Modelde bu Effort düzeyi yoksa en yakın düzey kullanılır. Her iki durum da ekranda belirtilir. Bir oturumu yeniden açarken veya çatallarken kullanılmaz.
+settings-claude-model-description = Yeni Claude Code oturumlarının modeli (ekrandan, bir eklentiden veya gasho-daemon session launch ile başlatılanlar). Oturum başladıktan sonra modelini mesaj kutusundan değiştirebilirsiniz. Bir oturumu yeniden açarken veya çatallarken kullanılmaz. Tüm cihazlarda aynıdır.
+settings-claude-effort-description = Yeni Claude Code oturumlarının Effort düzeyi. Modelde bu düzey yoksa oturum, modeldeki en yakın düzeyle başlar. Bir oturumu yeniden açarken veya çatallarken kullanılmaz. Tüm cihazlarda aynıdır.
+settings-agent-model-description = Yeni { $agent } oturumlarının modeli ve Effort düzeyi (ekrandan, bir eklentiden veya gasho-daemon session launch ile başlatılanlar). İş sunucusundaki { $agent } bunlardan birini desteklemiyorsa oturum onsuz başlar ve bu, ekranda belirtilir. Bir oturumu yeniden açarken veya çatallarken kullanılmaz. Tüm cihazlarda aynıdır.
+settings-agent-model-description-near = Yeni { $agent } oturumlarının modeli ve Effort düzeyi (ekrandan, bir eklentiden veya gasho-daemon session launch ile başlatılanlar). İş sunucusundaki { $agent } bu modeli desteklemiyorsa oturum onsuz başlar. Modelde bu Effort düzeyi yoksa en yakın düzey kullanılır. Her iki durum da ekranda belirtilir. Bir oturumu yeniden açarken veya çatallarken kullanılmaz. Tüm cihazlarda aynıdır.
 
 settings-model-own = İş sunucusundaki { $agent } ayarı
 settings-model-not-listed = Listede yok
@@ -114,8 +123,9 @@ settings-sidebar-value-no-headings = Worktree başlığı yok
 settings-sidebar-value-headings = { $count } worktree başlığı
 settings-sidebar-value-items = { $count } öğe · { $hidden } gizli
 settings-sidebar-words = worktree başlıkları kendi durumlarınız kenar çubuğu öğeleri yeniden sırala diğer araçlar ilk sırayı geri yükle
+
 settings-item-look = Kenar çubuğu öğelerinin görünümü
-settings-item-look-description = Kenar çubuğunun üst kısmındaki, Ana sayfadan Ayarlar’a kadar olan öğelerin nasıl gösterileceğini belirler.
+settings-item-look-description = Kenar çubuğunun üst kısmındaki, Ana sayfadan Ayarlar’a kadar olan öğelerin nasıl gösterileceğini belirler. Bu ayar yalnızca bu cihaz için geçerlidir.
 settings-item-look-names = Adlarıyla
 settings-item-look-standard = (varsayılan)
 settings-item-look-tiles = Yalnızca simgeler
@@ -123,7 +133,7 @@ settings-item-look-not-saved = Kenar çubuğu öğelerinin görünümü kaydedil
 settings-item-look-words = kenar çubuğu öğelerinin görünümü adlarıyla yalnızca simgeler kutucuklar
 
 settings-items = Kenar çubuğu öğeleri
-settings-items-description = Yeniden sıralamak için sürükleyin veya ↑↓ kullanın. Bir eklentinin eklediği öğeyi kenar çubuğunda gizlemek için kapatın; öğeyi yine “Ayarlar” üstündeki “Diğer araçlar” içinden açabilirsiniz.
+settings-items-description = Yeniden sıralamak için sürükleyin veya ↑↓ kullanın. Bir eklentinin eklediği öğeyi kenar çubuğunda gizlemek için kapatın; öğeyi yine “Ayarlar” üstündeki “Diğer araçlar” içinden açabilirsiniz. Tüm cihazlarda aynıdır.
 settings-items-reset = İlk sırayı geri yükle
 settings-items-drag = Yeniden sıralamak için sürükleyin
 settings-items-show = { $item } öğesini kenar çubuğunda göster
@@ -136,9 +146,8 @@ settings-items-more-empty = Yalnızca gizli öğe varsa görünür
 settings-items-last = Her zaman en sonda
 
 settings-headings = Worktree başlıkları
-settings-headings-description = Kenar çubuğunda worktree’ler “Kendi durumlarınız” seçeneğiyle gruplandığında kullanılan başlıklar. Tüm cihazlarda aynıdır.
+settings-headings-description = Kenar çubuğunda worktree’ler “Kendi durumlarınız” seçeneğiyle gruplandığında kullanılan başlıklar. Başlıkları bu sırayla görmek için kenar çubuğundaki worktree listesinin ▤ menüsünü açıp “Kendi durumlarınız” seçeneğiyle gruplayın. Bir worktree’yi bir başlığın altına koymak için başlığın üzerine sürükleyin. Başlık altına koymadığınız ve başlığı silinen worktree’ler en sondaki “Diğer” altında listelenir. Başlıklar ve altlarındaki worktree’ler tüm cihazlarda aynıdır.
 settings-headings-count = { $count } başlık
-settings-headings-help = Başlıkları bu sırayla görmek için kenar çubuğundaki worktree listesinin ▤ menüsünü açıp “Kendi durumlarınız” seçeneğiyle gruplayın. Bir worktree’yi bir başlığın altına koymak için başlığın üzerine sürükleyin. Başlık altına koymadığınız ve başlığı silinen worktree’ler en sondaki “Diğer” altında listelenir. Başlıklar ve altlarındaki worktree’ler tüm cihazlarda aynıdır.
 settings-headings-none = Henüz başlık yok. Tüm worktree’ler “Diğer” altında listelenir.
 settings-headings-add = Başlık ekle
 settings-headings-delete = Sil
@@ -150,13 +159,11 @@ settings-move-down = Aşağı taşı
 
 settings-plugins = Eklentiler
 settings-plugins-words = eklenti ayarları
-settings-plugin-description = Eklentinin ayarları.
 
 ## バージョン
 
 settings-versions = Sürümler
 settings-versions-words = sürümler gasho-hub gasho-daemon gasho-gpui eklenti API kopyala güncelle
-settings-versions-description = Gasho’nun şu anda çalışan sürümleri. Bir sorun bildirirken tümünü kopyalayıp yapıştırın.
 settings-versions-hub = Gasho sunucusu (gasho-hub)
 settings-versions-build = Uygulama derlemesi
 settings-versions-plugin-api = Eklenti API

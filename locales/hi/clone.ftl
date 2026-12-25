@@ -7,8 +7,6 @@
 ## The form that starts a session
 
 clone-launch-title = नया सेशन शुरू करें
-clone-launch-note = वर्किंग सर्वर पर सेशन शुरू होता है। आप उसमें Gasho से टाइप कर सकते हैं।
-clone-launch-note-claude = वर्किंग सर्वर पर { $command } शुरू होता है। आप उसमें Gasho से टाइप कर सकते हैं और उसे आधिकारिक ऐप से भी इस्तेमाल कर सकते हैं।
 clone-launch-no-server = कोई भी वर्किंग सर्वर सेशन शुरू नहीं कर सकता। ऐसा वर्किंग सर्वर चाहिए जो कनेक्ट हो और सेशन के लिए टर्मिनल खोल सके (gasho-daemon doctor में टर्मिनल वाली लाइन देखें)।
 clone-launch-server = वर्किंग सर्वर
 clone-launch-name = नाम (वैकल्पिक)

@@ -7,8 +7,6 @@
 ## The list (src/ui/accounts.rs, src/ui/accounts/unified.rs)
 
 accounts-title = Tài khoản
-accounts-note = Các tài khoản trên từng máy chủ làm việc: Claude Code, Codex, Antigravity và kết nối API.
-accounts-note-two-agents = Các tài khoản Claude Code và Codex trên từng máy chủ làm việc.
 accounts-no-machines = Chưa có máy chủ làm việc nào.
 accounts-awaiting-machines = Đang chờ danh sách máy chủ làm việc…
 accounts-no-agents = Không tìm thấy Claude Code hay Codex.

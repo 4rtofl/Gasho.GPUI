@@ -95,6 +95,7 @@ sidebar-launch-failed = Nu s-a putut porni sesiunea.
 
 sidebar-state-resuming = Se reia
 sidebar-state-waiting = Vă așteaptă
+sidebar-state-failed = Eroare
 
 ## Why a worktree cannot be named so, or deleted, or a repository removed (src/worktree.rs)
 

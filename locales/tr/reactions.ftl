@@ -37,7 +37,7 @@ reactions-not-found = Bu Reaction bulunamıyor. Reaction silinmiş veya iş sunu
 reactions-chat-preparing = Konuşma hazırlanıyor…
 reactions-chat-failed = Konuşma hazırlanamadı.
 reactions-offline = { $server } çevrimdışı. Yeniden bağlanınca konuşmaya kaldığınız yerden devam edebilirsiniz.
-reactions-intro-draft = Ne yapacağını ve ne zaman yapacağını bu konuşmada belirleyin. Örneğin şunu yazın: “4rtofl/Gasho.Epic deposundaki bir PR için incelemede değişiklik istendiğinde, PR’ın worktree’sinde /auto-review-triage çalıştır.”
+reactions-intro-draft = Ne yapacağını ve ne zaman yapacağını bu konuşmada belirleyin. Örneğin şunu yazın: “Bir PR incelendiğinde, belirtilen sorunları PR’ın worktree’sinde düzelt.”
 reactions-intro = Bu konuşmada Reaction’ın olayını, koşullarını ve istemini değiştirebilir veya Reaction’ı duraklatabilirsiniz. Her çalıştığında ne yaptığı buraya yazılır.
 reactions-pause = Duraklat
 reactions-resume = Sürdür
@@ -51,8 +51,7 @@ reactions-delete-note = Konuşması da silinir.
 
 ## Its dialog
 
-reactions-new-note = Kenar çubuğunda ve listede gösterilecek emojiyi ve adı seçin. Ne yapacağını ve ne zaman yapacağını, oluşturduktan sonra konuşmasında belirlersiniz.
-reactions-edit-note = Kenar çubuğunda ve listede gösterilen emojiyi ve adı değiştirin.
+reactions-new-note = Ne yapacağını ve ne zaman yapacağını, oluşturduktan sonra konuşmasında belirlersiniz.
 reactions-emoji = Simge emojisi
 reactions-no-emoji = Emoji yok (adın baş harfleri)
 reactions-create = Oluştur

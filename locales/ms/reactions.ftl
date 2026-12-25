@@ -37,7 +37,7 @@ reactions-not-found = Reaction ini tidak ditemui. Reaction sudah dipadamkan, ata
 reactions-chat-preparing = Menyediakan perbualan…
 reactions-chat-failed = Tidak dapat menyediakan perbualan.
 reactions-offline = { $server } berada di luar talian. Anda boleh meneruskan perbualan setelah pelayan ini kembali dalam talian.
-reactions-intro-draft = Tentukan tugas dan masanya dalam perbualan ini. Contohnya, tulis “Apabila semakan meminta perubahan pada PR dalam 4rtofl/Gasho.Epic, jalankan /auto-review-triage dalam worktree PR itu.”
+reactions-intro-draft = Tentukan tugas dan masanya dalam perbualan ini. Contohnya, tulis “Apabila PR disemak, gunakan worktree PR itu untuk membetulkan perkara yang dibangkitkan.”
 reactions-intro = Dalam perbualan ini, anda boleh menukar peristiwa, syarat dan gesaannya, atau menjedanya. Hasilnya disiarkan di sini setiap kali Reaction dijalankan.
 reactions-pause = Jeda
 reactions-resume = Teruskan
@@ -51,8 +51,7 @@ reactions-delete-note = Perbualannya turut dipadamkan.
 
 ## Its dialog
 
-reactions-new-note = Pilih emoji dan nama yang dipaparkan dalam bar sisi dan senarai. Selepas dicipta, tentukan tugas dan masanya dalam perbualan Reaction itu.
-reactions-edit-note = Tukar emoji dan nama yang dipaparkan dalam bar sisi dan senarai.
+reactions-new-note = Selepas Reaction dicipta, tentukan tugas dan masanya dalam perbualannya.
 reactions-emoji = Emoji ikon
 reactions-no-emoji = Tiada emoji (huruf awal nama)
 reactions-create = Cipta

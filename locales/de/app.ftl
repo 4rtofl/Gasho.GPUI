@@ -47,21 +47,21 @@ app-list-unread-first = Die Liste vom Gasho-Server (gasho-hub) konnte nicht gele
 app-list-unread-update = { $told } Bitte die GPUI-App und den Gasho-Server auf die neueste Version aktualisieren.
 app-list-unread = Die Liste konnte nicht gelesen werden.
 
-## Over the page: a newer version of the app (src/ui/update_band.rs)
+## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
-app-update-available = { $app } { $version } ist verfügbar.
-app-update-start = Aktualisieren und neu starten
-app-update-by-hand = { $app } { $version } ist verfügbar. Hier ist das Update nicht möglich. Bitte die App auf demselben Weg aktualisieren, auf dem sie installiert wurde.
-app-update-move-app = { $app } { $version } ist verfügbar. Um das Update hier zu ermöglichen, bitte { $app }.app in den Ordner „Programme“ verschieben und die App neu starten.
-app-update-downloading = Version { $version } wird heruntergeladen ({ $percent }%)
-app-update-checking = Version { $version } wird geprüft …
-app-update-ready = Version { $version } ist bereit. Beim Neustart der App gehen nicht gesendete Texte und nicht gespeicherte Änderungen an Dateien verloren.
+app-update-by-hand = { $version } ist verfügbar. Bitte die App auf demselben Weg aktualisieren, auf dem sie installiert wurde.
+app-update-move-app = { $version } ist verfügbar. Um das Update hier zu ermöglichen, bitte { $app }.app in den Ordner „Programme“ verschieben und die App neu starten.
+app-update-downloading = { $version } wird heruntergeladen ({ $percent }%)
+app-update-checking = { $version } wird geprüft …
+app-update-ready = { $version } ist bereit. Beim Neustart der App gehen nicht gesendete Texte verloren.
+app-update-ready-unsaved = { $version } ist bereit. Beim Neustart der App gehen nicht gesendete Texte und nicht gespeicherte Änderungen an Dateien verloren.
 app-update-leave = Neu starten
-app-update-leaving = Wird mit Version { $version } neu gestartet …
-app-update-failed = Aktualisierung auf Version { $version } fehlgeschlagen. Sie können die aktuelle Version weiter verwenden. { $why }
+app-update-leaving = Wird mit { $version } neu gestartet …
+app-update-failed = Aktualisierung auf { $version } fehlgeschlagen. { $why }.
 app-update-again = Wiederholen
-app-update-did-not-start = Version { $version } konnte nicht gestartet werden. Deshalb wurde die vorherige Version { $this } wiederhergestellt.
-app-update-not-put = Die App konnte nicht durch Version { $version } ersetzt werden. Deshalb wurde sie mit { $this } neu gestartet.
+app-update-open-release = Release öffnen
+app-update-did-not-start = { $version } konnte nicht gestartet werden. Deshalb wurde { $this } wiederhergestellt.
+app-update-not-put = Die App konnte nicht durch { $version } ersetzt werden. Deshalb wurde sie mit { $this } neu gestartet.
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
 
@@ -138,9 +138,6 @@ app-register-folder-in-menu = Sie können diesen Ordner über „Repositorys ver
 
 app-send-failed = Senden fehlgeschlagen
 app-not-sent = Senden fehlgeschlagen.
-app-sent-unknown-why = Unklar, ob das Senden erfolgreich war. { $why }
-app-sent-unknown = Die Verbindung zum Gasho-Server wurde unterbrochen. Ihr Prompt wurde möglicherweise nicht gesendet. Ein Prompt, der eintrifft, während Claude arbeitet, erscheint erst in der Unterhaltung, wenn die Arbeit fertig ist. Falls er nicht erscheint, holen Sie ihn ins Eingabefeld zurück und senden Sie ihn erneut.
-app-sent-unknown-unread = Die Verbindung zum Gasho-Server wurde unterbrochen. Ihr Prompt wurde möglicherweise nicht gesendet. Ein Prompt, der eintrifft, während Claude arbeitet, erscheint erst in der Unterhaltung, wenn die Arbeit fertig ist. Scrollen Sie nach oben, um zu laden, was während der Unterbrechung dazugekommen ist. Falls er auch dort fehlt, holen Sie ihn ins Eingabefeld zurück und senden Sie ihn erneut.
 app-task-not-stopped = Stoppen fehlgeschlagen.
 app-not-answered = Die Antwort konnte nicht gesendet werden.
 app-cancel-failed = Abbrechen fehlgeschlagen.
@@ -229,6 +226,7 @@ app-settings-not-kept = Die Einstellungen konnten nicht gespeichert werden. { $w
 ## Errors of gasho-hub's answers (src/hub.rs)
 
 app-hub-unauthorized = Dieses Gerät ist nicht registriert.
+app-hub-shuts-out = Der Gasho-Server lässt keine Verbindungen aus dem Netzwerk dieses Geräts zu. Bitte die Einstellungen des Servers (GASHO_ALLOW_NETS) prüfen oder eine URL mit https:// verwenden.
 app-hub-too-old = Dieser gasho-hub ist zu alt. Er verwendet das Protokoll { $protocol }, diese App unterstützt { $from }–{ $to }.
 app-hub-too-new = Diese GPUI-App ist zu alt. gasho-hub verwendet das Protokoll { $protocol }, diese App unterstützt { $from }–{ $to }.
 app-hub-url = Die URL muss mit http:// oder https:// beginnen: { $url }

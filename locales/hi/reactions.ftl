@@ -37,7 +37,7 @@ reactions-not-found = यह Reaction नहीं मिला। इसे म
 reactions-chat-preparing = बातचीत तैयार हो रही है…
 reactions-chat-failed = बातचीत तैयार नहीं हो सकी।
 reactions-offline = { $server } ऑफ़लाइन है। कनेक्ट होने पर बातचीत वहीं से आगे बढ़ाई जा सकती है।
-reactions-intro-draft = इस बातचीत में तय करें कि यह क्या करेगा और कब। जैसे, लिखें: “4rtofl/Gasho.Epic के किसी PR पर रिव्यू में बदलाव माँगे जाने पर, उसके worktree में /auto-review-triage चलाएँ।”
+reactions-intro-draft = इस बातचीत में तय करें कि यह क्या करेगा और कब। जैसे, लिखें: “किसी PR पर रिव्यू आने पर, उसके worktree में रिव्यू में बताई गई कमियाँ ठीक करें।”
 reactions-intro = इस बातचीत में आप इसका इवेंट, शर्तें और प्रॉम्प्ट बदल सकते हैं या इसे पॉज़ कर सकते हैं। हर बार चलने पर इसने क्या किया, यह यहाँ पोस्ट होता है।
 reactions-pause = पॉज़ करें
 reactions-resume = फिर से शुरू करें
@@ -51,8 +51,7 @@ reactions-delete-note = इसकी बातचीत भी मिट जा�
 
 ## Its dialog
 
-reactions-new-note = साइडबार और सूची में दिखने वाला इमोजी और नाम चुनें। यह क्या करेगा और कब, यह बनाने के बाद इसकी बातचीत में तय होता है।
-reactions-edit-note = साइडबार और सूची में दिखने वाला इमोजी और नाम बदलें।
+reactions-new-note = यह क्या करेगा और कब, यह बनाने के बाद इसकी बातचीत में तय होता है।
 reactions-emoji = आइकॉन का इमोजी
 reactions-no-emoji = कोई इमोजी नहीं (नाम के पहले अक्षर)
 reactions-create = बनाएँ

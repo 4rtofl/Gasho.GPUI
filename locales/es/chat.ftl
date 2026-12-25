@@ -44,7 +44,8 @@ chat-keep-session = Guardar la sesión en la lista
 ## Why no chat can be started
 
 chat-server-outdated = El gasho-daemon de { $server } no puede iniciar chats. Actualiza gasho-daemon.
-chat-server-part-stopped = El componente de Just Chat para el daemon no está en marcha en { $server }.
+chat-server-part-stopped = Just Chat no está en marcha en { $server }.
+chat-open-plugins = Abrir Plugins
 chat-server-cannot = No se pueden iniciar chats en este servidor de trabajo.
 chat-no-server = Ningún servidor de trabajo puede iniciar un chat. Actualiza a un gasho-daemon compatible con chats.
 chat-daemon-cannot = Este gasho-daemon no puede iniciar chats.

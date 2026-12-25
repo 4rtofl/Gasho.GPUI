@@ -93,6 +93,7 @@ sidebar-launch-failed = Istunnon käynnistys ei onnistunut.
 
 sidebar-state-resuming = Jatketaan
 sidebar-state-waiting = Odottaa
+sidebar-state-failed = Virhe
 
 ## Why a worktree cannot be named so, or deleted, or a repository removed (src/worktree.rs)
 

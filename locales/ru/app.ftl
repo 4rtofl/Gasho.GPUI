@@ -47,21 +47,21 @@ app-list-unread-first = Не удалось прочитать список с �
 app-list-unread-update = { $told } Обновите приложение GPUI и сервер Gasho до последних версий.
 app-list-unread = Не удалось прочитать список.
 
-## Over the page: a newer version of the app (src/ui/update_band.rs)
+## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
-app-update-available = Доступно обновление: { $app } { $version }.
-app-update-start = Обновить и перезапустить
-app-update-by-hand = Доступно обновление: { $app } { $version }. Отсюда обновить приложение нельзя, поэтому обновите его тем же способом, каким устанавливали.
-app-update-move-app = Доступно обновление: { $app } { $version }. Чтобы обновить приложение отсюда, переместите { $app }.app в папку «Программы» и откройте его снова.
+app-update-by-hand = Доступна версия { $version }. Обновите приложение тем же способом, каким его устанавливали.
+app-update-move-app = Доступна версия { $version }. Чтобы обновить приложение отсюда, переместите { $app }.app в папку «Программы» и откройте его снова.
 app-update-downloading = Скачивание версии { $version } ({ $percent }%)
 app-update-checking = Проверка версии { $version }…
-app-update-ready = Версия { $version } готова к установке. При перезапуске пропадут неотправленный текст и несохранённые изменения в файлах.
+app-update-ready = Версия { $version } готова к установке. При перезапуске пропадёт неотправленный текст.
+app-update-ready-unsaved = Версия { $version } готова к установке. При перезапуске пропадут неотправленный текст и несохранённые изменения в файлах.
 app-update-leave = Перезапустить
 app-update-leaving = Перезапуск с версией { $version }…
-app-update-failed = Не удалось обновить до версии { $version }. Можно и дальше пользоваться текущей версией. { $why }
+app-update-failed = Не удалось обновить до версии { $version }. { $why }.
 app-update-again = Повторить
-app-update-did-not-start = Версия { $version } не запустилась, поэтому возвращена предыдущая версия — { $this }.
-app-update-not-put = Не удалось установить версию { $version }, поэтому приложение снова запущено в версии { $this }.
+app-update-open-release = Открыть релиз
+app-update-did-not-start = Версия { $version } не запустилась, поэтому возвращена { $this }.
+app-update-not-put = Не удалось установить версию { $version }, поэтому снова запущена { $this }.
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
 
@@ -138,9 +138,6 @@ app-register-folder-in-menu = Эту папку можно добавить че
 
 app-send-failed = Не удалось отправить
 app-not-sent = Не удалось отправить.
-app-sent-unknown-why = Неизвестно, удалось ли отправить. { $why }
-app-sent-unknown = Соединение с сервером Gasho прервалось, поэтому промпт мог не отправиться. Если он пришёл, пока Claude работает, то появится в беседе после завершения работы. Если не появится, верните его в поле ввода и отправьте ещё раз.
-app-sent-unknown-unread = Соединение с сервером Gasho прервалось, поэтому промпт мог не отправиться. Если он пришёл, пока Claude работает, то появится в беседе после завершения работы. Прокрутите вверх, чтобы загрузить то, что было в беседе, пока не было связи. Если промпта нет и там, верните его в поле ввода и отправьте ещё раз.
 app-task-not-stopped = Не удалось остановить.
 app-not-answered = Не удалось отправить ответ.
 app-cancel-failed = Не удалось отменить.
@@ -235,6 +232,7 @@ app-settings-not-kept = Не удалось сохранить настройк�
 ## Errors of gasho-hub's answers (src/hub.rs)
 
 app-hub-unauthorized = Это устройство не зарегистрировано.
+app-hub-shuts-out = Сервер Gasho не разрешает подключения из сети этого устройства. Проверьте настройки сервера (GASHO_ALLOW_NETS) или используйте URL с https://.
 app-hub-too-old = Этот gasho-hub слишком старый. Его протокол — { $protocol }, а это приложение поддерживает { $from }–{ $to }.
 app-hub-too-new = Это приложение GPUI слишком старое. Протокол gasho-hub — { $protocol }, а это приложение поддерживает { $from }–{ $to }.
 app-hub-url = URL должен начинаться с http:// или https://: { $url }

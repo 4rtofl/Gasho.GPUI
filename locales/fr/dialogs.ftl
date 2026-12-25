@@ -64,7 +64,7 @@ dialogs-repo-unregister-failed = Impossible de retirer le dépôt.
 
 ## Naming a worktree, and several at once
 
-dialogs-worktree-name-note = La barre latérale affiche ce nom à la place de la branche, sur tous les appareils. Effacez le nom pour revenir à la branche.
+dialogs-worktree-name-note = Effacez le nom pour revenir à la branche.
 dialogs-worktree-name-clear = Effacer le nom
 dialogs-worktree-names-title = { $count ->
     [one] Renommer { $count } worktree

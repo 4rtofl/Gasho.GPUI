@@ -50,7 +50,9 @@ chat-keep-session = セッションを一覧に覚える
 
 # { $server }: a working server's name.
 chat-server-outdated = { $server } の gasho-daemon はチャットを起動できません。gasho-daemon を更新してください。
-chat-server-part-stopped = { $server } で Just Chat の daemon の部分が動いていません。
+chat-server-part-stopped = { $server } で Just Chat が動いていません。
+# The button beside it, in the band over the page.
+chat-open-plugins = プラグインを開く
 chat-server-cannot = この working server ではチャットを起動できません。
 chat-no-server = チャットを起動できる working server がありません。チャットに対応した gasho-daemon に更新してください。
 chat-daemon-cannot = この gasho-daemon はチャットを起動できません。

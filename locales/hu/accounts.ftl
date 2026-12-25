@@ -7,8 +7,6 @@
 ## The list (src/ui/accounts.rs, src/ui/accounts/unified.rs)
 
 accounts-title = Fiókok
-accounts-note = Az egyes munkaszerverek fiókjai: Claude Code, Codex, Antigravity és API-kapcsolatok.
-accounts-note-two-agents = Az egyes munkaszerverek Claude Code- és Codex-fiókjai.
 accounts-no-machines = Még nincs munkaszerver.
 accounts-awaiting-machines = Várakozás a munkaszerverek listájára…
 accounts-no-agents = Nem található sem a Claude Code, sem a Codex.

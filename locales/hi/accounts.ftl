@@ -7,8 +7,6 @@
 ## The list (src/ui/accounts.rs, src/ui/accounts/unified.rs)
 
 accounts-title = अकाउंट
-accounts-note = हर वर्किंग सर्वर के अकाउंट: Claude Code, Codex, Antigravity और API कनेक्शन।
-accounts-note-two-agents = हर वर्किंग सर्वर के Claude Code और Codex अकाउंट।
 accounts-no-machines = अभी कोई वर्किंग सर्वर नहीं है।
 accounts-awaiting-machines = वर्किंग सर्वर की सूची का इंतज़ार है…
 accounts-no-agents = न Claude Code मिला, न Codex।

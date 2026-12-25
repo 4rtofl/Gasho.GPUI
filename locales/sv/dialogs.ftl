@@ -64,7 +64,7 @@ dialogs-repo-unregister-failed = Kunde inte ta bort repot.
 
 ## Naming a worktree, and several at once
 
-dialogs-worktree-name-note = Sidofältet visar det här namnet i stället för branchnamnet, på alla enheter. Rensa namnet för att visa branchnamnet igen.
+dialogs-worktree-name-note = Rensa namnet för att visa branchnamnet igen.
 dialogs-worktree-name-clear = Rensa namnet
 dialogs-worktree-names-title = { $count ->
     [one] Byt namn på { $count } worktree

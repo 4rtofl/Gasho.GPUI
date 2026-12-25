@@ -14,6 +14,11 @@ devices-browsers = Browsers
 devices-add-machine = Register a working server
 devices-add-browser = Register a browser
 devices-shown-once-connected = Shown once connected to the Gasho server.
+# In the band over the page, and its button.
+devices-gone = Can’t find the device. It may have been unregistered on another screen.
+# Beside the version on the card of the app itself.
+devices-this-app = This app
+devices-reload = Reload the list
 devices-no-machines = No working servers yet
 devices-no-senju = No Senju yet
 
@@ -49,6 +54,8 @@ devices-checking = Checking for the latest versions
 devices-update-out = { $version } is available
 # { $names }: "Gasho server · 2 working servers", or one of the two.
 devices-can-update = Ready to update: { $names }
+# { $app }: the app itself, by its name in Latin letters.
+devices-can-update-app = Ready to update: { $app }
 devices-update-by-command = Update with a command on the machine itself: { $names }
 devices-machine-count = { $count ->
     [one] { $count } working server
@@ -132,6 +139,7 @@ devices-update-machine-title = Update gasho-daemon on “{ $name }” to { $vers
 devices-revert-machine-title = Revert gasho-daemon on “{ $name }” to { $version }?
 devices-update-hub-title = Update the Gasho server to { $version }?
 devices-revert-hub-title = Revert the Gasho server to { $version }?
+devices-update-app-title = Update the GPUI app to { $version }?
 devices-update-all-title = { $count ->
     [one] Update { $count } item?
    *[other] Update { $count } items?
@@ -165,12 +173,10 @@ devices-requests-wait = { $count ->
     [one] { $count } permission request is waiting. After the restart you can’t answer it from Gasho, so answer it in the terminal or the official app.
    *[other] { $count } permission requests are waiting. After the restart you can’t answer them from Gasho, so answer them in the terminal or the official app.
 }
-devices-hub-switches = Switches to { $version }, which is already installed, and restarts the Gasho server.
-devices-hub-installs = Installs { $version }, checks that it can start and open the database (a copy of it), then switches to it and restarts the Gasho server. If that doesn’t work, nothing is changed.
-devices-hub-drains = Before the restart, it waits for commands in progress to finish (sending to a session, starting one, adding a plugin, and so on). It takes no new commands meanwhile, and cancels the update if they aren’t finished after 2 minutes.
-devices-hub-restart = During the restart (a few seconds), you can’t connect to Gasho. Sessions keep running on the working servers.
-devices-hub-goes-back = If the new version doesn’t start properly (stops within 1 minute), the previous version comes back automatically.
-devices-hub-reloads = Open pages reload to the new screens once they’re connected again. A page with an unsent draft in the message box asks before it reloads.
+devices-hub-restart = During the restart (a few seconds), you can’t connect to Gasho. Sessions keep running.
+# Of the Gasho server's update, and of this app's.
+devices-goes-back = If it doesn’t start properly, the previous version comes back automatically.
+devices-app-installs = Downloads it, checks it, then reopens the app.
 devices-update-all-note = They’re updated from top to bottom. Sessions don’t stop. If you leave this screen, the rest aren’t updated.
 
 ## Why an update did not go
@@ -186,8 +192,6 @@ devices-gave-up = The update to { $version } wasn’t done after 10 minutes, so 
 
 ## The dialogs that rename a device and take its registration back
 
-devices-rename-machine-note = Changes the name shown in the device list and the sidebar. Every device shows the same name.
-devices-rename-note = Changes the name shown in the device list. Every device shows the same name.
 devices-unregistering = Unregistering…
 devices-unregister-this-title = Unregister this device?
 devices-unregister-this-note = This is the device you’re using now (“{ $name }”). Unregistering takes you back to the registration screen, and you can’t use Gasho here until you register again.

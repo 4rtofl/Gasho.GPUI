@@ -7,8 +7,6 @@
 ## The list (src/ui/accounts.rs, src/ui/accounts/unified.rs)
 
 accounts-title = บัญชี
-accounts-note = บัญชีในเครื่องรันงานแต่ละเครื่อง ได้แก่ Claude Code, Codex, Antigravity และการเชื่อมต่อ API
-accounts-note-two-agents = บัญชี Claude Code และ Codex ในเครื่องรันงานแต่ละเครื่อง
 accounts-no-machines = ยังไม่มีเครื่องรันงาน
 accounts-awaiting-machines = กำลังรอรายการเครื่องรันงาน…
 accounts-no-agents = ไม่พบ Claude Code หรือ Codex

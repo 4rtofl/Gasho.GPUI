@@ -12,6 +12,9 @@ devices-browsers = Przeglądarki
 devices-add-machine = Zarejestruj serwer roboczy
 devices-add-browser = Zarejestruj przeglądarkę
 devices-shown-once-connected = Pojawi się po połączeniu z serwerem Gasho.
+devices-gone = Nie można znaleźć urządzenia. Być może zostało wyrejestrowane na innym ekranie.
+devices-this-app = Ta aplikacja
+devices-reload = Odśwież listę
 devices-no-machines = Nie ma jeszcze serwerów roboczych
 devices-no-senju = Nie ma jeszcze Senju
 
@@ -44,6 +47,7 @@ devices-db-failing-note = Zdarzenia, powiadomienia i działania nie są w tym cz
 devices-checking = Sprawdzanie najnowszych wersji
 devices-update-out = Dostępna jest wersja { $version }
 devices-can-update = Można zaktualizować: { $names }
+devices-can-update-app = Można zaktualizować: { $app }
 devices-update-by-command = Zaktualizuj poleceniem na samej maszynie: { $names }
 devices-machine-count = { $count ->
     [one] { $count } serwer roboczy
@@ -124,6 +128,7 @@ devices-update-machine-title = Zaktualizować gasho-daemon na „{ $name }” do
 devices-revert-machine-title = Przywrócić wersję { $version } gasho-daemon na „{ $name }”?
 devices-update-hub-title = Zaktualizować serwer Gasho do { $version }?
 devices-revert-hub-title = Przywrócić wersję { $version } serwera Gasho?
+devices-update-app-title = Zaktualizować aplikację GPUI do { $version }?
 devices-update-all-title = { $count ->
     [one] Zaktualizować { $count } element?
     [few] Zaktualizować { $count } elementy?
@@ -163,12 +168,9 @@ devices-requests-wait = { $count ->
     [many] { $count } próśb o zgodę czeka. Po ponownym uruchomieniu nie będzie można na nie odpowiedzieć z Gasho, więc odpowiedz w terminalu lub oficjalnej aplikacji.
    *[other] { $count } próśb o zgodę czeka. Po ponownym uruchomieniu nie będzie można na nie odpowiedzieć z Gasho, więc odpowiedz w terminalu lub oficjalnej aplikacji.
 }
-devices-hub-switches = Przełącza na zainstalowaną już wersję { $version } i ponownie uruchamia serwer Gasho.
-devices-hub-installs = Instaluje { $version }, sprawdza, czy może się uruchomić i otworzyć bazę danych (jej kopię), a potem przełącza na tę wersję i ponownie uruchamia serwer Gasho. Jeśli to się nie uda, nic się nie zmieni.
-devices-hub-drains = Przed ponownym uruchomieniem czeka na zakończenie trwających poleceń (wysyłania do sesji, uruchamiania sesji, dodawania wtyczek itp.). W tym czasie nie przyjmuje nowych poleceń, a jeśli trwające nie zakończą się w ciągu 2 minut, anuluje aktualizację.
-devices-hub-restart = Podczas ponownego uruchamiania (kilka sekund) nie można połączyć się z Gasho. Sesje na serwerach roboczych działają dalej.
-devices-hub-goes-back = Jeśli nowa wersja nie uruchomi się prawidłowo (zatrzyma się w ciągu 1 minuty), automatycznie wróci poprzednia.
-devices-hub-reloads = Otwarte strony po ponownym połączeniu wczytają nowe ekrany. Strona z niewysłanym tekstem w polu wiadomości najpierw o to zapyta.
+devices-hub-restart = Podczas ponownego uruchamiania (kilka sekund) nie można połączyć się z Gasho. Sesje działają dalej.
+devices-goes-back = Jeśli nowa wersja nie uruchomi się prawidłowo, automatycznie wróci poprzednia.
+devices-app-installs = Pobiera nową wersję, sprawdza ją, a potem ponownie otwiera aplikację.
 devices-update-all-note = Aktualizacje przebiegają od góry do dołu. Sesje działają dalej. Po opuszczeniu tego ekranu reszta nie zostanie zaktualizowana.
 
 ## Why an update did not go
@@ -182,8 +184,6 @@ devices-gave-up = Aktualizacja do { $version } nie zakończyła się w ciągu 10
 
 ## The dialogs that rename a device and take its registration back
 
-devices-rename-machine-note = Zmienia nazwę widoczną na liście urządzeń i na pasku bocznym. Na każdym urządzeniu widać tę samą nazwę.
-devices-rename-note = Zmienia nazwę widoczną na liście urządzeń. Na każdym urządzeniu widać tę samą nazwę.
 devices-unregistering = Wyrejestrowywanie…
 devices-unregister-this-title = Wyrejestrować to urządzenie?
 devices-unregister-this-note = To urządzenie, z którego teraz korzystasz („{ $name }”). Po wyrejestrowaniu pojawi się ekran rejestracji, a do czasu ponownej rejestracji nie będzie można tu używać Gasho.

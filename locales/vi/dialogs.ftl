@@ -52,7 +52,7 @@ dialogs-repo-unregister-failed = Không thể gỡ kho lưu trữ.
 
 ## Naming a worktree, and several at once
 
-dialogs-worktree-name-note = Thanh bên hiển thị tên này thay cho tên nhánh, trên mọi thiết bị. Xóa tên để trở về tên nhánh.
+dialogs-worktree-name-note = Xóa tên để trở về tên nhánh.
 dialogs-worktree-name-clear = Xóa tên
 dialogs-worktree-names-title = Đổi tên { $count } worktree
 dialogs-worktree-names-note = Thay thế mọi chỗ có văn bản cần tìm trong các tên hiện tại (hoặc tên nhánh nếu chưa đặt tên).

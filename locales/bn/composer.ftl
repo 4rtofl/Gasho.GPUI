@@ -8,20 +8,16 @@
 
 composer-model-default-on = ডিফল্ট ({ $model })
 composer-model-default-note = Claude Code-এর ডিফল্ট (প্রস্তাবিত) মডেল
-composer-model-default-note-checked = Claude Code-এর ডিফল্ট (প্রস্তাবিত) মডেল ({ $ago } যাচাই করা)
 composer-model-opus-note = জটিল কাজ ও রোজকার কাজের জন্য
 composer-model-fable-note = সবচেয়ে কঠিন সমস্যার জন্য
 composer-model-sonnet-note = সহজ কাজ দক্ষতার সঙ্গে করে
 composer-model-haiku-note = ছোট প্রশ্নের সবচেয়ে দ্রুত উত্তর
 composer-model-now = এখনকার মডেল
-composer-model-now-note = এই সেশন এখন যে মডেল ব্যবহার করছে
 composer-model-api-note = API সংযোগের মডেল (বদলানো যায় না)
 
 ## Other models, the effort level and the tools, over their buttons (src/ui/pickers.rs)
 
 composer-model-others = অন্যান্য মডেল
-composer-now = এখন
-composer-tool-on-now = এখন চালু
 composer-switches-on-send = পাঠানোর সময় বদলাবে
 composer-switches-on-send-to = পাঠানোর সময় বদলে { $names } হবে
 composer-effort-low = গতিকে অগ্রাধিকার দেয়
@@ -32,8 +28,6 @@ composer-effort-max = যতটা সম্ভব ভালোভাবে ভ�
 composer-effort-and-ultracode = Effort ও Ultracode
 composer-tools-heading = টুল
 composer-tools-both = Ultracode ও Fast
-composer-ultracode-note = প্রতিটি কাজে একাধিক এজেন্ট ব্যবহার করে (শুধু এই সেশনে)
-composer-fast-note = আউটপুট দ্রুত করে (শুধু এই সেশনে, ব্যবহারের ক্রেডিট খরচ হয়)
 
 ## The message box
 
@@ -55,14 +49,12 @@ composer-hint-send = { $keys } দিয়ে পাঠান
 composer-hint-run = { $keys } দিয়ে শেল কমান্ড চালান
 composer-hint-break = { $keys } দিয়ে নতুন লাইন
 composer-hint-not-started-here = এই সেশন Gasho থেকে শুরু হয়নি, তাই এতে কিছু পাঠানো যায় না
-composer-not-sent = পাঠানো যায়নি। আপনার লেখা মেসেজ বক্সে ফিরিয়ে আনা হয়েছে।
-composer-too-long = আপনার মেসেজটি খুব লম্বা
+composer-too-long = আপনার মেসেজটি খুব লম্বা। এটি 20,000 অক্ষরের মধ্যে রাখুন।
 composer-waiting-to-send = { $count }টি মেসেজ অপেক্ষায় আছে। কাজ শেষ হলে পরপর পাঠানো হবে।
-composer-question-not-arrived = এই প্রশ্নটি Gasho-তে পৌঁছায়নি, তাই টার্মিনালে বা অফিশিয়াল অ্যাপে উত্তর দিন। (আপনি উত্তর দেওয়ার আগে gasho-daemon রিস্টার্ট হলে বা প্রশ্নের সময় পেরিয়ে গেলে, কিংবা সেশনটি আপডেটের আগে শুরু হয়ে থাকলে এমন হয়।)
-composer-waiting-elsewhere = আপনার অপেক্ষায় আছে। টার্মিনালে বা অফিশিয়াল অ্যাপে উত্তর দিন।
+composer-waiting-elsewhere = এটির উত্তর Gasho থেকে দেওয়া যায় না। টার্মিনালে বা অফিশিয়াল অ্যাপে উত্তর দিন।
+composer-unsent = সংযোগ বিচ্ছিন্ন হয়ে গেছে, তাই আপনার শেষ প্রম্পটটি হয়তো পৌঁছায়নি।
 composer-unsent-put-back = মেসেজ বক্সে ফিরিয়ে আনুন
 composer-unsent-put-back-of = মেসেজ বক্সে ফিরিয়ে আনুন (আরও { $count }টি বাকি)
-composer-unsent-dismiss = বন্ধ করুন
 
 ## Attachments (src/attachment.rs)
 
@@ -89,6 +81,7 @@ composer-waiting-sending = পাঠানো হচ্ছে…
 composer-waiting-until-done = কাজ শেষ হলে পাঠানো হবে
 composer-waiting-until-done-turn = কাজ শেষ হলে পাঠানো হবে · টার্ন { $turn } হবে
 composer-waiting-for-step = এই ধাপের পরে পৌঁছাবে · বাতিল করা যাবে না
+composer-waiting-until-step = এই ধাপের পরে পৌঁছাবে
 composer-waiting-for-answer = আপনি অনুরোধের উত্তর দিলে পৌঁছাবে
 composer-waiting-to-join = আগের প্রম্পটের কাজের সঙ্গে যুক্ত হবে
 
@@ -97,6 +90,7 @@ composer-waiting-to-join = আগের প্রম্পটের কাজে
 composer-schedule = মেসেজ শিডিউল করুন
 composer-schedule-at = { $date }, { $hour }:{ $minute }
 composer-schedule-sends = { $time }-এ পাঠানো হবে
+composer-schedule-sends-note = { $time }-এ পাঠানো হবে, Gasho বন্ধ থাকলেও।
 composer-schedule-failed = { $time }-এর মেসেজটি পাঠানো যায়নি
 composer-schedule-change = বদলান
 composer-schedule-cancel = বাতিল করুন
@@ -107,7 +101,6 @@ composer-schedule-not-kept = শিডিউল করা যায়নি।
 composer-schedule-not-canceled = বাতিল করা যায়নি।
 composer-schedule-heading = মেসেজ শিডিউল করুন
 composer-schedule-edit-heading = পাঠানোর সময় বদলান
-composer-schedule-note = আপনার বেছে নেওয়া সময়ে gasho-daemon এটি এই সেশনে পাঠায়, Gasho বন্ধ থাকলেও।
 composer-schedule-time = সময়
 composer-schedule-pick-later = পেরিয়ে যাওয়া সময় বেছে নেওয়া যায় না।
 composer-schedule-confirm = নিশ্চিত করুন

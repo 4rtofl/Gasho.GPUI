@@ -37,7 +37,7 @@ reactions-not-found = Reactionia ei löydy. Se on poistettu, tai sen työpalveli
 reactions-chat-preparing = Valmistellaan keskustelua…
 reactions-chat-failed = Keskustelun valmistelu ei onnistunut.
 reactions-offline = Työpalvelin { $server } on offline-tilassa. Voit jatkaa keskustelua, kun yhteys palaa.
-reactions-intro-draft = Päätä tässä keskustelussa, mitä se tekee ja milloin. Kirjoita esimerkiksi ”Kun katselmoinnissa pyydetään muutoksia repon 4rtofl/Gasho.Epic PR:ään, aja /auto-review-triage sen worktreessä.”
+reactions-intro-draft = Päätä tässä keskustelussa, mitä se tekee ja milloin. Kirjoita esimerkiksi ”Kun PR katselmoidaan, korjaa katselmoinnissa mainitut asiat sen worktreessä.”
 reactions-intro = Tässä keskustelussa voit muuttaa sen tapahtumaa, ehtoja ja kehotetta tai tauottaa sen. Jokaisen ajon tulos julkaistaan täällä.
 reactions-pause = Tauota
 reactions-resume = Jatka
@@ -51,8 +51,7 @@ reactions-delete-note = Poistaa myös sen keskustelun.
 
 ## Its dialog
 
-reactions-new-note = Valitse sivupalkissa ja luettelossa näkyvä emoji ja nimi. Luonnin jälkeen päätät keskustelussa, mitä se tekee ja milloin.
-reactions-edit-note = Vaihda sivupalkissa ja luettelossa näkyvä emoji ja nimi.
+reactions-new-note = Luonnin jälkeen päätät keskustelussa, mitä Reaction tekee ja milloin.
 reactions-emoji = Kuvakkeen emoji
 reactions-no-emoji = Ei emojia (nimen alkukirjaimet)
 reactions-create = Luo

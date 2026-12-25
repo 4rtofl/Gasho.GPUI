@@ -10,8 +10,7 @@
 use std::borrow::Cow;
 
 use crate::ui::theme::rgb;
-use gasho_gpui::dashboard::grouped;
-use gasho_gpui::i18n;
+use gasho_gpui::i18n::{self, grouped};
 use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, MachineInfo, MachineMemory, MachineUsage, SessionInfo};
 use gasho_gpui::usage::{
     LimitRow, LimitSource, LimitsView, Tone, agy_model_name, antigravity_rows, clamp_percent, codex_plan_name,
@@ -27,6 +26,7 @@ use super::anim::HoverColorsExt;
 use super::stat_card::CHART_BLUE;
 use super::theme::*;
 use super::tooltip;
+use super::touch::{self, ScrollsDown as _};
 use super::trial;
 use super::{Link, Live, Popover, Root, reads_agy_usage};
 
@@ -668,12 +668,16 @@ fn render_details(
                 .into_any_element()
         })
     };
+    let bottom = line(phone).0 + DETAILS_OFFSET;
     let panel = div()
         .id("usage-details")
         .debug_selector(|| "usage-details".into())
         .w(px(320.))
         // `max-w-[calc(100vw-24px)]`: a phone's footer is as wide as the window.
         .when(phone, |b| b.max_w(px(view.room.width - 2. * DETAILS_MARGIN)))
+        .when(touch::on(), |b| {
+            b.max_h(touch::at_most(f32::MAX, bottom + DETAILS_MARGIN)).scroll_down()
+        })
         .flex()
         .flex_col()
         .gap_3()
@@ -693,7 +697,7 @@ fn render_details(
         .children(limits_part)
         // The Claude.ai plan's section says it under its notes.
         .when(!limits.claude, |b| b.children(offline));
-    let bottom = px(line(phone).0 + DETAILS_OFFSET);
+    let bottom = px(bottom);
     deferred(if phone {
         div()
             .absolute()

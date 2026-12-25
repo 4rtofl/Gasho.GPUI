@@ -7,7 +7,7 @@
 ## The card in 設定 › 表示
 
 language = भाषा
-language-description = Gasho की स्क्रीन की भाषा। बातचीत में लिखी बातें जैसी हैं, वैसी ही रहती हैं।
+language-description = Gasho की स्क्रीन की भाषा। बातचीत में लिखी बातें जैसी हैं, वैसी ही रहती हैं। यह सेटिंग सिर्फ़ इस डिवाइस के लिए है।
 language-search = भाषाएँ खोजें
 language-none-found = कोई भाषा नहीं मिली
 language-of-os = सिस्टम सेटिंग के मुताबिक

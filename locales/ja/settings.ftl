@@ -11,8 +11,6 @@ settings-title = 設定
 settings-none-found = 当てはまる設定はありません。
 # Over the agents, each with the model and Effort its new sessions start with.
 settings-agents-heading = 新しいセッションの既定
-# Beside a heading: the settings under it are kept on the Gasho server.
-settings-every-device = どの端末でも同じ
 
 ## 一般
 
@@ -24,7 +22,7 @@ settings-general-value-off = Ctrl+Enter で送信 オフ
 settings-general-words = Ctrl+Enter で送信する Enter 改行 送信
 
 settings-ctrl-enter-send = Ctrl+Enter で送信する
-settings-ctrl-enter-send-description = オンのときは、入力欄で Enter は改行になり、Ctrl+Enter（macOS は ⌘+Enter）で送信します。オフのときは、Enter で送信し、Shift+Enter で改行します。
+settings-ctrl-enter-send-description = オンのときは、入力欄で Enter は改行になり、Ctrl+Enter（macOS は ⌘+Enter）で送信します。オフのときは、Enter で送信し、Shift+Enter で改行します。この端末だけの設定です。
 settings-ctrl-enter-send-not-saved = 送信のしかたを保存できませんでした。{ $error }
 
 ## 表示
@@ -34,11 +32,20 @@ settings-display = 表示
 settings-display-value = 会話の文字 { $size }px
 # What 「設定を探す」 finds 「表示」 by, never shown.
 settings-display-words = 会話の文字の大きさ 見本 標準に戻す
-# Beside a heading: the settings under it are kept on this device.
-settings-this-device = この端末だけ
+
+settings-theme = テーマ
+settings-theme-description = 画面全体の配色です。選ぶまでは、有効にしているテーマのプラグインの配色になります。この端末だけの設定です。
+# Gasho's own theme. The others go by their names, the same in every language.
+settings-theme-gasho = Gasho（標準）
+settings-theme-not-saved = テーマを保存できませんでした。{ $error }
+# On the card of a theme plugin, on the plugins screen.
+settings-theme-plugin-note = テーマは設定の「表示」で選べます。
+# What 「設定を探す」 finds 「表示」 by where it has 「テーマ」, besides the themes' names, never shown.
+settings-theme-words = テーマ 配色
 
 settings-text-size = 会話の文字の大きさ
-settings-text-size-description = セッション画面の会話の文字です。入力欄の文字は変わりません。
+# In the bubble of the 「i」 beside the title, as the other cards' descriptions are; last, where the setting is kept.
+settings-text-size-description = セッション画面の会話の文字です。入力欄の文字は変わりません。この端末だけの設定です。
 # Right after the size, such as 14px.
 settings-text-size-standard = （標準）
 settings-text-size-reset = 標準に戻す
@@ -53,6 +60,11 @@ settings-sample-cause = 原因は、ボタンを押せなくする条件でし�
 settings-sample-trimmed = 前後の空白を除いてから判定するように直しました
 settings-sample-tested = `LoginForm` のテストを1件足しました
 
+## The 「i」 beside a title (src/ui/info_tip.rs), of the other screens too
+
+# What it is read out as.
+settings-about = { $title }の説明
+
 ## 通知
 
 settings-notifications = 通知
@@ -63,14 +75,14 @@ settings-notifications-off = オフ
 settings-notifications-words = ベル デスクトップ通知 この端末に通知する ホームに出す通知 完了 確認待ち 入力待ち エラー
 
 settings-notify = この端末に通知する
-settings-notify-description = Gasho が動いているあいだ、セッションの名前と通知の種類だけを OS の通知で出します。会話の中身は出しません。Gasho を前面に出しているあいだは、この端末には通知しません。
+settings-notify-description = Gasho が動いているあいだ、セッションの名前と通知の種類だけを OS の通知で出します。会話の中身は出しません。Gasho を前面に出しているあいだは、この端末には通知しません。この端末だけの設定です。
 settings-notify-choose = オンにすると、通知する種類を選べます。
 settings-notify-not-saved = 通知の設定を保存できませんでした。{ $error }
 # { $why }: what the OS says.
 settings-notify-not-shown = この端末に通知を出せませんでした：{ $why }
 
 settings-home-notify = ホームに出す通知
-settings-home-notify-description = ホームの通知の一覧と「ホーム」の横の数、サイドバーとタブのベルに出す種類です。どの端末でも同じです。オフにした種類の通知も残り、この端末に届く通知は「この端末に通知する」で決めます。
+settings-home-notify-description = ホームの通知の一覧と「ホーム」の横の数、サイドバーとタブのベルに出す種類です。オフにした種類の通知も残り、この端末に届く通知は「この端末に通知する」で決めます。どの端末でも同じです。
 
 # The kinds of notification, and when each comes (src/notify.rs).
 settings-notify-done = 完了
@@ -95,15 +107,15 @@ settings-qwen-words = 既定のエージェント モデル Effort 思考なし
 
 settings-default-agent = 既定のエージェントにする
 # 「＋」 is the button that starts a session.
-settings-default-agent-claude = 「＋」で Claude Code を起動します。ほかのエージェントを既定にすると、オフになります。
-settings-default-agent-other = 「＋」で { $agent } を起動します。{ $agent } を使えない working server では、Claude Code を起動します。オフにすると、Claude Code に戻ります。
+settings-default-agent-claude = 「＋」で Claude Code を起動します。ほかのエージェントを既定にすると、オフになります。どの端末でも同じです。
+settings-default-agent-other = 「＋」で { $agent } を起動します。{ $agent } を使えない working server では、Claude Code を起動します。オフにすると、Claude Code に戻ります。どの端末でも同じです。
 
-settings-claude-model-description = 新しく起動する Claude Code のセッション（画面、プラグイン、gasho-daemon session launch）のモデルです。起動したあとは、入力欄でそのセッションだけ切り替えられます。開き直し・フォークには使いません。
-settings-claude-effort-description = 新しく起動する Claude Code のセッションの Effort です。モデルにその Effort が無いときは、そのモデルにある近い Effort で起動します。開き直し・フォークには使いません。
+settings-claude-model-description = 新しく起動する Claude Code のセッション（画面、プラグイン、gasho-daemon session launch）のモデルです。起動したあとは、入力欄でそのセッションだけ切り替えられます。開き直し・フォークには使いません。どの端末でも同じです。
+settings-claude-effort-description = 新しく起動する Claude Code のセッションの Effort です。モデルにその Effort が無いときは、そのモデルにある近い Effort で起動します。開き直し・フォークには使いません。どの端末でも同じです。
 # Of an agent whose gasho-daemon leaves out an Effort the model does not have (Codex).
-settings-agent-model-description = 新しく起動する { $agent } のセッション（画面、プラグイン、gasho-daemon session launch）のモデルと Effort です。working server の { $agent } に無いモデルや Effort は使わずに起動し、そのことを画面に出します。開き直し・フォークには使いません。
+settings-agent-model-description = 新しく起動する { $agent } のセッション（画面、プラグイン、gasho-daemon session launch）のモデルと Effort です。working server の { $agent } に無いモデルや Effort は使わずに起動し、そのことを画面に出します。開き直し・フォークには使いません。どの端末でも同じです。
 # Of one whose gasho-daemon takes a near one instead (Antigravity, Qwen Code).
-settings-agent-model-description-near = 新しく起動する { $agent } のセッション（画面、プラグイン、gasho-daemon session launch）のモデルと Effort です。working server の { $agent } に無いモデルは使わずに起動し、そのモデルに無い Effort は近いものに寄せて、そのことを画面に出します。開き直し・フォークには使いません。
+settings-agent-model-description-near = 新しく起動する { $agent } のセッション（画面、プラグイン、gasho-daemon session launch）のモデルと Effort です。working server の { $agent } に無いモデルは使わずに起動し、そのモデルに無い Effort は近いものに寄せて、そのことを画面に出します。開き直し・フォークには使いません。どの端末でも同じです。
 
 # Under 「既定」 among the models: what the agent itself is set to is used.
 settings-model-own = working server の { $agent } の設定のまま
@@ -146,7 +158,7 @@ settings-sidebar-words = worktree の見出し 手で決めた状態 サイド�
 
 # How the items show: with their names, or as tiles with their icon alone.
 settings-item-look = サイドバーの項目の表示
-settings-item-look-description = サイドバーの上の、ホームから設定までの項目の出し方です。
+settings-item-look-description = サイドバーの上の、ホームから設定までの項目の出し方です。この端末だけの設定です。
 settings-item-look-names = 名前も出す
 # Beside 名前も出す.
 settings-item-look-standard = （標準）
@@ -156,7 +168,7 @@ settings-item-look-not-saved = サイドバーの項目の表示を保存でき�
 settings-item-look-words = サイドバーの項目の表示 名前も出す アイコンだけ タイル
 
 settings-items = サイドバーの項目
-settings-items-description = ドラッグか ↑↓ で並べ替えます。プラグインが足した項目は、スイッチを切るとサイドバーから隠れ、「設定」の上の「その他のツール」から開けます。
+settings-items-description = ドラッグか ↑↓ で並べ替えます。プラグインが足した項目は、スイッチを切るとサイドバーから隠れ、「設定」の上の「その他のツール」から開けます。どの端末でも同じです。
 settings-items-reset = はじめの並びに戻す
 settings-items-drag = ドラッグして並べ替え
 # { $item }: the item's name.
@@ -172,11 +184,10 @@ settings-items-more-empty = 隠した項目が無いときは出ません
 settings-items-last = いつも最後に置きます
 
 settings-headings = worktree の見出し
-# 「手で決めた状態」 is one of the ways to group the worktrees, in the menu of their list in the sidebar.
-settings-headings-description = サイドバーの worktree の分け方「手で決めた状態」の見出しです。どの端末でも同じです。
+# 「手で決めた状態」 is one of the ways to group the worktrees, in the menu of their list in the sidebar, and 「その他」
+# the last heading, of the worktrees put under none.
+settings-headings-description = サイドバーの worktree の分け方「手で決めた状態」の見出しです。サイドバーの worktree の一覧の ▤ のメニューで、分け方を「手で決めた状態」にすると、この順に見出しが並びます。worktree の行を見出しへドラッグすると、その見出しに入ります。どの見出しにも入れていない worktree と、消した見出しにあった worktree は、最後の「その他」に並びます。見出しと、worktree を入れた見出しは、どの端末でも同じです。
 settings-headings-count = { $count } 個
-# 「その他」 is the last heading, of the worktrees put under none.
-settings-headings-help = サイドバーの worktree の一覧の ▤ のメニューで、分け方を「手で決めた状態」にすると、この順に見出しが並びます。worktree の行を見出しへドラッグすると、その見出しに入ります。どの見出しにも入れていない worktree と、消した見出しにあった worktree は、最後の「その他」に並びます。見出しと、worktree を入れた見出しは、どの端末でも同じです。
 settings-headings-none = 見出しはありません。どの worktree も「その他」に並びます。
 settings-headings-add = 見出しを足す
 settings-headings-delete = 消す
@@ -190,15 +201,12 @@ settings-move-down = 下へ
 settings-plugins = プラグイン
 # What 「設定を探す」 finds 「プラグイン」 by, besides the plugins' names and their settings', never shown.
 settings-plugins-words = プラグインの設定
-# Under a plugin's name.
-settings-plugin-description = プラグインの設定です。
 
 ## バージョン
 
 settings-versions = バージョン
 # What 「設定を探す」 finds 「バージョン」 by, never shown.
 settings-versions-words = バージョン gasho-hub gasho-daemon gasho-gpui プラグインの API コピー 更新
-settings-versions-description = いま動いている Gasho のバージョンです。不具合を伝えるときは、まとめてコピーして貼ってください。
 settings-versions-hub = Gasho サーバー（gasho-hub）
 settings-versions-build = 画面のビルド
 settings-versions-plugin-api = プラグインの API

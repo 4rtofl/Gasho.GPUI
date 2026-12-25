@@ -7,8 +7,6 @@
 ## The list (src/ui/accounts.rs, src/ui/accounts/unified.rs)
 
 accounts-title = Konton
-accounts-note = Kontona på varje arbetsserver: Claude Code, Codex, Antigravity och API-anslutningar.
-accounts-note-two-agents = Claude Code- och Codex-kontona på varje arbetsserver.
 accounts-no-machines = Inga arbetsservrar än.
 accounts-awaiting-machines = Väntar på listan över arbetsservrar…
 accounts-no-agents = Hittade varken Claude Code eller Codex.

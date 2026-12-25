@@ -9,7 +9,6 @@
 settings-title = 설정
 settings-none-found = 일치하는 설정이 없습니다.
 settings-agents-heading = 새 세션의 기본값
-settings-every-device = 모든 기기에 동일
 
 ## 一般
 
@@ -19,7 +18,7 @@ settings-general-value-off = Ctrl+Enter로 보내기: 끔
 settings-general-words = Ctrl+Enter로 보내기 Enter 줄바꿈 전송 Return
 
 settings-ctrl-enter-send = Ctrl+Enter로 보내기
-settings-ctrl-enter-send-description = 켜면 입력창에서 Enter는 줄바꿈이 되고, Ctrl+Enter(macOS는 ⌘+Enter)로 보냅니다. 끄면 Enter로 보내고, Shift+Enter로 줄바꿈합니다.
+settings-ctrl-enter-send-description = 켜면 입력창에서 Enter는 줄바꿈이 되고, Ctrl+Enter(macOS는 ⌘+Enter)로 보냅니다. 끄면 Enter로 보내고, Shift+Enter로 줄바꿈합니다. 이 기기에만 적용되는 설정입니다.
 settings-ctrl-enter-send-not-saved = 보내기 방식을 저장하지 못했습니다. { $error }
 
 ## 表示
@@ -27,10 +26,16 @@ settings-ctrl-enter-send-not-saved = 보내기 방식을 저장하지 못했습�
 settings-display = 화면 표시
 settings-display-value = 대화 글자 { $size }px
 settings-display-words = 대화 글자 크기 글꼴 폰트 미리 보기 기본값으로 재설정
-settings-this-device = 이 기기만
+
+settings-theme = 테마
+settings-theme-description = 화면 전체의 색상입니다. 테마를 선택하기 전까지는 활성화한 테마 플러그인의 색상이 적용됩니다. 이 기기에만 적용되는 설정입니다.
+settings-theme-gasho = Gasho(기본)
+settings-theme-not-saved = 테마를 저장하지 못했습니다. { $error }
+settings-theme-plugin-note = 테마는 설정의 ‘화면 표시’에서 선택할 수 있습니다.
+settings-theme-words = 테마 색상 배색 색 구성
 
 settings-text-size = 대화 글자 크기
-settings-text-size-description = 세션 화면에 표시되는 대화의 글자 크기입니다. 입력창의 글자 크기는 바뀌지 않습니다.
+settings-text-size-description = 세션 화면에 표시되는 대화의 글자 크기입니다. 입력창의 글자 크기는 바뀌지 않습니다. 이 기기에만 적용되는 설정입니다.
 settings-text-size-standard = (기본값)
 settings-text-size-reset = 기본값으로 재설정
 settings-text-size-smaller = 작게
@@ -43,6 +48,10 @@ settings-sample-cause = 원인은 버튼을 비활성화하는 조건이었습�
 settings-sample-trimmed = 앞뒤 공백을 제거한 뒤 확인하도록 수정했습니다
 settings-sample-tested = `LoginForm` 테스트를 1개 추가했습니다
 
+## The 「i」 beside a title (src/ui/info_tip.rs), of the other screens too
+
+settings-about = { $title } 설명
+
 ## 通知
 
 settings-notifications = 알림
@@ -51,13 +60,13 @@ settings-notifications-off = 끔
 settings-notifications-words = 벨 종 데스크톱 알림 이 기기에서 알림 받기 홈에 표시할 알림 완료 확인 대기 입력 대기 오류
 
 settings-notify = 이 기기에서 알림 받기
-settings-notify-description = Gasho가 실행되는 동안 세션 이름과 알림 종류만 시스템 알림으로 표시합니다. 대화 내용은 표시하지 않습니다. Gasho가 맨 앞에 있는 동안에는 이 기기에 알리지 않습니다.
+settings-notify-description = Gasho가 실행되는 동안 세션 이름과 알림 종류만 시스템 알림으로 표시합니다. 대화 내용은 표시하지 않습니다. Gasho가 맨 앞에 있는 동안에는 이 기기에 알리지 않습니다. 이 기기에만 적용되는 설정입니다.
 settings-notify-choose = 켜면 알림 종류를 선택할 수 있습니다.
 settings-notify-not-saved = 알림 설정을 저장하지 못했습니다. { $error }
 settings-notify-not-shown = 이 기기에 알림을 표시하지 못했습니다: { $why }
 
 settings-home-notify = 홈에 표시할 알림
-settings-home-notify-description = 홈의 알림 목록, ‘홈’ 옆의 숫자, 사이드바와 탭의 종 아이콘에 표시할 종류입니다. 모든 기기에 동일하게 적용됩니다. 끈 종류의 알림도 계속 보관됩니다. 이 기기에서 받을 알림은 ‘이 기기에서 알림 받기’에서 정합니다.
+settings-home-notify-description = 홈의 알림 목록, ‘홈’ 옆의 숫자, 사이드바와 탭의 종 아이콘에 표시할 종류입니다. 끈 종류의 알림도 계속 보관됩니다. 이 기기에서 받을 알림은 ‘이 기기에서 알림 받기’에서 정합니다. 모든 기기에 동일하게 적용됩니다.
 
 settings-notify-done = 완료
 settings-notify-done-note = 에이전트가 응답을 마쳤을 때
@@ -77,13 +86,13 @@ settings-agent-words = 기본 에이전트 모델 Effort
 settings-qwen-words = 기본 에이전트 모델 Effort 사고 없음
 
 settings-default-agent = 기본 에이전트로 설정
-settings-default-agent-claude = ‘+’로 Claude Code를 시작합니다. 다른 에이전트를 기본으로 설정하면 꺼집니다.
-settings-default-agent-other = ‘+’로 { $agent }을(를) 시작합니다. { $agent }을(를) 사용할 수 없는 작업 서버에서는 Claude Code를 시작합니다. 끄면 Claude Code로 돌아갑니다.
+settings-default-agent-claude = ‘+’로 Claude Code를 시작합니다. 다른 에이전트를 기본으로 설정하면 꺼집니다. 모든 기기에 동일하게 적용됩니다.
+settings-default-agent-other = ‘+’로 { $agent }을(를) 시작합니다. { $agent }을(를) 사용할 수 없는 작업 서버에서는 Claude Code를 시작합니다. 끄면 Claude Code로 돌아갑니다. 모든 기기에 동일하게 적용됩니다.
 
-settings-claude-model-description = 화면, 플러그인, gasho-daemon session launch에서 새로 시작하는 Claude Code 세션의 모델입니다. 시작한 뒤에는 입력창에서 해당 세션의 모델만 전환할 수 있습니다. 세션을 다시 열거나 포크할 때는 사용하지 않습니다.
-settings-claude-effort-description = 새로 시작하는 Claude Code 세션의 Effort입니다. 모델에 해당 Effort가 없으면 그 모델에서 가장 가까운 Effort로 시작합니다. 세션을 다시 열거나 포크할 때는 사용하지 않습니다.
-settings-agent-model-description = 화면, 플러그인, gasho-daemon session launch에서 새로 시작하는 { $agent } 세션의 모델과 Effort입니다. 작업 서버의 { $agent }에 없는 모델이나 Effort는 사용하지 않고 시작하며, 이 사실을 화면에 표시합니다. 세션을 다시 열거나 포크할 때는 사용하지 않습니다.
-settings-agent-model-description-near = 화면, 플러그인, gasho-daemon session launch에서 새로 시작하는 { $agent } 세션의 모델과 Effort입니다. 작업 서버의 { $agent }에 없는 모델은 사용하지 않고 시작합니다. 모델에 해당 Effort가 없으면 가장 가까운 Effort를 사용합니다. 두 경우 모두 이 사실을 화면에 표시합니다. 세션을 다시 열거나 포크할 때는 사용하지 않습니다.
+settings-claude-model-description = 화면, 플러그인, gasho-daemon session launch에서 새로 시작하는 Claude Code 세션의 모델입니다. 시작한 뒤에는 입력창에서 해당 세션의 모델만 전환할 수 있습니다. 세션을 다시 열거나 포크할 때는 사용하지 않습니다. 모든 기기에 동일하게 적용됩니다.
+settings-claude-effort-description = 새로 시작하는 Claude Code 세션의 Effort입니다. 모델에 해당 Effort가 없으면 그 모델에서 가장 가까운 Effort로 시작합니다. 세션을 다시 열거나 포크할 때는 사용하지 않습니다. 모든 기기에 동일하게 적용됩니다.
+settings-agent-model-description = 화면, 플러그인, gasho-daemon session launch에서 새로 시작하는 { $agent } 세션의 모델과 Effort입니다. 작업 서버의 { $agent }에 없는 모델이나 Effort는 사용하지 않고 시작하며, 이 사실을 화면에 표시합니다. 세션을 다시 열거나 포크할 때는 사용하지 않습니다. 모든 기기에 동일하게 적용됩니다.
+settings-agent-model-description-near = 화면, 플러그인, gasho-daemon session launch에서 새로 시작하는 { $agent } 세션의 모델과 Effort입니다. 작업 서버의 { $agent }에 없는 모델은 사용하지 않고 시작합니다. 모델에 해당 Effort가 없으면 가장 가까운 Effort를 사용합니다. 두 경우 모두 이 사실을 화면에 표시합니다. 세션을 다시 열거나 포크할 때는 사용하지 않습니다. 모든 기기에 동일하게 적용됩니다.
 
 settings-model-own = 작업 서버의 { $agent } 설정대로
 settings-model-not-listed = 목록에 없음
@@ -114,8 +123,9 @@ settings-sidebar-value-no-headings = worktree 섹션 없음
 settings-sidebar-value-headings = worktree 섹션 { $count }개
 settings-sidebar-value-items = 항목 { $count }개 · 숨김 { $hidden }개
 settings-sidebar-words = worktree 섹션 직접 정한 상태 사이드바 항목 순서 변경 기타 도구 원래 순서로 되돌리기
+
 settings-item-look = 사이드바 항목 표시 방식
-settings-item-look-description = 사이드바 위쪽에 있는 홈부터 설정까지의 항목을 표시하는 방식입니다.
+settings-item-look-description = 사이드바 위쪽에 있는 홈부터 설정까지의 항목을 표시하는 방식입니다. 이 기기에만 적용되는 설정입니다.
 settings-item-look-names = 이름도 표시
 settings-item-look-standard = (기본값)
 settings-item-look-tiles = 아이콘만
@@ -123,7 +133,7 @@ settings-item-look-not-saved = 사이드바 항목 표시 방식을 저장하지
 settings-item-look-words = 사이드바 항목 표시 방식 이름도 표시 아이콘만 타일
 
 settings-items = 사이드바 항목
-settings-items-description = 드래그하거나 ↑↓로 순서를 변경합니다. 플러그인이 추가한 항목은 끄면 사이드바에서 숨겨지며, ‘설정’ 위의 ‘기타 도구’에서 계속 열 수 있습니다.
+settings-items-description = 드래그하거나 ↑↓로 순서를 변경합니다. 플러그인이 추가한 항목은 끄면 사이드바에서 숨겨지며, ‘설정’ 위의 ‘기타 도구’에서 계속 열 수 있습니다. 모든 기기에 동일하게 적용됩니다.
 settings-items-reset = 원래 순서로 되돌리기
 settings-items-drag = 드래그하여 순서 변경
 settings-items-show = 사이드바에 { $item } 표시
@@ -136,9 +146,8 @@ settings-items-more-empty = 숨긴 항목이 있을 때만 표시됩니다
 settings-items-last = 항상 마지막에 표시됩니다
 
 settings-headings = worktree 섹션
-settings-headings-description = 사이드바의 worktree를 ‘직접 정한 상태’로 그룹화할 때 사용하는 섹션입니다. 모든 기기에 동일하게 적용됩니다.
+settings-headings-description = 사이드바의 worktree를 ‘직접 정한 상태’로 그룹화할 때 사용하는 섹션입니다. 사이드바의 worktree 목록에 있는 ▤ 메뉴에서 그룹화 기준을 ‘직접 정한 상태’로 선택하면 섹션이 이 순서대로 표시됩니다. worktree를 섹션으로 드래그하면 그 섹션에 들어갑니다. 섹션에 넣지 않은 worktree와 삭제된 섹션에 있던 worktree는 맨 끝의 ‘기타’에 표시됩니다. 섹션과 각 섹션에 넣은 worktree는 모든 기기에서 동일합니다.
 settings-headings-count = 섹션 { $count }개
-settings-headings-help = 사이드바의 worktree 목록에 있는 ▤ 메뉴에서 그룹화 기준을 ‘직접 정한 상태’로 선택하면 섹션이 이 순서대로 표시됩니다. worktree를 섹션으로 드래그하면 그 섹션에 들어갑니다. 섹션에 넣지 않은 worktree와 삭제된 섹션에 있던 worktree는 맨 끝의 ‘기타’에 표시됩니다. 섹션과 각 섹션에 넣은 worktree는 모든 기기에서 동일합니다.
 settings-headings-none = 섹션이 없습니다. 모든 worktree가 ‘기타’에 표시됩니다.
 settings-headings-add = 섹션 추가
 settings-headings-delete = 삭제
@@ -150,13 +159,11 @@ settings-move-down = 아래로 이동
 
 settings-plugins = 플러그인
 settings-plugins-words = 플러그인 설정
-settings-plugin-description = 플러그인 설정입니다.
 
 ## バージョン
 
 settings-versions = 버전
 settings-versions-words = 버전 gasho-hub gasho-daemon gasho-gpui 플러그인 API 복사 업데이트
-settings-versions-description = 지금 실행 중인 Gasho의 버전입니다. 문제를 알릴 때는 모두 복사하여 붙여넣으세요.
 settings-versions-hub = Gasho 서버(gasho-hub)
 settings-versions-build = 앱 빌드
 settings-versions-plugin-api = 플러그인 API

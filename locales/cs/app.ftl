@@ -47,20 +47,20 @@ app-list-unread-first = Seznam ze serveru Gasho (gasho-hub) se nepodařilo pře�
 app-list-unread-update = { $told } Aktualizujte aplikaci GPUI i server Gasho na nejnovější verze.
 app-list-unread = Seznam se nepodařilo přečíst.
 
-## Over the page: a newer version of the app (src/ui/update_band.rs)
+## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
-app-update-available = K dispozici je verze { $version } aplikace { $app }.
-app-update-start = Aktualizovat a znovu otevřít
-app-update-by-hand = K dispozici je verze { $version } aplikace { $app }. Odsud ji aktualizovat nelze, použijte proto stejný způsob jako při instalaci.
-app-update-move-app = K dispozici je verze { $version } aplikace { $app }. Chcete-li ji aktualizovat odsud, přesuňte { $app }.app do složky Aplikace a znovu ji otevřete.
+app-update-by-hand = K dispozici je verze { $version }. Aktualizujte aplikaci stejným způsobem, jakým jste ji nainstalovali.
+app-update-move-app = K dispozici je verze { $version }. Chcete-li aktualizovat odsud, přesuňte { $app }.app do složky Aplikace a aplikaci znovu otevřete.
 app-update-downloading = Stahuje se verze { $version } ({ $percent } %)
 app-update-checking = Ověřuje se verze { $version }…
-app-update-ready = Verze { $version } je připravená. Když aplikaci znovu otevřete, neodeslaný text a neuložené změny v souborech se ztratí.
+app-update-ready = Verze { $version } je připravená. Když aplikaci znovu otevřete, neodeslaný text se ztratí.
+app-update-ready-unsaved = Verze { $version } je připravená. Když aplikaci znovu otevřete, neodeslaný text a neuložené změny v souborech se ztratí.
 app-update-leave = Znovu otevřít
 app-update-leaving = Aplikace se znovu otevírá ve verzi { $version }…
-app-update-failed = Aktualizace na verzi { $version } se nezdařila. Stávající verzi můžete používat dál. { $why }
+app-update-failed = Aktualizace na verzi { $version } se nezdařila. { $why }.
 app-update-again = Zkusit znovu
-app-update-did-not-start = Verze { $version } se nespustila, takže se aplikace vrátila na předchozí verzi { $this }.
+app-update-open-release = Otevřít vydání
+app-update-did-not-start = Verze { $version } se nespustila, takže se aplikace vrátila na verzi { $this }.
 app-update-not-put = Aplikaci se nepodařilo nahradit verzí { $version }, takže se znovu otevřela ve verzi { $this }.
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
@@ -138,9 +138,6 @@ app-register-folder-in-menu = Tuto složku můžete přidat příkazem „Přida
 
 app-send-failed = Odeslání se nezdařilo
 app-not-sent = Odeslání se nezdařilo.
-app-sent-unknown-why = Není jisté, zda se odeslání podařilo. { $why }
-app-sent-unknown = Spojení se serverem Gasho se přerušilo, takže prompt možná nebyl odeslán. Prompt, který dorazí, když Claude pracuje, se v konverzaci objeví až po dokončení práce. Pokud se neobjeví, vraťte ho do pole pro zprávu a odešlete znovu.
-app-sent-unknown-unread = Spojení se serverem Gasho se přerušilo, takže prompt možná nebyl odeslán. Prompt, který dorazí, když Claude pracuje, se v konverzaci objeví až po dokončení práce. Posunutím nahoru načtete, co v konverzaci během odpojení přibylo. Pokud prompt není ani tam, vraťte ho do pole pro zprávu a odešlete znovu.
 app-task-not-stopped = Zastavení se nezdařilo.
 app-not-answered = Odpověď se nepodařilo odeslat.
 app-cancel-failed = Zrušení se nezdařilo.
@@ -232,6 +229,7 @@ app-settings-not-kept = Nastavení se nepodařilo uložit. { $why }
 ## Errors of gasho-hub's answers (src/hub.rs)
 
 app-hub-unauthorized = Toto zařízení není zaregistrované.
+app-hub-shuts-out = Server Gasho nepovoluje připojení ze sítě tohoto zařízení. Zkontrolujte nastavení serveru (GASHO_ALLOW_NETS) nebo použijte URL začínající https://.
 app-hub-too-old = Tento gasho-hub je příliš starý. Jeho protokol je { $protocol }, tato aplikace podporuje { $from }–{ $to }.
 app-hub-too-new = Tato aplikace GPUI je příliš stará. Protokol gasho-hub je { $protocol }, tato aplikace podporuje { $from }–{ $to }.
 app-hub-url = URL musí začínat http:// nebo https://: { $url }

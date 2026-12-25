@@ -37,7 +37,7 @@ reactions-not-found = No se encuentra esta Reaction. Se eliminó o su servidor d
 reactions-chat-preparing = Preparando la conversación…
 reactions-chat-failed = No se pudo preparar la conversación.
 reactions-offline = { $server } está sin conexión. Cuando vuelva, podrás continuar la conversación.
-reactions-intro-draft = Decide en esta conversación qué hace y cuándo. Por ejemplo, escribe: “Cuando una revisión pida cambios en un PR de 4rtofl/Gasho.Epic, ejecuta /auto-review-triage en su worktree”.
+reactions-intro-draft = Decide en esta conversación qué hace y cuándo. Por ejemplo, escribe: “Cuando un PR reciba una revisión, corrige en su worktree lo que se señale”.
 reactions-intro = En esta conversación puedes cambiar su evento, sus condiciones y su prompt, o pausarla. Cada vez que se ejecuta, aquí se publica lo que hizo.
 reactions-pause = Pausar
 reactions-resume = Reanudar
@@ -51,8 +51,7 @@ reactions-delete-note = También elimina su conversación.
 
 ## Its dialog
 
-reactions-new-note = Elige el emoji y el nombre que se muestran en la barra lateral y en la lista. Cuando la crees, decidirás en su conversación qué hace y cuándo.
-reactions-edit-note = Cambia el emoji y el nombre que se muestran en la barra lateral y en la lista.
+reactions-new-note = Cuando la crees, decidirás en su conversación qué hace y cuándo.
 reactions-emoji = Emoji del icono
 reactions-no-emoji = Sin emoji (las iniciales del nombre)
 reactions-create = Crear

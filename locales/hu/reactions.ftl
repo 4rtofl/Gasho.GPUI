@@ -37,7 +37,7 @@ reactions-not-found = Ez a Reaction nem található. Törölték, vagy offline a
 reactions-chat-preparing = Beszélgetés előkészítése…
 reactions-chat-failed = Nem sikerült előkészíteni a beszélgetést.
 reactions-offline = { $server } offline. Ha újra csatlakozik, onnan folytathatja a beszélgetést, ahol abbahagyta.
-reactions-intro-draft = Ebben a beszélgetésben döntse el, mit tegyen és mikor. Írja be például: „Ha a 4rtofl/Gasho.Epic egyik PR-jén a véleményező módosítást kér, futtasd a worktree-jében: /auto-review-triage”.
+reactions-intro-draft = Ebben a beszélgetésben döntse el, mit tegyen és mikor. Írja be például: „Ha egy PR véleményezést kap, javítsd ki a worktree-jében, amit a véleményező kifogásolt”.
 reactions-intro = Ebben a beszélgetésben módosíthatja a kiváltó eseményt, a feltételeket és az utasítást, vagy szüneteltetheti a futását. Minden futás után itt jelenik meg, mit végzett.
 reactions-pause = Szüneteltetés
 reactions-resume = Folytatás
@@ -51,8 +51,7 @@ reactions-delete-note = A beszélgetése is törlődik.
 
 ## Its dialog
 
-reactions-new-note = Válassza ki az oldalsávon és a listán megjelenő emojit és nevet. Hogy mit tegyen és mikor, azt a létrehozás után, a hozzá tartozó beszélgetésben döntheti el.
-reactions-edit-note = Módosítsa az oldalsávon és a listán megjelenő emojit és nevet.
+reactions-new-note = Hogy mit tegyen és mikor, azt a létrehozás után, a hozzá tartozó beszélgetésben döntheti el.
 reactions-emoji = Az ikon emojija
 reactions-no-emoji = Nincs emoji (a név kezdőbetűi)
 reactions-create = Létrehozás

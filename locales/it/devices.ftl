@@ -12,6 +12,9 @@ devices-browsers = Browser
 devices-add-machine = Registra un server di lavoro
 devices-add-browser = Registra un browser
 devices-shown-once-connected = Compariranno quando ci sarà la connessione al server Gasho.
+devices-gone = Impossibile trovare il dispositivo. La sua registrazione potrebbe essere stata revocata da un’altra schermata.
+devices-this-app = Questa app
+devices-reload = Ricarica l’elenco
 devices-no-machines = Ancora nessun server di lavoro
 devices-no-senju = Ancora nessun Senju
 
@@ -42,6 +45,7 @@ devices-db-failing-note = Nel frattempo eventi, notifiche e azioni non vengono r
 devices-checking = Ricerca delle versioni più recenti in corso
 devices-update-out = È disponibile la versione { $version }
 devices-can-update = Aggiornamento disponibile: { $names }
+devices-can-update-app = Aggiornamento disponibile: { $app }
 devices-update-by-command = Da aggiornare con un comando sulla macchina stessa: { $names }
 devices-machine-count = { $count } server di lavoro
 devices-updated-to = Aggiornato a { $version }
@@ -113,6 +117,7 @@ devices-update-machine-title = Aggiornare gasho-daemon su “{ $name }” a { $v
 devices-revert-machine-title = Ripristinare la versione { $version } di gasho-daemon su “{ $name }”?
 devices-update-hub-title = Aggiornare il server Gasho a { $version }?
 devices-revert-hub-title = Ripristinare la versione { $version } del server Gasho?
+devices-update-app-title = Aggiornare l’app GPUI a { $version }?
 devices-update-all-title = { $count ->
     [one] Aggiornare { $count } elemento?
    *[other] Aggiornare { $count } elementi?
@@ -142,12 +147,9 @@ devices-requests-wait = { $count ->
     [one] { $count } richiesta di autorizzazione è in attesa. Dopo il riavvio non potrai rispondere da Gasho, quindi rispondi nel terminale o nell’app ufficiale.
    *[other] { $count } richieste di autorizzazione sono in attesa. Dopo il riavvio non potrai rispondere da Gasho, quindi rispondi nel terminale o nell’app ufficiale.
 }
-devices-hub-switches = Passa a { $version }, che è già installata, e riavvia il server Gasho.
-devices-hub-installs = Installa { $version }, verifica che si avvii e che apra il database (una sua copia), poi passa alla nuova versione e riavvia il server Gasho. Se qualcosa non funziona, non cambia nulla.
-devices-hub-drains = Prima del riavvio attende il completamento dei comandi in corso (invio a una sessione, avvio di una sessione, aggiunta di un plugin e così via). Nel frattempo non accetta nuovi comandi e, se dopo 2 minuti non sono finiti, annulla l’aggiornamento.
-devices-hub-restart = Durante il riavvio (pochi secondi) non puoi connetterti a Gasho. Le sessioni restano in esecuzione sui server di lavoro.
-devices-hub-goes-back = Se la nuova versione non si avvia correttamente (si ferma entro 1 minuto), viene ripristinata automaticamente la versione precedente.
-devices-hub-reloads = Quando torna la connessione, le pagine aperte si ricaricano con le nuove schermate. Se nella casella del messaggio c’è una bozza non inviata, la pagina chiede conferma prima di ricaricarsi.
+devices-hub-restart = Durante il riavvio (pochi secondi) non puoi connetterti a Gasho. Le sessioni restano in esecuzione.
+devices-goes-back = Se non si avvia correttamente, viene ripristinata automaticamente la versione precedente.
+devices-app-installs = Scarica l’aggiornamento, lo verifica e poi riapre l’app.
 devices-update-all-note = Gli aggiornamenti procedono dall’alto verso il basso. Le sessioni restano in esecuzione. Se esci da questa schermata, gli aggiornamenti rimanenti non vengono eseguiti.
 
 ## Why an update did not go
@@ -161,8 +163,6 @@ devices-gave-up = Dopo 10 minuti l’aggiornamento a { $version } non era finito
 
 ## The dialogs that rename a device and take its registration back
 
-devices-rename-machine-note = Cambia il nome mostrato nell’elenco dei dispositivi e nella barra laterale. Tutti i dispositivi mostrano lo stesso nome.
-devices-rename-note = Cambia il nome mostrato nell’elenco dei dispositivi. Tutti i dispositivi mostrano lo stesso nome.
 devices-unregistering = Revoca in corso…
 devices-unregister-this-title = Revocare la registrazione di questo dispositivo?
 devices-unregister-this-note = È il dispositivo che stai usando ora (“{ $name }”). Dopo la revoca torni alla schermata di registrazione e non puoi usare Gasho qui finché non ti registri di nuovo.

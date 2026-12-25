@@ -47,21 +47,21 @@ app-list-unread-first = Kunne ikke lese listen fra Gasho-serveren (gasho-hub), s
 app-list-unread-update = { $told } Oppdater GPUI-appen og Gasho-serveren til de nyeste versjonene.
 app-list-unread = Kunne ikke lese listen.
 
-## Over the page: a newer version of the app (src/ui/update_band.rs)
+## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
-app-update-available = Versjon { $version } av { $app } er tilgjengelig.
-app-update-start = Oppdater og åpne på nytt
-app-update-by-hand = Versjon { $version } av { $app } er tilgjengelig. Den kan ikke oppdateres herfra, så oppdater appen på samme måte som du installerte den.
-app-update-move-app = Versjon { $version } av { $app } er tilgjengelig. Hvis du vil oppdatere herfra, flytter du { $app }.app til mappen Apper og åpner appen på nytt.
-app-update-downloading = Laster ned versjon { $version } ({ $percent }{ "\u00A0" }%)
-app-update-checking = Sjekker versjon { $version } …
-app-update-ready = Versjon { $version } er klar. Hvis du åpner appen på nytt, mister du tekst du ikke har sendt, og filendringer du ikke har lagret.
+app-update-by-hand = { $version } er tilgjengelig. Oppdater appen på samme måte som du installerte den.
+app-update-move-app = { $version } er tilgjengelig. Hvis du vil oppdatere herfra, flytter du { $app }.app til mappen Apper og åpner appen på nytt.
+app-update-downloading = Laster ned { $version } ({ $percent }{ "\u00A0" }%)
+app-update-checking = Sjekker { $version } …
+app-update-ready = { $version } er klar. Hvis du åpner appen på nytt, mister du tekst du ikke har sendt.
+app-update-ready-unsaved = { $version } er klar. Hvis du åpner appen på nytt, mister du tekst du ikke har sendt, og filendringer du ikke har lagret.
 app-update-leave = Åpne på nytt
-app-update-leaving = Åpner på nytt med versjon { $version } …
-app-update-failed = Kunne ikke oppdatere til versjon { $version }. Du kan fortsette å bruke den nåværende versjonen. { $why }
+app-update-leaving = Åpner på nytt med { $version } …
+app-update-failed = Kunne ikke oppdatere til { $version }. { $why }.
 app-update-again = Prøv igjen
-app-update-did-not-start = Versjon { $version } startet ikke, så appen gikk tilbake til den forrige versjonen, { $this }.
-app-update-not-put = Kunne ikke bytte til versjon { $version }, så appen ble åpnet på nytt med versjon { $this }.
+app-update-open-release = Åpne utgivelsen
+app-update-did-not-start = { $version } startet ikke, så appen gikk tilbake til { $this }.
+app-update-not-put = Kunne ikke bytte til { $version }, så appen ble åpnet på nytt med { $this }.
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
 
@@ -138,9 +138,6 @@ app-register-folder-in-menu = Du kan legge til denne mappen med «Legg til eller
 
 app-send-failed = Kunne ikke sende
 app-not-sent = Kunne ikke sende.
-app-sent-unknown-why = Meldingen ble kanskje ikke sendt. { $why }
-app-sent-unknown = Tilkoblingen til Gasho-serveren ble brutt, så prompten din ble kanskje ikke sendt. En prompt som kommer fram mens Claude jobber, vises i samtalen når arbeidet er ferdig. Hvis den ikke dukker opp, legger du den tilbake i meldingsfeltet og sender den på nytt.
-app-sent-unknown-unread = Tilkoblingen til Gasho-serveren ble brutt, så prompten din ble kanskje ikke sendt. En prompt som kommer fram mens Claude jobber, vises i samtalen når arbeidet er ferdig. Rull opp for å laste inn det som ble sagt mens du var frakoblet. Hvis den ikke er der heller, legger du den tilbake i meldingsfeltet og sender den på nytt.
 app-task-not-stopped = Kunne ikke stoppe den.
 app-not-answered = Kunne ikke sende svaret.
 app-cancel-failed = Kunne ikke avbryte sendingen.
@@ -229,6 +226,7 @@ app-settings-not-kept = Kunne ikke lagre innstillingene. { $why }
 ## Errors of gasho-hub's answers (src/hub.rs)
 
 app-hub-unauthorized = Denne enheten er ikke registrert.
+app-hub-shuts-out = Gasho-serveren tillater ikke tilkoblinger fra nettverket til denne enheten. Sjekk innstillingene til serveren (GASHO_ALLOW_NETS), eller bruk en URL som begynner med https:// i stedet.
 app-hub-too-old = Denne gasho-hub er for gammel. Den bruker protokoll { $protocol }, og denne appen støtter { $from }–{ $to }.
 app-hub-too-new = Denne GPUI-appen er for gammel. gasho-hub bruker protokoll { $protocol }, og denne appen støtter { $from }–{ $to }.
 app-hub-url = URL-en må begynne med http:// eller https://: { $url }

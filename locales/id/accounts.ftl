@@ -7,8 +7,6 @@
 ## The list (src/ui/accounts.rs, src/ui/accounts/unified.rs)
 
 accounts-title = Akun
-accounts-note = Akun di setiap server kerja: Claude Code, Codex, Antigravity, dan koneksi API.
-accounts-note-two-agents = Akun Claude Code dan Codex di setiap server kerja.
 accounts-no-machines = Belum ada server kerja.
 accounts-awaiting-machines = Menunggu daftar server kerja…
 accounts-no-agents = Claude Code dan Codex tidak ditemukan.

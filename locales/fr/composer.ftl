@@ -8,20 +8,16 @@
 
 composer-model-default-on = Par défaut ({ $model })
 composer-model-default-note = Modèle par défaut (recommandé) de Claude Code
-composer-model-default-note-checked = Modèle par défaut (recommandé) de Claude Code (vérifié { $ago })
 composer-model-opus-note = Pour les travaux complexes et les tâches courantes
 composer-model-fable-note = Pour les problèmes les plus difficiles
 composer-model-sonnet-note = Efficace pour les tâches simples
 composer-model-haiku-note = Les réponses les plus rapides aux questions courtes
 composer-model-now = Modèle actuel
-composer-model-now-note = Le modèle que cette session utilise en ce moment
 composer-model-api-note = Modèle de la connexion API (non modifiable)
 
 ## Other models, the effort level and the tools, over their buttons (src/ui/pickers.rs)
 
 composer-model-others = Autres modèles
-composer-now = Actuel
-composer-tool-on-now = Activé
 composer-switches-on-send = Le changement se fait à l’envoi
 composer-switches-on-send-to = Passe à { $names } à l’envoi
 composer-effort-low = Privilégie la vitesse
@@ -32,8 +28,6 @@ composer-effort-max = Réfléchit avec le plus grand soin
 composer-effort-and-ultracode = Effort et Ultracode
 composer-tools-heading = Outils
 composer-tools-both = Ultracode et Fast
-composer-ultracode-note = Utilise plusieurs agents pour chaque tâche (cette session uniquement)
-composer-fast-note = Accélère les réponses (cette session uniquement, consomme des crédits d’utilisation)
 
 ## The message box
 
@@ -55,20 +49,18 @@ composer-hint-send = { $keys } pour envoyer
 composer-hint-run = { $keys } pour exécuter la commande shell
 composer-hint-break = { $keys } pour aller à la ligne
 composer-hint-not-started-here = Cette session n’a pas été démarrée depuis Gasho : impossible d’y envoyer des messages
-composer-not-sent = Échec de l’envoi. Votre texte a été remis dans la zone de saisie.
-composer-too-long = Votre message est trop long
+composer-too-long = Votre message est trop long. Limitez-le à 20{ "\u202F" }000 caractères.
 composer-waiting-to-send = { $count ->
     [one] { $count } message en attente. Il sera envoyé une fois le travail terminé.
    *[other] { $count } messages en attente. Ils seront envoyés dans l’ordre une fois le travail terminé.
 }
-composer-question-not-arrived = Cette question n’est pas parvenue à Gasho : répondez-y dans le terminal ou l’application officielle. (Cela arrive quand gasho-daemon redémarre ou que la question expire avant votre réponse, ou quand la session a démarré avant une mise à jour.)
-composer-waiting-elsewhere = Votre réponse est attendue. Répondez dans le terminal ou l’application officielle.
+composer-waiting-elsewhere = Impossible de répondre à cette demande depuis Gasho. Répondez-y dans le terminal ou l’application officielle.
+composer-unsent = La connexion a été perdue : votre dernier prompt n’est peut-être pas arrivé.
 composer-unsent-put-back = Remettre dans la zone de saisie
 composer-unsent-put-back-of = { $count ->
     [one] Remettre dans la zone de saisie ({ $count } restant)
    *[other] Remettre dans la zone de saisie ({ $count } restants)
 }
-composer-unsent-dismiss = Fermer
 
 ## Attachments (src/attachment.rs)
 
@@ -101,6 +93,7 @@ composer-waiting-sending = Envoi…
 composer-waiting-until-done = Envoi une fois le travail terminé
 composer-waiting-until-done-turn = Envoi une fois le travail terminé · deviendra le tour { $turn }
 composer-waiting-for-step = Arrivera après l’étape en cours · ne peut plus être annulé
+composer-waiting-until-step = Arrivera après l’étape en cours
 composer-waiting-for-answer = Arrivera quand vous aurez répondu à la demande
 composer-waiting-to-join = Rejoindra le travail du prompt précédent
 
@@ -109,6 +102,7 @@ composer-waiting-to-join = Rejoindra le travail du prompt précédent
 composer-schedule = Programmer un message
 composer-schedule-at = { $date } à { $hour }:{ $minute }
 composer-schedule-sends = Envoi le { $time }
+composer-schedule-sends-note = Envoi le { $time }, même si Gasho est fermé.
 composer-schedule-failed = Échec du message prévu le { $time }
 composer-schedule-change = Modifier
 composer-schedule-cancel = Annuler
@@ -119,7 +113,6 @@ composer-schedule-not-kept = Échec de la programmation.
 composer-schedule-not-canceled = Échec de l’annulation.
 composer-schedule-heading = Programmer un message
 composer-schedule-edit-heading = Modifier l’heure d’envoi
-composer-schedule-note = gasho-daemon l’envoie à cette session à l’heure choisie, même si Gasho est fermé.
 composer-schedule-time = Heure
 composer-schedule-pick-later = Impossible de choisir une heure passée.
 composer-schedule-confirm = Confirmer

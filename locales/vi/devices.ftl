@@ -12,6 +12,9 @@ devices-browsers = Trình duyệt
 devices-add-machine = Đăng ký máy chủ làm việc
 devices-add-browser = Đăng ký trình duyệt
 devices-shown-once-connected = Sẽ hiển thị khi đã kết nối với máy chủ Gasho.
+devices-gone = Không tìm thấy thiết bị. Có thể thiết bị đã bị hủy đăng ký ở màn hình khác.
+devices-this-app = Ứng dụng này
+devices-reload = Tải lại danh sách
 devices-no-machines = Chưa có máy chủ làm việc nào
 devices-no-senju = Chưa có Senju nào
 
@@ -39,6 +42,7 @@ devices-db-failing-note = Trong thời gian này, sự kiện, thông báo và t
 devices-checking = Đang kiểm tra phiên bản mới nhất
 devices-update-out = Đã có { $version }
 devices-can-update = Có thể cập nhật: { $names }
+devices-can-update-app = Có thể cập nhật: { $app }
 devices-update-by-command = Cập nhật bằng lệnh trên chính máy đó: { $names }
 devices-machine-count = { $count } máy chủ làm việc
 devices-updated-to = Đã cập nhật lên { $version }
@@ -104,6 +108,7 @@ devices-update-machine-title = Cập nhật gasho-daemon trên “{ $name }” l
 devices-revert-machine-title = Hoàn nguyên gasho-daemon trên “{ $name }” về { $version }?
 devices-update-hub-title = Cập nhật máy chủ Gasho lên { $version }?
 devices-revert-hub-title = Hoàn nguyên máy chủ Gasho về { $version }?
+devices-update-app-title = Cập nhật ứng dụng GPUI lên { $version }?
 devices-update-all-title = Cập nhật { $count } mục?
 devices-update-all-title-to = Cập nhật { $count } mục lên { $version }?
 devices-update-run = Cập nhật
@@ -118,12 +123,9 @@ devices-machine-goes-back = Nếu phiên bản mới không khởi động đún
 devices-inputs-wait = Có { $count } prompt đang chờ gửi. Việc chuyển sẽ diễn ra sau khi gửi hết. Nếu sau 5 phút vẫn còn, việc cập nhật sẽ bị hủy.
 devices-inputs-wait-one = Có { $count } prompt đang chờ gửi. Việc chuyển sẽ diễn ra sau khi gửi hết. Nếu sau 5 phút vẫn còn, việc cập nhật máy chủ làm việc này sẽ bị hủy.
 devices-requests-wait = Có { $count } yêu cầu cấp quyền đang chờ. Sau khi khởi động lại, bạn không thể trả lời từ Gasho, nên hãy trả lời trong terminal hoặc ứng dụng chính thức.
-devices-hub-switches = Chuyển sang { $version } đã được cài sẵn và khởi động lại máy chủ Gasho.
-devices-hub-installs = Cài { $version }, kiểm tra khả năng khởi động và mở cơ sở dữ liệu (bằng một bản sao), rồi chuyển sang phiên bản đó và khởi động lại máy chủ Gasho. Nếu không thành công, sẽ không có gì thay đổi.
-devices-hub-drains = Trước khi khởi động lại, máy chủ chờ các lệnh đang xử lý hoàn tất (gửi đến phiên, bắt đầu phiên, thêm plugin, v.v.). Trong lúc đó, máy chủ không nhận lệnh mới, và sẽ hủy cập nhật nếu sau 2 phút các lệnh vẫn chưa xong.
-devices-hub-restart = Trong khi khởi động lại (vài giây), bạn không thể kết nối với Gasho. Các phiên vẫn tiếp tục chạy trên các máy chủ làm việc.
-devices-hub-goes-back = Nếu phiên bản mới không khởi động đúng cách (dừng trong vòng 1 phút), phiên bản trước sẽ tự động được khôi phục.
-devices-hub-reloads = Các trang đang mở sẽ tải lại màn hình mới khi kết nối lại. Trang nào có nội dung chưa gửi trong ô nhập sẽ hỏi trước khi tải lại.
+devices-hub-restart = Trong khi khởi động lại (vài giây), bạn không thể kết nối với Gasho. Các phiên vẫn tiếp tục chạy.
+devices-goes-back = Nếu phiên bản mới không khởi động đúng cách, phiên bản trước sẽ tự động được khôi phục.
+devices-app-installs = Tải bản cập nhật xuống, kiểm tra, rồi mở lại ứng dụng.
 devices-update-all-note = Các mục được cập nhật từ trên xuống dưới. Các phiên không bị dừng. Nếu bạn rời màn hình này, các mục còn lại sẽ không được cập nhật.
 
 ## Why an update did not go
@@ -137,8 +139,6 @@ devices-gave-up = Sau 10 phút việc cập nhật lên { $version } vẫn chưa
 
 ## The dialogs that rename a device and take its registration back
 
-devices-rename-machine-note = Đổi tên hiển thị trong danh sách thiết bị và thanh bên. Mọi thiết bị đều hiển thị cùng một tên.
-devices-rename-note = Đổi tên hiển thị trong danh sách thiết bị. Mọi thiết bị đều hiển thị cùng một tên.
 devices-unregistering = Đang hủy đăng ký…
 devices-unregister-this-title = Hủy đăng ký thiết bị này?
 devices-unregister-this-note = Đây là thiết bị bạn đang dùng (“{ $name }”). Khi hủy đăng ký, bạn sẽ trở về màn hình đăng ký và không thể dùng Gasho ở đây cho đến khi đăng ký lại.

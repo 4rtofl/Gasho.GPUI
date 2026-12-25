@@ -37,7 +37,7 @@ reactions-not-found = ไม่พบ Reaction นี้ อาจถูกล�
 reactions-chat-preparing = กำลังเตรียมบทสนทนา…
 reactions-chat-failed = เตรียมบทสนทนาไม่ได้
 reactions-offline = { $server } ออฟไลน์อยู่ คุยต่อจากเดิมได้เมื่อกลับมาเชื่อมต่อ
-reactions-intro-draft = กำหนดในบทสนทนานี้ว่าจะทำอะไรเมื่อไร เช่น เขียนว่า “เมื่อรีวิวขอให้แก้ไข PR ใน 4rtofl/Gasho.Epic ให้รัน /auto-review-triage ใน worktree ของ PR นั้น”
+reactions-intro-draft = กำหนดในบทสนทนานี้ว่าจะทำอะไรเมื่อไร เช่น เขียนว่า “เมื่อ PR ได้รับรีวิว ให้แก้จุดที่รีวิวระบุ ใน worktree ของ PR นั้น”
 reactions-intro = ในบทสนทนานี้ คุณเปลี่ยนเหตุการณ์ เงื่อนไข และพรอมต์ หรือพักไว้ได้ ผลของการรันแต่ละครั้งจะโพสต์ที่นี่
 reactions-pause = พัก
 reactions-resume = เปิดใช้
@@ -51,8 +51,7 @@ reactions-delete-note = บทสนทนาจะถูกลบด้วย
 
 ## Its dialog
 
-reactions-new-note = เลือกอีโมจิและชื่อ ที่จะแสดงในแถบข้างและรายการ เมื่อสร้างแล้ว ค่อยกำหนดในบทสนทนา ว่าจะทำอะไรเมื่อไร
-reactions-edit-note = เปลี่ยนอีโมจิและชื่อ ที่แสดงในแถบข้างและรายการ
+reactions-new-note = เมื่อสร้างแล้ว ค่อยกำหนดในบทสนทนา ว่าจะทำอะไรเมื่อไร
 reactions-emoji = อีโมจิของไอคอน
 reactions-no-emoji = ไม่ใช้อีโมจิ (ใช้อักษรแรกของชื่อ)
 reactions-create = สร้าง

@@ -7,8 +7,6 @@
 ## The form that starts a session
 
 clone-launch-title = Käynnistä uusi istunto
-clone-launch-note = Käynnistää istunnon työpalvelimella. Voit kirjoittaa sille Gashosta.
-clone-launch-note-claude = Käynnistää työpalvelimella komennon { $command }. Voit kirjoittaa istunnolle Gashosta ja käyttää sitä myös virallisesta sovelluksesta.
 clone-launch-no-server = Mikään työpalvelin ei voi käynnistää istuntoa. Tarvitset työpalvelimen, joka on yhteydessä ja voi avata istunnoille päätteitä (katso päätteitä koskeva rivi komennon gasho-daemon doctor tulosteesta).
 clone-launch-server = Työpalvelin
 clone-launch-name = Nimi (valinnainen)

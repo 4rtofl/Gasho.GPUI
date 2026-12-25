@@ -8,20 +8,16 @@
 
 composer-model-default-on = ค่าเริ่มต้น ({ $model })
 composer-model-default-note = โมเดลเริ่มต้นของ Claude Code (แนะนำ)
-composer-model-default-note-checked = โมเดลเริ่มต้นของ Claude Code (แนะนำ) · ตรวจสอบล่าสุด { $ago }
 composer-model-opus-note = สำหรับงานซับซ้อนและงานประจำวัน
 composer-model-fable-note = สำหรับโจทย์ที่ยากที่สุด
 composer-model-sonnet-note = ทำงานง่ายๆ ได้อย่างมีประสิทธิภาพ
 composer-model-haiku-note = ตอบคำถามสั้นๆ ได้เร็วที่สุด
 composer-model-now = โมเดลปัจจุบัน
-composer-model-now-note = โมเดลที่เซสชันนี้ใช้อยู่
 composer-model-api-note = โมเดลของการเชื่อมต่อ API (สลับไม่ได้)
 
 ## Other models, the effort level and the tools, over their buttons (src/ui/pickers.rs)
 
 composer-model-others = โมเดลอื่นๆ
-composer-now = ใช้อยู่
-composer-tool-on-now = เปิดอยู่
 composer-switches-on-send = จะสลับเมื่อส่ง
 composer-switches-on-send-to = จะสลับไปใช้ { $names } เมื่อส่ง
 composer-effort-low = เน้นความเร็ว
@@ -32,8 +28,6 @@ composer-effort-max = คิดรอบคอบที่สุด
 composer-effort-and-ultracode = Effort และ Ultracode
 composer-tools-heading = เครื่องมือ
 composer-tools-both = Ultracode และ Fast
-composer-ultracode-note = ใช้หลายเอเจนต์กับทุกงาน (เฉพาะเซสชันนี้)
-composer-fast-note = ส่งผลลัพธ์เร็วขึ้น (เฉพาะเซสชันนี้ ใช้เครดิตการใช้งาน)
 
 ## The message box
 
@@ -55,14 +49,12 @@ composer-hint-send = { $keys } ส่ง
 composer-hint-run = { $keys } รันคำสั่งเชลล์
 composer-hint-break = { $keys } ขึ้นบรรทัดใหม่
 composer-hint-not-started-here = เซสชันนี้ไม่ได้เริ่มจาก Gasho จึงส่งข้อความไม่ได้
-composer-not-sent = ส่งไม่ได้ ข้อความที่เขียนกลับมาอยู่ในช่องข้อความแล้ว
-composer-too-long = ข้อความยาวเกินไป
+composer-too-long = ข้อความยาวเกินไป ให้ยาวไม่เกิน 20,000 อักขระ
 composer-waiting-to-send = มี { $count } ข้อความรอส่ง จะส่งตามลำดับเมื่อทำงานเสร็จ
-composer-question-not-arrived = คำถามนี้มาไม่ถึง Gasho ให้ตอบในเทอร์มินัลหรือแอปทางการ (เกิดขึ้นเมื่อ gasho-daemon รีสตาร์ต หรือคำถามหมดเวลาก่อนตอบ หรือเซสชันเริ่มก่อนการอัปเดต)
-composer-waiting-elsewhere = รอคุณตอบ ให้ตอบในเทอร์มินัลหรือแอปทางการ
+composer-waiting-elsewhere = ตอบคำขอนี้จาก Gasho ไม่ได้ ให้ตอบในเทอร์มินัลหรือแอปทางการ
+composer-unsent = การเชื่อมต่อขาดหาย พรอมต์ล่าสุดจึงอาจยังไปไม่ถึง
 composer-unsent-put-back = นำกลับมาใส่ช่องข้อความ
 composer-unsent-put-back-of = นำกลับมาใส่ช่องข้อความ (เหลือ { $count })
-composer-unsent-dismiss = ปิด
 
 ## Attachments (src/attachment.rs)
 
@@ -89,6 +81,7 @@ composer-waiting-sending = กำลังส่ง…
 composer-waiting-until-done = จะส่งเมื่อทำงานเสร็จ
 composer-waiting-until-done-turn = จะส่งเมื่อทำงานเสร็จ · เป็นรอบที่ { $turn }
 composer-waiting-for-step = จะไปถึงหลังขั้นตอนปัจจุบัน · ยกเลิกไม่ได้
+composer-waiting-until-step = จะไปถึงหลังขั้นตอนปัจจุบัน
 composer-waiting-for-answer = จะไปถึงเมื่อคุณตอบคำขอ
 composer-waiting-to-join = จะรวมเข้ากับงานของพรอมต์ก่อนหน้า
 
@@ -97,6 +90,7 @@ composer-waiting-to-join = จะรวมเข้ากับงานขอ�
 composer-schedule = ตั้งเวลาส่งข้อความ
 composer-schedule-at = { $date } เวลา { $hour }:{ $minute }
 composer-schedule-sends = จะส่ง { $time }
+composer-schedule-sends-note = จะส่ง { $time } แม้ปิด Gasho อยู่
 composer-schedule-failed = ข้อความที่ตั้งเวลาไว้ { $time } ส่งไม่สำเร็จ
 composer-schedule-change = เปลี่ยน
 composer-schedule-cancel = ยกเลิก
@@ -107,7 +101,6 @@ composer-schedule-not-kept = ตั้งเวลาไม่ได้
 composer-schedule-not-canceled = ยกเลิกไม่ได้
 composer-schedule-heading = ตั้งเวลาส่งข้อความ
 composer-schedule-edit-heading = เปลี่ยนเวลาส่ง
-composer-schedule-note = gasho-daemon จะส่งไปยังเซสชันนี้ในเวลาที่เลือก แม้ปิด Gasho อยู่
 composer-schedule-time = เวลา
 composer-schedule-pick-later = เลือกเวลาที่ผ่านไปแล้วไม่ได้
 composer-schedule-confirm = ยืนยัน

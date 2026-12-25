@@ -7,8 +7,6 @@
 ## The form that starts a session
 
 clone-launch-title = Yeni oturum başlat
-clone-launch-note = Bir iş sunucusunda oturum başlatır. Oturuma Gasho’dan yazabilirsiniz.
-clone-launch-note-claude = Bir iş sunucusunda { $command } başlatır. Oturuma Gasho’dan yazabilir, oturumu resmî uygulamadan da kullanabilirsiniz.
 clone-launch-no-server = Oturum başlatabilecek iş sunucusu yok. Bağlı olan ve oturumlar için terminal açabilen bir iş sunucusu gerekir (gasho-daemon doctor çıktısındaki terminal satırına bakın).
 clone-launch-server = İş sunucusu
 clone-launch-name = Ad (isteğe bağlı)

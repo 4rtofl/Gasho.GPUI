@@ -7,8 +7,6 @@
 ## The form that starts a session
 
 clone-launch-title = Iniciar uma nova sessão
-clone-launch-note = Inicia uma sessão num servidor de trabalho. Pode escrever nela a partir do Gasho.
-clone-launch-note-claude = Inicia { $command } num servidor de trabalho. Pode escrever na sessão a partir do Gasho e também usá-la na app oficial.
 clone-launch-no-server = Nenhum servidor de trabalho consegue iniciar novas sessões. É preciso um que esteja ligado e que consiga abrir terminais para as sessões (veja a linha sobre terminais no gasho-daemon doctor).
 clone-launch-server = Servidor de trabalho
 clone-launch-name = Nome (opcional)

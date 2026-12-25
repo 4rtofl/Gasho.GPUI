@@ -12,6 +12,9 @@ devices-browsers = Browser
 devices-add-machine = Arbeitsserver registrieren
 devices-add-browser = Browser registrieren
 devices-shown-once-connected = Erscheint, sobald der Gasho-Server verbunden ist.
+devices-gone = Das Gerät wurde nicht gefunden. Möglicherweise wurde die Registrierung an anderer Stelle aufgehoben.
+devices-this-app = Diese App
+devices-reload = Liste neu laden
 devices-no-machines = Noch keine Arbeitsserver
 devices-no-senju = Noch kein Senju
 
@@ -42,6 +45,7 @@ devices-db-failing-note = Ereignisse, Benachrichtigungen und Aktionen werden wä
 devices-checking = Suche nach den neuesten Versionen
 devices-update-out = { $version } ist verfügbar
 devices-can-update = Bereit zum Aktualisieren: { $names }
+devices-can-update-app = Bereit zum Aktualisieren: { $app }
 devices-update-by-command = Mit einem Befehl direkt auf dem Rechner aktualisieren: { $names }
 devices-machine-count = { $count } Arbeitsserver
 devices-updated-to = Auf { $version } aktualisiert
@@ -113,6 +117,7 @@ devices-update-machine-title = gasho-daemon auf „{ $name }“ auf { $version }
 devices-revert-machine-title = gasho-daemon auf „{ $name }“ auf { $version } zurücksetzen?
 devices-update-hub-title = Gasho-Server auf { $version } aktualisieren?
 devices-revert-hub-title = Gasho-Server auf { $version } zurücksetzen?
+devices-update-app-title = GPUI-App auf { $version } aktualisieren?
 devices-update-all-title = { $count ->
     [one] { $count } Update installieren?
    *[other] { $count } Updates installieren?
@@ -142,12 +147,9 @@ devices-requests-wait = { $count ->
     [one] { $count } Berechtigungsanfrage ist offen. Nach dem Neustart kann sie nicht mehr in Gasho beantwortet werden. Bitte im Terminal oder in der offiziellen App antworten.
    *[other] { $count } Berechtigungsanfragen sind offen. Nach dem Neustart können sie nicht mehr in Gasho beantwortet werden. Bitte im Terminal oder in der offiziellen App antworten.
 }
-devices-hub-switches = Wechselt zur bereits installierten Version { $version } und startet den Gasho-Server neu.
-devices-hub-installs = Installiert { $version }, prüft, ob diese Version starten und die Datenbank (eine Kopie davon) öffnen kann, wechselt dann zu ihr und startet den Gasho-Server neu. Falls das fehlschlägt, wird nichts geändert.
-devices-hub-drains = Vor dem Neustart wird gewartet, bis laufende Befehle fertig sind (Senden an eine Sitzung, Starten einer Sitzung, Hinzufügen eines Plugins usw.). Neue Befehle werden währenddessen nicht angenommen. Sind die laufenden nach 2 Minuten nicht fertig, wird das Update abgebrochen.
-devices-hub-restart = Während des Neustarts (einige Sekunden) ist keine Verbindung zu Gasho möglich. Sitzungen laufen auf den Arbeitsservern weiter.
-devices-hub-goes-back = Startet die neue Version nicht richtig (stoppt sie innerhalb von 1 Minute), kommt automatisch die vorherige Version zurück.
-devices-hub-reloads = Geöffnete Seiten werden neu geladen, sobald sie wieder verbunden sind, und zeigen dann die neue Oberfläche. Eine Seite mit einem nicht gesendeten Entwurf im Eingabefeld fragt vorher.
+devices-hub-restart = Während des Neustarts (einige Sekunden) ist keine Verbindung zu Gasho möglich. Sitzungen laufen weiter.
+devices-goes-back = Startet die neue Version nicht richtig, kommt automatisch die vorherige Version zurück.
+devices-app-installs = Lädt das Update herunter, prüft es und startet dann die App neu.
 devices-update-all-note = Die Updates werden von oben nach unten installiert. Sitzungen laufen weiter. Wenn Sie diese Seite verlassen, werden die restlichen Updates nicht mehr installiert.
 
 ## Why an update did not go
@@ -161,8 +163,6 @@ devices-gave-up = Das Update auf { $version } war nach 10 Minuten nicht fertig. 
 
 ## The dialogs that rename a device and take its registration back
 
-devices-rename-machine-note = Ändert den Namen in der Geräteliste und in der Seitenleiste. Alle Geräte zeigen denselben Namen.
-devices-rename-note = Ändert den Namen in der Geräteliste. Alle Geräte zeigen denselben Namen.
 devices-unregistering = Wird aufgehoben …
 devices-unregister-this-title = Registrierung dieses Geräts aufheben?
 devices-unregister-this-note = Das ist das Gerät, das Sie gerade verwenden („{ $name }“). Nach dem Aufheben kommen Sie zurück zur Registrierungsseite und können Gasho hier erst nach einer neuen Registrierung wieder verwenden.

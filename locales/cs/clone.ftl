@@ -7,8 +7,6 @@
 ## The form that starts a session
 
 clone-launch-title = Spustit novou relaci
-clone-launch-note = Spustí relaci na pracovním serveru. Psát do ní můžete z Gasho.
-clone-launch-note-claude = Spustí na pracovním serveru { $command }. Do relace můžete psát z Gasho a používat ji i z oficiální aplikace.
 clone-launch-no-server = Relaci nemůže spustit žádný pracovní server. Potřebujete takový, který je připojený a umí pro relace otevírat terminály (viz řádek o terminálech ve výstupu gasho-daemon doctor).
 clone-launch-server = Pracovní server
 clone-launch-name = Název (nepovinné)

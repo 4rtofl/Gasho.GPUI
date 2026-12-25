@@ -55,9 +55,6 @@ home-session-tokens-without = Tokenit, jotka tämä istunto on tähän mennessä
 home-cost = { $cost } $
 home-needs-permission = Lupapyyntö
 home-needs-answer = Odottaa vastausta
-home-waits-for-answer = Odottaa, että vastaat kysymykseen
-home-waits-for-plan = Odottaa, että hyväksyt suunnitelman
-home-waits = Odottaa sinua
 
 ## The notifications
 
@@ -77,7 +74,7 @@ home-tokens-output = Tuloste
 home-tokens-cache-write = Välimuistiin
 home-tokens-cache-read = Välimuistista
 home-tokens-cache-read-note = Välimuistista luetaan joka kerta uudelleen siihenastinen keskustelu.
-home-heatmap = Tokenien lämpökartta
+home-heatmap = Tokenien käyttö
 home-heatmap-loading = Ladataan…
 home-heatmap-none = Tokeneita ei ole vielä käytetty. Kun Gashosta käynnistetty istunto käyttää niitä, päivittäinen määrä näkyy tässä.
 home-heatmap-outdated = Mikään gasho-daemon ei lähetä päiväkohtaisia tokenmääriä. Päivitä gasho-daemon, niin ne näkyvät tässä.

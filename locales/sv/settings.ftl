@@ -9,7 +9,6 @@
 settings-title = Inställningar
 settings-none-found = Inga matchande inställningar.
 settings-agents-heading = Standard för nya sessioner
-settings-every-device = Samma på alla enheter
 
 ## 一般
 
@@ -19,7 +18,7 @@ settings-general-value-off = Skicka med Ctrl+Enter: av
 settings-general-words = skicka med Ctrl+Enter ny rad radbrytning Retur
 
 settings-ctrl-enter-send = Skicka med Ctrl+Enter
-settings-ctrl-enter-send-description = När det är på ger Enter en ny rad i meddelandefältet, och Ctrl+Enter (⌘+Enter i macOS) skickar. När det är av skickar Enter, och Shift+Enter ger en ny rad.
+settings-ctrl-enter-send-description = När det är på ger Enter en ny rad i meddelandefältet, och Ctrl+Enter (⌘+Enter i macOS) skickar. När det är av skickar Enter, och Shift+Enter ger en ny rad. Inställningen gäller bara den här enheten.
 settings-ctrl-enter-send-not-saved = Kunde inte spara hur meddelanden skickas. { $error }
 
 ## 表示
@@ -27,10 +26,16 @@ settings-ctrl-enter-send-not-saved = Kunde inte spara hur meddelanden skickas. {
 settings-display = Utseende
 settings-display-value = Konversationstext { $size }px
 settings-display-words = konversationstextens storlek textstorlek teckensnitt exempel återställ till standard utseende visning
-settings-this-device = Bara den här enheten
+
+settings-theme = Tema
+settings-theme-description = Färgerna i hela gränssnittet. Tills du väljer ett tema används färgerna från det tematillägg som är aktiverat. Inställningen gäller bara den här enheten.
+settings-theme-gasho = Gasho (standard)
+settings-theme-not-saved = Kunde inte spara temat. { $error }
+settings-theme-plugin-note = Du kan välja tema i Inställningar, under ”Utseende”.
+settings-theme-words = tema färgtema färgschema färger
 
 settings-text-size = Konversationstextens storlek
-settings-text-size-description = Texten i konversationen på sessionssidan. Meddelandefältet ändras inte.
+settings-text-size-description = Texten i konversationen på sessionssidan. Meddelandefältet ändras inte. Inställningen gäller bara den här enheten.
 settings-text-size-standard = { " " }(standard)
 settings-text-size-reset = Återställ till standard
 settings-text-size-smaller = Mindre
@@ -43,6 +48,10 @@ settings-sample-cause = Orsaken var villkoret som inaktiverar knappen. En e-post
 settings-sample-trimmed = Blanksteg före och efter adressen tas nu bort före kontrollen
 settings-sample-tested = Lade till ett test för `LoginForm`
 
+## The 「i」 beside a title (src/ui/info_tip.rs), of the other screens too
+
+settings-about = Om ”{ $title }”
+
 ## 通知
 
 settings-notifications = Notiser
@@ -54,13 +63,13 @@ settings-notifications-off = Av
 settings-notifications-words = klocka klocksymbol skrivbordsnotiser notiser på den här enheten notiser på Hem klar väntar på dig redo för ny prompt fel aviseringar
 
 settings-notify = Visa notiser på den här enheten
-settings-notify-description = När Gasho körs visar systemets notiser bara sessionens namn och typen av notis, aldrig vad som står i konversationen. Den här enheten får inga notiser medan Gasho ligger överst.
+settings-notify-description = När Gasho körs visar systemets notiser bara sessionens namn och typen av notis, aldrig vad som står i konversationen. Den här enheten får inga notiser medan Gasho ligger överst. Inställningen gäller bara den här enheten.
 settings-notify-choose = Slå på det här för att välja vad du får notiser om.
 settings-notify-not-saved = Kunde inte spara notisinställningarna. { $error }
 settings-notify-not-shown = Kunde inte visa notiser på den här enheten: { $why }
 
 settings-home-notify = Notiser på Hem
-settings-home-notify-description = Typerna som visas i listan på Hem, i siffran bredvid ”Hem” och på klocksymbolerna i sidofältet och flikarna. Samma på alla enheter. Notiser av de typer du slår av sparas ändå. ”Visa notiser på den här enheten” avgör vilka som når den här enheten.
+settings-home-notify-description = Typerna som visas i listan på Hem, i siffran bredvid ”Hem” och på klocksymbolerna i sidofältet och flikarna. Notiser av de typer du slår av sparas ändå. ”Visa notiser på den här enheten” avgör vilka som når den här enheten. Samma på alla enheter.
 
 settings-notify-done = Klar
 settings-notify-done-note = När agenten har svarat klart
@@ -80,13 +89,13 @@ settings-agent-words = standardagent modell Effort
 settings-qwen-words = standardagent modell Effort inget tänkande
 
 settings-default-agent = Gör till standardagent
-settings-default-agent-claude = ”+” startar Claude Code. Slås av när du gör en annan agent till standard.
-settings-default-agent-other = ”+” startar { $agent }, eller Claude Code på en arbetsserver som inte kan använda { $agent }. Slå av för att gå tillbaka till Claude Code.
+settings-default-agent-claude = ”+” startar Claude Code. Slås av när du gör en annan agent till standard. Samma på alla enheter.
+settings-default-agent-other = ”+” startar { $agent }, eller Claude Code på en arbetsserver som inte kan använda { $agent }. Slå av för att gå tillbaka till Claude Code. Samma på alla enheter.
 
-settings-claude-model-description = Modellen för nya Claude Code-sessioner, oavsett om de startas från appen, ett tillägg eller gasho-daemon session launch. När en session har startat kan du byta dess modell i meddelandefältet. Används inte när du öppnar en session igen eller forkar den.
-settings-claude-effort-description = Effort för nya Claude Code-sessioner. Om modellen inte har den nivån startas sessionen med den närmaste nivån som modellen har. Används inte när du öppnar en session igen eller forkar den.
-settings-agent-model-description = Modell och Effort för nya { $agent }-sessioner, oavsett om de startas från appen, ett tillägg eller gasho-daemon session launch. Om { $agent } på arbetsservern saknar någon av dem startas sessionen utan den, och det visas på sidan. Används inte när du öppnar en session igen eller forkar den.
-settings-agent-model-description-near = Modell och Effort för nya { $agent }-sessioner, oavsett om de startas från appen, ett tillägg eller gasho-daemon session launch. Om { $agent } på arbetsservern saknar modellen startas sessionen utan den. Om modellen saknar vald Effort används den närmaste nivån. I båda fallen visas det på sidan. Används inte när du öppnar en session igen eller forkar den.
+settings-claude-model-description = Modellen för nya Claude Code-sessioner, oavsett om de startas från appen, ett tillägg eller gasho-daemon session launch. När en session har startat kan du byta dess modell i meddelandefältet. Används inte när du öppnar en session igen eller forkar den. Samma på alla enheter.
+settings-claude-effort-description = Effort för nya Claude Code-sessioner. Om modellen inte har den nivån startas sessionen med den närmaste nivån som modellen har. Används inte när du öppnar en session igen eller forkar den. Samma på alla enheter.
+settings-agent-model-description = Modell och Effort för nya { $agent }-sessioner, oavsett om de startas från appen, ett tillägg eller gasho-daemon session launch. Om { $agent } på arbetsservern saknar någon av dem startas sessionen utan den, och det visas på sidan. Används inte när du öppnar en session igen eller forkar den. Samma på alla enheter.
+settings-agent-model-description-near = Modell och Effort för nya { $agent }-sessioner, oavsett om de startas från appen, ett tillägg eller gasho-daemon session launch. Om { $agent } på arbetsservern saknar modellen startas sessionen utan den. Om modellen saknar vald Effort används den närmaste nivån. I båda fallen visas det på sidan. Används inte när du öppnar en session igen eller forkar den. Samma på alla enheter.
 
 settings-model-own = Enligt inställningen i { $agent } på arbetsservern
 settings-model-not-listed = Finns inte i listan
@@ -120,8 +129,9 @@ settings-sidebar-value-headings = { $count ->
 }
 settings-sidebar-value-items = { $count } objekt · dolda: { $hidden }
 settings-sidebar-words = worktree-rubriker egna statusar sidofältets objekt ändra ordning fler verktyg återställ ursprunglig ordning
+
 settings-item-look = Visning av objekt i sidofältet
-settings-item-look-description = Hur objekten överst i sidofältet visas, från Hem till Inställningar.
+settings-item-look-description = Hur objekten överst i sidofältet visas, från Hem till Inställningar. Inställningen gäller bara den här enheten.
 settings-item-look-names = Med namn
 settings-item-look-standard = (standard)
 settings-item-look-tiles = Bara ikoner
@@ -129,7 +139,7 @@ settings-item-look-not-saved = Kunde inte spara hur objekten i sidofältet visas
 settings-item-look-words = visning av objekt i sidofältet med namn bara ikoner rutor brickor
 
 settings-items = Objekt i sidofältet
-settings-items-description = Dra eller använd ↑↓ för att ändra ordningen. Slå av ett objekt som ett tillägg har lagt till för att dölja det i sidofältet. Du kan fortfarande öppna det från ”Fler verktyg” ovanför ”Inställningar”.
+settings-items-description = Dra eller använd ↑↓ för att ändra ordningen. Slå av ett objekt som ett tillägg har lagt till för att dölja det i sidofältet. Du kan fortfarande öppna det från ”Fler verktyg” ovanför ”Inställningar”. Samma på alla enheter.
 settings-items-reset = Återställ ursprunglig ordning
 settings-items-drag = Dra för att ändra ordning
 settings-items-show = Visa { $item } i sidofältet
@@ -145,12 +155,11 @@ settings-items-more-empty = Visas bara när det finns dolda objekt
 settings-items-last = Alltid sist
 
 settings-headings = Worktree-rubriker
-settings-headings-description = Rubrikerna som används när sidofältet grupperar worktrees efter ”Egna statusar”. Samma på alla enheter.
+settings-headings-description = Rubrikerna som används när sidofältet grupperar worktrees efter ”Egna statusar”. För att se rubrikerna i den här ordningen öppnar du menyn ▤ i sidofältets worktree-lista och grupperar efter ”Egna statusar”. Dra en worktree till en rubrik för att lägga den där. Worktrees som du inte har lagt under någon rubrik, och de vars rubrik har raderats, visas under ”Övriga” längst ned. Rubrikerna, och vilka worktrees som ligger under dem, är samma på alla enheter.
 settings-headings-count = { $count ->
     [one] { $count } rubrik
    *[other] { $count } rubriker
 }
-settings-headings-help = För att se rubrikerna i den här ordningen öppnar du menyn ▤ i sidofältets worktree-lista och grupperar efter ”Egna statusar”. Dra en worktree till en rubrik för att lägga den där. Worktrees som du inte har lagt under någon rubrik, och de vars rubrik har raderats, visas under ”Övriga” längst ned. Rubrikerna, och vilka worktrees som ligger under dem, är samma på alla enheter.
 settings-headings-none = Inga rubriker än. Alla worktrees visas under ”Övriga”.
 settings-headings-add = Lägg till rubrik
 settings-headings-delete = Radera
@@ -162,13 +171,11 @@ settings-move-down = Flytta ned
 
 settings-plugins = Tillägg
 settings-plugins-words = tilläggsinställningar inställningar för tillägg plugins
-settings-plugin-description = Tilläggets inställningar.
 
 ## バージョン
 
 settings-versions = Versioner
 settings-versions-words = versioner gasho-hub gasho-daemon gasho-gpui tilläggs-API plugin-API kopiera uppdatera
-settings-versions-description = Versionerna av Gasho som körs nu. Kopiera alla och klistra in dem när du rapporterar ett problem.
 settings-versions-hub = Gasho-server (gasho-hub)
 settings-versions-build = Appens build
 settings-versions-plugin-api = Tilläggs-API

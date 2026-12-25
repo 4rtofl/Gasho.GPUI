@@ -9,7 +9,6 @@
 settings-title = Einstellungen
 settings-none-found = Keine passenden Einstellungen.
 settings-agents-heading = Standard für neue Sitzungen
-settings-every-device = Gleich auf allen Geräten
 
 ## 一般
 
@@ -19,7 +18,7 @@ settings-general-value-off = Mit Ctrl+Enter senden: Aus
 settings-general-words = mit Ctrl+Enter senden neue Zeile Zeilenumbruch Return Eingabetaste
 
 settings-ctrl-enter-send = Mit Ctrl+Enter senden
-settings-ctrl-enter-send-description = Eingeschaltet: Im Eingabefeld beginnt Enter eine neue Zeile, Ctrl+Enter (⌘+Enter unter macOS) sendet. Ausgeschaltet: Enter sendet, Shift+Enter beginnt eine neue Zeile.
+settings-ctrl-enter-send-description = Eingeschaltet: Im Eingabefeld beginnt Enter eine neue Zeile, Ctrl+Enter (⌘+Enter unter macOS) sendet. Ausgeschaltet: Enter sendet, Shift+Enter beginnt eine neue Zeile. Diese Einstellung gilt nur für dieses Gerät.
 settings-ctrl-enter-send-not-saved = Die Art des Sendens konnte nicht gespeichert werden. { $error }
 
 ## 表示
@@ -27,10 +26,16 @@ settings-ctrl-enter-send-not-saved = Die Art des Sendens konnte nicht gespeicher
 settings-display = Anzeige
 settings-display-value = Text in Unterhaltungen { $size }px
 settings-display-words = Textgröße Schriftgröße Unterhaltung Schrift Beispiel auf Standard zurücksetzen
-settings-this-device = Nur dieses Gerät
+
+settings-theme = Theme
+settings-theme-description = Die Farben der gesamten Oberfläche. Solange Sie kein Theme auswählen, gelten die Farben des aktivierten Theme-Plugins. Diese Einstellung gilt nur für dieses Gerät.
+settings-theme-gasho = Gasho (Standard)
+settings-theme-not-saved = Das Theme konnte nicht gespeichert werden. { $error }
+settings-theme-plugin-note = Ein Theme können Sie in den Einstellungen unter „Anzeige“ auswählen.
+settings-theme-words = Theme Themes Design Farben Farbschema
 
 settings-text-size = Textgröße in Unterhaltungen
-settings-text-size-description = Der Text der Unterhaltung auf der Sitzungsseite. Das Eingabefeld bleibt unverändert.
+settings-text-size-description = Der Text der Unterhaltung auf der Sitzungsseite. Das Eingabefeld bleibt unverändert. Diese Einstellung gilt nur für dieses Gerät.
 settings-text-size-standard = { " " }(Standard)
 settings-text-size-reset = Auf Standard zurücksetzen
 settings-text-size-smaller = Kleiner
@@ -43,6 +48,10 @@ settings-sample-cause = Die Ursache war die Bedingung, die den Button deaktivier
 settings-sample-trimmed = Leerzeichen vor und nach der Adresse werden jetzt vor der Prüfung entfernt
 settings-sample-tested = Einen Test für `LoginForm` hinzugefügt
 
+## The 「i」 beside a title (src/ui/info_tip.rs), of the other screens too
+
+settings-about = Erklärung zu „{ $title }“
+
 ## 通知
 
 settings-notifications = Benachrichtigungen
@@ -54,13 +63,13 @@ settings-notifications-off = Aus
 settings-notifications-words = Glocke Desktop-Benachrichtigungen auf diesem Gerät benachrichtigen Benachrichtigungen auf der Startseite fertig wartet auf Sie eingabebereit bereit für Eingabe Fehler
 
 settings-notify = Auf diesem Gerät benachrichtigen
-settings-notify-description = Solange Gasho läuft, zeigen Systembenachrichtigungen nur den Namen der Sitzung und die Art der Benachrichtigung, nie den Inhalt der Unterhaltung. Solange Gasho im Vordergrund ist, wird auf diesem Gerät nicht benachrichtigt.
+settings-notify-description = Solange Gasho läuft, zeigen Systembenachrichtigungen nur den Namen der Sitzung und die Art der Benachrichtigung, nie den Inhalt der Unterhaltung. Solange Gasho im Vordergrund ist, wird auf diesem Gerät nicht benachrichtigt. Diese Einstellung gilt nur für dieses Gerät.
 settings-notify-choose = Einschalten, um die Arten der Benachrichtigung auszuwählen.
 settings-notify-not-saved = Die Einstellungen für Benachrichtigungen konnten nicht gespeichert werden. { $error }
 settings-notify-not-shown = Auf diesem Gerät konnte keine Benachrichtigung angezeigt werden: { $why }
 
 settings-home-notify = Benachrichtigungen auf der Startseite
-settings-home-notify-description = Die Arten, die in der Liste auf der Startseite, in der Zahl neben „Startseite“ und an den Glocken in der Seitenleiste und den Tabs erscheinen. Gleich auf allen Geräten. Benachrichtigungen der ausgeschalteten Arten bleiben trotzdem erhalten. Welche dieses Gerät erreichen, legt „Auf diesem Gerät benachrichtigen“ fest.
+settings-home-notify-description = Die Arten, die in der Liste auf der Startseite, in der Zahl neben „Startseite“ und an den Glocken in der Seitenleiste und den Tabs erscheinen. Benachrichtigungen der ausgeschalteten Arten bleiben trotzdem erhalten. Welche dieses Gerät erreichen, legt „Auf diesem Gerät benachrichtigen“ fest. Gleich auf allen Geräten.
 
 settings-notify-done = Fertig
 settings-notify-done-note = Wenn der Agent seine Antwort abgeschlossen hat
@@ -80,13 +89,13 @@ settings-agent-words = Standardagent Modell Effort
 settings-qwen-words = Standardagent Modell Effort ohne Nachdenken
 
 settings-default-agent = Als Standardagent festlegen
-settings-default-agent-claude = „+“ startet Claude Code. Schaltet sich aus, wenn Sie einen anderen Agenten als Standard festlegen.
-settings-default-agent-other = „+“ startet { $agent }, auf Arbeitsservern ohne { $agent } dagegen Claude Code. Ausschalten, um zu Claude Code zurückzukehren.
+settings-default-agent-claude = „+“ startet Claude Code. Schaltet sich aus, wenn Sie einen anderen Agenten als Standard festlegen. Gleich auf allen Geräten.
+settings-default-agent-other = „+“ startet { $agent }, auf Arbeitsservern ohne { $agent } dagegen Claude Code. Ausschalten, um zu Claude Code zurückzukehren. Gleich auf allen Geräten.
 
-settings-claude-model-description = Das Modell für neue Sitzungen mit Claude Code, egal ob in der App, von einem Plugin oder mit gasho-daemon session launch gestartet. Nach dem Start können Sie das Modell der Sitzung im Eingabefeld wechseln. Gilt nicht, wenn Sie eine Sitzung wieder öffnen oder forken.
-settings-claude-effort-description = Der Effort für neue Sitzungen mit Claude Code. Hat das Modell diese Stufe nicht, startet die Sitzung mit der nächstliegenden Stufe des Modells. Gilt nicht, wenn Sie eine Sitzung wieder öffnen oder forken.
-settings-agent-model-description = Modell und Effort für neue Sitzungen mit { $agent }, egal ob in der App, von einem Plugin oder mit gasho-daemon session launch gestartet. Fehlt { $agent } auf dem Arbeitsserver eines davon, startet die Sitzung ohne diese Vorgabe, und die App weist darauf hin. Gilt nicht, wenn Sie eine Sitzung wieder öffnen oder forken.
-settings-agent-model-description-near = Modell und Effort für neue Sitzungen mit { $agent }, egal ob in der App, von einem Plugin oder mit gasho-daemon session launch gestartet. Fehlt { $agent } auf dem Arbeitsserver das Modell, startet die Sitzung ohne diese Vorgabe. Hat das Modell die Effort-Stufe nicht, wird die nächstliegende verwendet. In beiden Fällen weist die App darauf hin. Gilt nicht, wenn Sie eine Sitzung wieder öffnen oder forken.
+settings-claude-model-description = Das Modell für neue Sitzungen mit Claude Code, egal ob in der App, von einem Plugin oder mit gasho-daemon session launch gestartet. Nach dem Start können Sie das Modell der Sitzung im Eingabefeld wechseln. Gilt nicht, wenn Sie eine Sitzung wieder öffnen oder forken. Gleich auf allen Geräten.
+settings-claude-effort-description = Der Effort für neue Sitzungen mit Claude Code. Hat das Modell diese Stufe nicht, startet die Sitzung mit der nächstliegenden Stufe des Modells. Gilt nicht, wenn Sie eine Sitzung wieder öffnen oder forken. Gleich auf allen Geräten.
+settings-agent-model-description = Modell und Effort für neue Sitzungen mit { $agent }, egal ob in der App, von einem Plugin oder mit gasho-daemon session launch gestartet. Fehlt { $agent } auf dem Arbeitsserver eines davon, startet die Sitzung ohne diese Vorgabe, und die App weist darauf hin. Gilt nicht, wenn Sie eine Sitzung wieder öffnen oder forken. Gleich auf allen Geräten.
+settings-agent-model-description-near = Modell und Effort für neue Sitzungen mit { $agent }, egal ob in der App, von einem Plugin oder mit gasho-daemon session launch gestartet. Fehlt { $agent } auf dem Arbeitsserver das Modell, startet die Sitzung ohne diese Vorgabe. Hat das Modell die Effort-Stufe nicht, wird die nächstliegende verwendet. In beiden Fällen weist die App darauf hin. Gilt nicht, wenn Sie eine Sitzung wieder öffnen oder forken. Gleich auf allen Geräten.
 
 settings-model-own = Wie in { $agent } auf dem Arbeitsserver eingestellt
 settings-model-not-listed = Nicht in der Liste
@@ -123,8 +132,9 @@ settings-sidebar-value-items = { $count ->
    *[other] { $count } Elemente · { $hidden } ausgeblendet
 }
 settings-sidebar-words = Worktree-Überschriften Eigene Status Elemente der Seitenleiste neu anordnen Weitere Tools Reihenfolge zurücksetzen ursprüngliche Reihenfolge wiederherstellen
+
 settings-item-look = Darstellung der Elemente in der Seitenleiste
-settings-item-look-description = So werden die Elemente oben in der Seitenleiste angezeigt, von „Startseite“ bis „Einstellungen“.
+settings-item-look-description = So werden die Elemente oben in der Seitenleiste angezeigt, von „Startseite“ bis „Einstellungen“. Diese Einstellung gilt nur für dieses Gerät.
 settings-item-look-names = Mit Namen
 settings-item-look-standard = (Standard)
 settings-item-look-tiles = Nur Symbole
@@ -132,7 +142,7 @@ settings-item-look-not-saved = Die Darstellung der Elemente in der Seitenleiste 
 settings-item-look-words = Darstellung der Elemente in der Seitenleiste mit Namen nur Symbole Icons Kacheln
 
 settings-items = Elemente der Seitenleiste
-settings-items-description = Zum Anordnen ziehen oder ↑↓ verwenden. Ein von einem Plugin hinzugefügtes Element können Sie ausschalten, um es in der Seitenleiste auszublenden. Es lässt sich dann über „Weitere Tools“ oberhalb von „Einstellungen“ öffnen.
+settings-items-description = Zum Anordnen ziehen oder ↑↓ verwenden. Ein von einem Plugin hinzugefügtes Element können Sie ausschalten, um es in der Seitenleiste auszublenden. Es lässt sich dann über „Weitere Tools“ oberhalb von „Einstellungen“ öffnen. Gleich auf allen Geräten.
 settings-items-reset = Reihenfolge zurücksetzen
 settings-items-drag = Zum Anordnen ziehen
 settings-items-show = { $item } in der Seitenleiste anzeigen
@@ -148,12 +158,11 @@ settings-items-more-empty = Erscheint nur, wenn Elemente ausgeblendet sind
 settings-items-last = Immer am Ende
 
 settings-headings = Worktree-Überschriften
-settings-headings-description = Die Überschriften für die Gruppierung der Worktrees nach „Eigene Status“ in der Seitenleiste. Gleich auf allen Geräten.
+settings-headings-description = Die Überschriften für die Gruppierung der Worktrees nach „Eigene Status“ in der Seitenleiste. Um die Überschriften in dieser Reihenfolge zu sehen, öffnen Sie in der Seitenleiste das Menü ▤ der Worktree-Liste und gruppieren Sie nach „Eigene Status“. Ziehen Sie einen Worktree auf eine Überschrift, um ihn dort einzuordnen. Worktrees, die keiner Überschrift zugeordnet sind oder deren Überschrift gelöscht wurde, stehen am Ende unter „Andere“. Die Überschriften und die zugeordneten Worktrees sind auf allen Geräten gleich.
 settings-headings-count = { $count ->
     [one] { $count } Überschrift
    *[other] { $count } Überschriften
 }
-settings-headings-help = Um die Überschriften in dieser Reihenfolge zu sehen, öffnen Sie in der Seitenleiste das Menü ▤ der Worktree-Liste und gruppieren Sie nach „Eigene Status“. Ziehen Sie einen Worktree auf eine Überschrift, um ihn dort einzuordnen. Worktrees, die keiner Überschrift zugeordnet sind oder deren Überschrift gelöscht wurde, stehen am Ende unter „Andere“. Die Überschriften und die zugeordneten Worktrees sind auf allen Geräten gleich.
 settings-headings-none = Noch keine Überschriften. Alle Worktrees stehen unter „Andere“.
 settings-headings-add = Überschrift hinzufügen
 settings-headings-delete = Löschen
@@ -165,13 +174,11 @@ settings-move-down = Nach unten
 
 settings-plugins = Plugins
 settings-plugins-words = Plugin-Einstellungen Einstellungen für Plugins
-settings-plugin-description = Die Einstellungen des Plugins.
 
 ## バージョン
 
 settings-versions = Versionen
 settings-versions-words = Versionen gasho-hub gasho-daemon gasho-gpui Plugin-API kopieren Update aktualisieren
-settings-versions-description = Die derzeit laufenden Versionen von Gasho. Wenn Sie ein Problem melden, kopieren Sie bitte alle und fügen Sie sie ein.
 settings-versions-hub = Gasho-Server (gasho-hub)
 settings-versions-build = App-Build
 settings-versions-plugin-api = Plugin-API

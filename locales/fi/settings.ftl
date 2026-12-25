@@ -9,7 +9,6 @@
 settings-title = Asetukset
 settings-none-found = Ei vastaavia asetuksia.
 settings-agents-heading = Uusien istuntojen oletukset
-settings-every-device = Sama kaikilla laitteilla
 
 ## 一般
 
@@ -19,7 +18,7 @@ settings-general-value-off = Ctrl+Enter lähettää: pois
 settings-general-words = lähetä Ctrl+Enter rivinvaihto uusi rivi Return
 
 settings-ctrl-enter-send = Lähetä painamalla Ctrl+Enter
-settings-ctrl-enter-send-description = Kun tämä on päällä, Enter vaihtaa rivin viestikentässä ja Ctrl+Enter (macOS:ssä ⌘+Enter) lähettää. Kun tämä on pois päältä, Enter lähettää ja Shift+Enter vaihtaa rivin.
+settings-ctrl-enter-send-description = Kun tämä on päällä, Enter vaihtaa rivin viestikentässä ja Ctrl+Enter (macOS:ssä ⌘+Enter) lähettää. Kun tämä on pois päältä, Enter lähettää ja Shift+Enter vaihtaa rivin. Tämä asetus koskee vain tätä laitetta.
 settings-ctrl-enter-send-not-saved = Lähetystavan tallennus ei onnistunut. { $error }
 
 ## 表示
@@ -27,10 +26,16 @@ settings-ctrl-enter-send-not-saved = Lähetystavan tallennus ei onnistunut. { $e
 settings-display = Ulkoasu
 settings-display-value = Keskustelun teksti { $size } px
 settings-display-words = keskustelun tekstin koko fontti esimerkki palauta oletus
-settings-this-device = Vain tämä laite
+
+settings-theme = Teema
+settings-theme-description = Koko käyttöliittymän värit. Ennen kuin valitset teeman, värit tulevat käytössä olevasta teemalisäosasta. Tämä asetus koskee vain tätä laitetta.
+settings-theme-gasho = Gasho (oletus)
+settings-theme-not-saved = Teeman tallennus ei onnistunut. { $error }
+settings-theme-plugin-note = Voit valita teeman asetusten kohdassa ”Ulkoasu”.
+settings-theme-words = teema teemat värit väriteema värimalli
 
 settings-text-size = Keskustelun tekstikoko
-settings-text-size-description = Istuntosivulla näkyvän keskustelun teksti. Viestikenttä ei muutu.
+settings-text-size-description = Istuntosivulla näkyvän keskustelun teksti. Viestikenttä ei muutu. Tämä asetus koskee vain tätä laitetta.
 settings-text-size-standard = { " " }(oletus)
 settings-text-size-reset = Palauta oletus
 settings-text-size-smaller = Pienennä
@@ -43,6 +48,10 @@ settings-sample-cause = Syy oli ehto, joka poistaa painikkeen käytöstä. Jos s
 settings-sample-trimmed = Osoitteen edessä ja perässä olevat välilyönnit poistetaan nyt ennen tarkistusta
 settings-sample-tested = Lisäsin testin kohteelle `LoginForm`
 
+## The 「i」 beside a title (src/ui/info_tip.rs), of the other screens too
+
+settings-about = Selitys: { $title }
+
 ## 通知
 
 settings-notifications = Ilmoitukset
@@ -54,13 +63,13 @@ settings-notifications-off = Pois päältä
 settings-notifications-words = kello työpöytäilmoitukset ilmoita tällä laitteella etusivun ilmoitukset valmis odottaa sinua valmis uuteen kehotteeseen virhe
 
 settings-notify = Ilmoita tällä laitteella
-settings-notify-description = Kun Gasho on käynnissä, järjestelmän ilmoituksissa näkyvät vain istunnon nimi ja ilmoituksen laji, ei koskaan keskustelun sisältöä. Tämä laite ei ilmoita, kun Gasho on edustalla.
+settings-notify-description = Kun Gasho on käynnissä, järjestelmän ilmoituksissa näkyvät vain istunnon nimi ja ilmoituksen laji, ei koskaan keskustelun sisältöä. Tämä laite ei ilmoita, kun Gasho on edustalla. Tämä asetus koskee vain tätä laitetta.
 settings-notify-choose = Kun otat tämän käyttöön, voit valita, mistä ilmoitetaan.
 settings-notify-not-saved = Ilmoitusasetusten tallennus ei onnistunut. { $error }
 settings-notify-not-shown = Ilmoitusta ei voitu näyttää tällä laitteella: { $why }
 
 settings-home-notify = Etusivun ilmoitukset
-settings-home-notify-description = Lajit, jotka näkyvät etusivun luettelossa, ”Etusivu”-kohdan vieressä olevassa luvussa sekä sivupalkin ja välilehtien kelloissa. Sama kaikilla laitteilla. Myös pois päältä otettujen lajien ilmoitukset säilyvät. Tälle laitteelle tulevat ilmoitukset määrää ”Ilmoita tällä laitteella”.
+settings-home-notify-description = Lajit, jotka näkyvät etusivun luettelossa, ”Etusivu”-kohdan vieressä olevassa luvussa sekä sivupalkin ja välilehtien kelloissa. Myös pois päältä otettujen lajien ilmoitukset säilyvät. Tälle laitteelle tulevat ilmoitukset määrää ”Ilmoita tällä laitteella”. Sama kaikilla laitteilla.
 
 settings-notify-done = Valmis
 settings-notify-done-note = Kun agentti on vastannut loppuun
@@ -80,13 +89,13 @@ settings-agent-words = oletusagentti malli Effort
 settings-qwen-words = oletusagentti malli Effort ei ajattelua
 
 settings-default-agent = Aseta oletusagentiksi
-settings-default-agent-claude = ”+” käynnistää Claude Coden. Tämä menee pois päältä, kun asetat oletukseksi toisen agentin.
-settings-default-agent-other = ”+” käynnistää agentin { $agent } tai Claude Coden, jos { $agent } ei ole käytettävissä työpalvelimella. Palaa Claude Codeen ottamalla tämä pois päältä.
+settings-default-agent-claude = ”+” käynnistää Claude Coden. Tämä menee pois päältä, kun asetat oletukseksi toisen agentin. Sama kaikilla laitteilla.
+settings-default-agent-other = ”+” käynnistää agentin { $agent } tai Claude Coden, jos { $agent } ei ole käytettävissä työpalvelimella. Palaa Claude Codeen ottamalla tämä pois päältä. Sama kaikilla laitteilla.
 
-settings-claude-model-description = Uusien Claude Code -istuntojen malli, käynnistitpä ne sovelluksesta, lisäosasta tai komennolla gasho-daemon session launch. Käynnistyksen jälkeen voit vaihtaa istunnon mallin viestikentässä. Ei käytetä, kun avaat istunnon uudelleen tai forkkaat sen.
-settings-claude-effort-description = Uusien Claude Code -istuntojen Effort. Jos mallissa ei ole sitä, istunto käynnistyy mallin lähimmällä Effortilla. Ei käytetä, kun avaat istunnon uudelleen tai forkkaat sen.
-settings-agent-model-description = Uusien istuntojen malli ja Effort ({ $agent }), käynnistitpä ne sovelluksesta, lisäosasta tai komennolla gasho-daemon session launch. Jos jompaakumpaa ei ole työpalvelimen agentissa { $agent }, istunto käynnistyy ilman sitä ja siitä kerrotaan sivulla. Ei käytetä, kun avaat istunnon uudelleen tai forkkaat sen.
-settings-agent-model-description-near = Uusien istuntojen malli ja Effort ({ $agent }), käynnistitpä ne sovelluksesta, lisäosasta tai komennolla gasho-daemon session launch. Jos mallia ei ole työpalvelimen agentissa { $agent }, istunto käynnistyy ilman sitä. Jos mallissa ei ole valittua Effortia, käytetään lähintä. Kummastakin kerrotaan sivulla. Ei käytetä, kun avaat istunnon uudelleen tai forkkaat sen.
+settings-claude-model-description = Uusien Claude Code -istuntojen malli, käynnistitpä ne sovelluksesta, lisäosasta tai komennolla gasho-daemon session launch. Käynnistyksen jälkeen voit vaihtaa istunnon mallin viestikentässä. Ei käytetä, kun avaat istunnon uudelleen tai forkkaat sen. Sama kaikilla laitteilla.
+settings-claude-effort-description = Uusien Claude Code -istuntojen Effort. Jos mallissa ei ole sitä, istunto käynnistyy mallin lähimmällä Effortilla. Ei käytetä, kun avaat istunnon uudelleen tai forkkaat sen. Sama kaikilla laitteilla.
+settings-agent-model-description = Uusien istuntojen malli ja Effort ({ $agent }), käynnistitpä ne sovelluksesta, lisäosasta tai komennolla gasho-daemon session launch. Jos jompaakumpaa ei ole työpalvelimen agentissa { $agent }, istunto käynnistyy ilman sitä ja siitä kerrotaan sivulla. Ei käytetä, kun avaat istunnon uudelleen tai forkkaat sen. Sama kaikilla laitteilla.
+settings-agent-model-description-near = Uusien istuntojen malli ja Effort ({ $agent }), käynnistitpä ne sovelluksesta, lisäosasta tai komennolla gasho-daemon session launch. Jos mallia ei ole työpalvelimen agentissa { $agent }, istunto käynnistyy ilman sitä. Jos mallissa ei ole valittua Effortia, käytetään lähintä. Kummastakin kerrotaan sivulla. Ei käytetä, kun avaat istunnon uudelleen tai forkkaat sen. Sama kaikilla laitteilla.
 
 settings-model-own = Työpalvelimen asetuksen mukaan ({ $agent })
 settings-model-not-listed = Ei luettelossa
@@ -123,8 +132,9 @@ settings-sidebar-value-items = { $count ->
    *[other] { $count } kohdetta · { $hidden } piilossa
 }
 settings-sidebar-words = worktree-otsikot omat tilat sivupalkin kohteet järjestys muut työkalut palauta alkuperäinen järjestys
+
 settings-item-look = Sivupalkin kohteiden näyttötapa
-settings-item-look-description = Miten sivupalkin yläosan kohteet Etusivusta Asetuksiin näytetään.
+settings-item-look-description = Miten sivupalkin yläosan kohteet Etusivusta Asetuksiin näytetään. Tämä asetus koskee vain tätä laitetta.
 settings-item-look-names = Nimien kanssa
 settings-item-look-standard = (oletus)
 settings-item-look-tiles = Vain kuvakkeet
@@ -132,7 +142,7 @@ settings-item-look-not-saved = Sivupalkin kohteiden näyttötavan tallennus ei o
 settings-item-look-words = sivupalkin kohteiden näyttötapa nimien kanssa vain kuvakkeet ikonit ruudut laatat
 
 settings-items = Sivupalkin kohteet
-settings-items-description = Muuta järjestystä vetämällä tai painikkeilla ↑↓. Kun poistat lisäosan lisäämän kohteen käytöstä, se piilotetaan sivupalkista. Voit silti avata sen kohdasta ”Muut työkalut”, joka on ”Asetukset”-kohdan yläpuolella.
+settings-items-description = Muuta järjestystä vetämällä tai painikkeilla ↑↓. Kun poistat lisäosan lisäämän kohteen käytöstä, se piilotetaan sivupalkista. Voit silti avata sen kohdasta ”Muut työkalut”, joka on ”Asetukset”-kohdan yläpuolella. Sama kaikilla laitteilla.
 settings-items-reset = Palauta alkuperäinen järjestys
 settings-items-drag = Järjestä vetämällä
 settings-items-show = Näytä sivupalkissa: { $item }
@@ -148,12 +158,11 @@ settings-items-more-empty = Näkyy vain, kun kohteita on piilotettu
 settings-items-last = Aina viimeisenä
 
 settings-headings = Worktree-otsikot
-settings-headings-description = Otsikot, joita käytetään, kun sivupalkki ryhmittelee worktreet valinnalla ”Omat tilat”. Samat kaikilla laitteilla.
+settings-headings-description = Otsikot, joita käytetään, kun sivupalkki ryhmittelee worktreet valinnalla ”Omat tilat”. Näet otsikot tässä järjestyksessä, kun avaat sivupalkin worktree-luettelon ▤-valikon ja valitset ryhmittelyksi ”Omat tilat”. Sijoita worktree otsikon alle vetämällä se otsikon päälle. Worktreet, joita et ole sijoittanut minkään otsikon alle tai joiden otsikko on poistettu, näkyvät lopussa kohdassa ”Muut”. Otsikot ja niiden alla olevat worktreet ovat samat kaikilla laitteilla.
 settings-headings-count = { $count ->
     [one] { $count } otsikko
    *[other] { $count } otsikkoa
 }
-settings-headings-help = Näet otsikot tässä järjestyksessä, kun avaat sivupalkin worktree-luettelon ▤-valikon ja valitset ryhmittelyksi ”Omat tilat”. Sijoita worktree otsikon alle vetämällä se otsikon päälle. Worktreet, joita et ole sijoittanut minkään otsikon alle tai joiden otsikko on poistettu, näkyvät lopussa kohdassa ”Muut”. Otsikot ja niiden alla olevat worktreet ovat samat kaikilla laitteilla.
 settings-headings-none = Ei vielä otsikoita. Kaikki worktreet näkyvät kohdassa ”Muut”.
 settings-headings-add = Lisää otsikko
 settings-headings-delete = Poista
@@ -165,13 +174,11 @@ settings-move-down = Siirrä alas
 
 settings-plugins = Lisäosat
 settings-plugins-words = lisäosien asetukset
-settings-plugin-description = Lisäosan asetukset.
 
 ## バージョン
 
 settings-versions = Versiot
 settings-versions-words = versiot gasho-hub gasho-daemon gasho-gpui lisäosa-API kopioi päivitä
-settings-versions-description = Nyt käynnissä olevat Gashon versiot. Kun ilmoitat ongelmasta, kopioi ne kaikki ja liitä ne mukaan.
 settings-versions-hub = Gasho-palvelin (gasho-hub)
 settings-versions-build = Sovellusversio
 settings-versions-plugin-api = Lisäosa-API

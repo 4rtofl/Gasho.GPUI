@@ -44,7 +44,8 @@ chat-keep-session = Zapisz sesję na liście
 ## Why no chat can be started
 
 chat-server-outdated = gasho-daemon na { $server } nie może uruchamiać czatów. Zaktualizuj gasho-daemon.
-chat-server-part-stopped = Na { $server } nie działa część Just Chat przeznaczona dla gasho-daemon.
+chat-server-part-stopped = Na { $server } nie działa Just Chat.
+chat-open-plugins = Otwórz ekran „Wtyczki”
 chat-server-cannot = Na tym serwerze roboczym nie można uruchamiać czatów.
 chat-no-server = Żaden serwer roboczy nie może uruchomić czatu. Zaktualizuj gasho-daemon do wersji obsługującej czaty.
 chat-daemon-cannot = Ten gasho-daemon nie może uruchamiać czatów.

@@ -8,20 +8,16 @@
 
 composer-model-default-on = Oletus ({ $model })
 composer-model-default-note = Claude Coden oletusmalli (suositus)
-composer-model-default-note-checked = Claude Coden oletusmalli (suositus, tarkistettu { $ago })
 composer-model-opus-note = Vaativaan työhön ja arjen tehtäviin
 composer-model-fable-note = Kaikkein vaikeimpiin ongelmiin
 composer-model-sonnet-note = Tehokas yksinkertaisiin tehtäviin
 composer-model-haiku-note = Nopeimmat vastaukset lyhyisiin kysymyksiin
 composer-model-now = Nykyinen malli
-composer-model-now-note = Malli, jota tämä istunto käyttää nyt
 composer-model-api-note = API-yhteyden malli (ei vaihdettavissa)
 
 ## Other models, the effort level and the tools, over their buttons (src/ui/pickers.rs)
 
 composer-model-others = Muut mallit
-composer-now = Nyt
-composer-tool-on-now = Nyt käytössä
 composer-switches-on-send = Vaihtuu, kun lähetät
 composer-switches-on-send-to = Kun lähetät, käyttöön vaihtuu { $names }
 composer-effort-low = Nopeus edellä
@@ -32,8 +28,6 @@ composer-effort-max = Harkitsee niin huolellisesti kuin voi
 composer-effort-and-ultracode = Effort ja Ultracode
 composer-tools-heading = Työkalut
 composer-tools-both = Ultracode ja Fast
-composer-ultracode-note = Käyttää joka tehtävään useaa agenttia (vain tämä istunto)
-composer-fast-note = Nopeuttaa vastausten tuottamista (vain tämä istunto, kuluttaa käyttökrediittejä)
 
 ## The message box
 
@@ -55,17 +49,15 @@ composer-hint-send = { $keys } lähettää
 composer-hint-run = { $keys } suorittaa shell-komennon
 composer-hint-break = { $keys } vaihtaa rivin
 composer-hint-not-started-here = Istuntoa ei käynnistetty Gashosta, joten siihen ei voi lähettää
-composer-not-sent = Lähetys ei onnistunut. Tekstisi on taas viestikentässä.
-composer-too-long = Viesti on liian pitkä
+composer-too-long = Viesti on liian pitkä. Siinä voi olla enintään 20{ "\u00A0" }000 merkkiä.
 composer-waiting-to-send = { $count ->
     [one] { $count } viesti odottaa. Se lähetetään, kun työ on valmis.
    *[other] { $count } viestiä odottaa. Ne lähetetään järjestyksessä, kun työ on valmis.
 }
-composer-question-not-arrived = Tämä kysymys ei ole tullut Gashoon, joten vastaa siihen päätteessä tai virallisessa sovelluksessa. (Näin käy, kun gasho-daemon käynnistyy uudelleen tai kysymys vanhenee ennen vastaustasi tai kun istunto on käynnistetty ennen päivitystä.)
-composer-waiting-elsewhere = Odottaa sinua. Vastaa päätteessä tai virallisessa sovelluksessa.
+composer-waiting-elsewhere = Tähän pyyntöön ei voi vastata Gashosta. Vastaa päätteessä tai virallisessa sovelluksessa.
+composer-unsent = Yhteys katkesi, joten viimeisin kehote ei ehkä mennyt perille.
 composer-unsent-put-back = Palauta viestikenttään
 composer-unsent-put-back-of = Palauta viestikenttään ({ $count } jäljellä)
-composer-unsent-dismiss = Ohita
 
 ## Attachments (src/attachment.rs)
 
@@ -101,6 +93,7 @@ composer-waiting-sending = Lähetetään…
 composer-waiting-until-done = Lähetetään, kun työ on valmis
 composer-waiting-until-done-turn = Lähetetään, kun työ on valmis · siitä tulee vuoro { $turn }
 composer-waiting-for-step = Menee perille nykyisen vaiheen jälkeen · ei voi peruuttaa
+composer-waiting-until-step = Menee perille nykyisen vaiheen jälkeen
 composer-waiting-for-answer = Menee perille, kun vastaat pyyntöön
 composer-waiting-to-join = Liittyy edellisen kehotteen työhön
 
@@ -109,6 +102,7 @@ composer-waiting-to-join = Liittyy edellisen kehotteen työhön
 composer-schedule = Ajasta viesti
 composer-schedule-at = { $date } klo { $hour }:{ $minute }
 composer-schedule-sends = Lähetetään { $time }
+composer-schedule-sends-note = Lähetetään { $time }, vaikka Gasho olisi suljettu.
 composer-schedule-failed = Ajastetun viestin lähetys ei onnistunut ({ $time })
 composer-schedule-change = Muuta
 composer-schedule-cancel = Peruuta
@@ -119,7 +113,6 @@ composer-schedule-not-kept = Ajastus ei onnistunut.
 composer-schedule-not-canceled = Peruutus ei onnistunut.
 composer-schedule-heading = Ajasta viesti
 composer-schedule-edit-heading = Muuta lähetysaikaa
-composer-schedule-note = gasho-daemon lähettää viestin tähän istuntoon valitsemaasi aikaan, vaikka Gasho olisi suljettu.
 composer-schedule-time = Aika
 composer-schedule-pick-later = Mennyttä aikaa ei voi valita.
 composer-schedule-confirm = Vahvista

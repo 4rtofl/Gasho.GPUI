@@ -159,6 +159,7 @@ plugins-part-none = This plugin has no component that runs in the app (app).
 plugins-part-newer-api = This Gasho can run app parts for plugin API { $api } or earlier (this plugin’s is for { $wanted }).
 plugins-part-disabled = { $name } is disabled.
 plugins-part-unavailable = App parts can’t run on this computer.
+plugins-part-not-here = Plugins’ app parts can’t run on this screen.
 plugins-part-no-wasmtime = Couldn’t set up wasmtime: { $error }
 plugins-part-no-thread = Can’t start the plugin’s thread: { $error }
 plugins-part-no-runtime = Can’t set up what the plugin runs on: { $error }
@@ -182,6 +183,13 @@ plugins-view-missing = This view no longer exists. Open it again.
 plugins-view-unknown-part = This version of Gasho can’t show this part
 plugins-view-bad-tree = The view’s tree isn’t in the right form.
 plugins-view-no-part = The part of the plugin that shows this screen isn’t running.
+plugins-view-server-missing = Can’t find the working server for this screen.
+plugins-view-server-offline = Not connected to { $server }, so this screen can’t be shown.
+# { $why }: one of the two after it, plugins-state-off and the others like it, or what failed.
+plugins-view-unusable = This screen can’t be shown because { $plugin } can’t be used on { $server } ({ $why }).
+plugins-view-why-old = the version running there can’t show it
+plugins-view-why-not-there = it isn’t installed there
+plugins-view-too-many = Too many plugin screens are open. Close the others.
 plugins-view-timed-out = It took too long, so it was stopped.
 # In a view, where a session's terminal, its conversation or its row is to be. { $id }: the session's.
 plugins-view-session = Session { $id }

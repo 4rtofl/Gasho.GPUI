@@ -61,7 +61,7 @@ dialogs-repo-unregister-failed = Impossibile rimuovere il repository.
 
 ## Naming a worktree, and several at once
 
-dialogs-worktree-name-note = La barra laterale mostra questo nome al posto del branch, su tutti i dispositivi. Cancella il nome per tornare al branch.
+dialogs-worktree-name-note = Cancella il nome per tornare al branch.
 dialogs-worktree-name-clear = Cancella nome
 dialogs-worktree-names-title = Rinomina { $count } worktree
 dialogs-worktree-names-note = Sostituisce il testo cercato ovunque compaia nei nomi attuali (o nel branch, se non c’è un nome).

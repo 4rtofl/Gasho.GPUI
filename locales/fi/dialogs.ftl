@@ -64,7 +64,7 @@ dialogs-repo-unregister-failed = Repon poisto luettelosta ei onnistunut.
 
 ## Naming a worktree, and several at once
 
-dialogs-worktree-name-note = Sivupalkki näyttää tämän nimen haaran sijasta kaikilla laitteilla. Kun tyhjennät nimen, haara palaa näkyviin.
+dialogs-worktree-name-note = Kun tyhjennät nimen, haara palaa näkyviin.
 dialogs-worktree-name-clear = Tyhjennä nimi
 dialogs-worktree-names-title = { $count ->
     [one] Nimeä uudelleen { $count } worktree

@@ -7,7 +7,7 @@
 ## The card in 設定 › 表示
 
 language = Ngôn ngữ
-language-description = Ngôn ngữ của giao diện Gasho. Nội dung các cuộc trò chuyện vẫn giữ nguyên.
+language-description = Ngôn ngữ của giao diện Gasho. Nội dung các cuộc trò chuyện vẫn giữ nguyên. Chỉ áp dụng trên thiết bị này.
 language-search = Tìm ngôn ngữ
 language-none-found = Không tìm thấy ngôn ngữ nào
 language-of-os = Theo cài đặt hệ thống

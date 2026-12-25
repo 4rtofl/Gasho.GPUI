@@ -37,7 +37,7 @@ reactions-not-found = Reaction ini tidak ditemukan. Reaction sudah dihapus, atau
 reactions-chat-preparing = Menyiapkan percakapan…
 reactions-chat-failed = Gagal menyiapkan percakapan.
 reactions-offline = { $server } sedang offline. Setelah terhubung lagi, Anda dapat melanjutkan percakapan ini.
-reactions-intro-draft = Tentukan di percakapan ini apa yang dilakukan dan kapan. Misalnya, tulis “Jika ada review yang meminta perubahan pada PR di 4rtofl/Gasho.Epic, jalankan /auto-review-triage di worktree-nya.”
+reactions-intro-draft = Tentukan di percakapan ini apa yang dilakukan dan kapan. Misalnya, tulis “Jika PR mendapat review, perbaiki temuan review itu di worktree-nya.”
 reactions-intro = Di percakapan ini, Anda dapat mengubah peristiwa, syarat, dan prompt-nya, atau menjedanya. Hasilnya diposting di sini setiap kali Reaction berjalan.
 reactions-pause = Jeda
 reactions-resume = Lanjutkan
@@ -51,8 +51,7 @@ reactions-delete-note = Percakapannya juga dihapus.
 
 ## Its dialog
 
-reactions-new-note = Pilih emoji dan nama yang muncul di bar samping dan daftar. Setelah dibuat, tentukan di percakapannya apa yang dilakukan dan kapan.
-reactions-edit-note = Ubah emoji dan nama yang muncul di bar samping dan daftar.
+reactions-new-note = Setelah dibuat, tentukan di percakapannya apa yang dilakukan dan kapan.
 reactions-emoji = Emoji ikon
 reactions-no-emoji = Tanpa emoji (inisial nama)
 reactions-create = Buat

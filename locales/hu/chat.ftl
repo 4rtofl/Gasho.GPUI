@@ -44,7 +44,8 @@ chat-keep-session = Munkamenet mentése a listára
 ## Why no chat can be started
 
 chat-server-outdated = { $server }: a gasho-daemon nem tud csevegést indítani. Frissítse a gasho-daemont.
-chat-server-part-stopped = A Just Chat daemonrésze nem fut itt: { $server }.
+chat-server-part-stopped = A Just Chat nem fut itt: { $server }.
+chat-open-plugins = Bővítmények megnyitása
 chat-server-cannot = Ezen a munkaszerveren nem indítható csevegés.
 chat-no-server = Egyik munkaszerver sem tud csevegést indítani. Frissítsen olyan gasho-daemonra, amely támogatja a csevegést.
 chat-daemon-cannot = Ez a gasho-daemon nem tud csevegést indítani.

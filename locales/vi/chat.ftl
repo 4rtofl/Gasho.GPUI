@@ -44,7 +44,8 @@ chat-keep-session = Lưu phiên vào danh sách
 ## Why no chat can be started
 
 chat-server-outdated = gasho-daemon trên { $server } không thể bắt đầu đoạn chat. Hãy cập nhật gasho-daemon.
-chat-server-part-stopped = Phần daemon của Just Chat không chạy trên { $server }.
+chat-server-part-stopped = Just Chat không chạy trên { $server }.
+chat-open-plugins = Mở “Plugin”
 chat-server-cannot = Không thể bắt đầu đoạn chat trên máy chủ làm việc này.
 chat-no-server = Không có máy chủ làm việc nào có thể bắt đầu đoạn chat. Hãy cập nhật lên gasho-daemon có hỗ trợ đoạn chat.
 chat-daemon-cannot = gasho-daemon này không thể bắt đầu đoạn chat.

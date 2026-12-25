@@ -8,20 +8,16 @@
 
 composer-model-default-on = 默认（{ $model }）
 composer-model-default-note = Claude Code 的默认（推荐）模型
-composer-model-default-note-checked = Claude Code 的默认（推荐）模型（{ $ago }检查）
 composer-model-opus-note = 适合复杂工作和日常任务
 composer-model-fable-note = 适合最难的问题
 composer-model-sonnet-note = 高效处理简单任务
 composer-model-haiku-note = 以最快速度回答简短问题
 composer-model-now = 当前模型
-composer-model-now-note = 此会话正在使用的模型
 composer-model-api-note = API 连接的模型（无法切换）
 
 ## Other models, the effort level and the tools, over their buttons (src/ui/pickers.rs)
 
 composer-model-others = 其他模型
-composer-now = 当前
-composer-tool-on-now = 当前已开启
 composer-switches-on-send = 发送时切换
 composer-switches-on-send-to = 发送时切换到 { $names }
 composer-effort-low = 速度优先
@@ -32,8 +28,6 @@ composer-effort-max = 最仔细地思考
 composer-effort-and-ultracode = Effort 和 Ultracode
 composer-tools-heading = 工具
 composer-tools-both = Ultracode 和 Fast
-composer-ultracode-note = 所有任务都使用多个智能体（仅限此会话）
-composer-fast-note = 加快输出（仅限此会话，会使用用量额度）
 
 ## The message box
 
@@ -55,14 +49,12 @@ composer-hint-send = { $keys } 发送
 composer-hint-run = { $keys } 运行 Shell 命令
 composer-hint-break = { $keys } 换行
 composer-hint-not-started-here = 此会话不是从 Gasho 启动的，因此无法向其发送消息
-composer-not-sent = 发送失败。你输入的内容已放回输入框。
-composer-too-long = 输入内容过长
+composer-too-long = 输入内容过长。请控制在 20,000 个字符以内。
 composer-waiting-to-send = { $count } 条消息待发送。工作完成后将依次发送。
-composer-question-not-arrived = 此问题未送达 Gasho，请在终端或官方应用中回答。（在你回答之前 gasho-daemon 重启或问题超时，或会话是在更新前启动的，就会出现这种情况。）
-composer-waiting-elsewhere = 正在等你确认。请在终端或官方应用中答复。
+composer-waiting-elsewhere = 无法从 Gasho 答复此请求。请在终端或官方应用中答复。
+composer-unsent = 连接已断开，无法确定最后一条提示词是否已送达。
 composer-unsent-put-back = 放回输入框
 composer-unsent-put-back-of = 放回输入框（剩余 { $count } 条）
-composer-unsent-dismiss = 关闭
 
 ## Attachments (src/attachment.rs)
 
@@ -89,6 +81,7 @@ composer-waiting-sending = 正在发送…
 composer-waiting-until-done = 工作完成后发送
 composer-waiting-until-done-turn = 工作完成后发送 · 将成为第 { $turn } 轮
 composer-waiting-for-step = 当前步骤完成后送达 · 无法取消
+composer-waiting-until-step = 当前步骤完成后送达
 composer-waiting-for-answer = 答复请求后送达
 composer-waiting-to-join = 将并入上一条提示词的工作
 
@@ -97,6 +90,7 @@ composer-waiting-to-join = 将并入上一条提示词的工作
 composer-schedule = 定时发送消息
 composer-schedule-at = { $date } { $hour }:{ $minute }
 composer-schedule-sends = 将于 { $time } 发送
+composer-schedule-sends-note = 将于 { $time } 发送，即使 Gasho 已关闭也会发送。
 composer-schedule-failed = 定于 { $time } 的消息发送失败
 composer-schedule-change = 更改
 composer-schedule-cancel = 取消
@@ -107,7 +101,6 @@ composer-schedule-not-kept = 无法设置定时发送。
 composer-schedule-not-canceled = 取消失败。
 composer-schedule-heading = 定时发送消息
 composer-schedule-edit-heading = 更改发送时间
-composer-schedule-note = gasho-daemon 会在你选择的时间将消息发送到此会话，即使 Gasho 已关闭也会发送。
 composer-schedule-time = 时间
 composer-schedule-pick-later = 不能选择过去的时间。
 composer-schedule-confirm = 确定

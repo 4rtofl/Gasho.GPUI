@@ -7,8 +7,6 @@
 ## The form that starts a session
 
 clone-launch-title = Bắt đầu phiên mới
-clone-launch-note = Bắt đầu một phiên trên máy chủ làm việc. Bạn có thể nhập prompt từ Gasho.
-clone-launch-note-claude = Khởi chạy { $command } trên máy chủ làm việc. Bạn có thể nhập prompt từ Gasho và cũng có thể dùng từ ứng dụng chính thức.
 clone-launch-no-server = Không có máy chủ làm việc nào có thể bắt đầu phiên. Cần có một máy chủ làm việc đã kết nối và mở được terminal cho phiên (xem dòng về terminal trong gasho-daemon doctor).
 clone-launch-server = Máy chủ làm việc
 clone-launch-name = Tên (tùy chọn)

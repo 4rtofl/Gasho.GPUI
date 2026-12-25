@@ -8,20 +8,16 @@
 
 composer-model-default-on = डिफ़ॉल्ट ({ $model })
 composer-model-default-note = Claude Code का डिफ़ॉल्ट (सुझाया गया) मॉडल
-composer-model-default-note-checked = Claude Code का डिफ़ॉल्ट (सुझाया गया) मॉडल ({ $ago } जाँचा गया)
 composer-model-opus-note = मुश्किल काम और रोज़ के काम, दोनों के लिए
 composer-model-fable-note = सबसे मुश्किल समस्याओं के लिए
 composer-model-sonnet-note = आसान कामों के लिए किफ़ायती
 composer-model-haiku-note = छोटे सवालों के सबसे तेज़ जवाब
 composer-model-now = मौजूदा मॉडल
-composer-model-now-note = यह सेशन अभी जो मॉडल इस्तेमाल कर रहा है
 composer-model-api-note = API कनेक्शन का मॉडल (बदला नहीं जा सकता)
 
 ## Other models, the effort level and the tools, over their buttons (src/ui/pickers.rs)
 
 composer-model-others = अन्य मॉडल
-composer-now = अभी
-composer-tool-on-now = अभी चालू
 composer-switches-on-send = भेजने पर बदलेगा
 composer-switches-on-send-to = भेजने पर { $names } पर स्विच होगा
 composer-effort-low = तेज़ी को प्राथमिकता देता है
@@ -32,8 +28,6 @@ composer-effort-max = सबसे ज़्यादा ध्यान से 
 composer-effort-and-ultracode = Effort और Ultracode
 composer-tools-heading = टूल
 composer-tools-both = Ultracode और Fast
-composer-ultracode-note = हर काम में कई एजेंट लगाता है (सिर्फ़ इस सेशन में)
-composer-fast-note = आउटपुट तेज़ करता है (सिर्फ़ इस सेशन में, इस्तेमाल के क्रेडिट खर्च होते हैं)
 
 ## The message box
 
@@ -55,17 +49,15 @@ composer-hint-send = { $keys } से भेजें
 composer-hint-run = { $keys } से शेल कमांड चलाएँ
 composer-hint-break = { $keys } से नई लाइन
 composer-hint-not-started-here = यह सेशन Gasho से शुरू नहीं हुआ था, इसलिए इसमें कुछ नहीं भेजा जा सकता
-composer-not-sent = भेजा नहीं जा सका। आपका लिखा हुआ वापस मैसेज बॉक्स में है।
-composer-too-long = आपका मैसेज बहुत लंबा है
+composer-too-long = आपका मैसेज बहुत लंबा है। इसे ज़्यादा से ज़्यादा 20,000 कैरेक्टर का रखें।
 composer-waiting-to-send = { $count ->
     [one] { $count } मैसेज कतार में है। काम पूरा होने पर इसे भेजा जाएगा।
    *[other] { $count } मैसेज कतार में हैं। काम पूरा होने पर इन्हें क्रम से भेजा जाएगा।
 }
-composer-question-not-arrived = यह सवाल Gasho तक नहीं पहुँचा है, इसलिए इसका जवाब टर्मिनल या आधिकारिक ऐप में दें। (ऐसा तब होता है जब जवाब देने से पहले gasho-daemon रीस्टार्ट हो जाए या सवाल का समय खत्म हो जाए, या सेशन अपडेट से पहले शुरू हुआ हो।)
-composer-waiting-elsewhere = आपका इंतज़ार है। टर्मिनल या आधिकारिक ऐप में जवाब दें।
+composer-waiting-elsewhere = इसका जवाब Gasho से नहीं दिया जा सकता। टर्मिनल या आधिकारिक ऐप में जवाब दें।
+composer-unsent = कनेक्शन टूट गया, इसलिए हो सकता है कि आपका आखिरी प्रॉम्प्ट न पहुँचा हो।
 composer-unsent-put-back = वापस मैसेज बॉक्स में डालें
 composer-unsent-put-back-of = वापस मैसेज बॉक्स में डालें ({ $count } बाकी)
-composer-unsent-dismiss = बंद करें
 
 ## Attachments (src/attachment.rs)
 
@@ -98,6 +90,7 @@ composer-waiting-sending = भेजा जा रहा है…
 composer-waiting-until-done = काम पूरा होने पर भेजा जाएगा
 composer-waiting-until-done-turn = काम पूरा होने पर भेजा जाएगा · टर्न { $turn } बनेगा
 composer-waiting-for-step = मौजूदा चरण के बाद पहुँचेगा · रद्द नहीं किया जा सकता
+composer-waiting-until-step = मौजूदा चरण के बाद पहुँचेगा
 composer-waiting-for-answer = अनुरोध का जवाब देने पर पहुँचेगा
 composer-waiting-to-join = इससे पहले वाले प्रॉम्प्ट के काम में जुड़ेगा
 
@@ -106,6 +99,7 @@ composer-waiting-to-join = इससे पहले वाले प्रॉ�
 composer-schedule = मैसेज शेड्यूल करें
 composer-schedule-at = { $date }, { $hour }:{ $minute } बजे
 composer-schedule-sends = { $time } भेजा जाएगा
+composer-schedule-sends-note = { $time } भेजा जाएगा, Gasho बंद होने पर भी।
 composer-schedule-failed = { $time } का मैसेज नहीं भेजा जा सका
 composer-schedule-change = बदलें
 composer-schedule-cancel = रद्द करें
@@ -116,7 +110,6 @@ composer-schedule-not-kept = शेड्यूल नहीं हो सका
 composer-schedule-not-canceled = रद्द नहीं किया जा सका।
 composer-schedule-heading = मैसेज शेड्यूल करें
 composer-schedule-edit-heading = भेजने का समय बदलें
-composer-schedule-note = gasho-daemon इसे आपके चुने समय पर इस सेशन में भेजता है, Gasho बंद होने पर भी।
 composer-schedule-time = समय
 composer-schedule-pick-later = बीता हुआ समय नहीं चुना जा सकता।
 composer-schedule-confirm = पुष्टि करें

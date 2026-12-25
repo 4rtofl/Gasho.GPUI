@@ -8,20 +8,16 @@
 
 composer-model-default-on = Mặc định ({ $model })
 composer-model-default-note = Mô hình mặc định (được đề xuất) của Claude Code
-composer-model-default-note-checked = Mô hình mặc định (được đề xuất) của Claude Code (kiểm tra gần nhất: { $ago })
 composer-model-opus-note = Cho cả công việc phức tạp lẫn việc hằng ngày
 composer-model-fable-note = Cho những vấn đề khó nhất
 composer-model-sonnet-note = Hiệu quả cho các việc đơn giản
 composer-model-haiku-note = Trả lời nhanh nhất cho câu hỏi ngắn
 composer-model-now = Mô hình hiện tại
-composer-model-now-note = Mô hình phiên này đang dùng
 composer-model-api-note = Mô hình của kết nối API (không thể chuyển)
 
 ## Other models, the effort level and the tools, over their buttons (src/ui/pickers.rs)
 
 composer-model-others = Mô hình khác
-composer-now = Hiện tại
-composer-tool-on-now = Đang bật
 composer-switches-on-send = Sẽ chuyển khi bạn gửi
 composer-switches-on-send-to = Sẽ chuyển sang { $names } khi bạn gửi
 composer-effort-low = Ưu tiên tốc độ
@@ -32,8 +28,6 @@ composer-effort-max = Suy nghĩ kỹ nhất có thể
 composer-effort-and-ultracode = Effort và Ultracode
 composer-tools-heading = Công cụ
 composer-tools-both = Ultracode và Fast
-composer-ultracode-note = Dùng nhiều agent cho mọi công việc (chỉ phiên này)
-composer-fast-note = Tăng tốc đầu ra (chỉ phiên này, trừ vào credit sử dụng)
 
 ## The message box
 
@@ -55,14 +49,12 @@ composer-hint-send = { $keys } để gửi
 composer-hint-run = { $keys } để chạy lệnh shell
 composer-hint-break = { $keys } để xuống dòng
 composer-hint-not-started-here = Phiên này không được bắt đầu từ Gasho nên bạn không thể gửi vào đó
-composer-not-sent = Không thể gửi. Nội dung bạn viết đã được đưa lại vào ô nhập.
-composer-too-long = Tin nhắn của bạn quá dài
+composer-too-long = Tin nhắn của bạn quá dài. Hãy rút gọn còn tối đa 20.000 ký tự.
 composer-waiting-to-send = { $count } tin nhắn đang chờ. Sẽ được gửi lần lượt khi xong việc.
-composer-question-not-arrived = Câu hỏi này chưa đến được Gasho, nên hãy trả lời trong terminal hoặc ứng dụng chính thức. (Điều này xảy ra khi gasho-daemon khởi động lại hoặc câu hỏi hết thời gian chờ trước khi bạn trả lời, hoặc khi phiên bắt đầu trước một bản cập nhật.)
-composer-waiting-elsewhere = Đang chờ bạn. Hãy trả lời trong terminal hoặc ứng dụng chính thức.
+composer-waiting-elsewhere = Không thể trả lời yêu cầu này từ Gasho. Hãy trả lời trong terminal hoặc ứng dụng chính thức.
+composer-unsent = Đã mất kết nối nên prompt gần nhất của bạn có thể chưa đến nơi.
 composer-unsent-put-back = Đưa lại vào ô nhập
 composer-unsent-put-back-of = Đưa lại vào ô nhập (còn { $count })
-composer-unsent-dismiss = Đóng
 
 ## Attachments (src/attachment.rs)
 
@@ -89,6 +81,7 @@ composer-waiting-sending = Đang gửi…
 composer-waiting-until-done = Sẽ được gửi khi xong việc
 composer-waiting-until-done-turn = Sẽ được gửi khi xong việc · thành lượt { $turn }
 composer-waiting-for-step = Sẽ đến sau bước hiện tại · không thể hủy
+composer-waiting-until-step = Sẽ đến sau bước hiện tại
 composer-waiting-for-answer = Sẽ đến khi bạn trả lời yêu cầu
 composer-waiting-to-join = Sẽ gộp vào công việc của prompt trước đó
 
@@ -97,6 +90,7 @@ composer-waiting-to-join = Sẽ gộp vào công việc của prompt trước đ
 composer-schedule = Lên lịch tin nhắn
 composer-schedule-at = { $date } lúc { $hour }:{ $minute }
 composer-schedule-sends = Gửi vào { $time }
+composer-schedule-sends-note = Gửi vào { $time }, kể cả khi Gasho đang đóng.
 composer-schedule-failed = Không thể gửi tin nhắn đã lên lịch vào { $time }
 composer-schedule-change = Đổi
 composer-schedule-cancel = Hủy
@@ -107,7 +101,6 @@ composer-schedule-not-kept = Không thể lên lịch.
 composer-schedule-not-canceled = Không thể hủy.
 composer-schedule-heading = Lên lịch tin nhắn
 composer-schedule-edit-heading = Đổi thời điểm gửi
-composer-schedule-note = gasho-daemon sẽ gửi tin nhắn đến phiên này vào thời điểm bạn chọn, kể cả khi Gasho đang đóng.
 composer-schedule-time = Giờ
 composer-schedule-pick-later = Không thể chọn thời điểm đã qua.
 composer-schedule-confirm = Xác nhận

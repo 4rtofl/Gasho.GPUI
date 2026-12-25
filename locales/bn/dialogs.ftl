@@ -52,7 +52,7 @@ dialogs-repo-unregister-failed = রিপোজিটরিটি সরান�
 
 ## Naming a worktree, and several at once
 
-dialogs-worktree-name-note = সব ডিভাইসে সাইডবারে ব্রাঞ্চের বদলে এই নাম দেখা যায়। ব্রাঞ্চের নামে ফিরতে এই নাম মুছে দিন।
+dialogs-worktree-name-note = ব্রাঞ্চের নামে ফিরতে এই নাম মুছে দিন।
 dialogs-worktree-name-clear = নাম মুছুন
 dialogs-worktree-names-title = { $count }টি worktree-র নাম বদলান
 dialogs-worktree-names-note = এখনকার নামে (নাম না থাকলে ব্রাঞ্চের নামে) যেখানে যেখানে খোঁজা লেখাটি আছে, সব জায়গায় তা বদলে দেয়।

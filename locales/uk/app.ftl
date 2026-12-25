@@ -47,21 +47,21 @@ app-list-unread-first = Не вдалося прочитати список із
 app-list-unread-update = { $told } Оновіть застосунок GPUI і сервер Gasho до найновіших версій.
 app-list-unread = Не вдалося прочитати список.
 
-## Over the page: a newer version of the app (src/ui/update_band.rs)
+## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
-app-update-available = Доступне оновлення: { $app } { $version }.
-app-update-start = Оновити й перезапустити
-app-update-by-hand = Доступне оновлення: { $app } { $version }. Звідси оновити застосунок не можна, тож оновіть його так само, як установлювали.
-app-update-move-app = Доступне оновлення: { $app } { $version }. Щоб оновити застосунок звідси, перенесіть { $app }.app до папки «Програми» й відкрийте його знову.
+app-update-by-hand = Доступна версія { $version }. Оновіть застосунок так само, як його встановлювали.
+app-update-move-app = Доступна версія { $version }. Щоб оновити застосунок звідси, перенесіть { $app }.app до папки «Програми» й відкрийте його знову.
 app-update-downloading = Завантаження версії { $version } ({ $percent }%)
 app-update-checking = Перевірка версії { $version }…
-app-update-ready = Версія { $version } готова до встановлення. Після перезапуску ненадісланий текст і незбережені зміни у файлах буде втрачено.
+app-update-ready = Версія { $version } готова до встановлення. Після перезапуску ненадісланий текст буде втрачено.
+app-update-ready-unsaved = Версія { $version } готова до встановлення. Після перезапуску ненадісланий текст і незбережені зміни у файлах буде втрачено.
 app-update-leave = Перезапустити
 app-update-leaving = Перезапуск із версією { $version }…
-app-update-failed = Не вдалося оновити до версії { $version }. Можна й далі користуватися поточною версією. { $why }
+app-update-failed = Не вдалося оновити до версії { $version }. { $why }.
 app-update-again = Повторити
-app-update-did-not-start = Версія { $version } не запустилася, тож повернуто попередню версію — { $this }.
-app-update-not-put = Не вдалося встановити версію { $version }, тож застосунок знову запущено у версії { $this }.
+app-update-open-release = Відкрити реліз
+app-update-did-not-start = Версія { $version } не запустилася, тож повернуто { $this }.
+app-update-not-put = Не вдалося встановити версію { $version }, тож знову запущено { $this }.
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
 
@@ -138,9 +138,6 @@ app-register-folder-in-menu = Цю папку можна додати через
 
 app-send-failed = Не вдалося надіслати
 app-not-sent = Не вдалося надіслати.
-app-sent-unknown-why = Невідомо, чи вдалося надіслати. { $why }
-app-sent-unknown = З’єднання із сервером Gasho втрачено, тож промпт міг не надійти. Промпт, отриманий під час роботи Claude, з’являється в розмові, коли робота завершиться. Якщо він не з’явиться, поверніть його в поле повідомлення й надішліть ще раз.
-app-sent-unknown-unread = З’єднання із сервером Gasho втрачено, тож промпт міг не надійти. Промпт, отриманий під час роботи Claude, з’являється в розмові, коли робота завершиться. Прокрутіть угору, щоб завантажити частину розмови за час без з’єднання. Якщо промпту немає й там, поверніть його в поле повідомлення й надішліть ще раз.
 app-task-not-stopped = Не вдалося зупинити.
 app-not-answered = Не вдалося надіслати відповідь.
 app-cancel-failed = Не вдалося скасувати.
@@ -235,6 +232,7 @@ app-settings-not-kept = Не вдалося зберегти налаштува�
 ## Errors of gasho-hub's answers (src/hub.rs)
 
 app-hub-unauthorized = Цей пристрій не зареєстровано.
+app-hub-shuts-out = Сервер Gasho не дозволяє підключення з мережі цього пристрою. Перевірте налаштування сервера (GASHO_ALLOW_NETS) або скористайтеся URL із https://.
 app-hub-too-old = Цей gasho-hub застарів. Його протокол — { $protocol }, а цей застосунок підтримує { $from }–{ $to }.
 app-hub-too-new = Цей застосунок GPUI застарів. Протокол gasho-hub — { $protocol }, а цей застосунок підтримує { $from }–{ $to }.
 app-hub-url = URL має починатися з http:// або https://: { $url }

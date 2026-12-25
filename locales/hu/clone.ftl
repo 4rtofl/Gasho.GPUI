@@ -7,8 +7,6 @@
 ## The form that starts a session
 
 clone-launch-title = Új munkamenet indítása
-clone-launch-note = Munkamenetet indít egy munkaszerveren. A Gashóból írhat neki.
-clone-launch-note-claude = Ezt indítja el egy munkaszerveren: { $command }. A Gashóból írhat neki, és a hivatalos alkalmazásból is kezelheti.
 clone-launch-no-server = Egyik munkaszerver sem tud munkamenetet indítani. Olyan csatlakozott munkaszerver kell, amely terminált tud nyitni a munkameneteknek (lásd a terminálokról szóló sort a gasho-daemon doctor kimenetében).
 clone-launch-server = Munkaszerver
 clone-launch-name = Név (opcionális)

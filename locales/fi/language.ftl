@@ -7,7 +7,7 @@
 ## The card in 設定 › 表示
 
 language = Kieli
-language-description = Gashon käyttöliittymän kieli. Keskustelujen sisältö ei muutu.
+language-description = Gashon käyttöliittymän kieli. Keskustelujen sisältö ei muutu. Tämä asetus koskee vain tätä laitetta.
 language-search = Etsi kieliä
 language-none-found = Kieliä ei löytynyt
 language-of-os = Järjestelmän mukaan

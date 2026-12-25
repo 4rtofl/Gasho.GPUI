@@ -9,8 +9,8 @@ use crate::ui::theme::NEUTRAL_300;
 use crate::ui::theme::rgb;
 
 use egpui::motion::{Easing, Tween};
-use gasho_gpui::dashboard::{compact, grouped};
-use gasho_gpui::i18n;
+use gasho_gpui::dashboard::compact;
+use gasho_gpui::i18n::{self, grouped};
 use gpui::{AnyElement, BoxShadow, Div, Hsla, SharedString, div, hsla, prelude::*, px};
 
 use super::ScrollFocus;

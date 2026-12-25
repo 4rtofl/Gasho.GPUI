@@ -47,21 +47,21 @@ app-list-unread-first = Não foi possível ler a lista recebida do servidor Gash
 app-list-unread-update = { $told } Atualize a app GPUI e o servidor Gasho para as versões mais recentes.
 app-list-unread = Não foi possível ler a lista.
 
-## Over the page: a newer version of the app (src/ui/update_band.rs)
+## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
-app-update-available = A versão { $version } do { $app } está disponível.
-app-update-start = Atualizar e reabrir
-app-update-by-hand = A versão { $version } do { $app } está disponível. Não é possível atualizar a partir daqui, por isso atualize a app da mesma forma que a instalou.
-app-update-move-app = A versão { $version } do { $app } está disponível. Para atualizar a partir daqui, mova { $app }.app para a pasta Aplicações e reabra a app.
+app-update-by-hand = A versão { $version } está disponível. Atualize a app da mesma forma que a instalou.
+app-update-move-app = A versão { $version } está disponível. Para atualizar a partir daqui, mova { $app }.app para a pasta Aplicações e reabra a app.
 app-update-downloading = A descarregar a versão { $version } ({ $percent }%)
 app-update-checking = A verificar a versão { $version }…
-app-update-ready = A versão { $version } está pronta. Se reabrir a app, perde o texto que ainda não enviou e as alterações aos ficheiros que não guardou.
+app-update-ready = A versão { $version } está pronta. Se reabrir a app, perde o texto que ainda não enviou.
+app-update-ready-unsaved = A versão { $version } está pronta. Se reabrir a app, perde o texto que ainda não enviou e as alterações aos ficheiros que não guardou.
 app-update-leave = Reabrir
 app-update-leaving = A reabrir com a versão { $version }…
-app-update-failed = Não foi possível atualizar para a versão { $version }. Pode continuar a usar a versão atual. { $why }
+app-update-failed = Não foi possível atualizar para a versão { $version }. { $why }.
 app-update-again = Tentar novamente
-app-update-did-not-start = A versão { $version } não arrancou, por isso a app voltou à versão anterior, { $this }.
-app-update-not-put = Não foi possível substituir a app pela versão { $version }, por isso foi reaberta na versão { $this }.
+app-update-open-release = Abrir a página da versão
+app-update-did-not-start = A versão { $version } não arrancou, por isso a app voltou à { $this }.
+app-update-not-put = Não foi possível substituir a app pela versão { $version }, por isso foi reaberta na { $this }.
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
 
@@ -138,9 +138,6 @@ app-register-folder-in-menu = Pode adicionar esta pasta em “Gerir repositório
 
 app-send-failed = Não foi possível enviar
 app-not-sent = Não foi possível enviar.
-app-sent-unknown-why = Não é possível saber se o envio foi concluído. { $why }
-app-sent-unknown = A ligação ao servidor Gasho foi perdida, por isso o prompt pode não ter sido enviado. Um prompt que chega enquanto o Claude está a trabalhar só aparece na conversa quando o trabalho termina. Se não aparecer, volte a colocá-lo na caixa de mensagem e envie-o novamente.
-app-sent-unknown-unread = A ligação ao servidor Gasho foi perdida, por isso o prompt pode não ter sido enviado. Um prompt que chega enquanto o Claude está a trabalhar só aparece na conversa quando o trabalho termina. Desloque-se para cima para carregar o que foi dito enquanto não havia ligação. Se também não estiver aí, volte a colocá-lo na caixa de mensagem e envie-o novamente.
 app-task-not-stopped = Não foi possível parar.
 app-not-answered = Não foi possível enviar a resposta.
 app-cancel-failed = Não foi possível cancelar.
@@ -229,6 +226,7 @@ app-settings-not-kept = Não foi possível guardar as definições. { $why }
 ## Errors of gasho-hub's answers (src/hub.rs)
 
 app-hub-unauthorized = Este dispositivo não está registado.
+app-hub-shuts-out = O servidor Gasho não permite ligações a partir da rede deste dispositivo. Verifique as definições do servidor (GASHO_ALLOW_NETS) ou use um URL https://.
 app-hub-too-old = Este gasho-hub é demasiado antigo. O protocolo dele é { $protocol }, e esta app funciona com { $from }–{ $to }.
 app-hub-too-new = Esta app GPUI é demasiado antiga. O protocolo do gasho-hub é { $protocol }, e esta app funciona com { $from }–{ $to }.
 app-hub-url = O URL tem de começar por http:// ou https://: { $url }

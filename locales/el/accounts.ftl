@@ -7,8 +7,6 @@
 ## The list (src/ui/accounts.rs, src/ui/accounts/unified.rs)
 
 accounts-title = Λογαριασμοί
-accounts-note = Οι λογαριασμοί σε κάθε διακομιστή εργασίας: Claude Code, Codex, Antigravity και συνδέσεις API.
-accounts-note-two-agents = Οι λογαριασμοί Claude Code και Codex σε κάθε διακομιστή εργασίας.
 accounts-no-machines = Δεν υπάρχουν ακόμη διακομιστές εργασίας.
 accounts-awaiting-machines = Αναμονή για τη λίστα των διακομιστών εργασίας…
 accounts-no-agents = Δεν βρέθηκε ούτε το Claude Code ούτε το Codex.

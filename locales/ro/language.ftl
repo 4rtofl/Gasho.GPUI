@@ -7,7 +7,7 @@
 ## The card in 設定 › 表示
 
 language = Limbă
-language-description = Limba ecranelor Gasho. Conținutul conversațiilor rămâne neschimbat.
+language-description = Limba ecranelor Gasho. Conținutul conversațiilor rămâne neschimbat. Această setare este doar pentru acest dispozitiv.
 language-search = Caută o limbă
 language-none-found = Nicio limbă găsită
 language-of-os = Ca în setările sistemului

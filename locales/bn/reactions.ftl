@@ -37,7 +37,7 @@ reactions-not-found = এই Reaction খুঁজে পাওয়া যা�
 reactions-chat-preparing = কথোপকথন তৈরি করা হচ্ছে…
 reactions-chat-failed = কথোপকথন তৈরি করা যায়নি।
 reactions-offline = { $server } অফলাইনে আছে। আবার সংযুক্ত হলে যেখানে থেমেছিলেন সেখান থেকেই চালিয়ে যেতে পারবেন।
-reactions-intro-draft = এটি কী করবে ও কখন করবে, তা এই কথোপকথনে ঠিক করুন। যেমন লিখুন, “4rtofl/Gasho.Epic-এর কোনো PR-এর রিভিউতে পরিবর্তন চাওয়া হলে, তার worktree-তে /auto-review-triage চালাও।”
+reactions-intro-draft = এটি কী করবে ও কখন করবে, তা এই কথোপকথনে ঠিক করুন। যেমন লিখুন, “কোনো PR-এ রিভিউ এলে, তার worktree-তে রিভিউতে বলা সমস্যাগুলো ঠিক করো।”
 reactions-intro = এই কথোপকথনে এর ইভেন্ট, শর্ত ও প্রম্পট বদলাতে পারবেন, বা এটি পজ করতে পারবেন। প্রতিবার চলার পর কী করেছে, তা এখানে পোস্ট হয়।
 reactions-pause = পজ করুন
 reactions-resume = আবার চালু করুন
@@ -51,8 +51,7 @@ reactions-delete-note = এর কথোপকথনও মুছে যাব�
 
 ## Its dialog
 
-reactions-new-note = সাইডবার ও তালিকায় যে ইমোজি ও নাম দেখা যাবে, তা বেছে নিন। তৈরি হয়ে গেলে, কী করবে ও কখন করবে তা এর কথোপকথনে ঠিক করবেন।
-reactions-edit-note = সাইডবার ও তালিকায় দেখানো ইমোজি ও নাম বদলান।
+reactions-new-note = তৈরি হয়ে গেলে, এটি কী করবে ও কখন করবে তা এর কথোপকথনে ঠিক করবেন।
 reactions-emoji = আইকনের ইমোজি
 reactions-no-emoji = ইমোজি নেই (নামের আদ্যক্ষর)
 reactions-create = তৈরি করুন

@@ -52,7 +52,7 @@ dialogs-repo-unregister-failed = Gagal mengeluarkan repositori.
 
 ## Naming a worktree, and several at once
 
-dialogs-worktree-name-note = Bar samping menampilkan nama ini sebagai pengganti nama branch, di semua perangkat. Kosongkan nama untuk kembali ke nama branch.
+dialogs-worktree-name-note = Kosongkan nama untuk kembali ke nama branch.
 dialogs-worktree-name-clear = Kosongkan nama
 dialogs-worktree-names-title = Ganti nama { $count } worktree
 dialogs-worktree-names-note = Mengganti teks yang Anda cari di semua nama saat ini (atau nama branch, jika tidak ada nama).

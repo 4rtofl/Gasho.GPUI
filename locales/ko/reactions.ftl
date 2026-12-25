@@ -37,7 +37,7 @@ reactions-not-found = 이 Reaction을 찾을 수 없습니다. 삭제되었거�
 reactions-chat-preparing = 대화를 준비하는 중…
 reactions-chat-failed = 대화를 준비하지 못했습니다.
 reactions-offline = { $server }이(가) 오프라인입니다. 다시 연결되면 이어서 대화할 수 있습니다.
-reactions-intro-draft = 이 대화에서 언제 무엇을 할지 정합니다. 예를 들어 ‘4rtofl/Gasho.Epic의 PR에 변경 요청 리뷰가 달리면, 그 worktree에서 /auto-review-triage를 실행해 줘’라고 적어 보세요.
+reactions-intro-draft = 이 대화에서 언제 무엇을 할지 정합니다. 예를 들어 ‘PR에 리뷰가 달리면, 그 worktree에서 지적된 내용을 수정해 줘’라고 적어 보세요.
 reactions-intro = 이 대화에서 이벤트, 조건, 프롬프트를 변경하거나 일시 중지할 수 있습니다. 실행 결과는 매번 여기에 게시됩니다.
 reactions-pause = 일시 중지
 reactions-resume = 재개
@@ -51,8 +51,7 @@ reactions-delete-note = 대화도 삭제됩니다.
 
 ## Its dialog
 
-reactions-new-note = 사이드바와 목록에 표시할 이모지와 이름을 정합니다. 언제 무엇을 할지는 만든 뒤 대화에서 정합니다.
-reactions-edit-note = 사이드바와 목록에 표시되는 이모지와 이름을 변경합니다.
+reactions-new-note = 언제 무엇을 할지는 만든 뒤 대화에서 정합니다.
 reactions-emoji = 아이콘 이모지
 reactions-no-emoji = 이모지 없음(이름의 첫 글자)
 reactions-create = 만들기

@@ -52,9 +52,6 @@ home-session-tokens-without = Tokens die deze sessie tot nu toe heeft gebruikt (
 home-cost = ${ $cost }
 home-needs-permission = Toestemmingsverzoek
 home-needs-answer = Wacht op antwoord
-home-waits-for-answer = Wacht tot je een vraag beantwoordt
-home-waits-for-plan = Wacht tot je het plan goedkeurt
-home-waits = Wacht op jou
 
 ## The notifications
 
@@ -74,7 +71,7 @@ home-tokens-output = Uitvoer
 home-tokens-cache-write = Naar cache geschreven
 home-tokens-cache-read = Uit cache gelezen
 home-tokens-cache-read-note = Uit cache gelezen tokens zijn het gesprek tot nu toe, dat elke keer opnieuw wordt gelezen.
-home-heatmap = Heatmap van tokens
+home-heatmap = Tokengebruik
 home-heatmap-loading = Laden…
 home-heatmap-none = Nog geen tokens gebruikt. Zodra een vanuit Gasho gestarte sessie tokens gebruikt, verschijnt hier de hoeveelheid per dag.
 home-heatmap-outdated = Geen enkele gasho-daemon stuurt tokens per dag door. Werk gasho-daemon bij om ze hier te zien.

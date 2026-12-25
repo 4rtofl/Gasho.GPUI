@@ -93,6 +93,7 @@ sidebar-launch-failed = Não foi possível iniciar a sessão.
 
 sidebar-state-resuming = Retomando
 sidebar-state-waiting = Aguardando
+sidebar-state-failed = Erro
 
 ## Why a worktree cannot be named so, or deleted, or a repository removed (src/worktree.rs)
 

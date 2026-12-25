@@ -7,7 +7,7 @@
 ## The card in 設定 › 表示
 
 language = Sprog
-language-description = Sproget i Gashos brugerflade. Indholdet af samtaler ændres ikke.
+language-description = Sproget i Gashos brugerflade. Indholdet af samtaler ændres ikke. Denne indstilling gælder kun for denne enhed.
 language-search = Søg efter sprog
 language-none-found = Ingen sprog fundet
 language-of-os = Følg systemindstillingen

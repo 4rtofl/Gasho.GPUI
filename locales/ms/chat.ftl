@@ -44,7 +44,8 @@ chat-keep-session = Simpan sesi ke dalam senarai
 ## Why no chat can be started
 
 chat-server-outdated = gasho-daemon pada { $server } tidak boleh memulakan sembang. Kemas kini gasho-daemon.
-chat-server-part-stopped = Bahagian daemon Just Chat tidak berjalan pada { $server }.
+chat-server-part-stopped = Just Chat tidak berjalan pada { $server }.
+chat-open-plugins = Buka Pemalam
 chat-server-cannot = Sembang tidak boleh dimulakan pada pelayan kerja ini.
 chat-no-server = Tiada pelayan kerja yang boleh memulakan sembang. Kemas kini kepada gasho-daemon yang menyokong sembang.
 chat-daemon-cannot = gasho-daemon ini tidak boleh memulakan sembang.

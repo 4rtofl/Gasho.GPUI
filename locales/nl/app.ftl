@@ -47,21 +47,21 @@ app-list-unread-first = Kon de lijst van de Gasho-server (gasho-hub) niet lezen,
 app-list-unread-update = { $told } Werk de GPUI-app en de Gasho-server bij naar de nieuwste versie.
 app-list-unread = Kon de lijst niet lezen.
 
-## Over the page: a newer version of the app (src/ui/update_band.rs)
+## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
-app-update-available = { $app } { $version } is beschikbaar.
-app-update-start = Bijwerken en opnieuw starten
-app-update-by-hand = { $app } { $version } is beschikbaar. Bijwerken kan hier niet. Doe dat op dezelfde manier als waarop je de app hebt geïnstalleerd.
-app-update-move-app = { $app } { $version } is beschikbaar. Verplaats { $app }.app naar de map Apps en start de app opnieuw om hier te kunnen bijwerken.
-app-update-downloading = Versie { $version } downloaden ({ $percent }%)
-app-update-checking = Versie { $version } controleren…
-app-update-ready = Versie { $version } staat klaar. Als je de app opnieuw start, gaan niet-verstuurde tekst en niet-opgeslagen wijzigingen in bestanden verloren.
+app-update-by-hand = { $version } is beschikbaar. Werk de app bij op dezelfde manier als waarop je die hebt geïnstalleerd.
+app-update-move-app = { $version } is beschikbaar. Verplaats { $app }.app naar de map Apps en start de app opnieuw om hier te kunnen bijwerken.
+app-update-downloading = { $version } downloaden ({ $percent }%)
+app-update-checking = { $version } controleren…
+app-update-ready = { $version } staat klaar. Als je de app opnieuw start, gaat niet-verstuurde tekst verloren.
+app-update-ready-unsaved = { $version } staat klaar. Als je de app opnieuw start, gaan niet-verstuurde tekst en niet-opgeslagen wijzigingen in bestanden verloren.
 app-update-leave = Opnieuw starten
-app-update-leaving = Opnieuw starten met versie { $version }…
-app-update-failed = Bijwerken naar versie { $version } is niet gelukt. Je kunt de huidige versie blijven gebruiken. { $why }
+app-update-leaving = Opnieuw starten met { $version }…
+app-update-failed = Bijwerken naar { $version } is niet gelukt. { $why }.
 app-update-again = Opnieuw proberen
-app-update-did-not-start = Versie { $version } startte niet, dus de vorige versie { $this } is teruggezet.
-app-update-not-put = Kon de app niet vervangen door versie { $version }, dus de app is opnieuw gestart met { $this }.
+app-update-open-release = Release openen
+app-update-did-not-start = { $version } startte niet, dus { $this } is teruggezet.
+app-update-not-put = Kon de app niet vervangen door { $version }, dus de app is opnieuw gestart met { $this }.
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
 
@@ -138,9 +138,6 @@ app-register-folder-in-menu = Je kunt deze map toevoegen via “Repository’s b
 
 app-send-failed = Versturen is niet gelukt
 app-not-sent = Versturen is niet gelukt.
-app-sent-unknown-why = Onduidelijk of het versturen is gelukt. { $why }
-app-sent-unknown = De verbinding met de Gasho-server is verbroken, dus je prompt is misschien niet verstuurd. Een prompt die aankomt terwijl Claude bezig is, verschijnt in het gesprek zodra het werk voltooid is. Verschijnt hij niet, zet hem dan terug in het berichtveld en verstuur hem opnieuw.
-app-sent-unknown-unread = De verbinding met de Gasho-server is verbroken, dus je prompt is misschien niet verstuurd. Een prompt die aankomt terwijl Claude bezig is, verschijnt in het gesprek zodra het werk voltooid is. Scrol omhoog om te laden wat er is gezegd terwijl je geen verbinding had. Staat hij daar ook niet, zet hem dan terug in het berichtveld en verstuur hem opnieuw.
 app-task-not-stopped = Stoppen is niet gelukt.
 app-not-answered = Kon het antwoord niet versturen.
 app-cancel-failed = Annuleren is niet gelukt.
@@ -229,6 +226,7 @@ app-settings-not-kept = Kon de instellingen niet opslaan. { $why }
 ## Errors of gasho-hub's answers (src/hub.rs)
 
 app-hub-unauthorized = Dit apparaat is niet geregistreerd.
+app-hub-shuts-out = De Gasho-server staat geen verbindingen toe vanaf het netwerk van dit apparaat. Controleer de instellingen van de server (GASHO_ALLOW_NETS) of gebruik een https://-URL.
 app-hub-too-old = Deze gasho-hub is te oud. Het protocol ervan is { $protocol }, en deze app werkt met { $from }–{ $to }.
 app-hub-too-new = Deze GPUI-app is te oud. Het protocol van gasho-hub is { $protocol }, en deze app werkt met { $from }–{ $to }.
 app-hub-url = De URL moet beginnen met http:// of https://: { $url }

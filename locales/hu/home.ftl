@@ -46,9 +46,6 @@ home-session-tokens-without = A munkamenet által eddig használt tokenek (alüg
 home-cost = { $cost } $
 home-needs-permission = Engedélykérés
 home-needs-answer = Válaszra vár
-home-waits-for-answer = Választ vár egy kérdésre
-home-waits-for-plan = A terv jóváhagyására vár
-home-waits = Önre vár
 
 ## The notifications
 
@@ -68,7 +65,7 @@ home-tokens-output = Kimenet
 home-tokens-cache-write = Írás a gyorsítótárba
 home-tokens-cache-read = Olvasás a gyorsítótárból
 home-tokens-cache-read-note = A gyorsítótárból olvasott rész az addigi beszélgetés, amelyet az ügynök minden alkalommal újraolvas.
-home-heatmap = Tokenhőtérkép
+home-heatmap = Tokenhasználat
 home-heatmap-loading = Betöltés…
 home-heatmap-none = Még nem volt tokenhasználat. Amint egy Gashóból indított munkamenet tokent használ, itt megjelenik a napi mennyiség.
 home-heatmap-outdated = Egyik gasho-daemon sem küld napi tokenadatokat. A megjelenítésükhöz frissítse a gasho-daemont.

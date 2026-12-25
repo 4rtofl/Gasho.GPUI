@@ -37,7 +37,7 @@ reactions-not-found = Tuto Reaction nelze najít. Buď byla smazána, nebo je je
 reactions-chat-preparing = Připravuje se konverzace…
 reactions-chat-failed = Konverzaci se nepodařilo připravit.
 reactions-offline = Pracovní server { $server } je offline. Až se připojí, můžete v konverzaci pokračovat.
-reactions-intro-draft = V této konverzaci určete, co a kdy má dělat. Napište třeba: „Když review u PR v 4rtofl/Gasho.Epic požaduje změny, spusť v jeho worktree /auto-review-triage.“
+reactions-intro-draft = V této konverzaci určete, co a kdy má dělat. Napište třeba: „Když PR dostane review, oprav v jeho worktree vše, na co review upozorňuje.“
 reactions-intro = V této konverzaci můžete změnit její událost, podmínky a prompt nebo ji pozastavit. Po každém spuštění se sem zapíše, co udělala.
 reactions-pause = Pozastavit
 reactions-resume = Obnovit
@@ -51,8 +51,7 @@ reactions-delete-note = Smaže se i její konverzace.
 
 ## Its dialog
 
-reactions-new-note = Vyberte emoji a název, které se zobrazí v bočním panelu a v seznamu. Co a kdy má dělat, určíte po vytvoření v její konverzaci.
-reactions-edit-note = Změňte emoji a název zobrazené v bočním panelu a v seznamu.
+reactions-new-note = Co a kdy má Reaction dělat, určíte po vytvoření v její konverzaci.
 reactions-emoji = Emoji ikony
 reactions-no-emoji = Bez emoji (iniciály názvu)
 reactions-create = Vytvořit

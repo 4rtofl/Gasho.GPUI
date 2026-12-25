@@ -47,20 +47,20 @@ app-list-unread-first = Gasho sunucusundan (gasho-hub) gelen liste okunamadı. B
 app-list-unread-update = { $told } GPUI uygulamasını ve Gasho sunucusunu en son sürümlerine güncelleyin.
 app-list-unread = Liste okunamadı.
 
-## Over the page: a newer version of the app (src/ui/update_band.rs)
+## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
-app-update-available = { $app } { $version } sürümü kullanılabilir.
-app-update-start = Güncelle ve yeniden aç
-app-update-by-hand = { $app } { $version } sürümü kullanılabilir. Buradan güncellenemediği için uygulamayı, yüklerken kullandığınız yöntemle güncelleyin.
-app-update-move-app = { $app } { $version } sürümü kullanılabilir. Buradan güncellemek için { $app }.app uygulamasını Uygulamalar klasörüne taşıyıp yeniden açın.
+app-update-by-hand = { $version } sürümü kullanılabilir. Uygulamayı, yüklerken kullandığınız yöntemle güncelleyin.
+app-update-move-app = { $version } sürümü kullanılabilir. Buradan güncellemek için { $app }.app uygulamasını Uygulamalar klasörüne taşıyıp yeniden açın.
 app-update-downloading = { $version } sürümü indiriliyor (%{ $percent })
 app-update-checking = { $version } sürümü denetleniyor…
-app-update-ready = { $version } sürümü hazır. Uygulamayı yeniden açarsanız göndermediğiniz metinler ve kaydetmediğiniz dosya değişiklikleri kaybolur.
+app-update-ready = { $version } sürümü hazır. Uygulamayı yeniden açarsanız göndermediğiniz metinler kaybolur.
+app-update-ready-unsaved = { $version } sürümü hazır. Uygulamayı yeniden açarsanız göndermediğiniz metinler ve kaydetmediğiniz dosya değişiklikleri kaybolur.
 app-update-leave = Yeniden aç
 app-update-leaving = { $version } sürümüyle yeniden açılıyor…
-app-update-failed = { $version } sürümüne güncellenemedi. Şu anki sürümü kullanmaya devam edebilirsiniz. { $why }
+app-update-failed = { $version } sürümüne güncellenemedi. { $why }.
 app-update-again = Tekrar dene
-app-update-did-not-start = { $version } sürümü başlamadığından önceki { $this } sürümüne geri dönüldü.
+app-update-open-release = Sürüm sayfasını aç
+app-update-did-not-start = { $version } sürümü başlamadığından { $this } sürümüne geri dönüldü.
 app-update-not-put = { $version } sürümüne geçilemediğinden uygulama { $this } sürümüyle yeniden açıldı.
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
@@ -138,9 +138,6 @@ app-register-folder-in-menu = Bu klasörü filtre menüsündeki “Depo ekle vey
 
 app-send-failed = Gönderilemedi
 app-not-sent = Gönderilemedi.
-app-sent-unknown-why = Mesajınız gönderilmemiş olabilir. { $why }
-app-sent-unknown = Gasho sunucusuyla bağlantı kesildiğinden isteminiz gönderilmemiş olabilir. Claude çalışırken ulaşan bir istem, iş bitince konuşmada görünür. Görünmezse mesaj kutusuna geri koyup yeniden gönderin.
-app-sent-unknown-unread = Gasho sunucusuyla bağlantı kesildiğinden isteminiz gönderilmemiş olabilir. Claude çalışırken ulaşan bir istem, iş bitince konuşmada görünür. Bağlantı yokken konuşulanları yüklemek için yukarı kaydırın. Orada da yoksa mesaj kutusuna geri koyup yeniden gönderin.
 app-task-not-stopped = Durdurulamadı.
 app-not-answered = Cevap gönderilemedi.
 app-cancel-failed = İptal edilemedi.
@@ -220,6 +217,7 @@ app-settings-not-kept = Ayarlar kaydedilemedi. { $why }
 ## Errors of gasho-hub's answers (src/hub.rs)
 
 app-hub-unauthorized = Bu cihaz kayıtlı değil.
+app-hub-shuts-out = Gasho sunucusu, bu cihazın ağından gelen bağlantılara izin vermiyor. Sunucunun ayarlarını (GASHO_ALLOW_NETS) denetleyin veya https:// ile başlayan bir URL kullanın.
 app-hub-too-old = Bu gasho-hub çok eski. Protokolü { $protocol }; bu uygulama { $from }–{ $to } ile çalışır.
 app-hub-too-new = Bu GPUI uygulaması çok eski. gasho-hub protokolü { $protocol }; bu uygulama { $from }–{ $to } ile çalışır.
 app-hub-url = URL, http:// veya https:// ile başlamalıdır: { $url }
@@ -261,7 +259,7 @@ app-hub-component-failed = Bileşen indirilemedi: { $error }
 
 app-update-busy = Başka bir güncelleme sürüyor. Bitmesini bekleyin.
 app-update-unreachable = İndirme kaynağına bağlanılamıyor: { $error }
-app-update-status = İndirme kaynağı şunu döndürdü: { $status }
+app-update-status = İndirme kaynağı { $status } yanıtını döndürdü
 app-update-answer-unread = İndirme kaynağından gelen yanıt okunamıyor: { $error }
 app-update-cut = İndirme yarıda kesildi: { $error }
 app-update-no-folder = Güncelleme için klasör oluşturulamıyor: { $error }

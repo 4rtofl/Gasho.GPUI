@@ -46,9 +46,6 @@ home-session-tokens-without = โทเค็นที่เซสชันน�
 home-cost = ${ $cost }
 home-needs-permission = คำขอสิทธิ์
 home-needs-answer = รอคำตอบ
-home-waits-for-answer = รอให้คุณตอบคำถาม
-home-waits-for-plan = รอให้คุณอนุมัติแผน
-home-waits = รอคุณตอบ
 
 ## The notifications
 
@@ -68,7 +65,7 @@ home-tokens-output = เอาต์พุต
 home-tokens-cache-write = เขียนแคช
 home-tokens-cache-read = อ่านแคช
 home-tokens-cache-read-note = การอ่านแคช คือการอ่านบทสนทนาก่อนหน้าซ้ำทุกครั้ง
-home-heatmap = ฮีตแมปโทเค็น
+home-heatmap = การใช้โทเค็น
 home-heatmap-loading = กำลังโหลด…
 home-heatmap-none = ยังไม่มีการใช้โทเค็น เมื่อเซสชันที่เริ่มจาก Gasho ใช้โทเค็น จำนวนของแต่ละวันจะแสดงที่นี่
 home-heatmap-outdated = ไม่มี gasho-daemon ที่ส่งจำนวนโทเค็นรายวัน อัปเดต gasho-daemon แล้วจะแสดงที่นี่

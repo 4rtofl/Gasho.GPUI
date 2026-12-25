@@ -7,8 +7,6 @@
 ## The list (src/ui/accounts.rs, src/ui/accounts/unified.rs)
 
 accounts-title = Akaun
-accounts-note = Akaun pada setiap pelayan kerja: Claude Code, Codex, Antigravity dan sambungan API.
-accounts-note-two-agents = Akaun Claude Code dan Codex pada setiap pelayan kerja.
 accounts-no-machines = Belum ada pelayan kerja.
 accounts-awaiting-machines = Menunggu senarai pelayan kerja…
 accounts-no-agents = Claude Code dan Codex tidak ditemui.

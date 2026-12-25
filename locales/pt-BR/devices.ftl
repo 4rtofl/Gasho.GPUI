@@ -12,6 +12,9 @@ devices-browsers = Navegadores
 devices-add-machine = Registrar um servidor de trabalho
 devices-add-browser = Registrar um navegador
 devices-shown-once-connected = Aparecerá quando houver conexão com o servidor Gasho.
+devices-gone = Não foi possível encontrar o dispositivo. O registro dele pode ter sido removido em outra tela.
+devices-this-app = Este app
+devices-reload = Recarregar a lista
 devices-no-machines = Nenhum servidor de trabalho ainda
 devices-no-senju = Nenhum Senju ainda
 
@@ -42,6 +45,7 @@ devices-db-failing-note = Enquanto isso, eventos, notificações e ações não 
 devices-checking = Verificando as versões mais recentes
 devices-update-out = { $version } está disponível
 devices-can-update = Atualização disponível: { $names }
+devices-can-update-app = Atualização disponível: { $app }
 devices-update-by-command = Atualize com um comando na própria máquina: { $names }
 devices-machine-count = { $count ->
     [one] { $count } servidor de trabalho
@@ -116,6 +120,7 @@ devices-update-machine-title = Atualizar o gasho-daemon em “{ $name }” para 
 devices-revert-machine-title = Reverter o gasho-daemon em “{ $name }” para { $version }?
 devices-update-hub-title = Atualizar o servidor Gasho para { $version }?
 devices-revert-hub-title = Reverter o servidor Gasho para { $version }?
+devices-update-app-title = Atualizar o app GPUI para { $version }?
 devices-update-all-title = { $count ->
     [one] Atualizar { $count } item?
    *[other] Atualizar { $count } itens?
@@ -145,12 +150,9 @@ devices-requests-wait = { $count ->
     [one] { $count } solicitação de permissão está aguardando você. Depois da reinicialização, não será possível respondê-la pelo Gasho, então responda no terminal ou no app oficial.
    *[other] { $count } solicitações de permissão estão aguardando você. Depois da reinicialização, não será possível respondê-las pelo Gasho, então responda no terminal ou no app oficial.
 }
-devices-hub-switches = Troca para { $version }, que já está instalada, e reinicia o servidor Gasho.
-devices-hub-installs = Instala { $version }, verifica se ela consegue iniciar e abrir o banco de dados (uma cópia dele), troca para ela e reinicia o servidor Gasho. Se isso não funcionar, nada será alterado.
-devices-hub-drains = Antes de reiniciar, aguarda o fim dos comandos em andamento (enviar para uma sessão, iniciar uma sessão, adicionar um plugin etc.). Enquanto isso, não aceita novos comandos e, se os que estão em andamento não terminarem em 2 minutos, cancela a atualização.
-devices-hub-restart = Durante a reinicialização (alguns segundos), não é possível se conectar ao Gasho. As sessões continuam em execução nos servidores de trabalho.
-devices-hub-goes-back = Se a nova versão não iniciar corretamente (parar em menos de 1 minuto), a versão anterior volta automaticamente.
-devices-hub-reloads = As páginas abertas são recarregadas com as novas telas quando se conectam de novo. Uma página com um rascunho na caixa de mensagem pergunta antes de recarregar.
+devices-hub-restart = Durante a reinicialização (alguns segundos), não é possível se conectar ao Gasho. As sessões continuam em execução.
+devices-goes-back = Se a nova versão não iniciar corretamente, a versão anterior volta automaticamente.
+devices-app-installs = Baixa e verifica a nova versão e, em seguida, reabre o app.
 devices-update-all-note = Os itens são atualizados de cima para baixo. As sessões continuam em execução. Se você sair desta tela, os que faltam não serão atualizados.
 
 ## Why an update did not go
@@ -164,8 +166,6 @@ devices-gave-up = A atualização para { $version } não terminou em 10 minutos,
 
 ## The dialogs that rename a device and take its registration back
 
-devices-rename-machine-note = Altera o nome mostrado na lista de dispositivos e na barra lateral. O mesmo nome aparece em todos os dispositivos.
-devices-rename-note = Altera o nome mostrado na lista de dispositivos. O mesmo nome aparece em todos os dispositivos.
 devices-unregistering = Removendo…
 devices-unregister-this-title = Remover o registro deste dispositivo?
 devices-unregister-this-note = Este é o dispositivo que você está usando agora (“{ $name }”). Ao remover o registro, você voltará para a tela de registro e não poderá usar o Gasho aqui até registrar o dispositivo de novo.

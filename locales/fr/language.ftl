@@ -7,7 +7,7 @@
 ## The card in 設定 › 表示
 
 language = Langue
-language-description = La langue des écrans de Gasho. Le contenu des conversations ne change pas.
+language-description = La langue des écrans de Gasho. Le contenu des conversations ne change pas. Ce paramètre ne concerne que cet appareil.
 language-search = Rechercher une langue
 language-none-found = Aucune langue trouvée
 language-of-os = Langue du système

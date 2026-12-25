@@ -47,20 +47,20 @@ app-list-unread-first = Nie udało się odczytać listy z serwera Gasho (gasho-h
 app-list-unread-update = { $told } Zaktualizuj aplikację GPUI i serwer Gasho do najnowszych wersji.
 app-list-unread = Nie udało się odczytać listy.
 
-## Over the page: a newer version of the app (src/ui/update_band.rs)
+## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
-app-update-available = Dostępna jest wersja { $version } aplikacji { $app }.
-app-update-start = Zaktualizuj i otwórz ponownie
-app-update-by-hand = Dostępna jest wersja { $version } aplikacji { $app }. Nie można jej zaktualizować tutaj, więc użyj tego samego sposobu co przy instalacji.
-app-update-move-app = Dostępna jest wersja { $version } aplikacji { $app }. Aby zaktualizować ją tutaj, przenieś { $app }.app do folderu „Aplikacje” i otwórz aplikację ponownie.
+app-update-by-hand = Dostępna jest wersja { $version }. Zaktualizuj aplikację w taki sam sposób, w jaki została zainstalowana.
+app-update-move-app = Dostępna jest wersja { $version }. Aby zaktualizować aplikację tutaj, przenieś { $app }.app do folderu „Aplikacje” i otwórz ją ponownie.
 app-update-downloading = Pobieranie wersji { $version } ({ $percent }%)
 app-update-checking = Sprawdzanie wersji { $version }…
-app-update-ready = Wersja { $version } jest gotowa. Ponowne otwarcie aplikacji spowoduje utratę niewysłanego tekstu i niezapisanych zmian w plikach.
+app-update-ready = Wersja { $version } jest gotowa. Ponowne otwarcie aplikacji spowoduje utratę niewysłanego tekstu.
+app-update-ready-unsaved = Wersja { $version } jest gotowa. Ponowne otwarcie aplikacji spowoduje utratę niewysłanego tekstu i niezapisanych zmian w plikach.
 app-update-leave = Otwórz ponownie
 app-update-leaving = Ponowne otwieranie w wersji { $version }…
-app-update-failed = Nie udało się zaktualizować do wersji { $version }. Można nadal korzystać z obecnej wersji. { $why }
+app-update-failed = Nie udało się zaktualizować do wersji { $version }. { $why }.
 app-update-again = Spróbuj ponownie
-app-update-did-not-start = Wersja { $version } nie uruchomiła się, więc przywrócono poprzednią wersję, { $this }.
+app-update-open-release = Otwórz wydanie
+app-update-did-not-start = Wersja { $version } nie uruchomiła się, więc przywrócono wersję { $this }.
 app-update-not-put = Nie udało się zastąpić aplikacji wersją { $version }, więc otwarto ją ponownie w wersji { $this }.
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
@@ -138,9 +138,6 @@ app-register-folder-in-menu = Ten folder można dodać poleceniem „Zarządzaj 
 
 app-send-failed = Nie udało się wysłać
 app-not-sent = Nie udało się wysłać.
-app-sent-unknown-why = Nie wiadomo, czy udało się wysłać. { $why }
-app-sent-unknown = Utracono połączenie z serwerem Gasho, więc nie wiadomo, czy prompt został wysłany. Prompt, który dotrze, gdy Claude pracuje, pojawi się w rozmowie po zakończeniu pracy. Jeśli się nie pojawi, przywróć go do pola wiadomości i wyślij ponownie.
-app-sent-unknown-unread = Utracono połączenie z serwerem Gasho, więc nie wiadomo, czy prompt został wysłany. Prompt, który dotrze, gdy Claude pracuje, pojawi się w rozmowie po zakończeniu pracy. Przewiń w górę, aby wczytać część rozmowy z czasu przerwy w połączeniu. Jeśli tam też go nie ma, przywróć go do pola wiadomości i wyślij ponownie.
 app-task-not-stopped = Nie udało się zatrzymać.
 app-not-answered = Nie udało się wysłać odpowiedzi.
 app-cancel-failed = Nie udało się anulować.
@@ -235,6 +232,7 @@ app-settings-not-kept = Nie udało się zapisać ustawień. { $why }
 ## Errors of gasho-hub's answers (src/hub.rs)
 
 app-hub-unauthorized = To urządzenie nie jest zarejestrowane.
+app-hub-shuts-out = Serwer Gasho nie zezwala na połączenia z sieci tego urządzenia. Sprawdź ustawienia serwera (GASHO_ALLOW_NETS) lub użyj adresu URL zaczynającego się od https://.
 app-hub-too-old = Ten gasho-hub jest za stary. Używa protokołu { $protocol }, a ta aplikacja obsługuje { $from }–{ $to }.
 app-hub-too-new = Ta aplikacja GPUI jest za stara. gasho-hub używa protokołu { $protocol }, a ta aplikacja obsługuje { $from }–{ $to }.
 app-hub-url = Adres URL musi zaczynać się od http:// lub https://: { $url }

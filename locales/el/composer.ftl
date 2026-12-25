@@ -8,20 +8,16 @@
 
 composer-model-default-on = Προεπιλογή ({ $model })
 composer-model-default-note = Το προεπιλεγμένο (προτεινόμενο) μοντέλο του Claude Code
-composer-model-default-note-checked = Το προεπιλεγμένο (προτεινόμενο) μοντέλο του Claude Code (ελέγχθηκε { $ago })
 composer-model-opus-note = Για σύνθετες αλλά και καθημερινές εργασίες
 composer-model-fable-note = Για τα πιο δύσκολα προβλήματα
 composer-model-sonnet-note = Αποδοτικό για απλές εργασίες
 composer-model-haiku-note = Οι πιο γρήγορες απαντήσεις σε σύντομες ερωτήσεις
 composer-model-now = Τρέχον μοντέλο
-composer-model-now-note = Το μοντέλο που χρησιμοποιεί τώρα αυτή η συνεδρία
 composer-model-api-note = Το μοντέλο της σύνδεσης API (δεν αλλάζει)
 
 ## Other models, the effort level and the tools, over their buttons (src/ui/pickers.rs)
 
 composer-model-others = Άλλα μοντέλα
-composer-now = Τώρα
-composer-tool-on-now = Ενεργό τώρα
 composer-switches-on-send = Η αλλαγή γίνεται κατά την αποστολή
 composer-switches-on-send-to = Αλλαγή σε { $names } κατά την αποστολή
 composer-effort-low = Προτεραιότητα στην ταχύτητα
@@ -32,8 +28,6 @@ composer-effort-max = Σκέφτεται όσο πιο προσεκτικά γί
 composer-effort-and-ultracode = Effort και Ultracode
 composer-tools-heading = Εργαλεία
 composer-tools-both = Ultracode και Fast
-composer-ultracode-note = Χρησιμοποιεί πολλούς πράκτορες για κάθε εργασία (μόνο σε αυτή τη συνεδρία)
-composer-fast-note = Επιταχύνει την έξοδο (μόνο σε αυτή τη συνεδρία, με μονάδες χρήσης)
 
 ## The message box
 
@@ -55,20 +49,18 @@ composer-hint-send = { $keys } για αποστολή
 composer-hint-run = { $keys } για εκτέλεση της εντολής κελύφους
 composer-hint-break = { $keys } για νέα γραμμή
 composer-hint-not-started-here = Η συνεδρία δεν ξεκίνησε από το Gasho, οπότε δεν μπορείτε να στείλετε κάτι
-composer-not-sent = Η αποστολή απέτυχε. Το κείμενό σας είναι ξανά στο πλαίσιο μηνύματος.
-composer-too-long = Το μήνυμά σας είναι πολύ μεγάλο
+composer-too-long = Το μήνυμά σας είναι πολύ μεγάλο. Μπορεί να έχει έως 20.000 χαρακτήρες.
 composer-waiting-to-send = { $count ->
     [one] { $count } μήνυμα σε αναμονή. Θα σταλεί μόλις ολοκληρωθεί η εργασία.
    *[other] { $count } μηνύματα σε αναμονή. Θα σταλούν με τη σειρά μόλις ολοκληρωθεί η εργασία.
 }
-composer-question-not-arrived = Αυτή η ερώτηση δεν έφτασε στο Gasho, οπότε απαντήστε στο τερματικό ή στην επίσημη εφαρμογή. (Συμβαίνει όταν, πριν απαντήσετε, γίνει επανεκκίνηση του gasho-daemon ή λήξει ο χρόνος της ερώτησης, ή όταν η συνεδρία ξεκίνησε πριν από μια ενημέρωση.)
-composer-waiting-elsewhere = Σας περιμένει. Απαντήστε στο τερματικό ή στην επίσημη εφαρμογή.
+composer-waiting-elsewhere = Δεν μπορείτε να απαντήσετε σε αυτό το αίτημα από το Gasho. Απαντήστε στο τερματικό ή στην επίσημη εφαρμογή.
+composer-unsent = Η σύνδεση χάθηκε, οπότε η τελευταία προτροπή σας μπορεί να μην έφτασε.
 composer-unsent-put-back = Επαναφορά στο πλαίσιο μηνύματος
 composer-unsent-put-back-of = { $count ->
     [one] Επαναφορά στο πλαίσιο μηνύματος (απομένει { $count })
    *[other] Επαναφορά στο πλαίσιο μηνύματος (απομένουν { $count })
 }
-composer-unsent-dismiss = Κλείσιμο
 
 ## Attachments (src/attachment.rs)
 
@@ -101,6 +93,7 @@ composer-waiting-sending = Αποστολή…
 composer-waiting-until-done = Θα σταλεί μόλις ολοκληρωθεί η εργασία
 composer-waiting-until-done-turn = Θα σταλεί μόλις ολοκληρωθεί η εργασία · θα γίνει ο γύρος { $turn }
 composer-waiting-for-step = Θα φτάσει μετά το τρέχον βήμα · δεν ακυρώνεται
+composer-waiting-until-step = Θα φτάσει μετά το τρέχον βήμα
 composer-waiting-for-answer = Θα φτάσει μόλις απαντήσετε στο αίτημα
 composer-waiting-to-join = Θα ενταχθεί στην εργασία της προηγούμενης προτροπής
 
@@ -109,6 +102,7 @@ composer-waiting-to-join = Θα ενταχθεί στην εργασία της 
 composer-schedule = Προγραμματισμός μηνύματος
 composer-schedule-at = { $date }, { $hour }:{ $minute }
 composer-schedule-sends = Αποστολή: { $time }
+composer-schedule-sends-note = Αποστολή: { $time }, ακόμη και όταν το Gasho είναι κλειστό.
 composer-schedule-failed = Το μήνυμα για τις { $time } απέτυχε
 composer-schedule-change = Αλλαγή
 composer-schedule-cancel = Ακύρωση
@@ -119,7 +113,6 @@ composer-schedule-not-kept = Ο προγραμματισμός απέτυχε.
 composer-schedule-not-canceled = Η ακύρωση απέτυχε.
 composer-schedule-heading = Προγραμματισμός μηνύματος
 composer-schedule-edit-heading = Αλλαγή ώρας αποστολής
-composer-schedule-note = Το gasho-daemon το στέλνει σε αυτή τη συνεδρία την ώρα που επιλέγετε, ακόμη και όταν το Gasho είναι κλειστό.
 composer-schedule-time = Ώρα
 composer-schedule-pick-later = Δεν μπορείτε να επιλέξετε ώρα στο παρελθόν.
 composer-schedule-confirm = Επιβεβαίωση

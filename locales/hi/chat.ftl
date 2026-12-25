@@ -44,7 +44,8 @@ chat-keep-session = सेशन को सूची में सेव कर�
 ## Why no chat can be started
 
 chat-server-outdated = { $server } का gasho-daemon चैट शुरू नहीं कर सकता। gasho-daemon अपडेट करें।
-chat-server-part-stopped = { $server } पर Just Chat का daemon वाला हिस्सा नहीं चल रहा है।
+chat-server-part-stopped = { $server } पर Just Chat नहीं चल रहा है।
+chat-open-plugins = “प्लगइन” स्क्रीन खोलें
 chat-server-cannot = इस वर्किंग सर्वर पर चैट शुरू नहीं की जा सकती।
 chat-no-server = कोई भी वर्किंग सर्वर चैट शुरू नहीं कर सकता। ऐसे gasho-daemon पर अपडेट करें जिसमें चैट की सुविधा हो।
 chat-daemon-cannot = यह gasho-daemon चैट शुरू नहीं कर सकता।

@@ -8,20 +8,16 @@
 
 composer-model-default-on = Varsayılan ({ $model })
 composer-model-default-note = Claude Code’un varsayılan (önerilen) modeli
-composer-model-default-note-checked = Claude Code’un varsayılan (önerilen) modeli ({ $ago } denetlendi)
 composer-model-opus-note = Karmaşık işler ve günlük görevler için
 composer-model-fable-note = En zor sorunlar için
 composer-model-sonnet-note = Basit işlerde verimli
 composer-model-haiku-note = Kısa sorulara en hızlı yanıtlar
 composer-model-now = Geçerli model
-composer-model-now-note = Bu oturumun şu anda kullandığı model
 composer-model-api-note = API bağlantısının modeli (değiştirilemez)
 
 ## Other models, the effort level and the tools, over their buttons (src/ui/pickers.rs)
 
 composer-model-others = Diğer modeller
-composer-now = Şu an
-composer-tool-on-now = Şu an açık
 composer-switches-on-send = Gönderdiğinizde değişir
 composer-switches-on-send-to = Gönderdiğinizde { $names } kullanılmaya başlar
 composer-effort-low = Hıza öncelik verir
@@ -32,8 +28,6 @@ composer-effort-max = Olabildiğince dikkatle düşünür
 composer-effort-and-ultracode = Effort ve Ultracode
 composer-tools-heading = Araçlar
 composer-tools-both = Ultracode ve Fast
-composer-ultracode-note = Her görevde birden çok ajan kullanır (yalnızca bu oturum)
-composer-fast-note = Çıktıyı hızlandırır (yalnızca bu oturum, kullanım kredisi harcar)
 
 ## The message box
 
@@ -55,14 +49,12 @@ composer-hint-send = { $keys } ile gönder
 composer-hint-run = { $keys } ile kabuk komutunu çalıştır
 composer-hint-break = { $keys } ile yeni satır
 composer-hint-not-started-here = Bu oturum Gasho’dan başlatılmadığından buradan istem gönderilemez
-composer-not-sent = Gönderilemedi. Yazdıklarınız mesaj kutusuna geri kondu.
-composer-too-long = Mesajınız çok uzun
+composer-too-long = Mesajınız çok uzun. En fazla 20.000 karakter olabilir.
 composer-waiting-to-send = { $count } mesaj bekliyor. İş bitince sırayla gönderilecek.
-composer-question-not-arrived = Bu soru Gasho’ya ulaşmadığından terminalde veya resmî uygulamada cevaplayın. (Siz cevaplamadan gasho-daemon yeniden başlarsa veya sorunun süresi dolarsa ya da oturum bir güncellemeden önce başlatıldıysa bu olur.)
-composer-waiting-elsewhere = Sizi bekliyor. Terminalde veya resmî uygulamada cevaplayın.
+composer-waiting-elsewhere = Bu, Gasho’dan cevaplanamaz. Terminalde veya resmî uygulamada cevaplayın.
+composer-unsent = Bağlantı kesildiğinden son isteminiz ulaşmamış olabilir.
 composer-unsent-put-back = Mesaj kutusuna geri koy
 composer-unsent-put-back-of = Mesaj kutusuna geri koy ({ $count } kaldı)
-composer-unsent-dismiss = Kapat
 
 ## Attachments (src/attachment.rs)
 
@@ -89,6 +81,7 @@ composer-waiting-sending = Gönderiliyor…
 composer-waiting-until-done = İş bitince gönderilecek
 composer-waiting-until-done-turn = İş bitince gönderilecek · { $turn }. tur olacak
 composer-waiting-for-step = Şu anki adımdan sonra ulaşacak · iptal edilemez
+composer-waiting-until-step = Şu anki adımdan sonra ulaşacak
 composer-waiting-for-answer = İsteği cevapladığınızda ulaşacak
 composer-waiting-to-join = Önceki istemin işine katılacak
 
@@ -97,6 +90,7 @@ composer-waiting-to-join = Önceki istemin işine katılacak
 composer-schedule = Mesaj zamanla
 composer-schedule-at = { $date } { $hour }:{ $minute }
 composer-schedule-sends = Gönderilme: { $time }
+composer-schedule-sends-note = Gönderilme: { $time }. Gasho kapalı olsa bile gönderilir.
 composer-schedule-failed = { $time } için zamanlanan mesaj gönderilemedi
 composer-schedule-change = Değiştir
 composer-schedule-cancel = İptal
@@ -107,7 +101,6 @@ composer-schedule-not-kept = Zamanlanamadı.
 composer-schedule-not-canceled = İptal edilemedi.
 composer-schedule-heading = Mesaj zamanla
 composer-schedule-edit-heading = Gönderilme zamanını değiştir
-composer-schedule-note = gasho-daemon, Gasho kapalı olsa bile mesajı seçtiğiniz zamanda bu oturuma gönderir.
 composer-schedule-time = Saat
 composer-schedule-pick-later = Geçmiş bir zaman seçilemez.
 composer-schedule-confirm = Onayla

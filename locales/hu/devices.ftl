@@ -12,6 +12,9 @@ devices-browsers = Böngészők
 devices-add-machine = Munkaszerver regisztrálása
 devices-add-browser = Böngésző regisztrálása
 devices-shown-once-connected = A Gasho-szerverhez való csatlakozás után jelenik meg.
+devices-gone = Az eszköz nem található. Lehet, hogy máshol visszavonták a regisztrációját.
+devices-this-app = Ez az alkalmazás
+devices-reload = Lista újratöltése
 devices-no-machines = Még nincs munkaszerver
 devices-no-senju = Még nincs Senju
 
@@ -39,6 +42,7 @@ devices-db-failing-note = Közben az események, az értesítések és a művele
 devices-checking = A legújabb verziók keresése
 devices-update-out = Elérhető: { $version }
 devices-can-update = Frissíthető: { $names }
+devices-can-update-app = Frissíthető: { $app }
 devices-update-by-command = Magán a gépen, paranccsal frissíthető: { $names }
 devices-machine-count = { $count } munkaszerver
 devices-updated-to = Frissítve erre: { $version }
@@ -104,6 +108,7 @@ devices-update-machine-title = Frissíti a gasho-daemont { $version } verzióra 
 devices-revert-machine-title = Visszaállítja a gasho-daemont { $version } verzióra itt: „{ $name }”?
 devices-update-hub-title = Frissíti a Gasho-szervert { $version } verzióra?
 devices-revert-hub-title = Visszaállítja a Gasho-szervert { $version } verzióra?
+devices-update-app-title = Frissíti a GPUI-alkalmazást { $version } verzióra?
 devices-update-all-title = Frissít { $count } elemet?
 devices-update-all-title-to = Frissít { $count } elemet { $version } verzióra?
 devices-update-run = Frissítés
@@ -127,12 +132,9 @@ devices-requests-wait = { $count ->
     [one] { $count } engedélykérés válaszra vár. Az újraindítás után a Gashóból már nem lehet rá válaszolni, ezért a terminálban vagy a hivatalos alkalmazásban válaszoljon.
    *[other] { $count } engedélykérés válaszra vár. Az újraindítás után a Gashóból már nem lehet rájuk válaszolni, ezért a terminálban vagy a hivatalos alkalmazásban válaszoljon.
 }
-devices-hub-switches = Átvált a már telepített verzióra ({ $version }), és újraindítja a Gasho-szervert.
-devices-hub-installs = Telepíti az új verziót ({ $version }), ellenőrzi, hogy el tud-e indulni, és meg tudja-e nyitni az adatbázist (annak egy másolatát), majd átvált rá, és újraindítja a Gasho-szervert. Ha ez nem sikerül, semmi sem változik.
-devices-hub-drains = Az újraindítás előtt megvárja, amíg a folyamatban lévő parancsok befejeződnek (küldés egy munkamenetnek, indítás, bővítmény hozzáadása stb.). Közben nem fogad új parancsot, és ha 2 perc után sem végeztek, a frissítés elmarad.
-devices-hub-restart = Az újraindítás alatt (néhány másodperc) nem lehet a Gashóhoz csatlakozni. A munkamenetek tovább futnak a munkaszervereken.
-devices-hub-goes-back = Ha az új verzió nem indul el rendesen (1 percen belül leáll), automatikusan visszaáll az előző verzió.
-devices-hub-reloads = A megnyitott oldalak az újracsatlakozás után az új képernyőkkel töltődnek be újra. Ha az üzenetmezőben elküldetlen szöveg van, az oldal az újratöltés előtt rákérdez.
+devices-hub-restart = Az újraindítás alatt (néhány másodperc) nem lehet a Gashóhoz csatlakozni. A munkamenetek tovább futnak.
+devices-goes-back = Ha az indítás nem sikerül, automatikusan visszaáll az előző verzió.
+devices-app-installs = Letölti és ellenőrzi a frissítést, majd újra megnyitja az alkalmazást.
 devices-update-all-note = A frissítés fentről lefelé halad. A munkamenetek tovább futnak. Ha elhagyja ezt a képernyőt, a hátralévők nem frissülnek.
 
 ## Why an update did not go
@@ -146,8 +148,6 @@ devices-gave-up = A frissítés ({ $version }) 10 perc után sem fejeződött be
 
 ## The dialogs that rename a device and take its registration back
 
-devices-rename-machine-note = Az eszközök listáján és az oldalsávon megjelenő nevet módosítja. Minden eszközön ugyanaz a név látszik.
-devices-rename-note = Az eszközök listáján megjelenő nevet módosítja. Minden eszközön ugyanaz a név látszik.
 devices-unregistering = Visszavonás…
 devices-unregister-this-title = Visszavonja ennek az eszköznek a regisztrációját?
 devices-unregister-this-note = Ezt az eszközt használja most („{ $name }”). A visszavonás után a regisztrációs képernyő jelenik meg, és a Gasho itt csak újabb regisztráció után használható.

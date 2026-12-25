@@ -12,6 +12,9 @@ devices-browsers = 브라우저
 devices-add-machine = 작업 서버 등록
 devices-add-browser = 브라우저 등록
 devices-shown-once-connected = Gasho 서버에 연결되면 표시됩니다.
+devices-gone = 기기를 찾을 수 없습니다. 다른 화면에서 등록이 해제되었을 수 있습니다.
+devices-this-app = 이 앱
+devices-reload = 목록 새로 고침
 devices-no-machines = 아직 작업 서버가 없습니다
 devices-no-senju = 아직 Senju가 없습니다
 
@@ -39,6 +42,7 @@ devices-db-failing-note = 그동안의 이벤트, 알림, 활동은 기록되지
 devices-checking = 최신 버전 확인 중
 devices-update-out = { $version } 버전이 나왔습니다
 devices-can-update = 업데이트 가능: { $names }
+devices-can-update-app = 업데이트 가능: { $app }
 devices-update-by-command = 해당 머신에서 명령으로 업데이트: { $names }
 devices-machine-count = 작업 서버 { $count }대
 devices-updated-to = { $version } 버전으로 업데이트했습니다
@@ -104,6 +108,7 @@ devices-update-machine-title = ‘{ $name }’의 gasho-daemon을 { $version } �
 devices-revert-machine-title = ‘{ $name }’의 gasho-daemon을 { $version } 버전으로 되돌리시겠습니까?
 devices-update-hub-title = Gasho 서버를 { $version } 버전으로 업데이트하시겠습니까?
 devices-revert-hub-title = Gasho 서버를 { $version } 버전으로 되돌리시겠습니까?
+devices-update-app-title = GPUI 앱을 { $version } 버전으로 업데이트하시겠습니까?
 devices-update-all-title = { $count }개를 업데이트하시겠습니까?
 devices-update-all-title-to = { $count }개를 { $version } 버전으로 업데이트하시겠습니까?
 devices-update-run = 업데이트
@@ -118,12 +123,9 @@ devices-machine-goes-back = 새 버전이 제대로 시작되지 않으면({ $le
 devices-inputs-wait = 전송을 기다리는 프롬프트가 { $count }개 있습니다. 모두 보낸 뒤에 전환합니다. 5분이 지나도 남아 있으면 업데이트를 취소합니다.
 devices-inputs-wait-one = 전송을 기다리는 프롬프트가 { $count }개 있습니다. 모두 보낸 뒤에 전환합니다. 5분이 지나도 남아 있으면 이 작업 서버의 업데이트를 취소합니다.
 devices-requests-wait = 답변을 기다리는 권한 요청이 { $count }개 있습니다. 다시 시작한 뒤에는 Gasho에서 답변할 수 없으므로 터미널이나 공식 앱에서 답변하세요.
-devices-hub-switches = 이미 설치된 { $version } 버전으로 전환하고 Gasho 서버를 다시 시작합니다.
-devices-hub-installs = { $version } 버전을 설치하고, 시작할 수 있는지와 데이터베이스(복사본)를 열 수 있는지 확인한 다음, 새 버전으로 전환하고 Gasho 서버를 다시 시작합니다. 문제가 생기면 아무것도 변경하지 않습니다.
-devices-hub-drains = 진행 중인 명령(세션으로 보내기, 세션 시작, 플러그인 추가 등)이 끝나기를 기다린 뒤에 다시 시작합니다. 그동안에는 새 명령을 받지 않으며, 2분이 지나도 끝나지 않으면 업데이트를 취소합니다.
-devices-hub-restart = 다시 시작하는 동안(몇 초)에는 Gasho에 연결할 수 없습니다. 세션은 작업 서버에서 계속 실행됩니다.
-devices-hub-goes-back = 새 버전이 제대로 시작되지 않으면(1분 안에 중지되면) 자동으로 이전 버전으로 돌아갑니다.
-devices-hub-reloads = 열려 있는 페이지는 다시 연결되면 새로 고침되어 새 화면이 표시됩니다. 입력창에 작성 중인 내용이 있는 페이지는 새로 고칠지 먼저 묻습니다.
+devices-hub-restart = 다시 시작하는 동안(몇 초)에는 Gasho에 연결할 수 없습니다. 세션은 계속 실행됩니다.
+devices-goes-back = 제대로 시작되지 않으면 자동으로 이전 버전으로 돌아갑니다.
+devices-app-installs = 다운로드하고 확인한 뒤 앱을 다시 엽니다.
 devices-update-all-note = 위에서부터 순서대로 업데이트합니다. 세션은 중지되지 않습니다. 이 화면을 벗어나면 나머지는 업데이트하지 않습니다.
 
 ## Why an update did not go
@@ -137,8 +139,6 @@ devices-gave-up = { $version } 버전으로의 업데이트가 10분이 지나�
 
 ## The dialogs that rename a device and take its registration back
 
-devices-rename-machine-note = 기기 목록과 사이드바에 표시되는 이름을 변경합니다. 모든 기기에 같은 이름이 표시됩니다.
-devices-rename-note = 기기 목록에 표시되는 이름을 변경합니다. 모든 기기에 같은 이름이 표시됩니다.
 devices-unregistering = 등록 해제 중…
 devices-unregister-this-title = 이 기기의 등록을 해제하시겠습니까?
 devices-unregister-this-note = 지금 사용 중인 기기(‘{ $name }’)입니다. 등록을 해제하면 등록 화면으로 돌아가며, 다시 등록할 때까지 이 기기에서 Gasho를 사용할 수 없습니다.

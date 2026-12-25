@@ -87,6 +87,7 @@ sidebar-launch-failed = 无法启动会话。
 
 sidebar-state-resuming = 正在恢复
 sidebar-state-waiting = 待确认
+sidebar-state-failed = 错误
 
 ## Why a worktree cannot be named so, or deleted, or a repository removed (src/worktree.rs)
 

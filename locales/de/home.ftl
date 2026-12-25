@@ -49,9 +49,6 @@ home-session-tokens-without = Bisher in dieser Sitzung verbrauchte Tokens (ohne 
 home-cost = { $cost } $
 home-needs-permission = Berechtigungsanfrage
 home-needs-answer = Wartet auf Antwort
-home-waits-for-answer = Wartet auf Ihre Antwort auf eine Frage
-home-waits-for-plan = Wartet auf Ihre Genehmigung des Plans
-home-waits = Wartet auf Sie
 
 ## The notifications
 
@@ -71,7 +68,7 @@ home-tokens-output = Ausgabe
 home-tokens-cache-write = Cache geschrieben
 home-tokens-cache-read = Cache gelesen
 home-tokens-cache-read-note = „Cache gelesen“ ist die bisherige Unterhaltung, die jedes Mal neu gelesen wird.
-home-heatmap = Token-Heatmap
+home-heatmap = Token-Nutzung
 home-heatmap-loading = Wird geladen …
 home-heatmap-none = Noch keine Tokens verbraucht. Sobald eine in Gasho gestartete Sitzung welche verbraucht, erscheint hier die Menge für jeden Tag.
 home-heatmap-outdated = Kein gasho-daemon sendet Tokens pro Tag. Bitte gasho-daemon aktualisieren, um sie hier zu sehen.

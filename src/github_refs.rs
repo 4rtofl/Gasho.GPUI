@@ -4,7 +4,8 @@
 
 //! The numbers of GitHub's issues and pull requests in an agent's reply (4rtofl/Gasho.Epic#1156), as the prototype
 //! reads them: `#123` of the session's repository, `Gasho.Web#123` of its owner, `owner/repo#123`, and GitHub's
-//! address of an issue or a pull request, also as a link's. Each is a link whose card, once the pointer rests on it,
+//! address of an issue or a pull request, also as a link's; and `#123` of the repository named before it, as in
+//! 「Hub の PR #73」 (4rtofl/Gasho.Epic#1775, [`Paragraph`]). Each is a link whose card, once the pointer rests on it,
 //! says what the working server's `gh` read of it (`github.refs`): what a session's screen keeps while it is open
 //! ([`RefCache`]), and what the card says of it ([`card`]).
 
@@ -12,11 +13,10 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::Range;
 
-use crate::dashboard::grouped;
-use crate::i18n::{self, dates};
+use crate::i18n::{self, dates, grouped};
 use crate::state::{
-    CommandResult, GitHubRefItem, GitHubRefKey, GitHubRefKind, GitHubRefState, GitHubRefsError, GitHubStateReason,
-    Machines,
+    CommandResult, GitHubRefItem, GitHubRefKey, GitHubRefKind, GitHubRefState, GitHubRefsError, GitHubRepo,
+    GitHubStateReason, MachineInfo, Machines, SessionInfo,
 };
 use crate::trial::GITHUB_REF_CARDS;
 
@@ -26,33 +26,121 @@ pub const MAX_REFS: usize = 20;
 /// GitHub's address, before an owner.
 const GITHUB: &str = "https://github.com/";
 
-/// The repository `#123` is of: the session's (`SessionInfo.github`).
+/// What the names of our repositories start with, by which one is told from a word.
+const OURS: &str = "Gasho.";
+
+/// What may stand between a repository's name and its number, but spaces, 「の」 and an opening bracket: in any case, a
+/// longer one before those it ends with.
+const BETWEEN: [&str; 15] = [
+    "pull requests",
+    "pull request",
+    "sub-issues",
+    "sub-issue",
+    "sub issues",
+    "sub issue",
+    "sub-prs",
+    "sub prs",
+    "sub-pr",
+    "sub pr",
+    "issues",
+    "issue",
+    "prs",
+    "pr",
+    "draft",
+];
+
+/// What joins the numbers of a row (`#73・#74`), with or without spaces.
+const JOINS: [char; 7] = crate::not_shown!(['・', '、', ',', '，', '〜', '～', '~']);
+
+/// What a branch's name or a file's path begins with, not an owner's: `feat/usage` and `docs/canary.md` are no
+/// repositories, unless they are known.
+const NOT_OWNERS: [&str; 34] = [
+    "apps", "assets", "bin", "bugfix", "build", "chore", "ci", "crates", "doc", "docs", "epic", "examples", "feat",
+    "feature", "fix", "hotfix", "infra", "issue", "lib", "main", "origin", "packages", "perf", "pr", "refactor",
+    "release", "revert", "scripts", "src", "style", "test", "tests", "tools", "upstream",
+];
+
+/// A repository on GitHub, as the numbers are read: `#123` is of the session's (`SessionInfo.github`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Home {
     pub owner: String,
     pub name: String,
 }
 
-/// The numbers of a session's replies are read: with the trial feature [`GITHUB_REF_CARDS`], on a working server that
-/// reads GitHub ([`cards_for`]).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Reading {
-    /// Without, `#123` and `Gasho.X#123` are not read: only the numbers that name their owner and repository.
-    pub home: Option<Home>,
-}
-
-/// Whether the numbers of the replies of the session `session_id` on `machine` are read, and as of which repository.
-pub fn cards_for(machines: &Machines, machine: &str, session_id: &str) -> Option<Reading> {
-    let (machine, session) = machines.session(machine, session_id)?;
-    if !machine.can_read_github_refs || !GITHUB_REF_CARDS {
-        return None;
-    }
-    Some(Reading {
-        home: session.github.as_ref().map(|repo| Home {
+impl Home {
+    fn of(repo: &GitHubRepo) -> Self {
+        Self {
             owner: repo.owner.clone(),
             name: repo.name.clone(),
-        }),
-    })
+        }
+    }
+
+    /// GitHub tells no upper case from lower.
+    fn same(&self, other: &Self) -> bool {
+        self.owner.eq_ignore_ascii_case(&other.owner) && self.name.eq_ignore_ascii_case(&other.name)
+    }
+
+    /// Whether `name` is its name, or the last part of it (`Hub` of `Gasho.Hub`).
+    fn is_called(&self, name: &str) -> bool {
+        let short = self.name.rsplit('.').next().unwrap_or_default();
+        name.eq_ignore_ascii_case(&self.name) || name.eq_ignore_ascii_case(short)
+    }
+}
+
+/// How the numbers of a session's replies are read: with the trial feature [`GITHUB_REF_CARDS`], on a working server
+/// that reads GitHub ([`cards_for`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Reading {
+    /// Without, `#123` and `Gasho.X#123` are not read, unless the repositories known tell which they are of.
+    pub home: Option<Home>,
+    /// The other repositories a name before a number may be of: those registered with the working server, and those the
+    /// session touches.
+    pub repos: Vec<Home>,
+}
+
+/// Of which repository a number is.
+#[derive(Debug, Clone)]
+enum Of {
+    Repo(Home),
+    /// A repository's name is before it, which does not tell which: it is no link, rather than one to another's.
+    Untold,
+}
+
+impl Reading {
+    /// How the numbers of the replies of `session`, on `machine`, are read.
+    pub fn of(machine: &MachineInfo, session: &SessionInfo) -> Self {
+        let home = session.github.as_ref().map(Home::of);
+        let registered = machine.repos.iter().flatten().filter_map(|repo| repo.github.as_ref());
+        let touched = session.repos.iter().filter_map(|repo| repo.github.as_ref());
+        let mut repos: Vec<Home> = Vec::new();
+        for repo in registered.chain(touched).map(Home::of) {
+            if !home.iter().chain(&repos).any(|known| known.same(&repo)) {
+                repos.push(repo);
+            }
+        }
+        Self { home, repos }
+    }
+
+    fn known(&self) -> impl Iterator<Item = &Home> {
+        self.home.iter().chain(&self.repos)
+    }
+
+    /// The repository known as `name`: none where none is.
+    fn named(&self, name: &str) -> Option<Of> {
+        let mut called = self.known().filter(|repo| repo.is_called(name));
+        let first = called.next()?;
+        Some(if called.all(|other| other.same(first)) {
+            Of::Repo(first.clone())
+        } else {
+            Of::Untold
+        })
+    }
+}
+
+/// How the numbers of the replies of the session `session_id` on `machine` are read: none where they are not.
+pub fn cards_for(machines: &Machines, machine: &str, session_id: &str) -> Option<Reading> {
+    let (machine, session) = machines.session(machine, session_id)?;
+    (machine.can_read_github_refs && GITHUB_REF_CARDS).then(|| Reading::of(machine, session))
 }
 
 /// A number found in a text: where it is written, and what it names.
@@ -125,81 +213,218 @@ pub fn url_of(key: &GitHubRefKey) -> String {
     format!("{GITHUB}{}/{}/issues/{}", key.owner, key.repo, key.number)
 }
 
-/// The numbers written in `text`, in order: GitHub's addresses of issues and pull requests, and `#123`, `Gasho.X#123`
-/// and `owner/repo#123`, each not right after a word, a `/`, a `#` or a `.`, nor right before a word. `#123` and
-/// `Gasho.X#123` are of `home`, and not read without it; `x#123` names no repository of ours.
-pub fn find(text: &str, home: Option<&Home>) -> Vec<Found> {
-    let bytes = text.as_bytes();
-    let mut found = Vec::new();
-    let mut at = 0;
-    while at < text.len() {
-        let next_url = text[at..].find(GITHUB).map(|i| at + i);
-        let next_hash = text[at..].find('#').map(|i| at + i);
-        match (next_url, next_hash) {
-            (Some(url), hash) if hash.is_none_or(|hash| url < hash) => {
-                let before_ok = url == 0 || !word(bytes[url - 1]);
-                match url_at(&text[url..]).filter(|_| before_ok) {
-                    Some((key, len)) if !bytes.get(url + len).is_some_and(|&b| word(b) || b == b'/') => {
-                        found.push(Found {
-                            range: url..url + len,
-                            key,
-                        });
-                        at = url + len;
-                    }
-                    // Not one: what follows its scheme is read on (an address has no `#123` of ours in it).
-                    _ => at = url + GITHUB.len(),
-                }
-            }
-            (_, Some(hash)) => {
-                at = hash + 1;
-                if let Some((range, key)) = number_before(text, hash, home) {
-                    at = range.end;
-                    found.push(Found { range, key });
-                }
-            }
-            _ => break,
-        }
-    }
-    found
+/// The numbers written in `text`, a paragraph of one piece ([`Paragraph::text`]).
+pub fn find(text: &str, reading: &Reading) -> Vec<Found> {
+    Paragraph::new(reading).text(text)
 }
 
-/// The number whose `#` is at `hash` in `text`, with what names its repository before it.
-fn number_before(text: &str, hash: usize, home: Option<&Home>) -> Option<(Range<usize>, GitHubRefKey)> {
-    let bytes = text.as_bytes();
-    let (digits, number) = number_at(&text[hash + 1..])?;
-    let end = hash + 1 + digits;
-    if bytes.get(end).copied().is_some_and(word) {
-        return None;
-    }
-    let repo_start = (0..hash)
-        .rev()
-        .take_while(|&i| name_byte(bytes[i], true))
-        .last()
-        .unwrap_or(hash);
-    let repo = &text[repo_start..hash];
-    let (start, owner) = if repo_start > 0 && bytes[repo_start - 1] == b'/' && !repo.is_empty() {
-        let slash = repo_start - 1;
-        let owner_start = (0..slash).rev().take_while(|&i| name_byte(bytes[i], false)).last()?;
-        (owner_start, Some(&text[owner_start..slash]))
-    } else {
-        (repo_start, None)
-    };
-    if start > 0 && matches!(bytes[start - 1], b'/' | b'#' | b'.') {
-        return None;
-    }
-    if !repo.is_empty() && !repo_name(repo) {
-        return None;
-    }
-    let (owner, repo) = match (owner, repo) {
-        (Some(owner), repo) => (owner.to_owned(), repo.to_owned()),
-        (None, "") => {
-            let home = home?;
-            (home.owner.clone(), home.name.clone())
+/// A paragraph whose numbers are read piece by piece, as it is drawn: what is before a piece names the repository of
+/// its numbers too (`**Hub** の #73`).
+#[derive(Debug)]
+pub struct Paragraph<'a> {
+    reading: &'a Reading,
+    /// Its text so far.
+    text: String,
+    /// Where the last number in it ends, and of which repository it is: those of its row are of the same.
+    last: Option<(usize, Of)>,
+}
+
+impl<'a> Paragraph<'a> {
+    pub fn new(reading: &'a Reading) -> Self {
+        Self {
+            reading,
+            text: String::new(),
+            last: None,
         }
-        (None, repo) if repo.starts_with("Gasho.") => (home?.owner.clone(), repo.to_owned()),
-        (None, _) => return None,
-    };
-    Some((start..end, GitHubRefKey { owner, repo, number }))
+    }
+
+    /// A piece whose numbers are not read, as inline code or a link's text: it may name the repository of those after
+    /// it.
+    pub fn skip(&mut self, text: &str) {
+        self.text.push_str(text);
+    }
+
+    /// The text so far ends with a link to `key`: where it is written as its number, a row may go on from it.
+    pub fn linked(&mut self, key: &GitHubRefKey) {
+        if self.text.ends_with(&key.number.to_string()) {
+            self.last = Some((self.text.len(), Of::Repo(repo_of(key))));
+        }
+    }
+
+    /// The numbers written in the next piece, `text`, in order, each where it is in it: GitHub's addresses of issues and
+    /// pull requests, and `#123`, `Gasho.X#123` and `owner/repo#123`, each not right after a word, a `/`, a `#` or a `.`,
+    /// nor right before a word.
+    ///
+    /// `#123` is of the repository named before it ([`Self::repository_before`]), or else the session's; `Gasho.X#123`
+    /// of the one known by that name, or else the session's owner's; `X#123` of the one known by that name, and else no
+    /// number. Where more than one is known by a name, its number is none.
+    pub fn text(&mut self, text: &str) -> Vec<Found> {
+        let from = self.text.len();
+        self.text.push_str(text);
+        let bytes = text.as_bytes();
+        let mut found = Vec::new();
+        let mut at = 0;
+        while at < text.len() {
+            let next_url = text[at..].find(GITHUB).map(|i| at + i);
+            let next_hash = text[at..].find('#').map(|i| at + i);
+            match (next_url, next_hash) {
+                (Some(url), hash) if hash.is_none_or(|hash| url < hash) => {
+                    let before_ok = url == 0 || !word(bytes[url - 1]);
+                    match url_at(&text[url..]).filter(|_| before_ok) {
+                        Some((key, len)) if !bytes.get(url + len).is_some_and(|&b| word(b) || b == b'/') => {
+                            at = url + len;
+                            self.last = Some((from + at, Of::Repo(repo_of(&key))));
+                            found.push(Found { range: url..at, key });
+                        }
+                        // Not one: what follows its scheme is read on (an address has no `#123` of ours in it).
+                        _ => at = url + GITHUB.len(),
+                    }
+                }
+                (_, Some(hash)) => {
+                    at = hash + 1;
+                    if let Some((range, number, of)) = self.number_at_hash(from, hash) {
+                        at = range.end;
+                        if let Of::Repo(repo) = &of {
+                            let key = GitHubRefKey {
+                                owner: repo.owner.clone(),
+                                repo: repo.name.clone(),
+                                number,
+                            };
+                            found.push(Found { range, key });
+                        }
+                        self.last = Some((from + at, of));
+                    }
+                }
+                _ => break,
+            }
+        }
+        found
+    }
+
+    /// The number whose `#` is at `hash` in the piece that starts at `from`: where it is in the piece, with what is
+    /// right before it of its repository's name, and of which repository it is.
+    fn number_at_hash(&self, from: usize, hash: usize) -> Option<(Range<usize>, u64, Of)> {
+        let text = &self.text[from..];
+        let bytes = text.as_bytes();
+        let (digits, number) = number_at(&text[hash + 1..])?;
+        let end = hash + 1 + digits;
+        if bytes.get(end).copied().is_some_and(word) {
+            return None;
+        }
+        let repo = name_at_end(&text[..hash], true);
+        let repo_start = hash - repo.len();
+        let (start, owner) = match text[..repo_start].strip_suffix('/') {
+            Some(before) if !repo.is_empty() => {
+                let owner = name_at_end(before, false);
+                if owner.is_empty() {
+                    return None;
+                }
+                (before.len() - owner.len(), Some(owner))
+            }
+            _ => (repo_start, None),
+        };
+        if start > 0 && matches!(bytes[start - 1], b'/' | b'#' | b'.') {
+            return None;
+        }
+        if !repo.is_empty() && !repo_name(repo) {
+            return None;
+        }
+        let of = match (owner, repo) {
+            (Some(owner), repo) => Of::Repo(Home {
+                owner: owner.to_owned(),
+                name: repo.to_owned(),
+            }),
+            (None, "") => self.repository_before(from + hash)?,
+            (None, repo) => match self.reading.named(repo) {
+                Some(of) => of,
+                None if repo.starts_with(OURS) => Of::Repo(Home {
+                    owner: self.reading.home.as_ref()?.owner.clone(),
+                    name: repo.to_owned(),
+                }),
+                None => return None,
+            },
+        };
+        Some((start..end, number, of))
+    }
+
+    /// Of which repository the number is whose `#` is at `hash`, with no name right before it in its piece: the one of
+    /// the number it is in a row with, the one whose name is before it in its sentence with nothing but [`BETWEEN`]
+    /// between them, or the session's. None where the session has none.
+    fn repository_before(&self, hash: usize) -> Option<Of> {
+        if let Some((end, of)) = &self.last {
+            let between = &self.text[*end..hash];
+            if between.contains(JOINS) && between.chars().all(|c| space(c) || JOINS.contains(&c)) {
+                return Some(of.clone());
+            }
+        }
+        let home = || self.reading.home.clone().map(Of::Repo);
+        let before = without_between(&self.text[..hash]);
+        let name = name_at_end(before, true);
+        let before = &before[..before.len() - name.len()];
+        // A sentence's end, or another number.
+        if name.is_empty() || name.ends_with('.') || before.ends_with('#') {
+            return home();
+        }
+        if let Some(before) = before.strip_suffix('/') {
+            let owner = name_at_end(before, false);
+            let repo = Home {
+                owner: owner.to_owned(),
+                name: name.to_owned(),
+            };
+            // More before it: a path.
+            let whole = !owner.is_empty() && !before[..before.len() - owner.len()].ends_with(['/', '.', '@', '~']);
+            let known = self.reading.known().any(|known| known.same(&repo));
+            let looks = repo_name(name) && !NOT_OWNERS.iter().any(|not| not.eq_ignore_ascii_case(owner));
+            return if whole && (known || looks) {
+                Some(Of::Repo(repo))
+            } else {
+                home()
+            };
+        }
+        match self.reading.named(name) {
+            Some(of) => Some(of),
+            None if name.starts_with(OURS) => Some(Of::Untold),
+            // Only a word.
+            None => home(),
+        }
+    }
+}
+
+/// The repository `key` is of.
+fn repo_of(key: &GitHubRefKey) -> Home {
+    Home {
+        owner: key.owner.clone(),
+        name: key.repo.clone(),
+    }
+}
+
+/// A space within a line.
+fn space(c: char) -> bool {
+    c.is_whitespace() && c != '\n'
+}
+
+/// The name `text` ends with, a repository's with `dots`, or an owner's: empty where there is none.
+fn name_at_end(text: &str, dots: bool) -> &str {
+    let len = text.bytes().rev().take_while(|&b| name_byte(b, dots)).count();
+    &text[text.len() - len..]
+}
+
+/// `text` without what may stand between a repository's name and its number at its end ([`BETWEEN`]).
+fn without_between(mut text: &str) -> &str {
+    loop {
+        text = text.trim_end_matches(|c: char| {
+            space(c) || crate::not_shown!(matches!(c, 'の' | '（' | '(' | '「' | '『' | '【' | '['))
+        });
+        let before = BETWEEN.iter().find_map(|between| {
+            let at = text.len().checked_sub(between.len())?;
+            let word = text.get(at..)?.eq_ignore_ascii_case(between) && name_at_end(&text[..at], true).is_empty();
+            word.then(|| &text[..at])
+        });
+        match before {
+            Some(before) => text = before,
+            None => return text,
+        }
+    }
 }
 
 /// What a session's screen knows of a number.

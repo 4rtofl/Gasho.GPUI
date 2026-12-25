@@ -12,6 +12,9 @@ devices-browsers = Selaimet
 devices-add-machine = Rekisteröi työpalvelin
 devices-add-browser = Rekisteröi selain
 devices-shown-once-connected = Näkyy, kun yhteys Gasho-palvelimeen on muodostettu.
+devices-gone = Laitetta ei löydy. Sen rekisteröinti on ehkä poistettu muualla.
+devices-this-app = Tämä sovellus
+devices-reload = Lataa luettelo uudelleen
 devices-no-machines = Ei vielä työpalvelimia
 devices-no-senju = Ei vielä Senjua
 
@@ -39,6 +42,7 @@ devices-db-failing-note = Tänä aikana tapahtumat, ilmoitukset ja toiminnot eiv
 devices-checking = Tarkistetaan uusimpia versioita
 devices-update-out = Versio { $version } on saatavilla
 devices-can-update = Päivitettävissä: { $names }
+devices-can-update-app = Päivitettävissä: { $app }
 devices-update-by-command = Päivitä komennolla itse koneella: { $names }
 devices-machine-count = { $count ->
     [one] { $count } työpalvelin
@@ -113,6 +117,7 @@ devices-update-machine-title = Päivitetäänkö gasho-daemon työpalvelimella �
 devices-revert-machine-title = Palautetaanko työpalvelimelle ”{ $name }” gasho-daemonin versio { $version }?
 devices-update-hub-title = Päivitetäänkö Gasho-palvelin versioon { $version }?
 devices-revert-hub-title = Palautetaanko Gasho-palvelimen versio { $version }?
+devices-update-app-title = Päivitetäänkö GPUI-sovellus versioon { $version }?
 devices-update-all-title = { $count ->
     [one] Päivitetäänkö { $count } kohde?
    *[other] Päivitetäänkö { $count } kohdetta?
@@ -142,12 +147,9 @@ devices-requests-wait = { $count ->
     [one] { $count } lupapyyntö odottaa. Uudelleenkäynnistyksen jälkeen siihen ei voi vastata Gashosta, joten vastaa päätteessä tai virallisessa sovelluksessa.
    *[other] { $count } lupapyyntöä odottaa. Uudelleenkäynnistyksen jälkeen niihin ei voi vastata Gashosta, joten vastaa päätteessä tai virallisessa sovelluksessa.
 }
-devices-hub-switches = Vaihtaa jo asennettuun versioon { $version } ja käynnistää Gasho-palvelimen uudelleen.
-devices-hub-installs = Asentaa version { $version }, tarkistaa, että se käynnistyy ja avaa tietokannan (kopion), vaihtaa siihen ja käynnistää Gasho-palvelimen uudelleen. Jos tämä ei onnistu, mitään ei muuteta.
-devices-hub-drains = Ennen uudelleenkäynnistystä odotetaan, että käynnissä olevat komennot valmistuvat (lähetys istuntoon, istunnon käynnistys, lisäosan lisäys ja niin edelleen). Sinä aikana ei oteta vastaan uusia komentoja, ja päivitys perutaan, jos komennot eivät ole valmiit 2 minuutin kuluttua.
-devices-hub-restart = Uudelleenkäynnistyksen aikana (muutama sekunti) Gashoon ei saa yhteyttä. Istunnot jatkuvat työpalvelimilla.
-devices-hub-goes-back = Jos uusi versio ei käynnisty kunnolla (eli pysähtyy, ennen kuin 1 minuutti on kulunut), edellinen versio palautuu automaattisesti.
-devices-hub-reloads = Avoimet sivut latautuvat uudelleen uusina versioina, kun yhteys palaa. Jos sivun viestikentässä on lähettämätön luonnos, sivu kysyy ennen latausta.
+devices-hub-restart = Uudelleenkäynnistyksen aikana (muutama sekunti) Gashoon ei saa yhteyttä. Istunnot jatkuvat.
+devices-goes-back = Jos uusi versio ei käynnisty kunnolla, edellinen versio palautuu automaattisesti.
+devices-app-installs = Lataa päivityksen, tarkistaa sen ja käynnistää sitten sovelluksen uudelleen.
 devices-update-all-note = Päivitykset tehdään ylhäältä alas. Istunnot jatkuvat. Jos poistut tältä sivulta, loppuja ei päivitetä.
 
 ## Why an update did not go
@@ -161,8 +163,6 @@ devices-gave-up = Päivitys versioon { $version } ei valmistunut 10 minuutissa, 
 
 ## The dialogs that rename a device and take its registration back
 
-devices-rename-machine-note = Muuttaa laiteluettelossa ja sivupalkissa näkyvän nimen. Kaikki laitteet näyttävät saman nimen.
-devices-rename-note = Muuttaa laiteluettelossa näkyvän nimen. Kaikki laitteet näyttävät saman nimen.
 devices-unregistering = Poistetaan…
 devices-unregister-this-title = Poistetaanko tämän laitteen rekisteröinti?
 devices-unregister-this-note = Käytät nyt tätä laitetta (”{ $name }”). Kun poistat rekisteröinnin, palaat rekisteröintisivulle etkä voi käyttää Gashoa tällä laitteella, ennen kuin rekisteröit sen uudelleen.

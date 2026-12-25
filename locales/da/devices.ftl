@@ -12,6 +12,9 @@ devices-browsers = Browsere
 devices-add-machine = Registrer en arbejdsserver
 devices-add-browser = Registrer en browser
 devices-shown-once-connected = Vises, når der er forbindelse til Gasho-serveren.
+devices-gone = Kan ikke finde enheden. Den er måske blevet afregistreret et andet sted.
+devices-this-app = Denne app
+devices-reload = Genindlæs listen
 devices-no-machines = Ingen arbejdsservere endnu
 devices-no-senju = Ingen Senju endnu
 
@@ -39,6 +42,7 @@ devices-db-failing-note = Imens bliver hændelser, notifikationer og handlinger 
 devices-checking = Søger efter de nyeste versioner
 devices-update-out = { $version } er tilgængelig
 devices-can-update = Klar til opdatering: { $names }
+devices-can-update-app = Klar til opdatering: { $app }
 devices-update-by-command = Opdater med en kommando på selve maskinen: { $names }
 devices-machine-count = { $count ->
     [one] { $count } arbejdsserver
@@ -113,6 +117,7 @@ devices-update-machine-title = Vil du opdatere gasho-daemon på “{ $name }” 
 devices-revert-machine-title = Vil du rulle gasho-daemon på “{ $name }” tilbage til { $version }?
 devices-update-hub-title = Vil du opdatere Gasho-serveren til { $version }?
 devices-revert-hub-title = Vil du rulle Gasho-serveren tilbage til { $version }?
+devices-update-app-title = Vil du opdatere GPUI-appen til { $version }?
 devices-update-all-title = { $count ->
     [one] Vil du opdatere { $count } element?
    *[other] Vil du opdatere { $count } elementer?
@@ -142,12 +147,9 @@ devices-requests-wait = { $count ->
     [one] { $count } anmodning om tilladelse venter. Efter genstarten kan du ikke besvare den fra Gasho, så besvar den i terminalen eller den officielle app.
    *[other] { $count } anmodninger om tilladelse venter. Efter genstarten kan du ikke besvare dem fra Gasho, så besvar dem i terminalen eller den officielle app.
 }
-devices-hub-switches = Skifter til { $version }, som allerede er installeret, og genstarter Gasho-serveren.
-devices-hub-installs = Installerer { $version }, tjekker, at den kan starte og åbne databasen (en kopi af den), skifter så til den og genstarter Gasho-serveren. Hvis det ikke lykkes, bliver intet ændret.
-devices-hub-drains = Før genstarten ventes der på, at igangværende kommandoer bliver færdige (f.eks. at sende til en session, starte en eller tilføje et plugin). Imens modtages der ingen nye kommandoer, og opdateringen annulleres, hvis de ikke er færdige efter 2 minutter.
-devices-hub-restart = Under genstarten (nogle få sekunder) kan du ikke oprette forbindelse til Gasho. Sessionerne kører videre på arbejdsserverne.
-devices-hub-goes-back = Hvis den nye version ikke starter korrekt (stopper inden for 1 minut), rulles der automatisk tilbage til den forrige version.
-devices-hub-reloads = Åbne sider genindlæses i den nye version, når der er forbindelse igen. En side med en usendt kladde i beskedfeltet spørger, før den genindlæses.
+devices-hub-restart = Under genstarten (nogle få sekunder) kan du ikke oprette forbindelse til Gasho. Sessionerne kører videre.
+devices-goes-back = Hvis den nye version ikke starter korrekt, rulles der automatisk tilbage til den forrige version.
+devices-app-installs = Henter opdateringen, tjekker den og genstarter så appen.
 devices-update-all-note = De opdateres oppefra og ned. Sessionerne kører videre. Hvis du forlader denne side, opdateres resten ikke.
 
 ## Why an update did not go
@@ -161,8 +163,6 @@ devices-gave-up = Opdateringen til { $version } var ikke færdig efter 10 minutt
 
 ## The dialogs that rename a device and take its registration back
 
-devices-rename-machine-note = Ændrer det navn, der vises på enhedslisten og i sidepanelet. Alle enheder viser det samme navn.
-devices-rename-note = Ændrer det navn, der vises på enhedslisten. Alle enheder viser det samme navn.
 devices-unregistering = Afregistrerer…
 devices-unregister-this-title = Vil du afregistrere denne enhed?
 devices-unregister-this-note = Det er den enhed, du bruger nu (“{ $name }”). Når du afregistrerer den, kommer du tilbage til registreringssiden, og du kan ikke bruge Gasho her, før du registrerer den igen.

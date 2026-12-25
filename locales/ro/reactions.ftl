@@ -37,7 +37,7 @@ reactions-not-found = Acest Reaction nu a fost găsit. A fost șters sau serveru
 reactions-chat-preparing = Se pregătește conversația…
 reactions-chat-failed = Nu s-a putut pregăti conversația.
 reactions-offline = { $server } este offline. Când revine, puteți continua conversația.
-reactions-intro-draft = Stabiliți în această conversație ce face și când. De exemplu, scrieți „Când o recenzie cere modificări la un PR din 4rtofl/Gasho.Epic, rulează /auto-review-triage în worktree-ul lui.”
+reactions-intro-draft = Stabiliți în această conversație ce face și când. De exemplu, scrieți „Când un PR primește o recenzie, corectează în worktree-ul lui problemele semnalate.”
 reactions-intro = În această conversație puteți modifica evenimentul, condițiile și promptul sau îl puteți pune în pauză. Rezultatul fiecărei rulări se publică aici.
 reactions-pause = Pune în pauză
 reactions-resume = Reia
@@ -51,8 +51,7 @@ reactions-delete-note = Se șterge și conversația lui.
 
 ## Its dialog
 
-reactions-new-note = Alegeți emoji-ul și numele afișate în bara laterală și în listă. După creare, stabiliți în conversația lui ce face și când.
-reactions-edit-note = Modificați emoji-ul și numele afișate în bara laterală și în listă.
+reactions-new-note = După ce îl creați, stabiliți în conversația lui ce face și când.
 reactions-emoji = Emoji pentru pictogramă
 reactions-no-emoji = Fără emoji (inițialele numelui)
 reactions-create = Creează

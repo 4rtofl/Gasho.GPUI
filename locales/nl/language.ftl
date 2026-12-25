@@ -7,7 +7,7 @@
 ## The card in 設定 › 表示
 
 language = Taal
-language-description = De taal van de schermen van Gasho. Wat er in gesprekken staat, verandert niet.
+language-description = De taal van de schermen van Gasho. Wat er in gesprekken staat, verandert niet. Deze instelling geldt alleen voor dit apparaat.
 language-search = Taal zoeken
 language-none-found = Geen talen gevonden
 language-of-os = Systeeminstelling volgen

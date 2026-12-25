@@ -47,20 +47,20 @@ app-list-unread-first = Gasho-palvelimen (gasho-hub) luettelon luku ei onnistunu
 app-list-unread-update = { $told } Päivitä GPUI-sovellus ja Gasho-palvelin uusimpaan versioon.
 app-list-unread = Luettelon luku ei onnistunut.
 
-## Over the page: a newer version of the app (src/ui/update_band.rs)
+## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
-app-update-available = { $app } { $version } on saatavilla.
-app-update-start = Päivitä ja käynnistä uudelleen
-app-update-by-hand = { $app } { $version } on saatavilla. Päivitys ei onnistu täältä, joten päivitä sovellus samalla tavalla kuin asensit sen.
-app-update-move-app = { $app } { $version } on saatavilla. Jos haluat päivittää täältä, siirrä { $app }.app Apit-kansioon ja käynnistä sovellus uudelleen.
+app-update-by-hand = Versio { $version } on saatavilla. Päivitä sovellus samalla tavalla kuin asensit sen.
+app-update-move-app = Versio { $version } on saatavilla. Jos haluat päivittää täältä, siirrä { $app }.app Apit-kansioon ja käynnistä sovellus uudelleen.
 app-update-downloading = Ladataan versiota { $version } ({ $percent }{ "\u00A0" }%)
 app-update-checking = Tarkistetaan versiota { $version }…
-app-update-ready = Versio { $version } on valmiina. Kun käynnistät sovelluksen uudelleen, lähettämättömät tekstit ja tallentamattomat tiedostomuutokset katoavat.
+app-update-ready = Versio { $version } on valmiina. Kun käynnistät sovelluksen uudelleen, lähettämättömät tekstit katoavat.
+app-update-ready-unsaved = Versio { $version } on valmiina. Kun käynnistät sovelluksen uudelleen, lähettämättömät tekstit ja tallentamattomat tiedostomuutokset katoavat.
 app-update-leave = Käynnistä uudelleen
 app-update-leaving = Käynnistetään uudelleen versiolla { $version }…
-app-update-failed = Päivitys versioon { $version } ei onnistunut. Voit jatkaa nykyisen version käyttöä. { $why }
+app-update-failed = Päivitys versioon { $version } ei onnistunut. { $why }.
 app-update-again = Yritä uudelleen
-app-update-did-not-start = Versio { $version } ei käynnistynyt, joten edellinen versio { $this } palautettiin.
+app-update-open-release = Avaa julkaisu
+app-update-did-not-start = Versio { $version } ei käynnistynyt, joten versio { $this } palautettiin.
 app-update-not-put = Sovelluksen vaihto versioon { $version } ei onnistunut, joten versio { $this } käynnistettiin uudelleen.
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
@@ -138,9 +138,6 @@ app-register-folder-in-menu = Voit lisätä tämän kansion suodatusvalikon kohd
 
 app-send-failed = Lähetys ei onnistunut
 app-not-sent = Lähetys ei onnistunut.
-app-sent-unknown-why = Lähetys ei ehkä onnistunut. { $why }
-app-sent-unknown = Yhteys Gasho-palvelimeen katkesi, joten kehote ei ehkä lähtenyt. Jos kehote saapuu Clauden työskennellessä, se näkyy keskustelussa vasta työn valmistuttua. Jos sitä ei näy, palauta se viestikenttään ja lähetä uudelleen.
-app-sent-unknown-unread = Yhteys Gasho-palvelimeen katkesi, joten kehote ei ehkä lähtenyt. Jos kehote saapuu Clauden työskennellessä, se näkyy keskustelussa vasta työn valmistuttua. Yhteyskatkon aikainen keskustelu latautuu, kun vierität ylöspäin. Jos kehotetta ei näy sielläkään, palauta se viestikenttään ja lähetä uudelleen.
 app-task-not-stopped = Pysäytys ei onnistunut.
 app-not-answered = Vastauksen lähetys ei onnistunut.
 app-cancel-failed = Peruutus ei onnistunut.
@@ -229,6 +226,7 @@ app-settings-not-kept = Asetusten tallennus ei onnistunut. { $why }
 ## Errors of gasho-hub's answers (src/hub.rs)
 
 app-hub-unauthorized = Tätä laitetta ei ole rekisteröity.
+app-hub-shuts-out = Gasho-palvelin ei salli yhteyksiä tämän laitteen verkosta. Tarkista palvelimen asetukset (GASHO_ALLOW_NETS) tai käytä https://-alkuista URL:ää.
 app-hub-too-old = Tämä gasho-hub on liian vanha. Sen protokolla on { $protocol }, ja tämä sovellus tukee versioita { $from }–{ $to }.
 app-hub-too-new = Tämä GPUI-sovellus on liian vanha. gasho-hubin protokolla on { $protocol }, ja tämä sovellus tukee versioita { $from }–{ $to }.
 app-hub-url = URL:n alussa on oltava http:// tai https://: { $url }

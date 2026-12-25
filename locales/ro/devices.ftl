@@ -12,6 +12,9 @@ devices-browsers = Browsere
 devices-add-machine = Înregistrează un server de lucru
 devices-add-browser = Înregistrează un browser
 devices-shown-once-connected = Se afișează după conectarea la serverul Gasho.
+devices-gone = Dispozitivul nu a fost găsit. Este posibil ca înregistrarea lui să fi fost anulată din alt ecran.
+devices-this-app = Această aplicație
+devices-reload = Reîncarcă lista
 devices-no-machines = Niciun server de lucru deocamdată
 devices-no-senju = Niciun Senju deocamdată
 
@@ -43,6 +46,7 @@ devices-db-failing-note = Între timp, evenimentele, notificările și acțiunil
 devices-checking = Se caută cele mai noi versiuni
 devices-update-out = { $version } este disponibilă
 devices-can-update = Se pot actualiza: { $names }
+devices-can-update-app = Se poate actualiza: { $app }
 devices-update-by-command = Se actualizează cu o comandă rulată chiar pe computerul respectiv: { $names }
 devices-machine-count = { $count ->
     [one] { $count } server de lucru
@@ -120,6 +124,7 @@ devices-update-machine-title = Actualizați gasho-daemon de pe „{ $name }” l
 devices-revert-machine-title = Reveniți la { $version } pentru gasho-daemon de pe „{ $name }”?
 devices-update-hub-title = Actualizați serverul Gasho la { $version }?
 devices-revert-hub-title = Reveniți la { $version } pentru serverul Gasho?
+devices-update-app-title = Actualizați aplicația GPUI la { $version }?
 devices-update-all-title = { $count ->
     [one] Actualizați { $count } element?
     [few] Actualizați { $count } elemente?
@@ -154,12 +159,9 @@ devices-requests-wait = { $count ->
     [few] { $count } cereri de permisiune așteaptă răspuns. După repornire nu mai puteți răspunde din Gasho, așa că răspundeți în terminal sau în aplicația oficială.
    *[other] { $count } de cereri de permisiune așteaptă răspuns. După repornire nu mai puteți răspunde din Gasho, așa că răspundeți în terminal sau în aplicația oficială.
 }
-devices-hub-switches = Trece la { $version }, care este deja instalată, și repornește serverul Gasho.
-devices-hub-installs = Instalează { $version }, verifică dacă poate porni și deschide baza de date (o copie a ei), apoi trece la ea și repornește serverul Gasho. Dacă nu reușește, nu se modifică nimic.
-devices-hub-drains = Înainte de repornire, așteaptă terminarea comenzilor în curs (trimiterea într-o sesiune, pornirea unei sesiuni, adăugarea unui plugin etc.). Între timp nu acceptă comenzi noi, iar dacă acestea nu se termină în 2 minute, anulează actualizarea.
-devices-hub-restart = În timpul repornirii (câteva secunde) nu vă puteți conecta la Gasho. Sesiunile rulează în continuare pe serverele de lucru.
-devices-hub-goes-back = Dacă versiunea nouă nu pornește corect (se oprește în mai puțin de 1 minut), se revine automat la versiunea anterioară.
-devices-hub-reloads = Paginile deschise se reîncarcă cu ecranele noi după reconectare. O pagină cu un text netrimis în caseta de mesaj întreabă înainte de reîncărcare.
+devices-hub-restart = În timpul repornirii (câteva secunde) nu vă puteți conecta la Gasho. Sesiunile rulează în continuare.
+devices-goes-back = Dacă nu pornește corect, se revine automat la versiunea anterioară.
+devices-app-installs = Descarcă actualizarea, o verifică, apoi redeschide aplicația.
 devices-update-all-note = Se actualizează de sus în jos. Sesiunile rulează în continuare. Dacă părăsiți acest ecran, elementele rămase nu se mai actualizează.
 
 ## Why an update did not go
@@ -173,8 +175,6 @@ devices-gave-up = Actualizarea la { $version } nu s-a terminat după 10 minute, 
 
 ## The dialogs that rename a device and take its registration back
 
-devices-rename-machine-note = Modifică numele afișat în lista de dispozitive și în bara laterală. Toate dispozitivele afișează același nume.
-devices-rename-note = Modifică numele afișat în lista de dispozitive. Toate dispozitivele afișează același nume.
 devices-unregistering = Se anulează…
 devices-unregister-this-title = Anulați înregistrarea acestui dispozitiv?
 devices-unregister-this-note = Este dispozitivul pe care îl folosiți acum („{ $name }”). După anulare se revine la ecranul de înregistrare și nu puteți folosi Gasho aici până nu îl înregistrați din nou.

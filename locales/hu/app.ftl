@@ -47,21 +47,21 @@ app-list-unread-first = Nem sikerült beolvasni a Gasho-szervertől (gasho-hub) 
 app-list-unread-update = { $told } Frissítse a GPUI-alkalmazást és a Gasho-szervert a legújabb verzióra.
 app-list-unread = Nem sikerült beolvasni a listát.
 
-## Over the page: a newer version of the app (src/ui/update_band.rs)
+## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
-app-update-available = Új verzió érhető el: { $app } { $version }.
-app-update-start = Frissítés és újranyitás
-app-update-by-hand = Új verzió érhető el: { $app } { $version }. Innen nem frissíthető, ezért ugyanúgy frissítse, ahogyan telepítette.
-app-update-move-app = Új verzió érhető el: { $app } { $version }. Ha innen szeretné frissíteni, helyezze át az alkalmazást ({ $app }.app) az Alkalmazások mappába, és nyissa meg újra.
+app-update-by-hand = Új verzió érhető el: { $version }. Ugyanúgy frissítse, ahogyan telepítette.
+app-update-move-app = Új verzió érhető el: { $version }. Ha innen szeretné frissíteni, helyezze át az alkalmazást ({ $app }.app) az Alkalmazások mappába, és nyissa meg újra.
 app-update-downloading = Új verzió letöltése: { $version } ({ $percent }%)
 app-update-checking = Új verzió ellenőrzése: { $version }…
-app-update-ready = Az új verzió ({ $version }) készen áll. Az alkalmazás újranyitásakor elvesznek az el nem küldött szövegek és a fájlok nem mentett módosításai.
+app-update-ready = Az új verzió ({ $version }) készen áll. Az alkalmazás újranyitásakor elvesznek az el nem küldött szövegek.
+app-update-ready-unsaved = Az új verzió ({ $version }) készen áll. Az alkalmazás újranyitásakor elvesznek az el nem küldött szövegek és a fájlok nem mentett módosításai.
 app-update-leave = Újranyitás
 app-update-leaving = Újranyitás az új verzióval ({ $version })…
-app-update-failed = Nem sikerült erre a verzióra frissíteni: { $version }. A jelenlegi verzió továbbra is használható. { $why }
+app-update-failed = Nem sikerült erre a verzióra frissíteni: { $version }. { $why }.
 app-update-again = Újra
-app-update-did-not-start = Az új verzió ({ $version }) nem indult el, ezért az alkalmazás visszaállt az előző verzióra ({ $this }).
-app-update-not-put = Nem sikerült lecserélni az alkalmazást az új verzióra ({ $version }), ezért a korábbi verzió ({ $this }) nyílt meg újra.
+app-update-open-release = Kiadás megnyitása
+app-update-did-not-start = Az új verzió ({ $version }) nem indult el, ezért az alkalmazás visszaállt az előzőre ({ $this }).
+app-update-not-put = Nem sikerült az alkalmazást az új verzióra ({ $version }) cserélni, ezért a korábbi ({ $this }) nyílt meg újra.
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
 
@@ -138,9 +138,6 @@ app-register-folder-in-menu = Ezt a mappát a szűrőmenü „Adattárak kezelé
 
 app-send-failed = Nem sikerült elküldeni
 app-not-sent = Nem sikerült elküldeni.
-app-sent-unknown-why = Nem tudni, elment-e az üzenet. { $why }
-app-sent-unknown = Megszakadt a kapcsolat a Gasho-szerverrel, ezért lehet, hogy az utasítás nem ment el. A Claude munkája közben érkező utasítás csak a munka végeztével jelenik meg a beszélgetésben. Ha nem jelenik meg, tegye vissza az üzenetmezőbe, és küldje el újra.
-app-sent-unknown-unread = Megszakadt a kapcsolat a Gasho-szerverrel, ezért lehet, hogy az utasítás nem ment el. A Claude munkája közben érkező utasítás csak a munka végeztével jelenik meg a beszélgetésben. A kapcsolat kiesése alatt történtek betöltéséhez görgessen fel. Ha ott sincs, tegye vissza az üzenetmezőbe, és küldje el újra.
 app-task-not-stopped = Nem sikerült leállítani.
 app-not-answered = Nem sikerült elküldeni a választ.
 app-cancel-failed = Nem sikerült visszavonni.
@@ -220,6 +217,7 @@ app-settings-not-kept = Nem sikerült menteni a beállításokat. { $why }
 ## Errors of gasho-hub's answers (src/hub.rs)
 
 app-hub-unauthorized = Ez az eszköz nincs regisztrálva.
+app-hub-shuts-out = A Gasho-szerver nem engedélyezi a csatlakozást ennek az eszköznek a hálózatáról. Ellenőrizze a szerver beállításait (GASHO_ALLOW_NETS), vagy használjon https:// kezdetű URL-címet.
 app-hub-too-old = Ez a gasho-hub túl régi. A protokollja: { $protocol }, ez az alkalmazás pedig ezeket támogatja: { $from }–{ $to }.
 app-hub-too-new = Ez a GPUI-alkalmazás túl régi. A gasho-hub protokollja: { $protocol }, ez az alkalmazás pedig ezeket támogatja: { $from }–{ $to }.
 app-hub-url = Az URL elején http:// vagy https:// álljon: { $url }

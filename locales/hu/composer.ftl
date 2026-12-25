@@ -8,20 +8,16 @@
 
 composer-model-default-on = Alap ({ $model })
 composer-model-default-note = A Claude Code alapértelmezett (ajánlott) modellje
-composer-model-default-note-checked = A Claude Code alapértelmezett (ajánlott) modellje (ellenőrizve: { $ago })
 composer-model-opus-note = Összetett munkához és mindennapi feladatokhoz
 composer-model-fable-note = A legnehezebb problémákhoz
 composer-model-sonnet-note = Hatékony az egyszerű feladatokhoz
 composer-model-haiku-note = A leggyorsabb válaszok rövid kérdésekre
 composer-model-now = Jelenlegi modell
-composer-model-now-note = Ezt a modellt használja most a munkamenet
 composer-model-api-note = Az API-kapcsolat modellje (nem váltható)
 
 ## Other models, the effort level and the tools, over their buttons (src/ui/pickers.rs)
 
 composer-model-others = További modellek
-composer-now = Jelenlegi
-composer-tool-on-now = Bekapcsolva
 composer-switches-on-send = Küldéskor vált
 composer-switches-on-send-to = Küldéskor erre vált: { $names }
 composer-effort-low = A sebességet helyezi előtérbe
@@ -32,8 +28,6 @@ composer-effort-max = A lehető legalaposabban gondolkodik
 composer-effort-and-ultracode = Effort és Ultracode
 composer-tools-heading = Funkciók
 composer-tools-both = Ultracode és Fast
-composer-ultracode-note = Minden feladathoz több ügynököt használ (csak ebben a munkamenetben)
-composer-fast-note = Gyorsabb kimenet (csak ebben a munkamenetben, használati kreditet fogyaszt)
 
 ## The message box
 
@@ -55,17 +49,15 @@ composer-hint-send = { $keys }: küldés
 composer-hint-run = { $keys }: a shellparancs futtatása
 composer-hint-break = { $keys }: új sor
 composer-hint-not-started-here = Ez a munkamenet nem a Gashóból indult, ezért nem küldhet neki üzenetet
-composer-not-sent = Nem sikerült elküldeni. A szöveg visszakerült az üzenetmezőbe.
-composer-too-long = Túl hosszú az üzenet
+composer-too-long = Túl hosszú az üzenet. Legfeljebb 20{ "\u00A0" }000 karakter lehet.
 composer-waiting-to-send = { $count ->
     [one] { $count } üzenet várakozik. A munka végeztével megy el.
    *[other] { $count } üzenet várakozik. A munka végeztével sorban mennek el.
 }
-composer-question-not-arrived = Ez a kérdés nem jutott el a Gashóhoz, ezért a terminálban vagy a hivatalos alkalmazásban válaszoljon rá. (Ez akkor fordul elő, ha a válasz előtt a gasho-daemon újraindul vagy a kérdés időkorlátja lejár, illetve ha a munkamenet egy frissítés előtt indult.)
-composer-waiting-elsewhere = Önre vár. Válaszoljon a terminálban vagy a hivatalos alkalmazásban.
+composer-waiting-elsewhere = Erre nem lehet a Gashóból válaszolni. Válaszoljon a terminálban vagy a hivatalos alkalmazásban.
+composer-unsent = Megszakadt a kapcsolat, ezért lehet, hogy az utolsó utasítás nem érkezett meg.
 composer-unsent-put-back = Vissza az üzenetmezőbe
 composer-unsent-put-back-of = Vissza az üzenetmezőbe (még { $count })
-composer-unsent-dismiss = Bezárás
 
 ## Attachments (src/attachment.rs)
 
@@ -92,6 +84,7 @@ composer-waiting-sending = Küldés…
 composer-waiting-until-done = A munka végeztével megy el
 composer-waiting-until-done-turn = A munka végeztével megy el · { $turn }. forduló lesz
 composer-waiting-for-step = A jelenlegi lépés után érkezik meg · nem vonható vissza
+composer-waiting-until-step = A jelenlegi lépés után érkezik meg
 composer-waiting-for-answer = Akkor érkezik meg, ha válaszol a kérésre
 composer-waiting-to-join = Az előző utasítás munkájához csatlakozik
 
@@ -100,6 +93,7 @@ composer-waiting-to-join = Az előző utasítás munkájához csatlakozik
 composer-schedule = Üzenet ütemezése
 composer-schedule-at = { $date } { $hour }:{ $minute }
 composer-schedule-sends = Küldés: { $time }
+composer-schedule-sends-note = Küldés: { $time }, akkor is, ha a Gasho be van zárva.
 composer-schedule-failed = Nem sikerült az ütemezett küldés: { $time }
 composer-schedule-change = Módosítás
 composer-schedule-cancel = Visszavonás
@@ -110,7 +104,6 @@ composer-schedule-not-kept = Nem sikerült ütemezni.
 composer-schedule-not-canceled = Nem sikerült visszavonni.
 composer-schedule-heading = Üzenet ütemezése
 composer-schedule-edit-heading = A küldés időpontjának módosítása
-composer-schedule-note = A gasho-daemon a választott időpontban küldi el ennek a munkamenetnek, akkor is, ha a Gasho be van zárva.
 composer-schedule-time = Időpont
 composer-schedule-pick-later = Múltbeli időpont nem választható.
 composer-schedule-confirm = Megerősítés

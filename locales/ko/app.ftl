@@ -47,20 +47,20 @@ app-list-unread-first = Gasho 서버(gasho-hub)에서 받은 목록을 읽지 �
 app-list-unread-update = { $told } GPUI 앱과 Gasho 서버를 최신 버전으로 업데이트하세요.
 app-list-unread = 목록을 읽지 못했습니다.
 
-## Over the page: a newer version of the app (src/ui/update_band.rs)
+## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
-app-update-available = { $app } { $version } 버전이 나왔습니다.
-app-update-start = 업데이트 후 다시 열기
-app-update-by-hand = { $app } { $version } 버전이 나왔습니다. 여기서는 업데이트할 수 없으므로 설치할 때와 같은 방법으로 업데이트하세요.
-app-update-move-app = { $app } { $version } 버전이 나왔습니다. { $app }.app을 ‘응용 프로그램’ 폴더로 옮긴 뒤 다시 열면 여기서 업데이트할 수 있습니다.
+app-update-by-hand = { $version } 버전이 나왔습니다. 설치할 때와 같은 방법으로 업데이트하세요.
+app-update-move-app = { $version } 버전이 나왔습니다. { $app }.app을 ‘응용 프로그램’ 폴더로 옮긴 뒤 다시 열면 여기서 업데이트할 수 있습니다.
 app-update-downloading = { $version } 버전 다운로드 중({ $percent }%)
 app-update-checking = { $version } 버전 확인 중…
-app-update-ready = { $version } 버전이 준비되었습니다. 앱을 다시 열면 아직 보내지 않은 글과 저장하지 않은 파일 변경 사항이 사라집니다.
+app-update-ready = { $version } 버전이 준비되었습니다. 앱을 다시 열면 아직 보내지 않은 글이 사라집니다.
+app-update-ready-unsaved = { $version } 버전이 준비되었습니다. 앱을 다시 열면 아직 보내지 않은 글과 저장하지 않은 파일 변경 사항이 사라집니다.
 app-update-leave = 다시 열기
 app-update-leaving = { $version } 버전으로 다시 여는 중…
-app-update-failed = { $version } 버전으로 업데이트하지 못했습니다. 현재 버전을 계속 사용할 수 있습니다. { $why }
+app-update-failed = { $version } 버전으로 업데이트하지 못했습니다. { $why }.
 app-update-again = 다시 시도
-app-update-did-not-start = { $version } 버전이 시작되지 않아 이전 버전({ $this })으로 되돌렸습니다.
+app-update-open-release = 릴리스 열기
+app-update-did-not-start = { $version } 버전이 시작되지 않아 { $this } 버전으로 되돌렸습니다.
 app-update-not-put = { $version } 버전으로 교체하지 못해 { $this } 버전 그대로 다시 열었습니다.
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
@@ -138,9 +138,6 @@ app-register-folder-in-menu = 필터 메뉴의 ‘저장소 추가 또는 제거
 
 app-send-failed = 보내지 못했습니다
 app-not-sent = 보내지 못했습니다.
-app-sent-unknown-why = 전송되었는지 알 수 없습니다. { $why }
-app-sent-unknown = Gasho 서버와의 연결이 끊어져 프롬프트가 전송되었는지 알 수 없습니다. Claude가 작업하는 동안 도착한 프롬프트는 작업이 끝난 뒤 대화에 표시됩니다. 표시되지 않으면 입력창으로 되돌려 다시 보내세요.
-app-sent-unknown-unread = Gasho 서버와의 연결이 끊어져 프롬프트가 전송되었는지 알 수 없습니다. Claude가 작업하는 동안 도착한 프롬프트는 작업이 끝난 뒤 대화에 표시됩니다. 연결이 끊긴 동안 진행된 대화는 위로 스크롤하면 불러옵니다. 거기에도 없으면 입력창으로 되돌려 다시 보내세요.
 app-task-not-stopped = 중지하지 못했습니다.
 app-not-answered = 답변을 보내지 못했습니다.
 app-cancel-failed = 취소하지 못했습니다.
@@ -220,6 +217,7 @@ app-settings-not-kept = 설정을 저장하지 못했습니다. { $why }
 ## Errors of gasho-hub's answers (src/hub.rs)
 
 app-hub-unauthorized = 이 기기는 등록되어 있지 않습니다.
+app-hub-shuts-out = Gasho 서버가 이 기기의 네트워크에서 들어오는 연결을 허용하지 않습니다. 서버 설정(GASHO_ALLOW_NETS)을 확인하거나 https:// URL을 사용하세요.
 app-hub-too-old = 연결한 gasho-hub가 너무 오래되었습니다. gasho-hub의 프로토콜은 { $protocol }이고, 이 앱이 지원하는 범위는 { $from }~{ $to }입니다.
 app-hub-too-new = 이 GPUI 앱이 너무 오래되었습니다. gasho-hub의 프로토콜은 { $protocol }이고, 이 앱이 지원하는 범위는 { $from }~{ $to }입니다.
 app-hub-url = URL은 http:// 또는 https://로 시작해야 합니다: { $url }

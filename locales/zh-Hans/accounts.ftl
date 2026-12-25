@@ -7,8 +7,6 @@
 ## The list (src/ui/accounts.rs, src/ui/accounts/unified.rs)
 
 accounts-title = 账号
-accounts-note = 每台工作服务器上的 Claude Code、Codex、Antigravity 和 API 连接账号。
-accounts-note-two-agents = 每台工作服务器上的 Claude Code 和 Codex 账号。
 accounts-no-machines = 还没有工作服务器。
 accounts-awaiting-machines = 正在等待工作服务器列表…
 accounts-no-agents = 未找到 Claude Code 或 Codex。

@@ -64,7 +64,7 @@ dialogs-repo-unregister-failed = Kunne ikke fjerne repositoryet.
 
 ## Naming a worktree, and several at once
 
-dialogs-worktree-name-note = Sidepanelet viser dette navn i stedet for branchen på alle enheder. Ryd navnet for at vise branchen igen.
+dialogs-worktree-name-note = Ryd navnet for at vise branchen igen.
 dialogs-worktree-name-clear = Ryd navn
 dialogs-worktree-names-title = { $count ->
     [one] Omdøb { $count } worktree

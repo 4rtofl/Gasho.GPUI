@@ -58,7 +58,7 @@ dialogs-repo-unregister-failed = Nem sikerült eltávolítani az adattárat.
 
 ## Naming a worktree, and several at once
 
-dialogs-worktree-name-note = Az oldalsáv minden eszközön ezt a nevet mutatja az ág helyett. Ha törli a nevet, ismét az ág látszik.
+dialogs-worktree-name-note = Ha törli a nevet, ismét az ág neve látszik.
 dialogs-worktree-name-clear = Név törlése
 dialogs-worktree-names-title = { $count } worktree átnevezése
 dialogs-worktree-names-note = A keresett szöveget mindenhol lecseréli a jelenlegi nevekben (ha nincs név, az ág nevében).

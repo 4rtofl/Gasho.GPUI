@@ -9,7 +9,6 @@
 settings-title = Ustawienia
 settings-none-found = Brak pasujących ustawień.
 settings-agents-heading = Domyślne dla nowych sesji
-settings-every-device = Wspólne dla wszystkich urządzeń
 
 ## 一般
 
@@ -19,7 +18,7 @@ settings-general-value-off = Wysyłanie Ctrl+Enter: wyłączone
 settings-general-words = wysyłaj klawiszami Ctrl+Enter wysyłanie nowy wiersz podział wiersza Return
 
 settings-ctrl-enter-send = Wysyłaj klawiszami Ctrl+Enter
-settings-ctrl-enter-send-description = Gdy włączone, Enter zaczyna nowy wiersz w polu wiadomości, a Ctrl+Enter (w macOS ⌘+Enter) wysyła. Gdy wyłączone, Enter wysyła, a Shift+Enter zaczyna nowy wiersz.
+settings-ctrl-enter-send-description = Gdy włączone, Enter zaczyna nowy wiersz w polu wiadomości, a Ctrl+Enter (w macOS ⌘+Enter) wysyła. Gdy wyłączone, Enter wysyła, a Shift+Enter zaczyna nowy wiersz. To ustawienie dotyczy tylko tego urządzenia.
 settings-ctrl-enter-send-not-saved = Nie udało się zapisać sposobu wysyłania. { $error }
 
 ## 表示
@@ -27,10 +26,16 @@ settings-ctrl-enter-send-not-saved = Nie udało się zapisać sposobu wysyłania
 settings-display = Wyświetlanie
 settings-display-value = Tekst rozmowy: { $size }px
 settings-display-words = rozmiar tekstu rozmowy wielkość liter czcionka przykład przywróć domyślny
-settings-this-device = Tylko to urządzenie
+
+settings-theme = Motyw
+settings-theme-description = Kolory całego ekranu. Dopóki nie wybierzesz motywu, używane są kolory włączonej wtyczki z motywem. To ustawienie dotyczy tylko tego urządzenia.
+settings-theme-gasho = Gasho (domyślny)
+settings-theme-not-saved = Nie udało się zapisać motywu. { $error }
+settings-theme-plugin-note = Motyw możesz wybrać w ustawieniach, w sekcji „Wyświetlanie”.
+settings-theme-words = motyw schemat kolorów kolory
 
 settings-text-size = Rozmiar tekstu rozmowy
-settings-text-size-description = Tekst rozmowy na ekranie sesji. Tekst w polu wiadomości pozostaje bez zmian.
+settings-text-size-description = Tekst rozmowy na ekranie sesji. Tekst w polu wiadomości pozostaje bez zmian. To ustawienie dotyczy tylko tego urządzenia.
 settings-text-size-standard = { " " }(domyślny)
 settings-text-size-reset = Przywróć domyślny
 settings-text-size-smaller = Mniejszy
@@ -42,6 +47,10 @@ settings-sample-request = Czasem nie da się kliknąć przycisku logowania. Znaj
 settings-sample-cause = Przyczyną był warunek wyłączający przycisk. Adres e-mail ze **spacjami** na początku lub na końcu był uznawany za nieprawidłowy.
 settings-sample-trimmed = Spacje na początku i na końcu adresu są teraz usuwane przed sprawdzeniem
 settings-sample-tested = Dodano test `LoginForm`
+
+## The 「i」 beside a title (src/ui/info_tip.rs), of the other screens too
+
+settings-about = Opis: { $title }
 
 ## 通知
 
@@ -56,13 +65,13 @@ settings-notifications-off = Wyłączone
 settings-notifications-words = dzwonek powiadomienia systemowe powiadamiaj na tym urządzeniu powiadomienia na stronie głównej ukończono czeka na Ciebie gotowość na prompt błąd
 
 settings-notify = Powiadamiaj na tym urządzeniu
-settings-notify-description = Gdy Gasho działa, powiadomienia systemowe pokazują tylko nazwę sesji i rodzaj powiadomienia, nigdy treść rozmowy. To urządzenie nie dostaje powiadomień, gdy Gasho jest na pierwszym planie.
+settings-notify-description = Gdy Gasho działa, powiadomienia systemowe pokazują tylko nazwę sesji i rodzaj powiadomienia, nigdy treść rozmowy. To urządzenie nie dostaje powiadomień, gdy Gasho jest na pierwszym planie. To ustawienie dotyczy tylko tego urządzenia.
 settings-notify-choose = Włącz, aby wybrać, o czym chcesz dostawać powiadomienia.
 settings-notify-not-saved = Nie udało się zapisać ustawień powiadomień. { $error }
 settings-notify-not-shown = Nie udało się pokazać powiadomienia na tym urządzeniu: { $why }
 
 settings-home-notify = Powiadomienia na stronie głównej
-settings-home-notify-description = Rodzaje widoczne na liście na stronie głównej, w liczbie obok „Strona główna” oraz przy dzwonkach na pasku bocznym i na kartach. Wspólne dla wszystkich urządzeń. Powiadomienia wyłączonych rodzajów też są przechowywane. O tym, które docierają na to urządzenie, decyduje „Powiadamiaj na tym urządzeniu”.
+settings-home-notify-description = Rodzaje widoczne na liście na stronie głównej, w liczbie obok „Strona główna” oraz przy dzwonkach na pasku bocznym i na kartach. Powiadomienia wyłączonych rodzajów też są przechowywane. O tym, które docierają na to urządzenie, decyduje „Powiadamiaj na tym urządzeniu”. Wspólne dla wszystkich urządzeń.
 
 settings-notify-done = Ukończono
 settings-notify-done-note = Gdy agent skończy odpowiadać
@@ -82,13 +91,13 @@ settings-agent-words = domyślny agent model Effort
 settings-qwen-words = domyślny agent model Effort bez myślenia
 
 settings-default-agent = Ustaw jako domyślnego agenta
-settings-default-agent-claude = „+” uruchamia Claude Code. Ta opcja wyłącza się, gdy ustawisz innego domyślnego agenta.
-settings-default-agent-other = „+” uruchamia { $agent }, a na serwerze roboczym, na którym nie można używać { $agent }, uruchamia Claude Code. Wyłącz tę opcję, aby wrócić do Claude Code.
+settings-default-agent-claude = „+” uruchamia Claude Code. Ta opcja wyłącza się, gdy ustawisz innego domyślnego agenta. Wspólne dla wszystkich urządzeń.
+settings-default-agent-other = „+” uruchamia { $agent }, a na serwerze roboczym, na którym nie można używać { $agent }, uruchamia Claude Code. Wyłącz tę opcję, aby wrócić do Claude Code. Wspólne dla wszystkich urządzeń.
 
-settings-claude-model-description = Model dla nowych sesji Claude Code, uruchamianych z ekranu, przez wtyczkę lub poleceniem gasho-daemon session launch. Po uruchomieniu sesji można przełączyć jej model w polu wiadomości. Nie dotyczy ponownego otwierania ani forków sesji.
-settings-claude-effort-description = Effort dla nowych sesji Claude Code. Jeśli model go nie ma, sesja uruchomi się z najbliższym dostępnym. Nie dotyczy ponownego otwierania ani forków sesji.
-settings-agent-model-description = Model i Effort dla nowych sesji { $agent }, uruchamianych z ekranu, przez wtyczkę lub poleceniem gasho-daemon session launch. Jeśli { $agent } na serwerze roboczym nie ma któregoś z nich, sesja uruchomi się bez niego, a na ekranie pojawi się informacja o tym. Nie dotyczy ponownego otwierania ani forków sesji.
-settings-agent-model-description-near = Model i Effort dla nowych sesji { $agent }, uruchamianych z ekranu, przez wtyczkę lub poleceniem gasho-daemon session launch. Jeśli { $agent } na serwerze roboczym nie ma tego modelu, sesja uruchomi się bez niego. Jeśli model nie ma wybranego Effort, zostanie użyty najbliższy. W obu przypadkach na ekranie pojawi się informacja o tym. Nie dotyczy ponownego otwierania ani forków sesji.
+settings-claude-model-description = Model dla nowych sesji Claude Code, uruchamianych z ekranu, przez wtyczkę lub poleceniem gasho-daemon session launch. Po uruchomieniu sesji można przełączyć jej model w polu wiadomości. Nie dotyczy ponownego otwierania ani forków sesji. Wspólne dla wszystkich urządzeń.
+settings-claude-effort-description = Effort dla nowych sesji Claude Code. Jeśli model go nie ma, sesja uruchomi się z najbliższym dostępnym. Nie dotyczy ponownego otwierania ani forków sesji. Wspólne dla wszystkich urządzeń.
+settings-agent-model-description = Model i Effort dla nowych sesji { $agent }, uruchamianych z ekranu, przez wtyczkę lub poleceniem gasho-daemon session launch. Jeśli { $agent } na serwerze roboczym nie ma któregoś z nich, sesja uruchomi się bez niego, a na ekranie pojawi się informacja o tym. Nie dotyczy ponownego otwierania ani forków sesji. Wspólne dla wszystkich urządzeń.
+settings-agent-model-description-near = Model i Effort dla nowych sesji { $agent }, uruchamianych z ekranu, przez wtyczkę lub poleceniem gasho-daemon session launch. Jeśli { $agent } na serwerze roboczym nie ma tego modelu, sesja uruchomi się bez niego. Jeśli model nie ma wybranego Effort, zostanie użyty najbliższy. W obu przypadkach na ekranie pojawi się informacja o tym. Nie dotyczy ponownego otwierania ani forków sesji. Wspólne dla wszystkich urządzeń.
 
 settings-model-own = Jak ustawiono w { $agent } na serwerze roboczym
 settings-model-not-listed = Nie ma na liście
@@ -129,8 +138,9 @@ settings-sidebar-value-items = { $count ->
    *[other] { $count } pozycji · ukryte: { $hidden }
 }
 settings-sidebar-words = nagłówki worktree własne statusy pozycje paska bocznego zmień kolejność więcej narzędzi przywróć pierwotną kolejność
+
 settings-item-look = Wygląd pozycji paska bocznego
-settings-item-look-description = Jak wyglądają pozycje u góry paska bocznego, od „Strona główna” do „Ustawienia”.
+settings-item-look-description = Jak wyglądają pozycje u góry paska bocznego, od „Strona główna” do „Ustawienia”. To ustawienie dotyczy tylko tego urządzenia.
 settings-item-look-names = Z nazwami
 settings-item-look-standard = (domyślnie)
 settings-item-look-tiles = Same ikony
@@ -138,7 +148,7 @@ settings-item-look-not-saved = Nie udało się zapisać wyglądu pozycji paska b
 settings-item-look-words = wygląd pozycji paska bocznego z nazwami same ikony kafelki
 
 settings-items = Pozycje paska bocznego
-settings-items-description = Przeciągnij lub użyj ↑↓, aby zmienić kolejność. Wyłącz pozycję dodaną przez wtyczkę, aby ukryć ją na pasku bocznym. Nadal będzie dostępna w „Więcej narzędzi”, nad pozycją „Ustawienia”.
+settings-items-description = Przeciągnij lub użyj ↑↓, aby zmienić kolejność. Wyłącz pozycję dodaną przez wtyczkę, aby ukryć ją na pasku bocznym. Nadal będzie dostępna w „Więcej narzędzi”, nad pozycją „Ustawienia”. Wspólne dla wszystkich urządzeń.
 settings-items-reset = Przywróć pierwotną kolejność
 settings-items-drag = Przeciągnij, aby zmienić kolejność
 settings-items-show = Pokaż na pasku bocznym: { $item }
@@ -156,14 +166,13 @@ settings-items-more-empty = Pojawia się tylko wtedy, gdy są ukryte pozycje
 settings-items-last = Zawsze na końcu
 
 settings-headings = Nagłówki worktree
-settings-headings-description = Nagłówki używane, gdy worktree na pasku bocznym są pogrupowane według opcji „Własne statusy”. Wspólne dla wszystkich urządzeń.
+settings-headings-description = Nagłówki używane, gdy worktree na pasku bocznym są pogrupowane według opcji „Własne statusy”. Aby zobaczyć je w tej kolejności, otwórz menu ▤ listy worktree na pasku bocznym i wybierz grupowanie „Własne statusy”. Przeciągnij worktree na nagłówek, aby go tam umieścić. Worktree bez przypisanego nagłówka oraz te, których nagłówek usunięto, są na końcu, pod nagłówkiem „Inne”. Nagłówki i przypisane do nich worktree są wspólne dla wszystkich urządzeń.
 settings-headings-count = { $count ->
     [one] { $count } nagłówek
     [few] { $count } nagłówki
     [many] { $count } nagłówków
    *[other] { $count } nagłówków
 }
-settings-headings-help = Aby zobaczyć nagłówki w tej kolejności, otwórz menu ▤ listy worktree na pasku bocznym i wybierz grupowanie „Własne statusy”. Przeciągnij worktree na nagłówek, aby go tam umieścić. Worktree bez przypisanego nagłówka oraz te, których nagłówek usunięto, są na końcu, pod nagłówkiem „Inne”. Nagłówki i przypisane do nich worktree są wspólne dla wszystkich urządzeń.
 settings-headings-none = Nie ma jeszcze nagłówków. Wszystkie worktree są pod nagłówkiem „Inne”.
 settings-headings-add = Dodaj nagłówek
 settings-headings-delete = Usuń
@@ -175,13 +184,11 @@ settings-move-down = Przenieś w dół
 
 settings-plugins = Wtyczki
 settings-plugins-words = ustawienia wtyczek
-settings-plugin-description = Ustawienia wtyczki.
 
 ## バージョン
 
 settings-versions = Wersje
 settings-versions-words = wersje gasho-hub gasho-daemon gasho-gpui API wtyczek kopiuj aktualizacja
-settings-versions-description = Działające teraz wersje Gasho. Gdy zgłaszasz problem, skopiuj je wszystkie i wklej.
 settings-versions-hub = Serwer Gasho (gasho-hub)
 settings-versions-build = Kompilacja aplikacji
 settings-versions-plugin-api = API wtyczek

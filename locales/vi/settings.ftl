@@ -9,7 +9,6 @@
 settings-title = Cài đặt
 settings-none-found = Không có cài đặt nào khớp.
 settings-agents-heading = Mặc định cho phiên mới
-settings-every-device = Giống nhau trên mọi thiết bị
 
 ## 一般
 
@@ -19,7 +18,7 @@ settings-general-value-off = Gửi bằng Ctrl+Enter: Tắt
 settings-general-words = gửi bằng Ctrl+Enter xuống dòng dòng mới Return
 
 settings-ctrl-enter-send = Gửi bằng Ctrl+Enter
-settings-ctrl-enter-send-description = Khi bật, Enter xuống dòng trong ô nhập, còn Ctrl+Enter (⌘+Enter trên macOS) sẽ gửi. Khi tắt, Enter sẽ gửi, còn Shift+Enter xuống dòng.
+settings-ctrl-enter-send-description = Khi bật, Enter xuống dòng trong ô nhập, còn Ctrl+Enter (⌘+Enter trên macOS) sẽ gửi. Khi tắt, Enter sẽ gửi, còn Shift+Enter xuống dòng. Chỉ áp dụng trên thiết bị này.
 settings-ctrl-enter-send-not-saved = Không thể lưu cách gửi tin nhắn. { $error }
 
 ## 表示
@@ -27,10 +26,16 @@ settings-ctrl-enter-send-not-saved = Không thể lưu cách gửi tin nhắn. {
 settings-display = Hiển thị
 settings-display-value = Chữ trò chuyện { $size }px
 settings-display-words = cỡ chữ cuộc trò chuyện phông chữ mẫu đặt lại về mặc định
-settings-this-device = Chỉ thiết bị này
+
+settings-theme = Chủ đề
+settings-theme-description = Màu sắc của toàn bộ màn hình. Khi bạn chưa chọn chủ đề, màu sắc sẽ theo plugin chủ đề đang bật. Chỉ áp dụng trên thiết bị này.
+settings-theme-gasho = Gasho (mặc định)
+settings-theme-not-saved = Không thể lưu chủ đề. { $error }
+settings-theme-plugin-note = Bạn có thể chọn chủ đề trong “Cài đặt”, ở mục “Hiển thị”.
+settings-theme-words = chủ đề bảng màu phối màu màu sắc
 
 settings-text-size = Cỡ chữ cuộc trò chuyện
-settings-text-size-description = Chữ của cuộc trò chuyện trên màn hình phiên. Chữ trong ô nhập không thay đổi.
+settings-text-size-description = Chữ của cuộc trò chuyện trên màn hình phiên. Chữ trong ô nhập không thay đổi. Chỉ áp dụng trên thiết bị này.
 settings-text-size-standard = { " " }(mặc định)
 settings-text-size-reset = Đặt lại về mặc định
 settings-text-size-smaller = Nhỏ hơn
@@ -43,6 +48,10 @@ settings-sample-cause = Nguyên nhân là điều kiện vô hiệu hóa nút. �
 settings-sample-trimmed = Dấu cách ở đầu và cuối địa chỉ nay được loại bỏ trước khi kiểm tra
 settings-sample-tested = Đã thêm một bài kiểm thử cho `LoginForm`
 
+## The 「i」 beside a title (src/ui/info_tip.rs), of the other screens too
+
+settings-about = Thông tin về “{ $title }”
+
 ## 通知
 
 settings-notifications = Thông báo
@@ -51,13 +60,13 @@ settings-notifications-off = Tắt
 settings-notifications-words = chuông thông báo trên máy tính thông báo trên thiết bị này thông báo trên trang chủ xong chờ bạn sẵn sàng nhận prompt lỗi
 
 settings-notify = Thông báo trên thiết bị này
-settings-notify-description = Khi Gasho đang chạy, thông báo của hệ thống chỉ hiển thị tên phiên và loại thông báo, không hiển thị nội dung cuộc trò chuyện. Thiết bị này không nhận thông báo khi Gasho đang ở phía trước.
+settings-notify-description = Khi Gasho đang chạy, thông báo của hệ thống chỉ hiển thị tên phiên và loại thông báo, không hiển thị nội dung cuộc trò chuyện. Thiết bị này không nhận thông báo khi Gasho đang ở phía trước. Chỉ áp dụng trên thiết bị này.
 settings-notify-choose = Bật để chọn những loại bạn muốn được thông báo.
 settings-notify-not-saved = Không thể lưu cài đặt thông báo. { $error }
 settings-notify-not-shown = Không thể hiện thông báo trên thiết bị này: { $why }
 
 settings-home-notify = Thông báo trên Trang chủ
-settings-home-notify-description = Các loại hiển thị trong danh sách trên Trang chủ, trong con số bên cạnh “Trang chủ” và trên biểu tượng chuông trong thanh bên và các tab. Giống nhau trên mọi thiết bị. Thông báo thuộc loại bạn tắt vẫn được giữ lại. “Thông báo trên thiết bị này” quyết định loại nào được gửi đến thiết bị này.
+settings-home-notify-description = Các loại hiển thị trong danh sách trên Trang chủ, trong con số bên cạnh “Trang chủ” và trên biểu tượng chuông trong thanh bên và các tab. Thông báo thuộc loại bạn tắt vẫn được giữ lại. “Thông báo trên thiết bị này” quyết định loại nào được gửi đến thiết bị này. Giống nhau trên mọi thiết bị.
 
 settings-notify-done = Xong
 settings-notify-done-note = Khi agent phản hồi xong
@@ -77,13 +86,13 @@ settings-agent-words = agent mặc định mô hình Effort
 settings-qwen-words = agent mặc định mô hình Effort không suy nghĩ
 
 settings-default-agent = Đặt làm agent mặc định
-settings-default-agent-claude = “+” sẽ khởi chạy Claude Code. Mục này tự tắt khi bạn đặt agent khác làm mặc định.
-settings-default-agent-other = “+” sẽ khởi chạy { $agent }, hoặc Claude Code trên máy chủ làm việc không dùng được { $agent }. Tắt mục này để trở lại Claude Code.
+settings-default-agent-claude = “+” sẽ khởi chạy Claude Code. Mục này tự tắt khi bạn đặt agent khác làm mặc định. Giống nhau trên mọi thiết bị.
+settings-default-agent-other = “+” sẽ khởi chạy { $agent }, hoặc Claude Code trên máy chủ làm việc không dùng được { $agent }. Tắt mục này để trở lại Claude Code. Giống nhau trên mọi thiết bị.
 
-settings-claude-model-description = Mô hình cho các phiên Claude Code mới, dù bắt đầu từ màn hình, từ plugin hay bằng gasho-daemon session launch. Sau khi phiên bắt đầu, bạn có thể chuyển mô hình của phiên đó ở ô nhập. Không áp dụng khi mở lại hoặc fork phiên.
-settings-claude-effort-description = Effort cho các phiên Claude Code mới. Nếu mô hình không có mức này, phiên sẽ bắt đầu với mức gần nhất mà mô hình có. Không áp dụng khi mở lại hoặc fork phiên.
-settings-agent-model-description = Mô hình và Effort cho các phiên { $agent } mới, dù bắt đầu từ màn hình, từ plugin hay bằng gasho-daemon session launch. Nếu { $agent } trên máy chủ làm việc không có mô hình hoặc Effort đó, phiên sẽ bắt đầu mà không dùng mục đó và cho biết điều này trên màn hình. Không áp dụng khi mở lại hoặc fork phiên.
-settings-agent-model-description-near = Mô hình và Effort cho các phiên { $agent } mới, dù bắt đầu từ màn hình, từ plugin hay bằng gasho-daemon session launch. Nếu { $agent } trên máy chủ làm việc không có mô hình đó, phiên sẽ bắt đầu mà không dùng mô hình đó. Nếu mô hình không có Effort đó, mức gần nhất sẽ được dùng. Cả hai trường hợp đều được cho biết trên màn hình. Không áp dụng khi mở lại hoặc fork phiên.
+settings-claude-model-description = Mô hình cho các phiên Claude Code mới, dù bắt đầu từ màn hình, từ plugin hay bằng gasho-daemon session launch. Sau khi phiên bắt đầu, bạn có thể chuyển mô hình của phiên đó ở ô nhập. Không áp dụng khi mở lại hoặc fork phiên. Giống nhau trên mọi thiết bị.
+settings-claude-effort-description = Effort cho các phiên Claude Code mới. Nếu mô hình không có mức này, phiên sẽ bắt đầu với mức gần nhất mà mô hình có. Không áp dụng khi mở lại hoặc fork phiên. Giống nhau trên mọi thiết bị.
+settings-agent-model-description = Mô hình và Effort cho các phiên { $agent } mới, dù bắt đầu từ màn hình, từ plugin hay bằng gasho-daemon session launch. Nếu { $agent } trên máy chủ làm việc không có mô hình hoặc Effort đó, phiên sẽ bắt đầu mà không dùng mục đó và cho biết điều này trên màn hình. Không áp dụng khi mở lại hoặc fork phiên. Giống nhau trên mọi thiết bị.
+settings-agent-model-description-near = Mô hình và Effort cho các phiên { $agent } mới, dù bắt đầu từ màn hình, từ plugin hay bằng gasho-daemon session launch. Nếu { $agent } trên máy chủ làm việc không có mô hình đó, phiên sẽ bắt đầu mà không dùng mô hình đó. Nếu mô hình không có Effort đó, mức gần nhất sẽ được dùng. Cả hai trường hợp đều được cho biết trên màn hình. Không áp dụng khi mở lại hoặc fork phiên. Giống nhau trên mọi thiết bị.
 
 settings-model-own = Theo cài đặt trong { $agent } trên máy chủ làm việc
 settings-model-not-listed = Không có trong danh sách
@@ -114,8 +123,9 @@ settings-sidebar-value-no-headings = Không có đề mục worktree
 settings-sidebar-value-headings = { $count } đề mục worktree
 settings-sidebar-value-items = { $count } mục · { $hidden } mục ẩn
 settings-sidebar-words = đề mục worktree trạng thái tự đặt mục trong thanh bên đổi thứ tự công cụ khác khôi phục thứ tự ban đầu
+
 settings-item-look = Cách hiển thị các mục trong thanh bên
-settings-item-look-description = Cách hiển thị các mục ở phần trên của thanh bên, từ “Trang chủ” đến “Cài đặt”.
+settings-item-look-description = Cách hiển thị các mục ở phần trên của thanh bên, từ “Trang chủ” đến “Cài đặt”. Chỉ áp dụng trên thiết bị này.
 settings-item-look-names = Kèm tên
 settings-item-look-standard = (mặc định)
 settings-item-look-tiles = Chỉ biểu tượng
@@ -123,7 +133,7 @@ settings-item-look-not-saved = Không thể lưu cách hiển thị các mục t
 settings-item-look-words = cách hiển thị các mục trong thanh bên kèm tên chỉ biểu tượng ô
 
 settings-items = Các mục trong thanh bên
-settings-items-description = Kéo hoặc dùng ↑↓ để đổi thứ tự. Tắt một mục do plugin thêm để ẩn mục đó khỏi thanh bên; bạn vẫn có thể mở từ “Công cụ khác” phía trên “Cài đặt”.
+settings-items-description = Kéo hoặc dùng ↑↓ để đổi thứ tự. Tắt một mục do plugin thêm để ẩn mục đó khỏi thanh bên; bạn vẫn có thể mở từ “Công cụ khác” phía trên “Cài đặt”. Giống nhau trên mọi thiết bị.
 settings-items-reset = Khôi phục thứ tự ban đầu
 settings-items-drag = Kéo để đổi thứ tự
 settings-items-show = Hiện { $item } trong thanh bên
@@ -136,9 +146,8 @@ settings-items-more-empty = Chỉ xuất hiện khi có mục ẩn
 settings-items-last = Luôn ở cuối
 
 settings-headings = Đề mục worktree
-settings-headings-description = Các đề mục dùng khi thanh bên nhóm worktree theo “Trạng thái tự đặt”. Giống nhau trên mọi thiết bị.
+settings-headings-description = Các đề mục dùng khi thanh bên nhóm worktree theo “Trạng thái tự đặt”. Để xem các đề mục theo thứ tự này, hãy mở menu ▤ của danh sách worktree trong thanh bên và nhóm theo “Trạng thái tự đặt”. Kéo worktree vào một đề mục để đặt vào đó. Các worktree chưa thuộc đề mục nào và các worktree có đề mục đã bị xóa nằm trong “Khác” ở cuối. Các đề mục và worktree trong đó giống nhau trên mọi thiết bị.
 settings-headings-count = { $count } đề mục
-settings-headings-help = Để xem các đề mục theo thứ tự này, hãy mở menu ▤ của danh sách worktree trong thanh bên và nhóm theo “Trạng thái tự đặt”. Kéo worktree vào một đề mục để đặt vào đó. Các worktree chưa thuộc đề mục nào và các worktree có đề mục đã bị xóa nằm trong “Khác” ở cuối. Các đề mục và worktree trong đó giống nhau trên mọi thiết bị.
 settings-headings-none = Chưa có đề mục nào. Mọi worktree đều nằm trong “Khác”.
 settings-headings-add = Thêm đề mục
 settings-headings-delete = Xóa
@@ -150,13 +159,11 @@ settings-move-down = Di chuyển xuống
 
 settings-plugins = Plugin
 settings-plugins-words = cài đặt plugin
-settings-plugin-description = Cài đặt của plugin.
 
 ## バージョン
 
 settings-versions = Phiên bản
 settings-versions-words = phiên bản gasho-hub gasho-daemon gasho-gpui API plugin sao chép cập nhật
-settings-versions-description = Các phiên bản Gasho đang chạy. Khi báo lỗi, hãy sao chép tất cả và dán vào.
 settings-versions-hub = Máy chủ Gasho (gasho-hub)
 settings-versions-build = Bản dựng ứng dụng
 settings-versions-plugin-api = API plugin

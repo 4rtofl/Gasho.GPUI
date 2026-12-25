@@ -64,7 +64,7 @@ dialogs-repo-unregister-failed = Kunne ikke fjerne repoet.
 
 ## Naming a worktree, and several at once
 
-dialogs-worktree-name-note = Sidepanelet viser dette navnet i stedet for grenen, på alle enheter. Fjern navnet for å gå tilbake til grenen.
+dialogs-worktree-name-note = Fjern navnet for å gå tilbake til grennavnet.
 dialogs-worktree-name-clear = Fjern navnet
 dialogs-worktree-names-title = { $count ->
     [one] Endre navn på { $count } worktree

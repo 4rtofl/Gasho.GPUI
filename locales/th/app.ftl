@@ -47,20 +47,20 @@ app-list-unread-first = อ่านรายการจากเซิร์�
 app-list-unread-update = { $told } โปรดอัปเดตแอป GPUI และเซิร์ฟเวอร์ Gasho เป็นเวอร์ชันล่าสุด
 app-list-unread = อ่านรายการไม่ได้
 
-## Over the page: a newer version of the app (src/ui/update_band.rs)
+## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
-app-update-available = มี { $app } { $version } แล้ว
-app-update-start = อัปเดตและเปิดอีกครั้ง
-app-update-by-hand = มี { $app } { $version } แล้ว อัปเดตจากที่นี่ไม่ได้ ให้อัปเดตด้วยวิธีเดียวกับตอนที่ติดตั้ง
-app-update-move-app = มี { $app } { $version } แล้ว ถ้าต้องการอัปเดตจากที่นี่ ให้ย้าย { $app }.app ไปยังโฟลเดอร์แอปพลิเคชัน แล้วเปิดอีกครั้ง
+app-update-by-hand = มีเวอร์ชัน { $version } แล้ว ให้อัปเดตด้วยวิธีเดียวกับตอนที่ติดตั้ง
+app-update-move-app = มีเวอร์ชัน { $version } แล้ว ถ้าต้องการอัปเดตจากที่นี่ ให้ย้าย { $app }.app ไปยังโฟลเดอร์แอปพลิเคชัน แล้วเปิดอีกครั้ง
 app-update-downloading = กำลังดาวน์โหลดเวอร์ชัน { $version } ({ $percent }%)
 app-update-checking = กำลังตรวจสอบเวอร์ชัน { $version }…
-app-update-ready = เวอร์ชัน { $version } พร้อมแล้ว ถ้าเปิดแอปอีกครั้ง ข้อความที่ยังไม่ได้ส่ง และการแก้ไขไฟล์ที่ยังไม่ได้บันทึก จะหายไป
+app-update-ready = เวอร์ชัน { $version } พร้อมแล้ว ถ้าเปิดแอปอีกครั้ง ข้อความที่ยังไม่ได้ส่งจะหายไป
+app-update-ready-unsaved = เวอร์ชัน { $version } พร้อมแล้ว ถ้าเปิดแอปอีกครั้ง ข้อความที่ยังไม่ได้ส่ง และการแก้ไขไฟล์ที่ยังไม่ได้บันทึก จะหายไป
 app-update-leave = เปิดอีกครั้ง
 app-update-leaving = กำลังเปิดอีกครั้งด้วยเวอร์ชัน { $version }…
-app-update-failed = อัปเดตเป็นเวอร์ชัน { $version } ไม่ได้ ยังใช้เวอร์ชันปัจจุบันต่อได้ { $why }
+app-update-failed = อัปเดตเป็นเวอร์ชัน { $version } ไม่ได้ { $why }
 app-update-again = ลองอีกครั้ง
-app-update-did-not-start = เวอร์ชัน { $version } เปิดไม่ขึ้น จึงย้อนกลับเป็นเวอร์ชันก่อนหน้า { $this } แล้ว
+app-update-open-release = เปิดหน้ารีลีส
+app-update-did-not-start = เวอร์ชัน { $version } เปิดไม่ขึ้น จึงย้อนกลับเป็นเวอร์ชัน { $this } แล้ว
 app-update-not-put = แทนที่แอปด้วยเวอร์ชัน { $version } ไม่ได้ จึงเปิดอีกครั้งด้วยเวอร์ชัน { $this } ตามเดิม
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
@@ -138,9 +138,6 @@ app-register-folder-in-menu = เพิ่มโฟลเดอร์นี้�
 
 app-send-failed = ส่งไม่ได้
 app-not-sent = ส่งไม่ได้
-app-sent-unknown-why = ไม่ทราบว่าส่งไปแล้วหรือไม่ { $why }
-app-sent-unknown = การเชื่อมต่อกับเซิร์ฟเวอร์ Gasho ขาดหาย พรอมต์จึงอาจยังไม่ได้ส่ง พรอมต์ที่ไปถึงระหว่างที่ Claude ทำงาน จะแสดงในบทสนทนา หลังจากทำงานเสร็จ ถ้าไม่แสดง ให้นำกลับมาใส่ช่องข้อความ แล้วส่งอีกครั้ง
-app-sent-unknown-unread = การเชื่อมต่อกับเซิร์ฟเวอร์ Gasho ขาดหาย พรอมต์จึงอาจยังไม่ได้ส่ง พรอมต์ที่ไปถึงระหว่างที่ Claude ทำงาน จะแสดงในบทสนทนา หลังจากทำงานเสร็จ เลื่อนขึ้นเพื่อโหลดบทสนทนา ในช่วงที่ขาดการเชื่อมต่อ ถ้าไม่มีในนั้นด้วย ให้นำกลับมาใส่ช่องข้อความ แล้วส่งอีกครั้ง
 app-task-not-stopped = หยุดไม่ได้
 app-not-answered = ส่งคำตอบไม่ได้
 app-cancel-failed = ยกเลิกไม่ได้
@@ -220,6 +217,7 @@ app-settings-not-kept = บันทึกการตั้งค่าไม�
 ## Errors of gasho-hub's answers (src/hub.rs)
 
 app-hub-unauthorized = อุปกรณ์นี้ไม่ได้ลงทะเบียนไว้
+app-hub-shuts-out = เซิร์ฟเวอร์ Gasho ไม่อนุญาตการเชื่อมต่อจากเครือข่ายของอุปกรณ์นี้ ให้ตรวจสอบการตั้งค่าของเซิร์ฟเวอร์ (GASHO_ALLOW_NETS) หรือใช้ URL ที่ขึ้นต้นด้วย https://
 app-hub-too-old = gasho-hub นี้เก่าเกินไป ใช้โปรโตคอล { $protocol } แต่แอปนี้รองรับ { $from }–{ $to }
 app-hub-too-new = แอป GPUI นี้เก่าเกินไป gasho-hub ใช้โปรโตคอล { $protocol } แต่แอปนี้รองรับ { $from }–{ $to }
 app-hub-url = URL ต้องขึ้นต้นด้วย http:// หรือ https://: { $url }

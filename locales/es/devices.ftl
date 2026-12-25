@@ -12,6 +12,9 @@ devices-browsers = Navegadores
 devices-add-machine = Registrar un servidor de trabajo
 devices-add-browser = Registrar un navegador
 devices-shown-once-connected = Se mostrará cuando haya conexión con el servidor de Gasho.
+devices-gone = No se encuentra el dispositivo. Puede que se haya anulado su registro en otra pantalla.
+devices-this-app = Esta app
+devices-reload = Recargar la lista
 devices-no-machines = Aún no hay servidores de trabajo
 devices-no-senju = Aún no hay ningún Senju
 
@@ -42,6 +45,7 @@ devices-db-failing-note = Mientras tanto, no se registran eventos, notificacione
 devices-checking = Buscando las versiones más recientes
 devices-update-out = { $version } está disponible
 devices-can-update = Puedes actualizar: { $names }
+devices-can-update-app = Puedes actualizar: { $app }
 devices-update-by-command = Actualiza con un comando en el propio equipo: { $names }
 devices-machine-count = { $count ->
     [one] { $count } servidor de trabajo
@@ -116,6 +120,7 @@ devices-update-machine-title = ¿Actualizar gasho-daemon en “{ $name }” a { 
 devices-revert-machine-title = ¿Revertir gasho-daemon en “{ $name }” a { $version }?
 devices-update-hub-title = ¿Actualizar el servidor de Gasho a { $version }?
 devices-revert-hub-title = ¿Revertir el servidor de Gasho a { $version }?
+devices-update-app-title = ¿Actualizar la app GPUI a { $version }?
 devices-update-all-title = { $count ->
     [one] ¿Actualizar { $count } elemento?
    *[other] ¿Actualizar { $count } elementos?
@@ -145,12 +150,9 @@ devices-requests-wait = { $count ->
     [one] Hay { $count } solicitud de permiso pendiente. Después del reinicio no podrás responderla desde Gasho, así que hazlo en la terminal o en la app oficial.
    *[other] Hay { $count } solicitudes de permiso pendientes. Después del reinicio no podrás responderlas desde Gasho, así que hazlo en la terminal o en la app oficial.
 }
-devices-hub-switches = Cambia a { $version }, que ya está instalada, y reinicia el servidor de Gasho.
-devices-hub-installs = Instala { $version }, comprueba que se puede iniciar y abrir la base de datos (una copia), cambia a ella y reinicia el servidor de Gasho. Si algo falla, no se cambia nada.
-devices-hub-drains = Antes de reiniciar, espera a que terminen los comandos en curso (enviar a una sesión, crear una sesión, añadir un plugin, etc.). Mientras tanto no acepta comandos nuevos y, si no han terminado pasados 2 minutos, cancela la actualización.
-devices-hub-restart = Durante el reinicio (unos segundos), no podrás conectarte a Gasho. Las sesiones siguen en marcha en los servidores de trabajo.
-devices-hub-goes-back = Si la nueva versión no se inicia bien (se detiene en menos de 1 minuto), se vuelve automáticamente a la anterior.
-devices-hub-reloads = Las páginas abiertas se recargan con las pantallas nuevas cuando vuelve la conexión. Si una página tiene un borrador sin enviar en el campo de mensaje, pregunta antes de recargarse.
+devices-hub-restart = Durante el reinicio (unos segundos), no podrás conectarte a Gasho. Las sesiones siguen en marcha.
+devices-goes-back = Si no se inicia bien, se vuelve automáticamente a la versión anterior.
+devices-app-installs = Descarga la actualización, la comprueba y reabre la app.
 devices-update-all-note = Se actualizan de arriba abajo. Las sesiones siguen en marcha. Si sales de esta pantalla, los elementos que falten no se actualizan.
 
 ## Why an update did not go
@@ -164,8 +166,6 @@ devices-gave-up = La actualización a { $version } no terminó en 10 minutos, as
 
 ## The dialogs that rename a device and take its registration back
 
-devices-rename-machine-note = Cambia el nombre que se muestra en la lista de dispositivos y en la barra lateral. Todos los dispositivos muestran el mismo nombre.
-devices-rename-note = Cambia el nombre que se muestra en la lista de dispositivos. Todos los dispositivos muestran el mismo nombre.
 devices-unregistering = Anulando…
 devices-unregister-this-title = ¿Anular el registro de este dispositivo?
 devices-unregister-this-note = Es el dispositivo que estás usando ahora (“{ $name }”). Al anular su registro, vuelves a la pantalla de registro y no podrás usar Gasho aquí hasta que lo registres de nuevo.

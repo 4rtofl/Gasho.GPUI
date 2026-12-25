@@ -9,7 +9,6 @@
 settings-title = 設定
 settings-none-found = 沒有符合的設定。
 settings-agents-heading = 新工作階段的預設值
-settings-every-device = 所有裝置都相同
 
 ## 一般
 
@@ -19,7 +18,7 @@ settings-general-value-off = 用 Ctrl+Enter 傳送：關閉
 settings-general-words = 用 Ctrl+Enter 傳送 Enter 換行 送出 Return
 
 settings-ctrl-enter-send = 用 Ctrl+Enter 傳送
-settings-ctrl-enter-send-description = 開啟時，在輸入框中按 Enter 會換行，按 Ctrl+Enter（macOS 為 ⌘+Enter）會傳送。關閉時，按 Enter 會傳送，按 Shift+Enter 會換行。
+settings-ctrl-enter-send-description = 開啟時，在輸入框中按 Enter 會換行，按 Ctrl+Enter（macOS 為 ⌘+Enter）會傳送。關閉時，按 Enter 會傳送，按 Shift+Enter 會換行。這項設定僅適用於這台裝置。
 settings-ctrl-enter-send-not-saved = 無法儲存傳送方式。{ $error }
 
 ## 表示
@@ -27,10 +26,16 @@ settings-ctrl-enter-send-not-saved = 無法儲存傳送方式。{ $error }
 settings-display = 顯示
 settings-display-value = 對話文字 { $size }px
 settings-display-words = 對話文字大小 字型 範例 重設為預設值
-settings-this-device = 僅限這台裝置
+
+settings-theme = 佈景主題
+settings-theme-description = 整個畫面的配色。選擇佈景主題之前，會使用已啟用的佈景主題外掛程式的配色。這項設定僅適用於這台裝置。
+settings-theme-gasho = Gasho（預設）
+settings-theme-not-saved = 無法儲存佈景主題。{ $error }
+settings-theme-plugin-note = 可以在「設定」的「顯示」中選擇佈景主題。
+settings-theme-words = 佈景主題 主題 配色 色彩 顏色
 
 settings-text-size = 對話文字大小
-settings-text-size-description = 工作階段畫面中對話的文字。輸入框的文字不會改變。
+settings-text-size-description = 工作階段畫面中對話的文字。輸入框的文字不會改變。這項設定僅適用於這台裝置。
 settings-text-size-standard = （預設）
 settings-text-size-reset = 重設為預設值
 settings-text-size-smaller = 縮小
@@ -43,6 +48,10 @@ settings-sample-cause = 原因出在停用按鈕的條件。電子郵件地址�
 settings-sample-trimmed = 已改成先去掉前後的空格再判斷
 settings-sample-tested = 已新增一個 `LoginForm` 的測試
 
+## The 「i」 beside a title (src/ui/info_tip.rs), of the other screens too
+
+settings-about = 「{ $title }」的說明
+
 ## 通知
 
 settings-notifications = 通知
@@ -51,13 +60,13 @@ settings-notifications-off = 關閉
 settings-notifications-words = 鈴鐺 桌面通知 在這台裝置上通知 首頁的通知 已完成 等你回應 可以輸入 錯誤
 
 settings-notify = 在這台裝置上通知
-settings-notify-description = Gasho 執行時，系統通知只會顯示工作階段的名稱和通知的種類，不會顯示對話的內容。Gasho 顯示在最上層時，不會在這台裝置上通知。
+settings-notify-description = Gasho 執行時，系統通知只會顯示工作階段的名稱和通知的種類，不會顯示對話的內容。Gasho 顯示在最上層時，不會在這台裝置上通知。這項設定僅適用於這台裝置。
 settings-notify-choose = 開啟後，就能選擇要通知的種類。
 settings-notify-not-saved = 無法儲存通知設定。{ $error }
 settings-notify-not-shown = 無法在這台裝置上顯示通知：{ $why }
 
 settings-home-notify = 首頁的通知
-settings-home-notify-description = 決定要在首頁的通知清單、「首頁」旁的數字，以及側邊欄和分頁的鈴鐺顯示哪些種類。所有裝置都相同。關閉的種類仍會保留通知。這台裝置會收到哪些通知，由「在這台裝置上通知」決定。
+settings-home-notify-description = 決定要在首頁的通知清單、「首頁」旁的數字，以及側邊欄和分頁的鈴鐺顯示哪些種類。關閉的種類仍會保留通知。這台裝置會收到哪些通知，由「在這台裝置上通知」決定。這項設定在所有裝置上都相同。
 
 settings-notify-done = 已完成
 settings-notify-done-note = 代理程式完成回覆時
@@ -77,13 +86,13 @@ settings-agent-words = 預設代理程式 模型 Effort
 settings-qwen-words = 預設代理程式 模型 Effort 不思考
 
 settings-default-agent = 設為預設代理程式
-settings-default-agent-claude = 「+」會啟動 Claude Code。將其他代理程式設為預設時，這個選項就會關閉。
-settings-default-agent-other = 「+」會啟動 { $agent }；在無法使用 { $agent } 的工作伺服器上，則會啟動 Claude Code。關閉這個選項，就會恢復成 Claude Code。
+settings-default-agent-claude = 「+」會啟動 Claude Code。將其他代理程式設為預設時，這個選項就會關閉。這項設定在所有裝置上都相同。
+settings-default-agent-other = 「+」會啟動 { $agent }；在無法使用 { $agent } 的工作伺服器上，則會啟動 Claude Code。關閉這個選項，就會恢復成 Claude Code。這項設定在所有裝置上都相同。
 
-settings-claude-model-description = 新的 Claude Code 工作階段（從畫面、外掛程式或 gasho-daemon session launch 啟動）使用的模型。啟動後，可以在輸入框中只切換該工作階段的模型。重新開啟或分叉工作階段時，不會使用這項設定。
-settings-claude-effort-description = 新的 Claude Code 工作階段使用的 Effort。如果模型沒有這個 Effort，會以該模型最接近的 Effort 啟動。重新開啟或分叉工作階段時，不會使用這項設定。
-settings-agent-model-description = 新的 { $agent } 工作階段（從畫面、外掛程式或 gasho-daemon session launch 啟動）使用的模型和 Effort。如果工作伺服器上的 { $agent } 沒有這個模型或 Effort，啟動時就不會使用，並在畫面上告知。重新開啟或分叉工作階段時，不會使用這項設定。
-settings-agent-model-description-near = 新的 { $agent } 工作階段（從畫面、外掛程式或 gasho-daemon session launch 啟動）使用的模型和 Effort。如果工作伺服器上的 { $agent } 沒有這個模型，啟動時就不會使用。如果模型沒有這個 Effort，則會使用最接近的 Effort。兩種情況都會在畫面上告知。重新開啟或分叉工作階段時，不會使用這項設定。
+settings-claude-model-description = 新的 Claude Code 工作階段（從畫面、外掛程式或 gasho-daemon session launch 啟動）使用的模型。啟動後，可以在輸入框中只切換該工作階段的模型。重新開啟或分叉工作階段時，不會使用這項設定。這項設定在所有裝置上都相同。
+settings-claude-effort-description = 新的 Claude Code 工作階段使用的 Effort。如果模型沒有這個 Effort，會以該模型最接近的 Effort 啟動。重新開啟或分叉工作階段時，不會使用這項設定。這項設定在所有裝置上都相同。
+settings-agent-model-description = 新的 { $agent } 工作階段（從畫面、外掛程式或 gasho-daemon session launch 啟動）使用的模型和 Effort。如果工作伺服器上的 { $agent } 沒有這個模型或 Effort，啟動時就不會使用，並在畫面上告知。重新開啟或分叉工作階段時，不會使用這項設定。這項設定在所有裝置上都相同。
+settings-agent-model-description-near = 新的 { $agent } 工作階段（從畫面、外掛程式或 gasho-daemon session launch 啟動）使用的模型和 Effort。如果工作伺服器上的 { $agent } 沒有這個模型，啟動時就不會使用。如果模型沒有這個 Effort，則會使用最接近的 Effort。兩種情況都會在畫面上告知。重新開啟或分叉工作階段時，不會使用這項設定。這項設定在所有裝置上都相同。
 
 settings-model-own = 沿用工作伺服器上 { $agent } 的設定
 settings-model-not-listed = 不在清單中
@@ -114,8 +123,9 @@ settings-sidebar-value-no-headings = 沒有 worktree 分組
 settings-sidebar-value-headings = { $count } 個 worktree 分組
 settings-sidebar-value-items = { $count } 個項目 · 已隱藏 { $hidden } 個
 settings-sidebar-words = worktree 分組 自訂狀態 側邊欄項目 調整順序 更多工具 恢復原本的順序
+
 settings-item-look = 側邊欄項目的顯示方式
-settings-item-look-description = 側邊欄上方從「首頁」到「設定」各個項目的顯示方式。
+settings-item-look-description = 側邊欄上方從「首頁」到「設定」各個項目的顯示方式。這項設定僅適用於這台裝置。
 settings-item-look-names = 顯示名稱
 settings-item-look-standard = （預設）
 settings-item-look-tiles = 只顯示圖示
@@ -123,7 +133,7 @@ settings-item-look-not-saved = 無法儲存側邊欄項目的顯示方式。{ $e
 settings-item-look-words = 側邊欄項目的顯示方式 顯示名稱 只顯示圖示 圖磚
 
 settings-items = 側邊欄項目
-settings-items-description = 拖曳或使用 ↑↓ 調整順序。關閉外掛程式新增的項目後，它就會從側邊欄隱藏；你仍可從「設定」上方的「更多工具」開啟。
+settings-items-description = 拖曳或使用 ↑↓ 調整順序。關閉外掛程式新增的項目後，它就會從側邊欄隱藏；你仍可從「設定」上方的「更多工具」開啟。這項設定在所有裝置上都相同。
 settings-items-reset = 恢復原本的順序
 settings-items-drag = 拖曳以調整順序
 settings-items-show = 在側邊欄顯示「{ $item }」
@@ -136,9 +146,8 @@ settings-items-more-empty = 只在有隱藏的項目時顯示
 settings-items-last = 永遠在最後
 
 settings-headings = worktree 分組
-settings-headings-description = 側邊欄的分組方式設為「自訂狀態」時使用的 worktree 分組。所有裝置都相同。
+settings-headings-description = 側邊欄的分組方式設為「自訂狀態」時使用的 worktree 分組。在側邊欄 worktree 清單的 ▤ 選單中，將分組方式設為「自訂狀態」，就會依這個順序顯示分組。將 worktree 拖曳到分組上，就會歸入該分組。沒有歸入任何分組的 worktree，以及原本的分組已刪除的 worktree，會列在最後的「其他」。所有裝置上的分組和其中的 worktree 都相同。
 settings-headings-count = { $count } 個分組
-settings-headings-help = 在側邊欄 worktree 清單的 ▤ 選單中，將分組方式設為「自訂狀態」，就會依這個順序顯示分組。將 worktree 拖曳到分組上，就會歸入該分組。沒有歸入任何分組的 worktree，以及原本的分組已刪除的 worktree，會列在最後的「其他」。所有裝置上的分組和其中的 worktree 都相同。
 settings-headings-none = 還沒有分組。所有 worktree 都會列在「其他」。
 settings-headings-add = 新增分組
 settings-headings-delete = 刪除
@@ -150,13 +159,11 @@ settings-move-down = 下移
 
 settings-plugins = 外掛程式
 settings-plugins-words = 外掛程式設定
-settings-plugin-description = 這個外掛程式的設定。
 
 ## バージョン
 
 settings-versions = 版本
 settings-versions-words = 版本 gasho-hub gasho-daemon gasho-gpui 外掛程式 API 複製 更新
-settings-versions-description = 目前執行中的 Gasho 版本。回報問題時，請複製所有版本並貼上。
 settings-versions-hub = Gasho 伺服器（gasho-hub）
 settings-versions-build = 應用程式組建
 settings-versions-plugin-api = 外掛程式 API

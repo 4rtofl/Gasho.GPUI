@@ -52,9 +52,6 @@ home-session-tokens-without = Token που έχει χρησιμοποιήσει
 home-cost = ${ $cost }
 home-needs-permission = Αίτημα άδειας
 home-needs-answer = Αναμονή απάντησης
-home-waits-for-answer = Περιμένει να απαντήσετε σε ερώτηση
-home-waits-for-plan = Περιμένει να εγκρίνετε το σχέδιο
-home-waits = Σας περιμένει
 
 ## The notifications
 
@@ -74,7 +71,7 @@ home-tokens-output = Έξοδος
 home-tokens-cache-write = Εγγραφή στην κρυφή μνήμη
 home-tokens-cache-read = Ανάγνωση από την κρυφή μνήμη
 home-tokens-cache-read-note = Η ανάγνωση από την κρυφή μνήμη είναι η έως τώρα συνομιλία, που διαβάζεται ξανά κάθε φορά.
-home-heatmap = Χάρτης θερμότητας token
+home-heatmap = Χρήση token
 home-heatmap-loading = Φόρτωση…
 home-heatmap-none = Δεν έχουν χρησιμοποιηθεί ακόμη token. Μόλις μια συνεδρία που ξεκίνησε από το Gasho χρησιμοποιήσει token, εδώ θα εμφανίζεται η ποσότητα για κάθε ημέρα.
 home-heatmap-outdated = Κανένα gasho-daemon δεν στέλνει τα token ανά ημέρα. Ενημερώστε το gasho-daemon για να εμφανίζονται εδώ.

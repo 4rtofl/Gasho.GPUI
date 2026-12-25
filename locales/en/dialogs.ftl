@@ -74,7 +74,7 @@ dialogs-repo-unregister-failed = Couldn’t remove the repository.
 
 ## Naming a worktree, and several at once
 
-dialogs-worktree-name-note = The sidebar shows this name instead of the branch, on every device. Clear the name to go back to the branch.
+dialogs-worktree-name-note = Clear the name to go back to the branch.
 dialogs-worktree-name-clear = Clear name
 dialogs-worktree-names-title = { $count ->
     [one] Rename { $count } worktree

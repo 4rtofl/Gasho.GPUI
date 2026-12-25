@@ -61,7 +61,7 @@ dialogs-repo-unregister-failed = Δεν ήταν δυνατή η αφαίρεσ�
 
 ## Naming a worktree, and several at once
 
-dialogs-worktree-name-note = Η πλαϊνή γραμμή δείχνει αυτό το όνομα αντί για τον κλάδο, σε κάθε συσκευή. Διαγράψτε το όνομα για να εμφανίζεται ξανά ο κλάδος.
+dialogs-worktree-name-note = Διαγράψτε το όνομα για να εμφανίζεται ξανά ο κλάδος.
 dialogs-worktree-name-clear = Διαγραφή ονόματος
 dialogs-worktree-names-title = Μετονομασία { $count } worktree
 dialogs-worktree-names-note = Αντικαθιστά παντού το κείμενο που αναζητάτε στα τρέχοντα ονόματα (ή στον κλάδο, όπου δεν υπάρχει όνομα).

@@ -8,20 +8,16 @@
 
 composer-model-default-on = Lalai ({ $model })
 composer-model-default-note = Model lalai (disyorkan) Claude Code
-composer-model-default-note-checked = Model lalai (disyorkan) Claude Code (disemak { $ago })
 composer-model-opus-note = Untuk kerja yang kompleks dan tugas harian
 composer-model-fable-note = Untuk masalah yang paling sukar
 composer-model-sonnet-note = Cekap untuk tugas yang mudah
 composer-model-haiku-note = Jawapan terpantas untuk soalan pendek
 composer-model-now = Model semasa
-composer-model-now-note = Model yang sedang digunakan oleh sesi ini
 composer-model-api-note = Model sambungan API (tidak boleh ditukar)
 
 ## Other models, the effort level and the tools, over their buttons (src/ui/pickers.rs)
 
 composer-model-others = Model lain
-composer-now = Semasa
-composer-tool-on-now = Kini aktif
 composer-switches-on-send = Ditukar apabila anda menghantar
 composer-switches-on-send-to = Ditukar kepada { $names } apabila anda menghantar
 composer-effort-low = Mengutamakan kelajuan
@@ -32,8 +28,6 @@ composer-effort-max = Berfikir seteliti mungkin
 composer-effort-and-ultracode = Effort dan Ultracode
 composer-tools-heading = Alat
 composer-tools-both = Ultracode dan Fast
-composer-ultracode-note = Menggunakan beberapa ejen untuk setiap tugas (sesi ini sahaja)
-composer-fast-note = Mempercepatkan output (sesi ini sahaja, menggunakan kredit penggunaan)
 
 ## The message box
 
@@ -55,14 +49,12 @@ composer-hint-send = { $keys } untuk menghantar
 composer-hint-run = { $keys } untuk menjalankan perintah shell
 composer-hint-break = { $keys } untuk baris baharu
 composer-hint-not-started-here = Sesi ini tidak dimulakan daripada Gasho, jadi input tidak boleh dihantar
-composer-not-sent = Tidak dapat menghantarnya. Teks anda telah dikembalikan ke kotak mesej.
-composer-too-long = Mesej anda terlalu panjang
+composer-too-long = Mesej anda terlalu panjang. Hadkannya kepada 20,000 aksara.
 composer-waiting-to-send = { $count } mesej menunggu. Akan dihantar mengikut urutan setelah kerja selesai.
-composer-question-not-arrived = Soalan ini belum sampai ke Gasho, jadi jawab dalam terminal atau aplikasi rasmi. (Ini berlaku apabila gasho-daemon dimulakan semula atau soalan tamat masa sebelum anda menjawab, atau apabila sesi dimulakan sebelum kemas kini.)
-composer-waiting-elsewhere = Menunggu anda. Jawab dalam terminal atau aplikasi rasmi.
+composer-waiting-elsewhere = Permintaan ini tidak boleh dijawab daripada Gasho. Jawab dalam terminal atau aplikasi rasmi.
+composer-unsent = Sambungan terputus, jadi gesaan terakhir anda mungkin tidak sampai.
 composer-unsent-put-back = Kembalikan ke kotak mesej
 composer-unsent-put-back-of = Kembalikan ke kotak mesej ({ $count } lagi)
-composer-unsent-dismiss = Tutup
 
 ## Attachments (src/attachment.rs)
 
@@ -89,6 +81,7 @@ composer-waiting-sending = Menghantar…
 composer-waiting-until-done = Akan dihantar setelah kerja selesai
 composer-waiting-until-done-turn = Akan dihantar setelah kerja selesai · menjadi giliran { $turn }
 composer-waiting-for-step = Akan sampai selepas langkah semasa · tidak boleh dibatalkan
+composer-waiting-until-step = Akan sampai selepas langkah semasa
 composer-waiting-for-answer = Akan sampai setelah anda menjawab permintaan
 composer-waiting-to-join = Akan menyertai kerja bagi gesaan sebelumnya
 
@@ -97,6 +90,7 @@ composer-waiting-to-join = Akan menyertai kerja bagi gesaan sebelumnya
 composer-schedule = Jadualkan mesej
 composer-schedule-at = { $date }, { $hour }:{ $minute }
 composer-schedule-sends = Akan dihantar pada { $time }
+composer-schedule-sends-note = Akan dihantar pada { $time }, walaupun Gasho ditutup.
 composer-schedule-failed = Mesej untuk { $time } gagal dihantar
 composer-schedule-change = Tukar
 composer-schedule-cancel = Batalkan
@@ -107,7 +101,6 @@ composer-schedule-not-kept = Tidak dapat menjadualkannya.
 composer-schedule-not-canceled = Tidak dapat membatalkannya.
 composer-schedule-heading = Jadualkan mesej
 composer-schedule-edit-heading = Tukar masa penghantaran
-composer-schedule-note = gasho-daemon menghantarnya kepada sesi ini pada masa yang anda pilih, walaupun Gasho ditutup.
 composer-schedule-time = Masa
 composer-schedule-pick-later = Masa yang sudah berlalu tidak boleh dipilih.
 composer-schedule-confirm = Sahkan

@@ -54,9 +54,6 @@ home-session-tokens-without = Tokeny, které tato relace zatím spotřebovala (b
 home-cost = ${ $cost }
 home-needs-permission = Žádost o povolení
 home-needs-answer = Čeká na odpověď
-home-waits-for-answer = Čeká, až odpovíte na otázku
-home-waits-for-plan = Čeká, až schválíte plán
-home-waits = Čeká na vás
 
 ## The notifications
 
@@ -76,7 +73,7 @@ home-tokens-output = Výstup
 home-tokens-cache-write = Zápis do cache
 home-tokens-cache-read = Čtení z cache
 home-tokens-cache-read-note = Čtení z cache je dosavadní konverzace, která se pokaždé čte znovu.
-home-heatmap = Teplotní mapa tokenů
+home-heatmap = Spotřeba tokenů
 home-heatmap-loading = Načítá se…
 home-heatmap-none = Zatím se nespotřebovaly žádné tokeny. Jakmile je začne spotřebovávat relace spuštěná z Gasho, zobrazí se tu jejich množství po dnech.
 home-heatmap-outdated = Žádný gasho-daemon neposílá počty tokenů po dnech. Zobrazí se tu po aktualizaci gasho-daemon.

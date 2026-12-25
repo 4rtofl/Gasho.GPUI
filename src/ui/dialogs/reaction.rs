@@ -144,15 +144,15 @@ pub(super) fn render(
     let automations = d.automations(live);
     let ready = d.ready(&typed, automations) && !field.is_composing();
     let initial = initials(&typed);
-    let (title, description, ok) = match d.editing {
+    let (title, says, ok) = match d.editing {
         None => (
             i18n::text("reactions-new"),
-            i18n::text("reactions-new-note"),
+            Some(i18n::text("reactions-new-note")),
             i18n::text(if busy { "reactions-creating" } else { "reactions-create" }),
         ),
         Some(_) => (
             i18n::text("reactions-edit"),
-            i18n::text("reactions-edit-note"),
+            None,
             i18n::text(if busy { "common-changing" } else { "common-change" }),
         ),
     };
@@ -270,7 +270,7 @@ pub(super) fn render(
         .debug_selector(|| "reaction-dialog".into())
         .flex()
         .flex_col()
-        .child(super::title(title, description, busy, focus.get(&Control::Close), cx))
+        .child(super::title(title, None, busy, focus.get(&Control::Close), cx))
         .children(server)
         .child(
             div().mt_4().flex().items_center().gap_3().child(preview).child(
@@ -294,6 +294,14 @@ pub(super) fn render(
                 )
                 .child(div().flex().flex_col().gap_1().children(rows)),
         )
+        .children(says.map(|says| {
+            div()
+                .debug_selector(|| "reaction-dialog-says".into())
+                .mt_3()
+                .tw_text_xs()
+                .text_color(MUTED_FG())
+                .child(says)
+        }))
         .children(d.problem(&typed, automations).map(|problem| {
             let selector = format!("reaction-dialog-problem-{problem}");
             div()

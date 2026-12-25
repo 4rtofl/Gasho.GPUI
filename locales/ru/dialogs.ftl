@@ -67,7 +67,7 @@ dialogs-repo-unregister-failed = Не удалось убрать репозит
 
 ## Naming a worktree, and several at once
 
-dialogs-worktree-name-note = В боковой панели на всех устройствах вместо ветки показывается это имя. Очистите его, чтобы снова показывать ветку.
+dialogs-worktree-name-note = Очистите имя, чтобы снова показывать ветку.
 dialogs-worktree-name-clear = Очистить имя
 dialogs-worktree-names-title = Переименовать { $count } worktree
 dialogs-worktree-names-note = Заменяет искомый текст везде в текущих именах (или в названиях веток, если имени нет).

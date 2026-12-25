@@ -44,7 +44,8 @@ chat-keep-session = 將工作階段儲存到清單
 ## Why no chat can be started
 
 chat-server-outdated = { $server } 的 gasho-daemon 無法啟動聊天。請更新 gasho-daemon。
-chat-server-part-stopped = Just Chat 的 daemon 部分沒有在 { $server } 上執行。
+chat-server-part-stopped = Just Chat 沒有在 { $server } 上執行。
+chat-open-plugins = 開啟「外掛程式」畫面
 chat-server-cannot = 無法在這台工作伺服器上啟動聊天。
 chat-no-server = 沒有可以啟動聊天的工作伺服器。請將 gasho-daemon 更新到支援聊天的版本。
 chat-daemon-cannot = 這個 gasho-daemon 無法啟動聊天。

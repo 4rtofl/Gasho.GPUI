@@ -7,7 +7,7 @@
 ## The card in 設定 › 表示
 
 language = Språk
-language-description = Språket Gasho vises på. Det som sies i samtaler, forblir som det er.
+language-description = Språket Gasho vises på. Det som sies i samtaler, forblir som det er. Innstillingen gjelder bare denne enheten.
 language-search = Søk etter språk
 language-none-found = Fant ingen språk
 language-of-os = Samme som systemet

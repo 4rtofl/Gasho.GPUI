@@ -67,7 +67,7 @@ dialogs-repo-unregister-failed = Nie udało się usunąć repozytorium z listy.
 
 ## Naming a worktree, and several at once
 
-dialogs-worktree-name-note = Pasek boczny pokazuje tę nazwę zamiast gałęzi, na każdym urządzeniu. Wyczyść nazwę, aby wrócić do gałęzi.
+dialogs-worktree-name-note = Wyczyść nazwę, aby wrócić do nazwy gałęzi.
 dialogs-worktree-name-clear = Wyczyść nazwę
 dialogs-worktree-names-title = { $count ->
     [one] Zmień nazwę { $count } worktree

@@ -46,9 +46,6 @@ home-session-tokens-without = 這個工作階段到目前為止使用的 token�
 home-cost = ${ $cost }
 home-needs-permission = 權限要求
 home-needs-answer = 等你回答
-home-waits-for-answer = 等你回答問題
-home-waits-for-plan = 等你核准計畫
-home-waits = 等你回應
 
 ## The notifications
 
@@ -68,7 +65,7 @@ home-tokens-output = 輸出
 home-tokens-cache-write = 寫入快取
 home-tokens-cache-read = 讀取快取
 home-tokens-cache-read-note = 「讀取快取」是每次重新讀取先前對話的用量。
-home-heatmap = Token 熱度圖
+home-heatmap = Token 用量
 home-heatmap-loading = 載入中…
 home-heatmap-none = 還沒有使用 token。從 Gasho 啟動的工作階段使用後，這裡會顯示每天的用量。
 home-heatmap-outdated = 沒有會傳送每日 token 數的 gasho-daemon。更新 gasho-daemon 後，就會顯示在這裡。

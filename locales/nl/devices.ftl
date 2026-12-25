@@ -12,6 +12,9 @@ devices-browsers = Browsers
 devices-add-machine = Werkserver registreren
 devices-add-browser = Browser registreren
 devices-shown-once-connected = Zichtbaar zodra er verbinding is met de Gasho-server.
+devices-gone = Kan het apparaat niet vinden. Misschien is de registratie op een ander scherm ingetrokken.
+devices-this-app = Deze app
+devices-reload = Lijst opnieuw laden
 devices-no-machines = Nog geen werkservers
 devices-no-senju = Nog geen Senju
 
@@ -42,6 +45,7 @@ devices-db-failing-note = Gebeurtenissen, meldingen en acties worden intussen ni
 devices-checking = Zoeken naar de nieuwste versies
 devices-update-out = { $version } is beschikbaar
 devices-can-update = Bij te werken: { $names }
+devices-can-update-app = Bij te werken: { $app }
 devices-update-by-command = Bijwerken met een opdracht op de machine zelf: { $names }
 devices-machine-count = { $count ->
     [one] { $count } werkserver
@@ -116,6 +120,7 @@ devices-update-machine-title = gasho-daemon op “{ $name }” bijwerken naar { 
 devices-revert-machine-title = gasho-daemon op “{ $name }” terugzetten naar { $version }?
 devices-update-hub-title = Gasho-server bijwerken naar { $version }?
 devices-revert-hub-title = Gasho-server terugzetten naar { $version }?
+devices-update-app-title = GPUI-app bijwerken naar { $version }?
 devices-update-all-title = { $count ->
     [one] { $count } onderdeel bijwerken?
    *[other] { $count } onderdelen bijwerken?
@@ -145,12 +150,9 @@ devices-requests-wait = { $count ->
     [one] Er wacht { $count } toestemmingsverzoek. Na het herstarten kun je het niet meer vanuit Gasho beantwoorden, dus doe dat in de terminal of de officiële app.
    *[other] Er wachten { $count } toestemmingsverzoeken. Na het herstarten kun je ze niet meer vanuit Gasho beantwoorden, dus doe dat in de terminal of de officiële app.
 }
-devices-hub-switches = Schakelt over naar de al geïnstalleerde { $version } en start de Gasho-server opnieuw.
-devices-hub-installs = Installeert { $version }, controleert of die kan starten en (een kopie van) de database kan openen, schakelt dan over en start de Gasho-server opnieuw. Als dat niet lukt, verandert er niets.
-devices-hub-drains = Vóór het herstarten wacht de server tot lopende opdrachten klaar zijn (versturen naar een sessie, een sessie starten, een plug-in toevoegen enzovoort). Intussen neemt hij geen nieuwe opdrachten aan, en als ze na 2 minuten nog niet klaar zijn, wordt de update geannuleerd.
-devices-hub-restart = Tijdens het herstarten (een paar seconden) kun je geen verbinding maken met Gasho. Sessies blijven draaien op de werkservers.
-devices-hub-goes-back = Als de nieuwe versie niet goed start (binnen 1 minuut stopt), komt de vorige versie automatisch terug.
-devices-hub-reloads = Geopende pagina’s laden de nieuwe schermen zodra er weer verbinding is. Een pagina met niet-verstuurde tekst in het berichtveld vraagt het eerst.
+devices-hub-restart = Tijdens het herstarten (een paar seconden) kun je geen verbinding maken met Gasho. Sessies blijven draaien.
+devices-goes-back = Als de nieuwe versie niet goed start, komt de vorige versie automatisch terug.
+devices-app-installs = Downloadt de update, controleert die en start de app daarna opnieuw.
 devices-update-all-note = Ze worden van boven naar beneden bijgewerkt. Sessies blijven draaien. Als je dit scherm verlaat, wordt de rest niet bijgewerkt.
 
 ## Why an update did not go
@@ -164,8 +166,6 @@ devices-gave-up = De update naar { $version } was na 10 minuten nog niet klaar, 
 
 ## The dialogs that rename a device and take its registration back
 
-devices-rename-machine-note = Wijzigt de naam in de lijst met apparaten en in de zijbalk. Elk apparaat toont dezelfde naam.
-devices-rename-note = Wijzigt de naam in de lijst met apparaten. Elk apparaat toont dezelfde naam.
 devices-unregistering = Intrekken…
 devices-unregister-this-title = Registratie van dit apparaat intrekken?
 devices-unregister-this-note = Dit is het apparaat dat je nu gebruikt (“{ $name }”). Als je de registratie intrekt, ga je terug naar het registratiescherm en kun je Gasho hier pas weer gebruiken als je opnieuw registreert.

@@ -7,7 +7,7 @@
 ## The card in 設定 › 表示
 
 language = Язык
-language-description = Язык интерфейса Gasho. Содержимое бесед не меняется.
+language-description = Язык интерфейса Gasho. Содержимое бесед не меняется. Действует только на этом устройстве.
 language-search = Поиск языка
 language-none-found = Языки не найдены
 language-of-os = Как в системе

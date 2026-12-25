@@ -7,8 +7,6 @@
 ## The form that starts a session
 
 clone-launch-title = 啟動新的工作階段
-clone-launch-note = 在工作伺服器上啟動工作階段。你可以從 Gasho 輸入。
-clone-launch-note-claude = 在工作伺服器上啟動 { $command }。你可以從 Gasho 輸入，也可以從官方應用程式操作。
 clone-launch-no-server = 沒有可以啟動工作階段的工作伺服器。需要一台已連線，而且能為工作階段開啟終端機的工作伺服器（請查看 gasho-daemon doctor 中關於終端機的項目）。
 clone-launch-server = 工作伺服器
 clone-launch-name = 名稱（選填）

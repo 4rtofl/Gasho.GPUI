@@ -87,6 +87,7 @@ sidebar-launch-failed = Không thể bắt đầu phiên.
 
 sidebar-state-resuming = Đang tiếp tục
 sidebar-state-waiting = Chờ bạn
+sidebar-state-failed = Lỗi
 
 ## Why a worktree cannot be named so, or deleted, or a repository removed (src/worktree.rs)
 

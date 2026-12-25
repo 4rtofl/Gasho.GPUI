@@ -37,7 +37,7 @@ reactions-not-found = Эта Reaction не найдена. Она удалена
 reactions-chat-preparing = Подготовка беседы…
 reactions-chat-failed = Не удалось подготовить беседу.
 reactions-offline = { $server } не в сети. Когда подключение восстановится, беседу можно будет продолжить.
-reactions-intro-draft = Решите в этой беседе, что и когда она будет делать. Например, напишите: «Когда в ревью PR из 4rtofl/Gasho.Epic запросят изменения, запусти /auto-review-triage в его worktree».
+reactions-intro-draft = Решите в этой беседе, что и когда она будет делать. Например, напишите: «Когда PR получит ревью, исправь замечания в его worktree».
 reactions-intro = В этой беседе можно изменить событие, условия и промпт или приостановить Reaction. После каждого запуска здесь появляется его результат.
 reactions-pause = Приостановить
 reactions-resume = Возобновить
@@ -51,8 +51,7 @@ reactions-delete-note = Беседа тоже удалится.
 
 ## Its dialog
 
-reactions-new-note = Выберите эмодзи и имя для боковой панели и списка. Что и когда делать, вы решите потом в беседе.
-reactions-edit-note = Измените эмодзи и имя для боковой панели и списка.
+reactions-new-note = Что и когда она будет делать, вы решите потом в её беседе.
 reactions-emoji = Эмодзи для значка
 reactions-no-emoji = Без эмодзи (первые буквы имени)
 reactions-create = Создать

@@ -7,8 +7,6 @@
 ## The form that starts a session
 
 clone-launch-title = Nieuwe sessie starten
-clone-launch-note = Start een sessie op een werkserver. Je kunt er vanuit Gasho in typen.
-clone-launch-note-claude = Start { $command } op een werkserver. Je kunt er vanuit Gasho in typen en de sessie ook vanuit de officiële app gebruiken.
 clone-launch-no-server = Geen enkele werkserver kan een sessie starten. Je hebt een verbonden werkserver nodig die terminals voor sessies kan openen (zie de regel over terminals in gasho-daemon doctor).
 clone-launch-server = Werkserver
 clone-launch-name = Naam (optioneel)

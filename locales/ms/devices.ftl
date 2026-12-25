@@ -12,6 +12,9 @@ devices-browsers = Penyemak imbas
 devices-add-machine = Daftarkan pelayan kerja
 devices-add-browser = Daftarkan penyemak imbas
 devices-shown-once-connected = Dipaparkan setelah disambungkan ke pelayan Gasho.
+devices-gone = Peranti tidak ditemui. Peranti itu mungkin telah dinyahdaftar pada skrin lain.
+devices-this-app = Aplikasi ini
+devices-reload = Muat semula senarai
 devices-no-machines = Belum ada pelayan kerja
 devices-no-senju = Belum ada Senju
 
@@ -39,6 +42,7 @@ devices-db-failing-note = Sementara itu, peristiwa, pemberitahuan dan tindakan t
 devices-checking = Menyemak versi terkini
 devices-update-out = { $version } sudah tersedia
 devices-can-update = Sedia dikemas kini: { $names }
+devices-can-update-app = Sedia dikemas kini: { $app }
 devices-update-by-command = Kemas kini dengan perintah pada mesin itu sendiri: { $names }
 devices-machine-count = { $count } pelayan kerja
 devices-updated-to = Dikemas kini kepada { $version }
@@ -104,6 +108,7 @@ devices-update-machine-title = Kemas kini gasho-daemon pada “{ $name }” kepa
 devices-revert-machine-title = Kembalikan gasho-daemon pada “{ $name }” kepada { $version }?
 devices-update-hub-title = Kemas kini pelayan Gasho kepada { $version }?
 devices-revert-hub-title = Kembalikan pelayan Gasho kepada { $version }?
+devices-update-app-title = Kemas kini aplikasi GPUI kepada { $version }?
 devices-update-all-title = Kemas kini { $count } item?
 devices-update-all-title-to = Kemas kini { $count } item kepada { $version }?
 devices-update-run = Kemas kini
@@ -118,12 +123,9 @@ devices-machine-goes-back = Jika versi baharu tidak dapat dimulakan dengan betul
 devices-inputs-wait = { $count } gesaan menunggu untuk dihantar. Pertukaran versi dibuat setelah semuanya dihantar. Jika masih ada yang menunggu selepas 5 minit, kemas kini dibatalkan.
 devices-inputs-wait-one = { $count } gesaan menunggu untuk dihantar. Pertukaran versi dibuat setelah semuanya dihantar. Jika masih ada yang menunggu selepas 5 minit, kemas kini pelayan kerja ini dibatalkan.
 devices-requests-wait = { $count } permintaan kebenaran sedang menunggu. Selepas dimulakan semula, anda tidak boleh menjawabnya daripada Gasho, jadi jawab dalam terminal atau aplikasi rasmi.
-devices-hub-switches = Bertukar kepada { $version } yang sudah dipasang, kemudian memulakan semula pelayan Gasho.
-devices-hub-installs = Memasang { $version }, menyemak sama ada versi itu boleh dimulakan dan membuka pangkalan data (salinannya), kemudian bertukar kepadanya dan memulakan semula pelayan Gasho. Jika tidak berjaya, tiada apa-apa yang diubah.
-devices-hub-drains = Sebelum dimulakan semula, pelayan menunggu perintah yang sedang berjalan selesai (menghantar kepada sesi, memulakan sesi, menambah pemalam dan sebagainya). Sementara itu, perintah baharu tidak diterima, dan kemas kini dibatalkan jika perintah itu belum selesai selepas 2 minit.
-devices-hub-restart = Semasa dimulakan semula (beberapa saat), anda tidak boleh menyambung ke Gasho. Sesi terus berjalan pada pelayan kerja.
-devices-hub-goes-back = Jika versi baharu tidak dapat dimulakan dengan betul (berhenti dalam masa 1 minit), versi sebelumnya dikembalikan secara automatik.
-devices-hub-reloads = Halaman yang terbuka akan dimuat semula dengan skrin baharu setelah disambungkan semula. Halaman yang mempunyai draf belum dihantar dalam kotak mesej akan bertanya sebelum dimuat semula.
+devices-hub-restart = Semasa dimulakan semula (beberapa saat), anda tidak boleh menyambung ke Gasho. Sesi terus berjalan.
+devices-goes-back = Jika versi itu tidak dapat dimulakan dengan betul, versi sebelumnya dikembalikan secara automatik.
+devices-app-installs = Memuat turun dan menyemak kemas kini, kemudian membuka semula aplikasi.
 devices-update-all-note = Kemas kini dibuat dari atas ke bawah. Sesi terus berjalan. Jika anda meninggalkan skrin ini, yang selebihnya tidak akan dikemas kini.
 
 ## Why an update did not go
@@ -137,8 +139,6 @@ devices-gave-up = Kemas kini kepada { $version } belum selesai selepas 10 minit,
 
 ## The dialogs that rename a device and take its registration back
 
-devices-rename-machine-note = Menukar nama yang dipaparkan dalam senarai peranti dan bar sisi. Setiap peranti memaparkan nama yang sama.
-devices-rename-note = Menukar nama yang dipaparkan dalam senarai peranti. Setiap peranti memaparkan nama yang sama.
 devices-unregistering = Menyahdaftar…
 devices-unregister-this-title = Nyahdaftar peranti ini?
 devices-unregister-this-note = Ini peranti yang sedang anda gunakan (“{ $name }”). Selepas dinyahdaftar, anda akan dibawa kembali ke skrin pendaftaran, dan Gasho tidak boleh digunakan di sini sehingga anda mendaftar semula.

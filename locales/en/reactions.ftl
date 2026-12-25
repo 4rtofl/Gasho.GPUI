@@ -43,7 +43,7 @@ reactions-not-found = This Reaction can’t be found. It was deleted, or its wor
 reactions-chat-preparing = Getting the conversation ready…
 reactions-chat-failed = Couldn’t get the conversation ready.
 reactions-offline = { $server } is offline. You can continue the conversation once it connects.
-reactions-intro-draft = Decide in this conversation what it does and when. For example, write “When a review requests changes on a PR in 4rtofl/Gasho.Epic, run /auto-review-triage in its worktree.”
+reactions-intro-draft = Decide in this conversation what it does and when. For example, write “When a PR gets a review, fix what it points out in its worktree.”
 reactions-intro = In this conversation, you can change its event, conditions, and prompt, or pause it. What it did is posted here each time it runs.
 reactions-pause = Pause
 reactions-resume = Resume
@@ -58,8 +58,7 @@ reactions-delete-note = Deletes its conversation too.
 
 ## Its dialog
 
-reactions-new-note = Pick the emoji and name shown in the sidebar and the list. Once it’s created, you decide in its conversation what it does and when.
-reactions-edit-note = Change the emoji and name shown in the sidebar and the list.
+reactions-new-note = Once it’s created, you decide in its conversation what it does and when.
 reactions-emoji = Icon emoji
 reactions-no-emoji = No emoji (the name’s initials)
 reactions-create = Create

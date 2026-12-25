@@ -52,7 +52,7 @@ dialogs-repo-unregister-failed = 저장소를 제거하지 못했습니다.
 
 ## Naming a worktree, and several at once
 
-dialogs-worktree-name-note = 모든 기기의 사이드바에 브랜치 이름 대신 이 이름이 표시됩니다. 이름을 지우면 브랜치 이름으로 돌아갑니다.
+dialogs-worktree-name-note = 이름을 지우면 브랜치 이름으로 돌아갑니다.
 dialogs-worktree-name-clear = 이름 지우기
 dialogs-worktree-names-title = worktree { $count }개의 이름 변경
 dialogs-worktree-names-note = 현재 이름(이름이 없으면 브랜치 이름)에 있는 ‘찾을 텍스트’를 모두 ‘바꿀 텍스트’로 바꿉니다.

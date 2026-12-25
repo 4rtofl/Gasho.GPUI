@@ -44,7 +44,8 @@ chat-keep-session = บันทึกเซสชันลงในรายก
 ## Why no chat can be started
 
 chat-server-outdated = gasho-daemon ใน { $server } เริ่มแชทไม่ได้ โปรดอัปเดต gasho-daemon
-chat-server-part-stopped = ส่วน daemon ของ Just Chat ไม่ได้ทำงานใน { $server }
+chat-server-part-stopped = Just Chat ไม่ได้ทำงานใน { $server }
+chat-open-plugins = เปิดหน้าปลั๊กอิน
 chat-server-cannot = เริ่มแชทในเครื่องรันงานนี้ไม่ได้
 chat-no-server = ไม่มีเครื่องรันงานที่เริ่มแชทได้ โปรดอัปเดตเป็น gasho-daemon ที่รองรับแชท
 chat-daemon-cannot = gasho-daemon นี้เริ่มแชทไม่ได้

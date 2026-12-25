@@ -7,8 +7,6 @@
 ## The list (src/ui/accounts.rs, src/ui/accounts/unified.rs)
 
 accounts-title = Hesaplar
-accounts-note = Her iş sunucusundaki hesaplar: Claude Code, Codex, Antigravity ve API bağlantıları.
-accounts-note-two-agents = Her iş sunucusundaki Claude Code ve Codex hesapları.
 accounts-no-machines = Henüz iş sunucusu yok.
 accounts-awaiting-machines = İş sunucularının listesi bekleniyor…
 accounts-no-agents = Claude Code veya Codex bulunamadı.

@@ -12,6 +12,9 @@ devices-browsers = Prohlížeče
 devices-add-machine = Zaregistrovat pracovní server
 devices-add-browser = Zaregistrovat prohlížeč
 devices-shown-once-connected = Zobrazí se po připojení k serveru Gasho.
+devices-gone = Zařízení nelze najít. Jeho registrace mohla být zrušena na jiné obrazovce.
+devices-this-app = Tato aplikace
+devices-reload = Načíst seznam znovu
 devices-no-machines = Zatím žádné pracovní servery
 devices-no-senju = Zatím žádné Senju
 
@@ -43,6 +46,7 @@ devices-db-failing-note = Události, oznámení a akce se mezitím nezaznamenáv
 devices-checking = Zjišťují se nejnovější verze
 devices-update-out = K dispozici je { $version }
 devices-can-update = Lze aktualizovat: { $names }
+devices-can-update-app = Lze aktualizovat: { $app }
 devices-update-by-command = Aktualizujte příkazem přímo na daném počítači: { $names }
 devices-machine-count = { $count ->
     [one] { $count } pracovní server
@@ -120,6 +124,7 @@ devices-update-machine-title = Aktualizovat gasho-daemon na pracovním serveru �
 devices-revert-machine-title = Vrátit gasho-daemon na pracovním serveru „{ $name }“ na verzi { $version }?
 devices-update-hub-title = Aktualizovat server Gasho na verzi { $version }?
 devices-revert-hub-title = Vrátit server Gasho na verzi { $version }?
+devices-update-app-title = Aktualizovat aplikaci GPUI na verzi { $version }?
 devices-update-all-title = { $count ->
     [one] Aktualizovat { $count } položku?
     [few] Aktualizovat { $count } položky?
@@ -154,12 +159,9 @@ devices-requests-wait = { $count ->
     [few] { $count } žádosti o povolení čekají. Po restartu na ně z Gasho nepůjde odpovědět, proto na ně odpovězte v terminálu nebo v oficiální aplikaci.
    *[other] { $count } žádostí o povolení čeká. Po restartu na ně z Gasho nepůjde odpovědět, proto na ně odpovězte v terminálu nebo v oficiální aplikaci.
 }
-devices-hub-switches = Přepne na verzi { $version }, která už je nainstalovaná, a restartuje server Gasho.
-devices-hub-installs = Nainstaluje verzi { $version }, ověří, že ji lze spustit a že otevře databázi (její kopii), a pak na ni přepne a restartuje server Gasho. Pokud se to nepodaří, nic se nezmění.
-devices-hub-drains = Před restartem se čeká na dokončení probíhajících příkazů (odesílání do relace, spuštění relace, přidání pluginu apod.). Nové příkazy se mezitím nepřijímají, a pokud probíhající neskončí ani po 2 minutách, aktualizace se zruší.
-devices-hub-restart = Během restartu (několik sekund) se ke Gasho nelze připojit. Relace na pracovních serverech běží dál.
-devices-hub-goes-back = Pokud se nová verze nespustí správně (nevydrží běžet 1 minutu), automaticky se vrátí předchozí.
-devices-hub-reloads = Otevřené stránky se po opětovném připojení znovu načtou s novými obrazovkami. Stránka s rozepsanou zprávou v poli se před načtením zeptá.
+devices-hub-restart = Během restartu (několik sekund) se ke Gasho nelze připojit. Relace běží dál.
+devices-goes-back = Pokud se nová verze nespustí správně, automaticky se vrátí předchozí.
+devices-app-installs = Stáhne novou verzi, ověří ji a pak aplikaci znovu otevře.
 devices-update-all-note = Aktualizují se shora dolů. Relace běží dál. Pokud tuto obrazovku opustíte, zbytek se neaktualizuje.
 
 ## Why an update did not go
@@ -173,8 +175,6 @@ devices-gave-up = Aktualizace na { $version } neskončila ani po 10 minutách, t
 
 ## The dialogs that rename a device and take its registration back
 
-devices-rename-machine-note = Změní název zobrazený v seznamu zařízení a v bočním panelu. Na všech zařízeních je název stejný.
-devices-rename-note = Změní název zobrazený v seznamu zařízení. Na všech zařízeních je název stejný.
 devices-unregistering = Ruší se registrace…
 devices-unregister-this-title = Zrušit registraci tohoto zařízení?
 devices-unregister-this-note = Toto je zařízení, které právě používáte („{ $name }“). Po zrušení se vrátíte na obrazovku registrace a Gasho tu nepůjde používat, dokud zařízení znovu nezaregistrujete.

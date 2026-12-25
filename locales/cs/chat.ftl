@@ -44,7 +44,8 @@ chat-keep-session = Uložit relaci do seznamu
 ## Why no chat can be started
 
 chat-server-outdated = gasho-daemon na pracovním serveru { $server } neumí spouštět chaty. Aktualizujte gasho-daemon.
-chat-server-part-stopped = Na pracovním serveru { $server } neběží část Just Chat pro gasho-daemon.
+chat-server-part-stopped = Na pracovním serveru { $server } neběží Just Chat.
+chat-open-plugins = Otevřít Pluginy
 chat-server-cannot = Na tomto pracovním serveru nelze spouštět chaty.
 chat-no-server = Žádný pracovní server neumí spouštět chaty. Aktualizujte na gasho-daemon, který chaty podporuje.
 chat-daemon-cannot = Tento gasho-daemon neumí spouštět chaty.

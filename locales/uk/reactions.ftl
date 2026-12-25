@@ -37,7 +37,7 @@ reactions-not-found = Цю Reaction не знайдено. Її видалено
 reactions-chat-preparing = Підготовка розмови…
 reactions-chat-failed = Не вдалося підготувати розмову.
 reactions-offline = { $server } офлайн. Коли з’єднання відновиться, розмову можна буде продовжити.
-reactions-intro-draft = Вирішіть у цій розмові, що й коли робити. Наприклад, напишіть: «Коли рев’ю PR у 4rtofl/Gasho.Epic вимагає змін, запусти /auto-review-triage в його worktree».
+reactions-intro-draft = Вирішіть у цій розмові, що й коли робити. Наприклад, напишіть: «Коли PR отримає рев’ю, виправ зауваження в його worktree».
 reactions-intro = У цій розмові можна змінити подію, умови й промпт або призупинити Reaction. Після кожного запуску тут з’являється допис про те, що зроблено.
 reactions-pause = Призупинити
 reactions-resume = Відновити
@@ -51,8 +51,7 @@ reactions-delete-note = Її розмову теж буде видалено.
 
 ## Its dialog
 
-reactions-new-note = Виберіть емодзі й назву, які буде видно на бічній панелі та в списку. Що й коли робити, вирішите після створення в розмові.
-reactions-edit-note = Змініть емодзі й назву, які видно на бічній панелі та в списку.
+reactions-new-note = Що й коли робити, вирішите після створення в розмові.
 reactions-emoji = Емодзі для значка
 reactions-no-emoji = Без емодзі (перші літери назви)
 reactions-create = Створити

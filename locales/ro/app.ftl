@@ -47,21 +47,21 @@ app-list-unread-first = Nu s-a putut citi lista primită de la serverul Gasho (g
 app-list-unread-update = { $told } Actualizați aplicația GPUI și serverul Gasho la cea mai recentă versiune.
 app-list-unread = Nu s-a putut citi lista.
 
-## Over the page: a newer version of the app (src/ui/update_band.rs)
+## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
-app-update-available = A apărut { $app } { $version }.
-app-update-start = Actualizează și redeschide
-app-update-by-hand = A apărut { $app } { $version }. Aplicația nu poate fi actualizată de aici, așa că actualizați-o în același mod în care ați instalat-o.
-app-update-move-app = A apărut { $app } { $version }. Pentru a actualiza de aici, mutați { $app }.app în folderul Aplicații și redeschideți aplicația.
-app-update-downloading = Se descarcă versiunea { $version } ({ $percent }%)
-app-update-checking = Se verifică versiunea { $version }…
-app-update-ready = Versiunea { $version } este pregătită. Dacă redeschideți aplicația, se pierd textul netrimis și modificările nesalvate din fișiere.
+app-update-by-hand = A apărut { $version }. Actualizați aplicația în același mod în care ați instalat-o.
+app-update-move-app = A apărut { $version }. Pentru a actualiza de aici, mutați { $app }.app în folderul Aplicații și redeschideți aplicația.
+app-update-downloading = Se descarcă { $version } ({ $percent }%)
+app-update-checking = Se verifică { $version }…
+app-update-ready = { $version } este pregătită. Dacă redeschideți aplicația, textul netrimis se pierde.
+app-update-ready-unsaved = { $version } este pregătită. Dacă redeschideți aplicația, se pierd textul netrimis și modificările nesalvate din fișiere.
 app-update-leave = Redeschide
-app-update-leaving = Se redeschide cu versiunea { $version }…
-app-update-failed = Nu s-a putut actualiza la versiunea { $version }. Puteți folosi în continuare versiunea actuală. { $why }
+app-update-leaving = Se redeschide cu { $version }…
+app-update-failed = Nu s-a putut actualiza la { $version }. { $why }.
 app-update-again = Încearcă din nou
-app-update-did-not-start = Versiunea { $version } nu a pornit, așa că s-a revenit la versiunea anterioară, { $this }.
-app-update-not-put = Aplicația nu a putut fi înlocuită cu versiunea { $version }, așa că s-a redeschis versiunea { $this }.
+app-update-open-release = Deschide pagina versiunii
+app-update-did-not-start = { $version } nu a pornit, așa că s-a revenit la { $this }.
+app-update-not-put = Nu s-a putut trece la { $version }, așa că aplicația s-a redeschis cu { $this }.
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
 
@@ -138,9 +138,6 @@ app-register-folder-in-menu = Puteți adăuga acest folder cu „Adaugă sau eli
 
 app-send-failed = Nu s-a putut trimite
 app-not-sent = Nu s-a putut trimite.
-app-sent-unknown-why = Nu se poate stabili dacă mesajul a fost trimis. { $why }
-app-sent-unknown = Conexiunea la serverul Gasho s-a pierdut, așa că este posibil ca promptul să nu fi fost trimis. Un prompt care ajunge în timp ce Claude lucrează apare în conversație după ce Claude termină. Dacă nu apare, puneți-l înapoi în caseta de mesaj și trimiteți-l din nou.
-app-sent-unknown-unread = Conexiunea la serverul Gasho s-a pierdut, așa că este posibil ca promptul să nu fi fost trimis. Un prompt care ajunge în timp ce Claude lucrează apare în conversație după ce Claude termină. Derulați în sus pentru a încărca ce s-a spus cât timp nu a existat conexiune. Dacă nu apare nici acolo, puneți-l înapoi în caseta de mesaj și trimiteți-l din nou.
 app-task-not-stopped = Nu s-a putut opri.
 app-not-answered = Nu s-a putut trimite răspunsul.
 app-cancel-failed = Nu s-a putut anula.
@@ -232,6 +229,7 @@ app-settings-not-kept = Nu s-au putut salva setările. { $why }
 ## Errors of gasho-hub's answers (src/hub.rs)
 
 app-hub-unauthorized = Acest dispozitiv nu este înregistrat.
+app-hub-shuts-out = Serverul Gasho nu permite conexiuni din rețeaua acestui dispozitiv. Verificați setările serverului (GASHO_ALLOW_NETS) sau folosiți un URL https://.
 app-hub-too-old = Acest gasho-hub este prea vechi. Protocolul lui este { $protocol }, iar această aplicație funcționează cu { $from }–{ $to }.
 app-hub-too-new = Această aplicație GPUI este prea veche. Protocolul gasho-hub este { $protocol }, iar această aplicație funcționează cu { $from }–{ $to }.
 app-hub-url = URL-ul trebuie să înceapă cu http:// sau https://: { $url }

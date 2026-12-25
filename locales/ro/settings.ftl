@@ -9,7 +9,6 @@
 settings-title = Setări
 settings-none-found = Nicio setare găsită.
 settings-agents-heading = Valori implicite pentru sesiunile noi
-settings-every-device = La fel pe toate dispozitivele
 
 ## 一般
 
@@ -19,7 +18,7 @@ settings-general-value-off = Trimite cu Ctrl+Enter: nu
 settings-general-words = trimite cu Ctrl+Enter trimitere linie nouă Enter Return
 
 settings-ctrl-enter-send = Trimite cu Ctrl+Enter
-settings-ctrl-enter-send-description = Când este activată, Enter începe o linie nouă în caseta de mesaj, iar Ctrl+Enter (⌘+Enter pe macOS) trimite. Când este dezactivată, Enter trimite, iar Shift+Enter începe o linie nouă.
+settings-ctrl-enter-send-description = Când este activată, Enter începe o linie nouă în caseta de mesaj, iar Ctrl+Enter (⌘+Enter pe macOS) trimite. Când este dezactivată, Enter trimite, iar Shift+Enter începe o linie nouă. Această setare este doar pentru acest dispozitiv.
 settings-ctrl-enter-send-not-saved = Nu s-a putut salva modul de trimitere a mesajelor. { $error }
 
 ## 表示
@@ -27,10 +26,16 @@ settings-ctrl-enter-send-not-saved = Nu s-a putut salva modul de trimitere a mes
 settings-display = Afișare
 settings-display-value = Textul conversației: { $size }px
 settings-display-words = dimensiunea textului conversației font literă mărime mostră valoarea implicită
-settings-this-device = Doar pe acest dispozitiv
+
+settings-theme = Temă
+settings-theme-description = Culorile întregului ecran. Până când alegeți o temă, se folosesc culorile pluginului de temă activat. Această setare este doar pentru acest dispozitiv.
+settings-theme-gasho = Gasho (implicit)
+settings-theme-not-saved = Nu s-a putut salva tema. { $error }
+settings-theme-plugin-note = Puteți alege o temă în Setări, la „Afișare”.
+settings-theme-words = temă culori schemă de culori
 
 settings-text-size = Dimensiunea textului conversației
-settings-text-size-description = Textul conversației de pe ecranul sesiunii. Caseta de mesaj rămâne neschimbată.
+settings-text-size-description = Textul conversației de pe ecranul sesiunii. Caseta de mesaj rămâne neschimbată. Această setare este doar pentru acest dispozitiv.
 settings-text-size-standard = { " " }(implicit)
 settings-text-size-reset = Revino la valoarea implicită
 settings-text-size-smaller = Mai mic
@@ -42,6 +47,10 @@ settings-sample-request = Uneori, butonul de autentificare nu poate fi apăsat. 
 settings-sample-cause = Cauza era condiția care dezactivează butonul. O adresă de e-mail cu **spații** înainte sau după ea era considerată nevalidă.
 settings-sample-trimmed = Spațiile dinainte și de după adresă sunt acum eliminate înainte de verificare
 settings-sample-tested = Am adăugat un test pentru `LoginForm`
+
+## The 「i」 beside a title (src/ui/info_tip.rs), of the other screens too
+
+settings-about = Despre { $title }
 
 ## 通知
 
@@ -55,13 +64,13 @@ settings-notifications-off = Dezactivate
 settings-notifications-words = clopoțel notificări pe desktop notifică pe acest dispozitiv notificări în Acasă finalizat vă așteaptă gata de un nou prompt eroare
 
 settings-notify = Notifică pe acest dispozitiv
-settings-notify-description = Cât timp rulează Gasho, notificările de sistem afișează doar numele sesiunii și tipul notificării, niciodată conținutul conversației. Acest dispozitiv nu primește notificări cât timp Gasho este în prim-plan.
+settings-notify-description = Cât timp rulează Gasho, notificările de sistem afișează doar numele sesiunii și tipul notificării, niciodată conținutul conversației. Acest dispozitiv nu primește notificări cât timp Gasho este în prim-plan. Această setare este doar pentru acest dispozitiv.
 settings-notify-choose = Activați această opțiune pentru a alege despre ce primiți notificări.
 settings-notify-not-saved = Nu s-au putut salva setările pentru notificări. { $error }
 settings-notify-not-shown = Nu s-a putut afișa o notificare pe acest dispozitiv: { $why }
 
 settings-home-notify = Notificări în Acasă
-settings-home-notify-description = Tipurile afișate în lista din Acasă, în numărul de lângă „Acasă” și pe clopoțeii din bara laterală și de pe file. La fel pe toate dispozitivele. Notificările de tipurile dezactivate se păstrează totuși. „Notifică pe acest dispozitiv” stabilește care dintre ele ajung pe acest dispozitiv.
+settings-home-notify-description = Tipurile afișate în lista din Acasă, în numărul de lângă „Acasă” și pe clopoțeii din bara laterală și de pe file. Notificările de tipurile dezactivate se păstrează totuși. „Notifică pe acest dispozitiv” stabilește care dintre ele ajung pe acest dispozitiv. La fel pe toate dispozitivele.
 
 settings-notify-done = Finalizat
 settings-notify-done-note = Când agentul își termină răspunsul
@@ -81,13 +90,13 @@ settings-agent-words = agent implicit model Effort
 settings-qwen-words = agent implicit model Effort fără gândire
 
 settings-default-agent = Setează ca agent implicit
-settings-default-agent-claude = „+” pornește Claude Code. Opțiunea se dezactivează când setați alt agent ca implicit.
-settings-default-agent-other = „+” pornește { $agent } sau, pe un server de lucru care nu poate folosi { $agent }, Claude Code. Dezactivați opțiunea pentru a reveni la Claude Code.
+settings-default-agent-claude = „+” pornește Claude Code. Opțiunea se dezactivează când setați alt agent ca implicit. La fel pe toate dispozitivele.
+settings-default-agent-other = „+” pornește { $agent } sau, pe un server de lucru care nu poate folosi { $agent }, Claude Code. Dezactivați opțiunea pentru a reveni la Claude Code. La fel pe toate dispozitivele.
 
-settings-claude-model-description = Modelul pentru sesiunile Claude Code noi, pornite din ecran, dintr-un plugin sau cu gasho-daemon session launch. După pornire, puteți schimba modelul sesiunii din caseta de mesaj. Nu se folosește la redeschiderea unei sesiuni sau la crearea unui fork.
-settings-claude-effort-description = Nivelul Effort pentru sesiunile Claude Code noi. Dacă modelul nu îl are, sesiunea pornește cu cel mai apropiat nivel pe care îl are modelul. Nu se folosește la redeschiderea unei sesiuni sau la crearea unui fork.
-settings-agent-model-description = Modelul și nivelul Effort pentru sesiunile { $agent } noi, pornite din ecran, dintr-un plugin sau cu gasho-daemon session launch. Dacă { $agent } de pe serverul de lucru nu are unul dintre ele, sesiunea pornește fără el și acest lucru apare pe ecran. Nu se folosește la redeschiderea unei sesiuni sau la crearea unui fork.
-settings-agent-model-description-near = Modelul și nivelul Effort pentru sesiunile { $agent } noi, pornite din ecran, dintr-un plugin sau cu gasho-daemon session launch. Dacă { $agent } de pe serverul de lucru nu are modelul, sesiunea pornește fără el. Dacă modelul nu are nivelul Effort, se folosește cel mai apropiat. În ambele cazuri, acest lucru apare pe ecran. Nu se folosește la redeschiderea unei sesiuni sau la crearea unui fork.
+settings-claude-model-description = Modelul pentru sesiunile Claude Code noi, pornite din ecran, dintr-un plugin sau cu gasho-daemon session launch. După pornire, puteți schimba modelul sesiunii din caseta de mesaj. Nu se folosește la redeschiderea unei sesiuni sau la crearea unui fork. La fel pe toate dispozitivele.
+settings-claude-effort-description = Nivelul Effort pentru sesiunile Claude Code noi. Dacă modelul nu îl are, sesiunea pornește cu cel mai apropiat nivel pe care îl are modelul. Nu se folosește la redeschiderea unei sesiuni sau la crearea unui fork. La fel pe toate dispozitivele.
+settings-agent-model-description = Modelul și nivelul Effort pentru sesiunile { $agent } noi, pornite din ecran, dintr-un plugin sau cu gasho-daemon session launch. Dacă { $agent } de pe serverul de lucru nu are unul dintre ele, sesiunea pornește fără el și acest lucru apare pe ecran. Nu se folosește la redeschiderea unei sesiuni sau la crearea unui fork. La fel pe toate dispozitivele.
+settings-agent-model-description-near = Modelul și nivelul Effort pentru sesiunile { $agent } noi, pornite din ecran, dintr-un plugin sau cu gasho-daemon session launch. Dacă { $agent } de pe serverul de lucru nu are modelul, sesiunea pornește fără el. Dacă modelul nu are nivelul Effort, se folosește cel mai apropiat. În ambele cazuri, acest lucru apare pe ecran. Nu se folosește la redeschiderea unei sesiuni sau la crearea unui fork. La fel pe toate dispozitivele.
 
 settings-model-own = Ca în setările { $agent } de pe serverul de lucru
 settings-model-not-listed = Nu este în listă
@@ -126,8 +135,9 @@ settings-sidebar-value-items = { $count ->
    *[other] { $count } de elemente · ascunse: { $hidden }
 }
 settings-sidebar-words = secțiuni de worktree-uri stări proprii elementele barei laterale reordonare alte instrumente ordinea inițială
+
 settings-item-look = Afișarea elementelor barei laterale
-settings-item-look-description = Cum apar elementele din partea de sus a barei laterale, de la Acasă la Setări.
+settings-item-look-description = Cum apar elementele din partea de sus a barei laterale, de la Acasă la Setări. Această setare este doar pentru acest dispozitiv.
 settings-item-look-names = Cu nume
 settings-item-look-standard = (implicit)
 settings-item-look-tiles = Doar pictograme
@@ -135,7 +145,7 @@ settings-item-look-not-saved = Nu s-a putut salva modul de afișare a elementelo
 settings-item-look-words = afișarea elementelor barei laterale cu nume doar pictograme dale
 
 settings-items = Elementele barei laterale
-settings-items-description = Trageți sau folosiți ↑↓ pentru a reordona. Dezactivați un element adăugat de un plugin pentru a-l ascunde din bara laterală; îl puteți deschide în continuare din „Alte instrumente”, deasupra „Setări”.
+settings-items-description = Trageți sau folosiți ↑↓ pentru a reordona. Dezactivați un element adăugat de un plugin pentru a-l ascunde din bara laterală; îl puteți deschide în continuare din „Alte instrumente”, deasupra „Setări”. La fel pe toate dispozitivele.
 settings-items-reset = Revino la ordinea inițială
 settings-items-drag = Trageți pentru a reordona
 settings-items-show = Afișează { $item } în bara laterală
@@ -152,13 +162,12 @@ settings-items-more-empty = Apare doar când există elemente ascunse
 settings-items-last = Mereu ultimul
 
 settings-headings = Secțiuni de worktree-uri
-settings-headings-description = Secțiunile folosite când bara laterală grupează worktree-urile după „Stări proprii”. La fel pe toate dispozitivele.
+settings-headings-description = Secțiunile folosite când bara laterală grupează worktree-urile după „Stări proprii”. Pentru a vedea secțiunile în această ordine, deschideți meniul ▤ al listei de worktree-uri din bara laterală și grupați după „Stări proprii”. Trageți un worktree pe o secțiune pentru a-l pune în ea. Worktree-urile care nu sunt în nicio secțiune și cele din secțiunile șterse apar la sfârșit, în „Altele”. Secțiunile și worktree-urile din ele sunt aceleași pe toate dispozitivele.
 settings-headings-count = { $count ->
     [one] { $count } secțiune
     [few] { $count } secțiuni
    *[other] { $count } de secțiuni
 }
-settings-headings-help = Pentru a vedea secțiunile în această ordine, deschideți meniul ▤ al listei de worktree-uri din bara laterală și grupați după „Stări proprii”. Trageți un worktree pe o secțiune pentru a-l pune în ea. Worktree-urile care nu sunt în nicio secțiune și cele din secțiunile șterse apar la sfârșit, în „Altele”. Secțiunile și worktree-urile din ele sunt aceleași pe toate dispozitivele.
 settings-headings-none = Nicio secțiune deocamdată. Toate worktree-urile apar în „Altele”.
 settings-headings-add = Adaugă o secțiune
 settings-headings-delete = Șterge
@@ -170,13 +179,11 @@ settings-move-down = Mută în jos
 
 settings-plugins = Pluginuri
 settings-plugins-words = setările pluginurilor
-settings-plugin-description = Setările pluginului.
 
 ## バージョン
 
 settings-versions = Versiuni
 settings-versions-words = versiuni gasho-hub gasho-daemon gasho-gpui API de pluginuri copiază actualizare
-settings-versions-description = Versiunile Gasho care rulează acum. Când raportați o problemă, copiați-le pe toate și lipiți-le în mesaj.
 settings-versions-hub = Serverul Gasho (gasho-hub)
 settings-versions-build = Build-ul aplicației
 settings-versions-plugin-api = API de pluginuri

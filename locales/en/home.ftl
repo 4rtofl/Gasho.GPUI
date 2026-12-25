@@ -60,9 +60,6 @@ home-cost = ${ $cost }
 # What a waiting session waits for, where there is little room, and in words.
 home-needs-permission = Permission request
 home-needs-answer = Waiting for an answer
-home-waits-for-answer = Waiting for you to answer a question
-home-waits-for-plan = Waiting for you to approve the plan
-home-waits = Waiting for you
 
 ## The notifications
 
@@ -83,7 +80,7 @@ home-tokens-output = Output
 home-tokens-cache-write = Cache writes
 home-tokens-cache-read = Cache reads
 home-tokens-cache-read-note = Cache reads are the conversation so far, read again each time.
-home-heatmap = Token heatmap
+home-heatmap = Token usage
 home-heatmap-loading = Loading…
 home-heatmap-none = No tokens used yet. Once a session started from Gasho uses some, the amount for each day appears here.
 home-heatmap-outdated = No gasho-daemon is sending tokens by day. Update gasho-daemon to see them here.

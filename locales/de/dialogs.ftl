@@ -64,7 +64,7 @@ dialogs-repo-unregister-failed = Das Repository konnte nicht entfernt werden.
 
 ## Naming a worktree, and several at once
 
-dialogs-worktree-name-note = Die Seitenleiste zeigt diesen Namen anstelle des Branches, und zwar auf allen Geräten. Löschen Sie den Namen, um wieder den Branch anzuzeigen.
+dialogs-worktree-name-note = Löschen Sie den Namen, um wieder den Branch anzuzeigen.
 dialogs-worktree-name-clear = Namen löschen
 dialogs-worktree-names-title = { $count ->
     [one] { $count } Worktree umbenennen

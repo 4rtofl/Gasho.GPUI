@@ -8,8 +8,6 @@
 
 accounts-title = Accounts
 # Under the title, on the accounts' screen.
-accounts-note = The accounts on each working server: Claude Code, Codex, Antigravity, and API connections.
-accounts-note-two-agents = The Claude Code and Codex accounts on each working server.
 accounts-no-machines = No working servers yet.
 accounts-awaiting-machines = Waiting for the list of working servers…
 accounts-no-agents = Couldn’t find Claude Code or Codex.

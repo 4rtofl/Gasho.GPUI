@@ -9,7 +9,6 @@
 settings-title = 设置
 settings-none-found = 没有匹配的设置。
 settings-agents-heading = 新会话的默认设置
-settings-every-device = 所有设备相同
 
 ## 一般
 
@@ -19,7 +18,7 @@ settings-general-value-off = 按 Ctrl+Enter 发送：关
 settings-general-words = 按 Ctrl+Enter 发送 换行 回车 发送
 
 settings-ctrl-enter-send = 按 Ctrl+Enter 发送
-settings-ctrl-enter-send-description = 开启后，在输入框中按 Enter 换行，按 Ctrl+Enter（macOS 上为 ⌘+Enter）发送。关闭后，按 Enter 发送，按 Shift+Enter 换行。
+settings-ctrl-enter-send-description = 开启后，在输入框中按 Enter 换行，按 Ctrl+Enter（macOS 上为 ⌘+Enter）发送。关闭后，按 Enter 发送，按 Shift+Enter 换行。此设置仅适用于此设备。
 settings-ctrl-enter-send-not-saved = 无法保存发送方式。{ $error }
 
 ## 表示
@@ -27,10 +26,16 @@ settings-ctrl-enter-send-not-saved = 无法保存发送方式。{ $error }
 settings-display = 显示
 settings-display-value = 对话文字 { $size }px
 settings-display-words = 对话文字大小 字号 字体 示例 恢复默认
-settings-this-device = 仅限此设备
+
+settings-theme = 主题
+settings-theme-description = 整个界面的配色。选择主题之前，使用已启用的主题插件的配色。此设置仅适用于此设备。
+settings-theme-gasho = Gasho（默认）
+settings-theme-not-saved = 无法保存主题。{ $error }
+settings-theme-plugin-note = 可以在“设置”的“显示”中选择主题。
+settings-theme-words = 主题 配色 配色方案 颜色
 
 settings-text-size = 对话文字大小
-settings-text-size-description = 会话页面中对话的文字。输入框的文字不变。
+settings-text-size-description = 会话页面中对话的文字。输入框的文字不变。此设置仅适用于此设备。
 settings-text-size-standard = （默认）
 settings-text-size-reset = 恢复默认
 settings-text-size-smaller = 缩小
@@ -43,6 +48,10 @@ settings-sample-cause = 原因在于禁用按钮的条件。如果邮箱地址�
 settings-sample-trimmed = 现在会先去掉前后的空格再进行判断
 settings-sample-tested = 为 `LoginForm` 添加了 1 个测试
 
+## The 「i」 beside a title (src/ui/info_tip.rs), of the other screens too
+
+settings-about = “{ $title }”的说明
+
 ## 通知
 
 settings-notifications = 通知
@@ -51,13 +60,13 @@ settings-notifications-off = 关
 settings-notifications-words = 铃铛 桌面通知 在此设备上通知 首页通知 已完成 等待确认 等待输入 错误
 
 settings-notify = 在此设备上通知
-settings-notify-description = Gasho 运行期间，系统通知只显示会话名称和通知类型，不会显示对话内容。Gasho 位于前台时，不会在此设备上通知。
+settings-notify-description = Gasho 运行期间，系统通知只显示会话名称和通知类型，不会显示对话内容。Gasho 位于前台时，不会在此设备上通知。此设置仅适用于此设备。
 settings-notify-choose = 开启后，可以选择要通知的类型。
 settings-notify-not-saved = 无法保存通知设置。{ $error }
 settings-notify-not-shown = 无法在此设备上显示通知：{ $why }
 
 settings-home-notify = 首页上的通知
-settings-home-notify-description = 选择在首页的通知列表、“首页”旁的数字，以及侧边栏和标签页的铃铛上显示的类型。所有设备相同。已关闭类型的通知仍会保留。此设备收到哪些通知，由“在此设备上通知”决定。
+settings-home-notify-description = 选择在首页的通知列表、“首页”旁的数字，以及侧边栏和标签页的铃铛上显示的类型。已关闭类型的通知仍会保留。此设备收到哪些通知，由“在此设备上通知”决定。此设置在所有设备上都相同。
 
 settings-notify-done = 已完成
 settings-notify-done-note = 智能体完成回复时
@@ -77,13 +86,13 @@ settings-agent-words = 默认智能体 模型 Effort
 settings-qwen-words = 默认智能体 模型 Effort 不思考
 
 settings-default-agent = 设为默认智能体
-settings-default-agent-claude = 点击“+”会启动 Claude Code。将其他智能体设为默认后，此项会关闭。
-settings-default-agent-other = 点击“+”会启动 { $agent }；在无法使用 { $agent } 的工作服务器上，则启动 Claude Code。关闭此项后，恢复为 Claude Code。
+settings-default-agent-claude = 点击“+”会启动 Claude Code。将其他智能体设为默认后，此项会关闭。此设置在所有设备上都相同。
+settings-default-agent-other = 点击“+”会启动 { $agent }；在无法使用 { $agent } 的工作服务器上，则启动 Claude Code。关闭此项后，恢复为 Claude Code。此设置在所有设备上都相同。
 
-settings-claude-model-description = 新启动的 Claude Code 会话（从界面、插件或 gasho-daemon session launch 启动）使用的模型。启动后，可以在输入框中为该会话单独切换模型。重新打开或分叉会话时不使用。
-settings-claude-effort-description = 新启动的 Claude Code 会话使用的 Effort。如果模型没有该 Effort，则使用该模型最接近的 Effort 启动。重新打开或分叉会话时不使用。
-settings-agent-model-description = 新启动的 { $agent } 会话（从界面、插件或 gasho-daemon session launch 启动）使用的模型和 Effort。如果工作服务器上的 { $agent } 没有其中某一项，启动时将不使用该项，并在界面上提示。重新打开或分叉会话时不使用。
-settings-agent-model-description-near = 新启动的 { $agent } 会话（从界面、插件或 gasho-daemon session launch 启动）使用的模型和 Effort。如果工作服务器上的 { $agent } 没有该模型，启动时将不使用它。如果模型没有该 Effort，则使用最接近的。两种情况都会在界面上提示。重新打开或分叉会话时不使用。
+settings-claude-model-description = 新启动的 Claude Code 会话（从界面、插件或 gasho-daemon session launch 启动）使用的模型。启动后，可以在输入框中为该会话单独切换模型。重新打开或分叉会话时不使用。此设置在所有设备上都相同。
+settings-claude-effort-description = 新启动的 Claude Code 会话使用的 Effort。如果模型没有该 Effort，则使用该模型最接近的 Effort 启动。重新打开或分叉会话时不使用。此设置在所有设备上都相同。
+settings-agent-model-description = 新启动的 { $agent } 会话（从界面、插件或 gasho-daemon session launch 启动）使用的模型和 Effort。如果工作服务器上的 { $agent } 没有其中某一项，启动时将不使用该项，并在界面上提示。重新打开或分叉会话时不使用。此设置在所有设备上都相同。
+settings-agent-model-description-near = 新启动的 { $agent } 会话（从界面、插件或 gasho-daemon session launch 启动）使用的模型和 Effort。如果工作服务器上的 { $agent } 没有该模型，启动时将不使用它。如果模型没有该 Effort，则使用最接近的。两种情况都会在界面上提示。重新打开或分叉会话时不使用。此设置在所有设备上都相同。
 
 settings-model-own = 沿用工作服务器上 { $agent } 的设置
 settings-model-not-listed = 不在列表中
@@ -114,8 +123,9 @@ settings-sidebar-value-no-headings = 无 worktree 分组
 settings-sidebar-value-headings = { $count } 个 worktree 分组
 settings-sidebar-value-items = { $count } 项 · 已隐藏 { $hidden } 项
 settings-sidebar-words = worktree 分组 自定义状态 侧边栏项目 调整顺序 更多工具 恢复初始顺序
+
 settings-item-look = 侧边栏项目的显示方式
-settings-item-look-description = 侧边栏上方从“首页”到“设置”各项目的显示方式。
+settings-item-look-description = 侧边栏上方从“首页”到“设置”各项目的显示方式。此设置仅适用于此设备。
 settings-item-look-names = 显示名称
 settings-item-look-standard = （默认）
 settings-item-look-tiles = 仅显示图标
@@ -123,7 +133,7 @@ settings-item-look-not-saved = 无法保存侧边栏项目的显示方式。{ $e
 settings-item-look-words = 侧边栏项目的显示方式 显示名称 仅显示图标 磁贴
 
 settings-items = 侧边栏项目
-settings-items-description = 拖动或使用 ↑↓ 调整顺序。关闭插件添加的项目后，它会从侧边栏中隐藏，但仍可从“设置”上方的“更多工具”中打开。
+settings-items-description = 拖动或使用 ↑↓ 调整顺序。关闭插件添加的项目后，它会从侧边栏中隐藏，但仍可从“设置”上方的“更多工具”中打开。此设置在所有设备上都相同。
 settings-items-reset = 恢复初始顺序
 settings-items-drag = 拖动以调整顺序
 settings-items-show = 在侧边栏中显示“{ $item }”
@@ -136,9 +146,8 @@ settings-items-more-empty = 仅在有隐藏项目时显示
 settings-items-last = 始终位于最后
 
 settings-headings = worktree 分组
-settings-headings-description = 侧边栏按“自定义状态”对 worktree 分组时使用的分组。所有设备相同。
+settings-headings-description = 侧边栏按“自定义状态”对 worktree 分组时使用的分组。要按此顺序显示分组，请打开侧边栏 worktree 列表的 ▤ 菜单，将分组方式设为“自定义状态”。将 worktree 拖到某个分组上，即可放入该分组。未放入任何分组的 worktree，以及所在分组已被删除的 worktree，会列在最后的“其他”中。分组及其中的 worktree 在所有设备上相同。
 settings-headings-count = { $count } 个
-settings-headings-help = 要按此顺序显示分组，请打开侧边栏 worktree 列表的 ▤ 菜单，将分组方式设为“自定义状态”。将 worktree 拖到某个分组上，即可放入该分组。未放入任何分组的 worktree，以及所在分组已被删除的 worktree，会列在最后的“其他”中。分组及其中的 worktree 在所有设备上相同。
 settings-headings-none = 还没有分组。所有 worktree 都列在“其他”中。
 settings-headings-add = 添加分组
 settings-headings-delete = 删除
@@ -150,13 +159,11 @@ settings-move-down = 下移
 
 settings-plugins = 插件
 settings-plugins-words = 插件设置
-settings-plugin-description = 插件的设置。
 
 ## バージョン
 
 settings-versions = 版本
 settings-versions-words = 版本 gasho-hub gasho-daemon gasho-gpui 插件 API 复制 更新
-settings-versions-description = 当前运行的 Gasho 各部分的版本。报告问题时，请全部复制并粘贴。
 settings-versions-hub = Gasho 服务器（gasho-hub）
 settings-versions-build = 应用构建版本
 settings-versions-plugin-api = 插件 API

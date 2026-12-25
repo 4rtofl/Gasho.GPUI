@@ -9,7 +9,6 @@
 settings-title = Ajustes
 settings-none-found = Ningún ajuste coincide.
 settings-agents-heading = Por defecto en las sesiones nuevas
-settings-every-device = Igual en todos los dispositivos
 
 ## 一般
 
@@ -19,7 +18,7 @@ settings-general-value-off = Enviar con Ctrl+Enter: no
 settings-general-words = enviar con Ctrl+Enter línea nueva salto de línea Intro Retorno
 
 settings-ctrl-enter-send = Enviar con Ctrl+Enter
-settings-ctrl-enter-send-description = Si está activado, Enter empieza una línea nueva en el campo de mensaje y Ctrl+Enter (⌘+Enter en macOS) envía. Si está desactivado, Enter envía y Shift+Enter empieza una línea nueva.
+settings-ctrl-enter-send-description = Si está activado, Enter empieza una línea nueva en el campo de mensaje y Ctrl+Enter (⌘+Enter en macOS) envía. Si está desactivado, Enter envía y Shift+Enter empieza una línea nueva. Este ajuste es solo para este dispositivo.
 settings-ctrl-enter-send-not-saved = No se pudo guardar cómo se envían los mensajes. { $error }
 
 ## 表示
@@ -27,10 +26,16 @@ settings-ctrl-enter-send-not-saved = No se pudo guardar cómo se envían los men
 settings-display = Apariencia
 settings-display-value = Texto de conversación: { $size }px
 settings-display-words = texto de la conversación tamaño letra fuente muestra restablecer por defecto apariencia
-settings-this-device = Solo este dispositivo
+
+settings-theme = Tema
+settings-theme-description = Los colores de toda la pantalla. Hasta que elijas un tema, se usan los del plugin de tema que tengas activado. Este ajuste es solo para este dispositivo.
+settings-theme-gasho = Gasho (por defecto)
+settings-theme-not-saved = No se pudo guardar el tema. { $error }
+settings-theme-plugin-note = Puedes elegir un tema en Ajustes, en el apartado “Apariencia”.
+settings-theme-words = tema colores combinación de colores
 
 settings-text-size = Tamaño del texto de la conversación
-settings-text-size-description = El texto de la conversación en la pantalla de la sesión. El campo de mensaje no cambia.
+settings-text-size-description = El texto de la conversación en la pantalla de la sesión. El campo de mensaje no cambia. Este ajuste es solo para este dispositivo.
 settings-text-size-standard = { " " }(por defecto)
 settings-text-size-reset = Restablecer
 settings-text-size-smaller = Más pequeño
@@ -43,6 +48,10 @@ settings-sample-cause = La causa era la condición que desactiva el botón. Una 
 settings-sample-trimmed = Ahora se quitan los espacios de delante y de detrás antes de comprobarla
 settings-sample-tested = Añadí una prueba de `LoginForm`
 
+## The 「i」 beside a title (src/ui/info_tip.rs), of the other screens too
+
+settings-about = Acerca de { $title }
+
 ## 通知
 
 settings-notifications = Notificaciones
@@ -54,13 +63,13 @@ settings-notifications-off = Desactivadas
 settings-notifications-words = campana notificaciones de escritorio notificar en este dispositivo notificaciones en Inicio completado espera tu respuesta listo para seguir error
 
 settings-notify = Notificar en este dispositivo
-settings-notify-description = Mientras Gasho está abierto, las notificaciones del sistema solo muestran el nombre de la sesión y el tipo de notificación, nunca el contenido de la conversación. No se notifica en este dispositivo mientras Gasho está en primer plano.
+settings-notify-description = Mientras Gasho está abierto, las notificaciones del sistema solo muestran el nombre de la sesión y el tipo de notificación, nunca el contenido de la conversación. No se notifica en este dispositivo mientras Gasho está en primer plano. Este ajuste es solo para este dispositivo.
 settings-notify-choose = Actívalo para elegir de qué quieres recibir notificaciones.
 settings-notify-not-saved = No se pudieron guardar los ajustes de notificaciones. { $error }
 settings-notify-not-shown = No se pudo mostrar una notificación en este dispositivo: { $why }
 
 settings-home-notify = Notificaciones en Inicio
-settings-home-notify-description = Los tipos que aparecen en la lista de Inicio, en el número junto a “Inicio” y en las campanas de la barra lateral y las pestañas. Igual en todos los dispositivos. Las notificaciones de los tipos que desactives se conservan. Las que llegan a este dispositivo se deciden en “Notificar en este dispositivo”.
+settings-home-notify-description = Los tipos que aparecen en la lista de Inicio, en el número junto a “Inicio” y en las campanas de la barra lateral y las pestañas. Las notificaciones de los tipos que desactives se conservan. Las que llegan a este dispositivo se deciden en “Notificar en este dispositivo”. Igual en todos los dispositivos.
 
 settings-notify-done = Completado
 settings-notify-done-note = Cuando el agente termina su respuesta
@@ -80,13 +89,13 @@ settings-agent-words = agente por defecto modelo Effort
 settings-qwen-words = agente por defecto modelo Effort sin pensar
 
 settings-default-agent = Usar como agente por defecto
-settings-default-agent-claude = “+” inicia Claude Code. Se desactiva cuando eliges otro agente por defecto.
-settings-default-agent-other = “+” inicia { $agent }, o Claude Code si el servidor de trabajo no puede usar { $agent }. Desactívalo para volver a Claude Code.
+settings-default-agent-claude = “+” inicia Claude Code. Se desactiva cuando eliges otro agente por defecto. Igual en todos los dispositivos.
+settings-default-agent-other = “+” inicia { $agent }, o Claude Code si el servidor de trabajo no puede usar { $agent }. Desactívalo para volver a Claude Code. Igual en todos los dispositivos.
 
-settings-claude-model-description = El modelo de las sesiones nuevas de Claude Code, ya se creen desde la pantalla, desde un plugin o con gasho-daemon session launch. Una vez creada la sesión, puedes cambiar su modelo en el campo de mensaje. No se usa al reabrir o bifurcar una sesión.
-settings-claude-effort-description = El Effort de las sesiones nuevas de Claude Code. Si el modelo no lo tiene, la sesión se crea con el más parecido que tenga. No se usa al reabrir o bifurcar una sesión.
-settings-agent-model-description = El modelo y el Effort de las sesiones nuevas de { $agent }, ya se creen desde la pantalla, desde un plugin o con gasho-daemon session launch. Si el { $agent } del servidor de trabajo no tiene alguno de los dos, la sesión se crea sin él y se avisa en la pantalla. No se usan al reabrir o bifurcar una sesión.
-settings-agent-model-description-near = El modelo y el Effort de las sesiones nuevas de { $agent }, ya se creen desde la pantalla, desde un plugin o con gasho-daemon session launch. Si el { $agent } del servidor de trabajo no tiene el modelo, la sesión se crea sin él. Si el modelo no tiene ese Effort, se usa el más parecido. En ambos casos se avisa en la pantalla. No se usan al reabrir o bifurcar una sesión.
+settings-claude-model-description = El modelo de las sesiones nuevas de Claude Code, ya se creen desde la pantalla, desde un plugin o con gasho-daemon session launch. Una vez creada la sesión, puedes cambiar su modelo en el campo de mensaje. No se usa al reabrir o bifurcar una sesión. Igual en todos los dispositivos.
+settings-claude-effort-description = El Effort de las sesiones nuevas de Claude Code. Si el modelo no lo tiene, la sesión se crea con el más parecido que tenga. No se usa al reabrir o bifurcar una sesión. Igual en todos los dispositivos.
+settings-agent-model-description = El modelo y el Effort de las sesiones nuevas de { $agent }, ya se creen desde la pantalla, desde un plugin o con gasho-daemon session launch. Si el { $agent } del servidor de trabajo no tiene alguno de los dos, la sesión se crea sin él y se avisa en la pantalla. No se usan al reabrir o bifurcar una sesión. Igual en todos los dispositivos.
+settings-agent-model-description-near = El modelo y el Effort de las sesiones nuevas de { $agent }, ya se creen desde la pantalla, desde un plugin o con gasho-daemon session launch. Si el { $agent } del servidor de trabajo no tiene el modelo, la sesión se crea sin él. Si el modelo no tiene ese Effort, se usa el más parecido. En ambos casos se avisa en la pantalla. No se usan al reabrir o bifurcar una sesión. Igual en todos los dispositivos.
 
 settings-model-own = Según la configuración de { $agent } en el servidor de trabajo
 settings-model-not-listed = No está en la lista
@@ -123,8 +132,9 @@ settings-sidebar-value-items = { $count ->
    *[other] { $count } elementos · ocultos: { $hidden }
 }
 settings-sidebar-words = encabezados de worktrees tus propios estados elementos de la barra lateral reordenar más herramientas restaurar el orden original
+
 settings-item-look = Aspecto de los elementos de la barra lateral
-settings-item-look-description = Cómo se muestran los elementos de la parte superior de la barra lateral, de Inicio a Ajustes.
+settings-item-look-description = Cómo se muestran los elementos de la parte superior de la barra lateral, de Inicio a Ajustes. Este ajuste es solo para este dispositivo.
 settings-item-look-names = Con nombres
 settings-item-look-standard = (por defecto)
 settings-item-look-tiles = Solo iconos
@@ -132,7 +142,7 @@ settings-item-look-not-saved = No se pudo guardar el aspecto de los elementos de
 settings-item-look-words = aspecto de los elementos de la barra lateral con nombres solo iconos mosaicos
 
 settings-items = Elementos de la barra lateral
-settings-items-description = Arrastra o usa ↑↓ para reordenar. Si desactivas un elemento añadido por un plugin, se oculta de la barra lateral; podrás abrirlo desde “Más herramientas”, encima de “Ajustes”.
+settings-items-description = Arrastra o usa ↑↓ para reordenar. Si desactivas un elemento añadido por un plugin, se oculta de la barra lateral; podrás abrirlo desde “Más herramientas”, encima de “Ajustes”. Igual en todos los dispositivos.
 settings-items-reset = Restaurar el orden original
 settings-items-drag = Arrastra para reordenar
 settings-items-show = Mostrar { $item } en la barra lateral
@@ -148,12 +158,11 @@ settings-items-more-empty = Solo aparece cuando hay elementos ocultos
 settings-items-last = Siempre al final
 
 settings-headings = Encabezados de worktrees
-settings-headings-description = Los encabezados que se usan cuando la barra lateral agrupa los worktrees por “Tus propios estados”. Igual en todos los dispositivos.
+settings-headings-description = Los encabezados que se usan cuando la barra lateral agrupa los worktrees por “Tus propios estados”. Para ver los encabezados en este orden, abre el menú ▤ de la lista de worktrees de la barra lateral y agrupa por “Tus propios estados”. Arrastra un worktree a un encabezado para ponerlo ahí. Los worktrees que no hayas puesto en ningún encabezado, y los de un encabezado eliminado, aparecen al final, en “Otros”. Los encabezados y sus worktrees son iguales en todos los dispositivos.
 settings-headings-count = { $count ->
     [one] { $count } encabezado
    *[other] { $count } encabezados
 }
-settings-headings-help = Para ver los encabezados en este orden, abre el menú ▤ de la lista de worktrees de la barra lateral y agrupa por “Tus propios estados”. Arrastra un worktree a un encabezado para ponerlo ahí. Los worktrees que no hayas puesto en ningún encabezado, y los de un encabezado eliminado, aparecen al final, en “Otros”. Los encabezados y sus worktrees son iguales en todos los dispositivos.
 settings-headings-none = Aún no hay encabezados. Todos los worktrees aparecen en “Otros”.
 settings-headings-add = Añadir encabezado
 settings-headings-delete = Eliminar
@@ -165,13 +174,11 @@ settings-move-down = Bajar
 
 settings-plugins = Plugins
 settings-plugins-words = ajustes de plugins
-settings-plugin-description = Los ajustes del plugin.
 
 ## バージョン
 
 settings-versions = Versiones
 settings-versions-words = versiones gasho-hub gasho-daemon gasho-gpui API de plugins copiar actualizar
-settings-versions-description = Las versiones de Gasho en ejecución. Si informas de un problema, cópialas todas y pégalas.
 settings-versions-hub = Servidor de Gasho (gasho-hub)
 settings-versions-build = Compilación de la app
 settings-versions-plugin-api = API de plugins

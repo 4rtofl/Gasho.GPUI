@@ -64,7 +64,7 @@ dialogs-repo-unregister-failed = Kon de repository niet weghalen.
 
 ## Naming a worktree, and several at once
 
-dialogs-worktree-name-note = De zijbalk toont deze naam in plaats van de branch, op elk apparaat. Wis de naam om de branch weer te tonen.
+dialogs-worktree-name-note = Wis de naam om de branch weer te tonen.
 dialogs-worktree-name-clear = Naam wissen
 dialogs-worktree-names-title = { $count ->
     [one] Naam van { $count } worktree wijzigen

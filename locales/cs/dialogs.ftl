@@ -60,7 +60,7 @@ dialogs-repo-unregister-failed = Repozitář se nepodařilo odebrat.
 
 ## Naming a worktree, and several at once
 
-dialogs-worktree-name-note = Boční panel bude na všech zařízeních místo větve zobrazovat tento název. Když název vymažete, znovu se zobrazí větev.
+dialogs-worktree-name-note = Když název vymažete, znovu se zobrazí název větve.
 dialogs-worktree-name-clear = Vymazat název
 dialogs-worktree-names-title = Přejmenovat { $count } worktree
 dialogs-worktree-names-note = Nahradí hledaný text všude v aktuálních názvech (nebo v názvu větve, pokud worktree název nemá).

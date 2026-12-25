@@ -7,8 +7,6 @@
 ## The form that starts a session
 
 clone-launch-title = เริ่มเซสชันใหม่
-clone-launch-note = เริ่มเซสชันในเครื่องรันงาน แล้วพิมพ์จาก Gasho ได้
-clone-launch-note-claude = เริ่ม { $command } ในเครื่องรันงาน พิมพ์จาก Gasho ได้ และใช้จากแอปทางการได้ด้วย
 clone-launch-no-server = ไม่มีเครื่องรันงานที่เริ่มเซสชันได้ ต้องมีเครื่องที่เชื่อมต่ออยู่ และเปิดเทอร์มินัลให้เซสชันได้ (ดูบรรทัดเกี่ยวกับเทอร์มินัลใน gasho-daemon doctor)
 clone-launch-server = เครื่องรันงาน
 clone-launch-name = ชื่อ (ไม่บังคับ)

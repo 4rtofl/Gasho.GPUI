@@ -12,6 +12,9 @@ devices-browsers = Tarayıcılar
 devices-add-machine = İş sunucusu kaydet
 devices-add-browser = Tarayıcı kaydet
 devices-shown-once-connected = Gasho sunucusuna bağlanınca gösterilir.
+devices-gone = Cihaz bulunamıyor. Kaydı başka bir yerden kaldırılmış olabilir.
+devices-this-app = Bu uygulama
+devices-reload = Listeyi yeniden yükle
 devices-no-machines = Henüz iş sunucusu yok
 devices-no-senju = Henüz Senju yok
 
@@ -39,6 +42,7 @@ devices-db-failing-note = Bu sırada olaylar, bildirimler ve işlemler kaydedilm
 devices-checking = En son sürümler denetleniyor
 devices-update-out = { $version } sürümü kullanılabilir
 devices-can-update = Güncellenebilir: { $names }
+devices-can-update-app = Güncellenebilir: { $app }
 devices-update-by-command = Makinenin kendisinde komutla güncelleyin: { $names }
 devices-machine-count = { $count } iş sunucusu
 devices-updated-to = { $version } sürümüne güncellendi
@@ -104,6 +108,7 @@ devices-update-machine-title = “{ $name }” üzerindeki gasho-daemon { $versi
 devices-revert-machine-title = “{ $name }” üzerindeki gasho-daemon { $version } sürümüne geri döndürülsün mü?
 devices-update-hub-title = Gasho sunucusu { $version } sürümüne güncellensin mi?
 devices-revert-hub-title = Gasho sunucusu { $version } sürümüne geri döndürülsün mü?
+devices-update-app-title = GPUI uygulaması { $version } sürümüne güncellensin mi?
 devices-update-all-title = { $count } öğe güncellensin mi?
 devices-update-all-title-to = { $count } öğe { $version } sürümüne güncellensin mi?
 devices-update-run = Güncelle
@@ -118,12 +123,9 @@ devices-machine-goes-back = Yeni sürüm düzgün başlamazsa ({ $length } için
 devices-inputs-wait = { $count } istem gönderilmeyi bekliyor. Geçiş, gönderme bitince yapılır. 5 dakika sonra hâlâ bekleyen istem varsa güncelleme iptal edilir.
 devices-inputs-wait-one = { $count } istem gönderilmeyi bekliyor. Geçiş, gönderme bitince yapılır. 5 dakika sonra hâlâ bekleyen istem varsa bu iş sunucusunun güncellemesi iptal edilir.
 devices-requests-wait = { $count } izin isteği cevap bekliyor. Yeniden başlatma sonrasında Gasho’dan cevaplanamayacağından terminalde veya resmî uygulamada cevaplayın.
-devices-hub-switches = Zaten yüklü olan { $version } sürümüne geçer ve Gasho sunucusunu yeniden başlatır.
-devices-hub-installs = { $version } sürümünü yükler, başlatılabildiğini ve veritabanını (bir kopyasını) açabildiğini denetler, ardından bu sürüme geçip Gasho sunucusunu yeniden başlatır. Bu başarısız olursa hiçbir şey değiştirilmez.
-devices-hub-drains = Yeniden başlatmadan önce, süren komutların bitmesi beklenir (oturuma gönderme, oturum başlatma, eklenti ekleme vb.). Bu sırada yeni komut alınmaz; komutlar 2 dakika sonra hâlâ bitmemişse güncelleme iptal edilir.
-devices-hub-restart = Yeniden başlatma sırasında (birkaç saniye) Gasho’ya bağlanamazsınız. Oturumlar iş sunucularında çalışmaya devam eder.
-devices-hub-goes-back = Yeni sürüm düzgün başlamazsa (1 dakika içinde durursa) otomatik olarak önceki sürüme dönülür.
-devices-hub-reloads = Açık sayfalar, yeniden bağlanınca yeni ekranlarla yeniden yüklenir. Mesaj kutusunda gönderilmemiş taslak olan sayfa, yeniden yüklemeden önce sorar.
+devices-hub-restart = Yeniden başlatma sırasında (birkaç saniye) Gasho’ya bağlanamazsınız. Oturumlar çalışmaya devam eder.
+devices-goes-back = Düzgün başlamazsa otomatik olarak önceki sürüme dönülür.
+devices-app-installs = Güncellemeyi indirip denetler, ardından uygulamayı yeniden açar.
 devices-update-all-note = Yukarıdan aşağıya sırayla güncellenir. Oturumlar çalışmaya devam eder. Bu ekrandan ayrılırsanız kalanlar güncellenmez.
 
 ## Why an update did not go
@@ -137,8 +139,6 @@ devices-gave-up = { $version } sürümüne güncelleme 10 dakika sonra hâlâ bi
 
 ## The dialogs that rename a device and take its registration back
 
-devices-rename-machine-note = Cihaz listesinde ve kenar çubuğunda gösterilen adı değiştirir. Tüm cihazlarda aynı ad gösterilir.
-devices-rename-note = Cihaz listesinde gösterilen adı değiştirir. Tüm cihazlarda aynı ad gösterilir.
 devices-unregistering = Kayıt kaldırılıyor…
 devices-unregister-this-title = Bu cihazın kaydı kaldırılsın mı?
 devices-unregister-this-note = Bu, şu anda kullandığınız cihaz (“{ $name }”). Kaydını kaldırırsanız kayıt ekranına dönersiniz ve cihazı yeniden kaydedene kadar Gasho’yu burada kullanamazsınız.

@@ -37,7 +37,7 @@ reactions-not-found = Fant ikke denne Reaction-en. Den er slettet, eller arbeids
 reactions-chat-preparing = Klargjør samtalen …
 reactions-chat-failed = Kunne ikke klargjøre samtalen.
 reactions-offline = { $server } er frakoblet. Du kan fortsette samtalen der du slapp når serveren er tilbake.
-reactions-intro-draft = Bestem i denne samtalen hva den gjør og når. Skriv for eksempel «Når en gjennomgang ber om endringer i en PR i 4rtofl/Gasho.Epic, kjør /auto-review-triage i worktreet til PR-en».
+reactions-intro-draft = Bestem i denne samtalen hva den gjør og når. Skriv for eksempel «Når en PR har fått en gjennomgang, gå til worktreet til PR-en og rett opp det som påpekes».
 reactions-intro = I denne samtalen kan du endre hendelsen, betingelsene og prompten, eller sette den på pause. Det den gjorde, legges ut her hver gang den kjører.
 reactions-pause = Sett på pause
 reactions-resume = Gjenoppta
@@ -51,8 +51,7 @@ reactions-delete-note = Sletter også samtalen.
 
 ## Its dialog
 
-reactions-new-note = Velg emojien og navnet som vises i sidepanelet og på listen. Når den er opprettet, bestemmer du i samtalen hva den gjør og når.
-reactions-edit-note = Endre emojien og navnet som vises i sidepanelet og på listen.
+reactions-new-note = Når den er opprettet, bestemmer du i samtalen hva den gjør og når.
 reactions-emoji = Emoji som ikon
 reactions-no-emoji = Ingen emoji (forbokstavene i navnet)
 reactions-create = Opprett

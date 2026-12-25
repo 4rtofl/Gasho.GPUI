@@ -12,6 +12,9 @@ devices-browsers = 瀏覽器
 devices-add-machine = 註冊工作伺服器
 devices-add-browser = 註冊瀏覽器
 devices-shown-once-connected = 連線到 Gasho 伺服器後就會顯示。
+devices-gone = 找不到該裝置。它可能已在其他畫面中取消註冊。
+devices-this-app = 這個應用程式
+devices-reload = 重新載入清單
 devices-no-machines = 還沒有工作伺服器
 devices-no-senju = 還沒有 Senju
 
@@ -39,6 +42,7 @@ devices-db-failing-note = 這段期間的事件、通知和操作不會留下記
 devices-checking = 正在檢查最新版本
 devices-update-out = 已推出 { $version }
 devices-can-update = 可以更新：{ $names }
+devices-can-update-app = 可以更新：{ $app }
 devices-update-by-command = 請在該機器上執行指令更新：{ $names }
 devices-machine-count = { $count } 台工作伺服器
 devices-updated-to = 已更新到 { $version }
@@ -104,6 +108,7 @@ devices-update-machine-title = 要將「{ $name }」的 gasho-daemon 更新到 {
 devices-revert-machine-title = 要將「{ $name }」的 gasho-daemon 還原到 { $version } 嗎？
 devices-update-hub-title = 要將 Gasho 伺服器更新到 { $version } 嗎？
 devices-revert-hub-title = 要將 Gasho 伺服器還原到 { $version } 嗎？
+devices-update-app-title = 要將 GPUI 應用程式更新到 { $version } 嗎？
 devices-update-all-title = 要更新 { $count } 個項目嗎？
 devices-update-all-title-to = 要將 { $count } 個項目更新到 { $version } 嗎？
 devices-update-run = 更新
@@ -118,12 +123,9 @@ devices-machine-goes-back = 如果新版本無法正常啟動（在 { $length }�
 devices-inputs-wait = 有 { $count } 個提示詞正在等待傳送。傳送完畢後才會切換。如果 5 分鐘後仍有提示詞未傳送，就會取消更新。
 devices-inputs-wait-one = 有 { $count } 個提示詞正在等待傳送。傳送完畢後才會切換。如果 5 分鐘後仍有提示詞未傳送，就會取消這台工作伺服器的更新。
 devices-requests-wait = 有 { $count } 個權限要求在等你回應。重新啟動後就無法從 Gasho 回應，請在終端機或官方應用程式中回應。
-devices-hub-switches = 會切換到已安裝的 { $version }，並重新啟動 Gasho 伺服器。
-devices-hub-installs = 會安裝 { $version }，確認能夠啟動並開啟資料庫（使用複本）後再切換，並重新啟動 Gasho 伺服器。如果不成功，就不會做任何變更。
-devices-hub-drains = 重新啟動前，會先等待進行中的指令完成（傳送到工作階段、啟動工作階段、新增外掛程式等）。這段期間不接受新的指令；如果 2 分鐘後仍未完成，就會取消更新。
-devices-hub-restart = 重新啟動期間（數秒）無法連線到 Gasho。工作階段會在工作伺服器上繼續執行。
-devices-hub-goes-back = 如果新版本無法正常啟動（在 1 分鐘內停止），會自動還原到先前的版本。
-devices-hub-reloads = 開啟中的頁面會在恢復連線後重新載入，顯示新的畫面。如果頁面的輸入框中有尚未傳送的內容，會先詢問再重新載入。
+devices-hub-restart = 重新啟動期間（數秒）無法連線到 Gasho。工作階段會繼續執行。
+devices-goes-back = 如果無法正常啟動，會自動還原到先前的版本。
+devices-app-installs = 下載並檢查後，會重新開啟應用程式。
 devices-update-all-note = 會由上而下依序更新。工作階段會繼續執行。如果離開這個畫面，其餘項目就不會更新。
 
 ## Why an update did not go
@@ -137,8 +139,6 @@ devices-gave-up = 更新到 { $version } 的作業超過 10 分鐘仍未完成�
 
 ## The dialogs that rename a device and take its registration back
 
-devices-rename-machine-note = 變更裝置清單和側邊欄中顯示的名稱。所有裝置都會顯示相同的名稱。
-devices-rename-note = 變更裝置清單中顯示的名稱。所有裝置都會顯示相同的名稱。
 devices-unregistering = 取消註冊中…
 devices-unregister-this-title = 要取消這台裝置的註冊嗎？
 devices-unregister-this-note = 這是你目前使用的裝置（「{ $name }」）。取消註冊後會回到註冊畫面，重新註冊之前無法在這台裝置上使用 Gasho。

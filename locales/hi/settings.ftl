@@ -9,7 +9,6 @@
 settings-title = सेटिंग
 settings-none-found = इससे मेल खाती कोई सेटिंग नहीं है।
 settings-agents-heading = नए सेशन के लिए डिफ़ॉल्ट
-settings-every-device = हर डिवाइस पर एक जैसी
 
 ## 一般
 
@@ -19,7 +18,7 @@ settings-general-value-off = Ctrl+Enter से भेजें: बंद
 settings-general-words = Ctrl+Enter से भेजें Enter Return नई लाइन लाइन ब्रेक मैसेज भेजना
 
 settings-ctrl-enter-send = Ctrl+Enter से भेजें
-settings-ctrl-enter-send-description = चालू होने पर, मैसेज बॉक्स में Enter से नई लाइन शुरू होती है और Ctrl+Enter (macOS पर ⌘+Enter) से मैसेज भेजा जाता है। बंद होने पर, Enter से मैसेज भेजा जाता है और Shift+Enter से नई लाइन शुरू होती है।
+settings-ctrl-enter-send-description = चालू होने पर, मैसेज बॉक्स में Enter से नई लाइन शुरू होती है और Ctrl+Enter (macOS पर ⌘+Enter) से मैसेज भेजा जाता है। बंद होने पर, Enter से मैसेज भेजा जाता है और Shift+Enter से नई लाइन शुरू होती है। यह सेटिंग सिर्फ़ इस डिवाइस के लिए है।
 settings-ctrl-enter-send-not-saved = मैसेज भेजने का तरीका सेव नहीं हो सका। { $error }
 
 ## 表示
@@ -27,10 +26,16 @@ settings-ctrl-enter-send-not-saved = मैसेज भेजने का त�
 settings-display = डिस्प्ले
 settings-display-value = बातचीत का टेक्स्ट { $size }px
 settings-display-words = बातचीत के टेक्स्ट का साइज़ फ़ॉन्ट अक्षर नमूना डिफ़ॉल्ट पर रीसेट करें
-settings-this-device = सिर्फ़ इस डिवाइस पर
+
+settings-theme = थीम
+settings-theme-description = पूरी स्क्रीन के रंग। जब तक आप कोई थीम नहीं चुनते, तब तक आपके चालू किए हुए थीम प्लगइन के रंग दिखते हैं। यह सेटिंग सिर्फ़ इस डिवाइस के लिए है।
+settings-theme-gasho = Gasho (डिफ़ॉल्ट)
+settings-theme-not-saved = थीम सेव नहीं हो सकी। { $error }
+settings-theme-plugin-note = थीम “सेटिंग” में “डिस्प्ले” के नीचे चुनी जा सकती है।
+settings-theme-words = थीम रंग कलर स्कीम
 
 settings-text-size = बातचीत के टेक्स्ट का साइज़
-settings-text-size-description = सेशन स्क्रीन पर बातचीत का टेक्स्ट। मैसेज बॉक्स का टेक्स्ट नहीं बदलता।
+settings-text-size-description = सेशन स्क्रीन पर बातचीत का टेक्स्ट। मैसेज बॉक्स का टेक्स्ट नहीं बदलता। यह सेटिंग सिर्फ़ इस डिवाइस के लिए है।
 settings-text-size-standard = { " " }(डिफ़ॉल्ट)
 settings-text-size-reset = डिफ़ॉल्ट पर रीसेट करें
 settings-text-size-smaller = छोटा करें
@@ -43,6 +48,10 @@ settings-sample-cause = वजह वह शर्त थी जो बटन �
 settings-sample-trimmed = अब जाँच से पहले पते के आगे और पीछे के स्पेस हटा दिए जाते हैं
 settings-sample-tested = `LoginForm` का एक टेस्ट जोड़ा
 
+## The 「i」 beside a title (src/ui/info_tip.rs), of the other screens too
+
+settings-about = “{ $title }” के बारे में
+
 ## 通知
 
 settings-notifications = नोटिफ़िकेशन
@@ -51,13 +60,13 @@ settings-notifications-off = बंद
 settings-notifications-words = घंटी डेस्कटॉप नोटिफ़िकेशन सूचना इस डिवाइस पर सूचित करें होम पर नोटिफ़िकेशन पूरा हुआ आपका इंतज़ार इनपुट के लिए तैयार गड़बड़ी
 
 settings-notify = इस डिवाइस पर सूचित करें
-settings-notify-description = Gasho के चलते समय, सिस्टम नोटिफ़िकेशन में सिर्फ़ सेशन का नाम और नोटिफ़िकेशन का प्रकार दिखता है, बातचीत की सामग्री कभी नहीं। जब Gasho सामने खुला हो, तब इस डिवाइस पर सूचित नहीं किया जाता।
+settings-notify-description = Gasho के चलते समय, सिस्टम नोटिफ़िकेशन में सिर्फ़ सेशन का नाम और नोटिफ़िकेशन का प्रकार दिखता है, बातचीत की सामग्री कभी नहीं। जब Gasho सामने खुला हो, तब इस डिवाइस पर सूचित नहीं किया जाता। यह सेटिंग सिर्फ़ इस डिवाइस के लिए है।
 settings-notify-choose = इसे चालू करके चुनें कि आपको किन चीज़ों की सूचना चाहिए।
 settings-notify-not-saved = नोटिफ़िकेशन की सेटिंग सेव नहीं हो सकीं। { $error }
 settings-notify-not-shown = इस डिवाइस पर नोटिफ़िकेशन नहीं दिखाया जा सका: { $why }
 
 settings-home-notify = होम पर नोटिफ़िकेशन
-settings-home-notify-description = वे प्रकार जो होम की सूची में, “होम” के बगल की संख्या में और साइडबार व टैब की घंटियों पर दिखते हैं। यह हर डिवाइस पर एक जैसा रहता है। जो प्रकार आप बंद करते हैं, उनके नोटिफ़िकेशन भी रखे जाते हैं। इस डिवाइस पर कौन-से नोटिफ़िकेशन आएँगे, यह “इस डिवाइस पर सूचित करें” से तय होता है।
+settings-home-notify-description = वे प्रकार जो होम की सूची में, “होम” के बगल की संख्या में और साइडबार व टैब की घंटियों पर दिखते हैं। जो प्रकार आप बंद करते हैं, उनके नोटिफ़िकेशन भी रखे जाते हैं। इस डिवाइस पर कौन-से नोटिफ़िकेशन आएँगे, यह “इस डिवाइस पर सूचित करें” से तय होता है। यह सेटिंग हर डिवाइस पर एक जैसी रहती है।
 
 settings-notify-done = पूरा हुआ
 settings-notify-done-note = जब एजेंट अपना जवाब पूरा कर ले
@@ -77,13 +86,13 @@ settings-agent-words = डिफ़ॉल्ट एजेंट मॉडल Eff
 settings-qwen-words = डिफ़ॉल्ट एजेंट मॉडल Effort बिना सोचे
 
 settings-default-agent = इसे डिफ़ॉल्ट एजेंट बनाएँ
-settings-default-agent-claude = “+” से Claude Code शुरू होता है। किसी दूसरे एजेंट को डिफ़ॉल्ट बनाने पर यह बंद हो जाता है।
-settings-default-agent-other = “+” से { $agent } शुरू होता है। जिस वर्किंग सर्वर पर { $agent } इस्तेमाल नहीं किया जा सकता, वहाँ Claude Code शुरू होता है। वापस Claude Code पर जाने के लिए इसे बंद करें।
+settings-default-agent-claude = “+” से Claude Code शुरू होता है। किसी दूसरे एजेंट को डिफ़ॉल्ट बनाने पर यह बंद हो जाता है। यह सेटिंग हर डिवाइस पर एक जैसी रहती है।
+settings-default-agent-other = “+” से { $agent } शुरू होता है। जिस वर्किंग सर्वर पर { $agent } इस्तेमाल नहीं किया जा सकता, वहाँ Claude Code शुरू होता है। वापस Claude Code पर जाने के लिए इसे बंद करें। यह सेटिंग हर डिवाइस पर एक जैसी रहती है।
 
-settings-claude-model-description = नए Claude Code सेशन का मॉडल, चाहे सेशन स्क्रीन से शुरू हो, प्लगइन से या gasho-daemon session launch से। सेशन शुरू होने के बाद उसका मॉडल मैसेज बॉक्स में बदला जा सकता है। सेशन फिर से खोलने या फ़ोर्क करने पर यह लागू नहीं होता।
-settings-claude-effort-description = नए Claude Code सेशन का Effort। अगर मॉडल में यह Effort नहीं है, तो सेशन उस मॉडल के सबसे करीबी Effort से शुरू होता है। सेशन फिर से खोलने या फ़ोर्क करने पर यह लागू नहीं होता।
-settings-agent-model-description = नए { $agent } सेशन का मॉडल और Effort, चाहे सेशन स्क्रीन से शुरू हो, प्लगइन से या gasho-daemon session launch से। अगर वर्किंग सर्वर के { $agent } में इनमें से कोई एक नहीं है, तो सेशन उसके बिना शुरू होता है और स्क्रीन पर यह बताया जाता है। सेशन फिर से खोलने या फ़ोर्क करने पर यह लागू नहीं होता।
-settings-agent-model-description-near = नए { $agent } सेशन का मॉडल और Effort, चाहे सेशन स्क्रीन से शुरू हो, प्लगइन से या gasho-daemon session launch से। अगर वर्किंग सर्वर के { $agent } में यह मॉडल नहीं है, तो सेशन उसके बिना शुरू होता है। अगर मॉडल में यह Effort नहीं है, तो सबसे करीबी Effort इस्तेमाल होता है। दोनों ही हाल में स्क्रीन पर यह बताया जाता है। सेशन फिर से खोलने या फ़ोर्क करने पर यह लागू नहीं होता।
+settings-claude-model-description = नए Claude Code सेशन का मॉडल, चाहे सेशन स्क्रीन से शुरू हो, प्लगइन से या gasho-daemon session launch से। सेशन शुरू होने के बाद उसका मॉडल मैसेज बॉक्स में बदला जा सकता है। सेशन फिर से खोलने या फ़ोर्क करने पर यह लागू नहीं होता। यह सेटिंग हर डिवाइस पर एक जैसी रहती है।
+settings-claude-effort-description = नए Claude Code सेशन का Effort। अगर मॉडल में यह Effort नहीं है, तो सेशन उस मॉडल के सबसे करीबी Effort से शुरू होता है। सेशन फिर से खोलने या फ़ोर्क करने पर यह लागू नहीं होता। यह सेटिंग हर डिवाइस पर एक जैसी रहती है।
+settings-agent-model-description = नए { $agent } सेशन का मॉडल और Effort, चाहे सेशन स्क्रीन से शुरू हो, प्लगइन से या gasho-daemon session launch से। अगर वर्किंग सर्वर के { $agent } में इनमें से कोई एक नहीं है, तो सेशन उसके बिना शुरू होता है और स्क्रीन पर यह बताया जाता है। सेशन फिर से खोलने या फ़ोर्क करने पर यह लागू नहीं होता। यह सेटिंग हर डिवाइस पर एक जैसी रहती है।
+settings-agent-model-description-near = नए { $agent } सेशन का मॉडल और Effort, चाहे सेशन स्क्रीन से शुरू हो, प्लगइन से या gasho-daemon session launch से। अगर वर्किंग सर्वर के { $agent } में यह मॉडल नहीं है, तो सेशन उसके बिना शुरू होता है। अगर मॉडल में यह Effort नहीं है, तो सबसे करीबी Effort इस्तेमाल होता है। दोनों ही हाल में स्क्रीन पर यह बताया जाता है। सेशन फिर से खोलने या फ़ोर्क करने पर यह लागू नहीं होता। यह सेटिंग हर डिवाइस पर एक जैसी रहती है।
 
 settings-model-own = जो वर्किंग सर्वर के { $agent } में सेट है
 settings-model-not-listed = सूची में नहीं है
@@ -114,8 +123,9 @@ settings-sidebar-value-no-headings = worktree की कोई हेडिं�
 settings-sidebar-value-headings = worktree की { $count } हेडिंग
 settings-sidebar-value-items = { $count } आइटम · छिपे: { $hidden }
 settings-sidebar-words = worktree की हेडिंग आपके बनाए स्टेटस साइडबार के आइटम क्रम बदलें अन्य टूल मूल क्रम वापस लाएँ
+
 settings-item-look = साइडबार के आइटम कैसे दिखें
-settings-item-look-description = साइडबार में ऊपर, “होम” से “सेटिंग” तक के आइटम किस तरह दिखते हैं।
+settings-item-look-description = साइडबार में ऊपर, “होम” से “सेटिंग” तक के आइटम किस तरह दिखते हैं। यह सेटिंग सिर्फ़ इस डिवाइस के लिए है।
 settings-item-look-names = नाम के साथ
 settings-item-look-standard = (डिफ़ॉल्ट)
 settings-item-look-tiles = सिर्फ़ आइकॉन
@@ -123,7 +133,7 @@ settings-item-look-not-saved = यह सेव नहीं हो सका �
 settings-item-look-words = साइडबार के आइटम कैसे दिखें नाम के साथ सिर्फ़ आइकॉन टाइल
 
 settings-items = साइडबार के आइटम
-settings-items-description = क्रम बदलने के लिए ड्रैग करें या ↑↓ इस्तेमाल करें। प्लगइन के जोड़े आइटम को साइडबार से छिपाने के लिए उसे बंद करें; वह “सेटिंग” के ऊपर “अन्य टूल” से खोला जा सकता है।
+settings-items-description = क्रम बदलने के लिए ड्रैग करें या ↑↓ इस्तेमाल करें। प्लगइन के जोड़े आइटम को साइडबार से छिपाने के लिए उसे बंद करें; वह “सेटिंग” के ऊपर “अन्य टूल” से खोला जा सकता है। यह सेटिंग हर डिवाइस पर एक जैसी रहती है।
 settings-items-reset = मूल क्रम वापस लाएँ
 settings-items-drag = क्रम बदलने के लिए ड्रैग करें
 settings-items-show = साइडबार में { $item } दिखाएँ
@@ -139,9 +149,8 @@ settings-items-more-empty = सिर्फ़ तब दिखता है ज
 settings-items-last = हमेशा सबसे आखिर में
 
 settings-headings = worktree की हेडिंग
-settings-headings-description = वे हेडिंग जो साइडबार में worktree के ग्रुप “आपके बनाए स्टेटस” के आधार पर बनाने पर दिखती हैं। हर डिवाइस पर एक जैसी।
+settings-headings-description = वे हेडिंग जो साइडबार में worktree के ग्रुप “आपके बनाए स्टेटस” के आधार पर बनाने पर दिखती हैं। इन्हें इसी क्रम में देखने के लिए, साइडबार में worktree की सूची का ▤ मेन्यू खोलें और ग्रुप का आधार “आपके बनाए स्टेटस” चुनें। worktree को किसी हेडिंग में डालने के लिए उसे उस हेडिंग पर ड्रैग करें। जो worktree किसी हेडिंग में नहीं रखे गए हैं या जिनकी हेडिंग मिटा दी गई है, वे आखिर में “अन्य” के नीचे दिखते हैं। हेडिंग और उनमें रखे worktree हर डिवाइस पर एक जैसे रहते हैं।
 settings-headings-count = { $count } हेडिंग
-settings-headings-help = हेडिंग को इसी क्रम में देखने के लिए, साइडबार में worktree की सूची का ▤ मेन्यू खोलें और ग्रुप का आधार “आपके बनाए स्टेटस” चुनें। worktree को किसी हेडिंग में डालने के लिए उसे उस हेडिंग पर ड्रैग करें। जो worktree किसी हेडिंग में नहीं रखे गए हैं या जिनकी हेडिंग मिटा दी गई है, वे आखिर में “अन्य” के नीचे दिखते हैं। हेडिंग और उनमें रखे worktree हर डिवाइस पर एक जैसे रहते हैं।
 settings-headings-none = अभी कोई हेडिंग नहीं है। सभी worktree “अन्य” के नीचे दिखते हैं।
 settings-headings-add = हेडिंग जोड़ें
 settings-headings-delete = मिटाएँ
@@ -153,13 +162,11 @@ settings-move-down = नीचे ले जाएँ
 
 settings-plugins = प्लगइन
 settings-plugins-words = प्लगइन की सेटिंग
-settings-plugin-description = इस प्लगइन की सेटिंग।
 
 ## バージョン
 
 settings-versions = वर्शन
 settings-versions-words = वर्शन संस्करण gasho-hub gasho-daemon gasho-gpui प्लगइन API कॉपी अपडेट
-settings-versions-description = Gasho के अभी चल रहे वर्शन। कोई समस्या बताते समय, इन सभी को कॉपी करके पेस्ट करें।
 settings-versions-hub = Gasho सर्वर (gasho-hub)
 settings-versions-build = ऐप का बिल्ड
 settings-versions-plugin-api = प्लगइन API

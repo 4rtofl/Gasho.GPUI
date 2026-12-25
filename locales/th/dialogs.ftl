@@ -52,7 +52,7 @@ dialogs-repo-unregister-failed = นำรีโพออกไม่ได้
 
 ## Naming a worktree, and several at once
 
-dialogs-worktree-name-note = แถบข้างจะแสดงชื่อนี้แทนชื่อแบรนช์ ในทุกอุปกรณ์ ล้างชื่อเพื่อกลับไปใช้ชื่อแบรนช์
+dialogs-worktree-name-note = ล้างชื่อเพื่อกลับไปใช้ชื่อแบรนช์
 dialogs-worktree-name-clear = ล้างชื่อ
 dialogs-worktree-names-title = เปลี่ยนชื่อ { $count } worktree
 dialogs-worktree-names-note = แทนที่ข้อความที่ค้นหาทุกตำแหน่ง ในชื่อปัจจุบัน (ถ้าไม่มีชื่อ จะใช้ชื่อแบรนช์)

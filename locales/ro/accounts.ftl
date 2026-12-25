@@ -7,8 +7,6 @@
 ## The list (src/ui/accounts.rs, src/ui/accounts/unified.rs)
 
 accounts-title = Conturi
-accounts-note = Conturile de pe fiecare server de lucru: Claude Code, Codex, Antigravity și conexiuni API.
-accounts-note-two-agents = Conturile Claude Code și Codex de pe fiecare server de lucru.
 accounts-no-machines = Niciun server de lucru deocamdată.
 accounts-awaiting-machines = Se așteaptă lista serverelor de lucru…
 accounts-no-agents = Nu s-a găsit nici Claude Code, nici Codex.

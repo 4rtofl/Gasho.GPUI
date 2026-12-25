@@ -47,21 +47,21 @@ app-list-unread-first = Gasho सर्वर (gasho-hub) से मिली �
 app-list-unread-update = { $told } GPUI ऐप और Gasho सर्वर को सबसे नए वर्शन पर अपडेट करें।
 app-list-unread = सूची नहीं पढ़ी जा सकी।
 
-## Over the page: a newer version of the app (src/ui/update_band.rs)
+## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
-app-update-available = { $app } { $version } उपलब्ध है।
-app-update-start = अपडेट करके फिर से खोलें
-app-update-by-hand = { $app } { $version } उपलब्ध है। इसे यहाँ से अपडेट नहीं किया जा सकता, इसलिए जिस तरीके से इसे इंस्टॉल किया था, उसी से अपडेट करें।
-app-update-move-app = { $app } { $version } उपलब्ध है। यहाँ से अपडेट करने के लिए, { $app }.app को “ऐप्लिकेशन” फ़ोल्डर में ले जाएँ और फिर से खोलें।
-app-update-downloading = वर्शन { $version } डाउनलोड हो रहा है ({ $percent }%)
-app-update-checking = वर्शन { $version } की जाँच हो रही है…
-app-update-ready = वर्शन { $version } तैयार है। ऐप फिर से खोलने पर, जो टेक्स्ट आपने नहीं भेजा है और फ़ाइलों के जो बदलाव सेव नहीं किए हैं, वे खो जाएँगे।
+app-update-by-hand = { $version } उपलब्ध है। जिस तरीके से ऐप इंस्टॉल किया था, उसी से अपडेट करें।
+app-update-move-app = { $version } उपलब्ध है। यहाँ से अपडेट करने के लिए, { $app }.app को “ऐप्लिकेशन” फ़ोल्डर में ले जाएँ और फिर से खोलें।
+app-update-downloading = { $version } डाउनलोड हो रहा है ({ $percent }%)
+app-update-checking = { $version } की जाँच हो रही है…
+app-update-ready = { $version } तैयार है। ऐप फिर से खोलने पर, जो टेक्स्ट आपने नहीं भेजा है, वह खो जाएगा।
+app-update-ready-unsaved = { $version } तैयार है। ऐप फिर से खोलने पर, जो टेक्स्ट आपने नहीं भेजा है और फ़ाइलों के जो बदलाव सेव नहीं किए हैं, वे खो जाएँगे।
 app-update-leave = फिर से खोलें
-app-update-leaving = वर्शन { $version } के साथ फिर से खुल रहा है…
-app-update-failed = वर्शन { $version } पर अपडेट नहीं हो सका। आप मौजूदा वर्शन का इस्तेमाल जारी रख सकते हैं। { $why }
+app-update-leaving = { $version } के साथ फिर से खुल रहा है…
+app-update-failed = { $version } पर अपडेट नहीं हो सका। { $why }।
 app-update-again = फिर से कोशिश करें
-app-update-did-not-start = वर्शन { $version } शुरू नहीं हुआ, इसलिए ऐप को पिछले वर्शन { $this } पर वापस लाया गया।
-app-update-not-put = ऐप को वर्शन { $version } से नहीं बदला जा सका, इसलिए वह वर्शन { $this } में ही फिर से खुला।
+app-update-open-release = रिलीज़ खोलें
+app-update-did-not-start = { $version } शुरू नहीं हुआ, इसलिए ऐप को वापस { $this } पर लाया गया।
+app-update-not-put = ऐप को { $version } से नहीं बदला जा सका, इसलिए वह { $this } में ही फिर से खुला।
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
 
@@ -138,9 +138,6 @@ app-register-folder-in-menu = यह फ़ोल्डर फ़िल्टर
 
 app-send-failed = भेजा नहीं जा सका
 app-not-sent = भेजा नहीं जा सका।
-app-sent-unknown-why = पता नहीं कि यह भेजा गया या नहीं। { $why }
-app-sent-unknown = Gasho सर्वर से कनेक्शन टूट गया, इसलिए हो सकता है कि आपका प्रॉम्प्ट न भेजा गया हो। Claude के काम करते समय पहुँचा प्रॉम्प्ट, काम पूरा होने के बाद बातचीत में दिखता है। अगर वह न दिखे, तो उसे वापस मैसेज बॉक्स में डालकर फिर से भेजें।
-app-sent-unknown-unread = Gasho सर्वर से कनेक्शन टूट गया, इसलिए हो सकता है कि आपका प्रॉम्प्ट न भेजा गया हो। Claude के काम करते समय पहुँचा प्रॉम्प्ट, काम पूरा होने के बाद बातचीत में दिखता है। कनेक्शन टूटे रहने के दौरान हुई बातचीत लोड करने के लिए ऊपर स्क्रोल करें। अगर वह वहाँ भी न हो, तो उसे वापस मैसेज बॉक्स में डालकर फिर से भेजें।
 app-task-not-stopped = रोका नहीं जा सका।
 app-not-answered = जवाब नहीं भेजा जा सका।
 app-cancel-failed = रद्द नहीं किया जा सका।
@@ -223,6 +220,7 @@ app-settings-not-kept = सेटिंग सेव नहीं हो सक�
 ## Errors of gasho-hub's answers (src/hub.rs)
 
 app-hub-unauthorized = यह डिवाइस रजिस्टर नहीं है।
+app-hub-shuts-out = Gasho सर्वर इस डिवाइस के नेटवर्क से कनेक्शन की अनुमति नहीं देता। सर्वर की सेटिंग (GASHO_ALLOW_NETS) जाँचें या https:// वाला URL इस्तेमाल करें।
 app-hub-too-old = यह gasho-hub बहुत पुराना है। इसका प्रोटोकॉल { $protocol } है और यह ऐप { $from }–{ $to } के साथ काम करता है।
 app-hub-too-new = यह GPUI ऐप बहुत पुराना है। gasho-hub का प्रोटोकॉल { $protocol } है और यह ऐप { $from }–{ $to } के साथ काम करता है।
 app-hub-url = URL http:// या https:// से शुरू होना चाहिए: { $url }

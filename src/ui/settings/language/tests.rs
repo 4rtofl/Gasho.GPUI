@@ -13,25 +13,28 @@ use gasho_gpui::state::TranscriptBlock;
 use gpui::{Entity, Focusable, Modifiers, SharedString, TestAppContext, VisualTestContext, size};
 use serde_json::json;
 
+use super::super::super::theme::builtin::BuiltinTheme;
 use super::super::super::{Screen, language_at_start};
 use super::super::nav::categories;
 use super::super::screen_tests::{at, config_path, focused_stop, machine, redraw, screen, show};
 use super::super::{Category, Section};
 use super::*;
 
-const IN_JAPANESE: [&str; 6] = [
+const IN_JAPANESE: [&str; 7] = [
     "表示",
     "会話の文字 14px",
-    "この端末だけ",
+    "Gasho（標準）",
     "会話の文字の大きさ",
+    "セッション画面の会話の文字です。入力欄の文字は変わりません。この端末だけの設定です。",
     "言語を探す",
     "ログインのボタンが押せないことがある。原因を調べて直して",
 ];
-const IN_ENGLISH: [&str; 6] = [
+const IN_ENGLISH: [&str; 7] = [
     "Display",
     "Conversation text 14px",
-    "This device only",
+    "Gasho (default)",
     "Conversation text size",
+    "The text of the conversation on the session screen. The message box stays the same. This setting is for this device only.",
     "Search languages",
     "The login button sometimes can’t be pressed. Find out why and fix it",
 ];
@@ -67,9 +70,9 @@ fn drawn(cx: &mut VisualTestContext, selector: &str) -> bool {
     cx.debug_bounds(selector.to_owned().leak()).is_some()
 }
 
-/// What 「表示」 says: in the list of the settings, over its card of the text's size, in the field of the languages, and
-/// first in the sample of a conversation.
-fn said(root: &Entity<Root>, cx: &mut VisualTestContext) -> [String; 6] {
+/// What 「表示」 says: in the list of the settings, of a theme, over its card of the text's size and in the 「i」 there, in
+/// the field of the languages, and first in the sample of a conversation.
+fn said(root: &Entity<Root>, cx: &mut VisualTestContext) -> [String; 7] {
     root.read_with(cx, |root, cx| {
         let Screen::Connected(live) = &root.screen else {
             panic!("expected connected screen");
@@ -84,8 +87,9 @@ fn said(root: &Entity<Root>, cx: &mut VisualTestContext) -> [String; 6] {
         [
             row.name.to_string(),
             row.value.clone(),
-            row.scope.clone().unwrap_or_default().to_string(),
+            BuiltinTheme::Gasho.name().to_string(),
             Section::Text.heading().1.to_string(),
+            Section::Text.says().unwrap_or_default().to_string(),
             root.language.search.read(cx).placeholder().to_string(),
             request.clone(),
         ]
@@ -283,7 +287,7 @@ fn the_sample_is_beside_the_languages_and_under_them_on_a_narrow_window(app: &mu
     let (list, sample) = (at(cx, "language-list"), at(cx, "language-looked"));
     assert_eq!(list.size.width, px(LIST));
     assert!(list.right() < sample.left());
-    cx.simulate_resize(size(px(480.), px(1400.)));
+    cx.simulate_resize(size(px(480.), px(4000.)));
     redraw(&root, cx);
     let (list, sample) = (at(cx, "language-list"), at(cx, "language-looked"));
     assert!(list.bottom() < sample.top());

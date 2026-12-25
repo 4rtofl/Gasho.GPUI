@@ -9,7 +9,6 @@
 settings-title = Indstillinger
 settings-none-found = Ingen matchende indstillinger.
 settings-agents-heading = Standard for nye sessioner
-settings-every-device = Ens på alle enheder
 
 ## 一般
 
@@ -19,7 +18,7 @@ settings-general-value-off = Send med Ctrl+Enter: Fra
 settings-general-words = send med Ctrl+Enter ny linje linjeskift Return
 
 settings-ctrl-enter-send = Send med Ctrl+Enter
-settings-ctrl-enter-send-description = Når det er slået til, starter Enter en ny linje i beskedfeltet, og Ctrl+Enter (⌘+Enter på macOS) sender. Når det er slået fra, sender Enter, og Shift+Enter starter en ny linje.
+settings-ctrl-enter-send-description = Når det er slået til, starter Enter en ny linje i beskedfeltet, og Ctrl+Enter (⌘+Enter på macOS) sender. Når det er slået fra, sender Enter, og Shift+Enter starter en ny linje. Denne indstilling gælder kun for denne enhed.
 settings-ctrl-enter-send-not-saved = Kunne ikke gemme, hvordan beskeder sendes. { $error }
 
 ## 表示
@@ -27,10 +26,16 @@ settings-ctrl-enter-send-not-saved = Kunne ikke gemme, hvordan beskeder sendes. 
 settings-display = Visning
 settings-display-value = Samtaletekst { $size }px
 settings-display-words = samtale tekststørrelse skriftstørrelse eksempel nulstil til standard
-settings-this-device = Kun denne enhed
+
+settings-theme = Tema
+settings-theme-description = Farverne i hele appen. Indtil du vælger et tema, bruges farverne fra det temaplugin, du har aktiveret. Denne indstilling gælder kun for denne enhed.
+settings-theme-gasho = Gasho (standard)
+settings-theme-not-saved = Kunne ikke gemme temaet. { $error }
+settings-theme-plugin-note = Du kan vælge et tema i Indstillinger under “Visning”.
+settings-theme-words = tema temaer farver farveskema
 
 settings-text-size = Tekststørrelse i samtaler
-settings-text-size-description = Teksten i samtalen på sessionens side. Beskedfeltet ændres ikke.
+settings-text-size-description = Teksten i samtalen på sessionens side. Beskedfeltet ændres ikke. Denne indstilling gælder kun for denne enhed.
 settings-text-size-standard = { " " }(standard)
 settings-text-size-reset = Nulstil til standard
 settings-text-size-smaller = Mindre
@@ -43,6 +48,10 @@ settings-sample-cause = Årsagen var den betingelse, der deaktiverer knappen. En
 settings-sample-trimmed = Mellemrum før og efter adressen fjernes nu, før den tjekkes
 settings-sample-tested = Tilføjede en test af `LoginForm`
 
+## The 「i」 beside a title (src/ui/info_tip.rs), of the other screens too
+
+settings-about = Forklaring til “{ $title }”
+
 ## 通知
 
 settings-notifications = Notifikationer
@@ -54,13 +63,13 @@ settings-notifications-off = Fra
 settings-notifications-words = klokke skrivebordsnotifikationer vis notifikationer på denne enhed notifikationer på Hjem færdig venter på dig klar til input fejl
 
 settings-notify = Vis notifikationer på denne enhed
-settings-notify-description = Mens Gasho kører, viser systemets notifikationer kun sessionens navn og typen af notifikation, aldrig, hvad der står i samtalen. Denne enhed får ingen notifikationer, mens Gasho er i forgrunden.
+settings-notify-description = Mens Gasho kører, viser systemets notifikationer kun sessionens navn og typen af notifikation, aldrig, hvad der står i samtalen. Denne enhed får ingen notifikationer, mens Gasho er i forgrunden. Denne indstilling gælder kun for denne enhed.
 settings-notify-choose = Slå dette til for at vælge, hvad du får notifikationer om.
 settings-notify-not-saved = Kunne ikke gemme indstillingerne for notifikationer. { $error }
 settings-notify-not-shown = Kunne ikke vise en notifikation på denne enhed: { $why }
 
 settings-home-notify = Notifikationer på Hjem
-settings-home-notify-description = De typer, der vises på listen på Hjem, i tallet ved siden af “Hjem” og på klokkerne i sidepanelet og på fanerne. Ens på alle enheder. Notifikationer af de typer, du slår fra, gemmes stadig. “Vis notifikationer på denne enhed” bestemmer, hvilke der når denne enhed.
+settings-home-notify-description = De typer, der vises på listen på Hjem, i tallet ved siden af “Hjem” og på klokkerne i sidepanelet og på fanerne. Notifikationer af de typer, du slår fra, gemmes stadig. “Vis notifikationer på denne enhed” bestemmer, hvilke der når denne enhed. Ens på alle enheder.
 
 settings-notify-done = Færdig
 settings-notify-done-note = Når agenten er færdig med sit svar
@@ -80,13 +89,13 @@ settings-agent-words = standardagent model Effort
 settings-qwen-words = standardagent model Effort ingen tænkning
 
 settings-default-agent = Gør til standardagent
-settings-default-agent-claude = “+” starter Claude Code. Dette slås fra, når du gør en anden agent til standard.
-settings-default-agent-other = “+” starter { $agent }, men Claude Code på en arbejdsserver, der ikke kan bruge { $agent }. Slå dette fra for at vende tilbage til Claude Code.
+settings-default-agent-claude = “+” starter Claude Code. Dette slås fra, når du gør en anden agent til standard. Ens på alle enheder.
+settings-default-agent-other = “+” starter { $agent }, men Claude Code på en arbejdsserver, der ikke kan bruge { $agent }. Slå dette fra for at vende tilbage til Claude Code. Ens på alle enheder.
 
-settings-claude-model-description = Modellen til nye Claude Code-sessioner, uanset om de startes fra appen, et plugin eller gasho-daemon session launch. Når en session er startet, kan du skifte dens model i beskedfeltet. Bruges ikke, når du genåbner eller forker en session.
-settings-claude-effort-description = Effort til nye Claude Code-sessioner. Hvis modellen ikke har det niveau, starter sessionen med det nærmeste, modellen har. Bruges ikke, når du genåbner eller forker en session.
-settings-agent-model-description = Model og Effort til nye { $agent }-sessioner, uanset om de startes fra appen, et plugin eller gasho-daemon session launch. Hvis { $agent } på arbejdsserveren mangler en af dem, starter sessionen uden den, og det vises på siden. Bruges ikke, når du genåbner eller forker en session.
-settings-agent-model-description-near = Model og Effort til nye { $agent }-sessioner, uanset om de startes fra appen, et plugin eller gasho-daemon session launch. Hvis { $agent } på arbejdsserveren ikke har modellen, starter sessionen uden den. Hvis modellen ikke har det Effort-niveau, bruges det nærmeste. I begge tilfælde vises det på siden. Bruges ikke, når du genåbner eller forker en session.
+settings-claude-model-description = Modellen til nye Claude Code-sessioner, uanset om de startes fra appen, et plugin eller gasho-daemon session launch. Når en session er startet, kan du skifte dens model i beskedfeltet. Bruges ikke, når du genåbner eller forker en session. Ens på alle enheder.
+settings-claude-effort-description = Effort til nye Claude Code-sessioner. Hvis modellen ikke har det niveau, starter sessionen med det nærmeste, modellen har. Bruges ikke, når du genåbner eller forker en session. Ens på alle enheder.
+settings-agent-model-description = Model og Effort til nye { $agent }-sessioner, uanset om de startes fra appen, et plugin eller gasho-daemon session launch. Hvis { $agent } på arbejdsserveren mangler en af dem, starter sessionen uden den, og det vises på siden. Bruges ikke, når du genåbner eller forker en session. Ens på alle enheder.
+settings-agent-model-description-near = Model og Effort til nye { $agent }-sessioner, uanset om de startes fra appen, et plugin eller gasho-daemon session launch. Hvis { $agent } på arbejdsserveren ikke har modellen, starter sessionen uden den. Hvis modellen ikke har det Effort-niveau, bruges det nærmeste. I begge tilfælde vises det på siden. Bruges ikke, når du genåbner eller forker en session. Ens på alle enheder.
 
 settings-model-own = Som indstillet i { $agent } på arbejdsserveren
 settings-model-not-listed = Ikke på listen
@@ -123,8 +132,9 @@ settings-sidebar-value-items = { $count ->
    *[other] { $count } elementer · { $hidden } skjult
 }
 settings-sidebar-words = worktree-overskrifter dine egne statusser elementer i sidepanelet rækkefølge flere værktøjer gendan oprindelig rækkefølge
+
 settings-item-look = Visning af elementer i sidepanelet
-settings-item-look-description = Sådan vises elementerne øverst i sidepanelet, fra “Hjem” til “Indstillinger”.
+settings-item-look-description = Sådan vises elementerne øverst i sidepanelet, fra “Hjem” til “Indstillinger”. Denne indstilling gælder kun for denne enhed.
 settings-item-look-names = Med navne
 settings-item-look-standard = (standard)
 settings-item-look-tiles = Kun ikoner
@@ -132,7 +142,7 @@ settings-item-look-not-saved = Kunne ikke gemme visningen af elementer i sidepan
 settings-item-look-words = visning af elementer i sidepanelet med navne kun ikoner fliser
 
 settings-items = Elementer i sidepanelet
-settings-items-description = Træk, eller brug ↑↓ for at ændre rækkefølgen. Slå et element fra, som et plugin har tilføjet, for at skjule det i sidepanelet; du kan stadig åbne det fra “Flere værktøjer” over “Indstillinger”.
+settings-items-description = Træk, eller brug ↑↓ for at ændre rækkefølgen. Slå et element fra, som et plugin har tilføjet, for at skjule det i sidepanelet; du kan stadig åbne det fra “Flere værktøjer” over “Indstillinger”. Ens på alle enheder.
 settings-items-reset = Gendan oprindelig rækkefølge
 settings-items-drag = Træk for at ændre rækkefølgen
 settings-items-show = Vis { $item } i sidepanelet
@@ -148,12 +158,11 @@ settings-items-more-empty = Vises kun, når elementer er skjult
 settings-items-last = Altid sidst
 
 settings-headings = Worktree-overskrifter
-settings-headings-description = De overskrifter, der bruges, når sidepanelet grupperer worktrees efter “Dine egne statusser”. Ens på alle enheder.
+settings-headings-description = De overskrifter, der bruges, når sidepanelet grupperer worktrees efter “Dine egne statusser”. For at se overskrifterne i denne rækkefølge skal du åbne menuen ▤ på sidepanelets liste over worktrees og gruppere efter “Dine egne statusser”. Træk et worktree hen på en overskrift for at lægge det der. Worktrees, du ikke har lagt under en overskrift, og dem, hvis overskrift er slettet, vises under “Andre” til sidst. Overskrifterne og de worktrees, der er under dem, er ens på alle enheder.
 settings-headings-count = { $count ->
     [one] { $count } overskrift
    *[other] { $count } overskrifter
 }
-settings-headings-help = For at se overskrifterne i denne rækkefølge skal du åbne menuen ▤ på sidepanelets liste over worktrees og gruppere efter “Dine egne statusser”. Træk et worktree hen på en overskrift for at lægge det der. Worktrees, du ikke har lagt under en overskrift, og dem, hvis overskrift er slettet, vises under “Andre” til sidst. Overskrifterne og de worktrees, der er under dem, er ens på alle enheder.
 settings-headings-none = Ingen overskrifter endnu. Alle worktrees vises under “Andre”.
 settings-headings-add = Tilføj overskrift
 settings-headings-delete = Slet
@@ -165,13 +174,11 @@ settings-move-down = Flyt ned
 
 settings-plugins = Plugins
 settings-plugins-words = pluginindstillinger
-settings-plugin-description = Pluginets indstillinger.
 
 ## バージョン
 
 settings-versions = Versioner
 settings-versions-words = versioner gasho-hub gasho-daemon gasho-gpui plugin-API kopiér opdater
-settings-versions-description = De versioner af Gasho, der kører nu. Når du rapporterer et problem, så kopiér dem alle, og sæt dem ind.
 settings-versions-hub = Gasho-server (gasho-hub)
 settings-versions-build = App-build
 settings-versions-plugin-api = Plugin-API

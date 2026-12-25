@@ -44,7 +44,8 @@ chat-keep-session = Tallenna istunto luetteloon
 ## Why no chat can be started
 
 chat-server-outdated = Työpalvelimen { $server } gasho-daemon ei voi käynnistää chatteja. Päivitä gasho-daemon.
-chat-server-part-stopped = Just Chatin daemon-osa ei ole käynnissä työpalvelimella { $server }.
+chat-server-part-stopped = Just Chat ei ole käynnissä työpalvelimella { $server }.
+chat-open-plugins = Avaa Lisäosat
 chat-server-cannot = Tällä työpalvelimella ei voi käynnistää chatteja.
 chat-no-server = Mikään työpalvelin ei voi käynnistää chattia. Päivitä gasho-daemon versioon, joka tukee chatteja.
 chat-daemon-cannot = Tämä gasho-daemon ei voi käynnistää chatteja.

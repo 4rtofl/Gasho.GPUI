@@ -46,9 +46,6 @@ home-session-tokens-without = इस सेशन में अब तक इस
 home-cost = ${ $cost }
 home-needs-permission = अनुमति का अनुरोध
 home-needs-answer = जवाब का इंतज़ार
-home-waits-for-answer = सवाल पर आपके जवाब का इंतज़ार है
-home-waits-for-plan = योजना पर आपकी मंज़ूरी का इंतज़ार है
-home-waits = आपका इंतज़ार है
 
 ## The notifications
 
@@ -68,7 +65,7 @@ home-tokens-output = आउटपुट
 home-tokens-cache-write = कैश में लिखे गए
 home-tokens-cache-read = कैश से पढ़े गए
 home-tokens-cache-read-note = “कैश से पढ़े गए” टोकन अब तक की बातचीत के हैं, जिसे हर बार दोबारा पढ़ा जाता है।
-home-heatmap = टोकन हीटमैप
+home-heatmap = टोकन का इस्तेमाल
 home-heatmap-loading = लोड हो रहा है…
 home-heatmap-none = अभी कोई टोकन इस्तेमाल नहीं हुआ है। Gasho से शुरू किए गए सेशन में टोकन इस्तेमाल होने पर, हर दिन की मात्रा यहाँ दिखेगी।
 home-heatmap-outdated = कोई भी gasho-daemon हर दिन के टोकन की जानकारी नहीं भेज रहा है। इसे यहाँ देखने के लिए gasho-daemon अपडेट करें।

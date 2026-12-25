@@ -47,21 +47,21 @@ app-list-unread-first = 无法读取从 Gasho 服务器（gasho-hub）收到的�
 app-list-unread-update = { $told }请将 GPUI 应用和 Gasho 服务器更新到最新版本。
 app-list-unread = 无法读取列表。
 
-## Over the page: a newer version of the app (src/ui/update_band.rs)
+## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
-app-update-available = { $app } { $version } 已发布。
-app-update-start = 更新并重新打开
-app-update-by-hand = { $app } { $version } 已发布。无法从这里更新，请用当初安装时的方式更新。
-app-update-move-app = { $app } { $version } 已发布。将 { $app }.app 移到“应用程序”文件夹并重新打开后，即可从这里更新。
-app-update-downloading = 正在下载版本 { $version }（{ $percent }%）
-app-update-checking = 正在检查版本 { $version }…
-app-update-ready = 版本 { $version } 已准备就绪。重新打开后，尚未发送的文字和未保存的文件更改将会丢失。
+app-update-by-hand = { $version } 已发布。请用当初安装时的方式更新。
+app-update-move-app = { $version } 已发布。将 { $app }.app 移到“应用程序”文件夹并重新打开后，即可从这里更新。
+app-update-downloading = 正在下载 { $version }（{ $percent }%）
+app-update-checking = 正在检查 { $version }…
+app-update-ready = { $version } 已准备就绪。重新打开后，尚未发送的文字将会丢失。
+app-update-ready-unsaved = { $version } 已准备就绪。重新打开后，尚未发送的文字和未保存的文件更改将会丢失。
 app-update-leave = 重新打开
-app-update-leaving = 正在以版本 { $version } 重新打开…
-app-update-failed = 无法更新到版本 { $version }。你可以继续使用当前版本。{ $why }
+app-update-leaving = 正在以 { $version } 重新打开…
+app-update-failed = 无法更新到 { $version }。{ $why }。
 app-update-again = 重试
-app-update-did-not-start = 版本 { $version } 未能启动，因此已恢复到之前的版本 { $this }。
-app-update-not-put = 无法替换为版本 { $version }，因此仍以版本 { $this } 重新打开。
+app-update-open-release = 打开发布页面
+app-update-did-not-start = { $version } 未能启动，因此已恢复到 { $this }。
+app-update-not-put = 无法替换为 { $version }，因此仍以 { $this } 重新打开。
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
 
@@ -138,9 +138,6 @@ app-register-folder-in-menu = 你可以通过筛选菜单中的“添加或移�
 
 app-send-failed = 发送失败
 app-not-sent = 发送失败。
-app-sent-unknown-why = 无法确定是否已发送。{ $why }
-app-sent-unknown = 与 Gasho 服务器的连接已断开，你的提示词可能未发送。Claude 工作期间送达的提示词，会在工作完成后显示在对话中。如果没有显示，请将其放回输入框，然后重新发送。
-app-sent-unknown-unread = 与 Gasho 服务器的连接已断开，你的提示词可能未发送。Claude 工作期间送达的提示词，会在工作完成后显示在对话中。向上滚动可加载断开期间的对话。如果那里也没有，请将其放回输入框，然后重新发送。
 app-task-not-stopped = 停止失败。
 app-not-answered = 无法发送回答。
 app-cancel-failed = 取消失败。
@@ -220,6 +217,7 @@ app-settings-not-kept = 无法保存设置。{ $why }
 ## Errors of gasho-hub's answers (src/hub.rs)
 
 app-hub-unauthorized = 此设备未注册。
+app-hub-shuts-out = Gasho 服务器不允许来自此设备所在网络的连接。请检查服务器的设置（GASHO_ALLOW_NETS），或使用 https:// URL。
 app-hub-too-old = 此 gasho-hub 版本过旧。其协议版本为 { $protocol }，此应用支持 { $from }–{ $to }。
 app-hub-too-new = 此 GPUI 应用版本过旧。gasho-hub 的协议版本为 { $protocol }，此应用支持 { $from }–{ $to }。
 app-hub-url = URL 必须以 http:// 或 https:// 开头：{ $url }

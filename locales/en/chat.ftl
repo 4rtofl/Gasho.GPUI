@@ -50,7 +50,9 @@ chat-keep-session = Save the session to the list
 
 # { $server }: a working server's name.
 chat-server-outdated = gasho-daemon on { $server } can’t start chats. Update gasho-daemon.
-chat-server-part-stopped = Just Chat’s daemon part isn’t running on { $server }.
+chat-server-part-stopped = Just Chat isn’t running on { $server }.
+# The button beside it, in the band over the page.
+chat-open-plugins = Open Plugins
 chat-server-cannot = Chats can’t be started on this working server.
 chat-no-server = No working server can start a chat. Update to a gasho-daemon that supports chats.
 chat-daemon-cannot = This gasho-daemon can’t start chats.

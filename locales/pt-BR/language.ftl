@@ -7,7 +7,7 @@
 ## The card in 設定 › 表示
 
 language = Idioma
-language-description = O idioma das telas do Gasho. O conteúdo das conversas não muda.
+language-description = O idioma das telas do Gasho. O conteúdo das conversas não muda. Esta configuração vale só para este dispositivo.
 language-search = Buscar idiomas
 language-none-found = Nenhum idioma encontrado
 language-of-os = Idioma do sistema

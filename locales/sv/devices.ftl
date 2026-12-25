@@ -12,6 +12,9 @@ devices-browsers = Webbläsare
 devices-add-machine = Registrera en arbetsserver
 devices-add-browser = Registrera en webbläsare
 devices-shown-once-connected = Visas när du är ansluten till Gasho-servern.
+devices-gone = Enheten hittades inte. Den kan ha avregistrerats någon annanstans.
+devices-this-app = Den här appen
+devices-reload = Ladda om listan
 devices-no-machines = Inga arbetsservrar än
 devices-no-senju = Ingen Senju än
 
@@ -39,6 +42,7 @@ devices-db-failing-note = Under tiden sparas inga händelser, notiser eller åtg
 devices-checking = Söker efter de senaste versionerna
 devices-update-out = { $version } finns tillgänglig
 devices-can-update = Kan uppdateras: { $names }
+devices-can-update-app = Kan uppdateras: { $app }
 devices-update-by-command = Uppdateras med ett kommando på själva maskinen: { $names }
 devices-machine-count = { $count ->
     [one] { $count } arbetsserver
@@ -113,6 +117,7 @@ devices-update-machine-title = Vill du uppdatera gasho-daemon på ”{ $name }�
 devices-revert-machine-title = Vill du återgå till { $version } av gasho-daemon på ”{ $name }”?
 devices-update-hub-title = Vill du uppdatera Gasho-servern till { $version }?
 devices-revert-hub-title = Vill du återgå till { $version } på Gasho-servern?
+devices-update-app-title = Vill du uppdatera GPUI-appen till { $version }?
 devices-update-all-title = Vill du uppdatera { $count } objekt?
 devices-update-all-title-to = Vill du uppdatera { $count } objekt till { $version }?
 devices-update-run = Uppdatera
@@ -136,12 +141,9 @@ devices-requests-wait = { $count ->
     [one] { $count } behörighetsbegäran väntar. Efter omstarten kan du inte svara på den från Gasho, så svara i terminalen eller den officiella appen.
    *[other] { $count } behörighetsbegäranden väntar. Efter omstarten kan du inte svara på dem från Gasho, så svara i terminalen eller den officiella appen.
 }
-devices-hub-switches = Byter till { $version }, som redan är installerad, och startar om Gasho-servern.
-devices-hub-installs = Installerar { $version }, kontrollerar att den kan starta och öppna databasen (en kopia av den), byter sedan till den och startar om Gasho-servern. Om det inte fungerar ändras inget.
-devices-hub-drains = Före omstarten väntar Gasho-servern på att pågående kommandon ska bli klara (till exempel att skicka till en session, starta en session eller installera ett tillägg). Under tiden tar den inte emot nya kommandon, och om de pågående inte är klara efter 2 minuter avbryts uppdateringen.
-devices-hub-restart = Under omstarten (några sekunder) kan du inte ansluta till Gasho. Sessionerna fortsätter att köras på arbetsservrarna.
-devices-hub-goes-back = Om den nya versionen inte startar som den ska (stannar inom 1 minut) återställs den tidigare versionen automatiskt.
-devices-hub-reloads = Sidor som är öppna laddas om till den nya versionen när de är anslutna igen. En sida med ett oskickat utkast i meddelandefältet frågar innan den laddas om.
+devices-hub-restart = Under omstarten (några sekunder) kan du inte ansluta till Gasho. Sessionerna fortsätter att köras.
+devices-goes-back = Om starten misslyckas återställs den tidigare versionen automatiskt.
+devices-app-installs = Laddar ned uppdateringen, kontrollerar den och öppnar sedan appen igen.
 devices-update-all-note = De uppdateras uppifrån och ned. Sessionerna fortsätter att köras. Om du lämnar den här sidan uppdateras inte resten.
 
 ## Why an update did not go
@@ -155,8 +157,6 @@ devices-gave-up = Uppdateringen till { $version } var inte klar efter 10 minuter
 
 ## The dialogs that rename a device and take its registration back
 
-devices-rename-machine-note = Ändrar namnet som visas i enhetslistan och sidofältet. Alla enheter visar samma namn.
-devices-rename-note = Ändrar namnet som visas i enhetslistan. Alla enheter visar samma namn.
 devices-unregistering = Avregistrerar…
 devices-unregister-this-title = Vill du avregistrera den här enheten?
 devices-unregister-this-note = Det här är enheten du använder nu (”{ $name }”). När du avregistrerar den kommer du tillbaka till registreringssidan, och du kan inte använda Gasho här förrän du registrerar den igen.

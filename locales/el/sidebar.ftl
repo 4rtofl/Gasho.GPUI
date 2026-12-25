@@ -93,6 +93,7 @@ sidebar-launch-failed = Δεν ήταν δυνατή η έναρξη της συ
 
 sidebar-state-resuming = Συνέχιση…
 sidebar-state-waiting = Αναμονή
+sidebar-state-failed = Σφάλμα
 
 ## Why a worktree cannot be named so, or deleted, or a repository removed (src/worktree.rs)
 

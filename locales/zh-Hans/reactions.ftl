@@ -37,7 +37,7 @@ reactions-not-found = 找不到此 Reaction。它已被删除，或其工作服�
 reactions-chat-preparing = 正在准备对话…
 reactions-chat-failed = 无法准备对话。
 reactions-offline = { $server } 已离线。恢复连接后，你可以继续对话。
-reactions-intro-draft = 在此对话中决定做什么、何时做。例如，可以写“4rtofl/Gasho.Epic 的 PR 收到要求更改的审查时，在它的 worktree 中运行 /auto-review-triage”。
+reactions-intro-draft = 在此对话中决定做什么、何时做。例如，可以写“PR 收到审查后，在它的 worktree 中修复审查指出的问题”。
 reactions-intro = 在此对话中，你可以更改它的事件、条件和提示词，也可以将它暂停。每次运行的结果都会发布在这里。
 reactions-pause = 暂停
 reactions-resume = 恢复
@@ -51,8 +51,7 @@ reactions-delete-note = 其对话也会一并删除。
 
 ## Its dialog
 
-reactions-new-note = 选择在侧边栏和列表中显示的表情符号和名称。创建后，在它的对话中决定做什么、何时做。
-reactions-edit-note = 更改在侧边栏和列表中显示的表情符号和名称。
+reactions-new-note = 创建后，在它的对话中决定做什么、何时做。
 reactions-emoji = 图标表情符号
 reactions-no-emoji = 无表情符号（使用名称首字）
 reactions-create = 创建

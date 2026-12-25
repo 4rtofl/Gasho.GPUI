@@ -7,7 +7,7 @@
 ## The card in 設定 › 表示
 
 language = Dil
-language-description = Gasho ekranlarının dili. Konuşmaların içeriği değişmez.
+language-description = Gasho ekranlarının dili. Konuşmaların içeriği değişmez. Bu ayar yalnızca bu cihaz için geçerlidir.
 language-search = Dil ara
 language-none-found = Dil bulunamadı
 language-of-os = Sistem ayarını kullan
