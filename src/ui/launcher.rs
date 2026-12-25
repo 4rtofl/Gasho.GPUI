@@ -33,6 +33,9 @@ use super::select::{OnPick, SelectOption, select};
 use super::theme::*;
 use super::{CLONE_AS, CLONE_REPO, FOLDER, FOLDER_NAME, LAUNCH_NAME, Launcher, Live, Root, Screen, ScrollFocus, Tool};
 
+#[cfg(all(test, target_os = "linux"))]
+mod orchestration_tests;
+
 /// The title of the form, on the home and in the dialog.
 const TITLE: &str = "新しいセッションを起動する";
 /// The last choice of the folder field, which shows a field to type a folder in (gasho-web's `OTHER`).

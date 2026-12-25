@@ -867,6 +867,61 @@ fn worktrees_nest_under_the_one_they_were_started_from() {
     assert!(shown[0].parent && shown[1].parent && !shown[2].parent);
 }
 
+// orchestration (4rtofl/Gasho.Epic#1735): the sessions an orchestrator starts to write are each in a worktree of its own,
+// under the orchestrator's, side by side; those it starts to read are in its folder, among its tabs.
+#[test]
+fn an_orchestrator_s_sessions_are_under_its_worktree_and_in_it() {
+    let started = |id: &str, path: &str, at: f64| {
+        launched_from(
+            in_worktree(session(id, path, Some(at)), path, "/repo", Some(id)),
+            "/repo",
+        )
+    };
+    let mut writes = started("ui", "/wt/ui", 3.);
+    writes.status = SessionStatus::Waiting;
+    let list = worktrees(&[machine(
+        "a",
+        vec![
+            in_worktree(session("lead", "/repo", Some(5.)), "/repo", "/repo", Some("main")),
+            launched_from(
+                in_worktree(session("read-1", "/repo", Some(4.)), "/repo", "/repo", Some("main")),
+                "/repo",
+            ),
+            writes,
+            started("api", "/wt/api", 2.),
+        ],
+    )]);
+    let shown = rows(&list, &HashSet::new(), None);
+    assert_eq!(
+        shape(&list, &shown),
+        [("main".into(), 0), ("ui".into(), 1), ("api".into(), 1)]
+    );
+    let ids = |entry: &worktree::WorktreeEntry| entry.sessions.iter().map(|s| s.session_id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&list[0]), ["lead", "read-1"]);
+    assert!(list[1].waits() && !list[2].waits(), "the one that asks is told of");
+}
+
+// A session started in the folder of the one that started it tells nothing of where the worktree is from: an orchestrator
+// itself started from another worktree stays under that one, whichever of its sessions comes first.
+#[test]
+fn a_session_started_in_its_parent_s_folder_leaves_the_worktree_where_it_was() {
+    let main = in_worktree(session("p", "/repo", Some(9.)), "/repo", "/repo", Some("main"));
+    let wt = |id: &str, from: &str| {
+        launched_from(
+            in_worktree(session(id, "/wt/lead", Some(1.)), "/wt/lead", "/repo", Some("lead")),
+            from,
+        )
+    };
+    let (lead, read) = (wt("lead", "/repo"), wt("read", "/wt/lead"));
+    for sessions in [[lead.clone(), read.clone()], [read, lead]] {
+        let list = worktrees(&[machine("a", [vec![main.clone()], sessions.to_vec()].concat())]);
+        assert_eq!(
+            parents(&list),
+            HashMap::from([(key("a", "/wt/lead"), key("a", "/repo"))])
+        );
+    }
+}
+
 #[test]
 fn a_worktree_whose_parent_is_not_listed_or_on_another_machine_stays_at_the_top() {
     let other = machine("b", vec![launched_from(session("x", "/x", Some(5.)), "/p")]);
