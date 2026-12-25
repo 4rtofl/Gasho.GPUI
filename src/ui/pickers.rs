@@ -1412,20 +1412,7 @@ fn model_row(row: ModelRow, at: usize, lit: bool, on: &Listeners<Root>) -> gpui:
                                 .child(name),
                         )
                         .when(default, |b| {
-                            b.child(
-                                div()
-                                    .debug_selector(move || format!("model-default-{at}"))
-                                    .flex_none()
-                                    .rounded_full()
-                                    .bg(rgba(0xffffff14))
-                                    .px(px(6.))
-                                    .py(px(1.))
-                                    .text_size(px(10.5))
-                                    .line_height(relative(1.5))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(gray)
-                                    .child("既定"),
-                            )
+                            b.child(default_badge().debug_selector(move || format!("model-default-{at}")))
                         }),
                 )
                 .when_some(note, |b, note| {
@@ -1445,6 +1432,21 @@ fn model_row(row: ModelRow, at: usize, lit: bool, on: &Listeners<Root>) -> gpui:
             b.child(mark("check", "check", ink))
         })
         .when(kind == RowKind::More, |b| b.child(mark("more", "chevron-right", gray)))
+}
+
+/// The badge 「既定」 after the name of the model the default stands for.
+pub(super) fn default_badge() -> gpui::Div {
+    div()
+        .flex_none()
+        .rounded_full()
+        .bg(rgba(0xffffff14))
+        .px(px(6.))
+        .py(px(1.))
+        .text_size(px(10.5))
+        .line_height(relative(1.5))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(NEUTRAL_500())
+        .child("既定")
 }
 
 /// A model's name in the list or on the button, with 「CVP」 after the model while the session runs in the program

@@ -44,6 +44,7 @@ fn select_choices(options: &[SelectOption], value: &str) -> (Vec<Choice>, Rc<[Op
         choices.push(Choice::Item {
             label: option.label.clone(),
             hint: option.hint.clone(),
+            default: false,
             icon: None,
             check: None,
             danger: false,
@@ -232,6 +233,7 @@ impl Drawing {
                 MenuEntry::Item(item) => Choice::Item {
                     label: item.label.clone(),
                     hint: item.hint.clone(),
+                    default: false,
                     icon: item.icon.clone(),
                     check: item.checked,
                     danger: item.danger,
