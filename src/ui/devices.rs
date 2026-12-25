@@ -1371,6 +1371,42 @@ mod dialog_tests {
         });
     }
 
+    // 完了の条件 10 (4rtofl/Gasho.GPUI#885).
+    #[test]
+    fn the_dialog_of_the_gasho_server_s_update_says_two_sentences() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(devices_root);
+            root.update(cx, |root, _| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    unreachable!();
+                };
+                live.machines.server = Some(gasho_gpui::state::ServerInfo {
+                    version: "1.60.0".into(),
+                    ..Default::default()
+                });
+                for (back, asks, from) in [(false, "更新しますか", Some("1.60.0")), (true, "戻しますか", None)] {
+                    let target = UpdateTarget {
+                        machine: None,
+                        name: "Gasho サーバー".into(),
+                        version: "1.61.0".into(),
+                        back,
+                    };
+                    let (title, lines, changes_from) = one_update_text(live, &target);
+                    assert_eq!(title, format!("Gasho サーバーを 1.61.0 に{asks}？"));
+                    assert_eq!(
+                        lines,
+                        [
+                            "起動し直すあいだ（数秒）、Gasho につながりません。セッションは動き続けます。",
+                            "うまく起動しなかったときは、自動で前のバージョンに戻します。"
+                        ]
+                    );
+                    assert_eq!(changes_from.as_deref(), from);
+                }
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
     #[test]
     fn the_dialog_of_one_update_says_what_waits_and_how_long_it_is_tried() {
         gpui_platform::headless().run(|cx| {
