@@ -564,6 +564,21 @@ fn a_line_of_very_many_marks_is_left_as_it_is_written() {
     }
 }
 
+/// 4rtofl/Gasho.GPUI#851: the name of a footnote may have brackets and backslashes in it that are escaped; with a space
+/// or a bracket that is not, it is none.
+#[cfg(feature = "canary")]
+#[test]
+fn a_footnote_with_escapes_in_its_name_is_a_mark() {
+    let source = |mark: &str| format!("# 見出し\n\n{}底\n", mark.repeat(101));
+    for mark in [r"[^a\]b]: ", r"[^\]]:", r"[^a\[b]: ", r"[^\\\]c]: "] {
+        let source = source(mark);
+        assert_eq!(claude(&source), [paragraph(&source)], "{mark:?}");
+    }
+    for mark in ["[^a b]: ", "[^a[b]: ", "[^a]b]: "] {
+        assert_eq!(claude(&source(mark))[0], heading(1, "見出し"), "{mark:?}");
+    }
+}
+
 /// 4rtofl/Gasho.GPUI#840: the lines of a code block are not counted: they hold no marks.
 #[test]
 fn a_line_of_very_many_marks_in_a_code_block_is_code() {
