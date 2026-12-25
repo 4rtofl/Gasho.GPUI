@@ -41,7 +41,8 @@ use serde_json::{Map, Value};
 pub use imports::{AppHub, CALL_WAIT, NO_ANSWER, NOT_SENT, Servers, WorkingServer};
 use imports::{PartCtx, PartState, Waiting};
 
-use crate::plugin::{PartKind, PluginInfo, SettingKind};
+use crate::plugin::{PartKind, PluginInfo};
+use crate::plugin_views::{ViewFor, ViewOpen, app_settings};
 use crate::state::{HubToClient, MachineInfo, SessionProfile, SessionStatus};
 
 /// The most a component may be, in bytes (as gasho-daemon takes).
@@ -101,28 +102,6 @@ pub fn why_not_run(info: &PluginInfo) -> Option<String> {
         return Some(format!("{} は無効になっています。", info.name()));
     }
     None
-}
-
-/// The values of `info`'s settings of scope "app" (each app keeps its own; this one keeps none yet): their defaults.
-pub fn app_settings(info: &PluginInfo) -> Map<String, Value> {
-    let mut out = Map::new();
-    for (key, setting) in &info.manifest.settings {
-        if setting.scope != "app" {
-            continue;
-        }
-        let value = match &setting.kind {
-            SettingKind::Boolean { default } => default.map(Value::Bool),
-            SettingKind::Number { default, .. } => default.and_then(serde_json::Number::from_f64).map(Value::Number),
-            SettingKind::String { default, .. } | SettingKind::Select { default, .. } => {
-                default.clone().map(Value::String)
-            }
-            SettingKind::Unknown => None,
-        };
-        if let Some(v) = value {
-            out.insert(key.clone(), v);
-        }
-    }
-    out
 }
 
 /// What the app parts read of the working servers, from what gasho-hub told this app: each server, whether it is
@@ -924,6 +903,39 @@ pub fn app_info(narrow: bool, settings: &Map<String, Value>) -> AppInfo {
         revision: crate::plugin_tree::REVISION,
         narrow,
         settings: Value::Object(settings.clone()).to_string(),
+    }
+}
+
+impl ViewOpen {
+    /// As the app part's view-context: the session or the worktree as the app parts read it of `machines`.
+    pub fn to_context(&self, machines: &[MachineInfo]) -> ViewContext {
+        let (mut session, mut worktree) = (None, None);
+        match &self.view_for {
+            ViewFor::Gasho => {}
+            ViewFor::Session { machine, session_id } => {
+                let sessions = servers_of(machines, None).sessions;
+                session = (sessions.into_iter()).find(|s| &s.machine == machine && &s.id == session_id);
+            }
+            ViewFor::Worktree { machine, path } => {
+                let worktrees = servers_of(machines, None).worktrees;
+                worktree = (worktrees.into_iter()).find(|w| &w.machine == machine && &w.path == path);
+            }
+        }
+        let pick = self.pick.as_ref();
+        ViewContext {
+            slot: self.slot.clone(),
+            id: self.id.clone(),
+            params: self.params.clone().into_iter().collect(),
+            session,
+            worktree,
+            selected_text: pick.map(|p| p.selected.clone()),
+            reply_text: pick.map(|p| p.reply.clone()).or_else(|| self.reply.clone()),
+            text_before: pick.map(|p| p.before.clone()),
+            text_after: pick.map(|p| p.after.clone()),
+            file_path: self.file_path.clone(),
+            attachment: (self.attachment.as_ref()).map(|a| (a.name.clone(), a.url.clone(), a.media_type.clone())),
+            app: app_info(self.narrow, &self.settings),
+        }
     }
 }
 

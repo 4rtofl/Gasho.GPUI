@@ -7,6 +7,7 @@
 //! for the states of sessions. The colors a theme plugin can set (`--background` …, the neutral grays) are read as the
 //! screen is drawn ([`palette`]); Tailwind's other colors are the constants here.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, LazyLock};
 
 use gasho_gpui::motion::Tween;
@@ -19,6 +20,8 @@ use super::anim::{self, HoverColors, HoverColorsExt, Hovered, Slots, TransitionE
 use super::fonts::mono_text;
 use super::icons::icon;
 
+#[cfg(feature = "canary")]
+pub(super) mod builtin;
 mod palette;
 pub use palette::*;
 
@@ -152,6 +155,17 @@ pub trait TwText: Styled + Sized {
 
 impl<E: Styled> TwText for E {}
 
+/// Draws every window in the theme's `values` from now on ([`set`]), egpui's components with them. Whether a color
+/// changed.
+pub(super) fn draw_with(values: &BTreeMap<String, String>, cx: &mut App) -> bool {
+    let changed = set(values);
+    if changed {
+        set_egpui_theme(cx);
+        cx.refresh_windows();
+    }
+    changed
+}
+
 /// Sets egpui's theme, which its components draw with, in the colors in use: run it again as [`set`] changes them.
 pub(super) fn set_egpui_theme(cx: &mut App) {
     cx.set_global(egpui_theme());
@@ -273,7 +287,8 @@ pub fn edge(color: impl Tint) -> Rgba {
     alpha(color, 0x66)
 }
 
-/// A monospace font each platform has; GPUI falls back to its own when it is missing.
+/// A monospace font each platform has; GPUI falls back to its own when it is missing. The web has none a page can
+/// name: `fonts::load` adds it there.
 pub const MONO: &str = if cfg!(target_os = "macos") {
     "Menlo"
 } else if cfg!(target_os = "windows") {

@@ -10,6 +10,7 @@
 
 use crate::ui::theme::NEUTRAL_300;
 use crate::ui::theme::rgb;
+use crate::ui::touch::ScrollsDown as _;
 use egpui::{SidebarLook, SidebarRow};
 use gasho_gpui::config;
 use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, CODEX, OTHER_AGENTS, QWEN, agent_name};
@@ -27,6 +28,7 @@ use super::super::theme::{
     EMERALD_700, FOREGROUND, INDIGO_600, MUTED_FG, ORANGE_700, RADIUS_MD, RADIUS_XL, ROSE_600, SECONDARY, SKY_600,
     SUBTLE_FG, SURFACE_RAISED, TwText, VIOLET_600, border,
 };
+use super::super::touch;
 use super::super::{HEADING_NEW, HEADING_TITLE, Live, Root, Route, SETTINGS_QUERY, headings};
 use super::{
     EFFORTS, Page, agent_effort_name, agent_efforts, agent_models, default_model_name, offers, scrolled_page, sections,
@@ -160,8 +162,9 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
     let default_agent = server
         .and_then(|s| s.default_agent.as_deref())
         .filter(|_| shows_default_agent(live));
-    // It has only 「Ctrl+Enter で送信する」, so it is there only where the trial feature ctrl-enter-send is Gasho's.
-    let general = gasho_gpui::trial::CTRL_ENTER_SEND.then(|| Row {
+    // It has only 「Ctrl+Enter で送信する」, so it is there only where the trial feature ctrl-enter-send is Gasho's, and
+    // not on a device used by touch, whose return key always breaks the line.
+    let general = (gasho_gpui::trial::CTRL_ENTER_SEND && !touch::on()).then(|| Row {
         id: Category::General,
         name: "一般",
         icon: "settings",
@@ -181,7 +184,7 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
             value: format!("会話の文字 {size}px"),
             default: false,
             scope: Some(THIS_DEVICE),
-            words: String::new(),
+            words: super::super::trial::THEME_WORDS.to_owned(),
         },
         Row {
             id: Category::Notify,
@@ -498,7 +501,7 @@ fn list(page: &Page, rows: &[Row], cx: &Context<Root>) -> AnyElement {
         .flex_1()
         .min_w_0()
         .h_full()
-        .overflow_y_scroll()
+        .scroll_down()
         .child(
             div()
                 .mx_auto()
@@ -710,6 +713,7 @@ pub(super) fn render_sidebar_list(page: &Page, look: &SidebarLook, cx: &Context<
         .flex()
         .flex_col()
         .gap_1()
+        .children(touch::across("settings-across"))
         .children(
             groups(&found, !query.trim().is_empty())
                 .into_iter()
@@ -1006,6 +1010,31 @@ mod tests {
         });
     }
 
+    // Gasho Canary has 「テーマ」 in 「表示」 (theme-setting), and Gasho has not.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_themes_are_found_in_display() {
+        use super::super::super::{Screen, tests::root_for_test};
+
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, _| {
+                let Screen::Connected(live) = &root.screen else {
+                    panic!("expected connected screen");
+                };
+                let rows = categories(live, root.chat_text_size, &root.notify, root.ctrl_enter_send);
+                for query in ["テーマ", "配色", "ayu"] {
+                    assert_eq!(
+                        ids(&search(&rows, query)).contains(&Category::Display),
+                        cfg!(feature = "canary"),
+                        "{query}"
+                    );
+                }
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
     /// Draws every category of the settings on a wide and a narrow window, and checks that what is in each card
     /// takes the card's width and stays in it (4rtofl/Gasho.GPUI#227).
     #[cfg(target_os = "linux")]
@@ -1059,7 +1088,15 @@ mod tests {
         let key = |section: Section| (section as usize).to_string();
         // The cards of each category, by what names them: a section's number, or the card's own name.
         let shown: [(Category, Vec<String>); 8] = [
-            (Category::Display, vec![key(Section::Text)]),
+            (
+                Category::Display,
+                // 「テーマ」 is Gasho Canary's alone (theme-setting).
+                if cfg!(feature = "canary") {
+                    vec!["theme".into(), key(Section::Text)]
+                } else {
+                    vec![key(Section::Text)]
+                },
+            ),
             (Category::Notify, vec![key(Section::Notify), key(Section::Home)]),
             (
                 Category::Claude,

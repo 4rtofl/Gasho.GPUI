@@ -197,6 +197,12 @@ impl AccountAdd {
         }
     }
 
+    /// Whether something is written in the API connection's form, which opens empty and is not added yet.
+    #[cfg(not(target_family = "wasm"))]
+    pub(in crate::ui) fn form_written(&self, inputs: &[Entity<TextInput>], cx: &App) -> bool {
+        self.api() && (self.fields().iter()).any(|&field| !inputs[field].read(cx).text().trim().is_empty())
+    }
+
     /// Whether 「送る」 sends the code written in `field`.
     fn can_send(&self, online: bool, field: &TextInput) -> bool {
         self.login().is_some()
@@ -307,11 +313,8 @@ impl AccountAdd {
 }
 
 /// Whether the page of `login` is one to open: https, on a host.
-fn opens(login: &AccountLogin) -> bool {
-    login
-        .url
-        .parse::<tungstenite::http::Uri>()
-        .is_ok_and(|u| u.scheme_str() == Some("https") && u.host().is_some())
+pub(in crate::ui) fn opens(login: &AccountLogin) -> bool {
+    url::Url::parse(&login.url).is_ok_and(|u| u.scheme() == "https" && u.has_host())
 }
 
 /// The dialog: its kind's mark and title, where it is saved, then what was added, the API form or the login's steps.

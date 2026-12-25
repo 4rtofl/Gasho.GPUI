@@ -1,0 +1,65 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! file-viewer in Gasho Canary on a computer: the Viewer of the files of any format (`ui/file_viewer.rs`).
+
+use gpui::{AnyElement, Context, Entity, Pixels, Size, Window};
+
+use super::super::input::TextInput;
+use super::super::{Detail, Root, file_viewer as viewer};
+use super::OpenFile;
+
+/// The file at `path` on the working server, called `name`, which the person or Claude sent, opens in the Viewer
+/// (file-viewer, 4rtofl/Gasho.Epic#1260).
+pub(in crate::ui) fn opens_file(path: &str, name: &str) -> Option<OpenFile> {
+    let (path, name) = (path.to_owned(), name.to_owned());
+    Some(Box::new(move |root, cx| {
+        root.open_file_viewer(path.clone(), name.clone(), None, cx);
+    }))
+}
+
+pub(in crate::ui) fn viewing_file(detail: &Detail) -> bool {
+    viewer::is_open(detail)
+}
+
+/// Whether the text of the file open in the Viewer has the keys, which the window then leaves to it.
+pub(in crate::ui) fn file_text_focused(root: &Root, window: &Window) -> bool {
+    viewer::text_focused(root, window)
+}
+
+/// The field of what the file open is drawn as, as the search of a JSON's tree is, which the window leaves the keys to.
+pub(in crate::ui) fn file_field(root: &Root) -> Option<&Entity<TextInput>> {
+    viewer::field(root)
+}
+
+/// What the file panel draws the text of a JSON as, in place of its lines (file-viewer, 4rtofl/Gasho.Epic#1275).
+pub(in crate::ui) use super::super::file_viewer::PanelView;
+
+pub(in crate::ui) fn close_file(detail: &mut Detail) {
+    viewer::close(detail);
+}
+
+pub(in crate::ui) fn file_viewer(
+    root: &Root,
+    online: bool,
+    window: Size<Pixels>,
+    cx: &Context<Root>,
+) -> Option<AnyElement> {
+    viewer::render(root, online, window, cx)
+}
+
+/// The file panel opens the file at `path` of the session's folder…
+pub(in crate::ui) fn panel_file_asked(root: &mut Root, path: &str) {
+    root.panel_file_asked(path);
+}
+
+/// …and has read it: the Viewer opens one the panel has nothing of to show (`shown`)…
+pub(in crate::ui) fn panel_file_read(root: &mut Root, path: &str, shown: bool, cx: &mut Context<Root>) {
+    root.panel_file_read(path, shown, cx);
+}
+
+/// …and opens it again, once closed, from under what the panel says of it.
+pub(in crate::ui) fn panel_file_button(detail: &Detail, path: &str, cx: &Context<Root>) -> Option<AnyElement> {
+    viewer::panel_file_button(detail, path, cx)
+}

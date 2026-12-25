@@ -16,8 +16,9 @@ use gpui::{
 use super::Root;
 use super::anim::{HoverColors, HoverColorsExt, Listeners};
 use super::composer::picker_face;
-use super::settings::agent_effort;
+use super::settings::agent_effort_name;
 use super::theme::*;
+use super::touch;
 
 /// The width of the popover (`w-72`), its padding (`p-3`), and the slider's thumb (`size-4`).
 const WIDTH: f32 = 288.;
@@ -29,17 +30,14 @@ const THUMB: f32 = 16.;
 pub(super) struct Level {
     pub(super) id: String,
     pub(super) name: String,
-    pub(super) description: Option<String>,
 }
 
 impl Level {
-    /// The level `id`, with gasho-web's name for it and what it does (`effortChoices`), or named by its id.
+    /// The level `id`, with gasho-web's name for it (`effortChoices`), or named by its id.
     pub(super) fn of(id: &str) -> Self {
-        let (name, description) = agent_effort(id);
         Self {
             id: id.into(),
-            name: name.into(),
-            description: (!description.is_empty()).then(|| description.into()),
+            name: agent_effort_name(id).into(),
         }
     }
 }
@@ -113,9 +111,7 @@ pub(super) fn render(slider: &Slider, change: Change, on: &Listeners<Root>) -> i
     let last = slider.levels.len().saturating_sub(1);
     let along = if last == 0 { 0. } else { shown as f32 / last as f32 };
     let selected = slider.selected();
-    let now = selected.is_some_and(|level| Some(&level.id) == slider.current.as_ref());
     let name = selected.map_or_else(|| "不明".to_owned(), |level| level.name.clone());
-    let description = selected.and_then(|level| level.description.clone());
     let moved = |i: usize| slider.moved(i).map(|level| level.id.clone());
     let press = |i: usize| {
         let level = moved(i);
@@ -180,7 +176,7 @@ pub(super) fn render(slider: &Slider, change: Change, on: &Listeners<Root>) -> i
             .on_click(click(i))
             .child(level.name.clone())
     });
-    deferred(
+    deferred(touch::fit(
         div()
             .id("effort-slider")
             .debug_selector(|| "effort-slider".into())
@@ -205,17 +201,10 @@ pub(super) fn render(slider: &Slider, change: Change, on: &Listeners<Root>) -> i
                     .child(div().tw_text_xs().text_color(SUBTLE_FG()).child("Effort"))
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .when(now, |b| b.child(now_badge()))
-                            .child(
-                                div()
-                                    .debug_selector(|| "effort-name".into())
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(NEUTRAL_100())
-                                    .child(name),
-                            ),
+                            .debug_selector(|| "effort-name".into())
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(NEUTRAL_100())
+                            .child(name),
                     ),
             )
             .child(
@@ -264,32 +253,10 @@ pub(super) fn render(slider: &Slider, change: Change, on: &Listeners<Root>) -> i
                     )
                     .children(zones.into_iter().flatten()),
             )
-            .child(div().mt(px(6.)).flex().justify_between().children(labels))
-            .when_some(description, |b, description| {
-                b.child(
-                    div()
-                        .mt_2()
-                        .px(px(2.))
-                        .text_size(px(12.))
-                        .text_color(NEUTRAL_400())
-                        .child(description),
-                )
-            }),
-    )
+            .child(div().mt(px(6.)).flex().justify_between().children(labels)),
+        8.,
+    ))
     .with_priority(1)
-}
-
-/// What the session uses now (gasho-web's `NowBadge`).
-fn now_badge() -> impl IntoElement {
-    div()
-        .debug_selector(|| "effort-now".into())
-        .rounded_full()
-        .bg(rgba(0xffffff14))
-        .px(px(6.))
-        .py(px(1.))
-        .text_size(px(10.5))
-        .text_color(NEUTRAL_400())
-        .child("いま")
 }
 
 #[cfg(test)]
@@ -349,11 +316,9 @@ mod tests {
             Level {
                 id: "xhigh".into(),
                 name: "xHigh".into(),
-                description: Some("さらにじっくり考える".into()),
             }
         );
         assert_eq!(Level::of("ultra").name, "Ultra");
         assert_eq!(Level::of("turbo").name, "turbo");
-        assert_eq!(Level::of("turbo").description, None);
     }
 }

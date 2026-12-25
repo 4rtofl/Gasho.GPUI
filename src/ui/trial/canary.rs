@@ -4,28 +4,22 @@
 
 //! Gasho Canary's side of [`super`]: the trial features the screens have, each in a module of its own.
 
+use std::collections::BTreeMap;
+
 use egpui::SidebarLook;
-use gasho_gpui::state::{HubToClient, MachineInfo, SessionInfo};
+use gasho_gpui::config::Config;
+use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
+use gasho_gpui::state::{MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
-use gpui::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, Pixels, Point, ScrollHandle,
-    Size, Window,
-};
+use gpui::{AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, ScrollHandle, Window};
 
 use super::super::dialogs::Menu;
 use super::super::input::TextInput;
 use super::super::plus_menu::PlusItem;
-use super::super::settings::{Settings, item_look};
+use super::super::settings::{Page, Settings, item_look, themes};
 use super::super::sidebar::{add_repo, tiles};
-use super::super::{
-    Detail, Live, Root, SidebarState, dialogs, file_viewer as viewer, plugin_view, question_bubble, scheduled,
-    week_pace,
-};
-use super::OpenFile;
-
-/// What the file panel draws the text of a JSON as, in place of its lines (file-viewer, 4rtofl/Gasho.Epic#1275).
-pub(in crate::ui) use super::super::file_viewer::PanelView;
+use super::super::{Detail, Live, Root, SidebarState, dialogs, question_bubble, scheduled, week_pace};
 
 /// The items the trial features add to the open session's 「＋」 after 「ファイルを添付」, each where the working server
 /// answers it: 「メッセージを予約」 (scheduled-messages, 4rtofl/Gasho.Epic#849) and 「アカウントを切り替え」
@@ -149,55 +143,40 @@ pub(in crate::ui) fn limit_reset(row: &LimitRow, now: f64, reset: Div) -> Div {
     week_pace::beside_reset(row, now, reset)
 }
 
-/// The file at `path` on the working server, called `name`, which the person or Claude sent, opens in the Viewer
-/// (file-viewer, 4rtofl/Gasho.Epic#1260).
-pub(in crate::ui) fn opens_file(path: &str, name: &str) -> Option<OpenFile> {
-    let (path, name) = (path.to_owned(), name.to_owned());
-    Some(Box::new(move |root, cx| {
-        root.open_file_viewer(path.clone(), name.clone(), None, cx);
-    }))
+/// The colors the window opens in, by the variables' names, as the settings kept them (theme-setting,
+/// 4rtofl/Gasho.Epic#1255): those of the theme picked on this device, or, until one is, those drawn with last…
+pub(in crate::ui) fn theme_at_start(saved: Option<&Config>) -> BTreeMap<String, String> {
+    match themes::picked(saved) {
+        Some(theme) => theme.values(),
+        None => saved.map(|c| c.theme.clone()).unwrap_or_default(),
+    }
 }
 
-pub(in crate::ui) fn viewing_file(detail: &Detail) -> bool {
-    viewer::is_open(detail)
+/// …and those drawn with while gasho-hub has `plugins`: until a theme is picked, those of the one whose plugin is
+/// enabled, as the app has them.
+pub(in crate::ui) fn theme_in_use(root: &Root, plugins: &[PluginInfo]) -> BTreeMap<String, String> {
+    themes::in_use(root.picked_theme, plugins).values()
 }
 
-/// Whether the text of the file open in the Viewer has the keys, which the window then leaves to it.
-pub(in crate::ui) fn file_text_focused(root: &Root, window: &Window) -> bool {
-    viewer::text_focused(root, window)
+/// The card to pick it in 設定 › 表示, which is found by these words too.
+pub(in crate::ui) fn theme_card(page: &Page, cx: &Context<Root>) -> Option<Div> {
+    Some(themes::card(page, cx))
 }
 
-/// The field of what the file open is drawn as, as the search of a JSON's tree is, which the window leaves the keys to.
-pub(in crate::ui) fn file_field(root: &Root) -> Option<&Entity<TextInput>> {
-    viewer::field(root)
-}
+pub(in crate::ui) const THEME_WORDS: &str = "テーマ 配色 Gasho（標準） ayu Dark VS Code Dark 2026";
 
-pub(in crate::ui) fn close_file(detail: &mut Detail) {
-    viewer::close(detail);
-}
-
-pub(in crate::ui) fn file_viewer(
-    root: &Root,
-    online: bool,
-    window: Size<Pixels>,
-    cx: &Context<Root>,
-) -> Option<AnyElement> {
-    viewer::render(root, online, window, cx)
-}
-
-/// The file panel opens the file at `path` of the session's folder…
-pub(in crate::ui) fn panel_file_asked(root: &mut Root, path: &str) {
-    root.panel_file_asked(path);
-}
-
-/// …and has read it: the Viewer opens one the panel has nothing of to show (`shown`)…
-pub(in crate::ui) fn panel_file_read(root: &mut Root, path: &str, shown: bool, cx: &mut Context<Root>) {
-    root.panel_file_read(path, shown, cx);
-}
-
-/// …and opens it again, once closed, from under what the panel says of it.
-pub(in crate::ui) fn panel_file_button(detail: &Detail, path: &str, cx: &Context<Root>) -> Option<AnyElement> {
-    viewer::panel_file_button(detail, path, cx)
+/// What the card of the plugin `entry` says of it on the plugins screen, `status` making it with the note on it
+/// ([`plugin::plugin_note`]): a theme's says where themes are picked, in place of which of two enabled is in use.
+pub(in crate::ui) fn plugin_status(
+    entry: &PluginEntry,
+    plugins: &[PluginInfo],
+    status: impl FnOnce(Option<&str>) -> Vec<(String, Tone)>,
+) -> Vec<(String, Tone)> {
+    if themes::is_theme(entry) {
+        return themes::plugin_status(status(None));
+    }
+    let note = entry.info.and_then(|info| plugin::plugin_note(plugins, info));
+    status(note.as_deref())
 }
 
 /// The sidebar's items as tiles with their icon alone, while they are picked so and it is not folded to its icons
@@ -236,34 +215,4 @@ pub(in crate::ui) const ITEM_LOOK: bool = true;
 
 pub(in crate::ui) fn item_look_card(sidebar: &SidebarState, settings: &Settings, cx: &Context<Root>) -> Option<Div> {
     Some(item_look::card(sidebar, settings, cx))
-}
-
-/// The views of plugins of plugin API 2 (wasm-plugins, 4rtofl/Gasho.Epic#1177), and the app parts that draw them
-/// (`ui/plugin_view.rs`).
-pub(in crate::ui) use plugin_view::Views as PluginViews;
-
-/// The plugins or the working servers changed: the app parts follow.
-pub(in crate::ui) fn plugin_views_changed(root: &mut Root, cx: &mut Context<Root>) {
-    root.plugin_views_changed(cx);
-}
-
-/// What gasho-hub said that is the plugins' views' (their trees, their handlers' answers, what changed of them):
-/// whether it was.
-pub(in crate::ui) fn plugin_view_message(root: &mut Root, message: &HubToClient, cx: &mut Context<Root>) -> bool {
-    root.plugin_view_message(message, cx)
-}
-
-/// The conversation's text picked, let go of at `at`, offers what the plugins add to it there.
-pub(in crate::ui) fn text_picked(root: &mut Root, at: Point<Pixels>, cx: &mut Context<Root>) {
-    root.text_picked(at, cx);
-}
-
-/// A press in the conversation out of the bubble: it goes.
-pub(in crate::ui) fn close_plugin_views(root: &mut Root, cx: &mut Context<Root>) {
-    root.close_plugin_views(cx);
-}
-
-/// The menu of the text picked, or the view open in the bubble, over the conversation.
-pub(in crate::ui) fn plugin_bubble(live: &Live, window: &Window, cx: &mut Context<Root>) -> Option<AnyElement> {
-    plugin_view::bubble(live, window, cx)
 }
