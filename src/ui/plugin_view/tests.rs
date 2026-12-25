@@ -10,7 +10,8 @@ use gasho_gpui::plugin::PartKind;
 use gasho_gpui::state::SessionInfo;
 use gasho_gpui::ws;
 use gpui::{
-    Bounds, EntityInputHandler, Focusable, Modifiers, Pixels, TestAppContext, VisualTestContext, point, px, size,
+    Bounds, EntityInputHandler, Focusable, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, Pixels, TestAppContext,
+    VisualTestContext, point, px, size,
 };
 use serde_json::json;
 
@@ -655,7 +656,7 @@ fn the_bubble_closes_as_the_viewer_opens(app: &mut TestAppContext) {
 
 /// 4rtofl/Gasho.Epic#1260: the Viewer opens by itself once gasho-hub has told of a file the panel cannot show, by when
 /// the person may be at a plugin's view: neither closed with what is in it, nor left without the keys. What was open
-/// before the file was pressed, with nothing written in it, does not hold the Viewer back.
+/// before the file was pressed, with nothing written in it, gives way to the Viewer.
 #[gpui::test]
 fn the_viewer_does_not_open_by_itself_over_a_view_in_use(app: &mut TestAppContext) {
     fn pressed(root: &mut Root, hub: &Server, cx: &mut Context<Root>) {
@@ -667,27 +668,20 @@ fn the_viewer_does_not_open_by_itself_over_a_view_in_use(app: &mut TestAppContex
     // Too large to be read, which the Viewer says at once.
     let hub = Server::start(|_| Reply::json(200, "").header("content-length", "62914560"));
     let (root, cx, sent) = window(app);
-    for before in [true, false] {
-        root.update(cx, |root, cx| {
-            if !before {
-                pressed(root, &hub, cx);
-            }
-            let item = item(root, "p");
-            root.show_menu(vec![item], of_s1(), point(px(500.), px(200.)), cx);
-            if before {
-                pressed(root, &hub, cx);
-            }
-        });
-        redraw(&root, cx);
-        assert_eq!(cx.debug_bounds("file-viewer").is_some(), before, "before: {before}");
-        let menu_open = root.update(cx, |root, cx| {
-            root.close_panel(cx);
-            root.close_viewer(cx);
-            root.close_bubble(cx)
-        });
-        assert_eq!(menu_open, !before, "before: {before}");
-        redraw(&root, cx);
-    }
+    root.update(cx, |root, cx| {
+        let item = item(root, "p");
+        root.show_menu(vec![item], of_s1(), point(px(500.), px(200.)), cx);
+        pressed(root, &hub, cx);
+    });
+    redraw(&root, cx);
+    assert!(cx.debug_bounds("file-viewer").is_some());
+    let menu_open = root.update(cx, |root, cx| {
+        root.close_panel(cx);
+        root.close_viewer(cx);
+        root.close_bubble(cx)
+    });
+    assert!(!menu_open);
+    redraw(&root, cx);
 
     let view = in_bubble(&root, "p", cx);
     draws(&root, &sent().unwrap(), tree("p", &[field("f")]), cx);
@@ -734,6 +728,44 @@ fn the_viewer_does_not_open_by_itself_over_a_view_in_use(app: &mut TestAppContex
         redraw(&root, cx);
         assert_eq!(cx.debug_bounds("file-viewer").is_none(), typed, "typed: {typed}");
     }
+}
+
+/// 4rtofl/Gasho.Epic#1260: Esc closes the Viewer, and kept down, as it is easily, stops nothing under it. X11 has it told
+/// of as pressed again and again.
+#[gpui::test]
+fn the_esc_that_closes_the_viewer_does_not_interrupt_the_agent_until_it_is_let_go_of(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let input = root.read_with(cx, |root, cx| root.focus(INPUT, cx));
+    cx.update(|window, cx| {
+        window.activate_window();
+        window.focus(&input, cx);
+    });
+    redraw(&root, cx);
+    // Too large to be read, which no gasho-hub is asked for.
+    root.update(cx, |root, cx| {
+        root.open_file_viewer("/repo/a.zip".into(), "a.zip".into(), Some(u64::MAX), cx)
+    });
+    cx.run_until_parked();
+    redraw(&root, cx);
+    let escape = || Keystroke::parse("escape").unwrap();
+    let down = |cx: &mut VisualTestContext, is_held| {
+        cx.simulate_event(KeyDownEvent {
+            keystroke: escape(),
+            is_held,
+            prefer_character_input: false,
+        });
+        redraw(&root, cx);
+    };
+    down(cx, false);
+    assert!(cx.debug_bounds("file-viewer").is_none());
+    assert_eq!(at(&root, cx), format!("input {INPUT}"));
+    for is_held in [true, false] {
+        down(cx, is_held);
+        assert_eq!(sent(), None, "held: {is_held}");
+    }
+    cx.simulate_event(KeyUpEvent { keystroke: escape() });
+    down(cx, false);
+    assert_eq!(sent().unwrap()["type"], "session.interrupt");
 }
 
 /// 4rtofl/Gasho.GPUI#846 (10): the bubble of a session closes as another is gone to.

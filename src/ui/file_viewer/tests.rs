@@ -480,13 +480,13 @@ mod window {
 
     use gasho_gpui::state::{MachineInfo, TranscriptBlock, TranscriptEntry, TranscriptRole};
     use gpui::{
-        AppContext as _, Entity, EntityInputHandler as _, ExternalPaths, FileDropEvent, Modifiers, MouseButton,
-        MouseDownEvent, Pixels, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, Window, point, px, size,
+        Entity, EntityInputHandler as _, ExternalPaths, FileDropEvent, Modifiers, MouseButton, MouseDownEvent,
+        MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, Window, point, px,
+        size,
     };
     use serde_json::json;
 
     use super::super::super::focus_ring::focus_visible;
-    use super::super::super::input::TextInput;
     use super::super::super::parts::{painted_boxes, window_for_test};
     use super::super::super::tab_stops::session_tests::{at, press_and_let_go, session, settle, tab, tab_until};
     use super::super::super::test_hub::{Reply, Server};
@@ -628,11 +628,34 @@ mod window {
 
     /// The file at `path` is opened from its folder in the file panel, and gasho-daemon answers that it is no text.
     fn pressed_in_panel(root: &Entity<Root>, cx: &mut VisualTestContext, path: &str) {
+        asked_in_panel(root, cx, path);
+        redraw(root, cx);
+    }
+
+    /// As [`pressed_in_panel`], up to what gasho-hub is yet to tell of it.
+    fn asked_in_panel(root: &Entity<Root>, cx: &mut VisualTestContext, path: &str) {
         let file = json!({"path": path, "size": 4, "mtime": 1, "binary": true, "writable": true});
         root.update(cx, |root, cx| {
             root.open_file(path.into(), cx);
             root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
             cx.notify();
+        });
+    }
+
+    /// The `click_count`th click at `position`, of those one after another there.
+    fn press(root: &Entity<Root>, cx: &mut VisualTestContext, position: Point<Pixels>, click_count: usize) {
+        cx.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position,
+            modifiers: Modifiers::none(),
+            click_count,
+            first_mouse: false,
+        });
+        cx.simulate_event(MouseUpEvent {
+            button: MouseButton::Left,
+            position,
+            modifiers: Modifiers::none(),
+            click_count,
         });
         redraw(root, cx);
     }
@@ -1267,54 +1290,27 @@ mod window {
         assert!(drawn(cx, "panel-file-viewer"));
     }
 
-    // Over the window meanwhile, the Viewer kept from a tab or an edge that was dragged where it was let go of.
+    // Pressed twice, as in a file manager, it is still what the person asked for last.
     #[test]
-    fn a_file_pressed_in_the_panel_opens_once_no_button_of_the_mouse_is_held() {
+    fn a_file_double_clicked_in_the_panel_opens() {
         let hub = hub(&[("a.zip", "PK")]);
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &hub, no_text);
-        let none = Modifiers::none();
-        let place = point(px(700.), px(450.));
-        for heard in [true, false] {
-            cx.simulate_mouse_down(place, MouseButton::Left, none);
-            pressed_in_panel(&root, cx, "a.zip");
-            cx.executor().advance_clock(Duration::from_secs(1));
-            redraw(&root, cx);
-            assert!(!drawn(cx, "file-viewer"), "held");
-            if heard {
-                cx.simulate_mouse_up(place, MouseButton::Left, none);
-            } else {
-                // Let go of out of the window, which is told by the next move alone.
-                cx.simulate_mouse_move(place, None, none);
-            }
-            cx.executor().advance_clock(Duration::from_secs(1));
-            redraw(&root, cx);
-            assert!(drawn(cx, "file-viewer"), "let go of: {heard}");
-            close(&root, cx);
-        }
+        asked_in_panel(&root, cx, "a.zip");
+        press(&root, cx, point(px(700.), px(450.)), 2);
+        assert!(drawn(cx, "file-viewer"));
     }
 
-    // Gone out of the window, they are heard of no more, and the button that drags them is not its own.
+    // The second click comes to the Viewer the first opened, whatever of it is under the pointer there.
     #[test]
-    fn a_file_pressed_in_the_panel_opens_once_the_files_dragged_over_the_window_are_gone() {
-        let hub = hub(&[("a.zip", "PK")]);
+    fn the_second_click_of_a_double_click_on_a_file_presses_nothing_of_the_viewer() {
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, &hub, no_text);
-        cx.simulate_event(FileDropEvent::Entered {
-            position: point(px(700.), px(450.)),
-            paths: ExternalPaths::default(),
-        });
-        pressed_in_panel(&root, cx, "a.zip");
-        cx.executor().advance_clock(Duration::from_secs(1));
-        redraw(&root, cx);
-        assert!(
-            !drawn(cx, "file-viewer"),
-            "it would keep from them where they are let go of"
-        );
-        cx.simulate_event(FileDropEvent::Exited);
-        cx.executor().advance_clock(Duration::from_secs(1));
-        redraw(&root, cx);
+        let (_hub, root, cx) = text_open(&mut app, "notes.txt", "hello");
+        let button = cx.debug_bounds("file-viewer-close").expect("it is drawn").center();
+        press(&root, cx, button, 2);
         assert!(drawn(cx, "file-viewer"));
+        press(&root, cx, button, 1);
+        assert!(!drawn(cx, "file-viewer"));
     }
 
     // Gone back to, or once its session is opened again, the file is asked for by the panel alone.
@@ -1761,15 +1757,9 @@ mod window {
         redraw(&root, cx);
         assert_eq!(copied(cx).as_deref(), Some(""), "nothing is picked of the file");
         let line = pane(&root, cx, |pane| pane.picks[0].place_in(1, 0)).expect("the second line is drawn");
-        cx.simulate_event(MouseDownEvent {
-            button: MouseButton::Left,
-            position: line,
-            modifiers: Modifiers::none(),
-            click_count: 2,
-            first_mouse: false,
-        });
-        cx.simulate_mouse_up(line, MouseButton::Left, Modifiers::none());
-        redraw(&root, cx);
+        for click in [1, 2] {
+            press(&root, cx, line, click);
+        }
         assert_eq!(copied(cx).as_deref(), Some("world"));
     }
 
@@ -1908,35 +1898,44 @@ mod window {
         }
     }
 
-    // The Viewer takes the keys as it opens: what was typed on would be lost, and Enter would press its 「閉じる」.
+    // The Viewer takes the keys as it opens, and lies over all there is: what was typed on would be lost, what was
+    // picked could not be copied, and what is dragged could not be let go of where it was to be.
     #[test]
     fn a_file_of_the_panel_does_not_open_over_what_the_person_went_on_to() {
         let hub = hub(&[("a.zip", "PK")]);
-        for to in ["the message box", "a field in a reply", "the filter"] {
+        let place = point(px(700.), px(450.));
+        let over = || FileDropEvent::Entered {
+            position: place,
+            paths: ExternalPaths::default(),
+        };
+        for to in [
+            "a key",
+            "an IME",
+            "the mouse",
+            "files dropped",
+            "files over the window",
+            "the filter",
+        ] {
             let mut app = TestAppContext::single();
             let (root, cx) = window(&mut app, &hub, no_text);
-            let file = json!({"path": "a.zip", "size": 4, "mtime": 1, "binary": true, "writable": true});
-            cx.update(|window, cx| {
-                root.update(cx, |root, cx| {
-                    root.open_file("a.zip".into(), cx);
-                    root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
-                    let field = match to {
-                        "the message box" => Some(root.inputs[INPUT].clone()),
-                        // As the search box of a table, which the window has no list of.
-                        "a field in a reply" => Some(cx.new(|cx| TextInput::new(false, "", "", cx))),
-                        _ => {
-                            root.sidebar.filter_open = true;
-                            None
-                        }
-                    };
-                    if let Some(field) = field {
-                        field.update(cx, |field, cx| {
-                            field.replace_text_in_range(None, "書きかけ", window, cx)
-                        });
-                    }
-                    cx.notify();
-                });
-            });
+            if to == "files dropped" {
+                cx.simulate_event(over());
+            }
+            asked_in_panel(&root, cx, "a.zip");
+            match to {
+                "a key" => cx.simulate_keystrokes("down"),
+                // It changes what is in the field with no key told of.
+                "an IME" => cx.update(|window, cx| {
+                    let field = root.read(cx).inputs[INPUT].clone();
+                    field.update(cx, |field, cx| {
+                        field.replace_text_in_range(None, "書きかけ", window, cx)
+                    });
+                }),
+                "the mouse" => cx.simulate_mouse_down(place, MouseButton::Left, Modifiers::none()),
+                "files dropped" => cx.simulate_event(FileDropEvent::Submit { position: place }),
+                "files over the window" => cx.simulate_event(over()),
+                _ => root.update(cx, |root, _| root.sidebar.filter_open = true),
+            }
             redraw(&root, cx);
             assert!(!drawn(cx, "file-viewer"), "{to}");
             assert!(drawn(cx, "panel-file-viewer"), "{to}: the panel has the way to it");
@@ -1998,8 +1997,7 @@ mod window {
         let before = collapsed(cx);
         // One at a time: down then up would come back to the worktree open.
         for key in ["ctrl-alt-down", "ctrl-alt-up", "ctrl-b"] {
-            cx.simulate_keystrokes(key);
-            redraw(&root, cx);
+            press_and_let_go(&root, cx, key);
             assert!(drawn(cx, "file-viewer"), "{key}");
             assert_eq!(collapsed(cx), before, "{key}");
         }
