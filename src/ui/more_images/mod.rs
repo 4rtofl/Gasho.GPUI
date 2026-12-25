@@ -20,6 +20,8 @@ mod tiff;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
+use gasho_gpui::config::Device;
+use gasho_gpui::http::Agent;
 use gasho_gpui::hub;
 use gpui::{Image, ImageFormat, RenderImage, SvgRenderer};
 use image::{Frame, RgbaImage};
@@ -37,6 +39,8 @@ const TIFF: &str = "image/tiff";
 const TOO_LARGE: &str = "too large";
 /// The type of a file whose own is not known.
 const UNTOLD: &str = "application/octet-stream";
+/// How many bytes of a file are read to tell its format: more than the brands of any image in boxes take.
+const START: usize = 256;
 
 const BROKEN: &str = "画像を読めませんでした（壊れているか、対応していない画像です）";
 
@@ -225,7 +229,35 @@ pub(super) fn not_drawn(mime: &str) -> Option<&'static str> {
     }
 }
 
-/// What is kept in the place of the image at `path` where it is not asked for, as this app draws none of its format.
+/// The image at `path`, as [`hub::fetch_media`] reads it. Of one named as of a format this app draws none of, only its
+/// start, unless that is of another: a photo made a JPEG on its way may keep its name.
+pub(super) async fn fetch(
+    agent: &Agent,
+    server: &str,
+    device: &Device,
+    machine: &str,
+    session_id: &str,
+    path: &str,
+) -> Result<hub::Media, hub::Error> {
+    if let Some(MediaEntry::Unsupported(mime)) = never_drawn(path) {
+        let bytes = hub::fetch_media_start(agent, server, device, machine, session_id, path, START).await?;
+        if !is_drawn(&bytes) {
+            return Ok(hub::Media { mime, bytes });
+        }
+    }
+    hub::fetch_media(agent, server, device, machine, session_id, path).await
+}
+
+/// Whether a file that starts as `start` is of a format that is drawn where [`never_drawn`] says one is not.
+fn is_drawn(start: &[u8]) -> bool {
+    match Kind::of(UNTOLD, start) {
+        None | Some(Kind::Heic) => false,
+        Some(Kind::Avif) => cfg!(not(target_family = "wasm")),
+        Some(Kind::Ico | Kind::Tiff | Kind::Own(_)) => true,
+    }
+}
+
+/// What is to be said of the image at `path` until it is read, as this app draws none of the format it is named as.
 pub(super) fn never_drawn(path: &str) -> Option<MediaEntry> {
     let (_, extension) = path.rsplit_once('.')?;
     let mime = match extension.to_ascii_lowercase().as_str() {

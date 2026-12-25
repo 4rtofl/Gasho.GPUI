@@ -8,7 +8,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use egpui::SidebarLook;
-use gasho_gpui::config::Config;
+use gasho_gpui::config::{Config, Device};
+use gasho_gpui::http::Agent;
 use gasho_gpui::hub;
 use gasho_gpui::image_view::is_more_image;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
@@ -204,7 +205,19 @@ pub(in crate::ui) fn same_picture(old: &FileContent, new: &FileContent) -> bool 
     has_image(new) && old.path == new.path && old.hash.is_some() && old.hash == new.hash
 }
 
-/// What is kept in the place of the image at `path` where it is not asked for: this app draws none of its format.
+/// The image at `path`, read through gasho-hub's `/media/`, as far as its format is one this app draws.
+pub(in crate::ui) async fn fetch_media(
+    agent: &Agent,
+    server: &str,
+    device: &Device,
+    machine: &str,
+    session_id: &str,
+    path: &str,
+) -> Result<hub::Media, hub::Error> {
+    more_images::fetch(agent, server, device, machine, session_id, path).await
+}
+
+/// What is said of the image at `path` until it is read: this app draws none of the format it is named as.
 pub(in crate::ui) fn never_drawn(path: &str) -> Option<MediaEntry> {
     more_images::never_drawn(path)
 }

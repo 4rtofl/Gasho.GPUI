@@ -8,7 +8,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use egpui::SidebarLook;
-use gasho_gpui::config::Config;
+use gasho_gpui::config::{Config, Device};
+use gasho_gpui::http::Agent;
 use gasho_gpui::hub;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
 use gasho_gpui::state::{FileContent, FileImage, MachineInfo, SentFile, SessionInfo};
@@ -171,6 +172,18 @@ pub(in crate::ui) fn no_panel_image(_path: &str, _: &FileContent) -> Option<Stri
 /// A file read again is drawn again.
 pub(in crate::ui) fn same_picture(_old: &FileContent, _new: &FileContent) -> bool {
     false
+}
+
+/// The image at `path`, read whole through gasho-hub's `/media/`.
+pub(in crate::ui) async fn fetch_media(
+    agent: &Agent,
+    server: &str,
+    device: &Device,
+    machine: &str,
+    session_id: &str,
+    path: &str,
+) -> Result<hub::Media, hub::Error> {
+    hub::fetch_media(agent, server, device, machine, session_id, path).await
 }
 
 pub(in crate::ui) fn never_drawn(_path: &str) -> Option<MediaEntry> {

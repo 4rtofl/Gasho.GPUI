@@ -163,9 +163,9 @@ use gasho_gpui::slash;
 use gasho_gpui::state::{
     ANTIGRAVITY, CLAUDE, CODEX, CatalogModel, ClientToHub, CommandResult, FEATURES, GashoNotification,
     HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineInfo, Machines, NOT_CONNECTED, PastConversation,
-    PermissionDecision, PlanMode, QuestionAnswer, RESULT_LOST, SentFileKind, SessionInfo, SessionProfile,
-    SessionStatus, SkillInfo, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole, Watching, WorktreeHeading,
-    agent_of, agent_speaker, display_name,
+    PermissionDecision, PlanMode, QuestionAnswer, RESULT_LOST, SessionInfo, SessionProfile, SessionStatus, SkillInfo,
+    Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole, Watching, WorktreeHeading, agent_of, agent_speaker,
+    display_name,
 };
 use gasho_gpui::transcript_group;
 use gasho_gpui::turns;
@@ -868,8 +868,8 @@ fn shown_images(block: &TranscriptBlock) -> impl Iterator<Item = &str> {
 }
 
 /// The paths of the images a SendUserFile call sent that are read again where they were read before: those to be shown,
-/// and those offered as files that gasho-daemon lists as files, which are not to be opened, nor offered to be saved, by
-/// what they were.
+/// and those offered as files that are offered to be saved where they could not be read, which are not to be opened, nor
+/// offered so, by what they were.
 fn images_read_again(block: &TranscriptBlock) -> impl Iterator<Item = &str> {
     let (files, offered) = match block {
         TranscriptBlock::ToolUse { sent: Some(sent), .. } => (sent.files.as_slice(), sent.attach),
@@ -877,7 +877,7 @@ fn images_read_again(block: &TranscriptBlock) -> impl Iterator<Item = &str> {
     };
     files
         .iter()
-        .filter(move |f| f.is_image() && (!offered || f.kind == SentFileKind::File))
+        .filter(move |f| f.is_image() && (!offered || trial::saved_unread(f)))
         .map(|f| f.path.as_str())
 }
 
@@ -4278,13 +4278,6 @@ impl Root {
 
     /// Asks for the image at `path` of the open session, through gasho-hub's `/media/`.
     fn spawn_media(&mut self, path: String, cx: &mut Context<Self>) {
-        if let Some(entry) = trial::never_drawn(&path) {
-            if let Some(detail) = self.detail_mut() {
-                detail.media.make_mut().insert(path, entry);
-                cx.notify();
-            }
-            return;
-        }
         let agent = self.agent.clone();
         let Screen::Connected(live) = &self.screen else {
             return;
@@ -4299,7 +4292,7 @@ impl Root {
         let at = path.clone();
         self.spawn_image(
             path,
-            async move { hub::fetch_media(&agent, &server, &device, &machine, &session_id, &at).await },
+            async move { trial::fetch_media(&agent, &server, &device, &machine, &session_id, &at).await },
             cx,
         );
     }

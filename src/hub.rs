@@ -21,7 +21,7 @@ use web_time::Instant;
 
 use crate::config::Device;
 pub use crate::http::Agent;
-use crate::http::{MAX_REDIRECTS, Response, SendError, Times};
+use crate::http::{MAX_REDIRECTS, Request, Response, SendError, Times};
 
 /// Asked of the URL a person gave (gasho-web, 7740) when it does not answer as gasho-hub.
 pub const WELL_KNOWN_PATH: &str = "/.well-known/gasho-hub";
@@ -656,19 +656,46 @@ pub async fn fetch_media_with_limit(
     path: &str,
     max_bytes: usize,
 ) -> Result<Media, Error> {
-    let url = media_url(server, machine, session_id, path);
-    let mut response = agent
-        .get(url)
+    let request = agent
+        .get(media_url(server, machine, session_id, path))
         .header("cookie", cookie(device))
-        .max_bytes(max_bytes as u64)
-        .call()
-        .await
-        .map_err(|_| Error::Unreachable)?;
+        .max_bytes(max_bytes as u64);
+    read_media(&mut media_answer(request, &[200]).await?, max_bytes)
+}
+
+/// The first bytes of what [`fetch_media`] reads, `most` of them: all of a shorter file.
+pub async fn fetch_media_start(
+    agent: &Agent,
+    server: &str,
+    device: &Device,
+    machine: &str,
+    session_id: &str,
+    path: &str,
+    most: usize,
+) -> Result<Vec<u8>, Error> {
+    let request = agent
+        .get(media_url(server, machine, session_id, path))
+        .header("cookie", cookie(device))
+        .header("range", format!("bytes=0-{}", most.saturating_sub(1)))
+        .max_bytes(MAX_MEDIA_BYTES as u64);
+    let mut response = media_answer(request, &[200, 206, 416]).await?;
+    // An empty file has none of the bytes asked for.
+    if response.status() == 416 {
+        return Ok(Vec::new());
+    }
+    response
+        .read_up_to(most as u64)
+        .map_err(|e| other(format!("ファイルを読み切れませんでした: {e}")))
+}
+
+/// gasho-hub's answer to `request`, of a file of `/media/`: an error unless its status is one of `taken`.
+async fn media_answer(request: Request<'_>, taken: &[u16]) -> Result<Response, Error> {
+    let mut response = request.call().await.map_err(|_| Error::Unreachable)?;
     let status = response.status();
     if status == 401 {
         return Err(Error::Unauthorized);
     }
-    if status != 200 {
+    if !taken.contains(&status) {
         // gasho-hub says why in plain text.
         let why = read_body(&mut response).unwrap_or_default();
         let why = why.trim();
@@ -678,7 +705,7 @@ pub async fn fetch_media_with_limit(
             format!("ファイルを読めませんでした（{status}）: {}", clip(why, 200))
         }));
     }
-    read_media(&mut response, max_bytes)
+    Ok(response)
 }
 
 /// A plugin's component (plugin API 2) gasho-hub keeps, by its SHA-256 (`PluginInfo.components`): the bytes, at most

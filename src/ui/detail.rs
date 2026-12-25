@@ -2416,9 +2416,10 @@ pub(super) fn user_text(
                     .children(sent.into_iter().enumerate().map(|(j, file)| {
                         let id = format!("attachment-{key}-{j}");
                         let stop = detail.stops.stop(id.clone(), cx);
-                        match attachment_shown(file.name, detail.media.get(file.path), files) {
+                        let entry = detail.media.get(file.path);
+                        match attachment_shown(file.name, entry, files) {
                             AttachmentShown::Chip => {
-                                attachment_chip((&id, &stop), file.path, file.name, files.online, scale, cx)
+                                attachment_chip((&id, &stop), file.path, file.name, entry, files.online, scale, cx)
                                     .into_any_element()
                             }
                             shown => attachment_thumbnail((&id, &stop), file.path, file.name, shown, cx),
@@ -2443,7 +2444,7 @@ enum AttachmentShown {
 /// read, or being read or about to be. Its chip again while the server is away or when it could not be read or shown,
 /// as gasho-web's `AttachmentChip` falls back to it; the chip still opens what was read.
 fn attachment_shown(name: &str, entry: Option<&MediaEntry>, files: Files) -> AttachmentShown {
-    if !files.thumbnails || !files.online || !is_attached_image(name) {
+    if !files.thumbnails || !files.online || !is_attached_image(name) || never_said(name, entry).is_some() {
         return AttachmentShown::Chip;
     }
     match entry {
@@ -2518,13 +2519,14 @@ fn attachment_chip(
     (id, stop): (&str, &Stop),
     path: &str,
     name: &str,
+    entry: Option<&MediaEntry>,
     online: bool,
     scale: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let image = online && is_attached_image(name);
     let open = open_attachment(path, name);
-    let said = match never_said(path) {
+    let said = match never_said(path, entry) {
         _ if !image => path.to_owned(),
         Some(why) => format!("{path}：{why}"),
         None => format!("{path}（押すと表示）"),
@@ -3555,11 +3557,12 @@ fn not_readable(media: bool, files: bool) -> &'static str {
     }
 }
 
-/// What of `sent` cannot be done while the working server is offline.
-fn lost_offline(sent: &SentFiles) -> Option<&'static str> {
-    // An image gasho-daemon lists as a file is one to save where it is offered as that, or is not shown by this app.
+/// What of `sent` cannot be done while the working server is offline: its images are shown but for `never`, which are of
+/// formats this app does not draw.
+fn lost_offline(sent: &SentFiles, never: &[&SentFile]) -> Option<&'static str> {
+    // An image gasho-daemon lists as a file is one to save where it is offered as that.
     let to_save = |f: &SentFile| {
-        f.kind == SentFileKind::File && (sent.attach || !f.is_image() || trial::never_drawn(&f.path).is_some())
+        (f.kind == SentFileKind::File && (sent.attach || !f.is_image())) || never.iter().any(|n| std::ptr::eq(*n, f))
     };
     let media = !sent.attach && sent.files.iter().any(|f| !to_save(f));
     let files = sent.files.iter().any(to_save);
@@ -3593,25 +3596,32 @@ pub(super) fn render_sent(
 ) -> impl IntoElement + use<> {
     let online = files.online;
     let (shown, listed, viewable) = sent_layout(sent);
+    let entry = |f: &SentFile| detail.media.get(f.path.as_str());
     // Those of a format this app does not draw are listed to be saved, under why.
-    let (never, shown): (Vec<_>, Vec<_>) = shown.into_iter().partition(|f| trial::never_drawn(&f.path).is_some());
+    let (never, shown): (Vec<_>, Vec<_>) = (shown.into_iter()).partition(|f| never_said(&f.path, entry(f)).is_some());
     let said = if online {
-        all_never_said(&never)
+        all_never_said(&never, detail)
     } else {
-        lost_offline(sent).into_iter().map(str::to_owned).collect()
+        lost_offline(sent, &never).into_iter().map(str::to_owned).collect()
     };
     let unread = |f: &SentFile| {
-        let entry = detail.media.get(f.path.as_str());
-        let failed = matches!(entry, Some(MediaEntry::Failed | MediaEntry::Unsupported(_)));
-        trial::saved_unread(f) && (failed || trial::never_drawn(&f.path).is_some())
+        let failed = matches!(entry(f), Some(MediaEntry::Failed | MediaEntry::Unsupported(_)));
+        trial::saved_unread(f) && (failed || never_said(&f.path, entry(f)).is_some())
+    };
+    // By its place among the files sent: one may come among those shown, or listed, only once it was read.
+    let place = |file: &SentFile| {
+        sent.files
+            .iter()
+            .position(|f| std::ptr::eq(f, file))
+            .unwrap_or_default()
     };
     let open = |path: &str| viewable.iter().position(|v| v == path).map(|i| (viewable.clone(), i));
-    let picture = |i: usize, file: &SentFile, cell: bool| {
-        let id = format!("{key}-{i}");
+    let picture = |file: &SentFile, cell: bool| {
+        let id = format!("{key}-{}", place(file));
         sent_picture(
             (&id, &detail.stops.stop(format!("picture-{id}"), cx)),
             &file.path,
-            detail.media.get(file.path.as_str()),
+            entry(file),
             cell,
             files.narrow,
             open(&file.path),
@@ -3643,7 +3653,7 @@ pub(super) fn render_sent(
                 .child(icon("image-off", 14., MUTED_FG()))
                 .child(trial::on_lines(div()).child(said))
         }))
-        .when(online && shown.len() == 1, |b| b.child(picture(0, shown[0], false)))
+        .when(online && shown.len() == 1, |b| b.child(picture(shown[0], false)))
         .when(online && shown.len() > 1, |b| {
             b.child(
                 div()
@@ -3651,35 +3661,27 @@ pub(super) fn render_sent(
                     .grid()
                     .grid_cols(if files.narrow { 2 } else { 3 })
                     .gap_2()
-                    .children(shown.iter().enumerate().map(|(i, f)| picture(i, f, true))),
+                    .children(shown.iter().map(|f| picture(f, true))),
             )
         })
         .when(!chips.is_empty(), |b| {
-            b.child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(6.))
-                    .children(chips.iter().enumerate().map(|(i, file)| {
-                        let press = if !online {
-                            None
-                        } else if file.is_image() && !unread(file) {
-                            open(&file.path).map(ChipPress::Open)
-                        } else {
-                            Some(ChipPress::Save {
-                                saving: detail
-                                    .saving_file
-                                    .as_ref()
-                                    .map(|(_, p)| p.as_str() == file.path.as_str()),
-                            })
-                        };
-                        // By its place among the files sent: one that turns out not to be read comes among the others.
-                        let place = sent.files.iter().position(|f| std::ptr::eq(f, *file)).unwrap_or(i);
-                        let id = format!("{key}-file-{place}");
-                        let stop = detail.stops.stop(id.clone(), cx);
-                        file_chip((&id, &stop), file, press, scale, cx)
-                    })),
-            )
+            b.child(div().flex().flex_wrap().gap(px(6.)).children(chips.iter().map(|file| {
+                let press = if !online {
+                    None
+                } else if file.is_image() && !unread(file) {
+                    open(&file.path).map(ChipPress::Open)
+                } else {
+                    Some(ChipPress::Save {
+                        saving: detail
+                            .saving_file
+                            .as_ref()
+                            .map(|(_, p)| p.as_str() == file.path.as_str()),
+                    })
+                };
+                let id = format!("{key}-file-{}", place(file));
+                let stop = detail.stops.stop(id.clone(), cx);
+                file_chip((&id, &stop), file, press, scale, cx)
+            })))
         })
         .when_some(sent.caption.clone().filter(|c| !c.trim().is_empty()), |b, caption| {
             b.child(
@@ -3912,17 +3914,25 @@ fn note_said(image: &Arc<gpui::RenderImage>) -> String {
     trial::image_note(image).map_or_else(String::new, |note| format!("{note}。"))
 }
 
-/// Why this app draws no image of the format of the file at `path`.
-fn never_said(path: &str) -> Option<String> {
-    match trial::never_drawn(path)? {
-        MediaEntry::Unsupported(mime) => Some(not_drawn(&mime)),
-        _ => None,
+/// Why this app draws no image of the format the file at `path` is named as, unless what was read of it, `entry`, is of
+/// another.
+fn never_said(path: &str, entry: Option<&MediaEntry>) -> Option<String> {
+    let MediaEntry::Unsupported(named) = trial::never_drawn(path)? else {
+        return None;
+    };
+    match entry {
+        Some(MediaEntry::Loaded(_)) => None,
+        Some(MediaEntry::Unsupported(mime)) if *mime != named => None,
+        _ => Some(not_drawn(&named)),
     }
 }
 
 /// Why none of `files` is drawn: once for those of the same format.
-fn all_never_said(files: &[&SentFile]) -> Vec<String> {
-    let mut said: Vec<_> = files.iter().filter_map(|f| never_said(&f.path)).collect();
+fn all_never_said(files: &[&SentFile], detail: &Detail) -> Vec<String> {
+    let said = files
+        .iter()
+        .filter_map(|f| never_said(&f.path, detail.media.get(f.path.as_str())));
+    let mut said: Vec<_> = said.collect();
     said.sort();
     said.dedup();
     said.iter().map(|why| format!("{why}。")).collect()
