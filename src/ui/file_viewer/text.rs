@@ -299,8 +299,14 @@ impl Root {
         }
     }
 
+    /// Whether `key` presses the control of the Viewer that has the focus: Enter any, Space no link and no code.
+    pub(super) fn presses_in_viewer(&self, key: &str, window: &Window) -> bool {
+        let on = (self.detail_ref()).and_then(|detail| detail.viewer_stops.focused_id(window));
+        on.is_some_and(|id| key == "enter" || (key == "space" && !id.starts_with(MARKDOWN)))
+    }
+
     /// The keys that scroll a page in a browser scroll the text, and Ctrl+A (⌘A) picks all of it, whatever of the Viewer
-    /// has the focus: whether `keystroke` was one of them. Space presses the button it is on, and no link or code.
+    /// has the focus: whether `keystroke` was one of them.
     pub(in crate::ui) fn viewed_text_key(
         &mut self,
         keystroke: &Keystroke,
@@ -310,7 +316,7 @@ impl Root {
         let Some(detail) = self.detail_ref() else {
             return false;
         };
-        let on_button = (detail.viewer_stops.focused_id(window)).is_some_and(|id| !id.starts_with(MARKDOWN));
+        let on_button = self.presses_in_viewer("space", window);
         let markdown = (detail.file_viewing.open.as_ref()).is_some_and(|v| draws_markdown(&v.name, &self.files));
         let wrap = self.files.wrap;
         let Some(pane) = self.viewed_text() else {

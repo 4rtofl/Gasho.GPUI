@@ -497,8 +497,17 @@ impl Root {
     }
 
     /// A key is pressed in the window, before anything takes it.
-    pub(super) fn key_around_viewer(&mut self, _: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        self.press_around_viewer(kept_down(cx), cx);
+    pub(super) fn key_around_viewer(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let again = kept_down(cx);
+        self.press_around_viewer(again, cx);
+        // Nor does it press a button again and again, which is not told on X11 that it is only kept down.
+        if again
+            && self.detail_ref().is_some_and(is_open)
+            && self.presses_in_viewer(&event.keystroke.key, window)
+            && self.field_in_focus(window, cx).is_none()
+        {
+            cx.stop_propagation();
+        }
     }
 
     /// Something is pressed, or is still what was (`again`): the second click of a double click, or a key kept down. What
