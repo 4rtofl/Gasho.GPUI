@@ -64,8 +64,9 @@ enum Says {
     AsAround,
     /// It has the text's own color, whatever is around it.
     Plain,
-    /// An operator: one written as a word (`not`, `as`) is a keyword.
-    Operator,
+    /// A keyword where it is written as a word (`not`, `#include`): one of signs alone (`==`, F#'s `(`) has the text's
+    /// own color.
+    Word,
 }
 
 /// The first that is the start of a scope tells of it; a scope of none of them is as the one around it.
@@ -91,11 +92,12 @@ static SCOPES: LazyLock<Vec<(Scope, Says)>> = LazyLock::new(|| {
         ("string.unquoted", Says::AsAround),
         ("string", Says::Is(String)),
         ("constant", Says::Is(Constant)),
-        ("keyword.operator", Says::Operator),
         ("punctuation", Says::Plain),
-        ("keyword", Says::Is(Keyword)),
+        ("keyword", Says::Word),
         // Swift's `do` and `catch`, as its syntax spells it.
         ("kewyord", Says::Is(Keyword)),
+        // Go's names of types: its keywords are `storage.type.keyword`.
+        ("storage.type.go", Says::Is(Type)),
         ("storage", Says::Is(Keyword)),
         ("entity.name.function", Says::Is(Function)),
         // Swift's.
@@ -135,9 +137,9 @@ fn kind_of(scopes: &[Scope], text: &str) -> Option<Kind> {
             Says::Is(kind) => return Some(kind),
             Says::AsAround => {}
             Says::Plain => return None,
-            Says::Operator => {
+            Says::Word => {
                 return text
-                    .starts_with(|c: char| c.is_ascii_alphabetic())
+                    .contains(|c: char| c.is_ascii_alphabetic())
                     .then_some(Kind::Keyword);
             }
         }

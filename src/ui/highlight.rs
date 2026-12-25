@@ -52,18 +52,22 @@ fn in_color((range, kind): (Range<usize>, Kind)) -> (Range<usize>, Hsla) {
 /// A code with its colors, which are read while it is drawn.
 struct Coloring {
     colors: Rc<RefCell<Colors>>,
-    /// The first of its lines painted since it was last drawn, and the line after the last of them.
+    /// The first of its lines painted since what shows it was last told to be drawn again, and the line after the last of
+    /// them: it can be in view in two places, one of which is drawn without the other.
     in_view: Rc<Cell<(usize, usize)>>,
     reading: Rc<Cell<bool>>,
     /// Reads the code; it ends with this.
     task: Option<Task<()>>,
 }
 
+/// The lines in view while none is.
+const NONE_IN_VIEW: (usize, usize) = (usize::MAX, 0);
+
 impl Coloring {
     fn new(colors: Colors) -> Self {
         Self {
             colors: Rc::new(RefCell::new(colors)),
-            in_view: Rc::default(),
+            in_view: Rc::new(Cell::new(NONE_IN_VIEW)),
             reading: Rc::default(),
             task: None,
         }
@@ -72,7 +76,6 @@ impl Coloring {
     /// `text` is drawn: reads what is left of it, telling `drawn_again` of the lines in view as they are.
     fn go_on(&mut self, text: &SharedString, drawn_again: fn(&mut Root, &mut Context<Root>), cx: &Context<Root>) {
         self.colors.borrow_mut().set_text(text.clone());
-        self.in_view.set((usize::MAX, 0));
         // One that is reading goes on with the new text by itself.
         if self.reading.get() || self.colors.borrow().next_step().is_none() {
             return;
@@ -92,9 +95,11 @@ impl Coloring {
                 let lines = read.lines();
                 let changed = colors.borrow_mut().take(read);
                 let (first, end) = in_view.get();
-                let shown = lines.start < end && first < lines.end;
-                if changed && shown && root.update(cx, drawn_again).is_err() {
-                    return;
+                if changed && lines.start < end && first < lines.end {
+                    in_view.set(NONE_IN_VIEW);
+                    if root.update(cx, drawn_again).is_err() {
+                        return;
+                    }
                 }
             }
             reading.set(false);
@@ -208,7 +213,7 @@ impl BlockColors {
 
     /// Once a frame, before anything is drawn in it. The blocks drawn in the last frame, or in one of the `held` before
     /// it, are shown still: of the others, those that more was written of are forgotten, and those drawn the longest ago
-    /// past [`KEPT_BLOCKS`].
+    /// past [`KEPT_BLOCKS`]. The rest are read on: one can be in the side panel, drawn from gpui's cache since.
     pub(super) fn sweep(&self, held: u64) {
         let last = self.frame.get();
         self.frame.set(last + 1);
@@ -216,12 +221,9 @@ impl BlockColors {
         let mut blocks = self.blocks.borrow_mut();
         blocks.retain(|_, block| block.drawn >= shown_from || !block.went_on);
         let mut hidden: Vec<_> = blocks
-            .iter_mut()
+            .iter()
             .filter(|(_, block)| block.drawn < shown_from)
-            .map(|(key, block)| {
-                block.coloring.pause();
-                (block.drawn, *key)
-            })
+            .map(|(key, block)| (block.drawn, *key))
             .collect();
         hidden.sort_unstable_by_key(|(drawn, _)| Reverse(*drawn));
         let mut bytes = 0;
