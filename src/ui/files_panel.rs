@@ -948,6 +948,8 @@ impl Root {
             input
         });
         let changes = cx.observe(&input, |_, _, cx| cx.notify());
+        // It is no longer seen, and would be copied before what is picked in the editor.
+        self.files.view.let_go(cx);
         self.files.drafts.insert(
             key,
             Draft {
@@ -1166,6 +1168,7 @@ impl Root {
     }
 
     pub(super) fn let_go_of_file_text(&mut self, cx: &mut Context<Self>) {
+        self.files.view.let_go(cx);
         if self.files.picks.clear() {
             cx.notify();
         }

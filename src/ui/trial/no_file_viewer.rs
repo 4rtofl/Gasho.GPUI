@@ -89,4 +89,6 @@ impl PanelView {
     pub(in crate::ui) fn picked_text(&self, _: &App) -> Option<String> {
         None
     }
+
+    pub(in crate::ui) fn let_go(&self, _: &mut App) {}
 }

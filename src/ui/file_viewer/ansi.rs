@@ -90,11 +90,11 @@ struct Writer {
 
 impl Writer {
     fn write(&mut self, c: char) {
-        match self.line.get_mut(self.at) {
-            Some(under) => *under = (c, self.style),
+        if let Some(under) = self.line.get_mut(self.at) {
+            *under = (c, self.style);
+        } else if self.line.len() <= MAX_COLUMNS {
             // One more than are kept, to tell that there are.
-            None if self.line.len() <= MAX_COLUMNS => self.line.push((c, self.style)),
-            None => {}
+            self.line.push((c, self.style));
         }
         self.at += 1;
     }

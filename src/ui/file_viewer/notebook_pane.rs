@@ -9,13 +9,13 @@
 //! on only those near what is seen are, with room left for the others, until the width has changed; and, wherever they
 //! are, those Tab goes on to and those the pick goes through.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::iter;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gasho_gpui::attachment::{image_dimensions, image_frames};
+use gasho_gpui::attachment::{first_gif_frame, image_dimensions, webp_frames};
 use gasho_gpui::file_text::decode_base64;
 use gasho_gpui::markdown::{Block, Html, parse};
 use gpui::{
@@ -44,7 +44,7 @@ use super::super::touch::ScrollsDown as _;
 use super::super::{Detail, Root, terminal};
 use super::ansi::{Color, Mark, Style, Written};
 use super::json_pane::Place;
-use super::notebook::{Cell, CellKind, Notebook, Output, Picture, Tone};
+use super::notebook::{self, CellKind, Notebook, Output, Picture, Tone};
 
 /// How far around what is seen the parts are drawn, and their pictures kept decoded, in heights of the box.
 const DRAWN: f32 = 1.;
@@ -67,8 +67,11 @@ const UNKNOWN_SIZE: f32 = 120.;
 const SAID: f32 = 20.;
 /// The longest side of a picture that every graphics card draws.
 const MAX_SIDE: u32 = 16_384;
-/// The most pixels a picture is decoded into, an animation into those of all its frames at once.
+/// The most pixels a picture is decoded into, a WebP that moves into those of all its frames at once.
 const MAX_PIXELS: u64 = (MAX_SIDE as u64).pow(2);
+/// The longest side gpui draws an SVG with, and the scale at which one much larger is drawn whole.
+const MAX_SVG_SIDE: f32 = 8192.;
+const SMALL: f32 = 1. / 16.;
 const TOO_LARGE: &str = "画像が大きすぎるので、表示できません。";
 const NOT_READ: &str = "画像を表示できませんでした。";
 
@@ -93,13 +96,17 @@ pub(super) struct NotebookPane {
     /// What is picked of the Markdown and the code; and the part pressed last, when it is lines, which have their own.
     picks: TextPicks,
     picking: Option<usize>,
-    /// All of the Markdown and the code is picked as it is drawn next.
+    /// All of the Markdown and the code is picked as it is drawn next; and, while it is, its text, for it not to be all
+    /// drawn from then on.
     picking_all: bool,
+    picked_all: Option<String>,
     /// The file was read again since this was drawn.
     read_again: bool,
     /// All of the parts were drawn last.
     drew_all: bool,
     scroll: ScrollHandle,
+    /// How far it scrolled itself down since it was drawn, to leave what is seen where it is.
+    moved: Rc<Cell<f32>>,
     laid: Rc<RefCell<Laid>>,
 }
 
@@ -271,9 +278,11 @@ impl NotebookPane {
             picks: TextPicks::keeping_boxes(),
             picking: None,
             picking_all: false,
+            picked_all: None,
             read_again: false,
             drew_all: false,
             scroll: ScrollHandle::new(),
+            moved: Rc::default(),
             laid: Rc::new(RefCell::new(Laid::new(parts.len()))),
             parts,
         }
@@ -323,6 +332,7 @@ impl NotebookPane {
         let lines = self.picking.and_then(|i| self.lines(i));
         lines
             .and_then(|lines| lines.pick.text(&lines.lines))
+            .or_else(|| self.picked_all.clone())
             .or_else(|| self.picks.text())
     }
 
@@ -337,7 +347,8 @@ impl NotebookPane {
     }
 
     /// Lets go of what is picked. Whether something was.
-    fn let_go(&mut self) -> bool {
+    pub(super) fn let_go(&mut self) -> bool {
+        self.picked_all = None;
         let lines = self
             .picking
             .take()
@@ -394,6 +405,7 @@ impl NotebookPane {
             self.let_go();
             self.picking = pressed;
         }
+        self.picked_all = None;
         match pressed.and_then(|i| self.lines_mut(i)) {
             Some(lines) => lines.pick.press(at, extend, clicks),
             None => {
@@ -435,18 +447,24 @@ impl NotebookPane {
         joined(ranges.collect(), self.parts.len())
     }
 
-    /// The parts the pick of the Markdown and the code goes through.
-    fn held(&self) -> Option<Range<usize>> {
+    /// The parts to draw for the pick of the Markdown and the code: those it goes through, or, of all with its text kept,
+    /// those it starts and ends in.
+    fn held(&self) -> Vec<Range<usize>> {
         let held: Vec<_> = (self.picks.held().iter())
             .filter_map(|key| part_of(&self.key, key))
             .collect();
-        Some(*held.iter().min()?..held.iter().max()? + 1)
+        match (held.iter().min(), held.iter().max()) {
+            (Some(&first), Some(&last)) if self.picked_all.is_some() => vec![first..first + 1, last..last + 1],
+            (Some(&first), Some(&last)) => iter::once(first..last + 1).collect(),
+            _ => Vec::new(),
+        }
     }
 
     /// Whether all of what is picked was drawn, as it is not once the pointer dragged it to what was scrolled far.
     fn draws_held(&self) -> bool {
-        self.held()
-            .is_none_or(|held| (self.drawn.iter()).any(|drawn| drawn.start <= held.start && held.end <= drawn.end))
+        let is_drawn =
+            |held: &Range<usize>| (self.drawn.iter()).any(|drawn| drawn.start <= held.start && held.end <= drawn.end);
+        self.held().iter().all(is_drawn)
     }
 
     /// Decodes the pictures near what is seen, away from the window, and lets go of the others.
@@ -475,26 +493,19 @@ impl NotebookPane {
         }
     }
 
-    fn picture_read(&mut self, i: usize, decoded: Result<Arc<RenderImage>, &'static str>, cx: &mut Context<Self>) {
+    fn picture_read(&mut self, i: usize, decoded: Decoded, cx: &mut Context<Self>) {
         let Some(shown) = self.parts.get_mut(i).and_then(Part::picture) else {
             return;
         };
         let mut laid = self.laid.borrow_mut();
         let room = laid.last.map(|width| f32::from(width) - NUMBERS - BESIDE);
         let before = room.map(|room| shown.height(room));
-        if let Ok(image) = &decoded
+        if let Ok((_, own)) = &decoded
             && shown.size.is_none()
         {
-            let scale = if shown.picture.is_svg() {
-                SMOOTH_SVG_SCALE_FACTOR
-            } else {
-                1.
-            };
-            let own = image.size(0);
-            let own = (own.width.0 as f32 / scale, own.height.0 as f32 / scale);
-            shown.size = Some(shown.picture.sized(own).unwrap_or(own));
+            shown.size = Some(shown.picture.sized(*own).unwrap_or(*own));
         }
-        shown.state = decoded.map_or_else(State::Failed, State::Drawn);
+        shown.state = decoded.map_or_else(State::Failed, |(image, _)| State::Drawn(image));
         if let Some((room, before)) = room.zip(before) {
             let grown = shown.height(room) - before;
             laid.heights[i] += grown;
@@ -502,6 +513,7 @@ impl NotebookPane {
             let offset = self.scroll.offset();
             if laid.top(i) < -f32::from(offset.y) {
                 self.scroll.set_offset(point(offset.x, offset.y - px(grown)));
+                self.moved.set(self.moved.get() + grown);
             }
         }
         cx.notify();
@@ -685,10 +697,12 @@ impl Render for NotebookPane {
             whole: self.drew_all,
             all: picking_all.then(|| self.picks.clone()),
             at_top,
+            at_end: at_top.is_some() && offset <= -self.scroll.max_offset().y,
             offset,
             seen: self.scroll.bounds().size.height,
             laid: self.laid.clone(),
             scroll: self.scroll.clone(),
+            moved: self.moved.clone(),
             pane: self.this.clone(),
         };
         let left_out = match (count, self.left_out) {
@@ -775,7 +789,8 @@ impl Render for NotebookPane {
                             .child(follow_pick(Self::picked_lines, cx)),
                     )
                     .scrollbars()
-                    .handle(&self.scroll),
+                    .handle(&self.scroll)
+                    .moved_by(&self.moved),
             )
     }
 }
@@ -788,11 +803,14 @@ struct Column {
     /// What picks all of their text once they are drawn.
     all: Option<TextPicks>,
     at_top: Option<Top>,
+    /// They were scrolled to their end.
+    at_end: bool,
     /// Where they were scrolled to, and how high the box was, before they are laid out.
     offset: Pixels,
     seen: Pixels,
     laid: Rc<RefCell<Laid>>,
     scroll: ScrollHandle,
+    moved: Rc<Cell<f32>>,
     pane: WeakEntity<NotebookPane>,
 }
 
@@ -829,7 +847,7 @@ impl Element for Column {
     }
 
     /// What is laid out higher or lower than it was over what is seen leaves that where it is, in this frame already:
-    /// the box has put them at its offset before they come to say how high they are.
+    /// the box has put them at its offset before they come to say how high they are. At their end, it is that which stays.
     fn prepaint(
         &mut self,
         _: Option<&GlobalElementId>,
@@ -846,19 +864,26 @@ impl Element for Column {
         {
             let mut laid = self.laid.borrow_mut();
             let was = self.at_top.map(|top| laid.top(top.part) + top.down);
+            let mut grown = 0.;
             for ((part, _), &mut id) in self.parts.iter().zip(ids) {
                 if let Some(i) = *part {
-                    laid.heights[i] = window.layout_bounds(id).size.height.into();
+                    let height = f32::from(window.layout_bounds(id).size.height);
+                    grown += height - std::mem::replace(&mut laid.heights[i], height);
                 }
             }
-            let moved = (self.at_top.zip(was)).map_or(0., |(top, was)| laid.place(top, width) - was);
+            let end = -self.scroll.max_offset().y;
+            let moved = if self.at_end && before.y <= self.offset.max(end) {
+                grown
+            } else {
+                (self.at_top.zip(was)).map_or(0., |(top, was)| laid.place(top, width) - was)
+            };
             // Less is the rounding to the pixels of the screen.
             if moved.abs() >= 1. {
-                let end = -self.scroll.max_offset().y;
                 // The box has brought it back to the end of what there is now.
                 let from = if self.offset < end { self.offset } else { before.y };
                 now.y = (from - px(moved)).clamp(end, px(0.));
                 self.scroll.set_offset(now);
+                self.moved.set(self.moved.get() + f32::from(before.y - now.y));
                 // What is beside the parts in the box is put there too.
                 again = true;
             }
@@ -871,6 +896,10 @@ impl Element for Column {
         });
         if let Some(picks) = &self.all {
             picks.all();
+            let (pane, text) = (self.pane.clone(), picks.text());
+            cx.defer(move |cx| {
+                pane.update(cx, |pane, _| pane.picked_all = text).ok();
+            });
         }
         if again {
             draw_again(self.pane.clone(), cx);
@@ -950,7 +979,7 @@ fn parts(notebook: Notebook) -> Vec<Part> {
 }
 
 /// The parts of `cell`, the `n`th, whose code is in `language`.
-fn parts_of(n: usize, cell: Cell, language: &str) -> Vec<Part> {
+fn parts_of(n: usize, cell: notebook::Cell, language: &str) -> Vec<Part> {
     let (kind, number, blocks) = match cell.kind {
         CellKind::Markdown => ("markdown", None, parse(&cell.source, Html::Skip)),
         CellKind::Raw => ("raw", None, Vec::new()),
@@ -1031,8 +1060,11 @@ impl State {
     }
 }
 
-/// The image of `picture`, or why there is none.
-fn decode(picture: &Picture, svg: SvgRenderer) -> Result<Arc<RenderImage>, &'static str> {
+/// An image and how large it is, or why there is none.
+type Decoded = Result<(Arc<RenderImage>, (f32, f32)), &'static str>;
+
+/// The image of `picture`.
+fn decode(picture: &Picture, svg: SvgRenderer) -> Decoded {
     // An SVG is its text, but in base64 where it is attached to a cell.
     let bytes = if picture.is_svg() && picture.data.contains('<') {
         picture.data.clone().into_bytes()
@@ -1045,11 +1077,17 @@ fn decode(picture: &Picture, svg: SvgRenderer) -> Result<Arc<RenderImage>, &'sta
     // Before it is decoded, which would take the memory for as large a picture as its first bytes say it is.
     let too_large = image_dimensions(Some(format.mime_type()), &bytes).is_some_and(|(width, height)| {
         let pixels = u64::from(width) * u64::from(height);
-        width.max(height) > MAX_SIDE || pixels * image_frames(&bytes) > MAX_PIXELS
+        width.max(height) > MAX_SIDE || pixels * webp_frames(&bytes) > MAX_PIXELS
     });
     if too_large {
         return Err(TOO_LARGE);
     }
+    let bytes = match format {
+        ImageFormat::Svg => return decode_svg(&bytes, &svg),
+        // The first frame is drawn, and all that there are would be decoded.
+        ImageFormat::Gif => first_gif_frame(&bytes).ok_or(NOT_READ)?,
+        _ => bytes,
+    };
     let image = Image::from_bytes(format, bytes)
         .to_image_data(svg)
         .map_err(|_| NOT_READ)?;
@@ -1057,7 +1095,27 @@ fn decode(picture: &Picture, svg: SvgRenderer) -> Result<Arc<RenderImage>, &'sta
     if size.width.0.max(size.height.0).unsigned_abs() > MAX_SIDE {
         return Err(TOO_LARGE);
     }
-    Ok(image)
+    Ok((image, (size.width.0 as f32, size.height.0 as f32)))
+}
+
+fn decode_svg(bytes: &[u8], renderer: &SvgRenderer) -> Decoded {
+    let svg = renderer.parse_svg(bytes).map_err(|_| NOT_READ)?;
+    let sides = |image: &RenderImage| {
+        let size = image.size(0);
+        (size.width.0 as f32, size.height.0 as f32)
+    };
+    let image = renderer.render_parsed(&svg, 1_f32).map_err(|_| NOT_READ)?;
+    let (width, height) = sides(&image);
+    let long = width.max(height);
+    let mut scale = 1. / SMOOTH_SVG_SCALE_FACTOR;
+    // It may be larger than it was drawn, to the pixel under the longest side: how large, one drawn small tells.
+    if long >= MAX_SVG_SIDE - 1.
+        && let Ok(small) = renderer.render_parsed(&svg, SMALL)
+    {
+        let (width, height) = sides(&small);
+        scale *= width.max(height) / SMALL / long;
+    }
+    Ok((image, (width * scale, height * scale)))
 }
 
 /// What the picture is by its first bytes, whatever the notebook calls it: some call any `image/png`.

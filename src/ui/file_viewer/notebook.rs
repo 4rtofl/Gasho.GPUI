@@ -486,7 +486,8 @@ fn is_name(text: &str) -> bool {
 
 impl Picture {
     fn new(mime: &str, mut data: String, metadata: Option<&Value>) -> Self {
-        if mime != SVG {
+        // An SVG is its text, but in base64 where it is attached to a cell.
+        if mime != SVG || !data.contains('<') {
             data.retain(|c| !c.is_ascii_whitespace());
         }
         // A figure drawn finer than it is shown says how large it is shown.

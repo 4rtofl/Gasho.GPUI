@@ -210,6 +210,17 @@ impl PanelView {
         self.view()?.picked(cx)
     }
 
+    /// Lets go of what is picked of it.
+    pub(in crate::ui) fn let_go(&self, cx: &mut App) {
+        if let Some(notebook) = &self.notebook {
+            notebook.update(cx, |notebook, cx| {
+                if notebook.let_go() {
+                    cx.notify();
+                }
+            });
+        }
+    }
+
     /// What the text is drawn as, in a box at most `height` high, which it scrolls in.
     pub(in crate::ui) fn render(&self, height: f32) -> Option<AnyElement> {
         let view = self.view()?;
