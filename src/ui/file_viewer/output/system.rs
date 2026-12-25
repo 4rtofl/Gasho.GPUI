@@ -11,7 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{Error, ErrorKind, OutputCallbackInfo};
+use cpal::{Device, Error, ErrorKind, OutputCallbackInfo};
 
 use super::super::playback::{Shared, lock};
 use super::{BUSY, NO_DEVICE, not_played};
@@ -48,7 +48,6 @@ pub(super) fn play(playback: &Shared, stop: &Arc<AtomicBool>) -> Result<(), Stri
             Err(error) if tries == 0 => return Err(why(error)),
             Err(error) => error,
         };
-        // On macOS a sound goes on by itself on the device picked in its place, and on Windows it does not.
         let gone = matches!(
             error.kind(),
             ErrorKind::DeviceNotAvailable | ErrorKind::StreamInvalidated
@@ -61,10 +60,15 @@ pub(super) fn play(playback: &Shared, stop: &Arc<AtomicBool>) -> Result<(), Stri
     }
 }
 
+/// The device that is the OS's now. Where macOS has none, cpal gives one that is none of its devices.
+fn default_device() -> Option<Device> {
+    (cpal::default_host().default_output_device()).filter(|device| device.id().is_ok())
+}
+
 /// Plays `playback` on the device that is the OS's now: until `stop` is set, or the device fails as is told. It is an
 /// error when it does not play at all.
 fn play_on_default(playback: &Shared, stop: &Arc<AtomicBool>) -> Result<Option<Error>, Error> {
-    let device = (cpal::default_host().default_output_device()).ok_or(Error::new(ErrorKind::DeviceNotAvailable))?;
+    let device = default_device().ok_or(Error::new(ErrorKind::DeviceNotAvailable))?;
     // At the frames a second the device has already: on macOS cpal would set the device itself to others, for every app.
     let config = device.default_output_config()?.config();
     let (failed, failure) = mpsc::channel();
@@ -83,10 +87,7 @@ fn play_on_default(playback: &Shared, stop: &Arc<AtomicBool>) -> Result<Option<E
         },
         move |error: Error| {
             // It goes on after these.
-            if !matches!(
-                error.kind(),
-                ErrorKind::DeviceChanged | ErrorKind::RealtimeDenied | ErrorKind::Xrun
-            ) {
+            if !matches!(error.kind(), ErrorKind::RealtimeDenied | ErrorKind::Xrun) {
                 let _ = failed.send(error);
             }
         },
@@ -95,6 +96,12 @@ fn play_on_default(playback: &Shared, stop: &Arc<AtomicBool>) -> Result<Option<E
     stream.play()?;
     while !stop.load(Ordering::Relaxed) {
         match failure.recv_timeout(LOOK) {
+            // On macOS alone: it goes on by itself on the device that is the OS's in place of its own, if there is one.
+            Ok(error) if error.kind() == ErrorKind::DeviceChanged => {
+                if default_device().is_none() {
+                    return Ok(Some(Error::new(ErrorKind::DeviceNotAvailable)));
+                }
+            }
             Ok(error) => return Ok(Some(error)),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
