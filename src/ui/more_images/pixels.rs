@@ -9,6 +9,19 @@ pub(super) const MAX_SIDE: usize = 16_384;
 /// The most pixels of an image drawn, in 512 MB: as many as the images gpui reads itself may take.
 pub(super) const MAX_PIXELS: usize = 1 << 27;
 
+/// The longest side an image of `width` by `height` is drawn with where it is made smaller to fit in both.
+#[cfg(target_os = "macos")]
+pub(super) fn longest_side(width: usize, height: usize) -> usize {
+    let (longest, pixels) = (width.max(height), width as f64 * height as f64);
+    let shrunk = if pixels > MAX_PIXELS as f64 {
+        // A little less than fits, for its other side to be rounded.
+        (longest as f64 * (0.99 * MAX_PIXELS as f64 / pixels).sqrt()) as usize
+    } else {
+        longest
+    };
+    shrunk.clamp(1, MAX_SIDE)
+}
+
 #[derive(Debug)]
 pub(super) struct Pixels {
     pub width: usize,
@@ -18,6 +31,7 @@ pub(super) struct Pixels {
 
 impl Pixels {
     /// All of them black, and opaque.
+    #[cfg(not(target_family = "wasm"))]
     pub fn new(width: usize, height: usize) -> Result<Self, String> {
         if width == 0 || height == 0 || width.max(height) > MAX_SIDE || width * height > MAX_PIXELS {
             return Err(format!("its size is {width} × {height}"));
@@ -40,8 +54,13 @@ impl Pixels {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_family = "wasm")))]
 impl Pixels {
+    /// The `width` by `height` of them whose corner is at (`left`, `top`).
+    pub fn cropped(self, (left, width): (usize, usize), (top, height): (usize, usize)) -> Self {
+        self.moved(width, height, |x, y| (left + x, top + y))
+    }
+
     /// Turned a quarter to the left, `turns` times.
     pub fn turned(self, turns: usize) -> Self {
         let (width, height) = (self.width, self.height);

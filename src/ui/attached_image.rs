@@ -55,6 +55,15 @@ fn stand_in(entry: Option<&MediaEntry>, online: bool) -> Option<StandIn> {
     }
 }
 
+/// Why the image cannot be shown.
+fn why_not(entry: Option<&MediaEntry>) -> &'static str {
+    let why = match entry {
+        Some(MediaEntry::Unsupported(mime)) => trial::not_drawn(mime),
+        _ => None,
+    };
+    why.unwrap_or(UNREADABLE)
+}
+
 /// The image's size and the stage's, and where the image is in the stage; none until both are known.
 fn geometry(image: &RenderImage, viewer: &AttachedViewer) -> Option<(Size, Bounds<Pixels>, View)> {
     let bounds = viewer.stage?;
@@ -209,11 +218,7 @@ pub(super) fn render(
         _ => None,
     };
     let pages = image.as_ref().and_then(trial::image_pages);
-    let why = match entry {
-        Some(MediaEntry::Unsupported(mime)) => trial::not_drawn(mime),
-        _ => None,
-    };
-    let why = why.unwrap_or(UNREADABLE);
+    let why = why_not(entry);
     let geometry = image.as_ref().and_then(|image| geometry(image, viewer));
     // gasho-web's `sm:`, from 640px on: wider margins.
     let wide = window.width >= px(640.);

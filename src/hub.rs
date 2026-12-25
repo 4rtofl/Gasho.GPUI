@@ -116,6 +116,8 @@ pub enum Error {
     NotFound(String),
     /// gasho-hub did not register this device: its URL is right, and what it says is of the code or the name.
     Refused(String),
+    /// The file is larger than the bytes asked for at most.
+    TooLarge(usize),
     Other(String),
 }
 
@@ -131,6 +133,7 @@ impl fmt::Display for Error {
             Error::Unauthorized => f.write_str("この端末は登録されていません。"),
             Error::Protocol(mismatch) => mismatch.fmt(f),
             Error::Unreachable => f.write_str("Gasho サーバーにつながりません。"),
+            Error::TooLarge(most) => write!(f, "ファイルが大きすぎます（上限 {} MiB）", most / (1024 * 1024)),
             Error::NotFound(message) | Error::Refused(message) | Error::Other(message) => f.write_str(message),
         }
     }
@@ -736,17 +739,11 @@ pub async fn fetch_web_image(agent: &Agent, url: &str) -> Result<Media, Error> {
 
 /// The body of `response`, of the type it says, refused once it is larger than `max_bytes`.
 fn read_media(response: &mut Response, max_bytes: usize) -> Result<Media, Error> {
-    let too_large = || {
-        other(format!(
-            "ファイルが大きすぎます（上限 {} MiB）",
-            max_bytes / (1024 * 1024)
-        ))
-    };
     let length = response
         .header("content-length")
         .and_then(|v| v.trim().parse::<u64>().ok());
     if length.is_some_and(|l| l > max_bytes as u64) {
-        return Err(too_large());
+        return Err(Error::TooLarge(max_bytes));
     }
     let mime = response
         .header("content-type")
@@ -757,7 +754,7 @@ fn read_media(response: &mut Response, max_bytes: usize) -> Result<Media, Error>
         .read_up_to(max_bytes as u64 + 1)
         .map_err(|e| other(format!("ファイルを読み切れませんでした: {e}")))?;
     if bytes.len() > max_bytes {
-        return Err(too_large());
+        return Err(Error::TooLarge(max_bytes));
     }
     Ok(Media { mime, bytes })
 }

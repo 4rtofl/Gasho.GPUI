@@ -5,14 +5,13 @@
 //! The images gpui does not read (an AVIF, a HEIC), or reads otherwise than they are to be seen (the largest picture of
 //! an ICO, how many pages a TIFF has): more-images, 4rtofl/Gasho.Epic#1272. A HEIC is read by macOS alone: what is in one
 //! (HEVC) is patented, and Linux and Windows leave its license to each program. The web's app reads neither: the crate
-//! that reads an AVIF does not build for it.
+//! that reads an AVIF does not build for it. A TIFF is of many kinds, which macOS reads more of than gpui.
 
 #[cfg(not(any(target_os = "macos", target_family = "wasm")))]
 mod avif;
 mod ico;
 #[cfg(target_os = "macos")]
 mod image_io;
-#[cfg(not(target_family = "wasm"))]
 mod pixels;
 #[cfg(test)]
 mod tests;
@@ -21,16 +20,19 @@ mod tiff;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
+use gasho_gpui::hub;
 use gpui::{Image, ImageFormat, RenderImage, SvgRenderer};
-#[cfg(not(target_family = "wasm"))]
 use image::{Frame, RgbaImage};
-#[cfg(not(target_family = "wasm"))]
-use pixels::Pixels;
+use pixels::{MAX_SIDE, Pixels};
 
 use super::MediaEntry;
 
 const AVIF: &str = "image/avif";
 const HEIC: &str = "image/heic";
+const ICO: &str = "image/x-icon";
+const TIFF: &str = "image/tiff";
+/// In the place of the type of an image that is not read, as its file is too large.
+const TOO_LARGE: &str = "too large";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind {
@@ -38,6 +40,8 @@ enum Kind {
     Heic,
     Ico,
     Tiff,
+    /// One gpui reads itself, in a file named as one of the others.
+    Own(ImageFormat),
 }
 
 impl Kind {
@@ -61,30 +65,50 @@ impl Kind {
                 return Some(Self::Heic);
             }
         }
+        // Those gpui reads by the type gasho-daemon tells are left to it.
+        if matches!(
+            ImageFormat::from_mime_type(mime),
+            None | Some(ImageFormat::Ico | ImageFormat::Tiff)
+        ) && let Some(format) = own_format(bytes)
+        {
+            return Some(Self::Own(format));
+        }
         match mime {
             AVIF => Some(Self::Avif),
             HEIC | "image/heif" => Some(Self::Heic),
-            "image/x-icon" => Some(Self::Ico),
-            "image/tiff" => Some(Self::Tiff),
+            ICO => Some(Self::Ico),
+            TIFF => Some(Self::Tiff),
             _ => None,
+        }
+    }
+
+    fn mime(self) -> &'static str {
+        match self {
+            Self::Avif => AVIF,
+            Self::Heic => HEIC,
+            Self::Ico => ICO,
+            Self::Tiff => TIFF,
+            Self::Own(format) => format.mime_type(),
         }
     }
 }
 
-/// The image `bytes`, read as `mime`: none for gpui to read it as it reads the others.
+/// Which of the formats gpui reads itself a file starts as.
+fn own_format(bytes: &[u8]) -> Option<ImageFormat> {
+    match bytes {
+        [0x89, b'P', b'N', b'G', ..] => Some(ImageFormat::Png),
+        [0xff, 0xd8, 0xff, ..] => Some(ImageFormat::Jpeg),
+        [b'G', b'I', b'F', b'8', ..] => Some(ImageFormat::Gif),
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some(ImageFormat::Webp),
+        [b'B', b'M', ..] => Some(ImageFormat::Bmp),
+        _ => None,
+    }
+}
+
+/// The image `bytes`, read as `mime`, or that it is not drawn, which [`not_drawn`] says why: none for gpui to read it as it
+/// reads the others.
 pub(super) fn read(mime: &str, bytes: &[u8], svg: &SvgRenderer) -> Option<MediaEntry> {
     let kind = Kind::of(mime, bytes)?;
-    let unsupported = match kind {
-        Kind::Heic if not_drawn(HEIC).is_some() => Some(HEIC),
-        #[cfg(target_os = "macos")]
-        Kind::Avif if !image_io::reads_avif() => Some(AVIF),
-        #[cfg(target_family = "wasm")]
-        Kind::Avif => Some(AVIF),
-        _ => None,
-    };
-    if let Some(mime) = unsupported {
-        return Some(MediaEntry::Unsupported(mime.to_owned()));
-    }
     // A broken file is not to take the app down, whatever a decoder does with it.
     let image = catch_unwind(AssertUnwindSafe(|| draw(kind, bytes, svg)))
         .unwrap_or_else(|_| Err("its decoder panicked".to_owned()));
@@ -92,7 +116,7 @@ pub(super) fn read(mime: &str, bytes: &[u8], svg: &SvgRenderer) -> Option<MediaE
         Ok(image) => MediaEntry::Loaded(image),
         Err(e) => {
             eprintln!("画像をデコードできませんでした（{kind:?}）: {e}");
-            MediaEntry::Failed
+            MediaEntry::Unsupported(kind.mime().to_owned())
         }
     })
 }
@@ -102,17 +126,38 @@ fn draw(kind: Kind, bytes: &[u8], svg: &SvgRenderer) -> Result<Arc<RenderImage>,
         (Image::from_bytes(format, bytes).to_image_data(svg.clone())).map_err(|error| format!("{error:#}"))
     };
     match kind {
+        Kind::Own(format) => by_gpui(format, bytes.to_vec()),
         Kind::Ico => match ico::largest(bytes).ok_or("it has no picture")? {
             ico::Picture::Ico(ico) => by_gpui(ImageFormat::Ico, ico),
             ico::Picture::Png(png) => by_gpui(ImageFormat::Png, png),
         },
         Kind::Tiff => {
-            let image = by_gpui(ImageFormat::Tiff, bytes.to_vec())?;
+            let (width, height) = tiff::size(bytes).ok_or("it has no image")?;
+            #[cfg(target_os = "macos")]
+            let image = drawn(image_io::decode(bytes, pixels::longest_side(width, height))?)?;
+            #[cfg(not(target_os = "macos"))]
+            let image = {
+                let samples = tiff::samples(bytes).ok_or("it has no image")?;
+                // gpui makes room for all of it before it reads any, however large a broken file says it is.
+                let room = width.saturating_mul(height).saturating_mul(samples.bytes);
+                if width.max(height) > MAX_SIDE || room > pixels::MAX_PIXELS * 4 {
+                    return Err(format!("its size is {width} × {height}"));
+                }
+                if samples.mixed {
+                    return Err("gpui mixes up its samples".into());
+                }
+                let image = by_gpui(ImageFormat::Tiff, bytes.to_vec())?;
+                if samples.multiplied {
+                    unmultiplied(&image)?
+                } else {
+                    image
+                }
+            };
             keep_pages(&image, tiff::pages(bytes));
             Ok(image)
         }
         #[cfg(target_os = "macos")]
-        Kind::Avif | Kind::Heic => drawn(image_io::decode(bytes)?),
+        Kind::Avif | Kind::Heic => drawn(image_io::decode(bytes, MAX_SIDE)?),
         #[cfg(not(any(target_os = "macos", target_family = "wasm")))]
         Kind::Avif => drawn(avif::decode(bytes)?),
         #[cfg(target_family = "wasm")]
@@ -122,23 +167,60 @@ fn draw(kind: Kind, bytes: &[u8], svg: &SvgRenderer) -> Result<Arc<RenderImage>,
     }
 }
 
-#[cfg(not(target_family = "wasm"))]
 fn drawn(pixels: Pixels) -> Result<Arc<RenderImage>, String> {
     let image = RgbaImage::from_raw(pixels.width as u32, pixels.height as u32, pixels.bgra);
     let frame = Frame::new(image.ok_or("its size is not that of its pixels")?);
     Ok(Arc::new(RenderImage::new(vec![frame])))
 }
 
-/// Why an image of type `mime` is not drawn on this OS, or on the web, where another draws it.
+/// `image`, whose colors gpui left multiplied by their alpha.
+#[cfg(not(target_os = "macos"))]
+fn unmultiplied(image: &RenderImage) -> Result<Arc<RenderImage>, String> {
+    let size = image.size(0);
+    let mut pixels = Pixels {
+        width: size.width.0 as usize,
+        height: size.height.0 as usize,
+        bgra: image.as_bytes(0).ok_or("it has no pixels")?.to_vec(),
+    };
+    pixels.unmultiply();
+    drawn(pixels)
+}
+
+/// Why an image of type `mime`, or one kept as [`TOO_LARGE`], is not drawn: none where no app of Gasho's reads the type.
 pub(super) fn not_drawn(mime: &str) -> Option<&'static str> {
     match mime {
-        #[cfg(not(target_os = "macos"))]
-        HEIC => Some("HEIC の画像は、この OS では表示できません。macOS では表示できます。"),
-        #[cfg(target_os = "macos")]
-        AVIF => Some("AVIF の画像を表示できるのは、macOS 13 からです。"),
+        TOO_LARGE => Some("大きすぎるので表示しません。表示できる画像は 10MB までです。"),
         #[cfg(target_family = "wasm")]
         AVIF => Some("AVIF の画像は、このアプリでは表示できません。デスクトップ版では表示できます。"),
+        #[cfg(target_family = "wasm")]
+        HEIC => Some("HEIC の画像は、このアプリでは表示できません。macOS のデスクトップ版では表示できます。"),
+        #[cfg(not(any(target_os = "macos", target_family = "wasm")))]
+        HEIC => Some("HEIC の画像は、この OS では表示できません。macOS では表示できます。"),
+        #[cfg(target_os = "macos")]
+        AVIF if !image_io::reads_avif() => Some("AVIF の画像を表示できるのは、macOS 13 からです。"),
+        _ if Kind::of(mime, b"").is_some() || ImageFormat::from_mime_type(mime).is_some() => {
+            Some("画像を読めませんでした。壊れているか、大きすぎるか、対応していない形の画像です。")
+        }
         _ => None,
+    }
+}
+
+/// What is kept in the place of the image at `path` where it is not asked for, as this app draws none of its format.
+pub(super) fn never_drawn(path: &str) -> Option<MediaEntry> {
+    let (_, extension) = path.rsplit_once('.')?;
+    let mime = match extension.to_ascii_lowercase().as_str() {
+        "heic" | "heif" if cfg!(not(target_os = "macos")) => HEIC,
+        "avif" if cfg!(target_family = "wasm") => AVIF,
+        _ => return None,
+    };
+    Some(MediaEntry::Unsupported(mime.to_owned()))
+}
+
+/// What is kept in the place of an image that could not be read for `error`.
+pub(super) fn not_read(error: &hub::Error) -> MediaEntry {
+    match error {
+        hub::Error::TooLarge(_) => MediaEntry::Unsupported(TOO_LARGE.to_owned()),
+        _ => MediaEntry::Failed,
     }
 }
 

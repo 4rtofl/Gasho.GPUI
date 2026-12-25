@@ -6,7 +6,7 @@
 //! them (AV1) by rav1d. Its colors are drawn as sRGB, as gpui draws those of the images it reads itself.
 
 use re_rav1d::dav1d::{Decoder, Picture, PixelLayout, PlanarImageComponent, Plane, Settings};
-use zenavif_parse::{AV1Metadata, AvifParser, ColorInformation};
+use zenavif_parse::{AV1Metadata, AvifParser, CleanAperture, ColorInformation};
 
 use super::pixels::{MAX_PIXELS, Pixels};
 
@@ -16,7 +16,14 @@ const YCGCO: u16 = 8;
 
 pub(super) fn decode(bytes: &[u8]) -> Result<Pixels, String> {
     let said = |error| format!("{error:?}");
-    let file = AvifParser::from_bytes(bytes).map_err(said)?;
+    // The parser takes a file whose main brand is AVIF's: it may be that of any image in boxes, with AVIF's after it.
+    let mut bytes = bytes.to_vec();
+    if let Some(brand) = bytes.get_mut(8..12)
+        && *brand != *b"avis"
+    {
+        brand.copy_from_slice(b"avif");
+    }
+    let file = AvifParser::from_bytes(&bytes).map_err(said)?;
     // The file's word on its colors goes before the picture's own.
     let coding = match file.nclx_color_info() {
         Some(ColorInformation::Nclx {
@@ -48,10 +55,22 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Pixels, String> {
         pixels
     };
     if let Some(alpha) = file.alpha_data() {
-        Frame::decode(&alpha.map_err(said)?)?.paint_alpha(&mut pixels);
-        if file.premultiplied_alpha() {
-            pixels.unmultiply();
+        match Frame::decode(&alpha.map_err(said)?) {
+            Ok(alpha) => {
+                alpha.paint_alpha(&mut pixels);
+                if file.premultiplied_alpha() {
+                    pixels.unmultiply();
+                }
+            }
+            // That of a picture in tiles is in tiles too, which the parser does not give: it is drawn opaque.
+            Err(_) if file.grid_config().is_some() => {}
+            Err(error) => return Err(error),
         }
+    }
+    if let Some(clean) = file.clean_aperture()
+        && let Some((across, down)) = kept(clean, &pixels)
+    {
+        pixels = pixels.cropped(across, down);
     }
     if let Some(rotation) = file.rotation() {
         pixels = pixels.turned(usize::from(rotation.angle / 90));
@@ -60,6 +79,27 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Pixels, String> {
         pixels = pixels.mirrored(mirror.axis == 1);
     }
     Ok(pixels)
+}
+
+/// What `clean` keeps of `pixels`: where it starts and how far it goes, across and down. It says how large that is, and how
+/// far its middle is from theirs. None where it is not within them.
+fn kept(clean: &CleanAperture, pixels: &Pixels) -> Option<((usize, usize), (usize, usize))> {
+    let along = |whole: usize, length: f64, off: f64| {
+        let start = (whole as f64 - length) / 2. + off;
+        let within = length >= 1. && start >= 0. && start + length <= whole as f64;
+        within.then_some((start as usize, length as usize))
+    };
+    let across = along(
+        pixels.width,
+        f64::from(clean.width_n) / f64::from(clean.width_d),
+        f64::from(clean.horiz_off_n) / f64::from(clean.horiz_off_d),
+    )?;
+    let down = along(
+        pixels.height,
+        f64::from(clean.height_n) / f64::from(clean.height_d),
+        f64::from(clean.vert_off_n) / f64::from(clean.vert_off_d),
+    )?;
+    Some((across, down))
 }
 
 /// A picture decoded: its brightness, and its two colors unless it is gray.

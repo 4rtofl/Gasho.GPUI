@@ -2463,13 +2463,17 @@ fn attachment_thumbnail(
     cx: &Context<Root>,
 ) -> AnyElement {
     let open = open_attachment(path, name);
+    let page = match &shown {
+        AttachmentShown::Picture(image) => page_said(image),
+        _ => String::new(),
+    };
     stop.presses(
         div().id(SharedString::from(id.to_owned())),
         BUTTON_KEYS,
         act(cx, move |this, _, cx| open(this, cx)),
     )
     .debug_selector(|| "attachment-thumbnail".into())
-    .tooltip(tooltip::text(format!("{path}（押すと表示）")))
+    .tooltip(tooltip::text(format!("{path}（{page}押すと表示）")))
     // A flex box, for the picture to be as high as it: in a block, gpui sizes an image by its own shape.
     .flex()
     .flex_none()
@@ -3583,7 +3587,8 @@ pub(super) fn render_sent(
     // gasho-daemon lists it as a file to save, and it still is one where it cannot be shown.
     let unread = |f: &SentFile| {
         let entry = detail.media.get(f.path.as_str());
-        f.kind == SentFileKind::File && matches!(entry, Some(MediaEntry::Failed | MediaEntry::Unsupported(_)))
+        let failed = matches!(entry, Some(MediaEntry::Failed | MediaEntry::Unsupported(_)));
+        f.kind == SentFileKind::File && (failed || trial::never_drawn(&f.path).is_some())
     };
     let open = |path: &str| viewable.iter().position(|v| v == path).map(|i| (viewable.clone(), i));
     let picture = |i: usize, file: &SentFile, cell: bool| {
@@ -3814,7 +3819,11 @@ fn sent_picture(
             // The slot is a `<button>`, ringed at its picture (`[&:focus-visible>img]:ring-2 ring-ring/60`).
             let ringed = open.is_some().then(|| stop.focus.clone());
             slot.id(SharedString::from(format!("picture-{id}")))
-                .tooltip(tooltip::text(format!("{}（押すと大きく表示）", file_name(path))))
+                .tooltip(tooltip::text(format!(
+                    "{}（{}押すと大きく表示）",
+                    file_name(path),
+                    page_said(&image)
+                )))
                 .cursor_pointer()
                 .when_some(open, |b, (paths, index)| {
                     stop.presses(
@@ -3879,6 +3888,11 @@ fn sent_picture(
             scale,
         ),
     }
+}
+
+/// Which page of the file `image` is, before what a press of it does; nothing where the file has no others.
+fn page_said(image: &Arc<gpui::RenderImage>) -> String {
+    trial::image_pages(image).map_or_else(String::new, |page| format!("{page}。"))
 }
 
 /// Says that an image of type `mime` is not drawn.

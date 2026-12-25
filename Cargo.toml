@@ -24,6 +24,9 @@ icu_segmenter = { version = "2.3", default-features = false, features = ["compil
 # What the command palette compares texts by (src/palette.rs), NFKC as gasho-web's: the version and the data the url
 # crate already brings in Cargo.lock, through idna.
 icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
+# The pixels of an image as gpui holds them, for those gpui does not read itself (src/ui/more_images): the version gpui
+# 0.3.0 already brings in Cargo.lock.
+image = { version = "0.25", default-features = false, optional = true }
 # The check of a reply's `gasho-ui` block (src/reply_visual/check.rs, copied from gasho-daemon) keeps keys in the order
 # they come: the version gpui 0.3.0 already brings in Cargo.lock.
 indexmap = "2.14"
@@ -51,9 +54,6 @@ futures = { version = "0.3", optional = true }
 # cache of compiled components), from Gasho.Daemon's main at #1175's merge. Gasho Canary's alone (the trial feature
 # wasm-plugins): Gasho is built without wasmtime (docs/canary.md).
 gasho-wasm-host = { git = "https://github.com/4rtofl/Gasho.Daemon", rev = "c2bc7c0781adb3318ecfa786a1ec6cbf3d1aa3fc", optional = true }
-# The pixels of an image as gpui holds them, for those gpui does not read itself (src/ui/more_images), which the web's app
-# does not draw: the version gpui 0.3.0 already brings in Cargo.lock.
-image = { version = "0.25", default-features = false, optional = true }
 notify-rust = { version = "4.19.0", default-features = false, features = ["z"] }
 # The WebSocket thread waits on its socket and on what is queued to send at once (src/ws/native.rs): the version gpui 0.3.0
 # already brings in Cargo.lock.

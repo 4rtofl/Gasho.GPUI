@@ -133,9 +133,7 @@ impl From<MediaEntry> for PreviewImage {
             MediaEntry::Loading(_) => Self::Loading,
             MediaEntry::Loaded(image) => Self::Ready(image),
             MediaEntry::Unsupported(mime) => Self::Failed(detail::not_drawn(&mime)),
-            MediaEntry::Failed => Self::Failed(
-                "画像を読めませんでした。ファイルが壊れているか、対応していない形の画像の可能性があります。".into(),
-            ),
+            MediaEntry::Failed => Self::Failed("画像を読めませんでした。".into()),
         }
     }
 }
@@ -500,6 +498,8 @@ impl Root {
 
     pub(super) fn panel_file_received(&mut self, file: FileContent, cx: &mut Context<Self>) {
         let image = trial::panel_image(&file);
+        let old = self.files.file.as_ref().filter(|_| self.files.image.is_some());
+        let drawn = old.is_some_and(|old| trial::same_picture(old, &file));
         let at = now_ms();
         if let Some((key, false)) = &self.files.active {
             self.files.reads.insert(key.clone(), (file.clone(), at));
@@ -508,7 +508,9 @@ impl Root {
         self.files.shown = file.text.as_deref().map(Shown::new);
         self.files.file = Some(file);
         self.files.text_focus.get_or_insert_with(|| cx.focus_handle());
-        self.draw_panel_picture(image, cx);
+        if !drawn {
+            self.draw_panel_picture(image, cx);
+        }
     }
 
     /// Draws the picture of the file read: the image gasho-daemon sent, or an SVG's from its text, as gasho-daemon
@@ -2007,7 +2009,9 @@ fn file_view(
     cx: &Context<Root>,
 ) -> AnyElement {
     if is_previewed_image(path) {
-        let notice = if file.too_large {
+        let notice = if let Some(why) = trial::no_panel_image(path, file) {
+            Some(why)
+        } else if file.too_large {
             Some(format!(
                 "大きすぎるので表示しません（{}）。表示できる画像は 5MB までです。",
                 format_bytes(file.size)

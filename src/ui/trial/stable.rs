@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use egpui::SidebarLook;
 use gasho_gpui::config::Config;
+use gasho_gpui::hub;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
 use gasho_gpui::state::{FileContent, FileImage, MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
@@ -156,6 +157,23 @@ pub(in crate::ui) fn image_pages(_: &Arc<RenderImage>) -> Option<String> {
 /// The image the file panel shows of `file`: an image not every screen draws is a file that is not text.
 pub(in crate::ui) fn panel_image(file: &FileContent) -> Option<FileImage> {
     file.image.clone()
+}
+
+pub(in crate::ui) fn no_panel_image(_path: &str, _: &FileContent) -> Option<String> {
+    None
+}
+
+/// A file read again is drawn again.
+pub(in crate::ui) fn same_picture(_old: &FileContent, _new: &FileContent) -> bool {
+    false
+}
+
+pub(in crate::ui) fn never_drawn(_path: &str) -> Option<MediaEntry> {
+    None
+}
+
+pub(in crate::ui) fn not_read(_: &hub::Error) -> MediaEntry {
+    MediaEntry::Failed
 }
 
 /// The window opens in the colors of the theme plugin enabled last (no theme-setting), whatever `gpui.json` says was

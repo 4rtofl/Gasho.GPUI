@@ -1455,7 +1455,7 @@ enum MediaEntry {
     /// Asked for, by the ask of this generation: an answer of another is dropped.
     Loading(u64),
     Loaded(Arc<gpui::RenderImage>),
-    /// Read, in a type GPUI does not draw, or not on this OS ([`trial::not_drawn`]).
+    /// Not drawn, by its type: GPUI does not draw it, or [`trial::not_drawn`] says why.
     Unsupported(String),
     /// Not read, or not decoded. Why is written to the standard error, as a browser writes it to its console: the
     /// screen says only that it cannot be shown (gasho-web's `Unavailable`).
@@ -4263,6 +4263,13 @@ impl Root {
 
     /// Asks for the image at `path` of the open session, through gasho-hub's `/media/`.
     fn spawn_media(&mut self, path: String, cx: &mut Context<Self>) {
+        if let Some(entry) = trial::never_drawn(&path) {
+            if let Some(detail) = self.detail_mut() {
+                detail.media.make_mut().insert(path, entry);
+                cx.notify();
+            }
+            return;
+        }
         let agent = self.agent.clone();
         let Screen::Connected(live) = &self.screen else {
             return;
@@ -4305,7 +4312,7 @@ impl Root {
                 Ok(media) => decoded(&key, &media.mime, media.bytes, svg_renderer),
                 Err(e) => {
                     eprintln!("画像を読めませんでした（{key}）: {e}");
-                    (key, MediaEntry::Failed)
+                    (key, trial::not_read(&e))
                 }
             }
         });
