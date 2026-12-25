@@ -21,7 +21,7 @@ use gpui::{
     div, point, prelude::*, px, size,
 };
 
-use super::super::dialogs::Dialog;
+use super::super::dialogs::{Dialog, OverDetail, PluginButtonAsk};
 use super::super::dock_panel::{Heading, overlay_shadow};
 use super::super::input::TextInput;
 use super::super::parts::{Spot, drawn_at};
@@ -121,9 +121,9 @@ impl One {
 pub(super) struct Plan {
     title: String,
     views: Vec<One>,
-    /// The working servers to pick from, by id and name, while there are several, and the one picked.
+    /// The working servers to pick from, by id and name, while there are several, and the one shown.
     machines: Vec<(String, String)>,
-    picked: Option<String>,
+    shown: Option<String>,
     /// Why there is nothing to show.
     pub(super) why: Option<String>,
 }
@@ -132,6 +132,8 @@ pub(super) struct Plan {
 pub(super) struct Placed {
     of: Of,
     pub(super) plan: Plan,
+    /// The working server the person picked, which is shown whenever it is there.
+    picked: Option<String>,
     /// The views of the plan, in its order, each with what is over it.
     pub(super) views: Vec<(Option<SharedString>, Entity<PluginView>)>,
     /// Where [`Root`] keeps its room, and what scrolls it there.
@@ -145,11 +147,28 @@ impl Placed {
         Self {
             of,
             plan: Plan::default(),
+            picked: None,
             views: Vec::new(),
             spot: Spot::default(),
             scroll: ScrollHandle::new(),
             stops: Stops::default(),
         }
+    }
+
+    /// `of`, open in the place of `before`: of the same working server, when it is the same page with other params.
+    fn after(before: Option<Self>, of: Of) -> Self {
+        let same = before.filter(|placed| placed.of.plugin == of.plugin && placed.of.id == of.id);
+        let mut placed = Self::new(of);
+        if let Some(before) = same {
+            placed.picked = before.picked;
+            placed.plan.shown = before.plan.shown;
+        }
+        placed
+    }
+
+    /// The working servers to show, the first of them that is there: the one the person picked, and then the one shown.
+    fn stays(&self) -> [Option<&str>; 2] {
+        [self.picked.as_deref(), self.plan.shown.as_deref()]
     }
 
     /// Whether the select of the working server is drawn.
@@ -163,7 +182,7 @@ impl Placed {
             let options = (self.plan.machines.iter())
                 .map(|(_, name)| SelectOption::new(name.clone()))
                 .collect();
-            let picked = (self.plan.machines.iter()).position(|(id, _)| Some(id) == self.plan.picked.as_ref());
+            let picked = (self.plan.machines.iter()).position(|(id, _)| Some(id) == self.plan.shown.as_ref());
             let root = root.clone();
             let pick = move |i: usize, _: &mut Window, cx: &mut App| {
                 root.update(cx, |root, cx| root.pick_page_machine(at, i, cx)).ok();
@@ -217,6 +236,8 @@ pub(super) struct Pages {
     page: Option<Placed>,
     panel: Option<Placed>,
     settings: Option<Placed>,
+    /// What was pressed in a plugin's detail, which has the keys back from what that asked.
+    back: Option<FocusHandle>,
     /// The tiles by their ids, while the home is on the screen; and those that had nothing in them last, which are not
     /// there until something is ([`super::tiles`]).
     pub(super) tiles: BTreeMap<&'static str, Option<Placed>>,
@@ -263,7 +284,8 @@ fn open_at(live: &Live, at: At) -> Option<Of> {
     if let At::Tile(id) = at {
         return super::tiles::open_at(live, id);
     }
-    match (at, &live.route, &live.dialog) {
+    let detail = live.dialog.as_ref().and_then(detail_in);
+    match (at, &live.route, detail) {
         (At::Page, Route::Plugin(place), _) => Some(Of {
             plugin: place.plugin.clone(),
             id: Some(place.page.clone()),
@@ -274,12 +296,12 @@ fn open_at(live: &Live, at: At) -> Option<Of> {
             id: Some(panel.id.clone()),
             params: panel.params.clone(),
         }),
-        (At::Settings, _, Some(Dialog::PluginDetail(id))) => {
+        (At::Settings, _, Some(id)) => {
             let has = plugin(live, id).is_some_and(|info| {
                 !plugin_views::contributed(std::slice::from_ref(info), at.place(), true).is_empty()
             });
             has.then(|| Of {
-                plugin: id.clone(),
+                plugin: id.to_owned(),
                 id: None,
                 params: BTreeMap::new(),
             })
@@ -288,8 +310,8 @@ fn open_at(live: &Live, at: At) -> Option<Of> {
     }
 }
 
-/// What `at` shows of `of`, with the working server `picked` before.
-fn plan(live: &Live, at: At, of: &Of, picked: Option<&str>) -> Plan {
+/// What `at` shows of `of`, on the first of the working servers `stays` that is there, else on the first there is.
+fn plan(live: &Live, at: At, of: &Of, stays: [Option<&str>; 2]) -> Plan {
     let info = plugin(live, &of.plugin);
     let name = info.map_or(of.plugin.as_str(), |info| info.name());
     let none = |why: String| Plan {
@@ -329,10 +351,11 @@ fn plan(live: &Live, at: At, of: &Of, picked: Option<&str>) -> Plan {
                 }));
             }
             DrawnOn::Machines { machines, each: false } => {
-                let machine = (machines.iter().find(|id| Some(id.as_str()) == picked))
+                let there = |stays: &str| machines.iter().find(|id| *id == stays);
+                let machine = (stays.into_iter().flatten().find_map(there))
                     .or(machines.first())
                     .cloned();
-                plan.picked.clone_from(&machine);
+                plan.shown.clone_from(&machine);
                 plan.machines = (machines.into_iter())
                     .map(|id| {
                         let name = name_of(&id);
@@ -397,13 +420,14 @@ impl Root {
             .collect();
         let mut kept: Vec<Entity<PluginView>> = Vec::new();
         if let Some(of) = open_at(live, at) {
-            let mut placed = before
-                .filter(|placed| placed.of == of)
-                .unwrap_or_else(|| Placed::new(of));
+            let mut placed = match before {
+                Some(placed) if placed.of == of => placed,
+                before => Placed::after(before, of),
+            };
             if matches!(at, At::Tile(_)) {
                 placed.scroll = home;
             }
-            placed.plan = plan(live, at, &placed.of, placed.plan.picked.as_deref());
+            placed.plan = plan(live, at, &placed.of, placed.stays());
             placed.views.clear();
             for one in &placed.plan.views {
                 // Changed in its plugin's new version, it is another view.
@@ -448,7 +472,7 @@ impl Root {
         // One gone back to, whose plugin was gone already, says so.
         let gone = (live.plugin_views.pages.page.as_ref())
             .filter(|placed| placed.plan.why.is_none() && open_at(live, At::Page).as_ref() == Some(&placed.of))
-            .is_some_and(|placed| plan(live, At::Page, &placed.of, None).why.is_some());
+            .is_some_and(|placed| plan(live, At::Page, &placed.of, [None; 2]).why.is_some());
         if gone {
             self.replacing(cx, |root, cx| root.go(Route::Home, cx));
         }
@@ -462,7 +486,7 @@ impl Root {
             return;
         };
         if let Some((id, _)) = placed.plan.machines.get(i) {
-            placed.plan.picked = Some(id.clone());
+            placed.picked = Some(id.clone());
             self.sync_plugin_places([at], cx);
         }
     }
@@ -472,9 +496,7 @@ impl Root {
 fn stale(live: &Live, at: At) -> bool {
     match (open_at(live, at), live.plugin_views.pages.at(at)) {
         (None, None) => false,
-        (Some(of), Some(placed)) if placed.of == of => {
-            plan(live, at, &of, placed.plan.picked.as_deref()) != placed.plan
-        }
+        (Some(of), Some(placed)) if placed.of == of => plan(live, at, &of, placed.stays()) != placed.plan,
         _ => true,
     }
 }
@@ -491,7 +513,7 @@ impl Root {
     ) {
         let Some(live) = self.live_mut() else { return };
         // Asked for in the detail of a plugin, over the screen.
-        live.dialog.take_if(|dialog| matches!(dialog, Dialog::PluginDetail(_)));
+        live.dialog.take_if(|dialog| detail_in(dialog).is_some());
         #[cfg(feature = "just-chat")]
         if live.has_chat() && plugin == gasho_gpui_just_chat::JustChat::ID {
             self.open_chat(cx);
@@ -728,6 +750,53 @@ fn left_of(mask: Bounds<gpui::Pixels>, over: Bounds<gpui::Pixels>) -> Bounds<gpu
         point(mask.left(), mask.top()),
         size(right - mask.left(), mask.size.height),
     )
+}
+
+/// The plugin whose detail is open as `dialog`, or under it.
+pub(in crate::ui) fn detail_in(dialog: &Dialog) -> Option<&str> {
+    match dialog {
+        Dialog::PluginDetail(id) => Some(id),
+        _ => dialog.over_detail(),
+    }
+}
+
+/// What the views of the settings ask over the detail of their plugin.
+impl Root {
+    /// The detail a view asks in, if one is open.
+    pub(super) fn over_plugin_detail(&mut self) -> Option<OverDetail> {
+        let opener = self.dialog_opener.clone();
+        match &self.live_mut()?.dialog {
+            Some(Dialog::PluginDetail(id)) => Some(OverDetail {
+                plugin: id.clone(),
+                opener,
+            }),
+            Some(Dialog::PluginButton(asked)) => asked.over.clone(),
+            _ => None,
+        }
+    }
+
+    /// The question over the detail of a plugin closes, which goes on: whether there was one.
+    pub(in crate::ui) fn back_to_plugin_detail(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(live) = self.live_mut() else { return false };
+        let Some(Dialog::PluginButton(PluginButtonAsk { over: Some(over), .. })) = &live.dialog else {
+            return false;
+        };
+        let OverDetail { plugin, opener } = over.clone();
+        live.dialog = Some(Dialog::PluginDetail(plugin));
+        let pressed = std::mem::replace(&mut self.dialog_opener, opener);
+        if let Some(live) = self.live_mut() {
+            live.plugin_views.pages.back = pressed;
+        }
+        cx.notify();
+        true
+    }
+
+    /// What was pressed in the detail has the keys again, once the question that asked closed.
+    pub(in crate::ui) fn focus_plugin_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(pressed) = self.live_mut().and_then(|live| live.plugin_views.pages.back.take()) {
+            window.focus(&pressed, cx);
+        }
+    }
 }
 
 /// The views of the settings of the plugin whose detail is open, in it; none of a plugin with none.

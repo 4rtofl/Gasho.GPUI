@@ -302,6 +302,7 @@ impl Root {
                 Some(info) => {
                     let sources =
                         plugin_views::sources(info, &item.contribution, item.place_part, true, machines, machine);
+                    let sources = (of.tries).pick(info.hash.as_deref(), sources, of.tree.is_some());
                     let why = sources
                         .is_empty()
                         .then(|| plugin_views::no_part(info, &item.contribution, item.place_part, machines, machine));
@@ -310,6 +311,8 @@ impl Root {
                 None => (Vec::new(), Some(plugin_views::NO_PART.to_owned())),
             }
         };
+        let files = info.and_then(|info| info.hash.clone());
+        view.update(cx, |view, _| view.tries.files(files));
         let kept = (view.read(cx).parts.current()).and_then(|now| sources.iter().position(|source| source == now));
         if kept.is_none() {
             leave_part(live, view.read(cx));
@@ -440,7 +443,8 @@ impl Root {
                     .live_mut()
                     .is_some_and(|live| live.plugin_views.get(&instance).is_some())
                 {
-                    self.open_dialog(Dialog::PluginButton(asked.clone()), cx);
+                    let over = self.over_plugin_detail();
+                    self.open_dialog(Dialog::PluginButton(PluginButtonAsk { over, ..asked.clone() }), cx);
                 }
             }
         }

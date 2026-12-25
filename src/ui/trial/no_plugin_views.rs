@@ -132,6 +132,11 @@ pub(in crate::ui) fn follow_plugin_places(_: &mut Root, _: &mut Context<Root>) {
 
 pub(in crate::ui) fn focus_plugin_panel(_: &mut Root, _: &mut Window, _: &mut Context<Root>) {}
 
+/// No question is over the detail of a plugin.
+pub(in crate::ui) fn back_to_plugin_detail(_: &mut Root, _: &mut Context<Root>) -> bool {
+    false
+}
+
 /// No panel goes on beside another session.
 pub(in crate::ui) fn panel_carried_to(_: &Root, _: &str) -> Option<SidePanel> {
     None

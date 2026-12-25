@@ -13,7 +13,7 @@ use gpui::{
     prelude::*,
 };
 
-use super::super::dialogs::{self, Dialog};
+use super::super::dialogs;
 use super::super::dock_panel::Heading;
 use super::super::home::TileOrder;
 use super::super::input::TextInput;
@@ -153,10 +153,8 @@ pub(in crate::ui) fn plugin_page_items(live: &Live) -> Vec<Item> {
 /// The view of the settings of the plugin whose detail is open, after why the sidebar does not show its list of the
 /// sessions.
 pub(in crate::ui) fn plugin_settings(live: &Live, cx: &Context<Root>) -> Option<AnyElement> {
-    let trouble = match &live.dialog {
-        Some(Dialog::PluginDetail(id)) => plugin_list_trouble(live, id),
-        _ => None,
-    };
+    let detail = live.dialog.as_ref().and_then(plugin_view::pages::detail_in);
+    let trouble = detail.and_then(|id| plugin_list_trouble(live, id));
     let settings = plugin_view::pages::settings(live, cx);
     let Some(trouble) = trouble else { return settings };
     let trouble = div()
@@ -198,6 +196,12 @@ pub(in crate::ui) fn follow_plugin_places(root: &mut Root, cx: &mut Context<Root
 /// [`Root`] is being drawn: the keys go to the plugin's panel just opened.
 pub(in crate::ui) fn focus_plugin_panel(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     root.focus_plugin_panel(window, cx);
+    root.focus_plugin_detail(window, cx);
+}
+
+/// The question open over the detail of a plugin closes: whether there was one, which that is open again after.
+pub(in crate::ui) fn back_to_plugin_detail(root: &mut Root, cx: &mut Context<Root>) -> bool {
+    root.back_to_plugin_detail(cx)
 }
 
 /// The plugin's panel open beside the session that goes on beside another of the working server `machine`.

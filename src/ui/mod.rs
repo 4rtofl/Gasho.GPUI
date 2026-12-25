@@ -2371,7 +2371,7 @@ fn decoded(key: &str, mime: &str, bytes: Vec<u8>, svg_renderer: gpui::SvgRendere
     let entry = match gpui::ImageFormat::from_mime_type(mime) {
         None => MediaEntry::Unsupported(mime.to_owned()),
         Some(format) => {
-            let image = image_size::bounded(format, bytes)
+            let image = image_size::to_decode(format, bytes)
                 .ok_or_else(|| "大きすぎるか、大きさを読めません".to_owned())
                 .and_then(|bytes| {
                     let image = gpui::Image::from_bytes(format, bytes);
@@ -2611,6 +2611,9 @@ pub struct Root {
     /// How many sessions wait for a confirmation, on the app icon.
     app_badge: AppBadge,
     desktop: desktop_notices::Show,
+    /// Has the page allow the notifications ([`Self::ask_to_allow_notices`]).
+    #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+    allow_notices: desktop_notices::Allow,
     /// The id of the notification pressed, until its session opened ([`Self::open_pressed_notification`]).
     #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
     pressed_notification: Option<String>,
@@ -2848,6 +2851,8 @@ impl Root {
             app_badge: AppBadge::default(),
             desktop: desktop_notices::os(cx),
             #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+            allow_notices: desktop_notices::page(),
+            #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
             pressed_notification: None,
             settings,
             accounts: accounts::Accounts::default(),
@@ -2957,7 +2962,11 @@ impl Root {
     fn connect_done(&mut self, result: Result<Option<Connected>, Error>, cx: &mut Context<Self>) {
         self.retrying = None;
         match result {
-            Ok(Some(connected)) => self.connected(connected, cx),
+            Ok(Some(connected)) => {
+                self.connected(connected, cx);
+                #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+                self.ask_to_allow_notices(cx);
+            }
             Ok(None) => self.screen = Screen::Pair,
             Err(Error::Unauthorized) => {
                 self.message = Some(Error::Unauthorized.to_string().into());
@@ -3415,7 +3424,11 @@ impl Root {
                 if let HubToClient::Notification { notification } = &message
                     && !live.machines.notifications.iter().any(|n| n.id == notification.id)
                     && live.machines.notification_is_listed(notification)
-                    && notify::should_show(&self.notify, notification, cx.active_window().is_some())
+                    && notify::should_show(
+                        &self.notify,
+                        notification,
+                        desktop_notices::in_front(desktop_notices::ON_WEB, self.window_active, cx),
+                    )
                 {
                     Self::show_notification(&self.desktop, notification, &live.machines, cx);
                 }
@@ -3425,7 +3438,8 @@ impl Root {
                 let version = live.machines.list.version();
                 let message = live.machines.apply(message);
                 if let Some(known) = known {
-                    Self::show_missed(&self.desktop, &self.notify, &known, &live.machines, cx);
+                    let in_front = desktop_notices::in_front(desktop_notices::ON_WEB, self.window_active, cx);
+                    Self::show_missed(&self.desktop, &self.notify, &known, &live.machines, in_front, cx);
                 }
                 after.machines_changed |= live.machines.list.version() != version;
                 // A Reaction's run, as it starts and as it ends: kept while the Reactions are shown, else left as the
@@ -6016,6 +6030,7 @@ impl Render for Root {
             )
         });
         let turn_sheet = session_pages::turn_sheet(live, &self.inputs[PAGE_QUERY], &self.parts.root_motion, window, cx);
+        let desktop = room.width >= px(plugins_grid::DESKTOP);
         let modal = match (&live.dialog, live.launcher_at(LaunchPlacement::Modal)) {
             (Some(dialogs::Dialog::ClonePalette(d)), _) => Some(clone_palette::render(
                 live,
@@ -6025,13 +6040,9 @@ impl Render for Root {
                 &self.parts.modal_motion,
                 cx,
             )),
-            (Some(dialogs::Dialog::PluginDetail(id)), _) => Some(plugins_grid::detail(
-                live,
-                &self.plugins,
-                id,
-                room.width >= px(plugins_grid::DESKTOP),
-                cx,
-            )),
+            (Some(dialogs::Dialog::PluginDetail(id)), _) => {
+                Some(plugins_grid::detail(live, &self.plugins, id, desktop, cx))
+            }
             (Some(dialog), _) => Some(dialogs::render(
                 live,
                 dialog,
@@ -6051,6 +6062,8 @@ impl Render for Root {
             )),
             (None, None) => None,
         };
+        let under_modal = (live.dialog.as_ref().and_then(dialogs::Dialog::over_detail))
+            .map(|id| plugins_grid::detail(live, &self.plugins, id, desktop, cx));
         let menu = self.menu.as_ref().map(|menu| dialogs::render_menu(live, menu, cx));
         // Before the sidebar, whose filter menu is deferred after it.
         let page = page.when(
@@ -6073,6 +6086,7 @@ impl Render for Root {
             )
             .child(main);
         page.children(turn_sheet)
+            .children(under_modal)
             .children(modal)
             .children(menu)
             .children(palette)
@@ -9947,6 +9961,8 @@ mod tests {
             plugins: plugins::Plugins::new(cx),
             app_badge: AppBadge::default(),
             desktop: desktop_notices::os(cx),
+            #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+            allow_notices: desktop_notices::page(),
             #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
             pressed_notification: None,
             settings: settings::Settings::default(),
