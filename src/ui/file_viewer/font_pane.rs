@@ -64,9 +64,9 @@ pub(super) struct FontPane {
     text: String,
     reading: Option<Task<()>>,
     pub(super) scroll: ScrollHandle,
-    /// Where the field was drawn last, and whether it had the keys then.
-    field_at: ScrollHandle,
+    /// Whether the field had the keys as the pane was drawn last, and where its cursor was.
     typing: bool,
+    cursor: Option<usize>,
     /// Whether its text was edited since the pane was drawn, and since the row of its cursor was brought into view.
     edited: bool,
     follows: bool,
@@ -109,8 +109,8 @@ impl FontPane {
             text: String::new(),
             reading: None,
             scroll: ScrollHandle::new(),
-            field_at: ScrollHandle::new(),
             typing: false,
+            cursor: None,
             edited: false,
             follows: false,
         }
@@ -148,18 +148,23 @@ impl FontPane {
         }));
     }
 
-    /// Where the row of the field with its cursor was drawn last, with the room the field has around its rows.
-    fn cursor_row(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Bounds<Pixels>> {
-        self.field.update(cx, |field, cx| {
-            let picked = field.selected_text_range(true, window, cx)?;
-            let at = if picked.reversed {
-                picked.range.start
-            } else {
-                picked.range.end
-            };
-            let cursor = field.bounds_for_range(at..at, Bounds::default(), window, cx)?;
-            Some(cursor.dilate(px(8.)))
+    /// Where the cursor is in the text of the field.
+    fn cursor(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<usize> {
+        let picked = (self.field).update(cx, |field, cx| field.selected_text_range(true, window, cx))?;
+        Some(if picked.reversed {
+            picked.range.start
+        } else {
+            picked.range.end
         })
+    }
+
+    /// Where the row of the field with the cursor, `at` in its text, was drawn last, with the room the field has around
+    /// its rows.
+    fn row_of(&self, at: usize, window: &mut Window, cx: &mut Context<Self>) -> Option<Bounds<Pixels>> {
+        let cursor = (self.field).update(cx, |field, cx| {
+            field.bounds_for_range(at..at, Bounds::default(), window, cx)
+        })?;
+        Some(cursor.dilate(px(8.)))
     }
 
     fn render_facts(&self) -> Div {
@@ -227,19 +232,17 @@ impl FontPane {
 
 impl Render for FontPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let focus = self.field.read(cx).focus_handle(cx);
-        let typing = focus.is_focused(window);
-        // What is pressed stays under the pointer, which may go on to pick more of it.
-        let reached = typing && !self.typing && window.last_input_was_keyboard();
-        let shown = if mem::take(&mut self.follows) {
-            self.cursor_row(window, cx)
-        } else {
-            reached.then(|| self.field_at.bounds())
-        };
-        if let Some(shown) = shown {
-            reveal(shown, [&self.scroll]);
+        let typing = self.field.read(cx).focus_handle(cx).is_focused(window);
+        let cursor = self.cursor(window, cx);
+        // The keys bring the cursor into view as they come to it and as they move it. What is pressed stays under the
+        // pointer, which may go on to pick more of it.
+        let moved = typing && (!self.typing || cursor != self.cursor) && window.last_input_was_keyboard();
+        if (mem::take(&mut self.follows) || moved)
+            && let Some(row) = cursor.and_then(|at| self.row_of(at, window, cx))
+        {
+            reveal(row, [&self.scroll]);
         }
-        self.typing = typing;
+        (self.typing, self.cursor) = (typing, cursor);
         // The field grows by a row as a long text is typed, which is known once it is drawn.
         if mem::take(&mut self.edited) {
             self.follows = true;
@@ -280,9 +283,7 @@ impl Render for FontPane {
                             .child(self.render_facts())
                             .child(
                                 div()
-                                    .id("font-field")
                                     .debug_selector(|| "font-field".into())
-                                    .track_scroll(&self.field_at)
                                     .w_full()
                                     .max_w(px(480.))
                                     .child(self.field.clone()),

@@ -18,7 +18,7 @@ use skrifa::charmap::Charmap;
 use skrifa::instance::{LocationRef, Size};
 use skrifa::outline::{DrawSettings, OutlinePen};
 use skrifa::raw::TableProvider;
-use skrifa::string::StringId;
+use skrifa::string::{LocalizedString, StringId};
 use skrifa::{FontRef, GlyphId, MetadataProvider, OutlineGlyphCollection, Tag};
 use unicode_bidi::{BidiClass, BidiInfo, Level, bidi_class};
 
@@ -220,11 +220,12 @@ fn in_japanese(font: &FontRef<'_>, id: StringId) -> Option<String> {
         .find_map(|text| tidy(&text.to_string()))
 }
 
-/// In English, or in what it says it in.
+/// In English, or in what it says it in that can be read.
 fn in_english(font: &FontRef<'_>, id: StringId) -> Option<String> {
-    font.localized_strings(id)
-        .english_or_first()
-        .and_then(|text| tidy(&text.to_string()))
+    let read = |text: LocalizedString<'_>| tidy(&text.to_string());
+    (font.localized_strings(id).english_or_first())
+        .and_then(read)
+        .or_else(|| font.localized_strings(id).find_map(read))
 }
 
 fn says(font: &FontRef<'_>, id: StringId) -> Option<String> {
@@ -246,7 +247,8 @@ fn tidy(text: &str) -> Option<String> {
 
 fn weight(font: &FontRef<'_>) -> String {
     if let Some(axis) = font.axes().get_by_tag(Tag::new(b"wght")) {
-        let (min, max, shown) = (axis.min_value(), axis.max_value(), axis.default_value());
+        let [min, max, shown] =
+            [axis.min_value(), axis.max_value(), axis.default_value()].map(|weight| (weight * 100.).round() / 100.);
         return format!("{min}〜{max}（見本は {shown}）");
     }
     let weight = font.attributes().weight.value();
@@ -477,7 +479,8 @@ impl Setter<'_> {
             self.alone(c)
         };
         // One that is broken is told as the line is set.
-        !self.lacks(c, glyph) && (self.draw(glyph)).map_or(true, |(outline, colored)| !outline.is_empty() || colored)
+        !self.lacks(c.encode_utf8(&mut [0; 4]), glyph)
+            && (self.draw(glyph)).map_or(true, |(outline, colored)| !outline.is_empty() || colored)
     }
 
     /// What `c` is set as with nothing beside it.
@@ -489,9 +492,9 @@ impl Setter<'_> {
         (set.glyph_infos().first()).map_or(GlyphId::NOTDEF, |info| GlyphId::new(info.glyph_id))
     }
 
-    /// Whether `glyph`, which `c` is set as, stands for a character the font lacks.
-    fn lacks(&self, c: char, glyph: GlyphId) -> bool {
-        glyph == GlyphId::NOTDEF || (glyph == self.stray && !c.is_ascii())
+    /// Whether `glyph`, which `text` is set as, a character with the marks on it, stands for what the font lacks.
+    fn lacks(&self, text: &str, glyph: GlyphId) -> bool {
+        glyph == GlyphId::NOTDEF || (glyph == self.stray && !text.is_ascii())
     }
 
     /// The first characters, `most` of them, that `held` holds and that the font has.
@@ -527,6 +530,9 @@ impl Setter<'_> {
                 buffer.set_script(script);
             }
             let set = self.shaper.shape(buffer, ShapeOptions::new());
+            // Where the text of each glyph starts.
+            let mut starts: Vec<usize> = set.glyph_infos().iter().map(|info| info.cluster as usize).collect();
+            starts.sort_unstable();
             for i in 0..set.len() {
                 // They are set from left to right, whichever way they are read.
                 let i = if rtl { set.len() - 1 - i } else { i };
@@ -539,9 +545,10 @@ impl Setter<'_> {
                 } else {
                     Wrap::Tight
                 };
-                let c = text[cluster..].chars().next().unwrap_or_default();
+                let next = starts.get(starts.partition_point(|&at| at <= cluster));
+                let of = &text[cluster..next.copied().unwrap_or(run.text.end)];
                 // What stands for the characters the font lacks can be drawn as anything, or nothing.
-                let (outline, advance) = if self.lacks(c, GlyphId::new(info.glyph_id)) {
+                let (outline, advance) = if self.lacks(of, GlyphId::new(info.glyph_id)) {
                     (None, position.x_advance.max(self.units / 2))
                 } else {
                     (Some(self.outline(info.glyph_id)?), position.x_advance)
