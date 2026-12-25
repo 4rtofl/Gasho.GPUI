@@ -474,6 +474,8 @@ impl Root {
         self.files.at = at;
         self.files.scroll = ScrollHandle::new();
         self.files.shown = file.as_ref().and_then(|file| file.text.as_deref()).map(Shown::new);
+        // The one before may be of the same path in another session.
+        self.files.view = Default::default();
         self.files.read_view(cx);
         let image = file.as_ref().and_then(|file| file.image.clone());
         self.files.file = file;

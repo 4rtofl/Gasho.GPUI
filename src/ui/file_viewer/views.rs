@@ -48,12 +48,15 @@ impl View {
 pub(in crate::ui) struct PanelView {
     /// The file's path and its text, as they were read.
     of: Option<(String, SharedString)>,
+    /// What that file was drawn as last, also while its text is no table: written anew, it is empty at first.
     view: Option<View>,
+    is_drawn: bool,
 }
 
 impl PanelView {
     /// The panel, the parts of which that the keys come to are `stops` and which scrolls by `scroll`, has the text of the
-    /// file at `path`, or none. The same as before is left as it is.
+    /// file at `path`, or none. The same as before is left as it is, and so is as much as there is of it in the same file
+    /// written since.
     pub(in crate::ui) fn read(
         &mut self,
         path: &str,
@@ -71,16 +74,23 @@ impl PanelView {
         if self.of.as_ref().is_some_and(same) {
             return;
         }
-        self.view = match (format.read)(text.as_bytes().to_vec(), 0) {
-            Contents::Table(table) => {
-                let keys = Keys {
-                    stops: stops.clone(),
-                    within: Some(scroll.clone()),
-                };
-                Some(View::table(table, keys, cx))
+        if self.of.as_ref().is_some_and(|(read_path, _)| read_path != path) {
+            self.view = None;
+        }
+        let read = (format.read)(text.as_bytes().to_vec(), 0);
+        self.is_drawn = matches!(read, Contents::Table(_));
+        if let Contents::Table(table) = read {
+            match &self.view {
+                Some(view) => view.as_table().update(cx, |pane, cx| pane.read_again(table, cx)),
+                None => {
+                    let keys = Keys {
+                        stops: stops.clone(),
+                        within: Some(scroll.clone()),
+                    };
+                    self.view = Some(View::table(table, keys, cx));
+                }
             }
-            _ => None,
-        };
+        }
         self.of = Some((path.to_owned(), text.clone()));
     }
 
@@ -90,12 +100,12 @@ impl PanelView {
     }
 
     pub(in crate::ui) fn is_drawn(&self) -> bool {
-        self.view.is_some()
+        self.is_drawn
     }
 
     /// What the text is drawn as, in a box at most `height` high, which it scrolls in.
     pub(in crate::ui) fn render(&self, height: f32) -> Option<AnyElement> {
-        let view = self.view.as_ref()?;
+        let view = self.view.as_ref().filter(|_| self.is_drawn)?;
         Some(
             div()
                 .debug_selector(|| "panel-file-view".into())
