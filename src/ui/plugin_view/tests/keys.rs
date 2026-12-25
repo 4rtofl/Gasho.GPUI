@@ -80,7 +80,17 @@ fn the_keys_press_buttons_once_the_message_box_is_left(app: &mut TestAppContext)
     };
 
     // The session is only open, and then the box pressed.
-    cx.update(|window, cx| root.update(cx, |root, cx| window.focus(&root.focus(INPUT, cx), cx)));
+    cx.update(|window, cx| {
+        root.update(cx, |root, cx| {
+            window.focus(&root.focus(INPUT, cx), cx);
+            // The tests' root is not told of what is typed, as `Root::new`'s is.
+            let input = root.inputs[INPUT].clone();
+            cx.subscribe_in(&input, window, |root, _, event, window, cx| {
+                root.input_event(INPUT, event, window, cx)
+            })
+            .detach();
+        });
+    });
     redraw(&root, cx);
     holds(&root, "a", 0, cx);
     assert_eq!(message(&root, cx), "a", "the session is open");
