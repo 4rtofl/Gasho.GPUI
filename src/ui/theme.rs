@@ -826,6 +826,7 @@ mod tests {
             ("emerald-500", rgb(EMERALD_TEXT)),
             ("sky-200", rgb(SKY_200)),
             ("sky-300", rgb(SKY_300)),
+            ("sky-400", rgb(SKY_400)),
             ("violet-200", rgb(VIOLET_200)),
             ("violet-300", rgb(VIOLET_300)),
             ("violet-400", rgb(VIOLET_400)),
@@ -858,6 +859,64 @@ mod tests {
             ] {
                 read(name, text, drawn_on(ground, mark));
             }
+        }
+    }
+
+    /// As [`light_s_text_stands_out_from_its_ground`], on what is laid over those grounds: a card, a row picked or under
+    /// the pointer, and a chip on it.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn light_s_text_stands_out_from_what_is_laid_over_a_ground() {
+        use gasho_gpui::turns::TurnState;
+
+        use super::super::bubble::GROUND;
+        use super::super::session_pages::turn_color;
+
+        set(&builtin::BuiltinTheme::Light.values());
+        let read = |name: &str, text: Rgba, ground: Rgba| {
+            let ratio = contrast(drawn_on(ground, text), ground);
+            assert!(ratio >= 4.5, "{name}: {ratio:.2} on #{:06x}", to_hex(ground));
+        };
+        // A session's card on the home screen, and under the pointer.
+        let cards = [0x08, 0x0d].map(|over| drawn_on(BACKGROUND(), overlay(over)));
+        let chips = cards.map(|card| drawn_on(card, overlay(0x0f)));
+        // A row picked in a list of the sidebar's color, the darkest a row gets.
+        let rows = [0x0a, 0x14].map(|over| drawn_on(SURFACE(), overlay(over)));
+        let plain = [HIGHLIGHT(), SECONDARY(), NEUTRAL_900()];
+        for ground in [&cards[..], &chips, &rows, &plain].concat() {
+            read("muted-foreground", MUTED_ON_GRAY(), ground);
+            read("neutral-500", SUBTLE_ON_GRAY(), ground);
+            read("destructive", DESTRUCTIVE_ON_RED(), ground);
+        }
+        for card in cards {
+            for (name, text, mark) in [
+                ("amber-200", rgb(AMBER_200), alpha(AMBER, 0x1a)),
+                ("cyan-200", rgb(CYAN_200), alpha(CYAN, 0x26)),
+                ("violet-200", rgb(VIOLET_200), alpha(VIOLET, 0x26)),
+            ] {
+                read(name, text, drawn_on(card, mark));
+            }
+        }
+        for state in [
+            TurnState::Done,
+            TurnState::Ask,
+            TurnState::Work,
+            TurnState::Post,
+            TurnState::None,
+        ] {
+            let (text, mark) = (rgb(turn_color(state)), alpha(turn_color(state), 0x1f));
+            for ground in [&[BACKGROUND(), SURFACE(), NEUTRAL_900()][..], &rows].concat() {
+                read(&format!("{state:?}"), text, drawn_on(ground, mark));
+            }
+        }
+        // The bubbles are dark in Light too.
+        for (name, text) in [
+            ("foreground", FOREGROUND_ON_DARK()),
+            ("muted-foreground", MUTED_ON_DARK()),
+            ("amber-400", AMBER_400.on_dark()),
+            ("red-400", RED_400.on_dark()),
+        ] {
+            read(name, text, rgb(GROUND));
         }
     }
 

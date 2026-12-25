@@ -36,6 +36,11 @@ impl Shade {
             light_wash: dark,
         }
     }
+
+    /// The color on a ground that is dark in every theme.
+    pub fn on_dark(self) -> Rgba {
+        self.tint()
+    }
 }
 
 impl Tint for Shade {

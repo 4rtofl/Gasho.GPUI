@@ -415,6 +415,30 @@ pub fn DESTRUCTIVE_ON_RED() -> Rgba {
     }
 }
 
+/// [`MUTED_FG`] of words on a gray ground: [`HIGHLIGHT`], neutral-800 or -900, or an [`overlay`](super::overlay).
+#[allow(non_snake_case)]
+pub fn MUTED_ON_GRAY() -> Rgba {
+    MUTED_FG()
+}
+
+/// [`SUBTLE_FG`] of words on a gray ground, as [`MUTED_ON_GRAY`].
+#[allow(non_snake_case)]
+pub fn SUBTLE_ON_GRAY() -> Rgba {
+    SUBTLE_FG()
+}
+
+/// [`FOREGROUND`] on a ground that is dark in every theme.
+#[allow(non_snake_case)]
+pub fn FOREGROUND_ON_DARK() -> Rgba {
+    FOREGROUND()
+}
+
+/// [`MUTED_FG`] on a ground that is dark in every theme.
+#[allow(non_snake_case)]
+pub fn MUTED_ON_DARK() -> Rgba {
+    MUTED_FG()
+}
+
 /// `--border`: white at 10%.
 pub fn border() -> Rgba {
     color(Var::Border)

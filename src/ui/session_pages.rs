@@ -1375,7 +1375,7 @@ fn timestamp(ts: Option<&str>, clock: &Clock) -> Option<String> {
 }
 
 /// The color of a turn's state ([`TurnState::color`]), and in Light a deeper one of its hue.
-fn turn_color(state: TurnState) -> Shade {
+pub(super) fn turn_color(state: TurnState) -> Shade {
     let light = match state {
         TurnState::Done => 0x1a7f37,
         TurnState::Ask | TurnState::Wait | TurnState::Post => 0x0969da,
