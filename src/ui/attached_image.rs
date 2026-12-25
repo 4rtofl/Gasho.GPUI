@@ -20,7 +20,7 @@ use super::dock_panel::panel_button;
 use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{Stops, act};
 use super::theme::{MUTED_FG, RADIUS_XL, TwText, border};
-use super::{MediaEntry, Root, Screen, enter, icons::icon, tooltip};
+use super::{MediaEntry, Root, Screen, enter, icons::icon, tooltip, window_controls};
 
 /// What is said when the image cannot be shown (gasho-web's `AttachedImage`).
 const UNREADABLE: &str =
@@ -351,6 +351,7 @@ pub(super) fn render(
     });
     let close = div()
         .id("attached-viewer-close")
+        .debug_selector(|| "attached-viewer-close".into())
         .tooltip(tooltip::text("閉じる（Esc）"))
         .size(px(36.))
         .flex()
@@ -373,6 +374,10 @@ pub(super) fn render(
                 .items_center()
                 .gap_1()
                 .px(px(if wide { 12. } else { 8. }))
+                // As the file's: it ends where the window's own buttons begin.
+                .when(viewer.in_file && window_controls::shown(), |b| {
+                    b.pr(px(window_controls::WIDTH + 8.))
+                })
                 .py(px(6.))
                 .child(
                     div()
