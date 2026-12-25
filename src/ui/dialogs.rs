@@ -2258,9 +2258,9 @@ fn render_end_outside(d: &EndOutside, focus: &DialogFocus, layer: &Slots, cx: &C
                 .tw_text_sm()
                 .text_color(MUTED_FG())
                 .child(if working {
-                    "Gasho の外（Orca や端末）で開いている次の会話の Claude Code を終了します。作業中の会話は、作業が途中で止まります。"
+                    "Gasho の外（Orca やターミナル）で開いている次の会話の Claude Code を終了します。作業中の会話は、作業が途中で止まります。"
                 } else {
-                    "Gasho の外（Orca や端末）で開いている次の会話の Claude Code を終了します。"
+                    "Gasho の外（Orca やターミナル）で開いている次の会話の Claude Code を終了します。"
                 })
                 .child(format!(
                     "会話の記録は {} に残ります。タブの左の過去の会話から、続けたい会話を Gasho で開き直せます。",

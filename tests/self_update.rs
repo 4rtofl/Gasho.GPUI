@@ -445,8 +445,8 @@ fn a_malformed_manifest_is_no_release_and_one_that_is_missing_is_looked_for_agai
         let server = Server::start(vec![(latest, 200, malformed.clone().into_bytes(), None)]);
         assert_eq!(look(&server, &installed, OLD), Ok(None), "{malformed}");
     }
-    // While 4rtofl/Gasho.Epic's stable.json has no gpui, Gasho's is a 404 (infra/install): the band has nothing to say
-    // (update_band.rs).
+    // While 4rtofl/Gasho.Epic's stable.json has no gpui, Gasho's is a 404 (infra/install): the card has nothing to say
+    // (app_update.rs).
     let none = Server::start(vec![]);
     assert!(matches!(look(&none, &installed, OLD), Err(Error::Download(_))));
 }

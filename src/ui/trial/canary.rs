@@ -21,7 +21,7 @@ use super::super::settings::{Page, Settings, item_look, themes};
 use super::super::sidebar::{add_repo, tiles};
 use super::super::{
     Detail, Live, Root, SidePanel, SidebarState, browser_panel, dialogs, dock_panel, question_bubble, scheduled,
-    week_pace,
+    slash_commands, week_pace,
 };
 
 /// The items the trial features add to the open session's 「＋」 after 「ファイルを添付」, each where the working server
@@ -79,6 +79,12 @@ pub(in crate::ui) fn take_keys<E: InteractiveElement>(shell: E, root: &Entity<Ro
 /// Whether the message written is kept by gasho-daemon to send at the time picked, rather than sent at once.
 pub(in crate::ui) fn sends_later(detail: &Detail) -> bool {
     detail.send_at.is_some()
+}
+
+/// Whether what is written in the message box was one of the commands the box does itself, `/model` and the like
+/// (slash-commands, 4rtofl/Gasho.Epic#1750), now done: it is not to be sent.
+pub(in crate::ui) fn take_command(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> bool {
+    slash_commands::take(root, window, cx)
 }
 
 /// Where the clone's screen says a repository it could not register can be (add-repo, 4rtofl/Gasho.Epic#1225, as are
