@@ -392,6 +392,29 @@ fn what_git_says_of_a_whole_tar_gz_is_no_file_of_it() {
     assert_eq!(taken(&bytes, &listing, "a.txt"), Ok(b"hello".to_vec()));
 }
 
+// As the Python of macOS, 3.9, writes it: the time is in the extended header alone.
+#[test]
+fn when_a_file_of_a_tar_gz_was_changed_is_read_from_its_extended_header() {
+    let mut tar = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
+    for (kind, name, body) in [
+        (
+            tar::EntryType::XHeader,
+            "PaxHeader/a.txt",
+            "28 mtime=1798229600.7912445\n",
+        ),
+        (tar::EntryType::Regular, "a.txt", "hello"),
+    ] {
+        let mut header = tar::Header::new_ustar();
+        header.set_entry_type(kind);
+        header.set_size(body.len() as u64);
+        tar.append_data(&mut header, name, body.as_bytes()).unwrap();
+    }
+    let bytes = tar.into_inner().unwrap().finish().unwrap();
+    let listing = listed("a tar.gz of Python", &bytes);
+    assert_eq!(seen(&listing), ["a.txt 5"]);
+    assert_eq!(listing.rows[0].modified, Some(here(1_798_229_600)));
+}
+
 #[test]
 fn a_tar_gz_packed_in_parts_or_with_something_after_it_is_listed() {
     let whole = fixture("folders.tar.gz");
