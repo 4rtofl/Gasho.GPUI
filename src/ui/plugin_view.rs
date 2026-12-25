@@ -85,7 +85,7 @@ use std::time::Duration;
 
 use gasho_gpui::plugin::PluginInfo;
 use gasho_gpui::plugin_drafts::Owner;
-use gasho_gpui::plugin_host::Ran;
+use gasho_gpui::plugin_host::{Away, Ran};
 use gasho_gpui::plugin_views::{self, Contributed, Source, Tone, ViewKey, ViewOpen, ViewParts};
 use gasho_gpui::state::{ClientToHub, HubToClient};
 use gpui::{App, AppContext, Context, Entity, FocusHandle, KeyDownEvent, Subscription, Window};
@@ -98,7 +98,7 @@ use super::{Link, Live, Root, Screen, focus_ring};
 
 pub(super) use layer::Layer;
 // For the places of the views (4rtofl/Gasho.Epic#1678), which come after the bubble.
-use view::{Next, Said};
+use view::{Gone, Next, Said};
 #[allow(unused_imports)]
 pub(super) use view::{PluginView, fitted, room};
 
@@ -183,16 +183,21 @@ impl Views {
     }
 
     /// Those that are on the screen, in the order they were opened: in the room [`Root`] keeps for them, in the bubble, in
-    /// a page, its panel or a tile, or in the conversation. Not those of the settings, which are in a dialog of Gasho's
-    /// own.
-    fn placed(&self, cx: &App) -> impl Iterator<Item = &Entity<PluginView>> {
+    /// a page, its panel or a tile, or in the conversation. While the detail of the plugin `detail` is over the screen,
+    /// those of its settings alone, which are in it.
+    fn placed(&self, detail: Option<&str>, cx: &App) -> impl Iterator<Item = &Entity<PluginView>> {
         let mut placed: Vec<_> = self.all().collect();
         placed.retain(|&view| {
             let of = view.read(cx);
-            of.room.get().is_some()
-                || self.bubble.view() == Some(of.instance.as_str())
-                || self.pages.shows(view)
-                || self.ends.has(view)
+            match (detail, of.detail()) {
+                (None, None) => {
+                    of.room.get().is_some()
+                        || self.bubble.view() == Some(of.instance.as_str())
+                        || self.pages.shows(view)
+                        || self.ends.has(view)
+                }
+                (detail, of) => detail == of,
+            }
         });
         placed.sort_by_key(|view| view.entity_id());
         placed.into_iter()
@@ -251,6 +256,14 @@ impl Views {
             }
         }
         self.pages.forget_rooms();
+    }
+}
+
+/// The plugin whose detail is over the screen, with the views of its settings in it.
+fn detail_shown(live: &Live) -> Option<&str> {
+    match &live.dialog {
+        Some(Dialog::PluginDetail(id)) => Some(id),
+        _ => None,
     }
 }
 
@@ -414,14 +427,13 @@ impl Root {
 
 /// The part that draws `view` is told it is no longer shown, if it was ever asked for it.
 fn leave_part(live: &Live, view: &PluginView) {
-    if !view.asked {
-        return;
-    }
     if view.is_added() {
         // Its part keeps nothing of it.
         return;
     }
-    match view.parts.current() {
+    // One that is away still has it, as gasho-hub counts them.
+    let by = view.parts.current().filter(|_| view.asked).or(view.left.as_ref());
+    match by {
         Some(Source::App) => live.plugin_views.apps.close(&view.key.plugin, &view.instance),
         Some(source) => {
             live.send(&ClientToHub::PluginViewClose {
@@ -477,24 +489,41 @@ impl Root {
             }
         };
         let files = info.and_then(|info| info.hash.clone());
-        view.update(cx, |view, _| view.tries.files(files));
-        if let Some(why) = away.filter(|_| sources.is_empty()) {
+        let anew = view.update(cx, |view, _| view.tries.files(files));
+        if sources.is_empty() && view.read(cx).tree.is_some() {
+            // Its last tree stays, and nothing in it is pressed.
+            let gone = if away == Some(Away::Offline) {
+                Gone::Machine
+            } else {
+                Gone::Part
+            };
+            let stopped = match away {
+                Some(Away::Offline) => None,
+                Some(Away::Starting) => Some(plugin_views::STARTING.to_owned()),
+                Some(Away::Old) => Some(plugin_views::OLD_DAEMON.to_owned()),
+                None => why,
+            };
             view.update(cx, |view, cx| {
                 if view.parts.current().is_some() || !view.away {
-                    view.went_away(cx);
+                    view.went_away(gone, cx);
                 }
-                view.away_because(why, cx);
+                view.stopped_by(stopped, cx);
             });
             return false;
         }
         let kept = (view.read(cx).parts.current()).and_then(|now| sources.iter().position(|source| source == now));
-        if kept.is_none() {
+        // One that was away, and is back, goes on with the view it had.
+        let back = (view.read(cx).left.as_ref()).is_some_and(|left| sources.first() == Some(left));
+        if kept.is_none() && !back {
             leave_part(live, view.read(cx));
         }
         let another = view.update(cx, |view, cx| match kept {
             Some(at) => {
                 view.parts = ViewParts { sources, at };
-                false
+                if anew {
+                    view.made_anew();
+                }
+                anew
             }
             None => {
                 view.part_changed(ViewParts::new(sources), why, cx);
@@ -654,7 +683,10 @@ impl Root {
     fn plugin_view_said(&mut self, view: Entity<PluginView>, said: &Said, cx: &mut Context<Self>) {
         let instance = view.read(cx).instance.clone();
         match said {
-            Said::Events => self.send_plugin_events(&instance, cx),
+            Said::Events => {
+                self.plugin_events_done_here(&view, cx);
+                self.send_plugin_events(&instance, cx);
+            }
             Said::Again => self.draw_plugin_view(&instance, cx),
             Said::Resized => self.follow_end_of(&view, cx),
             Said::Go(to) => self.go_to_target(&view.read(cx).key.clone(), to, cx),
@@ -749,7 +781,8 @@ impl Root {
             (source, view.key.plugin.clone(), view.instance.clone())
         };
         let instance = instance.as_str();
-        self.plugin_event_from_here(instance, n);
+        let done = view.read(cx).events.done_as(n);
+        self.plugin_event_from_here(instance, n, done);
         if source == Source::App {
             self.app_part_event(&plugin, instance, n, event, cx);
             return;
@@ -871,7 +904,11 @@ impl Root {
                 let view_for = &view.read(cx).open.view_for;
                 origin::view_for_now(live, view_for) != *view_for
             });
-            let again = self.pick_part(&instance, cx) || changed || (app && started_again.contains(&of));
+            let started_again = app && started_again.contains(&of);
+            if started_again {
+                view.update(cx, |view, _| view.made_anew());
+            }
+            let again = self.pick_part(&instance, cx) || changed || started_again;
             if again && !cleared {
                 self.draw_plugin_view(&instance, cx);
             }
@@ -1000,6 +1037,18 @@ impl Root {
         }
     }
 
+    /// Whether the keys belong to what is Gasho's own and open over a view: one in the detail of the plugin `detail`
+    /// ([`PluginView::detail`]) is not under that.
+    pub(super) fn is_over_plugin_view(&self, detail: Option<&str>) -> bool {
+        let within =
+            detail.is_some() && matches!(&self.screen, Screen::Connected(live) if detail_shown(live) == detail);
+        if within {
+            self.keys_over_dialogs()
+        } else {
+            self.own_keys()
+        }
+    }
+
     /// The dialog of a view that shows over the app.
     fn plugin_dialog(&self) -> Option<layer::Showing> {
         self.plugin_views()?.dialogs.showing()
@@ -1011,7 +1060,7 @@ impl Root {
         let Some((view, showing)) = self.plugin_views().and_then(Views::with_dialog) else {
             return false;
         };
-        if self.own_keys() {
+        if self.is_over_plugin_view(view.read(cx).detail()) {
             return false;
         }
         let m = key.keystroke.modifiers;
@@ -1047,13 +1096,30 @@ impl Root {
 
     /// Tab goes round the small window of a view that has the keys: whether it did.
     pub(super) fn tab_plugin_window(&self, back: bool, window: &mut Window, cx: &mut App) -> bool {
-        let around = (self.plugin_views())
-            .and_then(|views| views.all().find_map(|view| view.read(cx).window_in_focus(window, cx)));
-        let Some(around) = around.filter(|_| !self.own_keys()) else {
-            return false;
-        };
+        let around = self.plugin_views().and_then(|views| {
+            views.all().find_map(|view| {
+                let view = view.read(cx);
+                let around = view.window_in_focus(window, cx)?;
+                (!self.is_over_plugin_view(view.detail())).then_some(around)
+            })
+        });
+        let Some(around) = around else { return false };
         self.tab_round(&around, back, window, cx);
         true
+    }
+
+    /// Esc in the detail of a plugin: closes the innermost of what is open in the views of its settings. Whether there
+    /// was one.
+    pub(super) fn escape_plugin_settings(&self, cx: &mut Context<Self>) -> bool {
+        let Some(views) = self.plugin_views() else {
+            return false;
+        };
+        let mut within: Vec<_> = views.all().cloned().collect();
+        within.retain(|view| {
+            let detail = view.read(cx).detail();
+            detail.is_some() && !self.is_over_plugin_view(detail)
+        });
+        (within.iter()).any(|view| view.update(cx, |view, cx| view.close_inner(cx)))
     }
 
     /// Esc: closes the list open in the view that has the keys, or else the bubble, or else the panel with the keys, or the

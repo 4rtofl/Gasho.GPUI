@@ -5,7 +5,12 @@
 //! The views that this app draws with their plugin's app part (4rtofl/Gasho.GPUI#853), with no part to run here: what its
 //! host says is said by the test, and each view starts from the tree its daemon part drew.
 
+use super::super::super::plugin_tree_view::Act;
 use super::super::app::Said;
+use super::super::part_tests::part;
+use super::super::typing_tests::{of, row};
+use super::asks::next_of;
+use super::life::quiet;
 use super::told::draws_2_2;
 use super::*;
 
@@ -131,4 +136,50 @@ fn the_views_of_an_app_part_that_ended_are_drawn_again() {
     };
     assert_eq!(answered(false, cx), [false; 2]);
     assert_eq!(answered(true, cx), [true; 2]);
+}
+
+/// 4rtofl/Gasho.GPUI#853 (1): a part that ended knows nothing of its views as it starts again: once it has drawn one, it
+/// is told what the person made of it, told before or not.
+#[test]
+fn an_app_part_that_ended_is_told_again_what_the_person_made_of_its_view() {
+    let mut app = TestAppContext::single();
+    let (root, cx, sent) = window(&mut app);
+    let view = opened(&root, "p", cx);
+    let checkbox = json!({"name": "b", "label": "b", "checked": false, "switch": false, "disabled": false,
+        "onChange": "checked"});
+    let shown = of(&[part("b", "checkbox", checkbox), row(&[0])]);
+    draws(&root, &sent().unwrap(), shown.clone(), cx);
+    let (instance, drawn_by) = view.read_with(cx, |view, _| (view.instance.clone(), view.parts.clone()));
+    let checked = |cx: &mut VisualTestContext| {
+        let wire = next_of(&sent, "plugin.view.event");
+        assert_eq!(wire["event"]["action"], "checked");
+        says(
+            &root,
+            json!({"type": "plugin.view.result", "requestId": wire["requestId"], "screen": []}),
+            cx,
+        );
+        draws(&root, &next_of(&sent, "plugin.view.render"), shown.clone(), cx);
+    };
+    view.update(cx, |view, cx| {
+        let tree = view.tree.clone().unwrap();
+        view.act(&tree, Act::Check(0), cx);
+    });
+    cx.run_until_parked();
+    checked(cx);
+
+    let n = view.update(cx, |view, _| {
+        view.parts = plugin_views::ViewParts::new(vec![Source::App]);
+        assert!(view.events.press("go", json!({"action": "go"})));
+        view.events.next_to_send().unwrap().0
+    });
+    root.update(cx, |root, cx| {
+        root.app_part_event_said("p", &instance, n, Err("落ちました".into()), true, cx);
+    });
+    cx.run_until_parked();
+    // No app part can run in the test: the one that drew it first does so as the one started again.
+    view.update(cx, |view, _| view.parts = drawn_by);
+    root.update(cx, |root, cx| root.draw_plugin_view(&instance, cx));
+    draws(&root, &next_of(&sent, "plugin.view.render"), shown.clone(), cx);
+    checked(cx);
+    quiet(&sent);
 }

@@ -15,13 +15,13 @@ use gpui::{
 };
 use serde_json::json;
 
-use super::super::Root;
 use super::super::anim::HoverColorsExt;
 use super::super::dialogs::MODAL_PRIORITY;
 use super::super::icons::icon;
 use super::super::tab_stops::{BUTTON_KEYS, Stops, pressable};
 use super::super::theme::*;
 use super::super::touch::ScrollsDown as _;
+use super::super::{Link, Root};
 use super::Layer;
 
 /// The most notices shown at once: the newest.
@@ -246,10 +246,13 @@ impl Root {
 
     /// Tells the person why what they did in a view of `plugin` failed, once that is closed and cannot say it.
     pub(super) fn plugin_failed_closed(&mut self, plugin: &str, why: &str, cx: &mut Context<Self>) {
-        let info = self.live_mut().and_then(|live| super::plugin(live, plugin));
-        let name = info.map_or(plugin, |info| info.name());
-        let why = format!("{name}：{why}");
+        let why = self.said_of_plugin(plugin, why);
         self.plugin_notice_of(why, Tone::Error, cx);
+    }
+
+    fn said_of_plugin(&mut self, plugin: &str, why: &str) -> String {
+        let info = self.live_mut().and_then(|live| super::plugin(live, plugin));
+        format!("{}：{why}", info.map_or(plugin, |info| info.name()))
     }
 
     fn end_plugin_notice_later(&mut self, n: u64, cx: &mut Context<Self>) {
@@ -300,18 +303,35 @@ impl Root {
         cx.notify();
     }
 
-    /// The button of the notice `n`: its action is done in the view it is of, and it closes.
+    /// The button of the notice `n`: its action is done in the view it is of, and it closes. While that cannot be told
+    /// anything, it stays, and another says why, once.
     fn press_plugin_notice(&mut self, n: u64, cx: &mut Context<Self>) {
         let shown = self
             .live_mut()
             .and_then(|live| (live.plugin_views.notices.shown.iter()).find(|shown| shown.n == n));
         let asked = shown.and_then(|shown| Some((shown.of.clone()?, shown.notice.button.clone()?.action)));
+        let view = asked.and_then(|(instance, action)| {
+            let live = self.live_mut()?;
+            let online = matches!(live.link, Link::Online);
+            Some((live.plugin_views.get(&instance)?.clone(), action, online))
+        });
+        let why = view.as_ref().and_then(|(view, _, online)| {
+            let view = view.read(cx);
+            Some((view.key.plugin.clone(), view.cannot_tell(*online)?))
+        });
+        if let Some((plugin, why)) = why {
+            let why = self.said_of_plugin(&plugin, &why);
+            let said = self.live_mut().is_some_and(|live| {
+                let mut shown = live.plugin_views.notices.shown.iter();
+                shown.any(|shown| shown.of.is_none() && shown.notice.message == why)
+            });
+            if !said {
+                self.plugin_notice_of(why, Tone::Error, cx);
+            }
+            return;
+        }
         self.close_plugin_notice(n, cx);
-        let Some((instance, action)) = asked else { return };
-        let view = self
-            .live_mut()
-            .and_then(|live| live.plugin_views.get(&instance).cloned());
-        if let Some(view) = view {
+        if let Some((view, action, _)) = view {
             let event = json!({"action": action, "value": {"tag": "none"}});
             self.send_plugin_event(&view, BY_BUTTON + n, event, cx);
         }

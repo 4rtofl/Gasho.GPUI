@@ -13,6 +13,7 @@ use gpui::{
 
 use super::anim::{GroupHoverExt, HoverColorsExt, Hovered};
 use super::icons::icon;
+use super::sidebar::TopBar;
 use super::theme::{
     BACKGROUND, FOREGROUND, MUTED_FG, RADIUS_LG, RADIUS_MD, SURFACE_RAISED, TwShadow, TwText, border, border_hover,
 };
@@ -559,7 +560,7 @@ impl Heading {
     /// The heading in the top bar of a narrow window, as gasho-web's `SidePanel` puts it there (`PanelBarContext`):
     /// the button back to the conversation, the title over what is said under it, and the buttons, which scroll
     /// sideways when they do not fit beside a few characters of the title.
-    fn in_top_bar(self, cx: &Context<Root>) -> AnyElement {
+    fn in_top_bar(self, cx: &Context<Root>) -> TopBar {
         self.in_top_bar_back("セッションに戻る", cx.listener(|this, _, _, cx| this.close_panel(cx)))
     }
 
@@ -568,13 +569,14 @@ impl Heading {
         self,
         back: &'static str,
         close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> AnyElement {
+    ) -> TopBar {
+        let grows = self.own.is_some();
         let out = if self.own.as_ref().is_some_and(|own| own.back) {
             "x"
         } else {
             "arrow-left"
         };
-        div()
+        let heading = div()
             .debug_selector(|| "top-bar-panel".into())
             .flex()
             .flex_1()
@@ -644,7 +646,8 @@ impl Heading {
                         )
                     }),
             })
-            .into_any_element()
+            .into_any_element();
+        TopBar::Panel { heading, grows }
     }
 }
 
@@ -661,7 +664,7 @@ fn beside_title(title: SharedString) -> gpui::Div {
 
 impl Root {
     /// The heading of the panel that takes the conversation's place, for the top bar.
-    pub(super) fn panel_bar(&self, cx: &Context<Self>) -> Option<AnyElement> {
+    pub(super) fn panel_bar(&self, cx: &Context<Self>) -> Option<TopBar> {
         let (machine, session_id) = self.panel_session()?;
         let Screen::Connected(live) = &self.screen else {
             return None;

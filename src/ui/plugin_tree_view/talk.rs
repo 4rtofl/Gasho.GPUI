@@ -81,11 +81,15 @@ enum Row {
 
 /// The conversation of a view, as read, and what is sent from its message box.
 pub(in crate::ui) struct Talk {
+    /// What tells it from another, of the same session too: what is sent from it keeps this, for its answer.
+    pub(in crate::ui) mark: Rc<()>,
     pub(in crate::ui) session: SessionRef,
     /// The view has its `transcript`: its entries are read.
     pub(in crate::ui) reads: bool,
     /// What is being written, in a view with its `message-input`.
     pub(in crate::ui) input: Option<Entity<TextInput>>,
+    /// The session took a message that the view's part is not told of yet.
+    pub(in crate::ui) untold: bool,
     transcript: Transcript,
     asked: Option<Asked>,
     /// The session can be read: its working server is connected and has it.
@@ -110,10 +114,12 @@ impl Talk {
         let list = ListState::new(0, ListAlignment::Bottom, px(AHEAD));
         list.set_follow_mode(FollowMode::Tail);
         Self {
+            mark: Rc::new(()),
             transcript: Transcript::new(&session.machine, &session.session_id),
             session,
             reads: false,
             input: None,
+            untold: false,
             asked: None,
             online: false,
             items: Rc::new([]),
@@ -125,6 +131,22 @@ impl Talk {
             sent: Vec::new(),
             sends: 0,
             said: None,
+        }
+    }
+
+    /// Its session goes on as `session`, whose conversation is another (`/clear`): what is being written and what is on
+    /// its way stay.
+    pub(in crate::ui) fn goes_on_as(&mut self, session: SessionRef) {
+        self.transcript = Transcript::new(&session.machine, &session.session_id);
+        self.session = session;
+        self.asked = None;
+        // Read anew, as one that comes.
+        self.online = false;
+        self.items = Rc::new([]);
+        self.items_of = 0;
+        self.open.clear();
+        for sent in &mut self.sent {
+            sent.after = 0;
         }
     }
 
@@ -231,8 +253,7 @@ impl Talk {
             }
             return None;
         }
-        let why = result.error.clone().unwrap_or_else(|| "送れませんでした。".into());
-        self.said = Some((why, true));
+        self.said = Some((not_sent(result), true));
         Some(self.sent.remove(at).text)
     }
 
@@ -247,6 +268,15 @@ impl Talk {
 
     pub(in crate::ui) fn say(&mut self, words: String, failed: bool) {
         self.said = Some((words, failed));
+    }
+
+    /// The messages sent and not recorded yet, and whether each was taken; and what came of what was sent last.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(in crate::ui) fn sent_for_test(&self) -> (Vec<(String, bool)>, Option<String>) {
+        let sent = (self.sent.iter())
+            .map(|sent| (sent.text.clone(), sent.taken.is_some()))
+            .collect();
+        (sent, self.said.as_ref().map(|(words, _)| words.clone()))
     }
 
     /// Lays its rows out for the session at `status`, with `waiting` messages waiting for it, at `now`.
@@ -303,6 +333,11 @@ impl Talk {
 /// `what`, in the middle of a line, as wide as it and at most as the conversation of a session's screen.
 fn in_column(what: Div) -> Div {
     what.flex_1().min_w_0().max_w(px(COLUMN))
+}
+
+/// Why a message was not taken.
+pub(in crate::ui) fn not_sent(result: &CommandResult) -> String {
+    result.error.clone().unwrap_or_else(|| "送れませんでした。".into())
 }
 
 /// Whether the page `message` is the one asked for: the `older` one, before the entry `start`, or the latest.

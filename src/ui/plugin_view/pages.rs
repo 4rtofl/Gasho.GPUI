@@ -29,13 +29,14 @@ use super::super::parts::{Spot, drawn_at};
 use super::super::plugin_tree_view::{self, named};
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::select::{SelectOption, select};
+use super::super::sidebar::TopBar;
 use super::super::sidebar::items::Item;
 use super::super::tab_stops::Stops;
 use super::super::theme::*;
 use super::super::touch::ScrollsDown as _;
 use super::super::{Command, Live, Root, Route, Screen, resize_edge};
 use super::head::{self, Head, Look};
-use super::view::{PluginView, fitted};
+use super::view::{PluginView, SETTINGS, fitted};
 use super::{Views, plugin};
 
 /// How wide a page's content goes (gasho-web's `max-w-5xl`).
@@ -66,7 +67,7 @@ impl At {
         match self {
             Self::Page => "page",
             Self::Panel => "pagePanel",
-            Self::Settings => "settings",
+            Self::Settings => SETTINGS,
             Self::Tile(_) => "homeTile",
         }
     }
@@ -617,8 +618,8 @@ impl Root {
         self.sync_plugin_pages(cx);
     }
 
-    /// The panel `id` opens beside the page open, which `from` is on: in the place of the one open there, and of its
-    /// place among those gone through, with `replace`.
+    /// The panel `id` opens beside the page open, which `from` is on. It takes the place of the one open there among those
+    /// gone through; with none open, that of the page alone with `replace`, and else it is a step to go back.
     pub(super) fn open_page_panel(
         &mut self,
         from: &ViewKey,
@@ -628,7 +629,8 @@ impl Root {
         cx: &mut Context<Self>,
     ) {
         let panel = Some(PagePanel { id, params });
-        self.show_page_panel(from, panel, replace, cx);
+        let beside = self.page_open().is_some_and(|place| place.panel.is_some());
+        self.show_page_panel(from, panel, replace || beside, cx);
     }
 
     /// The panel beside the page that `from` is on closes, as it asks.
@@ -778,7 +780,7 @@ fn panel_heading(live: &Live, alone: bool, cx: &App) -> Heading {
 }
 
 /// The heading of the panel that takes the page's place in a narrow window, for the top bar.
-pub(in crate::ui) fn panel_bar(root: &Root, cx: &Context<Root>) -> Option<AnyElement> {
+pub(in crate::ui) fn panel_bar(root: &Root, cx: &Context<Root>) -> Option<TopBar> {
     let Screen::Connected(live) = &root.screen else {
         return None;
     };
