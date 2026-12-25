@@ -14,7 +14,7 @@
 //! Two locks on files in [`Place::work`] let one update run at a time, whatever windows and processes ask for one:
 //! [`HELD`] is the app's, from the download to its end, and [`APPLYING`] the process', from before the app ends.
 //!
-//! None of it knows gpui: what is told and pressed is src/ui/update_band.rs.
+//! None of it knows gpui: what is told and pressed is src/ui/app_update.rs.
 
 pub mod check;
 pub mod feed;
