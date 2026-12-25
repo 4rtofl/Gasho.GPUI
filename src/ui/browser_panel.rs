@@ -786,7 +786,7 @@ impl Root {
                 if !seen {
                     self.browser_frame_drawn();
                 }
-                self.follow_bubble();
+                self.follow_comment_bubble();
                 self.pick_in_frame(cx);
                 self.browser_changed(cx);
             }
@@ -1039,7 +1039,7 @@ impl Root {
             self.browser.address_error = None;
             window.focus(&self.browser.focus, cx);
         } else if self.browser.comments.bubble.is_some() {
-            self.close_bubble(cx);
+            self.close_comment_bubble(cx);
         } else if self.picking() {
             self.end_picking(cx);
         } else {

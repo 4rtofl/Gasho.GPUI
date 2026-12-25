@@ -59,7 +59,7 @@ impl Root {
             return;
         }
         if self.browser.comments.bubble.is_some() {
-            self.close_bubble(cx);
+            self.close_comment_bubble(cx);
         }
         if self.picking() {
             self.end_picking(cx);
@@ -120,7 +120,7 @@ impl Root {
             return;
         }
         if self.browser.comments.bubble.is_some() {
-            self.close_bubble(cx);
+            self.close_comment_bubble(cx);
         }
         self.browser.focus_page = true;
         let place = (self.browser_space())

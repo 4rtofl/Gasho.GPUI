@@ -14,6 +14,7 @@ use serde_json::Value;
 use super::super::theme::*;
 use super::{Control, DialogFocus, Root, danger, pressable_button, primary, secondary};
 
+#[derive(Clone)]
 pub struct PluginButtonAsk {
     /// The view the button is of (its `instance`).
     pub instance: String,

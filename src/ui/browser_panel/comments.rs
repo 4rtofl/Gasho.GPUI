@@ -182,7 +182,7 @@ impl Root {
     }
 
     /// The bubble goes where its element is in the frame that came; one no more in the page keeps its last place.
-    pub(super) fn follow_bubble(&mut self) {
+    pub(super) fn follow_comment_bubble(&mut self) {
         let Some(id) = self.browser.comments.bubble.as_ref().map(|bubble| bubble.id.clone()) else {
             return;
         };
@@ -298,7 +298,7 @@ impl Root {
     }
 
     /// The bubble goes, with what is written in it.
-    pub(super) fn close_bubble(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn close_comment_bubble(&mut self, cx: &mut Context<Self>) {
         if self.browser.comments.bubble.take().is_none() {
             return;
         }
@@ -507,7 +507,7 @@ impl Root {
             .as_ref()
             .is_some_and(|bubble| bubble.id == id)
         {
-            self.close_bubble(cx);
+            self.close_comment_bubble(cx);
         }
         if let Some(stack) = self.stack_mut() {
             stack.remove(id);
@@ -536,7 +536,7 @@ impl Root {
         else {
             return;
         };
-        self.close_bubble(cx);
+        self.close_comment_bubble(cx);
         if stack::lies_over(self) {
             self.toggle_stack(cx);
         }
