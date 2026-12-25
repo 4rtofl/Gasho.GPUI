@@ -305,12 +305,14 @@ fn what_the_session_cannot_use_is_said() {
         error(&root, cx).as_deref(),
         Some("いまのモデルでは Fast を使えません。")
     );
+    assert!(drawn(&root, cx, "bubble-failed"), "in the bubble over the box");
     assert_eq!(written(&root, cx), "");
     let fast = root.read_with(cx, |root, _| root.detail_ref().unwrap().picks.fast);
     assert_eq!(fast, None);
     // What is done next takes it away.
     enter(&root, cx, "/ultracode");
     assert_eq!(error(&root, cx), None);
+    assert!(!drawn(&root, cx, "bubble-failed"));
 }
 
 // The send button does as Enter in the box, also while the list it opens is open (a press outside closes that first).

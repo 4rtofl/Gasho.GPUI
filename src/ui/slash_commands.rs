@@ -83,7 +83,7 @@ fn model_named<'a>(pickers: &'a Pickers, name: &str) -> Option<&'a str> {
 }
 
 /// Does what is written in the message box where it is one of the commands: whether it was. The box is emptied, and
-/// nothing is sent; where the session has not what the command switches, that is said as what became of an input is.
+/// nothing is sent; where the session has not what the command switches, the bubble over the box says so.
 pub(super) fn take(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> bool {
     if root.composing(&[INPUT], cx) {
         return false;
@@ -116,6 +116,8 @@ pub(super) fn take(root: &mut Root, window: &mut Window, cx: &mut Context<Root>)
     // Closed as by a press outside it, or it would be closed by what opens it again.
     root.popover = None;
     root.dismissed = None;
+    // What was said over the box is of what was there before.
+    root.box_rewritten(cx);
     let done = run(root, command, window, cx);
     let refused = command.needs().filter(|_| !done).map(|(_, what)| {
         let whose = if by_model {
@@ -125,10 +127,8 @@ pub(super) fn take(root: &mut Root, window: &mut Window, cx: &mut Context<Root>)
         };
         format!("{whose}{what}")
     });
-    if let Some(detail) = root.detail_mut() {
-        detail.notice = None;
-        detail.attach_error = None;
-        detail.error = refused.map(Into::into);
+    if let (Some(detail), Some(refused)) = (root.detail_mut(), refused) {
+        detail.error = Some(refused.into());
     }
     if let Some(key) = root.open_key() {
         let history = root.prompt_histories.entry(key).or_default();
