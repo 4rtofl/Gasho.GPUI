@@ -278,8 +278,8 @@ mod tests {
     fn the_web_s_app_is_in_front_while_its_window_is_used_and_the_desktop_s_while_one_of_its_windows_is(
         app: &mut TestAppContext,
     ) {
-        let in_front = |app: &mut TestAppContext, on_web, window_active| {
-            app.update(|cx| super::in_front(on_web, window_active, cx))
+        let in_front = |app: &mut TestAppContext, one_window, window_active| {
+            app.update(|cx| super::in_front(one_window, window_active, cx))
         };
         assert!(in_front(app, true, true));
         assert!(!in_front(app, false, true), "the OS says which window is used");
