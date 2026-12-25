@@ -1087,6 +1087,28 @@ mod window {
         assert_eq!(at(&root, cx), "viewer:archive-save-1", "it keeps the keys");
     }
 
+    // Tab goes on while an image is read. The buttons under what is said meanwhile go as the image comes.
+    #[test]
+    fn an_image_that_comes_takes_the_keys_from_a_button_that_goes() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, archive);
+        cx.update(|window, _| window.activate_window());
+        sent(&root, cx, "/repo/a.zip");
+        click(&root, cx, "sent-file-chip");
+        tab_to(&root, cx, "viewer:archive-row-3");
+        cx.update(|window, cx| {
+            window.dispatch_keystroke(Keystroke::parse("enter").unwrap(), cx);
+            let detail = root.read(cx).detail_ref().expect("the session is open");
+            assert!(detail.attached.is_none(), "it is still read");
+            let save = detail.viewer_stops.get("save", cx);
+            window.focus(&save, cx);
+        });
+        redraw(&root, cx);
+        assert!(drawn(cx, "attached-viewer-stage"));
+        assert_eq!(at(&root, cx), "viewer:close");
+    }
+
     /// A process that reads any archive as one of 200 files.
     fn many() -> Command {
         sh(
