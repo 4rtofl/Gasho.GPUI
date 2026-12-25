@@ -10,11 +10,13 @@ use std::io::Cursor;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
+use gasho_gpui::attachment::base64_encode;
 use image::{DynamicImage, GrayImage, ImageFormat, Luma, RgbaImage};
 use serde_json::{Value, json};
 
 use super::super::formats::{Contents, Format};
 use super::draw::{Frame, View, draw};
+use super::glb::thinned;
 use super::{BROKEN, EMPTY, Look, Model, PLAIN, Shape, UNPAINTED, dot, minus};
 
 const WIDTH: usize = 200;
@@ -198,7 +200,7 @@ fn sheets_of(picture: &[u8], change: impl FnOnce(&mut Lists, &mut Value)) -> Vec
     lists.glb(document)
 }
 
-fn glb_sheets(picture: &[u8]) -> Vec<u8> {
+pub(in crate::ui::file_viewer) fn glb_sheets(picture: &[u8]) -> Vec<u8> {
     sheets_of(picture, |_, _| {})
 }
 
@@ -375,6 +377,14 @@ fn a_sheet_is_looked_at_first_from_where_it_is_seen() {
         assert_eq!(Drawn::new(&model, view).at(100, 50)[3], 255, "{name}");
     }
     assert_eq!(View::first(model("stl", &stl("")).size), View::FRONT);
+
+    // One that has a thickness is seen as a line from its edge, however thin: a layer of a 3D printer is.
+    let layer = "v 0 0 0\nv 200 0 0\nv 0 0.2 0\nv 200 0.2 0\nv 0 0 200\nv 200 0 200\nv 0 0.2 200\nv 200 0.2 200\n\
+        f 1 3 4 2\nf 5 6 8 7\nf 1 2 6 5\nf 3 7 8 4\nf 1 5 7 3\nf 2 4 8 6\n";
+    let layer = model("obj", layer.as_bytes());
+    for view in [View::FRONT, View::SIDE] {
+        assert!(Drawn::new(&layer, view).at(100, 50)[3] > 100, "{view:?}");
+    }
 
     // Turned by numbers cut short, it is a little thick, which is no size of it.
     let half = std::f32::consts::FRAC_1_SQRT_2;
@@ -640,6 +650,18 @@ fn a_model_is_turned_with_the_pointer_and_zoomed_about_it() {
         "nor smaller than it fits"
     );
 
+    // A wheel that turns to the side, or on past the largest, changes nothing: the picture there is not drawn again.
+    for zoom in [3., 1000.] {
+        let view = View::FRONT
+            .turned([33., 21.])
+            .zoomed(zoom, [20., -10.], size, half)
+            .turned([90., -15.]);
+        let factor = if zoom > 100. { 2. } else { 1. };
+        for at in [[0., 0.], [31., 17.], [-44., 5.], [13., -29.]] {
+            assert_eq!(view.zoomed(factor, at, size, half), view, "{zoom}, {at:?}");
+        }
+    }
+
     // Where the model is not, it is zoomed about the nearest of it.
     let under = View::FRONT.zoomed(4., [0., 45.], size, half);
     assert_eq!(Drawn::new(&block, under).at(100, 50)[3], 255, "it stays in the box");
@@ -689,6 +711,15 @@ fn a_glb_has_its_colors_and_its_picture_and_what_is_nearer_hides_the_rest() {
         );
     }
 
+    // It may be in what tells of it.
+    let within = sheets_of(&png(), |_, document| {
+        let picture = format!("data:image/png;base64,{}", base64_encode(&png()));
+        document["images"][0] = json!({"uri": picture});
+    });
+    let within = model("glb", &within);
+    assert!(!within.pictures_missing);
+    assert_eq!(Drawn::new(&within, View::FRONT).quarters(), [RED, GREEN, BLUE, WHITE]);
+
     // One that cannot be read leaves the color, and is told.
     let avif = sheets_of(&png(), |_, document| {
         document["extensionsRequired"] = json!(["EXT_texture_avif"]);
@@ -730,6 +761,13 @@ fn a_glb_has_its_colors_whichever_way_it_tells_them() {
             "what is more than half there",
             json!({"alphaMode": "MASK", "pbrMetallicRoughness": {"baseColorFactor": [1, 0, 0, 0.6]}}),
             [255., 0., 0.],
+        ),
+        (
+            "a cut through what is less there than the file says",
+            json!({
+                "alphaMode": "MASK", "alphaCutoff": 0.7, "pbrMetallicRoughness": {"baseColorFactor": [1, 0, 0, 0.6]}
+            }),
+            [0., 0., 255.],
         ),
     ] {
         let model = red_sheet(|_, document| document["materials"][0] = material);
@@ -874,6 +912,71 @@ fn what_is_seen_through_and_has_one_side_hides_as_much_as_it_says() {
         "{red} {blue}, {hides}"
     );
     assert_eq!(Drawn::new(&model, behind()).at(100, 50)[2..], [185, 255]);
+
+    // Nor does its own back take the place of what is behind it, of which the back is seen too: water in a cup.
+    let model = red_sheet(|_, document| {
+        document["materials"][0] =
+            json!({"alphaMode": "BLEND", "pbrMetallicRoughness": {"baseColorFactor": [1, 0, 0, 0.3]}});
+        document["materials"][1]["doubleSided"] = json!(false);
+        let away = [0, 1, 0, 0];
+        document["nodes"] = json!([
+            {"mesh": 0, "translation": [0, 0, 1]},
+            {"mesh": 0, "translation": [0, 0, 0.5], "rotation": away},
+            {"mesh": 1, "rotation": away}
+        ]);
+        document["scenes"][0]["nodes"] = json!([0, 1, 2]);
+    });
+    let [red, _, blue, hides] = Drawn::new(&model, View::FRONT).at(100, 50);
+    assert!(
+        red.abs_diff(56) <= 1 && blue.abs_diff(130) <= 1 && hides == 255,
+        "{red} {blue}, {hides}"
+    );
+}
+
+// Condition 3: what is not to be seen is not measured either.
+#[test]
+fn what_a_glb_hides_is_not_of_the_model() {
+    type Change = fn(&mut Value);
+    let far = json!({"mesh": 1, "translation": [9, 0, 0]});
+    let ways: [(&str, Change); 5] = [
+        ("hidden", |document| {
+            document["nodes"][2]["extensions"] = json!({"KHR_node_visibility": {"visible": false}});
+        }),
+        ("in what is hidden", |document| {
+            document["nodes"][2]["extensions"] = json!({"KHR_node_visibility": {"visible": true}});
+            document["nodes"][3] = json!({"children": [2], "extensions": {"KHR_node_visibility": {"visible": false}}});
+            document["scenes"][0]["nodes"] = json!([0, 1, 3]);
+            document["extensionsRequired"] = json!(["KHR_node_visibility"]);
+        }),
+        ("of no size", |document| {
+            document["nodes"][2]["scale"] = json!([0, 0, 0])
+        }),
+        ("that hides nothing", |document| {
+            document["meshes"][2] = document["meshes"][1].clone();
+            document["meshes"][2]["primitives"][0]["material"] = json!(2);
+            document["materials"][2] =
+                json!({"alphaMode": "BLEND", "pbrMetallicRoughness": {"baseColorFactor": [1, 1, 1, 0]}});
+            document["nodes"][2]["mesh"] = json!(2);
+        }),
+        ("cut out whole", |document| {
+            document["meshes"][2] = document["meshes"][1].clone();
+            document["meshes"][2]["primitives"][0]["material"] = json!(2);
+            document["materials"][2] =
+                json!({"alphaMode": "MASK", "pbrMetallicRoughness": {"baseColorFactor": [1, 1, 1, 0.2]}});
+            document["nodes"][2]["mesh"] = json!(2);
+        }),
+    ];
+    for (name, hide) in ways {
+        let model = red_sheet(|_, document| {
+            for list in ["nodes", "meshes", "materials"] {
+                document[list].as_array_mut().unwrap().resize(4, json!({}));
+            }
+            document["nodes"][2] = far.clone();
+            document["scenes"][0]["nodes"] = json!([0, 1, 2]);
+            hide(document);
+        });
+        assert_eq!((model.size, model.count()), ([2., 1., 1.], 4), "{name}");
+    }
 }
 
 // Condition 4: as the black shell around a figure, turned inside out, which draws its outline.
@@ -921,6 +1024,17 @@ fn a_picture_is_laid_on_as_the_file_says() {
         let laid = laid(json!({"wrapT": wrap}), json!({"offset": [0, 1]}));
         assert_eq!(laid.quarters(), quarters, "{wrap}");
     }
+    // Where it is may be told by another list, which the way it is moved may name again.
+    for (list, moved) in [(1, json!({})), (0, json!({"KHR_texture_transform": {"texCoord": 1}}))] {
+        let glb = sheets_of(&png(), |lists, document| {
+            let other = lists.floats(&PLACES.map(|[u, v]| [1. - u, v]));
+            document["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_1"] = json!(other);
+            document["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"] =
+                json!({"index": 0, "texCoord": list, "extensions": moved});
+        });
+        let laid = Drawn::new(&model("glb", &glb), View::FRONT);
+        assert_eq!(laid.quarters(), [GREEN, RED, WHITE, BLUE], "{list}");
+    }
     let wide = laid(json!({}), json!({"scale": [0.5, 1]}));
     assert_eq!(wide.quarters(), [RED, RED, BLUE, BLUE]);
 
@@ -938,6 +1052,13 @@ fn a_picture_is_as_fine_as_it_was_and_its_pixels_run_together_where_it_is_seen_s
     let fine = model("glb", &glb_sheets(&gray(4096, |_, _| true)));
     assert_eq!(fine.pictures[0].whole.width, 2048);
     assert_eq!(Drawn::new(&fine, View::FRONT).at(100, 50), [185, 185, 185, 255]);
+
+    // One of more pixels than there is room to read is read at even steps.
+    let picture = GrayImage::from_fn(7, 5, |x, y| Luma([(y * 10 + x) as u8]));
+    let read = thinned(&picture.into(), 6).unwrap();
+    assert_eq!((read.width, read.height), (3, 2));
+    let grays: Vec<u8> = read.colors.iter().map(|color| color[0]).collect();
+    assert_eq!(grays, [0, 3, 6, 30, 33, 36]);
 
     let squares = model("glb", &glb_sheets(&gray(512, |x, y| (x + y) % 2 == 0)));
     let drawn = Drawn::new(&squares, View::FRONT);

@@ -274,7 +274,9 @@ mod reading {
 
 #[cfg(target_os = "linux")]
 mod window {
+    use std::cell::Cell;
     use std::process::Command;
+    use std::rc::Rc;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
@@ -294,6 +296,7 @@ mod window {
     use super::super::super::{Root, Screen};
     use super::super::formats::Format;
     use super::super::model::draw::View;
+    use super::super::model::tests::glb_sheets;
     use super::super::model_pane::ModelPane;
     use super::super::reader::READER;
     use super::super::{MAX_BYTES, Stage};
@@ -800,7 +803,7 @@ mod window {
         f 1 2 4 3\nf 5 6 8 7\nf 1 2 6 5\nf 3 4 8 7\nf 1 3 7 5\nf 2 4 8 6\n";
 
     /// A process that answers what a file of `format` with `bytes` is read into, whatever it is given.
-    fn reads(format: &str, bytes: &str) -> Command {
+    fn reads(format: &str, bytes: impl Into<Vec<u8>>) -> Command {
         let contents = (Format::by_id(format).unwrap().read)(bytes.into());
         let mut command = sh(r#"cat > /dev/null; printf %s "$0""#);
         command.arg(serde_json::to_string(&contents).unwrap());
@@ -857,6 +860,13 @@ mod window {
         redraw(&root, cx);
         let turned = View::FRONT.turned([60., 20.]);
         assert_eq!(looked_at(&root, cx), (turned, Some(turned)));
+        // macOS tells where the pointer is again and again as a button is held: nothing is made anew for that.
+        let told = Rc::new(Cell::new(0));
+        let count = told.clone();
+        let telling = cx.update(|_, cx| cx.observe(&root, move |_, _| count.set(count.get() + 1)));
+        cx.simulate_mouse_move(at + point(px(60.), px(20.)), MouseButton::Left, Modifiers::none());
+        assert_eq!(told.get(), 0);
+        drop(telling);
         cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
         redraw(&root, cx);
         cx.simulate_mouse_move(at, None, Modifiers::none());
@@ -1049,6 +1059,44 @@ mod window {
         });
         redraw(&root, cx);
         assert!(!drawn(cx, "file-viewer"));
+    }
+
+    // #732, condition 5: the picture that is given up is not the last one.
+    #[test]
+    fn a_model_turned_as_its_fine_picture_is_drawn_is_drawn_as_it_is_then() {
+        let hub = hub(&[("block.obj", BLOCK)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads("obj", BLOCK));
+        sent(&root, cx, "/repo/block.obj");
+        click(&root, cx, "sent-file-chip");
+        root.update(cx, |root, cx| {
+            root.change_viewed_model(cx, |pane| pane.view = View::TOP);
+        });
+        while !root.read_with(cx, |root, _| model_pane(root).is_drawing_finely()) {
+            assert!(cx.executor().tick(), "the fine picture is drawn after the rough one");
+        }
+        root.update(cx, |root, cx| {
+            root.change_viewed_model(cx, |pane| pane.view = View::SIDE);
+        });
+        redraw(&root, cx);
+        assert_eq!(looked_at(&root, cx), (View::SIDE, Some(View::SIDE)));
+        assert!(is_fine(&root, cx));
+    }
+
+    // #732, conditions 3 and 4.
+    #[test]
+    fn what_a_glb_is_measured_in_is_told_and_that_a_picture_of_it_is_missing() {
+        let hub = hub(&[("a.glb", "glTF")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads("glb", glb_sheets(b"no picture")));
+        sent(&root, cx, "/repo/a.glb");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "file-viewer-pictures-missing"));
+        let said = tooltip::said_over(cx, "file-viewer-size 縦 1 × 横 2 × 高さ 1 m").map(|(said, _)| said);
+        assert!(
+            said.as_ref().is_some_and(|said| said.contains("m と読んで")),
+            "{said:?}"
+        );
     }
 
     // #732, condition 6.

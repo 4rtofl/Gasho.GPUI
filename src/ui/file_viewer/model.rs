@@ -14,7 +14,7 @@ mod obj;
 mod packed;
 mod stl;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 use std::array::from_fn;
 use std::ops::Neg;
