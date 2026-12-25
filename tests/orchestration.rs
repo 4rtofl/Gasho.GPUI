@@ -183,6 +183,11 @@ fn nothing_is_asked_for_that_the_working_server_does_not_take() {
         let m1 = machine(json!({"canLaunchOrchestration": older}));
         assert_eq!(picks.launch(&hub, &m1, CLAUDE, None, NOW), None, "{older}");
     }
+    // gasho-daemon starts no orchestrator of Qwen Code, whose models it lists too.
+    let models = json!([{"id": "qwen4-coder", "name": "Qwen4 Coder", "efforts": []}]);
+    let qwen = json!({"qwen": {"canLaunch": true, "status": "available", "models": models}});
+    let m1 = machine(json!({"agents": qwen}));
+    assert_eq!(picks.launch(&hub, &m1, QWEN, None, NOW), None);
     // The account picked since has no such model.
     let m1 = machine(json!({}));
     assert_eq!(
