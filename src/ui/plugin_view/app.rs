@@ -13,6 +13,7 @@ use futures::StreamExt as _;
 use futures::channel::{mpsc, oneshot};
 use futures::future::{Either, select};
 use gasho_gpui::app_part::{self, AppHub, AppPartOptions, AppParts, EVENT_WAIT, RENDER_WAIT};
+use gasho_gpui::plugin_host::Now;
 use gasho_gpui::plugin_views::{Source, ViewOpen};
 use gasho_gpui::state::{ClientToHub, HubToClient};
 use gpui::{Context, Task};
@@ -22,10 +23,19 @@ use super::super::Root;
 use super::{NO_ANSWER, plugin};
 
 /// What an app part says to the screen.
-enum Said {
+pub(super) enum Said {
     Send(Box<ClientToHub>),
-    Invalidate { plugin: String, instance: String },
+    Invalidate {
+        plugin: String,
+        instance: String,
+    },
     Refresh(String),
+    /// What a view asks of the screen by itself.
+    Ask {
+        plugin: String,
+        instance: String,
+        actions: Vec<Value>,
+    },
 }
 
 /// The app parts' way to the screen.
@@ -47,6 +57,14 @@ impl AppHub for UiHub {
 
     fn refresh(&self, plugin: &str) {
         let _ = self.0.unbounded_send(Said::Refresh(plugin.into()));
+    }
+
+    fn ask(&self, plugin: &str, instance: &str, actions: Vec<Value>) {
+        let _ = self.0.unbounded_send(Said::Ask {
+            plugin: plugin.into(),
+            instance: instance.into(),
+            actions,
+        });
     }
 
     fn log(&self, plugin: &str, level: &str, line: &str) {
@@ -149,7 +167,7 @@ impl Root {
         Some(parts)
     }
 
-    fn app_part_said(&mut self, said: Said, cx: &mut Context<Self>) {
+    pub(super) fn app_part_said(&mut self, said: Said, cx: &mut Context<Self>) {
         match said {
             Said::Send(message) => {
                 let Some(live) = self.live_mut() else { return };
@@ -173,6 +191,11 @@ impl Root {
                 |view| view.key.plugin == plugin && view.parts.current() == Some(&Source::App),
                 cx,
             ),
+            Said::Ask {
+                plugin,
+                instance,
+                actions,
+            } => self.plugin_view_asks(&plugin, &Source::App, &instance, &actions, cx),
         }
     }
 
@@ -203,13 +226,15 @@ impl Root {
         again
     }
 
-    /// Asks the app part of `plugin` for the render `n` of the view `instance`; why it cannot run, when it cannot.
+    /// Asks the app part of `plugin` for the render `n` of the view `instance`, opened with `open`, `told` what the app is
+    /// now and the drafts it has; why it cannot run, when it cannot.
     pub(super) fn render_app_part(
         &mut self,
         plugin_id: &str,
         instance: &str,
         n: u64,
         open: &ViewOpen,
+        told: Option<(Now, Vec<String>)>,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let parts = self.app_parts(cx).ok_or("この機械では app の部分を動かせません。")?;
@@ -217,14 +242,17 @@ impl Root {
         let info = plugin(live, plugin_id).ok_or(app_part::STOPPED)?;
         parts.ensure(info)?;
         let component = app_part::app_component(info).map(|(sha256, _)| sha256.to_owned());
-        let answer = parts.render(plugin_id, instance, open.to_context(&live.machines.list));
+        let mut context = open.to_context(&live.machines.list);
+        if let Some((now, drafts)) = told {
+            app_part::tell(&mut context, now, drafts);
+        }
+        let answer = parts.render(plugin_id, instance, context);
         if let Some(component) = component {
             (live.plugin_views.apps.started).insert(plugin_id.to_owned(), component);
         }
         let instance = instance.to_owned();
         cx.spawn(async move |root, cx| {
-            // The app parts this app runs draw revision 1.
-            let tree = within(answer, RENDER_WAIT, cx).await.map(|tree| (tree, 1));
+            let tree = (within(answer, RENDER_WAIT, cx).await).map(|drawn| (drawn.tree, drawn.revision));
             root.update(cx, |root, cx| root.plugin_tree_said(&instance, n, tree, cx))
                 .ok();
         })

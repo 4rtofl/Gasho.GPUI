@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use gasho_gpui::plugin_tree::{Dropped, NodeId, Part, SessionRef, Tree, ViewState};
 use gasho_gpui::state::{ClientToHub, CommandResult, HubToClient, NOT_CONNECTED};
-use gpui::{App, AppContext, Context, Entity, FocusHandle};
+use gpui::{App, AppContext, Context, Entity, FocusHandle, Window};
 
 use super::super::input::{InputEvent, TextInput};
 use super::super::pickers::{self, Pick, Switches};
@@ -64,6 +64,85 @@ pub(super) struct Held {
     talk: Option<(String, String)>,
 }
 
+/// The terminals that came to a view and went from it with its trees, whose keys are not looked after yet.
+#[derive(Default)]
+pub(super) struct Turnover {
+    /// The nodes of those that came, which are not drawn yet.
+    came: Vec<String>,
+    /// Those that went, by their nodes. One that has the keys has them until they are given on: they do not go to the
+    /// message box, whose text goes to the agent.
+    went: Vec<(String, FocusHandle)>,
+}
+
+impl Turnover {
+    /// Whether a terminal that went still has the keys.
+    pub(super) fn focused(&self, window: &Window) -> bool {
+        self.went.iter().any(|(_, focus)| focus.is_focused(window))
+    }
+}
+
+/// The keys of its terminals.
+impl PluginView {
+    /// The keys of its terminals, by their nodes, and of those that went.
+    pub(super) fn terminal_keys(&self) -> Vec<(String, FocusHandle)> {
+        let shells = self.kept.shells.borrow();
+        let now = shells.iter().map(|(key, shell)| (key.clone(), shell.focus.clone()));
+        now.chain(self.turnover.went.iter().cloned()).collect()
+    }
+
+    /// It takes the place of a view whose terminals had `keys`, which closes: they went from it.
+    pub(super) fn follows_terminals(&mut self, keys: Vec<(String, FocusHandle)>) {
+        self.turnover.went.extend(keys);
+    }
+
+    /// It is being drawn: once it is, the terminals that came with its tree have the keys, if they are theirs.
+    pub(super) fn follow_terminals(&self, window: &Window, cx: &mut Context<Self>) {
+        if self.turnover.came.is_empty() && self.turnover.went.is_empty() {
+            return;
+        }
+        let view = cx.weak_entity();
+        window.defer(cx, move |window, cx| {
+            let Some(view) = view.upgrade() else { return };
+            let (to, came) = view.read(cx).terminal_to_type_in(window, cx);
+            // What went has the keys until they are given on.
+            let went = view.update(cx, |view, _| {
+                std::mem::replace(&mut view.turnover, Turnover { came, went: vec![] })
+            });
+            if let Some(to) = to {
+                window.focus(&to, cx);
+            }
+            drop(went);
+        });
+    }
+
+    /// Where the keys go as its terminals came and went: to the one in the place of the one that had them, or to the
+    /// first that came, if that one or the view itself had them; to the view while there is none. With the terminals
+    /// that came and are not drawn yet.
+    fn terminal_to_type_in(&self, window: &Window, cx: &App) -> (Option<FocusHandle>, Vec<String>) {
+        let Turnover { came, went } = &self.turnover;
+        let had = went
+            .iter()
+            .find(|(_, focus)| focus.is_focused(window))
+            .map(|(key, _)| key);
+        let shells = self.kept.shells.borrow();
+        let (drawn, waiting): (Vec<_>, Vec<_>) = (came.iter())
+            .filter_map(|key| Some((key, shells.get(key)?.focus.clone())))
+            .partition(|(_, focus)| {
+                [&self.focus, &self.dialog_focus]
+                    .iter()
+                    .any(|at| at.contains(focus, window))
+            });
+        let waiting = waiting.into_iter().map(|(key, _)| key.clone()).collect();
+        if had.is_none() && !self.focus.is_focused(window) {
+            return (None, waiting);
+        }
+        let mut there = drawn.iter().filter(|(key, _)| self.may_focus(key, cx));
+        let to = (there.clone().find(|(key, _)| Some(*key) == had)).or_else(|| there.next());
+        let to = to.map(|(_, focus)| focus.clone());
+        (to.or_else(|| had.map(|_| self.focus.clone())), waiting)
+    }
+}
+
 impl PluginView {
     /// Holds what `tree`, its new one, has of the app's own: what it had already goes on.
     pub(super) fn hold(&mut self, tree: &Tree, cx: &mut Context<Self>) {
@@ -74,8 +153,15 @@ impl PluginView {
                 continue;
             };
             let key = tree.state_key(id).to_owned();
-            let kept = before.remove(&key).filter(|shell| shell.session == *session);
+            let kept = before.remove(&key).and_then(|shell| {
+                if shell.session == *session {
+                    return Some(shell);
+                }
+                self.turnover.went.push((key.clone(), shell.focus));
+                None
+            });
             let shell = kept.unwrap_or_else(|| {
+                self.turnover.came.push(key.clone());
                 let focus = cx.focus_handle().tab_stop(true);
                 let of = (session.machine.clone(), session.session_id.clone());
                 let (root, plugin, keys) = (self.root.clone(), self.key.plugin.clone(), focus.clone());
@@ -93,6 +179,7 @@ impl PluginView {
             });
             shells.insert(key, shell);
         }
+        (self.turnover.went).extend(before.into_iter().map(|(key, shell)| (key, shell.focus)));
         self.kept.shells.replace(shells);
         let carried = self
             .kept

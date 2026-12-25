@@ -1103,6 +1103,9 @@ pub struct MachineInfo {
     /// The plugin API its gasho-daemon serves plugins (`MachineInfo.pluginApi`). Absent from an older one.
     #[serde(default)]
     pub plugin_api: Option<String>,
+    /// The plugin API 2 its gasho-daemon runs components for ("2.2"). Absent from one that runs none.
+    #[serde(default)]
+    pub wasm_api: Option<String>,
     #[serde(default)]
     pub update: Option<UpdateInfo>,
     /// The repositories registered with it, whose worktrees the sidebar lists also without sessions. None from an

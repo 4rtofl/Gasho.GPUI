@@ -85,7 +85,8 @@ jobs:
             .
             wasm-probe
       # The tests' app part of plugin API 2 (wasm-probe), for wasm32-wasip3, with the WIT of the gasho-wasm-host that
-      # Cargo.lock pins: tests/app_part.rs runs it (GASHO_APP_PROBE), and fails without it in CI.
+      # Cargo.lock pins, and once more with that of plugin API 2.0: tests/app_part.rs runs them (GASHO_APP_PROBE,
+      # GASHO_APP_PROBE_2_0), and fails without them in CI.
       - if: matrix.command == 'test'
         uses: actions/setup-node@v4
         with:

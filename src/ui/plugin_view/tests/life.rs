@@ -33,7 +33,7 @@ fn quiet(sent: &impl Fn() -> Option<Value>) {
     }
 }
 
-fn open_panel(root: &Entity<Root>, n: &str, cx: &mut VisualTestContext) {
+pub(super) fn open_panel(root: &Entity<Root>, n: &str, cx: &mut VisualTestContext) {
     root.update(cx, |root, cx| {
         root.open_panel(
             super::super::super::SidePanel::Plugin(plugin_at("panel", &[("n", n)])),
@@ -184,6 +184,45 @@ fn the_panel_goes_on_as_its_session_is_cleared(app: &mut TestAppContext) {
     go(&root, on_session("m1", "s2"), cx);
     open_panel(&root, "1", cx);
     assert_ne!(render(&sent)["instance"], first["instance"]);
+}
+
+/// 4rtofl/Gasho.GPUI#853 (9): as /clear gives its session another id, the panel is drawn again for that alone, never for
+/// the one that is gone, and stays scrolled as it was.
+#[gpui::test]
+fn the_panel_is_not_drawn_for_the_id_its_session_had(app: &mut TestAppContext) {
+    let (root, cx, sent) = screen(app, json!([placed("p", on_m1())]));
+    open_panel(&root, "1", cx);
+    let first = render(&sent);
+    let rows: Vec<Value> = (0..80).map(|n| button("押す", &format!("go-{n}"))).collect();
+    let mut shown = json!({"type": "plugin.view.tree", "requestId": first["requestId"], "revision": 2,
+        "tree": tree("画面", &rows)});
+    says(&root, shown.clone(), cx);
+    redraw(&root, cx);
+    let view = view_of(&root, &first, cx);
+    let scroll = view.read_with(cx, |view, _| view.scroll.clone());
+    scroll.set_offset(point(px(0.), px(-300.)));
+    redraw(&root, cx);
+    assert_eq!(scroll.offset().y, px(-300.), "it scrolls");
+
+    // As the message of gasho-hub that tells of it is taken.
+    root.update(cx, |root, cx| {
+        let session = &mut root.live_mut().unwrap().machines.list[0].sessions[0];
+        session.session_id = "s9".into();
+        session.previous_session_ids = vec!["s1".into()];
+        root.follow_cleared(cx);
+        root.plugin_views_changed(cx);
+    });
+    redraw(&root, cx);
+    let again = render(&sent);
+    assert_eq!(
+        (&again["instance"], &again["view"]["sessionId"]),
+        (&first["instance"], &json!("s9"))
+    );
+    shown["requestId"] = again["requestId"].clone();
+    says(&root, shown, cx);
+    redraw(&root, cx);
+    quiet(&sent);
+    assert_eq!(view.read_with(cx, |view, _| view.scroll.offset().y), px(-300.));
 }
 
 /// 4rtofl/Gasho.GPUI#861 (7): while the working server is away, the last tree and what was typed stay, marked offline, and

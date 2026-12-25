@@ -15,7 +15,7 @@ use crate::config::{PluginList, ShownList};
 use crate::plugin::{Contribution, PluginDaemonState, PluginInfo};
 use crate::plugin_tree::{self, NodeId, Part, SessionRef, Tree, WorktreeRef};
 use crate::state::MachineInfo;
-use crate::worktree::{self, WorktreeEntry, grouping::Held};
+use crate::worktree::{self, WorktreeEntry, WorktreeSession, grouping::Held};
 
 /// The key of `wasm.contributes` that says a plugin's hub part lists the sessions.
 pub const CONTRIBUTES: &str = "sessionCategories";
@@ -144,11 +144,12 @@ fn groups(tree: &Tree) -> Vec<Group<'_>> {
 /// or past the first [`MAX_CATEGORIES`] is left out; so is a session that is in no worktree, or that a category before
 /// already has, and the worktree a group starts a session in that is not one of `worktrees`. The sessions left out of
 /// them all are in one more at the end ([`OTHER`]), the one used last first. Under a session is the name of its worktree,
-/// where the group's sessions are not all in one.
-pub fn categories(tree: &Tree, worktrees: &[WorktreeEntry]) -> Vec<Category> {
-    let known: HashMap<String, &WorktreeEntry> = worktrees
+/// where the group's sessions are not all in one. A session with a new id since /clear ([`moved`]) is where the tree has
+/// it by the one before: the plugin answers with the new one only later.
+pub fn categories(tree: &Tree, worktrees: &[WorktreeEntry], moved: &HashMap<String, String>) -> Vec<Category> {
+    let known: HashMap<String, (&WorktreeEntry, &WorktreeSession)> = worktrees
         .iter()
-        .flat_map(|w| (w.sessions.iter()).map(move |s| (worktree::key(&w.machine_id, &s.session_id), w)))
+        .flat_map(|w| (w.sessions.iter()).map(move |s| (worktree::key(&w.machine_id, &s.session_id), (w, s))))
         .collect();
     let mut placed = HashSet::new();
     let mut ids = HashSet::from([OTHER]);
@@ -163,19 +164,23 @@ pub fn categories(tree: &Tree, worktrees: &[WorktreeEntry]) -> Vec<Category> {
         if group.id.is_empty() || group.id.len() > MAX_ID || !ids.insert(group.id) {
             continue;
         }
-        let of: Vec<(String, &SessionRef)> = (group.sessions.into_iter())
-            .map(|s| (worktree::key(&s.machine, &s.session_id), s))
+        let of: Vec<String> = (group.sessions.into_iter())
+            .map(|s| worktree::key(&s.machine, &s.session_id))
+            .map(|key| moved.get(&key).cloned().unwrap_or(key))
             .collect();
         let homes: HashSet<&str> = (of.iter())
-            .filter_map(|(key, _)| known.get(key).map(|w| w.key.as_str()))
+            .filter_map(|key| known.get(key).map(|(w, _)| w.key.as_str()))
             .collect();
         let spread = homes.len() > 1;
         let sessions = (of.into_iter())
-            .filter_map(|(key, session)| {
-                let home = known.get(&key)?;
+            .filter_map(|key| {
+                let (home, session) = known.get(&key)?;
                 placed.insert(key.clone()).then(|| Listed {
                     key,
-                    session: session.clone(),
+                    session: SessionRef {
+                        machine: home.machine_id.clone(),
+                        session_id: session.session_id.clone(),
+                    },
                     description: spread
                         .then(|| {
                             let folder = || worktree::basename(&home.path).to_owned();

@@ -1471,7 +1471,13 @@ pub fn render(
         ),
         // Drawn by [`super::clone_palette::render`], over the screen as the command palette is.
         Dialog::ClonePalette(_) => gpui::Empty.into_any_element(),
-        Dialog::Plugin(d) => modal("plugin-confirm", 448., plugin_confirm::render(d, focus, cx), None, cx),
+        Dialog::Plugin(d) => modal(
+            "plugin-confirm",
+            448.,
+            plugin_confirm::render(live, d, focus, cx),
+            None,
+            cx,
+        ),
         #[cfg(feature = "canary")]
         Dialog::PluginButton(d) => modal("plugin-button", 448., plugin_button::render(d, focus, cx), None, cx),
         // Drawn by `plugins_grid`, which knows how its plugin stands.

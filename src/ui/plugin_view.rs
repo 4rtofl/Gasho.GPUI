@@ -530,17 +530,18 @@ impl Root {
             let view = view.read(cx);
             (view.key.plugin.clone(), view.open.clone())
         };
-        if source == Source::App {
-            if let Err(why) = self.render_app_part(&plugin, instance, n, &open, cx) {
-                self.plugin_tree_said(instance, n, Err(why), cx);
-            }
-            return;
-        }
         // The fields of its own that this device has a draft of, which go with what it is told of the app.
         let drafts = match &told {
             Some(_) => self.plugin_draft_keys(&view.read(cx).owner()),
             None => Vec::new(),
         };
+        if source == Source::App {
+            let told = told.map(|now| (now, drafts));
+            if let Err(why) = self.render_app_part(&plugin, instance, n, &open, told, cx) {
+                self.plugin_tree_said(instance, n, Err(why), cx);
+            }
+            return;
+        }
         let Some(live) = self.live_mut() else { return };
         let request_id = format!("{instance}-render-{n}");
         let machine = source.machine().map(str::to_owned);
@@ -842,7 +843,14 @@ impl Root {
                 let view = view.read(cx);
                 changed |= told::session_key(live, &view.open.view_for) != view.session;
             }
-            if self.pick_part(&instance, cx) || changed || (app && started_again.contains(&of)) {
+            // Its session goes on under the id /clear gave it: it is drawn for that as its place follows, not once more
+            // for the one that is gone.
+            let cleared = self.live_mut().is_some_and(|live| {
+                let view_for = &view.read(cx).open.view_for;
+                origin::view_for_now(live, view_for) != *view_for
+            });
+            let again = self.pick_part(&instance, cx) || changed || (app && started_again.contains(&of));
+            if again && !cleared {
                 self.draw_plugin_view(&instance, cx);
             }
         }

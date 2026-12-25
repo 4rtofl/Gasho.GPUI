@@ -228,10 +228,8 @@ fn a_view_with_no_part_running_yet_says_that_one_starts_or_why_it_failed() {
         |m1: &str, m2: &str| json!({"daemon": {"m1": {"state": m1}, "m2": {"state": m2, "error": "m2 で落ちました"}}});
     assert_eq!(why(daemon("stopped", "failed"), json!(["daemon"]), None), STARTING);
     assert_eq!(why(daemon("old", "failed"), json!(["daemon"]), None), "m2 で落ちました");
-    assert_eq!(
-        why(daemon("offline", "old"), json!(["daemon"]), None),
-        "gasho-daemon が古いので、このプラグインを動かせません。"
-    );
+    assert_eq!(why(daemon("offline", "old"), json!(["daemon"]), None), OLD_DAEMON);
+    assert_eq!(why(daemon("old", "running"), json!(["daemon"]), Some("m1")), OLD_DAEMON);
     assert_eq!(
         why(daemon("offline", "offline"), json!(["daemon"]), None),
         "working server がオフラインです。"
@@ -246,6 +244,10 @@ fn a_view_with_no_part_running_yet_says_that_one_starts_or_why_it_failed() {
         "m2 で 言葉の意味 を使えないので、この画面を出せません（m2 で落ちました）。"
     );
 }
+
+/// 4rtofl/Gasho.GPUI#853 (6): what a view's place says where the gasho-daemon is too old for its plugin.
+const OLD_DAEMON: &str =
+    "この working server の gasho-daemon は古いので、このプラグインを動かせません。gasho-daemon を更新してください。";
 
 /// 4rtofl/Gasho.GPUI#846 の完了の条件 6：描き直しを待つあいだに何度頼まれても、頼み直しは 1 回だけ。
 #[test]

@@ -39,6 +39,10 @@ mod fingers;
 mod heads;
 /// What the places of the views know of the screen for them (4rtofl/Gasho.GPUI#852).
 mod here;
+/// The views drawn by an app part (4rtofl/Gasho.GPUI#853).
+mod in_app;
+/// The keys of the buttons, beside a conversation (4rtofl/Gasho.GPUI#853).
+mod keys;
 /// How a view goes on while it shows (4rtofl/Gasho.GPUI#861).
 mod life;
 /// The sidebar's sessions in a plugin's categories (4rtofl/Gasho.GPUI#845).
@@ -49,6 +53,8 @@ mod pages;
 mod panels;
 /// The places of plugin API 2.2 (4rtofl/Gasho.GPUI#852).
 mod places;
+/// The keys of the terminals in the views (4rtofl/Gasho.GPUI#853).
+mod shells;
 /// The tiles of the home (4rtofl/Gasho.GPUI#844).
 mod tiles;
 /// What the views are told of the app since plugin API 2.2 (4rtofl/Gasho.GPUI#861).

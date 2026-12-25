@@ -12,6 +12,7 @@ use gasho_gpui::plugin::{
 };
 use gpui::{Context, FontWeight, div, prelude::*, px};
 
+use super::super::Live;
 use super::super::theme::*;
 use super::{Control, DialogFocus, Root, pressable_button, primary, secondary};
 
@@ -91,7 +92,18 @@ fn commands(names: &[String]) -> gpui::Div {
         }))
 }
 
-pub(super) fn render(d: &PluginConfirm, focus: &DialogFocus, cx: &Context<Root>) -> impl IntoElement + use<> {
+/// That a gasho-daemon is too old for what is added or updated.
+fn warning(note: String) -> gpui::Div {
+    div().text_color(rgb(AMBER_400)).child(note)
+}
+
+pub(super) fn render(
+    live: &Live,
+    d: &PluginConfirm,
+    focus: &DialogFocus,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let machines = &live.machines;
     let (heading, body, cancel, confirm): (String, gpui::Div, &str, &str) = match &d.ask {
         PluginAsk::UpdateAll(targets) => (
             format!("{} 個のプラグインを更新しますか？", targets.len()),
@@ -119,10 +131,20 @@ pub(super) fn render(d: &PluginConfirm, focus: &DialogFocus, cx: &Context<Root>)
                                 )),
                         )
                         .children(
-                            plugin::permissions_text(&t.permissions).map(|p| div().mt_0p5().tw_text_xs().child(p)),
+                            plugin::permissions_text(&t.permissions, &t.commands)
+                                .map(|p| div().mt_0p5().tw_text_xs().child(p)),
                         )
                         .into_any_element()
                 })))
+                .children(
+                    plugin::old_daemons_note_of_all(
+                        targets,
+                        &machines.plugins,
+                        machines.catalog.as_ref(),
+                        &machines.list,
+                    )
+                    .map(warning),
+                )
                 .child(
                     div()
                         .flex()
@@ -162,6 +184,7 @@ pub(super) fn render(d: &PluginConfirm, focus: &DialogFocus, cx: &Context<Root>)
                                 .child(commands(p.runs()))
                         }),
                 )
+                .children(plugin::old_daemons_note(p, &machines.list).map(warning))
                 .child(if p.runs().is_empty() {
                     INSTALL_NOTE.to_owned()
                 } else {
