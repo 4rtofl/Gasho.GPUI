@@ -1840,6 +1840,8 @@ fn pondering_star(shown: Shown) -> AnyElement {
             .flex()
             .justify_center()
             .text_color(rgb(PONDERING_INK))
+            // Android draws ✳ with its emoji, U+FE0E or not, unless a font that has it is asked for (`fonts::load`).
+            .when(cfg!(target_os = "android"), |star| star.font_family("DejaVu Sans"))
             .child(STAR[frame])
             .into_any_element()
     };
