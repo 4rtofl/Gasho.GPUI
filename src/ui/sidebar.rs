@@ -20,8 +20,8 @@ use std::time::Duration;
 
 use gpui::{
     Anchor, Animation, AnimationExt, AnyElement, App, Bounds, Context, Div, ElementId, Entity, FocusHandle, FontWeight,
-    HoverListenerMode, Hsla, MouseButton, MouseDownEvent, Pixels, Point, ScrollHandle, SharedString, Stateful, Window,
-    anchored, canvas, deferred, div, point, prelude::*, px, rgba,
+    HoverListenerMode, Hsla, MouseButton, MouseDownEvent, Pixels, Point, Rgba, ScrollHandle, SharedString, Stateful,
+    Window, anchored, canvas, deferred, div, point, prelude::*, px, rgba,
 };
 
 use gasho_gpui::motion::{Tween, ease};
@@ -33,8 +33,9 @@ use super::icons::icon;
 use super::session_tabs::Unread;
 use super::tab_stops::{self, BUTTON_KEYS, KeyedExt, Stop, Stops, act, on_keys};
 use super::theme::{
-    AMBER, CARD, DESTRUCTIVE, EMERALD, FOREGROUND, NEUTRAL_400, NEUTRAL_DOT, Ping, RADIUS_LG, RADIUS_MD, RING,
-    SECONDARY, SIDEBAR_BG, SIDEBAR_BORDER, SUBTLE_FG, StatusDot, TwShadow, TwText, UNKNOWN_DOT, alpha, dot, status_dot,
+    AMBER, CARD, DESTRUCTIVE, EMERALD, FOREGROUND, NEUTRAL_400, NEUTRAL_DOT, Ping, RADIUS_LG, RADIUS_MD, RED_200,
+    RED_500, RING, SECONDARY, SIDEBAR_BG, SIDEBAR_BORDER, SUBTLE_FG, StatusDot, Tint, TwShadow, TwText, UNKNOWN_DOT,
+    alpha, dot, status_dot,
 };
 use super::{Command, Live, Root, Route, Screen, SidebarState, settings, touch, trial, window_controls};
 use sorting::SortList;
@@ -110,9 +111,9 @@ pub struct List<'a> {
 }
 
 /// 端末's badge: gasho-daemon on a working server, or the Gasho server itself, can be updated (gasho-web's
-/// `updateToTell`, `hubUpdateToTell`).
+/// `updateToTell`, `hubUpdateToTell`), or a newer version of this app is out.
 fn devices_badge(live: &Live) -> Option<String> {
-    (!gasho_gpui::bulk_update::targets(&live.machines).is_empty()).then(|| "更新".to_owned())
+    (live.app_update || !gasho_gpui::bulk_update::targets(&live.machines).is_empty()).then(|| "更新".to_owned())
 }
 
 /// プラグイン's badge: how many plugins the catalog has a newer version of, or no longer lists.
@@ -949,10 +950,11 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
 /// What the top bar shows beside the button that opens the sidebar, as gasho-web's on a phone.
 pub enum TopBar {
     Logo,
-    /// The session on the page: its name and its state, and, at the bar's right, the header's toggle.
+    /// The session on the page: its name and its state (none is said while it waits for an answer or is offline), and,
+    /// at the bar's right, the header's toggle.
     Session {
         name: SharedString,
-        state: AnyElement,
+        state: Option<AnyElement>,
         toggle: AnyElement,
     },
     /// The heading of the panel that takes the page's place ([`super::dock_panel::Heading::in_top_bar`]).
@@ -1031,7 +1033,7 @@ pub fn render_top_bar(connected: bool, shows: TopBar, stops: &Stops, cx: &Contex
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(name),
             )
-            .child(div().debug_selector(|| "top-bar-state".into()).flex_none().child(state)),
+            .children(state.map(|state| div().debug_selector(|| "top-bar-state".into()).flex_none().child(state))),
             Some(toggle),
         ),
         TopBar::Panel(heading) => (bar.child(heading), None),
@@ -1199,17 +1201,35 @@ pub(super) fn slot(child: impl IntoElement) -> impl IntoElement {
 }
 
 /// A badge at the right of a row, which fades in as it comes.
-fn count(label: impl Into<SharedString>) -> impl IntoElement {
+fn count(label: impl Into<SharedString>) -> AnyElement {
+    tinted_count(label, SECONDARY(), NEUTRAL_300())
+}
+
+/// What a row's badge says of a session an error stopped.
+const FAILED: &str = "エラー";
+
+/// [`row_badge`]'s words, on red where they are of an error.
+fn row_count(badge: &'static str) -> AnyElement {
+    if badge == FAILED {
+        tinted_count(badge, alpha(RED_500, 0x38), RED_200)
+    } else {
+        count(badge)
+    }
+}
+
+/// [`count`] on `ground`, its words in `color`.
+fn tinted_count(label: impl Into<SharedString>, ground: Rgba, color: impl Tint) -> AnyElement {
     div()
         .flex_none()
         .px(px(6.))
         .rounded(px(RADIUS_MD))
-        .bg(SECONDARY())
+        .bg(ground)
         .text_size(px(11.))
         .tabular_nums()
-        .text_color(NEUTRAL_300())
+        .text_color(color.tint())
         .child(label.into())
         .with_animation("badge", BADGE.animation(), |badge, opacity| badge.opacity(opacity))
+        .into_any_element()
 }
 
 /// A button at the right of a section's title (gasho-web's `SECTION_BUTTON`): its icon bright while it is `on`, and
@@ -1256,7 +1276,8 @@ fn status_ping(status: WorktreeStatus) -> Ping {
 }
 
 /// A worktree's dot: that of its most pressing session, which pings while it works or waits, and a bell in its place
-/// while one of its sessions has a notification not read yet (gasho-web's `worktreeDot`).
+/// while one of its sessions has a notification not read yet (gasho-web's `worktreeDot`). With all its sessions at rest
+/// and one an error stopped, the mark of an error: the row's badge says so also beside a bell or another that works.
 pub(super) fn worktree_dot(entry: &WorktreeEntry, unread: &Unread) -> StatusDot {
     if entry
         .sessions
@@ -1266,6 +1287,9 @@ pub(super) fn worktree_dot(entry: &WorktreeEntry, unread: &Unread) -> StatusDot 
         return StatusDot::Bell;
     }
     let status = entry.status();
+    if status == WorktreeStatus::Idle && unread.stopped_in(entry) {
+        return StatusDot::Failed;
+    }
     StatusDot::Dot {
         color: status_color(status),
         ping: status_ping(status),
@@ -1329,6 +1353,7 @@ fn render_row(
         open: list.open == Some(entry.key.as_str()),
         selected: list.selection.contains(&entry.key),
         removing: list.removals.removing(&entry.key),
+        failed: unread.stopped_in(entry),
         dot: worktree_dot(entry, unread),
         several,
         grouping: list.grouping,
@@ -1381,6 +1406,8 @@ struct RowStyle {
     open: bool,
     selected: bool,
     removing: bool,
+    /// An error stopped one of its sessions.
+    failed: bool,
     dot: StatusDot,
     several: bool,
     grouping: Grouping,
@@ -1389,14 +1416,17 @@ struct RowStyle {
 }
 
 /// What a worktree's row tells at its right (gasho-web's `worktreeRow`): that it is removed in the background, that its
-/// working server is offline, or that one of its sessions, or of those folded under it, waits for an answer.
-fn row_badge(entry: &WorktreeEntry, hidden_waiting: bool, removing: bool) -> Option<&'static str> {
+/// working server is offline, that one of its sessions, or of those folded under it, waits for an answer, or that an
+/// error stopped one of its sessions (`failed`).
+fn row_badge(entry: &WorktreeEntry, hidden_waiting: bool, failed: bool, removing: bool) -> Option<&'static str> {
     if removing {
         Some("削除中")
     } else if !entry.connected {
         Some("オフライン")
     } else if entry.waits() || hidden_waiting {
         Some("確認")
+    } else if failed {
+        Some(FAILED)
     } else {
         None
     }
@@ -1407,6 +1437,7 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
     let RowStyle {
         selected,
         removing,
+        failed,
         dot,
         several,
         grouping,
@@ -1422,7 +1453,7 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
                 .join(" · ")
         })
         .filter(|description| !description.is_empty());
-    let badge = row_badge(entry, row.hidden_waiting, removing);
+    let badge = row_badge(entry, row.hidden_waiting, failed, removing);
     let key = entry.key.clone();
     let (menu_key, held_key) = (key.clone(), key.clone());
     let id = SharedString::from(format!("worktree-{}", entry.key));
@@ -1480,7 +1511,7 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
                     }),
             )
         })
-        .when(!collapsed, |b| b.when_some(badge, |b, badge| b.child(count(badge))))
+        .when(!collapsed, |b| b.when_some(badge, |b, badge| b.child(row_count(badge))))
         .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
             if this.sidebar.sort.swallows_click() {
                 // The release of a row dragged, which opens nothing.
@@ -2080,16 +2111,20 @@ pub(super) mod tests {
             worktree::worktrees(&[machine]).remove(0)
         };
         let (online, offline) = (entry(true), entry(false));
-        assert_eq!(row_badge(&online, false, false), Some("確認"));
-        assert_eq!(row_badge(&offline, false, false), Some("オフライン"));
-        assert_eq!(row_badge(&online, false, true), Some("削除中"));
-        assert_eq!(row_badge(&offline, false, true), Some("削除中"));
+        assert_eq!(row_badge(&online, false, false, false), Some("確認"));
+        assert_eq!(row_badge(&offline, false, false, false), Some("オフライン"));
+        assert_eq!(row_badge(&online, false, false, true), Some("削除中"));
+        assert_eq!(row_badge(&offline, false, false, true), Some("削除中"));
         let idle = WorktreeEntry {
             sessions: vec![],
             ..online
         };
-        assert_eq!(row_badge(&idle, false, false), None);
-        assert_eq!(row_badge(&idle, true, false), Some("確認"), "one folded under it waits");
+        assert_eq!(row_badge(&idle, false, false, false), None);
+        assert_eq!(
+            row_badge(&idle, true, false, false),
+            Some("確認"),
+            "one folded under it waits"
+        );
     }
 
     // gasho-web's 端末 badge (`updateToTell`, `hubUpdateToTell`) and プラグイン's (`updateCount` + `notInCatalog`).
@@ -4735,5 +4770,61 @@ pub(super) mod tests {
         serving(&mut machines, false);
         assert_eq!(dots(&machines), [StatusDot::Bell, dot(UNKNOWN_DOT(), Ping::Still)]);
         assert_eq!(status_color(WorktreeStatus::None), NEUTRAL_DOT(), "without sessions");
+    }
+
+    // 4rtofl/Gasho.Epic#1753: the row says 「エラー」 of one an error stopped; what was not read keeps its bell.
+    #[test]
+    fn a_worktree_with_a_session_an_error_stopped_says_so_and_has_no_green_dot() {
+        let mut machines = gasho_gpui::state::Machines::default();
+        machines.list = vec![
+            serde_json::from_value::<MachineInfo>(serde_json::json!({
+                "id": "m1", "name": "box", "connected": true, "sessions": [
+                    {"sessionId": "s1", "cwd": "/a", "managed": true, "status": "idle"},
+                    {"sessionId": "s2", "cwd": "/a", "managed": true, "status": "idle"}
+                ]
+            }))
+            .unwrap(),
+        ]
+        .into();
+        let shown = |machines: &gasho_gpui::state::Machines| {
+            let unread = Unread::of(machines);
+            let entry = &machines.list.worktrees()[0];
+            (
+                worktree_dot(entry, &unread),
+                row_badge(entry, false, unread.stopped_in(entry), false),
+            )
+        };
+        let still = StatusDot::Dot {
+            color: rgb(EMERALD),
+            ping: Ping::Still,
+        };
+        assert_eq!(shown(&machines), (still, None));
+
+        machines.apply(gasho_gpui::state::HubToClient::Event {
+            event: serde_json::from_value(
+                serde_json::json!({"machine": "m1", "sessionId": "s1", "event": "StopFailure"}),
+            )
+            .unwrap(),
+        });
+        assert_eq!(shown(&machines), (StatusDot::Failed, Some("エラー")));
+
+        machines.notifications = vec![
+            serde_json::from_value(
+                serde_json::json!({"id": "n1", "machine": "m1", "sessionId": "s1", "kind": "error", "title": "n1"}),
+            )
+            .unwrap(),
+        ];
+        assert_eq!(shown(&machines), (StatusDot::Bell, Some("エラー")));
+
+        // Another that waits for an answer comes first, and one that works keeps its dot.
+        machines.notifications.clear();
+        machines.list[0].sessions[1].status = SessionStatus::Waiting;
+        assert_eq!(shown(&machines).1, Some("確認"));
+        machines.list[0].sessions[1].status = SessionStatus::Busy;
+        let working = StatusDot::Dot {
+            color: rgb(AMBER),
+            ping: Ping::Pinging,
+        };
+        assert_eq!(shown(&machines), (working, Some("エラー")));
     }
 }

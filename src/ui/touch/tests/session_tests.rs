@@ -218,7 +218,8 @@ fn a_long_message_is_as_high_as_before_where_there_is_room() {
 }
 
 /// What gasho-daemon says of an answer it could not give.
-const REFUSED: &str = "端末に確認の画面が見当たらないため、答えられませんでした。端末か公式アプリで答えてください。";
+const REFUSED: &str =
+    "ターミナルに確認の画面が見当たらないため、答えられませんでした。ターミナルか公式アプリで答えてください。";
 
 /// Where the card of `request` says why its answer was not taken, by `selector`, and the card.
 fn refused_in(touch: bool, request: Value, revising: bool, selector: &str) -> (Bounds<Pixels>, Bounds<Pixels>) {
@@ -275,13 +276,13 @@ fn why_a_file_was_not_attached_is_read_to_its_end() {
         root.update(cx, |root, cx| {
             let said = "とても長い名前の写真.heic は 10 MB を超えています。添付できるファイルは 5 個までです。";
             let detail = root.detail_mut().expect("the session is open");
-            detail.attach_error = Some((said.into(), gpui::Task::ready(())));
+            detail.attach_error = Some(said.into());
             cx.notify();
         });
         settle(&root, cx);
-        let said = laid(cx, "attach-error");
+        let said = laid(cx, "bubble-text");
         assert!(said.right() <= px(WIDTH), "{said:?}");
-        assert_eq!(said.size.height > TWO_LINES, touch, "{said:?}");
+        assert!(said.size.height > TWO_LINES, "{touch}: {said:?}");
     }
 }
 
@@ -290,7 +291,7 @@ fn with_long_names(app: &mut TestAppContext, touch: bool) -> (Entity<Root>, &mut
     let branch = "feat/829-touch-a-branch-whose-name-is-longer-than-the-window-is";
     let url = "https://github.com/o/r";
     let changes = json!({
-        "gitBranch": branch, "status": "waiting", "waitingFor": "ほかの作業が終わるまで、ここで長いあいだ待っているところです。終わったら続けます",
+        "gitBranch": branch,
         "github": {"owner": "an-organization-with-a-long-name", "name": "a-repository-with-a-long-name-too", "url": url},
     });
     let (root, cx) = window_with(app, touch, changes);
@@ -308,13 +309,7 @@ fn with_long_names(app: &mut TestAppContext, touch: bool) -> (Entity<Root>, &mut
 fn the_long_names_over_the_conversation_are_cut_and_what_is_beside_them_stays() {
     let mut app = TestAppContext::single();
     let (_, cx) = with_long_names(&mut app, true);
-    for selector in [
-        "meta-waiting",
-        "meta-repo",
-        "meta-branch-graph",
-        "meta-branch-link",
-        "meta-files",
-    ] {
+    for selector in ["meta-repo", "meta-branch-graph", "meta-branch-link", "meta-files"] {
         assert_seen(cx, selector, HEIGHT - FOOT);
     }
     let [branch, link] = ["meta-branch-graph", "meta-branch-link"].map(|selector| laid(cx, selector));

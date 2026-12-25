@@ -6,7 +6,9 @@
 
 use std::time::Duration;
 
-use gpui::{Bounds, Entity, Pixels, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px, size};
+use gpui::{
+    Bounds, Entity, Modifiers, Pixels, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px, size,
+};
 use serde_json::{Value, json};
 
 use crate::ui::parts::window_for_test;
@@ -64,7 +66,7 @@ fn near(got: Pixels, want: Pixels) {
 }
 
 fn scroll(root: &Entity<Root>, cx: &mut VisualTestContext, delta: ScrollDelta) {
-    let position = drawn(root, cx, "heatmap-box").center();
+    let position = drawn(root, cx, ROOM).center();
     cx.simulate_event(ScrollEvent {
         position,
         delta,
@@ -77,11 +79,69 @@ fn pixels(x: f32, y: f32) -> ScrollDelta {
     ScrollDelta::Pixels(point(px(x), px(y)))
 }
 
+/// The room of a heatmap's weeks, and the weeks that scroll in it: egpui's.
+const ROOM: &str = "activity-heatmap-room";
+const WEEKS: &str = "activity-heatmap-weeks";
+
 /// 53 weeks, wider than a figure in the widest window.
 fn year() -> Value {
     json!({"component": "activity-heatmap", "title": "1 年", "days": [
         {"date": "2025-12-21", "value": 1}, {"date": "2026-12-19", "value": 8}
     ]})
+}
+
+// gasho-web's `el.scrollLeft = el.scrollWidth`, as it is first laid out and as its width changes.
+#[test]
+fn a_year_s_heatmap_starts_at_its_latest_week_and_again_as_its_width_changes() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = figure(&mut app, 1400., &year());
+    let at_the_latest = |cx: &mut VisualTestContext| {
+        let (room, weeks) = (drawn(&root, cx, ROOM), drawn(&root, cx, WEEKS));
+        assert!(
+            weeks.size.width > room.size.width + px(1.),
+            "{weeks:?} do not fit in {room:?}"
+        );
+        near(weeks.right(), room.right());
+        room
+    };
+    let wide = at_the_latest(cx);
+
+    // Where the person scrolled it to stays as it is drawn again; the names of the weekdays, before the room, stay put.
+    scroll(&root, cx, pixels(20., 0.));
+    assert_eq!(drawn(&root, cx, ROOM), wide);
+    near(drawn(&root, cx, WEEKS).right() - wide.right(), px(20.));
+
+    cx.simulate_resize(size(px(720.), px(900.)));
+    cx.run_until_parked();
+    assert!(at_the_latest(cx).size.width < wide.size.width, "a narrower room");
+}
+
+// gasho-web's `scrollIntoView` of the day the arrow keys choose.
+#[test]
+fn the_arrow_keys_bring_the_day_they_choose_into_view() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = figure(&mut app, 1400., &year());
+    let (room, weeks) = (drawn(&root, cx, ROOM), drawn(&root, cx, WEEKS));
+    // The Sunday of the latest week: below the names of the months, in the last column of 11px cells.
+    let sunday = point(weeks.right() - px(6.5), weeks.top() + px(18. + 5.5));
+    cx.simulate_click(sunday, Modifiers::none());
+    for _ in 0..53 {
+        cx.simulate_keystrokes("left");
+    }
+    // 1px on each side of the weeks is the frame's around the day.
+    near(drawn(&root, cx, WEEKS).left() + px(1.), room.left());
+}
+
+#[test]
+fn weeks_that_fit_do_not_scroll() {
+    let mut app = TestAppContext::single();
+    let days = json!([{"date": "2026-12-01", "value": 1}, {"date": "2026-12-19", "value": 8}]);
+    let block = json!({"component": "activity-heatmap", "title": "12 月", "days": days});
+    let (root, cx) = figure(&mut app, 1400., &block);
+    let weeks = drawn(&root, cx, WEEKS);
+    assert!(weeks.right() <= drawn(&root, cx, ROOM).right());
+    scroll(&root, cx, pixels(-30., 0.));
+    assert_eq!(drawn(&root, cx, WEEKS), weeks);
 }
 
 // gasho-web's `overflow-x-auto overflow-y-hidden overscroll-x-contain`: up and down is the conversation's, across is
@@ -92,26 +152,26 @@ fn a_heatmap_scrolls_only_sideways_and_takes_the_trackpad_s_swipes() {
     let (root, cx) = figure(&mut app, 1400., &year());
     let down =
         |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.detail_ref().unwrap().paging.scroll.offset().y);
-    let left = drawn(&root, cx, "heatmap-weeks").left();
+    let left = drawn(&root, cx, WEEKS).left();
     for (delta, to) in [
         (pixels(0., -60.), -60.),
         (pixels(0., 30.), -30.),
         (ScrollDelta::Lines(point(0., 3.)), 0.),
     ] {
         scroll(&root, cx, delta);
-        assert_eq!(drawn(&root, cx, "heatmap-weeks").left(), left, "{delta:?}");
+        assert_eq!(drawn(&root, cx, WEEKS).left(), left, "{delta:?}");
         assert_eq!(down(cx), px(to), "{delta:?}");
         cx.executor().advance_clock(Duration::from_secs(1));
     }
 
     let page = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.detail_ref().unwrap().paging.current(2));
     assert_eq!(page(cx), 1);
-    // To the later weeks, then back, the way that flips to the page before: each far enough for a page to flip (60px).
-    for (across, to) in [(-22., left - px(66.)), (22., left)] {
+    // To the weeks before, the way that flips to the page before, then back: each far enough for a page to flip (60px).
+    for (across, to) in [(22., left + px(66.)), (-22., left)] {
         for _ in 0..3 {
             scroll(&root, cx, pixels(across, 0.));
         }
-        near(drawn(&root, cx, "heatmap-weeks").left(), to);
+        near(drawn(&root, cx, WEEKS).left(), to);
         assert_eq!((page(cx), down(cx)), (1, px(0.)), "the page stays");
         cx.executor().advance_clock(Duration::from_secs(1));
     }

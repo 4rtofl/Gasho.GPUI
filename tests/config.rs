@@ -25,6 +25,7 @@ fn paired() -> Config {
         background_hidden: false,
         outside_dismissed: Default::default(),
         theme: Default::default(),
+        picked_theme: None,
         reactions_opened: Default::default(),
         reactions_last: None,
         session_header_hidden: false,
@@ -199,6 +200,26 @@ fn saves_the_session_header_hidden_and_reads_old_configs() {
     };
     config::save(&path, &hidden).unwrap();
     assert_eq!(config::load(&path).unwrap(), Some(hidden));
+}
+
+// 「テーマ」 (4rtofl/Gasho.Epic#1255): none picked is not written; one is, by its id, and read again on the next run.
+#[test]
+fn saves_the_theme_picked_and_reads_old_configs() {
+    let dir = common::temp_dir("picked-theme");
+    let path = dir.join("gpui.json");
+    config::save(&path, &paired()).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(json.get("pickedTheme").is_none());
+    assert_eq!(config::load(&path).unwrap().unwrap().picked_theme, None);
+
+    let picked = Config {
+        picked_theme: Some("ayu-dark".into()),
+        ..paired()
+    };
+    config::save(&path, &picked).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(json["pickedTheme"], "ayu-dark");
+    assert_eq!(config::load(&path).unwrap(), Some(picked));
 }
 
 // 「Ctrl+Enter で送信する」 (4rtofl/Gasho.Epic#1035): off is not written; on is, and read again on the next run.
@@ -486,9 +507,17 @@ fn an_app_killed_as_it_saves_leaves_the_file_as_it_was_and_the_next_save_goes_th
 
     let mut left = names(&dir);
     left.retain(|name| name != "gpui.json");
-    assert_eq!(left.len(), 1, "what it had written, beside the file: {left:?}");
-    let mode = std::fs::metadata(dir.join(&left[0])).unwrap().permissions().mode();
-    assert_eq!(mode & 0o777, 0o600, "the token is in it");
+    // Linux signals the thread that writes, and it goes no further. macOS signals the process: until that ends it, the
+    // thread may go on with the write that failed, and remove what it had written (4rtofl/Gasho.Epic#1719).
+    let fewest = if cfg!(target_os = "macos") { 0 } else { 1 };
+    assert!(
+        (fewest..=1).contains(&left.len()),
+        "what it had written, beside the file: {left:?}"
+    );
+    for name in &left {
+        let mode = std::fs::metadata(dir.join(name)).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "the token is in it");
+    }
 
     config::save(&path, &long()).unwrap();
     assert_eq!(config::load(&path).unwrap(), Some(long()));

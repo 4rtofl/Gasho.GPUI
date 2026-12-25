@@ -91,23 +91,33 @@ impl Render for Part {
 
 /// Where [`Root`] laid out a part it does not draw: the part's bounds, and the bounds it is cut to there.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Place {
-    bounds: Bounds<Pixels>,
-    mask: Bounds<Pixels>,
+pub(super) struct Place {
+    pub(super) bounds: Bounds<Pixels>,
+    pub(super) mask: Bounds<Pixels>,
 }
 
 /// Where [`Root`] last laid out a part that [`Shell`] draws there. It keeps it while [`Root`] is drawn from gpui's cache,
 /// which lays nothing out again.
 #[derive(Clone, Default)]
-struct Spot(Rc<Cell<Option<Place>>>);
+pub(super) struct Spot(Rc<Cell<Option<Place>>>);
 
 impl Spot {
-    fn get(&self) -> Option<Place> {
+    pub(super) fn get(&self) -> Option<Place> {
         self.0.get()
     }
 
+    #[cfg(all(test, target_os = "linux", feature = "canary"))]
+    pub(super) fn put(&self, place: Place) {
+        self.0.set(Some(place));
+    }
+
+    /// Forgotten, until it is laid out again.
+    pub(super) fn forget(&self) {
+        self.0.set(None);
+    }
+
     /// Laid out as it is styled, and drawn empty: keeps where it is laid out, for the part to be drawn there.
-    fn hold(&self) -> Canvas<()> {
+    pub(super) fn hold(&self) -> Canvas<()> {
         let spot = self.0.clone();
         canvas(
             move |bounds, window, _| {
@@ -237,8 +247,8 @@ impl Parts {
     /// Forgets where [`Root`] laid out the parts it does not draw, and what moves in it: run as [`Root`] is drawn
     /// again, which lays out again those it still has.
     pub(super) fn root_drawn(&self) {
-        self.conversation_spot.0.set(None);
-        self.dock_spot.0.set(None);
+        self.conversation_spot.forget();
+        self.dock_spot.forget();
         self.root_motion.clear();
         self.beneath_motion.clear();
         self.popover_motion.clear();
@@ -347,7 +357,9 @@ pub(super) struct RootLayers<'a> {
 
 /// What `part` gives, laid out at its bounds and cut to its mask, over what is drawn before it. It is read as the
 /// element is laid out, once what is drawn before it has laid out where it goes.
-fn drawn_at(part: impl FnOnce() -> Option<(AnyElement, Bounds<Pixels>, Bounds<Pixels>)> + 'static) -> impl IntoElement {
+pub(super) fn drawn_at(
+    part: impl FnOnce() -> Option<(AnyElement, Bounds<Pixels>, Bounds<Pixels>)> + 'static,
+) -> impl IntoElement {
     canvas(
         move |_, window, cx| {
             let (mut part, bounds, mask) = part()?;
@@ -514,6 +526,7 @@ impl Shell {
             })
             .child(parts.over_root.clone())
             .child(parts.dock_over_root())
+            .children(super::trial::plugin_layer(root))
             .child(AnyView::from(parts.overlays.clone()).cached(StyleRefinement::default().absolute().inset_0()))
             .child(parts.over_overlays.clone())
             // Deferred after [`Root`]'s popovers, of the same priority: gpui draws them in the order they were deferred.
@@ -801,8 +814,7 @@ fn draw_conversation(root: &mut Root, window: &mut Window, cx: &mut Context<Root
         .on_mouse_down(MouseButton::Left, cx.listener(Root::press_text))
         .on_mouse_up(MouseButton::Left, cx.listener(Root::release_text))
         .on_mouse_down_out(cx.listener(Root::press_out_of_text))
-        .child(area)
-        .children(super::trial::plugin_bubble(live, window, cx));
+        .child(area);
     // The pages go on under the message box's top corners, which takes the pointer there.
     detail::hit_above(conversation.into_any_element(), detail::under_composer(live))
 }
@@ -1456,7 +1468,7 @@ mod tests {
     }
 
     #[test]
-    fn the_header_pings_a_session_that_works_waits_or_comes_back_and_not_one_at_rest_or_unknown() {
+    fn the_header_pings_a_session_that_works_or_comes_back_and_not_one_that_waits_is_at_rest_or_unknown() {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, 1400., |root| serving(root, idle()));
         let session = |status: &str, hibernation: Option<&str>| {
@@ -1466,7 +1478,8 @@ mod tests {
         };
         for (status, hibernation, pings) in [
             ("busy", None, true),
-            ("waiting", None, true),
+            // Its tab and its row in the sidebar say so (4rtofl/Gasho.Epic#1751).
+            ("waiting", None, false),
             ("idle", Some("resuming"), true),
             ("idle", None, false),
             ("unknown", None, false),
@@ -2774,13 +2787,14 @@ mod tests {
             root.notice = Some("知らせ".into());
             live(root).protocol = Some(ProtocolMismatch::HubTooOld(0));
         });
-        let inset = |cx: &mut VisualTestContext, band: &'static str, text: &'static str| {
+        // The band begins with its icon.
+        let inset = |cx: &mut VisualTestContext, band: &'static str, icon: &'static str| {
             let band = cx.debug_bounds(band).expect("the band is drawn");
-            let text = cx.debug_bounds(text).expect("its text is drawn");
-            text.left() - band.left()
+            let icon = cx.debug_bounds(icon).expect("its icon is drawn");
+            icon.left() - band.left()
         };
-        assert_eq!(inset(cx, "protocol", "protocol-text"), px(16.));
-        assert_eq!(inset(cx, "notice", "notice-text"), px(16.));
+        assert_eq!(inset(cx, "protocol", "protocol-icon"), px(16.));
+        assert_eq!(inset(cx, "notice", "notice-icon"), px(16.));
         let protocol = cx.debug_bounds("protocol").unwrap();
         let notice = cx.debug_bounds("notice").unwrap();
         assert!(
@@ -2791,8 +2805,8 @@ mod tests {
         cx.simulate_resize(size(px(700.), px(900.)));
         root.update(cx, |_, cx| cx.notify());
         cx.run_until_parked();
-        assert_eq!(inset(cx, "protocol", "protocol-text"), px(12.));
-        assert_eq!(inset(cx, "notice", "notice-text"), px(12.));
+        assert_eq!(inset(cx, "protocol", "protocol-icon"), px(12.));
+        assert_eq!(inset(cx, "notice", "notice-icon"), px(12.));
 
         let close = cx.debug_bounds("notice-close").expect("the notice has its ×");
         cx.simulate_click(close.center(), gpui::Modifiers::none());
