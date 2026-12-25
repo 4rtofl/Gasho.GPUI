@@ -28,7 +28,7 @@ use gpui::{
 
 use super::super::anim::HoverColorsExt;
 use super::super::composer::bubble::Said;
-use super::super::detail::{COLUMN, CallShown, FoldPart, UnsentView, fold_text, image_mark, tool_label};
+use super::super::detail::{COLUMN, CallShown, FoldPart, UnsentView, fold_text, image_mark, offline_said, tool_label};
 use super::super::icons::icon;
 use super::super::input::TextInput;
 use super::super::pickers::{self, Pick, Pickers};
@@ -81,6 +81,8 @@ enum Row {
     Sent(usize),
     /// What the session is at.
     State(SessionStatus),
+    /// Its working server is offline: nothing more is read until that connects.
+    Offline,
 }
 
 /// The conversation of a view, as read, and what is sent from its message box.
@@ -100,6 +102,8 @@ pub(in crate::ui) struct Talk {
     asked: Option<Asked>,
     /// The session can be read: its working server is connected and has it.
     online: bool,
+    /// The name of its working server while that is offline, as laid out last.
+    offline: Option<SharedString>,
     items: Rc<[Item]>,
     /// The [`Transcript::revision`] `items` are of.
     items_of: u64,
@@ -133,6 +137,7 @@ impl Talk {
             unsent: None,
             asked: None,
             online: false,
+            offline: None,
             items: Rc::new([]),
             items_of: 0,
             rows: Vec::new(),
@@ -332,8 +337,10 @@ impl Talk {
         (sent, self.said.as_ref().map(|(words, _)| words.clone()))
     }
 
-    /// Lays its rows out for the session at `status`, with `waiting` messages waiting for it, at `now`.
-    fn lay(&mut self, status: SessionStatus, waiting: u32, now: f64) {
+    /// Lays its rows out for the session at `status`, with `waiting` messages waiting for it, at `now`; `offline`: the name
+    /// of its working server while that is.
+    fn lay(&mut self, status: SessionStatus, waiting: u32, offline: Option<SharedString>, now: f64) {
+        self.offline = offline;
         if self.items_of != self.transcript.revision {
             self.items_of = self.transcript.revision;
             self.items = transcript_group::group(&self.transcript.entries).into();
@@ -345,11 +352,14 @@ impl Talk {
             let over = idle && sent.taken.is_some_and(|taken| now - taken > TAKEN);
             !recorded && !over
         });
-        let older = !self.transcript.loaded || self.transcript.start > 0;
+        let unread = !self.transcript.loaded || self.transcript.start > 0;
+        // What is not read waits for the working server, which the last row says.
+        let older = unread && (self.offline.is_none() || self.transcript.error.is_some());
         let rows: Vec<Row> = (older.then_some(Row::Older).into_iter())
             .chain((0..self.items.len()).map(Row::Item))
             .chain((0..self.sent.len()).map(Row::Sent))
             .chain(matches!(status, SessionStatus::Busy | SessionStatus::Waiting).then_some(Row::State(status)))
+            .chain(self.offline.is_some().then_some(Row::Offline))
             .collect();
         let ids: Vec<(u8, u64)> = (rows.iter())
             .map(|row| match row {
@@ -357,6 +367,7 @@ impl Talk {
                 Row::Item(i) => (1, self.transcript.start + self.items[*i].entry() as u64),
                 Row::Sent(i) => (2, self.sent[*i].n),
                 Row::State(_) => (3, 0),
+                Row::Offline => (4, 0),
             })
             .collect();
         if ids != self.ids {
@@ -498,15 +509,16 @@ impl Drawing {
         let Some(live) = self.live(cx) else {
             return div().into_any_element();
         };
-        let session = match talkable(live, &self.talks_with(session)) {
-            Ok((_, session)) => session,
+        let (machine, session) = match talkable(live, &self.talks_with(session)) {
+            Ok(found) => found,
             Err(why) => return self.not_shown(why),
         };
         let mut talk = self.kept.talk.borrow_mut();
         let Some(talk) = talk.as_mut() else {
             return div().into_any_element();
         };
-        talk.lay(shown_status(session), session.pending_inputs, self.now);
+        let offline = (!machine.connected).then(|| machine.name.clone().into());
+        talk.lay(shown_status(session), session.pending_inputs, offline, self.now);
         let tall = self.tall(id);
         if talk.transcript.loaded && talk.rows.is_empty() {
             return filling(framed(), tall)
@@ -563,12 +575,7 @@ impl Drawing {
                         let act = self.act.clone();
                         cx.defer(move |cx| act(Act::ReadOn, cx));
                     }
-                    let words = if talk.online {
-                        "読み込み中…"
-                    } else {
-                        "working server がオフラインです。"
-                    };
-                    note(words).into_any_element()
+                    note("読み込み中…").into_any_element()
                 }
             },
             Row::Item(item) => self.talk_item(id, talk, &talk.items[item], cx),
@@ -596,6 +603,7 @@ impl Drawing {
                     }))
                     .into_any_element()
             }
+            Row::Offline => note(offline_said(talk.offline.as_deref().unwrap_or_default())).into_any_element(),
         };
         let drawn = in_column(div().child(drawn)).debug_selector(move || format!("talk-row-{i}"));
         div()
@@ -898,8 +906,10 @@ impl Drawing {
         let act = usable.then_some(move || if stops { Act::Interrupt } else { Act::Send });
         let button = self.keyed(button, ("send", id), super::BUTTON_KEYS, act, cx);
         let stop = self.kept.stops.stop(field_stop(self.tree.state_key(id)), cx);
+        // The conversation beside it says it, where there is one.
+        let said_beside = self.tree.talk().is_some_and(|talk| talk.transcript.is_some());
         let line = match (machine.connected, session.pending_inputs) {
-            (false, _) => Some(note("working server がオフラインです。")),
+            (false, _) => (!said_beside).then(|| note("working server がオフラインです。")),
             (true, 0) => pickers.as_ref().and_then(|pickers| pickers.note.clone()).map(note),
             (true, waiting) => Some(note(format!("送信待ち {waiting} 件。作業が終わったら順に送ります。"))),
         };
@@ -1122,7 +1132,7 @@ mod tests {
         talk.take(&page(0, 1, 1), true);
         let n = talk.send("進めて".into(), 0.);
         let sent = |talk: &mut Talk, now: f64| {
-            talk.lay(SessionStatus::Idle, 0, now);
+            talk.lay(SessionStatus::Idle, 0, None, now);
             talk.rows.iter().filter(|row| matches!(row, Row::Sent(_))).count()
         };
         assert_eq!(sent(&mut talk, 0.), 1);

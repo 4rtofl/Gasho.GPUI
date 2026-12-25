@@ -990,7 +990,7 @@ pub(super) fn offline(live: &Live) -> Option<&str> {
 }
 
 /// What the conversation says of its working server, `name`, being offline.
-fn offline_said(name: &str) -> String {
+pub(super) fn offline_said(name: &str) -> String {
     format!("working server「{name}」がオフラインです。つながったら、続きを読み込みます。")
 }
 
