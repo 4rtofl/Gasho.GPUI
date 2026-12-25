@@ -5624,11 +5624,21 @@ mod content_tests {
         assert!(ids[0].starts_with("play-"), "{ids:?}");
         assert_eq!(ids[1], "over-the-images");
 
+        let picks = root.read_with(cx, |root, _| root.detail_ref().unwrap().text_picks.clone());
+        let heading = "撮って";
+        let [from, to] = [0, heading.len()].map(|at| picks.place_in(heading, at).expect("the page's heading"));
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        assert_eq!(picks.text().as_deref(), Some(heading));
+
         let pill = cx
             .debug_bounds("page-latest")
             .expect("the way to the latest page")
             .center();
-        cx.simulate_click(pill, Modifiers::none());
+        cx.simulate_mouse_down(pill, MouseButton::Left, Modifiers::none());
+        assert_eq!(picks.text(), None, "a press lets go of the text picked on the page");
+        cx.simulate_mouse_up(pill, MouseButton::Left, Modifiers::none());
         cx.run_until_parked();
         assert!(cx.debug_bounds("page-latest").is_none());
     }

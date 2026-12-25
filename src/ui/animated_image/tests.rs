@@ -11,7 +11,9 @@ use std::time::Duration;
 
 use gasho_gpui::attachment::base64_encode;
 use gasho_gpui::file_text::decode_base64;
-use gpui::{Entity, Image, ImageFormat, Modifiers, RenderImage, TestAppContext, VisualTestContext, point, px, size};
+use gpui::{
+    Entity, Image, ImageFormat, Modifiers, RenderImage, TestAppContext, VisualTestContext, point, px, rgba, size,
+};
 use serde_json::{Value, json};
 
 use super::super::anim::set_motion_reduced;
@@ -28,6 +30,9 @@ use super::Playback;
 const WEBP: &str = "UklGRroAAABXRUJQVlA4WAoAAAACAAAAJwAAHQAAQU5JTQYAAAAAAAAAAABBTk1GKgAAAAAAAAAAACcAAB0AAGQAAAJWUDhMEQAAAC8nQAcAB1CUIhel/4GI6H8AAEFOTUYqAAAAAAAAAAAAJwAAHQAAyAAAAFZQOEwRAAAALydABwAHUNCilKf/gYjofwAAQU5NRioAAAAAAAAAAAAnAAAdAAAsAQAAVlA4TBEAAAAvJ0AHAAdQqMoUuf+BiOh/AAA=";
 /// One of the same size with one frame, which does not move.
 const STILL_WEBP: &str = "UklGRh4AAABXRUJQVlA4TBEAAAAvJ0AHAAdQlCIXpf+BiOh/AAA=";
+/// A GIF of 4 × 3 in red, blue, green and see-through, its first pixels red and blue. Its first frame is whole, and the
+/// three after it are of a part of it, each after another way of clearing the one before.
+const COLORS: &str = "R0lGODlhBAADAIEAAP8AAAAA/wD/AAAAACH5BAUKAAMALAAAAAAEAAMAAAIIRCgwIkKBWQEAIfkECRQAAwAsAQABAAIAAgAAAgPUGBQAIfkEDB4AAwAsAAAAAAIAAQAAAgJMCgAh+QQEAAADACwDAAIAAQABAAACAlQBADs=";
 
 type Sent = (&'static str, ImageFormat, Vec<u8>);
 
@@ -365,7 +370,8 @@ fn an_image_of_one_frame_has_no_buttons() {
         let path = sent.0;
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, true, vec![sent]);
-        assert!(cx.debug_bounds("sent-slot").is_some(), "{path} is drawn");
+        let shown = image(&root, cx, path);
+        assert_eq!(frames_drawn(cx, &shown), [0], "{path} is drawn");
         assert!(cx.debug_bounds("sent-play").is_none(), "{path}");
         open_viewer(&root, cx, &[path]);
         assert!(cx.debug_bounds("viewer-picture").is_some(), "{path} is drawn");
@@ -714,15 +720,61 @@ fn an_image_of_the_panel_read_again_stays_where_it_was_stopped() {
     assert!(says(cx, "1 / 4"), "another");
 }
 
-// Each frame draws the panel again: the squares behind the image are one quad, not one each.
+// Each frame draws the panel again: the squares behind the image are one quad, not one each. gpui leaves out the first
+// square of such a quad: it is one square to the left of the box, which cuts it, for the box's first to be painted.
 #[test]
 fn the_squares_behind_an_image_of_the_panel_are_painted_at_once() {
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app, false, Vec::new());
     read_in_panel(&root, cx, &gif(&[10, 20, 30]));
     assert!(says(cx, "1 / 3"));
-    let quads = cx.update(|window, _| window.painted_quads().len());
-    assert!(quads < 1000, "{quads}");
+    let squares: Vec<_> = cx.update(|window, _| {
+        let scale = window.scale_factor();
+        let ground = gpui::checkerboard(rgba(0xffffff0d), 8. * scale);
+        (window.painted_quads().into_iter())
+            .filter(|quad| quad.background == ground)
+            .map(|quad| quad.bounds.map(|at| px(at.0 / scale)))
+            .collect()
+    });
+    let [squares] = squares[..] else { panic!("{squares:?}") };
+    // Within its border of 1px.
+    let picture = cx.debug_bounds("panel-picture").expect("the image's box");
+    for (side, apart) in [
+        ("left", squares.left() + px(8.) - picture.left()),
+        ("top", squares.top() - picture.top()),
+        ("right", picture.right() - squares.right()),
+        ("bottom", picture.bottom() - squares.bottom()),
+    ] {
+        assert!(apart >= px(0.) && apart <= px(2.), "{side}: {squares:?} in {picture:?}");
+    }
+}
+
+// The room for an image is the same before its buttons are drawn under it as after: the first frame shown is no larger
+// than the ones that follow.
+#[test]
+fn an_image_the_viewer_goes_to_has_the_room_its_buttons_leave_from_the_first() {
+    let mut app = TestAppContext::single();
+    let [gif, _] = moving();
+    let still = (
+        "/repo/still.webp",
+        ImageFormat::Webp,
+        decode_base64(STILL_WEBP).expect("the WebP's bytes"),
+    );
+    let paths = [still.0, gif.0];
+    let (root, cx) = window(&mut app, true, vec![still, gif]);
+    let room = |cx: &mut VisualTestContext| {
+        root.read_with(cx, |root, _| {
+            let viewer = root.detail_ref().and_then(|detail| detail.viewer.as_ref());
+            viewer.expect("the viewer is open").stage.expect("it is measured")
+        })
+    };
+    open_viewer(&root, cx, &paths);
+    assert!(cx.debug_bounds("frame-toggle").is_none());
+    let before = room(cx);
+    cx.simulate_keystrokes("right");
+    redraw(&root, cx);
+    assert!(says(cx, "1 / 3"));
+    assert_eq!(room(cx), before);
 }
 
 /// The conversation of [`window`], with 60 paragraphs before the images sent and after them; or, where `paged`, in one
@@ -843,6 +895,24 @@ fn an_image_played_is_not_kept_once_the_conversation_is_left() {
     assert!(shown.upgrade().is_none());
 }
 
+// A GIF is read apart from gpui, for one gone wrong: a whole one comes out as gpui reads it.
+#[test]
+fn a_whole_gif_is_read_as_gpui_reads_it() {
+    let mut app = TestAppContext::single();
+    let bytes = decode_base64(COLORS).expect("the GIF's bytes");
+    let by_gpui = decoded(ImageFormat::Gif, bytes.clone(), &mut app);
+    let read = super::super::read_gif(bytes).expect("a GIF");
+    assert_eq!((read.frame_count(), by_gpui.frame_count()), (4, 4));
+    for frame in 0..4 {
+        assert_eq!(read.size(frame), by_gpui.size(frame), "{frame}");
+        assert_eq!(read.as_bytes(frame), by_gpui.as_bytes(frame), "{frame}");
+        assert_eq!(read.delay(frame), by_gpui.delay(frame), "{frame}");
+    }
+    // Red and blue, in the order gpui draws them from: BGRA.
+    let first = read.as_bytes(0).expect("its pixels");
+    assert_eq!(first[..8], [0, 0, 0xff, 0xff, 0xff, 0, 0, 0xff]);
+}
+
 // gpui reads on for ever in a GIF that does not say where it ends, or that goes wrong between two frames or in one.
 #[test]
 fn a_gif_cut_short_or_gone_wrong_shows_the_frames_whole_in_it() {
@@ -857,6 +927,10 @@ fn a_gif_cut_short_or_gone_wrong_shows_the_frames_whole_in_it() {
     };
     let mut vast = whole.clone();
     vast[6..10].fill(0xff);
+    let mut flat = whole.clone();
+    flat[6..10].fill(0);
+    // Its second frame's codes start and end, with no pixel between them.
+    let missing = [&whole[..at(1) + 18], &[2, 1, 0x2c, 0], &whole[at(2)..]].concat();
     for (bytes, frames, how) in [
         (whole.clone(), Some(3), "whole"),
         (whole[..at(3)].to_vec(), Some(3), "with no end"),
@@ -865,7 +939,9 @@ fn a_gif_cut_short_or_gone_wrong_shows_the_frames_whole_in_it() {
         (with(at(1) + 1, 0x99), Some(1), "with an extension of no known kind"),
         (with(at(2) + 18, 0), Some(2), "with a frame whose codes have no size"),
         (with(at(1) + 20, 0x3c), Some(1), "with a frame of a code there is not"),
+        (missing, Some(2), "with no pixel in its second frame"),
         (vast, None, "of more than the memory there is"),
+        (flat, None, "of no size"),
         (whole[..at(0) + 4].to_vec(), None, "cut in its first frame"),
         (whole[..at(0)].to_vec(), None, "of no frame"),
         (whole[..8].to_vec(), None, "cut in its head"),
