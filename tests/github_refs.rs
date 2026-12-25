@@ -729,7 +729,7 @@ fn a_card_is_its_skeleton_until_answered_and_says_when_none_is_found_or_github_c
         failed(GitHubRefsError::GhAuth),
         Card::Failed {
             title: "GitHub から取れませんでした".into(),
-            why: Some("この機械の gh がログインしていません。端末で gh auth login を流すと出ます。".into()),
+            why: Some("この機械の gh がログインしていません。ターミナルで gh auth login を流すと出ます。".into()),
         }
     );
     assert_eq!(

@@ -658,7 +658,7 @@ pub fn card(key: &GitHubRefKey, kept: Option<&Kept>, offset: i64) -> Card {
             title: "GitHub から取れませんでした".into(),
             why: match error {
                 GitHubRefsError::GhAuth => {
-                    Some("この機械の gh がログインしていません。端末で gh auth login を流すと出ます。".into())
+                    Some("この機械の gh がログインしていません。ターミナルで gh auth login を流すと出ます。".into())
                 }
                 GitHubRefsError::RateLimit => Some("API の上限に当たりました。しばらくすると出ます。".into()),
                 GitHubRefsError::GhMissing => Some("この機械に gh が入っていません。".into()),

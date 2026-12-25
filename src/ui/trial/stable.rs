@@ -30,7 +30,7 @@ pub(in crate::ui) fn plus_items(_live: &Live) -> Vec<PlusItem> {
 }
 
 /// No message is kept to send later (scheduled-messages): nothing over the box.
-pub(in crate::ui) fn scheduled_over_box(_: &MachineInfo, _: &SessionInfo, _: &Detail, _carded: bool) -> bool {
+pub(in crate::ui) fn scheduled_over_box(_: &MachineInfo, _: &SessionInfo, _: &Detail) -> bool {
     false
 }
 
@@ -38,7 +38,6 @@ pub(in crate::ui) fn scheduled_messages(
     _: &MachineInfo,
     _: &SessionInfo,
     _: &Detail,
-    _carded: bool,
     _: &Context<Root>,
 ) -> Option<AnyElement> {
     None
@@ -62,6 +61,11 @@ pub(in crate::ui) fn take_keys<E: InteractiveElement>(shell: E, _: &Entity<Root>
 
 /// The message written is sent at once.
 pub(in crate::ui) fn sends_later(_: &Detail) -> bool {
+    false
+}
+
+/// The message box does no command itself (no slash-commands): each is sent, and gasho-daemon refuses it or not.
+pub(in crate::ui) fn take_command(_: &mut Root, _: &mut Window, _: &mut Context<Root>) -> bool {
     false
 }
 
