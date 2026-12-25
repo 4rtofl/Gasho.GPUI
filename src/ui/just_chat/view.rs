@@ -78,7 +78,7 @@ pub(in crate::ui) fn render(root: &Root, live: &Live, window_width: f32, cx: &Co
         && let Err(why) = installed_builtin(plugins, JUST_CHAT.id(), JUST_CHAT.api())
     {
         let name = plugins.iter().find(|info| info.id == JUST_CHAT.id());
-        return stopped(name.map_or("Just Chat", PluginInfo::name), why, &state.stops, cx);
+        return stopped_page(name.map_or("Just Chat", PluginInfo::name), why, &state.stops, cx);
     }
     let online = state.snapshot && matches!(live.link, Link::Online);
     let narrow = sidebar::is_narrow(window_width);
@@ -137,7 +137,7 @@ pub(in crate::ui) fn render(root: &Root, live: &Live, window_width: f32, cx: &Co
 /// The Chat while its plugin does not run, `why`, as gasho-web's `Still` in the place of a plugin's page that is not
 /// there: without the list, which would say that there are no chats, and what starts one. They are there again once it
 /// runs.
-fn stopped(name: &str, why: &str, stops: &Stops, cx: &Context<Root>) -> AnyElement {
+fn stopped_page(name: &str, why: &str, stops: &Stops, cx: &Context<Root>) -> AnyElement {
     let plugins = div()
         .id("chat-plugins")
         .debug_selector(|| "chat-plugins".into())
