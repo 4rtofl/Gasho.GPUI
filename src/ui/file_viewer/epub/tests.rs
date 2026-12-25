@@ -355,6 +355,10 @@ fn the_text_is_put_together_as_a_browser_does() {
             "<p><ruby>食<rt>た</rt>べる</ruby><ruby><rb>漢</rb><rt>かん</rt><rb>字</rb><rt>じ</rt></ruby></p>",
             vec![p("食（た）べる漢字（かんじ）")],
         ),
+        (
+            "<p><ruby>漢字<rt>かんじ</rt> </ruby>の</p>",
+            vec![p("漢字（かんじ）の")],
+        ),
         ("<p>x<sup>2</sup> H<sub>2</sub>O <sup>*</sup></p>", vec![p("x² H₂O *")]),
         // Not read as one with what it is after: 10a+b, eT.
         (
@@ -377,6 +381,12 @@ fn the_text_is_put_together_as_a_browser_does() {
                 aria-hidden="true">z</span></span></p>"#,
             vec![p("y, z")],
         ),
+        // And as MathJax does.
+        (
+            r#"<p>a <mjx-container jax="SVG"><svg width="9" height="9"><path d="M0 0H9V9Z"/></svg><mjx-assistive-mml>
+                <math><mi>x</mi></math></mjx-assistive-mml></mjx-container> b</p>"#,
+            vec![p("a x b")],
+        ),
         (
             "<p>1<sup>ère</sup> A<sup>TM</sup> b<sup>注</sup> c<sup>[1,2]</sup></p>",
             vec![p("1ère ATM b注 c[¹,²]")],
@@ -393,6 +403,11 @@ fn the_text_is_put_together_as_a_browser_does() {
             r##"<p>1990<span class="Superscript"><a class="_idFootnoteLink _idGenColorInherit" href="#n">1</a></span>
                 1991<a class="_idEndnoteLink" href="#n">2</a></p>"##,
             vec![p("1990¹ 1991²")],
+        ),
+        // The type of what a link leads to is none of the book's own.
+        (
+            r##"<p>1990<a type="text/html" epub:type="noteref" href="#n">1</a></p>"##,
+            vec![p("1990¹")],
         ),
         // The words that a note is of are no number of it.
         (
@@ -430,6 +445,14 @@ fn the_text_is_put_together_as_a_browser_does() {
             vec![Block::CodeBlock {
                 lang: "text".into(),
                 code: "a\n  b".into(),
+                open: None,
+            }],
+        ),
+        (
+            "<pre>a\rb\r\nc</pre>",
+            vec![Block::CodeBlock {
+                lang: "text".into(),
+                code: "a\nb\nc".into(),
                 open: None,
             }],
         ),
@@ -472,6 +495,24 @@ fn only_a_link_out_of_the_book_is_a_link() {
     assert_eq!(
         blocks(r#"<p><a href="https://example.com/" epub:type="noteref">1865</a></p>"#),
         [Block::Paragraph(vec![link])]
+    );
+    // One above the line, as pandoc writes `^[1](https://example.com/)^`.
+    let link = Inline::Link {
+        label: text("¹"),
+        url: "https://example.com/".into(),
+    };
+    assert_eq!(
+        blocks(
+            r##"<p>a<sup><a href="https://example.com/">1</a></sup> b<sup>[<a href="https://example.com/">1</a>,<a
+                href="#n">2</a>]</sup></p>"##
+        ),
+        [Block::Paragraph(vec![
+            Inline::Text("a".into()),
+            link.clone(),
+            Inline::Text(" b[".into()),
+            link,
+            Inline::Text(",²]".into()),
+        ])]
     );
 }
 
@@ -537,6 +578,15 @@ fn the_cells_of_a_table_are_under_their_columns() {
             aligns: vec![None; 3],
             head: row(["a", "", "b"]),
             rows: vec![row(["1", "2", "3"]), row(["", "4", ""])],
+        })]
+    );
+    // Some say that a cell is over more columns than there are.
+    assert_eq!(
+        blocks(r#"<table><tr><td colspan="10">a</td></tr><tr><td>1</td><td>2</td><td>3</td></tr></table>"#),
+        [Block::Table(Table {
+            aligns: vec![None; 3],
+            head: row(["a", "", ""]),
+            rows: vec![row(["1", "2", "3"])],
         })]
     );
     // One that only lays the page out.
@@ -827,6 +877,11 @@ fn the_items_of_a_list_have_the_numbers_the_book_gives_them() {
         blocks(r#"<ol><li>a</li><li value="5">b</li><li value="9">c</li></ol>"#),
         [from(1, "a"), from(5, "b"), from(9, "c")]
     );
+    // Those of the app only go up.
+    assert_eq!(
+        blocks(r#"<ol reversed=""><li>a</li><li>b</li><li value="9">c</li><li>d</li></ol>"#),
+        [from(4, "a"), from(3, "b"), from(9, "c"), from(8, "d")]
+    );
     // The app's lists have no letters, which the text around them may speak of.
     let lettered = |start: u32, items: &[[&str; 2]]| {
         let item = |words: &[&str; 2]| ListItem {
@@ -847,6 +902,10 @@ fn the_items_of_a_list_have_the_numbers_the_book_gives_them() {
             p("a"),
             lettered(4, &[["iv. ", "z"]])
         ]
+    );
+    assert_eq!(
+        blocks(r#"<ol epub:type="list" type="a"><li>x</li></ol>"#),
+        [lettered(1, &[["a. ", "x"]])]
     );
     // One that is hidden is none, and has no number.
     assert_eq!(

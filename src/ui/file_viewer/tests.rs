@@ -2195,7 +2195,7 @@ mod window {
             f32::from(part.top())
         };
         tab_until(&root, cx, |at| at.starts_with(&first));
-        wheel(&root, cx, 400.);
+        wheel(&root, cx, 300.);
         let before = top(cx);
         palette_over(&root, cx);
         assert!(at(&root, cx).starts_with(&first));
@@ -2363,6 +2363,42 @@ mod window {
         let before = entry(cx).expect("it is in view");
         press(cx, "down");
         assert!(entry(cx).is_none_or(|top| top < before), "{before:?}");
+    }
+
+    // As a browser has them: the first row, which is drawn as the heading, may be as long as the others, and a cell have
+    // lines of its own.
+    #[test]
+    fn the_columns_of_a_table_are_as_wide_as_their_lines_have_room() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, || {
+            let link = |label: &str| format!(r#"<a href="https://example.com/">{label}</a>"#);
+            let table = |first: &str, second: &str| {
+                let row = format!("<tr><td>{first}</td><td>{second}</td></tr>");
+                format!("<table>{row}{row}</table>")
+            };
+            let long = format!("{}{}", "段落".repeat(100), link("端"));
+            let (short, lines) = (link("短い言葉を並べる"), "ここは一つの行です<br/>".repeat(40));
+            let chapter = [table("注意", &long), table(&short, &lines)].concat();
+            book_of([&chapter, "<p>b</p>", "<p>c</p>"], &[])
+        });
+        let mut link = |part: usize| {
+            let start = format!("viewer:file-viewer-book-0-{part}-");
+            tab_until(&root, cx, |at| at.starts_with(&start));
+            redraw(&root, cx);
+            cx.update(|window, cx| {
+                let stops = &root.read(cx).detail_ref().unwrap().viewer_stops;
+                let stop = stops.focused_stop(window).expect("the link has the keys");
+                (
+                    stop.bounds(),
+                    stop.within.as_ref().expect("the chapter scrolls").bounds(),
+                )
+            })
+        };
+        let (at_the_end, view) = link(0);
+        assert!(at_the_end.right() <= view.right(), "{at_the_end:?} in {view:?}");
+        let (short, _) = link(1);
+        assert!(short.size.height < px(30.), "{short:?} is on a line");
     }
 
     // Its headings turn out higher than told, and its end further down than the bar has it.
