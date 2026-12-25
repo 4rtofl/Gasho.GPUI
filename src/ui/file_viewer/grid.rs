@@ -148,6 +148,8 @@ struct Drawn {
     view: Cell<Option<View>>,
     /// Where the cells of the table's rows in view are in them.
     spans: RefCell<HashMap<usize, Rc<[Span]>>>,
+    /// Where the text of the cell picked is, by the row of the table and the column it is in.
+    picked: RefCell<Option<((usize, usize), Span)>>,
     /// How much further it was asked to scroll down than it did: so far down that f32 tells no single pixels, a slow
     /// scroll would not move it at all.
     left: Cell<f64>,
@@ -210,7 +212,14 @@ impl TablePane {
     /// The text of that cell, which Ctrl+C (⌘C) copies wherever in the Viewer the focus is.
     pub(super) fn picked_text(&self) -> &str {
         let picked = self.picked();
-        self.table.cell(self.rows.at(picked.top), picked.left).text
+        let at = (self.rows.at(picked.top), picked.left);
+        let mut kept = self.drawn.picked.borrow_mut();
+        // Finding it goes through all the texts before it, which may be as long as the file.
+        let (_, span) = match kept.take() {
+            Some(known) if known.0 == at => kept.insert(known),
+            _ => kept.insert((at, self.table.span(at.0, at.1))),
+        };
+        self.table.at(at.0, span).text
     }
 
     /// Picks the cell at `position` of the window.
@@ -247,12 +256,10 @@ impl TablePane {
         most > px(0.)
     }
 
-    /// Picks the cell `key` goes to from the one picked, and scrolls it into view: false for a key that goes to none.
+    /// Picks the cell `key` goes to from the one picked: false for a key that goes to none.
     fn go(&mut self, key: &str) -> bool {
-        let bounds = self.scroll.bounds();
-        let view = bounds.size;
         // One row fewer than there is room for, to go on reading from.
-        let page = ((f32::from(view.height) / ROW_HEIGHT) as usize)
+        let page = ((f32::from(self.scroll.bounds().size.height) / ROW_HEIGHT) as usize)
             .saturating_sub(3)
             .max(1);
         let (from, (row, column)) = (self.picked(), self.picked);
@@ -272,7 +279,13 @@ impl TablePane {
             row.min(self.places.rows.saturating_sub(1)),
             column.min(columns.saturating_sub(1)),
         ));
-        let cell = self.picked();
+        true
+    }
+
+    /// Scrolls to the row of the cell picked.
+    fn show_row(&self) {
+        let (cell, bounds) = (self.picked(), self.scroll.bounds());
+        let view = bounds.size;
         let down = |row: usize| row as f64 * f64::from(ROW_HEIGHT);
         let top = nearest(
             -f64::from(self.scroll.offset().y),
@@ -281,14 +294,11 @@ impl TablePane {
         );
         self.scroll.set_offset(point(self.scroll.offset().x, px(-top as f32)));
         self.drawn.left.set(0.);
-        self.show_column();
         // A low window has no room for the whole table in the file panel, which then scrolls too.
-        let row = point(
-            bounds.left(),
-            bounds.top() + px(ROW_HEIGHT + (down(cell.top) - top) as f32),
-        );
-        reveal(Bounds::new(row, size(view.width, px(ROW_HEIGHT))), &self.keys.within);
-        true
+        // From above the row, where the names of the columns are drawn over the one before it.
+        let above = point(bounds.left(), bounds.top() + px((down(cell.top) - top) as f32));
+        let shown = Bounds::new(above, size(view.width, px(2. * ROW_HEIGHT)));
+        reveal(shown, &self.keys.within);
     }
 
     /// Scrolls sideways to the column of the cell picked.
@@ -332,19 +342,23 @@ impl TablePane {
 
     /// Shows the rows of `table` in `order`, or as they are in the file, with the cell picked where its row is now.
     fn show(&mut self, table: Arc<Table>, order: Option<Vec<usize>>, from_top: bool, cx: &mut Context<Self>) {
-        let picked = self.rows.at(self.picked.0);
+        let before = (self.rows.at(self.picked.0), self.picked.1);
         if !Arc::ptr_eq(&table, &self.table) {
             self.places = Rc::new(Places::new(&table));
             self.drawn.spans.borrow_mut().clear();
+            *self.drawn.picked.borrow_mut() = None;
             self.rows = Rows::of(&table);
             self.table = table;
         }
         self.rows.order = order.map(Rc::from);
-        let row = self.rows.place(picked).unwrap_or(self.picked.0);
+        let row = self.rows.place(before.0).unwrap_or(self.picked.0);
         self.picked = (
             row.min(self.places.rows.saturating_sub(1)),
             self.picked.1.min(self.places.lefts.len().saturating_sub(2)),
         );
+        if (self.rows.at(self.picked.0), self.picked.1) != before {
+            self.text_scroll.set_offset(Point::default());
+        }
         if from_top {
             self.scroll.set_offset(point(self.scroll.offset().x, px(0.)));
             self.drawn.left.set(0.);
@@ -366,7 +380,10 @@ impl TablePane {
             if !self.go(key) {
                 return false;
             }
+            self.show_column();
+            // Along the names, the rows in view stay.
             if !along {
+                self.show_row();
                 window.focus(&self.keys.table(cx).focus, cx);
             }
         }

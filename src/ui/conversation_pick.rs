@@ -1094,7 +1094,7 @@ impl Root {
             };
             (detail.card_picks).press(event.position, event.modifiers.shift, clicks);
         }
-        if self.terminal_focused(window) {
+        if self.terminal_focused(window) || super::trial::file_text_focused(self, window) {
             window.focus(&self.focus, cx);
         }
         cx.notify();

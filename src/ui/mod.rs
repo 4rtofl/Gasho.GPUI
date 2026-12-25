@@ -5439,8 +5439,8 @@ impl Root {
 
     /// A press in the conversation starts picking its text there (a word with two clicks, a paragraph with three), or
     /// with Shift, moves the pick's end there. The terminal gives up the focus to the window, as to a page's text
-    /// pressed, for Ctrl+C to copy what is picked and not to interrupt; what else has it keeps it, as what is pressed
-    /// may have just taken it (a field, a link).
+    /// pressed, for Ctrl+C to copy what is picked and not to interrupt, and a table in the file panel, for it not to
+    /// copy its cell; what else has it keeps it, as what is pressed may have just taken it (a field, a link).
     fn press_text(&mut self, event: &gpui::MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if trial::press_beside_plugin_views(self, event.click_count, cx) {
             return;
@@ -5454,7 +5454,7 @@ impl Root {
         {
             self.parts.picked.update(cx, |_, cx| cx.notify());
         }
-        if self.terminal_focused(window) {
+        if self.terminal_focused(window) || trial::file_text_focused(self, window) {
             window.focus(&self.focus, cx);
         }
     }
@@ -5495,6 +5495,9 @@ impl Root {
         }
         let picked = if self.detail_ref().is_some_and(trial::viewing_file) {
             trial::picked_of_viewed_file(self, cx)
+        } else if trial::file_text_focused(self, window) {
+            // The table in the file panel copies the cell picked in it.
+            None
         } else {
             self.picked_text()
         };
