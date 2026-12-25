@@ -552,8 +552,16 @@ impl Root {
 
     pub(super) fn plugin_errand(&mut self, view: &Entity<PluginView>, errand: Errand, cx: &mut Context<Self>) {
         match errand {
-            Errand::OpenSession(of) => self.open_session(&of.machine, &of.session_id, cx),
-            Errand::OpenWorktree(key) => self.open_worktree(&key, cx),
+            Errand::OpenSession(of) => self.open_asked_session(&of, cx),
+            Errand::OpenWorktree(key) => {
+                // One gone since its row was drawn does not open.
+                let there = (self.live_mut())
+                    .is_some_and(|live| live.machines.list.worktrees().iter().any(|entry| entry.key == key));
+                if there {
+                    self.open_worktree(&key, cx);
+                    self.leave_plugin_detail(cx);
+                }
+            }
             Errand::Read(ask) => {
                 if self.live_mut().is_none_or(|live| live.send(&ask).is_err()) {
                     view.read(cx).lose_talk();

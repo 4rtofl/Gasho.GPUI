@@ -99,7 +99,7 @@ impl Root {
                 params: named(params),
             },
             Target::Session(session) => {
-                self.open_session(&session.machine, &session.session_id, cx);
+                self.open_asked_session(session, cx);
                 return;
             }
             Target::Url(_) => {
@@ -121,6 +121,7 @@ impl Root {
             self.open_target(from, to, cx);
             return;
         }
+        self.leave_plugin_detail(cx);
         if let SidePanel::Plugin(_) = self.panel {
             self.keys_to_plugin_panel();
         }

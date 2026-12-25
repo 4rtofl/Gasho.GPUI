@@ -180,7 +180,6 @@ impl Root {
                 continue;
             };
             let moves = action.moves();
-            let to_gasho = matches!(action, ScreenAction::OpenGasho(_));
             match action {
                 ScreenAction::Keep { name, value } => {
                     kept |= self.plugin_keeps(&from.plugin, &name, value.as_deref());
@@ -197,9 +196,6 @@ impl Root {
                     let before = self.here();
                     self.do_on_screen(&from, std::slice::from_ref(asked), cx);
                     if let Some(before) = before {
-                        if moves == Moves::Page && before.detail.is_some() && !to_gasho {
-                            self.leave_plugin_detail(cx);
-                        }
                         self.went_with(instance, &before);
                     }
                 }
@@ -211,8 +207,9 @@ impl Root {
         kept
     }
 
-    /// Asked for in the detail of a plugin, over the screen: it goes, for what opened under it.
-    fn leave_plugin_detail(&mut self, cx: &mut Context<Self>) {
+    /// A view asked for what opened: the detail of a plugin that it asked in, over the screen, goes. Not where nothing
+    /// opened, as for a view that the plugin does not have.
+    pub(super) fn leave_plugin_detail(&mut self, cx: &mut Context<Self>) {
         let live = self.live_mut();
         let detail = live.and_then(|live| live.dialog.take_if(|dialog| detail_in(dialog).is_some()));
         if detail.is_some() {

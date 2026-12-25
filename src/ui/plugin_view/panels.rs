@@ -442,6 +442,7 @@ impl Root {
         if !replace {
             self.passed(left);
         }
+        self.leave_plugin_detail(cx);
     }
 
     /// `close-panel` of a view of a session: the panel of its plugin beside that session.
@@ -464,6 +465,7 @@ impl Root {
                 view: at,
             };
             self.go(tab, cx);
+            self.leave_plugin_detail(cx);
         } else {
             self.plugin_toast(NO_VIEW.into(), cx);
         }
