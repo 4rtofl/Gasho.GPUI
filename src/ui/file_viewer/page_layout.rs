@@ -520,6 +520,46 @@ mod tests {
         assert_eq!(of_use(&drawn), [true, false, false, true, true, true]);
     }
 
+    // It is there once the pages are zoomed out again, or scrolled.
+    #[test]
+    fn what_was_drawn_for_another_zoom_is_kept_where_the_page_is_not_all_drawn_again() {
+        let sheets = Sheets::new(vec![A4]);
+        let layout = at(&sheets, 4.);
+        let parts = |margin: f32| layout.parts(Spot::default(), margin, 1.);
+        let of_use = |drawn: &[Part]| layout.of_use(drawn, &parts(0.5), Spot::default(), 10., 1.);
+        let [near] = parts(0.5)[..] else {
+            panic!("{:?}", parts(0.5));
+        };
+        let first = whole(&sheets, 0, 1.);
+        assert_eq!(of_use(&[first, near]), [true, true]);
+        // Not what it shows as well.
+        let corner = Part {
+            width: 800,
+            height: 800,
+            ..whole(&sheets, 0, 2.)
+        };
+        assert_eq!(of_use(&[first, corner, near]), [true, false, true]);
+        let mut all = vec![first];
+        all.extend(parts(10.));
+        assert_eq!(of_use(&all), [false, true, true, true, true]);
+        // One of a page too far away to be drawn again yet.
+        assert_eq!(layout.of_use(&[first], &[], Spot::default(), 1., 1.), [true]);
+    }
+
+    #[test]
+    fn the_widest_page_there_can_be_is_as_wide_as_the_box() {
+        let sheets = Sheets::new(vec![PageSize {
+            width: 100_000.,
+            height: 100.,
+        }]);
+        let layout = Layout {
+            width: 720.,
+            ..at(&sheets, sheets.zoom_to_width(720.))
+        };
+        assert_eq!(layout.overflows(), (false, false));
+        assert!(sheets.zoom_to_width(1.) > 0.);
+    }
+
     #[test]
     fn what_covers_leave_of_an_area_is_all_that_is_beside_them() {
         let rect = |[x, y, width, height]: [f32; 4]| Rect { x, y, width, height };
