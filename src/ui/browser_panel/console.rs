@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use gasho_gpui::browser::Request;
 use gasho_gpui::browser::console::{Entry, Level, Read, text};
-use gpui::{AnyElement, Context, FontWeight, ScrollHandle, Task, div, prelude::*, px};
+use gpui::{AnyElement, Context, Div, FontWeight, ScrollHandle, Task, div, prelude::*, px};
 
 use super::super::Root;
 use super::super::anim::HoverColorsExt;
@@ -209,29 +209,29 @@ pub(super) fn console_button(root: &Root, has_page: bool, cx: &Context<Root>) ->
             }),
         )
         .when(errors > 0, |b| {
-            b.child(
-                div()
-                    .debug_selector(|| "browser-console-count".into())
-                    .absolute()
-                    .top(px(1.))
-                    .right_0()
-                    .min_w(px(14.))
-                    .h(px(14.))
-                    .px(px(3.))
-                    .flex()
-                    .justify_center()
-                    .rounded(px(9.))
-                    .bg(rgb(RED_400))
-                    .text_color(rgb(0x0a0a0a))
-                    .text_size(px(10.))
-                    .line_height(px(14.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(if errors > 99 {
-                        "99+".to_owned()
-                    } else {
-                        errors.to_string()
-                    }),
-            )
+            b.child(error_count(errors).absolute().top(px(1.)).right_0())
+        })
+}
+
+/// How many `errors` there are, over the button.
+pub(super) fn error_count(errors: u32) -> Div {
+    div()
+        .debug_selector(|| "browser-console-count".into())
+        .min_w(px(14.))
+        .h(px(14.))
+        .px(px(3.))
+        .flex()
+        .justify_center()
+        .rounded(px(9.))
+        .bg(DESTRUCTIVE())
+        .text_color(BACKGROUND())
+        .text_size(px(10.))
+        .line_height(px(14.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(if errors > 99 {
+            "99+".to_owned()
+        } else {
+            errors.to_string()
         })
 }
 
@@ -254,7 +254,9 @@ pub(super) fn render(root: &Root, cx: &Context<Root>) -> AnyElement {
     } else if !can {
         vec![said("まだ何も出ていません。".into())]
     } else {
-        console.entries.iter().map(render_entry).collect()
+        (console.entries.iter().enumerate())
+            .map(|(i, entry)| render_entry(i, entry).into_any_element())
+            .collect()
     };
     div()
         .id("browser-console")
@@ -324,24 +326,25 @@ pub(super) fn render(root: &Root, cx: &Context<Root>) -> AnyElement {
         .into_any_element()
 }
 
-fn render_entry(entry: &Entry) -> AnyElement {
+pub(super) fn render_entry(i: usize, entry: &Entry) -> Div {
     let is_error = entry.level == Level::Error;
     div()
+        .debug_selector(move || format!("browser-console-entry-{i}"))
         .flex()
         .gap_3()
         .px_4()
         .py(px(3.))
         .border_t_1()
-        .border_color(alpha(0xffffff, 0x0a))
+        .border_color(alpha(border(), 0x66))
         .font_family(MONO)
         .text_size(px(12.))
         .line_height(px(18.))
         .text_color(match entry.level {
-            Level::Error => rgb(RED_400),
+            Level::Error => DESTRUCTIVE(),
             Level::Warning => rgb(AMBER_400),
             Level::Info => MUTED_FG(),
         })
-        .when(is_error, |b| b.bg(alpha(RED_400, 0x0f)))
+        .when(is_error, |b| b.bg(alpha(DESTRUCTIVE(), 0x0f)))
         .child(div().flex_1().min_w_0().child(entry.text.clone()))
         .children(entry.source.clone().map(|source| {
             div()
@@ -351,5 +354,4 @@ fn render_entry(entry: &Entry) -> AnyElement {
                 .text_color(SUBTLE_FG())
                 .child(source)
         }))
-        .into_any_element()
 }

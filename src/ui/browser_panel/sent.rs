@@ -6,7 +6,7 @@
 //! drawn as the elements' names with what the person wrote on each.
 
 use gasho_gpui::browser::comments;
-use gpui::{AnyElement, div, prelude::*, px, rgba};
+use gpui::{AnyElement, div, prelude::*, px};
 
 use super::super::conversation_pick::{Kind, TextPicks};
 use super::super::icons::icon;
@@ -35,7 +35,7 @@ pub(in crate::ui) fn render(key: &str, text: &str, picks: &TextPicks, scale: f32
                     .px_2()
                     .py_1()
                     .rounded(px(RADIUS_LG))
-                    .bg(rgba(0xffffff0f))
+                    .bg(alpha(FOREGROUND(), 0x0f))
                     .tw_text_xs_by(scale)
                     .text_color(FOREGROUND())
                     .child(icon("mouse-pointer-2", 14., FOREGROUND()))

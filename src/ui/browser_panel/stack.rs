@@ -9,7 +9,7 @@
 
 use gasho_gpui::browser::comments::Comment;
 use gasho_gpui::browser::{address, same_page};
-use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px, rgba};
+use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px};
 
 use super::super::anchored_list::{AnchoredList, Side};
 use super::super::anim::{GroupHoverExt, HoverColorsExt};
@@ -133,7 +133,7 @@ fn menu(root: &Root, cx: &Context<Root>) -> impl IntoElement + use<> {
             .when(enabled, |b| b.cursor_pointer())
             .when(!enabled, |b| b.opacity(0.4))
             .child(label)
-            .hover_now(move |b| if enabled { b.bg(rgba(0xffffff0f)) } else { b })
+            .hover_now(move |b| if enabled { b.bg(SURFACE_HOVER()) } else { b })
     };
     let stack = if root.browser.comments.shown {
         "コメントスタックを閉じる"

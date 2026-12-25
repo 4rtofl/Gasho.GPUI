@@ -5,10 +5,17 @@
 // The comments on the page's elements, the camera and the Console, as gasho-hub hears them and tells of them. The
 // numbers are those of 4rtofl/Gasho.GPUI#817's completion conditions.
 
-use gpui::{Entity, EntityInputHandler, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size};
+use gasho_gpui::browser::console::{Entry, Level};
+use gpui::{
+    Entity, EntityInputHandler, Hsla, Modifiers, MouseButton, Rgba, TestAppContext, VisualTestContext, point, px, size,
+};
 use serde_json::{Value, json};
 
+use super::super::parts::{PaintedBox, painted_boxes};
 use super::super::tab_stops::session_tests::hub;
+use super::super::theme::{
+    self, BACKGROUND, DESTRUCTIVE, FOREGROUND, SURFACE, SURFACE_HOVER, alpha, border, builtin::BuiltinTheme,
+};
 use super::super::touch::set_for_test;
 use super::super::trial;
 use super::tests::{bounds, click, frame, on_page, open, redraw, state, tell, window};
@@ -929,4 +936,127 @@ fn the_console_s_errors_are_counted_and_listed_and_go_in_the_message_box() {
     assert!(root.read_with(cx, |root, _| root.sending_inputs.is_empty()));
     click(&root, cx, "browser-console-close");
     assert_eq!(cx.debug_bounds("browser-console"), None);
+}
+
+/// The boxes painted where `name` is.
+fn painted_at(cx: &mut VisualTestContext, name: &'static str) -> Vec<PaintedBox> {
+    let at = bounds(cx, name);
+    let near = |a: Pixels, b: Pixels| (a - b).abs() <= px(1.);
+    let mut boxes = painted_boxes(cx);
+    boxes.retain(|b| {
+        near(b.bounds.left(), at.left())
+            && near(b.bounds.right(), at.right())
+            && near(b.bounds.top(), at.top())
+            && near(b.bounds.bottom(), at.bottom())
+    });
+    boxes
+}
+
+/// `color` as it is painted.
+fn painted(color: Rgba) -> u32 {
+    let color = Rgba::from(Hsla::from(color));
+    (theme::to_hex(color) << 8) | (color.a * 255.).round() as u32
+}
+
+// The menu of the comments, their bubble and the comments sent are drawn in the colors of the theme picked, as the
+// panel's other menus are.
+#[test]
+fn the_comments_are_in_the_colors_of_the_theme_picked() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, json!({}));
+    let hub = hub(&root, cx, &["browser.open", "browser.element.get", "session.input"]);
+    page_open(&root, cx, &hub);
+    pick(&root, cx, &hub, "a", (100., 70.));
+    write(&root, cx, "直して");
+    post_all(&root, cx);
+    let sent = hub();
+    recorded(&root, cx, sent["text"].as_str().unwrap(), Value::Null);
+    for theme in BuiltinTheme::ALL {
+        cx.update(|_, cx| theme::draw_with(&theme.values(), cx));
+        redraw(&root, cx);
+        let name = painted_at(cx, "comment-sent-name-0");
+        let ground = painted(alpha(FOREGROUND(), 0x0f));
+        assert!(
+            name.iter().any(|b| b.ground == ground),
+            "{theme:?}: an element's name in the conversation: {name:?}"
+        );
+
+        click(&root, cx, "browser-comment-more");
+        let at = bounds(cx, "browser-comment-stack").center();
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        redraw(&root, cx);
+        let row = painted_at(cx, "browser-comment-stack");
+        let lit = painted(SURFACE_HOVER());
+        assert!(row.iter().any(|b| b.ground == lit), "{theme:?}: the menu: {row:?}");
+        let other = painted_at(cx, "browser-comment-post-all");
+        assert!(other.is_empty(), "{theme:?}: not pointed at: {other:?}");
+        root.update(cx, |root, cx| root.toggle_browser_menu(BarMenu::Comments, cx));
+        redraw(&root, cx);
+
+        pick(&root, cx, &hub, "a", (100., 70.));
+        let bubble = painted_at(cx, "browser-bubble");
+        let (ground, edge) = (painted(SURFACE()), painted(border()));
+        assert!(
+            bubble.iter().any(|b| (b.ground, b.border) == (ground, edge)),
+            "{theme:?}: the bubble: {bubble:?}"
+        );
+        // The bubble, then the picking.
+        for _ in 0..2 {
+            cx.simulate_keystrokes("escape");
+            redraw(&root, cx);
+        }
+        assert!(root.read_with(cx, |root, _| !root.picking()));
+    }
+}
+
+// So are the errors of the Console: how many there are, and each of them.
+#[test]
+fn the_console_is_in_the_colors_of_the_theme_picked() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, json!({}));
+    let hub = hub(&root, cx, &["browser.open", "browser.console.get"]);
+    page_open(&root, cx, &hub);
+    tell(
+        &root,
+        cx,
+        state(json!([{"id": "t1", "url": PAGE, "title": "", "errors": 1}]), "t1"),
+    );
+    click(&root, cx, "browser-console-button");
+    let asked = hub();
+    tell(
+        &root,
+        cx,
+        json!({"type": "browser.console", "view": "v1", "requestId": asked["requestId"], "tab": "t1",
+            "entries": [{"level": "error", "text": "一つ目", "at": 1}]}),
+    );
+    let entry = Entry {
+        level: Level::Error,
+        text: "一つ目".into(),
+        source: None,
+    };
+    for theme in BuiltinTheme::ALL {
+        cx.update(|_, cx| theme::draw_with(&theme.values(), cx));
+        redraw(&root, cx);
+        let count = painted_at(cx, "browser-console-count");
+        let ground = painted(DESTRUCTIVE());
+        assert!(
+            count.iter().any(|b| b.ground == ground),
+            "{theme:?}: how many: {count:?}"
+        );
+        let row = painted_at(cx, "browser-console-entry-0");
+        let (ground, line) = (painted(alpha(DESTRUCTIVE(), 0x0f)), painted(alpha(border(), 0x66)));
+        assert!(
+            row.iter().any(|b| (b.ground, b.border) == (ground, line)),
+            "{theme:?}: an error: {row:?}"
+        );
+        let written = [
+            console::error_count(1).text_style().color,
+            console::render_entry(0, &entry).text_style().color,
+        ];
+        assert_eq!(
+            written,
+            [Some(BACKGROUND().into()), Some(DESTRUCTIVE().into())],
+            "{theme:?}"
+        );
+    }
 }

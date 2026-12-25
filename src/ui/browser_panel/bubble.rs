@@ -9,10 +9,9 @@ use std::f32::consts::SQRT_2;
 
 use gasho_gpui::browser::comments::Comment;
 use gasho_gpui::browser::{Rect, same_page};
-use gpui::{AnyElement, Context, Div, FontWeight, PathBuilder, SharedString, canvas, div, point, prelude::*, px, rgba};
+use gpui::{AnyElement, Context, Div, FontWeight, PathBuilder, SharedString, canvas, div, point, prelude::*, px};
 
 use super::super::Root;
-use super::super::bubble::{EDGE, GROUND};
 use super::super::theme::*;
 use super::look::tool;
 use super::page::bounds_of;
@@ -232,8 +231,8 @@ fn render_bubble(root: &Root, edits: bool, place: Place, cx: &Context<Root>) -> 
         .flex_col()
         .rounded(px(14.))
         .border_1()
-        .border_color(rgba(EDGE))
-        .bg(rgb(GROUND))
+        .border_color(border())
+        .bg(SURFACE())
         .shadow(TwShadow::Xl.layers())
         .child(
             div()
@@ -318,7 +317,7 @@ fn render_arrow(arrow: Arrow) -> impl IntoElement {
             fill.line_to(corner(x - half, y));
             fill.close();
             if let Ok(path) = fill.build() {
-                window.paint_path(path, rgb(GROUND));
+                window.paint_path(path, SURFACE());
             }
             // A border is drawn inside the edge: its middle is half its width in.
             let inset = BORDER / 2. * SQRT_2;
@@ -327,7 +326,7 @@ fn render_arrow(arrow: Arrow) -> impl IntoElement {
             edge.line_to(corner(x, y + out * (half - inset)));
             edge.line_to(corner(x + half - inset, y));
             if let Ok(path) = edge.build() {
-                window.paint_path(path, rgba(EDGE));
+                window.paint_path(path, border());
             }
         },
     )
