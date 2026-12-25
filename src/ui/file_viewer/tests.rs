@@ -7,12 +7,14 @@
 
 use std::path::Path;
 
+use gasho_gpui::image_view::{Point, Size};
 use merman::svg::TextStyle;
 use resvg::tiny_skia::Pixmap;
 use resvg::usvg::fontdb::Database;
 use resvg::usvg::{Group, Node, Tree, WriteOptions};
 
 use super::super::fonts::DEJAVU_SANS_FILE;
+use super::diagram::Drawing;
 use super::formats::{Contents, Format, kind};
 use super::local::{downloads_of, is_program, keep, keep_in, local_name, place_among, sweep};
 use super::{MAX_BYTES, TOO_LARGE, format_for, mermaid, too_large};
@@ -431,9 +433,21 @@ fn a_letter_of_another_font_leaves_those_beside_it_as_they_are() {
         // A voiced sound mark written by itself, as the names of files on macOS have it.
         ("✔ か\u{3099}", "✔ が"),
         ("か\u{3099} ✔", "が ✔"),
+        // What a letter that could not be read is.
+        ("a -> ✔ \u{fffd}", "a → ✔ \u{fffd}"),
     ] {
         assert_eq!(letters_by_dejavu(text), letters_by_dejavu(drawn), "{text}");
     }
+    // Whatever another line has.
+    let outlines = |svg: &str| -> Vec<String> {
+        let paths = svg.split(r#" d=""#).skip(1);
+        paths
+            .map(|path| path.split_once('"').expect("the end of the shapes").0.to_owned())
+            .collect()
+    };
+    let alone = outlines(&letters_by_dejavu("a -> ✔"));
+    let beside = outlines(&letters_by_dejavu("a -> ✔</text><text>नमस्ते ✔"));
+    assert!(beside.len() > alone.len() && beside.starts_with(&alone), "{beside:?}");
     // Nor does one a mark is put on, or one no font has, take the diagram away.
     for text in ["✔\u{301} a", "✔\u{3099}✔ a", "한글 ✔", "✔✔ ☑", "नमस्ते ✔"] {
         assert!(letters_by_dejavu(text).contains("<path"), "{text}");
@@ -476,6 +490,35 @@ fn the_letters_of_a_diagram_are_those_measured_whatever_font_it_names() {
     let measured = letters(text, "sans-serif");
     for family in ["Courier New", "Courier", "Arial", "DejaVu Sans Mono", "monospace"] {
         assert_eq!(letters(text, family), measured, "{family}");
+    }
+}
+
+// What the window draws of a diagram.
+#[test]
+fn a_part_of_a_diagram_is_painted_where_it_is_and_in_its_colors() {
+    // Blue, green, red: as gpui has them.
+    const RED: [u8; 4] = [0, 0, 0xff, 0xff];
+    let [_, red, green, blue] = mermaid::GROUND.to_be_bytes();
+    let ground = [blue, green, red, 0xff];
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect x="20" width="20" height="20" fill="#ff0000"/></svg>"##;
+    let drawing = Drawing::new(mermaid::Diagram {
+        text: String::new(),
+        svg: svg.into(),
+        width: 40.,
+        height: 20.,
+    });
+    for (from, width, scale, reds) in [(0., 40., 2., 40), (10., 20., 1., 10), (20., 20., 3., 0)] {
+        let size = Size { width, height: 20. };
+        let picture = drawing
+            .picture(Point { x: from, y: 0. }, size, scale)
+            .expect("it is painted");
+        let pixels = picture.as_bytes(0).expect("a picture").as_chunks::<4>().0;
+        let across = (width * scale) as usize;
+        assert_eq!(pixels.len(), across * (20. * scale) as usize);
+        for row in pixels.chunks(across) {
+            assert!(row[..reds].iter().all(|pixel| *pixel == ground), "from {from}");
+            assert!(row[reds..].iter().all(|pixel| *pixel == RED), "from {from}");
+        }
     }
 }
 
@@ -645,6 +688,7 @@ mod window {
         Entity, Focusable, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, ScrollDelta,
         ScrollEvent, ScrollHandle, TestAppContext, VisualTestContext, point, px, size,
     };
+    use resvg::tiny_skia::Pixmap;
     use serde_json::json;
 
     use super::super::super::focus_ring;
@@ -2368,22 +2412,6 @@ mod window {
         format!("図です。\n\n```mermaid\n{code}```\n\n以上です。")
     }
 
-    /// The person picks where the picture is saved: what is there then.
-    fn saved(root: &Entity<Root>, cx: &mut VisualTestContext, button: &'static str) -> Vec<u8> {
-        // One for each: the tests go on beside each other.
-        static SAVED: AtomicUsize = AtomicUsize::new(0);
-        let number = SAVED.fetch_add(1, Ordering::Relaxed);
-        let folder = std::env::temp_dir().join(format!("gasho-diagram-{}-{number}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
-        let file = folder.join("a.png");
-        click(root, cx, button);
-        cx.simulate_new_path_selection(|_| Some(file.clone()));
-        redraw(root, cx);
-        let bytes = std::fs::read(&file).unwrap();
-        let _ = std::fs::remove_dir_all(folder);
-        bytes
-    }
-
     // Conditions 1 and 5.
     #[test]
     fn a_mermaid_file_opens_as_its_diagram_which_is_zoomed_and_saved_as_a_picture() {
@@ -2408,15 +2436,36 @@ mod window {
         click(&root, cx, "diagram-fit");
         assert!(drawn(cx, "diagram-scale 100%"));
 
-        let png = saved(&root, cx, "diagram-save");
-        assert!(png.starts_with(b"\x89PNG\r\n"));
-        assert!(drawn(cx, "diagram-saved"));
+        click(&root, cx, "diagram-save");
+        let said = picked(&root, cx);
+        assert!(drawn(cx, format!("file-viewer-outcome {said}").leak()));
 
         click(&root, cx, "file-source-1");
         assert!(drawn(cx, "file-viewer-text"));
         assert!(!drawn(cx, "diagram-stage"));
         click(&root, cx, "file-source-0");
         assert!(drawn(cx, "diagram-drawn"));
+    }
+
+    /// The person picks where the picture is saved that a button was pressed to save: what is to be said of it then.
+    fn picked(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
+        // One for each: the tests go on beside each other.
+        static PICKED: AtomicUsize = AtomicUsize::new(0);
+        let number = PICKED.fetch_add(1, Ordering::Relaxed);
+        let file = std::env::temp_dir().join(format!("gasho-diagram-{}-{number}.png", std::process::id()));
+        cx.simulate_new_path_selection(|_| Some(file.clone()));
+        redraw(root, cx);
+        let bytes = std::fs::read(&file).expect("it is saved");
+        let _ = std::fs::remove_file(&file);
+        let picture = Pixmap::decode_png(&bytes).expect("a PNG");
+        // The diagram's shapes are near both of its sides.
+        let across = picture.width() as usize;
+        let ground = picture.pixels()[0];
+        for side in [0..across / 4, across * 3 / 4..across] {
+            let mut rows = picture.pixels().chunks(across);
+            assert!(rows.any(|row| row[side.clone()].iter().any(|pixel| *pixel != ground)));
+        }
+        format!("保存しました: {}", file.display())
     }
 
     #[test]
@@ -2479,13 +2528,9 @@ mod window {
         click(&root, cx, "diagram-source-0");
         assert!(drawn(cx, "diagram-picture"));
 
-        let png = saved(&root, cx, "diagram-save");
-        assert!(png.starts_with(b"\x89PNG\r\n"));
-        root.read_with(cx, |root, _| {
-            let detail = root.detail_ref().unwrap();
-            let notice = detail.notice.as_deref().unwrap_or_default();
-            assert!(notice.starts_with("保存しました: "), "{notice}");
-        });
+        click(&root, cx, "diagram-save");
+        let said = picked(&root, cx);
+        assert_eq!(notice(&root, cx), Some(said));
 
         click(&root, cx, "diagram-large");
         assert!(drawn(cx, "file-viewer"));
@@ -2712,6 +2757,50 @@ mod window {
         assert_eq!(from_end(&scroll), px(60.));
     }
 
+    // Where it glides to is known as it begins to, before the diagram takes the place of its text.
+    #[test]
+    fn the_conversation_glides_to_what_was_asked_for_also_as_a_diagram_above_it_is_drawn() {
+        const ROW: usize = 30;
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(mermaid::read, TALL));
+        said_around(&root, cx, 0, &fenced(TALL), 60);
+        redraw(&root, cx);
+        let scroll = root.read_with(cx, |root, _| root.detail_ref().unwrap().scroll.clone());
+        for to_end in [false, true] {
+            // Its text again, until it is read.
+            draw_once(&root, cx, |root| {
+                root.detail_mut().unwrap().file_viewing.fences = Fences::default();
+                scroll.set_offset(point(px(0.), px(0.)));
+            });
+            assert!(!drawn(cx, "diagram-picture"));
+            let now = cx.executor().now();
+            draw_once(&root, cx, |root| {
+                let detail = root.detail_mut().unwrap();
+                if to_end {
+                    detail.glide_to_end(now, false);
+                } else {
+                    detail.scroll_to_sent(ROW, now, false);
+                }
+            });
+            cx.executor().advance_clock(Duration::from_millis(200));
+            redraw(&root, cx);
+            assert!(drawn(cx, "diagram-picture"));
+            assert!(root.read_with(cx, |root, _| root.detail_ref().unwrap().glide.get().is_some()));
+            for _ in 0..3 {
+                cx.executor().advance_clock(Duration::from_millis(400));
+                redraw(&root, cx);
+            }
+            let from = if to_end {
+                from_end(&scroll)
+            } else {
+                let row = scroll.bounds_for_item(ROW).expect("a row").top() + scroll.offset().y;
+                row - scroll.bounds().top() - px(16.)
+            };
+            assert!(from.abs() < px(1.), "to the end: {to_end}: {from:?} from it");
+        }
+    }
+
     // Its text may be much higher than it is: the diagram asked for went out of view above.
     #[test]
     fn a_diagram_shown_again_from_under_its_text_is_in_view() {
@@ -2848,63 +2937,74 @@ mod window {
         click(&root, cx, "sent-file-chip");
         click(&root, cx, "diagram-save");
         close(&root, cx);
-        let file = std::env::temp_dir().join(format!("gasho-diagram-{}-closed.png", std::process::id()));
-        cx.simulate_new_path_selection(|_| Some(file.clone()));
-        redraw(&root, cx);
-        let bytes = std::fs::read(&file).unwrap_or_default();
-        let _ = std::fs::remove_file(file);
-        assert!(bytes.starts_with(b"\x89PNG\r\n"));
-        root.read_with(cx, |root, _| {
-            let notice = root.detail_ref().unwrap().notice.as_deref();
-            assert!(
-                notice.is_some_and(|notice| notice.starts_with("保存しました: ")),
-                "{notice:?}"
-            );
-        });
+        let said = picked(&root, cx);
+        assert_eq!(notice(&root, cx), Some(said));
     }
 
-    // Shown as its text, the diagram is not there to say it.
+    /// What the conversation says over the message box.
+    fn notice(root: &Entity<Root>, cx: &VisualTestContext) -> Option<String> {
+        root.read_with(cx, |root, _| {
+            let notice = root.detail_ref()?.notice.as_ref()?;
+            Some(notice.to_string())
+        })
+    }
+
+    // The conversation lies under the Viewer.
     #[test]
-    fn what_came_of_saving_a_diagram_shown_as_its_text_meanwhile_is_said_by_the_conversation() {
-        let hub = hub(&[]);
+    fn what_came_of_saving_a_diagram_is_said_under_the_viewer_also_once_it_shows_something_else() {
+        let hub = hub(&[("a.md", "# a")]);
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, &hub, || reads(mermaid::read, FLOW));
-        for (name, text) in [("a.mmd", FLOW.to_owned()), ("a.md", fenced(FLOW))] {
-            read_in_panel(&root, cx, name, &text);
-            root.update(cx, |root, _| root.detail_mut().unwrap().notice = None);
+        let (root, cx) = window(&mut app, &hub, || reads(super::super::formats::text, &fenced(FLOW)));
+        sent(&root, cx, "/repo/a.md");
+        click(&root, cx, "sent-file-chip");
+        READER.set(Some(|| reads(mermaid::read, FLOW)));
+        root.update(cx, |root, _| {
+            root.detail_mut().unwrap().file_viewing.fences = Fences::default();
+        });
+        redraw(&root, cx);
+        click(&root, cx, "diagram-large");
+        for meanwhile in ["file-source-1", "file-source-0", "file-viewer-close"] {
+            if drawn(cx, "file-viewer-text") {
+                click(&root, cx, "file-source-0");
+            }
             click(&root, cx, "diagram-save");
-            click(&root, cx, "file-source-1");
-            let file = std::env::temp_dir().join(format!("gasho-diagram-{}-{name}.png", std::process::id()));
-            cx.simulate_new_path_selection(|_| Some(file.clone()));
-            redraw(&root, cx);
-            let _ = std::fs::remove_file(file);
-            let notice = root.read_with(cx, |root, _| root.detail_ref().unwrap().notice.clone());
-            assert!(
-                notice
-                    .as_deref()
-                    .is_some_and(|notice| notice.starts_with("保存しました: ")),
-                "{name}: {notice:?}"
-            );
-            click(&root, cx, "file-source-0");
+            click(&root, cx, meanwhile);
+            let said = picked(&root, cx);
+            let outcome: &str = format!("file-viewer-outcome {said}").leak();
+            assert!(drawn(cx, outcome), "{meanwhile}");
+            assert!(!drawn(cx, "diagram-saved"), "{meanwhile}: it is said once");
         }
+        assert!(drawn(cx, "file-viewer-text"), "the Markdown it is in");
     }
 
     // The conversation is not there to say it where the panel takes its place.
     #[test]
-    fn what_came_of_saving_a_diagram_of_a_markdown_in_the_panel_is_said_by_it() {
+    fn what_came_of_saving_a_diagram_in_the_panel_is_said_by_it_however_the_file_is_shown_by_then() {
         let hub = hub(&[]);
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &hub, || reads(mermaid::read, FLOW));
-        read_in_panel(&root, cx, "a.md", &fenced(FLOW));
-        assert!(drawn(cx, "diagram-picture"));
-        click(&root, cx, "diagram-save");
-        click(&root, cx, "diagram-save");
-        let file = std::env::temp_dir().join(format!("gasho-diagram-{}-panel.png", std::process::id()));
-        cx.simulate_new_path_selection(|_| Some(file.clone()));
-        redraw(&root, cx);
-        let _ = std::fs::remove_file(file);
-        assert!(drawn(cx, "diagram-saved"));
-        assert!(!cx.did_prompt_for_new_path(), "it was asked for once");
+        for (name, text, again) in [
+            ("a.mmd", FLOW.to_owned(), format!("{FLOW}  %% 追記\n")),
+            ("a.md", fenced(FLOW), format!("追記\n\n{}", fenced(FLOW))),
+        ] {
+            read_in_panel(&root, cx, name, &text);
+            assert!(!drawn(cx, "diagram-saved"), "{name}: of another file");
+            click(&root, cx, "diagram-save");
+            click(&root, cx, "diagram-save");
+            click(&root, cx, "file-source-1");
+            picked(&root, cx);
+            assert!(!cx.did_prompt_for_new_path(), "{name}: it was asked for once");
+            assert!(drawn(cx, "diagram-saved"), "{name}: as its text");
+            click(&root, cx, "file-source-0");
+            assert!(drawn(cx, "diagram-saved"), "{name}");
+
+            click(&root, cx, "diagram-save");
+            assert!(!drawn(cx, "diagram-saved"), "{name}: of the one before");
+            read_in_panel(&root, cx, name, &again);
+            picked(&root, cx);
+            assert!(drawn(cx, "diagram-saved"), "{name}: written meanwhile");
+            assert_eq!(notice(&root, cx), None, "{name}: it is said once");
+        }
     }
 
     #[test]
