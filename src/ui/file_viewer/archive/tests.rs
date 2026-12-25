@@ -185,6 +185,52 @@ fn a_folder_that_only_the_names_of_its_files_tell_is_listed() {
     );
 }
 
+// As `tar` on macOS lists it: `tar` keeps the attributes of `a.txt` in `._a.txt`, and the Finder in `__MACOSX`.
+#[test]
+fn what_macos_keeps_beside_a_file_is_no_file_of_the_archive() {
+    let mut tar = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
+    for (kind, name, body) in [
+        (tar::EntryType::Regular, "._.", "attributes"),
+        (tar::EntryType::Directory, "./", ""),
+        (tar::EntryType::Regular, "._src", "attributes"),
+        (tar::EntryType::Directory, "src/", ""),
+        (tar::EntryType::Regular, "src/._a.txt", "attributes"),
+        (tar::EntryType::Regular, "src/a.txt", "a"),
+        (tar::EntryType::Regular, "src/._alone", "mine"),
+    ] {
+        let mut header = tar::Header::new_ustar();
+        header.set_entry_type(kind);
+        header.set_size(body.len() as u64);
+        tar.append_data(&mut header, name, body.as_bytes()).unwrap();
+    }
+    let listing = listed("a tar.gz of macOS", &tar.into_inner().unwrap().finish().unwrap());
+    assert_eq!(seen(&listing), ["src/", "  ._alone 4", "  a.txt 1"]);
+    assert_eq!((listing.files, listing.size), (2, 5));
+
+    let finder = zip(&[
+        ("src/", b""),
+        ("src/a.txt", b"a"),
+        ("__MACOSX/", b""),
+        ("__MACOSX/._src", b"attributes"),
+        ("__MACOSX/src/", b""),
+        ("__MACOSX/src/._a.txt", b"attributes"),
+    ]);
+    let listing = listed("a zip of the Finder", &finder);
+    assert_eq!(seen(&listing), ["src/", "  a.txt 1"]);
+    assert_eq!((listing.files, listing.size), (1, 1));
+
+    // What is of no file there is shown, wherever it is.
+    let other = zip(&[
+        ("a.txt", b"a"),
+        ("__MACOSX/b.txt", b"mine"),
+        ("__MACOSX/._b.txt", b"mine"),
+    ]);
+    assert_eq!(
+        seen(&listed("a zip with a folder of that name", &other)),
+        ["__MACOSX/", "  ._b.txt 4", "  b.txt 4", "a.txt 1"]
+    );
+}
+
 // Condition 3. `表`, `予` and `ソ` end as `\` does in Shift_JIS, which is no folder's end there.
 #[test]
 fn the_names_of_a_zip_in_shift_jis_are_read_as_they_were_written() {
