@@ -4,8 +4,9 @@
 
 //! file-viewer in Gasho Canary on a computer: the Viewer of the files of any format (`ui/file_viewer.rs`).
 
-use gpui::{AnyElement, App, Context, Keystroke, Pixels, Size, Window};
+use gpui::{AnyElement, App, Context, Entity, Keystroke, Pixels, Size, Window};
 
+use super::super::input::TextInput;
 use super::super::{Detail, Root, file_viewer as viewer};
 use super::OpenFile;
 
@@ -23,18 +24,27 @@ pub(in crate::ui) fn viewing_file(detail: &Detail) -> bool {
 }
 
 /// Whether the text of the file open in the Viewer has the keys, which the window then leaves to it.
-pub(in crate::ui) fn file_text_focused(detail: &Detail, window: &Window) -> bool {
-    viewer::text_focused(detail, window)
+pub(in crate::ui) fn file_text_focused(root: &Root, window: &Window) -> bool {
+    viewer::text_focused(root, window)
 }
 
-/// The keys that scroll the text of the file open in the Viewer, and pick all of it: whether `keystroke` was one.
+/// The field of what the file open is drawn as, as the search of a JSON's tree is, which the window leaves the keys to.
+pub(in crate::ui) fn file_field(root: &Root) -> Option<&Entity<TextInput>> {
+    viewer::field(root)
+}
+
+/// What the file panel draws the text of a JSON as, in place of its lines (file-viewer, 4rtofl/Gasho.Epic#1275).
+pub(in crate::ui) use super::super::file_viewer::PanelView;
+
+/// The keys that scroll the text of the file open in the Viewer, and pick all of it, or scroll what it is drawn as:
+/// whether `keystroke` was one.
 pub(in crate::ui) fn viewed_file_key(
     root: &mut Root,
     keystroke: &Keystroke,
     window: &Window,
     cx: &mut Context<Root>,
 ) -> bool {
-    root.viewed_text_key(keystroke, window, cx)
+    root.viewed_text_key(keystroke, window, cx) || root.viewed_view_key(keystroke, cx)
 }
 
 /// What is picked of the text of the file open in the Viewer, which Ctrl+C (⌘C) copies.

@@ -40,6 +40,31 @@ fn answers_a_text_and_that_another_file_is_none() {
 }
 
 #[test]
+fn answers_where_the_values_of_a_json_and_of_each_line_of_a_jsonl_are() {
+    for (format, text, answer) in [
+        (
+            "json",
+            r#"{"a":[1]}"#,
+            r#"{"json":{"text":"{\"a\":[1]}","values":[[0,0,0,9],[0,1,5,8],[1,0,6,7]],"broken":[],"lines":false}}"#,
+        ),
+        (
+            "jsonl",
+            "[1]\n{\n",
+            r#"{"json":{"text":"[1]\n{\n","values":[[0,0,0,3],[0,0,1,2],[2,0,4,5]],"broken":[2],"lines":true}}"#,
+        ),
+        (
+            "json",
+            "[1",
+            r#"{"onlyText":{"text":"[1","why":"JSON の文法が間違っています（1 行目）。テキストで表示しています。"}}"#,
+        ),
+    ] {
+        let read = read(&[format, GIB], text.as_bytes());
+        assert!(read.status.success(), "{read:?}");
+        assert_eq!(String::from_utf8(read.stdout).unwrap(), answer);
+    }
+}
+
+#[test]
 fn a_file_that_takes_more_memory_than_it_may_ends_the_process() {
     let text = vec![b'a'; 8 * 1024 * 1024];
     let read = read(&["text", "4194304"], &text);

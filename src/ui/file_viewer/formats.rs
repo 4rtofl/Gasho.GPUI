@@ -7,11 +7,25 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::json;
+
+/// The largest text shown as one, as gasho-daemon reads one for the file panel.
+pub(super) const MAX_TEXT: usize = 1024 * 1024;
+
 /// What the bytes of a file are read into, by the process that reads them (`reader.rs`), for the window to draw.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) enum Contents {
     Text(String),
+    /// A text of a format it breaks, as `why` says over it.
+    OnlyText {
+        text: String,
+        why: String,
+    },
+    /// A JSON, or a JSON on each line, to be drawn as a tree.
+    Json(json::Document),
+    /// Why the file cannot be read: it has a password, or is broken.
+    Refused(String),
     /// The bytes are not of the format.
     Unknown,
 }
@@ -27,15 +41,34 @@ pub(super) struct Format {
     pub(super) read: fn(Vec<u8>) -> Contents,
 }
 
+/// The largest JSON: what it is read into is within the answer taken from the process that reads it (`reader.rs`).
+const MAX_JSON: u64 = 10 * 1024 * 1024;
+const JSON_TOO_LARGE: &str = "大きすぎるので、中身は表示しません。JSON を表示できるのは、10MB までです。";
+
 /// The first that takes a file's name reads the file. A text goes by any name, and is told by its bytes: it is the last.
-static FORMATS: &[Format] = &[Format {
-    id: "text",
-    takes: |_| true,
-    // As gasho-daemon reads one for the file panel.
-    max_bytes: 1024 * 1024,
-    too_large: "この形式の中身は表示できません（テキストのファイルなら、1MB まで表示できます）。",
-    read: text,
-}];
+static FORMATS: &[Format] = &[
+    Format {
+        id: "json",
+        takes: |name| has_extension(name, &["json"]),
+        max_bytes: MAX_JSON,
+        too_large: JSON_TOO_LARGE,
+        read: json::read,
+    },
+    Format {
+        id: "jsonl",
+        takes: |name| has_extension(name, &["jsonl", "ndjson"]),
+        max_bytes: MAX_JSON,
+        too_large: JSON_TOO_LARGE,
+        read: json::read_lines,
+    },
+    Format {
+        id: "text",
+        takes: |_| true,
+        max_bytes: MAX_TEXT as u64,
+        too_large: "この形式の中身は表示できません（テキストのファイルなら、1MB まで表示できます）。",
+        read: text,
+    },
+];
 
 /// What is said of a text larger than one is read.
 pub(super) const LARGE_TEXT: &str = "大きすぎるので、中身は表示しません。テキストを表示できるのは 1MB までです。";
@@ -76,6 +109,11 @@ pub(super) fn extension(name: &str) -> Option<&str> {
     name.rsplit_once('.')
         .map(|(_, extension)| extension)
         .filter(|extension| !extension.is_empty())
+}
+
+/// Whether the extension of the file `name` is one of `extensions`, whatever its case.
+fn has_extension(name: &str, extensions: &[&str]) -> bool {
+    extension(name).is_some_and(|extension| extensions.iter().any(|other| extension.eq_ignore_ascii_case(other)))
 }
 
 /// What kind of file `name` is, by its extension: 「ZIP ファイル」.
