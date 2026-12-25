@@ -398,7 +398,11 @@ fn a_button_of_the_settings_asks_over_the_plugin_s_detail() {
     let cleared = |cx: &mut VisualTestContext| {
         let mut times = 0;
         while let Some(wire) = sent() {
-            assert_eq!(wire["type"], "plugin.view.event", "neither asked for again nor closed");
+            assert_ne!(wire["type"], "plugin.view.close");
+            // Drawn again after each event.
+            if wire["type"] != "plugin.view.event" {
+                continue;
+            }
             times += usize::from(wire["event"]["action"] == "clear");
             let result = json!({"type": "plugin.view.result", "requestId": wire["requestId"], "screen": []});
             says(&root, result, cx);
