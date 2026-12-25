@@ -11,6 +11,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::mem;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -181,6 +182,8 @@ pub(super) struct Heights {
     shown: Range<usize>,
     /// How far down the box was scrolled then.
     scrolled: f64,
+    /// Whether the last part is to be at the bottom of the view as they are drawn next.
+    ends: bool,
     /// The part and the id of the control that had the focus of the Viewer last, and for how many frames more it is
     /// brought into view.
     focused: Option<(usize, SharedString)>,
@@ -212,6 +215,7 @@ impl Heights {
             at: (0, 0.),
             shown: 0..0,
             scrolled: 0.,
+            ends: false,
             focused: None,
             reveals: 0,
         }
@@ -221,6 +225,11 @@ impl Heights {
     pub(super) fn go_to(&mut self, part: usize) {
         self.at = (part.min(self.extents.len() - 1), 0.);
         self.fit = None;
+    }
+
+    /// Has them scrolled to their end as they are drawn next, which may be further down than was told.
+    pub(super) fn go_to_end(&mut self) {
+        self.ends = true;
     }
 
     /// How high they are together in `fit`.
@@ -287,8 +296,9 @@ impl Heights {
         let count = self.of.len();
         // As far as the bar goes, by a leap: that was told from parts not laid out yet, which a step does not pass over.
         let to_end = !anew
-            && scrolled + f64::from(high) > self.total(&fit) - 1.
-            && !self.shown.contains(&self.under(scrolled).0);
+            && (mem::take(&mut self.ends)
+                || (scrolled + f64::from(high) > self.total(&fit) - 1.
+                    && !self.shown.contains(&self.under(scrolled).0)));
         // The part to go from, and where it is from the view's top.
         let (mut first, mut top) = if anew {
             let (part, above) = self.at;
@@ -615,9 +625,9 @@ impl Element for Column {
                 kept.insert(shown.end);
             }
             let reached = if matches!(focus, Focus::Text) {
-                // From where it is read.
+                // From where it is read: those of the part at the top may all be above the view.
                 let next = self.controls.partition_point(|control| *control < shown.start);
-                self.controls.get(next).copied().into_iter().collect()
+                self.controls[next..].iter().take(2).copied().collect()
             } else {
                 reached(&self.controls, focused)
             };

@@ -20,9 +20,9 @@ use gasho_gpui::config::CHAT_TEXT_MIN;
 use gasho_gpui::file_text::decode_base64;
 use gasho_gpui::markdown::{Block, Inline};
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, Entity, FocusHandle, FontWeight, ImageFormat, Keystroke, MouseButton,
-    MouseDownEvent, Pixels, RenderImage, ScrollHandle, SharedString, SvgRenderer, Task, Window, canvas, div, img,
-    point, prelude::*, px,
+    AnyElement, App, ClipboardItem, Context, Entity, FocusHandle, FontWeight, ImageFormat, KeyDownEvent, Keystroke,
+    MouseButton, MouseDownEvent, Pixels, RenderImage, ScrollHandle, SharedString, SvgRenderer, Task, Window, canvas,
+    div, img, point, prelude::*, px,
 };
 
 use super::super::anim::HoverColorsExt;
@@ -278,6 +278,11 @@ impl ChapterPane {
 fn part_of(key: &str, chapter: &str) -> Option<usize> {
     let part = key.strip_prefix(chapter)?.strip_prefix('-')?;
     part.split('-').next()?.parse().ok()
+}
+
+/// The part of the chapter `chapter` that the control `id` of the Viewer is in.
+fn part_with(id: &str, chapter: &str) -> Option<usize> {
+    part_of(id.strip_prefix("copy-").unwrap_or(id), chapter)
 }
 
 /// The room over and under a part, as a conversation's Markdown has it (`markdown_view.rs`).
@@ -549,7 +554,7 @@ impl BookPane {
                     Focus::Away
                 };
             };
-            match part_of(id.strip_prefix("copy-").unwrap_or(&id), &key) {
+            match part_with(&id, &key) {
                 Some(part) => {
                     let by_key = focus_visible(&stop.focus, window, cx);
                     Focus::Control(Focused { part, id, stop, by_key })
@@ -591,6 +596,11 @@ impl BookPane {
             .flex_col()
             // Tab goes on from there to what the text has.
             .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "tab" && !event.keystroke.modifiers.modified() {
+                    this.tab_from_viewed_text(window, cx);
+                }
+            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
@@ -946,7 +956,11 @@ impl Root {
         } else if narrow && pane.toc_open {
             scroll_by(&pane.toc_scroll, keystroke, on_button)
         } else if let Shown::Read(chapter) = &pane.chapter {
-            scroll_by(&chapter.scroll, keystroke, on_button)
+            let taken = scroll_by(&chapter.scroll, keystroke, on_button);
+            if taken && keystroke.key == "end" {
+                chapter.heights.borrow_mut().go_to_end();
+            }
+            taken
         } else {
             false
         };
@@ -954,6 +968,33 @@ impl Root {
             cx.notify();
         }
         taken
+    }
+
+    /// Has Tab, which goes on from what has the focus once this is done (`tab_held`), go on from the text pressed to what
+    /// is read there: not back to what the part at the top of the view has above it.
+    fn tab_from_viewed_text(&self, window: &mut Window, cx: &mut App) {
+        let Some((detail, pane)) = self.shown_book() else {
+            return;
+        };
+        let Shown::Read(chapter) = &pane.chapter else {
+            return;
+        };
+        if !pane.is_focused(window) {
+            return;
+        }
+        let (stops, key, top) = (&detail.viewer_stops, pane.key(), chapter.scroll.bounds().top());
+        let mut from = pane.focus.clone();
+        loop {
+            window.focus_next(cx);
+            let is_in_text = stops
+                .focused_id(window)
+                .is_some_and(|id| part_with(&id, &key).is_some());
+            match stops.focused_stop(window) {
+                Some(stop) if is_in_text && stop.bounds().top() < top => from = stop.focus,
+                _ => break,
+            }
+        }
+        window.focus(&from, cx);
     }
 
     /// What stops the reading of the chapter gone to, while it is read.
