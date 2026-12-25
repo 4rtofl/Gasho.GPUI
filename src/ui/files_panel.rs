@@ -2011,15 +2011,15 @@ fn file_view(
     if is_previewed_image(path) {
         let notice = if let Some(why) = trial::no_panel_image(path, file) {
             Some(why)
+        } else if files.image.is_some() {
+            None
         } else if file.too_large {
             Some(format!(
                 "大きすぎるので表示しません（{}）。表示できる画像は 5MB までです。",
                 format_bytes(file.size)
             ))
-        } else if files.image.is_none() {
-            Some("画像として読めなかったので、表示しません。".into())
         } else {
-            None
+            Some("画像として読めなかったので、表示しません。".into())
         };
         return image_preview(files, path, file.size, notice, stage, cx);
     }
@@ -2991,7 +2991,11 @@ mod tests {
         file[field] = json!({"mime": mime, "data": data});
         if field == "otherImage" {
             // As of any file of its size.
-            let told = if bytes.len() > 1024 * 1024 { "tooLarge" } else { "binary" };
+            let told = if bytes.len() > 1024 * 1024 {
+                "tooLarge"
+            } else {
+                "binary"
+            };
             file[told] = json!(true);
         }
         let file = serde_json::from_value(file).unwrap();

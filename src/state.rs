@@ -1705,7 +1705,8 @@ pub struct FileContent {
     pub hash: Option<String>,
     pub text: Option<String>,
     pub image: Option<FileImage>,
-    /// An image not every screen draws (a TIFF, a HEIC), which [`Self::binary`] is told with.
+    /// An image not every screen draws (a TIFF, a HEIC), of which the rest is told as of any file: [`Self::binary`], or
+    /// over 1 MB [`Self::too_large`].
     pub other_image: Option<FileImage>,
     #[serde(default, deserialize_with = "null_as_default")]
     pub binary: bool,
