@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use super::super::anim::set_motion_reduced;
 use super::super::tab_stops::session_tests::hub;
+use super::super::touch::set_for_test;
 use super::tests::{bounds, click, frame, open, redraw, state, tell, window};
 use super::*;
 
@@ -449,6 +450,34 @@ fn with_the_header_hidden_the_button_is_there_only_while_the_agent_is_at_work() 
     }
 }
 
+// The browser is not for an iPhone (4rtofl/Gasho.Epic#1554): the agent at work in it has no mark there, with the header
+// shown or hidden, for there is nothing for the mark to open.
+#[test]
+fn a_device_used_by_touch_has_no_mark_of_the_agent_at_work() {
+    for touch in [true, false] {
+        set_for_test(touch);
+        for (width, height) in [(1400., 900.), (402., 874.)] {
+            let mut app = TestAppContext::single();
+            let working = json!({"sessions": [
+                {"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "busy", "startedAt": 1,
+                    "browser": {"tabs": 1, "agent": "acting"}}
+            ]});
+            let (root, cx) = window(&mut app, working);
+            cx.simulate_resize(size(px(width), px(height)));
+            for shown in [true, false] {
+                root.update(cx, |root, _| {
+                    root.header.roomy = shown;
+                    root.header.small = shown;
+                });
+                redraw(&root, cx);
+                assert_eq!(drawn(cx, "session-header"), shown, "{width}");
+                assert_eq!(drawn(cx, "header-browser"), !touch, "{width} {shown}");
+                assert_eq!(drawn(cx, "header-browser-agent"), !touch, "{width} {shown}");
+            }
+        }
+    }
+}
+
 // 8
 #[test]
 fn with_less_motion_the_cursor_is_at_the_next_place_at_once() {
@@ -503,6 +532,42 @@ fn the_card_of_a_site_sends_the_answer_given() {
         );
         let words = (decision == "deny").then_some("社内のページを見て");
         assert_eq!(told["message"].as_str(), words);
+    }
+}
+
+// The card is of the conversation, not of the browser: it is answered on an iPhone too, where there is no browser.
+#[test]
+fn the_card_of_a_site_is_answered_on_a_device_used_by_touch() {
+    set_for_test(true);
+    for (press, decision) in [
+        ("site-allow-0", "allow"),
+        ("site-always-0", "always"),
+        ("site-deny-0", "deny"),
+    ] {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, waiting(asks()));
+        cx.simulate_resize(size(px(402.), px(874.)));
+        let hub = hub(&root, cx, &["permission.answer"]);
+        root.update(cx, |root, cx| root.sync_forms(cx));
+        redraw(&root, cx);
+        let card = bounds(cx, "site-card");
+        for name in ["site-ask", "site-allow-0", "site-always-0", "site-deny-0"] {
+            let within = bounds(cx, name);
+            assert!(
+                card.contains(&within.origin) && card.contains(&within.bottom_right()),
+                "{name}"
+            );
+        }
+        click(&root, cx, press);
+        if decision == "deny" {
+            click(&root, cx, "site-refuse-0");
+        }
+        let told = hub();
+        assert_eq!(
+            (&told["permissionId"], &told["decision"]),
+            (&json!("p1"), &json!(decision))
+        );
+        assert!(!root.read_with(cx, |root, _| root.browser_shown()));
     }
 }
 
