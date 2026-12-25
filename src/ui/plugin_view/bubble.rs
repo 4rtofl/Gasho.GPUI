@@ -299,6 +299,12 @@ impl Root {
         }
     }
 
+    /// Whether the bubble, or its menu, is open.
+    #[cfg(not(target_family = "wasm"))]
+    pub(in crate::ui) fn has_bubble(&self) -> bool {
+        matches!(&self.screen, Screen::Connected(live) if live.plugin_views.bubble.open.is_some())
+    }
+
     /// Closes the bubble, or its menu: whether one was open.
     pub(in crate::ui) fn close_bubble(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(open) = self.live_mut().and_then(|live| live.plugin_views.bubble.open.take()) else {

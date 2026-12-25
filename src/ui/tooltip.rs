@@ -76,7 +76,8 @@ pub(in crate::ui) fn cover(covered: bool, cx: &mut App) {
     }
 }
 
-fn is_covered(cx: &App) -> bool {
+/// Whether the Viewer lies over the window, as [`cover`] told.
+pub(in crate::ui) fn is_covered(cx: &App) -> bool {
     cx.try_global::<Covered>().is_some_and(|covered| covered.0)
 }
 

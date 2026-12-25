@@ -29,7 +29,8 @@ use gasho_gpui::http::block_on;
 use gasho_gpui::hub;
 use gasho_gpui::image_view::is_previewed_image;
 use gpui::{
-    AnyElement, App, Context, FontWeight, Pixels, Rgba, SharedString, Size, Task, Window, div, prelude::*, px, rgba,
+    AnyElement, App, Context, Div, FontWeight, Pixels, Rgba, SharedString, Size, Task, Window, div, prelude::*, px,
+    rgba,
 };
 
 use self::formats::{Contents, Format, LARGE_TEXT, is_text_name, kind};
@@ -41,7 +42,9 @@ use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{Stops, act};
 use super::theme::{FOREGROUND, MUTED_FG, RADIUS_XL, SURFACE, TwText, border};
 use super::touch::ScrollsDown as _;
-use super::{Detail, INPUT, PAGE_QUERY, Root, Screen, SidePanel, enter, icons::icon, tooltip, window_controls};
+use super::{
+    Detail, INPUT, PAGE_QUERY, Root, Screen, SidePanel, enter, icons::icon, rich_text, tooltip, trial, window_controls,
+};
 
 /// The largest file whose contents are read, whatever its format.
 const MAX_BYTES: u64 = 50 * 1024 * 1024;
@@ -101,10 +104,15 @@ struct FileViewer {
     stop: Arc<AtomicBool>,
     /// It is being saved for another app to open.
     opening: bool,
-    /// 「保存」 or 「別のアプリで開く」 was pressed: what came of it is shown.
-    pressed: bool,
+    /// What came of 「別のアプリで開く」 and of 「保存」, the last time each was pressed for this file. The conversation says
+    /// it as well, but one thing at a time, of any file and of whatever else it has to say.
+    opened: Option<Outcome>,
+    saved: Option<Outcome>,
     _reading: Task<()>,
 }
+
+/// What the press of a button came to, or why it failed, in words.
+type Outcome = Result<SharedString, SharedString>;
 
 enum Stage {
     Reading,
@@ -171,8 +179,9 @@ struct Remote {
 
 impl Remote {
     fn size(&self) -> Result<u64, hub::Error> {
+        // It waits for longer than gasho-hub does for the working server (15 seconds), which then says so.
         block_on(hub::media_size(
-            &hub::agent(),
+            &hub::download_agent(),
             &self.server,
             &self.device,
             &self.machine,
@@ -272,11 +281,14 @@ impl Root {
             stage,
             stop,
             opening: false,
-            pressed: false,
+            opened: None,
+            saved: None,
             _reading: reading,
         });
-        // It is drawn over the Viewer.
+        // They are drawn over the Viewer: the bubble, and the card of a number, open or about to be.
         self.close_bubble(cx);
+        rich_text::close_card(cx);
+        tooltip::cover(true, cx);
         cx.notify();
     }
 
@@ -372,7 +384,7 @@ impl Root {
         let Some(viewer) = self.detail_mut().and_then(|detail| detail.file_viewing.open.as_mut()) else {
             return;
         };
-        viewer.pressed = true;
+        viewer.saved = None;
         let (path, name) = (viewer.path.clone(), local::local_name(&viewer.name));
         self.save_file_as(path, name, cx);
     }
@@ -396,7 +408,7 @@ impl Root {
         }
         if let Some(viewer) = self.file_viewer_of(&stop) {
             viewer.opening = true;
-            viewer.pressed = true;
+            viewer.opened = None;
         }
         cx.notify();
         let kept = cx
@@ -414,21 +426,21 @@ impl Root {
                 if let Some(detail) =
                     (this.detail_mut()).filter(|detail| detail.transcript.is_for(&machine, &session_id))
                 {
-                    told_of(detail, &path);
-                    match kept {
+                    let outcome: Outcome = match kept {
                         // Nothing tells whether an app opened it: there may be none for it.
-                        Ok(file) => {
-                            detail.notice = Some(
-                                format!(
-                                    "別のアプリに渡しました。開かないときは、保存したファイルを直接開いてください: {}",
-                                    file.display()
-                                )
-                                .into(),
-                            );
-                        }
-                        Err(error) => {
-                            detail.error = Some(format!("別のアプリで開けませんでした: {error}").into());
-                        }
+                        Ok(file) => Ok(format!(
+                            "別のアプリに渡しました。開かないときは、保存したファイルを直接開いてください: {}",
+                            file.display()
+                        )
+                        .into()),
+                        Err(error) => Err(format!("別のアプリで開けませんでした: {error}").into()),
+                    };
+                    match &outcome {
+                        Ok(said) => detail.notice = Some(said.clone()),
+                        Err(said) => detail.error = Some(said.clone()),
+                    }
+                    if let Some(viewer) = viewer_on(detail, &path) {
+                        viewer.opened = Some(outcome);
                     }
                 }
                 cx.notify();
@@ -447,11 +459,13 @@ impl Root {
         }
     }
 
-    /// What the fields of the conversation have: the message box, the box that narrows the turns, and the cards'.
+    /// What the fields of the conversation have: the message box, the box that narrows the turns, the cards' and those of
+    /// the plugins' views.
     fn written(&self, cx: &App) -> Vec<String> {
         [&self.inputs[INPUT], &self.inputs[PAGE_QUERY]]
             .into_iter()
             .chain(self.form_fields())
+            .chain(trial::plugin_view_fields(self))
             .map(|field| field.read(cx).text().to_owned())
             .collect()
     }
@@ -485,13 +499,17 @@ impl Root {
         };
         self.set_panel_file(Some((path, checking)));
         let path = path.to_owned();
+        let (machine, session_id) = (remote.machine.clone(), remote.session_id.clone());
         let size = cx
             .background_executor()
             .spawn(async move { (remote.size(), remote.path) });
         cx.spawn(async move |this, cx| {
             let (size, full) = size.await;
             this.update(cx, |this, cx| {
-                let known = this.detail_ref().and_then(|detail| detail.file_viewing.panel.as_ref());
+                // The next session may have a file at the same place in its folder.
+                let known = (this.detail_ref())
+                    .filter(|detail| detail.transcript.is_for(&machine, &session_id))
+                    .and_then(|detail| detail.file_viewing.panel.as_ref());
                 let Some(&PanelFile {
                     at: PanelFileAt::Checking { opens },
                     ..
@@ -507,11 +525,13 @@ impl Root {
                     Err(_) => return this.set_panel_file(Some((&path, PanelFileAt::Readable))),
                 };
                 this.set_panel_file(Some((&path, PanelFileAt::Readable)));
-                // Not over what was opened meanwhile, nor while the person writes on: the Viewer takes the keys.
+                // Not over what was opened meanwhile, nor while the person writes on: the Viewer takes the keys, and
+                // closes the bubble.
                 let written = this.written(cx);
                 if opens
                     && matches!(&this.panel, SidePanel::File { path: shown } if *shown == path)
                     && !this.keys_owned()
+                    && !this.has_bubble()
                     && this
                         .detail_ref()
                         .is_some_and(|detail| !detail.viewing() && detail.file_viewing.written == written)
@@ -639,7 +659,7 @@ pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Conte
                 .gap_2()
                 .child(render_stage(root, detail, viewer, window, cx))
                 .child(render_info(root, detail, viewer, online, cx))
-                .children(render_outcome(detail, viewer))
+                .children(outcomes(viewer))
                 .scrollbars(),
         );
     Some(
@@ -789,29 +809,39 @@ fn render_info(
         )
 }
 
-/// What the conversation is about to say is what came of the file at `path`: the Viewer says it under that file alone.
+/// The Viewer, while the file at `path` is open in it.
+fn viewer_on<'a>(detail: &'a mut Detail, path: &str) -> Option<&'a mut FileViewer> {
+    detail.file_viewing.open.as_mut().filter(|viewer| viewer.path == path)
+}
+
+/// The conversation was just told what came of saving the file at `path`: the Viewer says it as well, under that file.
 pub(super) fn told_of(detail: &mut Detail, path: &str) {
-    if let Some(viewer) = &mut detail.file_viewing.open {
-        viewer.pressed = viewer.path == path;
+    let failed = detail.error.clone().map(Err);
+    let outcome = failed.or_else(|| detail.notice.clone().map(Ok));
+    if let Some(viewer) = viewer_on(detail, path) {
+        viewer.saved = outcome;
     }
 }
 
-/// What came of 「保存」 or 「別のアプリで開く」, which the conversation says under the Viewer.
-fn render_outcome(detail: &Detail, viewer: &FileViewer) -> Option<impl IntoElement + use<>> {
-    let (said, color) = match (&detail.error, &detail.notice) {
-        _ if !viewer.pressed => return None,
-        // `text-red-400`.
-        (Some(error), _) => (error.clone(), rgba(0xff6467ff)),
-        (None, Some(notice)) => (notice.clone(), rgba(0xffffffd9)),
-        (None, None) => return None,
-    };
-    let selector = format!("file-viewer-outcome {said}");
-    Some(
+/// What came of 「別のアプリで開く」 and 「保存」, each in a line of its own.
+fn outcomes(viewer: &FileViewer) -> Vec<Div> {
+    let line = |outcome: &Outcome| {
+        let (said, color) = match outcome {
+            Ok(said) => (said.clone(), rgba(0xffffffd9)),
+            // `text-red-400`.
+            Err(why) => (why.clone(), rgba(0xff6467ff)),
+        };
+        let selector = format!("file-viewer-outcome {said}");
         div()
             .debug_selector(move || selector)
             .flex_none()
             .tw_text_xs()
             .text_color(color)
-            .child(said),
-    )
+            .child(said)
+    };
+    [&viewer.opened, &viewer.saved]
+        .into_iter()
+        .flatten()
+        .map(line)
+        .collect()
 }

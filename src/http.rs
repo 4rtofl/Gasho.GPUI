@@ -40,6 +40,9 @@ pub(crate) struct Times {
     pub total: Option<Duration>,
 }
 
+/// Why a connection the server closed gave no answer, or not the whole of one.
+pub(crate) const CUT_OFF: &str = "通信が途中で切れました";
+
 /// Why no answer came: nothing answered, or not in time.
 #[derive(Debug)]
 pub struct SendError(String);
