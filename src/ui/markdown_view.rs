@@ -253,9 +253,10 @@ pub(super) fn quiet() -> gpui::Rgba {
     MUTED_ON_GRAY()
 }
 
-/// The lines of Markdown: a quote's, a rule, a table's and those around code.
+/// The lines of Markdown: a quote's, a rule, a table's and those around code. Light's `--border` is opaque, and lost on
+/// the ground of what the person sent: black at 10% is the same on white, and shows there too.
 pub(super) fn line() -> gpui::Rgba {
-    border()
+    if is_light() { overlay(0x1a) } else { border() }
 }
 
 /// The marker of a list's item, and its color: `1. ` in the muted color, `• ` in the text's (`list-disc`); none for a
