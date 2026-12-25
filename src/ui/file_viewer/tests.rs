@@ -488,7 +488,7 @@ mod window {
     use super::super::super::parts::{painted_boxes, window_for_test};
     use super::super::super::tab_stops::session_tests::{at, press_and_let_go, session, settle, tab, tab_until};
     use super::super::super::test_hub::{Reply, Server};
-    use super::super::super::tests::root_for_test;
+    use super::super::super::tests::{hub_event, root_for_test};
     use super::super::super::tooltip;
     use super::super::super::window_controls;
     use super::super::super::{INPUT, PALETTE, Root, Screen, SidePanel};
@@ -1172,6 +1172,31 @@ mod window {
             let file = json!({"path": "a.zip", "size": 4, "mtime": 1, "binary": true, "writable": true});
             root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
             cx.notify();
+        });
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer"));
+        assert!(drawn(cx, "panel-file-viewer"));
+    }
+
+    // It may be back minutes later, by when the person has gone on.
+    #[test]
+    fn a_file_pressed_while_its_working_server_is_offline_does_not_open_as_it_comes_back() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.machines.list = vec![machine(false)].into();
+            root.open_file("a.zip".into(), cx);
+            let back = json!({"type": "machine", "machine": {
+                "id": "m1", "name": "box", "connected": true,
+                "sessions": [{"sessionId": "s1", "cwd": "/repo", "status": "idle"}]
+            }});
+            root.ws_event(hub_event(back), cx);
+            let file = json!({"path": "a.zip", "size": 4, "mtime": 1, "binary": true, "writable": true});
+            root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
         });
         redraw(&root, cx);
         assert!(!drawn(cx, "file-viewer"));

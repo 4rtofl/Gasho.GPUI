@@ -654,7 +654,8 @@ fn the_bubble_closes_as_the_viewer_opens(app: &mut TestAppContext) {
 }
 
 /// 4rtofl/Gasho.Epic#1260: the Viewer opens by itself once gasho-hub has told of a file the panel cannot show, by when
-/// the person may be at a plugin's view: neither closed with what is in it, nor left without the keys.
+/// the person may be at a plugin's view: neither closed with what is in it, nor left without the keys. What was open
+/// before the file was pressed, with nothing written in it, does not hold the Viewer back.
 #[gpui::test]
 fn the_viewer_does_not_open_by_itself_over_a_view_in_use(app: &mut TestAppContext) {
     fn pressed(root: &mut Root, hub: &Server, cx: &mut Context<Root>) {
@@ -666,13 +667,49 @@ fn the_viewer_does_not_open_by_itself_over_a_view_in_use(app: &mut TestAppContex
     // Too large to be read, which the Viewer says at once.
     let hub = Server::start(|_| Reply::json(200, "").header("content-length", "62914560"));
     let (root, cx, sent) = window(app);
-    in_bubble(&root, "p", cx);
-    draws(&root, &sent().unwrap(), tree("p", &[]), cx);
-    root.update(cx, |root, cx| pressed(root, &hub, cx));
-    redraw(&root, cx);
-    assert!(cx.debug_bounds("file-viewer").is_none());
-    assert!(bubble_open(&root, cx));
-    root.update(cx, |root, cx| root.close_bubble(cx));
+    for before in [true, false] {
+        root.update(cx, |root, cx| {
+            if !before {
+                pressed(root, &hub, cx);
+            }
+            let item = item(root, "p");
+            root.show_menu(vec![item], of_s1(), point(px(500.), px(200.)), cx);
+            if before {
+                pressed(root, &hub, cx);
+            }
+        });
+        redraw(&root, cx);
+        assert_eq!(cx.debug_bounds("file-viewer").is_some(), before, "before: {before}");
+        let menu_open = root.update(cx, |root, cx| {
+            root.close_panel(cx);
+            root.close_viewer(cx);
+            root.close_bubble(cx)
+        });
+        assert_eq!(menu_open, !before, "before: {before}");
+        redraw(&root, cx);
+    }
+
+    let view = in_bubble(&root, "p", cx);
+    draws(&root, &sent().unwrap(), tree("p", &[field("f")]), cx);
+    for written in ["書きかけ", ""] {
+        root.update(cx, |root, cx| {
+            let input = view.read(cx).fields()[0].clone();
+            input.update(cx, |input, cx| input.set_text(written, cx));
+            pressed(root, &hub, cx);
+        });
+        redraw(&root, cx);
+        assert_eq!(
+            cx.debug_bounds("file-viewer").is_some(),
+            written.is_empty(),
+            "{written}"
+        );
+        assert_eq!(bubble_open(&root, cx), !written.is_empty(), "{written}");
+        root.update(cx, |root, cx| {
+            root.close_panel(cx);
+            root.close_viewer(cx);
+        });
+        redraw(&root, cx);
+    }
 
     let view = opened(&root, "q", cx);
     let wire = std::iter::from_fn(&sent).last().unwrap();
