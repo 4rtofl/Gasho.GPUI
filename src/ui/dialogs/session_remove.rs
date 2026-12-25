@@ -104,6 +104,7 @@ pub(super) fn render(
             div()
                 .mt_2()
                 .flex()
+                .debug_selector(|| "confirm-says".into())
                 .flex_col()
                 .gap(px(6.))
                 .tw_text_sm()
