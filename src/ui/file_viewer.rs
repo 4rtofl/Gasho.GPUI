@@ -31,25 +31,31 @@ use gasho_gpui::http::block_on;
 use gasho_gpui::hub;
 use gasho_gpui::image_view::is_previewed_image;
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, Pixels, SharedString, Size, Task, Window, div, prelude::*, px, rgba,
+    AnyElement, App, Context, Entity, FontWeight, Pixels, Rgba, SharedString, Size, Task, Window, div, prelude::*, px,
+    rgba,
 };
 
 use self::font_pane::FontPane;
-use self::formats::{Contents, Format, kind};
-use self::text::TextPane;
+use self::formats::{Contents, Format, LARGE_TEXT, is_text_name, kind};
+use self::text::{TextPane, draws_markdown};
 use super::anim::HoverColorsExt;
 use super::dock_panel::panel_button;
-use super::files_panel::view_options;
+use super::files_panel::view_options_on_viewer;
 use super::input::TextInput;
-use super::tab_stops::act;
-use super::theme::{MUTED_FG, RADIUS_XL, RED_400, SURFACE, TwText, border, rgb};
+use super::scrollbar::ScrollbarsExt;
+use super::tab_stops::{Stops, act};
+use super::theme::{FOREGROUND, MUTED_FG, RADIUS_XL, SURFACE, TwText, border};
 use super::touch::ScrollsDown as _;
-use super::{Detail, Root, Screen, SidePanel, enter, icons::icon, tooltip};
+use super::{Detail, INPUT, PAGE_QUERY, Root, Screen, SidePanel, enter, icons::icon, tooltip, window_controls};
 
 /// The largest file whose contents are read, whatever its format.
 const MAX_BYTES: u64 = 50 * 1024 * 1024;
-const TOO_LARGE: &str = "大きすぎるので、中身は表示しません。表示できるのは 50MB までです。";
+const TOO_LARGE: &str =
+    "50MB を超える大きなファイルなので、中身は表示しません。「保存」を押すと、この端末に保存できます。";
 const NOT_SHOWN: &str = "この形式の中身は表示できません。";
+const NOT_READ_AS_TEXT: &str =
+    "UTF-8 のテキストとして読めないので、中身は表示できません。文字コードが違うか、テキストではありません。";
+const OFFLINE: &str = "working server がオフラインなので、ファイルを読めません。つながってから、開き直してください。";
 
 /// Reads a file and ends the process, when the app was started for that rather than to show its window (`reader.rs`).
 pub(crate) fn read_if_asked() {
@@ -58,7 +64,7 @@ pub(crate) fn read_if_asked() {
 
 /// Takes away the files saved before for other apps to open and no longer used, while the app starts.
 pub(crate) fn clear_unused_files() {
-    std::thread::spawn(|| local::sweep(&std::env::temp_dir(), std::time::SystemTime::now()));
+    std::thread::spawn(local::clear_unused);
 }
 
 /// What the open session has of the Viewer.
@@ -66,6 +72,8 @@ pub(crate) fn clear_unused_files() {
 pub(super) struct FileViewing {
     open: Option<FileViewer>,
     panel: Option<PanelFile>,
+    /// What the fields of the conversation had as the file panel was asked for its file ([`Root::written`]).
+    written: Vec<String>,
 }
 
 /// The file opened last in the file panel.
@@ -80,7 +88,8 @@ enum PanelFileAt {
     /// The panel is reading it. The Viewer opens unless the panel can show it.
     Asked,
     /// The panel cannot show it, and gasho-hub is asked whether the Viewer can read it: an older gasho-daemon refuses.
-    Checking,
+    /// The Viewer then opens (`opens`), but not for a file the panel went back to.
+    Checking { opens: bool },
     /// The Viewer can read it, and opens it again from the panel.
     Readable,
 }
@@ -132,15 +141,29 @@ impl FileViewer {
     }
 }
 
+/// Whether there is nothing to see in `text`, of the file `name`, as the file panel says of it too.
+fn nothing_in(name: &str, text: &str) -> bool {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    text.is_empty() || is_markdown(name) && text.trim().is_empty()
+}
+
 /// The format that reads the file `name` of `size` bytes, or why what is in it is not shown.
 fn format_for(name: &str, size: u64) -> Result<&'static Format, &'static str> {
-    if size > MAX_BYTES {
-        return Err(TOO_LARGE);
-    }
     match Format::of(name) {
-        Some(format) if size > format.max_bytes => Err(format.too_large),
-        Some(format) => Ok(format),
+        Some(format) if size <= format.max_bytes.min(MAX_BYTES) => Ok(format),
+        Some(format) => Err(too_large(format, name, size)),
+        None if size > MAX_BYTES => Err(TOO_LARGE),
         None => Err(NOT_SHOWN),
+    }
+}
+
+/// What is said of the file `name` of `size` bytes, which is more than `format` reads.
+fn too_large(format: &Format, name: &str, size: u64) -> &'static str {
+    // A text's is what is tried of any file no other format takes.
+    match format.id {
+        "text" if is_text_name(name) => LARGE_TEXT,
+        "text" if size > MAX_BYTES => TOO_LARGE,
+        _ => format.too_large,
     }
 }
 
@@ -210,6 +233,15 @@ pub(super) fn field(root: &Root) -> Option<&Entity<TextInput>> {
     }
 }
 
+/// What is picked of the text of the file open in the Viewer.
+pub(super) fn picked_text(root: &Root) -> Option<String> {
+    let viewer = root.detail_ref()?.file_viewing.open.as_ref()?;
+    match &viewer.stage {
+        Stage::Text(pane) => pane.picked(draws_markdown(&viewer.name, &root.files), root.files.wrap),
+        _ => None,
+    }
+}
+
 pub(super) fn close(detail: &mut Detail) {
     detail.file_viewing.open = None;
 }
@@ -232,26 +264,34 @@ impl Root {
     }
 
     /// Opens the file at `path` on the working server, called `name`, over the whole window; `size`, when it is known.
+    /// While the working server is offline, the Viewer says so.
     pub(super) fn open_file_viewer(&mut self, path: String, name: String, size: Option<u64>, cx: &mut Context<Self>) {
-        let Some(remote) = self.remote(&path).map(Arc::new) else {
-            return;
-        };
         let stop = Arc::new(AtomicBool::new(false));
-        let reading = Self::read_viewed_file(remote, size, stop.clone(), cx);
+        let (stage, reading) = match self.remote(&path) {
+            Some(remote) => (
+                Stage::Reading,
+                Self::read_viewed_file(Arc::new(remote), size, stop.clone(), cx),
+            ),
+            None => (Stage::Said(OFFLINE.into()), Task::ready(())),
+        };
         let Some(detail) = self.detail_mut() else {
             return;
         };
         detail.stop_viewing();
+        // Where the code of a Markdown is scrolled to is kept with them, by its place in the text alone.
+        detail.viewer_stops = Stops::default();
         detail.file_viewing.open = Some(FileViewer {
             path,
             name,
             size,
-            stage: Stage::Reading,
+            stage,
             stop,
             opening: false,
             pressed: false,
             _reading: reading,
         });
+        // It is drawn over the Viewer.
+        self.close_bubble(cx);
         cx.notify();
     }
 
@@ -338,13 +378,16 @@ impl Root {
             return;
         };
         viewer.stage = match read {
-            Ok((Contents::Text(text), _)) if text.is_empty() => Stage::Said("空のファイルです。".into()),
+            Ok((Contents::Text(text), _)) if nothing_in(&viewer.name, &text) => {
+                Stage::Said("空のファイルです。".into())
+            }
             Ok((Contents::Text(text), _)) => Stage::Text(Box::new(TextPane::new(&text, cx))),
             Ok((Contents::Font(font), bytes)) => {
                 let field = font_pane::field(cx);
                 let pane = cx.new(|cx| FontPane::new(format, bytes, *font, field.clone(), stop.clone(), cx));
                 Stage::Font(pane, field)
             }
+            Ok((Contents::Unknown, _)) if is_text_name(&viewer.name) => Stage::Said(NOT_READ_AS_TEXT.into()),
             Ok((Contents::Unknown, _)) => Stage::Said(NOT_SHOWN.into()),
             Ok((Contents::Refused(why), _)) | Err(why) => Stage::Said(why.into()),
         };
@@ -363,7 +406,7 @@ impl Root {
             return;
         };
         viewer.pressed = true;
-        let (path, name) = (viewer.path.clone(), viewer.name.clone());
+        let (path, name) = (viewer.path.clone(), local::local_name(&viewer.name));
         self.save_file_as(path, name, cx);
     }
 
@@ -375,7 +418,7 @@ impl Root {
         if viewer.opening || !viewer.opens_elsewhere() {
             return;
         }
-        let (name, stop) = (viewer.name.clone(), viewer.stop.clone());
+        let (path, name, stop) = (viewer.path.clone(), viewer.name.clone(), viewer.stop.clone());
         let Some(remote) = self.remote(&viewer.path) else {
             return;
         };
@@ -398,12 +441,25 @@ impl Root {
                 if let Some(viewer) = this.file_viewer_of(&stop) {
                     viewer.opening = false;
                 }
-                match kept {
-                    Ok(file) => cx.open_with_system(&file),
-                    Err(error) => {
-                        if let Some(detail) = this.detail_mut()
-                            && detail.transcript.is_for(&machine, &session_id)
-                        {
+                if let Ok(file) = &kept {
+                    local::open(file, cx);
+                }
+                if let Some(detail) =
+                    (this.detail_mut()).filter(|detail| detail.transcript.is_for(&machine, &session_id))
+                {
+                    told_of(detail, &path);
+                    match kept {
+                        // Nothing tells whether an app opened it: there may be none for it.
+                        Ok(file) => {
+                            detail.notice = Some(
+                                format!(
+                                    "別のアプリに渡しました。開かないときは、保存したファイルを直接開いてください: {}",
+                                    file.display()
+                                )
+                                .into(),
+                            );
+                        }
+                        Err(error) => {
                             detail.error = Some(format!("別のアプリで開けませんでした: {error}").into());
                         }
                     }
@@ -416,33 +472,51 @@ impl Root {
     }
 
     /// The file at `path` of the session's folder is opened in the file panel, which is about to read it.
-    pub(super) fn panel_file_asked(&mut self, path: &str) {
+    pub(super) fn panel_file_asked(&mut self, path: &str, cx: &App) {
+        self.set_panel_file(Some((path, PanelFileAt::Asked)));
+        let written = self.written(cx);
         if let Some(detail) = self.detail_mut() {
-            detail.file_viewing.panel = Some(PanelFile {
-                path: path.to_owned(),
-                at: PanelFileAt::Asked,
-            });
+            detail.file_viewing.written = written;
         }
     }
 
-    /// The panel read the file at `path`, and has what is in it to show, or not (`shown`): the Viewer then opens it,
-    /// where gasho-daemon lets it be read. An image is the panel's all the same, which says why it does not show it.
+    /// What the fields of the conversation have: the message box, the box that narrows the turns, and the cards'.
+    fn written(&self, cx: &App) -> Vec<String> {
+        [&self.inputs[INPUT], &self.inputs[PAGE_QUERY]]
+            .into_iter()
+            .chain(self.form_fields())
+            .map(|field| field.read(cx).text().to_owned())
+            .collect()
+    }
+
+    /// The panel read the file at `path`, and has what is in it to show, or not (`shown`): the Viewer then opens it, once,
+    /// where gasho-daemon lets it be read, and the panel has a button for it ([`panel_file_button`]). An image is the
+    /// panel's all the same, which says why it does not show it.
     pub(super) fn panel_file_read(&mut self, path: &str, shown: bool, cx: &mut Context<Self>) {
-        if self.panel_file(path, PanelFileAt::Asked).is_none() {
+        let Some(detail) = self.detail_ref() else {
             return;
-        }
+        };
+        // None of this file when the panel went back to it, or its session was opened again.
+        let asked = match &detail.file_viewing.panel {
+            Some(panel) if panel.path == path => Some(panel.at),
+            _ => None,
+        };
         let full = (!shown && !is_previewed_image(path))
             .then(|| self.in_session_folder(path))
             .flatten();
         let Some(remote) = full.and_then(|full| self.remote(&full)) else {
             // Read again, it opens nothing.
-            self.forget_panel_file();
+            self.set_panel_file(None);
             return;
         };
-        let Some(panel) = self.panel_file(path, PanelFileAt::Asked) else {
+        // Read again, it is asked for no more.
+        if matches!(asked, Some(PanelFileAt::Checking { .. } | PanelFileAt::Readable)) {
             return;
+        }
+        let checking = PanelFileAt::Checking {
+            opens: asked == Some(PanelFileAt::Asked),
         };
-        panel.at = PanelFileAt::Checking;
+        self.set_panel_file(Some((path, checking)));
         let path = path.to_owned();
         let size = cx
             .background_executor()
@@ -450,24 +524,33 @@ impl Root {
         cx.spawn(async move |this, cx| {
             let (size, full) = size.await;
             this.update(cx, |this, cx| {
-                let Some(panel) = this.panel_file(&path, PanelFileAt::Checking) else {
+                let known = this.detail_ref().and_then(|detail| detail.file_viewing.panel.as_ref());
+                let Some(&PanelFile {
+                    at: PanelFileAt::Checking { opens },
+                    ..
+                }) = known.filter(|panel| panel.path == path)
+                else {
                     return;
                 };
-                let Ok(size) = size else {
-                    this.forget_panel_file();
-                    return;
+                cx.notify();
+                let size = match size {
+                    Ok(size) => size,
+                    Err(hub::Error::Refused(_)) => return this.set_panel_file(None),
+                    // It may be read the next time: the Viewer, opened by the button, says why it is not.
+                    Err(_) => return this.set_panel_file(Some((&path, PanelFileAt::Readable))),
                 };
-                panel.at = PanelFileAt::Readable;
-                // Not over what was opened meanwhile.
-                if matches!(&this.panel, SidePanel::File { path: shown } if *shown == path)
-                    && this.palette.is_none()
-                    && this.menu.is_none()
-                    && !this.modal_open()
-                    && this.detail_ref().is_some_and(|detail| !detail.viewing())
+                this.set_panel_file(Some((&path, PanelFileAt::Readable)));
+                // Not over what was opened meanwhile, nor while the person writes on: the Viewer takes the keys.
+                let written = this.written(cx);
+                if opens
+                    && matches!(&this.panel, SidePanel::File { path: shown } if *shown == path)
+                    && !this.keys_owned()
+                    && this
+                        .detail_ref()
+                        .is_some_and(|detail| !detail.viewing() && detail.file_viewing.written == written)
                 {
                     this.open_file_viewer(full, remote_file_name(&path).to_owned(), Some(size), cx);
                 }
-                cx.notify();
             })
             .ok();
         })
@@ -483,17 +566,12 @@ impl Root {
         Some(format!("{}/{path}", session.cwd.trim_end_matches('/')))
     }
 
-    fn panel_file(&mut self, path: &str, at: PanelFileAt) -> Option<&mut PanelFile> {
-        self.detail_mut()?
-            .file_viewing
-            .panel
-            .as_mut()
-            .filter(|panel| panel.path == path && panel.at == at)
-    }
-
-    fn forget_panel_file(&mut self) {
+    fn set_panel_file(&mut self, file: Option<(&str, PanelFileAt)>) {
         if let Some(detail) = self.detail_mut() {
-            detail.file_viewing.panel = None;
+            detail.file_viewing.panel = file.map(|(path, at)| PanelFile {
+                path: path.to_owned(),
+                at,
+            });
         }
     }
 }
@@ -519,6 +597,12 @@ pub(super) fn panel_file_button(detail: &Detail, path: &str, cx: &Context<Root>)
             }))
             .into_any_element(),
     )
+}
+
+/// What is dimmer than the white of the text on the dark the Viewer lays over the window, which is dark in every theme:
+/// a theme's own colors are for its ground, and a light one's are not read there.
+fn dim() -> Rgba {
+    rgba(0xffffffa1)
 }
 
 /// The Viewer over the whole window, as an image opens (`attached_image.rs`): the file's name and the close button above
@@ -553,6 +637,8 @@ pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Conte
                 .items_center()
                 .gap_1()
                 .px(px(if wide { 12. } else { 8. }))
+                // It ends where the window's own buttons begin, which are drawn over it.
+                .when(window_controls::shown(), |b| b.pr(px(window_controls::WIDTH + 8.)))
                 .py(px(6.))
                 .child(
                     div()
@@ -581,15 +667,13 @@ pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Conte
                 .scroll_down()
                 .px(px(if wide { 16. } else { 8. }))
                 .pb(px(if wide { 16. } else { 8. }))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(render_stage(root, detail, viewer, window, cx))
-                        .child(render_info(root, detail, viewer, online, cx))
-                        .children(render_outcome(detail, viewer)),
-                ),
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(render_stage(root, detail, viewer, window, cx))
+                .child(render_info(root, detail, viewer, online, cx))
+                .children(render_outcome(detail, viewer))
+                .scrollbars(),
         );
     Some(
         enter::backdrop(
@@ -620,15 +704,17 @@ fn render_stage(
 ) -> impl IntoElement + use<> {
     let stage = div()
         .debug_selector(|| "file-viewer-stage".into())
-        .flex_none()
         .w_full()
         .h(window.height * 0.7)
+        // Less in a window too low for it and what is under it: what holds them would scroll along with what is in it.
+        .min_h(px(120.))
         .flex()
         .flex_col()
         .overflow_hidden()
         .rounded(px(RADIUS_XL))
         .border_1()
-        .border_color(border());
+        .border_color(border())
+        .text_color(FOREGROUND());
     let said = match &viewer.stage {
         Stage::Text(pane) => {
             return stage
@@ -674,7 +760,7 @@ fn render_info(
             .tooltip(tooltip::text_on_viewer(
                 "この端末に読み取り専用で保存して、OS が決めているアプリで開く",
             ))
-            .child(icon("external-link", 14., MUTED_FG()))
+            .child(icon("external-link", 14., dim()))
             .child(if viewer.opening {
                 "開いています…"
             } else {
@@ -685,13 +771,23 @@ fn render_info(
             .button(button, online.then_some(press))
             .button_outline()
     });
+    // One file is saved at a time.
     let saving = detail.saving_file.is_some();
+    let saving_it = (detail.saving_file.as_ref()).is_some_and(|(_, path)| *path == viewer.path);
     let can_save = online && !saving;
     let save = panel_button("file-viewer-save", can_save)
         .debug_selector(|| "file-viewer-save".into())
-        .tooltip(tooltip::text_on_viewer("この端末に保存する"))
-        .child(icon("download", 14., MUTED_FG()))
-        .child(if saving { "保存中…" } else { "保存" });
+        .tooltip(tooltip::text_on_viewer(if saving && !saving_it {
+            "ほかのファイルを保存しています。終わったら、保存できます。"
+        } else {
+            "この端末に保存する"
+        }))
+        .child(icon("download", 14., dim()))
+        .child(if saving_it {
+            div().debug_selector(|| "file-viewer-saving".into()).child("保存中…")
+        } else {
+            div().child("保存")
+        });
     let press = act(cx, move |this, _, cx| {
         if !saving {
             this.save_viewed_file(cx);
@@ -702,17 +798,19 @@ fn render_info(
         .button_outline();
     div()
         .flex()
+        .flex_none()
         .flex_wrap()
         .items_center()
         .gap_x_3()
         .gap_y_2()
         .tw_text_xs()
         .tabular_nums()
-        .text_color(MUTED_FG())
+        .text_color(dim())
         .child(div().debug_selector(move || selector).child(facts))
         // It goes to the right by itself, and the buttons with it.
         .when(text, |b| {
-            b.child(view_options(&root.files, is_markdown(&viewer.name), cx))
+            let markdown = is_markdown(&viewer.name);
+            b.child(view_options_on_viewer(&root.files, markdown, &detail.viewer_stops, cx))
         })
         .child(
             div()
@@ -725,11 +823,19 @@ fn render_info(
         )
 }
 
+/// What the conversation is about to say is what came of the file at `path`: the Viewer says it under that file alone.
+pub(super) fn told_of(detail: &mut Detail, path: &str) {
+    if let Some(viewer) = &mut detail.file_viewing.open {
+        viewer.pressed = viewer.path == path;
+    }
+}
+
 /// What came of 「保存」 or 「別のアプリで開く」, which the conversation says under the Viewer.
 fn render_outcome(detail: &Detail, viewer: &FileViewer) -> Option<impl IntoElement + use<>> {
     let (said, color) = match (&detail.error, &detail.notice) {
         _ if !viewer.pressed => return None,
-        (Some(error), _) => (error.clone(), rgb(RED_400)),
+        // `text-red-400`.
+        (Some(error), _) => (error.clone(), rgba(0xff6467ff)),
         (None, Some(notice)) => (notice.clone(), rgba(0xffffffd9)),
         (None, None) => return None,
     };
@@ -737,6 +843,7 @@ fn render_outcome(detail: &Detail, viewer: &FileViewer) -> Option<impl IntoEleme
     Some(
         div()
             .debug_selector(move || selector)
+            .flex_none()
             .tw_text_xs()
             .text_color(color)
             .child(said),

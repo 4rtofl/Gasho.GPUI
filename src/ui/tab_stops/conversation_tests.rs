@@ -111,7 +111,7 @@ fn page(root: &Entity<Root>, cx: &mut VisualTestContext) -> usize {
 }
 
 // gasho-web's permission card (`permission-card.tsx`): 「入力」 is a `<summary>` and the rest `<button>`s, which Tab goes
-// through in order, and 「指示を書く」 after them on the pages. Enter or Space gives the answer of the one it is at, once.
+// through in order. Enter or Space gives the answer of the one it is at, once.
 #[gpui::test]
 fn tab_goes_through_a_permission_s_buttons_and_a_key_gives_the_answer_of_the_one_it_is_at(app: &mut TestAppContext) {
     for (button, key, decision) in [
@@ -128,15 +128,8 @@ fn tab_goes_through_a_permission_s_buttons_and_a_key_gives_the_answer_of_the_one
         );
         in_pages(&root, cx, turns());
         let gone = round(&root, cx);
-        let card: Vec<&str> = over(&gone)
-            .into_iter()
-            .filter(|id| id.ends_with("-p1") || *id == "write-instead")
-            .collect();
-        assert_eq!(
-            card,
-            ["perm-input-p1", "allow-p1", "always-p1", "deny-p1", "write-instead"],
-            "{gone:?}"
-        );
+        let card: Vec<&str> = over(&gone).into_iter().filter(|id| id.ends_with("-p1")).collect();
+        assert_eq!(card, ["perm-input-p1", "allow-p1", "always-p1", "deny-p1"], "{gone:?}");
 
         tab_to(&root, cx, button);
         press_and_let_go(&root, cx, key);
@@ -164,7 +157,10 @@ fn enter_and_space_answer_nothing_while_no_button_of_the_card_has_the_focus(app:
     assert!(detail(&root, cx, |detail| detail.toggled.contains("perm-input-p1")));
     assert_eq!(answers(&root, cx), 0);
 
-    // On the pages, the card takes the message box's place, and the window the keys.
+    // On the pages, the window has the keys for the card over the message box, once the space written there is gone.
+    root.update(cx, |root, cx| {
+        root.inputs[INPUT].update(cx, |input, cx| input.set_text("", cx))
+    });
     in_pages(&root, cx, turns());
     let window = root.read_with(cx, |root, _| root.focus.clone());
     cx.update(|w, cx| w.focus(&window, cx));
@@ -176,10 +172,10 @@ fn enter_and_space_answer_nothing_while_no_button_of_the_card_has_the_focus(app:
     }
 }
 
-// A card in the message box's place leaves the keys to the window: a browser goes on from where the box was, not from
-// the top of the page.
+// A card over the pages' message box leaves the keys to the window: Tab goes on from there to the card, not from the top
+// of the page, and then to the box.
 #[gpui::test]
-fn tab_goes_on_from_where_the_message_box_was_to_the_card_in_its_place(app: &mut TestAppContext) {
+fn tab_goes_on_from_the_window_s_keys_to_the_card_over_the_message_box(app: &mut TestAppContext) {
     let (root, cx) = session(app, true, entries(), json!([bash("p1")]));
     in_pages(&root, cx, turns());
     let window = root.read_with(cx, |root, _| root.focus.clone());
@@ -189,7 +185,8 @@ fn tab_goes_on_from_where_the_message_box_was_to_the_card_in_its_place(app: &mut
     assert!(gone[0].starts_with("over:"), "{gone:?}");
     let allow = gone.iter().position(|at| at == "over:allow-p1");
     let sidebar = gone.iter().position(|at| at.starts_with("sidebar:"));
-    assert!(allow.is_some() && allow < sidebar, "{gone:?}");
+    let field = gone.iter().position(|at| *at == message_box());
+    assert!(allow.is_some() && allow < field && field < sidebar, "{gone:?}");
 }
 
 // The button an answer was given by gives up the focus as it can no longer be pressed, as a browser's `disabled` one
@@ -231,12 +228,11 @@ fn tab_passes_the_buttons_that_cannot_be_pressed(app: &mut TestAppContext) {
     });
     settle(&root, cx);
     let gone = round(&root, cx);
-    // The bubble that says it is offline can be closed all the same.
-    assert_eq!(over(&gone), ["perm-input-p1", "bubble-close"], "{gone:?}");
+    assert_eq!(over(&gone), ["perm-input-p1"], "{gone:?}");
 }
 
-// The keys 1, 2 and 3 answer for the card that takes the message box's place, not while the box has the focus: once
-// back in it from the card's buttons, they write.
+// The keys 1, 2 and 3 answer for the card over the pages' message box, not while the box has the focus: once back in it
+// from the card's buttons, they write.
 #[gpui::test]
 fn back_in_the_message_box_from_the_card_the_digits_are_written(app: &mut TestAppContext) {
     let written = |root: &Entity<Root>, cx: &mut VisualTestContext| {
@@ -251,12 +247,10 @@ fn back_in_the_message_box_from_the_card_the_digits_are_written(app: &mut TestAp
     assert_eq!(written(&root, cx), "123");
     assert_eq!(answers(&root, cx), 0);
 
-    // On the pages, by 「指示を書く」.
+    // On the pages too.
     in_pages(&root, cx, turns());
-    tab_to(&root, cx, "over:write-instead");
-    press_and_let_go(&root, cx, "enter");
-    settle(&root, cx);
-    assert_eq!(at(&root, cx), message_box());
+    tab_to(&root, cx, "over:allow-p1");
+    tab_to(&root, cx, &message_box());
     cx.simulate_input("123");
     redraw(&root, cx);
     assert_eq!(written(&root, cx), "123123");

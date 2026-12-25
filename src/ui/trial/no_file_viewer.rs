@@ -4,7 +4,7 @@
 
 //! No file-viewer: in Gasho, and in Gasho Canary on the web, where the app can start no process to read a file with.
 
-use gpui::{AnyElement, Context, Entity, Pixels, Size, Window};
+use gpui::{AnyElement, App, Context, Entity, Keystroke, Pixels, Size, Window};
 
 use super::super::input::TextInput;
 use super::super::{Detail, Root};
@@ -27,6 +27,17 @@ pub(in crate::ui) fn file_field(_: &Root) -> Option<&Entity<TextInput>> {
     None
 }
 
+pub(in crate::ui) fn viewed_file_key(_: &mut Root, _: &Keystroke, _: &Window, _: &mut Context<Root>) -> bool {
+    false
+}
+
+pub(in crate::ui) fn picked_of_viewed_file(_: &Root) -> Option<String> {
+    None
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub(in crate::ui) fn told_of_file(_: &mut Detail, _path: &str) {}
+
 pub(in crate::ui) fn close_file(_: &mut Detail) {}
 
 pub(in crate::ui) fn file_viewer(
@@ -39,7 +50,7 @@ pub(in crate::ui) fn file_viewer(
 }
 
 /// …and the file panel says why it does not show one, and no more.
-pub(in crate::ui) fn panel_file_asked(_: &mut Root, _path: &str) {}
+pub(in crate::ui) fn panel_file_asked(_: &mut Root, _path: &str, _: &App) {}
 
 pub(in crate::ui) fn panel_file_read(_: &mut Root, _path: &str, _shown: bool, _: &mut Context<Root>) {}
 
