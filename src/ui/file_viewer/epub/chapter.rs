@@ -321,7 +321,7 @@ impl Writer<'_> {
         }
         self.anchors(element);
         // The number of a page of the printed book, in the middle of its text.
-        if element.has_word("type", "pagebreak") {
+        if element.has_word("type", "pagebreak") || element.has_word("role", "doc-pagebreak") {
             return;
         }
         // As KaTeX writes a formula: beside its MathML, which would be there twice, is what draws it.
@@ -363,11 +363,11 @@ impl Writer<'_> {
             "blockquote" if self.nested < MAX_NESTED => self.quotation(element, style),
             "menu" | "ol" | "ul" if self.nested < MAX_NESTED => self.list(element, style),
             "table" if self.nested < MAX_NESTED => self.table(element, style),
-            "a" if is_note(element) => self.raised(element, style, math::superscript, '^'),
             "a" => {
                 let link = (element.attribute("href").and_then(safe_href)).filter(|link| opens(link));
                 match link {
                     Some(link) => self.children(element, &style.with(|style| style.link = Some(link.into()))),
+                    None if is_note(element) => self.raised(element, style, math::superscript, '^'),
                     None => self.children(element, style),
                 }
             }
@@ -562,6 +562,14 @@ impl Writer<'_> {
                 }
                 Node::Element(part) => part,
             };
+            // Its lines may be boxes, each of which is on its own.
+            let is_line = is_box(&part.name) && !matches!(part.name.as_str(), "td" | "th");
+            let end_line = |code: &mut String| {
+                if is_line && !code.is_empty() && !code.ends_with('\n') {
+                    code.push('\n');
+                }
+            };
+            end_line(code);
             match part.name.as_str() {
                 "br" => code.push('\n'),
                 "rp" | "rt" => {}
@@ -576,6 +584,7 @@ impl Writer<'_> {
                 }
                 _ => self.write_code(part, code),
             }
+            end_line(code);
         }
     }
 
@@ -594,7 +603,7 @@ impl Writer<'_> {
     /// Kanji, and after them their reading in brackets.
     fn ruby(&mut self, element: &Element, style: &Style) {
         let mut reading = String::new();
-        self.ruby_base(element, style, &mut reading);
+        self.ruby_base(element, style, &mut reading, true);
         self.reading(&mut reading, style);
     }
 
@@ -613,11 +622,11 @@ impl Writer<'_> {
         reading.clear();
     }
 
-    /// Writes what the readings in `element` are of, and adds them to `reading`. Before letters whose own is empty, as of
-    /// the kana between kanji, what is read by then is written.
-    fn ruby_base(&mut self, element: &Element, style: &Style, reading: &mut String) {
-        // Whether the reading that comes next is empty, at each of the nodes.
-        let mut is_empty = false;
+    /// Writes what the readings in `element` are of, and adds them to `reading`. Before letters without one, as the kana
+    /// between kanji or after them, what is read by then is written. `is_empty` is whether the reading that comes after
+    /// `element` is empty, or there is none.
+    fn ruby_base(&mut self, element: &Element, style: &Style, reading: &mut String, mut is_empty: bool) {
+        // The same at each of the nodes.
         let mut without: Vec<bool> = (element.children.iter().rev())
             .map(|node| match node {
                 Node::Element(part) if part.name == "rt" => {
@@ -637,7 +646,7 @@ impl Writer<'_> {
                     "rt" => reading.push_str(&part.text()),
                     "rtc" => part.all("rt").iter().for_each(|rt| reading.push_str(&rt.text())),
                     "rp" => {}
-                    "rb" => self.ruby_base(part, style, reading),
+                    "rb" => self.ruby_base(part, style, reading, without),
                     _ => self.element(part, style),
                 },
                 Node::Text(text) => self.text(text, style),
@@ -990,11 +999,19 @@ fn alt(image: &Element) -> &str {
     image.attribute("alt").unwrap_or_default().trim()
 }
 
-/// Whether the link `element` leads to a note: its text is the note's number, which the styles of many books raise.
+/// Whether the link `element` is the number of a note, which the styles of many books raise.
 fn is_note(element: &Element) -> bool {
-    element.has_word("type", "noteref")
+    // Pandoc's, and InDesign's.
+    const CLASSES: [&str; 3] = ["footnote-ref", "_idFootnoteLink", "_idEndnoteLink"];
+    let leads_to_one = element.has_word("type", "noteref")
         || element.has_word("role", "doc-noteref")
-        || element.has_word("class", "footnote-ref")
+        || CLASSES.iter().any(|class| element.has_word("class", class));
+    // And not the words that the note is of: 1, a, iv.
+    let is_number = |text: String| {
+        let letters = || text.chars().filter(char::is_ascii_alphabetic);
+        letters().count() <= 1 || letters().all(|c| matches!(c, 'i' | 'v' | 'x'))
+    };
+    leads_to_one && is_number(element.text())
 }
 
 /// Whether the task that `item`, or what is first in it, is of is done. None where it is no task.

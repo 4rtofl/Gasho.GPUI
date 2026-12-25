@@ -131,35 +131,51 @@ impl Html {
         }
     }
 
-    /// Its words, on lines about as wide as the box at most.
+    /// Its words, on the lines they have; or on more, about as wide as the box, where it is high enough for them.
     fn lines(&self) -> Vec<String> {
-        // How wide they are is a guess: a line that is a little wider has room.
-        let widest = if self.width > 0. {
-            self.width * 1.1
+        let lines: Vec<String> = (self.words.lines())
+            .map(|line| line.split_ascii_whitespace().collect::<Vec<_>>().join(" "))
+            .filter(|line| !line.trim().is_empty())
+            .collect();
+        let most = if self.height > 0. {
+            (self.height / LINE).round() as usize
         } else {
-            f32::INFINITY
+            usize::MAX
         };
-        let mut lines = Vec::new();
-        for words in self.words.lines() {
-            let (mut line, mut wide) = (String::new(), 0.);
-            for word in words.split_inclusive(|c: char| c == ' ' || is_cjk(c)) {
-                let letters = word.trim_end().chars();
-                let own: f32 = letters.map(|c| if is_cjk(c) { LETTER } else { 0.55 * LETTER }).sum();
-                if wide > 0. && wide + own > widest {
-                    lines.push(mem::take(&mut line));
-                    wide = 0.;
-                }
-                line.push_str(word);
-                wide += own;
-                if word.ends_with(' ') {
-                    wide += 0.3 * LETTER;
-                }
-            }
-            lines.push(line);
+        if self.width <= 0. || most <= lines.len() {
+            return lines;
         }
-        lines.retain(|line| !line.trim().is_empty());
-        lines
+        // How wide they are is a guess: a line that is a little wider has room.
+        let mut widest = self.width.max(LETTER) * 1.1;
+        loop {
+            let folded: Vec<String> = lines.iter().flat_map(|line| folded(line, widest)).collect();
+            if folded.len() <= most {
+                return folded;
+            }
+            widest *= 1.1;
+        }
     }
+}
+
+/// `line` in parts, each about as wide as `widest` at most.
+fn folded(line: &str, widest: f32) -> Vec<String> {
+    let mut parts = Vec::new();
+    let (mut part, mut wide) = (String::new(), 0.);
+    for word in line.split_inclusive(|c: char| c == ' ' || is_cjk(c)) {
+        let letters = word.trim_end().chars();
+        let own: f32 = letters.map(|c| if is_cjk(c) { LETTER } else { 0.55 * LETTER }).sum();
+        if wide > 0. && wide + own > widest {
+            parts.push(mem::take(&mut part));
+            wide = 0.;
+        }
+        part.push_str(word);
+        wide += own;
+        if word.ends_with(' ') {
+            wide += 0.3 * LETTER;
+        }
+    }
+    parts.push(part);
+    parts
 }
 
 struct Writer<'a> {
@@ -282,6 +298,10 @@ impl Writer<'_> {
         for attribute in attributes.flatten() {
             let name = attribute.key.into_inner();
             if names.contains(&name) {
+                continue;
+            }
+            // What draws it knows no such feature, and would draw what draw.io has for that: that it cannot be drawn.
+            if name == "requiredFeatures" && attribute.value.trim().ends_with("#Extensibility") {
                 continue;
             }
             names.push(name);
