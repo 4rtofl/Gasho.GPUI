@@ -95,7 +95,7 @@ fn a_notification_is_shown_by_the_host_asked_once() {
         tag: "m1/s1".into(),
     };
     desktop.show(notice.clone(), Box::new(|| panic!("the host says what was pressed")));
-    assert_eq!(*host.notices.lock().unwrap(), [notice.clone()]);
+    assert_eq!(*host.notices.lock().unwrap(), std::slice::from_ref(&notice));
     assert_eq!(told.try_iter().collect::<Vec<_>>(), [Ok(())]);
 
     host.refuses.store(true, Ordering::Relaxed);
