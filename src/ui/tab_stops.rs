@@ -186,6 +186,18 @@ impl Stops {
         stop.clone()
     }
 
+    /// The ids of the controls drawn so far.
+    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    pub(super) fn ids(&self) -> Vec<SharedString> {
+        self.0.borrow().keys().cloned().collect()
+    }
+
+    /// Forgets the controls whose ids are `gone`: a text that is no more had them.
+    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    pub(super) fn forget(&self, gone: impl Fn(&str) -> bool) {
+        self.0.borrow_mut().retain(|id, _| !gone(id));
+    }
+
     /// Whether one of the controls has the focus.
     pub(super) fn focused(&self, window: &Window) -> bool {
         self.focused_stop(window).is_some()

@@ -50,7 +50,7 @@ use super::input::TextInput;
 use super::markdown_view::{self, Look, Md, Pictures};
 use super::parts::RootLayers;
 use super::scrollbar::{Scrollbars, ScrollbarsExt, THICKNESS};
-use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stop, act};
+use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stop, Stops, act};
 use super::theme::*;
 use super::tooltip;
 use super::trial::{OpenFile, opens_file};
@@ -3483,7 +3483,7 @@ pub(super) fn markdown_body(
     picks: &TextPicks,
     cx: &Context<Root>,
 ) -> AnyElement {
-    markdown_in(key, blocks, detail, scale, picks, None, cx)
+    markdown_in(key, blocks, detail, scale, picks, (&detail.stops, None), cx)
 }
 
 /// As [`markdown_body`], in the Viewer, where `within` scrolls it.
@@ -3496,7 +3496,20 @@ pub(super) fn markdown_body_on_viewer(
     within: &ScrollHandle,
     cx: &Context<Root>,
 ) -> AnyElement {
-    markdown_in(key, blocks, detail, 1., picks, Some(within), cx)
+    markdown_in(key, blocks, detail, 1., picks, (&detail.viewer_stops, Some(within)), cx)
+}
+
+/// As [`markdown_body`], its links and its code among `stops`, which what draws it brings into view.
+#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+pub(super) fn markdown_body_among(
+    key: &str,
+    blocks: &[Block],
+    detail: &Detail,
+    picks: &TextPicks,
+    stops: &Stops,
+    cx: &Context<Root>,
+) -> AnyElement {
+    markdown_in(key, blocks, detail, 1., picks, (stops, None), cx)
 }
 
 fn markdown_in(
@@ -3505,7 +3518,7 @@ fn markdown_in(
     detail: &Detail,
     scale: f32,
     picks: &TextPicks,
-    on_viewer: Option<&ScrollHandle>,
+    stops: (&Stops, Option<&ScrollHandle>),
     cx: &Context<Root>,
 ) -> AnyElement {
     markdown_view::body(
@@ -3523,7 +3536,7 @@ fn markdown_in(
             pictures: None,
             layer: None,
             picks,
-            on_viewer,
+            stops,
             cx,
         },
     )
@@ -3559,7 +3572,7 @@ pub(super) fn reply_body(
             }),
             layer,
             picks: &detail.text_picks,
-            on_viewer: None,
+            stops: (&detail.stops, None),
             cx,
         },
     )

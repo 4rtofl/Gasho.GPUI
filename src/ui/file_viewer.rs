@@ -43,7 +43,7 @@ use gpui::{
 
 use self::formats::{Contents, Format, LARGE_TEXT, MAX_TEXT, is_text_name, kind};
 use self::json_pane::Place;
-use self::text::{TextPane, draws_markdown, scroll_by};
+use self::text::{TextPane, draws_markdown};
 use self::views::{View, only_text};
 use super::anim::HoverColorsExt;
 use super::dock_panel::panel_button;
@@ -252,9 +252,12 @@ pub(super) fn is_open(detail: &Detail) -> bool {
 
 /// Whether the text of the file open in the Viewer has the keys.
 pub(super) fn text_focused(root: &Root, window: &Window) -> bool {
-    root.detail_ref()
-        .and_then(|detail| detail.file_viewing.open.as_ref()?.stage.text(root.files.source))
-        .is_some_and(|pane| pane.is_focused(window))
+    let open = (root.detail_ref()).and_then(|detail| detail.file_viewing.open.as_ref());
+    open.is_some_and(|viewer| {
+        let (stage, source) = (&viewer.stage, root.files.source);
+        stage.text(source).is_some_and(|pane| pane.is_focused(window))
+            || stage.view(source).is_some_and(|view| view.text_focused(window))
+    })
 }
 
 /// The field of what a file is drawn as: in the Viewer, or in the file panel while nothing is open over the window.
@@ -275,8 +278,11 @@ pub(super) fn field(root: &Root) -> Option<&Entity<TextInput>> {
 }
 
 /// What is picked of the text of the file open in the Viewer.
-pub(super) fn picked_text(root: &Root) -> Option<String> {
+pub(super) fn picked_text(root: &Root, cx: &App) -> Option<String> {
     let viewer = root.detail_ref()?.file_viewing.open.as_ref()?;
+    if let Some(view) = viewer.stage.view(root.files.source) {
+        return view.picked(cx);
+    }
     let pane = viewer.stage.text(root.files.source)?;
     pane.picked(draws_markdown(&viewer.name, &root.files), root.files.wrap)
 }
@@ -441,12 +447,12 @@ impl Root {
 
     /// The keys that scroll the text of a file scroll what it is drawn as too, while no part of that takes them: whether
     /// `keystroke` was one of them.
-    pub(super) fn viewed_view_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
-        let taken = !keystroke.modifiers.modified()
-            && self
-                .detail_ref()
-                .and_then(|detail| detail.file_viewing.open.as_ref()?.stage.view(self.files.source))
-                .is_some_and(|view| scroll_by(view.scroll(), &keystroke.key));
+    pub(super) fn viewed_view_key(&mut self, keystroke: &Keystroke, window: &Window, cx: &mut Context<Self>) -> bool {
+        let taken = self.detail_ref().is_some_and(|detail| {
+            let view = (detail.file_viewing.open.as_ref()).and_then(|viewer| viewer.stage.view(self.files.source));
+            let focused = detail.viewer_stops.focused_id(window);
+            view.is_some_and(|view| view.key(keystroke, focused.as_deref(), cx))
+        });
         if taken {
             cx.notify();
         }

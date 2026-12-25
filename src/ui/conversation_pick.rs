@@ -696,6 +696,16 @@ impl TextPicks {
         state.base = None;
     }
 
+    /// The keys of the pieces the pick goes by, which are to be drawn for it to be known: those it starts and ends in,
+    /// and those of the word or paragraph picked first. None while there is no pick.
+    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    pub(super) fn held(&self) -> Vec<SharedString> {
+        let state = self.state.borrow();
+        (state.ends.iter().chain(&state.base))
+            .flat_map(|(from, to)| [from.key.clone(), to.key.clone()])
+            .collect()
+    }
+
     /// Moves the pick's end to `position` while it is dragged. Whether what is picked changed.
     pub(super) fn drag(&self, position: Point<Pixels>) -> bool {
         let mut state = self.state.borrow_mut();

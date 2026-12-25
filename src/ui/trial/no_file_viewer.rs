@@ -32,7 +32,7 @@ pub(in crate::ui) fn viewed_file_key(_: &mut Root, _: &Keystroke, _: &Window, _:
     false
 }
 
-pub(in crate::ui) fn picked_of_viewed_file(_: &Root) -> Option<String> {
+pub(in crate::ui) fn picked_of_viewed_file(_: &Root, _: &App) -> Option<String> {
     None
 }
 
@@ -83,6 +83,10 @@ impl PanelView {
     }
 
     pub(in crate::ui) fn only_text(&self) -> Option<AnyElement> {
+        None
+    }
+
+    pub(in crate::ui) fn picked_text(&self, _: &App) -> Option<String> {
         None
     }
 }

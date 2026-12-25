@@ -5494,9 +5494,11 @@ impl Root {
             return;
         }
         let picked = if self.detail_ref().is_some_and(trial::viewing_file) {
-            trial::picked_of_viewed_file(self)
+            trial::picked_of_viewed_file(self, cx)
         } else {
-            self.picked_text()
+            // Shown as its text, a notebook has nothing picked that is seen.
+            let drawn = || self.files.view.picked_text(cx).filter(|_| !self.files.source);
+            self.picked_text().or_else(drawn)
         };
         let Some(text) = picked else {
             return;

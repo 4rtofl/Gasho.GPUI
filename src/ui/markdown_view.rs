@@ -32,7 +32,7 @@ use super::icons::icon;
 use super::reply_visuals;
 use super::rich_text::{CODE_ROOM, Inlines, Link, Piece, RichText, Title, rich_text, runs_of};
 use super::scrollbar::ScrollbarsExt;
-use super::tab_stops::{BUTTON_KEYS, Stop, act};
+use super::tab_stops::{BUTTON_KEYS, Stop, Stops, act};
 use super::theme::*;
 use super::touch::ScrollsAcross as _;
 use super::{Detail, MediaEntry, Root};
@@ -83,8 +83,9 @@ pub(super) struct Md<'a> {
     pub(super) layer: Option<&'a Slots>,
     /// Its text is picked out with the mouse: where its pieces of text say they are drawn.
     pub(super) picks: &'a TextPicks,
-    /// It is in the Viewer, over the conversation, and this scrolls it: Tab comes to its links and its code there.
-    pub(super) on_viewer: Option<&'a ScrollHandle>,
+    /// Its links and its code, which Tab comes to, are among these: the conversation's, or, with what scrolls them into
+    /// view, those of what else it is in.
+    pub(super) stops: (&'a Stops, Option<&'a ScrollHandle>),
     pub(super) cx: &'a Context<'a, Root>,
 }
 
@@ -352,9 +353,9 @@ impl Md<'_> {
 
     /// The control `id` of the text, among those of what it is drawn in.
     fn stop(&self, id: String) -> Stop {
-        match self.on_viewer {
-            Some(within) => self.detail.viewer_stops.stop_in(id, within, self.cx),
-            None => self.detail.stops.stop(id, self.cx),
+        match self.stops {
+            (stops, Some(within)) => stops.stop_in(id, within, self.cx),
+            (stops, None) => stops.stop(id, self.cx),
         }
     }
 
@@ -1880,7 +1881,7 @@ mod window_tests {
                     pictures: None,
                     layer: None,
                     picks: &detail.text_picks,
-                    on_viewer: None,
+                    stops: (&detail.stops, None),
                     cx: &*cx,
                 };
                 md.text_inlines(&spans).links.len()

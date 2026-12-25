@@ -44,12 +44,12 @@ pub(in crate::ui) fn viewed_file_key(
     window: &Window,
     cx: &mut Context<Root>,
 ) -> bool {
-    root.viewed_text_key(keystroke, window, cx) || root.viewed_view_key(keystroke, cx)
+    root.viewed_text_key(keystroke, window, cx) || root.viewed_view_key(keystroke, window, cx)
 }
 
 /// What is picked of the text of the file open in the Viewer, which Ctrl+C (⌘C) copies.
-pub(in crate::ui) fn picked_of_viewed_file(root: &Root) -> Option<String> {
-    viewer::picked_text(root)
+pub(in crate::ui) fn picked_of_viewed_file(root: &Root, cx: &App) -> Option<String> {
+    viewer::picked_text(root, cx)
 }
 
 /// The conversation is about to say what came of saving the file at `path`.

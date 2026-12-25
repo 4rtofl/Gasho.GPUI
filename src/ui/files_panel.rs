@@ -152,14 +152,8 @@ impl Shown {
     pub(super) fn lines(&self) -> Rc<Lines> {
         self.lines
             .get_or_init(|| {
-                Rc::new(Lines {
-                    lines: self
-                        .text
-                        .split_terminator('\n')
-                        .map(|line| line.to_owned().into())
-                        .collect(),
-                    widest: RefCell::new(None),
-                })
+                let lines = self.text.split_terminator('\n');
+                Rc::new(Lines::new(lines.map(|line| line.to_owned().into()).collect()))
             })
             .clone()
     }
@@ -182,6 +176,13 @@ pub(super) struct Lines {
 }
 
 impl Lines {
+    pub(super) fn new(lines: Vec<SharedString>) -> Self {
+        Self {
+            lines,
+            widest: RefCell::new(None),
+        }
+    }
+
     /// The widest line in the window's font, which the rows of a text that is not wrapped are as wide as.
     pub(super) fn widest(&self, window: &mut Window) -> usize {
         let style = window.text_style();
@@ -2258,18 +2259,18 @@ fn text_view(files: &Files, shown: &Shown, cx: &Context<Root>) -> AnyElement {
 /// Moves the end of a text's pick as the pointer drags it anywhere in the window, until the button is let go, and
 /// scrolls the text at each frame while it is near or past its top or bottom edge: drawn after the text's lines.
 /// `picked`: the pick, and what scrolls the text, while it is shown.
-pub(super) fn follow_pick(
-    picked: fn(&mut Root) -> Option<(&mut Pick, &ScrollHandle)>,
-    cx: &Context<Root>,
-) -> impl IntoElement + use<> {
-    let root = cx.weak_entity();
-    let (moving, letting_go) = (root.clone(), root.clone());
+pub(super) fn follow_pick<T: 'static>(
+    picked: fn(&mut T) -> Option<(&mut Pick, &ScrollHandle)>,
+    cx: &Context<T>,
+) -> impl IntoElement + use<T> {
+    let view = cx.weak_entity();
+    let (moving, letting_go) = (view.clone(), view.clone());
     canvas(
         move |_, window, cx| {
             let follow =
-                |root: &mut Root, _: &mut Context<Root>| picked(root).is_some_and(|(pick, scroll)| pick.follow(scroll));
+                |view: &mut T, _: &mut Context<T>| picked(view).is_some_and(|(pick, scroll)| pick.follow(scroll));
             // The text is gone with the window: nothing to follow.
-            if root.update(cx, follow).unwrap_or(false) {
+            if view.update(cx, follow).unwrap_or(false) {
                 window.request_animation_frame();
             }
         },
@@ -2279,8 +2280,8 @@ pub(super) fn follow_pick(
                 if phase != DispatchPhase::Capture {
                     return;
                 }
-                let moved = moving.update(cx, |root, _| {
-                    let Some((pick, scroll)) = picked(root) else {
+                let moved = moving.update(cx, |text, _| {
+                    let Some((pick, scroll)) = picked(text) else {
                         return false;
                     };
                     if event.pressed_button != Some(MouseButton::Left) {
@@ -2294,8 +2295,8 @@ pub(super) fn follow_pick(
             });
             window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
                 if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
-                    let release = |root: &mut Root, _: &mut Context<Root>| {
-                        if let Some((pick, _)) = picked(root) {
+                    let release = |text: &mut T, _: &mut Context<T>| {
+                        if let Some((pick, _)) = picked(text) {
                             pick.release();
                         }
                     };
