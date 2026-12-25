@@ -6,18 +6,22 @@
 //! the ways to the chapters around it and the size of its text. A chapter is read as it is gone to, by a process of its
 //! own as the first one was with the file.
 
+mod column;
+
+use std::cell::RefCell;
 use std::mem;
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use gasho_gpui::config::{CHAT_TEXT_MAX, CHAT_TEXT_MIN};
+use gasho_gpui::config::CHAT_TEXT_MIN;
 use gasho_gpui::file_text::decode_base64;
 use gasho_gpui::markdown::Block;
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, Entity, FocusHandle, FontWeight, ImageFormat, KeyDownEvent, ListAlignment,
-    ListOffset, ListState, MouseButton, MouseDownEvent, Pixels, RenderImage, ScrollHandle, SharedString, SvgRenderer,
-    Task, Window, div, img, point, prelude::*, px,
+    AnyElement, App, ClipboardItem, Context, Entity, FocusHandle, FontWeight, ImageFormat, KeyDownEvent, MouseButton,
+    MouseDownEvent, Pixels, RenderImage, ScrollHandle, SharedString, SvgRenderer, Task, Window, div, img, point,
+    prelude::*, px,
 };
 
 use super::super::anim::HoverColorsExt;
@@ -25,23 +29,36 @@ use super::super::conversation_pick::TextPicks;
 use super::super::detail::{chat_scale, markdown_body};
 use super::super::dock_panel::panel_button;
 use super::super::lazy_rows::lazy_rows;
-use super::super::scrollbar::{ListScroll, ScrollbarsExt, list_scrollbars};
+use super::super::scrollbar::ScrollbarsExt;
+use super::super::tab_stops::act;
 use super::super::theme::{FOREGROUND, MUTED_FG, SURFACE_RAISED, TwText, border};
 use super::super::touch::ScrollsDown as _;
-use super::super::{Root, icons::icon, tooltip};
+use super::super::{Detail, Root, icons::icon, tooltip};
 use super::epub::{Book, Chapter, Part, TocEntry};
 use super::formats::{Contents, Format};
 use super::reader;
 use super::{FileViewer, NOT_SHOWN, Stage};
+#[cfg(all(test, target_os = "linux"))]
+pub(super) use column::MADE;
+use column::{Extent, Heights, column};
 
 const EMPTY: &str = "この章には、表示できる本文がありません。";
 /// The widest the text is, so that its lines can be read.
 const TEXT_WIDTH: f32 = 720.;
+/// The room on each side of it (`px_5`).
+const SIDE: f32 = 20.;
+/// The largest size of the text, further than a conversation's goes: also from there, a book's can be made larger.
+const LARGEST_TEXT: u16 = 28;
+/// How wide a picture is at least, unless it is smaller itself: one much higher than wide, or a page of a comic, would be
+/// too small to be read as low as the box is.
+const PICTURE_WIDTH: f32 = 480.;
 const CONTENTS_WIDTH: f32 = 240.;
 /// How high an entry of the table of contents is.
 const ENTRY: f32 = 32.;
 /// The entries deeper than this are drawn as deep as this.
 const MAX_DEPTH: usize = 5;
+/// What the id of an entry's stop begins with, before its number.
+const ENTRY_STOP: &str = "book-entry-";
 
 pub(super) struct BookPane {
     format: &'static Format,
@@ -62,7 +79,7 @@ pub(super) struct BookPane {
     toc_open: bool,
     /// What is picked of the text, to be copied.
     picks: TextPicks,
-    /// Takes Ctrl+C once the text is pressed.
+    /// Takes the keys once the text is pressed.
     focus: FocusHandle,
 }
 
@@ -95,7 +112,7 @@ impl Reading {
         let stop = Arc::new(AtomicBool::new(false));
         let (stopped, svg) = (stop.clone(), cx.svg_renderer());
         let read =
-            (cx.background_executor()).spawn(async move { read(&stopped).map(|chapter| decoded(chapter, &svg)) });
+            (cx.background_executor()).spawn(async move { read(&stopped).map(|chapter| Decoded::of(chapter, &svg)) });
         let reading = stop.clone();
         let task = cx.spawn(async move |this, cx| {
             let read = read.await;
@@ -119,36 +136,63 @@ struct Picture {
 /// where the app is at hand to free what the windows keep of them.
 struct Pictures(Vec<Option<Picture>>);
 
-/// `chapter` with its pictures decoded.
-fn decoded(mut chapter: Chapter, svg: &SvgRenderer) -> (Chapter, Pictures) {
-    let pictures = (mem::take(&mut chapter.images).into_iter())
-        .map(|image| {
-            let format = if image.jpeg {
-                ImageFormat::Jpeg
-            } else {
-                ImageFormat::Png
-            };
-            let bytes = decode_base64(&image.data)?;
-            Some(Picture {
-                image: (gpui::Image::from_bytes(format, bytes).to_image_data(svg.clone())).ok()?,
-                width: image.width.max(1) as f32,
-                height: image.height.max(1) as f32,
+/// A chapter with its pictures decoded, and how much there is of each of its parts.
+struct Decoded {
+    chapter: Chapter,
+    pictures: Pictures,
+    extents: Vec<Extent>,
+}
+
+impl Decoded {
+    fn of(mut chapter: Chapter, svg: &SvgRenderer) -> Self {
+        let pictures: Vec<Option<Picture>> = (mem::take(&mut chapter.images).into_iter())
+            .map(|image| {
+                let format = if image.jpeg {
+                    ImageFormat::Jpeg
+                } else {
+                    ImageFormat::Png
+                };
+                let bytes = decode_base64(&image.data)?;
+                Some(Picture {
+                    image: (gpui::Image::from_bytes(format, bytes).to_image_data(svg.clone())).ok()?,
+                    width: image.width.max(1) as f32,
+                    height: image.height.max(1) as f32,
+                })
             })
-        })
-        .collect();
-    (chapter, Pictures(pictures))
+            .collect();
+        let line = Extent::of(&Block::Paragraph(Vec::new()));
+        let extents = (chapter.parts.iter())
+            .map(|part| match part {
+                Part::Text(block) => Extent::of(block),
+                Part::Picture { image, .. } => match image.and_then(|image| pictures.get(image)?.as_ref()) {
+                    Some(picture) => Extent::Picture {
+                        width: picture.width,
+                        height: picture.height,
+                    },
+                    None => line,
+                },
+            })
+            .chain(chapter.note.is_some().then_some(line))
+            .collect();
+        Self {
+            chapter,
+            pictures: Pictures(pictures),
+            extents,
+        }
+    }
 }
 
 /// A chapter that was read.
 struct ChapterPane {
     chapter: Chapter,
     pictures: Entity<Pictures>,
-    /// Its parts, and its note after them.
-    list: ListState,
+    /// How high its parts are, and its note after them.
+    heights: Rc<RefCell<Heights>>,
+    scroll: ScrollHandle,
 }
 
 impl ChapterPane {
-    fn new(chapter: Chapter, pictures: Pictures, cx: &mut Context<Root>) -> Self {
+    fn new(read: Decoded, cx: &mut Context<Root>) -> Self {
         let pictures = cx.new(|cx| {
             cx.on_release(|pictures: &mut Pictures, cx: &mut App| {
                 for picture in pictures.0.drain(..).flatten() {
@@ -156,24 +200,24 @@ impl ChapterPane {
                 }
             })
             .detach();
-            pictures
+            read.pictures
         });
-        let items = chapter.parts.len() + usize::from(chapter.note.is_some());
         Self {
-            chapter,
+            chapter: read.chapter,
             pictures,
-            // All of it is measured, for the bar to say how much of it there is.
-            list: ListState::new(items, ListAlignment::Top, px(200.)).measure_all(),
+            heights: Rc::new(RefCell::new(Heights::new(read.extents))),
+            scroll: ScrollHandle::new(),
         }
     }
 
-    /// Scrolls to the place `anchor`, or to the top.
+    /// Goes to the place `anchor`, or to the top. One that is not in what was read of the chapter is after it.
     fn go_to(&self, anchor: Option<&str>) {
-        let place = anchor.and_then(|anchor| self.chapter.anchors.iter().find(|(name, _)| name == anchor));
-        self.list.scroll_to(ListOffset {
-            item_ix: place.map_or(0, |(_, part)| *part),
-            offset_in_item: px(0.),
+        let (parts, anchors) = (&self.chapter.parts, &self.chapter.anchors);
+        let part = anchor.and_then(|anchor| {
+            let place = anchors.iter().find(|(name, _)| name == anchor);
+            (place.map(|(_, part)| *part)).or_else(|| self.chapter.note.as_ref().map(|_| parts.len()))
         });
+        self.heights.borrow_mut().go_to(part.unwrap_or(0));
     }
 }
 
@@ -189,21 +233,10 @@ fn margins(part: &Part) -> (f32, f32) {
     }
 }
 
-/// The parts of a chapter, as their bar scrolls them.
-struct Scrolled(ListState);
-
-impl ListScroll for Scrolled {
-    fn height(&self) -> f32 {
-        f32::from(self.0.max_offset_for_scrollbar().y + self.0.viewport_bounds().size.height)
-    }
-
-    fn scrolled(&self) -> f32 {
-        -f32::from(self.0.scroll_px_offset_for_scrollbar().y)
-    }
-
-    fn scroll_to(&self, to: f32) {
-        self.0.set_offset_from_scrollbar(point(px(0.), px(-to)));
-    }
+/// How wide a picture of `width` and `height` is at most in a window `window` high, its text `scale` times as large as a
+/// conversation's: no wider than it is, as high as most of the box the Viewer has, and wide enough to be read.
+fn picture_width(width: f32, height: f32, scale: f32, window: f32) -> f32 {
+    (window * 0.55 * width / height).max(PICTURE_WIDTH * scale).min(width)
 }
 
 impl BookPane {
@@ -257,13 +290,31 @@ impl BookPane {
         self.toc_scroll.set_offset(point(px(0.), -scrolled));
     }
 
+    /// The parts of the chapter that what is picked is in.
+    fn picked_parts(&self) -> Option<Range<usize>> {
+        let of = |key: &SharedString| {
+            let part = key.strip_prefix(&format!("{}-", self.key()))?.split('-').next()?;
+            part.parse::<usize>().ok()
+        };
+        let [from, to] = self.picks.ends()?;
+        let (from, to) = (of(&from)?, of(&to)?);
+        Some(from.min(to)..from.max(to) + 1)
+    }
+
+    /// What the keys of the chapter's text begin with, before the number of the part.
+    fn key(&self) -> String {
+        format!("file-viewer-book-{}", self.at)
+    }
+
     /// `wide`: there is room for the table of contents beside the chapter.
-    pub(super) fn render(&self, wide: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
+    pub(super) fn render(&self, wide: bool, detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
         self.picks.forget_drawn();
         let selector = format!("file-viewer-book-title {}", self.title);
         let title = (!self.title.is_empty()).then(|| {
             div()
+                .id("file-viewer-book-title")
                 .debug_selector(move || selector)
+                .tooltip(tooltip::text_on_viewer(self.title.clone()))
                 .flex_none()
                 .px_4()
                 .py_2()
@@ -310,12 +361,16 @@ impl BookPane {
             .flex()
             .flex_col()
             .text_color(FOREGROUND())
+            // Around all of it: what had the keys may go with a chapter, and the keys of what is not drawn go nowhere.
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.viewed_book_key(event, cx)))
             .children(title)
             .child(shown.flex_1().min_h_0())
-            .child(self.render_ways(wide, cx))
+            .child(self.render_ways(wide, detail, cx))
     }
 
     fn render_contents(&self, cx: &Context<Root>) -> AnyElement {
+        let view = cx.entity();
         div()
             .id("file-viewer-book-toc")
             .flex_1()
@@ -323,45 +378,57 @@ impl BookPane {
             .scroll_down()
             .restrict_scroll_to_axis()
             .track_scroll(&self.toc_scroll)
-            .child(lazy_rows(
-                self.toc.len(),
-                cx.processor(|root: &mut Root, rows: Range<usize>, _, cx| {
-                    root.viewed_book()
-                        .map(|pane| pane.entries(rows, cx))
-                        .unwrap_or_default()
+            .child(
+                lazy_rows(
+                    self.toc.len(),
+                    cx.processor(|root: &mut Root, rows: Range<usize>, _, cx| {
+                        let Some((detail, pane)) = root.shown_book() else {
+                            return Vec::new();
+                        };
+                        pane.entries(rows, detail, cx)
+                    }),
+                )
+                .focused_from(move |window, cx| {
+                    let (detail, _) = view.read(cx).shown_book()?;
+                    let stop = detail.viewer_stops.focused_id(window)?;
+                    stop.strip_prefix(ENTRY_STOP)?.parse().ok()
                 }),
-            ))
+            )
             .scrollbars()
             .handle(&self.toc_scroll)
             .into_any_element()
     }
 
     /// The entries `rows` of the table of contents.
-    fn entries(&self, rows: Range<usize>, cx: &Context<Root>) -> Vec<AnyElement> {
+    fn entries(&self, rows: Range<usize>, detail: &Detail, cx: &Context<Root>) -> Vec<AnyElement> {
         let current = self.current();
         rows.filter_map(|i| {
             let entry = self.toc.get(i)?;
             let selector = format!("file-viewer-book-entry {}", entry.label);
             let (label, chapter) = (SharedString::from(&entry.label), entry.chapter);
             let is_current = current == Some(i);
+            let row = div()
+                .id(("file-viewer-book-entry", i))
+                .debug_selector(move || selector)
+                .tooltip(tooltip::text_on_viewer(label.clone()))
+                .w_full()
+                .h(px(ENTRY))
+                .pl(px(16. + 14. * entry.depth.min(MAX_DEPTH) as f32))
+                .pr_3()
+                .flex()
+                .items_center()
+                .cursor_pointer()
+                .tw_text_sm()
+                .text_color(if is_current { FOREGROUND() } else { MUTED_FG() })
+                .when(is_current, |b| b.bg(SURFACE_RAISED()).font_weight(FontWeight::MEDIUM))
+                .child(div().min_w_0().truncate().child(label))
+                .hover_now(|b| b.bg(SURFACE_RAISED()));
+            let press = act(cx, move |this, _, cx| this.show_viewed_chapter(chapter, Some(i), cx));
             Some(
-                div()
-                    .id(("file-viewer-book-entry", i))
-                    .debug_selector(move || selector)
-                    .tooltip(tooltip::text_on_viewer(label.clone()))
-                    .w_full()
-                    .h(px(ENTRY))
-                    .pl(px(16. + 14. * entry.depth.min(MAX_DEPTH) as f32))
-                    .pr_3()
-                    .flex()
-                    .items_center()
-                    .cursor_pointer()
-                    .tw_text_sm()
-                    .text_color(if is_current { FOREGROUND() } else { MUTED_FG() })
-                    .when(is_current, |b| b.bg(SURFACE_RAISED()).font_weight(FontWeight::MEDIUM))
-                    .child(div().min_w_0().truncate().child(label))
-                    .hover_now(|b| b.bg(SURFACE_RAISED()))
-                    .on_click(cx.listener(move |this, _, _, cx| this.show_viewed_chapter(chapter, Some(i), cx)))
+                (detail.viewer_stops)
+                    .stop_in(format!("{ENTRY_STOP}{i}"), &self.toc_scroll, cx)
+                    .button(row, Some(press))
+                    .inset()
                     .into_any_element(),
             )
         })
@@ -391,23 +458,24 @@ impl BookPane {
     }
 
     fn render_text(&self, chapter: &ChapterPane, cx: &Context<Root>) -> AnyElement {
-        let list = gpui::list(
-            chapter.list.clone(),
-            cx.processor(|root: &mut Root, item: usize, window, cx| {
-                root.viewed_chapter_item(item, window.viewport_size().height, cx)
-                    .unwrap_or_else(|| div().into_any_element())
-            }),
+        let make = cx.processor(|root: &mut Root, part: usize, window, cx| {
+            root.viewed_chapter_part(part, window.viewport_size().height, cx)
+                .unwrap_or_else(|| div().into_any_element())
+        });
+        let parts = column(
+            chapter.heights.clone(),
+            &chapter.scroll,
+            chat_scale(self.text_size),
+            make,
         )
-        .flex_1()
-        .min_h_0()
-        .w_full();
-        let frame = div()
+        // While a pick is dragged, its end goes to what comes into view.
+        .keeps(self.picked_parts(), self.picks.dragging());
+        div()
             .flex_1()
             .min_h_0()
             .relative()
             .flex()
             .flex_col()
-            .track_focus(&self.focus)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
@@ -425,44 +493,64 @@ impl BookPane {
                     cx.notify();
                 }
             }))
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.viewed_book_key(event, cx)))
-            .child(list)
-            // Not the list's scroll, which is no `ScrollHandle`: a pick dragged past an edge does not scroll it.
-            .child(self.picks.over(ScrollHandle::new()));
-        list_scrollbars("file-viewer-book-scrollbar", frame, Scrolled(chapter.list.clone())).into_any_element()
+            .child(
+                div()
+                    .id("file-viewer-book-text")
+                    .flex_1()
+                    .min_h_0()
+                    .scroll_down()
+                    // A table that is swept sideways does not take the text along.
+                    .restrict_scroll_to_axis()
+                    .track_scroll(&chapter.scroll)
+                    .child(parts)
+                    .scrollbars()
+                    .handle(&chapter.scroll),
+            )
+            .child(self.picks.over(chapter.scroll.clone()))
+            .into_any_element()
     }
 
-    /// Under the chapter: the ways to the others, where it is among them, and the size of its text.
-    fn render_ways(&self, wide: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
+    /// Under the chapter: the ways to the others, where it is among them, and the size of its text. A button that leads
+    /// nowhere from here does nothing, and keeps the keys.
+    fn render_ways(&self, wide: bool, detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
         let place = format!("{} / {}", self.at + 1, self.chapters);
         let selector = format!("file-viewer-book-place {place}");
+        let stop = |id: &'static str| detail.viewer_stops.stop(id, cx);
         let contents = (!wide).then(|| {
-            panel_button("file-viewer-book-contents", true)
+            let button = panel_button("file-viewer-book-contents", true)
                 .debug_selector(|| "file-viewer-book-contents".into())
                 .child(icon("list", 14., MUTED_FG()))
-                .child(if self.toc_open { "本文" } else { "目次" })
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(pane) = this.viewed_book() {
-                        pane.toc_open = !pane.toc_open;
-                        cx.notify();
-                    }
-                }))
+                .child(if self.toc_open { "本文" } else { "目次" });
+            let press = act(cx, |this, _, cx| {
+                if let Some(pane) = this.viewed_book() {
+                    pane.toc_open = !pane.toc_open;
+                    cx.notify();
+                }
+            });
+            stop("book-contents").button(button, Some(press)).button_outline()
         });
         let way = |id: &'static str, label: &'static str, to: Option<usize>| {
             panel_button(id, to.is_some())
                 .debug_selector(move || id.into())
                 .when(!wide, |b| b.tooltip(tooltip::text_on_viewer(label)))
-                .when_some(to, |b, to| {
-                    b.on_click(cx.listener(move |this, _, _, cx| this.show_viewed_chapter(to, None, cx)))
-                })
         };
-        let previous = way("file-viewer-book-previous", "前の章", self.at.checked_sub(1))
+        let go = |to: Option<usize>| {
+            act(cx, move |this, _, cx| {
+                if let Some(to) = to {
+                    this.show_viewed_chapter(to, None, cx);
+                }
+            })
+        };
+        let to = self.at.checked_sub(1);
+        let button = way("file-viewer-book-previous", "前の章", to)
             .child(icon("chevron-left", 14., MUTED_FG()))
             .when(wide, |b| b.child("前の章"));
-        let next = Some(self.at + 1).filter(|next| *next < self.chapters);
-        let next = way("file-viewer-book-next", "次の章", next)
+        let previous = stop("book-previous").button(button, Some(go(to))).button_outline();
+        let to = Some(self.at + 1).filter(|next| *next < self.chapters);
+        let button = way("file-viewer-book-next", "次の章", to)
             .when(wide, |b| b.child("次の章"))
             .child(icon("chevron-right", 14., MUTED_FG()));
+        let next = stop("book-next").button(button, Some(go(to))).button_outline();
         let size = |id: &'static str, label: &'static str, glyph: f32, to: Option<u16>| {
             panel_button(id, to.is_some())
                 .debug_selector(move || id.into())
@@ -474,12 +562,21 @@ impl BookPane {
                         .font_weight(FontWeight::MEDIUM)
                         .child("A"),
                 )
-                .when_some(to, |b, to| {
-                    b.on_click(cx.listener(move |this, _, _, cx| this.set_viewed_book_text_size(to, cx)))
-                })
         };
-        let smaller = Some(self.text_size - 1).filter(|size| *size >= CHAT_TEXT_MIN);
-        let larger = Some(self.text_size + 1).filter(|size| *size <= CHAT_TEXT_MAX);
+        let set = |to: Option<u16>| {
+            act(cx, move |this, _, cx| {
+                if let (Some(to), Some(pane)) = (to, this.viewed_book()) {
+                    pane.text_size = to;
+                    cx.notify();
+                }
+            })
+        };
+        let to = Some(self.text_size - 1).filter(|size| *size >= CHAT_TEXT_MIN);
+        let button = size("file-viewer-book-smaller", "文字を小さくする", 11., to);
+        let smaller = stop("book-smaller").button(button, Some(set(to))).button_outline();
+        let to = Some(self.text_size + 1).filter(|size| *size <= LARGEST_TEXT);
+        let button = size("file-viewer-book-larger", "文字を大きくする", 15., to);
+        let larger = stop("book-larger").button(button, Some(set(to))).button_outline();
         div()
             .flex_none()
             .flex()
@@ -507,17 +604,15 @@ impl BookPane {
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .child(size("file-viewer-book-smaller", "文字を小さくする", 11., smaller))
-                    .child(size("file-viewer-book-larger", "文字を大きくする", 15., larger)),
+                    .child(smaller)
+                    .child(larger),
             )
     }
 }
 
-/// `picture` at its own size, or as large as there is room for: the text's width, and most of the box the Viewer has in
-/// a window `window` high.
-fn render_picture(picture: &Picture, selector: String, window: Pixels) -> AnyElement {
-    let ratio = picture.width / picture.height;
-    let widest = picture.width.min(f32::from(window) * 0.55 * ratio);
+/// `picture` as wide as there is room for, up to [`picture_width`].
+fn render_picture(picture: &Picture, selector: String, scale: f32, window: Pixels) -> AnyElement {
+    let widest = picture_width(picture.width, picture.height, scale, window.into());
     div()
         .w_full()
         .flex()
@@ -527,7 +622,7 @@ fn render_picture(picture: &Picture, selector: String, window: Pixels) -> AnyEle
                 .debug_selector(move || selector)
                 .w_full()
                 .max_w(px(widest))
-                .aspect_ratio(ratio)
+                .aspect_ratio(picture.width / picture.height)
                 .child(img(picture.image.clone()).size_full()),
         )
         .into_any_element()
@@ -559,32 +654,41 @@ impl Root {
         }
     }
 
-    /// The part `item` of the chapter shown, or what is said under them, in a window `window` high.
-    fn viewed_chapter_item(&self, item: usize, window: Pixels, cx: &Context<Self>) -> Option<AnyElement> {
+    /// The session with the book open in the Viewer, and the book.
+    fn shown_book(&self) -> Option<(&Detail, &BookPane)> {
         let detail = self.detail_ref()?;
-        let Some(FileViewer {
-            stage: Stage::Book(pane),
-            ..
-        }) = &detail.file_viewing.open
-        else {
-            return None;
-        };
+        match &detail.file_viewing.open {
+            Some(FileViewer {
+                stage: Stage::Book(pane),
+                ..
+            }) => Some((detail, pane)),
+            _ => None,
+        }
+    }
+
+    /// The part `item` of the chapter shown, or what is said under them, in a window `window` high.
+    fn viewed_chapter_part(&self, item: usize, window: Pixels, cx: &Context<Self>) -> Option<AnyElement> {
+        let (detail, pane) = self.shown_book()?;
         let Shown::Read(ChapterPane { chapter, pictures, .. }) = &pane.chapter else {
             return None;
         };
         let (parts, at) = (&chapter.parts, pane.at);
+        let scale = chat_scale(pane.text_size);
         let drawn = match parts.get(item) {
             Some(Part::Text(block)) => markdown_body(
-                &format!("file-viewer-book-{at}-{item}"),
+                &format!("{}-{item}", pane.key()),
                 std::slice::from_ref(block),
                 detail,
-                chat_scale(pane.text_size),
+                scale,
                 &pane.picks,
                 cx,
             ),
             Some(Part::Picture { alt, image }) => {
                 match image.and_then(|image| pictures.read(cx).0.get(image)?.as_ref()) {
-                    Some(picture) => render_picture(picture, format!("file-viewer-book-picture {at} {item}"), window),
+                    Some(picture) => {
+                        let selector = format!("file-viewer-book-picture {at} {item}");
+                        render_picture(picture, selector, scale, window)
+                    }
                     None => render_no_picture(alt),
                 }
             }
@@ -599,12 +703,11 @@ impl Root {
         let above = before.map_or(24., |before| margins(before).1.max(above));
         let last = item + 1 == parts.len() + usize::from(chapter.note.is_some());
         let selector = format!("file-viewer-book-part {at} {item}");
-        // The room is the items', so that it scrolls with them. A flex row right in a list would be only as wide as its
-        // contents.
+        // The room is the parts', so that it scrolls with them.
         Some(
             div()
                 .w_full()
-                .px_5()
+                .px(px(SIDE))
                 .pt(px(above))
                 .when(last, |b| b.pb_8())
                 .child(
@@ -621,7 +724,7 @@ impl Root {
 
     /// Shows the chapter `chapter` of the book in the Viewer: from its top, or from where the entry `entry` of the
     /// table of contents, which was pressed, leads to.
-    fn show_viewed_chapter(&mut self, chapter: usize, entry: Option<usize>, cx: &mut Context<Self>) {
+    pub(super) fn show_viewed_chapter(&mut self, chapter: usize, entry: Option<usize>, cx: &mut Context<Self>) {
         let Some(pane) = self.viewed_book() else {
             return;
         };
@@ -652,7 +755,7 @@ impl Root {
     fn viewed_chapter_read(
         &mut self,
         stop: &Arc<AtomicBool>,
-        read: Result<(Chapter, Pictures), String>,
+        read: Result<Decoded, String>,
         anchor: Option<&str>,
         cx: &mut Context<Self>,
     ) {
@@ -663,27 +766,16 @@ impl Root {
             return;
         }
         pane.chapter = match read {
-            Ok((chapter, _)) if chapter.parts.is_empty() => {
+            Ok(Decoded { chapter, .. }) if chapter.parts.is_empty() => {
                 Shown::Said(chapter.note.map_or(EMPTY.into(), SharedString::from))
             }
-            Ok((chapter, pictures)) => {
-                let shown = ChapterPane::new(chapter, pictures, cx);
+            Ok(read) => {
+                let shown = ChapterPane::new(read, cx);
                 shown.go_to(anchor);
                 Shown::Read(shown)
             }
             Err(why) => Shown::Said(why.into()),
         };
-        cx.notify();
-    }
-
-    fn set_viewed_book_text_size(&mut self, size: u16, cx: &mut Context<Self>) {
-        let Some(pane) = self.viewed_book() else {
-            return;
-        };
-        pane.text_size = size;
-        if let Shown::Read(chapter) = &pane.chapter {
-            chapter.list.remeasure();
-        }
         cx.notify();
     }
 
@@ -700,5 +792,14 @@ impl Root {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
         cx.stop_propagation();
+    }
+
+    /// What stops the reading of the chapter gone to, while it is read.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn viewed_chapter_reading(&mut self) -> Option<Arc<AtomicBool>> {
+        match &self.viewed_book()?.chapter {
+            Shown::Reading(reading) => Some(reading.stop.clone()),
+            _ => None,
+        }
     }
 }

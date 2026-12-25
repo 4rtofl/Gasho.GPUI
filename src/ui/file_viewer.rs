@@ -626,7 +626,11 @@ fn render_stage(
                 .bg(SURFACE())
                 .child(pane.render(&viewer.name, &root.files, detail, cx));
         }
-        Stage::Book(pane) => return stage.bg(SURFACE()).child(pane.render(window.width >= px(640.), cx)),
+        Stage::Book(pane) => {
+            return stage
+                .bg(SURFACE())
+                .child(pane.render(window.width >= px(640.), detail, cx));
+        }
         Stage::Said(said) => said.clone(),
         Stage::Reading => "読み込み中…".into(),
     };

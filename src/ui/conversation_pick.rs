@@ -680,6 +680,14 @@ impl TextPicks {
         state.range() != before
     }
 
+    /// The keys of the pieces the pick starts and ends in, in no order of the two; none while there is no pick.
+    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    pub(super) fn ends(&self) -> Option<[SharedString; 2]> {
+        let state = self.state.borrow();
+        let (from, to) = state.ends.as_ref()?;
+        Some([from.key.clone(), to.key.clone()])
+    }
+
     /// Whether `position` is on a piece that can be seen.
     fn on_text(&self, position: Point<Pixels>) -> bool {
         (self.state.borrow().drawn.iter()).any(|piece| piece.shown().contains(&position))

@@ -409,6 +409,10 @@ impl Root {
                 reveal(stop.bounds(), &stop.within);
             }
         }
+        // An entry of a list in what is viewed, as the contents of a book.
+        if let Some(stop) = viewed.and_then(|viewed| viewed.viewer_stops.focused_stop(window)) {
+            reveal(stop.bounds(), &stop.within);
+        }
         super::focus_ring::moved_by_key(window, cx);
         true
     }
