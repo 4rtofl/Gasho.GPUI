@@ -3630,6 +3630,8 @@ impl Root {
                             detail.media.make_mut().remove(&path);
                         }
                     }
+                    // Only Gasho Canary reads those offered as files again, which are not read with those shown.
+                    #[cfg(feature = "canary")]
                     self.read_viewed_image(cx);
                 }
                 if let Some((request_id, result)) = answered {
