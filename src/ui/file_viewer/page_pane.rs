@@ -11,8 +11,9 @@ use std::time::{Duration, Instant};
 
 use gasho_gpui::image_view::{WHEEL_LINE, wheel_factor};
 use gpui::{
-    AnyElement, Bounds, Context, DispatchPhase, HitboxBehavior, ObjectFit, PinchEvent, Pixels, Point, RenderImage,
-    ScrollEvent, ScrollHandle, Task, TouchPhase, canvas, div, fill, img, point, prelude::*, px, rgb, size,
+    AnyElement, App, Bounds, Context, DispatchPhase, FocusHandle, HitboxBehavior, Keystroke, ObjectFit, PinchEvent,
+    Pixels, Point, RenderImage, ScrollEvent, ScrollHandle, Task, TouchPhase, Window, canvas, div, fill, img, point,
+    prelude::*, px, rgb, size,
 };
 use image::{Frame, RgbaImage};
 
@@ -21,12 +22,13 @@ use super::super::dock_panel::panel_button;
 use super::super::icons::icon;
 use super::super::scrollbar::{ScrollbarsExt, THICKNESS};
 use super::super::tab_stops::{Stops, act};
-use super::super::theme::{MUTED_FG, SURFACE, TwText, border};
+use super::super::theme::{SURFACE, TwText, border};
 use super::super::tooltip;
-use super::Stage;
 use super::page_layout::{Layout, MAX_ZOOM, MIN_ZOOM, Rect, Sheets, Spot, next_zoom};
 use super::pages::{PageSize, Pages, Part};
 use super::reader::{Failure, WITHIN};
+use super::text::{ARROW, PAGE};
+use super::{Stage, dim};
 
 /// How far around the box the pages are drawn, and how far what was drawn is kept, in boxes.
 const DRAWN: f32 = 0.5;
@@ -73,6 +75,8 @@ pub(super) struct PagePane {
     sheets: Sheets,
     view: View,
     scroll: ScrollHandle,
+    /// Has the keys once the pages are pressed, for Space to scroll them and press no button.
+    focus: FocusHandle,
     /// The file, while nothing is being drawn from it.
     pages: Option<Pages>,
     drawing: Option<Drawing>,
@@ -101,7 +105,7 @@ fn spot(at: Point<Pixels>) -> Spot {
 }
 
 impl PagePane {
-    pub(super) fn new(pages: Pages, sizes: Vec<PageSize>) -> Self {
+    pub(super) fn new(pages: Pages, sizes: Vec<PageSize>, cx: &App) -> Self {
         Self {
             sheets: Sheets::new(sizes),
             view: View {
@@ -111,6 +115,7 @@ impl PagePane {
                 device: 1.,
             },
             scroll: ScrollHandle::new(),
+            focus: cx.focus_handle(),
             pages: Some(pages),
             drawing: None,
             drawn: Vec::new(),
@@ -119,6 +124,11 @@ impl PagePane {
             swiped: None,
             pinched: 1.,
         }
+    }
+
+    /// Whether the pages pressed have the keys.
+    pub(super) fn is_focused(&self, window: &Window) -> bool {
+        self.focus.is_focused(window)
     }
 
     fn layout_in(&self, view: View) -> Option<Layout<'_>> {
@@ -168,6 +178,28 @@ impl PagePane {
             y: 0.,
         };
         self.look(View { zoom, ..self.view }, top);
+    }
+
+    /// Scrolls the pages as `key` does a page in a browser: whether it is a key that does.
+    fn scroll_by(&self, key: &str) -> bool {
+        let Some(layout) = self.layout() else {
+            return false;
+        };
+        let (at, page) = (self.scrolled(), layout.height * PAGE);
+        let (x, y) = match key {
+            "up" => (at.x, at.y - ARROW),
+            "down" => (at.x, at.y + ARROW),
+            "left" => (at.x - ARROW, at.y),
+            "right" => (at.x + ARROW, at.y),
+            "pageup" => (at.x, at.y - page),
+            "pagedown" => (at.x, at.y + page),
+            "home" => (at.x, 0.),
+            "end" => (at.x, f32::MAX),
+            _ => return false,
+        };
+        let to = layout.held(Spot { x, y });
+        self.scroll.set_offset(point(px(-to.x), px(-to.y)));
+        true
     }
 
     /// Whether `event` zooms the pages, with the key for that `held` or not. A swipe on a trackpad goes on for a while
@@ -290,6 +322,7 @@ impl PagePane {
             .min_h_0()
             .overflow_scroll()
             .track_scroll(&self.scroll)
+            .track_focus(&self.focus)
             .child(
                 div()
                     .relative()
@@ -468,7 +501,7 @@ impl PagePane {
                 .debug_selector(move || id.into())
                 .px(px(5.))
                 .tooltip(tooltip::text_on_viewer(tip))
-                .child(icon(name, 14., MUTED_FG()));
+                .child(icon(name, 14., dim()));
             // At the last step it does nothing more and keeps the keys, as 「保存」 does while it saves.
             let press = act(cx, move |this, _, cx| {
                 if enabled {
@@ -480,7 +513,7 @@ impl PagePane {
         let as_wide = panel_button("file-viewer-zoom-width", true)
             .debug_selector(|| "file-viewer-zoom-width".into())
             .tooltip(tooltip::text_on_viewer("ページの幅を、枠の幅に合わせる"))
-            .child(icon("move-horizontal", 14., MUTED_FG()))
+            .child(icon("move-horizontal", 14., dim()))
             .child("幅に合わせる");
         let widen = act(cx, |this, _, cx| {
             this.change_viewed_pages(cx, |pane| pane.zoom(Zoom::Width(MAX_ZOOM)));
@@ -528,6 +561,30 @@ impl Root {
             change(pane);
             cx.notify();
         }
+    }
+
+    /// The keys that scroll a page in a browser scroll the pages, whatever of the Viewer has the focus: whether
+    /// `keystroke` was one of them. Space presses the button it is on.
+    pub(in crate::ui) fn viewed_pages_key(
+        &mut self,
+        keystroke: &Keystroke,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let on_button = (self.detail_ref()).is_some_and(|detail| detail.viewer_stops.focused(window));
+        let Some(pane) = self.viewed_pages() else {
+            return false;
+        };
+        let modifiers = keystroke.modifiers;
+        let taken = match keystroke.key.as_str() {
+            "space" if on_button || modifiers.control || modifiers.alt || modifiers.platform => false,
+            "space" => pane.scroll_by(if modifiers.shift { "pageup" } else { "pagedown" }),
+            key => !modifiers.modified() && pane.scroll_by(key),
+        };
+        if taken {
+            cx.notify();
+        }
+        taken
     }
 
     /// Zooms the pages by `factor` about `at`, in the window.
@@ -672,7 +729,7 @@ impl Root {
 
 #[cfg(test)]
 mod tests {
-    use gpui::ScrollDelta;
+    use gpui::{ScrollDelta, TestAppContext};
 
     use super::*;
 
@@ -684,6 +741,7 @@ mod tests {
         };
         let scroll = ScrollHandle::new();
         scroll.set_offset(point(px(0.), px(-down)));
+        let focus = TestAppContext::single().update(|cx| cx.focus_handle());
         PagePane {
             sheets: Sheets::new(vec![size; pages]),
             view: View {
@@ -693,6 +751,7 @@ mod tests {
                 device: 1.,
             },
             scroll,
+            focus,
             pages: None,
             drawing: None,
             drawn: Vec::new(),

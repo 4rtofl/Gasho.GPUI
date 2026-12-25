@@ -137,8 +137,9 @@ pub(super) fn run_if_asked() {
 
 fn answer(format: Option<OsString>, max_memory: Option<OsString>) -> Option<()> {
     let format = Format::by_id(format?.to_str()?)?;
-    // The app ends it before that, unless the app itself is gone.
-    end_after(WITHIN + Duration::from_secs(5));
+    if let Some(within) = ends_within(&format.reads) {
+        end_after(within);
+    }
     memory::limit(max_memory?.to_str()?.parse().ok()?);
     let read = match format.reads {
         Reads::Whole(read) => read,
@@ -149,6 +150,15 @@ fn answer(format: Option<OsString>, max_memory: Option<OsString>) -> Option<()> 
     let mut output = std::io::stdout().lock();
     serde_json::to_writer(&mut output, &read(bytes)).ok()?;
     output.flush().ok()
+}
+
+/// How long the process that reads a file may take, whatever it does: the app ends it before that, unless the app itself
+/// is gone. One that draws pages ends as the app closes the file, or is gone, and goes on until then (`pages::serve`).
+pub(super) fn ends_within(reads: &Reads) -> Option<Duration> {
+    match reads {
+        Reads::Whole(_) => Some(WITHIN + Duration::from_secs(5)),
+        Reads::Pages(_) => None,
+    }
 }
 
 /// Ends this process once `within` has passed, whatever it does.

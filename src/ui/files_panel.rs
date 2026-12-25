@@ -2119,7 +2119,17 @@ fn file_view(
             .child(files.picks.over(files.scroll.clone()))
             .into_any_element();
     }
-    text_view(files, shown, cx)
+    let text = text_view(files, shown, cx);
+    match trial::panel_file_button(detail, path, cx) {
+        Some(button) => div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(div().flex().child(button))
+            .child(text)
+            .into_any_element(),
+        None => text,
+    }
 }
 
 /// The text's size and lines (`font-mono text-[12.5px] leading-[1.6]`).

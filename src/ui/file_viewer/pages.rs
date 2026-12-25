@@ -288,7 +288,11 @@ fn answer(
     asked: Receiver<Part>,
     output: &mut impl Write,
 ) -> io::Result<()> {
-    let pdf = to_pdf(file).and_then(pdf::open);
+    let pdf = if file.is_empty() {
+        Err("空のファイルです。".to_owned())
+    } else {
+        to_pdf(file).and_then(pdf::open)
+    };
     let opened: Opened = pdf.as_ref().map(pdf::sizes).map_err(Clone::clone);
     write_sized(output, &serde_json::to_vec(&opened)?)?;
     if let Ok(pdf) = &pdf {

@@ -227,9 +227,13 @@ pub(super) fn is_open(detail: &Detail) -> bool {
     detail.file_viewing.open.is_some()
 }
 
-/// Whether the text of the file open in the Viewer has the keys.
+/// Whether the text or the pages of the file open in the Viewer have the keys.
 pub(super) fn text_focused(detail: &Detail, window: &Window) -> bool {
-    matches!(&detail.file_viewing.open, Some(FileViewer { stage: Stage::Text(pane), .. }) if pane.is_focused(window))
+    match detail.file_viewing.open.as_ref().map(|viewer| &viewer.stage) {
+        Some(Stage::Text(pane)) => pane.is_focused(window),
+        Some(Stage::Pages(pane)) => pane.is_focused(window),
+        _ => false,
+    }
 }
 
 /// What is picked of the text of the file open in the Viewer.
@@ -380,7 +384,7 @@ impl Root {
                 Stage::Said(NOT_READ_AS_TEXT.into())
             }
             Ok(ReadFile::Whole(Contents::Unknown)) => Stage::Said(NOT_SHOWN.into()),
-            Ok(ReadFile::Pages(pages, sizes)) => Stage::Pages(Box::new(PagePane::new(pages, sizes))),
+            Ok(ReadFile::Pages(pages, sizes)) => Stage::Pages(Box::new(PagePane::new(pages, sizes, cx))),
             Err(why) => Stage::Said(why.into()),
         };
         cx.notify();
@@ -483,7 +487,8 @@ impl Root {
 
     /// The panel read the file at `path`, and has what is in it to show, or not (`shown`): the Viewer then opens it, once,
     /// where gasho-daemon lets it be read, and the panel has a button for it ([`panel_file_button`]). An image is the
-    /// panel's all the same, which says why it does not show it.
+    /// panel's all the same, which says why it does not show it. One with pages is opened for them, also where all that
+    /// is in it is text, which the panel shows.
     pub(super) fn panel_file_read(&mut self, path: &str, shown: bool, cx: &mut Context<Self>) {
         let Some(detail) = self.detail_ref() else {
             return;
@@ -493,6 +498,7 @@ impl Root {
             Some(panel) if panel.path == path => Some(panel.at),
             _ => None,
         };
+        let shown = shown && Format::of(path).is_none_or(|format| matches!(format.reads, Reads::Whole(_)));
         let full = (!shown && !is_previewed_image(path))
             .then(|| self.in_session_folder(path))
             .flatten();
@@ -568,7 +574,8 @@ impl Root {
     }
 }
 
-/// The way from the file panel, which cannot show the file at `path`, back to the Viewer, which was closed over it.
+/// The way from the file panel, which cannot show the file at `path`, or shows no more than its text, back to the Viewer,
+/// which was closed over it.
 pub(super) fn panel_file_button(detail: &Detail, path: &str, cx: &Context<Root>) -> Option<AnyElement> {
     detail
         .file_viewing
