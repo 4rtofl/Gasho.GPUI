@@ -44,7 +44,7 @@ use super::skeleton::{Round, skeleton};
 use super::tab_stops::{self, KeyedExt, Stops, act};
 use super::theme::{
     AMBER, AMBER_300, AMBER_400, EMERALD_400, FOREGROUND, MONO, MUTED_FG, MUTED_ON_GRAY, RADIUS_2XL, RADIUS_LG,
-    RED_300, RED_400, SURFACE, SURFACE_HOVER, Shade, TwShadow, TwText, alpha, border,
+    RED_300, RED_400, SUBTLE_FG, SURFACE, SURFACE_HOVER, Shade, TwShadow, TwText, alpha, border, is_light,
 };
 use super::tooltip;
 use super::{CLONE_QUERY, LaunchPlacement, Live, Root, Screen, trial};
@@ -52,9 +52,10 @@ use super::{CLONE_QUERY, LaunchPlacement, Live, Root, Screen, trial};
 /// The one colour besides black and greys: the mark of the row picked, what goes on, and the steps done (`ACCENT`).
 pub(super) const ACCENT: Shade = EMERALD_400;
 
-/// The words of a step not come to yet, and of a working server that cannot clone now (`text-neutral-600`).
+/// The words of a step not come to yet, and of a working server that cannot clone now (`text-neutral-600`). Light's
+/// neutral-600 has too little contrast for words: they are neutral-500 there.
 pub(super) fn dimmed() -> Rgba {
-    NEUTRAL_600()
+    if is_light() { SUBTLE_FG() } else { NEUTRAL_600() }
 }
 
 /// The steps under the list.
@@ -1487,7 +1488,9 @@ pub(super) fn render(
                         .when(now, |b| {
                             b.font_weight(gpui::FontWeight::SEMIBOLD).text_color(FOREGROUND())
                         })
-                        .when(!now, |b| b.text_color(rgb(if done { MUTED_FG() } else { dimmed() })))
+                        .when(!now, |b| {
+                            b.text_color(rgb(if done { MUTED_ON_GRAY() } else { dimmed() }))
+                        })
                         .when(done, |b| b.child(icon("check-bold", 12., rgb(ACCENT))))
                         .child(*label),
                 )
@@ -1710,7 +1713,7 @@ fn render_row(
             // A long path loses the folders it is in first: the folder's own name stays.
             let title = text_13(div().flex().min_w_0().text_color(FOREGROUND()), *mono)
                 .when_some(pre.clone(), |b, pre| {
-                    b.child(div().min_w_0().truncate().text_color(MUTED_FG()).child(pre))
+                    b.child(div().min_w_0().truncate().text_color(MUTED_ON_GRAY()).child(pre))
                 })
                 .child(
                     div()
