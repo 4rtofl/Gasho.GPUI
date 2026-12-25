@@ -281,3 +281,61 @@ impl Root {
         self.save_as(path, local_name(name), file.saving(), cx);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::is_large_image;
+
+    /// A TIFF of `side` pixels square, of `samples` bytes each (RGB, or CMYK of 4), as far as its size is told. A `big`
+    /// one, a BigTIFF, tells everything in more bytes.
+    fn tiff(side: u32, samples: u32, big: bool) -> Vec<u8> {
+        let entries = [
+            (256, side),
+            (257, side),
+            (258, 8),
+            (262, if samples == 4 { 5 } else { 2 }),
+            (273, 8),
+            (277, samples),
+            (279, 1),
+        ];
+        let long = |number: usize| {
+            let bytes = (number as u64).to_le_bytes();
+            bytes[..if big { 8 } else { 4 }].to_vec()
+        };
+        let mut tiff = if big {
+            b"II\x2b\0\x08\0\0\0".to_vec()
+        } else {
+            b"II\x2a\0".to_vec()
+        };
+        // Its directory comes next.
+        tiff.extend(long(if big { 16 } else { 8 }));
+        tiff.extend(&(entries.len() as u64).to_le_bytes()[..if big { 8 } else { 2 }]);
+        for (tag, value) in entries {
+            tiff.extend(u16::to_le_bytes(tag));
+            tiff.extend(4u16.to_le_bytes());
+            tiff.extend(long(1));
+            tiff.extend(long(value as usize));
+        }
+        tiff.extend(long(0));
+        tiff
+    }
+
+    // The app would end as it makes room for the first, 1 TB. What decodes a TIFF gives up over 512 MB, which would be
+    // said of a broken one.
+    #[test]
+    fn a_tiff_is_too_large_by_what_it_takes_to_decode() {
+        for (side, samples, big, large) in [
+            (600_000, 3, true, true),
+            (13_000, 3, true, false),
+            (13_000, 3, false, false),
+            (14_000, 3, false, true),
+            (13_000, 4, false, true),
+        ] {
+            assert_eq!(
+                is_large_image("image/tiff", &tiff(side, samples, big)),
+                large,
+                "{side} {samples} {big}"
+            );
+        }
+    }
+}

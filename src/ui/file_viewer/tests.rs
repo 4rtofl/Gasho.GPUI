@@ -473,7 +473,7 @@ mod taking {
     use super::super::TOO_LARGE;
     use super::super::formats::Format;
     use super::super::inner::InnerFile;
-    use super::super::reader::{Failure, READER, WITHIN, take};
+    use super::super::reader::{Failure, READER, WITHIN, take, take_command};
     use super::reading::sh;
 
     fn inner() -> InnerFile {
@@ -486,6 +486,14 @@ mod taking {
 
     fn opened(script: &str) -> Result<Vec<u8>, String> {
         inner().take(sh(script), &AtomicBool::new(false))
+    }
+
+    // What the process is told, in the order it reads it (`run_if_asked`), which no test above it goes by.
+    #[test]
+    fn the_app_asks_itself_for_a_file_held_by_another() {
+        let command = take_command(inner().format, 3, Duration::from_secs(600));
+        let told: Vec<_> = command.get_args().map(|arg| arg.to_str().unwrap()).collect();
+        assert_eq!(told, ["--take-file", "archive", "1073741824", "3", "600"]);
     }
 
     // Conditions 4 and 7 of #727: why a file is not taken out of the one that holds it.
@@ -1811,11 +1819,15 @@ mod window {
         let (root, cx) = window(&mut app, &hub, || {
             sh(r#"cat > /dev/null
                 case "$1 $0" in
-                  "take 0") printf '\211PNG\r\n\032\n\000\000\000\rIHDR\000\000\234\100\000\000\234\100\010\000\000\000\000' ;;
-                  "take 1") printf '\211PNG\r\n\032\n\000\000\000\rIHDR\000\000\000\001\000\000\116\040\010\000\000\000\000' ;;
-                  *) printf '%s' '{"archive":{"files":2,"size":66,"cut":false,"rows":[
-                    {"name":"huge.png","depth":0,"modified":null,"file":{"part":0,"size":33}},
-                    {"name":"tall.png","depth":0,"modified":null,"file":{"part":1,"size":33}}]}}' ;;
+                  "take 0")
+                    printf '\211PNG\r\n\032\n\000\000\000\rIHDR\000\000\234\100\000\000\234\100\010\000\000\000\000tgQ\331'
+                    printf '\000\000\000\000IDAT5\257\006\036' ;;
+                  "take 1")
+                    printf '\211PNG\r\n\032\n\000\000\000\rIHDR\000\000\000\001\000\000\116\040\010\000\000\000\000\342\272C\342'
+                    printf '\000\000\000\000IDAT5\257\006\036' ;;
+                  *) printf '%s' '{"archive":{"files":2,"size":90,"cut":false,"rows":[
+                    {"name":"huge.png","depth":0,"modified":null,"file":{"part":0,"size":45}},
+                    {"name":"tall.png","depth":0,"modified":null,"file":{"part":1,"size":45}}]}}' ;;
                 esac"#)
         });
         sent(&root, cx, "/repo/a.zip");
@@ -1829,6 +1841,46 @@ mod window {
             assert!(drawn(cx, "file-viewer-save"), "it can be saved: {image}");
             root.read_with(cx, |root, _| assert_eq!(root.detail_ref().unwrap().media.len(), 0));
             click(&root, cx, "file-viewer-close");
+        }
+    }
+
+    // A GIF whose last byte is missing is shown, as in a browser. One cut short in its picture is broken, and so is one
+    // whose picture is larger than itself, 17 GB as it is decoded. An iPhone's photo that is called a JPEG is neither.
+    #[test]
+    fn an_image_is_shown_as_far_as_it_can_be_read_or_it_is_said_why_not() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || {
+            sh(r#"cat > /dev/null
+                gif='GIF89a\001\000\001\000\200\000\000\377\000\000\000\000\377\054\000\000\000\000'
+                case "$1 $0" in
+                  "take 0") printf "$gif"'\001\000\001\000\000\002\002\104\001\000' ;;
+                  "take 1") printf "$gif"'\001\000\001\000\000\002\002' ;;
+                  "take 2") printf "$gif"'\377\377\377\377\000\002\002\104\001\000\073' ;;
+                  "take 3") printf '\000\000\000\030ftypheic\000\000\000\000mif1heic' ;;
+                  *) printf '%s' '{"archive":{"files":4,"size":120,"cut":false,"rows":[
+                    {"name":"end.gif","depth":0,"modified":null,"file":{"part":0,"size":34}},
+                    {"name":"half.gif","depth":0,"modified":null,"file":{"part":1,"size":31}},
+                    {"name":"wide.gif","depth":0,"modified":null,"file":{"part":2,"size":35}},
+                    {"name":"photo.jpg","depth":0,"modified":null,"file":{"part":3,"size":24}}]}}' ;;
+                esac"#)
+        });
+        sent(&root, cx, "/repo/a.zip");
+        click(&root, cx, "sent-file-chip");
+        let broken = "file-viewer-said 画像を表示できませんでした。壊れている可能性があります。";
+        for (file, seen) in [
+            ("file-viewer-entry end.gif", "attached-viewer-stage"),
+            ("file-viewer-entry half.gif", broken),
+            ("file-viewer-entry wide.gif", broken),
+            (
+                "file-viewer-entry photo.jpg",
+                "file-viewer-said この形式の中身は表示できません。",
+            ),
+        ] {
+            click(&root, cx, file);
+            assert!(drawn(cx, seen), "{file}");
+            cx.simulate_keystrokes("escape");
+            redraw(&root, cx);
         }
     }
 
