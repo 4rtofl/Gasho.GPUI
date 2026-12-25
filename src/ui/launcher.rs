@@ -329,7 +329,7 @@ fn content(
             .debug_selector(|| "launcher-no-machine".into())
             .tw_text_sm()
             .text_color(MUTED_FG())
-            .child("起動できる working server がありません。接続していて、セッションの端末を作れる working server が必要です（gasho-daemon の doctor の「端末」）。")
+            .child("起動できる working server がありません。接続していて、セッションのターミナルを作れる working server が必要です（gasho-daemon の doctor の「端末」）。")
             .into_any_element(),
         Some(machine) => match &launcher.started {
             Some((_, _, warning)) => render_started(warning.clone(), &drawn),
@@ -724,7 +724,7 @@ fn render_form(
         form = form.child(div().tw_text_xs().text_color(MUTED_FG()).child(if can_make {
             "一覧には、Claude Code が信頼しているフォルダーと、その親フォルダーが出ます。Claude Code がまだ信頼していないフォルダーで起動するときは、信頼するかを先に確かめます。"
         } else {
-            "一覧に出るのは、Claude Code がすでに信頼しているフォルダーです。ほかのフォルダーは、端末で一度 claude を起動して信頼してから使ってください。"
+            "一覧に出るのは、Claude Code がすでに信頼しているフォルダーです。ほかのフォルダーは、ターミナルで一度 claude を起動して信頼してから使ってください。"
         }));
     }
     if let Some(error) = launcher.error.clone() {

@@ -185,9 +185,6 @@ const FOLLOW: f32 = 120.;
 /// The most characters an input may have.
 pub const MAX_INPUT: usize = 20_000;
 
-/// How long a chat says under its box that its input was not taken (gasho-web's `PromptInput`, `flashError`).
-const SEND_FAILED_FOR: Duration = Duration::from_secs(5);
-
 /// How long an input is, as its counter shows it: in UTF-16 units, as gasho-web's `text.length` counts it (an emoji
 /// such as 😀 is 2).
 pub fn input_len(text: &str) -> usize {
@@ -1108,14 +1105,12 @@ pub struct Pending {
     at: f64,
 }
 
-/// How long the error of files not attached stays (gasho-web's `flashError`).
-const ATTACH_ERROR_FOR: Duration = Duration::from_secs(5);
-
 /// How long a message typed into the session stays shown from here, should the conversation not show it by then.
 const SENT_GRACE: Duration = Duration::from_secs(20);
 
 /// Drops the messages the conversation now shows (matched one-to-one in send order), and those past [`SENT_GRACE`].
-fn settle_pending_list(pending: &mut Vec<Pending>, transcript: &Transcript) {
+/// Tells the requests of those the conversation shows.
+fn settle_pending_list(pending: &mut Vec<Pending>, transcript: &Transcript) -> Vec<String> {
     let refs: Vec<pending::PendingRef<'_>> = pending
         .iter()
         .map(|p| pending::PendingRef {
@@ -1125,12 +1120,15 @@ fn settle_pending_list(pending: &mut Vec<Pending>, transcript: &Transcript) {
         })
         .collect();
     let matched = pending::match_recorded(&refs, &transcript.entries, transcript.start);
+    let shown = pending.iter().zip(&matched).filter(|(_, shown)| **shown);
+    let delivered = shown.map(|(p, _)| p.request_id.clone()).collect();
     let mut idx = 0;
     pending.retain(|p| {
         let is_recorded = matched.get(idx).copied().unwrap_or(false);
         idx += 1;
         !is_recorded && p.sent_at.is_none_or(|at| at.elapsed() < SENT_GRACE)
     });
+    delivered
 }
 
 /// Drops the inputs that may not have been sent once the conversation shows them (gasho-web's `notRecordedYet`).
@@ -1203,21 +1201,9 @@ struct Unsent {
     after: u64,
     /// When it was sent (ms).
     at: f64,
-}
-
-/// What the message box says of the inputs that may not have been sent ([`Unsent`]): gasho-web's `UNKNOWN_SENT`.
-const UNKNOWN_SENT_HEAD: &str = "Gasho サーバーとの接続が切れたので、送れたか分かりません。Claude の作業中に届いた指示は、作業が終わってから会話に出ます。";
-
-/// The note of the first [`Unsent`], whether the conversation read again holds less than came after it was sent
-/// (gasho-web's `UNKNOWN_SENT_UNREAD`).
-pub(super) fn unknown_sent(unread: bool) -> String {
-    if unread {
-        format!(
-            "{UNKNOWN_SENT_HEAD}切れているあいだに進んだ会話は、上に遡ると読み込みます。そこにも出ていなければ、入力欄に戻して、もう一度送ってください。"
-        )
-    } else {
-        format!("{UNKNOWN_SENT_HEAD}出なければ、入力欄に戻して、もう一度送ってください。")
-    }
+    /// The requests of the inputs that waited to be delivered as the connection was lost: one delivered that is none of
+    /// them was sent after it.
+    waited: Vec<String>,
 }
 
 /// Unsent composer text and attachments preserved while switching away from a session.
@@ -1318,9 +1304,13 @@ struct Detail {
     /// What became of the last input or answer.
     notice: Option<SharedString>,
     error: Option<SharedString>,
-    /// The input of a chat that was not taken (its request), said for [`SEND_FAILED_FOR`] under the box, whose text is
-    /// still there (gasho-web's `PromptInput`).
-    send_failed: Option<String>,
+    /// The connection was lost before the result of a chat's input came.
+    sent_unknown: bool,
+    /// The session's state whose bubble was closed, while it is so ([`composer::bubble::State`]).
+    closed_state: Option<composer::bubble::State>,
+    /// Whether the working server was connected and what the session did as they were last told: a notice goes as
+    /// either changes.
+    seen_state: Option<(bool, SessionStatus)>,
     scroll: ScrollHandle,
     /// How many times the transcript was scrolled to its end from here ([`Self::scroll_to_bottom`],
     /// [`Self::glide_to_end`]).
@@ -1368,9 +1358,8 @@ struct Detail {
     skills_request: Option<String>,
     /// Why the last read of `skills` failed; none once one did not.
     skills_error: Option<String>,
-    /// Why files were not attached, said in place of the hint under the box, and what takes it away after
-    /// [`ATTACH_ERROR_FOR`].
-    attach_error: Option<(SharedString, Task<()>)>,
+    /// Why files were not attached, said in the bubble over the box before [`Detail::error`].
+    attach_error: Option<SharedString>,
     /// The conversation was clicked since the message box was: the box is left as gasho-web's is as its focus goes
     /// (the "/" and ":" lists put away, its border at rest), though the keys still go to it.
     left_box: bool,
@@ -1527,7 +1516,9 @@ impl Detail {
             skills_error: None,
             attach_error: None,
             left_box: false,
-            send_failed: None,
+            sent_unknown: false,
+            closed_state: None,
+            seen_state: None,
             slash_active: None,
             slash_scroll: ScrollHandle::new(),
             slash_closed: None,
@@ -3793,6 +3784,7 @@ impl Root {
             InputEvent::History(_) => {}
             InputEvent::Edited if index == INPUT => {
                 self.history_edited();
+                self.box_rewritten(cx);
                 self.back_in_box(cx);
             }
             InputEvent::Edited if index == DEVICE_NAME => self.device_name_edited(cx),
@@ -4405,7 +4397,7 @@ impl Root {
         }
         if let Err(err) = attachment::validate_send(&raw_text, &detail.attachments, over) {
             if err == attachment::SHELL_TAKES_NO_FILES {
-                self.flash_attach_error(err.into(), cx);
+                self.say_attach_error(err.into(), cx);
             } else if !err.is_empty()
                 && let Some(detail) = &mut live.detail
             {
@@ -4500,7 +4492,7 @@ impl Root {
             return;
         }
         detail.error = None;
-        detail.send_failed = None;
+        detail.sent_unknown = false;
         detail.attach_error = None;
         detail.scroll_to_bottom();
         // Emptied at once, and in the history at once (gasho-web's `submit`): another can be written and sent while this
@@ -4557,11 +4549,15 @@ impl Root {
                     && detail.transcript.is_for(&sending.key.0, &sending.key.1)
                 {
                     detail.notice = None;
-                    detail.error = Some(format!("送れたかが分かりません：{RESULT_LOST}").into());
+                    detail.sent_unknown = true;
                 }
                 continue;
             }
+            let waited = (self.pending_inputs.get(&sending.key).into_iter().flatten())
+                .map(|p| p.request_id.clone())
+                .collect();
             self.unsent.entry(sending.key).or_default().push(Unsent {
+                waited,
                 text: sending.text,
                 attachments: sending.attachments,
                 thumbs: sending.thumbs,
@@ -4571,7 +4567,7 @@ impl Root {
         }
     }
 
-    /// What is said under the box of `detail`'s inputs whose results were lost.
+    /// What is said over the box of `detail`'s inputs whose results were lost.
     fn unsent_view(&self, detail: &Detail) -> Option<detail::UnsentView> {
         let transcript = &detail.transcript;
         let list = self
@@ -4581,7 +4577,6 @@ impl Root {
         Some(detail::UnsentView {
             count: list.len(),
             can_put_back: !first.text.is_empty() || self.can_attach_open() && !first.attachments.is_empty(),
-            unread: first.after < transcript.start,
         })
     }
 
@@ -4639,27 +4634,76 @@ impl Root {
             self.inputs[INPUT].update(cx, |input, cx| input.set_text_at(&value, value.len(), cx));
         }
         if let Some(over) = over {
-            self.flash_attach_error(over.into(), cx);
+            self.say_attach_error(over.into(), cx);
         }
         window.focus(&self.focus(INPUT, cx), cx);
         cx.notify();
     }
 
-    /// Forgets the oldest input that may not have been sent (閉じる): one that reached the session but shows in the
-    /// conversation otherwise.
+    /// Forgets the inputs that may not have been sent, which the bubble over the box told of.
     fn dismiss_unsent(&mut self, cx: &mut Context<Self>) {
-        let Some(key) = self.open_key() else {
-            return;
-        };
-        if let Some(list) = self.unsent.get_mut(&key) {
-            if !list.is_empty() {
-                list.remove(0);
-            }
-            if list.is_empty() {
-                self.unsent.remove(&key);
+        if let Some(key) = self.open_key() {
+            self.unsent.remove(&key);
+        }
+        cx.notify();
+    }
+
+    /// Closes the bubble over the message box, which says what `source` tells.
+    fn close_bubble(&mut self, source: composer::bubble::Source, cx: &mut Context<Self>) {
+        use composer::bubble::Source;
+        if source == Source::Unsent {
+            self.dismiss_unsent(cx);
+        }
+        if let Some(detail) = self.detail_mut() {
+            match source {
+                Source::Failed => {
+                    detail.error = None;
+                    detail.attach_error = None;
+                }
+                Source::Unsent => detail.sent_unknown = false,
+                Source::Notice => detail.notice = None,
+                Source::State(state) => detail.closed_state = Some(state),
             }
         }
         cx.notify();
+    }
+
+    /// The person wrote in the message box: all its bubble had to say goes.
+    fn box_rewritten(&mut self, cx: &mut Context<Self>) {
+        self.dismiss_unsent(cx);
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        let state = (live.open_session()).and_then(|(machine, session)| {
+            composer::bubble::State::of(machine, session, live.composer_pages().is_some())
+        });
+        if let Some(detail) = &mut live.detail {
+            detail.error = None;
+            detail.attach_error = None;
+            detail.sent_unknown = false;
+            detail.notice = None;
+            detail.closed_state = state.or(detail.closed_state);
+        }
+    }
+
+    /// The working servers told of their sessions: what the bubble over the message box said of the open one's state
+    /// goes as that changes, and a state closed is told again once it comes back.
+    fn follow_bubble(&mut self) {
+        use composer::bubble::State;
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        let Some((machine, session)) = live.open_session() else {
+            return;
+        };
+        let seen = (machine.connected, session.status);
+        let states = [false, true].map(|paged| State::of(machine, session, paged));
+        if let Some(detail) = &mut live.detail {
+            if detail.seen_state.replace(seen).is_some_and(|before| before != seen) {
+                detail.notice = None;
+            }
+            detail.closed_state.take_if(|closed| !states.contains(&Some(*closed)));
+        }
     }
 
     /// The open session's `(machine, session_id)`.
@@ -4694,28 +4738,36 @@ impl Root {
         if self.pending_inputs.is_empty() && self.unsent.is_empty() {
             return;
         }
-        let Screen::Connected(live) = &self.screen else {
+        let Screen::Connected(live) = &mut self.screen else {
             return;
         };
-        let Some(transcript) = live.detail.as_ref().map(|d| &d.transcript) else {
+        let Some(detail) = &mut live.detail else {
             return;
         };
+        let transcript = &detail.transcript;
         let key = (transcript.machine.clone(), transcript.session_id.clone());
+        let mut delivered = Vec::new();
         if let Some(list) = self.pending_inputs.get_mut(&key) {
-            settle_pending_list(list, transcript);
+            delivered = settle_pending_list(list, transcript);
             if list.is_empty() {
                 self.pending_inputs.remove(&key);
             }
         }
         if let Some(list) = self.unsent.get_mut(&key) {
             settle_unsent_list(list, transcript);
+            // The bubble goes as an instruction sent after them is delivered.
+            list.retain(|u| delivered.iter().all(|id| u.waited.contains(id)));
             if list.is_empty() {
                 self.unsent.remove(&key);
             }
         }
+        if !delivered.is_empty() {
+            detail.notice = None;
+        }
     }
 
     fn sync_pending_for_machines(&mut self) -> bool {
+        self.follow_bubble();
         let Screen::Connected(live) = &self.screen else {
             return false;
         };
@@ -4773,11 +4825,12 @@ impl Root {
                 picks.unapplied(&sending.picks, &result.unapplied);
             }
             if is_open {
+                // First: what the result says of an input already delivered stays to be read.
+                self.settle_open_pending();
                 if let Some(detail) = self.detail_mut() {
                     detail.said(result, "");
                     detail.picks.unapplied(&sending.picks, &result.unapplied);
                 }
-                self.settle_open_pending();
                 // Sent from an earlier page, the latest is shown (its own page showed as it was sent).
                 if !page {
                     self.go_page(usize::MAX, cx);
@@ -4805,8 +4858,6 @@ impl Root {
                 }
                 detail.said(result, "送れませんでした。");
                 detail.attach_error = None;
-                detail.send_failed = Some(request_id.to_owned());
-                Self::forget_send_failed(request_id.to_owned(), cx);
             }
             cx.notify();
         } else {
@@ -4837,22 +4888,6 @@ impl Root {
                 let sent = |a: &Answer| matches!(a, Answer::Sent { request_id: r } if *r == request_id);
                 if detail.answers.values().any(sent) {
                     detail.answers.retain(|_, a| !sent(a));
-                    cx.notify();
-                }
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    /// Stops saying that the input `request_id` was not taken once [`SEND_FAILED_FOR`] has passed.
-    fn forget_send_failed(request_id: String, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(SEND_FAILED_FOR).await;
-            this.update(cx, |this, cx| {
-                if let Some(detail) = this.detail_mut()
-                    && detail.send_failed.take_if(|r| *r == request_id).is_some()
-                {
                     cx.notify();
                 }
             })
@@ -4992,7 +5027,9 @@ impl Root {
                 this.pending_inputs.retain(|key, list| {
                     let before = list.len();
                     match open.filter(|t| t.is_for(&key.0, &key.1)) {
-                        Some(transcript) => settle_pending_list(list, transcript),
+                        Some(transcript) => {
+                            settle_pending_list(list, transcript);
+                        }
                         None => list.retain(|p| p.sent_at.is_none_or(|at| at.elapsed() < SENT_GRACE)),
                     }
                     changed |= list.len() != before;
@@ -5073,14 +5110,14 @@ impl Root {
         };
         let shell = self.shell_input_open(cx);
         if shell {
-            self.flash_attach_error("シェルのコマンドには、ファイルを添付できません。".into(), cx);
+            self.say_attach_error("シェルのコマンドには、ファイルを添付できません。".into(), cx);
             return;
         }
         if self
             .detail_ref()
             .is_some_and(|d| d.attachments.len() >= attachment::MAX_FILES)
         {
-            self.flash_attach_error(
+            self.say_attach_error(
                 format!("添付できるファイルは {} 個までです", attachment::MAX_FILES).into(),
                 cx,
             );
@@ -5278,7 +5315,7 @@ impl Root {
             return;
         }
         if !can_attach {
-            self.flash_attach_error("このセッションではファイルを添付できません。".into(), cx);
+            self.say_attach_error("このセッションではファイルを添付できません。".into(), cx);
             return;
         }
         let Some(detail) = self.detail_mut() else {
@@ -5300,7 +5337,7 @@ impl Root {
         }
         self.images.extend(new_thumbs);
         if let Some(error) = attachment::summarize_problems(&combined_errors) {
-            self.flash_attach_error(error.into(), cx);
+            self.say_attach_error(error.into(), cx);
         }
         cx.notify();
     }
@@ -5399,30 +5436,19 @@ impl Root {
         cx.stop_propagation();
     }
 
-    /// Says why files were not attached or sent, for 5 seconds or until the next is said (gasho-web's `flashError`).
-    fn flash_attach_error(&mut self, error: SharedString, cx: &mut Context<Self>) {
-        let Some(detail) = self.detail_mut() else {
-            return;
-        };
-        let timer = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(ATTACH_ERROR_FOR).await;
-            this.update(cx, |this, cx| {
-                if let Some(detail) = this.detail_mut() {
-                    detail.attach_error = None;
-                    cx.notify();
-                }
-            })
-            .ok();
-        });
-        detail.send_failed = None;
-        detail.attach_error = Some((error, timer));
-        cx.notify();
+    /// Says why files were not attached or sent, in the bubble over the message box.
+    fn say_attach_error(&mut self, error: SharedString, cx: &mut Context<Self>) {
+        if let Some(detail) = self.detail_mut() {
+            detail.attach_error = Some(error);
+            cx.notify();
+        }
     }
 
     fn remove_attachment(&mut self, id: u64, cx: &mut Context<Self>) {
         if let Some(detail) = self.detail_mut() {
             detail.attachments.remove(id);
             detail.attachment_thumbs.remove(&id);
+            detail.attach_error = None;
         }
         cx.notify();
     }
@@ -9172,6 +9198,7 @@ impl Root {
 
     fn pick_skill(&mut self, skill: &SkillInfo, cx: &mut Context<Self>) {
         self.history_edited();
+        self.box_rewritten(cx);
         self.set_value(INPUT, &slash::complete(skill), cx);
         cx.notify();
     }
@@ -9203,7 +9230,7 @@ impl Root {
         };
         if let Some((text, cursor)) = next {
             self.inputs[INPUT].update(cx, |input, cx| input.set_text_at(&text, cursor, cx));
-            cx.notify();
+            self.box_rewritten(cx);
         }
     }
 

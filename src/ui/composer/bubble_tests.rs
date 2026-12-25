@@ -137,27 +137,33 @@ fn value(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
     root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).text().to_owned())
 }
 
+/// `text`, sent and not delivered yet.
+fn sent(text: &str) -> Pending {
+    Pending {
+        text: text.into(),
+        files: vec![],
+        state: PendingState::Sent,
+        request_id: text.into(),
+        after: 0,
+        while_working: false,
+        sent_at: None,
+        page: false,
+        at: now_ms(),
+    }
+}
+
 /// An instruction sent now reaches the session: its conversation shows it.
 fn deliver(root: &Entity<Root>, cx: &mut VisualTestContext, text: &str) {
     root.update(cx, |root, _| {
-        let pending = Pending {
-            text: text.into(),
-            files: vec![],
-            state: PendingState::Sent,
-            request_id: "r9".into(),
-            after: 0,
-            while_working: false,
-            sent_at: None,
-            page: false,
-            at: now_ms() + 1000.,
-        };
         root.pending_inputs
-            .insert(("m1".to_owned(), "s1".to_owned()), vec![pending]);
+            .insert(("m1".to_owned(), "s1".to_owned()), vec![sent(text)]);
         let entry = json!({
             "uuid": "u1", "ts": "2100-01-01T00:00:00Z", "role": "user", "blocks": [{"type": "text", "text": text}]
         });
         let transcript = &mut root.detail_mut().expect("s1 is open").transcript;
-        transcript.entries.push(serde_json::from_value(entry).expect("an entry"));
+        transcript
+            .entries
+            .push(serde_json::from_value(entry).expect("an entry"));
         root.settle_open_pending();
         assert!(root.pending_inputs.is_empty(), "it is delivered");
     });
@@ -216,10 +222,7 @@ fn the_bubble_is_closed_by_its_button() {
     // What the session's state says stays closed until it is so anew.
     let waiting = json!({"status": "waiting", "waitingFor": "input needed"});
     change(&root, cx, true, waiting.clone());
-    assert_eq!(
-        shown(&root, cx),
-        says(Source::State(State::Unanswerable), UNANSWERABLE)
-    );
+    assert_eq!(shown(&root, cx), says(Source::State(State::Unanswerable), UNANSWERABLE));
     click(&root, cx, "bubble-close");
     assert_eq!(shown(&root, cx), None);
     change(&root, cx, true, waiting.clone());
@@ -263,6 +266,20 @@ fn the_bubble_goes_as_the_next_instruction_is_delivered() {
     assert_eq!(shown(&root, cx), None);
 }
 
+// One sent before it says nothing of it, as the conversation is read again.
+#[test]
+fn what_may_not_have_been_sent_stays_as_one_sent_before_it_is_delivered() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, json!({}));
+    root.update(cx, |root, _| {
+        root.pending_inputs
+            .insert(("m1".to_owned(), "s1".to_owned()), vec![sent("前の指示")]);
+    });
+    lose(&root, cx, &["直して"]);
+    deliver(&root, cx, "前の指示");
+    assert_eq!(shown(&root, cx), says(Source::Unsent, UNSENT));
+}
+
 // What was not sent, or may not have been, stays as the work ends: it is read. A notice goes.
 #[test]
 fn a_notice_goes_as_the_session_s_state_changes_and_what_was_not_sent_stays() {
@@ -294,7 +311,10 @@ fn the_button_in_the_bubble_puts_what_may_not_have_been_sent_back() {
         assert_eq!(shown(&root, cx), says(Source::Unsent, UNSENT), "{width}");
         assert_eq!(value(&root, cx), "", "not before it is asked for");
         let (bubble, button) = (at(cx, "composer-bubble"), at(cx, "bubble-put-back"));
-        assert!(button.left() > bubble.left() && button.right() < bubble.right(), "{width}");
+        assert!(
+            button.left() > bubble.left() && button.right() < bubble.right(),
+            "{width}"
+        );
         click(&root, cx, "bubble-put-back");
         assert_eq!(value(&root, cx), "直して", "{width}");
         assert_eq!(shown(&root, cx), None, "{width}");
@@ -321,7 +341,9 @@ fn what_waits_is_said_to_wait_for_an_answer_only_while_something_is_asked() {
     assert!(!asking(&session(json!({"status": "idle"}))));
     assert!(asking(&session(json!({"status": "waiting"}))));
     let request = json!([{"id": "p1", "toolName": "Bash", "input": "{}"}]);
-    assert!(asking(&session(json!({"status": "busy", "permissionRequests": request}))));
+    assert!(asking(&session(
+        json!({"status": "busy", "permissionRequests": request})
+    )));
 }
 
 // A long text goes on in lines, the bubble within the box's sides.
@@ -331,7 +353,10 @@ fn a_long_text_goes_on_in_lines_within_the_box_s_sides() {
     let (root, cx) = window_at(&mut app, 420., json!({}));
     send(&root, cx, "直して", json!({"ok": false, "error": REFUSED.repeat(4)}));
     let (bubble, message_box) = (at(cx, "composer-bubble"), at(cx, "message-box"));
-    assert!(bubble.right() <= message_box.right() - px(12.), "{bubble:?} over {message_box:?}");
+    assert!(
+        bubble.right() <= message_box.right() - px(12.),
+        "{bubble:?} over {message_box:?}"
+    );
     assert!(at(cx, "bubble-text").size.height >= px(48.));
     assert!(at(cx, "bubble-close").right() < bubble.right());
 }

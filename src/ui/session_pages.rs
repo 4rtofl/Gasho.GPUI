@@ -4472,7 +4472,10 @@ mod layer_tests {
         change(cx, &|live| {
             live.detail.as_mut().unwrap().error = Some("できない理由".into());
         });
-        assert!(!over(cx, "bubble-state") && over(cx, "bubble-failed"), "the error in its place");
+        assert!(
+            !over(cx, "bubble-state") && over(cx, "bubble-failed"),
+            "the error in its place"
+        );
         change(cx, &|live| live.detail.as_mut().unwrap().error = None);
 
         root.update(cx, |root, cx| {
@@ -4626,7 +4629,9 @@ mod layer_tests {
         // Not among what waits, as it shows as its page.
         root.read_with(cx, |root, _| {
             let pending = &root.pending_inputs[&("m1".to_owned(), "s1".to_owned())];
-            assert!(super::super::composer::waiting_rows(pending, None, gasho_gpui::state::CLAUDE, 4, false).is_empty());
+            assert!(
+                super::super::composer::waiting_rows(pending, None, gasho_gpui::state::CLAUDE, 4, false).is_empty()
+            );
         });
 
         // Typed into the session: Claude is to work on it.

@@ -6,7 +6,8 @@
 //! the work running in the background (`background-tasks.tsx`), a hibernated session coming back
 //! (`hibernation-notice.tsx`), and the floating message box (`ui/prompt-input.tsx`) with its "/" and ":" lists, its
 //! model and effort pickers, and the line of hints under it. A chat's box is gasho-web's `MessageInput`
-//! (`plugins/conversation.tsx`), with no hints but a line of what became of the last input under it.
+//! (`plugins/conversation.tsx`), with no hints but a line of what its buttons switch under it. What became of the last
+//! input is said in one bubble over the box ([`bubble`]), or over the card in its place.
 
 use crate::ui::theme::rgb;
 use crate::ui::touch::ScrollsDown as _;
@@ -61,6 +62,7 @@ use super::{
     input_len, over_limit,
 };
 
+pub(super) mod bubble;
 mod motion;
 
 /// Claude Code's effort levels, lowest first, with its own names.
@@ -122,6 +124,7 @@ pub fn render(
                 background_over_box(session, detail, background),
                 super::trial::scheduled_over_box(machine, session, detail, carded),
             ]);
+            let said = bubble::said(machine, session, detail, view.unsent, pages.is_some());
             let top = pages.map(|pages| page_top(live, machine, session, detail, view, pages.next_number, cx));
             div()
                 .min_h_0()
@@ -137,23 +140,18 @@ pub fn render(
                 .children(render_hibernation(machine, session, detail, cx))
                 // Over the card that takes the box's place too, as gasho-web's `ScheduledMessages`.
                 .children(super::trial::scheduled_messages(machine, session, detail, carded, cx))
+                .children(said.map(|said| bubble::render(said, detail, cx)))
                 .map(|b| match (pages, top) {
-                    (Some(pages), Some(top)) if carded => {
-                        // The error and the notice are in the card.
-                        let said = detail.error.is_some() || detail.notice.is_some();
-                        b.child(render_carded(
-                            machine,
-                            session,
-                            detail,
-                            top,
-                            pages,
-                            view.tall,
-                            screen_cards(live),
-                            cx,
-                        ))
-                        .when(!said, |b| b.children(render_status(machine, session, detail, true)))
-                        .children(view.unsent.map(|unsent| render_unsent(unsent, cx)))
-                    }
+                    (Some(pages), Some(top)) if carded => b.child(render_carded(
+                        machine,
+                        session,
+                        detail,
+                        top,
+                        pages,
+                        view.tall,
+                        screen_cards(live),
+                        cx,
+                    )),
                     (_, top) => {
                         let toolbar = Toolbar {
                             buttons,
@@ -170,16 +168,11 @@ pub fn render(
                             cx,
                         ))
                         .when(!chat, |b| {
-                            b.children(render_hints(machine, session, detail, input, view.narrow, cx))
-                                .children(render_status(machine, session, detail, pages.is_some()))
-                                .children(view.unsent.map(|unsent| render_unsent(unsent, cx)))
+                            b.children(render_hints(machine, session, input, view.narrow, cx))
                         })
                     }
                 })
-                .when(chat, |b| {
-                    b.children(render_flashed(detail))
-                        .children(render_said(machine, session, detail, note))
-                })
+                .when(chat, |b| b.children(note.map(render_note)))
                 .children(prompt::foot(
                     &message,
                     requests_over_box(session, carded).then_some(&detail.permission_scroll),
@@ -218,76 +211,15 @@ pub fn render(
     )
 }
 
-/// What gasho-web's `PromptInput` says for 5 seconds in place of its hint (`flashError`), and its selector: why files
-/// were not attached, or that an input was not taken ([`super::SEND_FAILED_FOR`]).
-fn flashed(detail: &Detail) -> Option<(&'static str, SharedString)> {
-    if let Some((error, _)) = &detail.attach_error {
-        return Some(("attach-error", error.clone()));
-    }
-    (detail.send_failed.as_ref()).map(|_| ("send-failed", "送れませんでした。入力は欄に戻しました。".into()))
-}
-
-/// [`flashed`] under a chat's box, on its line with no hint: `min-h-[1.5rem] pt-2 px-3 text-[12px]`, the text
-/// `text-rose-500`, on the page's lines of 1.5.
-fn render_flashed(detail: &Detail) -> Option<impl IntoElement + use<>> {
-    let (selector, said) = flashed(detail)?;
-    Some(
-        div()
-            .debug_selector(|| selector.into())
-            .min_h(px(24.))
-            .flex()
-            .items_center()
-            .pt_2()
-            .px_3()
-            .text_size(px(12.))
-            .line_height(px(18.))
-            .text_color(rgb(ROSE_500))
-            .child(div().min_w_0().when(!touch::on(), |b| b.truncate()).child(said)),
-    )
-}
-
-/// What gasho-web's `MessageInput` says under a chat's box (`said ?? status ?? note`), and in which colour: what
-/// became of the last input or stop, the working server's state, or what the buttons switch when sending.
-fn said(
-    machine: &MachineInfo,
-    session: &SessionInfo,
-    detail: &Detail,
-    note: Option<String>,
-) -> Option<(SharedString, gpui::Rgba)> {
-    Some(if let Some(error) = &detail.error {
-        (error.clone(), DESTRUCTIVE())
-    } else if let Some(notice) = &detail.notice {
-        (notice.clone(), rgb(AMBER_400))
-    } else if !machine.connected {
-        ("working server がオフラインです。".into(), MUTED_FG())
-    } else if session.pending_inputs > 0 {
-        let waiting = session.pending_inputs;
-        (
-            format!("送信待ち {waiting} 件。作業が終わったら順に送ります。").into(),
-            MUTED_FG(),
-        )
-    } else {
-        (note?.into(), MUTED_FG())
-    })
-}
-
-/// The line of [`said`], `mt-1.5 px-3 text-xs`.
-fn render_said(
-    machine: &MachineInfo,
-    session: &SessionInfo,
-    detail: &Detail,
-    note: Option<String>,
-) -> Option<impl IntoElement + use<>> {
-    let (text, color) = said(machine, session, detail, note)?;
-    Some(
-        div()
-            .debug_selector(|| "chat-said".into())
-            .mt(px(6.))
-            .px_3()
-            .tw_text_xs()
-            .text_color(rgb(color))
-            .child(text),
-    )
+/// What a chat's buttons switch when sending ([`Buttons::note`]), under its box: `mt-1.5 px-3 text-xs`.
+fn render_note(note: String) -> impl IntoElement {
+    div()
+        .debug_selector(|| "chat-said".into())
+        .mt(px(6.))
+        .px_3()
+        .tw_text_xs()
+        .text_color(MUTED_FG())
+        .child(note)
 }
 
 /// The way to the latest message (最新の発言へ), over the message box while the conversation is not scrolled to its
@@ -461,7 +393,13 @@ fn render_waiting(
     over: &Slots,
     cx: &Context<Root>,
 ) -> Option<impl IntoElement + use<>> {
-    let rows = waiting_rows(pending, session.queued_inputs.as_deref(), session.agent(), next_number);
+    let rows = waiting_rows(
+        pending,
+        session.queued_inputs.as_deref(),
+        session.agent(),
+        next_number,
+        asking(session),
+    );
     if rows.is_empty() {
         return None;
     }
@@ -572,14 +510,20 @@ pub(super) struct WaitingRow {
     pub id: Option<String>,
 }
 
+/// Whether `session` waits for an answer, from Gasho or not.
+fn asking(session: &SessionInfo) -> bool {
+    session.status == SessionStatus::Waiting || !session.permission_requests.is_empty()
+}
+
 /// The rows of what was sent and waits: the inputs sent from here that wait (those the working server does not list,
 /// from a gasho-daemon that does not), then those `queued` lists, of the session of `agent`. `next_number`: the number
-/// the next instruction of its own gets.
+/// the next instruction of its own gets. `asking`: the session waits for an answer ([`asking`]).
 pub(super) fn waiting_rows(
     pending: &[Pending],
     queued: Option<&[WaitingInput]>,
     agent: &str,
     next_number: usize,
+    asking: bool,
 ) -> Vec<WaitingRow> {
     let shown = |text: &str, files: &[String]| {
         if text.is_empty() {
@@ -606,13 +550,13 @@ pub(super) fn waiting_rows(
             })
         })
         .collect();
-    // One not typed as an instruction of its own: Claude Code's waits for a confirmation to be answered; Antigravity's
-    // (sent while it comes back from hibernation or switches its effort level) goes into the work the one before begins
+    // One not typed as an instruction of its own: Claude Code's goes into the work going on once it can take it, after
+    // the confirmation where one is asked; Antigravity's (sent while it comes back from hibernation or switches its effort level) goes into the work the one before begins
     // (gasho-web's `joins`).
-    let joins = if agent == CLAUDE {
-        "確認に答えたら届きます"
-    } else {
-        "前の指示の作業に加わります"
+    let joins = match (agent == CLAUDE, asking) {
+        (true, true) => "確認に答えたら届きます",
+        (true, false) => "今の手順が終わったら届きます",
+        (false, _) => "前の指示の作業に加わります",
     };
     let mut number = next_number;
     for input in queued.unwrap_or_default() {
@@ -650,66 +594,54 @@ fn render_carded(
     let prefix = pages.prefix.map(|total| format!("{total} 件目 · ")).unwrap_or_default();
     let queued = session.queued_inputs.as_ref().is_some_and(|q| !q.is_empty());
     let id = asking.id.clone();
-    let line = detail
-        .error
-        .clone()
-        .map(|e| (e, DESTRUCTIVE()))
-        .or_else(|| detail.notice.clone().map(|n| (n, rgb(AMBER_400))));
-    div()
-        .min_h_0()
-        .flex()
-        .flex_col()
-        .child(
-            div()
-                .debug_selector(|| "carded-box".into())
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .p_2()
-                .rounded(px(RADIUS_COMPOSER))
-                .border_1()
-                .border_color(rgb(if question { 0x1d3a5c } else { 0x5a4314 }))
-                .bg(SURFACE())
-                // `rounded-[24px] border bg-surface p-2`: no shadow, as gasho-web's.
-                .child(top_edge(top).mb_2())
-                .child(render_requests(
-                    session,
-                    detail,
-                    &prefix,
-                    machine.connected,
-                    tall,
-                    screens,
-                    cx,
-                ))
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .px_1()
-                        .pt_2()
-                        .when(queued, |b| {
-                            b.child(div().flex_1().min_w_0().tw_text_xs().text_color(MUTED_FG()).child(
-                                if asking.questions.is_some() {
-                                    "答えずに止めると、送った指示の 1 件目が次の指示になります"
-                                } else {
-                                    "拒否すると、送った指示の 1 件目が次の指示になります"
-                                },
-                            ))
-                        })
-                        .child(div().ml_auto().child(card_action(
-                            &detail.over.stop("write-instead", cx),
-                            "write-instead",
-                            "指示を書く",
-                            Look::Write,
-                            Some(act(cx, move |this, window, cx| this.write_instead(&id, window, cx))),
-                        ))),
-                ),
-        )
-        .when_some(line, |b, (text, color)| {
-            b.child(div().mt(px(6.)).px_3().tw_text_xs().text_color(rgb(color)).child(text))
-        })
+    div().min_h_0().flex().flex_col().child(
+        div()
+            .debug_selector(|| "carded-box".into())
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .p_2()
+            .rounded(px(RADIUS_COMPOSER))
+            .border_1()
+            .border_color(rgb(if question { 0x1d3a5c } else { 0x5a4314 }))
+            .bg(SURFACE())
+            // `rounded-[24px] border bg-surface p-2`: no shadow, as gasho-web's.
+            .child(top_edge(top).mb_2())
+            .child(render_requests(
+                session,
+                detail,
+                &prefix,
+                machine.connected,
+                tall,
+                screens,
+                cx,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .px_1()
+                    .pt_2()
+                    .when(queued, |b| {
+                        b.child(div().flex_1().min_w_0().tw_text_xs().text_color(MUTED_FG()).child(
+                            if asking.questions.is_some() {
+                                "答えずに止めると、送った指示の 1 件目が次の指示になります"
+                            } else {
+                                "拒否すると、送った指示の 1 件目が次の指示になります"
+                            },
+                        ))
+                    })
+                    .child(div().ml_auto().child(card_action(
+                        &detail.over.stop("write-instead", cx),
+                        "write-instead",
+                        "指示を書く",
+                        Look::Write,
+                        Some(act(cx, move |this, window, cx| this.write_instead(&id, window, cx))),
+                    ))),
+            ),
+    )
 }
 
 fn note(text: &'static str) -> impl IntoElement {
@@ -904,19 +836,21 @@ fn render_terminal_answer(
     app: &Stop,
 ) -> impl IntoElement + use<> {
     let reason = match reason {
-        "expired" => "質問の待ち時間が切れたため、Gasho からは答えられなくなりました。端末で答えてください。",
-        "undelivered" => "この質問は Gasho に届かなかったため、Gasho からは答えられません。端末で答えてください。",
-        _ => "この質問は Gasho から答えられなくなりました。端末で答えてください。",
+        "expired" => "質問の待ち時間が切れたため、Gasho からは答えられなくなりました。ターミナルで答えてください。",
+        "undelivered" => {
+            "この質問は Gasho に届かなかったため、Gasho からは答えられません。ターミナルで答えてください。"
+        }
+        _ => "この質問は Gasho から答えられなくなりました。ターミナルで答えてください。",
     };
     let terminal = session.terminal.as_deref().filter(|name| !name.is_empty());
     let (command, instructions) = match terminal {
         Some(name) => (
             format!("gasho-daemon attach {name}"),
-            "working server で次のコマンドを実行すると、このセッションの端末が開きます（Ctrl+] で抜けます）。",
+            "working server で次のコマンドを実行すると、このセッションのターミナルが開きます（Ctrl+] で抜けます）。",
         ),
         None => (
             "gasho-daemon attach".into(),
-            "working server で次のコマンドを実行すると、セッションの端末の一覧が出ます。",
+            "working server で次のコマンドを実行すると、セッションのターミナルの一覧が出ます。",
         ),
     };
     let questions = request.questions.as_deref().unwrap_or_default();
@@ -943,7 +877,7 @@ fn render_terminal_answer(
                         .bg(alpha(AMBER, 0x26))
                         .text_size(px(11.))
                         .font_weight(FontWeight::MEDIUM)
-                        .child("端末で答える"),
+                        .child("ターミナルで答える"),
                 ),
         )
         .child(div().px_3().pt_1().tw_text_xs().child(reason))
@@ -1274,7 +1208,7 @@ fn render_permission(
                     .pt_2()
                     .tw_text_xs()
                     .text_color(MUTED_FG())
-                    .child("この working server の gasho-daemon は古いため、Gasho からは答えられません。端末か公式アプリで答えてください。"),
+                    .child("この working server の gasho-daemon は古いため、Gasho からは答えられません。ターミナルか公式アプリで答えてください。"),
             )
         })
         .child(
@@ -1351,7 +1285,7 @@ fn panel_face() -> Div {
 }
 
 /// What a question's card says of an answer that Claude takes as a message (`answerAsMessage`).
-const AS_MESSAGE: &str = "この質問には、Gasho から直接は答えられません。答えると、端末の質問を閉じてから、答えを次の発言として Claude に送ります。";
+const AS_MESSAGE: &str = "この質問には、Gasho から直接は答えられません。答えると、ターミナルの質問を閉じてから、答えを次の発言として Claude に送ります。";
 
 /// A question's tile (`PANEL_TILE`, round for a question that takes one answer and square for one that takes several):
 /// quiet, or sky when what it stands for is chosen.
@@ -3254,130 +3188,16 @@ pub(super) fn picker_face() -> gpui::Div {
         .shadow(TwShadow::Xl.layers())
 }
 
-/// Under the message box: how it sends (or what became of the last input), and how much is written.
-/// What the session screen says under its message box (`views/session.tsx`, `error ?? warning ?? status`): what became
-/// of the last input or stop, else the session's state.
-fn status(
-    machine: &MachineInfo,
-    session: &SessionInfo,
-    detail: &Detail,
-    paged: bool,
-) -> Option<(SharedString, gpui::Rgba)> {
-    if let Some(error) = &detail.error {
-        return Some((error.clone(), DESTRUCTIVE()));
-    }
-    if let Some(notice) = &detail.notice {
-        return Some((notice.clone(), rgb(AMBER_400)));
-    }
-    let text = if !machine.connected {
-        "working server がオフラインです。".to_owned()
-    } else if session.hibernation.as_deref().is_some_and(|h| !h.is_empty()) {
-        // Coming back, or why it could not, is said above the box.
-        return None;
-    } else if session.pending_inputs > 0 && !(paged && session.queued_inputs.is_some()) {
-        format!("送信待ち {} 件。作業が終わったら順に送ります。", session.pending_inputs)
-    } else if session.status == SessionStatus::Waiting && session.permission_requests.is_empty() {
-        if session.waiting_for.as_deref() == Some("input needed") {
-            "この質問は Gasho に届いていないため、端末か公式アプリで答えてください。（質問中の gasho-daemon の再起動や時間切れ、更新前に起動したセッションで起こります）".to_owned()
-        } else {
-            "確認を待っています。端末か公式アプリで答えてください。".to_owned()
-        }
-    } else {
-        return None;
-    };
-    Some((text.into(), MUTED_FG()))
-}
-
-/// The line of [`status`], `mt-1.5 px-3 text-xs`. Only for a session Gasho started: the other's box says why it takes
-/// nothing.
-fn render_status(
-    machine: &MachineInfo,
-    session: &SessionInfo,
-    detail: &Detail,
-    paged: bool,
-) -> Option<impl IntoElement + use<>> {
-    if !session.managed {
-        return None;
-    }
-    let (text, color) = status(machine, session, detail, paged)?;
-    Some(
-        div()
-            .debug_selector(|| "session-status".into())
-            .mt(px(6.))
-            .px_3()
-            .tw_text_xs()
-            .text_color(rgb(color))
-            .child(text),
-    )
-}
-
-/// What the session screen says of the inputs that may not have been sent (`views/session.tsx`): the note in amber, and
-/// after it on its line 入力欄に戻す and 閉じる (`ml-1.5`, `ml-3`), underlined (`font-medium underline
-/// decoration-amber-400/50`). One paragraph, as gasho-web's `<p>`, so that the buttons follow the note's last line.
-fn render_unsent(unsent: super::detail::UnsentView, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let put_back = if unsent.count > 1 {
-        format!("入力欄に戻す（残り {} 件）", unsent.count)
-    } else {
-        "入力欄に戻す".to_owned()
-    };
-    let note = super::unknown_sent(unsent.unread);
-    // Two spaces and four, about the 6px and 12px of the buttons' margins at `text-xs`.
-    let put_back_at = note.len() + 2;
-    let dismiss_at = put_back_at + put_back.len() + 4;
-    let text = format!("{note}  {put_back}    閉じる");
-    let link = |enabled: bool| HighlightStyle {
-        font_weight: Some(FontWeight::MEDIUM),
-        underline: Some(UnderlineStyle {
-            thickness: px(1.),
-            color: Some(alpha(AMBER_400, 0x80).into()),
-            wavy: false,
-        }),
-        fade_out: (!enabled).then_some(0.5),
-        ..HighlightStyle::default()
-    };
-    let put_back_range = put_back_at..put_back_at + put_back.len();
-    let dismiss_range = dismiss_at..text.len();
-    let styled = StyledText::new(text).with_highlights([
-        (put_back_range.clone(), link(unsent.can_put_back)),
-        (dismiss_range.clone(), link(true)),
-    ]);
-    // Where the paragraph was laid out, to find which button a click is on: the paragraph's own click, which a quick
-    // press and release does not miss (gpui's `InteractiveText` waits for a frame between them).
-    let layout = styled.layout().clone();
-    let can_put_back = unsent.can_put_back;
-    div()
-        .id("composer-unsent")
-        .debug_selector(|| "composer-unsent".into())
-        .mt(px(6.))
-        .px_3()
-        .tw_text_xs()
-        .text_color(rgb(AMBER_400))
-        .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-            let Ok(at) = layout.index_for_position(event.position()) else {
-                return;
-            };
-            if can_put_back && put_back_range.contains(&at) {
-                this.put_back_unsent(window, cx);
-            } else if dismiss_range.contains(&at) {
-                this.dismiss_unsent(cx);
-            }
-        }))
-        .child(styled)
-}
-
-/// The line under the box: the keys that send and the count, or the box's own error. In a `narrow` window, the error
-/// alone, none without it (gasho-web's session screen on a phone: `showCount={!phone}`, `hint={phone ? false :
+/// The line under the box: the keys that send and the count. None in a `narrow` window (gasho-web's session screen on a phone: `showCount={!phone}`, `hint={phone ? false :
 /// undefined}`), the count beside the send button near the limit ([`render_prompt`]).
 fn render_hints(
     machine: &MachineInfo,
     session: &SessionInfo,
-    detail: &Detail,
     input: Entity<TextInput>,
     narrow: bool,
     cx: &Context<Root>,
 ) -> Option<impl IntoElement + use<>> {
-    let flashed = flashed(detail);
-    if narrow && session.managed && flashed.is_none() {
+    if narrow && session.managed {
         return None;
     }
     let text = input.read(cx).text();
@@ -3402,20 +3222,7 @@ fn render_hints(
             .text_color(NEUTRAL_300())
             .child(label)
     };
-    // `PromptInput`'s own error (`flashError`) in place of the hint; the session's errors are said on the line below
-    // ([`render_status`]).
-    let left = if let Some((selector, said)) = flashed {
-        div()
-            .debug_selector(|| selector.into())
-            .flex_1()
-            .min_w_0()
-            .when(!touch::on(), |b| b.truncate())
-            // The page's lines of 1.5, as high as the hint's keys: the box stays where it is.
-            .line_height(px(18.))
-            .text_color(rgb(ROSE_500))
-            .child(said)
-            .into_any_element()
-    } else if session.managed {
+    let left = if session.managed {
         div()
             .flex_1()
             .min_w_0()
@@ -3743,7 +3550,10 @@ mod chat_box_tests {
         for width in [720., 767.] {
             let mut app = TestAppContext::single();
             let (root, cx) = window_at(&mut app, width, json!({"pendingInputs": 1}));
-            assert!(bounds(&root, "composer-bubble", cx).is_some(), "{width}: an input waits");
+            assert!(
+                bounds(&root, "composer-bubble", cx).is_some(),
+                "{width}: an input waits"
+            );
             assert!(cx.debug_bounds("hints").is_none(), "{width}");
             type_in(&root, &"a".repeat(17_000), cx);
             assert!(bounds(&root, "chat-count", cx).is_none(), "{width}");
@@ -4899,7 +4709,7 @@ mod answer_tests {
             &mut app,
             json!({"id": "p1", "toolName": "AskUserQuestion", "input": "{}", "questions": many, "unanswerable": "expired"}),
         );
-        assert!(cx.debug_bounds("terminal-badge").is_some(), "端末で答える");
+        assert!(cx.debug_bounds("terminal-badge").is_some(), "ターミナルで答える");
         let questions = cx.debug_bounds("terminal-questions").expect("the questions");
         assert_eq!(questions.size.height, px(900. * 0.3));
 
@@ -5106,7 +4916,10 @@ mod says_tests {
         assert_eq!((said.source, said.text.as_ref()), (Source::Failed, "大きすぎます"));
         detail.attach_error = None;
         let said = bubble::said(&machine(true), &asks, &detail, Some(unsent), false).unwrap();
-        assert_eq!((said.source, said.text.as_ref()), (Source::Failed, "止められませんでした。"));
+        assert_eq!(
+            (said.source, said.text.as_ref()),
+            (Source::Failed, "止められませんでした。")
+        );
         assert_eq!(said.put_back, None);
         detail.error = None;
         let said = bubble::said(&machine(true), &asks, &detail, Some(unsent), false).unwrap();

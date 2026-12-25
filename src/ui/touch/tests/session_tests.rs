@@ -218,7 +218,8 @@ fn a_long_message_is_as_high_as_before_where_there_is_room() {
 }
 
 /// What gasho-daemon says of an answer it could not give.
-const REFUSED: &str = "ターミナルに確認の画面が見当たらないため、答えられませんでした。ターミナルか公式アプリで答えてください。";
+const REFUSED: &str =
+    "ターミナルに確認の画面が見当たらないため、答えられませんでした。ターミナルか公式アプリで答えてください。";
 
 /// Where the card of `request` says why its answer was not taken, by `selector`, and the card.
 fn refused_in(touch: bool, request: Value, revising: bool, selector: &str) -> (Bounds<Pixels>, Bounds<Pixels>) {

@@ -903,10 +903,7 @@ fn an_input_of_a_reaction_the_connection_was_lost_in_is_told_and_put_back(app: &
         assert!(at(cx, "bubble-unsent").is_none(), "{width}: nothing was sent");
 
         send_on_a_connection_lost(&root, cx, "直して");
-        assert!(
-            at(cx, "bubble-unsent").is_some(),
-            "{width}: it may not have been sent"
-        );
+        assert!(at(cx, "bubble-unsent").is_some(), "{width}: it may not have been sent");
         assert_eq!(put_back(&root, cx), "直して", "{width}");
         assert!(at(cx, "bubble-unsent").is_none(), "{width}: it is in the box");
     }

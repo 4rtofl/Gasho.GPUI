@@ -830,7 +830,7 @@ pub(super) fn one_update_text(live: &Live, target: &UpdateTarget) -> (String, Ve
                 lines.push(format!("送るのを待っている入力が {inputs} 件あります。送り終えてから切り替えます。5分たっても残っているときは、更新をやめます。"));
             }
             if requests > 0 {
-                lines.push(format!("権限の確認を待っているものが {requests} 件あります。動かし直したあとは Gasho から答えられなくなるので、端末か公式アプリで答えてください。"));
+                lines.push(format!("権限の確認を待っているものが {requests} 件あります。動かし直したあとは Gasho から答えられなくなるので、ターミナルか公式アプリで答えてください。"));
             }
             let from = machine.and_then(|m| m.daemon_version.clone()).filter(|_| !back);
             (
@@ -932,7 +932,7 @@ pub(super) fn render_update(
                     let requests = (item.requests > 0).then(|| {
                         div()
                             .debug_selector(|| format!("update-all-requests-{i}"))
-                            .child(format!("権限の確認を待っているものが {} 件あります。動かし直したあとは Gasho から答えられなくなるので、端末か公式アプリで答えてください。", item.requests))
+                            .child(format!("権限の確認を待っているものが {} 件あります。動かし直したあとは Gasho から答えられなくなるので、ターミナルか公式アプリで答えてください。", item.requests))
                     });
                     div()
                         .flex()
