@@ -376,7 +376,7 @@ impl Kept {
         });
     }
 
-    fn is_returning(&self, key: &str) -> bool {
+    pub(super) fn is_returning(&self, key: &str) -> bool {
         (self.returning.borrow().iter()).any(|returning| returning.of.as_deref() == Some(key))
     }
 
