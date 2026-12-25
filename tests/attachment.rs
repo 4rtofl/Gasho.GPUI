@@ -7,9 +7,9 @@ use std::path::PathBuf;
 use gasho_gpui::attachment::{
     AttachmentQueue, DedupKey, FileKind, IncomingFile, MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES, MessagePart,
     SentAttachment, THUMBNAIL_EDGE_PX, allows_attachments, base64_encode, can_send, downsample_bgra_to_bmp,
-    empty_shell_input, first_gif_frame, format_bytes, guess_mime, image_dimensions, is_stop_shown, kind_of,
-    message_parts, read_local_batch, read_local_file, remote_file_name, sent_attachment, should_decode_thumbnail,
-    summarize_problems, validate_send,
+    empty_shell_input, first_gif_frame, format_bytes, guess_mime, image_dimensions, image_frames, is_stop_shown,
+    kind_of, message_parts, read_local_batch, read_local_file, remote_file_name, sent_attachment,
+    should_decode_thumbnail, summarize_problems, validate_send,
 };
 use gasho_gpui::state::{ClientToHub, InputFile, MachineInfo, SessionInfo};
 
@@ -576,6 +576,28 @@ fn the_first_frame_of_a_gif_is_a_gif_of_its_own() {
     // Cut short, or with nothing drawn.
     assert_eq!(first_gif_frame(&one[..one.len() - 4]), None);
     assert_eq!(first_gif_frame(&[&head[..], b"\x3b"].concat()), None);
+}
+
+// All the frames of an animation are decoded at once.
+#[test]
+fn the_frames_of_an_image_are_counted() {
+    let head = &b"GIF89a\x01\x00\x01\x00\x80\x00\x00\xff\x00\x00\x00\x00\xff"[..];
+    let control = b"\x21\xf9\x04\x00\x0a\x00\x00\x00";
+    let image = b"\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00";
+    let gif = [head, control, image, control, image, control, image, b"\x3b"].concat();
+    assert_eq!(image_frames(&gif), 3);
+    assert_eq!(image_frames(&gif[..gif.len() - 4]), 2, "cut short");
+
+    let webp = |flags: u8, frames: usize| {
+        let mut webp = b"RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0".to_vec();
+        webp.extend([flags, 0, 0, 0, 1, 0, 0, 1, 0, 0]);
+        webp.extend(b"ANIM\x06\0\0\0\0\0\0\0\0\0");
+        webp.extend(b"ANMF\x03\0\0\0abc\0".repeat(frames));
+        webp
+    };
+    assert_eq!(image_frames(&webp(0x02, 5)), 5);
+    assert_eq!(image_frames(&webp(0, 5)), 1, "one that does not move");
+    assert_eq!(image_frames(b"\x89PNG\r\n\x1a\n"), 1);
 }
 
 #[test]

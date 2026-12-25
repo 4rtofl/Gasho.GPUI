@@ -6,8 +6,8 @@
 //! code in its box with the number of its run beside it, and its results under it.
 //!
 //! The source of a cell and each of its results are parts, of any height, and all are laid out once to know it. From then
-//! on only those near what is seen are, with room left for the others, until the width changes; and, wherever they are,
-//! those Tab goes on to and those the pick goes through.
+//! on only those near what is seen are, with room left for the others, until the width has changed; and, wherever they
+//! are, those Tab goes on to and those the pick goes through.
 
 use std::cell::RefCell;
 use std::iter;
@@ -15,14 +15,15 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gasho_gpui::attachment::image_dimensions;
+use gasho_gpui::attachment::{image_dimensions, image_frames};
 use gasho_gpui::file_text::decode_base64;
 use gasho_gpui::markdown::{Block, Html, parse};
 use gpui::{
-    AnyElement, App, Context, CursorStyle, FocusHandle, FontStyle, FontWeight, HighlightStyle, Hsla, Image,
-    ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Render, RenderImage, Rgba,
-    SMOOTH_SVG_SCALE_FACTOR, ScrollEvent, ScrollHandle, SharedString, SvgRenderer, Task, UnderlineStyle, WeakEntity,
-    Window, canvas, div, img, point, prelude::*, px,
+    AnyElement, App, Bounds, Context, CursorStyle, Display, Element, ElementId, FlexDirection, FocusHandle, FontStyle,
+    FontWeight, GlobalElementId, HighlightStyle, Hsla, Image, ImageFormat, InspectorElementId, KeyDownEvent, LayoutId,
+    MouseButton, MouseDownEvent, Pixels, Point, Render, RenderImage, Rgba, SMOOTH_SVG_SCALE_FACTOR, ScrollEvent,
+    ScrollHandle, SharedString, SvgRenderer, Task, UnderlineStyle, WeakEntity, Window, canvas, div, img, point,
+    prelude::*, px, relative,
 };
 
 use super::super::conversation_pick::TextPicks;
@@ -66,6 +67,8 @@ const UNKNOWN_SIZE: f32 = 120.;
 const SAID: f32 = 20.;
 /// The longest side of a picture that every graphics card draws.
 const MAX_SIDE: u32 = 16_384;
+/// The most pixels a picture is decoded into, an animation into those of all its frames at once.
+const MAX_PIXELS: u64 = (MAX_SIDE as u64).pow(2);
 const TOO_LARGE: &str = "画像が大きすぎるので、表示できません。";
 const NOT_READ: &str = "画像を表示できませんでした。";
 
@@ -80,8 +83,9 @@ pub(super) struct NotebookPane {
     left_out: usize,
     /// The parts drawn last, in order and apart.
     drawn: Vec<Range<usize>>,
-    /// The parts with a control Tab comes to.
+    /// The parts with a control Tab comes to, and those with a text of the picks.
     keyed: Vec<usize>,
+    texts: Vec<usize>,
     /// The control that had the keys as this was drawn last.
     had_keys: Option<SharedString>,
     /// Has the keys in the Viewer once the text is pressed, for Space to scroll it and press no button.
@@ -93,6 +97,8 @@ pub(super) struct NotebookPane {
     picking_all: bool,
     /// The file was read again since this was drawn.
     read_again: bool,
+    /// All of the parts were drawn last.
+    drew_all: bool,
     scroll: ScrollHandle,
     laid: Rc<RefCell<Laid>>,
 }
@@ -155,19 +161,33 @@ struct Longest {
 
 /// How the parts were laid out last.
 struct Laid {
-    /// The width at which the heights of them all are known, if they are.
-    width: Option<Pixels>,
     heights: Vec<f32>,
-    /// The part at the top of what is seen, and how far down in it that is, to be there again in another width.
-    at_top: Option<(usize, f32)>,
+    /// Each has been laid out, if in another width.
+    known: bool,
+    /// The width they were all laid out in, while none has been in another since.
+    width: Option<Pixels>,
+    /// The width of the last frame.
+    last: Option<Pixels>,
+    /// The next frame is to lay them all out.
+    again: bool,
+}
+
+/// What is at the top of the view: the part, how far down in it that is, and how high the part was.
+#[derive(Clone, Copy)]
+struct Top {
+    part: usize,
+    down: f32,
+    height: f32,
 }
 
 impl Laid {
     fn new(parts: usize) -> Self {
         Self {
-            width: None,
             heights: vec![0.; parts],
-            at_top: None,
+            known: false,
+            width: None,
+            last: None,
+            again: false,
         }
     }
 
@@ -176,19 +196,48 @@ impl Laid {
         PADDING + self.heights[..i].iter().sum::<f32>()
     }
 
-    /// The part at `y` and how far down in it that is, below the top of the first.
-    fn part_at(&self, y: f32) -> Option<(usize, f32)> {
+    /// What is at `y`, below the top of the first.
+    fn at(&self, y: f32) -> Option<Top> {
         let mut down = y - PADDING;
-        if down <= 0. {
+        if !self.known || down <= 0. {
             return None;
         }
-        for (i, &height) in self.heights.iter().enumerate() {
+        for (part, &height) in self.heights.iter().enumerate() {
             if down < height {
-                return Some((i, down / height));
+                return Some(Top { part, down, height });
             }
             down -= height;
         }
         None
+    }
+
+    /// Where `top` is now, in this `width`: its text is wrapped again in another.
+    fn place(&self, top: Top, width: Pixels) -> f32 {
+        let height = self.heights[top.part];
+        let down = if self.last == Some(width) {
+            top.down.min(height)
+        } else {
+            top.down * height / top.height
+        };
+        self.top(top.part) + down
+    }
+
+    /// They were laid out in this `width`, the `whole` of them or those near the view. Whether they are to be drawn
+    /// again: all of them, once the width no longer changes, and then those near the view alone.
+    fn laid_out(&mut self, width: Pixels, whole: bool) -> bool {
+        let same = self.last.replace(width) == Some(width);
+        if whole {
+            self.known = true;
+            self.width = Some(width);
+            self.again = false;
+            return true;
+        }
+        if self.width == Some(width) {
+            return false;
+        }
+        self.width = None;
+        self.again = same;
+        true
     }
 }
 
@@ -216,12 +265,14 @@ impl NotebookPane {
             left_out,
             drawn: Vec::new(),
             keyed: Vec::new(),
+            texts: Vec::new(),
             had_keys: None,
             focus: cx.focus_handle(),
-            picks: TextPicks::default(),
+            picks: TextPicks::keeping_boxes(),
             picking: None,
             picking_all: false,
             read_again: false,
+            drew_all: false,
             scroll: ScrollHandle::new(),
             laid: Rc::new(RefCell::new(Laid::new(parts.len()))),
             parts,
@@ -232,6 +283,7 @@ impl NotebookPane {
     /// still has.
     pub(super) fn read_again(&mut self, notebook: Notebook, cx: &mut Context<Self>) {
         self.let_go();
+        self.picks = TextPicks::keeping_boxes();
         self.left_out = notebook.left_out;
         let mut before = std::mem::replace(&mut self.parts, parts(notebook));
         for now in self.parts.iter_mut().filter_map(Part::picture) {
@@ -360,7 +412,9 @@ impl NotebookPane {
     /// The parts in what is seen and in `by` heights of the box above and under it, once their heights are known.
     fn around(&self, by: f32) -> Option<Range<usize>> {
         let laid = self.laid.borrow();
-        laid.width?;
+        if !laid.known {
+            return None;
+        }
         let seen = f32::from(self.scroll.bounds().size.height);
         let end = laid.heights.iter().sum::<f32>();
         // Scrolled past the end, it is put back only as it is laid out.
@@ -369,23 +423,30 @@ impl NotebookPane {
     }
 
     /// The parts to draw, those `near` what is seen among them: Tab goes from the part `focused`, which has the keys, to
-    /// the next with a control, and from out of the notebook to its first or its last; and the text picked is known only
-    /// of what is drawn.
+    /// the next with a control, and from out of the notebook to its first or its last; and what is picked is known only of
+    /// what is drawn, a paragraph up to the text after it.
     fn to_draw(&self, near: Range<usize>, focused: Option<usize>) -> Vec<Range<usize>> {
         let before = focused.and_then(|at| self.keyed.iter().rfind(|&&i| i < at));
         let after = focused.and_then(|at| self.keyed.iter().find(|&&i| i > at));
-        let ends = [self.keyed.first(), self.keyed.last(), before, after];
+        let text = self.texts.iter().find(|&&i| i >= near.end);
+        let ends = [self.keyed.first(), self.keyed.last(), before, after, text];
         let alone = ends.into_iter().flatten().copied().chain(focused).chain(self.picking);
+        let ranges = iter::once(near).chain(alone.map(|i| i..i + 1)).chain(self.held());
+        joined(ranges.collect(), self.parts.len())
+    }
+
+    /// The parts the pick of the Markdown and the code goes through.
+    fn held(&self) -> Option<Range<usize>> {
         let held: Vec<_> = (self.picks.held().iter())
             .filter_map(|key| part_of(&self.key, key))
             .collect();
-        let held = held
-            .iter()
-            .min()
-            .zip(held.iter().max())
-            .map(|(&from, &to)| from..to + 1);
-        let ranges = iter::once(near).chain(alone.map(|i| i..i + 1)).chain(held);
-        joined(ranges.collect(), self.parts.len())
+        Some(*held.iter().min()?..held.iter().max()? + 1)
+    }
+
+    /// Whether all of what is picked was drawn, as it is not once the pointer dragged it to what was scrolled far.
+    fn draws_held(&self) -> bool {
+        self.held()
+            .is_none_or(|held| (self.drawn.iter()).any(|drawn| drawn.start <= held.start && held.end <= drawn.end))
     }
 
     /// Decodes the pictures near what is seen, away from the window, and lets go of the others.
@@ -419,7 +480,7 @@ impl NotebookPane {
             return;
         };
         let mut laid = self.laid.borrow_mut();
-        let room = laid.width.map(|width| f32::from(width) - NUMBERS - BESIDE);
+        let room = laid.last.map(|width| f32::from(width) - NUMBERS - BESIDE);
         let before = room.map(|room| shown.height(room));
         if let Ok(image) = &decoded
             && shown.size.is_none()
@@ -504,11 +565,9 @@ impl NotebookPane {
         let output = part
             .output
             .map(|output| format!("notebook-output {n}.{output} {known}"));
-        let laid = self.laid.clone();
         div()
             .id(("notebook-part", i))
             .when_some(cell, |b, cell| b.debug_selector(move || cell))
-            .relative()
             .flex_none()
             .flex()
             .gap(px(BESIDE))
@@ -531,14 +590,6 @@ impl NotebookPane {
                     .flex_1()
                     .min_w_0()
                     .child(shown),
-            )
-            .child(
-                canvas(
-                    move |bounds, _, _| laid.borrow_mut().heights[i] = bounds.size.height.into(),
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .size_full(),
             )
             .into_any_element()
     }
@@ -588,80 +639,75 @@ impl Render for NotebookPane {
             }
         }
         self.read_pictures(cx);
+        if std::mem::take(&mut self.drew_all) {
+            let keys = self.picks.keys();
+            self.texts = in_order(keys.iter().filter_map(|key| part_of(&self.key, key)));
+        }
         self.picks.forget_drawn();
         let count = self.parts.len();
         let picking_all = std::mem::take(&mut self.picking_all);
-        let near = self.around(DRAWN).filter(|_| !picking_all);
-        let whole = near.is_none();
+        let offset = self.scroll.offset().y;
+        let (again, at_top) = {
+            let laid = self.laid.borrow();
+            (laid.again, laid.at(-f32::from(offset)))
+        };
+        let near = self.around(DRAWN).filter(|_| !picking_all && !again);
+        self.drew_all = near.is_none();
         self.drawn = match near {
             Some(near) => self.to_draw(near, focused.and_then(|id| part_of(&self.key, &id))),
             None => iter::once(0..count).filter(|all| !all.is_empty()).collect(),
         };
-        let seen = self.scroll.bounds().size.height;
-        {
-            let mut laid = self.laid.borrow_mut();
-            if laid.width.is_some() {
-                laid.at_top = laid.part_at(-f32::from(self.scroll.offset().y));
-            }
-        }
         let room = |parts: Range<usize>| {
             let height = self.laid.borrow().heights[parts].iter().sum::<f32>();
-            div().flex_none().h(px(height)).into_any_element()
+            (None, div().flex_none().h(px(height)).into_any_element())
         };
-        let parts = self.root.update(cx, |root, cx| -> Vec<AnyElement> {
-            let Some(detail) = root.detail_ref() else {
-                return Vec::new();
-            };
+        let parts = self.root.update(cx, |root, cx| {
             let mut parts = Vec::new();
+            let Some(detail) = root.detail_ref() else {
+                return parts;
+            };
             let mut end = 0;
             for drawn in &self.drawn {
                 parts.push(room(end..drawn.start));
-                parts.extend(drawn.clone().map(|i| self.render_part(i, detail, cx)));
+                parts.extend(drawn.clone().map(|i| (Some(i), self.render_part(i, detail, cx))));
                 end = drawn.end;
             }
             parts.push(room(end..count));
             parts
         });
-        if whole {
+        if self.drew_all {
             // Their controls have been made with them.
             let ids = stops.ids();
-            self.keyed = ids.iter().filter_map(|id| part_of(&self.key, id)).collect();
-            self.keyed.sort_unstable();
-            self.keyed.dedup();
+            self.keyed = in_order(ids.iter().filter_map(|id| part_of(&self.key, id)));
         }
+        let column = Column {
+            parts: parts.unwrap_or_default(),
+            whole: self.drew_all,
+            all: picking_all.then(|| self.picks.clone()),
+            at_top,
+            offset,
+            seen: self.scroll.bounds().size.height,
+            laid: self.laid.clone(),
+            scroll: self.scroll.clone(),
+            pane: self.this.clone(),
+        };
         let left_out = match (count, self.left_out) {
             (0, 0) => Some("セルがありません。".to_owned()),
             (_, 0) => None,
             (_, count) => Some(format!("大きいので、残りの {count} 個のセルは表示していません。")),
         };
-        let (pane, laid, scroll) = (self.this.clone(), self.laid.clone(), self.scroll.clone());
-        let all = picking_all.then(|| self.picks.clone());
-        // After the parts, whose heights and texts are then known.
-        let measure = canvas(
-            move |bounds, _, cx| {
-                if let Some(picks) = all {
-                    picks.all();
-                }
-                let mut laid = laid.borrow_mut();
-                let width = bounds.size.width;
-                // Higher than it was, the box has room for more of them.
-                let mut again = scroll.bounds().size.height > seen;
-                if laid.width != Some(width) {
-                    laid.width = whole.then_some(width);
-                    if whole && let Some((i, down)) = laid.at_top.take() {
-                        let top = laid.top(i) + down * laid.heights[i];
-                        scroll.set_offset(point(scroll.offset().x, px(-top)));
-                    }
-                    again = true;
-                }
-                if again {
-                    cx.defer(move |cx| {
-                        pane.update(cx, |_, cx| cx.notify()).ok();
-                    });
+        let pane = self.this.clone();
+        // After the pick is painted, its end moved to the pointer.
+        let held = canvas(
+            |_, _, _| {},
+            move |_, (), _, cx| {
+                if !pane.read_with(cx, |pane, _| pane.draws_held()).unwrap_or(true) {
+                    draw_again(pane, cx);
                 }
             },
-            |_, _, _, _| {},
         );
+        // As gpui takes a wheel's lines.
+        let line_height = window.line_height();
         div()
             .debug_selector(|| "notebook".into())
             .flex_initial()
@@ -687,8 +733,8 @@ impl Render for NotebookPane {
                     .track_scroll(&self.scroll)
                     // In a low window the panel scrolls too: not with the notebook, but once that is at its end. The
                     // notebook has been moved by this already, past its end where there is less left.
-                    .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
-                        let by = event.delta.pixel_delta(px(LINE_HEIGHT)).y;
+                    .on_scroll(cx.listener(move |this, event: &ScrollEvent, _, cx| {
+                        let by = event.delta.pixel_delta(line_height).y;
                         let before = this.scroll.offset().y - by;
                         let from_end = if by > px(0.) {
                             before > px(-0.5)
@@ -715,7 +761,7 @@ impl Render for NotebookPane {
                                     cx.notify();
                                 }
                             }))
-                            .children(parts.unwrap_or_default())
+                            .child(column)
                             .children(left_out.map(|said| {
                                 let selector = format!("notebook-said {said}");
                                 div()
@@ -724,14 +770,141 @@ impl Render for NotebookPane {
                                     .text_color(MUTED_FG())
                                     .child(said)
                             }))
-                            .child(measure.flex_none().w_full().h_0())
                             .child(self.picks.over(self.scroll.clone()))
+                            .child(held.absolute())
                             .child(follow_pick(Self::picked_lines, cx)),
                     )
                     .scrollbars()
                     .handle(&self.scroll),
             )
     }
+}
+
+/// The parts drawn, one under another, with the room of the others between them.
+struct Column {
+    /// Each with which part it is, if it is one.
+    parts: Vec<(Option<usize>, AnyElement)>,
+    whole: bool,
+    /// What picks all of their text once they are drawn.
+    all: Option<TextPicks>,
+    at_top: Option<Top>,
+    /// Where they were scrolled to, and how high the box was, before they are laid out.
+    offset: Pixels,
+    seen: Pixels,
+    laid: Rc<RefCell<Laid>>,
+    scroll: ScrollHandle,
+    pane: WeakEntity<NotebookPane>,
+}
+
+impl Element for Column {
+    type RequestLayoutState = Vec<LayoutId>;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Vec<LayoutId>) {
+        let ids: Vec<_> = (self.parts.iter_mut())
+            .map(|(_, part)| part.request_layout(window, cx))
+            .collect();
+        let mut style = gpui::Style {
+            display: Display::Flex,
+            flex_direction: FlexDirection::Column,
+            flex_shrink: 0.,
+            ..Default::default()
+        };
+        style.size.width = relative(1.).into();
+        (window.request_layout(style, ids.iter().copied(), cx), ids)
+    }
+
+    /// What is laid out higher or lower than it was over what is seen leaves that where it is, in this frame already:
+    /// the box has put them at its offset before they come to say how high they are.
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        ids: &mut Vec<LayoutId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let width = bounds.size.width;
+        let mut again = self.scroll.bounds().size.height > self.seen;
+        let before = self.scroll.offset();
+        let mut now = before;
+        {
+            let mut laid = self.laid.borrow_mut();
+            let was = self.at_top.map(|top| laid.top(top.part) + top.down);
+            for ((part, _), &mut id) in self.parts.iter().zip(ids) {
+                if let Some(i) = *part {
+                    laid.heights[i] = window.layout_bounds(id).size.height.into();
+                }
+            }
+            let moved = (self.at_top.zip(was)).map_or(0., |(top, was)| laid.place(top, width) - was);
+            // Less is the rounding to the pixels of the screen.
+            if moved.abs() >= 1. {
+                let end = -self.scroll.max_offset().y;
+                // The box has brought it back to the end of what there is now.
+                let from = if self.offset < end { self.offset } else { before.y };
+                now.y = (from - px(moved)).clamp(end, px(0.));
+                self.scroll.set_offset(now);
+                // What is beside the parts in the box is put there too.
+                again = true;
+            }
+            again |= laid.laid_out(width, self.whole);
+        }
+        window.with_element_offset(now - before, |window| {
+            for (_, part) in &mut self.parts {
+                part.prepaint(window, cx);
+            }
+        });
+        if let Some(picks) = &self.all {
+            picks.all();
+        }
+        if again {
+            draw_again(self.pane.clone(), cx);
+        }
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut Vec<LayoutId>,
+        (): &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        for (_, part) in &mut self.parts {
+            part.paint(window, cx);
+        }
+    }
+}
+
+/// Draws `pane` in the next frame too.
+fn draw_again(pane: WeakEntity<NotebookPane>, cx: &mut App) {
+    cx.defer(move |cx| {
+        pane.update(cx, |_, cx| cx.notify()).ok();
+    });
+}
+
+fn in_order(parts: impl Iterator<Item = usize>) -> Vec<usize> {
+    let mut parts: Vec<_> = parts.collect();
+    parts.sort_unstable();
+    parts.dedup();
+    parts
 }
 
 /// The part of the notebook, whose ids begin with `key`, that the control or the piece of text `id` is in.
@@ -860,7 +1033,8 @@ impl State {
 
 /// The image of `picture`, or why there is none.
 fn decode(picture: &Picture, svg: SvgRenderer) -> Result<Arc<RenderImage>, &'static str> {
-    let bytes = if picture.is_svg() {
+    // An SVG is its text, but in base64 where it is attached to a cell.
+    let bytes = if picture.is_svg() && picture.data.contains('<') {
         picture.data.clone().into_bytes()
     } else {
         decode_base64(&picture.data).ok_or(NOT_READ)?
@@ -869,7 +1043,11 @@ fn decode(picture: &Picture, svg: SvgRenderer) -> Result<Arc<RenderImage>, &'sta
         .or_else(|| ImageFormat::from_mime_type(&picture.mime))
         .ok_or(NOT_READ)?;
     // Before it is decoded, which would take the memory for as large a picture as its first bytes say it is.
-    if image_dimensions(Some(format.mime_type()), &bytes).is_some_and(|(width, height)| width.max(height) > MAX_SIDE) {
+    let too_large = image_dimensions(Some(format.mime_type()), &bytes).is_some_and(|(width, height)| {
+        let pixels = u64::from(width) * u64::from(height);
+        width.max(height) > MAX_SIDE || pixels * image_frames(&bytes) > MAX_PIXELS
+    });
+    if too_large {
         return Err(TOO_LARGE);
     }
     let image = Image::from_bytes(format, bytes)
@@ -956,6 +1134,9 @@ impl Longest {
         let mut which = Vec::new();
         for other in [3, 6] {
             let width = |line: &SharedString| -> usize {
+                if line.is_ascii() {
+                    return 3 * line.len();
+                }
                 let widths = line.chars().map(|c| match c {
                     c if c.is_ascii() => 3,
                     c if is_cjk(c) => 5,
@@ -1087,6 +1268,46 @@ mod tests {
         let (red, bold) = (Some(Hsla::from(rgb(RED_400))), Some(FontWeight::SEMIBOLD));
         assert_eq!(pieces(1), [(0..4, red, None), (5..6, None, bold)]);
         assert_eq!(pieces(2), [(0..1, None, bold)]);
+    }
+
+    #[test]
+    fn what_is_at_the_top_of_the_view_stays_there_as_the_parts_change_their_heights() {
+        let mut laid = Laid::new(3);
+        assert!(laid.at(100.).is_none(), "not laid out yet");
+        laid.heights = vec![100., 200., 300.];
+        assert!(laid.laid_out(px(500.), true));
+        assert!(laid.at(PADDING).is_none(), "at the top");
+        assert!(laid.at(1000.).is_none(), "past the end");
+        let top = laid.at(PADDING + 150.).expect("the second is there");
+        assert_eq!((top.part, top.down), (1, 50.));
+        // In the same width it was laid out higher, as a picture came in the one over it.
+        laid.heights[0] = 130.;
+        assert_eq!(laid.place(top, px(500.)), PADDING + 180.);
+        // In a narrower one its lines are wrapped again.
+        laid.heights = vec![200., 400., 600.];
+        assert_eq!(laid.place(top, px(250.)), PADDING + 300.);
+    }
+
+    // All of a long notebook laid out at each step would hold up the drag of the window's edge.
+    #[test]
+    fn all_the_parts_are_laid_out_again_only_once_the_width_no_longer_changes() {
+        let mut laid = Laid::new(1);
+        assert!(
+            laid.laid_out(px(500.), true),
+            "all are drawn, and next those near the view"
+        );
+        assert!(!laid.laid_out(px(500.), false));
+        for width in [490., 480.] {
+            assert!(laid.laid_out(px(width), false));
+            assert!(!laid.again, "{width}");
+        }
+        assert!(laid.laid_out(px(480.), false));
+        assert!(laid.again);
+        assert!(laid.laid_out(px(480.), true));
+        assert!(!laid.laid_out(px(480.), false));
+        // Back in the width all were laid out in, those near the view were in another since.
+        laid.laid_out(px(500.), false);
+        assert!(laid.laid_out(px(480.), false));
     }
 
     // A text made for a white ground, or for a black one, as by Rich and by the errors of IPython.

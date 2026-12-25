@@ -137,8 +137,8 @@ impl Writer {
                     }
                 }
             }
-            // A title or a link, up to a BEL or an ESC \.
-            Some(']') => {
+            // A title, a link or a picture, up to a BEL or an ESC \.
+            Some(']' | 'P' | 'X' | '^' | '_') => {
                 while let Some(c) = next() {
                     match c {
                         '\u{7}' => return,

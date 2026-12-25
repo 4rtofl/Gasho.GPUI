@@ -678,7 +678,7 @@ impl Md<'_> {
                 })
                 .collect()
         };
-        div()
+        let table = div()
             .id(SharedString::from(format!("{key}-table")))
             .min_w_0()
             .flex()
@@ -700,7 +700,11 @@ impl Md<'_> {
                 picks: self.picks.clone(),
                 path: path.inside(key.to_owned(), Kind::Block),
             })
-            .scrollbars()
+            .scrollbars();
+        match self.picks.kept_scroll(key) {
+            Some(scroll) => table.handle(&scroll),
+            None => table,
+        }
     }
 }
 

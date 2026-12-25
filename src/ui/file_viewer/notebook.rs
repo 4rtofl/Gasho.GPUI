@@ -131,7 +131,7 @@ pub(super) fn read(bytes: Vec<u8>) -> Contents {
         Err(error) if error.is_data() => ANOTHER_SHAPE.to_owned(),
         Err(error) => {
             // The end of the text is on the last line with something on it.
-            let line = error.line().min(text.trim_end().lines().count());
+            let line = error.line().min(text.trim_end().lines().count().max(1));
             format!("JSON の文法が間違っています（{line} 行目）。")
         }
     };
@@ -197,11 +197,13 @@ impl Notebook {
             .unwrap_or_else(|| "text".into());
         let all: Vec<_> = raw.into_iter().map(|cell| Cell::new(cell, &language)).collect();
         let sum = |of: fn(&Cell) -> usize| all.iter().map(of).sum::<usize>();
-        let too_much = sum(Cell::laid_out) > MAX_TEXT || sum(Cell::bytes) > MAX_BYTES;
+        let (too_long, too_large) = (sum(Cell::laid_out) > MAX_TEXT, sum(Cell::bytes) > MAX_BYTES);
         let mut cells = Vec::new();
         let (mut laid_out, mut bytes, mut parts, mut left_out) = (0, 0, 0, 0);
         for mut cell in all {
-            if too_much && (cell.laid_out() > MAX_TEXT / PART_OF_ALL || cell.bytes() > MAX_BYTES / PART_OF_ALL) {
+            if (too_long && cell.laid_out() > MAX_TEXT / PART_OF_ALL)
+                || (too_large && cell.bytes() > MAX_BYTES / PART_OF_ALL)
+            {
                 cell.source = String::new();
                 cell.outputs = vec![Output::Said("大きいので、このセルは表示していません。".into())];
             }

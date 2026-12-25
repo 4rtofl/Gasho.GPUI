@@ -436,6 +436,8 @@ struct State {
     pressed_in: Vec<ScrollHandle>,
     /// How far each box is scrolled, by its key, and whether it was drawn since the pieces were last forgotten.
     boxes: HashMap<SharedString, (ScrollHandle, bool)>,
+    /// They stay so while they are not drawn.
+    keeps_boxes: bool,
 }
 
 /// The ends of a pick in the pieces drawn, in the order of the text: a piece and a byte of it.
@@ -584,13 +586,23 @@ pub(super) struct TextPicks {
 }
 
 impl TextPicks {
+    /// Those of what draws only what is near its view: a box in it is as far scrolled when it is drawn again.
+    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    pub(super) fn keeping_boxes() -> Self {
+        let picks = Self::default();
+        picks.state.borrow_mut().keeps_boxes = true;
+        picks
+    }
+
     /// Forgets where the pieces were drawn: run as the conversation is drawn again, which draws those it still has.
     pub(super) fn forget_drawn(&self) {
         let mut state = self.state.borrow_mut();
         state.drawn.clear();
         state.places.clear();
         // A box no longer drawn starts from its top when it is again, as gpui forgets an element's scrolling.
-        state.boxes.retain(|_, (_, drawn)| std::mem::take(drawn));
+        if !state.keeps_boxes {
+            state.boxes.retain(|_, (_, drawn)| std::mem::take(drawn));
+        }
     }
 
     /// What the box `key` scrolls by, one that scrolls on its own: kept while it is drawn.
@@ -599,6 +611,12 @@ impl TextPicks {
         let (scroll, drawn) = state.boxes.entry(key.into()).or_default();
         *drawn = true;
         scroll.clone()
+    }
+
+    /// What the box `key` scrolls by, one whose scrolling gpui keeps, where that would forget it.
+    pub(super) fn kept_scroll(&self, key: &str) -> Option<ScrollHandle> {
+        let keeps = self.state.borrow().keeps_boxes;
+        keeps.then(|| self.scroll_of(key.to_owned()))
     }
 
     /// These, for the pieces in the box that `scroll` scrolls.
@@ -694,6 +712,12 @@ impl TextPicks {
         state.ends = ends;
         state.unit = Unit::Character;
         state.base = None;
+    }
+
+    /// The keys of the pieces drawn.
+    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    pub(super) fn keys(&self) -> Vec<SharedString> {
+        self.state.borrow().places.keys().cloned().collect()
     }
 
     /// The keys of the pieces the pick goes by, which are to be drawn for it to be known: those it starts and ends in,
