@@ -37,7 +37,8 @@ impl Sort {
 
 /// What a cell with a text is put in order by.
 enum Key<'a> {
-    Number(f64, &'a str),
+    /// With what an f64 does not tell of it ([`whole`]).
+    Number(f64, i128),
     Text(&'a str),
 }
 
@@ -47,22 +48,31 @@ impl<'a> Key<'a> {
             return None;
         }
         let number = if cell.number { number(cell.text) } else { None };
-        Some(number.map_or(Key::Text(cell.text), |number| Key::Number(number, cell.text)))
+        Some(number.map_or(Key::Text(cell.text), |number| {
+            Key::Number(number, whole(cell.text, number))
+        }))
     }
 
     /// Numbers by how large they are, before the texts, as Excel has them.
     fn compare(&self, other: &Self) -> Ordering {
         match (self, other) {
-            (Key::Number(a, a_text), Key::Number(b, b_text)) => a.total_cmp(b).then_with(|| {
-                // IDs have more digits than an f64 tells apart.
-                let digits = (a_text.len().cmp(&b_text.len())).then_with(|| a_text.cmp(b_text));
-                if *a < 0. { digits.reverse() } else { digits }
-            }),
+            (Key::Number(a, a_whole), Key::Number(b, b_whole)) => a.total_cmp(b).then(a_whole.cmp(b_whole)),
             (Key::Number(..), Key::Text(_)) => Ordering::Less,
             (Key::Text(_), Key::Number(..)) => Ordering::Greater,
             (Key::Text(a), Key::Text(b)) => a.cmp(b),
         }
     }
+}
+
+/// The whole number `text` is, `number` as an f64, which tells them apart only up to 2^53: IDs have more digits. Below
+/// that it is the same however the number is written.
+fn whole(text: &str, number: f64) -> i128 {
+    if number.abs() < 9_007_199_254_740_992. || text.contains(['.', 'e', 'E']) {
+        return number as i128;
+    }
+    let digits: String = text.chars().filter(char::is_ascii_digit).collect();
+    let whole = digits.parse().unwrap_or(i128::MAX);
+    if number < 0. { -whole } else { whole }
 }
 
 /// The rows of `table` after its heading, in the order of `sort`: those with nothing in the column are last either way,
@@ -86,8 +96,8 @@ pub(super) fn order(table: &Table, sort: Sort) -> Vec<usize> {
 /// `text` without the sign before it, or the parentheses that make an amount negative, and whether it is.
 fn unsigned(text: &str) -> (&str, bool) {
     let in_parentheses = || text.strip_prefix('(')?.strip_suffix(')');
-    match text.strip_prefix('-').or_else(in_parentheses) {
-        Some(text) => (text, true),
+    match text.strip_prefix(['-', '\u{2212}', '▲', '△']).or_else(in_parentheses) {
+        Some(text) => (text.trim_start(), true),
         None => (text.strip_prefix('+').unwrap_or(text), false),
     }
 }
@@ -96,7 +106,7 @@ fn unsigned(text: &str) -> (&str, bool) {
 /// or a percent sign after it.
 pub(super) fn number(text: &str) -> Option<f64> {
     let (text, before) = unsigned(text.trim());
-    // `¥-5` and `$(5)` are Excel's too.
+    // `¥-5` and `$(5)` are Excel's too, as `▲ 5` is.
     let (text, after) = match text.strip_prefix(['¥', '￥', '$', '€', '£']) {
         Some(text) => unsigned(text.trim_start()),
         None => (text, false),
