@@ -302,7 +302,10 @@ fn again_button(at: &At) -> AnyElement {
     let (button, stop) = at.does(
         bordered(at.key.id("again"), "もう一度開く").debug_selector(|| "html-again".into()),
         "again",
-        |root, key, _, cx| root.with_html(cx, |cards| cards.reload(key)),
+        |root, key, window, cx| {
+            root.with_html(cx, |cards| cards.reload(key));
+            root.focus_in_html(key, "page", window, cx);
+        },
     );
     button
         .focus_ring(Some(&stop.focus))
@@ -315,7 +318,10 @@ fn gone(at: &At) -> impl IntoElement + use<> {
     let (back, stop) = at.does(
         bordered(at.key.id("back"), "ここに戻す").debug_selector(|| "html-back".into()),
         "back",
-        |root, _, _, cx| root.close_panel(cx),
+        |root, key, window, cx| {
+            root.close_panel(cx);
+            root.focus_in_html(key, "side", window, cx);
+        },
     );
     div()
         .debug_selector(|| "html-beside".into())
@@ -541,7 +547,8 @@ fn page(at: &At, card: &Card) -> AnyElement {
         .into_any_element()
 }
 
-/// 「たたむ」, under all of the page.
+/// 「たたむ」, under all of the page: the keys come to it as to 「続きを見る」, whose place it takes, for them to stay as
+/// one is pressed.
 fn fold(at: &At) -> impl IntoElement + use<> {
     let (fold, stop) = at.does(
         pill("たたむ", "chevron-up")
@@ -549,7 +556,7 @@ fn fold(at: &At) -> impl IntoElement + use<> {
             .debug_selector(|| "html-fold".into())
             .shadow(with_ring(Vec::new(), 1., border()))
             .hover_now(|b| b.bg(SURFACE_HOVER())),
-        "fold",
+        "rest",
         |root, key, _, cx| root.toggle_html(key, cx),
     );
     div()

@@ -24,7 +24,7 @@ use super::super::browser_panel::{Host, select};
 use super::super::focus_ring::FocusRingExt;
 use super::super::parts::Part;
 use super::super::theme::*;
-use super::super::{Root, tab_stops};
+use super::super::{Root, focus_ring, tab_stops};
 use super::card::{self, pill};
 use super::cards::{Card, Key, Laid, space_in};
 
@@ -308,6 +308,13 @@ impl Root {
         if let Some(focus) = focus {
             window.focus(&focus, cx);
             self.with_html(cx, |cards| cards.activate(Some(key.clone())));
+        }
+    }
+
+    /// The keys go from what was pressed, which goes with it, to the `part` of the card that is there then.
+    pub(super) fn focus_in_html(&self, key: &Key, part: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(detail) = self.detail_ref() {
+            focus_ring::focus_by_last_input(&detail.stops.get(key.id(part), cx), window, cx);
         }
     }
 
