@@ -45,6 +45,15 @@ fn said(why: &str) -> Output {
     Output::Said(why.into())
 }
 
+/// What is under a Markdown cell of this source, and the source as it is drawn.
+fn markdown(source: &str, attachments: Value) -> (String, Vec<Output>) {
+    let cell = json!({"cell_type": "markdown", "metadata": {}, "source": source, "attachments": attachments});
+    let cell = notebook(&json!({"nbformat": 4, "cells": [cell]}).to_string())
+        .cells
+        .remove(0);
+    (cell.source, cell.outputs)
+}
+
 /// The start of a PNG of this size, as far as the size is read from it.
 fn png(width: u32, height: u32) -> String {
     let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
@@ -59,6 +68,7 @@ fn picture(mime: &str, data: &str, size: Option<(f32, f32)>) -> Output {
         mime: mime.into(),
         data: data.into(),
         size,
+        asked: [None; 2],
     })
 }
 
@@ -118,6 +128,8 @@ fn the_language_is_the_kernels_when_the_notebook_does_not_say_it() {
             json!({"kernelspec": {"language": "julia", "name": "julia-1.11"}}),
             "julia",
         ),
+        // Google Colab's may say its name alone.
+        (json!({"kernelspec": {"name": "python3"}}), "python"),
         (json!({}), "text"),
     ] {
         let read = notebook(&json!({"metadata": metadata, "cells": []}).to_string());
@@ -151,6 +163,69 @@ fn a_result_is_its_picture_or_else_its_markdown_or_else_its_text() {
     assert!(result(json!({})).is_empty());
 }
 
+// R's kernel writes the Markdown of `c(a = 0, b = 1)` as `a\n:   0b\n:   1`, which reads as `0b`.
+#[test]
+fn a_result_of_r_is_its_text_before_its_markdown() {
+    let data = json!({"text/markdown": "a\n:   0b\n:   1", "text/plain": "a b \n0 1 "});
+    for (language, shown) in [
+        ("R", text(Tone::Plain, "a b \n0 1 ")),
+        ("python", Output::Markdown("a\n:   0b\n:   1".into())),
+    ] {
+        let cell =
+            json!({"cell_type": "code", "source": "", "outputs": [{"output_type": "execute_result", "data": data}]});
+        let read = notebook(&json!({"metadata": {"language_info": {"name": language}}, "cells": [cell]}).to_string());
+        assert_eq!(read.cells[0].outputs, [shown], "{language}");
+    }
+}
+
+// Condition 2: the pictures of Markdown, attached to its cell or, as Google Colab keeps them, written in it.
+#[test]
+fn the_pictures_of_markdown_are_under_it_in_its_order() {
+    let [first, second, third] = [1, 2, 3].map(|n| png(n * 100, 100));
+    let shown = |data: &str, width| picture("image/png", data, Some((width, 100.)));
+    let source = format!(
+        "![](attachment:b.png) a ![c](data:image/png;base64,{second}) <img src=\"data:image/png;base64,{third}\"/> \
+         ![](attachment:%E5%9B%B3.png)"
+    );
+    let attached =
+        json!({"b.png": {"image/png": first}, "図.png": {"image/png": first}, "a.png": {"image/png": third}});
+    let (drawn, under) = markdown(&source, attached);
+    assert_eq!(drawn, source.replace(&second, "").replace(&third, ""));
+    assert_eq!(
+        under,
+        [
+            shown(&first, 100.),
+            shown(&second, 200.),
+            shown(&third, 300.),
+            shown(&first, 100.),
+            // Attached, and nowhere in the text.
+            shown(&third, 300.),
+        ]
+    );
+    // One in a text on them is no picture.
+    for said in [
+        "`data:image/png;base64,` and what it is",
+        "![](data:image/png;base64,iVBOR)",
+    ] {
+        assert_eq!(markdown(said, json!({})), (said.to_owned(), Vec::new()));
+    }
+}
+
+#[test]
+fn a_cell_of_html_alone_is_said_not_to_be_shown() {
+    let why = "このセルは HTML なので、ここでは表示できません。";
+    for html in ["<div>\n売上\n</div>", "<img src=\"a.png\">\n"] {
+        assert_eq!(
+            markdown(html, json!({})),
+            (String::new(), vec![said(why), text(Tone::Plain, html)])
+        );
+    }
+    // Markdown is drawn without the HTML in it, and nothing is lost of what has nothing to show.
+    for source in ["<b>売上</b>", "# 売上\n\n<div>1</div>", "<!-- 売上 -->", ""] {
+        assert_eq!(markdown(source, json!({})), (source.to_owned(), Vec::new()));
+    }
+}
+
 #[test]
 fn a_picture_is_as_large_as_the_notebook_says() {
     let figure = png(800, 600);
@@ -159,7 +234,25 @@ fn a_picture_is_as_large_as_the_notebook_says() {
         "metadata": {"image/png": {"width": 400, "height": 300}},
         "data": {"image/png": figure},
     }]);
-    assert_eq!(under(output), [picture("image/png", &figure, Some((400., 300.)))]);
+    let Output::Picture(shown) = &under(output)[0] else {
+        panic!("a picture");
+    };
+    assert_eq!(shown.size, Some((400., 300.)));
+    // One side alone: the other goes with it.
+    for (asked, size) in [
+        (json!({"width": 400}), (400., 300.)),
+        (json!({"height": 60}), (80., 60.)),
+        (json!({"width": 0, "height": 60}), (80., 60.)),
+    ] {
+        let output =
+            json!([{"output_type": "display_data", "metadata": {"image/png": asked}, "data": {"image/png": figure}}]);
+        let [Output::Picture(shown)] = &under(output)[..] else {
+            panic!("a picture");
+        };
+        assert_eq!(shown.size, Some(size), "{asked}");
+        // As of a JPEG, whose size is known once it is decoded.
+        assert_eq!(shown.sized((1600., 1200.)), Some(size), "{asked}");
+    }
     // No PNG: it is said once it is to be drawn.
     assert_eq!(
         result(json!({"image/png": "eA=="})),
@@ -181,6 +274,17 @@ fn html_is_said_not_to_be_shown_unless_there_is_its_text() {
     assert_eq!(
         result(json!({"text/html": "<b>1</b>", "text/plain": object})),
         [said(html), text(Tone::Plain, object)]
+    );
+    // Nor does what Python writes for what has no text of its own.
+    let object = "<pandas.io.formats.style.Styler at 0x7f0a>";
+    assert_eq!(
+        result(json!({"text/html": "<table></table>", "text/plain": object})),
+        [said(html), text(Tone::Plain, object)]
+    );
+    assert_eq!(
+        result(json!({"text/plain": object})),
+        [text(Tone::Plain, object)],
+        "there is no more of it"
     );
     // The JSON a chart is drawn from is no text.
     assert_eq!(
@@ -226,12 +330,18 @@ fn control_characters_are_never_a_text() {
         ("\u{1b}[38;5;28mdef\u{1b}[39m", "def"),
         ("\u{1b}[?25l\u{1b}[2K\u{1b}[1Aa\u{1b}(B", "a"),
         ("\u{1b}]8;;https://example.test\u{1b}\\link\u{1b}]8;;\u{7}", "link"),
-        ("a\u{8}\u{7}\u{7f}b", "ab"),
+        ("a\u{7}\u{7f}b", "ab"),
         ("cut\u{1b}[3", "cut"),
         ("cut\u{1b}", "cut"),
         // A bar that goes on writes its line again.
         ("  0%|\r 50%|\r100%|\ndone\r\n", "100%|\ndone\n"),
         ("a\tb\n\tc", "a       b\n        c"),
+        // As in a terminal, what is written over stays where nothing is, but for what is erased.
+        ("downloading\rdone\n", "doneloading\n"),
+        ("downloading\r\u{1b}[Kdone\n", "done\n"),
+        // The turning bar of pip.
+        ("  -\u{8} \u{8}\\\u{8} \u{8}|\u{8} \u{8}done\n", "  done\n"),
+        ("ab\u{1b}[2Dc\u{1b}[1Gd", "db"),
     ] {
         assert_eq!(ansi::read(raw).text, text, "{raw:?}");
     }
@@ -261,6 +371,15 @@ fn the_colors_of_a_text_are_the_16_the_256_and_any() {
     );
     assert_eq!(style("\u{1b}[1;31;44m\u{1b}[22;39;49m"), Style::default());
     assert_eq!(style("\u{1b}[31m\u{1b}[m"), Style::default());
+    // With colons, as newer programs ask for them.
+    assert_eq!(style("\u{1b}[38:5:208m"), text(Color::Indexed(208)));
+    assert_eq!(style("\u{1b}[38:2::1:2:3m"), text(Color::Rgb(1, 2, 3)));
+    let underline = Style {
+        underline: true,
+        ..Style::default()
+    };
+    assert_eq!(style("\u{1b}[4:3m"), underline);
+    assert_eq!(style("\u{1b}[4m\u{1b}[4:0m"), Style::default());
 }
 
 #[test]
@@ -304,10 +423,59 @@ fn what_is_too_long_to_be_drawn_is_left_out_and_said_so() {
         Some(&said("多いので、残りの 3 個の結果は表示していません。"))
     );
 
+    // Each counts as one, with what is said over it.
+    let html = json!({"output_type": "display_data", "data": {"text/html": "a", "text/plain": "<a>"}});
+    let shown = under(vec![html; MAX_OUTPUTS + 3].into());
+    assert_eq!(shown.len(), 2 * MAX_OUTPUTS + 1);
+    assert_eq!(
+        shown.last(),
+        Some(&said("多いので、残りの 3 個の結果は表示していません。"))
+    );
+
     let cell = json!({"cell_type": "code", "source": "a".repeat(MAX_TEXT / 4), "outputs": []});
     let read = notebook(&json!({"cells": vec![cell; 6]}).to_string());
     assert_eq!((read.cells.len(), read.left_out), (4, 2));
     assert_eq!(read.text(), None, "nor is it shown as a text");
+
+    // One cell with too much is left out alone.
+    let cell = |source: &str| json!({"cell_type": "code", "source": source, "outputs": []});
+    let large = "a".repeat(MAX_TEXT);
+    let read = notebook(&json!({"cells": [cell("a"), cell(&large), cell("b")]}).to_string());
+    assert_eq!(read.left_out, 0);
+    let shown: Vec<_> = read
+        .cells
+        .iter()
+        .map(|cell| (cell.source.as_str(), cell.outputs.as_slice()))
+        .collect();
+    let why = [said("大きいので、このセルは表示していません。")];
+    assert_eq!(shown, [("a", &[][..]), ("", &why[..]), ("b", &[][..])]);
+    // A picture in Markdown is not laid out with it.
+    let figure = png(640, 480) + &"A".repeat(2 * MAX_TEXT);
+    let pasted = json!({"cell_type": "markdown", "source": format!("![](data:image/png;base64,{figure})")});
+    let read = notebook(&json!({"cells": [pasted, cell("a")]}).to_string());
+    assert_eq!((read.cells.len(), read.left_out), (2, 0));
+    assert_eq!(
+        read.cells[0].outputs,
+        [picture("image/png", &figure, Some((640., 480.)))]
+    );
+}
+
+/// What is read is sent on as a JSON, of which the app takes a part only (`reader.rs`).
+#[test]
+fn a_cell_is_no_longer_in_the_answer_than_it_is_taken_to_be() {
+    let colors = "\u{1b}[1;3;4;38;2;255;255;255;48;2;255;255;255ma\u{1b}[0mb";
+    let line = format!("{}{}\"\\\n", "\t".repeat(300), colors.repeat(400));
+    let written = line.repeat(30);
+    let outputs = json!([
+        {"output_type": "stream", "name": "stdout", "text": written},
+        {"output_type": "display_data", "data": {"text/markdown": "\"\t\u{1}\n".repeat(10_000)}},
+        {"output_type": "display_data", "data": {"image/png": "A".repeat(10_000)}},
+    ]);
+    let cell = json!({"cell_type": "code", "source": "\"\t\n".repeat(10_000), "outputs": outputs});
+    let read = notebook(&json!({"cells": [cell]}).to_string());
+    let sent = serde_json::to_string(&read.cells[0]).unwrap().len();
+    // What names the parts of it.
+    assert!(sent < read.cells[0].bytes() + 1_000, "{sent}");
 }
 
 // Condition 6.
@@ -347,6 +515,34 @@ fn what_is_no_notebook_is_its_text_and_why() {
     );
     assert_eq!(read(Vec::new()), Contents::Text(String::new()));
     assert_eq!(read(b"PK\x03\x04\x00".to_vec()), Contents::Unknown);
+}
+
+// What Jupyter reads too.
+#[test]
+fn a_notebook_that_was_merged_or_cut_is_read() {
+    // A key left twice by a merge: the last of them is the one.
+    let read = notebook(
+        r##"{"cells": [{"cell_type": "markdown", "source": "a", "source": "b"}], "cells": [{"cell_type": "markdown", "source": "# a", "source": "# b"}]}"##,
+    );
+    assert_eq!(
+        read.cells.iter().map(|cell| cell.source.as_str()).collect::<Vec<_>>(),
+        ["# b"]
+    );
+    // Half of an emoji, as a program that cut the text there wrote it.
+    for (written, shown) in [
+        (r"\ud83d\ude00", "😀"),
+        (r"a\ud83d", "a\u{fffd}"),
+        (r"\ude00\ud83dn", "\u{fffd}\u{fffd}n"),
+        (r"\\ud83d\ud83d", "\\ud83d\u{fffd}"),
+    ] {
+        let read = notebook(&format!(
+            r##"{{"cells": [{{"cell_type": "markdown", "source": "{written}"}}]}}"##
+        ));
+        assert_eq!(read.cells[0].source, shown, "{written}");
+    }
+    // With a BOM, as Windows writes one.
+    let read = notebook("\u{feff}{\"cells\": []}");
+    assert_eq!(read.text(), Some("{\"cells\": []}"));
 }
 
 #[test]

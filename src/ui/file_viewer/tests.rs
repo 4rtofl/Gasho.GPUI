@@ -2849,14 +2849,14 @@ mod window {
     // Its format is not the reason: the panel says so of the character encoding as well.
     #[test]
     fn a_text_in_another_character_encoding_is_said_to_be() {
-        let hub = hub(&[("data.csv", "\u{0}"), ("a.zip", "PK")]);
+        let hub = hub(&[("data.csv", "\u{0}"), ("a.ipynb", "\u{0}"), ("a.zip", "PK")]);
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &hub, no_text);
+        const ENCODING: &str = "file-viewer-said UTF-8 のテキストとして読めないので、中身は表示できません。文字コードが違うか、テキストではありません。";
         for (path, said) in [
-            (
-                "/repo/data.csv",
-                "file-viewer-said UTF-8 のテキストとして読めないので、中身は表示できません。文字コードが違うか、テキストではありません。",
-            ),
+            ("/repo/data.csv", ENCODING),
+            // As PowerShell writes one.
+            ("/repo/a.ipynb", ENCODING),
             ("/repo/a.zip", "file-viewer-said この形式の中身は表示できません。"),
         ] {
             sent(&root, cx, path);
