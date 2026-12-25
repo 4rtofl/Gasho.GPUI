@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The conditions of 4rtofl/Gasho.GPUI#661, tried on Gasho Canary's window through a gasho-hub of the test's own
-//! (Linux), and on the parts under it.
+//! (Linux), and on the parts under it; and those of #732, a 3D model, on that window (`model/tests.rs` has the rest).
 
 use std::path::Path;
 
@@ -469,8 +469,8 @@ mod window {
 
     use gasho_gpui::state::{MachineInfo, TranscriptBlock, TranscriptEntry, TranscriptRole};
     use gpui::{
-        Entity, Modifiers, MouseButton, MouseDownEvent, Pixels, ScrollDelta, ScrollEvent, TestAppContext,
-        VisualTestContext, Window, point, px, size,
+        Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PinchEvent, Pixels, PlatformInput, ScrollDelta,
+        ScrollEvent, TestAppContext, TouchPhase, VisualTestContext, Window, point, px, size,
     };
     use serde_json::json;
 
@@ -481,6 +481,10 @@ mod window {
     use super::super::super::tooltip;
     use super::super::super::window_controls;
     use super::super::super::{INPUT, PALETTE, Root, Screen, SidePanel};
+    use super::super::formats::Format;
+    use super::super::model::draw::View;
+    use super::super::model::tests::glb_sheets;
+    use super::super::model_pane::ModelPane;
     use super::super::reader::READER;
     use super::super::{MAX_BYTES, Stage, TextPane, text_focused};
 
@@ -1234,6 +1238,367 @@ mod window {
         ));
         close(&root, cx);
         assert!(drawn(cx, "panel-file-viewer"), "it can be tried again");
+    }
+
+    /// A box of 40 × 12 × 30, as an obj has it.
+    const BLOCK: &str = "v 0 0 0\nv 40 0 0\nv 0 12 0\nv 40 12 0\nv 0 0 30\nv 40 0 30\nv 0 12 30\nv 40 12 30\n\
+        f 1 2 4 3\nf 5 6 8 7\nf 1 2 6 5\nf 3 4 8 7\nf 1 3 7 5\nf 2 4 8 6\n";
+
+    /// A process that answers what a file of `format` with `bytes` is read into, whatever it is given.
+    fn reads(format: &str, bytes: impl Into<Vec<u8>>) -> Command {
+        let contents = (Format::by_id(format).unwrap().read)(bytes.into());
+        let mut command = sh(r#"cat > /dev/null; printf %s "$0""#);
+        command.arg(serde_json::to_string(&contents).unwrap());
+        command
+    }
+
+    fn model_pane(root: &Root) -> &ModelPane {
+        match &root.detail_ref().unwrap().file_viewing.open.as_ref().unwrap().stage {
+            Stage::Model(pane) => pane,
+            _ => panic!("the model is shown"),
+        }
+    }
+
+    /// The way the model is looked at, and the way the picture that is there does.
+    fn looked_at(root: &Entity<Root>, cx: &mut VisualTestContext) -> (View, Option<View>) {
+        root.read_with(cx, |root, _| {
+            let pane = model_pane(root);
+            (pane.view, pane.drawn_view())
+        })
+    }
+
+    /// Whether the fine picture of the model as it is looked at is there, as large as its box.
+    fn is_fine(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
+        root.read_with(cx, |root, _| model_pane(root).is_drawn_finely())
+    }
+
+    // #732, conditions 1, 2 and 3.
+    #[test]
+    fn a_model_is_drawn_and_measured_and_a_drag_turns_it_until_a_button_puts_it_back() {
+        let hub = hub(&[("block.obj", BLOCK)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads("obj", BLOCK));
+        sent(&root, cx, "/repo/block.obj");
+        click(&root, cx, "sent-file-chip");
+        for part in [
+            "file-viewer-model-drawn",
+            "file-viewer-size 縦 30 × 横 40 × 高さ 12",
+            "file-viewer-count 三角形 12 個",
+            "file-viewer-save",
+        ] {
+            assert!(drawn(cx, part), "{part}");
+        }
+        // Smaller, for the pictures to be drawn soon.
+        cx.simulate_resize(size(px(900.), px(500.)));
+        redraw(&root, cx);
+        assert_eq!(looked_at(&root, cx), (View::FRONT, Some(View::FRONT)));
+        assert!(is_fine(&root, cx));
+
+        let at = cx.debug_bounds("file-viewer-model").unwrap().center();
+        let at = at.map(|side| side.round());
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        redraw(&root, cx);
+        cx.simulate_mouse_move(at + point(px(60.), px(20.)), MouseButton::Left, Modifiers::none());
+        redraw(&root, cx);
+        let turned = View::FRONT.turned([60., 20.]);
+        assert_eq!(looked_at(&root, cx), (turned, Some(turned)));
+        // macOS tells where the pointer is again and again as a button is held: nothing is made anew for that.
+        let told = Rc::new(Cell::new(0));
+        let count = told.clone();
+        let telling = cx.update(|_, cx| cx.observe(&root, move |_, _| count.set(count.get() + 1)));
+        cx.simulate_mouse_move(at + point(px(60.), px(20.)), MouseButton::Left, Modifiers::none());
+        assert_eq!(told.get(), 0);
+        drop(telling);
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        redraw(&root, cx);
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(looked_at(&root, cx), (turned, Some(turned)), "it is let go of");
+        assert!(is_fine(&root, cx));
+
+        // Let go of outside the window, which is not told.
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        redraw(&root, cx);
+        cx.simulate_mouse_move(at + point(px(10.), px(0.)), None, Modifiers::none());
+        redraw(&root, cx);
+        cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(looked_at(&root, cx), (turned, Some(turned)), "it is let go of");
+
+        for (button, view) in [
+            ("file-viewer-front", View::FRONT),
+            ("file-viewer-top", View::TOP),
+            ("file-viewer-side", View::SIDE),
+        ] {
+            click(&root, cx, button);
+            assert_eq!(looked_at(&root, cx), (view, Some(view)), "{button}");
+        }
+
+        let turned = |lines: f32| ScrollEvent {
+            position: at,
+            delta: ScrollDelta::Lines(point(0., lines)),
+            ..ScrollEvent::default()
+        };
+        cx.simulate_event(turned(3.));
+        redraw(&root, cx);
+        let (view, there) = looked_at(&root, cx);
+        assert!(view != View::SIDE && there == Some(view), "the wheel zooms it");
+        cx.simulate_event(turned(-9.));
+        redraw(&root, cx);
+        assert_eq!(looked_at(&root, cx).0, View::SIDE, "back to where it fits");
+        let pinched = |delta: f32| PinchEvent {
+            position: at,
+            delta,
+            modifiers: Modifiers::none(),
+            phase: TouchPhase::Moved,
+        };
+        cx.simulate_event(pinched(0.5));
+        redraw(&root, cx);
+        let (view, there) = looked_at(&root, cx);
+        assert!(view != View::SIDE && there == Some(view), "two fingers do too");
+        cx.simulate_event(pinched(-0.5));
+        redraw(&root, cx);
+        assert_eq!(looked_at(&root, cx).0, View::SIDE);
+    }
+
+    // As a touchpad's tap, which is over before the window has drawn that the button went down.
+    #[test]
+    fn a_model_pressed_and_let_go_of_at_once_is_not_dragged() {
+        let hub = hub(&[("block.obj", BLOCK)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads("obj", BLOCK));
+        cx.simulate_resize(size(px(900.), px(500.)));
+        sent(&root, cx, "/repo/block.obj");
+        click(&root, cx, "sent-file-chip");
+        let at = cx.debug_bounds("file-viewer-model").unwrap().center();
+        let at = at.map(|side| side.round());
+        cx.update(|window, cx| {
+            let down = MouseDownEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::none(),
+                click_count: 1,
+                first_mouse: false,
+            };
+            let up = MouseUpEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::none(),
+                click_count: 1,
+            };
+            window.dispatch_event(PlatformInput::MouseDown(down), cx);
+            window.dispatch_event(PlatformInput::MouseUp(up), cx);
+        });
+        redraw(&root, cx);
+        cx.simulate_mouse_move(at + point(px(60.), px(20.)), MouseButton::Left, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(looked_at(&root, cx), (View::FRONT, Some(View::FRONT)));
+    }
+
+    // As the Viewer's other buttons.
+    #[test]
+    fn the_ways_to_look_at_a_model_are_come_to_and_pressed_by_the_keys() {
+        let hub = hub(&[("block.obj", BLOCK)]);
+        READER.set(Some(|| reads("obj", BLOCK)));
+        let text = format!("見て\n@{ATTACHED}block.obj");
+        let entries = json!([{"uuid": "u", "role": "user", "blocks": [{"type": "text", "text": text}]}]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = session(&mut app, true, entries, json!([]));
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.connected.server = hub.url.clone();
+        });
+        cx.simulate_resize(size(px(900.), px(500.)));
+        tab_until(&root, cx, |at| at.starts_with("session:attachment-"));
+        press_and_let_go(&root, cx, "enter");
+        settle(&root, cx);
+        assert!(drawn(cx, "file-viewer-model-drawn"));
+        for button in [
+            "front",
+            "top",
+            "side",
+            "open-elsewhere",
+            "save",
+            "close",
+            "front",
+            "top",
+        ] {
+            tab(&root, cx, false);
+            assert_eq!(at(&root, cx), format!("viewer:{button}"));
+        }
+        press_and_let_go(&root, cx, "space");
+        settle(&root, cx);
+        assert_eq!(looked_at(&root, cx), (View::TOP, Some(View::TOP)));
+        assert_eq!(at(&root, cx), "viewer:top", "it keeps the keys");
+        tab(&root, cx, true);
+        press_and_let_go(&root, cx, "enter");
+        settle(&root, cx);
+        assert_eq!(looked_at(&root, cx), (View::FRONT, Some(View::FRONT)));
+    }
+
+    #[test]
+    fn what_is_under_a_model_tells_more_of_itself_by_the_pointer() {
+        let hub = hub(&[("block.obj", BLOCK)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads("obj", BLOCK));
+        sent(&root, cx, "/repo/block.obj");
+        click(&root, cx, "sent-file-chip");
+        for (part, says) in [
+            ("file-viewer-size 縦 30 × 横 40 × 高さ 12", "上の向きは y"),
+            ("file-viewer-front", "正面"),
+            ("file-viewer-top", "上から"),
+            ("file-viewer-side", "右から"),
+        ] {
+            let said = tooltip::said_over(cx, part).map(|(said, _)| said);
+            assert!(
+                said.as_ref().is_some_and(|said| said.contains(says)),
+                "{part}: {said:?}"
+            );
+        }
+    }
+
+    // #732, condition 1: of a floor, nothing is seen from the front.
+    #[test]
+    fn a_model_with_no_height_is_looked_at_first_from_above() {
+        const FLOOR: &str = "v 0 0 0\nv 4 0 0\nv 4 0 3\nv 0 0 3\nf 1 2 3 4\n";
+        let hub = hub(&[("floor.obj", FLOOR)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads("obj", FLOOR));
+        sent(&root, cx, "/repo/floor.obj");
+        click(&root, cx, "sent-file-chip");
+        assert_eq!(looked_at(&root, cx), (View::TOP, Some(View::TOP)));
+        for button in ["file-viewer-front", "file-viewer-side"] {
+            click(&root, cx, button);
+            assert_eq!(
+                looked_at(&root, cx).0,
+                View::TOP,
+                "nothing would be there from {button}"
+            );
+        }
+    }
+
+    // #732, condition 5: however long the model takes to be drawn, the window is not what draws it. That one of a million
+    // triangles is read apart from it too is tried in `tests/file_viewer.rs`.
+    #[test]
+    fn the_window_goes_on_while_a_model_is_drawn() {
+        let hub = hub(&[("block.obj", BLOCK)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads("obj", BLOCK));
+        sent(&root, cx, "/repo/block.obj");
+        click(&root, cx, "sent-file-chip");
+        root.update(cx, |root, cx| {
+            root.change_viewed_model(cx, |pane| pane.view = View::TOP);
+            let pane = model_pane(root);
+            assert!(pane.is_drawing());
+            assert_eq!(
+                pane.drawn_view(),
+                Some(View::FRONT),
+                "it has not waited for the picture"
+            );
+            root.close_viewer(cx);
+        });
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer"));
+    }
+
+    // #732, condition 5: the picture that is given up is not the last one.
+    #[test]
+    fn a_model_turned_as_its_fine_picture_is_drawn_is_drawn_as_it_is_then() {
+        let hub = hub(&[("block.obj", BLOCK)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads("obj", BLOCK));
+        sent(&root, cx, "/repo/block.obj");
+        click(&root, cx, "sent-file-chip");
+        root.update(cx, |root, cx| {
+            root.change_viewed_model(cx, |pane| pane.view = View::TOP);
+        });
+        while !root.read_with(cx, |root, _| model_pane(root).is_drawing_finely()) {
+            assert!(cx.executor().tick(), "the fine picture is drawn after the rough one");
+        }
+        root.update(cx, |root, cx| {
+            root.change_viewed_model(cx, |pane| pane.view = View::SIDE);
+        });
+        redraw(&root, cx);
+        assert_eq!(looked_at(&root, cx), (View::SIDE, Some(View::SIDE)));
+        assert!(is_fine(&root, cx));
+    }
+
+    // #732, conditions 3 and 4.
+    #[test]
+    fn what_a_glb_is_measured_in_is_told_and_that_a_picture_of_it_is_missing() {
+        let hub = hub(&[("a.glb", "glTF")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads("glb", glb_sheets(b"no picture")));
+        sent(&root, cx, "/repo/a.glb");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "file-viewer-pictures-missing"));
+        let said = tooltip::said_over(cx, "file-viewer-size 縦 1 × 横 2 × 高さ 1 m").map(|(said, _)| said);
+        assert!(
+            said.as_ref().is_some_and(|said| said.contains("m と読んで")),
+            "{said:?}"
+        );
+    }
+
+    // #732, condition 6.
+    #[test]
+    fn a_broken_model_is_said_to_be_so_and_the_next_one_opens() {
+        let hub = hub(&[("a.glb", "glTF"), ("block.obj", BLOCK)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads("glb", "glTF"));
+        sent(&root, cx, "/repo/a.glb");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(
+            cx,
+            "file-viewer-said ファイルが壊れているので、開けませんでした。"
+        ));
+        assert!(drawn(cx, "file-viewer-save"));
+        close(&root, cx);
+
+        READER.set(Some(|| reads("obj", BLOCK)));
+        sent(&root, cx, "/repo/block.obj");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "file-viewer-model-drawn"));
+    }
+
+    // #732, condition 1: also when what is in it is a text, which the panel has under the Viewer.
+    #[test]
+    fn a_model_in_text_opens_from_the_panel_which_keeps_the_text() {
+        let hub = hub(&[("block.obj", BLOCK)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads("obj", BLOCK));
+        let file = json!({"path": "block.obj", "size": BLOCK.len(), "mtime": 1, "text": BLOCK, "writable": true});
+        root.update(cx, |root, cx| {
+            root.open_file("block.obj".into(), cx);
+            root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+            cx.notify();
+        });
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer-model-drawn"));
+        close(&root, cx);
+        assert!(drawn(cx, "panel-file-text"));
+        click(&root, cx, "panel-file-viewer");
+        assert!(drawn(cx, "file-viewer-model-drawn"));
+    }
+
+    // As one just made in the panel, whose editor opens at once: it is empty, and no model yet.
+    #[test]
+    fn a_model_in_text_does_not_open_over_its_editor() {
+        let hub = hub(&[("block.obj", BLOCK)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads("obj", BLOCK));
+        let file = json!({"path": "block.obj", "size": 0, "mtime": 1, "text": "", "writable": true});
+        root.update(cx, |root, cx| {
+            root.open_file("block.obj".into(), cx);
+            root.write_file_for_test("block.obj", "v 0 0 0", cx);
+            root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+            cx.notify();
+        });
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer"));
+        click(&root, cx, "panel-file-viewer");
+        assert!(drawn(cx, "file-viewer-model-drawn"));
     }
 
     // A tooltip comes by where its part is, whatever lies over the part: the one of a file pressed before it came

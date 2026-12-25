@@ -27,6 +27,9 @@ icu_normalizer = { version = "2.4", default-features = false, features = ["compi
 # The check of a reply's `gasho-ui` block (src/reply_visual/check.rs, copied from gasho-daemon) keeps keys in the order
 # they come: the version gpui 0.3.0 already brings in Cargo.lock.
 indexmap = "2.14"
+# The pictures on a 3D model in the Viewer (src/ui/file_viewer/model/glb.rs), and what gpui draws one from: the version
+# and the formats gpui 0.3.0 already brings in Cargo.lock.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"], optional = true }
 markdown = "1.0.0"
 serde = { version = "1", features = ["derive"] }
 # The check of a reply's `gasho-ui` block (src/reply_visual/check.rs) reads its JSON as JavaScript does: the keys in their
@@ -126,7 +129,8 @@ default = ["just-chat"]
 just-chat = ["dep:gasho-gpui-just-chat"]
 # Gasho Canary (docs/canary.md): its own name, ids, icon and settings, and the trial features. Without it, Gasho.
 # wasm-plugins' app parts run with gasho-wasm-host (wasmtime), which Gasho is built without.
-canary = ["dep:gasho-wasm-host", "dep:futures", "dep:tokio"]
+# model-viewer's pictures on a 3D model (image) are Gasho Canary's alone.
+canary = ["dep:image", "dep:gasho-wasm-host", "dep:futures", "dep:tokio"]
 
 [dependencies.gasho-gpui-just-chat]
 path = "plugins/just-chat"

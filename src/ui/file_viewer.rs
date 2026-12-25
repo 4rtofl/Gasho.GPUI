@@ -13,6 +13,8 @@
 mod formats;
 mod local;
 mod memory;
+mod model;
+mod model_pane;
 mod reader;
 #[cfg(test)]
 mod tests;
@@ -32,7 +34,8 @@ use gpui::{
     AnyElement, App, Context, FontWeight, Pixels, Rgba, SharedString, Size, Task, Window, div, prelude::*, px, rgba,
 };
 
-use self::formats::{Contents, Format, LARGE_TEXT, is_text_name, kind};
+use self::formats::{Contents, Format, LARGE_TEXT, is_model, is_text_name, kind};
+use self::model_pane::ModelPane;
 use self::text::{TextPane, draws_markdown};
 use super::anim::HoverColorsExt;
 use super::dock_panel::panel_button;
@@ -80,7 +83,7 @@ struct PanelFile {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PanelFileAt {
-    /// The panel is reading it. The Viewer opens unless the panel can show it.
+    /// The panel is reading it. The Viewer opens unless the panel can show it as what it is.
     Asked,
     /// The panel cannot show it, and gasho-hub is asked whether the Viewer can read it: an older gasho-daemon refuses.
     /// The Viewer then opens (`opens`), but not for a file the panel went back to.
@@ -109,6 +112,7 @@ struct FileViewer {
 enum Stage {
     Reading,
     Text(Box<TextPane>),
+    Model(Box<ModelPane>),
     /// Why what is in the file is not shown.
     Said(SharedString),
 }
@@ -354,6 +358,8 @@ impl Root {
         viewer.stage = match read {
             Ok(Contents::Text(text)) if nothing_in(&viewer.name, &text) => Stage::Said("空のファイルです。".into()),
             Ok(Contents::Text(text)) => Stage::Text(Box::new(TextPane::new(&text, cx))),
+            Ok(Contents::Model(model)) => Stage::Model(Box::new(ModelPane::new(*model))),
+            Ok(Contents::Refused(why)) => Stage::Said(why.into()),
             Ok(Contents::Unknown) if is_text_name(&viewer.name) => Stage::Said(NOT_READ_AS_TEXT.into()),
             Ok(Contents::Unknown) => Stage::Said(NOT_SHOWN.into()),
             Err(why) => Stage::Said(why.into()),
@@ -458,7 +464,8 @@ impl Root {
 
     /// The panel read the file at `path`, and has what is in it to show, or not (`shown`): the Viewer then opens it, once,
     /// where gasho-daemon lets it be read, and the panel has a button for it ([`panel_file_button`]). An image is the
-    /// panel's all the same, which says why it does not show it.
+    /// panel's all the same, which says why it does not show it. A 3D model is the Viewer's also when the panel has its
+    /// text.
     pub(super) fn panel_file_read(&mut self, path: &str, shown: bool, cx: &mut Context<Self>) {
         let Some(detail) = self.detail_ref() else {
             return;
@@ -468,7 +475,7 @@ impl Root {
             Some(panel) if panel.path == path => Some(panel.at),
             _ => None,
         };
-        let full = (!shown && !is_previewed_image(path))
+        let full = ((!shown || is_model(path)) && !is_previewed_image(path))
             .then(|| self.in_session_folder(path))
             .flatten();
         let Some(remote) = full.and_then(|full| self.remote(&full)) else {
@@ -507,11 +514,13 @@ impl Root {
                     Err(_) => return this.set_panel_file(Some((&path, PanelFileAt::Readable))),
                 };
                 this.set_panel_file(Some((&path, PanelFileAt::Readable)));
-                // Not over what was opened meanwhile, nor while the person writes on: the Viewer takes the keys.
+                // Not over what was opened meanwhile, nor while the person writes on, in the file too: the Viewer takes the
+                // keys.
                 let written = this.written(cx);
                 if opens
                     && matches!(&this.panel, SidePanel::File { path: shown } if *shown == path)
                     && !this.keys_owned()
+                    && this.panel_file_input().is_none()
                     && this
                         .detail_ref()
                         .is_some_and(|detail| !detail.viewing() && detail.file_viewing.written == written)
@@ -543,7 +552,8 @@ impl Root {
     }
 }
 
-/// The way from the file panel, which cannot show the file at `path`, back to the Viewer, which was closed over it.
+/// The way from the file panel, which cannot show the file at `path` as what it is, back to the Viewer, which was closed
+/// over it.
 pub(super) fn panel_file_button(detail: &Detail, path: &str, cx: &Context<Root>) -> Option<AnyElement> {
     detail
         .file_viewing
@@ -688,6 +698,7 @@ fn render_stage(
                 .bg(SURFACE())
                 .child(pane.render(&viewer.name, &root.files, detail, cx));
         }
+        Stage::Model(pane) => return stage.bg(SURFACE()).child(pane.render(cx)),
         Stage::Said(said) => said.clone(),
         Stage::Reading => "読み込み中…".into(),
     };
@@ -707,7 +718,7 @@ fn render_stage(
         .child(div().debug_selector(move || selector).child(said))
 }
 
-/// Under the box: the file's kind and size, how its text is shown, 「別のアプリで開く」 and 「保存」.
+/// Under the box: the file's kind and size, how what is in it is shown, 「別のアプリで開く」 and 「保存」.
 fn render_info(
     root: &Root,
     detail: &Detail,
@@ -715,7 +726,15 @@ fn render_info(
     online: bool,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let text = matches!(viewer.stage, Stage::Text(_));
+    let options = match &viewer.stage {
+        Stage::Text(_) => {
+            let markdown = is_markdown(&viewer.name);
+            Some(view_options_on_viewer(&root.files, markdown, &detail.viewer_stops, cx).into_any_element())
+        }
+        Stage::Model(pane) => Some(pane.render_options(detail, cx).into_any_element()),
+        _ => None,
+    };
+    let options_shown = options.is_some();
     let facts = viewer.facts();
     let selector = format!("file-viewer-facts {facts}");
     // A button waiting for what it was pressed for does nothing more and keeps the keys, as the image's 「保存」 does.
@@ -773,14 +792,11 @@ fn render_info(
         .tabular_nums()
         .text_color(dim())
         .child(div().debug_selector(move || selector).child(facts))
-        // It goes to the right by itself, and the buttons with it.
-        .when(text, |b| {
-            let markdown = is_markdown(&viewer.name);
-            b.child(view_options_on_viewer(&root.files, markdown, &detail.viewer_stops, cx))
-        })
+        // They go to the right by themselves, and the buttons with them.
+        .children(options)
         .child(
             div()
-                .when(!text, |b| b.ml_auto())
+                .when(!options_shown, |b| b.ml_auto())
                 .flex()
                 .items_center()
                 .gap(px(6.))
