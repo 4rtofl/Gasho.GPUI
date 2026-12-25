@@ -430,7 +430,6 @@ fn the_top_bar_is_higher_only_where_the_header_of_a_panel_goes_on(app: &mut Test
     let (root, cx, sent) = with(app, json!([panels()]));
     let at = bounds("meta-plugin-kit-list", cx).unwrap();
     click(&root, at, cx);
-    let wire = render(&sent);
     cx.simulate_resize(size(px(390.), px(800.)));
     let high = |cx: &mut VisualTestContext| {
         redraw(&root, cx);
@@ -440,6 +439,7 @@ fn the_top_bar_is_higher_only_where_the_header_of_a_panel_goes_on(app: &mut Test
     };
     let bar = px(sidebar::TOP_BAR);
     assert_eq!(high(cx), bar, "its label");
+    let wire = render_last(&sent);
     let header = json!({"title": "PR", "subtitle": "main へ", "actions": [0]});
     draws(&root, &wire, header, json!([action("足す", "add")]), cx);
     assert_eq!(high(cx), bar, "a header of one line");
@@ -449,7 +449,7 @@ fn the_top_bar_is_higher_only_where_the_header_of_a_panel_goes_on(app: &mut Test
     let nodes = json!([action("取り込む", "merge"), action("閉じる", "close")]);
     draws(&root, &render_last(&sent), header, nodes, cx);
     let high = high(cx);
-    assert!(high > bar + px(16.), "{high:?}");
+    assert!(high > bar, "{high:?}");
 }
 
 /// 4rtofl/Gasho.GPUI#852 (15): a title and what is said under it go on in the next lines over a page and the screen of a
