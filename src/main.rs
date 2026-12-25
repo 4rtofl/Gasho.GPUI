@@ -28,6 +28,8 @@ fn main() -> std::process::ExitCode {
         self_update::Command::Done(code) => return code.into(),
         self_update::Command::Open(opening) => opening,
     };
+    #[cfg(feature = "canary")]
+    ui::file_viewer::clear_unused_files();
     run(gpui_platform::application(), opened.back.clone(), move || {
         // Told to the process that updated the app, if one did: it would put the version before back.
         opened.opened(&me);

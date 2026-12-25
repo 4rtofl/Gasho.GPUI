@@ -50,6 +50,11 @@ pub(crate) fn read_if_asked() {
     reader::run_if_asked();
 }
 
+/// Takes away the files saved before for other apps to open and no longer used, while the app starts.
+pub(crate) fn clear_unused_files() {
+    std::thread::spawn(|| local::sweep(&std::env::temp_dir(), std::time::SystemTime::now()));
+}
+
 /// What the open session has of the Viewer.
 #[derive(Default)]
 pub(super) struct FileViewing {
