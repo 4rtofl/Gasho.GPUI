@@ -44,7 +44,7 @@ pub(in crate::ui) fn file_viewer(
     None
 }
 
-pub(in crate::ui) fn watch_buttons() -> Option<AnyElement> {
+pub(in crate::ui) fn watch_buttons(_: &Entity<Root>) -> Option<AnyElement> {
     None
 }
 

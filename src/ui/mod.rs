@@ -3710,11 +3710,12 @@ impl Root {
                 }
                 #[cfg(feature = "just-chat")]
                 if live.route == Route::JustChat {
-                    // As of a session below: what is open over the window has the keys.
-                    if live.detail.as_ref().is_some_and(Detail::viewing) {
+                    // The name being changed too, unlike under an image, gives the keys to the Viewer.
+                    if live.detail.as_ref().is_some_and(trial::viewing_file) {
                         return &[];
                     }
-                    let input = live.chat.conversation_visible(live) && live.detail.is_some();
+                    let input =
+                        live.chat.conversation_visible(live) && live.detail.as_ref().is_some_and(|d| !d.viewing());
                     return match (live.chat.editing, input) {
                         (true, true) => &[RENAME, INPUT],
                         (true, false) => &[RENAME],

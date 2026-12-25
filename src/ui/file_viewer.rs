@@ -29,8 +29,8 @@ use gasho_gpui::http::block_on;
 use gasho_gpui::hub;
 use gasho_gpui::image_view::is_previewed_image;
 use gpui::{
-    AnyElement, App, Context, Div, FontWeight, KeyDownEvent, KeyUpEvent, MouseDownEvent, MouseUpEvent, Pixels, Rgba,
-    SharedString, Size, Task, Window, canvas, div, prelude::*, px, rgba,
+    AnyElement, App, Context, Div, Entity, FontWeight, KeyDownEvent, KeyUpEvent, MouseDownEvent, MouseUpEvent, Pixels,
+    Rgba, SharedString, Size, Task, Window, canvas, div, prelude::*, px, rgba,
 };
 
 use self::formats::{Contents, Format, LARGE_TEXT, is_text_name, kind};
@@ -64,15 +64,18 @@ pub(crate) fn clear_unused_files() {
     std::thread::spawn(local::clear_unused);
 }
 
-/// Hears what the pointer does wherever in the window, before anything drawn takes it: the panel over the conversation
-/// and the Viewer keep the mouse from the element of the window that hears it ([`super::focus_ring::watch_input`]).
-pub(super) fn watch_buttons() -> AnyElement {
+/// Hears what the pointer does wherever in the window of `root`, before anything drawn takes it: the panel over the
+/// conversation and the Viewer keep the mouse from the element of the window that hears it
+/// ([`super::focus_ring::watch_input`]).
+pub(super) fn watch_buttons(root: &Entity<Root>) -> AnyElement {
+    let root = root.downgrade();
     canvas(
         |_, _, _| {},
-        |_, (), window, _| {
-            window.on_mouse_event(|event: &MouseDownEvent, phase, _, cx| {
+        move |_, (), window, _| {
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
                 if phase.capture() {
                     note_press(event, cx);
+                    root.update(cx, |root, cx| root.press_around_viewer(event, cx)).ok();
                 }
             });
             // Files of another app are dropped with no button pressed here.
@@ -95,8 +98,10 @@ pub(super) struct FileViewing {
     panel: Option<PanelFile>,
     /// How much the person had done ([`Acts`]) as the file panel was asked for its file.
     asked_after: usize,
-    /// The key pressed last while the Viewer was open, until it is let go of or another is pressed.
+    /// The key pressed last while the Viewer was open, until it is let go of, or another or the mouse is pressed.
     key: Option<String>,
+    /// The Viewer that was open, if one was, as the last click began but the second of a double click: its `stop`.
+    clicked: Option<Arc<AtomicBool>>,
 }
 
 /// The file opened last in the file panel.
@@ -133,8 +138,6 @@ struct FileViewer {
     /// it as well, but one thing at a time, of any file and of whatever else it has to say.
     opened: Option<Outcome>,
     saved: Option<Outcome>,
-    /// A click began in the Viewer: until then, what is pressed is the second click of a double click on what opened it.
-    clicked: bool,
     _reading: Task<()>,
 }
 
@@ -315,7 +318,6 @@ impl Root {
             opening: false,
             opened: None,
             saved: None,
-            clicked: false,
             _reading: reading,
         });
         // They are drawn over the Viewer: the bubble, and the card of a number, open or about to be.
@@ -483,31 +485,32 @@ impl Root {
         .detach();
     }
 
-    /// The mouse is pressed in the Viewer, before anything in it takes it. The second click of a double click on what
-    /// opened it presses nothing of it, wherever it comes.
-    fn press_in_viewer(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(viewer) = (self.detail_mut()).and_then(|detail| detail.file_viewing.open.as_mut()) else {
+    /// The mouse is pressed in the window, before anything drawn takes it. The second click of a double click whose first
+    /// opened the Viewer, or closed it, presses nothing of what that brought under the pointer.
+    fn press_around_viewer(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        let Some(viewing) = self.detail_mut().map(|detail| &mut detail.file_viewing) else {
             return;
         };
+        viewing.key = None;
+        let open = viewing.open.as_ref().map(|viewer| &viewer.stop);
         if event.click_count < 2 {
-            viewer.clicked = true;
-        } else if !viewer.clicked {
+            viewing.clicked = open.cloned();
+        } else if viewing.clicked.as_ref().map(Arc::as_ptr) != open.map(Arc::as_ptr) {
             cx.stop_propagation();
         }
     }
 
-    /// A key is pressed in the window, before anything takes it. The one that closed the Viewer does nothing more while
-    /// it is kept down: Esc would go on to stop the session, and Enter to send what is written.
+    /// A key is pressed in the window, before anything takes it. The one that closed the Viewer does nothing more until
+    /// it is let go of: Esc would go on to stop the session, and Enter to send what is written. `is_held` does not tell
+    /// it is kept down on X11, nor of Esc on macOS.
     pub(super) fn key_after_viewer(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let Some(viewing) = self.detail_mut().map(|detail| &mut detail.file_viewing) else {
             return;
         };
         let key = &event.keystroke.key;
-        // X11 has a key kept down told of as pressed again and again.
-        let kept_down = event.is_held || cfg!(target_os = "linux");
         if viewing.open.is_some() {
             viewing.key = Some(key.clone());
-        } else if kept_down && viewing.key.as_ref() == Some(key) {
+        } else if viewing.key.as_ref() == Some(key) {
             cx.stop_propagation();
         } else {
             viewing.key = None;
@@ -741,7 +744,6 @@ pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Conte
                 .absolute()
                 .inset_0()
                 .occlude()
-                .capture_any_mouse_down(cx.listener(Root::press_in_viewer))
                 .flex()
                 .flex_col()
                 .text_color(rgba(0xffffffff))

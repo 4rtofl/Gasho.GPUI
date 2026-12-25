@@ -519,7 +519,7 @@ impl Shell {
         el
             // Before all the rest, for a click to know the drag it ends: gpui tells the last drawn of the mouse first.
             .child(follow_sorted(&self.root))
-            .children(super::trial::watch_buttons())
+            .children(super::trial::watch_buttons(&self.root))
             .child(Beneath {
                 over: AnyView::from(self.root.clone())
                     .cached(StyleRefinement::default().size_full())

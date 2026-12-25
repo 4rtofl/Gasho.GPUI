@@ -61,9 +61,10 @@ pub(in crate::ui) fn file_viewer(
 }
 
 /// Hears what the pointer does wherever in the window, for the Viewer not to open by itself once the person went on to
-/// something else, and for the one the mouse opens to have none of its own pressed by the keys.
-pub(in crate::ui) fn watch_buttons() -> Option<AnyElement> {
-    Some(viewer::watch_buttons())
+/// something else, for the one the mouse opens to have none of its own pressed by the keys, and for a double click that
+/// opens or closes it to press nothing more.
+pub(in crate::ui) fn watch_buttons(root: &Entity<Root>) -> Option<AnyElement> {
+    Some(viewer::watch_buttons(root))
 }
 
 /// The key that closed the Viewer, kept down, does nothing to what was under it.
