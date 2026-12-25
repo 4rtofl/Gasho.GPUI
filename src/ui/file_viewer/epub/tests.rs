@@ -610,7 +610,7 @@ fn the_cells_of_a_table_are_under_their_columns() {
     );
     // Some say that a cell is over more columns than there are.
     assert_eq!(
-        blocks(r#"<table><tr><td colspan="10">a</td></tr><tr><td>1</td><td>2</td><td>3</td></tr></table>"#),
+        blocks(r#"<table><tr><th colspan="10">a</th></tr><tr><td>1</td><td>2</td><td>3</td></tr></table>"#),
         [Block::Table(Table {
             aligns: vec![None; 3],
             head: row(["a", "", ""]),
@@ -629,11 +629,38 @@ fn the_cells_of_a_table_are_under_their_columns() {
         panic!("{wide:?}")
     };
     let words = |i: usize| Inline::Text(i.to_string());
-    assert_eq!(table.head.len(), 100);
+    assert_eq!((table.head.len(), table.rows[0].len()), (100, 100));
     assert_eq!(
-        table.head[99],
+        table.rows[0][99],
         [words(99), Inline::Break, words(100), Inline::Break, words(101)]
     );
+}
+
+#[test]
+fn a_table_has_a_heading_where_the_book_says_so() {
+    let row = |cells: [&str; 2]| cells.map(text).to_vec();
+    let table = |head: Vec<Vec<Inline>>| {
+        [Block::Table(Table {
+            aligns: vec![None; 2],
+            head,
+            rows: vec![row(["a", "1"]), row(["b", "2"])],
+        })]
+    };
+    let rows = "<tr><td>a</td><td>1</td></tr><tr><td>b</td><td>2</td></tr>";
+    let none = vec![Vec::new(); 2];
+    assert_eq!(blocks(&format!("<table>{rows}</table>")), table(none.clone()));
+    let head = "<tr><th>h</th><th>i</th></tr>";
+    assert_eq!(blocks(&format!("<table>{head}{rows}</table>")), table(row(["h", "i"])));
+    // The lines between the rows, as TeX4ht writes them; and nothing.
+    let line = r#"<tr class="hline"><td><hr/></td><td><hr/></td></tr>"#;
+    let ruled = rows.replace("</tr><tr>", &format!("</tr>{line}<tr>"));
+    assert_eq!(blocks(&format!("<table>{line}{ruled}{line}</table>")), table(none));
+    let empty = "<tr><td></td><td></td></tr>";
+    assert_eq!(
+        blocks(&format!("<table>{empty}{head}{rows}</table>")),
+        table(row(["h", "i"]))
+    );
+    assert!(blocks(&format!("<table>{empty}</table>")).is_empty());
 }
 
 // A file made to exhaust what reads it.
@@ -874,6 +901,12 @@ fn a_picture_in_a_table_is_where_its_row_is() {
         )),
         [picture("a.png"), picture("b.png"), table(&[])]
     );
+    // What is under them is no heading.
+    let read = read_body(&format!("<table>{two}{four}</table>"));
+    let Some(Flow::Block(Block::Table(under))) = read.last() else {
+        panic!("{read:?}")
+    };
+    assert_eq!(under.rows, [vec![text("4"), text("無")]]);
 }
 
 #[test]
@@ -1090,7 +1123,8 @@ fn a_drawing_in_a_page_is_drawn_and_an_object_is_what_it_leads_to() {
         <stop stop-color="red"/></linearGradient></defs><rect width="40" height="20" fill="url(#g)"/>
         <image xlink:href="b.png" width="1" height="1"/></svg>
         <svg><defs><path id="p" d="M0 0"/></defs></svg>
-        <object data="c.svg" type="image/svg+xml">c</object><object data="d.mp4"><p>no film</p></object></body></html>"##;
+        <object data="c.svg" type="image/svg+xml">c</object><object data="d.mp4"><p>no film</p></object>
+        <embed src="c.svg" type="image/svg+xml"/></body></html>"##;
     let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>"#;
     let chapter = chapter_of(page, &[("b.png", &red(1, 1)), ("c.svg", svg)]);
     let picture_of = |alt: &str, image: usize| Part::Picture {
@@ -1104,6 +1138,7 @@ fn a_drawing_in_a_page_is_drawn_and_an_object_is_what_it_leads_to() {
             picture_of("図\u{a0}1", 0),
             picture_of("c", 1),
             Part::Text(p("no film")),
+            picture_of("", 1),
         ]
     );
     let drawn = picture(&chapter.images[0]);
@@ -1400,7 +1435,8 @@ fn an_entry_of_the_contents_leads_to_its_own_line_whatever_it_is_in() {
         }))
     };
     let row = |id: &str, cell: &str| format!("<tr{id}><td>{cell}</td><td>{cell}</td></tr>");
-    let rows = [row("", "h"), row("", "a"), row(r#" id="here""#, "b")].concat();
+    let head = "<tr><th>h</th><th>h</th></tr>";
+    let rows = [head, &row("", "a"), &row(r#" id="here""#, "b")].concat();
     assert_eq!(
         place_in(&format!("<table>{rows}</table>")),
         (vec![table(&["a"]), table(&["b"])], 1)

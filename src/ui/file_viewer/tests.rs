@@ -2369,8 +2369,7 @@ mod window {
         assert!(entry(cx).is_none_or(|top| top < before), "{before:?}");
     }
 
-    // As a browser has them: the first row, which is drawn as the heading, may be as long as the others, and a cell have
-    // lines of its own.
+    // As a browser has them: the heading may be as long as the rows under it, and a cell have lines of its own.
     #[test]
     fn the_columns_of_a_table_are_as_wide_as_their_lines_have_room() {
         let hub = hub(&[("book.epub", "PK")]);
@@ -2378,13 +2377,15 @@ mod window {
         let (root, cx) = opened_book(&mut app, &hub, || {
             let link = |label: &str| format!(r#"<a href="https://example.com/">{label}</a>"#);
             let table = |first: &str, second: &str| {
-                let row = format!("<tr><td>{first}</td><td>{second}</td></tr>");
-                format!("<table>{row}{row}</table>")
+                let row = |cell: &str| format!("<tr><{cell}>{first}</{cell}><{cell}>{second}</{cell}></tr>");
+                format!("<table>{}{}</table>", row("th"), row("td"))
             };
+            let plain = "<table><tr><td>a</td><td>1</td></tr><tr><td>b</td><td>2</td></tr></table>";
             let long = format!("{}{}", "段落".repeat(100), link("端"));
             let (short, lines) = (link("短い言葉を並べる"), "ここは一つの行です<br/>".repeat(40));
             let word = link(&format!("internationalization{}", " a".repeat(300)));
             let chapter = [
+                plain.to_owned(),
                 table("注意", &long),
                 table(&short, &lines),
                 table(&link("1939-1945"), &word),
@@ -2392,6 +2393,9 @@ mod window {
             .concat();
             book_of([&chapter, "<p>b</p>", "<p>c</p>"], &[])
         });
+        // One without a heading has none.
+        let plain = (cx.debug_bounds("file-viewer-book-part 0 0")).expect("the table is drawn");
+        assert!(plain.size.height < px(90.), "{plain:?} for two rows");
         let mut link = |part: usize| {
             let start = format!("viewer:file-viewer-book-0-{part}-");
             tab_until(&root, cx, |at| at.starts_with(&start));
@@ -2405,15 +2409,15 @@ mod window {
                 )
             })
         };
-        let (at_the_end, view) = link(0);
+        let (at_the_end, view) = link(1);
         assert!(at_the_end.right() <= view.right(), "{at_the_end:?} in {view:?}");
-        let (short, _) = link(1);
+        let (short, _) = link(2);
         assert!(short.size.height < px(30.), "{short:?} is on a line");
         // A column of a word that has just the room it needs, beside the only one that can be narrower.
-        let (word, _) = link(2);
+        let (word, _) = link(3);
         assert!(word.size.height < px(30.), "{word:?} is on a line");
-        let (beside, _) = link(2);
-        let part = (cx.debug_bounds("file-viewer-book-part 0 2")).expect("the table is drawn");
+        let (beside, _) = link(3);
+        let part = (cx.debug_bounds("file-viewer-book-part 0 3")).expect("the table is drawn");
         assert!(beside.right() <= part.right(), "{beside:?} in {part:?}");
     }
 
