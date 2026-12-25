@@ -18,6 +18,7 @@ use super::super::dock_panel::Heading;
 use super::super::home::TileOrder;
 use super::super::input::TextInput;
 use super::super::session_tabs::TabSort;
+use super::super::sidebar::TopBar;
 use super::super::sidebar::items::Item;
 use super::super::sidebar::plugin_list::reorder;
 use super::super::sidebar::sorting::SortList;
@@ -181,7 +182,7 @@ pub(in crate::ui) fn plugin_page(root: &Root, width: f32, window: &Window, cx: &
 }
 
 /// The heading of the panel that takes the place of a plugin's page in a narrow window, for the top bar.
-pub(in crate::ui) fn plugin_panel_bar(root: &Root, cx: &Context<Root>) -> Option<AnyElement> {
+pub(in crate::ui) fn plugin_panel_bar(root: &Root, cx: &Context<Root>) -> Option<TopBar> {
     plugin_view::pages::panel_bar(root, cx)
 }
 

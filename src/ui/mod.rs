@@ -7072,11 +7072,11 @@ impl Root {
     /// What the top bar of a narrow window shows, as gasho-web's: the heading of the panel that takes the page's place;
     /// the session on the page, if Gasho started it; or the logo.
     fn top_bar(&self, live: &Live, cx: &Context<Self>) -> sidebar::TopBar {
-        if let Some(heading) = self.panel_alone().then(|| self.panel_bar(cx)).flatten() {
-            return sidebar::TopBar::Panel(heading);
+        if let Some(bar) = self.panel_alone().then(|| self.panel_bar(cx)).flatten() {
+            return bar;
         }
-        if let Some(heading) = trial::plugin_panel_bar(self, cx) {
-            return sidebar::TopBar::Panel(heading);
+        if let Some(bar) = trial::plugin_panel_bar(self, cx) {
+            return bar;
         }
         match live.open_session() {
             Some((machine, session)) if matches!(live.route, Route::Session { .. }) && session.managed => {

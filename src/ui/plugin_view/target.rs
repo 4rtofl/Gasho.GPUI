@@ -48,8 +48,8 @@ impl Root {
                     self.leave_page_panel(from, cx);
                     return;
                 }
-                matches!(&self.screen, Screen::Connected(live)
-                    if matches!(&live.route, Route::Plugin(place) if place.panel.is_some()))
+                // It takes the place of another by itself ([`Self::open_page_panel`]).
+                false
             }
             Target::Panel { .. } | Target::SessionPanel { .. } => {
                 here || (from.slot == SESSION_HEADER && self.is_panel_beside(from, to))
