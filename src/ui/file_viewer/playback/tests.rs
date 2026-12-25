@@ -111,6 +111,36 @@ fn a_sound_plays_until_the_device_has_played_its_end_and_stops_at_once_when_told
 }
 
 #[test]
+fn a_sound_paused_goes_on_from_what_was_heard_last() {
+    // Each frame is its own number.
+    let mut playback = Playback::new(8000, 8000);
+    playback.keep(0, (0..8000).flat_map(|frame| [frame; 2]).collect());
+    playback.play();
+    let mut block = [0.; 160 * 2];
+    let next = |playback: &mut Playback, block: &mut [f32]| {
+        playback.fill(block, 2, 8000, 640);
+        (block[0] * 32_768.).round() as i32
+    };
+    for given in 0..10 {
+        assert_eq!(next(&mut playback, &mut block), given * 160);
+    }
+    // The last 640 are lost with the device let go.
+    playback.pause();
+    playback.play();
+    assert_eq!(next(&mut playback, &mut block), 1600 - 640);
+
+    // Never from before where it was taken to.
+    playback.seek(0.5);
+    for _ in 0..2 {
+        next(&mut playback, &mut block);
+    }
+    playback.pause();
+    playback.play();
+    let from = next(&mut playback, &mut block);
+    assert!((4000..4320).contains(&from), "{from}");
+}
+
+#[test]
 fn a_faster_or_a_slower_sound_is_as_high_and_as_loud() {
     for speed in [0.5, 0.75, 1.25, 1.5, 2.] {
         let mut playback = tone(16_000, 2);
@@ -156,7 +186,9 @@ fn a_sound_waits_for_a_part_still_being_read_and_keeps_few_of_them() {
     assert_eq!(playback.wanted(), Some(0));
     playback.fill(&mut out, 2, PART as u32, 0);
     assert_eq!((loudest(&out), playback.at()), (0., 0.), "it waits");
+    assert!(playback.waits());
     playback.keep(0, part());
+    assert!(!playback.waits());
     playback.fill(&mut out, 2, PART as u32, 0);
     assert_eq!(loudest(&out), 0.5);
     assert_eq!(playback.wanted(), Some(1), "the next is read ahead");
@@ -165,6 +197,9 @@ fn a_sound_waits_for_a_part_still_being_read_and_keeps_few_of_them() {
 
     playback.seek(3.5);
     assert_eq!(playback.wanted(), Some(3));
+    assert!(playback.waits());
+    playback.pause();
+    assert!(!playback.waits(), "nothing is waited for while it is paused");
     playback.keep(3, part());
     assert_eq!(playback.wanted(), Some(4));
     playback.keep(4, part());

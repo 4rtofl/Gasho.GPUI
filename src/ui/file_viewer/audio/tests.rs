@@ -6,7 +6,7 @@
 //! that rises from 200 Hz, at half the loudest, and at a twentieth of it from the middle on.
 
 use super::super::formats::{Contents, Format};
-use super::{MAX_PEAKS, PART, samples};
+use super::{MAX_PEAKS, PART, RUN, drawn, samples};
 
 const FILES: [(&str, &[u8]); 4] = [
     ("tone.mp3", include_bytes!("../../../../tests/fixtures/audio/tone.mp3")),
@@ -24,6 +24,20 @@ fn read(name: &str, bytes: &[u8], part: usize) -> Contents {
     (format.read)(bytes.to_vec(), part)
 }
 
+/// The loudest of `peaks` from `from` to `to` percent of the way.
+fn loudest(peaks: &[u8], from: usize, to: usize) -> u8 {
+    let part = &peaks[peaks.len() * from / 100..peaks.len() * to / 100];
+    part.iter().copied().max().unwrap()
+}
+
+/// `bytes` with those from `after` bytes past where `name` is replaced by `with`.
+fn patched(bytes: &[u8], name: &[u8], after: usize, with: &[u8]) -> Vec<u8> {
+    let at = bytes.windows(name.len()).position(|four| four == name).unwrap() + after;
+    let mut patched = bytes.to_vec();
+    patched[at..at + with.len()].copy_from_slice(with);
+    patched
+}
+
 // Condition 1.
 #[test]
 fn each_format_is_read_into_how_long_it_is_and_how_loud_all_along() {
@@ -39,10 +53,7 @@ fn each_format_is_read_into_how_long_it_is_and_how_loud_all_along() {
             "{name}: {}",
             peaks.len()
         );
-        let loudest = |from: usize, to: usize| {
-            let part = &peaks[peaks.len() * from / 100..peaks.len() * to / 100];
-            part.iter().copied().max().unwrap()
-        };
+        let loudest = |from, to| loudest(&peaks, from, to);
         // An m4a of 48 kbps overshoots a sweep: it reaches 0.86 where the others reach 0.5.
         assert!(
             (110..=230).contains(&loudest(10, 45)),
@@ -54,6 +65,36 @@ fn each_format_is_read_into_how_long_it_is_and_how_loud_all_along() {
             "{name}: {} of 255",
             loudest(60, 95)
         );
+    }
+}
+
+// A long one is not decoded whole for its waveform: every other run of it is not here.
+#[test]
+fn a_sound_there_is_no_time_to_decode_whole_is_drawn_as_loud_all_along() {
+    for (name, bytes) in FILES {
+        let Some(Contents::Sound { peaks, .. }) = drawn(bytes, |from| from / RUN % 2 == 1) else {
+            panic!("{name} is not read");
+        };
+        for tenth in (0..100).step_by(10) {
+            let loud = loudest(&peaks, tenth, tenth + 10);
+            assert!(loud >= 8, "{name}: {loud} of 255 at {tenth}%");
+        }
+        assert!((110..=230).contains(&loudest(&peaks, 10, 45)), "{name}");
+        assert!((8..=20).contains(&loudest(&peaks, 86, 98)), "{name}");
+    }
+}
+
+// As the recorder of an Android writes one: the packets are told to last a frame more, or less, than they have.
+#[test]
+fn an_m4a_whose_packets_are_not_as_long_as_it_tells_is_played_without_gaps() {
+    let (_, tone) = FILES[2];
+    let Contents::Samples(whole) = read("a.m4a", tone, 1) else {
+        panic!("it is not read");
+    };
+    for told in [1023_u32, 1025] {
+        // Of the first entry of its table of times: how many packets, and how long each is.
+        let bytes = patched(tone, b"stts", 16, &told.to_be_bytes());
+        assert_eq!(read("a.m4a", &bytes, 1), Contents::Samples(whole.clone()), "{told}");
     }
 }
 
@@ -69,7 +110,7 @@ fn a_part_of_a_sound_read_by_itself_is_what_the_whole_has_there() {
         };
         assert_eq!(frames, told, "{name}");
         let from = frames * 2 / 3;
-        let part = samples(bytes.to_vec(), from..PART).unwrap();
+        let part = samples(bytes, from..PART).unwrap();
         assert_eq!(part.len() as u64, (frames - from) * 2, "{name}");
         let apart = (whole[from as usize * 2..].iter())
             .zip(&part)
@@ -98,6 +139,13 @@ fn a_broken_file_is_refused() {
             }
         }
     }
+    // 20ms of it would fill the memory of the app.
+    let (name, tone) = FILES[1];
+    let bytes = patched(tone, b"fmt ", 12, &u32::MAX.to_le_bytes());
+    assert!(
+        matches!(read(name, &bytes, 0), Contents::Refused(_)),
+        "4,294,967,295 frames a second"
+    );
 }
 
 #[test]

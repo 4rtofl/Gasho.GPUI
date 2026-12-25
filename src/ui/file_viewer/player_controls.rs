@@ -210,12 +210,21 @@ pub(super) fn keys(press: &OnPress) -> impl Fn(&KeyDownEvent, &mut Window, &mut 
 
 #[cfg(test)]
 mod tests {
-    use super::clock;
+    use super::{clock, time};
 
     #[test]
     fn a_time_is_told_in_minutes_and_from_an_hour_on_in_hours() {
         for (seconds, told) in [(0., "0:00"), (65.9, "1:05"), (600., "10:00"), (3725., "1:02:05")] {
             assert_eq!(clock(seconds), told);
         }
+    }
+
+    // As the sound of a notification is.
+    #[test]
+    fn what_is_shorter_than_a_second_is_told_in_tenths_of_one() {
+        assert_eq!(time(0., 0.52), "0:00.0 / 0:00.5");
+        assert_eq!(time(0.52, 0.52), "0:00.5 / 0:00.5");
+        assert_eq!(time(0.97, 0.97), "0:00.9 / 0:00.9");
+        assert_eq!(time(0.5, 1.), "0:00 / 0:01");
     }
 }

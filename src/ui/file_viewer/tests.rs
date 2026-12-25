@@ -298,7 +298,7 @@ mod window {
     use std::time::Duration;
 
     use gasho_gpui::state::{TranscriptBlock, TranscriptEntry, TranscriptRole};
-    use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, point, px, size};
+    use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size};
     use serde_json::json;
 
     use super::super::super::parts::{painted_boxes, window_for_test};
@@ -931,6 +931,56 @@ mod window {
         assert!(drawn(cx, "player-time 0:06 / 0:10"));
     }
 
+    // The pointer goes past the ends of the waveform, and over the volume under it.
+    #[test]
+    fn a_waveform_dragged_along_is_followed_outside_it_and_nothing_else_is_moved() {
+        let hub = hub(&[("a.mp3", "ID3")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = with_sound(&mut app, &hub);
+        let wave = cx.debug_bounds("file-viewer-wave").expect("the waveform is drawn");
+        let volume = cx.debug_bounds("player-volume").expect("the volume is drawn");
+        let thumb = cx.debug_bounds("player-volume-thumb").expect("the volume is drawn");
+        let left = Some(MouseButton::Left);
+        cx.simulate_mouse_down(wave.center(), MouseButton::Left, Modifiers::none());
+        redraw(&root, cx);
+        for (to, time) in [
+            (point(wave.left() - px(10.), wave.center().y), "player-time 0:00 / 0:10"),
+            (point(wave.center().x, wave.top() - px(40.)), "player-time 0:05 / 0:10"),
+            (point(wave.right() + px(10.), wave.center().y), "player-time 0:10 / 0:10"),
+        ] {
+            cx.simulate_mouse_move(to, left, Modifiers::none());
+            redraw(&root, cx);
+            assert!(drawn(cx, time), "{time}");
+        }
+        cx.simulate_mouse_move(volume.center(), left, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(cx.debug_bounds("player-volume-thumb"), Some(thumb), "the volume stays");
+
+        // Let go of outside it, it is followed no more.
+        let middle = point(wave.center().x, wave.top() - px(40.));
+        cx.simulate_mouse_move(middle, left, Modifiers::none());
+        cx.simulate_mouse_up(middle, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(wave.origin, None, Modifiers::none());
+        redraw(&root, cx);
+        assert!(drawn(cx, "player-time 0:05 / 0:10"));
+    }
+
+    // The mouse opened it, and pressed nothing in it.
+    #[test]
+    fn space_plays_a_sound_as_it_opens() {
+        let hub = hub(&[("a.mp3", "ID3")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = with_sound(&mut app, &hub);
+        cx.simulate_keystrokes("right");
+        redraw(&root, cx);
+        assert!(drawn(cx, "player-time 0:05 / 0:10"));
+        press_and_let_go(&root, cx, "space");
+        assert!(drawn(cx, "file-viewer"), "it is not closed");
+        assert_eq!(hear(&root, cx, 1.), 0.25);
+        assert!(!drawn(cx, "player-waiting"), "its part is read");
+        close(&root, cx);
+    }
+
     #[test]
     fn the_keys_play_and_move_a_sound_once_it_is_pressed() {
         let hub = hub(&[("a.mp3", "ID3")]);
@@ -968,10 +1018,7 @@ mod window {
             tooltip::said_over(cx, "player-play").map(|(said, _)| said),
             Some("再生".to_owned())
         );
-        assert_eq!(at(&root, cx), "viewer:close", "the first of its buttons");
-
-        tab(&root, cx, false);
-        assert_eq!(at(&root, cx), "viewer:play");
+        assert_eq!(at(&root, cx), "viewer:play", "not what closes it, which Space would press");
         press_and_let_go(&root, cx, "enter");
         assert_eq!(hear(&root, cx, 1.), 0.25);
         assert_eq!(at(&root, cx), "viewer:play", "it keeps the keys");
