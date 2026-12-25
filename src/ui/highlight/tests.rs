@@ -385,8 +385,47 @@ fn a_code_block_that_is_closed_keeps_its_colors() {
     assert_eq!(draw_block(&blocks, &root, cx, "toml", "# a note"), note);
 }
 
+// In the side panel, which is not drawn again with the rest of the window.
 #[test]
-fn the_code_blocks_shown_last_are_kept_and_not_read_on() {
+fn a_code_block_not_drawn_for_a_while_is_read_on() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    let blocks = Rc::new(BlockColors::default());
+    draw_block(&blocks, &root, cx, "toml", "# a note\n");
+    for _ in 0..3 {
+        blocks.sweep(0);
+    }
+    cx.run_until_parked();
+    let note = [(0..8, Kind::Comment.color())];
+    assert_eq!(draw_block(&blocks, &root, cx, "toml", "# a note\n"), note);
+}
+
+// In the conversation and in the side panel, scrolled apart.
+#[test]
+fn a_code_block_in_view_in_two_places_waits_for_the_lines_of_both() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    let blocks = Rc::new(BlockColors::default());
+    let text: SharedString = toml(1024).into();
+    root.update(cx, |_, cx| {
+        for line in [3, 9] {
+            blocks.draw("toml", &text, cx)(line);
+        }
+    });
+    let in_view = || {
+        let blocks = blocks.blocks.borrow();
+        blocks
+            .values()
+            .map(|block| block.coloring.in_view.get())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(in_view(), [(3, 10)]);
+    cx.run_until_parked();
+    assert_eq!(in_view(), [NONE_IN_VIEW], "what shows it is told to be drawn again");
+}
+
+#[test]
+fn the_code_blocks_shown_last_are_kept() {
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app);
     let blocks = Rc::new(BlockColors::default());
@@ -399,10 +438,7 @@ fn the_code_blocks_shown_last_are_kept_and_not_read_on() {
     let kept = blocks.blocks.borrow();
     let mut first_lines: Vec<String> = kept
         .values()
-        .map(|block| {
-            assert!(!block.coloring.reading.get());
-            block.coloring.colors.borrow().text()[..3].to_owned()
-        })
+        .map(|block| block.coloring.colors.borrow().text()[..3].to_owned())
         .collect();
     first_lines.sort();
     assert_eq!(first_lines, ["# 3", "# 4", "# 5"]);

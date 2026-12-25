@@ -279,6 +279,7 @@ fn what_a_syntax_names_in_its_own_way_has_its_color_too() {
         ("swift", swift, "main", Kind::Function),
         ("swift", swift, "do", Kind::Keyword),
         ("swift", swift, "catch", Kind::Keyword),
+        ("go", "func (f *Foo) Do() {}\n", "Foo", Kind::Type),
         ("sh", "cat <<END\nsome text\nEND\n", "some text", Kind::String),
         ("json", json, "\"key\"", Kind::Tag),
         ("json", json, "\"text\"", Kind::String),
@@ -290,9 +291,15 @@ fn what_a_syntax_names_in_its_own_way_has_its_color_too() {
 
 #[test]
 fn an_operator_written_as_a_word_is_a_keyword_and_one_of_signs_is_not() {
-    let colors = read(of_file("a.py"), "a = not b == c\n");
-    assert_eq!(kind(&colors, "not"), Some(Kind::Keyword));
-    assert_eq!(kind(&colors, "=="), None);
+    for (extension, code, word, signs) in [
+        ("py", "a = not b == c\n", "not", "=="),
+        ("fs", "let f (x: int) = x\n", "let", "("),
+        ("c", "#include <a.h>\nint a = b == c;\n", "#include", "=="),
+    ] {
+        let colors = read(of_file(&format!("a.{extension}")), code);
+        assert_eq!(kind(&colors, word), Some(Kind::Keyword), "{extension}");
+        assert_eq!(kind(&colors, signs), None, "{extension}");
+    }
 }
 
 // Condition 4: no step is long, however long the text is.
