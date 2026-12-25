@@ -236,7 +236,8 @@ fn a_formula_whose_result_is_an_empty_text_shows_nothing() {
 
 // xlwt, which pandas wrote xls files with, saves a text without letters for each result. Of another program, it is one.
 // Apache POI saves 0 for each it has not calculated, and asks Excel to calculate the formula, or the sheet, or the book.
-// JExcelApi saves 4 for each it adds to a file. OpenOffice asks it of the formulas it has calculated.
+// JExcelApi saves 4 for each it adds to a file, and asks it also of those the file had, with their results. OpenOffice
+// asks it of the formulas it has calculated.
 #[test]
 fn a_formula_of_an_xls_without_its_result_is_read_as_it_is_written() {
     let (empty, zero) = ([3, 0, 0, 0, 0, 0, 0xFF, 0xFF], [0; 8]);
@@ -261,8 +262,10 @@ fn a_formula_of_an_xls_without_its_result_is_read_as_it_is_written() {
         (&by_another, [(zero, asks), (three, saved)], ["=1+2", "3"]),
         (&by_another, [(zero, asks), (four, asks)], ["0", "4"]),
         (&by_another, [(empty, asks), (zero, asks)], ["", "0"]),
-        (&by_another, [(four, of_jxl), (four, saved)], ["=1+2", "4"]),
-        (&by_jxl, [(empty, saved), (four, of_jxl)], ["", "=1+2"]),
+        (&by_jxl, [(four, asks), (four, of_jxl)], ["4", "=1+2"]),
+        (&by_jxl, [(empty, asks), (four, of_jxl)], ["", "=1+2"]),
+        (&by_jxl, [(zero, asks), (four, of_jxl)], ["=1+2", "=1+2"]),
+        (&told_a_name, [(empty, asks), (four, of_jxl)], ["", "=1+2"]),
         (&by_calc, [(zero, asks), (zero, asks)], ["0", "0"]),
         (&as_excel_95, [(zero, asks), (zero, asks)], ["0", "0"]),
         (&asks_of_all, [(zero, saved), (zero, saved)], ["=1+2", "=1+2"]),
