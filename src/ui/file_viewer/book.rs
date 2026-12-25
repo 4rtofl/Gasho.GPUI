@@ -163,7 +163,7 @@ impl Decoded {
         let line = Extent::of(&Block::Paragraph(Vec::new()));
         let extents = (chapter.parts.iter())
             .map(|part| match part {
-                Part::Text(block) => Extent::of(block),
+                Part::Text(block) | Part::Rest(block) => Extent::of(block),
                 Part::Picture { image, .. } => match image.and_then(|image| pictures.get(image)?.as_ref()) {
                     Some(picture) => Extent::Picture {
                         width: picture.width,
@@ -229,7 +229,7 @@ fn margins(part: &Part) -> (f32, f32) {
         Part::Text(Block::Heading { .. }) => (12., 4.),
         Part::Text(Block::CodeBlock { .. } | Block::Rule) => (16., 16.),
         Part::Text(Block::Table(_)) | Part::Picture { .. } => (12., 12.),
-        Part::Text(_) => (8., 8.),
+        Part::Text(_) | Part::Rest(_) => (8., 8.),
     }
 }
 
@@ -675,7 +675,7 @@ impl Root {
         let (parts, at) = (&chapter.parts, pane.at);
         let scale = chat_scale(pane.text_size);
         let drawn = match parts.get(item) {
-            Some(Part::Text(block)) => markdown_body(
+            Some(Part::Text(block) | Part::Rest(block)) => markdown_body(
                 &format!("{}-{item}", pane.key()),
                 std::slice::from_ref(block),
                 detail,
@@ -700,7 +700,13 @@ impl Root {
         };
         let (above, _) = parts.get(item).map_or((16., 0.), margins);
         let before = item.checked_sub(1).and_then(|before| parts.get(before));
-        let above = before.map_or(24., |before| margins(before).1.max(above));
+        let above = match (parts.get(item), before) {
+            // As far as an item is from the one before it, or a line from a line.
+            (Some(Part::Rest(Block::List(_))), _) => 4.,
+            (Some(Part::Rest(_)), _) => 0.,
+            (_, Some(before)) => margins(before).1.max(above),
+            (_, None) => 24.,
+        };
         let last = item + 1 == parts.len() + usize::from(chapter.note.is_some());
         let selector = format!("file-viewer-book-part {at} {item}");
         // The room is the parts', so that it scrolls with them.

@@ -7,6 +7,7 @@
 
 use std::borrow::Cow;
 
+use encoding_rs::Encoding;
 use quick_xml::Reader;
 use quick_xml::escape::{resolve_html5_entity, unescape_with};
 use quick_xml::events::{BytesRef, BytesStart, Event};
@@ -29,6 +30,10 @@ pub(super) struct Element {
     pub(super) name: String,
     attributes: Vec<(String, String)>,
     pub(super) children: Vec<Node>,
+    /// An SVG as it is written, whose names are not all in lower case. Empty for others, and for one in another.
+    pub(super) source: String,
+    /// Where it starts in the file.
+    start: usize,
 }
 
 impl Element {
@@ -120,19 +125,25 @@ pub(super) fn parse(bytes: &[u8]) -> Document {
     config.check_end_names = false;
     config.allow_unmatched_ends = true;
     config.allow_dangling_amp = true;
-    let mut tree = Tree::default();
+    let mut tree = Tree {
+        file: &text,
+        ..Tree::default()
+    };
     let whole = loop {
-        match reader.read_event() {
+        let start = tree.read;
+        let event = reader.read_event();
+        tree.read = reader.buffer_position() as usize;
+        match event {
             Ok(Event::Start(tag)) => {
-                let element = element(&tag);
+                let element = element(&tag, start);
                 let empty = EMPTY.contains(&element.name.as_str());
-                tree.open.push(element);
+                tree.open(element);
                 if empty {
                     tree.close();
                 }
             }
             Ok(Event::Empty(tag)) => {
-                tree.open.push(element(&tag));
+                tree.open(element(&tag, start));
                 tree.close();
             }
             Ok(Event::End(tag)) => tree.close_to(&tag.local_name().into_inner().to_ascii_lowercase()),
@@ -150,8 +161,9 @@ pub(super) fn parse(bytes: &[u8]) -> Document {
     Document { root: tree.root, whole }
 }
 
-/// The text of a file of a book, which is in UTF-8 or UTF-16.
-fn decoded(bytes: &[u8]) -> Cow<'_, str> {
+/// The text of a file of a book, which is in UTF-8 or UTF-16; or, in books older than their format, in what the file says
+/// that it is in.
+pub(super) fn decoded(bytes: &[u8]) -> Cow<'_, str> {
     let utf_16 = |unit: fn([u8; 2]) -> u16| {
         let units = bytes[2..].as_chunks::<2>().0;
         let text: String = char::decode_utf16(units.iter().map(|pair| unit(*pair)))
@@ -163,11 +175,28 @@ fn decoded(bytes: &[u8]) -> Cow<'_, str> {
         [0xfe, 0xff, ..] => utf_16(u16::from_be_bytes),
         [0xff, 0xfe, ..] => utf_16(u16::from_le_bytes),
         [0xef, 0xbb, 0xbf, text @ ..] => String::from_utf8_lossy(text),
-        text => String::from_utf8_lossy(text),
+        text => match (str::from_utf8(text), declared(text)) {
+            (Ok(text), _) => text.into(),
+            (Err(_), Some(encoding)) => encoding.decode_without_bom_handling(text).0,
+            (Err(_), None) => String::from_utf8_lossy(text),
+        },
     }
 }
 
-fn element(tag: &BytesStart) -> Element {
+/// The encoding that the page `bytes` says it is in: `<?xml encoding="…"?>`, or `<meta charset="…">`.
+fn declared(bytes: &[u8]) -> Option<&'static Encoding> {
+    let start = String::from_utf8_lossy(&bytes[..bytes.len().min(1024)]);
+    let label = ["encoding=", "charset="].iter().find_map(|name| {
+        let (_, after) = start.split_once(name)?;
+        (after.trim_start_matches(['"', '\'']))
+            .split(['"', '\'', ' ', ';', '?', '/', '>'])
+            .next()
+    })?;
+    // Not UTF-16, in which that would not be read.
+    Encoding::for_label(label.as_bytes()).filter(|encoding| encoding.is_ascii_compatible())
+}
+
+fn element(tag: &BytesStart, start: usize) -> Element {
     let mut attributes = tag.html_attributes();
     attributes.with_checks(false);
     Element {
@@ -183,6 +212,8 @@ fn element(tag: &BytesStart) -> Element {
             })
             .collect(),
         children: Vec::new(),
+        source: String::new(),
+        start,
     }
 }
 
@@ -199,13 +230,18 @@ fn resolved(letter: &BytesRef) -> String {
 }
 
 #[derive(Default)]
-struct Tree {
+struct Tree<'a> {
+    file: &'a str,
+    /// How much of the file is read.
+    read: usize,
     root: Element,
     /// The elements whose end is not read yet, each in the one before it.
     open: Vec<Element>,
+    /// How many of them are SVGs.
+    drawings: usize,
 }
 
-impl Tree {
+impl Tree<'_> {
     /// The element that what is read next is in.
     fn innermost(&mut self) -> &mut Element {
         match self.open.len().min(MAX_DEPTH) {
@@ -223,10 +259,21 @@ impl Tree {
         }
     }
 
+    fn open(&mut self, element: Element) {
+        self.drawings += usize::from(element.name == "svg");
+        self.open.push(element);
+    }
+
     fn close(&mut self) {
-        let Some(closed) = self.open.pop() else {
+        let Some(mut closed) = self.open.pop() else {
             return;
         };
+        if closed.name == "svg" {
+            self.drawings -= 1;
+            if self.drawings == 0 {
+                closed.source = self.file.get(closed.start..self.read).unwrap_or_default().to_owned();
+            }
+        }
         // What is in a deeper one is in the innermost already.
         if self.open.len() < MAX_DEPTH || EMPTY.contains(&closed.name.as_str()) {
             self.innermost().children.push(Node::Element(closed));

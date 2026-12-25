@@ -6,6 +6,8 @@
 //! contents. It is read a chapter at a time, in the process that reads a file (`reader.rs`); `book.rs` draws it.
 
 mod chapter;
+mod drawing;
+mod math;
 mod picture;
 #[cfg(test)]
 mod tests;
@@ -15,7 +17,9 @@ use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Read};
 use std::time::{Duration, Instant};
 
+use gasho_gpui::file_text::decode_base64;
 use gasho_gpui::markdown::Block;
+use icu_normalizer::ComposingNormalizerBorrowed;
 use serde::{Deserialize, Serialize};
 use zip::ZipArchive;
 
@@ -76,6 +80,8 @@ pub(super) struct Chapter {
 #[serde(rename_all = "camelCase")]
 pub(super) enum Part {
     Text(Block),
+    /// More of the text before it, right under it: a long one is in parts, for only those in view to be drawn.
+    Rest(Block),
     /// One of the chapter's `images`; none when it cannot be drawn.
     Picture {
         alt: String,
@@ -126,24 +132,71 @@ fn book(bytes: Vec<u8>, chapter: usize) -> Result<Book, &'static str> {
 /// The files in the ZIP of a book.
 struct Files {
     zip: ZipArchive<Cursor<Vec<u8>>>,
-    /// The path of each in lower case: some books write one otherwise than it is.
+    /// The path of each, [`folded`].
     paths: Vec<String>,
+}
+
+/// `path` as some books write it otherwise than it is in the ZIP: in lower case, and its letters each as one, where macOS
+/// parts 「が」 into 「か」 and its mark.
+fn folded(path: &str) -> String {
+    ComposingNormalizerBorrowed::new_nfc().normalize(path).to_lowercase()
+}
+
+/// Where a picture of a chapter is.
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum Source {
+    File(String),
+    /// In the page, as a `data:` address.
+    Data(String),
+    /// In the page, as an SVG.
+    Drawing(String),
 }
 
 impl Files {
     fn open(bytes: Vec<u8>) -> Option<Self> {
         let zip = ZipArchive::new(Cursor::new(bytes)).ok()?;
         let paths = (zip.file_names())
-            .map(|path| path.map(|path| path.to_lowercase()).unwrap_or_default())
+            .map(|path| path.map(|path| folded(&path)).unwrap_or_default())
             .collect();
         Some(Self { zip, paths })
     }
 
     fn index(&self, path: &str) -> Option<usize> {
         self.zip.index_for_name(path).or_else(|| {
-            let path = path.to_lowercase();
+            let path = folded(path);
             self.paths.iter().position(|other| *other == path)
         })
+    }
+
+    /// Where `href` in the file at `from` leads to in the book: the path of a file, and the name of a place in it.
+    fn find(&self, from: &str, href: &str) -> Option<(String, Option<String>)> {
+        // Some books have `%20` in the name of the file itself.
+        (resolved(from, href, str::to_owned).filter(|(path, _)| self.index(path).is_some()))
+            .or_else(|| resolved(from, href, unescaped))
+    }
+
+    /// Where the picture `href` in the file at `from` is.
+    fn source(&self, from: &str, href: &str) -> Option<Source> {
+        let href = href.trim();
+        if href.get(..5).is_some_and(|start| start.eq_ignore_ascii_case("data:")) {
+            return Some(Source::Data(href.to_owned()));
+        }
+        self.find(from, href).map(|(path, _)| Source::File(path))
+    }
+
+    /// What `source` is as the book has it.
+    fn written(&mut self, source: &Source) -> Option<Vec<u8>> {
+        match source {
+            Source::File(path) => self.read(path),
+            Source::Data(address) => data(address),
+            Source::Drawing(svg) => Some(svg.clone().into_bytes()),
+        }
+    }
+
+    /// The picture `href` in the file at `from`, unless it is an SVG.
+    fn picture(&mut self, from: &str, href: &str) -> Option<Vec<u8>> {
+        let source = self.source(from, href)?;
+        self.written(&source).filter(|bytes| picture::is_picture(bytes))
     }
 
     fn read(&mut self, path: &str) -> Option<Vec<u8>> {
@@ -204,7 +257,7 @@ impl Package {
         let items: HashMap<&str, &Element> = (manifest.iter())
             .filter_map(|item| Some((item.attribute("id")?, *item)))
             .collect();
-        let file = |item: &Element| Some(resolved(&path, item.attribute("href")?)?.0);
+        let file = |item: &Element| Some(files.find(&path, item.attribute("href")?)?.0);
         let spine = package.find("spine")?;
         let chapters: Vec<String> = (spine.all("itemref").iter())
             .filter_map(|chapter| file(items.get(chapter.attribute("idref")?)?))
@@ -239,7 +292,7 @@ impl Package {
             if let Some(list) = toc.and_then(|nav| nav.find("ol")) {
                 nav_links(list, 0, &mut links);
             }
-            let entries = self.entries(path, links);
+            let entries = self.entries(files, path, links);
             if !entries.is_empty() {
                 return entries;
             }
@@ -250,7 +303,7 @@ impl Package {
         {
             let mut links = Vec::new();
             ncx_links(map, 0, &mut links);
-            let entries = self.entries(path, links);
+            let entries = self.entries(files, path, links);
             if !entries.is_empty() {
                 return entries;
             }
@@ -266,17 +319,17 @@ impl Package {
     }
 
     /// The entries of `links`, which are in the file at `path`, that lead to a chapter.
-    fn entries(&self, path: &str, links: Vec<Link>) -> Vec<TocEntry> {
+    fn entries(&self, files: &Files, path: &str, links: Vec<Link>) -> Vec<TocEntry> {
         let mut chapters = HashMap::new();
         for (number, chapter) in self.chapters.iter().enumerate() {
-            chapters.entry(chapter.to_lowercase()).or_insert(number);
+            chapters.entry(folded(chapter)).or_insert(number);
         }
         let mut entries: Vec<TocEntry> = Vec::with_capacity(links.len());
         // From the last: a heading that leads nowhere itself goes where the first entry under it does.
         for link in links.into_iter().rev() {
             let to = (link.href.as_deref())
-                .and_then(|href| resolved(path, href))
-                .and_then(|(file, anchor)| Some((*chapters.get(&file.to_lowercase())?, anchor)))
+                .and_then(|href| files.find(path, href))
+                .and_then(|(file, anchor)| Some((*chapters.get(&folded(&file))?, anchor)))
                 .or_else(|| {
                     let under = entries.last().filter(|entry| entry.depth > link.depth)?;
                     Some((under.chapter, under.anchor.clone()))
@@ -349,8 +402,8 @@ fn ncx_links(map: &Element, depth: usize, links: &mut Vec<Link>) {
     }
 }
 
-/// Where `href` in the file at `from` leads to in the book: the path of a file, and the name of a place in it.
-fn resolved(from: &str, href: &str) -> Option<(String, Option<String>)> {
+/// Where `href` in the file at `from` leads to in the book, the path in it as `read` reads it.
+fn resolved(from: &str, href: &str, read: fn(&str) -> String) -> Option<(String, Option<String>)> {
     let (path, anchor) = match href.trim().split_once('#') {
         Some((path, anchor)) => (path, Some(unescaped(anchor)).filter(|anchor| !anchor.is_empty())),
         None => (href.trim(), None),
@@ -363,7 +416,7 @@ fn resolved(from: &str, href: &str) -> Option<(String, Option<String>)> {
     if path.is_empty() {
         return Some((from.to_owned(), anchor));
     }
-    let path = unescaped(path);
+    let path = read(path);
     let mut parts: Vec<&str> = Vec::new();
     if !path.starts_with('/') {
         parts.extend(from.split('/'));
@@ -379,6 +432,17 @@ fn resolved(from: &str, href: &str) -> Option<(String, Option<String>)> {
         }
     }
     Some((parts.join("/"), anchor))
+}
+
+/// What the `data:` address `address` has in it.
+fn data(address: &str) -> Option<Vec<u8>> {
+    let (kind, data) = address.split_once(',')?;
+    let mut data = unescaped(data);
+    if !kind.trim_end().to_ascii_lowercase().ends_with("base64") {
+        return Some(data.into_bytes());
+    }
+    data.retain(|c| !c.is_ascii_whitespace());
+    decode_base64(&data)
 }
 
 /// `text` with the bytes it writes as `%20`.
@@ -408,75 +472,108 @@ fn read_chapter(files: &mut Files, path: &str, wanted: &HashSet<String>) -> Chap
             ..Chapter::default()
         };
     };
-    let is_drawing = extension(path).is_some_and(|extension| extension.eq_ignore_ascii_case("svg"));
     let mut chapter = Chapter::default();
-    let flows = if is_drawing || picture::is_picture(&bytes) {
+    let is_drawing = extension(path).is_some_and(|extension| extension.eq_ignore_ascii_case("svg"));
+    if is_drawing || picture::is_picture(&bytes) {
         // Its file is the picture.
-        vec![Flow::Picture {
-            href: Some(path.to_owned()),
+        let own = Source::File(path.to_owned());
+        let image = Album::new(files, path, &[&own]).number(&own, &mut chapter.images);
+        chapter.parts.push(Part::Picture {
             alt: String::new(),
-        }]
-    } else {
-        let document = xml::parse(&bytes);
-        let (mut flows, cut) = chapter::flows(&document.root, wanted);
-        if cut {
-            chapter.note = Some(LONG_CHAPTER.into());
-        } else if !document.whole {
-            chapter.note = Some(BROKEN_CHAPTER.into());
-        }
-        for flow in &mut flows {
-            if let Flow::Picture { href, .. } = flow {
-                *href = href.take().and_then(|href| resolved(path, &href)).map(|(file, _)| file);
-            }
-        }
-        flows
-    };
-    let pictures: HashSet<String> = (flows.iter())
-        .filter_map(|flow| match flow {
-            Flow::Picture { href, .. } => href.clone(),
-            _ => None,
+            image,
+        });
+        return chapter;
+    }
+    let document = xml::parse(&bytes);
+    let mut letters: HashMap<String, bool> = HashMap::new();
+    let (flows, cut) = chapter::flows(&document.root, wanted, &mut |href| {
+        *letters.entry(href.to_owned()).or_insert_with(|| {
+            files
+                .picture(path, href)
+                .is_some_and(|bytes| picture::is_letter(&bytes))
+        })
+    });
+    let sources: Vec<Option<Source>> = (flows.iter())
+        .map(|flow| match flow {
+            Flow::Picture { href, .. } => files.source(path, href.as_deref()?),
+            Flow::Drawing { svg, .. } => Some(Source::Drawing(svg.clone())),
+            Flow::Block(_) | Flow::Anchor(_) => None,
         })
         .collect();
-    let mut album = Album {
-        files,
-        side: picture::longest_side(pictures.len()),
-        started: Instant::now(),
-        room: MAX_PICTURES,
-        numbers: HashMap::new(),
-    };
-    for flow in flows {
+    let unique: HashSet<&Source> = sources.iter().flatten().collect();
+    let mut album = Album::new(files, path, &unique.into_iter().collect::<Vec<_>>());
+    for (flow, source) in flows.into_iter().zip(&sources) {
         match flow {
-            Flow::Block(block) => chapter.parts.push(Part::Text(block)),
+            Flow::Block(block) => {
+                let mut parts = chapter::parted(block).into_iter();
+                chapter.parts.extend(parts.next().map(Part::Text));
+                chapter.parts.extend(parts.map(Part::Rest));
+            }
             Flow::Anchor(name) => chapter.anchors.push((name, chapter.parts.len())),
-            Flow::Picture { href, alt } => {
-                let image = href.and_then(|href| album.number(href, &mut chapter.images));
+            Flow::Picture { alt, .. } | Flow::Drawing { alt, .. } => {
+                let image = (source.as_ref()).and_then(|source| album.number(source, &mut chapter.images));
                 chapter.parts.push(Part::Picture { alt, image });
             }
         }
     }
+    chapter.note = if cut {
+        Some(LONG_CHAPTER.into())
+    } else if document.whole {
+        None
+    } else if chapter.parts.is_empty() {
+        Some(NO_CHAPTER.into())
+    } else {
+        Some(BROKEN_CHAPTER.into())
+    };
     chapter
 }
 
 /// The pictures of a chapter, as they are read.
 struct Album<'a> {
     files: &'a mut Files,
+    /// The file of the chapter, which what its drawings lead to is said from.
+    page: &'a str,
     /// The longest side of each.
     side: u32,
     started: Instant,
     /// How much more they may take in the answer.
     room: usize,
-    /// Which of the chapter's images each file is.
-    numbers: HashMap<String, Option<usize>>,
+    /// Which of the chapter's images each is.
+    numbers: HashMap<Source, Option<usize>>,
 }
 
-impl Album<'_> {
-    /// Which of `images` the picture in the file at `path` is, which it is added to when it is not one yet.
-    fn number(&mut self, path: String, images: &mut Vec<Image>) -> Option<usize> {
-        if let Some(number) = self.numbers.get(&path) {
+impl<'a> Album<'a> {
+    /// The pictures `sources`, each once, of the chapter in the file `page`.
+    fn new(files: &'a mut Files, page: &'a str, sources: &[&Source]) -> Self {
+        let started = Instant::now();
+        let mut size = |source: &Source| {
+            let is_file = !matches!(source, Source::Drawing(_));
+            (is_file && started.elapsed() < PICTURES_WITHIN / 2)
+                .then(|| picture::size(&files.written(source)?))
+                .flatten()
+        };
+        let sizes: Vec<Option<(u32, u32)>> = if sources.len() <= picture::ALWAYS_IN_FULL {
+            Vec::new()
+        } else {
+            sources.iter().map(|source| size(source)).collect()
+        };
+        Self {
+            files,
+            page,
+            side: picture::longest_side(&sizes),
+            started,
+            room: MAX_PICTURES,
+            numbers: HashMap::new(),
+        }
+    }
+
+    /// Which of `images` the picture `source` is, which it is added to when it is not one yet.
+    fn number(&mut self, source: &Source, images: &mut Vec<Image>) -> Option<usize> {
+        if let Some(number) = self.numbers.get(source) {
             return *number;
         }
         let image = (self.started.elapsed() < PICTURES_WITHIN)
-            .then(|| self.files.read(&path))
+            .then(|| self.drawable(source))
             .flatten()
             .and_then(|bytes| picture::read(&bytes, self.side))
             .filter(|image| image.data.len() <= self.room);
@@ -485,7 +582,21 @@ impl Album<'_> {
             images.push(image);
             images.len() - 1
         });
-        self.numbers.insert(path, number);
+        self.numbers.insert(source.clone(), number);
         number
+    }
+
+    /// What `source` is, an SVG with its own pictures in it.
+    fn drawable(&mut self, source: &Source) -> Option<Vec<u8>> {
+        let bytes = self.files.written(source)?;
+        if picture::is_picture(&bytes) {
+            return Some(bytes);
+        }
+        let from: &str = match source {
+            Source::File(path) => path,
+            Source::Data(_) | Source::Drawing(_) => self.page,
+        };
+        let svg = drawing::alone(&xml::decoded(&bytes), &mut |href| self.files.picture(from, href));
+        Some(svg.into_bytes())
     }
 }

@@ -43,6 +43,9 @@ web-time = "1.1"
 # flate2, sha2, tar and zip check and unpack the app's own updates (src/self_update.rs), as Gasho.Installer does: flate2 and
 # sha2 at the versions gpui 0.3.0 already brings in Cargo.lock.
 flate2 = "1.1"
+# In Gasho Canary, the pages of a book in the Viewer that are in no Unicode (src/ui/file_viewer/epub/xml.rs): the version
+# wasmtime already brings in Cargo.lock.
+encoding_rs = { version = "0.8", optional = true }
 # The app parts' stores take what is asked of them and answer over channels, and wait on both at once
 # (src/app_part.rs): the version gpui 0.3.0 already brings in Cargo.lock. Gasho Canary's alone, as the app parts.
 futures = { version = "0.3", optional = true }
@@ -132,7 +135,7 @@ default = ["just-chat"]
 just-chat = ["dep:gasho-gpui-just-chat"]
 # Gasho Canary (docs/canary.md): its own name, ids, icon and settings, and the trial features. Without it, Gasho.
 # wasm-plugins' app parts run with gasho-wasm-host (wasmtime), which Gasho is built without.
-canary = ["dep:gasho-wasm-host", "dep:futures", "dep:tokio", "dep:image", "dep:quick-xml"]
+canary = ["dep:gasho-wasm-host", "dep:encoding_rs", "dep:futures", "dep:tokio", "dep:image", "dep:quick-xml"]
 
 [dependencies.gasho-gpui-just-chat]
 path = "plugins/just-chat"

@@ -2091,6 +2091,7 @@ dependencies = [
  "async-channel",
  "egpui",
  "embed-resource",
+ "encoding_rs",
  "flate2",
  "futures",
  "gasho-gpui-just-chat",

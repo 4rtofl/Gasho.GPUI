@@ -22,12 +22,41 @@ const MAX_DECODED: u64 = 256 * 1024 * 1024;
 const MAX_SIDE: u32 = 1600;
 /// The most pixels of a chapter's pictures together, which take four bytes each once they are drawn.
 const MAX_PIXELS: f64 = 48_000_000.;
+/// So many pictures are sent in full, however large they are.
+pub(super) const ALWAYS_IN_FULL: usize = (MAX_PIXELS / (MAX_SIDE * MAX_SIDE) as f64) as usize;
+/// How high a picture is that may stand for a letter of the text it is in, in pixels.
+const LETTER: u32 = 40;
 const JPEG_QUALITY: u8 = 90;
 
-/// The longest side of each of the `count` pictures of a chapter.
-pub(super) fn longest_side(count: usize) -> u32 {
-    let share = (MAX_PIXELS / count.max(1) as f64).sqrt() as u32;
-    share.min(MAX_SIDE)
+/// The longest side that the pictures of a chapter, which are of `sizes`, are sent with, for all of them to fit: the small
+/// ones among them leave their room to the large ones. None is a picture whose size is not known.
+pub(super) fn longest_side(sizes: &[Option<(u32, u32)>]) -> u32 {
+    const STEP: u32 = 50;
+    let pixels = |side: u32| -> f64 {
+        (sizes.iter())
+            .map(|size| {
+                let (width, height) = size.unwrap_or((MAX_SIDE, MAX_SIDE));
+                let scale = (f64::from(side) / f64::from(width.max(height).max(1))).min(1.);
+                f64::from(width) * f64::from(height) * scale * scale
+            })
+            .sum()
+    };
+    (1..=MAX_SIDE / STEP)
+        .rev()
+        .map(|steps| steps * STEP)
+        .find(|side| pixels(*side) <= MAX_PIXELS)
+        .unwrap_or(STEP)
+}
+
+/// How wide and high the picture `bytes` is, told from its start.
+pub(super) fn size(bytes: &[u8]) -> Option<(u32, u32)> {
+    let reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?;
+    reader.into_dimensions().ok()
+}
+
+/// Whether the picture `bytes` is as small as a letter.
+pub(super) fn is_letter(bytes: &[u8]) -> bool {
+    size(bytes).is_some_and(|(width, height)| height <= LETTER && width <= 2 * LETTER)
 }
 
 /// Whether `bytes` are a picture's, and not a page's.
@@ -35,7 +64,8 @@ pub(super) fn is_picture(bytes: &[u8]) -> bool {
     image::guess_format(bytes).is_ok()
 }
 
-/// The picture `bytes`, its longest side `side` at most. None when it cannot be read, or is too large to be.
+/// The picture `bytes`, or the SVG, which leads to no file (`drawing.rs`), its longest side `side` at most. None when it
+/// cannot be read, or is too large to be.
 pub(super) fn read(bytes: &[u8], side: u32) -> Option<Image> {
     let (picture, photo, scale) = if is_picture(bytes) {
         let (picture, photo) = decoded(bytes)?;
