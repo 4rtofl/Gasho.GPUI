@@ -576,6 +576,22 @@ fn the_first_frame_of_a_gif_is_a_gif_of_its_own() {
     // Cut short, or with nothing drawn.
     assert_eq!(first_gif_frame(&one[..one.len() - 4]), None);
     assert_eq!(first_gif_frame(&[&head[..], b"\x3b"].concat()), None);
+    // The decoder gives the same error for ever: a control of 3 bytes, an extension of no known label, and codes of 0
+    // and of 12 bits.
+    let short_control = b"\x21\xf9\x03\x00\x0a\x00\x00";
+    let unknown = b"\x21\xce\x01\x00\x00";
+    for extension in [&short_control[..], unknown] {
+        assert_eq!(first_gif_frame(&[&head[..], extension, image, b"\x3b"].concat()), None);
+    }
+    for bits in [0, 12] {
+        let mut image = image.to_vec();
+        image[10] = bits;
+        assert_eq!(
+            first_gif_frame(&[&head[..], &image[..], b"\x3b"].concat()),
+            None,
+            "{bits}"
+        );
+    }
 }
 
 // All the frames of an animation are decoded at once.

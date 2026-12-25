@@ -2573,6 +2573,87 @@ mod window {
         assert_eq!(all(cx), whole);
     }
 
+    // All of a long one is not laid out at each frame for that, as it is scrolled.
+    #[test]
+    fn all_of_a_long_notebook_is_picked_and_only_what_is_near_the_view_drawn() {
+        let hub = hub(&[("a.ipynb", "{}")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = notebook_open(&mut app, &hub, || {
+            let cells: Vec<_> = (1..=200).map(|n| markdown(&format!("word{n}"))).collect();
+            reads(notebook::read, &cells_of(&cells))
+        });
+        cx.simulate_keystrokes("ctrl-a");
+        redraw(&root, cx);
+        let all: Vec<_> = (1..=200).map(|n| format!("word{n}")).collect();
+        for by in [0., -300.] {
+            wheel(&root, cx, "file-viewer-stage", by);
+            assert_eq!(cell(cx, 100, "markdown"), None, "{by}");
+            let picked = copied(cx).expect("a text");
+            assert!(
+                picked.split_whitespace().eq(all.iter().map(String::as_str)),
+                "{picked:?}"
+            );
+        }
+        let first = cx.debug_bounds("notebook").expect("the notebook is drawn").origin;
+        cx.simulate_click(first + point(px(70.), px(100.)), Modifiers::none());
+        assert_eq!(copied(cx).as_deref(), Some(""));
+    }
+
+    // As the text of a Markdown: the keys go on to the message box, or to the editor, and what is picked there is copied.
+    #[test]
+    fn what_was_picked_of_a_notebook_is_let_go_of_as_the_person_types_or_edits_it() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        read_in_panel(&root, cx, "a.ipynb", &words());
+        for edits in [false, true] {
+            let [_, (at, word), _] = first_words(cx);
+            press(&root, cx, at, 2);
+            assert_eq!(copied(cx).as_deref(), Some(word));
+            root.update(cx, |root, cx| {
+                if edits {
+                    root.edit_panel_file(cx);
+                } else {
+                    root.back_in_box(cx);
+                }
+            });
+            redraw(&root, cx);
+            assert_eq!(copied(cx).as_deref(), Some(""), "edits: {edits}");
+        }
+    }
+
+    // A code wider than its box gives its scrollbar room only once it was drawn: it is higher than it was known to be.
+    #[test]
+    fn a_long_notebook_goes_all_the_way_to_its_end_and_a_page_back() {
+        let hub = hub(&[("a.ipynb", "{}")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = notebook_open(&mut app, &hub, || {
+            let wide = "a_long_name = 1; ".repeat(30);
+            let cells: Vec<_> = (1..=60)
+                .map(|n| json!({"cell_type": "code", "execution_count": n, "source": wide, "outputs": []}))
+                .collect();
+            reads(notebook::read, &cells_of(&cells))
+        });
+        press_and_let_go(&root, cx, "end");
+        settle(&root, cx);
+        let end = cell(cx, 60, "code").expect("it is drawn");
+        wheel(&root, cx, "file-viewer-stage", -1000.);
+        assert_eq!(cell(cx, 60, "code"), Some(end), "there is no more of it");
+        let view = cx.debug_bounds("notebook").expect("the notebook is drawn");
+        // A press on the scrollbar over its thumb.
+        cx.simulate_click(point(view.right() - px(3.), view.top() + px(20.)), Modifiers::none());
+        for _ in 0..20 {
+            cx.executor().advance_clock(Duration::from_millis(20));
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+            cx.run_until_parked();
+        }
+        let page = cell(cx, 60, "code").expect("it is near").top() - end.top();
+        assert!(
+            page > view.size.height * 0.85 && page < view.size.height * 0.9,
+            "{page:?} of {view:?}"
+        );
+    }
+
     // The Viewer gives the keys to its 「閉じる」 as it opens: Space and Enter closed it after the text was pressed.
     #[test]
     fn a_notebook_is_scrolled_by_the_keys_and_stays_open_once_it_is_pressed() {
@@ -2786,23 +2867,24 @@ mod window {
             code(None, "", output)
         };
         let small = base64_encode(&bmp(80, 40));
-        // Attached to a cell, it is in base64 whatever it is.
+        // Attached to a cell, it is in base64 whatever it is, which may be wrapped.
         let svg =
             br#"<svg xmlns="http://www.w3.org/2000/svg" width="90" height="60"><rect width="9" height="9"/></svg>"#;
+        let mut svg = base64_encode(svg);
+        svg.insert(76, '\n');
         let attached = json!({
             "cell_type": "markdown", "metadata": {}, "source": "![a](attachment:a.svg)",
-            "attachments": {"a.svg": {"image/svg+xml": base64_encode(svg)}},
+            "attachments": {"a.svg": {"image/svg+xml": svg}},
         });
-        // All of its frames are decoded at once, each 16,000px square whatever is drawn in it.
-        let frame = b"\x2c\0\0\0\0\x01\0\x01\0\x80\0\0\0\xff\xff\xff\x02\x02\x4c\x01\0";
-        let gif = [&b"GIF89a\x80\x3e\x80\x3e\0\0\0"[..], frame, frame, b"\x3b"].concat();
+        // All of its two frames are decoded at once, each 16,000px square whatever is drawn in it.
+        let webp = b"RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0\x02\0\0\0\x7f\x3e\0\x7f\x3e\0ANMF\0\0\0\0ANMF\0\0\0\0";
         let cells = cells_of(&[
             picture("image/png", &small, json!({})),
             picture("image/bmp", &small, json!({"width": 100})),
             picture("image/bmp", &base64_encode(&bmp(20_000, 1)), json!({})),
             picture("image/png", "AAAA", json!({})),
             attached,
-            picture("image/gif", &base64_encode(&gif), json!({})),
+            picture("image/webp", &base64_encode(webp), json!({})),
         ]);
         read_in_panel(&root, cx, "a.ipynb", &cells);
         for (part, height) in [

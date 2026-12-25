@@ -1241,6 +1241,10 @@ fn drawn_color(color: Color) -> Rgba {
 
 #[cfg(test)]
 mod tests {
+    use gasho_gpui::attachment::base64_encode;
+    use serde_json::json;
+
+    use super::super::formats::Contents;
     use super::*;
 
     #[test]
@@ -1251,6 +1255,42 @@ mod tests {
         assert_eq!(parts_between(&heights, 29., 61.), 1..4);
         assert_eq!(parts_between(&heights, 90., 500.), 3..4);
         assert_eq!(parts_between(&[], 0., 100.), 0..0);
+    }
+
+    /// What the picture of `data` is decoded into: how many frames, and how large it is drawn.
+    fn decoded(mime: &str, data: &str) -> Result<(usize, (f32, f32)), &'static str> {
+        let output = json!({"output_type": "display_data", "data": {(mime): data}});
+        let cell = json!({"cell_type": "code", "source": "", "outputs": [output]});
+        let read = super::super::notebook::read(json!({"cells": [cell]}).to_string().into());
+        let Contents::Notebook(notebook) = read else {
+            panic!("{read:?}");
+        };
+        let mut parts = parts(notebook);
+        let shown = parts.iter_mut().find_map(Part::picture).expect("a picture");
+        let (image, size) = decode(&shown.picture, SvgRenderer::new(Arc::new(())))?;
+        Ok((image.frame_count(), size))
+    }
+
+    // Each frame would take the memory of the whole picture, and gpui goes on for ever at the end of a file cut short.
+    #[test]
+    fn only_the_frame_drawn_of_a_gif_is_decoded() {
+        let frame = b"\x2c\0\0\0\0\x01\0\x01\0\x80\0\0\0\xff\xff\xff\x02\x02\x4c\x01\0";
+        let gif = [&b"GIF89a\x01\0\x01\0\0\0\0"[..], frame, frame].concat();
+        assert_eq!(decoded("image/gif", &base64_encode(&gif)), Ok((1, (1., 1.))));
+    }
+
+    // gpui draws one no larger than 8,192px, at twice its size.
+    #[test]
+    fn a_long_svg_is_as_large_as_it_says() {
+        let svg = |height: u32| {
+            let size = format!(r#"width="600" height="{height}""#);
+            format!(r#"<svg xmlns="http://www.w3.org/2000/svg" {size}><rect width="9" height="9"/></svg>"#)
+        };
+        for height in [300, 10_000] {
+            let (_, (width, high)) = decoded("image/svg+xml", &svg(height)).expect("it is drawn");
+            assert!((width - 600.).abs() < 6., "{width} of {height}");
+            assert!((high / height as f32 - 1.).abs() < 0.01, "{high} of {height}");
+        }
     }
 
     // Condition 3.
