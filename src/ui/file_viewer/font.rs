@@ -7,6 +7,7 @@
 //! the same name as a font of the app would then be used for the app's own text.
 
 use std::collections::{HashMap, HashSet};
+use std::mem;
 use std::ops::Range;
 
 use harfrust::{Direction, Script, ShapeOptions, Shaper, ShaperData, UnicodeBuffer, script};
@@ -556,6 +557,8 @@ impl Setter<'_> {
             }
             // The glyphs of one character with the marks on it, or of more that are drawn as one, are of one cluster.
             let mut clusters = order.chunk_by(|&a, &b| infos[a].cluster == infos[b].cluster).peekable();
+            // Fonts for code draw signs such as `==` as one: the first are of no shape, the last is drawn over them.
+            let mut goes_on = false;
             while let Some(cluster) = clusters.next() {
                 let start = infos[cluster[0]].cluster as usize;
                 let end = clusters
@@ -563,9 +566,11 @@ impl Setter<'_> {
                     .map_or(run.text.end, |next| infos[next[0]].cluster as usize);
                 let of = text.get(start..end).unwrap_or_default();
                 let ids: Vec<GlyphId> = cluster.iter().map(|&i| GlyphId::new(infos[i].glyph_id)).collect();
+                let outlines = self.character(of, &ids)?;
+                let is_parted = !mem::replace(&mut goes_on, self.is_unseen(of, &outlines, &ids));
                 // One character can be set as two glyphs, both of which the font then lacks.
                 let mut lacked = 0..of.chars().count();
-                for (at, (&i, outline)) in cluster.iter().zip(self.character(of, &ids)?).enumerate() {
+                for (at, (&i, outline)) in cluster.iter().zip(outlines).enumerate() {
                     if outline.is_none() && lacked.next().is_none() {
                         continue;
                     }
@@ -580,7 +585,7 @@ impl Setter<'_> {
                         x: position.x_offset,
                         y: position.y_offset,
                         level: run.level.number(),
-                        wrap: if at > 0 {
+                        wrap: if at > 0 || !is_parted {
                             Wrap::Never
                         } else if breaks.contains(&start) {
                             Wrap::Free
@@ -609,17 +614,19 @@ impl Setter<'_> {
                 Some(self.outline(glyph.to_u32())?)
             });
         }
-        // Some fonts have those they lack as glyphs of no shape. A sign that is drawn with the next, as in the fonts for
-        // code, can be one too, and has a shape by itself. A character with its marks on can have none where it has.
-        let is_empty = |outline: &Option<usize>| outline.is_some_and(|at| self.outlines[at].is_empty());
-        let mut chars = text.chars();
-        if outlines.iter().all(is_empty)
-            && !glyphs.iter().any(|&glyph| self.shows(glyph))
-            && (chars.next()).is_some_and(|c| !is_blank(c) && (chars.next().is_some() || !self.has(c)))
-        {
+        // Some fonts have those they lack as glyphs of no shape. A sign that is drawn with the next can be one too, and
+        // has a shape by itself. A character with its marks on can have none where it has.
+        if self.is_unseen(text, &outlines, glyphs) && (text.chars().count() > 1 || !text.chars().any(|c| self.has(c))) {
             outlines[0] = None;
         }
         Ok(outlines)
+    }
+
+    /// Whether `glyphs`, whose outlines are `outlines`, show nothing of `text`, which is not of spaces and the like.
+    fn is_unseen(&self, text: &str, outlines: &[Option<usize>], glyphs: &[GlyphId]) -> bool {
+        text.chars().next().is_some_and(|c| !is_blank(c))
+            && (outlines.iter()).all(|outline| outline.is_some_and(|at| self.outlines[at].is_empty()))
+            && !glyphs.iter().any(|&glyph| self.shows(glyph))
     }
 
     /// Where in `outlines` the outline of `glyph` is.
