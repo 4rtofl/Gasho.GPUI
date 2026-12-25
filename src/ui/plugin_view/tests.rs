@@ -41,6 +41,8 @@ mod heads;
 mod here;
 /// The views drawn by an app part (4rtofl/Gasho.GPUI#853).
 mod in_app;
+/// The keys of the buttons, beside a conversation (4rtofl/Gasho.GPUI#853).
+mod keys;
 /// How a view goes on while it shows (4rtofl/Gasho.GPUI#861).
 mod life;
 /// The sidebar's sessions in a plugin's categories (4rtofl/Gasho.GPUI#845).

@@ -33,7 +33,7 @@ fn quiet(sent: &impl Fn() -> Option<Value>) {
     }
 }
 
-fn open_panel(root: &Entity<Root>, n: &str, cx: &mut VisualTestContext) {
+pub(super) fn open_panel(root: &Entity<Root>, n: &str, cx: &mut VisualTestContext) {
     root.update(cx, |root, cx| {
         root.open_panel(
             super::super::super::SidePanel::Plugin(plugin_at("panel", &[("n", n)])),
