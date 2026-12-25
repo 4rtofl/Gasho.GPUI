@@ -5,6 +5,7 @@
 //! A font in the Viewer: what it says of itself, a field to type a text in, and the text, or the characters it is shown
 //! with at first, in the font at several sizes. The characters are drawn as shapes, from the outlines `font.rs` reads.
 
+use std::mem;
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -15,6 +16,7 @@ use gpui::{
     Render, ScrollHandle, SharedString, Style, Subscription, Task, Window, div, point, prelude::*, px, relative, size,
 };
 
+use super::super::focus_ring::focus_visible;
 use super::super::input::{InputEvent, TextInput};
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::tab_stops::reveal;
@@ -61,10 +63,12 @@ pub(super) struct FontPane {
     text: String,
     reading: Option<Task<()>>,
     scroll: ScrollHandle,
-    /// Where the field was drawn last; how tall it had been drawn before, and whether it had the keys then.
+    /// Where the field was drawn last, and whether it had the keys then.
     field_at: ScrollHandle,
-    field_height: Pixels,
     typing: bool,
+    /// Whether its text was edited since the pane was drawn, and since it was brought into view.
+    edited: bool,
+    follows: bool,
 }
 
 impl FontPane {
@@ -77,8 +81,13 @@ impl FontPane {
         cx: &mut Context<Self>,
     ) -> Self {
         let typed = cx.subscribe(&field, |this, _, event, cx| {
+            if !matches!(event, InputEvent::Edited) {
+                return;
+            }
+            this.edited = true;
+            cx.notify();
             // One text is read at a time: what is typed meanwhile, once that is done.
-            if matches!(event, InputEvent::Edited) && this.reading.is_none() {
+            if this.reading.is_none() {
                 this.read(cx);
             }
         });
@@ -100,8 +109,9 @@ impl FontPane {
             reading: None,
             scroll: ScrollHandle::new(),
             field_at: ScrollHandle::new(),
-            field_height: px(0.),
             typing: false,
+            edited: false,
+            follows: false,
         }
     }
 
@@ -202,13 +212,19 @@ impl FontPane {
 
 impl Render for FontPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let typing = self.field.read(cx).focus_handle(cx).is_focused(window);
-        let field = self.field_at.bounds();
-        // It grows by a row as a long text is typed.
-        if typing && (!self.typing || field.size.height > self.field_height) {
-            reveal(field, [&self.scroll]);
+        let focus = self.field.read(cx).focus_handle(cx);
+        let typing = focus.is_focused(window);
+        // What is pressed stays under the pointer, which may go on to pick more of it.
+        let reached = typing && !self.typing && focus_visible(&focus, window, cx);
+        if mem::take(&mut self.follows) || reached {
+            reveal(self.field_at.bounds(), [&self.scroll]);
         }
-        (self.typing, self.field_height) = (typing, field.size.height);
+        self.typing = typing;
+        // The field grows by a row as a long text is typed, which is known once it is drawn.
+        if mem::take(&mut self.edited) {
+            self.follows = true;
+            cx.on_next_frame(window, |_, _, cx| cx.notify());
+        }
         div()
             .debug_selector(|| "font-pane".into())
             .flex_1()

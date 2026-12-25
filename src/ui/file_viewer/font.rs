@@ -71,13 +71,16 @@ const KINDS: [Kind; 4] = [
     Kind {
         name: "漢字",
         sample: &["春夏秋冬東西南北永国愛書体鷹鬱"],
-        // Not U+F900 on, which other fonts have icons at.
-        holds: |c| matches!(c, '々' | '〇' | '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{20000}'..='\u{3FFFF}'),
+        // Not U+F900 on, which other fonts have icons at, nor 々 and 〇, which fonts of kana alone have.
+        holds: |c| matches!(c, '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{20000}'..='\u{3FFFF}'),
     },
 ];
 /// How many characters of a kind a font shows that has few of its sample.
 const OF_KIND: usize = 30;
-/// How many others a font shows that has no letters, or that is one of icons.
+/// Fewer characters of a kind than these are not what the font is for: a part of one split for the web has an A of its
+/// own beside those of another script.
+const FEW: usize = 10;
+/// How many others a font shows that has few letters of every kind, or that is one of icons.
 const OTHERS: usize = 60;
 /// How many characters of a font are looked at for either: it can have every one there is, all of no shape.
 const LOOKED_AT: usize = 5_000;
@@ -284,6 +287,7 @@ fn specimen(font: &FontRef<'_>, names: &[Option<String>], typed: &str) -> Result
                 break;
             }
         }
+        let mut has_few = true;
         for kind in &KINDS {
             let sample = || kind.sample.iter().flat_map(|text| text.chars());
             let has = sample().filter(|&c| setter.has(c)).count();
@@ -292,6 +296,7 @@ fn specimen(font: &FontRef<'_>, names: &[Option<String>], typed: &str) -> Result
             } else {
                 String::new()
             };
+            has_few &= kind.name == DIGITS || has.max(of_kind.chars().count()) < FEW;
             if !of_kind.is_empty() {
                 lines.push(setter.line(&of_kind)?);
             } else if has > 0 {
@@ -305,7 +310,7 @@ fn specimen(font: &FontRef<'_>, names: &[Option<String>], typed: &str) -> Result
         let icons = (setter.charmap.mappings()).filter(|&(code, _)| is_private(code));
         let others = if icons.count() * 2 > setter.charmap.mappings().count() {
             [setter.some(OTHERS, |c| is_private(c.into())), String::new()]
-        } else if (KINDS.iter()).all(|kind| kind.name == DIGITS || absent.iter().any(|absent| absent == kind.name)) {
+        } else if has_few {
             // Those that go on another character are drawn over each other without one.
             let is_other = |c: char| {
                 !(c.is_control()
