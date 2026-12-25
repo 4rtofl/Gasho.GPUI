@@ -4,7 +4,8 @@
 
 //! A number, or a text, as Excel in Japanese shows it by its cell's format: `yyyy"年"m"月"d"日"`, `0.0%`, `"¥"#,##0`,
 //! `@"様"`. The colors a format asks for are not kept: where one alone tells a negative number (`0;[Red]0`), it has its
-//! minus. A fraction (`# ?/?`) is shown as a number is without a format.
+//! minus. A fraction (`# ?/?`) is shown as a number is without a format, and digits in another script (`[DBNum1]0`) as
+//! those of any number.
 
 /// The code of the format a file names by its number alone, as Excel in Japanese shows it.
 pub(super) fn built_in(id: u32) -> &'static str {

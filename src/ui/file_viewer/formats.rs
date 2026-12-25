@@ -84,7 +84,7 @@ impl Format {
 }
 
 /// A text as gasho-daemon tells one for the file panel: UTF-8, with no NUL.
-fn text(bytes: Vec<u8>) -> Contents {
+pub(super) fn text(bytes: Vec<u8>) -> Contents {
     match String::from_utf8(bytes) {
         Ok(text) if !text.contains('\0') => Contents::Text(text),
         _ => Contents::Unknown,

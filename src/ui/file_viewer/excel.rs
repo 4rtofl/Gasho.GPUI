@@ -15,15 +15,25 @@ use std::collections::{BTreeMap, HashSet};
 use std::io::{Cursor, Read as _};
 
 use calamine::{
-    DataRef, DataType, Dimensions, Reader, SheetType, SheetVisible, Xls, XlsError, XlsOptions, Xlsx, XlsxError,
+    CellErrorType, DataRef, DataType, Dimensions, Reader, SheetType, SheetVisible, Xls, XlsError, XlsOptions, Xlsx,
+    XlsxError,
 };
 
 use self::number_format::{NumberFormat, built_in, serial};
-use super::formats::Contents;
+use super::formats::{Contents, text};
 use super::table::{Merged, Table, TableBuilder};
 
 const LOCKED: &str = "パスワードなどで保護されているので、開けません。";
 const BROKEN: &str = "ファイルを開けませんでした。壊れているか、Excel のファイルではありません。";
+const TOO_WIDE: &str =
+    "使っているセルの範囲が広すぎるので、表示できません。「別のアプリで開く」で、Excel などで開いてください。";
+
+/// The most cells of an xls, with those that are empty between others and those of its formulas. calamine makes them all
+/// as it opens the file, of 32 bytes each, and those of the sheet asked for once more: within the 1 GiB the process that
+/// reads a file may hold (`reader.rs`).
+const MAX_XLS_CELLS: usize = 12_000_000;
+/// The largest text shown, as where a file is called one (`formats.rs`).
+const MAX_TEXT: usize = 1024 * 1024;
 
 /// The numbers old files have for the encoding of their texts, where Excel in Japanese wrote them.
 const SHIFT_JIS: u16 = 932;
@@ -46,6 +56,11 @@ pub(super) fn read(bytes: Vec<u8>, sheet: usize) -> Contents {
     };
     match read {
         Ok((names, table)) => Contents::Sheet { names, table },
+        // A page or a text that is called an xls, for Excel to open it.
+        Err(BROKEN) if bytes.len() <= MAX_TEXT => match text(bytes) {
+            Contents::Unknown => Contents::Refused(BROKEN.into()),
+            text => text,
+        },
         Err(why) => Contents::Refused(why.into()),
     }
 }
@@ -80,13 +95,17 @@ fn shown_value(value: &impl DataType, format: &NumberFormat, from_1904: bool) ->
     let text = if let Some(value) = value.get_bool() {
         format.show_text(if value { "TRUE" } else { "FALSE" })
     } else if let Some(error) = value.get_error() {
-        error.to_string()
+        match error {
+            // calamine has another name for it.
+            CellErrorType::GettingData => "#GETTING_DATA".into(),
+            error => error.to_string(),
+        }
     } else if let Some(date) = value.get_datetime_iso() {
         date.replace('T', " ")
     } else {
         value
             .get_string()
-            .map(|text| format.show_text(text))
+            .map(|text| format.show_text(&text.replace("\r\n", "\n")))
             .unwrap_or_default()
     };
     (text, false)
@@ -111,6 +130,13 @@ fn read_xlsx(bytes: &[u8], sheet: usize) -> Result<Sheet, &'static str> {
     let (_, name) = sheets.get(sheet).ok_or(BROKEN)?;
     let from_1904 = book.has_1904_epoch();
     let mut table = TableBuilder::new(merged(book.merge_cells_by_sheet_name(name).map_err(why)?));
+    // What writes the file and does not calculate leaves the results out, as openpyxl, or saves 0 for them, as
+    // XlsxWriter, and asks Excel to work them out as it opens the file. EPPlus asks it also where it has calculated.
+    let asks = elements(&part(bytes, "xl/workbook.xml"), "calcPr ")
+        .filter_map(|element| attribute(element, "fullCalcOnLoad="))
+        .any(|asked| asked == "1" || asked == "true");
+    // An error comes again below.
+    let calculated = !asks || has_result(&mut book, name).unwrap_or(true);
     let mut cells = match book.worksheet_cells_reader(name) {
         Ok(cells) => cells,
         // A sheet that is a chart.
@@ -127,11 +153,6 @@ fn read_xlsx(bytes: &[u8], sheet: usize) -> Result<Sheet, &'static str> {
         })
         .collect();
     let unformatted = NumberFormat::new("General");
-    // What writes the file and does not calculate leaves the results out, as openpyxl, or saves 0 for them, as
-    // XlsxWriter, and asks Excel to work them out as it opens the file.
-    let calculated = !elements(&part(bytes, "xl/workbook.xml"), "calcPr ")
-        .filter_map(|element| attribute(element, "fullCalcOnLoad="))
-        .any(|asked| asked == "1" || asked == "true");
     let no_result = |value: &DataRef| value.is_empty() || (!calculated && number(value) == Some(0.));
     // There are cells without a result, if they are of formulas.
     let mut missing = false;
@@ -172,6 +193,19 @@ fn read_xlsx(bytes: &[u8], sheet: usize) -> Result<Sheet, &'static str> {
         table.fill(at, &formulas);
     }
     Ok((names(sheets), table.done()))
+}
+
+/// Whether a formula of the sheet `name` has a result that is not 0 nor a text without letters.
+fn has_result(book: &mut Xlsx<Cursor<&[u8]>>, name: &str) -> Result<bool, XlsxError> {
+    let mut cells = book.worksheet_cells_reader(name)?;
+    while let Some(cell) = cells.next_cell_with_formula()? {
+        let value = &cell.value;
+        let nothing = value.is_empty() || number(value) == Some(0.) || value.get_string() == Some("");
+        if cell.formula.is_some() && !nothing {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The numbers of the formats of an xlsx which write the first year of an era as 元年. Excel says it in an attribute
@@ -234,6 +268,7 @@ fn code(format: &calamine::NumberFormat) -> &str {
 fn read_xls(bytes: &[u8], sheet: usize) -> Result<Sheet, &'static str> {
     let why = |error: XlsError| match error {
         XlsError::Password => LOCKED,
+        XlsError::CellLimitExceeded { .. } => TOO_WIDE,
         _ => BROKEN,
     };
     let stream = xls::stream(bytes);
@@ -243,6 +278,7 @@ fn read_xls(bytes: &[u8], sheet: usize) -> Result<Sheet, &'static str> {
     }
     let mut code_page = xls::code_page(&stream).unwrap_or(SHIFT_JIS);
     let mut options = XlsOptions::default();
+    options.max_cells = MAX_XLS_CELLS;
     if code_page == SHIFT_JIS_OF_A_MAC {
         // calamine reads no file that says this one.
         code_page = SHIFT_JIS;
