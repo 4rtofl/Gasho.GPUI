@@ -116,11 +116,11 @@ impl Kept {
     }
 
     /// The scroller kept by `key`, which follows its end, was laid out: whether it grew under its end, and is to be drawn
-    /// again at the new one.
+    /// again at the new one. One on its way back to where it was left does not.
     fn keeps_end(&self, key: &str, scroll: &ScrollHandle) -> bool {
         let max = scroll.max_offset().y;
         let was = self.ends.borrow_mut().insert(key.to_owned(), max);
-        let grew = was.is_some_and(|was| max > was && near_end(was, scroll));
+        let grew = was.is_some_and(|was| max > was && near_end(was, scroll)) && !self.is_returning(key);
         if grew {
             scroll.scroll_to_bottom();
         }
@@ -151,7 +151,7 @@ fn least(tree: &Tree, id: NodeId) -> Pixels {
 }
 
 /// Whether `scroll`, which went to `max`, is near that.
-fn near_end(max: Pixels, scroll: &ScrollHandle) -> bool {
+pub(super) fn near_end(max: Pixels, scroll: &ScrollHandle) -> bool {
     max + scroll.offset().y <= px(NEAR_END)
 }
 

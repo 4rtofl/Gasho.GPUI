@@ -15,7 +15,9 @@ use std::sync::Arc;
 use gasho_gpui::markdown::{self, Block, Html};
 use gasho_gpui::plugin_tree::{NodeId, Part, Press, SessionRef, Tree};
 use gasho_gpui::unified_diff;
-use gpui::{App, Entity, FocusHandle, Focusable, Pixels, RenderImage, ScrollHandle, Subscription, Task, Window};
+use gpui::{
+    App, Entity, FocusHandle, Focusable, Pixels, RenderImage, ScrollHandle, Subscription, Task, Window, point, px,
+};
 use web_time::Instant;
 
 use super::super::MediaEntry;
@@ -25,7 +27,7 @@ use super::super::input::TextInput;
 use super::super::tab_stops::Stops;
 use super::super::terminal;
 use super::board::{Carried, Pulled};
-use super::layout::{Placed, WHOLE};
+use super::layout::{Placed, WHOLE, near_end};
 use super::long::Heights;
 use super::talk::Talk;
 use super::windows::Pick;
@@ -33,6 +35,38 @@ use super::{Act, OnAct, field_stop, markdown_key};
 
 /// The most scrollers whose places are kept once their nodes are gone.
 const MOST_SCROLLS: usize = 500;
+
+/// The most rows whose heights are kept once their nodes are gone.
+const MOST_ROWS: usize = 20_000;
+
+/// How many drawings, with nothing more on its way, a scroller that comes back waits to be as high as it was: what was
+/// read last, and what was measured with it, is laid out in the ones after it.
+const SETTLES: u8 = 3;
+
+/// A scroller that is shown again, until it is back where it was left. What is in it may be lower at first (a Markdown not
+/// read yet, an image on its way), and GPUI then has it scrolled no further than to the end of that.
+struct Returning {
+    /// The node it is of; none: it scrolls the whole view.
+    of: Option<String>,
+    scroll: ScrollHandle,
+    to: Pixels,
+    /// Where it was as it was drawn last.
+    at: Option<Pixels>,
+    /// How many times it was drawn since with nothing on its way.
+    settled: u8,
+}
+
+impl Returning {
+    /// Whether the person, or what has the keys, scrolled it since: else it is where it was, or at its end.
+    fn is_moved(&self) -> bool {
+        let now = self.scroll.offset().y;
+        self.at.is_some_and(|at| at != now) && now != -self.scroll.max_offset().y
+    }
+
+    fn goes_back(&self) {
+        self.scroll.set_offset(point(self.scroll.offset().x, self.to));
+    }
+}
 
 /// The list open in a view: a select's options, a menu's items.
 pub(in crate::ui) struct Open {
@@ -134,6 +168,8 @@ pub(in crate::ui) struct Kept {
     pub(in crate::ui) scroll: RefCell<ScrollHandle>,
     /// The scrollers in it: by their node, and which of the node's.
     scrolls: RefCell<HashMap<(String, usize), ScrollHandle>>,
+    /// Those that are shown again and are not back where they were left yet.
+    returning: RefCell<Vec<Returning>>,
     /// The columns of its boards that scroll their cards: by the board's node, and the column.
     columns: RefCell<HashMap<(String, String), ScrollHandle>>,
     /// How its place holds it, and how wide it was laid out last.
@@ -220,11 +256,24 @@ impl Kept {
         }
         self.pulled.borrow_mut().take_if(|pulled| !there(&pulled.board));
         self.follow_ends(tree);
-        self.splits.borrow_mut().retain(|key, _| there(key));
+        // What makes it as high as it was comes back with it.
+        if tree.revision < 2 || self.splits.borrow().len() > MOST_SCROLLS {
+            self.splits.borrow_mut().retain(|key, _| there(key));
+        }
+        let rows: usize = (self.heights.borrow().values())
+            .map(|heights| heights.borrow().count())
+            .sum();
+        if tree.revision < 2 || rows > MOST_ROWS {
+            self.heights.borrow_mut().retain(|key, _| there(key));
+        }
+        if rows > MOST_ROWS {
+            for heights in self.heights.borrow().values() {
+                heights.borrow_mut().retain(there);
+            }
+        }
         self.failures.borrow_mut().retain(|key, _| there(key));
         self.problems.borrow_mut().retain(|key, _| there(key));
         self.placings.borrow_mut().retain(|key, _| there(key));
-        self.heights.borrow_mut().retain(|key, _| there(key));
         self.markdowns.borrow_mut().retain(|(key, _), _| there(key));
         self.diffs.borrow_mut().retain(|key, _| there(key));
         self.widths.borrow_mut().clear();
@@ -283,6 +332,88 @@ impl Kept {
             shown
         });
         gone
+    }
+
+    /// `tree` takes the place of `before`: the scrollers that are shown again go back to where they were left, once what is
+    /// in them is as high as that.
+    pub(in crate::ui) fn return_scrolls(&self, before: Option<&Tree>, tree: &Tree) {
+        self.leave(|of| of.is_some_and(|key| tree.node_of(key).is_none()));
+        let returns =
+            |key: &str| tree.node_of(key).is_some() && before.is_some_and(|before| before.node_of(key).is_none());
+        for ((key, _), scroll) in self.scrolls.borrow().iter().filter(|((key, _), _)| returns(key)) {
+            let follows = (tree.node_of(key))
+                .is_some_and(|id| matches!(tree.nodes[id].part, Part::Scroll { follow_end: true, .. }));
+            // One at the end it follows goes to the one there is now.
+            let at_end = follows && self.ends.borrow().get(key).is_some_and(|&max| near_end(max, scroll));
+            if !at_end {
+                self.returns(Some(key), scroll, scroll.offset().y);
+            }
+        }
+        for ((key, _), scroll) in self.columns.borrow().iter().filter(|((key, _), _)| returns(key)) {
+            self.returns(Some(key), scroll, scroll.offset().y);
+        }
+    }
+
+    /// `scroll`, of the node kept by `of` or of the whole view, is shown again, and was left at `to`.
+    pub(in crate::ui) fn returns(&self, of: Option<&str>, scroll: &ScrollHandle, to: Pixels) {
+        if to < px(0.) {
+            self.returning.borrow_mut().push(Returning {
+                of: of.map(str::to_owned),
+                scroll: scroll.clone(),
+                to,
+                at: None,
+                settled: 0,
+            });
+        }
+    }
+
+    /// Those of what is `gone` are left again: at where they were going, if they did not get there.
+    pub(in crate::ui) fn leave(&self, gone: impl Fn(Option<&str>) -> bool) {
+        self.returning.borrow_mut().retain(|returning| {
+            let gone = gone(returning.of.as_deref());
+            if gone && !returning.is_moved() {
+                returning.goes_back();
+            }
+            !gone
+        });
+    }
+
+    fn is_returning(&self, key: &str) -> bool {
+        (self.returning.borrow().iter()).any(|returning| returning.of.as_deref() == Some(key))
+    }
+
+    /// The view was laid out: those that can go back to where they were left do. Whether it is to be drawn again, there or
+    /// to see whether they can by then.
+    pub(in crate::ui) fn settle(&self) -> bool {
+        let mut returning = self.returning.borrow_mut();
+        if returning.is_empty() {
+            return false;
+        }
+        let waits = (self.markdowns.borrow().values()).any(|markdown| markdown.read.is_none())
+            || (self.images.borrow().values()).any(|image| matches!(image, MediaEntry::Loading(_)));
+        let mut again = false;
+        returning.retain_mut(|returning| {
+            if returning.is_moved() {
+                return false;
+            }
+            let now = returning.scroll.offset().y;
+            if returning.scroll.max_offset().y >= -returning.to {
+                if now != returning.to {
+                    returning.goes_back();
+                    again = true;
+                }
+                return false;
+            }
+            returning.at = Some(now);
+            if waits {
+                returning.settled = 0;
+                return true;
+            }
+            returning.settled += 1;
+            again = true;
+            returning.settled < SETTLES
+        });
+        again
     }
 
     /// What scrolls the `which`th scroller of the node kept by `key`.
