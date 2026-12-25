@@ -14,6 +14,7 @@
 //! feature is turned Off. What they ask of gasho-hub (their daemon parts' methods, their shared values) comes here to be
 //! sent, as what the screens ask.
 
+use crate::ui::touch::ScrollsDown as _;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -25,7 +26,7 @@ use gasho_gpui::plugin_tree::{FieldKind, NodeId, Part, Tree, ViewState};
 use gasho_gpui::plugin_views::{self, Contributed, Source, ViewOpen, ViewParts};
 use gasho_gpui::state::{ClientToHub, HubToClient};
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, MouseButton, Pixels, Point, SharedString, Subscription, Task, Window,
+    AnyElement, App, Context, Entity, FontWeight, MouseButton, Pixels, Point, SharedString, Subscription, Task, Window,
     anchored, deferred, div, point, prelude::*, px,
 };
 use serde_json::Value;
@@ -97,6 +98,8 @@ struct Open {
     loading: bool,
     state: ViewState,
     inputs: HashMap<String, Entity<TextInput>>,
+    /// The text each of [`Self::inputs`] was made with.
+    given: HashMap<String, String>,
     _subscriptions: Vec<Subscription>,
     /// What the handlers said to show (`toast`), the newest last.
     notes: Vec<String>,
@@ -131,6 +134,24 @@ impl Views {
             message,
             HubToClient::PluginResponse { .. } | HubToClient::PluginResult { .. }
         ) && self.parts.as_ref().is_some_and(|p| p.answer(message))
+    }
+
+    /// Whether something is written in a field of the view open: other than what the field was made with, and than what
+    /// the plugin has of it by now. A search is not looked at.
+    pub(super) fn written(&self, cx: &App) -> bool {
+        let Some(open) = &self.open else { return false };
+        let Some(tree) = &open.tree else { return false };
+        tree.nodes.iter().enumerate().any(|(id, node)| {
+            let Part::Field { kind, value, .. } = &node.part else {
+                return false;
+            };
+            let key = tree.state_key(id);
+            let Some(input) = open.inputs.get(&key).filter(|_| *kind != FieldKind::Search) else {
+                return false;
+            };
+            let text = input.read(cx).text();
+            !text.trim().is_empty() && text != value && open.given.get(&key).is_none_or(|given| text != given)
+        })
     }
 
     /// The connection to gasho-hub ended: the app parts' calls waiting have no answer to come.
@@ -405,6 +426,7 @@ impl Root {
             loading: true,
             state: ViewState::default(),
             inputs: HashMap::new(),
+            given: HashMap::new(),
             _subscriptions: Vec::new(),
             notes: Vec::new(),
         });
@@ -592,6 +614,7 @@ impl Root {
                 root.field_said(id, &text, event, cx);
             });
             if let Some(open) = self.live_mut().and_then(|l| l.plugin_views.open.as_mut()) {
+                open.given.insert(key.clone(), input.read(cx).text().to_owned());
                 open.inputs.insert(key, input);
                 open._subscriptions.push(sub);
             }
@@ -773,6 +796,42 @@ impl Root {
     }
 }
 
+#[cfg(all(test, target_os = "linux"))]
+impl Root {
+    /// Draws `tree` in the view open, or in one opened for it, as a part's answer.
+    pub(super) fn show_view_for_test(&mut self, tree: Value, cx: &mut Context<Self>) {
+        const INSTANCE: &str = "test";
+        let live = self.live_mut().expect("connected");
+        live.plugin_views.open.get_or_insert_with(|| Open {
+            plugin: "p".into(),
+            label: "P".into(),
+            open: ViewOpen::default(),
+            parts: ViewParts::new(Vec::new()),
+            instance: INSTANCE.into(),
+            generation: 0,
+            at: Point::default(),
+            tree: None,
+            error: None,
+            loading: true,
+            state: ViewState::default(),
+            inputs: HashMap::new(),
+            given: HashMap::new(),
+            _subscriptions: Vec::new(),
+            notes: Vec::new(),
+        });
+        self.view_tree(INSTANCE, 0, Ok(tree), cx);
+    }
+
+    /// The input of the field `key` of the view open.
+    pub(super) fn view_input_for_test(&self, key: &str) -> Entity<TextInput> {
+        let super::Screen::Connected(live) = &self.screen else {
+            panic!("connected");
+        };
+        let open = live.plugin_views.open.as_ref().expect("a view is open");
+        open.inputs[&format!("k:{key}")].clone()
+    }
+}
+
 /// The view is no longer shown: its part forgets it.
 fn close(live: &Live, open: &Open) {
     match open.parts.current() {
@@ -847,7 +906,7 @@ pub(super) fn bubble(live: &Live, window: &Window, cx: &mut Context<Root>) -> Op
                 anchored()
                     .position(views.menu.as_ref()?.at)
                     .snap_to_window_with_margin(px(8.))
-                    .child(menu),
+                    .child(super::touch::fit(menu, 8.)),
             )
             .with_priority(1)
             .into_any_element(),
@@ -881,11 +940,11 @@ pub(super) fn bubble(live: &Live, window: &Window, cx: &mut Context<Root>) -> Op
             .child(LOADING)
             .into_any_element(),
     };
-    let max_h = (window.viewport_size().height - px(32.)).max(px(120.));
+    let max_h = (super::touch::room(window).height - px(32.)).max(px(120.));
     let bubble = card("plugin-view")
         .w(px(WIDTH))
         .max_h(max_h)
-        .overflow_y_scroll()
+        .scroll_down()
         .p(px(12.))
         .flex()
         .flex_col()
@@ -925,7 +984,7 @@ pub(super) fn bubble(live: &Live, window: &Window, cx: &mut Context<Root>) -> Op
             anchored()
                 .position(open.at)
                 .snap_to_window_with_margin(px(8.))
-                .child(bubble),
+                .child(super::touch::fit(bubble, 8.)),
         )
         .with_priority(1)
         .into_any_element(),
@@ -964,6 +1023,7 @@ mod tests {
             loading: false,
             state: ViewState::default(),
             inputs: HashMap::new(),
+            given: HashMap::new(),
             _subscriptions: Vec::new(),
             notes: Vec::new(),
         }
