@@ -862,6 +862,10 @@ pub async fn download_media(
     Ok(written)
 }
 
+/// What the name of the file a download is staged into begins with. One is left where the app ends meanwhile.
+#[cfg(not(target_family = "wasm"))]
+pub const STAGED: &str = ".gasho-download-";
+
 #[cfg(not(target_family = "wasm"))]
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -874,7 +878,7 @@ fn create_sibling_temp(dest: &Path) -> Result<(File, PathBuf), Error> {
     let pid = std::process::id();
     for _ in 0..64 {
         let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let candidate = parent.join(format!(".gasho-download-{pid}-{seq}.tmp"));
+        let candidate = parent.join(format!("{STAGED}{pid}-{seq}.tmp"));
         match OpenOptions::new().write(true).create_new(true).open(&candidate) {
             Ok(file) => return Ok((file, candidate)),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,

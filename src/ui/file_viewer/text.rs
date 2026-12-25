@@ -9,8 +9,8 @@ use std::ops::Range;
 
 use gasho_gpui::file_text::is_markdown;
 use gpui::{
-    AnyElement, App, Context, CursorStyle, FocusHandle, Keystroke, MouseButton, MouseDownEvent, ScrollHandle,
-    SharedString, Window, div, point, prelude::*, px,
+    AnyElement, App, Context, CursorStyle, FocusHandle, Keystroke, MouseButton, MouseDownEvent, Pixels, Point,
+    ScrollHandle, SharedString, Window, div, point, prelude::*, px,
 };
 
 use super::super::conversation_pick::TextPicks;
@@ -20,7 +20,7 @@ use super::super::files_panel::{
 };
 use super::super::lazy_rows::lazy_rows;
 use super::super::pick_text::Pick;
-use super::super::scrollbar::ScrollbarsExt;
+use super::super::scrollbar::{ScrollbarsExt, THICKNESS};
 use super::super::theme::MONO;
 use super::super::touch::ScrollsDown as _;
 use super::super::{Detail, Root};
@@ -113,6 +113,12 @@ impl TextPane {
         true
     }
 
+    /// Whether `at`, out of the text, is on the scrollbar beside it.
+    fn on_scrollbar(&self, at: Point<Pixels>) -> bool {
+        let frame = self.scroll.bounds();
+        frame.contains(&at) && at.x >= frame.right() - px(THICKNESS)
+    }
+
     /// The text of the file `name`, as `files`, the panel's, are left to be shown.
     pub(super) fn render(
         &self,
@@ -149,7 +155,9 @@ impl TextPane {
                     }),
                 )
                 .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                    if event.button == MouseButton::Left && this.viewed_text().is_some_and(|p| p.markdown_picks.clear())
+                    if event.button == MouseButton::Left
+                        && (this.viewed_text())
+                            .is_some_and(|pane| !pane.on_scrollbar(event.position) && pane.markdown_picks.clear())
                     {
                         cx.notify();
                     }

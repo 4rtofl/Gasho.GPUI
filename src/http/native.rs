@@ -123,7 +123,8 @@ impl Response {
     }
 }
 
-/// What `0` reads, a body that stands still told in words: ureq's are "timeout: per read".
+/// What `0` reads, a body that stands still or is cut off told in words: ureq's are "timeout: per read" and "Peer
+/// disconnected".
 struct Told<R>(R);
 
 impl<R: Read> Read for Told<R> {
@@ -132,6 +133,8 @@ impl<R: Read> Read for Told<R> {
             let why = e.get_ref().and_then(|why| why.downcast_ref::<ureq::Error>());
             if matches!(why, Some(ureq::Error::Timeout(ureq::Timeout::PerRead))) {
                 io::Error::other("通信が途中で止まりました")
+            } else if e.kind() == io::ErrorKind::UnexpectedEof {
+                io::Error::other("通信が途中で切れました")
             } else {
                 e
             }

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use gasho_gpui::hub::STAGED;
 use gpui::App;
 
 use super::super::default_download_dir;
@@ -192,11 +193,7 @@ pub(super) fn keep<E: ToString>(name: &str, save: impl FnOnce(&Path) -> Result<u
     clear_unused();
     let temp = std::env::temp_dir();
     let place = if cfg!(target_os = "linux") {
-        place_among(
-            Path::new("/var/lib/snapd/desktop/applications"),
-            default_download_dir(),
-            temp,
-        )
+        place_among(Path::new("/var/lib/snapd/desktop/applications"), downloads(), temp)
     } else {
         temp
     };
@@ -213,6 +210,43 @@ pub(super) fn place_among(apps: &Path, downloads: PathBuf, temp: PathBuf) -> Pat
     } else {
         temp
     }
+}
+
+/// The folder of downloads, on Linux.
+fn downloads() -> PathBuf {
+    let folder = |name: &str| {
+        std::env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|folder| folder.is_absolute())
+    };
+    folder("HOME")
+        .and_then(|home| {
+            let config = folder("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config"));
+            downloads_of(&std::fs::read_to_string(config.join("user-dirs.dirs")).ok()?, &home)
+        })
+        .filter(|downloads| downloads.is_dir())
+        .unwrap_or_else(default_download_dir)
+}
+
+/// The folder of downloads that `dirs` has, the text of `user-dirs.dirs`, for the home folder `home`: a desktop makes it
+/// by its name in the person's language.
+pub(super) fn downloads_of(dirs: &str, home: &Path) -> Option<PathBuf> {
+    let quoted = dirs.lines().find_map(|line| {
+        let quoted = line.trim().strip_prefix("XDG_DOWNLOAD_DIR=")?;
+        quoted.strip_prefix('"')?.strip_suffix('"')
+    })?;
+    let (folder, rest) = match quoted.strip_prefix("$HOME") {
+        Some(rest) => (home, rest.trim_start_matches('/')),
+        None if quoted.starts_with('/') => (Path::new(""), quoted),
+        None => return None,
+    };
+    // As in a shell, a backslash is before what is to be taken as it is.
+    let mut chars = rest.chars();
+    let mut name = String::new();
+    while let Some(c) = chars.next() {
+        name.extend(if c == '\\' { chars.next() } else { Some(c) });
+    }
+    Some(folder.join(name))
 }
 
 /// Has the app the OS has for `file` open it.
@@ -238,7 +272,7 @@ pub(super) fn clear_unused() {
     sweep(&std::env::temp_dir(), now);
     // macOS would ask the person whether the app may look there.
     if cfg!(target_os = "linux") {
-        sweep(&default_download_dir(), now);
+        sweep(&downloads(), now);
     }
 }
 
@@ -288,10 +322,15 @@ pub(super) fn sweep(temp: &Path, now: SystemTime) {
     }
 }
 
-/// Takes away the file saved in `folder`, which has the time `mark`, and the folder with it unless something else is in
-/// it: what an app unpacked there or the person saved there is theirs.
+/// Takes away the file saved in `folder`, which has the time `mark`, or what had come of it as the app ended, and the
+/// folder with it unless something else is in it: what an app unpacked there or the person saved there is theirs.
 fn take_away(folder: &Path, mark: SystemTime) {
-    let saved: Vec<PathBuf> = (std::fs::read_dir(folder).into_iter().flatten().flatten())
+    let (staged, others): (Vec<_>, Vec<_>) = (std::fs::read_dir(folder).into_iter().flatten().flatten())
+        .partition(|entry| entry.file_name().to_string_lossy().starts_with(STAGED));
+    for entry in staged {
+        let _ = std::fs::remove_file(entry.path());
+    }
+    let saved: Vec<PathBuf> = (others.into_iter())
         .filter(|entry| {
             (entry.metadata()).is_ok_and(|found| found.is_file() && found.modified().is_ok_and(|at| at == mark))
         })

@@ -38,7 +38,7 @@ use super::anim::HoverColorsExt;
 use super::dock_panel::panel_button;
 use super::files_panel::view_options_on_viewer;
 use super::scrollbar::ScrollbarsExt;
-use super::tab_stops::act;
+use super::tab_stops::{Stops, act};
 use super::theme::{FOREGROUND, MUTED_FG, RADIUS_XL, SURFACE, TwText, border};
 use super::touch::ScrollsDown as _;
 use super::{Detail, INPUT, PAGE_QUERY, Root, Screen, SidePanel, enter, icons::icon, tooltip, window_controls};
@@ -255,6 +255,8 @@ impl Root {
             return;
         };
         detail.stop_viewing();
+        // Where the code of a Markdown is scrolled to is kept with them, by its place in the text alone.
+        detail.viewer_stops = Stops::default();
         detail.file_viewing.open = Some(FileViewer {
             path,
             name,
@@ -265,6 +267,8 @@ impl Root {
             pressed: false,
             _reading: reading,
         });
+        // It is drawn over the Viewer.
+        self.close_bubble(cx);
         cx.notify();
     }
 
