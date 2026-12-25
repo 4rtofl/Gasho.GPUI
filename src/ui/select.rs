@@ -4,17 +4,18 @@
 
 //! A field to pick one of a few options, as a browser's `<select>` is: it shows the option picked, and opens the list of
 //! them under it when pressed, or with Enter, Space or Alt+↓. Closed, ↑/↓ pick the option before or after the one picked,
-//! and Home and End the first and the last; open, they move the highlight, Enter or Space picks it, and Esc, or a press
-//! or the wheel outside, closes the list. An option that is not enabled is shown but not picked. gasho-web's settings draw
-//! it as `FIELD` (`views/settings.tsx`); the list is drawn here, where a browser has the OS draw it.
+//! and Home and End the first and the last; open, they move the highlight, Enter or Space picks it, and Esc or a press
+//! outside closes the list, as does the field scrolled out of view. An option that is not enabled is shown but not picked.
+//! gasho-web's settings draw it as `FIELD` (`views/settings.tsx`); the list is drawn here, where a browser has the OS draw
+//! it.
 
 use crate::ui::theme::rgb;
 use crate::ui::touch::ScrollsDown as _;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, FocusHandle, KeyDownEvent, MouseButton, ScrollEvent, SharedString, Window, canvas, deferred, div,
-    prelude::*, px,
+    AnyElement, App, FocusHandle, KeyDownEvent, MouseButton, SharedString, Window, canvas, deferred, div, prelude::*,
+    px,
 };
 
 use super::dialogs::MENU_PRIORITY;
@@ -325,8 +326,6 @@ impl RenderOnce for Select {
                         move |_, _, cx| closing(cx)
                     })
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    // Kept from [`closed_by_a_scroll`].
-                    .on_scroll(|_, _, cx| cx.stop_propagation())
                     .children(options),
                 8.,
             ))
@@ -337,26 +336,26 @@ impl RenderOnce for Select {
             .relative()
             .w_full()
             .child(field)
-            .when(open, |select| select.child(closed_by_a_scroll(closing)))
+            .when(open, |select| select.child(closed_out_of_view(closing)))
             .children(list)
     }
 }
 
-/// Closes the list as something else is scrolled: with the field, it would come over what does not scroll. Drawn before
-/// the list, which is told of the wheel first.
-fn closed_by_a_scroll(closing: impl Fn(&mut App) + 'static) -> impl IntoElement {
+/// Closes the list once its field, which this is drawn over, is scrolled out of view: drawn over all the rest, the list
+/// would come over what does not scroll.
+fn closed_out_of_view(closing: impl Fn(&mut App) + 'static) -> impl IntoElement {
     canvas(
-        |_, _, _| {},
-        move |_, (), window, _| {
-            window.on_mouse_event(move |_: &ScrollEvent, phase, _, cx| {
-                if phase.bubble() {
-                    closing(cx);
-                }
-            });
+        move |field, window, cx| {
+            if !window.content_mask().bounds.intersects(&field) {
+                window.defer(cx, move |_, cx| closing(cx));
+            }
         },
+        |_, (), _, _| {},
     )
     .absolute()
-    .size_0()
+    .top_0()
+    .left_0()
+    .size_full()
 }
 
 /// [`Select`] as an element of a list of children.

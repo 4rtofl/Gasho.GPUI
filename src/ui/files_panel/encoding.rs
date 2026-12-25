@@ -227,13 +227,12 @@ pub(in crate::ui) fn in_line(files: &Files, offered: bool, online: bool, cx: &Co
             let listener = cx.listener(|root, &choice: &usize, _, cx| root.pick_file_encoding(choice, cx));
             Rc::new(move |choice, window: &mut Window, cx: &mut App| listener(&choice, window, cx)) as OnPick
         });
-        // Of another id while none is picked: a list left open then, which the field keeps by its id, is not open again
-        // as one can be.
-        let id = if pick.is_some() {
-            "file-encoding-box"
-        } else {
-            "file-encoding-box-off"
-        };
+        // The field keeps a list left open by its id, of which each file has one while another can be picked and one while
+        // none can: the list does not open again in another file, nor once one can be picked again.
+        let file = files
+            .key(false)
+            .map(|key| [&*key.machine, &*key.session_id, &*key.path].join("\n"));
+        let id = format!("file-encoding-box {} {}", pick.is_some(), file.unwrap_or_default());
         stop.drawn(div().id(id))
             .flex_none()
             .w(px(FIELD_WIDTH))
