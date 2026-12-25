@@ -9,6 +9,8 @@ use super::pages::{MAX_SIDE, PageSize, Part};
 
 /// The space between the pages, and around them.
 const GAP: f32 = 12.;
+/// How far around the box the pages are drawn, in boxes.
+pub(super) const DRAWN: f32 = 0.5;
 /// How many pixels a point takes at 100 %.
 const POINT: f32 = 96. / 72.;
 /// The steps of 「拡大」 and 「縮小」.
@@ -282,10 +284,10 @@ impl Layout<'_> {
         (width > self.width + 0.5, height > self.height + 0.5)
     }
 
-    /// Which of `drawn` are of use with the pages scrolled by `scrolled`: those within `margin` of the box. One drawn for
-    /// another zoom is where the others do not show all that it does; until all that is `wanted` of its page is drawn,
-    /// also where they do, but blurred. What is drawn least sharp of a page is there once the pages are zoomed out again:
-    /// so it is of use also as far away as is within `margin` of the box then.
+    /// Which of `drawn` are of use with the pages scrolled by `scrolled`: those within `margin` of the box, and as far as
+    /// what was in it can be, zoomed in on. One drawn for another zoom is where the others do not show all that it does;
+    /// until its page is drawn again, with all that is `wanted` of it, also where they do, but blurred. What was drawn
+    /// least sharp of each place on a page is there once the pages are zoomed out again.
     pub(super) fn of_use(
         &self,
         drawn: &[Part],
@@ -297,37 +299,51 @@ impl Layout<'_> {
         let scale = self.scale(device);
         // With half as many pixels. So those kept of a page that goes on being zoomed are few: each can take 36 MiB.
         let is_blurred = |part: &Part, scale: f32| 2. * part.scale * part.scale <= scale * scale;
-        let is_near = |part: &Part| self.away(part, scrolled) <= margin * (scale / part.scale).max(1.);
-        let is_least: Vec<bool> = (drawn.iter())
-            .map(|part| {
-                let mut others = drawn.iter().filter(|other| other.page == part.page && is_near(other));
-                is_near(part) && is_blurred(part, scale) && others.all(|other| part.scale <= other.scale)
-            })
-            .collect();
-        let mut of_use: Vec<bool> = (drawn.iter().zip(&is_least))
-            .map(|(part, is_least)| *is_least || self.away(part, scrolled) <= margin)
-            .collect();
+        let is_near = |part: &Part| {
+            // What was in the box is drawn again until it is `DRAWN` away from it: for up to 1 + `DRAWN` times the zoom
+            // there was. Zoomed in on further, what was drawn for that is this far away at most.
+            let zoomed = scale / part.scale;
+            self.away(part, scrolled) <= margin.max((1. + DRAWN) * zoomed - 1.)
+        };
+        let mut of_use: Vec<bool> = drawn.iter().map(is_near).collect();
+        let mut near: Vec<&Part> = drawn.iter().filter(|part| is_near(part)).collect();
+        near.sort_by(|a, b| a.scale.total_cmp(&b.scale));
+        let mut least: Vec<&Part> = Vec::new();
+        for part in near {
+            if is_blurred(part, scale) && self.shows_more(part, least.iter().copied()) {
+                least.push(part);
+            }
+        }
         for (k, part) in drawn.iter().enumerate() {
-            if !of_use[k] || is_least[k] || part.scale == scale {
+            if !of_use[k] || part.scale == scale || least.contains(&part) {
                 continue;
             }
-            let mut of_page = wanted.iter().filter(|wanted| wanted.page == part.page);
-            let waits = of_page.any(|wanted| !drawn.contains(wanted));
+            let is_drawn_again = (drawn.iter()).any(|other| other.page == part.page && other.scale == scale)
+                && (wanted.iter()).all(|wanted| wanted.page != part.page || drawn.contains(wanted));
             let others = (drawn.iter().enumerate())
                 .filter(|(other, _)| *other != k && of_use[*other])
                 .map(|(_, other)| other)
-                .filter(|other| other.page == part.page && !(waits && is_blurred(other, part.scale.min(scale))))
-                .map(|other| self.on_page(other));
-            // Its last pixels go over the edge of the page.
-            let sheet = Rect {
-                x: 0.,
-                y: 0.,
-                ..self.page(part.page)
-            };
-            let shows_more = !self.on_page(part).within(sheet).left_by(others).is_empty();
+                .filter(|other| is_drawn_again || !is_blurred(other, part.scale.min(scale)));
+            let shows_more = self.shows_more(part, others);
             of_use[k] = shows_more;
         }
         of_use
+    }
+
+    /// Whether `part` shows any of its page that `others` do not.
+    fn shows_more<'a>(&self, part: &Part, others: impl Iterator<Item = &'a Part>) -> bool {
+        // Its last pixels go over the edge of the page.
+        let sheet = Rect {
+            x: 0.,
+            y: 0.,
+            ..self.page(part.page)
+        };
+        let of_page = others.filter(|other| other.page == part.page);
+        let left = self
+            .on_page(part)
+            .within(sheet)
+            .left_by(of_page.map(|other| self.on_page(other)));
+        !left.is_empty()
     }
 
     /// How far `part` is from the box scrolled by `scrolled`, in boxes.

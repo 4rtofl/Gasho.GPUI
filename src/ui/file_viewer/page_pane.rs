@@ -24,14 +24,13 @@ use super::super::scrollbar::{ScrollbarsExt, THICKNESS};
 use super::super::tab_stops::{Stops, act};
 use super::super::theme::{SURFACE, TwText, border};
 use super::super::tooltip;
-use super::page_layout::{Layout, MAX_ZOOM, MIN_ZOOM, Rect, Sheets, Spot, next_zoom};
+use super::page_layout::{DRAWN, Layout, MAX_ZOOM, MIN_ZOOM, Rect, Sheets, Spot, next_zoom};
 use super::pages::{PageSize, Pages, Part};
 use super::reader::{Failure, WITHIN};
 use super::text::{ARROW, PAGE};
 use super::{Stage, dim};
 
-/// How far around the box the pages are drawn, and how far what was drawn is kept, in boxes.
-const DRAWN: f32 = 0.5;
+/// How far around the box what was drawn is kept, in boxes.
 const KEPT: f32 = 1.;
 /// How long a page is white in the box before it says that it is being drawn.
 const SLOW: Duration = Duration::from_secs(1);
