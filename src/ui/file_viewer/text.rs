@@ -28,12 +28,12 @@ use super::super::{Detail, Root};
 pub(super) struct TextPane {
     shown: Shown,
     /// What is picked of the text, to be copied: of its lines, and of them wrapped, which can be other pieces of it.
-    picks: [Pick; 2],
+    pub(super) picks: [Pick; 2],
     /// What is picked of the Markdown drawn, to be copied.
     markdown_picks: TextPicks,
     /// Takes Ctrl+C once the text is clicked.
     focus: FocusHandle,
-    scroll: ScrollHandle,
+    pub(super) scroll: ScrollHandle,
 }
 
 impl TextPane {

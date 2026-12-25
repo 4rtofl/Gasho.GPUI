@@ -225,10 +225,22 @@ fn what_is_put_beside_a_file_kept_for_another_app_or_in_its_place_stays() {
 #[test]
 fn a_file_over_50_mb_is_read_by_no_format() {
     assert_eq!(format_for("a.zip", MAX_BYTES + 1).err(), Some(TOO_LARGE));
-    assert_eq!(format_for("notes.md", MAX_BYTES + 1).err(), Some(TOO_LARGE));
     // One that no format reads is not too large to be opened elsewhere.
     assert!(format_for("a.zip", MAX_BYTES).err().is_some_and(|why| why != TOO_LARGE));
     assert!(format_for("notes.md", 1024 * 1024).is_ok());
+}
+
+// Of a file with the name of a text, its format is not the reason, nor is a text of 50 MB one that could be shown.
+#[test]
+fn a_text_too_large_is_said_to_be_and_how_large_one_is_shown() {
+    let large = "大きすぎるので、中身は表示しません。テキストを表示できるのは 1MB までです。";
+    for name in ["notes.txt", "server.LOG", "data.csv", "main.rs"] {
+        for size in [1024 * 1024 + 1, MAX_BYTES + 1] {
+            assert_eq!(format_for(name, size).err(), Some(large), "{name}: {size}");
+        }
+    }
+    let other = format_for("a.zip", 2 * 1024 * 1024).err().expect("no format reads it");
+    assert!(other.starts_with("この形式の中身は表示できません"), "{other}");
 }
 
 #[test]
@@ -379,7 +391,9 @@ mod window {
     use std::time::{Duration, Instant};
 
     use gasho_gpui::state::{MachineInfo, TranscriptBlock, TranscriptEntry, TranscriptRole};
-    use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
+    use gpui::{
+        Entity, Modifiers, MouseButton, MouseDownEvent, Pixels, TestAppContext, VisualTestContext, point, px, size,
+    };
     use serde_json::json;
 
     use super::super::super::parts::{painted_boxes, window_for_test};
@@ -387,9 +401,10 @@ mod window {
     use super::super::super::test_hub::{Reply, Server};
     use super::super::super::tests::root_for_test;
     use super::super::super::tooltip;
-    use super::super::super::{Root, Screen, SidePanel};
+    use super::super::super::window_controls;
+    use super::super::super::{PALETTE, Root, Screen, SidePanel};
     use super::super::reader::READER;
-    use super::super::{MAX_BYTES, Stage};
+    use super::super::{MAX_BYTES, Stage, TextPane};
 
     const ATTACHED: &str = "/home/me/gasho/attachments/s1/20261222T123456-1-";
 
@@ -522,6 +537,44 @@ mod window {
             cx.notify();
         });
         redraw(root, cx);
+    }
+
+    /// The Viewer open on the file the person sent, `name`, whose text is `text`, and the gasho-hub it is read from.
+    fn text_open<'a>(
+        app: &'a mut TestAppContext,
+        name: &'static str,
+        text: &str,
+    ) -> (Server, Entity<Root>, &'a mut VisualTestContext) {
+        // Its bytes are what they are to be read into, and `cat` answers them as they are.
+        let contents: &'static str = json!({ "text": text }).to_string().leak();
+        let hub = hub(vec![(name, contents)].leak());
+        let (root, cx) = window(app, &hub, || Command::new("cat"));
+        attached(&root, cx, name);
+        click(&root, cx, "attachment-chip");
+        assert!(drawn(cx, "file-viewer-text"), "{name}");
+        (hub, root, cx)
+    }
+
+    /// `take` of the text open in the Viewer.
+    fn pane<T>(root: &Entity<Root>, cx: &mut VisualTestContext, take: impl FnOnce(&TextPane) -> T) -> T {
+        root.read_with(cx, |root, _| {
+            match &root.detail_ref().unwrap().file_viewing.open.as_ref().unwrap().stage {
+                Stage::Text(pane) => take(pane),
+                _ => panic!("a text is open"),
+            }
+        })
+    }
+
+    /// How far down the text open in the Viewer is scrolled.
+    fn scrolled(root: &Entity<Root>, cx: &mut VisualTestContext) -> Pixels {
+        -pane(root, cx, |pane| pane.scroll.offset().y)
+    }
+
+    /// What Ctrl+C copies.
+    fn copied(cx: &mut VisualTestContext) -> Option<String> {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
+        cx.simulate_keystrokes("ctrl-c");
+        cx.read_from_clipboard().and_then(|item| item.text())
     }
 
     fn close(root: &Entity<Root>, cx: &mut VisualTestContext) {
@@ -696,7 +749,7 @@ mod window {
         click(&root, cx, "sent-file-chip");
         assert!(drawn(
             cx,
-            "file-viewer-said 大きすぎるので、中身は表示しません。表示できるのは 50MB までです。"
+            "file-viewer-said 50MB を超える大きなファイルなので、中身は表示しません。「保存」を押すと、この端末に保存できます。"
         ));
         assert!(drawn(cx, "file-viewer-facts ZIP ファイル · 50 MB"));
         assert!(drawn(cx, "file-viewer-save"));
@@ -1077,5 +1130,279 @@ mod window {
         click(&root, cx, "sent-file-chip");
         assert!(drawn(cx, "file-viewer"));
         assert!(!drawn(cx, "sent-prompts-pill"));
+    }
+
+    // On Windows the window's own buttons lie at its top right, over everything: pressed where the Viewer's × was seen,
+    // its 「閉じる」 ended the app.
+    #[test]
+    fn the_viewer_s_close_button_lies_beside_the_window_s_own_buttons() {
+        window_controls::show_for_test(true);
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        sent(&root, cx, "/repo/a.zip");
+        click(&root, cx, "sent-file-chip");
+        for width in [1400., 500.] {
+            cx.simulate_resize(size(px(width), px(900.)));
+            redraw(&root, cx);
+            let own = cx.debug_bounds("window-controls").expect("the window's own");
+            let close = cx.debug_bounds("file-viewer-close").expect("the Viewer's");
+            assert!(close.right() <= own.left(), "{width}: {close:?} beside {own:?}");
+        }
+        window_controls::show_for_test(false);
+    }
+
+    // Moved to what lies unseen under the Viewer, an arrow would choose an answer, and Enter send it.
+    #[test]
+    fn a_question_asked_under_the_viewer_takes_the_keys_once_it_is_closed() {
+        let hub = hub(&[("a.zip", "PK")]);
+        READER.set(Some(no_text));
+        let entries = json!([{"uuid": "u", "role": "user", "blocks": [
+            {"type": "text", "text": format!("見て\n@{ATTACHED}a.zip")}
+        ]}]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = session(&mut app, true, entries, json!([]));
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.connected.server = hub.url.clone();
+            // On its pages, a question's card takes the message box's place, and the keys.
+            live.detail.as_mut().unwrap().transcript.turns =
+                serde_json::from_value(json!([{"index": 0, "uuid": "u", "prompt": "見て"}])).expect("a turn");
+        });
+        settle(&root, cx);
+        click(&root, cx, "attachment-chip");
+        settle(&root, cx);
+        assert_eq!(at(&root, cx), "viewer:close");
+
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.machines.list = serde_json::from_value(json!([{"id": "m1", "name": "box", "connected": true,
+            "sessions": [{"sessionId": "s1", "cwd": "/repo", "status": "waiting", "managed": true,
+                "permissionRequests": [{"id": "p1", "toolName": "AskUserQuestion", "input": "{}", "questions": [
+                    {"question": "どちら？", "options": [{"label": "A"}, {"label": "B"}]}
+                ]}]}]}]))
+            .expect("a machine");
+            root.sync_forms(cx);
+            cx.notify();
+        });
+        settle(&root, cx);
+        assert!(root.read_with(cx, |root, _| root.card_keyed("p1")), "its card is there");
+        assert_eq!(at(&root, cx), "viewer:close", "the Viewer keeps the keys");
+
+        cx.simulate_keystrokes("escape");
+        settle(&root, cx);
+        assert!(!drawn(cx, "file-viewer"));
+        let first = root.read_with(cx, |root, _| {
+            let question = root.form("p1").unwrap().question.as_ref().unwrap();
+            question.choice(0, 0).handle.clone()
+        });
+        assert!(
+            cx.update(|window, _| first.is_focused(window)),
+            "its first option has the keys"
+        );
+    }
+
+    // As the panel's does (`files_panel/picked.rs`): the pointer out of the text goes on moving the pick's end.
+    #[test]
+    fn a_drag_past_the_foot_of_the_text_scrolls_it_and_picks_on() {
+        let mut app = TestAppContext::single();
+        let text: Vec<String> = (1..=300).map(|i| format!("{i} 行目")).collect();
+        let (_hub, root, cx) = text_open(&mut app, "log.txt", &text.join("\n"));
+        let from = pane(&root, cx, |pane| pane.picks[0].place_in(2, 0)).expect("the third line is drawn");
+        let foot = pane(&root, cx, |pane| pane.scroll.bounds().bottom()) + px(30.);
+        let foot = point(from.x, foot);
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(foot, Some(MouseButton::Left), Modifiers::none());
+        redraw(&root, cx);
+        let first = scrolled(&root, cx);
+        assert!(first > px(0.), "down");
+        redraw(&root, cx);
+        assert!(scrolled(&root, cx) > first, "on at each frame");
+
+        cx.simulate_mouse_up(foot, MouseButton::Left, Modifiers::none());
+        let last = scrolled(&root, cx);
+        redraw(&root, cx);
+        assert_eq!(scrolled(&root, cx), last, "until the button is let go");
+        let copied = copied(cx).expect("a text");
+        assert!(copied.starts_with("3 行目\n4 行目\n"), "{copied}");
+        assert!(copied.lines().count() > 30, "what was scrolled to as well: {copied}");
+    }
+
+    // The keys that scroll a page in a browser scroll the text, whatever of the Viewer has the focus: opened by the
+    // keys, it is read by them.
+    #[test]
+    fn the_keys_scroll_the_text() {
+        let text: Vec<String> = (1..=300).map(|i| format!("{i} 行目")).collect();
+        for name in ["log.txt", "log.md"] {
+            let mut app = TestAppContext::single();
+            let (_hub, root, cx) = text_open(&mut app, name, &text.join("\n\n"));
+            let end = pane(&root, cx, |pane| pane.scroll.max_offset().y);
+            assert!(end > px(1000.), "{name}: {end:?}");
+            let mut press = |keys: &str| {
+                cx.simulate_keystrokes(keys);
+                redraw(&root, cx);
+                scrolled(&root, cx)
+            };
+            let line = press("down");
+            assert!(line > px(0.), "{name}: a line");
+            let page = press("pagedown");
+            assert!(page > line + px(200.), "{name}: a page");
+            assert_eq!(press("pageup"), line, "{name}: and back");
+            assert_eq!(press("up"), px(0.), "{name}");
+            assert_eq!(press("up"), px(0.), "{name}: no further than its top");
+            assert_eq!(press("end"), end, "{name}");
+            assert_eq!(press("down"), end, "{name}: no further than its end");
+            assert_eq!(press("home"), px(0.), "{name}");
+            // Space presses the button it is on, and scrolls once the text was pressed.
+            click(&root, cx, "file-viewer-text");
+            cx.simulate_keystrokes("space");
+            redraw(&root, cx);
+            assert!(scrolled(&root, cx) > px(200.), "{name}: Space");
+            cx.simulate_keystrokes("shift-space");
+            redraw(&root, cx);
+            assert_eq!(scrolled(&root, cx), px(0.), "{name}: Shift+Space");
+        }
+    }
+
+    #[test]
+    fn the_whole_text_is_picked_by_the_keys_before_it_is_pressed() {
+        for (name, text, whole) in [
+            ("notes.txt", "hello\nworld", "hello\nworld"),
+            ("notes.md", "# 見出し\n\n本文の段落。", "見出し\n本文の段落。"),
+        ] {
+            let mut app = TestAppContext::single();
+            let (_hub, root, cx) = text_open(&mut app, name, text);
+            cx.simulate_keystrokes("ctrl-a");
+            redraw(&root, cx);
+            assert_eq!(copied(cx).as_deref(), Some(whole), "{name}");
+        }
+    }
+
+    // What is picked under the Viewer is not seen: what is copied is the Viewer's, and nothing when it has none picked.
+    #[test]
+    fn what_was_picked_of_the_conversation_is_not_copied_over_the_viewer() {
+        let hub = hub(&[("notes.txt", "hello")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || {
+            sh(r#"cat > /dev/null; printf '{"text":"hello\\nworld"}'"#)
+        });
+        attached(&root, cx, "notes.txt");
+        let word = root.read_with(cx, |root, _| {
+            let picks = &root.detail_ref().unwrap().text_picks;
+            let message = picks.pieces().into_iter().find(|piece| piece.starts_with("見て"));
+            picks.place_in(&message.expect("the message is drawn"), 0)
+        });
+        let word = word.expect("its text is laid out");
+        cx.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position: word,
+            modifiers: Modifiers::none(),
+            click_count: 2,
+            first_mouse: false,
+        });
+        cx.simulate_mouse_up(word, MouseButton::Left, Modifiers::none());
+        assert!(root.read_with(cx, |root, _| root.picked_text()).is_some());
+
+        root.update(cx, |root, cx| {
+            root.open_file_viewer(format!("{ATTACHED}notes.txt"), "notes.txt".into(), None, cx);
+        });
+        redraw(&root, cx);
+        assert_eq!(copied(cx).as_deref(), Some(""), "nothing is picked of the file");
+        let line = pane(&root, cx, |pane| pane.picks[0].place_in(1, 0)).expect("the second line is drawn");
+        cx.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position: line,
+            modifiers: Modifiers::none(),
+            click_count: 2,
+            first_mouse: false,
+        });
+        cx.simulate_mouse_up(line, MouseButton::Left, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(copied(cx).as_deref(), Some("world"));
+    }
+
+    // As its other buttons: the ways the text is shown are come to by Tab, and pressed by Enter and Space.
+    #[test]
+    fn the_ways_a_text_is_shown_are_changed_by_the_keys_alone() {
+        let mut app = TestAppContext::single();
+        let (_hub, root, cx) = text_open(&mut app, "notes.md", "# 見出し");
+        cx.update(|window, _| window.activate_window());
+        settle(&root, cx);
+        assert_eq!(at(&root, cx), "viewer:close");
+        let ways = ["show-drawn", "show-text", "wrap", "open-elsewhere", "save", "close"];
+        for button in ways {
+            tab(&root, cx, false);
+            assert_eq!(at(&root, cx), format!("viewer:{button}"));
+        }
+        let shown = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| (root.files.source, root.files.wrap))
+        };
+        let before = shown(&root, cx);
+        assert!(!before.0, "its Markdown is drawn");
+        for _ in 0..2 {
+            tab(&root, cx, false);
+        }
+        press_and_let_go(&root, cx, "enter");
+        settle(&root, cx);
+        assert!(drawn(cx, "file-viewer-lines"), "its lines");
+        assert_eq!(at(&root, cx), "viewer:show-text", "it keeps the keys");
+        tab(&root, cx, false);
+        press_and_let_go(&root, cx, "space");
+        settle(&root, cx);
+        assert_eq!(shown(&root, cx), (true, !before.1));
+        assert_eq!(at(&root, cx), "viewer:wrap");
+    }
+
+    // Under the Viewer nothing says its tooltip, but the Viewer's own parts and what lies over it do.
+    #[test]
+    fn the_parts_of_the_viewer_and_the_palette_over_it_say_their_tooltips() {
+        let mut app = TestAppContext::single();
+        let (_hub, root, cx) = text_open(&mut app, "notes.txt", "hello");
+        assert_eq!(
+            tooltip::said_over(cx, "file-wrap").map(|(said, _)| said),
+            Some("長い行を折り返す".to_owned())
+        );
+        let folder = format!("/home/me/{}", "とても長い名前のフォルダー".repeat(6));
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.machines.list = serde_json::from_value(json!([{
+                "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.60.0",
+                "sessions": [{"sessionId": "s1", "cwd": folder, "managed": true, "status": "idle", "name": "会話の名前"}]
+            }]))
+            .expect("a machine");
+            root.palette = Some(0);
+            root.set_value(PALETTE, "会話の名前", cx);
+            cx.notify();
+        });
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer"), "it stays under the palette");
+        let (said, _) = tooltip::said_over(cx, "palette-note-0").expect("its second line in full");
+        assert!(said.contains("とても長い名前のフォルダー"), "{said}");
+    }
+
+    // Its format is not the reason: the panel says so of the character encoding as well.
+    #[test]
+    fn a_text_in_another_character_encoding_is_said_to_be() {
+        let hub = hub(&[("data.csv", "\u{0}"), ("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        for (path, said) in [
+            (
+                "/repo/data.csv",
+                "file-viewer-said UTF-8 のテキストとして読めないので、中身は表示できません。文字コードが違うか、テキストではありません。",
+            ),
+            ("/repo/a.zip", "file-viewer-said この形式の中身は表示できません。"),
+        ] {
+            sent(&root, cx, path);
+            click(&root, cx, "sent-file-chip");
+            assert!(drawn(cx, said), "{path}");
+            close(&root, cx);
+        }
     }
 }
