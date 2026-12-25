@@ -6,6 +6,7 @@
 //! placed by their button as gasho-web places them: on the side with the room for them, within the window, and scrolled
 //! where they do not fit.
 
+use crate::ui::touch::ScrollsDown as _;
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, IntoElement, MouseDownEvent, Pixels, RenderOnce, ScrollHandle, Size,
     Window, canvas, div, point, prelude::*, px, relative, size,
@@ -177,7 +178,7 @@ impl AnchoredList {
                     .id("rows")
                     .min_h_0()
                     .p(px(6.))
-                    .overflow_y_scroll()
+                    .scroll_down()
                     .track_scroll(&self.scroll)
                     .children(self.rows)
                     .scrollbars()
@@ -192,7 +193,10 @@ impl RenderOnce for AnchoredList {
         canvas(
             move |button, window, cx| {
                 let (side, nearer) = (self.side, px(self.look.nearer));
-                let room = side.room(button, window.viewport_size(), px(self.width));
+                // In what is seen of the window, from whose corner its room is measured.
+                let seen = super::touch::visible(window);
+                let button = Bounds::new(button.origin - seen.origin, button.size);
+                let room = side.room(button, seen.size, px(self.width));
                 // Only the list that comes and goes minds the side its face is drawn from, which its height does not
                 // decide (`Side::Roomier`).
                 let mut list = self.draw(&room, side.opens_over(&room, px(0.)));
@@ -208,7 +212,7 @@ impl RenderOnce for AnchoredList {
                 } else {
                     button.bottom() + GAP - nearer
                 };
-                window.defer_draw(list, point(room.left, top), 1, None);
+                window.defer_draw(list, point(room.left, top) + seen.origin, 1, None);
             },
             |_, (), _, _| {},
         )
