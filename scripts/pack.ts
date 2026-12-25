@@ -32,10 +32,15 @@ export const CARGO_TOML = "Cargo.toml";
 export const CARGO_LOCK = "Cargo.lock";
 export const MANIFEST = "manifest.json";
 /**
- * The licenses of what the program carries (the fonts of src/ui/fonts.rs, and Noto Emoji's 🙏 of assets/icon, the
- * Windows exe's icon), from assets/ to the same path in each archive.
+ * The licenses of what the program carries (the fonts of src/ui/fonts.rs, Noto Emoji's 🙏 of assets/icon, the Windows
+ * exe's icon, and the fonts and the CMaps Gasho Canary draws PDFs with), from assets/ to the same path in each archive.
  */
-export const LICENSES = ["licenses/gen-interface-jp-OFL.txt", "licenses/noto-emoji-OFL.txt"];
+export const LICENSES = [
+  "licenses/gen-interface-jp-OFL.txt",
+  "licenses/noto-emoji-OFL.txt",
+  "licenses/foxit-fonts-BSD.txt",
+  "licenses/adobe-cmaps-BSD.txt",
+];
 
 /** What the archive of `platform` has, in its order. */
 export function archiveEntries(platform: string): string[] {

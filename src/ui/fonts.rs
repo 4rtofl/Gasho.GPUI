@@ -20,7 +20,7 @@ use gpui::{
 const GEN_INTERFACE_JP: &str = "Gen Interface JP";
 
 /// 400, 500 and 600: bold text is shown in 600, as in gasho-web.
-const GEN_INTERFACE_JP_FILES: [&[u8]; 3] = [
+pub(super) const GEN_INTERFACE_JP_FILES: [&[u8]; 3] = [
     include_bytes!("../../assets/fonts/GenInterfaceJP-Regular.ttf"),
     include_bytes!("../../assets/fonts/GenInterfaceJP-Medium.ttf"),
     include_bytes!("../../assets/fonts/GenInterfaceJP-SemiBold.ttf"),

@@ -50,6 +50,14 @@ UI は、Web 版と同じ Gen Interface JP（Inter と Noto Sans JP を合わせ
 
 等幅の欄（`MONO`）の中のかな・漢字・全角の文字も、Gen Interface JP で出します。GPUI の代わりのフォント（fallbacks）では、アプリに足したフォントを指せないためです。
 
+Gasho Canary の Viewer は、フォントを埋め込んでいない PDF の日本語も、どの OS でも Gen Interface JP で描きます（`src/ui/file_viewer/pdf.rs`）。Gen Interface JP に無い字（ハングルなど）は □ になります。日本語・中国語・韓国語のほかの文字は、PDF を描くライブラリの hayro が持つ Foxit の書体で描きます。hayro が持つ Foxit の書体と Adobe の CMap（どちらも BSD-3-Clause）の使用許諾の文面は、`assets/licenses/foxit-fonts-BSD.txt` と `assets/licenses/adobe-cmaps-BSD.txt` にあり、リリースのアーカイブにも入ります。
+
+フォントを埋め込んでいない PDF のうち、次のものは、hayro の作りのために正しく出ません。
+
+- 縦書き：「ー」やかっこが、横書きの形のまま出ます
+- 名前に Arial・Helvetica・Times・Courier を含むフォントの日本語：欧文の書体で描くので、別の字になるか、出ません。文字の種類が `Identity` のフォントは、名前に Sans・Serif・Mono を含むものも同じです
+- 文字の種類が `Identity` で、どの文字かが PDF に書かれていない（`ToUnicode` が無い）もの：別の字になります
+
 ### アイコンと Windows の exe、macOS の Dock、Linux のタスクバー
 
 アプリのアイコンは、Web 版のホーム画面のアイコンと同じ Noto Emoji の 🙏（SIL OFL 1.1）です。元の絵 `assets/icon/icon-512.png` は Gasho.Web の `apps/web/public/icons/icon-512.png` そのままで、Windows の `assets/icon/gasho.ico` は、それを手の所で切り詰め、16・32・48・256 px で描いたものです（作り方は `assets/windows/gasho.rc` にある）。使用許諾の文面は `assets/licenses/noto-emoji-OFL.txt` にあり、リリースのアーカイブにも入ります。Gasho Canary のアイコン（`assets/icon-canary/`）は、同じ絵の色相を回した仮のものです（作り方は `REUSE.toml` にある）。`Gasho.app` と `Gasho Canary.app` のアイコン（それぞれのフォルダーの `gasho.icns`）も、同じ絵を 32〜512 px で描いて `scripts/icns.ts` でまとめたものです。
