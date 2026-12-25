@@ -529,5 +529,8 @@ mod tests {
             cx.run_until_parked();
             assert_eq!(cx.debug_bounds("s-list").is_some(), open, "{down} down");
         }
+        // The keys, which it keeps, still open it there, as they do where nothing brings it into view.
+        assert!(press(&field, cx, "enter").1);
+        assert_eq!(press(&field, cx, "down enter"), (vec![2], false));
     }
 }
