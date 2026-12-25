@@ -61,6 +61,8 @@ use super::{
     input_len, over_limit,
 };
 
+#[cfg(feature = "canary")]
+pub(super) mod handoff;
 mod motion;
 
 /// Claude Code's effort levels, lowest first, with its own names.
@@ -135,6 +137,7 @@ pub fn render(
                     b.child(render_background(machine, session, detail, view.layers.root, cx))
                 })
                 .children(render_hibernation(machine, session, detail, cx))
+                .children(super::trial::handoff_card(machine, session, detail, view.tall, cx))
                 // Over the card that takes the box's place too, as gasho-web's `ScheduledMessages`.
                 .children(super::trial::scheduled_messages(machine, session, detail, carded, cx))
                 .map(|b| match (pages, top) {
@@ -2463,6 +2466,7 @@ pub(super) fn box_on_top(live: &Live) -> bool {
     !requests_over_box(session, carded)
         && !background_over_box(session, detail, offers)
         && hibernation_note(machine, session, None).is_none()
+        && !super::trial::handoff_over_box(machine, session, detail)
         && !super::trial::scheduled_over_box(machine, session, detail, carded)
 }
 

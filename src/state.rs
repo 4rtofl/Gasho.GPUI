@@ -626,6 +626,18 @@ pub enum ClientToHub {
         request_id: String,
         settings: crate::trial::orchestration::settings::Settings,
     },
+    /// Answers [`SessionInfo::handoff`], the one of the id `handoff`: `to` goes on in a session of its own, or, with
+    /// none, the session stays as it is. Answered once that session has started, with its `sessionId`.
+    #[cfg(feature = "canary")]
+    #[serde(rename = "session.handoff", rename_all = "camelCase")]
+    SessionHandoff {
+        request_id: String,
+        machine: String,
+        session_id: String,
+        handoff: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        to: Option<crate::trial::orchestration::settings::ModelRef>,
+    },
     #[serde(rename = "agentDefault.set", rename_all = "camelCase")]
     AgentDefaultSet {
         request_id: String,
@@ -2325,6 +2337,15 @@ pub struct SessionInfo {
     /// conversation it is ([`Self::automation_id`]): its tab's menu does not pin it.
     #[serde(default, deserialize_with = "empty_as_none")]
     pub reaction_id: Option<String>,
+    /// The models a worker's work went on from as their usage limits were near or reached, the earliest first (the
+    /// trial feature orchestration, Gasho Canary's; 4rtofl/Gasho.Daemon#511). One this app cannot read is left out.
+    #[cfg(feature = "canary")]
+    #[serde(default, deserialize_with = "readable_list")]
+    pub rerouted: Vec<crate::trial::orchestration::handoff::Reroute>,
+    /// An orchestrator asks who goes on, its usage limit being near or reached (4rtofl/Gasho.Daemon#512).
+    #[cfg(feature = "canary")]
+    #[serde(default, deserialize_with = "readable_option")]
+    pub handoff: Option<crate::trial::orchestration::handoff::Handoff>,
 }
 
 impl SessionInfo {

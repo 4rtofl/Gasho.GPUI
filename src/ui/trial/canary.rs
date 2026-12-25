@@ -25,7 +25,10 @@ use super::super::launcher::{self, Drawn};
 use super::super::plus_menu::PlusItem;
 use super::super::settings::{self, Page, Settings, item_look, themes};
 use super::super::sidebar::{add_repo, tiles};
-use super::super::{Detail, Launcher, Live, Root, SidebarState, dialogs, question_bubble, scheduled, week_pace};
+use super::super::{
+    Detail, Launcher, Live, Root, SidebarState, composer, dialogs, question_bubble, rerouted as rerouted_note,
+    scheduled, week_pace,
+};
 
 /// The items the trial features add to the open session's 「＋」 after 「ファイルを添付」, each where the working server
 /// answers it: 「メッセージを予約」 (scheduled-messages, 4rtofl/Gasho.Epic#849) and 「アカウントを切り替え」
@@ -290,4 +293,26 @@ pub(in crate::ui) fn cancel_candidate_drag(root: &mut Root, cx: &mut Context<Roo
 
 pub(in crate::ui) fn candidates_sorting_frame(root: &mut Root, window: &mut Window, cx: &App) {
     root.candidates_sorting_frame(window, cx);
+}
+
+/// Over the message box of an orchestrator whose usage limit is near or reached: whether the card that asks who goes on
+/// (orchestration, 4rtofl/Gasho.Epic#1737) is there…
+pub(in crate::ui) fn handoff_over_box(machine: &MachineInfo, session: &SessionInfo, detail: &Detail) -> bool {
+    composer::handoff::shown(machine, session, detail)
+}
+
+/// …and the card, in a window `tall` high.
+pub(in crate::ui) fn handoff_card(
+    machine: &MachineInfo,
+    session: &SessionInfo,
+    detail: &Detail,
+    tall: Pixels,
+    cx: &Context<Root>,
+) -> Option<AnyElement> {
+    composer::handoff::render(machine, session, detail, tall, cx)
+}
+
+/// Under the header of a worker's session: the models its work went on from as their limits were, and why.
+pub(in crate::ui) fn rerouted(machine: &MachineInfo, session: &SessionInfo, narrow: bool) -> Option<AnyElement> {
+    rerouted_note::render(machine, session, narrow)
 }

@@ -68,6 +68,8 @@ mod ref_card;
 mod registered_again;
 mod reply_card;
 mod reply_visuals;
+#[cfg(feature = "canary")]
+mod rerouted;
 mod resize_edge;
 mod rich_text;
 #[cfg(feature = "canary")]
@@ -1444,6 +1446,9 @@ struct Detail {
     /// The `schedule.create` and `schedule.cancel` not answered yet.
     #[cfg(feature = "canary")]
     scheduling: Vec<scheduled::Waiting>,
+    /// What is picked and sent of who goes on for an orchestrator near its usage limit.
+    #[cfg(feature = "canary")]
+    handoff: composer::handoff::Card,
     transcript_cache: detail::TranscriptCache,
     /// What the reply cards of the conversation keep of their own.
     reply_cards: reply_card::Cards,
@@ -1577,6 +1582,8 @@ impl Detail {
             send_at: None,
             #[cfg(feature = "canary")]
             scheduling: Vec::new(),
+            #[cfg(feature = "canary")]
+            handoff: composer::handoff::Card::default(),
             transcript_cache: detail::TranscriptCache::default(),
             reply_cards: reply_card::Cards::default(),
             text_picks: conversation_pick::TextPicks::default(),
@@ -1670,6 +1677,9 @@ impl Detail {
             || self.history.resuming.is_some();
         #[cfg(feature = "canary")]
         let waited = !std::mem::take(&mut self.scheduling).is_empty() || waited;
+        // Its card says it itself.
+        #[cfg(feature = "canary")]
+        self.handoff.connection_lost();
         self.loading = None;
         self.answers.retain(|_, a| !matches!(a, Answer::Sending { .. }));
         self.interrupting = None;
@@ -3621,6 +3631,7 @@ impl Root {
                     #[cfg(feature = "canary")]
                     {
                         self.scheduled_result(&request_id, &result, cx);
+                        self.handoff_result(&request_id, &result, cx);
                         self.add_repo_result(&request_id, &result, cx);
                     }
                     self.handle_input_result(&request_id, &result, cx);

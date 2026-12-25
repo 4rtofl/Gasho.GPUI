@@ -242,3 +242,22 @@ pub(in crate::ui) fn cancel_candidate_drag(_: &mut Root, _: &mut Context<Root>) 
 }
 
 pub(in crate::ui) fn candidates_sorting_frame(_: &mut Root, _: &mut Window, _: &App) {}
+
+/// No session asks who goes on for it, nor says which model its work went on from (no orchestration).
+pub(in crate::ui) fn handoff_over_box(_: &MachineInfo, _: &SessionInfo, _: &Detail) -> bool {
+    false
+}
+
+pub(in crate::ui) fn handoff_card(
+    _: &MachineInfo,
+    _: &SessionInfo,
+    _: &Detail,
+    _tall: Pixels,
+    _: &Context<Root>,
+) -> Option<AnyElement> {
+    None
+}
+
+pub(in crate::ui) fn rerouted(_: &MachineInfo, _: &SessionInfo, _narrow: bool) -> Option<AnyElement> {
+    None
+}

@@ -78,7 +78,9 @@ impl Category {
             }
             // Found by the plugins' names and their settings' too (`Row::words`).
             Self::Plugins => "プラグインの設定",
-            Self::Orchestration => "司令塔 役割を受け持つモデル 候補 Effort 役割を足す モデルの特徴 初期設定に戻す",
+            Self::Orchestration => {
+                "司令塔 役割を受け持つモデル 候補 Effort 役割を足す 利用枠が少ないとき 上限 モデルの特徴 初期設定に戻す"
+            }
             Self::About => "バージョン gasho-hub gasho-daemon gasho-gpui プラグインの API コピー 更新",
         }
     }

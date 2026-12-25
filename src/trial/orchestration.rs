@@ -10,6 +10,7 @@ use crate::launch::{Orchestration, launch_account};
 use crate::model::{Choice, Listed, catalog_choices, own_choices, session_choices};
 use crate::state::{CLAUDE, MachineInfo, Machines, OTHER_AGENTS, QWEN};
 
+pub mod handoff;
 pub mod settings;
 
 /// Whether an orchestrator can be of `agent`: not of Qwen Code, which work can still be given to.

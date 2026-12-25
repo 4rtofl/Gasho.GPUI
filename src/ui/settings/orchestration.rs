@@ -34,6 +34,8 @@ use super::super::{Live, Root, Screen, tooltip, touch};
 use super::items::step_button;
 use super::{Page, SETTINGS_TIMEOUT, Settings, agent_effort, card, headed, heading_button, notes};
 
+mod limits;
+
 const ROLES: &str = "役割を受け持つモデル";
 const ROLES_ABOUT: &str = "司令塔が任せる作業の役割です。上の候補から順に、最初に使えるモデルが受け持ちます。";
 const MODELS: &str = "モデルの特徴";
@@ -64,6 +66,7 @@ enum Place {
     Roles,
     /// In a role: said there while it is open, else as [`Place::Roles`].
     Role(String),
+    Limits,
     Models,
 }
 
@@ -635,7 +638,10 @@ pub(in crate::ui) fn cards(page: &Page, cx: &Context<Root>) -> Vec<Div> {
         wide: super::card_body(page) >= COLUMNS,
         cx,
     };
-    vec![roles_card(&drawn), models_card(&drawn)]
+    (std::iter::once(roles_card(&drawn)))
+        .chain(limits::card(&drawn))
+        .chain([models_card(&drawn)])
+        .collect()
 }
 
 /// The line between two parts of a card, from where their text begins to where it ends.
@@ -1361,7 +1367,7 @@ fn candidate_row(
 }
 
 /// Whose model it is, beside its name.
-fn agent_label(of: &ModelRef) -> String {
+pub(in crate::ui) fn agent_label(of: &ModelRef) -> String {
     match of.account {
         Some(_) => format!("{} の API 接続", agent_name(&of.agent)),
         None => agent_name(&of.agent).to_owned(),
