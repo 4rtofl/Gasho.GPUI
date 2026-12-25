@@ -928,6 +928,30 @@ fn a_message_sent_is_told(app: &mut TestAppContext) {
     assert_eq!(next_event(&sent), ("said".into(), "i".into(), json!({"tag": "none"})));
 }
 
+/// 4rtofl/Gasho.GPUI#851 (10): one taken once the view shows another conversation is not told to the part: neither of
+/// another session, nor of the same one again.
+#[gpui::test]
+fn a_message_taken_once_another_conversation_is_shown_is_not_told(app: &mut TestAppContext) {
+    let (root, cx, sent) = embedding(app);
+    let of_s2 = || of_2(&[message_input_2("i", json!({"onSent": "said"}))]);
+    let view = showing(&root, &sent, of_s2(), cx);
+    let taken = |wire: &Value| answer(wire, json!({"ok": true}));
+    let first = sends(&root, &view, &sent, "一", cx);
+    goes_to(&root, &view, &sent, "s1", cx);
+    says(&root, taken(&first), cx);
+    assert_eq!(sent(), None);
+
+    shows(&root, &view, &sent, of_s2(), cx);
+    let first = sends(&root, &view, &sent, "二", cx);
+    goes_to(&root, &view, &sent, "s1", cx);
+    shows(&root, &view, &sent, of_s2(), cx);
+    let second = sends(&root, &view, &sent, "三", cx);
+    says(&root, taken(&first), cx);
+    assert_eq!(sent(), None);
+    says(&root, taken(&second), cx);
+    assert_eq!(next_event(&sent), ("said".into(), "i".into(), json!({"tag": "none"})));
+}
+
 /// 4rtofl/Gasho.GPUI#851 (10): a message box with `autofocus` is typed in as it appears, unless another field is.
 #[gpui::test]
 fn a_message_box_is_typed_in_as_it_appears(app: &mut TestAppContext) {
