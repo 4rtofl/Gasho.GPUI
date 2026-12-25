@@ -219,7 +219,6 @@ impl Pictures {
                 }
             };
             match done {
-                Ok(()) if self.ended && self.left >= GIVEN_UP_AFTER => return Err(BROKEN.into()),
                 Ok(()) => (self.failed, self.left) = (0, 0),
                 Err(why) => {
                     self.failed += 1;

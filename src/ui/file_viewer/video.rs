@@ -67,11 +67,11 @@ const BEHIND: f64 = 0.5;
 const SLOW: Duration = Duration::from_millis(500);
 /// How long its controls are shown over the whole screen once the mouse is still.
 const STILL: Duration = Duration::from_secs(3);
-/// How often, and how many times, it is looked at whether the window is back from the whole screen; and how many of those
-/// after it is asked to be, it is asked again: macOS takes no notice of it while it still moves the window there.
-const LOOK: Duration = Duration::from_millis(100);
-const LOOKS: usize = 50;
-const ASK_AGAIN: usize = 10;
+/// How often it is looked at whether the window is as large as it is asked to be; how many of those after it was asked it
+/// is not waited for any more; and how many after it was asked to be put back, it is asked again.
+const LOOK: Duration = Duration::from_millis(50);
+const LOOKS: usize = 100;
+const ASK_AGAIN: usize = 20;
 /// The box its first picture is made for, before the one it is shown in is laid out.
 const WITHIN: (u32, u32) = (1920, 1080);
 
@@ -119,68 +119,132 @@ pub(super) struct VideoPane {
     pressed: Rc<Cell<bool>>,
 }
 
-/// It is shown over the whole screen, until this is dropped.
-struct FullScreen {
-    /// The window, where it was not already: it is put back.
-    window: Option<(AnyWindowHandle, AsyncApp)>,
-    /// The window has been seen to be: once it is not any more, the person put it back.
-    seen: Rc<Cell<bool>>,
-}
+/// It is shown over the whole screen, until this is dropped. [`keep_full`] has the window follow.
+struct FullScreen(Rc<Cell<bool>>);
 
 thread_local! {
-    /// What is putting the window back from the whole screen, as long as it does: it ends once a video takes it again.
-    static PUT_BACK: RefCell<Weak<()>> = const { RefCell::new(Weak::new()) };
+    /// Whether the window is to be the whole screen, as long as [`keep_full`] has it follow: it still does as another
+    /// video, or the same, takes it again.
+    static WANTED: RefCell<Weak<Cell<bool>>> = const { RefCell::new(Weak::new()) };
 }
 
 impl FullScreen {
-    fn new(window: &Window, cx: &App) -> Self {
-        // It may still be the whole screen from the last time.
-        let put_back = PUT_BACK.take().upgrade().is_some();
-        let full = window.is_fullscreen();
-        if !full {
+    fn new(window: &Window, cx: &Context<Root>) -> Self {
+        if let Some(wanted) = WANTED.with_borrow(Weak::upgrade) {
+            wanted.set(true);
+            return Self(wanted);
+        }
+        let wanted = Rc::new(Cell::new(true));
+        WANTED.set(Rc::downgrade(&wanted));
+        let already = window.is_fullscreen();
+        if !already {
             window.toggle_fullscreen();
         }
-        Self {
-            window: (put_back || !full).then(|| (window.window_handle(), cx.to_async())),
-            seen: Rc::default(),
-        }
+        let (followed, window) = (wanted.clone(), window.window_handle());
+        cx.spawn(async move |root, cx| keep_full(followed, Way::new(already), window, root, cx).await)
+            .detach();
+        Self(wanted)
     }
 }
 
 impl Drop for FullScreen {
     fn drop(&mut self) {
-        let Some((window, cx)) = self.window.take() else {
+        self.0.set(false);
+    }
+}
+
+/// Has `window` be the whole screen as long as that is `wanted`, and puts it back then. Once the person puts it back, the
+/// video goes back in the Viewer.
+async fn keep_full(
+    wanted: Rc<Cell<bool>>,
+    mut way: Way,
+    window: AnyWindowHandle,
+    root: WeakEntity<Root>,
+    cx: &mut AsyncApp,
+) {
+    loop {
+        cx.background_executor().timer(LOOK).await;
+        let Ok(step) = window.update(cx, |_, window, _| {
+            let step = way.next(window.is_fullscreen(), wanted.get());
+            if step == Step::Turn {
+                window.toggle_fullscreen();
+            }
+            step
+        }) else {
             return;
         };
-        let me = Rc::new(());
-        PUT_BACK.set(Rc::downgrade(&me));
-        let mut seen = self.seen.get();
-        cx.spawn(async move |cx| {
-            let mut asked = 0_usize;
-            for _ in 0..LOOKS {
-                if !PUT_BACK.with_borrow(|last| last.ptr_eq(&Rc::downgrade(&me))) {
-                    return;
-                }
-                let full = window.update(cx, |_, window, _| {
-                    let full = window.is_fullscreen();
-                    if full && asked.is_multiple_of(ASK_AGAIN) {
-                        window.toggle_fullscreen();
-                    }
-                    full
-                });
-                match full {
-                    Ok(true) => {
-                        seen = true;
-                        asked += 1;
-                    }
-                    // It is not yet.
-                    Ok(false) if !seen => {}
-                    _ => return,
-                }
-                cx.background_executor().timer(LOOK).await;
+        match step {
+            Step::Wait | Step::Turn => {}
+            Step::PutBack => {
+                root.update(cx, |root, cx| root.viewed_video_put_back(cx)).ok();
+                return;
             }
-        })
-        .detach();
+            Step::End => return,
+        }
+    }
+}
+
+/// How far the window is on its way to the whole screen, or back: macOS moves it for a while, and takes no notice of what
+/// it is asked meanwhile.
+struct Way {
+    /// It was the whole screen before the video was: it stays so.
+    already: bool,
+    /// Whether it was asked last to be the whole screen, whether it has been as it was asked since, and how many looks it
+    /// was not.
+    asked: bool,
+    done: bool,
+    looks: usize,
+}
+
+/// What is to be done about a window that is looked at.
+#[derive(Debug, PartialEq, Eq)]
+enum Step {
+    Wait,
+    /// It is asked to be the whole screen, or not to be any more.
+    Turn,
+    /// The person had the OS put it back.
+    PutBack,
+    End,
+}
+
+impl Way {
+    fn new(already: bool) -> Self {
+        Self {
+            already,
+            asked: true,
+            done: already,
+            looks: 0,
+        }
+    }
+
+    /// The window is the whole screen, or is not (`full`), and is `wanted` to be.
+    fn next(&mut self, full: bool, wanted: bool) -> Step {
+        if full != self.asked {
+            if self.done {
+                return if wanted { Step::PutBack } else { Step::End };
+            }
+            self.looks += 1;
+            if self.looks >= LOOKS {
+                // It does not go where it was asked to.
+                if !wanted {
+                    return Step::End;
+                }
+                (self.asked, self.done) = (true, full);
+            } else if !self.asked && !wanted && self.looks.is_multiple_of(ASK_AGAIN) {
+                return Step::Turn;
+            }
+            return Step::Wait;
+        }
+        self.done = true;
+        match (self.asked, wanted) {
+            (true, true) => Step::Wait,
+            (false, false) => Step::End,
+            (true, false) if self.already => Step::End,
+            _ => {
+                (self.asked, self.done, self.looks) = (wanted, false, 0);
+                Step::Turn
+            }
+        }
     }
 }
 
@@ -482,7 +546,7 @@ impl VideoPane {
     }
 
     /// Has it take the whole screen, or puts it back in the Viewer.
-    fn turn_full_screen(&mut self, window: &Window, cx: &App) {
+    fn turn_full_screen(&mut self, window: &Window, cx: &Context<Root>) {
         self.full = match self.full.take() {
             Some(_) => None,
             None => Some(FullScreen::new(window, cx)),
@@ -491,6 +555,9 @@ impl VideoPane {
 
     /// The keys come to its controls by `stops`.
     pub(super) fn render(&self, stops: &Stops, cx: &Context<Root>) -> AnyElement {
+        let look = self.drawn.as_ref();
+        let slow = look.is_some_and(|look| look.slow);
+        let still = look.is_some_and(|look| look.still);
         let played = {
             let playback = lock(&self.playback);
             Played {
@@ -500,6 +567,7 @@ impl VideoPane {
                 volume: playback.volume,
                 speed: playback.speed,
                 full: Some(self.is_full()),
+                hidden: self.is_full() && still,
             }
         };
         let me = cx.weak_entity();
@@ -507,9 +575,6 @@ impl VideoPane {
             me.update(cx, |this, cx| this.press_viewed_video(press, window, cx))
                 .ok();
         });
-        let look = self.drawn.as_ref();
-        let slow = look.is_some_and(|look| look.slow);
-        let still = look.is_some_and(|look| look.still);
         let mute = self.mute.clone().or(self.facts.mute.clone().map(Into::into));
         let under = div()
             .flex_none()
@@ -544,7 +609,7 @@ impl VideoPane {
                         .bg(alpha(SURFACE(), 0xe6));
                     // Its controls lie over it, so that it stays as large as they go. Pressed, they are, and it is not.
                     // They go under it, where the keys still come to them.
-                    if still {
+                    if played.hidden {
                         b.child(under).child(pictures)
                     } else {
                         b.child(pictures)
@@ -566,8 +631,6 @@ impl VideoPane {
     fn pictures(&self, slow: bool, press: &OnPress, cx: &Context<Root>) -> Stateful<Div> {
         let (press, pressed) = (press.clone(), self.pressed.clone());
         let within = self.within.clone();
-        let resized = cx.weak_entity();
-        let seen = self.full.as_ref().map(|full| full.seen.clone());
         let me = cx.weak_entity();
         div()
             .id("file-viewer-video")
@@ -592,15 +655,8 @@ impl VideoPane {
                         let size = (width.max(1), height.max(1));
                         if within.replace(size) != size {
                             cx.defer(move |cx| {
-                                resized.update(cx, |this, cx| this.go_on_with_viewed_video(cx)).ok();
+                                me.update(cx, |this, cx| this.go_on_with_viewed_video(cx)).ok();
                             });
-                        }
-                        match seen {
-                            Some(seen) if window.is_fullscreen() => seen.set(true),
-                            Some(seen) if seen.get() => cx.defer(move |cx| {
-                                me.update(cx, |this, cx| this.viewed_video_put_back(cx)).ok();
-                            }),
-                            _ => {}
                         }
                     },
                     |_, (), _, _| {},

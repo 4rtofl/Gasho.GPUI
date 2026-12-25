@@ -50,6 +50,8 @@ pub(super) struct Played {
     pub(super) speed: f64,
     /// Whether it is over the whole screen; none of what is not shown there.
     pub(super) full: Option<bool>,
+    /// Its controls are out of sight, under what is played: they say nothing of themselves.
+    pub(super) hidden: bool,
 }
 
 /// 「1:05」, and 「1:02:05」 from an hour on.
@@ -110,7 +112,7 @@ pub(super) fn controls(
             div()
                 .id("player-play")
                 .debug_selector(|| "player-play".into())
-                .tooltip(tooltip::text_on_viewer(tip))
+                .when(!played.hidden, |b| b.tooltip(tooltip::text_on_viewer(tip)))
                 .size(px(36.))
                 .flex_none()
                 .flex()
@@ -157,11 +159,11 @@ pub(super) fn controls(
                 ),
         )
         .child(speeds(played.speed, stops, press, cx))
-        .children(played.full.map(|full| full_screen(full, stops, press, cx)))
+        .children((played.full).map(|full| full_screen(full, played.hidden, stops, press, cx)))
 }
 
 /// The button that has it take the whole screen, or puts it back.
-fn full_screen(full: bool, stops: &Stops, press: &OnPress, cx: &App) -> impl IntoElement + use<> {
+fn full_screen(full: bool, hidden: bool, stops: &Stops, press: &OnPress, cx: &App) -> impl IntoElement + use<> {
     let (name, tip) = if full {
         ("minimize", "全画面をやめる")
     } else {
@@ -171,7 +173,7 @@ fn full_screen(full: bool, stops: &Stops, press: &OnPress, cx: &App) -> impl Int
     div()
         .id("player-full-screen")
         .debug_selector(|| "player-full-screen".into())
-        .tooltip(tooltip::text_on_viewer(tip))
+        .when(!hidden, |b| b.tooltip(tooltip::text_on_viewer(tip)))
         .size(px(28.))
         .flex_none()
         .flex()

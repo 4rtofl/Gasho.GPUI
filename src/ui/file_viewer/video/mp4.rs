@@ -156,11 +156,15 @@ impl Coded {
                 sample.composition_timestamp -= 1 << 32;
             }
         }
+        let Placed { moved, late, end } = placed(track, mp4);
+        let tables = track.trak(mp4).mdia.minf.stbl.stsz.sample_count as usize;
+        for sample in samples.iter_mut().skip(tables) {
+            sample.composition_timestamp = sample.composition_timestamp.saturating_sub(moved);
+        }
         let mut settled = vec![i64::MAX; samples.len()];
         for i in (1..settled.len()).rev() {
             settled[i - 1] = settled[i].min(samples[i].composition_timestamp);
         }
-        let (late, end) = placed(track, mp4);
         let mut coded = Self {
             file: file.clone(),
             samples,
@@ -210,9 +214,19 @@ impl Coded {
     }
 }
 
-/// How much later `track` is shown or heard in the video than its samples tell, and when it ends there, both in seconds,
-/// by its list of edits. Of a list that puts several parts of it together, only the first is followed, to its end.
-fn placed(track: &Track, mp4: &Mp4) -> (f64, f64) {
+/// Where a track is in the video.
+struct Placed {
+    /// How much sooner `re_mp4` tells the samples of the tables than they are, in the track's ticks: those of the
+    /// fragments, which may come after them, it leaves as they are.
+    moved: i64,
+    /// How much later it is shown or heard than the samples of the tables tell, and when it ends, both in seconds.
+    late: f64,
+    end: f64,
+}
+
+/// Where `track` is, by its list of edits. Of a list that puts several parts of it together, only the first is followed,
+/// to its end.
+fn placed(track: &Track, mp4: &Mp4) -> Placed {
     let trak = track.trak(mp4);
     let tables = &trak.mdia.minf.stbl;
     // `re_mp4` moves the samples of the tables for the first shown to be at 0, and the edits tell the times before that. The
@@ -237,7 +251,12 @@ fn placed(track: &Track, mp4: &Mp4) -> (f64, f64) {
         .map(|edit| edit.segment_duration as f64 * movie_tick)
         .sum();
     let Some(part) = parts.next() else {
-        return (late + moved.max(0) as f64 * tick, f64::INFINITY);
+        let moved = moved.max(0);
+        return Placed {
+            moved,
+            late: late + moved as f64 * tick,
+            end: f64::INFINITY,
+        };
     };
     // One of a fragmented file tells no length.
     let end = if part.segment_duration == 0 || parts.next().is_some() {
@@ -245,7 +264,11 @@ fn placed(track: &Track, mp4: &Mp4) -> (f64, f64) {
     } else {
         late + part.segment_duration as f64 * movie_tick
     };
-    (late + (moved as f64 - part.media_time as f64) * tick, end)
+    Placed {
+        moved,
+        late: late + (moved as f64 - part.media_time as f64) * tick,
+        end,
+    }
 }
 
 fn seconds(ticks: i64, sample: &re_mp4::Sample) -> f64 {

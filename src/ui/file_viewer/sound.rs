@@ -125,6 +125,7 @@ impl SoundPane {
                 volume: playback.volume,
                 speed: playback.speed,
                 full: None,
+                hidden: false,
             }
         };
         let now = cx.background_executor().now();
