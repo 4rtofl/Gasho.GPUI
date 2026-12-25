@@ -243,8 +243,8 @@ pub(super) fn band(narrow: bool) -> Div {
         .tw_text_xs()
 }
 
-/// What is said when gasho-hub and this app do not go together, as gasho-web's `MISMATCH_TEXT`. This app is updated
-/// from its releases, not from the 端末 screen as gasho-web is.
+/// What is said when gasho-hub and this app do not go together, as gasho-web's `MISMATCH_TEXT`. This app's
+/// newer version is got from its releases here, as a build that does not look for one has none in the 端末 screen.
 fn protocol_text(mismatch: ProtocolMismatch) -> &'static str {
     match mismatch {
         ProtocolMismatch::HubTooOld(_) => {

@@ -17,9 +17,9 @@ use serde_json::{Value, json};
 use super::super::accounts::unified::Provider;
 use super::super::dialogs::{AccountAdd, account_add::Added};
 use super::super::parts::window_for_test;
+use super::super::sidebar::items;
 use super::super::tab_stops::session_tests::{redraw, tab_to};
 use super::super::tests::root_for_test;
-use super::super::sidebar::items;
 use super::super::{API_KEY, API_MODEL, API_NAME, API_TOKENS, API_URL, Answer, Live, Pressed, Route};
 use super::*;
 
@@ -264,7 +264,10 @@ fn the_card_shows_how_far_the_download_is() {
         set(&root, cx, at(done));
         let track = cx.debug_bounds("app-progress").expect("the bar is drawn");
         let fill = cx.debug_bounds("app-progress-done").map_or(px(0.), |b| b.size.width);
-        assert!((fill - track.size.width * share).abs() <= px(1.), "{done}: {fill:?} of {track:?}");
+        assert!(
+            (fill - track.size.width * share).abs() <= px(1.),
+            "{done}: {fill:?} of {track:?}"
+        );
         assert!(buttons(cx).is_empty());
     }
     let says = |state: &State| card(state).0.expect("a note").1;
@@ -398,7 +401,13 @@ fn the_version_before_says_that_it_is_there_again() {
             format!("999.0.0 が起動しなかったので、{this} に戻しました。")
         ))
     );
-    assert!(card(&State::Back(back(false))).0.unwrap().1.contains("置き換えられなかった"));
+    assert!(
+        card(&State::Back(back(false)))
+            .0
+            .unwrap()
+            .1
+            .contains("置き換えられなかった")
+    );
 }
 
 // 完了の条件 9.
@@ -460,7 +469,10 @@ fn the_button_stays_in_a_narrow_card() {
         let card = cx.debug_bounds("devices-card-app").expect("the card");
         let button = cx.debug_bounds("app-update").expect("the button");
         let name = cx.debug_bounds("card-name-app").expect("the name");
-        assert!(card.contains(&button.origin) && card.contains(&button.bottom_right()), "{width}");
+        assert!(
+            card.contains(&button.origin) && card.contains(&button.bottom_right()),
+            "{width}"
+        );
         assert!(name.size.width >= px(35.), "{width}: {name:?}");
     }
 }

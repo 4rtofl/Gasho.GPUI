@@ -33,13 +33,16 @@ use super::{
 pub(super) mod cards;
 pub(super) mod register;
 
-pub(super) use cards::render;
+pub(super) use cards::{AppUpdate, render};
 
 /// What the dialog of an update asks before it starts (gasho-web's `ConfirmUpdate`, `ConfirmServerUpdate` and
-/// `ConfirmUpdateEverything`).
+/// `ConfirmUpdateEverything`), and this app's own.
 pub enum UpdateAsk {
     One(UpdateTarget),
     All(Vec<UpdateTarget>),
+    /// This app, to the version.
+    #[cfg_attr(target_family = "wasm", expect(dead_code))]
+    App(String),
 }
 
 /// Updating one, or all with 「すべて更新」, asked in a dialog over the screen first.
@@ -443,7 +446,7 @@ impl Root {
         }
     }
 
-    fn confirm_device_action(&mut self, ask: UpdateAsk, window: &Window, cx: &mut Context<Self>) {
+    pub(super) fn confirm_device_action(&mut self, ask: UpdateAsk, window: &Window, cx: &mut Context<Self>) {
         // Closed, the dialog gives the focus back to the button it was opened from, as Radix's does.
         let opener = self.dialog_opener_now(window, cx);
         self.open_dialog(
@@ -479,7 +482,7 @@ impl Root {
     }
 
     /// 「更新する」 of the dialog: one update starts and the dialog waits for its answer; 「すべて更新」 closes it and
-    /// its run starts.
+    /// its run starts, and so does this app's download, which its card tells of.
     pub(super) fn run_device_update(&mut self, cx: &mut Context<Self>) {
         let Some(d) = self.update_dialog().filter(|d| !d.busy()) else {
             return;
@@ -491,6 +494,12 @@ impl Root {
                     live.dialog = None;
                 }
                 self.start_update_all(targets, cx);
+            }
+            UpdateAsk::App(_) => {
+                if let Screen::Connected(live) = &mut self.screen {
+                    live.dialog = None;
+                }
+                self.start_update(cx);
             }
             UpdateAsk::One(target) => {
                 let target = target.clone();
@@ -785,7 +794,9 @@ pub(super) fn render_revoke(d: &DeviceDialog, focus: &DialogFocus, cx: &Context<
 /// The link to the changes from the running version to the one an update takes it to, on GitHub (gasho-web's
 /// `ChangesLink`).
 fn changes_link(id: impl Into<ElementId>, from: &str, url: String, cx: &Context<Root>) -> Hovered<Stateful<Div>> {
+    let id = id.into();
     row()
+        .debug_selector(|| id.to_string())
         .id(id)
         .gap_1()
         .cursor_pointer()
@@ -841,24 +852,26 @@ pub(super) fn one_update_text(live: &Live, target: &UpdateTarget) -> (String, Ve
         }
         None => {
             let server = live.machines.server.as_ref();
-            let installed = server
-                .and_then(|s| s.update.as_ref())
-                .is_some_and(|u| u.installed.contains(v));
             let lines = vec![
-                if installed {
-                    format!("入っている {v} に切り替えて、Gasho サーバーを起動し直します。")
-                } else {
-                    format!("{v} を取り込み、起動できるかと、データベースを開けるか（写しで）を確かめてから切り替えて、Gasho サーバーを起動し直します。うまくいかなかったときは、何も変えません。")
-                },
-                "処理中の命令（セッションへの送信、起動、プラグインの追加など）が終わるのを待ってから起動し直します。そのあいだは新しい命令を受け付けず、2分たっても終わらなければ更新をやめます。".into(),
-                "起動し直すあいだ（数秒）、Gasho につながりません。セッションは working server で動き続けます。".into(),
-                "新しいバージョンがうまく起動しなかったとき（1分のうちに止まったとき）は、自動で前のバージョンに戻します。".into(),
-                "開いているページは、つながり直すと新しい画面に読み込み直します。入力欄に書きかけがあるページは、読み込み直すかを聞きます。".into(),
+                "起動し直すあいだ（数秒）、Gasho につながりません。セッションは動き続けます。".into(),
+                BACK_BY_ITSELF.into(),
             ];
             let from = server.map(|s| s.version.clone()).filter(|_| !back);
             (format!("Gasho サーバーを {v} に{ask}？"), lines, from)
         }
     }
+}
+
+/// What the dialogs of the Gasho server's update and of this app's say of a version that does not start.
+const BACK_BY_ITSELF: &str = "うまく起動しなかったときは、自動で前のバージョンに戻します。";
+
+/// What the dialog of this app's update to `version` says it does: its title and its lines.
+pub(super) fn app_update_text(version: &str) -> (String, Vec<String>) {
+    let lines = vec![
+        "ダウンロードして確かめてから、アプリを開き直します。".into(),
+        BACK_BY_ITSELF.into(),
+    ];
+    (format!("GPUI を {version} に更新しますか？"), lines)
 }
 
 /// The dialog of an update: one (its button waits for the answer, and a refusal shows in it), or all of
@@ -870,21 +883,25 @@ pub(super) fn render_update(
     cx: &Context<Root>,
 ) -> impl IntoElement {
     let busy = d.busy();
+    // What the update of one does, over the link to its changes: the version it goes from, and where they are.
+    let one = |lines: Vec<String>, changes: Option<(String, String)>| {
+        div()
+            .mt_2()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .tw_text_sm()
+            .text_color(MUTED_FG())
+            .children(lines.into_iter().map(|line| div().child(line)))
+            .children(changes.map(|(from, url)| changes_link("update-changes", &from, url, cx)))
+    };
     let (title, body, confirm): (String, Div, SharedString) = match &d.ask {
         UpdateAsk::One(target) => {
             let (title, lines, from) = one_update_text(live, target);
-            let body = div()
-                .mt_2()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .tw_text_sm()
-                .text_color(MUTED_FG())
-                .children(lines.into_iter().map(|line| div().child(line)))
-                .children(from.map(|from| {
-                    let url = bulk_update::changes_url(target.machine.is_none(), &from, &target.version);
-                    changes_link("update-changes", &from, url, cx)
-                }));
+            let changes = from.map(|from| {
+                let url = bulk_update::changes_url(target.machine.is_none(), &from, &target.version);
+                (from, url)
+            });
             let label = if busy {
                 "始めています…"
             } else if target.back {
@@ -892,7 +909,13 @@ pub(super) fn render_update(
             } else {
                 "更新する"
             };
-            (title, body, label.into())
+            (title, one(lines, changes), label.into())
+        }
+        UpdateAsk::App(version) => {
+            let (title, lines) = app_update_text(version);
+            let this = env!("CARGO_PKG_VERSION");
+            let changes = (this.to_owned(), bulk_update::app_changes_url(this, version));
+            (title, one(lines, Some(changes)), "更新する".into())
         }
         UpdateAsk::All(targets) => {
             let items = bulk_update::items(&live.machines, targets);
@@ -1163,7 +1186,7 @@ mod dialog_tests {
                         unreachable!();
                     };
                     let over = Slots::default();
-                    let _ = render(live, &root.devices, 800., 800., &over, cx);
+                    let _ = render(live, &root.devices, AppUpdate::default(), 800., 800., &over, cx);
                     Layer::new(over).laid_out_ids()
                 };
                 let Screen::Connected(live) = &mut root.screen else {
@@ -1210,7 +1233,7 @@ mod dialog_tests {
                         unreachable!();
                     };
                     let over = Slots::default();
-                    let _ = render(live, &root.devices, 800., 800., &over, cx);
+                    let _ = render(live, &root.devices, AppUpdate::default(), 800., 800., &over, cx);
                     Layer::new(over).laid_out_ids()
                 };
                 let Screen::Connected(live) = &mut root.screen else {
@@ -1384,7 +1407,8 @@ mod dialog_tests {
                     version: "1.60.0".into(),
                     ..Default::default()
                 });
-                for (back, asks, from) in [(false, "更新しますか", Some("1.60.0")), (true, "戻しますか", None)] {
+                for (back, asks, from) in [(false, "更新しますか", Some("1.60.0")), (true, "戻しますか", None)]
+                {
                     let target = UpdateTarget {
                         machine: None,
                         name: "Gasho サーバー".into(),
@@ -1477,7 +1501,15 @@ mod dialog_tests {
                     let Screen::Connected(live) = &root.screen else {
                         unreachable!();
                     };
-                    let _ = render(live, &root.devices, 800., 800., &root.parts.root_motion, cx);
+                    let _ = render(
+                        live,
+                        &root.devices,
+                        AppUpdate::default(),
+                        800.,
+                        800.,
+                        &root.parts.root_motion,
+                        cx,
+                    );
                     root.devices.redraw_at.get()
                 };
                 root.devices.rows = Some(vec![DeviceInfo {
