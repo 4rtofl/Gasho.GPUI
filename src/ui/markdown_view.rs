@@ -932,7 +932,8 @@ impl TableFit {
                 let min = if (head && self.look != TableLook::Book) || self.numeric(c) {
                     max
                 } else {
-                    words(&cell.inlines.text).into_iter().map(wide).fold(0., f32::max)
+                    let of_book = self.look == TableLook::Book;
+                    (words(&cell.inlines.text, of_book).into_iter().map(wide)).fold(0., f32::max)
                 };
                 fit.min = fit.min.max(min + room);
                 fit.max = fit.max.max(max + room);
@@ -1073,12 +1074,22 @@ fn lines(text: &str) -> impl Iterator<Item = Range<usize>> {
     })
 }
 
-/// The stretches of `text` no line may break inside: between spaces, a CJK character each, a hyphen ending one.
-fn words(text: &str) -> Vec<Range<usize>> {
+/// The stretches of `text` no line may break inside: between spaces, a CJK character each, a hyphen ending one. In a
+/// book's table, as its lines are broken: neither before a digit after a hyphen, as in 1939-1945, nor at a space that
+/// keeps what is beside it together.
+fn words(text: &str, of_book: bool) -> Vec<Range<usize>> {
     let mut words = Vec::new();
     let mut start = 0;
     for (i, c) in text.char_indices() {
         let end = i + c.len_utf8();
+        let is_kept = match c {
+            '-' => text[end..].starts_with(|after: char| after.is_ascii_digit()),
+            '\u{a0}' | '\u{2007}' | '\u{202f}' => true,
+            _ => false,
+        };
+        if of_book && is_kept {
+            continue;
+        }
         if c.is_whitespace() {
             words.push(start..i);
         } else if is_cjk(c) {
@@ -1602,7 +1613,7 @@ mod tests {
     #[test]
     fn a_table_cell_breaks_between_words_after_hyphens_and_around_cjk() {
         let text = "ab cd-ef 日本x";
-        let words: Vec<&str> = words(text).into_iter().map(|w| &text[w]).collect();
+        let words: Vec<&str> = words(text, false).into_iter().map(|w| &text[w]).collect();
         assert_eq!(words, ["ab", "cd-", "ef", "", "日", "", "本", "x"]);
     }
 

@@ -225,11 +225,13 @@ impl Heights {
     pub(super) fn go_to(&mut self, part: usize) {
         self.at = (part.min(self.extents.len() - 1), 0.);
         self.fit = None;
+        self.ends = false;
     }
 
-    /// Has them scrolled to their end as they are drawn next, which may be further down than was told.
-    pub(super) fn go_to_end(&mut self) {
-        self.ends = true;
+    /// Has them scrolled to their end as they are drawn next, which may be further down than was told; or no longer
+    /// (`ends`), once they are scrolled elsewhere.
+    pub(super) fn go_to_end(&mut self, ends: bool) {
+        self.ends = ends;
     }
 
     /// How high they are together in `fit`.
@@ -625,9 +627,10 @@ impl Element for Column {
                 kept.insert(shown.end);
             }
             let reached = if matches!(focus, Focus::Text) {
-                // From where it is read: those of the part at the top may all be above the view.
+                // From where it is read, on and back: those of the part at the top may all be above the view, or none.
                 let next = self.controls.partition_point(|control| *control < shown.start);
-                self.controls[next..].iter().take(2).copied().collect()
+                let from = next.saturating_sub(1);
+                self.controls[from..].iter().take(3).copied().collect()
             } else {
                 reached(&self.controls, focused)
             };
@@ -811,14 +814,14 @@ mod tests {
         let mut heights = heights();
         at(&mut heights, 30_600., 995, 90.);
         let end = heights.total(&fit(500.)) - f64::from(HIGH);
-        heights.go_to_end();
+        heights.go_to_end(true);
         let (last, scrolled) = at(&mut heights, end, 999, 90.);
         assert!((last + 90. - HIGH).abs() < 0.1, "{last}");
         // Once: it is scrolled from there as from anywhere.
         let (now, _) = at(&mut heights, scrolled - 40., 999, 90.);
         assert!((now - last - 40.).abs() < 0.1, "{now}");
         // Nor once another place is asked for before they are drawn.
-        heights.go_to_end();
+        heights.go_to_end(true);
         heights.go_to(5);
         let (_, scrolled) = at(&mut heights, scrolled, 5, 90.);
         assert_eq!(at(&mut heights, scrolled, 5, 90.).0, 0.);

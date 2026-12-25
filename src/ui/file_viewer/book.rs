@@ -21,8 +21,8 @@ use gasho_gpui::file_text::decode_base64;
 use gasho_gpui::markdown::{Block, Inline};
 use gpui::{
     AnyElement, App, ClipboardItem, Context, Entity, FocusHandle, FontWeight, ImageFormat, KeyDownEvent, Keystroke,
-    MouseButton, MouseDownEvent, Pixels, RenderImage, ScrollHandle, SharedString, SvgRenderer, Task, Window, canvas,
-    div, img, point, prelude::*, px,
+    Modifiers, MouseButton, MouseDownEvent, Pixels, RenderImage, ScrollHandle, SharedString, SvgRenderer, Task, Window,
+    canvas, div, img, point, prelude::*, px,
 };
 
 use super::super::anim::HoverColorsExt;
@@ -597,8 +597,9 @@ impl BookPane {
             // Tab goes on from there to what the text has.
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "tab" && !event.keystroke.modifiers.modified() {
-                    this.tab_from_viewed_text(window, cx);
+                let Keystroke { key, modifiers, .. } = &event.keystroke;
+                if key == "tab" && (!modifiers.modified() || *modifiers == Modifiers::shift()) {
+                    this.tab_from_viewed_text(modifiers.shift, window, cx);
                 }
             }))
             .on_mouse_down(
@@ -957,8 +958,8 @@ impl Root {
             scroll_by(&pane.toc_scroll, keystroke, on_button)
         } else if let Shown::Read(chapter) = &pane.chapter {
             let taken = scroll_by(&chapter.scroll, keystroke, on_button);
-            if taken && keystroke.key == "end" {
-                chapter.heights.borrow_mut().go_to_end();
+            if taken {
+                chapter.heights.borrow_mut().go_to_end(keystroke.key == "end");
             }
             taken
         } else {
@@ -971,8 +972,9 @@ impl Root {
     }
 
     /// Has Tab, which goes on from what has the focus once this is done (`tab_held`), go on from the text pressed to what
-    /// is read there: not back to what the part at the top of the view has above it.
-    fn tab_from_viewed_text(&self, window: &mut Window, cx: &mut App) {
+    /// is read there: not back to what the part at the top of the view has above it. Shift+Tab (`back`) goes to the last
+    /// of what is above the view.
+    fn tab_from_viewed_text(&self, back: bool, window: &mut Window, cx: &mut App) {
         let Some((detail, pane)) = self.shown_book() else {
             return;
         };
@@ -994,7 +996,10 @@ impl Root {
                 _ => break,
             }
         }
-        window.focus(&from, cx);
+        // Back from the one after them, which has the focus now.
+        if !back || from == pane.focus {
+            window.focus(&from, cx);
+        }
     }
 
     /// What stops the reading of the chapter gone to, while it is read.
