@@ -11,6 +11,7 @@ use std::fmt;
 use std::ops::RangeInclusive;
 
 use gasho_gpui::file_text::decode_base64;
+use gasho_gpui::markdown::{Html, parse};
 use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -27,6 +28,12 @@ const MAX_OUTPUTS: usize = 200;
 /// The most cells and results that are drawn. Of what is laid out whole, the code and the Markdown, as much is drawn as
 /// a text may have ([`MAX_TEXT`]).
 const MAX_PARTS: usize = 5_000;
+/// The most bytes the cells may take of the answer of the process that reads them (`reader.rs`): what is written with
+/// many tabs or colors is longer in it than in the file.
+const MAX_BYTES: usize = 56 * 1024 * 1024;
+/// How much of either a cell may take of a notebook that has too much: one with more is left out alone, for the others to
+/// be drawn.
+const PART_OF_ALL: usize = 4;
 
 /// How long a side of a picture may be said to be: another size is no picture's.
 const SIDES: RangeInclusive<f32> = 1. ..=100_000.;
@@ -95,6 +102,8 @@ pub(super) struct Picture {
     pub(super) data: String,
     /// How large it is drawn, once it is known without decoding it.
     pub(super) size: Option<(f32, f32)>,
+    /// The width and the height the notebook asks for, or one of them alone.
+    pub(super) asked: [Option<f32>; 2],
 }
 
 pub(super) fn read(bytes: Vec<u8>) -> Contents {
@@ -109,7 +118,7 @@ pub(super) fn read(bytes: Vec<u8>) -> Contents {
         return Contents::Text(text);
     }
     const ANOTHER_SHAPE: &str = "Jupyter Notebook の形になっていません。";
-    let why = match serde_json::from_str::<RawNotebook>(&text) {
+    let why = match raw(&text) {
         Ok(RawNotebook {
             cells: Some(cells),
             metadata,
@@ -136,23 +145,77 @@ pub(super) fn read(bytes: Vec<u8>) -> Contents {
     }
 }
 
+/// The notebook `text` is the JSON of. Two things that Jupyter reads and serde_json refuses are read here too: a key
+/// written twice, as a merge may leave one, as the last of them, and a half of a character that was cut in two as U+FFFD.
+fn raw(text: &str) -> serde_json::Result<RawNotebook> {
+    match serde_json::from_str(text) {
+        Err(error) if error.is_data() => serde_json::from_str::<Value>(&mended(text))
+            .and_then(serde_json::from_value)
+            .map_err(|_| error),
+        Err(error) if text.contains("\\u") => {
+            let mended = mended(text);
+            if mended == text {
+                return Err(error);
+            }
+            raw(&mended).map_err(|_| error)
+        }
+        read => read,
+    }
+}
+
+/// `text`, a JSON, with U+FFFD for each half of a character (a surrogate) that is without the other.
+fn mended(text: &str) -> String {
+    let half = |escape: &str| {
+        let code = u16::from_str_radix(escape.strip_prefix("\\u")?.get(..4)?, 16).ok()?;
+        (0xd800..=0xdfff).contains(&code).then_some(code)
+    };
+    let mut mended = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('\\') {
+        let (before, escape) = rest.split_at(at);
+        mended.push_str(before);
+        let taken = match half(escape) {
+            Some(..0xdc00) if half(&escape[6..]).is_some_and(|low| low >= 0xdc00) => 12,
+            Some(_) => {
+                mended.push_str("\\ufffd");
+                rest = &escape[6..];
+                continue;
+            }
+            // The character after the backslash with it: it may be another one.
+            None => 1 + escape[1..].chars().next().map_or(0, char::len_utf8),
+        };
+        mended.push_str(&escape[..taken]);
+        rest = &escape[taken..];
+    }
+    mended + rest
+}
+
 impl Notebook {
     fn new(raw: Vec<RawCell>, metadata: Option<RawMetadata>, text: String) -> Self {
+        let language = metadata
+            .and_then(RawMetadata::language)
+            .unwrap_or_else(|| "text".into());
+        let all: Vec<_> = raw.into_iter().map(|cell| Cell::new(cell, &language)).collect();
+        let sum = |of: fn(&Cell) -> usize| all.iter().map(of).sum::<usize>();
+        let too_much = sum(Cell::laid_out) > MAX_TEXT || sum(Cell::bytes) > MAX_BYTES;
         let mut cells = Vec::new();
-        let (mut laid_out, mut parts, mut left_out) = (0, 0, 0);
-        for cell in raw.into_iter().map(Cell::new) {
+        let (mut laid_out, mut bytes, mut parts, mut left_out) = (0, 0, 0, 0);
+        for mut cell in all {
+            if too_much && (cell.laid_out() > MAX_TEXT / PART_OF_ALL || cell.bytes() > MAX_BYTES / PART_OF_ALL) {
+                cell.source = String::new();
+                cell.outputs = vec![Output::Said("大きいので、このセルは表示していません。".into())];
+            }
             laid_out += cell.laid_out();
+            bytes += cell.bytes();
             parts += 1 + cell.outputs.len();
-            if laid_out > MAX_TEXT || parts > MAX_PARTS {
+            if laid_out > MAX_TEXT || bytes > MAX_BYTES || parts > MAX_PARTS {
                 left_out += 1;
             } else {
                 cells.push(cell);
             }
         }
         Self {
-            language: metadata
-                .and_then(RawMetadata::language)
-                .unwrap_or_else(|| "text".into()),
+            language,
             cells,
             left_out,
             text: (text.len() <= MAX_TEXT).then_some(text),
@@ -165,22 +228,25 @@ impl Notebook {
 }
 
 impl Cell {
-    fn new(raw: RawCell) -> Self {
+    fn new(raw: RawCell, language: &str) -> Self {
         let source = raw.source.and_then(|source| source.0).unwrap_or_default();
-        let (kind, source, mut outputs) = match raw.cell_type.as_str() {
+        let (kind, source, outputs) = match raw.cell_type.as_str() {
             "markdown" => {
-                let mut attached = Vec::new();
-                for data in raw.attachments.unwrap_or_default().into_values() {
-                    show(data, None, &mut attached);
+                let (source, pictures) = without_pictures(&source, raw.attachments.unwrap_or_default());
+                if pictures.is_empty() && is_html(&source) {
+                    let mut said = vec![Output::Said("このセルは HTML なので、ここでは表示できません。".into())];
+                    write(Tone::Plain, &source, &mut said);
+                    (CellKind::Markdown, String::new(), said)
+                } else {
+                    (CellKind::Markdown, source, pictures)
                 }
-                (CellKind::Markdown, source, attached)
             }
             "code" => {
                 let number = raw.execution_count.and_then(|number| number.as_u64());
                 (
                     CellKind::Code { number },
                     source,
-                    results(raw.outputs.unwrap_or_default()),
+                    results(raw.outputs.unwrap_or_default(), language),
                 )
             }
             _ => {
@@ -189,13 +255,6 @@ impl Cell {
                 (CellKind::Raw, String::new(), text)
             }
         };
-        let more = outputs.len().saturating_sub(MAX_OUTPUTS);
-        if more > 0 {
-            outputs.truncate(MAX_OUTPUTS);
-            outputs.push(Output::Said(format!(
-                "多いので、残りの {more} 個の結果は表示していません。"
-            )));
-        }
         Self { kind, source, outputs }
     }
 
@@ -207,10 +266,128 @@ impl Cell {
         });
         self.source.len() + outputs.sum::<usize>()
     }
+
+    /// About how long it is as the answer has it.
+    fn bytes(&self) -> usize {
+        let byte = |b: u8| match b {
+            b'"' | b'\\' | b'\n' | b'\r' | b'\t' => 2,
+            ..b' ' => 6,
+            _ => 1,
+        };
+        let text = |text: &str| text.bytes().map(byte).sum::<usize>();
+        let outputs = self.outputs.iter().map(|output| match output {
+            Output::Text { written, .. } => text(&written.text) + written.marks.len() * 160,
+            Output::Markdown(markdown) => text(markdown),
+            Output::Picture(picture) => text(&picture.data),
+            Output::Said(_) => 0,
+        });
+        text(&self.source) + outputs.sum::<usize>()
+    }
 }
 
-fn results(raw: Vec<RawOutput>) -> Vec<Output> {
-    let mut outputs = Vec::new();
+/// The Markdown `source` without the pictures written in it whole (`data:image/png;base64,…`), as Google Colab keeps
+/// those pasted, and those pictures with the ones of `attachments` it shows, in its order.
+fn without_pictures(source: &str, attachments: BTreeMap<String, Data>) -> (String, Vec<Output>) {
+    let mut pictures = Vec::new();
+    for (name, data) in attachments {
+        let encoded = |b: u8| match b {
+            b if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) => char::from(b).to_string(),
+            b => format!("%{b:02X}"),
+        };
+        let at = source
+            .find(&format!("attachment:{name}"))
+            .or_else(|| source.find(&format!("attachment:{}", name.bytes().map(encoded).collect::<String>())));
+        let mut shown = Vec::new();
+        show(data, None, false, &mut shown);
+        pictures.extend(shown.into_iter().map(|picture| (at.unwrap_or(source.len()), picture)));
+    }
+    let mut rest = source;
+    let mut without = String::new();
+    while let Some(at) = rest.find("data:image/") {
+        let start = source.len() - rest.len() + at;
+        let (before, from) = rest.split_at(at);
+        without.push_str(before);
+        let shown = BEFORE_A_PICTURE.iter().any(|mark| before.ends_with(mark));
+        let Some((mime, data, after)) = shown.then(|| data_url(from)).flatten() else {
+            without.push_str("data:");
+            rest = &from["data:".len()..];
+            continue;
+        };
+        // What says that it is a picture stays.
+        without.push_str(&from[..from.len() - after.len() - data.len()]);
+        pictures.push((start, Output::Picture(Picture::new(mime, data.to_owned(), None))));
+        rest = after;
+    }
+    pictures.sort_by_key(|(at, _)| *at);
+    (
+        without + rest,
+        pictures.into_iter().map(|(_, picture)| picture).collect(),
+    )
+}
+
+/// What is before the address of a picture in Markdown, also in the HTML in it.
+const BEFORE_A_PICTURE: [&str; 6] = ["](", "](<", "]: ", "]: <", "src=\"", "src='"];
+
+/// The type and the data in base64 of the picture that `text` starts with the `data:` address of, and what follows it.
+/// An SVG, which is a text, is left, and so is what is too short for any picture.
+fn data_url(text: &str) -> Option<(&str, &str, &str)> {
+    let text = text.strip_prefix("data:")?;
+    let is_type = |c: char| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '.' | '+');
+    let (mime, data) = text.split_at(text.find(|c: char| !is_type(c))?);
+    let data = data.strip_prefix(";base64,").filter(|_| mime != SVG)?;
+    let is_data = |c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=');
+    let (data, after) = data.split_at(data.find(|c: char| !is_data(c)).unwrap_or(data.len()));
+    (data.len() >= 40).then_some((mime, data, after))
+}
+
+/// Whether the Markdown `source` is HTML alone, of which nothing is drawn, where a browser shows a text or a picture.
+fn is_html(source: &str) -> bool {
+    if !source.trim_start().starts_with('<') || !parse(source, Html::Skip).is_empty() {
+        return false;
+    }
+    let text = |part: &str| part.split_once('>').map_or(part, |(_, text)| text).trim().is_empty();
+    let lower = source.to_ascii_lowercase();
+    let shown = ["<img", "<svg", "<iframe", "<video", "<audio"];
+    !source.split('<').all(text) || shown.iter().any(|tag| lower.contains(tag))
+}
+
+/// The results of a cell, as many of them as are drawn.
+#[derive(Default)]
+struct Results {
+    outputs: Vec<Output>,
+    count: usize,
+}
+
+impl Results {
+    /// Adds what `add` does, one result, which may be a text and what is said over it.
+    fn add(&mut self, add: impl FnOnce(&mut Vec<Output>)) {
+        let mut added = Vec::new();
+        add(&mut added);
+        if added.is_empty() {
+            return;
+        }
+        self.count += 1;
+        if self.count <= MAX_OUTPUTS {
+            self.outputs.append(&mut added);
+        }
+    }
+
+    fn take(mut self) -> Vec<Output> {
+        let more = self.count.saturating_sub(MAX_OUTPUTS);
+        if more > 0 {
+            self.outputs.push(Output::Said(format!(
+                "多いので、残りの {more} 個の結果は表示していません。"
+            )));
+        }
+        self.outputs
+    }
+}
+
+fn results(raw: Vec<RawOutput>, language: &str) -> Vec<Output> {
+    // R's kernel has a Markdown of every value, which runs the numbers of a vector into the names after them: its text
+    // has them in columns.
+    let text_first = language.eq_ignore_ascii_case("r");
+    let mut results = Results::default();
     // What the code wrote in turns is one text, whose later parts may be written over the line before.
     let mut stream: Option<(Tone, String)> = None;
     for output in raw {
@@ -224,25 +401,28 @@ fn results(raw: Vec<RawOutput>) -> Vec<Output> {
                 Some((of, written)) if *of == tone => written.push_str(&text),
                 _ => {
                     if let Some((tone, text)) = stream.replace((tone, text)) {
-                        write(tone, &text, &mut outputs);
+                        results.add(|outputs| write(tone, &text, outputs));
                     }
                 }
             }
             continue;
         }
         if let Some((tone, text)) = stream.take() {
-            write(tone, &text, &mut outputs);
+            results.add(|outputs| write(tone, &text, outputs));
         }
-        if output.output_type == "error" {
-            write(Tone::Error, &output.error(), &mut outputs);
-        } else {
-            show(output.data.unwrap_or_default(), output.metadata.as_ref(), &mut outputs);
-        }
+        results.add(|outputs| {
+            if output.output_type == "error" {
+                write(Tone::Error, &output.error(), outputs);
+            } else {
+                let data = output.data.unwrap_or_default();
+                show(data, output.metadata.as_ref(), text_first, outputs);
+            }
+        });
     }
     if let Some((tone, text)) = stream {
-        write(tone, &text, &mut outputs);
+        results.add(|outputs| write(tone, &text, outputs));
     }
-    outputs
+    results.take()
 }
 
 fn write(tone: Tone, text: &str, outputs: &mut Vec<Output>) {
@@ -259,8 +439,9 @@ fn write(tone: Tone, text: &str, outputs: &mut Vec<Output>) {
     }
 }
 
-/// Adds the one of the forms of a result, `data` by their MIME types, that shows the most of it here.
-fn show(mut data: Data, metadata: Option<&Value>, outputs: &mut Vec<Output>) {
+/// Adds the one of the forms of a result, `data` by their MIME types, that shows the most of it here: its text before its
+/// Markdown when `text_first`.
+fn show(mut data: Data, metadata: Option<&Value>, text_first: bool, outputs: &mut Vec<Output>) {
     let mut take = |mime: &str| {
         let text = data.remove(mime)?.0?;
         (!text.trim().is_empty()).then_some(text)
@@ -269,16 +450,17 @@ fn show(mut data: Data, metadata: Option<&Value>, outputs: &mut Vec<Output>) {
         outputs.push(Output::Picture(Picture::new(mime, text, metadata)));
         return;
     }
-    if let Some(text) = take("text/markdown") {
-        outputs.push(Output::Markdown(text));
+    let text = take("text/plain");
+    let told = text.as_ref().is_some_and(|text| !is_name(text));
+    if !(text_first && told)
+        && let Some(markdown) = take("text/markdown")
+    {
+        let (markdown, pictures) = without_pictures(&markdown, BTreeMap::new());
+        outputs.push(Output::Markdown(markdown));
+        outputs.extend(pictures);
         return;
     }
-    let text = take("text/plain");
-    // What IPython writes for what has no text (`<IPython.core.display.HTML object>`) says nothing of what is in it.
-    if text
-        .as_ref()
-        .is_none_or(|text| text.starts_with("<IPython.core.display."))
-    {
+    if !told {
         let why = if data.contains_key("text/html") {
             Some("この結果は HTML なので、ここでは表示できません。".to_owned())
         } else {
@@ -293,20 +475,48 @@ fn show(mut data: Data, metadata: Option<&Value>, outputs: &mut Vec<Output>) {
     }
 }
 
+/// Whether the text of a result is what Python calls one that has no text, `<IPython.core.display.HTML object>` or
+/// `<folium.folium.Map at 0x7f…>`, which says nothing of what is in it.
+fn is_name(text: &str) -> bool {
+    let text = text.trim();
+    text.starts_with('<') && text.ends_with('>') && !text.contains('\n')
+}
+
 impl Picture {
     fn new(mime: &str, mut data: String, metadata: Option<&Value>) -> Self {
         if mime != SVG {
             data.retain(|c| !c.is_ascii_whitespace());
         }
         // A figure drawn finer than it is shown says how large it is shown.
-        let side = |name: &str| Some(metadata?.get(mime)?.get(name)?.as_f64()? as f32);
-        let size = side("width").zip(side("height"));
-        let size = size.or_else(|| png_size(&data).filter(|_| mime == "image/png"));
-        Self {
+        let side = |name: &str| {
+            let side = metadata?.get(mime)?.get(name)?.as_f64()? as f32;
+            SIDES.contains(&side).then_some(side)
+        };
+        let asked = [side("width"), side("height")];
+        let own = png_size(&data);
+        let mut picture = Self {
             mime: mime.to_owned(),
-            size: size.filter(|(width, height)| SIDES.contains(width) && SIDES.contains(height)),
             data,
-        }
+            size: None,
+            asked,
+        };
+        picture.size = match asked {
+            [Some(width), Some(height)] => Some((width, height)),
+            _ => own.and_then(|own| picture.sized(own)),
+        };
+        picture
+    }
+
+    /// How large it is drawn, `own` being its own size: a side that is not asked for goes with the other.
+    pub(super) fn sized(&self, own: (f32, f32)) -> Option<(f32, f32)> {
+        let (width, height) = own;
+        let (width, height) = match self.asked {
+            [Some(asked), None] => (asked, asked * height / width),
+            [None, Some(asked)] => (asked * width / height, asked),
+            [Some(width), Some(height)] => (width, height),
+            [None, None] => own,
+        };
+        (SIDES.contains(&width) && SIDES.contains(&height)).then_some((width, height))
     }
 
     pub(super) fn is_svg(&self) -> bool {
@@ -345,14 +555,20 @@ struct RawLanguage {
 
 #[derive(Deserialize)]
 struct RawKernel {
+    name: Option<String>,
     language: Option<String>,
 }
 
 impl RawMetadata {
     fn language(self) -> Option<String> {
         let said = self.language_info.and_then(|language| language.name);
-        said.or_else(|| self.kernelspec?.language)
-            .filter(|language| !language.is_empty())
+        said.or_else(|| {
+            let kernel = self.kernelspec?;
+            // Google Colab's may say no more than its name, `python3`.
+            let python = kernel.name.is_some_and(|name| name.starts_with("python"));
+            kernel.language.or_else(|| python.then(|| "python".into()))
+        })
+        .filter(|language| !language.is_empty())
     }
 }
 

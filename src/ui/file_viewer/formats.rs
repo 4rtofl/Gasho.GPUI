@@ -85,10 +85,10 @@ pub(super) const LARGE_TEXT: &str = "大きすぎるので、中身は表示し�
 
 /// The extensions of texts, for what is said of one that is not shown.
 const TEXTS: &[&str] = &[
-    "txt", "text", "log", "md", "markdown", "rst", "tex", "csv", "tsv", "json", "jsonl", "ndjson", "xml", "html",
-    "htm", "css", "scss", "js", "mjs", "cjs", "jsx", "ts", "tsx", "rs", "go", "py", "rb", "php", "java", "kt", "swift",
-    "c", "h", "cc", "cpp", "hpp", "cs", "lua", "pl", "sh", "bash", "zsh", "ps1", "bat", "sql", "yml", "yaml", "toml",
-    "ini", "conf", "cfg", "env", "lock", "diff", "patch", "srt", "vtt",
+    "txt", "text", "log", "md", "markdown", "rst", "tex", "csv", "tsv", "json", "jsonl", "ndjson", "ipynb", "xml",
+    "html", "htm", "css", "scss", "js", "mjs", "cjs", "jsx", "ts", "tsx", "rs", "go", "py", "rb", "php", "java", "kt",
+    "swift", "c", "h", "cc", "cpp", "hpp", "cs", "lua", "pl", "sh", "bash", "zsh", "ps1", "bat", "sql", "yml", "yaml",
+    "toml", "ini", "conf", "cfg", "env", "lock", "diff", "patch", "srt", "vtt",
 ];
 
 /// Whether the file `name` is a text by its extension. Of another name it may be one too, which its bytes tell.

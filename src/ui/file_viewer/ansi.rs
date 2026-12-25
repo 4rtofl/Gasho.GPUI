@@ -3,10 +3,11 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! A text written for a terminal, as a notebook keeps what its code wrote and the traceback of an error: its control
-//! characters are read into the colors they ask for (SGR), and are otherwise left out.
+//! characters are read into the colors they ask for (SGR) and, on the line being written, into what is written over or
+//! erased, as a progress bar does. The others are left out.
 
 use std::iter::Peekable;
-use std::str::Chars;
+use std::str::{Chars, Split};
 
 use serde::{Deserialize, Serialize};
 
@@ -58,11 +59,15 @@ pub(super) fn read(raw: &str) -> Written {
     let mut raw = raw.chars().peekable();
     while let Some(c) = raw.next() {
         match c {
-            '\u{1b}' => escape(&mut raw, &mut writer.style),
-            '\n' => writer.end_line(),
-            '\r' => writer.returned = true,
+            '\u{1b}' => writer.escape(&mut raw),
+            '\n' => {
+                writer.end_line();
+                writer.written.text.push('\n');
+            }
+            '\r' => writer.at = 0,
+            '\u{8}' => writer.at = writer.at.saturating_sub(1),
             '\t' => {
-                for _ in 0..TAB - writer.column % TAB {
+                for _ in 0..TAB - writer.at % TAB {
                     writer.write(' ');
                 }
             }
@@ -70,6 +75,7 @@ pub(super) fn read(raw: &str) -> Written {
             c => writer.write(c),
         }
     }
+    writer.end_line();
     writer.written
 }
 
@@ -77,119 +83,154 @@ pub(super) fn read(raw: &str) -> Written {
 struct Writer {
     written: Written,
     style: Style,
-    /// Where the line being written starts in the text, and how many characters were written on it.
-    line: usize,
-    column: usize,
-    /// It is back at the start of the line: what comes next is written over it, as a progress bar is.
-    returned: bool,
+    /// The line being written, and where on it the next character goes: over what is there, once it went back.
+    line: Vec<(char, Style)>,
+    at: usize,
 }
 
 impl Writer {
     fn write(&mut self, c: char) {
-        let Written { text, marks } = &mut self.written;
-        if std::mem::take(&mut self.returned) {
-            text.truncate(self.line);
-            while marks.last().is_some_and(|mark| mark.start >= self.line) {
-                marks.pop();
-            }
-            self.column = 0;
+        match self.line.get_mut(self.at) {
+            Some(under) => *under = (c, self.style),
+            // One more than are kept, to tell that there are.
+            None if self.line.len() <= MAX_COLUMNS => self.line.push((c, self.style)),
+            None => {}
         }
-        self.column += 1;
-        if self.column > MAX_COLUMNS {
-            return;
-        }
-        let start = text.len();
-        text.push(if self.column == MAX_COLUMNS { '…' } else { c });
-        if self.style == Style::default() {
-            return;
-        }
-        match marks.last_mut() {
-            Some(mark) if mark.end == start && mark.style == self.style => mark.end = text.len(),
-            _ => marks.push(Mark {
-                start,
-                end: text.len(),
-                style: self.style,
-            }),
-        }
+        self.at += 1;
     }
 
+    /// Adds the line to the text, without a line break.
     fn end_line(&mut self) {
-        self.written.text.push('\n');
-        self.line = self.written.text.len();
-        self.column = 0;
-        self.returned = false;
+        let Written { text, marks } = &mut self.written;
+        if self.line.len() > MAX_COLUMNS {
+            self.line.truncate(MAX_COLUMNS);
+            self.line[MAX_COLUMNS - 1].0 = '…';
+        }
+        for (c, style) in self.line.drain(..) {
+            let start = text.len();
+            text.push(c);
+            if style == Style::default() {
+                continue;
+            }
+            match marks.last_mut() {
+                Some(mark) if mark.end == start && mark.style == style => mark.end = text.len(),
+                _ => marks.push(Mark {
+                    start,
+                    end: text.len(),
+                    style,
+                }),
+            }
+        }
+        self.at = 0;
     }
-}
 
-/// Reads what follows an ESC, up to the end of its line at most: only the colors it asks for are taken of it.
-fn escape(raw: &mut Peekable<Chars>, style: &mut Style) {
-    let mut next = || raw.next_if(|&c| c != '\n');
-    match next() {
-        Some('[') => {
-            let mut asked = String::new();
-            while let Some(c) = next() {
-                match c {
-                    ' '..='?' => asked.push(c),
-                    'm' => return style.change(&asked),
-                    _ => return,
-                }
-            }
-        }
-        // A title or a link, up to a BEL or an ESC \.
-        Some(']') => {
-            while let Some(c) = next() {
-                match c {
-                    '\u{7}' => return,
-                    '\u{1b}' => {
-                        next();
-                        return;
+    /// Reads what follows an ESC, up to the end of its line at most.
+    fn escape(&mut self, raw: &mut Peekable<Chars>) {
+        let mut next = || raw.next_if(|&c| c != '\n');
+        match next() {
+            Some('[') => {
+                let mut asked = String::new();
+                while let Some(c) = next() {
+                    match c {
+                        ' '..='?' => asked.push(c),
+                        _ => return self.control(c, &asked),
                     }
-                    _ => {}
                 }
             }
+            // A title or a link, up to a BEL or an ESC \.
+            Some(']') => {
+                while let Some(c) = next() {
+                    match c {
+                        '\u{7}' => return,
+                        '\u{1b}' => {
+                            next();
+                            return;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            // The set of characters.
+            Some('(' | ')') => {
+                next();
+            }
+            _ => {}
         }
-        // The set of characters.
-        Some('(' | ')') => {
-            next();
+    }
+
+    /// Does what the sequence that ends in `kind` asks of the line: its colors, a step back or to a column, and to erase
+    /// what follows on it or all of it.
+    fn control(&mut self, kind: char, asked: &str) {
+        let count = asked.parse::<usize>().unwrap_or(1).max(1);
+        match (kind, asked) {
+            ('m', _) => self.style.change(asked),
+            ('D', _) => self.at = self.at.saturating_sub(count),
+            ('G', _) => self.at = (count - 1).min(self.line.len()),
+            ('K', "" | "0") => self.line.truncate(self.at),
+            ('K', "2") => {
+                self.line.clear();
+                self.at = 0;
+            }
+            _ => {}
         }
-        _ => {}
     }
 }
 
 impl Style {
-    /// As `asked`, the numbers of an SGR, changes it.
+    /// As `asked`, the numbers of an SGR, changes it. A number may have more of its own after a colon: `4:3` is an
+    /// underline that waves.
     fn change(&mut self, asked: &str) {
-        let mut numbers = asked
-            .split([';', ':'])
-            .map(|number| number.parse().unwrap_or(if number.is_empty() { 0 } else { u8::MAX }));
-        while let Some(number) = numbers.next() {
-            match number {
+        let mut asked = asked.split(';');
+        while let Some(one) = asked.next() {
+            let (code, more) = match one.split_once(':') {
+                Some((code, more)) => (code, Some(more)),
+                None => (one, None),
+            };
+            match number(code) {
                 0 => *self = Self::default(),
                 1 => self.bold = true,
                 3 => self.italic = true,
-                4 => self.underline = true,
+                4 => self.underline = more != Some("0"),
                 22 => self.bold = false,
                 23 => self.italic = false,
                 24 => self.underline = false,
-                30..=37 => self.text = Some(Color::Indexed(number - 30)),
-                38 => self.text = color(&mut numbers).or(self.text),
+                code @ 30..=37 => self.text = Some(Color::Indexed(code - 30)),
+                38 => self.text = color(more, &mut asked).or(self.text),
                 39 => self.text = None,
-                40..=47 => self.ground = Some(Color::Indexed(number - 40)),
-                48 => self.ground = color(&mut numbers).or(self.ground),
+                code @ 40..=47 => self.ground = Some(Color::Indexed(code - 40)),
+                48 => self.ground = color(more, &mut asked).or(self.ground),
                 49 => self.ground = None,
-                90..=97 => self.text = Some(Color::Indexed(number - 90 + 8)),
-                100..=107 => self.ground = Some(Color::Indexed(number - 100 + 8)),
+                code @ 90..=97 => self.text = Some(Color::Indexed(code - 90 + 8)),
+                code @ 100..=107 => self.ground = Some(Color::Indexed(code - 100 + 8)),
                 _ => {}
             }
         }
     }
 }
 
-/// The color the numbers after a 38 or a 48 are: `5;n`, or `2;r;g;b`.
-fn color(numbers: &mut impl Iterator<Item = u8>) -> Option<Color> {
-    match numbers.next()? {
-        5 => Some(Color::Indexed(numbers.next()?)),
-        2 => Some(Color::Rgb(numbers.next()?, numbers.next()?, numbers.next()?)),
+/// A number of an SGR: 0 when it is left out, and one that asks for nothing when it is none.
+fn number(text: &str) -> u8 {
+    text.parse().unwrap_or(if text.is_empty() { 0 } else { u8::MAX })
+}
+
+/// The color a 38 or a 48 asks for: `5;n` or `2;r;g;b` in the numbers after it, or the same in its own, `more`, where the
+/// color's space, mostly empty, may come before the red.
+fn color(more: Option<&str>, after: &mut Split<char>) -> Option<Color> {
+    let Some(more) = more else {
+        return match number(after.next()?) {
+            5 => Some(Color::Indexed(number(after.next()?))),
+            2 => Some(Color::Rgb(
+                number(after.next()?),
+                number(after.next()?),
+                number(after.next()?),
+            )),
+            _ => None,
+        };
+    };
+    let more: Vec<_> = more.split(':').map(number).collect();
+    match more[..] {
+        [5, n, ..] => Some(Color::Indexed(n)),
+        [2, r, g, b] | [2, _, r, g, b, ..] => Some(Color::Rgb(r, g, b)),
         _ => None,
     }
 }
