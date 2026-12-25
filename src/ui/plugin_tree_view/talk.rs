@@ -244,6 +244,15 @@ impl Talk {
         self.said = Some((words, failed));
     }
 
+    /// The messages sent and not recorded yet, and whether each was taken; and what came of what was sent last.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(in crate::ui) fn sent_for_test(&self) -> (Vec<(String, bool)>, Option<String>) {
+        let sent = (self.sent.iter())
+            .map(|sent| (sent.text.clone(), sent.taken.is_some()))
+            .collect();
+        (sent, self.said.as_ref().map(|(words, _)| words.clone()))
+    }
+
     /// Lays its rows out for the session at `status`, with `waiting` messages waiting for it, at `now`.
     fn lay(&mut self, status: SessionStatus, waiting: u32, now: f64) {
         if self.items_of != self.transcript.revision {
