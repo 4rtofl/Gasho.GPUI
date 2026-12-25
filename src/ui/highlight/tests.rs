@@ -11,11 +11,11 @@ use gpui::{
 use serde_json::json;
 
 use super::super::Screen;
-use super::super::fonts::laid_out::{self, Pieces};
+use super::super::fonts::laid_out::{self, drawn};
 use super::super::parts::window_for_test;
 use super::super::tests::root_for_test;
 use super::super::theme::builtin::BuiltinTheme;
-use super::super::theme::{self, SURFACE, SURFACE_RAISED};
+use super::super::theme::{self, BACKGROUND, FOREGROUND, PRIMARY, SURFACE, SURFACE_RAISED, alpha};
 use super::*;
 
 /// A window 1400 wide on s1 of m1.
@@ -67,17 +67,26 @@ fn reply(root: &Entity<Root>, cx: &mut VisualTestContext, text: &str) {
     });
 }
 
-/// How the text `text` was drawn last, since the last look.
-fn drawn(text: &str) -> Option<Pieces> {
-    laid_out::take()
-        .into_iter()
-        .rev()
-        .find(|(laid, _)| laid.as_ref() == text)
-        .map(|(_, pieces)| pieces)
-}
-
 fn piece(text: &str, kind: Kind) -> (String, Hsla) {
     (text.to_owned(), kind.color())
+}
+
+/// Whether the first line of the file drawn has colors.
+fn first_line_in_colors(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
+    root.read_with(cx, |root, _| {
+        let files = root.files.colors.files.borrow();
+        let colors = files[0].colors.borrow();
+        colors.line(0).count() > 0
+    })
+}
+
+/// The numbers in the lines of [`toml`] drawn in their colors since the last look.
+fn lines_in_colors() -> Vec<usize> {
+    laid_out::take()
+        .into_iter()
+        .filter(|(_, pieces)| pieces.contains(&piece("\"text\"", Kind::String)))
+        .filter_map(|(line, _)| line.strip_prefix("key-")?.split(' ').next()?.parse().ok())
+        .collect()
 }
 
 /// Some lines of TOML, whose syntax is quick to read, about `bytes` long.
@@ -128,8 +137,10 @@ fn in_each_theme_the_kinds_have_colors_of_their_own_that_can_be_read() {
             }
         }
         assert_ne!(Kind::Deleted.color(), Kind::Inserted.color(), "{name}");
+        // A code block's ground in the message of one's own.
+        let bubble = (BACKGROUND().blend(alpha(PRIMARY(), 0x1a))).blend(alpha(FOREGROUND(), 0x08));
         for kind in kinds.into_iter().chain([Kind::Deleted, Kind::Inserted]) {
-            for ground in [SURFACE(), SURFACE_RAISED()] {
+            for ground in [SURFACE(), SURFACE_RAISED(), bubble] {
                 let contrast = contrast(kind.color().into(), ground);
                 assert!(contrast >= 4.5, "{name}: {kind:?} at {contrast}");
             }
@@ -178,7 +189,7 @@ fn a_file_of_a_megabyte_shows_its_text_at_once_and_its_colors_come_from_its_top(
     // Another file ends the reading.
     open(&root, cx, "notes.unknown", "# a note\n");
     cx.run_until_parked();
-    assert_eq!(root.read_with(cx, |root, _| root.files.colors.line_colors(0)), []);
+    assert!(!first_line_in_colors(&root, cx));
     assert_eq!(reading(cx, 1), (false, true));
 
     // Shown again, it has the colors read before at once, and the rest is read.
@@ -186,6 +197,21 @@ fn a_file_of_a_megabyte_shows_its_text_at_once_and_its_colors_come_from_its_top(
     open(&root, cx, "big.toml", &text);
     assert_eq!(drawn(first), Some(colored));
     assert_eq!(reading(cx, 0), (true, true));
+}
+
+// Condition 4: nothing is drawn again for the lines out of view, which are most of a long file.
+#[test]
+fn a_file_is_drawn_again_as_the_lines_in_view_are_read_alone() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    open(&root, cx, "notes.unknown", "# a note\n");
+    cx.run_until_parked();
+    // Read in six steps, the first of which has the lines in view.
+    open(&root, cx, "big.toml", &toml(128 * 1024));
+    lines_in_colors();
+    cx.run_until_parked();
+    let first_line = lines_in_colors().into_iter().filter(|line| *line == 0).count();
+    assert!((1..4).contains(&first_line), "{first_line}");
 }
 
 // Condition 4, of a file of too many lines to number: one text where they are wrapped.
@@ -198,15 +224,10 @@ fn a_long_file_whose_lines_are_wrapped_has_the_colors_of_those_in_view() {
     assert!(text.lines().count() > 5000);
     open(&root, cx, "big.toml", &text);
     cx.run_until_parked();
-    // The numbers in the lines drawn in their colors.
-    let in_colors = |cx: &mut VisualTestContext| -> Vec<usize> {
+    let in_colors = |cx: &mut VisualTestContext| {
         laid_out::take();
         root.update(cx, |_, cx| cx.notify());
-        laid_out::take()
-            .into_iter()
-            .filter(|(_, pieces)| pieces.contains(&piece("\"text\"", Kind::String)))
-            .filter_map(|(line, _)| line.strip_prefix("key-")?.split(' ').next()?.parse().ok())
-            .collect()
+        lines_in_colors()
     };
     let at_top = in_colors(cx);
     assert_eq!(at_top.first(), Some(&0), "{at_top:?}");
@@ -280,6 +301,20 @@ fn a_code_block_still_being_written_shows_each_line_at_once_and_keeps_the_colors
     assert_eq!(kept, 1);
 }
 
+// A conversation is drawn whole, with all its code blocks, each time it scrolls.
+#[test]
+fn a_long_code_block_is_in_its_colors_where_it_is_in_view_alone() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    let text = format!("```toml\n{}```", toml(32 * 1024));
+    reply(&root, cx, &text);
+    cx.run_until_parked();
+    laid_out::take();
+    reply(&root, cx, &format!("前の文\n\n{text}"));
+    let lines = lines_in_colors();
+    assert!((10..100).contains(&lines.len()), "{lines:?}");
+}
+
 // The page turned back to, and the session come back to.
 #[test]
 fn a_code_block_shown_again_has_its_colors_at_once() {
@@ -295,6 +330,10 @@ fn a_code_block_shown_again_has_its_colors_at_once() {
         }
         laid_out::take();
     };
+    // The session opened as in the app.
+    for session in ["s2", "s1"] {
+        root.update(cx, |root, cx| root.open_session("m1", session, cx));
+    }
     reply(&root, cx, &fenced);
     frames(cx);
 
@@ -309,14 +348,28 @@ fn a_code_block_shown_again_has_its_colors_at_once() {
     assert!(in_colors(), "after another session");
 }
 
-/// The colors `blocks` draws the TOML `text` in.
+/// The colors `blocks` draws the first line of `text` in, a block in the language `lang`.
 fn draw_block(
     blocks: &Rc<BlockColors>,
     root: &Entity<Root>,
     cx: &mut VisualTestContext,
+    lang: &str,
     text: &str,
 ) -> Vec<(Range<usize>, Hsla)> {
-    root.update(cx, |_, cx| blocks.draw("toml", &text.to_owned().into(), cx))
+    root.update(cx, |_, cx| blocks.draw(lang, &text.to_owned().into(), cx)(0))
+}
+
+#[test]
+fn a_php_block_that_starts_with_spaces_is_read_by_what_comes_after_them() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    let blocks = Rc::new(BlockColors::default());
+    for text in ["  ", "  <p>"] {
+        draw_block(&blocks, &root, cx, "php", text);
+        cx.run_until_parked();
+    }
+    let tag = [(3..4, Kind::Tag.color())];
+    assert_eq!(draw_block(&blocks, &root, cx, "php", "  <p>"), tag);
 }
 
 // The line break before the fence that closes a block goes as the fence comes.
@@ -325,11 +378,11 @@ fn a_code_block_that_is_closed_keeps_its_colors() {
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app);
     let blocks = Rc::new(BlockColors::default());
-    draw_block(&blocks, &root, cx, "# a note\n");
+    draw_block(&blocks, &root, cx, "toml", "# a note\n");
     cx.run_until_parked();
     let note = [(0..8, Kind::Comment.color())];
-    assert_eq!(draw_block(&blocks, &root, cx, "# a note\n"), note);
-    assert_eq!(draw_block(&blocks, &root, cx, "# a note"), note);
+    assert_eq!(draw_block(&blocks, &root, cx, "toml", "# a note\n"), note);
+    assert_eq!(draw_block(&blocks, &root, cx, "toml", "# a note"), note);
 }
 
 #[test]
@@ -339,7 +392,7 @@ fn the_code_blocks_shown_last_are_kept_and_not_read_on() {
     let blocks = Rc::new(BlockColors::default());
     for block in 0..6 {
         let text = format!("# {block}\n{}", "a = 1\n".repeat(KEPT_BLOCKS / 4 / 6 + 1));
-        draw_block(&blocks, &root, cx, &text);
+        draw_block(&blocks, &root, cx, "toml", &text);
         blocks.sweep(0);
     }
     blocks.sweep(0);
@@ -362,13 +415,12 @@ fn a_code_block_written_faster_than_it_is_read_gets_its_colors_too() {
     let (root, cx) = window(&mut app);
     let whole = toml(64 * 1024);
     let ends: Vec<usize> = whole.match_indices('\n').map(|(at, _)| at).collect();
-    laid_out::take();
     let mut colored = false;
     for end in ends.iter().step_by(8).take(200) {
         let code = &whole[..*end];
         reply(&root, cx, &format!("```toml\n{code}"));
         cx.executor().tick();
-        colored = drawn(code).is_some_and(|pieces| !pieces.is_empty());
+        colored = !lines_in_colors().is_empty();
         if colored {
             break;
         }
@@ -418,7 +470,7 @@ fn a_code_in_its_colors_is_copied_as_it_was_written() {
 
     open(&root, cx, "a.toml", &format!("{code}\n"));
     cx.run_until_parked();
-    assert!(root.read_with(cx, |root, _| root.files.colors.line_colors(0).len()) > 0);
+    assert!(first_line_in_colors(&root, cx));
     let text = cx.debug_bounds("panel-file-text").expect("the file's text");
     cx.simulate_click(text.center(), Modifiers::none());
     cx.simulate_keystrokes("ctrl-a");

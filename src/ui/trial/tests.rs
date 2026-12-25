@@ -384,10 +384,7 @@ fn gasho_canary_registers_repositories_in_the_sidebar_s_panel() {
 /// How many colors the code block of a reply and a line of a file are drawn in, both of Rust.
 fn colors_of_code(root: &Entity<Root>, cx: &mut VisualTestContext) -> (usize, usize) {
     let colors = |text: &str| {
-        let seen = laid_out::take();
-        let (_, pieces) = (seen.iter().rev())
-            .find(|(laid, _)| laid.as_ref() == text)
-            .unwrap_or_else(|| panic!("{text:?} is drawn"));
+        let pieces = laid_out::drawn(text).unwrap_or_else(|| panic!("{text:?} is drawn"));
         let mut colors: Vec<_> = pieces.iter().map(|(_, color)| *color).collect();
         colors.dedup();
         // None of its own: all in the window's.
@@ -435,5 +432,5 @@ fn gasho_canary_shows_a_code_in_its_colors() {
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app);
     // The comment, `let`, ` name = `, the string and `;`; without the comment in the file's line.
-    assert_eq!(colors_of_code(&root, cx), (6, 4));
+    assert_eq!(colors_of_code(&root, cx), (5, 4));
 }

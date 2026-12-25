@@ -8,6 +8,15 @@ use std::time::Duration;
 
 use super::*;
 
+impl Colors {
+    /// The pieces of the whole text with a color.
+    fn all(&self) -> impl Iterator<Item = (Range<usize>, Kind)> {
+        self.pieces
+            .iter()
+            .map(|piece| (piece.start as usize..piece.end as usize, piece.kind))
+    }
+}
+
 /// Reads all of `colors` that is left.
 fn read_on(colors: &mut Colors) {
     while let Some(step) = colors.next_step() {
@@ -250,11 +259,14 @@ fn a_php_block_is_read_as_php_with_and_without_its_opening_tag() {
 
 #[test]
 fn the_lines_a_diff_removes_and_adds_have_colors_of_their_own() {
-    let code = "--- a/a.rs\n+++ b/a.rs\n@@ -1,2 +1,2 @@\n-let a = 1;\n+let a = 2;\n same\n";
+    // A comment of SQL's removed, and a line of `++ ` added, are as the files' names above.
+    let code = "--- a/a\n+++ b/a\n@@ -1,3 +1,3 @@\n-let a = 1;\n+let a = 2;\n--- note\n+++ c\n same\n";
     for language in [named("diff"), of_file("a.patch")] {
         let colors = read(language, code);
         assert_eq!(kind(&colors, "-let a = 1;"), Some(Kind::Deleted));
         assert_eq!(kind(&colors, "+let a = 2;"), Some(Kind::Inserted));
+        assert_eq!(kind(&colors, "--- note"), Some(Kind::Deleted));
+        assert_eq!(kind(&colors, "+++ c"), Some(Kind::Inserted));
         assert_eq!(kind(&colors, " same"), None);
     }
 }
