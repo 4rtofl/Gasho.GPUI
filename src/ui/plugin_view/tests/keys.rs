@@ -14,7 +14,7 @@ use super::panels::{placed, screen};
 use super::*;
 
 /// The key `key` goes down, and is let go for good after `ms`: it comes again meanwhile, as under X11.
-fn holds(root: &Entity<Root>, key: &str, ms: u64, cx: &mut VisualTestContext) {
+fn holds(root: &Entity<Root>, key: &'static str, ms: u64, cx: &mut VisualTestContext) {
     let keystroke = Keystroke::parse(key).unwrap();
     for _ in 0..=ms / 250 {
         cx.simulate_keystrokes(key);
