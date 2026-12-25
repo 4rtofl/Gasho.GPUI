@@ -221,11 +221,11 @@ impl Root {
             HubToClient::HtmlSelection(selection) => self.html_selection(selection, cx),
             HubToClient::HtmlSelect(select) => self.with_html(cx, |cards| cards.selects(select)),
             HubToClient::HtmlSource(source) => {
-                let (copied, next) = self.with_html(cx, |cards| cards.source(source));
-                if let Some((key, copied)) = copied {
+                let told = self.with_html(cx, |cards| cards.source(source));
+                if let Some((key, copied)) = told.copied {
                     self.html_source_copied(&key, copied, cx);
                 }
-                if let Some((key, request)) = next {
+                if let Some((key, request)) = told.next {
                     self.wait_for_source(key, request, cx);
                 }
             }

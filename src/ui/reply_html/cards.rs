@@ -192,6 +192,15 @@ pub(super) enum Copied {
     Failed(String),
 }
 
+/// What came of a part of the source.
+#[derive(Default)]
+pub(super) struct Told {
+    /// What is to be copied, or why it cannot be.
+    pub(super) copied: Option<(Key, Copied)>,
+    /// The request of the next part.
+    pub(super) next: Option<(Key, String)>,
+}
+
 #[derive(Default)]
 struct Out {
     requests: Vec<Request>,
@@ -638,7 +647,7 @@ impl Cards {
             .filter(|(key, _)| self.cards.get(*key).is_some_and(|card| card.seen))
             .map(|(key, laid)| (key.clone(), *laid))
             .collect();
-        seen.sort_by(|(_, a), (_, b)| a.bounds.top().cmp(&b.bounds.top()));
+        seen.sort_by_key(|(_, laid)| laid.bounds.top());
         seen
     }
 
@@ -1233,20 +1242,20 @@ impl Cards {
         None
     }
 
-    /// A part of the source: what to copy, if it is; the request of the next part.
-    pub(super) fn source(&mut self, source: Source) -> (Option<(Key, Copied)>, Option<(Key, String)>) {
+    /// A part of the source.
+    pub(super) fn source(&mut self, source: Source) -> Told {
         let Some((key, card)) = self.view(&source.view) else {
-            return (None, None);
+            return Told::default();
         };
         let Some(reading) = (card.reading.as_mut())
             .filter(|reading| reading.request == source.request_id && reading.offset == source.offset)
         else {
-            return (None, None);
+            return Told::default();
         };
         if let Some(error) = source.error {
-            let failed = card.source_failed(error).map(|failed| (key, failed));
+            let copied = card.source_failed(error).map(|failed| (key, failed));
             self.looks += 1;
-            return (failed, None);
+            return Told { copied, next: None };
         }
         reading.text.push_str(&source.text);
         // One that does not go on would be read for ever.
@@ -1255,7 +1264,10 @@ impl Cards {
             let mut out = Out::default();
             let request = card.read_on(&mut out);
             self.out.requests.append(&mut out.requests);
-            return (None, request.map(|request| (key, request)));
+            return Told {
+                copied: None,
+                next: request.map(|request| (key, request)),
+            };
         }
         let mut copied = None;
         if let Some(reading) = card.reading.take() {
@@ -1265,7 +1277,7 @@ impl Cards {
             card.sources.insert(reading.page, Rc::new(Text::new(reading.text)));
         }
         self.looks += 1;
-        (copied, None)
+        Told { copied, next: None }
     }
 
     /// The part of the source asked for by `request` did not come.
