@@ -534,13 +534,22 @@ impl PagePane {
             })
     }
 
+    /// What is drawn of the page `page`, each over those before it: what is for this zoom over what is stretched until it
+    /// is there, and of that the sharper over the less sharp.
+    fn layers(&self, page: usize) -> Vec<&(Part, Arc<RenderImage>)> {
+        let scale = self.layout().map(|layout| layout.scale(self.view.device));
+        let mut drawn: Vec<_> = self.drawn.iter().filter(|(part, _)| part.page == page).collect();
+        drawn.sort_by(|(a, _), (b, _)| {
+            let is_for_this = |part: &Part| Some(part.scale) == scale;
+            (is_for_this(a).cmp(&is_for_this(b))).then(a.scale.total_cmp(&b.scale))
+        });
+        drawn
+    }
+
     /// A sheet of white, with what is drawn of the page and what is said of it.
     fn page(&self, layout: &Layout, page: usize) -> AnyElement {
         let sheet = layout.page(page);
         let scale = layout.scale(self.view.device);
-        let mut drawn: Vec<_> = self.drawn.iter().filter(|(part, _)| part.page == page).collect();
-        // Over what is stretched until it is there.
-        drawn.sort_by_key(|(part, _)| part.scale == scale);
         let said = self.said_on(page).map(|(said, on, room)| {
             let selector = format!("file-viewer-page {} {said}", page + 1);
             div()
@@ -562,7 +571,7 @@ impl PagePane {
                         .child(said),
                 )
         });
-        let parts = drawn.into_iter().map(|(part, image)| {
+        let parts = self.layers(page).into_iter().map(|(part, image)| {
             let on_page = layout.on_page(part);
             // What is stretched is rounded to the screen's pixels otherwise than what is beside it.
             let over = if part.scale == scale { 0. } else { 1. };

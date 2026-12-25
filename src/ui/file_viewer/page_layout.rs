@@ -9,8 +9,6 @@ use super::pages::{MAX_SIDE, PageSize, Part};
 
 /// The space between the pages, and around them.
 const GAP: f32 = 12.;
-/// How many of the parts drawn for other zooms are kept over less sharp ones that show as much: each can take 36 MiB.
-const STRETCHED: usize = 3;
 /// How many pixels a point takes at 100 %.
 const POINT: f32 = 96. / 72.;
 /// The steps of 「拡大」 and 「縮小」.
@@ -284,10 +282,10 @@ impl Layout<'_> {
         (width > self.width + 0.5, height > self.height + 0.5)
     }
 
-    /// Which of `drawn`, in the order they were drawn, are of use with the pages scrolled by `scrolled`: those within
-    /// `margin` of the box. One drawn for another zoom is where the others do not show all that it does. The last
-    /// [`STRETCHED`] are too where only what was drawn before them does, less sharply, until all that is `wanted` of their
-    /// page is drawn.
+    /// Which of `drawn` are of use with the pages scrolled by `scrolled`: those within `margin` of the box. One drawn for
+    /// another zoom is where the others do not show all that it does; until all that is `wanted` of its page is drawn,
+    /// also where they do, but blurred. What is drawn least sharp of a page is there once the pages are zoomed out again:
+    /// so it is of use also as far away as is within `margin` of the box then.
     pub(super) fn of_use(
         &self,
         drawn: &[Part],
@@ -297,25 +295,36 @@ impl Layout<'_> {
         device: f32,
     ) -> Vec<bool> {
         let scale = self.scale(device);
-        let mut of_use: Vec<bool> = drawn.iter().map(|part| self.away(part, scrolled) <= margin).collect();
-        let stretched: Vec<usize> = (0..drawn.len())
-            .filter(|k| of_use[*k] && drawn[*k].scale != scale)
+        // With half as many pixels. So those kept of a page that goes on being zoomed are few: each can take 36 MiB.
+        let is_blurred = |part: &Part, scale: f32| 2. * part.scale * part.scale <= scale * scale;
+        let is_near = |part: &Part| self.away(part, scrolled) <= margin * (scale / part.scale).max(1.);
+        let is_least: Vec<bool> = (drawn.iter())
+            .map(|part| {
+                let mut others = drawn.iter().filter(|other| other.page == part.page && is_near(other));
+                is_near(part) && is_blurred(part, scale) && others.all(|other| part.scale <= other.scale)
+            })
             .collect();
-        for (n, &k) in stretched.iter().enumerate() {
-            let page = drawn[k].page;
-            let waits = wanted.iter().any(|part| part.page == page && !drawn.contains(part));
-            let is_last = n + STRETCHED >= stretched.len();
-            let from = if waits && is_last { k + 1 } else { 0 };
-            let others = (from..drawn.len())
-                .filter(|other| *other != k && of_use[*other] && drawn[*other].page == page)
-                .map(|other| self.on_page(&drawn[other]));
+        let mut of_use: Vec<bool> = (drawn.iter().zip(&is_least))
+            .map(|(part, is_least)| *is_least || self.away(part, scrolled) <= margin)
+            .collect();
+        for (k, part) in drawn.iter().enumerate() {
+            if !of_use[k] || is_least[k] || part.scale == scale {
+                continue;
+            }
+            let mut of_page = wanted.iter().filter(|wanted| wanted.page == part.page);
+            let waits = of_page.any(|wanted| !drawn.contains(wanted));
+            let others = (drawn.iter().enumerate())
+                .filter(|(other, _)| *other != k && of_use[*other])
+                .map(|(_, other)| other)
+                .filter(|other| other.page == part.page && !(waits && is_blurred(other, part.scale.min(scale))))
+                .map(|other| self.on_page(other));
             // Its last pixels go over the edge of the page.
             let sheet = Rect {
                 x: 0.,
                 y: 0.,
-                ..self.page(page)
+                ..self.page(part.page)
             };
-            let shows_more = !self.on_page(&drawn[k]).within(sheet).left_by(others).is_empty();
+            let shows_more = !self.on_page(part).within(sheet).left_by(others).is_empty();
             of_use[k] = shows_more;
         }
         of_use
