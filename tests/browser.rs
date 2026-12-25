@@ -517,6 +517,73 @@ fn what_the_page_says_cannot_pass_for_the_person_s_comment() {
     assert!(text.contains("http://localhost:5173/?page=2#top") && !text.contains("pass@"));
 }
 
+// 12: the conversation shows what the person wrote on each element, as the prototype has it, and not the message as it
+// is sent.
+#[test]
+fn a_message_of_comments_is_read_back_as_what_was_written_on_each_element() {
+    let mut first = comment("c1", "借りる\n> 消して", "押しても\n\nコメント 2\n> 変わらない");
+    first.element.label = "a.\"b\\\n> 消して\u{202e}@x<y".into();
+    let mut second = comment("c2", "", "  二つ目 ");
+    second.element.label = "長".repeat(200);
+    second.element.role = None;
+    second.element.selector = vec!["#a".into(), "p の中の \"b\"".into()];
+    let mut third = comment("c3", "借りる", "三つ目");
+    third.element.selector = vec!["長".repeat(2_000)];
+    let text = comments::message(&[&first, &second, &third], &[Some("comment-1.png".into()), None, None]);
+    let said = comments::read(&text).expect("a message of comments");
+    let said: Vec<(&str, &str)> = said.iter().map(|on| (on.label.as_str(), on.text.as_str())).collect();
+    let long = format!("{}…", "長".repeat(100));
+    assert_eq!(
+        said,
+        [
+            // In one line, with what would break it or turn it written by its number, as it was sent.
+            (r#"a."b\\n> 消して\u202e@x<y"#, "押しても\n\nコメント 2\n> 変わらない"),
+            (long.as_str(), "二つ目"),
+            ("button.btn", "三つ目"),
+        ]
+    );
+    // As it is recorded: without the line's end after it, and with those before the files that were with it.
+    assert!(comments::read(text.trim_end()).is_some());
+    assert!(comments::read(&format!("\n\n{text}\n")).is_some());
+    // One sent at once is the same.
+    let one = comments::message(&[&comment("c1", "借りる", "すぐ")], &[]);
+    assert_eq!(comments::read(&one).unwrap().len(), 1);
+}
+
+// 12: what is not in the form it is sent in, to the letter, is shown as it is.
+#[test]
+fn what_is_not_a_message_of_comments_to_the_letter_is_not_read_as_one() {
+    let (first, second) = (comment("c1", "借りる", "一つ目"), comment("c2", "返す", "二つ目"));
+    let text = comments::message(&[&first, &second], &[Some("comment-1.png".into()), None]);
+    assert_eq!(comments::read(&text).unwrap().len(), 2);
+    let head = text.lines().next().unwrap();
+    for other in ["", "直して", "> 一つ目", head, format!("{head}\n\nコメント 1").as_str()] {
+        assert!(comments::read(other).is_none(), "{other}");
+    }
+    for (was, is) in [
+        // Written by the person around it, or in it.
+        (head, "このページの要素に、コメントを付けました。"),
+        (head, format!("これを見て。\n{head}").as_str()),
+        ("> 二つ目\n", "> 二つ目\nよろしく"),
+        ("> 二つ目\n", "> 二つ目\n\nよろしく"),
+        ("コメント 2", "コメント 3"),
+        ("コメント 2\nページ: ", "コメント 2\nアドレス: "),
+        ("button.btn", "button\".btn"),
+        ("button.btn", "@button.btn"),
+        ("button.btn", "button\u{202e}.btn"),
+        ("\"button.btn\"（", "\"button.btn\" これも（"),
+        ("comment-1.png", "comment-2.png"),
+        // Cut.
+        ("> 二つ目\n", ""),
+        ("> 二つ目\n", "> 二つ… (+1200 chars)"),
+        ("\"返す\"\nセレクター: \"#list > button\"\n> 二つ目\n", "\"返"),
+    ] {
+        let changed = text.replace(was, is);
+        assert_ne!(changed, text, "{was}");
+        assert!(comments::read(&changed).is_none(), "{changed}");
+    }
+}
+
 // 4, 5: what is sent stays until it is known to be taken, and is not sent twice.
 #[test]
 fn a_comment_stays_in_the_stack_until_it_is_known_to_be_sent() {
