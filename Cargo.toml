@@ -13,7 +13,7 @@ license = "MPL-2.0"
 [dependencies]
 async-channel = "2"
 # EasyUI's components (src/ui), themed in Gasho's colors.
-egpui = "0.3.5"
+egpui = "0.3.7"
 gpui = "0.3.0"
 # Without `multithreaded` (its default), which is for the web alone and needs a nightly Rust.
 gpui_platform = { version = "0.3.0", default-features = false, features = ["x11", "wayland", "font-kit"] }
@@ -125,7 +125,7 @@ embed-resource = "3.0.12"
 
 [dev-dependencies]
 # The tests read what egpui's hover colors were lit as (`egpui::hover::seen`) and how many frames they asked for.
-egpui = { version = "0.3.5", features = ["test-support"] }
+egpui = { version = "0.3.7", features = ["test-support"] }
 gpui = { version = "0.3.0", features = ["test-support"] }
 # The tests look for the app's symbols in the fonts of the web's app (src/ui/fonts.rs): the version already in Cargo.lock.
 ttf-parser = "0.25"
@@ -151,6 +151,15 @@ optional = true
 
 [workspace]
 members = ["plugins/just-chat"]
+
+# markdown 1.0.0, the latest on crates.io, panics on a list after an item of another kind of list whose code block is not
+# closed (4rtofl/Gasho.Epic#1779): this is 1.0.0 with the fix alone, https://github.com/wooorm/markdown-rs/pull/267. A
+# computer's app catches the panic (src/markdown.rs), but the web's cannot (`panic = "abort"` below). To be taken out once
+# crates.io has a version with the fix. A table of its own: scripts/web.ts adds `[patch.crates-io]` after it, which may be
+# there once only.
+[patch.crates-io.markdown]
+git = "https://github.com/wooorm/markdown-rs"
+rev = "ccc6ed01ea1ca7b21a610cd6b6c92e3135ded15e"
 
 [profile.release.package.gasho-gpui]
 strip = "symbols"
