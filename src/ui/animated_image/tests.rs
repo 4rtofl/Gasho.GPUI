@@ -15,6 +15,7 @@ use gpui::{Entity, Image, ImageFormat, Modifiers, RenderImage, TestAppContext, V
 use serde_json::{Value, json};
 
 use super::super::anim::set_motion_reduced;
+use super::super::builtin_plugins::TERMINAL_TEST;
 use super::super::focus_ring;
 use super::super::parts::{drawn, window_for_test};
 use super::super::tab_stops::session_tests::{at, press_and_let_go, tab, tab_to, tab_until};
@@ -777,6 +778,8 @@ fn the_button_over_an_image_is_not_pressed_through_the_message_box() {
     let (root, cx) = window(&mut app, true, vec![gif]);
     between_texts(&root, cx, false);
     let message_box = cx.debug_bounds("message-box").expect("the box is drawn");
+    // Out of sight, the image is not drawn, nor its button.
+    bring(&root, cx, "sent-slot", px(300.));
     bring(&root, cx, "sent-play", message_box.center().y - px(super::BUTTON / 2.));
     let button = cx
         .debug_bounds("sent-play")
@@ -787,6 +790,25 @@ fn the_button_over_an_image_is_not_pressed_through_the_message_box() {
     pass(cx, 1000);
     assert_eq!(frame(&root, cx, path), 0, "it is not played");
     assert_eq!(viewed(&root, cx), None, "nor opened");
+}
+
+// Pressed, the button takes the keys from the terminal, as the conversation around it does.
+#[test]
+fn the_button_over_an_image_pressed_takes_the_keys_from_the_terminal() {
+    let mut app = TestAppContext::single();
+    let [gif, _] = moving();
+    let path = gif.0;
+    let (root, cx) = window(&mut app, true, vec![gif]);
+    cx.update(|window, _| window.activate_window());
+    root.update_in(cx, |root, window, cx| root.open_terminal(TERMINAL_TEST, window, cx));
+    redraw(&root, cx);
+    redraw(&root, cx);
+    let in_terminal = |cx: &mut VisualTestContext| cx.update(|window, cx| root.read(cx).terminal_focused(window));
+    assert!(in_terminal(cx));
+    press(cx, "sent-play");
+    assert!(!in_terminal(cx));
+    pass(cx, 100);
+    assert_eq!(frame(&root, cx, path), 1, "played");
 }
 
 // A page goes on under the message box's top corners, and what is drawn over it does too.
