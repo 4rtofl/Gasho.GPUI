@@ -1215,7 +1215,11 @@ mod tests {
         };
         let old = json!({"name": "P", "version": "1.0.0", "api": "1.0", "web": "web.js"});
         assert_eq!(said("p", old), [plugin::OLD_MAKE_NOTE]);
-        // Gasho Canary draws the views of components, whatever else the plugin has.
+        // Gasho Canary draws the views of components, whatever else the plugin has; not one for a place it does not know,
+        // but it does not send to Gasho Canary for that.
+        let elsewhere = json!({"placeOfANewerGasho": [{"id": "v", "label": "画面"}]});
+        let in_gasho = if cfg!(feature = "canary") { vec![] } else { vec![canary] };
+        assert_eq!(said("p", of(Some("web.js"), &elsewhere)), in_gasho);
         if cfg!(feature = "canary") {
             assert!(said("p", of(Some("web.js"), &views)).is_empty());
             assert!(said("p", of(None, &views)).is_empty());
