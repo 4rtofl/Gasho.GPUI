@@ -66,10 +66,16 @@ fn row(
         .hover_now(|row| row.bg(SURFACE_RAISED()))
 }
 
-/// The row `id` of `session`: its name, its agent and its state, which moves `over` the layer of the view it is in.
-pub(in crate::ui) fn session_row(id: SharedString, session: &SessionInfo, over: &Slots) -> Hovered<Stateful<Div>> {
+/// The row `id` of `session`: its name, its agent and its state (`failed`: an error stopped it), which moves `over` the
+/// layer of the view it is in.
+pub(in crate::ui) fn session_row(
+    id: SharedString,
+    session: &SessionInfo,
+    failed: bool,
+    over: &Slots,
+) -> Hovered<Stateful<Div>> {
     let agent = session.agent();
-    let state = status_badge(SharedString::from(format!("{id}-state")), session, over);
+    let state = status_badge(SharedString::from(format!("{id}-state")), session, failed, over);
     let mark = div().children(mark_of(agent, 16.));
     row(id, mark, display_name(session), agent_name(agent).into(), Some(state))
 }
@@ -134,8 +140,9 @@ impl Drawing {
             return div().into_any_element();
         };
         match found(live, of) {
-            Ok((_, session)) => {
-                let row = session_row(self.id("session", id), session, &self.kept.moving);
+            Ok((machine, session)) => {
+                let failed = live.machines.stopped_by_error(machine, session);
+                let row = session_row(self.id("session", id), session, failed, &self.kept.moving);
                 let row = dragged(row, Dropped::Session(of.clone()), display_name(session));
                 let of = of.clone();
                 self.changes(row, ("session", id), move || Act::OpenSession(of.clone()), cx)
