@@ -8,6 +8,7 @@
 
 use std::collections::HashSet;
 use std::io::{Cursor, Write};
+use std::sync::mpsc::RecvTimeoutError;
 use std::time::Duration;
 
 use gasho_gpui::file_text::decode_base64;
@@ -15,7 +16,7 @@ use gasho_gpui::markdown::{Block, Inline, List, ListItem, Table};
 
 use super::super::formats::Contents;
 use super::chapter::{Flow, flows, parted};
-use super::picture::widest;
+use super::picture::{in_time, widest};
 use super::xml::parse;
 use super::{
     BROKEN, BROKEN_CHAPTER, Book, DRM, Files, Image, LONG_CHAPTER, MANY_PICTURES, NO_CHAPTER, PICTURES_WITHIN, Part,
@@ -1042,6 +1043,11 @@ fn a_drawing_that_takes_too_long_to_draw_is_left_out_alone() {
         ]
     );
     assert_eq!(chapter.note.as_deref(), Some(MANY_PICTURES));
+    // Nor is one that what draws it panics at.
+    let panicked = in_time(Duration::from_secs(60), || -> u8 {
+        panic!("a drawing that cannot be drawn")
+    });
+    assert_eq!(panicked, Err(RecvTimeoutError::Disconnected));
 }
 
 /// The parts of the chapter `page`, and at which of them the place `#here` in it is, which the table of contents leads

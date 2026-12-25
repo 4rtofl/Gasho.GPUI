@@ -15,6 +15,7 @@ mod xml;
 
 use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Read};
+use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
 use gasho_gpui::file_text::decode_base64;
@@ -39,7 +40,7 @@ const DRM: &str = "この電子書籍には DRM が付いているので、開�
 const NO_CHAPTER: &str = "この章のファイルを読み取れないので、本文を表示できません。";
 const BROKEN_CHAPTER: &str = "この章のファイルが壊れているので、読み取れたところまでを表示しています。";
 const LONG_CHAPTER: &str = "この章は長いので、途中までを表示しています。";
-const MANY_PICTURES: &str = "この章は画像が多いので、一部の画像を表示していません。";
+const MANY_PICTURES: &str = "この章は画像が多いか、描くのに時間がかかるので、一部の画像を表示していません。";
 
 /// A book, with one of its chapters.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -485,7 +486,9 @@ fn read_chapter(files: &mut Files, path: &str, wanted: &HashSet<String>, room: u
     if is_drawing || picture::is_picture(&bytes) {
         // Its file is the picture.
         let own = Source::File(path.to_owned());
-        let image = Album::new(files, path, &[&own], room, within).number(&own, &mut chapter.images);
+        let mut album = Album::new(files, path, &[&own], room, within);
+        let image = album.number(&own, &mut chapter.images);
+        chapter.note = album.is_short.then(|| MANY_PICTURES.to_owned());
         chapter.parts.push(Part::Picture {
             alt: String::new(),
             image,
@@ -590,11 +593,12 @@ impl<'a> Album<'a> {
         if let Some(number) = self.numbers.get(source) {
             return *number;
         }
-        let image = if self.started.elapsed() < self.within {
-            (self.drawable(source)).and_then(|bytes| picture::read(&bytes, self.widest))
-        } else {
+        let left = self.within.saturating_sub(self.started.elapsed());
+        let image = if left.is_zero() {
             self.is_short = true;
             None
+        } else {
+            self.drawable(source).and_then(|bytes| self.picture(bytes, left / 2))
         };
         let number = image.and_then(|image| {
             let Some(room) = self.room.checked_sub(image.data.len()) else {
@@ -607,6 +611,19 @@ impl<'a> Album<'a> {
         });
         self.numbers.insert(source.clone(), number);
         number
+    }
+
+    /// The picture `bytes`, read `within` that time: half of what is left, so that one that takes long, as an SVG can,
+    /// leaves some to those after it.
+    fn picture(&mut self, bytes: Vec<u8>, within: Duration) -> Option<Image> {
+        let widest = self.widest;
+        match picture::in_time(within, move || picture::read(&bytes, widest)) {
+            Ok(image) => image,
+            Err(why) => {
+                self.is_short |= why == RecvTimeoutError::Timeout;
+                None
+            }
+        }
     }
 
     /// What `source` is, an SVG with its own pictures in it.

@@ -6,7 +6,9 @@
 //! app decodes nothing of the book's own, and a chapter of many large pictures does not fill its memory.
 
 use std::io::Cursor;
-use std::sync::Arc;
+use std::sync::mpsc::RecvTimeoutError;
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
 
 use gasho_gpui::attachment::base64_encode;
 use image::codecs::jpeg::JpegEncoder;
@@ -31,6 +33,9 @@ const GLIMPSE: f32 = 1. / 64.;
 /// How high a picture is that may stand for a letter of the text it is in, in pixels.
 const LETTER: u32 = 40;
 const JPEG_QUALITY: u8 = 90;
+/// The stack of the thread a picture is read on: as large as that of the process's first thread, which reads the rest of
+/// the book, on Linux and macOS.
+const STACK: usize = 8 * 1024 * 1024;
 
 /// How wide the pictures of a chapter, which are of `sizes`, are sent at most, for all of them to fit: the small ones
 /// among them leave their room to the large ones. None is a picture whose size is not known.
@@ -72,6 +77,20 @@ pub(super) fn is_letter(bytes: &[u8]) -> bool {
 /// Whether `bytes` are a picture's, and not a page's.
 pub(super) fn is_picture(bytes: &[u8]) -> bool {
     image::guess_format(bytes).is_ok()
+}
+
+/// What `work` gives, unless it takes longer than `within`, or panics. It is on a thread of its own, which nothing can
+/// stop: one that takes longer goes on until the process that reads the book ends.
+pub(super) fn in_time<T: Send + 'static>(
+    within: Duration,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, RecvTimeoutError> {
+    let (done, given) = mpsc::channel();
+    // One that cannot be started drops `done`.
+    let _ = (std::thread::Builder::new().stack_size(STACK)).spawn(move || {
+        let _ = done.send(work());
+    });
+    given.recv_timeout(within)
 }
 
 /// The picture `bytes`, or the SVG, which leads to no file (`drawing.rs`), `widest` wide at most. None when it cannot be
