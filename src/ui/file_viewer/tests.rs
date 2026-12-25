@@ -1133,6 +1133,7 @@ mod window {
         cx.write_to_clipboard(ClipboardItem::new_string(TEXT.into()));
         cx.simulate_keystrokes("ctrl-v");
         type_text(&root, cx, "");
+        assert!(drawn(cx, "font-note 色や画像で描く字は、正しく表示できません。"));
         let rows = PAINTED.take();
         let pane = cx.debug_bounds("font-pane").expect("the font is drawn");
         for (row, ink) in &rows {

@@ -6,7 +6,7 @@
 //! triangles that are told by their corners. How it is drawn is tried in `file_viewer/tests.rs`.
 
 use super::super::formats::Contents;
-use super::{BROKEN, Font, Line, ONLY_IMAGES, Segment, TOO_LONG, Wrap, read};
+use super::{BROKEN, BidiInfo, Font, Line, ONLY_IMAGES, Run, Segment, TOO_LONG, Wrap, read};
 
 const TTF: &[u8] = include_bytes!("../../../../tests/fixtures/font/sample.ttf");
 const OTF: &[u8] = include_bytes!("../../../../tests/fixtures/font/sample.otf");
@@ -22,6 +22,12 @@ const ICONS_BY_NAME: &[u8] = include_bytes!("../../../../tests/fixtures/font/ico
 const KANJI: &[u8] = include_bytes!("../../../../tests/fixtures/font/kanji.ttf");
 /// With the digits and two symbols alone, as Noto Emoji.
 const SYMBOLS: &[u8] = include_bytes!("../../../../tests/fixtures/font/symbols.ttf");
+/// With A, B and three characters of the private use area, as Font Awesome, whose letters are drawn as such.
+const LETTERED_ICONS: &[u8] = include_bytes!("../../../../tests/fixtures/font/lettered-icons.ttf");
+/// With two letters of Hebrew, after two marks that go on a letter.
+const MARKS: &[u8] = include_bytes!("../../../../tests/fixtures/font/marks.ttf");
+/// With images of 8px as well: one of nothing for the space, one beside the outline of A, and one alone for B.
+const IMAGES: &[u8] = include_bytes!("../../../../tests/fixtures/font/images.ttf");
 /// With an A of 1000 lines, B, and an f that has colors in an SVG as well.
 const DECORATED: &[u8] = include_bytes!("../../../../tests/fixtures/font/decorated.ttf");
 
@@ -106,11 +112,11 @@ fn a_font_says_the_weights_it_can_be_given_and_nothing_of_what_it_does_not_say()
     assert_eq!(read.name, "Gen Interface JP");
     assert_eq!(read.weight, "100〜900（見本は 400）");
     assert_eq!((read.maker, read.license), (None, None));
-    // Neither its name nor any small letter is in it.
+    // Its name is not in it, nor are most of the letters: the two it has are shown.
     let lines: Vec<(usize, usize)> = (read.specimen.lines.iter())
         .map(|line| (line.glyphs.len(), missing(line)))
         .collect();
-    assert_eq!(lines, [(26, 24), (26, 26)]);
+    assert_eq!(lines, [(2, 0)]);
     assert_eq!(read.specimen.absent, ["数字", "ひらがな", "漢字"]);
 }
 
@@ -149,9 +155,36 @@ fn a_font_of_digits_and_symbols_shows_both() {
 }
 
 #[test]
-fn a_character_with_colors_in_an_svg_is_said_to_have_them() {
-    assert!(font(DECORATED, "Bf").specimen.colored);
-    assert!(!font(DECORATED, "B").specimen.colored);
+fn a_font_of_icons_shows_some_whatever_letters_it_has() {
+    let specimen = font(LETTERED_ICONS, "").specimen;
+    assert_eq!(specimen.absent, ["数字", "ひらがな", "漢字"]);
+    let counts: Vec<usize> = specimen.lines.iter().map(|line| line.glyphs.len()).collect();
+    assert_eq!(counts, [2, 3]);
+}
+
+#[test]
+fn a_font_of_another_script_shows_its_letters_without_its_marks() {
+    let specimen = font(MARKS, "").specimen;
+    let counts: Vec<usize> = specimen.lines.iter().map(|line| line.glyphs.len()).collect();
+    assert_eq!(counts, [2]);
+    assert!(specimen.lines[0].glyphs.iter().all(|glyph| glyph.advance > 0));
+}
+
+#[test]
+fn a_character_that_is_not_drawn_as_the_font_has_it_is_said_to_be_so() {
+    for (kind, file, text, expected) in [
+        ("colors in an SVG", DECORATED, "Bf", true),
+        ("lines alone", DECORATED, "B", false),
+        ("an image alone", IMAGES, "B", true),
+        (
+            "lines, an image of them, and one of nothing for a space",
+            IMAGES,
+            "A A",
+            false,
+        ),
+    ] {
+        assert_eq!(font(file, text).specimen.colored, expected, "{kind}");
+    }
 }
 
 // Each is drawn as many times as it is in the text, whenever the window is.
@@ -185,6 +218,23 @@ fn a_text_goes_to_the_next_row_between_its_words_or_else_between_its_characters(
     let line = &font(TTF, "AB あい").specimen.lines[0];
     let wraps: Vec<Wrap> = line.glyphs.iter().skip(1).map(|glyph| glyph.wrap).collect();
     assert_eq!(wraps, [Wrap::Tight, Wrap::Tight, Wrap::Free, Wrap::Free]);
+}
+
+#[test]
+fn what_is_drawn_as_one_character_is_never_parted() {
+    // The font has no mark of a voiced sound, which goes on the character before it all the same.
+    let line = &font(TTF, "あ\u{3099}い").specimen.lines[0];
+    let wraps: Vec<Wrap> = line.glyphs.iter().skip(1).map(|glyph| glyph.wrap).collect();
+    assert_eq!(wraps, [Wrap::Never, Wrap::Free]);
+}
+
+#[test]
+fn a_text_is_set_script_by_script() {
+    let text = "見本 हिन्दी AB 1 مرحبا 2";
+    let runs = Run::of(text, &BidiInfo::new(text, None).levels);
+    let runs: Vec<&str> = runs.iter().map(|run| &text[run.text.clone()]).collect();
+    // The last digit is read from the left, as every number is.
+    assert_eq!(runs, ["見本 ", "हिन्दी ", "AB 1 ", "مرحبا ", "2"]);
 }
 
 #[test]
@@ -237,6 +287,9 @@ fn a_font_of_images_alone_is_said_to_be_one() {
         .windows(4)
         .position(|tag| tag == b"glyf")
         .expect("it has outlines");
-    bytes[table..table + 4].copy_from_slice(b"CBDT");
-    assert_eq!(contents(&bytes, ""), Contents::Refused(ONLY_IMAGES.into()));
+    // `bdat` is Apple's own.
+    for tag in [b"CBDT", b"bdat"] {
+        bytes[table..table + 4].copy_from_slice(tag);
+        assert_eq!(contents(&bytes, ""), Contents::Refused(ONLY_IMAGES.into()));
+    }
 }
