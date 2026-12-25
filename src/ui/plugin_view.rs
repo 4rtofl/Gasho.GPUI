@@ -90,7 +90,7 @@ use serde_json::{Value, json};
 use super::dialogs::{Dialog, PluginButtonAsk};
 use super::input::TextInput;
 use super::tab_stops::round_until;
-use super::{Live, Root, Screen, focus_ring};
+use super::{Link, Live, Root, Screen, focus_ring};
 
 pub(super) use layer::Layer;
 // For the places of the views (4rtofl/Gasho.Epic#1678), which come after the bubble.
@@ -575,8 +575,13 @@ impl Root {
         let Some(view) = live.plugin_views.get(instance).cloned() else {
             return;
         };
-        let was_away = view.read(cx).away;
-        let next = view.update(cx, |view, cx| view.tree_said(n, tree, cx));
+        let online = matches!(live.link, Link::Online);
+        let waited = view.read(cx).away || view.read(cx).lost;
+        let next = view.update(cx, |view, cx| {
+            let next = view.tree_said(n, tree, cx);
+            view.lost &= !online;
+            next
+        });
         if let Some(held) = live.plugin_views.open.get_mut(instance) {
             held.fields = view.read(cx).fields();
         }
@@ -590,7 +595,7 @@ impl Root {
             // It is drawn over the app, and not with its view.
             self.redraw_plugin_layer(cx);
         }
-        if was_away && !view.read(cx).away {
+        if waited && !(view.read(cx).away || view.read(cx).lost) {
             self.send_plugin_events(instance, cx);
         }
         if next != Next::Nothing {
@@ -676,7 +681,15 @@ impl Root {
             view.update(cx, |view, _| view.lose_events());
             return;
         }
-        if let Some((n, event)) = view.update(cx, |view, _| view.events.next_to_send()) {
+        let online = matches!(live.link, Link::Online);
+        let next = view.update(cx, |view, _| match (view.lost, online) {
+            (false, _) => view.events.next_to_send(),
+            // Once it is drawn again.
+            (true, true) => None,
+            // A press fails, and says why.
+            (true, false) => view.events.press_to_send(),
+        });
+        if let Some((n, event)) = next {
             self.send_plugin_event(&view, n, event, cx);
         }
     }

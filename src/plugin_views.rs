@@ -630,8 +630,8 @@ impl Renders {
 #[derive(Debug, Default)]
 pub struct Events {
     last: u64,
-    /// The number of the one on its way.
-    sent: Option<(u64, Told)>,
+    /// The one on its way, with its number.
+    sent: Option<(u64, Value, Told)>,
     waiting: VecDeque<(Value, Told)>,
 }
 
@@ -644,7 +644,7 @@ pub struct Told {
 
 impl Events {
     fn presses(&self) -> impl Iterator<Item = &str> {
-        let sent = self.sent.iter().map(|(_, told)| told);
+        let sent = self.sent.iter().map(|(_, _, told)| told);
         (sent.chain(self.waiting.iter().map(|(_, told)| told)))
             .filter(|told| told.press)
             .map(|told| told.of.as_str())
@@ -667,13 +667,13 @@ impl Events {
 
     /// Whether anything of `of` is not answered yet.
     pub fn telling(&self, of: &str) -> bool {
-        let sent = self.sent.iter().map(|(_, told)| told);
+        let sent = self.sent.iter().map(|(_, _, told)| told);
         (sent.chain(self.waiting.iter().map(|(_, told)| told))).any(|told| told.of == of)
     }
 
     /// What is on its way, with its number.
-    pub fn on_its_way(&self) -> Option<&(u64, Told)> {
-        self.sent.as_ref()
+    pub fn on_its_way(&self) -> Option<(u64, &Told)> {
+        self.sent.as_ref().map(|(n, _, told)| (*n, told))
     }
 
     /// A press of `of`: whether it is taken.
@@ -705,9 +705,21 @@ impl Events {
         if self.sent.is_some() {
             return None;
         }
-        let (event, told) = self.waiting.pop_front()?;
+        self.sends(0)
+    }
+
+    /// The next press to send, before what changed until it: that waits on for the connection to be back.
+    pub fn press_to_send(&mut self) -> Option<(u64, Value)> {
+        if self.sent.is_some() {
+            return None;
+        }
+        self.sends(self.waiting.iter().position(|(_, told)| told.press)?)
+    }
+
+    fn sends(&mut self, at: usize) -> Option<(u64, Value)> {
+        let (event, told) = self.waiting.remove(at)?;
         self.last += 1;
-        self.sent = Some((self.last, told));
+        self.sent = Some((self.last, event.clone(), told));
         Some((self.last, event))
     }
 
@@ -724,14 +736,21 @@ impl Events {
 
     /// The event `n` was answered: what it was of, if it was waited for.
     pub fn answered(&mut self, n: u64) -> Option<Told> {
-        self.sent.take_if(|(sent, _)| *sent == n).map(|(_, told)| told)
+        self.sent.take_if(|(sent, _, _)| *sent == n).map(|(_, _, told)| told)
     }
 
     /// The part is away for a while: no answer comes, a press that waited is none, and what changed waits on until it is
-    /// back.
+    /// back, that on its way too, which the part may not have been told of.
     pub fn interrupted(&mut self) {
-        self.sent = None;
         self.waiting.retain(|(_, told)| !told.press);
+        let Some((_, event, told)) = self.sent.take_if(|(_, _, told)| !told.press) else {
+            self.sent = None;
+            return;
+        };
+        let newer = (self.waiting.front()).is_some_and(|(next, of)| of == &told && next["action"] == event["action"]);
+        if !newer {
+            self.waiting.push_front((event, told));
+        }
     }
 
     /// What waits of `of` is not sent.
