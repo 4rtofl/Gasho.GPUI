@@ -24,9 +24,6 @@ use super::PluginView;
 use super::part_tests::{click, column, event, of, part, showing, shows, text};
 use super::tests::{bubble_open, control, draws, kept_by, opened, place_wide, says, window, written};
 
-/// What may not have been sent from a view's message box (4rtofl/Gasho.GPUI#861).
-mod unsent;
-
 const KINDS: [&str; 10] = [
     "plugin.view.render",
     "plugin.view.event",
@@ -1314,3 +1311,6 @@ fn what_is_picked_belongs_to_the_session(app: &mut TestAppContext) {
     let picked = root.read_with(cx, |root, _| root.detail_ref().unwrap().picks.model.clone());
     assert_eq!(picked.as_deref(), Some("sonnet"));
 }
+
+/// What may not have been sent from a view's message box (4rtofl/Gasho.GPUI#861).
+mod unsent;
