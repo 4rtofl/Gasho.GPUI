@@ -12627,6 +12627,8 @@ mod tests {
     #[cfg(feature = "canary")]
     #[test]
     fn gasho_canary_reads_again_a_tiff_offered_as_a_file_that_is_sent_again() {
+        use serde_json::json;
+
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
