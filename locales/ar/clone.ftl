@@ -7,9 +7,6 @@
 ## The form that starts a session
 
 clone-launch-title = بدء جلسة جديدة
-clone-launch-note = تبدأ جلسة على خادم عمل، ويمكنك الكتابة إليها من Gasho.
-# { $command }: claude --remote-control, in the font of code.
-clone-launch-note-claude = يُشغَّل { $command } على خادم عمل. يمكنك الكتابة إليه من Gasho، واستخدامه من التطبيق الرسمي أيضًا.
 clone-launch-no-server = لا يوجد خادم عمل يمكنه بدء جلسة. يلزم خادم عمل متصل يمكنه فتح طرفيات للجلسات (انظر السطر الخاص بالطرفية في gasho-daemon doctor).
 # Over the field that picks one.
 clone-launch-server = خادم العمل

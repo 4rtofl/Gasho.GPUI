@@ -50,7 +50,9 @@ chat-keep-session = שמירת הסשן ברשימה
 
 # { $server }: a working server's name.
 chat-server-outdated = { "\u200F" }gasho-daemon ב-{ $server } לא יכול להתחיל צ׳אטים. יש לעדכן את gasho-daemon.
-chat-server-part-stopped = הרכיב של Just Chat ב-daemon לא פועל ב-{ $server }.
+chat-server-part-stopped = { "\u200F" }Just Chat לא פועל ב-{ $server }.
+# The button beside it, in the band over the page.
+chat-open-plugins = פתיחת התוספים
 chat-server-cannot = לא ניתן להתחיל צ׳אטים בשרת העבודה הזה.
 chat-no-server = אין שרת עבודה שיכול להתחיל צ׳אט. יש לעדכן לגרסה של gasho-daemon שתומכת בצ׳אטים.
 chat-daemon-cannot = הגרסה הזאת של gasho-daemon לא יכולה להתחיל צ׳אטים.

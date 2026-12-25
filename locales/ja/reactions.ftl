@@ -40,7 +40,7 @@ reactions-not-found = この Reaction は見つかりません。削除された
 reactions-chat-preparing = 会話を用意しています…
 reactions-chat-failed = 会話を用意できませんでした。
 reactions-offline = { $server } はオフラインです。つながると、続きから会話できます。
-reactions-intro-draft = この会話で、いつ何をするかを決めます。たとえば「4rtofl/Gasho.Epic の PR に変更の要求のレビューが付いたら、その worktree で /auto-review-triage を流して」と書いてください。
+reactions-intro-draft = この会話で、いつ何をするかを決めます。たとえば「PR にレビューが付いたら、その worktree で指摘を直して」と書いてください。
 reactions-intro = この会話で、出来事・条件・送る文を変えたり、止めたりできます。動いた結果は、ここに投稿されます。
 reactions-pause = 止める
 reactions-resume = 動かす
@@ -55,8 +55,7 @@ reactions-delete-note = 会話も消えます。
 
 ## Its dialog
 
-reactions-new-note = サイドバーと一覧に出る絵文字と名前を決めます。いつ何をするかは、作ったあとの会話で決めます。
-reactions-edit-note = サイドバーと一覧に出る絵文字と名前を変えます。
+reactions-new-note = いつ何をするかは、作ったあとの会話で決めます。
 reactions-emoji = アイコンの絵文字
 reactions-no-emoji = 絵文字なし（名前の頭文字）
 reactions-create = 作成する

@@ -8,22 +8,16 @@
 
 composer-model-default-on = ברירת מחדל ({ $model })
 composer-model-default-note = מודל ברירת המחדל (המומלץ) של Claude Code
-# { $ago }: how long ago, such as 3 hours ago.
-composer-model-default-note-checked = מודל ברירת המחדל (המומלץ) של Claude Code (נבדק { $ago })
 composer-model-opus-note = לעבודה מורכבת ולמשימות יומיומיות
 composer-model-fable-note = לבעיות הקשות ביותר
 composer-model-sonnet-note = יעיל למשימות פשוטות
 composer-model-haiku-note = התשובות המהירות ביותר לשאלות קצרות
 composer-model-now = המודל הנוכחי
-composer-model-now-note = המודל שהסשן הזה משתמש בו עכשיו
 composer-model-api-note = המודל של חיבור ה-API (לא ניתן להחלפה)
 
 ## Other models, the effort level and the tools, over their buttons (src/ui/pickers.rs)
 
 composer-model-others = מודלים אחרים
-# A badge on what the session uses now, and on a tool it has on.
-composer-now = עכשיו
-composer-tool-on-now = פעיל עכשיו
 composer-switches-on-send = יוחלף בשליחה
 # { $names }: the model and the effort level picked, or one of them.
 composer-switches-on-send-to = יוחלף ל-{ $names } בשליחה
@@ -35,8 +29,6 @@ composer-effort-max = החשיבה המעמיקה ביותר
 composer-effort-and-ultracode = { "\u200F" }Effort ו-Ultracode
 composer-tools-heading = כלים
 composer-tools-both = { "\u200F" }Ultracode ו-Fast
-composer-ultracode-note = כמה סוכנים בכל משימה (רק בסשן הזה)
-composer-fast-note = פלט מהיר יותר (רק בסשן הזה, מנצל קרדיטי שימוש)
 
 ## The message box
 
@@ -62,19 +54,17 @@ composer-hint-send = { $keys } לשליחה
 composer-hint-run = { $keys } להרצת פקודת ה-shell
 composer-hint-break = { $keys } לשורה חדשה
 composer-hint-not-started-here = הסשן הזה לא הותחל מ-Gasho, ולכן לא ניתן לשלוח לו
-composer-not-sent = השליחה נכשלה. הטקסט הוחזר לתיבת ההודעה.
-composer-too-long = ההודעה ארוכה מדי
+composer-too-long = ההודעה ארוכה מדי. אפשר לכתוב עד 20,000 תווים.
 composer-waiting-to-send = { $count ->
     [one] הודעה אחת ממתינה לשליחה. היא תישלח כשהעבודה תסתיים.
     [two] 2 הודעות ממתינות לשליחה. הן יישלחו לפי הסדר כשהעבודה תסתיים.
    *[other] { $count } הודעות ממתינות לשליחה. הן יישלחו לפי הסדר כשהעבודה תסתיים.
 }
-composer-question-not-arrived = השאלה הזאת לא הגיעה ל-Gasho, ולכן יש לענות עליה במסוף או באפליקציה הרשמית. (זה קורה כש-gasho-daemon מופעל מחדש או כשהזמן תם לפני המענה, וגם בסשן שהתחיל לפני עדכון.)
-composer-waiting-elsewhere = ממתין לך. יש לענות במסוף או באפליקציה הרשמית.
-# After a note that a message may not have been sent: two buttons.
+composer-waiting-elsewhere = לא ניתן לענות על הבקשה הזאת מ-Gasho. יש לענות במסוף או באפליקציה הרשמית.
+composer-unsent = החיבור נותק, וייתכן שההנחיה האחרונה לא הגיעה.
+# After it, the button that does so.
 composer-unsent-put-back = החזרה לתיבת ההודעה
 composer-unsent-put-back-of = החזרה לתיבת ההודעה (עוד { $count })
-composer-unsent-dismiss = סגירה
 
 ## Attachments (src/attachment.rs)
 
@@ -113,6 +103,7 @@ composer-waiting-until-done = תישלח כשהעבודה תסתיים
 # { $turn }: the number of the turn it will begin.
 composer-waiting-until-done-turn = תישלח כשהעבודה תסתיים · תפתח את סבב { $turn }
 composer-waiting-for-step = תגיע אחרי השלב הנוכחי · לא ניתן לבטל
+composer-waiting-until-step = תגיע אחרי שהשלב הנוכחי יסתיים
 composer-waiting-for-answer = תגיע אחרי המענה לבקשה
 composer-waiting-to-join = תצטרף לעבודה על ההנחיה הקודמת
 
@@ -123,6 +114,7 @@ composer-schedule = תזמון הודעה
 # { $date }: a month and a day (time-month-day). This is the { $time } of the texts below.
 composer-schedule-at = { $date } בשעה { "\u2066" }{ $hour }:{ $minute }{ "\u2069" }
 composer-schedule-sends = תישלח ב-{ $time }
+composer-schedule-sends-note = תישלח ב-{ $time }, גם אם Gasho יהיה סגור.
 composer-schedule-failed = שליחת ההודעה שתוזמנה ל-{ $time } נכשלה
 composer-schedule-change = שינוי
 composer-schedule-cancel = ביטול
@@ -136,7 +128,6 @@ composer-schedule-not-canceled = הביטול נכשל.
 # The dialog that picks the time.
 composer-schedule-heading = תזמון הודעה
 composer-schedule-edit-heading = שינוי מועד השליחה
-composer-schedule-note = { "\u200F" }gasho-daemon ישלח אותה לסשן הזה במועד שנבחר, גם כש-Gasho סגור.
 composer-schedule-time = שעה
 composer-schedule-pick-later = לא ניתן לבחור מועד שכבר עבר.
 composer-schedule-confirm = אישור

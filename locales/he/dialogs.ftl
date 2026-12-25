@@ -78,7 +78,7 @@ dialogs-repo-unregister-failed = הסרת המאגר נכשלה.
 
 ## Naming a worktree, and several at once
 
-dialogs-worktree-name-note = השם הזה יופיע בסרגל הצד במקום שם הענף, בכל המכשירים. ניקוי השם מחזיר את שם הענף.
+dialogs-worktree-name-note = ניקוי השם מחזיר את שם הענף.
 dialogs-worktree-name-clear = ניקוי השם
 dialogs-worktree-names-title = { $count ->
     [one] שינוי השם של worktree אחד

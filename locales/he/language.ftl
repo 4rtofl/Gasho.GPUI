@@ -7,7 +7,7 @@
 ## The card in 設定 › 表示
 
 language = שפה
-language-description = השפה של המסכים ב-Gasho. מה שנכתב בשיחות נשאר כפי שהוא.
+language-description = השפה של המסכים ב-Gasho. מה שנכתב בשיחות נשאר כפי שהוא. ההגדרה הזאת חלה רק במכשיר הזה.
 language-search = חיפוש שפה
 language-none-found = לא נמצאו שפות
 language-of-os = לפי הגדרת המערכת

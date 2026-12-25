@@ -55,26 +55,25 @@ app-list-unread-update = { $told } Update the GPUI app and the Gasho server to t
 # In place of the list.
 app-list-unread = Couldn’t read the list.
 
-## Over the page: a newer version of the app (src/ui/update_band.rs)
+## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
-# { $app }: Gasho or Gasho Canary. Drawn with the button app-update-start.
-app-update-available = { $app } { $version } is available.
-app-update-start = Update and reopen
-# In place of the two above, where the app can't replace itself: as it was installed by a package manager, for one.
-app-update-by-hand = { $app } { $version } is available. It can’t be updated from here, so update it the same way you installed it.
-app-update-move-app = { $app } { $version } is available. To update from here, move { $app }.app to the Applications folder and reopen it.
-app-update-downloading = Downloading version { $version } ({ $percent }%)
-app-update-checking = Checking version { $version }…
+# Where the app can't replace itself: as it was installed by a package manager, for one.
+app-update-by-hand = { $version } is available. Update it the same way you installed it.
+app-update-move-app = { $version } is available. To update from here, move { $app }.app to the Applications folder and reopen it.
+app-update-downloading = Downloading { $version } ({ $percent }%)
+app-update-checking = Checking { $version }…
 # Drawn with the button app-update-leave.
-app-update-ready = Version { $version } is ready. If you reopen the app, text you haven’t sent and file changes you haven’t saved will be lost.
+app-update-ready = { $version } is ready. If you reopen the app, text you haven’t sent will be lost.
+app-update-ready-unsaved = { $version } is ready. If you reopen the app, text you haven’t sent and file changes you haven’t saved will be lost.
 app-update-leave = Reopen
-app-update-leaving = Reopening with version { $version }…
+app-update-leaving = Reopening with { $version }…
 # { $why }: one of the errors of the app's own updates, below. Drawn with the button app-update-again.
-app-update-failed = Couldn’t update to version { $version }. You can keep using the current version. { $why }
+app-update-failed = Couldn’t update to { $version }. { $why }.
 app-update-again = Try again
+app-update-open-release = Open the release
 # Once the app is open again. { $version }: the one that did not go through. { $this }: the one that is open.
-app-update-did-not-start = Version { $version } didn’t start, so the app went back to the previous version, { $this }.
-app-update-not-put = Couldn’t replace the app with version { $version }, so it reopened as { $this }.
+app-update-did-not-start = { $version } didn’t start, so the app went back to { $this }.
+app-update-not-put = Couldn’t replace the app with { $version }, so it reopened as { $this }.
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
 
@@ -164,11 +163,6 @@ app-register-folder-in-menu = You can add this folder from “Add or remove repo
 
 app-send-failed = Couldn’t send it
 app-not-sent = Couldn’t send it.
-# { $why }: common-result-lost.
-app-sent-unknown-why = Can’t tell whether it was sent. { $why }
-# Over the message box, for a prompt sent as the connection was lost.
-app-sent-unknown = The connection to the Gasho server was lost, so your prompt may not have been sent. A prompt that arrives while Claude is working appears in the conversation once the work is done. If it doesn’t appear, put it back in the message box and send it again.
-app-sent-unknown-unread = The connection to the Gasho server was lost, so your prompt may not have been sent. A prompt that arrives while Claude is working appears in the conversation once the work is done. Scroll up to load what was said while you were disconnected. If it isn’t there either, put it back in the message box and send it again.
 app-task-not-stopped = Couldn’t stop it.
 app-not-answered = Couldn’t send the answer.
 app-cancel-failed = Couldn’t cancel it.
@@ -264,6 +258,7 @@ app-settings-not-kept = Couldn’t save the settings. { $why }
 ## Errors of gasho-hub's answers (src/hub.rs)
 
 app-hub-unauthorized = This device isn’t registered.
+app-hub-shuts-out = The Gasho server doesn’t allow connections from this device’s network. Check the server’s settings (GASHO_ALLOW_NETS), or use an https:// URL.
 app-hub-too-old = This gasho-hub is too old. Its protocol is { $protocol }, and this app works with { $from }–{ $to }.
 app-hub-too-new = This GPUI app is too old. The protocol of gasho-hub is { $protocol }, and this app works with { $from }–{ $to }.
 app-hub-url = The URL must start with http:// or https://: { $url }

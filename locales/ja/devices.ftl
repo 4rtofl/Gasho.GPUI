@@ -14,6 +14,11 @@ devices-browsers = ブラウザ
 devices-add-machine = working server を登録
 devices-add-browser = ブラウザを登録
 devices-shown-once-connected = Gasho サーバーにつながると出します。
+# In the band over the page, and its button.
+devices-gone = 端末が見つかりません。ほかの画面で登録を取り消したかもしれません。
+# Beside the version on the card of the app itself.
+devices-this-app = このアプリ
+devices-reload = 一覧を読み込み直す
 devices-no-machines = working server はまだありません
 devices-no-senju = Senju はまだありません
 
@@ -46,6 +51,8 @@ devices-checking = 最新のバージョンを調べています
 devices-update-out = { $version } が出ています
 # { $names }: "Gasho server · 2 working servers", or one of the two.
 devices-can-update = { $names }を更新できます
+# { $app }: the app itself, by its name in Latin letters.
+devices-can-update-app = { $app } を更新できます
 devices-update-by-command = { $names }は、そのマシンでコマンドを実行して更新します
 devices-machine-count = working server { $count } 台
 devices-updated-to = { $version } に更新しました
@@ -120,6 +127,7 @@ devices-update-machine-title = 「{ $name }」の gasho-daemon を { $version } 
 devices-revert-machine-title = 「{ $name }」の gasho-daemon を { $version } に戻しますか？
 devices-update-hub-title = Gasho サーバーを { $version } に更新しますか？
 devices-revert-hub-title = Gasho サーバーを { $version } に戻しますか？
+devices-update-app-title = GPUI を { $version } に更新しますか？
 devices-update-all-title = { $count } つを更新しますか？
 # { $version }: the one all of them go to.
 devices-update-all-title-to = { $count } つを { $version } に更新しますか？
@@ -137,13 +145,11 @@ devices-machine-goes-back = 新しいバージョンがうまく起動しなか�
 devices-inputs-wait = 送るのを待っている入力が { $count } 件あります。送り終えてから切り替えます。5分たっても残っているときは、更新をやめます。
 # As devices-inputs-wait, of one of the working servers 「すべて更新」 updates.
 devices-inputs-wait-one = 送るのを待っている入力が { $count } 件あります。送り終えてから切り替えます。5分たっても残っているときは、この working server の更新をやめます。
-devices-requests-wait = 権限の確認を待っているものが { $count } 件あります。動かし直したあとは Gasho から答えられなくなるので、端末か公式アプリで答えてください。
-devices-hub-switches = 入っている { $version } に切り替えて、Gasho サーバーを起動し直します。
-devices-hub-installs = { $version } を取り込み、起動できるかと、データベースを開けるか（写しで）を確かめてから切り替えて、Gasho サーバーを起動し直します。うまくいかなかったときは、何も変えません。
-devices-hub-drains = 処理中の命令（セッションへの送信、起動、プラグインの追加など）が終わるのを待ってから起動し直します。そのあいだは新しい命令を受け付けず、2分たっても終わらなければ更新をやめます。
-devices-hub-restart = 起動し直すあいだ（数秒）、Gasho につながりません。セッションは working server で動き続けます。
-devices-hub-goes-back = 新しいバージョンがうまく起動しなかったとき（1分のうちに止まったとき）は、自動で前のバージョンに戻します。
-devices-hub-reloads = 開いているページは、つながり直すと新しい画面に読み込み直します。入力欄に書きかけがあるページは、読み込み直すかを聞きます。
+devices-requests-wait = 権限の確認を待っているものが { $count } 件あります。動かし直したあとは Gasho から答えられなくなるので、ターミナルか公式アプリで答えてください。
+devices-hub-restart = 起動し直すあいだ（数秒）、Gasho につながりません。セッションは動き続けます。
+# Of the Gasho server's update, and of this app's.
+devices-goes-back = うまく起動しなかったときは、自動で前のバージョンに戻します。
+devices-app-installs = ダウンロードして確かめてから、アプリを開き直します。
 devices-update-all-note = 上から順に更新します。セッションは止まりません。この画面を離れると、残りは更新しません。
 
 ## Why an update did not go
@@ -159,8 +165,6 @@ devices-gave-up = { $version } への更新が10分たっても終わらない�
 
 ## The dialogs that rename a device and take its registration back
 
-devices-rename-machine-note = 端末の一覧とサイドバーに出る名前を変えます。どの端末にも同じ名前が出ます。
-devices-rename-note = 端末の一覧に出る名前を変えます。どの端末にも同じ名前が出ます。
 devices-unregistering = 取り消しています…
 devices-unregister-this-title = この端末の登録を取り消しますか？
 devices-unregister-this-note = いま使っているこの端末（「{ $name }」）です。取り消すと登録の画面に戻り、もう一度登録するまで使えません。

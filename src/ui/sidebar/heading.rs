@@ -13,7 +13,8 @@ use std::borrow::Cow;
 
 use crate::ui::theme::rgb;
 use gpui::{
-    AnyElement, ClickEvent, Context, FontWeight, MouseButton, MouseDownEvent, SharedString, div, prelude::*, px,
+    AnyElement, ClickEvent, Context, FontWeight, MouseButton, MouseDownEvent, Pixels, Point, SharedString, div,
+    prelude::*, px,
 };
 
 use gasho_gpui::i18n;
@@ -28,7 +29,7 @@ use super::super::dialogs::{Dialog, Menu, RepoUnregister};
 use super::super::icons::icon;
 use super::super::tab_stops::{KeyedExt, act};
 use super::super::theme::{FOREGROUND, RADIUS_MD, SECONDARY, SIDEBAR_BORDER, SUBTLE_FG, TwText, alpha};
-use super::super::{LaunchPlacement, Live, Root, Screen, SidebarState, tooltip};
+use super::super::{LaunchPlacement, Live, Root, Screen, SidebarState, tooltip, touch};
 use super::sorting::SortList;
 use super::{Look, item_row, slot};
 
@@ -219,14 +220,29 @@ pub(super) fn render(
         })
         .on_key_down(cx.listener(move |this, event, _, cx| this.sort_focused(event, &SortList::Groups, &sorted, cx)))
         .keyed(&stop(), act(cx, move |this, _, cx| this.toggle_fold_group(&by_key, cx)));
-    div()
+    let line = div()
         .flex()
         .items_center()
         .gap(px(2.))
         .pt(px(ABOVE))
         .child(button)
-        .children(launch_button(group, entries, live, look, state, cx))
-        .into_any_element()
+        .children(launch_button(group, entries, live, look, state, cx));
+    let Some((machine, path)) = group.repo.clone() else {
+        return line.into_any_element();
+    };
+    let title = group.title.clone();
+    touch::held(
+        line,
+        cx.listener(move |this, at: &Point<Pixels>, _, cx| {
+            let menu = Menu::Repo {
+                machine: machine.clone(),
+                path: path.clone(),
+                title: title.clone(),
+            };
+            this.open_menu(menu, *at, cx);
+        }),
+    )
+    .into_any_element()
 }
 
 /// The 「＋」 of a category whose worktree to start in is on a working server that can start sessions now (gasho-web's
@@ -291,11 +307,18 @@ fn launch_button(
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.launch_in(&key, None, None, cx)))
             .when(has_menu, |b| {
-                b.on_mouse_down(
+                let held = menu_key.clone();
+                let b = b.on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                         this.open_menu(Menu::Launch(menu_key.clone()), event.position, cx);
                         cx.stop_propagation();
+                    }),
+                );
+                touch::held(
+                    b,
+                    cx.listener(move |this, at: &Point<Pixels>, _, cx| {
+                        this.open_menu(Menu::Launch(held.clone()), *at, cx);
                     }),
                 )
             })

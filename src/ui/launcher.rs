@@ -27,15 +27,19 @@ use gpui::{
 use super::accounts::account_choice_name;
 use super::anim::{self, GroupHoverExt, HoverColorsExt, Hovered, Slots};
 use super::dialogs::{
-    Control, DialogFocus, Stop, field_label, modal, notice_box, pressable_button, primary, secondary,
+    Control, DIALOG_TIP, DialogFocus, Stop, field_label, modal, notice_box, pressable_button, primary, secondary,
+    tipped_label,
 };
 use super::fonts::mono_text;
 use super::icons::icon;
+use super::info_tip::info_tip_at;
 use super::input::TextInput;
 use super::select::{OnPick, SelectOption, select};
 use super::theme::*;
 use super::{CLONE_AS, CLONE_REPO, FOLDER, FOLDER_NAME, LAUNCH_NAME, Launcher, Live, Root, Screen, ScrollFocus, Tool};
 
+/// The name of the folder field, by its id.
+const FOLDER_LABEL: &str = "common-folder";
 /// What the field of a folder typed in says while empty (gasho-web's `placeholder`), by its id.
 pub(super) const FOLDER_PLACEHOLDER: &str = "clone-launch-folder-example";
 /// What the field of the repository to clone says while empty, by its id.
@@ -142,6 +146,9 @@ pub(super) fn stops(live: &Live, launcher: &Launcher, inputs: &[Entity<TextInput
     }
     if !account_choices(machine, agent).is_empty() {
         stops.push(control(Control::LaunchAccount, !busy));
+    }
+    if agent == CLAUDE {
+        stops.push(control(Control::Tip, true));
     }
     stops.push(control(Control::LaunchFolder, !busy));
     let picked = picked_folder(launcher, machine);
@@ -287,8 +294,7 @@ fn content(
     drawn: Drawn,
 ) -> gpui::Div {
     let candidates = candidates(live);
-    // gasho-web's home form `text-sm font-medium` with the description right under it; the dialog's `text-base
-    // font-semibold tracking-tight`, 4px over it (`space-y-1`).
+    // gasho-web's home form `text-sm font-medium`; the dialog's `text-base font-semibold tracking-tight`.
     let title = div().child(i18n::text("clone-launch-title")).map(|b| {
         if dialog {
             b.tw_text_base().font_weight(FontWeight::SEMIBOLD)
@@ -297,26 +303,12 @@ fn content(
         }
     });
     let header = div()
+        .debug_selector(|| "launcher-header".into())
         .flex()
         .items_start()
         .justify_between()
         .gap_3()
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .when(dialog, |b| b.gap_1())
-                .child(title)
-                .child(div().tw_text_xs().text_color(MUTED_FG()).child(
-                    if live.machines.list.iter().any(offers_agent_choice) {
-                        i18n::text("clone-launch-note").into_any_element()
-                    } else {
-                        WithCommand::of("clone-launch-note-claude", "claude --remote-control", []).into_any_element()
-                    },
-                )),
-        )
+        .child(div().flex_1().min_w_0().child(title))
         .child(close_button(&drawn));
     let body = match selected_machine(live, launcher) {
         None => div()
@@ -526,17 +518,27 @@ fn render_form(
         .chain([SelectOption::new(i18n::text("clone-launch-other-folder"))])
         .collect();
     let values: Vec<Option<String>> = choices.iter().cloned().map(Some).chain([None]).collect();
-    let mut folders = div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(field_label(i18n::text("common-folder")).child(select(
-            "launch-folder",
-            drawn.handle(Control::LaunchFolder),
-            options,
-            selected,
-            drawn.pick(move |this, i, cx| this.pick_launch_folder(values[i].clone(), cx)),
-        )));
+    let label = i18n::text(FOLDER_LABEL);
+    // Only Claude Code trusts folders (gasho-web's `agent === "claude"`).
+    let tip = (agent == CLAUDE).then(|| {
+        let says = i18n::text(if can_make {
+            "clone-launch-folders-note"
+        } else {
+            "clone-launch-folders-note-old"
+        });
+        info_tip_at("launch-folder", &label, says, drawn.get(Control::Tip), cx).max_width(DIALOG_TIP)
+    });
+    let label = match tip {
+        Some(tip) => tipped_label(label, tip),
+        None => field_label(label),
+    };
+    let mut folders = div().flex().flex_col().gap_2().child(label.child(select(
+        "launch-folder",
+        drawn.handle(Control::LaunchFolder),
+        options,
+        selected,
+        drawn.pick(move |this, i, cx| this.pick_launch_folder(values[i].clone(), cx)),
+    )));
     if picked.is_none() {
         folders = folders.child(inputs[FOLDER].clone());
     }
@@ -720,14 +722,6 @@ fn render_form(
         );
     }
     form = form.child(folders);
-    // Only Claude Code trusts folders (gasho-web's `agent === "claude"`).
-    if agent == CLAUDE {
-        form = form.child(div().tw_text_xs().text_color(MUTED_FG()).child(i18n::text(if can_make {
-            "clone-launch-folders-note"
-        } else {
-            "clone-launch-folders-note-old"
-        })));
-    }
     if let Some(error) = launcher.error.clone() {
         form = form.child(div().tw_text_sm().text_color(DESTRUCTIVE()).child(error));
     }
@@ -822,6 +816,7 @@ fn render_trust(cwd: &str, warnings: &[String], enabled: bool, drawn: &Drawn) ->
         )
         .child(
             div()
+                .debug_selector(|| "confirm-says".into())
                 .text_color(alpha(AMBER_100, 0xe6))
                 .child(i18n::text("clone-trust-note")),
         )

@@ -105,6 +105,7 @@ pub(super) fn render(
             div()
                 .mt_2()
                 .flex()
+                .debug_selector(|| "confirm-says".into())
                 .flex_col()
                 .gap(px(6.))
                 .tw_text_sm()
@@ -386,7 +387,7 @@ mod tests {
             (
                 "「作業」の Claude Code を終了し、Gasho の一覧から外します。作業の途中で止まります。送信待ちの 2 件は送りません。"
                     .to_owned(),
-                "会話の記録は box に残ります。端末で claude --resume を使うと開き直せます。".to_owned()
+                "会話の記録は box に残ります。ターミナルで claude --resume を使うと開き直せます。".to_owned()
             )
         );
         let waiting = session(json!({"sessionId": "s1", "cwd": "/repo", "status": "waiting"}));

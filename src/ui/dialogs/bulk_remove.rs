@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 use crate::ui::theme::rgb;
+use crate::ui::touch::ScrollsDown as _;
 use std::collections::VecDeque;
 
 use gasho_gpui::i18n;
@@ -220,7 +221,7 @@ pub(super) fn render(d: &BulkRemove, focus: &DialogFocus, cx: &Context<Root>) ->
             .flex_col()
             .gap(px(2.))
             .max_h(px(max_h))
-            .overflow_y_scroll()
+            .scroll_down()
             .p_1()
             .rounded(px(RADIUS_LG))
             .border_1()

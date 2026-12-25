@@ -8,22 +8,16 @@
 
 composer-model-default-on = 既定（{ $model }）
 composer-model-default-note = Claude Code の既定（おすすめ）のモデル
-# { $ago }: how long ago, such as 3 hours ago.
-composer-model-default-note-checked = Claude Code の既定（おすすめ）のモデル（{ $ago }に確認）
 composer-model-opus-note = 複雑な作業にも、普段の作業にも
 composer-model-fable-note = いちばん難しい課題に
 composer-model-sonnet-note = 簡単な作業を効率よく
 composer-model-haiku-note = 短い質問に、いちばん速く答える
 composer-model-now = いまのモデル
-composer-model-now-note = このセッションがいま使っているモデル
 composer-model-api-note = API 接続のモデル（切り替えられません）
 
 ## Other models, the effort level and the tools, over their buttons (src/ui/pickers.rs)
 
 composer-model-others = その他のモデル
-# A badge on what the session uses now, and on a tool it has on.
-composer-now = いま
-composer-tool-on-now = いまオン
 composer-switches-on-send = 送るときに切り替えます
 # { $names }: the model and the effort level picked, or one of them.
 composer-switches-on-send-to = 送るときに { $names } に切り替えます
@@ -35,8 +29,6 @@ composer-effort-max = いちばんじっくり考える
 composer-effort-and-ultracode = Effort と Ultracode
 composer-tools-heading = ツール
 composer-tools-both = Ultracode と Fast
-composer-ultracode-note = どの作業も複数のエージェントで進める（このセッションだけ）
-composer-fast-note = 出力を速くする（このセッションだけ。使用量のクレジットを使う）
 
 ## The message box
 
@@ -62,15 +54,13 @@ composer-hint-send = { $keys } で送信
 composer-hint-run = { $keys } でシェルのコマンドを実行
 composer-hint-break = { $keys } で改行
 composer-hint-not-started-here = Gasho から起動したセッションではないため、入力を送信できません
-composer-not-sent = 送れませんでした。入力は欄に戻しました。
-composer-too-long = 入力が長すぎます
+composer-too-long = 入力が長すぎます。20,000 文字までにしてください。
 composer-waiting-to-send = 送信待ち { $count } 件。作業が終わったら順に送ります。
-composer-question-not-arrived = この質問は Gasho に届いていないため、端末か公式アプリで答えてください。（質問中の gasho-daemon の再起動や時間切れ、更新前に起動したセッションで起こります）
-composer-waiting-elsewhere = 確認を待っています。端末か公式アプリで答えてください。
-# After a note that a message may not have been sent: two buttons.
+composer-waiting-elsewhere = この確認は Gasho から答えられません。ターミナルか公式アプリで答えてください。
+composer-unsent = 接続が切れ、最後の指示が届いたか分かりません。
+# After it, the button that does so.
 composer-unsent-put-back = 入力欄に戻す
 composer-unsent-put-back-of = 入力欄に戻す（残り { $count } 件）
-composer-unsent-dismiss = 閉じる
 
 ## Attachments (src/attachment.rs)
 
@@ -101,6 +91,7 @@ composer-waiting-until-done = 作業が終わったら送ります
 # { $turn }: the number of the turn it will begin.
 composer-waiting-until-done-turn = 作業が終わったら送ります · { $turn } 件目になります
 composer-waiting-for-step = 今の手順が終わったら届きます · 取り消せません
+composer-waiting-until-step = 今の手順が終わったら届きます
 composer-waiting-for-answer = 確認に答えたら届きます
 composer-waiting-to-join = 前の指示の作業に加わります
 
@@ -111,6 +102,7 @@ composer-schedule = メッセージを予約
 # { $date }: a month and a day (time-month-day). This is the { $time } of the texts below.
 composer-schedule-at = { $date } { $hour }時{ $minute }分
 composer-schedule-sends = { $time }に送信
+composer-schedule-sends-note = { $time }に送信。画面を閉じていても送られます。
 composer-schedule-failed = { $time }の予約は失敗しました
 composer-schedule-change = 変更
 composer-schedule-cancel = 取り消し
@@ -124,7 +116,6 @@ composer-schedule-not-canceled = 取り消せませんでした。
 # The dialog that picks the time.
 composer-schedule-heading = メッセージを予約
 composer-schedule-edit-heading = 予約の日時を変更
-composer-schedule-note = 選んだ日時に、gasho-daemon がこのセッションへ送ります。画面を閉じていても送られます。
 composer-schedule-time = 時刻
 composer-schedule-pick-later = 過ぎた日時は選べません。
 composer-schedule-confirm = 確定
@@ -151,13 +142,13 @@ composer-permission-always-tip = 今後は確認せずに許可します：{ $wh
 composer-permission-deny = 拒否
 composer-permission-deny-claude = Claude は作業を止めて、次の指示を待ちます
 composer-permission-deny-agent = { $agent } に拒否を伝えます。{ $agent } は、拒否されたことを受けて応答します
-composer-permission-old-daemon = この working server の gasho-daemon は古いため、Gasho からは答えられません。端末か公式アプリで答えてください。
+composer-permission-old-daemon = この working server の gasho-daemon は古いため、Gasho からは答えられません。ターミナルか公式アプリで答えてください。
 
 ## A question
 
 composer-question-from = { $agent } からの質問
 composer-question-many = いくつでも選べます
-composer-question-as-message = この質問には、Gasho から直接は答えられません。答えると、端末の質問を閉じてから、答えを次の発言として Claude に送ります。
+composer-question-as-message = この質問には、Gasho から直接は答えられません。答えると、ターミナルの質問を閉じてから、答えを次の発言として Claude に送ります。
 composer-question-answered = { $answered } / { $total } 問に答えました
 composer-question-sent = 送りました
 composer-question-answer = 回答する
@@ -170,13 +161,13 @@ composer-question-bubble = ✋質問
 
 ## A question to answer in the terminal
 
-composer-terminal-badge = 端末で答える
-composer-terminal-expired = 質問の待ち時間が切れたため、Gasho からは答えられなくなりました。端末で答えてください。
-composer-terminal-undelivered = この質問は Gasho に届かなかったため、Gasho からは答えられません。端末で答えてください。
-composer-terminal-unanswerable = この質問は Gasho から答えられなくなりました。端末で答えてください。
+composer-terminal-badge = ターミナルで答える
+composer-terminal-expired = 質問の待ち時間が切れたため、Gasho からは答えられなくなりました。ターミナルで答えてください。
+composer-terminal-undelivered = この質問は Gasho に届かなかったため、Gasho からは答えられません。ターミナルで答えてください。
+composer-terminal-unanswerable = この質問は Gasho から答えられなくなりました。ターミナルで答えてください。
 # Over the command.
-composer-terminal-attach = working server で次のコマンドを実行すると、このセッションの端末が開きます（Ctrl+] で抜けます）。
-composer-terminal-list = working server で次のコマンドを実行すると、セッションの端末の一覧が出ます。
+composer-terminal-attach = working server で次のコマンドを実行すると、このセッションのターミナルが開きます（Ctrl+] で抜けます）。
+composer-terminal-list = working server で次のコマンドを実行すると、セッションのターミナルの一覧が出ます。
 # { $command }: composer-terminal-pick-command, in the monospaced font.
 composer-terminal-pick = 一覧からこのセッションのフォルダー（{ $folder }）の名前を選び、{ $command } で開いてください（Ctrl+] で抜けます）。
 composer-terminal-pick-command = gasho-daemon attach <名前>

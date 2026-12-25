@@ -68,9 +68,6 @@ home-session-tokens-without = الرموز (tokens) التي استخدمتها 
 # What a waiting session waits for, where there is little room, and in words.
 home-needs-permission = طلب إذن
 home-needs-answer = بانتظار الإجابة
-home-waits-for-answer = بانتظار إجابتك عن سؤال
-home-waits-for-plan = بانتظار موافقتك على الخطة
-home-waits = بانتظارك
 
 ## The notifications
 
@@ -91,7 +88,7 @@ home-tokens-output = الإخراج
 home-tokens-cache-write = الكتابة في الذاكرة المؤقتة
 home-tokens-cache-read = القراءة من الذاكرة المؤقتة
 home-tokens-cache-read-note = القراءة من الذاكرة المؤقتة هي ما تُعاد قراءته في كل مرة من المحادثة حتى تلك اللحظة.
-home-heatmap = الخريطة الحرارية للرموز
+home-heatmap = استخدام الرموز (tokens)
 home-heatmap-loading = جارٍ التحميل…
 home-heatmap-none = لم تُستخدم أي رموز بعد. عندما تستخدمها جلسة بدأت من Gasho، تظهر هنا كمية كل يوم.
 home-heatmap-outdated = لا يوجد gasho-daemon يرسل عدد الرموز لكل يوم. حدّث gasho-daemon ليظهر العدد هنا.

@@ -8,22 +8,16 @@
 
 composer-model-default-on = افتراضي ({ $model })
 composer-model-default-note = نموذج Claude Code الافتراضي (الموصى به)
-# { $ago }: how long ago, such as 3 hours ago.
-composer-model-default-note-checked = نموذج Claude Code الافتراضي (الموصى به) (تم التحقق { $ago })
 composer-model-opus-note = للأعمال المعقدة والمهام اليومية
 composer-model-fable-note = لأصعب المشكلات
 composer-model-sonnet-note = كفء في المهام البسيطة
 composer-model-haiku-note = أسرع الإجابات عن الأسئلة القصيرة
 composer-model-now = النموذج الحالي
-composer-model-now-note = النموذج الذي تستخدمه هذه الجلسة الآن
 composer-model-api-note = نموذج اتصال API (لا يمكن تبديله)
 
 ## Other models, the effort level and the tools, over their buttons (src/ui/pickers.rs)
 
 composer-model-others = نماذج أخرى
-# A badge on what the session uses now, and on a tool it has on.
-composer-now = الآن
-composer-tool-on-now = مفعّل الآن
 composer-switches-on-send = يتم التبديل عند الإرسال
 # { $names }: the model and the effort level picked, or one of them.
 composer-switches-on-send-to = يتم التبديل إلى { $names } عند الإرسال
@@ -35,8 +29,6 @@ composer-effort-max = يفكّر بأقصى قدر من التأنّي
 composer-effort-and-ultracode = { "\u200F" }Effort وUltracode
 composer-tools-heading = الأدوات
 composer-tools-both = { "\u200F" }Ultracode وFast
-composer-ultracode-note = يستخدم عدة وكلاء في كل مهمة (في هذه الجلسة فقط)
-composer-fast-note = يسرّع الإخراج (في هذه الجلسة فقط، ويستهلك رصيد الاستخدام)
 
 ## The message box
 
@@ -62,8 +54,7 @@ composer-hint-send = { $keys } للإرسال
 composer-hint-run = { $keys } لتشغيل أمر shell
 composer-hint-break = { $keys } لسطر جديد
 composer-hint-not-started-here = لم تبدأ هذه الجلسة من Gasho، ولذلك لا يمكن الإرسال إليها
-composer-not-sent = تعذّر الإرسال. أُعيد ما كتبته إلى مربع الرسالة.
-composer-too-long = رسالتك طويلة جدًا
+composer-too-long = رسالتك طويلة جدًا. الحد الأقصى هو 20,000 حرف.
 composer-waiting-to-send = { $count ->
     [one] رسالة واحدة بانتظار الإرسال. ستُرسل عند انتهاء العمل.
     [two] رسالتان بانتظار الإرسال. ستُرسلان بالترتيب عند انتهاء العمل.
@@ -71,12 +62,11 @@ composer-waiting-to-send = { $count ->
     [many] { $count } رسالة بانتظار الإرسال. ستُرسل بالترتيب عند انتهاء العمل.
    *[other] { $count } رسالة بانتظار الإرسال. ستُرسل بالترتيب عند انتهاء العمل.
 }
-composer-question-not-arrived = لم يصل هذا السؤال إلى Gasho، فأجب عنه في الطرفية أو في التطبيق الرسمي. (يحدث ذلك عند إعادة تشغيل gasho-daemon أو انتهاء مهلة السؤال قبل الإجابة، أو إذا كانت الجلسة قد بدأت قبل التحديث.)
-composer-waiting-elsewhere = بانتظارك. أجب في الطرفية أو في التطبيق الرسمي.
-# After a note that a message may not have been sent: two buttons.
+composer-waiting-elsewhere = لا يمكن الإجابة عن هذا الطلب من Gasho. أجب عنه في الطرفية أو في التطبيق الرسمي.
+composer-unsent = انقطع الاتصال، وربما لم يصل توجيهك الأخير.
+# After it, the button that does so.
 composer-unsent-put-back = إعادة إلى مربع الرسالة
 composer-unsent-put-back-of = إعادة إلى مربع الرسالة (المتبقي: { $count })
-composer-unsent-dismiss = إغلاق
 
 ## Attachments (src/attachment.rs)
 
@@ -125,6 +115,7 @@ composer-waiting-until-done = سيُرسل عند انتهاء العمل
 # { $turn }: the number of the turn it will begin.
 composer-waiting-until-done-turn = سيُرسل عند انتهاء العمل · سيصبح الجولة { $turn }
 composer-waiting-for-step = سيصل بعد الخطوة الحالية · لا يمكن إلغاؤه
+composer-waiting-until-step = سيصل بعد انتهاء الخطوة الحالية
 composer-waiting-for-answer = سيصل عندما تجيب عن الطلب
 composer-waiting-to-join = سينضم إلى عمل التوجيه الذي قبله
 
@@ -135,6 +126,7 @@ composer-schedule = جدولة رسالة
 # { $date }: a month and a day (time-month-day). This is the { $time } of the texts below.
 composer-schedule-at = { $date }، الساعة { "\u2066" }{ $hour }:{ $minute }{ "\u2069" }
 composer-schedule-sends = تُرسل في { $time }
+composer-schedule-sends-note = تُرسل في { $time }، حتى إذا كان Gasho مغلقًا.
 composer-schedule-failed = تعذّر إرسال الرسالة المجدولة في { $time }
 composer-schedule-change = تغيير
 composer-schedule-cancel = إلغاء
@@ -148,7 +140,6 @@ composer-schedule-not-canceled = تعذّر الإلغاء.
 # The dialog that picks the time.
 composer-schedule-heading = جدولة رسالة
 composer-schedule-edit-heading = تغيير وقت الإرسال
-composer-schedule-note = يرسلها gasho-daemon إلى هذه الجلسة في الوقت الذي تختاره، حتى إن كان Gasho مغلقًا.
 composer-schedule-time = الوقت
 composer-schedule-pick-later = لا يمكن اختيار وقت مضى.
 composer-schedule-confirm = تأكيد

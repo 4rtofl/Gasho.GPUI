@@ -65,6 +65,7 @@ pub(super) fn render(d: &RepoUnregister, focus: &DialogFocus, cx: &Context<Root>
             div()
                 .mt_2()
                 .flex()
+                .debug_selector(|| "confirm-says".into())
                 .flex_col()
                 .gap(px(6.))
                 .tw_text_sm()

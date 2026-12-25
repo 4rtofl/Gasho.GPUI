@@ -40,7 +40,7 @@ reactions-not-found = ה-Reaction הזה לא נמצא. הוא נמחק, או ש
 reactions-chat-preparing = מכין את השיחה…
 reactions-chat-failed = הכנת השיחה נכשלה.
 reactions-offline = { $server } לא מחובר. אחרי שהחיבור יחזור, אפשר יהיה להמשיך את השיחה.
-reactions-intro-draft = בשיחה הזאת קובעים מה לעשות ומתי. למשל, אפשר לכתוב "כשסקירה מבקשת שינויים ב-PR של 4rtofl/Gasho.Epic, להריץ { "\u2066/auto-review-triage\u2069" } ב-worktree שלו".
+reactions-intro-draft = בשיחה הזאת קובעים מה לעשות ומתי. למשל, אפשר לכתוב "כש-PR מקבל סקירה, לתקן ב-worktree שלו את מה שהיא מציינת".
 reactions-intro = בשיחה הזאת אפשר לשנות את האירוע, את התנאים ואת ההנחיה, או להשהות. התוצאה של כל ריצה מתפרסמת כאן.
 reactions-pause = השהיה
 reactions-resume = המשך
@@ -55,8 +55,7 @@ reactions-delete-note = גם השיחה תימחק.
 
 ## Its dialog
 
-reactions-new-note = כאן בוחרים את האימוג׳י והשם שיופיעו בסרגל הצד וברשימה. אחרי היצירה קובעים בשיחה מה לעשות ומתי.
-reactions-edit-note = כאן משנים את האימוג׳י והשם שמופיעים בסרגל הצד וברשימה.
+reactions-new-note = אחרי היצירה קובעים בשיחה מה לעשות ומתי.
 reactions-emoji = האימוג׳י של הסמל
 reactions-no-emoji = ללא אימוג׳י (ראשי התיבות של השם)
 reactions-create = יצירה

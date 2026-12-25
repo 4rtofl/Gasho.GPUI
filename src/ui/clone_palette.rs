@@ -16,6 +16,7 @@
 
 use crate::ui::theme::rgb;
 use crate::ui::theme::{NEUTRAL_600, NEUTRAL_700};
+use crate::ui::touch::ScrollsDown as _;
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::time::Duration;
@@ -1439,7 +1440,7 @@ pub(super) fn render(
         // In a low window it shrinks, and what is under it stays (`min-h-0 shrink`).
         .h(px(LIST_HEIGHT))
         .min_h_0()
-        .overflow_y_scroll()
+        .scroll_down()
         .track_scroll(&d.scroll)
         .border_t_1()
         .border_color(border())
@@ -1535,9 +1536,13 @@ pub(super) fn render(
                 .shadow(TwShadow::Xl2.layers()),
             card,
         ));
-    deferred(enter::backdrop("clone-palette-backdrop", overlay, rgba(BACKDROP)))
-        .with_priority(MODAL_PRIORITY)
-        .into_any_element()
+    deferred(enter::backdrop(
+        "clone-palette-backdrop",
+        super::touch::to_edges(overlay, px(0.)),
+        rgba(BACKDROP),
+    ))
+    .with_priority(MODAL_PRIORITY)
+    .into_any_element()
 }
 
 /// A repository or folder picked, at the left of the box, `title` the whole of it: its ×, while there is one, goes back

@@ -58,9 +58,6 @@ home-session-tokens-without = הטוקנים שהסשן הזה השתמש בהם
 # What a waiting session waits for, where there is little room, and in words.
 home-needs-permission = בקשת הרשאה
 home-needs-answer = ממתין לתשובה
-home-waits-for-answer = ממתין לתשובה שלך לשאלה
-home-waits-for-plan = ממתין לאישור שלך לתוכנית
-home-waits = ממתין לך
 
 ## The notifications
 
@@ -81,7 +78,7 @@ home-tokens-output = פלט
 home-tokens-cache-write = כתיבה למטמון
 home-tokens-cache-read = קריאה מהמטמון
 home-tokens-cache-read-note = הקריאה מהמטמון היא השיחה עד כה, שנקראת מחדש בכל פעם.
-home-heatmap = מפת חום של טוקנים
+home-heatmap = שימוש בטוקנים
 home-heatmap-loading = טוען…
 home-heatmap-none = עדיין לא נעשה שימוש בטוקנים. כשסשן שהותחל מ-Gasho ישתמש בהם, הכמות של כל יום תופיע כאן.
 home-heatmap-outdated = אין gasho-daemon ששולח את מספר הטוקנים לפי ימים. אחרי עדכון של gasho-daemon הם יופיעו כאן.

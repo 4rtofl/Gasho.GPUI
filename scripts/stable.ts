@@ -170,7 +170,7 @@ export async function planCut(canary: string, options: StableOptions = {}): Prom
   // At most STEP - 1 of them were released, and what to do comes first, should GitHub cut the warning short.
   const fixes = last ? subjectsOf(root, `${TAG_PREFIX}${canaryOf(from)}..refs/tags/${last}`) : [];
   if (fixes.length > 0) {
-    warn(`今の Stable ${from} で出した次の直しは、${TAG_PREFIX}${canary} に入っていないかもしれません。入っていない直しは、${version} から消えます。1 つずつ、入っているかを確かめてください（README.md「切り出す」）\n${fixes.map((s) => `- ${s}`).join("\n")}`);
+    warn(`今の Stable ${from} で出した次の直しは、${TAG_PREFIX}${canary} に入っていないかもしれません。入っていない直しは、${version} から消えます。1 つずつ、入っているかを確かめてください（docs/release.md「切り出す」）\n${fixes.map((s) => `- ${s}`).join("\n")}`);
   }
   const why = `Gasho Canary ${canary} から切り出し`;
   const notes = last ? `Gasho ${from} → ${version}（${why}）\n${changes(root, `${TAG_PREFIX}${canaryOf(from)}..${commit}`)}` : `Gasho ${version}（${why}）\n`;

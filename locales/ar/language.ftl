@@ -7,7 +7,7 @@
 ## The card in 設定 › 表示
 
 language = اللغة
-language-description = لغة شاشات Gasho. أما ما يُكتب في المحادثات فيبقى كما هو.
+language-description = لغة شاشات Gasho. أما ما يُكتب في المحادثات فيبقى كما هو. هذا الإعداد لهذا الجهاز فقط.
 language-search = البحث عن لغة
 language-none-found = لم يُعثر على لغات
 language-of-os = مطابقة إعداد النظام

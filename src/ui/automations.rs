@@ -10,6 +10,7 @@
 use crate::ui::theme::rgb;
 use crate::ui::theme::{NEUTRAL_100, NEUTRAL_200};
 use crate::ui::theme::{Tint, alpha};
+use crate::ui::touch::ScrollsDown as _;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -453,7 +454,7 @@ pub(super) fn render(
         .size_full()
         .flex_1()
         .min_w_0()
-        .overflow_y_scroll()
+        .scroll_down()
         .child(content)
         .scrollbars()
 }
@@ -908,7 +909,7 @@ fn table(
                 div()
                     .id("automation-runs-scroll")
                     .max_h(px(TABLE_HIGH - 44.))
-                    .overflow_y_scroll()
+                    .scroll_down()
                     .track_scroll(&page.table_scroll)
                     .child(div().flex().flex_col().children(body).children(empty)),
             )

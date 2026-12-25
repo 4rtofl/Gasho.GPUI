@@ -50,7 +50,9 @@ chat-keep-session = حفظ الجلسة في القائمة
 
 # { $server }: a working server's name.
 chat-server-outdated = لا يستطيع gasho-daemon على { $server } بدء الدردشات. حدّث gasho-daemon.
-chat-server-part-stopped = الجزء الخاص بـ Just Chat في الـ daemon لا يعمل على { $server }.
+chat-server-part-stopped = لا يعمل Just Chat على { $server }.
+# The button beside it, in the band over the page.
+chat-open-plugins = فتح المكوّنات الإضافية
 chat-server-cannot = لا يمكن بدء الدردشات على خادم العمل هذا.
 chat-no-server = لا يوجد خادم عمل يمكنه بدء دردشة. حدّث إلى إصدار من gasho-daemon يدعم الدردشات.
 chat-daemon-cannot = لا يستطيع gasho-daemon هذا بدء الدردشات.

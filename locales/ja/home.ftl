@@ -50,9 +50,6 @@ home-session-tokens-without = このセッションでこれまでに使った�
 # What a waiting session waits for, where there is little room, and in words.
 home-needs-permission = 権限の確認
 home-needs-answer = 回答待ち
-home-waits-for-answer = 質問への回答を待っています
-home-waits-for-plan = 計画の承認を待っています
-home-waits = 確認を待っています
 
 ## The notifications
 
@@ -73,7 +70,7 @@ home-tokens-output = 出力
 home-tokens-cache-write = キャッシュへの書き込み
 home-tokens-cache-read = キャッシュからの読み込み
 home-tokens-cache-read-note = キャッシュからの読み込みは、それまでの会話を毎回読み直した分です。
-home-heatmap = トークンのヒートマップ
+home-heatmap = トークンの使用量
 home-heatmap-loading = 読み込んでいます…
 home-heatmap-none = まだトークンの使用量はありません。Gasho から起動したセッションで使うと、ここに日ごとの量が出ます。
 home-heatmap-outdated = 日ごとのトークン数を送る gasho-daemon がありません。gasho-daemon を更新すると、ここに出ます。

@@ -55,25 +55,24 @@ app-list-unread-update = { $told } حدّث تطبيق GPUI وخادم Gasho إ�
 # In place of the list.
 app-list-unread = تعذّرت قراءة القائمة.
 
-## Over the page: a newer version of the app (src/ui/update_band.rs)
+## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
-# { $app }: Gasho or Gasho Canary. Drawn with the button app-update-start.
-app-update-available = يتوفر الإصدار { $version } من { $app }.
-app-update-start = التحديث وإعادة الفتح
-# In place of the two above, where the app can't replace itself: as it was installed by a package manager, for one.
-app-update-by-hand = يتوفر الإصدار { $version } من { $app }. لا يمكن التحديث من هنا، لذا حدّثه بالطريقة نفسها التي ثُبّت بها.
-app-update-move-app = يتوفر الإصدار { $version } من { $app }. للتحديث من هنا، انقل { "\u2066" }{ $app }.app{ "\u2069" } إلى مجلد التطبيقات ثم أعد فتحه.
+# Where the app can't replace itself: as it was installed by a package manager, for one.
+app-update-by-hand = يتوفر الإصدار { $version }. حدّث التطبيق بالطريقة نفسها التي ثُبّت بها.
+app-update-move-app = يتوفر الإصدار { $version }. للتحديث من هنا، انقل { "\u2066" }{ $app }.app{ "\u2069" } إلى مجلد التطبيقات ثم أعد فتحه.
 app-update-downloading = جارٍ تنزيل الإصدار { $version } ({ "\u2066" }{ $percent }%{ "\u2069" })
 app-update-checking = جارٍ التحقق من الإصدار { $version }…
 # Drawn with the button app-update-leave.
-app-update-ready = الإصدار { $version } جاهز. عند إعادة الفتح، تُفقد النصوص التي لم تُرسل وتغييرات الملفات التي لم تُحفظ.
+app-update-ready = الإصدار { $version } جاهز. عند إعادة الفتح، تُفقد النصوص التي لم تُرسل.
+app-update-ready-unsaved = الإصدار { $version } جاهز. عند إعادة الفتح، تُفقد النصوص التي لم تُرسل وتغييرات الملفات التي لم تُحفظ.
 app-update-leave = إعادة الفتح
 app-update-leaving = جارٍ إعادة الفتح بالإصدار { $version }…
 # { $why }: one of the errors of the app's own updates, below. Drawn with the button app-update-again.
-app-update-failed = تعذّر التحديث إلى الإصدار { $version }. يمكنك متابعة استخدام الإصدار الحالي. { $why }
+app-update-failed = تعذّر التحديث إلى الإصدار { $version }. { $why }.
 app-update-again = إعادة المحاولة
+app-update-open-release = فتح صفحة الإصدار
 # Once the app is open again. { $version }: the one that did not go through. { $this }: the one that is open.
-app-update-did-not-start = لم يبدأ الإصدار { $version } بالعمل، ولذلك أُعيد الإصدار السابق { $this }.
+app-update-did-not-start = لم يبدأ الإصدار { $version } بالعمل، ولذلك أُعيد التطبيق إلى الإصدار { $this }.
 app-update-not-put = تعذّر استبدال التطبيق بالإصدار { $version }، ولذلك أُعيد فتحه بالإصدار { $this }.
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
@@ -164,11 +163,6 @@ app-register-folder-in-menu = يمكنك إضافة هذا المجلد من «�
 
 app-send-failed = تعذّر الإرسال
 app-not-sent = تعذّر الإرسال.
-# { $why }: common-result-lost.
-app-sent-unknown-why = لا يُعرف هل تم الإرسال. { $why }
-# Over the message box, for a prompt sent as the connection was lost.
-app-sent-unknown = انقطع الاتصال بخادم Gasho، وقد لا يكون توجيهك قد أُرسل. التوجيه الذي يصل أثناء عمل Claude يظهر في المحادثة بعد انتهاء العمل. إن لم يظهر، فأعده إلى مربع الرسالة وأرسله مرة أخرى.
-app-sent-unknown-unread = انقطع الاتصال بخادم Gasho، وقد لا يكون توجيهك قد أُرسل. التوجيه الذي يصل أثناء عمل Claude يظهر في المحادثة بعد انتهاء العمل. مرّر إلى الأعلى لتحميل ما قيل أثناء انقطاع الاتصال. إن لم تجده هناك أيضًا، فأعده إلى مربع الرسالة وأرسله مرة أخرى.
 app-task-not-stopped = تعذّر الإيقاف.
 app-not-answered = تعذّر إرسال الإجابة.
 app-cancel-failed = تعذّر الإلغاء.
@@ -273,6 +267,7 @@ app-settings-not-kept = تعذّر حفظ الإعدادات. { $why }
 ## Errors of gasho-hub's answers (src/hub.rs)
 
 app-hub-unauthorized = هذا الجهاز غير مسجَّل.
+app-hub-shuts-out = لا يسمح خادم Gasho بالاتصالات من شبكة هذا الجهاز. تحقق من إعدادات الخادم (GASHO_ALLOW_NETS)، أو استخدم عنوان URL يبدأ بـ { "\u2066https://\u2069" }.
 app-hub-too-old = إصدار gasho-hub هذا قديم جدًا. إصدار البروتوكول فيه هو { $protocol }، وهذا التطبيق يعمل مع الإصدارات من { $from } إلى { $to }.
 app-hub-too-new = إصدار تطبيق GPUI هذا قديم جدًا. إصدار البروتوكول في gasho-hub هو { $protocol }، وهذا التطبيق يعمل مع الإصدارات من { $from } إلى { $to }.
 app-hub-url = يجب أن يبدأ عنوان URL بـ { "\u2066http://\u2069" } أو { "\u2066https://\u2069" }: { $url }

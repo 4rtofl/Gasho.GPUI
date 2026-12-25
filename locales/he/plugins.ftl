@@ -161,6 +161,7 @@ plugins-part-none = לתוסף הזה אין רכיב שפועל באפליקצ�
 plugins-part-newer-api = הגרסה הזאת של Gasho יכולה להריץ חלקי app עד גרסה { $api } של ה-API של התוספים (התוסף הזה דורש { $wanted }).
 plugins-part-disabled = { $name } מושבת.
 plugins-part-unavailable = לא ניתן להריץ חלקי app במחשב הזה.
+plugins-part-not-here = לא ניתן להריץ חלקי app של תוספים במסך הזה.
 plugins-part-no-wasmtime = הכנת wasmtime נכשלה: { $error }
 plugins-part-no-thread = לא ניתן ליצור את ה-thread של התוסף: { $error }
 plugins-part-no-runtime = לא ניתן להכין את סביבת ההרצה של התוסף: { $error }
@@ -184,6 +185,13 @@ plugins-view-missing = התצוגה הזאת כבר לא קיימת. יש לפת
 plugins-view-unknown-part = הגרסה הזאת של Gasho לא יכולה להציג את החלק הזה
 plugins-view-bad-tree = המבנה של עץ התצוגה שגוי.
 plugins-view-no-part = החלק של התוסף שמציג את המסך הזה לא פועל עכשיו.
+plugins-view-server-missing = שרת העבודה של המסך הזה לא נמצא.
+plugins-view-server-offline = אין חיבור ל-{ $server }, ולכן לא ניתן להציג את המסך הזה.
+# { $why }: one of the two after it, plugins-state-off and the others like it, or what failed.
+plugins-view-unusable = לא ניתן להציג את המסך הזה, כי לא ניתן להשתמש ב-{ $plugin } ב-{ $server } ({ $why }).
+plugins-view-why-old = הגרסה שפועלת שם לא יכולה להציג אותו
+plugins-view-why-not-there = לא מותקן שם
+plugins-view-too-many = יותר מדי מסכים של תוספים פתוחים. יש לסגור את האחרים.
 plugins-view-timed-out = הפעולה נמשכה זמן רב מדי, ולכן נעצרה.
 # In a view, where a session's terminal, its conversation or its row is to be. { $id }: the session's.
 plugins-view-session = סשן { $id }

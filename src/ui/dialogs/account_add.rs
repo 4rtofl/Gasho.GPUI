@@ -20,7 +20,7 @@ use super::super::accounts::unified::{Provider, provider_mark};
 use super::super::accounts::{account_name, primary_button, small_button, spaced};
 use super::super::anim::{self, HoverColors, HoverColorsExt, Slots};
 use super::super::icons::icon;
-use super::super::input::TextInput;
+use super::super::input::{Placeholder, TextInput};
 use super::super::stepper::{self, Step, StepState};
 use super::super::theme::*;
 use super::super::{ACCOUNT_CODE, API_KEY, API_MODEL, API_NAME, API_TOKENS, API_URL};
@@ -686,12 +686,20 @@ fn field(label: impl Into<SharedString>, hint: Option<SharedString>, input: impl
         .when_some(hint, |b, hint| {
             b.child(
                 div()
+                    .debug_selector(|| "account-add-key-says".into())
                     .text_size(px(11.))
                     .line_height(px(16.))
                     .text_color(alpha(MUTED_FG(), 0xcc))
                     .child(hint),
             )
         })
+}
+
+/// The field of the API's URL.
+pub(in crate::ui) fn api_url_field(cx: &mut Context<TextInput>) -> TextInput {
+    TextInput::new(false, "", Placeholder::Text("accounts-api-url"), cx)
+        .form()
+        .mono()
 }
 
 /// Whether 「登録する」 can be pressed: the name, the URL, the model and the key are written.
@@ -744,11 +752,7 @@ fn render_api(
         .flex_col()
         .gap_3()
         .child(field(i18n::text("common-name"), None, inputs[API_NAME].clone()))
-        .child(field(
-            "URL",
-            Some(i18n::text("accounts-api-url").into()),
-            inputs[API_URL].clone(),
-        ))
+        .child(field("URL", None, inputs[API_URL].clone()))
         .child(
             div()
                 .flex()

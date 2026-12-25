@@ -165,6 +165,7 @@ plugins-part-none = ليس لهذا المكوّن الإضافي component يع
 plugins-part-newer-api = يمكن لـ Gasho هذا تشغيل أجزاء app حتى الإصدار { $api } من واجهة API للمكوّنات الإضافية (يتطلب هذا المكوّن الإضافي { $wanted }).
 plugins-part-disabled = { $name } معطّل.
 plugins-part-unavailable = لا يمكن تشغيل أجزاء app على هذا الجهاز.
+plugins-part-not-here = لا يمكن تشغيل أجزاء app من المكوّنات الإضافية في هذه الشاشة.
 plugins-part-no-wasmtime = تعذّر تجهيز wasmtime: { $error }
 plugins-part-no-thread = لا يمكن بدء مؤشر ترابط المكوّن الإضافي: { $error }
 plugins-part-no-runtime = لا يمكن تجهيز بيئة تشغيل المكوّن الإضافي: { $error }
@@ -188,6 +189,13 @@ plugins-view-missing = لم يعد هذا العرض موجودًا. أعد فت
 plugins-view-unknown-part = لا يمكن لهذا الإصدار من Gasho عرض هذا الجزء
 plugins-view-bad-tree = بنية شجرة العرض غير صحيحة.
 plugins-view-no-part = جزء المكوّن الإضافي الذي يعرض هذه الشاشة لا يعمل الآن.
+plugins-view-server-missing = تعذّر العثور على خادم العمل الخاص بهذه الشاشة.
+plugins-view-server-offline = لا يوجد اتصال بـ { $server }، ولذلك لا يمكن عرض هذه الشاشة.
+# { $why }: one of the two after it, plugins-state-off and the others like it, or what failed.
+plugins-view-unusable = لا يمكن عرض هذه الشاشة لأن { $plugin } غير متاح على { $server } ({ $why }).
+plugins-view-why-old = الإصدار الذي يعمل هناك لا يمكنه عرضها
+plugins-view-why-not-there = غير مثبّت هناك
+plugins-view-too-many = عدد شاشات المكوّنات الإضافية المفتوحة كبير جدًا. أغلق الشاشات الأخرى.
 plugins-view-timed-out = استغرق الأمر وقتًا أطول من اللازم، ولذلك أُوقف.
 # In a view, where a session's terminal, its conversation or its row is to be. { $id }: the session's.
 plugins-view-session = الجلسة { $id }

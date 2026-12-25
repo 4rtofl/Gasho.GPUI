@@ -86,7 +86,7 @@ dialogs-repo-unregister-failed = تعذّرت إزالة المستودع.
 
 ## Naming a worktree, and several at once
 
-dialogs-worktree-name-note = يعرض الشريط الجانبي هذا الاسم بدلًا من اسم الفرع، على كل الأجهزة. امسح الاسم للعودة إلى اسم الفرع.
+dialogs-worktree-name-note = امسح الاسم للعودة إلى اسم الفرع.
 dialogs-worktree-name-clear = مسح الاسم
 dialogs-worktree-names-title = { $count ->
     [one] إعادة تسمية worktree واحد

@@ -11,8 +11,6 @@ settings-title = الإعدادات
 settings-none-found = لا توجد إعدادات مطابقة.
 # Over the agents, each with the model and Effort its new sessions start with.
 settings-agents-heading = الإعدادات الافتراضية للجلسات الجديدة
-# Beside a heading: the settings under it are kept on the Gasho server.
-settings-every-device = موحّد على كل الأجهزة
 
 ## 一般
 
@@ -24,7 +22,7 @@ settings-general-value-off = الإرسال عبر Ctrl+Enter: معطّل
 settings-general-words = الإرسال عبر Ctrl+Enter إرسال سطر جديد فاصل أسطر Return
 
 settings-ctrl-enter-send = الإرسال عبر Ctrl+Enter
-settings-ctrl-enter-send-description = عند التفعيل، يبدأ Enter سطرًا جديدًا في مربع الرسالة، ويكون الإرسال عبر Ctrl+Enter (أو { "\u2066⌘+Enter\u2069" } على macOS). وعند التعطيل، يكون الإرسال عبر Enter، ويبدأ Shift+Enter سطرًا جديدًا.
+settings-ctrl-enter-send-description = عند التفعيل، يبدأ Enter سطرًا جديدًا في مربع الرسالة، ويكون الإرسال عبر Ctrl+Enter (أو { "\u2066⌘+Enter\u2069" } على macOS). وعند التعطيل، يكون الإرسال عبر Enter، ويبدأ Shift+Enter سطرًا جديدًا. هذا الإعداد لهذا الجهاز فقط.
 settings-ctrl-enter-send-not-saved = تعذّر حفظ طريقة الإرسال. { $error }
 
 ## 表示
@@ -34,11 +32,20 @@ settings-display = العرض
 settings-display-value = نص المحادثة { $size } بكسل
 # What 「設定を探す」 finds 「表示」 by, never shown.
 settings-display-words = نص المحادثة حجم النص الخط عيّنة استعادة الإعداد الافتراضي
-# Beside a heading: the settings under it are kept on this device.
-settings-this-device = هذا الجهاز فقط
+
+settings-theme = السمة
+settings-theme-description = ألوان الشاشة بأكملها. إلى أن تختار سمة، تُستخدم ألوان المكوّن الإضافي للسمات المفعّل لديك. هذا الإعداد لهذا الجهاز فقط.
+# Gasho's own theme. The others go by their names, the same in every language.
+settings-theme-gasho = { "\u200F" }Gasho (الافتراضية)
+settings-theme-not-saved = تعذّر حفظ السمة. { $error }
+# On the card of a theme plugin, on the plugins screen.
+settings-theme-plugin-note = يمكنك اختيار السمة في الإعدادات، ضمن «العرض».
+# What 「設定を探す」 finds 「表示」 by where it has 「テーマ」, besides the themes' names, never shown.
+settings-theme-words = السمة سمة نظام الألوان ألوان
 
 settings-text-size = حجم نص المحادثة
-settings-text-size-description = نص المحادثة في شاشة الجلسة. أما مربع الرسالة فلا يتغير.
+# In the bubble of the 「i」 beside the title, as the other cards' descriptions are; last, where the setting is kept.
+settings-text-size-description = نص المحادثة في شاشة الجلسة. أما مربع الرسالة فلا يتغير. هذا الإعداد لهذا الجهاز فقط.
 # Right after the size, such as 14px.
 settings-text-size-standard = { " " }(افتراضي)
 settings-text-size-reset = استعادة الإعداد الافتراضي
@@ -52,6 +59,11 @@ settings-sample-request = أحيانًا لا يمكن الضغط على زر ت
 settings-sample-cause = كان السبب هو الشرط الذي يعطّل الزر. فعند وجود **مسافات** قبل عنوان البريد الإلكتروني أو بعده، كان العنوان يُعدّ غير صالح.
 settings-sample-trimmed = أصبحت المسافات قبل العنوان وبعده تُزال قبل التحقق
 settings-sample-tested = أُضيف اختبار لـ `LoginForm`
+
+## The 「i」 beside a title (src/ui/info_tip.rs), of the other screens too
+
+# What it is read out as.
+settings-about = حول { $title }
 
 ## 通知
 
@@ -69,14 +81,14 @@ settings-notifications-off = معطّلة
 settings-notifications-words = جرس إشعارات سطح المكتب الإشعارات على هذا الجهاز الإشعارات في الرئيسية تم بانتظارك جاهز للإدخال خطأ
 
 settings-notify = الإشعارات على هذا الجهاز
-settings-notify-description = أثناء عمل Gasho، تعرض إشعارات النظام اسم الجلسة ونوع الإشعار فقط، ولا تعرض محتوى المحادثة أبدًا. ولا تصل إشعارات إلى هذا الجهاز ما دام Gasho في المقدمة.
+settings-notify-description = أثناء عمل Gasho، تعرض إشعارات النظام اسم الجلسة ونوع الإشعار فقط، ولا تعرض محتوى المحادثة أبدًا. ولا تصل إشعارات إلى هذا الجهاز ما دام Gasho في المقدمة. هذا الإعداد لهذا الجهاز فقط.
 settings-notify-choose = فعّل هذا الخيار لاختيار أنواع الإشعارات.
 settings-notify-not-saved = تعذّر حفظ إعدادات الإشعارات. { $error }
 # { $why }: what the OS says.
 settings-notify-not-shown = تعذّر عرض إشعار على هذا الجهاز: { $why }
 
 settings-home-notify = الإشعارات في الرئيسية
-settings-home-notify-description = الأنواع التي تظهر في قائمة الإشعارات في الرئيسية، وفي العدد بجانب «الرئيسية»، وعلى أيقونات الجرس في الشريط الجانبي وعلامات التبويب. وهي نفسها على كل الأجهزة. تبقى إشعارات الأنواع التي تعطّلها محفوظة. أما ما يصل إلى هذا الجهاز فيحدده «الإشعارات على هذا الجهاز».
+settings-home-notify-description = الأنواع التي تظهر في قائمة الإشعارات في الرئيسية، وفي العدد بجانب «الرئيسية»، وعلى أيقونات الجرس في الشريط الجانبي وعلامات التبويب. تبقى إشعارات الأنواع التي تعطّلها محفوظة. أما ما يصل إلى هذا الجهاز فيحدده «الإشعارات على هذا الجهاز». هذا الإعداد موحّد على كل الأجهزة.
 
 # The kinds of notification, and when each comes (src/notify.rs).
 settings-notify-done = تم
@@ -101,15 +113,15 @@ settings-qwen-words = الوكيل الافتراضي النموذج Effort بل
 
 settings-default-agent = تعيينه وكيلًا افتراضيًا
 # 「＋」 is the button that starts a session.
-settings-default-agent-claude = يبدأ الزر «+» جلسة Claude Code. ويتعطّل هذا الخيار عند تعيين وكيل آخر افتراضيًا.
-settings-default-agent-other = يبدأ الزر «+» جلسة { $agent }، أو جلسة Claude Code على خادم عمل لا يمكنه استخدام { $agent }. عطّل هذا الخيار للعودة إلى Claude Code.
+settings-default-agent-claude = يبدأ الزر «+» جلسة Claude Code. ويتعطّل هذا الخيار عند تعيين وكيل آخر افتراضيًا. هذا الإعداد موحّد على كل الأجهزة.
+settings-default-agent-other = يبدأ الزر «+» جلسة { $agent }، أو جلسة Claude Code على خادم عمل لا يمكنه استخدام { $agent }. عطّل هذا الخيار للعودة إلى Claude Code. هذا الإعداد موحّد على كل الأجهزة.
 
-settings-claude-model-description = نموذج جلسات Claude Code الجديدة، سواء بدأت من الشاشة أو من مكوّن إضافي أو عبر gasho-daemon session launch. بعد بدء الجلسة، يمكنك تبديل نموذجها من مربع الرسالة. لا يُستخدم هذا الإعداد عند إعادة فتح جلسة أو تفريعها.
-settings-claude-effort-description = مستوى Effort لجلسات Claude Code الجديدة. إذا لم يكن المستوى متوفرًا في النموذج، تبدأ الجلسة بأقرب مستوى متوفر فيه. لا يُستخدم هذا الإعداد عند إعادة فتح جلسة أو تفريعها.
+settings-claude-model-description = نموذج جلسات Claude Code الجديدة، سواء بدأت من الشاشة أو من مكوّن إضافي أو عبر gasho-daemon session launch. بعد بدء الجلسة، يمكنك تبديل نموذجها من مربع الرسالة. لا يُستخدم هذا الإعداد عند إعادة فتح جلسة أو تفريعها. وهو موحّد على كل الأجهزة.
+settings-claude-effort-description = مستوى Effort لجلسات Claude Code الجديدة. إذا لم يكن المستوى متوفرًا في النموذج، تبدأ الجلسة بأقرب مستوى متوفر فيه. لا يُستخدم هذا الإعداد عند إعادة فتح جلسة أو تفريعها. وهو موحّد على كل الأجهزة.
 # Of an agent whose gasho-daemon leaves out an Effort the model does not have (Codex).
-settings-agent-model-description = النموذج ومستوى Effort لجلسات { $agent } الجديدة، سواء بدأت من الشاشة أو من مكوّن إضافي أو عبر gasho-daemon session launch. إذا لم يتوفر أحدهما في { $agent } على خادم العمل، تبدأ الجلسة من دونه ويظهر ذلك على الشاشة. لا يُستخدم هذا الإعداد عند إعادة فتح جلسة أو تفريعها.
+settings-agent-model-description = النموذج ومستوى Effort لجلسات { $agent } الجديدة، سواء بدأت من الشاشة أو من مكوّن إضافي أو عبر gasho-daemon session launch. إذا لم يتوفر أحدهما في { $agent } على خادم العمل، تبدأ الجلسة من دونه ويظهر ذلك على الشاشة. لا يُستخدم هذا الإعداد عند إعادة فتح جلسة أو تفريعها. وهو موحّد على كل الأجهزة.
 # Of one whose gasho-daemon takes a near one instead (Antigravity, Qwen Code).
-settings-agent-model-description-near = النموذج ومستوى Effort لجلسات { $agent } الجديدة، سواء بدأت من الشاشة أو من مكوّن إضافي أو عبر gasho-daemon session launch. إذا لم يتوفر النموذج في { $agent } على خادم العمل، تبدأ الجلسة من دونه. وإذا لم يتوفر مستوى Effort في النموذج، يُستخدم أقرب مستوى إليه. وفي الحالتين يظهر ذلك على الشاشة. لا يُستخدم هذا الإعداد عند إعادة فتح جلسة أو تفريعها.
+settings-agent-model-description-near = النموذج ومستوى Effort لجلسات { $agent } الجديدة، سواء بدأت من الشاشة أو من مكوّن إضافي أو عبر gasho-daemon session launch. إذا لم يتوفر النموذج في { $agent } على خادم العمل، تبدأ الجلسة من دونه. وإذا لم يتوفر مستوى Effort في النموذج، يُستخدم أقرب مستوى إليه. وفي الحالتين يظهر ذلك على الشاشة. لا يُستخدم هذا الإعداد عند إعادة فتح جلسة أو تفريعها. وهو موحّد على كل الأجهزة.
 
 # Under 「既定」 among the models: what the agent itself is set to is used.
 settings-model-own = حسب إعداد { $agent } على خادم العمل
@@ -164,7 +176,7 @@ settings-sidebar-words = عناوين الـ worktrees حالاتك الخاصة
 
 # How the items show: with their names, or as tiles with their icon alone.
 settings-item-look = طريقة عرض عناصر الشريط الجانبي
-settings-item-look-description = كيفية ظهور العناصر في أعلى الشريط الجانبي، من «الرئيسية» إلى «الإعدادات».
+settings-item-look-description = كيفية ظهور العناصر في أعلى الشريط الجانبي، من «الرئيسية» إلى «الإعدادات». هذا الإعداد لهذا الجهاز فقط.
 settings-item-look-names = مع الأسماء
 # Beside 名前も出す.
 settings-item-look-standard = { " " }(افتراضي)
@@ -174,7 +186,7 @@ settings-item-look-not-saved = تعذّر حفظ طريقة عرض عناصر ا
 settings-item-look-words = طريقة عرض عناصر الشريط الجانبي مع الأسماء الأيقونات فقط مربعات
 
 settings-items = عناصر الشريط الجانبي
-settings-items-description = اسحب أو استخدم ↑↓ لإعادة الترتيب. عطّل عنصرًا أضافه مكوّن إضافي لإخفائه من الشريط الجانبي، ويبقى بإمكانك فتحه من «أدوات أخرى» فوق «الإعدادات».
+settings-items-description = اسحب أو استخدم ↑↓ لإعادة الترتيب. عطّل عنصرًا أضافه مكوّن إضافي لإخفائه من الشريط الجانبي، ويبقى بإمكانك فتحه من «أدوات أخرى» فوق «الإعدادات». هذا الإعداد موحّد على كل الأجهزة.
 settings-items-reset = استعادة الترتيب الأصلي
 settings-items-drag = اسحب لإعادة الترتيب
 # { $item }: the item's name.
@@ -196,8 +208,9 @@ settings-items-more-empty = تظهر فقط عند وجود عناصر مخفي�
 settings-items-last = في الأخير دائمًا
 
 settings-headings = عناوين الـ worktrees
-# 「手で決めた状態」 is one of the ways to group the worktrees, in the menu of their list in the sidebar.
-settings-headings-description = العناوين المستخدمة عند تجميع الـ worktrees في الشريط الجانبي حسب «حالاتك الخاصة». وهي نفسها على كل الأجهزة.
+# 「手で決めた状態」 is one of the ways to group the worktrees, in the menu of their list in the sidebar, and 「その他」
+# the last heading, of the worktrees put under none.
+settings-headings-description = العناوين المستخدمة عند تجميع الـ worktrees في الشريط الجانبي حسب «حالاتك الخاصة». لرؤيتها بهذا الترتيب، افتح القائمة ▤ في قائمة الـ worktrees بالشريط الجانبي، واختر التجميع حسب «حالاتك الخاصة». اسحب أي worktree إلى عنوان لوضعه تحته. أما الـ worktrees التي لم تضعها تحت عنوان، والتي حُذف عنوانها، فتظهر في النهاية تحت «أخرى». والعناوين وما تحتها من worktrees هي نفسها على كل الأجهزة.
 settings-headings-count = { $count ->
     [one] عنوان واحد
     [two] عنوانان
@@ -205,8 +218,6 @@ settings-headings-count = { $count ->
     [many] { $count } عنوانًا
    *[other] { $count } عنوان
 }
-# 「その他」 is the last heading, of the worktrees put under none.
-settings-headings-help = لرؤية العناوين بهذا الترتيب، افتح القائمة ▤ في قائمة الـ worktrees بالشريط الجانبي، واختر التجميع حسب «حالاتك الخاصة». اسحب أي worktree إلى عنوان لوضعه تحته. أما الـ worktrees التي لم تضعها تحت عنوان، والتي حُذف عنوانها، فتظهر في النهاية تحت «أخرى». والعناوين وما تحتها من worktrees هي نفسها على كل الأجهزة.
 settings-headings-none = لا توجد عناوين بعد. تظهر كل الـ worktrees تحت «أخرى».
 settings-headings-add = إضافة عنوان
 settings-headings-delete = حذف
@@ -220,15 +231,12 @@ settings-move-down = نقل إلى الأسفل
 settings-plugins = المكوّنات الإضافية
 # What 「設定を探す」 finds 「プラグイン」 by, besides the plugins' names and their settings', never shown.
 settings-plugins-words = إعدادات المكوّنات الإضافية
-# Under a plugin's name.
-settings-plugin-description = إعدادات المكوّن الإضافي.
 
 ## バージョン
 
 settings-versions = الإصدارات
 # What 「設定を探す」 finds 「バージョン」 by, never shown.
 settings-versions-words = الإصدارات إصدار gasho-hub gasho-daemon gasho-gpui واجهة API للمكوّنات الإضافية نسخ تحديث
-settings-versions-description = إصدارات Gasho العاملة الآن. عند الإبلاغ عن مشكلة، انسخها كلها والصقها في البلاغ.
 settings-versions-hub = خادم Gasho (gasho-hub)
 settings-versions-build = بناء التطبيق
 settings-versions-plugin-api = واجهة API للمكوّنات الإضافية

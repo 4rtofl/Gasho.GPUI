@@ -1,0 +1,73 @@
+<!--
+SPDX-FileCopyrightText: 2026 4rtofl
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
+# Gasho.GPUI の開発
+
+1 つのコミットから、正規版の **Gasho**（`cargo build`）と、trial の機能を持つ **Gasho Canary**（`cargo build --features canary`）の 2 つのアプリを組みます。名前・ID・設定の置き場が違うので、1 台の機械で同時に動かせます。分け方は [canary.md](canary.md) にあります。
+
+## 接続と設定の保存
+
+アプリを開き、Gasho サーバーの URL（gasho-hub の既定ポートは 7742）、この端末の名前、登録コードを入力します。登録コードは、接続済みの端末の「端末」画面から発行できます。
+
+アプリは gasho-hub の `/api/` と `/ws/client` に直接つなぎます。覚えた URL で gasho-hub が見つからない場合は、`/.well-known/gasho-hub` で接続先を探します。自動で切り替えるのは、同じホストの中と、`http` から `https` への変更だけです。ほかの URL へ移したときは、新しい URL で登録し直します。起動時に保存した登録を確認し、無効になっていれば登録画面に戻ります。最後に開いていた worktree とそのセッションは、次に起動したときに開き直します。その worktree が無くなっていたり、working server がつながっていなかったりするときは、ホームを開きます。ログアウト後も URL と会話の文字サイズ、サイドバーの状態（最後に開いていた worktree を含む）は残ります。
+
+設定ファイルは次の場所に保存します。環境変数 `GASHO_GPUI_CONFIG` にパスを指定すると、そのファイルを使います。
+
+- Linux は `$XDG_CONFIG_HOME/gasho/gpui.json`（未設定なら `~/.config/gasho/gpui.json`）
+- macOS は `~/Library/Application Support/gasho/gpui.json`
+- Windows は `%APPDATA%\gasho\gpui.json`
+
+Gasho Canary は、同じフォルダーの `gpui-canary.json` に保存します。初めて開いたときに `gpui-canary.json` が無ければ、Gasho の `gpui.json` を写して始めます（[canary.md](canary.md)）。
+
+## 開発
+
+Rust は `rust-toolchain.toml` の版を使います。
+
+```sh
+cargo run                                              # Gasho を開く
+cargo run --features canary                            # Gasho Canary を開く
+cargo fmt --all --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo clippy --all-targets --locked --features canary -- -D warnings
+cargo test --locked
+cargo test --locked --features canary
+```
+
+GPUI は、crates.io の `gpui` 0.3.0 に、画面の並びを左右逆にする指定を足した [4rtofl/gpui](https://github.com/4rtofl/gpui) を使います。`Cargo.toml` の `[patch.crates-io]` で commit を指します（変えた中身は、その `FORK.md`）。
+
+Linux では GPUI の build に次のライブラリーが要ります（Debian・Ubuntu の名前）。
+
+```sh
+sudo apt-get install libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig-dev libfreetype-dev
+```
+
+macOS では Xcode（Metal のシェーダーを build する）、Windows では Windows SDK が要ります。
+
+### フォント
+
+UI は、Web 版と同じ Gen Interface JP（Inter と Noto Sans JP を合わせたフォント。SIL OFL 1.1）で出します。[配布元](https://github.com/yamatoiizuka/gen-interface-jp)の v0.8.0（Web 版が使う npm の `gen-interface-jp` と同じ版）の `GenInterfaceJP-Regular.ttf`・`-Medium.ttf`・`-SemiBold.ttf` を `assets/fonts/` に置き、プログラムに埋めています（`src/ui/fonts.rs`）。使用許諾の文面は `assets/licenses/gen-interface-jp-OFL.txt` にあり、リリースのアーカイブにも入ります。
+
+等幅の欄（`MONO`）の中のかな・漢字・全角の文字も、Gen Interface JP で出します。GPUI の代わりのフォント（fallbacks）では、アプリに足したフォントを指せないためです。
+
+### アイコンと Windows の exe、macOS の Dock、Linux のタスクバー
+
+アプリのアイコンは、Web 版のホーム画面のアイコンと同じ Noto Emoji の 🙏（SIL OFL 1.1）です。元の絵 `assets/icon/icon-512.png` は Gasho.Web の `apps/web/public/icons/icon-512.png` そのままで、Windows の `assets/icon/gasho.ico` は、それを手の所で切り詰め、16・32・48・256 px で描いたものです（作り方は `assets/windows/gasho.rc` にある）。使用許諾の文面は `assets/licenses/noto-emoji-OFL.txt` にあり、リリースのアーカイブにも入ります。Gasho Canary のアイコン（`assets/icon-canary/`）は、同じ絵の色相を回した仮のものです（作り方は `REUSE.toml` にある）。`Gasho.app` と `Gasho Canary.app` のアイコン（それぞれのフォルダーの `gasho.icns`）も、同じ絵を 32〜512 px で描いて `scripts/icns.ts` でまとめたものです。
+
+Windows では、`build.rs` が `assets/windows/gasho.rc` を `embed-resource` で exe にリンクします。ID 1 のアイコン（GPUI がウィンドウとタスクバーに使う）と、エクスプローラーのプロパティの「詳細」に出る版の情報（製品名 `Gasho`、Gasho Canary では `Gasho Canary`。版は `Cargo.toml` の `gasho-gpui` のもの）が入ります。Gasho Canary のアイコンは `assets/icon-canary/gasho.ico` です。リリースのビルド（`--release`）はコンソール窓を出さない GUI のアプリになり、`cargo run` の開発時は今までどおりコンソールに出します。macOS と Linux では、`build.rs` は何もしません。
+
+macOS と Linux では、起動したときにアプリがアイコンを出します（`src/app_icon.rs`）。手の所で切り詰めた絵を、Linux 用の `assets/icon/icon-256.png` と、Apple のアイコンの余白（1024 の中に 824）に合わせて 205 px で真ん中に置いた macOS 用の `assets/icon/icon-mac-256.png` にしてあります（作り方は `REUSE.toml` の注にある）。
+
+- macOS：`NSApplication` の `setApplicationIconImage:` で、Dock とアプリの切り替えのアイコンを `icon-mac-256.png` にします。リリースの `Gasho.app` と `Gasho Canary.app` は、Finder と、起動する前の Dock でも、中の `gasho.icns` のアイコンで出ます。裸の実行ファイル（tar.gz と `cargo build` のもの）の Finder でのアイコンは標準のままです
+- Linux：窓の `app_id`（Wayland）と `WM_CLASS`（X11）は `gasho-gpui` です。シェルがそれに合う `.desktop` からアイコンを引けるよう、`$XDG_DATA_HOME`（無ければ `~/.local/share`）の `applications/gasho-gpui.desktop`（`Exec` は今の実行ファイルの場所、`Icon=gasho-gpui`、`StartupWMClass=gasho-gpui`）と `icons/hicolor/256x256/apps/gasho-gpui.png` を書きます。どちらも、無いときと中身が違うとき（実行ファイルを動かしたときなど）だけ書きます。書けなくても、アプリはそのまま動きます。`.desktop` が入ると、アプリの一覧にも Gasho が出ます。消すときは、この 2 つのファイルを消します
+
+### libc と mio を留めている理由
+
+`Cargo.lock` では、libc を 0.2.189 に、mio を 1.2.4 に留めています。
+
+- `gpui` が使う xattr 0.2 は libc の `ENOATTR` を使います。`ENOATTR` は libc 0.2.190 で消えたので、libc が 0.2.190 以上になると、Linux で build できなくなります
+- mio 1.2.5 は libc 0.2.190 以上を求めます。mio を上げると、libc も一緒に上がります
+
+`cargo update` のあとは、この 2 つが上がっていないかを確かめてください。

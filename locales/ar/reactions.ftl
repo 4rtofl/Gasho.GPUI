@@ -40,7 +40,7 @@ reactions-not-found = لم يُعثر على هذا الـ Reaction. إما أن
 reactions-chat-preparing = جارٍ تجهيز المحادثة…
 reactions-chat-failed = تعذّر تجهيز المحادثة.
 reactions-offline = { $server } غير متصل. يمكنك متابعة المحادثة بعد عودة الاتصال.
-reactions-intro-draft = حدّد في هذه المحادثة ما الذي يفعله ومتى. اكتب مثلًا «عند ورود مراجعة تطلب تغييرات على PR في 4rtofl/Gasho.Epic، شغّل { "\u2066/auto-review-triage\u2069" } في الـ worktree الخاص به.»
+reactions-intro-draft = حدّد في هذه المحادثة ما الذي يفعله ومتى. اكتب مثلًا «عند ورود مراجعة على PR، أصلح ما تشير إليه في الـ worktree الخاص به.»
 reactions-intro = في هذه المحادثة، يمكنك تغيير الحدث والشروط والتوجيه، أو الإيقاف المؤقت. وتُنشر هنا نتيجة كل تشغيل.
 reactions-pause = إيقاف مؤقت
 reactions-resume = استئناف
@@ -55,8 +55,7 @@ reactions-delete-note = تُحذف محادثته أيضًا.
 
 ## Its dialog
 
-reactions-new-note = اختر الرمز التعبيري والاسم اللذين يظهران في الشريط الجانبي والقائمة. بعد الإنشاء، حدّد في محادثته ما الذي يفعله ومتى.
-reactions-edit-note = غيّر الرمز التعبيري والاسم اللذين يظهران في الشريط الجانبي والقائمة.
+reactions-new-note = بعد الإنشاء، حدّد في محادثته ما الذي يفعله ومتى.
 reactions-emoji = الرمز التعبيري للأيقونة
 reactions-no-emoji = بلا رمز تعبيري (الأحرف الأولى من الاسم)
 reactions-create = إنشاء

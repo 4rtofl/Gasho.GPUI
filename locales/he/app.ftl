@@ -55,25 +55,24 @@ app-list-unread-update = { $told } יש לעדכן את אפליקציית GPUI 
 # In place of the list.
 app-list-unread = קריאת הרשימה נכשלה.
 
-## Over the page: a newer version of the app (src/ui/update_band.rs)
+## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
-# { $app }: Gasho or Gasho Canary. Drawn with the button app-update-start.
-app-update-available = גרסה { $version } של { $app } זמינה.
-app-update-start = עדכון ופתיחה מחדש
-# In place of the two above, where the app can't replace itself: as it was installed by a package manager, for one.
-app-update-by-hand = גרסה { $version } של { $app } זמינה. לא ניתן לעדכן מכאן, ולכן יש לעדכן באותה דרך שבה האפליקציה הותקנה.
-app-update-move-app = גרסה { $version } של { $app } זמינה. כדי לעדכן מכאן, יש להעביר את { "\u2066" }{ $app }.app{ "\u2069" } לתיקיית היישומים ולפתוח אותו מחדש.
+# Where the app can't replace itself: as it was installed by a package manager, for one.
+app-update-by-hand = גרסה { $version } זמינה. יש לעדכן באותה דרך שבה האפליקציה הותקנה.
+app-update-move-app = גרסה { $version } זמינה. כדי לעדכן מכאן, יש להעביר את { "\u2066" }{ $app }.app{ "\u2069" } לתיקיית היישומים ולפתוח אותו מחדש.
 app-update-downloading = מוריד את גרסה { $version } ({ "\u2066" }{ $percent }%{ "\u2069" })
 app-update-checking = בודק את גרסה { $version }…
 # Drawn with the button app-update-leave.
-app-update-ready = גרסה { $version } מוכנה. בפתיחה מחדש יימחקו טקסט שעדיין לא נשלח ושינויים בקבצים שלא נשמרו.
+app-update-ready = גרסה { $version } מוכנה. בפתיחה מחדש יימחק טקסט שעדיין לא נשלח.
+app-update-ready-unsaved = גרסה { $version } מוכנה. בפתיחה מחדש יימחקו טקסט שעדיין לא נשלח ושינויים בקבצים שלא נשמרו.
 app-update-leave = פתיחה מחדש
 app-update-leaving = פותח מחדש בגרסה { $version }…
 # { $why }: one of the errors of the app's own updates, below. Drawn with the button app-update-again.
-app-update-failed = העדכון לגרסה { $version } נכשל. אפשר להמשיך להשתמש בגרסה הנוכחית. { $why }
+app-update-failed = העדכון לגרסה { $version } נכשל. { $why }.
 app-update-again = ניסיון נוסף
+app-update-open-release = פתיחת דף הגרסה
 # Once the app is open again. { $version }: the one that did not go through. { $this }: the one that is open.
-app-update-did-not-start = גרסה { $version } לא נפתחה, ולכן הוחזרה הגרסה הקודמת, { $this }.
+app-update-did-not-start = גרסה { $version } לא נפתחה, ולכן הוחזרה גרסה { $this }.
 app-update-not-put = ההחלפה לגרסה { $version } נכשלה, ולכן האפליקציה נפתחה מחדש בגרסה { $this }.
 
 ## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
@@ -164,11 +163,6 @@ app-register-folder-in-menu = אפשר להוסיף את התיקייה הזאת
 
 app-send-failed = השליחה נכשלה
 app-not-sent = השליחה נכשלה.
-# { $why }: common-result-lost.
-app-sent-unknown-why = לא ידוע אם השליחה הצליחה. { $why }
-# Over the message box, for a prompt sent as the connection was lost.
-app-sent-unknown = החיבור לשרת Gasho נותק, ולכן ייתכן שההנחיה לא נשלחה. הנחיה שמגיעה בזמן ש-Claude בעבודה מופיעה בשיחה רק אחרי שהעבודה מסתיימת. אם היא לא מופיעה, יש להחזיר אותה לתיבת ההודעה ולשלוח שוב.
-app-sent-unknown-unread = החיבור לשרת Gasho נותק, ולכן ייתכן שההנחיה לא נשלחה. הנחיה שמגיעה בזמן ש-Claude בעבודה מופיעה בשיחה רק אחרי שהעבודה מסתיימת. גלילה למעלה טוענת את מה שנאמר בזמן הניתוק. אם ההנחיה לא מופיעה גם שם, יש להחזיר אותה לתיבת ההודעה ולשלוח שוב.
 app-task-not-stopped = העצירה נכשלה.
 app-not-answered = שליחת התשובה נכשלה.
 app-cancel-failed = הביטול נכשל.
@@ -267,6 +261,7 @@ app-settings-not-kept = שמירת ההגדרות נכשלה. { $why }
 ## Errors of gasho-hub's answers (src/hub.rs)
 
 app-hub-unauthorized = המכשיר הזה לא רשום.
+app-hub-shuts-out = שרת Gasho לא מאפשר חיבורים מהרשת של המכשיר הזה. יש לבדוק את הגדרות השרת (GASHO_ALLOW_NETS) או להשתמש בכתובת URL שמתחילה ב-{ "\u2066https://\u2069" }.
 app-hub-too-old = הגרסה של gasho-hub ישנה מדי. הפרוטוקול שלו הוא { $protocol }, והאפליקציה הזאת תומכת בפרוטוקולים { $from } עד { $to }.
 app-hub-too-new = הגרסה הזאת של אפליקציית GPUI ישנה מדי. הפרוטוקול של gasho-hub הוא { $protocol }, והאפליקציה הזאת תומכת בפרוטוקולים { $from } עד { $to }.
 app-hub-url = ה-URL חייב להתחיל ב-{ "\u2066http://\u2069" } או ב-{ "\u2066https://\u2069" }: { $url }

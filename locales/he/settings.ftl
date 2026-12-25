@@ -11,8 +11,6 @@ settings-title = הגדרות
 settings-none-found = לא נמצאו הגדרות תואמות.
 # Over the agents, each with the model and Effort its new sessions start with.
 settings-agents-heading = ברירות מחדל לסשנים חדשים
-# Beside a heading: the settings under it are kept on the Gasho server.
-settings-every-device = זהה בכל המכשירים
 
 ## 一般
 
@@ -24,7 +22,7 @@ settings-general-value-off = שליחה ב-Ctrl+Enter: כבוי
 settings-general-words = שליחה ב-Ctrl+Enter שורה חדשה מעבר שורה Enter Return
 
 settings-ctrl-enter-send = שליחה ב-Ctrl+Enter
-settings-ctrl-enter-send-description = כשההגדרה פועלת, Enter מתחיל שורה חדשה בתיבת ההודעה, ו-Ctrl+Enter (ב-macOS: { "\u2066⌘+Enter\u2069" }) שולח. כשהיא כבויה, Enter שולח, ו-Shift+Enter מתחיל שורה חדשה.
+settings-ctrl-enter-send-description = כשההגדרה פועלת, Enter מתחיל שורה חדשה בתיבת ההודעה, ו-Ctrl+Enter (ב-macOS: { "\u2066⌘+Enter\u2069" }) שולח. כשהיא כבויה, Enter שולח, ו-Shift+Enter מתחיל שורה חדשה. ההגדרה הזאת חלה רק במכשיר הזה.
 settings-ctrl-enter-send-not-saved = שמירת אופן השליחה נכשלה. { $error }
 
 ## 表示
@@ -34,11 +32,20 @@ settings-display = תצוגה
 settings-display-value = טקסט השיחה: { $size } פיקסלים
 # What 「設定を探す」 finds 「表示」 by, never shown.
 settings-display-words = גודל הטקסט בשיחה גופן דוגמה איפוס לברירת המחדל
-# Beside a heading: the settings under it are kept on this device.
-settings-this-device = רק במכשיר הזה
+
+settings-theme = ערכת נושא
+settings-theme-description = הצבעים של המסך כולו. עד שבוחרים ערכת נושא, הצבעים הם של תוסף ערכת הנושא המופעל. ההגדרה הזאת חלה רק במכשיר הזה.
+# Gasho's own theme. The others go by their names, the same in every language.
+settings-theme-gasho = { "\u200F" }Gasho (ברירת המחדל)
+settings-theme-not-saved = שמירת ערכת הנושא נכשלה. { $error }
+# On the card of a theme plugin, on the plugins screen.
+settings-theme-plugin-note = אפשר לבחור ערכת נושא בהגדרות, תחת "תצוגה".
+# What 「設定を探す」 finds 「表示」 by where it has 「テーマ」, besides the themes' names, never shown.
+settings-theme-words = ערכת נושא ערכת צבעים צבעים
 
 settings-text-size = גודל הטקסט בשיחה
-settings-text-size-description = הטקסט של השיחה במסך הסשן. תיבת ההודעה לא משתנה.
+# In the bubble of the 「i」 beside the title, as the other cards' descriptions are; last, where the setting is kept.
+settings-text-size-description = הטקסט של השיחה במסך הסשן. תיבת ההודעה לא משתנה. ההגדרה הזאת חלה רק במכשיר הזה.
 # Right after the size, such as 14px.
 settings-text-size-standard = { " " }(ברירת מחדל)
 settings-text-size-reset = איפוס לברירת המחדל
@@ -52,6 +59,11 @@ settings-sample-request = לפעמים אי אפשר ללחוץ על לחצן ה
 settings-sample-cause = הסיבה הייתה התנאי שמשבית את הלחצן. כתובת אימייל עם **רווחים** לפניה או אחריה נחשבה לא תקינה.
 settings-sample-trimmed = הרווחים שלפני הכתובת ואחריה מוסרים עכשיו לפני הבדיקה
 settings-sample-tested = נוספה בדיקה אחת ל-`LoginForm`
+
+## The 「i」 beside a title (src/ui/info_tip.rs), of the other screens too
+
+# What it is read out as.
+settings-about = מידע על { $title }
 
 ## 通知
 
@@ -67,14 +79,14 @@ settings-notifications-off = כבוי
 settings-notifications-words = פעמון התראות שולחן עבודה התראות במכשיר הזה התראות במסך הבית הסתיים ממתין לך מוכן לקלט שגיאה
 
 settings-notify = התראות במכשיר הזה
-settings-notify-description = כל עוד Gasho פועל, התראות המערכת מציגות רק את שם הסשן ואת סוג ההתראה, ולא את תוכן השיחה. כש-Gasho נמצא בחזית, המכשיר הזה לא מקבל התראות.
+settings-notify-description = כל עוד Gasho פועל, התראות המערכת מציגות רק את שם הסשן ואת סוג ההתראה, ולא את תוכן השיחה. כש-Gasho נמצא בחזית, המכשיר הזה לא מקבל התראות. ההגדרה הזאת חלה רק במכשיר הזה.
 settings-notify-choose = אחרי ההפעלה אפשר לבחור על מה לקבל התראות.
 settings-notify-not-saved = שמירת הגדרות ההתראות נכשלה. { $error }
 # { $why }: what the OS says.
 settings-notify-not-shown = הצגת התראה במכשיר הזה נכשלה: { $why }
 
 settings-home-notify = התראות במסך הבית
-settings-home-notify-description = הסוגים שמופיעים ברשימת ההתראות במסך הבית, במספר שליד "בית" ובפעמונים שבסרגל הצד ובכרטיסיות. זהה בכל המכשירים. התראות מסוגים כבויים עדיין נשמרות. ההגדרה "התראות במכשיר הזה" קובעת אילו התראות יגיעו למכשיר הזה.
+settings-home-notify-description = הסוגים שמופיעים ברשימת ההתראות במסך הבית, במספר שליד "בית" ובפעמונים שבסרגל הצד ובכרטיסיות. התראות מסוגים כבויים עדיין נשמרות. ההגדרה "התראות במכשיר הזה" קובעת אילו התראות יגיעו למכשיר הזה. ההגדרה זהה בכל המכשירים.
 
 # The kinds of notification, and when each comes (src/notify.rs).
 settings-notify-done = הסתיים
@@ -99,15 +111,15 @@ settings-qwen-words = סוכן ברירת המחדל מודל Effort ללא חש
 
 settings-default-agent = הגדרה כסוכן ברירת המחדל
 # 「＋」 is the button that starts a session.
-settings-default-agent-claude = הלחצן "+" מתחיל סשן של Claude Code. ההגדרה הזאת נכבית כשסוכן אחר מוגדר כברירת המחדל.
-settings-default-agent-other = הלחצן "+" מתחיל סשן של { $agent }, או של Claude Code בשרת עבודה שלא יכול להשתמש ב-{ $agent }. כיבוי ההגדרה מחזיר את Claude Code כברירת המחדל.
+settings-default-agent-claude = הלחצן "+" מתחיל סשן של Claude Code. ההגדרה הזאת נכבית כשסוכן אחר מוגדר כברירת המחדל. ההגדרה זהה בכל המכשירים.
+settings-default-agent-other = הלחצן "+" מתחיל סשן של { $agent }, או של Claude Code בשרת עבודה שלא יכול להשתמש ב-{ $agent }. כיבוי ההגדרה מחזיר את Claude Code כברירת המחדל. ההגדרה זהה בכל המכשירים.
 
-settings-claude-model-description = המודל לסשנים חדשים של Claude Code, שהותחלו מהמסך, מתוסף או באמצעות gasho-daemon session launch. אחרי שסשן מתחיל, אפשר להחליף את המודל שלו בתיבת ההודעה. לא חל על פתיחה מחדש או על פיצול של סשן.
-settings-claude-effort-description = ה-Effort לסשנים חדשים של Claude Code. אם הוא לא קיים במודל, הסשן מתחיל עם הקרוב ביותר שיש במודל. לא חל על פתיחה מחדש או על פיצול של סשן.
+settings-claude-model-description = המודל לסשנים חדשים של Claude Code, שהותחלו מהמסך, מתוסף או באמצעות gasho-daemon session launch. אחרי שסשן מתחיל, אפשר להחליף את המודל שלו בתיבת ההודעה. לא חל על פתיחה מחדש או על פיצול של סשן. ההגדרה זהה בכל המכשירים.
+settings-claude-effort-description = ה-Effort לסשנים חדשים של Claude Code. אם הוא לא קיים במודל, הסשן מתחיל עם הקרוב ביותר שיש במודל. לא חל על פתיחה מחדש או על פיצול של סשן. ההגדרה זהה בכל המכשירים.
 # Of an agent whose gasho-daemon leaves out an Effort the model does not have (Codex).
-settings-agent-model-description = המודל וה-Effort לסשנים חדשים של { $agent }, שהותחלו מהמסך, מתוסף או באמצעות gasho-daemon session launch. אם אחד מהם לא קיים ב-{ $agent } שבשרת העבודה, הסשן מתחיל בלעדיו, והדבר מצוין במסך. לא חל על פתיחה מחדש או על פיצול של סשן.
+settings-agent-model-description = המודל וה-Effort לסשנים חדשים של { $agent }, שהותחלו מהמסך, מתוסף או באמצעות gasho-daemon session launch. אם אחד מהם לא קיים ב-{ $agent } שבשרת העבודה, הסשן מתחיל בלעדיו, והדבר מצוין במסך. לא חל על פתיחה מחדש או על פיצול של סשן. ההגדרה זהה בכל המכשירים.
 # Of one whose gasho-daemon takes a near one instead (Antigravity, Qwen Code).
-settings-agent-model-description-near = המודל וה-Effort לסשנים חדשים של { $agent }, שהותחלו מהמסך, מתוסף או באמצעות gasho-daemon session launch. אם המודל לא קיים ב-{ $agent } שבשרת העבודה, הסשן מתחיל בלעדיו. אם ה-Effort לא קיים במודל, נבחר הקרוב ביותר. בשני המקרים הדבר מצוין במסך. לא חל על פתיחה מחדש או על פיצול של סשן.
+settings-agent-model-description-near = המודל וה-Effort לסשנים חדשים של { $agent }, שהותחלו מהמסך, מתוסף או באמצעות gasho-daemon session launch. אם המודל לא קיים ב-{ $agent } שבשרת העבודה, הסשן מתחיל בלעדיו. אם ה-Effort לא קיים במודל, נבחר הקרוב ביותר. בשני המקרים הדבר מצוין במסך. לא חל על פתיחה מחדש או על פיצול של סשן. ההגדרה זהה בכל המכשירים.
 
 # Under 「既定」 among the models: what the agent itself is set to is used.
 settings-model-own = לפי ההגדרה של { $agent } בשרת העבודה
@@ -158,7 +170,7 @@ settings-sidebar-words = כותרות ל-worktrees סטטוסים משלך פר�
 
 # How the items show: with their names, or as tiles with their icon alone.
 settings-item-look = תצוגת הפריטים בסרגל הצד
-settings-item-look-description = איך מוצגים הפריטים בראש סרגל הצד, מ"בית" ועד "הגדרות".
+settings-item-look-description = איך מוצגים הפריטים בראש סרגל הצד, מ"בית" ועד "הגדרות". ההגדרה הזאת חלה רק במכשיר הזה.
 settings-item-look-names = עם שמות
 # Beside 名前も出す.
 settings-item-look-standard = { " " }(ברירת מחדל)
@@ -168,7 +180,7 @@ settings-item-look-not-saved = שמירת תצוגת הפריטים בסרגל �
 settings-item-look-words = תצוגת הפריטים בסרגל הצד עם שמות סמלים בלבד אריחים
 
 settings-items = פריטים בסרגל הצד
-settings-items-description = אפשר לשנות את הסדר בגרירה או במקשי ↑↓. כיבוי של פריט שתוסף הוסיף מסתיר אותו מסרגל הצד, ואז אפשר לפתוח אותו מתוך "כלים נוספים" שמעל "הגדרות".
+settings-items-description = אפשר לשנות את הסדר בגרירה או במקשי ↑↓. כיבוי של פריט שתוסף הוסיף מסתיר אותו מסרגל הצד, ואז אפשר לפתוח אותו מתוך "כלים נוספים" שמעל "הגדרות". ההגדרה זהה בכל המכשירים.
 settings-items-reset = החזרת הסדר המקורי
 settings-items-drag = גרירה לשינוי הסדר
 # { $item }: the item's name.
@@ -188,15 +200,14 @@ settings-items-more-empty = מופיע רק כשיש פריטים מוסתרים
 settings-items-last = תמיד אחרון
 
 settings-headings = כותרות ל-worktrees
-# 「手で決めた状態」 is one of the ways to group the worktrees, in the menu of their list in the sidebar.
-settings-headings-description = הכותרות שמופיעות כשסרגל הצד מקבץ את ה-worktrees לפי "סטטוסים משלך". זהות בכל המכשירים.
+# 「手で決めた状態」 is one of the ways to group the worktrees, in the menu of their list in the sidebar, and 「その他」
+# the last heading, of the worktrees put under none.
+settings-headings-description = הכותרות שמופיעות כשסרגל הצד מקבץ את ה-worktrees לפי "סטטוסים משלך". כדי לראות אותן בסדר הזה, יש לפתוח את תפריט ▤ של רשימת ה-worktrees בסרגל הצד ולקבץ לפי "סטטוסים משלך". גרירת worktree אל כותרת מכניסה אותו תחתיה. worktrees שלא הוכנסו תחת כותרת, וכאלה שהכותרת שלהם נמחקה, מופיעים בסוף תחת "אחר". הכותרות, וה-worktrees שתחתיהן, זהים בכל המכשירים.
 settings-headings-count = { $count ->
     [one] כותרת אחת
     [two] 2 כותרות
    *[other] { $count } כותרות
 }
-# 「その他」 is the last heading, of the worktrees put under none.
-settings-headings-help = כדי לראות את הכותרות בסדר הזה, יש לפתוח את תפריט ▤ של רשימת ה-worktrees בסרגל הצד ולקבץ לפי "סטטוסים משלך". גרירת worktree אל כותרת מכניסה אותו תחתיה. worktrees שלא הוכנסו תחת כותרת, וכאלה שהכותרת שלהם נמחקה, מופיעים בסוף תחת "אחר". הכותרות, וה-worktrees שתחתיהן, זהים בכל המכשירים.
 settings-headings-none = אין עדיין כותרות. כל ה-worktrees מופיעים תחת "אחר".
 settings-headings-add = הוספת כותרת
 settings-headings-delete = מחיקה
@@ -210,15 +221,12 @@ settings-move-down = העברה למטה
 settings-plugins = תוספים
 # What 「設定を探す」 finds 「プラグイン」 by, besides the plugins' names and their settings', never shown.
 settings-plugins-words = הגדרות של תוספים
-# Under a plugin's name.
-settings-plugin-description = ההגדרות של התוסף.
 
 ## バージョン
 
 settings-versions = גרסאות
 # What 「設定を探す」 finds 「バージョン」 by, never shown.
 settings-versions-words = גרסאות גרסה gasho-hub gasho-daemon gasho-gpui ממשק API לתוספים העתקה עדכון
-settings-versions-description = הגרסאות של Gasho שפועלות עכשיו. בדיווח על תקלה, כדאי להעתיק את כולן ולהדביק אותן.
 settings-versions-hub = שרת Gasho (gasho-hub)
 settings-versions-build = ה-build של האפליקציה
 settings-versions-plugin-api = ממשק API לתוספים

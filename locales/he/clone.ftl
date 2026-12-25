@@ -7,9 +7,6 @@
 ## The form that starts a session
 
 clone-launch-title = התחלת סשן חדש
-clone-launch-note = מתחיל סשן בשרת עבודה. אפשר לכתוב לו מ-Gasho.
-# { $command }: claude --remote-control, in the font of code.
-clone-launch-note-claude = מפעיל { $command } בשרת עבודה. אפשר לכתוב לו מ-Gasho, וגם להשתמש בו מהאפליקציה הרשמית.
 clone-launch-no-server = אין שרת עבודה שיכול להתחיל סשן. נדרש שרת עבודה מחובר שיכול לפתוח מסופים לסשנים (פרטים בשורה על המסוף ב-gasho-daemon doctor).
 # Over the field that picks one.
 clone-launch-server = שרת עבודה

@@ -14,6 +14,11 @@ devices-browsers = דפדפנים
 devices-add-machine = רישום שרת עבודה
 devices-add-browser = רישום דפדפן
 devices-shown-once-connected = יוצג אחרי החיבור לשרת Gasho.
+# In the band over the page, and its button.
+devices-gone = המכשיר לא נמצא. ייתכן שהרישום שלו בוטל במסך אחר.
+# Beside the version on the card of the app itself.
+devices-this-app = האפליקציה הזאת
+devices-reload = טעינת הרשימה מחדש
 devices-no-machines = אין עדיין שרתי עבודה
 devices-no-senju = אין עדיין Senju
 
@@ -50,6 +55,8 @@ devices-checking = בודק אם יש גרסאות חדשות
 devices-update-out = גרסה { $version } זמינה
 # { $names }: "Gasho server · 2 working servers", or one of the two.
 devices-can-update = אפשר לעדכן: { $names }
+# { $app }: the app itself, by its name in Latin letters.
+devices-can-update-app = אפשר לעדכן את { $app }
 devices-update-by-command = עדכון בפקודה במחשב עצמו: { $names }
 devices-machine-count = { $count ->
     [one] שרת עבודה אחד
@@ -136,6 +143,7 @@ devices-update-machine-title = לעדכן את gasho-daemon ב-"{ $name }" לג�
 devices-revert-machine-title = להחזיר את gasho-daemon ב-"{ $name }" לגרסה { $version }?
 devices-update-hub-title = לעדכן את שרת Gasho לגרסה { $version }?
 devices-revert-hub-title = להחזיר את שרת Gasho לגרסה { $version }?
+devices-update-app-title = לעדכן את אפליקציית GPUI לגרסה { $version }?
 devices-update-all-title = { $count ->
     [one] לעדכן פריט אחד?
     [two] לעדכן 2 פריטים?
@@ -174,12 +182,10 @@ devices-requests-wait = { $count ->
     [two] 2 בקשות הרשאה ממתינות. אחרי ההפעלה מחדש לא ניתן יהיה לענות עליהן מ-Gasho, ולכן יש לענות עליהן במסוף או באפליקציה הרשמית.
    *[other] { $count } בקשות הרשאה ממתינות. אחרי ההפעלה מחדש לא ניתן יהיה לענות עליהן מ-Gasho, ולכן יש לענות עליהן במסוף או באפליקציה הרשמית.
 }
-devices-hub-switches = עובר לגרסה { $version }, שכבר מותקנת, ומפעיל מחדש את שרת Gasho.
-devices-hub-installs = מתקין את גרסה { $version }, בודק שאפשר להפעיל אותה ולפתוח את מסד הנתונים (בעותק שלו), ואז עובר אליה ומפעיל מחדש את שרת Gasho. אם זה לא יצליח, דבר לא ישתנה.
-devices-hub-drains = לפני ההפעלה מחדש, השרת ממתין לסיום הפקודות שבביצוע (שליחה לסשן, התחלת סשן, הוספת תוסף ועוד). בינתיים הוא לא מקבל פקודות חדשות, ואם הפקודות שבביצוע לא יסתיימו תוך 2 דקות, העדכון יבוטל.
-devices-hub-restart = במהלך ההפעלה מחדש (כמה שניות) לא ניתן להתחבר ל-Gasho. הסשנים ממשיכים לפעול בשרתי העבודה.
-devices-hub-goes-back = אם הגרסה החדשה לא תעלה כראוי (תיעצר תוך דקה), הגרסה הקודמת תחזור אוטומטית.
-devices-hub-reloads = דפים פתוחים ייטענו מחדש עם המסכים החדשים אחרי שהחיבור יחזור. בדף שיש בו טיוטה שלא נשלחה בתיבת ההודעה, תופיע שאלה לפני הטעינה מחדש.
+devices-hub-restart = במהלך ההפעלה מחדש (כמה שניות) לא ניתן להתחבר ל-Gasho. הסשנים ממשיכים לפעול.
+# Of the Gasho server's update, and of this app's.
+devices-goes-back = אם הגרסה החדשה לא תעלה כראוי, הגרסה הקודמת תחזור אוטומטית.
+devices-app-installs = הגרסה החדשה תורד ותיבדק, ואז האפליקציה תיפתח מחדש.
 devices-update-all-note = העדכונים מתבצעים מלמעלה למטה. הסשנים לא נעצרים. אם עוזבים את המסך הזה, השאר לא יתעדכנו.
 
 ## Why an update did not go
@@ -195,8 +201,6 @@ devices-gave-up = העדכון לגרסה { $version } לא הסתיים אחר�
 
 ## The dialogs that rename a device and take its registration back
 
-devices-rename-machine-note = משנה את השם שמופיע ברשימת המכשירים ובסרגל הצד. אותו שם מופיע בכל המכשירים.
-devices-rename-note = משנה את השם שמופיע ברשימת המכשירים. אותו שם מופיע בכל המכשירים.
 devices-unregistering = מבטל את הרישום…
 devices-unregister-this-title = לבטל את הרישום של המכשיר הזה?
 devices-unregister-this-note = זה המכשיר שנמצא עכשיו בשימוש ("{ $name }"). אחרי הביטול יופיע מסך הרישום, ולא ניתן יהיה להשתמש כאן ב-Gasho עד לרישום מחדש.

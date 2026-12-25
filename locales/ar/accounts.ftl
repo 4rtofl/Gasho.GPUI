@@ -8,8 +8,6 @@
 
 accounts-title = الحسابات
 # Under the title, on the accounts' screen.
-accounts-note = الحسابات على كل خادم عمل: Claude Code وCodex وAntigravity واتصالات API.
-accounts-note-two-agents = حسابات Claude Code وCodex على كل خادم عمل.
 accounts-no-machines = لا توجد خوادم عمل بعد.
 accounts-awaiting-machines = بانتظار قائمة خوادم العمل…
 accounts-no-agents = لم يُعثر على Claude Code ولا على Codex.
