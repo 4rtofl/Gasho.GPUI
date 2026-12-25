@@ -217,7 +217,15 @@ fn the_views_at_the_ends_leave_it_to_the_conversation_to_say_it_is_offline() {
         let (root, cx, sent) = rested(&mut app, place);
         let wire = next(&sent);
         draws(&root, &wire, lines(2), cx);
-        redraw(&root, cx);
+        // It is as high as what it shows a frame after it shows it.
+        let size = |cx: &mut VisualTestContext| {
+            for _ in 0..3 {
+                redraw(&root, cx);
+            }
+            cx.debug_bounds(shown).expect("the view is drawn").size
+        };
+        let before = size(cx);
+        assert!(written.drew("続ける"), "{place}");
         let view = view_of(&root, &wire, cx);
         let stands = |connected: bool, state: &str, cx: &mut VisualTestContext| {
             written.clear();
@@ -226,14 +234,16 @@ fn the_views_at_the_ends_leave_it_to_the_conversation_to_say_it_is_offline() {
                 plugin["daemon"] = json!({"m1": {"state": state}});
                 let machines = &mut root.live_mut().unwrap().machines;
                 machines.list[0].connected = connected;
+                machines.list[0].plugin_api = None;
                 machines.plugins = serde_json::from_value(json!([plugin])).unwrap();
                 root.plugin_views_changed(cx);
             });
-            redraw(&root, cx);
+            size(cx)
         };
-        stands(false, "offline", cx);
+        // The lines of its tree are the frame before's, laid out no more: it is as high as with them alone.
+        assert_eq!(stands(false, "offline", cx), before, "{place}");
         assert!(view.read_with(cx, |view, _| view.away), "{place}");
-        assert!(written.drew("続ける") && !written.drew(offline), "{place}");
+        assert!(!written.drew(offline), "{place}");
         let (end, note) = (
             cx.debug_bounds(shown).unwrap(),
             cx.debug_bounds("offline-note").unwrap(),
@@ -245,7 +255,7 @@ fn the_views_at_the_ends_leave_it_to_the_conversation_to_say_it_is_offline() {
         let told = std::iter::from_fn(&sent).any(|wire| wire["type"] == "plugin.view.event");
         assert!(!told, "{place}");
 
-        stands(true, "old", cx);
+        assert!(stands(true, "old", cx).height > before.height, "{place}");
         assert!(written.drew(starting), "{place}");
         assert!(cx.debug_bounds("offline-note").is_none(), "{place}");
     }
