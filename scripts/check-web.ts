@@ -264,17 +264,17 @@ const routes = (hub: WebHub) => hub.asked.map((a) => a.route);
 const count = (hub: WebHub, route: string) => routes(hub).filter((r) => r === route).length;
 const CONNECT = "GET /ws/client";
 
-/** Registers on the registration screen: its first field, the code, has the keys as it comes. Only that screen does this
- * with them. `url`: the server is changed to it. */
+/** Registers on the registration screen. The page is used by touch: no field has the keys before a finger touches it, and
+ * the server's URL is asked for from the start, empty, where none is kept. `url` is typed there. */
 async function register(page: Page, url?: string): Promise<void> {
+  // The card is in the middle, and about as high with the URL's field as with what the app says of a device it logged out.
+  // The code's fourth box.
+  await page.touchscreen.tap(width / 2 - 25, height / 2 - 102);
+  await page.waitForTimeout(300);
   await page.keyboard.type(CODE.replace("-", ""), { delay: 40 });
   await page.waitForTimeout(300);
   if (url !== undefined) {
-    // 「変更」, at the right end of the card in the middle, shows the server's URL and gives it the keys. Not by Tab: on a
-    // touch screen GPUI's page hears a keyboard's keys only while a field has them.
-    await page.touchscreen.tap(width / 2 + 155, height / 2 + 211);
-    await page.waitForTimeout(600);
-    await page.keyboard.press("Control+a");
+    await page.touchscreen.tap(width / 2, height / 2 + 62);
     await page.waitForTimeout(300);
     await page.keyboard.type(url, { delay: 10 });
     await page.waitForTimeout(300);

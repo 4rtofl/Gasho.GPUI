@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use web_time::Instant;
 
-use super::{CLOSE_UNAUTHORIZED, Event, Options, PING, SILENT, SILENT_WAIT};
+use super::{CLOSE_UNAUTHORIZED, Event, Options, PING, SILENT, SILENT_WAIT, read};
 use crate::hub::ProtocolMismatch;
 use crate::state::HubToClient;
 
@@ -201,15 +201,12 @@ impl Link {
         if ping_sent.take().is_some() {
             *heartbeat = Some(next);
         }
-        // A message of a known type in a shape this app does not read is skipped, as unknown types are.
-        let Ok(message) = serde_json::from_str::<HubToClient>(text) else {
-            return vec![];
-        };
-        if let HubToClient::Snapshot { heartbeat: on, .. } = &message {
+        let event = read(text);
+        if let Event::Message(HubToClient::Snapshot { heartbeat: on, .. }) = &event {
             *settled = true;
             *heartbeat = on.then_some(next);
         }
-        vec![Step::Tell(Event::Message(message))]
+        vec![Step::Tell(event)]
     }
 
     /// Whether the connection of `attempt` still takes what was queued for it; what is to be done first, if anything.
