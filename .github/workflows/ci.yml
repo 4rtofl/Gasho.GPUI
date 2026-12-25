@@ -65,8 +65,8 @@ jobs:
               cargo clippy --all-targets --locked --features canary -- -D warnings
           - command: test
             run: |
-              cargo test --locked --timings
-              cargo test --locked --features canary --timings
+              cargo test --locked
+              cargo test --locked --features canary
     steps:
       # The same as the release's (.github/workflows/release-build.yml, scripts/linux-build.test.ts).
       - name: Ubuntu 22.04's libraries and Rust
@@ -86,7 +86,7 @@ jobs:
         with:
           # With the system: what the runner's own Ubuntu built (aws-lc's C) is not for the container's older glibc.
           key: ${{ matrix.command }}-ubuntu-22.04
-          save-if: ${{ matrix.command == 'test' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: |
             .
             wasm-probe
@@ -109,20 +109,6 @@ jobs:
         env:
           GASHO_NATIVE_PROFILE: dev
           GASHO_NATIVE_FEATURES: canary
-      - if: matrix.command == 'test'
-        name: sizes (measuring)
-        run: |
-          readelf -p .comment target/debug/gasho-gpui
-          ls -l target/debug/gasho-gpui
-          find target/debug -type f -size +1M -links 1 -perm -u+x ! -name '*.so' -printf '%s\n' | awk '{n++;s+=$1} END {print "executables", n, s/1048576, "MB"}'
-          du -sm target
-      - if: matrix.command == 'test'
-        uses: actions/upload-artifact@v4
-        with:
-          name: timings-linux
-          path: target/cargo-timings/cargo-timing-*.html
-          retention-days: 3
-          overwrite: true
       - if: matrix.command == 'test'
         name: archive
         run: node scripts/pack.ts && node scripts/check-release.ts
@@ -179,7 +165,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: |
             .
             wasm-probe
@@ -196,66 +182,9 @@ jobs:
         shell: bash
         run: node scripts/wasm-probe.ts >>"$GITHUB_ENV"
       - name: test
-        run: cargo test --locked --timings
+        run: cargo test --locked
       - name: test (canary)
-        run: cargo test --locked --features canary --timings
-      - name: sizes (measuring)
-        shell: bash
-        run: |
-          find target/debug -type f -size +1M -name '*.exe' -printf '%s\n' | awk '{n++;s+=$1} END {print "executables", n, s/1048576, "MB"}'
-          find target/debug -type f -size +1M -name '*.pdb' -printf '%s\n' | awk '{n++;s+=$1} END {print "pdbs", n, s/1048576, "MB"}'
-          du -sm target
-      - if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: timings-windows
-          path: target/cargo-timings/cargo-timing-*.html
-          retention-days: 3
-          overwrite: true
-
-  other-lld:
-    name: windows-x64 lld
-    runs-on: windows-latest
-    env:
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only
-      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld.exe
-    steps:
-      - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: true
-          workspaces: |
-            .
-            wasm-probe
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - name: clippy
-        run: cargo clippy --all-targets --locked -- -D warnings
-      - name: clippy (canary)
-        run: cargo clippy --all-targets --locked --features canary -- -D warnings
-      # The tests' app part (wasm-probe), as on Linux: the app parts run with the code wasmtime compiles for each
-      # platform (4rtofl/Gasho.GPUI#631's completion condition 11).
-      - name: the tests' component
-        shell: bash
-        run: node scripts/wasm-probe.ts >>"$GITHUB_ENV"
-      - name: test
-        run: cargo test --locked --timings
-      - name: test (canary)
-        run: cargo test --locked --features canary --timings
-      - name: sizes (measuring)
-        shell: bash
-        run: |
-          find target/debug -type f -size +1M -name '*.exe' -printf '%s\n' | awk '{n++;s+=$1} END {print "executables", n, s/1048576, "MB"}'
-          find target/debug -type f -size +1M -name '*.pdb' -printf '%s\n' | awk '{n++;s+=$1} END {print "pdbs", n, s/1048576, "MB"}'
-          du -sm target
-      - if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: timings-windows-lld
-          path: target/cargo-timings/cargo-timing-*.html
-          retention-days: 3
-          overwrite: true
+        run: cargo test --locked --features canary
 
   # The Cloudflare Worker of gasho.4rtofl.org/gpui/ (infra/install): its tests, on Node.js 24's own test runner, need
   # no npm install.
