@@ -233,7 +233,8 @@ pub(super) fn asking_label() -> Div {
         .child("確認待ち")
 }
 
-/// How the steps go, beside the header's title: the session waits for an answer, one runs, the agent waits, or how many are done; and how many failed.
+/// How the steps go, beside the header's title: the session waits for an answer, one runs, the agent waits, or how many
+/// are done; and how many failed.
 fn header_status(activity: &Activity, layer: Option<&Slots>) -> Div {
     let key = &activity.key;
     let (done, errors) = (activity.done, activity.errors);
