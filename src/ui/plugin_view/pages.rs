@@ -633,6 +633,18 @@ impl Root {
         self.show_page_panel(from, panel, replace || beside, cx);
     }
 
+    /// The way back leads to the panel `id` beside the page open, which `from` is on: a step to go back from, whatever is
+    /// open there (gasho-web's `returnTo`).
+    pub(super) fn return_to_page_panel(
+        &mut self,
+        from: &ViewKey,
+        id: String,
+        params: BTreeMap<String, String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_page_panel(from, Some(PagePanel { id, params }), false, cx);
+    }
+
     /// The panel beside the page that `from` is on closes, as it asks.
     pub(super) fn close_page_panel_of(&mut self, from: &ViewKey, cx: &mut Context<Self>) {
         self.show_page_panel(from, None, true, cx);
