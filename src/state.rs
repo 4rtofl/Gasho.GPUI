@@ -3058,6 +3058,9 @@ pub struct Machines {
     /// [`MAX_OPERATIONS`]: as gasho-hub told them (`sentAt`) and since. Absent from an older gasho-hub, whose
     /// `operations` hold them.
     pub sent: Option<Vec<f64>>,
+    /// The machine and the id of each session whose last turn ended in an error ([`Self::stopped_by_error`]), as its
+    /// hooks tell it: kept as they come, since [`Self::events`] holds only the latest of all the sessions together.
+    failures: HashSet<(String, String)>,
     /// The working servers to send `machine.get` for: a `machine.sessions` could not be applied to them. Taken by
     /// [`Machines::take_stale`].
     stale: Vec<String>,
@@ -3193,6 +3196,43 @@ impl<'a> IntoIterator for &'a MachineList {
     }
 }
 
+/// What a hook event says of its session's last turn: that it ended in an error, or that it did not or another began.
+fn failed_turn(event: &str) -> Option<bool> {
+    match event {
+        "StopFailure" => Some(true),
+        "UserPromptSubmit" | "Stop" => Some(false),
+        _ => None,
+    }
+}
+
+/// [`Machines::failures`] of what a snapshot brings: by the latest that tells of a turn, of the events and, where the
+/// event is not among the latest any more, of the notifications gasho-hub made of them.
+fn failures(notifications: &[GashoNotification], events: &[MachineHookEvent]) -> HashSet<(String, String)> {
+    let notified = notifications.iter().filter_map(|n| {
+        let failed = match n.kind.as_str() {
+            "error" => true,
+            "done" | "permission" => false,
+            _ => return None,
+        };
+        Some((n.at, &n.machine, &n.session_id, failed))
+    });
+    let hooks = events
+        .iter()
+        .filter_map(|e| Some((e.at, &e.machine, &e.session_id, failed_turn(&e.event)?)));
+    let mut told: Vec<_> = notified.chain(hooks).collect();
+    told.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut failures = HashSet::new();
+    for (_, machine, session_id, failed) in told {
+        let session = (machine.clone(), session_id.clone());
+        if failed {
+            failures.insert(session);
+        } else {
+            failures.remove(&session);
+        }
+    }
+    failures
+}
+
 /// The most operations kept, as gasho-web keeps them.
 pub const MAX_OPERATIONS: usize = 2000;
 /// The most hook events kept, as gasho-web keeps them.
@@ -3278,6 +3318,7 @@ impl Machines {
                     operations
                 };
                 self.trim_operations();
+                self.failures = failures(&self.notifications, &events);
                 let mut events = events;
                 events.drain(..events.len().saturating_sub(MAX_EVENTS));
                 self.events = events;
@@ -3363,6 +3404,11 @@ impl Machines {
                     self.operations.push(event.clone());
                     self.trim_operations();
                 }
+                match failed_turn(&event.event) {
+                    Some(true) => _ = (self.failures).insert((event.machine.clone(), event.session_id.clone())),
+                    Some(false) => _ = (self.failures).remove(&(event.machine.clone(), event.session_id.clone())),
+                    None => {}
+                }
                 self.events.push(event);
                 let over = self.events.len().saturating_sub(MAX_EVENTS);
                 self.events.drain(..over);
@@ -3408,6 +3454,26 @@ impl Machines {
             | HubToClient::Unrecognized => return Some(message),
         }
         None
+    }
+
+    /// Whether an error stopped the session, on `machine`: it is at rest, and its last turn ended in one. gasho-daemon
+    /// tells only that it is idle.
+    pub fn stopped_by_error(&self, machine: &MachineInfo, session: &SessionInfo) -> bool {
+        machine.connected
+            && session.hibernation.as_deref() != Some("resuming")
+            && worktree::shown_status(session) == SessionStatus::Idle
+            && self.last_turn_failed(&machine.id, &session.session_id)
+    }
+
+    /// Whether the last turn of the session `session_id` of `machine` ended in an error, whatever it does now.
+    pub fn last_turn_failed(&self, machine: &str, session_id: &str) -> bool {
+        // Mostly none did.
+        !self.failures.is_empty() && (self.failures).contains(&(machine.to_owned(), session_id.to_owned()))
+    }
+
+    /// The sessions [`Self::last_turn_failed`] is true of: what is worked out of it is kept while they are the same.
+    pub fn failures(&self) -> &HashSet<(String, String)> {
+        &self.failures
     }
 
     /// The working servers a `machine.get` is to ask for, once each until its answer comes.

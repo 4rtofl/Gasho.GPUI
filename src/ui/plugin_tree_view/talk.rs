@@ -819,7 +819,13 @@ impl Drawing {
         }
         let pickers = (self.root.as_ref()).filter(|_| pickers).and_then(|root| {
             let picks = root.read(cx).plugin_picks(of);
-            pickers::pickers(machine, session, &picks, pickers::catalog_of(machine, session))
+            pickers::pickers(
+                machine,
+                session,
+                &picks,
+                self.now,
+                pickers::catalog_of(machine, session),
+            )
         });
         let talk = self.kept.talk.borrow();
         let Some((talk, input)) = talk.as_ref().and_then(|talk| Some((talk, talk.input.clone()?))) else {
@@ -896,16 +902,16 @@ impl Drawing {
             .into_any_element()
     }
 
-    /// The buttons of the model and the effort level of the message box `id`, each with its list.
+    /// The buttons of the model and the effort level of the message box `id`, each with its list, which says what that of
+    /// the app's own box does.
     fn pickers(self: &Rc<Self>, id: NodeId, pickers: &Pickers, usable: bool, cx: &App) -> Vec<AnyElement> {
         let mut buttons = Vec::new();
         if !pickers.models.is_empty() {
             let item = |choice: &model::Choice| {
-                let now = choice.now.then(|| "いま".to_owned());
-                let hint: Vec<String> = now.into_iter().chain(choice.description.clone()).collect();
                 let line = Choice::Item {
                     label: choice.name.clone(),
-                    hint: (!hint.is_empty()).then(|| hint.join("・")),
+                    hint: choice.note.clone(),
+                    default: choice.default,
                     icon: None,
                     check: None,
                     danger: false,
@@ -930,7 +936,8 @@ impl Drawing {
                 .map(|level| {
                     let line = Choice::Item {
                         label: level.name.clone(),
-                        hint: level.description.clone(),
+                        hint: None,
+                        default: false,
                         icon: None,
                         check: None,
                         danger: false,
