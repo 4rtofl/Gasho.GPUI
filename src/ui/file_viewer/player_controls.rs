@@ -27,8 +27,9 @@ const SKIP: f64 = 5.;
 
 pub(super) enum Press {
     PlayOrPause,
-    /// To this share of its length, of 1.
+    /// To this share of its length, of 1, as it is pressed or dragged there: until it is let go.
     Seek(f64),
+    LetGo,
     /// By so many seconds, back when negative.
     Skip(f64),
     /// Of 100.
@@ -140,10 +141,14 @@ pub(super) fn controls(
                             100,
                             Rc::new(move |to, window, cx| volume(Press::Volume(to), window, cx)),
                         ))
-                        .child(dragged(volume_held, move |x, bounds, window, cx| {
-                            let along = share(x - px(THUMB / 2.), bounds.left(), bounds.size.width - px(THUMB));
-                            volume_dragged(Press::Volume((along * 100.).round() as u16), window, cx);
-                        })),
+                        .child(dragged(
+                            volume_held,
+                            move |x, bounds, window, cx| {
+                                let along = share(x - px(THUMB / 2.), bounds.left(), bounds.size.width - px(THUMB));
+                                volume_dragged(Press::Volume((along * 100.).round() as u16), window, cx);
+                            },
+                            |_, _| {},
+                        )),
                 ),
         )
         .child(speeds(played.speed, stops, press, cx))
@@ -193,14 +198,15 @@ fn share(x: Pixels, left: Pixels, width: Pixels) -> f64 {
 
 /// Lies over what is pressed and dragged along, and tells `to` where the pointer is from the press on until it is let go,
 /// also outside it, and what it lies over. What else the pointer goes over meanwhile is not moved. `held` keeps, between
-/// two frames, that it is the one pressed.
-fn dragged<To: Fn(Pixels, Bounds<Pixels>, &mut Window, &mut App) + 'static>(
-    held: &Rc<Cell<bool>>,
-    to: To,
-) -> impl IntoElement + use<To> {
+/// two frames, that it is the one pressed. `let_go` is told as it is let go.
+fn dragged<To, LetGo>(held: &Rc<Cell<bool>>, to: To, let_go: LetGo) -> impl IntoElement + use<To, LetGo>
+where
+    To: Fn(Pixels, Bounds<Pixels>, &mut Window, &mut App) + 'static,
+    LetGo: Fn(&mut Window, &mut App) + 'static,
+{
     let [pressed, moved, released] = std::array::from_fn(|_| held.clone());
-    let to = Rc::new(to);
-    let pressed_to = to.clone();
+    let (to, let_go) = (Rc::new(to), Rc::new(let_go));
+    let (pressed_to, moved_let_go) = (to.clone(), let_go.clone());
     canvas(
         |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
         move |bounds, hitbox, window, _| {
@@ -220,11 +226,12 @@ fn dragged<To: Fn(Pixels, Bounds<Pixels>, &mut Window, &mut App) + 'static>(
                 } else {
                     // It was let go where the window is not told.
                     moved.set(false);
+                    moved_let_go(window, cx);
                 }
             });
-            window.on_mouse_event(move |event: &MouseUpEvent, phase, _, _| {
-                if phase.capture() && event.button == MouseButton::Left {
-                    released.set(false);
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                if phase.capture() && event.button == MouseButton::Left && released.replace(false) {
+                    let_go(window, cx);
                 }
             });
         },
@@ -237,12 +244,14 @@ fn dragged<To: Fn(Pixels, Bounds<Pixels>, &mut Window, &mut App) + 'static>(
 /// `surface`, along which what is played goes from its left end to its right one, taking it where it is pressed and
 /// dragged to. `held` keeps, between two frames, that it is the one pressed.
 pub(super) fn seeks(surface: Stateful<Div>, held: &Rc<Cell<bool>>, press: &OnPress) -> Stateful<Div> {
-    let press = press.clone();
-    surface
-        .cursor_pointer()
-        .child(dragged(held, move |x, bounds, window, cx| {
+    let (press, let_go) = (press.clone(), press.clone());
+    surface.cursor_pointer().child(dragged(
+        held,
+        move |x, bounds, window, cx| {
             press(Press::Seek(share(x, bounds.left(), bounds.size.width)), window, cx);
-        }))
+        },
+        move |window, cx| let_go(Press::LetGo, window, cx),
+    ))
 }
 
 /// What the keys do where what is played has them: Space plays and pauses it, ← and → take it back and on.

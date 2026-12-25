@@ -10,7 +10,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, Bounds, Context, FocusHandle, SharedString, Task, Window, canvas, div, fill, point, prelude::*,
@@ -32,8 +32,8 @@ pub(super) const TICK: Duration = Duration::from_millis(50);
 /// How wide a bar of the waveform is, and how far from the next.
 const BAR: f32 = 2.;
 const BAR_STEP: f32 = 3.;
-/// How many times in a row it is looked at, silent while its next part is read, before that is told.
-const WAITED: usize = 10;
+/// How long it is silent while its next part is read before that is told.
+const WAITED: Duration = Duration::from_millis(500);
 
 pub(super) struct SoundPane {
     format: &'static Format,
@@ -48,8 +48,8 @@ pub(super) struct SoundPane {
     reading: Option<Reading>,
     /// The part that was to be read as it was last looked at.
     wanted: Option<u64>,
-    /// How many times in a row it was looked at while it waited for its next part.
-    waited: usize,
+    /// Since when it has waited for its next part.
+    waits_since: Option<Instant>,
     /// Why it does not play.
     said: Option<SharedString>,
     focus: FocusHandle,
@@ -98,7 +98,7 @@ impl SoundPane {
             ticking: None,
             reading: None,
             wanted: None,
-            waited: 0,
+            waits_since: None,
             said: None,
             focus: cx.focus_handle(),
             opened: true,
@@ -124,6 +124,8 @@ impl SoundPane {
                 speed: playback.speed,
             }
         };
+        let now = cx.background_executor().now();
+        let waited = self.waits_since.is_some_and(|since| now - since >= WAITED);
         let me = cx.weak_entity();
         let press: OnPress = Rc::new(move |press, _, cx| {
             me.update(cx, |this, cx| this.press_viewed_sound(press, cx)).ok();
@@ -157,7 +159,7 @@ impl SoundPane {
                     .py_6()
                     .child(seeks(wave, &self.held, &press))
                     // In the room under the waveform, which stays as high.
-                    .when(self.waited > WAITED, |b| {
+                    .when(waited, |b| {
                         b.child(
                             div()
                                 .absolute()
@@ -217,7 +219,7 @@ fn waveform(peaks: Rc<[u8]>, played: f32) -> impl IntoElement {
 
 impl Root {
     /// Gives the keys to what plays the sound as it opens: the Viewer opened with them on what closes it, which Space
-    /// would press.
+    /// would press. They stay where the keys themselves have taken them, which is shown.
     pub(in crate::ui) fn sync_viewed_sound_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(detail) = self.detail_mut() else {
             return;
@@ -229,7 +231,7 @@ impl Root {
             && let Some(focused) = detail.viewer_stops.focused_id(window)
         {
             pane.opened = false;
-            if focused == "close" {
+            if focused == "close" && !window.last_input_was_keyboard() {
                 window.focus(&detail.viewer_stops.get("play", cx), cx);
             }
         }
@@ -246,8 +248,9 @@ impl Root {
             Press::PlayOrPause => playback.pause(),
             Press::Seek(share) => {
                 let to = share * playback.length();
-                playback.seek(to);
+                playback.drag(to);
             }
+            Press::LetGo => playback.let_go(),
             Press::Skip(by) => {
                 let to = playback.at() + by;
                 playback.seek(to);
@@ -259,7 +262,7 @@ impl Root {
         drop(playback);
         if plays {
             pane.said = None;
-            // Read at once: it is not being dragged along.
+            // Read at once: it is not being taken along by a key held down.
             pane.wanted = wanted;
             pane.output = Some(Output::open(pane.playback.clone()));
             pane.ticking = Some(cx.spawn(async move |this, cx| {
@@ -287,7 +290,8 @@ impl Root {
             let failed = playback.failed.take();
             (playback.playing, failed, playback.wanted(), playback.waits())
         };
-        pane.waited = if waits { pane.waited + 1 } else { 0 };
+        let now = cx.background_executor().now();
+        pane.waits_since = waits.then(|| pane.waits_since.unwrap_or(now));
         if let Some(why) = failed {
             pane.said = Some(why.into());
         }
@@ -295,7 +299,7 @@ impl Root {
             pane.output = None;
             pane.reading = None;
         } else if let Some(part) = wanted
-            // Dragged along, it is not read at each place it passes.
+            // Taken along by a key held down, it is not read at each place it passes.
             && pane.wanted == wanted
             && pane.reading.as_ref().is_none_or(|reading| reading.part != part)
         {
