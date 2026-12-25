@@ -46,6 +46,7 @@ use super::super::theme::*;
 use super::super::touch::{self, ScrollsDown as _};
 use super::super::{INPUT, MediaEntry, Root, Screen, decoded};
 use super::embeds::{Errand, Turnover};
+use super::ends::IN_CONVERSATION;
 use super::head::Head;
 use super::on_device::OnDevice;
 use super::opening::{Opened, node_of};
@@ -2048,14 +2049,18 @@ impl PluginView {
         }))
     }
 
-    /// Over the tree left on the screen while its part is away: why.
-    fn away_line(&self, cx: &mut Context<Self>) -> AnyElement {
-        match self.stopped.as_deref() {
+    /// Over the tree left on the screen while its part is away: why, unless what it is in says so.
+    fn away_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.away || !self.shows() {
+            return None;
+        }
+        Some(match self.stopped.as_deref() {
+            None if IN_CONVERSATION.contains(&self.open.slot.as_str()) => return None,
             None => self.waits_line(Some("wifi-off"), OFFLINE),
             Some(STARTING) => self.waits_line(None, STARTING),
             Some(OLD_DAEMON) => self.waits_line(Some("triangle-alert"), OLD_DAEMON),
             Some(why) => self.trouble_line(why, cx),
-        }
+        })
     }
 
     /// What is waited for, over a tree left on the screen: with `mark` where something is wrong.
@@ -2232,7 +2237,7 @@ impl Render for PluginView {
                 .on_mouse_down(MouseButton::Left, cx.listener(Self::press_text))
                 .on_mouse_down_out(cx.listener(Self::press_out))
                 .children(head)
-                .children((self.away && self.shows()).then(|| beside_edges(edges, div().pt_4(), self.away_line(cx))))
+                .children(self.away_line(cx).map(|why| beside_edges(edges, div().pt_4(), why)))
                 .children(drawn)
                 .children(trouble.map(|why| beside_edges(edges, div().pb_4(), why)))
                 .child(self.kept.picks.over(self.scroll.clone()))

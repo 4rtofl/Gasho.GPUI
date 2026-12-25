@@ -29,4 +29,6 @@ pub(super) use plugin_views::*;
 const NO_SESSION: &str = "この worktree にセッションはありません。タブの右の「＋」で新しいセッションを起動するか、左の履歴から過去の会話を開き直せます。";
 
 #[cfg(all(test, target_os = "linux"))]
+mod slash_command_tests;
+#[cfg(all(test, target_os = "linux"))]
 mod tests;
