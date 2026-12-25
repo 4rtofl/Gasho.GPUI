@@ -1374,13 +1374,14 @@ fn timestamp(ts: Option<&str>, clock: &Clock) -> Option<String> {
     ts.and_then(parse_iso).map(|at| clock.time_of_day(at))
 }
 
-/// The color of a turn's state ([`TurnState::color`]), and in Light a deeper one of its hue.
+/// The color of a turn's state ([`TurnState::color`]), and in Light a deeper one of its hue, which has 4.5:1 on its own
+/// wash over a row picked too.
 pub(super) fn turn_color(state: TurnState) -> Shade {
     let light = match state {
-        TurnState::Done => 0x1a7f37,
-        TurnState::Ask | TurnState::Wait | TurnState::Post => 0x0969da,
-        TurnState::Work | TurnState::Progress | TurnState::Posting => 0x9a6700,
-        TurnState::None => 0x6e6e77,
+        TurnState::Done => 0x116329,
+        TurnState::Ask | TurnState::Wait | TurnState::Post => 0x0550ae,
+        TurnState::Work | TurnState::Progress | TurnState::Posting => 0x7d4e00,
+        TurnState::None => 0x57606a,
     };
     Shade::washing(state.color(), light)
 }
