@@ -35,7 +35,11 @@ pub(in crate::ui) fn told_of_file(_: &mut Detail, _path: &str) {}
 
 pub(in crate::ui) fn close_file(_: &mut Detail) {}
 
-pub(in crate::ui) fn leave_full_screen(_: &mut Root, _: &Window, _: &mut Context<Root>) -> bool {
+pub(in crate::ui) fn leave_full_screen(_: &mut Root, _: &mut Context<Root>) -> bool {
+    false
+}
+
+pub(in crate::ui) fn takes_full_screen(_: &Root) -> bool {
     false
 }
 

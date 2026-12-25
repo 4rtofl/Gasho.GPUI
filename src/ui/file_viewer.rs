@@ -272,6 +272,11 @@ pub(super) fn close(detail: &mut Detail) {
     detail.file_viewing.open = None;
 }
 
+/// Whether what is open is a video that takes the whole screen.
+pub(super) fn takes_full_screen(detail: &Detail) -> bool {
+    matches!(&detail.file_viewing.open, Some(FileViewer { stage: Stage::Video(pane), .. }) if pane.is_full())
+}
+
 /// The videos of the conversation that could not be read, gasho-hub or the working server being away, are read again.
 pub(super) fn forget_failed_covers(detail: &mut Detail) {
     detail.file_viewing.covers.forget_failed();

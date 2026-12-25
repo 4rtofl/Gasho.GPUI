@@ -7355,7 +7355,7 @@ impl Root {
             "up" | "down" | "home" | "end" | "enter" | "space"
                 if self.reactions.more_open && !m.modified() && self.reactions_more_key(&keystroke.key, cx) => {}
             "escape" if self.modal_open() => self.close_modal(cx),
-            "escape" if viewing && trial::leave_full_screen(self, window, cx) => {}
+            "escape" if viewing && trial::leave_full_screen(self, cx) => {}
             "escape" if viewing => self.close_viewer(cx),
             _ if viewing
                 && self.field_in_focus(window, cx).is_none()

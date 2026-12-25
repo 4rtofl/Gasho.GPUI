@@ -55,8 +55,13 @@ pub(in crate::ui) fn close_file(detail: &mut Detail) {
 }
 
 /// A video of the Viewer goes back in it from the whole screen: whether it was over it.
-pub(in crate::ui) fn leave_full_screen(root: &mut Root, window: &Window, cx: &mut Context<Root>) -> bool {
-    root.leave_viewed_full_screen(window, cx)
+pub(in crate::ui) fn leave_full_screen(root: &mut Root, cx: &mut Context<Root>) -> bool {
+    root.leave_viewed_full_screen(cx)
+}
+
+/// Whether a video of the Viewer takes the whole screen, over the window's own buttons too.
+pub(in crate::ui) fn takes_full_screen(root: &Root) -> bool {
+    root.detail_ref().is_some_and(viewer::takes_full_screen)
 }
 
 /// The first pictures of the videos Claude sent (4rtofl/Gasho.Epic#1268) are read with the images it sent…

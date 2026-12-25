@@ -31,8 +31,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, AsyncApp, Context, Div, FocusHandle, Keystroke, ObjectFit, SharedString, Stateful, Task,
-    WeakEntity, Window, canvas, div, img, prelude::*, px, relative, rgba,
+    AnyElement, AnyWindowHandle, App, AsyncApp, Context, Div, FocusHandle, Keystroke, MouseMoveEvent, ObjectFit,
+    SharedString, Stateful, Task, WeakEntity, Window, canvas, div, img, prelude::*, px, relative, rgba,
 };
 
 use self::messages::Facts;
@@ -67,6 +67,11 @@ const BEHIND: f64 = 0.5;
 const SLOW: Duration = Duration::from_millis(500);
 /// How long its controls are shown over the whole screen once the mouse is still.
 const STILL: Duration = Duration::from_secs(3);
+/// How often, and how many times, it is looked at whether the window is back from the whole screen; and how many of those
+/// after it is asked to be, it is asked again: macOS takes no notice of it while it still moves the window there.
+const LOOK: Duration = Duration::from_millis(100);
+const LOOKS: usize = 50;
+const ASK_AGAIN: usize = 10;
 /// The box its first picture is made for, before the one it is shown in is laid out.
 const WITHIN: (u32, u32) = (1920, 1080);
 
@@ -112,12 +117,66 @@ pub(super) struct VideoPane {
     volume_held: Rc<Cell<bool>>,
 }
 
-/// It is shown over the whole screen.
+/// It is shown over the whole screen, until this is dropped.
 struct FullScreen {
-    /// The window was not already, and is put back as this ends.
-    turned: bool,
+    /// The window, where it was not already: it is put back.
+    window: Option<(AnyWindowHandle, AsyncApp)>,
     /// The window has been seen to be: once it is not any more, the person put it back.
     seen: Rc<Cell<bool>>,
+}
+
+thread_local! {
+    /// How many times a video took the whole screen: a window is put back no more once one takes it again.
+    static TAKEN: Cell<u64> = const { Cell::new(0) };
+}
+
+impl FullScreen {
+    fn new(window: &Window, cx: &App) -> Self {
+        TAKEN.set(TAKEN.get() + 1);
+        let turned = !window.is_fullscreen();
+        if turned {
+            window.toggle_fullscreen();
+        }
+        Self {
+            window: turned.then(|| (window.window_handle(), cx.to_async())),
+            seen: Rc::default(),
+        }
+    }
+}
+
+impl Drop for FullScreen {
+    fn drop(&mut self) {
+        let Some((window, cx)) = self.window.take() else {
+            return;
+        };
+        let (taken, mut seen) = (TAKEN.get(), self.seen.get());
+        cx.spawn(async move |cx| {
+            let mut asked = 0_usize;
+            for _ in 0..LOOKS {
+                if TAKEN.get() != taken {
+                    return;
+                }
+                let full = window.update(cx, |_, window, _| {
+                    let full = window.is_fullscreen();
+                    if full && asked.is_multiple_of(ASK_AGAIN) {
+                        window.toggle_fullscreen();
+                    }
+                    full
+                });
+                match full {
+                    Ok(true) => {
+                        seen = true;
+                        asked += 1;
+                    }
+                    // It is not yet.
+                    Ok(false) if !seen => {}
+                    _ => return,
+                }
+                cx.background_executor().timer(LOOK).await;
+            }
+        })
+        .detach();
+    }
 }
 
 /// What of it changes on the screen as it goes on.
@@ -319,7 +378,7 @@ impl VideoPane {
             at: (at * 10.) as u64,
             playing,
             slow: self.waits.is_some_and(|since| now.duration_since(since) >= SLOW),
-            still: playing && now.duration_since(self.touched) >= STILL,
+            still: playing && !self.held.get() && !self.volume_held.get() && now.duration_since(self.touched) >= STILL,
             failed: self.failed.is_some(),
             mute: self.mute.is_some(),
         };
@@ -409,24 +468,11 @@ impl VideoPane {
     }
 
     /// Has it take the whole screen, or puts it back in the Viewer.
-    fn turn_full_screen(&mut self, window: &Window) {
-        match self.full.take() {
-            Some(full) => {
-                if full.turned && window.is_fullscreen() {
-                    window.toggle_fullscreen();
-                }
-            }
-            None => {
-                let turned = !window.is_fullscreen();
-                if turned {
-                    window.toggle_fullscreen();
-                }
-                self.full = Some(FullScreen {
-                    turned,
-                    seen: Rc::default(),
-                });
-            }
-        }
+    fn turn_full_screen(&mut self, window: &Window, cx: &App) {
+        self.full = match self.full.take() {
+            Some(_) => None,
+            None => Some(FullScreen::new(window, cx)),
+        };
     }
 
     /// The keys come to its controls by `stops`.
@@ -458,6 +504,7 @@ impl VideoPane {
             .child(div().px_4().pt_2().child(seeks(progress(&played), &self.held, &press)))
             .child(controls(&played, &self.volume_held, stops, &press, cx));
         let pictures = self.pictures(slow, &press, cx);
+        let touched = || cx.listener(|this, _: &MouseMoveEvent, _, cx| this.viewed_video_touched(cx));
         let player = div()
             .id("file-viewer-player")
             .track_focus(&self.focus)
@@ -470,20 +517,25 @@ impl VideoPane {
                 .debug_selector(|| "file-viewer-full".into())
                 .relative()
                 .size_full()
-                .on_mouse_move(cx.listener(|this, _, _, cx| this.viewed_video_touched(cx)))
-                .child(pictures)
-                // Its controls lie over it, so that it stays as large as they go. Pressed, they are, and it is not.
-                .when(!still, |b| {
-                    b.child(
-                        under
-                            .absolute()
-                            .left_0()
-                            .right_0()
-                            .bottom_0()
-                            .occlude()
-                            .on_mouse_move(cx.listener(|this, _, _, cx| this.viewed_video_touched(cx)))
-                            .bg(alpha(SURFACE(), 0xe6)),
-                    )
+                .capture_key_down(cx.listener(|this, _, _, cx| this.viewed_video_touched(cx)))
+                .map(|b| {
+                    let pictures = pictures.occlude().on_mouse_move(touched());
+                    let under = under
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .occlude()
+                        .on_mouse_move(touched())
+                        .bg(alpha(SURFACE(), 0xe6));
+                    // Its controls lie over it, so that it stays as large as they go. Pressed, they are, and it is not.
+                    // They go under it, where the keys still come to them.
+                    if still {
+                        b.child(under).child(pictures)
+                    } else {
+                        b.child(pictures)
+                            .child(under.debug_selector(|| "file-viewer-full-controls".into()))
+                    }
                 })
                 .into_any_element()
         } else {
@@ -497,7 +549,7 @@ impl VideoPane {
     }
 
     /// The picture it is at, as large as there is room for it, on black: pressed, it plays and pauses.
-    fn pictures(&self, slow: bool, press: &OnPress, cx: &Context<Root>) -> impl IntoElement + use<> {
+    fn pictures(&self, slow: bool, press: &OnPress, cx: &Context<Root>) -> Stateful<Div> {
         let press = press.clone();
         let within = self.within.clone();
         let seen = self.full.as_ref().map(|full| full.seen.clone());
@@ -661,7 +713,7 @@ impl Root {
             Press::Skip(by) => pane.seek(at + by),
             Press::Volume(volume) => lock(&pane.playback).volume = volume,
             Press::Speed(speed) => lock(&pane.playback).speed = speed,
-            Press::FullScreen => pane.turn_full_screen(window),
+            Press::FullScreen => pane.turn_full_screen(window, cx),
         }
         self.go_on_with_viewed_video(cx);
         self.redraw_overlays(cx);
@@ -735,11 +787,8 @@ impl Root {
     }
 
     /// Puts the video back in the Viewer from the whole screen: whether it was over it.
-    pub(in crate::ui) fn leave_viewed_full_screen(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
-        let full = (self.viewed_video())
-            .filter(|pane| pane.is_full())
-            .map(|pane| pane.turn_full_screen(window))
-            .is_some();
+    pub(in crate::ui) fn leave_viewed_full_screen(&mut self, cx: &mut Context<Self>) -> bool {
+        let full = (self.viewed_video()).and_then(|pane| pane.full.take()).is_some();
         if full {
             self.redraw_overlays(cx);
         }
