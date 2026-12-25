@@ -261,3 +261,47 @@ fn tab_comes_to_the_switch_and_then_the_model() {
         ]
     );
 }
+
+// 完了の条件 6 of 4rtofl/Gasho.GPUI#881: the orchestrator set is picked as it is switched on, and another picked after
+// is what starts.
+#[cfg(feature = "canary")]
+#[test]
+fn switched_on_it_starts_the_orchestrator_set_unless_another_is_picked() {
+    let (url, next) = ws_hub(&["session.launch"]);
+    let mut app = TestAppContext::single();
+    let (root, cx) = form(&mut app, &url);
+    root.update(cx, |root, _| {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        let server = json!({"orchestration": {"commander": {"agent": "codex", "model": "gpt-6"}}});
+        live.machines.server = Some(serde_json::from_value(server).unwrap());
+    });
+    settle(&root, cx);
+    press(&root, cx, SWITCH);
+    let mut set = as_before();
+    set["agent"] = json!("codex");
+    set["orchestration"] = json!(true);
+    set["model"] = json!("gpt-6");
+    let (sent, id) = launched(&root, cx, &next);
+    assert_eq!(sent, set);
+    refused(&root, cx, &id);
+
+    // Another agent, with its default model.
+    root.update(cx, |root, cx| root.pick_launch_agent(ANTIGRAVITY, cx));
+    settle(&root, cx);
+    let mut other = as_before();
+    other["agent"] = json!("antigravity");
+    other["orchestration"] = json!(true);
+    let (sent, id) = launched(&root, cx, &next);
+    assert_eq!(sent, other);
+    refused(&root, cx, &id);
+
+    // Switched off and on again it is the one set, and off, the agent there was before.
+    press(&root, cx, SWITCH);
+    press(&root, cx, SWITCH);
+    press(&root, cx, SWITCH);
+    let mut off = as_before();
+    off["agent"] = json!("antigravity");
+    assert_eq!(launched(&root, cx, &next).0, off);
+}

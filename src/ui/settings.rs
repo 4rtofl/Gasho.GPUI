@@ -53,6 +53,8 @@ mod heading_tests;
 pub(super) mod item_look;
 mod items;
 mod nav;
+#[cfg(all(test, target_os = "linux"))]
+mod orchestration_tests;
 
 pub(super) use nav::Category;
 
