@@ -21,7 +21,7 @@ use gpui::{
 use super::super::anim::{GroupHoverExt, HoverColorsExt};
 use super::super::dock_panel::panel_button;
 use super::super::files_panel::{LINE_HEIGHT, TEXT_SIZE};
-use super::super::focus_ring::FocusRingExt;
+use super::super::focus_ring::{FocusRingExt, focus_visible};
 use super::super::fonts::{mono_text, sans};
 use super::super::icons::icon;
 use super::super::input::{InputEvent, TextInput};
@@ -153,6 +153,10 @@ impl JsonPane {
 
     pub(super) fn search(&self) -> &Entity<TextInput> {
         &self.search
+    }
+
+    pub(super) fn scroll(&self) -> &ScrollHandle {
+        &self.scroll
     }
 
     /// Draws `tree`, of the same file read again: what was open, searched for and in view of the one before stays so.
@@ -373,6 +377,15 @@ impl JsonPane {
             .or((!self.rows.is_empty()).then_some(0))
     }
 
+    /// The part the mouse pressed takes the keys, unless another of the tree has them: in the Viewer, its 「閉じる」 has
+    /// them from the start.
+    fn take_keys(&self, part: &'static str, window: &mut Window, cx: &mut App) {
+        let keyed = self.place.stops.focused_id(window);
+        if !keyed.is_some_and(|id| PARTS.contains(&id.as_str())) {
+            window.focus(&self.place.stops.get(part, cx), cx);
+        }
+    }
+
     /// The part of that row that has the keys.
     fn part_with_keys(&self, window: &Window, cx: &App) -> Option<&'static str> {
         [ROW, COPY_PATH, COPY_VALUE]
@@ -472,7 +485,10 @@ impl JsonPane {
                 .tooltip(self.tip(move || label.into()))
                 .child(icon(name, 14., MUTED_FG()))
                 .when(steps, |b| {
-                    b.on_click(cx.listener(move |this, _, _, cx| this.step(by, cx)))
+                    b.on_click(cx.listener(move |this, _, window, cx| {
+                        this.step(by, cx);
+                        this.take_keys(id, window, cx);
+                    }))
                 })
                 .keyed_if(
                     &self.place.stops.stop(id, cx),
@@ -524,7 +540,9 @@ impl JsonPane {
         let tree = &self.tree;
         let stops = &self.place.stops;
         let stop = current.then(|| stops.stop(ROW, cx));
-        let has_keys = current && self.part_with_keys(window, cx).is_some();
+        // Those the mouse gave it leave the end of the row to be read, and Tab still goes on to what copies it.
+        let keyed = self.part_with_keys(window, cx).filter(|_| current);
+        let by_mouse = keyed.is_some_and(|part| !focus_visible(&stops.get(part, cx), window, cx));
         let found = self.found_value() == Some(value);
         let holds = tree.holds(value);
         let open = holds && self.open[value];
@@ -602,7 +620,10 @@ impl JsonPane {
             .gap(px(GAP))
             .when(found, |b| b.bg(soft(AMBER)))
             .when(holds, |b| b.cursor_pointer())
-            .on_click(cx.listener(move |this, _, _, cx| this.press(value, cx)))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.press(value, cx);
+                this.take_keys(ROW, window, cx);
+            }))
             .hover_group(row.clone())
             .hover_now(|b| b.bg(SURFACE_RAISED()))
             // Before what copies the row, which Tab goes on to.
@@ -630,8 +651,9 @@ impl JsonPane {
                     .items_center()
                     .gap_1()
                     .bg(SURFACE_RAISED())
-                    .when(!has_keys, |b| b.invisible())
-                    .group_hover_now(row, |b| b.visible())
+                    .when(keyed.is_none(), |b| b.invisible())
+                    .when(by_mouse, |b| b.opacity(0.))
+                    .group_hover_now(row, |b| b.visible().opacity(1.))
                     // A value that no other holds has no way to it.
                     .when(tree.holders(value).next().is_some(), |b| {
                         b.child(self.render_copy(value, Part::Path, current, cx))
@@ -665,10 +687,12 @@ impl JsonPane {
             .cursor_pointer()
             .hover_now(|b| b.border_color(border_hover()))
             .child(if copied { "コピーしました" } else { label })
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, _, window, cx| {
                 // Not the row's press too, which opens it.
                 cx.stop_propagation();
+                this.current = value;
                 this.copy(value, part, cx);
+                this.take_keys(id, window, cx);
             }));
         if !current {
             return button.into_any_element();

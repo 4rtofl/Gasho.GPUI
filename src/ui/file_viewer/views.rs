@@ -24,6 +24,8 @@ pub(super) struct View {
     drawn: AnyView,
     /// The field it has.
     field: Option<Entity<TextInput>>,
+    /// What it scrolls by.
+    scroll: ScrollHandle,
 }
 
 impl View {
@@ -33,8 +35,10 @@ impl View {
     }
 
     fn tree(pane: &Entity<JsonPane>, cx: &App) -> Self {
+        let tree = pane.read(cx);
         Self {
-            field: Some(pane.read(cx).search().clone()),
+            field: Some(tree.search().clone()),
+            scroll: tree.scroll().clone(),
             drawn: pane.clone().into(),
         }
     }
@@ -46,6 +50,10 @@ impl View {
 
     pub(super) fn field(&self) -> Option<&Entity<TextInput>> {
         self.field.as_ref()
+    }
+
+    pub(super) fn scroll(&self) -> &ScrollHandle {
+        &self.scroll
     }
 }
 

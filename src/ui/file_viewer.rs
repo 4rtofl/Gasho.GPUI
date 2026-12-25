@@ -34,13 +34,13 @@ use gasho_gpui::http::block_on;
 use gasho_gpui::hub;
 use gasho_gpui::image_view::is_previewed_image;
 use gpui::{
-    AnyElement, App, Context, Entity, FontWeight, Pixels, Rgba, SharedString, Size, Task, Window, div, prelude::*, px,
-    rgba,
+    AnyElement, App, Context, Entity, FontWeight, Keystroke, Pixels, Rgba, SharedString, Size, Task, Window, div,
+    prelude::*, px, rgba,
 };
 
 use self::formats::{Contents, Format, LARGE_TEXT, MAX_TEXT, is_text_name, kind};
 use self::json_pane::Place;
-use self::text::{TextPane, draws_markdown};
+use self::text::{TextPane, draws_markdown, scroll_by};
 use self::views::{View, only_text};
 use super::anim::HoverColorsExt;
 use super::dock_panel::panel_button;
@@ -429,6 +429,20 @@ impl Root {
             Stage::Drawn(_, pane) if source => pane.as_deref_mut(),
             _ => None,
         }
+    }
+
+    /// The keys that scroll the text of a file scroll what it is drawn as too, while no part of that takes them: whether
+    /// `keystroke` was one of them.
+    pub(super) fn viewed_view_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
+        let taken = !keystroke.modifiers.modified()
+            && self
+                .detail_ref()
+                .and_then(|detail| detail.file_viewing.open.as_ref()?.stage.view(self.files.source))
+                .is_some_and(|view| scroll_by(view.scroll(), &keystroke.key));
+        if taken {
+            cx.notify();
+        }
+        taken
     }
 
     fn save_viewed_file(&mut self, cx: &mut Context<Self>) {
