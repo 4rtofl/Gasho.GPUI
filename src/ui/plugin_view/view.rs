@@ -43,7 +43,7 @@ use super::super::tab_stops::{BUTTON_KEYS, Stops, pressable, reveal};
 use super::super::theme::*;
 use super::super::touch::{self, ScrollsDown as _};
 use super::super::{INPUT, MediaEntry, Root, Screen, decoded};
-use super::embeds::Errand;
+use super::embeds::{Errand, Turnover};
 use super::head::Head;
 use super::on_device::OnDevice;
 use super::opening::{Opened, node_of};
@@ -210,6 +210,8 @@ pub(in crate::ui) struct PluginView {
     pub(super) drafts: Vec<(SessionRef, String)>,
     /// Hears its message box.
     pub(super) box_said: Option<Subscription>,
+    /// The terminals that came and went, whose keys are given on as it is drawn.
+    pub(super) turnover: Turnover,
     /// What reads its images.
     agent: hub::Agent,
     /// How many images it asked for.
@@ -302,6 +304,7 @@ impl PluginView {
             slow_waits: HashMap::new(),
             drafts: Vec::new(),
             box_said: None,
+            turnover: Turnover::default(),
             agent,
             images_asked: 0,
             copied_until: None,
@@ -757,6 +760,7 @@ impl PluginView {
         self.focus.contains_focused(window, cx)
             || self.dialog_focus.contains_focused(window, cx)
             || self.stops.focused(window)
+            || self.turnover.focused(window)
             || (self.kept.inputs.borrow().values()).any(|input| input.read(cx).focus_handle(cx).is_focused(window))
     }
 
@@ -1614,8 +1618,9 @@ impl PluginView {
         });
     }
 
-    /// Whether the field kept by `key` is there to be typed in: drawn, and not behind the dialog of a view.
-    fn may_focus(&self, key: &str, cx: &App) -> bool {
+    /// Whether the field or the terminal kept by `key` is there to be typed in: drawn, and not behind the dialog of a
+    /// view.
+    pub(super) fn may_focus(&self, key: &str, cx: &App) -> bool {
         let Some((tree, id)) = (self.tree.as_ref()).and_then(|tree| Some((tree, tree.node_of(key)?))) else {
             return false;
         };
@@ -1862,6 +1867,7 @@ impl Render for PluginView {
         }
         self.follow_ctrl_enter(cx);
         self.follow_windows(window, cx);
+        self.follow_terminals(window, cx);
         self.focus_first(window, cx);
         // A key held down for a button is one typed, once a field has the keys.
         if self.holding.is_some() && (window.context_stack().iter()).any(|context| context.contains("TextInput")) {

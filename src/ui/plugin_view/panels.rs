@@ -284,8 +284,8 @@ impl Root {
                 params: at.params.clone(),
                 ..ViewOpen::default()
             };
-            if let (Some(view), Some(before)) = (shown, &before)
-                && self.move_plugin_view(&view, &item, open.clone(), cx)
+            if let (Some(view), Some(before)) = (&shown, &before)
+                && self.move_plugin_view(view, &item, open.clone(), cx)
             {
                 let instance = before.instance.clone();
                 if let Some(live) = self.live_mut() {
@@ -294,7 +294,11 @@ impl Root {
                 return;
             }
             if let Some(view) = self.open_plugin_view(&item, open, cx) {
+                // One of the first parts is made anew: what is typed in its terminal goes on in this one's.
+                let before = shown.filter(|before| *before != view);
+                let keys = before.map(|before| before.read(cx).terminal_keys()).unwrap_or_default();
                 let instance = view.update(cx, |view, _| {
+                    view.follows_terminals(keys);
                     view.within = kind.within();
                     view.placed.high = true;
                     view.headed = matches!(kind, Kind::Panel);
