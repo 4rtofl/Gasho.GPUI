@@ -131,12 +131,16 @@ impl View {
             .and_then(|depths| depths.nearer(&self, under))
             .unwrap_or_else(of_block);
         let there: [f32; 3] = from_fn(|axis| (under[axis] + near[axis] * nearer).clamp(-half[axis], half[axis]));
-        // It stays there, as what is in the middle goes toward it.
-        let about = from_fn(|axis| {
-            let most = half[axis] * (1. - 1. / zoom);
-            (there[axis] + (self.about[axis] - there[axis]) * (self.zoom / zoom)).clamp(-most, most)
-        });
-        Self { zoom, about, ..self }
+        // It stays there, as what is in the middle goes toward it, or away from it as the model is made smaller. How near
+        // the middle is, which is not seen until it is turned, goes toward it then too.
+        let left = self.zoom / zoom;
+        let nearer = dot(near, minus(self.about, there)) * (left.min(1. / left) - left);
+        let about = from_fn(|axis| there[axis] + (self.about[axis] - there[axis]) * left + near[axis] * nearer);
+        Self {
+            zoom,
+            about: moved_into(half.map(|half| half * (1. - 1. / zoom)), about, near),
+            ..self
+        }
     }
 
     /// The ways in the model that are seen as to the right, up and near.
@@ -148,6 +152,37 @@ impl View {
             [-sin * level, dip, cos * level],
         ]
     }
+}
+
+/// The place in a block, which reaches `half` from its middle along each axis, that is seen nearest to `place` by who looks
+/// along `near`: `place` moved nearer or farther, which is not seen, and only then to the side.
+fn moved_into(half: [f32; 3], place: [f32; 3], near: [f32; 3]) -> [f32; 3] {
+    // Along an axis it is seen from the side of, but for rounding, nothing is nearer.
+    let near = near.map(|side| if side.abs() < 1e-4 { 0. } else { side });
+    // How much too near it is once it is moved, or too far when less than 0. It grows with the move.
+    let past = |by: f32| -> f32 {
+        let moved: [f32; 3] = from_fn(|axis| place[axis] + near[axis] * by);
+        dot(
+            near,
+            from_fn(|axis| moved[axis] - moved[axis].clamp(-half[axis], half[axis])),
+        )
+    };
+    let mut by = 0.;
+    if past(0.) != 0. {
+        let way = -past(0.).signum();
+        // No two places of a model are farther apart than 2.
+        let (mut from, mut to) = (0., 4.);
+        for _ in 0..24 {
+            let middle = (from + to) / 2.;
+            if past(way * middle) * way < 0. {
+                from = middle;
+            } else {
+                to = middle;
+            }
+        }
+        by = way * to;
+    }
+    from_fn(|axis| (place[axis] + near[axis] * by).clamp(-half[axis], half[axis]))
 }
 
 /// How far from its middle a model reaches in a box of `size`, before it is zoomed.
@@ -233,13 +268,13 @@ pub(in crate::ui::file_viewer) struct Depths {
     /// How many samples across a cell is, and how many cells a row has.
     cell: usize,
     columns: usize,
-    /// The nearest sample of each cell.
+    /// The nearest sample of each cell, less than any number where nothing is.
     nearest: Vec<f32>,
 }
 
 impl Depths {
-    /// How much nearer than `place`, in the model, what is seen there is. None where nothing is that hides what is behind
-    /// it, and once `view` is another way than that of the picture.
+    /// How much nearer than `place`, in the model, what is seen there is. None where nothing is, and once `view` is another
+    /// way than that of the picture.
     fn nearer(&self, view: &View, place: [f32; 3]) -> Option<f32> {
         let camera = &self.camera;
         if (camera.yaw, camera.pitch) != (view.yaw.sin_cos(), view.pitch.sin_cos()) {
@@ -250,9 +285,8 @@ impl Depths {
         if column < 0. || column >= self.columns as f32 || row < 0. {
             return None;
         }
-        let nearest = *self.nearest.get(row as usize * self.columns + column as usize)?;
-        // The back of what has one side is not where it is seen: it was put farther than any of the model is.
-        (nearest.abs() <= camera.reach * 2.).then(|| (nearest - near) / camera.reach)
+        let nearest = self.nearest.get(row as usize * self.columns + column as usize)?;
+        nearest.is_finite().then(|| (nearest - near) / camera.reach)
     }
 }
 
@@ -303,7 +337,7 @@ pub(in crate::ui::file_viewer) fn draw(
                     let drawn = band.draw(model, camera, samples, seen_through, given_up);
                     if drawn {
                         band.average(frame.smooth, pixels);
-                        band.keep_nearest(CELL * frame.smooth, columns, nearest);
+                        band.keep_nearest(camera, CELL * frame.smooth, columns, nearest);
                     }
                     drawn
                 })
@@ -392,6 +426,8 @@ struct Band {
     rows: usize,
     /// How near what is seen at each sample is.
     nearest: Vec<f32>,
+    /// How near the nearest of what is seen through is. Empty when nothing is.
+    through: Vec<f32>,
     /// Red, green, blue and how much it hides.
     colors: Vec<[u8; 4]>,
 }
@@ -490,6 +526,7 @@ impl Band {
             top,
             rows,
             nearest: vec![f32::NEG_INFINITY; width * rows],
+            through: Vec::new(),
             colors: vec![[0; 4]; width * rows],
         }
     }
@@ -519,6 +556,9 @@ impl Band {
                     self.triangle(model, camera, samples, &part.paint, *triangle, false);
                 }
             }
+        }
+        if !seen_through.is_empty() {
+            self.through = vec![f32::NEG_INFINITY; self.nearest.len()];
         }
         for some in seen_through.chunks(LOOK) {
             if given_up() {
@@ -621,6 +661,9 @@ impl Band {
                 }
                 match paint.hides {
                     Hides::Partly | Hides::Evenly if seen_through => {
+                        if color[3] > 0. {
+                            self.through[at] = self.through[at].max(near + behind);
+                        }
                         // The front of what has one side is seen in place of its back, and not over it.
                         let under = if behind == 0. && self.nearest[at] == BACK {
                             self.nearest[at] = f32::NEG_INFINITY;
@@ -666,12 +709,26 @@ impl Band {
         }
     }
 
+    /// How near what is at a sample is: what is seen through counts where there is nothing else.
+    fn near(&self, camera: &Camera, at: usize) -> f32 {
+        let near = self.nearest[at];
+        if near <= BACK {
+            self.through.get(at).copied().unwrap_or(f32::NEG_INFINITY)
+        } else if near < -camera.reach * 2. {
+            // Farther than any of the model is, it is the back of what has one side.
+            near + camera.reach * 4.
+        } else {
+            near
+        }
+    }
+
     /// Puts how near the nearest sample of each cell is in `nearest`, a row of which has so many `columns`.
-    fn keep_nearest(&self, cell: usize, columns: usize, nearest: &mut [f32]) {
-        for (rows, cells) in self.nearest.chunks(self.width * cell).zip(nearest.chunks_mut(columns)) {
-            for row in rows.chunks(self.width) {
-                for (samples, nearest) in row.chunks(cell).zip(cells.iter_mut()) {
-                    *nearest = samples.iter().copied().fold(*nearest, f32::max);
+    fn keep_nearest(&self, camera: &Camera, cell: usize, columns: usize, nearest: &mut [f32]) {
+        for (at, nearest) in nearest.iter_mut().enumerate() {
+            let (left, top) = (at % columns * cell, at / columns * cell);
+            for row in top..self.rows.min(top + cell) {
+                for column in left..self.width.min(left + cell) {
+                    *nearest = nearest.max(self.near(camera, row * self.width + column));
                 }
             }
         }
