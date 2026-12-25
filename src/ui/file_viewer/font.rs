@@ -609,11 +609,13 @@ impl Setter<'_> {
                 Some(self.outline(glyph.to_u32())?)
             });
         }
-        // Some fonts have those they lack as glyphs of no shape.
+        // Some fonts have those they lack as glyphs of no shape. A sign that is drawn with the next, as in the fonts for
+        // code, can be one too, and has a shape by itself. A character with its marks on can have none where it has.
         let is_empty = |outline: &Option<usize>| outline.is_some_and(|at| self.outlines[at].is_empty());
+        let mut chars = text.chars();
         if outlines.iter().all(is_empty)
             && !glyphs.iter().any(|&glyph| self.shows(glyph))
-            && text.chars().next().is_some_and(|c| !is_blank(c) && !self.has(c))
+            && (chars.next()).is_some_and(|c| !is_blank(c) && (chars.next().is_some() || !self.has(c)))
         {
             outlines[0] = None;
         }
