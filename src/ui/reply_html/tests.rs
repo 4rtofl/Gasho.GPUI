@@ -75,11 +75,13 @@ fn window(app: &mut TestAppContext, entries: Value, draws: bool) -> (Entity<Root
 fn hub(root: &Entity<Root>, cx: &mut VisualTestContext, kinds: &'static [&'static str]) -> impl Fn() -> Value + use<> {
     let next = connected(root, cx, kinds);
     root.update(cx, |root, cx| root.html_window_changed(true, 1., cx));
-    move || {
-        let told = next();
-        println!("told gasho-hub: {told}");
-        told
-    }
+    next
+}
+
+/// The window high enough for all of a tall page's card to be seen.
+fn high(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    cx.simulate_resize(size(px(1400.), px(1400.)));
+    redraw(root, cx);
 }
 
 fn machine(draws: bool, connected: bool) -> Value {
@@ -312,6 +314,7 @@ fn the_way_back_to_the_latest_page_stays_over_a_page() {
     let next = json!({"uuid": "u2", "role": "user", "blocks": [{"type": "text", "text": "次"}]});
     entries.as_array_mut().unwrap().push(next);
     let (root, cx) = window(&mut app, entries, true);
+    high(&root, cx);
     root.update(cx, |root, cx| {
         let Screen::Connected(live) = &mut root.screen else {
             unreachable!("the tests' window is connected")
@@ -375,11 +378,13 @@ fn find(root: &Entity<Root>, cx: &mut VisualTestContext) {
 fn the_page_goes_to_the_panel_and_back_in_the_same_view() {
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app, with_card(), true);
+    high(&root, cx);
     let hub = hub(&root, cx, &["html.open", "html.close", "html.layout", "html.reload"]);
     let asked = open(&root, cx, &hub);
     tell(&root, cx, one_page(900.));
     tell(&root, cx, frame(1, "p1", &asked, 900.));
     click(&root, cx, "html-side");
+    assert!(drawn(cx, "html-panel"));
     let there = hub();
     assert_eq!(
         (&there["type"], &there["place"], &there["layout"]),
@@ -411,6 +416,7 @@ fn the_page_goes_to_the_panel_and_back_in_the_same_view() {
 fn the_page_in_the_panel_scrolls_by_itself() {
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app, with_card(), true);
+    high(&root, cx);
     let hub = hub(
         &root,
         cx,
@@ -426,6 +432,7 @@ fn the_page_in_the_panel_scrolls_by_itself() {
         ),
     );
     click(&root, cx, "html-side");
+    assert!(drawn(cx, "html-panel"));
     let there = hub();
     tell(
         &root,
