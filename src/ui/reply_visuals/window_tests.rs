@@ -261,8 +261,8 @@ impl Render for Drawing {
     }
 }
 
-/// The numbers `element` had written with the function given to it, drawn until nothing moves; then after each of
-/// `keys` too, with the focus `focus` gives.
+/// The numbers `element` has written with the function given to it once nothing moves; then once nothing moves after
+/// each of `keys` too, with the focus `focus` gives.
 fn written(
     element: impl Fn(Rc<dyn Fn(f64) -> String>, &gpui::FocusHandle) -> AnyElement + 'static,
     keys: &[&str],
@@ -282,12 +282,16 @@ fn written(
             element(Rc::new(write), &handle)
         }))
     });
-    let settle = |cx: &mut VisualTestContext| {
+    let mut at_rest = Vec::new();
+    let mut settle = |cx: &mut VisualTestContext| {
         for _ in 0..3 {
+            // What it writes on the way to a number is an `f32`'s.
+            numbers.borrow_mut().clear();
             cx.executor().advance_clock(Duration::from_secs(2));
             cx.update(|window, _| window.refresh());
             cx.run_until_parked();
         }
+        at_rest.append(&mut numbers.borrow_mut());
     };
     // Off the figure: gpui takes a key pressed with the pointer over it as the pointer leaving.
     hover(cx, point(px(700.), px(700.)));
@@ -297,7 +301,7 @@ fn written(
         cx.simulate_keystrokes(key);
         settle(cx);
     }
-    numbers.take()
+    at_rest
 }
 
 /// Whether `want` is among `numbers`, and no other number `f32` rounds as it does (123,456,792 for 123,456,789).
@@ -685,7 +689,7 @@ fn with_less_motion_the_rows_of_a_table_are_at_once_in_their_new_order() {
     let rows =
         |cx: &mut VisualTestContext| ["data-table-row-n0", "data-table-row-n1"].map(|row| drawn(&root, cx, row).origin);
     let [first, second] = rows(cx);
-    // The column's heading, right above the rows.
-    cx.simulate_click(first + point(px(24.), px(-16.)), Modifiers::none());
+    // The column's heading, right above the rows (`h-11`).
+    cx.simulate_click(first + point(px(24.), px(-22.)), Modifiers::none());
     assert_eq!(rows(cx), [second, first]);
 }
