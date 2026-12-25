@@ -18,7 +18,7 @@ use gpui::{AnyElement, App, Hsla, Window, div, prelude::*};
 use web_time::Instant;
 
 use super::ScrollFocus;
-use super::theme::{NEUTRAL_100, NEUTRAL_500};
+use super::theme::{BACKGROUND, NEUTRAL_100, NEUTRAL_500};
 use super::touch;
 
 /// The colors of a cell with use, by the quarter of the days with use it is in.
@@ -88,6 +88,7 @@ pub(super) fn calendar(
         .cursor_motion(Tween::new(if animate { 0.12 } else { 0. }, Easing::EASE_OUT))
         .animated(animate)
         .tooltip_in_window(false)
+        .scroll_weeks(true)
         .colors(colors)
 }
 
@@ -136,6 +137,7 @@ fn colors(c: &mut ActivityHeatmapColors) {
     c.cursor = overlay(0xff).into();
     c.focus_ring = overlay(0x4d).into();
     c.focus_outline = gpui::transparent_black();
+    c.edge = BACKGROUND().into();
 }
 
 #[cfg(test)]
