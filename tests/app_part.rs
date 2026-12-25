@@ -454,13 +454,13 @@ fn a_part_that_traps_as_it_handles_goes_on_once_its_views_are_drawn_again() {
     for _ in 0..3 {
         let why = does(&run, "v1", "trap").unwrap_err();
         assert_eq!(run.parts.status("probe"), Some(PartStatus::Failed(why.clone())));
-        assert_eq!(does(&run, "v2", "go"), Err(why), "until it is started");
+        assert_eq!(does(&run, "v2", "press"), Err(why), "until it is started");
         run.parts.ensure(&info).unwrap();
         for view_id in views {
             wait(run.parts.render("probe", view_id, view("ok", &[]))).unwrap();
         }
         for view_id in views {
-            assert_eq!(does(&run, view_id, "go").unwrap().len(), 1, "{view_id}");
+            assert_eq!(does(&run, view_id, "press").unwrap().len(), 1, "{view_id}");
         }
     }
 }

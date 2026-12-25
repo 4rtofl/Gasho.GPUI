@@ -2044,11 +2044,27 @@ impl PluginView {
     /// Over the tree left on the screen while its part is away: why.
     fn away_line(&self, cx: &mut Context<Self>) -> AnyElement {
         match self.stopped.as_deref() {
-            None => waits_line(Some("wifi-off"), OFFLINE),
-            Some(STARTING) => waits_line(None, STARTING),
-            Some(OLD_DAEMON) => waits_line(Some("triangle-alert"), OLD_DAEMON),
+            None => self.waits_line(Some("wifi-off"), OFFLINE),
+            Some(STARTING) => self.waits_line(None, STARTING),
+            Some(OLD_DAEMON) => self.waits_line(Some("triangle-alert"), OLD_DAEMON),
             Some(why) => self.trouble_line(why, cx),
         }
+    }
+
+    /// What is waited for, over a tree left on the screen: with `mark` where something is wrong.
+    fn waits_line(&self, mark: Option<&'static str>, said: &'static str) -> AnyElement {
+        let color = if mark.is_some() { rgb(AMBER_400) } else { MUTED_FG() };
+        let instance = self.instance.clone();
+        div()
+            .debug_selector(move || format!("{instance}-why"))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .tw_text_xs()
+            .text_color(color)
+            .children(mark.map(|mark| icon(mark, 14., color)))
+            .child(div().min_w_0().child(said))
+            .into_any_element()
     }
 
     /// Why it could not be drawn, or what failed, with 「もう一度」 to have it drawn again.
@@ -2075,7 +2091,9 @@ impl PluginView {
         });
         // A part that starts is waited for: nothing went wrong.
         let color = if why == STARTING { MUTED_FG() } else { rgb(RED_400) };
+        let instance = self.instance.clone();
         div()
+            .debug_selector(move || format!("{instance}-why"))
             .flex()
             .flex_wrap()
             .items_center()
@@ -2093,20 +2111,6 @@ fn beside_edges(edges: bool, room: Div, line: AnyElement) -> AnyElement {
     } else {
         line
     }
-}
-
-/// What is waited for, over a tree left on the screen: with `mark` where something is wrong.
-fn waits_line(mark: Option<&'static str>, said: &'static str) -> AnyElement {
-    let color = if mark.is_some() { rgb(AMBER_400) } else { MUTED_FG() };
-    div()
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .tw_text_xs()
-        .text_color(color)
-        .children(mark.map(|mark| icon(mark, 14., color)))
-        .child(div().min_w_0().child(said))
-        .into_any_element()
 }
 
 /// Goes where `press` leads, or copies what it says to.

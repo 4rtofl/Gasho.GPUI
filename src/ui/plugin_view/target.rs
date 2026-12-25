@@ -114,11 +114,16 @@ impl Root {
     }
 
     /// The way back of a view of `from` leads to `to`: over what was gone through, where that is what was open just
-    /// before; else it opens there, and never closes what is open.
+    /// before; else it opens there, a step on, and never closes what is open.
     pub(super) fn return_to_target(&mut self, from: &ViewKey, to: &Target, cx: &mut Context<Self>) {
         let place = (self.target_place(from, to)).map(|(route, panel)| Place::new(route, panel));
         if !place.is_some_and(|place| self.return_to(&place, cx)) {
-            self.open_target(from, to, cx);
+            match to {
+                Target::Panel { id, params } if pages::on_page(from) => {
+                    self.return_to_page_panel(from, id.clone(), named(params), cx);
+                }
+                _ => self.open_target(from, to, cx),
+            }
             return;
         }
         self.leave_plugin_detail(cx);
