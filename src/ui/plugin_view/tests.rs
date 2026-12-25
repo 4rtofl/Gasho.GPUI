@@ -632,6 +632,26 @@ fn the_rest_of_a_button_s_presses_does_not_close_its_view(app: &mut TestAppConte
     assert_eq!(sent().unwrap()["type"], "plugin.view.close");
 }
 
+/// 4rtofl/Gasho.Epic#1260: the bubble, drawn over the Viewer, would hide it and be left there by Esc.
+#[gpui::test]
+fn the_bubble_closes_as_the_viewer_opens(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    in_bubble(&root, "p", cx);
+    draws(&root, &sent().unwrap(), tree("p", &[]), cx);
+    redraw(&root, cx);
+    assert!(bubble_open(&root, cx));
+    // Too large to be read, which no gasho-hub is asked for.
+    let size = Some(u64::MAX);
+    root.update(cx, |root, cx| {
+        root.open_file_viewer("/repo/a.zip".into(), "a.zip".into(), size, cx)
+    });
+    cx.run_until_parked();
+    redraw(&root, cx);
+    assert!(cx.debug_bounds("file-viewer").is_some());
+    assert!(!bubble_open(&root, cx));
+    assert_eq!(sent().unwrap()["type"], "plugin.view.close");
+}
+
 /// 4rtofl/Gasho.GPUI#846 (10): the bubble of a session closes as another is gone to.
 #[gpui::test]
 fn the_bubble_closes_as_another_session_is_gone_to(app: &mut TestAppContext) {

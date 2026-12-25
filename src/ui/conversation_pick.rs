@@ -695,6 +695,17 @@ impl TextPicks {
         (self.state.borrow().drawn.iter()).any(|piece| piece.shown().contains(&position))
     }
 
+    /// Picks the whole of the text drawn.
+    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    pub(super) fn all(&self) {
+        let mut state = self.state.borrow_mut();
+        let ends = (state.drawn.first().zip(state.drawn.last()))
+            .map(|(first, last)| (Spot::new(&first.key, 0), Spot::new(&last.key, last.text.len())));
+        state.ends = ends;
+        state.unit = Unit::Character;
+        state.base = None;
+    }
+
     /// Moves the pick's end to `position` while it is dragged. Whether what is picked changed.
     pub(super) fn drag(&self, position: Point<Pixels>) -> bool {
         let mut state = self.state.borrow_mut();
