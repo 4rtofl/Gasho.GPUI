@@ -281,8 +281,8 @@ mod window {
 
     use gasho_gpui::state::{TranscriptBlock, TranscriptEntry, TranscriptRole};
     use gpui::{
-        Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, ScrollDelta, ScrollEvent,
-        TestAppContext, VisualTestContext, point, px, size,
+        Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PinchEvent, PlatformInput, ScrollDelta,
+        ScrollEvent, TestAppContext, TouchPhase, VisualTestContext, point, px, size,
     };
     use serde_json::json;
 
@@ -822,6 +822,11 @@ mod window {
         })
     }
 
+    /// Whether the fine picture of the model as it is looked at is there, as large as its box.
+    fn is_fine(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
+        root.read_with(cx, |root, _| model_pane(root).is_drawn_finely())
+    }
+
     // #732, conditions 1, 2 and 3.
     #[test]
     fn a_model_is_drawn_and_measured_and_a_drag_turns_it_until_a_button_puts_it_back() {
@@ -842,6 +847,7 @@ mod window {
         cx.simulate_resize(size(px(900.), px(500.)));
         redraw(&root, cx);
         assert_eq!(looked_at(&root, cx), (View::FRONT, Some(View::FRONT)));
+        assert!(is_fine(&root, cx));
 
         let at = cx.debug_bounds("file-viewer-model").unwrap().center();
         let at = at.map(|side| side.round());
@@ -854,6 +860,16 @@ mod window {
         cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
         redraw(&root, cx);
         cx.simulate_mouse_move(at, None, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(looked_at(&root, cx), (turned, Some(turned)), "it is let go of");
+        assert!(is_fine(&root, cx));
+
+        // Let go of outside the window, which is not told.
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        redraw(&root, cx);
+        cx.simulate_mouse_move(at + point(px(10.), px(0.)), None, Modifiers::none());
+        redraw(&root, cx);
+        cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
         redraw(&root, cx);
         assert_eq!(looked_at(&root, cx), (turned, Some(turned)), "it is let go of");
 
@@ -878,6 +894,19 @@ mod window {
         cx.simulate_event(turned(-9.));
         redraw(&root, cx);
         assert_eq!(looked_at(&root, cx).0, View::SIDE, "back to where it fits");
+        let pinched = |delta: f32| PinchEvent {
+            position: at,
+            delta,
+            modifiers: Modifiers::none(),
+            phase: TouchPhase::Moved,
+        };
+        cx.simulate_event(pinched(0.5));
+        redraw(&root, cx);
+        let (view, there) = looked_at(&root, cx);
+        assert!(view != View::SIDE && there == Some(view), "two fingers do too");
+        cx.simulate_event(pinched(-0.5));
+        redraw(&root, cx);
+        assert_eq!(looked_at(&root, cx).0, View::SIDE);
     }
 
     // As a touchpad's tap, which is over before the window has drawn that the button went down.
@@ -965,7 +994,7 @@ mod window {
         sent(&root, cx, "/repo/block.obj");
         click(&root, cx, "sent-file-chip");
         for (part, says) in [
-            ("file-viewer-size 縦 30 × 横 40 × 高さ 12", "単位"),
+            ("file-viewer-size 縦 30 × 横 40 × 高さ 12", "上の向きは y"),
             ("file-viewer-front", "正面"),
             ("file-viewer-top", "上から"),
             ("file-viewer-side", "右から"),
@@ -988,6 +1017,14 @@ mod window {
         sent(&root, cx, "/repo/floor.obj");
         click(&root, cx, "sent-file-chip");
         assert_eq!(looked_at(&root, cx), (View::TOP, Some(View::TOP)));
+        for button in ["file-viewer-front", "file-viewer-side"] {
+            click(&root, cx, button);
+            assert_eq!(
+                looked_at(&root, cx).0,
+                View::TOP,
+                "nothing would be there from {button}"
+            );
+        }
     }
 
     // #732, condition 5: however long the model takes to be drawn, the window is not what draws it. That one of a million

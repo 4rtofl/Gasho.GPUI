@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::io::Cursor;
 use std::sync::atomic::AtomicBool;
+use std::time::{Duration, Instant};
 
 use image::{DynamicImage, GrayImage, ImageFormat, Luma, RgbaImage};
 use serde_json::{Value, json};
@@ -173,7 +174,7 @@ const PLACES: [[f32; 2]; 4] = [[0., 1.], [1., 1.], [1., 0.], [0., 0.]];
 const SQUARE: [u16; 6] = [0, 1, 2, 0, 2, 3];
 
 /// A sheet with `picture` on it, and a blue one 1 behind it, as `change` has them.
-fn sheets(picture: &[u8], change: impl FnOnce(&mut Lists, &mut Value)) -> Vec<u8> {
+fn sheets_of(picture: &[u8], change: impl FnOnce(&mut Lists, &mut Value)) -> Vec<u8> {
     let mut lists = Lists::default();
     let (points, places, corners) = (lists.floats(&SHEET), lists.floats(&PLACES), lists.corners(&SQUARE));
     let picture = lists.view(picture);
@@ -198,12 +199,12 @@ fn sheets(picture: &[u8], change: impl FnOnce(&mut Lists, &mut Value)) -> Vec<u8
 }
 
 fn glb_sheets(picture: &[u8]) -> Vec<u8> {
-    sheets(picture, |_, _| {})
+    sheets_of(picture, |_, _| {})
 }
 
 /// The two sheets, the one in front as `change` has it: red, unless that says otherwise.
 fn red_sheet(change: impl FnOnce(&mut Lists, &mut Value)) -> Model {
-    let glb = sheets(&png(), |lists, document| {
+    let glb = sheets_of(&png(), |lists, document| {
         document["materials"][0] = json!({"pbrMetallicRoughness": {"baseColorFactor": [1, 0, 0, 1]}});
         document["materials"][1]["doubleSided"] = json!(true);
         change(lists, document);
@@ -253,6 +254,11 @@ fn model(format: &str, bytes: &[u8]) -> Model {
     }
 }
 
+/// Until when a picture is waited for here.
+fn later() -> Instant {
+    Instant::now() + Duration::from_secs(600)
+}
+
 struct Drawn(Vec<u8>);
 
 impl Drawn {
@@ -262,7 +268,7 @@ impl Drawn {
             height: HEIGHT,
             smooth: 2,
         };
-        Self(draw(model, view, frame, &AtomicBool::new(false)).unwrap())
+        Self(draw(model, view, frame, &AtomicBool::new(false), later()).unwrap())
     }
 
     /// The pixel there: red, green, blue and how much it hides.
@@ -447,8 +453,13 @@ fn a_file_is_read_as_other_programs_write_it() {
         is_the_block(name, &model);
         assert_eq!(model.count(), count, "{name}");
     }
-    let points = |text: &str| model("obj", text.as_bytes()).points;
-    assert_eq!(points(&z_up("OpenSCAD obj exporter")), points(&corners));
+    let turned = model(
+        "obj",
+        (z_up("OpenSCAD obj exporter") + "vn 0 -1 0\nf 1//1 2//1 6//1\n").as_bytes(),
+    );
+    let upright = model("obj", format!("{corners}vn 0 0 1\nf 1//1 2//1 6//1\n").as_bytes());
+    assert_eq!((&turned.points, &turned.normals), (&upright.points, &upright.normals));
+    assert!(turned.z_up && !upright.z_up);
     // What a compiler makes has the same extension.
     assert_eq!(read("obj", b"\x64\x86\x02\x00\nv .text\n"), Contents::Unknown);
 }
@@ -591,7 +602,7 @@ fn a_model_too_large_with_its_normals_is_read_without_them() {
         shape.triangle(corners).unwrap();
     }
     shape.paint(PLAIN);
-    let model = shape.finish(true).unwrap();
+    let model = shape.finish(true, false).unwrap();
     assert_eq!(model.count(), 600_000);
     assert!(model.normals.is_empty());
 }
@@ -614,24 +625,44 @@ fn a_model_is_turned_with_the_pointer_and_zoomed_about_it() {
 
     let block = model("stl", &stl(""));
     let size = [WIDTH as f32, HEIGHT as f32];
+    let half = block.half();
     let [[_, right], _] = Drawn::new(&block, View::FRONT).extent();
     let at = [right - WIDTH as f32 / 2., 0.];
-    let zoomed = View::FRONT.zoomed(2., at, size);
+    let zoomed = View::FRONT.zoomed(2., at, size, half);
     let [[left, still], [top, bottom]] = Drawn::new(&block, zoomed).extent();
     assert!(near(still, right), "{still} is at {right}");
     assert_eq!(left, 0., "it goes past the box");
     let [_, [top_before, bottom_before]] = Drawn::new(&block, View::FRONT).extent();
     assert!(near(bottom - top, (bottom_before - top_before) * 2.));
-    assert_eq!(zoomed.zoomed(0.1, at, size), View::FRONT, "nor smaller than it fits");
+    assert_eq!(
+        zoomed.zoomed(0.1, at, size, half),
+        View::FRONT,
+        "nor smaller than it fits"
+    );
 
-    // It is turned about what is looked at: the end of a rod does not leave the box.
+    // Where the model is not, it is zoomed about the nearest of it.
+    let under = View::FRONT.zoomed(4., [0., 45.], size, half);
+    assert_eq!(Drawn::new(&block, under).at(100, 50)[3], 255, "it stays in the box");
+
+    // It is turned about what is looked at, no faster than before it was zoomed: a corner in front stays where it is,
+    // and the end of a rod in the box.
+    let edges = |view: View| {
+        let [[_, right], [top, _]] = Drawn::new(&block, view).extent();
+        [right, top]
+    };
+    let corner = View::FRONT.zoomed(6., [35., -8.], size, half);
+    let (before, after) = (edges(corner), edges(corner.turned([30., 0.])));
+    assert!(
+        (after[0] - before[0]).abs() < 3. && near(after[1], before[1]),
+        "{before:?} to {after:?}"
+    );
     let rod = model(
         "obj",
         b"v 0 0 0\nv 200 0 0\nv 200 10 0\nv 0 10 0\nv 0 0 10\nv 200 0 10\nv 200 10 10\nv 0 10 10\n\
           f 5 6 7 8\nf 4 3 2 1\nf 8 7 3 4\nf 1 2 6 5\nf 2 3 7 6\nf 5 8 4 1\n",
     );
-    let end = View::FRONT.zoomed(6., [46., 0.], size);
-    for by in [[0., 0.], [60., 0.], [120., 0.], [-120., 30.], [300., 0.]] {
+    let end = View::FRONT.zoomed(6., [46., 0.], size, rod.half());
+    for by in [[0., 0.], [360., 0.], [720., 0.], [-720., 180.], [1800., 0.]] {
         assert_eq!(Drawn::new(&rod, end.turned(by)).at(100, 50)[3], 255, "{by:?}");
     }
 }
@@ -659,10 +690,16 @@ fn a_glb_has_its_colors_and_its_picture_and_what_is_nearer_hides_the_rest() {
     }
 
     // One that cannot be read leaves the color, and is told.
-    let sheets = model("glb", &glb_sheets(&png()[..40]));
-    assert!(sheets.pictures_missing);
-    let [red, green, blue, _] = Drawn::new(&sheets, View::FRONT).at(81, 40);
-    assert!(red > 128 && red == green && green == blue);
+    let avif = sheets_of(&png(), |_, document| {
+        document["extensionsRequired"] = json!(["EXT_texture_avif"]);
+        document["textures"][0] = json!({"extensions": {"EXT_texture_avif": {"source": 0}}});
+    });
+    for glb in [glb_sheets(&png()[..40]), avif] {
+        let sheets = model("glb", &glb);
+        assert!(sheets.pictures_missing);
+        let [red, green, blue, _] = Drawn::new(&sheets, View::FRONT).at(81, 40);
+        assert!(red > 128 && red == green && green == blue);
+    }
 }
 
 // Condition 4: a color is an amount of light, and a file has more than one way to tell it.
@@ -727,14 +764,27 @@ fn a_glb_has_its_colors_whichever_way_it_tells_them() {
             "{view:?}: {red} {green} {blue}"
         );
     }
-    let glass = red_sheet(|_, document| {
-        document["materials"][0] = json!({"extensions": {"KHR_materials_transmission": {"transmissionFactor": 1}}});
-    });
-    let [red, _, blue, _] = Drawn::new(&glass, View::FRONT).at(100, 50);
-    assert!(
-        red < 100 && blue > 150,
-        "{red} {blue}: what is behind it is seen through it"
-    );
+    // Glass, whatever its color says of how much it hides, which counts for nothing without `alphaMode`. Where a picture
+    // tells which of it is glass, none is taken for it.
+    for (through, reds) in [
+        (json!({"transmissionFactor": 1}), 40..=52),
+        (
+            json!({"transmissionFactor": 1, "transmissionTexture": {"index": 0}}),
+            185..=186,
+        ),
+    ] {
+        let glass = red_sheet(|_, document| {
+            document["materials"][0] = json!({
+                "pbrMetallicRoughness": {"baseColorFactor": [1, 1, 1, 0.1]},
+                "extensions": {"KHR_materials_transmission": through}
+            });
+        });
+        let [red, _, blue, _] = Drawn::new(&glass, View::FRONT).at(100, 50);
+        assert!(
+            reds.contains(&red) && (185..=186).contains(&blue),
+            "{red} {blue}, not {reds:?}"
+        );
+    }
 
     let on = json!({"index": 0});
     for (name, material) in [
@@ -810,6 +860,20 @@ fn what_is_seen_through_and_has_one_side_hides_as_much_as_it_says() {
         let [red, _, _, hides] = Drawn::new(&model, View::FRONT).at(100, 50);
         assert!(hides.abs_diff(77) <= 2 && red > 128, "{name}: {red}, {hides}");
     }
+    // Nor where the back hides all, as the label on a bottle.
+    let model = red_sheet(|_, document| {
+        document["materials"] = json!([
+            {"alphaMode": "BLEND", "pbrMetallicRoughness": {"baseColorFactor": [1, 0, 0, 0.3]}},
+            {"alphaMode": "BLEND", "pbrMetallicRoughness": {"baseColorFactor": [0, 0, 1, 1]}}
+        ]);
+        document["nodes"][1]["rotation"] = json!([0, 1, 0, 0]);
+    });
+    let [red, _, blue, hides] = Drawn::new(&model, View::FRONT).at(100, 50);
+    assert!(
+        hides.abs_diff(77) <= 2 && red > 128 && blue == 0,
+        "{red} {blue}, {hides}"
+    );
+    assert_eq!(Drawn::new(&model, behind()).at(100, 50)[2..], [185, 255]);
 }
 
 // Condition 4: as the black shell around a figure, turned inside out, which draws its outline.
@@ -833,7 +897,7 @@ fn the_back_of_a_surface_of_one_side_hides_no_other() {
 #[test]
 fn a_picture_is_laid_on_as_the_file_says() {
     let laid = |sampler: Value, transform: Value| {
-        let glb = sheets(&png(), |_, document| {
+        let glb = sheets_of(&png(), |_, document| {
             document["samplers"][0] = sampler;
             document["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]["extensions"] =
                 json!({"KHR_texture_transform": transform});
@@ -853,6 +917,13 @@ fn a_picture_is_laid_on_as_the_file_says() {
     let turned = laid(json!({}), json!({"rotation": std::f32::consts::FRAC_PI_2}));
     assert_eq!(turned.quarters(), [BLUE, RED, WHITE, GREEN]);
 
+    for (wrap, quarters) in [(33648, [BLUE, WHITE, RED, GREEN]), (33071, [BLUE, WHITE, BLUE, WHITE])] {
+        let laid = laid(json!({"wrapT": wrap}), json!({"offset": [0, 1]}));
+        assert_eq!(laid.quarters(), quarters, "{wrap}");
+    }
+    let wide = laid(json!({}), json!({"scale": [0.5, 1]}));
+    assert_eq!(wide.quarters(), [RED, RED, BLUE, BLUE]);
+
     // Between two of its pixels, one goes over into the other, but for one of few pixels which is to be sharp.
     let [red, green, ..] = laid(json!({}), json!({})).at(97, 40);
     assert!(red > 20 && green > 20, "{red} {green}");
@@ -863,8 +934,10 @@ fn a_picture_is_laid_on_as_the_file_says() {
 // Condition 4.
 #[test]
 fn a_picture_is_as_fine_as_it_was_and_its_pixels_run_together_where_it_is_seen_small() {
-    let fine = model("glb", &glb_sheets(&gray(2048, |_, _| true)));
+    // As large as the answer of the process has room for.
+    let fine = model("glb", &glb_sheets(&gray(4096, |_, _| true)));
     assert_eq!(fine.pictures[0].whole.width, 2048);
+    assert_eq!(Drawn::new(&fine, View::FRONT).at(100, 50), [185, 185, 185, 255]);
 
     let squares = model("glb", &glb_sheets(&gray(512, |x, y| (x + y) % 2 == 0)));
     let drawn = Drawn::new(&squares, View::FRONT);
@@ -885,6 +958,21 @@ fn a_surface_is_lit_by_the_way_it_faces_at_each_corner() {
     let drawn = Drawn::new(&model, View::FRONT);
     let [left, middle, right] = [65, 100, 135].map(|x| drawn.at(x, 50)[0]);
     assert!(left > middle + 30 && middle > right + 30, "{left} {middle} {right}");
+
+    // Also in a node that turns it by a quarter, and makes it wider one way.
+    let half = std::f32::consts::FRAC_1_SQRT_2;
+    let model = red_sheet(|lists, document| {
+        let points = lists.floats(&SHEET.map(|[x, y, z]| [y / 2., -x, z]));
+        let normals = lists.floats(&[[1. / 3f32.sqrt(); 3]; 4]);
+        let front = &mut document["meshes"][0]["primitives"][0]["attributes"];
+        front["POSITION"] = json!(points);
+        front["NORMAL"] = json!(normals);
+        document["nodes"][0]["rotation"] = json!([0, 0, half, half]);
+        document["nodes"][0]["scale"] = json!([2, 1, 1]);
+    });
+    // It faces up to the left there, by 2, 1 and 2 of 3.
+    let [red, ..] = Drawn::new(&model, View::FRONT).at(100, 50);
+    assert!(red.abs_diff(241) <= 1, "{red}");
 }
 
 // Condition 4.
@@ -909,7 +997,7 @@ fn an_stl_is_of_one_color_which_the_light_tells_the_sides_of_apart() {
     }
 }
 
-// Condition 5: what is no longer to be seen is not drawn to its end.
+// Condition 5: what is no longer to be seen is not drawn to its end, nor what takes too long.
 #[test]
 fn a_picture_that_is_unwanted_is_left() {
     let frame = Frame {
@@ -918,7 +1006,9 @@ fn a_picture_that_is_unwanted_is_left() {
         smooth: 1,
     };
     let block = model("stl", &stl(""));
-    assert_eq!(draw(&block, View::FRONT, frame, &AtomicBool::new(true)), None);
+    assert_eq!(draw(&block, View::FRONT, frame, &AtomicBool::new(true), later()), None);
+    let now = Instant::now();
+    assert_eq!(draw(&block, View::FRONT, frame, &AtomicBool::new(false), now), None);
 }
 
 // Condition 6.
@@ -958,6 +1048,9 @@ fn a_broken_file_is_refused() {
     }
     let needs = json!({"extensionsRequired": ["KHR_draco_mesh_compression"]});
     assert!(matches!(read("glb", &glb(&needs, b"")), Contents::Refused(why) if why.contains("KHR_draco")));
+    // Blender does not tell that it is needed: without it, one alone is there of many.
+    let uses = json!({"extensionsUsed": ["EXT_mesh_gpu_instancing"]});
+    assert!(matches!(read("glb", &glb(&uses, b"")), Contents::Refused(why) if why.contains("instancing")));
 }
 
 // Condition 6: whichever byte is another, it is refused or drawn, without a panic.
@@ -978,7 +1071,7 @@ fn a_file_with_a_byte_changed_is_refused_or_drawn() {
             let mut bytes = bytes.clone();
             bytes[at] ^= 0x55;
             if let Contents::Model(model) = read(format, &bytes) {
-                assert!(draw(&model, View::FRONT, frame, &AtomicBool::new(false)).is_some());
+                assert!(draw(&model, View::FRONT, frame, &AtomicBool::new(false), later()).is_some());
             }
         }
     }
