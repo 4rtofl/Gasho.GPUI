@@ -14,6 +14,7 @@ use gpui::{
 use serde_json::{Value, json};
 
 use crate::ui::anim::set_motion_reduced;
+use crate::ui::focus_ring::focus_visible;
 use crate::ui::parts::painted_boxes;
 use crate::ui::settings::Category;
 use crate::ui::tab_stops::session_tests::{self, hub, session};
@@ -723,6 +724,36 @@ fn esc_leaves_what_is_converted_then_what_is_searched_for_before_it_closes_them(
     assert!(is_open(&root, cx), "the box is left");
     press_and_let_go(&root, cx, "escape");
     assert!(!is_open(&root, cx));
+}
+
+// As on a screen: the ring is of what the keys came to.
+#[gpui::test]
+fn what_is_pressed_in_them_has_no_ring_though_a_key_opened_them(app: &mut TestAppContext) {
+    let (root, cx) = window(app, unset());
+    let ring_of = |cx: &mut VisualTestContext, stop: String| {
+        cx.update(|window, cx| {
+            let focus = root.read(cx).settings.stops.get(stop.clone(), cx);
+            assert!(focus.is_focused(window), "{stop} has the focus");
+            focus_visible(&focus, window, cx)
+        })
+    };
+    press_and_let_go(&root, cx, "ctrl-,");
+    assert!(is_open(&root, cx));
+    press(&root, cx, "settings-category:既定");
+    let category = format!("settings-category-{}", Category::Defaults as usize);
+    assert!(!ring_of(cx, category), "a category");
+
+    press(&root, cx, "claude-model");
+    press_and_let_go(&root, cx, "escape");
+    assert!(ring_of(cx, "claude-model".into()), "closed by a key");
+
+    press(&root, cx, "claude-model");
+    press_and_let_go(&root, cx, "down");
+    press(&root, cx, "claude-model-option-opus");
+    assert!(
+        !ring_of(cx, "claude-model".into()),
+        "the button of the list picked from"
+    );
 }
 
 #[gpui::test]

@@ -262,7 +262,7 @@ fn over(held: Div, full: bool, cx: &Context<Root>) -> AnyElement {
                 .shadow(TwShadow::Xl2.layers()),
         )
     };
-    let panel = held
+    let panel = focus_ring::watch_pointer(held)
         .id("settings-modal")
         .debug_selector(|| "settings-modal".into())
         .occlude()

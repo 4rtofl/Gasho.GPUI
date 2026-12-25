@@ -406,7 +406,7 @@ fn rows(offers: &Offers, current: Option<&str>, picker: &Picker, narrow: bool, c
                 .child(row)
         })
         .collect();
-    div()
+    focus_ring::watch_pointer(div())
         .id("model-rows")
         .debug_selector(move || format!("{agent}-model-list"))
         .max_h(touch::at_most(HEIGHT, 120.))
