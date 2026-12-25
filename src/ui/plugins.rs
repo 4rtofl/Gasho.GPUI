@@ -1165,7 +1165,7 @@ mod tests {
     }
 
     /// 4rtofl/Gasho.GPUI#852 (10): where this app draws no view of a plugin's (Gasho), a plugin of components alone that
-    /// adds one to a screen says that this does not run here, as one with a web part does. In Gasho Canary it does not.
+    /// adds one to a screen says that this does not run here. In Gasho Canary it does not.
     #[test]
     fn a_plugin_of_components_alone_says_that_its_views_are_not_drawn_here() {
         let unused = |id: &str, manifest: Value| {
@@ -1193,6 +1193,40 @@ mod tests {
         // One this app has built in shows its own screen.
         let panel = json!({"sessionPanel": [{"id": "v", "label": "画面"}]});
         assert!(!unused("gpui-terminal-test", views(panel)) && !unused("gpui-terminal-test", web));
+    }
+
+    /// 4rtofl/Gasho.GPUI#852 (10): a plugin says that its views, of components, are in Gasho Canary, whether or not it has
+    /// a web.js still. One that adds nothing to the screens, and one built into this app, do not; one of the old make says
+    /// that alone.
+    #[test]
+    fn a_plugin_says_where_its_views_not_drawn_here_are() {
+        let said = |id: &str, manifest: Value| -> Vec<String> {
+            let info = json!({"id": id, "enabled": true, "manifest": manifest});
+            let infos: Vec<PluginInfo> = vec![serde_json::from_value(info).unwrap()];
+            let entries = plugin::plugin_entries(&infos, None, &HashSet::new());
+            let status = plugin::status_of(&entries[0], &[], false, None, web_unused(&infos[0]));
+            status.into_iter().map(|(text, _)| text).collect()
+        };
+        let canary = "画面に足す部分は、この Gasho では動きません（Gasho Canary で使えます）。";
+        let views = json!({"sessionPanel": [{"id": "v", "label": "画面"}]});
+        let of = |web: Option<&str>, contributes: &Value| {
+            json!({"name": "P", "version": "2.0.0", "api": "2.2", "web": web,
+                "wasm": {"api": "2.2", "daemon": "daemon.wasm", "contributes": contributes}})
+        };
+        let old = json!({"name": "P", "version": "1.0.0", "api": "1.0", "web": "web.js"});
+        assert_eq!(said("p", old), [plugin::OLD_MAKE_NOTE]);
+        // Gasho Canary draws the views of components, whatever else the plugin has.
+        if cfg!(feature = "canary") {
+            assert!(said("p", of(Some("web.js"), &views)).is_empty());
+            assert!(said("p", of(None, &views)).is_empty());
+        } else {
+            assert_eq!(said("p", of(Some("web.js"), &views)), [canary]);
+            assert_eq!(said("p", of(None, &views)), [canary]);
+        }
+        assert!(said("p", of(None, &json!({}))).is_empty());
+        for id in ["just-chat", "gpui-terminal-test"] {
+            assert!(said(id, of(None, &views)).is_empty(), "{id}");
+        }
     }
 
     #[test]

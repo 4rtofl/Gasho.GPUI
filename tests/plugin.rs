@@ -7,10 +7,10 @@ use std::cmp::Ordering;
 use std::collections::HashSet;
 
 use gasho_gpui::plugin::{
-    ABSORBED_NOTE, ABSORBED_PLUGINS, CatalogPlugin, OLD_MAKE_NOTE, PluginCatalog, PluginDaemonState, PluginGenre,
-    PluginInfo, PluginTab, SettingKind, Tone, UpdateAll, UpdateTarget, WASM_API, WEB_PART_NOTE, api_supported,
-    available, by_genre, compare_versions, enabled_themes, filter_entries, genre_name, genre_of, installed,
-    installed_builtin, monogram, not_in_catalog, old_daemons_note, old_daemons_note_of_all, parse_number,
+    ABSORBED_NOTE, ABSORBED_PLUGINS, COMPONENT_VIEWS_NOTE, CatalogPlugin, OLD_MAKE_NOTE, PluginCatalog,
+    PluginDaemonState, PluginGenre, PluginInfo, PluginTab, SettingKind, Tone, UpdateAll, UpdateTarget, WASM_API,
+    api_supported, available, by_genre, compare_versions, enabled_themes, filter_entries, genre_name, genre_of,
+    installed, installed_builtin, monogram, not_in_catalog, old_daemons_note, old_daemons_note_of_all, parse_number,
     permissions_text, plugin_entries, plugin_note, setting_text, setting_value, status_of, step_number, tab_counts,
     update_targets, updates_of,
 };
@@ -803,7 +803,7 @@ fn what_is_to_know_of_a_plugin_comes_most_pressing_first() {
             ("GashoPlugins の一覧にありません。".to_owned(), Tone::Warning),
             ("注意".to_owned(), Tone::Warning),
             ("開発中（リンクで入れたもの）".to_owned(), Tone::Muted),
-            (WEB_PART_NOTE.to_owned(), Tone::Muted),
+            (COMPONENT_VIEWS_NOTE.to_owned(), Tone::Muted),
         ]
     );
     let old = entries.iter().find(|e| e.id == "old").unwrap();
@@ -964,7 +964,7 @@ fn the_commands_of_the_parts_of_plugin_api_2_are_said_only_when_they_ask_to_run_
 }
 
 // Gasho Canary draws the views of a plugin's parts of plugin API 2 (the trial feature wasm-plugins): its card does not
-// say that what it adds to the screens does not run here (WEB_PART_NOTE). Gasho draws none, and says it as before.
+// say that what it adds to the screens does not run here. Gasho draws none, and says it (COMPONENT_VIEWS_NOTE).
 #[test]
 fn only_gasho_canary_draws_the_views_of_the_parts_of_plugin_api_2() {
     let plugin = |wasm: Value| {

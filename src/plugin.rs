@@ -1115,10 +1115,9 @@ impl UpdateAll {
     }
 }
 
-/// What the plugins screen says of an enabled plugin whose views this app does not draw (4rtofl/Gasho.GPUI#53): what it
-/// adds to gasho-web's screens is not shown here.
-pub const WEB_PART_NOTE: &str =
-    "画面に足す部分は、Gasho のデスクトップ版では動きません（ブラウザーの Gasho で使えます）。";
+/// What the plugins screen says of an enabled plugin whose views, of components (plugin API 2, `wasm.contributes`), this
+/// app does not draw: only Gasho Canary does (4rtofl/Gasho.GPUI#852 (10)).
+pub const COMPONENT_VIEWS_NOTE: &str = "画面に足す部分は、この Gasho では動きません（Gasho Canary で使えます）。";
 
 /// Why an installed plugin of the old make does not run ([`PluginManifest::of_the_old_make`]), in gasho-hub's words
 /// (`OldMakeNotRun`).
@@ -1372,7 +1371,7 @@ pub enum Tone {
 
 /// What is to know of a plugin, most pressing first (gasho-web's `statusOf`): why it cannot be used, what stands in its
 /// way, that it is disabled or being developed. A card shows the first; the detail shows them all. `machines`: the ids
-/// of the working servers; `note`: [`plugin_note`]'s; `web_unused`: its views are not drawn here.
+/// of the working servers; `note`: [`plugin_note`]'s; `web_unused`: what it adds to the screens is not shown here.
 pub fn status_of(
     entry: &PluginEntry,
     machines: &[&str],
@@ -1419,7 +1418,7 @@ pub fn status_of(
         out.push(("開発中（リンクで入れたもの）".into(), Tone::Muted));
     }
     if web_unused && info.enabled {
-        out.push((WEB_PART_NOTE.into(), Tone::Muted));
+        out.push((COMPONENT_VIEWS_NOTE.into(), Tone::Muted));
     }
     out
 }
