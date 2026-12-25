@@ -52,12 +52,14 @@ src/turns.rs
 src/ui/accounts.rs
 src/ui/accounts/unified.rs
 src/ui/agent_activity.rs
+src/ui/app_update.rs
 src/ui/attached_image.rs
 src/ui/auth.rs
 src/ui/automations.rs
 src/ui/badge.rs
 src/ui/clone_palette.rs
 src/ui/composer.rs
+src/ui/composer/bubble.rs
 src/ui/desktop_notices.rs
 src/ui/detail.rs
 src/ui/devices.rs
@@ -95,6 +97,9 @@ src/ui/palette.rs
 src/ui/pickers.rs
 src/ui/plugin_tree_view.rs
 src/ui/plugin_view.rs
+src/ui/plugin_view/app.rs
+src/ui/plugin_view/no_app.rs
+src/ui/plugin_view/view.rs
 src/ui/plugins.rs
 src/ui/plugins_grid.rs
 src/ui/plus_menu.rs
@@ -117,6 +122,7 @@ src/ui/settings.rs
 src/ui/settings/item_look.rs
 src/ui/settings/items.rs
 src/ui/settings/nav.rs
+src/ui/settings/themes.rs
 src/ui/sidebar.rs
 src/ui/sidebar/add_repo.rs
 src/ui/sidebar/filter.rs
@@ -127,11 +133,11 @@ src/ui/sidebar/reactions.rs
 src/ui/sidebar/tiles.rs
 src/ui/terminal.rs
 src/ui/theme.rs
+src/ui/touch/menu.rs
 src/ui/trial/canary.rs
 src/ui/trial/stable.rs
 src/ui/unanswered.rs
 src/ui/undo_toast.rs
-src/ui/update_band.rs
 src/ui/week_pace.rs
 src/usage.rs
 src/web_host.rs
