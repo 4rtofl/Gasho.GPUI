@@ -1590,9 +1590,9 @@ checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
 name = "egpui"
-version = "0.3.5"
+version = "0.3.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "288355df506bb5cbdd1390be46f90dd51f04283dd5e5c98079ca41ac7ffb00bc"
+checksum = "37c571031740b5f6cca70f5eecc688eb35565780e06b2c877a5b6de16cc3c139"
 dependencies = [
  "gpui",
  "image",
@@ -2120,9 +2120,13 @@ dependencies = [
  "gasho-wasm-host",
  "gpui",
  "gpui_platform",
+ "gpui_platform_web",
+ "http",
  "icu_normalizer",
  "icu_segmenter",
+ "image",
  "indexmap",
+ "js-sys",
  "libc",
  "mail-parser",
  "markdown",
@@ -2133,13 +2137,19 @@ dependencies = [
  "serde",
  "serde_json",
  "sevenz-rust2",
+ "sha2 0.11.3",
  "tar",
  "tokio",
+ "ttf-parser",
  "tungstenite",
  "ureq",
  "url",
  "usvg",
  "vt100",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-time",
  "webpki-roots 1.0.12",
  "windows 0.61.3",
  "zip",
@@ -2150,6 +2160,7 @@ name = "gasho-gpui-just-chat"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "web-time",
 ]
 
 [[package]]
@@ -2610,7 +2621,6 @@ dependencies = [
  "uuid",
  "wasm-bindgen",
  "wasm-bindgen-futures",
- "wasm_thread",
  "web-sys",
  "web-time",
 ]
@@ -2710,7 +2720,6 @@ dependencies = [
  "futures",
  "parking_lot",
  "rand 0.9.5",
- "wasm_thread",
  "web-time",
 ]
 
@@ -3549,8 +3558,7 @@ dependencies = [
 [[package]]
 name = "markdown"
 version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a5cab8f2cadc416a82d2e783a1946388b31654d391d1c7d92cc1f03e295b1deb"
+source = "git+https://github.com/wooorm/markdown-rs?rev=ccc6ed01ea1ca7b21a610cd6b6c92e3135ded15e#ccc6ed01ea1ca7b21a610cd6b6c92e3135ded15e"
 dependencies = [
  "unicode-id",
 ]
@@ -6500,18 +6508,6 @@ dependencies = [
  "indexmap",
  "wasm-encoder",
  "wasmparser",
-]
-
-[[package]]
-name = "wasm_thread"
-version = "0.3.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b7516db7f32decdadb1c3b8deb1b7d78b9df7606c5cc2f6241737c2ab3a0258e"
-dependencies = [
- "futures",
- "js-sys",
- "wasm-bindgen",
- "web-sys",
 ]
 
 [[package]]

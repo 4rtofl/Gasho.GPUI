@@ -5,6 +5,7 @@
 //! OS desktop notifications of gasho-hub's notifications, as Gasho.Web's Web Push settings choose them.
 
 use std::collections::HashSet;
+#[cfg(not(target_family = "wasm"))]
 use std::sync::mpsc;
 
 use crate::config::Notify;
@@ -60,6 +61,8 @@ pub fn missed<'a>(
 /// What a desktop notification says, as gasho-hub's Web Push does (`PayloadOf`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notice {
+    /// The notification's id, by which the web says which was pressed.
+    pub id: String,
     /// The session's name.
     pub title: String,
     /// What happened, nothing of the conversation; a plugin's says what its title says.
@@ -78,6 +81,7 @@ pub fn notice(notification: &GashoNotification, machines: &Machines) -> Notice {
         None => (n.title.clone(), String::new()),
     };
     Notice {
+        id: n.id.clone(),
         title,
         body,
         tag: format!("{}/{}", n.machine, n.session_id),
@@ -115,10 +119,12 @@ type Clicked = Box<dyn FnOnce() + Send>;
 ///
 /// On Linux, a session's takes the place of its last one while that is still there. notify-rust 4.19.0 has no way to
 /// do so on macOS (`NSUserNotificationCenter`, by ids it makes itself) and Windows (no tag): there they pile up.
+#[cfg(not(target_family = "wasm"))]
 pub struct Desktop {
     queue: mpsc::Sender<(Notice, Clicked)>,
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl Desktop {
     /// `told` is called with what became of each: that it was shown, or why the OS did not. macOS does not say that the
     /// user has not allowed the notifications.
@@ -187,6 +193,31 @@ impl Desktop {
     /// Shows `notice`, and calls `clicked` once it is clicked (gasho-web's `gasho.open`, which opens its session).
     pub fn show(&self, notice: Notice, clicked: Clicked) {
         self.queue.send((notice, clicked)).ok();
+    }
+}
+
+/// Has the page show the notifications (`gashoHost.notify`, docs/web-host.md).
+#[cfg(target_family = "wasm")]
+pub struct Desktop {
+    told: std::rc::Rc<dyn Fn(Result<(), String>)>,
+}
+
+#[cfg(target_family = "wasm")]
+impl Desktop {
+    /// `told` is called with what became of each: that it was shown, or why the page did not.
+    pub fn start(told: impl Fn(Result<(), String>) + Clone + Send + 'static) -> Self {
+        Self {
+            told: std::rc::Rc::new(told),
+        }
+    }
+
+    /// Shows `notice`. The page says by its id that it was pressed, even once the app started anew
+    /// ([`crate::web_host::on_notification_opened`]): `clicked` is let go of.
+    pub fn show(&self, notice: Notice, _clicked: Clicked) {
+        let told = self.told.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            told(crate::web_host::notify(&notice.id, &notice.title, &notice.body).await);
+        });
     }
 }
 

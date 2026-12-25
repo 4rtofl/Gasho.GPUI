@@ -18,6 +18,7 @@ use super::super::icons::icon;
 use super::super::lazy_rows::lazy_rows;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::{FOREGROUND, MUTED_FG, SURFACE_RAISED, TwText, border};
+use super::super::touch::ScrollsDown as _;
 use super::super::{Root, tooltip};
 use super::formats::Format;
 use super::inner::InnerFile;
@@ -92,7 +93,7 @@ impl MailPane {
             .debug_selector(|| "file-viewer-mail".into())
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
+            .scroll_down()
             .restrict_scroll_to_axis()
             .track_scroll(&self.scroll)
             .child(self.heading())

@@ -9,12 +9,11 @@
 //! So what it shows is drawn from data, by a function that it runs as it lays itself out, after the view's `render`:
 //! the function reaches the view by [`Listeners`] where what it draws handles input.
 
-use std::time::Instant;
-
 use gpui::{
     AnyElement, App, Bounds, Context, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels, WeakEntity,
     Window, prelude::*,
 };
+use web_time::Instant;
 
 use super::{Course, Timing};
 

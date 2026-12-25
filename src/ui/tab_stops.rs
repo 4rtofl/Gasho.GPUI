@@ -28,7 +28,7 @@ pub(super) const CHAT_ACTIONS: &str = "chat-actions";
 /// The id of the stop around the switch and the buttons at the right of a Reaction's name.
 pub(super) const REACTION_ACTIONS: &str = "reaction-actions";
 
-/// The id of the mark where the message box is, or the card in its place, among the stops over it.
+/// The id of the mark where the message box is, with what is asked at its top, among the stops over it.
 pub(super) const BOX_PLACE: &str = "box-place";
 
 /// A control the keys come to: its focus, and where it was drawn last ([`Stop::drawn`]), to bring it into view as they
@@ -375,9 +375,9 @@ impl Root {
         }
     }
 
-    /// Takes Tab (Shift+Tab `back`) round the controls of an image open over the window, of a plugin's detail, of the
-    /// accounts' list or of the past conversations' alone, while it is open over any screen, as gasho-web's dialogs and
-    /// popovers hold the focus: true where it did.
+    /// Takes Tab (Shift+Tab `back`) round the controls of an image or a file open over the window, of a plugin's detail,
+    /// of the accounts' list or of the past conversations' alone, while it is open over any screen, as gasho-web's
+    /// dialogs and popovers hold the focus: true where it did.
     pub(super) fn tab_held(&self, back: bool, window: &mut Window, cx: &mut App) -> bool {
         let Screen::Connected(live) = &self.screen else {
             return false;
@@ -408,6 +408,8 @@ impl Root {
             } else if let Some(stop) = history.stops.focused_stop(window) {
                 reveal(stop.bounds(), &stop.within);
             }
+        } else if let Some(stop) = viewed.and_then(|viewed| viewed.viewer_stops.focused_stop(window)) {
+            reveal(stop.bounds(), &stop.within);
         }
         super::focus_ring::moved_by_key(window, cx);
         true
@@ -441,10 +443,12 @@ impl Root {
                 && self.tab_sort.stops.focused(window))
             || self.open_history().is_some_and(|history| history.stops.focused(window))
             || (plugin_detail
-                && grid
+                && (grid
                     .detail_focus
                     .as_ref()
-                    .is_some_and(|f| f.contains_focused(window, cx)))
+                    .is_some_and(|f| f.contains_focused(window, cx))
+                    // The menu of its split button, before it is drawn.
+                    || super::split_button::menu_open()))
             || (live.detail.as_ref()).is_some_and(|detail| detail.viewing() && detail.viewer_stops.focused(window))
             || match live.route {
                 Route::Devices => self.devices.stops.focused(window),
@@ -555,15 +559,20 @@ impl Root {
         }
     }
 
-    /// Moves the focus to the first control of an image as it opens over the window, and back to what had it as it
-    /// closes, as gasho-web's dialog does.
+    /// Moves the focus to the first control of an image or a file as it opens over the window, and back to what had it as
+    /// it closes, as gasho-web's dialog does; as one opened from another file comes or closes, to a control there.
     pub(super) fn sync_viewer_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let focused = window.focused(cx).unwrap_or_else(|| self.focus.clone());
+        // What is over the Viewer keeps the keys until it closes.
+        let covered = self.palette.is_some() || self.modal_open();
         let Some(detail) = self.detail_mut() else {
             return;
         };
         if detail.viewing() {
             if detail.viewer_opener.is_some() {
+                if !covered && let Some(control) = super::trial::file_viewer_focus(detail) {
+                    window.focus(&detail.viewer_stops.get(control, cx), cx);
+                }
                 return;
             }
             detail.viewer_opener = Some(focused);
@@ -790,8 +799,8 @@ impl Root {
         {
             return false;
         }
-        // A card took the message box's place, and left the keys to the window: from there, as a browser goes on from
-        // where the box was, not from the top of the page.
+        // The card of what is asked over the message box left the keys to the window: from where the card and the box
+        // are, not from the top of the page.
         if let Some(detail) = live.detail.as_ref().filter(|_| self.focus.is_focused(window)) {
             window.focus(&detail.over.get(BOX_PLACE, cx), cx);
         }
