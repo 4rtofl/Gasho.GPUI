@@ -476,6 +476,71 @@ fn a_message_refused_with_its_box_gone_is_told_of() {
     assert!(written.drew("p：もうありません"));
 }
 
+/// The session s2 goes on as s9 (`/clear`).
+fn clears(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    root.update(cx, |root, cx| {
+        let session = &mut root.live_mut().unwrap().machines.list[0].sessions[1];
+        session.session_id = "s9".into();
+        session.previous_session_ids = vec!["s2".into()];
+        root.follow_cleared(cx);
+    });
+    cx.run_until_parked();
+    redraw(root, cx);
+}
+
+/// 4rtofl/Gasho.GPUI#861 (6): what is being written in the message box goes on as its session does under the id /clear
+/// gave it, before its part draws the view for that and once it has; and is sent to it.
+#[gpui::test]
+fn what_is_written_in_a_message_box_goes_on_as_its_session_is_cleared(app: &mut TestAppContext) {
+    let (root, cx, sent) = embedding(app);
+    let view = showing(&root, &sent, of(&[message_input("i", "s2")]), cx);
+    let input = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| view.kept.talk.borrow().as_ref().unwrap().input.clone())
+    };
+    let before = input(cx);
+    let at = control(&view, "field", "i", cx);
+    click(&root, at, cx);
+    cx.simulate_input("書きかけ");
+    clears(&root, cx);
+    assert_eq!(typed(&view, cx), "書きかけ");
+    // One it drew before it knew, then.
+    for id in ["s2", "s9"] {
+        goes_to(&root, &view, &sent, id, cx);
+        assert_eq!(typed(&view, cx), "書きかけ", "{id}");
+        assert!(input(cx) == before, "{id}");
+    }
+    cx.simulate_keystrokes("enter");
+    let wire = next(&sent, "session.input");
+    assert_eq!((&wire["sessionId"], &wire["text"]), (&json!("s9"), &json!("書きかけ")));
+}
+
+/// 4rtofl/Gasho.GPUI#861 (6): so does a message on its way: refused, it is back in the box; taken, its part is told.
+#[test]
+fn a_message_on_its_way_goes_on_as_its_session_is_cleared() {
+    for taken in [false, true] {
+        let mut app = TestAppContext::single();
+        let (root, cx, sent) = embedding(&mut app);
+        let input = |id: &str| {
+            let val = json!({"session": session_ref(id), "autofocus": false, "pickers": false, "onSent": "said"});
+            of_2(&[part("i", "message-input", val)])
+        };
+        let view = showing(&root, &sent, input("s2"), cx);
+        let first = sends(&root, &view, &sent, "一", cx);
+        clears(&root, cx);
+        while sent().is_some() {}
+        shows(&root, &view, &sent, input("s9"), cx);
+        assert_eq!(talk(&view, cx), (waiting("一"), None));
+        if taken {
+            says(&root, answer(&first, json!({"ok": true})), cx);
+            assert_eq!(next_event(&sent).0, "said");
+        } else {
+            answers(&root, &first, refused(), cx);
+            assert_eq!(talk(&view, cx), (Vec::new(), Some("受け取れません".into())));
+            assert_eq!(typed(&view, cx), "一");
+        }
+    }
+}
+
 /// 4rtofl/Gasho.GPUI#841 (5): the conversation of a view, and what is being written in its message box, are apart from
 /// those of the session's own screen, open on the same session.
 #[test]

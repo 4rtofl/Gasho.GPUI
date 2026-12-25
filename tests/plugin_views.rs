@@ -14,8 +14,8 @@ use gasho_gpui::plugin::{PartKind, PluginInfo};
 use gasho_gpui::plugin_host::Ran;
 use gasho_gpui::plugin_views::{
     AnswerPick, AppTries, DrawnOn, Events, Moves, NO_PART, Notice, NoticeButton, Renders, STARTING, ScreenAction,
-    Source, Told, Tone, ViewAttachment, ViewFor, ViewKey, ViewOpen, ViewParts, contributed, drawn_on, latest_reply,
-    no_part, slot, sources,
+    Source, Told, Tone, Unanswered, ViewAttachment, ViewFor, ViewKey, ViewOpen, ViewParts, contributed, drawn_on,
+    latest_reply, no_part, slot, sources,
 };
 use gasho_gpui::state::MachineInfo;
 use serde_json::{Value, json};
@@ -878,4 +878,66 @@ fn what_changed_and_was_not_answered_is_sent_again() {
     assert!(events.answered(5).is_some());
     assert_eq!(events.press_to_send(), None);
     assert_eq!(events.next_to_send(), Some((6, typed(3))));
+}
+
+/// 4rtofl/Gasho.GPUI#861 (7): what was pressed and has no answer to come is told apart by whether it was sent, in turn.
+#[test]
+fn what_was_pressed_is_told_as_the_part_goes() {
+    let go = |of: &str| json!({"action": of});
+    let mut events = Events::default();
+    assert!(events.press("a", go("a")) && events.press("b", go("b")));
+    events.change("f", go("f"));
+    assert_eq!(events.next_to_send(), Some((1, go("a"))));
+    let gone = |of: &str, sent: bool| Unanswered { of: of.into(), sent };
+    assert_eq!(events.interrupted(), [gone("a", true), gone("b", false)]);
+    assert!(events.interrupted().is_empty());
+    assert_eq!(events.next_to_send(), Some((2, go("f"))), "it waits on");
+    assert!(events.interrupted().is_empty());
+}
+
+/// 4rtofl/Gasho.GPUI#861 (3): each thing done keeps which it was, sent again too; one that takes the place of another is
+/// a new one.
+#[test]
+fn what_was_done_keeps_which_it_was() {
+    let event = |of: &str| json!({"action": of});
+    let mut events = Events::default();
+    assert!(events.press("a", event("a")));
+    events.change("f", event("f"));
+    let first: Vec<u64> = events.pending().collect();
+    assert_eq!(first.len(), 2);
+    events.change("f", event("f"));
+    let now: Vec<u64> = events.pending().collect();
+    assert_eq!(now[0], first[0]);
+    assert!(!first.contains(&now[1]));
+    assert_eq!(events.next_to_send(), Some((1, event("a"))));
+    assert_eq!(events.done_as(1), Some(now[0]));
+    events.answered(1);
+    assert_eq!(events.next_to_send(), Some((2, event("f"))));
+    events.interrupted();
+    assert_eq!(events.next_to_send(), Some((3, event("f"))));
+    assert_eq!(events.done_as(3), Some(now[1]));
+    assert!(events.press("b", event("b")));
+    let last = events.pending().last();
+    assert_eq!(events.rest_to_send().len(), 1);
+    assert_eq!(events.done_as(4), last);
+}
+
+/// 4rtofl/Gasho.GPUI#861 (13): what a part that is back is told first takes the place of what waited of the same nodes,
+/// before what was pressed since.
+#[test]
+fn what_a_part_that_is_back_is_told_goes_first() {
+    let event = |of: &str, value: u32| json!({"action": of, "value": value});
+    let mut events = Events::default();
+    events.change("f", event("f", 1));
+    events.change("g", event("g", 1));
+    events.change("list", event("list", 1));
+    assert!(events.press("go", event("go", 1)));
+    let told = vec![("e".to_owned(), event("e", 2)), ("f".to_owned(), event("f", 2))];
+    events.tell_first(&["e", "f", "g"], told);
+    let mut sent = Vec::new();
+    while let Some((n, event)) = events.next_to_send() {
+        events.answered(n);
+        sent.push(event);
+    }
+    assert_eq!(sent, [event("e", 2), event("f", 2), event("list", 1), event("go", 1)]);
 }

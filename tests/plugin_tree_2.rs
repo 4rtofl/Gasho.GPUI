@@ -478,3 +478,33 @@ fn a_tab_only_given_back_does_not_undo_the_one_picked_since() {
     state.follow(&first);
     assert_eq!(shown(&state, &first), "a", "given another than the last");
 }
+
+/// 4rtofl/Gasho.GPUI#861 (13): a part that is back, which knows nothing of the view, is told of what differs from what it
+/// gives, told before or not; of nothing else.
+#[test]
+fn a_part_that_is_back_is_told_what_differs_from_what_it_gives() {
+    let shown = |typed: &str, open: bool| {
+        let mut field = field("f", typed);
+        field["part"]["val"]["onChange"] = json!("typed");
+        tree(&[field, disclosure("d", open, &[]), part("stack", column(&[0, 1]))])
+    };
+    let first = shown("", false);
+    let mut state = ViewState::default();
+    assert_eq!(state.tell_again(&first, 0), None);
+    assert_eq!(state.tell_again(&first, 1), None);
+    state.type_text(&first, 0, "あ");
+    state.tell(&first, 0);
+    state.toggle(&first, 1);
+    let typed = json!({"action": "typed", "key": "f", "value": {"tag": "text", "val": "あ"}});
+    let opened = json!({"action": "toggled", "key": "d", "value": {"tag": "flag", "val": true}});
+    for _ in 0..2 {
+        state.follow(&first);
+        assert_eq!(state.tell_again(&first, 0), Some(typed.clone()));
+        assert_eq!(state.tell_again(&first, 1), Some(opened.clone()));
+        assert_eq!(state.tell_again(&first, 2), None);
+    }
+    let knows = shown("あ", true);
+    state.follow(&knows);
+    assert_eq!(state.tell_again(&knows, 0), None);
+    assert_eq!(state.tell_again(&knows, 1), None);
+}
