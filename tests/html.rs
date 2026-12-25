@@ -240,11 +240,11 @@ fn what_gasho_hub_tells_is_read() {
 #[test]
 fn an_older_gasho_daemon_has_no_html() {
     let machine = |more: Value| -> MachineInfo {
-        serde_json::from_value(json!({"id": "m1", "name": "box", "canHtml": more})).unwrap()
+        serde_json::from_value(json!({"id": "m1", "name": "box", "connected": true, "canHtml": more})).unwrap()
     };
     assert!(machine(json!(true)).can_html);
     assert!(!machine(json!(null)).can_html);
-    let older: MachineInfo = serde_json::from_value(json!({"id": "m1", "name": "box"})).unwrap();
+    let older: MachineInfo = serde_json::from_value(json!({"id": "m1", "name": "box", "connected": true})).unwrap();
     assert!(!older.can_html && !older.can_launch_html);
     let text = |more: Value| -> TranscriptBlock {
         let mut block = json!({"type": "text", "text": "x"});
