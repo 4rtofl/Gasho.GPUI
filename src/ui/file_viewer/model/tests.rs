@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use super::super::formats::{Contents, Format};
 use super::draw::{Frame, View, draw};
 use super::glb::thinned;
-use super::{BROKEN, EMPTY, Look, Model, PLAIN, Shape, UNPAINTED, dot, minus};
+use super::{BROKEN, EMPTY, Look, Model, PLAIN, Paint, Shape, UNPAINTED, dot, minus};
 
 const WIDTH: usize = 200;
 const HEIGHT: usize = 100;
@@ -676,6 +676,28 @@ fn a_list_that_many_parts_have_in_common_is_read_soon() {
     let model = model("glb", &glb);
     let taken = begun.elapsed();
     assert_eq!((model.size, model.count()), ([2., 1., 1.], 4002));
+    assert!(taken < Duration::from_secs(10), "{taken:?}");
+}
+
+// Condition 1: as a scene of small boxes, each of another color than the one before it.
+#[test]
+fn a_model_of_many_parts_is_read_soon() {
+    let begun = Instant::now();
+    let mut shape = Shape::default();
+    for corner in [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]] {
+        shape.corner(corner, UNPAINTED).unwrap();
+    }
+    for at in 0..100_000 {
+        shape.triangle([0, 1, 2]).unwrap();
+        shape.paint(Paint {
+            unlit: at % 2 == 0,
+            ..PLAIN
+        });
+    }
+    let model = shape.finish(true, false).unwrap();
+    let taken = begun.elapsed();
+    assert_eq!((model.count(), model.parts.len()), (100_000, 100_000));
+    assert!(model.parts.iter().all(|part| part.count == 1));
     assert!(taken < Duration::from_secs(10), "{taken:?}");
 }
 

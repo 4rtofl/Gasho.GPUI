@@ -481,8 +481,9 @@ mod window {
     use super::super::super::tooltip;
     use super::super::super::window_controls;
     use super::super::super::{INPUT, PALETTE, Root, Screen, SidePanel};
-    use super::super::formats::Format;
+    use super::super::formats::{Contents, Format};
     use super::super::model::draw::View;
+    use super::super::model::read_obj;
     use super::super::model::tests::glb_sheets;
     use super::super::model_pane::ModelPane;
     use super::super::reader::READER;
@@ -1309,15 +1310,13 @@ mod window {
             ]
         });
         cx.simulate_mouse_move(at + point(px(60.), px(20.)), MouseButton::Left, Modifiers::none());
-        let turning = viewer.get();
-        cx.run_until_parked();
         let turned = View::FRONT.turned([60., 20.]);
         assert_eq!(looked_at(&root, cx), (turned, Some(turned)));
-        assert!(
-            turning > 0 && viewer.get() > turning,
+        assert_eq!(
+            (all.get(), viewer.get()),
+            (0, 2),
             "as it is turned, and as the picture is there"
         );
-        assert_eq!(all.get(), 0);
         // macOS tells where the pointer is again and again as a button is held: nothing is made anew for that.
         viewer.set(0);
         cx.simulate_mouse_move(at + point(px(60.), px(20.)), MouseButton::Left, Modifiers::none());
@@ -1582,6 +1581,45 @@ mod window {
         redraw(&root, cx);
         assert_eq!(looked_at(&root, cx), (View::SIDE, Some(View::SIDE)));
         assert!(is_fine(&root, cx));
+    }
+
+    // As one of large triangles, thousands of them one over another. That long is not waited for here.
+    #[test]
+    fn a_model_that_takes_too_long_to_draw_stays_as_it_was_or_is_said_to() {
+        let hub = hub(&[("block.obj", BLOCK)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads("obj", BLOCK));
+        sent(&root, cx, "/repo/block.obj");
+        click(&root, cx, "sent-file-chip");
+        root.update(cx, |root, cx| {
+            root.change_viewed_model(cx, |pane| pane.view = View::TOP);
+            root.viewed_model_took_too_long(cx);
+        });
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer-model-drawn"));
+        assert_eq!(looked_at(&root, cx), (View::TOP, Some(View::FRONT)));
+        // Looked at another way by then, it is drawn that way.
+        root.update(cx, |root, cx| {
+            root.change_viewed_model(cx, |pane| pane.view = View::TOP);
+            root.change_viewed_model(cx, |pane| pane.view = View::SIDE);
+            root.viewed_model_took_too_long(cx);
+        });
+        redraw(&root, cx);
+        assert_eq!(looked_at(&root, cx), (View::SIDE, Some(View::SIDE)));
+
+        let Contents::Model(model) = read_obj(BLOCK.into()) else {
+            panic!("it is a model");
+        };
+        root.update(cx, |root, cx| {
+            root.change_viewed_model(cx, |pane| *pane = ModelPane::new(*model));
+        });
+        assert!(
+            drawn(cx, "file-viewer-said 読み込み中…"),
+            "until the first picture is there"
+        );
+        root.update(cx, |root, cx| root.viewed_model_took_too_long(cx));
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer-said 形が複雑すぎるので、表示できません。"));
     }
 
     // #732, conditions 3 and 4.
