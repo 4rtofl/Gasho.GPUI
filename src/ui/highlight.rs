@@ -4,7 +4,7 @@
 
 //! code-highlight (4rtofl/Gasho.Epic#1274): a code in the files panel and in the conversation, its comments, its
 //! strings, its keywords and so on each in a color. A code is drawn at once in one color; it is read away from the
-//! screens from its top, and what shows it is drawn again with the colors read so far.
+//! screens from its top, and what shows it is drawn again once the lines in view have their colors.
 
 use std::cell::{Cell, RefCell};
 use std::cmp::Reverse;
@@ -16,6 +16,7 @@ use std::rc::Rc;
 use gpui::{Context, Hsla, Priority, SharedString, Task};
 
 use super::Root;
+use super::fonts::LineColors;
 use super::pick_text::PickText;
 use super::theme::{
     CODE_COMMENT, CODE_CONSTANT, CODE_DELETED, CODE_FUNCTION, CODE_INSERTED, CODE_KEYWORD, CODE_STRING, CODE_TAG,
@@ -51,6 +52,8 @@ fn in_color((range, kind): (Range<usize>, Kind)) -> (Range<usize>, Hsla) {
 /// A code with its colors, which are read while it is drawn.
 struct Coloring {
     colors: Rc<RefCell<Colors>>,
+    /// The first of its lines painted since it was last drawn, and the line after the last of them.
+    in_view: Rc<Cell<(usize, usize)>>,
     reading: Rc<Cell<bool>>,
     /// Reads the code; it ends with this.
     task: Option<Task<()>>,
@@ -60,20 +63,22 @@ impl Coloring {
     fn new(colors: Colors) -> Self {
         Self {
             colors: Rc::new(RefCell::new(colors)),
+            in_view: Rc::default(),
             reading: Rc::default(),
             task: None,
         }
     }
 
-    /// `text` is drawn: reads what is left of it, telling `drawn_again` of each few lines read.
+    /// `text` is drawn: reads what is left of it, telling `drawn_again` of the lines in view as they are.
     fn go_on(&mut self, text: &SharedString, drawn_again: fn(&mut Root, &mut Context<Root>), cx: &Context<Root>) {
         self.colors.borrow_mut().set_text(text.clone());
+        self.in_view.set((usize::MAX, 0));
         // One that is reading goes on with the new text by itself.
         if self.reading.get() || self.colors.borrow().next_step().is_none() {
             return;
         }
         self.reading.set(true);
-        let (colors, reading) = (self.colors.clone(), self.reading.clone());
+        let (colors, in_view, reading) = (self.colors.clone(), self.in_view.clone(), self.reading.clone());
         self.task = Some(cx.spawn(async move |root, cx| {
             loop {
                 let step = colors.borrow().next_step();
@@ -84,13 +89,27 @@ impl Coloring {
                     .background_executor()
                     .spawn_with_priority(Priority::Low, async move { step.run() })
                     .await;
+                let lines = read.lines();
                 let changed = colors.borrow_mut().take(read);
-                if changed && root.update(cx, drawn_again).is_err() {
+                let (first, end) = in_view.get();
+                let shown = lines.start < end && first < lines.end;
+                if changed && shown && root.update(cx, drawn_again).is_err() {
                     return;
                 }
             }
             reading.set(false);
         }));
+    }
+
+    /// The colors of the lines of a text drawn, the first of which is its line `first` (from 0).
+    fn lines_from(&self, first: usize) -> LineColors {
+        let (colors, in_view) = (self.colors.clone(), self.in_view.clone());
+        Rc::new(move |line: usize| {
+            let line = first + line;
+            let (start, end) = in_view.get();
+            in_view.set((start.min(line), end.max(line + 1)));
+            colors.borrow().line(line).map(in_color).collect()
+        })
     }
 
     /// It is not drawn now: its reading ends, and goes on from there once it is drawn again.
@@ -130,25 +149,12 @@ impl FileColors {
         files[0].go_on(text, |_, cx| cx.notify(), cx);
     }
 
-    /// The line `line` (from 0) of the text drawn, `drawn`, in its colors.
-    pub(super) fn line(&self, line: usize, drawn: PickText) -> PickText {
-        drawn.colored(self.line_colors(line))
-    }
-
-    fn line_colors(&self, line: usize) -> Vec<(Range<usize>, Hsla)> {
-        let files = self.files.borrow();
-        let colors = files.first().map(|coloring| coloring.colors.borrow());
-        colors.map_or_else(Vec::new, |colors| colors.line(line).map(in_color).collect())
-    }
-
-    /// The whole of the text drawn, `drawn`, with the lines of it in view in their colors.
-    pub(super) fn whole(&self, drawn: PickText) -> PickText {
-        let Some(colors) = self.files.borrow().first().map(|coloring| coloring.colors.clone()) else {
-            return drawn;
-        };
-        drawn.colored_in_view(Rc::new(move |line: usize| -> Vec<(Range<usize>, Hsla)> {
-            colors.borrow().line(line).map(in_color).collect()
-        }))
+    /// The lines of the text drawn from its line `first` (from 0) on, `drawn`, in their colors.
+    pub(super) fn lines_from(&self, first: usize, drawn: PickText) -> PickText {
+        match self.files.borrow().first() {
+            Some(coloring) => drawn.colored(coloring.lines_from(first)),
+            None => drawn,
+        }
     }
 
     /// The panel shows another file, or none.
@@ -179,30 +185,25 @@ struct Block {
 }
 
 impl BlockColors {
-    /// The colors read so far of `text`, a code block's as it is drawn, in the language `lang` it is said to be in.
-    pub(super) fn draw(&self, lang: &str, text: &SharedString, cx: &Context<Root>) -> Vec<(Range<usize>, Hsla)> {
+    /// The colors of the lines of `text`, a code block's as it is drawn, in the language `lang` it is said to be in.
+    pub(super) fn draw(&self, lang: &str, text: &SharedString, cx: &Context<Root>) -> LineColors {
         let mut blocks = self.blocks.borrow_mut();
         let lang = parse::language_of(lang);
         let key = (text.len(), self.hasher.hash_one((lang, text.as_ref())));
-        if !blocks.contains_key(&key) {
-            let coloring = written_on(&mut blocks, lang, text)
-                .unwrap_or_else(|| Coloring::new(Colors::new(Language::Named(lang.to_owned()), text.clone())));
-            blocks.insert(
-                key,
-                Block {
-                    coloring,
-                    drawn: 0,
-                    went_on: false,
-                },
-            );
-        }
-        let Some(block) = blocks.get_mut(&key) else {
-            return Vec::new();
+        let mut coloring = match blocks.remove(&key) {
+            Some(block) => block.coloring,
+            None => written_on(&mut blocks, lang, text)
+                .unwrap_or_else(|| Coloring::new(Colors::new(Language::Named(lang.to_owned()), text.clone()))),
         };
-        block.drawn = self.frame.get();
-        block.went_on = false;
-        block.coloring.go_on(text, Root::code_read, cx);
-        block.coloring.colors.borrow().all().map(in_color).collect()
+        coloring.go_on(text, Root::code_read, cx);
+        let colors = coloring.lines_from(0);
+        let block = Block {
+            coloring,
+            drawn: self.frame.get(),
+            went_on: false,
+        };
+        blocks.insert(key, block);
+        colors
     }
 
     /// Once a frame, before anything is drawn in it. The blocks drawn in the last frame, or in one of the `held` before
@@ -234,13 +235,13 @@ impl BlockColors {
 }
 
 /// The colors of the block `text` was until more of it was written, or until the fence that closes it was, which the
-/// line break before it goes with.
+/// line break before it goes with. A blank one has none, and does not tell how a PHP block is to be read yet.
 fn written_on(blocks: &mut HashMap<(usize, u64), Block>, lang: &str, text: &SharedString) -> Option<Coloring> {
     let before = blocks
         .iter()
         .filter(|(_, block)| {
             let colors = block.coloring.colors.borrow();
-            let written = colors.text().trim_end_matches('\n');
+            let written = colors.text().trim_end();
             !written.is_empty()
                 && text.starts_with(written)
                 && matches!(colors.language(), Language::Named(name) if name == lang)

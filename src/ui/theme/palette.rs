@@ -64,7 +64,7 @@ variables! {
     // Of a code (code-highlight), Gasho.GPUI's own: a gray between neutral-400 and neutral-500, and Tailwind's
     // emerald-300, violet-300, amber-300, blue-300, cyan-200 and red-300, the last and the first again for the lines of a
     // diff.
-    CodeComment = "code-comment", 0x8b8b8bff;
+    CodeComment = "code-comment", 0x949494ff;
     CodeString = "code-string", 0x5ee9b5ff;
     CodeKeyword = "code-keyword", 0xc4b4ffff;
     CodeConstant = "code-constant", 0xffd230ff;

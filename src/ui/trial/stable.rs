@@ -148,11 +148,7 @@ pub(in crate::ui) struct FileColors;
 impl FileColors {
     pub(in crate::ui) fn draw(&self, _path: &str, _: &SharedString, _: &Context<Root>) {}
 
-    pub(in crate::ui) fn line(&self, _line: usize, drawn: PickText) -> PickText {
-        drawn
-    }
-
-    pub(in crate::ui) fn whole(&self, drawn: PickText) -> PickText {
+    pub(in crate::ui) fn lines_from(&self, _first: usize, drawn: PickText) -> PickText {
         drawn
     }
 

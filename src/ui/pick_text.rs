@@ -267,18 +267,9 @@ pub(super) struct PickText {
 impl PickText {
     /// See [`MonoText::colored`].
     #[cfg(feature = "canary")]
-    pub(super) fn colored(self, colors: Vec<(std::ops::Range<usize>, gpui::Hsla)>) -> Self {
+    pub(super) fn colored(self, colors: super::fonts::LineColors) -> Self {
         Self {
             drawn: self.drawn.colored(colors),
-            ..self
-        }
-    }
-
-    /// See [`MonoText::colored_in_view`].
-    #[cfg(feature = "canary")]
-    pub(super) fn colored_in_view(self, colors: super::fonts::LineColors) -> Self {
-        Self {
-            drawn: self.drawn.colored_in_view(colors),
             ..self
         }
     }

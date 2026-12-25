@@ -176,9 +176,7 @@ pub fn mono_text(text: impl Into<SharedString>) -> MonoText {
         styled: StyledText::new(text.clone()),
         text,
         #[cfg(feature = "canary")]
-        colors: Vec::new(),
-        #[cfg(feature = "canary")]
-        in_view: None,
+        colors: None,
     }
 }
 
@@ -190,32 +188,28 @@ pub struct MonoText {
     text: SharedString,
     styled: StyledText,
     #[cfg(feature = "canary")]
-    colors: Vec<(Range<usize>, Hsla)>,
-    #[cfg(feature = "canary")]
-    in_view: Option<LineColors>,
+    colors: Option<LineColors>,
 }
 
 impl MonoText {
-    /// Its pieces in `colors` (their bytes in the text, in order) in these colors, the rest in the window's.
+    /// The pieces of its lines in the `colors` of each, the rest in the window's. It is laid out in one color, and its
+    /// lines in view alone are painted in theirs: gpui compares all the pieces of a text laid out in several with those
+    /// of the frame before, each time it is drawn, wherever it is.
     #[cfg(feature = "canary")]
-    pub fn colored(self, colors: Vec<(Range<usize>, Hsla)>) -> Self {
-        Self { colors, ..self }
-    }
-
-    /// Its lines in view alone are painted, their pieces in the `colors` of each: a long text is laid out in one color,
-    /// as gpui compares all its pieces with those of the frame before.
-    #[cfg(feature = "canary")]
-    pub fn colored_in_view(self, colors: LineColors) -> Self {
+    pub fn colored(self, colors: LineColors) -> Self {
         Self {
-            in_view: Some(colors),
+            colors: Some(colors),
             ..self
         }
     }
 
     #[cfg(feature = "canary")]
-    fn paint_in_view(&self, colors: &LineColors, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-        let layout = self.layout();
+    fn paint_in_colors(&self, colors: &LineColors, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         let view = window.content_mask().bounds;
+        if !bounds.intersects(&view) {
+            return;
+        }
+        let layout = self.layout();
         let style = window.text_style();
         let font_size = style.font_size.to_pixels(window.rem_size());
         let line_height = layout.line_height();
@@ -232,10 +226,10 @@ impl MonoText {
                 break;
             }
             let line = SharedString::from(line.to_owned());
-            let runs = in_colors(&line, &style.to_run(line.len()), &colors(before + i));
-            let runs = cjk_in_sans(&line, runs);
+            let own = colors(before + i);
+            let runs = cjk_in_sans(&line, in_colors(&line, &style.to_run(line.len()), &own));
             #[cfg(all(test, target_os = "linux"))]
-            laid_out::add(&line, Some(&runs));
+            laid_out::add(&line, (!own.is_empty()).then_some(&runs[..]));
             // As wide as it was laid out in one color, for its rows to break at the same places.
             let shaped = window
                 .text_system()
@@ -250,12 +244,7 @@ impl MonoText {
 
     /// What its text is drawn in; none where that is all the window's style.
     fn runs(&self, window: &Window) -> Option<Vec<TextRun>> {
-        let run = || window.text_style().to_run(self.text.len());
-        #[cfg(feature = "canary")]
-        if !self.colors.is_empty() {
-            return Some(cjk_in_sans(&self.text, in_colors(&self.text, &run(), &self.colors)));
-        }
-        (!self.text.is_ascii()).then(|| cjk_in_sans(&self.text, vec![run()]))
+        (!self.text.is_ascii()).then(|| cjk_in_sans(&self.text, vec![window.text_style().to_run(self.text.len())]))
     }
 
     /// Where its text was laid out, once it is prepainted.
@@ -316,8 +305,8 @@ impl Element for MonoText {
         cx: &mut App,
     ) {
         #[cfg(feature = "canary")]
-        if let Some(colors) = &self.in_view {
-            return self.paint_in_view(colors, bounds, window, cx);
+        if let Some(colors) = &self.colors {
+            return self.paint_in_colors(colors, bounds, window, cx);
         }
         self.styled
             .paint(id, inspector_id, bounds, request_layout, prepaint, window, cx);
@@ -357,6 +346,22 @@ pub(super) mod laid_out {
     pub(in crate::ui) fn take() -> Vec<(SharedString, Pieces)> {
         SEEN.with_borrow_mut(|seen| seen.replace(Vec::new()))
             .unwrap_or_default()
+    }
+
+    /// How `text`, laid out whole or a line at a time, was drawn last since the last look.
+    pub(in crate::ui) fn drawn(text: &str) -> Option<Pieces> {
+        let seen = take();
+        let whole = seen.iter().rposition(|(laid, _)| laid.as_ref() == text);
+        let lines: Vec<&str> = text.split('\n').collect();
+        let in_lines = seen
+            .windows(lines.len())
+            .rposition(|laid| laid.iter().zip(&lines).all(|((laid, _), line)| laid.as_ref() == *line));
+        // A text's lines are painted after it is laid out whole.
+        if in_lines > whole {
+            let lines = seen.into_iter().skip(in_lines?).take(lines.len());
+            return Some(lines.flat_map(|(_, pieces)| pieces).collect());
+        }
+        Some(seen.into_iter().nth(whole?)?.1)
     }
 }
 

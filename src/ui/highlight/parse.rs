@@ -76,11 +76,16 @@ static SCOPES: LazyLock<Vec<(Scope, Says)>> = LazyLock::new(|| {
         ("punctuation.definition.comment", Says::AsAround),
         ("punctuation.definition.constant", Says::AsAround),
         ("punctuation.definition.deleted", Says::AsAround),
+        ("punctuation.definition.from-file", Says::AsAround),
         ("punctuation.definition.inserted", Says::AsAround),
+        ("punctuation.definition.to-file", Says::AsAround),
         ("punctuation.definition.string", Says::AsAround),
         ("punctuation.separator.decimal", Says::AsAround),
         ("markup.deleted", Says::Is(Deleted)),
         ("markup.inserted", Says::Is(Inserted)),
+        // The names of a diff's files, which a line of `-- ` removed is taken for, and one of `++ ` added.
+        ("meta.header.from-file", Says::Is(Deleted)),
+        ("meta.header.to-file", Says::Is(Inserted)),
         ("string.unquoted.heredoc", Says::Is(String)),
         // YAML's words with no quotes.
         ("string.unquoted", Says::AsAround),
@@ -437,10 +442,10 @@ impl Colors {
         self.read = read.to;
         self.stopped = read.next.is_none();
         if self.stopped || self.read == self.text.len() {
-            self.lines.truncate(read.lines_before + read.lines.len());
+            self.lines.truncate(read.lines().end);
         }
         // In place of the same lines as they were before a change, if they are there.
-        let under = self.lines.len().min(read.lines_before + read.lines.len());
+        let under = self.lines.len().min(read.lines().end);
         let first_of = |line: usize| {
             self.lines
                 .get(line)
@@ -480,13 +485,6 @@ impl Colors {
             .iter()
             .map(move |piece| ((piece.start - start) as usize..(piece.end - start) as usize, piece.kind))
     }
-
-    /// The pieces of the whole text with a color.
-    pub fn all(&self) -> impl Iterator<Item = (Range<usize>, Kind)> {
-        self.pieces
-            .iter()
-            .map(|piece| (piece.start as usize..piece.end as usize, piece.kind))
-    }
 }
 
 /// A few lines of a text to read, away from the screens.
@@ -511,6 +509,13 @@ pub struct Read {
     pieces: Vec<Piece>,
     /// Where the next step goes on; none where there is none.
     next: Option<Mark>,
+}
+
+impl Read {
+    /// The lines read, from 0.
+    pub fn lines(&self) -> Range<usize> {
+        self.lines_before..self.lines_before + self.lines.len()
+    }
 }
 
 impl Step {

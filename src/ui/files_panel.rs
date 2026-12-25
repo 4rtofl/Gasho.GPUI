@@ -2112,7 +2112,7 @@ fn text_view(files: &Files, path: &str, shown: &Shown, cx: &Context<Root>) -> An
         if wrap {
             return viewer
                 .px_3()
-                .child(files.colors.whole(files.pick.piece(0, shown.text.clone())))
+                .child(files.colors.lines_from(0, files.pick.piece(0, shown.text.clone())))
                 .child(follow)
                 .into_any_element();
         }
@@ -2142,7 +2142,7 @@ fn text_view(files: &Files, path: &str, shown: &Shown, cx: &Context<Root>) -> An
                         .flex_1()
                         .min_w_0()
                         .pr_4()
-                        .child(files.colors.line(i, files.pick.piece(i, line.clone()))),
+                        .child(files.colors.lines_from(i, files.pick.piece(i, line.clone()))),
                 )
             }))
             .child(follow)
@@ -2234,7 +2234,7 @@ fn text_rows(root: &mut Root, rows: Range<usize>, numbered: bool) -> Vec<AnyElem
                 .min_h(px(LINE_HEIGHT))
                 .when(numbered, |b| b.pr_4())
                 .when(!numbered, |b| b.px_3())
-                .child(root.files.colors.line(i, pick.piece(i, line)))
+                .child(root.files.colors.lines_from(i, pick.piece(i, line)))
                 .into_any_element(),
         )
     })
