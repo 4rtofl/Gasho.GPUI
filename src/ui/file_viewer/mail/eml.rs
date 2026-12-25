@@ -206,7 +206,13 @@ fn untold(message: &Message<'_>) -> Charset {
         return charset;
     }
     let is_kana = |char: char| matches!(char, '\u{3041}'..='\u{30ff}');
-    untold.encoding(texts.iter().any(|part| text(part, Charset::Utf8).contains(is_kana)))
+    let is_japanese = |part: &MessagePart<'_>| {
+        let said = part.content_type().and_then(|kind| kind.attribute("charset"));
+        let said = Charset::from_label(known_name(said.unwrap_or_default()).as_bytes());
+        matches!(said, Some(Charset::Iso2022Jp | Charset::EucJp | Charset::ShiftJis))
+            || text(part, Charset::Utf8).contains(is_kana)
+    };
+    untold.encoding(texts.iter().any(is_japanese))
 }
 
 /// `text`, whose lines that end in a space go on in the next (RFC 3676): the space was put there too, with `delsp`.

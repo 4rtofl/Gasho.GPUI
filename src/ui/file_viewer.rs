@@ -578,9 +578,7 @@ impl Root {
             Some(panel) if panel.path == path => Some(panel.at),
             _ => None,
         };
-        let text = self.files.file.as_ref().and_then(|file| file.text.as_deref());
-        let is_covered = Format::opens_over_text(path) && text.is_some_and(|text| !nothing_in(path, text));
-        let shown = shown && !is_covered;
+        let shown = shown && !Format::opens_over_text(path);
         let full = (!shown && !is_previewed_image(path))
             .then(|| self.in_session_folder(path))
             .flatten();
@@ -593,8 +591,10 @@ impl Root {
         if matches!(asked, Some(PanelFileAt::Checking { .. } | PanelFileAt::Readable)) {
             return;
         }
+        let text = self.files.file.as_ref().and_then(|file| file.text.as_deref());
+        let is_empty = text.is_some_and(|text| nothing_in(path, text));
         let checking = PanelFileAt::Checking {
-            opens: asked == Some(PanelFileAt::Asked),
+            opens: asked == Some(PanelFileAt::Asked) && !is_empty,
         };
         self.set_panel_file(Some((path, checking)));
         let path = path.to_owned();

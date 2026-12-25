@@ -1814,8 +1814,9 @@ fn render_file(
             })
             .child(draft.input.clone());
     } else if let Some(file) = file {
-        // One that is no text has the button under why it is not shown.
-        let button = (file.text.as_ref()).and_then(|_| trial::panel_file_button(detail, path, cx));
+        // One that is no text has the button under why it is not shown, and an empty one has none.
+        let is_written = file.text.as_ref().is_some_and(|text| !text.is_empty());
+        let button = is_written.then(|| trial::panel_file_button(detail, path, cx)).flatten();
         rest = rest
             .children(button.map(|button| div().flex().child(button)))
             .child(file_view(files, path, file, detail, stage, cx));
