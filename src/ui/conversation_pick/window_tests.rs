@@ -430,13 +430,16 @@ fn a_data_table_s_cells_are_picked_and_it_is_sorted_and_its_rows_lit_as_before()
 fn what_a_data_table_s_delta_says_is_picked_with_its_row() {
     let block = r#"{"component": "data-table", "title": "見本", "columns": [
         {"key": "a", "label": "名前", "type": "text"}, {"key": "d", "label": "増減", "type": "delta"}],
-        "rows": [{"a": "い", "d": 12.4}, {"a": "ろ", "d": -3.1}]}"#;
+        "rows": [{"a": "い", "d": 12.4}, {"a": "ろ", "d": -3.1}, {"a": "は", "d": 16777217.3}]}"#;
     let mut app = TestAppContext::single();
     let reply = said("e0", "assistant", &format!("```gasho-ui\n{block}\n```"));
     let (root, cx) = window(&mut app, json!({}), json!([reply]), 1600.);
     let (picks, _) = picks(&root, cx);
-    // The arrow tells which way it went, and is no text.
-    assert_eq!(copied(cx, &picks, "い", "3.1%"), "い\t12.4%\nろ\t3.1%");
+    // The arrow tells which way it went, and is no text. The last is 16777218 as an `f32`.
+    assert_eq!(
+        copied(cx, &picks, "い", "16777217.3%"),
+        "い\t12.4%\nろ\t3.1%\nは\t16777217.3%"
+    );
 }
 
 #[test]

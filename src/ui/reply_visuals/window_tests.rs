@@ -6,6 +6,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use egpui::{DonutChart, DonutDatum, StatCard, TrafficCard, TrafficChannel, TrafficPoint, TrafficRange};
@@ -16,6 +17,7 @@ use gpui::{
 use serde_json::{Value, json};
 
 use crate::ui::anim::set_motion_reduced;
+use crate::ui::detail::layer_tests::Written;
 use crate::ui::parts::window_for_test;
 use crate::ui::tests::root_for_test;
 use crate::ui::theme::{BACKGROUND, set, set_egpui_theme};
@@ -353,6 +355,49 @@ fn a_figure_writes_the_numbers_it_is_given_not_their_f32s() {
         &[],
     );
     assert!(exact(&numbers, 123_456_789.), "{numbers:?}");
+}
+
+// The same through a reply: what is drawn of the numbers its block has.
+#[test]
+fn a_reply_s_figures_say_the_numbers_of_their_block() {
+    let usd = json!({"style": "currency", "currency": "USD"});
+    let tile = |stat: Value| json!({"component": "stat-card", "stats": [stat]});
+    let days = json!([{"label": "1", "values": {"a": 123_456_780}}, {"label": "2", "values": {"a": 9}}]);
+    for (block, says) in [
+        (tile(json!({"label": "件数", "value": 123_456_789})), "123,456,789"),
+        (
+            tile(json!({"label": "売上", "value": -1_234_567.89, "format": usd})),
+            "-$1,234,567.89",
+        ),
+        (
+            json!({"component": "donut-chart",
+                "data": [{"label": "A", "value": 123_456_780}, {"label": "B", "value": 9}]}),
+            "123,456,789",
+        ),
+        (
+            json!({"component": "traffic-card", "channels": [{"id": "a", "label": "A"}],
+                "ranges": [{"id": "day", "label": "日", "points": days}]}),
+            "123,456,789",
+        ),
+    ] {
+        let text = Arc::new(Written::default());
+        let mut app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, text.clone());
+        still_figure(&mut app, &block);
+        assert!(text.drew(says), "{says} of {block}");
+    }
+
+    // A point of a tile's line, as the pointer is over it: the last, one `f32` with the first.
+    let text = Arc::new(Written::default());
+    let mut app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, text.clone());
+    let block = tile(json!({"label": "件数", "value": 123_456_789, "trend": [100_000_001, 100_000_003]}));
+    let (root, cx) = still_figure(&mut app, &block);
+    let card = drawn(&root, cx, "figure-stat-rest");
+    hover(cx, point(card.right() - px(10.), card.center().y));
+    for _ in 0..3 {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        drawn(&root, cx, "figure-stat-rest");
+    }
+    assert!(text.drew("100,000,003"));
 }
 
 /// How tall the tiles of a block with four of `stat` are, in a row of narrow ones.
