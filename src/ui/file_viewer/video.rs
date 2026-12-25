@@ -23,9 +23,9 @@ mod voice;
 mod vp9;
 mod webm;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -126,19 +126,20 @@ struct FullScreen {
 }
 
 thread_local! {
-    /// How many times a video took the whole screen: a window is put back no more once one takes it again.
-    static TAKEN: Cell<u64> = const { Cell::new(0) };
+    /// What is putting the window back from the whole screen, as long as it does: it ends once a video takes it again.
+    static PUT_BACK: RefCell<Weak<()>> = const { RefCell::new(Weak::new()) };
 }
 
 impl FullScreen {
     fn new(window: &Window, cx: &App) -> Self {
-        TAKEN.set(TAKEN.get() + 1);
-        let turned = !window.is_fullscreen();
-        if turned {
+        // It may still be the whole screen from the last time.
+        let put_back = PUT_BACK.take().upgrade().is_some();
+        let full = window.is_fullscreen();
+        if !full {
             window.toggle_fullscreen();
         }
         Self {
-            window: turned.then(|| (window.window_handle(), cx.to_async())),
+            window: (put_back || !full).then(|| (window.window_handle(), cx.to_async())),
             seen: Rc::default(),
         }
     }
@@ -149,11 +150,13 @@ impl Drop for FullScreen {
         let Some((window, cx)) = self.window.take() else {
             return;
         };
-        let (taken, mut seen) = (TAKEN.get(), self.seen.get());
+        let me = Rc::new(());
+        PUT_BACK.set(Rc::downgrade(&me));
+        let mut seen = self.seen.get();
         cx.spawn(async move |cx| {
             let mut asked = 0_usize;
             for _ in 0..LOOKS {
-                if TAKEN.get() != taken {
+                if !PUT_BACK.with_borrow(|last| last.ptr_eq(&Rc::downgrade(&me))) {
                     return;
                 }
                 let full = window.update(cx, |_, window, _| {

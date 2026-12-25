@@ -903,6 +903,8 @@ mod window {
         assert!(!full(cx) && !drawn(cx, "file-viewer"));
 
         // One that took the whole screen already keeps it.
+        cx.executor().advance_clock(Duration::from_secs(1));
+        redraw(&root, cx);
         cx.update(|window, _| window.toggle_fullscreen());
         sent(&root, cx, "/repo/a.webm");
         click(&root, cx, "sent-file-chip");
