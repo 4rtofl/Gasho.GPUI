@@ -21,6 +21,9 @@ use super::PluginView;
 use super::part_tests::{click, column, event, of, part, showing, shows, text};
 use super::tests::{bubble_open, control, draws, kept_by, opened, place_wide, says, window, written};
 
+/// What may not have been sent from a view's message box (4rtofl/Gasho.GPUI#861).
+mod unsent;
+
 const KINDS: [&str; 10] = [
     "plugin.view.render",
     "plugin.view.event",
@@ -281,11 +284,10 @@ fn a_view_s_message_box_sends_to_its_session() {
 }
 
 /// 4rtofl/Gasho.GPUI#841 (4), as 4rtofl/Gasho.Epic#1561 has it of a session's own box: one the connection ended before
-/// the answer of may have been sent. It is said so, and neither comes back to the box nor is sent again.
-#[test]
-fn a_message_with_no_answer_is_said_to_be_sent_or_not() {
-    let (written, mut app) = written();
-    let (root, cx, sent) = embedding(&mut app);
+/// the answer of may have been sent. It is said so, and neither comes back to the box by itself nor is sent again.
+#[gpui::test]
+fn a_message_with_no_answer_is_said_to_be_sent_or_not(app: &mut TestAppContext) {
+    let (root, cx, sent) = embedding(app);
     let view = showing(&root, &sent, of(&[message_input("i", "s2")]), cx);
     let at = control(&view, "field", "i", cx);
     click(&root, at, cx);
@@ -297,7 +299,7 @@ fn a_message_with_no_answer_is_said_to_be_sent_or_not() {
     });
     redraw(&root, cx);
     assert_eq!(typed(&view, cx), "");
-    assert!(written.drew("接続が切れたので、送れたかが分かりません。会話で確かめてください。"));
+    assert!(cx.debug_bounds("plugin-view-unsent").is_some());
     root.update(cx, |root, cx| root.ws_event(ws::Event::Connected, cx));
     redraw(&root, cx);
     assert_eq!(typed(&view, cx), "");
@@ -447,7 +449,7 @@ fn what_came_of_a_session_is_not_said_of_the_one_shown_since() {
     redraw(&root, cx);
     assert_eq!(talk(&view, cx), (Vec::new(), None));
     assert!(!written.drew("止められませんでした。"));
-    assert!(!written.drew("接続が切れたので、送れたかが分かりません。会話で確かめてください。"));
+    assert!(cx.debug_bounds("plugin-view-unsent").is_none());
 }
 
 /// 4rtofl/Gasho.GPUI#841 (4): a message refused where its box is no longer shown is not dropped without a word: it is in
