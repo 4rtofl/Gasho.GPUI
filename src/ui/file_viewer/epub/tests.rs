@@ -8,6 +8,7 @@
 
 use std::collections::HashSet;
 use std::io::{Cursor, Write};
+use std::time::Duration;
 
 use gasho_gpui::file_text::decode_base64;
 use gasho_gpui::markdown::{Block, Inline, List, ListItem, Table};
@@ -17,7 +18,8 @@ use super::chapter::{Flow, flows, parted};
 use super::picture::widest;
 use super::xml::parse;
 use super::{
-    BROKEN, BROKEN_CHAPTER, Book, DRM, Files, Image, LONG_CHAPTER, MANY_PICTURES, NO_CHAPTER, Part, read, read_chapter,
+    BROKEN, BROKEN_CHAPTER, Book, DRM, Files, Image, LONG_CHAPTER, MANY_PICTURES, NO_CHAPTER, PICTURES_WITHIN, Part,
+    read, read_chapter,
 };
 
 const THREE_CHAPTERS: &[u8] = include_bytes!("../../../../tests/fixtures/epub/three-chapters.epub");
@@ -1010,9 +1012,36 @@ fn a_chapter_with_more_pictures_than_there_is_room_for_says_so() {
     assert_eq!(chapter_of(page, &[]).note, None);
     let bytes = book_of(&[("a.xhtml", page.as_bytes())], &[("a.png", &picture)]);
     let mut files = Files::open(bytes).unwrap();
-    let short = read_chapter(&mut files, "a.xhtml", &HashSet::new(), 10);
+    let short = read_chapter(&mut files, "a.xhtml", &HashSet::new(), 10, PICTURES_WITHIN);
     assert_eq!((short.images.len(), short.parts.len()), (0, 2));
     assert_eq!(short.note.as_deref(), Some(MANY_PICTURES));
+}
+
+// It would be ended with the process that reads the book, and the text and the other pictures with it.
+#[test]
+fn a_drawing_that_takes_too_long_to_draw_is_left_out_alone() {
+    // Each pixel of a filter over all of it is made of so many waves.
+    let slow = br#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200">
+        <filter id="f"><feTurbulence numOctaves="100"/></filter><rect width="200" height="200" filter="url(#f)"/></svg>"#;
+    let page = r#"<p>a</p><img src="slow.svg" alt="slow"/><p>b</p><img src="b.png" alt="quick"/>"#;
+    let bytes = book_of(
+        &[("a.xhtml", page.as_bytes())],
+        &[("slow.svg", slow), ("b.png", &red(20, 20))],
+    );
+    let mut files = Files::open(bytes).unwrap();
+    let within = Duration::from_secs(2);
+    let chapter = read_chapter(&mut files, "a.xhtml", &HashSet::new(), usize::MAX, within);
+    let picture = |alt: &str, image| Part::Picture { alt: alt.into(), image };
+    assert_eq!(
+        chapter.parts,
+        [
+            Part::Text(p("a")),
+            picture("slow", None),
+            Part::Text(p("b")),
+            picture("quick", Some(0)),
+        ]
+    );
+    assert_eq!(chapter.note.as_deref(), Some(MANY_PICTURES));
 }
 
 /// The parts of the chapter `page`, and at which of them the place `#here` in it is, which the table of contents leads

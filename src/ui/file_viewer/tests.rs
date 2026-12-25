@@ -1794,11 +1794,34 @@ mod window {
         as_book(include_bytes!("../../../tests/fixtures/epub/three-chapters.epub"))
     }
 
+    /// A book of the three chapters `chapters`, which lead to the files `others`.
+    fn book_of(chapters: [&str; 3], others: &[(&str, &[u8])]) -> Command {
+        use std::io::Write as _;
+
+        let container = r#"<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>"#;
+        let package = r#"<package><manifest><item id="a" href="a.xhtml"/><item id="b" href="b.xhtml"/>
+            <item id="c" href="c.xhtml"/></manifest>
+            <spine><itemref idref="a"/><itemref idref="b"/><itemref idref="c"/></spine></package>"#;
+        let [a, b, c] = chapters.map(str::as_bytes);
+        let mut files = vec![
+            ("META-INF/container.xml", container.as_bytes()),
+            ("book.opf", package.as_bytes()),
+            ("a.xhtml", a),
+            ("b.xhtml", b),
+            ("c.xhtml", c),
+        ];
+        files.extend(others);
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, bytes) in files {
+            zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        as_book(&zip.finish().unwrap().into_inner())
+    }
+
     /// A book of three chapters: one of 1500 paragraphs, one with nothing in it, and one with a picture higher than wide,
     /// and a paragraph of 50 lines at its end.
     fn long_book() -> Command {
-        use std::io::Write as _;
-
         let long: String = (0..1500).map(|i| format!("<p>段落 {i}</p>")).collect();
         let mut picture = std::io::Cursor::new(Vec::new());
         image::DynamicImage::new_rgb8(400, 8000)
@@ -1808,23 +1831,26 @@ mod window {
         let lines: Vec<String> = (0..50).map(|i| format!("行 {i}")).collect();
         let lines = lines.join("<br/>");
         let tall = format!(r#"<p>前</p><img src="tall.png"/>{after}<p>{lines}</p>"#);
-        let container = r#"<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>"#;
-        let package = r#"<package><manifest><item id="a" href="a.xhtml"/><item id="b" href="b.xhtml"/>
-            <item id="c" href="c.xhtml"/></manifest>
-            <spine><itemref idref="a"/><itemref idref="b"/><itemref idref="c"/></spine></package>"#;
-        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-        for (name, bytes) in [
-            ("META-INF/container.xml", container.as_bytes()),
-            ("book.opf", package.as_bytes()),
-            ("a.xhtml", long.as_bytes()),
-            ("b.xhtml", "<p></p>".as_bytes()),
-            ("c.xhtml", tall.as_bytes()),
-            ("tall.png", picture.get_ref().as_slice()),
-        ] {
-            zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
-            zip.write_all(bytes).unwrap();
-        }
-        as_book(&zip.finish().unwrap().into_inner())
+        book_of([&long, "<p></p>", &tall], &[("tall.png", picture.get_ref())])
+    }
+
+    /// A book whose first chapter begins with a link and a code, and has a link among paragraphs of many lengths, and
+    /// one near its end.
+    fn linked_book() -> Command {
+        let link = |name: &str| format!(r#"<p><a href="https://example.com/{name}">{name}</a></p>"#);
+        let text = |count: usize| -> String {
+            (0..count)
+                .map(|i| format!("<p>{}</p>", "段落".repeat(i % 7 * 40 + 1)))
+                .collect()
+        };
+        let (first, middle, last) = (link("first"), link("middle"), link("last"));
+        let chapter = format!(
+            "{first}<pre>let a = 1;</pre>{}{middle}{}{last}{}",
+            text(300),
+            text(300),
+            text(100)
+        );
+        book_of([&chapter, "<p>b</p>", "<p>c</p>"], &[])
     }
 
     /// The wheel turned over the chapter: `down`, how much further down it is then.
@@ -2029,6 +2055,84 @@ mod window {
                 "it keeps the keys at the last chapter"
             );
         }
+    }
+
+    // As those of a Markdown (`the_links_and_the_code_of_a_markdown_are_come_to_by_tab`), of which all is drawn.
+    #[test]
+    fn the_links_and_the_code_of_a_chapter_are_come_to_by_tab_also_out_of_view() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, linked_book);
+        // Where Tab goes, and whether that is in view.
+        let go = |cx: &mut VisualTestContext, back: bool| {
+            tab(&root, cx, back);
+            redraw(&root, cx);
+            let seen = cx.update(|window, cx| {
+                let stops = &root.read(cx).detail_ref().unwrap().viewer_stops;
+                let stop = stops.focused_stop(window).expect("one of the Viewer's has the keys");
+                let view = (stop.within.as_ref()).map_or(stop.bounds(), |within| within.bounds());
+                // It may be drawn on another pixel.
+                view.top() <= stop.bounds().top() + px(1.) && stop.bounds().bottom() <= view.bottom() + px(1.)
+            });
+            (at(&root, cx), seen)
+        };
+        let is = |(at, seen): (String, bool), start: &str, end: &str| {
+            assert!(at.starts_with(start) && at.ends_with(end), "{at}, not {start}…{end}");
+            assert!(seen, "{at} is not in view");
+        };
+        let [first, code, middle, last] = [0, 1, 302, 603].map(|part| format!("file-viewer-book-0-{part}-"));
+        let link =
+            |cx: &mut VisualTestContext, back, part: &str| is(go(cx, back), &format!("viewer:{part}"), "-link-0");
+        tab_until(&root, cx, |at| at == "viewer:book-entry-2");
+        link(cx, false, &first);
+        is(go(cx, false), &format!("viewer:copy-{code}"), "");
+        press_and_let_go(&root, cx, "space");
+        let text = cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(text.as_deref(), Some("let a = 1;"), "Space presses its button");
+        is(go(cx, false), &format!("viewer:{code}"), "-code");
+        link(cx, false, &middle);
+        link(cx, false, &last);
+        is(go(cx, false), "viewer:book-previous", "");
+        link(cx, true, &last);
+        link(cx, true, &middle);
+
+        // On a link Space scrolls the text; out of view, it keeps the keys, and Tab goes on from it.
+        let place = |cx: &mut VisualTestContext| {
+            let part = cx.debug_bounds("file-viewer-book-part 0 302").expect("it is drawn");
+            part.top()
+        };
+        let before = place(cx);
+        cx.simulate_keystrokes("space");
+        redraw(&root, cx);
+        assert!(before - place(cx) > px(200.), "Space scrolls");
+        wheel(&root, cx, 5000.);
+        assert!(at(&root, cx).starts_with(&format!("viewer:{middle}")));
+        MADE.set(0);
+        redraw(&root, cx);
+        let made = MADE.get();
+        assert!((1..300).contains(&made), "{made} for three frames");
+        link(cx, false, &last);
+        wheel(&root, cx, -10_000_000.);
+        link(cx, true, &middle);
+    }
+
+    #[test]
+    fn the_whole_chapter_is_picked_by_the_keys() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, long_book);
+        wheel(&root, cx, 3000.);
+        cx.simulate_keystrokes("ctrl-a");
+        MADE.set(0);
+        redraw(&root, cx);
+        let made = MADE.get();
+        assert!((1..300).contains(&made), "{made} for three frames");
+        let copied = copied(cx).expect("a text");
+        let copied: Vec<&str> = copied.split("\n\n").collect();
+        assert_eq!((copied.len(), copied[0], copied[1499]), (1500, "段落 0", "段落 1499"));
+        // It is the text of that chapter alone.
+        click(&root, cx, "file-viewer-book-entry 章 3");
+        assert_eq!(self::copied(cx).as_deref(), Some(""));
     }
 
     // What had the keys is gone with the chapter it was in: gpui gives those of nothing drawn to nobody.

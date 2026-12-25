@@ -126,7 +126,13 @@ fn book(bytes: Vec<u8>, chapter: usize) -> Result<Book, &'static str> {
         title: package.title,
         toc,
         chapters: package.chapters.len(),
-        chapter: read_chapter(&mut files, &package.chapters[number], &wanted, MAX_PICTURES),
+        chapter: read_chapter(
+            &mut files,
+            &package.chapters[number],
+            &wanted,
+            MAX_PICTURES,
+            PICTURES_WITHIN,
+        ),
     })
 }
 
@@ -466,8 +472,8 @@ fn unescaped(text: &str) -> String {
 }
 
 /// The chapter in the file at `path`, with those of its places whose names are in `wanted`. Its pictures take `room` at
-/// most in the answer.
-fn read_chapter(files: &mut Files, path: &str, wanted: &HashSet<String>, room: usize) -> Chapter {
+/// most in the answer, and are read `within` that time.
+fn read_chapter(files: &mut Files, path: &str, wanted: &HashSet<String>, room: usize, within: Duration) -> Chapter {
     let Some(bytes) = files.read(path) else {
         return Chapter {
             note: Some(NO_CHAPTER.into()),
@@ -479,7 +485,7 @@ fn read_chapter(files: &mut Files, path: &str, wanted: &HashSet<String>, room: u
     if is_drawing || picture::is_picture(&bytes) {
         // Its file is the picture.
         let own = Source::File(path.to_owned());
-        let image = Album::new(files, path, &[&own], room).number(&own, &mut chapter.images);
+        let image = Album::new(files, path, &[&own], room, within).number(&own, &mut chapter.images);
         chapter.parts.push(Part::Picture {
             alt: String::new(),
             image,
@@ -503,7 +509,7 @@ fn read_chapter(files: &mut Files, path: &str, wanted: &HashSet<String>, room: u
         })
         .collect();
     let unique: HashSet<&Source> = sources.iter().flatten().collect();
-    let mut album = Album::new(files, path, &unique.into_iter().collect::<Vec<_>>(), room);
+    let mut album = Album::new(files, path, &unique.into_iter().collect::<Vec<_>>(), room, within);
     for (flow, source) in flows.into_iter().zip(&sources) {
         match flow {
             Flow::Block(block) => {
@@ -542,6 +548,8 @@ struct Album<'a> {
     /// How wide each is sent at most.
     widest: u32,
     started: Instant,
+    /// How long they are read, from then.
+    within: Duration,
     /// How much more they may take in the answer.
     room: usize,
     /// Whether there was no time or no room for some.
@@ -552,11 +560,11 @@ struct Album<'a> {
 
 impl<'a> Album<'a> {
     /// The pictures `sources`, each once, of the chapter in the file `page`.
-    fn new(files: &'a mut Files, page: &'a str, sources: &[&Source], room: usize) -> Self {
+    fn new(files: &'a mut Files, page: &'a str, sources: &[&Source], room: usize, within: Duration) -> Self {
         let started = Instant::now();
         let mut size = |source: &Source| {
             let is_file = !matches!(source, Source::Drawing(_));
-            (is_file && started.elapsed() < PICTURES_WITHIN / 2)
+            (is_file && started.elapsed() < within / 2)
                 .then(|| picture::size(&files.written(source)?))
                 .flatten()
         };
@@ -570,6 +578,7 @@ impl<'a> Album<'a> {
             page,
             widest: picture::widest(&sizes),
             started,
+            within,
             room,
             is_short: false,
             numbers: HashMap::new(),
@@ -581,7 +590,7 @@ impl<'a> Album<'a> {
         if let Some(number) = self.numbers.get(source) {
             return *number;
         }
-        let image = if self.started.elapsed() < PICTURES_WITHIN {
+        let image = if self.started.elapsed() < self.within {
             (self.drawable(source)).and_then(|bytes| picture::read(&bytes, self.widest))
         } else {
             self.is_short = true;
