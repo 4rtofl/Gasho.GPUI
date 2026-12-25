@@ -240,9 +240,11 @@ pub(super) fn render(
             .absolute()
             .size_full(),
         );
-    let controls = image
-        .as_ref()
-        .and_then(|image| trial::frame_controls(&viewer.playback, image, rgb(0xffffff), cx));
+    let controls = image.as_ref().and_then(|image| {
+        let stop = |id: &'static str| stops.stop(id, cx);
+        // The ring of the button that closes it.
+        trial::frame_controls(&viewer.playback, image, rgb(0xffffff), rgba(0xffffff99), stop, cx)
+    });
     let stage = match (image, stand_in(entry, online)) {
         (Some(image), _) => {
             let dragging = viewer.drag.is_some();

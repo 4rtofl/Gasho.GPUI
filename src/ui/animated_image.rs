@@ -18,14 +18,16 @@ use std::time::Duration;
 
 use gasho_gpui::image_view;
 use gpui::{
-    AnyElement, App, Bounds, Canvas, Context, Corners, EntityId, ImageId, Img, KeyDownEvent, Pixels, Point,
-    RenderImage, Rgba, SharedString, Task, WeakEntity, Window, canvas, div, point, prelude::*, px, rgba, size,
+    AnyElement, App, Bounds, Canvas, Context, Corners, EntityId, ImageId, Img, KeyDownEvent, MouseButton, Pixels,
+    Point, RenderImage, Rgba, SharedString, Task, Window, canvas, div, point, prelude::*, px, rgba, size,
 };
 use web_time::Instant;
 
 use super::anim::{HoverColorsExt, Motion, Slots, motion_reduced};
 use super::detail::{self, picture_bounds};
+use super::focus_ring::{self, FocusRingExt};
 use super::icons::icon;
+use super::tab_stops::{BUTTON_KEYS, KeyedExt, Stop, act};
 use super::theme::{RADIUS_LG, TwText, alpha, rgb};
 use super::{Detail, Root, tooltip};
 
@@ -110,12 +112,14 @@ impl Playback {
         state.frame
     }
 
-    /// [`Self::advance`] as the image is drawn, by a view that is drawn again as the next frame comes.
-    fn draw(&self, image: &RenderImage, window: &mut Window, cx: &mut App) -> usize {
-        let frame = self.advance(image, cx.background_executor().now(), motion_reduced(cx));
+    /// Has the view that paints `image` in `bounds` drawn again as its next frame comes. Out of sight, it asks for none.
+    fn ask_for_next(&self, image: &RenderImage, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+        if !bounds.intersects(&window.content_mask().bounds) {
+            return;
+        }
         let mut state = self.0.borrow_mut();
-        let Some(due) = state.since.map(|since| since + shown_for(image, frame)) else {
-            return frame;
+        let Some(due) = state.since.map(|since| since + shown_for(image, state.frame)) else {
+            return;
         };
         let view = window.current_view();
         if (state.wake.as_ref()).is_none_or(|(at, of, _)| (*at, *of) != (due, view)) {
@@ -132,11 +136,21 @@ impl Playback {
             });
             state.wake = Some((due, view, wake));
         }
-        frame
+    }
+
+    /// The frame of `image` it is at, as [`controls`] says it: found once for both.
+    fn at(&self, image: &RenderImage) -> usize {
+        let state = self.0.borrow();
+        if state.image == Some(image.id) { state.frame } else { 0 }
     }
 
     fn plays(&self, reduced: bool) -> bool {
         self.0.borrow().asked.unwrap_or(!reduced)
+    }
+
+    /// Whether a button goes over it in the conversation: once it was pressed, whatever the OS asks for since.
+    fn has_button(&self, cx: &App) -> bool {
+        motion_reduced(cx) || self.0.borrow().asked.is_some()
     }
 
     /// Whether it is of an image of several frames.
@@ -161,15 +175,17 @@ impl Playback {
     }
 }
 
-/// `still`, the `img` of `image`, with the frame `playback` is at.
+/// `still`, the `img` of `image`, with the frame `playback` is at, which [`controls`] are drawn under.
 pub(super) fn played(playback: &Playback, image: &Arc<RenderImage>, mut still: Img) -> AnyElement {
     if image.frame_count() < 2 {
         return still.into_any_element();
     }
-    let (playback, of, image) = (playback.clone(), image.clone(), image.clone());
+    let (playback, asking) = (playback.clone(), playback.clone());
+    let (of, image) = (image.clone(), image.clone());
     let mut frames: Canvas<usize> = canvas(
-        move |_, window, cx| playback.draw(&of, window, cx),
-        move |bounds, frame, window, _| {
+        move |_, _, _| playback.at(&of),
+        move |bounds, frame, window, cx| {
+            asking.ask_for_next(&image, bounds, window, cx);
             window
                 .paint_image(bounds, bounds, Corners::default(), image, frame, false)
                 .ok();
@@ -195,7 +211,8 @@ fn button_at(picture: Bounds<Pixels>, slot: Bounds<Pixels>) -> Point<Pixels> {
 }
 
 /// An image Claude sent played in its slot of the conversation, over the slot's ground; none of one frame, which the
-/// slot shows itself. Where the OS asks for less motion, it stands still until the button over it is pressed.
+/// slot shows itself. Where the OS asks for less motion, it stands still until the button over it is pressed: the button
+/// stays then, whatever the OS asks for since. The keys come to the button in the conversation, which its layer is not in.
 pub(super) fn sent(
     detail: &Detail,
     id: &str,
@@ -214,24 +231,37 @@ pub(super) fn sent(
         height: natural.height.0 as f32,
     };
     let playback = detail.playbacks.of(path);
-    let button = motion_reduced(cx).then(|| cx.entity().downgrade());
     let image = image.clone();
     let key = SharedString::from(format!("play-{id}"));
+    let stop = detail.stops.stop(key.clone(), cx);
+    let pressed = playback.clone();
+    let toggle: Toggle = Rc::new(act(cx, move |_, _, cx| {
+        pressed.press(Press::Toggle, cx);
+        cx.notify();
+    }));
+    let by_key = playback.has_button(cx).then(|| {
+        let toggle = toggle.clone();
+        stop.holder(BUTTON_KEYS, move |window, cx| toggle(window, cx))
+    });
     let part = Motion::timing_itself(key.clone(), move |_| {
-        let mut button = button
-            .as_ref()
-            .map(|root| play_button(key.clone(), &playback, root.clone()));
-        let (playback, of, image) = (playback.clone(), image.clone(), image.clone());
+        let (key, stop, toggle) = (key.clone(), stop.clone(), toggle.clone());
+        let (playback, asking) = (playback.clone(), playback.clone());
+        let (of, image) = (image.clone(), image.clone());
         canvas(
             move |slot, window, cx| {
                 let picture = picture_bounds(natural, slot, cell);
+                let reduced = motion_reduced(cx);
+                let mut button =
+                    (playback.has_button(cx)).then(|| play_button(key, playback.plays(reduced), &stop, toggle));
                 if let Some(button) = &mut button {
                     button.layout_as_root(size(px(BUTTON), px(BUTTON)).into(), window, cx);
                     button.prepaint_at(button_at(picture, slot), window, cx);
                 }
-                (playback.draw(&of, window, cx), picture, button)
+                let frame = playback.advance(&of, cx.background_executor().now(), reduced);
+                (frame, picture, button)
             },
             move |_, (frame, picture, button), window, cx| {
+                asking.ask_for_next(&image, picture, window, cx);
                 // Within its border, as the slot shows an image of one frame.
                 let inner = picture.inset(px(1.));
                 window
@@ -245,9 +275,16 @@ pub(super) fn sent(
         .size_full()
         .into_any_element()
     });
-    let part = div().absolute().inset_0().child(detail::place(part, layer));
+    let part = div()
+        .absolute()
+        .inset_0()
+        .child(detail::place(part, layer))
+        .children(by_key);
     Some(part.into_any_element())
 }
+
+/// What the button over an image in the conversation does, pressed or by the keys.
+type Toggle = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// The icon and the name of the button that plays an image, or stops it while it `plays`. The icon is of the button's
 /// id: pressed, it is another button, and the name it had before does not come up over it.
@@ -255,10 +292,9 @@ fn toggle_face(plays: bool) -> (&'static str, &'static str) {
     if plays { ("pause", "停止") } else { ("play", "再生") }
 }
 
-fn play_button(id: SharedString, playback: &Playback, root: WeakEntity<Root>) -> AnyElement {
-    // Shown only where the OS asks for less motion.
-    let (name, title) = toggle_face(playback.plays(true));
-    let playback = playback.clone();
+/// The button over an image that `plays` or not, ringed while the keys are at `stop`, which they press it by.
+fn play_button(id: SharedString, plays: bool, stop: &Stop, toggle: Toggle) -> AnyElement {
+    let (name, title) = toggle_face(plays);
     div()
         .id(SharedString::from(format!("{id}-{name}")))
         .debug_selector(|| "sent-play".into())
@@ -270,24 +306,27 @@ fn play_button(id: SharedString, playback: &Playback, root: WeakEntity<Root>) ->
         .rounded_full()
         .bg(rgba(0x00000099))
         .cursor_pointer()
-        // The image under it opens where it is pressed.
-        .block_mouse_except_scroll()
+        // The image under it opens where it is pressed. It does not keep the mouse from what is under it, among which
+        // gpui counts the message box, drawn over the conversation: it would be pressed through the box.
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .hover_now(|b| b.bg(rgba(0x000000cc)))
-        .on_click(move |_, _, cx| {
+        .on_click(move |_, window, cx| {
             cx.stop_propagation();
-            playback.press(Press::Toggle, cx);
-            root.update(cx, |_, cx| cx.notify()).ok();
+            toggle(window, cx);
         })
         .child(icon(name, 16., rgb(0xffffff)))
+        .focus_ring(Some(&stop.focus))
         .into_any_element()
 }
 
 /// The buttons under an image of several frames, in `color`: the frame before, play or stop, the frame after; and which
-/// of its frames it is at, as 「3 / 24」.
+/// of its frames it is at, as 「3 / 24」. The keys come to each at the `stop` of its id, and it is then ringed in `ring`.
 pub(super) fn controls(
     playback: &Playback,
     image: &Arc<RenderImage>,
     color: Rgba,
+    ring: Rgba,
+    stop: impl Fn(&'static str) -> Stop,
     cx: &Context<Root>,
 ) -> Option<AnyElement> {
     let reduced = motion_reduced(cx);
@@ -298,6 +337,11 @@ pub(super) fn controls(
     }
     let button = |id: &'static str, (name, title): (&'static str, &'static str), press: Press| {
         let playback = playback.clone();
+        let act = Rc::new(act(cx, move |_, _, cx| {
+            playback.press(press, cx);
+            cx.notify();
+        }));
+        let by_key = act.clone();
         div()
             .id(SharedString::from(format!("{id}-{name}")))
             .debug_selector(move || id.into())
@@ -310,12 +354,13 @@ pub(super) fn controls(
             .rounded_full()
             .cursor_pointer()
             .hover_now(move |b| b.bg(alpha(color, 0x1a)))
-            .on_click(cx.listener(move |_, _, _, cx| {
+            .on_click(move |_, window, cx| {
                 cx.stop_propagation();
-                playback.press(press, cx);
-                cx.notify();
-            }))
+                act(window, cx);
+            })
             .child(icon(name, 18., alpha(color, 0xd9)))
+            .keyed(&stop(id), move |window, cx| by_key(window, cx))
+            .ring_color(ring)
     };
     let said = format!("{} / {frames}", frame + 1);
     let selector = format!("frame {said}");
@@ -373,7 +418,8 @@ pub(super) fn over_the_images(draw: impl Fn() -> AnyElement + 'static, layer: Op
 impl Root {
     /// The keys of the image shown over the window, or of the one with the focus in the file panel: Space plays or
     /// stops it, 「,」 and 「.」 go to the frame before and after. They are taken before the part with the focus: under the
-    /// viewer, that is the picture pressed in the conversation, which Space would open again.
+    /// viewer, that is the picture pressed in the conversation, which Space would open again. Space is a button's, once
+    /// the keys brought the focus to it: the first of the viewer's has the focus as it opens, whatever opened it.
     pub(super) fn frame_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
         let press = match key.key.as_str() {
@@ -391,14 +437,17 @@ impl Root {
         }
         let viewed = self.detail_ref().and_then(|detail| {
             let viewer = detail.viewer.as_ref().map(|viewer| &viewer.playback);
-            viewer.or(detail.attached.as_ref().map(|viewer| &viewer.playback))
+            let playback = viewer.or(detail.attached.as_ref().map(|viewer| &viewer.playback))?;
+            // 「保存」 is a link, which Space does not press.
+            let at_button = (detail.viewer_stops.focused_id(window)).is_some_and(|id| &*id != "save");
+            Some((playback, at_button && focus_ring::brought_by_keys(cx)))
         });
-        let playback = match viewed {
-            Some(playback) => playback,
-            None if self.panel_image_focused(window) => &self.files.playback,
+        let (playback, at_button) = match viewed {
+            Some(viewed) => viewed,
+            None if self.panel_image_focused(window, cx) => (&self.files.playback, self.files.stops.focused(window)),
             None => return,
         };
-        if !playback.moves() {
+        if !playback.moves() || (press == Press::Toggle && at_button) {
             return;
         }
         // Held down, Space does not play and stop it in turn.

@@ -749,6 +749,10 @@ impl Root {
     /// Tells the parts whose state changed to be drawn again. Run each time [`Root`] is notified.
     pub(super) fn parts_changed(&mut self, cx: &mut Context<Self>) {
         let key = self.conversation_key();
+        if key.is_none() {
+            // No conversation is drawn: its images are not kept for the layer.
+            self.parts.conversation_motion.clear();
+        }
         if key.as_ref().is_some_and(|key| key.pages) || key != self.parts.conversation_key {
             self.parts.conversation_key = key;
             self.parts.conversation.update(cx, |_, cx| cx.notify());
@@ -816,7 +820,9 @@ fn draw_conversation(root: &mut Root, window: &mut Window, cx: &mut Context<Root
         .on_mouse_down_out(cx.listener(Root::press_out_of_text))
         .child(area);
     // The pages go on under the message box's top corners, which takes the pointer there.
-    detail::hit_above(conversation.into_any_element(), detail::under_composer(live))
+    let under = detail::under_composer(live);
+    root.parts.conversation_motion.end_under(gpui::px(under));
+    detail::hit_above(conversation.into_any_element(), under)
 }
 
 fn draw_terminal(root: &mut Root, _: &mut Window, cx: &mut Context<Root>) -> AnyElement {

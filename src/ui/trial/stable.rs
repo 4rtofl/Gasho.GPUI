@@ -23,7 +23,7 @@ use super::super::dialogs::Menu;
 use super::super::input::TextInput;
 use super::super::plus_menu::PlusItem;
 use super::super::settings::{Page, Settings};
-use super::super::tab_stops::{KeyedExt, act};
+use super::super::tab_stops::{KeyedExt, Stop, act};
 use super::super::{Detail, Live, Root, SidebarState, sidebar, tooltip};
 
 /// The open session's 「＋」 has no items beyond 「ファイルを添付」: the box keeps its attach button.
@@ -166,6 +166,8 @@ pub(in crate::ui) fn frame_controls(
     _: &Playback,
     _: &Arc<RenderImage>,
     _color: Rgba,
+    _ring: Rgba,
+    _stop: impl Fn(&'static str) -> Stop,
     _: &Context<Root>,
 ) -> Option<AnyElement> {
     None

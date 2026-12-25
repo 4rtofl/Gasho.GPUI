@@ -4005,8 +4005,13 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
                     .object_fit(ObjectFit::Fill),
             ))
     };
+    // `focus-visible:ring-white/60`.
+    let ring = rgba(0xffffff99);
     let controls = match detail.media.get(&path) {
-        Some(MediaEntry::Loaded(image)) => trial::frame_controls(&viewer.playback, image, rgb(0xffffff), cx),
+        Some(MediaEntry::Loaded(image)) => {
+            let stop = |id: &'static str| detail.viewer_stops.stop(id, cx);
+            trial::frame_controls(&viewer.playback, image, rgb(0xffffff), ring, stop, cx)
+        }
         _ => None,
     };
     let said = |text: String| {
@@ -4077,8 +4082,6 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
         }
         _ => stage.into_any_element(),
     };
-    // `focus-visible:ring-white/60`.
-    let ring = rgba(0xffffff99);
     // In the middle of the window, over the image whether it fits or scrolls (gasho-web's `fixed top-1/2`).
     let side = |id: &'static str, stop: &'static str, name: &'static str, by: isize, title: &'static str| {
         let button = round(id, name, 20., title)

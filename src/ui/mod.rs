@@ -2377,11 +2377,20 @@ enum Picture {
     Text(String),
 }
 
+/// The image of the file `bytes`: of a GIF, as far as it can be read ([`attachment::whole_gif`]).
+fn image_of(format: gpui::ImageFormat, bytes: Vec<u8>) -> gpui::Image {
+    let bytes = match format {
+        gpui::ImageFormat::Gif => attachment::whole_gif(bytes),
+        _ => bytes,
+    };
+    gpui::Image::from_bytes(format, bytes)
+}
+
 /// The image `key` of type `mime` decoded, or that it cannot be shown, as [`Root::media_done`] keeps it.
 fn decoded(key: &str, mime: &str, bytes: Vec<u8>, svg_renderer: gpui::SvgRenderer) -> (String, MediaEntry) {
     let entry = match gpui::ImageFormat::from_mime_type(mime) {
         None => MediaEntry::Unsupported(mime.to_owned()),
-        Some(format) => match gpui::Image::from_bytes(format, bytes).to_image_data(svg_renderer) {
+        Some(format) => match image_of(format, bytes).to_image_data(svg_renderer) {
             Ok(image) => MediaEntry::Loaded(image),
             Err(e) => {
                 eprintln!("画像をデコードできませんでした（{key}）: {e}");
@@ -5821,7 +5830,7 @@ impl Render for Root {
             && !self
                 .additional_fields()
                 .any(|f| f.read(cx).focus_handle(cx).is_focused(window))
-            && !self.panel_image_focused(window)
+            && !self.panel_image_focused(window, cx)
             && !self.new_file_button_focused(window)
             && !self.revise_focused(window)
             && !self.terminal_focused(window)
@@ -7336,7 +7345,7 @@ impl Root {
                 if !m.modified()
                     && self.palette.is_none()
                     && !self.modal_open()
-                    && self.panel_image_focused(window)
+                    && self.panel_image_focused(window, cx)
                     && self.panel_image_has_others() =>
             {
                 self.step_panel_image(if keystroke.key == "left" { -1 } else { 1 }, cx);

@@ -44,7 +44,11 @@ pub(super) fn watch_input<E: InteractiveElement>(root: E) -> E {
         cx.set_global(LastInput::Pointer);
         egpui::focus::note_mouse_down(cx);
     })
-    .capture_key_down(|_, _, cx| cx.set_global(LastInput::Keyboard))
+    .capture_key_down(|_, _window, cx| {
+        #[cfg(feature = "canary")]
+        note_brought(_window, cx);
+        cx.set_global(LastInput::Keyboard);
+    })
     // egpui's components keep this for themselves, to draw their outlines.
     .capture_key_down(egpui::focus::note_key_down)
 }
@@ -70,6 +74,33 @@ pub(super) fn focus_by_last_input(handle: &FocusHandle, window: &mut Window, cx:
 /// Whether the focus that `focus` has came by the keyboard, as `:focus-visible` finds it of a button.
 pub(super) fn focus_visible(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
     focus.is_focused(window) && by_keyboard(cx)
+}
+
+/// What had the focus as the last key went down, and whether a key had brought it there. [`focus_visible`] cannot tell
+/// once another key was pressed with the focus where the pointer had left it.
+#[cfg(feature = "canary")]
+struct Brought {
+    focus: Option<gpui::WeakFocusHandle>,
+    by_keys: bool,
+}
+
+#[cfg(feature = "canary")]
+impl Global for Brought {}
+
+/// Keeps [`Brought`], before the key going down is the last thing pressed.
+#[cfg(feature = "canary")]
+fn note_brought(window: &Window, cx: &mut App) {
+    let focus = window.focused(cx).map(|focus| focus.downgrade());
+    if (cx.try_global::<Brought>()).is_none_or(|brought| brought.focus != focus) {
+        let by_keys = by_keyboard(cx);
+        cx.set_global(Brought { focus, by_keys });
+    }
+}
+
+/// Whether the keys brought the focus to what has it, as one of them goes down.
+#[cfg(feature = "canary")]
+pub(super) fn brought_by_keys(cx: &App) -> bool {
+    cx.try_global::<Brought>().is_some_and(|brought| brought.by_keys)
 }
 
 fn by_keyboard(cx: &App) -> bool {

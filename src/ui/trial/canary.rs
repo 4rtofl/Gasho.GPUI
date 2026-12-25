@@ -21,7 +21,7 @@ use super::super::settings::{Page, Settings, item_look, themes};
 use super::super::sidebar::{add_repo, tiles};
 use super::super::{Detail, Live, Root, SidebarState, dialogs, question_bubble, scheduled, slash_commands, week_pace};
 
-/// Where an image is among its frames (animated-images, 4rtofl/Gasho.Epic#1271, as are the three that follow): what
+/// Where an image is among its frames (animated-images, 4rtofl/Gasho.Epic#1271, as are the four that follow): what
 /// shows it, an image sent in the conversation, the buttons under one, and what lies over the images of a page.
 pub(in crate::ui) use super::super::animated_image::{
     Playback, controls as frame_controls, over_the_images, played, sent as sent_frames,

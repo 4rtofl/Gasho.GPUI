@@ -270,14 +270,22 @@ struct Slot {
     at: At,
 }
 
-/// The parts that move in a cached view, where the view laid them out, for its [`Layer`] to draw them.
+/// The parts that move in a cached view, where the view laid them out, for its [`Layer`] to draw them, and how much of
+/// the view's end is under a part that takes the pointer there ([`Slots::end_under`]).
 #[derive(Clone, Default)]
-pub(super) struct Slots(Rc<RefCell<Vec<Slot>>>);
+pub(super) struct Slots(Rc<RefCell<Vec<Slot>>>, Rc<Cell<Pixels>>);
 
 impl Slots {
     /// Forgets the parts: run as the cached view is drawn again, which lays out the parts it still has.
     pub(super) fn clear(&self) {
         self.0.borrow_mut().clear();
+        self.1.set(px(0.));
+    }
+
+    /// Its last `under` pixels take no pointer ([`super::detail::hit_above`]): the view lays its parts out cut to above
+    /// them, and draws them down to its end.
+    pub(super) fn end_under(&self, under: Pixels) {
+        self.1.set(under);
     }
 
     /// Whether one of the parts laid out asks for its frames itself ([`Motion::timing_itself`]).
@@ -286,14 +294,21 @@ impl Slots {
         self.0.borrow().iter().any(|slot| slot.motion.animation.is_none())
     }
 
-    /// The parts laid out where they can be seen, where they were laid out, and the bounds they are cut to.
-    fn shown(&self) -> Vec<(Motion, Bounds<Pixels>, Bounds<Pixels>)> {
+    /// The parts laid out where they can be seen in `view`, where they were laid out, and the bounds they are cut to:
+    /// for the pointer, and as they are drawn.
+    fn shown(&self, view: Bounds<Pixels>) -> Vec<(Motion, Bounds<Pixels>, Bounds<Pixels>, Bounds<Pixels>)> {
+        let end = view.bottom() - self.1.get();
         self.0
             .borrow()
             .iter()
             .filter_map(|slot| {
                 let (bounds, clip) = slot.at.get()?;
-                bounds.intersects(&clip).then(|| (slot.motion.clone(), bounds, clip))
+                let mut drawn = clip;
+                // An image that moves would be seen to end above its ground, which the view draws.
+                if slot.motion.animation.is_none() && (clip.bottom() - end).abs() < px(0.5) {
+                    drawn.size.height = view.bottom() - clip.top();
+                }
+                (bounds.intersects(&drawn)).then(|| (slot.motion.clone(), bounds, clip, drawn))
             })
             .collect()
     }
@@ -379,25 +394,25 @@ impl Render for Layer {
         #[cfg(all(test, target_os = "linux"))]
         let drew = self.drew.clone();
         canvas(
-            move |_, window, cx| {
+            move |view, window, cx| {
                 slots
-                    .shown()
+                    .shown(view)
                     .into_iter()
-                    .map(|(motion, bounds, clip)| {
+                    .map(|(motion, bounds, clip, drawn)| {
                         let mut part = motion.into_any_element();
                         window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
                             part.layout_as_root(bounds.size.into(), window, cx);
                             part.prepaint_at(bounds.origin, window, cx);
                         });
-                        (part, clip)
+                        (part, drawn)
                     })
                     .collect::<Vec<_>>()
             },
             move |_, parts, window, cx| {
                 #[cfg(all(test, target_os = "linux"))]
                 drew.set(parts.len());
-                for (mut part, clip) in parts {
-                    window.with_content_mask(Some(ContentMask { bounds: clip }), |window| part.paint(window, cx));
+                for (mut part, drawn) in parts {
+                    window.with_content_mask(Some(ContentMask { bounds: drawn }), |window| part.paint(window, cx));
                 }
             },
         )
@@ -820,16 +835,16 @@ mod tests {
         laid_out(&slots, "laid-out", Some((spot(20.), view)));
         laid_out(&slots, "scrolled-away", Some((spot(320.), view)));
         laid_out(&slots, "not-laid-out", None);
-        let shown = slots.shown();
+        let shown = slots.shown(view);
         assert_eq!(shown.len(), 1);
         assert_eq!(shown[0].0.id, ElementId::from("laid-out"));
-        assert_eq!((shown[0].1, shown[0].2), (spot(20.), view));
+        assert_eq!((shown[0].1, shown[0].2, shown[0].3), (spot(20.), view, view));
 
         // A cached view drawn from its last frame lays nothing out again: the layer goes on drawing what it laid out.
-        assert_eq!(slots.shown().len(), 1);
+        assert_eq!(slots.shown(view).len(), 1);
         slots.clear();
         assert!(
-            slots.shown().is_empty(),
+            slots.shown(view).is_empty(),
             "drawn without the part, the layer asks for no frames"
         );
     }
