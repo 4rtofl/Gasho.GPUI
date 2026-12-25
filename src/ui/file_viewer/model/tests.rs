@@ -14,20 +14,20 @@ use serde_json::{Value, json};
 
 use super::super::formats::{Contents, Format};
 use super::draw::{Frame, View, draw};
-use super::{BROKEN, EMPTY, Look, Model, PLAIN, Shape, UNPAINTED};
+use super::{BROKEN, EMPTY, Look, Model, PLAIN, Shape, UNPAINTED, dot, minus};
 
 const WIDTH: usize = 200;
 const HEIGHT: usize = 100;
 /// How far a model reaches from the middle of a picture of that size: its shorter half, less a little.
 const REACH: f32 = 47.5;
 
-/// The faces of a block, by the numbers of their corners.
+/// The faces of a block, by the numbers of their corners, which go around to the left as seen from outside.
 const FACES: [[u16; 4]; 6] = [
-    [0, 1, 3, 2],
+    [0, 2, 3, 1],
     [4, 5, 7, 6],
     [0, 1, 5, 4],
-    [2, 3, 7, 6],
-    [0, 2, 6, 4],
+    [2, 6, 7, 3],
+    [0, 4, 6, 2],
     [1, 3, 7, 5],
 ];
 
@@ -356,6 +356,12 @@ fn a_sheet_is_looked_at_first_from_where_it_is_seen() {
     for (name, text, view) in [
         ("a floor", "v 0 0 0\nv 1 0 0\nv 1 0 1\nv 0 0 1\nf 1 2 3 4\n", View::TOP),
         ("a wall", "v 0 0 0\nv 0 1 0\nv 0 1 1\nv 0 0 1\nf 1 2 3 4\n", View::SIDE),
+        // As a coaster lies, whose edge is all that is seen from the front.
+        (
+            "a plate",
+            "v 0 0 0\nv 50 0 0\nv 50 1 50\nv 0 1 50\nf 1 2 3 4\n",
+            View::TOP,
+        ),
         ("a card", "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1 2 3 4\n", View::FRONT),
     ] {
         let model = model("obj", text.as_bytes());
@@ -387,6 +393,14 @@ fn a_file_is_read_as_other_programs_write_it() {
     let corners = obj().split_once('\n').unwrap().1.to_owned();
     let mut longer = stl("solid block");
     longer.extend(*b"more");
+    // As the programs do that have z up, and write their corners as they have them.
+    let z_up = |head: &str| {
+        let mut text = format!("# {head}\n");
+        for [x, y, z] in (0..8).map(corner) {
+            text += &format!("v {x} {y} {z}\n");
+        }
+        text + &corners[corners.find("f ").unwrap()..]
+    };
     for (name, format, bytes, count) in [
         // As PowerShell does.
         ("an obj after a mark", "obj", format!("\u{feff}{corners}").into(), 12),
@@ -399,13 +413,26 @@ fn a_file_is_read_as_other_programs_write_it() {
         (
             "a face over two lines",
             "obj",
-            corners.replace("f 1 2 4 3", "f 1 2 \\\r\n 4 3").into(),
+            corners.replace("f 1 ", "f 1 \\\r\n ").into(),
             12,
         ),
         (
             "a comment that ends as a line that goes on",
             "obj",
             format!("# C:\\models\\\n{corners}").into(),
+            12,
+        ),
+        (
+            "a name in Shift_JIS, whose last byte is that of a line that goes on",
+            "obj",
+            [b"usemtl \x95\x5c\n".as_slice(), corners.as_bytes()].concat(),
+            12,
+        ),
+        ("OpenSCAD's", "obj", z_up("OpenSCAD obj exporter").into(), 12),
+        (
+            "FreeCAD's",
+            "obj",
+            z_up("Created by FreeCAD <https://www.freecad.org>").into(),
             12,
         ),
         (
@@ -420,6 +447,8 @@ fn a_file_is_read_as_other_programs_write_it() {
         is_the_block(name, &model);
         assert_eq!(model.count(), count, "{name}");
     }
+    let points = |text: &str| model("obj", text.as_bytes()).points;
+    assert_eq!(points(&z_up("OpenSCAD obj exporter")), points(&corners));
     // What a compiler makes has the same extension.
     assert_eq!(read("obj", b"\x64\x86\x02\x00\nv .text\n"), Contents::Unknown);
 }
@@ -594,6 +623,17 @@ fn a_model_is_turned_with_the_pointer_and_zoomed_about_it() {
     let [_, [top_before, bottom_before]] = Drawn::new(&block, View::FRONT).extent();
     assert!(near(bottom - top, (bottom_before - top_before) * 2.));
     assert_eq!(zoomed.zoomed(0.1, at, size), View::FRONT, "nor smaller than it fits");
+
+    // It is turned about what is looked at: the end of a rod does not leave the box.
+    let rod = model(
+        "obj",
+        b"v 0 0 0\nv 200 0 0\nv 200 10 0\nv 0 10 0\nv 0 0 10\nv 200 0 10\nv 200 10 10\nv 0 10 10\n\
+          f 5 6 7 8\nf 4 3 2 1\nf 8 7 3 4\nf 1 2 6 5\nf 2 3 7 6\nf 5 8 4 1\n",
+    );
+    let end = View::FRONT.zoomed(6., [46., 0.], size);
+    for by in [[0., 0.], [60., 0.], [120., 0.], [-120., 30.], [300., 0.]] {
+        assert_eq!(Drawn::new(&rod, end.turned(by)).at(100, 50)[3], 255, "{by:?}");
+    }
 }
 
 const RED: [bool; 3] = [true, false, false];
@@ -662,6 +702,40 @@ fn a_glb_has_its_colors_whichever_way_it_tells_them() {
             assert!((f32::from(channel) - expected * 0.727).abs() < 2., "{name}: {seen:?}");
         }
     }
+    // Black is seen by the light its surface gives back: on the dark of the window, it would not tell its form.
+    for light in [0., 0.01] {
+        let model = red_sheet(|_, document| {
+            document["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"] = json!([light, light, light, 1]);
+        });
+        let [red, green, blue, _] = Drawn::new(&model, View::FRONT).at(100, 50);
+        assert!(
+            (45..70).contains(&red) && red == green && green == blue,
+            "{light}: {red}"
+        );
+    }
+    // One that no light changes is of its own color from wherever it is seen.
+    let model = red_sheet(|_, document| {
+        document["materials"][0] = json!({
+            "pbrMetallicRoughness": {"baseColorFactor": [1, 0.5, 0, 1]},
+            "extensions": {"KHR_materials_unlit": {}}
+        });
+    });
+    for view in [View::FRONT, View::FRONT.turned([100., 0.])] {
+        let [red, green, blue, _] = Drawn::new(&model, view).at(100, 50);
+        assert!(
+            red == 255 && green.abs_diff(188) <= 1 && blue == 0,
+            "{view:?}: {red} {green} {blue}"
+        );
+    }
+    let glass = red_sheet(|_, document| {
+        document["materials"][0] = json!({"extensions": {"KHR_materials_transmission": {"transmissionFactor": 1}}});
+    });
+    let [red, _, blue, _] = Drawn::new(&glass, View::FRONT).at(100, 50);
+    assert!(
+        red < 100 && blue > 150,
+        "{red} {blue}: what is behind it is seen through it"
+    );
+
     let on = json!({"index": 0});
     for (name, material) in [
         (
@@ -718,6 +792,23 @@ fn what_is_seen_through_lies_over_what_is_behind_it() {
         assert!(red > blue && (blue > 0) == (hides < 1.), "{hides}: {red} over {blue}");
         let [red, _, blue, _] = Drawn::new(&model, behind()).at(100, 50);
         assert!(blue > red && (red > 0) == (hides < 1.), "{hides}: {blue} over {red}");
+    }
+}
+
+// Condition 4: as three.js writes a box that is see-through, whose back is not to be seen through its front.
+#[test]
+fn what_is_seen_through_and_has_one_side_hides_as_much_as_it_says() {
+    for nodes in [json!([0, 1]), json!([1, 0]), json!([0]), json!([1])] {
+        let name = nodes.to_string();
+        let model = red_sheet(|_, document| {
+            document["materials"][0] =
+                json!({"alphaMode": "BLEND", "pbrMetallicRoughness": {"baseColorFactor": [1, 0, 0, 0.3]}});
+            // The second faces the other way.
+            document["nodes"] = json!([{"mesh": 0, "translation": [0, 0, 1]}, {"mesh": 0, "rotation": [0, 1, 0, 0]}]);
+            document["scenes"][0]["nodes"] = nodes;
+        });
+        let [red, _, _, hides] = Drawn::new(&model, View::FRONT).at(100, 50);
+        assert!(hides.abs_diff(77) <= 2 && red > 128, "{name}: {red}, {hides}");
     }
 }
 
@@ -904,6 +995,24 @@ fn an_obj_whose_face_is_an_l_leaves_its_corner_out() {
     for (x, y, hides) in [(83, 33, 255), (117, 33, 0), (83, 67, 255), (117, 67, 255)] {
         assert_eq!(drawn.at(x, y)[3], hides, "{x}, {y}");
     }
+}
+
+// Nor is it filled where a corner lies on a side but for rounding, as in one that is neither upright nor level.
+#[test]
+fn an_l_that_is_turned_by_any_angle_leaves_its_corner_out() {
+    // Three squares of 10, each of whose corners is one of the face's.
+    let text = "v -5.966534 -7.930065 -1.230666\nv 0 0 0\nv 5.966534 7.930065 1.230666\n\
+        v -0.634868 13.652104 -3.635519\nv -7.23627 19.374143 -8.501705\nv -13.202804 11.444078 -9.732372\n\
+        v -6.601402 5.722039 -4.866186\nv -12.567936 -2.208026 -6.096852\nf 1 2 3 4 5 6 7 8\n";
+    let face = model("obj", text.as_bytes());
+    let areas = face.triangles.iter().map(|triangle| {
+        let [a, b, c] = triangle.map(|corner| face.points[corner as usize]);
+        let (u, v) = (minus(b, a), minus(c, a));
+        (dot(u, u) * dot(v, v) - dot(u, v).powi(2)).max(0.).sqrt() / 2.
+    });
+    let radius = face.size.iter().map(|side| side * side).sum::<f64>().sqrt() / 2.;
+    let area = f64::from(areas.sum::<f32>()) * radius * radius;
+    assert!((area - 300.).abs() < 1., "{area}");
 }
 
 // The window has what the process read, to the last bit.

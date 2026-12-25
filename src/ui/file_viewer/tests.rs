@@ -281,7 +281,8 @@ mod window {
 
     use gasho_gpui::state::{TranscriptBlock, TranscriptEntry, TranscriptRole};
     use gpui::{
-        Entity, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px, size,
+        Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, ScrollDelta, ScrollEvent,
+        TestAppContext, VisualTestContext, point, px, size,
     };
     use serde_json::json;
 
@@ -879,6 +880,40 @@ mod window {
         assert_eq!(looked_at(&root, cx).0, View::SIDE, "back to where it fits");
     }
 
+    // As a touchpad's tap, which is over before the window has drawn that the button went down.
+    #[test]
+    fn a_model_pressed_and_let_go_of_at_once_is_not_dragged() {
+        let hub = hub(&[("block.obj", BLOCK)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads("obj", BLOCK));
+        cx.simulate_resize(size(px(900.), px(500.)));
+        sent(&root, cx, "/repo/block.obj");
+        click(&root, cx, "sent-file-chip");
+        let at = cx.debug_bounds("file-viewer-model").unwrap().center();
+        let at = at.map(|side| side.round());
+        cx.update(|window, cx| {
+            let down = MouseDownEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::none(),
+                click_count: 1,
+                first_mouse: false,
+            };
+            let up = MouseUpEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::none(),
+                click_count: 1,
+            };
+            window.dispatch_event(PlatformInput::MouseDown(down), cx);
+            window.dispatch_event(PlatformInput::MouseUp(up), cx);
+        });
+        redraw(&root, cx);
+        cx.simulate_mouse_move(at + point(px(60.), px(20.)), MouseButton::Left, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(looked_at(&root, cx), (View::FRONT, Some(View::FRONT)));
+    }
+
     // As the Viewer's other buttons.
     #[test]
     fn the_ways_to_look_at_a_model_are_come_to_and_pressed_by_the_keys() {
@@ -1016,6 +1051,25 @@ mod window {
         assert!(drawn(cx, "file-viewer-model-drawn"));
         close(&root, cx);
         assert!(drawn(cx, "panel-file-text"));
+        click(&root, cx, "panel-file-viewer");
+        assert!(drawn(cx, "file-viewer-model-drawn"));
+    }
+
+    // As one just made in the panel, whose editor opens at once: it is empty, and no model yet.
+    #[test]
+    fn a_model_in_text_does_not_open_over_its_editor() {
+        let hub = hub(&[("block.obj", BLOCK)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads("obj", BLOCK));
+        let file = json!({"path": "block.obj", "size": 0, "mtime": 1, "text": "", "writable": true});
+        root.update(cx, |root, cx| {
+            root.open_file("block.obj".into(), cx);
+            root.write_file_for_test("block.obj", "v 0 0 0", cx);
+            root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+            cx.notify();
+        });
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer"));
         click(&root, cx, "panel-file-viewer");
         assert!(drawn(cx, "file-viewer-model-drawn"));
     }
