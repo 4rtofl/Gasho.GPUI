@@ -3663,6 +3663,7 @@ impl Root {
                     self.devices_reload(cx);
                 }
                 if panel_connected && (snapshot || !panel_was_connected) {
+                    trial::panel_file_read_again(self);
                     self.reload_panel(cx);
                 }
             }

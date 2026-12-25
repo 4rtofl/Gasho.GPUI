@@ -299,10 +299,21 @@ impl Root {
         }
     }
 
-    /// Whether the bubble, or its menu, is open.
+    /// What the bubble shows while it is open: the instance of its view, or none of its menu. And whether something is
+    /// written in the view ([`super::PluginView::written`]), which would go with it.
     #[cfg(not(target_family = "wasm"))]
-    pub(in crate::ui) fn has_bubble(&self) -> bool {
-        matches!(&self.screen, Screen::Connected(live) if live.plugin_views.bubble.open.is_some())
+    pub(in crate::ui) fn bubble_shown(&self, cx: &App) -> Option<(String, bool)> {
+        let Screen::Connected(live) = &self.screen else {
+            return None;
+        };
+        let views = &live.plugin_views;
+        match &views.bubble.open.as_ref()?.shown {
+            Shown::Menu { .. } => Some((String::new(), false)),
+            Shown::View(instance) => {
+                let written = (views.get(instance)).is_some_and(|view| view.read(cx).written(cx));
+                Some((instance.clone(), written))
+            }
+        }
     }
 
     /// Closes the bubble, or its menu: whether one was open.

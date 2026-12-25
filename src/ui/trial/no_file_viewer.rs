@@ -47,6 +47,8 @@ pub(in crate::ui) fn file_viewer(
 /// …and the file panel says why it does not show one, and no more.
 pub(in crate::ui) fn panel_file_asked(_: &mut Root, _path: &str, _: &App) {}
 
+pub(in crate::ui) fn panel_file_read_again(_: &mut Root) {}
+
 pub(in crate::ui) fn panel_file_read(_: &mut Root, _path: &str, _shown: bool, _: &mut Context<Root>) {}
 
 pub(in crate::ui) fn panel_file_button(_: &Detail, _path: &str, _: &Context<Root>) -> Option<AnyElement> {

@@ -691,19 +691,22 @@ fn the_viewer_does_not_open_by_itself_over_a_view_in_use(app: &mut TestAppContex
 
     let view = in_bubble(&root, "p", cx);
     draws(&root, &sent().unwrap(), tree("p", &[field("f")]), cx);
-    for written in ["書きかけ", ""] {
-        root.update(cx, |root, cx| {
-            let input = view.read(cx).fields()[0].clone();
-            input.update(cx, |input, cx| input.set_text(written, cx));
-            pressed(root, &hub, cx);
+    let input = view.read_with(cx, |view, _| view.fields()[0].clone());
+    for written in [true, false] {
+        cx.update(|window, cx| {
+            input.update(cx, |input, cx| {
+                if written {
+                    input.replace_text_in_range(None, "書きかけ", window, cx);
+                } else {
+                    input.set_text("", cx);
+                }
+            });
         });
+        cx.run_until_parked();
+        root.update(cx, |root, cx| pressed(root, &hub, cx));
         redraw(&root, cx);
-        assert_eq!(
-            cx.debug_bounds("file-viewer").is_some(),
-            written.is_empty(),
-            "{written}"
-        );
-        assert_eq!(bubble_open(&root, cx), !written.is_empty(), "{written}");
+        assert_eq!(cx.debug_bounds("file-viewer").is_some(), !written, "written: {written}");
+        assert_eq!(bubble_open(&root, cx), written, "written: {written}");
         root.update(cx, |root, cx| {
             root.close_panel(cx);
             root.close_viewer(cx);

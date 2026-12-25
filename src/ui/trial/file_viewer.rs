@@ -65,6 +65,11 @@ pub(in crate::ui) fn panel_file_asked(root: &mut Root, path: &str, cx: &App) {
     root.panel_file_asked(path, cx);
 }
 
+/// …or is about to read it again by itself, as the working server is back…
+pub(in crate::ui) fn panel_file_read_again(root: &mut Root) {
+    root.panel_file_read_again();
+}
+
 /// …and has read it: the Viewer opens one the panel has nothing of to show (`shown`)…
 pub(in crate::ui) fn panel_file_read(root: &mut Root, path: &str, shown: bool, cx: &mut Context<Root>) {
     root.panel_file_read(path, shown, cx);

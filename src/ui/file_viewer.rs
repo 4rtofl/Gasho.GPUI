@@ -70,8 +70,8 @@ pub(crate) fn clear_unused_files() {
 pub(super) struct FileViewing {
     open: Option<FileViewer>,
     panel: Option<PanelFile>,
-    /// What the fields of the conversation had as the file panel was asked for its file ([`Root::written`]).
-    written: Vec<String>,
+    /// What the person had under way as the file panel was asked for its file ([`Root::under_way`]).
+    under_way: Vec<String>,
 }
 
 /// The file opened last in the file panel.
@@ -453,20 +453,32 @@ impl Root {
     /// The file at `path` of the session's folder is opened in the file panel, which is about to read it.
     pub(super) fn panel_file_asked(&mut self, path: &str, cx: &App) {
         self.set_panel_file(Some((path, PanelFileAt::Asked)));
-        let written = self.written(cx);
+        let under_way = self.under_way(cx);
         if let Some(detail) = self.detail_mut() {
-            detail.file_viewing.written = written;
+            detail.file_viewing.under_way = under_way;
         }
     }
 
-    /// What the fields of the conversation have: the message box, the box that narrows the turns, the cards' and those of
-    /// the plugins' views.
-    fn written(&self, cx: &App) -> Vec<String> {
+    /// The panel is about to read its file again by itself, its working server being back. Pressed while that was away,
+    /// maybe minutes ago, the file does not open over what the person has gone on to.
+    pub(super) fn panel_file_read_again(&mut self) {
+        if self.files.loading {
+            return;
+        }
+        if let Some(detail) = self.detail_mut() {
+            (detail.file_viewing.panel).take_if(|panel| panel.at == PanelFileAt::Asked);
+        }
+    }
+
+    /// What the person has under way in the conversation: what its fields have (the message box, the box that narrows the
+    /// turns, the cards' and those of the plugins' views), and what the plugins' bubble shows.
+    fn under_way(&self, cx: &App) -> Vec<String> {
         [&self.inputs[INPUT], &self.inputs[PAGE_QUERY]]
             .into_iter()
             .chain(self.form_fields())
             .chain(trial::plugin_view_fields(self))
             .map(|field| field.read(cx).text().to_owned())
+            .chain(self.bubble_shown(cx).map(|(shown, _)| shown))
             .collect()
     }
 
@@ -526,15 +538,15 @@ impl Root {
                 };
                 this.set_panel_file(Some((&path, PanelFileAt::Readable)));
                 // Not over what was opened meanwhile, nor while the person writes on: the Viewer takes the keys, and
-                // closes the bubble.
-                let written = this.written(cx);
+                // closes the bubble, with what is written in it.
+                let under_way = this.under_way(cx);
                 if opens
                     && matches!(&this.panel, SidePanel::File { path: shown } if *shown == path)
                     && !this.keys_owned()
-                    && !this.has_bubble()
+                    && this.bubble_shown(cx).is_none_or(|(_, written)| !written)
                     && this
                         .detail_ref()
-                        .is_some_and(|detail| !detail.viewing() && detail.file_viewing.written == written)
+                        .is_some_and(|detail| !detail.viewing() && detail.file_viewing.under_way == under_way)
                 {
                     this.open_file_viewer(full, remote_file_name(&path).to_owned(), Some(size), cx);
                 }
