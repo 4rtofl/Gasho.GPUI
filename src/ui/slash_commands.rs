@@ -65,7 +65,8 @@ fn folded(text: &str) -> String {
 }
 
 /// The id of the model `name` says among those of the list and of 「その他のモデル」: by its id ("sonnet"), by its name
-/// ("Sonnet 5.5"), or by the first word of its name ("mythos"), the first in the list's order.
+/// ("Sonnet 5.5"), or by the first word of its name ("mythos"), the first in the list's order. The default without a row
+/// of its own is the model it stands for, as the list shows it.
 fn model_named<'a>(pickers: &'a Pickers, name: &str) -> Option<&'a str> {
     let wanted = match folded(name).as_str() {
         "" => return None,
@@ -75,6 +76,7 @@ fn model_named<'a>(pickers: &'a Pickers, name: &str) -> Option<&'a str> {
     let models = move || pickers.models.iter().chain(&pickers.more).filter(|m| m.id != MORE);
     models()
         .find(|m| m.id != KEEP && m.id.to_lowercase() == wanted)
+        .or_else(|| models().find(|m| m.default && wanted == "default"))
         .or_else(|| models().find(|m| folded(&m.name) == wanted))
         .or_else(|| models().find(|m| folded(&m.name).split(' ').next() == Some(wanted.as_str())))
         .map(|m| m.id.as_str())

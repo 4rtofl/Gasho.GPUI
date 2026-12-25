@@ -17,15 +17,17 @@ use super::super::tests::{connect_for_test, root_for_test};
 use super::super::{INPUT, Root, Screen};
 
 /// A window on the session s1 of m1, idle on Opus 5.5 at High, with what `session` says of it besides. The working
-/// server switches the model, the effort level, Ultracode and Fast.
+/// server switches the model, the effort level, Ultracode and Fast. `modelsAt` in `session` is the machine's: when it
+/// read the names of the models.
 fn window(app: &mut TestAppContext, session: Value) -> (Entity<Root>, &mut VisualTestContext) {
     let mut info = json!({
         "sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle", "model": "Opus 5.5", "effort": "high"
     });
     (info.as_object_mut().expect("an object")).extend(session.as_object().expect("an object").clone());
+    let models_at = info.as_object_mut().expect("an object").remove("modelsAt");
     let machine = json!({
         "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.99.0",
-        "features": ["model", "effort", "ultracode", "fast", "files"],
+        "features": ["model", "effort", "ultracode", "fast", "files"], "modelsAt": models_at,
         "models": [
             {"id": "default", "name": "Opus 5.5"}, {"id": "opus", "name": "Opus 5.5"},
             {"id": "sonnet", "name": "Sonnet 5.5"}, {"id": "haiku", "name": "Haiku 5.5"}
@@ -139,6 +141,15 @@ fn model_with_a_name_switches_the_session_to_it() {
         assert_eq!(
             sent_after(json!({}), &[command]),
             json!({"text": "hi", "model": "default"}),
+            "{command}"
+        );
+    }
+    // Where the list marks the model the default stands for, the default has no row: it is that model.
+    let marked = json!({"model": "Sonnet 5.5", "modelsAt": 9e15});
+    for command in ["/model default", "/model 既定"] {
+        assert_eq!(
+            sent_after(marked.clone(), &[command]),
+            json!({"text": "hi", "model": "opus"}),
             "{command}"
         );
     }
