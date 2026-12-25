@@ -3727,13 +3727,10 @@ impl Root {
                     // The conversation is hidden behind the panel that takes its place.
                     Some(_) if self.panel_alone() => &[],
                     Some(_) if live.open_session().is_some_and(|(_, s)| s.managed) => {
-                        // On the pages, the card of what Claude asks takes the place of the message box.
-                        let carded = live.keyed_card().is_some();
-                        match (listing, carded) {
-                            (true, false) => &[PAGE_QUERY, INPUT],
-                            (false, false) => &[INPUT],
-                            (true, true) => &[PAGE_QUERY],
-                            (false, true) => &[],
+                        if listing {
+                            &[PAGE_QUERY, INPUT]
+                        } else {
+                            &[INPUT]
                         }
                     }
                     Some(_) if listing => &[PAGE_QUERY],
@@ -5482,8 +5479,8 @@ impl Root {
     }
 
     /// Ctrl+C (⌘C) copies what is picked of the conversation, a card or a file's Markdown, before what has the keys
-    /// takes them: the page's selection is the one copied, once its text was pressed. The terminal keeps its Ctrl+C, an
-    /// interrupt.
+    /// takes them: the page's selection is the one copied, once its text was pressed. Over them lies the file open in
+    /// the Viewer, and what is picked of it alone is copied. The terminal keeps its Ctrl+C, an interrupt.
     fn copy_picked(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
@@ -5496,7 +5493,12 @@ impl Root {
         {
             return;
         }
-        let Some(text) = self.picked_text() else {
+        let picked = if self.detail_ref().is_some_and(trial::viewing_file) {
+            trial::picked_of_viewed_file(self)
+        } else {
+            self.picked_text()
+        };
+        let Some(text) = picked else {
             return;
         };
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
@@ -5602,6 +5604,7 @@ impl Root {
                             && detail.saving_file.as_ref().is_some_and(|(id, _)| *id == op_id)
                         {
                             detail.saving_file = None;
+                            trial::told_of_file(detail, &path);
                             detail.error = Some(format!("保存先ダイアログを開けませんでした: {e}").into());
                             cx.notify();
                         }
@@ -5633,6 +5636,7 @@ impl Root {
                     && detail.saving_file.as_ref().is_some_and(|(id, _)| *id == op_id)
                 {
                     detail.saving_file = None;
+                    trial::told_of_file(detail, &path);
                     match result {
                         Ok(_) => {
                             detail.error = None;
@@ -5831,6 +5835,7 @@ impl Render for Root {
         self.focus_keyed_card(window, cx);
         self.clone_palette_focus(window, cx);
         let on_tile = trial::item_tile_focused(self, window, cx);
+        let card_takes_keys = self.card_takes_keys(cx);
         // A screen change can hide the focused field, leaving the keys with nowhere to go.
         let visible = self.visible_fields(cx);
         if !visible.iter().any(|&i| self.focus(i, cx).is_focused(window))
@@ -5869,6 +5874,8 @@ impl Render for Root {
             ) && self.focus.is_focused(window))
             // So did a menu ([`Self::sync_menu_focus`]), as one opened by a key from the sidebar.
             && !(self.menu_keys && self.focus.is_focused(window))
+            // The window has them for the card of what is asked.
+            && !(card_takes_keys && self.focus.is_focused(window))
             && !self.toolbar_focus.has(window)
         {
             // gasho-web's settings put the keys in none of their fields by themselves: their search box lights as it is
@@ -5886,7 +5893,9 @@ impl Render for Root {
                         code.update(cx, |code, cx| code.focus(window, cx));
                     }
                 }
-                Some(&first) if !settings => window.focus(&self.focus(first, cx), cx),
+                Some(&first) if !settings && !(card_takes_keys && first == INPUT) => {
+                    window.focus(&self.focus(first, cx), cx)
+                }
                 // No field: the window's keys come here, for the shortcuts.
                 _ if !self.focus.is_focused(window) => window.focus(&self.focus, cx),
                 _ => {}
@@ -7299,6 +7308,7 @@ impl Root {
         let worktree = worktree_key(keystroke, APPLE, typing);
         let sorting = sort_key(keystroke);
         let viewing = self.palette.is_none() && !self.modal_open() && self.detail_ref().is_some_and(|d| d.viewing());
+        let over_file = self.detail_ref().is_some_and(trial::viewing_file);
         let in_prompt = self.in_prompt(self.focus(INPUT, cx).is_focused(window));
         if let Some(way) = trail::Way::of_key(keystroke) {
             self.travel_shortcut(way, cx);
@@ -7344,6 +7354,9 @@ impl Root {
             "escape" if viewing => self.close_viewer(cx),
             "left" if viewing => self.step_viewer(-1, cx),
             "right" if viewing => self.step_viewer(1, cx),
+            _ if viewing
+                && self.field_in_focus(window, cx).is_none()
+                && trial::viewed_file_key(self, keystroke, window, cx) => {}
             "escape" if self.accounts.open => self.close_accounts(cx),
             // As on gasho-web, the preview of an image of the file panel goes on to the other images of its folder.
             "left" | "right"
@@ -7395,7 +7408,7 @@ impl Root {
                     && !m.function
                     && trial::tab_item_tiles(self, m.shift, window, cx) => {}
             "escape" if self.leave_notifications(window, cx) => {}
-            "b" if only_secondary => self.toggle_sidebar(cx),
+            "b" if only_secondary && !over_file => self.toggle_sidebar(cx),
             // The palette closes with it as it opened: it is the palette's own key.
             "k" if only_secondary && self.palette.is_some() => self.close_palette(cx),
             "k" if only_secondary && !self.keys_owned() => self.toggle_palette(window, cx),
@@ -7405,13 +7418,14 @@ impl Root {
             {
                 self.ask_remove_open(cx)
             }
-            "up" | "down" if worktree.is_some() && !self.keys_owned() => {
+            "up" | "down" if worktree.is_some() && !over_file && !self.keys_owned() => {
                 self.move_worktree(worktree.unwrap_or_default(), cx)
             }
             // The keys of the row or heading pressed, as gasho-web's, in the drawer too. The keys of the window go back to
             // the message box once a row is pressed, and the row stays pressed until the mouse is pressed elsewhere.
             "up" | "down"
                 if sorting.is_some()
+                    && !over_file
                     && self.palette.is_none()
                     && !self.modal_open()
                     && self.menu.is_none()
@@ -7434,7 +7448,7 @@ impl Root {
                     self.close_panel(cx);
                 }
             }
-            // The card that takes the place of the pages' message box answers with keys.
+            // The card over the pages' message box answers with keys, while no field has them.
             "1" | "2" | "3" | "escape"
                 if !m.modified()
                     && self.palette.is_none()
@@ -8352,7 +8366,7 @@ impl Root {
         // The options, then the tile of the answer written: a radio group's arrows go round them all.
         let choices = controls.options[question].len() + 1;
         let selected = match event.keystroke.key.as_str() {
-            // The card that takes the place of the pages' message box: Enter answers, as its button does.
+            // The card over the pages' message box: Enter answers, as its button does.
             "enter" if !event.is_held && self.card_keyed(permission_id) => {
                 self.answer_questions(permission_id, cx);
                 cx.stop_propagation();
@@ -10520,12 +10534,12 @@ mod tests {
                     .unwrap(),
                 );
 
-                // The card takes the place of the message box.
+                // The card is over the message box, which stays to write in.
                 let pages = live.composer_pages().unwrap();
                 assert_eq!(pages.card.map(|r| r.id.as_str()), Some("p1"));
                 assert_eq!((pages.prefix, pages.next_number), (None, 3));
                 assert!(root.card_keyed("p1"));
-                assert_eq!(root.visible_fields(cx), &[] as &[usize]);
+                assert_eq!(root.visible_fields(cx), &[INPUT]);
 
                 // What waits on the working server can be taken back; one typed into the work going on cannot.
                 let Screen::Connected(live) = &root.screen else {
@@ -10636,10 +10650,7 @@ mod tests {
                     (&json!("p3"), &json!("deny"))
                 );
 
-                // 指示を書く: the message box comes back until another request asks.
-                root.detail_mut().unwrap().paging.put_card_aside("p3");
-                assert!(!root.card_keyed("p3"));
-                assert_eq!(root.visible_fields(cx), &[INPUT]);
+                // One that cannot be allowed from now on.
                 let Screen::Connected(live) = &mut root.screen else {
                     panic!("expected connected screen");
                 };
@@ -10648,6 +10659,7 @@ mod tests {
                 ]))]
                 .into();
                 assert!(root.card_keyed("p4"));
+                assert_eq!(root.visible_fields(cx), &[INPUT]);
                 assert!(!root.answer_card_key("2", cx));
 
                 if let Screen::Connected(live) = &mut root.screen

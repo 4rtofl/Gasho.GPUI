@@ -86,27 +86,19 @@ fn row_ink(failed: bool) -> gpui::Rgba {
 
 type LinkPress = Box<dyn Fn(&mut Root, &mut Window, &mut Context<Root>)>;
 
-/// The time picked for the message being written, said over the box: not while a card of Claude's takes the box's
-/// place (`carded`), where gasho-web hides its `ChosenSendAt`.
-fn chosen_at(detail: &Detail, carded: bool) -> Option<i64> {
-    detail.send_at.filter(|_| !carded)
-}
-
-/// Whether [`render`] draws anything over the box, or over the card that takes its place (`carded`).
-pub(super) fn shown(machine: &MachineInfo, session: &SessionInfo, detail: &Detail, carded: bool) -> bool {
-    of_session(machine, session).next().is_some() || chosen_at(detail, carded).is_some()
+/// Whether [`render`] draws anything over the box.
+pub(super) fn shown(machine: &MachineInfo, session: &SessionInfo, detail: &Detail) -> bool {
+    of_session(machine, session).next().is_some() || detail.send_at.is_some()
 }
 
 /// Over the box: the session's kept messages, and the time the message being written is sent at, if one is picked.
-/// Over the card that takes the box's place (`carded`), the kept messages alone, as gasho-web's `ScheduledMessages`.
 pub(super) fn render(
     machine: &MachineInfo,
     session: &SessionInfo,
     detail: &Detail,
-    carded: bool,
     cx: &Context<Root>,
 ) -> Option<AnyElement> {
-    if !shown(machine, session, detail, carded) {
+    if !shown(machine, session, detail) {
         return None;
     }
     // Its text, or a × for the one that has none.
@@ -192,7 +184,7 @@ pub(super) fn render(
             ))
     });
     let busy = creating(detail);
-    let chosen = chosen_at(detail, carded).map(|at| {
+    let chosen = detail.send_at.map(|at| {
         let said = sending_label(at, now, clock);
         row(false)
             .items_center()
