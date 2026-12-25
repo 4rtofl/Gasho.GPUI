@@ -342,7 +342,7 @@ fn a_file_is_read_in_the_encoding_picked_last_while_it_was_read() {
 }
 
 #[test]
-fn a_list_left_open_as_the_connection_was_lost_does_not_open_again() {
+fn a_list_left_open_does_not_open_again_by_itself() {
     let (url, next) = ws_hub(&["file.get"]);
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app, &url, true);
@@ -355,6 +355,20 @@ fn a_list_left_open_as_the_connection_was_lost_does_not_open_again() {
     told(&root, cx, true, true);
     next();
     answer(&root, cx, json!({"text": "日本語", "encoding": "Shift_JIS"}));
+    assert!(drawn(cx, "file-encoding-field"));
+    assert!(!drawn(cx, "file-encoding-list"));
+
+    // Nor in the field of a file gone back to by the keys, which shows at once as it was read.
+    root.update(cx, |root, cx| root.open_file("b.csv".into(), cx));
+    answer(
+        &root,
+        cx,
+        json!({"path": "b.csv", "text": "日本語", "encoding": "EUC-JP"}),
+    );
+    click(&root, cx, "file-encoding-field");
+    assert!(drawn(cx, "file-encoding-list"));
+    root.update(cx, |root, cx| root.open_file("a.csv".into(), cx));
+    cx.run_until_parked();
     assert!(drawn(cx, "file-encoding-field"));
     assert!(!drawn(cx, "file-encoding-list"));
 }

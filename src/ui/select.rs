@@ -401,9 +401,12 @@ mod tests {
                 SelectOption::new("d"),
             ];
             div()
+                .id("page")
                 .size_full()
+                .scroll_down()
                 .p_4()
                 .child(select("s", self.focus.clone(), options, self.selected, Some(pick)))
+                .child(div().h(px(5000.)))
         }
     }
 
@@ -493,20 +496,20 @@ mod tests {
         }
     }
 
-    // Scrolled away with the field, the list would lie over what does not scroll; the wheel over it is its own.
+    // The list goes with its field as the page is scrolled, but not on over what does not scroll.
     #[gpui::test]
-    fn the_wheel_out_of_the_list_closes_it(app: &mut TestAppContext) {
+    fn the_list_closes_once_its_field_is_scrolled_out_of_view(app: &mut TestAppContext) {
         let (field, cx) = field(app);
         press(&field, cx, "enter");
-        let list = cx.debug_bounds("s-list").expect("the list is open");
-        for (position, open) in [(list.center(), true), (gpui::point(px(1.), px(1.)), false)] {
+        for (down, open) in [(20., true), (200., false)] {
             cx.simulate_event(gpui::ScrollEvent {
-                position,
-                delta: gpui::ScrollDelta::Lines(gpui::point(0., -1.)),
+                // Beside the list, which keeps the wheel over it.
+                position: gpui::point(px(1.), px(1.)),
+                delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-down))),
                 ..Default::default()
             });
             cx.run_until_parked();
-            assert_eq!(cx.debug_bounds("s-list").is_some(), open, "at {position:?}");
+            assert_eq!(cx.debug_bounds("s-list").is_some(), open, "{down} down");
         }
     }
 }
