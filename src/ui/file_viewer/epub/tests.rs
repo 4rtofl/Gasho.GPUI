@@ -17,7 +17,7 @@ use super::chapter::{Flow, flows, parted};
 use super::picture::widest;
 use super::xml::parse;
 use super::{
-    Album, BROKEN, BROKEN_CHAPTER, Book, DRM, Files, Image, LONG_CHAPTER, MANY_PICTURES, NO_CHAPTER, Part, Source, read,
+    BROKEN, BROKEN_CHAPTER, Book, DRM, Files, Image, LONG_CHAPTER, MANY_PICTURES, NO_CHAPTER, Part, read, read_chapter,
 };
 
 const THREE_CHAPTERS: &[u8] = include_bytes!("../../../../tests/fixtures/epub/three-chapters.epub");
@@ -348,6 +348,11 @@ fn the_text_is_put_together_as_a_browser_does() {
             "<p>10<sup>a+b</sup> 2<sup>1/2</sup> x<sup>T</sup> a<sub>ij</sub> T<sub>c</sub></p>",
             vec![p("10ᵃ⁺ᵇ 2^(1/2) x^T aᵢⱼ T_c")],
         ),
+        // Nor 102.5, or a note as 19901–3.
+        (
+            "<p>10<sup>2.5</sup> t<sub>0.025</sub> e<sup>−λt</sup> x<sub>αβ</sub> 1990<sup>1–3</sup></p>",
+            vec![p("10^(2.5) t_(0.025) e^(−λt) x_(αβ) 1990¹⁻³")],
+        ),
         (
             "<p>1<sup>ère</sup> A<sup>TM</sup> b<sup>注</sup> c<sup>[1,2]</sup></p>",
             vec![p("1ère ATM b注 c[¹,²]")],
@@ -426,7 +431,28 @@ fn a_picture_in_a_list_parts_the_list_whose_numbers_go_on() {
     };
     assert_eq!(
         read_body(r#"<ol start="3"><li>a</li><li>b<img src="x.png"/>after</li><li>c</li></ol>"#),
-        [list(3, &["a", "b"]), picture, Flow::Block(p("after")), list(5, &["c"]),]
+        [
+            list(3, &["a", "b"]),
+            picture.clone(),
+            Flow::Block(p("after")),
+            list(5, &["c"]),
+        ]
+    );
+    // What is between the items, as the number of a page of the printed book, is none of them.
+    assert_eq!(
+        read_body(r#"<ol><li>a</li><a id="page_12"/><li>b</li><img src="x.png"/><li></li><li>c</li></ol>"#),
+        [
+            list(1, &["a", "b"]),
+            picture,
+            Flow::Block(Block::List(List {
+                ordered: true,
+                start: 3,
+                loose: false,
+                items: [vec![], vec![p("c")]]
+                    .map(|blocks| ListItem { checked: None, blocks })
+                    .into(),
+            })),
+        ]
     );
 }
 
@@ -507,6 +533,8 @@ fn a_formula_is_on_a_line_that_says_the_same() {
             r#"<mrow><mo>(</mo><mfrac linethickness="0"><mi>n</mi><mi>k</mi></mfrac><mo>)</mo></mrow>"#,
             "(n; k)",
         ),
+        // Over a thin line.
+        (r#"<mfrac linethickness="0.5pt"><mn>1</mn><mn>2</mn></mfrac>"#, "1/2"),
         // Not its TeX as well.
         (
             r#"<semantics><mi>y</mi><annotation encoding="application/x-tex">y_0</annotation></semantics>"#,
@@ -598,6 +626,30 @@ fn a_small_picture_in_a_text_is_what_it_stands_for() {
     assert_eq!(
         read(r#"<p>a<img src="large.png" alt="map"/></p>"#),
         [Part::Text(p("a")), picture("map")]
+    );
+}
+
+// Books on programming number the lines that they speak of by small pictures.
+#[test]
+fn a_picture_in_code_is_its_name_or_between_the_lines_around_it() {
+    let (small, large) = (red(12, 12), red(200, 200));
+    let page = r#"<pre>a; <a class="co"><img src="1.png" alt="1"/></a>
+b<img src="large.png" alt="map"/>
+c</pre>"#;
+    let code = |code: &str| {
+        Part::Text(Block::CodeBlock {
+            lang: "text".into(),
+            code: code.into(),
+            open: None,
+        })
+    };
+    let map = Part::Picture {
+        alt: "map".into(),
+        image: Some(0),
+    };
+    assert_eq!(
+        chapter_of(page, &[("1.png", &small), ("large.png", &large)]).parts,
+        [code("a; (1)\nb"), map, code("c")]
     );
 }
 
@@ -912,15 +964,13 @@ fn a_chapter_with_more_pictures_than_there_is_room_for_says_so() {
     let page = r#"<img src="a.png"/><p>a</p>"#;
     let whole = chapter_of(page, &[("a.png", &picture)]);
     assert_eq!((whole.images.len(), whole.note), (1, None));
-    let mut files = Files::open(book_of(&[], &[("a.png", &picture)])).unwrap();
-    let mut album = Album::new(&mut files, "a.xhtml", &[]);
-    album.room = 10;
-    let mut images = Vec::new();
-    assert_eq!(album.number(&Source::File("gone.png".into()), &mut images), None);
-    assert!(!album.is_short, "it is not there");
-    assert_eq!(album.number(&Source::File("a.png".into()), &mut images), None);
-    assert!(album.is_short && images.is_empty());
-    assert!(MANY_PICTURES.contains("一部の画像を表示していません"));
+    // One that is not there is said to be in its place alone.
+    assert_eq!(chapter_of(page, &[]).note, None);
+    let bytes = book_of(&[("a.xhtml", page.as_bytes())], &[("a.png", &picture)]);
+    let mut files = Files::open(bytes).unwrap();
+    let short = read_chapter(&mut files, "a.xhtml", &HashSet::new(), 10);
+    assert_eq!((short.images.len(), short.parts.len()), (0, 2));
+    assert_eq!(short.note.as_deref(), Some(MANY_PICTURES));
 }
 
 /// The parts of the chapter `page`, and at which of them the place `#here` in it is, which the table of contents leads
@@ -1007,6 +1057,14 @@ fn what_html_lets_a_page_leave_out_does_not_lose_its_text() {
         items: vec![item("a"), item("b")],
     };
     assert_eq!(blocks("<ul><li>a<li>b</ul>c"), [Block::List(list), p("c")]);
+    assert_eq!(
+        blocks("<html><head><title>x</title><body><p>a</p></body></html>"),
+        [p("a")]
+    );
+    // As Word writes it.
+    let word = r#"<p>a</p><![if !supportLists]><p>b<o:p></o:p>c</p><![endif]><?xml:namespace prefix="o" /><p>d</p>"#;
+    assert_eq!(blocks(word), [p("a"), p("bc"), p("d")]);
+    assert!(parse(word.as_bytes()).whole);
     assert_eq!(
         blocks("<p>x < y のとき、<注意>1<2 と <b>a</b></p><p>z</p>"),
         [

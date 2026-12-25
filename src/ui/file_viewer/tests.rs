@@ -1212,7 +1212,9 @@ mod window {
         let hub = hub(&[("book.epub", "PK")]);
         let mut app = TestAppContext::single();
         let (root, cx) = opened_book(&mut app, &hub, long_book);
-        click(&root, cx, "file-viewer-book-part 0 1");
+        let from = cx.debug_bounds("file-viewer-book-part 0 1").expect("it is in view");
+        cx.simulate_click(gpui::point(from.left() + px(1.), from.center().y), Modifiers::none());
+        redraw(&root, cx);
         scrolled(&root, cx, 10_000_000.);
         let to = cx.debug_bounds("file-viewer-book-part 0 1490").expect("it is in view");
         cx.simulate_click(gpui::point(to.right() - px(1.), to.center().y), Modifiers::shift());
