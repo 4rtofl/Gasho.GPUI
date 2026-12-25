@@ -11,7 +11,6 @@ use gpui::{ScrollDelta, ScrollEvent};
 
 use super::super::scene::{Stage, in_shape, inside};
 use super::*;
-use crate::ui::Route;
 use crate::ui::touch::set_for_test;
 
 const PLANE: &str = include_str!("../../../../tests/fixtures/g2rusl/plane.g2");
@@ -208,6 +207,63 @@ fn solids_that_turn_are_held_still() {
     let_go(cx, at + by);
     let after = go_on(cx);
     assert!(after > held && after < held + 0.3, "{held} to {after}");
+}
+
+// 完了の条件 2: those held as the page is turned are let go, by the mouse or by a finger: nothing here hears of where that
+// was. They stay as they were turned, and a clock turns them again as the page is shown again.
+#[test]
+fn solids_held_as_the_page_is_turned_are_let_go() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = paged(&mut app, HELIX);
+    let go_on = |cx: &mut VisualTestContext| {
+        for _ in 0..4 {
+            frame(cx, 50);
+        }
+        seen().yaw
+    };
+    let touch = |cx: &mut VisualTestContext, phase: TouchPhase, position: Point<Pixels>| {
+        cx.simulate_event(TouchEvent {
+            id: TouchId(3),
+            phase,
+            position,
+            predicted_position: None,
+            force: None,
+        });
+    };
+    for by_finger in [false, true] {
+        let before = go_on(cx);
+        let at = shown(cx, "g2-scene-0").center();
+        let by = point(px(50.), px(0.));
+        if by_finger {
+            touch(cx, TouchPhase::Started, at);
+            for step in 1..=4 {
+                touch(cx, TouchPhase::Moved, at + by * (step as f32 / 4.));
+            }
+        } else {
+            drag(cx, at, by);
+        }
+        let held = go_on(cx);
+        assert!(held > before + 0.4, "a finger: {by_finger}: {before} to {held}");
+        assert!(near(go_on(cx), held), "a finger: {by_finger}: held still");
+
+        page(&root, cx, 1);
+        if by_finger {
+            touch(cx, TouchPhase::Ended, at + by);
+        } else {
+            let_go(cx, at + by);
+        }
+        page(&root, cx, 0);
+        let back = go_on(cx);
+        let after = go_on(cx);
+        assert!(
+            back > held - 0.01 && back < held + 0.3,
+            "a finger: {by_finger}: {held} to {back}"
+        );
+        assert!(
+            after > back,
+            "a finger: {by_finger}: they turn again: {back} to {after}"
+        );
+    }
 }
 
 // 完了の条件 3: they go to where a value sets them, in more than one frame.
@@ -412,6 +468,80 @@ fn only_a_finger_on_the_solids_turns_them() {
     finger(&root, cx, at, point(px(60.), px(0.)), TouchPhase::Ended);
     until_still(cx);
     assert_eq!(seen(), before, "under the message box");
+}
+
+// What a scene has out of its frame is not drawn over what is around it, as with a drawing: neither its solids where
+// what is beside it is close, nor the words of a mark, nor the ring around what the keys are at.
+#[test]
+fn solids_are_cut_at_their_frame() {
+    const OUT: &str = r#"state on = "none"
+<Card title="はみ出す">
+  <Stack gap="none">
+    <Text>すぐ上の文</Text>
+    <Scene width={400} height={200} size={10} yaw={0} pitch={0} label="枠の外まで">
+      <Sphere x={3} y={2} z={0} r={6} bind={on} value="ball" />
+      <Mark x={0} y={0} z={0}>印</Mark>
+    </Scene>
+    <Text>すぐ下の文</Text>
+  </Stack>
+</Card>"#;
+    /// What is seen of each box painted whose size and border are as `is` says, all in pixels.
+    fn painted(cx: &mut VisualTestContext, is: impl Fn(gpui::Size<Pixels>, Pixels) -> bool) -> Vec<Bounds<Pixels>> {
+        let (scale, quads) = cx.update(|window, _| (window.scale_factor(), window.painted_quads()));
+        (quads.into_iter())
+            .filter(|quad| {
+                is(
+                    quad.bounds.size.map(|at| px(at.0 / scale)),
+                    px(quad.border_widths.top.0 / scale),
+                )
+            })
+            .map(|quad| {
+                quad.bounds
+                    .intersect(&quad.content_mask.bounds)
+                    .map(|at| px(at.0 / scale))
+            })
+            .filter(|part| !part.is_empty())
+            .collect()
+    }
+    let within = |part: &Bounds<Pixels>, frame: Bounds<Pixels>| {
+        part.left() >= frame.left()
+            && part.right() <= frame.right()
+            && part.top() >= frame.top()
+            && part.bottom() <= frame.bottom()
+    };
+    for width in [500., 1400.] {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &OUT.replace('印', &"印".repeat(150)));
+        wide(&root, cx, width);
+        until_still(cx);
+        let frame = shown(cx, "g2-scene-0");
+        let scale = cx.update(|window, _| window.scale_factor());
+        let [_, high] = stage(Stage::seen).expect("a picture").2;
+        assert!(
+            (high - f32::from(frame.size.height) * scale).abs() <= 1.,
+            "{width}: the picture is as high as {frame:?}: {high}"
+        );
+
+        let words = painted(cx, |size, _| {
+            size.width > px(1500.) && (size.height - px(20.)).abs() < px(1.)
+        });
+        assert!(!words.is_empty(), "{width}: the words of the mark are drawn");
+        for part in &words {
+            assert!(within(part, frame.dilate(px(1.))), "{width}: {part:?} in {frame:?}");
+        }
+
+        let ring = |_: gpui::Size<Pixels>, border: Pixels| (border - px(2.)).abs() < px(0.1);
+        let before = painted(cx, ring);
+        tab_until(&root, cx, |at| at.ends_with("g2-press-on-0"));
+        let rings: Vec<_> = (painted(cx, ring).into_iter())
+            .filter(|ring| !before.contains(ring))
+            .collect();
+        assert!(!rings.is_empty(), "{width}: the ring is drawn");
+        for part in &rings {
+            // It is around what it is of.
+            assert!(within(part, frame.dilate(px(3.))), "{width}: {part:?} in {frame:?}");
+        }
+    }
 }
 
 // 完了の条件 5: a drag from them picks no text, however often it is clicked.
