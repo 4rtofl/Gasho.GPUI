@@ -11,8 +11,8 @@ use std::io::Cursor;
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
-use symphonia::core::codecs::audio::well_known::CODEC_ID_AAC;
-use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
+use symphonia::core::codecs::audio::well_known::{CODEC_ID_AAC, CODEC_ID_MP3};
+use symphonia::core::codecs::audio::{AudioCodecParameters, AudioDecoder, AudioDecoderOptions};
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
 use symphonia::core::io::MediaSourceStream;
@@ -214,6 +214,14 @@ fn tell_one_length(bytes: &mut [u8]) {
     }
 }
 
+fn decoder(params: &AudioCodecParameters) -> Option<Box<dyn AudioDecoder>> {
+    // Not gapless: symphonia 0.6.1 gives an mp3's packets the length of all their frames, and its decoder then trims the
+    // delay and the padding from what it decodes, which leaves fewer frames than the packets tell.
+    symphonia::default::get_codecs()
+        .make_audio_decoder(params, &AudioDecoderOptions::default().gapless(false))
+        .ok()
+}
+
 /// A sound being read from its start.
 struct Sound {
     format: Box<dyn FormatReader>,
@@ -243,11 +251,7 @@ impl Sound {
             .ok()?;
         let track = format.default_track(TrackType::Audio)?;
         let params = track.codec_params.as_ref()?.audio()?;
-        // Not gapless: symphonia 0.6.1 gives an mp3's packets the length of all their frames, and its decoder then trims the
-        // delay and the padding from what it decodes, which leaves fewer frames than the packets tell.
-        let decoder = symphonia::default::get_codecs()
-            .make_audio_decoder(params, &AudioDecoderOptions::default().gapless(false))
-            .ok()?;
+        let decoder = decoder(params)?;
         let rate = (decoder.codec_params().sample_rate)
             .or(params.sample_rate)
             .filter(|rate| (1..=MAX_RATE).contains(rate))?;
@@ -288,13 +292,21 @@ impl Sound {
 
     /// The frames of `packet`, none of a broken one.
     fn decode(&mut self, packet: &Packet) -> Vec<[f32; 2]> {
-        let Ok(decoded) = self.decoder.decode(packet) else {
-            return Vec::new();
-        };
-        let channels = decoded.spec().channels().count().max(1);
-        let mut samples: Vec<f32> = Vec::new();
-        decoded.copy_to_vec_interleaved(&mut samples);
-        samples.chunks_exact(channels).map(sides).collect()
+        let frames = self.decoder.decode(packet).map(|decoded| {
+            let channels = decoded.spec().channels().count().max(1);
+            let mut samples: Vec<f32> = Vec::new();
+            decoded.copy_to_vec_interleaved(&mut samples);
+            samples.chunks_exact(channels).map(sides).collect::<Vec<_>>()
+        });
+        // The channels of an mp3 joined from others may change on the way, and its decoder takes only packets of as many as
+        // the first one has: those after one it does not take go to another.
+        if frames.is_err()
+            && self.decoder.codec_params().codec == CODEC_ID_MP3
+            && let Some(another) = decoder(self.decoder.codec_params())
+        {
+            self.decoder = another;
+        }
+        frames.unwrap_or_default()
     }
 }
 
