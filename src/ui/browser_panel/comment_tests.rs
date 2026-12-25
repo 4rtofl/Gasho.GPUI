@@ -18,7 +18,7 @@ use super::super::theme::{
     builtin::BuiltinTheme,
 };
 use super::super::touch::set_for_test;
-use super::super::trial;
+use super::super::{INPUT, Pending, PendingState, now_ms, trial};
 use super::tests::{bounds, click, frame, on_page, open, redraw, state, tell, window};
 use super::*;
 
@@ -525,6 +525,75 @@ fn comments_that_could_not_be_sent_stay_in_the_stack() {
     root.read_with(cx, |root, cx| {
         assert!(root.inputs[super::super::INPUT].read(cx).text().contains("> 一つ目"));
     });
+}
+
+// 5: what the bubble over the message box tells of no more, as the person writes there or a later instruction is
+// delivered, is not known to have been sent: only what the conversation shows goes from the stack.
+#[test]
+fn comments_that_may_not_have_been_sent_go_from_the_stack_only_as_the_conversation_shows_them() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, json!({}));
+    let hub = hub(&root, cx, &["browser.open", "browser.element.get", "session.input"]);
+    page_open(&root, cx, &hub);
+    pick(&root, cx, &hub, "a", (100., 70.));
+    write(&root, cx, "一つ目");
+    let of = ("m1".to_owned(), "s1".to_owned());
+    let left = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+        redraw(root, cx);
+        (
+            stack(root, cx).len(),
+            root.read_with(cx, |root, _| root.comments_kept()),
+        )
+    };
+    // Sent, and the connection lost before the answer; what was sent.
+    let lose = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+        let text = root.update(cx, |root, cx| {
+            root.post_all_comments(cx);
+            root.clear_inflight_inputs();
+            root.unsent[&of][0].text.clone()
+        });
+        assert_eq!(left(root, cx), (1, 0));
+        text
+    };
+    let show = |root: &Entity<Root>, cx: &mut VisualTestContext, text: &str| {
+        root.update(cx, |root, cx| {
+            let entry = json!({"uuid": text, "ts": "2100-01-01T00:00:00Z", "role": "user",
+                "blocks": [{"type": "text", "text": text}]});
+            let transcript = &mut root.detail_mut().unwrap().transcript;
+            transcript.entries.push(serde_json::from_value(entry).unwrap());
+            root.settle_open_pending();
+            root.show_settled_comments(cx);
+            assert!(root.unsent.is_empty() && root.pending_inputs.is_empty());
+        });
+    };
+
+    lose(&root, cx);
+    root.update(cx, |root, cx| {
+        root.inputs[INPUT].update(cx, |input, cx| input.edit_text_at("次", "次".len(), cx));
+    });
+    assert_eq!(left(&root, cx), (1, 1));
+
+    lose(&root, cx);
+    root.update(cx, |root, _| {
+        let next = Pending {
+            text: "次の指示".into(),
+            files: vec![],
+            state: PendingState::Sent,
+            request_id: "next".into(),
+            after: 0,
+            while_working: false,
+            sent_at: None,
+            page: false,
+            at: now_ms(),
+        };
+        root.pending_inputs.insert(of.clone(), vec![next]);
+    });
+    show(&root, cx, "次の指示");
+    assert_eq!(left(&root, cx), (1, 1));
+
+    let sent = lose(&root, cx);
+    show(&root, cx, &sent);
+    assert_eq!(left(&root, cx), (0, 0));
 }
 
 // 5: while the card of what Claude asks is in the place of the message box, no comment is sent either.
