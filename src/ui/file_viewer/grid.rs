@@ -13,8 +13,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, ContentMask, Context, DispatchPhase, Div, Element, ElementId, FocusHandle,
-    GlobalElementId, InspectorElementId, KeyDownEvent, LayoutId, MouseButton, MouseDownEvent, Pixels, Point, Rgba,
-    ScrollEvent, ScrollHandle, SharedString, Style, Window, div, fill, point, prelude::*, px, relative, size,
+    GlobalElementId, InspectorElementId, Keystroke, LayoutId, MouseButton, MouseDownEvent, Pixels, Point, ScrollEvent,
+    ScrollHandle, SharedString, Style, Window, div, fill, point, prelude::*, px, relative, size,
 };
 
 use super::super::Root;
@@ -30,10 +30,15 @@ const ROW_HEIGHT: f32 = 24.;
 const PADDING: f32 = 8.;
 /// How many lines there is room for of the text of the cell picked, over the table.
 const TEXT_LINES: f32 = 2.;
+/// The most characters of that text that are drawn: as many as a cell of Excel has. Another program may have written
+/// millions, which would hold the window as they are laid out.
+const MAX_DRAWN: usize = 32_767;
 /// The most columns the text of a cell is drawn over beside its own.
 const DRAWN_OVER: usize = 100;
 /// The width of the narrowest letters (`i`), in that of the size of them all.
 const NARROWEST_LETTER: f32 = 0.25;
+/// A table of more rows is let go of on a thread of its own: a million of them would hold the window.
+const MANY_ROWS: usize = 10_000;
 
 pub(super) struct TablePane {
     table: Rc<Table>,
@@ -192,7 +197,11 @@ impl TablePane {
     ) -> impl IntoElement + use<> {
         let picked = self.picked();
         let address = format!("{}{}", column_name(picked.left), picked.top + 1);
-        let text = SharedString::from(self.picked_text().to_owned());
+        let text = self.picked_text();
+        let text = SharedString::from(match text.char_indices().nth(MAX_DRAWN) {
+            Some((end, _)) => format!("{}…", &text[..end]),
+            None => text.to_owned(),
+        });
         let cell = div()
             .debug_selector(|| format!("file-viewer-picked {address} {text}"))
             .flex_none()
@@ -278,6 +287,18 @@ impl TablePane {
     }
 }
 
+impl Drop for TablePane {
+    fn drop(&mut self) {
+        // No element that draws it is left between two frames.
+        if let Some(table) = Rc::get_mut(&mut self.table)
+            && table.row_count() > MANY_ROWS
+        {
+            let table = std::mem::take(table);
+            std::thread::spawn(move || drop(table));
+        }
+    }
+}
+
 /// How far to scroll from `at` for what is at `there` to be in the `room` there is, as little as brings it in: to its
 /// start, where it is larger than that.
 fn nearest(at: f64, there: Range<f64>, room: f64) -> f64 {
@@ -289,30 +310,32 @@ fn nearest(at: f64, there: Range<f64>, room: f64) -> f64 {
 }
 
 impl Root {
-    /// The arrows, Page Up and Page Down, Home and End pick another cell, wherever in the Viewer the focus is: `focus`,
-    /// the table's, then takes it. On the text of the cell picked, which has `text_focus`, they scroll it where it has
-    /// more lines than there is room for.
-    pub(super) fn viewed_table_key(
+    /// The arrows, Page Up and Page Down, Home and End pick another cell of the table in the Viewer, whatever has the
+    /// focus, which the table then takes. On the text of the cell picked, they scroll it where it has more lines than
+    /// there is room for. Whether `keystroke` was one of them.
+    pub(in crate::ui) fn viewed_table_key(
         &mut self,
-        event: &KeyDownEvent,
-        focus: &FocusHandle,
-        text_focus: &FocusHandle,
+        keystroke: &Keystroke,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        let (key, modifiers) = (event.keystroke.key.as_str(), event.keystroke.modifiers);
-        let Some(pane) = self.viewed_table() else {
-            return;
+    ) -> bool {
+        let Some(detail) = self.detail_ref().filter(|_| !keystroke.modifiers.modified()) else {
+            return false;
         };
-        if !modifiers.modified() && text_focus.is_focused(window) && pane.scroll_text(key) {
-            cx.notify();
-        } else if !modifiers.modified() && pane.go(key) {
-            window.focus(focus, cx);
-            cx.notify();
-        } else {
-            return;
+        let focus = detail.viewer_stops.get(super::TABLE, cx);
+        let on_text = detail.viewer_stops.get(super::PICKED, cx).is_focused(window);
+        let Some(pane) = self.viewed_table() else {
+            return false;
+        };
+        let key = keystroke.key.as_str();
+        if !(on_text && pane.scroll_text(key)) {
+            if !pane.go(key) {
+                return false;
+            }
+            window.focus(&focus, cx);
         }
-        cx.stop_propagation();
+        cx.notify();
+        true
     }
 }
 
@@ -707,7 +730,8 @@ impl Element for Grid {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let color: Rgba = border();
+        // Not seen through: where two of them cross, the line would be brighter.
+        let color = SURFACE().blend(border());
         window.with_content_mask(Some(in_view.cells_mask), |window| {
             for line in &in_view.lines {
                 window.paint_quad(fill(*line, color));

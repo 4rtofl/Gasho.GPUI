@@ -28,6 +28,9 @@ use super::table::Table;
 /// The most the sheets that are read take together, in bytes: past it, only the one shown is kept.
 const MAX_KEPT: usize = 96 * 1024 * 1024;
 const EMPTY: &str = "このシートには、表示できるセルがありません。";
+const NOT_READ: &str = "このシートは読めませんでした。「別のアプリで開く」で開いてください。";
+const TIMED_OUT: &str =
+    "このシートは、30 秒たっても読み終わらないので、読むのを止めました。「別のアプリで開く」で開いてください。";
 /// What a tab has at each side of its name, and what the bar and the row have beside the last one.
 const BESIDE_NAME: f32 = 14. + 4. + 6.;
 
@@ -108,15 +111,15 @@ impl SheetsPane {
         }
     }
 
-    /// Keeps no more of the sheets than [`MAX_KEPT`].
-    fn let_go(&mut self) {
+    /// Keeps the sheet shown alone, where they are more than `most` bytes together.
+    pub(super) fn let_go(&mut self, most: usize) {
         let kept: usize = (self.sheets.iter())
             .map(|sheet| match sheet {
                 Sheet::Read(pane) => pane.size(),
                 _ => 0,
             })
             .sum();
-        if kept > MAX_KEPT {
+        if kept > most {
             for (i, sheet) in self.sheets.iter_mut().enumerate() {
                 if i != self.shown
                     && let Sheet::Read(pane) = sheet
@@ -125,6 +128,15 @@ impl SheetsPane {
                     *sheet = Sheet::Unread;
                 }
             }
+        }
+    }
+
+    /// What stops the reading of the sheet shown, while it is read.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn reading(&self) -> Option<Arc<AtomicBool>> {
+        match self.sheets.get(self.shown)? {
+            Sheet::Reading(reading) => Some(reading.stop.clone()),
+            _ => None,
         }
     }
 
@@ -225,7 +237,7 @@ impl SheetsPane {
 impl Root {
     /// Shows the sheet `sheet` of the workbook in the Viewer, which is read first unless it is there already. One that
     /// could not be read is read again, also as its tab is pressed while it is shown.
-    fn show_viewed_sheet(&mut self, sheet: usize, cx: &mut Context<Self>) {
+    pub(super) fn show_viewed_sheet(&mut self, sheet: usize, cx: &mut Context<Self>) {
         let Some(pane) = self.viewed_sheets() else {
             return;
         };
@@ -273,11 +285,11 @@ impl Root {
         }
         *asked = match read {
             Ok(Contents::Sheet { table, .. }) => Sheet::of(table, pane.places.remove(&sheet)),
-            Ok(Contents::Refused(why)) => Sheet::Said(why.into()),
-            Ok(_) => Sheet::Said(super::NOT_SHOWN.into()),
-            Err(failure) => Sheet::Said(failure.said().into()),
+            // The file is open: what is said of one that is not would be wrong.
+            Err(Failure::TimedOut) => Sheet::Said(TIMED_OUT.into()),
+            Ok(_) | Err(_) => Sheet::Said(NOT_READ.into()),
         };
-        pane.let_go();
+        pane.let_go(MAX_KEPT);
         cx.notify();
     }
 }

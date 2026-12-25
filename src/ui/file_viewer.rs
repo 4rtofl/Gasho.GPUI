@@ -33,8 +33,7 @@ use gasho_gpui::http::block_on;
 use gasho_gpui::hub;
 use gasho_gpui::image_view::is_previewed_image;
 use gpui::{
-    AnyElement, App, Context, FontWeight, KeyDownEvent, Pixels, Rgba, SharedString, Size, Task, Window, div,
-    prelude::*, px, rgba,
+    AnyElement, App, Context, FontWeight, Pixels, Rgba, SharedString, Size, Task, Window, div, prelude::*, px, rgba,
 };
 
 use self::formats::{Contents, Format, LARGE_TEXT, is_text_name, kind};
@@ -684,7 +683,6 @@ pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Conte
                 .children(render_outcome(detail, viewer))
                 .scrollbars(),
         );
-    let [table, picked] = [TABLE, PICKED].map(|stop| detail.viewer_stops.get(stop, cx));
     Some(
         enter::backdrop(
             "file-viewer-backdrop",
@@ -697,9 +695,6 @@ pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Conte
                 .flex()
                 .flex_col()
                 .text_color(rgba(0xffffffff))
-                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                    this.viewed_table_key(event, &table, &picked, window, cx)
-                }))
                 .child(enter::fade_in("file-viewer-enter", shown)),
             rgba(0x000000e6),
         )
