@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use egpui::TabItem;
-use gpui::{AnyElement, Context, FocusHandle, ScrollHandle, SharedString, Task, canvas, div, prelude::*, px};
+use gpui::{AnyElement, Context, FocusHandle, Pixels, ScrollHandle, SharedString, Task, canvas, div, prelude::*, px};
 
 use super::super::gauge::Pick;
 use super::super::tab_stops::reveal_across;
@@ -45,8 +45,8 @@ pub(super) struct SheetsPane {
     places: HashMap<usize, Place>,
     shown: usize,
     tabs: ScrollHandle,
-    /// The tab scrolled into view last, and whether it had the focus.
-    revealed: Rc<Cell<(usize, bool)>>,
+    /// The tab scrolled into view last, whether it had the focus, and how wide the row of them was.
+    revealed: Rc<Cell<(usize, bool, Pixels)>>,
 }
 
 enum Sheet {
@@ -193,13 +193,14 @@ impl SheetsPane {
             if i != self.shown {
                 return item;
             }
-            // It comes into view as it is picked, or as the keys come to it, once it is laid out.
+            // It comes into view as it is picked, as the keys come to it, or as the window is made narrower, once it is
+            // laid out.
             let (tabs, revealed, focus) = (self.tabs.clone(), self.revealed.clone(), focus.clone());
             let reveal = canvas(
                 move |bounds, window, _| {
-                    let now = (i, focus.is_focused(window));
+                    let now = (i, focus.is_focused(window), tabs.bounds().size.width);
                     let last = revealed.replace(now);
-                    if last.0 != now.0 || (now.1 && !last.1) {
+                    if last.0 != now.0 || (now.1 && !last.1) || now.2 < last.2 {
                         reveal_across(bounds, &tabs);
                         window.request_animation_frame();
                     }
