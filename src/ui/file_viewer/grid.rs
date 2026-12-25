@@ -12,10 +12,9 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, ClipboardItem, ContentMask, Context, DispatchPhase, Div, Element,
-    ElementId, FocusHandle, GlobalElementId, InspectorElementId, KeyDownEvent, LayoutId, MouseButton, MouseDownEvent,
-    Pixels, Point, Rgba, ScrollEvent, ScrollHandle, SharedString, Style, Window, div, fill, point, prelude::*, px,
-    relative, size,
+    AnyElement, App, AvailableSpace, Bounds, ContentMask, Context, DispatchPhase, Div, Element, ElementId, FocusHandle,
+    GlobalElementId, InspectorElementId, KeyDownEvent, LayoutId, MouseButton, MouseDownEvent, Pixels, Point, Rgba,
+    ScrollEvent, ScrollHandle, SharedString, Style, Window, div, fill, point, prelude::*, px, relative, size,
 };
 
 use super::super::Root;
@@ -100,7 +99,8 @@ impl TablePane {
         self.table.merged_with(self.picked.0, self.picked.1)
     }
 
-    fn picked_text(&self) -> &str {
+    /// The text of that cell, which Ctrl+C (⌘C) copies wherever in the Viewer the focus is.
+    pub(super) fn picked_text(&self) -> &str {
         let picked = self.picked();
         self.table.cell(picked.top, picked.left).text
     }
@@ -289,9 +289,9 @@ fn nearest(at: f64, there: Range<f64>, room: f64) -> f64 {
 }
 
 impl Root {
-    /// Ctrl+C (⌘C) copies the text of the cell picked, and the arrows, Page Up and Page Down, Home and End pick another,
-    /// wherever in the Viewer the focus is: `focus`, the table's, then takes it. On the text of the cell picked, which
-    /// has `text_focus`, they scroll it where it has more lines than there is room for.
+    /// The arrows, Page Up and Page Down, Home and End pick another cell, wherever in the Viewer the focus is: `focus`,
+    /// the table's, then takes it. On the text of the cell picked, which has `text_focus`, they scroll it where it has
+    /// more lines than there is room for.
     pub(super) fn viewed_table_key(
         &mut self,
         event: &KeyDownEvent,
@@ -304,13 +304,7 @@ impl Root {
         let Some(pane) = self.viewed_table() else {
             return;
         };
-        if key == "c" && modifiers.secondary(cx) && !modifiers.alt && !modifiers.shift {
-            let text = pane.picked_text();
-            // An empty cell leaves what was copied before.
-            if !text.is_empty() {
-                cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
-            }
-        } else if !modifiers.modified() && text_focus.is_focused(window) && pane.scroll_text(key) {
+        if !modifiers.modified() && text_focus.is_focused(window) && pane.scroll_text(key) {
             cx.notify();
         } else if !modifiers.modified() && pane.go(key) {
             window.focus(focus, cx);
