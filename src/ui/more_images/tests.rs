@@ -153,6 +153,17 @@ fn an_avif_of_another_brand_or_of_tiles_that_are_see_through_is_drawn() {
     assert_seen(&image("image/avif", TILES_CLEAR_AVIF), (128, 128), corners);
 }
 
+/// One that says it is in four columns of tiles, and has those of two, is not drawn with some of it black.
+#[test]
+fn an_avif_without_all_its_tiles_is_said_not_to_be_read() {
+    let mut file = TILES_AVIF.to_vec();
+    // Of 2 rows and 2 columns, each less 1, and of 128 by 128 pixels.
+    let grid: &[u8] = &[0, 0, 1, 1, 0, 128, 0, 128];
+    let at = file.windows(grid.len()).position(|at| at == grid);
+    file[at.expect("how it is in tiles") + 3] = 3;
+    assert!(said_broken("image/avif", &file));
+}
+
 /// 完了の条件 2: the largest picture is the green one, though the others have more colors. The list has 0 for the side of
 /// the PNG, of 256.
 #[test]
@@ -324,6 +335,9 @@ fn a_tiff_gpui_would_draw_in_other_colors_is_said_not_to_be_read() {
     };
     assert!(mixed(&[(317, 3)]));
     assert!(!mixed(&[(317, 2), (284, 2)]) && !mixed(&[]));
+    // And of tiles side by side.
+    assert!(mixed(&[(322, 4)]));
+    assert!(!mixed(&[(322, 16)]) && !mixed(&[(322, 4), (284, 2)]));
 }
 
 /// A file named as another format than it is of.
@@ -439,6 +453,7 @@ fn a_broken_file_is_said_not_to_be_read() {
         for at in (0..file.len()).step_by(file.len() / 40) {
             let mut changed = file.to_vec();
             changed[at] ^= 0xff;
+            // What is left may still be a picture: the app goes on, whichever it is.
             assert!(read_as(mime, &changed).is_some(), "{mime} changed at {at}");
         }
     }
@@ -454,6 +469,10 @@ fn a_file_is_told_by_what_it_starts_with() {
     assert_eq!(of(TWO_PAGES_TIFF), Some(Kind::Tiff));
     assert_eq!(of(b"\0\0\0\x18ftypmp42\0\0\0\0mp42isom"), None);
     assert_eq!(of(b"\0\0\0\x18ftyp"), None);
+    // One that says it is an image in boxes, and no more.
+    let boxes = b"\0\0\0\x18ftypmif1\0\0\0\0mif1miaf";
+    assert_eq!(of(boxes), Some(Kind::Heic));
+    assert_eq!(Kind::of("image/avif", boxes), Some(Kind::Avif));
     // One gpui reads is left to it, but for one of another name.
     let others: [(&[u8], ImageFormat); 5] = [
         (b"\x89PNG\r\n\x1a\n", ImageFormat::Png),

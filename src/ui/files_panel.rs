@@ -3084,6 +3084,22 @@ mod tests {
         // One this OS (Linux) does not draw whatever gives it.
         let heic = why("d.heic", 900, "binary").expect("why");
         assert!(heic.contains("この OS では表示できません"), "{heic}");
+
+        // All of it is seen in a narrow panel, as wide as its window.
+        let mut app = TestAppContext::single();
+        let (root, cx) = panel_window(&mut app, false);
+        cx.simulate_resize(size(px(355.), px(900.)));
+        root.update(cx, |root, cx| {
+            root.open_file("c.tiff".into(), cx);
+            let file = json!({"path": "c.tiff", "size": 900, "mtime": 0, "writable": true, "binary": true});
+            root.panel_file_received(serde_json::from_value(file).unwrap(), cx);
+        });
+        for _ in 0..2 {
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        }
+        let said = cx.debug_bounds("panel-image-said").expect("why, in the panel");
+        assert!(said.left() > px(0.) && said.right() < px(355.), "{said:?}");
     }
 
     /// The same image read again, as it is when the file is opened again: its picture does not go and come back.
