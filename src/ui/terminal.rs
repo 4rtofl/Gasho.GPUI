@@ -986,7 +986,7 @@ fn key_down(root: &mut Root, event: &KeyDownEvent, window: &mut Window, cx: &mut
         cx.stop_propagation();
     } else if !modifiers.platform && panel.composing.is_empty() {
         let screen = panel.terminal.screen();
-        if let Some(data) = key_sequence(key, screen.application_cursor()) {
+        if let Some(data) = key_sequence(key, screen.application_cursor(), cx.platform_info().os) {
             root.terminal_input(&data, cx);
         } else if key.key_char.is_some() {
             // GPUI's platform input handler delivers printable text and IME commits.
@@ -996,7 +996,7 @@ fn key_down(root: &mut Root, event: &KeyDownEvent, window: &mut Window, cx: &mut
     }
 }
 
-fn key_sequence(key: &Keystroke, application_cursor: bool) -> Option<String> {
+fn key_sequence(key: &Keystroke, application_cursor: bool, os: gpui::OperatingSystem) -> Option<String> {
     let m = key.modifiers;
     let name = key.key.as_str();
     let modifier = 1 + u8::from(m.shift) + 2 * u8::from(m.alt) + 4 * u8::from(m.control);
@@ -1068,7 +1068,19 @@ fn key_sequence(key: &Keystroke, application_cursor: bool) -> Option<String> {
                 char::from(byte).to_string()
             });
         }
-        _ if m.alt && key.key_char.is_none() && name.len() == 1 => return Some(format!("\x1b{name}")),
+        _ if m.alt => {
+            use gpui::OperatingSystem::{Ios, Mac, Windows};
+            let typed = match key.key_char.as_deref() {
+                // Option types a character on a Mac, and with an iPad's keyboard.
+                Some(_) if matches!(os, Mac | Ios) => return None,
+                // Alt+Space opens the window's menu there.
+                Some(_) if os == Windows && name == "space" => return None,
+                Some(typed) => typed,
+                None if name.len() == 1 => name,
+                None => return None,
+            };
+            return Some(format!("\x1b{typed}"));
+        }
         _ => return None,
     };
     Some(if m.alt { format!("\x1b{data}") } else { data.into() })
