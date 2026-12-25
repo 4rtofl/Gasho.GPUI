@@ -22,21 +22,20 @@ mod bubble;
 mod comment_tests;
 mod comments;
 mod console;
+pub(super) mod hands;
 mod look;
-mod page;
+pub(super) mod page;
 mod pick;
-mod select;
+pub(super) mod select;
 pub(super) mod sent;
 mod stack;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
 
 use std::collections::{HashMap, HashSet};
-use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gasho_gpui::browser::input::{Button, Pace};
 use gasho_gpui::browser::recent::{self, Keeper, Recent};
 use gasho_gpui::browser::{
     self, Frame, Frames, History, Mark, MarkPlace, PageSize, PageWidth, Port, Request, State, Status, Tab, address,
@@ -54,7 +53,8 @@ use super::input::{InputEvent, TextInput};
 use super::{Link, Root, Screen, SidePanel};
 use comments::Comments;
 use console::Console;
-pub(super) use look::{header_button, render};
+use hands::Hands;
+pub(super) use look::{header_button, render, tool};
 use page::PageInput;
 use pick::Pick;
 
@@ -64,16 +64,25 @@ pub(super) fn offered() -> bool {
     !super::touch::on()
 }
 
+/// Whose page is drawn, and used: what they do alike is told whose it is by it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Host {
+    Browser,
+    /// The HTML in a reply, whose page has the keys ([`super::reply_html`]).
+    Html,
+}
+
 /// How long the panel's size is to have stayed the same for the page to be laid out in it.
-const SETTLED: Duration = Duration::from_millis(80);
+pub(super) const SETTLED: Duration = Duration::from_millis(80);
 /// How long the ports and the selected text are waited for (docs/browser.md).
-const ANSWERED: Duration = Duration::from_secs(5);
+pub(super) const ANSWERED: Duration = Duration::from_secs(5);
 /// How long the pages opened of late wait to be written: a page can change its title without end, and those that come
 /// meanwhile are written at once.
 const KEPT: Duration = Duration::from_secs(1);
 /// How long the data is waited to be cleared.
 const CLEARED: Duration = Duration::from_secs(30);
-const NO_ANSWER: &str = "応答がありませんでした。";
+pub(super) const NO_ANSWER: &str = "応答がありませんでした。";
+pub(super) const COPIED_IN_PART: &str = "選んだ文字が長いため、はじめの 100,000 文字だけをコピーしました。";
 
 /// A session: its working server and its id.
 type Of = (String, String);
@@ -154,10 +163,7 @@ struct Open {
     seen: bool,
     ports: Ports,
     copying: Option<Copying>,
-    pace: Pace,
-    pacing: Option<Task<()>>,
-    /// What an IME composes in the page, and what it selects of it, in UTF-16 units.
-    composing: Option<(String, Range<usize>)>,
+    hands: Hands,
     caret: Option<browser::Focus>,
     /// The list of a `<select>` of the page.
     select: Option<select::Menu>,
@@ -165,12 +171,6 @@ struct Open {
     pick: Option<Pick>,
     /// The marks each tab was last asked to have.
     marks: HashMap<String, Vec<Mark>>,
-    /// The keys held in the page, by gpui's name.
-    held: Vec<String>,
-    /// The button held in the page, and where it was last.
-    pressed: Option<(Button, (f32, f32))>,
-    /// The mouse is over the page.
-    over: bool,
     /// The cursor of the agent that operates the browser.
     pointer: Option<agent::Pointer>,
     /// The agent as gasho-daemon last told it, and whether the person had its tab before they last pressed the button
@@ -223,16 +223,11 @@ impl Open {
             seen: true,
             ports: Ports::default(),
             copying: None,
-            pace: Pace::default(),
-            pacing: None,
-            composing: None,
+            hands: Hands::default(),
             caret: None,
             select: None,
             pick: None,
             marks: HashMap::new(),
-            held: Vec::new(),
-            pressed: None,
-            over: false,
             pointer: None,
             agent_was: None,
             taken_was: false,
@@ -283,7 +278,7 @@ impl Browser {
             tabs_scroll: ScrollHandle::new(),
             panel: cx.focus_handle(),
             focus: cx.focus_handle(),
-            page: cx.new(|_| PageInput::new(root)),
+            page: cx.new(|_| PageInput::new(root, Host::Browser)),
             focus_page: false,
             left: HashSet::new(),
             taken: HashSet::new(),
@@ -330,10 +325,22 @@ impl Browser {
 }
 
 /// The image is drawn no more: it leaves the window's atlas.
+pub(super) fn release_image(image: Arc<RenderImage>, cx: &mut App) {
+    cx.defer(move |cx| cx.drop_image(image, None));
+}
+
 fn release(drawn: Option<Drawn>, cx: &mut App) {
     if let Some(drawn) = drawn {
-        cx.defer(move |cx| cx.drop_image(drawn.image, None));
+        release_image(drawn.image, cx);
     }
+}
+
+/// The image `data` is of, in base64: its file, and as it is drawn. For the background, as it takes a while.
+pub(super) fn decode(mime: &str, data: &str, svg: gpui::SvgRenderer) -> Option<(gpui::Image, Arc<RenderImage>)> {
+    let format = gpui::ImageFormat::from_mime_type(mime)?;
+    let file = gpui::Image::from_bytes(format, decode_base64(data)?);
+    let image = file.to_image_data(svg).ok()?;
+    Some((file, image))
 }
 
 fn write_recent(keeper: &Keeper) {
@@ -722,14 +729,10 @@ impl Root {
         if moved {
             frame = open.frame.take();
             dropped = open.next.take().map(|frame| frame.seq);
-            open.composing = None;
+            open.hands.elsewhere();
             open.caret = None;
             open.select = None;
             open.pick = None;
-            open.held.clear();
-            open.pressed = None;
-            open.pace = Pace::default();
-            open.pacing = None;
         }
         let then = if moved && !first {
             open.adding = false;
@@ -811,10 +814,9 @@ impl Root {
         let Some(open) = self.browser.open_mut() else { return };
         let (view, tab, seq) = (frame.view.clone(), frame.tab.clone(), frame.seq);
         let work = cx.background_executor().spawn(async move {
-            let format = gpui::ImageFormat::from_mime_type(&frame.mime)?;
-            let file = gpui::Image::from_bytes(format, decode_base64(&frame.data)?);
+            let (file, image) = decode(&frame.mime, &frame.data, svg)?;
             Some(Drawn {
-                image: file.to_image_data(svg).ok()?,
+                image,
                 file: Arc::new(file.bytes),
                 mime: frame.mime,
                 seq,
@@ -981,7 +983,7 @@ impl Root {
         }
         cx.write_to_clipboard(ClipboardItem::new_string(selection.text));
         if selection.truncated {
-            self.notice = Some("選んだ文字が長いため、はじめの 100,000 文字だけをコピーしました。".into());
+            self.notice = Some(COPIED_IN_PART.into());
             cx.notify();
         } else if copying.cut {
             self.delete_page_selection(cx);

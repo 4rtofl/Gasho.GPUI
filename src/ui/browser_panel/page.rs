@@ -3,31 +3,23 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The page of the tab shown: its frames, drawn as they come, and the mouse, the wheel, the keys and the IME done in
-//! it. One character goes one way alone: a key's own as a key, what an IME commits and a paste as text.
+//! it ([`super::hands`]).
 
 use std::ops::Range;
-use std::time::Duration;
 
-use gasho_gpui::browser::input::{Button, Key, KeyAction, Modifier, MouseAction, Pace};
 use gasho_gpui::browser::{History, Input, PageSpace, PageWidth, Rect, Request};
 use gpui::{
-    AnyElement, Bounds, Context, Corners, CursorStyle, DispatchPhase, ElementInputHandler, EntityInputHandler,
-    HitboxBehavior, KeyDownEvent, KeyUpEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    NavigationDirection, Pixels, Point, ScrollEvent, UTF16Selection, WeakEntity, Window, canvas, fill, point,
-    prelude::*, px, quad, size,
+    AnyElement, App, Bounds, Context, Corners, CursorStyle, DispatchPhase, ElementInputHandler, Entity,
+    EntityInputHandler, HitboxBehavior, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, NavigationDirection, Pixels, Point, ScrollEvent, UTF16Selection, WeakEntity, Window, canvas, fill,
+    point, prelude::*, px, quad, size,
 };
 
 use super::super::theme::{RADIUS_XL, SURFACE, border};
 use super::super::trail::Way;
-use super::super::{APPLE, Root, secondary_modifier};
-use super::{Browser, browser};
-
-/// How often the mouse's moves and the wheel are sent.
-const FRAME: Duration = Duration::from_millis(16);
-/// What a line of the wheel scrolls, as Chromium's on Windows.
-const LINE: Pixels = px(100. / 3.);
-/// The most text gasho-hub passes on at once.
-const MAX_TEXT: usize = 64 * 1024;
+use super::super::{Root, secondary_modifier};
+use super::hands::{self, Does, FRAME, at};
+use super::{Browser, Host, browser};
 
 /// The page's place in `area`, a page of `css` being as wide as `width` has it.
 pub(super) fn placed(area: Bounds<Pixels>, width: PageWidth, css: (f32, f32)) -> Option<PageSpace> {
@@ -42,33 +34,8 @@ pub(super) fn placed(area: Bounds<Pixels>, width: PageWidth, css: (f32, f32)) ->
     )
 }
 
-pub(super) fn bounds_of(rect: Rect) -> Bounds<Pixels> {
+pub(in crate::ui) fn bounds_of(rect: Rect) -> Bounds<Pixels> {
     Bounds::new(point(px(rect.x), px(rect.y)), size(px(rect.width), px(rect.height)))
-}
-
-pub(super) fn at(position: Point<Pixels>) -> (f32, f32) {
-    (f32::from(position.x), f32::from(position.y))
-}
-
-fn held(modifiers: Modifiers) -> Vec<Modifier> {
-    [
-        (modifiers.alt, Modifier::Alt),
-        (modifiers.control, Modifier::Ctrl),
-        (modifiers.platform, Modifier::Meta),
-        (modifiers.shift, Modifier::Shift),
-    ]
-    .into_iter()
-    .filter_map(|(held, modifier)| held.then_some(modifier))
-    .collect()
-}
-
-fn button_of(button: MouseButton) -> Option<Button> {
-    match button {
-        MouseButton::Left => Some(Button::Left),
-        MouseButton::Middle => Some(Button::Middle),
-        MouseButton::Right => Some(Button::Right),
-        MouseButton::Navigate(_) => None,
-    }
 }
 
 impl Browser {
@@ -136,10 +103,7 @@ pub(super) fn render(root: &Root, shown: bool, cx: &Context<Root>) -> AnyElement
                 .zip(caret)
                 .map(|(space, rect)| bounds_of(space.rect_to_window(rect)))
                 .unwrap_or_else(|| Bounds::new(bounds.origin, size(px(1.), px(20.))));
-            if page.read(cx).caret != Some(caret) {
-                page.update(cx, |page, _| page.caret = Some(caret));
-                window.invalidate_character_coordinates();
-            }
+            PageInput::caret_at(&page, caret, window, cx);
             window.handle_input(&focus, ElementInputHandler::new(caret, page.clone()), cx);
             window.set_cursor_style(cursor, &hitbox);
 
@@ -196,9 +160,9 @@ impl Root {
         let Some(open) = (self.browser.open_mut()).filter(|open| open.page().is_some() && !open.acts()) else {
             return;
         };
-        let now = open.pace.push(input);
-        if open.pace.running() && open.pacing.is_none() {
-            open.pacing = Some(cx.spawn(async move |this, cx| {
+        let now = open.hands.pace.push(input);
+        if open.hands.pace.running() && open.hands.pacing.is_none() {
+            open.hands.pacing = Some(cx.spawn(async move |this, cx| {
                 loop {
                     cx.background_executor().timer(FRAME).await;
                     if !this.update(cx, |this, _| this.page_frame()).unwrap_or(false) {
@@ -227,10 +191,10 @@ impl Root {
         let Some(open) = self.browser.open_mut() else {
             return false;
         };
-        let now = open.pace.tick();
-        let running = open.pace.running();
+        let now = open.hands.pace.tick();
+        let running = open.hands.pace.running();
         if !running {
-            open.pacing = None;
+            open.hands.pacing = None;
         }
         self.send_page_inputs(now);
         running
@@ -239,29 +203,11 @@ impl Root {
     /// Lets go of what is held in the page, as another tab or none is to have the keys.
     pub(super) fn release_page(&mut self, cx: &mut Context<Self>) {
         let Some(open) = self.browser.open_mut() else { return };
-        let mut let_go = Vec::new();
-        if open.composing.take().is_some() {
-            let_go.push(composed("", 0..0));
-        }
-        for name in std::mem::take(&mut open.held) {
-            let_go.push(key(KeyAction::Up, Key::new(&name, None, &[]), false, vec![]));
-        }
-        if let Some((button, (x, y))) = open.pressed.take() {
-            let_go.push(Input::Mouse {
-                action: MouseAction::Up,
-                x,
-                y,
-                button: Some(button),
-                clicks: Some(1),
-                modifiers: vec![],
-            });
-        }
-        for input in let_go {
+        for input in open.hands.let_go() {
             self.page_input(input, cx);
         }
         if let Some(open) = self.browser.open_mut() {
-            open.pace = Pace::default();
-            open.pacing = None;
+            open.hands.elsewhere();
         }
     }
 
@@ -285,44 +231,19 @@ impl Root {
         let Some(space) = self.browser_space().filter(|space| space.holds(at(event.position))) else {
             return;
         };
-        let Some(button) = button_of(event.button) else { return };
-        let (x, y) = space.to_page(at(event.position));
-        if let Some(open) = self.browser.open_mut() {
-            open.pressed = Some((button, (x, y)));
+        let pressed = (self.browser.open_mut()).and_then(|open| open.hands.mouse_down(event, &space));
+        if let Some(input) = pressed {
+            self.page_input(input, cx);
         }
-        self.page_input(
-            Input::Mouse {
-                action: MouseAction::Down,
-                x,
-                y,
-                button: Some(button),
-                clicks: Some(event.click_count.clamp(1, 3) as u8),
-                modifiers: held(event.modifiers),
-            },
-            cx,
-        );
     }
 
     /// The button pressed in the page is let go of, wherever that is.
     fn page_let_go(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
-        let button = button_of(event.button);
         let space = self.browser_space();
-        let Some(open) = self.browser.open_mut() else { return };
-        let Some((button, last)) = open.pressed.take_if(|(pressed, _)| Some(*pressed) == button) else {
-            return;
-        };
-        let (x, y) = space.map_or(last, |space| space.to_page(at(event.position)));
-        self.page_input(
-            Input::Mouse {
-                action: MouseAction::Up,
-                x,
-                y,
-                button: Some(button),
-                clicks: Some(event.click_count.clamp(1, 3) as u8),
-                modifiers: held(event.modifiers),
-            },
-            cx,
-        );
+        let let_go = (self.browser.open_mut()).and_then(|open| open.hands.mouse_up(event, space));
+        if let Some(input) = let_go {
+            self.page_input(input, cx);
+        }
     }
 
     /// The mouse moved, `over` the page's place or out of it: a drag from the page goes on out of it.
@@ -336,30 +257,10 @@ impl Root {
         }
         let Some(space) = self.browser_space() else { return };
         let over = over && space.holds(at(event.position));
-        let (x, y) = space.to_page(at(event.position));
-        let Some(open) = self.browser.open_mut() else { return };
-        if let Some((_, last)) = &mut open.pressed {
-            *last = (x, y);
+        let moved = (self.browser.open_mut()).and_then(|open| open.hands.mouse_moved(event, over, &space));
+        if let Some(input) = moved {
+            self.page_input(input, cx);
         }
-        let was = std::mem::replace(&mut open.over, over);
-        let action = if over || open.pressed.is_some() {
-            MouseAction::Move
-        } else if was {
-            MouseAction::Leave
-        } else {
-            return;
-        };
-        self.page_input(
-            Input::Mouse {
-                action,
-                x,
-                y,
-                button: None,
-                clicks: None,
-                modifiers: held(event.modifiers),
-            },
-            cx,
-        );
     }
 
     fn page_scrolled(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
@@ -370,22 +271,9 @@ impl Root {
             return;
         };
         self.pick_scrolled(cx);
-        let (x, y) = space.to_page(at(event.position));
-        // gpui's are positive to the left and up.
-        let (dx, dy) = space.by_page(at(event.delta.pixel_delta(LINE)));
-        if dx == 0. && dy == 0. {
-            return;
+        if let Some(input) = hands::scrolled(event, &space) {
+            self.page_input(input, cx);
         }
-        self.page_input(
-            Input::Wheel {
-                x,
-                y,
-                dx: -dx,
-                dy: -dy,
-                modifiers: held(event.modifiers),
-            },
-            cx,
-        );
     }
 
     pub(super) fn page_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -417,19 +305,17 @@ impl Root {
         // The list of a `<select>` has them all, but the app's own.
         if self.page_select_open() {
             if !event.keystroke.modifiers.platform {
-                self.select_key(event, cx);
+                self.select_key(Host::Browser, event, cx);
                 cx.stop_propagation();
             }
             return;
         }
         let Some(open) = self.browser.open_mut() else { return };
         // It goes to the IME, or comes back as text ([`PageInput`]).
-        if open.composing.is_some() || event.prefer_character_input {
+        if open.hands.composing.is_some() || event.prefer_character_input {
             return;
         }
-        let keystroke = &event.keystroke;
-        let (name, modifiers) = (keystroke.key.as_str(), keystroke.modifiers);
-        if let Some(way) = Way::of_key(keystroke) {
+        if let Some(way) = Way::of_key(&event.keystroke) {
             self.browser_history(match way {
                 Way::Back => History::Back,
                 Way::Forward => History::Forward,
@@ -437,57 +323,36 @@ impl Root {
             cx.stop_propagation();
             return;
         }
-        if secondary_modifier(modifiers) && !modifiers.alt && matches!(name, "c" | "x" | "v") {
-            match name {
-                "v" => self.paste_in_page(cx),
-                name => self.copy_page_selection(name == "x", cx),
+        match open.hands.key_does(event) {
+            Does::Nothing => return,
+            Does::Copy { cut } => self.copy_page_selection(cut, cx),
+            Does::Paste => self.paste_in_page(cx),
+            Does::Pressed => {
+                let input = open.hands.key_down(event);
+                self.page_input(input, cx);
             }
-            cx.stop_propagation();
-            return;
         }
-        // ⌘ is the app's and the system's, but for what it does in a text on a Mac.
-        let edits = matches!(
-            name,
-            "a" | "z" | "left" | "right" | "up" | "down" | "backspace" | "delete"
-        );
-        if modifiers.platform && !(APPLE && edits) {
-            return;
-        }
-        if !open.held.iter().any(|held| held == name) {
-            open.held.push(name.to_owned());
-        }
-        let modifiers = held(modifiers);
-        let pressed = Key::new(name, keystroke.key_char.as_deref(), &modifiers);
-        self.page_input(key(KeyAction::Down, pressed, event.is_held, modifiers), cx);
         cx.stop_propagation();
     }
 
     pub(super) fn page_key_up(&mut self, event: &KeyUpEvent, cx: &mut Context<Self>) {
-        let name = &event.keystroke.key;
-        let Some(open) = self.browser.open_mut() else { return };
-        let Some(index) = open.held.iter().position(|held| held == name) else {
-            return;
-        };
-        open.held.remove(index);
-        let modifiers = held(event.keystroke.modifiers);
-        let let_go = Key {
-            text: None,
-            ..Key::new(name, event.keystroke.key_char.as_deref(), &modifiers)
-        };
-        self.page_input(key(KeyAction::Up, let_go, false, modifiers), cx);
-        cx.stop_propagation();
+        let let_go = (self.browser.open_mut()).and_then(|open| open.hands.key_up(event));
+        if let Some(input) = let_go {
+            self.page_input(input, cx);
+            cx.stop_propagation();
+        }
     }
 
     fn paste_in_page(&mut self, cx: &mut Context<Self>) {
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
             return;
         };
-        let text = text.replace("\r\n", "\n");
-        if text.len() > MAX_TEXT {
-            self.notice = Some("貼り付ける文字が長すぎます（64 KB まで）。".into());
-            cx.notify();
-        } else {
-            self.page_text(text, cx);
+        match hands::pasted(&text) {
+            Ok(text) => self.page_text(text, cx),
+            Err(error) => {
+                self.notice = Some(error.into());
+                cx.notify();
+            }
         }
     }
 
@@ -497,8 +362,8 @@ impl Root {
             .and_then(|open| open.caret.as_ref())
             .is_some_and(|caret| caret.editable);
         if editable {
-            for action in [KeyAction::Down, KeyAction::Up] {
-                self.page_input(key(action, Key::new("backspace", None, &[]), false, vec![]), cx);
+            for input in hands::deletes() {
+                self.page_input(input, cx);
             }
         }
     }
@@ -508,12 +373,9 @@ impl Root {
         if self.page_select_open() || self.page_is_held() || self.browser.agent_acts() {
             return;
         }
-        let Some(open) = self.browser.open_mut() else { return };
-        let composing = open.composing.take().is_some();
-        if !text.is_empty() {
-            self.page_input(Input::Text { text }, cx);
-        } else if composing {
-            self.page_input(composed("", 0..0), cx);
+        let input = (self.browser.open_mut()).and_then(|open| open.hands.text(text));
+        if let Some(input) = input {
+            self.page_input(input, cx);
         }
     }
 
@@ -522,45 +384,37 @@ impl Root {
         if self.page_select_open() || self.page_is_held() || self.browser.agent_acts() {
             return;
         }
-        let Some(open) = self.browser.open_mut() else { return };
-        if text.is_empty() && open.composing.is_none() {
-            return;
+        let input = (self.browser.open_mut()).and_then(|open| open.hands.compose(text, selected));
+        if let Some(input) = input {
+            self.page_input(input, cx);
         }
-        let length = text.encode_utf16().count();
-        let selected = selected.map_or(length..length, |range| range.start.min(length)..range.end.min(length));
-        open.composing = (!text.is_empty()).then(|| (text.to_owned(), selected.clone()));
-        self.page_input(composed(text, selected), cx);
-    }
-}
-
-fn key(action: KeyAction, key: Key, repeat: bool, modifiers: Vec<Modifier>) -> Input {
-    Input::Key {
-        action,
-        key,
-        repeat,
-        modifiers,
-    }
-}
-
-fn composed(text: &str, selected: Range<usize>) -> Input {
-    Input::Compose {
-        text: text.into(),
-        selection_start: selected.start,
-        selection_end: selected.end,
     }
 }
 
 /// What the platform's IME writes into: the page has the text, and here is only what is being composed. It is apart
 /// from [`Root`], which is the terminal's.
-pub(super) struct PageInput {
+pub(in crate::ui) struct PageInput {
     root: WeakEntity<Root>,
+    host: Host,
     /// Where the page's cursor was drawn last, by which the IME opens its window.
     caret: Option<Bounds<Pixels>>,
 }
 
 impl PageInput {
-    pub(super) fn new(root: WeakEntity<Root>) -> Self {
-        Self { root, caret: None }
+    pub(in crate::ui) fn new(root: WeakEntity<Root>, host: Host) -> Self {
+        Self {
+            root,
+            host,
+            caret: None,
+        }
+    }
+
+    /// The page's cursor is at `caret`, by which the IME opens its window.
+    pub(in crate::ui) fn caret_at(page: &Entity<Self>, caret: Bounds<Pixels>, window: &Window, cx: &mut App) {
+        if page.read(cx).caret != Some(caret) {
+            page.update(cx, |page, _| page.caret = Some(caret));
+            window.invalidate_character_coordinates();
+        }
     }
 
     #[cfg(all(test, target_os = "linux"))]
@@ -570,7 +424,21 @@ impl PageInput {
 
     fn composing(&self, cx: &Context<Self>) -> Option<(String, Range<usize>)> {
         let root = self.root.upgrade()?;
-        root.read(cx).browser.open()?.composing.clone()
+        let root = root.read(cx);
+        match self.host {
+            Host::Browser => root.browser.open()?.hands.composing.clone(),
+            Host::Html => root.html_composing(),
+        }
+    }
+
+    fn text(&self, text: String, cx: &mut Context<Self>) {
+        let host = self.host;
+        self.root
+            .update(cx, |root, cx| match host {
+                Host::Browser => root.page_text(text, cx),
+                Host::Html => root.html_text(text, cx),
+            })
+            .ok();
     }
 }
 
@@ -606,14 +474,12 @@ impl EntityInputHandler for PageInput {
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         // What was composed stays, as in a field of the app's.
         if let Some((text, _)) = self.composing(cx) {
-            self.root.update(cx, |root, cx| root.page_text(text, cx)).ok();
+            self.text(text, cx);
         }
     }
 
     fn replace_text_in_range(&mut self, _: Option<Range<usize>>, text: &str, _: &mut Window, cx: &mut Context<Self>) {
-        self.root
-            .update(cx, |root, cx| root.page_text(text.to_owned(), cx))
-            .ok();
+        self.text(text.to_owned(), cx);
     }
 
     fn replace_and_mark_text_in_range(
@@ -624,8 +490,12 @@ impl EntityInputHandler for PageInput {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let host = self.host;
         self.root
-            .update(cx, |root, cx| root.page_compose(text, selected, cx))
+            .update(cx, |root, cx| match host {
+                Host::Browser => root.page_compose(text, selected, cx),
+                Host::Html => root.html_compose(text, selected, cx),
+            })
             .ok();
     }
 
@@ -647,6 +517,9 @@ impl EntityInputHandler for PageInput {
     fn accepts_text_input(&self, _: &mut Window, cx: &mut Context<Self>) -> bool {
         self.root.upgrade().is_none_or(|root| {
             let root = root.read(cx);
+            if self.host == Host::Html {
+                return root.html_takes_text();
+            }
             !root.page_is_held()
                 && !root.browser.agent_acts()
                 && (root.browser.open())
