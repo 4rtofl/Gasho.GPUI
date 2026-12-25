@@ -600,17 +600,16 @@ impl Root {
         cx.notify();
     }
 
-    /// Draws with the theme plugin in use (P16), as gasho-web's `plugins/theme.ts` does on `snapshot` and `plugins`: the
-    /// windows are drawn again in its colors, and they are kept for the next start, so that it opens in them. As
-    /// gasho-web's localStorage, a file that cannot be written leaves the next start in Gasho's own colors at first.
+    /// Draws with the theme in use ([`super::trial::theme_in_use`]): the theme plugin enabled (P16), as gasho-web's
+    /// `plugins/theme.ts` does on `snapshot` and `plugins`. The windows are drawn again in its colors, and they are kept
+    /// for the next start, so that it opens in them. As gasho-web's localStorage, a file that cannot be written leaves the
+    /// next start in Gasho's own colors at first.
     pub(super) fn apply_theme(&mut self, cx: &mut Context<Self>) {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        let values = super::theme::of_plugins(&live.machines.plugins);
-        if super::theme::set(&values) {
-            super::theme::set_egpui_theme(cx);
-            cx.refresh_windows();
+        let values = super::trial::theme_in_use(self, &live.machines.plugins);
+        if super::theme::draw_with(&values, cx) {
             self.save_config(|saved| saved.theme = values).ok();
         }
     }
@@ -812,9 +811,12 @@ pub(super) fn catalog_status(catalog: Option<&PluginCatalog>) -> Option<Div> {
     })
 }
 
-/// Whether the screen tells that `info`'s web part is not run here: it has one, and it is not built into this app.
+/// Whether the screen tells that `info`'s web part is not run here: it has one, it is not built into this app, and this
+/// app draws no view of its parts of plugin API 2 (Gasho Canary does, [`gasho_gpui::trial::draws_plugin_views`]).
 pub(super) fn web_unused(info: &PluginInfo) -> bool {
-    info.manifest.web.is_some() && !super::builtin_plugins::is_builtin(&info.id)
+    info.manifest.web.is_some()
+        && !super::builtin_plugins::is_builtin(&info.id)
+        && !gasho_gpui::trial::draws_plugin_views(info)
 }
 
 /// The dot and the words of a daemon part's state (gasho-web's `STATE`): none for a state it has no words for.

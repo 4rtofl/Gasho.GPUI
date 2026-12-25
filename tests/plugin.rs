@@ -712,6 +712,36 @@ fn a_card_has_what_the_parts_of_plugin_api_2_ask_too() {
     );
 }
 
+// 4rtofl/Gasho.GPUI#838, in the same words as gasho-web's `PERMISSION_NAMES`: the permissions of plugin API 2.1 are said
+// in words before the plugin is added (CatalogPlugin::asks) and on its card, and one this app does not know as it is.
+#[test]
+fn the_permissions_of_plugin_api_2_1_are_said_in_words_and_an_unknown_one_as_it_is() {
+    let wasm = json!({"api": "2.1", "daemon": "daemon.wasm", "permissions": ["github.read", "github.write", "files.read",
+        "session.read", "session.ask", "future.permission"]});
+    let said = "権限：GitHub を読む、GitHub に書き込む、リポジトリのファイルを読む、セッションの会話を読む、\
+                セッションの写しに質問する、future.permission";
+    let catalog: PluginCatalog = serde_json::from_value(json!({"repo": "r", "checkedAt": 1, "plugins": [
+        {"id": "reader", "version": "1.0.0", "api": "1.21", "wasm": wasm.clone()}]}))
+    .unwrap();
+    assert_eq!(
+        permissions_text(&catalog.plugins[0].asks()).as_deref(),
+        Some(said),
+        "before it is added"
+    );
+    let infos = [info(
+        json!({"id": "reader", "manifest": {"name": "Reader", "version": "1.0.0", "wasm": wasm}}),
+    )];
+    for (what, infos) in [("in the catalog", &infos[..0]), ("installed", &infos[..])] {
+        let entries = plugin_entries(infos, Some(&catalog), &HashSet::new());
+        assert_eq!(entries.len(), 1, "{what}");
+        assert_eq!(
+            permissions_text(&entries[0].permissions).as_deref(),
+            Some(said),
+            "{what}"
+        );
+    }
+}
+
 #[test]
 fn a_tab_a_genre_and_the_words_of_the_search_box_narrow_the_cards() {
     let (infos, catalog) = grid_fixture();
@@ -844,4 +874,56 @@ fn a_plugin_for_plugin_api_1_31_can_be_used_and_one_for_1_32_cannot() {
     .unwrap();
     let targets = update_targets(&infos, Some(&catalog));
     assert_eq!(targets.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["new"]);
+}
+
+// 4rtofl/Gasho.GPUI#631's completion condition 10, as gasho-web's install dialog: the commands the parts of plugin API 2
+// may run are said before the plugin is added, and only when they ask to run commands ("process").
+#[test]
+fn the_commands_of_the_parts_of_plugin_api_2_are_said_only_when_they_ask_to_run_them() {
+    let catalog: PluginCatalog = serde_json::from_value(json!({"repo": "r", "checkedAt": 1, "plugins": [
+        {"id": "word", "version": "1.2.0", "api": "1.0", "wasm": {"api": "2.0", "permissions": ["process"],
+            "commands": ["claude", "git"]}},
+        {"id": "quiet", "version": "1.0.0", "api": "1.0", "wasm": {"api": "2.0", "permissions": ["session.input"],
+            "commands": ["git"]}},
+        {"id": "null", "version": "1.0.0", "api": "1.0", "wasm": {"permissions": ["process"], "commands": null}},
+        {"id": "old", "version": "1.0.0", "api": "1.0"}]}))
+    .unwrap();
+    let runs: Vec<(&str, Vec<&str>)> = catalog
+        .plugins
+        .iter()
+        .map(|p| (p.id.as_str(), p.runs().iter().map(String::as_str).collect()))
+        .collect();
+    assert_eq!(
+        runs,
+        [
+            ("word", vec!["claude", "git"]),
+            ("quiet", vec![]),
+            ("null", vec![]),
+            ("old", vec![]),
+        ]
+    );
+}
+
+// Gasho Canary draws the views of a plugin's parts of plugin API 2 (the trial feature wasm-plugins): its card does not
+// say that what it adds to the screens does not run here (WEB_PART_NOTE). Gasho draws none, and says it as before.
+#[test]
+fn only_gasho_canary_draws_the_views_of_the_parts_of_plugin_api_2() {
+    let plugin = |wasm: Value| {
+        info(
+            json!({"id": "word-meaning", "enabled": true, "manifest": {"name": "言葉の意味", "version": "1.2.0",
+            "api": "1.21", "web": {"answerSelection": []}, "wasm": wasm}}),
+        )
+    };
+    let drawn = plugin(json!({"api": "2.0", "daemon": "daemon.wasm", "app": "app.wasm",
+        "contributes": {"answerSelection": [{"id": "meaning", "label": "意味を調べる", "parts": ["app", "daemon"]}]}}));
+    assert_eq!(gasho_gpui::trial::draws_plugin_views(&drawn), cfg!(feature = "canary"));
+    // Nothing for a place this app draws in, or no parts of plugin API 2: nothing drawn, in either build.
+    let elsewhere = plugin(json!({"api": "2.0", "daemon": "daemon.wasm",
+        "contributes": {"sessionPanel": [{"id": "panel", "label": "パネル"}]}}));
+    assert!(!gasho_gpui::trial::draws_plugin_views(&elsewhere));
+    assert!(!gasho_gpui::trial::draws_plugin_views(&plugin(Value::Null)));
+    // A disabled plugin's views are not offered.
+    let mut disabled = drawn.clone();
+    disabled.enabled = false;
+    assert!(!gasho_gpui::trial::draws_plugin_views(&disabled));
 }

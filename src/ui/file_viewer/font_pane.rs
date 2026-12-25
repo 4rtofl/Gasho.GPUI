@@ -18,6 +18,7 @@ use gpui::{
 use super::super::input::{InputEvent, TextInput};
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::{FOREGROUND, MUTED_FG, TwText};
+use super::super::touch::ScrollsDown as _;
 use super::font::{Font, Glyph, Line, Segment, Specimen, Wrap};
 use super::formats::{Contents, Format};
 use super::{NOT_SHOWN, reader};
@@ -200,7 +201,7 @@ impl Render for FontPane {
                     .id("font-scroll")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
+                    .scroll_down()
                     .child(
                         div()
                             .flex()

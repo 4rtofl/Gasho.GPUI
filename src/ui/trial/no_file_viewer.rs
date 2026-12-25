@@ -1,0 +1,48 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! No file-viewer: in Gasho, and in Gasho Canary on the web, where the app can start no process to read a file with.
+
+use gpui::{AnyElement, Context, Entity, Pixels, Size, Window};
+
+use super::super::input::TextInput;
+use super::super::{Detail, Root};
+use super::OpenFile;
+
+/// Only an image opens over the whole window: the chip of another file does what it did…
+pub(in crate::ui) fn opens_file(_path: &str, _name: &str) -> Option<OpenFile> {
+    None
+}
+
+pub(in crate::ui) fn viewing_file(_: &Detail) -> bool {
+    false
+}
+
+pub(in crate::ui) fn file_text_focused(_: &Detail, _: &Window) -> bool {
+    false
+}
+
+pub(in crate::ui) fn file_field(_: &Root) -> Option<&Entity<TextInput>> {
+    None
+}
+
+pub(in crate::ui) fn close_file(_: &mut Detail) {}
+
+pub(in crate::ui) fn file_viewer(
+    _: &Root,
+    _online: bool,
+    _window: Size<Pixels>,
+    _: &Context<Root>,
+) -> Option<AnyElement> {
+    None
+}
+
+/// …and the file panel says why it does not show one, and no more.
+pub(in crate::ui) fn panel_file_asked(_: &mut Root, _path: &str) {}
+
+pub(in crate::ui) fn panel_file_read(_: &mut Root, _path: &str, _shown: bool, _: &mut Context<Root>) {}
+
+pub(in crate::ui) fn panel_file_button(_: &Detail, _path: &str, _: &Context<Root>) -> Option<AnyElement> {
+    None
+}
