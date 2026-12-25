@@ -215,6 +215,12 @@ impl Stage {
             .map(|shown| (shown.want.view, shown.step, shown.want.size))
     }
 
+    /// Whether the conversation has it, as it was drawn last.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn is_placed(&self) -> bool {
+        self.placed.strong_count() > 0
+    }
+
     #[cfg(all(test, target_os = "linux"))]
     pub(super) fn has_picture(&self) -> bool {
         self.picture.borrow().is_some()

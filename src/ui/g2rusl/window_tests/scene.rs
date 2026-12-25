@@ -44,12 +44,17 @@ const MANY: &str = r#"state up = 0
   <Slider bind={up} label="高さ" min={0} max={2} step={1} />
 </Card>"#;
 
-/// Reads the one scene of the one card.
+/// Reads the one scene of the one card: of the places it was drawn at, as in the conversation and on a page of it, the one
+/// it is at now.
 fn stage<T>(read: impl FnOnce(&Stage) -> T) -> T {
     let card = the_card();
     let stages = card.scenes.borrow();
-    assert_eq!(stages.len(), 1, "one scene");
-    read(stages.values().next().expect("a scene"))
+    let mut at: Vec<_> = stages.values().collect();
+    if at.len() > 1 {
+        at.retain(|stage| stage.is_placed());
+    }
+    assert_eq!(at.len(), 1, "one scene");
+    read(at[0])
 }
 
 /// The way the picture that is there looks at its scene.
