@@ -5597,7 +5597,7 @@ impl Root {
         &mut self,
         path: String,
         suggested: String,
-        save: impl FnOnce(&Path) -> Result<u64, hub::Error> + Send + 'static,
+        save: impl FnOnce(&std::path::Path) -> Result<u64, hub::Error> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
         let op_id = self.next_op_id();
