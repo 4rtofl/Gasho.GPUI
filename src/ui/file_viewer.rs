@@ -21,7 +21,6 @@ mod text;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
 use gasho_gpui::attachment::remote_file_name;
 use gasho_gpui::config::Device;
@@ -30,7 +29,7 @@ use gasho_gpui::http::block_on;
 use gasho_gpui::hub;
 use gasho_gpui::image_view::is_previewed_image;
 use gpui::{
-    AnyElement, App, Context, Div, FontWeight, Global, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Rgba,
+    AnyElement, App, Context, Div, FontWeight, KeyDownEvent, KeyUpEvent, MouseDownEvent, MouseUpEvent, Pixels, Rgba,
     SharedString, Size, Task, Window, canvas, div, prelude::*, px, rgba,
 };
 
@@ -39,8 +38,7 @@ use self::text::{TextPane, draws_markdown};
 use super::anim::HoverColorsExt;
 use super::dock_panel::panel_button;
 use super::files_panel::view_options_on_viewer;
-use super::focus_ring::note_press;
-use super::input::Edits;
+use super::focus_ring::{Acts, acted, note_press};
 use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{Stops, act};
 use super::theme::{FOREGROUND, MUTED_FG, RADIUS_XL, SURFACE, TwText, border};
@@ -56,9 +54,6 @@ const NOT_READ_AS_TEXT: &str =
     "UTF-8 のテキストとして読めないので、中身は表示できません。文字コードが違うか、テキストではありません。";
 const OFFLINE: &str = "working server がオフラインなので、ファイルを読めません。つながってから、開き直してください。";
 
-/// How often it is looked whether what is dragged was let go of.
-const DRAG_CHECK: Duration = Duration::from_millis(50);
-
 /// Reads a file and ends the process, when the app was started for that rather than to show its window (`reader.rs`).
 pub(crate) fn read_if_asked() {
     reader::run_if_asked();
@@ -69,43 +64,21 @@ pub(crate) fn clear_unused_files() {
     std::thread::spawn(local::clear_unused);
 }
 
-/// Whether a button of the pointer, pressed in the window, is held.
-struct Held(bool);
-
-impl Global for Held {}
-
-/// Whether something may be dragged in the window: a button is held, or files of another app are over it.
-fn dragging(cx: &App) -> bool {
-    cx.has_active_drag() || cx.try_global::<Held>().is_some_and(|held| held.0)
-}
-
-/// Keeps [`Held`], and that the pointer pressed last ([`note_press`]), wherever in the window the button is pressed and
-/// let go of, before anything drawn takes either: the panel over the conversation and the Viewer keep the mouse from
-/// the element of the window that hears it.
+/// Hears what the pointer does wherever in the window, before anything drawn takes it: the panel over the conversation
+/// and the Viewer keep the mouse from the element of the window that hears it ([`super::focus_ring::watch_input`]).
 pub(super) fn watch_buttons() -> AnyElement {
-    fn keep(held: bool, cx: &mut App) {
-        if cx.try_global::<Held>().is_some_and(|kept| kept.0) != held {
-            cx.set_global(Held(held));
-        }
-    }
     canvas(
         |_, _, _| {},
         |_, (), window, _| {
-            window.on_mouse_event(|_: &MouseDownEvent, phase, _, cx| {
+            window.on_mouse_event(|event: &MouseDownEvent, phase, _, cx| {
                 if phase.capture() {
-                    keep(true, cx);
-                    note_press(cx);
+                    note_press(event, cx);
                 }
             });
-            // Let go of out of the window, it may not be heard to be.
-            window.on_mouse_event(|event: &MouseMoveEvent, phase, _, cx| {
-                if phase.capture() && event.pressed_button.is_none() {
-                    keep(false, cx);
-                }
-            });
+            // Files of another app are dropped with no button pressed here.
             window.on_mouse_event(|_: &MouseUpEvent, phase, _, cx| {
-                if phase.capture() {
-                    keep(false, cx);
+                if phase.capture() && cx.has_active_drag() {
+                    acted(cx);
                 }
             });
         },
@@ -115,16 +88,15 @@ pub(super) fn watch_buttons() -> AnyElement {
     .into_any_element()
 }
 
-/// How many times the person changed what is in a field, and what the plugins' bubble shows.
-type UnderWay = (usize, Option<String>);
-
 /// What the open session has of the Viewer.
 #[derive(Default)]
 pub(super) struct FileViewing {
     open: Option<FileViewer>,
     panel: Option<PanelFile>,
-    /// What the person had under way as the file panel was asked for its file ([`Root::under_way`]).
-    under_way: UnderWay,
+    /// How much the person had done ([`Acts`]) as the file panel was asked for its file.
+    asked_after: usize,
+    /// The key pressed last while the Viewer was open, until it is let go of or another is pressed.
+    key: Option<String>,
 }
 
 /// The file opened last in the file panel.
@@ -161,6 +133,8 @@ struct FileViewer {
     /// it as well, but one thing at a time, of any file and of whatever else it has to say.
     opened: Option<Outcome>,
     saved: Option<Outcome>,
+    /// A click began in the Viewer: until then, what is pressed is the second click of a double click on what opened it.
+    clicked: bool,
     _reading: Task<()>,
 }
 
@@ -270,6 +244,11 @@ impl Remote {
     }
 }
 
+/// How much the person has done in the window ([`Acts`]).
+fn acts(cx: &App) -> usize {
+    cx.try_global::<Acts>().map_or(0, |acts| acts.0)
+}
+
 /// Whether a file is open in the Viewer.
 pub(super) fn is_open(detail: &Detail) -> bool {
     detail.file_viewing.open.is_some()
@@ -336,6 +315,7 @@ impl Root {
             opening: false,
             opened: None,
             saved: None,
+            clicked: false,
             _reading: reading,
         });
         // They are drawn over the Viewer: the bubble, and the card of a number, open or about to be.
@@ -503,12 +483,48 @@ impl Root {
         .detach();
     }
 
+    /// The mouse is pressed in the Viewer, before anything in it takes it. The second click of a double click on what
+    /// opened it presses nothing of it, wherever it comes.
+    fn press_in_viewer(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(viewer) = (self.detail_mut()).and_then(|detail| detail.file_viewing.open.as_mut()) else {
+            return;
+        };
+        if event.click_count < 2 {
+            viewer.clicked = true;
+        } else if !viewer.clicked {
+            cx.stop_propagation();
+        }
+    }
+
+    /// A key is pressed in the window, before anything takes it. The one that closed the Viewer does nothing more while
+    /// it is kept down: Esc would go on to stop the session, and Enter to send what is written.
+    pub(super) fn key_after_viewer(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(viewing) = self.detail_mut().map(|detail| &mut detail.file_viewing) else {
+            return;
+        };
+        let key = &event.keystroke.key;
+        // X11 has a key kept down told of as pressed again and again.
+        let kept_down = event.is_held || cfg!(target_os = "linux");
+        if viewing.open.is_some() {
+            viewing.key = Some(key.clone());
+        } else if kept_down && viewing.key.as_ref() == Some(key) {
+            cx.stop_propagation();
+        } else {
+            viewing.key = None;
+        }
+    }
+
+    pub(super) fn key_let_go(&mut self, event: &KeyUpEvent, _: &mut Window, _: &mut Context<Self>) {
+        if let Some(detail) = self.detail_mut() {
+            (detail.file_viewing.key).take_if(|key| *key == event.keystroke.key);
+        }
+    }
+
     /// The file at `path` of the session's folder is opened in the file panel, which is about to read it.
     pub(super) fn panel_file_asked(&mut self, path: &str, cx: &App) {
         self.set_panel_file(Some((path, PanelFileAt::Asked)));
-        let under_way = self.under_way(cx);
         if let Some(detail) = self.detail_mut() {
-            detail.file_viewing.under_way = under_way;
+            detail.file_viewing.asked_after = acts(cx);
         }
     }
 
@@ -521,12 +537,6 @@ impl Root {
         if let Some(detail) = self.detail_mut() {
             (detail.file_viewing.panel).take_if(|panel| panel.at == PanelFileAt::Asked);
         }
-    }
-
-    /// What tells whether the person went on to something since: typed in any field, or opened the plugins' bubble.
-    fn under_way(&self, cx: &App) -> UnderWay {
-        let edits = cx.try_global::<Edits>().map_or(0, |edits| edits.0);
-        (edits, self.bubble_shown(cx).map(|(shown, _)| shown))
     }
 
     /// The panel read the file at `path`, and has what is in it to show, or not (`shown`): the Viewer then opens it, once,
@@ -564,10 +574,6 @@ impl Root {
             .spawn(async move { (remote.size(), remote.path) });
         cx.spawn(async move |this, cx| {
             let (size, full) = size.await;
-            // Over the window, the Viewer would keep from what is dragged where it is let go of.
-            while this.read_with(cx, |_, cx| dragging(cx)).unwrap_or(false) {
-                cx.background_executor().timer(DRAG_CHECK).await;
-            }
             this.update(cx, |this, cx| {
                 // The next session may have a file at the same place in its folder.
                 let known = (this.detail_ref())
@@ -588,16 +594,17 @@ impl Root {
                     Err(_) => return this.set_panel_file(Some((&path, PanelFileAt::Readable))),
                 };
                 this.set_panel_file(Some((&path, PanelFileAt::Readable)));
-                // Not over what was opened meanwhile, nor while the person writes on: the Viewer takes the keys, and
-                // closes the bubble, with what is written in it.
-                let under_way = this.under_way(cx);
+                // Not once the person went on to anything else, which the Viewer would take the keys from and lie over,
+                // nor over files of another app, dragged to where they are to be dropped. It closes the bubble too, with
+                // what is written in it.
                 if opens
                     && matches!(&this.panel, SidePanel::File { path: shown } if *shown == path)
                     && !this.keys_owned()
-                    && this.bubble_shown(cx).is_none_or(|(_, written)| !written)
+                    && !cx.has_active_drag()
+                    && !this.written_in_bubble(cx)
                     && this
                         .detail_ref()
-                        .is_some_and(|detail| !detail.viewing() && detail.file_viewing.under_way == under_way)
+                        .is_some_and(|detail| !detail.viewing() && detail.file_viewing.asked_after == acts(cx))
                 {
                     this.open_file_viewer(full, remote_file_name(&path).to_owned(), Some(size), cx);
                 }
@@ -734,6 +741,7 @@ pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Conte
                 .absolute()
                 .inset_0()
                 .occlude()
+                .capture_any_mouse_down(cx.listener(Root::press_in_viewer))
                 .flex()
                 .flex_col()
                 .text_color(rgba(0xffffffff))

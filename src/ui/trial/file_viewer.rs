@@ -4,7 +4,7 @@
 
 //! file-viewer in Gasho Canary on a computer: the Viewer of the files of any format (`ui/file_viewer.rs`).
 
-use gpui::{AnyElement, App, Context, Keystroke, Pixels, Size, Window};
+use gpui::{AnyElement, App, Context, Entity, InteractiveElement, Keystroke, Pixels, Size, Window};
 
 use super::super::{Detail, Root, file_viewer as viewer};
 use super::OpenFile;
@@ -60,10 +60,17 @@ pub(in crate::ui) fn file_viewer(
     viewer::render(root, online, window, cx)
 }
 
-/// Keeps whether a button of the pointer is held, for the Viewer not to open by itself meanwhile, and that it was
-/// pressed, for the Viewer it opens to have none of its own pressed by the keys.
+/// Hears what the pointer does wherever in the window, for the Viewer not to open by itself once the person went on to
+/// something else, and for the one the mouse opens to have none of its own pressed by the keys.
 pub(in crate::ui) fn watch_buttons() -> Option<AnyElement> {
     Some(viewer::watch_buttons())
+}
+
+/// The key that closed the Viewer, kept down, does nothing to what was under it.
+pub(in crate::ui) fn watch_keys<E: InteractiveElement>(shell: E, root: &Entity<Root>, window: &Window) -> E {
+    shell
+        .capture_key_down(window.listener_for(root, Root::key_after_viewer))
+        .capture_key_up(window.listener_for(root, Root::key_let_go))
 }
 
 /// The file panel opens the file at `path` of the session's folder…

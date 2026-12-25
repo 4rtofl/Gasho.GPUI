@@ -17,8 +17,8 @@
 use gpui::{
     AbsoluteLength, AnyElement, App, BorderStyle, Bounds, Corners, CornersRefinement, Edges, Element, ElementId,
     FocusHandle, Global, GlobalElementId, Hsla, InspectorElementId, InteractiveElement, Interactivity, IntoElement,
-    LayoutId, PaintQuad, ParentElement, Pixels, StatefulInteractiveElement, StyleRefinement, Styled, Window, point, px,
-    quad, transparent_black,
+    LayoutId, MouseDownEvent, PaintQuad, ParentElement, Pixels, StatefulInteractiveElement, StyleRefinement, Styled,
+    Window, point, px, quad, transparent_black,
 };
 
 use super::theme::alpha;
@@ -37,17 +37,39 @@ enum LastInput {
 
 impl Global for LastInput {}
 
+/// How many times the person did something in the window: pressed a key or a button of the pointer, changed what is in
+/// a field (as an IME does, with no key told of), or dropped something. What would open by itself knows by it whether
+/// they went on to something else.
+#[derive(Default)]
+pub(super) struct Acts(pub(super) usize);
+
+impl Global for Acts {}
+
+/// The person did something in the window ([`Acts`]).
+pub(super) fn acted(cx: &mut App) {
+    cx.default_global::<Acts>().0 += 1;
+}
+
 /// A button of the pointer is pressed in the window.
-pub(super) fn note_press(cx: &mut App) {
+pub(super) fn note_press(event: &MouseDownEvent, cx: &mut App) {
     cx.set_global(LastInput::Pointer);
     egpui::focus::note_mouse_down(cx);
+    // The second press of a double click is still of what the first was.
+    if event.click_count < 2 {
+        acted(cx);
+    }
 }
 
 /// `root`, keeping what is pressed in the window before anything in it handles it: the element the window draws
 /// first, which all it holds is in. It does not hear the mouse over what keeps it from what is under it (`occlude`).
 pub(super) fn watch_input<E: InteractiveElement>(root: E) -> E {
-    root.capture_any_mouse_down(|_, _, cx| note_press(cx))
-        .capture_key_down(|_, _, cx| cx.set_global(LastInput::Keyboard))
+    root.capture_any_mouse_down(|event, _, cx| note_press(event, cx))
+        .capture_key_down(|event, _, cx| {
+            cx.set_global(LastInput::Keyboard);
+            if !event.is_held {
+                acted(cx);
+            }
+        })
         // egpui's components keep this for themselves, to draw their outlines.
         .capture_key_down(egpui::focus::note_key_down)
 }

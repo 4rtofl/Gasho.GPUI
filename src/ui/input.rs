@@ -141,12 +141,6 @@ struct Killed(String);
 
 impl gpui::Global for Killed {}
 
-/// How many times the person changed what is in a field, whichever it is.
-#[derive(Default)]
-pub(super) struct Edits(pub(super) usize);
-
-impl gpui::Global for Edits {}
-
 /// The arrow macOS's Ctrl+N or Ctrl+P stands for, with Shift kept (NSTextView's `moveDown:` and `moveUp:`).
 fn arrow_of(keystroke: &Keystroke) -> Option<Keystroke> {
     let m = keystroke.modifiers;
@@ -1774,7 +1768,7 @@ impl TextInput {
 
     /// The person changed what is in the field.
     fn edited(&self, cx: &mut Context<Self>) {
-        cx.default_global::<Edits>().0 += 1;
+        super::focus_ring::acted(cx);
         cx.emit(InputEvent::Edited);
     }
 
