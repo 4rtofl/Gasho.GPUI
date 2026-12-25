@@ -2601,7 +2601,7 @@ const OTHER_EFFORTS: [(&str, &str, &str); 3] = [
 ];
 
 /// An effort level's name and what it does: as gasho-web names it, or as it is named, saying nothing.
-pub(super) fn agent_effort(effort: &str) -> (&str, &str) {
+fn agent_effort(effort: &str) -> (&str, &str) {
     EFFORTS
         .iter()
         .chain(&OTHER_EFFORTS)
@@ -2609,7 +2609,7 @@ pub(super) fn agent_effort(effort: &str) -> (&str, &str) {
         .map_or((effort, ""), |(_, name, description)| (name, description))
 }
 
-fn agent_effort_name(effort: &str) -> &str {
+pub(super) fn agent_effort_name(effort: &str) -> &str {
     agent_effort(effort).0
 }
 
@@ -3017,6 +3017,39 @@ mod tests {
         ] {
             assert_eq!(card_names(&alias_model_cards(saved, true)), names, "{saved:?}");
         }
+    }
+
+    // 4rtofl/Gasho.GPUI#769's 7: the message box's lists say no more what a model or an effort level is; the settings'
+    // 「既定のモデル」 and 「既定の Effort」 still do, 「既定」 among them.
+    #[test]
+    fn the_default_model_and_effort_still_say_what_each_is() {
+        let list = alias_model_cards(None, true);
+        let said: Vec<_> = list
+            .cards
+            .iter()
+            .map(|c| (c.name.as_str(), c.description.as_deref()))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                ("既定", Some("working server の Claude Code の設定のまま")),
+                ("Opus", Some("複雑な作業にも、普段の作業にも")),
+                ("Fable", Some("いちばん難しい課題に")),
+                ("Sonnet", Some("簡単な作業を効率よく")),
+                ("Haiku", Some("短い質問に、いちばん速く答える")),
+            ]
+        );
+        let efforts: Vec<_> = EFFORTS.iter().map(|(id, ..)| agent_effort(id)).collect();
+        assert_eq!(
+            efforts,
+            [
+                ("Low", "速さを優先する"),
+                ("Medium", "標準"),
+                ("High", "じっくり考える"),
+                ("xHigh", "さらにじっくり考える"),
+                ("Max", "いちばんじっくり考える"),
+            ]
+        );
     }
 
     // 「設定の既定のモデルの一覧を、それから作る」: the working servers' lists, the first one's order, with Mythos 5.2
