@@ -304,6 +304,7 @@ mod window {
     use super::super::super::tests::root_for_test;
     use super::super::super::tooltip;
     use super::super::super::{Root, Screen};
+    use super::super::book::MADE;
     use super::super::reader::READER;
     use super::super::{MAX_BYTES, Stage, epub};
 
@@ -881,6 +882,47 @@ mod window {
         as_book(include_bytes!("../../../tests/fixtures/epub/three-chapters.epub"))
     }
 
+    /// A book of three chapters: one of 1500 paragraphs, one with nothing in it, and one with a picture higher than wide.
+    fn long_book() -> Command {
+        use std::io::Write as _;
+
+        let long: String = (0..1500).map(|i| format!("<p>段落 {i}</p>")).collect();
+        let mut picture = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(400, 8000)
+            .write_to(&mut picture, image::ImageFormat::Png)
+            .unwrap();
+        let after = "<p>後</p>".repeat(60);
+        let tall = format!(r#"<p>前</p><img src="tall.png"/>{after}"#);
+        let container = r#"<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>"#;
+        let package = r#"<package><manifest><item id="a" href="a.xhtml"/><item id="b" href="b.xhtml"/>
+            <item id="c" href="c.xhtml"/></manifest>
+            <spine><itemref idref="a"/><itemref idref="b"/><itemref idref="c"/></spine></package>"#;
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, bytes) in [
+            ("META-INF/container.xml", container.as_bytes()),
+            ("book.opf", package.as_bytes()),
+            ("a.xhtml", long.as_bytes()),
+            ("b.xhtml", "<p></p>".as_bytes()),
+            ("c.xhtml", tall.as_bytes()),
+            ("tall.png", picture.get_ref().as_slice()),
+        ] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        as_book(&zip.finish().unwrap().into_inner())
+    }
+
+    /// The wheel turned over the chapter: `down`, how much further down it is then.
+    fn scrolled(root: &Entity<Root>, cx: &mut VisualTestContext, down: f32) {
+        let stage = cx.debug_bounds("file-viewer-stage").expect("the box is drawn");
+        cx.simulate_event(gpui::ScrollEvent {
+            position: stage.center(),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-down))),
+            ..Default::default()
+        });
+        redraw(root, cx);
+    }
+
     fn opened_book<'a>(
         app: &'a mut TestAppContext,
         hub: &Server,
@@ -1030,5 +1072,163 @@ mod window {
         click(&root, cx, "file-viewer-book-entry 第三章　夜");
         assert!(drawn(cx, "file-viewer-book-part 2 0"));
         assert!(!drawn(cx, "file-viewer-book-entry 第三章　夜"));
+    }
+
+    // As a file's buttons (`a_file_opened_by_a_key_…`): the entries of the contents and what is under the chapter are among
+    // them.
+    #[test]
+    fn tab_goes_through_the_contents_and_the_buttons_of_a_book_which_the_keys_press() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, three_chapters);
+        tab_until(&root, cx, |at| at == "viewer:close");
+        for stop in [
+            "viewer:book-entry-0",
+            "viewer:book-entry-1",
+            "viewer:book-entry-2",
+            "viewer:book-entry-3",
+            "viewer:book-previous",
+            "viewer:book-next",
+            "viewer:book-smaller",
+            "viewer:book-larger",
+            "viewer:open-elsewhere",
+            "viewer:save",
+            "viewer:close",
+        ] {
+            tab(&root, cx, false);
+            assert_eq!(at(&root, cx), stop);
+        }
+
+        tab_until(&root, cx, |at| at == "viewer:book-entry-1");
+        press_and_let_go(&root, cx, "enter");
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer-book-place 2 / 3"));
+        tab_until(&root, cx, |at| at == "viewer:book-next");
+        for _ in 0..2 {
+            press_and_let_go(&root, cx, "space");
+            redraw(&root, cx);
+            assert!(drawn(cx, "file-viewer-book-place 3 / 3"));
+            assert_eq!(
+                at(&root, cx),
+                "viewer:book-next",
+                "it keeps the keys at the last chapter"
+            );
+        }
+    }
+
+    // What had the keys is gone with the chapter it was in: gpui gives those of nothing drawn to nobody.
+    #[test]
+    fn esc_closes_a_book_whose_text_was_pressed_whatever_its_chapter_has() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, long_book);
+        click(&root, cx, "file-viewer-book-part 0 1");
+        // Not by a button, which would take the keys.
+        root.update(cx, |root, cx| root.show_viewed_chapter(1, None, cx));
+        redraw(&root, cx);
+        assert!(drawn(
+            cx,
+            "file-viewer-book-said この章には、表示できる本文がありません。"
+        ));
+        cx.simulate_keystrokes("escape");
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer"));
+    }
+
+    // The window's thread lays out what it draws: a chapter may be a whole book.
+    #[test]
+    fn only_the_parts_of_a_chapter_in_view_are_made() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, long_book);
+        MADE.set(0);
+        redraw(&root, cx);
+        let made = MADE.get();
+        assert!((1..300).contains(&made), "{made} for three frames");
+        // Nor as the window's width changes.
+        MADE.set(0);
+        cx.simulate_resize(size(px(1100.), px(900.)));
+        redraw(&root, cx);
+        let made = MADE.get();
+        assert!((1..400).contains(&made), "{made} for another width");
+        assert!(drawn(cx, "file-viewer-book-part 0 0"));
+    }
+
+    #[test]
+    fn a_long_chapter_scrolls_to_its_end_and_back_without_a_jump() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, long_book);
+        let is_at = |cx: &mut VisualTestContext, part, top: f32| {
+            let part = cx.debug_bounds(part).expect("the part is in view");
+            // It may be drawn on another pixel.
+            assert!((f32::from(part.top()) - top).abs() <= 1., "{part:?}, not at {top}");
+        };
+        let top = |cx: &mut VisualTestContext, part| f32::from(cx.debug_bounds(part).expect("it is in view").top());
+        let first = top(cx, "file-viewer-book-part 0 5");
+        scrolled(&root, cx, 60.);
+        is_at(cx, "file-viewer-book-part 0 5", first - 60.);
+
+        scrolled(&root, cx, 10_000_000.);
+        let last = top(cx, "file-viewer-book-part 0 1499");
+        // Up again, among parts that were not drawn before.
+        scrolled(&root, cx, -120.);
+        is_at(cx, "file-viewer-book-part 0 1499", last + 120.);
+        scrolled(&root, cx, -10_000_000.);
+        is_at(cx, "file-viewer-book-part 0 5", first);
+    }
+
+    #[test]
+    fn the_text_picked_in_a_book_is_copied_also_once_it_is_scrolled_out_of_view() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, long_book);
+        let part = |cx: &mut VisualTestContext, part| cx.debug_bounds(part).expect("it is in view");
+        let from = part(cx, "file-viewer-book-part 0 1");
+        cx.simulate_click(gpui::point(from.left() + px(1.), from.center().y), Modifiers::none());
+        redraw(&root, cx);
+        scrolled(&root, cx, 3000.);
+        assert!(!drawn(cx, "file-viewer-book-part 0 1"));
+        // Pages further down, the end of the pick.
+        let named = |i: usize| -> &'static str { format!("file-viewer-book-part 0 {i}").leak() };
+        let first = (2..1500).find(|i| drawn(cx, named(*i))).expect("parts are in view");
+        let to = part(cx, named(first + 3));
+        cx.simulate_click(gpui::point(to.right() - px(1.), to.center().y), Modifiers::shift());
+        redraw(&root, cx);
+        scrolled(&root, cx, 3000.);
+        cx.simulate_keystrokes("ctrl-c");
+        let copied = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .expect("it is copied");
+        let copied: Vec<&str> = copied.split("\n\n").collect();
+        let picked: Vec<String> = (1..=first + 3).map(|i| format!("段落 {i}")).collect();
+        assert_eq!(copied, picked);
+    }
+
+    #[test]
+    fn a_picture_much_higher_than_wide_is_wide_enough_to_be_read() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, long_book);
+        click(&root, cx, "file-viewer-book-entry 章 3");
+        let picture = |cx: &mut VisualTestContext| cx.debug_bounds("file-viewer-book-picture 2 1").map(|at| at.size);
+        assert_eq!(picture(cx), Some(size(px(400.), px(8000.))));
+    }
+
+    // What reads a chapter stops as another is gone to, and as the Viewer closes.
+    #[test]
+    fn a_chapter_gone_from_is_read_no_more() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, three_chapters);
+        let reading = |root: &mut Root, chapter, cx: &mut gpui::Context<Root>| {
+            root.show_viewed_chapter(chapter, None, cx);
+            root.viewed_chapter_reading().expect("the chapter is read")
+        };
+        let [second, third] = [1, 2].map(|chapter| root.update(cx, |root, cx| reading(root, chapter, cx)));
+        assert!(second.load(Ordering::Relaxed) && !third.load(Ordering::Relaxed));
+        root.update(cx, |root, cx| root.close_viewer(cx));
+        assert!(third.load(Ordering::Relaxed));
     }
 }
