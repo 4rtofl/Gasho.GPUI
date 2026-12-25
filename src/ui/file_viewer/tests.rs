@@ -1794,13 +1794,13 @@ mod window {
         as_book(include_bytes!("../../../tests/fixtures/epub/three-chapters.epub"))
     }
 
-    /// A book of the three chapters `chapters`, which lead to the files `others`.
+    /// A book of the three chapters `chapters`, which lead to the files `others`. Its contents are `nav.xhtml` of them.
     fn book_of(chapters: [&str; 3], others: &[(&str, &[u8])]) -> Command {
         use std::io::Write as _;
 
         let container = r#"<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>"#;
         let package = r#"<package><manifest><item id="a" href="a.xhtml"/><item id="b" href="b.xhtml"/>
-            <item id="c" href="c.xhtml"/></manifest>
+            <item id="c" href="c.xhtml"/><item id="nav" href="nav.xhtml" properties="nav"/></manifest>
             <spine><itemref idref="a"/><itemref idref="b"/><itemref idref="c"/></spine></package>"#;
         let [a, b, c] = chapters.map(str::as_bytes);
         let mut files = vec![
@@ -1862,6 +1862,15 @@ mod window {
             ..Default::default()
         });
         redraw(root, cx);
+    }
+
+    /// The palette opened over the Viewer by its keys, and closed by them.
+    fn palette_over(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        for is_open in [true, false] {
+            cx.simulate_keystrokes("ctrl-k");
+            settle(root, cx);
+            assert_eq!(root.read_with(cx, |root, _| root.palette.is_some()), is_open);
+        }
     }
 
     fn opened_book<'a>(
@@ -2125,6 +2134,15 @@ mod window {
         click(&root, cx, "file-viewer-book-part 0 3");
         tab(&root, cx, false);
         assert!(at(&root, cx).starts_with("viewer:file-viewer-book-0-0-"));
+        // From where it is read, and not from the start of the chapter.
+        wheel(&root, cx, 3000.);
+        click(&root, cx, "file-viewer-stage");
+        tab(&root, cx, false);
+        assert!(at(&root, cx).starts_with("viewer:file-viewer-book-0-152-"));
+        wheel(&root, cx, 10_000_000.);
+        click(&root, cx, "file-viewer-stage");
+        tab(&root, cx, false);
+        assert_eq!(at(&root, cx), "viewer:book-previous", "there is no more in the text");
         // A chapter without a link or a code.
         click(&root, cx, "file-viewer-book-entry 章 2");
         click(&root, cx, "file-viewer-book-part 1 0");
@@ -2143,14 +2161,6 @@ mod window {
         let (root, cx) = opened_book(&mut app, &hub, linked_book);
         cx.update(|window, _| window.activate_window());
         settle(&root, cx);
-        let palette = |cx: &mut VisualTestContext| {
-            for is_open in [true, false] {
-                cx.simulate_keystrokes("ctrl-k");
-                settle(&root, cx);
-                redraw(&root, cx);
-                assert_eq!(root.read_with(cx, |root, _| root.palette.is_some()), is_open);
-            }
-        };
         let [first, middle] = [0, 152].map(|part| format!("viewer:file-viewer-book-0-{part}-"));
         let top = |cx: &mut VisualTestContext| {
             let part = cx.debug_bounds("file-viewer-book-part 0 8").expect("it is in view");
@@ -2159,15 +2169,44 @@ mod window {
         tab_until(&root, cx, |at| at.starts_with(&first));
         wheel(&root, cx, 400.);
         let before = top(cx);
-        palette(cx);
+        palette_over(&root, cx);
         assert!(at(&root, cx).starts_with(&first));
         let after = top(cx);
         assert!((after - before).abs() <= 1., "{after}, not {before}");
         // One that nothing else has drawn.
         tab_until(&root, cx, |at| at.starts_with(&middle));
         wheel(&root, cx, 5000.);
-        palette(cx);
+        palette_over(&root, cx);
         assert!(at(&root, cx).starts_with(&middle));
+    }
+
+    #[test]
+    fn the_palette_closed_over_a_book_gives_an_entry_out_of_view_the_keys_back() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, || {
+            let entries: String = (0..100)
+                .map(|i| format!(r#"<li><a href="b.xhtml">項目 {i}</a></li>"#))
+                .collect();
+            let nav = format!("<nav><ol>{entries}</ol></nav>");
+            book_of(["<p>a</p>", "<p>b</p>", "<p>c</p>"], &[("nav.xhtml", nav.as_bytes())])
+        });
+        cx.update(|window, _| window.activate_window());
+        settle(&root, cx);
+        click(&root, cx, "file-viewer-book-entry 項目 5");
+        assert_eq!(at(&root, cx), "viewer:book-entry-5");
+        let contents = cx.debug_bounds("file-viewer-book-entry 項目 5").expect("it is in view");
+        cx.simulate_event(gpui::ScrollEvent {
+            position: contents.center(),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-1500.))),
+            ..Default::default()
+        });
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer-book-entry 項目 50"));
+        palette_over(&root, cx);
+        assert_eq!(at(&root, cx), "viewer:book-entry-5");
+        tab(&root, cx, false);
+        assert_eq!(at(&root, cx), "viewer:book-entry-6");
     }
 
     #[test]
