@@ -1287,7 +1287,8 @@ fn candidate_row(
         .debug_selector(move || note_id)
         .flex_1()
         .min_w_0()
-        .truncate()
+        // A narrow row has less room beside its effort than most reasons take.
+        .when(drawn.wide, |b| b.truncate())
         .tw_text_xs()
         .text_color(if why.is_some() { MUTED_FG() } else { SUBTLE_FG() })
         .when_some(about, |b, about| b.tooltip(tooltip::text(about)))
@@ -1348,7 +1349,7 @@ fn candidate_row(
                 .flex()
                 .flex_col()
                 .child(line().child(name.flex_1()).child(steps).child(remove))
-                .child(line().items_start().child(note).child(effort)),
+                .child(line().items_start().gap_0().child(note).child(effort)),
         )
     };
     let (rest, over) = if lifted {
