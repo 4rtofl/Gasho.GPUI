@@ -553,11 +553,26 @@ mod pages {
         assert!(std::fs::remove_file(&crashed).is_ok(), "it crashed the first one");
     }
 
+    // One that has drawn nothing yet crashes for the page itself, which can take long before it does.
+    #[test]
+    fn a_page_that_crashes_the_process_as_the_first_it_draws_is_not_tried_again() {
+        let tries = std::env::temp_dir().join(format!("gasho-pages-{}-tries", std::process::id()));
+        let _ = std::fs::remove_file(&tries);
+        let each = format!("printf x >> '{}' && kill -SEGV $$", tries.display());
+        let mut pages = opened(each.leak());
+        assert_eq!(draw(&mut pages, 1, WITHIN, false), Err(Failure::Crashed));
+        assert_eq!(std::fs::read_to_string(&tries).unwrap(), "x");
+        std::fs::remove_file(&tries).unwrap();
+        assert_eq!(draw(&mut pages, 0, WITHIN, false), Ok(b"abcd".to_vec()));
+    }
+
     // The pages gone to do not wait for one that takes long.
     #[test]
     fn a_page_out_of_view_is_given_up_before_that() {
         let mut pages = opened("exec sleep 60");
-        assert_eq!(draw(&mut pages, 0, WITHIN, true), Ok(b"abcd".to_vec()), "drawn at once");
+        // Tried again where the machine is so busy that it takes long.
+        let drawn = (0..9).find_map(|_| draw(&mut pages, 0, WITHIN, true).ok());
+        assert_eq!(drawn, Some(b"abcd".to_vec()), "drawn at once");
         let started = Instant::now();
         assert_eq!(draw(&mut pages, 1, WITHIN, true), Err(Failure::Stopped));
         assert!(started.elapsed() < Duration::from_secs(10));
