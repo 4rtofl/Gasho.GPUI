@@ -560,10 +560,37 @@ mod tests {
         }]);
         let first = at(&sheets, 1.).parts(Spot::default(), 10., 1.);
         assert_eq!(first.len(), 3);
-        // Two boxes and a half under the end of the first at 400 %, which are less than one at 100 %.
-        let scrolled = Spot { x: 0., y: 13_364. };
-        let of_use = at(&sheets, 4.).of_use(&first, &[], scrolled, 1., 1.);
-        assert_eq!(of_use, [true, true, false]);
+        // Four boxes and a half under the end of the first at 400 %: at 67 %, where they were zoomed in on, it is in the
+        // box, and it can have been drawn for 100 % on the way.
+        let of_use = |drawn: &[Part], down: f32| {
+            let scrolled = Spot { x: 0., y: down };
+            at(&sheets, 4.).of_use(drawn, &[], scrolled, 1., 1.)
+        };
+        assert_eq!(of_use(&first, 14_564.), [true, true, false]);
+        // A box and a half above the second, over one less sharp that shows only what is before that.
+        let less_sharp = at(&sheets, 0.9).parts(Spot::default(), 0., 1.);
+        assert_eq!(less_sharp.len(), 1);
+        assert_eq!(of_use(&[less_sharp[0], first[1]], 10_364.), [true, true]);
+    }
+
+    #[test]
+    fn a_page_out_of_the_box_is_not_blurred_before_it_is_drawn_again() {
+        let sheets = Sheets::new(vec![A4; 9]);
+        // How far under the box the second page is, in boxes.
+        let of_use = |zoom: f32, drawn: &[Part], away: f32| {
+            let layout = at(&sheets, zoom);
+            let scrolled = Spot {
+                x: 0.,
+                y: layout.page(1).y - 600. * (1. + away),
+            };
+            layout.of_use(drawn, &layout.parts(scrolled, 0.5, 1.), scrolled, 1., 1.)
+        };
+        let [first, second, now] = [0.25, 1., 1.1].map(|zoom| whole(&sheets, 1, zoom));
+        assert_eq!(of_use(1.1, &[first, second], 0.7), [true, true]);
+        assert_eq!(of_use(1.1, &[first, second, now], 0.7), [true, false, true]);
+        // One for a zoom somewhat smaller is as far away as what was in the box then can be.
+        assert_eq!(of_use(1.4, &[second], 1.05), [true]);
+        assert_eq!(of_use(1.4, &[second], 1.2), [false]);
     }
 
     #[test]
