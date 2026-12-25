@@ -45,6 +45,14 @@ pub(super) struct Pulled {
     text: Rc<RefCell<Arc<str>>>,
 }
 
+impl Pulled {
+    /// Has the handle go back where it is still held, once what is being drawn is.
+    pub(super) fn let_go(&self, cx: &mut App) {
+        let track = self.track.clone();
+        cx.defer(move |cx| track.update(cx, |track, cx| track.let_go(false, cx)));
+    }
+}
+
 /// It, as a card is drawn with it. `act` sends the words it is given.
 #[derive(IntoElement)]
 pub(super) struct Pull<F: Fn(&Card, &Arc<str>, &mut App) + 'static> {
@@ -197,7 +205,7 @@ impl Track {
         }
     }
 
-    /// The handle let go: far enough, it sends, unless it was the system that took the finger (not `sends`).
+    /// The handle let go: far enough, it sends, unless it was not the person who let it go there (not `sends`).
     fn let_go(&mut self, sends: bool, cx: &mut Context<Self>) {
         let Some(drag) = self.drag.take() else {
             return;
@@ -234,10 +242,11 @@ fn follow(cx: &Context<Track>) -> impl IntoElement + use<> {
             window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                 if phase == DispatchPhase::Capture {
                     let moved = moving.update(cx, |track, cx| {
-                        track.pull(event.position.x, cx);
-                        // Let go where the window did not hear of it.
-                        if event.pressed_button != Some(MouseButton::Left) {
-                            track.let_go(true, cx);
+                        if event.pressed_button == Some(MouseButton::Left) {
+                            track.pull(event.position.x, cx);
+                        } else {
+                            // Let go where the window did not hear of it: how far along that was is not known.
+                            track.let_go(false, cx);
                         }
                     });
                     moved.ok();

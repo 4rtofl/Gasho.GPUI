@@ -12,7 +12,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -20,7 +20,7 @@ use g2rusl::tree::{NodeId, Press};
 use g2rusl::{Live, Now, Program, Refused, State, Tree};
 use gasho_gpui::reply_visual::cards::follow::Follow;
 use gasho_gpui::reply_visual::cards::layout;
-use gpui::{App, EntityId, SharedString, Window};
+use gpui::{App, ElementId, EntityId, SharedString, Window};
 use web_time::Instant;
 
 use super::controls::{Slid, Written};
@@ -107,6 +107,8 @@ pub(in crate::ui) struct Card {
     widths: RefCell<HashMap<SharedString, f32>>,
     /// It is seen: drawn where the conversation shows it, in the window at the front.
     pub(super) seen: Cell<bool>,
+    /// In how many places it is shown ([`Shown`]).
+    shown: Cell<usize>,
     redrawn: Cell<Option<Instant>>,
     /// The parts folded and unfolded by hand, by their order.
     pub(super) unfolded: RefCell<HashMap<usize, bool>>,
@@ -160,6 +162,7 @@ impl Card {
             view: Cell::default(),
             widths: RefCell::default(),
             seen: Cell::default(),
+            shown: Cell::default(),
             redrawn: Cell::default(),
             unfolded: RefCell::default(),
             chases: RefCell::default(),
@@ -289,6 +292,27 @@ impl Card {
         }
     }
 
+    /// It is shown at `place` in this frame: told in each, as its layer is drawn. It is seen no more once a frame goes by
+    /// without that, whatever took its place: another page, another session, or what it was scrolled out for.
+    pub(super) fn show(self: &Rc<Self>, place: SharedString, window: &mut Window, cx: &mut App) {
+        let came = window.with_global_id(ElementId::Name(place), |id, window| {
+            window.with_element_state(id, |before: Option<Shown>, _| {
+                match before.filter(|before| before.0.as_ptr() == Rc::as_ptr(self)) {
+                    Some(before) => (false, before),
+                    None => (true, Shown::new(self)),
+                }
+            })
+        });
+        // What held a part of it while it was not shown may have been let go since, with nothing here to hear of it.
+        if came && self.shown.get() == 1 {
+            self.slid.replace(None);
+            self.pressing.replace(None);
+            for pulled in self.pulled.borrow().values() {
+                pulled.let_go(cx);
+            }
+        }
+    }
+
     /// Moves its clocks on to this frame, and shows what they give. Run while it is seen, as its layer is drawn: the
     /// conversation under it is drawn again only where more than its drawings changed. They stand while the window is
     /// behind another, and where the OS asks for less motion.
@@ -369,6 +393,28 @@ impl Card {
         inner.error = Some(why.into());
         // What was pulled is at its end: made anew, it is back at its start.
         self.pulled.borrow_mut().clear();
+    }
+}
+
+/// A place a card is shown at, kept by the window from one frame to the next: dropped with the first frame that does
+/// not have it.
+struct Shown(Weak<Card>);
+
+impl Shown {
+    fn new(card: &Rc<Card>) -> Self {
+        card.shown.set(card.shown.get() + 1);
+        Self(Rc::downgrade(card))
+    }
+}
+
+impl Drop for Shown {
+    fn drop(&mut self) {
+        if let Some(card) = self.0.upgrade() {
+            card.shown.set(card.shown.get().saturating_sub(1));
+            if card.shown.get() == 0 {
+                card.seen.set(false);
+            }
+        }
     }
 }
 

@@ -22,10 +22,10 @@ use g2rusl::{Scalar, Tree};
 use gasho_gpui::reply_visual::cards::path::{Point as At, Segment, ellipse, read, rounded};
 use gasho_gpui::reply_visual::cards::ticks::{ACROSS, UP, between, step};
 use gpui::{
-    Animation, AnyElement, App, BorderStyle, Bounds, CursorStyle, FocusHandle, FontWeight, Hitbox, HitboxBehavior,
-    Hsla, LineCap, LineJoin, MouseButton, MouseDownEvent, MouseUpEvent, PathBuilder, PathStyle, Pixels, Point,
-    SharedString, StrokeOptions, TextAlign, TextRun, Window, canvas as painted, div, font, point, prelude::*, px, quad,
-    relative, size, transparent_black,
+    Animation, AnyElement, App, BorderStyle, Bounds, ContentMask, CursorStyle, FocusHandle, FontWeight, Hitbox,
+    HitboxBehavior, Hsla, LineCap, LineJoin, MouseButton, MouseDownEvent, MouseUpEvent, PathBuilder, PathStyle, Pixels,
+    Point, SharedString, StrokeOptions, TextAlign, TextRun, Window, canvas as painted, div, font, point, prelude::*,
+    px, quad, relative, size, transparent_black,
 };
 
 use super::STILL;
@@ -847,6 +847,8 @@ fn drawings(tree: &Tree, id: NodeId, colors: &Palette) -> Option<(Vec<Drawing>, 
 struct Ready {
     drawings: Vec<(Drawing, Vec<f64>)>,
     seat: Seat,
+    /// Its frame.
+    bounds: Bounds<Pixels>,
     /// What is pressed, over what is under it.
     presses: Vec<(Press, Hitbox)>,
 }
@@ -889,13 +891,15 @@ fn ready(
             (drawing.presses.iter()).filter_map(|(press, marks)| Some((press.clone(), drawing.around(marks, shown)?)))
         })
         .map(|(press, around)| {
-            let hitbox = window.insert_hitbox(seat.bounds(around), HitboxBehavior::Normal);
+            // No further than the drawing is.
+            let hitbox = window.insert_hitbox(seat.bounds(around).intersect(&bounds), HitboxBehavior::Normal);
             (press, hitbox)
         })
         .collect();
     Some(Ready {
         drawings,
         seat,
+        bounds,
         presses,
     })
 }
@@ -918,8 +922,13 @@ fn paint(
     window: &mut Window,
     cx: &mut App,
 ) {
-    for (drawing, shown) in &ready.drawings {
-        drawing.paint(shown, &ready.seat, colors, window, cx);
+    let last = ready.drawings.len() - 1;
+    for (i, (drawing, shown)) in ready.drawings.iter().enumerate() {
+        // Cut at the frame, but for the numbers around a plot, under its series: one cut would read as another.
+        let mask = (i == last).then_some(ContentMask { bounds: ready.bounds });
+        window.with_content_mask(mask, |window| {
+            drawing.paint(shown, &ready.seat, colors, window, cx);
+        });
     }
     for (i, (_, hitbox)) in ready.presses.iter().enumerate() {
         window.set_cursor_style(CursorStyle::PointingHand, hitbox);
