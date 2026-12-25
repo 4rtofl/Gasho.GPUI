@@ -2990,7 +2990,9 @@ mod tests {
         let mut file = json!({"path": path, "size": bytes.len(), "mtime": 0, "writable": true});
         file[field] = json!({"mime": mime, "data": data});
         if field == "otherImage" {
-            file["binary"] = json!(true);
+            // As of any file of its size.
+            let told = if bytes.len() > 1024 * 1024 { "tooLarge" } else { "binary" };
+            file[told] = json!(true);
         }
         let file = serde_json::from_value(file).unwrap();
         root.update(cx, |root, cx| {
@@ -3024,10 +3026,13 @@ mod tests {
     fn gasho_canary_draws_an_avif_an_ico_and_a_tiff_to_be_zoomed() {
         let mut app = TestAppContext::single();
         let (root, cx) = panel_window(&mut app, false);
+        // Over 1 MB, which gasho-daemon says is too large too, for what does not draw it.
+        let large = [TIFF, &[0; 1024 * 1024]].concat();
         for (path, file, natural, pages) in [
             ("a.avif", ("image", "image/avif", AVIF), (32., 48.), false),
             ("b.ico", ("image", "image/x-icon", ICO), (48., 48.), false),
             ("c.tiff", ("otherImage", "image/tiff", TIFF), (24., 16.), true),
+            ("d.tiff", ("otherImage", "image/tiff", &large[..]), (24., 16.), true),
         ] {
             open_bytes(&root, cx, path, file);
             let shown = |root: &Entity<Root>, cx: &mut VisualTestContext| {
