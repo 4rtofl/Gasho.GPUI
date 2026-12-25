@@ -5,8 +5,10 @@
 //! The conditions of 4rtofl/Gasho.GPUI#661, tried on Gasho Canary's window through a gasho-hub of the test's own
 //! (Linux), and on the parts under it.
 
+use std::path::Path;
+
 use super::formats::{Contents, Format, kind};
-use super::local::{is_program, keep, keep_in, local_name, place_among, sweep};
+use super::local::{downloads_of, is_program, keep, keep_in, local_name, place_among, sweep};
 use super::{MAX_BYTES, TOO_LARGE, format_for};
 
 // Condition 3, whose list is the same on every OS.
@@ -144,6 +146,28 @@ fn a_file_is_kept_where_an_app_installed_as_a_snap_finds_it() {
     std::fs::remove_dir_all(&folder).unwrap();
 }
 
+// A desktop in Japanese has 「ダウンロード」 and no `Downloads`: the files were kept right in the home folder.
+#[test]
+fn the_folder_of_downloads_is_the_one_the_desktop_made() {
+    let home = Path::new("/home/me");
+    let found = |dirs: &str| downloads_of(dirs, home);
+    let written = "# This file is written by xdg-user-dirs-update\n\
+        XDG_DESKTOP_DIR=\"$HOME/デスクトップ\"\nXDG_DOWNLOAD_DIR=\"$HOME/ダウンロード\"\n";
+    assert_eq!(found(written), Some(home.join("ダウンロード")));
+    assert_eq!(
+        found("XDG_DOWNLOAD_DIR=\"/data/a \\\"b\\\"\"\n"),
+        Some("/data/a \"b\"".into())
+    );
+    for none in [
+        "",
+        "#XDG_DOWNLOAD_DIR=\"$HOME/a\"\n",
+        "XDG_DOWNLOAD_DIR=\"a\"\n",
+        "XDG_DOWNLOAD_DIR=\"$HOME\n",
+    ] {
+        assert_eq!(found(none), None, "{none}");
+    }
+}
+
 #[test]
 fn a_file_kept_for_another_app_goes_after_a_week_unused_and_nothing_else_goes_with_it() {
     use std::fs;
@@ -235,14 +259,20 @@ fn what_is_put_beside_a_file_kept_for_another_app_or_in_its_place_stays() {
     same.set_modified(fs::metadata(&copied).unwrap().modified().unwrap())
         .unwrap();
     drop(same);
+    // The app ended while it was saving: what had come of the file is no one's.
+    let cut_off = kept("動画.mp4");
+    fs::remove_file(&cut_off).unwrap();
+    let cut_off = cut_off.with_file_name(".gasho-download-1-0.tmp");
+    fs::write(&cut_off, b"x").unwrap();
 
     sweep(&temp, SystemTime::now() + Duration::from_secs(30 * 24 * 60 * 60));
     for stays in [&draft, &saved, &written_over, &copy] {
         assert!(stays.exists(), "{stays:?}");
     }
-    for goes in [&unpacked, &another_name] {
+    for goes in [&unpacked, &another_name, &cut_off] {
         assert!(!goes.exists(), "{goes:?}");
     }
+    assert!(!cut_off.parent().unwrap().exists(), "nor is its folder left");
     let _ = fs::remove_dir_all(&temp);
 }
 
@@ -1428,6 +1458,56 @@ mod window {
         assert!(link.contains("-link-"), "{link}");
         assert!(scrolled > px(1000.), "the last link comes into view: {scrolled:?}");
         assert_eq!(next().0, "viewer:show-drawn", "then the buttons");
+    }
+
+    // Opened from its top, a file has the lines of its code from their start, wherever those of the one before were.
+    #[test]
+    fn the_code_of_a_markdown_is_shown_from_its_start_each_time_one_is_opened() {
+        let mut app = TestAppContext::single();
+        let text = format!("```\n{}\n```", "とても長い行".repeat(100));
+        let (_hub, root, cx) = text_open(&mut app, "notes.md", &text);
+        let code = |cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, cx| {
+                let stops = &root.detail_ref().unwrap().viewer_stops;
+                stops.stop("file-viewer-0-code", cx).scroll().clone()
+            })
+        };
+        let lines = code(cx);
+        assert!(lines.max_offset().x > px(200.), "it is wider than the window");
+        lines.set_offset(point(px(-200.), px(0.)));
+        redraw(&root, cx);
+        assert_eq!(code(cx).offset().x, px(-200.));
+        close(&root, cx);
+        click(&root, cx, "attachment-chip");
+        let lines = code(cx);
+        assert!(lines.max_offset().x > px(200.), "it is drawn again");
+        assert_eq!(lines.offset().x, px(0.));
+    }
+
+    // As in the conversation: a press beside the text lets go of what is picked, but not one that scrolls it.
+    #[test]
+    fn the_scrollbar_beside_a_markdown_leaves_what_is_picked() {
+        let mut app = TestAppContext::single();
+        let text: Vec<String> = (1..=300).map(|i| format!("{i} 行目")).collect();
+        let (_hub, root, cx) = text_open(&mut app, "log.md", &text.join("\n\n"));
+        cx.simulate_keystrokes("ctrl-a");
+        redraw(&root, cx);
+        let frame = pane(&root, cx, |pane| pane.scroll.bounds());
+        let thumb = frame.top_right() + point(px(-3.), px(5.));
+        let below = thumb + point(px(0.), px(200.));
+        cx.simulate_mouse_down(thumb, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(below, Some(MouseButton::Left), Modifiers::none());
+        cx.simulate_mouse_up(below, MouseButton::Left, Modifiers::none());
+        redraw(&root, cx);
+        assert!(scrolled(&root, cx) > px(0.), "the bar scrolls it");
+        let kept = copied(cx).expect("a text");
+        assert!(kept.starts_with("1 行目\n"), "{kept}");
+
+        let beside = point(frame.left() + px(20.), frame.top() - px(10.));
+        cx.simulate_click(beside, Modifiers::none());
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer"));
+        assert_eq!(copied(cx).as_deref(), Some(""), "a press beside it");
     }
 
     // The panel says so of them too: a box with nothing in it said nothing.

@@ -890,7 +890,8 @@ fn media_is_read_no_further_once_told_to_stop() {
 }
 
 // 4rtofl/Gasho.Epic#1260: nothing tells of a connection cut on its way (the network changed, the computer slept). The one
-// who waits for the file is told, and what reads it for a Viewer closed since ends too.
+// who waits for the file is told, and what reads it for a Viewer closed since ends too. As gasho-hub closes the
+// connection, once it cannot read the rest or the file changed, it is told in words as well.
 #[test]
 fn media_that_stops_coming_is_given_up() {
     use std::io::{Read, Write};
@@ -902,52 +903,55 @@ fn media_that_stops_coming_is_given_up() {
     let waits = hub::download_agent().config().timeout_per_read();
     assert_eq!(waits, Some(Duration::from_secs(30)));
 
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    // Each connection has the start of a file, and stays open with nothing more.
-    let sent = thread::spawn(move || {
-        [(); 2].map(|()| {
-            let (mut stream, _) = listener.accept().unwrap();
-            let _ = stream.read(&mut [0u8; 1024]);
-            stream
-                .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Length: 1000\r\n\r\nPK")
-                .unwrap();
-            stream
-        })
-    });
-    let config = ureq::Agent::config_builder().timeout_per_read(Some(Duration::from_millis(200)));
-    let agent: gasho_gpui::http::Agent = ureq::Agent::from(config.build()).into();
-    let read = block_on(hub::fetch_media_until(
-        &agent,
-        &url,
-        &device(),
-        "m1",
-        "s1",
-        "/work/a.zip",
-        1000,
-        &AtomicBool::new(false),
-    ));
-    let folder = std::env::temp_dir().join(format!("gasho-gpui-still-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&folder);
-    std::fs::create_dir(&folder).unwrap();
-    let saved = block_on(hub::download_media(
-        &agent,
-        &url,
-        &device(),
-        "m1",
-        "s1",
-        "/work/a.zip",
-        &folder.join("a.zip"),
-    ));
-    for result in [read.map(|_| ()), saved.map(|_| ())] {
-        match result {
-            Err(Error::Other(said)) => assert!(said.contains("通信が途中で止まりました"), "{said}"),
-            other => panic!("{other:?}"),
+    for (stays_open, why) in [(true, "通信が途中で止まりました"), (false, "通信が途中で切れました")]
+    {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        // Each connection has the start of a file and nothing more.
+        let sent = thread::spawn(move || {
+            [(); 2].map(|()| {
+                let (mut stream, _) = listener.accept().unwrap();
+                let _ = stream.read(&mut [0u8; 1024]);
+                stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Length: 1000\r\n\r\nPK")
+                    .unwrap();
+                stays_open.then_some(stream)
+            })
+        });
+        let config = ureq::Agent::config_builder().timeout_per_read(Some(Duration::from_millis(200)));
+        let agent: gasho_gpui::http::Agent = ureq::Agent::from(config.build()).into();
+        let read = block_on(hub::fetch_media_until(
+            &agent,
+            &url,
+            &device(),
+            "m1",
+            "s1",
+            "/work/a.zip",
+            1000,
+            &AtomicBool::new(false),
+        ));
+        let folder = std::env::temp_dir().join(format!("gasho-gpui-still-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir(&folder).unwrap();
+        let saved = block_on(hub::download_media(
+            &agent,
+            &url,
+            &device(),
+            "m1",
+            "s1",
+            "/work/a.zip",
+            &folder.join("a.zip"),
+        ));
+        for result in [read.map(|_| ()), saved.map(|_| ())] {
+            match result {
+                Err(Error::Other(said)) => assert!(said.contains(why), "{said}"),
+                other => panic!("{other:?}"),
+            }
         }
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0, "nothing of it is left");
+        let _ = std::fs::remove_dir_all(&folder);
+        drop(sent.join().unwrap());
     }
-    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0, "nothing of it is left");
-    let _ = std::fs::remove_dir_all(&folder);
-    drop(sent.join().unwrap());
 }
 
 #[test]
