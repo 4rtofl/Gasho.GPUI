@@ -911,7 +911,7 @@ impl ViewOpen {
     pub fn to_context(&self, machines: &[MachineInfo]) -> ViewContext {
         let (mut session, mut worktree) = (None, None);
         match &self.view_for {
-            ViewFor::Gasho => {}
+            ViewFor::Gasho | ViewFor::On { .. } => {}
             ViewFor::Session { machine, session_id } => {
                 let sessions = servers_of(machines, None).sessions;
                 session = (sessions.into_iter()).find(|s| &s.machine == machine && &s.id == session_id);
@@ -929,7 +929,7 @@ impl ViewOpen {
             session,
             worktree,
             selected_text: pick.map(|p| p.selected.clone()),
-            reply_text: pick.map(|p| p.reply.clone()).or_else(|| self.reply.clone()),
+            reply_text: pick.map(|p| p.reply.clone()),
             text_before: pick.map(|p| p.before.clone()),
             text_after: pick.map(|p| p.after.clone()),
             file_path: self.file_path.clone(),
