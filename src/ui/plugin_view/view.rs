@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gasho_gpui::plugin_tree::{FieldKind, NodeId, Part, Tree, ViewState};
-use gasho_gpui::plugin_views::{Contributed, Events, Renders, Source, ViewKey, ViewOpen, ViewParts};
+use gasho_gpui::plugin_views::{AppTries, Contributed, Events, Renders, Source, ViewKey, ViewOpen, ViewParts};
 use gpui::{
     AnyElement, AnyView, App, Canvas, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels, ScrollHandle,
     StyleRefinement, Subscription, Window, canvas, div, prelude::*, px,
@@ -67,6 +67,7 @@ pub(in crate::ui) struct PluginView {
     pub(super) item: Contributed,
     pub(super) open: ViewOpen,
     pub(super) parts: ViewParts,
+    pub(super) tries: AppTries,
     /// Whether the part that draws it was asked for it, and is to be told once it closes.
     pub(super) asked: bool,
     renders: Renders,
@@ -107,6 +108,7 @@ impl PluginView {
             item,
             open,
             parts: ViewParts::new(Vec::new()),
+            tries: AppTries::default(),
             asked: false,
             renders: Renders::default(),
             events: Events::default(),
@@ -157,6 +159,7 @@ impl PluginView {
         let n = self.renders.ask()?;
         self.open.narrow = narrow;
         self.asked = true;
+        self.tries.asked();
         Some(n)
     }
 
@@ -166,7 +169,9 @@ impl PluginView {
         let Some(again) = self.renders.answered(n) else {
             return Next::Nothing;
         };
-        match tree.and_then(|tree| Tree::from_json(&tree)) {
+        let tree = tree.and_then(|tree| Tree::from_json(&tree));
+        (self.tries).answered(self.parts.current(), tree.is_ok(), self.tree.is_some());
+        match tree {
             Ok(tree) => {
                 self.trouble = None;
                 self.take_tree(tree, cx);
