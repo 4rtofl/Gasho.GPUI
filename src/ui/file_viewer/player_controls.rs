@@ -175,6 +175,9 @@ fn speeds(speed: f64, stops: &Stops, press: &OnPress, cx: &App) -> impl IntoElem
                 .px_2()
                 .py_1()
                 .when(i > 0, |b| b.border_l_1().border_color(border()))
+                // Within the row's border: gpui clips what is in it to a rectangle, not to its round corners.
+                .when(i == 0, |b| b.rounded_l(px(RADIUS_LG - 1.)))
+                .when(i + 1 == SPEEDS.len(), |b| b.rounded_r(px(RADIUS_LG - 1.)))
                 .text_color(if on { FOREGROUND() } else { MUTED_FG() })
                 .when(on, |b| b.bg(SURFACE_RAISED()))
                 .cursor_pointer()
