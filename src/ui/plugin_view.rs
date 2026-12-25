@@ -79,7 +79,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gasho_gpui::plugin::PluginInfo;
+use gasho_gpui::plugin::{PluginDaemonState, PluginInfo};
 use gasho_gpui::plugin_drafts::Owner;
 use gasho_gpui::plugin_host::Ran;
 use gasho_gpui::plugin_views::{self, Contributed, Source, Tone, ViewKey, ViewOpen, ViewParts};
@@ -94,7 +94,7 @@ use super::{Link, Live, Root, Screen, focus_ring};
 
 pub(super) use layer::Layer;
 // For the places of the views (4rtofl/Gasho.Epic#1678), which come after the bubble.
-use view::{Next, Said};
+use view::{Gone, Next, Said};
 #[allow(unused_imports)]
 pub(super) use view::{PluginView, fitted, room};
 
@@ -397,10 +397,9 @@ impl Root {
 
 /// The part that draws `view` is told it is no longer shown, if it was ever asked for it.
 fn leave_part(live: &Live, view: &PluginView) {
-    if !view.asked {
-        return;
-    }
-    match view.parts.current() {
+    // One that is away still has it, as gasho-hub counts them.
+    let by = view.parts.current().filter(|_| view.asked).or(view.left.as_ref());
+    match by {
         Some(Source::App) => live.plugin_views.apps.close(&view.key.plugin, &view.instance),
         Some(source) => {
             live.send(&ClientToHub::PluginViewClose {
@@ -453,21 +452,37 @@ impl Root {
             }
         };
         let files = info.and_then(|info| info.hash.clone());
-        view.update(cx, |view, _| view.tries.files(files));
-        if sources.is_empty() && away {
-            if view.read(cx).parts.current().is_some() || !view.read(cx).away {
-                view.update(cx, |view, cx| view.went_away(cx));
-            }
+        let machine_gone = away && {
+            let on = view.read(cx).open.view_for.machine();
+            let mut machines = live.machines.list.iter();
+            let connected = machines.any(|m| Some(m.id.as_str()) == on && m.connected);
+            let daemon = info.zip(on).and_then(|(info, on)| info.daemon.get(on));
+            !connected || daemon.is_some_and(|daemon| daemon.state == PluginDaemonState::Offline)
+        };
+        let anew = view.update(cx, |view, _| view.tries.files(files));
+        if sources.is_empty() && view.read(cx).tree.is_some() {
+            // Its last tree stays, and nothing in it is pressed.
+            view.update(cx, |view, cx| {
+                if view.parts.current().is_some() || !view.away {
+                    view.went_away(if machine_gone { Gone::Machine } else { Gone::Part }, cx);
+                }
+                view.stopped_by(why.filter(|_| !away), cx);
+            });
             return false;
         }
         let kept = (view.read(cx).parts.current()).and_then(|now| sources.iter().position(|source| source == now));
-        if kept.is_none() {
+        // One that was away, and is back, goes on with the view it had.
+        let back = (view.read(cx).left.as_ref()).is_some_and(|left| sources.first() == Some(left));
+        if kept.is_none() && !back {
             leave_part(live, view.read(cx));
         }
         let another = view.update(cx, |view, cx| match kept {
             Some(at) => {
                 view.parts = ViewParts { sources, at };
-                false
+                if anew {
+                    view.made_anew();
+                }
+                anew
             }
             None => {
                 view.part_changed(ViewParts::new(sources), why, cx);
@@ -609,7 +624,10 @@ impl Root {
     fn plugin_view_said(&mut self, view: Entity<PluginView>, said: &Said, cx: &mut Context<Self>) {
         let instance = view.read(cx).instance.clone();
         match said {
-            Said::Events => self.send_plugin_events(&instance, cx),
+            Said::Events => {
+                self.plugin_events_done_here(&view, cx);
+                self.send_plugin_events(&instance, cx);
+            }
             Said::Again => self.draw_plugin_view(&instance, cx),
             Said::Resized => self.follow_end_of(&view, cx),
             Said::Fields => {
@@ -704,7 +722,8 @@ impl Root {
             (source, view.key.plugin.clone(), view.instance.clone())
         };
         let instance = instance.as_str();
-        self.plugin_event_from_here(instance, n);
+        let done = view.read(cx).events.done_as(n);
+        self.plugin_event_from_here(instance, n, done);
         if source == Source::App {
             self.app_part_event(&plugin, instance, n, event, cx);
             return;

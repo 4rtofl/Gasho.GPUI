@@ -233,6 +233,38 @@ impl ViewState {
         }
     }
 
+    /// The part, which is back and knows nothing of what it was told before, is told of the value of the node `id` as it
+    /// shows, where that is not the one `tree` gives: the event its `on-change` or `on-toggle` sends, if it has one.
+    pub fn tell_again(&mut self, tree: &Tree, id: NodeId) -> Option<Value> {
+        let part = tree.part(id)?;
+        let given = given(part)?;
+        // As it shows: of the tabs there are now.
+        let shown = match part {
+            Part::Tabs { .. } => Given::Tab(self.tab(tree, id)?),
+            _ => self.value(tree, id)?,
+        };
+        let made = self.looks.contains_key(tree.state_key(id)) || self.is_made(tree.state_key(id));
+        if !made || shown == given {
+            return None;
+        }
+        let action = match part {
+            Part::Tabs { on_change, .. }
+            | Part::Field { on_change, .. }
+            | Part::Select { on_change, .. }
+            | Part::Checkbox { on_change, .. } => on_change,
+            Part::Disclosure { on_toggle, .. } => on_toggle,
+            _ => return None,
+        };
+        let value = match shown {
+            Given::Tab(text) | Given::Text(text) => json!({"tag": "text", "val": text}),
+            Given::Open(on) | Given::Check(on) => json!({"tag": "flag", "val": on}),
+            Given::Picked(_) => return None,
+        };
+        let event = event_of(tree, id, action.as_ref(), value)?;
+        self.tell(tree, id);
+        Some(event)
+    }
+
     /// The tab `tabs` (the node `id`) shows: the one picked, or else the tree's, or the first where it has none of that
     /// name.
     pub fn tab(&self, tree: &Tree, id: NodeId) -> Option<String> {

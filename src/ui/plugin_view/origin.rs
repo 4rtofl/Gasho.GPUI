@@ -10,10 +10,11 @@
 use std::collections::{HashMap, VecDeque};
 
 use gasho_gpui::plugin_views::{Moves, ScreenAction, Source, ViewFor, ViewKey};
-use gpui::Context;
+use gpui::{Context, Entity};
 use serde_json::Value;
 
 use super::super::{Live, Root, Route, SidePanel};
+use super::PluginView;
 use super::pages::detail_in;
 
 /// The most views closed that are remembered: what was on its way as one closed still comes.
@@ -52,7 +53,9 @@ struct Origin {
     /// Where they were as they did something in it last: what the plugin itself opened since does not count as going
     /// elsewhere.
     last: Option<Here>,
-    /// So for what is not answered yet, by its number.
+    /// So for each thing they did that has no answer yet, by which it is (`Events::pending`): it may be sent later.
+    done: Vec<(u64, Here)>,
+    /// So for what was sent and is not answered yet, by its number.
     waiting: Vec<(u64, Here)>,
     /// What it was, and what drew it, once it is closed.
     closed: Option<(ViewKey, Option<Source>)>,
@@ -142,12 +145,41 @@ impl Root {
         })
     }
 
-    /// The person did something in the view `instance`, which is told to its part as the event `n`.
-    pub(super) fn plugin_event_from_here(&mut self, instance: &str, n: u64) {
+    /// The person did something in `view` just now, which may wait to be sent: this is where they are.
+    pub(super) fn plugin_events_done_here(&mut self, view: &Entity<PluginView>, cx: &mut Context<Self>) {
         let here = self.here();
-        if let (Some(live), Some(here)) = (self.live_mut(), here) {
+        let (instance, pending) = {
+            let view = view.read(cx);
+            (view.instance.clone(), view.events.pending().collect::<Vec<_>>())
+        };
+        let (Some(live), Some(here)) = (self.live_mut(), here) else {
+            return;
+        };
+        if live.plugin_views.get(&instance).is_none() {
+            // Closed by now.
+            return;
+        }
+        let origin = live.plugin_views.origins.of.entry(instance).or_default();
+        origin.done.retain(|(which, _)| pending.contains(which));
+        for which in pending {
+            if !origin.done.iter().any(|(of, _)| *of == which) {
+                origin.last = Some(here.clone());
+                origin.done.push((which, here.clone()));
+            }
+        }
+    }
+
+    /// What the person did in the view `instance` is told to its part as the event `n`: which of all that was done there
+    /// it is (`done`), or, with none, one done just now.
+    pub(super) fn plugin_event_from_here(&mut self, instance: &str, n: u64, done: Option<u64>) {
+        let now = self.here();
+        if let (Some(live), Some(now)) = (self.live_mut(), now) {
             let origin = live.plugin_views.origins.of.entry(instance.to_owned()).or_default();
-            origin.last = Some(here.clone());
+            let then = origin.done.iter().find(|(which, _)| Some(*which) == done);
+            let here = then.map(|(_, here)| here.clone()).unwrap_or_else(|| {
+                origin.last = Some(now.clone());
+                now
+            });
             origin.waiting.push((n, here));
         }
     }
@@ -248,7 +280,8 @@ impl Root {
         let Some(mut origin) = live.plugin_views.origins.of.remove(instance) else {
             return;
         };
-        for here in (origin.waiting.iter_mut().map(|(_, here)| here)).chain(&mut origin.last) {
+        let done = origin.waiting.iter_mut().chain(&mut origin.done);
+        for here in done.map(|(_, here)| here).chain(&mut origin.last) {
             if by_now(live, here) == before {
                 *here = now.clone();
             }

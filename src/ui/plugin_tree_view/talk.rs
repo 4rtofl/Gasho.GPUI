@@ -131,6 +131,22 @@ impl Talk {
         }
     }
 
+    /// Its session goes on as `session`, whose conversation is another (`/clear`): what is being written and what is on
+    /// its way stay.
+    pub(in crate::ui) fn goes_on_as(&mut self, session: SessionRef) {
+        self.transcript = Transcript::new(&session.machine, &session.session_id);
+        self.session = session;
+        self.asked = None;
+        // Read anew, as one that comes.
+        self.online = false;
+        self.items = Rc::new([]);
+        self.items_of = 0;
+        self.open.clear();
+        for sent in &mut self.sent {
+            sent.after = 0;
+        }
+    }
+
     /// The session can be read (`online`), or not: what to ask gasho-hub for then.
     pub(in crate::ui) fn follow(&mut self, online: bool) -> Option<ClientToHub> {
         let came = online && !self.online;

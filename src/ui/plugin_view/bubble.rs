@@ -334,7 +334,9 @@ impl Root {
             return false;
         };
         (live.plugin_views.bubble.open.as_ref()).is_some_and(|open| {
-            live.route != open.route
+            // In a narrow window, a panel is in the place of the conversation.
+            self.panel_alone()
+                || live.route != open.route
                 || !live.detail.as_ref().is_some_and(|detail| {
                     matches!(&open.view_for, ViewFor::Session { machine, session_id }
                         if detail.transcript.is_for(machine, session_id))

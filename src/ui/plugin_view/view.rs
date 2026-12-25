@@ -21,6 +21,7 @@ use gasho_gpui::plugin_tree::{
 use gasho_gpui::plugin_views::{
     AppTries, Contributed, Events, Renders, STARTING, Source, ViewFor, ViewKey, ViewOpen, ViewParts,
 };
+use gasho_gpui::state::{NOT_CONNECTED, RESULT_LOST};
 use gpui::{
     AnyElement, AnyView, App, Canvas, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
     MouseButton, MouseDownEvent, Pixels, ScrollHandle, StyleRefinement, Subscription, Task, WeakEntity, Window, canvas,
@@ -115,6 +116,32 @@ pub(super) enum Next {
     OtherPart,
 }
 
+/// What went, before what was pressed was answered.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Gone {
+    /// The connection to gasho-hub.
+    Hub,
+    /// The working server of its part.
+    Machine,
+    /// Its part itself.
+    Part,
+}
+
+impl Gone {
+    /// Why nothing is known to have come of what was pressed: of what was `sent`, which may have been done, or of what
+    /// was not.
+    fn why(self, sent: bool) -> &'static str {
+        match (self, sent) {
+            (Self::Hub, true) => RESULT_LOST,
+            (Self::Hub, false) => "Gasho サーバーとの接続が切れたので、送れませんでした。",
+            (Self::Machine, true) => "working server との接続が切れたので、結果が分かりません。",
+            (Self::Machine, false) => "working server との接続が切れたので、送れませんでした。",
+            (Self::Part, true) => "プラグインが止まったので、結果が分かりません。",
+            (Self::Part, false) => "プラグインが止まったので、送れませんでした。",
+        }
+    }
+}
+
 struct Field {
     input: Entity<TextInput>,
     kind: FieldKind,
@@ -170,9 +197,15 @@ pub(in crate::ui) struct PluginView {
     pub(super) lost: bool,
     pub(super) events: Events,
     pub(super) tree: Option<Rc<Tree>>,
-    /// The working server of its part is away, or is back and has not answered yet: the last tree stays, and nothing in
-    /// it is pressed.
+    /// The working server of its part is away, or none of its parts runs; or one does again and has not answered yet: the
+    /// last tree stays, and nothing in it is pressed.
     pub(super) away: bool,
+    /// Why, where that is not that its working server is.
+    stopped: Option<String>,
+    /// What drew it as it went away, which still has it, until it is asked for again.
+    pub(super) left: Option<Source>,
+    /// Its part knows nothing of what it was told before, and has not drawn it since: it has another view, or may have.
+    knows_nothing: bool,
     /// How the session it is for was, as its part was last asked for it.
     pub(super) session: String,
     /// Why it could not be drawn (again), or what was done in it failed: under its tree, while it has one.
@@ -206,6 +239,8 @@ pub(in crate::ui) struct PluginView {
     /// What was pressed and has been waiting for its answer for a while; and the waits for that.
     pub(super) slow: HashSet<String>,
     slow_waits: HashMap<String, Task<()>>,
+    /// The sessions whose id /clear changed, each with the one it goes on under: its part may still name the one before.
+    pub(super) cleared: HashMap<(String, String), String>,
     /// What was being written to the sessions its message box was of.
     pub(super) drafts: Vec<(SessionRef, String)>,
     /// Hears its message box.
@@ -275,6 +310,9 @@ impl PluginView {
             events: Events::default(),
             tree: None,
             away: false,
+            stopped: None,
+            left: None,
+            knows_nothing: false,
             session: String::new(),
             trouble: None,
             state: Rc::default(),
@@ -294,6 +332,7 @@ impl PluginView {
             autofocus: None,
             slow: HashSet::new(),
             slow_waits: HashMap::new(),
+            cleared: HashMap::new(),
             drafts: Vec::new(),
             box_said: None,
             agent,
@@ -354,19 +393,48 @@ impl PluginView {
         self.revision() > 1 && self.parts.current() != Some(&Source::App)
     }
 
-    /// The working server of the part that draws it is away for a while.
-    pub(super) fn went_away(&mut self, cx: &mut Context<Self>) {
+    /// The part that draws it is away, or runs no more, as `gone` went.
+    pub(super) fn went_away(&mut self, gone: Gone, cx: &mut Context<Self>) {
         self.away = true;
+        self.knows_nothing = true;
+        if self.asked {
+            self.left = self.parts.current().cloned();
+        }
         self.parts = ViewParts::new(Vec::new());
         self.asked = false;
         self.renders.lost();
-        self.events.interrupted();
-        self.presses_lost();
         self.follow_holding();
         self.kept.carried.take();
         self.close_what_waits();
         self.trouble = None;
+        self.interrupted(gone);
         cx.notify();
+    }
+
+    /// Why it is away, where that is not that its working server is.
+    pub(super) fn stopped_by(&mut self, why: Option<String>, cx: &mut Context<Self>) {
+        if self.stopped != why {
+            self.stopped = why;
+            cx.notify();
+        }
+    }
+
+    /// The plugin has other files: its part has a new view, once it is asked for it.
+    pub(super) fn made_anew(&mut self) {
+        self.knows_nothing = true;
+    }
+
+    /// Why nothing can be told to its part now; `online` says whether gasho-hub is there.
+    pub(super) fn cannot_tell(&self, online: bool) -> Option<String> {
+        let by_app = self.parts.current() == Some(&Source::App);
+        if !online && !by_app {
+            Some(NOT_CONNECTED.to_owned())
+        } else if self.parts.current().is_some() {
+            (self.away || self.lost).then(|| "画面を読み込んでいます。少し待って、もう一度押してください。".to_owned())
+        } else {
+            let why = self.stopped.clone().or_else(|| self.trouble.clone());
+            Some(why.unwrap_or_else(|| OFFLINE.to_owned()))
+        }
     }
 
     /// Closes the list open in it, unless what is picked in it is only kept: that goes on while its part is away.
@@ -386,15 +454,17 @@ impl PluginView {
         self.parts = parts;
         self.asked = false;
         self.silent = true;
+        self.knows_nothing = true;
         self.renders.lost();
-        // Back, it is told what changed meanwhile once it has drawn itself.
-        self.away &= matches!(self.parts.current(), Some(Source::Daemon(_)));
-        if !self.away {
-            self.lost = false;
-            self.lose_events();
-        }
         self.kept.carried.take();
         self.trouble = why;
+        // Back, it is told what changed meanwhile once it has drawn itself.
+        self.away &= self.parts.current().is_some();
+        if !self.away {
+            self.lost = false;
+            self.interrupted(Gone::Part);
+            self.lose_events();
+        }
         cx.notify();
     }
 
@@ -404,6 +474,7 @@ impl PluginView {
         self.open.narrow = narrow;
         self.session = session;
         self.asked = true;
+        self.left = None;
         self.tries.asked();
         Some(n)
     }
@@ -416,6 +487,7 @@ impl PluginView {
         };
         let back = std::mem::take(&mut self.away);
         if back {
+            self.stopped = None;
             // An image it could not read meanwhile is read again.
             (self.kept.images.borrow_mut()).retain(|_, image| !matches!(image, MediaEntry::Failed));
         }
@@ -425,7 +497,12 @@ impl PluginView {
             Ok(tree) => {
                 self.trouble = None;
                 self.silent = false;
+                // Of the first one, there is nothing to tell: what a field has of a draft is no change the person made.
+                let tells = std::mem::take(&mut self.knows_nothing) && self.tree.is_some();
                 self.take_tree(tree, cx);
+                if tells {
+                    self.tell_all_again(cx);
+                }
                 self.follow_pick(!again);
                 if back || self.lost {
                     // What was looked for as it went away, or as the connection ended, had no answer.
@@ -558,6 +635,44 @@ impl PluginView {
         cx.notify();
     }
 
+    /// Its part, which knows nothing of the view, is told of all that the person made of its values and that it does not
+    /// give, whether it was before or not (Gasho.Web's `useBack`): once, before what was pressed since.
+    fn tell_all_again(&mut self, cx: &mut Context<Self>) {
+        let Some(tree) = self.tree.clone() else { return };
+        let state = Rc::make_mut(&mut self.state);
+        let (mut of, mut told) = (Vec::new(), Vec::new());
+        for (id, node) in tree.nodes.iter().enumerate() {
+            if !matches!(
+                node.part,
+                Part::Tabs { .. }
+                    | Part::Disclosure { .. }
+                    | Part::Field { .. }
+                    | Part::Select { .. }
+                    | Part::Checkbox { .. }
+            ) {
+                continue;
+            }
+            let key = tree.state_key(id);
+            of.push(key);
+            if let Some(field) = self.fields.get_mut(key) {
+                let text = state.text(&tree, id);
+                let given = matches!(&node.part, Part::Field { value, .. } if *value == text);
+                if field.writes && !given {
+                    told.extend(state.edit_event(&tree, id, true).map(|event| (key.to_owned(), event)));
+                }
+                if field.input.read(cx).is_composing() {
+                    // It is told once it is converted.
+                    continue;
+                }
+                field.typing = None;
+                field.told = text;
+            }
+            told.extend(state.tell_again(&tree, id).map(|event| (key.to_owned(), event)));
+        }
+        self.events.tell_first(&of, told);
+        cx.emit(Said::Events);
+    }
+
     /// It is closed: its part is told of what is typed and not told yet, as one leaves a field.
     pub(super) fn leave(&mut self, cx: &mut Context<Self>) {
         if self.tree.as_ref().is_some_and(|tree| tree.revision >= 2) {
@@ -615,6 +730,16 @@ impl PluginView {
         }
     }
 
+    /// No answer comes to what was pressed, as `gone` went: each says so where it was pressed, as when it failed. What
+    /// changed waits on.
+    fn interrupted(&mut self, gone: Gone) {
+        let presses = self.events.interrupted();
+        self.presses_lost();
+        for press in presses {
+            self.failed(&press.of, gone.why(press.sent).to_owned());
+        }
+    }
+
     /// No answer comes to what was done.
     pub(super) fn lose_events(&mut self) {
         self.events.lost();
@@ -640,10 +765,10 @@ impl PluginView {
     pub(super) fn connection_lost(&mut self, cx: &mut Context<Self>) {
         self.silent = true;
         self.lost = true;
+        self.knows_nothing = true;
         self.renders.lost();
-        self.events.interrupted();
-        self.presses_lost();
         self.kept.carried.take();
+        self.interrupted(Gone::Hub);
         cx.notify();
     }
 
@@ -1364,7 +1489,7 @@ impl PluginView {
             Act::Switch(pick) => {
                 self.close_list(cx);
                 if let Some(talk) = tree.talk() {
-                    cx.emit(Said::Errand(Errand::Switch(talk.session, pick)));
+                    cx.emit(Said::Errand(Errand::Switch(self.session_now(&talk.session), pick)));
                 }
             }
             Act::OpenTab(id) => {
@@ -1669,6 +1794,14 @@ impl PluginView {
         }))
     }
 
+    /// Over the tree left on the screen while its part is away: why.
+    fn away_line(&self, cx: &mut Context<Self>) -> AnyElement {
+        match &self.stopped {
+            Some(why) => self.trouble_line(why, cx),
+            None => offline(),
+        }
+    }
+
     /// Why it could not be drawn, or what failed, with 「もう一度」 to have it drawn again.
     fn trouble_line(&self, why: &str, cx: &mut Context<Self>) -> AnyElement {
         let again = cx.weak_entity();
@@ -1821,7 +1954,7 @@ impl Render for PluginView {
                 .gap(px(8.))
                 .on_mouse_down(MouseButton::Left, cx.listener(Self::press_text))
                 .on_mouse_down_out(cx.listener(Self::press_out))
-                .children((self.away && self.shows()).then(offline))
+                .children((self.away && self.shows()).then(|| self.away_line(cx)))
                 .children(drawn)
                 .children(trouble)
                 .child(self.kept.picks.over(self.scroll.clone()))

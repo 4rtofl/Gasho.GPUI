@@ -140,8 +140,51 @@ impl PluginView {
         });
     }
 
+    /// The session `of`, which its part names, by the id it goes on under.
+    pub(super) fn session_now(&self, of: &SessionRef) -> SessionRef {
+        let now = self.cleared.get(&(of.machine.clone(), of.session_id.clone()));
+        SessionRef {
+            machine: of.machine.clone(),
+            session_id: now.unwrap_or(&of.session_id).clone(),
+        }
+    }
+
+    /// The session `from` goes on as `to` (`/clear`): so does its conversation here, with what is being written to it and
+    /// what is on its way. Whether that shows.
+    fn session_cleared(&mut self, from: &SessionRef, to: &SessionRef, cx: &mut Context<Self>) -> bool {
+        let of = (from.machine.clone(), from.session_id.clone());
+        self.cleared.insert(of, to.session_id.clone());
+        if let Some(at) = self.drafts.iter().position(|(of, _)| of == from) {
+            let (_, text) = self.drafts.swap_remove(at);
+            if !self.drafts.iter().any(|(of, _)| of == to) {
+                self.drafts.push((to.clone(), text));
+            }
+        }
+        let input = {
+            let mut kept = self.kept.talk.borrow_mut();
+            let Some(talk) = kept.as_mut() else { return false };
+            if talk.session == *from {
+                talk.goes_on_as(to.clone());
+                cx.notify();
+                return true;
+            }
+            talk.input.clone().filter(|_| talk.session == *to)
+        };
+        // Its part drew the view for the new id first: what was being written is back in the box.
+        if let Some(input) = input.filter(|input| input.read(cx).text().is_empty())
+            && let Some(at) = self.drafts.iter().position(|(of, _)| of == to)
+        {
+            let (_, text) = self.drafts.swap_remove(at);
+            input.update(cx, |input, cx| input.set_text(&text, cx));
+        }
+        false
+    }
+
     fn hold_talk(&mut self, tree: &Tree, cx: &mut Context<Self>) {
-        let wanted = tree.talk();
+        let mut wanted = tree.talk();
+        if let Some(wanted) = &mut wanted {
+            wanted.session = self.session_now(&wanted.session);
+        }
         let mut kept = self.kept.talk.take();
         let input = wanted.as_ref().and_then(|wanted| wanted.input);
         let goes_on = |talk: &Talk| wanted.as_ref().is_some_and(|wanted| wanted.session == talk.session);
@@ -217,7 +260,9 @@ impl PluginView {
             return;
         }
         let Some(tree) = self.tree.clone() else { return };
-        let talk = tree.talk().filter(|talk| talk.session == from.session);
+        let talk = tree
+            .talk()
+            .filter(|talk| self.session_now(&talk.session) == from.session);
         let Some(id) = talk.and_then(|talk| talk.input) else {
             return;
         };
@@ -536,6 +581,31 @@ impl Root {
             .collect();
         self.leave_shells(left, cx);
         self.sync_talks(cx);
+    }
+
+    /// The session `from` of `machine` goes on as `to` (`/clear`): so do the views' conversations with it.
+    pub(super) fn plugin_talks_cleared(&mut self, machine: &str, from: &str, to: &str, cx: &mut Context<Self>) {
+        let of = |id: &str| SessionRef {
+            machine: machine.to_owned(),
+            session_id: id.to_owned(),
+        };
+        let (from, to) = (of(from), of(to));
+        let Some(live) = self.live_mut() else { return };
+        for sent in live.plugin_views.sends.0.values_mut() {
+            if sent.from.session == from {
+                sent.from.session = to.clone();
+            }
+        }
+        let views: Vec<_> = live.plugin_views.all().cloned().collect();
+        for view in views {
+            if view.update(cx, |view, cx| view.session_cleared(&from, &to, cx)) {
+                let (instance, held) = {
+                    let view = view.read(cx);
+                    (view.instance.clone(), view.held())
+                };
+                self.plugin_view_holds(&instance, held, cx);
+            }
+        }
     }
 
     /// The view that held `held` is closed.
