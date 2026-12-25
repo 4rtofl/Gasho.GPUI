@@ -55,7 +55,7 @@ mod browser_data;
 mod bulk_remove;
 #[cfg(all(test, target_os = "linux"))]
 mod key_tests;
-#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+#[cfg(feature = "canary")]
 mod plugin_button;
 mod plugin_confirm;
 mod reaction;
@@ -76,7 +76,7 @@ pub use account_add::AccountAdd;
 #[cfg(feature = "canary")]
 pub use browser_data::BrowserData;
 use bulk_remove::BulkRemove;
-#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+#[cfg(feature = "canary")]
 pub use plugin_button::PluginButtonAsk;
 pub use plugin_confirm::{PluginAsk, PluginConfirm};
 pub use reaction::ReactionDialog;
@@ -150,7 +150,7 @@ pub enum Dialog {
     BrowserData(BrowserData),
     /// Asking the person before a button of a plugin's view with `confirm` does what it does (the trial feature
     /// wasm-plugins, 4rtofl/Gasho.Epic#1177).
-    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    #[cfg(feature = "canary")]
     PluginButton(PluginButtonAsk),
 }
 
@@ -408,7 +408,7 @@ impl Dialog {
             Self::SwitchAccount(d) => d.busy.is_some(),
             #[cfg(feature = "canary")]
             Self::BrowserData(d) => d.busy.is_some(),
-            #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+            #[cfg(feature = "canary")]
             Self::PluginButton(_) => false,
             Self::Plugin(_) | Self::PluginDetail(_) => false,
         }
@@ -467,7 +467,7 @@ impl Dialog {
             #[cfg(feature = "canary")]
             Self::BrowserData(d) => d.connection_lost(),
             // Nothing is asked of gasho-hub until the person says yes.
-            #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+            #[cfg(feature = "canary")]
             Self::PluginButton(_) => {}
             Self::Plugin(_) | Self::PluginDetail(_) => {}
         }
@@ -773,11 +773,7 @@ impl Dialog {
     /// Whether it asks to confirm what was picked (gasho-web's `AlertDialog`): its cancel has the focus as it opens.
     fn confirms(&self) -> bool {
         #[cfg(feature = "canary")]
-        if matches!(self, Self::BrowserData(_)) {
-            return true;
-        }
-        #[cfg(all(feature = "canary", not(target_family = "wasm")))]
-        if matches!(self, Self::PluginButton(_)) {
+        if matches!(self, Self::BrowserData(_) | Self::PluginButton(_)) {
             return true;
         }
         matches!(
@@ -951,7 +947,7 @@ impl Dialog {
                 stops.push(control(Control::Cancel, true));
                 stops.push(control(Control::Confirm, true));
             }
-            #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+            #[cfg(feature = "canary")]
             Self::PluginButton(_) => {
                 stops.push(control(Control::Cancel, true));
                 stops.push(control(Control::Confirm, true));
@@ -1483,7 +1479,7 @@ pub fn render(
         // Drawn by [`super::clone_palette::render`], over the screen as the command palette is.
         Dialog::ClonePalette(_) => gpui::Empty.into_any_element(),
         Dialog::Plugin(d) => modal("plugin-confirm", 448., plugin_confirm::render(d, focus, cx), None, cx),
-        #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+        #[cfg(feature = "canary")]
         Dialog::PluginButton(d) => modal("plugin-button", 448., plugin_button::render(d, focus, cx), None, cx),
         // Drawn by `plugins_grid`, which knows how its plugin stands.
         Dialog::PluginDetail(_) => div().into_any_element(),
@@ -4509,7 +4505,7 @@ impl Root {
             // Answered in `plugins`, which waits for every plugin's command.
             Dialog::Plugin(_) | Dialog::PluginDetail(_) => return,
             // Answered in `plugin_view`, as the view's other events.
-            #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+            #[cfg(feature = "canary")]
             Dialog::PluginButton(_) => return,
             #[cfg(feature = "canary")]
             Dialog::Schedule(d) => match d.answered(request_id, result) {

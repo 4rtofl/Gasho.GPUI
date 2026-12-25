@@ -357,7 +357,7 @@ fn what_is_written_in_a_plugin_s_view_is_seen_but_not_what_it_came_with() {
         redraw(&root, cx);
     };
     let write = |cx: &mut VisualTestContext, key: &str, text: &str| {
-        let field = root.read_with(cx, |root, _| root.view_input_for_test(key));
+        let field = root.read_with(cx, |root, cx| root.view_input_for_test(key, cx));
         field.update(cx, |field, cx| field.set_text(text, cx));
         redraw(&root, cx);
     };
