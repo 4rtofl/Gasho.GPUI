@@ -635,7 +635,6 @@ pub(in crate::ui) fn cards(page: &Page, cx: &Context<Root>) -> Vec<Div> {
 
 /// The rows of a card, with a line between them.
 fn rows(rows: impl IntoIterator<Item = Div>) -> Div {
-    // It does not cut what goes past its corners: the lists of the fields in it open over the rows.
     div()
         .flex()
         .flex_col()

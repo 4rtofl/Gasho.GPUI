@@ -15,7 +15,7 @@ use crate::model::MODELS;
 use crate::plugin::compare_versions;
 use crate::state::{CLAUDE, MachineInfo, OTHER_AGENTS, agent_name};
 
-/// The effort level the orchestrator picks by the weight of the work: that of a role with none set.
+/// The effort level left to the orchestrator ([`Recommended`]): that of a role with none set.
 pub const RECOMMENDED: &str = "recommended";
 
 /// The effort levels a role or a candidate can be kept to, lowest first.
