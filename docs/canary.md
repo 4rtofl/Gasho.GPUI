@@ -58,6 +58,7 @@ trial の機能（gasho-hub の Beta の機能だったもの）は、Gasho Cana
 | tab-question-bubble | Canary だけのモジュール（`ui/question_bubble.rs`・`question_bubbles.rs`） | 質問を待つセッションのタブの下の「✋質問」 |
 | add-repo | Canary だけのモジュール（`ui/sidebar/add_repo.rs`） | サイドバーの「リポジトリを追加」のボタンとパネル（登録・clone・読めないリポジトリの登録の解除）と、worktree の行のメニューの「登録を外す…」。「リポジトリの登録」のダイアログは開かない |
 | week-pace | Canary だけのモジュール（`ui/week_pace.rs`） | セッションのフッターの詳しい表示の、週の上限の棒の縦線（今が週のどこか）と「現在：7日中3日目」 |
+| theme-setting | Canary だけのモジュール（`ui/settings/themes.rs`・`ui/theme/builtin.rs`） | 設定の「表示」の「テーマ」（Gasho（標準）・ayu Dark・VS Code Dark 2026）。テーマのプラグインの値は画面の色に当てない |
 | sidebar-tiles | Canary だけのモジュール（`ui/sidebar/tiles.rs`・`ui/settings/item_look.rs`） | サイドバーの上の項目を、アイコンだけのタイルで出す設定（設定 › サイドバーの「サイドバーの項目の表示」）と、そのタイル |
 | g2rusl | Canary だけのモジュール（`ui/g2rusl.rs`・`reply_visual/cards.rs`）と `asks_for_g2rusl`・crate `g2rusl`・`cpal` | 返答の札（`[g2:…]`）の場所に描く、動かせるカード（`session.launch` の `g2rusl`。`canLaunchG2rusl` を言う gasho-daemon にだけ送る）。Gasho では札の行のまま。カードの音は `ui/sound_output.rs` が鳴らす。macOS と Windows は crate `cpal` で、Linux は鳴らすときに `libasound.so.2` を読み込んで鳴らす（無くても、アプリは起動する）。ページの中（wasm32）では鳴らさず、機器が無いときと同じ文を出す |
 | g2rusl（回答を簡略化） | Canary だけのモジュール（`ui/simplify.rs`） | 入力欄のツールの一覧の「回答を簡略化」（`session.input` の `simplify`。`operations` に `simplify` のあるエージェントのセッションにだけ出す） |
@@ -76,7 +77,7 @@ trial の機能（gasho-hub の Beta の機能だったもの）は、Gasho Cana
 | github-ref-cards | 定数 `GITHUB_REF_CARDS` | 返答の Issue・PR の番号のリンクと、ポインターを置くと出るカード |
 | session-stopped-reaction | `stopped_trigger`・`stopped_conditions`・`stopped_event`・定数 `STOPPED_FOLDER` | セッションが質問で止まったとき・ターンを終えたときに動く Reaction の、きっかけ・条件・フォルダー・起動の記録の文。Gasho では「この版の Gasho では読めないきっかけ」になる |
 | cvp-model-label | 定数 `CVP_MODEL_LABEL` | Cyber Verification Program のセッションのモデル名の後ろの「CVP」と、アカウントの一覧の「CVP が有効」 |
-| wasm-plugins | Canary だけのモジュール（`app_part`・`plugin_tree`・`plugin_views`・`ui/plugin_view.rs`・`ui/plugin_tree_view.rs`・`ui/dialogs/plugin_button.rs`。依存の gasho-wasm-host（wasmtime）も feature `canary` だけで入る） | plugin API 2 のプラグインの view（回答の文字を選んだときの吹き出し）と、アプリで動かす app の部分（wasmtime）。ページで動く Gasho Canary（[web-host.md](web-host.md)）には、wasmtime が無いので入れない |
+| wasm-plugins | Canary だけのモジュール（`plugin_tree`・`plugin_views`・`ui/plugin_view.rs` と `ui/plugin_view/`・`ui/plugin_tree_view.rs`・`ui/dialogs/plugin_button.rs`、app の部分の `app_part`・`ui/plugin_view/app.rs`。依存の gasho-wasm-host（wasmtime）も feature `canary` だけで入る） | plugin API 2 のプラグインの view（回答の文字を選んだときの吹き出し）と、アプリで動かす app の部分（wasmtime）。ページで動く Gasho Canary（[web-host.md](web-host.md)）には wasmtime が無いので、app の部分だけを入れず、view は daemon の部分か hub の部分の木で描く |
 
 gasho-daemon は、どちらのアプリにも同じ `can*` を送ります。Gasho が出さないものは、Gasho の側で出しません（Qwen Code は、gasho-daemon が見つければいつも知らせるので、Gasho は一覧から外します）。
 

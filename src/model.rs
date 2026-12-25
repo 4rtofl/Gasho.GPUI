@@ -46,9 +46,29 @@ pub fn current(models: &[ModelOption], label: Option<&str>) -> Option<Current> {
     })
 }
 
-/// Whether picking `id` switches the session's model: always but to the model it already uses.
+/// Whether picking `id` switches the session's model: always but to the model it already uses, that which its default
+/// stands for among them ("Sonnet 5.5 (default)" uses Sonnet 5.5).
 pub fn switches(models: &[ModelOption], label: Option<&str>, id: &str) -> bool {
     current(models, label) != Some(Current::Model(id.into()))
+        && own_default(label).and_then(|name| named(models, name)) != Some(id)
+}
+
+/// The model that the default stands for, by the session's own name for it while it uses it: "Sonnet 5.5" of
+/// "Sonnet 5.5 (default)".
+fn own_default(label: Option<&str>) -> Option<&str> {
+    label
+        .filter(|l| l.to_lowercase().contains("(default)"))
+        .map(without_default)
+        .filter(|name| !name.is_empty())
+}
+
+/// The id of the model of `models` with the name `name`, but for the default.
+fn named<'a>(models: &'a [ModelOption], name: &str) -> Option<&'a str> {
+    let name = name.trim().to_lowercase();
+    models
+        .iter()
+        .find(|m| m.id != "default" && m.name.trim().to_lowercase() == name)
+        .map(|m| m.id.as_str())
 }
 
 /// Whether gasho-daemon switches or carries `feature` with an input. One older than 0.6.0 does not tell (no
@@ -79,7 +99,7 @@ pub fn fast_works(models: &[ModelOption], id: &str, label: Option<&str>) -> bool
     !(name.contains("sonnet") || name.contains("haiku"))
 }
 
-/// The models of Claude Code's /model picker, with what each is for (gasho-web's `MODELS`,
+/// The models of Claude Code's /model picker, with what each is for, which the settings say (gasho-web's `MODELS`,
 /// `components/session-controls.tsx`). The working server names them with their versions ("Opus 5.5").
 pub const MODELS: [(&str, &str, &str); 5] = [
     ("default", "既定", "Claude Code の既定（おすすめ）のモデル"),
@@ -92,88 +112,133 @@ pub const MODELS: [(&str, &str, &str); 5] = [
 /// The first of [`claude_choices`] when the session's model is none of them: picking it switches nothing.
 pub const KEEP: &str = "keep";
 
-/// What the first of a list says of the session's model when the list does not have it.
-const NOW: &str = "このセッションがいま使っているモデル";
-
 /// A model to pick in a list that always has one picked (gasho-web's `PromptModel`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Choice {
     pub id: String,
     pub name: String,
-    pub description: Option<String>,
-    /// The session uses it now: it is marked so (いま).
+    /// Said under its name: that the model of an API connection cannot be switched.
+    pub note: Option<String>,
+    /// The session uses it now, by itself or by the default that stands for it: picking it switches nothing.
     pub now: bool,
+    /// The default stands for it: it has the badge 「既定」, and the default has no row of its own.
+    pub default: bool,
+}
+
+impl Choice {
+    /// The first of a list that does not have the session's model.
+    fn keep(id: &str, name: &str) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            note: None,
+            now: true,
+            default: false,
+        }
+    }
+}
+
+/// The default's row where the model it stands for is not known or has no row: by its name where it is.
+fn default_name(stands_for: Option<&str>) -> String {
+    stands_for.map_or_else(|| "既定".to_owned(), |name| format!("既定（{name}）"))
 }
 
 /// Claude Code's models where one is always picked (gasho-web's `claudeModelOptions`): those the working server read
-/// from /model (all of [`MODELS`] while it has none), never its default, and Fable only where it can be picked. What
-/// the session uses comes first as [`KEEP`] when it is not one of them (its default among them, named by the model it
-/// stands for), and the one `picked` is always among them.
+/// from /model (all of [`MODELS`] while it has none), never its default, and Fable only where it can be picked. The
+/// model the default stands for is marked as on the session screen ([`session_choices`]). What the session uses comes
+/// first as [`KEEP`] when it is not one of them (its default among them where its model is not, named by that), and the
+/// one `picked` is always among them.
 pub fn claude_choices(
     models: &[ModelOption],
+    models_at: Option<f64>,
+    now: f64,
     current: Option<&Current>,
     label: Option<&str>,
     can_pick_fable: bool,
     picked: Option<&str>,
 ) -> Vec<Choice> {
-    let named = |id: &str| {
+    let listed = |id: &str| {
+        let known = models.is_empty() || models.iter().any(|m| m.id == id);
+        (can_pick_fable || id != "fable") && (known || picked == Some(id))
+    };
+    let (mut choices, _) = picker_choices(models, models_at, now, current, label, listed);
+    if !choices.iter().any(|c| c.now) {
+        choices.insert(0, Choice::keep(KEEP, kept_name(label)));
+    }
+    choices
+}
+
+/// The name of a chat's model that its list does not have.
+fn kept_name(label: Option<&str>) -> &str {
+    label
+        .map(without_default)
+        .filter(|name| !name.is_empty())
+        .unwrap_or("いまのモデル")
+}
+
+/// The /model picker's models that are `listed`, but for the default, with the names the working server read ("Opus
+/// 5.5"), and the name of the model the default stands for: the session's own for it where it uses it, the surest, else
+/// the picker's while it was read less than a day before `now`. The one of that name is marked, and is the session's
+/// while the session uses its default.
+fn picker_choices<'a>(
+    models: &'a [ModelOption],
+    models_at: Option<f64>,
+    now: f64,
+    current: Option<&Current>,
+    label: Option<&'a str>,
+    listed: impl Fn(&str) -> bool,
+) -> (Vec<Choice>, Option<&'a str>) {
+    let read = |id: &str| {
         models
             .iter()
             .find(|m| m.id == id)
             .map(|m| m.name.as_str())
             .filter(|name| !name.is_empty())
     };
-    let listed = |id: &str| models.is_empty() || models.iter().any(|m| m.id == id) || picked == Some(id);
-    let mut choices: Vec<Choice> = MODELS
+    let fresh = models_at.is_some_and(|at| now - at < DEFAULT_NAME_MAX_AGE_MS);
+    let stands_for = own_default(label).or_else(|| read("default").filter(|_| fresh));
+    let default = stands_for.and_then(|name| named(models, name));
+    let choices = MODELS
         .iter()
-        .filter(|(id, ..)| *id != "default" && (can_pick_fable || *id != "fable") && listed(id))
-        .map(|&(id, name, description)| Choice {
-            id: id.into(),
-            name: named(id).unwrap_or(name).into(),
-            description: Some(description.into()),
-            now: current == Some(&Current::Model(id.into())),
-        })
+        .filter(|(id, ..)| *id != "default" && listed(id))
+        .map(|&(id, name, _)| choice(id, read(id).unwrap_or(name), current, default))
         .collect();
-    if !choices.iter().any(|c| c.now) {
-        let name = label.map(without_default).filter(|name| !name.is_empty());
-        choices.insert(
-            0,
-            Choice {
-                id: KEEP.into(),
-                name: name.unwrap_or("いまのモデル").into(),
-                description: Some(NOW.into()),
-                now: true,
-            },
-        );
+    (choices, stands_for)
+}
+
+/// The row of the model `id`, where the session uses `current` and the default stands for the model `default`.
+fn choice(id: &str, name: &str, current: Option<&Current>, default: Option<&str>) -> Choice {
+    let is_default = default == Some(id);
+    let uses = |id: &str| current == Some(&Current::Model(id.into()));
+    Choice {
+        id: id.into(),
+        name: name.into(),
+        note: None,
+        now: uses(id) || is_default && uses("default"),
+        default: is_default,
     }
-    choices
 }
 
 /// The only model of a session of an API connection ([`AgentAccount::api`](crate::state::AgentAccount::api)): its own,
 /// which Claude Code's models cannot replace. Picking it switches nothing (gasho-web's `apiModelOptions`).
 pub fn api_choices(model: &str) -> Vec<Choice> {
     vec![Choice {
-        id: KEEP.into(),
-        name: model.into(),
-        description: Some("API 接続のモデル（切り替えられません）".into()),
-        now: true,
+        note: Some("API 接続のモデル（切り替えられません）".into()),
+        ..Choice::keep(KEEP, model)
     }]
 }
 
-/// How long after the working server read the picker the name of the model that the default stands for is shown
-/// ("既定（Sonnet 5.5）"): the default can move to another model, the other names hardly change (gasho-web's
-/// `DEFAULT_NAME_MAX_AGE_MS`).
+/// How long after the working server read the picker the name of the model that the default stands for is taken to hold:
+/// the default can move to another model, the other names hardly change (gasho-web's `DEFAULT_NAME_MAX_AGE_MS`).
 const DEFAULT_NAME_MAX_AGE_MS: f64 = 24. * 3_600_000.;
-/// After an hour, the default's row says when its name was read (`DEFAULT_NAME_AGE_NOTE_MS`).
-const DEFAULT_NAME_AGE_NOTE_MS: f64 = 3_600_000.;
 
 /// The model list of the session screen's message box (gasho-web's `modelOptions`, `views/session.tsx`): the picker's
-/// models in its order, with the names the working server read ("既定（Sonnet 5.5）", "Opus 5.5") and what each is
-/// for, Fable only where it can be picked. While it has read none, all five. The session's model and the `picked` one
-/// are always among them, marked いま where it is the session's; a model the picker does not list comes first.
+/// models in its order, with the names the working server read ("Opus 5.5"), Fable only where it can be picked. While
+/// it has read none, all of them. The session's model and the `picked` one are always among them; a model the picker
+/// does not list comes first.
 ///
-/// The default is named by the session's own name for it ("Sonnet 5.5 (default)") where it uses it, the surest; else
-/// by the picker's while it was read less than a day before `now` (saying when after an hour), else "既定".
+/// The model the default stands for is marked ([`Choice::default`]); while that is not known ([`picker_choices`]) or
+/// has no row, the default has its own ("既定", "既定（Haiku 4.5）"), before the others.
 pub fn session_choices(
     models: &[ModelOption],
     models_at: Option<f64>,
@@ -183,61 +248,19 @@ pub fn session_choices(
     can_pick_fable: bool,
     picked: Option<&str>,
 ) -> Vec<Choice> {
-    let named = |id: &str| {
-        models
-            .iter()
-            .find(|m| m.id == id)
-            .map(|m| m.name.as_str())
-            .filter(|name| !name.is_empty())
-    };
     let is_current = |id: &str| current == Some(&Current::Model(id.into()));
-    let listed =
-        |id: &str| models.is_empty() || models.iter().any(|m| m.id == id) || is_current(id) || picked == Some(id);
-    let own_default = label
-        .filter(|_| is_current("default"))
-        .map(without_default)
-        .filter(|name| !name.is_empty());
-    let fresh = models_at.filter(|at| now - at < DEFAULT_NAME_MAX_AGE_MS);
-    let mut choices: Vec<Choice> = MODELS
-        .iter()
-        .filter(|(id, ..)| (can_pick_fable || *id != "fable") && listed(id))
-        .map(|&(id, name, description)| {
-            let read = named(id);
-            let mut shown = read.unwrap_or(name).to_owned();
-            let mut description = description.to_owned();
-            if id == "default" {
-                let fresh_name = read.zip(fresh);
-                shown = match (own_default, fresh_name) {
-                    (Some(own), _) => format!("既定（{own}）"),
-                    (None, Some((read, _))) => format!("既定（{read}）"),
-                    (None, None) => name.to_owned(),
-                };
-                if let (None, Some((_, at))) = (own_default, fresh_name)
-                    && now - at > DEFAULT_NAME_AGE_NOTE_MS
-                {
-                    description = format!("{description}（{}に確認）", crate::usage::relative_time(at, now));
-                }
-            }
-            Choice {
-                id: id.into(),
-                name: shown,
-                description: Some(description),
-                now: is_current(id),
-            }
-        })
-        .collect();
+    let listed = |id: &str| {
+        let known = models.is_empty() || models.iter().any(|m| m.id == id);
+        (can_pick_fable || id != "fable") && (known || is_current(id) || picked == Some(id))
+    };
+    let (mut choices, stands_for) = picker_choices(models, models_at, now, current, label, listed);
+    if !choices.iter().any(|c| c.default) && listed("default") {
+        choices.insert(0, choice("default", &default_name(stands_for), current, None));
+    }
     if current == Some(&Current::Keep)
         && let Some(label) = label.map(str::trim).filter(|l| !l.is_empty())
     {
-        choices.insert(
-            0,
-            Choice {
-                id: KEEP.into(),
-                name: label.into(),
-                description: Some(NOW.into()),
-                now: true,
-            },
-        );
+        choices.insert(0, Choice::keep(KEEP, label));
     }
     choices
 }
@@ -306,18 +329,26 @@ pub struct Listed {
     pub more: Vec<Choice>,
 }
 
-/// The name of the model the default runs on, by Claude Code's own name for another model on it ("Opus 5.5").
-fn default_runs_on(catalog: &[CatalogModel]) -> Option<&str> {
+/// The model of the catalog that the default runs on: the one the session names while it uses its default (none where
+/// the catalog does not have it), else another that Claude Code says runs on the same (`resolvedModel`).
+fn default_runs_on<'a>(catalog: &'a [CatalogModel], label: Option<&str>) -> Option<&'a CatalogModel> {
+    let mut others = catalog.iter().filter(|m| m.value != "default");
+    if let Some(name) = own_default(label) {
+        let name = name.to_lowercase();
+        return others.find(|m| m.display_name.trim().to_lowercase() == name);
+    }
     let default = catalog.iter().find(|m| m.value == "default")?;
     let resolved = default.resolved_model.as_deref()?;
-    catalog
-        .iter()
-        .find(|m| m.value != "default" && m.resolved_model.as_deref() == Some(resolved))
-        .map(|m| m.display_name.as_str())
-        .filter(|name| !name.is_empty())
+    others.find(|m| m.resolved_model.as_deref() == Some(resolved))
 }
 
-/// What a model of Claude Code's list is for (gasho-web's `catalogDescription`): in Gasho's Japanese where it is one of
+/// The id of the catalog's model that the default stands for, for a session whose model Claude Code calls `label`: the
+/// one marked in its list ([`catalog_choices`]).
+pub fn catalog_default<'a>(catalog: &'a [CatalogModel], label: Option<&str>) -> Option<&'a str> {
+    default_runs_on(catalog, label).map(|m| m.value.as_str())
+}
+
+/// What a model of Claude Code's list is for, as the settings say it (gasho-web's `catalogDescription`): in Gasho's Japanese where it is one of
 /// /model's aliases ([`MODELS`]) or is told of in an alias's words (Opus 4.8 is "For complex work and everyday tasks", as
 /// Opus is); else as Claude Code tells it.
 pub fn catalog_description(m: &CatalogModel, catalog: &[CatalogModel]) -> Option<String> {
@@ -334,74 +365,44 @@ pub fn catalog_description(m: &CatalogModel, catalog: &[CatalogModel]) -> Option
         .map(str::to_owned)
 }
 
-/// The list of Claude Code's models where it read them ([`arrange`]), with Claude Code's names and what each is for; the
-/// default first among them where `default` (the session screen's, "既定（Opus 5.5）", named by the session's own name
-/// for it while it uses it), and not otherwise (a chat's). The session's model is marked いま, also among the other
-/// models; where the list does not have it, it comes first as [`KEEP`]: on the session screen when its name is known,
-/// in a chat whenever none is marked (as [`claude_choices`] and [`session_choices`] put it).
+/// The list of Claude Code's models where it read them ([`arrange`]), with Claude Code's names. The model the default
+/// runs on is marked ([`Choice::default`]), also among the other models, and is the session's while the session uses its
+/// default; where none of them is known to be that, the default has its own row first on the `session_screen` ("既定",
+/// or "既定（Opus 3）" by the session's own name for it), and none in a chat. Where the list does not have the session's
+/// model, it comes first as [`KEEP`]: on the session screen when its name is known, in a chat whenever none is the
+/// session's (as [`claude_choices`] and [`session_choices`] put it).
 pub fn catalog_choices(
     catalog: &[CatalogModel],
     current: Option<&Current>,
     label: Option<&str>,
-    default: bool,
+    session_screen: bool,
 ) -> Listed {
-    let is_current = |id: &str| current == Some(&Current::Model(id.into()));
-    let own_default = label
-        .filter(|_| is_current("default"))
-        .map(without_default)
-        .filter(|name| !name.is_empty());
-    let choice = |m: &CatalogModel| {
-        let name = if m.value == "default" {
-            match own_default.or_else(|| default_runs_on(catalog)) {
-                Some(on) => format!("既定（{on}）"),
-                None => "既定".to_owned(),
-            }
-        } else if m.display_name.is_empty() {
-            m.value.clone()
-        } else {
-            m.display_name.clone()
-        };
-        Choice {
-            id: m.value.clone(),
-            name,
-            description: catalog_description(m, catalog),
-            now: is_current(&m.value),
+    let default = catalog_default(catalog, label);
+    let row = |m: &CatalogModel| {
+        if m.value == "default" {
+            return choice(&m.value, &default_name(own_default(label)), current, None);
         }
+        let name = if m.display_name.is_empty() {
+            &m.value
+        } else {
+            &m.display_name
+        };
+        choice(&m.value, name, current, default)
     };
-    let shown = |m: &&CatalogModel| default || m.value != "default";
+    let shown = |m: &&CatalogModel| m.value != "default" || session_screen && default.is_none();
     let (top, more) = arrange(catalog);
     let mut listed = Listed {
-        top: top.into_iter().filter(shown).map(choice).collect(),
-        more: more.into_iter().filter(shown).map(choice).collect(),
+        top: top.into_iter().filter(shown).map(row).collect(),
+        more: more.into_iter().filter(shown).map(row).collect(),
     };
-    let marked = listed.top.iter().chain(&listed.more).any(|c| c.now);
-    let label = label.map(str::trim).filter(|l| !l.is_empty());
-    let keep = if default {
-        (current == Some(&Current::Keep))
-            .then_some(label)
-            .flatten()
-            .map(str::to_owned)
-    } else if !marked {
-        Some(
-            label
-                .map(without_default)
-                .filter(|name| !name.is_empty())
-                .unwrap_or("いまのモデル")
-                .to_owned(),
-        )
+    let keep = if session_screen {
+        (label.map(str::trim)).filter(|l| !l.is_empty() && current == Some(&Current::Keep))
     } else {
-        None
+        let marked = listed.top.iter().chain(&listed.more).any(|c| c.now);
+        (!marked).then(|| kept_name(label))
     };
     if let Some(name) = keep {
-        listed.top.insert(
-            0,
-            Choice {
-                id: KEEP.into(),
-                name,
-                description: Some(NOW.into()),
-                now: true,
-            },
-        );
+        listed.top.insert(0, Choice::keep(KEEP, name));
     }
     listed
 }
@@ -440,22 +441,15 @@ pub fn own_choices(models: &[AgentModel], current: Option<&str>) -> Vec<Choice> 
         .map(|m| Choice {
             id: m.id.clone(),
             name: m.name.clone(),
-            description: None,
+            note: None,
             now: current == Some(m.id.as_str()),
+            default: false,
         })
         .collect();
     if let Some(current) = current
         && !choices.iter().any(|c| c.now)
     {
-        choices.insert(
-            0,
-            Choice {
-                id: current.into(),
-                name: current.into(),
-                description: Some(NOW.into()),
-                now: true,
-            },
-        );
+        choices.insert(0, Choice::keep(current, current));
     }
     choices
 }
