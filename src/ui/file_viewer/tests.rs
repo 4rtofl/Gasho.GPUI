@@ -2042,6 +2042,44 @@ mod window {
             asked("zoomed");
         }
 
+        // Pages that fit in the box, too, once it is narrower than they are.
+        #[test]
+        fn what_is_in_the_middle_of_the_box_stays_there_as_the_window_is_made_narrower_or_wider() {
+            let hub = hub(&[("a.PDF", "%PDF")]);
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, &hub, || drawer("resized", 1, 0));
+            open(&root, cx);
+            for _ in 0..2 {
+                click(&root, cx, "file-viewer-zoom-in");
+            }
+            assert!(drawn(cx, "file-viewer-zoom 125%"));
+            let off = |cx: &mut VisualTestContext| {
+                let page = cx.debug_bounds("file-viewer-page 1").unwrap();
+                f32::from(page.center().x - cx.debug_bounds("file-viewer-pages").unwrap().center().x)
+            };
+            let resize = |cx: &mut VisualTestContext, width: f32| {
+                cx.simulate_resize(size(px(width), px(900.)));
+                redraw(&root, cx);
+            };
+            for width in [800., 900., 1400., 800.] {
+                resize(cx, width);
+                assert!(off(cx).abs() < 1., "{width}: {}", off(cx));
+            }
+            let pages = cx.debug_bounds("file-viewer-pages").unwrap();
+            assert!(pages.size.width < px(900.), "narrower than the page: {pages:?}");
+            scroll_by(
+                &root,
+                cx,
+                ScrollDelta::Pixels(point(px(-50.), px(0.))),
+                Modifiers::none(),
+            );
+            assert!((off(cx) + 50.).abs() < 1., "{}", off(cx));
+            resize(cx, 850.);
+            assert!((off(cx) + 50.).abs() < 1., "{}", off(cx));
+            close(&root, cx);
+            asked("resized");
+        }
+
         #[test]
         fn a_pdf_opened_by_a_key_is_zoomed_by_the_keys_alone() {
             let hub = hub(&[("a.PDF", "%PDF")]);
