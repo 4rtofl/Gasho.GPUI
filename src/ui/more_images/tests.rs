@@ -372,6 +372,44 @@ fn a_tiff_whose_tiles_would_take_the_app_down_is_not_given_to_gpui() {
     // gpui takes the last of a tag that is there twice, and all there are.
     assert!(!given(&[(322, 16), (322, u32::MAX)]) && given(&[(322, u32::MAX), (322, 16)]));
     assert!(!given(&[(322, 16); 300]));
+    // Also where the last, how high its tiles are, is told as bytes of any kind (7), which gpui takes for a number.
+    let tags = [tags_of(8, 8, 3), vec![(284, 2), (322, 16), (323, 16)]].concat();
+    let mut file = tiff_of(true, &[&tags], &[1; 192]);
+    let kind = file.len() - 4 - 12 + 2;
+    file[kind] = 7;
+    assert!(tiff::left_multiplied(&file).is_err());
+}
+
+/// Its parts are put together before it is known how much memory that takes.
+#[cfg(not(any(target_os = "macos", target_family = "wasm")))]
+#[test]
+fn an_avif_whose_parts_are_longer_than_it_is_said_not_to_be_read() {
+    let in_box = |name: &[u8], content: &[u8]| {
+        let size = (content.len() as u32 + 8).to_be_bytes();
+        [&size[..], name, content].concat()
+    };
+    // Of one item, whose parts are of these lengths; of 50 bytes and 8 for each.
+    let file = |parts: &[u32]| {
+        let mut places = vec![0, 0, 0, 0, 0x44, 0, 0, 1, 0, 1, 0, 0, 0, parts.len() as u8];
+        for part in parts {
+            places.extend([0; 4]);
+            places.extend(part.to_be_bytes());
+        }
+        let places = in_box(b"iloc", &places);
+        let meta = in_box(b"meta", &[&[0; 4][..], &places[..]].concat());
+        [in_box(b"ftyp", b"avif\0\0\0\0"), meta].concat()
+    };
+    assert_eq!(file(&[1, 1]).len(), 66);
+    assert!(!avif::overlong(&file(&[33, 33])) && avif::overlong(&file(&[33, 34])));
+    // 0 is as far as what it is in goes.
+    assert!(!avif::overlong(&file(&[0])) && avif::overlong(&file(&[1, 0])));
+    let Err(why) = avif::decode(&file(&[40, 40])) else {
+        panic!("it is read");
+    };
+    assert!(why.contains("longer than the file"), "{why}");
+    for picture in [PLAIN_AVIF, CLEAR_AVIF, TILES_AVIF, TILES_CLEAR_AVIF] {
+        assert!(!avif::overlong(picture));
+    }
 }
 
 /// A file named as another format than it is of.

@@ -3118,6 +3118,7 @@ mod tests {
             let mut file = json!({"path": path, "size": size, "mtime": 0, "writable": true});
             file[given] = match given {
                 "image" | "otherImage" => json!({"mime": "image/tiff", "data": ""}),
+                "text" => json!("version"),
                 _ => json!(true),
             };
             trial::no_panel_image(path, &serde_json::from_value(file).unwrap())
@@ -3128,6 +3129,7 @@ mod tests {
         }
         assert_eq!(why("c.tiff", 6 * 1024 * 1024, "tooLarge"), None);
         assert_eq!(why("c.tiff", 900, "otherImage"), None);
+        assert_eq!(why("c.tiff", 900, "text"), None);
         assert_eq!(why("b.ico", 900, "image"), None);
         assert_eq!(why("a.png", 900, "binary"), None);
         // One this OS (Linux) does not draw whatever gives it.
