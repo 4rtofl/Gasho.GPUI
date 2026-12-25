@@ -821,7 +821,7 @@ fn render_trust(cwd: &str, warnings: &[String], enabled: bool, drawn: &Drawn) ->
         .child(div().font_family(MONO).tw_text_xs().text_color(alpha(AMBER_100, 0xcc)).child(mono_text(cwd.to_owned())))
         .child(text(
             "信頼すると、Claude Code はこのフォルダーのファイルを読み書きし、コマンドを実行できるようになります。フォルダーの中の設定（.claude/settings.json の許可や hooks など）も使われます。自分で作ったものや、よく知っているリポジトリだけを信頼してください。信頼したことは Claude Code に保存され、次からは確かめません。",
-        ))
+        ).debug_selector(|| "confirm-says".into()))
         .when(!warnings.is_empty(), |b| {
             b.child(
                 div()

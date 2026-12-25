@@ -683,12 +683,20 @@ fn field(label: &'static str, hint: Option<&'static str>, input: impl IntoElemen
         .when_some(hint, |b, hint| {
             b.child(
                 div()
+                    .debug_selector(|| "account-add-key-says".into())
                     .text_size(px(11.))
                     .line_height(px(16.))
                     .text_color(alpha(MUTED_FG(), 0xcc))
                     .child(hint),
             )
         })
+}
+
+/// The field of the API's URL.
+pub(in crate::ui) fn api_url_field(cx: &mut Context<TextInput>) -> TextInput {
+    TextInput::new(false, "", "https://api.example.com/anthropic", cx)
+        .form()
+        .mono()
 }
 
 /// Whether 「登録する」 can be pressed: the name, the URL, the model and the key are written.

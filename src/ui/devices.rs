@@ -740,6 +740,7 @@ pub(super) fn render_revoke(d: &DeviceDialog, focus: &DialogFocus, cx: &Context<
             div()
                 .mt_2()
                 .tw_text_sm()
+                .debug_selector(|| "confirm-says".into())
                 .text_color(MUTED_FG())
                 .child(revoke_description(d)),
         )

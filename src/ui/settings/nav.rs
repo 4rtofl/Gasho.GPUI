@@ -797,6 +797,7 @@ fn none_found() -> Div {
 /// sections are kept in different places (gasho-web's `ScopeChip`).
 pub(super) fn scope_chip(scope: &'static str) -> Div {
     div()
+        .debug_selector(|| "settings-scope".into())
         .flex_none()
         .font_weight(FontWeight::NORMAL)
         .px(px(10.))

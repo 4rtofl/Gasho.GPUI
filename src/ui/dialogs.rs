@@ -1897,6 +1897,7 @@ fn render_worktree_names(
         )
         .child(
             div()
+                .debug_selector(|| "worktree-names-says".into())
                 .mt_2()
                 .tw_text_sm()
                 .text_color(MUTED_FG())
@@ -2036,6 +2037,7 @@ fn render_worktree_remove(
             div()
                 .mt_2()
                 .flex()
+                .debug_selector(|| "confirm-says".into())
                 .flex_col()
                 .gap(px(6.))
                 .tw_text_sm()

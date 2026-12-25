@@ -36,6 +36,8 @@ mod graph_panel;
 mod heatmap;
 mod home;
 pub mod icons;
+#[cfg(all(test, target_os = "linux"))]
+mod info_tip_tests;
 mod input;
 #[cfg(feature = "just-chat")]
 mod just_chat;
@@ -2664,11 +2666,7 @@ impl Root {
                     .form()
                     .max_len(gasho_gpui::api_account::MAX_NAME)
             }),
-            cx.new(|cx| {
-                TextInput::new(false, "", "https://api.example.com/anthropic", cx)
-                    .form()
-                    .mono()
-            }),
+            cx.new(dialogs::account_add::api_url_field),
             cx.new(|cx| {
                 TextInput::new(false, "", "qwen3-coder-480b", cx)
                     .form()
