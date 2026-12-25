@@ -452,6 +452,11 @@ fn script_of(c: char) -> Option<Script> {
     Some(buffer.script()).filter(|&of| of != script::UNKNOWN)
 }
 
+/// Whether nothing is to be drawn as `c`: a space, or what fills the place of a letter of Hangul or of Braille.
+fn is_blank(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '\u{115f}' | '\u{1160}' | '\u{2800}' | '\u{3164}' | '\u{ffa0}')
+}
+
 /// Sets text in a font.
 struct Setter<'a> {
     font: &'a FontRef<'a>,
@@ -548,10 +553,23 @@ impl Setter<'_> {
                 let next = starts.get(starts.partition_point(|&at| at <= cluster));
                 let of = &text[cluster..next.copied().unwrap_or(run.text.end)];
                 // What stands for the characters the font lacks can be drawn as anything, or nothing.
-                let (outline, advance) = if self.lacks(of, GlyphId::new(info.glyph_id)) {
-                    (None, position.x_advance.max(self.units / 2))
+                let mut outline = if self.lacks(of, GlyphId::new(info.glyph_id)) {
+                    None
                 } else {
-                    (Some(self.outline(info.glyph_id)?), position.x_advance)
+                    Some(self.outline(info.glyph_id)?)
+                };
+                // Some fonts have those they lack as glyphs of no shape. A space is one too, and so is a part of a sign that
+                // another part draws.
+                if outline.is_some_and(|at| self.outlines[at].is_empty())
+                    && position.x_advance > 0
+                    && of.chars().next().is_some_and(|c| !is_blank(c) && !self.has(c))
+                {
+                    outline = None;
+                }
+                let advance = if outline.is_some() {
+                    position.x_advance
+                } else {
+                    position.x_advance.max(self.units / 2)
                 };
                 glyphs.push(Glyph {
                     outline,
