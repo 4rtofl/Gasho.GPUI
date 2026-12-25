@@ -939,7 +939,7 @@ fn the_console_s_errors_are_counted_and_listed_and_go_in_the_message_box() {
     assert_eq!(cx.debug_bounds("browser-console"), None);
 }
 
-/// The boxes painted where `name` is.
+/// The boxes painted where `name` is: its ground and its border are each one of their own.
 fn painted_at(cx: &mut VisualTestContext, name: &'static str) -> Vec<PaintedBox> {
     let at = bounds(cx, name);
     let near = |a: Pixels, b: Pixels| (a - b).abs() <= px(1.);
@@ -1004,7 +1004,8 @@ fn the_comments_are_in_the_colors_of_the_theme_picked() {
         let bubble = painted_at(cx, "browser-bubble");
         let (ground, edge) = (painted(SURFACE()), painted(border()));
         assert!(
-            bubble.iter().any(|b| (b.ground, b.border) == (ground, edge)),
+            bubble.iter().any(|b| b.ground == ground)
+                && bubble.iter().any(|b| b.border == edge && b.sides == [true; 4]),
             "{theme:?}: the bubble: {bubble:?}"
         );
         // The bubble, then the picking.
@@ -1051,9 +1052,10 @@ fn the_console_is_in_the_colors_of_the_theme_picked() {
             "{theme:?}: how many: {count:?}"
         );
         let row = painted_at(cx, "browser-console-entry-0");
+        // The line over it is painted as a box in its color, masked to that side: the row has no round corners.
         let (ground, line) = (painted(alpha(DESTRUCTIVE(), 0x0f)), painted(alpha(border(), 0x66)));
         assert!(
-            row.iter().any(|b| (b.ground, b.border) == (ground, line)),
+            row.iter().any(|b| b.ground == ground) && row.iter().any(|b| b.ground == line),
             "{theme:?}: an error: {row:?}"
         );
         let written = [
