@@ -445,6 +445,20 @@ mod tests {
     }
 
     #[test]
+    fn the_pages_are_scrolled_no_further_than_they_go() {
+        let sheets = Sheets::new(vec![A4; 2]);
+        let layout = at(&sheets, 1.);
+        let end = layout.content().1 - layout.height;
+        let held = |x: f32, y: f32| {
+            let Spot { x, y } = layout.held(Spot { x, y });
+            [x, y]
+        };
+        assert_eq!(held(5., 300.), [0., 300.]);
+        assert_eq!(held(0., -40.), [0., 0.]);
+        assert_eq!(held(0., end + 40.), [0., end]);
+    }
+
+    #[test]
     fn what_is_under_the_pointer_stays_there_as_the_pages_are_zoomed() {
         let sheets = Sheets::new(vec![A4; 9]);
         let (before, after) = (at(&sheets, 1.), at(&sheets, 2.));

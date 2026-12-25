@@ -771,13 +771,19 @@ mod tests {
         assert_eq!(pane.said(0).as_deref(), Some("描いています…"));
 
         let scale = parts[0].scale;
+        // What was drawn of the second for another zoom is still there.
+        pane.drawn.clear();
+        let other = Part {
+            scale: scale * 2.,
+            ..parts[1]
+        };
+        draw(&mut pane, other);
         for (failure, why) in [
             (Failure::TimedOut, "30 秒たっても描き終わらないので、止めました。"),
             (Failure::Crashed, "描く処理が、途中で止まりました。"),
         ] {
             pane.failed = [0, 1].map(|page| (page, scale, why_not(&failure))).into();
             assert_eq!(pane.said(0), Some(format!("このページは表示できません。{why}")));
-            // What was drawn of it for another zoom is still there.
             assert_eq!(
                 pane.said(1),
                 Some(format!("このページは、この倍率では表示できません。{why}"))
@@ -800,6 +806,10 @@ mod tests {
         assert_eq!((white.y, white.y + white.height), (under.y as f32, 2988.));
         draw(&mut pane, under);
         assert!(pane.white(0).is_none() && pane.said(0).is_none());
+        // Nor of a part that could not be drawn, out of the box.
+        pane.failed.push((0, under.scale, "だめだった。"));
+        assert_eq!(pane.said(0), None);
+        pane.failed.clear();
         // What was drawn for another zoom shows it too.
         pane.scroll.set_offset(point(px(0.), px(0.)));
         pane.view.zoom = Zoom::At(1.);

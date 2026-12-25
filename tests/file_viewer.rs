@@ -291,9 +291,22 @@ fn a_pdf_that_does_not_open_is_told_why() {
 /// Each of `texts`, encoded by `encoding`, on a page of its own in a font of the characters `ordering` that is not in the
 /// PDF: how dark each pixel is.
 fn drawn_without_font(ordering: &str, encoding: &str, texts: [&str; 3]) -> [Vec<u8>; 3] {
+    drawn_as(ordering, encoding, "", texts)
+}
+
+/// The same, where the PDF tells which characters `texts` are: as many pairs of a code and a character as `characters`.
+fn drawn_as(ordering: &str, encoding: &str, characters: &str, texts: [&str; 3]) -> [Vec<u8>; 3] {
+    let count = characters.split_whitespace().count() / 2;
+    let characters = format!(
+        "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /Told def /CMapType 2 def\n\
+         1 begincodespacerange <0000> <FFFF> endcodespacerange\n\
+         {count} beginbfchar {characters} endbfchar endcmap end end"
+    );
+    let told = if count > 0 { "/ToUnicode 6 0 R" } else { "" };
     let font = [
         format!(
-            "<< /Type /Font /Subtype /Type0 /BaseFont /MS-Mincho /Encoding /{encoding} /DescendantFonts [4 0 R] >>"
+            "<< /Type /Font /Subtype /Type0 /BaseFont /MS-Mincho /Encoding /{encoding} {told} \
+             /DescendantFonts [4 0 R] >>"
         ),
         format!(
             "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /MS-Mincho /DW 1000 /FontDescriptor 5 0 R \
@@ -302,6 +315,7 @@ fn drawn_without_font(ordering: &str, encoding: &str, texts: [&str; 3]) -> [Vec<
         "<< /Type /FontDescriptor /FontName /MS-Mincho /Flags 4 /FontBBox [0 -137 1000 859] /ItalicAngle 0 \
          /Ascent 859 /Descent -137 /CapHeight 709 /StemV 80 >>"
             .to_owned(),
+        format!("<< /Length {} >>\nstream\n{characters}\nendstream", characters.len()),
     ];
     let pages = texts.map(|text| (50, 50, format!("BT /F1 40 Tf 5 10 Td <{text}> Tj ET")));
     let (mut drawer, _) = Drawer::open(&pdf_with(&font, &pages));
@@ -338,4 +352,17 @@ fn a_character_the_font_of_the_app_has_not_is_a_square() {
     let [first, second, square] = drawn_without_font("Korea1", "UniKS-UTF16-H", ["D55C", "AE00", "25A1"]);
     assert!(dark(&square) > 100, "{} dark pixels of 10000", dark(&square));
     assert!(first == square && second == square);
+    // But ≒, which Japanese is written with, is as ≈. Then □ and a space.
+    let [about, square, space] = drawn_without_font("Japan1", "90ms-RKSJ-H", ["81E0", "81A0", "8140"]);
+    assert!(dark(&about) > 100 && dark(&square) > 100 && dark(&space) == 0);
+    assert!(about != square);
+}
+
+#[test]
+fn a_mark_that_is_not_seen_is_no_square() {
+    // What tells that the text goes to the right, what joins two words, and 日.
+    let characters = "<0001> <200E> <0002> <2060> <0003> <65E5>";
+    let [mark, joiner, sun] = drawn_as("Identity", "Identity-H", characters, ["0001", "0002", "0003"]);
+    assert_eq!((dark(&mark), dark(&joiner)), (0, 0));
+    assert!(dark(&sun) > 300, "{} dark pixels of 10000", dark(&sun));
 }

@@ -958,7 +958,7 @@ mod window {
     mod pages {
         use std::path::PathBuf;
 
-        use gpui::{PinchEvent, Pixels, ScrollDelta, ScrollEvent, point};
+        use gpui::{Bounds, PinchEvent, Pixels, ScrollDelta, ScrollEvent, point};
 
         use super::*;
 
@@ -1075,6 +1075,18 @@ mod window {
             assert!(pages.size.width - page.size.width < px(40.), "as wide as the box");
             only(f32::from(page.size.width) / 800., asked("zoomed"));
 
+            // A wheel turned across, with Ctrl, zooms by nothing: they stay as wide as the box, also as it changes.
+            scroll_by(&root, cx, ScrollDelta::Lines(point(3., 0.)), Modifiers::control());
+            for width in [1100., 1400.] {
+                cx.simulate_resize(size(px(width), px(900.)));
+                redraw(&root, cx);
+                let page = cx.debug_bounds("file-viewer-page 1").unwrap();
+                let pages = cx.debug_bounds("file-viewer-pages").unwrap();
+                let beside = pages.size.width - page.size.width;
+                assert!(px(0.) < beside && beside < px(40.), "{width}: {beside:?}");
+            }
+            asked("zoomed");
+
             // A notch of a mouse's wheel.
             scroll_by(&root, cx, ScrollDelta::Lines(point(0., 3.)), Modifiers::control());
             let zoomed = cx.debug_bounds("file-viewer-page 1").unwrap();
@@ -1154,6 +1166,19 @@ mod window {
                 (pinched.size.width * 2. - page.size.width).abs() < px(1.),
                 "{pinched:?}"
             );
+            // One over what is over the Viewer is not the Viewer's.
+            cx.update(|window, cx| root.update(cx, |root, cx| root.toggle_palette(window, cx)));
+            settle(&root, cx);
+            assert!(drawn(cx, "palette-frame"));
+            cx.simulate_event(PinchEvent {
+                position: pages.center(),
+                delta: 0.5,
+                ..PinchEvent::default()
+            });
+            settle(&root, cx);
+            assert_eq!(cx.debug_bounds("file-viewer-page 1"), Some(pinched));
+            root.update(cx, |root, cx| root.close_palette(cx));
+            settle(&root, cx);
             close(&root, cx);
             asked("keys");
         }
@@ -1164,12 +1189,26 @@ mod window {
             let mut app = TestAppContext::single();
             let (root, cx) = window(&mut app, &hub, || drawer("wide", 1, 0));
             open(&root, cx);
-            assert!(!drawn(cx, "file-viewer-bar-room right"));
+            let pages = cx.debug_bounds("file-viewer-pages").unwrap();
+            let near = |a: Pixels, b: Pixels| (a - b).abs() < px(1.);
+            let painted = |cx: &mut VisualTestContext, at: Bounds<Pixels>| {
+                painted_boxes(cx).iter().any(|painted| {
+                    let painted = painted.bounds;
+                    near(painted.left(), at.left())
+                        && near(painted.top(), at.top())
+                        && near(painted.right(), at.right())
+                        && near(painted.bottom(), at.bottom())
+                })
+            };
+            // What the scrollbars are on, at the edges of the box.
+            let bar = px(6.);
+            let right = Bounds::new(point(pages.right() - bar, pages.top()), size(bar, pages.size.height));
+            let under = Bounds::new(point(pages.left(), pages.bottom() - bar), size(pages.size.width, bar));
+            assert!(!painted(cx, right) && !painted(cx, under));
             for _ in 0..5 {
                 click(&root, cx, "file-viewer-zoom-in");
             }
             assert!(drawn(cx, "file-viewer-zoom 200%"));
-            let pages = cx.debug_bounds("file-viewer-pages").unwrap();
             let before = cx.debug_bounds("file-viewer-page 1").unwrap();
             assert!(before.size.width > pages.size.width);
             // The paper does not come out of the round corners of what they are in.
@@ -1183,26 +1222,8 @@ mod window {
                 (moved.x + px(60.)).abs() < px(1.) && (moved.y + px(100.)).abs() < px(1.),
                 "{moved:?}"
             );
-            // At the edges of the box, wherever the pages are scrolled to.
-            let near = |a: Pixels, b: Pixels| (a - b).abs() < px(1.);
-            let right = cx.debug_bounds("file-viewer-bar-room right").unwrap();
-            assert!(
-                near(right.right(), pages.right()) && near(right.size.width, px(6.)),
-                "{right:?}"
-            );
-            assert!(
-                near(right.top(), pages.top()) && near(right.bottom(), pages.bottom()),
-                "{right:?}"
-            );
-            let under = cx.debug_bounds("file-viewer-bar-room under").unwrap();
-            assert!(
-                near(under.bottom(), pages.bottom()) && near(under.size.height, px(6.)),
-                "{under:?}"
-            );
-            assert!(
-                near(under.left(), pages.left()) && near(under.right(), pages.right()),
-                "{under:?}"
-            );
+            // Wherever the pages are scrolled to.
+            assert!(painted(cx, right) && painted(cx, under));
             close(&root, cx);
             asked("wide");
         }
