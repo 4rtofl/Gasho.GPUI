@@ -7,7 +7,7 @@
 
 use std::borrow::Cow;
 
-use encoding_rs::Encoding;
+use encoding_rs::{Encoding, WINDOWS_1252};
 use quick_xml::Reader;
 use quick_xml::escape::{resolve_html5_entity, unescape_with};
 use quick_xml::events::{BytesRef, BytesStart, Event};
@@ -231,12 +231,16 @@ fn declared(bytes: &[u8]) -> Option<&'static Encoding> {
     Encoding::for_label(label.as_bytes()).filter(|encoding| encoding.is_ascii_compatible())
 }
 
-/// The name of an element as [`Element`] has it. Word's `o:p`, which it has at the end of each paragraph, is no `p`.
+/// The name of an element as [`Element`] has it. Word's `o:p`, which it has at the end of each paragraph, is no `p`, and
+/// its `st1:address`, which it has around one in a text, no `address`.
 fn named(name: QName) -> String {
-    match name.into_inner() {
-        "o:p" => "o:p".into(),
-        _ => name.local_name().into_inner().to_ascii_lowercase(),
-    }
+    let is_of_word = (name.prefix()).is_some_and(|prefix| matches!(prefix.into_inner(), "o" | "st1"));
+    let own = if is_of_word {
+        name.into_inner()
+    } else {
+        name.local_name().into_inner()
+    };
+    own.to_ascii_lowercase()
 }
 
 fn element(tag: &BytesStart, start: usize) -> Element {
@@ -262,14 +266,17 @@ fn element(tag: &BytesStart, start: usize) -> Element {
     }
 }
 
-/// Whether an element called `open` ends where one called `next` starts right in it: HTML lets a page leave the ends of
-/// these out.
-fn ends_at(open: &str, next: &str) -> bool {
-    match open {
-        "a" | "li" | "p" | "tr" => next == open,
-        "dd" | "dt" => matches!(next, "dd" | "dt"),
-        "head" => next == "body",
-        "td" | "th" => matches!(next, "td" | "th" | "tr"),
+/// Whether the element `open` ends where `next` starts right in it: HTML lets a page leave the ends of these out.
+fn ends_at(open: &Element, next: &Element) -> bool {
+    let is_link = |element: &Element| element.attribute("href").is_some();
+    let (is_in_link, name) = (is_link(open) && !is_link(next), next.name.as_str());
+    match open.name.as_str() {
+        // A place in a link is in it.
+        "a" => name == "a" && !is_in_link,
+        "li" | "p" | "tr" => name == open.name,
+        "dd" | "dt" => matches!(name, "dd" | "dt"),
+        "head" => name == "body",
+        "td" | "th" => matches!(name, "td" | "th" | "tr"),
         _ => false,
     }
 }
@@ -277,7 +284,11 @@ fn ends_at(open: &str, next: &str) -> bool {
 /// What `&…;` stands for; itself, when nothing is known by that name.
 fn resolved(letter: &BytesRef) -> String {
     if let Ok(Some(c)) = letter.resolve_char_ref() {
-        return c.into();
+        // No letters in Unicode: HTML takes their numbers for those of Windows.
+        return match c {
+            '\u{80}'..='\u{9f}' => WINDOWS_1252.decode_without_bom_handling(&[c as u8]).0.into_owned(),
+            _ => c.into(),
+        };
     }
     let name: &str = letter;
     match resolve_html5_entity(name) {
@@ -317,7 +328,7 @@ impl Tree<'_> {
     }
 
     fn open(&mut self, element: Element) {
-        while self.open.last().is_some_and(|open| ends_at(&open.name, &element.name)) {
+        while self.open.last().is_some_and(|open| ends_at(open, &element)) {
             self.close();
         }
         self.drawings += usize::from(element.name == "svg");

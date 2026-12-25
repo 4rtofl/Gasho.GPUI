@@ -277,13 +277,18 @@ impl Writer<'_> {
             if self.cut {
                 return;
             }
-            match node {
-                Node::Element(image) if image.name == "img" && self.stands_for_a_letter(image, element) => {
-                    self.anchors(image);
-                    self.text(alt(image), style);
-                }
-                node => self.node(node, style),
+            self.child(node, element, style);
+        }
+    }
+
+    /// `node`, which is in `element`.
+    fn child(&mut self, node: &Node, element: &Element, style: &Style) {
+        match node {
+            Node::Element(image) if image.name == "img" && self.stands_for_a_letter(image, element) => {
+                self.anchors(image);
+                self.text(alt(image), style);
             }
+            node => self.node(node, style),
         }
     }
 
@@ -324,8 +329,10 @@ impl Writer<'_> {
         if element.has_word("type", "pagebreak") || element.has_word("role", "doc-pagebreak") {
             return;
         }
-        // As KaTeX and MathJax write a formula: beside its MathML, which would be there twice, is what draws it.
-        if (element.has_word("class", "katex") || name == "mjx-container")
+        // As KaTeX, MathJax and MediaWiki write a formula: beside its MathML, which would be there twice, is what draws
+        // it.
+        let has_class = |class: &str| element.has_word("class", class);
+        if (has_class("katex") || has_class("mwe-math-element") || name == "mjx-container")
             && let Some(math) = element.find("math")
         {
             return self.element(math, style);
@@ -614,6 +621,7 @@ impl Writer<'_> {
             )
         };
         if !reading.chars().all(is_stress) {
+            self.line.space = None;
             self.text(&format!("（{reading}）"), style);
         }
         reading.clear();
@@ -657,28 +665,26 @@ impl Writer<'_> {
         }
     }
 
-    /// A text above or below the line ([`math::beside`]): in parts, where a link out of the book is in it.
+    /// A text above or below the line ([`math::beside`]): in parts, where a link out of the book is in it, or a picture.
     fn raised(&mut self, element: &Element, style: &Style, letter: fn(char) -> Option<char>, mark: char) {
-        let raised = math::beside(&element.text(), letter, mark).filter(|raised| !raised.is_empty());
-        let Some(raised) = raised else {
+        let raised = |text: &str| math::beside(text, letter, mark).filter(|raised| !raised.is_empty());
+        let Some(whole) = raised(&element.text()) else {
             return self.children(element, style);
         };
-        if element.all("a").iter().all(|link| link_of(link).is_none()) {
-            return self.text(&raised, style);
+        if !has_parts(element) {
+            return self.text(&whole, style);
         }
         for node in &element.children {
             match node {
-                Node::Text(text) => {
-                    let raised = math::beside(text, letter, mark);
-                    self.text(raised.as_deref().unwrap_or(text), style);
-                }
-                Node::Element(part) => match link_of(part) {
+                Node::Text(text) => self.text(raised(text).as_deref().unwrap_or(text), style),
+                Node::Element(part) if !is_picture(part) && raised(&part.text()).is_some() => match link_of(part) {
                     Some(link) => {
                         let style = style.with(|style| style.link = Some(link.into()));
                         self.raised(part, &style, letter, mark);
                     }
                     None => self.raised(part, style, letter, mark),
                 },
+                node => self.child(node, element, style),
             }
         }
     }
@@ -1040,6 +1046,15 @@ fn alt(image: &Element) -> &str {
 fn link_of(element: &Element) -> Option<String> {
     let href = element.attribute("href").filter(|_| element.name == "a");
     href.and_then(safe_href).filter(|link| opens(link))
+}
+
+/// Whether what is in `element` is more than its text: a link out of the book, or a picture.
+fn has_parts(element: &Element) -> bool {
+    (element.elements()).any(|part| is_picture(part) || link_of(part).is_some() || has_parts(part))
+}
+
+fn is_picture(element: &Element) -> bool {
+    matches!(element.name.as_str(), "img" | "object" | "svg")
 }
 
 /// Whether the link `element` is the number of a note, which the styles of many books raise.
