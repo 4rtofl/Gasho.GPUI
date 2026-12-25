@@ -19,7 +19,7 @@ use std::sync::{OnceLock, PoisonError, RwLock};
 use fluent_bundle::concurrent::FluentBundle;
 use fluent_bundle::{FluentArgs, FluentResource, FluentValue};
 
-use crate::dashboard::grouped;
+use crate::digits::grouped;
 
 /// A language the screens can be in.
 pub struct Language {

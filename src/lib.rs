@@ -23,6 +23,7 @@ pub mod cloneable;
 pub mod config;
 pub mod dashboard;
 pub mod devices_cards;
+pub mod digits;
 pub mod edition;
 pub mod emoji;
 pub mod file_text;

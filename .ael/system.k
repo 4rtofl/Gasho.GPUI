@@ -112,6 +112,8 @@ ael.Component("screen_state") {
         ael.Use(ref.component("pure_logic")) {purpose = "Markdown・gasho-ui のブロック・パレットの照合などの計算を使う。"}
         ael.Use(ref.component("platform")) {purpose = "時刻の UTC からのずれを使う。"}
         ael.Use(ref.component("just_chat_crate")) {purpose = "Just Chat のプラグインの型を読む。"}
+        ael.Use(ref.component("digits")) {purpose = "ホームのカードと PR のカードの数を、桁を区切って書く。"}
+        ael.Use(ref.component("texts")) {purpose = "src/trial/ が、選べる言語の並びを、言語の型で持つ。"}
     ]
     forbids = [
         ael.Forbid(ref.component("hub_client")) {per = [ref.decision("state_without_io")]}
@@ -193,6 +195,17 @@ impl.Bind(ref.component("pure_logic")) {
     ]
 }
 
+ael.Component("digits") {
+    title = "数の桁の区切り"
+    statement = "数を、3 桁ごとにコンマで区切って書く。"
+    description = "gasho-web の toLocaleString と同じ書き方。画面の文の訳（component.texts）と画面に出す状態（component.screen_state）の両方が使うので、アプリのほかの部分を使わない 1 つの部品にして、2 つが互いに依存しないようにする。"
+    parent = ref.component("pure_logic")
+}
+
+impl.Bind(ref.component("digits")) {
+    owns = [impl.glob("src/digits.rs")]
+}
+
 ael.Component("image_view") {
     title = "画像の拡大と移動"
     statement = "ファイルパネルの画像の置き場所・ホイールとドラッグでの拡大と移動・同じフォルダーの画像の行き来を求める。"
@@ -227,7 +240,7 @@ ael.Component("texts") {
     statement = "画面の文を、使っている言語の訳のファイルから引く。その言語の訳が無い文は、英語で返す。"
     description = "src/i18n.rs と、言語ごとの Fluent のファイル locales/<言語のタグ>/<画面>.ftl（4rtofl/Gasho.Epic#1286）。"
     parent = ref.component("library")
-    uses = [ael.Use(ref.component("screen_state")) {purpose = "数の桁の区切りを使う。"}]
+    uses = [ael.Use(ref.component("digits")) {purpose = "文に入れる数の桁を区切る。"}]
 }
 
 impl.Bind(ref.component("texts")) {
