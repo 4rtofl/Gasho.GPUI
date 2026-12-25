@@ -37,6 +37,23 @@ pub(super) fn draws_markdown(name: &str, files: &Files) -> bool {
     is_markdown(name) && !files.source
 }
 
+/// Scrolls `scroll` as `key` does a page in a browser: whether it is a key that does.
+pub(super) fn scroll_by(scroll: &ScrollHandle, key: &str) -> bool {
+    let (at, end) = (scroll.offset(), scroll.max_offset().y);
+    let page = scroll.bounds().size.height * PAGE;
+    let y = match key {
+        "up" => at.y + px(ARROW),
+        "down" => at.y - px(ARROW),
+        "pageup" => at.y + page,
+        "pagedown" => at.y - page,
+        "home" => px(0.),
+        "end" => -end,
+        _ => return false,
+    };
+    scroll.set_offset(point(at.x, y.clamp(-end, px(0.))));
+    true
+}
+
 pub(super) struct TextPane {
     shown: Shown,
     /// What is picked of the text, to be copied: of its lines, and of them wrapped, which can be other pieces of it.
@@ -94,23 +111,6 @@ impl TextPane {
             let pieces = self.pieces(wrap);
             self.picks[usize::from(wrap)].all(&pieces);
         }
-    }
-
-    /// Scrolls the text as `key` does a page in a browser: whether it is a key that does.
-    fn scroll_by(&self, key: &str) -> bool {
-        let (at, end) = (self.scroll.offset(), self.scroll.max_offset().y);
-        let page = self.scroll.bounds().size.height * PAGE;
-        let y = match key {
-            "up" => at.y + px(ARROW),
-            "down" => at.y - px(ARROW),
-            "pageup" => at.y + page,
-            "pagedown" => at.y - page,
-            "home" => px(0.),
-            "end" => -end,
-            _ => return false,
-        };
-        self.scroll.set_offset(point(at.x, y.clamp(-end, px(0.))));
-        true
     }
 
     /// Whether `at`, out of the text, is on the scrollbar beside it.
@@ -294,8 +294,9 @@ impl TextPane {
 }
 
 impl Root {
-    /// The keys that scroll a page in a browser scroll the text, and Ctrl+A (⌘A) picks all of it, whatever of the Viewer
-    /// has the focus: whether `keystroke` was one of them. Space presses the button it is on, and no link or code.
+    /// The keys that scroll a page in a browser scroll the text, or a font, and Ctrl+A (⌘A) picks all of the text, whatever
+    /// of the Viewer has the focus: whether `keystroke` was one of them. Space presses the button it is on, and no link
+    /// or code.
     pub(in crate::ui) fn viewed_text_key(
         &mut self,
         keystroke: &Keystroke,
@@ -308,18 +309,21 @@ impl Root {
         let on_button = (detail.viewer_stops.focused_id(window)).is_some_and(|id| !id.starts_with(MARKDOWN));
         let markdown = (detail.file_viewing.open.as_ref()).is_some_and(|v| draws_markdown(&v.name, &self.files));
         let wrap = self.files.wrap;
-        let Some(pane) = self.viewed_text() else {
+        let Some(scroll) = self.viewed_scroll(cx) else {
             return false;
         };
         let modifiers = keystroke.modifiers;
         let taken = match keystroke.key.as_str() {
             "a" if modifiers.secondary(cx) && !modifiers.alt && !modifiers.shift => {
+                let Some(pane) = self.viewed_text() else {
+                    return false;
+                };
                 pane.pick_all(markdown, wrap);
                 true
             }
             "space" if on_button || modifiers.control || modifiers.alt || modifiers.platform => false,
-            "space" => pane.scroll_by(if modifiers.shift { "pageup" } else { "pagedown" }),
-            key => !modifiers.modified() && pane.scroll_by(key),
+            "space" => scroll_by(&scroll, if modifiers.shift { "pageup" } else { "pagedown" }),
+            key => !modifiers.modified() && scroll_by(&scroll, key),
         };
         if taken {
             cx.notify();

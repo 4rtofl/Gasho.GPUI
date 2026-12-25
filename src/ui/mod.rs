@@ -7217,6 +7217,11 @@ impl Root {
             .chain(self.accounts.inputs().filter(move |_| unobscured))
             .chain(unobscured.then(|| self.panel_file_input()).flatten())
             .chain(
+                (self.palette.is_none() && !self.modal_open())
+                    .then(|| trial::file_field(self))
+                    .flatten(),
+            )
+            .chain(
                 (unobscured && self.plugins_open())
                     .then(|| self.plugins.inputs())
                     .into_iter()

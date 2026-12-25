@@ -4,8 +4,9 @@
 
 //! file-viewer in Gasho Canary on a computer: the Viewer of the files of any format (`ui/file_viewer.rs`).
 
-use gpui::{AnyElement, App, Context, Keystroke, Pixels, Size, Window};
+use gpui::{AnyElement, App, Context, Entity, Keystroke, Pixels, Size, Window};
 
+use super::super::input::TextInput;
 use super::super::{Detail, Root, file_viewer as viewer};
 use super::OpenFile;
 
@@ -25,6 +26,11 @@ pub(in crate::ui) fn viewing_file(detail: &Detail) -> bool {
 /// Whether the text of the file open in the Viewer has the keys, which the window then leaves to it.
 pub(in crate::ui) fn file_text_focused(detail: &Detail, window: &Window) -> bool {
     viewer::text_focused(detail, window)
+}
+
+/// The field of what the file open in the Viewer is shown as, as a font's is, which the window leaves the keys to.
+pub(in crate::ui) fn file_field(root: &Root) -> Option<&Entity<TextInput>> {
+    viewer::field(root)
 }
 
 /// The keys that scroll the text of the file open in the Viewer, and pick all of it: whether `keystroke` was one.

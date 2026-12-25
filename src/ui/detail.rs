@@ -5291,9 +5291,10 @@ pub(super) mod layer_tests {
         }
     }
 
-    /// The test platform's text system, which writes down each line it is asked to lay out: what the window draws.
+    /// The test platform's text system, which writes down each line it is asked to lay out: what the window draws. It
+    /// also counts the times it is given fonts.
     #[derive(Default)]
-    pub(in crate::ui) struct Written(std::sync::Mutex<Vec<String>>);
+    pub(in crate::ui) struct Written(std::sync::Mutex<Vec<String>>, std::sync::atomic::AtomicUsize);
 
     impl Written {
         /// Whether a line of `text` was drawn cut short, with 「…」 at its end.
@@ -5316,6 +5317,12 @@ pub(super) mod layer_tests {
             (self.0.lock().expect("not poisoned").iter()).any(|line| line.contains(part))
         }
 
+        /// How many times it was given fonts, which the test of the Viewer asks.
+        #[cfg(feature = "canary")]
+        pub(in crate::ui) fn fonts_added(&self) -> usize {
+            self.1.load(std::sync::atomic::Ordering::Relaxed)
+        }
+
         /// Forgets what was drawn so far.
         pub(in crate::ui) fn clear(&self) {
             self.0.lock().expect("not poisoned").clear();
@@ -5324,6 +5331,7 @@ pub(super) mod layer_tests {
 
     impl gpui::PlatformTextSystem for Written {
         fn add_fonts(&self, fonts: Vec<std::borrow::Cow<'static, [u8]>>) -> gpui::Result<()> {
+            self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             gpui::NoopTextSystem.add_fonts(fonts)
         }
 

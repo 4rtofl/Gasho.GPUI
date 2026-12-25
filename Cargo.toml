@@ -51,20 +51,26 @@ futures = { version = "0.3", optional = true }
 # cache of compiled components), from Gasho.Daemon's main at #1175's merge. Gasho Canary's alone (the trial feature
 # wasm-plugins): Gasho is built without wasmtime (docs/canary.md).
 gasho-wasm-host = { git = "https://github.com/4rtofl/Gasho.Daemon", rev = "c2bc7c0781adb3318ecfa786a1ec6cbf3d1aa3fc", optional = true }
+# The fonts Gasho Canary's Viewer shows (src/ui/file_viewer/font.rs), with `skrifa` and `unicode-bidi`
+# below: the versions gpui 0.3.0 already brings in Cargo.lock. `wuff` unpacks a woff2 into the font in it.
+harfrust = { version = "0.12", optional = true }
 notify-rust = { version = "4.19.0", default-features = false, features = ["z"] }
 # The WebSocket thread waits on its socket and on what is queued to send at once (src/ws/native.rs): the version gpui 0.3.0
 # already brings in Cargo.lock.
 polling = "3.12"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 sha2 = "0.11"
+skrifa = { version = "0.44", default-features = false, features = ["std"], optional = true }
 tar = { version = "0.4", default-features = false }
 # The runtime an app part's store runs on, a thread of its own each (src/app_part.rs): wasmtime-wasi's files, sockets
 # and timers need tokio's. The version and the features gasho-wasm-host already brings in Cargo.lock. Gasho Canary's
 # alone.
 tokio = { version = "1", default-features = false, features = ["net", "rt", "sync", "time"], optional = true }
 tungstenite = { version = "0.30", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
+unicode-bidi = { version = "0.3.18", optional = true }
 ureq = "3"
 webpki-roots = "1"
+wuff = { version = "0.2.10", default-features = false, features = ["brotli"], optional = true }
 # Only deflate: what the release's zips are written with (scripts/pack.ts, and macOS's ditto).
 zip = { version = "9.10", default-features = false, features = ["deflate-flate2"] }
 
@@ -126,7 +132,7 @@ default = ["just-chat"]
 just-chat = ["dep:gasho-gpui-just-chat"]
 # Gasho Canary (docs/canary.md): its own name, ids, icon and settings, and the trial features. Without it, Gasho.
 # wasm-plugins' app parts run with gasho-wasm-host (wasmtime), which Gasho is built without.
-canary = ["dep:gasho-wasm-host", "dep:futures", "dep:tokio"]
+canary = ["dep:gasho-wasm-host", "dep:futures", "dep:tokio", "dep:harfrust", "dep:skrifa", "dep:unicode-bidi", "dep:wuff"]
 
 [dependencies.gasho-gpui-just-chat]
 path = "plugins/just-chat"
