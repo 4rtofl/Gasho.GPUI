@@ -86,6 +86,10 @@ pub(super) struct Pictures {
     failed: u32,
     /// The one after the last given, decoded to tell it was the last.
     after: Option<Decoded>,
+    /// How much later they are shown than their samples tell, and when no more of them are. The decoder is told the times
+    /// of the samples: some take none before 0.
+    late: f64,
+    end: f64,
 }
 
 impl Pictures {
@@ -99,11 +103,19 @@ impl Pictures {
             ended: false,
             failed: 0,
             after: None,
+            late: 0.,
+            end: f64::INFINITY,
         }
+    }
+
+    /// The same, shown `late` seconds later than their samples tell, and none from `end` on.
+    pub(super) fn placed(self, late: f64, end: f64) -> Self {
+        Self { late, end, ..self }
     }
 
     /// The picture shown at `at`: the first one, before it.
     pub(super) fn at(&mut self, at: f64) -> Result<Option<Decoded>, String> {
+        let at = at.min(self.end - 2. * SAME) - self.late;
         self.samples.go_to(at)?;
         self.decoder.reset()?;
         self.ready.clear();
@@ -120,11 +132,12 @@ impl Pictures {
             }
             shown = Some(next);
         }
-        Ok(shown)
+        Ok(shown.map(|shown| self.told(shown)))
     }
 
     /// The next one: of those shown at `late` or before, the last.
     pub(super) fn next(&mut self, late: f64) -> Result<Option<Decoded>, String> {
+        let late = late - self.late;
         let Some(mut shown) = self.following()? else {
             return Ok(None);
         };
@@ -140,7 +153,15 @@ impl Pictures {
                 }
             }
         }
-        Ok(Some(shown))
+        Ok(Some(self.told(shown)))
+    }
+
+    /// `picture`, as it is in the video.
+    fn told(&self, picture: Decoded) -> Decoded {
+        Decoded {
+            at: (picture.at + self.late).max(0.),
+            ..picture
+        }
     }
 
     fn following(&mut self) -> Result<Option<Decoded>, String> {
@@ -153,7 +174,12 @@ impl Pictures {
     fn decoded(&mut self) -> Result<Option<Decoded>, String> {
         loop {
             if (self.ready.first()).is_some_and(|first| self.ended || first.at + SAME < self.settled) {
-                return Ok(Some(self.ready.remove(0)));
+                let first = self.ready.remove(0);
+                if first.at + self.late + SAME < self.end {
+                    return Ok(Some(first));
+                }
+                self.ended = true;
+                self.ready.clear();
             }
             if self.ended {
                 return Ok(None);

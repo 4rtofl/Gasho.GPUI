@@ -46,15 +46,23 @@ pub(super) fn open(file: &File) -> Result<Movie, String> {
     let (track, decoder) = shown.ok_or(why)?;
     let matrix = &track.trak(&mp4).tkhd.matrix;
     let turn = Turn::of([matrix.a, matrix.b, matrix.c, matrix.d]);
-    let pictures = Coded::of(track, file);
+    let mut pictures = Coded::of(track, &mp4, file);
     let sound = tracks(&mp4, *b"soun").next();
-    let length = sound.map_or(0., Coded::length).max(Coded::length(track));
-    let voice = sound.map(|sound| voice(sound, &mp4, Coded::of(sound, file), length));
+    let mut packets = sound.map(|sound| Coded::of(sound, &mp4, file));
+    // The fragments of a camera may tell their times from when it was turned on.
+    let start = (packets.iter()).fold(pictures.starts(), |start, packets| start.min(packets.starts()));
+    for coded in std::iter::once(&mut pictures).chain(&mut packets) {
+        coded.late -= start.max(0.);
+        coded.end -= start.max(0.);
+    }
+    let length = (packets.iter()).fold(pictures.ends(), |length, packets| length.max(packets.ends()));
+    let voice = (sound.zip(packets)).map(|(sound, packets)| voice(sound, &mp4, packets, length));
+    let (late, end) = (pictures.late, pictures.end);
     Ok(Movie {
         length,
         turn,
         voice,
-        pictures: Pictures::new(Box::new(pictures), decoder),
+        pictures: Pictures::new(Box::new(pictures), decoder).placed(late, end),
     })
 }
 
@@ -121,32 +129,57 @@ struct Coded {
     /// For each, when the first of those after it is shown, in the track's ticks.
     settled: Vec<i64>,
     next: usize,
+    /// How much later, in seconds, it is shown or heard in the video than its own times tell: earlier when negative.
+    late: f64,
+    /// When no more of it is, in the video.
+    end: f64,
 }
 
 impl Coded {
-    fn of(track: &Track, file: &File) -> Self {
-        let mut settled = vec![i64::MAX; track.samples.len()];
-        for i in (1..settled.len()).rev() {
-            settled[i - 1] = settled[i].min(track.samples[i].composition_timestamp);
+    fn of(track: &Track, mp4: &Mp4, file: &File) -> Self {
+        let mut samples = track.samples.clone();
+        for sample in &mut samples {
+            // `re_mp4` takes one of a fragment that is shown before it is decoded for one shown ages after.
+            if sample.composition_timestamp.saturating_sub(sample.decode_timestamp) > i64::from(i32::MAX) {
+                sample.composition_timestamp -= 1 << 32;
+            }
         }
-        Self {
+        let mut settled = vec![i64::MAX; samples.len()];
+        for i in (1..settled.len()).rev() {
+            settled[i - 1] = settled[i].min(samples[i].composition_timestamp);
+        }
+        let (late, end) = placed(track, mp4);
+        let mut coded = Self {
             file: file.clone(),
-            samples: track.samples.clone(),
+            samples,
             settled,
             next: 0,
+            late,
+            end,
+        };
+        if coded.starts().max(0.) + 2. * movie::SAME >= coded.end {
+            coded.end = f64::INFINITY;
         }
+        coded
     }
 
-    /// When the last of `track` ends, in seconds.
-    fn length(track: &Track) -> f64 {
-        (track.samples.iter())
+    /// When the first of it is shown or heard in the video, or would be.
+    fn starts(&self) -> f64 {
+        let first = (self.samples.iter())
+            .map(|sample| seconds(sample.composition_timestamp, sample))
+            .fold(f64::INFINITY, f64::min);
+        first + self.late
+    }
+
+    /// When the last of it ends in the video.
+    fn ends(&self) -> f64 {
+        let last = (self.samples.iter())
             .map(|sample| {
-                seconds(
-                    sample.composition_timestamp.saturating_add_unsigned(sample.duration),
-                    sample,
-                )
+                let end = sample.composition_timestamp.saturating_add_unsigned(sample.duration);
+                seconds(end, sample)
             })
-            .fold(0., f64::max)
+            .fold(0., f64::max);
+        (last + self.late).clamp(0., self.end)
     }
 
     /// The next, and its place among them.
@@ -157,12 +190,50 @@ impl Coded {
         Some((self.next - 1, data))
     }
 
-    /// The place of the last that is shown, or heard, at `at` or before and that `may` be the first decoded.
+    /// The place of the last that is at `at` of its own times or before and that `may` be the first decoded.
     fn last_until(&self, at: f64, may: impl Fn(&re_mp4::Sample) -> bool) -> usize {
         (self.samples.iter())
             .rposition(|sample| may(sample) && seconds(sample.composition_timestamp, sample) <= at + movie::SAME)
             .unwrap_or(0)
     }
+}
+
+/// How much later `track` is shown or heard in the video than its samples tell, and when it ends there, both in seconds,
+/// by its list of edits. Of a list that puts several parts of it together, only the first is followed, to its end.
+fn placed(track: &Track, mp4: &Mp4) -> (f64, f64) {
+    let trak = track.trak(mp4);
+    let tables = &trak.mdia.minf.stbl;
+    // `re_mp4` moves the samples of the tables for the first shown to be at 0, and the edits tell the times before that. The
+    // first is decoded at 0 before it is moved; it is also moved by as much as one is shown before it is decoded.
+    let moved = match track.samples.first() {
+        Some(first) if tables.stsz.sample_count > 0 => {
+            let before = (tables.ctts.iter().flat_map(|ctts| &ctts.entries))
+                .map(|entry| -i64::from(entry.sample_offset))
+                .fold(0, i64::max);
+            -first.decode_timestamp - before
+        }
+        _ => 0,
+    };
+    let tick = 1. / track.timescale.max(1) as f64;
+    let movie_tick = 1. / f64::from(mp4.moov.mvhd.timescale.max(1));
+    let list = trak.edts.as_ref().and_then(|edts| edts.elst.as_ref());
+    let edits = list.map_or(&[][..], |list| list.entries.as_slice());
+    // One that has nothing of the track, which comes later by as long.
+    let empty = |time: u64| time == u64::MAX || time == u64::from(u32::MAX);
+    let mut parts = edits.iter().filter(|edit| !empty(edit.media_time));
+    let late: f64 = (edits.iter().take_while(|edit| empty(edit.media_time)))
+        .map(|edit| edit.segment_duration as f64 * movie_tick)
+        .sum();
+    let Some(part) = parts.next() else {
+        return (late + moved.max(0) as f64 * tick, f64::INFINITY);
+    };
+    // One of a fragmented file tells no length.
+    let end = if part.segment_duration == 0 || parts.next().is_some() {
+        f64::INFINITY
+    } else {
+        late + part.segment_duration as f64 * movie_tick
+    };
+    (late + (moved as f64 - part.media_time as f64) * tick, end)
 }
 
 fn seconds(ticks: i64, sample: &re_mp4::Sample) -> f64 {
@@ -191,15 +262,13 @@ impl movie::Samples for Coded {
 
 impl Packets for Coded {
     fn go_to(&mut self, at: f64) {
-        self.next = self.last_until(at, |_| true);
+        self.next = self.last_until(at - self.late, |_| true);
     }
 
     fn next(&mut self) -> Option<Packet> {
         let (i, data) = self.read()?;
         let sample = &self.samples[i];
-        Some(Packet {
-            data,
-            at: seconds(sample.composition_timestamp, sample),
-        })
+        let at = seconds(sample.composition_timestamp, sample) + self.late;
+        (at < self.end).then_some(Packet { data, at })
     }
 }

@@ -35,7 +35,7 @@ pub(super) struct Packet {
 
 /// The coded packets of a sound, in their order.
 pub(super) trait Packets {
-    /// Goes to the one heard at `at`, or to one a little before.
+    /// Goes to the one heard at `at`, or to one a little before: to the first, before it.
     fn go_to(&mut self, at: f64);
     fn next(&mut self) -> Option<Packet>;
 }
@@ -112,7 +112,8 @@ impl Voice {
         let start = part.saturating_mul(SOUND_PART).min(self.frames);
         let end = (start + SOUND_PART).min(self.frames);
         if self.part != Some(part) {
-            (self.packets).go_to((start as f64 / f64::from(self.rate) - LEAD).max(0.));
+            // Before the start of the video too: a sound may have what is not heard there, for the first of it to need.
+            (self.packets).go_to(start as f64 / f64::from(self.rate) - LEAD);
             self.follows = None;
             self.past.clear();
             self.reset();
