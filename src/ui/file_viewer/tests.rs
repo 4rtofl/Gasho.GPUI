@@ -1170,10 +1170,11 @@ mod window {
         is_at(cx, "file-viewer-book-part 0 5", first - 60.);
 
         scrolled(&root, cx, 10_000_000.);
-        let last = top(cx, "file-viewer-book-part 0 1499");
+        assert!(drawn(cx, "file-viewer-book-part 0 1499"));
+        let near = top(cx, "file-viewer-book-part 0 1490");
         // Up again, among parts that were not drawn before.
         scrolled(&root, cx, -120.);
-        is_at(cx, "file-viewer-book-part 0 1499", last + 120.);
+        is_at(cx, "file-viewer-book-part 0 1490", near + 120.);
         scrolled(&root, cx, -10_000_000.);
         is_at(cx, "file-viewer-book-part 0 5", first);
     }
@@ -1204,6 +1205,28 @@ mod window {
         let copied: Vec<&str> = copied.split("\n\n").collect();
         let picked: Vec<String> = (1..=first + 3).map(|i| format!("段落 {i}")).collect();
         assert_eq!(copied, picked);
+    }
+
+    #[test]
+    fn a_pick_over_a_long_chapter_does_not_have_all_of_it_made_with_each_frame() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, long_book);
+        click(&root, cx, "file-viewer-book-part 0 1");
+        scrolled(&root, cx, 10_000_000.);
+        let to = cx.debug_bounds("file-viewer-book-part 0 1490").expect("it is in view");
+        cx.simulate_click(gpui::point(to.right() - px(1.), to.center().y), Modifiers::shift());
+        MADE.set(0);
+        redraw(&root, cx);
+        let made = MADE.get();
+        assert!((1..300).contains(&made), "{made} for three frames");
+        cx.simulate_keystrokes("ctrl-c");
+        let copied = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .expect("it is copied");
+        let copied: Vec<&str> = copied.split("\n\n").collect();
+        assert_eq!((copied.len(), copied[1], copied[1489]), (1490, "段落 2", "段落 1490"));
     }
 
     #[test]

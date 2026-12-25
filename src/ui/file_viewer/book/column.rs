@@ -618,6 +618,46 @@ mod tests {
         assert_ne!(heights.total(&fit(500.)), heights.total(&fit(300.)));
     }
 
+    // A picture is lower without the room of the bar: a chapter that fits only then would have its bar come and go.
+    #[test]
+    fn a_picture_is_told_as_high_as_it_is_with_the_bar_and_without() {
+        let picture = Extent::Picture {
+            width: 1000.,
+            height: 1000.,
+        };
+        let mut heights = Heights::new(vec![picture; 3]);
+        let [with, without] = [fit(500. - THICKNESS), fit(500.)];
+        let high = |fit: &Fit| picture.height(fit);
+        for (laid, other) in [(without, with), (with, without), (without, with)] {
+            heights.place(laid, 0., HIGH, none, |_| high(&laid));
+            for fit in [laid, other] {
+                let told = heights.total(&fit);
+                assert!((told - 3. * f64::from(high(&fit))).abs() < 0.1, "{told} in {fit:?}");
+            }
+        }
+    }
+
+    // The bar's page would end where the way is found to be another length.
+    #[test]
+    fn a_page_up_to_the_first_part_is_as_long_as_it_was_told() {
+        for high in [12., 90.] {
+            let mut heights = heights();
+            heights.go_to(6);
+            let mut scrolled = 0.;
+            for _ in 0..4 {
+                scrolled = heights.place(fit(500.), scrolled, HIGH, none, |_| high).scrolled;
+            }
+            while scrolled > 5. {
+                scrolled -= 5.;
+                let placed = heights.place(fit(500.), scrolled, HIGH, none, |_| high);
+                assert!(
+                    (placed.scrolled - scrolled).abs() < 0.1,
+                    "{placed:?}, not at {scrolled}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn the_part_at_the_top_stays_there_in_another_width() {
         let mut heights = heights();
