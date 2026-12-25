@@ -331,7 +331,7 @@ impl Root {
             return;
         };
         viewer.pressed = true;
-        let (path, name) = (viewer.path.clone(), viewer.name.clone());
+        let (path, name) = (viewer.path.clone(), local::local_name(&viewer.name));
         self.save_file_as(path, name, cx);
     }
 

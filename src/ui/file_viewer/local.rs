@@ -15,6 +15,10 @@ use super::formats::extension;
 /// What the name of each folder a file is saved in begins with ([`new_folder`]).
 const FOLDER: &str = "gasho-opened-";
 
+/// The longest name a file is saved by. Linux and macOS take 255 bytes. Windows takes 260 characters for the whole path
+/// where it opens a file, of which the folder takes about 100.
+const LONGEST: usize = if cfg!(windows) { 150 } else { 250 };
+
 /// How long a file stays after it was last read, as far as the OS keeps that. No OS tells whether an app is done with a
 /// file, and a document stays open for days. On macOS and Linux, an app that has it open for longer goes on with it all
 /// the same; on Windows, most apps keep a file they have open from being taken away.
@@ -126,7 +130,7 @@ pub(super) fn is_program(name: &str) -> bool {
 }
 
 /// `name` as every OS can save it: Windows takes neither some characters nor a dot or a space at the end, which it drops
-/// (`a.exe.` is then `a.exe`), and has names of its own for its devices.
+/// (`a.exe.` is then `a.exe`), and has names of its own for its devices. A name too long for one is [`shortened`].
 pub(super) fn local_name(name: &str) -> String {
     let name: String = name
         .chars()
@@ -136,6 +140,7 @@ pub(super) fn local_name(name: &str) -> String {
             c => c,
         })
         .collect();
+    let name = shortened(name);
     let name = name.trim_end_matches(['.', ' ']);
     if name.is_empty() {
         return "file".into();
@@ -149,6 +154,30 @@ pub(super) fn local_name(name: &str) -> String {
             && ["com", "lpt"].iter().any(|d| stem[..3].eq_ignore_ascii_case(d))
             && stem.ends_with(|c: char| c.is_ascii_digit());
     if device { format!("_{name}") } else { name.to_owned() }
+}
+
+/// `name` cut to what every OS takes ([`LONGEST`]), before its extension, by which the app that opens it is found.
+fn shortened(name: String) -> String {
+    let size = |c: char| if cfg!(windows) { c.len_utf16() } else { c.len_utf8() };
+    let long = |text: &str| text.chars().map(size).sum::<usize>();
+    if long(&name) <= LONGEST {
+        return name;
+    }
+    // What follows the last dot of a sentence is no extension.
+    let extension = extension(&name)
+        .filter(|extension| long(extension) <= 32)
+        .map(|extension| format!(".{extension}"))
+        .unwrap_or_default();
+    let room = LONGEST - long(&extension);
+    let mut taken = 0;
+    let start: String = name
+        .chars()
+        .take_while(|&c| {
+            taken += size(c);
+            taken <= room
+        })
+        .collect();
+    start + &extension
 }
 
 /// Saves the file `name` by `save`, which is told where, for another app to open: where it is. Those saved before go
@@ -171,6 +200,13 @@ pub(super) fn keep_in<E: ToString>(
         let _ = std::fs::remove_dir_all(&folder);
         return Err(error.to_string());
     }
+    // By this it is told, once it goes, from what is put beside it or in its place. One it cannot be set on stays.
+    if let Some(mark) = mark(&folder) {
+        let _ = std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .and_then(|file| file.set_modified(mark));
+    }
     // What is changed in it would not go back to the working server: the app that opens it says it cannot save there.
     if let Ok(found) = std::fs::metadata(&file) {
         let mut permissions = found.permissions();
@@ -180,30 +216,55 @@ pub(super) fn keep_in<E: ToString>(
     Ok(file)
 }
 
-/// Takes away the folders in `temp` that [`new_folder`] made and whose file has not been used for [`UNUSED`] by `now`.
+/// Takes away the files saved in the folders in `temp` that [`new_folder`] made, once not used for [`UNUSED`] by `now`.
 /// One that cannot be taken away stays for the next time.
 pub(super) fn sweep(temp: &Path, now: SystemTime) {
     for entry in std::fs::read_dir(temp).into_iter().flatten().flatten() {
         // A link is not a folder here, wherever it goes.
-        let made_here =
-            entry.file_type().is_ok_and(|kind| kind.is_dir()) && entry.file_name().to_str().is_some_and(is_folder_name);
-        if !made_here {
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
             continue;
         }
-        let path = entry.path();
-        if last_used(&path).is_ok_and(|last| now.duration_since(last).is_ok_and(|since| since > UNUSED)) {
-            let _ = std::fs::remove_dir_all(path);
+        let folder = entry.path();
+        let Some(mark) = mark(&folder) else {
+            continue;
+        };
+        if last_used(&folder).is_ok_and(|last| now.duration_since(last).is_ok_and(|since| since > UNUSED)) {
+            take_away(&folder, mark);
         }
     }
 }
 
-/// Whether [`new_folder`] gives a folder the name `name`.
-fn is_folder_name(name: &str) -> bool {
-    let Some(numbers) = name.strip_prefix(FOLDER) else {
-        return false;
-    };
+/// Takes away the file saved in `folder`, which has the time `mark`, and the folder with it unless something else is in
+/// it: what an app unpacked there or the person saved there is theirs.
+fn take_away(folder: &Path, mark: SystemTime) {
+    let saved: Vec<PathBuf> = (std::fs::read_dir(folder).into_iter().flatten().flatten())
+        .filter(|entry| {
+            (entry.metadata()).is_ok_and(|found| found.is_file() && found.modified().is_ok_and(|at| at == mark))
+        })
+        .map(|entry| entry.path())
+        .collect();
+    // A copy of it can have its time too, and neither is told from the other.
+    if let [file] = &saved[..] {
+        let _ = std::fs::remove_file(file);
+    }
+    // It fails while something is in the folder.
+    let _ = std::fs::remove_dir(folder);
+}
+
+/// The time given to the file saved in `folder`, for a folder that [`new_folder`] made: when it was made, to the even
+/// second, which every file system keeps as it is.
+fn mark(folder: &Path) -> Option<SystemTime> {
+    let numbers = folder.file_name()?.to_str()?.strip_prefix(FOLDER)?;
     let hex = |number: &str| !number.is_empty() && number.bytes().all(|b| b.is_ascii_hexdigit());
-    numbers.split('-').count() == 3 && numbers.split('-').all(hex)
+    let numbers: Vec<&str> = numbers.split('-').collect();
+    let [process, made, nth] = numbers[..] else {
+        return None;
+    };
+    if ![process, made, nth].into_iter().all(hex) {
+        return None;
+    }
+    let seconds = u128::from_str_radix(made, 16).ok()? / 1_000_000_000;
+    UNIX_EPOCH.checked_add(Duration::from_secs(u64::try_from(seconds / 2 * 2).ok()?))
 }
 
 /// When what is in `folder` was last written or read.
