@@ -485,6 +485,7 @@ mod window {
     };
     use serde_json::json;
 
+    use super::super::super::focus_ring::focus_visible;
     use super::super::super::parts::{painted_boxes, window_for_test};
     use super::super::super::tab_stops::session_tests::{at, press_and_let_go, session, settle, tab, tab_until};
     use super::super::super::test_hub::{Reply, Server};
@@ -875,6 +876,48 @@ mod window {
         assert_eq!(at(&root, cx), chip);
     }
 
+    // None of its buttons is ringed then: a key that pressed one, as Space closed it, would come as a surprise.
+    #[test]
+    fn a_file_opened_by_the_mouse_has_no_button_the_keys_press_until_tab_comes_to_one() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        cx.update(|window, _| window.activate_window());
+        sent(&root, cx, "/repo/a.zip");
+        click(&root, cx, "sent-file-chip");
+        settle(&root, cx);
+        assert_eq!(at(&root, cx), "the window's");
+        for key in ["space", "enter"] {
+            press_and_let_go(&root, cx, key);
+            assert!(drawn(cx, "file-viewer"), "{key}");
+        }
+        tab(&root, cx, false);
+        assert_eq!(at(&root, cx), "viewer:close");
+        tab(&root, cx, true);
+        assert_eq!(at(&root, cx), "viewer:save");
+    }
+
+    // The Viewer keeps the mouse from the rest of the window, which did not hear it, and still took a key to be the last.
+    #[test]
+    fn a_button_of_the_viewer_pressed_by_the_mouse_after_a_key_has_no_ring() {
+        let mut app = TestAppContext::single();
+        let (_hub, root, cx) = text_open(&mut app, "notes.txt", "一行");
+        cx.update(|window, _| window.activate_window());
+        settle(&root, cx);
+        let ringed = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                let focus = window.focused(cx).expect("something has the focus");
+                focus_visible(&focus, window, cx)
+            })
+        };
+        tab(&root, cx, false);
+        assert!(ringed(cx), "come to by Tab");
+        click(&root, cx, "file-viewer-wrap");
+        settle(&root, cx);
+        assert_eq!(at(&root, cx), "viewer:wrap");
+        assert!(!ringed(cx), "pressed by the mouse");
+    }
+
     // The conversation is seen, dimmed, through the ground of the window, which had it run into these words.
     #[test]
     fn what_is_said_in_place_of_the_contents_is_on_a_ground_of_its_own() {
@@ -937,9 +980,11 @@ mod window {
             assert!(drawn(cx, "file-viewer"));
         };
         palette(cx);
-        assert_eq!(at(&root, cx), "viewer:close", "as it opened");
-        tab(&root, cx, false);
-        assert_eq!(at(&root, cx), "viewer:wrap");
+        assert_eq!(at(&root, cx), "the window's", "as it opened");
+        for button in ["viewer:close", "viewer:wrap"] {
+            tab(&root, cx, false);
+            assert_eq!(at(&root, cx), button);
+        }
         palette(cx);
         assert_eq!(at(&root, cx), "viewer:wrap");
         cx.simulate_keystrokes("down");
@@ -1201,6 +1246,33 @@ mod window {
         redraw(&root, cx);
         assert!(!drawn(cx, "file-viewer"));
         assert!(drawn(cx, "panel-file-viewer"));
+    }
+
+    // Over the window meanwhile, the Viewer kept from a tab or an edge that was dragged where it was let go of.
+    #[test]
+    fn a_file_pressed_in_the_panel_opens_once_no_button_of_the_mouse_is_held() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        let none = Modifiers::none();
+        let place = point(px(700.), px(450.));
+        for heard in [true, false] {
+            cx.simulate_mouse_down(place, MouseButton::Left, none);
+            pressed_in_panel(&root, cx, "a.zip");
+            cx.executor().advance_clock(Duration::from_secs(1));
+            redraw(&root, cx);
+            assert!(!drawn(cx, "file-viewer"), "held");
+            if heard {
+                cx.simulate_mouse_up(place, MouseButton::Left, none);
+            } else {
+                // Let go of out of the window, which is told by the next move alone.
+                cx.simulate_mouse_move(place, None, none);
+            }
+            cx.executor().advance_clock(Duration::from_secs(1));
+            redraw(&root, cx);
+            assert!(drawn(cx, "file-viewer"), "let go of: {heard}");
+            close(&root, cx);
+        }
     }
 
     // Gone back to, or once its session is opened again, the file is asked for by the panel alone.
@@ -1504,7 +1576,7 @@ mod window {
         settle(&root, cx);
         click(&root, cx, "attachment-chip");
         settle(&root, cx);
-        assert_eq!(at(&root, cx), "viewer:close");
+        assert_eq!(at(&root, cx), "the window's");
 
         root.update(cx, |root, cx| {
             let Screen::Connected(live) = &mut root.screen else {
@@ -1521,7 +1593,7 @@ mod window {
         });
         settle(&root, cx);
         assert!(root.read_with(cx, |root, _| root.card_keyed("p1")), "its card is there");
-        assert_eq!(at(&root, cx), "viewer:close", "the Viewer keeps the keys");
+        assert_eq!(at(&root, cx), "the window's", "the card takes no keys");
 
         cx.simulate_keystrokes("escape");
         settle(&root, cx);
@@ -1587,14 +1659,18 @@ mod window {
             assert_eq!(press("end"), end, "{name}");
             assert_eq!(press("down"), end, "{name}: no further than its end");
             assert_eq!(press("home"), px(0.), "{name}");
-            // Space presses the button it is on, and scrolls once the text was pressed.
-            click(&root, cx, "file-viewer-text");
-            cx.simulate_keystrokes("space");
-            redraw(&root, cx);
-            assert!(scrolled(&root, cx) > px(200.), "{name}: Space");
-            cx.simulate_keystrokes("shift-space");
-            redraw(&root, cx);
-            assert_eq!(scrolled(&root, cx), px(0.), "{name}: Shift+Space");
+            // Opened by the mouse, which pressed no button in it, and once the text was pressed.
+            for pressed in [false, true] {
+                if pressed {
+                    click(&root, cx, "file-viewer-text");
+                }
+                cx.simulate_keystrokes("space");
+                redraw(&root, cx);
+                assert!(scrolled(&root, cx) > px(200.), "{name}, {pressed}: Space");
+                cx.simulate_keystrokes("shift-space");
+                redraw(&root, cx);
+                assert_eq!(scrolled(&root, cx), px(0.), "{name}, {pressed}: Shift+Space");
+            }
         }
     }
 
@@ -1662,8 +1738,15 @@ mod window {
         let (_hub, root, cx) = text_open(&mut app, "notes.md", "# 見出し");
         cx.update(|window, _| window.activate_window());
         settle(&root, cx);
-        assert_eq!(at(&root, cx), "viewer:close");
-        let ways = ["show-drawn", "show-text", "wrap", "open-elsewhere", "save", "close"];
+        let ways = [
+            "close",
+            "show-drawn",
+            "show-text",
+            "wrap",
+            "open-elsewhere",
+            "save",
+            "close",
+        ];
         for button in ways {
             tab(&root, cx, false);
             assert_eq!(at(&root, cx), format!("viewer:{button}"));
@@ -1698,11 +1781,11 @@ mod window {
         let (_hub, root, cx) = text_open(&mut app, "notes.md", &text);
         cx.update(|window, _| window.activate_window());
         settle(&root, cx);
-        assert_eq!(at(&root, cx), "viewer:close");
         let mut next = || {
             tab(&root, cx, false);
             (at(&root, cx), scrolled(&root, cx))
         };
+        assert_eq!(next().0, "viewer:close");
         let (link, _) = next();
         assert!(
             link.starts_with("viewer:file-viewer-") && link.contains("-link-"),
