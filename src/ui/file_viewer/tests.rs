@@ -2094,6 +2094,52 @@ mod window {
         is_at(cx, "file-viewer-book-part 0 5", first);
     }
 
+    // As a text's (`the_keys_scroll_the_text`).
+    #[test]
+    fn the_keys_scroll_the_chapter_of_a_book_and_its_contents_in_their_place() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, long_book);
+        let top = |cx: &mut VisualTestContext| {
+            let part = cx.debug_bounds("file-viewer-book-part 0 5").expect("it is in view");
+            f32::from(part.top())
+        };
+        // It may be drawn on another pixel.
+        let is_at = |cx: &mut VisualTestContext, at: f32| assert!((top(cx) - at).abs() <= 1., "not at {at}");
+        let press = |cx: &mut VisualTestContext, keys: &str| {
+            cx.simulate_keystrokes(keys);
+            redraw(&root, cx);
+        };
+        let first = top(cx);
+        press(cx, "down");
+        is_at(cx, first - 40.);
+        press(cx, "up");
+        is_at(cx, first);
+        press(cx, "end");
+        assert!(drawn(cx, "file-viewer-book-part 0 1499"));
+        press(cx, "home");
+        is_at(cx, first);
+        press(cx, "pagedown");
+        assert!(!drawn(cx, "file-viewer-book-part 0 0"));
+        press(cx, "pageup");
+        is_at(cx, first);
+        // Space presses the button it is on, and scrolls once the text was pressed.
+        click(&root, cx, "file-viewer-book-part 0 5");
+        press(cx, "space");
+        assert!(!drawn(cx, "file-viewer-book-part 0 0"));
+        press(cx, "shift-space");
+        is_at(cx, first);
+
+        // A window too low for all the contents, and too narrow for them beside the chapter.
+        cx.simulate_resize(size(px(420.), px(200.)));
+        redraw(&root, cx);
+        click(&root, cx, "file-viewer-book-contents");
+        let entry = |cx: &mut VisualTestContext| cx.debug_bounds("file-viewer-book-entry 章 1").map(|at| at.top());
+        let before = entry(cx).expect("it is in view");
+        press(cx, "down");
+        assert!(entry(cx).is_none_or(|top| top < before), "{before:?}");
+    }
+
     #[test]
     fn the_text_picked_in_a_book_is_copied_also_once_it_is_scrolled_out_of_view() {
         let hub = hub(&[("book.epub", "PK")]);
