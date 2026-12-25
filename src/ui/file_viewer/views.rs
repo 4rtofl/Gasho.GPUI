@@ -29,9 +29,13 @@ pub(super) struct View {
 impl View {
     pub(super) fn json(document: Document, place: Place, cx: &mut App) -> Self {
         let pane = cx.new(|cx| JsonPane::new(Tree::new(document), place, cx));
+        Self::tree(&pane, cx)
+    }
+
+    fn tree(pane: &Entity<JsonPane>, cx: &App) -> Self {
         Self {
             field: Some(pane.read(cx).search().clone()),
-            drawn: pane.into(),
+            drawn: pane.clone().into(),
         }
     }
 
@@ -62,6 +66,8 @@ pub(in crate::ui) struct PanelView {
     /// The file's path and its text, as they were read.
     of: Option<(String, SharedString)>,
     read: Option<Result<View, SharedString>>,
+    /// The tree of that file drawn last, also while its text is no JSON: written in parts, or saved with a mistake.
+    tree: Option<Entity<JsonPane>>,
 }
 
 impl PanelView {
@@ -85,23 +91,29 @@ impl PanelView {
         if self.of.as_ref().is_some_and(same) {
             return;
         }
-        let before = (self.view())
-            .filter(|_| self.of.as_ref().is_some_and(|(read_path, _)| read_path == path))
-            .and_then(|view| view.drawn().downcast::<JsonPane>().ok());
+        if self.of.as_ref().is_some_and(|(read_path, _)| read_path != path) {
+            self.tree = None;
+        }
         self.read = match (format.read)(text.as_bytes().to_vec()) {
-            Contents::Json(document) => match before {
-                Some(pane) => {
-                    pane.update(cx, |pane, cx| pane.read_again(Tree::new(document), cx));
-                    self.read.take()
-                }
-                None => {
-                    let place = Place {
-                        stops: stops.clone(),
-                        within: Some(scroll.clone()),
-                    };
-                    Some(Ok(View::json(document, place, cx)))
-                }
-            },
+            Contents::Json(document) => {
+                let tree = Tree::new(document);
+                let pane = match self.tree.take() {
+                    Some(pane) => {
+                        pane.update(cx, |pane, cx| pane.read_again(tree, cx));
+                        pane
+                    }
+                    None => {
+                        let place = Place {
+                            stops: stops.clone(),
+                            within: Some(scroll.clone()),
+                        };
+                        cx.new(|cx| JsonPane::new(tree, place, cx))
+                    }
+                };
+                let view = View::tree(&pane, cx);
+                self.tree = Some(pane);
+                Some(Ok(view))
+            }
             Contents::OnlyText { why, .. } => Some(Err(why.into())),
             _ => None,
         };

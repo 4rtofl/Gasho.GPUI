@@ -644,12 +644,12 @@ impl Tree {
         if text { format!("\"{said}\"") } else { said }
     }
 
-    /// What it says, the blank between the parts of what holds others as one space.
+    /// What it says, the blank between the parts of what holds others as one space. A line that is no JSON is as it is.
     fn on_one_line(&self, place: usize) -> impl Iterator<Item = char> {
-        let text = self.kind(place) == Kind::Text;
-        let (mut in_string, mut escaped, mut blank) = (text, false, false);
+        let as_it_is = matches!(self.kind(place), Kind::Text | Kind::Broken);
+        let (mut in_string, mut escaped, mut blank) = (as_it_is, false, false);
         self.said(place).filter_map(move |c| {
-            if !text {
+            if !as_it_is {
                 let ends = c == '"' && !escaped;
                 escaped = in_string && c == '\\' && !escaped;
                 in_string ^= ends;
@@ -730,8 +730,7 @@ impl Tree {
         let mut has_query = |characters: &mut dyn Iterator<Item = char>, quoted: bool| {
             text.clear();
             text.extend(characters);
-            fold(&text).contains(&query)
-                || as_drawn && quoted && fold(&drawn(text.chars(), true, usize::MAX)).contains(&query)
+            fold(&text).contains(&query) || as_drawn && fold(&drawn(text.chars(), quoted, usize::MAX)).contains(&query)
         };
         (0..self.nodes.len())
             .filter(|&place| {
@@ -884,9 +883,15 @@ fn drawn(characters: impl Iterator<Item = char>, quoted: bool, most: usize) -> S
     drawn
 }
 
-/// How wide `text` is drawn, in the size of its letters: a half-width one is 0.6 of it in the app's monospaced font.
+/// How wide `text` is drawn at most, in the size of its letters: a half-width one is 0.6 of it or a little more (Menlo's
+/// is 0.602) in the app's monospaced fonts.
 pub(super) fn width(text: impl IntoIterator<Item = char>) -> f32 {
-    text.into_iter().map(|c| if c.is_ascii() { 0.6 } else { 1. }).sum()
+    text.into_iter().map(|c| if c.is_ascii() { 0.605 } else { 1. }).sum()
+}
+
+/// Whether a row `room` wide ([`width`]) has less than all of what `drawn` is the start of.
+pub(super) fn is_cut(drawn: &str, room: f32) -> bool {
+    width(drawn.chars()) > room || drawn.trim_end_matches('"').ends_with('…')
 }
 
 /// What is searched for in a name or in what a value says, and what is around it.
@@ -909,8 +914,8 @@ impl Found {
     fn look(characters: Vec<char>, query: &str, escaped: bool) -> Option<Self> {
         let (characters, at, escaped) = match place_of(query, &characters) {
             Some(at) => (characters, at, escaped),
-            None if escaped && query.contains('\\') => {
-                let characters: Vec<char> = drawn(characters.into_iter(), true, usize::MAX).chars().collect();
+            None if query.contains('\\') => {
+                let characters: Vec<char> = drawn(characters.into_iter(), escaped, usize::MAX).chars().collect();
                 let at = place_of(query, &characters)?;
                 (characters, at, false)
             }
@@ -935,7 +940,8 @@ impl Found {
         let quote = if self.in_quotes { "\"" } else { "" };
         let (quoted, found) = (width(quote.chars()), wide(&self.found));
         let after = (wide(&self.after) + quoted).min(CUT);
-        if self.from_start && quoted + wide(&self.before) + found + after <= room {
+        let from_start = self.from_start && self.before.len() + self.found.len() <= DRAWN_CHARACTERS;
+        if from_start && quoted + wide(&self.before) + found + after <= room {
             return None;
         }
         // Between what is cut before it and after it.
@@ -959,24 +965,27 @@ impl Found {
     }
 }
 
+/// Whether `c` is one letter with the one before it: a mark, as those of kana are written apart.
+fn joins(c: char) -> bool {
+    matches!(c, '\u{300}'..='\u{36f}' | '\u{3099}' | '\u{309a}' | 'ﾞ' | 'ﾟ')
+}
+
 /// Where the first `query`, which is folded, is in `characters` once they are folded too.
 fn place_of(query: &str, characters: &[char]) -> Option<Range<usize>> {
     let has = |characters: &[char]| fold(&characters.iter().collect::<String>()).contains(query);
+    // Short of its marks, a letter would be another.
+    let ends = |at: usize| characters.get(at).is_none_or(|&next| !joins(next));
     // A letter may be written as a few characters, which are the one only together.
     let overlap = 4 * query.chars().count();
     let (start, end) = (0..characters.len())
         .step_by(LOOKED_IN)
-        .map(|start| (start, characters.len().min(start + LOOKED_IN + overlap)))
+        .map(|start| {
+            let end = characters.len().min(start + LOOKED_IN + overlap);
+            (start, (end..=characters.len()).find(|&end| ends(end)).unwrap_or(end))
+        })
         .find(|&(start, end)| has(&characters[start..end]))?;
-    let (mut without, mut with) = (start, end);
-    while with - without > 1 {
-        let middle = without.midpoint(with);
-        if has(&characters[start..middle]) {
-            with = middle;
-        } else {
-            without = middle;
-        }
-    }
-    let first = (start..with).rev().find(|&first| has(&characters[first..with]))?;
-    Some(first..with)
+    let ends: Vec<usize> = (start + 1..=end).filter(|&end| ends(end)).collect();
+    let end = *ends.get(ends.partition_point(|&end| !has(&characters[start..end])))?;
+    let first = (start..end).rev().find(|&first| has(&characters[first..end]))?;
+    Some(first..end)
 }

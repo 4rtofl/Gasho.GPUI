@@ -26,7 +26,7 @@ use super::super::icons::icon;
 use super::super::input::{InputEvent, TextInput};
 use super::super::lazy_rows::lazy_rows;
 use super::super::markdown_view::COPIED_FOR;
-use super::super::scrollbar::ScrollbarsExt;
+use super::super::scrollbar::{ScrollbarsExt, vertical_bar_room};
 use super::super::search_bar::search_bar;
 use super::super::tab_stops::{self, BUTTON_KEYS, KeyedExt, Stops};
 use super::super::theme::{
@@ -35,7 +35,7 @@ use super::super::theme::{
 };
 use super::super::tooltip;
 use super::super::touch::ScrollsDown as _;
-use super::json::{Found, Kind, Tree, width};
+use super::json::{Found, Kind, Tree, is_cut, width};
 
 const ROW_HEIGHT: f32 = 24.;
 /// Above the first row and under the last.
@@ -208,9 +208,11 @@ impl JsonPane {
         }));
     }
 
-    fn clear(&mut self, cx: &mut Context<Self>) {
+    /// Takes back what is searched for. What goes through those found is gone with it, and the field takes the keys.
+    fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search.update(cx, |search, cx| search.set_text("", cx));
         self.look(cx);
+        window.focus(&self.search.read(cx).focus_handle(cx), cx);
     }
 
     /// Goes `by` values on among those found, and around.
@@ -288,7 +290,7 @@ impl JsonPane {
 
     /// How wide a row is: as it was drawn last, or as in a narrow panel before that.
     fn row_width(&self) -> f32 {
-        let width = f32::from(self.scroll.bounds().size.width);
+        let width = f32::from(self.scroll.bounds().size.width) - vertical_bar_room(&self.scroll);
         if width > 0. { width } else { 320. }
     }
 
@@ -357,6 +359,11 @@ impl JsonPane {
             "end" => self.rows.len(),
             "pageup" => row.saturating_sub(page),
             "pagedown" => row + page,
+            // Nothing here, nor in the conversation by the panel, which would go to another page.
+            "left" | "right" => {
+                cx.stop_propagation();
+                return;
+            }
             _ => return,
         };
         let to = to.min(self.rows.len() - 1);
@@ -436,10 +443,7 @@ impl JsonPane {
                     steps.then(|| act(cx, move |this, cx| this.step(by, cx))),
                 )
         };
-        let on_clear = cx.listener(|this, _: &(), window, cx| {
-            this.clear(cx);
-            window.focus(&this.search.read(cx).focus_handle(cx), cx);
-        });
+        let on_clear = cx.listener(|this, _: &(), window, cx| this.clear(window, cx));
         let field = self.search.read(cx).focus_handle(cx);
         let stop = (self.place.stops).keep(SEARCH, field, self.place.within.as_ref(), cx);
         stop.drawn(div().id("json-search-bar"))
@@ -454,10 +458,10 @@ impl JsonPane {
             .tabular_nums()
             .text_color(MUTED_FG())
             // Esc clears what is typed first, and then does what it does elsewhere.
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let search = this.search.read(cx);
                 if event.keystroke.key == "escape" && !search.is_composing() && !search.text().is_empty() {
-                    this.clear(cx);
+                    this.clear(window, cx);
                     cx.stop_propagation();
                 }
             }))
@@ -501,7 +505,7 @@ impl JsonPane {
         let label = self.label(value);
         let value_room = self.value_room(value, label.as_deref().unwrap_or_default(), width_now);
         let name = label.map(|label| {
-            let cut = width(label.chars()) > self.name_room(value, width_now);
+            let cut = is_cut(&label, self.name_room(value, width_now));
             let color = if tree.number(value).is_some() {
                 MUTED_FG()
             } else {
@@ -529,7 +533,7 @@ impl JsonPane {
         };
         let said = (!open).then(|| {
             let said = tree.drawn_value(value);
-            let cut = width(said.chars()) > value_room;
+            let cut = is_cut(&said, value_room);
             let shown = self.shown.value.clone().filter(|_| found);
             let selector = shown.clone();
             let told = tree.clone();
@@ -662,8 +666,14 @@ fn act(
 impl Render for JsonPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let row = self.current_row();
+        let mut has_keys = self.part_with_keys(window, cx);
+        // The row may be another now, one with no way to copy.
+        let has_way = row.is_some_and(|row| self.tree.holders(self.rows[row]).next().is_some());
+        if has_keys == Some(COPY_PATH) && !has_way {
+            window.focus(&self.place.stops.get(ROW, cx), cx);
+            has_keys = Some(ROW);
+        }
         // Tab brings the keys to the row wherever the tree was scrolled to.
-        let has_keys = self.part_with_keys(window, cx);
         let had_keys = std::mem::replace(&mut self.had_keys, has_keys);
         if let Some(row) = row.filter(|_| has_keys.is_some() && has_keys != had_keys) {
             self.reveal(row);
