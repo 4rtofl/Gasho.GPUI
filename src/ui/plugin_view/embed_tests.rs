@@ -20,7 +20,7 @@ use super::PluginView;
 use super::part_tests::{click, column, event, of, part, showing, shows, text};
 use super::tests::{bubble_open, control, draws, kept_by, opened, place_wide, says, window, written};
 
-const KINDS: [&str; 10] = [
+pub(super) const KINDS: [&str; 10] = [
     "plugin.view.render",
     "plugin.view.event",
     "terminal.open",
