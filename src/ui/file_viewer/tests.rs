@@ -816,7 +816,7 @@ mod window {
                 printf '{"sheet":{%s,"table":{"rows":["\177題","\177日付\302\200¥1,980"],"widths":[194,362],' "$names"
                 printf '"merged":[{"top":0,"left":0,"bottom":0,"right":1}],"cut":false}}}'
             else
-                printf '{"sheet":{%s,"table":{"rows":["\177second"],"widths":[330],"merged":[],"cut":true}}}' "$names"
+                printf '{"sheet":{%s,"table":{"rows":["\177second"],"widths":[330,0],"merged":[],"cut":true}}}' "$names"
             fi"#)
     }
 
@@ -978,6 +978,11 @@ mod window {
         assert!(drawn(cx, "file-viewer-cell A1 second"));
         assert_eq!(at(&root, cx), "viewer:sheets", "it keeps the keys");
         assert_eq!(copied(cx).as_deref(), Some("second"));
+        tab(&root, cx, true);
+        press_and_let_go(&root, cx, "right");
+        assert!(drawn(cx, "file-viewer-picked B1 "));
+        assert_eq!(copied(cx).as_deref(), Some("second"), "an empty cell copies nothing");
+        tab(&root, cx, false);
         press_and_let_go(&root, cx, "left");
         assert!(
             drawn(cx, "file-viewer-picked B2 ¥1,980"),
@@ -1020,9 +1025,12 @@ mod window {
         let hub = hub(&[("book.xlsx", "PK")]);
         let mut app = TestAppContext::single();
         let (root, cx) = opened(&mut app, &hub, || {
-            sh(r#"cat > /dev/null; printf '{"refused":"パスワードが付いているので、開けません。"}'"#)
+            sh(r#"cat > /dev/null; printf '{"refused":"パスワードなどで保護されているので、開けません。"}'"#)
         });
-        assert!(drawn(cx, "file-viewer-said パスワードが付いているので、開けません。"));
+        assert!(drawn(
+            cx,
+            "file-viewer-said パスワードなどで保護されているので、開けません。"
+        ));
         assert!(drawn(cx, "file-viewer-open-elsewhere"));
         close(&root, cx);
     }

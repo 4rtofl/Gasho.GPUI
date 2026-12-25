@@ -571,27 +571,44 @@ mod tests {
         let mut table = TableBuilder::default();
         table.put(0, 1, "b1", false);
         table.put(1, 0, "a2", false);
-        assert!(table.fill(0, &BTreeMap::from([(0, "=B1".into()), (3, "=A1".into())])));
-        assert!(table.fill(3, &BTreeMap::from([(1, "=A2".into())])));
+        table.fill(0, &BTreeMap::from([(0, "=B1".into()), (3, "=A1".into())]));
+        table.fill(3, &BTreeMap::from([(1, "=A2".into())]));
         let table = table.done();
         assert_eq!(texts(&table, 0), ["=B1", "b1", "", "=A1"]);
         assert_eq!(texts(&table, 1), ["a2"]);
         assert_eq!(texts(&table, 3), ["", "=A2"]);
+    }
 
-        // Too large, it ends before the row that was not filled.
+    #[test]
+    fn a_table_too_large_with_the_texts_it_is_filled_with_has_fewer_rows_that_are_whole() {
+        // Of five bytes a row: 20 rows, the last of which has no room left.
         let mut table = TableBuilder {
-            max_size: 100,
+            max_size: 99,
             ..TableBuilder::default()
         };
-        for row in 0..5 {
-            table.put(row, 0, "a", false);
-        }
-        assert!(table.fill(1, &BTreeMap::from([(1, "=".repeat(20))])));
-        assert!(!table.fill(3, &BTreeMap::from([(1, "=".repeat(60))])));
-        assert!(!table.fill(4, &BTreeMap::from([(1, "=".into())])));
+        let rows = (0..).take_while(|&row| table.put(row, 0, "a", false)).count();
+        assert_eq!(rows, 19);
+        assert!(table.ends_before(19) && !table.ends_before(18));
+        let formula = "=".repeat(24);
+        table.fill(0, &BTreeMap::from([(1, formula.clone())]));
+        table.fill(2, &BTreeMap::from([(1, formula.clone())]));
+        // Past the rows left.
+        assert!(table.ends_before(9));
+        table.fill(9, &BTreeMap::from([(1, formula.clone())]));
         let table = table.done();
         assert!(table.is_cut());
-        assert_eq!(table.row_count(), 3);
+        assert_eq!(table.row_count(), 9);
+        for (row, cells) in [(0, vec!["a", &formula]), (1, vec!["a"]), (2, vec!["a", &formula])] {
+            assert_eq!(texts(&table, row), cells);
+        }
+    }
+
+    // The window draws a table that is not empty.
+    #[test]
+    fn a_text_of_the_marks_alone_makes_no_cell() {
+        let mut table = TableBuilder::default();
+        assert!(table.put(0, 0, "\u{7f}", false) && table.put(1, 2, "\u{80}\u{7f}", true));
+        assert!(table.done().is_empty());
     }
 
     // An answer longer than the Viewer takes would show nothing at all.

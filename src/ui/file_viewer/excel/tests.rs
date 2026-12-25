@@ -228,11 +228,12 @@ fn an_xls_shows_its_numbers_and_texts_by_the_formats_it_has() {
     let (_, table) = sheet(&xls(0x0600, 0, &format, &[number_record(0, 1234.), text]), 0);
     assert_eq!([row(&table, 0), row(&table, 1)], [["1,234件"], ["→ok"]]);
 
-    // `yyyy"年"m"月"d"日"` in Shift_JIS, as Excel 95 wrote it.
-    let code = b"yyyy\"\x94\x4E\"m\"\x8C\x8E\"d\"\x93\xFA\"";
+    // `0"件";"▲"0"ｶﾌﾞ"` in Shift_JIS, as Excel 95 wrote it.
+    let code = b"0\"\x8C\x8F\";\"\x81\xA3\"0\"\xB6\xCC\xDE\"";
     let format = [&[code.len() as u8][..], code].concat();
-    let (_, table) = sheet(&xls(0x0500, 0, &format, &[number_record(0, 46378.)]), 0);
-    assert_eq!(row(&table, 0), ["2026年12月22日"]);
+    let numbers = [number_record(0, 10.), number_record(1, -5.)];
+    let (_, table) = sheet(&xls(0x0500, 0, &format, &numbers), 0);
+    assert_eq!([row(&table, 0), row(&table, 1)], [["10件"], ["▲5ｶﾌﾞ"]]);
 }
 
 // Condition 5.
