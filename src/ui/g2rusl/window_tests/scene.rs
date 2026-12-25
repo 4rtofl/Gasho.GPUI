@@ -12,6 +12,7 @@ use gpui::{ScrollDelta, ScrollEvent};
 use super::super::scene::{Stage, in_shape, inside};
 use super::*;
 use crate::ui::Route;
+use crate::ui::touch::set_for_test;
 
 const PLANE: &str = include_str!("../../../../tests/fixtures/g2rusl/plane.g2");
 const VALLEY: &str = include_str!("../../../../tests/fixtures/g2rusl/valley.g2");
@@ -328,6 +329,61 @@ fn a_finger_across_turns_the_solids_and_one_down_scrolls_the_conversation() {
     assert!(words().contains("今は mark"), "nothing is pressed: {}", words());
 
     finger(&root, cx, at, point(px(25.), px(-60.)), TouchPhase::Ended);
+    until_still(cx);
+    assert_eq!(seen(), turned, "they stay");
+    assert!(offset(&root, cx) < before, "the conversation is scrolled");
+}
+
+// 完了の条件 2, 4 and 5 on a device used by touch, which opens a menu where a finger rests, and leaves nothing lit where
+// it was (4rtofl/Gasho.Epic#1662): over the solids it opens none, and a finger that rested presses or turns them, as one
+// that did not.
+#[test]
+fn a_finger_that_rested_on_the_solids_presses_or_turns_them_as_any_other() {
+    let mut app = TestAppContext::single();
+    set_for_test(true);
+    let (root, cx) = among_much(&mut app, BALLS);
+    wide(&root, cx, 402.);
+    bring(&root, cx, "g2-scene-0", px(400.));
+    until_still(cx);
+    let (scene, before) = (shown(cx, "g2-scene-0"), offset(&root, cx));
+    let (at, one) = (scene.center(), scene.size.width / 10.);
+    let touch = |cx: &mut VisualTestContext, phase: TouchPhase, position: Point<Pixels>| {
+        cx.simulate_event(TouchEvent {
+            id: TouchId(2),
+            phase,
+            position,
+            predicted_position: None,
+            force: None,
+        });
+    };
+    let rest = |cx: &mut VisualTestContext, position: Point<Pixels>| {
+        touch(cx, TouchPhase::Started, position);
+        cx.executor().advance_clock(Duration::from_millis(600));
+        cx.run_until_parked();
+    };
+
+    let mark = at + point(one * -4., one * -3.);
+    rest(cx, mark);
+    assert!(words().contains("今は none"), "not before it is lifted: {}", words());
+    touch(cx, TouchPhase::Ended, mark);
+    settle(&root, cx);
+    until_still(cx);
+    assert!(words().contains("今は mark"), "{}", words());
+
+    rest(cx, at);
+    for step in 1..=4 {
+        touch(cx, TouchPhase::Moved, at + point(px(15. * step as f32), px(0.)));
+    }
+    until_still(cx);
+    assert!(near(seen().yaw, 0.6), "as it goes: {:?}", seen());
+    touch(cx, TouchPhase::Ended, at + point(px(60.), px(0.)));
+    until_still(cx);
+    let turned = seen();
+    assert!(near(turned.yaw, 0.6) && near(turned.pitch, 0.), "{turned:?}");
+    assert_eq!(offset(&root, cx), before, "the conversation stays");
+    assert!(words().contains("今は mark"), "nothing is pressed: {}", words());
+
+    finger(&root, cx, at, point(px(10.), px(-60.)), TouchPhase::Ended);
     until_still(cx);
     assert_eq!(seen(), turned, "they stay");
     assert!(offset(&root, cx) < before, "the conversation is scrolled");
