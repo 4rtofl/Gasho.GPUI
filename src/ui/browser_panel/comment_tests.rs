@@ -545,12 +545,18 @@ fn comments_that_may_not_have_been_sent_go_from_the_stack_only_as_the_conversati
             root.read_with(cx, |root, _| root.comments_kept()),
         )
     };
-    // Sent, and the connection lost before the answer; what was sent.
+    // Sent, and the connection lost before the answer; what was sent, as gasho-daemon writes it, its files after it.
     let lose = |root: &Entity<Root>, cx: &mut VisualTestContext| {
         let text = root.update(cx, |root, cx| {
             root.post_all_comments(cx);
             root.clear_inflight_inputs();
-            root.unsent[&of][0].text.clone()
+            let unsent = &root.unsent[&of][0];
+            let mut text = unsent.text.clone();
+            for (i, name) in unsent.attachments.names().iter().enumerate() {
+                let path = format!("/home/me/gasho/attachments/s1/20261210T123456-{}-{name}", i + 1);
+                text.push_str(&format!("\n@{path}"));
+            }
+            text
         });
         assert_eq!(left(root, cx), (1, 0));
         text
@@ -563,7 +569,8 @@ fn comments_that_may_not_have_been_sent_go_from_the_stack_only_as_the_conversati
             transcript.entries.push(serde_json::from_value(entry).unwrap());
             root.settle_open_pending();
             root.show_settled_comments(cx);
-            assert!(root.unsent.is_empty() && root.pending_inputs.is_empty());
+            assert!(root.pending_inputs.is_empty(), "{text} is delivered");
+            assert!(root.unsent.is_empty(), "it is told of no more once {text} is there");
         });
     };
 
