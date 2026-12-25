@@ -75,6 +75,7 @@ trial の機能（gasho-hub の Beta の機能だったもの）は、Gasho Cana
 | touch | 定数 `TOUCH` | 指で使う端末（iPhone）で、画面を見えている範囲に収め、長押しでメニューを開き、入力欄に触れたときだけキーボードを出す。改行キーはいつも改行するので、「Ctrl+Enter で送信する」は出さない。指で使う端末でなければ、Canary でも今と同じ |
 | github-ref-cards | 定数 `GITHUB_REF_CARDS` | 返答の Issue・PR の番号のリンクと、ポインターを置くと出るカード |
 | session-stopped-reaction | `stopped_trigger`・`stopped_conditions`・`stopped_event`・定数 `STOPPED_FOLDER` | セッションが質問で止まったとき・ターンを終えたときに動く Reaction の、きっかけ・条件・フォルダー・起動の記録の文。Gasho では「この版の Gasho では読めないきっかけ」になる |
+| slash-commands | Canary だけのモジュール（`ui/slash_commands.rs`） | 入力欄に打った `/model`・`/effort`・`/ultracode`・`/fast`・`/usage`（`/cost`・`/stats`）を、gasho-daemon に送らずに、入力欄のボタンや使用量の詳細を押したのと同じに動かす。Gasho では今までどおり送り、gasho-daemon が断る |
 | cvp-model-label | 定数 `CVP_MODEL_LABEL` | Cyber Verification Program のセッションのモデル名の後ろの「CVP」と、アカウントの一覧の「CVP が有効」 |
 | wasm-plugins | Canary だけのモジュール（`plugin_tree`・`plugin_views`・`ui/plugin_view.rs` と `ui/plugin_view/`・`ui/plugin_tree_view.rs`・`ui/dialogs/plugin_button.rs`、app の部分の `app_part`・`ui/plugin_view/app.rs`。依存の gasho-wasm-host（wasmtime）も feature `canary` だけで入る） | plugin API 2 のプラグインの view（回答の文字を選んだときの吹き出し）と、アプリで動かす app の部分（wasmtime）。ページで動く Gasho Canary（[web-host.md](web-host.md)）には wasmtime が無いので、app の部分だけを入れず、view は daemon の部分か hub の部分の木で描く |
 

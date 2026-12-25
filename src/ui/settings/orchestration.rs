@@ -906,9 +906,10 @@ fn effort_about(role: &Role, effort: &str) -> String {
         return "司令塔が、作業の難しさに合わせて決めます。".to_owned();
     };
     let usual = effort_name(&recommended.effort);
-    let hard = recommended.hard.as_deref().map(effort_name);
-    let hard = hard.map(|hard| format!("（難しい作業は {hard}）")).unwrap_or_default();
-    format!("普段は {usual} です。司令塔が作業に合わせて変えることもあります{hard}。")
+    match recommended.hard.as_deref().map(effort_name) {
+        None => format!("普段は {usual} です。司令塔が作業に合わせて変えることもあります。"),
+        Some(hard) => format!("普段は {usual}、難しい作業は {hard} です。司令塔が変えることもあります。"),
+    }
 }
 
 /// An effort level in its column: one that was `set` says so, and is brighter than one left to the orchestrator.
