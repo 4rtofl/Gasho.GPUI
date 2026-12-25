@@ -544,7 +544,7 @@ impl PluginView {
     }
 
     /// Whether a render of it is on its way.
-    pub(super) fn drawing(&self) -> bool {
+    pub(super) fn waits_for_tree(&self) -> bool {
         self.renders.waiting()
     }
 

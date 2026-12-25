@@ -653,7 +653,7 @@ impl Root {
         let waited = view.read(cx).away || view.read(cx).lost;
         let next = view.update(cx, |view, cx| {
             let next = view.tree_said(n, tree, cx);
-            view.lost &= !online || view.drawing();
+            view.lost &= !online || view.waits_for_tree();
             next
         });
         if let Some(held) = live.plugin_views.open.get_mut(instance) {
