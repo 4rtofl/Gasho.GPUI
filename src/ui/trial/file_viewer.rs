@@ -60,7 +60,8 @@ pub(in crate::ui) fn file_viewer(
     viewer::render(root, online, window, cx)
 }
 
-/// Keeps whether a button of the pointer is held, for the Viewer not to open by itself meanwhile.
+/// Keeps whether a button of the pointer is held, for the Viewer not to open by itself meanwhile, and that it was
+/// pressed, for the Viewer it opens to have none of its own pressed by the keys.
 pub(in crate::ui) fn watch_buttons() -> Option<AnyElement> {
     Some(viewer::watch_buttons())
 }

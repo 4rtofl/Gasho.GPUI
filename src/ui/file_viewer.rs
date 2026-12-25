@@ -39,7 +39,7 @@ use self::text::{TextPane, draws_markdown};
 use super::anim::HoverColorsExt;
 use super::dock_panel::panel_button;
 use super::files_panel::view_options_on_viewer;
-use super::focus_ring::watch_input;
+use super::focus_ring::note_press;
 use super::input::Edits;
 use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{Stops, act};
@@ -79,7 +79,9 @@ fn dragging(cx: &App) -> bool {
     cx.has_active_drag() || cx.try_global::<Held>().is_some_and(|held| held.0)
 }
 
-/// Keeps [`Held`], wherever in the window the button is pressed and let go of, before anything drawn takes either.
+/// Keeps [`Held`], and that the pointer pressed last ([`note_press`]), wherever in the window the button is pressed and
+/// let go of, before anything drawn takes either: the panel over the conversation and the Viewer keep the mouse from
+/// the element of the window that hears it.
 pub(super) fn watch_buttons() -> AnyElement {
     fn keep(held: bool, cx: &mut App) {
         if cx.try_global::<Held>().is_some_and(|kept| kept.0) != held {
@@ -92,6 +94,7 @@ pub(super) fn watch_buttons() -> AnyElement {
             window.on_mouse_event(|_: &MouseDownEvent, phase, _, cx| {
                 if phase.capture() {
                     keep(true, cx);
+                    note_press(cx);
                 }
             });
             // Let go of out of the window, it may not be heard to be.
@@ -725,8 +728,7 @@ pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Conte
     Some(
         enter::backdrop(
             "file-viewer-backdrop",
-            // It keeps the mouse from the element of the window that hears what is pressed.
-            watch_input(div())
+            div()
                 .id("file-viewer")
                 .debug_selector(|| "file-viewer".into())
                 .absolute()

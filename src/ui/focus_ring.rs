@@ -37,16 +37,19 @@ enum LastInput {
 
 impl Global for LastInput {}
 
+/// A button of the pointer is pressed in the window.
+pub(super) fn note_press(cx: &mut App) {
+    cx.set_global(LastInput::Pointer);
+    egpui::focus::note_mouse_down(cx);
+}
+
 /// `root`, keeping what is pressed in the window before anything in it handles it: the element the window draws
-/// first, which all it holds is in, and any drawn over it that keeps the mouse from it.
+/// first, which all it holds is in. It does not hear the mouse over what keeps it from what is under it (`occlude`).
 pub(super) fn watch_input<E: InteractiveElement>(root: E) -> E {
-    root.capture_any_mouse_down(|_, _, cx| {
-        cx.set_global(LastInput::Pointer);
-        egpui::focus::note_mouse_down(cx);
-    })
-    .capture_key_down(|_, _, cx| cx.set_global(LastInput::Keyboard))
-    // egpui's components keep this for themselves, to draw their outlines.
-    .capture_key_down(egpui::focus::note_key_down)
+    root.capture_any_mouse_down(|_, _, cx| note_press(cx))
+        .capture_key_down(|_, _, cx| cx.set_global(LastInput::Keyboard))
+        // egpui's components keep this for themselves, to draw their outlines.
+        .capture_key_down(egpui::focus::note_key_down)
 }
 
 /// Tells egpui that a key has moved the focus where Gasho moved it (Tab), so that its components draw their outline
