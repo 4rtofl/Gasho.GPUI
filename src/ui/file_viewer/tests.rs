@@ -574,8 +574,8 @@ mod window {
 
     use gasho_gpui::state::{MachineInfo, TranscriptBlock, TranscriptEntry, TranscriptRole};
     use gpui::{
-        Entity, KeyDownEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, ScrollDelta,
-        ScrollEvent, TestAppContext, VisualTestContext, Window, point, px, size,
+        Entity, KeyDownEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
+        ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, Window, point, px, size,
     };
     use serde_json::json;
 
@@ -1709,6 +1709,10 @@ mod window {
             .debug_bounds(selector)
             .unwrap_or_else(|| panic!("{selector} is drawn"))
             .center();
+        press_at(root, cx, position, click_count);
+    }
+
+    fn press_at(root: &Entity<Root>, cx: &mut VisualTestContext, position: Point<Pixels>, click_count: usize) {
         cx.simulate_event(MouseDownEvent {
             position,
             modifiers: Modifiers::none(),
@@ -1754,6 +1758,32 @@ mod window {
         assert!(drawn(cx, "file-viewer-entry a.txt"));
         press(&root, cx, "file-viewer-entry a.txt", 1);
         assert!(drawn(cx, "file-viewer-text"));
+    }
+
+    // The text opened is under the pointer by then: a link there would open the browser.
+    #[test]
+    fn a_double_click_on_a_file_in_an_archive_presses_nothing_of_what_opens() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || {
+            sh(r#"bytes=$(cat)
+                case "$1 $bytes" in
+                  "take "*) printf hello ;;
+                  *hello) printf '{"text":"hello"}' ;;
+                  *) printf '%s' '{"archive":{"files":1,"size":5,"cut":false,"rows":[
+                    {"name":"a.txt","depth":0,"modified":null,"file":{"part":0,"size":5}}]}}' ;;
+                esac"#)
+        });
+        sent(&root, cx, "/repo/a.zip");
+        click(&root, cx, "sent-file-chip");
+        press(&root, cx, "file-viewer-entry a.txt", 1);
+        let word = pane(&root, cx, |pane| pane.picks[0].place_in(0, 1)).expect("the text is drawn");
+        press_at(&root, cx, word, 2);
+        assert_eq!(copied(cx).as_deref(), Some(""), "the second of the clicks");
+        // One that begins on the text picks its word.
+        press_at(&root, cx, word, 1);
+        press_at(&root, cx, word, 2);
+        assert_eq!(copied(cx).as_deref(), Some("hello"));
     }
 
     // The archive under the file has its 「閉じる」 where the file's was.
@@ -2091,7 +2121,7 @@ mod window {
         sent(&root, cx, "/repo/a.zip");
         click(&root, cx, "sent-file-chip");
         const NAME: &str = "file-viewer-entry-name ApplicationConfiguration.java";
-        for width in [400., 720.] {
+        for width in [400., 640., 720.] {
             cx.simulate_resize(size(px(width), px(900.)));
             redraw(&root, cx);
             let name = cx.debug_bounds(NAME).expect("the name is drawn").size.width;
@@ -2144,6 +2174,35 @@ mod window {
         redraw(&root, cx);
         assert!(drawn(cx, "file-viewer"));
         assert!(!drawn(cx, "tooltip"));
+    }
+
+    // The keys alone open both, the pointer still on the file in the conversation.
+    #[test]
+    fn a_tooltip_under_an_archive_does_not_come_back_over_an_image_of_it() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, archive);
+        cx.update(|window, _| window.activate_window());
+        sent(&root, cx, "/repo/a.zip");
+        let chip = cx.debug_bounds("sent-file-chip").expect("the chip is drawn").center();
+        cx.simulate_mouse_move(chip, None, Modifiers::none());
+        cx.executor().advance_clock(Duration::from_millis(600));
+        cx.run_until_parked();
+        assert!(drawn(cx, "tooltip"));
+        root.update(cx, |root, cx| {
+            root.open_file_viewer("/repo/a.zip".into(), "a.zip".into(), None, cx);
+        });
+        redraw(&root, cx);
+        assert!(!drawn(cx, "tooltip"), "over the list");
+        tab_to(&root, cx, "viewer:archive-row-3");
+        press_and_let_go(&root, cx, "enter");
+        redraw(&root, cx);
+        assert!(drawn(cx, "attached-viewer-stage"));
+        assert!(!drawn(cx, "tooltip"), "over the image");
+        assert_eq!(
+            tooltip::said_over(cx, "attached-viewer-close").map(|(said, _)| said),
+            Some("閉じる（Esc）".to_owned())
+        );
     }
 
     // The button that lists the messages sent comes over the conversation read to its end, and is not drawn over the

@@ -334,7 +334,21 @@ impl Root {
 
 #[cfg(test)]
 mod tests {
-    use super::is_large_image;
+    use super::{gif, is_large_image};
+
+    /// A picture of one pixel, of the first of the colors, in a GIF.
+    const PICTURE: &[u8] = b"\x2c\0\0\0\0\x01\0\x01\0\0\x02\x02\x44\x01\0";
+
+    /// A GIF of `side` pixels square with `frames` of [`PICTURE`], red.
+    fn red(side: u16, frames: usize) -> Vec<u8> {
+        let [low, high] = side.to_le_bytes();
+        let mut gif = b"GIF89a".to_vec();
+        gif.extend([low, high, low, high, 0x80, 0, 0]);
+        gif.extend(b"\xff\0\0\0\0\xff");
+        gif.extend(PICTURE.repeat(frames));
+        gif.push(0x3b);
+        gif
+    }
 
     /// A TIFF of `side` pixels square, of `samples` bytes each (RGB, or CMYK of 4), as far as its size is told. A `big`
     /// one, a BigTIFF, tells everything in more bytes.
@@ -387,5 +401,23 @@ mod tests {
                 "{side} {samples} {big}"
             );
         }
+    }
+
+    // Each frame is kept as large as the whole picture: 100 of 2000 x 2000 are 1.6 GB, of a file of 2 KB.
+    #[test]
+    fn a_moving_image_is_too_large_by_all_its_frames() {
+        assert!(is_large_image("image/gif", &red(2000, 100)));
+        assert!(!is_large_image("image/gif", &red(2000, 60)));
+    }
+
+    #[test]
+    fn a_gif_keeps_its_colors() {
+        let image = gif(&red(1, 2)).expect("it is read");
+        assert_eq!(image.frame_count(), 2);
+        assert_eq!(
+            image.as_bytes(0),
+            Some(&[0, 0, 255, 255][..]),
+            "blue comes first in gpui"
+        );
     }
 }
