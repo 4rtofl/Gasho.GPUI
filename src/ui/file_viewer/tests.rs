@@ -898,6 +898,24 @@ mod window {
         assert_eq!(at(&root, cx), "viewer:save");
     }
 
+    // In a window too narrow for both, the panel is over the conversation, and keeps the mouse from the window's own.
+    #[test]
+    fn a_file_opened_by_the_mouse_from_the_panel_over_the_conversation_has_no_button_the_keys_press() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        cx.simulate_resize(size(px(900.), px(700.)));
+        cx.update(|window, _| window.activate_window());
+        pressed_in_panel(&root, cx, "a.zip");
+        cx.simulate_keystrokes("escape");
+        settle(&root, cx);
+        assert!(!drawn(cx, "file-viewer"));
+        click(&root, cx, "panel-file-viewer");
+        settle(&root, cx);
+        assert!(drawn(cx, "file-viewer"));
+        assert_eq!(at(&root, cx), "the window's");
+    }
+
     // The Viewer keeps the mouse from the rest of the window, which did not hear it, and still took a key to be the last.
     #[test]
     fn a_button_of_the_viewer_pressed_by_the_mouse_after_a_key_has_no_ring() {
