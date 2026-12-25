@@ -8,6 +8,7 @@
 use gasho_gpui::browser::{History, PageErrorKind, PageWidth, Port, Status, Tab, address};
 use gasho_gpui::file_text::format_bytes;
 use gasho_gpui::motion::{Tween, ease};
+use gasho_gpui::state::agent_speaker;
 use gpui::{
     AnimationExt, AnyElement, Context, Div, FontWeight, SharedString, Stateful, Window, div, prelude::*, px, relative,
 };
@@ -20,7 +21,7 @@ use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::*;
 use super::super::touch::{ScrollsAcross as _, ScrollsDown as _};
 use super::super::{Root, tooltip, window_controls};
-use super::{BarMenu, Open, View, bubble, console, page, select, stack};
+use super::{BarMenu, Open, View, agent, bubble, console, page, select, stack};
 
 /// The width of 「その他」 and, at the least, of the pages offered under the address.
 const MENU: f32 = 264.;
@@ -193,8 +194,10 @@ pub(in crate::ui) fn render(root: &mut Root, window: &mut Window, cx: &mut Conte
         .on_key_down(cx.listener(Root::page_key_down))
         .on_key_up(cx.listener(|root, event, _, cx| root.page_key_up(event, cx)))
         .child(page::render(root, shows_page, cx))
+        .children(agent::edge(root))
         .children(shows_page.then(|| bubble::render(root, cx)).flatten())
         .children(shows_page.then(|| select::render(root, cx)).flatten())
+        .children(shows_page.then(|| agent::cursor(root, window, cx)).flatten())
         .children(over.map(|over| {
             div().absolute().inset_0().flex().flex_col().child(
                 div()
@@ -216,6 +219,7 @@ pub(in crate::ui) fn render(root: &mut Root, window: &mut Window, cx: &mut Conte
         .flex_col()
         .child(tabs(root, alone, layer, cx))
         .child(bar(root, alone, cx))
+        .children(agent::band(root, layer, cx))
         .child(
             div()
                 .relative()
@@ -268,14 +272,18 @@ pub(super) fn tool(
         }))
 }
 
-/// The button of the session's header that opens the browser, and closes it (`open`).
-pub(in crate::ui) fn header_button(open: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let title = if open {
-        "IntegratedBrowser を閉じる"
-    } else {
-        "IntegratedBrowser を開く"
+/// The button of the session's header that opens the browser, and closes it (`open`). While it is closed and the
+/// session's agent, `acting`, operates it, it has the agent's mark.
+pub(in crate::ui) fn header_button(open: bool, acting: Option<&str>, cx: &Context<Root>) -> impl IntoElement + use<> {
+    let acting = acting.filter(|_| !open);
+    let title: SharedString = match acting {
+        _ if open => "IntegratedBrowser を閉じる".into(),
+        None => "IntegratedBrowser を開く".into(),
+        Some(agent) => format!("IntegratedBrowser を開く（{} が操作しています）", agent_speaker(agent)).into(),
     };
     tool("header-browser", "globe", (28., 14., RADIUS_MD), title, open, true)
+        .relative()
+        .children(acting.map(agent::header_mark))
         .on_click(cx.listener(|root, _, _, cx| root.toggle_browser(cx)))
 }
 
@@ -284,7 +292,7 @@ fn tabs(root: &Root, alone: bool, layer: &Slots, cx: &Context<Root>) -> impl Int
     let ready = state.is_some_and(|state| state.status == Status::Ready);
     let shown = state.and_then(|state| state.tab.clone());
     let list: Vec<_> = (state.into_iter().flat_map(|state| &state.tabs))
-        .map(|tab| render_tab(tab, shown.as_deref() == Some(tab.id.as_str()), layer, cx))
+        .map(|tab| render_tab(root, tab, shown.as_deref() == Some(tab.id.as_str()), layer, cx))
         .collect();
     let controls = window_controls::shown();
     let full = root.browser.full;
@@ -366,7 +374,10 @@ fn tabs(root: &Root, alone: bool, layer: &Slots, cx: &Context<Root>) -> impl Int
         })
 }
 
-fn render_tab(tab: &Tab, active: bool, layer: &Slots, cx: &Context<Root>) -> impl IntoElement + use<> {
+fn render_tab(root: &Root, tab: &Tab, active: bool, layer: &Slots, cx: &Context<Root>) -> impl IntoElement + use<> {
+    let operated = agent::tab_mark(root, &tab.id);
+    // The agent's tab is not closed under it.
+    let closes = operated.is_none();
     let empty = tab.url.is_empty();
     let name: SharedString = if !tab.title.is_empty() {
         tab.title.clone().into()
@@ -391,7 +402,7 @@ fn render_tab(tab: &Tab, active: bool, layer: &Slots, cx: &Context<Root>) -> imp
             layer,
         )
     } else {
-        icon(if empty { "plus" } else { "globe" }, 14., MUTED_FG()).into_any_element()
+        operated.unwrap_or_else(|| icon(if empty { "plus" } else { "globe" }, 14., MUTED_FG()).into_any_element())
     };
     let (seen, close_seen) = (id.clone(), close_id.clone());
     div()
@@ -429,15 +440,20 @@ fn render_tab(tab: &Tab, active: bool, layer: &Slots, cx: &Context<Root>) -> imp
                 .items_center()
                 .justify_center()
                 .rounded_full()
-                .cursor_pointer()
-                .tooltip(tooltip::text("タブを閉じる"))
+                .when(closes, |b| b.cursor_pointer().tooltip(tooltip::text("タブを閉じる")))
                 .child(icon("x", 12., FOREGROUND()))
                 .on_click(cx.listener(move |root, _, _, cx| {
                     cx.stop_propagation();
                     root.close_browser_tab(close.clone(), cx);
                 }))
                 // `opacity-60 transition hover:bg-white/15 hover:opacity-100`.
-                .hover_along(|b, along| b.opacity(0.6 + 0.4 * along).bg(gpui::hsla(0., 0., 1., 0.15 * along))),
+                .hover_along(move |b, along| {
+                    if closes {
+                        b.opacity(0.6 + 0.4 * along).bg(gpui::hsla(0., 0., 1., 0.15 * along))
+                    } else {
+                        b.opacity(0.3)
+                    }
+                }),
         )
         .when(active, |b| {
             b.child(
@@ -458,7 +474,11 @@ fn bar(root: &Root, alone: bool, cx: &Context<Root>) -> impl IntoElement + use<>
     let open = root.browser.open();
     let ready = (open.and_then(|open| open.state.as_ref())).is_some_and(|state| state.status == Status::Ready);
     let tab = open.and_then(Open::tab).filter(|_| ready);
-    let can = tab.map_or((false, false), |tab| (tab.can_back, tab.can_forward));
+    // Where the tab goes is the agent's while it operates it.
+    let free = !root.browser.agent_acts();
+    let can = tab
+        .filter(|_| free)
+        .map_or((false, false), |tab| (tab.can_back, tab.can_forward));
     let loading = tab.is_some_and(|tab| tab.loading);
     let has_page = tab.is_some_and(|tab| !tab.url.is_empty());
     let button = (28., 16., RADIUS_MD);
@@ -495,7 +515,8 @@ fn bar(root: &Root, alone: bool, cx: &Context<Root>) -> impl IntoElement + use<>
                 .when(can.1, |b| b.on_click(history(History::Forward))),
         )
         .child(
-            tool("browser-reload", name, small, title, false, has_page).when(has_page, |b| b.on_click(history(action))),
+            tool("browser-reload", name, small, title, false, has_page && free)
+                .when(has_page && free, |b| b.on_click(history(action))),
         )
         .child(address_box(root, ready, alone, cx))
         .child(stack::split(root, shows_page, wide, cx))
@@ -551,6 +572,8 @@ fn bar(root: &Root, alone: bool, cx: &Context<Root>) -> impl IntoElement + use<>
 
 fn address_box(root: &Root, ready: bool, alone: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
     let editing = root.browser.editing && ready;
+    // The address of the tab an agent operates is not written over.
+    let free = !root.browser.agent_acts();
     let url = (root.browser.open().and_then(Open::tab)).map_or("", |tab| tab.url.as_str());
     let mark = if url.is_empty() {
         "search"
@@ -577,7 +600,14 @@ fn address_box(root: &Root, ready: bool, alone: bool, cx: &Context<Root>) -> imp
         .border_1()
         .border_color(if editing { border_hover() } else { border() })
         .bg(if editing { SURFACE_RAISED() } else { SURFACE() })
-        .hover_now(|b| b.border_color(border_hover()))
+        .when(!free && !editing, |b| b.opacity(0.6))
+        .hover_now(move |b| {
+            if free || editing {
+                b.border_color(border_hover())
+            } else {
+                b
+            }
+        })
         .text_size(px(13.))
         .line_height(px(20.))
         .text_color(MUTED_FG())
@@ -603,7 +633,7 @@ fn address_box(root: &Root, ready: bool, alone: bool, cx: &Context<Root>) -> imp
                             }
                         }),
                 )
-                .when(ready, |b| {
+                .when(ready && free, |b| {
                     b.cursor_text()
                         .on_click(cx.listener(move |root, _, window, cx| root.write_address(&whole, window, cx)))
                 })

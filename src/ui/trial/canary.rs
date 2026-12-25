@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 
 use egpui::SidebarLook;
+use gasho_gpui::browser::AgentState;
 use gasho_gpui::config::Config;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
 use gasho_gpui::state::{CommandResult, MachineInfo, SessionInfo};
@@ -228,9 +229,34 @@ pub(in crate::ui) fn item_look_card(sidebar: &SidebarState, settings: &Settings,
 }
 
 /// The button of the session's header that opens the IntegratedBrowser beside the conversation (integrated-browser,
-/// 4rtofl/Gasho.Epic#1554), where it is for this device.
-pub(in crate::ui) fn browser_button(panel: &SidePanel, cx: &Context<Root>) -> Option<AnyElement> {
-    browser_panel::offered().then(|| browser_panel::header_button(*panel == SidePanel::Browser, cx).into_any_element())
+/// 4rtofl/Gasho.Epic#1554), with a mark while `session`'s agent operates it unseen. None
+/// where there is no browser for this device ([`browser_panel::offered`]).
+pub(in crate::ui) fn browser_button(
+    panel: &SidePanel,
+    session: &SessionInfo,
+    cx: &Context<Root>,
+) -> Option<AnyElement> {
+    browser_panel::offered().then(|| {
+        let acting = browser_operated(session).then(|| session.agent());
+        browser_panel::header_button(*panel == SidePanel::Browser, acting, cx).into_any_element()
+    })
+}
+
+/// [`browser_button`] beside the button that shows the header, while the header is hidden and `session`'s agent operates
+/// the browser unseen: there is no other way to it.
+pub(in crate::ui) fn hidden_browser_button(
+    header_open: bool,
+    panel: &SidePanel,
+    session: Option<&SessionInfo>,
+    cx: &Context<Root>,
+) -> Option<AnyElement> {
+    session
+        .filter(|session| !header_open && *panel != SidePanel::Browser && browser_operated(session))
+        .and_then(|session| browser_button(panel, session, cx))
+}
+
+fn browser_operated(session: &SessionInfo) -> bool {
+    (session.browser.as_ref()).is_some_and(|browser| browser.agent == Some(AgentState::Acting))
 }
 
 /// How wide the panel open is at the most: a page has more to show than the rest, and has what the conversation leaves.

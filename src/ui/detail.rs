@@ -586,6 +586,12 @@ pub fn render(
             detail,
             view.tabs,
             (!view.narrow).then_some(view.header_open),
+            super::trial::hidden_browser_button(
+                view.narrow || view.header_open,
+                view.panel,
+                live.open_session().map(|(_, session)| session),
+                cx,
+            ),
             view.popover,
             view.layers,
             view.controls_room,

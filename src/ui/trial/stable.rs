@@ -199,7 +199,16 @@ pub(in crate::ui) fn item_look_card(_: &SidebarState, _: &Settings, _: &Context<
 }
 
 /// The session's header opens no browser (no integrated-browser), and no panel has one.
-pub(in crate::ui) fn browser_button(_: &SidePanel, _: &Context<Root>) -> Option<AnyElement> {
+pub(in crate::ui) fn browser_button(_: &SidePanel, _: &SessionInfo, _: &Context<Root>) -> Option<AnyElement> {
+    None
+}
+
+pub(in crate::ui) fn hidden_browser_button(
+    _header_open: bool,
+    _: &SidePanel,
+    _: Option<&SessionInfo>,
+    _: &Context<Root>,
+) -> Option<AnyElement> {
     None
 }
 

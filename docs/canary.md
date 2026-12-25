@@ -60,7 +60,7 @@ trial の機能（gasho-hub の Beta の機能だったもの）は、Gasho Cana
 | week-pace | Canary だけのモジュール（`ui/week_pace.rs`） | セッションのフッターの詳しい表示の、週の上限の棒の縦線（今が週のどこか）と「現在：7日中3日目」 |
 | theme-setting | Canary だけのモジュール（`ui/settings/themes.rs`・`ui/theme/builtin.rs`） | 設定の「表示」の「テーマ」（Gasho（標準）・ayu Dark・VS Code Dark 2026）。テーマのプラグインの値は画面の色に当てない |
 | sidebar-tiles | Canary だけのモジュール（`ui/sidebar/tiles.rs`・`ui/settings/item_look.rs`） | サイドバーの上の項目を、アイコンだけのタイルで出す設定（設定 › サイドバーの「サイドバーの項目の表示」）と、そのタイル |
-| integrated-browser | Canary だけのモジュール（`browser`・`ui/browser_panel.rs`・`ui/dialogs/browser_data.rs`） | セッションのヘッダーの地球のボタンと、会話の横のパネルに出る、working server で動くブラウザー。ページの要素に付けるコメントと、会話に添付するページの画像と Console もここにある。指で使う端末（iPhone）には出さない |
+| integrated-browser | Canary だけのモジュール（`browser`・`ui/browser_panel.rs`・`ui/dialogs/browser_data.rs`）、`asks_for_browser`・定数 `INTEGRATED_BROWSER` | セッションのヘッダーの地球のボタンと、会話の横のパネルに出る、working server で動くブラウザー。ページの要素に付けるコメントと、会話に添付するページの画像と Console、エージェントが操作しているあいだのカーソルと、操作を代わる・返すボタンもここにある。指で使う端末（iPhone）には、サイトを開く許可のカードのほかは出さない。セッションの起動でブラウザーの道具を頼むのは `asks_for_browser`（`session.launch` の `browser`。`canLaunchBrowser` を言う gasho-daemon にだけ送る）、サイトを開く許可のカードは定数 `INTEGRATED_BROWSER` |
 | sidebar-items | 定数 `SIDEBAR_ITEMS` | サイドバーの項目の並べ替え・隠す・「その他のツール」 |
 | unified-accounts | 定数 `UNIFIED_ACCOUNTS` | working server ごとにまとめたアカウントの一覧 |
 | prompt-tools | 定数 `PROMPT_TOOLS` | 入力欄のツールのボタン（Ultracode と Fast） |

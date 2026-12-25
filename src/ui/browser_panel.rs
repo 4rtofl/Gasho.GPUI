@@ -10,8 +10,12 @@
 //!
 //! The comments on the page's elements (4rtofl/Gasho.GPUI#817) are in `pick`, which finds the element under the mouse,
 //! `comments`, which keeps and sends them, and `bubble` and `stack`, which draw them; `sent` draws those sent, in the
-//! conversation. `attach` puts the page's image in the message box, and `console` shows its Console.
+//! conversation. `attach` puts the page's image in the message box, and `console` shows its Console. What is seen of an
+//! agent that operates the browser, and its tab taken over from it (4rtofl/Gasho.GPUI#818), is in `agent`.
 
+mod agent;
+#[cfg(all(test, target_os = "linux"))]
+mod agent_tests;
 mod attach;
 mod bubble;
 #[cfg(all(test, target_os = "linux"))]
@@ -111,6 +115,8 @@ pub(super) struct Browser {
     focus_page: bool,
     /// The sessions left with their browser beside them: it comes back as they do.
     left: HashSet<Of>,
+    /// The sessions whose agent the person took its tab over from, and has not given it back to.
+    taken: HashSet<Of>,
     recent: Vec<Recent>,
     comments: Comments,
     console: Console,
@@ -165,6 +171,12 @@ struct Open {
     pressed: Option<(Button, (f32, f32))>,
     /// The mouse is over the page.
     over: bool,
+    /// The cursor of the agent that operates the browser.
+    pointer: Option<agent::Pointer>,
+    /// The agent as gasho-daemon last told it, and whether the person had its tab before they last pressed the button
+    /// that changes that: how it is again if that is refused.
+    agent_was: Option<browser::Agent>,
+    taken_was: bool,
     /// A tab was asked for, and is not there yet; the address to open in it, if one was given.
     adding: bool,
     then: Option<String>,
@@ -221,6 +233,9 @@ impl Open {
             held: Vec::new(),
             pressed: None,
             over: false,
+            pointer: None,
+            agent_was: None,
+            taken_was: false,
             adding: false,
             then: None,
         }
@@ -271,6 +286,7 @@ impl Browser {
             page: cx.new(|_| PageInput::new(root)),
             focus_page: false,
             left: HashSet::new(),
+            taken: HashSet::new(),
             recent: Vec::new(),
             comments: Comments::new(cx),
             console: Console::default(),
@@ -639,6 +655,7 @@ impl Root {
                 open.caret = Some(focus);
                 self.browser_changed(cx);
             }
+            HubToClient::BrowserCursor(cursor) => self.browser_cursor(cursor, cx),
             HubToClient::BrowserSelect(select) => self.browser_select(select, cx),
             HubToClient::BrowserClosed(closed) => {
                 if self.browser.view_mut(&closed.view).is_none() {
@@ -756,6 +773,7 @@ impl Root {
         if remembered {
             self.keep_recent_pages(cx);
         }
+        self.agent_told(first, cx);
         self.comment_s_page_came(cx);
         self.sync_marks();
         self.sync_console(cx);
@@ -877,6 +895,11 @@ impl Root {
                 self.notice = Some(refused.error.into());
                 cx.notify();
             }
+            "browser.control" => {
+                self.control_refused(cx);
+                self.notice = Some(refused.error.into());
+                cx.notify();
+            }
             "browser.element.get" => self.element_refused(&refused.request_id.unwrap_or_default(), refused.error, cx),
             "browser.console.get" => self.console_refused(&refused.request_id.unwrap_or_default(), refused.error, cx),
             // The rest is not what the person asked for by itself: what comes of it shows in the page.
@@ -988,7 +1011,9 @@ impl Root {
 
     /// Closes the tab, and the panel with the last.
     fn close_browser_tab(&mut self, tab: String, cx: &mut Context<Self>) {
-        let Some(open) = self.browser.open() else { return };
+        let Some(open) = self.browser.open().filter(|open| !open.acts_in(&tab)) else {
+            return;
+        };
         let last = open.state.as_ref().is_some_and(|state| state.tabs.len() == 1);
         let view = open.id.clone();
         self.browser_send(Request::TabClose { view, tab });
@@ -998,7 +1023,9 @@ impl Root {
     }
 
     fn browser_history(&mut self, action: History) {
-        let Some(open) = self.browser.open() else { return };
+        let Some(open) = self.browser.open().filter(|open| !open.acts()) else {
+            return;
+        };
         let Some(tab) = open.tab().filter(|tab| !tab.url.is_empty()) else {
             return;
         };
@@ -1017,6 +1044,9 @@ impl Root {
 
     /// Opens `url` in the tab shown; in the one asked for, once it is there.
     fn browser_go(&mut self, url: String, cx: &mut Context<Self>) {
+        if (self.browser.open()).is_some_and(|open| open.acts() && !open.adding) {
+            return;
+        }
         self.browser.comments.goes_elsewhere();
         self.browser.editing = false;
         self.browser.address_error = None;

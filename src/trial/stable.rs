@@ -46,6 +46,15 @@ pub const SESSION_TAB_PIN: bool = false;
 /// senju: none of the screens of Senjus is shown, and a question of a screen tool is shown as any other permission.
 pub const SENJU: bool = false;
 
+/// integrated-browser: sessions are started without the tools of their browser (`session.launch`'s `browser`), whatever
+/// the working server takes…
+pub fn asks_for_browser(_machine: Option<&MachineInfo>) -> bool {
+    false
+}
+
+/// …and the question about a site such a tool is to open is shown as any other permission.
+pub const INTEGRATED_BROWSER: bool = false;
+
 /// reactions: the automations are shown as 「自動処理」.
 pub const REACTIONS: bool = false;
 

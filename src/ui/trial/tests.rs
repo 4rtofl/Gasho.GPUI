@@ -87,6 +87,32 @@ fn gasho_has_none_of_the_trial_features() {
     assert!(!drawn(cx, "header-browser"), "integrated-browser");
 }
 
+/// Gasho: an agent that operates its session's browser shows nowhere, and the question about a site is any other
+/// permission (4rtofl/Gasho.GPUI#818's condition 9).
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_shows_nothing_of_a_browser() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    let machine = json!({"type": "machine", "machine": {
+        "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.99.0",
+        "canBrowser": true, "canLaunchBrowser": true,
+        "sessions": [{"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "waiting", "startedAt": 1,
+            "browser": {"tabs": 1, "agent": "acting"},
+            "permissionRequests": [{"id": "p1", "toolName": "Gasho のブラウザーの道具", "input": "",
+                "browser": {"site": "https://docs.example.com"}}]}]
+    }});
+    let event = ws::Event::Message(serde_json::from_value(machine).expect("a machine"));
+    root.update(cx, |root, cx| {
+        root.ws_event(event, cx);
+        root.sync_forms(cx);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(drawn(cx, "permission-card") && !drawn(cx, "site-card"));
+    assert!(!drawn(cx, "header-browser"));
+}
+
 /// Gasho: the window is drawn in the colors of the theme plugin enabled, and 設定 › 表示 has no themes to pick from
 /// (theme-setting); one Gasho Canary's settings had picked does nothing.
 #[cfg(not(feature = "canary"))]

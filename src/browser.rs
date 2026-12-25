@@ -9,6 +9,7 @@
 pub mod address;
 pub mod comments;
 pub mod console;
+pub mod cursor;
 pub mod input;
 pub mod recent;
 pub mod shot;
@@ -115,6 +116,9 @@ pub enum Request {
     PortsGet { view: String, request_id: String },
     #[serde(rename = "browser.data.clear", rename_all = "camelCase")]
     DataClear { view: String, request_id: String },
+    /// Takes the tab an agent operates over from it, or gives it back.
+    #[serde(rename = "browser.control")]
+    Control { view: String, to: Control },
     /// Fetches Chromium: sent only as the person asks for it.
     #[serde(rename = "browser.install")]
     Install { view: String },
@@ -141,6 +145,14 @@ pub enum History {
     Stop,
 }
 
+/// Who is to operate the tab an agent works in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Control {
+    User,
+    Agent,
+}
+
 /// The answer to [`Request::Open`]: the view, or why there is none.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -160,6 +172,8 @@ pub struct State {
     pub tabs: Vec<Tab>,
     /// The tab the view shows.
     pub tab: Option<String>,
+    /// The agent that operates the browser, from when it begins until it is done.
+    pub agent: Option<Agent>,
     pub install: Option<Install>,
     pub error: Option<String>,
 }
@@ -170,6 +184,31 @@ impl State {
         let id = self.tab.as_ref()?;
         self.tabs.iter().find(|tab| tab.id == *id)
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Agent {
+    /// The tab it operates.
+    pub tab: String,
+    pub state: AgentState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentState {
+    /// The person took the tab over, and the agent waits.
+    Held,
+    /// The agent operates its tab: gasho-daemon drops what the person does in it. Also a state this app does not know,
+    /// from which the tab can be taken over all the same.
+    #[serde(other)]
+    Acting,
+}
+
+/// What a session's card and header say of its browser.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Summary {
+    #[serde(default)]
+    pub agent: Option<AgentState>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

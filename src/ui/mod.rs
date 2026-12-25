@@ -7239,8 +7239,17 @@ impl Root {
                         session,
                         &self.parts.root_motion,
                     ),
-                    toggle: session_tabs::header_toggle("top-bar-header", self.header_open(), &self.tab_sort.stops, cx)
-                        .into_any_element(),
+                    toggle: {
+                        let open = self.header_open();
+                        let toggle = session_tabs::header_toggle("top-bar-header", open, &self.tab_sort.stops, cx);
+                        match trial::hidden_browser_button(open, &self.panel, Some(session), cx) {
+                            None => toggle.into_any_element(),
+                            Some(button) => (div().flex_none().flex().items_center())
+                                .child(button)
+                                .child(toggle)
+                                .into_any_element(),
+                        }
+                    },
                 }
             }
             _ => sidebar::TopBar::Logo,
@@ -8266,7 +8275,10 @@ impl Root {
                 .filter(|r| {
                     matches!(
                         permission_card(r, screens),
-                        PermissionCard::Questions(_) | PermissionCard::Plan(_) | PermissionCard::Screen(_)
+                        PermissionCard::Questions(_)
+                            | PermissionCard::Plan(_)
+                            | PermissionCard::Screen(_)
+                            | PermissionCard::Browser(_)
                     )
                 })
                 .cloned()
@@ -8356,7 +8368,7 @@ impl Root {
                         revise: Some(detail.revise_stop(&request.id, cx).focus),
                     }
                 }
-                PermissionCard::Screen(_) => {
+                PermissionCard::Screen(_) | PermissionCard::Browser(_) => {
                     // 断る opens it; Ctrl+Enter (⌘+Enter) refuses with what was written, as 断る does.
                     let placeholder =
                         format!("断る理由や、代わりにしてほしいことを {speaker} に伝えます（書かなくても断れます）");
@@ -8534,7 +8546,7 @@ impl Root {
     }
 
     /// Sends the plan back with what was written, or declines it when nothing was; refuses a question of a screen tool
-    /// with what was written for the agent, or without it.
+    /// or about a site with what was written for the agent, or without it.
     fn send_back_plan(&mut self, permission_id: &str, cx: &mut Context<Self>) {
         if self.form_composing(permission_id, cx) {
             return;
