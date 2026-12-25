@@ -204,7 +204,8 @@ pub(in crate::ui) fn no_panel_image(path: &str, file: &FileContent) -> Option<St
     if let Some(MediaEntry::Unsupported(mime)) = never_drawn(path) {
         return not_drawn(&mime).map(|why| format!("{why}。"));
     }
-    (file.size <= MOST).then(|| {
+    // It gave the text of one that is a text, which none draws.
+    (file.size <= MOST && (file.binary || file.too_large)).then(|| {
         "この working server の gasho-daemon は古いため、この画像を表示できません。gasho-daemon を更新してください。".into()
     })
 }

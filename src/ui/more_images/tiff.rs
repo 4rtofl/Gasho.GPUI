@@ -84,7 +84,7 @@ impl<'a> Tiff<'a> {
     fn tag(&self, tags: &Range<usize>, name: usize) -> Option<(usize, usize)> {
         let named = |tag: usize| {
             let size = match self.number(tag + 2, 2)? {
-                1 => 1,
+                1 | 7 => 1,
                 3 => 2,
                 4 | 13 => 4,
                 16 | 18 => 8,

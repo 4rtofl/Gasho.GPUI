@@ -25,6 +25,9 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Pixels, String> {
     {
         brand.copy_from_slice(b"avif");
     }
+    if overlong(&bytes) {
+        return Err("one of its items is said to be longer than the file".into());
+    }
     let file = AvifParser::from_bytes(&bytes).map_err(said)?;
     // The file's word on its colors goes before the picture's own.
     let coding = match file.nclx_color_info() {
@@ -93,6 +96,69 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Pixels, String> {
         pixels = pixels.mirrored(mirror.axis == 1);
     }
     Ok(pixels)
+}
+
+/// Whether an item of `file` is said to be longer than all of it. An item may be in thousands of parts, each of them nearly
+/// the whole file, which the parser puts together however much memory they take.
+pub(super) fn overlong(file: &[u8]) -> bool {
+    boxes(file, b"meta")
+        .flat_map(|meta| boxes(meta.get(4..).unwrap_or_default(), b"iloc"))
+        .filter_map(longest)
+        .any(|length| length > file.len() as u64)
+}
+
+/// What is in each box of `rest` that is named `name`.
+fn boxes<'a>(mut rest: &'a [u8], name: &'static [u8; 4]) -> impl Iterator<Item = &'a [u8]> {
+    let next = move || {
+        let (size, head) = match joined(rest.get(..4)?) {
+            // As far as there is any.
+            0 => (u64::MAX, 8),
+            1 => (joined(rest.get(8..16)?), 16),
+            size => (size, 8),
+        };
+        let (this, others) = rest.split_at(size.min(rest.len() as u64) as usize);
+        rest = others;
+        Some((this.get(4..8)?, this.get(head..)?))
+    };
+    std::iter::from_fn(next).filter_map(move |(named, content)| (named == name).then_some(content))
+}
+
+fn joined(digits: &[u8]) -> u64 {
+    digits.iter().fold(0, |number, digit| (number << 8) | u64::from(*digit))
+}
+
+/// How long the longest item is by `places` (what is in an `iloc` box), which says where the parts of each are. None where
+/// it breaks, as the parser finds too.
+fn longest(places: &[u8]) -> Option<u64> {
+    let mut rest = places;
+    let mut number = |size: usize| {
+        let (digits, others) = rest.split_at_checked(size)?;
+        rest = others;
+        Some(joined(digits))
+    };
+    let version = number(4)? >> 24;
+    let sizes = number(2)?;
+    let size = |at: u32| ((sizes >> at) & 0xf) as usize;
+    let (offset, length, base) = (size(12), size(8), size(4));
+    // From the second version on, it is also said what the parts are of.
+    let (kind, index) = if version == 0 { (0, 0) } else { (2, size(0)) };
+    let id = if version < 2 { 2 } else { 4 };
+    let mut longest = 0;
+    for _ in 0..number(id)? {
+        number(id + kind + 2 + base)?;
+        let parts = number(2)?;
+        let mut item = 0u64;
+        for _ in 0..parts {
+            number(index + offset)?;
+            item = match number(length)? {
+                // As far as what it is in goes.
+                0 if parts > 1 => return Some(u64::MAX),
+                part => item.saturating_add(part),
+            };
+        }
+        longest = longest.max(item);
+    }
+    Some(longest)
 }
 
 /// What `clean` keeps of `pixels`: where it starts and how far it goes, across and down. It says how large that is, and how
