@@ -8,16 +8,18 @@
 //! For a format whose files hold others: its line in `formats::take`, and [`Root::open_inner_file`] and
 //! [`Root::save_inner_file`] where they are pressed.
 
-use std::io::{self, Read};
+use std::io::{self, Cursor, Read};
 use std::path::Path;
 use std::process::{ChildStdout, Command};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use gasho_gpui::attachment::{decoded_pixels, guess_mime, image_dimensions};
+use gasho_gpui::attachment::{decoded_pixels, guess_mime};
 use gasho_gpui::hub;
-use gpui::{Context, ImageFormat, Task};
+use gpui::{Context, ImageFormat, RenderImage, SvgRenderer, Task};
+use image::codecs::gif::GifDecoder;
+use image::{AnimationDecoder, ImageDecoder, ImageReader, Limits};
 
 use super::super::attached_image::AttachedViewer;
 use super::super::tab_stops::Stops;
@@ -25,7 +27,7 @@ use super::super::{Detail, MediaEntry, Root, decoded};
 use super::formats::Format;
 use super::local::local_name;
 use super::reader::{self, Failure, Untaken};
-use super::{FileViewer, MAX_BYTES, Stage, TOO_LARGE, format_for};
+use super::{FileViewer, MAX_BYTES, NOT_SHOWN, Stage, TOO_LARGE, format_for};
 
 /// How long a file is written to where it is saved before it is given up. One of any size is saved, unlike one shown.
 const SAVED_WITHIN: Duration = Duration::from_secs(10 * 60);
@@ -92,24 +94,77 @@ fn image_type(name: &str) -> Option<&'static str> {
     guess_mime(name).filter(|mime| ImageFormat::from_mime_type(mime).is_some())
 }
 
-/// The type of an image by how it begins, or `named`, by its name: one saved from a page often has the extension of
-/// another, which gpui does not read it as.
-fn own_type(named: &'static str, bytes: &[u8]) -> &'static str {
-    match bytes {
-        [0x89, b'P', b'N', b'G', ..] => "image/png",
-        [0xff, 0xd8, 0xff, ..] => "image/jpeg",
-        [b'G', b'I', b'F', b'8', ..] => "image/gif",
-        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "image/webp",
-        [b'B', b'M', ..] => "image/bmp",
-        [b'I', b'I', 0x2a, 0, ..] | [b'M', b'M', 0, 0x2a, ..] => "image/tiff",
-        _ => named,
+/// The image `bytes`, whose name is of the type `named`, or why it is not shown.
+fn read_image(
+    key: &str,
+    named: &'static str,
+    bytes: Vec<u8>,
+    svg_renderer: SvgRenderer,
+) -> Result<Arc<RenderImage>, &'static str> {
+    let mime = own_type(named, &bytes);
+    if is_large_image(mime, &bytes) {
+        return Err(LARGE_IMAGE);
+    }
+    if mime == "image/gif" {
+        return gif(&bytes).ok_or(NO_IMAGE);
+    }
+    match decoded(key, mime, bytes, svg_renderer).1 {
+        MediaEntry::Loaded(image) => Ok(image),
+        MediaEntry::Unsupported(_) => Err(NOT_SHOWN),
+        _ => Err(NO_IMAGE),
     }
 }
 
-/// Whether an image is larger than is shown. An SVG, which gpui draws no larger than it can, tells no size.
+/// The type of an image by how it begins, or `named`: one saved from a page, or by a phone, often has the extension of
+/// another, which gpui does not read it as.
+fn own_type(named: &'static str, bytes: &[u8]) -> &'static str {
+    match bytes {
+        // AVIF and HEIC, neither of which gpui reads.
+        [_, _, _, _, b'f', b't', b'y', b'p', ..] => "image/heif",
+        _ => image::guess_format(bytes).map_or(named, |format| format.to_mime_type()),
+    }
+}
+
+/// Whether an image is larger than is shown, as what gpui decodes it with reads its header. An SVG, which gpui draws no
+/// larger than it can, tells no size.
 fn is_large_image(mime: &str, bytes: &[u8]) -> bool {
-    image_dimensions(Some(mime), bytes).is_some_and(|(width, height)| width.max(height) > MAX_SIDE)
+    // One this fails on, gpui fails on too, before it makes room for the pixels.
+    let decoder = image::ImageFormat::from_mime_type(mime)
+        .and_then(|format| ImageReader::with_format(Cursor::new(bytes), format).into_decoder().ok());
+    let Some(decoder) = decoder else {
+        return false;
+    };
+    let (width, height) = decoder.dimensions();
+    let pixels = u64::from(width) * u64::from(height);
+    // A CMYK image takes more as it is read than the RGB one made of it.
+    let bits = (decoder.color_type().bits_per_pixel()).max(decoder.original_color_type().bits_per_pixel());
+    // A TIFF alone is decoded within the limits that are set unless others are.
+    let most = Limits::default().max_alloc.filter(|_| mime == "image/tiff");
+    width.max(height) > MAX_SIDE
+        || pixels > MAX_PIXELS
         || decoded_pixels(mime, bytes).is_some_and(|pixels| pixels > MAX_PIXELS)
+        || most.is_some_and(|most| pixels * u64::from(bits) / 8 > most)
+}
+
+/// The frames of a GIF up to where it cannot be read. gpui asks one that is cut short for its next frame for ever.
+fn gif(bytes: &[u8]) -> Option<Arc<RenderImage>> {
+    let mut decoder = GifDecoder::new(Cursor::new(bytes)).ok()?;
+    // The picture so far and the frame that comes, which can say it is larger than the picture.
+    let mut limits = Limits::no_limits();
+    limits.max_alloc = Some(2 * 4 * MAX_PIXELS);
+    decoder.set_limits(limits).ok()?;
+    let frames: Vec<_> = decoder
+        .into_frames()
+        .map_while(Result::ok)
+        .map(|mut frame| {
+            // In the order gpui has the colors of a pixel.
+            for pixel in frame.buffer_mut().chunks_exact_mut(4) {
+                pixel.swap(0, 2);
+            }
+            frame
+        })
+        .collect();
+    (!frames.is_empty()).then(|| Arc::new(RenderImage::new(frames)))
 }
 
 /// Closes what is open over the file that holds it, and nothing else: false when nothing is.
@@ -224,11 +279,10 @@ impl Root {
         let stopped = stop.clone();
         let read = cx.background_executor().spawn(async move {
             let bytes = file.take(take, &stopped)?;
-            let mime = own_type(mime, &bytes);
-            if is_large_image(mime, &bytes) {
-                return Err(LARGE_IMAGE.to_owned());
+            match read_image(&key, mime, bytes, svg_renderer) {
+                Ok(image) => Ok((key, image)),
+                Err(why) => Err(why.to_owned()),
             }
-            Ok(decoded(&key, mime, bytes, svg_renderer))
         });
         cx.spawn(async move |this, cx| {
             let read = read.await;
@@ -240,7 +294,7 @@ impl Root {
     fn inner_image_read(
         &mut self,
         stop: &Arc<AtomicBool>,
-        read: Result<(String, MediaEntry), String>,
+        read: Result<(String, Arc<RenderImage>), String>,
         cx: &mut Context<Self>,
     ) {
         let Some(viewer) = self.file_viewer_of(stop) else {
@@ -248,11 +302,7 @@ impl Root {
         };
         cx.notify();
         let (key, image) = match read {
-            Ok((key, MediaEntry::Loaded(image))) => (key, image),
-            Ok(_) => {
-                viewer.stage = Stage::Said(NO_IMAGE.into());
-                return;
-            }
+            Ok(read) => read,
             Err(why) => {
                 viewer.stage = Stage::Said(why.into());
                 return;
