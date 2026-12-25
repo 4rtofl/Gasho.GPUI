@@ -14,9 +14,9 @@ use cfb::CompoundFile;
 use encoding_rs::{
     BIG5, EUC_JP, EUC_KR, Encoding, GB18030, GBK, ISO_2022_JP, KOI8_R, KOI8_U, SHIFT_JIS, UTF_8, UTF_16LE,
 };
-use mail_parser::html_to_text;
+use mail_parser::Charset;
 
-use super::{Attachment, BROKEN, BROKEN_FILE, Mail, NO_CONTENTS, ONLY_RTF, here, person};
+use super::{Attachment, BROKEN, BROKEN_FILE, EMBEDDED, Mail, NO_CONTENTS, ONLY_RTF, guessed, here, html_text, person};
 
 /// The properties read, by their number ([MS-OXPROPS]).
 mod property {
@@ -85,6 +85,8 @@ pub(super) fn take(bytes: &[u8], part: usize) -> Result<Vec<u8>, &'static str> {
     let mail = at.join(stream_name(ATTACH_DATA, STORAGE));
     let file = if msg.is_mail(&mail) {
         msg.attached_mail(&mail).map(Some)
+    } else if msg.file.is_storage(&mail) {
+        return Err(EMBEDDED);
     } else {
         msg.stream(&at.join(stream_name(ATTACH_DATA, BINARY)))
     };
@@ -127,9 +129,10 @@ impl<'a> Msg<'a> {
         }
         let (mut to, mut cc) = (Vec::new(), Vec::new());
         for at in self.storages(RECIPIENT) {
-            let kind = self.values_of(&at, OTHER_HEAD)?.get(&RECIPIENT_TYPE).copied();
+            // One with nothing of them is left out, and the mail is read.
+            let values = self.values_of(&at, OTHER_HEAD).unwrap_or_default();
             // The bits over the last four say how it was sent to them.
-            let list = match kind.unwrap_or_default() & 0xf {
+            let list = match values.get(&RECIPIENT_TYPE).copied().unwrap_or_default() & 0xf {
                 1 => &mut to,
                 2 => &mut cc,
                 _ => continue,
@@ -143,9 +146,18 @@ impl<'a> Msg<'a> {
         }
         let mut body = self.text(root, BODY)?;
         if body.trim().is_empty() {
-            body = html_to_text(&self.html()?);
+            body = html_text(&self.html()?);
         }
-        let only_rtf = body.trim().is_empty() && self.file.is_stream(root.join(stream_name(RTF_COMPRESSED, BINARY)));
+        let has = |property, kind| self.file.is_stream(root.join(stream_name(property, kind)));
+        // Outlook keeps the text in RTF beside another form of it, which is empty when nothing was written.
+        let another = [
+            (BODY, UNICODE),
+            (BODY, STRING_8),
+            (HTML, UNICODE),
+            (HTML, STRING_8),
+            (HTML, BINARY),
+        ];
+        let only_rtf = has(RTF_COMPRESSED, BINARY) && !another.iter().any(|(property, kind)| has(*property, *kind));
         let sent = [CLIENT_SUBMIT_TIME, MESSAGE_DELIVERY_TIME]
             .iter()
             .filter_map(|property| self.values.get(property).copied())
@@ -175,9 +187,15 @@ impl<'a> Msg<'a> {
             }
             let name = self.first_text(at, &[ATTACH_LONG_FILENAME, ATTACH_FILENAME, DISPLAY_NAME])?;
             let extension = self.text(at, ATTACH_EXTENSION)?;
-            let data = at.join(stream_name(ATTACH_DATA, BINARY));
-            // One kept elsewhere, as a file shared by its link, has none.
-            let size = self.file.entry(data).map_or(0, |data| data.len());
+            let size = if self.file.is_storage(&mail) {
+                let within = self.file.walk_storage(&mail)?;
+                let sizes = within.filter(|entry| entry.is_stream()).map(|entry| entry.len());
+                sizes.sum::<u64>()
+            } else {
+                // One kept elsewhere, as a file shared by its link, has none.
+                let data = at.join(stream_name(ATTACH_DATA, BINARY));
+                self.file.entry(data).map_or(0, |data| data.len())
+            };
             attachments.push(Attachment::new(number, &name, &extension, size as usize));
         }
         Ok(attachments)
@@ -308,15 +326,15 @@ impl<'a> Msg<'a> {
     }
 }
 
-/// `bytes` in `encoding`; when it is not said, in UTF-8 if they can be, and in that of Windows in Japanese otherwise.
+/// `bytes` in `encoding`, when it is said.
 fn decoded(bytes: &[u8], encoding: Option<&'static Encoding>) -> String {
-    match encoding {
-        Some(encoding) => encoding.decode(bytes).0.into_owned(),
-        None => match std::str::from_utf8(bytes) {
-            Ok(text) => text.to_owned(),
-            Err(_) => SHIFT_JIS.decode(bytes).0.into_owned(),
-        },
-    }
+    let text = match encoding {
+        // encoding_rs reads no letter of Japanese right after another turn of the encoding.
+        Some(encoding) if encoding == ISO_2022_JP => Charset::Iso2022Jp.decode(bytes),
+        Some(encoding) => encoding.decode(bytes).0,
+        None => guessed(bytes),
+    };
+    text.into_owned()
 }
 
 /// The encoding of a code page of Windows.
@@ -327,7 +345,7 @@ fn encoding(codepage: u32) -> Option<&'static Encoding> {
         949 | 51949 => EUC_KR,
         950 => BIG5,
         1200 => UTF_16LE,
-        20127 | 65001 => UTF_8,
+        65001 => UTF_8,
         20866 => KOI8_R,
         20932 | 51932 => EUC_JP,
         21866 => KOI8_U,

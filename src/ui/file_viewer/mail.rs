@@ -6,9 +6,11 @@
 //! text, and the files attached to it, one of which is taken out. Only the process that reads a file (`reader.rs`) runs
 //! this. A text in HTML is read as what it says alone, and nothing it points to is asked for.
 
+use std::borrow::Cow;
 use std::io::Write;
 
 use gasho_gpui::local_time::{date_time, offset_seconds};
+use mail_parser::{Charset, html_to_text};
 use serde::{Deserialize, Serialize};
 
 use super::formats::Contents;
@@ -20,15 +22,19 @@ mod tests;
 
 const BROKEN: &str = "ファイルを開けませんでした。メールとして読めません。壊れている可能性があります。";
 const BROKEN_FILE: &str = "メールから取り出せませんでした。壊れている可能性があります。";
-const NO_CONTENTS: &str = "中身がメールに入っていないので、開けません。";
-const NO_BODY: &str = "本文はありません。";
+const NO_CONTENTS: &str = "中身がメールに入っていません。";
+const EMBEDDED: &str = "本文に埋め込まれた図や表なので、取り出せません。";
+const NO_BODY: &str = "本文に文字はありません。";
 const ONLY_RTF: &str = "本文は、対応していない形式（RTF）なので表示できません。";
+const SEALED: &str = "本文は、暗号化か電子署名の形式（S/MIME・PGP）なので表示できません。";
 const CUT: &str = "本文が長いので、1MB までを表示しています。";
 
 /// The longest text shown, in bytes: that of a text file (`formats.rs`).
 const MAX_BODY: usize = 1024 * 1024;
-/// The longest subject, name or list of addresses shown, in characters.
+/// The longest subject or name shown, in characters.
 const MAX_LINE: usize = 1000;
+/// The longest list of those a mail is to, in characters: some hundreds of them.
+const MAX_LIST: usize = 10_000;
 
 /// A mail as it is shown. What it does not say is empty.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -82,8 +88,13 @@ pub(super) fn take(bytes: &[u8], part: usize, to: &mut dyn Write) -> Result<(), 
 impl Mail {
     /// The mail as it was read, made fit to be shown.
     fn shown(mut self) -> Self {
-        for said in [&mut self.subject, &mut self.from, &mut self.to, &mut self.cc] {
-            *said = line(said);
+        for (said, most) in [
+            (&mut self.subject, MAX_LINE),
+            (&mut self.from, MAX_LINE),
+            (&mut self.to, MAX_LIST),
+            (&mut self.cc, MAX_LIST),
+        ] {
+            *said = line(said, most);
         }
         let body = self.body.replace("\r\n", "\n").replace('\r', "\n").replace('\0', "");
         let body = body.trim_end().trim_start_matches('\n');
@@ -91,7 +102,10 @@ impl Mail {
         if self.body.len() < body.len() {
             self.note = Some(CUT.into());
         } else if body.is_empty() && self.note.is_none() {
-            self.note = Some(NO_BODY.into());
+            // All of a mail in S/MIME, its text too, is this one file.
+            let is_sealed = |file: &Attachment| file.name.to_lowercase().ends_with(".p7m");
+            let sealed = self.attachments.iter().any(is_sealed);
+            self.note = Some(if sealed { SEALED } else { NO_BODY }.into());
         }
         self
     }
@@ -101,9 +115,9 @@ impl Attachment {
     /// The attachment `at`, which its mail calls `name`: one with no name is called by its number, with `extension`
     /// (`.png`).
     fn new(at: usize, name: &str, extension: &str, size: usize) -> Self {
-        let mut name = line(name);
+        let mut name = line(name, MAX_LINE);
         if name.is_empty() {
-            name = format!("添付 {}{}", at + 1, line(extension));
+            name = format!("添付 {}{}", at + 1, line(extension, MAX_LINE));
         }
         Self {
             name,
@@ -121,13 +135,13 @@ impl Attachment {
     }
 }
 
-/// `text` in one line, as far as it is shown.
-fn line(text: &str) -> String {
+/// `text` in one line, as far as it is shown: `most` characters.
+fn line(text: &str, most: usize) -> String {
     let text = text.trim_matches(|char: char| char.is_whitespace() || char.is_control());
     // The marks that turn the order of the letters after them would show `gpj.exe` as `exe.jpg`.
     let turns = |char: &char| matches!(char, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
     let mut chars = text.chars().filter(|char| !turns(char));
-    let mut line: String = (chars.by_ref().take(MAX_LINE))
+    let mut line: String = (chars.by_ref().take(most))
         .map(|char| if char.is_control() { ' ' } else { char })
         .collect();
     if chars.next().is_some() {
@@ -143,6 +157,34 @@ fn person(name: &str, address: &str) -> String {
         ("", address) => address.to_owned(),
         (name, address) if name.eq_ignore_ascii_case(address) => address.to_owned(),
         (name, address) => format!("{name} <{address}>"),
+    }
+}
+
+/// `bytes`, which do not say what they are in, in the encoding of those a mail in Japanese is in that reads the most of
+/// them.
+fn guessed(bytes: &[u8]) -> Cow<'_, str> {
+    // ISO-2022-JP is all of ASCII's bytes.
+    if bytes.windows(3).any(|three| matches!(three, b"\x1b$B" | b"\x1b$@")) {
+        return Charset::Iso2022Jp.decode(bytes);
+    }
+    let charset = match std::str::from_utf8(bytes) {
+        Ok(text) => return Cow::Borrowed(text),
+        // Cut within its last letter.
+        Err(error) if error.error_len().is_none() => Charset::Utf8,
+        Err(_) => [Charset::Utf8, Charset::EucJp, Charset::ShiftJis]
+            .into_iter()
+            .min_by_key(|charset| charset.decode(bytes).matches(char::REPLACEMENT_CHARACTER).count())
+            .unwrap_or_default(),
+    };
+    charset.decode(bytes)
+}
+
+/// What `html` says. The end of its head may be left out: mail-parser would take all that follows for the head.
+fn html_text(html: &str) -> String {
+    let lower = html.to_ascii_lowercase();
+    match lower.find("<body") {
+        Some(body) if !lower.contains("</head") => html_to_text(&format!("{}</head>{}", &html[..body], &html[body..])),
+        _ => html_to_text(html),
     }
 }
 
