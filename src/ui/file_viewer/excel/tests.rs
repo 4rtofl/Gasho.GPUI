@@ -175,6 +175,10 @@ fn a_formula_without_a_result_is_read_as_it_is_written() {
     let place = names.iter().position(|name| name == "未計算").unwrap();
     let (_, table) = sheet(XLSX, place);
     assert_eq!([table.cell(0, 0).text, table.cell(1, 0).text], ["2", "=A1*3"]);
+
+    // It writes that of a 「データ テーブル」 of Excel without letters.
+    let rows = "<row r='1'><c><f t='dataTable' ref='A1:A2' r1='C1'/><v/></c><c><v>1</v></c></row>";
+    assert_eq!(row(&sheet(&xlsx(&[], &[0], rows), 0).1, 0), ["", "1"]);
 }
 
 // XlsxWriter, which pandas writes with, saves 0 for each result it is not given, and asks Excel to work them out.
@@ -232,42 +236,59 @@ fn a_formula_whose_result_is_an_empty_text_shows_nothing() {
 
 // xlwt, which pandas wrote xls files with, saves a text without letters for each result. Of another program, it is one.
 // Apache POI saves 0 for each it has not calculated, and asks Excel to calculate the formula, or the sheet, or the book.
-// JExcelApi saves 4 for each. OpenOffice asks it of the formulas it has calculated.
+// JExcelApi saves 4 for each it adds to a file. OpenOffice asks it of the formulas it has calculated.
 #[test]
 fn a_formula_of_an_xls_without_its_result_is_read_as_it_is_written() {
     let (empty, zero) = ([3, 0, 0, 0, 0, 0, 0xFF, 0xFF], [0; 8]);
     let [three, four] = [3f64, 4.].map(f64::to_le_bytes);
+    let (saved, asks, of_jxl) = ([0; 6], [2, 0, 0, 0, 0, 0], [2, 0, 0, 0, 0xE0, 0xFC]);
     // `1+2`: two numbers, and what adds them.
-    let formula = |column: u8, (result, asks): ([u8; 8], bool)| {
-        let options = [if asks { 2 } else { 0 }, 0, 0, 0, 0, 0];
+    let formula = |column: u8, (result, options): ([u8; 8], [u8; 6])| {
         let tokens = [7, 0, 0x1E, 1, 0, 0x1E, 2, 0, 0x03];
         record(0x0006, &[&[0, 0, column, 0, 0, 0], &result, &options, &tokens])
     };
     let general = [&[7, 0, 0][..], b"General"].concat();
     let by = |name: &str| record(0x005C, &[format!("{name:112}").as_bytes()]);
-    let (by_xlwt, by_jxl, by_calc) = (by("None"), by("Java Excel API v2.6.12"), by("\x04\0\0Calc"));
-    let by_another = Vec::new();
+    let (by_xlwt, told_a_name, by_jxl) = (by("None"), by("sales"), by("Java Excel API v2.6.12"));
+    let (by_calc, as_excel_95) = (by("\x04\0\0Calc"), by("\x04Calc"));
+    let by_another = by("\x05\0\0sales");
     let asks_of_all = record(0x01C1, &[&[0xC1, 1], &[0; 6]]);
     for (more, [first, second], shown) in [
-        (&by_xlwt, [(empty, false), (empty, false)], ["=1+2", "=1+2"]),
-        (&by_another, [(empty, false), (three, false)], ["", "3"]),
-        (&by_another, [(zero, true), (zero, false)], ["=1+2", "0"]),
-        (&by_another, [(zero, true), (three, false)], ["=1+2", "3"]),
-        (&by_another, [(zero, true), (three, true)], ["0", "3"]),
-        (&by_another, [(empty, true), (zero, true)], ["", "0"]),
-        (&by_jxl, [(four, true), (three, false)], ["=1+2", "3"]),
-        (&by_calc, [(zero, true), (zero, true)], ["0", "0"]),
-        (&asks_of_all, [(zero, false), (zero, false)], ["=1+2", "=1+2"]),
-        (&asks_of_all, [(empty, false), (zero, false)], ["", "=1+2"]),
+        (&by_xlwt, [(empty, saved), (empty, saved)], ["=1+2", "=1+2"]),
+        (&told_a_name, [(empty, saved), (empty, saved)], ["=1+2", "=1+2"]),
+        (&by_another, [(empty, saved), (three, saved)], ["", "3"]),
+        (&by_another, [(zero, asks), (zero, saved)], ["=1+2", "0"]),
+        (&by_another, [(zero, asks), (three, saved)], ["=1+2", "3"]),
+        (&by_another, [(zero, asks), (four, asks)], ["0", "4"]),
+        (&by_another, [(empty, asks), (zero, asks)], ["", "0"]),
+        (&by_another, [(four, of_jxl), (four, saved)], ["=1+2", "4"]),
+        (&by_jxl, [(empty, saved), (four, of_jxl)], ["", "=1+2"]),
+        (&by_calc, [(zero, asks), (zero, asks)], ["0", "0"]),
+        (&as_excel_95, [(zero, asks), (zero, asks)], ["0", "0"]),
+        (&asks_of_all, [(zero, saved), (zero, saved)], ["=1+2", "=1+2"]),
+        (&asks_of_all, [(empty, saved), (zero, saved)], ["", "=1+2"]),
     ] {
         let cells = [formula(0, first), formula(1, second)];
         let (_, table) = sheet(&xls_with(more, 0x0600, 0, &general, &cells), 0);
         assert_eq!(row(&table, 0), shown, "{first:?} {second:?}");
     }
     let asks_of_the_sheet = record(0x005E, &[&[0; 2]]);
-    let cells = [asks_of_the_sheet, formula(0, (zero, false)), formula(1, (zero, false))];
+    let cells = [asks_of_the_sheet, formula(0, (zero, saved)), formula(1, (zero, saved))];
     let (_, table) = sheet(&xls(0x0600, 0, &general, &cells), 0);
     assert_eq!(row(&table, 0), ["=1+2", "=1+2"]);
+}
+
+// A record holds 8,224 bytes: the rest of a longer text goes on in others, each of which says how wide its letters are.
+#[test]
+fn a_long_text_that_is_the_result_of_a_formula_of_an_xls_is_read_whole() {
+    let is_a_text = [0, 0, 0, 0, 0, 0, 0xFF, 0xFF];
+    let formula = record(0x0006, &[&[0; 6], &is_a_text, &[0; 6], &[3, 0, 0x1E, 1, 0]]);
+    let wide = [0x42, 0x30].repeat(4110);
+    let text = record(0x0207, &[&5000u16.to_le_bytes(), &[1], &wide]);
+    let more = record(0x003C, &[&[0], &[b'a'; 890]]);
+    let general = [&[7, 0, 0][..], b"General"].concat();
+    let (_, table) = sheet(&xls(0x0600, 0, &general, &[formula, text, more]), 0);
+    assert_eq!(table.cell(0, 0).text, "あ".repeat(4110) + &"a".repeat(890));
 }
 
 // Condition 3: calamine says these as Excel in English shows them.
