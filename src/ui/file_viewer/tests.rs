@@ -1066,6 +1066,56 @@ mod window {
             close(&root, cx);
         }
 
+        #[test]
+        fn a_pdf_opened_by_a_key_is_zoomed_by_the_keys_alone() {
+            let hub = hub(&[("a.PDF", "%PDF")]);
+            READER.set(Some(|| drawer("keys", 1, 0)));
+            let text = format!("見て\n@{ATTACHED}a.PDF");
+            let entries = json!([{"uuid": "u", "role": "user", "blocks": [{"type": "text", "text": text}]}]);
+            let mut app = TestAppContext::single();
+            let (root, cx) = session(&mut app, true, entries, json!([]));
+            root.update(cx, |root, _| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    unreachable!("the tests' window is connected")
+                };
+                live.connected.server = hub.url.clone();
+            });
+            tab_until(&root, cx, |at| at.starts_with("session:attachment-"));
+            press_and_let_go(&root, cx, "enter");
+            settle(&root, cx);
+            assert!(drawn(cx, "file-viewer-zoom 100%"));
+            assert_eq!(at(&root, cx), "viewer:close");
+            for button in ["zoom-out", "zoom-in", "zoom-width", "open-elsewhere", "save", "close"] {
+                tab(&root, cx, false);
+                assert_eq!(at(&root, cx), format!("viewer:{button}"));
+            }
+
+            tab(&root, cx, false);
+            press_and_let_go(&root, cx, "enter");
+            assert!(drawn(cx, "file-viewer-zoom 90%"));
+            for _ in 0..8 {
+                press_and_let_go(&root, cx, "enter");
+            }
+            assert!(drawn(cx, "file-viewer-zoom 25%"), "the last step");
+            assert_eq!(at(&root, cx), "viewer:zoom-out", "it keeps the keys");
+
+            tab(&root, cx, false);
+            press_and_let_go(&root, cx, "space");
+            assert!(drawn(cx, "file-viewer-zoom 33%"));
+
+            tab(&root, cx, false);
+            press_and_let_go(&root, cx, "enter");
+            settle(&root, cx);
+            let (page, pages) = (
+                cx.debug_bounds("file-viewer-page 1").unwrap(),
+                cx.debug_bounds("file-viewer-pages").unwrap(),
+            );
+            assert!(pages.size.width - page.size.width < px(40.), "as wide as the box");
+            assert_eq!(at(&root, cx), "viewer:zoom-width");
+            close(&root, cx);
+            asked("keys");
+        }
+
         // Condition 3.
         #[test]
         fn of_500_pages_only_those_near_the_view_are_drawn() {

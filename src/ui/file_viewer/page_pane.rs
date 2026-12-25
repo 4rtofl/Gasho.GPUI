@@ -20,6 +20,7 @@ use super::super::Root;
 use super::super::dock_panel::panel_button;
 use super::super::icons::icon;
 use super::super::scrollbar::ScrollbarsExt;
+use super::super::tab_stops::{Stops, act};
 use super::super::theme::{MUTED_FG, TwText};
 use super::super::tooltip;
 use super::Stage;
@@ -304,22 +305,33 @@ impl PagePane {
             .into_any_element()
     }
 
-    /// Under the box: the page being read, and how large the pages are shown.
-    pub(super) fn render_options(&self, cx: &Context<Root>) -> impl IntoElement + use<> {
+    /// Under the box: the page being read, and how large the pages are shown, by buttons the keys come to as `stops`.
+    pub(super) fn render_options(&self, stops: &Stops, cx: &Context<Root>) -> impl IntoElement + use<> {
         let place = self.place();
         let zoom = self.layout().map_or(1., |layout| layout.zoom);
         let step = |id: &'static str, larger: bool, enabled: bool, tip: &'static str| {
-            panel_button(id, enabled)
+            let name = if larger { "zoom-in" } else { "zoom-out" };
+            let button = panel_button(id, enabled)
                 .debug_selector(move || id.into())
                 .px(px(5.))
                 .tooltip(tooltip::text_on_viewer(tip))
-                .child(icon(if larger { "zoom-in" } else { "zoom-out" }, 14., MUTED_FG()))
-                .when(enabled, |b| {
-                    b.on_click(cx.listener(move |this, _, _, cx| {
-                        this.change_viewed_pages(cx, |pane| pane.zoom(Zoom::At(next_zoom(zoom, larger))));
-                    }))
-                })
+                .child(icon(name, 14., MUTED_FG()));
+            // At the last step it does nothing more and keeps the keys, as 「保存」 does while it saves.
+            let press = act(cx, move |this, _, cx| {
+                if enabled {
+                    this.change_viewed_pages(cx, |pane| pane.zoom(Zoom::At(next_zoom(zoom, larger))));
+                }
+            });
+            stops.stop(name, cx).button(button, Some(press)).button_outline()
         };
+        let as_wide = panel_button("file-viewer-zoom-width", true)
+            .debug_selector(|| "file-viewer-zoom-width".into())
+            .tooltip(tooltip::text_on_viewer("ページの幅を、枠の幅に合わせる"))
+            .child(icon("move-horizontal", 14., MUTED_FG()))
+            .child("幅に合わせる");
+        let widen = act(cx, |this, _, cx| {
+            this.change_viewed_pages(cx, |pane| pane.zoom(Zoom::Width(MAX_ZOOM)));
+        });
         let shown = format!("{}%", (zoom * 100.).round());
         let (page, percent) = (
             format!("file-viewer-place {place}"),
@@ -343,14 +355,9 @@ impl PagePane {
             )
             .child(step("file-viewer-zoom-in", true, zoom < MAX_ZOOM, "拡大"))
             .child(
-                panel_button("file-viewer-zoom-width", true)
-                    .debug_selector(|| "file-viewer-zoom-width".into())
-                    .tooltip(tooltip::text_on_viewer("ページの幅を、枠の幅に合わせる"))
-                    .child(icon("move-horizontal", 14., MUTED_FG()))
-                    .child("幅に合わせる")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.change_viewed_pages(cx, |pane| pane.zoom(Zoom::Width(MAX_ZOOM)));
-                    })),
+                (stops.stop("zoom-width", cx))
+                    .button(as_wide, Some(widen))
+                    .button_outline(),
             )
     }
 }
