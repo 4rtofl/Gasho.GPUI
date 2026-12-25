@@ -9,7 +9,7 @@ use super::pages::{MAX_SIDE, PageSize, Part};
 
 /// The space between the pages, and around them.
 const GAP: f32 = 12.;
-/// How many of the parts drawn for other zooms are kept over others that show as much, as each can take 36 MiB.
+/// How many of the parts drawn for other zooms are kept over less sharp ones that show as much: each can take 36 MiB.
 const STRETCHED: usize = 3;
 /// How many pixels a point takes at 100 %.
 const POINT: f32 = 96. / 72.;
@@ -146,9 +146,10 @@ impl Sheets {
         self.sizes.len()
     }
 
-    /// The zoom at which the widest page is as wide as a view `width` wide leaves it.
+    /// The zoom at which the widest page is as wide as a view `width` wide leaves it: no less than the widest there can be
+    /// takes in the smallest window.
     pub(super) fn zoom_to_width(&self, width: f32) -> f32 {
-        (width - 2. * GAP) / (self.widest * POINT)
+        ((width - 2. * GAP) / (self.widest * POINT)).max(0.004)
     }
 }
 
@@ -277,16 +278,6 @@ impl Layout<'_> {
         in_box.within(Rect { x: 0., y: 0., ..sheet })
     }
 
-    /// Whether `over` shows all that `part` does of their page, but for what two zooms round otherwise.
-    fn covers(&self, over: &Part, part: &Part) -> bool {
-        let edges = |part: &Part| {
-            let (page, on_page) = (self.page(part.page), self.on_page(part));
-            let (right, bottom) = (on_page.x + on_page.width, on_page.y + on_page.height);
-            [-on_page.x, -on_page.y, right.min(page.width), bottom.min(page.height)]
-        };
-        over.page == part.page && std::iter::zip(edges(over), edges(part)).all(|(over, part)| over >= part - 2.)
-    }
-
     /// Whether the pages are wider than the box, and higher: not by what a width that fits it is rounded by.
     pub(super) fn overflows(&self) -> (bool, bool) {
         let (width, height) = self.content();
@@ -294,9 +285,9 @@ impl Layout<'_> {
     }
 
     /// Which of `drawn`, in the order they were drawn, are of use with the pages scrolled by `scrolled`: those within
-    /// `margin` of the box. One drawn for another zoom is until there is what replaces it: one drawn after it that shows
-    /// as much, or what is `wanted` of its page. As the pages are zoomed on and on, nothing does: but for the last
-    /// [`STRETCHED`], it is then only for what the others do not show, sharper or not.
+    /// `margin` of the box. One drawn for another zoom is where the others do not show all that it does. The last
+    /// [`STRETCHED`] are too where only what was drawn before them does, less sharply, until all that is `wanted` of their
+    /// page is drawn.
     pub(super) fn of_use(
         &self,
         drawn: &[Part],
@@ -306,25 +297,26 @@ impl Layout<'_> {
         device: f32,
     ) -> Vec<bool> {
         let scale = self.scale(device);
-        let replaced = |k: usize, part: &Part| {
-            drawn[k + 1..].iter().any(|later| self.covers(later, part))
-                || wanted
-                    .iter()
-                    .filter(|wanted| wanted.page == part.page)
-                    .all(|wanted| drawn.contains(wanted))
-        };
-        let mut of_use: Vec<bool> = (drawn.iter().enumerate())
-            .map(|(k, part)| self.away(part, scrolled) <= margin && (part.scale == scale || !replaced(k, part)))
-            .collect();
+        let mut of_use: Vec<bool> = drawn.iter().map(|part| self.away(part, scrolled) <= margin).collect();
         let stretched: Vec<usize> = (0..drawn.len())
             .filter(|k| of_use[*k] && drawn[*k].scale != scale)
             .collect();
-        for &k in &stretched[..stretched.len().saturating_sub(STRETCHED)] {
-            let others = (0..drawn.len())
-                .filter(|other| *other != k && of_use[*other] && drawn[*other].page == drawn[k].page)
+        for (n, &k) in stretched.iter().enumerate() {
+            let page = drawn[k].page;
+            let waits = wanted.iter().any(|part| part.page == page && !drawn.contains(part));
+            let is_last = n + STRETCHED >= stretched.len();
+            let from = if waits && is_last { k + 1 } else { 0 };
+            let others = (from..drawn.len())
+                .filter(|other| *other != k && of_use[*other] && drawn[*other].page == page)
                 .map(|other| self.on_page(&drawn[other]));
-            let is_all_there_is = !self.on_page(&drawn[k]).left_by(others).is_empty();
-            of_use[k] = is_all_there_is;
+            // Its last pixels go over the edge of the page.
+            let sheet = Rect {
+                x: 0.,
+                y: 0.,
+                ..self.page(page)
+            };
+            let shows_more = !self.on_page(&drawn[k]).within(sheet).left_by(others).is_empty();
+            of_use[k] = shows_more;
         }
         of_use
     }

@@ -156,7 +156,7 @@ impl PagePane {
 
     fn layout_in(&self, view: View) -> Option<Layout<'_>> {
         let zoom = match view.zoom {
-            Zoom::Width(most) => self.sheets.zoom_to_width(view.width).clamp(0.01, most),
+            Zoom::Width(most) => self.sheets.zoom_to_width(view.width).min(most),
             Zoom::At(zoom) => zoom,
         };
         (view.width > 0. && view.height > 0.).then_some(Layout {
@@ -214,7 +214,7 @@ impl PagePane {
         };
         // Pages smaller or larger than that, to be as wide as the box, are not brought there by a turn the other way, and
         // a turn back makes them as small again.
-        let least = self.sheets.zoom_to_width(self.view.width).clamp(0.01, MIN_ZOOM);
+        let least = self.sheets.zoom_to_width(self.view.width).min(MIN_ZOOM);
         let next = (zoom * factor).clamp(least.min(zoom), MAX_ZOOM.max(zoom));
         // Pages as wide as the box stay so as it changes.
         if next == zoom {
@@ -840,11 +840,11 @@ mod tests {
         }
     }
 
-    /// Draws `part` in no time.
     fn image() -> Arc<RenderImage> {
         Arc::new(RenderImage::new([Frame::new(RgbaImage::new(1, 1))]))
     }
 
+    /// Draws `part` in no time.
     fn draw(pane: &mut PagePane, part: Part) {
         pane.drawn.push((part, image()));
     }
