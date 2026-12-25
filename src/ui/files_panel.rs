@@ -3087,12 +3087,19 @@ mod tests {
             "otherImage": {"mime": "image/tiff", "data": data}
         });
         root.update(cx, |root, cx| {
-            root.open_file("a.tiff".into(), cx);
-            root.panel_file_received(serde_json::from_value(file).unwrap(), cx);
+            root.open_entry("a.tiff", false, cx);
         });
-        cx.run_until_parked();
-        root.update(cx, |_, cx| cx.notify());
-        cx.run_until_parked();
+        let focused = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            let focus = root.read_with(cx, |root, _| root.files.image_focus.clone().expect("the image's focus"));
+            cx.update(|window, _| focus.is_focused(window))
+        };
+        assert!(focused(cx), "it is taken for an image until it is read");
+        root.update(cx, |root, cx| {
+            root.panel_file_received(serde_json::from_value(file).unwrap(), cx);
+            cx.notify();
+        });
+        assert!(!focused(cx), "the keys come to what is drawn");
         assert!(cx.debug_bounds("panel-file-text").is_some());
         assert!(cx.debug_bounds("panel-image").is_none());
     }
