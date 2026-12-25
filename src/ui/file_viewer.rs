@@ -256,6 +256,7 @@ pub(super) fn is_open(detail: &Detail) -> bool {
 pub(super) fn text_focused(detail: &Detail, window: &Window) -> bool {
     let text = match detail.file_viewing.open.as_ref().map(|viewer| &viewer.stage) {
         Some(Stage::Text(pane)) => Some(pane.as_ref()),
+        Some(Stage::Mail(pane)) if pane.is_focused(window) => return true,
         Some(Stage::Mail(pane)) => pane.text(),
         _ => None,
     };
@@ -566,8 +567,8 @@ impl Root {
 
     /// The panel read the file at `path`, and has what is in it to show, or not (`shown`): the Viewer then opens it, once,
     /// where gasho-daemon lets it be read, and the panel has a button for it ([`panel_file_button`]). An image is the
-    /// panel's all the same, which says why it does not show it. A mail is not, also when it is a text: that is how it
-    /// was sent, often in no letters that can be read.
+    /// panel's all the same, which says why it does not show it. An eml is opened also when the panel has it to show
+    /// ([`Format::opens_over_text`]).
     pub(super) fn panel_file_read(&mut self, path: &str, shown: bool, cx: &mut Context<Self>) {
         let Some(detail) = self.detail_ref() else {
             return;
@@ -577,7 +578,7 @@ impl Root {
             Some(panel) if panel.path == path => Some(panel.at),
             _ => None,
         };
-        let shown = shown && Format::of(path).is_none_or(|format| format.id != "mail");
+        let shown = shown && !Format::opens_over_text(path);
         let full = (!shown && !is_previewed_image(path))
             .then(|| self.in_session_folder(path))
             .flatten();
@@ -622,6 +623,7 @@ impl Root {
                 if opens
                     && matches!(&this.panel, SidePanel::File { path: shown } if *shown == path)
                     && !this.keys_owned()
+                    && this.panel_file_input().is_none()
                     && this
                         .detail_ref()
                         .is_some_and(|detail| !detail.viewing() && detail.file_viewing.written == written)

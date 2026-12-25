@@ -37,7 +37,7 @@ pub(in crate::ui) fn viewed_file_key(
 ) -> bool {
     root.viewed_text_key(keystroke, window, cx)
         || root.viewed_archive_key(keystroke, cx)
-        || root.viewed_mail_key(keystroke, cx)
+        || root.viewed_mail_key(keystroke, window, cx)
 }
 
 /// What is picked of the text of the file open in the Viewer, which Ctrl+C (⌘C) copies.

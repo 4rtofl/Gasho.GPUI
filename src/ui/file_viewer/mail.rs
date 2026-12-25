@@ -71,8 +71,20 @@ pub(super) fn read(bytes: Vec<u8>, _: usize) -> Contents {
     };
     match mail {
         Ok(mail) => Contents::Mail(mail.shown()),
-        Err(why) => Contents::Refused(why.to_owned()),
+        Err(why) => refused(bytes, why),
     }
+}
+
+/// What is shown of `bytes`, which are no mail: another file of the same extension may be a text, as one that defines the
+/// messages of a robot (`.msg`).
+fn refused(bytes: Vec<u8>, why: &str) -> Contents {
+    if bytes.len() <= MAX_BODY
+        && let Contents::Text(text) = super::formats::text(bytes)
+        && !text.trim().is_empty()
+    {
+        return Contents::Text(text);
+    }
+    Contents::Refused(why.to_owned())
 }
 
 /// Writes the attachment `part` to `to`, or says why it cannot be: something of it may then have been written.
@@ -160,30 +172,54 @@ fn person(name: &str, address: &str) -> String {
     }
 }
 
-/// `bytes`, which do not say what they are in, in the encoding of those a mail in Japanese is in that reads the most of
-/// them.
+/// `bytes`, which do not say what they are in, in the encoding of those a mail in Japanese may be in, or one in a language
+/// of western Europe, that they are the most like.
 fn guessed(bytes: &[u8]) -> Cow<'_, str> {
     // ISO-2022-JP is all of ASCII's bytes.
     if bytes.windows(3).any(|three| matches!(three, b"\x1b$B" | b"\x1b$@")) {
         return Charset::Iso2022Jp.decode(bytes);
     }
-    let charset = match std::str::from_utf8(bytes) {
-        Ok(text) => return Cow::Borrowed(text),
-        // Cut within its last letter.
-        Err(error) if error.error_len().is_none() => Charset::Utf8,
-        Err(_) => [Charset::Utf8, Charset::EucJp, Charset::ShiftJis]
-            .into_iter()
-            .min_by_key(|charset| charset.decode(bytes).matches(char::REPLACEMENT_CHARACTER).count())
-            .unwrap_or_default(),
-    };
-    charset.decode(bytes)
+    let unread = |text: &str| text.matches(char::REPLACEMENT_CHARACTER).count();
+    let utf_8 = Charset::Utf8.decode(bytes);
+    // The bytes of another encoding are hardly ever letters of UTF-8: what has more of them than not is broken UTF-8.
+    let letters = utf_8.chars().filter(|char| !char.is_ascii()).count();
+    if matches!(utf_8, Cow::Borrowed(_)) || letters > 2 * unread(&utf_8) {
+        return utf_8;
+    }
+    if is_western(bytes) {
+        return Charset::Windows1252.decode(bytes);
+    }
+    let (euc_jp, shift_jis) = (Charset::EucJp.decode(bytes), Charset::ShiftJis.decode(bytes));
+    if unread(&euc_jp) <= unread(&shift_jis) {
+        euc_jp
+    } else {
+        shift_jis
+    }
+}
+
+/// Whether `bytes` are in the encoding of Windows for the languages of western Europe, and not in one of Japanese: the
+/// letters outside ASCII are then one or two at a time, and in Japanese one after another. The bytes that many letters of
+/// Shift_JIS begin with are signs seldom used there.
+fn is_western(bytes: &[u8]) -> bool {
+    if (bytes.iter()).any(|byte| matches!(byte, 0x81..=0x83 | 0x88..=0x8b | 0x8d..=0x90 | 0x98 | 0x9d)) {
+        return false;
+    }
+    let (mut runs, mut letters, mut alone) = (0, 0, false);
+    for run in bytes.split(u8::is_ascii).filter(|run| !run.is_empty()) {
+        runs += 1;
+        letters += run.len();
+        alone |= run.len() == 1;
+    }
+    alone && letters <= 2 * runs
 }
 
 /// What `html` says. The end of its head may be left out: mail-parser would take all that follows for the head.
 fn html_text(html: &str) -> String {
     let lower = html.to_ascii_lowercase();
     match lower.find("<body") {
-        Some(body) if !lower.contains("</head") => html_to_text(&format!("{}</head>{}", &html[..body], &html[body..])),
+        Some(body) if !lower[..body].contains("</head") => {
+            html_to_text(&format!("{}</head>{}", &html[..body], &html[body..]))
+        }
         _ => html_to_text(html),
     }
 }

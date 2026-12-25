@@ -99,13 +99,19 @@ impl Format {
         FORMATS.iter().find(|format| (format.takes)(name))
     }
 
+    /// Whether the Viewer opens the file of this name also when the file panel has it as a text: an eml is one as it was
+    /// sent, often in no letters that can be read. A msg of Outlook's is none, and a text of that name is another file.
+    pub(super) fn opens_over_text(name: &str) -> bool {
+        has_extension(name, &["eml"])
+    }
+
     pub(super) fn by_id(id: &str) -> Option<&'static Format> {
         FORMATS.iter().find(|format| format.id == id)
     }
 }
 
 /// A text as gasho-daemon tells one for the file panel: UTF-8, with no NUL.
-fn text(bytes: Vec<u8>) -> Contents {
+pub(super) fn text(bytes: Vec<u8>) -> Contents {
     match String::from_utf8(bytes) {
         Ok(text) if !text.contains('\0') => Contents::Text(text),
         _ => Contents::Unknown,

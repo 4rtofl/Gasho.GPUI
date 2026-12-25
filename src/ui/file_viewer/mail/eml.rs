@@ -65,17 +65,53 @@ fn parsed(bytes: &[u8]) -> Result<Message<'_>, &'static str> {
 /// The headers of `part` in UTF-8, when they are as they were written in another encoding, which mail-parser takes for
 /// UTF-8, or name one by a name that it does not know.
 fn headers_again(part: &MessagePart<'_>) -> Option<Message<'static>> {
-    let mut headers = guessed(part.raw_headers());
-    let lower = headers.to_ascii_lowercase();
-    // Python's name of Shift_JIS, as RFC 2047 and RFC 2231 have it.
-    for name in ["?cp932?", "=cp932'"] {
-        for (at, _) in lower.match_indices(name) {
-            headers.to_mut().replace_range(at + 1..at + 6, "ms932");
-        }
+    let headers = guessed(part.raw_headers());
+    let named = with_known_names(&headers);
+    if matches!(headers, Cow::Borrowed(_)) && named == *headers {
+        return None;
     }
-    match headers {
-        Cow::Borrowed(_) => None,
-        Cow::Owned(headers) => MessageParser::default().parse_owned(headers.into_bytes()),
+    MessageParser::default().parse_owned(named.into_bytes())
+}
+
+/// `headers` with the names of the encodings that mail-parser knows, in `=?cp932?B?…?=` (RFC 2047) and in
+/// `filename*=cp932''…` (RFC 2231).
+fn with_known_names(headers: &str) -> String {
+    let mut known = String::with_capacity(headers.len());
+    let mut rest = headers;
+    while let Some(at) = rest.find('=') {
+        let (before, after) = rest.split_at(at + 1);
+        known.push_str(before);
+        let (name, end) = match after.strip_prefix('?') {
+            Some(after) => {
+                known.push('?');
+                (after, '?')
+            }
+            None => (after, '\''),
+        };
+        let past_name = |char: char| !char.is_ascii_alphanumeric() && !matches!(char, '-' | '_');
+        let (name, after) = name.split_at(name.find(past_name).unwrap_or(name.len()));
+        known.push_str(if after.starts_with(end) { known_name(name) } else { name });
+        rest = after;
+    }
+    known.push_str(rest);
+    known
+}
+
+/// The name that mail-parser knows of the encoding `name`, of Japanese: Python and PHP have their own.
+fn known_name(name: &str) -> &str {
+    if Charset::from_label(name.as_bytes()).is_some() {
+        return name;
+    }
+    let plain = name.to_ascii_lowercase().replace(['-', '_'], "");
+    let begins = |names: &[&str]| names.iter().any(|name| plain.starts_with(name));
+    if begins(&["iso2022jp", "cp5022"]) {
+        "iso-2022-jp"
+    } else if begins(&["eucjp", "cp51932", "cp20932"]) {
+        "euc-jp"
+    } else if begins(&["cp932", "shiftjis", "sjis"]) {
+        "shift_jis"
+    } else {
+        name
     }
 }
 
@@ -108,7 +144,7 @@ fn text(part: &MessagePart<'_>) -> Option<String> {
     let said = |name| kind.and_then(|kind| kind.attribute(name)).unwrap_or_default();
     let bytes = part.decoded();
     let text = match Charset::from_label(said("charset").as_bytes()) {
-        Some(charset) if !(is_ascii(said("charset")) && is_more_than_roman(&bytes)) => charset.decode(&bytes),
+        Some(charset) if !is_ascii(said("charset")) => charset.decode(&bytes),
         _ => guessed(&bytes),
     };
     Some(if matches!(part.kind(), PartKind::Html) {
@@ -124,11 +160,6 @@ fn text(part: &MessagePart<'_>) -> Option<String> {
 fn is_ascii(charset: &str) -> bool {
     let charset = charset.to_ascii_lowercase();
     charset.contains("ascii") || charset.starts_with("ansi_x3.4")
-}
-
-/// Whether `bytes` are not ASCII with a few letters of Windows' own among them, as those with accents.
-fn is_more_than_roman(bytes: &[u8]) -> bool {
-    bytes.contains(&0x1b) || bytes.windows(2).any(|two| !two[0].is_ascii() && !two[1].is_ascii())
 }
 
 /// `text`, whose lines that end in a space go on in the next (RFC 3676): the space was put there too, with `delsp`.

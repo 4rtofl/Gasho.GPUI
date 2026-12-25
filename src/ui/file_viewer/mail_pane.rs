@@ -5,14 +5,15 @@
 //! A mail in the Viewer: its subject, who wrote it to whom and when, the files attached to it, and its text, which all
 //! scroll together. A file pressed opens over the mail (`inner.rs`), or is saved by its button.
 
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
 use gasho_gpui::file_text::format_bytes;
 use gasho_gpui::image_view::is_attached_image;
 use gpui::{
-    AnyElement, App, Context, Div, FontWeight, Keystroke, MouseButton, MouseDownEvent, ScrollHandle, SharedString,
-    Window, div, prelude::*, px,
+    AnyElement, App, Context, FocusHandle, FontWeight, Keystroke, ScrollHandle, SharedString, Window, div, prelude::*,
+    px,
 };
 
 use super::super::anim::HoverColorsExt;
@@ -27,7 +28,7 @@ use super::super::touch::ScrollsDown as _;
 use super::super::{Detail, Root, tooltip};
 use super::formats::Format;
 use super::inner::InnerFile;
-use super::mail::Mail;
+use super::mail::{Attachment, Mail};
 use super::text::{TextPane, scroll_by};
 use super::{FileViewer, SAVING_ANOTHER, Stage};
 
@@ -45,8 +46,13 @@ pub(super) struct MailPane {
     bytes: Arc<Vec<u8>>,
     /// Without its text, which is in `text`.
     mail: Mail,
+    /// Where each of its attachments is ([`paths`]).
+    paths: Vec<String>,
     /// None when it has none to show, which its note says.
     text: Option<TextPane>,
+    /// Has the keys once the mail is pressed elsewhere than on its text, which has them itself, or on a button: Space would
+    /// press the button of the Viewer that had them.
+    focus: FocusHandle,
     /// The attachment opened last.
     opened: Option<usize>,
     /// Scrolls the text too.
@@ -60,7 +66,9 @@ impl MailPane {
         Self {
             format,
             bytes,
+            paths: paths(&mail.attachments),
             mail,
+            focus: cx.focus_handle(),
             text: (!body.is_empty()).then(|| TextPane::of_mail(&body, scroll.clone(), cx)),
             opened: None,
             scroll,
@@ -69,6 +77,10 @@ impl MailPane {
 
     pub(super) fn text(&self) -> Option<&TextPane> {
         self.text.as_ref()
+    }
+
+    pub(super) fn is_focused(&self, window: &Window) -> bool {
+        self.focus.is_focused(window)
     }
 
     pub(super) fn text_mut(&mut self) -> Option<&mut TextPane> {
@@ -84,15 +96,6 @@ impl MailPane {
     /// The control the attachment opened last was opened by, which has the keys again as it closes.
     pub(super) fn opener(&self) -> Option<SharedString> {
         self.opened.map(|at| format!("{ROW}{at}").into())
-    }
-
-    /// Where the attachment `at` is in the mail: its name, and which it is of those that have the same.
-    fn path(&self, at: usize) -> String {
-        let (before, name) = (&self.mail.attachments[..at], &self.mail.attachments[at].name);
-        match before.iter().filter(|file| file.name == *name).count() {
-            0 => name.clone(),
-            same => format!("{name} ({})", same + 1),
-        }
     }
 
     pub(super) fn render(&self, cx: &Context<Root>) -> impl IntoElement + use<> {
@@ -121,17 +124,17 @@ impl MailPane {
                 .tw_text_sm()
                 .text_color(MUTED_FG())
                 .child(note)
-                .on_mouse_down(MouseButton::Left, to_text(cx))
         });
         div()
             .id("file-viewer-mail")
             .debug_selector(|| "file-viewer-mail".into())
+            .track_focus(&self.focus)
             .flex_1()
             .min_h_0()
             .scroll_down()
             .restrict_scroll_to_axis()
             .track_scroll(&self.scroll)
-            .child(self.heading().on_mouse_down(MouseButton::Left, to_text(cx)))
+            .child(self.heading())
             .children(attachments)
             .children(self.text.as_ref().map(|text| text.body(cx)))
             .children(note)
@@ -140,7 +143,7 @@ impl MailPane {
     }
 
     /// The subject, and under it who wrote the mail to whom and when.
-    fn heading(&self) -> Div {
+    fn heading(&self) -> impl IntoElement + use<> {
         let mail = &self.mail;
         let subject = match mail.subject.as_str() {
             "" => "（件名なし）".to_owned(),
@@ -206,7 +209,7 @@ impl MailPane {
             "file-text"
         };
         let (name, called, saved) = (file.name.clone(), file.name.clone(), file.name.clone());
-        let saving_it = (saving.flatten()).is_some_and(|path| path.starts_with(&file.name) && path == self.path(at));
+        let saving_it = (saving.flatten()).is_some_and(|path| path == self.paths[at]);
         let stop = stops.stop_in(format!("{SAVE}{at}"), &self.scroll, cx);
         let save = panel_button(("file-viewer-attachment-save", at), saving.is_none())
             .debug_selector(move || format!("file-viewer-attachment-save {saved}"))
@@ -303,17 +306,26 @@ impl MailPane {
     }
 }
 
-/// Gives the keys to the text of the mail, when what is said above or under it is pressed: Space would press the button
-/// of the Viewer that has them.
-fn to_text(cx: &Context<Root>) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
-    cx.listener(|this, _, window, cx| {
-        if let Some(text) = this.viewed_text() {
-            text.take_keys(window, cx);
-            // No box around it takes them instead.
-            window.prevent_default();
-            cx.notify();
-        }
-    })
+/// Where each of `attachments` is in the mail: its name, and a number when another before it is there already.
+fn paths(attachments: &[Attachment]) -> Vec<String> {
+    let mut taken = HashSet::new();
+    let mut tried: HashMap<&str, usize> = HashMap::new();
+    let mut paths = Vec::with_capacity(attachments.len());
+    for Attachment { name, .. } in attachments {
+        let tried = tried.entry(name).or_default();
+        let path = loop {
+            *tried += 1;
+            let path = match *tried {
+                1 => name.clone(),
+                number => format!("{name} ({number})"),
+            };
+            if taken.insert(path.clone()) {
+                break path;
+            }
+        };
+        paths.push(path);
+    }
+    paths
 }
 
 /// The mail open in the Viewer.
@@ -335,13 +347,25 @@ fn row_of(id: &str) -> Option<usize> {
 
 impl Root {
     /// The keys that scroll a page in a browser scroll the mail, one with no text too, but not under an image of it:
-    /// whether `keystroke` was one of them.
-    pub(in crate::ui) fn viewed_mail_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
-        let taken = !keystroke.modifiers.modified()
-            && self.detail_ref().is_some_and(|detail| {
-                detail.file_viewing.image.is_none()
-                    && mail_of(detail).is_some_and(|pane| scroll_by(&pane.scroll, &keystroke.key))
-            });
+    /// whether `keystroke` was one of them. Space presses the button it is on.
+    pub(in crate::ui) fn viewed_mail_key(
+        &mut self,
+        keystroke: &Keystroke,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let modifiers = keystroke.modifiers;
+        let commands = modifiers.control || modifiers.alt || modifiers.platform;
+        let taken = self.detail_ref().is_some_and(|detail| {
+            let Some(pane) = mail_of(detail).filter(|_| detail.file_viewing.image.is_none()) else {
+                return false;
+            };
+            match keystroke.key.as_str() {
+                "space" if commands || !pane.is_focused(window) => false,
+                "space" => scroll_by(&pane.scroll, if modifiers.shift { "pageup" } else { "pagedown" }),
+                key => !modifiers.modified() && scroll_by(&pane.scroll, key),
+            }
+        });
         if taken {
             cx.notify();
         }
@@ -359,7 +383,8 @@ impl Root {
             bytes: pane.bytes.clone(),
             part: at,
         };
-        Some((inner, format!("{mail}/{}", pane.path(at)), file.name.clone(), file.size))
+        let path = format!("{mail}/{}", pane.paths[at]);
+        Some((inner, path, file.name.clone(), file.size))
     }
 
     fn open_mail_attachment(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
