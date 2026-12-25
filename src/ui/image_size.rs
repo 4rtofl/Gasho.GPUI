@@ -6,7 +6,7 @@
 //! and all the frames of a moving one at once, however large its headers say it is: one of a few bytes from a page or a
 //! comment can ask for all the memory there is. One of more than [`MOST`] is not decoded in Gasho Canary.
 
-use gasho_gpui::trial;
+use gasho_gpui::markdown;
 use gpui::ImageFormat;
 
 /// The most an image may hold decoded, its frames together: 256 MiB.
@@ -14,7 +14,7 @@ const MOST: u64 = 256 << 20;
 
 /// `bytes`, an image of `format`, to be decoded: [`bounded`] in Gasho Canary, and in Gasho as they are.
 pub(super) fn to_decode(format: ImageFormat, bytes: Vec<u8>) -> Option<Vec<u8>> {
-    if trial::BOUNDED_READING {
+    if markdown::BOUNDED {
         bounded(format, bytes)
     } else {
         Some(bytes)
