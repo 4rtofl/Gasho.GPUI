@@ -24,3 +24,11 @@ mod app_parts;
 mod app_parts;
 
 pub use app_parts::*;
+
+#[cfg(feature = "canary")]
+mod plugin_views;
+#[cfg(not(feature = "canary"))]
+#[path = "trial/no_plugin_views.rs"]
+mod plugin_views;
+
+pub use plugin_views::*;

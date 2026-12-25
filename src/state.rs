@@ -681,7 +681,8 @@ pub enum ClientToHub {
         instance: String,
         view: Value,
     },
-    /// What the person did in a view (`event`: protocol's `PluginUiEvent`), answered with `plugin.view.result`.
+    /// What the person did in a view (`event`: protocol's `PluginUiEvent`), answered with `plugin.view.result`; with the
+    /// session the view is for.
     #[serde(rename = "plugin.view.event", rename_all = "camelCase")]
     PluginViewEvent {
         request_id: String,
@@ -689,6 +690,8 @@ pub enum ClientToHub {
         #[serde(skip_serializing_if = "Option::is_none")]
         machine: Option<String>,
         instance: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
         event: Value,
     },
     /// The view is no longer shown.
