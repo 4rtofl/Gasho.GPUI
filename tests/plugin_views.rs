@@ -160,12 +160,12 @@ fn an_app_part_that_could_not_draw_a_view_is_passed_over_until_its_plugin_change
     assert_eq!(tries.pick(Some("h1"), both(), false), both());
     tries.asked();
     tries.answered(Some(&app), false, false);
-    assert_eq!(tries.pick(Some("h1"), both(), false), [daemon.clone()]);
+    assert_eq!(tries.pick(Some("h1"), both(), false), std::slice::from_ref(&daemon));
     tries.asked();
     tries.answered(Some(&daemon), true, false);
     // The working server goes, and comes back.
     assert_eq!(tries.pick(Some("h1"), vec![app.clone()], true), []);
-    assert_eq!(tries.pick(Some("h1"), both(), true), [daemon.clone()]);
+    assert_eq!(tries.pick(Some("h1"), both(), true), std::slice::from_ref(&daemon));
     assert_eq!(tries.pick(Some("h2"), both(), true), both(), "another version");
     // Its answer is of the files it was asked with.
     tries.files(of("h2"));
@@ -179,8 +179,11 @@ fn an_app_part_that_could_not_draw_a_view_is_passed_over_until_its_plugin_change
     alone.files(of("h1"));
     alone.asked();
     alone.answered(Some(&app), false, false);
-    assert_eq!(alone.pick(Some("h1"), vec![app.clone()], false), [app.clone()]);
-    assert_eq!(alone.pick(Some("h1"), both(), false), [daemon.clone()]);
+    assert_eq!(
+        alone.pick(Some("h1"), vec![app.clone()], false),
+        std::slice::from_ref(&app)
+    );
+    assert_eq!(alone.pick(Some("h1"), both(), false), std::slice::from_ref(&daemon));
     alone.answered(Some(&app), true, false);
     assert_eq!(alone.pick(Some("h1"), both(), true), both(), "it could, after all");
     // One that drew it and fails later goes on.
