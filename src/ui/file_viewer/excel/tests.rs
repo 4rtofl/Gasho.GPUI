@@ -167,23 +167,23 @@ fn a_formula_without_a_result_is_read_as_it_is_written() {
     assert_eq!([table.cell(0, 0).text, table.cell(1, 0).text], ["2", "=A1*3"]);
 }
 
-// XlsxWriter, which pandas writes with, saves 0 for each result, and asks Excel to work them out.
+// XlsxWriter, which pandas writes with, saves 0 for each result, or a text without letters where it is told to, and
+// asks Excel to work them out. EPPlus asks it too, of results it has worked out.
 #[test]
 fn a_formula_not_calculated_yet_is_read_as_it_is_written() {
-    let rows = "<row r='1'><c><f>SUM(B1:C1)</f><v>0</v></c><c><v>0</v></c><c><v>5</v></c><c><f>C1*2</f><v>10</v></c>
-        <c s='1'><f>TODAY()</f><v>0</v></c><c><f>_xlfn._xlws.SORT(B1:C1)</f><v/></c></row>";
-    for (calculation, shown) in [
-        (
-            "<calcPr calcId='124519' fullCalcOnLoad='1'/>",
-            ["=SUM(B1:C1)", "0", "5", "10", "=TODAY()", "=SORT(B1:C1)"],
-        ),
-        (
-            "<calcPr calcId='191029'/>",
-            ["0", "0", "5", "10", "1900/1/0", "=SORT(B1:C1)"],
-        ),
+    let zeros = "<row r='1'><c><f>SUM(B1:C1)</f><v>0</v></c><c><v>0</v></c><c><v>5</v></c>
+        <c s='1'><f>TODAY()</f><v>0</v></c><c t='str'><f>T(B1)</f><v></v></c>
+        <c><f>_xlfn._xlws.SORT(B1:C1)</f><v/></c></row>";
+    let with_a_result = format!("{zeros}<row r='2'><c><f>C1*2</f><v>10</v></c></row>");
+    let as_written = ["=SUM(B1:C1)", "0", "5", "=TODAY()", "", "=SORT(B1:C1)"];
+    let results = ["0", "0", "5", "1900/1/0", "", "=SORT(B1:C1)"];
+    for (calculation, rows, shown) in [
+        ("<calcPr calcId='124519' fullCalcOnLoad='1'/>", zeros, as_written),
+        ("<calcPr calcId='191029'/>", zeros, results),
+        ("<calcPr fullCalcOnLoad='1'/>", with_a_result.as_str(), results),
     ] {
         let (_, table) = sheet(&xlsx_with(calculation, &[], &[0, 14], rows), 0);
-        assert_eq!(row(&table, 0), shown);
+        assert_eq!(row(&table, 0), shown, "{calculation}");
     }
 }
 
@@ -234,11 +234,16 @@ fn a_date_written_in_words_and_a_text_are_read_as_their_cells_show_them() {
         &codes,
         &[164, 21, 165, 166],
         r#"<row r="1"><c s="0" t="d"><v>2026-12-22</v></c><c s="1" t="d"><v>2026-12-22T13:05:09</v></c>
-             <c s="2" t="str"><v>田中</v></c><c s="3" t="b"><v>1</v></c><c s="0" t="d"><v>12月</v></c></row>"#,
+             <c s="2" t="str"><v>田中</v></c><c s="3" t="b"><v>1</v></c><c s="0" t="d"><v>12月</v></c>
+             <c s="0" t="str"><v>1_x000D_&#10;2</v></c></row>"#,
     );
     let (_, table) = sheet(&book, 0);
-    // `;;;` is how TRUE is hidden under a box that is checked.
-    assert_eq!(row(&table, 0), ["2026年12月22日", "13:05:09", "田中様", "", "12月"]);
+    // `;;;` is how TRUE is hidden under a box that is checked. The last is of a program that ends its lines as Windows
+    // does: one break, not two.
+    assert_eq!(
+        row(&table, 0),
+        ["2026年12月22日", "13:05:09", "田中様", "", "12月", "1\n2"]
+    );
     assert!(table.cell(0, 0).number && !table.cell(0, 4).number);
 }
 
@@ -268,8 +273,17 @@ fn an_xls_shows_its_numbers_and_texts_by_the_formats_it_has() {
     let format = [&(code.len() as u16 / 2).to_le_bytes()[..], &[1], &code].concat();
     let text = record(0x0204, &[&1u16.to_le_bytes(), &[0; 4], &[2, 0, 0], b"ok"]);
     let yes = record(0x0205, &[&2u16.to_le_bytes(), &[0; 4], &[1, 0]]);
-    let (_, table) = sheet(&xls(0x0600, 0, &format, &[number_record(0, 1234.), text, yes]), 0);
-    assert_eq!([0, 1, 2].map(|at| row(&table, at)), [["1,234件"], ["→ok"], ["→TRUE"]]);
+    // Condition 4: the result of a formula that is a text comes in the record after its own.
+    let formula = [&[0u8, 0, 0, 0, 0, 0, 0xFF, 0xFF][..], &[0; 6], &[3, 0, 0x1E, 1, 0]].concat();
+    let formula = record(0x0006, &[&3u16.to_le_bytes(), &[0; 4], &formula]);
+    let result = record(0x0207, &[&[2, 0, 0], b"ok"]);
+    let waiting = record(0x0205, &[&4u16.to_le_bytes(), &[0; 4], &[0x2B, 1]]);
+    let cells = [number_record(0, 1234.), text, yes, formula, result, waiting];
+    let (_, table) = sheet(&xls(0x0600, 0, &format, &cells), 0);
+    assert_eq!(
+        [0, 1, 2, 3, 4].map(|at| row(&table, at)),
+        [["1,234件"], ["→ok"], ["→TRUE"], ["→ok"], ["#GETTING_DATA"]]
+    );
 
     // `0"件";"▲"0"ｶﾌﾞ"` in Shift_JIS, as Excel 95 wrote it.
     let code = b"0\"\x8C\x8F\";\"\x81\xA3\"0\"\xB6\xCC\xDE\"";
@@ -328,13 +342,51 @@ fn a_file_that_is_broken_or_has_a_password_is_refused() {
     }
 
     let refused = Contents::Refused(BROKEN.into());
-    assert_eq!(read(Vec::new(), 0), refused);
-    assert_eq!(read(b"name,price\n".to_vec(), 0), refused);
+    assert_eq!(read(vec![b'a'; MAX_TEXT + 1], 0), refused);
     for (kind, book) in BOOKS {
         assert_eq!(read(book[..book.len() / 3].to_vec(), 0), refused, "{kind}");
         // No sheet of that number.
         assert_eq!(read(book.to_vec(), 9), refused, "{kind}");
     }
+}
+
+// What a site or another program calls an xls is often a page or a text, which Excel opens too.
+#[test]
+fn a_text_named_as_an_excel_file_is_read_as_a_text() {
+    for text in ["<table><tr><td>売上</td></tr></table>", "日付\t金額\n", ""] {
+        assert_eq!(read(text.into(), 0), Contents::Text(text.into()));
+    }
+}
+
+// calamine makes a cell of each between the first and the last of an xls, which takes more memory than there may be.
+#[test]
+fn an_xls_whose_cells_are_far_apart_says_why_it_is_not_shown() {
+    let last = [
+        &u16::MAX.to_le_bytes()[..],
+        &255u16.to_le_bytes(),
+        &[0; 2],
+        &1f64.to_le_bytes(),
+    ]
+    .concat();
+    let cells = [number_record(0, 1.), record(0x0203, &[&last])];
+    let general = [&[7, 0, 0][..], b"General"].concat();
+    let book = xls(0x0600, 0, &general, &cells);
+    assert_eq!(read(book, 0), Contents::Refused(TOO_WIDE.into()));
+}
+
+// Condition 6: the window is given all of them, in one answer of 64 MiB at most (`reader.rs`).
+#[test]
+fn a_sheet_of_100_000_rows_is_read_whole() {
+    let rows: String = (1..=100_000)
+        .map(|row| format!("<row><c t='str'><v>r{row}</v></c><c s='1'><v>{row}</v></c></row>"))
+        .collect();
+    let read = read(xlsx(&[], &[0, 14], &rows), 0);
+    assert!(serde_json::to_vec(&read).unwrap().len() < 64 * 1024 * 1024);
+    let Contents::Sheet { table, .. } = read else {
+        panic!("a sheet");
+    };
+    assert_eq!((table.row_count(), table.is_cut()), (100_000, false));
+    assert_eq!(row(&table, 99_999), ["r100000", "2173/10/14"]);
 }
 
 #[test]
