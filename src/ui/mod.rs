@@ -1332,6 +1332,8 @@ struct Detail {
     sent_unknown: bool,
     /// The session's state whose bubble was closed, while it is so ([`composer::bubble::State`]).
     closed_state: Option<composer::bubble::State>,
+    /// What the bubble over the message box said last: it says it still as it goes.
+    last_said: RefCell<Option<composer::bubble::Said>>,
     /// Whether the working server was connected and what the session did as they were last told: a notice goes as
     /// either changes.
     seen_state: Option<(bool, SessionStatus)>,
@@ -1542,6 +1544,7 @@ impl Detail {
             left_box: false,
             sent_unknown: false,
             closed_state: None,
+            last_said: RefCell::default(),
             seen_state: None,
             slash_active: None,
             slash_scroll: ScrollHandle::new(),

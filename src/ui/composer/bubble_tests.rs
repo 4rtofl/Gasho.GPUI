@@ -63,7 +63,12 @@ fn change(root: &Entity<Root>, cx: &mut VisualTestContext, connected: bool, sess
 
 /// Drawn again once what moves has come to rest.
 fn settle(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    draw(root, cx);
     cx.executor().advance_clock(Duration::from_secs(1));
+    draw(root, cx);
+}
+
+fn draw(root: &Entity<Root>, cx: &mut VisualTestContext) {
     root.update(cx, |_, cx| cx.notify());
     cx.run_until_parked();
 }
@@ -367,4 +372,38 @@ fn a_long_text_goes_on_in_lines_within_the_box_s_sides() {
     );
     assert!(at(cx, "bubble-text").size.height >= px(48.));
     assert!(at(cx, "bubble-close").right() < bubble.right());
+}
+
+// As the other bubbles (4rtofl/Gasho.Epic#1754): it comes in 160ms, 4px up, and goes in 120ms, while it can be neither
+// pressed nor stopped at; the room it had goes with it.
+#[gpui::test]
+fn the_bubble_moves_as_it_comes_and_goes(app: &mut TestAppContext) {
+    let (root, cx) = window(app, json!({}));
+    let say = |cx: &mut VisualTestContext, error: Option<&'static str>| {
+        root.update(cx, |root, _| {
+            root.detail_mut().expect("s1 is open").error = error.map(Into::into)
+        });
+        draw(&root, cx);
+    };
+    let wait = |cx: &mut VisualTestContext, ms: u64| {
+        cx.executor().advance_clock(Duration::from_millis(ms));
+        draw(&root, cx);
+    };
+    say(cx, Some(REFUSED));
+    let from = at(cx, "composer-bubble");
+    wait(cx, 200);
+    let there = at(cx, "composer-bubble");
+    assert_eq!(from.top() - there.top(), px(4.), "it comes 4px up");
+
+    say(cx, None);
+    assert!(cx.debug_bounds("composer-bubble").is_none(), "it is told no more");
+    assert!(cx.debug_bounds("bubble-close").is_some(), "but still there as it goes");
+    wait(cx, 150);
+    assert!(cx.debug_bounds("bubble-close").is_none(), "gone");
+
+    cx.update(|_, cx| super::super::anim::set_motion_reduced(cx, true));
+    say(cx, Some(REFUSED));
+    assert_eq!(at(cx, "composer-bubble"), there, "with less motion, there at once");
+    say(cx, None);
+    assert!(cx.debug_bounds("bubble-close").is_none(), "and gone at once");
 }

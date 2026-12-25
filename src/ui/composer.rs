@@ -140,7 +140,7 @@ pub fn render(
                 .children(render_hibernation(machine, session, detail, cx))
                 // Over the card that takes the box's place too, as gasho-web's `ScheduledMessages`.
                 .children(super::trial::scheduled_messages(machine, session, detail, carded, cx))
-                .children(said.map(|said| bubble::render(said, detail, cx)))
+                .child(bubble::render(said, detail, cx))
                 .map(|b| match (pages, top) {
                     (Some(pages), Some(top)) if carded => b.child(render_carded(
                         machine,

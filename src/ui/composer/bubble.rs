@@ -3,16 +3,18 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The bubble over the message box, the one place that says what became of the last input and what to do of it
-//! (4rtofl/Gasho.Epic#1749): one thing at a time, the most pressing first, with a button that closes it. It has the
-//! look of the bubble 「✋質問」 under a session's tab (question_bubble.rs), its arrow pointing down at the box.
+//! (4rtofl/Gasho.Epic#1749): one thing at a time, the most pressing first, with a button that closes it. It looks and
+//! moves as the other bubbles ([`super::super::bubble`]), but has its room over the box, in the flow of the screen.
 //! What it tells apart is the color of its mark alone.
 
-use std::f32::consts::SQRT_2;
+use std::cell::Cell;
+use std::rc::Rc;
 
 use gasho_gpui::state::{MachineInfo, RESULT_LOST, SessionInfo, SessionStatus};
-use gpui::{Context, FontWeight, PathBuilder, Rgba, SharedString, canvas, div, point, prelude::*, px, rgba};
+use gpui::{App, Context, Div, FontWeight, Rgba, SharedString, Window, div, prelude::*, px, rgba};
 
 use super::super::anim::HoverColorsExt as _;
+use super::super::bubble::{Arrow, EDGE, GROUND, coming, pointer};
 use super::super::detail::UnsentView;
 use super::super::icons::icon;
 use super::super::tab_stops::act;
@@ -22,12 +24,7 @@ use super::super::{Detail, Root, tooltip};
 /// How far in from the box's sides the bubble is (`margin: 0 12px`), and over the box.
 const INSET: f32 = 12.;
 const GAP: f32 = 10.;
-/// `bg-[#121214]` and `border-white/10`, as that bubble's.
-const GROUND: u32 = 0x121214;
-const EDGE: u32 = 0xffffff1a;
-/// The bubble's border: its arrow is placed from inside it.
-const BORDER: f32 = 1.;
-/// How far from the bubble's left, inside its border, its arrow points.
+/// How far from the bubble's left its arrow points.
 const ARROW_AT: f32 = 26.;
 
 /// What an input the connection was lost in is said to be.
@@ -158,9 +155,40 @@ pub(in crate::ui) fn said(
     }
 }
 
-/// The bubble that says `said` (`padding: 5px 5px 5px 12px`), over the left of the message box. It comes and goes at
-/// once: it is to move as the bubbles of 4rtofl/Gasho.Epic#1754.
-pub(super) fn render(said: Said, detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
+/// The bubble that says `said`, over the left of the message box; with nothing to say, what it said last as it goes.
+pub(super) fn render(said: Option<Said>, detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
+    let shown = said.is_some();
+    if shown {
+        detail.last_said.replace(said);
+    }
+    let transcript = &detail.transcript;
+    Moving {
+        key: format!("composer-bubble-{}-{}", transcript.machine, transcript.session_id).into(),
+        shown,
+        bubble: (detail.last_said.borrow().clone()).map(|said| face(said, shown, detail, cx)),
+    }
+}
+
+/// The bubble, there while `shown`, in the room it has over the message box, which goes once it has.
+#[derive(IntoElement)]
+struct Moving {
+    key: SharedString,
+    shown: bool,
+    bubble: Option<Div>,
+}
+
+impl RenderOnce for Moving {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let look = coming(window, cx, self.key, self.shown);
+        div().flex_none().children(self.bubble.zip(look).map(|(bubble, look)| {
+            (div().flex().px(px(INSET)).pb(px(GAP))).child(bubble.top(px(look.away)).opacity(look.opacity))
+        }))
+    }
+}
+
+/// The bubble itself (`padding: 5px 5px 5px 12px`). On its way out, not `shown`, it takes neither the pointer nor the
+/// keys.
+fn face(said: Said, shown: bool, detail: &Detail, cx: &Context<Root>) -> Div {
     let Said { source, text, put_back } = said;
     let (mark, selector, color) = source.mark();
     let put_back = put_back.map(|(label, enabled)| {
@@ -182,6 +210,9 @@ pub(super) fn render(said: Said, detail: &Detail, cx: &Context<Root>) -> impl In
             .hover_now(move |b| if enabled { b.bg(rgba(0xffffff14)) } else { b })
             .when(enabled, |b| b.cursor_pointer())
             .when(!enabled, |b| b.opacity(0.5));
+        if !shown {
+            return button.into_any_element();
+        }
         detail
             .over
             .stop("bubble-put-back", cx)
@@ -190,6 +221,7 @@ pub(super) fn render(said: Said, detail: &Detail, cx: &Context<Root>) -> impl In
                 enabled.then(|| act(cx, |this, window, cx| this.put_back_unsent(window, cx))),
             )
             .button_outline()
+            .into_any_element()
     });
     let close = div()
         .id("bubble-close")
@@ -204,13 +236,20 @@ pub(super) fn render(said: Said, detail: &Detail, cx: &Context<Root>) -> impl In
         .cursor_pointer()
         .child(icon("x", 14., MUTED_FG()))
         .hover_now(|b| b.bg(rgba(0xffffff14)));
-    let close = detail
-        .over
-        .stop("bubble-close", cx)
-        .button(close, Some(act(cx, move |this, _, cx| this.close_said(source, cx))))
-        .button_outline();
-    let bubble = div()
-        .debug_selector(|| "composer-bubble".into())
+    let close = if shown {
+        (detail.over.stop("bubble-close", cx))
+            .button(close, Some(act(cx, move |this, _, cx| this.close_said(source, cx))))
+            .button_outline()
+            .into_any_element()
+    } else {
+        close.into_any_element()
+    };
+    let arrow = Rc::new(Cell::new(Arrow {
+        at: ARROW_AT,
+        up: false,
+    }));
+    div()
+        .when(shown, |b| b.debug_selector(|| "composer-bubble".into()))
         .relative()
         .min_w_0()
         .flex()
@@ -230,7 +269,7 @@ pub(super) fn render(said: Said, detail: &Detail, cx: &Context<Root>) -> impl In
         .text_color(rgb(0xffffff))
         .child(
             div()
-                .debug_selector(move || selector.into())
+                .when(shown, |b| b.debug_selector(move || selector.into()))
                 .flex_none()
                 .size(px(14.))
                 .child(icon(mark, 14., color)),
@@ -238,42 +277,5 @@ pub(super) fn render(said: Said, detail: &Detail, cx: &Context<Root>) -> impl In
         .child(div().debug_selector(|| "bubble-text".into()).min_w_0().child(text))
         .children(put_back)
         .child(close)
-        .child(arrow_down());
-    div().flex_none().flex().px(px(INSET)).pb(px(GAP)).child(bubble)
-}
-
-/// The arrow on the bubble's bottom: an 8px square turned 45°, its two lower edges bordered, drawn over the bubble's
-/// border.
-fn arrow_down() -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        |inside, (), window, _| {
-            let x = f32::from(inside.left()) - BORDER + ARROW_AT;
-            let y = f32::from(inside.bottom());
-            let half = 4. * SQRT_2;
-            let corner = |x: f32, y: f32| point(px(x), px(y));
-            let mut fill = PathBuilder::fill();
-            fill.move_to(corner(x, y + half));
-            fill.line_to(corner(x + half, y));
-            fill.line_to(corner(x, y - half));
-            fill.line_to(corner(x - half, y));
-            fill.close();
-            if let Ok(path) = fill.build() {
-                window.paint_path(path, rgb(GROUND));
-            }
-            // A border is drawn inside the edge: its middle is half its width in.
-            let inset = BORDER / 2. * SQRT_2;
-            let mut edge = PathBuilder::stroke(px(BORDER));
-            edge.move_to(corner(x - half + inset, y));
-            edge.line_to(corner(x, y + half - inset));
-            edge.line_to(corner(x + half - inset, y));
-            if let Ok(path) = edge.build() {
-                window.paint_path(path, rgba(EDGE));
-            }
-        },
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+        .child(pointer(1., arrow))
 }
