@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! A number, or a text, as Excel in Japanese shows it by its cell's format: `yyyy"年"m"月"d"日"`, `0.0%`, `"¥"#,##0`,
-//! `@"様"`. The colors a format asks for are not kept, and a fraction (`# ?/?`) is shown as a number is without a format.
+//! `@"様"`. The colors a format asks for are not kept: where one alone tells a negative number (`0;[Red]0`), it has its
+//! minus. A fraction (`# ?/?`) is shown as a number is without a format.
 
 /// The code of the format a file names by its number alone, as Excel in Japanese shows it.
 pub(super) fn built_in(id: u32) -> &'static str {
@@ -89,9 +90,22 @@ struct Section {
     condition: Option<(Compare, f64)>,
     /// `?/?` or `?/8`.
     fraction: bool,
+    /// `[Red]`.
+    colored: bool,
     /// `[$-411]`: a date is written as in Japanese, whatever the language of Excel is.
     japanese: bool,
+    /// `[$-ja-JP-x-gannen]`: the first year of an era is written 元年, and not 1年.
+    gannen: bool,
     tokens: Vec<Token>,
+}
+
+impl Section {
+    /// Whether nothing but its color says that the numbers it shows are negative.
+    fn says_by_color(&self) -> bool {
+        let marks = ['-', '−', '－', '(', '（', '▲', '△', '▼', '▽', '負'];
+        let marked = |token: &Token| matches!(token, Token::Literal(text) if text.contains(marks));
+        self.colored && !self.tokens.iter().any(marked)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -199,15 +213,16 @@ impl NumberFormat {
     }
 
     /// The section for `value`, and whether a minus is put before a negative number: one of a section of its own has
-    /// what that section says.
+    /// what that section says, unless this is a color alone.
     fn section(&self, value: f64) -> (&Section, bool) {
         let sections = &self.sections;
-        if sections.iter().any(|section| section.condition.is_some()) {
-            let holds = |section: &Section| match section.condition {
+        // The third has what the first two leave, whatever condition it says.
+        if sections.iter().take(2).any(|section| section.condition.is_some()) {
+            let holds = |(at, section): (usize, &Section)| match section.condition {
                 Some((compare, with)) => compare.holds(value, with),
-                None => true,
+                None => at > 0 || value > 0.,
             };
-            let at = sections.iter().position(holds).unwrap_or(0);
+            let at = sections.iter().enumerate().position(holds).unwrap_or(0);
             let section = &sections[at];
             let negatives = match section.condition {
                 Some((Compare::Less | Compare::AtMost, with)) => with <= 0.,
@@ -215,10 +230,10 @@ impl NumberFormat {
                 // What the first leaves to the second: `[>=0]#,##0;▲#,##0`.
                 None => at == 1 && matches!(sections[0].condition, Some((Compare::Greater | Compare::AtLeast, 0.))),
             };
-            return (section, !negatives);
+            return (section, !negatives || section.says_by_color());
         }
         match sections.len() {
-            2.. if value < 0. => (&sections[1], false),
+            2.. if value < 0. => (&sections[1], sections[1].says_by_color()),
             3.. if value == 0. => (&sections[2], false),
             _ => (&sections[0], true),
         }
@@ -274,13 +289,14 @@ fn sections(code: &str) -> Vec<Section> {
 }
 
 /// What is in brackets: `$¥-411`, a currency's sign before the language; `h`, all the hours; `>=100`, a condition of
-/// the section. The rest (`Red`, `DBNum1`) changes nothing here.
+/// the section; `Red`, its color. The rest (`DBNum1`) changes nothing here.
 fn bracket(inside: &str, section: &mut Section) -> Option<Token> {
     if let Some(currency) = inside.strip_prefix('$') {
         let (sign, language) = currency.split_once('-').unwrap_or((currency, ""));
         // Its number has the calendar and the digits before the language.
         section.japanese |= language.starts_with("ja")
             || u32::from_str_radix(language, 16).is_ok_and(|language| language & 0xffff == 0x411);
+        section.gannen |= language.ends_with("gannen");
         return (!sign.is_empty()).then(|| literal(sign));
     }
     let first = inside.chars().next()?.to_ascii_lowercase();
@@ -297,9 +313,12 @@ fn bracket(inside: &str, section: &mut Section) -> Option<Token> {
     ] {
         if let Some(with) = inside.strip_prefix(sign) {
             section.condition = with.trim().parse().ok().map(|with| (compare, with));
-            break;
+            return None;
         }
     }
+    let color = inside.to_ascii_lowercase();
+    section.colored |= color.starts_with("color")
+        || ["black", "blue", "cyan", "green", "magenta", "red", "white", "yellow"].contains(&color.as_str());
     None
 }
 
@@ -720,7 +739,19 @@ fn show_date(section: &Section, value: f64, from_1904: bool) -> String {
         _ => None,
     });
     let step = 10i64.pow(3 - fraction.unwrap_or(0).min(3) as u32);
-    let Some(at) = moment(value, from_1904, step) else {
+    let is_time = |token: &Token| {
+        matches!(
+            token,
+            Token::Hour(_) | Token::Minute(_) | Token::Second(_) | Token::Elapsed(..) | Token::AmPm { .. }
+        )
+    };
+    // The end of a day, 23:59:59.997, is of the next day once its time is rounded, which only a time shown is.
+    let shown = if tokens.iter().any(is_time) {
+        value
+    } else {
+        value.floor()
+    };
+    let Some(at) = moment(shown, from_1904, step) else {
         return general(value);
     };
     let half = tokens.iter().any(|token| matches!(token, Token::AmPm { .. }));
@@ -764,6 +795,7 @@ fn show_date(section: &Section, value: f64, from_1904: bool) -> String {
         Token::Day(run) => padded(at.day, *run),
         Token::Weekday(run) => weekday(*run),
         Token::Era(run) => era[(*run).min(3) - 1].into(),
+        Token::EraYear(_) if section.gannen && at.year == *first_year => "元".into(),
         Token::EraYear(run) => padded(at.year - first_year + 1, *run),
         Token::Hour(run) if half => padded((hour + 11) % 12 + 1, *run),
         Token::Hour(run) => padded(hour, *run),

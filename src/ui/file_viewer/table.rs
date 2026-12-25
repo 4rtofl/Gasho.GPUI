@@ -191,22 +191,27 @@ impl TableBuilder {
 
     /// Puts `text` in a cell. False once the table is as large as one may be: no more is taken.
     pub(super) fn put(&mut self, row: usize, column: usize, text: &str, number: bool) -> bool {
-        if text.is_empty() {
+        if self.table.cut {
+            return false;
+        }
+        // Nothing is left of one of the marks alone ([`push`]).
+        if text.chars().all(|c| [TEXT, NUMBER].contains(&c)) {
             return true;
         }
         let rows = &mut self.table.rows;
         let new_rows = (row + 1).saturating_sub(rows.len());
         let first = if new_rows > 0 { 0 } else { self.columns };
-        // `"…",` around a row, and a mark before each cell without a text.
-        self.size += new_rows * 3 + (column + 1).saturating_sub(first) + 1 + json_len(text);
-        if self.size > self.max_size {
+        // `"…",` around a row, and a mark before each cell, that of a number longer than the other.
+        let more = new_rows * 3 + (column + 1).saturating_sub(first) + usize::from(number) + json_len(text);
+        if self.size + more > self.max_size {
             self.table.cut = true;
             // The row that does not fit, unless it is the only one.
             if new_rows == 0 && rows.len() > 1 {
-                rows.pop();
+                self.drop_last_row();
             }
             return false;
         }
+        self.size += more;
         if new_rows > 0 {
             rows.resize(row + 1, String::new());
             self.columns = 0;
@@ -223,29 +228,37 @@ impl TableBuilder {
         true
     }
 
+    fn drop_last_row(&mut self) {
+        if let Some(row) = self.table.rows.pop() {
+            self.size = self.size.saturating_sub(3 + json_len(&row));
+        }
+    }
+
+    /// Whether the table was cut before the row `row`.
+    pub(super) fn ends_before(&self, row: usize) -> bool {
+        self.table.cut && row >= self.table.rows.len()
+    }
+
     /// Puts `texts`, by their columns, in the cells of a row that were left without one, all at once, after every
-    /// [`TableBuilder::put`]. False once the table is as large as one may be: it then ends before the row.
-    pub(super) fn fill(&mut self, row: usize, texts: &BTreeMap<usize, String>) -> bool {
-        if self.table.cut || texts.is_empty() {
-            return !self.table.cut;
+    /// [`TableBuilder::put`]. Where the table is too large with them, its last rows go for those before to have theirs.
+    pub(super) fn fill(&mut self, row: usize, texts: &BTreeMap<usize, String>) {
+        if texts.is_empty() || self.ends_before(row) {
+            return;
         }
         let made = {
             let texts = texts.iter().map(|(column, text)| (*column, text.as_str(), false));
             with_texts(self.table.row(row), texts)
         };
-        let grown = json_len(&made).saturating_sub(json_len(self.table.row(row)));
-        let rows = &mut self.table.rows;
-        self.size += (row + 1).saturating_sub(rows.len()) * 3 + grown;
-        if self.size > self.max_size {
+        let new_rows = (row + 1).saturating_sub(self.table.rows.len());
+        self.size += new_rows * 3 + json_len(&made).saturating_sub(json_len(self.table.row(row)));
+        if new_rows > 0 {
+            self.table.rows.resize(row + 1, String::new());
+        }
+        self.table.rows[row] = made;
+        while self.size > self.max_size && !self.table.rows.is_empty() {
             self.table.cut = true;
-            rows.truncate(row.max(1));
-            return false;
+            self.drop_last_row();
         }
-        if rows.len() <= row {
-            rows.resize(row + 1, String::new());
-        }
-        rows[row] = made;
-        true
     }
 
     pub(super) fn done(self) -> Table {

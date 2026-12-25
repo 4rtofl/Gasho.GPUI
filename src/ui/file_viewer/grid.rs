@@ -263,7 +263,11 @@ impl Root {
             return;
         };
         if key == "c" && modifiers.secondary(cx) && !modifiers.alt && !modifiers.shift {
-            cx.write_to_clipboard(ClipboardItem::new_string(pane.picked_text().to_owned()));
+            let text = pane.picked_text();
+            // An empty cell leaves what was copied before.
+            if !text.is_empty() {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
+            }
         } else if !modifiers.modified() && pane.go(key) {
             window.focus(focus, cx);
             cx.notify();
@@ -542,7 +546,8 @@ impl Element for Grid {
 
         // Those a text of the rows in view may come to, and those in view.
         let merged: Vec<Merged> = (self.table.merged().iter())
-            .filter(|merged| merged.top < rows.end && merged.bottom >= rows.start && merged.left < columns.end)
+            .filter(|merged| merged.top < rows.end && merged.bottom >= rows.start)
+            .filter(|merged| merged.left < columns.end && merged.right + DRAWN_OVER >= columns.start)
             .copied()
             .collect();
         let spans = self.spans(&rows);
@@ -586,7 +591,13 @@ impl Element for Grid {
             }
             for merged in merged.iter().filter(|merged| merged.right >= columns.start) {
                 let at = area(merged);
-                let cell = self.table.cell(merged.top, merged.left);
+                let cell = match merged.top.checked_sub(rows.start).and_then(|row| spans.get(row)) {
+                    Some(spans) => {
+                        let span = spans.get(merged.left);
+                        span.map(|span| self.table.at(merged.top, span)).unwrap_or_default()
+                    }
+                    None => self.table.cell(merged.top, merged.left),
+                };
                 // Excel merges cells to have a text in the middle of them.
                 let element = div()
                     .debug_selector(|| {

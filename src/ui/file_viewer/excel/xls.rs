@@ -8,11 +8,14 @@
 use std::collections::HashMap;
 use std::io::{Cursor, Read};
 
+use encoding_rs::{BIG5, EUC_KR, Encoding, GBK, SHIFT_JIS, WINDOWS_1252};
+
 use super::number_format::{NumberFormat, built_in};
 
 const BOF: u16 = 0x0809;
 const EOF: u16 = 0x000A;
 const BOUND_SHEET: u16 = 0x0085;
+const CODE_PAGE: u16 = 0x0042;
 const FORMAT: u16 = 0x041E;
 const XF: u16 = 0x00E0;
 const FORMULA: u16 = 0x0006;
@@ -56,17 +59,18 @@ impl Formats {
 
     fn of(stream: &[u8], sheet: usize) -> Option<(Vec<NumberFormat>, Kinds)> {
         let mut codes = HashMap::new();
-        let mut version = EXCEL_97;
+        let (mut version, mut code_page) = (EXCEL_97, 932);
         let mut kinds = Vec::new();
         let mut sheets = Vec::new();
         for (record, data) in records(stream) {
             match record {
                 BOF => version = u16_at(data, 0)?,
+                CODE_PAGE => code_page = u16_at(data, 0)?,
                 FORMAT => {
                     let code = if version == EXCEL_97 {
                         code(data)
                     } else {
-                        old_code(data)
+                        old_code(data, code_page)
                     };
                     codes.insert(u16_at(data, 0)?, code);
                 }
@@ -155,35 +159,16 @@ fn code(data: &[u8]) -> Option<String> {
 }
 
 /// The code of a format of a file older than Excel 97's: after its number, how many bytes it has, and them, in the
-/// encoding of the Windows it was written on. That of Japanese is taken, Shift_JIS, of which formats have few letters.
-fn old_code(data: &[u8]) -> Option<String> {
-    let mut text = data.get(3..3 + usize::from(*data.get(2)?))?;
-    let mut code = String::new();
-    while let [first, rest @ ..] = text {
-        text = rest;
-        if first.is_ascii() {
-            code.push(char::from(*first));
-            continue;
-        }
-        let second = rest.first().copied().unwrap_or_default();
-        let letter = match (*first, second) {
-            (0x94, 0x4E) => '年',
-            (0x8C, 0x8E) => '月',
-            (0x93, 0xFA) => '日',
-            (0x8E, 0x9E) => '時',
-            (0x95, 0xAA) => '分',
-            (0x95, 0x62) => '秒',
-            (0x89, 0x7E) => '円',
-            (0x90, 0xE7) => '千',
-            (0x95, 0x53) => '百',
-            (0x96, 0x9C) => '万',
-            (0x89, 0xAD) => '億',
-            // Halfwidth Katakana, of one byte.
-            (0xA1..=0xDF, _) => continue,
-            _ => char::REPLACEMENT_CHARACTER,
-        };
-        code.push(letter);
-        text = rest.get(1..).unwrap_or_default();
-    }
-    Some(code)
+/// encoding `code_page` of the Windows it was written on.
+fn old_code(data: &[u8], code_page: u16) -> Option<String> {
+    let text = data.get(3..3 + usize::from(*data.get(2)?))?;
+    let encoding = match code_page {
+        // That of Windows, and of a Mac.
+        932 | 10001 => SHIFT_JIS,
+        936 => GBK,
+        949 => EUC_KR,
+        950 => BIG5,
+        _ => Encoding::for_label(format!("windows-{code_page}").as_bytes()).unwrap_or(WINDOWS_1252),
+    };
+    Some(encoding.decode_without_bom_handling(text).0.into_owned())
 }

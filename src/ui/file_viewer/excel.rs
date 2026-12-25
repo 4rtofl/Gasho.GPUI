@@ -20,7 +20,7 @@ use self::number_format::{NumberFormat, built_in, serial};
 use super::formats::Contents;
 use super::table::{Merged, Table, TableBuilder};
 
-const LOCKED: &str = "パスワードが付いているので、開けません。";
+const LOCKED: &str = "パスワードなどで保護されているので、開けません。";
 const BROKEN: &str = "ファイルを開けませんでした。壊れているか、Excel のファイルではありません。";
 
 /// What an xls file starts with, as other files of Office before 2007 and those with a password do.
@@ -121,7 +121,6 @@ fn read_xlsx(bytes: &[u8], sheet: usize) -> Result<Sheet, &'static str> {
         // Not one whose result is a text without letters, as `=IF(A1="","",A1)` often has.
         blank |= cell.get_value().is_empty();
         if !table.put(row as usize, column as usize, &text, number) {
-            blank = false;
             break;
         }
     }
@@ -133,14 +132,17 @@ fn read_xlsx(bytes: &[u8], sheet: usize) -> Result<Sheet, &'static str> {
         // The formulas of the row `at`, which are put in it at once: it may have thousands of them.
         let (mut at, mut formulas) = (0, BTreeMap::new());
         while let Some(cell) = cells.next_cell_with_formula().map_err(why)? {
+            let (row, column) = (cell.pos.0 as usize, cell.pos.1 as usize);
+            if table.ends_before(row) {
+                break;
+            }
             let Some(formula) = cell.formula.filter(|_| cell.value.is_empty()) else {
                 continue;
             };
-            let (row, column) = (cell.pos.0 as usize, cell.pos.1 as usize);
-            if row != at && !table.fill(at, &std::mem::take(&mut formulas)) {
-                break;
+            if row != at {
+                table.fill(at, &std::mem::take(&mut formulas));
+                at = row;
             }
-            at = row;
             formulas.insert(column, format!("={formula}"));
         }
         table.fill(at, &formulas);
