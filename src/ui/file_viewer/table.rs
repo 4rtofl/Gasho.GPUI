@@ -185,10 +185,11 @@ impl Table {
         cells(self.row(row)).nth(column).unwrap_or_default()
     }
 
-    /// Has `columns` columns at least: the last ones may have no names.
+    /// Has `columns` columns at least, and its heading: the last of them may have no names, or all.
     pub(super) fn with_columns(mut self, columns: usize) -> Self {
         self.widths.resize(self.widths.len().max(columns), 0);
-        self
+        let first_row = self.first_row();
+        self.with_rows(first_row)
     }
 
     /// Has `rows` rows at least: the last ones may have no text.
@@ -199,10 +200,6 @@ impl Table {
 
     /// Puts the rows of `part`, which has neither a heading nor merged cells, after its own: which of its rows they are.
     pub(super) fn append(&mut self, part: Table) -> Range<usize> {
-        if self.is_empty() {
-            // A heading without a name has no row yet.
-            self.rows.resize(self.first_row(), String::new());
-        }
         let first = self.rows.len();
         self.rows.extend(part.rows);
         if self.widths.len() < part.widths.len() {

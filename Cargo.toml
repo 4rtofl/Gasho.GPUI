@@ -62,8 +62,9 @@ notify-rust = { version = "4.19.0", default-features = false, features = ["z"] }
 # already brings in Cargo.lock.
 polling = "3.12"
 # The SQLite databases Gasho Canary's Viewer shows (src/ui/file_viewer/sqlite.rs), with SQLite's own code, built in: the
-# one an OS has may lack what is asked of it, and Windows has none. `serialize` opens a database from its bytes.
-rusqlite = { version = "0.44", default-features = false, features = ["bundled", "serialize"], optional = true }
+# one an OS has may lack what is asked of it, and Windows has none. `serialize` opens a database from its bytes, and
+# `collation` one whose app has orders of its own.
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "collation", "serialize"], optional = true }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 sha2 = "0.11"
 tar = { version = "0.4", default-features = false }

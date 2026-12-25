@@ -9,6 +9,8 @@
 #[cfg(test)]
 mod tests;
 
+use std::cmp::Ordering;
+
 use gasho_gpui::file_text::format_bytes;
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, Error, MAIN_DB, Row};
@@ -29,6 +31,8 @@ const HEADER: &[u8] = b"SQLite format 3\0";
 const MAX_MEMORY: usize = 512 * 1024 * 1024;
 /// The longest text shown, in bytes: of a longer one, its size is said.
 const LONGEST: usize = 256 * 1024;
+/// The order of texts by their letters, as SQL names it.
+const LETTERS: &str = "gasho_letters";
 /// The most tables shown.
 const MAX_TABLES: usize = 1 << 16;
 /// More than the orders the rows of a table can be in: it has 32,767 columns at most, each of them up and down.
@@ -131,8 +135,16 @@ fn open(bytes: &[u8]) -> rusqlite::Result<Connection> {
         PRAGMA trusted_schema = OFF;
         PRAGMA cell_size_check = ON;"
     ))?;
+    db.create_collation(LETTERS, by_letters)?;
+    // An order that only the app the database is of knows. SQLite asks for it also where it puts nothing in it, as to
+    // read a table that is kept in it.
+    db.collation_needed(|db, name| db.create_collation(name, by_letters))?;
     db.deserialize_read_exact(MAIN_DB, bytes, bytes.len(), true)?;
     Ok(db)
+}
+
+fn by_letters(one: &str, other: &str) -> Ordering {
+    one.cmp(other)
 }
 
 /// The names of the tables, in their order: neither those SQLite and its searches keep for themselves, nor the views,
@@ -179,26 +191,28 @@ fn tables(db: &Connection) -> rusqlite::Result<Vec<DatabaseTable>> {
 }
 
 /// How many rows the table `name` has ([`DatabaseTable::rows`]), and whether it is broken. Without an index, as they are
-/// read: one may be broken itself, or in an order that only the app the database is of knows.
+/// read: one may be broken itself.
 fn count(db: &Connection, name: &str) -> (Option<usize>, bool) {
     let from = format!("FROM {} NOT INDEXED", quoted(name));
     let counted: rusqlite::Result<i64> = db.query_row(&format!("SELECT count(*) {from}"), [], |row| row.get(0));
     if let Ok(rows) = counted {
         return (usize::try_from(rows).ok(), false);
     }
-    let before_broken = || -> rusqlite::Result<usize> {
-        let mut statement = db.prepare(&format!("SELECT 1 {from}"))?;
-        let mut rows = statement.query([])?;
-        let mut count = 0;
-        while let Ok(Some(_)) = rows.next() {
-            count += 1;
-        }
-        Ok(count)
-    };
-    match before_broken() {
+    match before_broken(db, &format!("SELECT 1 {from}")) {
         Ok(rows) if rows > 0 => (Some(rows), true),
         _ => (None, false),
     }
+}
+
+/// How many rows `select` answers before the first that cannot be read.
+fn before_broken(db: &Connection, select: &str) -> rusqlite::Result<usize> {
+    let mut statement = db.prepare(select)?;
+    let mut rows = statement.query([])?;
+    let mut count = 0;
+    while let Ok(Some(_)) = rows.next() {
+        count += 1;
+    }
+    Ok(count)
 }
 
 fn rows(db: &Connection, ask: Ask) -> rusqlite::Result<Table> {
@@ -206,20 +220,28 @@ fn rows(db: &Connection, ask: Ask) -> rusqlite::Result<Table> {
         .into_iter()
         .nth(ask.table)
         .ok_or(Error::QueryReturnedNoRows)?;
-    let order = match ask.sort {
-        None => String::new(),
-        Some(sort) => {
-            let columns = columns(db, &name)?;
-            order(&columns.get(sort.column).ok_or(Error::QueryReturnedNoRows)?.name, sort)
-        }
-    };
     // Without an index, the rows come in the table's own order, and those alike in a column stay in it.
-    let mut statement = db.prepare(&format!(
-        "SELECT * FROM {} NOT INDEXED{order} LIMIT ?1 OFFSET ?2",
-        quoted(&name)
-    ))?;
+    let all = format!("SELECT * FROM {} NOT INDEXED", quoted(&name));
+    let Some(sort) = ask.sort else {
+        return part_of(db, &all, ask.part);
+    };
+    let columns = columns(db, &name)?;
+    let column = columns.get(sort.column).ok_or(Error::QueryReturnedNoRows)?;
+    let order = order(db, &column.name, sort)?;
+    part_of(db, &format!("{all}{order}"), ask.part).or_else(|error| {
+        // Of a broken table, those that can be read are put in order: SQLite reads all of them before it answers one.
+        match before_broken(db, &all)? {
+            0 => Err(error),
+            rows => part_of(db, &format!("SELECT * FROM ({all} LIMIT {rows}){order}"), ask.part),
+        }
+    })
+}
+
+/// The part `part` of the rows `select` answers.
+fn part_of(db: &Connection, select: &str, part: usize) -> rusqlite::Result<Table> {
+    let mut statement = db.prepare(&format!("{select} LIMIT ?1 OFFSET ?2"))?;
     let columns = statement.column_count();
-    let mut rows = statement.query([PART as i64, ask.part.saturating_mul(PART) as i64])?;
+    let mut rows = statement.query([PART as i64, part.saturating_mul(PART) as i64])?;
     let mut table = TableBuilder::under_heading();
     let mut at = 0;
     'rows: loop {
@@ -242,13 +264,16 @@ fn rows(db: &Connection, ask: Ask) -> rusqlite::Result<Table> {
 
 /// The order of `sort.rs`, by the column `name`: numbers, then texts by their letters, up or down, and what has no text
 /// last either way.
-fn order(name: &str, sort: Sort) -> String {
+fn order(db: &Connection, name: &str, sort: Sort) -> rusqlite::Result<String> {
     let name = quoted(name);
+    // SQLite's own order is by the bytes the database keeps a text in: in UTF-16, that is not by its letters.
+    let encoding: String = db.query_row("PRAGMA encoding", [], |row| row.get(0))?;
+    let letters = if encoding == "UTF-8" { "BINARY" } else { LETTERS };
     let direction = if sort.descending { " DESC" } else { "" };
-    format!(
+    Ok(format!(
         " ORDER BY CASE WHEN {name} IS NULL THEN 2 WHEN {name} = '' COLLATE BINARY THEN 1 ELSE 0 END, \
-         {name} COLLATE BINARY{direction}"
-    )
+         {name} COLLATE {letters}{direction}"
+    ))
 }
 
 /// `name` as SQL names a table or a column. In double quotes, SQLite would take that of no column for a text.
