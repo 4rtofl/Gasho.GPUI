@@ -296,9 +296,6 @@ struct CardState {
 fn card_state(e: &PluginEntry, live: &Live, plugins: &Plugins) -> CardState {
     let machines: Vec<&str> = live.machines.list.iter().map(|m| m.id.as_str()).collect();
     let missing = plugin::not_in_catalog(&live.machines.plugins, live.machines.catalog.as_ref()).contains(&e.id);
-    let note = e
-        .info
-        .and_then(|info| plugin::plugin_note(&live.machines.plugins, info));
     let all_failure = plugins
         .all
         .as_ref()
@@ -309,7 +306,9 @@ fn card_state(e: &PluginEntry, live: &Live, plugins: &Plugins) -> CardState {
         busy: plugins.pending.get(&e.id).map(|p| p.op),
         done: plugins.grid.done.get(&e.id).map(|(installed, _)| *installed),
         error: plugins.errors.get(&e.id).cloned().or(all_failure),
-        status: plugin::status_of(e, &machines, missing, note.as_deref(), e.info.is_some_and(web_unused)),
+        status: super::trial::plugin_status(e, &live.machines.plugins, |note| {
+            plugin::status_of(e, &machines, missing, note, e.info.is_some_and(web_unused))
+        }),
         updating_all: plugins.updating_all(),
     }
 }
@@ -1363,6 +1362,59 @@ mod tests {
             ["a"],
             "it is back"
         );
+    }
+
+    // Themes are picked in the settings (theme-setting, 4rtofl/Gasho.Epic#1255): the cards of the theme plugins, added or
+    // not, say so first, and not which of two enabled is in use.
+    #[cfg(feature = "canary")]
+    #[gpui::test]
+    fn the_cards_of_theme_plugins_say_where_themes_are_picked(app: &mut TestAppContext) {
+        let (root, cx) = window(app);
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            let theme = |id: &str, enabled: bool| {
+                json!({"id": id, "enabled": enabled, "hash": "h", "manifest": {
+                    "id": id, "name": id, "version": "1.0.0", "api": "1.6", "theme": {"background": "#10141c"}}})
+            };
+            live.machines.plugins = serde_json::from_value(json!([
+                theme("ayu-dark", true),
+                theme("mono", true),
+                theme("off", false),
+                {"id": "a", "enabled": true, "manifest": {"name": "a", "version": "1.0.0"}}
+            ]))
+            .unwrap();
+            live.machines.catalog = serde_json::from_value(json!({"repo": "r", "checkedAt": 1, "plugins": [
+                {"id": "ayu-dark", "version": "1.0.0", "api": "1.6"},
+                {"id": "mono", "version": "1.0.0", "api": "1.6"},
+                {"id": "off", "version": "1.0.0", "api": "1.6"},
+                {"id": "a", "version": "1.0.0", "api": "1.0"},
+                {"id": "vscode-dark-2026", "version": "1.0.4", "api": "1.6", "genre": "theme"}
+            ]}))
+            .unwrap();
+        });
+        let status = |id: &str| {
+            root.read_with(cx, |root, _| {
+                let Screen::Connected(live) = &root.screen else {
+                    panic!("expected connected screen");
+                };
+                let machines = &live.machines;
+                let entries = plugin::plugin_entries(&machines.plugins, machines.catalog.as_ref(), &HashSet::new());
+                let entry = entries.iter().find(|e| e.id == id).unwrap();
+                card_state(entry, live, &root.plugins)
+                    .status
+                    .into_iter()
+                    .map(|(text, _)| text)
+                    .collect::<Vec<_>>()
+            })
+        };
+        let picked = "テーマは設定の「表示」で選べます。";
+        for id in ["ayu-dark", "mono", "vscode-dark-2026"] {
+            assert_eq!(status(id), [picked], "{id}");
+        }
+        assert_eq!(status("off"), [picked, "無効にしています。"]);
+        assert_eq!(status("a"), Vec::<String>::new());
     }
 
     fn live(root: &mut Root) -> &mut Live {

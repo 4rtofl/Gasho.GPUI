@@ -230,7 +230,7 @@ pub(super) fn render(d: &SchedulePick, focus: &DialogFocus, cx: &Context<Root>) 
             } else {
                 "メッセージを予約"
             },
-            "選んだ日時に、gasho-daemon がこのセッションへ送ります。画面を閉じていても送られます。",
+            None,
             busy,
             focus.get(&Control::Close),
             cx,
@@ -245,7 +245,7 @@ pub(super) fn render(d: &SchedulePick, focus: &DialogFocus, cx: &Context<Root>) 
                 .child(if past {
                     "過ぎた日時は選べません。".to_owned()
                 } else {
-                    format!("{}に送信", schedule::send_at_label(d.at, d.clock))
+                    says(d.at, d.clock)
                 }),
         )
         .children(error_text(d.error.clone()).map(|e| div().mt_2().child(e)))
@@ -270,6 +270,14 @@ pub(super) fn render(d: &SchedulePick, focus: &DialogFocus, cx: &Context<Root>) 
                     |this, window, cx| this.confirm_schedule(window, cx),
                 )),
         )
+}
+
+/// When the message goes, which it does with the screen closed too.
+fn says(at: i64, clock: Clock) -> String {
+    format!(
+        "{}に送信。画面を閉じていても送られます。",
+        schedule::send_at_label(at, clock)
+    )
 }
 
 impl Root {
@@ -351,6 +359,14 @@ mod tests {
         d.at = schedule::on_day(earliest - 2 * 3_600_000, today + 3, JST);
         d.pick_day(today);
         assert_eq!(d.at, earliest);
+    }
+
+    // 4rtofl/Gasho.Epic#1754: on the line of when it goes, in place of a description under the title.
+    #[test]
+    fn it_says_when_the_message_goes_and_that_the_screen_may_be_closed() {
+        let said = says(NOW, JST);
+        assert!(said.starts_with("12月17日"), "{said}");
+        assert!(said.ends_with("に送信。画面を閉じていても送られます。"), "{said}");
     }
 
     #[test]
