@@ -83,6 +83,8 @@ pub(super) struct ModelPane {
     pinched: f32,
     drawn: Option<(Look, Arc<RenderImage>)>,
     drawing: Option<Drawing>,
+    /// The one that took too long, as it would the next time too.
+    undrawn: Option<Look>,
 }
 
 /// `length` with four digits that tell something, or two after the point, but no finer than a file knows it: 12.5,
@@ -113,6 +115,7 @@ impl ModelPane {
             pinched: 1.,
             drawn: None,
             drawing: None,
+            undrawn: None,
         }
     }
 
@@ -148,11 +151,12 @@ impl ModelPane {
     /// The picture to draw next, when the one that is there is not what is to be seen.
     fn wanted(&self) -> Option<Look> {
         let [rough, fine] = self.looks()?;
-        match &self.drawn {
+        let look = match &self.drawn {
             Some((drawn, _)) if *drawn == fine => None,
             Some((drawn, _)) if *drawn == rough => self.drag.is_none().then_some(fine),
             _ => Some(rough),
-        }
+        };
+        look.filter(|_| look != self.undrawn)
     }
 
     fn is_fine(&self, look: Look) -> bool {
@@ -504,15 +508,19 @@ impl Root {
             None if drawing.unwanted.load(Ordering::Relaxed) => {}
             // It may be as the model is looked at by now.
             None if pane.wanted() != Some(look) => {}
-            // Nor could it be the next time. The one before it stays, as the rough one does without the fine one.
-            None if pane.drawn.is_some() => return,
-            None => {
-                if let Some(viewer) = self.detail_mut().and_then(|detail| detail.file_viewing.open.as_mut()) {
-                    viewer.stage = Stage::Said("形が複雑すぎるので、表示できません。".into());
-                    cx.notify();
+            None => match &pane.drawn {
+                // It is looked at as before, and turned from there.
+                Some((there, _)) if there.view != look.view => pane.view = there.view,
+                // The rough one stays, or that of the box as large as it was.
+                Some(_) => pane.undrawn = Some(look),
+                None => {
+                    if let Some(viewer) = self.detail_mut().and_then(|detail| detail.file_viewing.open.as_mut()) {
+                        viewer.stage = Stage::Said("形が複雑すぎるので、表示できません。".into());
+                        cx.notify();
+                    }
+                    return;
                 }
-                return;
-            }
+            },
         }
         self.draw_viewed_model(cx);
         self.redraw_viewer(cx);
