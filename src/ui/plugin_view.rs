@@ -75,7 +75,7 @@ mod app;
 #[path = "plugin_view/no_app.rs"]
 mod app;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -83,7 +83,7 @@ use gasho_gpui::plugin::{PluginDaemonState, PluginInfo};
 use gasho_gpui::plugin_drafts::Owner;
 use gasho_gpui::plugin_host::Ran;
 use gasho_gpui::plugin_views::{self, Contributed, Source, Tone, ViewKey, ViewOpen, ViewParts};
-use gasho_gpui::state::{ClientToHub, HubToClient};
+use gasho_gpui::state::{ClientToHub, HubToClient, RESULT_LOST};
 use gpui::{App, AppContext, Context, Entity, FocusHandle, KeyDownEvent, Subscription, Window};
 use serde_json::{Value, json};
 
@@ -356,15 +356,15 @@ impl Root {
             view.leaving()
         });
         let owner = view.read(cx).owner();
-        // Before they are sent: that may fail at once.
-        if let Some(live) = self.live_mut() {
-            let done = done
-                .into_iter()
-                .map(|(n, drafts)| ((instance.to_owned(), n), (owner.clone(), drafts)));
-            live.plugin_views.leaving.extend(done);
-        }
         // One that is back and has not answered yet has no view of this instance to tell.
         if !view.read(cx).away {
+            // Before they are sent: that may fail at once.
+            if let Some(live) = self.live_mut() {
+                let done = done
+                    .into_iter()
+                    .map(|(n, drafts)| ((instance.to_owned(), n), (owner.clone(), drafts)));
+                live.plugin_views.leaving.extend(done);
+            }
             for (n, event) in rest {
                 self.send_plugin_event(&view, n, event, cx);
             }
@@ -844,13 +844,36 @@ impl Root {
         self.embeds_changed(cx);
     }
 
+    /// No answer comes to what was asked of gasho-hub. Of what the person did with the button of a notice, or in a view
+    /// closed since, a notice says so, once for each plugin; a view that is open says it itself. An app part, which this
+    /// app runs, answers still.
+    fn plugin_events_lost(&mut self, cx: &mut Context<Self>) {
+        let Some(live) = self.live_mut() else { return };
+        let asked = std::mem::take(&mut live.plugin_views.asked);
+        let mut plugins = BTreeSet::new();
+        for asked in asked.into_values() {
+            let Asked::Event(instance, n) = asked else { continue };
+            let by_button = notices::by_button(n);
+            let left = self
+                .live_mut()
+                .and_then(|live| live.plugin_views.leaving.remove(&(instance.clone(), n)));
+            if let Some((owner, _)) = left {
+                plugins.insert(owner.plugin);
+            } else if by_button && let Some((key, _)) = self.plugin_origin(&instance, cx) {
+                plugins.insert(key.plugin);
+            }
+        }
+        for plugin in plugins {
+            self.plugin_failed_once(&plugin, RESULT_LOST, cx);
+        }
+    }
+
     /// The connection to gasho-hub ended: no answer comes to what was asked of it, nor to the app parts' calls.
     pub(super) fn plugin_views_lost(&mut self, cx: &mut Context<Self>) {
         self.session_list_lost();
+        self.plugin_events_lost(cx);
         let Some(live) = self.live_mut() else { return };
-        live.plugin_views.asked.clear();
         live.plugin_views.origins.lost();
-        live.plugin_views.leaving.clear();
         live.plugin_views.apps.connection_lost();
         for view in live.plugin_views.all() {
             if view.read(cx).parts.current() != Some(&Source::App) {

@@ -77,6 +77,9 @@ const LOADING: &str = "読み込み中…";
 /// Over the tree of a view whose working server is away.
 const OFFLINE: &str = "working server がオフラインです。つながると、続きから使えます。";
 
+/// Why nothing is told to the part of such a view, in short.
+const AWAY: &str = "working server がオフラインです。";
+
 /// What the part of a view that closes is not told yet; and what the person did that has no answer yet, with the drafts
 /// that go with it: each by the number of its event.
 type Untold = (Vec<(u64, Value)>, Vec<(u64, Drafts)>);
@@ -457,6 +460,22 @@ impl PluginView {
     /// The plugin has other files: its part has a new view, once it is asked for it.
     pub(super) fn made_anew(&mut self) {
         self.knows_nothing = true;
+    }
+
+    /// Why its part is away, in short: after what could not be done for that.
+    fn why_away(&self) -> &str {
+        self.stopped.as_deref().unwrap_or(AWAY)
+    }
+
+    /// While its part is away, what the person said yes to is not done, and the node kept by `of`, which asked, says
+    /// why: whether it is. So with what only copies or opens something, as in gasho-web.
+    fn yes_too_late(&mut self, of: &str, cx: &mut Context<Self>) -> bool {
+        if self.away {
+            let why = format!("送れませんでした。{}", self.why_away());
+            self.failed(of, why);
+            cx.notify();
+        }
+        self.away
     }
 
     /// Why nothing can be told to its part now; `online` says whether gasho-hub is there.
@@ -1415,6 +1434,7 @@ impl PluginView {
             PluginAsks::Submit(submit) => {
                 if let Part::Form { submits, .. } = &tree.nodes[id].part
                     && let Some(at) = submits.iter().position(|other| other == submit)
+                    && !self.yes_too_late(&asked.of, cx)
                 {
                     self.submit(&tree, id, at, true, cx);
                 }
@@ -1425,7 +1445,9 @@ impl PluginView {
                     _ => vec![None],
                 };
                 let item = (items.into_iter()).find(|&item| tree.press_of(id, item) == Some(press));
-                if let Some(item) = item {
+                if let Some(item) = item
+                    && !self.yes_too_late(&asked.of, cx)
+                {
                     self.does(&tree, id, item, cx);
                 }
             }
