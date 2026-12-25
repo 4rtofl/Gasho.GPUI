@@ -55,7 +55,14 @@ test("Linux's and Windows's jobs build the tests with line tables alone for debu
   }
 });
 
-test("No other build has its debug info set: the release's, macOS's, the web's and a developer's own", () => {
+// 4rtofl/Gasho.GPUI#915: Linux's Rust links with its own lld already.
+test("Windows's job links with Rust's own lld, and no other job of CI has its linker set", () => {
+  const env = /\n {4}env:\n(?: {6}.*\n)+/.exec(job("other"))?.[0] ?? "";
+  assert.ok(env.includes("\n      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld.exe\n"));
+  assert.equal(code("ci.yml").match(/_LINKER\b/g)?.length, 1);
+});
+
+test("No other build has its debug info or its linker set: the release's, macOS's, the web's and a developer's own", () => {
   const files = fs.readdirSync(WORKFLOWS).filter((f) => f.endsWith(".yml") && f !== "ci.yml");
   assert.ok(files.includes("release-build.yml"));
   for (const f of files) assert.doesNotMatch(code(f), /CARGO_PROFILE_|CARGO_TARGET_\w+_LINKER|RUSTFLAGS/, f);
