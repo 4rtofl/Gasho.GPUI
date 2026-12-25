@@ -274,15 +274,29 @@ pub(in crate::ui::file_viewer) fn draw(
 /// larger than it is, the pixels go over into one another, and black would be seen around the model.
 fn color_beside(picture: &mut [u8], width: usize) {
     let pixels = picture.as_chunks_mut::<4>().0;
-    let height = pixels.len() / width;
-    for y in 0..height {
-        for x in 0..width {
-            if pixels[y * width + x][3] > 0 {
+    let is_drawn = |pixel: &[u8; 4]| pixel[3] > 0;
+    // From where to where something is drawn in each row. Most of a picture may be beyond that, and is not looked at: this
+    // is done again and again as the model is turned.
+    let drawn: Vec<(usize, usize)> = pixels
+        .chunks(width)
+        .map(|row| {
+            let from = row.iter().position(is_drawn).unwrap_or(width);
+            (from, row.iter().rposition(is_drawn).map_or(0, |last| last + 1))
+        })
+        .collect();
+    for y in 0..drawn.len() {
+        let rows = y.saturating_sub(1)..drawn.len().min(y + 2);
+        let (from, to) = drawn[rows.clone()]
+            .iter()
+            .fold((width, 0), |(from, to), row| (from.min(row.0), to.max(row.1)));
+        for x in from.saturating_sub(1)..width.min(to + 1) {
+            if is_drawn(&pixels[y * width + x]) {
                 continue;
             }
-            let beside = (y.saturating_sub(1)..height.min(y + 2))
+            let beside = rows
+                .clone()
                 .flat_map(|y| (x.saturating_sub(1)..width.min(x + 2)).map(move |x| y * width + x))
-                .find(|&at| pixels[at][3] > 0);
+                .find(|&at| is_drawn(&pixels[at]));
             if let Some(at) = beside {
                 let [blue, green, red, _] = pixels[at];
                 pixels[y * width + x] = [blue, green, red, 0];

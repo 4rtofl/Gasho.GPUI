@@ -50,25 +50,28 @@ fn read_text(text: &[u8], shape: &mut Shape, known: &mut Known) -> Read<()> {
     let mut corners = Vec::new();
     let mut ended = false;
     for mut words in lines(text) {
-        // A whole triangle may be on one line.
+        // A whole triangle may be on one line. Of a line that begins with none of these words, no other is one either.
+        let mut told = false;
         while let Some(word) = words.next() {
-            if word.eq_ignore_ascii_case(b"vertex") {
+            let is = |name: &[u8]| word.eq_ignore_ascii_case(name);
+            if is(b"vertex") {
                 corners.push(three(&mut words).ok_or(BROKEN)?.map(|at| at as f32));
-            } else if word.eq_ignore_ascii_case(b"endfacet") {
+            } else if is(b"endfacet") {
                 let triangle: [[f32; 3]; 3] = corners.as_slice().try_into().map_err(|_| BROKEN)?;
                 add(triangle, shape, known)?;
                 corners.clear();
-            } else if word.eq_ignore_ascii_case(b"endsolid") {
+            } else if is(b"endsolid") {
                 ended = true;
                 // Its name, which may be any words.
                 break;
-            } else if word.eq_ignore_ascii_case(b"solid") {
+            } else if is(b"solid") {
                 // There may be more than one.
                 ended = false;
                 break;
-            } else if word.starts_with(b"#") {
+            } else if !told && !is(b"facet") && !is(b"outer") && !is(b"endloop") {
                 break;
             }
+            told = true;
         }
     }
     // Without its end, the rest of it is missing.

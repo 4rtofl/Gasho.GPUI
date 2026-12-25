@@ -167,8 +167,8 @@ struct SparseValues {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Buffer {
-    /// Where it is, when it is not the bytes of this file.
-    uri: Option<IgnoredAny>,
+    /// Where it is, when it is not in this file as bytes.
+    uri: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -591,13 +591,15 @@ impl<'a> Glb<'a> {
     /// The bytes of a view, and how far apart what is in it is, when that is not how long it is.
     fn view(&self, view: usize) -> Read<(&'a [u8], Option<usize>)> {
         let view = get(&self.document.buffer_views, view)?;
-        // The first alone may be the bytes after the JSON.
-        let first = self.document.buffers.first();
-        if view.buffer != 0 || first.is_some_and(|buffer| buffer.uri.is_some()) {
+        // The first alone may be the bytes after the JSON, and is, when there are any.
+        let first = self.document.buffers.first().filter(|_| self.bytes.is_empty());
+        let named = first.and_then(|buffer| buffer.uri.as_deref());
+        if view.buffer != 0 || named.is_some_and(|uri| !uri.starts_with("data:")) {
             return Err("中身の一部が別のファイルにあるので、表示できません。".into());
         }
         let bytes = piece(self.bytes, view.byte_offset, 1, view.byte_length).ok_or(BROKEN)?;
-        Ok((bytes, view.byte_stride))
+        // Some write 0 for one after another.
+        Ok((bytes, view.byte_stride.filter(|&stride| stride > 0)))
     }
 
     /// The elements of an accessor of one of `kinds`.

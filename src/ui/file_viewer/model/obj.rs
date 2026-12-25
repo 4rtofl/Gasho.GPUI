@@ -6,6 +6,7 @@
 //! write one, but for those known to have z up. Its colors are in files beside it, which are not read, and it does not
 //! tell what it is measured in.
 
+use std::array::from_fn;
 use std::collections::HashMap;
 
 use super::{BROKEN, Look, Model, PLAIN, Read, Shape, UNPAINTED, lines, three, unit, unmarked, upright};
@@ -111,6 +112,15 @@ fn numbered(number: &str, count: usize) -> Option<usize> {
     usize::try_from(at).ok().filter(|&at| at < count)
 }
 
+/// Whether a side goes back at `b` the way it came from `a`: then nothing is between. So it is of two in one place.
+fn goes_back([a, b, c]: [[f64; 3]; 3]) -> bool {
+    let way = |from: [f64; 3], to: [f64; 3]| -> [f64; 3] { from_fn(|axis| to[axis] - from[axis]) };
+    let dot = |a: [f64; 3], b: [f64; 3]| (0..3).map(|axis| a[axis] * b[axis]).sum::<f64>();
+    let (there, back) = (way(a, b), way(b, c));
+    let along = dot(there, back);
+    along <= 0. && dot(there, there) * dot(back, back) <= along * along * (1. + 1e-12)
+}
+
 /// The triangles of a face, by the numbers of its corners. One of more than three corners may turn inward, as an L does:
 /// a triangle is cut off at a corner that turns outward and has no other within it, until three are left.
 fn cut(face: &[[f64; 3]]) -> Vec<[usize; 3]> {
@@ -145,15 +155,24 @@ fn cut(face: &[[f64; 3]]) -> Vec<[usize; 3]> {
     // How much a turn is that rounding alone may make of none: a file has six digits or so of a corner.
     let rounding = wide(u).max(wide(v)).powi(2) * 1e-7;
     let mut left: Vec<usize> = (0..face.len()).collect();
+    // The corners at which it is not known yet whether the face goes back.
+    let mut unsure = left.clone();
     let mut triangles = Vec::with_capacity(face.len().saturating_sub(2));
     while left.len() > 3 {
         let count = left.len();
-        // Two in one place, one after the other, are one corner: neither turns.
-        if let Some(twice) = (0..count).find(|&at| face[left[at]] == face[left[(at + 1) % count]]) {
-            left.remove(twice);
+        let about = |at: usize| [left[(at + count - 1) % count], left[at], left[(at + 1) % count]];
+        if let Some(corner) = unsure.pop() {
+            // They are left in the order of their numbers.
+            let Ok(at) = left.binary_search(&corner) else {
+                continue;
+            };
+            let [before, _, after] = about(at);
+            if goes_back([before, corner, after].map(|corner| face[corner])) {
+                unsure.extend([before, after]);
+                left.remove(at);
+            }
             continue;
         }
-        let about = |at: usize| [left[(at + count - 1) % count], left[at], left[(at + 1) % count]];
         let outward = |least: f64, side: f64| {
             (0..count).find(|&at| {
                 let [a, b, c] = about(at);
@@ -177,7 +196,9 @@ fn cut(face: &[[f64; 3]]) -> Vec<[usize; 3]> {
             .or_else(|| outward(0., rounding))
             .or_else(|| (0..count).min_by(|&a, &b| turned(a).total_cmp(&turned(b))))
             .unwrap_or(0);
-        triangles.push(about(at));
+        let [before, corner, after] = about(at);
+        triangles.push([before, corner, after]);
+        unsure.extend([before, after]);
         left.remove(at);
     }
     triangles.extend(<[usize; 3]>::try_from(left).ok());
