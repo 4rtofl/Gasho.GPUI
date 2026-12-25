@@ -22,7 +22,7 @@ use super::icons::icon;
 use super::pages::{BAND_BG, BAND_BUTTON, BAND_BUTTON_BORDER, BAND_TEXT, band};
 use super::tab_stops::{KeyedExt, Stops, act};
 use super::theme::*;
-use super::{INPUT, Root, Screen};
+use super::{INPUT, Root, Screen, trial};
 
 /// How long after a look the next one is: also after one that did not go (offline, no release yet).
 const EVERY: Duration = Duration::from_secs(60 * 60);
@@ -230,10 +230,10 @@ impl Root {
     }
 
     /// Whether something is written and not sent or saved, which the app does not keep as it ends: a message, an answer,
-    /// what a plugin's view asks for, an API connection's form, a file. Not looked at are the searches, the names,
+    /// what a plugin's view asks for, an API connection's form, a file, a comment on a page. Not looked at are the searches, the names,
     /// places and codes of the other dialogs and the settings, and what is picked rather than written
     /// (docs/self-update.md).
-    fn something_written(&self, cx: &App) -> bool {
+    pub(super) fn something_written(&self, cx: &App) -> bool {
         let on_the_screen = match &self.screen {
             Screen::Connected(live) => {
                 live.plugin_views.written(cx)
@@ -249,6 +249,7 @@ impl Root {
             || !self.sending_inputs.is_empty()
             || self.unsent.values().any(|list| !list.is_empty())
             || self.unsaved_files(cx)
+            || trial::comments_written(self, cx)
     }
 
     /// The band, while there is something to tell.

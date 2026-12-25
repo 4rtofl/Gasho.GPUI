@@ -206,6 +206,11 @@ pub(in crate::ui) fn panel_extra(_: &Root) -> f32 {
     0.
 }
 
+/// No page has comments.
+pub(in crate::ui) fn comments_written(_: &Root, _: &App) -> bool {
+    false
+}
+
 /// No message is of comments on a page: each is of the message box.
 pub(in crate::ui) fn input_answered(
     _: &mut Root,

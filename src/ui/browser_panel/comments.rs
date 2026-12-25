@@ -127,6 +127,15 @@ impl Root {
         self.stack().map_or(0, |stack| stack.kept().count())
     }
 
+    /// Whether a comment is in the bubble or in a session's stack, not sent. One on its way, or whose result was lost, is
+    /// with the message it went in ([`Root::sending_inputs`], [`Root::unsent`]).
+    #[cfg(not(target_family = "wasm"))]
+    pub(in crate::ui) fn comments_written(&self, cx: &gpui::App) -> bool {
+        let comments = &self.browser.comments;
+        comments.stacks.values().any(|stack| stack.kept().next().is_some())
+            || (comments.bubble.is_some() && !comments.field.read(cx).text().trim().is_empty())
+    }
+
     pub(super) fn can_post_comments(&self) -> bool {
         self.comments_kept() > 0 && self.browser_unavailable().is_none()
     }

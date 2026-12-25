@@ -244,6 +244,12 @@ pub(in crate::ui) fn panel_extra(root: &Root) -> f32 {
     }
 }
 
+/// Whether a comment on a page is written and not sent, in whichever session: they are in memory alone.
+#[cfg(not(target_family = "wasm"))]
+pub(in crate::ui) fn comments_written(root: &Root, cx: &App) -> bool {
+    root.comments_written(cx)
+}
+
 /// Whether the message `request`, sent to the session `key`, was taken (`sent`) is known now; whether it was of
 /// comments on a page, which are in their stack until then.
 pub(in crate::ui) fn input_answered(
