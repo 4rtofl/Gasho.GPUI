@@ -1374,6 +1374,36 @@ mod window {
         assert_eq!(looked_at(&root, cx).0, View::SIDE);
     }
 
+    // How near that is, the picture tells: the block and this one are as large.
+    #[test]
+    fn a_model_is_zoomed_about_what_is_seen_under_the_pointer() {
+        const OPEN: &str =
+            "v 0 0 0\nv 40 0 0\nv 40 12 0\nv 0 12 0\nv 0 0 30\nv 9 0 30\nv 0 12 30\nf 1 2 3 4\nf 5 6 7\n";
+        let hub = hub(&[("block.obj", BLOCK), ("open.obj", OPEN)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads("obj", BLOCK));
+        cx.simulate_resize(size(px(900.), px(500.)));
+        let looked = ["/repo/block.obj", "/repo/open.obj"].map(|path| {
+            sent(&root, cx, path);
+            click(&root, cx, "sent-file-chip");
+            assert_eq!(looked_at(&root, cx), (View::FRONT, Some(View::FRONT)));
+            let within = cx.debug_bounds("file-viewer-model").unwrap();
+            cx.simulate_event(PinchEvent {
+                position: within.center(),
+                delta: 1.,
+                ..PinchEvent::default()
+            });
+            redraw(&root, cx);
+            let (view, _) = looked_at(&root, cx);
+            close(&root, cx);
+            READER.set(Some(|| reads("obj", OPEN)));
+            (within, view)
+        });
+        let [(within, front), (as_large, deep)] = looked;
+        assert_eq!(within, as_large);
+        assert_ne!(front, deep);
+    }
+
     // Stretched to the box, the model would be out of shape until it is drawn again.
     #[test]
     fn a_model_keeps_its_shape_as_the_window_is_made_wider() {

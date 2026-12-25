@@ -798,34 +798,64 @@ fn a_model_is_turned_with_the_pointer_and_zoomed_about_it() {
 #[test]
 fn what_is_seen_in_a_hollow_stays_there_as_it_is_turned() {
     // A frame, and a sheet as far behind it as it is wide.
-    let hollow = model(
-        "obj",
-        b"v 0 0 100\nv 100 0 100\nv 100 100 100\nv 0 100 100\nv 2 2 100\nv 98 2 100\nv 98 98 100\nv 2 98 100\n\
-          v 65 45 0\nv 75 45 0\nv 75 55 0\nv 65 55 0\n\
-          f 1 2 6 5\nf 2 3 7 6\nf 3 4 8 7\nf 4 1 5 8\nf 9 10 11 12\n",
-    );
+    let square =
+        |[x, y]: [f32; 2], side: f32, z: f32| [[x, y, z], [x + side, y, z], [x + side, y + side, z], [x, y + side, z]];
+    let points = [
+        square([0., 0.], 100., 100.),
+        square([2., 2.], 96., 100.),
+        square([65., 45.], 10., 0.),
+    ]
+    .concat();
+    let faces = [[0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7], [8, 9, 10, 11]];
+    let front: Vec<u16> = faces.iter().flat_map(|&[a, b, c, d]| [a, b, c, a, c, d]).collect();
+    let back: Vec<u16> = front.iter().rev().copied().collect();
+    let glass = json!({"alphaMode": "BLEND", "pbrMetallicRoughness": {"baseColorFactor": [1, 1, 1, 0.5]}});
     let size = [WIDTH as f32, HEIGHT as f32];
-    let whole = Drawn::new(&hollow, View::FRONT);
     let at = [REACH * 20. / (3f32.sqrt() * 50.), 0.];
-    let zoomed = View::FRONT.zoomed(8., at, size, hollow.half(), Some(&whole.1));
-    // The frame is past the box.
-    let edges = |view: View| Drawn::new(&hollow, view).extent().concat();
-    let before = edges(zoomed);
-    assert!(near(before[1] - before[0], 44.), "{before:?}");
-    for by in [[40., 0.], [0., 40.]] {
-        let after = edges(zoomed.turned(by));
-        assert!(
-            before
-                .iter()
-                .zip(&after)
-                .all(|(before, after)| (before - after).abs() < 3.),
-            "{by:?}: {before:?} to {after:?}"
-        );
-    }
-    // Turned since, or where nothing is, it is not known how near that is.
-    for (view, at) in [(View::FRONT.turned([9., 0.]), at), (View::FRONT, [0., 0.])] {
-        let zoomed = |depths: Option<&Depths>| view.zoomed(8., at, size, hollow.half(), depths);
-        assert_eq!(zoomed(Some(&whole.1)), zoomed(None));
+    for (name, corners, material) in [
+        ("its front", &front, json!({})),
+        ("its back, which has no paint", &back, json!({})),
+        ("glass", &front, glass.clone()),
+        ("the back of glass", &back, glass),
+    ] {
+        let mut lists = Lists::default();
+        let (points, corners) = (lists.floats(&points), lists.corners(corners));
+        let hollow = lists.glb(json!({
+            "scenes": [{"nodes": [0]}],
+            "nodes": [{"mesh": 0}],
+            "meshes": [{"primitives": [{"attributes": {"POSITION": points}, "indices": corners, "material": 0}]}],
+            "materials": [material],
+        }));
+        let hollow = model("glb", &hollow);
+        let Drawn(_, depths) = Drawn::new(&hollow, View::FRONT);
+        let zoomed = View::FRONT.zoomed(8., at, size, hollow.half(), Some(&depths));
+        // The frame is past the box.
+        let edges = |view: View| Drawn::new(&hollow, view).extent().concat();
+        let before = edges(zoomed);
+        assert!(near(before[1] - before[0], 44.), "{name}: {before:?}");
+        for by in [[40., 0.], [0., 40.]] {
+            let after = edges(zoomed.turned(by));
+            assert!(
+                before
+                    .iter()
+                    .zip(&after)
+                    .all(|(before, after)| (before - after).abs() < 3.),
+                "{name}, {by:?}: {before:?} to {after:?}"
+            );
+        }
+        // Made smaller where something nearer is seen, it stays under the pointer too: here, the upper side of the frame.
+        let aside = View::FRONT.turned([50., 60.]);
+        let depths_of = |view: View| Drawn::new(&hollow, view).1;
+        let larger = aside.zoomed(6., [-3.5, -16.5], size, hollow.half(), Some(&depths_of(aside)));
+        let smaller = larger.zoomed(0.7, [67.5, 39.5], size, hollow.half(), Some(&depths_of(larger)));
+        for view in [larger, smaller] {
+            assert!(Drawn::new(&hollow, view).at(167, 89)[3] > 0, "{name}: {view:?}");
+        }
+        // Turned since, or where nothing is, it is not known how near that is.
+        for (view, at) in [(View::FRONT.turned([9., 0.]), at), (View::FRONT, [0., 0.])] {
+            let zoomed = |depths: Option<&Depths>| view.zoomed(8., at, size, hollow.half(), depths);
+            assert_eq!(zoomed(Some(&depths)), zoomed(None), "{name}");
+        }
     }
 }
 
