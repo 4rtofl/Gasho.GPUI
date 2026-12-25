@@ -209,6 +209,31 @@ fn a_row_opens_its_session_and_tells_its_state(app: &mut TestAppContext) {
     assert!(drawn_at(&root, "session-waits-s2".into(), cx).is_none());
 }
 
+/// 4rtofl/Gasho.GPUI#845 (2): the row of a session an error stopped says so, with the mark of an error for its dot, until
+/// it is told something again; what waits for an answer says that.
+#[gpui::test]
+fn the_row_of_a_session_an_error_stopped_says_so(app: &mut TestAppContext) {
+    let (root, cx, _) = listing(app, &[("a", &["s2", "s1"])]);
+    let told = |session: &str, event: &str, cx: &mut VisualTestContext| {
+        let event = json!({"machine": "m1", "sessionId": session, "event": event});
+        says(&root, json!({"type": "event", "event": event}), cx);
+    };
+    let failed = |cx: &mut VisualTestContext| {
+        ["s1", "s2"].map(|session| drawn_at(&root, format!("session-failed-{session}"), cx).is_some())
+    };
+    assert_eq!(failed(cx), [false, false]);
+    told("s2", "StopFailure", cx);
+    assert_eq!(failed(cx), [false, true]);
+    told("s2", "UserPromptSubmit", cx);
+    assert_eq!(failed(cx), [false, false]);
+
+    told("s1", "StopFailure", cx);
+    assert_eq!(failed(cx), [true, false]);
+    has_sessions(&root, "waiting", cx);
+    assert_eq!(failed(cx), [false, false]);
+    assert!(drawn_at(&root, "session-waits-s1".into(), cx).is_some());
+}
+
 /// Ctrl+Alt+↓ goes through the sessions of the list, as they show.
 #[gpui::test]
 fn the_keys_go_through_the_sessions_of_the_list(app: &mut TestAppContext) {
