@@ -647,7 +647,7 @@ fn note(text: String) -> Div {
         .child(text)
 }
 
-fn menu_row(id: String, name: &'static str, label: SharedString, enabled: bool) -> Hovered<Stateful<Div>> {
+pub(super) fn menu_row(id: String, name: &'static str, label: SharedString, enabled: bool) -> Hovered<Stateful<Div>> {
     let seen = id.clone();
     div()
         .id(SharedString::from(id))

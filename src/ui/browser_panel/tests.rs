@@ -6,15 +6,16 @@
 // completion conditions.
 
 use gpui::{
-    Bounds, Entity, EntityInputHandler, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    PlatformInput, Point, TestAppContext, VisualTestContext, WindowVisibility, point, px, size,
+    Bounds, Entity, EntityInputHandler, Hsla, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, PlatformInput, Point, TestAppContext, VisualTestContext, WindowVisibility, point, px, size,
 };
 use serde_json::{Value, json};
 
-use super::super::parts::window_for_test;
+use super::super::parts::{painted_boxes, window_for_test};
 use super::super::tab_stops::session_tests::hub;
 use super::super::test_hub::temp_dir;
 use super::super::tests::root_for_test;
+use super::super::theme::{self, NEUTRAL_100, SURFACE_HOVER, builtin::BuiltinTheme};
 use super::super::touch::set_for_test;
 use super::super::{LaunchPlacement, Link, ws};
 use super::look::{self, Body};
@@ -869,5 +870,61 @@ fn only_a_page_of_the_web_is_opened_in_the_browser_of_the_device() {
         }
         click(&root, cx, "browser-open-outside");
         assert_eq!(cx.opened_url().as_deref(), Some(url));
+    }
+}
+
+// The menus of the panel are drawn in the colors of the theme picked: their names, and the row under the pointer or the
+// keys, whose ground is told from the menu's in each of them.
+#[test]
+fn the_menus_of_the_panel_are_in_the_colors_of_the_theme_picked() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, json!({}));
+    let hub = hub(&root, cx, &["browser.open"]);
+    let asked = open(&root, cx, &hub);
+    tell(&root, cx, on_page());
+    tell(&root, cx, frame(1, &asked));
+    let ground = |cx: &mut VisualTestContext, row: &'static str| {
+        let row = bounds(cx, row);
+        let near = |a: Pixels, b: Pixels| (a - b).abs() <= px(1.);
+        let boxes = painted_boxes(cx);
+        let drawn = boxes.iter().find(|b| {
+            near(b.bounds.left(), row.left())
+                && near(b.bounds.right(), row.right())
+                && near(b.bounds.top(), row.top())
+                && near(b.bounds.bottom(), row.bottom())
+        });
+        drawn.map_or(0, |b| b.ground)
+    };
+    let list = json!({"type": "browser.select", "view": "v1", "tab": "t1", "id": "s1", "list":
+        {"rect": {"x": 40, "y": 40, "width": 120, "height": 24}, "selected": [0],
+         "options": [{"label": "赤"}, {"label": "青"}]}});
+    for theme in BuiltinTheme::ALL {
+        cx.update(|_, cx| theme::draw_with(&theme.values(), cx));
+        // As it is painted.
+        let lit = gpui::Rgba::from(Hsla::from(SURFACE_HOVER()));
+        let lit = (theme::to_hex(lit) << 8) | (lit.a * 255.).round() as u32;
+
+        click(&root, cx, "browser-more");
+        let at = bounds(cx, "browser-width-tablet").center();
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        redraw(&root, cx);
+        assert_eq!(ground(cx, "browser-width-tablet"), lit, "{theme:?}: the menu");
+        assert_eq!(ground(cx, "browser-width-phone"), 0, "{theme:?}: not pointed at");
+        click(&root, cx, "browser-width-panel");
+
+        tell(&root, cx, list.clone());
+        assert_eq!(ground(cx, "browser-option-0"), lit, "{theme:?}: the list of a select");
+        tell(
+            &root,
+            cx,
+            json!({"type": "browser.select", "view": "v1", "tab": "t1", "id": "s1"}),
+        );
+
+        let mut row = look::menu_row("row".into(), "globe", "a".into(), true);
+        assert_eq!(
+            row.text_style().color,
+            Some(NEUTRAL_100().into()),
+            "{theme:?}: the names"
+        );
     }
 }
