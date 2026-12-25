@@ -37,4 +37,6 @@ pub(super) use file_viewer::*;
 pub(super) type OpenFile = Box<dyn Fn(&mut super::Root, &mut gpui::Context<super::Root>)>;
 
 #[cfg(all(test, target_os = "linux"))]
+mod slash_command_tests;
+#[cfg(all(test, target_os = "linux"))]
 mod tests;
