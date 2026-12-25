@@ -945,14 +945,16 @@ mod tests {
             assert_eq!(on, is_said.then_some(seen), "{seen}");
         }
 
-        // All of a page as narrow.
-        pane.sheets = Sheets::new(vec![PageSize {
-            width: 60.,
-            height: 80.,
-        }]);
-        pane.view.zoom = Zoom::At(1.);
-        pane.failed = vec![(0, pane.near(0.)[0].scale, "だめだった。")];
-        assert_eq!(said_on(&pane).map(|(on, _)| on.width.round()), Some(80.));
+        // All of a page as narrow, also where the screen's pixels round its width otherwise.
+        for (device, zoom, points, wide) in [(1., 1., 60., 80.), (1.25, 0.33, 200., 88.)] {
+            pane.sheets = Sheets::new(vec![PageSize {
+                width: points,
+                height: 200.,
+            }]);
+            (pane.view.zoom, pane.view.device) = (Zoom::At(zoom), device);
+            pane.failed = vec![(0, pane.near(0.)[0].scale, "だめだった。")];
+            assert_eq!(said_on(&pane).map(|(on, _)| on.width.round()), Some(wide), "{points}");
+        }
     }
 
     #[test]

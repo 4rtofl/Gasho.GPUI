@@ -360,9 +360,12 @@ fn a_character_the_font_of_the_app_has_not_is_a_square() {
 
 #[test]
 fn a_mark_that_is_not_seen_is_no_square() {
-    // What tells that the text goes to the right, what joins two words, and 日.
-    let characters = "<0001> <200E> <0002> <2060> <0003> <65E5>";
-    let [mark, joiner, sun] = drawn_as("Identity", "Identity-H", characters, ["0001", "0002", "0003"]);
-    assert_eq!((dark(&mark), dark(&joiner)), (0, 0));
-    assert!(dark(&sun) > 300, "{} dark pixels of 10000", dark(&sun));
+    // What tells that the text goes to the right and what joins two words; what fills the place of a letter of Hangul
+    // and what tells that Arabic follows. Then 日.
+    for [first, second] in [["200E", "2060"], ["3164", "061C"]] {
+        let characters = format!("<0001> <{first}> <0002> <{second}> <0003> <65E5>");
+        let [first, second, sun] = drawn_as("Identity", "Identity-H", &characters, ["0001", "0002", "0003"]);
+        assert_eq!((dark(&first), dark(&second)), (0, 0), "{characters}");
+        assert!(dark(&sun) > 300, "{} dark pixels of 10000", dark(&sun));
+    }
 }
