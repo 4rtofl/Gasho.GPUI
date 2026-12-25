@@ -307,10 +307,12 @@ impl Root {
         cx.notify();
     }
 
-    /// [`Root`] is being drawn: the keys go to the panel just opened, for Esc to close it.
+    /// [`Root`] is being drawn: the keys go to the panel just opened, for Esc to close it. An image or a file open over
+    /// the window meanwhile keeps them.
     pub(in crate::ui) fn focus_plugin_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let viewing = self.detail_ref().is_some_and(|detail| detail.viewing());
         let Some(live) = self.live_mut() else { return };
-        if !std::mem::take(&mut live.plugin_views.places.focus) {
+        if !std::mem::take(&mut live.plugin_views.places.focus) || viewing {
             return;
         }
         if let Some(view) = placed_view(live, Kind::Panel) {
