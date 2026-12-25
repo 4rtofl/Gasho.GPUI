@@ -40,7 +40,7 @@ const RUN: u64 = 20_000;
 /// The most frames a second a sound has: a file that tells more is broken, and 20ms of it would fill the app's memory.
 const MAX_RATE: u32 = 768_000;
 /// The frames of each packet of an AAC sound, as an m4a's.
-const AAC_FRAMES: u32 = 1024;
+const AAC_FRAMES: u64 = 1024;
 /// How many lengths an m4a may tell of its packets before they are told as one: symphonia looks for that of each packet
 /// from the first one on.
 const MAX_LENGTHS: usize = 100;
@@ -180,7 +180,7 @@ fn boxes(bytes: &[u8], within: &Range<usize>, name: &[u8; 4]) -> Vec<Range<usize
     found
 }
 
-/// Tells once, in an m4a, how long the packets of an AAC sound are, where it is told of more than [`MAX_LENGTHS`] of them:
+/// Tells once, in an m4a, how long each of its packets is on the average, where it is told more than [`MAX_LENGTHS`] times:
 /// a recorder that tells it by the clock tells it of about each.
 fn tell_one_length(bytes: &mut [u8]) {
     let mut tables = boxes(bytes, &(0..bytes.len()), b"moov");
@@ -194,19 +194,23 @@ fn tell_one_length(bytes: &mut [u8]) {
         };
         // Both start with 4 bytes of their version and how many entries they have. An entry of the kinds is a box, and one
         // of the lengths is how many packets, and how long each of them is.
-        let is_aac = bytes[kinds].get(12..16) == Some(&b"mp4a"[..]);
+        let is_mp4a = bytes[kinds].get(12..16) == Some(&b"mp4a"[..]);
         let lengths = &mut bytes[lengths];
-        if !is_aac || lengths.len() <= 8 + 8 * MAX_LENGTHS {
+        if !is_mp4a || lengths.len() <= 8 + 8 * MAX_LENGTHS {
             continue;
         }
         let (head, entries) = lengths.split_at_mut(8);
         let told = u32::from_be_bytes([head[4], head[5], head[6], head[7]]) as usize;
-        let packets = (entries.chunks_exact(8).take(told))
-            .map(|entry| u32::from_be_bytes([entry[0], entry[1], entry[2], entry[3]]))
-            .fold(0, u32::saturating_add);
+        let (mut packets, mut ticks) = (0_u64, 0_u64);
+        for &[a, b, c, d, length @ ..] in entries.as_chunks::<8>().0.iter().take(told) {
+            let count = u64::from(u32::from_be_bytes([a, b, c, d]));
+            packets += count;
+            ticks = ticks.saturating_add(count * u64::from(u32::from_be_bytes(length)));
+        }
+        let length = (ticks as f64 / packets.max(1) as f64).round() as u32;
         head[4..].copy_from_slice(&1_u32.to_be_bytes());
-        entries[..4].copy_from_slice(&packets.to_be_bytes());
-        entries[4..8].copy_from_slice(&AAC_FRAMES.to_be_bytes());
+        entries[..4].copy_from_slice(&(packets as u32).to_be_bytes());
+        entries[4..8].copy_from_slice(&length.to_be_bytes());
     }
 }
 
@@ -249,7 +253,7 @@ impl Sound {
             .filter(|rate| (1..=MAX_RATE).contains(rate))?;
         // An m4a tells how long each packet is, in ticks that may be longer than a frame, and some recorders tell it by the
         // clock: a frame more or less than the packet has would be a gap in the sound at each.
-        let packet_ticks = (params.codec == CODEC_ID_AAC).then_some(u64::from(AAC_FRAMES));
+        let packet_ticks = (params.codec == CODEC_ID_AAC).then_some(AAC_FRAMES);
         let tick = (track.time_base.filter(|_| packet_ticks.is_none())).or_else(|| TimeBase::try_from_recip(rate))?;
         let track = track.id;
         Some(Self {
