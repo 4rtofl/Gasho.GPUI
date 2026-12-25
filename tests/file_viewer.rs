@@ -273,7 +273,7 @@ fn a_pdf_that_does_not_open_is_told_why() {
         file.replace("/Root 1 0 R", &format!("/Root 1 0 R /Encrypt << /Filter /{by} >>"))
     };
     for (file, why) in [
-        (&b""[..], broken),
+        (&b""[..], "空のファイルです。"),
         (&b"%PDF-1.7\n%%EOF\n"[..], broken),
         (&b"PK\x03\x04\x00\x00"[..], broken),
         (&pdf(&[(100, 100, String::new())])[..150], broken),
