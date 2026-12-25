@@ -25,6 +25,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use gasho_gpui::attachment::remote_file_name;
 use gasho_gpui::config::Device;
 use gasho_gpui::file_text::{format_bytes, is_markdown};
+use gasho_gpui::http::block_on;
 use gasho_gpui::hub;
 use gasho_gpui::image_view::is_previewed_image;
 use gpui::{AnyElement, Context, FontWeight, Pixels, SharedString, Size, Task, Window, div, prelude::*, px, rgba};
@@ -35,6 +36,7 @@ use super::anim::HoverColorsExt;
 use super::dock_panel::panel_button;
 use super::files_panel::view_options;
 use super::theme::{MUTED_FG, RADIUS_XL, RED_400, SURFACE, TwText, border, rgb};
+use super::touch::ScrollsDown as _;
 use super::{Detail, Root, Screen, SidePanel, enter, icons::icon, tooltip};
 
 /// The largest file whose contents are read, whatever its format.
@@ -128,7 +130,7 @@ fn format_for(name: &str, size: u64) -> Result<&'static Format, &'static str> {
     }
 }
 
-/// A file on a working server, read through gasho-hub.
+/// A file on a working server, read through gasho-hub, on the thread that asks: not the window's.
 struct Remote {
     server: String,
     device: Device,
@@ -139,18 +141,18 @@ struct Remote {
 
 impl Remote {
     fn size(&self) -> Result<u64, hub::Error> {
-        hub::media_size(
+        block_on(hub::media_size(
             &hub::agent(),
             &self.server,
             &self.device,
             &self.machine,
             &self.session_id,
             &self.path,
-        )
+        ))
     }
 
     fn read(&self, max_bytes: u64, stop: &AtomicBool) -> Result<Vec<u8>, hub::Error> {
-        hub::fetch_media_until(
+        block_on(hub::fetch_media_until(
             &hub::download_agent(),
             &self.server,
             &self.device,
@@ -159,12 +161,12 @@ impl Remote {
             &self.path,
             max_bytes as usize,
             stop,
-        )
+        ))
         .map(|media| media.bytes)
     }
 
     fn save(&self, to: &Path) -> Result<u64, hub::Error> {
-        hub::download_media(
+        block_on(hub::download_media(
             &hub::download_agent(),
             &self.server,
             &self.device,
@@ -172,7 +174,7 @@ impl Remote {
             &self.session_id,
             &self.path,
             to,
-        )
+        ))
     }
 }
 
@@ -535,7 +537,7 @@ pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Conte
                 .id("file-viewer-body")
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
+                .scroll_down()
                 .px(px(if wide { 16. } else { 8. }))
                 .pb(px(if wide { 16. } else { 8. }))
                 .child(

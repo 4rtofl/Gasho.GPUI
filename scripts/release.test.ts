@@ -13,6 +13,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { after, test } from "node:test";
+import { SOURCES as BUILT_FROM, ROOT } from "./native.ts";
 import {
   buildVersion,
   epicIssue,
@@ -27,6 +28,7 @@ import {
   releaseNotes,
   reuseTag,
   seriesFromMessage,
+  SOURCES,
   tagMessage,
   tagRelease,
 } from "./release.ts";
@@ -126,6 +128,42 @@ test("the same series with no change in the sources releases nothing", async () 
   assert.equal(plan.release, undefined);
   assert.equal(planOutputs(plan).todo, "false");
   assert.equal(planOutputs(plan).release, "false");
+});
+
+for (const [name, file] of [
+  ["build.rs", "build.rs"],
+  ["how the app is signed", "scripts/sign.ts"],
+  ["the entitlements the app is signed with", "scripts/gasho-gpui.entitlements"],
+  ["how the app is put together", "scripts/app.ts"],
+]) {
+  test(`a change of ${name} alone (${file}) releases z + 1`, async () => {
+    const { root, git } = repo(["gpui-v1.8.0"]);
+    fs.writeFileSync(path.join(root, file), "changed\n");
+    git("add", file);
+    git("commit", "-q", "-m", `change ${file}`);
+    const plan = await planOf(root, { published: ["1.8.0"], versionsUrl: series("1.8") });
+    assert.equal(plan.release?.version, "1.8.1");
+    assert.equal(plan.release?.bump, "patch");
+    assert.equal(planOutputs(plan).todo, "true");
+  });
+}
+
+test("a change of the tests and the documents alone releases nothing", async () => {
+  const { root, git } = repo(["gpui-v1.8.0"]);
+  for (const file of ["README.md", "docs/canary.md", "tests/hub.rs", "examples/performance.rs", "wasm-probe/src/lib.rs", "scripts/sign.test.ts", "scripts/release.test.ts"]) {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    fs.writeFileSync(path.join(root, file), "changed\n");
+  }
+  git("add", ".");
+  git("commit", "-q", "-m", "tests and documents");
+  const plan = await planOf(root, { published: ["1.8.0"], versionsUrl: series("1.8") });
+  assert.equal(plan.release, undefined);
+  assert.equal(planOutputs(plan).todo, "false");
+});
+
+test("SOURCES has everything the hash of the source is taken of, and each is in the repository", () => {
+  assert.deepEqual(BUILT_FROM.filter((s) => !SOURCES.includes(s)), []);
+  for (const s of SOURCES) assert.ok(fs.existsSync(path.join(ROOT, s)), `${s} is in SOURCES, but not in the repository`);
 });
 
 test("a series older than the last tag stops the plan", async () => {
