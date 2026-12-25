@@ -44,6 +44,7 @@ use super::{Detail, Root, Screen, SidePanel, enter, icons::icon, tooltip};
 const MAX_BYTES: u64 = 50 * 1024 * 1024;
 const TOO_LARGE: &str = "大きすぎるので、中身は表示しません。表示できるのは 50MB までです。";
 const NOT_SHOWN: &str = "この形式の中身は表示できません。";
+const OFFLINE: &str = "working server がオフラインなので、ファイルを読めません。つながってから、開き直してください。";
 
 /// Reads a file and ends the process, when the app was started for that rather than to show its window (`reader.rs`).
 pub(crate) fn read_if_asked() {
@@ -74,7 +75,8 @@ enum PanelFileAt {
     /// The panel is reading it. The Viewer opens unless the panel can show it.
     Asked,
     /// The panel cannot show it, and gasho-hub is asked whether the Viewer can read it: an older gasho-daemon refuses.
-    Checking,
+    /// The Viewer then opens (`opens`), but not for a file the panel went back to.
+    Checking { opens: bool },
     /// The Viewer can read it, and opens it again from the panel.
     Readable,
 }
@@ -216,12 +218,16 @@ impl Root {
     }
 
     /// Opens the file at `path` on the working server, called `name`, over the whole window; `size`, when it is known.
+    /// While the working server is offline, the Viewer says so.
     pub(super) fn open_file_viewer(&mut self, path: String, name: String, size: Option<u64>, cx: &mut Context<Self>) {
-        let Some(remote) = self.remote(&path).map(Arc::new) else {
-            return;
-        };
         let stop = Arc::new(AtomicBool::new(false));
-        let reading = Self::read_viewed_file(remote, size, stop.clone(), cx);
+        let (stage, reading) = match self.remote(&path) {
+            Some(remote) => (
+                Stage::Reading,
+                Self::read_viewed_file(Arc::new(remote), size, stop.clone(), cx),
+            ),
+            None => (Stage::Said(OFFLINE.into()), Task::ready(())),
+        };
         let Some(detail) = self.detail_mut() else {
             return;
         };
@@ -230,7 +236,7 @@ impl Root {
             path,
             name,
             size,
-            stage: Stage::Reading,
+            stage,
             stop,
             opening: false,
             pressed: false,
@@ -366,12 +372,24 @@ impl Root {
                 if let Some(viewer) = this.file_viewer_of(&stop) {
                     viewer.opening = false;
                 }
-                match kept {
-                    Ok(file) => cx.open_with_system(&file),
-                    Err(error) => {
-                        if let Some(detail) = this.detail_mut()
-                            && detail.transcript.is_for(&machine, &session_id)
-                        {
+                if let Ok(file) = &kept {
+                    cx.open_with_system(file);
+                }
+                if let Some(detail) =
+                    (this.detail_mut()).filter(|detail| detail.transcript.is_for(&machine, &session_id))
+                {
+                    match kept {
+                        // Nothing tells whether an app opened it: there may be none for it.
+                        Ok(file) => {
+                            detail.notice = Some(
+                                format!(
+                                    "別のアプリに渡しました。開かないときは、保存したファイルを直接開いてください: {}",
+                                    file.display()
+                                )
+                                .into(),
+                            );
+                        }
+                        Err(error) => {
                             detail.error = Some(format!("別のアプリで開けませんでした: {error}").into());
                         }
                     }
@@ -385,32 +403,37 @@ impl Root {
 
     /// The file at `path` of the session's folder is opened in the file panel, which is about to read it.
     pub(super) fn panel_file_asked(&mut self, path: &str) {
-        if let Some(detail) = self.detail_mut() {
-            detail.file_viewing.panel = Some(PanelFile {
-                path: path.to_owned(),
-                at: PanelFileAt::Asked,
-            });
-        }
+        self.set_panel_file(Some((path, PanelFileAt::Asked)));
     }
 
-    /// The panel read the file at `path`, and has what is in it to show, or not (`shown`): the Viewer then opens it,
-    /// where gasho-daemon lets it be read. An image is the panel's all the same, which says why it does not show it.
+    /// The panel read the file at `path`, and has what is in it to show, or not (`shown`): the Viewer then opens it, once,
+    /// where gasho-daemon lets it be read, and the panel has a button for it ([`panel_file_button`]). An image is the
+    /// panel's all the same, which says why it does not show it.
     pub(super) fn panel_file_read(&mut self, path: &str, shown: bool, cx: &mut Context<Self>) {
-        if self.panel_file(path, PanelFileAt::Asked).is_none() {
+        let Some(detail) = self.detail_ref() else {
             return;
-        }
+        };
+        // None of this file when the panel went back to it, or its session was opened again.
+        let asked = match &detail.file_viewing.panel {
+            Some(panel) if panel.path == path => Some(panel.at),
+            _ => None,
+        };
         let full = (!shown && !is_previewed_image(path))
             .then(|| self.in_session_folder(path))
             .flatten();
         let Some(remote) = full.and_then(|full| self.remote(&full)) else {
             // Read again, it opens nothing.
-            self.forget_panel_file();
+            self.set_panel_file(None);
             return;
         };
-        let Some(panel) = self.panel_file(path, PanelFileAt::Asked) else {
+        // Read again, it is asked for no more.
+        if matches!(asked, Some(PanelFileAt::Checking { .. } | PanelFileAt::Readable)) {
             return;
+        }
+        let checking = PanelFileAt::Checking {
+            opens: asked == Some(PanelFileAt::Asked),
         };
-        panel.at = PanelFileAt::Checking;
+        self.set_panel_file(Some((path, checking)));
         let path = path.to_owned();
         let size = cx
             .background_executor()
@@ -418,16 +441,25 @@ impl Root {
         cx.spawn(async move |this, cx| {
             let (size, full) = size.await;
             this.update(cx, |this, cx| {
-                let Some(panel) = this.panel_file(&path, PanelFileAt::Checking) else {
+                let known = this.detail_ref().and_then(|detail| detail.file_viewing.panel.as_ref());
+                let Some(&PanelFile {
+                    at: PanelFileAt::Checking { opens },
+                    ..
+                }) = known.filter(|panel| panel.path == path)
+                else {
                     return;
                 };
-                let Ok(size) = size else {
-                    this.forget_panel_file();
-                    return;
+                cx.notify();
+                let size = match size {
+                    Ok(size) => size,
+                    Err(hub::Error::Refused(_)) => return this.set_panel_file(None),
+                    // It may be read the next time: the Viewer, opened by the button, says why it is not.
+                    Err(_) => return this.set_panel_file(Some((&path, PanelFileAt::Readable))),
                 };
-                panel.at = PanelFileAt::Readable;
+                this.set_panel_file(Some((&path, PanelFileAt::Readable)));
                 // Not over what was opened meanwhile.
-                if matches!(&this.panel, SidePanel::File { path: shown } if *shown == path)
+                if opens
+                    && matches!(&this.panel, SidePanel::File { path: shown } if *shown == path)
                     && this.palette.is_none()
                     && this.menu.is_none()
                     && !this.modal_open()
@@ -435,7 +467,6 @@ impl Root {
                 {
                     this.open_file_viewer(full, remote_file_name(&path).to_owned(), Some(size), cx);
                 }
-                cx.notify();
             })
             .ok();
         })
@@ -451,17 +482,12 @@ impl Root {
         Some(format!("{}/{path}", session.cwd.trim_end_matches('/')))
     }
 
-    fn panel_file(&mut self, path: &str, at: PanelFileAt) -> Option<&mut PanelFile> {
-        self.detail_mut()?
-            .file_viewing
-            .panel
-            .as_mut()
-            .filter(|panel| panel.path == path && panel.at == at)
-    }
-
-    fn forget_panel_file(&mut self) {
+    fn set_panel_file(&mut self, file: Option<(&str, PanelFileAt)>) {
         if let Some(detail) = self.detail_mut() {
-            detail.file_viewing.panel = None;
+            detail.file_viewing.panel = file.map(|(path, at)| PanelFile {
+                path: path.to_owned(),
+                at,
+            });
         }
     }
 }
@@ -652,13 +678,23 @@ fn render_info(
             .button(button, online.then_some(press))
             .button_outline()
     });
+    // One file is saved at a time.
     let saving = detail.saving_file.is_some();
+    let saving_it = (detail.saving_file.as_ref()).is_some_and(|(_, path)| *path == viewer.path);
     let can_save = online && !saving;
     let save = panel_button("file-viewer-save", can_save)
         .debug_selector(|| "file-viewer-save".into())
-        .tooltip(tooltip::text_on_viewer("この端末に保存する"))
+        .tooltip(tooltip::text_on_viewer(if saving && !saving_it {
+            "ほかのファイルを保存しています。終わったら、保存できます。"
+        } else {
+            "この端末に保存する"
+        }))
         .child(icon("download", 14., MUTED_FG()))
-        .child(if saving { "保存中…" } else { "保存" });
+        .child(if saving_it {
+            div().debug_selector(|| "file-viewer-saving".into()).child("保存中…")
+        } else {
+            div().child("保存")
+        });
     let press = act(cx, move |this, _, cx| {
         if !saving {
             this.save_viewed_file(cx);

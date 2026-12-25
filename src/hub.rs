@@ -115,7 +115,8 @@ pub enum Error {
     Unreachable,
     /// gasho-hub answered 404: it has no device of the id asked for. What it says is of it.
     NotFound(String),
-    /// gasho-hub did not register this device: its URL is right, and what it says is of the code or the name.
+    /// gasho-hub did not register this device: its URL is right, and what it says is of the code or the name. Or
+    /// gasho-daemon does not let the file asked for be read ([`media_size`]).
     Refused(String),
     Other(String),
 }
@@ -681,6 +682,7 @@ pub async fn media_size(
     match response.status() {
         200 => content_length(&response).ok_or_else(|| other("ファイルの容量が分かりませんでした")),
         401 => Err(Error::Unauthorized),
+        403 => Err(Error::Refused("ファイルを読めませんでした（403）".into())),
         404 => Err(other("ファイルがありません（消されたか、移された）")),
         status => Err(other(format!("ファイルを読めませんでした（{status}）"))),
     }
