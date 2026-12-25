@@ -411,6 +411,45 @@ fn piece(bytes: &[u8], at: usize, stride: usize, size: usize) -> Option<&[u8]> {
     bytes.get(start..start.checked_add(size)?)
 }
 
+/// The elements of an accessor, as `N` numbers each: 1 for those it does not have, as the last of a color without one.
+/// Each is read as it is asked for: many primitives may have a few each of one long list.
+struct Elements<'a, const N: usize> {
+    count: usize,
+    /// How many numbers each has in the bytes, of what kind.
+    wide: usize,
+    component: Component,
+    normalized: bool,
+    /// Where they are, and how far apart. Without, all are 0.
+    bytes: Option<(&'a [u8], usize)>,
+    /// Those in place of the ones there, by their number.
+    others: HashMap<usize, &'a [u8]>,
+}
+
+impl<const N: usize> Elements<'_, N> {
+    fn get(&self, at: usize) -> Read<[f64; N]> {
+        if at >= self.count {
+            return Err(BROKEN.into());
+        }
+        let size = self.component.size;
+        let bytes = match (self.others.get(&at), self.bytes) {
+            (Some(other), _) => *other,
+            (None, Some((bytes, stride))) => piece(bytes, at, stride, size * self.wide).ok_or(BROKEN)?,
+            (None, None) => return Ok([0.; N]),
+        };
+        Ok(from_fn(|at| match bytes.get(at * size..) {
+            Some(bytes) if at < self.wide => {
+                let number = (self.component.read)(bytes);
+                if self.normalized {
+                    (number / self.component.most).max(-1.)
+                } else {
+                    number
+                }
+            }
+            _ => 1.,
+        }))
+    }
+}
+
 fn get<T>(all: &[T], at: usize) -> Read<&T> {
     all.get(at).ok_or_else(|| BROKEN.into())
 }
@@ -524,7 +563,7 @@ impl<'a> Glb<'a> {
     fn bones(&self, skin: usize, nodes: &[Placed]) -> Read<Vec<Matrix>> {
         let skin = get(&self.document.skins, skin)?;
         let bound = match skin.inverse_bind_matrices {
-            Some(accessor) => Some(self.numbers::<16>(accessor, &["MAT4"])?),
+            Some(accessor) => Some(self.elements::<16>(accessor, &["MAT4"])?),
             None => None,
         };
         let places: HashMap<usize, &Matrix> = nodes.iter().map(|placed| (placed.node, &placed.place)).collect();
@@ -534,7 +573,7 @@ impl<'a> Glb<'a> {
             .map(|(at, joint)| {
                 let place = *places.get(joint).ok_or(BROKEN)?;
                 Ok(match &bound {
-                    Some(bound) => times(place, get(bound, at)?),
+                    Some(bound) => times(place, &bound.get(at)?),
                     None => *place,
                 })
             })
@@ -551,11 +590,11 @@ impl<'a> Glb<'a> {
         Ok((bytes, view.byte_stride))
     }
 
-    /// The elements of an accessor of one of `kinds`, as `N` numbers each: 1 for those it does not have, as the last of
-    /// a color without one.
-    fn numbers<const N: usize>(&self, accessor: usize, kinds: &[&str]) -> Read<Vec<[f64; N]>> {
+    /// The elements of an accessor of one of `kinds`.
+    fn elements<const N: usize>(&self, accessor: usize, kinds: &[&str]) -> Read<Elements<'a, N>> {
         let accessor = get(&self.document.accessors, accessor)?;
-        if accessor.count > MOST / 4 {
+        let count = accessor.count;
+        if count > MOST / 4 {
             return Err(TOO_FINE.into());
         }
         let wide = match accessor.kind.as_str() {
@@ -568,31 +607,19 @@ impl<'a> Glb<'a> {
         };
         let component = Component::of(accessor.component_type)?;
         let size = component.size * wide;
-        let element = |bytes: &[u8]| -> [f64; N] {
-            from_fn(|at| match bytes.get(at * component.size..) {
-                Some(bytes) if at < wide => {
-                    let number = (component.read)(bytes);
-                    if accessor.normalized {
-                        (number / component.most).max(-1.)
-                    } else {
-                        number
-                    }
-                }
-                _ => 1.,
-            })
-        };
-        let mut numbers = match accessor.buffer_view {
+        let bytes = match accessor.buffer_view {
             Some(view) => {
                 let (bytes, stride) = self.view(view)?;
                 let bytes = bytes.get(accessor.byte_offset..).ok_or(BROKEN)?;
                 let stride = stride.unwrap_or(size);
-                (0..accessor.count)
-                    .map(|at| piece(bytes, at, stride, size).map(element))
-                    .collect::<Option<Vec<_>>>()
-                    .ok_or(BROKEN)?
+                if count > 0 {
+                    piece(bytes, count - 1, stride, size).ok_or(BROKEN)?;
+                }
+                Some((bytes, stride))
             }
-            None => vec![[0.; N]; accessor.count],
+            None => None,
         };
+        let mut others = HashMap::new();
         if let Some(Sparse { count, indices, values }) = &accessor.sparse {
             let index = Component::of(indices.component_type)?;
             let which = self
@@ -608,16 +635,27 @@ impl<'a> Glb<'a> {
             for at in 0..*count {
                 let which = piece(which, at, index.size, index.size).ok_or(BROKEN)?;
                 let what = piece(what, at, size, size).ok_or(BROKEN)?;
-                *numbers.get_mut((index.read)(which) as usize).ok_or(BROKEN)? = element(what);
+                let which = (index.read)(which) as usize;
+                if which >= accessor.count {
+                    return Err(BROKEN.into());
+                }
+                others.insert(which, what);
             }
         }
-        Ok(numbers)
+        Ok(Elements {
+            count,
+            wide,
+            component,
+            normalized: accessor.normalized,
+            bytes,
+            others,
+        })
     }
 
-    /// The numbers of what the corners of a primitive have by `name`, when they have it.
-    fn attribute<const N: usize>(&self, of: &Primitive, name: &str, kinds: &[&str]) -> Read<Option<Vec<[f64; N]>>> {
+    /// What the corners of a primitive have by `name`, when they have it.
+    fn attribute<const N: usize>(&self, of: &Primitive, name: &str, kinds: &[&str]) -> Read<Option<Elements<'a, N>>> {
         match of.attributes.get(name) {
-            Some(&accessor) => self.numbers(accessor, kinds).map(Some),
+            Some(&accessor) => self.elements(accessor, kinds).map(Some),
             None => Ok(None),
         }
     }
@@ -638,14 +676,13 @@ impl<'a> Glb<'a> {
         if !(4..=6).contains(&mode) {
             return Ok(());
         }
-        let Some(mut points) = self.attribute::<3>(primitive, "POSITION", &["VEC3"])? else {
+        let Some(points) = self.attribute::<3>(primitive, "POSITION", &["VEC3"])? else {
             return Ok(());
         };
+        let mut changes = Vec::new();
         for (target, weight) in primitive.targets.iter().zip(weights) {
             if let Some(&by) = target.get("POSITION").filter(|_| *weight != 0.) {
-                for (point, by) in points.iter_mut().zip(self.numbers::<3>(by, &["VEC3"])?) {
-                    *point = from_fn(|axis| point[axis] + by[axis] * weight);
-                }
+                changes.push((self.elements::<3>(by, &["VEC3"])?, *weight));
             }
         }
         let normals = self.attribute::<3>(primitive, "NORMAL", &["VEC3"])?;
@@ -676,7 +713,7 @@ impl<'a> Glb<'a> {
             let Some(((bones, joints), weights)) = bound else {
                 return Ok(*place);
             };
-            let (joints, weights) = (get(joints, at)?, get(weights, at)?);
+            let (joints, weights) = (joints.get(at)?, weights.get(at)?);
             // They are 1 in all, but for rounding and for those past the first four. A corner that has none goes with
             // the first joint.
             let all: f64 = weights.iter().sum();
@@ -697,28 +734,29 @@ impl<'a> Glb<'a> {
         let look = |at: usize, place: &Matrix| -> Read<Look> {
             let mut look = UNPAINTED;
             if let Some(normals) = &normals {
-                look.normal = moved_normal(place, *get(normals, at)?);
+                look.normal = moved_normal(place, normals.get(at)?);
             }
             if let Some(colors) = &colors {
-                let [red, green, blue, hides] = *get(colors, at)?;
+                let [red, green, blue, hides] = colors.get(at)?;
                 look.color = [on_screen(red), on_screen(green), on_screen(blue), hides]
                     .map(|channel| (channel * 255.).round() as u8);
             }
             if let Some(places) = &places {
-                look.place = transformed(transform, *get(places, at)?);
+                look.place = transformed(transform, places.get(at)?);
             }
             Ok(look)
         };
 
         let corners: Vec<usize> = match primitive.indices {
-            Some(accessor) => self
-                .numbers::<1>(accessor, &["SCALAR"])?
-                .into_iter()
-                .map(|[corner]| corner as usize)
-                .collect(),
-            None => (0..points.len()).collect(),
+            Some(accessor) => {
+                let corners = self.elements::<1>(accessor, &["SCALAR"])?;
+                (0..corners.count)
+                    .map(|at| corners.get(at).map(|[corner]| corner as usize))
+                    .collect::<Read<_>>()?
+            }
+            None => (0..points.count).collect(),
         };
-        if corners.iter().any(|&corner| corner >= points.len()) {
+        if corners.iter().any(|&corner| corner >= points.count) {
             return Err(BROKEN.into());
         }
         let count = match mode {
@@ -730,7 +768,7 @@ impl<'a> Glb<'a> {
             None => false,
         };
         // Its corners may be a few of a list that many primitives have in common: those of its triangles are added alone.
-        let mut added = vec![None; points.len()];
+        let mut added = vec![None; points.count];
         for at in 0..count {
             // Each goes around the same way.
             let mut triangle = match mode {
@@ -748,7 +786,12 @@ impl<'a> Glb<'a> {
                     Some(number) => number,
                     None => {
                         let place = place(corner)?;
-                        let number = shape.corner(moved(&place, points[corner]), look(corner, &place)?)?;
+                        let mut point = points.get(corner)?;
+                        for (by, weight) in &changes {
+                            let by = by.get(corner).unwrap_or_default();
+                            point = from_fn(|axis| point[axis] + by[axis] * weight);
+                        }
+                        let number = shape.corner(moved(&place, point), look(corner, &place)?)?;
                         added[corner] = Some(number);
                         number
                     }

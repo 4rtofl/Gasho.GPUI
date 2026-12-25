@@ -14,7 +14,14 @@ use super::{BROKEN, Look, Model, PLAIN, Read, Shape, UNPAINTED, lines, three, un
 type Corner = (usize, Option<usize>);
 
 /// How those begin that programs write which have z up, and leave it so.
-const Z_UP: [&[u8]; 3] = [b"# OpenSCAD ", b"# FreeCAD ", b"# Created by FreeCAD "];
+const Z_UP: [&[u8]; 5] = [
+    b"# OpenSCAD ",
+    b"# FreeCAD ",
+    b"# Created by FreeCAD ",
+    b"# Object Export From Tinkercad ",
+    // Cura.
+    b"# URANIUM OBJ EXPORT ",
+];
 
 pub(super) fn read(mut bytes: Vec<u8>) -> Read<Model> {
     join(&mut bytes);

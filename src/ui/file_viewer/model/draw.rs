@@ -493,7 +493,8 @@ impl Band {
                 if paint.hides == Hides::Evenly {
                     color[3] = paint.color[3];
                 }
-                if !paint.unlit {
+                // Also of what no light changes, but for a picture on it, which has a black of its own.
+                if !paint.unlit || picture.is_none() {
                     let most = color[0].max(color[1]).max(color[2]);
                     let back = (BLACK - most * (BLACK / 127.5)).max(0.);
                     for channel in &mut color[..3] {
