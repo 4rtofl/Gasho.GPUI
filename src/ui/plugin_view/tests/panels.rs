@@ -330,6 +330,30 @@ fn a_view_s_panel_opens_beside_its_own_session(app: &mut TestAppContext) {
     assert_eq!(route(&root, cx), Route::Home, "one place, the session with its panel");
 }
 
+/// 4rtofl/Gasho.Epic#1260: the handler may answer once the person has gone on to a file, whose Viewer is over the panel.
+#[gpui::test]
+fn a_panel_a_handler_opens_under_the_viewer_leaves_it_the_keys(app: &mut TestAppContext) {
+    let (root, cx, _sent) = screen(app, json!([placed("p", on_m1())]));
+    click(&root, "meta-plugin-p-panel", cx);
+    // As one opened by a key, the Viewer has them at its first button.
+    tab(&root, cx, false);
+    root.update(cx, |root, cx| {
+        // Too large to be read, which no gasho-hub is asked for.
+        root.open_file_viewer("/repo/a.zip".into(), "a.zip".into(), Some(u64::MAX), cx)
+    });
+    cx.run_until_parked();
+    redraw(&root, cx);
+    assert_eq!(at(&root, cx), "viewer:close");
+
+    asks(
+        &root,
+        &[json!({"type": "open-panel", "panel": "more", "params": {}})],
+        cx,
+    );
+    assert_eq!(panel(&root, cx), SidePanel::Plugin(plugin_at("more", &[])));
+    assert_eq!(at(&root, cx), "viewer:close");
+}
+
 /// 4rtofl/Gasho.Epic#1678: Esc closes the plugin's panel just opened, and the agent goes on.
 #[gpui::test]
 fn esc_closes_the_panel_and_does_not_interrupt_the_agent(app: &mut TestAppContext) {
