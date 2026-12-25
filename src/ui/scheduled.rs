@@ -562,7 +562,10 @@ mod window_tests {
         root.read_with(cx, |root, cx| {
             let detail = root.detail_ref().expect("the session is open");
             assert!(detail.scheduling.is_empty(), "not asked of the working server");
-            assert_eq!(detail.error.as_deref(), Some("入力が長すぎます"));
+            assert_eq!(
+                detail.error.as_deref(),
+                Some("入力が長すぎます。20,000 文字までにしてください。")
+            );
             assert_eq!(root.inputs[INPUT].read(cx).text(), long);
         });
         send_later(&root, &long[..long.len() - "あ".len()], cx);

@@ -33,13 +33,16 @@ use super::{
 pub(super) mod cards;
 pub(super) mod register;
 
-pub(super) use cards::render;
+pub(super) use cards::{AppUpdate, render};
 
 /// What the dialog of an update asks before it starts (gasho-web's `ConfirmUpdate`, `ConfirmServerUpdate` and
-/// `ConfirmUpdateEverything`).
+/// `ConfirmUpdateEverything`), and this app's own.
 pub enum UpdateAsk {
     One(UpdateTarget),
     All(Vec<UpdateTarget>),
+    /// This app, to the version.
+    #[cfg_attr(target_family = "wasm", expect(dead_code))]
+    App(String),
 }
 
 /// Updating one, or all with 「すべて更新」, asked in a dialog over the screen first.
@@ -486,7 +489,7 @@ impl Root {
         }
     }
 
-    fn confirm_device_action(&mut self, ask: UpdateAsk, window: &Window, cx: &mut Context<Self>) {
+    pub(super) fn confirm_device_action(&mut self, ask: UpdateAsk, window: &Window, cx: &mut Context<Self>) {
         // Closed, the dialog gives the focus back to the button it was opened from, as Radix's does.
         let opener = self.dialog_opener_now(window, cx);
         self.open_dialog(
@@ -522,7 +525,7 @@ impl Root {
     }
 
     /// 「更新する」 of the dialog: one update starts and the dialog waits for its answer; 「すべて更新」 closes it and
-    /// its run starts.
+    /// its run starts, and so does this app's download, which its card tells of.
     pub(super) fn run_device_update(&mut self, cx: &mut Context<Self>) {
         let Some(d) = self.update_dialog().filter(|d| !d.busy()) else {
             return;
@@ -534,6 +537,12 @@ impl Root {
                     live.dialog = None;
                 }
                 self.start_update_all(targets, cx);
+            }
+            UpdateAsk::App(_) => {
+                if let Screen::Connected(live) = &mut self.screen {
+                    live.dialog = None;
+                }
+                self.start_update(cx);
             }
             UpdateAsk::One(target) => {
                 let target = target.clone();
@@ -713,18 +722,13 @@ pub(super) fn render_rename(
         .child(
             div()
                 .tw_text_base()
+                .debug_selector(|| "device-rename-title".into())
                 .font_weight(FontWeight::SEMIBOLD)
                 .child("名前を変更"),
         )
         .child(
             div()
-                .mt_2()
-                .tw_text_sm()
-                .text_color(MUTED_FG())
-                .child(rename_description(&d.kind)),
-        )
-        .child(
-            div()
+                .debug_selector(|| "device-rename-field".into())
                 .mt_4()
                 // `disabled:opacity-60`, while the name sent waits.
                 .child(
@@ -783,6 +787,7 @@ pub(super) fn render_revoke(d: &DeviceDialog, focus: &DialogFocus, cx: &Context<
             div()
                 .mt_2()
                 .tw_text_sm()
+                .debug_selector(|| "confirm-says".into())
                 .text_color(MUTED_FG())
                 .child(revoke_description(d)),
         )
@@ -828,7 +833,9 @@ pub(super) fn render_revoke(d: &DeviceDialog, focus: &DialogFocus, cx: &Context<
 /// The link to the changes from the running version to the one an update takes it to, on GitHub (gasho-web's
 /// `ChangesLink`).
 fn changes_link(id: impl Into<ElementId>, from: &str, url: String, cx: &Context<Root>) -> Hovered<Stateful<Div>> {
+    let id = id.into();
     row()
+        .debug_selector(|| id.to_string())
         .id(id)
         .gap_1()
         .cursor_pointer()
@@ -873,7 +880,7 @@ pub(super) fn one_update_text(live: &Live, target: &UpdateTarget) -> (String, Ve
                 lines.push(format!("送るのを待っている入力が {inputs} 件あります。送り終えてから切り替えます。5分たっても残っているときは、更新をやめます。"));
             }
             if requests > 0 {
-                lines.push(format!("権限の確認を待っているものが {requests} 件あります。動かし直したあとは Gasho から答えられなくなるので、端末か公式アプリで答えてください。"));
+                lines.push(format!("権限の確認を待っているものが {requests} 件あります。動かし直したあとは Gasho から答えられなくなるので、ターミナルか公式アプリで答えてください。"));
             }
             let from = machine.and_then(|m| m.daemon_version.clone()).filter(|_| !back);
             (
@@ -884,24 +891,26 @@ pub(super) fn one_update_text(live: &Live, target: &UpdateTarget) -> (String, Ve
         }
         None => {
             let server = live.machines.server.as_ref();
-            let installed = server
-                .and_then(|s| s.update.as_ref())
-                .is_some_and(|u| u.installed.contains(v));
             let lines = vec![
-                if installed {
-                    format!("入っている {v} に切り替えて、Gasho サーバーを起動し直します。")
-                } else {
-                    format!("{v} を取り込み、起動できるかと、データベースを開けるか（写しで）を確かめてから切り替えて、Gasho サーバーを起動し直します。うまくいかなかったときは、何も変えません。")
-                },
-                "処理中の命令（セッションへの送信、起動、プラグインの追加など）が終わるのを待ってから起動し直します。そのあいだは新しい命令を受け付けず、2分たっても終わらなければ更新をやめます。".into(),
-                "起動し直すあいだ（数秒）、Gasho につながりません。セッションは working server で動き続けます。".into(),
-                "新しいバージョンがうまく起動しなかったとき（1分のうちに止まったとき）は、自動で前のバージョンに戻します。".into(),
-                "開いているページは、つながり直すと新しい画面に読み込み直します。入力欄に書きかけがあるページは、読み込み直すかを聞きます。".into(),
+                "起動し直すあいだ（数秒）、Gasho につながりません。セッションは動き続けます。".into(),
+                BACK_BY_ITSELF.into(),
             ];
             let from = server.map(|s| s.version.clone()).filter(|_| !back);
             (format!("Gasho サーバーを {v} に{ask}？"), lines, from)
         }
     }
+}
+
+/// What the dialogs of the Gasho server's update and of this app's say of a version that does not start.
+const BACK_BY_ITSELF: &str = "うまく起動しなかったときは、自動で前のバージョンに戻します。";
+
+/// What the dialog of this app's update to `version` says it does: its title and its lines.
+pub(super) fn app_update_text(version: &str) -> (String, Vec<String>) {
+    let lines = vec![
+        "ダウンロードして確かめてから、アプリを開き直します。".into(),
+        BACK_BY_ITSELF.into(),
+    ];
+    (format!("GPUI を {version} に更新しますか？"), lines)
 }
 
 /// The dialog of an update: one (its button waits for the answer, and a refusal shows in it), or all of
@@ -913,21 +922,25 @@ pub(super) fn render_update(
     cx: &Context<Root>,
 ) -> impl IntoElement {
     let busy = d.busy();
+    // What the update of one does, over the link to its changes: the version it goes from, and where they are.
+    let one = |lines: Vec<String>, changes: Option<(String, String)>| {
+        div()
+            .mt_2()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .tw_text_sm()
+            .text_color(MUTED_FG())
+            .children(lines.into_iter().map(|line| div().child(line)))
+            .children(changes.map(|(from, url)| changes_link("update-changes", &from, url, cx)))
+    };
     let (title, body, confirm): (String, Div, SharedString) = match &d.ask {
         UpdateAsk::One(target) => {
             let (title, lines, from) = one_update_text(live, target);
-            let body = div()
-                .mt_2()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .tw_text_sm()
-                .text_color(MUTED_FG())
-                .children(lines.into_iter().map(|line| div().child(line)))
-                .children(from.map(|from| {
-                    let url = bulk_update::changes_url(target.machine.is_none(), &from, &target.version);
-                    changes_link("update-changes", &from, url, cx)
-                }));
+            let changes = from.map(|from| {
+                let url = bulk_update::changes_url(target.machine.is_none(), &from, &target.version);
+                (from, url)
+            });
             let label = if busy {
                 "始めています…"
             } else if target.back {
@@ -935,7 +948,13 @@ pub(super) fn render_update(
             } else {
                 "更新する"
             };
-            (title, body, label.into())
+            (title, one(lines, changes), label.into())
+        }
+        UpdateAsk::App(version) => {
+            let (title, lines) = app_update_text(version);
+            let this = env!("CARGO_PKG_VERSION");
+            let changes = (this.to_owned(), bulk_update::app_changes_url(this, version));
+            (title, one(lines, Some(changes)), "更新する".into())
         }
         UpdateAsk::All(targets) => {
             let items = bulk_update::items(&live.machines, targets);
@@ -975,7 +994,7 @@ pub(super) fn render_update(
                     let requests = (item.requests > 0).then(|| {
                         div()
                             .debug_selector(|| format!("update-all-requests-{i}"))
-                            .child(format!("権限の確認を待っているものが {} 件あります。動かし直したあとは Gasho から答えられなくなるので、端末か公式アプリで答えてください。", item.requests))
+                            .child(format!("権限の確認を待っているものが {} 件あります。動かし直したあとは Gasho から答えられなくなるので、ターミナルか公式アプリで答えてください。", item.requests))
                     });
                     div()
                         .flex()
@@ -1039,7 +1058,7 @@ pub(super) fn render_update(
                     |this, _, cx| this.close_modal(cx),
                 ))
                 .child(pressable_button(
-                    primary("device-update-run", confirm, !busy),
+                    primary("device-update-run", confirm, !busy).debug_selector(|| "device-update-run".into()),
                     focus.get(&Control::Confirm),
                     !busy,
                     cx,
@@ -1051,16 +1070,6 @@ pub(super) fn render_update(
 /// The device a dialog is for: its kind and its name when the dialog opened.
 fn target_label(d: &DeviceDialog) -> String {
     format!("{}「{}」", kind_label(&d.kind), d.name)
-}
-
-/// What renaming a device of `kind` changes. gasho-hub keeps the name, so every device shows the same: where
-/// gasho-web's says every browser, this app says every device, as the settings say of what gasho-hub keeps.
-fn rename_description(kind: &str) -> &'static str {
-    if kind == "machine" {
-        "端末の一覧とサイドバーに出る名前を変えます。どの端末にも同じ名前が出ます。"
-    } else {
-        "端末の一覧に出る名前を変えます。どの端末にも同じ名前が出ます。"
-    }
 }
 
 /// This device is 「この端末」, as its row's badge says, where gasho-web's says this browser.
@@ -1206,7 +1215,7 @@ mod dialog_tests {
                         unreachable!();
                     };
                     let over = Slots::default();
-                    let _ = render(live, &root.devices, 800., 800., &over, cx);
+                    let _ = render(live, &root.devices, AppUpdate::default(), 800., 800., &over, cx);
                     Layer::new(over).laid_out_ids()
                 };
                 let Screen::Connected(live) = &mut root.screen else {
@@ -1253,7 +1262,7 @@ mod dialog_tests {
                         unreachable!();
                     };
                     let over = Slots::default();
-                    let _ = render(live, &root.devices, 800., 800., &over, cx);
+                    let _ = render(live, &root.devices, AppUpdate::default(), 800., 800., &over, cx);
                     Layer::new(over).laid_out_ids()
                 };
                 let Screen::Connected(live) = &mut root.screen else {
@@ -1414,6 +1423,43 @@ mod dialog_tests {
         });
     }
 
+    // 完了の条件 10 (4rtofl/Gasho.GPUI#885).
+    #[test]
+    fn the_dialog_of_the_gasho_server_s_update_says_two_sentences() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(devices_root);
+            root.update(cx, |root, _| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    unreachable!();
+                };
+                live.machines.server = Some(gasho_gpui::state::ServerInfo {
+                    version: "1.60.0".into(),
+                    ..Default::default()
+                });
+                for (back, asks, from) in [(false, "更新しますか", Some("1.60.0")), (true, "戻しますか", None)]
+                {
+                    let target = UpdateTarget {
+                        machine: None,
+                        name: "Gasho サーバー".into(),
+                        version: "1.61.0".into(),
+                        back,
+                    };
+                    let (title, lines, changes_from) = one_update_text(live, &target);
+                    assert_eq!(title, format!("Gasho サーバーを 1.61.0 に{asks}？"));
+                    assert_eq!(
+                        lines,
+                        [
+                            "起動し直すあいだ（数秒）、Gasho につながりません。セッションは動き続けます。",
+                            "うまく起動しなかったときは、自動で前のバージョンに戻します。"
+                        ]
+                    );
+                    assert_eq!(changes_from.as_deref(), from);
+                }
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
     #[test]
     fn the_dialog_of_one_update_says_what_waits_and_how_long_it_is_tried() {
         gpui_platform::headless().run(|cx| {
@@ -1484,7 +1530,15 @@ mod dialog_tests {
                     let Screen::Connected(live) = &root.screen else {
                         unreachable!();
                     };
-                    let _ = render(live, &root.devices, 800., 800., &root.parts.root_motion, cx);
+                    let _ = render(
+                        live,
+                        &root.devices,
+                        AppUpdate::default(),
+                        800.,
+                        800.,
+                        &root.parts.root_motion,
+                        cx,
+                    );
                     root.devices.redraw_at.get()
                 };
                 root.devices.rows = Some(vec![DeviceInfo {
@@ -1676,21 +1730,6 @@ mod dialog_tests {
         let d = DeviceDialog::new(&device("dev3", "Firefox", "browser", false));
         assert_eq!(revoke_title(&d), "ブラウザ「Firefox」の登録を取り消しますか？");
         assert_eq!(revoke_description(&d), "取り消すと、もう一度登録するまで使えません。");
-    }
-
-    // gasho-web's `RenameDialog`, where it says every browser shows the same name: every device does, this app too.
-    #[test]
-    fn renaming_says_every_device_shows_the_same_name() {
-        assert_eq!(
-            rename_description("machine"),
-            "端末の一覧とサイドバーに出る名前を変えます。どの端末にも同じ名前が出ます。"
-        );
-        for kind in ["browser", "senju"] {
-            assert_eq!(
-                rename_description(kind),
-                "端末の一覧に出る名前を変えます。どの端末にも同じ名前が出ます。"
-            );
-        }
     }
 
     /// A window on the 端末 screen, wide enough for the Gasho server's cards side by side: the Gasho server 1.60.0, the

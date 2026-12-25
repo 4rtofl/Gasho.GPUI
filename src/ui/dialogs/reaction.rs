@@ -147,10 +147,10 @@ pub(super) fn render(
     let automations = d.automations(live);
     let ready = d.ready(&typed, automations) && !field.is_composing();
     let initial = initials(&typed);
-    let (title, description, ok) = match d.editing {
+    let (title, says, ok) = match d.editing {
         None => (
             "新しい Reaction",
-            "サイドバーと一覧に出る絵文字と名前を決めます。いつ何をするかは、作ったあとの会話で決めます。",
+            Some("いつ何をするかは、作ったあとの会話で決めます。"),
             if busy {
                 "作成しています…"
             } else {
@@ -159,7 +159,7 @@ pub(super) fn render(
         ),
         Some(_) => (
             "名前と絵文字を変える",
-            "サイドバーと一覧に出る絵文字と名前を変えます。",
+            None,
             if busy {
                 "変更しています…"
             } else {
@@ -279,7 +279,7 @@ pub(super) fn render(
         .debug_selector(|| "reaction-dialog".into())
         .flex()
         .flex_col()
-        .child(super::title(title, description, busy, focus.get(&Control::Close), cx))
+        .child(super::title(title, None, busy, focus.get(&Control::Close), cx))
         .children(server)
         .child(
             div().mt_4().flex().items_center().gap_3().child(preview).child(
@@ -298,6 +298,14 @@ pub(super) fn render(
                 .child(div().tw_text_xs().text_color(MUTED_FG()).child("アイコンの絵文字"))
                 .child(div().flex().flex_col().gap_1().children(rows)),
         )
+        .children(says.map(|says| {
+            div()
+                .debug_selector(|| "reaction-dialog-says".into())
+                .mt_3()
+                .tw_text_xs()
+                .text_color(MUTED_FG())
+                .child(says)
+        }))
         .children(d.problem(&typed, automations).map(|problem| {
             let selector = format!("reaction-dialog-problem-{problem}");
             div()
