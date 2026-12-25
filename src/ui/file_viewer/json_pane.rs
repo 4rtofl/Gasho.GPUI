@@ -581,7 +581,10 @@ impl JsonPane {
                 .text_color(color)
                 .child(mono_text(label))
                 .when(cut, |b| {
-                    b.tooltip(self.tip(move || told.told_name(value).unwrap_or_default().into()))
+                    b.tooltip(self.tip(move || {
+                        let number = || told.number(value).map(|number| number.to_string());
+                        told.told_name(value).or_else(number).unwrap_or_default().into()
+                    }))
                 })
         });
         let kind = tree.kind(value);
