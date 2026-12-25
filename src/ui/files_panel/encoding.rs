@@ -6,8 +6,9 @@
 //! alone): gasho-daemon is asked to tell a text's own. One that is not UTF-8 has its name in the file's line, where
 //! another is picked for the file to be read in, and is only looked at: a save writes UTF-8.
 
-use std::{collections::HashMap, rc::Rc};
+use std::{cell::Cell, collections::HashMap, rc::Rc};
 
+use gasho_gpui::state::FileContent;
 use gpui::{AnyElement, App, Context, Window, div, prelude::*, px};
 
 use super::super::select::{OnPick, Select, SelectOption};
@@ -30,8 +31,8 @@ const UTF_8: &str = "UTF-8";
 const FIELD: &str = "file-encoding";
 const FIELD_WIDTH: f32 = 108.;
 
-/// The longest line, in bytes, of a text read in UTF-16 that is shown. A text in another encoding read so has no line
-/// breaks: the one line it is would hold the window up for seconds as it is laid out.
+/// The longest line, in bytes, of a text read in UTF-16 without a byte order mark that is shown. A text in another
+/// encoding read so has no line breaks: the one line it is would hold the window up for seconds as it is laid out.
 const MAX_UTF_16_LINE: usize = 60_000;
 
 #[derive(Default)]
@@ -39,7 +40,7 @@ pub(in crate::ui) struct Encodings {
     /// The one of [`CHOICES`] picked for a file, kept while the app runs.
     picked: HashMap<FileKey, usize>,
     /// The file being read was asked for in no encoding, and is asked for again once it is answered.
-    again: bool,
+    again: Cell<bool>,
 }
 
 impl Files {
@@ -73,10 +74,13 @@ impl Root {
     }
 }
 
-/// Whether the working server of the session open has a gasho-daemon that reads a file in the encoding asked for.
+/// Whether the working server of the session open has a gasho-daemon that reads a file in the encoding asked for; one
+/// just back may say so before it lists the session.
 pub(in crate::ui) fn taken(live: &Live) -> bool {
-    live.open_session()
-        .is_some_and(|(machine, _)| machine.can_read_file_encodings)
+    live.detail.as_ref().is_some_and(|detail| {
+        let mut machines = live.machines.list.iter();
+        machines.any(|machine| machine.id == detail.transcript.machine && machine.can_read_file_encodings)
+    })
 }
 
 /// The encoding the file open in the panel is asked for in; none on a working server whose gasho-daemon takes none.
@@ -84,6 +88,10 @@ pub(in crate::ui) fn asked(root: &Root) -> Option<String> {
     let Screen::Connected(live) = &root.screen else {
         return None;
     };
+    if !root.files.loading {
+        // The read that was to be followed by another was given up: another file opened, or the connection lost.
+        root.files.encodings.again.set(false);
+    }
     let choice = root.files.picked_encoding().unwrap_or(AUTO);
     taken(live).then(|| CHOICES[choice].0.to_owned())
 }
@@ -105,20 +113,31 @@ pub(in crate::ui) fn awaited(root: &Root) -> bool {
 /// Reads the file open again as its working server says that its gasho-daemon takes an encoding: at once, or once a read
 /// in none is answered, as gasho-daemon's answers come in any order.
 pub(in crate::ui) fn told(root: &mut Root, cx: &mut Context<Root>) {
-    if !matches!(root.panel, SidePanel::File { .. }) {
+    // An image is read the same in any.
+    if !matches!(&root.panel, SidePanel::File { path } if !is_previewed_image(path)) {
         return;
     }
     if root.files.loading {
-        root.files.encodings.again = true;
+        root.files.encodings.again.set(true);
     } else {
         root.reload_panel(cx);
     }
 }
 
-/// Whether the answer that came was to a read in no encoding ([`told`]), and the file is asked for again instead.
-pub(in crate::ui) fn asked_again(root: &mut Root, cx: &mut Context<Root>) -> bool {
-    let again = std::mem::take(&mut root.files.encodings.again);
+/// Whether the panel does not show the answer that came for the file open.
+pub(in crate::ui) fn passed_over(root: &mut Root, file: Option<&FileContent>, cx: &mut Context<Root>) -> bool {
+    let read = file.and_then(|file| file.encoding.as_deref());
+    let picked = root.files.picked_encoding().filter(|&choice| choice != AUTO);
+    if let (Some(read), Some(picked)) = (read, picked)
+        && read != CHOICES[picked].0
+    {
+        // An image of a reply that is the same file ([`of_reply_file`]).
+        return true;
+    }
+    // To a read in no encoding ([`told`]): the file is asked for again.
+    let again = root.files.encodings.again.take();
     if again {
+        root.files.loading = false;
         root.reload_panel(cx);
         cx.notify();
     }
@@ -143,34 +162,35 @@ pub(in crate::ui) fn view_only(files: &Files) -> bool {
     match (file.encoding.as_deref(), &file.text) {
         // Picked for a file in another encoding, whose bytes that are no UTF-8 are replaced.
         (Some(UTF_8), Some(text)) => {
-            let picked = files.picked_encoding().is_some_and(|choice| CHOICES[choice].0 == UTF_8);
-            picked && !file.writable && text.contains(char::REPLACEMENT_CHARACTER)
+            files.picked_encoding().is_some() && !file.writable && text.contains(char::REPLACEMENT_CHARACTER)
         }
         (read, text) => read.is_some() && text.is_some(),
     }
 }
 
-/// Why the file is not shown, where another encoding can be picked (`offered`).
+/// Why the file is not shown, where its line has the field (`offered`: the working server reads in the encoding picked).
 pub(in crate::ui) fn unshown(files: &Files, offered: bool) -> Option<&'static str> {
-    let file = files.file.as_ref().filter(|_| offered)?;
-    let Some(shown) = &files.shown else {
-        return Some(
+    let file = files.file.as_ref()?;
+    let (Some(text), Some(shown)) = (&file.text, &files.shown) else {
+        return offered.then_some(
             "テキストとして読めないので、表示しません。上の欄で文字コードを選び直すと、読めることがあります。",
         );
     };
-    let utf_16 = (file.encoding.as_deref()).is_some_and(|read| read.starts_with("UTF-16"));
-    (utf_16 && shown.lines().lines.iter().any(|line| line.len() > MAX_UTF_16_LINE))
-        .then_some("1 行が長すぎるので、表示しません。上の欄で文字コードを選び直すと、読めることがあります。")
+    let unmarked =
+        (file.encoding.as_deref()).is_some_and(|read| read.starts_with("UTF-16")) && !text.starts_with('\u{feff}');
+    (unmarked && shown.lines().lines.iter().any(|line| line.len() > MAX_UTF_16_LINE))
+        .then_some("1 行が長すぎるので、表示しません。文字コードが違うときは、上の欄で選び直せます。")
 }
 
-/// What the file's line has of its encoding: the field (`offered`: the working server reads in the one picked), and
-/// 「見るだけ」, alone while the file is edited. Nothing for a UTF-8 text no encoding was picked for.
+/// What the file's line has of its encoding: the field (`offered`: the working server reads in the one picked), which
+/// stays while the working server is yet to say so again ([`awaited`]), and 「見るだけ」, alone while the file is edited.
+/// Nothing for a UTF-8 text no encoding was picked for.
 pub(in crate::ui) fn in_line(files: &Files, offered: bool, online: bool, cx: &Context<Root>) -> Vec<AnyElement> {
     let Some(file) = &files.file else {
         return Vec::new();
     };
     let not_utf_8 = file.binary || file.encoding.as_deref().is_some_and(|read| read != UTF_8);
-    let field = (offered
+    let field = ((offered || file.encoding.is_some())
         && files.draft().is_none()
         && (not_utf_8 || files.picked_encoding().is_some())
         && !file.too_large
@@ -178,7 +198,7 @@ pub(in crate::ui) fn in_line(files: &Files, offered: bool, online: bool, cx: &Co
     .then(|| {
         let stop = files.stops.stop_in(FIELD, &files.scroll, cx);
         let options = CHOICES.iter().map(|(_, label)| SelectOption::new(*label)).collect();
-        let pick = (online && !files.loading).then(|| {
+        let pick = (offered && online && !files.loading).then(|| {
             let listener = cx.listener(|root, &choice: &usize, _, cx| root.pick_file_encoding(choice, cx));
             Rc::new(move |choice, window: &mut Window, cx: &mut App| listener(&choice, window, cx)) as OnPick
         });

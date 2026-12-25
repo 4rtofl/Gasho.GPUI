@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use egpui::SidebarLook;
 use gasho_gpui::config::Config;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
-use gasho_gpui::state::{MachineInfo, SessionInfo};
+use gasho_gpui::state::{FileContent, MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, ScrollHandle, Window};
@@ -170,9 +170,13 @@ pub(in crate::ui) fn file_encodings_told(root: &mut Root, cx: &mut Context<Root>
     encoding::told(root, cx);
 }
 
-/// …whether the file is asked for again as an answer comes, which is not shown…
-pub(in crate::ui) fn file_asked_again(root: &mut Root, cx: &mut Context<Root>) -> bool {
-    encoding::asked_again(root, cx)
+/// …whether the answer that came for the file is not shown…
+pub(in crate::ui) fn file_answer_passed_over(
+    root: &mut Root,
+    file: Option<&FileContent>,
+    cx: &mut Context<Root>,
+) -> bool {
+    encoding::passed_over(root, file, cx)
 }
 
 /// …those picked, moved from the session `from` to `to`, its ID after /clear…

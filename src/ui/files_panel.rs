@@ -1243,7 +1243,7 @@ pub(super) fn render(
             .map(|(machine, _)| format!("{} はオフラインです。", machine.name)),
         now: now_ms(),
         times: shows_times(width, vertical_bar_room(&root.files.scroll)),
-        encodings: trial::file_encoding(root).is_some(),
+        encodings: matches!(&root.screen, Screen::Connected(live) if trial::file_encodings_taken(live)),
     };
     let contents = match &root.panel {
         SidePanel::Folder { path } => render_folder(&root.files, path, name, &shown, cx),

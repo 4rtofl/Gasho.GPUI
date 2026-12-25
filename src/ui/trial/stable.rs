@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use egpui::SidebarLook;
 use gasho_gpui::config::Config;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
-use gasho_gpui::state::{MachineInfo, SessionInfo};
+use gasho_gpui::state::{FileContent, MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
@@ -162,7 +162,8 @@ pub(in crate::ui) fn file_encodings_awaited(_: &Root) -> bool {
 
 pub(in crate::ui) fn file_encodings_told(_: &mut Root, _: &mut Context<Root>) {}
 
-pub(in crate::ui) fn file_asked_again(_: &mut Root, _: &mut Context<Root>) -> bool {
+/// …so every answer is shown…
+pub(in crate::ui) fn file_answer_passed_over(_: &mut Root, _: Option<&FileContent>, _: &mut Context<Root>) -> bool {
     false
 }
 
