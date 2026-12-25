@@ -23,8 +23,9 @@ use super::super::browser_panel::page::{PageInput, bounds_of};
 use super::super::browser_panel::{Host, select};
 use super::super::focus_ring::FocusRingExt;
 use super::super::parts::Part;
+use super::super::tab_stops::Stop;
 use super::super::theme::*;
-use super::super::{Root, focus_ring, tab_stops};
+use super::super::{Root, Screen, focus_ring, session_pages, tab_stops};
 use super::card::{self, pill};
 use super::cards::{Card, Key, Laid, space_in};
 
@@ -53,7 +54,10 @@ pub(in crate::ui) fn render(root: &mut Root, window: &mut Window, cx: &mut Conte
     root.reveal_html(cx);
     let root = &*root;
     let cards = root.html.cards.borrow();
-    let pages: Vec<AnyElement> = (cards.seen_in_conversation().into_iter())
+    let seen = cards.seen_in_conversation();
+    // Over the pages only, for the shadow of the conversation's own not to be drawn twice.
+    let latest = (root.latest_over(cx)).filter(|(_, _, at)| seen.iter().any(|(_, laid)| laid.bounds.intersects(at)));
+    let pages: Vec<AnyElement> = (seen.into_iter())
         .filter_map(|(key, laid)| {
             let card = cards.get(&key)?;
             Some(over_card(
@@ -66,7 +70,18 @@ pub(in crate::ui) fn render(root: &mut Root, window: &mut Window, cx: &mut Conte
             ))
         })
         .collect();
-    div().relative().size_full().children(pages).into_any_element()
+    div()
+        .relative()
+        .size_full()
+        .children(pages)
+        .children(latest.map(|(said, stop, at)| {
+            div().absolute().left(at.left()).top(at.top()).child(
+                session_pages::latest_pill("html-latest-over", said)
+                    .focus_ring(Some(&stop.focus))
+                    .button_outline(),
+            )
+        }))
+        .into_any_element()
 }
 
 /// The page of `card` where it is `laid`, cut to what is `painted` of the conversation, with what goes over it: the way
@@ -89,10 +104,12 @@ fn over_card(
     };
     let shows = card.opened().is_some() && card.page_error().is_none();
     let stops = root.detail_ref().map(|detail| &detail.stops);
+    let corners = if card::ends_with_page(card) { RADIUS_2XL } else { 0. };
     let ring = |focus: &FocusHandle| {
         div()
             .absolute()
             .inset_0()
+            .rounded_b(px(corners))
             .focus_ring(Some(focus))
             .inset()
             .ring_color(RING())
@@ -108,7 +125,7 @@ fn over_card(
                         card,
                         Shown {
                             place: Place::Card,
-                            corners: if card::ends_with_page(card) { RADIUS_2XL } else { 0. },
+                            corners,
                             mask: Some(laid.mask),
                         },
                         cx,
@@ -333,19 +350,34 @@ impl Root {
         cx.notify();
     }
 
-    /// Whether the place `position` is that of 「続きを見る」, over the page.
-    fn on_rest(&self, key: &Key, position: Point<Pixels>, cx: &App) -> bool {
+    /// The way back to the latest page of the conversation, which lies over the pages of an earlier one: what it says,
+    /// and its place. The press and the keys are the conversation's own.
+    fn latest_over(&self, cx: &App) -> Option<(String, Stop, Bounds<Pixels>)> {
+        let Screen::Connected(live) = &self.screen else {
+            return None;
+        };
+        let detail = live.detail.as_ref()?;
+        let said = session_pages::latest_said(&live.pages()?, detail, live.open_status())?;
+        let stop = detail.over.stop("page-latest", cx);
+        let at = stop.bounds();
+        Some((said, stop, at))
+    }
+
+    /// Whether the place `position` is that of a button of the conversation's over the page: 「続きを見る」, or the way
+    /// back to its latest page.
+    fn on_button(&self, key: &Key, position: Point<Pixels>, cx: &App) -> bool {
         let cards = self.html.cards.borrow();
-        let covered = cards.side() != Some(key) && cards.get(key).is_some_and(|card| card.is_tall() && !card.open);
-        covered
-            && (self.detail_ref()).is_some_and(|detail| {
-                let rest = detail.stops.stop(key.id("rest"), cx);
-                rest.bounds().contains(&position)
-            })
+        if cards.side() == Some(key) {
+            return false;
+        }
+        let cut = cards.get(key).is_some_and(|card| card.is_tall() && !card.open);
+        let rest = (self.detail_ref().filter(|_| cut)).map(|detail| detail.stops.stop(key.id("rest"), cx).bounds());
+        let latest = self.latest_over(cx).map(|(_, _, at)| at);
+        rest.into_iter().chain(latest).any(|at| at.contains(&position))
     }
 
     fn html_pressed(&mut self, key: &Key, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if matches!(event.button, MouseButton::Navigate(_)) || self.on_rest(key, event.position, cx) {
+        if matches!(event.button, MouseButton::Navigate(_)) || self.on_button(key, event.position, cx) {
             return;
         }
         self.enter_html(key, window, cx);
@@ -372,7 +404,7 @@ impl Root {
             cards.space(key)
         };
         let Some(space) = space else { return };
-        let over = over && space.holds(at(event.position)) && !self.on_rest(key, event.position, cx);
+        let over = over && space.holds(at(event.position)) && !self.on_button(key, event.position, cx);
         self.html_input(key, cx, |hands| hands.mouse_moved(event, over, &space));
     }
 

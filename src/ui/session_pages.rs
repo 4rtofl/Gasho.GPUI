@@ -638,7 +638,7 @@ impl Live {
         self.composer_pages()?.card
     }
 
-    fn open_status(&self) -> SessionStatus {
+    pub(super) fn open_status(&self) -> SessionStatus {
         self.open_session().map_or(SessionStatus::Unknown, |(_, s)| s.status)
     }
 
@@ -1167,7 +1167,7 @@ pub(super) fn render(
             anim::motion_reduced(cx),
         )
     };
-    let pill = (!latest && !turns.is_empty()).then(|| turns::pill_label(turns, states[last], paging.away.as_ref()));
+    let pill = latest_said(pages, detail, live.open_status());
     // The pages go on under the message box's top corners ([`detail::under_composer`]), and under the pill while it
     // shows: their end has the room of both below it, to stop where it stops above the box.
     let under_box = detail::under_composer(live);
@@ -1205,26 +1205,7 @@ pub(super) fn render(
         )
         // Over the message box, which has the ticks at its top: over the end of the page.
         .when_some(pill, |b, pill| {
-            let latest = div()
-                .id("page-latest")
-                .debug_selector(|| "page-latest".into())
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .h(px(PILL_HEIGHT))
-                .px(px(14.))
-                .rounded_full()
-                .border_1()
-                .border_color(border())
-                .bg(SURFACE_RAISED())
-                // `shadow-lg`, as gasho-web's: it is over the page.
-                .shadow(TwShadow::Lg.layers())
-                .text_size(px(13.))
-                .text_color(alpha(FOREGROUND(), 0xd9))
-                .cursor_pointer()
-                .hover_now(|b| b.text_color(FOREGROUND()))
-                .child(pill)
-                .child(icon("chevron-right", 14., MUTED_FG()));
+            let latest = latest_pill("page-latest", pill);
             let stop = detail.over.stop("page-latest", cx);
             let go = act(cx, |this, _, cx| this.go_page(usize::MAX, cx));
             b.child(
@@ -1248,6 +1229,37 @@ pub(super) fn render(
                     ),
             )
         })
+}
+
+/// What the pill back to the latest page says, while an earlier one is shown.
+pub(super) fn latest_said(pages: &Pages<'_>, detail: &Detail, status: SessionStatus) -> Option<String> {
+    let last = pages.turns.len().checked_sub(1)?;
+    let earlier = detail.paging.current(pages.turns.len()) < last;
+    earlier.then(|| turns::pill_label(&pages.turns, pages.states(status)[last], detail.paging.away.as_ref()))
+}
+
+/// The pill back to the latest page, which says `said`.
+pub(super) fn latest_pill(id: &'static str, said: String) -> anim::Hovered<gpui::Stateful<gpui::Div>> {
+    div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .h(px(PILL_HEIGHT))
+        .px(px(14.))
+        .rounded_full()
+        .border_1()
+        .border_color(border())
+        .bg(SURFACE_RAISED())
+        // `shadow-lg`, as gasho-web's: it is over the page.
+        .shadow(TwShadow::Lg.layers())
+        .text_size(px(13.))
+        .text_color(alpha(FOREGROUND(), 0xd9))
+        .cursor_pointer()
+        .hover_now(|b| b.text_color(FOREGROUND()))
+        .child(said)
+        .child(icon("chevron-right", 14., MUTED_FG()))
 }
 
 /// The pages' row at the top of the message box (gasho-web's `PageControls`), with the list over it while it is open:
