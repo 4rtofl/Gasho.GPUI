@@ -453,7 +453,7 @@ fn script_of(c: char) -> Option<Script> {
 }
 
 /// Whether `c` is of no shape in any font: a space, a mark that only says how what is beside it is set or read, or what
-/// fills the place of a letter of Hangul or of Braille.
+/// fills the place of a letter of Hangul or of Braille, or of a picture.
 fn is_blank(c: char) -> bool {
     use BidiClass::{BN, FSI, LRE, LRI, LRO, NSM, PDF, PDI, RLE, RLI, RLO};
     c.is_whitespace()
@@ -462,7 +462,10 @@ fn is_blank(c: char) -> bool {
             BN | NSM | LRE | RLE | LRO | RLO | PDF | LRI | RLI | FSI | PDI
         )
         || matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}')
-        || matches!(c, '\u{115f}' | '\u{1160}' | '\u{2800}' | '\u{3164}' | '\u{ffa0}')
+        || matches!(
+            c,
+            '\u{115f}' | '\u{1160}' | '\u{2800}' | '\u{3164}' | '\u{ffa0}' | '\u{fff9}'..='\u{fffc}'
+        )
 }
 
 /// Sets text in a font.
