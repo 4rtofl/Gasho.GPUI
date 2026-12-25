@@ -2044,6 +2044,7 @@ mod window {
         // To pick all of it leaves in view what is looked at.
         let out_of_view = press(cx, "pagedown");
         assert_eq!(press(cx, "ctrl-a"), out_of_view);
+        assert!(press(cx, "right") < out_of_view, "to its end");
     }
 
     #[test]
