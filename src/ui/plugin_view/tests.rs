@@ -741,12 +741,17 @@ fn the_esc_that_closes_the_viewer_does_not_interrupt_the_agent_until_it_is_let_g
         window.focus(&input, cx);
     });
     redraw(&root, cx);
-    // Too large to be read, which no gasho-hub is asked for.
-    root.update(cx, |root, cx| {
-        root.open_file_viewer("/repo/a.zip".into(), "a.zip".into(), Some(u64::MAX), cx)
-    });
-    cx.run_until_parked();
-    redraw(&root, cx);
+    let view = |cx: &mut VisualTestContext| {
+        root.update(cx, |root, cx| {
+            root.live_mut().unwrap().detail.as_mut().unwrap().interrupting = None;
+            // Too large to be read, which no gasho-hub is asked for.
+            root.open_file_viewer("/repo/a.zip".into(), "a.zip".into(), Some(u64::MAX), cx)
+        });
+        cx.run_until_parked();
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("file-viewer").is_some());
+    };
+    view(cx);
     let escape = || Keystroke::parse("escape").unwrap();
     let down = |cx: &mut VisualTestContext, is_held| {
         cx.simulate_event(KeyDownEvent {
@@ -766,6 +771,14 @@ fn the_esc_that_closes_the_viewer_does_not_interrupt_the_agent_until_it_is_let_g
     cx.simulate_event(KeyUpEvent { keystroke: escape() });
     down(cx, false);
     assert_eq!(sent().unwrap()["type"], "session.interrupt");
+
+    // macOS does not tell of a key let go of while ⌘ is down.
+    view(cx);
+    cx.simulate_keystrokes("cmd-escape");
+    redraw(&root, cx);
+    assert!(cx.debug_bounds("file-viewer").is_none());
+    down(cx, false);
+    assert_eq!(sent().unwrap()["type"], "session.interrupt", "pressed alone");
 }
 
 /// 4rtofl/Gasho.GPUI#846 (10): the bubble of a session closes as another is gone to.
