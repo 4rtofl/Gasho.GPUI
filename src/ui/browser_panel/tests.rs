@@ -17,7 +17,7 @@ use super::super::test_hub::temp_dir;
 use super::super::tests::root_for_test;
 use super::super::theme::{self, NEUTRAL_100, SURFACE_HOVER, builtin::BuiltinTheme};
 use super::super::touch::set_for_test;
-use super::super::{LaunchPlacement, Link, ws};
+use super::super::{INPUT, LaunchPlacement, Link, ws};
 use super::look::{self, Body};
 use super::*;
 
@@ -771,6 +771,36 @@ fn a_row_of_the_list_before_is_no_option_of_the_one_in_its_place() {
     }
 }
 
+// 2: the keys are not the page's as its list is drawn: they went elsewhere while it was open, or before it came. It is
+// given up.
+#[test]
+fn the_list_of_a_select_is_given_up_as_the_page_has_not_the_keys() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, json!({}));
+    let hub = hub(&root, cx, &["browser.open", "browser.select.choose"]);
+    let asked = open(&root, cx, &hub);
+    tell(&root, cx, on_page());
+    tell(&root, cx, frame(1, &asked));
+    let list = |id: &str| {
+        json!({"type": "browser.select", "view": "v1", "tab": "t1", "id": id, "list":
+            {"rect": {"x": 40, "y": 40, "width": 120, "height": 24}, "selected": [0], "options": [{"label": "赤"}]}})
+    };
+    let given_up = |id: &str| json!({"type": "browser.select.choose", "view": "v1", "tab": "t1", "id": id});
+    cx.update(|window, cx| window.focus(&root.read(cx).browser.focus.clone(), cx));
+    redraw(&root, cx);
+    tell(&root, cx, list("s1"));
+    assert!(cx.debug_bounds("browser-select").is_some());
+
+    cx.update(|window, cx| root.update(cx, |root, cx| window.focus(&root.focus(INPUT, cx), cx)));
+    redraw(&root, cx);
+    assert_eq!(hub(), given_up("s1"));
+    assert_eq!(cx.debug_bounds("browser-select"), None);
+
+    tell(&root, cx, list("s2"));
+    assert_eq!(hub(), given_up("s2"));
+    assert_eq!(cx.debug_bounds("browser-select"), None);
+}
+
 /// The panel over the conversation, as wide as it goes: what the conversation has over itself is not over the page.
 #[test]
 fn nothing_of_the_conversation_lies_over_the_panel_made_as_wide_as_it_goes() {
@@ -912,6 +942,8 @@ fn the_menus_of_the_panel_are_in_the_colors_of_the_theme_picked() {
         assert_eq!(ground(cx, "browser-width-phone"), 0, "{theme:?}: not pointed at");
         click(&root, cx, "browser-width-panel");
 
+        cx.update(|window, cx| window.focus(&root.read(cx).browser.focus.clone(), cx));
+        redraw(&root, cx);
         tell(&root, cx, list.clone());
         assert_eq!(ground(cx, "browser-option-0"), lit, "{theme:?}: the list of a select");
         tell(
