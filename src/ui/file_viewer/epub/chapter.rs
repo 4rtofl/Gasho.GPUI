@@ -311,8 +311,7 @@ impl Writer<'_> {
     }
 
     fn element(&mut self, element: &Element, style: &Style) {
-        // Nor a formula once more, as KaTeX draws it beside its MathML.
-        if element.attribute("hidden").is_some() || element.has_word("class", "katex-html") {
+        if element.attribute("hidden").is_some() {
             return;
         }
         let name = element.name.as_str();
@@ -324,6 +323,12 @@ impl Writer<'_> {
         // The number of a page of the printed book, in the middle of its text.
         if element.has_word("type", "pagebreak") {
             return;
+        }
+        // As KaTeX writes a formula: beside its MathML, which would be there twice, is what draws it.
+        if element.has_word("class", "katex")
+            && let Some(math) = element.find("math")
+        {
+            return self.element(math, style);
         }
         match name {
             "audio" | "head" | "iframe" | "script" | "style" | "template" | "title" | "video" => {}
