@@ -8,10 +8,14 @@
 //   gasho-gpui-linux-x64.tar.gz      of the archive (no folder above it), gasho-gpui on macOS and Linux,
 //   gasho-gpui-windows-x64.zip       gasho-gpui.exe on Windows, and beside it the licenses of the fonts and the icon
 //                                    it carries (LICENSES)
+//   gasho-gpui-darwin-arm64.zip      Gasho Canary.app or Gasho.app, signed and zipped on a Mac (native.ts, app.ts): put here as it is,
+//                                    so that nothing touches the app. darwin-arm64-app in manifest.json, beside
+//                                    darwin-arm64's .tar.gz, whose form stays: the installers already out look for
+//                                    gasho-gpui at its top
 //   manifest.json                    the version, and the file, SHA-256 and size of each archive
 //
 // The version is that of the package gasho-gpui in Cargo.toml (release.ts writes it there and in Cargo.lock). With
-// GASHO_NATIVE_REQUIRED=1 (the release), the program missing for one of RELEASE_TARGETS fails the build.
+// GASHO_NATIVE_REQUIRED=1 (the release), the program missing for one of RELEASE_TARGETS, or the app, fails the build.
 //
 // The .zip is written here, with zlib, rather than by a zip command: the release job and the tests have no need of one,
 // and the same files give the same bytes.
@@ -20,6 +24,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
+import { APP_ARCHIVE, APP_PLATFORM, APP_ZIP } from "./app.ts";
 import { binaryName, NATIVE, RELEASE_TARGETS, ROOT, SOURCE_FILE, sourceHash } from "./native.ts";
 
 export const PACKAGE = "gasho-gpui";
@@ -54,6 +59,7 @@ export function outDir(root = ROOT): string {
 export const OUT = outDir();
 
 export function archiveName(platform: string): string {
+  if (platform === APP_PLATFORM) return APP_ARCHIVE;
   return `${PACKAGE}-${platform}${platform.startsWith("windows-") ? ".zip" : ".tar.gz"}`;
 }
 
@@ -108,6 +114,11 @@ export function writeVersion(version: string, root = ROOT): void {
 
 export function sha256(file: string): string {
   return crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+}
+
+/** What manifest.json says of the archive `file`. */
+function entry(file: string): Manifest["platforms"][string] {
+  return { file: path.basename(file), sha256: sha256(file), size: fs.statSync(file).size };
 }
 
 /** The files of the release in dist/release, the manifest last: what release.ts puts on the release. */
@@ -168,8 +179,15 @@ export function zip(entries: { name: string; data: Buffer; mode: number }[]): Bu
   return Buffer.concat([...locals, directory, end]);
 }
 
+export interface ZipEntry {
+  name: string;
+  data: Buffer;
+  /** The Unix mode when the zip was made on Unix (zip above, and macOS's ditto), else undefined. */
+  mode?: number;
+}
+
 /** The entries of a zip (stored or deflated), each checked against its size and CRC-32. Anything else throws. */
-export function readZip(buf: Buffer): { name: string; data: Buffer }[] {
+export function readZip(buf: Buffer): ZipEntry[] {
   let end = -1;
   for (let i = buf.length - 22; i >= Math.max(0, buf.length - 22 - 0xffff); i--) {
     if (buf.readUInt32LE(i) === 0x06054b50) {
@@ -180,14 +198,16 @@ export function readZip(buf: Buffer): { name: string; data: Buffer }[] {
   if (end < 0) throw new Error("not a zip: no end of central directory");
   const count = buf.readUInt16LE(end + 10);
   let at = buf.readUInt32LE(end + 16);
-  const entries: { name: string; data: Buffer }[] = [];
+  const entries: ZipEntry[] = [];
   for (let i = 0; i < count; i++) {
     if (buf.readUInt32LE(at) !== 0x02014b50) throw new Error("not a zip: a broken central directory");
+    const unix = buf.readUInt16LE(at + 4) >> 8 === 3;
     const method = buf.readUInt16LE(at + 10);
     const crc = buf.readUInt32LE(at + 16);
     const compressed = buf.readUInt32LE(at + 20);
     const size = buf.readUInt32LE(at + 24);
     const nameLength = buf.readUInt16LE(at + 28);
+    const external = buf.readUInt32LE(at + 38);
     const next = at + 46 + nameLength + buf.readUInt16LE(at + 30) + buf.readUInt16LE(at + 32);
     const name = buf.toString("utf8", at + 46, at + 46 + nameLength);
     const local = buf.readUInt32LE(at + 42);
@@ -195,12 +215,12 @@ export function readZip(buf: Buffer): { name: string; data: Buffer }[] {
     const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
     const raw = buf.subarray(start, start + compressed);
     let data: Buffer;
-    if (method === 8) data = zlib.inflateRawSync(raw);
+    if (method === 8) data = compressed === 0 ? Buffer.alloc(0) : zlib.inflateRawSync(raw);
     else if (method === 0) data = Buffer.from(raw);
     else throw new Error(`${name}: compression method ${method}`);
     if (data.length !== size) throw new Error(`${name}: ${data.length} bytes, the zip says ${size}`);
     if (zlib.crc32(data) !== crc) throw new Error(`${name}: the CRC-32 does not match`);
-    entries.push({ name, data });
+    entries.push({ name, data, ...(unix ? { mode: external >>> 16 } : {}) });
     at = next;
   }
   return entries;
@@ -224,6 +244,9 @@ export function pack(root = ROOT): Manifest {
   if (platforms.length === 0) throw new Error("no gasho-gpui built in native/: build it first (scripts/native.ts)");
   const missing = Object.keys(RELEASE_TARGETS).filter((p) => !platforms.includes(p));
   if (process.env.GASHO_NATIVE_REQUIRED === "1" && missing.length > 0) throw new Error(`no gasho-gpui built for ${missing.join(", ")} in native/`);
+  const app = path.join(native, "darwin-arm64", APP_ZIP);
+  const hasApp = platforms.includes("darwin-arm64") && fs.existsSync(app);
+  if (process.env.GASHO_NATIVE_REQUIRED === "1" && !hasApp) throw new Error("no app built for darwin-arm64 in native/");
 
   // Only the programs built from this source.
   const source = sourceHash(root);
@@ -252,7 +275,11 @@ export function pack(root = ROOT): Manifest {
       }
       tar(path.join(out, file), dir, archiveEntries(platform));
     }
-    manifest.platforms[platform] = { file, sha256: sha256(path.join(out, file)), size: fs.statSync(path.join(out, file)).size };
+    manifest.platforms[platform] = entry(path.join(out, file));
+    if (platform === "darwin-arm64" && hasApp) {
+      fs.copyFileSync(app, path.join(out, APP_ARCHIVE));
+      manifest.platforms[APP_PLATFORM] = entry(path.join(out, APP_ARCHIVE));
+    }
   }
   fs.rmSync(stage, { recursive: true, force: true });
   fs.writeFileSync(path.join(out, MANIFEST), `${JSON.stringify(manifest, null, 2)}\n`);
