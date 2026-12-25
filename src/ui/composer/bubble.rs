@@ -9,7 +9,7 @@
 
 use std::f32::consts::SQRT_2;
 
-use gasho_gpui::state::{MachineInfo, SessionInfo, SessionStatus};
+use gasho_gpui::state::{MachineInfo, RESULT_LOST, SessionInfo, SessionStatus};
 use gpui::{Context, FontWeight, PathBuilder, Rgba, SharedString, canvas, div, point, prelude::*, px, rgba};
 
 use super::super::anim::HoverColorsExt as _;
@@ -125,7 +125,11 @@ pub(in crate::ui) fn said(
         text,
         put_back: None,
     };
-    if let Some(error) = detail.attach_error.as_ref().or(detail.error.as_ref()) {
+    // What else waited as the connection was lost was not refused: it hides no input that may not have been sent, which
+    // can be put back.
+    let sent_unknown = unsent.is_some() || detail.sent_unknown;
+    let error = (detail.error.as_ref()).filter(|error| !(sent_unknown && error.as_str() == RESULT_LOST));
+    if let Some(error) = detail.attach_error.as_ref().or(error) {
         return Some(plain(Source::Failed, error.clone()));
     }
     if let Some(unsent) = unsent {

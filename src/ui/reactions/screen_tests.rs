@@ -936,7 +936,10 @@ fn each_reaction_tells_of_its_own_input_and_puts_that_back(app: &mut TestAppCont
     send_on_a_connection_lost(&root, cx, "a2 へ");
     assert!(at(cx, "bubble-unsent").is_some());
     assert_eq!(put_back(&root, cx), "a2 へ");
-    assert!(at(cx, "bubble-unsent").is_none());
+    assert!(
+        at(cx, "composer-bubble").is_none(),
+        "nor that its conversation was being read"
+    );
 
     open(cx, "a1");
     assert!(at(cx, "bubble-unsent").is_some(), "still there on the way back");

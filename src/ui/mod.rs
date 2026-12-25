@@ -4541,6 +4541,12 @@ impl Root {
                     self.pending_inputs.remove(&sending.key);
                 }
             }
+            // The bubble of the input tells of the loss: it is not said again once that goes.
+            if let Some(detail) = self.detail_mut()
+                && detail.transcript.is_for(&sending.key.0, &sending.key.1)
+            {
+                detail.error.take_if(|error| error.as_str() == RESULT_LOST);
+            }
             if let Screen::Connected(live) = &mut self.screen
                 && let Some((_, session)) = live.machines.session(&sending.key.0, &sending.key.1)
                 && session.profile == Some(SessionProfile::Chat)

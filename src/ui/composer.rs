@@ -4921,6 +4921,10 @@ mod says_tests {
             (Source::Failed, "止められませんでした。")
         );
         assert_eq!(said.put_back, None);
+        // Something else waited as the connection was lost with them.
+        detail.error = Some(gasho_gpui::state::RESULT_LOST.into());
+        assert_eq!(source(&detail, Some(unsent)), Some(Source::Unsent));
+        assert_eq!(source(&detail, None), Some(Source::Failed));
         detail.error = None;
         let said = bubble::said(&machine(true), &asks, &detail, Some(unsent), false).unwrap();
         assert_eq!(said.source, Source::Unsent);
