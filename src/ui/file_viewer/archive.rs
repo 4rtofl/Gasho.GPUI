@@ -333,6 +333,14 @@ fn with_holes<R: Read>(entry: &mut tar::Entry<'_, R>) -> Option<(Vec<u8>, u64, b
     Some((name.unwrap_or_else(|| entry.path_bytes().into_owned()), size, first))
 }
 
+/// When the file was changed, in seconds since the epoch, by its extended header: the Python of macOS, 3.9, says it there
+/// alone.
+fn changed_by_pax<R: Read>(entry: &mut tar::Entry<'_, R>) -> Option<i64> {
+    let at = (entry.pax_extensions().ok()??.flatten()).find(|extension| extension.key_bytes() == b"mtime")?;
+    // With a fraction of a second.
+    at.value().ok()?.split('.').next()?.parse().ok()
+}
+
 fn is_file(kind: tar::EntryType) -> bool {
     kind.is_file() || kind.is_contiguous() || kind.is_gnu_sparse()
 }
@@ -399,6 +407,7 @@ fn tar_entries(bytes: &[u8]) -> Result<Vec<Entry>, &'static str> {
             Some((name, size, _)) => (name, size),
             None => (entry.path_bytes().into_owned(), entry.size()),
         };
+        let changed = changed_by_pax(&mut entry);
         let header = entry.header();
         if is_file(header.entry_type()) {
             sizes.insert(name.clone(), size);
@@ -414,7 +423,9 @@ fn tar_entries(bytes: &[u8]) -> Result<Vec<Entry>, &'static str> {
             separators: &['/'],
             folder: header.entry_type().is_dir(),
             size,
-            modified: header.mtime().ok().and_then(|at| i64::try_from(at).ok()).and_then(here),
+            modified: changed
+                .or_else(|| i64::try_from(header.mtime().ok()?).ok())
+                .and_then(here),
             part,
         });
     }
