@@ -65,11 +65,14 @@ pub(super) fn is_locked(stream: &[u8]) -> bool {
 }
 
 /// The rows and columns of the formulas that were not calculated before the file of the records `stream` was saved, of
-/// its sheet `sheet`, from 0. xlwt saves a text without letters for each result. Apache POI and PhpSpreadsheet save 0,
-/// and ask Excel to calculate them; they ask it of those they calculated too, some of which then have another result.
+/// its sheet `sheet`, from 0. Most of what saves one so saves 0 for its result, and asks Excel to calculate it.
 pub(super) fn not_calculated(stream: &[u8], sheet: usize) -> HashSet<(u32, u32)> {
-    // The name of who wrote the file is `None`, unless xlwt is told one, with no length before it as others have.
-    let by_xlwt = of_the_book(stream, WRITE_ACCESS).is_some_and(|name| name.starts_with(b"None "));
+    // Who wrote the file, or the program: xlwt and JExcelApi have no length before it, as others have.
+    let name = of_the_book(stream, WRITE_ACCESS).unwrap_or_default();
+    let by_xlwt = name.starts_with(b"None ");
+    let by_jxl = name.starts_with(b"Java Excel API");
+    // OpenOffice, and LibreOffice up to 5.3, ask it of each formula they save, all of which they calculated.
+    let by_calc = name.starts_with(b"\x04\0\0Calc");
     // It is asked of all formulas where the book says no version of Excel calculated it, or the sheet has a record for
     // it, which is before its cells.
     let version = of_the_book(stream, RECALC_ID).and_then(|data| data.get(4..8));
@@ -86,12 +89,23 @@ pub(super) fn not_calculated(stream: &[u8], sheet: usize) -> HashSet<(u32, u32)>
         ) else {
             continue;
         };
+        let asks = options & 2 != 0 && !by_calc;
+        let zero = result == [0; 8];
         let without_letters = matches!(result, [3, .., 0xFF, 0xFF]);
-        let asks = !without_letters && (asks_of_all || options & 2 != 0);
-        if asks && result != [0; 8] {
+        let without_result = if by_xlwt {
+            without_letters
+        } else if by_jxl {
+            asks && (zero || result == 4f64.to_le_bytes())
+        } else if !asks && !asks_of_all {
+            false
+        } else if zero || (asks_of_all && without_letters) {
+            // A text without letters is as old as the zeros, where all are to be calculated again.
+            zero
+        } else {
+            // Apache POI and PhpSpreadsheet ask it also of the formulas they calculated, if they did.
             return HashSet::new();
-        }
-        if asks || (without_letters && by_xlwt) {
+        };
+        if without_result {
             formulas.insert((u32::from(row), u32::from(column)));
         }
     }

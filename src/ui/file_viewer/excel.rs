@@ -165,7 +165,7 @@ fn read_xlsx(bytes: &[u8], sheet: usize) -> Result<Sheet, &'static str> {
         && match zeros(bytes) {
             Zeros::Results => false,
             Zeros::NoResults => true,
-            Zeros::NoResultsIfAlone => has_zeros_alone(&mut book, name).map_err(why)?,
+            Zeros::NoResultsIfAlone { kept } => has_zeros_alone(&mut book, name, kept).map_err(why)?,
         };
     let no_result = |value: &DataRef| value.is_empty() || (not_calculated && is_zero(value));
     // The formula says more than an empty cell, and a 0 would be taken for the result.
@@ -201,8 +201,11 @@ enum Zeros {
     Results,
     /// The program that wrote it does not calculate.
     NoResults,
-    /// It calculates where it is told to: then some result is another.
-    NoResultsIfAlone,
+    /// It calculates where it is told to: then some result is another. Where `kept`, the file may have those that Excel
+    /// saved before it, among which the texts without letters are as old as the zeros.
+    NoResultsIfAlone {
+        kept: bool,
+    },
 }
 
 /// By what tells the program that wrote the xlsx.
@@ -215,11 +218,11 @@ fn zeros(bytes: &[u8]) -> Zeros {
         // 2007, which has the first number too, does not ask to calculate as the file is opened.
         ("124519" | "999999", "1") => Zeros::NoResults,
         // NPOI and Apache POI told to ask it, also of a file of Excel's: EPPlus, which always does, has neither.
-        ("0", "1") | (_, "true") => Zeros::NoResultsIfAlone,
+        ("0", "1") | (_, "true") => Zeros::NoResultsIfAlone { kept: true },
         _ => {
             let about = part(bytes, "docProps/app.xml");
             if about.contains(">Apache POI<") || about.contains(">NPOI<") {
-                Zeros::NoResultsIfAlone
+                Zeros::NoResultsIfAlone { kept: false }
             } else {
                 Zeros::Results
             }
@@ -232,12 +235,13 @@ fn is_zero(value: &DataRef) -> bool {
     number(value) == Some(0.) || value.get_string() == Some("0")
 }
 
-/// Whether the sheet `name` has formulas with a 0, and none with another result.
-fn has_zeros_alone(book: &mut Xlsx<Cursor<&[u8]>>, name: &str) -> Result<bool, XlsxError> {
+/// Whether the sheet `name` has formulas with a 0, and none with another result: a text without letters is one unless
+/// `kept`.
+fn has_zeros_alone(book: &mut Xlsx<Cursor<&[u8]>>, name: &str, kept: bool) -> Result<bool, XlsxError> {
     let mut cells = book.worksheet_cells_reader(name)?;
     let mut zero = false;
     while let Some(cell) = cells.next_cell_with_formula()? {
-        if cell.formula.is_none() || cell.value.is_empty() || cell.value.get_string() == Some("") {
+        if cell.formula.is_none() || cell.value.is_empty() || (kept && cell.value.get_string() == Some("")) {
             continue;
         }
         if !is_zero(&cell.value) {
