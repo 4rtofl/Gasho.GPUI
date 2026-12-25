@@ -167,7 +167,7 @@ fn an_mp3_whose_channels_change_on_the_way_is_heard_to_its_end() {
     let mut silent = vec![0; 182];
     silent[..4].copy_from_slice(&[0xff, 0xfb, 0x40, 0]);
     let joined = [silent.repeat(20), tone.to_vec()].concat();
-    let [Contents::Samples(joined), Contents::Samples(alone)] = [&joined, tone].map(|bytes| read(name, bytes, 1))
+    let [Contents::Samples(joined), Contents::Samples(alone)] = [&joined[..], tone].map(|bytes| read(name, bytes, 1))
     else {
         panic!("one is not read");
     };
