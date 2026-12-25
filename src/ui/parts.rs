@@ -681,6 +681,8 @@ struct ConversationKey {
     pending: Vec<(String, PendingState, bool)>,
     chat_text_size: u16,
     sent_prompts: bool,
+    /// An image or a file is open over the window: the button of the messages sent is not drawn.
+    viewing: bool,
     sent_highlight: Option<usize>,
     composer_height: Pixels,
     files: Files,
@@ -731,6 +733,7 @@ impl Root {
             pending,
             chat_text_size: self.chat_text_size,
             sent_prompts: self.popover == Some(Popover::SentPrompts),
+            viewing: detail.viewing(),
             sent_highlight: detail.sent_highlight,
             composer_height: detail.composer_height,
             files: Files {
@@ -869,7 +872,8 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
                 file
             }
         });
-    super::tooltip::cover(file_viewer_drawn, cx);
+    // The palette opens over the Viewer, and what is in it says its tooltips.
+    super::tooltip::cover(file_viewer_drawn && root.palette.is_none(), cx);
     div()
         .relative()
         .size_full()
@@ -1480,7 +1484,7 @@ mod tests {
     }
 
     #[test]
-    fn the_header_pings_a_session_that_works_waits_or_comes_back_and_not_one_at_rest_or_unknown() {
+    fn the_header_pings_a_session_that_works_or_comes_back_and_not_one_that_waits_is_at_rest_or_unknown() {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, 1400., |root| serving(root, idle()));
         let session = |status: &str, hibernation: Option<&str>| {
@@ -1490,7 +1494,8 @@ mod tests {
         };
         for (status, hibernation, pings) in [
             ("busy", None, true),
-            ("waiting", None, true),
+            // Its tab and its row in the sidebar say so (4rtofl/Gasho.Epic#1751).
+            ("waiting", None, false),
             ("idle", Some("resuming"), true),
             ("idle", None, false),
             ("unknown", None, false),

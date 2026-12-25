@@ -32,7 +32,7 @@ pub(super) struct Format {
     /// What names it to the process that reads it.
     pub(super) id: &'static str,
     /// Whether it reads the file of this name, by its extension.
-    takes: fn(&str) -> bool,
+    pub(super) takes: fn(&str) -> bool,
     /// The largest file it reads, and what is said of a larger one.
     pub(super) max_bytes: u64,
     pub(super) too_large: &'static str,
@@ -58,6 +58,22 @@ static FORMATS: &[Format] = &[
         read: |bytes, _| text(bytes),
     },
 ];
+
+/// What is said of a text larger than one is read.
+pub(super) const LARGE_TEXT: &str = "大きすぎるので、中身は表示しません。テキストを表示できるのは 1MB までです。";
+
+/// The extensions of texts, for what is said of one that is not shown.
+const TEXTS: &[&str] = &[
+    "txt", "text", "log", "md", "markdown", "rst", "tex", "csv", "tsv", "json", "jsonl", "ndjson", "xml", "html",
+    "htm", "css", "scss", "js", "mjs", "cjs", "jsx", "ts", "tsx", "rs", "go", "py", "rb", "php", "java", "kt", "swift",
+    "c", "h", "cc", "cpp", "hpp", "cs", "lua", "pl", "sh", "bash", "zsh", "ps1", "bat", "sql", "yml", "yaml", "toml",
+    "ini", "conf", "cfg", "env", "lock", "diff", "patch", "srt", "vtt",
+];
+
+/// Whether the file `name` is a text by its extension. Of another name it may be one too, which its bytes tell.
+pub(super) fn is_text_name(name: &str) -> bool {
+    extension(name).is_some_and(|extension| TEXTS.iter().any(|text| extension.eq_ignore_ascii_case(text)))
+}
 
 impl Format {
     pub(super) fn of(name: &str) -> Option<&'static Format> {
@@ -92,8 +108,13 @@ fn has_extension(name: &str, extensions: &[&str]) -> bool {
 /// What kind of file `name` is, by its extension: 「ZIP ファイル」.
 pub(super) fn kind(name: &str) -> String {
     match extension(name) {
-        // What follows the last dot of a sentence is no extension.
-        Some(extension) if extension.chars().count() <= 12 && !extension.contains(' ') => {
+        // What follows the last dot of a sentence is no extension, nor is a number, as of a log kept from before:
+        // 「1 ファイル」 would tell how many files there are.
+        Some(extension)
+            if extension.chars().count() <= 12
+                && !extension.contains(' ')
+                && !extension.chars().all(|c| c.is_ascii_digit()) =>
+        {
             format!("{} ファイル", extension.to_uppercase())
         }
         _ => "ファイル".into(),
