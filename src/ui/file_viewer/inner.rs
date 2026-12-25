@@ -66,7 +66,7 @@ impl InnerFile {
 
     /// What saves the file where it is told, as it is taken out: it is never held whole, however large it is.
     pub(super) fn saving(&self) -> impl FnOnce(&Path) -> Result<u64, hub::Error> + Send + use<> {
-        let command = reader::take_command(self.format, self.part);
+        let command = reader::take_command(self.format, self.part, SAVED_WITHIN);
         let bytes = self.bytes.clone();
         move |to: &Path| {
             hub::write_whole(to, |file| {
@@ -180,7 +180,7 @@ impl Root {
         stop: Arc<AtomicBool>,
         cx: &mut Context<Self>,
     ) -> Task<()> {
-        let take = reader::take_command(file.format, file.part);
+        let take = reader::take_command(file.format, file.part, reader::WITHIN);
         let read = reader::command(format, 0);
         let stopped = stop.clone();
         let read = cx.background_executor().spawn(async move {
@@ -201,7 +201,7 @@ impl Root {
         stop: Arc<AtomicBool>,
         cx: &mut Context<Self>,
     ) -> Task<()> {
-        let take = reader::take_command(file.format, file.part);
+        let take = reader::take_command(file.format, file.part, reader::WITHIN);
         let svg_renderer = cx.svg_renderer();
         let stopped = stop.clone();
         let read = cx.background_executor().spawn(async move {

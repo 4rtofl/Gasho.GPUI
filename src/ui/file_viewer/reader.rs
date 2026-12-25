@@ -24,7 +24,8 @@ use super::memory;
 /// The app's first argument when it is started to read a file, before the format's name, the memory it may hold and the
 /// part of the file.
 const READ_FILE: &str = "--read-file";
-/// As [`READ_FILE`], when it is started to take out the file that a file holds as the part.
+/// As [`READ_FILE`], when it is started to take out the file that a file holds as the part. How many seconds it has to
+/// do it comes last.
 const TAKE_FILE: &str = "--take-file";
 /// What the process ends with when it takes no file out, having said why on its standard error.
 const REFUSED: i32 = 4;
@@ -63,7 +64,7 @@ impl Failure {
 #[cfg(test)]
 thread_local! {
     /// What reads the files of a test in place of the app, which a test is not. It is given the part of the file, and
-    /// then `take` when it is to take the part out.
+    /// then `take` and for how many seconds when it is to take the part out.
     pub(super) static READER: std::cell::Cell<Option<fn() -> Command>> = const { std::cell::Cell::new(None) };
 }
 
@@ -78,15 +79,18 @@ pub(super) fn command(format: &Format, part: usize) -> Command {
     this_app(READ_FILE, format, part)
 }
 
-/// This app, started to take out the file that a file of `format` holds as its part `part`.
-pub(super) fn take_command(format: &Format, part: usize) -> Command {
+/// This app, started to take out the file that a file of `format` holds as its part `part`, given `within` to do it.
+pub(super) fn take_command(format: &Format, part: usize, within: Duration) -> Command {
+    let within = within.as_secs().to_string();
     #[cfg(test)]
     if let Some(reader) = READER.get() {
         let mut reader = reader();
-        reader.arg(part.to_string()).arg("take");
+        reader.arg(part.to_string()).arg("take").arg(within);
         return reader;
     }
-    this_app(TAKE_FILE, format, part)
+    let mut command = this_app(TAKE_FILE, format, part);
+    command.arg(within);
+    command
 }
 
 fn this_app(asked: &str, format: &Format, part: usize) -> Command {
@@ -235,24 +239,25 @@ pub(super) fn run_if_asked() {
         return;
     };
     let ended = if first == READ_FILE {
-        answer(args.next(), args.next(), args.next())
+        answer(args.next(), args.next(), args.next(), WITHIN)
     } else if first == TAKE_FILE {
-        give(args.next(), args.next(), args.next())
+        give(args.next(), args.next(), args.next(), args.next())
     } else {
         return;
     };
     std::process::exit(ended.unwrap_or(1));
 }
 
-/// The format, the part and the bytes of the file the process was started for.
+/// The format, the part and the bytes of the file the process was started for, which it has `within` for.
 fn asked(
     format: Option<OsString>,
     max_memory: Option<OsString>,
     part: Option<OsString>,
+    within: Duration,
 ) -> Option<(&'static Format, usize, Vec<u8>)> {
     let format = Format::by_id(format?.to_str()?)?;
     // The app ends it before that, unless the app itself is gone.
-    end_after(WITHIN + Duration::from_secs(5));
+    end_after(within + Duration::from_secs(5));
     memory::limit(max_memory?.to_str()?.parse().ok()?);
     let part = part?.to_str()?.parse().ok()?;
     let mut bytes = Vec::new();
@@ -260,16 +265,27 @@ fn asked(
     Some((format, part, bytes))
 }
 
-fn answer(format: Option<OsString>, max_memory: Option<OsString>, part: Option<OsString>) -> Option<i32> {
-    let (format, part, bytes) = asked(format, max_memory, part)?;
+fn answer(
+    format: Option<OsString>,
+    max_memory: Option<OsString>,
+    part: Option<OsString>,
+    within: Duration,
+) -> Option<i32> {
+    let (format, part, bytes) = asked(format, max_memory, part, within)?;
     let mut output = std::io::stdout().lock();
     serde_json::to_writer(&mut output, &(format.read)(bytes, part)).ok()?;
     output.flush().ok()?;
     Some(0)
 }
 
-fn give(format: Option<OsString>, max_memory: Option<OsString>, part: Option<OsString>) -> Option<i32> {
-    let (format, part, bytes) = asked(format, max_memory, part)?;
+fn give(
+    format: Option<OsString>,
+    max_memory: Option<OsString>,
+    part: Option<OsString>,
+    within: Option<OsString>,
+) -> Option<i32> {
+    let within = Duration::from_secs(within?.to_str()?.parse().ok()?);
+    let (format, part, bytes) = asked(format, max_memory, part, within)?;
     let mut output = std::io::stdout().lock();
     if let Err(why) = formats::take(format, &bytes, part, &mut output) {
         std::io::stderr().write_all(why.as_bytes()).ok()?;
