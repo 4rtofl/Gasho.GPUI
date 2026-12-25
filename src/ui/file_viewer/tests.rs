@@ -958,7 +958,7 @@ mod window {
     mod pages {
         use std::path::PathBuf;
 
-        use gpui::{Pixels, ScrollDelta, ScrollEvent, point};
+        use gpui::{PinchEvent, Pixels, ScrollDelta, ScrollEvent, point};
 
         use super::*;
 
@@ -1081,7 +1081,18 @@ mod window {
             let grown = zoomed.size.width / page.size.width;
             assert!((1.1..1.2).contains(&grown), "Ctrl and the wheel: {grown}");
             only(f32::from(zoomed.size.width) / 800., asked("zoomed"));
+            // Over the scrollbar too.
+            cx.simulate_event(ScrollEvent {
+                position: point(pages.right() - px(3.), pages.center().y),
+                delta: ScrollDelta::Lines(point(0., 3.)),
+                modifiers: Modifiers::control(),
+                ..ScrollEvent::default()
+            });
+            redraw(&root, cx);
+            let again = cx.debug_bounds("file-viewer-page 1").unwrap();
+            assert!(again.size.width / zoomed.size.width > 1.1, "{again:?}");
             close(&root, cx);
+            asked("zoomed");
         }
 
         #[test]
@@ -1130,6 +1141,19 @@ mod window {
             );
             assert!(pages.size.width - page.size.width < px(40.), "as wide as the box");
             assert_eq!(at(&root, cx), "viewer:zoom-width");
+
+            // Nor does a pinch need the pointer moved after a key.
+            cx.simulate_event(PinchEvent {
+                position: pages.center(),
+                delta: -0.5,
+                ..PinchEvent::default()
+            });
+            redraw(&root, cx);
+            let pinched = cx.debug_bounds("file-viewer-page 1").unwrap();
+            assert!(
+                (pinched.size.width * 2. - page.size.width).abs() < px(1.),
+                "{pinched:?}"
+            );
             close(&root, cx);
             asked("keys");
         }
@@ -1148,6 +1172,10 @@ mod window {
             let pages = cx.debug_bounds("file-viewer-pages").unwrap();
             let before = cx.debug_bounds("file-viewer-page 1").unwrap();
             assert!(before.size.width > pages.size.width);
+            // The paper does not come out of the round corners of what they are in.
+            let stage = cx.debug_bounds("file-viewer-stage").unwrap();
+            let (left, bottom) = (pages.left() - stage.left(), stage.bottom() - pages.bottom());
+            assert!(left > px(4.5) && bottom > px(4.5), "{stage:?} {pages:?}");
             let aslant = ScrollDelta::Pixels(point(px(-60.), px(-100.)));
             scroll_by(&root, cx, aslant, Modifiers::none());
             let moved = cx.debug_bounds("file-viewer-page 1").unwrap().origin - before.origin;

@@ -205,24 +205,32 @@ fn a_page_longer_than_14400_points_is_drawn_to_its_end() {
 
 #[test]
 fn a_page_whose_unit_is_more_than_a_point_is_as_large_as_it_says() {
-    let file = String::from_utf8(pdf(&[(100, 200, "0 g 10 10 10 10 re f".into())])).unwrap();
-    // As long as what it takes the place of, for the rest of the file to be where its table says.
-    let resources = "/Resources << /Font << /F1 3 0 R >> >>";
-    let unit = |unit: &str| {
-        let unit = format!("{:1$}", format!("/UserUnit {unit}"), resources.len());
+    let of_unit = |unit: &str, height: u32| {
+        let file = String::from_utf8(pdf(&[(100, height, "0 g 10 10 10 10 re f".into())])).unwrap();
+        // As long as what it takes the place of, for the rest of the file to be where its table says.
+        let resources = "/Resources << /Font << /F1 3 0 R >> >>";
+        let unit = format!("/UserUnit {unit}");
+        let unit = format!("{unit:0$}", resources.len());
         Drawer::open(file.replace(resources, &unit).as_bytes())
     };
-    let (mut drawer, opened) = unit("2.5");
+    let (mut drawer, opened) = of_unit("2.5", 200);
     assert_eq!(opened, json!({"Ok": [{"width": 250., "height": 500.}]}));
     let drawn = drawer.draw(0, 1., [0, 0, 250, 500]);
     assert!(drawn[460][40] > 250 && drawn[440][40] < 5 && drawn[460][60] < 5);
     drawer.close();
     // None a page has.
     for none in ["0", "-1"] {
-        let (drawer, opened) = unit(none);
+        let (drawer, opened) = of_unit(none, 200);
         assert_eq!(opened, json!({"Ok": [{"width": 100., "height": 200.}]}), "{none}");
         drawer.close();
     }
+    // One of 288,000 points is all there, smaller: 100,000, and so the square 69 from its end.
+    let (mut drawer, opened) = of_unit("20", 14_400);
+    let side = |side: &str| opened["Ok"][0][side].as_f64().unwrap().round();
+    assert_eq!((side("width"), side("height")), (694., 100_000.));
+    let end = drawer.draw(0, 1., [0, 99_800, 200, 200]);
+    assert!(end[100][100] > 250 && end[100][30] < 5 && end[30][100] < 5 && end[180][100] < 5);
+    drawer.close();
 }
 
 #[test]

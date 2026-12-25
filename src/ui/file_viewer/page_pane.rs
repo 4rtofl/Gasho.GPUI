@@ -627,6 +627,7 @@ mod tests {
             drawing: None,
             drawn: Vec::new(),
             failed: Vec::new(),
+            waits: Vec::new(),
             swiped: None,
             pinched: 1.,
         }
@@ -638,14 +639,25 @@ mod tests {
         pane.drawn.push((part, Arc::new(image)));
     }
 
-    fn drawing(part: Part, slow: bool) -> Drawing {
+    fn drawing(part: Part) -> Drawing {
         Drawing {
             part,
             unwanted: Arc::default(),
-            slow,
             _drawing: Task::ready(()),
-            _slow: Task::ready(()),
         }
+    }
+
+    /// What is white in the box is until it takes long; the pages that begin to be.
+    fn wait(pane: &mut PagePane) -> Vec<usize> {
+        let mut begun = Vec::new();
+        pane.count_waits(|page| {
+            begun.push(page);
+            Task::ready(())
+        });
+        for wait in &mut pane.waits {
+            wait.slow = true;
+        }
+        begun
     }
 
     #[test]
@@ -658,9 +670,9 @@ mod tests {
         };
         assert_eq!((second.page, first.page), (1, 0));
         assert!(!pane.keeps_waiting(&wanted), "nothing is drawn");
-        pane.drawing = Some(drawing(second, false));
+        pane.drawing = Some(drawing(second));
         assert!(!pane.keeps_waiting(&wanted));
-        pane.drawing = Some(drawing(first, false));
+        pane.drawing = Some(drawing(first));
         assert!(pane.keeps_waiting(&wanted));
         // Once what is in the box is there, or cannot be.
         pane.failed.push((1, second.scale, "だめだった。"));
@@ -694,15 +706,17 @@ mod tests {
         let parts = pane.near(0.);
         assert!(parts.len() > 1, "{parts:?}");
         assert_eq!(pane.said(0), None);
-        pane.drawing = Some(drawing(parts[0], false));
-        assert_eq!(pane.said(0), None);
+        assert_eq!(wait(&mut pane), [0, 1]);
         // Also one that waits for the other.
-        pane.drawing = Some(drawing(parts[0], true));
         for page in [0, 1] {
             assert_eq!(pane.said(page).as_deref(), Some("描いています…"));
         }
         draw(&mut pane, parts[1]);
         assert_eq!(pane.said(1), None);
+        // It goes on being said of the one still white, whichever is drawn next.
+        assert!(wait(&mut pane).is_empty());
+        assert_eq!(pane.waits.len(), 1);
+        assert_eq!(pane.said(0).as_deref(), Some("描いています…"));
 
         let scale = parts[0].scale;
         for (failure, why) in [
@@ -727,7 +741,7 @@ mod tests {
             panic!("{:?}", pane.near(0.));
         };
         draw(&mut pane, above);
-        pane.drawing = Some(drawing(under, true));
+        assert_eq!(wait(&mut pane), [0]);
         assert_eq!(pane.said(0).as_deref(), Some("描いています…"));
         // From where it is white to the bottom of the box, on a page 12 pixels down.
         let white = pane.white(0).expect("nothing is drawn there");
@@ -745,28 +759,49 @@ mod tests {
     }
 
     #[test]
+    fn a_page_that_was_not_drawn_for_another_zoom_is_tried_after_the_others_in_the_box() {
+        // Two pages in the box, and one near it.
+        let mut pane = pane(3, 0.4, 0.);
+        let wanted = pane.near(DRAWN);
+        pane.failed.push((0, 9., "だめだった。"));
+        let mut order = Vec::new();
+        while let Some(part) = pane.next(&wanted) {
+            order.push(part.page);
+            pane.drawing = Some(drawing(part));
+            assert!(!pane.keeps_waiting(&wanted), "it would be tried again and again");
+            draw(&mut pane, part);
+        }
+        assert_eq!(order, [1, 0, 2]);
+    }
+
+    #[test]
     fn a_key_pressed_while_a_swipe_still_scrolls_does_not_zoom() {
         let mut pane = pane(1, 1., 0.);
         let start = Instant::now();
-        let mut zooms = |delta: ScrollDelta, held: bool, after: u64| {
+        let mut zooms = |delta: ScrollDelta, touch_phase: TouchPhase, held: bool, after: u64| {
             let event = ScrollEvent {
                 delta,
+                touch_phase,
                 ..ScrollEvent::default()
             };
             pane.zooms(&event, held, start + Duration::from_millis(after))
         };
         let swipe = ScrollDelta::Pixels(point(px(0.), px(-20.)));
-        assert!(!zooms(swipe, false, 0));
+        let (started, moved) = (TouchPhase::Started, TouchPhase::Moved);
+        assert!(!zooms(swipe, moved, false, 0));
         for after in [16, 32, 100, 180] {
-            assert!(!zooms(swipe, true, after), "{after}");
+            assert!(!zooms(swipe, moved, true, after), "{after}");
         }
         // Another swipe, begun with the key, until it ends.
-        assert!(zooms(swipe, true, 1000));
-        assert!(zooms(swipe, false, 1016));
-        assert!(!zooms(swipe, false, 2000));
+        assert!(zooms(swipe, moved, true, 1000));
+        assert!(zooms(swipe, moved, false, 1016));
+        assert!(!zooms(swipe, moved, false, 2000));
+        // One begun before the last has ended, where the OS tells.
+        assert!(zooms(swipe, started, true, 2016) && zooms(swipe, moved, false, 2032));
+        assert!(!zooms(swipe, started, false, 2048) && !zooms(swipe, moved, true, 2064));
         // A mouse's wheel does not go on by itself.
         let wheel = ScrollDelta::Lines(point(0., -3.));
-        assert!(zooms(wheel, true, 2016) && !zooms(wheel, false, 2032));
+        assert!(zooms(wheel, moved, true, 2080) && !zooms(wheel, moved, false, 2096));
     }
 
     #[test]
