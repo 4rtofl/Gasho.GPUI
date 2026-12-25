@@ -131,6 +131,41 @@ fn an_m4a_that_tells_the_length_of_each_packet_is_read_as_one_that_tells_it_once
     );
 }
 
+// As a recorder of a web page writes one, 4 bytes short, and as what speaks as it is asked to sends one, or an app that
+// crashed leaves it: with no length, or the most there can be.
+#[test]
+fn a_wav_that_tells_a_wrong_length_is_played_to_its_end() {
+    let (name, tone) = FILES[1];
+    let whole = read(name, tone, 1);
+    let short = tone.len() as u32 - 8 - 4;
+    for (all, sound) in [
+        (short, None),
+        (36, Some(0)),
+        (0, Some(0)),
+        (u32::MAX, Some(u32::MAX)),
+        (short, Some(u32::MAX)),
+    ] {
+        let mut bytes = patched(tone, b"RIFF", 4, &all.to_le_bytes());
+        if let Some(sound) = sound {
+            bytes = patched(&bytes, b"data", 4, &sound.to_le_bytes());
+        }
+        assert_eq!(read(name, &bytes, 1), whole, "{all} and {sound:?}");
+    }
+    // One with no sound in it at all, which tells its own length, and has another part after that.
+    let head = position(tone, b"data") + 8;
+    let none = [&tone[..head], b"LIST\x04\0\0\0INFO"].concat();
+    let none = patched(&none, b"RIFF", 4, &(none.len() as u32 - 8).to_le_bytes());
+    let none = patched(&none, b"data", 4, &[0; 4]);
+    assert!(matches!(read(name, &none, 0), Contents::Refused(_)));
+}
+
+#[test]
+fn a_flac_with_the_tag_of_an_mp3_after_it_is_played_to_its_end() {
+    let (name, tone) = FILES[3];
+    let tag = [&b"TAG"[..], &[0; 125]].concat();
+    assert_eq!(read(name, &[tone, &tag].concat(), 1), read(name, tone, 1));
+}
+
 #[test]
 fn a_part_of_a_sound_read_by_itself_is_what_the_whole_has_there() {
     for (name, bytes) in FILES {
@@ -178,6 +213,45 @@ fn an_mp3_whose_channels_change_on_the_way_is_heard_to_its_end() {
         .map(|(joined, alone)| joined.abs_diff(*alone))
         .max();
     assert!(apart <= Some(1), "{apart:?}");
+}
+
+// As it joins one of 22,050 frames a second, a silent one here, and one of 44,100.
+#[test]
+fn an_mp3_whose_rate_changes_on_the_way_is_as_long_and_as_high_all_along() {
+    // Of a packet of the silent one, which has half the frames of one of the tone.
+    const FRAMES: usize = 576;
+    let (name, tone) = FILES[0];
+    let mut silent = [0_u8; 104];
+    silent[..4].copy_from_slice(&[0xff, 0xf3, 0x40, 0]);
+    let joined = [silent.repeat(20), tone.to_vec()].concat();
+    let [Contents::Samples(joined), Contents::Samples(alone)] = [&joined[..], tone].map(|bytes| read(name, bytes, 1))
+    else {
+        panic!("one is not read");
+    };
+    assert_eq!(joined.len(), 20 * FRAMES * 2 + alone.len() / 2);
+    // Every other frame of the tone, but for its first packets, which need those before them.
+    let apart = (joined[30 * FRAMES * 2..].chunks(2))
+        .zip(alone[10 * FRAMES * 4..].chunks(4))
+        .map(|(joined, alone)| joined[0].abs_diff(alone[2]))
+        .max();
+    assert!(apart <= Some(1), "{apart:?}");
+}
+
+// As it joins two, each with a picture of its album.
+#[test]
+fn what_looks_like_a_sound_in_the_tag_of_an_mp3_joined_to_another_is_not_played() {
+    let (name, tone) = FILES[0];
+    let mut silent = [0_u8; 182];
+    silent[..4].copy_from_slice(&[0xff, 0xfb, 0x40, 0]);
+    let picture = silent.repeat(20);
+    let length = [picture.len() >> 7, picture.len() & 0x7f].map(|seven_bits| seven_bits as u8);
+    let tag = [&b"ID3\x04\0\0\0\0"[..], &length, &picture].concat();
+    let [Contents::Samples(joined), Contents::Samples(alone)] =
+        [&[tone, &tag, tone].concat()[..], tone].map(|bytes| read(name, bytes, 1))
+    else {
+        panic!("one is not read");
+    };
+    assert_eq!(joined.len(), alone.len() * 2);
 }
 
 // Condition 5.
