@@ -1287,7 +1287,7 @@ pub struct Viewer {
     index: usize,
     /// The image is shown at its own size, to scroll around in, rather than fit to the window.
     actual: bool,
-    /// Where the image is shown, as last laid out: what it fits in.
+    /// Where the image is shown, as last laid out, with the buttons under it: what the two fit in.
     stage: Option<Bounds<Pixels>>,
     /// Its frames, where it has several (the trial feature animated-images).
     playback: trial::Playback,
@@ -2400,6 +2400,10 @@ fn read_gif(bytes: Vec<u8>) -> Result<Arc<gpui::RenderImage>, String> {
 
     let read = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes));
     let mut gif = read.map_err(|error| error.to_string())?;
+    let (width, height) = gif.dimensions();
+    if width == 0 || height == 0 {
+        return Err("GIF has no size".into());
+    }
     let mut limits = image::Limits::no_limits();
     // Three pictures of 4 bytes a pixel: the frame, what it is drawn over, and the two together.
     limits.max_alloc = Some(3 * 4 * attachment::MAX_THUMBNAIL_PIXELS);

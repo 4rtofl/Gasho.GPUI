@@ -404,17 +404,23 @@ pub(super) fn controls(
 
 /// `draw`'s part of the conversation, which lies over its page: drawn by the layer after the images it plays there,
 /// which would cover the part.
-pub(super) fn over_the_images(draw: impl Fn() -> AnyElement + 'static, layer: Option<&Slots>) -> AnyElement {
+pub(super) fn over_the_images(
+    draw: impl Fn() -> AnyElement + 'static,
+    layer: Option<&Slots>,
+    cx: &Context<Root>,
+) -> AnyElement {
     match layer.filter(|layer| layer.any_timing_itself()) {
         Some(layer) => {
+            let over = Rc::new(cx.listener(Root::press_over_conversation));
             let draw = move |_| {
+                let over = over.clone();
                 div()
                     // The layer gives it the width it was laid out in, rounded.
                     .flex_none()
                     .whitespace_nowrap()
                     // Pressed, it does not open the image under it. It keeps the mouse from nothing else, as
                     // [`play_button`] does not.
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_down(MouseButton::Left, move |event, window, cx| over(event, window, cx))
                     .child(draw())
                     .into_any_element()
             };

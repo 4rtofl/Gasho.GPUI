@@ -174,7 +174,11 @@ pub(in crate::ui) fn frame_controls(
 }
 
 /// No image is played over the page.
-pub(in crate::ui) fn over_the_images(draw: impl Fn() -> AnyElement + 'static, _: Option<&Slots>) -> AnyElement {
+pub(in crate::ui) fn over_the_images(
+    draw: impl Fn() -> AnyElement + 'static,
+    _: Option<&Slots>,
+    _: &Context<Root>,
+) -> AnyElement {
     draw()
 }
 

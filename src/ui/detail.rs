@@ -3945,6 +3945,9 @@ pub(super) fn viewer_icon(name: &'static str, size: f32) -> impl IntoElement {
     icon(name, size, rgba(0xffffffd9)).group_hover_now(VIEWER_BUTTON, |icon| icon.text_color(rgba(0xffffffff)))
 }
 
+/// How high the row of the buttons under an image of several frames is, with its margins.
+const FRAME_CONTROLS: f32 = 48.;
+
 /// The images of a SendUserFile call over the whole window, as gasho-web's `Viewer` (`sent-files.tsx`): an image fits the
 /// window; pressed, it is shown at its own size, to scroll around in, and pressed again it fits again. A press beside it
 /// closes, as Esc does; ←→ (or the buttons at the sides) go to the others. Its backdrop and what it shows each fade in.
@@ -3966,6 +3969,16 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
             .hover_group(VIEWER_BUTTON)
             .child(viewer_icon(name, size_px))
     };
+    // `focus-visible:ring-white/60`.
+    let ring = rgba(0xffffff99);
+    let controls = match detail.media.get(&path) {
+        Some(MediaEntry::Loaded(image)) => {
+            let stop = |id: &'static str| detail.viewer_stops.stop(id, cx);
+            trial::frame_controls(&viewer.playback, image, rgb(0xffffff), ring, stop, cx)
+        }
+        _ => None,
+    };
+    let under = if controls.is_some() { FRAME_CONTROLS } else { 0. };
     let root = cx.entity().downgrade();
     let stage = div()
         .id("viewer-stage")
@@ -3975,7 +3988,10 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
         .on_click(cx.listener(|this, _, _, cx| this.close_viewer(cx)))
         .child(
             canvas(
-                move |bounds, _, cx| {
+                move |mut bounds, _, cx| {
+                    // With the buttons, which the next image may have or not: its first frame is drawn before it is
+                    // measured.
+                    bounds.size.height += px(under);
                     cx.defer(move |cx| {
                         let _ = root.update(cx, |this, cx| this.measure_viewer_stage(bounds, cx));
                     });
@@ -4005,15 +4021,6 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
                     .object_fit(ObjectFit::Fill),
             ))
     };
-    // `focus-visible:ring-white/60`.
-    let ring = rgba(0xffffff99);
-    let controls = match detail.media.get(&path) {
-        Some(MediaEntry::Loaded(image)) => {
-            let stop = |id: &'static str| detail.viewer_stops.stop(id, cx);
-            trial::frame_controls(&viewer.playback, image, rgb(0xffffff), ring, stop, cx)
-        }
-        _ => None,
-    };
     let said = |text: String| {
         div()
             .absolute()
@@ -4036,7 +4043,7 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
             };
             let room = image_view::Size {
                 width: f32::from(bounds.size.width),
-                height: f32::from(bounds.size.height),
+                height: f32::from(bounds.size.height) - under,
             };
             if viewer.actual {
                 // As large as the image with its margin, and at least as the stage, so that it scrolls to each edge.
@@ -4161,7 +4168,7 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
                 ),
         )
         .child(stage)
-        .children(controls.map(|controls| div().flex_none().py(px(6.)).child(controls)))
+        .children(controls.map(|controls| div().flex_none().h(px(FRAME_CONTROLS)).py(px(6.)).child(controls)))
         .when(several, |b| {
             b.child(side("viewer-previous", "previous", "chevron-left", -1, "前へ（←）").left_2())
                 .child(side("viewer-next", "next", "chevron-right", 1, "次へ（→）").right_2())

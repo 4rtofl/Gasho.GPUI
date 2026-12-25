@@ -1244,6 +1244,7 @@ pub(super) fn render(
                                         .into_any_element()
                                     },
                                     layer,
+                                    cx,
                                 )),
                         ),
                     ),
