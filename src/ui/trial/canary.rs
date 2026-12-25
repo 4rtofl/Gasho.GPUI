@@ -12,14 +12,19 @@ use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
 use gasho_gpui::state::{MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
-use gpui::{AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, ScrollHandle, Window};
+use gpui::{
+    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement, ScrollHandle,
+    Window,
+};
 
 use super::super::dialogs::Menu;
 use super::super::input::TextInput;
 use super::super::plus_menu::PlusItem;
 use super::super::settings::{Page, Settings, item_look, themes};
 use super::super::sidebar::{add_repo, tiles};
-use super::super::{Detail, Live, Root, SidebarState, dialogs, question_bubble, scheduled, slash_commands, week_pace};
+use super::super::{
+    Detail, Live, Root, SidebarState, dialogs, focus_ring, question_bubble, scheduled, slash_commands, week_pace,
+};
 
 /// Where an image is among its frames (animated-images, 4rtofl/Gasho.Epic#1271, as are the four that follow): what
 /// shows it, an image sent in the conversation, the buttons under one, and what lies over the images of a page.
@@ -69,10 +74,14 @@ pub(in crate::ui) fn tab_bubble(
 
 /// The keys of a browser and an editor over the tabs, the launch form and the settings (tab-shortcuts,
 /// 4rtofl/Gasho.Epic#1097), and those that play an image (animated-images), taken before the field with the focus.
-pub(in crate::ui) fn take_keys<E: InteractiveElement>(shell: E, root: &Entity<Root>, window: &Window) -> E {
+pub(in crate::ui) fn take_keys<E>(shell: E, root: &Entity<Root>, window: &Window) -> E
+where
+    E: InteractiveElement + ParentElement,
+{
     shell
         .capture_key_down(window.listener_for(root, Root::shortcut_key_down))
         .capture_key_down(window.listener_for(root, Root::frame_key_down))
+        .child(focus_ring::forget_tab_as_pressed())
 }
 
 /// Whether the message written is kept by gasho-daemon to send at the time picked, rather than sent at once.

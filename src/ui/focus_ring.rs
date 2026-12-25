@@ -41,8 +41,6 @@ impl Global for LastInput {}
 /// first, which all it holds is in.
 pub(super) fn watch_input<E: InteractiveElement>(root: E) -> E {
     root.capture_any_mouse_down(|_, _, cx| {
-        #[cfg(feature = "canary")]
-        cx.set_global(TabbedTo::default());
         cx.set_global(LastInput::Pointer);
         egpui::focus::note_mouse_down(cx);
     })
@@ -90,6 +88,24 @@ struct TabbedTo(Option<gpui::WeakFocusHandle>);
 
 #[cfg(feature = "canary")]
 impl Global for TabbedTo {}
+
+/// Forgets what Tab brought the focus to as the pointer is pressed anywhere in the window: [`watch_input`] does not hear
+/// of a press on what keeps the mouse from all under it, as an image open over the window does.
+#[cfg(feature = "canary")]
+pub(super) fn forget_tab_as_pressed() -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| {},
+        |_, (), window, _| {
+            window.on_mouse_event(|_: &gpui::MouseDownEvent, phase, _, cx| {
+                if phase.capture() {
+                    cx.set_global(TabbedTo::default());
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+}
 
 /// Whether Tab brought the focus to what has it.
 #[cfg(feature = "canary")]
