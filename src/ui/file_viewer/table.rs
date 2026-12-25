@@ -20,10 +20,12 @@ const NUMBER: char = '\u{80}';
 /// The most of a table's rows, in bytes of JSON: with what is said beside them, the answer is within the 64 MiB
 /// `reader.rs` takes.
 const MAX_ROWS: usize = 56 * 1024 * 1024;
+/// How many columns there is room beside the rows to tell the widths of: as many as a sheet of Excel has at most.
+const COLUMNS: usize = 16_384;
 /// The most merged cells of a table.
 const MAX_MERGED: usize = 100_000;
 /// The widest a column is told to be for its texts.
-const MAX_WIDTH: usize = 4000;
+pub(super) const MAX_WIDTH: usize = 4000;
 /// The room for a text in the narrowest column, and what a column has beside that room: 8px on each side, and the line
 /// after it.
 const NARROWEST: usize = 312;
@@ -178,6 +180,8 @@ pub(super) struct TableBuilder {
     table: Table,
     /// How many cells the last row has.
     columns: usize,
+    /// How many columns there is room for the widths of.
+    widest: usize,
     /// The bytes of the rows, as JSON, and the most there may be.
     size: usize,
     max_size: usize,
@@ -204,6 +208,7 @@ impl TableBuilder {
                 ..Table::default()
             },
             columns: 0,
+            widest: COLUMNS,
             size: 0,
             max_size: MAX_ROWS,
         }
@@ -222,7 +227,9 @@ impl TableBuilder {
         let new_rows = (row + 1).saturating_sub(rows.len());
         let first = if new_rows > 0 { 0 } else { self.columns };
         // `"…",` around a row, and a mark before each cell, that of a number longer than the other.
-        let more = new_rows * 3 + (column + 1).saturating_sub(first) + usize::from(number) + json_len(text);
+        let cells = (column + 1).saturating_sub(first) + usize::from(number) + json_len(text);
+        // `4000,` of a column.
+        let more = new_rows * 3 + cells + (column + 1).saturating_sub(self.widest) * 5;
         if self.size + more > self.max_size {
             self.table.cut = true;
             // The row that does not fit, unless it is the only one with a cell.
@@ -232,6 +239,7 @@ impl TableBuilder {
             return false;
         }
         self.size += more;
+        self.widest = self.widest.max(column + 1);
         if new_rows > 0 {
             rows.resize(row + 1, String::new());
             self.columns = 0;
