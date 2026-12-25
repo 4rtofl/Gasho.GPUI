@@ -93,6 +93,17 @@ fn an_avif_that_does_not_say_how_its_colors_were_made_is_drawn_in_them() {
     assert_seen(&image("image/avif", PLAIN_AVIF), (48, 32), [RED, GREEN, BLUE, YELLOW]);
 }
 
+/// One whose colors are made in a way that is not known here (ICtCp) is not drawn in others.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn an_avif_whose_colors_are_not_known_is_said_not_to_be_read() {
+    let mut file = DEEP_AVIF.to_vec();
+    let at = file.windows(4).position(|name| name == b"nclx").expect("its colors");
+    assert_eq!(file[at + 8..at + 10], [0, 9]);
+    file[at + 9] = 14;
+    assert!(said_broken("image/avif", &file));
+}
+
 /// Neither is a broken file: one whose main brand is that of any image in boxes, and one in tiles that is see-through. The
 /// alpha of that is in tiles too, which macOS alone draws.
 #[test]
@@ -154,8 +165,8 @@ fn an_ico_with_no_alpha_is_see_through_where_its_mask_says() {
 fn the_first_page_of_a_tiff_is_drawn_and_its_pages_counted() {
     let first = image("image/tiff", TWO_PAGES_TIFF);
     assert_seen(&first, (24, 16), [RED, GREEN, BLUE, YELLOW]);
-    assert_eq!(pages(&first), Some(2));
-    assert_eq!(pages(&image("image/x-icon", SIZES_ICO)), None);
+    assert_eq!(note(&first).as_deref(), Some("1 / 2 ページ"));
+    assert_eq!(note(&image("image/x-icon", SIZES_ICO)), None);
 }
 
 /// A chain of pages that comes back to one of them ends there, and one of a single page is not said to have pages.
@@ -241,7 +252,9 @@ fn the_smaller_copies_and_the_masks_of_a_tiff_are_not_counted_as_pages() {
 fn a_tiff_larger_than_is_drawn_is_not_an_empty_picture() {
     let file = tiff_of(true, &[&tags_of(20_000, 10, 1)], &[90; 200_000]);
     if cfg!(target_os = "macos") {
-        assert_eq!(seen(&image("image/tiff", &file)).0, (16_384, 8));
+        let image = image("image/tiff", &file);
+        assert_eq!(seen(&image).0, (16_384, 8));
+        assert_eq!(note(&image).as_deref(), Some("縮めて表示（元は 20000 × 10 px）"));
     } else {
         assert!(said_broken("image/tiff", &file));
     }
@@ -267,6 +280,15 @@ fn a_tiff_gpui_would_draw_in_other_colors_is_said_not_to_be_read() {
     };
     assert!(said_broken("image/tiff", &differing(0)));
     assert_eq!(seen(&image("image/tiff", &differing(2))).0, (8, 8));
+    // So of numbers with a point (3); but not where the samples of each kind are together.
+    let mixed = |more: &[(u16, u32)]| {
+        let tags = [tags_of(8, 8, 4), vec![(338, 0)], more.to_vec()].concat();
+        tiff::samples(&tiff_of(true, &[&tags], &[1; 256]))
+            .expect("an image")
+            .mixed
+    };
+    assert!(mixed(&[(317, 3)]));
+    assert!(!mixed(&[(317, 2), (284, 2)]) && !mixed(&[]));
 }
 
 /// A file named as another format than it is of.
@@ -335,7 +357,7 @@ fn an_image_not_read_says_why() {
             let Some(MediaEntry::Unsupported(mime)) = entry else {
                 panic!("asked for")
             };
-            assert!(not_drawn(&mime).is_some_and(|why| why.starts_with("HEIC の画像は")));
+            assert!(not_drawn(&mime).is_some_and(|why| why.contains("HEIC は macOS")));
         }
     }
     assert!(never_drawn("/repo/a.tiff").is_none() && never_drawn("/repo/heic").is_none());

@@ -529,7 +529,7 @@ mod tests {
     /// Canary what is the matter with one it read, or does not read on this OS.
     #[test]
     fn an_attached_image_that_was_read_or_never_is_is_not_said_to_be_gone() {
-        for mime in ["image/tiff", "image/heic"] {
+        for mime in ["image/tiff", "image/heic", "application/octet-stream"] {
             let why = why_not(Some(&MediaEntry::Unsupported(mime.into())));
             assert_eq!(why == UNREADABLE, cfg!(not(feature = "canary")), "{mime}: {why}");
         }

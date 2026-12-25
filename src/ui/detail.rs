@@ -4244,6 +4244,19 @@ mod sent_tests {
         );
     }
 
+    /// A TIFF, which gasho-daemon lists as a file, is one to save where Claude offers it as that; and in Gasho.
+    #[test]
+    fn a_tiff_offered_as_a_file_is_said_not_to_be_saved_offline() {
+        let said = |kind: &str, attach: bool| {
+            let files = serde_json::json!({"files": [{"path": "/a.tiff", "kind": kind}], "attach": attach});
+            lost_offline(&serde_json::from_value(files).expect("files sent"))
+        };
+        assert_eq!(said("file", true), Some(not_readable(false, true)));
+        assert_eq!(said("image", true), None);
+        let shown = cfg!(feature = "canary");
+        assert_eq!(said("file", false), Some(not_readable(shown, !shown)));
+    }
+
     // As gasho-web's `max-h-full max-w-full` with a border of 1px: never enlarged, shrunk to fit with its proportions.
     #[test]
     fn an_image_keeps_its_size_or_fits_its_slot_at_the_left_or_in_the_middle_of_a_cell() {
@@ -4804,6 +4817,13 @@ pub(super) mod layer_tests {
         assert!(cx.debug_bounds("sent-slot").is_none());
         assert!(cx.debug_bounds("file-chip").is_some(), "it is still saved");
         assert!(not_drawn("image/heic").contains("この OS では表示できません"));
+        // So is an AVIF, which gasho-daemon lists as an image.
+        root.update(cx, |root, _| {
+            let avif = MediaEntry::Unsupported("image/avif".into());
+            sending(root, true, &[("/repo/c.avif", "image")], vec![("/repo/c.avif", avif)]);
+        });
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("file-chip").is_some(), "it can be saved");
         assert_eq!(not_drawn("image/jxl"), "この形式は表示できません（image/jxl）");
     }
 
@@ -4818,8 +4838,8 @@ pub(super) mod layer_tests {
         let (Some(MediaEntry::Loaded(pages)), MediaEntry::Loaded(one)) = (entry, picture(4, 3, cx)) else {
             panic!("not read")
         };
-        assert_eq!(page_said(&pages), "1 / 2 ページ。");
-        assert_eq!(page_said(&one), "");
+        assert_eq!(note_said(&pages), "1 / 2 ページ。");
+        assert_eq!(note_said(&one), "");
     }
 
     /// 完了の条件 7 of 4rtofl/Gasho.GPUI#695, on this OS (Linux): a HEIC is not asked for, so that nothing moves as the
