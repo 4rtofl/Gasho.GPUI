@@ -540,6 +540,10 @@ impl Root {
             },
             cx,
         );
+        #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+        if on {
+            self.ask_to_allow_notices(cx);
+        }
     }
 
     fn set_notify(&mut self, change: impl FnOnce(&mut config::Notify), cx: &mut Context<Self>) {
@@ -3886,6 +3890,60 @@ mod screen_tests {
             root.notice_told(Ok(()), cx);
             assert!(!told(root));
         });
+    }
+
+    // What only the web's app does: the page asks the person, who may refuse (`gashoHost.allowNotifications`).
+    #[gpui::test]
+    fn the_page_is_asked_to_allow_the_notifications_as_they_are_turned_on_and_why_not_is_told(
+        app: &mut TestAppContext,
+    ) {
+        let (root, cx) = screen(app, json!({}), machine(&[], &json!([])));
+        let answers = Rc::new(RefCell::new(Vec::new()));
+        root.update(cx, |root, _| {
+            let answers = answers.clone();
+            root.allow_notices = Box::new(move || {
+                let (answer, answered) = async_channel::bounded(1);
+                answers.borrow_mut().push(answer);
+                Box::pin(async move { answered.recv().await.unwrap() })
+            });
+        });
+        show(&root, cx, Category::Notify);
+        let press = |cx: &mut VisualTestContext| {
+            let switch = at(cx, "notify-enabled");
+            cx.simulate_click(switch.center(), gpui::Modifiers::none());
+            redraw(&root, cx);
+            root.read_with(cx, |root, _| root.notify.enabled)
+        };
+        let asked = || answers.borrow().len();
+        let answer = |cx: &mut VisualTestContext, with: Result<(), String>| {
+            answers.borrow().last().unwrap().try_send(with).unwrap();
+            cx.run_until_parked();
+            root.read_with(cx, |root, _| root.settings.notify_failed.clone())
+        };
+        assert_eq!(asked(), 0);
+
+        assert!(press(cx));
+        assert_eq!(asked(), 1);
+        assert_eq!(
+            answer(cx, Err("許されていません".into())).as_deref(),
+            Some("この端末に通知を出せませんでした：許されていません")
+        );
+        at(cx, "notify-problem");
+        assert!(!press(cx));
+        assert_eq!(asked(), 1, "not as they are turned off");
+
+        assert!(press(cx));
+        assert_eq!(asked(), 2);
+        assert_eq!(answer(cx, Ok(())), None);
+
+        // Not turned on while the app registers or signs out: nothing to ask for.
+        assert!(!press(cx));
+        root.update(cx, |root, cx| {
+            root.task = Some(gpui::Task::ready(()));
+            root.switch_notify(true, cx);
+            assert!(!root.notify.enabled);
+        });
+        assert_eq!(asked(), 2);
     }
 
     /// The control the keys are at, by its id among the screen's.
