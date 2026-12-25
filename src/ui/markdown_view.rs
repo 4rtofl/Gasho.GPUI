@@ -1646,6 +1646,7 @@ mod tests {
                 owner: "4rtofl".into(),
                 name: "Gasho.Epic".into(),
             }),
+            repos: vec![],
         };
         let card = |text: &str| match markdown::card::parse(text).as_slice() {
             [Block::Paragraph(spans)] => spans.clone(),
@@ -1718,6 +1719,56 @@ mod tests {
         );
     }
 
+    // 4rtofl/Gasho.GPUI#905: a repository's name before a number is read also where it is bold, inline code or a link's
+    // text, which are drawn as pieces of their own; the numbers in inline code stay as written.
+    #[test]
+    fn a_repository_s_name_in_a_piece_of_its_own_names_the_number_after_it() {
+        let repo = |name: &str| Home {
+            owner: "4rtofl".into(),
+            name: name.into(),
+        };
+        let reading = Reading {
+            home: Some(repo("Gasho.Epic")),
+            repos: vec![repo("Gasho.Hub")],
+        };
+        let peeks = |text: &str| -> Vec<(String, Option<String>)> {
+            links_of(&inlines_with(&spans_of(text), Look::Text, Some(&reading)))
+                .into_iter()
+                .map(|(written, _, peek)| (written, peek))
+                .collect()
+        };
+        let link = |written: &str, named: &str| (written.to_owned(), Some(named.to_owned()));
+        for text in [
+            "**Hub** の #73",
+            "`Hub` の #73",
+            "*Gasho.Hub* の **#73**",
+            "**Hub の PR** #73",
+            "**Hub**#73",
+        ] {
+            assert_eq!(peeks(text), [link("#73", "4rtofl/Gasho.Hub#73")], "{text}");
+        }
+        assert_eq!(
+            peeks("**Hub** の **#73**・**#74** と #75"),
+            [
+                link("#73", "4rtofl/Gasho.Hub#73"),
+                link("#74", "4rtofl/Gasho.Hub#74"),
+                link("#75", "4rtofl/Gasho.Epic#75"),
+            ]
+        );
+        assert_eq!(
+            peeks("[Hub](https://github.com/4rtofl/Gasho.Hub) の #73"),
+            [("Hub".to_owned(), None), link("#73", "4rtofl/Gasho.Hub#73")]
+        );
+        assert_eq!(
+            peeks("[#1](https://github.com/rust-lang/rust/issues/1)、#2"),
+            [link("#1", "rust-lang/rust#1"), link("#2", "rust-lang/rust#2")]
+        );
+        assert_eq!(peeks("**Bug**#73"), [link("#73", "4rtofl/Gasho.Epic#73")]);
+        assert!(peeks("`Hub の #73`").is_empty());
+        // A line's end ends what a name is of.
+        assert_eq!(peeks("Hub\n#73"), [link("#73", "4rtofl/Gasho.Epic#73")]);
+    }
+
     #[test]
     fn a_text_is_cut_where_its_images_are_pictures_without_the_breaks_before_them() {
         assert_eq!(cut("前\n![図](a.png)\n後"), ["前", "<a.png>", "↵", "後"]);
@@ -1784,7 +1835,7 @@ mod window_tests {
         let (root, cx) = window_for_test(&mut app, |cx| root_for_test("m1", "s1", cx));
         root.update(cx, |root, cx| {
             if let Some(detail) = root.detail_mut() {
-                detail.github = Some(gasho_gpui::github_refs::Home {
+                detail.reading.home = Some(gasho_gpui::github_refs::Home {
                     owner: "4rtofl".into(),
                     name: "Gasho.Epic".into(),
                 });
