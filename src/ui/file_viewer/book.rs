@@ -224,6 +224,12 @@ impl ChapterPane {
     }
 }
 
+/// The part whose text has the key `key`, among those of a chapter whose keys begin with `chapter` ([`BookPane::key`]).
+fn part_of(key: &str, chapter: &str) -> Option<usize> {
+    let part = key.strip_prefix(chapter)?.strip_prefix('-')?;
+    part.split('-').next()?.parse().ok()
+}
+
 /// The room over and under a part, as a conversation's Markdown has it (`markdown_view.rs`).
 fn margins(part: &Part) -> (f32, f32) {
     match part {
@@ -296,9 +302,9 @@ impl BookPane {
 
     /// The parts of the chapter that what is picked goes by.
     fn held_parts(&self) -> BTreeSet<usize> {
-        let before = format!("{}-", self.key());
+        let chapter = self.key();
         (self.picks.held().iter())
-            .filter_map(|key| key.strip_prefix(&before)?.split('-').next()?.parse().ok())
+            .filter_map(|key| part_of(key, &chapter))
             .collect()
     }
 
@@ -478,9 +484,14 @@ impl BookPane {
         )
         .keeps(kept);
         let copy = copying.then(|| {
-            let picks = self.picks.clone();
+            let (picks, key) = (self.picks.clone(), self.key());
+            let lines: BTreeSet<usize> = (chapter.chapter.parts.iter().enumerate())
+                .filter(|(_, part)| matches!(part, Part::Rest(Block::Paragraph(_))))
+                .map(|(i, _)| i)
+                .collect();
             let copy = move |_, _: &mut Window, cx: &mut App| {
-                if let Some(text) = picks.text() {
+                let is_line = |piece: &str| part_of(piece, &key).is_some_and(|part| lines.contains(&part));
+                if let Some(text) = picks.text_with_lines(is_line) {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                 }
             };
@@ -720,10 +731,13 @@ impl Root {
         let above = match (parts.get(item), before) {
             // As far as an item is from the one before it, or a line from a line.
             (Some(Part::Rest(Block::List(_))), _) => 4.,
-            (Some(Part::Rest(Block::Paragraph(_))), _) => 0.,
+            (Some(Part::Rest(Block::Paragraph(_) | Block::Quote(_))), _) => 0.,
             (_, Some(before)) => margins(before).1.max(above),
             (_, None) => 24.,
         };
+        // The line beside a quotation goes on between its parts.
+        let between = matches!(parts.get(item), Some(Part::Rest(Block::Quote(_))))
+            .then(|| div().h(px(8.)).border_l_2().border_color(border()));
         let last = item + 1 == parts.len() + usize::from(chapter.note.is_some());
         let selector = format!("file-viewer-book-part {at} {item}");
         // The room is the parts', so that it scrolls with them.
@@ -739,6 +753,7 @@ impl Root {
                         .w_full()
                         .max_w(px(TEXT_WIDTH))
                         .mx_auto()
+                        .children(between)
                         .child(drawn),
                 )
                 .into_any_element(),

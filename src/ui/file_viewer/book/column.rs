@@ -286,10 +286,22 @@ impl Heights {
             (count - 1, high - measured(self, count - 1))
         } else {
             let (part, top) = self.under(scrolled);
-            let told = self.of[part];
-            let height = measured(self, part);
-            // What is under it is where it was.
-            (part, if top < 0. { top + told - height } else { top })
+            let start = self.shown.start;
+            let start_top = if part < start {
+                top + self.sum(part..start) as f32
+            } else {
+                high
+            };
+            if start_top < high {
+                // What was in view still is, further down: it stays there, however high those that come in above it are.
+                measured(self, start);
+                (start, start_top)
+            } else {
+                let told = self.of[part];
+                let height = measured(self, part);
+                // What is under it is where it was.
+                (part, if top < 0. { top + told - height } else { top })
+            }
         };
         let mut end = first + 1;
         let mut bottom = top + self.of[first];

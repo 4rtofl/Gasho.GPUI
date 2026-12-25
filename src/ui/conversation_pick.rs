@@ -788,6 +788,12 @@ impl TextPicks {
 
     /// The text picked, as Chromium copies it.
     pub(super) fn text(&self) -> Option<String> {
+        self.text_with_lines(|_| false)
+    }
+
+    /// [`Self::text`] of what has long paragraphs drawn in parts: a piece is the next line of the one before it where
+    /// `is_line` says so of its key.
+    pub(super) fn text_with_lines(&self, is_line: impl Fn(&str) -> bool) -> Option<String> {
         let state = self.state.borrow();
         let range @ ((first, _), (last, _)) = state.range()?;
         let mut writer = Writer::default();
@@ -801,7 +807,9 @@ impl TextPicks {
         }
         for i in first..=last {
             let piece = &state.drawn[i];
-            if i > first {
+            if i > first && is_line(&piece.key) {
+                writer.write("\n");
+            } else if i > first {
                 writer.between(&state.drawn[i - 1].path, &piece.path, i < last || !ends_outside);
             }
             let (from, to, _) = state.in_piece(range, i);
