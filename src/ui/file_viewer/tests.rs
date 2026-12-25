@@ -1969,12 +1969,14 @@ mod window {
         assert!(!drawn(cx, "json-found 3 / 90"));
         assert!(drawn(cx, "json-tree"), "the panel stays open");
 
-        // A line has no way to it to be copied, which the value inside one has.
+        // A line has no way to it to be copied, which the value inside one has: gone as the file is read again, that
+        // leaves the keys to its line.
         read_in_panel(&root, cx, "a.jsonl", "{\"a\":1}\n{\"a\":2}\n");
         click(&root, cx, "json-row 1: = {1}");
         click(&root, cx, "json-row 1:a = 1");
         tab_to(&root, cx, "files:json-copy-path");
-        click(&root, cx, "json-row 2: = {1}");
+        read_in_panel(&root, cx, "a.jsonl", "{\"b\":1}\n{\"a\":2}\n");
+        assert!(drawn(cx, "json-row 1:b = 1"));
         settle(&root, cx);
         assert_eq!(at(&root, cx), "files:json-row");
     }
@@ -2085,7 +2087,10 @@ mod window {
         assert_eq!(at, panel, "the tree alone, to its end");
         assert!(last < row - 100.);
         wheel(cx, -100.);
-        assert!(tops(cx)[0] < panel, "from its end on, the panel");
+        let [at, last] = tops(cx);
+        assert!(at < panel, "from its end on, the panel");
+        wheel(cx, 100.);
+        assert_eq!(tops(cx), [at, last + 100.], "the tree alone, from its end up too");
     }
 
     #[test]
