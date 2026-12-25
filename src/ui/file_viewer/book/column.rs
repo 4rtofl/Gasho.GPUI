@@ -17,11 +17,12 @@ use std::rc::Rc;
 use gasho_gpui::markdown::{Block, Inline};
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels,
-    ScrollHandle, Style, Window, point, px, relative, size,
+    ScrollHandle, SharedString, Style, Window, point, px, relative, size,
 };
 
 use super::super::super::fonts::is_cjk;
 use super::super::super::scrollbar::THICKNESS;
+use super::super::super::tab_stops::{Stop, reveal};
 use super::{SIDE, TEXT_WIDTH, picture_width};
 
 /// The size of the text at a scale of 1, and how high a line is to it, as `markdown_view.rs` has them.
@@ -30,6 +31,9 @@ const LINE: f32 = 1.625;
 /// So many times as far as the view is high from the top, the parts above it are laid out too ([`Heights::laid`]): more
 /// than a page of the bar goes.
 const NEAR: f64 = 2.;
+/// How many frames bring the control Tab came to into view at most: the parts between turn out higher or lower than told
+/// as they come into view with it, and move it.
+const REVEALS: u8 = 10;
 
 #[cfg(all(test, target_os = "linux"))]
 thread_local! {
@@ -76,6 +80,10 @@ impl Extent {
         let (mut lines, mut ems, mut room) = (0., 0., 8.);
         measure(block, &mut lines, &mut ems, &mut room);
         Self::Text { lines, ems, room }
+    }
+
+    pub(super) fn has_text(&self) -> bool {
+        matches!(self, Self::Text { lines, .. } if *lines > 0.)
     }
 
     fn height(&self, fit: &Fit) -> f32 {
@@ -173,6 +181,9 @@ pub(super) struct Heights {
     shown: Range<usize>,
     /// How far down the box was scrolled then.
     scrolled: f64,
+    /// The control that had the focus then, and for how many frames more it is brought into view.
+    focused: Option<SharedString>,
+    reveals: u8,
 }
 
 /// The parts in view.
@@ -200,6 +211,8 @@ impl Heights {
             at: (0, 0.),
             shown: 0..0,
             scrolled: 0.,
+            focused: None,
+            reveals: 0,
         }
     }
 
@@ -392,7 +405,25 @@ impl Heights {
     }
 }
 
-type MakePart = dyn Fn(usize, &mut Window, &mut App) -> AnyElement;
+/// A part to be made.
+#[derive(Clone, Copy)]
+pub(super) struct Wanted {
+    pub(super) part: usize,
+    /// It is out of view, and made for Tab to come to it alone: the text around it is not what is above and under it.
+    pub(super) apart: bool,
+}
+
+/// A control in a part, which has the focus.
+pub(super) struct Focused {
+    pub(super) part: usize,
+    pub(super) id: SharedString,
+    pub(super) stop: Stop,
+    /// Whether a key brought the focus to it.
+    pub(super) by_key: bool,
+}
+
+type MakePart = dyn Fn(Wanted, &mut Window, &mut App) -> AnyElement;
+type FindFocused = dyn Fn(&Window, &App) -> Option<Focused>;
 
 /// The parts of `heights`, each made by `part`, in the box `scroll` scrolls. Their text is `scale` times as large as a
 /// conversation's.
@@ -400,13 +431,15 @@ pub(super) fn column(
     heights: Rc<RefCell<Heights>>,
     scroll: &ScrollHandle,
     scale: f32,
-    part: impl Fn(usize, &mut Window, &mut App) -> AnyElement + 'static,
+    part: impl Fn(Wanted, &mut Window, &mut App) -> AnyElement + 'static,
 ) -> Column {
     Column {
         heights,
         scroll: scroll.clone(),
         scale,
         kept: BTreeSet::new(),
+        controls: [].into(),
+        focused: None,
         part: Box::new(part),
     }
 }
@@ -416,13 +449,35 @@ pub(super) struct Column {
     scroll: ScrollHandle,
     scale: f32,
     kept: BTreeSet<usize>,
+    /// The parts with controls Tab comes to, in their order.
+    controls: Rc<[usize]>,
+    focused: Option<Box<FindFocused>>,
     part: Box<MakePart>,
 }
 
-/// The parts made, and which of them are in view.
+/// The parts made, which of them are in view, and which are drawn besides, for Tab to come to them.
 pub(super) struct Made {
     parts: BTreeMap<usize, AnyElement>,
     shown: Range<usize>,
+    reached: BTreeSet<usize>,
+}
+
+/// The parts of `controls`, which are in order, that Tab comes to from the part `focused`, that part among them, and from
+/// what is around the parts: as `lazy_rows.rs` has them of rows.
+fn reached(controls: &[usize], focused: Option<usize>) -> BTreeSet<usize> {
+    let around = focused.into_iter().flat_map(|part| {
+        let at = controls.partition_point(|control| *control < part);
+        let after = at + usize::from(controls.get(at) == Some(&part));
+        let before = at.checked_sub(1).and_then(|before| controls.get(before));
+        [Some(&part), before, controls.get(after)]
+            .into_iter()
+            .flatten()
+            .copied()
+            .collect::<Vec<_>>()
+    });
+    (controls.first().into_iter().chain(controls.last()).copied())
+        .chain(around)
+        .collect()
 }
 
 impl Column {
@@ -431,6 +486,39 @@ impl Column {
     pub(super) fn keeps(mut self, parts: BTreeSet<usize>) -> Self {
         self.kept = parts;
         self
+    }
+
+    /// Tab goes through the controls in the parts `controls`, `focused` giving the one with the focus: those it goes on
+    /// to are drawn out of view too, and the one a key brings the focus to comes into view.
+    pub(super) fn focused_from(
+        mut self,
+        controls: Rc<[usize]>,
+        focused: impl Fn(&Window, &App) -> Option<Focused> + 'static,
+    ) -> Self {
+        self.controls = controls;
+        self.focused = Some(Box::new(focused));
+        self
+    }
+
+    /// Brings `focused` into view once a key gave it the focus, however the parts around it turn out. Whether it moved.
+    fn reveal(&self, focused: Option<&Focused>, heights: &mut Heights) -> bool {
+        let id = focused.map(|focused| &focused.id);
+        if heights.focused.as_ref() != id {
+            heights.focused = id.cloned();
+            heights.reveals = if focused.is_some_and(|focused| focused.by_key) {
+                REVEALS
+            } else {
+                0
+            };
+        }
+        let Some(focused) = focused.filter(|_| heights.reveals > 0) else {
+            return false;
+        };
+        let before = self.scroll.offset().y;
+        reveal(focused.stop.bounds(), [&self.scroll]);
+        let moved = (self.scroll.offset().y - before).abs() > px(0.5);
+        heights.reveals = if moved { heights.reveals - 1 } else { 0 };
+        moved
     }
 
     fn fit(&self, width: Pixels, window: &Window) -> Fit {
@@ -496,9 +584,21 @@ impl Element for Column {
         let (view, offset) = (self.scroll.bounds(), self.scroll.offset());
         let fit = self.fit(bounds.size.width, window);
         let space = size(AvailableSpace::Definite(bounds.size.width), AvailableSpace::MinContent);
+        let focused = self.focused.as_ref().and_then(|focused| focused(window, cx));
+        let reached = reached(&self.controls, focused.as_ref().map(|focused| focused.part));
+        // Of `reached`, those that nothing else has made.
+        let apart = RefCell::new(BTreeSet::new());
         let kept = |shown: &Range<usize>| {
-            let next = Some(shown.end).filter(|next| !self.kept.is_empty() && !self.kept.contains(next));
-            self.kept.iter().copied().chain(next)
+            let mut kept = self.kept.clone();
+            if !kept.is_empty() {
+                kept.insert(shown.end);
+            }
+            let alone = reached
+                .iter()
+                .filter(|part| !shown.contains(*part) && !kept.contains(*part));
+            apart.borrow_mut().extend(alone);
+            kept.extend(&reached);
+            kept
         };
         let mut parts = BTreeMap::new();
         let mut heights = self.heights.borrow_mut();
@@ -506,7 +606,8 @@ impl Element for Column {
         let placed = heights.place(fit, scrolled, view.size.height.into(), kept, |part| {
             #[cfg(all(test, target_os = "linux"))]
             MADE.set(MADE.get() + 1);
-            let mut element = (self.part)(part, window, cx);
+            let apart = apart.borrow().contains(&part);
+            let mut element = (self.part)(Wanted { part, apart }, window, cx);
             let height = element.layout_as_root(space, window, cx).height;
             parts.insert(part, element);
             height.into()
@@ -525,13 +626,19 @@ impl Element for Column {
         if moved {
             (self.scroll).set_offset(point(offset.x, px(-placed.scrolled as f32)));
         }
-        if moved || placed.again || (heights.total(&fit) - f64::from(f32::from(bounds.size.height))).abs() > 1. {
+        let revealed = self.reveal(focused.as_ref(), &mut heights);
+        if moved
+            || revealed
+            || placed.again
+            || (heights.total(&fit) - f64::from(f32::from(bounds.size.height))).abs() > 1.
+        {
             // Laid out again, as high as the parts turned out.
             window.request_animation_frame();
         }
         Made {
             parts,
             shown: placed.shown,
+            reached,
         }
     }
 
@@ -546,7 +653,7 @@ impl Element for Column {
         cx: &mut App,
     ) {
         for (part, element) in &mut made.parts {
-            if made.shown.contains(part) {
+            if made.shown.contains(part) || made.reached.contains(part) {
                 element.paint(window, cx);
             }
         }
@@ -588,6 +695,18 @@ mod tests {
         let placed = heights.place(fit(500.), scrolled, HIGH, none, |_| high);
         assert!(placed.shown.contains(&part), "{part} in {placed:?}");
         (heights.place_of(part, &placed), placed.scrolled)
+    }
+
+    #[test]
+    fn the_controls_tab_goes_on_to_are_reached_out_of_view_too() {
+        let reached = |focused| reached(&[3, 10, 20, 90], focused).into_iter().collect::<Vec<_>>();
+        // None has the focus: the first and the last, which Tab comes to from around the parts.
+        assert_eq!(reached(None), [3, 90]);
+        // The one that has it, with those on either side of it.
+        assert_eq!(reached(Some(10)), [3, 10, 20, 90]);
+        assert_eq!(reached(Some(3)), [3, 10, 90]);
+        assert_eq!(reached(Some(90)), [3, 20, 90]);
+        assert!(super::reached(&[], None).is_empty());
     }
 
     #[test]

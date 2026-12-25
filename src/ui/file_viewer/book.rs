@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use gasho_gpui::config::CHAT_TEXT_MIN;
 use gasho_gpui::file_text::decode_base64;
-use gasho_gpui::markdown::Block;
+use gasho_gpui::markdown::{Block, Inline};
 use gpui::{
     AnyElement, App, ClipboardItem, Context, Entity, FocusHandle, FontWeight, ImageFormat, Keystroke, MouseButton,
     MouseDownEvent, Pixels, RenderImage, ScrollHandle, SharedString, SvgRenderer, Task, Window, canvas, div, img,
@@ -27,8 +27,9 @@ use gpui::{
 
 use super::super::anim::HoverColorsExt;
 use super::super::conversation_pick::TextPicks;
-use super::super::detail::{chat_scale, markdown_body};
+use super::super::detail::{chat_scale, scaled_markdown_body_on_viewer};
 use super::super::dock_panel::panel_button;
+use super::super::focus_ring::focus_visible;
 use super::super::lazy_rows::lazy_rows;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::tab_stops::act;
@@ -42,7 +43,7 @@ use super::text::scroll_by;
 use super::{FileViewer, NOT_SHOWN, Stage, WIDE};
 #[cfg(all(test, target_os = "linux"))]
 pub(super) use column::MADE;
-use column::{Extent, Heights, column};
+use column::{Extent, Focused, Heights, Wanted, column};
 
 const EMPTY: &str = "この章には、表示できる本文がありません。";
 /// The widest the text is, so that its lines can be read.
@@ -61,6 +62,8 @@ const ENTRY: f32 = 32.;
 const MAX_DEPTH: usize = 5;
 /// What the id of an entry's stop begins with, before its number.
 const ENTRY_STOP: &str = "book-entry-";
+/// What the ids of the text of a chapter begin with, those of its links and its code among them.
+const TEXT: &str = "file-viewer-book-";
 
 pub(super) struct BookPane {
     format: &'static Format,
@@ -83,6 +86,8 @@ pub(super) struct BookPane {
     picks: TextPicks,
     /// It is copied as the chapter is drawn next: with all of its parts laid out, which are not otherwise.
     copying: Cell<bool>,
+    /// All of the chapter's text is picked as it is drawn next, with the first and the last of it laid out.
+    picking_all: Cell<bool>,
     /// Takes the keys once the text is pressed.
     focus: FocusHandle,
 }
@@ -140,11 +145,12 @@ struct Picture {
 /// where the app is at hand to free what the windows keep of them.
 struct Pictures(Vec<Option<Picture>>);
 
-/// A chapter with its pictures decoded, and how much there is of each of its parts.
+/// A chapter with its pictures decoded, how much there is of each of its parts, and which have controls.
 struct Decoded {
     chapter: Chapter,
     pictures: Pictures,
     extents: Vec<Extent>,
+    controls: Vec<usize>,
 }
 
 impl Decoded {
@@ -178,12 +184,40 @@ impl Decoded {
             })
             .chain(chapter.note.is_some().then_some(line))
             .collect();
+        let controls = (chapter.parts.iter().enumerate())
+            .filter(|(_, part)| matches!(part, Part::Text(block) | Part::Rest(block) if has_controls(block)))
+            .map(|(i, _)| i)
+            .collect();
         Self {
             chapter,
             pictures: Pictures(pictures),
             extents,
+            controls,
         }
     }
+}
+
+/// Whether Tab comes to something in `block`: a link, or a code, which has a button.
+fn has_controls(block: &Block) -> bool {
+    match block {
+        Block::Paragraph(spans) | Block::Heading { spans, .. } => has_link(spans),
+        Block::CodeBlock { .. } => true,
+        Block::List(list) => list.items.iter().flat_map(|item| &item.blocks).any(has_controls),
+        Block::Quote(blocks) => blocks.iter().any(has_controls),
+        Block::Table(table) => std::iter::once(&table.head)
+            .chain(&table.rows)
+            .flatten()
+            .any(|cell| has_link(cell)),
+        Block::Rule | Block::Html(_) => false,
+    }
+}
+
+fn has_link(spans: &[Inline]) -> bool {
+    spans.iter().any(|span| match span {
+        Inline::Link { .. } => true,
+        Inline::Strong(spans) | Inline::Emphasis(spans) | Inline::Strike(spans) => has_link(spans),
+        Inline::Text(_) | Inline::Code(_) | Inline::Break | Inline::Image { .. } => false,
+    })
 }
 
 /// A chapter that was read.
@@ -192,6 +226,8 @@ struct ChapterPane {
     pictures: Entity<Pictures>,
     /// How high its parts are, and its note after them.
     heights: Rc<RefCell<Heights>>,
+    /// Which parts have controls Tab comes to, in their order.
+    controls: Rc<[usize]>,
     scroll: ScrollHandle,
 }
 
@@ -210,6 +246,7 @@ impl ChapterPane {
             chapter: read.chapter,
             pictures,
             heights: Rc::new(RefCell::new(Heights::new(read.extents))),
+            controls: read.controls.into(),
             scroll: ScrollHandle::new(),
         }
     }
@@ -222,6 +259,16 @@ impl ChapterPane {
             (place.map(|(_, part)| *part)).or_else(|| self.chapter.note.as_ref().map(|_| parts.len()))
         });
         self.heights.borrow_mut().go_to(part.unwrap_or(0));
+    }
+
+    /// The first and the last part with a text.
+    fn ends(&self) -> Option<(usize, usize)> {
+        let is_text = |part: &Part| match part {
+            Part::Text(block) | Part::Rest(block) => Extent::of(block).has_text(),
+            Part::Picture { .. } => false,
+        };
+        let parts = &self.chapter.parts;
+        Some((parts.iter().position(is_text)?, parts.iter().rposition(is_text)?))
     }
 }
 
@@ -273,6 +320,7 @@ impl BookPane {
             toc_open: false,
             picks: TextPicks::default(),
             copying: Cell::new(false),
+            picking_all: Cell::new(false),
             focus: cx.focus_handle(),
         }
     }
@@ -311,7 +359,7 @@ impl BookPane {
 
     /// What the keys of the chapter's text begin with, before the number of the part.
     fn key(&self) -> String {
-        format!("file-viewer-book-{}", self.at)
+        format!("{TEXT}{}", self.at)
     }
 
     /// `wide`: there is room for the table of contents beside the chapter.
@@ -365,6 +413,7 @@ impl BookPane {
         };
         // Nor later, when what is picked was not drawn.
         self.copying.set(false);
+        self.picking_all.set(false);
         div()
             .flex_1()
             .min_h_0()
@@ -467,22 +516,39 @@ impl BookPane {
     }
 
     fn render_text(&self, chapter: &ChapterPane, cx: &Context<Root>) -> AnyElement {
-        let make = cx.processor(|root: &mut Root, part: usize, window, cx| {
-            root.viewed_chapter_part(part, window.viewport_size().height, cx)
+        let make = cx.processor(|root: &mut Root, wanted: Wanted, window, cx| {
+            root.viewed_chapter_part(wanted, window.viewport_size().height, cx)
                 .unwrap_or_else(|| div().into_any_element())
         });
-        let copying = self.copying.take();
+        let (copying, picking_all) = (self.copying.take(), self.picking_all.take());
         let mut kept = self.held_parts();
+        if picking_all && let Some((first, last)) = chapter.ends() {
+            kept.extend([first, last]);
+        }
         if copying && let (Some(first), Some(last)) = (kept.first().copied(), kept.last().copied()) {
             kept.extend(first..last);
         }
+        let (view, key) = (cx.entity(), self.key());
+        let focused = move |window: &Window, cx: &App| {
+            let stops = &view.read(cx).shown_book()?.0.viewer_stops;
+            let id = stops.focused_id(window)?;
+            let part = part_of(id.strip_prefix("copy-").unwrap_or(&id), &key)?;
+            let stop = stops.focused_stop(window)?;
+            let by_key = focus_visible(&stop.focus, window, cx);
+            Some(Focused { part, id, stop, by_key })
+        };
         let parts = column(
             chapter.heights.clone(),
             &chapter.scroll,
             chat_scale(self.text_size),
             make,
         )
-        .keeps(kept);
+        .keeps(kept)
+        .focused_from(chapter.controls.clone(), focused);
+        let pick_all = picking_all.then(|| {
+            let picks = self.picks.clone();
+            canvas(move |_, _, _| picks.all(), |_, (), _, _| {}).absolute()
+        });
         let copy = copying.then(|| {
             let (picks, key) = (self.picks.clone(), self.key());
             let lines: BTreeSet<usize> = (chapter.chapter.parts.iter().enumerate())
@@ -534,6 +600,7 @@ impl BookPane {
                     .handle(&chapter.scroll),
             )
             .child(self.picks.over(chapter.scroll.clone()))
+            .children(pick_all)
             .children(copy)
             .into_any_element()
     }
@@ -694,21 +761,31 @@ impl Root {
         }
     }
 
-    /// The part `item` of the chapter shown, or what is said under them, in a window `window` high.
-    fn viewed_chapter_part(&self, item: usize, window: Pixels, cx: &Context<Self>) -> Option<AnyElement> {
+    /// The part `wanted` of the chapter shown, or what is said under them, in a window `window` high.
+    fn viewed_chapter_part(&self, wanted: Wanted, window: Pixels, cx: &Context<Self>) -> Option<AnyElement> {
+        let Wanted { part: item, apart } = wanted;
         let (detail, pane) = self.shown_book()?;
-        let Shown::Read(ChapterPane { chapter, pictures, .. }) = &pane.chapter else {
+        let Shown::Read(ChapterPane {
+            chapter,
+            pictures,
+            scroll,
+            ..
+        }) = &pane.chapter
+        else {
             return None;
         };
         let (parts, at) = (&chapter.parts, pane.at);
         let scale = chat_scale(pane.text_size);
+        let nowhere = TextPicks::default();
         let drawn = match parts.get(item) {
-            Some(Part::Text(block) | Part::Rest(block)) => markdown_body(
+            Some(Part::Text(block) | Part::Rest(block)) => scaled_markdown_body_on_viewer(
                 &format!("{}-{item}", pane.key()),
                 std::slice::from_ref(block),
                 detail,
                 scale,
-                &pane.picks,
+                // Nothing is picked up to a part that is not the next one.
+                if apart { &nowhere } else { &pane.picks },
+                scroll,
                 cx,
             ),
             Some(Part::Picture { alt, image }) => {
@@ -817,8 +894,9 @@ impl Root {
         cx.notify();
     }
 
-    /// The keys that scroll a page in a browser scroll the chapter, or the contents shown in its place, and Ctrl+C (⌘C)
-    /// copies what is picked of it, whatever of the Viewer has the focus: whether `keystroke` was one of them.
+    /// The keys that scroll a page in a browser scroll the chapter, or the contents shown in its place, Ctrl+A (⌘A) picks
+    /// all of the chapter's text, and Ctrl+C (⌘C) copies what is picked of it, whatever of the Viewer has the focus:
+    /// whether `keystroke` was one of them. Space presses the button it is on, and no link or code.
     pub(in crate::ui) fn viewed_book_key(
         &mut self,
         keystroke: &Keystroke,
@@ -826,14 +904,22 @@ impl Root {
         cx: &mut Context<Self>,
     ) -> bool {
         // The text itself has the keys once it is pressed.
-        let on_button = (self.detail_ref()).is_some_and(|detail| detail.viewer_stops.focused(window));
+        let on_button = (self.detail_ref())
+            .and_then(|detail| detail.viewer_stops.focused_id(window))
+            .is_some_and(|id| !id.starts_with(TEXT));
         let narrow = window.viewport_size().width < px(WIDE);
         let Some(pane) = self.viewed_book() else {
             return false;
         };
         let modifiers = keystroke.modifiers;
-        let taken = if keystroke.key == "c" && modifiers.secondary(cx) && !modifiers.alt && !modifiers.shift {
-            pane.copying.set(true);
+        let command = modifiers.secondary(cx) && !modifiers.alt && !modifiers.shift;
+        let taken = if command && matches!(keystroke.key.as_str(), "a" | "c") {
+            let asked = if keystroke.key == "a" {
+                &pane.picking_all
+            } else {
+                &pane.copying
+            };
+            asked.set(true);
             true
         } else if narrow && pane.toc_open {
             scroll_by(&pane.toc_scroll, keystroke, on_button)

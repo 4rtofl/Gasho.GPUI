@@ -3499,6 +3499,20 @@ pub(super) fn markdown_body_on_viewer(
     markdown_in(key, blocks, detail, 1., picks, Some(within), cx)
 }
 
+/// As [`markdown_body_on_viewer`], its text `scale` times as large.
+#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+pub(super) fn scaled_markdown_body_on_viewer(
+    key: &str,
+    blocks: &[Block],
+    detail: &Detail,
+    scale: f32,
+    picks: &TextPicks,
+    within: &ScrollHandle,
+    cx: &Context<Root>,
+) -> AnyElement {
+    markdown_in(key, blocks, detail, scale, picks, Some(within), cx)
+}
+
 fn markdown_in(
     key: &str,
     blocks: &[Block],
