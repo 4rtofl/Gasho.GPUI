@@ -147,7 +147,8 @@ impl Root {
         {
             return Some(shown.clone());
         }
-        let mut categories = session_list::categories(tree, live.machines.list.worktrees());
+        let ids = session_list::moved(&live.machines.list);
+        let mut categories = session_list::categories(tree, live.machines.list.worktrees(), &ids);
         for moved in &inputs.moves {
             let home = categories
                 .iter_mut()
@@ -161,7 +162,6 @@ impl Root {
         }
         // 「その他」 is there only for what is in it.
         categories.retain(|c| c.id != session_list::OTHER || !c.sessions.is_empty());
-        let ids = session_list::moved(&live.machines.list);
         let mut categories = session_list::arrange(categories, &inputs.prefs, inputs.held.as_deref(), &ids);
         for moved in &inputs.moves {
             if let Some(to) = categories.iter_mut().find(|c| c.id == moved.to) {

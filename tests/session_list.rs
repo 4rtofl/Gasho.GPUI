@@ -126,7 +126,8 @@ fn a_session_stays_in_its_category_under_a_new_id() {
     let mut machines = machines();
     machines[0].sessions[1].session_id = "s9".into();
     machines[0].sessions[1].previous_session_ids = vec!["s0".into(), "s2".into()];
-    let of = |groups| categories(&tree(groups, None), &worktrees(&machines), &moved(&machines));
+    let of =
+        |groups: &[(&str, &str, &[&str])]| categories(&tree(groups, None), &worktrees(&machines), &moved(&machines));
     let got = of(&[("a", "Gasho", &["s1", "s2", "s3"]), ("b", "登録だけ", &["s4", "s9"])]);
     assert_eq!(ids(&got), [("a", vec!["s1", "s9", "s3"]), ("b", vec!["s4"])]);
     assert_eq!(got[0].sessions[1].key, key("m1", "s9"));

@@ -843,7 +843,14 @@ impl Root {
                 let view = view.read(cx);
                 changed |= told::session_key(live, &view.open.view_for) != view.session;
             }
-            if self.pick_part(&instance, cx) || changed || (app && started_again.contains(&of)) {
+            // Its session goes on under the id /clear gave it: it is drawn for that as its place follows, not once more
+            // for the one that is gone.
+            let cleared = self.live_mut().is_some_and(|live| {
+                let view_for = &view.read(cx).open.view_for;
+                origin::view_for_now(live, view_for) != *view_for
+            });
+            let again = self.pick_part(&instance, cx) || changed || (app && started_again.contains(&of));
+            if again && !cleared {
                 self.draw_plugin_view(&instance, cx);
             }
         }
