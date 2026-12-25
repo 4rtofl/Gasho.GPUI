@@ -20,7 +20,9 @@
 #
 # They build with line tables alone for debug info (CARGO_PROFILE_DEV_DEBUG; the test profile inherits dev's), which are
 # quicker to link and smaller to cache, and still give a failed test's backtrace its files and lines
-# (4rtofl/Gasho.GPUI#915). It is set here, not in Cargo.toml, so that a developer's own build stays as it is.
+# (4rtofl/Gasho.GPUI#915). Windows's job links with Rust's own lld too, in place of Visual Studio's link.exe; Linux's Rust
+# links with it already. Both are set here, not in Cargo.toml or .cargo/, so that the release and a developer's own build
+# stay as they are.
 name: CI
 
 on:
@@ -161,6 +163,7 @@ jobs:
     runs-on: windows-latest
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld.exe
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2

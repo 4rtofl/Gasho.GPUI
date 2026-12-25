@@ -118,7 +118,14 @@ egpui 0.3.7 は `std::time::Instant` を使い、wasm32 では動きません。
 
 ## CI のキャッシュ
 
-`ci.yml` の `clippy (linux-x64)`・`test (linux-x64)`・`windows-x64` と、`macos.yml` の `macOS / darwin-arm64` は、`target/` を [Swatinem/rust-cache](https://github.com/Swatinem/rust-cache) でキャッシュします。キャッシュを保存するのは main への push の CI だけで、PR の CI は main のキャッシュを読むだけです。リポジトリのキャッシュの上限は 10 GB で、1 つが 0.5〜1.7 GB あります。
+`ci.yml` の `clippy (linux-x64)`・`test (linux-x64)`・`windows-x64` と、`macos.yml` の `macOS / darwin-arm64` は、`target/` を [Swatinem/rust-cache](https://github.com/Swatinem/rust-cache) でキャッシュします。キャッシュを保存するのは main への push の CI だけで、PR の CI は main のキャッシュを読むだけです。リポジトリのキャッシュの上限は 10 GB で、1 つが 0.4〜1.7 GB あります。
+
+`ci.yml` の `clippy (linux-x64)`・`test (linux-x64)`・`windows-x64` は、ビルドを短くしてキャッシュを小さくするために、次の設定を job の `env` に置きます（[4rtofl/Gasho.Epic#1792](https://github.com/4rtofl/Gasho.Epic/issues/1792)。試験は `scripts/ci-workflow.test.ts`）。リリースのビルドと手元のビルドを変えないよう、`Cargo.toml` や `.cargo/` には書きません。
+
+- `CARGO_PROFILE_DEV_DEBUG: line-tables-only`：dev と、それを引き継ぐ test の profile のデバッグ情報を、ファイルと行番号だけにします。落ちた試験のバックトレースには、今までどおり行番号が出ます
+- `CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld.exe`：`windows-x64` だけ、Visual Studio の `link.exe` の代わりに、Rust に付いてくる lld でリンクします。Linux の Rust は、もともと lld でリンクします。リリースの Windows のビルドは、今までどおり `link.exe` です
+
+rust-cache のキーには、`CARGO`・`RUST` などで始まる環境変数の値が入ります。これらの設定を変えた PR の CI は、main のキャッシュを読めず、すべて組み直すので長くかかります。マージのあと、main への push の CI が保存すると、元に戻ります。前と後の時間を比べるときは、キャッシュの一致した実行（ログの `full match: true`）どうしを比べます。
 
 main への push の CI では、`ci.yml` でも `macos.yml` でも、これらの job のあとに `cache-cleanup` が動き、main のキャッシュのうち、job ごとに最新の 1 つだけを残して、古いものを消します（`scripts/cache-cleanup.ts`。試験は `scripts/cache-cleanup.test.ts`）。job は、rust-cache のキーから末尾の 2 つのハッシュを除いた前置き（`v0-rust-test-linux-Linux-x64` など）で見分けます。main 以外の ref のキャッシュと、rust-cache 以外のキャッシュ（`setup-node` のものなど）は消しません。キャッシュを消せる権限（`actions: write`）は、`cache-cleanup` の job にだけ付けます。PR の CI では `cache-cleanup` は skipped になり、何も消しません。
 
