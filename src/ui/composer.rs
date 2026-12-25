@@ -2552,7 +2552,13 @@ impl Buttons {
                 catalog,
             )));
         }
-        Self::Chat(with_cvp(pickers::pickers(machine, session, &detail.picks, catalog)))
+        Self::Chat(with_cvp(pickers::pickers(
+            machine,
+            session,
+            &detail.picks,
+            now_ms(),
+            catalog,
+        )))
     }
 
     /// The buttons drawn, if any.

@@ -184,7 +184,7 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
             value: format!("会話の文字 {size}px"),
             default: false,
             scope: Some(THIS_DEVICE),
-            words: String::new(),
+            words: super::super::trial::THEME_WORDS.to_owned(),
         },
         Row {
             id: Category::Notify,
@@ -1010,6 +1010,31 @@ mod tests {
         });
     }
 
+    // Gasho Canary has 「テーマ」 in 「表示」 (theme-setting), and Gasho has not.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_themes_are_found_in_display() {
+        use super::super::super::{Screen, tests::root_for_test};
+
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, _| {
+                let Screen::Connected(live) = &root.screen else {
+                    panic!("expected connected screen");
+                };
+                let rows = categories(live, root.chat_text_size, &root.notify, root.ctrl_enter_send);
+                for query in ["テーマ", "配色", "ayu"] {
+                    assert_eq!(
+                        ids(&search(&rows, query)).contains(&Category::Display),
+                        cfg!(feature = "canary"),
+                        "{query}"
+                    );
+                }
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
     /// Draws every category of the settings on a wide and a narrow window, and checks that what is in each card
     /// takes the card's width and stays in it (4rtofl/Gasho.GPUI#227).
     #[cfg(target_os = "linux")]
@@ -1063,7 +1088,15 @@ mod tests {
         let key = |section: Section| (section as usize).to_string();
         // The cards of each category, by what names them: a section's number, or the card's own name.
         let shown: [(Category, Vec<String>); 8] = [
-            (Category::Display, vec![key(Section::Text)]),
+            (
+                Category::Display,
+                // 「テーマ」 is Gasho Canary's alone (theme-setting).
+                if cfg!(feature = "canary") {
+                    vec!["theme".into(), key(Section::Text)]
+                } else {
+                    vec![key(Section::Text)]
+                },
+            ),
             (Category::Notify, vec![key(Section::Notify), key(Section::Home)]),
             (
                 Category::Claude,
