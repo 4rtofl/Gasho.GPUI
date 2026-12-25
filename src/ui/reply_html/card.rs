@@ -17,7 +17,7 @@ use gpui::{
 
 use super::super::anim::{self, HoverColors, HoverColorsExt, Hovered, Slots, mix_oklab};
 use super::super::conversation_pick::Path;
-use super::super::detail::{Detail, place};
+use super::super::detail::place;
 use super::super::focus_ring::FocusRingExt;
 use super::super::fonts::mono_text;
 use super::super::icons::icon;
@@ -28,7 +28,7 @@ use super::super::scrollbar::ScrollbarsExt;
 use super::super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stop};
 use super::super::theme::*;
 use super::super::touch::{ScrollsAcross as _, ScrollsDown as _};
-use super::super::{Root, tooltip};
+use super::super::{Detail, Root, tooltip};
 use super::cards::{Card, Key, Laid, Text, View};
 use super::page::{act_on, keys};
 

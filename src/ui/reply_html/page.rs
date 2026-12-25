@@ -13,7 +13,7 @@ use gpui::{
     AnyElement, AnyView, App, Bounds, ContentMask, Context, Corners, CursorStyle, DispatchPhase, ElementInputHandler,
     Entity, FocusHandle, HitboxBehavior, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, Pixels, Point, RenderImage, ScrollEvent, Window, canvas, div, linear_color_stop, linear_gradient,
-    point, prelude::*, px, size,
+    prelude::*, px, size,
 };
 use std::sync::Arc;
 
