@@ -1303,7 +1303,7 @@ mod tests {
                 live.machines.plugins[0].daemon.clear();
                 assert_eq!(
                     problem(live).as_deref(),
-                    Some("Working server で Just Chat の daemon の部分が動いていません。")
+                    Some("Working server で Just Chat が動いていません。")
                 );
                 live.machines.list[0].profiles.clear();
                 assert_eq!(
@@ -1777,6 +1777,39 @@ mod tests {
         // In the middle, as `items-center` and `justify-center` put them.
         let middle = |b: gpui::Bounds<gpui::Pixels>| f32::from(b.left() + b.right()) / 2.;
         assert!((middle(icon) - (middle(claude) + middle(antigravity)) / 2.).abs() < 1.);
+    }
+
+    // 4rtofl/Gasho.Epic#1753: a band says it, with where to go next.
+    #[cfg(target_os = "linux")]
+    #[gpui::test]
+    fn while_just_chat_does_not_run_a_band_opens_the_plugins(app: &mut gpui::TestAppContext) {
+        let (root, cx) = chat_window(app, 1200., Page::New);
+        assert!(cx.debug_bounds("chat-stopped").is_none(), "it runs");
+        root.update(cx, |root, _| {
+            root.chat_live().unwrap().machines.plugins[0].daemon.clear();
+        });
+        redraw(&root, cx);
+        let band = cx.debug_bounds("chat-stopped").expect("the band is drawn");
+        let place = cx.debug_bounds("chat-start-place").expect("the first screen is drawn");
+        assert!(band.bottom() <= place.top(), "above the page");
+        root.read_with(cx, |root, _| {
+            let Screen::Connected(live) = &root.screen else {
+                unreachable!()
+            };
+            assert_eq!(
+                stopped(live).as_deref(),
+                Some("Working server で Just Chat が動いていません。")
+            );
+        });
+
+        let action = cx.debug_bounds("chat-stopped-action").expect("the band has its button");
+        cx.simulate_click(action.center(), gpui::Modifiers::none());
+        redraw(&root, cx);
+        root.update(cx, |root, _| {
+            let live = root.chat_live().unwrap();
+            assert_eq!(live.route, Route::Plugins);
+            assert_eq!(stopped(live), None, "told on the Chat page only");
+        });
     }
 
     #[cfg(target_os = "linux")]

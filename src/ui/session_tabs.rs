@@ -2210,6 +2210,22 @@ mod tests {
             .collect()
     }
 
+    // 4rtofl/Gasho.Epic#1753: not the green dot of one at rest, nor the bell of what was not read.
+    #[test]
+    fn a_session_an_error_stopped_has_the_mark_of_an_error_in_place_of_its_dot() {
+        let idle = json!([{"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle"}]);
+        let told = json!([{"id": "n1", "machine": "m1", "sessionId": "s1", "kind": "error", "title": "n1"}]);
+        let mut machines = machines(true, idle, told, None);
+        let mut event = |event: &str| {
+            machines.apply(gasho_gpui::state::HubToClient::Event {
+                event: serde_json::from_value(json!({"machine": "m1", "sessionId": "s1", "event": event})).unwrap(),
+            });
+            dots(&machines)
+        };
+        assert_eq!(event("StopFailure"), [StatusDot::Failed]);
+        assert_eq!(event("UserPromptSubmit"), [StatusDot::Bell]);
+    }
+
     #[test]
     fn a_session_s_dot_has_the_color_and_the_ping_of_gasho_web_s_session_dot() {
         let dot = |color, ping| StatusDot::Dot { color, ping };

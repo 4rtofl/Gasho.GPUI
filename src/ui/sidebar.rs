@@ -4736,4 +4736,60 @@ pub(super) mod tests {
         assert_eq!(dots(&machines), [StatusDot::Bell, dot(UNKNOWN_DOT(), Ping::Still)]);
         assert_eq!(status_color(WorktreeStatus::None), NEUTRAL_DOT(), "without sessions");
     }
+
+    // 4rtofl/Gasho.Epic#1753: the row says 「エラー」 of one an error stopped; what was not read keeps its bell.
+    #[test]
+    fn a_worktree_with_a_session_an_error_stopped_says_so_and_has_no_green_dot() {
+        let mut machines = gasho_gpui::state::Machines::default();
+        machines.list = vec![
+            serde_json::from_value::<MachineInfo>(serde_json::json!({
+                "id": "m1", "name": "box", "connected": true, "sessions": [
+                    {"sessionId": "s1", "cwd": "/a", "managed": true, "status": "idle"},
+                    {"sessionId": "s2", "cwd": "/a", "managed": true, "status": "idle"}
+                ]
+            }))
+            .unwrap(),
+        ]
+        .into();
+        let shown = |machines: &gasho_gpui::state::Machines| {
+            let unread = Unread::of(machines);
+            let entry = &machines.list.worktrees()[0];
+            (
+                worktree_dot(entry, &unread),
+                row_badge(entry, false, unread.stopped_in(entry), false),
+            )
+        };
+        let still = StatusDot::Dot {
+            color: rgb(EMERALD),
+            ping: Ping::Still,
+        };
+        assert_eq!(shown(&machines), (still, None));
+
+        machines.apply(gasho_gpui::state::HubToClient::Event {
+            event: serde_json::from_value(
+                serde_json::json!({"machine": "m1", "sessionId": "s1", "event": "StopFailure"}),
+            )
+            .unwrap(),
+        });
+        assert_eq!(shown(&machines), (StatusDot::Failed, Some("エラー")));
+
+        machines.notifications = vec![
+            serde_json::from_value(
+                serde_json::json!({"id": "n1", "machine": "m1", "sessionId": "s1", "kind": "error", "title": "n1"}),
+            )
+            .unwrap(),
+        ];
+        assert_eq!(shown(&machines), (StatusDot::Bell, Some("エラー")));
+
+        // Another that waits for an answer comes first, and one that works keeps its dot.
+        machines.notifications.clear();
+        machines.list[0].sessions[1].status = SessionStatus::Waiting;
+        assert_eq!(shown(&machines).1, Some("確認"));
+        machines.list[0].sessions[1].status = SessionStatus::Busy;
+        let working = StatusDot::Dot {
+            color: rgb(AMBER),
+            ping: Ping::Pinging,
+        };
+        assert_eq!(shown(&machines), (working, Some("エラー")));
+    }
 }

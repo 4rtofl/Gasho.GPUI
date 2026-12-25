@@ -1148,7 +1148,7 @@ mod dialog_tests {
     }
 
     /// gasho-hub's answer to the request sent, in place of the one that would come over HTTP.
-    fn answer(root: &mut Root, result: Result<DeviceReply, String>, cx: &mut Context<Root>) {
+    fn answer(root: &mut Root, result: Result<DeviceReply, Refusal>, cx: &mut Context<Root>) {
         assert!(root.devices.http.take().is_some(), "a request must have been sent");
         root.device_answered(true, result, cx);
     }
@@ -1591,7 +1591,7 @@ mod dialog_tests {
                 root.close_modal(cx);
                 assert!(open_revoke(root).busy);
 
-                let refusal = "Gasho サーバーが 404 を返しました: 端末が見つかりません";
+                let refusal = "Gasho サーバーが 403 を返しました: 取り消せません";
                 answer(root, Err(refusal.into()), cx);
                 let d = open_revoke(root);
                 assert!(!d.busy);
@@ -1930,6 +1930,59 @@ mod dialog_tests {
         redraw(&root, cx);
         redraw(&root, cx);
         assert!(cx.debug_bounds("devices-browser-alpha").is_none());
+    }
+
+    // 4rtofl/Gasho.Epic#1753: gasho-hub answers 404 of a device revoked meanwhile. Its dialog has nothing left to do.
+    #[gpui::test]
+    fn a_device_gone_closes_its_dialog_and_a_band_reads_the_list_again(app: &mut gpui::TestAppContext) {
+        assert_eq!(
+            refusal(true, hub::Error::NotFound("Gasho サーバーが 404 を返しました".into())),
+            Refusal::Gone
+        );
+        for (names_device, error) in [
+            (false, hub::Error::NotFound("404".into())),
+            (true, hub::Error::Other("400".into())),
+        ] {
+            let said = error.to_string();
+            assert_eq!(refusal(names_device, error), Refusal::Said(said));
+        }
+
+        let (root, cx) = screen(app);
+        let opened: [fn(&mut Root, &DeviceInfo, &mut Context<Root>) -> bool; 2] =
+            [Root::open_device_rename, Root::open_device_revoke];
+        for open in opened {
+            root.update(cx, |root, cx| {
+                let device = root.devices.rows.as_ref().expect("listed")[0].clone();
+                assert!(open(root, &device, cx));
+                root.device_answered(true, Err(Refusal::Gone), cx);
+                assert!(root.device_dialog().is_none());
+                assert_eq!(
+                    root.notice.as_deref(),
+                    Some("端末が見つかりません。ほかの画面で登録を取り消したかもしれません。")
+                );
+                root.devices.http = None;
+                root.devices.error = None;
+            });
+            redraw(&root, cx);
+            redraw(&root, cx);
+            let action = bounds(cx, "notice-action");
+            cx.simulate_click(action.center(), gpui::Modifiers::none());
+            root.read_with(cx, |root, _| {
+                assert_eq!(root.notice, None);
+                // Asked, or already answered that nothing is there to ask.
+                assert!(root.devices.http.is_some() || root.devices.error.is_some());
+            });
+            root.update(cx, |root, _| {
+                root.devices.http = None;
+                root.devices.error = None;
+            });
+        }
+        // Another notice has only its ×.
+        root.update(cx, |root, _| root.notice = Some("送れませんでした".into()));
+        redraw(&root, cx);
+        redraw(&root, cx);
+        bounds(cx, "notice-close");
+        assert!(cx.debug_bounds("notice-action").is_none());
     }
 
     // gasho-web's `transition-[width] duration-1000` of the bar.

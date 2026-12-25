@@ -2529,6 +2529,62 @@ mod home_window_tests {
         cx.run_until_parked();
     }
 
+    /// The home with one session, s1, of `status`, and the height of its card.
+    fn card_height(root: &Entity<Root>, cx: &mut VisualTestContext, status: &str) -> f32 {
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!()
+            };
+            live.machines.list = vec![
+                serde_json::from_value(json!({"id": "m1", "name": "box", "connected": true, "sessions": [{
+                    "sessionId": "s1", "cwd": "/repo", "managed": true, "status": status, "model": "Opus 5.5",
+                    "waitingFor": (status == "waiting").then_some("permission prompt")
+                }]}))
+                .unwrap(),
+            ]
+            .into();
+        });
+        redraw(root, cx);
+        cx.debug_bounds("home-card-s1")
+            .expect("the card is drawn")
+            .size
+            .height
+            .into()
+    }
+
+    // 4rtofl/Gasho.Epic#1753: the badge says the state, and no line under it says it again.
+    #[test]
+    fn a_card_that_waits_or_that_an_error_stopped_has_no_line_of_its_state() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, false);
+        let idle = card_height(&root, cx, "idle");
+        assert!(cx.debug_bounds("status-failed").is_none());
+        assert_eq!(card_height(&root, cx, "waiting"), idle);
+
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!()
+            };
+            live.machines.apply(gasho_gpui::state::HubToClient::Event {
+                event: MachineHookEvent {
+                    machine: "m1".into(),
+                    session_id: "s1".into(),
+                    event: "StopFailure".into(),
+                    ..Default::default()
+                },
+            });
+        });
+        assert_eq!(card_height(&root, cx, "idle"), idle);
+        assert!(cx.debug_bounds("status-failed").is_some(), "its badge says 「エラー」");
+    }
+
+    #[test]
+    fn the_tile_of_the_days_is_titled_by_what_it_shows() {
+        let mut app = TestAppContext::single();
+        let (_, cx) = home(&mut app, false);
+        assert!(cx.debug_bounds("home-titled-トークンの使用量").is_some());
+    }
+
     // gasho-web's `focus-visible:ring-2` on a number tile, in place of `TILE`'s ring: only where a key gave it the focus.
     #[test]
     fn a_number_tile_is_keyed_only_by_a_key_s_focus() {
