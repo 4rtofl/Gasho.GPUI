@@ -15,8 +15,8 @@ use gasho_gpui::motion::{CubicBezier, Tween, ease};
 use gasho_gpui::reply_turns::{self, Segment};
 use gasho_gpui::reply_visual;
 use gasho_gpui::state::{
-    SentFile, SentFileKind, SentFiles, SessionStatus, SkillInfo, Transcript, TranscriptBlock, TranscriptEntry,
-    TranscriptRole,
+    ReplyHtml, SentFile, SentFileKind, SentFiles, SessionStatus, SkillInfo, Transcript, TranscriptBlock,
+    TranscriptEntry, TranscriptRole,
 };
 use gasho_gpui::transcript_group::{self, Call, CallState, Item, Part, ShellOutput};
 use gasho_gpui::turns;
@@ -94,6 +94,8 @@ pub(super) struct Files {
     /// A reply's numbers of issues and pull requests are links with their cards (the trial feature `github-ref-cards`,
     /// on a working server that reads GitHub).
     pub(super) github_refs: bool,
+    /// The HTML of a reply is in cards (the trial feature `html-in-reply`).
+    pub(super) html: bool,
     pub(super) visual_turn: VisualTurn,
 }
 
@@ -129,6 +131,7 @@ impl Files {
             github_refs: live.open_session().is_some_and(|(machine, session)| {
                 gasho_gpui::github_refs::cards_for(&live.machines, &machine.id, &session.session_id).is_some()
             }),
+            html: trial::html_in_replies(live),
             visual_turn: VisualTurn::Past,
         }
     }
@@ -1349,7 +1352,7 @@ fn sent_prompts(items: &[Item], rows: &[Row], entries: &[TranscriptEntry]) -> Ve
                 .blocks
                 .iter()
                 .flat_map(|block| match block {
-                    TranscriptBlock::Text { text } => text.lines(),
+                    TranscriptBlock::Text { text, .. } => text.lines(),
                     TranscriptBlock::Image => "画像".lines(),
                     _ => "".lines(),
                 })
@@ -2206,6 +2209,7 @@ fn render_entry(
     }
     let key = format!("md-{number}");
     let system = entry.role == TranscriptRole::System;
+    let html: Vec<_> = html_of(entry, number).collect();
     // In a card, Claude's own tool calls are in its activity.
     let own_calls_shown = !files.in_card || entry.is_sidechain;
     let shown = parts
@@ -2213,10 +2217,11 @@ fn render_entry(
         .filter(|part| own_calls_shown || !matches!(part, Part::Call(_)))
         .map(|part| match *part {
             Part::Said(b) => match &entry.blocks[b] {
-                TranscriptBlock::Text { text } if entry.role == TranscriptRole::Assistant && files.in_card => {
+                TranscriptBlock::Text { text, .. } if entry.role == TranscriptRole::Assistant && files.in_card => {
                     reply_body(
                         &format!("{key}-{b}"),
                         &detail.transcript_cache.card_markdown(text),
+                        &html,
                         Look::Card,
                         detail,
                         files,
@@ -2225,9 +2230,10 @@ fn render_entry(
                         cx,
                     )
                 }
-                TranscriptBlock::Text { text } if entry.role == TranscriptRole::Assistant => reply_body(
+                TranscriptBlock::Text { text, .. } if entry.role == TranscriptRole::Assistant => reply_body(
                     &format!("{key}-{b}"),
                     &detail.transcript_cache.markdown(text),
+                    &html,
                     Look::Text,
                     detail,
                     files,
@@ -2237,7 +2243,7 @@ fn render_entry(
                 ),
                 // The files sent from Gasho are in the user's text, which no one else's has. Claude Code's notes are as
                 // written.
-                TranscriptBlock::Text { text } => {
+                TranscriptBlock::Text { text, .. } => {
                     user_text(&format!("{key}-{b}"), text, !system, detail, files, px(8.), scale, cx)
                 }
                 _ => image_mark(scale).into_any_element(),
@@ -3453,6 +3459,7 @@ pub(super) fn markdown_body(
             reply: false,
             data_table: false,
             github_refs: false,
+            html: &[],
             visual_turn: VisualTurn::Past,
             wide: false,
             pictures: None,
@@ -3463,11 +3470,24 @@ pub(super) fn markdown_body(
     )
 }
 
-/// An agent's reply: its `gasho-ui` blocks are figures, and its images pictures (`files.pictures`).
+/// The HTML in the reply `entry`, `number` in the conversation.
+pub(super) fn html_of(entry: &TranscriptEntry, number: u64) -> impl Iterator<Item = (u64, &ReplyHtml)> {
+    (entry.blocks.iter())
+        .filter_map(|block| match block {
+            TranscriptBlock::Text { html, .. } => Some(html),
+            _ => None,
+        })
+        .flatten()
+        .map(move |html| (number, html))
+}
+
+/// An agent's reply: its `gasho-ui` blocks are figures, its images pictures (`files.pictures`), and the tickets of
+/// `html` its cards.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn reply_body(
     key: &str,
     blocks: &[Block],
+    html: &[(u64, &ReplyHtml)],
     look: Look,
     detail: &Detail,
     files: Files,
@@ -3485,6 +3505,7 @@ pub(super) fn reply_body(
             reply: true,
             data_table: files.data_table,
             github_refs: files.github_refs,
+            html: if files.html { html } else { &[] },
             visual_turn: files.visual_turn,
             wide: files.wide,
             pictures: files.pictures.then_some(Pictures {
@@ -4217,7 +4238,13 @@ mod history_tests {
     }
 
     fn text(role: TranscriptRole, text: &str) -> TranscriptEntry {
-        entry(role, vec![TranscriptBlock::Text { text: text.into() }])
+        entry(
+            role,
+            vec![TranscriptBlock::Text {
+                text: text.into(),
+                html: vec![],
+            }],
+        )
     }
 
     #[test]
@@ -4717,6 +4744,7 @@ pub(super) mod layer_tests {
                 role: TranscriptRole::User,
                 blocks: [TranscriptBlock::Text {
                     text: "見て\n@/home/me/gasho/attachments/s1/20261210T123456-1-shot.png".into(),
+                    html: vec![],
                 }]
                 .into(),
                 ..TranscriptEntry::default()
@@ -4768,6 +4796,7 @@ pub(super) mod layer_tests {
                 role: TranscriptRole::User,
                 blocks: [TranscriptBlock::Text {
                     text: format!("見て\n@/home/me/gasho/attachments/s1/20261210T123456-1-{file}"),
+                    html: vec![],
                 }]
                 .into(),
                 ..TranscriptEntry::default()
@@ -5328,7 +5357,11 @@ pub(super) mod layer_tests {
             transcript.entries = vec![TranscriptEntry {
                 uuid: "u".into(),
                 role: TranscriptRole::User,
-                blocks: [TranscriptBlock::Text { text: "はい".into() }].into(),
+                blocks: [TranscriptBlock::Text {
+                    text: "はい".into(),
+                    html: vec![],
+                }]
+                .into(),
                 ..TranscriptEntry::default()
             }];
             transcript.revision += 1;
@@ -5385,7 +5418,11 @@ pub(super) mod layer_tests {
                 transcript.entries = vec![TranscriptEntry {
                     uuid: "u".into(),
                     role: TranscriptRole::User,
-                    blocks: [TranscriptBlock::Text { text: text.into() }].into(),
+                    blocks: [TranscriptBlock::Text {
+                        text: text.into(),
+                        html: vec![],
+                    }]
+                    .into(),
                     ..TranscriptEntry::default()
                 }];
                 transcript.revision += 1;
@@ -5616,7 +5653,11 @@ pub(super) mod layer_tests {
             uuid: String::new(),
             ts: None,
             role,
-            blocks: vec![TranscriptBlock::Text { text: text.into() }].into(),
+            blocks: vec![TranscriptBlock::Text {
+                text: text.into(),
+                html: vec![],
+            }]
+            .into(),
             interrupted: false,
             is_sidechain: false,
             compaction: None,
@@ -6006,7 +6047,11 @@ mod cache_tests {
             uuid: uuid.into(),
             ts: None,
             role,
-            blocks: vec![TranscriptBlock::Text { text: text.into() }].into(),
+            blocks: vec![TranscriptBlock::Text {
+                text: text.into(),
+                html: vec![],
+            }]
+            .into(),
             interrupted: false,
             is_sidechain: false,
             compaction: None,
@@ -6018,7 +6063,7 @@ mod cache_tests {
 
     fn text_of(entry: &TranscriptEntry) -> &str {
         match &entry.blocks[0] {
-            TranscriptBlock::Text { text } => text,
+            TranscriptBlock::Text { text, .. } => text,
             _ => panic!("expected a text block"),
         }
     }
@@ -6273,6 +6318,7 @@ mod attachment_tests {
                 skills: false,
                 data_table: false,
                 github_refs: false,
+                html: false,
                 visual_turn: VisualTurn::Past,
             };
             let off = Files {
@@ -6380,6 +6426,7 @@ mod attachment_tests {
                     skills: false,
                     data_table: false,
                     github_refs: false,
+                    html: false,
                     visual_turn: VisualTurn::Past,
                 };
                 let image = Image::from_bytes(ImageFormat::Bmp, bmp(4, 3))

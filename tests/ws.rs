@@ -915,6 +915,7 @@ fn sends_the_session_commands_and_reads_their_results() {
             profile: None,
             tables: false,
             browser: false,
+            html: false,
         },
         ClientToHub::SessionInterrupt {
             request_id: "r2".into(),

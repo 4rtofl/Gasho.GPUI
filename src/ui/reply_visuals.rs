@@ -176,35 +176,7 @@ pub(super) fn figure(key: &str, visual: &Visual, spec: &serde_json::Value, md: &
             let caption = visual.caption.clone();
             under.children(caption.map(|caption| said(md, &path, Kind::Block, format!("{key}-caption"), caption)))
         })
-        .children(visual.source.clone().map(|source| {
-            // A text keeps one size in GPUI: the source is a box of its own beside 「出どころ：」, set down to its
-            // baseline.
-            let (text, code) = (px(11.5), px(SOURCE_SIZE));
-            let shift = baseline(md, sans(), text, text * LEADING) - baseline(md, MONO, code, code * LEADING);
-            let path = path.inside(format!("{key}-source"), Kind::Block);
-            let label = SharedString::from("出どころ：");
-            let label = md.piece(
-                StyledText::new(label.clone()),
-                Mark::new(format!("{key}-source-label"), label, path.clone(), Copied::Drawn),
-            );
-            let source = SharedString::from(source);
-            let mark = Mark::new(format!("{key}-source"), source.clone(), path, Copied::Drawn);
-            div()
-                .debug_selector(|| "figure-source".to_owned())
-                .min_w_0()
-                .flex()
-                .items_start()
-                .child(div().flex_none().child(label))
-                .child(
-                    div()
-                        .debug_selector(|| "figure-source-code".to_owned())
-                        .min_w_0()
-                        .mt(shift)
-                        .font_family(MONO)
-                        .text_size(code)
-                        .child(md.piece(mono_text(source), mark)),
-                )
-        }))
+        .children((visual.source.as_ref()).map(|source| came_from(key, source, md, &path)))
         .child(
             div()
                 .ml_auto()
@@ -253,6 +225,36 @@ pub(super) fn figure(key: &str, visual: &Visual, spec: &serde_json::Value, md: &
         .into_any_element()
 }
 
+/// Where a figure, `key`, comes from: 「出どころ：」 and its `source`, as code.
+pub(super) fn came_from(key: &str, source: &str, md: &Md, path: &Path) -> impl IntoElement + use<> {
+    // A text keeps one size in GPUI: the source is a box of its own beside 「出どころ：」, set down to its baseline.
+    let (text, code) = (px(11.5), px(SOURCE_SIZE));
+    let shift = baseline(md, sans(), text, text * LEADING) - baseline(md, MONO, code, code * LEADING);
+    let path = path.inside(format!("{key}-source"), Kind::Block);
+    let label = SharedString::from("出どころ：");
+    let label = md.piece(
+        StyledText::new(label.clone()),
+        Mark::new(format!("{key}-source-label"), label, path.clone(), Copied::Drawn),
+    );
+    let source = SharedString::from(source.to_owned());
+    let mark = Mark::new(format!("{key}-source"), source.clone(), path, Copied::Drawn);
+    div()
+        .debug_selector(|| "figure-source".to_owned())
+        .min_w_0()
+        .flex()
+        .items_start()
+        .child(div().flex_none().child(label))
+        .child(
+            div()
+                .debug_selector(|| "figure-source-code".to_owned())
+                .min_w_0()
+                .mt(shift)
+                .font_family(MONO)
+                .text_size(code)
+                .child(md.piece(mono_text(source), mark)),
+        )
+}
+
 /// `text`, a text of a figure in a box of its own, `key`, of `kind`, in `path`, to be picked from.
 fn said(md: &Md, path: &Path, kind: Kind, key: String, text: impl Into<SharedString>) -> AnyElement {
     let (key, text) = (SharedString::from(key), text.into());
@@ -264,7 +266,7 @@ fn said(md: &Md, path: &Path, kind: Kind, key: String, text: impl Into<SharedStr
 /// says (`h-7 gap-1 rounded-md px-2 text-[11.5px]`), muted, lit under the pointer (`hover:bg-surface-hover
 /// hover:text-foreground`, `transition-colors`), ringed while the keys brought the focus to it (`focus-visible:ring-2
 /// focus-visible:ring-ring`); pressed with a click, Enter or Space.
-fn action<F>(
+pub(super) fn action<F>(
     (id, selector): (String, &'static str),
     (mark, mark_color): (&'static str, Option<Hsla>),
     label: &'static str,

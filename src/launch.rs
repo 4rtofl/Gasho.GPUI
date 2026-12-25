@@ -139,8 +139,8 @@ impl Launch {
     }
 
     /// The launch, `trust` only when the person agreed to trust the folder, on its working server of `machines` (whether
-    /// it asks for tables and for the browser's tools: [`crate::trial::asks_for_tables`],
-    /// [`crate::trial::asks_for_browser`]).
+    /// it asks for tables, for the browser's tools and for the one that puts HTML in a reply:
+    /// [`crate::trial::asks_for_tables`], [`crate::trial::asks_for_browser`], [`crate::trial::asks_for_html`]).
     pub fn message(&self, request_id: &str, trust: bool, machines: &Machines) -> ClientToHub {
         let machine = machines.list.iter().find(|m| m.id == self.machine);
         ClientToHub::SessionLaunch {
@@ -156,6 +156,7 @@ impl Launch {
             account: self.account.clone(),
             tables: crate::trial::asks_for_tables(machine),
             browser: crate::trial::asks_for_browser(machine),
+            html: crate::trial::asks_for_html(machine),
         }
     }
 }

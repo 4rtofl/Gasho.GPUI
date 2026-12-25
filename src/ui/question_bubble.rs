@@ -96,10 +96,11 @@ impl Root {
     pub(super) fn window_visibility_changed(
         &mut self,
         visibility: WindowVisibility,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.browser_window_changed(visibility, cx);
+        self.html_window_changed(visibility.is_visible(), window.scale_factor(), cx);
         if visibility.is_visible() {
             cx.notify();
         }

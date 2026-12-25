@@ -2508,6 +2508,7 @@ fn sample(detail: &Detail, size: u16, cx: &Context<Root>) -> Div {
         skills: false,
         data_table: false,
         github_refs: false,
+        html: false,
         visual_turn: super::detail::VisualTurn::Past,
     };
     let clock = Clock::new(now_ms());

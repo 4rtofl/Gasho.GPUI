@@ -662,7 +662,7 @@ fn step_status(step: &TurnStep, at_work: bool) -> Status {
 fn said_text<'a>(step: &TurnStep, entries: &'a [TranscriptEntry]) -> &'a str {
     match step {
         TurnStep::Said(at) => match &entries[at.entry].blocks[at.block] {
-            TranscriptBlock::Text { text } => text,
+            TranscriptBlock::Text { text, .. } => text,
             _ => "",
         },
         TurnStep::Call(_) => "",

@@ -21,7 +21,7 @@ use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::*;
 use super::super::touch::{ScrollsAcross as _, ScrollsDown as _};
 use super::super::{Root, tooltip, window_controls};
-use super::{BarMenu, Open, View, agent, bubble, console, page, select, stack};
+use super::{BarMenu, Host, Open, View, agent, bubble, console, page, select, stack};
 
 /// The width of 「その他」 and, at the least, of the pages offered under the address.
 const MENU: f32 = 264.;
@@ -196,7 +196,7 @@ pub(in crate::ui) fn render(root: &mut Root, window: &mut Window, cx: &mut Conte
         .child(page::render(root, shows_page, cx))
         .children(agent::edge(root))
         .children(shows_page.then(|| bubble::render(root, cx)).flatten())
-        .children(shows_page.then(|| select::render(root, cx)).flatten())
+        .children(shows_page.then(|| page_select(root, cx)).flatten())
         .children(shows_page.then(|| agent::cursor(root, window, cx)).flatten())
         .children(over.map(|over| {
             div().absolute().inset_0().flex().flex_col().child(
@@ -241,8 +241,17 @@ pub(in crate::ui) fn render(root: &mut Root, window: &mut Window, cx: &mut Conte
         .into_any_element()
 }
 
+/// The list open of a `<select>` of the page.
+fn page_select(root: &Root, cx: &Context<Root>) -> Option<AnyElement> {
+    let menu = root.browser.open()?.select.as_ref()?;
+    let (area, _) = root.browser.area?;
+    let mut place = page::bounds_of(root.browser_space()?.rect_to_window(menu.list.rect));
+    place.origin -= area.origin;
+    Some(select::render(menu, Host::Browser, place, cx))
+}
+
 /// A button of an icon, `size` across, `lit` while what it opens is open. Without a `title`, it says nothing of itself.
-pub(super) fn tool(
+pub(in crate::ui) fn tool(
     id: &'static str,
     name: &'static str,
     (size, icon_size, radius): (f32, f32, f32),

@@ -23,14 +23,14 @@ use web_time::Instant;
 use super::super::accordion::smooth_accordion;
 use super::super::agent_activity::{self, Activity, Look, Status};
 use super::super::anim::{self, HoverColorsExt, mix_oklab};
-use super::super::detail::{chat_px, place, reply_body, tool_summary};
+use super::super::detail::{chat_px, html_of, place, reply_body, tool_summary};
 use super::super::focus_ring::FocusRingExt;
 use super::super::fonts::mono_text;
 use super::super::markdown_view::Look as MarkdownLook;
 use super::super::stepper::{self, Opens, StepState, StepperState};
 use super::super::tab_stops::{BUTTON_KEYS, act};
 use super::super::theme::*;
-use super::super::tooltip;
+use super::super::{tooltip, trial};
 use super::{CardState, Drawn, LiveTurn, Root, Turn, WorkCall, activity_steps, call_of, closing_time, step_status};
 
 /// `leading-relaxed`.
@@ -108,7 +108,7 @@ pub(super) fn render(
             Some(awaiting) => {
                 let told = reply_turns::said_after_calls(&steps, turn.entries).join("\n\n");
                 awaited(awaiting, drawn.scale)
-                    .children((!told.is_empty()).then(|| told_fold(&turn.key, &told, told_open, drawn, cx)))
+                    .children((!told.is_empty()).then(|| told_fold(turn, &told, told_open, drawn, cx)))
                     .into_any_element()
             }
             None => div()
@@ -170,10 +170,17 @@ pub(super) fn render(
                 .gap_3()
                 .children(now_box)
                 .child(activity)
+                .children(html_made(turn, &calls, drawn))
                 .children(background_list(&turn.key, live, "バックグラウンドで実行中", drawn, cx)),
         )
         .children(body)
         .into_any_element()
+}
+
+/// The HTML an agent makes now: the card that is to be, while the call that puts it in the reply goes on.
+fn html_made(turn: &Turn<'_>, calls: &[WorkCall<'_>], drawn: &Drawn<'_>) -> Option<AnyElement> {
+    let call = calls.iter().rfind(|call| call.state == CallState::Running)?;
+    trial::html_made(&turn.key, (call.name, call.input), drawn.files.html, drawn.layer)
 }
 
 /// What a call's state is called on its row in a step (`STEP_STATUS_WORDS`), as its circle's `title` says.
@@ -509,7 +516,11 @@ fn awaited(awaiting: &SessionAwaiting, scale: f32) -> gpui::Div {
 
 /// What the agent wrote after its last call while it waits, whole (`data-awaiting-said`): folded under its first line
 /// that says something (「書いた文」 without one), open or folded for the turn.
-fn told_fold(key: &str, told: &str, open: bool, drawn: &Drawn<'_>, cx: &Context<Root>) -> impl IntoElement {
+fn told_fold(turn: &Turn<'_>, told: &str, open: bool, drawn: &Drawn<'_>, cx: &Context<Root>) -> impl IntoElement {
+    let key = &turn.key;
+    let html: Vec<_> = (turn.entries.iter().zip(turn.start..))
+        .flat_map(|(entry, number)| html_of(entry, number))
+        .collect();
     let title = reply_turns::first_plain_line(told);
     let title = if title.is_empty() {
         "書いた文".to_owned()
@@ -517,7 +528,7 @@ fn told_fold(key: &str, told: &str, open: bool, drawn: &Drawn<'_>, cx: &Context<
         title
     };
     let scale = drawn.scale;
-    let toggle = key.to_owned();
+    let toggle = key.clone();
     let id = SharedString::from(format!("working-told-{key}"));
     let stop = drawn.detail.stops.stop(id.clone(), cx);
     let blocks = drawn.detail.transcript_cache.card_markdown(told);
@@ -527,6 +538,7 @@ fn told_fold(key: &str, told: &str, open: bool, drawn: &Drawn<'_>, cx: &Context<
         .child(reply_body(
             &format!("working-told-{key}"),
             &blocks,
+            &html,
             MarkdownLook::Card,
             drawn.detail,
             drawn.files,

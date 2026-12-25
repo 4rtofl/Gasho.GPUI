@@ -57,6 +57,9 @@ impl Root {
             let panel = shown
                 .then(|| self.panel.clone())
                 .filter(|panel| !matches!(panel, SidePanel::None | SidePanel::Terminal));
+            // Nor does a card of the old conversation's.
+            #[cfg(feature = "canary")]
+            let panel = panel.filter(|panel| *panel != SidePanel::Html);
             let kept = shown.then(|| {
                 let cursor = self.inputs[INPUT].read(cx).selected_range().end;
                 let picks = self.detail_ref().map(|d| d.picks.clone()).unwrap_or_default();

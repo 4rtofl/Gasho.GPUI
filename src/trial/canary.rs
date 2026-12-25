@@ -60,6 +60,13 @@ pub fn asks_for_browser(machine: Option<&MachineInfo>) -> bool {
 /// …and the question about a site such a tool is to open has a card of its own.
 pub const INTEGRATED_BROWSER: bool = true;
 
+/// html-in-reply (4rtofl/Gasho.Epic#1787): sessions are started with the tool that puts HTML in a reply
+/// (`session.launch`'s `html`), on a working server whose gasho-daemon says it takes it
+/// ([`MachineInfo::can_launch_html`]).
+pub fn asks_for_html(machine: Option<&MachineInfo>) -> bool {
+    machine.is_some_and(|machine| machine.can_launch_html)
+}
+
 /// reactions (4rtofl/Gasho.Epic#823): the automations as Reactions, each with its conversation, where gasho-daemon
 /// keeps them ([`crate::state::MachineInfo::can_reactions`]).
 pub const REACTIONS: bool = true;

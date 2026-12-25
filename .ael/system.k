@@ -133,6 +133,8 @@ impl.Bind(ref.component("screen_state")) {
         impl.glob("src/devices_cards.rs")
         impl.glob("src/github_refs.rs")
         impl.glob("src/graph_layout.rs")
+        impl.glob("src/html.rs")
+        impl.glob("src/html/**")
         impl.glob("src/launch.rs")
         impl.glob("src/model.rs")
         impl.glob("src/outside.rs")
