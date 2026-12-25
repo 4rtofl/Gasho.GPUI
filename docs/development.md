@@ -58,6 +58,11 @@ Gasho Canary の Viewer は、フォントを埋め込んでいない PDF の日
 - 名前に Arial・Helvetica・Times・Courier を含むフォントの日本語：欧文の書体で描くので、別の字になるか、出ません。文字の種類が `Identity` のフォントは、名前に Sans・Serif・Mono を含むものも同じです
 - 文字の種類が `Identity` で、どの文字かが PDF に書かれていない（`ToUnicode` が無い）もの：別の字になります
 
+フォントのほかでは、次のものが、hayro の作りのために出ません。
+
+- 見た目（`AP`）が PDF に書かれていない、フォームの記入と注釈：何も出ません。未記入に見えます
+- 縦か横が 65,536 画素以上の画像：JPEG なら画像だけが抜けます。ほかの形式なら、等倍以上に拡大すると、ページごと「表示できません」になります
+
 ### アイコンと Windows の exe、macOS の Dock、Linux のタスクバー
 
 アプリのアイコンは、Web 版のホーム画面のアイコンと同じ Noto Emoji の 🙏（SIL OFL 1.1）です。元の絵 `assets/icon/icon-512.png` は Gasho.Web の `apps/web/public/icons/icon-512.png` そのままで、Windows の `assets/icon/gasho.ico` は、それを手の所で切り詰め、16・32・48・256 px で描いたものです（作り方は `assets/windows/gasho.rc` にある）。使用許諾の文面は `assets/licenses/noto-emoji-OFL.txt` にあり、リリースのアーカイブにも入ります。Gasho Canary のアイコン（`assets/icon-canary/`）は、同じ絵の色相を回した仮のものです（作り方は `REUSE.toml` にある）。`Gasho.app` と `Gasho Canary.app` のアイコン（それぞれのフォルダーの `gasho.icns`）も、同じ絵を 32〜512 px で描いて `scripts/icns.ts` でまとめたものです。
