@@ -45,8 +45,8 @@ pub(super) struct Comments {
     pub(super) hovered: Option<String>,
     /// The field takes the keys as it is drawn next.
     focus_field: bool,
-    /// The conversation showed some of the stack: they are not drawn any more.
-    recorded: bool,
+    /// What became of some of the stack was settled, and the panel is not drawn anew yet.
+    settled: bool,
     pub(super) scroll: ScrollHandle,
 }
 
@@ -84,7 +84,7 @@ impl Comments {
             waited: None,
             hovered: None,
             focus_field: false,
-            recorded: false,
+            settled: false,
             scroll: ScrollHandle::new(),
         }
     }
@@ -457,13 +457,14 @@ impl Root {
         }
     }
 
-    /// The conversation shows the message `request`, whose result was lost: it was sent.
-    pub(in crate::ui) fn comments_recorded(&mut self, of: &Of, request: &str) {
-        self.browser.comments.recorded |= self.comments_answered(of, request, true);
+    /// The message `request`, whose result was lost, was `sent`, as the conversation shows it, or is looked for no more:
+    /// its comments are then in the stack to be sent again.
+    pub(in crate::ui) fn comments_settled(&mut self, of: &Of, request: &str, sent: bool) {
+        self.browser.comments.settled |= self.comments_answered(of, request, sent);
     }
 
-    pub(in crate::ui) fn drop_recorded_comments(&mut self, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.browser.comments.recorded) {
+    pub(in crate::ui) fn show_settled_comments(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.browser.comments.settled) {
             self.comments_changed(cx);
         }
     }

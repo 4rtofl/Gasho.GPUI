@@ -2,25 +2,24 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! The band that tells of a newer version of the app, and has the app replaced by it once its button is pressed
-//! ([`gasho_gpui::self_update`]). Nothing is downloaded before that.
+//! The app's own updates ([`gasho_gpui::self_update`]), told of and asked for in this app's card on the 端末 screen
+//! (4rtofl/Gasho.Epic#1752): a newer version, how far its download is, and what went wrong. Nothing is downloaded before
+//! the person says to. The other screens tell of it by 端末's badge in the sidebar alone.
 
 use std::time::Duration;
 
+use gasho_gpui::devices_cards::{CardNote, Missed, NotUpdated, Part, Tone};
 use gasho_gpui::edition;
 pub use gasho_gpui::self_update::Back;
 use gasho_gpui::self_update::feed::{self, Feed, Version};
 use gasho_gpui::self_update::place::{ByHand, Place};
 use gasho_gpui::self_update::replace::Limits;
 use gasho_gpui::self_update::{self, How, Identity, Offer, Ready, Step};
-use gpui::{App, Context, FontWeight, SharedString, Task, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, Context, Task, Window, prelude::*, px};
 
-use super::anim::HoverColorsExt;
-use super::dialogs::Dialog;
-use super::icons::icon;
-use super::pages::band;
-use super::tab_stops::{KeyedExt, Stops, act};
-use super::theme::*;
+use super::devices::{AppUpdate, UpdateAsk, UpdateDialog};
+use super::dialogs::{Dialog, primary, secondary};
+use super::tab_stops::{KeyedExt, act};
 use super::{INPUT, Root, Screen, trial};
 
 /// How long after a look the next one is: also after one that did not go (offline, no release yet).
@@ -35,9 +34,6 @@ pub(super) struct Updates {
     feed: Option<Feed>,
     place: Option<Place>,
     state: State,
-    /// The version whose band was closed: not told of again until the app is opened anew.
-    closed: Option<Version>,
-    pub(super) stops: Stops,
     /// Looks for a newer version, every [`EVERY`].
     looking: Option<Task<()>>,
     /// The update under way: one, however often the button is pressed.
@@ -59,6 +55,104 @@ enum State {
     Failed(Offer, String),
 }
 
+/// What the card says of a [`State`], and its button.
+struct Card {
+    note: Option<CardNote>,
+    action: Option<Action>,
+    /// How much of the new version is downloaded (0 to 1): a bar over the note.
+    done: Option<f32>,
+}
+
+/// What the card's button does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Action {
+    /// Asks whether to update to the version.
+    Update(Version),
+    Retry,
+    /// Opens the page of the version's release.
+    Release(Version),
+    /// Opens the new version, ready, although something written is lost.
+    Leave,
+}
+
+impl Action {
+    fn label(self) -> String {
+        match self {
+            Self::Update(version) => format!("{version} に更新"),
+            Self::Retry => "もう一度".into(),
+            Self::Release(_) => "リリースを開く".into(),
+            Self::Leave => "開き直す".into(),
+        }
+    }
+}
+
+impl State {
+    /// `unsaved`: a file's changes are not saved, which opening the new version loses.
+    fn card(&self, unsaved: bool) -> Card {
+        let said = |tone, text| {
+            Some(CardNote {
+                tone,
+                text,
+                detail: None,
+                command: None,
+            })
+        };
+        let (note, action, done) = match self {
+            Self::Quiet => (None, None, None),
+            Self::Back(back) => (
+                said(Tone::Warn, back_text(back)),
+                Version::parse(&back.version).map(Action::Release),
+                None,
+            ),
+            Self::Offered(Offer { version, how }) => match how {
+                How::Replace(_) => (None, Some(Action::Update(*version)), None),
+                How::ByHand(why) => (
+                    said(Tone::Muted, by_hand_text(*version, *why)),
+                    Some(Action::Release(*version)),
+                    None,
+                ),
+            },
+            Self::Working(Offer { version, .. }, step) => {
+                let (text, done) = match step {
+                    Step::Downloading { done, total } => {
+                        let percent = (done * 100).checked_div(*total).unwrap_or_default().min(100);
+                        let text = format!("{version} をダウンロードしています（{percent}%）");
+                        (text, percent as f32 / 100.)
+                    }
+                    Step::Checking => (format!("{version} を確かめています…"), 1.),
+                };
+                (said(Tone::Muted, text), None, Some(done))
+            }
+            Self::Waiting(Offer { version, .. }, _) => {
+                let lost = if unsaved {
+                    "書きかけの文と、保存していないファイルの変更は"
+                } else {
+                    "書きかけの文は"
+                };
+                let text = format!("{version} の準備ができました。開き直すと、{lost}消えます。");
+                (said(Tone::Warn, text), Some(Action::Leave), None)
+            }
+            Self::Leaving(version) => (said(Tone::Muted, format!("{version} で開き直します…")), None, None),
+            Self::Failed(Offer { version, .. }, why) => {
+                // What the system said of it comes after a colon ([`self_update::Error`]): under the sentence.
+                let (why, detail) = match why.split_once(": ") {
+                    Some((why, detail)) => (why, Some(detail.to_owned())),
+                    None => (why.as_str(), None),
+                };
+                let why = why.trim_end_matches('。');
+                let note = CardNote {
+                    tone: Tone::Error,
+                    text: format!("{version} に更新できませんでした。{why}。"),
+                    detail,
+                    command: None,
+                };
+                (Some(note), Some(Action::Retry), None)
+            }
+        };
+        Card { note, action, done }
+    }
+}
+
 impl Updates {
     /// The updates of this build, opened after `back`, if an update did not go through.
     pub(super) fn of_this_build(back: Option<Back>) -> Self {
@@ -69,10 +163,41 @@ impl Updates {
         Self {
             feed,
             place,
-            closed: back.as_ref().and_then(|back| Version::parse(&back.version)),
             state: back.map_or(State::Quiet, State::Back),
             ..Self::default()
         }
+    }
+
+    /// Whether a newer version is out: 端末's badge in the sidebar.
+    pub(super) fn newer(&self) -> bool {
+        !matches!(self.state, State::Quiet)
+    }
+
+    /// Where this app stands, as the sentence at the top of the 端末 screen tells of it: none while it is the latest.
+    fn part(&self) -> Option<Part> {
+        let not_updated = |version: String, how| Part {
+            not_updated: Some(NotUpdated {
+                version: Some(version),
+                how,
+            }),
+            ..Part::default()
+        };
+        let part = match &self.state {
+            State::Quiet => return None,
+            State::Back(back) => not_updated(back.version.clone(), Missed::RolledBack),
+            State::Failed(offer, _) => not_updated(offer.version.to_string(), Missed::Failed),
+            State::Offered(Offer { version, .. })
+            | State::Working(Offer { version, .. }, _)
+            | State::Waiting(Offer { version, .. }, _)
+            | State::Leaving(version) => Part {
+                to: Some(version.to_string()),
+                ..Part::default()
+            },
+        };
+        Some(Part {
+            name: "GPUI".into(),
+            ..part
+        })
     }
 }
 
@@ -107,9 +232,14 @@ impl Root {
     }
 
     fn update_found(&mut self, offer: Offer, cx: &mut Context<Self>) {
+        // The person is asked about the version offered before: this one is found again at the next look.
+        if self.app_update_asked() {
+            return;
+        }
         let updates = &mut self.updates;
         let tells = match &updates.state {
-            State::Quiet | State::Offered(_) | State::Back(_) => updates.closed != Some(offer.version),
+            State::Quiet | State::Offered(_) => true,
+            State::Back(back) => Version::parse(&back.version) != Some(offer.version),
             State::Failed(failed, _) => failed.version < offer.version,
             State::Working(..) | State::Waiting(..) | State::Leaving(_) => false,
         };
@@ -119,29 +249,22 @@ impl Root {
         }
     }
 
-    fn close_update(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        self.updates.closed = match &self.updates.state {
-            State::Offered(offer) | State::Failed(offer, _) | State::Waiting(offer, _) => Some(offer.version),
-            State::Back(_) => self.updates.closed,
-            State::Quiet | State::Working(..) | State::Leaving(_) => return,
+    /// Whether the dialog that asks whether to update this app is open.
+    fn app_update_asked(&self) -> bool {
+        let Screen::Connected(live) = &self.screen else {
+            return false;
         };
-        self.updates.state = State::Quiet;
-        cx.notify();
-    }
-
-    fn open_release(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        let version = match &self.updates.state {
-            State::Offered(offer) => Some(offer.version),
-            State::Back(_) => self.updates.closed,
-            _ => None,
-        };
-        if let Some(version) = version {
-            cx.open_url(&feed::page(version));
-        }
+        matches!(
+            &live.dialog,
+            Some(Dialog::DeviceUpdate(UpdateDialog {
+                ask: UpdateAsk::App(_),
+                ..
+            }))
+        )
     }
 
     /// Downloads the version offered, or the one that failed again.
-    fn start_update(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn start_update(&mut self, cx: &mut Context<Self>) {
         let (State::Offered(offer) | State::Failed(offer, _)) = &self.updates.state else {
             return;
         };
@@ -200,7 +323,7 @@ impl Root {
     }
 
     /// Opens the new version although something written is lost.
-    fn leave_for_update(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+    fn leave_for_update(&mut self, cx: &mut Context<Self>) {
         match std::mem::take(&mut self.updates.state) {
             State::Waiting(offer, ready) => self.hand_over(offer, *ready, cx),
             other => self.updates.state = other,
@@ -251,70 +374,54 @@ impl Root {
             || trial::comments_written(self, cx)
     }
 
-    /// The band, while there is something to tell.
-    pub(super) fn render_update(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
-        let stops = &self.updates.stops;
-        let release = || {
-            button(
-                "update-release",
-                "GPUI アプリのリリースを開く",
-                stops,
-                Self::open_release,
-                cx,
-            )
-        };
-        let (text, action, closes) = match &self.updates.state {
-            State::Quiet => return None,
-            State::Back(back) => (back_text(back), self.updates.closed.map(|_| release()), true),
-            State::Offered(Offer { version, how }) => match how {
-                How::Replace(_) => (
-                    format!("{} のバージョン {version} が出ています。", edition::NAME),
-                    Some(button(
-                        "update-start",
-                        "更新して開き直す",
-                        stops,
-                        Self::start_update,
-                        cx,
-                    )),
-                    true,
-                ),
-                How::ByHand(why) => (by_hand_text(*version, *why), Some(release()), true),
-            },
-            State::Working(Offer { version, .. }, step) => (step_text(*version, *step), None, false),
-            State::Waiting(Offer { version, .. }, _) => (
-                format!(
-                    "バージョン {version} の準備ができました。開き直すと、書きかけの文と、保存していないファイルの変更は消えます。"
-                ),
-                Some(button("update-leave", "開き直す", stops, Self::leave_for_update, cx)),
-                true,
-            ),
-            State::Leaving(version) => (format!("バージョン {version} で開き直します…"), None, false),
-            State::Failed(Offer { version, .. }, why) => (
-                format!("バージョン {version} に更新できませんでした。今のバージョンのまま使えます。{why}"),
-                Some(button("update-start", "もう一度", stops, Self::start_update, cx)),
-                true,
-            ),
-        };
-        Some(
-            band(self.sidebar.narrow)
-                // As high as with its button, while it has none.
-                .min_h(px(43.))
-                .flex_wrap()
-                .gap_y_1()
-                .debug_selector(|| "update".into())
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .debug_selector(|| "update-text".into())
-                        .child(SharedString::from(text)),
-                )
-                .children(action)
-                .children(closes.then(|| close(stops, cx))),
-        )
+    /// What this app's card on the 端末 screen shows of its update.
+    pub(super) fn app_update(&self, cx: &Context<Self>) -> AppUpdate {
+        let Card { note, action, done } = self.updates.state.card(self.unsaved_files(cx));
+        AppUpdate {
+            part: self.updates.part(),
+            note,
+            action: action.map(|action| self.app_update_button(action, cx)),
+            done,
+        }
     }
 
-    /// What the band says, for the tests.
+    fn app_update_button(&self, action: Action, cx: &Context<Self>) -> AnyElement {
+        let label = action.label();
+        let id = match action {
+            Action::Update(_) => "app-update",
+            Action::Retry => "app-retry",
+            Action::Release(_) => "app-release",
+            Action::Leave => "app-leave",
+        };
+        let button = if action == Action::Leave {
+            primary(id, label, true).debug_selector(move || id.into())
+        } else {
+            secondary(id, label, true)
+        };
+        button
+            .h_8()
+            .px_3()
+            .text_size(px(13.))
+            .on_click(cx.listener(move |this, _, window, cx| this.press_app_update(action, window, cx)))
+            .keyed(
+                &self.devices.stops.stop(id, cx),
+                act(cx, move |this, window, cx| this.press_app_update(action, window, cx)),
+            )
+            .into_any_element()
+    }
+
+    fn press_app_update(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
+        match action {
+            Action::Update(version) => {
+                self.confirm_device_action(UpdateAsk::App(version.to_string()), window, cx);
+            }
+            Action::Retry => self.start_update(cx),
+            Action::Release(version) => cx.open_url(&feed::page(version)),
+            Action::Leave => self.leave_for_update(cx),
+        }
+    }
+
+    /// Where the update is, for the tests.
     #[cfg(all(test, target_os = "linux"))]
     fn update_state(&self) -> &'static str {
         match &self.updates.state {
@@ -332,72 +439,20 @@ impl Root {
 fn back_text(back: &Back) -> String {
     let (to, this) = (&back.version, Identity::of_this_build().version);
     if back.was_put {
-        format!("バージョン {to} が起動しなかったので、前のバージョン {this} に戻しました。")
+        format!("{to} が起動しなかったので、{this} に戻しました。")
     } else {
-        format!("バージョン {to} に置き換えられなかったので、{this} のまま開き直しました。")
+        format!("{to} に置き換えられなかったので、{this} のまま開き直しました。")
     }
 }
 
 fn by_hand_text(version: Version, why: ByHand) -> String {
-    let name = edition::NAME;
     match why {
-        ByHand::Elsewhere => format!(
-            "{name} のバージョン {version} が出ています。ここからは更新できないので、入れたときと同じ方法で上げてください。"
-        ),
+        ByHand::Elsewhere => format!("{version} が出ています。入れたときと同じ方法で上げてください。"),
         ByHand::Translocated => format!(
-            "{name} のバージョン {version} が出ています。{name}.app をアプリケーションフォルダに移して開き直すと、ここから更新できます。"
+            "{version} が出ています。{}.app をアプリケーションフォルダに移して開き直すと、ここから更新できます。",
+            edition::NAME
         ),
     }
-}
-
-fn step_text(version: Version, step: Step) -> String {
-    match step {
-        Step::Downloading { done, total } => {
-            let percent = (done * 100).checked_div(total).unwrap_or_default().min(100);
-            format!("バージョン {version} をダウンロードしています（{percent}%）")
-        }
-        Step::Checking => format!("バージョン {version} を確かめています…"),
-    }
-}
-
-type Press = fn(&mut Root, &mut Window, &mut Context<Root>);
-
-fn button(id: &'static str, label: &'static str, stops: &Stops, press: Press, cx: &Context<Root>) -> gpui::AnyElement {
-    div()
-        .id(id)
-        .debug_selector(move || id.into())
-        .flex_none()
-        .px(px(10.))
-        .py_1()
-        .rounded(px(RADIUS_MD))
-        .border_1()
-        .border_color(input_border())
-        .font_weight(FontWeight::MEDIUM)
-        .cursor_pointer()
-        .hover_now(|b| b.bg(SURFACE_HOVER()))
-        .child(label)
-        .on_click(cx.listener(move |this, _, window, cx| press(this, window, cx)))
-        .keyed(&stops.stop(id, cx), act(cx, press))
-        .into_any_element()
-}
-
-fn close(stops: &Stops, cx: &Context<Root>) -> gpui::AnyElement {
-    const ID: &str = "update-close";
-    div()
-        .id(ID)
-        .debug_selector(|| ID.into())
-        .flex_none()
-        .size(px(24.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(RADIUS_MD))
-        .cursor_pointer()
-        .hover_now(|b| b.bg(SURFACE_HOVER()))
-        .child(icon("x", 14., MUTED_FG()))
-        .on_click(cx.listener(|this, _, window, cx| this.close_update(window, cx)))
-        .keyed(&stops.stop(ID, cx), act(cx, Root::close_update))
-        .into_any_element()
 }
 
 #[cfg(all(test, target_os = "linux"))]
