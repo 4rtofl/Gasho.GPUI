@@ -163,15 +163,18 @@ pub fn agent() -> Agent {
     Agent::new(Times {
         connect: Duration::from_secs(5),
         response: None,
+        read: None,
         total: Some(Duration::from_secs(15)),
     })
 }
 
-/// An agent for streaming file downloads: keeps connect/header timeouts without cutting off slow body transfers at 15s.
+/// An agent for streaming file downloads: keeps connect/header timeouts without cutting off slow body transfers at 15s,
+/// but gives up one that stands still.
 pub fn download_agent() -> Agent {
     Agent::new(Times {
         connect: Duration::from_secs(10),
         response: Some(Duration::from_secs(30)),
+        read: Some(Duration::from_secs(30)),
         total: None,
     })
 }

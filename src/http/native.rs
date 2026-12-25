@@ -31,6 +31,7 @@ impl Agent {
             .max_redirects(MAX_REDIRECTS)
             .timeout_connect(Some(times.connect))
             .timeout_recv_response(times.response)
+            .timeout_per_read(times.read)
             .timeout_global(times.total)
             .build()
             .into();
@@ -118,7 +119,23 @@ impl Response {
 
     /// The body as it comes, of any length.
     pub fn reader(&mut self) -> impl Read + '_ {
-        self.0.body_mut().as_reader()
+        Told(self.0.body_mut().as_reader())
+    }
+}
+
+/// What `0` reads, a body that stands still told in words: ureq's are "timeout: per read".
+struct Told<R>(R);
+
+impl<R: Read> Read for Told<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.0.read(buf).map_err(|e| {
+            let why = e.get_ref().and_then(|why| why.downcast_ref::<ureq::Error>());
+            if matches!(why, Some(ureq::Error::Timeout(ureq::Timeout::PerRead))) {
+                io::Error::other("通信が途中で止まりました")
+            } else {
+                e
+            }
+        })
     }
 }
 

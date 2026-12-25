@@ -942,11 +942,7 @@ fn media_that_stops_coming_is_given_up() {
             other => panic!("{other:?}"),
         }
     }
-    assert_eq!(
-        std::fs::read_dir(&folder).unwrap().count(),
-        0,
-        "nothing of it is left"
-    );
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0, "nothing of it is left");
     let _ = std::fs::remove_dir_all(&folder);
     drop(sent.join().unwrap());
 }
