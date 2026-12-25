@@ -351,6 +351,10 @@ fn the_text_is_put_together_as_a_browser_does() {
             "<p><ruby>食<rt>た</rt>べ<rt></rt>物<rt>もの</rt></ruby></p>",
             vec![p("食（た）べ物（もの）")],
         ),
+        (
+            "<p><ruby>食<rt>た</rt>べる</ruby><ruby><rb>漢</rb><rt>かん</rt><rb>字</rb><rt>じ</rt></ruby></p>",
+            vec![p("食（た）べる漢字（かんじ）")],
+        ),
         ("<p>x<sup>2</sup> H<sub>2</sub>O <sup>*</sup></p>", vec![p("x² H₂O *")]),
         // Not read as one with what it is after: 10a+b, eT.
         (
@@ -384,6 +388,22 @@ fn the_text_is_put_together_as_a_browser_does() {
                 a<a epub:type="noteref">注一</a> b<a href="#c">4</a></p>"##,
             vec![p("1990¹ 1991¹² 1992³ a注一 b4")],
         ),
+        // And InDesign, which says so by the class alone.
+        (
+            r##"<p>1990<span class="Superscript"><a class="_idFootnoteLink _idGenColorInherit" href="#n">1</a></span>
+                1991<a class="_idEndnoteLink" href="#n">2</a></p>"##,
+            vec![p("1990¹ 1991²")],
+        ),
+        // The words that a note is of are no number of it.
+        (
+            r##"<p>a <a epub:type="noteref" href="#n">tibble</a> b<a epub:type="noteref" href="#n">iv</a></p>"##,
+            vec![p("a tibble bⁱᵛ")],
+        ),
+        // The numbers of the pages of the printed book.
+        (
+            r#"<p>a<span epub:type="pagebreak">12</span>b<span role="doc-pagebreak">13</span>c</p>"#,
+            vec![p("abc")],
+        ),
         ("<p><q>a <q>b</q></q> <q>朝だ</q></p>", vec![p("“a ‘b’” 「朝だ」")]),
         // For a reader that does not know what the first is in.
         (
@@ -413,6 +433,15 @@ fn the_text_is_put_together_as_a_browser_does() {
                 open: None,
             }],
         ),
+        // Its lines may be boxes.
+        (
+            "<pre>a<div>b</div><div><span>  c</span>\n</div><div>d</div>e<table><tr><td>1 </td><td>f</td></tr></table></pre>",
+            vec![Block::CodeBlock {
+                lang: "text".into(),
+                code: "a\nb\n  c\nd\ne\n1 f".into(),
+                open: None,
+            }],
+        ),
         (
             "<title>t</title><script>s</script><p hidden=\"\">h</p><p>a</p>",
             vec![p("a")],
@@ -434,6 +463,15 @@ fn only_a_link_out_of_the_book_is_a_link() {
             r##"<p><a href="https://example.com/">web</a> <a href="b.xhtml#n1">note</a> <a href="file:///etc">f</a></p>"##
         ),
         [Block::Paragraph(vec![link, Inline::Text(" note f".into())])]
+    );
+    // Wikisource says of all the links in a note that they lead to one.
+    let link = Inline::Link {
+        label: text("1865"),
+        url: "https://example.com/".into(),
+    };
+    assert_eq!(
+        blocks(r#"<p><a href="https://example.com/" epub:type="noteref">1865</a></p>"#),
+        [Block::Paragraph(vec![link])]
     );
 }
 
@@ -980,11 +1018,12 @@ fn the_words_in_the_boxes_of_a_drawing_are_drawn() {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><path d="M0 0H120V80H0Z" fill="white"/><g transform="translate(10,10)">{label}</g></svg>"#
         )
     };
-    let label = |html: &str| {
+    let label_in = |width: &str, height: &str, html: &str| {
         svg(&format!(
-            r#"<foreignObject width="100" height="60"><div xmlns="http://www.w3.org/1999/xhtml">{html}</div></foreignObject>"#
+            r#"<foreignObject width="{width}" height="{height}"><div xmlns="http://www.w3.org/1999/xhtml">{html}</div></foreignObject>"#
         ))
     };
+    let label = |html: &str| label_in("100", "60", html);
     let words = |svg: &str| {
         let alone = alone(svg, &mut |_| None);
         let parts: Vec<String> = (alone.split("<text ").skip(1))
@@ -1006,6 +1045,15 @@ fn the_words_in_the_boxes_of_a_drawing_are_drawn() {
         [at("18", "一二三四五六"), at("42", "七八")]
     );
     assert!(words(&label(" ")).is_empty());
+    // On no more lines than its box is high, which is as wide as the words are in its font; nor for how it is written.
+    assert_eq!(
+        words(&label_in("76", "24", "<p>\n    Start\n    state\n</p>")),
+        [r#"x="38" y="12" dy="0.35em" text-anchor="middle": Start state"#]
+    );
+    assert_eq!(
+        words(&label_in("100", "48", "illi till lilt illi till lilt")),
+        [at("12", "illi till lilt"), at("36", "illi till lilt")]
+    );
     // What a drawing has for those that do not know HTML is drawn already.
     let other = r#"<switch><foreignObject width="9" height="9"><p>a</p></foreignObject><text x="1">a</text></switch>"#;
     assert_eq!(words(&svg(other)), [r#"x="1": a"#]);
@@ -1013,6 +1061,25 @@ fn the_words_in_the_boxes_of_a_drawing_are_drawn() {
     // Also where there is nothing else.
     let page = r#"<svg width="100" height="60"><foreignObject width="100" height="60"><p>a</p></foreignObject></svg>"#;
     assert_eq!(chapter_of(page, &[]).images.len(), 1);
+}
+
+// draw.io ends its drawings with words for what does not know HTML, and has others for the HTML in them.
+#[test]
+fn a_drawing_does_not_say_that_it_cannot_be_drawn() {
+    const HTML: &str = r#"requiredFeatures="http://www.w3.org/TR/SVG11/feature#Extensibility""#;
+    let is_red = |first: String| {
+        let page = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="white"/>
+            <switch>{first}<a><rect width="40" height="20" fill="red"/></a></switch></svg>"#
+        );
+        let chapter = chapter_of(&page, &[]);
+        let drawn = picture(chapter.images.first().expect("it is drawn"));
+        drawn.get_pixel(40, 20).0.map(|color| color > 127) == [true, false, false]
+    };
+    assert!(!is_red(format!("<g {HTML}/>")));
+    assert!(is_red(format!(
+        r#"<foreignObject width="100%" height="100%" {HTML}><p>a</p></foreignObject>"#
+    )));
 }
 
 #[test]
