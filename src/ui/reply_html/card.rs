@@ -212,6 +212,7 @@ pub(in crate::ui) fn in_reply(key: &str, entry: u64, html: &ReplyHtml, md: &Md, 
         View::Waiting if !beside => offline.map(|why| (why, false)),
         _ => None,
     };
+    let is_open = not_open.is_none();
     if let Some((why, again)) = not_open.filter(|_| !beside) {
         let title = format!("HTML を開けませんでした（{}）", card.path());
         let said = trouble(title, &why, again.then(|| again_button(&at)));
@@ -231,8 +232,16 @@ pub(in crate::ui) fn in_reply(key: &str, entry: u64, html: &ReplyHtml, md: &Md, 
         .rounded(px(RADIUS_2XL))
         .bg(BACKGROUND())
         .shadow(tile_shadow());
-    if beside {
-        return Some(whole.child(tile.child(gone(&at))).into_any_element());
+    // Only the bar and the page are in the panel.
+    let tile = if beside {
+        tile.child(gone(&at))
+    } else {
+        tile.child(bar(&at, card))
+            .child(page(&at, card))
+            .children((card.is_tall() && card.open && card.page_error().is_none()).then(|| fold(&at)))
+    };
+    if !is_open {
+        return Some(whole.child(tile).into_any_element());
     }
     let copied = md.detail.copied.as_deref() == Some(id.id("copy").as_ref());
     let under = div()
@@ -286,12 +295,7 @@ pub(in crate::ui) fn in_reply(key: &str, entry: u64, html: &ReplyHtml, md: &Md, 
                 )),
         );
     let whole = whole
-        .child(
-            tile.child(bar(&at, card))
-                .child(page(&at, card))
-                .children((card.is_tall() && card.open && card.page_error().is_none()).then(|| fold(&at)))
-                .children(kept_from(&at, card)),
-        )
+        .child(tile.children(kept_from(&at, card)))
         .child(under)
         .children(card.source_open.then(|| source_shown(&at, card)));
     Some(whole.into_any_element())

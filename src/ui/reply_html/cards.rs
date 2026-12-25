@@ -970,12 +970,21 @@ impl Cards {
         Some(super::super::browser_panel::page::bounds_of(space.rect_to_window(rect)))
     }
 
+    /// The list of a `<select>` opened, or closed. One that comes once the keys have gone from its page is given up.
     pub(super) fn selects(&mut self, select: Select) {
-        let Some((_, card)) = self.view(&select.view) else {
+        let active = self.active.clone();
+        let Some((key, card)) = self.view(&select.view) else {
             return;
         };
+        let has_keys = active == Some(key);
         let Some(open) = card.opened_mut() else { return };
         match select.list {
+            Some(_) if !has_keys => self.out.requests.push(Request::SelectChoose {
+                view: select.view,
+                page: select.page,
+                id: select.id,
+                selected: None,
+            }),
             Some(list) => open.select = Some(Menu::new(select.id, select.page, list)),
             None => {
                 open.select.take_if(|menu| menu.id == select.id);
@@ -984,12 +993,10 @@ impl Cards {
         self.redraw = true;
     }
 
-    /// The list open in the page that has the keys, or else in whichever page has one.
+    /// What `f` does with the list open in the page that has the keys: no other has one ([`Self::selects`]).
     pub(super) fn with_select<R>(&mut self, f: impl FnOnce(&mut Menu) -> R) -> Option<R> {
-        (self.cards.values_mut())
-            .filter_map(Card::opened_mut)
-            .find_map(|open| open.select.as_mut())
-            .map(f)
+        let open = self.cards.get_mut(self.active.as_ref()?)?.opened_mut()?;
+        open.select.as_mut().map(f)
     }
 
     pub(super) fn answer_select(&mut self, chosen: bool) {
